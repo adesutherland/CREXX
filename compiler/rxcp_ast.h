@@ -103,7 +103,9 @@ struct ASTNode {
     char flow_skip_arg_copy; /* NR-26: private formal is safely overwritten before its first read */
     char flow_share_arg_input; /* NR-26: all physical writes are elided; incoming slot stays authoritative */
     char flow_skip_assignment_store; /* NR-26: RHS/TRACE stay live but the scalar destination is dead */
+    char flow_borrow_object_slot; /* LB-COPY-01: read-only local object borrows attribute/element slot via ATTRLINK */
     Symbol *flow_substitute_symbol; /* NR-26: read is flow-proved equal to this live symbol */
+    Symbol *flow_borrowed_unlink_head; /* LB-COPY-01: borrowed object locals unlinked after this top-level statement */
     ASTNode *free_list;
     SourceNode *source_node;
     char source_provenance;

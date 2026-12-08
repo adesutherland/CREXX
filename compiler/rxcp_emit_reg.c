@@ -484,13 +484,17 @@ static void inline_scan_owned_block_return(ASTNode *node,
  * make the block result be the returned local's register, so LEAVE_WITH emits
  * no deep copy. Caller storage, formals, aliases, aggregates and reference
  * values retain the established copy path. */
-static int inline_block_expr_owned_return_register(ASTNode *node,
-                                                   int *register_num,
-                                                   char *register_type) {
+static int block_expr_has_crossed_cleanup_exit(ASTNode *node,
+                                               ASTNode *block_expr);
+
+static int inline_block_expr_owned_return_symbol(ASTNode *node,
+                                                 Symbol **symbol_out) {
     InlineOwnedReturnScan scan;
     Symbol *symbol;
     NodeType association_type;
+    int is_owned_factory;
 
+    if (symbol_out) *symbol_out = NULL;
     if (!node || node->node_type != BLOCK_EXPR || !node->association || !node->scope) return 0;
     association_type = node->association->node_type;
     if (association_type != PROCEDURE && association_type != METHOD &&
@@ -501,16 +505,34 @@ static int inline_block_expr_owned_return_register(ASTNode *node,
     inline_scan_owned_block_return(node, &scan);
     if (scan.invalid || scan.leave_count != 1 || !(symbol = scan.symbol)) return 0;
 
+    is_owned_factory = association_type == FACTORY &&
+                       symbol->is_factory &&
+                       symbol->type == TP_OBJECT &&
+                       node->value_type == TP_OBJECT &&
+                       (!node->parent || node->parent->node_type != OP_REFERENCE) &&
+                       !block_expr_has_crossed_cleanup_exit(node, node);
+
     if (symbol->symbol_type != VARIABLE_SYMBOL || symbol->scope != node->scope ||
         symbol->register_type != 'r' || symbol->register_num < 0 ||
         symbol->inline_value_alias || symbol->exposed || symbol->is_global_var ||
-        symbol->is_arg || symbol->is_ref_arg || symbol->is_this || symbol->is_factory ||
+        symbol->is_arg || symbol->is_ref_arg || symbol->is_this ||
+        (symbol->is_factory && !is_owned_factory) ||
         symbol->has_reference_target || symbol_is_class_attribute(symbol) ||
         symbol->value_dims || node->value_dims ||
         symbol->type != node->value_type ||
-        symbol->type == TP_OBJECT || symbol->type == TP_REFERENCE ||
-        symbol->type == TP_BINARY) return 0;
+        ((symbol->type == TP_OBJECT && !is_owned_factory) ||
+         symbol->type == TP_REFERENCE ||
+         symbol->type == TP_BINARY)) return 0;
 
+    if (symbol_out) *symbol_out = symbol;
+    return 1;
+}
+
+static int inline_block_expr_owned_return_register(ASTNode *node,
+                                                   int *register_num,
+                                                   char *register_type) {
+    Symbol *symbol = NULL;
+    if (!inline_block_expr_owned_return_symbol(node, &symbol) || !symbol) return 0;
     if (register_num) *register_num = symbol->register_num;
     if (register_type) *register_type = symbol->register_type;
     return 1;
@@ -865,8 +887,17 @@ static void release_borrowed_receiver_registers_for_node(ASTNode *node) {
 
 /* Returns a child's register to the pool, potentially deferring it if linked */
 static void return_child_reg(ASTNode* child) {
+    Symbol *owned_symbol = NULL;
     if (!child || child->register_num == DONT_ASSIGN_REGISTER || child->register_num == UNSET_REGISTER) return;
     if (use_symbol_reg(child)) return;
+    if (child->node_type == BLOCK_EXPR &&
+        inline_block_expr_owned_return_symbol(child, &owned_symbol) &&
+        owned_symbol &&
+        owned_symbol->register_type == child->register_type &&
+        owned_symbol->register_num == child->register_num &&
+        !symbol_uses_scoped_register(owned_symbol)) {
+        return;
+    }
     ret_reg_later(child->scope, child->register_num);
 }
 
@@ -1125,6 +1156,24 @@ walker_result register_walker(walker_direction direction,
             case ASSIGN:
                 if (node->node_type == ASSIGN && rxcp_binary_memory_is_access(child1)) {
                     break;
+                }
+                if (node->node_type == ASSIGN && node->flow_borrow_object_slot &&
+                    child1 && child2 && child1->symbolNode && child1->symbolNode->symbol) {
+                    Symbol *lhs_sym = child1->symbolNode->symbol;
+                    if (lhs_sym->register_num == UNSET_REGISTER && lhs_sym->register_type != 'a' &&
+                        !symbol_is_class_attribute(lhs_sym) && !lhs_sym->exposed) {
+                        if (symbol_uses_scoped_register(lhs_sym)) {
+                            lhs_sym->register_num = get_reg(lhs_sym->scope);
+                        } else {
+                            lhs_sym->register_num = get_reg_perm(lhs_sym->scope);
+                        }
+                        lhs_sym->register_type = 'r';
+                    }
+                    if (lhs_sym->register_type == 'r' && lhs_sym->register_num >= 0) {
+                        child2->register_num = lhs_sym->register_num;
+                        child2->register_type = 'r';
+                        break;
+                    }
                 }
                 /*
                  * If an assignment from an expression (rather than a symbol) then
@@ -1548,7 +1597,13 @@ walker_result register_walker(walker_direction direction,
                 if (node->child) {
                     /* If it has a child it is an array element - so we need registers for the node */
                     if (!child1->sibling) {
-                        node->register_num = get_reg(node->scope);
+                        if (node->register_num == UNSET_REGISTER ||
+                            node->register_num == DONT_ASSIGN_REGISTER) {
+                            node->register_num = get_reg(node->scope);
+                            node->register_type = 'r';
+                        } else if (!node->register_type) {
+                            node->register_type = 'r';
+                        }
                     }
 
                     if (!node->num_additional_registers) {

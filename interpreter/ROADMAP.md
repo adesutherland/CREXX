@@ -405,12 +405,36 @@ hardware precision limits:
      ([`tests/test_rxvm_cow.c`](tests/test_rxvm_cow.c)) and 3-tier
      interpreter/JIT/AOT + `rxdas` handwritten-target regression checks
      ([`tests/test_rxvm_copy_cow_and_bytecopy.py`](tests/test_rxvm_copy_cow_and_bytecopy.py)).
-3. **Compiler & Level G Copy Elision Coordination (`LB-COPY-01..03`, `PERF-NEXT-01`):**
-   - Align `RXAS 1.0` register ownership/borrow metadata with the compiler
-     tracks in [`../performance/ROADMAP.md`](../performance/ROADMAP.md) so `rxc`
-     elides whole-receiver copies on direct child reads (`LB-COPY-01`), lowers
-     read-only borrows (`LB-COPY-02`), reports copy attribution (`LB-COPY-03`),
-     and uses Level G heap-owner handles (`PERF-NEXT-01`).
+3. **Compiler Direct Child/Element Borrowing & Receiver Copy Elision (`LB-COPY-01` — Completed on `develop`; `LB-COPY-02..03`, `PERF-NEXT-01` next):**
+   - Landed **`LB-COPY-01`** in production `rxc` ([`../compiler/rxcp_flow.c`](../compiler/rxcp_flow.c),
+     [`../compiler/rxcp_inline_bind.c`](../compiler/rxcp_inline_bind.c),
+     [`../compiler/rxcp_inline_rewrite.c`](../compiler/rxcp_inline_rewrite.c),
+     [`../compiler/rxcp_emit_reg.c`](../compiler/rxcp_emit_reg.c),
+     [`../compiler/rxcp_opt.c`](../compiler/rxcp_opt.c)):
+     generalized multi-return read-only detached-guard `§this` sharing to all plain
+     scalar return types and 1D scalar-array attributes (`isRed`, `isBlack`,
+     `compare`), propagated destination scalar types on statement-inlined `RETURN`
+     assignments so getters fuse into `attrgeti`/`attrgetf`/`attrgets`, preserved
+     direct-symbol `inline_value_alias` across nested `is_const_arg` object formals,
+     donated `§factory`'s permanent local register directly out of single-exit
+     `FACTORY` `BLOCK_EXPR`s, and added straight-line read-only local object
+     borrowing (`flow_borrow_object_slot` + `flow_borrowed_unlink_head` via
+     `attrlink`/`unlink`) for plain object attributes (`v = attr_`) and 1D object
+     array elements (`v = arr_[idx]`).
+   - Combined with `ISA-1.0-STEP07`, `CD` (`awfy_cd`) accelerates **`7.82x` on
+     `rxtvm` (`3.172s -> 0.406s`, `8.94x` vs. pre-`ISA-1.0`)**, **`8.27x` on
+     `rxbvm` (`3.150s -> 0.381s`, `9.49x` vs. pre-`ISA-1.0`)**, and **`38.42x` on
+     `.rxnative` AOT (`2.885s -> 0.075s`, `48.42x` vs. pre-`ISA-1.0`)**;
+     `RexxCPS 2.2d` reaches **`42.04 MCPS`** on `rxtvm` (`+36.2%` vs. pre-`ISA-1.0`
+     `30.87 MCPS`), `41.27 MCPS` on `rxbvm`, and `41.43 MCPS` on AOT; VM binaries
+     shrink another `-49.5 KB` (`-132.4 KB` vs. pre-`ISA-1.0`); and 15-workload
+     `Portfolio-v3` geometric-mean speedups reach **`1.388x` `rxtvm` / `1.378x`
+     `rxbvm` / `2.222x` `.rxnative` AOT** vs. pre-`ISA-1.0` (`3.266x` AOT vs.
+     current `rxtvm`).
+   - Remaining coordination tracks in [`../performance/ROADMAP.md`](../performance/ROADMAP.md)
+     and [`../docs/ROADMAP.md`](../docs/ROADMAP.md): checked read-only borrow
+     syntax/contracts (`LB-COPY-02`), aggregate-copy attribution diagnostics
+     (`LB-COPY-03`), and Level G heap-owner handles (`PERF-NEXT-01`).
 
 ---
 
@@ -419,8 +443,8 @@ hardware precision limits:
 | ID | Target Window | Deliverable & Acceptance Contract | Status |
 | :--- | :--- | :--- | :--- |
 | **Phase 0 (`VM-ROADMAP-01`, `SAN-016`, `RXS-DIAG`)** | Dec 2026 | Land `interpreter/ROADMAP.md` and cross-links on `develop`; close open Ubuntu Valgrind check (`SAN-016`) and `rxvml_last_error()` diagnostic closeout (`RXS-DIAG-STEP08`). | in progress |
-| **Phase 1 (`ISA-1.0`)** | Dec 2026 – Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Complete repository-wide opcode & metadata audit (`STEP01a..STEP06` landed on `develop`: human `.task`/`.line`, hidden inline execution metadata retired, 152 compound/dead/0-based/flag/`SWAP`/`ATTRLINKTO` opcodes removed `682 -> 530`, universal `CALL0..CALL4` + `local_identity[]` & `unlinked_attributes` removal, Two-Tier Aliasing, `RXAS_PASS_M09_DEAD_NULL` + `RXAS_PASS_LOCAL_BORROW_REF`, 6 contiguous `RxOpCapability` blocks); **next pre-Beta-5 review:** `STEP07` / `ISA-SAFETY-PROVE-01` mandatory bounds safety, untrappable system panics vs. trappable signals, and prover-friendly overflow; ratify across all 5 CI platforms. | in progress (`STEP01a..06` landed; `STEP07` safety/provability review & CI qualification next) |
-| **Phase 2 (`VM-DECIMAL-02`, `VM-DECIMAL-64LIMB`, `VM-COPY-01`, `VM-DECIMAL-128`)** | Dec 2026 – Feb 2027 | **Landed on `develop`:** direct static `mc_decimal` C dispatch & value-checked `numeric_context` sync (`VM-DECIMAL-02a`), inline 62-bit Base-$10^{18}$ fast decimal in `168`-byte `value` (`VM-DECIMAL-02b`), single-pass 2-digit-LUT `DTOS` & single-scan `STOD` (`VM-DECIMAL-02c`), multi-limb 62-bit Base-$10^{18}$ `mc_dec64` engine + `DEC_MAX_MATH` fractional-`DPOW` fix (`VM-DECIMAL-64LIMB`), strategic GDA/IEEE-754/Kahan/Knuth-D regression pack, intra-worker COW `>64 B` string/binary/stem buffers + COW admission latch & sticky recycled-attribute preservation (`VM-COPY-01a`), and fast facet-mask `copy_value()` + production C `rxas` guarded `bgeti64`/`bseti64` byte-copy loop widening (`VM-COPY-01b`, `Portfolio-v3` geomean `1.215x` `rxtvm` / `1.191x` `rxbvm` / `1.724x` `.rxnative` AOT vs. pre-`ISA-1.0`, `RexxCPS 2.2d` `41.59 MCPS` `rxtvm` / `41.25 MCPS` `rxbvm` / `41.64 MCPS` AOT). **Next:** compiler copy-elision coordination (`LB-COPY-01..03`), `ibm_bcd370` (S/360–S/370 BCD), and `hw_dfp128` (`s390x` / POWER `_Decimal128`). | in progress (`VM-DECIMAL-02a/b/c` + `VM-DECIMAL-64LIMB` + `VM-COPY-01a/b` landed; `LB-COPY` coordination & IBM silicon backends next) |
+| **Phase 1 (`ISA-1.0`)** | Dec 2026 – Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Complete repository-wide opcode, metadata, safety, & provability audit (`STEP01a..STEP07` landed on `develop`: human `.task`/`.line`, hidden inline execution metadata retired, 152 compound/dead/0-based/flag/`SWAP`/`ATTRLINKTO` opcodes removed `682 -> 530`, universal `CALL0..CALL4` + `local_identity[]` & `unlinked_attributes` removal, Two-Tier Aliasing, `RXAS_PASS_M09_DEAD_NULL` + `RXAS_PASS_LOCAL_BORROW_REF`, 6 contiguous `RxOpCapability` blocks, and `STEP07` / `ISA-SAFETY-PROVE-01` mandatory bounds safety with untrappable VM panics, `HALT`-default deterministic wrapped integer overflow, non-breakpoint handler `LINKPARENT` isolation, and legacy `rxas`/JIT + Level L `llrxas`/`rrxas`/`lltargetcleanup` optimizer proofs; `-132.4 KB` per VM binary vs. pre-`ISA-1.0`); ratify across all 5 CI platforms. | in progress (`STEP01a..07` landed on `develop`; 5-platform hosted CI qualification next) |
+| **Phase 2 (`VM-DECIMAL-02`, `VM-DECIMAL-64LIMB`, `VM-COPY-01`, `LB-COPY-01`, `VM-DECIMAL-128`)** | Dec 2026 – Feb 2027 | **Landed on `develop`:** direct static `mc_decimal` C dispatch & value-checked `numeric_context` sync (`VM-DECIMAL-02a`), inline 62-bit Base-$10^{18}$ fast decimal in `168`-byte `value` (`VM-DECIMAL-02b`), single-pass 2-digit-LUT `DTOS` & single-scan `STOD` (`VM-DECIMAL-02c`), multi-limb 62-bit Base-$10^{18}$ `mc_dec64` engine + `DEC_MAX_MATH` fractional-`DPOW` fix (`VM-DECIMAL-64LIMB`), strategic GDA/IEEE-754/Kahan/Knuth-D regression pack, intra-worker COW `>64 B` string/binary/stem buffers + COW admission latch & sticky recycled-attribute preservation (`VM-COPY-01a`), fast facet-mask `copy_value()` + production C `rxas` guarded `bgeti64`/`bseti64` byte-copy loop widening (`VM-COPY-01b`), and production `rxc` direct child/element borrowing & detached-guard receiver copy elision (`LB-COPY-01`: `CD` `7.82x` `rxtvm` / `8.27x` `rxbvm` / `38.42x` AOT; `Portfolio-v3` geomean `1.388x` `rxtvm` / `1.378x` `rxbvm` / `2.222x` `.rxnative` AOT vs. pre-`ISA-1.0`, `3.266x` AOT vs. `rxtvm`; `RexxCPS 2.2d` `42.04 MCPS` `rxtvm` / `41.27 MCPS` `rxbvm` / `41.43 MCPS` AOT). **Next:** `LB-COPY-02..03`, `ibm_bcd370` (S/360–S/370 BCD), and `hw_dfp128` (`s390x` / POWER `_Decimal128`). | in progress (`VM-DECIMAL-02a/b/c` + `VM-DECIMAL-64LIMB` + `VM-COPY-01a/b` + `LB-COPY-01` landed; `LB-COPY-02..03` & IBM silicon backends next) |
 | **Phase 3 (`JIT-NUMERIC-01`, `RXFORGE-01`)** | Dec 2026 – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | **Landed on `develop`:** `JIT-NUMERIC-01` unboxed IEEE-754 `f64` float SSA lowering, entry `overrides_num_ctx` flush elision, and inline 62-bit Tier-1 fast-decimal LLVM IR (`LOAD_REG_DECIMAL`, `DCOPY`, `ITOD`/`BTOD`/`DTOI`/`DTOB`, `DEQ..DLTE`, `D*BR`, `DADD`/`DSUB`/`DMULT`) across `--jit` and `.rxnative` AOT (`Mandelbrot` `4.94x`, `NBody` `11.20x`, `Permute` `2.65x`, `classic9_compare` `3.85x`, `Portfolio-v3` AOT geomean `1.568x` vs. pre-`ISA-1.0` and `2.878x` vs. interpreter). **Next:** standalone **`rxforge`** CLI (`crexx --forge` / `--aot`) emitting zero-LLVM standalone native executables and `wasm32` AOT modules. | in progress (`JIT-NUMERIC-01` + inline 62-bit decimal IR landed; standalone `rxforge` executable & `wasm32` targets next) |
 | **Phase 4 (`RXLEAN-01`, `WASM-01`)** | Feb – Mar 2027 | Formalize **`rxlean`** (`librxlean`) from `ports/single-threaded` + `PORT-C89` (`< 250 KB` footprint, VM/370 CMS convergence + `ibm_bcd370`); unify `ports/ui-web-wasm` onto `rxlean` (`UTF8=ON, INT64=ON`) + `rxforge --target=wasm32`. | todo |
 | **Phase 5 (`PERF-RELEASE1-01`)** | Apr 2027 *(RC1 `2027-04-15` → Rel 1 `2027-05-01`)* | Optimization freeze at Beta 6; exact-candidate multi-platform functional, sanitizer, and `portfolio-v3` qualification across **RXVM Frontier**, **`rxforge`**, and **`rxlean`**; promote to `master` and tag `v1.0.0`. | todo |

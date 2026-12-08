@@ -1091,7 +1091,7 @@ static walker_result emit_walker(walker_direction direction,
                                             link_reg_num);
                             output_append_text(node->output, temp1);
                             free(temp1);
-                        } else {
+                        } else if (!node->flow_borrow_object_slot) {
                             /* Cleanup */
                             temp1 = mprintf("   unlink %c%d\n", node->register_type, node->register_num);
                             node_cleanup_replace_text(node, temp1);
@@ -1334,7 +1334,7 @@ static walker_result emit_walker(walker_direction direction,
                     }
 
                     /* Set cleanup action */
-                    if (unlink_needed) {
+                    if (unlink_needed && !node->flow_borrow_object_slot) {
                         temp1 = mprintf("   unlink r%d\n", node->register_num);
                         node_cleanup_prepend_text(node, temp1);
                         free(temp1);

@@ -6,7 +6,7 @@
 .meta "inline_test_class_methods.box.name"="b" ".string" .attr 1
 .globals=0
 
-main() .locals=16
+main() .locals=17
    .meta "inline_test_class_methods.main"="b" ".int" main() ""
    .srcstep 62 62 17 "inline_test_class_methods.crexx" 4 1 23 "main: procedure = .int"
    numsci 18,1,1
@@ -78,18 +78,16 @@ l235bexprend:
    .srcstep 27 27 17 "inline_test_class_methods.crexx" 22 3 28 "  call item.setLabel(value)"
    .srcstep 23 23 33 "inline_test_class_methods.crexx" 22 8 12 "  call item.setLabel(value)"
    .traceevent "V" 6 "R" "O" "r" 1 23 23 0 "box" ""
-   copy r9,r1
-   .traceevent "A" 6 "R" "O" "r" 9 23 23 0 "§this" ""
+   .traceevent "A" 6 "R" "O" "r" 1 23 23 0 "§this" ""
    .srcstep 24 24 6 "inline_test_class_methods.crexx" 36 3 27 "  setLabel: method = .void"
-   .traceevent "V" 6 "R" "O" "r" 9 0 0 0 "§this" ""
-   checkinit r9
+   .traceevent "V" 6 "R" "O" "r" 1 0 0 0 "§this" ""
+   checkinit r1
    .srcstep 25 25 17 "inline_test_class_methods.crexx" 38 5 16 "    name = next"
    load r7,"gamma"
    .traceevent "L" 4 "R" "S" "r" 7 25 25 0 "" ""
-   attrsets r9,1,r7
+   attrsets r1,1,r7
    .srcstep 26 26 6 "inline_test_class_methods.crexx" 22 8 28 "  call item.setLabel(value)"
-   .traceevent "V" 6 "R" "O" "r" 9 0 0 0 "§this" ""
-   copy r1,r9
+   .traceevent "V" 6 "R" "O" "r" 1 0 0 0 "§this" ""
    .srcstep 33 33 17 "inline_test_class_methods.crexx" 11 3 16 "  say box.label()"
    .srcstep 32 32 17 "inline_test_class_methods.crexx" 11 7 10 "  say box.label()"
    .srcstep 29 29 33 "inline_test_class_methods.crexx" 11 7 10 "  say box.label()"
@@ -122,7 +120,7 @@ l323bexprend:
    .traceevent "V" 6 "R" "O" "r" 1 0 0 0 "§this" ""
    .srcstep 39 39 33 "inline_test_class_methods.crexx" 48 5 11 "    return name"
    .traceevent "V" 6 "R" "S" "r" 10 39 39 0 "__inline_ret_136_137" ""
-   copy r3,r10
+   scopy r3,r10
    .traceevent "A" 6 "R" "S" "r" 3 39 39 0 "saved" ""
    .srcstep 41 41 17 "inline_test_class_methods.crexx" 13 3 12 "  say saved"
    .meta "inline_test_class_methods.main.saved"="b" ".string" r3
@@ -173,23 +171,23 @@ l394bexprend:
    .traceevent "V" 6 "R" "O" "r" 1 59 59 0 "§this" ""
    checkinit r1
    .srcstep 57 57 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
-   attrgets r8,1,r1
-   .traceevent "V" 6 "R" "S" "r" 8 59 59 0 "name" ""
+   attrgets r12,1,r1
+   .traceevent "V" 6 "R" "S" "r" 12 59 59 0 "name" ""
 l418bexprend:
-   say r8
+   say r12
    .srcstep 60 60 17 "inline_test_class_methods.crexx" 17 3 33 "  say .Box(\"direct\").prefix(\"q\")"
-   load r15,"direct"
-   .traceevent "L" 4 "R" "S" "r" 15 60 60 0 "" ""
-   setflags r15,768
-   call1 r12,§inline_test_class_methods.box.§factory(),r15
-   .traceevent "F" 4 "R" "O" "r" 12 60 60 0 "§factory" ""
-   load r13,"q"
-   .traceevent "L" 4 "R" "S" "r" 13 60 60 0 "" ""
-   setflags r12,256
-   setflags r13,768
-   call2 r15,§inline_test_class_methods.box.prefix(),r12,r13
-   .traceevent "F" 4 "R" "S" "r" 15 60 60 0 "prefix" ""
-   say r15
+   load r16,"direct"
+   .traceevent "L" 4 "R" "S" "r" 16 60 60 0 "" ""
+   setflags r16,768
+   call1 r13,§inline_test_class_methods.box.§factory(),r16
+   .traceevent "F" 4 "R" "O" "r" 13 60 60 0 "§factory" ""
+   load r14,"q"
+   .traceevent "L" 4 "R" "S" "r" 14 60 60 0 "" ""
+   setflags r13,256
+   setflags r14,768
+   call2 r16,§inline_test_class_methods.box.prefix(),r13,r14
+   .traceevent "F" 4 "R" "S" "r" 16 60 60 0 "prefix" ""
+   say r16
    .srcstep 61 61 17 "inline_test_class_methods.crexx" 18 3 11 "  return 0"
    ret 0
    .meta "inline_test_class_methods.main.box"

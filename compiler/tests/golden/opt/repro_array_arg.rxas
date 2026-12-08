@@ -42,7 +42,7 @@ main() .locals=6
    .traceevent "V" 6 "R" "S" "r" 5 0 0 0 "string" ""
    strupper r4,r5
    .traceevent "V" 6 "R" "S" "r" 4 0 0 0 "result" ""
-   copy r0,r4
+   scopy r0,r4
    .traceevent "A" 6 "R" "S" "r" 0 0 0 0 "c" ""
    .srcstep 8 8 17 "repro_array_arg.crexx" 9 1 20 "say \"Upper:  [\"c\"]\""
    .meta "repro_array_arg.main.c"="b" ".string" r0

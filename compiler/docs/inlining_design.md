@@ -359,23 +359,44 @@ Implemented behaviour:
   unused-receiver proof creates no receiver-owned link and therefore has no
   per-exit receiver cleanup to bypass.
 - A nested-`§this`, multi-return method may share a direct receiver only for
-  the bounded attribute-reading detached-guard shape: one or more top-level `IF` statements whose
-  Boolean conditions each contain exactly one indexed scalar Boolean receiver
-  attribute read and whose bodies immediately return a scalar Boolean,
-  followed by a final scalar Boolean return. Each condition is first evaluated
-  into compiler-owned scalar storage, so its receiver-derived alias cleanup is
-  complete before the following branch or `LEAVE_WITH`.
+  the bounded attribute-reading detached-guard shape (`LB-COPY-01`): one or more top-level `IF` statements whose
+  Boolean conditions each contain at most one scalar or 1D-scalar-array receiver
+  attribute read and whose bodies immediately return a plain scalar
+  (`.boolean`, `.int`, `.float`, `.decimal`, or `.string`) containing at most
+  one such receiver attribute read, followed by a final plain scalar return
+  containing at most one such receiver attribute read. Each condition is first
+  evaluated into compiler-owned scalar storage, and each scalar return unlinks
+  any transient element link before `LEAVE_WITH`, so alias cleanup is complete
+  before every branch or early exit.
 - The detached-guard path rejects calls, writes, non-guard receiver reads,
   loops, references, nested-return blocks, assembler, callee-local signal
   constructs and same-caller-frame signal continuations. The cloned
   assignment/`IF`/`LEAVE_WITH` sequence and attribute-read count are validated
-  again before the rewrite commits. `I6` may transport only this exact
-  otherwise-unportable indexed Boolean attribute shape, and the reader repeats
-  the same structural proof; the summary schema and runtime ABI are unchanged.
-- An already-bound, non-reference scalar object formal may serve directly as a
-  nested method receiver. Generated/captured storage, inline value aliases,
+  again before the rewrite commits. `I6` transports this bounded scalar
+  detached-guard shape and the reader repeats the same structural proof; the
+  summary schema and runtime ABI are unchanged.
+- Statement-inlined `RETURN` assignments propagate the destination scalar type
+  to `ret_assign` (and untyped `ret_rhs` nodes) so typed scalar returns emit
+  typed scalar copies (`icopy`, `fcopy`, `scopy`, `dcopy`, `bcopy`) and fuse
+  with `attrlink` + `unlink` into `attrgeti`/`attrgetf`/`attrgets`.
+- Single-exit `FACTORY` `BLOCK_EXPR` expansions (`LEAVE_WITH §factory`, not
+  under `OP_REFERENCE` and without crossed cleanup exits) donate `§factory`'s
+  permanent local register directly as `block_expr->register_num`, avoiding an
+  extra whole-object `copy` out of the expression block.
+- An already-bound, non-reference scalar object formal (including nested
+  read-only `is_const_arg` object formals forwarded through direct-symbol
+  `ref_entries`) may serve directly as a nested method receiver. Generated/captured storage, unremapped inline value aliases,
   array-shaped values, references and flow-substituted symbols remain excluded;
   their existing materialisation/copyback paths are unchanged.
+- In straight-line top-level callable statements (`rxcp_flow.c`
+  `flow_apply_readonly_object_borrows`), a single-assignment procedure-private
+  plain object local initialized from a plain object attribute (`v = attr_`) or
+  1D plain object array element (`v = arr_[idx]`) borrows the slot directly via
+  `attrlink` (`flow_borrow_object_slot`) and emits `unlink` immediately after
+  its last read (`flow_borrowed_unlink_head`) whenever every transitive use of
+  `v` is a read-only inspection and no intervening statement exits, loops,
+  traps signals, mutates any class attribute/array/reference/owner, or calls an
+  object-reaching callable.
 - Simple whole-RHS assignment of a value-returning mutating method can copy
   back through a computed variable-like receiver such as
   `saved = items[pickIndex()].setAndReport("changed")`. The receiver locator

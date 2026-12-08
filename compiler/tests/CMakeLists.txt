@@ -3913,6 +3913,21 @@ add_test(NAME inline_receiver_detached_guard_opt
 set_tests_properties(inline_receiver_detached_guard_opt PROPERTIES
         LABELS "linked_opt;receiver")
 
+add_test(NAME lb_copy_01_elision_opt
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                 -DRXBVM=$<TARGET_FILE:rxbvm>
+                 -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
+                 -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/lb_copy_01_elision.crexx
+                 -DWITNESS=${CMAKE_CURRENT_SOURCE_DIR}/golden/witness/lb_copy_01_elision_hand_target.rxas
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/lb_copy_01_elision_opt_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_lb_copy_01_elision.cmake)
+set_tests_properties(lb_copy_01_elision_opt PROPERTIES
+        LABELS "compiler;inlining;flow;receiver;regression")
+
 add_test(NAME inline_receiver_production_ladder_opt
          COMMAND ${CMAKE_COMMAND}
                  -DRXC=$<TARGET_FILE:rxc>

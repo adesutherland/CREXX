@@ -27,7 +27,7 @@ main() .locals=4
    substcut r2,r1
    .srcstep 5 5 33 "inline_test_stateful_assembler.crexx" 23 3 9 "  return text"
    .traceevent "V" 6 "R" "S" "r" 2 5 5 0 "text" ""
-   copy r0,r2
+   scopy r0,r2
    .traceevent "A" 6 "R" "S" "r" 0 5 5 0 "z" ""
    .srcstep 7 7 17 "inline_test_stateful_assembler.crexx" 10 1 11 "say z':'s2"
    .meta "inline_test_stateful_assembler.main.s2"="b" ".string" "abcdef"

@@ -83,6 +83,7 @@ typedef struct Payload {
     Scope *current_scope;
     char changed;
     char explicit_constants_only;
+    char post_inline;
 } Payload;
 
 static void rewrite_to_string_constant(ASTNode* node, Payload* payload, char* string, size_t length);
@@ -2147,6 +2148,46 @@ static int constant_substitution_preserves_assembler_forms(Symbol *symbol,
     return 1;
 }
 
+/* After inlining, a call-site constant actual (such as sentinel 0 in isRed(0))
+ * may bind a formal whose array/vararg indexing site is dynamically guarded by
+ * an earlier branch (if node = 0 then return 0). Withhold post-inline literal
+ * substitution when it would manufacture an out-of-range compile-time subscript
+ * before dead-branch elimination; user-written constant subscripts were already
+ * folded and diagnosed before inlining. */
+static int constant_substitution_preserves_inlined_subscripts(Symbol *symbol,
+                                                              ValueType replacement_type,
+                                                              rxinteger int_value,
+                                                              int post_inline) {
+    size_t i;
+
+    if (!post_inline || !symbol || replacement_type != TP_INTEGER) return 1;
+    for (i = 0; i < sym_nond(symbol); i++) {
+        ASTNode *use = sym_trnd(symbol, i)->node;
+        ASTNode *parent;
+        if (!use || !(parent = use->parent)) continue;
+        if (parent->node_type == VAR_REFERENCE ||
+            parent->node_type == VAR_TARGET ||
+            parent->node_type == VAR_SYMBOL) {
+            Symbol *array_symbol = parent->symbolNode ? parent->symbolNode->symbol : NULL;
+            int ix = ast_chdi(use);
+            if (array_symbol && ix >= 0 &&
+                (size_t)ix < array_symbol->value_dims &&
+                array_symbol->dim_base && array_symbol->dim_elements) {
+                if (int_value < array_symbol->dim_base[ix]) return 0;
+                if (array_symbol->dim_elements[ix] &&
+                    int_value > (rxinteger)array_symbol->dim_base[ix] +
+                                array_symbol->dim_elements[ix] - 1) {
+                    return 0;
+                }
+            }
+        } else if (parent->node_type == OP_ARG_VALUE ||
+                   parent->node_type == OP_ARG_IX_EXISTS) {
+            if (int_value < 1) return 0;
+        }
+    }
+    return 1;
+}
+
 static void copy_string_payload_to_node(ASTNode *node, const char *string, size_t length) {
     char *buffer;
 
@@ -2519,7 +2560,8 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
         node_string = value_node->node_string;
         node_string_length = value_node->node_string_length;
 
-        if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+        if (!constant_substitution_preserves_assembler_forms(symbol, value_type) ||
+            !constant_substitution_preserves_inlined_subscripts(symbol, value_type, int_value, payload->post_inline)) return;
 
         /* Prune the original assignment from the tree */
         ast_prun(n->parent);
@@ -2551,7 +2593,8 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
                 node_string = value_node->node_string;
                 node_string_length = value_node->node_string_length;
 
-                if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+                if (!constant_substitution_preserves_assembler_forms(symbol, value_type) ||
+                    !constant_substitution_preserves_inlined_subscripts(symbol, value_type, int_value, payload->post_inline)) return;
 
                 /* Remove the assign */
                 ast_prun(m->parent);
@@ -2588,7 +2631,8 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
                 node_string_length = 1;
             }
 
-            if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+            if (!constant_substitution_preserves_assembler_forms(symbol, value_type) ||
+                !constant_substitution_preserves_inlined_subscripts(symbol, value_type, int_value, payload->post_inline)) return;
 
             /* Remove the define */
             m = sym_trnd(symbol,0)->node->parent;
@@ -2668,6 +2712,7 @@ void propagate_explicit_constants(Context *context) {
     payload.current_scope = 0;
     payload.context = context;
     payload.explicit_constants_only = 1;
+    payload.post_inline = 0;
 
     do {
         payload.changed = 0;
@@ -2739,6 +2784,7 @@ void mark_const_args(Context *context) {
     payload.context = context;
     payload.changed = 0;
     payload.explicit_constants_only = 0;
+    payload.post_inline = 0;
     /* This pass is intentionally callable outside optimise() so no-opt builds
      * use the same semantic copy-elision rule as optimised builds. */
     ast_wlkr(context->ast, opt2_walker, (void *) &payload);
@@ -2752,6 +2798,7 @@ void optimise(Context *context) {
     payload.context = context;
     payload.changed = 0;
     payload.explicit_constants_only = 0;
+    payload.post_inline = 0;
 
     /* Expose the same ordinary constant facts used by the mature optimizer
      * before body evaluation. A single-assignment value such as a loop-local
@@ -2806,6 +2853,7 @@ void optimise(Context *context) {
     }
 
     payload.changed = 0;
+    payload.post_inline = 1;
 
     fold_and_propagate_constants(context, &payload);
 

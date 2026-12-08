@@ -83,11 +83,9 @@ l59iffalse:
    .srcstep 22 22 17 "18_array_class_main.crexx" 22 5 17 "    it = items.1"
    .meta "18_array_class_main.process.it"="b" ".item" r0
    minattrs a1,1
-   attrlink r4,a1,1
-   .traceevent "V" 6 "R" "O" "r" 4 22 22 0 "items" ""
-   copy r0,r4
+   attrlink r0,a1,1
+   .traceevent "V" 6 "R" "O" "r" 0 22 22 0 "items" ""
    .traceevent "A" 6 "R" "O" "r" 0 22 22 0 "it" ""
-   unlink r4
    .srcstep 25 25 17 "18_array_class_main.crexx" 23 5 21 "    val = it.get_val()"
    .srcstep 23 23 33 "18_array_class_main.crexx" 23 11 13 "    val = it.get_val()"
    .traceevent "V" 6 "R" "O" "r" 0 23 23 0 "it" ""
@@ -95,11 +93,10 @@ l59iffalse:
    .srcstep 24 24 14 "array_class_lib.crexx" 10 5 30 "    get_val: method = .string"
    .traceevent "V" 6 "R" "O" "r" 0 0 0 0 "§this" ""
    checkinit r0
-   attrlink r4,r0,1
-   .traceevent "V" 6 "R" "S" "r" 4 0 0 0 "val" ""
-   copy r2,r4
+   attrgets r2,1,r0
+   .traceevent "V" 6 "R" "S" "r" 2 0 0 0 "val" ""
    .traceevent "A" 6 "R" "S" "r" 2 0 0 0 "val" ""
-   unlink r4
+   unlink r0
    .srcstep 34 34 17 "18_array_class_main.crexx" 25 5 7 "    do i = 1 to items.0"
    .srcstep 26 26 17 "18_array_class_main.crexx" 25 8 13 "    do i = 1 to items.0"
    .meta "18_array_class_main.process.i"="b" ".int" r4
@@ -131,11 +128,9 @@ l70dostart:
    .srcstep 31 31 14 "array_class_lib.crexx" 10 5 30 "    get_val: method = .string"
    .traceevent "V" 6 "R" "O" "r" 3 0 0 0 "§this" ""
    checkinit r3
-   attrlink r9,r3,1
-   .traceevent "V" 6 "R" "S" "r" 9 0 0 0 "val" ""
-   copy r5,r9
+   attrgets r5,1,r3
+   .traceevent "V" 6 "R" "S" "r" 5 0 0 0 "val" ""
    .traceevent "A" 6 "R" "S" "r" 5 0 0 0 "val_i" ""
-   unlink r9
    .srcstep 33 33 17 "18_array_class_main.crexx" 28 9 18 "        say val_i"
    .meta "18_array_class_main.process.val_i"="b" ".string" r5
    .traceevent "V" 6 "R" "S" "r" 5 33 33 0 "val_i" ""

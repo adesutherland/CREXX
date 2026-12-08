@@ -38,7 +38,7 @@ foreach(callee IN ITEMS inner outer)
   endif()
 endforeach()
 
-if(NOT rxas MATCHES "attrlink[^\n]*,1[\r\n \t]+copy[ \t]")
+if(NOT rxas MATCHES "attrlink[^\n]*,1[\r\n \t]+b?copy[ \t]")
   message(FATAL_ERROR
     "optimized binary class-attribute assignment lacks receiver-slot copyback")
 endif()

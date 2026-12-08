@@ -32,13 +32,12 @@ main() .locals=15
    .srcstep 10 10 17 "arg_semantics_object.crexx" 15 10 15 "  return value.getName()"
    .srcstep 7 7 33 "arg_semantics_object.crexx" 15 10 15 "  return value.getName()"
    .traceevent "V" 6 "R" "O" "r" 0 7 7 0 "box" ""
-   copy r2,r0
-   .traceevent "A" 6 "R" "O" "r" 2 7 7 0 "§this" ""
+   .traceevent "A" 6 "R" "O" "r" 0 7 7 0 "§this" ""
    .srcstep 8 8 6 "arg_semantics_object.crexx" 35 3 28 "  getName: method = .string"
-   .traceevent "V" 6 "R" "O" "r" 2 13 13 0 "§this" ""
-   checkinit r2
+   .traceevent "V" 6 "R" "O" "r" 0 13 13 0 "§this" ""
+   checkinit r0
    .srcstep 9 9 17 "arg_semantics_object.crexx" 36 5 16 "    return name"
-   attrgets r5,1,r2
+   attrgets r5,1,r0
    .traceevent "V" 6 "R" "S" "r" 5 13 13 0 "name" ""
 l179bexprend:
    scopy r6,r5
@@ -109,9 +108,8 @@ l217bexprend:
    attrsets r9,1,r2
    .srcstep 33 33 17 "arg_semantics_object.crexx" 33 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 9 35 35 0 "§factory" ""
-   copy r5,r9
 l250bexprend:
-   copy r8,r5
+   copy r8,r9
    .traceevent "A" 6 "R" "O" "r" 8 35 35 0 "__inline_bind_226_0" ""
    .srcstep 36 36 6 "arg_semantics_object.crexx" 18 7 12 "  arg value = .Box"
    .traceevent "V" 6 "R" "O" "r" 8 45 45 0 "__inline_bind_226_0" ""

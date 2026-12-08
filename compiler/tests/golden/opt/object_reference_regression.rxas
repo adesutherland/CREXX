@@ -376,7 +376,7 @@ l191doend:
    unlink r3
    .srcstep 87 87 33 "object_reference_regression.crexx" 45 5 11 "    return name"
    .traceevent "V" 6 "R" "S" "r" 2 87 87 0 "__inline_ret_127_128" ""
-   copy r0,r2
+   scopy r0,r2
    .traceevent "A" 6 "R" "S" "r" 0 87 87 0 "child_name" ""
    .srcstep 89 89 17 "object_reference_regression.crexx" 97 5 96 "    return name || \"|\" || values[1] || \"|\" || values[40] || \"|\" || child_name || \"|\" || marker8"
    .meta "object_reference_regression.largepayload.summary.child_name"="b" ".string" r0

@@ -94,7 +94,7 @@ l191bexprend:
    .traceevent "V" 6 "R" "S" "r" 5 25 25 0 "string" ""
    strupper r4,r5
    .traceevent "V" 6 "R" "S" "r" 4 25 25 0 "result" ""
-   copy r2,r4
+   scopy r2,r4
    .traceevent "A" 6 "R" "S" "r" 2 25 25 0 "text" ""
    .srcstep 23 23 17 "arg_semantics_scalar.crexx" 40 3 26 "  return text || \":local\""
    .traceevent "V" 6 "R" "S" "r" 2 25 25 0 "text" ""
@@ -126,7 +126,7 @@ l200bexprend:
    .traceevent "V" 6 "R" "S" "r" 8 34 34 0 "string" ""
    strupper r7,r8
    .traceevent "V" 6 "R" "S" "r" 7 34 34 0 "result" ""
-   copy r6,r7
+   scopy r6,r7
    .traceevent "A" 6 "R" "S" "r" 6 34 34 0 "text" ""
    .srcstep 32 32 17 "arg_semantics_scalar.crexx" 40 3 26 "  return text || \":local\""
    .traceevent "V" 6 "R" "S" "r" 6 34 34 0 "text" ""

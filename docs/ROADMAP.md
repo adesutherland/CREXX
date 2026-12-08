@@ -1095,7 +1095,7 @@ language/contract approval before implementation.
 
 | ID | Proposed outcome | Status |
 | --- | --- | --- |
-| **LB-COPY-01** | Lower getters and receiver reads directly, including indexed aggregate receivers, without copying the complete aggregate solely to read a scalar or selected child. Copy the child when an owned result is needed; preserve receiver/argument evaluation order, selected storage identity and required value copies. | unselected compiler-emission opportunity |
+| **LB-COPY-01** | Lower getters and receiver reads directly, including indexed aggregate receivers, without copying the complete aggregate solely to read a scalar or selected child. Copy the child when an owned result is needed; preserve receiver/argument evaluation order, selected storage identity and required value copies. | landed on `develop` (generalized scalar detached-guard `§this` sharing, typed statement-return getter fusion, `§factory` `BLOCK_EXPR` result donation, and straight-line read-only local attribute/1D-element `attrlink`/`unlink` borrowing; see [`compiler/docs/inlining_design.md`](../compiler/docs/inlining_design.md) and [`interpreter/ROADMAP.md`](../interpreter/ROADMAP.md)) |
 | **LB-COPY-02** | Design checked read-only borrow parameters and receivers with explicit mutation, lifetime and escape restrictions. Select syntax and ownership guarantees before implementation; retain ordinary value parameters and explicit snapshots. | todo; language/contract approval required |
 | **LB-COPY-03** | Provide optional aggregate-copy diagnostics that connect source parameter, receiver and result boundaries to emitted RXAS copies, distinguishing necessary owned copies from avoidable receiver materialization. | todo |
 

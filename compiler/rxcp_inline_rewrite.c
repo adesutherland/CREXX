@@ -1241,24 +1241,44 @@ static int inline_validate_detached_receiver_guard_clone(ASTNode *instr_list,
         attribute_reads = 0;
         if (!guard_symbol || !rhs ||
             !inline_receiver_guard_condition_walk(rhs, &attribute_reads) ||
-            attribute_reads != 1 || !guard_if || guard_if->node_type != IF ||
+            attribute_reads > 1 || !guard_if || guard_if->node_type != IF ||
             !condition || condition->node_type != VAR_SYMBOL || condition->child ||
             condition->value_type != TP_BOOLEAN || condition->value_dims != 0 ||
             !condition->symbolNode || condition->symbolNode->symbol != guard_symbol ||
             !leave || leave->node_type != LEAVE_WITH || leave->sibling ||
-            leave->association != block_expr || leave->value_type != TP_BOOLEAN ||
+            leave->association != block_expr ||
+            !inline_type_is_detached_guard_scalar(block_expr->value_type) ||
+            ((leave->target_type != TP_UNKNOWN && leave->target_type != TP_VOID
+                  ? leave->target_type
+                  : leave->value_type) != block_expr->value_type) ||
             leave->value_dims != 0 || !leave->child || leave->child->sibling) {
+            return 0;
+        }
+        attribute_reads = 0;
+        if (!inline_receiver_guard_condition_walk(leave->child, &attribute_reads) ||
+            attribute_reads > 1) {
             return 0;
         }
         guard_count++;
         statement = guard_if->sibling;
     }
 
-    return guard_count == clone_state->method_receiver_detached_guard_expected &&
-           statement && statement->node_type == LEAVE_WITH &&
-           statement->association == block_expr && statement->value_type == TP_BOOLEAN &&
-           statement->value_dims == 0 && statement->child &&
-           !statement->child->sibling && !statement->sibling;
+    if (guard_count != clone_state->method_receiver_detached_guard_expected ||
+        !statement || statement->node_type != LEAVE_WITH ||
+        statement->association != block_expr ||
+        !inline_type_is_detached_guard_scalar(block_expr->value_type) ||
+        ((statement->target_type != TP_UNKNOWN && statement->target_type != TP_VOID
+              ? statement->target_type
+              : statement->value_type) != block_expr->value_type) ||
+        statement->value_dims != 0 || !statement->child ||
+        statement->child->sibling || statement->sibling) {
+        return 0;
+    }
+    {
+        size_t final_attr_reads = 0;
+        return inline_receiver_guard_condition_walk(statement->child, &final_attr_reads) &&
+               final_attr_reads <= 1;
+    }
 }
 
 static ASTNode *inline_build_block_expr(Context *context,
@@ -1652,9 +1672,12 @@ static int ast_inline_statement(Context *context,
                 /* This assignment is created after final type validation;
                  * the cloned callee target does not describe its new caller. */
                 ast_sttn(ret_rhs, ret_lhs);
-                ast_svtn(ret_assign, ret_lhs);
-                ast_rttp(ret_assign);
+            } else if (ret_lhs->value_dims == 0 && ret_rhs->value_dims == 0 &&
+                       ret_rhs->target_type == TP_UNKNOWN) {
+                ast_sttn(ret_rhs, ret_lhs);
             }
+            ast_svtn(ret_assign, ret_lhs);
+            ast_rttp(ret_assign);
 
             /* Aggregate caller locals can use the direct register-copy form.
              * A class attribute is receiver-owned storage, so keep the

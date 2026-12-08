@@ -31,18 +31,16 @@ main() .locals=7
    .srcstep 12 12 17 "inline_test_object_const_arg_mutation.crexx" 13 3 32 "  call value.setName(\"changed\")"
    .srcstep 8 8 33 "inline_test_object_const_arg_mutation.crexx" 13 8 13 "  call value.setName(\"changed\")"
    .traceevent "V" 6 "R" "O" "r" 0 8 8 0 "box" ""
-   copy r4,r0
-   .traceevent "A" 6 "R" "O" "r" 4 8 8 0 "§this" ""
+   .traceevent "A" 6 "R" "O" "r" 0 8 8 0 "§this" ""
    .srcstep 9 9 6 "inline_test_object_const_arg_mutation.crexx" 24 3 26 "  setName: method = .void"
-   .traceevent "V" 6 "R" "O" "r" 4 0 0 0 "§this" ""
-   checkinit r4
+   .traceevent "V" 6 "R" "O" "r" 0 0 0 0 "§this" ""
+   checkinit r0
    .srcstep 10 10 17 "inline_test_object_const_arg_mutation.crexx" 26 5 16 "    name = next"
    load r5,"changed"
    .traceevent "L" 4 "R" "S" "r" 5 10 10 0 "" ""
-   attrsets r4,1,r5
+   attrsets r0,1,r5
    .srcstep 11 11 6 "inline_test_object_const_arg_mutation.crexx" 13 8 32 "  call value.setName(\"changed\")"
-   .traceevent "V" 6 "R" "O" "r" 4 0 0 0 "§this" ""
-   copy r0,r4
+   .traceevent "V" 6 "R" "O" "r" 0 0 0 0 "§this" ""
    .srcstep 18 18 17 "inline_test_object_const_arg_mutation.crexx" 7 3 18 "  say box.getName()"
    .meta "inline_test_object_const_arg_mutation.main.box"="b" ".box" r0
    .srcstep 17 17 17 "inline_test_object_const_arg_mutation.crexx" 7 7 10 "  say box.getName()"
