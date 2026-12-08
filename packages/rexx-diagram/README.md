@@ -1408,14 +1408,22 @@ three routes sharing an arrow tip count as one arrival point.
 
 From the package directory, build the local command with the configured
 Debug toolchain. It uses the same Rexx/RXPA document and router as the
-examples. Command results go to stdout as JSON. `discover` lists arguments,
-edit fields, layout modes and objectives.
+examples. `discover` lists arguments, edit fields, layout modes and objectives
+as JSON. `guide` prints the review skill and explains when to use each diagram
+kind. Use `guide syntax KIND` to read the source reference with a working
+example, or add `--example` to copy only the source. Guide commands accept
+`--json` for structured output.
 
 ```sh
 cmake --build cmake-build-debug --target rexx_diagram_tools
 tool=./cmake-build-debug/bin/crexx-diagram
 slice=cmake-build-debug/slice
 "$tool" discover
+"$tool" guide kinds
+"$tool" guide skill
+"$tool" guide syntax swimlane
+"$tool" guide syntax swimlane --example > checkout.diagram
+"$tool" check checkout.diagram
 "$tool" render examples/print-proof.json proof-original
 "$tool" scan proof-original/diagram.svg
 "$tool" inspect proof-original/diagram.svg --path copy press --output copy-to-press.svg
@@ -1523,6 +1531,11 @@ the offset. A separate trial replays every suggested box move on the original
 and exposes the new caption occlusions. The gallery also renders the revised boxes with the watch connector
 centred, asks the inspector for a candidate, then passes that candidate through
 Level L and Rexx. Both sets of hints are linked beside the drawings.
+**LLM review iterations** starts again from the original, shows each source
+edit a fresh reviewer actually tried, and compares both watch caption
+placements with the original at equal magnification. The decision record
+drives a local replay. A new build renders the drawings and recalculates their
+ink measurements using the original reading profile.
 Networking, volumes and cluster provisioning are
 outside this workload trace. The upstream references describe the
 [Kubernetes components](https://kubernetes.io/docs/concepts/overview/components/)
@@ -1665,6 +1678,8 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC21 | Done (local slice) | At a 640 CSS pixel documentation width the scorecard detects undersized legacy assignment dots. Both revised Service delivery dots meet the existing 4-pixel minimum, retain their source attachment and contrast, and preserve the other relationships. Compare both enterprise views at equal width and identify remaining reading issues. |
 | AC22 | Done (local slice) | A reader can trace a workload through a public system architecture, select the scheduler in the overview, follow a placement decision and a retry in the detail, and return to the same component. Verify the editable sources, projected relationships, navigation and readability at documentation width against the upstream architecture. |
 | AC23 | Done (local slice) | At the stated display width, an LLM can identify which peer boxes drift from common guides, how size and gaps vary, and which type or paint roles differ. The inspector reports measured edit candidates. Compare two editable, semantically identical Kubernetes overviews, replay a proposed connector attachment and verify that reading and navigation survive the edit. |
+| AC24 | Done (local slice) | Give a fresh LLM the original Kubernetes overview and public inspector. Show its actual edit choices at one publication width, the outcome for the watch caption, and the effects on a second reading task. A reviewer can move a component relationship caption independently and remeasure the drawn ink. |
+| AC25 | Done (local slice) | Starting with the local command, a human or LLM can discover supported kinds and their purposes, read the review instructions, and retrieve syntax with a usable example for a chosen kind. Check catalogue coverage and a source round trip without consulting the checkout manually. |
 
 ## Implementation steps
 
@@ -1933,6 +1948,15 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
      Level L. Preserve existing automatic arrivals. Have the inspector
      propose a kubelet watch attachment, render the candidate, then verify
      that only its connector changed and the arrival hint cleared.
+   - **STEP08.10 — Done (local slice) (AC24).** Expose the native span caption offset through
+     the component language as `caption-offset RELATIONSHIP DX DY`. Level L
+     parses signed coordinates and Rexx resolves the relationship. Let the
+     reviewer select, try and retain edits from the original with the prior
+     revision withheld. Show each rendered trial at 640 CSS pixels with its
+     decision, relationship identities and measured readability trade-offs.
+   - **STEP08.11 — Done (local slice) (AC25).** Expose the owning selection catalogue, review
+     skill and language reference through the diagram command, preserving
+     its existing JSON discovery interface.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

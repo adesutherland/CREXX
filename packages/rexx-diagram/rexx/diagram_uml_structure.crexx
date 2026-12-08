@@ -52,6 +52,8 @@ build_structure: procedure = .string
   members = .int[]
   relationships = .int[]
   relationship_ids = .string[]
+  caption_offset_records = .int[]
+  caption_offset_ids = .string[]
   relationship_sources = .int[]
   relationship_targets = .int[]
   target_sides = .string[]
@@ -152,6 +154,11 @@ build_structure: procedure = .string
         if find_id(relationship_ids, id) > 0 then return "duplicate relationship '" || id || "'"
         relationship_ids[relationship_ids[0] + 1] = id
         relationships[relationships[0] + 1] = record
+      end
+      when command == "caption-offset" & kind == "component" then do
+        if find_id(caption_offset_ids, id) > 0 then return "duplicate caption-offset for '" || id || "'"
+        caption_offset_ids[caption_offset_ids[0] + 1] = id
+        caption_offset_records[caption_offset_records[0] + 1] = record
       end
       otherwise return "declaration '" || command || "' is invalid for " || kind
     end
@@ -305,6 +312,19 @@ build_structure: procedure = .string
     if dx = 0.0 & dy = 0.0 then return "relationship endpoints coincide"
     status = draw_relationship(document, word(line, 1), word(line, 2), ids[from_node], ids[to_node], label, sx, sy, tx, ty, dx, dy)
     if status \== "" then return status
+  end
+
+  do row = 1 to caption_offset_records[0]
+    line_number = caption_offset_records[row]
+    id = caption_offset_ids[row]
+    slot = find_id(relationship_ids, id)
+    if slot = 0 then return "unknown relationship '" || id || "'"
+    relation_line = source[relationships[slot]]
+    if word(relation_line, 1) == "realization" & words(relation_line) = 6 then
+      return "relationship '" || id || "' has no caption"
+    line = source[line_number]
+    if document.set_span_caption_offset(id, word(line, 3) as .float, word(line, 4) as .float) \= 0 then
+      return document.diagnostic().message()
   end
 
   line_number = header

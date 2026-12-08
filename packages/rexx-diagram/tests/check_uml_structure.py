@@ -212,6 +212,59 @@ def check_explicit_arrivals(vm, program, scratch):
         execute(vm, program, source, scratch / f"invalid-{token}", f"6:{len(prefix)+1}: ")
 
 
+def check_caption_offsets(vm, program, scratch):
+    header = "diagram 1 component\n"
+    declarations = (
+        "component a 0 0 Client\ninterface api 400 0 API\n"
+        "usage caption-offset a east api west@25\n"
+        "realization provided a east api west@75 caption-offset documentation\n"
+        "realization unlabelled a east api north\n"
+    )
+    source = scratch / "captions.uml"
+    source.write_text(header + declarations, encoding="utf-8")
+    output = scratch / "captions-original"
+    execute(vm, program, source, output)
+    original, original_svg = read_render(output)
+    source.write_text(
+        header + "caption-offset caption-offset 24 -12\n" + declarations + "caption-offset provided -8 16\n",
+        encoding="utf-8",
+    )
+    output = scratch / "captions-moved"
+    execute(vm, program, source, output)
+    moved, moved_svg = read_render(output)
+    assert moved["nodes"] == original["nodes"]
+    offsets = {"caption-offset": (24, -12), "provided": (-8, 16)}
+    assert [span["id"] for span in moved["spans"]] == [span["id"] for span in original["spans"]]
+    for before, after in zip(original["spans"], moved["spans"]):
+        identifier = before["id"]
+        if identifier not in offsets:
+            assert after == before, identifier
+            continue
+        dx, dy = offsets[identifier]
+        x, y = before["label_position"]
+        assert after == {**before, "caption_offset": [dx, dy], "label_position": [x + dx, y + dy]}, identifier
+        selector = f".//svg:g[@data-span-id='{identifier}']"
+        before_group = original_svg.find(selector, SVG)
+        after_group = moved_svg.find(selector, SVG)
+        assert after_group.find("svg:path", SVG).attrib == before_group.find("svg:path", SVG).attrib
+        caption = after_group.find("svg:text", SVG)
+        assert [float(caption.get(axis)) for axis in ("x", "y")] == [x + dx, y + dy]
+        assert caption.text == {"caption-offset": "«use»", "provided": "caption-offset documentation"}[identifier]
+
+    cases = {
+        "duplicate": ("caption-offset provided 1 0\ncaption-offset provided 2 0\n",
+                      "8: duplicate caption-offset for 'provided'"),
+        "unknown": ("caption-offset api 0 1\n", "7: unknown relationship 'api'"),
+        "unlabelled": ("caption-offset unlabelled 1 0\n", "7: relationship 'unlabelled' has no caption"),
+        "generated-mark": ("caption-offset provided/tip-left 1 0\n", "7:16: "),
+        "too-wide": ("caption-offset provided -10000 0\n", "7:25: "),
+        "decimal": ("caption-offset provided 0 2.5\n", "7:27: "),
+    }
+    for name, (tail, error) in cases.items():
+        source.write_text(header + declarations + tail, encoding="utf-8")
+        execute(vm, program, source, scratch / f"caption-{name}", error)
+
+
 def check_alternate_inputs(vm, program, scratch, original):
     operation = "+ recordReturnWithCondition(condition : String)"
     changed = scratch / "changed.uml"
@@ -303,6 +356,7 @@ def main(vm, program, examples, output):
     with tempfile.TemporaryDirectory(prefix="uml-structure-", dir=output) as directory:
         check_interface_arrivals(vm, program, Path(directory))
         check_explicit_arrivals(vm, program, Path(directory))
+        check_caption_offsets(vm, program, Path(directory))
         check_alternate_inputs(vm, program, Path(directory), geometries["class"])
     print("RXDIAGRAM_UML_STRUCTURE_OK")
 

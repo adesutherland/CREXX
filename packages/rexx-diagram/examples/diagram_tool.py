@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Read, inspect and revise cREXX diagrams locally. Commands write JSON to stdout."""
+"""Author, inspect and revise cREXX diagrams locally. Use guide for authoring and review instructions."""
 
 import argparse
 import json
 import sys
 
 import diagram_edits
+import diagram_guide
 import diagram_improve
 import diagram_reading
 import diagram_scan
@@ -15,7 +16,7 @@ import diagram_uml
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, prog="crexx-diagram")
     commands = parser.add_subparsers(dest="command", required=True)
-    for module in (diagram_scan, diagram_edits, diagram_reading, diagram_improve, diagram_uml):
+    for module in (diagram_scan, diagram_edits, diagram_reading, diagram_improve, diagram_uml, diagram_guide):
         module.bind(commands)
     describe = commands.add_parser("discover", help="List commands, parameters and edit examples as JSON.")
 
@@ -43,7 +44,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         result = args.handler(args)
-        print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+        if isinstance(result, str):
+            sys.stdout.write(result)
+        else:
+            print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
     except (OSError, ValueError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 1

@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 from business_gallery import draw
 from diagram_reading import reading_hints
+from kubernetes_iterations import render_review
 
 
 SVG = "{http://www.w3.org/2000/svg}"
@@ -130,6 +131,7 @@ A failed attempt after reservation runs Unreserve callbacks before retry. Queue 
                       'Check stroke-contrast findings against the visible triangle where its sides and shaft meet.')
     if overview:
         nav += '<a href="composition.html">Compare overview layouts</a>'
+        nav += '<a href="iterations.html">LLM review iterations</a>'
     heading = "overview" if overview else "placement"
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{title} · Kubernetes</title><style>{STYLE}</style></head>
@@ -328,6 +330,7 @@ def generate(tool, target):
                 (directory / page).write_text(render_page(slug, directory, outputs, scores[slug]), encoding="utf-8")
         accepted_source.unlink()
         (directory / "composition.html").write_text(compare_layouts(directory, scores, hint), encoding="utf-8")
+        render_review(tool, directory, sources, scores["overview-before"], assess_column, STYLE)
         for path in directory.rglob("*"):
             if path.is_file():
                 destination = target / path.relative_to(directory)

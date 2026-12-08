@@ -1,0 +1,49 @@
+{
+  "task": "Follow a Deployment from kubectl through the Kubernetes API to a worker. Where does kubelet learn which Pods to run?",
+  "first_read": "The central API and the worker row are easy to find. On the diagonal up from kubelet, the dashed stroke passes through the words “watch assigned Pods”.",
+  "secondary_read": "The reviewer also traced kube-apiserver through the etcd API to storage, and kubelet through CRI to the container runtime. The selected captions leave both routes readable.",
+  "selected": "05-clear-primary-captions",
+  "caption_alternative": "04-watch-caption-below",
+  "trials": [
+    {
+      "id": "01-watch-arrival",
+      "title": "1. Move the watch arrow tip",
+      "parent": "original",
+      "decision": "Rejected",
+      "reason": "The inspector suggested a shorter approach to the API. Moving the tip shortens the route, but the dashes still cross the caption. The reviewer returned to the original.",
+      "declarations": ["usage watch-pods kubelet north kubernetes-api south@70 watch assigned Pods"]
+    },
+    {
+      "id": "02-equal-interface-gaps",
+      "title": "2. Equalise the storage and worker gaps",
+      "parent": "original",
+      "decision": "Rejected",
+      "reason": "Even gaps squeeze the labelled sides of the interfaces. The ends of “persist API state” and “request start” disappear under boxes. The longer gaps in the original serve the reading task.",
+      "declarations": ["interface etcd-api 266 0 etcd API", "interface cri 279 429 CRI"]
+    },
+    {
+      "id": "03-watch-caption-above",
+      "title": "3. Put the watch caption above its line",
+      "parent": "original",
+      "decision": "Kept",
+      "reason": "The opening words sit beside the diagonal, and the dashed line can be followed continuously from kubelet to the API.",
+      "declarations": ["caption-offset watch-pods 17 -34"]
+    },
+    {
+      "id": "04-watch-caption-below",
+      "title": "4. Try the other side",
+      "parent": "original",
+      "decision": "Alternative set aside",
+      "reason": "This side also clears the stroke. The opening words are farther from the connector and closer to the worker row. At reading size the reviewer preferred trial 3.",
+      "declarations": ["caption-offset watch-pods -24 48"]
+    },
+    {
+      "id": "05-clear-primary-captions",
+      "title": "5. Clear the other two workload captions",
+      "parent": "03-watch-caption-above",
+      "decision": "Selected",
+      "reason": "Starting from trial 3, move “create Pods” and “apply Deployment” clear of their own dashes. Each caption stays with its connector, and the secondary storage and runtime paths remain easy to trace.",
+      "declarations": ["caption-offset reconcile-workload 13 -24", "caption-offset submit-deployment -4 -8"]
+    }
+  ]
+}

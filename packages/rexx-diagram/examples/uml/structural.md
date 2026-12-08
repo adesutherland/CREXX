@@ -43,6 +43,14 @@ If an automatic position coincides with an explicit tip, the automatic tip
 moves to the middle of the free interval immediately before that position,
 keeping the automatic tips in order.
 
+Use `caption-offset RELATIONSHIP DX DY` to move a component relationship's
+caption from its default position in whole points. For example,
+`caption-offset watch 24 -12` moves the caption 24 points right and 12 points
+up. Use the same coordinate syntax as for positioned elements. An offset may
+precede or follow the relationship declaration and can appear once per
+relationship. A usage caption always includes `«use»`. A realization needs
+an explicit label to have a caption. The offset moves only the caption.
+
 Each `structure` fits around one or more of its `part` elements. A part's
 label needs a role and type separated by a colon. Class, deployment and
 stereotype compartment rows use the owning element's ID and display the

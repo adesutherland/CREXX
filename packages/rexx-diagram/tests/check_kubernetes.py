@@ -38,18 +38,19 @@ class Page(HTMLParser):
 
 
 def check_links(root):
-    pages = {name: Page(root / name) for name in ("index.html", "scheduler.html", "composition.html")}
+    pages = {name: Page(root / name) for name in ("index.html", "scheduler.html", "composition.html", "iterations.html")}
     link = pages["index.html"].scheduler_link
     require(link and link.get("href") == "scheduler.html#placement" and link.get("aria-label")
             and link.get("tabindex") == "0", "The drawn scheduler must be an accessible link to its detail")
     require("index.html#scheduler" in pages["scheduler.html"].links, "Missing return link to the component")
-    for page in pages.values():
+    for filename, page in pages.items():
         for href in page.links:
             url = urlsplit(href)
             if not url.scheme:
-                require((root / url.path).is_file(), f"Missing local file {href}")
+                target = url.path or filename
+                require((root / target).is_file(), f"Missing local file {href}")
                 if url.fragment:
-                    require(url.path in pages and url.fragment in pages[url.path].ids, f"Missing location {href}")
+                    require(target in pages and url.fragment in pages[target].ids, f"Missing location {href}")
 
 
 def geometry(root, slug):
@@ -139,6 +140,31 @@ def check_composition(root):
     assert not any(p["kind"] == "interface-arrival" and p["relationship"] == "watch-pods" for p in hints[2])
 
 
+def check_reader_iterations(root):
+    record = json.loads((Path(__file__).resolve().parents[1] / "examples/kubernetes/reader-edits.json").read_text())
+    original = geometry(root, "overview-before")
+    selected = geometry(root, "reader/" + record["selected"])
+    baseline = json.loads((root / "overview-before/score-640.json").read_text())
+    original_ink = next(c["evidence"] for c in baseline["checks"]
+                        if c["id"] == "span:watch-pods" and c["metric"] == "glyph-visible")
+    assert any(hit["route"] == "watch-pods" for hit in original_ink["route_contacts"])
+    for trial in record["trials"]:
+        slug = "reader/" + trial["id"]
+        layout = geometry(root, slug)
+        for kind, keys in (("nodes", ("id", "shape", "label")),
+                           ("spans", ("id", "source", "target", "line", "head", "label"))):
+            assert [[row[k] for k in keys] for row in layout[kind]] == [[row[k] for k in keys] for row in original[kind]]
+        score = json.loads((root / slug / "score-640.json").read_text())
+        assert score["display"]["width_px"] == 640 and score["profile"] == baseline["profile"]
+        if trial["id"] == record["selected"]:
+            labels = [c["evidence"] for c in score["checks"] if c["id"].startswith("span:") and c["metric"] == "glyph-visible"]
+            assert labels and all(detail["route_contacts"] == [] and detail["painted_fraction"] == 1 for detail in labels)
+    assert original["nodes"] == selected["nodes"]
+    for a, b in zip(original["spans"], selected["spans"]):
+        assert {k: v for k, v in a.items() if k not in ("label_position", "caption_offset")} == {
+            k: v for k, v in b.items() if k not in ("label_position", "caption_offset")}
+
+
 def check_display(root):
     for slug in ("overview-before", "overview-centred", "overview", "scheduler"):
         score = json.loads((root / slug / "score-640.json").read_text(encoding="utf-8"))
@@ -155,4 +181,5 @@ if __name__ == "__main__":
     check_activity(target)
     check_links(target)
     check_composition(target)
+    check_reader_iterations(target)
     check_display(target)

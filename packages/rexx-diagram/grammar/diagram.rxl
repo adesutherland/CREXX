@@ -59,6 +59,7 @@ component: token
 interface: token
 usage: token
 realization: token
+caption_offset: token
 composite_structure: token
 structure: token
 part: token
@@ -200,6 +201,7 @@ scan: lexer input utf8
   interface.lex: rule = 'interface' then emit interface
   usage.lex: rule = 'usage' then emit usage
   realization.lex: rule = 'realization' then emit realization
+  caption_offset.lex: rule = 'caption-offset' then emit caption_offset
   composite_structure.lex: rule = 'composite-structure' then emit composite_structure
   structure.lex: rule = 'structure' then emit structure
   part.lex: rule = 'part' then emit part
@@ -312,6 +314,7 @@ parse: parser start document backend ll1
   component_body: rule = end_of_line trivia (component_statement end_of_line trivia)*
   component_statement: rule = (component | interface) positioned
     | (usage | realization) identifier identifier side identifier component_target_side label?
+    | caption_offset identifier coordinate coordinate
   composite_body: rule = end_of_line trivia (composite_statement end_of_line trivia)*
   composite_statement: rule = structure identifier label | part identifier coordinate coordinate identifier label
     | connector explicit_relation
@@ -385,7 +388,7 @@ parse: parser start document backend ll1
   keyword: rule = diagram | graph | object | sequence | uml | theme | paint | routing | square | rounded | flowing
     | compact | adaptive | node | container | inside | edge | head | none | filled | open | place | pin | above
     | participant | activations | on | call | reply | class | layout | auto | attribute | operation | association
-    | generalization | component | interface | usage | realization | composite_structure | structure | part | connector
+    | generalization | component | interface | usage | realization | caption_offset | composite_structure | structure | part | connector
     | deployment | device | environment | deployed | communication | package | import | access | profile
     | stereotype | metaclass | tag | apply | extension | north | east | south | west | use_case | system | actor
     | include | extend | activity | initial | action | decision | merge | final | flow | route | straight | elbow | curved

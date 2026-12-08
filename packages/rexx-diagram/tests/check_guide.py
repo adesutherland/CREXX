@@ -1,0 +1,67 @@
+"""Check that the configured command teaches diagram selection and source authoring."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+def check(tool, scratch):
+    def invoke(*args):
+        return subprocess.run([tool, *args], cwd=scratch, check=True, capture_output=True, text=True, timeout=20).stdout
+
+    assert "guide" in invoke("--help")
+    discovery = json.loads(invoke("discover"))
+    assert discovery["version"] == 1 and "edit_fields" in discovery
+    assert all(topic in discovery["commands"]["guide"] for topic in ("skill", "kinds", "syntax"))
+
+    guide = json.loads(invoke("guide", "--json"))
+    entries = guide["kinds"]
+    catalogue = json.loads(invoke("guide", "kinds", "--json"))
+    assert json.loads(invoke("guide", "--json", "kinds")) == catalogue
+    assert entries == catalogue["kinds"] and catalogue["selection_questions"]
+    skill = invoke("guide", "skill")
+    assert skill == guide["skill"]["markdown"] and "name: crexx-diagram-review" in skill
+    assert "crexx-diagram brief" in skill and "intended size" in skill
+    assert skill in invoke("guide")
+    templates = {"swot", "five-forces", "pestle", "ansoff", "bcg"}
+    expected = {*discovery["uml_kinds"], *discovery["business_kinds"], "graph", "swimlane",
+                *(f"strategy-{template}" for template in templates)}
+    assert set(entries) == expected
+    catalogue_text = invoke("guide", "kinds")
+    for selector, entry in entries.items():
+        assert f"`{selector}`" in catalogue_text and entry["choose_when"] in catalogue_text
+        guide_for_kind = json.loads(invoke("guide", "syntax", selector, "--json"))
+        source = guide_for_kind["example"]["source"]
+        lines = source.splitlines()
+        kind = entry["source_kind"]
+        assert guide_for_kind["selector"] == selector and guide_for_kind["source_kind"] == kind
+        assert lines[0] == guide_for_kind["header"] == f"diagram 1 {kind}"
+        assert guide_for_kind["reference"]["markdown"].strip()
+        assert "Source conventions" in guide_for_kind["conventions"]["markdown"]
+        if "template" in entry:
+            assert f"template {entry['template']}" in lines
+        if selector == "swimlane":
+            assert "layout auto" in lines and any(line.startswith("lane ") for line in lines)
+
+    text = invoke("guide", "syntax", "swimlane")
+    assert "inside NODE LANE" in text and "## Working example" in text
+    sample = invoke("guide", "syntax", "swimlane", "--example")
+    assert sample.rstrip() in text
+    source_path = scratch / "checkout.diagram"
+    source_path.write_text(sample, encoding="utf-8")
+    assert json.loads(invoke("check", source_path))["syntax"] == "valid"
+    drawing = json.loads(invoke("draw", source_path, "rendered"))
+    assert drawing["kind"] == "activity" and (scratch / drawing["svg"]).is_file()
+
+    for args, message in (((), "required"), (("unsupported",), "Unknown diagram kind")):
+        result = subprocess.run([tool, "guide", "syntax", *args], cwd=scratch, capture_output=True, text=True, timeout=20)
+        assert result.returncode and message in result.stderr and not result.stdout
+
+
+if __name__ == "__main__":
+    tool = Path(sys.argv[1]).resolve()
+    with TemporaryDirectory() as work:
+        check(tool, Path(work))
+    print("RXDIAGRAM_GUIDE_OK")
