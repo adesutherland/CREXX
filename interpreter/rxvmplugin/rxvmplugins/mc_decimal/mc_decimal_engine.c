@@ -78,6 +78,78 @@ static const uint64_t MC_POW10_U64[20] = {
     10000000000000000000ULL
 };
 
+static const char MC_DEC_PAIR[200] = {
+    '0','0','0','1','0','2','0','3','0','4','0','5','0','6','0','7','0','8','0','9',
+    '1','0','1','1','1','2','1','3','1','4','1','5','1','6','1','7','1','8','1','9',
+    '2','0','2','1','2','2','2','3','2','4','2','5','2','6','2','7','2','8','2','9',
+    '3','0','3','1','3','2','3','3','3','4','3','5','3','6','3','7','3','8','3','9',
+    '4','0','4','1','4','2','4','3','4','4','4','5','4','6','4','7','4','8','4','9',
+    '5','0','5','1','5','2','5','3','5','4','5','5','5','6','5','7','5','8','5','9',
+    '6','0','6','1','6','2','6','3','6','4','6','5','6','6','6','7','6','8','6','9',
+    '7','0','7','1','7','2','7','3','7','4','7','5','7','6','7','7','7','8','7','9',
+    '8','0','8','1','8','2','8','3','8','4','8','5','8','6','8','7','8','8','8','9',
+    '9','0','9','1','9','2','9','3','9','4','9','5','9','6','9','7','9','8','9','9'
+};
+
+/* Write exact `digits` (1..18) ASCII decimal digits of `val` into `dst[0..digits-1]`. */
+static inline void mc_format_u64_digits(char *dst, uint64_t val, int digits) {
+    int pos = digits;
+    while (pos >= 2) {
+        uint64_t q = val / 100ULL;
+        uint32_t r2 = (uint32_t)(val - q * 100ULL) * 2u;
+        val = q;
+        pos -= 2;
+        dst[pos]     = MC_DEC_PAIR[r2];
+        dst[pos + 1] = MC_DEC_PAIR[r2 + 1u];
+    }
+    if (pos == 1) {
+        dst[0] = (char)('0' + (unsigned)val);
+    }
+}
+
+/* Format signed integer exponent (|e| <= 999999999) after 'e'/'E' into dst, returning end ptr. */
+static inline char *mc_format_exp_suffix(char *dst, int32_t e, char exp_ch) {
+    *dst++ = exp_ch;
+    uint32_t u;
+    if (e < 0) {
+        *dst++ = '-';
+        u = (uint32_t)(-e);
+    } else {
+        *dst++ = '+';
+        u = (uint32_t)e;
+    }
+    if (u < 10u) {
+        *dst++ = (char)('0' + u);
+        return dst;
+    }
+    if (u < 100u) {
+        uint32_t r2 = u * 2u;
+        *dst++ = MC_DEC_PAIR[r2];
+        *dst++ = MC_DEC_PAIR[r2 + 1u];
+        return dst;
+    }
+    char tmp[12];
+    int n = 0;
+    while (u >= 100u) {
+        uint32_t q = u / 100u;
+        uint32_t r2 = (u - q * 100u) * 2u;
+        u = q;
+        tmp[n++] = MC_DEC_PAIR[r2 + 1u];
+        tmp[n++] = MC_DEC_PAIR[r2];
+    }
+    if (u >= 10u) {
+        uint32_t r2 = u * 2u;
+        *dst++ = MC_DEC_PAIR[r2];
+        *dst++ = MC_DEC_PAIR[r2 + 1u];
+    } else {
+        *dst++ = (char)('0' + u);
+    }
+    while (n > 0) {
+        *dst++ = tmp[--n];
+    }
+    return dst;
+}
+
 #if MC_HAS_UINT128
 #define MC_U128_MUL10_19(hi_) (((mc_u128)(hi_)) * ((mc_u128)10000000000000000000ULL))
 static const mc_u128 MC_POW10_U128[39] = {
@@ -413,7 +485,9 @@ static inline size_t required_string_size_ctx(const decContext *context, const v
             }
         }
     }
-    return digits > SIZE_MAX - 14u ? SIZE_MAX : digits + 14u;
+    /* Simple format can expand up to (context->digits - 1) trailing zeros after
+     * `digits` coefficient digits (e.g. 25E+8 -> "2500000000", or 34 digits + 33 zeros). */
+    return digits > (SIZE_MAX - 16u) / 2u ? SIZE_MAX : digits * 2u + 16u;
 }
 
 static size_t getRequiredStringSize(decplugin *plugin, const value *number) {
@@ -425,6 +499,148 @@ size_t rxvm_mc_required_string_size(decplugin *plugin, const value *number) {
     return required_string_size_ctx(context, number);
 }
 
+/* Single-pass 2-digit-LUT DTOS formatter for inline 62-bit fast decimals. */
+static size_t mc_fast_to_string_len(decplugin *plugin, const decContext *context,
+                                    const value *number, char *string) {
+    uint64_t c = number->dec_fast_coeff;
+    int32_t exp = (int32_t)number->dec_fast_exp;
+    int digits = (int)number->dec_fast_digits;
+    int neg = (number->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u;
+    int32_t precision = context->digits;
+    char *out = string;
+
+    /* Ultra-hot path: integer exponent == 0 within active precision. */
+    if (exp == 0 && digits <= precision) {
+        if (neg) *out++ = '-';
+        mc_format_u64_digits(out, c, digits);
+        out += digits;
+        *out = '\0';
+        return (size_t)(out - string);
+    }
+
+    /* Equivalent of decNumberNormalize(number, number, context):
+     * 1) Round to context->digits if stored value came from a wider precision.
+     * 2) Strip all trailing zeros (0.00 -> coeff=0, digits=1, exp=0; sign preserved). */
+    if (digits > precision) {
+        uint64_t rc;
+        int rd;
+        int32_t re;
+        mc_round_u64(c, digits, (int)precision,
+                     context->round == DEC_ROUND_HALF_EVEN, exp,
+                     &rc, &rd, &re);
+        c = rc;
+        digits = rd;
+        exp = re;
+    }
+    if (c == 0ULL) {
+        if (neg) *out++ = '-';
+        *out++ = '0';
+        *out = '\0';
+        return (size_t)(out - string);
+    }
+    if ((c & 1ULL) == 0ULL) {
+        while (digits > 1) {
+            uint64_t q = c / 100ULL;
+            if (q * 100ULL == c && digits > 2) {
+                c = q;
+                exp += 2;
+                digits -= 2;
+                continue;
+            }
+            uint64_t q1 = c / 10ULL;
+            if (q1 * 10ULL != c) break;
+            c = q1;
+            exp += 1;
+            digits -= 1;
+        }
+    }
+
+    if (exp == 0) {
+        if (neg) *out++ = '-';
+        mc_format_u64_digits(out, c, digits);
+        out += digits;
+        *out = '\0';
+        return (size_t)(out - string);
+    }
+
+    int32_t pre = digits + exp;
+    /* Plain fixed-point fractional format (e.g. 123.45, 0.123456, 0.00000123). */
+    if (exp < 0 && pre >= -5) {
+        char dig[20];
+        mc_format_u64_digits(dig, c, digits);
+        if (neg) *out++ = '-';
+        if (pre > 0) {
+            memcpy(out, dig, (size_t)pre);
+            out += pre;
+            *out++ = '.';
+            size_t rem = (size_t)(digits - pre);
+            memcpy(out, dig + pre, rem);
+            out += rem;
+        } else {
+            *out++ = '0';
+            *out++ = '.';
+            int zeros = -pre;
+            for (int i = 0; i < zeros; ++i) *out++ = '0';
+            memcpy(out, dig, (size_t)digits);
+            out += digits;
+        }
+        *out = '\0';
+        return (size_t)(out - string);
+    }
+
+    /* Simple integer expansion when 0 < exp <= precision - 1 (e.g. 25E+8 -> "2500000000"). */
+    if (exp > 0 && exp <= precision - 1) {
+        if (neg) *out++ = '-';
+        mc_format_u64_digits(out, c, digits);
+        out += digits;
+        memset(out, '0', (size_t)exp);
+        out += exp;
+        *out = '\0';
+        return (size_t)(out - string);
+    }
+
+    /* Exponential notation (SCIENTIFIC or ENGINEERING). */
+    const numeric_context *nc = plugin->num_context;
+    numeric_form form = nc ? nc->form : DEFAULT_NUMERIC_FORM;
+    case_type casetype = nc ? nc->casetype : DEFAULT_NUMERIC_CASE;
+    char dig[20];
+    mc_format_u64_digits(dig, c, digits);
+
+    int32_t sci_e = exp + digits - 1;
+    int int_digits = 1;
+    if (form == NUMERIC_FORM_ENGINEERING && sci_e != 0) {
+        int32_t adj;
+        if (sci_e < 0) {
+            adj = (-sci_e) % 3;
+            if (adj != 0) adj = 3 - adj;
+        } else {
+            adj = sci_e % 3;
+        }
+        sci_e -= adj;
+        int_digits += (int)adj;
+    }
+
+    if (neg) *out++ = '-';
+    if (int_digits < digits) {
+        memcpy(out, dig, (size_t)int_digits);
+        out += int_digits;
+        *out++ = '.';
+        size_t rem = (size_t)(digits - int_digits);
+        memcpy(out, dig + int_digits, rem);
+        out += rem;
+    } else {
+        memcpy(out, dig, (size_t)digits);
+        out += digits;
+        for (int z = digits; z < int_digits; ++z) *out++ = '0';
+    }
+    if (sci_e != 0) {
+        char exp_ch = (casetype == CASE_LOWER) ? 'e' : 'E';
+        out = mc_format_exp_suffix(out, sci_e, exp_ch);
+    }
+    *out = '\0';
+    return (size_t)(out - string);
+}
+
 static size_t decNumberToCREXXString_len(decplugin *plugin, decContext *context,
                                          decNumber *number, char *buffer) {
     numeric_context *num_context = plugin->num_context;
@@ -432,8 +648,6 @@ static size_t decNumberToCREXXString_len(decplugin *plugin, decContext *context,
     case_type casetype = num_context ? num_context->casetype : DEFAULT_NUMERIC_CASE;
 
     #define LOWER_THRESHOLD (-5)
-    #define CONVERSION_BUFFER_LEN 100
-    char conversion_buffer[CONVERSION_BUFFER_LEN];
 
     int32_t exponent;
     int32_t precision = context->digits;
@@ -451,24 +665,20 @@ static size_t decNumberToCREXXString_len(decplugin *plugin, decContext *context,
     exponent = number->exponent;
 
     if (exponent >= LOWER_THRESHOLD && exponent <= upper_threshold) {
-        size_t bufferSize = (size_t)context->digits + 14u;
-        if (bufferSize > CONVERSION_BUFFER_LEN) {
-            char *temp_buffer = (char *)malloc(bufferSize);
-            if (!temp_buffer) {
-                RX_PANIC_OOM("malloc mc_decimal format buffer", bufferSize, "decimal format");
-            }
-            if (form == NUMERIC_FORM_ENGINEERING)
-                decNumberToEngString(number, temp_buffer);
-            else
-                decNumberToString(number, temp_buffer);
-            plugin->number_to_simple_format(temp_buffer, buffer);
-            free(temp_buffer);
+        if (exponent <= 0) {
+            /* pre = digits + exponent >= -4 >= -5: decNumberToString directly emits plain fixed-point! */
+            decNumberToString(number, buffer);
+            return strlen(buffer);
         } else {
-            if (form == NUMERIC_FORM_ENGINEERING)
-                decNumberToEngString(number, conversion_buffer);
-            else
-                decNumberToString(number, conversion_buffer);
-            plugin->number_to_simple_format(conversion_buffer, buffer);
+            /* 0 < exponent <= precision - 1: emit pure integer digits + `exponent` trailing zeros! */
+            int32_t saved_exp = number->exponent;
+            number->exponent = 0;
+            decNumberToString(number, buffer);
+            number->exponent = saved_exp;
+            size_t base_len = strlen(buffer);
+            memset(buffer + base_len, '0', (size_t)exponent);
+            buffer[base_len + (size_t)exponent] = '\0';
+            return base_len + (size_t)exponent;
         }
     } else {
         if (form == NUMERIC_FORM_ENGINEERING)
@@ -492,8 +702,108 @@ static size_t decNumberToCREXXString_len(decplugin *plugin, decContext *context,
     return (size_t)(p - buffer);
 }
 
+/* Single-scan ASCII parser into inline 62-bit fast decimal for context->digits <= 18.
+ * Returns 1 on fast parse success, 0 to fall back to decNumberFromString (for >19 sig digits,
+ * extreme exponents, NaN/Inf, or syntax errors). */
+static inline int mc_try_fast_parse_value(const decContext *context, const char *str,
+                                          value *result) {
+    int p = (int)context->digits;
+    if (p > MC_FAST_MAX_DIGITS || !str) return 0;
+
+    const unsigned char *s = (const unsigned char *)str;
+    int neg = 0;
+    if (*s == '-') {
+        neg = 1;
+        s++;
+    } else if (*s == '+') {
+        s++;
+    }
+    if (*s == '\0') return 0;
+
+    uint64_t coeff = 0ULL;
+    int sig_digits = 0;
+    int frac_digits = 0;
+    int seen_dot = 0;
+    int has_digit = 0;
+
+    for (;; s++) {
+        unsigned int d = (unsigned int)(*s) - (unsigned int)'0';
+        if (d <= 9u) {
+            has_digit = 1;
+            if (seen_dot) frac_digits++;
+            if (coeff == 0ULL && d == 0u) {
+                continue;
+            }
+            if (sig_digits >= 19) {
+                /* Fall back to decNumberFromString for 20+ significant-digit inputs. */
+                return 0;
+            }
+            coeff = coeff * 10ULL + (uint64_t)d;
+            sig_digits++;
+            continue;
+        }
+        if (*s == '.' && !seen_dot) {
+            seen_dot = 1;
+            continue;
+        }
+        break;
+    }
+
+    if (!has_digit) return 0;
+
+    int32_t exp_val = 0;
+    if (*s != '\0') {
+        if (*s != 'e' && *s != 'E') return 0;
+        s++;
+        int nege = 0;
+        if (*s == '-') {
+            nege = 1;
+            s++;
+        } else if (*s == '+') {
+            s++;
+        }
+        unsigned int ed = (unsigned int)(*s) - (unsigned int)'0';
+        if (ed > 9u) return 0;
+        do {
+            if (exp_val <= 20000) {
+                exp_val = exp_val * 10 + (int32_t)ed;
+            }
+            s++;
+            ed = (unsigned int)(*s) - (unsigned int)'0';
+        } while (ed <= 9u);
+        if (*s != '\0') return 0;
+        if (exp_val > 20000) return 0;
+        if (nege) exp_val = -exp_val;
+    }
+
+    if (frac_digits > 20000) return 0;
+    int32_t final_exp = exp_val - (int32_t)frac_digits;
+    if (final_exp < -MC_FAST_SAFE_EXP || final_exp > MC_FAST_SAFE_EXP) return 0;
+
+    if (coeff == 0ULL) {
+        mc_store_fast(result, 0ULL, final_exp, 1, neg);
+        return 1;
+    }
+    if (sig_digits <= p) {
+        mc_store_fast(result, coeff, final_exp, sig_digits, neg);
+        return 1;
+    }
+    uint64_t rc;
+    int rd;
+    int32_t re;
+    mc_round_u64(coeff, sig_digits, p, context->round == DEC_ROUND_HALF_EVEN,
+                 final_exp, &rc, &rd, &re);
+    if (re < -MC_FAST_SAFE_EXP || re > MC_FAST_SAFE_EXP) return 0;
+    mc_store_fast(result, rc, re, rd, neg);
+    return 1;
+}
+
 static void decimalFromString_impl(decplugin *plugin, decContext *context,
                                    value *result, const char *string) {
+    if (mc_try_fast_parse_value(context, string, result)) {
+        clear_signal_fast(plugin);
+        return;
+    }
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         decNumber stack_dn;
         decNumberFromString(&stack_dn, string, context);
@@ -516,16 +826,15 @@ void rxvm_mc_from_string(decplugin *plugin, value *result, const char *string) {
 
 static size_t decimalToString_impl(decplugin *plugin, decContext *context,
                                    const value *number, char *string) {
-    decNumber fast_buf;
-    decNumber *dn;
-    size_t len;
-
     clear_signal_fast(plugin);
 
     if (number->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
-        mc_fast_to_decNumber(number, &fast_buf);
-        dn = &fast_buf;
-    } else if (number->decimal_value && rxvm_value_heap_decimal_length(number) != 0u) {
+        return mc_fast_to_string_len(plugin, context, number, string);
+    }
+
+    decNumber *dn;
+    size_t len;
+    if (number->decimal_value && rxvm_value_heap_decimal_length(number) != 0u) {
         dn = (decNumber *)number->decimal_value;
     } else {
         memcpy(string, "nan", 4);
@@ -985,17 +1294,12 @@ void rxvm_mc_add_lit(decplugin *plugin, value *result, const value *op1, const c
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        decNumber lit_dn;
-        decNumberFromString(&lit_dn, lit, context);
-        if (!(context->status & DEC_Errors)) {
-            context->status = 0;
-            mc_store_decNumber(plugin, &lit_val, &lit_dn);
-            if ((lit_val.dec_fast_flags & RXVM_DEC_FAST_ACTIVE) &&
-                mc_try_fast_add_sub(plugin, context, result, op1, &lit_val, 0)) {
-                return;
-            }
+        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+            mc_try_fast_add_sub(plugin, context, result, op1, &lit_val, 0)) {
+            return;
         }
-        decNumber b1, br;
+        decNumber lit_dn, b1, br;
+        decNumberFromString(&lit_dn, lit, context);
         const decNumber *lhs = mc_get_decNumber(op1, &b1);
         decNumberAdd(&br, lhs, &lit_dn, context);
         mc_store_decNumber(plugin, result, &br);
@@ -1027,17 +1331,12 @@ void rxvm_mc_sub_lit(decplugin *plugin, value *result, const value *op1, const c
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        decNumber lit_dn;
-        decNumberFromString(&lit_dn, lit, context);
-        if (!(context->status & DEC_Errors)) {
-            context->status = 0;
-            mc_store_decNumber(plugin, &lit_val, &lit_dn);
-            if ((lit_val.dec_fast_flags & RXVM_DEC_FAST_ACTIVE) &&
-                mc_try_fast_add_sub(plugin, context, result, op1, &lit_val, 1)) {
-                return;
-            }
+        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+            mc_try_fast_add_sub(plugin, context, result, op1, &lit_val, 1)) {
+            return;
         }
-        decNumber b1, br;
+        decNumber lit_dn, b1, br;
+        decNumberFromString(&lit_dn, lit, context);
         const decNumber *lhs = mc_get_decNumber(op1, &b1);
         decNumberSubtract(&br, lhs, &lit_dn, context);
         mc_store_decNumber(plugin, result, &br);
@@ -1057,17 +1356,12 @@ void rxvm_mc_rsub_lit(decplugin *plugin, value *result, const char *lit, const v
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        decNumber lit_dn;
-        decNumberFromString(&lit_dn, lit, context);
-        if (!(context->status & DEC_Errors)) {
-            context->status = 0;
-            mc_store_decNumber(plugin, &lit_val, &lit_dn);
-            if ((lit_val.dec_fast_flags & RXVM_DEC_FAST_ACTIVE) &&
-                mc_try_fast_add_sub(plugin, context, result, &lit_val, op2, 1)) {
-                return;
-            }
+        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+            mc_try_fast_add_sub(plugin, context, result, &lit_val, op2, 1)) {
+            return;
         }
-        decNumber b2, br;
+        decNumber lit_dn, b2, br;
+        decNumberFromString(&lit_dn, lit, context);
         const decNumber *rhs = mc_get_decNumber(op2, &b2);
         decNumberSubtract(&br, &lit_dn, rhs, context);
         mc_store_decNumber(plugin, result, &br);
@@ -1168,17 +1462,12 @@ void rxvm_mc_mul_lit(decplugin *plugin, value *result, const value *op1, const c
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        decNumber lit_dn;
-        decNumberFromString(&lit_dn, lit, context);
-        if (!(context->status & DEC_Errors)) {
-            context->status = 0;
-            mc_store_decNumber(plugin, &lit_val, &lit_dn);
-            if ((lit_val.dec_fast_flags & RXVM_DEC_FAST_ACTIVE) &&
-                mc_try_fast_mul(plugin, context, result, op1, &lit_val)) {
-                return;
-            }
+        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+            mc_try_fast_mul(plugin, context, result, op1, &lit_val)) {
+            return;
         }
-        decNumber b1, br;
+        decNumber lit_dn, b1, br;
+        decNumberFromString(&lit_dn, lit, context);
         const decNumber *lhs = mc_get_decNumber(op1, &b1);
         decNumberMultiply(&br, lhs, &lit_dn, context);
         mc_store_decNumber(plugin, result, &br);
@@ -1367,17 +1656,12 @@ void rxvm_mc_div_lit(decplugin *plugin, value *result, const value *op1, const c
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        decNumber lit_dn;
-        decNumberFromString(&lit_dn, lit, context);
-        if (!(context->status & DEC_Errors)) {
-            context->status = 0;
-            mc_store_decNumber(plugin, &lit_val, &lit_dn);
-            if ((lit_val.dec_fast_flags & RXVM_DEC_FAST_ACTIVE) &&
-                mc_try_fast_div(plugin, context, result, op1, &lit_val)) {
-                return;
-            }
+        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+            mc_try_fast_div(plugin, context, result, op1, &lit_val)) {
+            return;
         }
-        decNumber b1, br;
+        decNumber lit_dn, b1, br;
+        decNumberFromString(&lit_dn, lit, context);
         const decNumber *lhs = mc_get_decNumber(op1, &b1);
         decNumberDivide(&br, lhs, &lit_dn, context);
         mc_store_decNumber(plugin, result, &br);
@@ -1397,17 +1681,12 @@ void rxvm_mc_rdiv_lit(decplugin *plugin, value *result, const char *lit, const v
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        decNumber lit_dn;
-        decNumberFromString(&lit_dn, lit, context);
-        if (!(context->status & DEC_Errors)) {
-            context->status = 0;
-            mc_store_decNumber(plugin, &lit_val, &lit_dn);
-            if ((lit_val.dec_fast_flags & RXVM_DEC_FAST_ACTIVE) &&
-                mc_try_fast_div(plugin, context, result, &lit_val, op2)) {
-                return;
-            }
+        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+            mc_try_fast_div(plugin, context, result, &lit_val, op2)) {
+            return;
         }
-        decNumber b2, br;
+        decNumber lit_dn, b2, br;
+        decNumberFromString(&lit_dn, lit, context);
         const decNumber *rhs = mc_get_decNumber(op2, &b2);
         decNumberDivide(&br, &lit_dn, rhs, context);
         mc_store_decNumber(plugin, result, &br);
@@ -1796,18 +2075,13 @@ static int decimalCompareString_impl(decplugin *plugin, decContext *context,
     if ((!nc || nc->fuzz <= 0) &&
         context->digits <= MC_FAST_MAX_DIGITS &&
         (op1->dec_fast_flags & RXVM_DEC_FAST_ACTIVE)) {
-        decNumber lit_dn;
-        decNumberFromString(&lit_dn, op2, context);
-        if (!(context->status & DEC_Errors)) {
-            context->status = 0;
-            value lit_val = {0};
-            mc_store_decNumber(plugin, &lit_val, &lit_dn);
-            if (lit_val.dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
-                clear_signal_fast(plugin);
-                return mc_fast_compare_values(op1, &lit_val);
-            }
+        value lit_val = {0};
+        if (mc_try_fast_parse_value(context, op2, &lit_val)) {
+            clear_signal_fast(plugin);
+            return mc_fast_compare_values(op1, &lit_val);
         }
-        decNumber b1;
+        decNumber lit_dn, b1;
+        decNumberFromString(&lit_dn, op2, context);
         const decNumber *lhs = mc_get_decNumber(op1, &b1);
         return decimalCompareNumbers(plugin, context, lhs, &lit_dn);
     }
@@ -1850,6 +2124,37 @@ static void trim_numeric_trailing_zeros(char *str, char *end_ptr) {
 }
 
 static void decimalExtract(decplugin *plugin, char *coefficient, rxinteger *exponent, value *decimal) {
+    if (decimal->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+        uint64_t c = decimal->dec_fast_coeff;
+        if (c == 0ULL) {
+            memcpy(coefficient, "0", 2);
+            *exponent = 0;
+            return;
+        }
+        int d = (int)decimal->dec_fast_digits;
+        *exponent = (rxinteger)((int32_t)decimal->dec_fast_exp + d - 1);
+        while (d > 1) {
+            uint64_t q = c / 10ULL;
+            if (q * 10ULL != c) break;
+            c = q;
+            d--;
+        }
+        char *out = coefficient;
+        if (decimal->dec_fast_flags & RXVM_DEC_FAST_NEG) *out++ = '-';
+        if (d == 1) {
+            *out++ = (char)('0' + (unsigned)c);
+            *out = '\0';
+            return;
+        }
+        char dig[20];
+        mc_format_u64_digits(dig, c, d);
+        *out++ = dig[0];
+        *out++ = '.';
+        memcpy(out, dig + 1, (size_t)(d - 1));
+        out[d - 1] = '\0';
+        return;
+    }
+
     const Unit *up;
     char *c = coefficient;
     uInt u, pow;
