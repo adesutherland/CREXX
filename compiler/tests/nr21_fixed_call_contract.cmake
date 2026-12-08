@@ -119,7 +119,7 @@ execute_process(
         OUTPUT_VARIABLE out
         ERROR_VARIABLE err
         RESULT_VARIABLE result)
-if(result EQUAL 0 OR NOT err MATCHES "opcode 260 requires feature flag 0x00000001")
+if(result EQUAL 0 OR NOT err MATCHES "opcode 256 requires feature flag 0x00000001")
     message(FATAL_ERROR "missing fixed-call feature was not rejected precisely:\n${out}${err}")
 endif()
 

@@ -52,7 +52,7 @@ foreach(method IN ITEMS readgrid checklocal)
     string(LENGTH "${first_link}" first_length)
     math(EXPR next_at "${first_at} + ${first_length}")
     string(SUBSTRING "${returned}" ${next_at} -1 after_first)
-    string(REGEX MATCH "minattrs ${intermediate},[^\n]+[\r\n]+[ \t]+attrlink ${intermediate},${intermediate}," second_link "${after_first}")
+    string(REGEX MATCH "minattrs ${intermediate},[^\n]+[\r\n]+[ \t]+(attrlink ${intermediate},${intermediate},|attrget[ifs] r[0-9]+,[^,\n]+,${intermediate})" second_link "${after_first}")
     if(NOT second_link)
         message(FATAL_ERROR "Missing ${method} next dimension through ${intermediate}")
     endif()
@@ -68,7 +68,7 @@ endforeach()
 string(REGEX MATCH "indexstore\\.first\\(\\) \\.locals=[^\n]*\n([^\n]*\n)*" body "${assembly}")
 string(REGEX REPLACE "\n[^ \t\n][^\n]*([\n].*)?$" "" body "${body}")
 if(NOT body MATCHES "attrlink r[0-9]+,a1,[0-9]+" OR
-   NOT body MATCHES "minattrs r[0-9]+,1[\r\n]+[ \t]+attrlink r[0-9]+,r[0-9]+,1" OR
+   NOT body MATCHES "minattrs r[0-9]+,1[\r\n]+[ \t]+(attrlink r[0-9]+,r[0-9]+,1|attrget[ifs] r[0-9]+,1,r[0-9]+)" OR
    body MATCHES "[ \t](copy|swap|call[0-9]*) ")
     message(FATAL_ERROR "Literal array read gained unexpected receiver/call machinery")
 endif()

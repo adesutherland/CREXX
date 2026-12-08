@@ -129,30 +129,38 @@ int main(void) {
     clear_value(&admitted);
     CHECK(rxvm_native_payload_scan_required());
 
+    set_num_attributes(&owned, 2);
     set_num_attributes(&owned, 1);
-    CHECK(owned.num_attributes == 1 && owned.unlinked_attributes);
-    if (!owned.unlinked_attributes) return 1;
-    set_num_attributes(owned.unlinked_attributes[0], 1);
-    mark(owned.unlinked_attributes[0]->unlinked_attributes[0]);
-    inactive = owned.unlinked_attributes[owned.max_num_attributes - 1];
-    CHECK(inactive != NULL && inactive != owned.unlinked_attributes[0]);
+    CHECK(owned.num_attributes == 1 && owned.attributes);
+    if (!owned.attributes) return 1;
+    set_num_attributes(owned.attributes[0], 1);
+    mark(owned.attributes[0]->attributes[0]);
+    inactive = owned.attributes[owned.max_num_attributes - 1];
+    CHECK(inactive != NULL && inactive != owned.attributes[0]);
     if (inactive) mark(inactive);
     mark(&owned);
 
-    /* Active links can be borrowed. Only unlinked backing belongs to owned. */
+    /* Boxed references to external values never transfer native-payload ownership. */
     mark(&borrowed);
-    owned.attributes[0] = &borrowed;
-    finalize_retired_native_payloads(&owned);
-    CHECK(finalizers == 3);
-    CHECK(borrowed.native_payload_ops == &payload_ops);
-    CHECK(owned.native_payload_ops == NULL);
-    CHECK(owned.unlinked_attributes[0]->unlinked_attributes[0]->native_payload_ops == NULL);
-    CHECK(inactive && inactive->native_payload_ops == NULL);
-    finalize_retired_native_payloads(&owned);
-    CHECK(finalizers == 3);
-    owned.attributes[0] = owned.unlinked_attributes[0];
-    clear_value(&owned);
-    CHECK(finalizers == 3);
+    {
+        rxvm_reference_context refs = {0};
+        rxvm_reference_cell *cell = rxvm_reference_identity_for_context(
+                &refs, &borrowed, RXVM_REF_GLOBAL, NULL, 0, "borrowed");
+        CHECK(cell != NULL);
+        if (cell) rxvm_reference_value_set_payload(owned.attributes[0], cell);
+        finalize_retired_native_payloads(&owned);
+        CHECK(finalizers == 3);
+        CHECK(borrowed.native_payload_ops == &payload_ops);
+        CHECK(owned.native_payload_ops == NULL);
+        CHECK(owned.attributes[0]->attributes[0]->native_payload_ops == NULL);
+        CHECK(inactive && inactive->native_payload_ops == NULL);
+        finalize_retired_native_payloads(&owned);
+        CHECK(finalizers == 3);
+        clear_value(&owned);
+        CHECK(finalizers == 3);
+        rxvm_reference_identity_release(&borrowed);
+        rxvm_reference_context_destroy(&refs);
+    }
 
     mark(&transferred);
     move_value(&destination, &transferred);

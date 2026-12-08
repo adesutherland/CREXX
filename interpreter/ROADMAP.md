@@ -137,9 +137,9 @@ Concrete `ISA-1.0` steps approved on 2026-12-07:
      **`SIGTRAP`**, `SIGNALORIGIN` -> **`SIGRAISEAT`**, `METALINKPREG` ->
      **`LINKPARENT`**.
    - Standardized 1-based attribute indexing across the ISA with clean `ATTR*`
-     mnemonics (`ATTRLINK`, `ATTRLINKTO`, `ATTRUNLINK`, `ATTRINS`, `ATTRDEL`,
-     and contiguous typed scalar child accessors `ATTRGETI`/`ATTRGETF`/`ATTRGETS`
-     and `ATTRSETI`/`ATTRSETF`/`ATTRSETS`).
+     mnemonics (`ATTRLINK`, `ATTRINS`, `ATTRDEL`, and contiguous typed scalar
+     child accessors `ATTRGETI`/`ATTRGETF`/`ATTRGETS` and
+     `ATTRSETI`/`ATTRSETF`/`ATTRSETS`).
 4. **Universal `CALL0..CALL4`, `SWAP` Retirement, Compact Numbering & Capability Ranges (`ISA-1.0-STEP04..STEP05` — Completed):**
    - Made direct `CALL` (0-arg) and `CALL1..CALL4` universal across local `.rxbin`,
      imported `.rxbin`, and native RXPA C functions, replaced counted-window and
@@ -148,27 +148,59 @@ Concrete `ISA-1.0` steps approved on 2026-12-07:
      permutation tracking (`sizeof(stack_frame)` `184 -> 176` bytes + zero
      per-call `O(num_locals)` identity reset), signal-unwind swap reversal, JIT
      `slot_ids[]`, and assembler swap-packing passes.
-   - Compacted opcode IDs contiguously from `0..533` (`534` total opcodes, down
+   - Compacted opcode IDs contiguously from `0..529` (`530` total opcodes, down
      from `682`), synchronized [`../binutils/rxopmeta.c`](../binutils/rxopmeta.c),
      and partitioned [`../binutils/include/rxops.h`](../binutils/include/rxops.h)
      into 6 contiguous capability profile blocks mirrored by `RxOpCapability` in
      [`../binutils/include/rxdefs.h`](../binutils/include/rxdefs.h) and
      `RXBIN007_FEATURE_CAP_*` container header flags in
      [`../binutils/include/rxbin.h`](../binutils/include/rxbin.h):
-     - **`RXOP_CAP_CORE` (`0..434`, 435 ops):** Mandatory core ISA shared by
+     - **`RXOP_CAP_CORE` (`0..430`, 431 ops):** Mandatory core ISA shared by
        RXVM Frontier, `rxforge`, and `rxlean`.
-     - **`RXOP_CAP_DECIMAL` (`435..483`, 49 ops):** Arbitrary-precision and
+     - **`RXOP_CAP_DECIMAL` (`431..479`, 49 ops):** Arbitrary-precision and
        hardware/128-bit decimal operations (`LOAD_REG_DECIMAL..DEXTR`,
        `RXBIN007_FEATURE_CAP_DECIMAL`).
-     - **`RXOP_CAP_FS_IO` (`484..494`, 11 ops):** File stream I/O
+     - **`RXOP_CAP_FS_IO` (`480..490`, 11 ops):** File stream I/O
        (`FOPEN..FERROR`, `RXBIN007_FEATURE_CAP_FS_IO`).
-     - **`RXOP_CAP_NET_TLS` (`495..516`, 22 ops):** TCP sockets and client TLS
+     - **`RXOP_CAP_NET_TLS` (`491..512`, 22 ops):** TCP sockets and client TLS
        (`SOCKNEW..SOCKCONNECTTLS`, `RXBIN007_FEATURE_CAP_NET_TLS`).
-     - **`RXOP_CAP_CONCURRENCY` (`517..522`, 6 ops):** Provider channels
+     - **`RXOP_CAP_CONCURRENCY` (`513..518`, 6 ops):** Provider channels
        (`CHANOPEN..CHANRELEASE`, `RXBIN007_FEATURE_CAP_CONCURRENCY`).
-     - **`RXOP_CAP_REFLECTION` (`523..533`, 11 ops):** Module reflection and
+     - **`RXOP_CAP_REFLECTION` (`519..529`, 11 ops):** Module reflection and
        dynamic loading (`METALOADMODULE..METALOADCALLERADDR`,
        `RXBIN007_FEATURE_CAP_REFLECTION`).
+5. **Unified Two-Tier Aliasing, `unlinked_attributes` Removal, & Flow Dead-Null / Typed-Accessor Optimization (`ISA-1.0-STEP06` — Completed):**
+   - Established clean **Two-Tier Aliasing**:
+     - **Tier 1 (Unboxed Register Borrow):** `LINK`, `ATTRLINK`, `REFLINK`, and
+       `expose` parameters live *exclusively* in stack registers
+       (`frame->locals[r]` vs `frame->baselocals[r]`).
+     - **Tier 2 (Boxed Escaping Reference):** First-class `reference` values
+       (`REFMAKE`, `REFLINK`, `REFCOPY`, `REFVALID`, `REFSAME`, `REFEXPIRE`) are
+       the sole heap-storable and returnable alias representation across
+       objects, arrays, and procedures (preserving alias semantics across
+       `copy_value()`).
+   - Migrated `Address` (`_address.crexx`, `Address.crexx`, `rxvml.c`) from
+     `ATTRLINKTO` to first-class `reference` slots, retired `ATTRLINKTO`×2 and
+     `ATTRUNLINK`×2 (`534 -> 530` opcodes), and deleted
+     `value **unlinked_attributes` from `struct value` (`sizeof(value)`
+     `176 -> 168` bytes on 64-bit UTF-8, `168 -> 160` bytes on `NUTF8`), halving
+     attribute pointer-array allocations on every object and array.
+   - Added `RXAS_PASS_M09_DEAD_NULL` (bit-packed `O(W * (B + E) + I)` backward
+     component-liveness elision of dead overwritten `null rX` instructions,
+     running even on wide non-SSA procedures such as `RexxCPS`) and
+     `RXAS_PASS_LOCAL_BORROW_REF` (single-block non-escaping `refmake + reflink
+     -> link` elision) in `rxas`, completed `attrsets`/`attrgets`/`attrgeti`
+     emission in `rxc`, and wired all `ATTRGETF/S` and `ATTRSETF/S` opcodes into
+     JIT/AOT `AUTO_OP_VM_HELPER` without deoptimization.
+   - Replaced per-call `PARSEPLAN` heap cursor/plan allocations with a
+     zero-heap stack workspace, 16-entry thread-local decoded-plan cache, and
+     static-linear ASCII word/positional fast path in `rxvmparse.c`, and added a
+     direct digit-count `int_to_string` fast path (`digit_count <= digits`) in
+     `rxvmvars.h` bypassing `snprintf` + `RexxDecimalFormat` under Classic
+     `NUMERIC DIGITS 9` (`RexxCPS 2.2d` `30.87/31.58 -> 34.74/35.04 MCPS`,
+     15-workload `Portfolio-v3` geometric mean `1.109x` `rxtvm` / `1.089x`
+     `rxbvm` / `1.198x` `.rxnative` AOT vs. pre-`ISA-1.0`, `-223.8 KiB` per VM
+     binary).
 
 ---
 

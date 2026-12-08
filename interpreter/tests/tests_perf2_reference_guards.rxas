@@ -29,19 +29,25 @@ main() .locals=16
     ieq r0,r6,0
     brf fail_owned_lifetime,r0
 
-    /* Adjacent pair over caller-independent external storage: fallback. */
-    setattrs r1,1
-    load r5,"external"
-    attrlinkto 1,r1,r5
+    /* Adjacent pair over a borrowed container register: fallback. */
+    null r1
+    setattrs r5,1
+    attrlink r3,r5,1
+    load r3,"external"
+    unlink r3
+    link r1,r5
     minattrs r1,r2,0
     attrlink r3,r1,r2
     refmake r4,r3
     unlink r3
+    unlink r1
     refexpire r1
     refvalid r6,r4
     ieq r0,r6,1
     brf fail_external_survives_root,r0
-    load r5,"external-updated"
+    attrlink r3,r5,1
+    load r3,"external-updated"
+    unlink r3
     refcopy r7,r4
     seq r0,r7,"external-updated"
     brf fail_external_value,r0

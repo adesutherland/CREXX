@@ -193,21 +193,20 @@ struct value {
     rxvm_reference_cell *reference_payload; // This value is itself a reference
     const struct RxGraphTypeRef *object_type; // Stable immutable runtime type descriptor
     value **attributes;
-    value **unlinked_attributes;
     value **attribute_buffers;
     size_t max_num_attributes;
     size_t num_attributes;
     size_t num_attribute_buffers;
 };
 
-/* The normal UTF-8 64-bit product is the selected 176-byte representation.
- * NUTF8 omits three private cache metrics and is correspondingly 168 bytes. */
+/* The normal UTF-8 64-bit product is the selected 168-byte representation.
+ * NUTF8 omits three private cache metrics and is correspondingly 160 bytes. */
 #if UINTPTR_MAX == UINT64_MAX
 #ifndef NUTF8
-typedef char rxvm_value_must_be_176_bytes[sizeof(value) == 176u ? 1 : -1];
+typedef char rxvm_value_must_be_168_bytes[sizeof(value) == 168u ? 1 : -1];
 #else
-typedef char rxvm_value_nutf8_must_be_168_bytes[
-        sizeof(value) == 168u ? 1 : -1];
+typedef char rxvm_value_nutf8_must_be_160_bytes[
+        sizeof(value) == 160u ? 1 : -1];
 #endif
 typedef char rxvm_decimal_header_must_be_16_bytes[
         sizeof(rxvm_decimal_metadata) == 16u ? 1 : -1];

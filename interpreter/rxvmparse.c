@@ -12,6 +12,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_MSC_VER)
+#define PARSE_LOCAL __declspec(thread)
+#else
+#define PARSE_LOCAL __thread
+#endif
+
 enum parse_phase { P_READY, P_FIELD, P_INPUT, P_DONE, P_FAILED, P_CLOSED };
 enum parse_stage { S_SCAN, S_PRE, S_BEGIN, S_CONTROL, S_TRAILING, S_DONE };
 
@@ -33,9 +39,43 @@ typedef struct parse_resolved {
     uint64_t movement;
 } parse_resolved;
 
+enum {
+    RXVM_PARSE_BORROW_ITEMS = 1u,
+    RXVM_PARSE_BORROW_CAPTURES = 2u,
+    RXVM_PARSE_BORROW_OFFSETS = 4u,
+    RXVM_PARSE_INLINE_ITEMS = 16u,
+    RXVM_PARSE_INLINE_CAPTURES = 16u,
+    RXVM_PARSE_INLINE_OFFSETS = 64u,
+    RXVM_PARSE_CACHE_SLOTS = 16u,
+    RXVM_PARSE_CACHE_MAX_PLAN_BYTES = 96u
+};
+
+typedef struct parse_fast_step {
+    unsigned char sep_kind;
+    unsigned char slot;
+    uint32_t movement;
+} parse_fast_step;
+
+typedef struct parse_cached_plan {
+    size_t plan_length;
+    unsigned char raw_plan[RXVM_PARSE_CACHE_MAX_PLAN_BYTES];
+    parse_item items[RXVM_PARSE_INLINE_ITEMS];
+    size_t count, results, dynamics;
+    int classic_numeric, section_mode;
+    unsigned char has_capture_refs;
+    unsigned char is_fast_linear;
+    unsigned char fast_step_count;
+    parse_fast_step fast_steps[RXVM_PARSE_INLINE_ITEMS];
+} parse_cached_plan;
+
+static PARSE_LOCAL parse_cached_plan tls_plan_cache[RXVM_PARSE_CACHE_SLOTS];
+
 struct rxvm_parse_cursor {
-    char *source;
-    unsigned char *plan;
+    const char *source;
+    char *source_owned;
+    const unsigned char *plan;
+    unsigned char *plan_owned;
+    unsigned char borrowed_mask;
     size_t source_bytes, source_chars, *offsets;
     parse_item *items;
     parse_span *captures;
@@ -62,11 +102,41 @@ struct rxvm_parse_cursor {
     char *input_owned;
 };
 
+typedef struct rxvm_parse_borrowed_impl {
+    rxvm_parse_cursor cursor;
+    parse_item items[RXVM_PARSE_INLINE_ITEMS];
+    parse_span captures[RXVM_PARSE_INLINE_CAPTURES];
+    size_t offsets[RXVM_PARSE_INLINE_OFFSETS];
+} rxvm_parse_borrowed_impl;
+
+typedef char rxvm_parse_borrowed_size_check[
+    sizeof(rxvm_parse_borrowed_impl) <= sizeof(rxvm_parse_borrowed) ? 1 : -1];
+
 static uint64_t read_le(const unsigned char *bytes, size_t width) {
-    uint64_t result = 0;
-    size_t i;
-    for (i = 0; i < width; ++i) result |= (uint64_t)bytes[i] << (i * 8u);
-    return result;
+#if (defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+     __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) || defined(_WIN32)
+    if (width == 2u) {
+        uint16_t v;
+        memcpy(&v, bytes, sizeof(v));
+        return (uint64_t)v;
+    }
+    if (width == 4u) {
+        uint32_t v;
+        memcpy(&v, bytes, sizeof(v));
+        return (uint64_t)v;
+    }
+    if (width == 8u) {
+        uint64_t v;
+        memcpy(&v, bytes, sizeof(v));
+        return v;
+    }
+#endif
+    {
+        uint64_t result = 0;
+        size_t i;
+        for (i = 0; i < width; ++i) result |= (uint64_t)bytes[i] << (i * 8u);
+        return result;
+    }
 }
 
 static int text_chars(const char *text, size_t length, size_t *chars) {
@@ -91,11 +161,15 @@ static void release_input(rxvm_parse_cursor *p) {
 }
 
 static void release_buffers(rxvm_parse_cursor *p) {
-    free(p->source); p->source = NULL;
-    free(p->plan); p->plan = NULL;
-    free(p->offsets); p->offsets = NULL;
-    free(p->items); p->items = NULL;
-    free(p->captures); p->captures = NULL;
+    free(p->source_owned); p->source_owned = NULL; p->source = NULL;
+    free(p->plan_owned); p->plan_owned = NULL; p->plan = NULL;
+    if (!(p->borrowed_mask & RXVM_PARSE_BORROW_OFFSETS)) free(p->offsets);
+    p->offsets = NULL;
+    if (!(p->borrowed_mask & RXVM_PARSE_BORROW_ITEMS)) free(p->items);
+    p->items = NULL;
+    if (!(p->borrowed_mask & RXVM_PARSE_BORROW_CAPTURES)) free(p->captures);
+    p->captures = NULL;
+    p->borrowed_mask = 0;
     release_input(p);
     free(p->shared_owned); p->shared_owned = NULL;
 }
@@ -116,7 +190,9 @@ static int item_failure(rxvm_parse_cursor *p, size_t index, int result) {
 
 /* Validate all records, including unused literals/operands, before any event.
  * Completion here is the packed machine's target/control completion rule. */
-static int decode_plan(rxvm_parse_cursor *p, size_t length) {
+static int decode_plan(rxvm_parse_cursor *p, size_t length,
+                       parse_item *inline_items, size_t inline_items_cap,
+                       parse_span *inline_captures, size_t inline_captures_cap) {
     size_t offset, header, i, stored = 0, completed = 0, pending_slot = 0;
     int pending = 0;
     unsigned char version;
@@ -137,11 +213,23 @@ static int decode_plan(rxvm_parse_cursor *p, size_t length) {
     if (!p->count) return RXVM_PARSE_INVALID;
     if (p->count > SIZE_MAX / sizeof(*p->items) ||
         p->results > SIZE_MAX / sizeof(*p->captures)) return RXVM_PARSE_RANGE;
-    p->items = (parse_item *)calloc(p->count, sizeof(*p->items));
-    if (!p->items) return RXVM_PARSE_NOMEM;
+    if (inline_items && p->count <= inline_items_cap) {
+        memset(inline_items, 0, p->count * sizeof(*inline_items));
+        p->items = inline_items;
+        p->borrowed_mask |= RXVM_PARSE_BORROW_ITEMS;
+    } else {
+        p->items = (parse_item *)calloc(p->count, sizeof(*p->items));
+        if (!p->items) return RXVM_PARSE_NOMEM;
+    }
     if (p->results && !p->section_mode) {
-        p->captures = (parse_span *)calloc(p->results, sizeof(*p->captures));
-        if (!p->captures) return RXVM_PARSE_NOMEM;
+        if (inline_captures && p->results <= inline_captures_cap) {
+            memset(inline_captures, 0, p->results * sizeof(*inline_captures));
+            p->captures = inline_captures;
+            p->borrowed_mask |= RXVM_PARSE_BORROW_CAPTURES;
+        } else {
+            p->captures = (parse_span *)calloc(p->results, sizeof(*p->captures));
+            if (!p->captures) return RXVM_PARSE_NOMEM;
+        }
     }
     offset = header;
     for (i = 0; i < p->count; ++i) {
@@ -203,6 +291,163 @@ static int decode_plan(rxvm_parse_cursor *p, size_t length) {
     return offset == length && stored == p->results ? RXVM_PARSE_DONE : RXVM_PARSE_INVALID;
 }
 
+static size_t hash_plan_bytes(const unsigned char *plan, size_t len) {
+    uint32_t h = (uint32_t)len * 2654435761u;
+    h ^= ((uint32_t)plan[4] << 16) | ((uint32_t)plan[6] << 8) | (uint32_t)plan[1];
+    h ^= ((uint32_t)plan[len - 2u] << 8) | (uint32_t)plan[len - 1u];
+    h ^= (uint32_t)plan[len >> 1] * 2246822519u;
+    return (size_t)((h ^ (h >> 11)) & (RXVM_PARSE_CACHE_SLOTS - 1u));
+}
+
+static const parse_cached_plan *lookup_or_decode_cached_plan(
+        const unsigned char *plan, size_t plan_length) {
+    size_t slot, i, idx, m;
+    parse_cached_plan *entry;
+    rxvm_parse_cursor tmp;
+    parse_item tmp_items[RXVM_PARSE_INLINE_ITEMS];
+    parse_span tmp_captures[RXVM_PARSE_INLINE_CAPTURES];
+    int ok;
+
+    if (!plan || plan_length < 8u || plan_length > RXVM_PARSE_CACHE_MAX_PLAN_BYTES)
+        return NULL;
+    slot = hash_plan_bytes(plan, plan_length);
+    entry = &tls_plan_cache[slot];
+    if (entry->plan_length == plan_length &&
+        memcmp(entry->raw_plan, plan, plan_length) == 0) {
+        return entry;
+    }
+
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.plan = plan;
+    if (decode_plan(&tmp, plan_length,
+                    tmp_items, RXVM_PARSE_INLINE_ITEMS,
+                    tmp_captures, RXVM_PARSE_INLINE_CAPTURES) != RXVM_PARSE_DONE ||
+        tmp.count > RXVM_PARSE_INLINE_ITEMS ||
+        tmp.results > RXVM_PARSE_INLINE_CAPTURES) {
+        release_buffers(&tmp);
+        return NULL;
+    }
+
+    entry->plan_length = plan_length;
+    memcpy(entry->raw_plan, plan, plan_length);
+    memcpy(entry->items, tmp.items, tmp.count * sizeof(*tmp.items));
+    entry->count = tmp.count;
+    entry->results = tmp.results;
+    entry->dynamics = tmp.dynamics;
+    entry->classic_numeric = tmp.classic_numeric;
+    entry->section_mode = tmp.section_mode;
+    entry->has_capture_refs = 0;
+    for (i = 0; i < tmp.count; ++i) {
+        if (tmp.items[i].kind >= 7u && tmp.items[i].flags) {
+            entry->has_capture_refs = 1;
+            break;
+        }
+    }
+
+    entry->is_fast_linear = 0;
+    entry->fast_step_count = 0;
+    if (!tmp.section_mode && tmp.dynamics == 0) {
+        idx = 0;
+        if (idx < tmp.count && tmp.items[idx].kind == 3u &&
+            tmp.items[idx].flags == 0u && tmp.items[idx].movement == 1u) {
+            ++idx;
+        }
+        if (idx < tmp.count && ((tmp.count - idx) & 1u) == 1u) {
+            ok = 1;
+            m = 0;
+            while (idx < tmp.count) {
+                parse_fast_step step;
+                if (tmp.items[idx].kind != 1u || tmp.items[idx].slot > 255u) {
+                    ok = 0;
+                    break;
+                }
+                step.slot = (unsigned char)tmp.items[idx].slot;
+                ++idx;
+                if (idx == tmp.count) {
+                    step.sep_kind = 0u;
+                    step.movement = 0u;
+                } else {
+                    const parse_item *sep = &tmp.items[idx++];
+                    if (sep->kind == 6u && sep->flags == 0u) {
+                        step.sep_kind = 6u;
+                        step.movement = 0u;
+                    } else if (sep->kind == 4u && sep->flags == 0u &&
+                               sep->movement >= 1u &&
+                               sep->movement <= (uint64_t)UINT32_MAX) {
+                        step.sep_kind = 4u;
+                        step.movement = (uint32_t)sep->movement;
+                    } else {
+                        ok = 0;
+                        break;
+                    }
+                }
+                entry->fast_steps[m++] = step;
+            }
+            if (ok && m <= RXVM_PARSE_INLINE_ITEMS) {
+                entry->is_fast_linear = 1;
+                entry->fast_step_count = (unsigned char)m;
+            }
+        }
+    }
+
+    release_buffers(&tmp);
+    return entry;
+}
+
+int rxvm_parse_try_fast_ascii(const char *source, size_t source_length,
+                              const unsigned char *plan, size_t plan_length,
+                              rxvm_parse_span_view *out_spans,
+                              size_t max_spans,
+                              size_t *out_results) {
+    const parse_cached_plan *entry;
+    size_t pos = 0, k, m;
+
+    if ((!source && source_length) || !plan || !out_spans || !out_results ||
+        plan_length < 8u || plan_length > RXVM_PARSE_CACHE_MAX_PLAN_BYTES)
+        return 0;
+    if ((unsigned char)plan[1] == 3u) return 0;
+    if (source_length >= (size_t)PTRDIFF_MAX || source_length == SIZE_MAX
+#if SIZE_MAX > RXINTEGER_MAX
+        || source_length > (size_t)RXINTEGER_MAX
+#endif
+        )
+        return 0;
+    entry = lookup_or_decode_cached_plan(plan, plan_length);
+    if (!entry || !entry->is_fast_linear || entry->results > max_spans)
+        return 0;
+    if (!source) source = "";
+    m = entry->fast_step_count;
+    for (k = 0; k < m; ++k) {
+        const parse_fast_step *st = &entry->fast_steps[k];
+        if (st->sep_kind == 6u) {
+            size_t wstart;
+            while (pos < source_length && source[pos] == ' ') ++pos;
+            wstart = pos;
+            while (pos < source_length && source[pos] != ' ') ++pos;
+            if (st->slot) {
+                out_spans[st->slot - 1u].start = wstart;
+                out_spans[st->slot - 1u].bytes = pos - wstart;
+            }
+            if (pos < source_length) ++pos;
+        } else if (st->sep_kind == 4u) {
+            size_t rem = source_length - pos;
+            size_t step = (size_t)st->movement > rem ? rem : (size_t)st->movement;
+            if (st->slot) {
+                out_spans[st->slot - 1u].start = pos;
+                out_spans[st->slot - 1u].bytes = step;
+            }
+            pos += step;
+        } else {
+            if (st->slot) {
+                out_spans[st->slot - 1u].start = pos;
+                out_spans[st->slot - 1u].bytes = source_length - pos;
+            }
+        }
+    }
+    *out_results = entry->results;
+    return 1;
+}
+
 rxvm_parse_cursor *rxvm_parse_create(const char *source, size_t source_length,
                                     const unsigned char *plan, size_t plan_length,
                                     int *status) {
@@ -226,13 +471,15 @@ rxvm_parse_cursor *rxvm_parse_create(const char *source, size_t source_length,
     result = text_chars(source ? source : "", source_length, &p->source_chars);
     if (result) goto fail;
     if (p->source_chars == SIZE_MAX) { result = RXVM_PARSE_RANGE; goto fail; }
-    p->source = (char *)malloc(source_length + 1u);
-    p->plan = (unsigned char *)malloc(plan_length);
-    if (!p->source || !p->plan) { result = RXVM_PARSE_NOMEM; goto fail; }
-    if (source_length) memcpy(p->source, source, source_length);
-    p->source[source_length] = 0;
-    memcpy(p->plan, plan, plan_length);
-    result = decode_plan(p, plan_length);
+    p->source_owned = (char *)malloc(source_length + 1u);
+    p->plan_owned = (unsigned char *)malloc(plan_length);
+    if (!p->source_owned || !p->plan_owned) { result = RXVM_PARSE_NOMEM; goto fail; }
+    if (source_length) memcpy(p->source_owned, source, source_length);
+    p->source_owned[source_length] = 0;
+    memcpy(p->plan_owned, plan, plan_length);
+    p->source = p->source_owned;
+    p->plan = p->plan_owned;
+    result = decode_plan(p, plan_length, NULL, 0u, NULL, 0u);
     if (result) goto fail;
     /* ASCII/byte builds need no index. Unicode seeks otherwise use one owned
      * offset index, avoiding a full prefix scan for each blank/word character. */
@@ -258,6 +505,96 @@ fail:
     if (status) *status = result;
     rxvm_parse_destroy(p);
     return NULL;
+}
+
+rxvm_parse_cursor *rxvm_parse_init_borrowed(rxvm_parse_borrowed *workspace,
+                                            const char *source, size_t source_length,
+                                            int has_known_chars, size_t known_chars,
+                                            const unsigned char *plan, size_t plan_length,
+                                            int *status) {
+    rxvm_parse_borrowed_impl *impl = (rxvm_parse_borrowed_impl *)workspace;
+    rxvm_parse_cursor *p;
+    size_t i, byte;
+    int result;
+    if (status) *status = RXVM_PARSE_INVALID;
+    if (!impl || (!source && source_length) || !plan || !plan_length) return NULL;
+    if (source_length >= (size_t)PTRDIFF_MAX || plan_length > (size_t)PTRDIFF_MAX ||
+        source_length == SIZE_MAX
+#if SIZE_MAX > RXINTEGER_MAX
+        || source_length > (size_t)RXINTEGER_MAX || plan_length > (size_t)RXINTEGER_MAX
+#endif
+        ) {
+        if (status) *status = RXVM_PARSE_RANGE;
+        return NULL;
+    }
+    p = &impl->cursor;
+    memset(p, 0, sizeof(*p));
+    p->source_bytes = source_length;
+    if (has_known_chars) {
+        p->source_chars = known_chars;
+    } else {
+        result = text_chars(source ? source : "", source_length, &p->source_chars);
+        if (result) goto fail;
+    }
+    if (p->source_chars == SIZE_MAX) { result = RXVM_PARSE_RANGE; goto fail; }
+    p->source = source ? source : "";
+    p->plan = plan;
+    {
+        const parse_cached_plan *cached =
+                lookup_or_decode_cached_plan(plan, plan_length);
+        if (cached) {
+            p->items = (parse_item *)cached->items;
+            p->borrowed_mask |= RXVM_PARSE_BORROW_ITEMS;
+            p->count = cached->count;
+            p->results = cached->results;
+            p->dynamics = cached->dynamics;
+            p->classic_numeric = cached->classic_numeric;
+            p->section_mode = cached->section_mode;
+            if (cached->has_capture_refs && p->results && !p->section_mode) {
+                memset(impl->captures, 0, p->results * sizeof(*impl->captures));
+                p->captures = impl->captures;
+                p->borrowed_mask |= RXVM_PARSE_BORROW_CAPTURES;
+            }
+        } else {
+            result = decode_plan(p, plan_length,
+                                 impl->items, RXVM_PARSE_INLINE_ITEMS,
+                                 impl->captures, RXVM_PARSE_INLINE_CAPTURES);
+            if (result) goto fail;
+        }
+    }
+    if (p->source_chars != source_length) {
+        if (p->source_chars + 1u > (size_t)PTRDIFF_MAX / sizeof(*p->offsets)) {
+            result = RXVM_PARSE_RANGE; goto fail;
+        }
+        if (p->source_chars + 1u <= RXVM_PARSE_INLINE_OFFSETS) {
+            p->offsets = impl->offsets;
+            p->borrowed_mask |= RXVM_PARSE_BORROW_OFFSETS;
+        } else {
+            p->offsets = (size_t *)malloc((p->source_chars + 1u) * sizeof(*p->offsets));
+            if (!p->offsets) { result = RXVM_PARSE_NOMEM; goto fail; }
+        }
+        byte = 0;
+        for (i = 0; i < p->source_chars; ++i) {
+            p->offsets[i] = byte;
+#ifndef NUTF8
+            byte += utf8codepointcalcsize(p->source + byte);
+#endif
+        }
+        p->offsets[p->source_chars] = source_length;
+    }
+    p->phase = P_READY; p->stage = S_SCAN; p->cursor = p->match_start = 1u;
+    if (status) *status = RXVM_PARSE_DONE;
+    return p;
+fail:
+    if (status) *status = result;
+    rxvm_parse_close(p);
+    return NULL;
+}
+
+int rxvm_parse_rebind_source(rxvm_parse_cursor *p, const char *source_copy) {
+    if (!p || (!source_copy && p->source_bytes)) return RXVM_PARSE_INVALID;
+    p->source = source_copy ? source_copy : "";
+    return RXVM_PARSE_DONE;
 }
 
 static size_t byte_offset(const rxvm_parse_cursor *p, size_t character) {
@@ -336,13 +673,14 @@ static size_t move_cursor(const rxvm_parse_cursor *p, size_t cursor,
 }
 
 static int position_value(const char *text, size_t length, uint64_t *movement) {
+    char stack_copy[64];
     char *copy, *end;
     rxinteger value;
     int invalid;
     /* The shared native integer parser needs a terminator. A counted operand
      * cannot silently accept a valid prefix followed by an embedded NUL. */
     if (memchr(text, 0, length)) return RXVM_PARSE_CONVERSION;
-    copy = (char *)malloc(length + 1u);
+    copy = length < sizeof(stack_copy) ? stack_copy : (char *)malloc(length + 1u);
     if (!copy) return RXVM_PARSE_NOMEM;
     if (length) memcpy(copy, text, length);
     copy[length] = 0;
@@ -351,7 +689,7 @@ static int position_value(const char *text, size_t length, uint64_t *movement) {
         while (*end && isspace((unsigned char)*end)) ++end;
         invalid = *end != 0 || value < 0;
     }
-    free(copy);
+    if (copy != stack_copy) free(copy);
     if (invalid) return RXVM_PARSE_CONVERSION;
     *movement = (uint64_t)value;
     return RXVM_PARSE_DONE;
@@ -689,6 +1027,16 @@ int rxvm_parse_text(rxvm_parse_cursor *p, const char **text, size_t *length) {
     if (!p || p->phase != P_FIELD || !text || !length) return rxvm_parse_fail(p, RXVM_PARSE_INVALID);
     *text = p->source + p->field.start;
     *length = p->field.bytes;
+    return RXVM_PARSE_DONE;
+}
+
+int rxvm_parse_text_chars(rxvm_parse_cursor *p, const char **text,
+                          size_t *length, size_t *chars) {
+    if (!p || p->phase != P_FIELD || !text || !length || !chars)
+        return rxvm_parse_fail(p, RXVM_PARSE_INVALID);
+    *text = p->source + p->field.start;
+    *length = p->field.bytes;
+    *chars = p->field.chars;
     return RXVM_PARSE_DONE;
 }
 

@@ -87,7 +87,7 @@ execute_process(
         ERROR_VARIABLE err
         RESULT_VARIABLE result)
 if(result EQUAL 0 OR NOT err MATCHES
-        "opcode 403 requires feature flag 0x00000004")
+        "opcode 399 requires feature flag 0x00000004")
     message(FATAL_ERROR
             "missing native-stem feature was not rejected precisely:\n${out}${err}")
 endif()

@@ -313,11 +313,13 @@ static int super_combine_three(super_line *lines, super_line **item) {
         super_register(a->operand[1]) && super_index_operand(a->operand[2]) &&
         !super_equal(a, 0, a, 1) && !super_equal(a, 0, a, 2) &&
         super_is(c, "unlink", 1) && super_equal(a, 0, c, 0)) {
-        if ((super_is(b, "icopy", 2) || super_is(b, "fcopy", 2)) &&
+        if ((super_is(b, "icopy", 2) || super_is(b, "fcopy", 2) ||
+             super_is(b, "scopy", 2)) &&
             super_equal(a, 0, b, 0) && !super_equal(a, 0, b, 1) &&
             !super_trace_references(lines, (size_t)(a - lines + 1),
                                     (size_t)(b - lines - 1), a->operand[0])) {
-            const char *op = super_is(b, "icopy", 2) ? "attrseti" : "attrsetf";
+            const char *op = super_is(b, "icopy", 2) ? "attrseti" :
+                             super_is(b, "fcopy", 2) ? "attrsetf" : "attrsets";
             super_replace(a, mprintf("   %s %s,%s,%s\n",
                                      op, a->operand[1], a->operand[2], b->operand[1]));
             super_retarget_trace(lines, (size_t)(b - lines + 1),
@@ -325,12 +327,15 @@ static int super_combine_three(super_line *lines, super_line **item) {
             super_remove_after(item, 3);
             return 3;
         }
-        if (super_is(b, "fcopy", 2) &&
+        if ((super_is(b, "icopy", 2) || super_is(b, "fcopy", 2) ||
+             super_is(b, "scopy", 2)) &&
             super_equal(a, 0, b, 1) && !super_equal(a, 0, b, 0) &&
             !super_trace_references(lines, (size_t)(b - lines + 1),
                                     (size_t)(c - lines), a->operand[0])) {
-            super_replace(a, mprintf("   attrgetf %s,%s,%s\n",
-                                     b->operand[0], a->operand[2], a->operand[1]));
+            const char *op = super_is(b, "icopy", 2) ? "attrgeti" :
+                             super_is(b, "fcopy", 2) ? "attrgetf" : "attrgets";
+            super_replace(a, mprintf("   %s %s,%s,%s\n",
+                                     op, b->operand[0], a->operand[2], a->operand[1]));
             super_retarget_trace(lines, (size_t)(a - lines + 1),
                                  (size_t)(b - lines), a->operand[0], b->operand[0]);
             super_remove_after(item, 3);

@@ -401,17 +401,24 @@ test_attribute_misc() .locals=30
 
     setattrs r6,2
     load r7,"external"
-    attrlinkto 2,r6,r7
     attrlink r8,r6,2
-    seq r0,r8,"external"
+    refmake r8,r7
+    unlink r8
+    attrlink r8,r6,2
+    reflink r9,r8
+    seq r0,r9,"external"
     brf attr_fail, r0
     load r7,"updated"
-    seq r0,r8,"updated"
+    seq r0,r9,"updated"
     brf attr_fail, r0
-    attrunlink 2,r6
-    load r7,"after-unlink"
+    unlink r9
+    null r8
+    unlink r8
+    load r7,"after-clear"
     attrlink r8,r6,2
-    seq r0,r8,""
+    refvalid r9,r8
+    ieq r0,r9,0
+    unlink r8
     brf attr_fail, r0
 
     ret 1

@@ -8,7 +8,7 @@ old_null_left:
     load r9,1
 old_null_join:
     null r0
-    ret
+    ret r0
 
 same_absence_phi() .locals=10
     brt same_absence_left,a0
@@ -18,37 +18,39 @@ same_absence_left:
     null r1
 same_absence_join:
     null r1
-    ret
+    ret r1
 
 different_absence_phi() .locals=10
     brt different_absence_left,a0
     null r2
+    seq r8,r2,""
     br different_absence_join
 different_absence_left:
     load r2,8
 different_absence_join:
     null r2
-    ret
+    ret r2
 
 intervening_scalar() .locals=10
     null r3
+    seq r8,r3,""
     load r3,1
     null r3
-    ret
+    ret r3
 
 trace_equivalent_absence() .locals=10
     null r4
     .traceevent "V" 6 "R" "I" "r" 4 1 1 0 "first-null" ""
     null r4
     .traceevent "A" 6 "R" "I" "r" 4 1 1 0 "second-null" ""
-    ret
+    ret r4
 
 linked_absent_storage() .locals=10
     null r5
     link r6,r5
     null r6
     unlink r6
-    ret
+    ret r5
 
 reference_cleanup_required() .locals=10
     null r7

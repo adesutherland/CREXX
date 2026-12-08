@@ -49,8 +49,6 @@ bindingform: procedure = .string
     when kind == 'argument' then return 'RQ'
     when kind == 'argumentadd' then return 'RQI'
     when kind == 'attribute' | kind == 'attribute1' then return 'RRQ'
-    when kind == 'linktoattribute' | kind == 'linktoattribute1' then return 'QRR'
-    when kind == 'unlinkattribute' | kind == 'unlinkattribute1' then return 'QR'
     when kind == 'flags' | kind == 'setint' | kind == 'setattrs' | kind == 'minattrs' then return 'RI'
     when kind == 'captureindex' then return 'QI'
     when kind == 'attribute1add' then return 'RRQI'
@@ -3332,14 +3330,6 @@ profile: class
           end
           source = selectedaddress(opid,addresskind,refs[b],c,refs,capture,offset)
           ignored = event(opid,'link',subject,0,'reference',source,.lltarget..operand(),'must','all','after')
-        end
-        when kind = 'linktoattribute' | kind = 'linktoattribute1' | kind = 'unlinkattribute' | kind = 'unlinkattribute1' then do
-          addresskind = 'attribute'; if right(kind,1) = '1' then addresskind = 'attribute1'
-          value = item.operand(a)
-          if value.kind() = 'R' then ignored = event(opid,'observe',refs[a],integer,'none',0,.lltarget..operand(),'must','all','after')
-          subject = selectedaddress(opid,addresskind,refs[b],a,refs)
-          if c > 0 then ignored = event(opid,'link',subject,0,'reference',refs[c],.lltarget..operand(),'must','all','after')
-          else ignored = event(opid,'unlink',subject,0,'none',0,.lltarget..operand(),'must','all','after')
         end
         when kind = 'parent' then do
           ignored = event(opid,'observe',refs[b],integer,'none',0,.lltarget..operand(),'must','all','after')

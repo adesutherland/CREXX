@@ -156,10 +156,11 @@ no compiler, VM or public-instruction change is part of it.
 The checked source witness is `rexx/ownership-link-witness.crexx`, with the
 independent handwritten target `ownership-link-witness.expected.rxas`. It
 requires four reads to sum28, early return7, continued path14, a caught bounds
-failure to leave the destination91 and owner7, and actual attribute-binding
-replacement/restoration to produce7/9/7. Its `LINKTOATTR1` target is independent
-live caller storage, not a binary VALUE assignment into the original attribute.
-The borrow ends before that mutation and is acquired afresh afterward. All
+failure to leave the destination91 and owner7, and boxed-reference override
+replacement/restoration to produce7/9/7. Its override target is independent
+live caller storage referenced through `zz_override`, not a binary VALUE assignment
+into the original attribute, while `readtimes` still borrows the selected buffer
+into a register (`REFLINK` or `ATTRLINK`) for the loop window. All
 normal, early-return and local bounds-handler exits explicitly UNLINK. Writing99
 to restored local backing after the handler must leave the owner's7 unchanged.
 Authored assembler LINK does not acquire general compiler lexical/handler

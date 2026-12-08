@@ -36,6 +36,20 @@ int main(void) {
         "   .traceevent \"V\" 6 \"R\" \"F\" \"r\" 5 1 1 0 \"v\" \"\"\n"
         "   fcopy r6,r5\n"
         "   unlink r5\n"
+        "case_attrgets_rewrite:\n"
+        "   attrlink r5,r0,2\n"
+        "   .traceevent \"V\" 6 \"R\" \"S\" \"r\" 5 1 1 0 \"sv\" \"\"\n"
+        "   scopy r6,r5\n"
+        "   unlink r5\n"
+        "case_attrsets_rewrite:\n"
+        "   attrlink r5,r0,2\n"
+        "   scopy r5,r6\n"
+        "   .traceevent \"A\" 6 \"R\" \"S\" \"r\" 5 1 1 0 \"sa\" \"\"\n"
+        "   unlink r5\n"
+        "case_attrgeti_rewrite:\n"
+        "   attrlink r5,r0,r2\n"
+        "   icopy r6,r5\n"
+        "   unlink r5\n"
         "case_unlinked_different_reg:\n"
         "   attrlink r1,r2,3\n"
         "   icopy r1,r4\n"
@@ -64,6 +78,11 @@ int main(void) {
     expect_present(output, "case_reg_attrseti_rewrite:\n   load r10,0\n   attrseti r0,r2,0\n");
     expect_present(output, "case_reg_attrgetf_rewrite:\n   attrgetf r6,r2,r0\n");
     expect_present(output, "\"r\" 6 1 1 0 \"v\"");
+    expect_present(output, "case_attrgets_rewrite:\n   attrgets r6,2,r0\n");
+    expect_present(output, "\"r\" 6 1 1 0 \"sv\"");
+    expect_present(output, "case_attrsets_rewrite:\n   attrsets r0,2,r6\n");
+    expect_present(output, "\"r\" 6 1 1 0 \"sa\"");
+    expect_present(output, "case_attrgeti_rewrite:\n   attrgeti r6,r2,r0\n");
     expect_present(output, "case_unlinked_different_reg:\n   attrlink r1,r2,3\n   icopy r1,r4\n   unlink r2\n");
     expect_present(output, "case_barrier_prevents_combine:\n   attrlink r1,r2,3\n   .srcstep");
     expect_absent(output, "setlinkattr1");

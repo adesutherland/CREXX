@@ -1521,22 +1521,25 @@ ordinary frame exit for frames that own referenced storage, even if the
 reference was created by a callee helper. Recycled stack storage therefore
 cannot keep an escaped weak reference valid.
 
-Attribute arrays use two parallel pointer arrays:
+RXVM enforces a unified **Two-Tier Aliasing** model:
 
-- `attributes`: the live logical slots
-- `unlinked_attributes`: the VM-owned backing values used when a slot is
-  unlinked or recycled
+- **Tier 1 (Unboxed Register Borrow):** `LINK`, `ATTRLINK`, `REFLINK`, and
+  `expose` parameters rebind only stack-frame register pointers
+  (`frame->locals[r]`), while `frame->baselocals[r]` preserves the frame's owned
+  backing `value*` for `UNLINK` and frame recycling. Heap attribute slots never
+  store raw external `value*` aliases (`ATTRLINKTO` and `ATTRUNLINK` are
+  retired).
+- **Tier 2 (Boxed Escaping Reference):** First-class `reference` values
+  (`REFMAKE`, `REFLINK`, `REFCOPY`, `REFVALID`, `REFSAME`, `REFEXPIRE`) are the
+  sole heap-storable and returnable alias representation across object
+  attributes, array slots, and procedure return values. Copying an object or
+  attribute preserves its `reference_value` handle cleanly across `copy_value()`.
 
-`set_num_attributes()` owns allocation and capacity growth. Bulk attribute
-insert/delete instructions (`INSATTRS`/`INSATTRS1` and
-`DELATTRS`/`DELATTRS1`) manipulate the pointer arrays directly by rotating
-both arrays together, then clearing only the VM-owned backing values for
-inserted or removed slots. This preserves the `UNLINKATTR` invariant and avoids
-clearing an externally linked register when a logical attribute slot is deleted.
+Attribute arrays therefore use a single pointer array `attributes` (`0..max_num_attributes - 1`), where every slot points permanently to its VM-owned child `value*` (`sizeof(value)` is `168` bytes on 64-bit UTF-8 builds and `160` bytes on `NUTF8`). `set_num_attributes()` owns allocation and capacity growth. Bulk attribute insert/delete instructions (`ATTRINS` and `ATTRDEL`, 1-based index) rotate the single `attributes` pointer array directly and clear the recycled VM-owned child slots.
 
-`IGETATTR1`/`FGETATTR1`/`SGETATTR1` and their `*SETATTR1` counterparts
+`ATTRGETI`/`ATTRGETF`/`ATTRGETS` and `ATTRSETI`/`ATTRSETF`/`ATTRSETS`
 access one existing one-based child directly, without a temporary pointer
-binding or count growth. The two `IGETATTR1` forms trust the caller/compiler
+binding or count growth. The two `ATTRGETI` forms trust the caller/compiler
 to supply a positive index selecting an existing child. They perform no bounds
 check and raise no catchable condition. Checked callers can use `GETATTRS` and
 `ICHKRNG` at their admission boundary; a failing check must skip the read.
@@ -1549,11 +1552,11 @@ UTF-valid/count and normalization certificates. Object initialization, other
 status bands, native/reference payloads, other scalar facets and children stay
 unchanged; neither the native COPY hook nor whole-value setter cleanup runs.
 The literal installer uses existing constant metrics; NUTF8 builds infer no
-UTF/count or normalization certificates. See the [RXAS attribute contract](RXAS_ASSEMBLER.md#attribute-array-helpers).
+UTF/count or normalization certificates. See the [RXAS attribute contract](RXAS_ASSEMBLER.md).
 
 Initialized typed class-field emission already supplies existing slots and
 needs no additional per-read check. Growing array indexing still uses
-`MINLINKATTR1` when it must create a missing child; a trusted getter never
+`ATTRLINK` (minimum-extending 1-based link) when it must create a missing child; a trusted getter never
 performs that construction. Invalid trusted operands violate the instruction
 precondition; they do not introduce a resuming-handler edge in the catalogue.
 

@@ -42,7 +42,7 @@ The assembler processes source files through a pipelined, pseudo-two-pass archit
    - Instruction names are derived from `binutils/include/rxops.h`, with a
      public-source filter for bytecode/runtime-only entries (`INULL`,
      `INTERRUPT`, and `IUNKNOWN` remain internal opcode-table entries and are
-     deliberately rejected as RXAS mnemonics). All 534 opcodes (`0..533`) are
+     deliberately rejected as RXAS mnemonics). All 530 opcodes (`0..529`) are
      contiguously partitioned into six `RxOpCapability` blocks (`RXOP_CAP_CORE`,
      `RXOP_CAP_DECIMAL`, `RXOP_CAP_FS_IO`, `RXOP_CAP_NET_TLS`,
      `RXOP_CAP_CONCURRENCY`, and `RXOP_CAP_REFLECTION`) mirrored by
@@ -95,7 +95,8 @@ read/write masks. Recipe operand selectors are one-based, with zero denoting
 absence. Fused call prefixes execute before result/count/argument-pointer
 capture, within one instruction observation boundary. The `CALL R,P` form
 clears its result before target resolution; counted and fixed forms do not.
-Fixed `CALL1` through `CALL4` require a bytecode target. The generated Level L
+Fixed `CALL1` through `CALL4` work across local/imported bytecode procedures and
+native RXPA plugin functions. The generated Level L
 catalogue projects these native contracts rather than maintaining another
 instruction admission table.
 `rxop_attribute_contract()` separately identifies strict one-based typed child
@@ -1733,34 +1734,26 @@ Register metadata and TRACE reads of the unchanged first detached value may
 remain ordered while the redundant second executable read is removed. The
 twelve former syntax-expanded rules have been deleted.
 
-Cancelling `swap` pairs are likewise owned by the proof service rather than
-the legacy bounded `NO_HAZARD` keyholes. A pair-key demand filter only asks
-the question. The immutable proof verifies the exact physical operands,
-dominance, restored pre-first/post-second `StorageId` bindings and every
-intervening raw-register use from the shared use index; relevant component
-reads/writes, register metadata, TRACE, call windows and opaque state
-reject. Different registers that already name the same storage are an exact
-identity case, while a disjoint intervening permutation or unrelated external
-effect need not block deletion. The consumer has no source-queue distance
-limit and revalidates the complete plan before deleting either instruction.
+Register aliasing is strictly two-tiered in RXAS 1.0: unboxed register borrows
+(`link`, `attrlink`, `reflink`, `unlink`) exist exclusively in stack registers,
+whereas heap-storable or returnable aliases use first-class `reference` values
+(`refmake`, `reflink`, `refcopy`, `refvalid`, `refsame`, `refexpire`);
+`swap`/`swapn` and `attrlinkto`/`attrunlink` are retired. In addition to the
+SSA-backed proof consumers, `assembler/rxas_flow.c` runs two CFG-owned semantic
+cleanup passes even on wide non-SSA procedures:
 
-Potential signals remain explicit CFG edges. A source-linear normal/skip
-spine may cross a known static signal when its handler policy is still the
-inherited entry policy: resumption reaches the restoring swap, while branch,
-return, unwind and terminal actions leave the current frame's temporary
-mapping. A handler installed, merged or clobbered in the procedure rejects.
-Uses reachable from the asynchronous-handler root also reject even when their
-records lie outside the lexical interval. Ordinary control splits and unknown
-signal-name sets remain closed. This is narrower than treating signals as
-invisible and more capable than requiring one basic block.
-
-NR-09 may encode two adjacent or metadata-separated swaps as one ordered
-four-operand `swapn`. Repeating the same unordered physical pair composes to
-identity algebraically for every input mapping and is deleted by the same K01
-proof. Component SSA independently composes all overlapping `swapn` pairs in
-operand order into final input-state sources; it does not interpret them as a
-parallel assignment. Larger arbitrary permutation simplification remains a
-separate future rewrite consumer.
+- `M09-dead-null` (`flow_remove_dead_overwritten_nulls`): bit-packed backward
+  component-liveness (`INTEGER`, `FLOAT`, `STRING`, `OTHER` over pure unlinked
+  non-resource owned `r` locals) removes `null rX` whenever every component read
+  along every normal, before-write signal, and async-handler continuation is
+  first killed by a non-reading full or partial component overwrite (with
+  `.traceevent` metadata attached to instruction `I` evaluated at `I`'s
+  post-execution point, matching `trace.crexx`).
+- `local-borrow-ref` (`flow_elide_local_non_escaping_references`): rewrites
+  single-block non-escaping `refmake rRef, rSrc` + `reflink rAlias, rRef` (+
+  optional `null rRef`) on an unlinked owned local directly to `link rAlias, rSrc`,
+  avoiding heap `reference_value` allocation and owner-list insertion when `rRef`
+  never escapes and `rSrc` is not expired or unlinked while borrowed.
 
 Signal support adds action-aware and dynamic-name forms:
 
@@ -1932,12 +1925,12 @@ The current public instructions are:
 
 | Opcode | RXAS form | Outputs | Inputs |
 | ---: | --- | --- | --- |
-| `650` | `chanopen rStatus,rChannel,rProviderType,rRequiredCapabilities,rConfiguration` | status, channel | provider type `.int`, capability mask `.int`, canonical RXCV `.binary` |
-| `651` | `chanstart rStatus,rTicket,rChannel,rEnvelope,rWaitMicroseconds` | status, ticket | channel `.int`, RXCV envelope `.binary`, relative wait `.int` |
-| `652` | `chanwait rStatus,rCompletion,rChannel,rWaitMicroseconds` | status, completion | channel `.int`, relative wait `.int` |
-| `653` | `chancancel rStatus,rChannel,rTicket,rReason` | status | channel/ticket `.int`, RXCV reason `.binary` |
-| `654` | `chanclose rStatus,rChannel,rMode` | status | channel `.int`, mode `.int` |
-| `659` | `chanrelease rStatus,rChannel,rTicket` | status | channel/ticket `.int` |
+| `513` | `chanopen rStatus,rChannel,rProviderType,rRequiredCapabilities,rConfiguration` | status, channel | provider type `.int`, capability mask `.int`, canonical RXCV `.binary` |
+| `514` | `chanstart rStatus,rTicket,rChannel,rEnvelope,rWaitMicroseconds` | status, ticket | channel `.int`, RXCV envelope `.binary`, relative wait `.int` |
+| `515` | `chanwait rStatus,rCompletion,rChannel,rWaitMicroseconds` | status, completion | channel `.int`, relative wait `.int` |
+| `516` | `chancancel rStatus,rChannel,rTicket,rReason` | status | channel/ticket `.int`, RXCV reason `.binary` |
+| `517` | `chanclose rStatus,rChannel,rMode` | status | channel `.int`, mode `.int` |
+| `518` | `chanrelease rStatus,rChannel,rTicket` | status | channel/ticket `.int` |
 
 The two-output forms require distinct output registers. Outputs may alias input
 registers because the VM snapshots inputs before writing failure defaults or

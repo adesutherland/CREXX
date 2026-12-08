@@ -142,7 +142,7 @@ execute_process(
         ERROR_VARIABLE err
         RESULT_VARIABLE result
         ENCODING UTF-8)
-if(result EQUAL 0 OR NOT err MATCHES "opcode 264 requires feature flag 0x00000002")
+if(result EQUAL 0 OR NOT err MATCHES "opcode 260 requires feature flag 0x00000002")
     message(FATAL_ERROR "missing frozen-PARSE feature was not rejected precisely:\n${out}${err}")
 endif()
 
@@ -176,7 +176,7 @@ execute_process(
         ERROR_VARIABLE err
         RESULT_VARIABLE result
         ENCODING UTF-8)
-if(result EQUAL 0 OR NOT err MATCHES "opcode 264 requires feature flag 0x00000002")
+if(result EQUAL 0 OR NOT err MATCHES "opcode 260 requires feature flag 0x00000002")
     message(FATAL_ERROR
             "missing prepared-plan feature was not rejected precisely:\n${out}${err}")
 endif()

@@ -188,6 +188,7 @@ addressbinding: class
   _value = .string
   _value_object = .addressstem
   _flags = .string
+  zz_stem_ref = reference .addressstem
 
   *: factory
     arg kind = "var", internal_name = "", external_alias = "", value = "", flags = ""
@@ -211,20 +212,38 @@ addressbinding: class
   get_value: method = .string
     return _value
 
+  set_stem_ref: method = .void
+    arg stem_ref = reference .addressstem
+    zz_stem_ref = stem_ref
+    return
+
   get_value_object: method = .addressstem
+    if <refvalid>(zz_stem_ref) then do
+      stem = dereference zz_stem_ref
+      return stem
+    end
     return _value_object
 
   get_stem_value: method = .string
     arg name = .string
-    stem = .addressstem
-    assembler link stem, _value_object
-    return stem.get(name)
+    if <refvalid>(zz_stem_ref) then do
+      stem = dereference zz_stem_ref
+      return stem.get(name)
+    end
+    owned_stem = .addressstem
+    assembler link owned_stem, _value_object
+    return owned_stem.get(name)
 
   set_stem_value: method = .void
     arg name = .string, value = .string
-    stem = .addressstem
-    assembler link stem, _value_object
-    call stem.set(name, value)
+    if <refvalid>(zz_stem_ref) then do
+      stem = dereference zz_stem_ref
+      call stem.set(name, value)
+      return
+    end
+    owned_stem = .addressstem
+    assembler link owned_stem, _value_object
+    call owned_stem.set(name, value)
     return
 
   get_flags: method = .string
@@ -494,6 +513,7 @@ addressrequest: class
   _bindings = .addressbinding[]
   _sandbox = .addresssandbox
   _flags = .string
+  zz_sandbox_ref = reference .addresssandbox
 
   *: factory
     arg environment_name = "", command = "", stdin_endpoint = .addressredirect, stdout_endpoint = .addressredirect, stderr_endpoint = .addressredirect, flags = ""
@@ -549,23 +569,48 @@ addressrequest: class
     return _flags
 
   get_sandbox: method = .addresssandbox
+    if <refvalid>(zz_sandbox_ref) then do
+      sandbox = dereference zz_sandbox_ref
+      return sandbox
+    end
     return _sandbox
 
   set_sandbox: method = .void
     arg sandbox = .addresssandbox
+    empty_ref = reference .addresssandbox
     _sandbox = sandbox
+    zz_sandbox_ref = empty_ref
+    return
+
+  set_sandbox_ref: method = .void
+    arg sandbox_ref = reference .addresssandbox
+    zz_sandbox_ref = sandbox_ref
+    return
+
+  get_sandbox_ref: method = reference .addresssandbox
+    if <refvalid>(zz_sandbox_ref) then return zz_sandbox_ref
+    return reference _sandbox
 
   get_sandbox_value: method = .string
     arg name = .string
-    sandbox = .addresssandbox
-    assembler link sandbox, _sandbox
-    return sandbox.get(name)
+    if <refvalid>(zz_sandbox_ref) then do
+      sandbox = dereference zz_sandbox_ref
+      return sandbox.get(name)
+    end
+    owned_sandbox = .addresssandbox
+    assembler link owned_sandbox, _sandbox
+    return owned_sandbox.get(name)
 
   set_sandbox_value: method = .void
     arg name = .string, value = .string
-    sandbox = .addresssandbox
-    assembler link sandbox, _sandbox
-    call sandbox.set(name, value)
+    if <refvalid>(zz_sandbox_ref) then do
+      sandbox = dereference zz_sandbox_ref
+      call sandbox.set(name, value)
+      return
+    end
+    owned_sandbox = .addresssandbox
+    assembler link owned_sandbox, _sandbox
+    call owned_sandbox.set(name, value)
     return
 
   add_binding: method = .void
@@ -573,10 +618,10 @@ addressrequest: class
     call add_binding_plan(.addressbinding(kind, internal_name, external_alias, value, flags))
 
   add_stem_binding_plan: method = .void
-    arg internal_name = .string, external_alias = .string, stem = .addressstem
+    arg internal_name = .string, external_alias = .string, expose stem = .addressstem
     binding = .addressbinding
     binding = .addressbinding("stem", internal_name, external_alias, "", "")
-    assembler attrlinkto 6, binding, stem
+    call binding.set_stem_ref(reference stem)
     call add_binding_plan(binding)
 
   add_binding_plan: method = .void
@@ -1146,7 +1191,7 @@ _address_with_sandbox: procedure = .int
 
   request = .addressrequest(env_name, command, in, out, err)
   /* Keep C and Rexx providers on the same caller-supplied sandbox object. */
-  assembler attrlinkto 6, request, sandbox
+  call request.set_sandbox_ref(reference sandbox)
 
   do i = 1 to arg[0] by 2
     alias = .string
@@ -1224,8 +1269,8 @@ _address_dispatch_request: procedure = .addressresponse
   return dispatch_address_request(request)
 
 _address_link_request_sandbox: procedure = .void
-  arg request = .addressrequest, expose sandbox = .addresssandbox
-  assembler attrlinkto 6, request, sandbox
+  arg expose request = .addressrequest, expose sandbox = .addresssandbox
+  call request.set_sandbox_ref(reference sandbox)
   return
 
 _address_apply_response_var: procedure = .void
@@ -1725,14 +1770,12 @@ execute_system_command: procedure = .addressresponse expose _address_runtime_rea
   stdin_endpoint = .addressredirect
   stdout_endpoint = .addressredirect
   stderr_endpoint = .addressredirect
-  sandbox = .addresssandbox
 
   stdin_endpoint = source_request.get_stdin_endpoint()
   stdout_endpoint = source_request.get_stdout_endpoint()
   stderr_endpoint = source_request.get_stderr_endpoint()
   request = .addressrequest("SYSTEM", command, stdin_endpoint, stdout_endpoint, stderr_endpoint)
-  assembler attrlink sandbox, source_request, 6
-  assembler attrlinkto 6, request, sandbox
+  call request.set_sandbox_ref(source_request.get_sandbox_ref())
 
   do i = 1 to source_request.get_binding_count()
     call request.add_binding_plan(source_request.get_binding(i))

@@ -31,7 +31,7 @@ struct DirectValueIR {
         llvm::Value *condition = ir.getTrue();
         for (size_t offset : {offsetof(value, decimal_value), offsetof(value, string_value),
                               offsetof(value, binary_value), offsetof(value, native_payload_ops),
-                              offsetof(value, attributes), offsetof(value, unlinked_attributes),
+                              offsetof(value, attributes),
                               offsetof(value, attribute_buffers)}) {
             condition = ir.CreateAnd(condition, ir.CreateIsNull(load(pointer, cell, offset)));
         }
@@ -72,7 +72,7 @@ struct DirectValueIR {
         // MINLINKATTR1 just proved the index and current selection. Check the
         // physical slot and caller ownership before using the attribute path.
         require(ir.CreateICmpEQ(root, root_base));
-        auto *physical = load(pointer, root, offsetof(value, unlinked_attributes));
+        auto *physical = load(pointer, root, offsetof(value, attributes));
         require(ir.CreateIsNotNull(physical));
         auto *owned = ir.CreateLoad(pointer, ir.CreateGEP(pointer, physical, index));
         require(ir.CreateICmpEQ(owned, target));

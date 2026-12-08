@@ -45,7 +45,7 @@ static void test_value_census_reinitialization(void) {
     assert(!reused.native_payload_ops && !reused.native_payload_flags);
     assert(!reused.reference_identity && !reused.reference_payload);
     assert(!reused.object_type && !reused.attributes);
-    assert(!reused.unlinked_attributes && !reused.attribute_buffers);
+    assert(!reused.attribute_buffers);
     assert(!reused.num_attributes && !reused.max_num_attributes);
     assert(!reused.num_attribute_buffers);
 #ifndef NUTF8

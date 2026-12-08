@@ -642,8 +642,8 @@ static void check_typed_attribute_contracts(void) {
         { OP_ATTRSETS_REG_REG_STRING, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING }
     };
     size_t i, operand;
-    check(OP_ATTRSETI_REG_INT_REG == 423 &&
-              OP_ATTRGETI_REG_INT_REG == 417 &&
+    check(OP_ATTRSETI_REG_INT_REG == 419 &&
+              OP_ATTRGETI_REG_INT_REG == 413 &&
               rxop_attribute_contract(OP_ICOPY_REG_REG).kind == RXOP_ATTRIBUTE_NONE &&
               rxop_attribute_contract(-1).kind == RXOP_ATTRIBUTE_NONE,
           "typed attributes append opcodes and do not claim unrelated instructions", NULL);
@@ -1056,8 +1056,7 @@ static void check_callback_execution_contracts(void) {
             OP_SIGPUSH_STRING, OP_SIGPOP_STRING,
             OP_INC0, OP_DEC0, OP_INC1, OP_DEC1, OP_INC2, OP_DEC2,
             OP_ITOF_REG_REG, OP_SUBSTRING_REG_REG_REG_REG,
-            OP_ATTRLINK_REG_REG_INT,
-            OP_ATTRLINKTO_REG_REG_REG, OP_ATTRUNLINK_REG_REG
+            OP_ATTRLINK_REG_REG_INT
         };
         size_t index;
         for (index = 0; index < sizeof(pure) / sizeof(pure[0]); index++) {
@@ -2840,14 +2839,14 @@ int main(void) {
           &op_table[OP_JUMPS_REG_BINARY]);
     effects = rxop_effects(OP_CHANOPEN_REG_REG_REG_REG_REG);
     signal = rxop_signal_contract(OP_CHANOPEN_REG_REG_REG_REG_REG);
-    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 517 &&
-              OP_MAX_INSTRUCTIONS == 534 &&
-              RXOP_CAP_CORE_FIRST == 0 && RXOP_CAP_CORE_LAST == 434 &&
-              RXOP_CAP_DECIMAL_FIRST == 435 && RXOP_CAP_DECIMAL_LAST == 483 &&
-              RXOP_CAP_FS_IO_FIRST == 484 && RXOP_CAP_FS_IO_LAST == 494 &&
-              RXOP_CAP_NET_TLS_FIRST == 495 && RXOP_CAP_NET_TLS_LAST == 516 &&
-              RXOP_CAP_CONCURRENCY_FIRST == 517 && RXOP_CAP_CONCURRENCY_LAST == 522 &&
-              RXOP_CAP_REFLECTION_FIRST == 523 && RXOP_CAP_REFLECTION_LAST == 533 &&
+    check(OP_CHANOPEN_REG_REG_REG_REG_REG == 513 &&
+              OP_MAX_INSTRUCTIONS == 530 &&
+              RXOP_CAP_CORE_FIRST == 0 && RXOP_CAP_CORE_LAST == 430 &&
+              RXOP_CAP_DECIMAL_FIRST == 431 && RXOP_CAP_DECIMAL_LAST == 479 &&
+              RXOP_CAP_FS_IO_FIRST == 480 && RXOP_CAP_FS_IO_LAST == 490 &&
+              RXOP_CAP_NET_TLS_FIRST == 491 && RXOP_CAP_NET_TLS_LAST == 512 &&
+              RXOP_CAP_CONCURRENCY_FIRST == 513 && RXOP_CAP_CONCURRENCY_LAST == 518 &&
+              RXOP_CAP_REFLECTION_FIRST == 519 && RXOP_CAP_REFLECTION_LAST == 529 &&
               rxop_capability(-1) == RXOP_CAP_INVALID &&
               rxop_capability(OP_MAX_INSTRUCTIONS) == RXOP_CAP_INVALID &&
               rxop_capability(OP_ATTRSETS_REG_REG_STRING) == RXOP_CAP_CORE &&

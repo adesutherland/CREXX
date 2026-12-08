@@ -292,12 +292,12 @@ static void rxvm_profile_value_census_snapshot(
         sticky_storage_mask |= RXVM_PROFILE_VALUE_STORAGE_BINARY;
     if (payload->reference_payload || payload->reference_identity)
         storage_mask |= RXVM_PROFILE_VALUE_STORAGE_REFERENCE;
-    if (payload->attributes || payload->unlinked_attributes ||
+    if (payload->attributes ||
             rxvm_value_attribute_buffers(payload) ||
             rxvm_value_max_attributes(payload) ||
             payload->object_type)
         storage_mask |= RXVM_PROFILE_VALUE_STORAGE_OBJECT;
-    if (payload->attributes || payload->unlinked_attributes ||
+    if (payload->attributes ||
             rxvm_value_attribute_buffers(payload) ||
             rxvm_value_max_attributes(payload))
         sticky_storage_mask |= RXVM_PROFILE_VALUE_STORAGE_OBJECT;
@@ -1702,9 +1702,9 @@ static void rxvm_profile_value_census_mark_tree(
     entry->origin_mask |= (uint32_t)origin;
     rxvm_profile_value_census_snapshot(state, entry, payload);
 
-    if (!payload->unlinked_attributes) return;
+    if (!payload->attributes) return;
     for (index = 0; index < rxvm_value_max_attributes(payload); index++) {
-        const value *attribute = payload->unlinked_attributes[index];
+        const value *attribute = payload->attributes[index];
         if (attribute && attribute != payload)
             rxvm_profile_value_census_mark_tree(
                     state, attribute, RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE,

@@ -149,7 +149,7 @@ static int rxvm_jit_general_can_minlinkattr1(const value *object, const value *b
 static int rxvm_jit_general_can_recycle(const value *v) {
     if (!rxvm_jit_general_can_replace(v)) return 0;
     for (size_t i = 0; i < v->max_num_attributes; ++i) {
-        const value *child = v->unlinked_attributes[i];
+        const value *child = v->attributes[i];
         if (child && !rxvm_jit_general_can_recycle(child)) return 0;
     }
     return 1;
@@ -162,7 +162,7 @@ static int rxvm_jit_general_can_resize_stem_attributes(const value *v,
     if (v->num_attributes > count) return 0;
     if (count > v->max_num_attributes) count = v->max_num_attributes;
     for (size_t i = v->num_attributes; i < count; ++i) {
-        if (!rxvm_jit_general_can_recycle(v->unlinked_attributes[i])) return 0;
+        if (!rxvm_jit_general_can_recycle(v->attributes[i])) return 0;
     }
     return 1;
 }

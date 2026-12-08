@@ -75,15 +75,24 @@ static void seed(rxinteger count, rxpa_attribute_value *arguments,
     owned->int_value = 41;
     owned->float_value = 2.5;
     set_num_attributes(owned, 3);
-    set_num_attributes(owned, 1);
+    set_num_attributes(owned, 2);
     CHECK(owned->max_num_attributes > owned->num_attributes);
     mark(owned, 1);
-    mark(owned->unlinked_attributes[0], 2);
-    set_num_attributes(owned->unlinked_attributes[0], 1);
-    mark(owned->unlinked_attributes[0]->unlinked_attributes[0], 3);
-    mark(owned->unlinked_attributes[owned->max_num_attributes - 1], 4);
+    mark(owned->attributes[0], 2);
+    set_num_attributes(owned->attributes[0], 1);
+    mark(owned->attributes[0]->attributes[0], 3);
+    mark(owned->attributes[owned->max_num_attributes - 1], 4);
     mark(a0, 5);
-    owned->attributes[0] = borrowed;
+    {
+        rxvm_reference_cell *borrowed_ref = rxvm_reference_identity_for_context(
+                &fixture_context->references, borrowed, RXVM_REF_GLOBAL,
+                fixture_context->modules[0], 0, "borrowed return attribute target");
+        CHECK(borrowed_ref != NULL);
+        if (borrowed_ref) {
+            rxvm_reference_value_set_payload(owned->attributes[1], borrowed_ref);
+            frame->reference_lifetime_flags |= 1u;
+        }
+    }
     ++seeds;
     set_int(result, 0);
     set_int(signal, 0);
@@ -104,24 +113,30 @@ static int writer(int stream, const char *bytes, size_t length, void *userdata) 
                (size_t)witness->procedure->binarySpace->globals;
     CHECK(owned->native_payload_ops == NULL && owned->int_value == 41 && owned->float_value == 2.5);
     CHECK(owned->string_length == 9 && !memcmp(owned->string_value, "preserved", 9));
-    CHECK(owned->num_attributes == 1 && owned->attributes[0] == fixture_context->modules[0]->globals[0]);
-    CHECK(owned->unlinked_attributes[0]->native_payload_ops == NULL);
-    CHECK(owned->unlinked_attributes[0]->unlinked_attributes[0]->native_payload_ops == NULL);
-    CHECK(owned->unlinked_attributes[owned->max_num_attributes - 1]->native_payload_ops == NULL);
+    CHECK(owned->num_attributes == 2);
+    CHECK(owned->attributes[0]->native_payload_ops == NULL);
+    CHECK(owned->attributes[0]->attributes[0]->native_payload_ops == NULL);
+    CHECK(owned->attributes[owned->max_num_attributes - 1]->native_payload_ops == NULL);
     CHECK(witness->baselocals[a0_index]->native_payload_ops == NULL);
-    for (id = 2; id <= 5; ++id) CHECK(finalizers[id] == checkpoints + 1);
     CHECK(finalizers[7] == 0);
     if (unwinding == 1) {
-        CHECK(finalizers[1] == checkpoints + 1 && finalizers[6] == 0);
+        for (id = 1; id <= 5; ++id) CHECK(finalizers[id] == checkpoints + 1);
+        CHECK(finalizers[6] == 0);
     } else if (unwinding == 2) {
-        CHECK(finalizers[1] == checkpoints + 1 && finalizers[6] == checkpoints);
+        for (id = 1; id <= 5; ++id) CHECK(finalizers[id] == checkpoints + 1);
+        CHECK(finalizers[6] == checkpoints);
         CHECK(payload_id(result) == 6 && result->num_attributes == 0);
         CHECK(witness->locals[0] == fixture_context->modules[0]->globals[0]);
     } else {
-        CHECK(finalizers[1] == checkpoints * 2 + 1 && finalizers[6] == checkpoints);
-        CHECK(payload_id(result) == 1 && result->num_attributes == 1);
-        CHECK(result->attributes[0] == result->unlinked_attributes[0]);
-        CHECK(result->attributes[0] != owned->attributes[0] && payload_id(result->attributes[0]) == 6);
+        for (id = 1; id <= 3; ++id) CHECK(finalizers[id] == checkpoints * 2 + 1);
+        for (id = 4; id <= 5; ++id) CHECK(finalizers[id] == checkpoints + 1);
+        CHECK(finalizers[6] == 0);
+        CHECK(payload_id(result) == 1 && result->num_attributes == 2);
+        CHECK(payload_id(result->attributes[0]) == 2);
+        CHECK(payload_id(result->attributes[0]->attributes[0]) == 3);
+        CHECK(result->attributes[1]->reference_payload &&
+              rxvm_reference_cell_target(result->attributes[1]->reference_payload) ==
+                      fixture_context->modules[0]->globals[0]);
     }
     ++checkpoints;
     return 0;
@@ -326,15 +341,15 @@ static void check_retirement(const char *path, int outward) {
     CHECK(rxvm_call(context, outward == 1 ? "returnretirement.unwind" : "returnretirement.normal", 0, NULL) == 0);
     witness = NULL; /* run() drained the physical frames before returning. */
     CHECK(seeds == 2 && checkpoints == 2);
-    CHECK(finalizers[1] == (outward ? 2 : 4));
-    for (id = 2; id <= 5; ++id) CHECK(finalizers[id] == 2);
-    CHECK(finalizers[6] == (outward == 1 ? 0 : 2) && finalizers[7] == 0);
+    for (id = 1; id <= 3; ++id) CHECK(finalizers[id] == (outward ? 2 : 4));
+    for (id = 4; id <= 5; ++id) CHECK(finalizers[id] == 2);
+    CHECK(finalizers[6] == (outward == 2 ? 2 : 0) && finalizers[7] == 0);
     CHECK(payload_id(owner->globals[0]) == 6 && payload_id(owner->globals[9]) == 7);
     context->active.output_writer = NULL;
     rxvm_destroy(context); fixture_context = NULL;
-    CHECK(finalizers[1] == (outward ? 2 : 4));
-    for (id = 2; id <= 5; ++id) CHECK(finalizers[id] == 2);
-    CHECK(finalizers[6] == (outward == 1 ? 1 : 3) && finalizers[7] == 1);
+    for (id = 1; id <= 3; ++id) CHECK(finalizers[id] == (outward ? 2 : 4));
+    for (id = 4; id <= 5; ++id) CHECK(finalizers[id] == 2);
+    CHECK(finalizers[6] == (outward == 2 ? 3 : 1) && finalizers[7] == 1);
 }
 
 static void check_terminal_retirement(const char *path) {

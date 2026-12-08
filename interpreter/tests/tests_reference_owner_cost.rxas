@@ -12,9 +12,12 @@ main() .locals=20
     unlink r2
     setattrs r1,1
 
-    setattrs r3,1
-    load r4,"external"
-    attrlinkto 1,r3,r4
+    null r3
+    setattrs r4,1
+    attrlink r6,r4,1
+    load r6,"external"
+    unlink r6
+    link r3,r4
     load r5,1
     load r9,0
 external_loop:
@@ -29,11 +32,14 @@ external_loop:
     ilt r0,r9,64
     brt external_loop,r0
 
+    unlink r3
     refexpire r3
     refvalid r8,r7
     ieq r0,r8,1
     brf fail_external_root,r0
-    load r4,"updated"
+    attrlink r6,r4,1
+    load r6,"updated"
+    unlink r6
     refcopy r10,r7
     seq r0,r10,"updated"
     brf fail_external_value,r0

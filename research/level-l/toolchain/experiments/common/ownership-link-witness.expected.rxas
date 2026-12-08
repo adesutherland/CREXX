@@ -9,12 +9,13 @@
 .globals=0
 .meta "ownershiplinkwitness.packedholder"="b" ".unknown" .class
 .meta "ownershiplinkwitness.packedholder._data"="b" ".binary" .attr 1
+.meta "ownershiplinkwitness.packedholder.zz_override"="b" "reference .binary" .attr 2
 
 main() .locals=8
     .meta "ownershiplinkwitness.main"="b" ".int" main() ""
     load r6,8
     load r7,0
-    setattrs r0,1
+    setattrs r0,2
     objtype r0,"ownershiplinkwitness.packedholder"
     attrlink r1,r0,1
     bresize r1,r6
@@ -38,12 +39,16 @@ main() .locals=8
     bresize r4,r6
     load r5,9
     pseti r4,r7,r5
-    /* All earlier borrows have ended. This really changes the attribute's
-     * selected storage pointer to independent, live caller backing. */
-    attrlinkto 1,r0,r4
+    /* All earlier borrows have ended. Heap-stored override uses a boxed
+     * reference slot while readtimes still uses an unboxed register borrow. */
+    attrlink r1,r0,2
+    refmake r1,r4
+    unlink r1
     call2 r3,readtimes(),r0,r2
     bne failed,r3,9
-    attrunlink 1,r0
+    attrlink r1,r0,2
+    null r1
+    unlink r1
     call2 r3,readtimes(),r0,r2
     bne failed,r3,7
     pgeti r3,r4,r7
@@ -57,9 +62,18 @@ failed:
 readtimes() .locals=7
     .meta "ownershiplinkwitness.readtimes"="b" ".int" readtimes() "expose owner=.packedholder,repetitions=.int"
     checkinit a1
+    attrlink r0,a1,2
+    refvalid r4,r0
+    brf read_owned,r4
+    reflink r1,r0
+    unlink r0
+    br read_start
+read_owned:
+    unlink r0
     attrlink r0,a1,1
     link r1,r0
     unlink r0
+read_start:
     load r2,0
     load r3,1
     load r6,0

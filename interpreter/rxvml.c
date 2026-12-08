@@ -67,7 +67,8 @@ enum {
     RXVML_ADDRESS_BINDING_KIND = 3,
     RXVML_ADDRESS_BINDING_VALUE = 4,
     RXVML_ADDRESS_BINDING_VALUE_OBJECT = 5,
-    RXVML_ADDRESS_BINDING_ATTR_COUNT = 6
+    RXVML_ADDRESS_BINDING_ATTR_COUNT = 6,
+    RXVML_ADDRESS_BINDING_STEM_REF = 6
 };
 
 #include "rxaddress_layout.h"
@@ -710,6 +711,14 @@ static const char* rxvml_object_type_name(const value* v, size_t* length) {
     if (!v || !v->object_type) return NULL;
     if (length) *length = v->object_type->name_length;
     return v->object_type->name;
+}
+
+static value* rxvml_resolve_optional_ref(value* owned_fallback, value* optional_ref) {
+    if (optional_ref && optional_ref->reference_payload) {
+        value* target = rxvm_reference_cell_target(optional_ref->reference_payload);
+        if (target) return target;
+    }
+    return owned_fallback;
 }
 
 static int rxvml_populate_address_binding_value(value* binding_value, const rxvml_address_binding* binding) {
@@ -1505,7 +1514,11 @@ static int rxvml_span_binding_snapshot(rxvml_context *ctx, value *source,
     RXVML_SNAPSHOT_LABEL(flags, RXVML_ADDRESS_BINDING_FLAGS);
 #undef RXVML_SNAPSHOT_LABEL
     if (rxvml_span_snapshot(ctx, source->attributes[RXVML_ADDRESS_BINDING_VALUE], &binding->value, used, 0)) return -1;
-    binding->value_object = (rxvml_value *)source->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT];
+    binding->value_object = (rxvml_value *)rxvml_resolve_optional_ref(
+            source->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT],
+            source->num_attributes > RXVML_ADDRESS_BINDING_STEM_REF
+                    ? source->attributes[RXVML_ADDRESS_BINDING_STEM_REF]
+                    : NULL);
     return 0;
 }
 static int rxvml_copy_address_response_spans(value *destination,
@@ -1602,7 +1615,11 @@ static void rxvml_native_address_execute_spans(rxvml_context *ctx,
     request.stdin_endpoint = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_STDIN_ENDPOINT];
     request.stdout_endpoint = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_STDOUT_ENDPOINT];
     request.stderr_endpoint = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_STDERR_ENDPOINT];
-    request.sandbox = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_SANDBOX];
+    request.sandbox = (rxvml_value *)rxvml_resolve_optional_ref(
+            source->attributes[RXVML_ADDRESS_REQUEST_SANDBOX],
+            source->num_attributes > RXVML_ADDRESS_REQUEST_SANDBOX_REF
+                    ? source->attributes[RXVML_ADDRESS_REQUEST_SANDBOX_REF]
+                    : NULL);
     callback_result = entry->callback_spans(ctx, &request, &response, entry->userdata);
     if (callback_result && !response.rc) response.rc = callback_result;
     result = rxvml_copy_address_response_spans(destination, &response);
@@ -1741,7 +1758,11 @@ static void rxvml_native_address_execute(
                 bindings[i].kind = rxvml_value_cstr(binding->attributes[RXVML_ADDRESS_BINDING_KIND]);
                 bindings[i].value = rxvml_value_cstr(binding->attributes[RXVML_ADDRESS_BINDING_VALUE]);
                 if (binding->num_attributes > RXVML_ADDRESS_BINDING_VALUE_OBJECT) {
-                    bindings[i].value_object = (rxvml_value*)binding->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT];
+                    bindings[i].value_object = (rxvml_value*)rxvml_resolve_optional_ref(
+                            binding->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT],
+                            binding->num_attributes > RXVML_ADDRESS_BINDING_STEM_REF
+                                    ? binding->attributes[RXVML_ADDRESS_BINDING_STEM_REF]
+                                    : NULL);
                 }
             }
         }
@@ -1754,7 +1775,11 @@ static void rxvml_native_address_execute(
     request.stderr_endpoint = (rxvml_value*)request_value->attributes[RXVML_ADDRESS_REQUEST_STDERR_ENDPOINT];
     request.binding_count = binding_count;
     request.bindings = bindings;
-    request.sandbox = (rxvml_value*)request_value->attributes[RXVML_ADDRESS_REQUEST_SANDBOX];
+    request.sandbox = (rxvml_value*)rxvml_resolve_optional_ref(
+            request_value->attributes[RXVML_ADDRESS_REQUEST_SANDBOX],
+            request_value->num_attributes > RXVML_ADDRESS_REQUEST_SANDBOX_REF
+                    ? request_value->attributes[RXVML_ADDRESS_REQUEST_SANDBOX_REF]
+                    : NULL);
 
     response.rc = 0;
     response.condition_name = NULL;

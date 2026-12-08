@@ -49,7 +49,11 @@ static const RxasOptimisationPassDescriptor pass_descriptors[] = {
     {RXAS_PASS_H02_STRING_LITERAL_REUSE, "H02-string-literal-reuse",
      RXAS_OPT_OWNER_SSA, CAP_SEMANTIC_USE | RXAS_FLOW_CAP_LOOPS},
     {RXAS_PASS_M08_SUCCESSFUL_GUARD, "M08-successful-guard",
-     RXAS_OPT_OWNER_SSA, CAP_SEMANTIC_BASE}
+     RXAS_OPT_OWNER_SSA, CAP_SEMANTIC_BASE},
+    {RXAS_PASS_M09_DEAD_NULL, "M09-dead-null",
+     RXAS_OPT_OWNER_CFG, RXAS_FLOW_CAP_CFG},
+    {RXAS_PASS_LOCAL_BORROW_REF, "local-borrow-ref",
+     RXAS_OPT_OWNER_LOCAL, RXAS_FLOW_CAP_LOCAL_SCAN}
 };
 
 static int pass_is_string_literal_load(
@@ -183,6 +187,8 @@ int rxas_optimisation_census(Assembler_Context *context,
     size_t joined_key_candidates;
     size_t joined_key_stems;
     size_t repeated_string_loads;
+    size_t refmake_candidates;
+    size_t reflink_candidates;
     int opcode;
     if (!items || !census) return 0;
     memset(census, 0, sizeof(*census));
@@ -190,6 +196,8 @@ int rxas_optimisation_census(Assembler_Context *context,
     joined_key_candidates = 0;
     joined_key_stems = 0;
     repeated_string_loads = 0;
+    refmake_candidates = 0;
+    reflink_candidates = 0;
     for (index = 0; index < item_count; index++) {
         item = &items[index];
         if (item->instrType != OP_CODE) continue;
@@ -229,8 +237,14 @@ int rxas_optimisation_census(Assembler_Context *context,
         }
         if (pass_is_scalar_constant_candidate(opcode, item))
             pass_add_candidate(census, RXAS_PASS_M02_CONSTANT);
-        if (opcode == OP_NULL_REG)
+        if (opcode == OP_NULL_REG) {
             pass_add_candidate(census, RXAS_PASS_M03_ABSENT);
+            pass_add_candidate(census, RXAS_PASS_M09_DEAD_NULL);
+        }
+        if (opcode == OP_REFMAKE_REG_REG)
+            refmake_candidates++;
+        if (opcode == OP_REFLINK_REG_REG)
+            reflink_candidates++;
         if (rxop_same_storage_copy_is_noop(opcode))
             pass_add_candidate(census, RXAS_PASS_M04_SELF_COPY);
         if (pass_is_copy_candidate(opcode)) {
@@ -296,6 +310,16 @@ int rxas_optimisation_census(Assembler_Context *context,
         if (literal_descriptor)
             census->requested_capabilities |=
                     literal_descriptor->capabilities;
+    }
+    if (refmake_candidates && reflink_candidates) {
+        const RxasOptimisationPassDescriptor *borrow_descriptor;
+        census->candidates[RXAS_PASS_LOCAL_BORROW_REF] =
+                refmake_candidates;
+        borrow_descriptor = rxas_optimisation_pass_descriptor(
+                RXAS_PASS_LOCAL_BORROW_REF);
+        if (borrow_descriptor)
+            census->requested_capabilities |=
+                    borrow_descriptor->capabilities;
     }
     return 1;
 }

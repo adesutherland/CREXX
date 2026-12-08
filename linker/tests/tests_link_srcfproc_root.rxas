@@ -13,10 +13,10 @@ main() .locals=6
 
    load r1,1
    setflags r0,256
-   swap r2,r0
+   link r2,r0
    resolvemethod r3,r2,"rxsig1|describe|.string|"
    dcall r3,r3,r1
-   swap r0,r2
+   unlink r2
    seq r4,r3,"linked-named-box"
    brf fail,r4
    say "PASS: SRCFPROC Linked"

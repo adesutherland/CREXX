@@ -556,10 +556,10 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             int current_frame_owner = 0;
             int attr_fast_owner = 0;
 
-            if (v2 && v2->unlinked_attributes) {
+            if (v2 && v2->attributes) {
                 /* O(1) exact-index attribute-backed MKREF fast path */
                 if (imm >= 1 && (uint64_t)imm <= v2->num_attributes &&
-                    v2->unlinked_attributes[(size_t)imm - 1u] == v1) {
+                    v2->attributes[(size_t)imm - 1u] == v1) {
                     owner_kind = RXVM_REF_ATTRIBUTE;
                     owner = NULL;
                     size_t owned_n = st->procs[proc_id].owned_locals;
@@ -943,7 +943,12 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 opcode == OP_BRESIZE_REG_REG || opcode == OP_STEMSET_REG_REG_REG ||
                 opcode == OP_OBJTYPE_REG_STRING || opcode == OP_OBJUNINIT_REG_STRING ||
                 opcode == OP_ATTRINS_REG_REG_REG || opcode == OP_ATTRINS_REG_REG_INT ||
-                opcode == OP_ATTRDEL_REG_REG_REG || opcode == OP_ATTRDEL_REG_REG_INT) {
+                opcode == OP_ATTRDEL_REG_REG_REG || opcode == OP_ATTRDEL_REG_REG_INT ||
+                opcode == OP_ATTRSETF_REG_INT_REG || opcode == OP_ATTRSETF_REG_REG_REG ||
+                opcode == OP_ATTRSETF_REG_INT_FLOAT || opcode == OP_ATTRSETF_REG_REG_FLOAT ||
+                opcode == OP_ATTRSETS_REG_INT_REG || opcode == OP_ATTRSETS_REG_REG_REG ||
+                opcode == OP_ATTRSETS_REG_INT_STRING || opcode == OP_ATTRSETS_REG_REG_STRING ||
+                opcode == OP_PARSEPLAN_REG_REG_STRING) {
                 st->abi.global_epoch++;
             }
             int rc = st->hooks.exec_vm_op(st->ctx, mod, proc, pc, opcode, v0, v1, v2, v3);
@@ -1773,6 +1778,50 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 MARK_INT_USE(code[pc + 1].index);
                 MARK_INT_USE(code[pc + 2].index);
                 MARK_LINK_ONLY_CAND(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_ATTRSETF_REG_INT_REG:
+            case OP_ATTRSETS_REG_INT_REG:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_BOXED(code[pc + 3].index);
+                reg_reads[code[pc + 1].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_ATTRSETF_REG_INT_FLOAT:
+            case OP_ATTRSETS_REG_INT_STRING:
+                MARK_BOXED(code[pc + 1].index);
+                reg_reads[code[pc + 1].index]++;
+                break;
+            case OP_ATTRSETF_REG_REG_FLOAT:
+            case OP_ATTRSETS_REG_REG_STRING:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_BOXED(code[pc + 2].index);
+                reg_reads[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_ATTRSETF_REG_REG_REG:
+            case OP_ATTRSETS_REG_REG_REG:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_BOXED(code[pc + 2].index);
+                MARK_BOXED(code[pc + 3].index);
+                reg_reads[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_ATTRGETF_REG_INT_REG:
+            case OP_ATTRGETS_REG_INT_REG:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_BOXED(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_ATTRGETF_REG_REG_REG:
+            case OP_ATTRGETS_REG_REG_REG:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_BOXED(code[pc + 2].index);
+                MARK_BOXED(code[pc + 3].index);
                 reg_writes[code[pc + 1].index]++;
                 reg_reads[code[pc + 2].index]++;
                 reg_reads[code[pc + 3].index]++;
@@ -3094,6 +3143,18 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_ATTRINS_REG_REG_INT:
             case OP_ATTRDEL_REG_REG_REG:
             case OP_ATTRDEL_REG_REG_INT:
+            case OP_ATTRGETF_REG_INT_REG:
+            case OP_ATTRGETF_REG_REG_REG:
+            case OP_ATTRGETS_REG_INT_REG:
+            case OP_ATTRGETS_REG_REG_REG:
+            case OP_ATTRSETF_REG_INT_REG:
+            case OP_ATTRSETF_REG_REG_REG:
+            case OP_ATTRSETF_REG_INT_FLOAT:
+            case OP_ATTRSETF_REG_REG_FLOAT:
+            case OP_ATTRSETS_REG_INT_REG:
+            case OP_ATTRSETS_REG_REG_REG:
+            case OP_ATTRSETS_REG_INT_STRING:
+            case OP_ATTRSETS_REG_REG_STRING:
             case OP_FNDBLNK_REG_REG_REG:
             case OP_FNDNBLNK_REG_REG_REG:
             case OP_SUBSTRING_REG_REG_REG_REG:

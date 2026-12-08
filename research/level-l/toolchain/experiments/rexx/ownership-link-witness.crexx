@@ -33,18 +33,19 @@ main: procedure = .int
 
 bind: procedure = .void
   arg expose owner = .packedholder, expose replacement = .binary
-  /* packedholder has exactly one field. This replaces attribute binding,
-   * rather than assigning new binary bytes into its original storage. */
-  assembler attrlinkto 1,owner,replacement
+  /* Heap-stored aliasing uses a boxed reference slot rather than heap links;
+   * readtimes borrows the selected target into a register for the loop window. */
+  call owner.bind_override(reference replacement)
   return
 
 restore: procedure = .void
   arg expose owner = .packedholder
-  assembler attrunlink 1,owner
+  call owner.clear_override()
   return
 
 packedholder: class
   _data = .binary
+  zz_override = reference .binary
 
   *: factory
     arg seed = .int
@@ -53,10 +54,21 @@ packedholder: class
     <packed..int>(0) _data = seed
     return
 
+  bind_override: method = .void
+    arg ref = reference .binary
+    zz_override = ref
+    return
+
+  clear_override: method = .void
+    empty = reference .binary
+    zz_override = empty
+    return
+
   readtimes: method = .int
     arg repetitions = .int
     borrowed = .binary
-    assembler link borrowed,_data
+    if <refvalid>(zz_override) then borrowed = dereference zz_override
+    else assembler link borrowed,_data
     total = 0; i = .int
     do i = 1 to repetitions
       total = total + <packed..int>(0) borrowed

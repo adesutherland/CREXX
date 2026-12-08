@@ -1857,11 +1857,7 @@ static int callback_binding_only(int opcode) {
               (n == 10u && !memcmp(recipe, "captureint", n)) ||
               (n == 6u && !memcmp(recipe, "putint", n)) ||
               (n == 9u && !memcmp(recipe, "attribute", n)) ||
-              (n == 10u && !memcmp(recipe, "attribute1", n)) ||
-              (n == 15u && !memcmp(recipe, "linktoattribute", n)) ||
-              (n == 16u && !memcmp(recipe, "linktoattribute1", n)) ||
-              (n == 15u && !memcmp(recipe, "unlinkattribute", n)) ||
-              (n == 16u && !memcmp(recipe, "unlinkattribute1", n)))) return 0;
+              (n == 10u && !memcmp(recipe, "attribute1", n)))) return 0;
         recipe = *end ? end + 1 : end;
     }
     return 1;
@@ -2049,10 +2045,6 @@ const char *rxop_binding_recipe(int opcode) {
         case OP_REFEXPIRE_REG: return "endlife:1";
         case OP_ATTRLINK_REG_REG_REG:
         case OP_ATTRLINK_REG_REG_INT: return "attribute1:1:2:3";
-        case OP_ATTRLINKTO_REG_REG_REG:
-        case OP_ATTRLINKTO_INT_REG_REG: return "linktoattribute1:1:2:3";
-        case OP_ATTRUNLINK_REG_REG:
-        case OP_ATTRUNLINK_INT_REG: return "unlinkattribute1:1:2";
         case OP_LINKPARENT_REG_REG: return "parent:1:2";
         default: break;
     }

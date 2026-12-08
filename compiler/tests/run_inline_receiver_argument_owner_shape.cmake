@@ -34,7 +34,7 @@ foreach(method IN ITEMS copyfirst copyindexed)
     # Both methods retain their own receiver a1. Derive the helper and field
     # from that link rather than pinning a temporary or class layout number.
     set(source_array "${CMAKE_MATCH_1}")
-    if(NOT body MATCHES "attrlink r[0-9]+,${source_array},[^\n]+")
+    if(NOT body MATCHES "(attrlink r[0-9]+,${source_array},[^\n]+|attrget[ifs] r[0-9]+,[^,\n]+,${source_array})")
         message(FATAL_ERROR "${method} argument selection does not use the source receiver array")
     endif()
 endforeach()

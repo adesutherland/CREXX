@@ -2767,9 +2767,8 @@ RXVM_HANDLER(REFMAKE_REG_REG, VM_ADVANCE(2);
                         root = current_locals[root_register];
                         if (root == current_frame->baselocals[root_register] &&
                             index >= 1 && (size_t)index <= root->num_attributes &&
-                            root->attributes && root->unlinked_attributes &&
-                            root->attributes[(size_t)index - 1u] == op2R &&
-                            root->unlinked_attributes[(size_t)index - 1u] == op2R) {
+                            root->attributes &&
+                            root->attributes[(size_t)index - 1u] == op2R) {
                             owner_kind = RXVM_REF_ATTRIBUTE;
                             current_frame_owner = 1;
                         }
@@ -2945,74 +2944,6 @@ RXVM_PRIVATE_HANDLER(PRIVATE_R2_COPYATTR1, RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT
                 VM_SELECT_INDEX(site_index + 9u, RXVM_TRANSITION_SEQUENTIAL);
                 DISPATCH;
             }
-
-        /* Link op3 to attribute op1 of op2 */
-
-)
-
-RXVM_HANDLER(ATTRLINKTO_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKTOATTR1 R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            if (op1R->int_value - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op1R->int_value - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[op1R->int_value - 1] = op3R;
-            DISPATCH;
-
-        /* Link op3 to attribute op1 (1 base) of op2 */
-
-)
-
-RXVM_HANDLER(ATTRLINKTO_INT_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKTOATTR1 %d,R%lu,R%lu\n", (int)op1I, REG_IDX(2), REG_IDX(3));
-            if ((int)op1I - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if ((int)op1I - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[(int)op1I -1] = op3R;
-            DISPATCH;
-
-        /* Unlink attribute op1 of op2 */
-
-)
-
-RXVM_HANDLER(ATTRUNLINK_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - UNLINKATTR1 R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            if (op1R->int_value - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op1R->int_value - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[op1R->int_value - 1] = op2R->unlinked_attributes[op1R->int_value - 1];
-            DISPATCH;
-
-        /* Unlink attribute op1 (1 base) of op2 */
-
-)
-
-RXVM_HANDLER(ATTRUNLINK_INT_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - UNLINKATTR1 %d,R%lu\n", (int)op1I, REG_IDX(2));
-            if ((int)op1I - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if ((int)op1I - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[(int)op1I - 1] = op2R->unlinked_attributes[(int)op1I - 1];
-            DISPATCH;
 
             /* Link op2 to op1 */
 

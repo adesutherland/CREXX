@@ -1463,9 +1463,6 @@ session: class
           if aggregateexpose(position,selected) = 0 then return 0
         end
       end
-      if pos('linktoattribute',_bindingtext[n]) > 0 then do
-        if aggregateexpose(position,selected) = 0 then return 0
-      end
     end
     return 1
   /** Prefix status writes do not change the integer count. Any mapping/value
@@ -1961,10 +1958,6 @@ session: class
       left = 0; right = 0
       if words(step) > 1 then left = rowreg(rowid,word(step,2) as .int)
       if words(step) > 2 then right = rowreg(rowid,word(step,3) as .int)
-      if action == 'linktoattribute' | action == 'linktoattribute1' | action == 'unlinkattribute' | action == 'unlinkattribute1' then do
-        if right = 0 then do; _agreason = 'unknown-topology-writer'; return 0; end
-        if aggregatewriter(rowid,right,sourceplace,position) = 0 then do; _agreason = 'source-topology-write'; return 0; end
-      end
       if left = source then do
         if action == 'unlink' | action == 'link' | action == 'attribute' | action == 'attribute1' | action == 'attribute1add' then direct = 0
       end

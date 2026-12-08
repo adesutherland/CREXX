@@ -18,7 +18,7 @@ void rxvm_addfunc(rxpa_libfunc, char *, char *, char *, char *);
 
 #if UINTPTR_MAX == UINT64_MAX
 /* Audited baseline geometry, independent of the reaper's layout decisions. */
-_Static_assert(sizeof(value) == 176, "retain baseline value geometry");
+_Static_assert(sizeof(value) == 168, "retain baseline value geometry");
 _Static_assert(sizeof(stack_frame) == 176, "retain baseline frame geometry");
 _Static_assert(sizeof(rxvm_worker) == 40, "retain baseline worker prefix");
 _Static_assert(offsetof(rxvm_worker, reaper_countdown) == 36,
@@ -404,10 +404,10 @@ static void fill(rxinteger argc, rxpa_attribute_value *args,
         }
     } else if (kind == DEEP) {
         set_num_attributes(v, 8);
-        child = v->unlinked_attributes[7];
+        child = v->attributes[7];
         for (index = 0; index < 48; index++) {
             set_num_attributes(child, 1);
-            child = child->unlinked_attributes[0];
+            child = child->attributes[0];
         }
         CHECK(set_binary(child, NULL, 65536) == 0, "deep owned byte storage");
         /* Physical capacity is deliberately inactive, but remains owned. */
@@ -415,17 +415,17 @@ static void fill(rxinteger argc, rxpa_attribute_value *args,
     } else if (kind == WIDE) {
         set_num_attributes(v, 1024);
         for (index = 0; index < 1024; index += 31)
-            CHECK(set_binary(v->unlinked_attributes[index], NULL, 32768) == 0,
+            CHECK(set_binary(v->attributes[index], NULL, 32768) == 0,
                   "wide backing blocks retain ordinary and large children");
         /* A depth-one scratch limit must genuinely refuse this candidate;
          * its many ordinary leaf children alone require only the root cursor. */
-        set_num_attributes(v->unlinked_attributes[1023], 1);
-        CHECK(set_binary(v->unlinked_attributes[1023]->unlinked_attributes[0],
+        set_num_attributes(v->attributes[1023], 1);
+        CHECK(set_binary(v->attributes[1023]->attributes[0],
                          NULL, 32768) == 0, "wide inactive container owns nested storage");
         v->num_attributes = 1;
     } else if (kind == NATIVE) {
         set_num_attributes(v, 8);
-        set_num_attributes(v->unlinked_attributes[7], 1);
+        set_num_attributes(v->attributes[7], 1);
         v->num_attributes = 1;
     } else if (kind == DECIMAL) {
         CHECK(set_binary(v, NULL, 65536) == 0, "decimal-context owner scratch");
@@ -597,9 +597,9 @@ static void control(rxinteger argc, rxpa_attribute_value *args,
             if (cached(NATIVE)) {
                 value *pin_root = fixture.frame[NATIVE]->baselocals[1];
                 CHECK(pin_root && pin_root->max_num_attributes >= 8 &&
-                      pin_root->unlinked_attributes[7] &&
-                      pin_root->unlinked_attributes[7]->max_num_attributes >= 1 &&
-                      set_native_payload(pin_root->unlinked_attributes[7]->unlinked_attributes[0],
+                      pin_root->attributes[7] &&
+                      pin_root->attributes[7]->max_num_attributes >= 1 &&
+                      set_native_payload(pin_root->attributes[7]->attributes[0],
                                          NULL, 0, &marker_ops, 0) == 0,
                       "install defensive zero-size native marker in retired inactive tree");
             }
@@ -926,12 +926,12 @@ int main(int argc, char **argv) {
 #if UINTPTR_MAX == UINT64_MAX
     {
         /* One owned local plus a0; two globals are pointer mappings. The
-         * established nominal twenty-argument window yields 912 bytes. */
+         * established nominal twenty-argument window yields 896 bytes. */
         size_t frame_bytes = sizeof(stack_frame) + 24u *
                 (2u * sizeof(value *)) + 2u * sizeof(value);
         rxvm_memory_worker *previous = rxvm_memory_enter(context->worker.memory_worker);
         void *frame_class = rxvm_memory_alloc_bytes(NULL, frame_bytes);
-        CHECK(frame_bytes == 912u && frame_class &&
+        CHECK(frame_bytes == 896u && frame_class &&
               rxvm_memory_capacity(frame_class) == 1024u,
               "baseline one-local/two-global frame remains in the one-KiB class");
         if (frame_class)

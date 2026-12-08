@@ -439,16 +439,15 @@ RX_INLINE void clear_binary_payload(value *v) {
 }
 
 /* Retired frame backing stays dirty and reusable, but cannot keep ownership of
- * a native payload with a finalizer. Visit owned attribute storage rather than
- * active attribute links, which may refer to another frame or a global. */
+ * a native payload with a finalizer. Every attribute slot is owned storage. */
 RX_MOSTLYINLINE void finalize_retired_native_payloads(value *v) {
     size_t i;
     const rxvm_native_payload_ops *ops;
 
     if (!v) return;
-    if (v->unlinked_attributes) {
+    if (v->attributes) {
         for (i = 0; i < v->max_num_attributes; i++) {
-            finalize_retired_native_payloads(v->unlinked_attributes[i]);
+            finalize_retired_native_payloads(v->attributes[i]);
         }
     }
     ops = rxvm_value_native_ops(v);
@@ -463,14 +462,9 @@ RX_INLINE void value_zero(value *v) {
 
     if (v->reference_payload) rxvm_reference_value_release_payload(v);
 
-    if (v->num_attributes) {
+    if (v->num_attributes && v->attributes) {
         for (i = 0; i < v->num_attributes; i++) {
-            value *attribute = v->unlinked_attributes ? v->unlinked_attributes[i] :
-                               (v->attributes ? v->attributes[i] : 0);
-            if (attribute) reset_value_storage_for_reuse(attribute);
-            if (v->attributes && v->unlinked_attributes) {
-                v->attributes[i] = v->unlinked_attributes[i];
-            }
+            if (v->attributes[i]) reset_value_storage_for_reuse(v->attributes[i]);
         }
     }
 
@@ -512,7 +506,6 @@ RX_INLINE void value_init(value *v) {
     RXVM_VALUE_SET_STRING_CAPACITY(v, 0u);
     v->string_length = 0;
     v->attributes = 0;
-    v->unlinked_attributes = 0;
     v->attribute_buffers = 0;
     v->num_attribute_buffers = 0;
     v->max_num_attributes = 0;
@@ -599,7 +592,6 @@ RX_INLINE void set_num_attributes(value* v, size_t num) {
     if (num < v->num_attributes) {
         /* Reducing invalidates removed child storage but keeps it reusable. */
         for (i = num; i < v->num_attributes; i++) {
-            v->attributes[i] = v->unlinked_attributes[i];
             reset_value_storage_for_reuse(v->attributes[i]);
         }
         v->num_attributes = num;
@@ -610,7 +602,6 @@ RX_INLINE void set_num_attributes(value* v, size_t num) {
     if (num <= v->max_num_attributes) {
         /* Just need to reset the recycled attributes */
         for (i = v->num_attributes; i < num; i++) {
-            v->attributes[i] = v->unlinked_attributes[i]; /* Ensure Attribute is unlinked */
             clear_value_contents(v->attributes[i]);
         }
         v->num_attributes = num;
@@ -622,27 +613,18 @@ RX_INLINE void set_num_attributes(value* v, size_t num) {
 
     /* We first need to recycle any unused attributes */
     for (i = v->num_attributes; i < v->max_num_attributes; i++) {
-        v->attributes[i] = v->unlinked_attributes[i]; /* Ensure Attribute is unlinked */
         clear_value_contents(v->attributes[i]);
     }
 
     /* Calculate the new maximum number of attributes using bit-twiddling */
     size_t new_max = power_of_two_size(num);
 
-    /* Now we need to make the pointer arrays big enough */
+    /* Now we need to make the pointer array big enough */
     if (v->attributes) v->attributes = RXVM_VALUE_RESIZE(
             v->attributes, sizeof(value*) * v->max_num_attributes,
             sizeof(value*) * new_max);
     else v->attributes = RXVM_VALUE_MALLOC(sizeof(value*) * new_max);
     if (v->attributes) RXVM_PROFILE_RECORD_ALLOCATION(
-            RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
-            sizeof(value*) * new_max, 0);
-
-    if (v->unlinked_attributes) v->unlinked_attributes = RXVM_VALUE_RESIZE(
-            v->unlinked_attributes, sizeof(value*) * v->max_num_attributes,
-            sizeof(value*) * new_max);
-    else v->unlinked_attributes = RXVM_VALUE_MALLOC(sizeof(value*) * new_max);
-    if (v->unlinked_attributes) RXVM_PROFILE_RECORD_ALLOCATION(
             RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
             sizeof(value*) * new_max, 0);
 
@@ -681,7 +663,7 @@ RX_INLINE void set_num_attributes(value* v, size_t num) {
         value_init(a);
         RXVM_PROFILE_MARK_VALUE_ORIGIN(
                 a, RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE);
-        v->attributes[i] = v->unlinked_attributes[i] = a;
+        v->attributes[i] = a;
     }
 
     /* Set the new number of attributes */
@@ -702,7 +684,6 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
     if (num <= v->num_attributes) {
         /* Reducing invalidates removed child storage but keeps it reusable. */
         for (i = num; i < v->num_attributes; i++) {
-            v->attributes[i] = v->unlinked_attributes[i];
             reset_value_storage_for_reuse(v->attributes[i]);
         }
         v->num_attributes = num;
@@ -713,7 +694,6 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
     if (num <= v->max_num_attributes) {
         /* Just need to reset the recycled attributes */
         for (i = v->num_attributes; i < num; i++) {
-            v->attributes[i] = v->unlinked_attributes[i]; /* Ensure Attribute is unlinked */
             clear_value_contents(v->attributes[i]);
         }
         v->num_attributes = num;
@@ -730,7 +710,6 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
     size_t new_buffer_count;
     size_t new_buffer_capacity;
     value **new_attributes;
-    value **new_unlinked_attributes;
     value **new_attribute_buffers;
     value *new_storage;
 
@@ -747,14 +726,8 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
 
     new_attributes = RXVM_VALUE_MALLOC(sizeof(value *) * new_max);
     if (!new_attributes) return -1;
-    new_unlinked_attributes = RXVM_VALUE_MALLOC(sizeof(value *) * new_max);
-    if (!new_unlinked_attributes) {
-        RXVM_VALUE_FREE(new_attributes);
-        return -1;
-    }
     new_storage = RXVM_VALUE_ALLOC_VALUES(new_value_count);
     if (!new_storage) {
-        RXVM_VALUE_FREE(new_unlinked_attributes);
         RXVM_VALUE_FREE(new_attributes);
         return -1;
     }
@@ -765,7 +738,6 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
                 sizeof(value *) * new_buffer_capacity);
         if (!new_attribute_buffers) {
             RXVM_VALUE_FREE(new_storage);
-            RXVM_VALUE_FREE(new_unlinked_attributes);
             RXVM_VALUE_FREE(new_attributes);
             return -1;
         }
@@ -778,13 +750,10 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
     if (v->max_num_attributes) {
         memcpy(new_attributes, v->attributes,
                sizeof(value *) * v->max_num_attributes);
-        memcpy(new_unlinked_attributes, v->unlinked_attributes,
-               sizeof(value *) * v->max_num_attributes);
     }
 
     /* Recycle unused existing attributes only after every allocation passed. */
     for (i = v->num_attributes; i < v->max_num_attributes; i++) {
-        new_attributes[i] = new_unlinked_attributes[i];
         clear_value_contents(new_attributes[i]);
     }
 
@@ -793,13 +762,10 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
         value_init(a);
         RXVM_PROFILE_MARK_VALUE_ORIGIN(
                 a, RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE);
-        new_attributes[i] = new_unlinked_attributes[i] = a;
+        new_attributes[i] = a;
     }
     new_attribute_buffers[new_buffer_count - 1] = new_storage;
 
-    RXVM_PROFILE_RECORD_ALLOCATION(
-            RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
-            sizeof(value*) * new_max, 0);
     RXVM_PROFILE_RECORD_ALLOCATION(
             RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
             sizeof(value*) * new_max, 0);
@@ -813,12 +779,10 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
                 sizeof(value) * new_value_count, new_value_count);
 
     RXVM_VALUE_FREE(v->attributes);
-    RXVM_VALUE_FREE(v->unlinked_attributes);
     if (new_attribute_buffers != v->attribute_buffers)
         RXVM_VALUE_FREE(v->attribute_buffers);
 
     v->attributes = new_attributes;
-    v->unlinked_attributes = new_unlinked_attributes;
     v->attribute_buffers = new_attribute_buffers;
     v->num_attribute_buffers = new_buffer_count;
     v->num_attributes = num;
@@ -1097,7 +1061,7 @@ RX_MOSTLYINLINE void release_value_reference_lifetime(value* v) {
         rxvm_reference_value_release_payload(v);
     }
 
-    if (v->unlinked_attributes) {
+    if (v->attributes) {
 #ifdef CREXX_VM_PROFILING
         if (counts) {
             counts->capacity_slots += v->max_num_attributes;
@@ -1106,9 +1070,9 @@ RX_MOSTLYINLINE void release_value_reference_lifetime(value* v) {
 #endif
         for (i = 0; i < v->max_num_attributes; i++) {
 #ifdef CREXX_VM_PROFILING
-            rxvm_reference_lifetime_walk(v->unlinked_attributes[i], counts);
+            rxvm_reference_lifetime_walk(v->attributes[i], counts);
 #else
-            release_value_reference_lifetime(v->unlinked_attributes[i]);
+            release_value_reference_lifetime(v->attributes[i]);
 #endif
         }
     }
@@ -1134,14 +1098,12 @@ RX_MOSTLYINLINE void clear_value_contents(value* v) {
     RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_CLEAR_CONTENTS, v);
 
     /* Clear attribute values */
-    if (v->unlinked_attributes) {
+    if (v->attributes) {
         for (i = 0; i < v->max_num_attributes; i++) {
-            if (v->unlinked_attributes[i]) {
-                destroy_value_storage(v->unlinked_attributes[i]);
+            if (v->attributes[i]) {
+                destroy_value_storage(v->attributes[i]);
             }
         }
-        RXVM_VALUE_FREE(v->unlinked_attributes);
-        v->unlinked_attributes = 0;
     }
 
     /* Free attribute buffer */
@@ -1241,11 +1203,9 @@ RX_INLINE void insert_attributes(value *v, size_t index, size_t count) {
 
     if (index < old_num) {
         rotate_attribute_pointer_blocks(v->attributes, index, old_num - index, count);
-        rotate_attribute_pointer_blocks(v->unlinked_attributes, index, old_num - index, count);
     }
 
     for (i = index; i < index + count; i++) {
-        v->attributes[i] = v->unlinked_attributes[i];
         reset_value_storage_for_reuse(v->attributes[i]);
     }
 }
@@ -1266,12 +1226,10 @@ RX_INLINE void delete_attributes(value *v, size_t index, size_t count) {
 
     if (tail_count > 0) {
         rotate_attribute_pointer_blocks(v->attributes, index, count, tail_count);
-        rotate_attribute_pointer_blocks(v->unlinked_attributes, index, count, tail_count);
     }
 
     new_num = old_num - count;
     for (i = new_num; i < old_num; i++) {
-        v->attributes[i] = v->unlinked_attributes[i];
         reset_value_storage_for_reuse(v->attributes[i]);
     }
     v->num_attributes = new_num;
@@ -1383,6 +1341,26 @@ RX_INLINE void set_string_metric(value *v, char *value,
 RX_INLINE void set_string(value *v, char *value, size_t length) {
     set_string_metric(
             v, value, rxvm_value_narrow_string_metric_or_fail(length));
+}
+
+RX_INLINE void set_known_utf8_string(value *v, const char *value,
+                                     size_t length, size_t chars) {
+    rxvm_string_metric metric_length =
+            rxvm_value_narrow_string_metric_or_fail(length);
+    if (v->reference_payload) rxvm_reference_value_release_payload(v);
+    if (rxvm_value_native_ops(v)) clear_binary_payload(v);
+    prep_string_buffer_metric(v, metric_length);
+    if (v->string_length) memcpy(v->string_value, value, v->string_length);
+    RXVM_PANEL_COPY_BYTES(v->string_length);
+    string_cache_reset(v);
+#ifndef NUTF8
+    rxvm_value_set_string_chars_known(v, chars);
+    if (chars == v->string_length) mark_ascii_string_valid_count(v);
+    else mark_utf8_valid_count(v);
+#else
+    (void)chars;
+    clear_vm_private_flags(v);
+#endif
 }
 
 /* set value string from null string value */
@@ -1670,7 +1648,6 @@ RX_INLINE void move_value(value *dest, value *source) {
 
     /* Move Attributes */
     dest->attributes = source->attributes;
-    dest->unlinked_attributes = source->unlinked_attributes;
     dest->attribute_buffers = source->attribute_buffers;
     dest->max_num_attributes = source->max_num_attributes;
     dest->num_attribute_buffers = source->num_attribute_buffers;
@@ -1687,28 +1664,14 @@ RX_INLINE void move_value(value *dest, value *source) {
     value_init(source);
 }
 
-RX_INLINE value *map_trimmed_attribute_pointer(value *old_attribute,
-                                               value **old_unlinked_attributes,
-                                               value *new_storage,
-                                               size_t active_count) {
-    size_t i;
-
-    for (i = 0; i < active_count; i++) {
-        if (old_attribute == old_unlinked_attributes[i]) return &new_storage[i];
-    }
-    return old_attribute;
-}
-
 /*
  * Compact inactive attribute capacity at an explicit quiescent reclamation
  * point. Ordinary shrink/delete paths deliberately retain reusable storage.
  */
 RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
     value **old_attributes;
-    value **old_unlinked_attributes;
     value **old_attribute_buffers;
     value **new_attributes;
-    value **new_unlinked_attributes;
     value **new_attribute_buffers;
     value *new_storage;
     size_t old_max;
@@ -1723,14 +1686,13 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
 
     old_max = v->max_num_attributes;
     old_attributes = v->attributes;
-    old_unlinked_attributes = v->unlinked_attributes;
     old_attribute_buffers = v->attribute_buffers;
     old_buffer_count = v->num_attribute_buffers;
 
     if (v->num_attributes == 0) {
-        if (old_unlinked_attributes) {
+        if (old_attributes) {
             for (i = 0; i < old_max; i++) {
-                if (old_unlinked_attributes[i]) clear_value_contents(old_unlinked_attributes[i]);
+                if (old_attributes[i]) clear_value_contents(old_attributes[i]);
             }
         }
         if (old_attribute_buffers) {
@@ -1741,9 +1703,7 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
             RXVM_VALUE_FREE(old_attribute_buffers);
         }
         if (old_attributes) RXVM_VALUE_FREE(old_attributes);
-        if (old_unlinked_attributes) RXVM_VALUE_FREE(old_unlinked_attributes);
         v->attributes = 0;
-        v->unlinked_attributes = 0;
         v->attribute_buffers = 0;
         v->num_attribute_buffers = 0;
         v->max_num_attributes = 0;
@@ -1754,13 +1714,9 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
     if (new_max >= old_max) return;
 
     new_attributes = RXVM_VALUE_MALLOC(sizeof(value*) * new_max);
-    new_unlinked_attributes = RXVM_VALUE_MALLOC(sizeof(value*) * new_max);
     new_attribute_buffers = RXVM_VALUE_MALLOC(sizeof(value*));
     new_storage = RXVM_VALUE_ALLOC_VALUES(new_max);
     if (new_attributes) RXVM_PROFILE_RECORD_ALLOCATION(
-            RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
-            sizeof(value*) * new_max, 0);
-    if (new_unlinked_attributes) RXVM_PROFILE_RECORD_ALLOCATION(
             RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
             sizeof(value*) * new_max, 0);
     if (new_attribute_buffers) RXVM_PROFILE_RECORD_ALLOCATION(
@@ -1768,9 +1724,8 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
     if (new_storage) RXVM_PROFILE_RECORD_ALLOCATION(
             RXVM_PROFILE_ALLOC_ATTRIBUTE_VALUES,
             sizeof(value) * new_max, new_max);
-    if (!new_attributes || !new_unlinked_attributes || !new_attribute_buffers || !new_storage) {
+    if (!new_attributes || !new_attribute_buffers || !new_storage) {
         if (new_attributes) RXVM_VALUE_FREE(new_attributes);
-        if (new_unlinked_attributes) RXVM_VALUE_FREE(new_unlinked_attributes);
         if (new_attribute_buffers) RXVM_VALUE_FREE(new_attribute_buffers);
         if (new_storage) RXVM_VALUE_FREE(new_storage);
         return;
@@ -1780,26 +1735,16 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
         value_init(&new_storage[i]);
         RXVM_PROFILE_MARK_VALUE_ORIGIN(
                 &new_storage[i], RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE);
-        new_unlinked_attributes[i] = &new_storage[i];
+        new_attributes[i] = &new_storage[i];
     }
 
     for (i = 0; i < v->num_attributes; i++) {
-        move_value(&new_storage[i], old_unlinked_attributes[i]);
+        move_value(&new_storage[i], old_attributes[i]);
     }
 
-    for (i = 0; i < v->num_attributes; i++) {
-        new_attributes[i] = map_trimmed_attribute_pointer(old_attributes[i],
-                                                          old_unlinked_attributes,
-                                                          new_storage,
-                                                          v->num_attributes);
-    }
-    for (i = v->num_attributes; i < new_max; i++) {
-        new_attributes[i] = new_unlinked_attributes[i];
-    }
-
-    if (old_unlinked_attributes) {
+    if (old_attributes) {
         for (i = 0; i < old_max; i++) {
-            if (old_unlinked_attributes[i]) clear_value_contents(old_unlinked_attributes[i]);
+            if (old_attributes[i]) clear_value_contents(old_attributes[i]);
         }
     }
     if (old_attribute_buffers) {
@@ -1810,11 +1755,9 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
         RXVM_VALUE_FREE(old_attribute_buffers);
     }
     if (old_attributes) RXVM_VALUE_FREE(old_attributes);
-    if (old_unlinked_attributes) RXVM_VALUE_FREE(old_unlinked_attributes);
 
     new_attribute_buffers[0] = new_storage;
     v->attributes = new_attributes;
-    v->unlinked_attributes = new_unlinked_attributes;
     v->attribute_buffers = new_attribute_buffers;
     v->num_attribute_buffers = 1;
     v->max_num_attributes = new_max;
@@ -1852,10 +1795,12 @@ RX_INLINE void copy_string_component(value *dest, const value *source) {
     if (dest == source) return;
     flags = source->status.all_type_flags & RXFLAG_STRING_COMPONENT_MASK;
     RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_STRING_COPY, source);
-    prep_string_buffer_metric(dest, source->string_length);
     if (source->string_length) {
+        prep_string_buffer_metric(dest, source->string_length);
         memcpy(dest->string_value, source->string_value, source->string_length);
         RXVM_PANEL_COPY_BYTES(source->string_length);
+    } else {
+        dest->string_length = 0;
     }
 #ifndef NUTF8
     dest->string_chars = source->string_chars;
@@ -1870,10 +1815,12 @@ RX_INLINE void copy_const_string_component(value *dest,
     uint32_t flags = 0;
     rxvm_string_metric length =
             rxvm_value_narrow_string_metric_or_fail(source->string_len);
-    prep_string_buffer_metric(dest, length);
     if (length) {
+        prep_string_buffer_metric(dest, length);
         memcpy(dest->string_value, source->string, length);
         RXVM_PANEL_COPY_BYTES(length);
+    } else {
+        dest->string_length = 0;
     }
 #ifndef NUTF8
     dest->string_chars = (rxvm_string_metric)source->string_chars;
@@ -2631,14 +2578,28 @@ RX_INLINE void string_concat_char(value *v1, value *v2) {
 
 /* Calculate the string value */
 RX_INLINE void int_to_string(numeric_context *cnt, value *temp, value *v) {
-    if (cnt->digits >= DIGITS_STRIKE_POINT) {
-        int written;
-        // Fast path for a large number of digits - just convert the integer to string and set exponent to 0
+    char buf[24];
+    char *p = buf + sizeof(buf);
+    rxinteger val = v->int_value;
+    uint64_t uval = val < 0 ? (uint64_t)(-(val + 1)) + 1u : (uint64_t)val;
+    size_t digit_count;
+
+    do {
+        *--p = (char)('0' + (uval % 10u));
+        uval /= 10u;
+    } while (uval != 0u);
+    digit_count = (size_t)((buf + sizeof(buf)) - p);
+
+    if (cnt->digits >= DIGITS_STRIKE_POINT ||
+        (cnt->digits > 0 && (size_t)cnt->digits >= digit_count)) {
+        size_t total_len = digit_count + (val < 0 ? 1u : 0u);
+        if (val < 0) *--p = '-';
+        if (v->reference_payload) rxvm_reference_value_release_payload(v);
+        if (rxvm_value_native_ops(v)) clear_binary_payload(v);
         prep_string_buffer(v, SMALLEST_STRING_BUFFER_LENGTH); // Large enough for an int
-        written = snprintf(v->string_value, SMALLEST_STRING_BUFFER_LENGTH,
-                           "%" RXINTEGER_PRI, v->int_value);
-        if (written < 0) abort();
-        rxvm_value_set_string_length_known(v, (size_t)written);
+        memcpy(v->string_value, p, total_len);
+        v->string_value[total_len] = 0;
+        rxvm_value_set_string_length_known(v, total_len);
         string_cache_reset(v);
 #ifndef NUTF8
         mark_ascii_string_valid_count(v);
@@ -2646,7 +2607,7 @@ RX_INLINE void int_to_string(numeric_context *cnt, value *temp, value *v) {
         return;
     }
 
-    extract_integer_decimal(cnt,temp, temp, v->int_value);
+    extract_integer_decimal(cnt, temp, temp, val);
     RexxDecimalFormat(cnt, temp, temp, v);
 }
 

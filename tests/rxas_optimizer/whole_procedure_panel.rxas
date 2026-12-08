@@ -39,13 +39,15 @@ redundant_null_left:
     br redundant_null_join
 redundant_null_join:
     null r20
-    ret
+    ret r20
 
 null_intervening_write() .locals=22
     null r21
+    seq r8,r21,""
     load r21,1
     ieq r9,r21,1
     null r21
+    seq r8,r21,""
     ret r9
 
 redundant_conversion_join() .locals=23
