@@ -7988,11 +7988,15 @@ static int rxvm_auto_hook_string2float_check(const char *s, size_t len) {
 static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
                                      proc_runtime *proc, uint32_t pc_idx,
                                      uint32_t opcode, value *v0, value *v1,
-                                     value *v2, value *v3) {
+                                     value *v2, value *v3,
+                                     stack_frame *root_caller,
+                                     const void *raw_num_ctx,
+                                     value *work_scratch) {
     if (!ctx || !mod || !proc || !mod->execution_image || pc_idx >= mod->segment.inst_size)
         return -1;
     bin_code *inst = mod->execution_image + pc_idx;
     if (opcode != OP_BCHECKRANGE_REG_REG_REG && opcode != OP_STRLEN_REG_REG &&
+        opcode != OP_STEMSIZE_REG_REG &&
         opcode != OP_CHECKTYPE_REG_STRING && opcode != OP_OBJUNINIT_REG_STRING &&
         opcode != OP_ATTRINS_REG_REG_REG && opcode != OP_ATTRINS_REG_REG_INT &&
         opcode != OP_ATTRDEL_REG_REG_REG && opcode != OP_ATTRDEL_REG_REG_INT &&
@@ -8007,10 +8011,13 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
                opcode == OP_ATTRINS_REG_REG_INT || opcode == OP_ATTRDEL_REG_REG_REG ||
                opcode == OP_ATTRDEL_REG_REG_INT) {
         if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0)) return -1;
+    } else if (opcode == OP_STEMINIT_REG || opcode == OP_STEMRESET_REG_REG) {
+        if (!v0 || !rxvm_auto_can_recycle(v0)) return -1;
     } else if (opcode == OP_STEMSET_REG_REG_REG) {
         if (!v1 || !v2 || !rxvm_auto_can_set_stem(v0, v1)) return -1;
-    } else if (opcode == OP_STEMGET_REG_REG_REG) {
-        if (!v1 || !v2 || !v1->binary_length || !rxvm_auto_can_replace(v1)) return -1;
+    } else if (opcode == OP_STEMGET_REG_REG_REG || opcode == OP_STEMSIZE_REG_REG) {
+        if (!v1 || !v1->binary_length || (opcode == OP_STEMGET_REG_REG_REG && (!v2 || !rxvm_auto_can_replace(v1))))
+            return -1;
     } else if (opcode == OP_PADSTR_REG_REG_REG) {
         if (!v1 || !v2 || v1->int_value < 0 || v1->int_value > 0x10ffff) return -1;
     }
@@ -8035,12 +8042,25 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
     bin_code *pc_var = inst;
     bin_code *next_pc_var = inst;
     bin_code *fault_pc_var = NULL;
-    value *scratch_var = NULL;
+    value *scratch_var = work_scratch;
     stack_frame dummy_frame = {0};
     dummy_frame.procedure = proc;
     dummy_frame.locals = tmp_locals;
     dummy_frame.baselocals = tmp_locals;
     dummy_frame.number_locals = 1024;
+    if (root_caller) {
+        dummy_frame.decimal = root_caller->decimal;
+        dummy_frame.decimal_is_builtin_mc = root_caller->decimal_is_builtin_mc;
+        dummy_frame.unicode = root_caller->unicode;
+        dummy_frame.num_context = root_caller->num_context;
+    }
+    if (raw_num_ctx) {
+        dummy_frame.num_context = *(const numeric_context *)raw_num_ctx;
+    }
+    numeric_context *saved_dec_ctx = dummy_frame.decimal ? dummy_frame.decimal->num_context : NULL;
+    if (dummy_frame.decimal) {
+        dummy_frame.decimal->num_context = &dummy_frame.num_context;
+    }
     stack_frame *frame_ptr = &dummy_frame;
     volatile sig_atomic_t dummy_pending = 0;
     rxvm_jit_general_fault fault = {0};
@@ -8057,7 +8077,7 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         .current_binary_space = space, .current_execution_base = image,
         .current_frame = frame_ptr, .current_canonical_base = canonical,
         .current_module = mod, .current_locals = locals_ptr,
-        .current_const_pool = cpool, .work1 = NULL,
+        .current_const_pool = cpool, .work1 = scratch_var,
 #endif
         .context = ctx, .pending_interrupts = &dummy_pending,
         .jit_general_fault = &fault,
@@ -8074,9 +8094,15 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         case OP_PADSTR_REG_REG_REG: rxvm_handler_PADSTR_REG_REG_REG(&hs); break;
         case OP_APPENDCHAR_REG_REG: rxvm_handler_APPENDCHAR_REG_REG(&hs); break;
         case OP_APPEND_REG_REG: rxvm_handler_APPEND_REG_REG(&hs); break;
+        case OP_SAPPEND_REG_REG: rxvm_handler_SAPPEND_REG_REG(&hs); break;
         case OP_CONCAT_REG_REG_STRING: rxvm_handler_CONCAT_REG_REG_STRING(&hs); break;
         case OP_CONCAT_REG_REG_REG: rxvm_handler_CONCAT_REG_REG_REG(&hs); break;
         case OP_CONCAT_REG_STRING_REG: rxvm_handler_CONCAT_REG_STRING_REG(&hs); break;
+        case OP_SCONCAT_REG_REG_STRING: rxvm_handler_SCONCAT_REG_REG_STRING(&hs); break;
+        case OP_SCONCAT_REG_REG_REG: rxvm_handler_SCONCAT_REG_REG_REG(&hs); break;
+        case OP_SCONCAT_REG_STRING_REG: rxvm_handler_SCONCAT_REG_STRING_REG(&hs); break;
+        case OP_BTOS_REG: rxvm_handler_BTOS_REG(&hs); break;
+        case OP_STOB_REG: rxvm_handler_STOB_REG(&hs); break;
         case OP_STRLOWER_REG_REG: rxvm_handler_STRLOWER_REG_REG(&hs); break;
         case OP_STRUPPER_REG_REG: rxvm_handler_STRUPPER_REG_REG(&hs); break;
         case OP_BRESIZE_REG_REG: rxvm_handler_BRESIZE_REG_REG(&hs); break;
@@ -8097,8 +8123,11 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         case OP_BSETU32_REG_REG_REG: rxvm_handler_BSETU32_REG_REG_REG(&hs); break;
         case OP_BSETI32_REG_REG_REG: rxvm_handler_BSETI32_REG_REG_REG(&hs); break;
         case OP_BSETI64_REG_REG_REG: rxvm_handler_BSETI64_REG_REG_REG(&hs); break;
+        case OP_STEMINIT_REG: rxvm_handler_STEMINIT_REG(&hs); break;
         case OP_STEMGET_REG_REG_REG: rxvm_handler_STEMGET_REG_REG_REG(&hs); break;
         case OP_STEMSET_REG_REG_REG: rxvm_handler_STEMSET_REG_REG_REG(&hs); break;
+        case OP_STEMRESET_REG_REG: rxvm_handler_STEMRESET_REG_REG(&hs); break;
+        case OP_STEMSIZE_REG_REG: rxvm_handler_STEMSIZE_REG_REG(&hs); break;
         case OP_ISTYPE_REG_REG_STRING: rxvm_handler_ISTYPE_REG_REG_STRING(&hs); break;
         case OP_OBJTYPE_REG_STRING: rxvm_handler_OBJTYPE_REG_STRING(&hs); break;
         case OP_OBJUNINIT_REG_STRING: rxvm_handler_OBJUNINIT_REG_STRING(&hs); break;
@@ -8120,7 +8149,19 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         case OP_ATTRSETS_REG_INT_STRING: rxvm_handler_ATTRSETS_REG_INT_STRING(&hs); break;
         case OP_ATTRSETS_REG_REG_STRING: rxvm_handler_ATTRSETS_REG_REG_STRING(&hs); break;
         case OP_PARSEPLAN_REG_REG_STRING: rxvm_handler_PARSEPLAN_REG_REG_STRING(&hs); break;
-        default: return -1;
+        case OP_DIDIV_REG_REG_REG: rxvm_handler_DIDIV_REG_REG_REG(&hs); break;
+        case OP_DIDIV_REG_REG_DECIMAL: rxvm_handler_DIDIV_REG_REG_DECIMAL(&hs); break;
+        case OP_DIDIV_REG_DECIMAL_REG: rxvm_handler_DIDIV_REG_DECIMAL_REG(&hs); break;
+        case OP_DMOD_REG_REG_REG: rxvm_handler_DMOD_REG_REG_REG(&hs); break;
+        case OP_DMOD_REG_REG_DECIMAL: rxvm_handler_DMOD_REG_REG_DECIMAL(&hs); break;
+        case OP_DMOD_REG_DECIMAL_REG: rxvm_handler_DMOD_REG_DECIMAL_REG(&hs); break;
+        default:
+            if (dummy_frame.decimal) dummy_frame.decimal->num_context = saved_dec_ctx;
+            return -1;
+    }
+
+    if (dummy_frame.decimal) {
+        dummy_frame.decimal->num_context = saved_dec_ctx;
     }
 
 #if RXVM_HANDLER_USE_POINTER_FACADE

@@ -6,11 +6,13 @@
 #include "rxdefs.h"
 #include "rxflags.h"
 #include "rxjtable.h"
+#include "rxvmplugins/mc_decimal/mc_decimal.h"
 #include "rxvm_jit_auto.h"
 
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,9 +119,8 @@ typedef struct auto_hash_entry {
 
 typedef struct deopt_num_record {
     stack_frame *frame;
-    int32_t digits;
-    int32_t casetype;
-    int32_t standard;
+    uint64_t num_lo;
+    uint32_t num_hi;
 } deopt_num_record;
 
 struct decoded_proc_arena;
@@ -165,6 +166,7 @@ struct rxvm_jit_auto_state {
     value *cold_ret_scratch[128];
     uint32_t cold_ret_depth;
     int ref_returned_in_run;
+    numeric_context jit_num_ctx;
 
     /* Background ORC compiler worker */
 #ifdef RXVM_AUTO_POSIX_BG
@@ -353,7 +355,123 @@ static uint32_t max_formal_args_of(rxvm_jit_auto_state *st, proc_runtime *cal) {
     return mf;
 }
 
-/* --- Runtime Callbacks Invoked by Generated Native Code --- */
+/* --- Numeric Context, Math & Runtime Callbacks Invoked by Generated Native Code --- */
+
+static inline void auto_pack_num_ctx(const numeric_context *nc, uint64_t *out_lo, uint32_t *out_hi) {
+    uint32_t dig = (uint32_t)(int32_t)nc->digits;
+    uint32_t fuz = (uint32_t)(int32_t)nc->fuzz;
+    *out_lo = (uint64_t)dig | ((uint64_t)fuz << 32);
+    *out_hi = ((uint32_t)nc->form & 0xffu) |
+              (((uint32_t)nc->casetype & 0xffu) << 8) |
+              (((uint32_t)nc->standard & 0xffu) << 16);
+}
+
+static inline void auto_unpack_num_ctx(uint64_t num_lo, uint32_t num_hi, numeric_context *nc) {
+    nc->digits = (int)(int32_t)(uint32_t)(num_lo & 0xffffffffu);
+    nc->fuzz = (int)(int32_t)(uint32_t)(num_lo >> 32);
+    nc->form = (numeric_form)(num_hi & 0xffu);
+    nc->casetype = (case_type)((num_hi >> 8) & 0xffu);
+    nc->standard = (numeric_standard)((num_hi >> 16) & 0xffu);
+}
+
+static inline decplugin *auto_sync_decplugin(rxvm_jit_auto_state *st, int *out_is_mc) {
+    stack_frame *rcf = st->root_caller_frame;
+    if (!rcf || !rcf->decimal) return NULL;
+    auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &st->jit_num_ctx);
+    decplugin *dec = rcf->decimal;
+    dec->num_context = &st->jit_num_ctx;
+    int is_mc = rcf->decimal_is_builtin_mc != 0;
+    if (!is_mc) {
+        dec->syncNumericContext(dec);
+    }
+    *out_is_mc = is_mc;
+    return dec;
+}
+
+static inline void auto_commit_decimal_scratch(value *dst, value *scratch) {
+    if (scratch->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+        dst->dec_fast_exp = scratch->dec_fast_exp;
+        dst->dec_fast_digits = scratch->dec_fast_digits;
+        dst->dec_fast_flags = scratch->dec_fast_flags;
+        dst->dec_fast_coeff = scratch->dec_fast_coeff;
+        if (dst->decimal_value) {
+            rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(dst->decimal_value);
+            if (hdr) hdr->length = 0u;
+        }
+        scratch->dec_fast_flags = 0u;
+    } else {
+        void *tmp = dst->decimal_value;
+        dst->decimal_value = scratch->decimal_value;
+        scratch->decimal_value = tmp;
+        dst->dec_fast_flags = 0u;
+        dst->dec_fast_digits = 0u;
+        dst->dec_fast_exp = 0;
+        if (scratch->decimal_value) {
+            rxvm_decimal_metadata *shdr = rxvm_value_decimal_header_from_data(scratch->decimal_value);
+            if (shdr) shdr->length = 0u;
+        }
+    }
+}
+
+static int auto_classify_rxmath_call(const proc_runtime *cal, uint32_t *out_op, uint32_t *out_arity) {
+    if (!cal || cal->binarySpace != NULL || cal->start == SIZE_MAX || !cal->name) return 0;
+    const char *fn = NULL;
+    if (strncmp(cal->name, "rxmath.", 7) == 0) fn = cal->name + 7;
+    else if (strncmp(cal->name, "rxfloat.", 8) == 0) fn = cal->name + 8;
+    else return 0;
+
+    static const struct {
+        const char *name;
+        uint8_t op;
+        uint8_t arity;
+    } tbl[] = {
+        {"sqrt",   AUTO_FMATH_SQRT,   1},
+        {"fabs",   AUTO_FMATH_FABS,   1},
+        {"sin",    AUTO_FMATH_SIN,    1},
+        {"cos",    AUTO_FMATH_COS,    1},
+        {"tan",    AUTO_FMATH_TAN,    1},
+        {"asin",   AUTO_FMATH_ASIN,   1},
+        {"acos",   AUTO_FMATH_ACOS,   1},
+        {"atan",   AUTO_FMATH_ATAN,   1},
+        {"atan2",  AUTO_FMATH_ATAN2,  2},
+        {"sinh",   AUTO_FMATH_SINH,   1},
+        {"cosh",   AUTO_FMATH_COSH,   1},
+        {"tanh",   AUTO_FMATH_TANH,   1},
+        {"asinh",  AUTO_FMATH_ASINH,  1},
+        {"acosh",  AUTO_FMATH_ACOSH,  1},
+        {"atanh",  AUTO_FMATH_ATANH,  1},
+        {"exp",    AUTO_FMATH_EXP,    1},
+        {"exp2",   AUTO_FMATH_EXP2,   1},
+        {"expm1",  AUTO_FMATH_EXPM1,  1},
+        {"log",    AUTO_FMATH_LOG,    1},
+        {"log2",   AUTO_FMATH_LOG2,   1},
+        {"log10",  AUTO_FMATH_LOG10,  1},
+        {"log1p",  AUTO_FMATH_LOG1P,  1},
+        {"ceil",   AUTO_FMATH_CEIL,   1},
+        {"floor",  AUTO_FMATH_FLOOR,  1},
+        {"round",  AUTO_FMATH_ROUND,  1},
+        {"trunc",  AUTO_FMATH_TRUNC,  1},
+        {"cbrt",   AUTO_FMATH_CBRT,   1},
+        {"erf",    AUTO_FMATH_ERF,    1},
+        {"erfc",   AUTO_FMATH_ERFC,   1},
+        {"tgamma", AUTO_FMATH_TGAMMA, 1},
+        {"lgamma", AUTO_FMATH_LGAMMA, 1},
+        {"pow",    AUTO_FMATH_POW,    2},
+        {"fmod",   AUTO_FMATH_FMOD,   2},
+        {"hypot",  AUTO_FMATH_HYPOT,  2},
+        {"pow10",  AUTO_FMATH_POW10,  1},
+        {"pi",     AUTO_FMATH_PI,     0},
+        {"euler",  AUTO_FMATH_EULER,  0},
+    };
+    for (size_t i = 0; i < sizeof(tbl) / sizeof(tbl[0]); ++i) {
+        if (strcmp(fn, tbl[i].name) == 0) {
+            *out_op = tbl[i].op;
+            *out_arity = tbl[i].arity;
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static void *cb_acquire_warm_frame(void *raw_rt, uint32_t proc_id, uint32_t depth) {
     rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
@@ -395,6 +513,20 @@ static void cb_store_scalar_return(void *raw_ret_cell, int64_t val) {
     dst->int_value = (rxinteger)val;
 }
 
+static void cb_store_float_return(void *raw_ret_cell, double val) {
+    value *dst = (value *)raw_ret_cell;
+    if (!dst) return;
+    if (dst->reference_payload || dst->num_attributes || rxvm_value_native_ops(dst) ||
+        dst->string_length || dst->binary_length || rxvm_value_decimal_length(dst)) {
+        value_zero(dst);
+    } else {
+        dst->status.all_type_flags = 0;
+        dst->int_value = 0;
+        dst->object_type = NULL;
+    }
+    dst->float_value = val;
+}
+
 static inline int auto_value_may_carry_ref(const rxvm_jit_auto_state *st, const value *v) {
     if (!v) return 0;
     if (v->reference_payload || v->reference_identity) return 1;
@@ -413,10 +545,14 @@ static void cb_store_boxed_return(void *raw_rt, void *raw_ret, void *raw_src, vo
         !src->string_length && !dst->string_length &&
         !src->binary_length && !dst->binary_length &&
         !src->num_attributes && !dst->num_attributes &&
-        !rxvm_value_decimal_length(src) && !rxvm_value_decimal_length(dst)) {
+        !rxvm_value_heap_decimal_length(src) && !rxvm_value_heap_decimal_length(dst)) {
         dst->status.all_type_flags = src->status.all_type_flags;
+        dst->dec_fast_exp = src->dec_fast_exp;
+        dst->dec_fast_digits = src->dec_fast_digits;
+        dst->dec_fast_flags = src->dec_fast_flags;
         dst->int_value = src->int_value;
         dst->float_value = src->float_value;
+        dst->dec_fast_coeff = src->dec_fast_coeff;
         dst->object_type = src->object_type;
         return;
     }
@@ -793,7 +929,10 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             value tmp_r0 = {0}, tmp_imm = {0};
             if (unboxed_r0) { v0 = &tmp_r0; }
             if (hflags & 2u) { tmp_imm.int_value = (rxinteger)imm; v2 = &tmp_imm; }
-            if (st->hooks.exec_vm_op(st->ctx, mod, proc, pc, opcode, v0, v1, v2, v3) < 0)
+            numeric_context nc_cur;
+            auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &nc_cur);
+            if (st->hooks.exec_vm_op(st->ctx, mod, proc, pc, opcode, v0, v1, v2, v3,
+                                     st->root_caller_frame, &nc_cur, st->work_scratch) < 0)
                 return RXVM_AUTO_HELPER_DEOPT;
             if (unboxed_r0) st->abi.helper_int_out = (int64_t)tmp_r0.int_value;
             return 0;
@@ -868,18 +1007,45 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             if (!v0 || !st->work_scratch || !st->root_caller_frame ||
                 v0->reference_payload || rxvm_value_native_ops(v0))
                 return RXVM_AUTO_HELPER_DEOPT;
-            numeric_context nc = st->root_caller_frame->num_context;
-            if (hflags & 8u) {
-                int32_t d = (int32_t)(uint32_t)(imm & 0xffffffffu);
-                if (d >= 5) {
-                    nc.digits = d;
-                    nc.fuzz = 0;
-                    nc.form = NUMERIC_FORM_SCIENTIFIC;
-                    nc.casetype = (int)((imm >> 32) & 0xff);
-                    nc.standard = (int)((imm >> 40) & 0xff);
-                }
-            }
+            numeric_context nc;
+            auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &nc);
             int_to_string(&nc, st->work_scratch, v0);
+            return 0;
+        }
+        case OP_FTOS_REG: {
+            if (!v0 || !st->work_scratch || !st->root_caller_frame ||
+                v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            numeric_context nc;
+            auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &nc);
+            float_to_string(&nc, st->work_scratch, v0);
+            return 0;
+        }
+        case OP_STOF_REG: {
+            if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            double parsed = 0.0;
+            if (string2float(&parsed, v0->string_value, v0->string_length) != 0)
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            v0->float_value = parsed;
+            return 0;
+        }
+        case OP_STOB_REG: {
+            if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            v0->int_value = (v0->string_length == 1u && v0->string_value[0] == '1') ? 1 : 0;
+            return 0;
+        }
+        case OP_FEXTR_REG_REG_REG: {
+            if (!v0 || !v1 || !v2 || v0->reference_payload || rxvm_value_native_ops(v0) ||
+                v1->reference_payload || rxvm_value_native_ops(v1))
+                return RXVM_AUTO_HELPER_DEOPT;
+            numeric_context nc;
+            auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &nc);
+            st->abi.global_epoch++;
+            extract_double_decimal(&nc, v0, v1, v2->float_value);
             return 0;
         }
         case OP_JUMPI_REG_BINARY:
@@ -913,8 +1079,11 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             /* Delegate remaining string / binary / stem ops to VM handler bridge! */
             if (!st->hooks.exec_vm_op) return RXVM_AUTO_HELPER_DEOPT;
             /* Note: AUTO_OP_STRLEN slow path passes src in raw_v0 (unboxed_r0 == 0) */
+            numeric_context nc_cur;
+            auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &nc_cur);
             if (opcode == OP_STRLEN_REG_REG && !v1 && v0) {
-                int rc_sl = st->hooks.exec_vm_op(st->ctx, mod, proc, pc, opcode, v0, v0, NULL, NULL);
+                int rc_sl = st->hooks.exec_vm_op(st->ctx, mod, proc, pc, opcode, v0, v0, NULL, NULL,
+                                                 st->root_caller_frame, &nc_cur, st->work_scratch);
                 if (rc_sl < 0) return RXVM_AUTO_HELPER_DEOPT;
 #ifndef NUTF8
                 return (int32_t)v0->string_chars;
@@ -940,7 +1109,8 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             if (opcode == OP_BSETU8_REG_REG_REG || opcode == OP_BSETU16_REG_REG_REG ||
                 opcode == OP_BSETU32_REG_REG_REG || opcode == OP_BSETI32_REG_REG_REG ||
                 opcode == OP_BSETI64_REG_REG_REG || opcode == OP_BUPDATE_REG_REG_REG ||
-                opcode == OP_BRESIZE_REG_REG || opcode == OP_STEMSET_REG_REG_REG ||
+                opcode == OP_BRESIZE_REG_REG || opcode == OP_STEMINIT_REG ||
+                opcode == OP_STEMSET_REG_REG_REG || opcode == OP_STEMRESET_REG_REG ||
                 opcode == OP_OBJTYPE_REG_STRING || opcode == OP_OBJUNINIT_REG_STRING ||
                 opcode == OP_ATTRINS_REG_REG_REG || opcode == OP_ATTRINS_REG_REG_INT ||
                 opcode == OP_ATTRDEL_REG_REG_REG || opcode == OP_ATTRDEL_REG_REG_INT ||
@@ -948,10 +1118,13 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 opcode == OP_ATTRSETF_REG_INT_FLOAT || opcode == OP_ATTRSETF_REG_REG_FLOAT ||
                 opcode == OP_ATTRSETS_REG_INT_REG || opcode == OP_ATTRSETS_REG_REG_REG ||
                 opcode == OP_ATTRSETS_REG_INT_STRING || opcode == OP_ATTRSETS_REG_REG_STRING ||
-                opcode == OP_PARSEPLAN_REG_REG_STRING) {
+                opcode == OP_PARSEPLAN_REG_REG_STRING || opcode == OP_BTOS_REG ||
+                opcode == OP_SAPPEND_REG_REG || opcode == OP_SCONCAT_REG_REG_REG ||
+                opcode == OP_SCONCAT_REG_REG_STRING || opcode == OP_SCONCAT_REG_STRING_REG) {
                 st->abi.global_epoch++;
             }
-            int rc = st->hooks.exec_vm_op(st->ctx, mod, proc, pc, opcode, v0, v1, v2, v3);
+            int rc = st->hooks.exec_vm_op(st->ctx, mod, proc, pc, opcode, v0, v1, v2, v3,
+                                          st->root_caller_frame, &nc_cur, st->work_scratch);
             if (rc < 0) return RXVM_AUTO_HELPER_DEOPT;
             if (unboxed_r0) {
                 st->abi.helper_int_out = (int64_t)tmp_r0.int_value;
@@ -964,7 +1137,7 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
 
 static stack_frame *detach_or_alloc_frame(rxvm_jit_auto_state *st, uint32_t proc_id,
                                           uint32_t argc, void *raw_wf,
-                                          int32_t digits, int32_t casetype, int32_t standard) {
+                                          uint64_t num_lo, uint32_t num_hi) {
     proc_runtime *proc = st->procs[proc_id].proc;
     stack_frame *f = NULL;
     if (raw_wf) {
@@ -993,13 +1166,13 @@ static stack_frame *detach_or_alloc_frame(rxvm_jit_auto_state *st, uint32_t proc
         f->parent = NULL;
     }
     if (st->deopt_num_count < sizeof(st->deopt_nums) / sizeof(st->deopt_nums[0])) {
-        st->deopt_nums[st->deopt_num_count++] = (deopt_num_record){f, digits, casetype, standard};
+        st->deopt_nums[st->deopt_num_count++] = (deopt_num_record){f, num_lo, num_hi};
     }
     return f;
 }
 
 static void *cb_deopt_leaf(void *raw_rt, uint32_t proc_id, uint32_t pc, uint32_t argc,
-                           void *raw_wf, int32_t digits, int32_t casetype, int32_t standard) {
+                           void *raw_wf, uint64_t num_lo, uint32_t num_hi) {
     rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
     st->deopts_total++;
     if (proc_id < st->proc_count) {
@@ -1016,7 +1189,7 @@ static void *cb_deopt_leaf(void *raw_rt, uint32_t proc_id, uint32_t pc, uint32_t
         }
     }
     st->deopt_num_count = 0;
-    stack_frame *f = detach_or_alloc_frame(st, proc_id, argc, raw_wf, digits, casetype, standard);
+    stack_frame *f = detach_or_alloc_frame(st, proc_id, argc, raw_wf, num_lo, num_hi);
     st->deopt_bottom = f;
     st->deopt_top = f;
     st->pending_child = NULL;
@@ -1026,10 +1199,10 @@ static void *cb_deopt_leaf(void *raw_rt, uint32_t proc_id, uint32_t pc, uint32_t
 
 static void *cb_deopt_caller(void *raw_rt, uint32_t proc_id, uint32_t return_pc,
                              uint32_t caller_arg_base, uint32_t argc,
-                             void *raw_wf, int32_t digits, int32_t casetype, int32_t standard) {
+                             void *raw_wf, uint64_t num_lo, uint32_t num_hi) {
     rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
     stack_frame *child = st->deopt_top;
-    stack_frame *f = detach_or_alloc_frame(st, proc_id, argc, raw_wf, digits, casetype, standard);
+    stack_frame *f = detach_or_alloc_frame(st, proc_id, argc, raw_wf, num_lo, num_hi);
     if (f && child) {
         module *mod = st->procs[proc_id].mod;
         child->parent = f;
@@ -1116,17 +1289,7 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                         }
                     }
                     numeric_context caller_nc = st->root_caller_frame->num_context;
-                    int64_t pns = st->abi.call_cold_numsci;
-                    if (pns >= 0) {
-                        int32_t dig = (int32_t)(uint32_t)(pns & 0xffffffffu);
-                        if (dig >= 5) {
-                            caller_nc.digits = dig;
-                            caller_nc.fuzz = 0;
-                            caller_nc.form = NUMERIC_FORM_SCIENTIFIC;
-                            caller_nc.casetype = (int)((pns >> 32) & 0xff);
-                            caller_nc.standard = (int)((pns >> 40) & 0xff);
-                        }
-                    }
+                    auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &caller_nc);
                     proc_runtime *caller_proc = st->procs[caller_proc_id].proc;
                     module *caller_mod = st->procs[caller_proc_id].mod;
                     stack_frame sentinel = {0};
@@ -1160,7 +1323,8 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                                                           &unwound_bot, &unwound_pc);
                     st->cold_ret_depth = crd;
                     if (sub_rc == 0 && st->root_caller_frame->decimal) {
-                        st->root_caller_frame->decimal->num_context = &st->root_caller_frame->num_context;
+                        st->jit_num_ctx = caller_nc;
+                        st->root_caller_frame->decimal->num_context = &st->jit_num_ctx;
                     }
                     if (!st->procs[callee_id].eff_effect_free) {
                         st->abi.global_epoch++;
@@ -1186,6 +1350,7 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                         }
                         int64_t rv = eff_ret ? (int64_t)eff_ret->int_value : 0;
                         st->abi.ret_int_out = rv;
+                        st->abi.ret_float_out = eff_ret ? eff_ret->float_value : 0.0;
                         return RXVM_AUTO_OK;
                     }
                     if (sub_rc > 0 && unwound_bot && unwound_pc &&
@@ -1212,7 +1377,8 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                 st->deopts_total++;
                 st->deopt_num_count = 0;
                 if (st->deopt_num_count < sizeof(st->deopt_nums) / sizeof(st->deopt_nums[0])) {
-                    st->deopt_nums[st->deopt_num_count++] = (deopt_num_record){cf, -1, 1, 1};
+                    st->deopt_nums[st->deopt_num_count++] =
+                        (deopt_num_record){cf, st->abi.num_lo, st->abi.num_hi};
                 }
                 st->deopt_bottom = cf;
                 st->deopt_top = cf;
@@ -1257,10 +1423,14 @@ static void cb_copy_reg(void *raw_rt, uint32_t proc_id, void *raw_dst, void *raw
         !src->string_length && !dst->string_length &&
         !src->binary_length && !dst->binary_length &&
         !src->num_attributes && !dst->num_attributes &&
-        !rxvm_value_decimal_length(src) && !rxvm_value_decimal_length(dst)) {
+        !rxvm_value_heap_decimal_length(src) && !rxvm_value_heap_decimal_length(dst)) {
         dst->status.all_type_flags = src->status.all_type_flags;
+        dst->dec_fast_exp = src->dec_fast_exp;
+        dst->dec_fast_digits = src->dec_fast_digits;
+        dst->dec_fast_flags = src->dec_fast_flags;
         dst->int_value = src->int_value;
         dst->float_value = src->float_value;
+        dst->dec_fast_coeff = src->dec_fast_coeff;
         dst->object_type = src->object_type;
         return;
     }
@@ -1280,6 +1450,413 @@ static void cb_set_int_slow(void *raw_rt, void *raw_val, int64_t val) {
     st->abi.global_epoch++;
     value *v = (value *)raw_val;
     if (v) set_int(v, (rxinteger)val);
+}
+
+static void cb_set_float_slow(void *raw_rt, void *raw_val, double val) {
+    rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
+    st->abi.global_epoch++;
+    value *v = (value *)raw_val;
+    if (v) set_float(v, val);
+}
+
+static double cb_fmath(uint32_t math_op, double x, double y) {
+    switch ((rxvm_auto_fmath_op)math_op) {
+        case AUTO_FMATH_SQRT:   return sqrt(x);
+        case AUTO_FMATH_FABS:   return fabs(x);
+        case AUTO_FMATH_ACOS:   return acos(x);
+        case AUTO_FMATH_ASIN:   return asin(x);
+        case AUTO_FMATH_ATAN:   return atan(x);
+        case AUTO_FMATH_COS:    return cos(x);
+        case AUTO_FMATH_COSH:   return cosh(x);
+        case AUTO_FMATH_EXP:    return exp(x);
+        case AUTO_FMATH_EXP2:   return exp2(x);
+        case AUTO_FMATH_EXPM1:  return expm1(x);
+        case AUTO_FMATH_LOG:    return log(x);
+        case AUTO_FMATH_LOG2:   return log2(x);
+        case AUTO_FMATH_LOG10:  return log10(x);
+        case AUTO_FMATH_LOG1P:  return log1p(x);
+        case AUTO_FMATH_CEIL:   return ceil(x);
+        case AUTO_FMATH_FLOOR:  return floor(x);
+        case AUTO_FMATH_ROUND:  return round(x);
+        case AUTO_FMATH_TRUNC:  return trunc(x);
+        case AUTO_FMATH_SIN:    return sin(x);
+        case AUTO_FMATH_SINH:   return sinh(x);
+        case AUTO_FMATH_CBRT:   return cbrt(x);
+        case AUTO_FMATH_TAN:    return tan(x);
+        case AUTO_FMATH_TANH:   return tanh(x);
+        case AUTO_FMATH_ERF:    return erf(x);
+        case AUTO_FMATH_ERFC:   return erfc(x);
+        case AUTO_FMATH_TGAMMA: return tgamma(x);
+        case AUTO_FMATH_LGAMMA: return lgamma(x);
+        case AUTO_FMATH_ASINH:  return asinh(x);
+        case AUTO_FMATH_ACOSH:  return acosh(x);
+        case AUTO_FMATH_ATANH:  return atanh(x);
+        case AUTO_FMATH_POW:    return pow(x, y);
+        case AUTO_FMATH_FMOD:   return fmod(x, y);
+        case AUTO_FMATH_HYPOT:  return hypot(x, y);
+        case AUTO_FMATH_ATAN2:  return atan2(x, y);
+        case AUTO_FMATH_POW10:  return pow(10.0, x);
+        case AUTO_FMATH_PI:     return acos(-1.0);
+        case AUTO_FMATH_EULER:  return exp(1.0);
+        case AUTO_FMATH_FIDIV:  return trunc(x / y);
+        default:                return 0.0;
+    }
+}
+
+static void cb_dcopy_reg(void *raw_rt, void *raw_dst, void *raw_src) {
+    (void)raw_rt;
+    value *dst = (value *)raw_dst;
+    const value *src = (const value *)raw_src;
+    if (!dst || !src || dst == src) return;
+    if (src->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+        dst->dec_fast_exp = src->dec_fast_exp;
+        dst->dec_fast_digits = src->dec_fast_digits;
+        dst->dec_fast_flags = src->dec_fast_flags;
+        dst->dec_fast_coeff = src->dec_fast_coeff;
+        if (dst->decimal_value) {
+            rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(dst->decimal_value);
+            if (hdr) hdr->length = 0u;
+        }
+        return;
+    }
+    size_t decimal_length = rxvm_value_heap_decimal_length(src);
+    if (!rxvm_value_decimal_data(src) || decimal_length == 0u) {
+        rxvm_value_set_decimal_length(dst, 0u);
+        return;
+    }
+    void *decimal = rxvm_value_reserve_decimal(dst, decimal_length);
+    if (!decimal) {
+        RX_PANIC_OOM("copy decimal sidecar payload", decimal_length, "JIT DCOPY destination");
+    }
+    memcpy(decimal, rxvm_value_decimal_data(src), decimal_length);
+}
+
+static int32_t cb_dec_unary(void *raw_rt, uint32_t opcode, void *raw_v0, const char *lit) {
+    rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
+    value *v0 = (value *)raw_v0;
+    if (!v0 || !st->work_scratch) return RXVM_AUTO_HELPER_DEOPT;
+    int is_mc = 0;
+    decplugin *dec = auto_sync_decplugin(st, &is_mc);
+    if (!dec) return RXVM_AUTO_HELPER_DEOPT;
+
+    switch (opcode) {
+        case OP_LOAD_REG_DECIMAL: {
+            if (!lit) return RXVM_AUTO_HELPER_DEOPT;
+            if (is_mc) rxvm_mc_from_string(dec, st->work_scratch, lit);
+            else dec->decimalFromString(dec, st->work_scratch, lit);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            auto_commit_decimal_scratch(v0, st->work_scratch);
+            return 0;
+        }
+        case OP_STOD_REG: {
+            null_terminate_string_buffer(v0);
+            if (is_mc) rxvm_mc_from_string(dec, st->work_scratch, v0->string_value);
+            else dec->decimalFromString(dec, st->work_scratch, v0->string_value);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            auto_commit_decimal_scratch(v0, st->work_scratch);
+            return 0;
+        }
+        case OP_ITOD_REG: {
+            if (is_mc) rxvm_mc_from_int(dec, v0, v0->int_value);
+            else dec->decimalFromInt(dec, v0, v0->int_value);
+            return 0;
+        }
+        case OP_BTOD_REG: {
+            rxinteger b = v0->int_value ? 1 : 0;
+            if (is_mc) rxvm_mc_from_int(dec, v0, b);
+            else dec->decimalFromInt(dec, v0, b);
+            return 0;
+        }
+        case OP_FTOD_REG: {
+            if (is_mc) rxvm_mc_from_double(dec, st->work_scratch, v0->float_value);
+            else dec->decimalFromDouble(dec, st->work_scratch, v0->float_value);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            auto_commit_decimal_scratch(v0, st->work_scratch);
+            return 0;
+        }
+        case OP_DTOS_REG: {
+            if (v0->reference_payload || rxvm_value_native_ops(v0)) return RXVM_AUTO_HELPER_DEOPT;
+            if (is_mc) {
+                size_t sz = rxvm_mc_required_string_size(dec, v0);
+                extend_string_buffer(v0, sz);
+                size_t written = rxvm_mc_to_string_len(dec, v0, v0->string_value);
+                finish_ascii_string_write(v0, written);
+            } else {
+                size_t sz = dec->getRequiredStringSize(dec, v0);
+                extend_string_buffer(v0, sz);
+                dec->decimalToString(dec, v0, v0->string_value);
+                finish_ascii_string_write(v0, strlen(v0->string_value));
+            }
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            return 0;
+        }
+        case OP_DTOI_REG: {
+            rxinteger out_i = 0;
+            if (is_mc) rxvm_mc_to_int(dec, v0, &out_i);
+            else dec->decimalToInt(dec, v0, &out_i);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            v0->int_value = out_i;
+            return 0;
+        }
+        case OP_DTOB_REG: {
+            int z = is_mc ? rxvm_mc_is_zero(dec, v0) : dec->decimalIsZero(dec, v0);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            v0->int_value = z ? 0 : 1;
+            return 0;
+        }
+        case OP_DTOF_REG: {
+            double out_f = 0.0;
+            if (is_mc) rxvm_mc_to_double(dec, v0, &out_f);
+            else dec->decimalToDouble(dec, v0, &out_f);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            v0->float_value = out_f;
+            return 0;
+        }
+        default:
+            return RXVM_AUTO_HELPER_DEOPT;
+    }
+}
+
+static int32_t cb_dec_rrr(void *raw_rt, uint32_t proc_id, uint32_t pc, uint32_t packed_opcode,
+                          void *raw_v0, void *raw_v1, void *raw_v2) {
+    rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
+    uint32_t hflags = packed_opcode >> 24;
+    uint32_t opcode = packed_opcode & 0x00ffffffu;
+    int unboxed_r0 = (hflags & 4u) != 0;
+    value *v0 = unboxed_r0 ? NULL : (value *)raw_v0;
+    value *v1 = (value *)raw_v1;
+    value *v2 = (value *)raw_v2;
+    if (!v1 || !v2 || !st->work_scratch) return RXVM_AUTO_HELPER_DEOPT;
+
+    int is_mc = 0;
+    decplugin *dec = auto_sync_decplugin(st, &is_mc);
+    if (!dec) return RXVM_AUTO_HELPER_DEOPT;
+
+    switch (opcode) {
+        case OP_DADD_REG_REG_REG:
+        case OP_DSUB_REG_REG_REG:
+        case OP_DMULT_REG_REG_REG:
+        case OP_DDIV_REG_REG_REG:
+        case OP_DPOW_REG_REG_REG: {
+            if (!v0) return RXVM_AUTO_HELPER_DEOPT;
+            value *out = st->work_scratch;
+            if (is_mc) {
+                if (opcode == OP_DADD_REG_REG_REG) rxvm_mc_add(dec, out, v1, v2);
+                else if (opcode == OP_DSUB_REG_REG_REG) rxvm_mc_sub(dec, out, v1, v2);
+                else if (opcode == OP_DMULT_REG_REG_REG) rxvm_mc_mul(dec, out, v1, v2);
+                else if (opcode == OP_DDIV_REG_REG_REG) rxvm_mc_div(dec, out, v1, v2);
+                else rxvm_mc_pow(dec, out, v1, v2);
+            } else {
+                if (opcode == OP_DADD_REG_REG_REG) dec->decimalAdd(dec, out, v1, v2);
+                else if (opcode == OP_DSUB_REG_REG_REG) dec->decimalSub(dec, out, v1, v2);
+                else if (opcode == OP_DMULT_REG_REG_REG) dec->decimalMul(dec, out, v1, v2);
+                else if (opcode == OP_DDIV_REG_REG_REG) dec->decimalDiv(dec, out, v1, v2);
+                else dec->decimalPow(dec, out, v1, v2);
+            }
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            auto_commit_decimal_scratch(v0, out);
+            return 0;
+        }
+        case OP_DIDIV_REG_REG_REG:
+        case OP_DMOD_REG_REG_REG: {
+            if (!v0 || proc_id >= st->proc_count || !st->hooks.exec_vm_op) return RXVM_AUTO_HELPER_DEOPT;
+            if (st->hooks.exec_vm_op(st->ctx, st->procs[proc_id].mod, st->procs[proc_id].proc,
+                                     pc, opcode, st->work_scratch, v1, v2, NULL,
+                                     st->root_caller_frame, &st->jit_num_ctx, NULL) < 0) {
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            auto_commit_decimal_scratch(v0, st->work_scratch);
+            return 0;
+        }
+        case OP_DEQ_REG_REG_REG:
+        case OP_DNE_REG_REG_REG:
+        case OP_DGT_REG_REG_REG:
+        case OP_DGTE_REG_REG_REG:
+        case OP_DLT_REG_REG_REG:
+        case OP_DLTE_REG_REG_REG: {
+            int cmp = is_mc ? rxvm_mc_compare(dec, v1, v2) : dec->decimalCompare(dec, v1, v2);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            int32_t res = (opcode == OP_DEQ_REG_REG_REG) ? (cmp == 0)
+                        : (opcode == OP_DNE_REG_REG_REG) ? (cmp != 0)
+                        : (opcode == OP_DGT_REG_REG_REG) ? (cmp > 0)
+                        : (opcode == OP_DGTE_REG_REG_REG) ? (cmp >= 0)
+                        : (opcode == OP_DLT_REG_REG_REG) ? (cmp < 0) : (cmp <= 0);
+            if (!unboxed_r0) {
+                if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0)) return RXVM_AUTO_HELPER_DEOPT;
+                set_int(v0, (rxinteger)res);
+            }
+            return res;
+        }
+        case OP_DEXTR_REG_REG_REG: {
+            if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0) ||
+                v1->reference_payload || rxvm_value_native_ops(v1))
+                return RXVM_AUTO_HELPER_DEOPT;
+            if (is_mc) {
+                prep_string_buffer(v0, rxvm_mc_required_string_size(dec, v2));
+                rxvm_mc_extract(dec, v0->string_value, &v1->int_value, v2);
+            } else {
+                prep_string_buffer(v0, dec->getRequiredStringSize(dec, v2));
+                dec->decimalExtract(dec, v0->string_value, &v1->int_value, v2);
+            }
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            finish_ascii_string_write(v0, strlen(v0->string_value));
+            return 0;
+        }
+        default:
+            return RXVM_AUTO_HELPER_DEOPT;
+    }
+}
+
+static int32_t cb_dec_lit(void *raw_rt, uint32_t proc_id, uint32_t pc, uint32_t packed_opcode,
+                          void *raw_v0, void *raw_v1, const char *lit) {
+    rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
+    uint32_t hflags = packed_opcode >> 24;
+    uint32_t opcode = packed_opcode & 0x00ffffffu;
+    int unboxed_r0 = (hflags & 4u) != 0;
+    value *v0 = unboxed_r0 ? NULL : (value *)raw_v0;
+    value *v1 = (value *)raw_v1;
+    if (!v1 || !lit || !st->work_scratch) return RXVM_AUTO_HELPER_DEOPT;
+
+    int is_mc = 0;
+    decplugin *dec = auto_sync_decplugin(st, &is_mc);
+    if (!dec) return RXVM_AUTO_HELPER_DEOPT;
+
+    switch (opcode) {
+        case OP_DADD_REG_REG_DECIMAL:
+        case OP_DSUB_REG_REG_DECIMAL:
+        case OP_DSUB_REG_DECIMAL_REG:
+        case OP_DMULT_REG_REG_DECIMAL:
+        case OP_DDIV_REG_REG_DECIMAL:
+        case OP_DDIV_REG_DECIMAL_REG:
+        case OP_DPOW_REG_REG_DECIMAL:
+        case OP_DPOW_REG_DECIMAL_REG: {
+            if (!v0) return RXVM_AUTO_HELPER_DEOPT;
+            value *out = st->work_scratch;
+            if (is_mc) {
+                if (opcode == OP_DADD_REG_REG_DECIMAL) rxvm_mc_add_lit(dec, out, v1, lit);
+                else if (opcode == OP_DSUB_REG_REG_DECIMAL) rxvm_mc_sub_lit(dec, out, v1, lit);
+                else if (opcode == OP_DSUB_REG_DECIMAL_REG) rxvm_mc_rsub_lit(dec, out, lit, v1);
+                else if (opcode == OP_DMULT_REG_REG_DECIMAL) rxvm_mc_mul_lit(dec, out, v1, lit);
+                else if (opcode == OP_DDIV_REG_REG_DECIMAL) rxvm_mc_div_lit(dec, out, v1, lit);
+                else if (opcode == OP_DDIV_REG_DECIMAL_REG) rxvm_mc_rdiv_lit(dec, out, lit, v1);
+                else if (opcode == OP_DPOW_REG_REG_DECIMAL) rxvm_mc_pow_lit(dec, out, v1, lit);
+                else rxvm_mc_rpow_lit(dec, out, lit, v1);
+            } else {
+                value *op = value_f();
+                if (!op) return RXVM_AUTO_HELPER_DEOPT;
+                dec->decimalFromString(dec, op, lit);
+                if (dec->base.signal_number == 0) {
+                    if (opcode == OP_DADD_REG_REG_DECIMAL) dec->decimalAdd(dec, out, v1, op);
+                    else if (opcode == OP_DSUB_REG_REG_DECIMAL) dec->decimalSub(dec, out, v1, op);
+                    else if (opcode == OP_DSUB_REG_DECIMAL_REG) dec->decimalSub(dec, out, op, v1);
+                    else if (opcode == OP_DMULT_REG_REG_DECIMAL) dec->decimalMul(dec, out, v1, op);
+                    else if (opcode == OP_DDIV_REG_REG_DECIMAL) dec->decimalDiv(dec, out, v1, op);
+                    else if (opcode == OP_DDIV_REG_DECIMAL_REG) dec->decimalDiv(dec, out, op, v1);
+                    else if (opcode == OP_DPOW_REG_REG_DECIMAL) dec->decimalPow(dec, out, v1, op);
+                    else dec->decimalPow(dec, out, op, v1);
+                }
+                value_free(op);
+            }
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            auto_commit_decimal_scratch(v0, out);
+            return 0;
+        }
+        case OP_DIDIV_REG_REG_DECIMAL:
+        case OP_DIDIV_REG_DECIMAL_REG:
+        case OP_DMOD_REG_REG_DECIMAL:
+        case OP_DMOD_REG_DECIMAL_REG: {
+            if (!v0 || proc_id >= st->proc_count || !st->hooks.exec_vm_op) return RXVM_AUTO_HELPER_DEOPT;
+            if (st->hooks.exec_vm_op(st->ctx, st->procs[proc_id].mod, st->procs[proc_id].proc,
+                                     pc, opcode, st->work_scratch, v1, NULL, NULL,
+                                     st->root_caller_frame, &st->jit_num_ctx, NULL) < 0) {
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            auto_commit_decimal_scratch(v0, st->work_scratch);
+            return 0;
+        }
+        case OP_DEQ_REG_REG_DECIMAL:
+        case OP_DNE_REG_REG_DECIMAL:
+        case OP_DGT_REG_REG_DECIMAL:
+        case OP_DGT_REG_DECIMAL_REG:
+        case OP_DGTE_REG_REG_DECIMAL:
+        case OP_DGTE_REG_DECIMAL_REG:
+        case OP_DLT_REG_REG_DECIMAL:
+        case OP_DLT_REG_DECIMAL_REG:
+        case OP_DLTE_REG_REG_DECIMAL:
+        case OP_DLTE_REG_DECIMAL_REG: {
+            int cmp = is_mc ? rxvm_mc_compare_string(dec, v1, lit) : dec->decimalCompareString(dec, v1, lit);
+            if (__builtin_expect(dec->base.signal_number != 0, 0)) {
+                dec->base.signal_number = 0;
+                dec->base.signal_string = NULL;
+                return RXVM_AUTO_HELPER_DEOPT;
+            }
+            int32_t res = 0;
+            switch (opcode) {
+                case OP_DEQ_REG_REG_DECIMAL:  res = (cmp == 0); break;
+                case OP_DNE_REG_REG_DECIMAL:  res = (cmp != 0); break;
+                case OP_DGT_REG_REG_DECIMAL:  res = (cmp > 0);  break;
+                case OP_DGT_REG_DECIMAL_REG:  res = (cmp < 0);  break;
+                case OP_DGTE_REG_REG_DECIMAL: res = (cmp >= 0); break;
+                case OP_DGTE_REG_DECIMAL_REG: res = (cmp <= 0); break;
+                case OP_DLT_REG_REG_DECIMAL:  res = (cmp < 0);  break;
+                case OP_DLT_REG_DECIMAL_REG:  res = (cmp > 0);  break;
+                case OP_DLTE_REG_REG_DECIMAL: res = (cmp <= 0); break;
+                case OP_DLTE_REG_DECIMAL_REG: res = (cmp >= 0); break;
+                default: break;
+            }
+            if (!unboxed_r0) {
+                if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0)) return RXVM_AUTO_HELPER_DEOPT;
+                set_int(v0, (rxinteger)res);
+            }
+            return res;
+        }
+        default:
+            return RXVM_AUTO_HELPER_DEOPT;
+    }
 }
 
 static void *cb_minlink_grow(void *raw_rt, void *raw_root, int64_t one_based) {
@@ -1312,7 +1889,14 @@ static const rxvm_auto_callbacks g_auto_callbacks = {
     cb_scopy_reg,
     cb_copy_reg,
     cb_set_int_slow,
-    cb_minlink_grow
+    cb_minlink_grow,
+    cb_store_float_return,
+    cb_set_float_slow,
+    cb_fmath,
+    cb_dcopy_reg,
+    cb_dec_unary,
+    cb_dec_rrr,
+    cb_dec_lit
 };
 
 /* --- Procedure Static Analyzer & Decoder --- */
@@ -1597,13 +2181,16 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
     uint8_t *link_only_owned = (uint8_t *)malloc(n_slots * sizeof(uint8_t));
     uint8_t *in_call_window = (uint8_t *)calloc(n_slots, sizeof(uint8_t));
     uint8_t *written_by_call = (uint8_t *)calloc(n_slots, sizeof(uint8_t));
+    uint8_t *int_used = (uint8_t *)calloc(n_slots, sizeof(uint8_t));
+    uint8_t *float_used = (uint8_t *)calloc(n_slots, sizeof(uint8_t));
     uint8_t *pc_is_target = (uint8_t *)calloc(span + 1u, sizeof(uint8_t));
     if (!pc_to_first_inst || !reg_reads || !reg_writes || !link_writes ||
         !null_writes || !endlife_ops || !total_r_mentions || !boxed_required ||
-        !link_only_owned || !in_call_window || !written_by_call || !pc_is_target) {
+        !link_only_owned || !in_call_window || !written_by_call ||
+        !int_used || !float_used || !pc_is_target) {
         free(pc_to_first_inst); free(reg_reads); free(reg_writes); free(link_writes);
         free(null_writes); free(endlife_ops); free(total_r_mentions); free(boxed_required); free(link_only_owned);
-        free(in_call_window); free(written_by_call); free(pc_is_target);
+        free(in_call_window); free(written_by_call); free(int_used); free(float_used); free(pc_is_target);
         return 0;
     }
     for (uint32_t i = 0; i <= span; ++i) pc_to_first_inst[i] = UINT32_MAX;
@@ -1691,7 +2278,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         /* Specific register-role classification */
         #define MARK_BOXED(r_) do { uint32_t rr_ = (uint32_t)(r_); if (rr_ < n_slots) { boxed_required[rr_] = 1; link_only_owned[rr_] = 0; } } while (0)
         #define MARK_LINK_ONLY_CAND(r_) do { uint32_t rr_ = (uint32_t)(r_); if (rr_ < n_slots) { boxed_required[rr_] = 1; } } while (0)
-        #define MARK_INT_USE(r_) do { uint32_t rr_ = (uint32_t)(r_); if (rr_ < n_slots) link_only_owned[rr_] = 0; } while (0)
+        #define MARK_INT_USE(r_) do { uint32_t rr_ = (uint32_t)(r_); if (rr_ < n_slots) { link_only_owned[rr_] = 0; int_used[rr_] = 1; } } while (0)
+        #define MARK_FLOAT_USE(r_) do { uint32_t rr_ = (uint32_t)(r_); if (rr_ < n_slots) { link_only_owned[rr_] = 0; float_used[rr_] = 1; } } while (0)
 
         switch (op) {
             case OP_REFMAKE_REG_REG:
@@ -1788,25 +2376,59 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[code[pc + 3].index]++;
                 break;
             case OP_ATTRSETF_REG_INT_REG:
+                MARK_LINK_ONLY_CAND(code[pc + 1].index);
+                float_used[code[pc + 3].index] = 1;
+                reg_reads[code[pc + 1].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_ATTRSETF_REG_INT_FLOAT:
+                MARK_LINK_ONLY_CAND(code[pc + 1].index);
+                reg_reads[code[pc + 1].index]++;
+                break;
+            case OP_ATTRSETF_REG_REG_FLOAT:
+                MARK_LINK_ONLY_CAND(code[pc + 1].index);
+                MARK_INT_USE(code[pc + 2].index);
+                reg_reads[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_ATTRSETF_REG_REG_REG:
+                MARK_LINK_ONLY_CAND(code[pc + 1].index);
+                MARK_INT_USE(code[pc + 2].index);
+                float_used[code[pc + 3].index] = 1;
+                reg_reads[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_ATTRGETF_REG_INT_REG:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                MARK_LINK_ONLY_CAND(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_ATTRGETF_REG_REG_REG:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                MARK_INT_USE(code[pc + 2].index);
+                MARK_LINK_ONLY_CAND(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
             case OP_ATTRSETS_REG_INT_REG:
                 MARK_BOXED(code[pc + 1].index);
                 MARK_BOXED(code[pc + 3].index);
                 reg_reads[code[pc + 1].index]++;
                 reg_reads[code[pc + 3].index]++;
                 break;
-            case OP_ATTRSETF_REG_INT_FLOAT:
             case OP_ATTRSETS_REG_INT_STRING:
                 MARK_BOXED(code[pc + 1].index);
                 reg_reads[code[pc + 1].index]++;
                 break;
-            case OP_ATTRSETF_REG_REG_FLOAT:
             case OP_ATTRSETS_REG_REG_STRING:
                 MARK_BOXED(code[pc + 1].index);
                 MARK_BOXED(code[pc + 2].index);
                 reg_reads[code[pc + 1].index]++;
                 reg_reads[code[pc + 2].index]++;
                 break;
-            case OP_ATTRSETF_REG_REG_REG:
             case OP_ATTRSETS_REG_REG_REG:
                 MARK_BOXED(code[pc + 1].index);
                 MARK_BOXED(code[pc + 2].index);
@@ -1815,14 +2437,12 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[code[pc + 2].index]++;
                 reg_reads[code[pc + 3].index]++;
                 break;
-            case OP_ATTRGETF_REG_INT_REG:
             case OP_ATTRGETS_REG_INT_REG:
                 MARK_BOXED(code[pc + 1].index);
                 MARK_BOXED(code[pc + 3].index);
                 reg_writes[code[pc + 1].index]++;
                 reg_reads[code[pc + 3].index]++;
                 break;
-            case OP_ATTRGETF_REG_REG_REG:
             case OP_ATTRGETS_REG_REG_REG:
                 MARK_BOXED(code[pc + 1].index);
                 MARK_BOXED(code[pc + 2].index);
@@ -1847,6 +2467,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_REQ_REG_REG_STRING:
             case OP_RNE_REG_REG_STRING:
             case OP_ISTYPE_REG_REG_STRING:
+            case OP_STEMSIZE_REG_REG:
                 if (op == OP_CHECKINIT_REG) {
                     MARK_LINK_ONLY_CAND(code[pc + 1].index);
                     reg_reads[code[pc + 1].index]++;
@@ -1922,6 +2543,33 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[code[pc + 2].index]++;
                 reg_reads[code[pc + 3].index]++;
                 break;
+            case OP_BGETF32_REG_BINARY_REG:
+            case OP_BGETF64_REG_BINARY_REG:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                MARK_INT_USE(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_BGETF32_REG_REG_REG:
+            case OP_BGETF64_REG_REG_REG:
+            case OP_PGETF_REG_REG_REG:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                MARK_LINK_ONLY_CAND(code[pc + 2].index);
+                MARK_INT_USE(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_BSETF32_REG_REG_REG:
+            case OP_BSETF64_REG_REG_REG:
+            case OP_PSETF_REG_REG_REG:
+                MARK_LINK_ONLY_CAND(code[pc + 1].index);
+                MARK_INT_USE(code[pc + 2].index);
+                float_used[code[pc + 3].index] = 1;
+                reg_reads[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
             case OP_SETFLAGS_REG_INT:
             case OP_BRFLAGS_ID_REG_INT: {
                 size_t r = (op == OP_SETFLAGS_REG_INT) ? code[pc + 1].index : code[pc + 2].index;
@@ -1943,15 +2591,29 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_CALL4_REG_FUNC_REG_REG_REG_REG: {
                 proc_runtime *cal = exec_img[pc + (op == OP_CALL_FUNC ? 1 : 2)].handler;
                 if (!cal) { slot->reject_reason = (uint16_t)op; slot->state = AUTO_PROC_REJECTED; goto fail; }
+                size_t ar = (op == OP_CALL1_REG_FUNC_REG) ? 1 : (op == OP_CALL2_REG_FUNC_REG_REG) ? 2 :
+                            (op == OP_CALL3_REG_FUNC_REG_REG_REG) ? 3 : (op == OP_CALL4_REG_FUNC_REG_REG_REG_REG) ? 4 : 0;
+                uint32_t mop = 0, mar = 0;
+                if (auto_classify_rxmath_call(cal, &mop, &mar) && ar == mar) {
+                    if (op != OP_CALL_FUNC) {
+                        size_t dst = code[pc + 1].index;
+                        reg_writes[dst]++;
+                        MARK_FLOAT_USE(dst);
+                    }
+                    for (size_t k = 0; k < ar; ++k) {
+                        size_t r = code[pc + 3 + k].index;
+                        float_used[r] = 1;
+                        reg_reads[r]++;
+                    }
+                    break;
+                }
                 if (cal->binarySpace == proc->binarySpace && cal->start == proc->start) has_self_call = 1;
                 if (op != OP_CALL_FUNC) {
                     size_t dst = code[pc + 1].index;
                     reg_writes[dst]++;
                     written_by_call[dst] = 1;
-                    MARK_INT_USE(dst);
+                    link_only_owned[dst] = 0;
                 }
-                size_t ar = (op == OP_CALL1_REG_FUNC_REG) ? 1 : (op == OP_CALL2_REG_FUNC_REG_REG) ? 2 :
-                            (op == OP_CALL3_REG_FUNC_REG_REG_REG) ? 3 : (op == OP_CALL4_REG_FUNC_REG_REG_REG_REG) ? 4 : 0;
                 for (size_t k = 0; k < ar; ++k) {
                     size_t r = code[pc + 3 + k].index;
                     MARK_LINK_ONLY_CAND(r);
@@ -1962,12 +2624,28 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_CALL_REG_FUNC_REG: {
                 proc_runtime *cal = exec_img[pc + 2].handler;
                 if (!cal) { slot->reject_reason = (uint16_t)op; slot->state = AUTO_PROC_REJECTED; goto fail; }
-                if (cal->binarySpace == proc->binarySpace && cal->start == proc->start) has_self_call = 1;
                 size_t dst = code[pc + 1].index;
                 size_t cnt_r = code[pc + 3].index;
+                uint32_t mop = 0, mar = 0;
+                if (auto_classify_rxmath_call(cal, &mop, &mar) && cnt_r + mar < n_slots) {
+                    reg_writes[dst]++;
+                    MARK_FLOAT_USE(dst);
+                    MARK_INT_USE(cnt_r);
+                    reg_reads[cnt_r]++;
+                    for (size_t w = cnt_r + 1; w <= cnt_r + mar; ++w) {
+                        float_used[w] = 1;
+                        reg_reads[w]++;
+                        if (w >= slot->arg_reg) {
+                            uint32_t a_ord = (uint32_t)(w - slot->arg_reg) + 1u;
+                            if (a_ord > max_arg_seen) max_arg_seen = a_ord;
+                        }
+                    }
+                    break;
+                }
+                if (cal->binarySpace == proc->binarySpace && cal->start == proc->start) has_self_call = 1;
                 reg_writes[dst]++;
                 written_by_call[dst] = 1;
-                MARK_INT_USE(dst);
+                link_only_owned[dst] = 0;
                 MARK_INT_USE(cnt_r);
                 reg_reads[cnt_r]++;
                 uint32_t cal_mf = max_formal_args_of(st, cal);
@@ -2013,10 +2691,15 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 size_t dst = code[pc + 1].index;
                 size_t src = code[pc + 2].index;
                 MARK_INT_USE(dst);
+                int_used[src] = 1;
                 reg_writes[dst]++;
                 reg_reads[src]++;
                 break;
             }
+            case OP_INOT_REG_INT:
+                MARK_INT_USE(code[pc + 1].index);
+                reg_writes[code[pc + 1].index]++;
+                break;
             case OP_NOT_REG_REG:
             case OP_INOT_REG_REG:
             case OP_IADD_REG_REG_INT:
@@ -2026,6 +2709,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_IDIV_REG_REG_INT:
             case OP_IDIV_REG_INT_REG:
             case OP_IMOD_REG_REG_INT:
+            case OP_IMOD_REG_INT_REG:
             case OP_IEQ_REG_REG_INT:
             case OP_INE_REG_REG_INT:
             case OP_IGT_REG_REG_INT:
@@ -2043,6 +2727,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_ISHR_REG_REG_INT: {
                 size_t dst = code[pc + 1].index;
                 size_t src = (op == OP_ISUB_REG_INT_REG || op == OP_IDIV_REG_INT_REG ||
+                              op == OP_IMOD_REG_INT_REG ||
                               op == OP_IGT_REG_INT_REG || op == OP_IGTE_REG_INT_REG ||
                               op == OP_ILT_REG_INT_REG || op == OP_ILTE_REG_INT_REG)
                              ? code[pc + 3].index : code[pc + 2].index;
@@ -2079,6 +2764,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 break;
             case OP_BRF_ID_REG:
             case OP_BRT_ID_REG:
+                int_used[code[pc + 2].index] = 1;
                 reg_reads[code[pc + 2].index]++;
                 break;
             case OP_BEQ_ID_REG_INT:
@@ -2091,6 +2777,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[code[pc + 2].index]++;
                 break;
             case OP_BRTF_ID_ID_REG:
+                int_used[code[pc + 3].index] = 1;
                 reg_reads[code[pc + 3].index]++;
                 break;
             case OP_BEQ_ID_REG_REG:
@@ -2099,6 +2786,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_BGE_ID_REG_REG:
             case OP_BLT_ID_REG_REG:
             case OP_BLE_ID_REG_REG:
+            case OP_IGTBR_ID_REG_REG:
+            case OP_ILTBR_ID_REG_REG:
                 MARK_INT_USE(code[pc + 2].index);
                 MARK_INT_USE(code[pc + 3].index);
                 reg_reads[code[pc + 2].index]++;
@@ -2123,9 +2812,234 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 reg_reads[code[pc + 3].index]++;
                 break;
             case OP_NULL_REG:
-                MARK_INT_USE(code[pc + 1].index);
+                link_only_owned[code[pc + 1].index] = 0;
                 reg_writes[code[pc + 1].index]++;
                 null_writes[code[pc + 1].index]++;
+                break;
+            case OP_CNOP:
+            case OP_BR_ID:
+            case OP_RET:
+            case OP_RET_INT:
+            case OP_RET_FLOAT:
+            case OP_RET_STRING:
+            case OP_NUMSCI_INT_INT_INT:
+            case OP_NUMENG_INT_INT_INT:
+            case OP_SETNUMDGTS_INT:
+            case OP_SETNUMFUZ_INT:
+            case OP_SETNUMFRM_INT:
+            case OP_SETNUMCAS_INT:
+            case OP_SETNUMSTD_INT:
+                break;
+            case OP_SETNUMDGTS_REG:
+            case OP_SETNUMFUZ_REG:
+            case OP_SETNUMFRM_REG:
+            case OP_SETNUMCAS_REG:
+            case OP_SETNUMSTD_REG:
+                int_used[code[pc + 1].index] = 1;
+                reg_reads[code[pc + 1].index]++;
+                break;
+            case OP_GETNUMDGTS_REG:
+            case OP_GETNUMFUZ_REG:
+            case OP_GETNUMFRM_REG:
+            case OP_GETNUMCAS_REG:
+            case OP_GETNUMSTD_REG:
+                MARK_INT_USE(code[pc + 1].index);
+                reg_writes[code[pc + 1].index]++;
+                break;
+            case OP_LOAD_REG_FLOAT:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                reg_writes[code[pc + 1].index]++;
+                break;
+            case OP_FCOPY_REG_REG:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                float_used[code[pc + 2].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_ITOF_REG_REG:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                int_used[code[pc + 2].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_ITOF_REG:
+            case OP_BTOF_REG:
+            case OP_FTOI_REG:
+            case OP_FTOB_REG:
+                MARK_BOXED(code[pc + 1].index);
+                reg_reads[code[pc + 1].index]++;
+                reg_writes[code[pc + 1].index]++;
+                break;
+            case OP_FADD_REG_REG_REG:
+            case OP_FSUB_REG_REG_REG:
+            case OP_FMULT_REG_REG_REG:
+            case OP_FDIV_REG_REG_REG:
+            case OP_FIDIV_REG_REG_REG:
+            case OP_FMOD_REG_REG_REG:
+            case OP_FPOW_REG_REG_REG:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                float_used[code[pc + 2].index] = 1;
+                float_used[code[pc + 3].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_FADD_REG_REG_FLOAT:
+            case OP_FSUB_REG_REG_FLOAT:
+            case OP_FMULT_REG_REG_FLOAT:
+            case OP_FDIV_REG_REG_FLOAT:
+            case OP_FIDIV_REG_REG_FLOAT:
+            case OP_FMOD_REG_REG_FLOAT:
+            case OP_FPOW_REG_REG_FLOAT:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                float_used[code[pc + 2].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_FSUB_REG_FLOAT_REG:
+            case OP_FDIV_REG_FLOAT_REG:
+            case OP_FIDIV_REG_FLOAT_REG:
+            case OP_FMOD_REG_FLOAT_REG:
+            case OP_FPOW_REG_FLOAT_REG:
+                MARK_FLOAT_USE(code[pc + 1].index);
+                float_used[code[pc + 3].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_FEQ_REG_REG_REG:
+            case OP_FNE_REG_REG_REG:
+            case OP_FGT_REG_REG_REG:
+            case OP_FGTE_REG_REG_REG:
+            case OP_FLT_REG_REG_REG:
+            case OP_FLTE_REG_REG_REG:
+                MARK_INT_USE(code[pc + 1].index);
+                float_used[code[pc + 2].index] = 1;
+                float_used[code[pc + 3].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_FEQ_REG_REG_FLOAT:
+            case OP_FNE_REG_REG_FLOAT:
+            case OP_FGT_REG_REG_FLOAT:
+            case OP_FGTE_REG_REG_FLOAT:
+            case OP_FLT_REG_REG_FLOAT:
+            case OP_FLTE_REG_REG_FLOAT:
+                MARK_INT_USE(code[pc + 1].index);
+                float_used[code[pc + 2].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_FGT_REG_FLOAT_REG:
+            case OP_FGTE_REG_FLOAT_REG:
+            case OP_FLT_REG_FLOAT_REG:
+            case OP_FLTE_REG_FLOAT_REG:
+                MARK_INT_USE(code[pc + 1].index);
+                float_used[code[pc + 3].index] = 1;
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_FGTBR_ID_REG_REG:
+            case OP_FLTBR_ID_REG_REG:
+                float_used[code[pc + 2].index] = 1;
+                float_used[code[pc + 3].index] = 1;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_LOAD_REG_DECIMAL:
+                MARK_BOXED(code[pc + 1].index);
+                reg_writes[code[pc + 1].index]++;
+                break;
+            case OP_DCOPY_REG_REG:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_LINK_ONLY_CAND(code[pc + 2].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_DADD_REG_REG_REG:
+            case OP_DSUB_REG_REG_REG:
+            case OP_DMULT_REG_REG_REG:
+            case OP_DDIV_REG_REG_REG:
+            case OP_DIDIV_REG_REG_REG:
+            case OP_DMOD_REG_REG_REG:
+            case OP_DPOW_REG_REG_REG:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_LINK_ONLY_CAND(code[pc + 2].index);
+                MARK_LINK_ONLY_CAND(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_DADD_REG_REG_DECIMAL:
+            case OP_DSUB_REG_REG_DECIMAL:
+            case OP_DMULT_REG_REG_DECIMAL:
+            case OP_DDIV_REG_REG_DECIMAL:
+            case OP_DIDIV_REG_REG_DECIMAL:
+            case OP_DMOD_REG_REG_DECIMAL:
+            case OP_DPOW_REG_REG_DECIMAL:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_LINK_ONLY_CAND(code[pc + 2].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_DSUB_REG_DECIMAL_REG:
+            case OP_DDIV_REG_DECIMAL_REG:
+            case OP_DIDIV_REG_DECIMAL_REG:
+            case OP_DMOD_REG_DECIMAL_REG:
+            case OP_DPOW_REG_DECIMAL_REG:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_LINK_ONLY_CAND(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_DEQ_REG_REG_REG:
+            case OP_DNE_REG_REG_REG:
+            case OP_DGT_REG_REG_REG:
+            case OP_DGTE_REG_REG_REG:
+            case OP_DLT_REG_REG_REG:
+            case OP_DLTE_REG_REG_REG:
+                MARK_INT_USE(code[pc + 1].index);
+                MARK_LINK_ONLY_CAND(code[pc + 2].index);
+                MARK_LINK_ONLY_CAND(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_DEQ_REG_REG_DECIMAL:
+            case OP_DNE_REG_REG_DECIMAL:
+            case OP_DGT_REG_REG_DECIMAL:
+            case OP_DGTE_REG_REG_DECIMAL:
+            case OP_DLT_REG_REG_DECIMAL:
+            case OP_DLTE_REG_REG_DECIMAL:
+                MARK_INT_USE(code[pc + 1].index);
+                MARK_LINK_ONLY_CAND(code[pc + 2].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 2].index]++;
+                break;
+            case OP_DGT_REG_DECIMAL_REG:
+            case OP_DGTE_REG_DECIMAL_REG:
+            case OP_DLT_REG_DECIMAL_REG:
+            case OP_DLTE_REG_DECIMAL_REG:
+                MARK_INT_USE(code[pc + 1].index);
+                MARK_LINK_ONLY_CAND(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_DGTBR_ID_REG_REG:
+            case OP_DLTBR_ID_REG_REG:
+            case OP_DEQBR_ID_REG_REG:
+                MARK_LINK_ONLY_CAND(code[pc + 2].index);
+                MARK_LINK_ONLY_CAND(code[pc + 3].index);
+                reg_reads[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
+                break;
+            case OP_DEXTR_REG_REG_REG:
+                MARK_BOXED(code[pc + 1].index);
+                MARK_BOXED(code[pc + 2].index);
+                MARK_LINK_ONLY_CAND(code[pc + 3].index);
+                reg_writes[code[pc + 1].index]++;
+                reg_writes[code[pc + 2].index]++;
+                reg_reads[code[pc + 3].index]++;
                 break;
             case OP_REFEXPIRE_REG:
                 MARK_BOXED(code[pc + 1].index);
@@ -2172,6 +3086,10 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         }
         pc += (uint32_t)width;
     }
+    #undef MARK_BOXED
+    #undef MARK_LINK_ONLY_CAND
+    #undef MARK_INT_USE
+    #undef MARK_FLOAT_USE
 
     /* Detect dead-local MKREF -> LINKREF pairs (including reused ref locals, NULL, and ENDLIFE)! */
     uint8_t *elided_mkref_pc = (uint8_t *)calloc(span + 1u, sizeof(uint8_t));
@@ -2291,8 +3209,15 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         free(slot_bmask);
     }
 
+    #define AUTO_REG_IS_ANY_UNBOXED(fl_) (((fl_) & (RXVM_AUTO_REG_UNBOXED | RXVM_AUTO_REG_UNBOXED_F64)) != 0u)
     for (uint32_t r = 0; r < owned; ++r) {
-        if (!boxed_required[r]) arena->reg_flags[r] |= RXVM_AUTO_REG_UNBOXED;
+        if (!boxed_required[r] && int_used[r] && float_used[r]) {
+            boxed_required[r] = 1;
+            link_only_owned[r] = 0;
+        }
+        if (!boxed_required[r]) {
+            arena->reg_flags[r] |= float_used[r] ? RXVM_AUTO_REG_UNBOXED_F64 : RXVM_AUTO_REG_UNBOXED;
+        }
     }
     for (uint32_t r = 0; r < n_slots; ++r) {
         if (reg_reads[r] > 0 || reg_writes[r] > 0 || in_call_window[r]) {
@@ -2324,7 +3249,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         }
     }
     for (uint32_t r = 0; r < owned && !needs_wf; ++r) {
-        if (!(arena->reg_flags[r] & RXVM_AUTO_REG_UNBOXED) &&
+        if (!AUTO_REG_IS_ANY_UNBOXED(arena->reg_flags[r]) &&
             (arena->reg_flags[r] & RXVM_AUTO_REG_USED)) {
             if (!link_only_owned[r] || reg_writes[r] == 0 || link_writes[r] != reg_writes[r]) {
                 needs_wf = 1;
@@ -2350,7 +3275,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 case OP_REFLINK_REG_REG: {
                     size_t src = code[pc + 2].index;
                     size_t dst = code[pc + 1].index;
-                    if (src < owned && !(arena->reg_flags[src] & RXVM_AUTO_REG_UNBOXED) && !linked_now[src])
+                    if (src < owned && !AUTO_REG_IS_ANY_UNBOXED(arena->reg_flags[src]) && !linked_now[src])
                         needs_wf = 1;
                     if (dst < owned) linked_now[dst] = 1;
                     break;
@@ -2359,9 +3284,9 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                     size_t src = code[pc + 2].index;
                     size_t idxr = code[pc + 3].index;
                     size_t dst = code[pc + 1].index;
-                    if (src < owned && !(arena->reg_flags[src] & RXVM_AUTO_REG_UNBOXED) && !linked_now[src])
+                    if (src < owned && !AUTO_REG_IS_ANY_UNBOXED(arena->reg_flags[src]) && !linked_now[src])
                         needs_wf = 1;
-                    if (idxr < owned && !(arena->reg_flags[idxr] & RXVM_AUTO_REG_UNBOXED) && !linked_now[idxr])
+                    if (idxr < owned && !AUTO_REG_IS_ANY_UNBOXED(arena->reg_flags[idxr]) && !linked_now[idxr])
                         needs_wf = 1;
                     if (dst < owned) linked_now[dst] = 1;
                     break;
@@ -2375,16 +3300,18 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                     for (size_t k = 0; fp && fp[k]; ++k) {
                         if (fp[k] == 'R') {
                             size_t r = code[pc + k + 1u].index;
-                            if (r < owned && !(arena->reg_flags[r] & RXVM_AUTO_REG_UNBOXED) && !linked_now[r])
+                            if (r < owned && !AUTO_REG_IS_ANY_UNBOXED(arena->reg_flags[r]) && !linked_now[r])
                                 needs_wf = 1;
                         }
                     }
                     if (op == OP_CALL_REG_FUNC_REG) {
                         size_t cr = code[pc + 3].index;
                         proc_runtime *cal = exec_img[pc + 2].handler;
-                        size_t cal_formals = max_formal_args_of(st, cal);
+                        uint32_t mop_wf = 0, mar_wf = 0;
+                        size_t cal_formals = (auto_classify_rxmath_call(cal, &mop_wf, &mar_wf) && cr + mar_wf < n_slots)
+                            ? (size_t)mar_wf : (size_t)max_formal_args_of(st, cal);
                         for (size_t w2 = cr + 1; w2 < owned && w2 <= cr + cal_formals; ++w2) {
-                            if (!(arena->reg_flags[w2] & RXVM_AUTO_REG_UNBOXED) && !linked_now[w2])
+                            if (!AUTO_REG_IS_ANY_UNBOXED(arena->reg_flags[w2]) && !linked_now[w2])
                                 needs_wf = 1;
                         }
                     }
@@ -2421,19 +3348,59 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
 
         #define EMIT(op_) push_inst(arena, &icount, (op_), pc)
         switch (op) {
-            case OP_NUMSCI_INT_INT_INT: {
-                rxvm_auto_inst *ins = EMIT(AUTO_OP_NUMSCI);
-                ins->r0 = (uint32_t)code[pc + 1].iconst;
-                ins->r1 = (uint32_t)code[pc + 2].iconst;
-                ins->r2 = (uint32_t)code[pc + 3].iconst;
+            case OP_CNOP:
+                EMIT(AUTO_OP_NOP);
+                break;
+            case OP_NUMSCI_INT_INT_INT:
+            case OP_NUMENG_INT_INT_INT: {
+                int64_t dig = code[pc + 1].iconst;
+                int64_t cas = code[pc + 2].iconst;
+                int64_t std = code[pc + 3].iconst;
+                if (dig < 5 || dig > INT32_MAX || cas < 1 || cas > 2 || std < 1 || std > 2) {
+                    EMIT(AUTO_OP_DEOPT);
+                    break;
+                }
+                rxvm_auto_inst *ins = EMIT(op == OP_NUMSCI_INT_INT_INT ? AUTO_OP_NUMSCI : AUTO_OP_NUMENG);
+                ins->r0 = (uint32_t)dig;
+                ins->r1 = (uint32_t)cas;
+                ins->r2 = (uint32_t)std;
                 break;
             }
+            case OP_SETNUMDGTS_INT:
             case OP_SETNUMFUZ_INT:
+            case OP_SETNUMFRM_INT:
             case OP_SETNUMCAS_INT:
-            case OP_SETNUMSTD_INT:
-                /* Rarely reached; safe deopt preserves exact numeric context */
-                EMIT(AUTO_OP_DEOPT);
+            case OP_SETNUMSTD_INT: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_SETNUM);
+                ins->subop = (op == OP_SETNUMDGTS_INT) ? 0u : (op == OP_SETNUMFUZ_INT) ? 1u :
+                             (op == OP_SETNUMFRM_INT) ? 2u : (op == OP_SETNUMCAS_INT) ? 3u : 4u;
+                ins->flags = 1u;
+                ins->imm = code[pc + 1].iconst;
                 break;
+            }
+            case OP_SETNUMDGTS_REG:
+            case OP_SETNUMFUZ_REG:
+            case OP_SETNUMFRM_REG:
+            case OP_SETNUMCAS_REG:
+            case OP_SETNUMSTD_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_SETNUM);
+                ins->subop = (op == OP_SETNUMDGTS_REG) ? 0u : (op == OP_SETNUMFUZ_REG) ? 1u :
+                             (op == OP_SETNUMFRM_REG) ? 2u : (op == OP_SETNUMCAS_REG) ? 3u : 4u;
+                ins->flags = 0u;
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                break;
+            }
+            case OP_GETNUMDGTS_REG:
+            case OP_GETNUMFUZ_REG:
+            case OP_GETNUMFRM_REG:
+            case OP_GETNUMCAS_REG:
+            case OP_GETNUMSTD_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_GETNUM);
+                ins->subop = (op == OP_GETNUMDGTS_REG) ? 0u : (op == OP_GETNUMFUZ_REG) ? 1u :
+                             (op == OP_GETNUMFRM_REG) ? 2u : (op == OP_GETNUMCAS_REG) ? 3u : 4u;
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                break;
+            }
             case OP_BR_ID: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_JUMP);
                 ins->target0 = (uint32_t)code[pc + 1].index;
@@ -2480,14 +3447,36 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             }
             case OP_BEQ_ID_REG_REG: case OP_BNE_ID_REG_REG:
             case OP_BGT_ID_REG_REG: case OP_BGE_ID_REG_REG:
-            case OP_BLT_ID_REG_REG: case OP_BLE_ID_REG_REG: {
+            case OP_BLT_ID_REG_REG: case OP_BLE_ID_REG_REG:
+            case OP_IGTBR_ID_REG_REG: case OP_ILTBR_ID_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_BR_CMP_RR);
                 ins->target0 = (uint32_t)code[pc + 1].index;
                 ins->r0 = (uint32_t)code[pc + 2].index;
                 ins->r1 = (uint32_t)code[pc + 3].index;
                 ins->subop = (op == OP_BEQ_ID_REG_REG) ? AUTO_CMP_EQ : (op == OP_BNE_ID_REG_REG) ? AUTO_CMP_NE :
-                             (op == OP_BLT_ID_REG_REG) ? AUTO_CMP_LT : (op == OP_BLE_ID_REG_REG) ? AUTO_CMP_LE :
-                             (op == OP_BGT_ID_REG_REG) ? AUTO_CMP_GT : AUTO_CMP_GE;
+                             (op == OP_BLT_ID_REG_REG || op == OP_ILTBR_ID_REG_REG) ? AUTO_CMP_LT :
+                             (op == OP_BLE_ID_REG_REG) ? AUTO_CMP_LE :
+                             (op == OP_BGT_ID_REG_REG || op == OP_IGTBR_ID_REG_REG) ? AUTO_CMP_GT : AUTO_CMP_GE;
+                break;
+            }
+            case OP_FGTBR_ID_REG_REG:
+            case OP_FLTBR_ID_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_BR_FCMP_RR);
+                ins->target0 = (uint32_t)code[pc + 1].index;
+                ins->r0 = (uint32_t)code[pc + 2].index;
+                ins->r1 = (uint32_t)code[pc + 3].index;
+                ins->subop = (op == OP_FGTBR_ID_REG_REG) ? AUTO_CMP_GT : AUTO_CMP_LT;
+                break;
+            }
+            case OP_DGTBR_ID_REG_REG:
+            case OP_DLTBR_ID_REG_REG:
+            case OP_DEQBR_ID_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_BR_DEC_RR);
+                ins->target0 = (uint32_t)code[pc + 1].index;
+                ins->r0 = (uint32_t)code[pc + 2].index;
+                ins->r1 = (uint32_t)code[pc + 3].index;
+                ins->aux = (op == OP_DGTBR_ID_REG_REG) ? OP_DGT_REG_REG_REG :
+                           (op == OP_DLTBR_ID_REG_REG) ? OP_DLT_REG_REG_REG : OP_DEQ_REG_REG_REG;
                 break;
             }
             case OP_BEQ_ID_REG_INT: case OP_BNE_ID_REG_INT:
@@ -2581,10 +3570,129 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->str_ptr = (const char *)(cpool + code[pc + 1].index);
                 break;
             }
-            case OP_RET_FLOAT:
+            case OP_RET_FLOAT: {
                 pure_int_ret = 0;
-                EMIT(AUTO_OP_DEOPT);
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_RET_FLOAT);
+                double dval = FLOAT_CONST_VALUE(cpool, code[pc + 1].index);
+                memcpy(&ins->imm, &dval, sizeof(int64_t));
                 break;
+            }
+            case OP_LOAD_REG_FLOAT: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_LOAD_FLOAT);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                double dval = FLOAT_CONST_VALUE(cpool, code[pc + 2].index);
+                memcpy(&ins->imm, &dval, sizeof(int64_t));
+                break;
+            }
+            case OP_FCOPY_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FCOPY);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                break;
+            }
+            case OP_ITOF_REG:
+            case OP_ITOF_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_ITOF);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (op == OP_ITOF_REG_REG) ? (uint32_t)code[pc + 2].index : ins->r0;
+                ins->flags = (op == OP_ITOF_REG_REG) ? 1u : 0u;
+                break;
+            }
+            case OP_BTOF_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_ITOF);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = ins->r0;
+                ins->flags = 2u; /* boolean -> 0.0 / 1.0 */
+                break;
+            }
+            case OP_FTOI_REG:
+            case OP_FTOB_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FTOI);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->flags = (op == OP_FTOB_REG) ? 1u : 0u;
+                break;
+            }
+            case OP_FADD_REG_REG_REG: case OP_FSUB_REG_REG_REG: case OP_FMULT_REG_REG_REG:
+            case OP_FDIV_REG_REG_REG: case OP_FIDIV_REG_REG_REG: case OP_FMOD_REG_REG_REG:
+            case OP_FPOW_REG_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FALU_RRR);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                ins->subop = (op == OP_FADD_REG_REG_REG) ? AUTO_FALU_ADD :
+                             (op == OP_FSUB_REG_REG_REG) ? AUTO_FALU_SUB :
+                             (op == OP_FMULT_REG_REG_REG) ? AUTO_FALU_MUL :
+                             (op == OP_FDIV_REG_REG_REG) ? AUTO_FALU_DIV :
+                             (op == OP_FIDIV_REG_REG_REG) ? AUTO_FALU_IDIV :
+                             (op == OP_FMOD_REG_REG_REG) ? AUTO_FALU_MOD : AUTO_FALU_POW;
+                break;
+            }
+            case OP_FADD_REG_REG_FLOAT: case OP_FSUB_REG_REG_FLOAT: case OP_FMULT_REG_REG_FLOAT:
+            case OP_FDIV_REG_REG_FLOAT: case OP_FIDIV_REG_REG_FLOAT: case OP_FMOD_REG_REG_FLOAT:
+            case OP_FPOW_REG_REG_FLOAT: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FALU_RRF);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                double dval = FLOAT_CONST_VALUE(cpool, code[pc + 3].index);
+                memcpy(&ins->imm, &dval, sizeof(int64_t));
+                ins->subop = (op == OP_FADD_REG_REG_FLOAT) ? AUTO_FALU_ADD :
+                             (op == OP_FSUB_REG_REG_FLOAT) ? AUTO_FALU_SUB :
+                             (op == OP_FMULT_REG_REG_FLOAT) ? AUTO_FALU_MUL :
+                             (op == OP_FDIV_REG_REG_FLOAT) ? AUTO_FALU_DIV :
+                             (op == OP_FIDIV_REG_REG_FLOAT) ? AUTO_FALU_IDIV :
+                             (op == OP_FMOD_REG_REG_FLOAT) ? AUTO_FALU_MOD : AUTO_FALU_POW;
+                break;
+            }
+            case OP_FSUB_REG_FLOAT_REG: case OP_FDIV_REG_FLOAT_REG:
+            case OP_FIDIV_REG_FLOAT_REG: case OP_FMOD_REG_FLOAT_REG:
+            case OP_FPOW_REG_FLOAT_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FALU_FRR);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                double dval = FLOAT_CONST_VALUE(cpool, code[pc + 2].index);
+                memcpy(&ins->imm, &dval, sizeof(int64_t));
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                ins->subop = (op == OP_FSUB_REG_FLOAT_REG) ? AUTO_FALU_SUB :
+                             (op == OP_FDIV_REG_FLOAT_REG) ? AUTO_FALU_DIV :
+                             (op == OP_FIDIV_REG_FLOAT_REG) ? AUTO_FALU_IDIV :
+                             (op == OP_FMOD_REG_FLOAT_REG) ? AUTO_FALU_MOD : AUTO_FALU_POW;
+                break;
+            }
+            case OP_FEQ_REG_REG_REG: case OP_FNE_REG_REG_REG:
+            case OP_FGT_REG_REG_REG: case OP_FGTE_REG_REG_REG:
+            case OP_FLT_REG_REG_REG: case OP_FLTE_REG_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FCMP_RRR);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                ins->subop = (op == OP_FEQ_REG_REG_REG) ? AUTO_CMP_EQ : (op == OP_FNE_REG_REG_REG) ? AUTO_CMP_NE :
+                             (op == OP_FLT_REG_REG_REG) ? AUTO_CMP_LT : (op == OP_FLTE_REG_REG_REG) ? AUTO_CMP_LE :
+                             (op == OP_FGT_REG_REG_REG) ? AUTO_CMP_GT : AUTO_CMP_GE;
+                break;
+            }
+            case OP_FEQ_REG_REG_FLOAT: case OP_FNE_REG_REG_FLOAT:
+            case OP_FGT_REG_REG_FLOAT: case OP_FGTE_REG_REG_FLOAT:
+            case OP_FLT_REG_REG_FLOAT: case OP_FLTE_REG_REG_FLOAT: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FCMP_RRF);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                double dval = FLOAT_CONST_VALUE(cpool, code[pc + 3].index);
+                memcpy(&ins->imm, &dval, sizeof(int64_t));
+                ins->subop = (op == OP_FEQ_REG_REG_FLOAT) ? AUTO_CMP_EQ : (op == OP_FNE_REG_REG_FLOAT) ? AUTO_CMP_NE :
+                             (op == OP_FLT_REG_REG_FLOAT) ? AUTO_CMP_LT : (op == OP_FLTE_REG_REG_FLOAT) ? AUTO_CMP_LE :
+                             (op == OP_FGT_REG_REG_FLOAT) ? AUTO_CMP_GT : AUTO_CMP_GE;
+                break;
+            }
+            case OP_FGT_REG_FLOAT_REG: case OP_FGTE_REG_FLOAT_REG:
+            case OP_FLT_REG_FLOAT_REG: case OP_FLTE_REG_FLOAT_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FCMP_FRR);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                double dval = FLOAT_CONST_VALUE(cpool, code[pc + 2].index);
+                memcpy(&ins->imm, &dval, sizeof(int64_t));
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                ins->subop = (op == OP_FLT_REG_FLOAT_REG) ? AUTO_CMP_LT : (op == OP_FLTE_REG_FLOAT_REG) ? AUTO_CMP_LE :
+                             (op == OP_FGT_REG_FLOAT_REG) ? AUTO_CMP_GT : AUTO_CMP_GE;
+                break;
+            }
             case OP_LOAD_REG_INT: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_LOAD_INT);
                 ins->r0 = (uint32_t)code[pc + 1].index;
@@ -2635,6 +3743,12 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                              (op == OP_AND_REG_REG_REG) ? AUTO_ALU_LAND : AUTO_ALU_LOR;
                 break;
             }
+            case OP_INOT_REG_INT: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_LOAD_INT);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->imm = ~code[pc + 2].iconst;
+                break;
+            }
             case OP_INOT_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ALU_RRI);
                 ins->r0 = (uint32_t)code[pc + 1].index;
@@ -2659,12 +3773,14 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 break;
             }
             case OP_ISUB_REG_INT_REG:
-            case OP_IDIV_REG_INT_REG: {
+            case OP_IDIV_REG_INT_REG:
+            case OP_IMOD_REG_INT_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_ALU_RIR);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->imm = code[pc + 2].iconst;
                 ins->r2 = (uint32_t)code[pc + 3].index;
-                ins->subop = (op == OP_ISUB_REG_INT_REG) ? AUTO_ALU_SUB : AUTO_ALU_DIV;
+                ins->subop = (op == OP_ISUB_REG_INT_REG) ? AUTO_ALU_SUB :
+                             (op == OP_IDIV_REG_INT_REG) ? AUTO_ALU_DIV : AUTO_ALU_MOD;
                 break;
             }
             case OP_IEQ_REG_REG_REG: case OP_INE_REG_REG_REG:
@@ -2810,6 +3926,58 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->flags = 1u;
                 break;
             }
+            case OP_ATTRSETF_REG_INT_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FSETATTR1);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->imm = code[pc + 2].iconst;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                ins->flags = 0u;
+                break;
+            }
+            case OP_ATTRSETF_REG_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FSETATTR1);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                ins->flags = 1u;
+                break;
+            }
+            case OP_ATTRSETF_REG_INT_FLOAT: {
+                int64_t idx = code[pc + 2].iconst;
+                if (idx < 1 || idx > INT32_MAX) { EMIT(AUTO_OP_DEOPT); break; }
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FSETATTR1);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)idx;
+                double dval = FLOAT_CONST_VALUE(cpool, code[pc + 3].index);
+                memcpy(&ins->imm, &dval, sizeof(int64_t));
+                ins->flags = 2u;
+                break;
+            }
+            case OP_ATTRSETF_REG_REG_FLOAT: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FSETATTR1);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                double dval = FLOAT_CONST_VALUE(cpool, code[pc + 3].index);
+                memcpy(&ins->imm, &dval, sizeof(int64_t));
+                ins->flags = 3u;
+                break;
+            }
+            case OP_ATTRGETF_REG_INT_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FGETATTR1);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->imm = code[pc + 2].iconst;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                ins->flags = 0u;
+                break;
+            }
+            case OP_ATTRGETF_REG_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_FGETATTR1);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                ins->flags = 1u;
+                break;
+            }
             case OP_GETATTRS_REG_REG:
             case OP_GETATTRS_REG_REG_INT: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_GETATTRS);
@@ -2896,6 +4064,9 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                     uint32_t r = (uint32_t)code[pc + k].index;
                     if (arena->reg_flags[r] & RXVM_AUTO_REG_UNBOXED) {
                         rxvm_auto_inst *ins = EMIT(AUTO_OP_NULL_INT);
+                        ins->r0 = r;
+                    } else if (arena->reg_flags[r] & RXVM_AUTO_REG_UNBOXED_F64) {
+                        rxvm_auto_inst *ins = EMIT(AUTO_OP_NULL_FLOAT);
                         ins->r0 = r;
                     } else {
                         rxvm_auto_inst *ins = EMIT(AUTO_OP_NULL_BOXED);
@@ -3022,6 +4193,49 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r2 = (uint32_t)code[pc + 3].index;
                 break;
             }
+            case OP_PGETF_REG_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_PGETF);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                break;
+            }
+            case OP_PSETF_REG_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_PSETF);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                break;
+            }
+            case OP_BGETF32_REG_REG_REG:
+            case OP_BGETF64_REG_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_BGETF);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                ins->subop = (op == OP_BGETF64_REG_REG_REG) ? 8u : 4u;
+                break;
+            }
+            case OP_BGETF32_REG_BINARY_REG:
+            case OP_BGETF64_REG_BINARY_REG: {
+                string_constant *cs = (string_constant *)(cpool + code[pc + 2].index);
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_BGETF_CONST);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 3].index;
+                ins->cpool_off = (uint32_t)(code[pc + 2].index + offsetof(string_constant, string));
+                ins->str_len = (uint32_t)cs->string_len;
+                ins->subop = (op == OP_BGETF64_REG_BINARY_REG) ? 8u : 4u;
+                break;
+            }
+            case OP_BSETF32_REG_REG_REG:
+            case OP_BSETF64_REG_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_BSETF);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                ins->subop = (op == OP_BSETF64_REG_REG_REG) ? 8u : 4u;
+                break;
+            }
             case OP_CALL_FUNC:
             case OP_CALL_REG_FUNC:
             case OP_CALL1_REG_FUNC_REG:
@@ -3029,6 +4243,18 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_CALL3_REG_FUNC_REG_REG_REG:
             case OP_CALL4_REG_FUNC_REG_REG_REG_REG: {
                 proc_runtime *cal = exec_img[pc + (op == OP_CALL_FUNC ? 1 : 2)].handler;
+                uint32_t ar = (op == OP_CALL1_REG_FUNC_REG) ? 1u : (op == OP_CALL2_REG_FUNC_REG_REG) ? 2u :
+                              (op == OP_CALL3_REG_FUNC_REG_REG_REG) ? 3u : (op == OP_CALL4_REG_FUNC_REG_REG_REG_REG) ? 4u : 0u;
+                uint32_t mop = 0, mar = 0;
+                if (auto_classify_rxmath_call(cal, &mop, &mar) && ar == mar) {
+                    rxvm_auto_inst *ins = EMIT(AUTO_OP_FMATH);
+                    ins->subop = (uint8_t)mop;
+                    ins->flags = (uint8_t)ar;
+                    ins->r0 = (op == OP_CALL_FUNC) ? UINT32_MAX : (uint32_t)code[pc + 1].index;
+                    if (ar > 0) ins->r1 = (uint32_t)code[pc + 3].index;
+                    if (ar > 1) ins->r2 = (uint32_t)code[pc + 4].index;
+                    break;
+                }
                 if (!cal || !cal->binarySpace || cal->start == SIZE_MAX ||
                     cal->end <= cal->start || cal->end > cal->binarySpace->inst_size) {
                     EMIT(AUTO_OP_DEOPT);
@@ -3041,8 +4267,6 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->aux = cid;
                 ins->target1 = pc + (uint32_t)width;
                 ins->r0 = (op == OP_CALL_FUNC) ? UINT32_MAX : (uint32_t)code[pc + 1].index;
-                uint32_t ar = (op == OP_CALL1_REG_FUNC_REG) ? 1u : (op == OP_CALL2_REG_FUNC_REG_REG) ? 2u :
-                              (op == OP_CALL3_REG_FUNC_REG_REG_REG) ? 3u : (op == OP_CALL4_REG_FUNC_REG_REG_REG_REG) ? 4u : 0u;
                 ins->flags = (uint8_t)ar;
                 ins->imm = OP_NULL_REG;
                 if (ar > 0) ins->r1 = (uint32_t)code[pc + 3].index;
@@ -3053,6 +4277,18 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             }
             case OP_CALL_REG_FUNC_REG: {
                 proc_runtime *cal = exec_img[pc + 2].handler;
+                size_t cnt_r = code[pc + 3].index;
+                uint32_t mop = 0, mar = 0;
+                if (auto_classify_rxmath_call(cal, &mop, &mar) && cnt_r + mar < n_slots) {
+                    rxvm_auto_inst *ins = EMIT(AUTO_OP_FMATH);
+                    ins->subop = (uint8_t)mop;
+                    ins->flags = (uint8_t)(mar | 0x80u); /* counted call: guard read_int(r3) == mar */
+                    ins->r0 = (uint32_t)code[pc + 1].index;
+                    ins->r3 = (uint32_t)cnt_r;
+                    if (mar > 0) ins->r1 = (uint32_t)(cnt_r + 1u);
+                    if (mar > 1) ins->r2 = (uint32_t)(cnt_r + 2u);
+                    break;
+                }
                 if (!cal || !cal->binarySpace || cal->start == SIZE_MAX ||
                     cal->end <= cal->start || cal->end > cal->binarySpace->inst_size) {
                     EMIT(AUTO_OP_DEOPT);
@@ -3065,7 +4301,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->flags = (uint8_t)max_formal_args_of(st, cal);
                 ins->target1 = pc + (uint32_t)width;
                 ins->r0 = (uint32_t)code[pc + 1].index;
-                ins->r1 = (uint32_t)code[pc + 3].index;
+                ins->r1 = (uint32_t)cnt_r;
                 ins->subop = AUTO_CALL_COUNTED;
                 break;
             }
@@ -3119,8 +4355,116 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r1 = (uint32_t)code[pc + 2].index;
                 break;
             }
+            case OP_DCOPY_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_DCOPY);
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                break;
+            }
+            case OP_LOAD_REG_DECIMAL:
+            case OP_BTOD_REG:
+            case OP_STOD_REG:
+            case OP_DTOS_REG:
+            case OP_DTOI_REG:
+            case OP_DTOB_REG:
+            case OP_ITOD_REG:
+            case OP_FTOD_REG:
+            case OP_DTOF_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_DEC_UNARY);
+                ins->aux = op;
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                if (op == OP_LOAD_REG_DECIMAL) {
+                    string_constant *cs = (string_constant *)(cpool + code[pc + 2].index);
+                    ins->cpool_off = (uint32_t)(code[pc + 2].index + offsetof(string_constant, string));
+                    ins->str_ptr = cs->string;
+                    ins->str_len = (uint32_t)cs->string_len;
+                    ins->flags = 1u;
+                }
+                break;
+            }
+            case OP_DADD_REG_REG_REG:
+            case OP_DSUB_REG_REG_REG:
+            case OP_DMULT_REG_REG_REG:
+            case OP_DDIV_REG_REG_REG:
+            case OP_DIDIV_REG_REG_REG:
+            case OP_DMOD_REG_REG_REG:
+            case OP_DPOW_REG_REG_REG:
+            case OP_DEQ_REG_REG_REG:
+            case OP_DNE_REG_REG_REG:
+            case OP_DGT_REG_REG_REG:
+            case OP_DGTE_REG_REG_REG:
+            case OP_DLT_REG_REG_REG:
+            case OP_DLTE_REG_REG_REG:
+            case OP_DEXTR_REG_REG_REG: {
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_DEC_RRR);
+                ins->aux = op;
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->r2 = (uint32_t)code[pc + 3].index;
+                if (arena->reg_flags[ins->r0] & RXVM_AUTO_REG_UNBOXED) {
+                    ins->flags |= 4u;
+                }
+                if (op == OP_DEXTR_REG_REG_REG) {
+                    ins->flags |= 64u;
+                }
+                break;
+            }
+            case OP_DADD_REG_REG_DECIMAL:
+            case OP_DSUB_REG_REG_DECIMAL:
+            case OP_DMULT_REG_REG_DECIMAL:
+            case OP_DDIV_REG_REG_DECIMAL:
+            case OP_DIDIV_REG_REG_DECIMAL:
+            case OP_DMOD_REG_REG_DECIMAL:
+            case OP_DPOW_REG_REG_DECIMAL:
+            case OP_DEQ_REG_REG_DECIMAL:
+            case OP_DNE_REG_REG_DECIMAL:
+            case OP_DGT_REG_REG_DECIMAL:
+            case OP_DGTE_REG_REG_DECIMAL:
+            case OP_DLT_REG_REG_DECIMAL:
+            case OP_DLTE_REG_REG_DECIMAL: {
+                string_constant *cs = (string_constant *)(cpool + code[pc + 3].index);
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_DEC_LIT);
+                ins->aux = op;
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 2].index;
+                ins->cpool_off = (uint32_t)(code[pc + 3].index + offsetof(string_constant, string));
+                ins->str_ptr = cs->string;
+                ins->str_len = (uint32_t)cs->string_len;
+                if (arena->reg_flags[ins->r0] & RXVM_AUTO_REG_UNBOXED) {
+                    ins->flags |= 4u;
+                }
+                if (op == OP_DEXTR_REG_REG_REG) {
+                    ins->flags |= 64u;
+                }
+                break;
+            }
+            case OP_DSUB_REG_DECIMAL_REG:
+            case OP_DDIV_REG_DECIMAL_REG:
+            case OP_DIDIV_REG_DECIMAL_REG:
+            case OP_DMOD_REG_DECIMAL_REG:
+            case OP_DPOW_REG_DECIMAL_REG:
+            case OP_DGT_REG_DECIMAL_REG:
+            case OP_DGTE_REG_DECIMAL_REG:
+            case OP_DLT_REG_DECIMAL_REG:
+            case OP_DLTE_REG_DECIMAL_REG: {
+                string_constant *cs = (string_constant *)(cpool + code[pc + 2].index);
+                rxvm_auto_inst *ins = EMIT(AUTO_OP_DEC_LIT);
+                ins->aux = op;
+                ins->r0 = (uint32_t)code[pc + 1].index;
+                ins->r1 = (uint32_t)code[pc + 3].index;
+                ins->cpool_off = (uint32_t)(code[pc + 2].index + offsetof(string_constant, string));
+                ins->str_ptr = cs->string;
+                ins->str_len = (uint32_t)cs->string_len;
+                if (arena->reg_flags[ins->r0] & RXVM_AUTO_REG_UNBOXED) {
+                    ins->flags |= 4u;
+                }
+                if (op == OP_DEXTR_REG_REG_REG) {
+                    ins->flags |= 64u;
+                }
+                break;
+            }
             case OP_REFEXPIRE_REG:
-                if (arena->reg_flags[code[pc + 1].index] & RXVM_AUTO_REG_UNBOXED) {
+                if (AUTO_REG_IS_ANY_UNBOXED(arena->reg_flags[code[pc + 1].index])) {
                     EMIT(AUTO_OP_NOP);
                     break;
                 }
@@ -3148,14 +4492,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_ATTRINS_REG_REG_INT:
             case OP_ATTRDEL_REG_REG_REG:
             case OP_ATTRDEL_REG_REG_INT:
-            case OP_ATTRGETF_REG_INT_REG:
-            case OP_ATTRGETF_REG_REG_REG:
             case OP_ATTRGETS_REG_INT_REG:
             case OP_ATTRGETS_REG_REG_REG:
-            case OP_ATTRSETF_REG_INT_REG:
-            case OP_ATTRSETF_REG_REG_REG:
-            case OP_ATTRSETF_REG_INT_FLOAT:
-            case OP_ATTRSETF_REG_REG_FLOAT:
             case OP_ATTRSETS_REG_INT_REG:
             case OP_ATTRSETS_REG_REG_REG:
             case OP_ATTRSETS_REG_INT_STRING:
@@ -3170,14 +4508,24 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_PADSTR_REG_REG_REG:
             case OP_APPENDCHAR_REG_REG:
             case OP_APPEND_REG_REG:
+            case OP_SAPPEND_REG_REG:
             case OP_CONCAT_REG_REG_STRING:
             case OP_CONCAT_REG_REG_REG:
             case OP_CONCAT_REG_STRING_REG:
+            case OP_SCONCAT_REG_REG_STRING:
+            case OP_SCONCAT_REG_REG_REG:
+            case OP_SCONCAT_REG_STRING_REG:
+            case OP_PARSEPLAN_REG_REG_STRING:
             case OP_STRLOWER_REG_REG:
             case OP_STRUPPER_REG_REG:
             case OP_STOI_REG_REG:
             case OP_STOI_REG:
             case OP_ITOS_REG:
+            case OP_FTOS_REG:
+            case OP_STOF_REG:
+            case OP_FEXTR_REG_REG_REG:
+            case OP_BTOS_REG:
+            case OP_STOB_REG:
             case OP_BRESIZE_REG_REG:
             case OP_BCOPY_REG_BINARY_REG:
             case OP_BCOPY_REG_REG_REG:
@@ -3192,6 +4540,9 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case OP_BCHECKRANGE_REG_REG_REG:
             case OP_BINEQ_REG_REG_REG:
             case OP_BINNE_REG_REG_REG:
+            case OP_STEMINIT_REG:
+            case OP_STEMRESET_REG_REG:
+            case OP_STEMSIZE_REG_REG:
             case OP_STEMGET_REG_REG_REG:
             case OP_STEMSET_REG_REG_REG: {
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_VM_HELPER);
@@ -3215,8 +4566,11 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 if (ins->r0 != UINT32_MAX && (arena->reg_flags[ins->r0] & RXVM_AUTO_REG_UNBOXED)) {
                     ins->flags |= 4u; /* store helper int result into unboxed r0 */
                 }
-                if (op == OP_ITOS_REG) {
-                    ins->flags |= 8u; /* pass numeric_context in imm */
+                if (op == OP_ITOS_REG || op == OP_FTOS_REG || op == OP_FEXTR_REG_REG_REG) {
+                    ins->flags |= 8u; /* uses numeric_context */
+                }
+                if (op == OP_FEXTR_REG_REG_REG) {
+                    ins->flags |= 64u; /* also mutates r1 */
                 }
                 break;
             }
@@ -3227,6 +4581,10 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         #undef EMIT
         pc += (uint32_t)width;
     }
+    #undef MARK_BOXED
+    #undef MARK_LINK_ONLY_CAND
+    #undef MARK_INT_USE
+    #undef MARK_FLOAT_USE
 
     /* Resolve canonical PC targets in branches & jump tables into inst indices! */
     for (uint32_t i = 0; i < icount; ++i) {
@@ -3240,6 +4598,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
             case AUTO_OP_BRT:
             case AUTO_OP_BR_CMP_RR:
             case AUTO_OP_BR_CMP_RI:
+            case AUTO_OP_BR_FCMP_RR:
+            case AUTO_OP_BR_DEC_RR:
             case AUTO_OP_BRTPANDT:
             case AUTO_OP_BRTPT:
                 if (ins->target0 < start || ins->target0 >= end ||
@@ -3301,7 +4661,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         if ((aop == AUTO_OP_JUMP || aop == AUTO_OP_BCTP || aop == AUTO_OP_BCF ||
              aop == AUTO_OP_UNLINKBR ||
              aop == AUTO_OP_BRF || aop == AUTO_OP_BRT || aop == AUTO_OP_BR_CMP_RR ||
-             aop == AUTO_OP_BR_CMP_RI || aop == AUTO_OP_BRTPANDT || aop == AUTO_OP_BRTPT) &&
+             aop == AUTO_OP_BR_CMP_RI || aop == AUTO_OP_BR_FCMP_RR ||
+             aop == AUTO_OP_BR_DEC_RR || aop == AUTO_OP_BRTPANDT || aop == AUTO_OP_BRTPT) &&
             arena->insts[i].target0 <= i) {
             has_backedge = 1;
         }
@@ -3358,16 +4719,17 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
     out->jump_table_count = arena->jt_count;
     out->jump_tables = arena->jtables;
 
+    #undef AUTO_REG_IS_ANY_UNBOXED
     free(elided_mkref_pc); free(elided_linkref_pc); free(save_target_pc);
     free(pc_to_first_inst); free(reg_reads); free(reg_writes); free(link_writes);
     free(null_writes); free(endlife_ops); free(total_r_mentions); free(boxed_required); free(link_only_owned);
-    free(in_call_window); free(written_by_call); free(pc_is_target);
+    free(in_call_window); free(written_by_call); free(int_used); free(float_used); free(pc_is_target);
     return 1;
 
 fail:
     free(pc_to_first_inst); free(reg_reads); free(reg_writes); free(link_writes);
     free(null_writes); free(endlife_ops); free(total_r_mentions); free(boxed_required); free(link_only_owned);
-    free(in_call_window); free(written_by_call); free(pc_is_target);
+    free(in_call_window); free(written_by_call); free(int_used); free(float_used); free(pc_is_target);
     free_decoded_arena(arena);
     return 0;
 }
@@ -4124,7 +5486,13 @@ static int check_eager_driver_loop(auto_proc_slot *s) {
 static void fill_auto_layout(rxvm_auto_layout *out) {
     *out = (rxvm_auto_layout){
         .int_offset = offsetof(value, int_value),
+        .float_offset = offsetof(value, float_value),
         .status_offset = offsetof(value, status),
+        .dec_fast_exp_offset = offsetof(value, dec_fast_exp),
+        .dec_fast_digits_offset = offsetof(value, dec_fast_digits),
+        .dec_fast_flags_offset = offsetof(value, dec_fast_flags),
+        .dec_fast_coeff_offset = offsetof(value, dec_fast_coeff),
+        .decimal_value_offset = offsetof(value, decimal_value),
         .string_value_offset = offsetof(value, string_value),
         .string_length_offset = offsetof(value, string_length),
 #ifndef NUTF8
@@ -4328,6 +5696,9 @@ static void compute_catalogue_digest(rxvm_jit_auto_state *st, rxvm_context *ctx,
                     uint32_t cid = ensure_proc_id(st, cal);
                     aot_hash_u64(&lo, &hi, (uint64_t)pc);
                     aot_hash_u64(&lo, &hi, (uint64_t)cid);
+                    if (cid == UINT32_MAX && !cal->binarySpace && cal->start != SIZE_MAX && cal->name) {
+                        aot_hash_bytes(&lo, &hi, cal->name, strlen(cal->name));
+                    }
                 }
                 pc += w;
             }
@@ -4567,7 +5938,6 @@ rxvm_jit_auto_state *rxvm_jit_auto_create(struct rxvm_context *ctx,
     rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)calloc(1, sizeof(*st));
     if (!st) return NULL;
     st->abi.pending = pending;
-    st->abi.call_cold_numsci = -1;
     st->abi.global_epoch = 1u;
     st->ctx = ctx;
     st->hooks = *hooks;
@@ -5009,6 +6379,7 @@ static int aot_proc_has_loop(const rxvm_auto_proc_desc *d) {
         if ((aop == AUTO_OP_JUMP || aop == AUTO_OP_BCTP || aop == AUTO_OP_BCF ||
              aop == AUTO_OP_UNLINKBR || aop == AUTO_OP_BRF || aop == AUTO_OP_BRT ||
              aop == AUTO_OP_BR_CMP_RR || aop == AUTO_OP_BR_CMP_RI ||
+             aop == AUTO_OP_BR_FCMP_RR || aop == AUTO_OP_BR_DEC_RR ||
              aop == AUTO_OP_BRTPANDT || aop == AUTO_OP_BRTPT) &&
             ins->target0 <= k) {
             return 1;
@@ -5033,6 +6404,7 @@ static int aot_inst_in_loop(const rxvm_auto_proc_desc *d, uint32_t call_idx) {
         if ((aop == AUTO_OP_JUMP || aop == AUTO_OP_BCTP || aop == AUTO_OP_BCF ||
              aop == AUTO_OP_UNLINKBR || aop == AUTO_OP_BRF || aop == AUTO_OP_BRT ||
              aop == AUTO_OP_BR_CMP_RR || aop == AUTO_OP_BR_CMP_RI ||
+             aop == AUTO_OP_BR_FCMP_RR || aop == AUTO_OP_BR_DEC_RR ||
              aop == AUTO_OP_BRTPANDT || aop == AUTO_OP_BRTPT) &&
             ins->target0 <= call_idx) {
             return 1;
@@ -5084,7 +6456,8 @@ static int aot_proc_metrics(const rxvm_auto_proc_desc *d,
             else seen_exit_or_cond = 1;
         } else if (aop == AUTO_OP_BCTP || aop == AUTO_OP_BCF || aop == AUTO_OP_UNLINKBR ||
                    aop == AUTO_OP_BRF || aop == AUTO_OP_BRT || aop == AUTO_OP_BR_CMP_RR ||
-                   aop == AUTO_OP_BR_CMP_RI || aop == AUTO_OP_BRTPANDT || aop == AUTO_OP_BRTPT) {
+                   aop == AUTO_OP_BR_CMP_RI || aop == AUTO_OP_BR_FCMP_RR ||
+                   aop == AUTO_OP_BR_DEC_RR || aop == AUTO_OP_BRTPANDT || aop == AUTO_OP_BRTPT) {
             if (ins->target0 > max_fwd) max_fwd = ins->target0;
             seen_exit_or_cond = 1;
         } else if (aop == AUTO_OP_BRTF) {
@@ -5092,7 +6465,8 @@ static int aot_proc_metrics(const rxvm_auto_proc_desc *d,
             if (ins->target1 > max_fwd) max_fwd = ins->target1;
             seen_exit_or_cond = 1;
         } else if (aop == AUTO_OP_JUMP_TABLE || aop == AUTO_OP_RET_VOID ||
-                   aop == AUTO_OP_RET_INT || aop == AUTO_OP_RET_REG) {
+                   aop == AUTO_OP_RET_INT || aop == AUTO_OP_RET_FLOAT ||
+                   aop == AUTO_OP_RET_STR || aop == AUTO_OP_RET_REG) {
             seen_exit_or_cond = 1;
         }
     }
@@ -5741,6 +7115,9 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     stack_frame *saved_root_caller = st->root_caller_frame;
     uint32_t saved_call_depth = st->abi.call_depth;
     int saved_ref_returned = st->ref_returned_in_run;
+    uint64_t saved_num_lo = st->abi.num_lo;
+    uint32_t saved_num_hi = st->abi.num_hi;
+    numeric_context *saved_dec_num_ptr = caller->decimal ? caller->decimal->num_context : NULL;
     void *saved_extra_args[RXVM_AUTO_MAX_ARGS];
     if (__builtin_expect(count > 4, 0)) {
         memcpy(saved_extra_args + 4, st->abi.extra_args + 4,
@@ -5750,6 +7127,7 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
         }
     }
 
+    auto_pack_num_ctx(&caller->num_context, &st->abi.num_lo, &st->abi.num_hi);
     st->abi.global_epoch++;
     st->root_calls_entered++;
     st->proc_root_entries[pid]++;
@@ -5770,6 +7148,11 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     int child_ref_returned = st->ref_returned_in_run;
     st->root_caller_frame = saved_root_caller;
     st->abi.call_depth = saved_call_depth;
+    st->abi.num_lo = saved_num_lo;
+    st->abi.num_hi = saved_num_hi;
+    if (caller->decimal) {
+        caller->decimal->num_context = saved_dec_num_ptr ? saved_dec_num_ptr : &caller->num_context;
+    }
     st->ref_returned_in_run = saved_ref_returned | child_ref_returned;
     if (__builtin_expect(count > 4, 0)) {
         memcpy(st->abi.extra_args + 4, saved_extra_args + 4,
@@ -5808,7 +7191,6 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
         st->hooks.mark_ref_ancestors(st->deopt_bottom);
     }
 
-    numeric_context cur_num = caller->num_context;
     for (size_t idx = st->deopt_num_count; idx > 0; --idx) {
         const deopt_num_record *nr = &st->deopt_nums[idx - 1];
         stack_frame *f = nr->frame;
@@ -5818,14 +7200,8 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
         f->unicode = caller->unicode;
         f->decimal = caller->decimal;
         f->decimal_is_builtin_mc = caller->decimal_is_builtin_mc;
-        if (nr->digits >= 5) {
-            cur_num.digits = nr->digits;
-            cur_num.fuzz = 0;
-            cur_num.form = NUMERIC_FORM_SCIENTIFIC;
-            cur_num.casetype = nr->casetype;
-            cur_num.standard = nr->standard;
-        }
-        f->num_context = cur_num;
+        f->num_context = caller->num_context;
+        auto_unpack_num_ctx(nr->num_lo, nr->num_hi, &f->num_context);
     }
     if (st->deopt_bottom->decimal) {
         st->deopt_bottom->decimal->num_context = &st->deopt_bottom->num_context;

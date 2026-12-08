@@ -32,7 +32,8 @@ enum {
     RXVM_AUTO_MEMO_SLOTS = 64,
     RXVM_AUTO_REG_UNBOXED = 1u << 0,
     RXVM_AUTO_REG_USED = 1u << 1,
-    RXVM_AUTO_REG_CONST_PTR = 1u << 2
+    RXVM_AUTO_REG_CONST_PTR = 1u << 2,
+    RXVM_AUTO_REG_UNBOXED_F64 = 1u << 3
 };
 
 enum {
@@ -139,6 +140,37 @@ typedef enum rxvm_auto_op {
     AUTO_OP_SCOPY,
     AUTO_OP_COPY,
     AUTO_OP_NUMSCI,
+    AUTO_OP_NUMENG,
+    AUTO_OP_SETNUM,
+    AUTO_OP_GETNUM,
+    /* Unboxed IEEE-754 f64 float, math, and float attribute/binary ops */
+    AUTO_OP_RET_FLOAT,
+    AUTO_OP_LOAD_FLOAT,
+    AUTO_OP_NULL_FLOAT,
+    AUTO_OP_FCOPY,
+    AUTO_OP_ITOF,
+    AUTO_OP_FTOI,
+    AUTO_OP_FALU_RRR,
+    AUTO_OP_FALU_RRF,
+    AUTO_OP_FALU_FRR,
+    AUTO_OP_FCMP_RRR,
+    AUTO_OP_FCMP_RRF,
+    AUTO_OP_FCMP_FRR,
+    AUTO_OP_BR_FCMP_RR,
+    AUTO_OP_FSETATTR1,
+    AUTO_OP_FGETATTR1,
+    AUTO_OP_PGETF,
+    AUTO_OP_PSETF,
+    AUTO_OP_BGETF,
+    AUTO_OP_BGETF_CONST,
+    AUTO_OP_BSETF,
+    AUTO_OP_FMATH,
+    /* CAP_DECIMAL arbitrary-precision & inline 62-bit fast decimal ops */
+    AUTO_OP_DCOPY,
+    AUTO_OP_DEC_UNARY,
+    AUTO_OP_DEC_RRR,
+    AUTO_OP_DEC_LIT,
+    AUTO_OP_BR_DEC_RR,
     /* Inline string / binary fast paths */
     AUTO_OP_SEQ_CONST,
     AUTO_OP_REQ_FAST_CONST,
@@ -178,6 +210,57 @@ typedef enum rxvm_auto_cmp {
     AUTO_CMP_GT,
     AUTO_CMP_GE
 } rxvm_auto_cmp;
+
+typedef enum rxvm_auto_falu {
+    AUTO_FALU_ADD = 0,
+    AUTO_FALU_SUB,
+    AUTO_FALU_MUL,
+    AUTO_FALU_DIV,
+    AUTO_FALU_IDIV,
+    AUTO_FALU_MOD,
+    AUTO_FALU_POW
+} rxvm_auto_falu;
+
+typedef enum rxvm_auto_fmath_op {
+    AUTO_FMATH_SQRT = 0,
+    AUTO_FMATH_FABS,
+    AUTO_FMATH_ACOS,
+    AUTO_FMATH_ASIN,
+    AUTO_FMATH_ATAN,
+    AUTO_FMATH_COS,
+    AUTO_FMATH_COSH,
+    AUTO_FMATH_EXP,
+    AUTO_FMATH_EXP2,
+    AUTO_FMATH_EXPM1,
+    AUTO_FMATH_LOG,
+    AUTO_FMATH_LOG2,
+    AUTO_FMATH_LOG10,
+    AUTO_FMATH_LOG1P,
+    AUTO_FMATH_CEIL,
+    AUTO_FMATH_FLOOR,
+    AUTO_FMATH_ROUND,
+    AUTO_FMATH_TRUNC,
+    AUTO_FMATH_SIN,
+    AUTO_FMATH_SINH,
+    AUTO_FMATH_CBRT,
+    AUTO_FMATH_TAN,
+    AUTO_FMATH_TANH,
+    AUTO_FMATH_ERF,
+    AUTO_FMATH_ERFC,
+    AUTO_FMATH_TGAMMA,
+    AUTO_FMATH_LGAMMA,
+    AUTO_FMATH_ASINH,
+    AUTO_FMATH_ACOSH,
+    AUTO_FMATH_ATANH,
+    AUTO_FMATH_POW,
+    AUTO_FMATH_FMOD,
+    AUTO_FMATH_HYPOT,
+    AUTO_FMATH_ATAN2,
+    AUTO_FMATH_POW10,
+    AUTO_FMATH_PI,
+    AUTO_FMATH_EULER,
+    AUTO_FMATH_FIDIV
+} rxvm_auto_fmath_op;
 
 typedef enum rxvm_auto_call_kind {
     AUTO_CALL_FIXED = 0,
@@ -247,7 +330,10 @@ typedef struct rxvm_auto_runtime_abi {
     uint32_t pad0;
     int64_t helper_int_out;
     int64_t ret_int_out;
-    int64_t call_cold_numsci;
+    double ret_float_out;
+    uint64_t num_lo;      /* uint32_t(digits) | (uint64_t(uint32_t(fuzz)) << 32) */
+    uint32_t num_hi;      /* form | (casetype << 8) | (standard << 16) */
+    uint32_t num_pad;
     uint64_t global_epoch;
     uint32_t epoch_buckets[8];
     rxvm_auto_fn proc_entries[RXVM_AUTO_MAX_PROCS];
@@ -260,7 +346,7 @@ typedef struct rxvm_auto_runtime_abi {
 } rxvm_auto_runtime_abi;
 
 enum {
-    RXVM_AUTO_CALLBACK_COUNT = 17
+    RXVM_AUTO_CALLBACK_COUNT = 24
 };
 
 typedef struct rxvm_auto_callbacks {
@@ -276,10 +362,10 @@ typedef struct rxvm_auto_callbacks {
                           uint32_t callee_id, void *ret_cell, uint64_t argc,
                           void *a0, void *a1, void *a2, void *a3);
     void *(*deopt_leaf)(void *rt, uint32_t proc_id, uint32_t pc, uint32_t argc,
-                        void *wf_or_null, int32_t digits, int32_t casetype, int32_t standard);
+                        void *wf_or_null, uint64_t num_lo, uint32_t num_hi);
     void *(*deopt_caller)(void *rt, uint32_t proc_id, uint32_t return_pc,
                           uint32_t caller_arg_base, uint32_t argc,
-                          void *wf_or_null, int32_t digits, int32_t casetype, int32_t standard);
+                          void *wf_or_null, uint64_t num_lo, uint32_t num_hi);
     void (*deopt_bind_return)(void *rt, void *caller_frame, uint32_t ret_reg_idx);
     void (*null_reg)(void *rt, void *val_cell);
     void (*load_const_str)(void *rt, void *val_cell, const void *const_str_ptr);
@@ -287,11 +373,26 @@ typedef struct rxvm_auto_callbacks {
     void (*copy_reg)(void *rt, uint32_t proc_id, void *dst_cell, void *src_cell);
     void (*set_int_slow)(void *rt, void *val_cell, int64_t val);
     void *(*minlink_grow)(void *rt, void *root_cell, int64_t one_based);
+    void (*store_float_return)(void *ret_cell, double val);
+    void (*set_float_slow)(void *rt, void *val_cell, double val);
+    double (*fmath)(uint32_t math_op, double x, double y);
+    void (*dcopy_reg)(void *rt, void *dst_cell, void *src_cell);
+    int32_t (*dec_unary)(void *rt, uint32_t opcode, void *v0, const char *lit);
+    int32_t (*dec_rrr)(void *rt, uint32_t proc_id, uint32_t pc, uint32_t packed_opcode,
+                       void *v0, void *v1, void *v2);
+    int32_t (*dec_lit)(void *rt, uint32_t proc_id, uint32_t pc, uint32_t packed_opcode,
+                       void *v0, void *v1, const char *lit);
 } rxvm_auto_callbacks;
 
 typedef struct rxvm_auto_layout {
     size_t int_offset;
+    size_t float_offset;
     size_t status_offset;
+    size_t dec_fast_exp_offset;
+    size_t dec_fast_digits_offset;
+    size_t dec_fast_flags_offset;
+    size_t dec_fast_coeff_offset;
+    size_t decimal_value_offset;
     size_t string_value_offset;
     size_t string_length_offset;
     size_t string_chars_offset;
@@ -330,7 +431,7 @@ typedef struct rxvm_auto_batch {
 
 /* Self-contained .rxnative build-time AOT shared-library ABI (zero LLVM at runtime). */
 #define RXVM_NATIVE_BUNDLE_MAGIC UINT64_C(0x52584E4154563031) /* "RXNATV01" */
-#define RXVM_NATIVE_BUNDLE_ABI_VERSION 5u
+#define RXVM_NATIVE_BUNDLE_ABI_VERSION 6u
 #define RXVM_NATIVE_BUNDLE_SYMBOL "rxvm_native_bind_v1"
 
 typedef struct rxvm_native_proc_meta {
@@ -417,7 +518,10 @@ typedef struct rxvm_auto_vm_hooks {
     int (*exec_vm_op)(struct rxvm_context *ctx, struct module *mod,
                       struct proc_runtime *proc, uint32_t pc,
                       uint32_t opcode, struct value *v0, struct value *v1,
-                      struct value *v2, struct value *v3);
+                      struct value *v2, struct value *v3,
+                      struct stack_frame *root_caller,
+                      const void *num_ctx,
+                      struct value *work_scratch);
     int (*run_cold_frame)(void *host_env, struct stack_frame *child_frame,
                           struct stack_frame *sentinel_parent,
                           struct stack_frame **out_bottom, union bin_code **out_pc);
