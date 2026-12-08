@@ -1215,6 +1215,135 @@ int test_decimalRound() {
     return errors;
 }
 
+static int check_dec_str(const char *label, const value *v, const char *expected) {
+    size_t req = plugin->getRequiredStringSize(plugin, v);
+    char *buf = (char *)malloc(req);
+    int err = 0;
+    plugin->decimalToString(plugin, v, buf);
+    if (strcmp(buf, expected) != 0 || plugin->base.signal_number != 0) {
+        printf("Error - %s: expected '%s', got '%s' (sig=%d)\n",
+               label, expected, buf, plugin->base.signal_number);
+        err = 1;
+    } else {
+        printf("OK - %s: %s\n", label, buf);
+    }
+    free(buf);
+    return err;
+}
+
+/* Comprehensive multi-limb 62-bit Base-10^18 tests across 34, 50, and 100 digits */
+static int test_multilimb_64bit_decimals(void) {
+    value a, b, r, one, three, seven, q1, q2;
+    int errors = 0;
+
+    value_init(&a);
+    value_init(&b);
+    value_init(&r);
+    value_init(&one);
+    value_init(&three);
+    value_init(&seven);
+    value_init(&q1);
+    value_init(&q2);
+
+    printf("\nTesting multi-limb 62-bit Base-10^18 arithmetic and conversions\n");
+
+    /* 1. IEEE decimal128 width: NUMERIC DIGITS 34 (COMMON / HALF_EVEN) */
+    plugin->num_context->digits = 34;
+    plugin->num_context->fuzz = 0;
+    plugin->num_context->form = NUMERIC_FORM_SCIENTIFIC;
+    plugin->num_context->casetype = CASE_LOWER;
+    plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+    plugin->syncNumericContext(plugin);
+
+    plugin->decimalFromString(plugin, &a, "123456789012345678901234567890.1234");
+    plugin->decimalFromString(plugin, &b, "98765432109876543210987654321.8766");
+
+    plugin->decimalAdd(plugin, &r, &a, &b);
+    errors += check_dec_str("add34", &r, "222222221122222222112222222212");
+
+    plugin->decimalSub(plugin, &r, &a, &b);
+    errors += check_dec_str("sub34", &r, "24691356902469135690246913568.2468");
+
+    plugin->decimalMul(plugin, &r, &a, &b);
+    errors += check_dec_str("mul34", &r, "12193263113702179522618503273482700000000000000000000000000");
+
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("div34", &r, "1.249999988609375000142382812488375");
+
+    if (plugin->decimalCompare(plugin, &a, &b) != 1 ||
+        plugin->decimalCompare(plugin, &b, &a) != -1 ||
+        plugin->decimalCompare(plugin, &a, &a) != 0 ||
+        plugin->decimalCompareString(plugin, &a, "123456789012345678901234567890.123400") != 0) {
+        printf("Error - compare34 mismatch\n");
+        errors++;
+    }
+
+    /* All-9s rollover and HALF_EVEN vs HALF_UP tie-break across 2-limb boundary */
+    plugin->decimalFromString(plugin, &a, "9999999999999999999999999999999999");
+    plugin->decimalFromString(plugin, &b, "0.5");
+    plugin->decimalAdd(plugin, &r, &a, &b);
+    errors += check_dec_str("rollover34_all9s", &r, "1e+34");
+
+    plugin->decimalFromString(plugin, &a, "9999999999999999999999999999999998");
+    plugin->decimalAdd(plugin, &r, &a, &b);
+    errors += check_dec_str("tie34_half_even", &r, "9999999999999999999999999999999998");
+
+    plugin->num_context->standard = NUMERIC_STANDARD_CLASSIC;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalAdd(plugin, &r, &a, &b);
+    errors += check_dec_str("tie34_half_up", &r, "9999999999999999999999999999999999");
+
+    /* 2. 3-limb width: NUMERIC DIGITS 50 (COMMON) */
+    plugin->num_context->digits = 50;
+    plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+    plugin->syncNumericContext(plugin);
+
+    plugin->decimalFromString(plugin, &a, "123456789012345678901.6789");
+    plugin->decimalFromString(plugin, &b, "3.125");
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("exact_div50", &r, "39506172483950617248.537248");
+
+    plugin->decimalFromInt(plugin, &one, 1);
+    plugin->decimalFromInt(plugin, &three, 3);
+    plugin->decimalFromInt(plugin, &seven, 7);
+    plugin->decimalDiv(plugin, &q1, &one, &three);
+    plugin->decimalDiv(plugin, &q2, &one, &seven);
+    plugin->decimalDiv(plugin, &r, &q1, &q2);
+    errors += check_dec_str("div50_knuth_3limb", &r, "2.3333333333333333333333333333333333333333333333334");
+
+    /* Cross-context narrowing on DTOS and DNEG: 50 digits -> 18 digits (demotes to inline Tier-1) */
+    plugin->num_context->digits = 18;
+    plugin->syncNumericContext(plugin);
+    errors += check_dec_str("narrow_dtos_50_to_18", &r, "2.33333333333333333");
+    plugin->decimalNeg(plugin, &r, &r);
+    errors += check_dec_str("narrow_dneg_50_to_18", &r, "-2.33333333333333333");
+
+    /* Engineering + uppercase formatting on multi-limb exponential value (exp 35 > precision - 1 = 33) */
+    plugin->num_context->digits = 34;
+    plugin->num_context->form = NUMERIC_FORM_ENGINEERING;
+    plugin->num_context->casetype = CASE_UPPER;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "1234567890123456789012345e+35");
+    errors += check_dec_str("eng_upper_34", &a, "123.4567890123456789012345E+57");
+
+    /* Restore default context for cleanup */
+    plugin->num_context->digits = 20;
+    plugin->num_context->form = NUMERIC_FORM_SCIENTIFIC;
+    plugin->num_context->casetype = CASE_LOWER;
+    plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+    plugin->syncNumericContext(plugin);
+
+    clear_value(&q2);
+    clear_value(&q1);
+    clear_value(&seven);
+    clear_value(&three);
+    clear_value(&one);
+    clear_value(&r);
+    clear_value(&b);
+    clear_value(&a);
+    return errors;
+}
+
 // Main function
 int main(int argc, char *argv[]) {
     int errors = 0;
@@ -1260,6 +1389,7 @@ int main(int argc, char *argv[]) {
     errors += test_isZero();
     errors += test_decimalTruncate();
     errors += test_decimalRound();
+    errors += test_multilimb_64bit_decimals();
 
     plugin->base.free((rxvm_plugin*)plugin);
 

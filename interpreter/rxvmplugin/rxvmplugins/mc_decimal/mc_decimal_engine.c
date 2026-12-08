@@ -25,19 +25,26 @@
 /*
  * Built-in primary RXVM decimal engine and ABI-3 rxvmplugin implementation.
  *
- * VM-DECIMAL-02b: Finite decimals with 1..18 significant digits
- * (0 .. 10^18 - 1 < 2^60 < 2^62) and normal exponents [-16000, +16000] live
- * directly inline inside struct value (Cache Line 0: dec_fast_coeff,
- * dec_fast_exp, dec_fast_digits, dec_fast_flags) with zero heap sidecar
- * allocation and direct 64-bit / 128-bit integer arithmetic, promoting
- * seamlessly to Mike Cowlishaw's decNumber for >18 digits, extreme exponents,
- * NaN/Infinity, and transcendentals.
+ * Two-tier 62-bit Base-10^18 architecture (VM-DECIMAL-02a/b/c & VM-DECIMAL-64LIMB):
+ *   - Tier 1 (Inline Cache Line 0): Finite decimals with 1..18 significant digits
+ *     (0 .. 10^18 - 1 < 2^60 < 2^62) and normal exponents [-16000, +16000] live
+ *     directly inline inside struct value (dec_fast_coeff, dec_fast_exp,
+ *     dec_fast_digits, dec_fast_flags) with zero heap sidecar allocation.
+ *   - Tier 2 (Multi-Limb 62-bit Base-10^18 sidecar `mc_dec64`): Wide decimals
+ *     (>18 digits, e.g. 34-digit IEEE decimal128, 50-digit, 100+-digit arbitrary
+ *     precision), extreme exponents, and NaN/Infinity store 62-bit Base-10^18
+ *     limbs (`uint64_t limbs[]`, 18 decimal digits per limb, 2.25x fewer limbs
+ *     and 5.06x fewer schoolbook products than 32-bit DECDPUN=8) in
+ *     value->decimal_value, using branchless Barrett 10^18 reduction and Knuth
+ *     Algorithm D, delegating seamlessly to Mike Cowlishaw's decNumber for
+ *     fractional powers, FUZZ > 0, and extreme-exponent clamping/subnormals.
  */
 
 #include <math.h>
-#include <string.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "platform.h"
 #include "rxvmplugin.h"
 #include "mc_decimal.h"
@@ -51,9 +58,43 @@ typedef __uint128_t mc_u128;
 #define MC_HAS_UINT128 0
 #endif
 
-#define MC_FAST_MAX_DIGITS 18
-#define MC_FAST_MAX_COEFF  999999999999999999ULL /* 10^18 - 1 < 2^60 */
-#define MC_FAST_SAFE_EXP   15000                 /* Guard margin inside [-16000, 16000] */
+#define MC_FAST_MAX_DIGITS  18
+#define MC_FAST_MAX_COEFF   999999999999999999ULL  /* 10^18 - 1 < 2^60 < 2^62 */
+#define MC_LIMB_RADIX       1000000000000000000ULL /* 10^18 < 2^60 < 2^62 */
+#define MC_LIMB_DIGITS      18
+#define MC_FAST_SAFE_EXP    15000                  /* Inline int16 guard margin inside [-16000, 16000] */
+#define MC_LIMB_SAFE_EXP    900000000              /* Multi-limb guard margin inside [-999999999, 999999999] */
+#define MC_STACK_MAX_DIGITS 240                    /* Zero-malloc stack multi-limb threshold (14 limbs) */
+#define MC_STACK_LIMBS      20                     /* Stack limb array capacity (up to 360 digits) */
+#define MC_DEC64_MAGIC      0x62u
+
+/*
+ * Tier-2 multi-limb 62-bit Base-10^18 sidecar payload stored in value->decimal_value.
+ * `digits` stays at offset 0 and `limbs` starts at 8-byte-aligned offset 16.
+ */
+typedef struct mc_dec64 {
+    int32_t  digits;    /* Count of decimal digits in coefficient (>= 1) */
+    int32_t  exponent;  /* Unbiased base-10 exponent */
+    uint8_t  bits;      /* DECNEG (0x80), DECINF (0x40), DECNAN (0x20), DECSNAN (0x10) */
+    uint8_t  magic;     /* MC_DEC64_MAGIC */
+    uint16_t reserved;  /* Explicit alignment padding */
+    uint32_t nlimbs;    /* Number of active uint64_t base-10^18 limbs (>= 1) */
+    uint64_t limbs[1];  /* Flexible tail: limbs[0] is LSU, each in [0, 10^18 - 1] */
+} mc_dec64;
+
+typedef char mc_dec64_limbs_offset_must_be_16[
+    offsetof(mc_dec64, limbs) == 16u ? 1 : -1];
+
+/* Zero-copy read view unifying Tier-1 inline and Tier-2 multi-limb decimals. */
+typedef struct mc_view {
+    const uint64_t *limbs;
+    uint32_t nlimbs;
+    int32_t  digits;
+    int32_t  exponent;
+    uint8_t  bits;
+    uint8_t  valid;
+    uint64_t inline_limb;
+} mc_view;
 
 static const uint64_t MC_POW10_U64[20] = {
     1ULL,
@@ -107,6 +148,49 @@ static inline void mc_format_u64_digits(char *dst, uint64_t val, int digits) {
     }
 }
 
+/* Branchless ILP=3 formatter for a full 18-digit base-10^18 limb in [0, 10^18 - 1]. */
+static inline void mc_format_u64_18(char *dst, uint64_t val) {
+    uint64_t hi6_64 = val / 1000000000000ULL;
+    uint64_t rem12  = val - hi6_64 * 1000000000000ULL;
+    uint32_t hi6    = (uint32_t)hi6_64;
+    uint32_t mid6   = (uint32_t)(rem12 / 1000000ULL);
+    uint32_t lo6    = (uint32_t)(rem12 - (uint64_t)mid6 * 1000000ULL);
+
+    uint32_t h_q1 = hi6 / 100u,  h_r2 = (hi6 - h_q1 * 100u) * 2u;
+    uint32_t h_q2 = h_q1 / 100u, h_r1 = (h_q1 - h_q2 * 100u) * 2u;
+    uint32_t h_r0 = h_q2 * 2u;
+
+    uint32_t m_q1 = mid6 / 100u, m_r2 = (mid6 - m_q1 * 100u) * 2u;
+    uint32_t m_q2 = m_q1 / 100u, m_r1 = (m_q1 - m_q2 * 100u) * 2u;
+    uint32_t m_r0 = m_q2 * 2u;
+
+    uint32_t l_q1 = lo6 / 100u,  l_r2 = (lo6 - l_q1 * 100u) * 2u;
+    uint32_t l_q2 = l_q1 / 100u, l_r1 = (l_q1 - l_q2 * 100u) * 2u;
+    uint32_t l_r0 = l_q2 * 2u;
+
+    dst[0]  = MC_DEC_PAIR[h_r0]; dst[1]  = MC_DEC_PAIR[h_r0 + 1u];
+    dst[2]  = MC_DEC_PAIR[h_r1]; dst[3]  = MC_DEC_PAIR[h_r1 + 1u];
+    dst[4]  = MC_DEC_PAIR[h_r2]; dst[5]  = MC_DEC_PAIR[h_r2 + 1u];
+    dst[6]  = MC_DEC_PAIR[m_r0]; dst[7]  = MC_DEC_PAIR[m_r0 + 1u];
+    dst[8]  = MC_DEC_PAIR[m_r1]; dst[9]  = MC_DEC_PAIR[m_r1 + 1u];
+    dst[10] = MC_DEC_PAIR[m_r2]; dst[11] = MC_DEC_PAIR[m_r2 + 1u];
+    dst[12] = MC_DEC_PAIR[l_r0]; dst[13] = MC_DEC_PAIR[l_r0 + 1u];
+    dst[14] = MC_DEC_PAIR[l_r1]; dst[15] = MC_DEC_PAIR[l_r1 + 1u];
+    dst[16] = MC_DEC_PAIR[l_r2]; dst[17] = MC_DEC_PAIR[l_r2 + 1u];
+}
+
+/* Format all `digits` of canonical `limbs[0..nlimbs-1]` into `dst[0..digits-1]`. */
+static inline void mc_format_limbs_digits(char *dst, const uint64_t *limbs,
+                                          uint32_t nlimbs, int digits) {
+    int top_d = digits - (int)(nlimbs - 1u) * MC_LIMB_DIGITS;
+    mc_format_u64_digits(dst, limbs[nlimbs - 1u], top_d);
+    char *p = dst + top_d;
+    for (uint32_t idx = nlimbs - 1u; idx > 0u; --idx) {
+        mc_format_u64_18(p, limbs[idx - 1u]);
+        p += MC_LIMB_DIGITS;
+    }
+}
+
 /* Format signed integer exponent (|e| <= 999999999) after 'e'/'E' into dst, returning end ptr. */
 static inline char *mc_format_exp_suffix(char *dst, int32_t e, char exp_ch) {
     *dst++ = exp_ch;
@@ -148,6 +232,34 @@ static inline char *mc_format_exp_suffix(char *dst, int32_t e, char exp_ch) {
         *dst++ = tmp[--n];
     }
     return dst;
+}
+
+static inline int mc_clz64(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_clzll(x);
+#else
+    int n = 0;
+    if ((x >> 32) == 0ULL) { n += 32; x <<= 32; }
+    if ((x >> 48) == 0ULL) { n += 16; x <<= 16; }
+    if ((x >> 56) == 0ULL) { n += 8;  x <<= 8;  }
+    if ((x >> 60) == 0ULL) { n += 4;  x <<= 4;  }
+    if ((x >> 62) == 0ULL) { n += 2;  x <<= 2;  }
+    if ((x >> 63) == 0ULL) { n += 1; }
+    return n;
+#endif
+}
+
+static inline int mc_count_digits_u64(uint64_t x) {
+    static const uint8_t GUESS[64] = {
+        1,  1,  1,  1,  2,  2,  2,  3,  3,  3,  4,  4,  4,  4,  5,  5,
+        5,  6,  6,  6,  7,  7,  7,  7,  8,  8,  8,  9,  9,  9,  10, 10,
+        10, 10, 11, 11, 11, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 15,
+        15, 15, 16, 16, 16, 16, 17, 17, 17, 18, 18, 18, 19, 19, 19, 19
+    };
+    if (x == 0ULL) return 1;
+    int bit = 63 - mc_clz64(x);
+    int g = GUESS[bit];
+    return g + (x >= MC_POW10_U64[g] ? 1 : 0);
 }
 
 #if MC_HAS_UINT128
@@ -193,46 +305,76 @@ static const mc_u128 MC_POW10_U128[39] = {
     MC_U128_MUL10_19(1000000000000000000ULL),
     MC_U128_MUL10_19(10000000000000000000ULL)
 };
-#endif
 
-static inline int mc_count_digits_u64(uint64_t x) {
-#if defined(__GNUC__) || defined(__clang__)
-    static const uint8_t GUESS[64] = {
-        1,  1,  1,  1,  2,  2,  2,  3,  3,  3,  4,  4,  4,  4,  5,  5,
-        5,  6,  6,  6,  7,  7,  7,  7,  8,  8,  8,  9,  9,  9,  10, 10,
-        10, 10, 11, 11, 11, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 15,
-        15, 15, 16, 16, 16, 16, 17, 17, 17, 18, 18, 18, 19, 19, 19, 19
-    };
-    if (x == 0) return 1;
-    int bit = 63 - __builtin_clzll(x);
-    int g = GUESS[bit];
-    return g + (x >= MC_POW10_U64[g] ? 1 : 0);
-#else
-    int lo = 1, hi = 19;
-    if (x < 10ULL) return 1;
-    if (x >= MC_POW10_U64[19]) return 20;
-    while (lo < hi) {
-        int mid = (lo + hi) >> 1;
-        if (x >= MC_POW10_U64[mid]) lo = mid + 1;
-        else hi = mid;
+/*
+ * Exact branchless Barrett reduction of x in [0, 3 * 10^36) by 10^18 = 2^18 * 5^18.
+ * Avoids software __udivti3 calls entirely (compiles to ~12 straight-line ALU ops).
+ */
+static inline uint64_t mc_split_u128_1e18(mc_u128 x, uint64_t *rem_out) {
+    const uint64_t M = 10633823966279326983ULL; /* floor(2^105 / 5^18) */
+    mc_u128 y = x >> 18;
+    uint64_t y_lo = (uint64_t)y;
+    uint64_t y_hi = (uint64_t)(y >> 64);
+    mc_u128 z = (mc_u128)y_hi * (mc_u128)M + (((mc_u128)y_lo * (mc_u128)M) >> 64);
+    uint64_t q = (uint64_t)(z >> 41);
+    mc_u128 r = x - (mc_u128)q * (mc_u128)MC_LIMB_RADIX;
+    if (r >= (mc_u128)MC_LIMB_RADIX) {
+        q++;
+        r -= (mc_u128)MC_LIMB_RADIX;
     }
-    return lo;
-#endif
+    *rem_out = (uint64_t)r;
+    return q;
 }
 
-#if MC_HAS_UINT128
-/* Count decimal digits of x in [0, 10^38). */
+/*
+ * Exact normalized 128-by-64 unsigned division (Knuth / Warren divlu2) for
+ * 0 <= num < den * 2^64 and 1 <= den < 2^63. Uses two 64-bit hardware udivs
+ * and zero __udivti3 libcalls.
+ */
+static inline uint64_t mc_udiv128_by_64(mc_u128 num, uint64_t den, uint64_t *rem_out) {
+    if ((num >> 64) == 0u) {
+        uint64_t n64 = (uint64_t)num;
+        uint64_t q64 = n64 / den;
+        *rem_out = n64 - q64 * den;
+        return q64;
+    }
+    int s = mc_clz64(den);
+    uint64_t d = den << s;
+    mc_u128 n = num << s;
+    uint64_t n_hi = (uint64_t)(n >> 64);
+    uint64_t n_lo = (uint64_t)n;
+    uint64_t d1 = d >> 32;
+    uint64_t d0 = (uint32_t)d;
+
+    uint64_t q1 = n_hi / d1;
+    uint64_t rhat = n_hi - q1 * d1;
+    while (q1 >= (1ULL << 32) || q1 * d0 > (rhat << 32) + (n_lo >> 32)) {
+        q1--;
+        rhat += d1;
+        if (rhat >= (1ULL << 32)) break;
+    }
+    uint64_t rem1 = (uint64_t)((((mc_u128)n_hi << 32) | (n_lo >> 32)) - (mc_u128)q1 * (mc_u128)d);
+
+    uint64_t q0 = rem1 / d1;
+    rhat = rem1 - q0 * d1;
+    while (q0 >= (1ULL << 32) || q0 * d0 > (rhat << 32) + (uint32_t)n_lo) {
+        q0--;
+        rhat += d1;
+        if (rhat >= (1ULL << 32)) break;
+    }
+    uint64_t rem0 = (uint64_t)((((mc_u128)rem1 << 32) | (uint32_t)n_lo) - (mc_u128)q0 * (mc_u128)d);
+    *rem_out = rem0 >> s;
+    return (q1 << 32) | q0;
+}
+
+/* Count decimal digits of x in [0, 3 * 10^36). */
 static inline int mc_count_digits_u128(mc_u128 x) {
     if (x <= (mc_u128)UINT64_MAX) {
         return mc_count_digits_u64((uint64_t)x);
     }
-    int lo = 20, hi = 38;
-    while (lo < hi) {
-        int mid = (lo + hi) >> 1;
-        if (x >= MC_POW10_U128[mid]) lo = mid + 1;
-        else hi = mid;
-    }
-    return lo;
+    uint64_t r18;
+    uint64_t q18 = mc_split_u128_1e18(x, &r18);
+    return MC_LIMB_DIGITS + mc_count_digits_u64(q18);
 }
 #endif
 
@@ -328,19 +470,35 @@ static inline size_t getRequiredDecNumberSize(size_t digits) {
     return sizeof(decNumber) + ((units - DECNUMUNITS) * sizeof(decNumberUnit));
 }
 
-static inline void EnsureCapacity(decplugin *plugin, value *number, size_t digits) {
-    size_t size = getRequiredDecNumberSize(digits);
+static inline decNumber *mc_alloc_decNumber(size_t digits, decNumber *stack_buf) {
+    if (digits <= DECNUMDIGITS) return stack_buf;
+    size_t bytes = getRequiredDecNumberSize(digits);
+    decNumber *dn = (decNumber *)malloc(bytes);
+    if (!dn) {
+        RX_PANIC_OOM("malloc mc_decimal temporary decNumber", bytes, "decimal value");
+    }
+    return dn;
+}
+
+static inline size_t mc_required_dec64_size(uint32_t nlimbs) {
+    uint32_t count = nlimbs > 0u ? nlimbs : 1u;
+    return offsetof(mc_dec64, limbs) + (size_t)count * sizeof(uint64_t);
+}
+
+static inline mc_dec64 *mc_reserve_dec64(decplugin *plugin, value *number, uint32_t nlimbs) {
+    size_t size = mc_required_dec64_size(nlimbs);
     number->dec_fast_flags = 0u;
     number->dec_fast_digits = 0u;
     number->dec_fast_exp = 0;
     rxvm_decimal_metadata *header = rxvm_value_decimal_header_from_data(number->decimal_value);
     if (header && size <= header->capacity) {
         header->length = size;
-        return;
+        return (mc_dec64 *)number->decimal_value;
     }
-    if (!plugin->reserve_decimal(number, size))
-        RX_PANIC_OOM("reserve mc_decimal sidecar payload", size,
-                     "decimal value");
+    if (!plugin->reserve_decimal(number, size)) {
+        RX_PANIC_OOM("reserve mc_decimal 64-bit limb payload", size, "decimal value");
+    }
+    return (mc_dec64 *)number->decimal_value;
 }
 
 static inline void mc_store_fast(value *v, uint64_t coeff, int32_t exp,
@@ -355,48 +513,157 @@ static inline void mc_store_fast(value *v, uint64_t coeff, int32_t exp,
     }
 }
 
-/* Convert inline 62-bit fast decimal into a stack decNumber (DECDPUN == 8). */
-static inline void mc_fast_to_decNumber(const value *v, decNumber *dn) {
-    uint64_t c = v->dec_fast_coeff;
-    dn->digits = (int32_t)v->dec_fast_digits;
-    dn->exponent = (int32_t)v->dec_fast_exp;
-    dn->bits = (v->dec_fast_flags & RXVM_DEC_FAST_NEG) ? DECNEG : 0;
-    if (c < 100000000ULL) {
-        dn->lsu[0] = (Unit)c;
-    } else if (c < 10000000000000000ULL) {
-        uint64_t q = c / 100000000ULL;
-        dn->lsu[0] = (Unit)(c - q * 100000000ULL);
-        dn->lsu[1] = (Unit)q;
-    } else {
-        uint64_t q = c / 100000000ULL;
-        uint64_t q2 = q / 100000000ULL;
-        dn->lsu[0] = (Unit)(c - q * 100000000ULL);
-        dn->lsu[1] = (Unit)(q - q2 * 100000000ULL);
-        dn->lsu[2] = (Unit)q2;
-    }
+static inline void mc_store_special(decplugin *plugin, value *v, uint8_t bits) {
+    mc_dec64 *d = mc_reserve_dec64(plugin, v, 1u);
+    d->digits = 1;
+    d->exponent = 0;
+    d->bits = bits;
+    d->magic = MC_DEC64_MAGIC;
+    d->reserved = 0u;
+    d->nlimbs = 1u;
+    d->limbs[0] = 0ULL;
 }
 
-/* Read any value (inline fast decimal or heap decNumber) as a const decNumber *. */
-static inline const decNumber *mc_get_decNumber(const value *v, decNumber *stack_buf) {
+/*
+ * Store a finite Base-10^18 limb array into `v`: automatically uses Tier-1
+ * inline storage when nlimbs == 1 (1..18 digits) and exponent fits in int16,
+ * otherwise uses Tier-2 `mc_dec64` in `v->decimal_value`.
+ */
+static inline void mc_store_limbs(decplugin *plugin, value *v,
+                                  const uint64_t *limbs, uint32_t nlimbs,
+                                  int32_t digits, int32_t exp, int neg) {
+    if (nlimbs == 1u &&
+        digits >= 1 && digits <= MC_FAST_MAX_DIGITS &&
+        exp >= RXVM_DEC_FAST_EXP_MIN && exp <= RXVM_DEC_FAST_EXP_MAX) {
+        mc_store_fast(v, limbs[0], exp, (int)digits, neg);
+        return;
+    }
+    mc_dec64 *d = mc_reserve_dec64(plugin, v, nlimbs);
+    d->digits = digits;
+    d->exponent = exp;
+    d->bits = neg ? DECNEG : 0u;
+    d->magic = MC_DEC64_MAGIC;
+    d->reserved = 0u;
+    d->nlimbs = nlimbs;
+    memcpy(d->limbs, limbs, (size_t)nlimbs * sizeof(uint64_t));
+}
+
+static inline void mc_unpack_value(const value *v, mc_view *out) {
     if (v->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
-        mc_fast_to_decNumber(v, stack_buf);
-        return stack_buf;
+        out->inline_limb = v->dec_fast_coeff;
+        out->limbs = &out->inline_limb;
+        out->nlimbs = 1u;
+        out->digits = (int32_t)v->dec_fast_digits;
+        out->exponent = (int32_t)v->dec_fast_exp;
+        out->bits = (v->dec_fast_flags & RXVM_DEC_FAST_NEG) ? DECNEG : 0u;
+        out->valid = 1u;
+        return;
     }
-    if (v->decimal_value && rxvm_value_heap_decimal_length(v) != 0u) {
-        return (const decNumber *)v->decimal_value;
+    size_t len = rxvm_value_heap_decimal_length(v);
+    if (v->decimal_value && len >= offsetof(mc_dec64, limbs) + sizeof(uint64_t)) {
+        const mc_dec64 *d = (const mc_dec64 *)v->decimal_value;
+        out->inline_limb = 0ULL;
+        out->limbs = d->limbs;
+        out->nlimbs = d->nlimbs;
+        out->digits = d->digits;
+        out->exponent = d->exponent;
+        out->bits = d->bits;
+        out->valid = 1u;
+        return;
     }
-    decNumberZero(stack_buf);
-    stack_buf->bits = DECNAN;
-    return stack_buf;
+    out->inline_limb = 0ULL;
+    out->limbs = &out->inline_limb;
+    out->nlimbs = 1u;
+    out->digits = 1;
+    out->exponent = 0;
+    out->bits = DECNAN;
+    out->valid = 0u;
 }
 
-/* Store a decNumber inline if finite with <=18 digits and normal exponent,
- * otherwise materialize/reuse the heap decNumber sidecar. */
-static inline void mc_store_decNumber(decplugin *plugin, value *v, const decNumber *dn) {
-    if (!(dn->bits & DECSPECIAL) &&
-        dn->digits >= 1 && dn->digits <= MC_FAST_MAX_DIGITS &&
-        dn->exponent >= RXVM_DEC_FAST_EXP_MIN &&
-        dn->exponent <= RXVM_DEC_FAST_EXP_MAX) {
+/* Lossless Base-10^18 `mc_view` -> Base-10^8 `decNumber` bridge. */
+static decNumber *mc_view_to_decNumber(const mc_view *view, decNumber *stack_buf) {
+    size_t cap_digits = view->digits > 1 ? (size_t)view->digits : 1u;
+    decNumber *dn = mc_alloc_decNumber(cap_digits, stack_buf);
+    if (view->bits & DECSPECIAL) {
+        decNumberZero(dn);
+        dn->bits = view->bits;
+        return dn;
+    }
+    dn->digits = view->digits;
+    dn->exponent = view->exponent;
+    dn->bits = view->bits & DECNEG;
+    if (view->nlimbs == 1u) {
+        uint64_t c = view->limbs[0];
+        if (c < 100000000ULL) {
+            dn->lsu[0] = (Unit)c;
+        } else if (c < 10000000000000000ULL) {
+            uint64_t q = c / 100000000ULL;
+            dn->lsu[0] = (Unit)(c - q * 100000000ULL);
+            dn->lsu[1] = (Unit)q;
+        } else {
+            uint64_t q = c / 100000000ULL;
+            uint64_t q2 = q / 100000000ULL;
+            dn->lsu[0] = (Unit)(c - q * 100000000ULL);
+            dn->lsu[1] = (Unit)(q - q2 * 100000000ULL);
+            dn->lsu[2] = (Unit)q2;
+        }
+        return dn;
+    }
+#if MC_HAS_UINT128
+    mc_u128 acc = 0;
+    int acc_digits = 0;
+    uint32_t u = 0u;
+    for (uint32_t i = 0u; i < view->nlimbs; ++i) {
+        int limb_d = (i + 1u == view->nlimbs)
+            ? (int)(view->digits - (int32_t)i * MC_LIMB_DIGITS)
+            : MC_LIMB_DIGITS;
+        acc += (mc_u128)view->limbs[i] * (mc_u128)MC_POW10_U64[acc_digits];
+        acc_digits += limb_d;
+        while (acc_digits >= DECDPUN) {
+            mc_u128 q = acc / (mc_u128)100000000ULL;
+            dn->lsu[u++] = (Unit)(acc - q * (mc_u128)100000000ULL);
+            acc = q;
+            acc_digits -= DECDPUN;
+        }
+    }
+    if (acc_digits > 0 || u == 0u) {
+        dn->lsu[u++] = (Unit)acc;
+    }
+#else
+    /* Portable 32/64-bit digit-by-digit unpack fallback when __uint128_t is absent. */
+    uint32_t nunits = (uint32_t)D2U(view->digits);
+    for (uint32_t u = 0u; u < nunits; ++u) dn->lsu[u] = 0;
+    int bit_pos = 0;
+    for (uint32_t i = 0u; i < view->nlimbs; ++i) {
+        uint64_t limb = view->limbs[i];
+        int limb_d = (i + 1u == view->nlimbs)
+            ? (int)(view->digits - (int32_t)i * MC_LIMB_DIGITS)
+            : MC_LIMB_DIGITS;
+        for (int k = 0; k < limb_d; ++k, ++bit_pos) {
+            uint64_t q = limb / 10ULL;
+            uint32_t dig = (uint32_t)(limb - q * 10ULL);
+            limb = q;
+            dn->lsu[bit_pos / DECDPUN] += (Unit)(dig * (uint32_t)MC_POW10_U64[bit_pos % DECDPUN]);
+        }
+    }
+#endif
+    return dn;
+}
+
+static inline decNumber *mc_get_decNumber_alloc(const value *v, decNumber *stack_buf) {
+    mc_view view;
+    mc_unpack_value(v, &view);
+    return mc_view_to_decNumber(&view, stack_buf);
+}
+
+/* Lossless Base-10^8 `decNumber` -> Tier-1 inline or Tier-2 `mc_dec64` store. */
+static void mc_store_decNumber(decplugin *plugin, value *v, const decNumber *dn) {
+    if (dn->bits & DECSPECIAL) {
+        mc_store_special(plugin, v, dn->bits);
+        return;
+    }
+    int neg = (dn->bits & DECNEG) != 0;
+    if (dn->digits >= 1 && dn->digits <= MC_FAST_MAX_DIGITS) {
         uint64_t coeff = (uint64_t)dn->lsu[0];
         if (dn->digits > 8) {
             coeff += (uint64_t)dn->lsu[1] * 100000000ULL;
@@ -404,12 +671,67 @@ static inline void mc_store_decNumber(decplugin *plugin, value *v, const decNumb
                 coeff += (uint64_t)dn->lsu[2] * 10000000000000000ULL;
             }
         }
-        mc_store_fast(v, coeff, dn->exponent, (int)dn->digits,
-                      (dn->bits & DECNEG) != 0);
+        if (dn->exponent >= RXVM_DEC_FAST_EXP_MIN &&
+            dn->exponent <= RXVM_DEC_FAST_EXP_MAX) {
+            mc_store_fast(v, coeff, dn->exponent, (int)dn->digits, neg);
+        } else {
+            mc_store_limbs(plugin, v, &coeff, 1u, dn->digits, dn->exponent, neg);
+        }
         return;
     }
-    EnsureCapacity(plugin, v, (size_t)(dn->digits > 0 ? dn->digits : 1));
-    decNumberCopy(v->decimal_value, dn);
+    if (decNumberIsZero(dn)) {
+        uint64_t z = 0ULL;
+        mc_store_limbs(plugin, v, &z, 1u, 1, dn->exponent, neg);
+        return;
+    }
+
+    uint32_t nlimbs = (uint32_t)((dn->digits + MC_LIMB_DIGITS - 1) / MC_LIMB_DIGITS);
+    mc_dec64 *d = mc_reserve_dec64(plugin, v, nlimbs);
+    d->digits = dn->digits;
+    d->exponent = dn->exponent;
+    d->bits = neg ? DECNEG : 0u;
+    d->magic = MC_DEC64_MAGIC;
+    d->reserved = 0u;
+    d->nlimbs = nlimbs;
+
+    uint32_t nunits = (uint32_t)D2U(dn->digits);
+#if MC_HAS_UINT128
+    mc_u128 acc = 0;
+    int acc_digits = 0;
+    uint32_t k = 0u;
+    for (uint32_t u = 0u; u < nunits; ++u) {
+        int unit_d = (u + 1u == nunits)
+            ? (int)(dn->digits - (int32_t)u * DECDPUN)
+            : DECDPUN;
+        acc += (mc_u128)dn->lsu[u] * (mc_u128)MC_POW10_U64[acc_digits];
+        acc_digits += unit_d;
+        if (acc_digits >= MC_LIMB_DIGITS) {
+            uint64_t r18;
+            uint64_t q18 = mc_split_u128_1e18(acc, &r18);
+            d->limbs[k++] = r18;
+            acc = (mc_u128)q18;
+            acc_digits -= MC_LIMB_DIGITS;
+        }
+    }
+    if (acc_digits > 0 || k == 0u) {
+        d->limbs[k++] = (uint64_t)acc;
+    }
+#else
+    for (uint32_t k = 0u; k < nlimbs; ++k) d->limbs[k] = 0ULL;
+    int pos = 0;
+    for (uint32_t u = 0u; u < nunits; ++u) {
+        uint32_t val = dn->lsu[u];
+        int unit_d = (u + 1u == nunits)
+            ? (int)(dn->digits - (int32_t)u * DECDPUN)
+            : DECDPUN;
+        for (int j = 0; j < unit_d; ++j, ++pos) {
+            uint32_t q = val / 10u;
+            uint32_t dig = val - q * 10u;
+            val = q;
+            d->limbs[pos / MC_LIMB_DIGITS] += (uint64_t)dig * MC_POW10_U64[pos % MC_LIMB_DIGITS];
+        }
+    }
+#endif
 }
 
 /* Round 64-bit significand c (total_digits in p+1 .. 20) down to p <= 18 digits. */
@@ -437,7 +759,10 @@ static inline void mc_round_u64(uint64_t c, int total_digits, int p, int half_ev
 }
 
 #if MC_HAS_UINT128
-/* Round 128-bit significand c (total_digits in p+1 .. 38) down to p <= 18 digits. */
+/*
+ * Round 128-bit significand c (total_digits in p+1 .. 36) down to p <= 18 digits
+ * using branchless `mc_split_u128_1e18` (zero __udivti3 calls!).
+ */
 static inline void mc_round_u128(mc_u128 c, int total_digits, int p, int half_even,
                                  int32_t exp_in, uint64_t *out_c, int *out_d, int32_t *out_e) {
     if (c <= (mc_u128)UINT64_MAX) {
@@ -445,13 +770,36 @@ static inline void mc_round_u128(mc_u128 c, int total_digits, int p, int half_ev
         return;
     }
     int k = total_digits - p;
-    mc_u128 div = MC_POW10_U128[k];
-    mc_u128 half = div >> 1;
-    uint64_t q = (uint64_t)(c / div);
-    mc_u128 r = c - (mc_u128)q * div;
-    int round_up = half_even
-        ? (r > half || (r == half && (q & 1ULL) != 0ULL))
-        : (r >= half);
+    uint64_t r18;
+    uint64_t q18 = mc_split_u128_1e18(c, &r18);
+    uint64_t q;
+    int round_up;
+
+    if (k < MC_LIMB_DIGITS) {
+        uint64_t div = MC_POW10_U64[k];
+        uint64_t half = div >> 1;
+        uint64_t q_lo = r18 / div;
+        uint64_t r = r18 - q_lo * div;
+        q = q18 * MC_POW10_U64[MC_LIMB_DIGITS - k] + q_lo;
+        round_up = half_even
+            ? (r > half || (r == half && (q & 1ULL) != 0ULL))
+            : (r >= half);
+    } else if (k == MC_LIMB_DIGITS) {
+        uint64_t half = MC_LIMB_RADIX >> 1;
+        q = q18;
+        round_up = half_even
+            ? (r18 > half || (r18 == half && (q & 1ULL) != 0ULL))
+            : (r18 >= half);
+    } else {
+        uint64_t div = MC_POW10_U64[k - MC_LIMB_DIGITS];
+        uint64_t half = div >> 1;
+        q = q18 / div;
+        uint64_t r_hi = q18 - q * div;
+        round_up = half_even
+            ? (r_hi > half || (r_hi == half && (r18 != 0ULL || (q & 1ULL) != 0ULL)))
+            : (r_hi > half || (r_hi == half));
+    }
+
     exp_in += k;
     if (round_up) {
         q++;
@@ -464,7 +812,134 @@ static inline void mc_round_u128(mc_u128 c, int total_digits, int p, int half_ev
     *out_d = p;
     *out_e = exp_in;
 }
-#endif
+
+/* Increment canonical `p`-digit multi-limb integer by 1, handling all-9s rollover. */
+static inline void mc_limbs_inc_rounded(uint64_t *limbs, uint32_t nlimbs,
+                                        int p, int32_t *exp_io) {
+    uint64_t carry = 1ULL;
+    for (uint32_t i = 0u; i + 1u < nlimbs && carry; ++i) {
+        uint64_t s = limbs[i] + 1ULL;
+        if (s >= MC_LIMB_RADIX) {
+            limbs[i] = s - MC_LIMB_RADIX;
+        } else {
+            limbs[i] = s;
+            carry = 0ULL;
+        }
+    }
+    if (carry) {
+        int top_d = p - (int)(nlimbs - 1u) * MC_LIMB_DIGITS;
+        uint64_t s = limbs[nlimbs - 1u] + 1ULL;
+        if (s == MC_POW10_U64[top_d]) {
+            limbs[nlimbs - 1u] = MC_POW10_U64[top_d - 1];
+            (*exp_io)++;
+        } else {
+            limbs[nlimbs - 1u] = s;
+        }
+    }
+}
+
+/*
+ * Round canonical non-zero multi-limb `limbs[0..*nlimbs_io-1]` from
+ * `total_digits > p` down to `p >= 1` digits in place.
+ */
+static void mc_limbs_round_inplace(uint64_t *limbs, uint32_t *nlimbs_io,
+                                   int total_digits, int p, int half_even,
+                                   int32_t *exp_io) {
+    uint32_t nlimbs = *nlimbs_io;
+    int k = total_digits - p;
+    int drop_limbs = k / MC_LIMB_DIGITS;
+    int drop_rem = k % MC_LIMB_DIGITS;
+    uint32_t out_limbs = (uint32_t)((p + MC_LIMB_DIGITS - 1) / MC_LIMB_DIGITS);
+    uint32_t guard;
+    int sticky = 0;
+
+    if (drop_rem == 0) {
+        uint64_t hi_drop = limbs[drop_limbs - 1];
+        guard = (uint32_t)(hi_drop / MC_POW10_U64[17]);
+        if (hi_drop - (uint64_t)guard * MC_POW10_U64[17] != 0ULL) sticky = 1;
+        for (int i = 0; i < drop_limbs - 1 && !sticky; ++i) {
+            if (limbs[i] != 0ULL) sticky = 1;
+        }
+        for (uint32_t i = 0u; i < out_limbs; ++i) {
+            limbs[i] = limbs[(uint32_t)drop_limbs + i];
+        }
+    } else {
+        for (int i = 0; i < drop_limbs; ++i) {
+            if (limbs[i] != 0ULL) {
+                sticky = 1;
+                break;
+            }
+        }
+        uint64_t div = MC_POW10_U64[drop_rem];
+        uint64_t div_prev = MC_POW10_U64[drop_rem - 1];
+        uint64_t cur = limbs[drop_limbs];
+        uint64_t q_cur = cur / div;
+        uint64_t r_cur = cur - q_cur * div;
+        guard = (uint32_t)(r_cur / div_prev);
+        if (r_cur - (uint64_t)guard * div_prev != 0ULL) sticky = 1;
+
+        uint64_t mul = MC_POW10_U64[MC_LIMB_DIGITS - drop_rem];
+        for (uint32_t i = 0u; i < out_limbs; ++i) {
+            uint32_t src_idx = (uint32_t)drop_limbs + i;
+            uint64_t lo_part = (i == 0u) ? q_cur : (limbs[src_idx] / div);
+            uint64_t hi_part = 0ULL;
+            if (src_idx + 1u < nlimbs) {
+                uint64_t next_limb = limbs[src_idx + 1u];
+                uint64_t next_q = next_limb / div;
+                uint64_t next_rem = next_limb - next_q * div;
+                hi_part = next_rem * mul;
+            }
+            limbs[i] = lo_part + hi_part;
+        }
+    }
+
+    *exp_io += k;
+    *nlimbs_io = out_limbs;
+    int rup = half_even
+        ? (guard > 5u || (guard == 5u && (sticky || (limbs[0] & 1ULL) != 0ULL)))
+        : (guard >= 5u);
+    if (rup) {
+        mc_limbs_inc_rounded(limbs, out_limbs, p, exp_io);
+    }
+}
+
+/* Scale non-zero `src[0..nsrc-1]` by `10^shift` (`shift >= 0`) into `dst`, returning `ndst`. */
+static uint32_t mc_limbs_scale_pow10(uint64_t *dst, const uint64_t *src,
+                                     uint32_t nsrc, int shift) {
+    if (shift == 0) {
+        if (dst != src) memcpy(dst, src, (size_t)nsrc * sizeof(uint64_t));
+        return nsrc;
+    }
+    uint32_t shift_limbs = (uint32_t)(shift / MC_LIMB_DIGITS);
+    int shift_rem = shift % MC_LIMB_DIGITS;
+    if (shift_rem == 0) {
+        memmove(dst + shift_limbs, src, (size_t)nsrc * sizeof(uint64_t));
+        memset(dst, 0, (size_t)shift_limbs * sizeof(uint64_t));
+        return nsrc + shift_limbs;
+    }
+    uint64_t mul = MC_POW10_U64[shift_rem];
+    uint64_t carry = 0ULL;
+    uint64_t tmp[MC_STACK_LIMBS];
+    const uint64_t *in = (dst == src) ? tmp : src;
+    if (dst == src) memcpy(tmp, src, (size_t)nsrc * sizeof(uint64_t));
+
+    memset(dst, 0, (size_t)shift_limbs * sizeof(uint64_t));
+    for (uint32_t i = 0u; i < nsrc; ++i) {
+        uint64_t r18;
+        carry = mc_split_u128_1e18((mc_u128)in[i] * (mc_u128)mul + (mc_u128)carry, &r18);
+        dst[shift_limbs + i] = r18;
+    }
+    uint32_t ndst = shift_limbs + nsrc;
+    if (carry != 0ULL) {
+        dst[ndst++] = carry;
+    }
+    return ndst;
+}
+
+static inline int mc_limbs_count_digits(const uint64_t *limbs, uint32_t nlimbs) {
+    return (int)(nlimbs - 1u) * MC_LIMB_DIGITS + mc_count_digits_u64(limbs[nlimbs - 1u]);
+}
+#endif /* MC_HAS_UINT128 */
 
 static size_t getDigits(decplugin *plugin) {
     return (size_t)((decContext *)(plugin->base.private_context))->digits;
@@ -479,14 +954,12 @@ static inline size_t required_string_size_ctx(const decContext *context, const v
                 digits = (size_t)number->dec_fast_digits;
             }
         } else if (number->decimal_value && rxvm_value_heap_decimal_length(number) != 0u) {
-            const decNumber *dn = (const decNumber *)number->decimal_value;
-            if (dn->digits > 0 && (size_t)dn->digits > digits) {
-                digits = (size_t)dn->digits;
+            const mc_dec64 *d = (const mc_dec64 *)number->decimal_value;
+            if (d->digits > 0 && (size_t)d->digits > digits) {
+                digits = (size_t)d->digits;
             }
         }
     }
-    /* Simple format can expand up to (context->digits - 1) trailing zeros after
-     * `digits` coefficient digits (e.g. 25E+8 -> "2500000000", or 34 digits + 33 zeros). */
     return digits > (SIZE_MAX - 16u) / 2u ? SIZE_MAX : digits * 2u + 16u;
 }
 
@@ -499,7 +972,92 @@ size_t rxvm_mc_required_string_size(decplugin *plugin, const value *number) {
     return required_string_size_ctx(context, number);
 }
 
-/* Single-pass 2-digit-LUT DTOS formatter for inline 62-bit fast decimals. */
+/* Format pre-normalized ASCII significant digits `dig[0..digits-1]` with REXX layout rules. */
+static inline size_t mc_layout_rexx_digits(const decplugin *plugin, const char *dig,
+                                           int digits, int32_t exp, int neg,
+                                           int32_t precision, char *string) {
+    char *out = string;
+    if (exp == 0) {
+        if (neg) *out++ = '-';
+        memcpy(out, dig, (size_t)digits);
+        out += digits;
+        *out = '\0';
+        return (size_t)(out - string);
+    }
+
+    int64_t pre64 = (int64_t)digits + (int64_t)exp;
+    if (exp < 0 && pre64 >= -5) {
+        int pre = (int)pre64;
+        if (neg) *out++ = '-';
+        if (pre > 0) {
+            memcpy(out, dig, (size_t)pre);
+            out += pre;
+            *out++ = '.';
+            size_t rem = (size_t)(digits - pre);
+            memcpy(out, dig + pre, rem);
+            out += rem;
+        } else {
+            *out++ = '0';
+            *out++ = '.';
+            int zeros = -pre;
+            for (int i = 0; i < zeros; ++i) *out++ = '0';
+            memcpy(out, dig, (size_t)digits);
+            out += digits;
+        }
+        *out = '\0';
+        return (size_t)(out - string);
+    }
+
+    if (exp > 0 && exp <= precision - 1) {
+        if (neg) *out++ = '-';
+        memcpy(out, dig, (size_t)digits);
+        out += digits;
+        memset(out, '0', (size_t)exp);
+        out += exp;
+        *out = '\0';
+        return (size_t)(out - string);
+    }
+
+    const numeric_context *nc = plugin->num_context;
+    numeric_form form = nc ? nc->form : DEFAULT_NUMERIC_FORM;
+    case_type casetype = nc ? nc->casetype : DEFAULT_NUMERIC_CASE;
+
+    int32_t sci_e = exp + digits - 1;
+    int int_digits = 1;
+    if (form == NUMERIC_FORM_ENGINEERING && sci_e != 0) {
+        int32_t adj;
+        if (sci_e < 0) {
+            adj = (-sci_e) % 3;
+            if (adj != 0) adj = 3 - adj;
+        } else {
+            adj = sci_e % 3;
+        }
+        sci_e -= adj;
+        int_digits += (int)adj;
+    }
+
+    if (neg) *out++ = '-';
+    if (int_digits < digits) {
+        memcpy(out, dig, (size_t)int_digits);
+        out += int_digits;
+        *out++ = '.';
+        size_t rem = (size_t)(digits - int_digits);
+        memcpy(out, dig + int_digits, rem);
+        out += rem;
+    } else {
+        memcpy(out, dig, (size_t)digits);
+        out += digits;
+        for (int z = digits; z < int_digits; ++z) *out++ = '0';
+    }
+    if (sci_e != 0) {
+        char exp_ch = (casetype == CASE_LOWER) ? 'e' : 'E';
+        out = mc_format_exp_suffix(out, sci_e, exp_ch);
+    }
+    *out = '\0';
+    return (size_t)(out - string);
+}
+
+/* Single-pass 2-digit-LUT DTOS formatter for Tier-1 inline 62-bit fast decimals. */
 static size_t mc_fast_to_string_len(decplugin *plugin, const decContext *context,
                                     const value *number, char *string) {
     uint64_t c = number->dec_fast_coeff;
@@ -509,7 +1067,6 @@ static size_t mc_fast_to_string_len(decplugin *plugin, const decContext *context
     int32_t precision = context->digits;
     char *out = string;
 
-    /* Ultra-hot path: integer exponent == 0 within active precision. */
     if (exp == 0 && digits <= precision) {
         if (neg) *out++ = '-';
         mc_format_u64_digits(out, c, digits);
@@ -518,9 +1075,6 @@ static size_t mc_fast_to_string_len(decplugin *plugin, const decContext *context
         return (size_t)(out - string);
     }
 
-    /* Equivalent of decNumberNormalize(number, number, context):
-     * 1) Round to context->digits if stored value came from a wider precision.
-     * 2) Strip all trailing zeros (0.00 -> coeff=0, digits=1, exp=0; sign preserved). */
     if (digits > precision) {
         uint64_t rc;
         int rd;
@@ -562,33 +1116,6 @@ static size_t mc_fast_to_string_len(decplugin *plugin, const decContext *context
         *out = '\0';
         return (size_t)(out - string);
     }
-
-    int32_t pre = digits + exp;
-    /* Plain fixed-point fractional format (e.g. 123.45, 0.123456, 0.00000123). */
-    if (exp < 0 && pre >= -5) {
-        char dig[20];
-        mc_format_u64_digits(dig, c, digits);
-        if (neg) *out++ = '-';
-        if (pre > 0) {
-            memcpy(out, dig, (size_t)pre);
-            out += pre;
-            *out++ = '.';
-            size_t rem = (size_t)(digits - pre);
-            memcpy(out, dig + pre, rem);
-            out += rem;
-        } else {
-            *out++ = '0';
-            *out++ = '.';
-            int zeros = -pre;
-            for (int i = 0; i < zeros; ++i) *out++ = '0';
-            memcpy(out, dig, (size_t)digits);
-            out += digits;
-        }
-        *out = '\0';
-        return (size_t)(out - string);
-    }
-
-    /* Simple integer expansion when 0 < exp <= precision - 1 (e.g. 25E+8 -> "2500000000"). */
     if (exp > 0 && exp <= precision - 1) {
         if (neg) *out++ = '-';
         mc_format_u64_digits(out, c, digits);
@@ -599,47 +1126,69 @@ static size_t mc_fast_to_string_len(decplugin *plugin, const decContext *context
         return (size_t)(out - string);
     }
 
-    /* Exponential notation (SCIENTIFIC or ENGINEERING). */
-    const numeric_context *nc = plugin->num_context;
-    numeric_form form = nc ? nc->form : DEFAULT_NUMERIC_FORM;
-    case_type casetype = nc ? nc->casetype : DEFAULT_NUMERIC_CASE;
     char dig[20];
     mc_format_u64_digits(dig, c, digits);
-
-    int32_t sci_e = exp + digits - 1;
-    int int_digits = 1;
-    if (form == NUMERIC_FORM_ENGINEERING && sci_e != 0) {
-        int32_t adj;
-        if (sci_e < 0) {
-            adj = (-sci_e) % 3;
-            if (adj != 0) adj = 3 - adj;
-        } else {
-            adj = sci_e % 3;
-        }
-        sci_e -= adj;
-        int_digits += (int)adj;
-    }
-
-    if (neg) *out++ = '-';
-    if (int_digits < digits) {
-        memcpy(out, dig, (size_t)int_digits);
-        out += int_digits;
-        *out++ = '.';
-        size_t rem = (size_t)(digits - int_digits);
-        memcpy(out, dig + int_digits, rem);
-        out += rem;
-    } else {
-        memcpy(out, dig, (size_t)digits);
-        out += digits;
-        for (int z = digits; z < int_digits; ++z) *out++ = '0';
-    }
-    if (sci_e != 0) {
-        char exp_ch = (casetype == CASE_LOWER) ? 'e' : 'E';
-        out = mc_format_exp_suffix(out, sci_e, exp_ch);
-    }
-    *out = '\0';
-    return (size_t)(out - string);
+    return mc_layout_rexx_digits(plugin, dig, digits, exp, neg, precision, string);
 }
+
+#if MC_HAS_UINT128
+/* Multi-limb 62-bit Base-10^18 DTOS formatter for Tier-2 `mc_dec64` values. */
+static int mc_try_dec64_to_string_len(decplugin *plugin, const decContext *context,
+                                      const mc_dec64 *d, char *string, size_t *len_out) {
+    if (d->exponent < -MC_LIMB_SAFE_EXP || d->exponent > MC_LIMB_SAFE_EXP) {
+        return 0;
+    }
+    int neg = (d->bits & DECNEG) != 0u;
+    int32_t exp = d->exponent;
+    int digits = (int)d->digits;
+    int32_t precision = context->digits;
+
+    if (d->nlimbs == 1u && d->limbs[0] == 0ULL) {
+        char *out = string;
+        if (neg) *out++ = '-';
+        *out++ = '0';
+        *out = '\0';
+        *len_out = (size_t)(out - string);
+        return 1;
+    }
+
+    /* Ultra-hot path: exact multi-limb integer within active precision. */
+    if (exp == 0 && digits <= precision) {
+        char *out = string;
+        if (neg) *out++ = '-';
+        mc_format_limbs_digits(out, d->limbs, d->nlimbs, digits);
+        out += digits;
+        *out = '\0';
+        *len_out = (size_t)(out - string);
+        return 1;
+    }
+
+    if (digits > MC_STACK_MAX_DIGITS) {
+        return 0;
+    }
+
+    const uint64_t *limbs_ptr = d->limbs;
+    uint32_t nlimbs = d->nlimbs;
+    uint64_t work_limbs[MC_STACK_LIMBS];
+    if (digits > precision) {
+        memcpy(work_limbs, d->limbs, (size_t)nlimbs * sizeof(uint64_t));
+        mc_limbs_round_inplace(work_limbs, &nlimbs, digits, (int)precision,
+                               context->round == DEC_ROUND_HALF_EVEN, &exp);
+        digits = (int)precision;
+        limbs_ptr = work_limbs;
+        if (exp < -MC_LIMB_SAFE_EXP || exp > MC_LIMB_SAFE_EXP) return 0;
+    }
+
+    char dig[MC_STACK_MAX_DIGITS + 8];
+    mc_format_limbs_digits(dig, limbs_ptr, nlimbs, digits);
+    while (digits > 1 && dig[digits - 1] == '0') {
+        digits--;
+        exp++;
+    }
+    *len_out = mc_layout_rexx_digits(plugin, dig, digits, exp, neg, precision, string);
+    return 1;
+}
+#endif
 
 static size_t decNumberToCREXXString_len(decplugin *plugin, decContext *context,
                                          decNumber *number, char *buffer) {
@@ -666,11 +1215,9 @@ static size_t decNumberToCREXXString_len(decplugin *plugin, decContext *context,
 
     if (exponent >= LOWER_THRESHOLD && exponent <= upper_threshold) {
         if (exponent <= 0) {
-            /* pre = digits + exponent >= -4 >= -5: decNumberToString directly emits plain fixed-point! */
             decNumberToString(number, buffer);
             return strlen(buffer);
         } else {
-            /* 0 < exponent <= precision - 1: emit pure integer digits + `exponent` trailing zeros! */
             int32_t saved_exp = number->exponent;
             number->exponent = 0;
             decNumberToString(number, buffer);
@@ -702,13 +1249,31 @@ static size_t decNumberToCREXXString_len(decplugin *plugin, decContext *context,
     return (size_t)(p - buffer);
 }
 
-/* Single-scan ASCII parser into inline 62-bit fast decimal for context->digits <= 18.
- * Returns 1 on fast parse success, 0 to fall back to decNumberFromString (for >19 sig digits,
- * extreme exponents, NaN/Inf, or syntax errors). */
-static inline int mc_try_fast_parse_value(const decContext *context, const char *str,
-                                          value *result) {
+static inline uint64_t mc_pack_digits_u64(const uint8_t *d, int len) {
+    uint64_t v = 0ULL;
+    int i = 0;
+    for (; i + 4 <= len; i += 4) {
+        uint32_t c4 = (uint32_t)d[i] * 1000u + (uint32_t)d[i + 1] * 100u +
+                      (uint32_t)d[i + 2] * 10u + (uint32_t)d[i + 3];
+        v = v * 10000ULL + (uint64_t)c4;
+    }
+    for (; i < len; ++i) {
+        v = v * 10ULL + (uint64_t)d[i];
+    }
+    return v;
+}
+
+/*
+ * Single-scan ASCII parser into Base-10^18 limbs (`limbs_buf[0..MC_STACK_LIMBS-1]`)
+ * for up to `MC_STACK_MAX_DIGITS` (240) significant digits and ANY context->digits!
+ * Keeps `<= 18` significant-digit inputs in a single 64-bit integer register with
+ * zero buffer traffic. Returns 1 on success, 0 to fall back to decNumberFromString.
+ */
+static int mc_try_parse_to_view(const decContext *context, const char *str,
+                                mc_view *out_view, uint64_t *limbs_buf) {
+    if (!str) return 0;
     int p = (int)context->digits;
-    if (p > MC_FAST_MAX_DIGITS || !str) return 0;
+    if (p < 1) return 0;
 
     const unsigned char *s = (const unsigned char *)str;
     int neg = 0;
@@ -725,21 +1290,36 @@ static inline int mc_try_fast_parse_value(const decContext *context, const char 
     int frac_digits = 0;
     int seen_dot = 0;
     int has_digit = 0;
+    uint8_t d_buf[MC_STACK_MAX_DIGITS];
 
     for (;; s++) {
         unsigned int d = (unsigned int)(*s) - (unsigned int)'0';
         if (d <= 9u) {
             has_digit = 1;
-            if (seen_dot) frac_digits++;
-            if (coeff == 0ULL && d == 0u) {
+            if (seen_dot) {
+                if (frac_digits > MC_LIMB_SAFE_EXP) return 0;
+                frac_digits++;
+            }
+            if (sig_digits == 0 && d == 0u) {
                 continue;
             }
-            if (sig_digits >= 19) {
-                /* Fall back to decNumberFromString for 20+ significant-digit inputs. */
+            if (sig_digits < MC_FAST_MAX_DIGITS) {
+                coeff = coeff * 10ULL + (uint64_t)d;
+                sig_digits++;
+                continue;
+            }
+            if (sig_digits == MC_FAST_MAX_DIGITS) {
+                /* Spill first 18 digits into d_buf[0..17] on 19th significant digit. */
+                uint64_t tmp = coeff;
+                for (int k = MC_FAST_MAX_DIGITS - 1; k >= 0; --k) {
+                    uint64_t q = tmp / 10ULL;
+                    d_buf[k] = (uint8_t)(tmp - q * 10ULL);
+                    tmp = q;
+                }
+            } else if (sig_digits >= MC_STACK_MAX_DIGITS) {
                 return 0;
             }
-            coeff = coeff * 10ULL + (uint64_t)d;
-            sig_digits++;
+            d_buf[sig_digits++] = (uint8_t)d;
             continue;
         }
         if (*s == '.' && !seen_dot) {
@@ -751,7 +1331,7 @@ static inline int mc_try_fast_parse_value(const decContext *context, const char 
 
     if (!has_digit) return 0;
 
-    int32_t exp_val = 0;
+    int64_t exp_val = 0;
     if (*s != '\0') {
         if (*s != 'e' && *s != 'E') return 0;
         s++;
@@ -765,54 +1345,126 @@ static inline int mc_try_fast_parse_value(const decContext *context, const char 
         unsigned int ed = (unsigned int)(*s) - (unsigned int)'0';
         if (ed > 9u) return 0;
         do {
-            if (exp_val <= 20000) {
-                exp_val = exp_val * 10 + (int32_t)ed;
+            if (exp_val <= MC_LIMB_SAFE_EXP) {
+                exp_val = exp_val * 10 + (int64_t)ed;
             }
             s++;
             ed = (unsigned int)(*s) - (unsigned int)'0';
         } while (ed <= 9u);
         if (*s != '\0') return 0;
-        if (exp_val > 20000) return 0;
+        if (exp_val > MC_LIMB_SAFE_EXP) return 0;
         if (nege) exp_val = -exp_val;
     }
 
-    if (frac_digits > 20000) return 0;
-    int32_t final_exp = exp_val - (int32_t)frac_digits;
-    if (final_exp < -MC_FAST_SAFE_EXP || final_exp > MC_FAST_SAFE_EXP) return 0;
+    int64_t final_exp64 = exp_val - (int64_t)frac_digits;
+    if (final_exp64 < -MC_LIMB_SAFE_EXP || final_exp64 > MC_LIMB_SAFE_EXP) return 0;
+    int32_t final_exp = (int32_t)final_exp64;
 
-    if (coeff == 0ULL) {
-        mc_store_fast(result, 0ULL, final_exp, 1, neg);
+    out_view->bits = neg ? DECNEG : 0u;
+    out_view->valid = 1u;
+
+    /* Zero value */
+    if (sig_digits == 0) {
+        limbs_buf[0] = 0ULL;
+        out_view->limbs = limbs_buf;
+        out_view->nlimbs = 1u;
+        out_view->digits = 1;
+        out_view->exponent = final_exp;
         return 1;
     }
-    if (sig_digits <= p) {
-        mc_store_fast(result, coeff, final_exp, sig_digits, neg);
+
+    /* Fast 1-limb path: 1..18 significant digits */
+    if (sig_digits <= MC_FAST_MAX_DIGITS) {
+        if (sig_digits <= p) {
+            limbs_buf[0] = coeff;
+            out_view->limbs = limbs_buf;
+            out_view->nlimbs = 1u;
+            out_view->digits = sig_digits;
+            out_view->exponent = final_exp;
+            return 1;
+        }
+        uint64_t rc;
+        int rd;
+        int32_t re;
+        mc_round_u64(coeff, sig_digits, p, context->round == DEC_ROUND_HALF_EVEN,
+                     final_exp, &rc, &rd, &re);
+        if (re < -MC_LIMB_SAFE_EXP || re > MC_LIMB_SAFE_EXP) return 0;
+        limbs_buf[0] = rc;
+        out_view->limbs = limbs_buf;
+        out_view->nlimbs = 1u;
+        out_view->digits = rd;
+        out_view->exponent = re;
         return 1;
     }
-    uint64_t rc;
-    int rd;
-    int32_t re;
-    mc_round_u64(coeff, sig_digits, p, context->round == DEC_ROUND_HALF_EVEN,
-                 final_exp, &rc, &rd, &re);
-    if (re < -MC_FAST_SAFE_EXP || re > MC_FAST_SAFE_EXP) return 0;
-    mc_store_fast(result, rc, re, rd, neg);
+
+#if MC_HAS_UINT128
+    /* Multi-limb path: 19..240 significant digits in d_buf[0..sig_digits-1] */
+    int kept = (sig_digits <= p) ? sig_digits : p;
+    if (sig_digits > p) {
+        final_exp += (sig_digits - p);
+        if (final_exp > MC_LIMB_SAFE_EXP) return 0;
+    }
+    uint32_t nlimbs = (uint32_t)((kept + MC_LIMB_DIGITS - 1) / MC_LIMB_DIGITS);
+    int pos = kept;
+    for (uint32_t i = 0u; i < nlimbs; ++i) {
+        int chunk = (pos >= MC_LIMB_DIGITS) ? MC_LIMB_DIGITS : pos;
+        pos -= chunk;
+        limbs_buf[i] = mc_pack_digits_u64(d_buf + pos, chunk);
+    }
+
+    if (sig_digits > p) {
+        uint8_t guard = d_buf[p];
+        int sticky = 0;
+        for (int j = p + 1; j < sig_digits; ++j) {
+            if (d_buf[j] != 0u) {
+                sticky = 1;
+                break;
+            }
+        }
+        int half_even = (context->round == DEC_ROUND_HALF_EVEN);
+        int rup = half_even
+            ? (guard > 5u || (guard == 5u && (sticky || (limbs_buf[0] & 1ULL) != 0ULL)))
+            : (guard >= 5u);
+        if (rup) {
+            mc_limbs_inc_rounded(limbs_buf, nlimbs, p, &final_exp);
+            if (final_exp > MC_LIMB_SAFE_EXP) return 0;
+        }
+    }
+
+    out_view->limbs = limbs_buf;
+    out_view->nlimbs = nlimbs;
+    out_view->digits = kept;
+    out_view->exponent = final_exp;
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+static inline int mc_try_parse_value(decplugin *plugin, const decContext *context,
+                                     const char *str, value *result) {
+    mc_view v;
+    uint64_t limbs_buf[MC_STACK_LIMBS];
+    if (!mc_try_parse_to_view(context, str, &v, limbs_buf)) {
+        return 0;
+    }
+    mc_store_limbs(plugin, result, v.limbs, v.nlimbs, v.digits, v.exponent,
+                   (v.bits & DECNEG) != 0u);
     return 1;
 }
 
 static void decimalFromString_impl(decplugin *plugin, decContext *context,
                                    value *result, const char *string) {
-    if (mc_try_fast_parse_value(context, string, result)) {
+    if (mc_try_parse_value(plugin, context, string, result)) {
         clear_signal_fast(plugin);
         return;
     }
-    if (context->digits <= MC_FAST_MAX_DIGITS) {
-        decNumber stack_dn;
-        decNumberFromString(&stack_dn, string, context);
-        mc_store_decNumber(plugin, result, &stack_dn);
-        check_signal_fast(plugin, context);
-        return;
-    }
-    EnsureCapacity(plugin, result, (size_t)context->digits);
-    decNumberFromString(result->decimal_value, string, context);
+    decNumber stack_dn;
+    size_t req_digits = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *dn = mc_alloc_decNumber(req_digits, &stack_dn);
+    decNumberFromString(dn, string, context);
+    mc_store_decNumber(plugin, result, dn);
+    if (dn != &stack_dn) free(dn);
     check_signal_fast(plugin, context);
 }
 
@@ -832,29 +1484,36 @@ static size_t decimalToString_impl(decplugin *plugin, decContext *context,
         return mc_fast_to_string_len(plugin, context, number, string);
     }
 
-    decNumber *dn;
-    size_t len;
-    if (number->decimal_value && rxvm_value_heap_decimal_length(number) != 0u) {
-        dn = (decNumber *)number->decimal_value;
-    } else {
+    if (!number->decimal_value || rxvm_value_heap_decimal_length(number) < offsetof(mc_dec64, limbs) + sizeof(uint64_t)) {
         memcpy(string, "nan", 4);
         return 3u;
     }
 
-    if (decNumberIsInfinite(dn)) {
-        if (dn->bits & DECNEG) {
+    const mc_dec64 *d = (const mc_dec64 *)number->decimal_value;
+    if (d->bits & DECINF) {
+        if (d->bits & DECNEG) {
             memcpy(string, "-inf", 5);
-            len = 4u;
-        } else {
-            memcpy(string, "inf", 4);
-            len = 3u;
+            return 4u;
         }
-    } else if (decNumberIsNaN(dn)) {
-        memcpy(string, "nan", 4);
-        len = 3u;
-    } else {
-        len = decNumberToCREXXString_len(plugin, context, dn, string);
+        memcpy(string, "inf", 4);
+        return 3u;
     }
+    if (d->bits & (DECNAN | DECSNAN)) {
+        memcpy(string, "nan", 4);
+        return 3u;
+    }
+
+#if MC_HAS_UINT128
+    size_t fast_len = 0u;
+    if (mc_try_dec64_to_string_len(plugin, context, d, string, &fast_len)) {
+        return fast_len;
+    }
+#endif
+
+    decNumber stack_dn;
+    decNumber *dn = mc_get_decNumber_alloc(number, &stack_dn);
+    size_t len = decNumberToCREXXString_len(plugin, context, dn, string);
+    if (dn != &stack_dn) free(dn);
     context->status = 0;
     clear_signal_fast(plugin);
     return len;
@@ -880,9 +1539,12 @@ static inline void decimalFromInt_impl(decplugin *plugin, decContext *context,
         mc_store_fast(result, mag, 0, digits, val < 0);
         return;
     }
-    EnsureCapacity(plugin, result, 20u);
-    decNumberFromInt64(result->decimal_value, val);
-    context->status = 0;
+    /* 19-digit signed 64-bit integer (10^18 .. 9,223,372,036,854,775,808): 2 Base-10^18 limbs */
+    uint64_t limbs[2];
+    uint64_t hi = mag / MC_LIMB_RADIX;
+    limbs[0] = mag - hi * MC_LIMB_RADIX;
+    limbs[1] = hi;
+    mc_store_limbs(plugin, result, limbs, 2u, 19, 0, val < 0);
 }
 
 static void decimalFromInt(decplugin *plugin, value *result, const rxinteger val) {
@@ -947,9 +1609,35 @@ static inline void decimalToInt_impl(decplugin *plugin, decContext *context,
             return;
         }
     }
+
+    /* Fast path for 19-digit integer Tier-2 `mc_dec64` (exponent == 0, nlimbs == 2) */
+    if (number->decimal_value && rxvm_value_heap_decimal_length(number) >= offsetof(mc_dec64, limbs) + 2u * sizeof(uint64_t)) {
+        const mc_dec64 *d64 = (const mc_dec64 *)number->decimal_value;
+        if (!(d64->bits & DECSPECIAL) && d64->exponent == 0 && d64->nlimbs == 2u && d64->digits == 19) {
+            uint64_t total = d64->limbs[1] * MC_LIMB_RADIX + d64->limbs[0];
+            int neg = (d64->bits & DECNEG) != 0u;
+            clear_signal_fast(plugin);
+            if (!neg && total <= (uint64_t)INT64_MAX) {
+                *integer = (rxinteger)total;
+                return;
+            }
+            if (neg && total <= (uint64_t)INT64_MAX + 1ULL) {
+                *integer = (total == (uint64_t)INT64_MAX + 1ULL)
+                    ? (rxinteger)INT64_MIN
+                    : -(rxinteger)total;
+                return;
+            }
+            *integer = 0;
+            context->status |= DEC_Invalid_operation;
+            check_signal_fast(plugin, context);
+            return;
+        }
+    }
+
     decNumber stack_buf;
-    const decNumber *dn = mc_get_decNumber(number, &stack_buf);
+    decNumber *dn = mc_get_decNumber_alloc(number, &stack_buf);
     *integer = decNumberToInt64(dn, context);
+    if (dn != &stack_buf) free(dn);
     check_signal_fast(plugin, context);
 }
 
@@ -966,20 +1654,13 @@ static void decimalFromDouble_impl(decplugin *plugin, decContext *context,
     char buffer[32];
 
     if (isnan(input)) {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumber *dn = result->decimal_value;
-        decNumberZero(dn);
-        dn->bits |= DECNAN;
+        mc_store_special(plugin, result, DECNAN);
         clear_signal_fast(plugin);
         return;
     }
 
     if (isinf(input)) {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumber *dn = result->decimal_value;
-        decNumberZero(dn);
-        dn->bits |= DECINF;
-        if (signbit(input)) dn->bits |= DECNEG;
+        mc_store_special(plugin, result, (uint8_t)(DECINF | (signbit(input) ? DECNEG : 0u)));
         clear_signal_fast(plugin);
         return;
     }
@@ -1013,7 +1694,6 @@ static void decimalToDouble_impl(decplugin *plugin, decContext *context,
             *result = neg ? -0.0 : 0.0;
             return;
         }
-        /* Exact IEEE-754 double fast path when both significand (<= 2^53) and 10^|e| (<= 10^22) are exact in double. */
         if (c <= 9007199254740992ULL && e >= -22 && e <= 22) {
             static const double POW10_F64[23] = {
                 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
@@ -1026,35 +1706,36 @@ static void decimalToDouble_impl(decplugin *plugin, decContext *context,
         }
     }
 
-    char stack_buf[96];
-    decNumber fast_dn;
-    const decNumber *dn = mc_get_decNumber(input, &fast_dn);
-
-    if (dn->bits & DECNAN) {
+    mc_view v;
+    mc_unpack_value(input, &v);
+    if (v.bits & (DECNAN | DECSNAN)) {
         *result = NAN;
         clear_signal_fast(plugin);
         return;
     }
-
-    if (dn->bits & DECINF) {
-        *result = (dn->bits & DECNEG) ? -INFINITY : INFINITY;
+    if (v.bits & DECINF) {
+        *result = (v.bits & DECNEG) ? -INFINITY : INFINITY;
+        clear_signal_fast(plugin);
+        return;
+    }
+    if (v.nlimbs == 1u && v.limbs[0] == 0ULL) {
+        *result = (v.bits & DECNEG) ? -0.0 : 0.0;
         clear_signal_fast(plugin);
         return;
     }
 
-    if (decNumberIsZero(dn)) {
-        *result = (dn->bits & DECNEG) ? -0.0 : 0.0;
-        clear_signal_fast(plugin);
-        return;
-    }
-
+    char stack_buf[128];
+    decNumber stack_dn;
+    decNumber *dn = mc_view_to_decNumber(&v, &stack_dn);
     size_t bufferSize = required_string_size_ctx(context, input);
     char *buffer = (bufferSize <= sizeof(stack_buf)) ? stack_buf : (char *)malloc(bufferSize);
     if (buffer == NULL) {
+        if (dn != &stack_dn) free(dn);
         RX_PANIC_OOM("malloc mc_decimal double conversion buffer", bufferSize, "decimal value");
     }
 
     decNumberToString(dn, buffer);
+    if (dn != &stack_dn) free(dn);
     *result = strtod(buffer, NULL);
     if (buffer != stack_buf) free(buffer);
     check_signal_fast(plugin, context);
@@ -1070,20 +1751,13 @@ void rxvm_mc_to_double(decplugin *plugin, const value *input, double *result) {
 
 static inline decNumber *mc_parse_literal(decContext *context, const char *lit,
                                           decNumber *local_buf) {
-    size_t digits = (size_t)context->digits;
-    decNumber *dn = (digits <= DECNUMDIGITS)
-        ? local_buf
-        : (decNumber *)malloc(getRequiredDecNumberSize(digits));
-    if (!dn) {
-        RX_PANIC_OOM("malloc mc_decimal literal buffer",
-                     getRequiredDecNumberSize(digits), "decimal literal");
-    }
+    size_t digits = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *dn = mc_alloc_decNumber(digits, local_buf);
     decNumberFromString(dn, lit, context);
     return dn;
 }
 
-/* Fast 62-bit inline DADD / DSUB for p = context->digits <= 18.
- * Returns 1 if handled entirely inline, 0 to fall back to decNumber. */
+/* Tier-1 fast 62-bit inline DADD / DSUB for p = context->digits <= 18. */
 static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *context,
                                       value *result, const value *op1, const value *op2,
                                       int negate_op2) {
@@ -1104,7 +1778,6 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
     int s2 = ((op2->dec_fast_flags & RXVM_DEC_FAST_NEG) != 0u) ^ negate_op2;
     int half_even = (context->round == DEC_ROUND_HALF_EVEN);
 
-    /* Fast path 1: equal exponents (integers, fixed-point decimals). */
     if (e1 == e2) {
         clear_signal_fast(plugin);
         if (s1 == s2) {
@@ -1124,14 +1797,11 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
             return 1;
         } else {
             if (c1 == c2) {
-                /* x - x == +0 under HALF_EVEN and HALF_UP */
                 mc_store_fast(result, 0ULL, e1, 1, 0);
                 return 1;
             }
-            uint64_t diff;
-            int rs;
-            if (c1 > c2) { diff = c1 - c2; rs = s1; }
-            else         { diff = c2 - c1; rs = s2; }
+            uint64_t diff = (c1 > c2) ? (c1 - c2) : (c2 - c1);
+            int rs = (c1 > c2) ? s1 : s2;
             int d = mc_count_digits_u64(diff);
             if (d <= p) {
                 mc_store_fast(result, diff, e1, d, rs);
@@ -1144,7 +1814,6 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
         }
     }
 
-    /* Fast path 2: zero operand with distinct exponents (exact GDA quantum rule). */
     if (c1 == 0ULL || c2 == 0ULL) {
         if (c1 == 0ULL && c2 == 0ULL) {
             clear_signal_fast(plugin);
@@ -1174,7 +1843,6 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
     }
 
 #if MC_HAS_UINT128
-    /* Fast path 3: 1 <= |e1 - e2| <= 19 exact 128-bit alignment. */
     int d1 = (int)op1->dec_fast_digits;
     int d2 = (int)op2->dec_fast_digits;
     if (e1 < e2) {
@@ -1186,7 +1854,6 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
     int32_t delta = e1 - e2;
     if (delta <= 19) {
         clear_signal_fast(plugin);
-        /* If d1 + delta <= 18, scaled c1 fits in 64 bits too! */
         if (d1 + delta <= 18) {
             uint64_t a = c1 * MC_POW10_U64[delta];
             if (s1 == s2) {
@@ -1248,106 +1915,299 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
     return 0;
 }
 
+#if MC_HAS_UINT128
+/* Tier-2 multi-limb 62-bit Base-10^18 DADD / DSUB for arbitrary precision up to 240 digits. */
+static int mc_try_add_sub_views(decplugin *plugin, const decContext *context,
+                                value *result, const mc_view *v1, const mc_view *v2,
+                                int negate_op2) {
+    if ((v1->bits | v2->bits) & DECSPECIAL) return 0;
+    int p = (int)context->digits;
+    if (p < 1 || p > MC_STACK_MAX_DIGITS) return 0;
+    if (v1->digits > MC_STACK_MAX_DIGITS || v2->digits > MC_STACK_MAX_DIGITS) return 0;
+
+    int32_t e1 = v1->exponent;
+    int32_t e2 = v2->exponent;
+    if (e1 < -MC_LIMB_SAFE_EXP || e1 > MC_LIMB_SAFE_EXP ||
+        e2 < -MC_LIMB_SAFE_EXP || e2 > MC_LIMB_SAFE_EXP) {
+        return 0;
+    }
+
+    int s1 = (v1->bits & DECNEG) != 0u;
+    int s2 = ((v2->bits & DECNEG) != 0u) ^ negate_op2;
+    int z1 = (v1->nlimbs == 1u && v1->limbs[0] == 0ULL);
+    int z2 = (v2->nlimbs == 1u && v2->limbs[0] == 0ULL);
+    int half_even = (context->round == DEC_ROUND_HALF_EVEN);
+
+    if (z1 || z2) {
+        if (z1 && z2) {
+            uint64_t z = 0ULL;
+            clear_signal_fast(plugin);
+            mc_store_limbs(plugin, result, &z, 1u, 1, (e1 < e2 ? e1 : e2), (s1 && s2) ? 1 : 0);
+            return 1;
+        }
+        const mc_view *nz = !z1 ? v1 : v2;
+        int s = !z1 ? s1 : s2;
+        int32_t ce = nz->exponent;
+        int32_t ze = !z1 ? e2 : e1;
+        int d = (int)nz->digits;
+        uint32_t nl = nz->nlimbs;
+        uint64_t work[MC_STACK_LIMBS];
+        memcpy(work, nz->limbs, (size_t)nl * sizeof(uint64_t));
+        if (d > p) {
+            mc_limbs_round_inplace(work, &nl, d, p, half_even, &ce);
+            d = p;
+        }
+        if (ze < ce && d < p) {
+            int64_t pad64 = (int64_t)ce - (int64_t)ze;
+            int pad = (pad64 > (int64_t)(p - d)) ? (p - d) : (int)pad64;
+            nl = mc_limbs_scale_pow10(work, work, nl, pad);
+            d += pad;
+            ce -= pad;
+        }
+        if (ce < -MC_LIMB_SAFE_EXP || ce > MC_LIMB_SAFE_EXP) return 0;
+        clear_signal_fast(plugin);
+        mc_store_limbs(plugin, result, work, nl, d, ce, s);
+        return 1;
+    }
+
+    const uint64_t *a = v1->limbs;
+    uint32_t na = v1->nlimbs;
+    int da = (int)v1->digits;
+    int sa = s1;
+    int32_t ea = e1;
+
+    const uint64_t *b = v2->limbs;
+    uint32_t nb = v2->nlimbs;
+    int sb = s2;
+    int32_t eb = e2;
+
+    if (ea < eb) {
+        const uint64_t *tl = a; a = b; b = tl;
+        uint32_t tn = na; na = nb; nb = tn;
+        da = (int)v2->digits;
+        int ts = sa; sa = sb; sb = ts;
+        int32_t te = ea; ea = eb; eb = te;
+    }
+
+    int64_t delta64 = (int64_t)ea - (int64_t)eb;
+    if ((int64_t)da + delta64 > (int64_t)(MC_STACK_MAX_DIGITS + 12)) {
+        return 0;
+    }
+
+    uint64_t a_scaled[MC_STACK_LIMBS];
+    if (delta64 > 0) {
+        na = mc_limbs_scale_pow10(a_scaled, a, na, (int)delta64);
+        a = a_scaled;
+    }
+
+    uint64_t out[MC_STACK_LIMBS];
+    uint32_t nout;
+    int rs;
+
+    if (sa == sb) {
+        rs = sa;
+        uint32_t nmax = (na > nb) ? na : nb;
+        uint64_t carry = 0ULL;
+        for (uint32_t i = 0u; i < nmax; ++i) {
+            uint64_t av = (i < na) ? a[i] : 0ULL;
+            uint64_t bv = (i < nb) ? b[i] : 0ULL;
+            uint64_t sum = av + bv + carry;
+            if (sum >= MC_LIMB_RADIX) {
+                sum -= MC_LIMB_RADIX;
+                carry = 1ULL;
+            } else {
+                carry = 0ULL;
+            }
+            out[i] = sum;
+        }
+        nout = nmax;
+        if (carry) {
+            out[nout++] = carry;
+        }
+    } else {
+        int cmp = 0;
+        if (na != nb) {
+            cmp = (na > nb) ? 1 : -1;
+        } else {
+            for (uint32_t idx = na; idx > 0u; --idx) {
+                if (a[idx - 1u] != b[idx - 1u]) {
+                    cmp = (a[idx - 1u] > b[idx - 1u]) ? 1 : -1;
+                    break;
+                }
+            }
+        }
+        if (cmp == 0) {
+            uint64_t z = 0ULL;
+            clear_signal_fast(plugin);
+            mc_store_limbs(plugin, result, &z, 1u, 1, eb, 0);
+            return 1;
+        }
+        const uint64_t *hi = (cmp > 0) ? a : b;
+        uint32_t nhi = (cmp > 0) ? na : nb;
+        const uint64_t *lo = (cmp > 0) ? b : a;
+        uint32_t nlo = (cmp > 0) ? nb : na;
+        rs = (cmp > 0) ? sa : sb;
+
+        uint64_t borrow = 0ULL;
+        for (uint32_t i = 0u; i < nhi; ++i) {
+            uint64_t hv = hi[i];
+            uint64_t lv = (i < nlo) ? lo[i] : 0ULL;
+            uint64_t sub = lv + borrow;
+            if (hv < sub) {
+                out[i] = (hv + MC_LIMB_RADIX) - sub;
+                borrow = 1ULL;
+            } else {
+                out[i] = hv - sub;
+                borrow = 0ULL;
+            }
+        }
+        nout = nhi;
+        while (nout > 1u && out[nout - 1u] == 0ULL) {
+            nout--;
+        }
+    }
+
+    int dout = mc_limbs_count_digits(out, nout);
+    int32_t eout = eb;
+    if (dout > p) {
+        mc_limbs_round_inplace(out, &nout, dout, p, half_even, &eout);
+        dout = p;
+        if (eout > MC_LIMB_SAFE_EXP) return 0;
+    }
+    clear_signal_fast(plugin);
+    mc_store_limbs(plugin, result, out, nout, dout, eout, rs);
+    return 1;
+}
+#endif
+
 static void decimalAdd_slow(decplugin *plugin, decContext *context,
                             value *result, const value *op1, const value *op2) {
     decNumber b1, b2, br;
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    const decNumber *rhs = mc_get_decNumber(op2, &b2);
-    if (context->digits <= DECNUMDIGITS) {
-        decNumberAdd(&br, lhs, rhs, context);
-        mc_store_decNumber(plugin, result, &br);
-    } else {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumberAdd(result->decimal_value, lhs, rhs, context);
-    }
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberAdd(res, lhs, rhs, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (rhs != &b2) free(rhs);
+    if (lhs != &b1) free(lhs);
     check_signal_fast(plugin, context);
 }
 
 static void decimalSub_slow(decplugin *plugin, decContext *context,
                             value *result, const value *op1, const value *op2) {
     decNumber b1, b2, br;
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    const decNumber *rhs = mc_get_decNumber(op2, &b2);
-    if (context->digits <= DECNUMDIGITS) {
-        decNumberSubtract(&br, lhs, rhs, context);
-        mc_store_decNumber(plugin, result, &br);
-    } else {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumberSubtract(result->decimal_value, lhs, rhs, context);
-    }
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberSubtract(res, lhs, rhs, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (rhs != &b2) free(rhs);
+    if (lhs != &b1) free(lhs);
     check_signal_fast(plugin, context);
 }
 
-static void decimalAdd(decplugin *plugin, value *result, const value *op1, const value *op2) {
-    decContext *context = (decContext *)(plugin->base.private_context);
+static inline void decimalAdd_impl(decplugin *plugin, decContext *context,
+                                   value *result, const value *op1, const value *op2) {
     if (mc_try_fast_add_sub(plugin, context, result, op1, op2, 0)) return;
+#if MC_HAS_UINT128
+    mc_view v1, v2;
+    mc_unpack_value(op1, &v1);
+    mc_unpack_value(op2, &v2);
+    if (mc_try_add_sub_views(plugin, context, result, &v1, &v2, 0)) return;
+#endif
     decimalAdd_slow(plugin, context, result, op1, op2);
 }
 
+static inline void decimalSub_impl(decplugin *plugin, decContext *context,
+                                   value *result, const value *op1, const value *op2) {
+    if (mc_try_fast_add_sub(plugin, context, result, op1, op2, 1)) return;
+#if MC_HAS_UINT128
+    mc_view v1, v2;
+    mc_unpack_value(op1, &v1);
+    mc_unpack_value(op2, &v2);
+    if (mc_try_add_sub_views(plugin, context, result, &v1, &v2, 1)) return;
+#endif
+    decimalSub_slow(plugin, context, result, op1, op2);
+}
+
+static void decimalAdd(decplugin *plugin, value *result, const value *op1, const value *op2) {
+    decimalAdd_impl(plugin, (decContext *)plugin->base.private_context, result, op1, op2);
+}
+
 void rxvm_mc_add(decplugin *plugin, value *result, const value *op1, const value *op2) {
-    decContext *context = mc_ensure_synced(plugin);
-    if (mc_try_fast_add_sub(plugin, context, result, op1, op2, 0)) return;
-    decimalAdd_slow(plugin, context, result, op1, op2);
+    decimalAdd_impl(plugin, mc_ensure_synced(plugin), result, op1, op2);
 }
 
 void rxvm_mc_add_lit(decplugin *plugin, value *result, const value *op1, const char *lit) {
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+        if (mc_try_parse_value(plugin, context, lit, &lit_val) &&
             mc_try_fast_add_sub(plugin, context, result, op1, &lit_val, 0)) {
             return;
         }
-        decNumber lit_dn, b1, br;
-        decNumberFromString(&lit_dn, lit, context);
-        const decNumber *lhs = mc_get_decNumber(op1, &b1);
-        decNumberAdd(&br, lhs, &lit_dn, context);
-        mc_store_decNumber(plugin, result, &br);
-        check_signal_fast(plugin, context);
+    }
+#if MC_HAS_UINT128
+    mc_view v1, vlit;
+    uint64_t lit_limbs[MC_STACK_LIMBS];
+    mc_unpack_value(op1, &v1);
+    if (mc_try_parse_to_view(context, lit, &vlit, lit_limbs) &&
+        mc_try_add_sub_views(plugin, context, result, &v1, &vlit, 0)) {
         return;
     }
-    decNumber lit_buf, b1;
+#endif
+    decNumber lit_buf, b1, br;
     decNumber *rhs = mc_parse_literal(context, lit, &lit_buf);
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    EnsureCapacity(plugin, result, (size_t)context->digits);
-    decNumberAdd(result->decimal_value, lhs, rhs, context);
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberAdd(res, lhs, rhs, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (lhs != &b1) free(lhs);
     if (rhs != &lit_buf) free(rhs);
     check_signal_fast(plugin, context);
 }
 
 static void decimalSub(decplugin *plugin, value *result, const value *op1, const value *op2) {
-    decContext *context = (decContext *)(plugin->base.private_context);
-    if (mc_try_fast_add_sub(plugin, context, result, op1, op2, 1)) return;
-    decimalSub_slow(plugin, context, result, op1, op2);
+    decimalSub_impl(plugin, (decContext *)plugin->base.private_context, result, op1, op2);
 }
 
 void rxvm_mc_sub(decplugin *plugin, value *result, const value *op1, const value *op2) {
-    decContext *context = mc_ensure_synced(plugin);
-    if (mc_try_fast_add_sub(plugin, context, result, op1, op2, 1)) return;
-    decimalSub_slow(plugin, context, result, op1, op2);
+    decimalSub_impl(plugin, mc_ensure_synced(plugin), result, op1, op2);
 }
 
 void rxvm_mc_sub_lit(decplugin *plugin, value *result, const value *op1, const char *lit) {
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+        if (mc_try_parse_value(plugin, context, lit, &lit_val) &&
             mc_try_fast_add_sub(plugin, context, result, op1, &lit_val, 1)) {
             return;
         }
-        decNumber lit_dn, b1, br;
-        decNumberFromString(&lit_dn, lit, context);
-        const decNumber *lhs = mc_get_decNumber(op1, &b1);
-        decNumberSubtract(&br, lhs, &lit_dn, context);
-        mc_store_decNumber(plugin, result, &br);
-        check_signal_fast(plugin, context);
+    }
+#if MC_HAS_UINT128
+    mc_view v1, vlit;
+    uint64_t lit_limbs[MC_STACK_LIMBS];
+    mc_unpack_value(op1, &v1);
+    if (mc_try_parse_to_view(context, lit, &vlit, lit_limbs) &&
+        mc_try_add_sub_views(plugin, context, result, &v1, &vlit, 1)) {
         return;
     }
-    decNumber lit_buf, b1;
+#endif
+    decNumber lit_buf, b1, br;
     decNumber *rhs = mc_parse_literal(context, lit, &lit_buf);
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    EnsureCapacity(plugin, result, (size_t)context->digits);
-    decNumberSubtract(result->decimal_value, lhs, rhs, context);
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberSubtract(res, lhs, rhs, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (lhs != &b1) free(lhs);
     if (rhs != &lit_buf) free(rhs);
     check_signal_fast(plugin, context);
 }
@@ -1356,28 +2216,34 @@ void rxvm_mc_rsub_lit(decplugin *plugin, value *result, const char *lit, const v
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+        if (mc_try_parse_value(plugin, context, lit, &lit_val) &&
             mc_try_fast_add_sub(plugin, context, result, &lit_val, op2, 1)) {
             return;
         }
-        decNumber lit_dn, b2, br;
-        decNumberFromString(&lit_dn, lit, context);
-        const decNumber *rhs = mc_get_decNumber(op2, &b2);
-        decNumberSubtract(&br, &lit_dn, rhs, context);
-        mc_store_decNumber(plugin, result, &br);
-        check_signal_fast(plugin, context);
+    }
+#if MC_HAS_UINT128
+    mc_view vlit, v2;
+    uint64_t lit_limbs[MC_STACK_LIMBS];
+    mc_unpack_value(op2, &v2);
+    if (mc_try_parse_to_view(context, lit, &vlit, lit_limbs) &&
+        mc_try_add_sub_views(plugin, context, result, &vlit, &v2, 1)) {
         return;
     }
-    decNumber lit_buf, b2;
+#endif
+    decNumber lit_buf, b2, br;
     decNumber *lhs = mc_parse_literal(context, lit, &lit_buf);
-    const decNumber *rhs = mc_get_decNumber(op2, &b2);
-    EnsureCapacity(plugin, result, (size_t)context->digits);
-    decNumberSubtract(result->decimal_value, lhs, rhs, context);
+    decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberSubtract(res, lhs, rhs, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (rhs != &b2) free(rhs);
     if (lhs != &lit_buf) free(lhs);
     check_signal_fast(plugin, context);
 }
 
-/* Fast 62-bit / 128-bit inline DMULT for p = context->digits <= 18. */
+/* Tier-1 fast 62-bit / 128-bit inline DMULT for p = context->digits <= 18. */
 static inline int mc_try_fast_mul(decplugin *plugin, const decContext *context,
                                   value *result, const value *op1, const value *op2) {
     int p = (int)context->digits;
@@ -1403,7 +2269,6 @@ static inline int mc_try_fast_mul(decplugin *plugin, const decContext *context,
     int d1 = (int)op1->dec_fast_digits;
     int d2 = (int)op2->dec_fast_digits;
     if (d1 + d2 <= 19) {
-        /* 64-bit hardware multiply covers 100% of Classic REXX (9x9 <= 18 digits)! */
         clear_signal_fast(plugin);
         uint64_t prod = c1 * c2;
         int d = d1 + d2 - (prod < MC_POW10_U64[d1 + d2 - 1] ? 1 : 0);
@@ -1418,7 +2283,6 @@ static inline int mc_try_fast_mul(decplugin *plugin, const decContext *context,
     }
 
 #if MC_HAS_UINT128
-    /* 128-bit hardware multiply covers Common REXX (18x18 <= 36 digits)! */
     clear_signal_fast(plugin);
     mc_u128 prod = (mc_u128)c1 * (mc_u128)c2;
     int d = d1 + d2 - (prod < MC_POW10_U128[d1 + d2 - 1] ? 1 : 0);
@@ -1431,59 +2295,163 @@ static inline int mc_try_fast_mul(decplugin *plugin, const decContext *context,
 #endif
 }
 
+#if MC_HAS_UINT128
+/*
+ * Tier-2 multi-limb 62-bit Base-10^18 DMULT using schoolbook 64x64->128 products
+ * and branchless Barrett 10^18 reduction (4 products for 34-digit decimal128 vs
+ * 25 products in DECDPUN=8; 9 products for 50-digit vs 49 in DECDPUN=8).
+ */
+static int mc_try_mul_views(decplugin *plugin, const decContext *context,
+                            value *result, const mc_view *v1, const mc_view *v2) {
+    if ((v1->bits | v2->bits) & DECSPECIAL) return 0;
+    int p = (int)context->digits;
+    if (p < 1 || p > MC_STACK_MAX_DIGITS) return 0;
+    if (v1->nlimbs + v2->nlimbs > MC_STACK_LIMBS) return 0;
+
+    int64_t e64 = (int64_t)v1->exponent + (int64_t)v2->exponent;
+    if (e64 < -MC_LIMB_SAFE_EXP || e64 > MC_LIMB_SAFE_EXP) return 0;
+    int32_t e = (int32_t)e64;
+    int s = ((v1->bits ^ v2->bits) & DECNEG) != 0u;
+
+    if ((v1->nlimbs == 1u && v1->limbs[0] == 0ULL) ||
+        (v2->nlimbs == 1u && v2->limbs[0] == 0ULL)) {
+        uint64_t z = 0ULL;
+        clear_signal_fast(plugin);
+        mc_store_limbs(plugin, result, &z, 1u, 1, e, s);
+        return 1;
+    }
+
+    uint32_t na = v1->nlimbs;
+    uint32_t nb = v2->nlimbs;
+    uint64_t prod[MC_STACK_LIMBS];
+    uint32_t nr;
+
+    /* Fast path for 1x1 -> 1..2 limbs under wide precision (e.g. p = 20, 34, 50). */
+    if (na == 1u && nb == 1u) {
+        int d1 = (int)v1->digits;
+        int d2 = (int)v2->digits;
+        if (d1 + d2 <= 19) {
+            uint64_t p64 = v1->limbs[0] * v2->limbs[0];
+            if (p64 < MC_LIMB_RADIX) {
+                prod[0] = p64;
+                nr = 1u;
+            } else {
+                uint64_t hi = p64 / MC_LIMB_RADIX;
+                prod[0] = p64 - hi * MC_LIMB_RADIX;
+                prod[1] = hi;
+                nr = 2u;
+            }
+        } else {
+            mc_u128 p128 = (mc_u128)v1->limbs[0] * (mc_u128)v2->limbs[0];
+            uint64_t r18;
+            uint64_t q18 = mc_split_u128_1e18(p128, &r18);
+            prod[0] = r18;
+            if (q18 != 0ULL) {
+                prod[1] = q18;
+                nr = 2u;
+            } else {
+                nr = 1u;
+            }
+        }
+    } else {
+        nr = na + nb;
+        memset(prod, 0, (size_t)nr * sizeof(uint64_t));
+        for (uint32_t i = 0u; i < na; ++i) {
+            mc_u128 ai = (mc_u128)v1->limbs[i];
+            uint64_t carry = 0ULL;
+            for (uint32_t j = 0u; j < nb; ++j) {
+                mc_u128 cur = (mc_u128)prod[i + j] + ai * (mc_u128)v2->limbs[j] + (mc_u128)carry;
+                uint64_t rem;
+                carry = mc_split_u128_1e18(cur, &rem);
+                prod[i + j] = rem;
+            }
+            prod[i + nb] = carry;
+        }
+        while (nr > 1u && prod[nr - 1u] == 0ULL) {
+            nr--;
+        }
+    }
+
+    int d = mc_limbs_count_digits(prod, nr);
+    if (d > p) {
+        mc_limbs_round_inplace(prod, &nr, d, p,
+                               context->round == DEC_ROUND_HALF_EVEN, &e);
+        d = p;
+        if (e > MC_LIMB_SAFE_EXP) return 0;
+    }
+    clear_signal_fast(plugin);
+    mc_store_limbs(plugin, result, prod, nr, d, e, s);
+    return 1;
+}
+#endif
+
 static void decimalMul_slow(decplugin *plugin, decContext *context,
                             value *result, const value *op1, const value *op2) {
     decNumber b1, b2, br;
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    const decNumber *rhs = mc_get_decNumber(op2, &b2);
-    if (context->digits <= DECNUMDIGITS) {
-        decNumberMultiply(&br, lhs, rhs, context);
-        mc_store_decNumber(plugin, result, &br);
-    } else {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumberMultiply(result->decimal_value, lhs, rhs, context);
-    }
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberMultiply(res, lhs, rhs, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (rhs != &b2) free(rhs);
+    if (lhs != &b1) free(lhs);
     check_signal_fast(plugin, context);
 }
 
-static void decimalMul(decplugin *plugin, value *result, const value *op1, const value *op2) {
-    decContext *context = (decContext *)(plugin->base.private_context);
+static inline void decimalMul_impl(decplugin *plugin, decContext *context,
+                                   value *result, const value *op1, const value *op2) {
     if (mc_try_fast_mul(plugin, context, result, op1, op2)) return;
+#if MC_HAS_UINT128
+    mc_view v1, v2;
+    mc_unpack_value(op1, &v1);
+    mc_unpack_value(op2, &v2);
+    if (mc_try_mul_views(plugin, context, result, &v1, &v2)) return;
+#endif
     decimalMul_slow(plugin, context, result, op1, op2);
 }
 
+static void decimalMul(decplugin *plugin, value *result, const value *op1, const value *op2) {
+    decimalMul_impl(plugin, (decContext *)plugin->base.private_context, result, op1, op2);
+}
+
 void rxvm_mc_mul(decplugin *plugin, value *result, const value *op1, const value *op2) {
-    decContext *context = mc_ensure_synced(plugin);
-    if (mc_try_fast_mul(plugin, context, result, op1, op2)) return;
-    decimalMul_slow(plugin, context, result, op1, op2);
+    decimalMul_impl(plugin, mc_ensure_synced(plugin), result, op1, op2);
 }
 
 void rxvm_mc_mul_lit(decplugin *plugin, value *result, const value *op1, const char *lit) {
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+        if (mc_try_parse_value(plugin, context, lit, &lit_val) &&
             mc_try_fast_mul(plugin, context, result, op1, &lit_val)) {
             return;
         }
-        decNumber lit_dn, b1, br;
-        decNumberFromString(&lit_dn, lit, context);
-        const decNumber *lhs = mc_get_decNumber(op1, &b1);
-        decNumberMultiply(&br, lhs, &lit_dn, context);
-        mc_store_decNumber(plugin, result, &br);
-        check_signal_fast(plugin, context);
+    }
+#if MC_HAS_UINT128
+    mc_view v1, vlit;
+    uint64_t lit_limbs[MC_STACK_LIMBS];
+    mc_unpack_value(op1, &v1);
+    if (mc_try_parse_to_view(context, lit, &vlit, lit_limbs) &&
+        mc_try_mul_views(plugin, context, result, &v1, &vlit)) {
         return;
     }
-    decNumber lit_buf, b1;
+#endif
+    decNumber lit_buf, b1, br;
     decNumber *rhs = mc_parse_literal(context, lit, &lit_buf);
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    EnsureCapacity(plugin, result, (size_t)context->digits);
-    decNumberMultiply(result->decimal_value, lhs, rhs, context);
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberMultiply(res, lhs, rhs, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (lhs != &b1) free(lhs);
     if (rhs != &lit_buf) free(rhs);
     check_signal_fast(plugin, context);
 }
 
-/* Fast 62-bit / 128-bit inline DDIV for p = context->digits <= 18. */
+/* Tier-1 fast 62-bit / 128-bit inline DDIV for p = context->digits <= 18. */
 static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
                                   value *result, const value *op1, const value *op2) {
     int p = (int)context->digits;
@@ -1491,7 +2459,7 @@ static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
     if (!((op1->dec_fast_flags & op2->dec_fast_flags) & RXVM_DEC_FAST_ACTIVE)) return 0;
 
     uint64_t c2 = op2->dec_fast_coeff;
-    if (c2 == 0ULL) return 0; /* Let decNumberDivide raise exact Division_by_zero / Invalid_operation */
+    if (c2 == 0ULL) return 0;
 
     int32_t e1 = (int32_t)op1->dec_fast_exp;
     int32_t e2 = (int32_t)op2->dec_fast_exp;
@@ -1509,10 +2477,7 @@ static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
     int d1 = (int)op1->dec_fast_digits;
     int d2 = (int)op2->dec_fast_digits;
     int shift = p - d1 + d2;
-    if (shift < 0) {
-        /* Only possible when d1 - d2 > p (wide caller operand into narrow context). */
-        return 0;
-    }
+    if (shift < 0) return 0;
 
     int half_even = (context->round == DEC_ROUND_HALF_EVEN);
     uint64_t q;
@@ -1520,7 +2485,6 @@ static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
     int32_t exp = ideal_exp - shift;
 
     if (p + d2 <= 19 && shift <= 19) {
-        /* Pure 64-bit hardware udiv covers 100% of Classic REXX (DIGITS 9: p+d2 <= 18)! */
         uint64_t n0 = c1 * MC_POW10_U64[shift];
         uint64_t q0 = n0 / c2;
         uint64_t r0 = n0 - q0 * c2;
@@ -1548,7 +2512,7 @@ static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
             if (r0 == 0ULL) {
                 exact = 1;
             } else {
-                uint64_t r2 = r0 << 1; /* Safe: r0 < c2 < 10^18 < 2^60 */
+                uint64_t r2 = r0 << 1;
                 int rup = half_even
                     ? (r2 > c2 || (r2 == c2 && (q & 1ULL) != 0ULL))
                     : (r2 >= c2);
@@ -1565,8 +2529,8 @@ static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
 #if MC_HAS_UINT128
     else if (shift <= 36) {
         mc_u128 n0 = (mc_u128)c1 * MC_POW10_U128[shift];
-        uint64_t q0 = (uint64_t)(n0 / (mc_u128)c2);
-        uint64_t r0 = (uint64_t)(n0 - (mc_u128)q0 * (mc_u128)c2);
+        uint64_t r0;
+        uint64_t q0 = mc_udiv128_by_64(n0, c2, &r0);
 
         if (q0 >= MC_POW10_U64[p]) {
             q = q0 / 10ULL;
@@ -1625,54 +2589,394 @@ static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
     return 1;
 }
 
+#if MC_HAS_UINT128
+/*
+ * Multi-limb Base-10^18 unsigned integer division: `q_out[0..*nq_out-1] = floor(u / v)`,
+ * returning `1` iff `u % v != 0` (sticky bit).
+ *   - `nb == 1`: single-sweep 128-by-64 `mc_udiv128_by_64`.
+ *   - `nb >= 2`: Knuth Algorithm D in Base 10^18.
+ */
+static int mc_limbs_div_knuth(uint64_t *q_out, uint32_t *nq_out,
+                              const uint64_t *u_in, uint32_t nn,
+                              const uint64_t *v_in, uint32_t nb) {
+    if (nb == 1u) {
+        uint64_t b0 = v_in[0];
+        uint64_t rem = 0ULL;
+        if (b0 < (1ULL << 32)) {
+            for (uint32_t idx = nn; idx > 0u; --idx) {
+                uint32_t i = idx - 1u;
+                mc_u128 num = (mc_u128)rem * (mc_u128)MC_LIMB_RADIX + (mc_u128)u_in[i];
+                uint64_t top60 = (uint64_t)(num >> 32);
+                uint64_t q_hi = top60 / b0;
+                uint64_t r_hi = top60 - q_hi * b0;
+                uint64_t low64 = (r_hi << 32) | (uint32_t)num;
+                uint64_t q_lo = low64 / b0;
+                rem = low64 - q_lo * b0;
+                q_out[i] = (q_hi << 32) | q_lo;
+            }
+        } else {
+            for (uint32_t idx = nn; idx > 0u; --idx) {
+                uint32_t i = idx - 1u;
+                q_out[i] = mc_udiv128_by_64((mc_u128)rem * (mc_u128)MC_LIMB_RADIX + (mc_u128)u_in[i],
+                                            b0, &rem);
+            }
+        }
+        uint32_t nq = nn;
+        while (nq > 1u && q_out[nq - 1u] == 0ULL) nq--;
+        *nq_out = nq;
+        return rem != 0ULL;
+    }
+
+    if (nn < nb) {
+        q_out[0] = 0ULL;
+        *nq_out = 1u;
+        for (uint32_t i = 0u; i < nn; ++i) {
+            if (u_in[i] != 0ULL) return 1;
+        }
+        return 0;
+    }
+
+    uint64_t norm = MC_LIMB_RADIX / (v_in[nb - 1u] + 1ULL);
+    uint64_t v[MC_STACK_LIMBS];
+    uint64_t u[MC_STACK_LIMBS + 1];
+
+    uint64_t carry = 0ULL;
+    for (uint32_t i = 0u; i < nb; ++i) {
+        uint64_t r18;
+        carry = mc_split_u128_1e18((mc_u128)v_in[i] * (mc_u128)norm + (mc_u128)carry, &r18);
+        v[i] = r18;
+    }
+    carry = 0ULL;
+    for (uint32_t i = 0u; i < nn; ++i) {
+        uint64_t r18;
+        carry = mc_split_u128_1e18((mc_u128)u_in[i] * (mc_u128)norm + (mc_u128)carry, &r18);
+        u[i] = r18;
+    }
+    u[nn] = carry;
+
+    uint32_t m = nn - nb;
+    for (uint32_t step = m + 1u; step > 0u; --step) {
+        uint32_t j = step - 1u;
+        uint64_t qhat;
+        uint64_t rhat;
+        int check_v2 = 1;
+        if (u[j + nb] == v[nb - 1u]) {
+            qhat = MC_LIMB_RADIX - 1ULL;
+            uint64_t sum = u[j + nb - 1u] + v[nb - 1u];
+            if (sum >= MC_LIMB_RADIX) {
+                check_v2 = 0;
+                rhat = 0ULL;
+            } else {
+                rhat = sum;
+            }
+        } else {
+            qhat = mc_udiv128_by_64((mc_u128)u[j + nb] * (mc_u128)MC_LIMB_RADIX + (mc_u128)u[j + nb - 1u],
+                                    v[nb - 1u], &rhat);
+        }
+        if (check_v2) {
+            while ((mc_u128)qhat * (mc_u128)v[nb - 2u] >
+                   (mc_u128)rhat * (mc_u128)MC_LIMB_RADIX + (mc_u128)u[j + nb - 2u]) {
+                qhat--;
+                rhat += v[nb - 1u];
+                if (rhat >= MC_LIMB_RADIX) break;
+            }
+        }
+
+        uint64_t borrow = 0ULL;
+        for (uint32_t i = 0u; i < nb; ++i) {
+            uint64_t p_lo;
+            uint64_t p_hi = mc_split_u128_1e18((mc_u128)qhat * (mc_u128)v[i] + (mc_u128)borrow, &p_lo);
+            borrow = p_hi;
+            if (u[j + i] < p_lo) {
+                u[j + i] = (u[j + i] + MC_LIMB_RADIX) - p_lo;
+                borrow++;
+            } else {
+                u[j + i] -= p_lo;
+            }
+        }
+        if (u[j + nb] < borrow) {
+            qhat--;
+            uint64_t c2 = 0ULL;
+            for (uint32_t i = 0u; i < nb; ++i) {
+                uint64_t s = u[j + i] + v[i] + c2;
+                if (s >= MC_LIMB_RADIX) {
+                    s -= MC_LIMB_RADIX;
+                    c2 = 1ULL;
+                } else {
+                    c2 = 0ULL;
+                }
+                u[j + i] = s;
+            }
+            u[j + nb] = (u[j + nb] + MC_LIMB_RADIX - borrow + c2) % MC_LIMB_RADIX;
+        } else {
+            u[j + nb] -= borrow;
+        }
+        q_out[j] = qhat;
+    }
+
+    uint32_t nq = m + 1u;
+    while (nq > 1u && q_out[nq - 1u] == 0ULL) nq--;
+    *nq_out = nq;
+    for (uint32_t i = 0u; i < nb; ++i) {
+        if (u[i] != 0ULL) return 1;
+    }
+    return 0;
+}
+
+/* Strip up to `max_strip > 0` trailing decimal zeros from non-zero `limbs[0..*nl_io-1]`. */
+static int mc_limbs_strip_trailing_zeros(uint64_t *limbs, uint32_t *nl_io,
+                                         int digits, int max_strip) {
+    int stripped = 0;
+    while (stripped < max_strip && digits > 1 && limbs[0] == 0ULL) {
+        int step = max_strip - stripped;
+        if (step >= MC_LIMB_DIGITS && digits > MC_LIMB_DIGITS) {
+            uint32_t nl = *nl_io - 1u;
+            memmove(limbs, limbs + 1, (size_t)nl * sizeof(uint64_t));
+            *nl_io = nl;
+            digits -= MC_LIMB_DIGITS;
+            stripped += MC_LIMB_DIGITS;
+        } else {
+            break;
+        }
+    }
+    int rem_cap = max_strip - stripped;
+    if (rem_cap <= 0 || digits <= 1 || (limbs[0] & 1ULL) != 0ULL) {
+        return stripped;
+    }
+    if (rem_cap > digits - 1) rem_cap = digits - 1;
+    if (rem_cap > MC_LIMB_DIGITS) rem_cap = MC_LIMB_DIGITS;
+
+    int tz = 0;
+    uint64_t l0 = limbs[0];
+    if (rem_cap - tz >= 8) {
+        uint64_t q = l0 / 100000000ULL;
+        if (q * 100000000ULL == l0) { l0 = q; tz += 8; }
+    }
+    if (rem_cap - tz >= 8) {
+        uint64_t q = l0 / 100000000ULL;
+        if (q * 100000000ULL == l0) { l0 = q; tz += 8; }
+    }
+    if (rem_cap - tz >= 4) {
+        uint64_t q = l0 / 10000ULL;
+        if (q * 10000ULL == l0) { l0 = q; tz += 4; }
+    }
+    if (rem_cap - tz >= 2) {
+        uint64_t q = l0 / 100ULL;
+        if (q * 100ULL == l0) { l0 = q; tz += 2; }
+    }
+    if (rem_cap - tz >= 1) {
+        uint64_t q = l0 / 10ULL;
+        if (q * 10ULL == l0) { l0 = q; tz += 1; }
+    }
+    if (tz > 0) {
+        uint32_t nl = *nl_io;
+        int out_digits = digits - tz;
+        uint32_t out_limbs = (uint32_t)((out_digits + MC_LIMB_DIGITS - 1) / MC_LIMB_DIGITS);
+        uint64_t div = MC_POW10_U64[tz];
+        uint64_t mul = MC_POW10_U64[MC_LIMB_DIGITS - tz];
+        for (uint32_t i = 0u; i < out_limbs; ++i) {
+            uint64_t lo_part = (i == 0u) ? l0 : (limbs[i] / div);
+            uint64_t hi_part = 0ULL;
+            if (i + 1u < nl) {
+                uint64_t next = limbs[i + 1u];
+                uint64_t nq = next / div;
+                hi_part = (next - nq * div) * mul;
+            }
+            limbs[i] = lo_part + hi_part;
+        }
+        *nl_io = out_limbs;
+        stripped += tz;
+    }
+    return stripped;
+}
+
+/* Tier-2 multi-limb 62-bit Base-10^18 DDIV for arbitrary precision up to 108 digits. */
+static int mc_try_div_views(decplugin *plugin, const decContext *context,
+                            value *result, const mc_view *v1, const mc_view *v2) {
+    if ((v1->bits | v2->bits) & DECSPECIAL) return 0;
+    if (v2->nlimbs == 1u && v2->limbs[0] == 0ULL) return 0; /* Delegate div-by-zero signal */
+
+    int p = (int)context->digits;
+    if (p < 1 || p > 120) return 0;
+
+    int64_t ideal64 = (int64_t)v1->exponent - (int64_t)v2->exponent;
+    if (ideal64 < -MC_LIMB_SAFE_EXP || ideal64 > MC_LIMB_SAFE_EXP) return 0;
+    int32_t ideal_exp = (int32_t)ideal64;
+    int s = ((v1->bits ^ v2->bits) & DECNEG) != 0u;
+
+    if (v1->nlimbs == 1u && v1->limbs[0] == 0ULL) {
+        uint64_t z = 0ULL;
+        clear_signal_fast(plugin);
+        mc_store_limbs(plugin, result, &z, 1u, 1, ideal_exp, s);
+        return 1;
+    }
+
+    int d1 = (int)v1->digits;
+    int d2 = (int)v2->digits;
+
+    /* Exact finite quotient fast path for 1-limb operands under wide precision (p > 18):
+     * finishes in a single 64-bit hardware udiv when the decimal quotient terminates
+     * within 19 scaled digits (e.g. dividing by powers of 2 and 5 such as 2, 4, 8, 5, 25, 3.125). */
+    if (v1->nlimbs == 1u && v2->nlimbs == 1u && d1 <= 19) {
+        int fast_shift = 19 - d1;
+        if (fast_shift <= p - d1 + d2) {
+            uint64_t n64 = v1->limbs[0] * MC_POW10_U64[fast_shift];
+            uint64_t b0 = v2->limbs[0];
+            uint64_t q64 = n64 / b0;
+            if (q64 * b0 == n64) {
+                int dq = mc_count_digits_u64(q64);
+                if (dq <= p) {
+                    int32_t exp = ideal_exp - fast_shift;
+                    while (exp < ideal_exp) {
+                        uint64_t nq = q64 / 10ULL;
+                        if (nq * 10ULL != q64) break;
+                        q64 = nq;
+                        exp++;
+                        dq--;
+                    }
+                    clear_signal_fast(plugin);
+                    mc_store_limbs(plugin, result, &q64, 1u, dq, exp, s);
+                    return 1;
+                }
+            }
+        }
+    }
+
+    int shift_g = (p + 1) - d1 + d2;
+    if (shift_g < 0) return 0;
+    if (d1 + shift_g > MC_STACK_MAX_DIGITS + 18 || v2->nlimbs >= MC_STACK_LIMBS) return 0;
+
+    uint64_t u_scaled[MC_STACK_LIMBS];
+    uint32_t nn = mc_limbs_scale_pow10(u_scaled, v1->limbs, v1->nlimbs, shift_g);
+
+    uint64_t q_limbs[MC_STACK_LIMBS];
+    uint32_t nq = 0u;
+    int r_sticky = mc_limbs_div_knuth(q_limbs, &nq, u_scaled, nn, v2->limbs, v2->nlimbs);
+    int dq0 = mc_limbs_count_digits(q_limbs, nq);
+    int drop = dq0 - p; /* Guaranteed 1 or 2 */
+
+    /* Determine exactness before rounding `q_limbs` from `dq0` down to `p` digits. */
+    int exact;
+    if (drop == 1) {
+        exact = (!r_sticky && (q_limbs[0] % 10ULL) == 0ULL);
+    } else {
+        exact = (!r_sticky && (q_limbs[0] % 100ULL) == 0ULL);
+    }
+
+    int32_t exp = ideal_exp - shift_g;
+    if (r_sticky) {
+        /* Force sticky bit on least-significant dropped digit if non-zero division remainder.
+         * When drop == 1, we cannot perturb guard directly unless we round manually;
+         * do exact 1-or-2 digit shift + guard/sticky round here! */
+        uint32_t out_limbs = (uint32_t)((p + MC_LIMB_DIGITS - 1) / MC_LIMB_DIGITS);
+        uint64_t div = (drop == 1) ? 10ULL : 100ULL;
+        uint64_t mul = (drop == 1) ? MC_POW10_U64[17] : MC_POW10_U64[16];
+        uint64_t l0 = q_limbs[0];
+        uint64_t q0_lo = l0 / div;
+        uint64_t rem = l0 - q0_lo * div;
+        uint32_t guard = (drop == 1) ? (uint32_t)rem : (uint32_t)(rem / 10ULL);
+        int sticky = 1; /* r_sticky == 1 */
+
+        for (uint32_t i = 0u; i < out_limbs; ++i) {
+            uint64_t lo_part = (i == 0u) ? q0_lo : (q_limbs[i] / div);
+            uint64_t hi_part = 0ULL;
+            if (i + 1u < nq) {
+                uint64_t next = q_limbs[i + 1u];
+                uint64_t next_q = next / div;
+                hi_part = (next - next_q * div) * mul;
+            }
+            q_limbs[i] = lo_part + hi_part;
+        }
+        nq = out_limbs;
+        exp += drop;
+        int half_even = (context->round == DEC_ROUND_HALF_EVEN);
+        int rup = half_even
+            ? (guard > 5u || (guard == 5u && (sticky || (q_limbs[0] & 1ULL) != 0ULL)))
+            : (guard >= 5u);
+        if (rup) {
+            mc_limbs_inc_rounded(q_limbs, nq, p, &exp);
+        }
+    } else {
+        mc_limbs_round_inplace(q_limbs, &nq, dq0, p,
+                               context->round == DEC_ROUND_HALF_EVEN, &exp);
+    }
+
+    int digits = p;
+    if (exact && exp < ideal_exp) {
+        int stripped = mc_limbs_strip_trailing_zeros(q_limbs, &nq, digits, ideal_exp - exp);
+        digits -= stripped;
+        exp += stripped;
+    }
+    if (exp < -MC_LIMB_SAFE_EXP || exp > MC_LIMB_SAFE_EXP) return 0;
+
+    clear_signal_fast(plugin);
+    mc_store_limbs(plugin, result, q_limbs, nq, digits, exp, s);
+    return 1;
+}
+#endif
+
 static void decimalDiv_slow(decplugin *plugin, decContext *context,
                             value *result, const value *op1, const value *op2) {
     decNumber b1, b2, br;
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    const decNumber *rhs = mc_get_decNumber(op2, &b2);
-    if (context->digits <= DECNUMDIGITS) {
-        decNumberDivide(&br, lhs, rhs, context);
-        mc_store_decNumber(plugin, result, &br);
-    } else {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumberDivide(result->decimal_value, lhs, rhs, context);
-    }
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberDivide(res, lhs, rhs, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (rhs != &b2) free(rhs);
+    if (lhs != &b1) free(lhs);
     check_signal_fast(plugin, context);
 }
 
-static void decimalDiv(decplugin *plugin, value *result, const value *op1, const value *op2) {
-    decContext *context = (decContext *)(plugin->base.private_context);
+static inline void decimalDiv_impl(decplugin *plugin, decContext *context,
+                                   value *result, const value *op1, const value *op2) {
     if (mc_try_fast_div(plugin, context, result, op1, op2)) return;
+#if MC_HAS_UINT128
+    mc_view v1, v2;
+    mc_unpack_value(op1, &v1);
+    mc_unpack_value(op2, &v2);
+    if (mc_try_div_views(plugin, context, result, &v1, &v2)) return;
+#endif
     decimalDiv_slow(plugin, context, result, op1, op2);
 }
 
+static void decimalDiv(decplugin *plugin, value *result, const value *op1, const value *op2) {
+    decimalDiv_impl(plugin, (decContext *)plugin->base.private_context, result, op1, op2);
+}
+
 void rxvm_mc_div(decplugin *plugin, value *result, const value *op1, const value *op2) {
-    decContext *context = mc_ensure_synced(plugin);
-    if (mc_try_fast_div(plugin, context, result, op1, op2)) return;
-    decimalDiv_slow(plugin, context, result, op1, op2);
+    decimalDiv_impl(plugin, mc_ensure_synced(plugin), result, op1, op2);
 }
 
 void rxvm_mc_div_lit(decplugin *plugin, value *result, const value *op1, const char *lit) {
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+        if (mc_try_parse_value(plugin, context, lit, &lit_val) &&
             mc_try_fast_div(plugin, context, result, op1, &lit_val)) {
             return;
         }
-        decNumber lit_dn, b1, br;
-        decNumberFromString(&lit_dn, lit, context);
-        const decNumber *lhs = mc_get_decNumber(op1, &b1);
-        decNumberDivide(&br, lhs, &lit_dn, context);
-        mc_store_decNumber(plugin, result, &br);
-        check_signal_fast(plugin, context);
+    }
+#if MC_HAS_UINT128
+    mc_view v1, vlit;
+    uint64_t lit_limbs[MC_STACK_LIMBS];
+    mc_unpack_value(op1, &v1);
+    if (mc_try_parse_to_view(context, lit, &vlit, lit_limbs) &&
+        mc_try_div_views(plugin, context, result, &v1, &vlit)) {
         return;
     }
-    decNumber lit_buf, b1;
+#endif
+    decNumber lit_buf, b1, br;
     decNumber *rhs = mc_parse_literal(context, lit, &lit_buf);
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    EnsureCapacity(plugin, result, (size_t)context->digits);
-    decNumberDivide(result->decimal_value, lhs, rhs, context);
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberDivide(res, lhs, rhs, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (lhs != &b1) free(lhs);
     if (rhs != &lit_buf) free(rhs);
     check_signal_fast(plugin, context);
 }
@@ -1681,23 +2985,29 @@ void rxvm_mc_rdiv_lit(decplugin *plugin, value *result, const char *lit, const v
     decContext *context = mc_ensure_synced(plugin);
     if (context->digits <= MC_FAST_MAX_DIGITS) {
         value lit_val = {0};
-        if (mc_try_fast_parse_value(context, lit, &lit_val) &&
+        if (mc_try_parse_value(plugin, context, lit, &lit_val) &&
             mc_try_fast_div(plugin, context, result, &lit_val, op2)) {
             return;
         }
-        decNumber lit_dn, b2, br;
-        decNumberFromString(&lit_dn, lit, context);
-        const decNumber *rhs = mc_get_decNumber(op2, &b2);
-        decNumberDivide(&br, &lit_dn, rhs, context);
-        mc_store_decNumber(plugin, result, &br);
-        check_signal_fast(plugin, context);
+    }
+#if MC_HAS_UINT128
+    mc_view vlit, v2;
+    uint64_t lit_limbs[MC_STACK_LIMBS];
+    mc_unpack_value(op2, &v2);
+    if (mc_try_parse_to_view(context, lit, &vlit, lit_limbs) &&
+        mc_try_div_views(plugin, context, result, &vlit, &v2)) {
         return;
     }
-    decNumber lit_buf, b2;
+#endif
+    decNumber lit_buf, b2, br;
     decNumber *lhs = mc_parse_literal(context, lit, &lit_buf);
-    const decNumber *rhs = mc_get_decNumber(op2, &b2);
-    EnsureCapacity(plugin, result, (size_t)context->digits);
-    decNumberDivide(result->decimal_value, lhs, rhs, context);
+    decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberDivide(res, lhs, rhs, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (rhs != &b2) free(rhs);
     if (lhs != &lit_buf) free(lhs);
     check_signal_fast(plugin, context);
 }
@@ -1737,12 +3047,13 @@ static void classic_large_power(decplugin *plugin, decContext *context, value *r
                                 const decNumber *base, const decNumber *power) {
     decContext work = *context;
     decNumber two, one, comparison;
-    value exponent = {0}, accumulator = {0}, quotient = {0}, residue = {0};
+    decNumber exp_sb, acc_sb, quot_sb, res_sb, out_sb;
     unsigned char *bits = NULL;
     size_t count = 0, capacity;
     int length = power->digits + power->exponent;
     int invert = decNumberIsNegative(power);
     uInt status = 0;
+
     decNumberFromInt32(&one, 1);
     if ((int64_t)length > (int64_t)context->digits + 10 &&
         (int64_t)length > (int64_t)base->digits + 10) {
@@ -1763,45 +3074,45 @@ static void classic_large_power(decplugin *plugin, decContext *context, value *r
     capacity = (size_t)length * 4 + 1;
     bits = (unsigned char *)malloc(capacity);
     if (!bits) RX_PANIC_OOM("Classic power bits", capacity, "whole exponent");
-    EnsureCapacity(plugin, &exponent,
-                   (size_t)(power->digits > work.digits ? power->digits : work.digits));
-    EnsureCapacity(plugin, &accumulator, (size_t)work.digits);
-    EnsureCapacity(plugin, &quotient, (size_t)work.digits);
-    EnsureCapacity(plugin, &residue, (size_t)work.digits);
-    decNumberCopy(exponent.decimal_value, power);
-    ((decNumber *)exponent.decimal_value)->bits &= ~DECNEG;
+
+    size_t exp_cap = (size_t)(power->digits > work.digits ? power->digits : work.digits);
+    size_t work_cap = (size_t)work.digits;
+    size_t out_cap = (size_t)(context->digits > 0 ? context->digits : 1);
+    decNumber *exponent = mc_alloc_decNumber(exp_cap, &exp_sb);
+    decNumber *accumulator = mc_alloc_decNumber(work_cap, &acc_sb);
+    decNumber *quotient = mc_alloc_decNumber(work_cap, &quot_sb);
+    decNumber *residue = mc_alloc_decNumber(work_cap, &res_sb);
+    decNumber *out_dn = mc_alloc_decNumber(out_cap, &out_sb);
+
+    decNumberCopy(exponent, power);
+    exponent->bits &= ~DECNEG;
     decNumberFromInt32(&two, 2);
-    while (!decNumberIsZero((decNumber *)exponent.decimal_value)) {
-        decNumberRemainder(residue.decimal_value, exponent.decimal_value, &two, &work);
-        bits[count++] = !decNumberIsZero((decNumber *)residue.decimal_value);
-        decNumberDivideInteger(quotient.decimal_value, exponent.decimal_value, &two, &work);
-        decNumberCopy(exponent.decimal_value, quotient.decimal_value);
+    while (!decNumberIsZero(exponent)) {
+        decNumberRemainder(residue, exponent, &two, &work);
+        bits[count++] = !decNumberIsZero(residue);
+        decNumberDivideInteger(quotient, exponent, &two, &work);
+        decNumberCopy(exponent, quotient);
     }
-    decNumberFromInt32(accumulator.decimal_value, 1);
+    decNumberFromInt32(accumulator, 1);
     while (count) {
-        if (bits[--count]) decNumberMultiply(accumulator.decimal_value,
-                                             accumulator.decimal_value, base, &work);
+        if (bits[--count]) decNumberMultiply(accumulator, accumulator, base, &work);
         if (work.status & DEC_Errors) break;
-        if (count) decNumberMultiply(accumulator.decimal_value,
-                                     accumulator.decimal_value, accumulator.decimal_value, &work);
+        if (count) decNumberMultiply(accumulator, accumulator, accumulator, &work);
         if (work.status & DEC_Errors) break;
     }
     if (!(work.status & DEC_Errors) && invert) {
         decNumberFromInt32(&one, 1);
-        decNumberDivide(accumulator.decimal_value, &one, accumulator.decimal_value, &work);
+        decNumberDivide(accumulator, &one, accumulator, &work);
     }
     context->status |= work.status & DEC_Errors;
-    EnsureCapacity(plugin, result, (size_t)context->digits);
-    decNumberPlus(result->decimal_value, accumulator.decimal_value, context);
-    if (context->digits <= MC_FAST_MAX_DIGITS) {
-        decNumber tmp;
-        decNumberCopy(&tmp, result->decimal_value);
-        mc_store_decNumber(plugin, result, &tmp);
-    }
-    plugin->release_value_storage(&exponent);
-    plugin->release_value_storage(&accumulator);
-    plugin->release_value_storage(&quotient);
-    plugin->release_value_storage(&residue);
+    decNumberPlus(out_dn, accumulator, context);
+    mc_store_decNumber(plugin, result, out_dn);
+
+    if (out_dn != &out_sb) free(out_dn);
+    if (residue != &res_sb) free(residue);
+    if (quotient != &quot_sb) free(quotient);
+    if (accumulator != &acc_sb) free(accumulator);
+    if (exponent != &exp_sb) free(exponent);
     free(bits);
     check_signal_fast(plugin, context);
 }
@@ -1812,9 +3123,7 @@ static void decimalPow_dn(decplugin *plugin, decContext *context, value *result,
         decNumber one, comparison;
         if (!classic_power_whole(exponent)) {
             context->status |= DEC_Invalid_operation;
-            EnsureCapacity(plugin, result, (size_t)context->digits);
-            decNumberZero(result->decimal_value);
-            ((decNumber *)result->decimal_value)->bits |= DECNAN;
+            mc_store_special(plugin, result, DECNAN);
             check_signal_fast(plugin, context);
             return;
         }
@@ -1844,31 +3153,33 @@ static void decimalPow_dn(decplugin *plugin, decContext *context, value *result,
             return;
         }
     }
-    if (context->digits <= DECNUMDIGITS) {
-        decNumber br;
-        decNumberPower(&br, base, exponent, context);
-        mc_store_decNumber(plugin, result, &br);
-    } else {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumberPower(result->decimal_value, base, exponent, context);
-    }
+    decNumber br;
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberPower(res, base, exponent, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
     check_signal_fast(plugin, context);
 }
 
 static void decimalPow(decplugin *plugin, value *result, const value *op1, const value *op2) {
     decContext *context = (decContext *)(plugin->base.private_context);
     decNumber b1, b2;
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    const decNumber *rhs = mc_get_decNumber(op2, &b2);
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
     decimalPow_dn(plugin, context, result, lhs, rhs);
+    if (rhs != &b2) free(rhs);
+    if (lhs != &b1) free(lhs);
 }
 
 void rxvm_mc_pow(decplugin *plugin, value *result, const value *op1, const value *op2) {
     decContext *context = mc_ensure_synced(plugin);
     decNumber b1, b2;
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    const decNumber *rhs = mc_get_decNumber(op2, &b2);
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
     decimalPow_dn(plugin, context, result, lhs, rhs);
+    if (rhs != &b2) free(rhs);
+    if (lhs != &b1) free(lhs);
 }
 
 void rxvm_mc_pow_lit(decplugin *plugin, value *result, const value *op1, const char *lit) {
@@ -1876,15 +3187,14 @@ void rxvm_mc_pow_lit(decplugin *plugin, value *result, const value *op1, const c
     decNumber lit_buf, b1;
     decNumber *rhs = mc_parse_literal(context, lit, &lit_buf);
     if (context->status & DEC_Errors) {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumberZero(result->decimal_value);
-        ((decNumber *)result->decimal_value)->bits |= DECNAN;
+        mc_store_special(plugin, result, DECNAN);
         if (rhs != &lit_buf) free(rhs);
         check_signal_fast(plugin, context);
         return;
     }
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
     decimalPow_dn(plugin, context, result, lhs, rhs);
+    if (lhs != &b1) free(lhs);
     if (rhs != &lit_buf) free(rhs);
 }
 
@@ -1893,15 +3203,14 @@ void rxvm_mc_rpow_lit(decplugin *plugin, value *result, const char *lit, const v
     decNumber lit_buf, b2;
     decNumber *lhs = mc_parse_literal(context, lit, &lit_buf);
     if (context->status & DEC_Errors) {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumberZero(result->decimal_value);
-        ((decNumber *)result->decimal_value)->bits |= DECNAN;
+        mc_store_special(plugin, result, DECNAN);
         if (lhs != &lit_buf) free(lhs);
         check_signal_fast(plugin, context);
         return;
     }
-    const decNumber *rhs = mc_get_decNumber(op2, &b2);
+    decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
     decimalPow_dn(plugin, context, result, lhs, rhs);
+    if (rhs != &b2) free(rhs);
     if (lhs != &lit_buf) free(lhs);
 }
 
@@ -1929,15 +3238,43 @@ static inline void decimalNeg_impl(decplugin *plugin, decContext *context,
             return;
         }
     }
-    decNumber b1, br;
-    const decNumber *src = mc_get_decNumber(op1, &b1);
-    if (context->digits <= DECNUMDIGITS) {
-        decNumberMinus(&br, src, context);
-        mc_store_decNumber(plugin, result, &br);
-    } else {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumberMinus(result->decimal_value, src, context);
+
+#if MC_HAS_UINT128
+    mc_view v;
+    mc_unpack_value(op1, &v);
+    if (!(v.bits & DECSPECIAL) &&
+        v.exponent >= -MC_LIMB_SAFE_EXP && v.exponent <= MC_LIMB_SAFE_EXP &&
+        v.digits <= MC_STACK_MAX_DIGITS) {
+        clear_signal_fast(plugin);
+        if (v.nlimbs == 1u && v.limbs[0] == 0ULL) {
+            uint64_t z = 0ULL;
+            mc_store_limbs(plugin, result, &z, 1u, 1, v.exponent, 0);
+            return;
+        }
+        int neg = (v.bits & DECNEG) != 0u;
+        uint64_t work[MC_STACK_LIMBS];
+        uint32_t nl = v.nlimbs;
+        int d = (int)v.digits;
+        int32_t e = v.exponent;
+        memcpy(work, v.limbs, (size_t)nl * sizeof(uint64_t));
+        if (d > p) {
+            mc_limbs_round_inplace(work, &nl, d, p,
+                                   context->round == DEC_ROUND_HALF_EVEN, &e);
+            d = p;
+        }
+        mc_store_limbs(plugin, result, work, nl, d, e, !neg);
+        return;
     }
+#endif
+
+    decNumber b1, br;
+    decNumber *src = mc_get_decNumber_alloc(op1, &b1);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberMinus(res, src, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (src != &b1) free(src);
     check_signal_fast(plugin, context);
 }
 
@@ -1961,23 +3298,13 @@ static inline size_t getComparisonDigits_ctx(const decplugin *plugin, const decC
     return digits;
 }
 
-static decNumber *comparisonNumber(size_t digits, decNumber *local) {
-    if (digits <= DECNUMDIGITS) return local;
-    decNumber *number = (decNumber *)malloc(getRequiredDecNumberSize(digits));
-    if (!number) {
-        RX_PANIC_OOM("malloc mc_decimal comparison value",
-                     getRequiredDecNumberSize(digits), "decimal comparison value");
-    }
-    return number;
-}
-
 static inline int dec_compare_result_to_int(const decNumber *result) {
     if (result->bits & DECSPECIAL) return 0;
     if (result->lsu[0] == 0) return 0;
     return (result->bits & DECNEG) ? -1 : 1;
 }
 
-/* O(1) 64-bit comparison of two inline fast decimals (valid when FUZZ == 0). */
+/* O(1) 64-bit comparison of two Tier-1 inline fast decimals (valid when FUZZ == 0). */
 static inline int mc_fast_compare_values(const value *op1, const value *op2) {
     uint64_t c1 = op1->dec_fast_coeff;
     uint64_t c2 = op2->dec_fast_coeff;
@@ -1993,9 +3320,6 @@ static inline int mc_fast_compare_values(const value *op1, const value *op2) {
     int d1 = (int)op1->dec_fast_digits;
     int d2 = (int)op2->dec_fast_digits;
 
-    /* Note: GDA comparison narrows operands > context->digits? No, FUZZ==0
-     * decimalCompareNumbers calls decNumberCompareSignal directly, which
-     * compares stored values when DECSUBSET == 0! */
     int32_t ae1 = e1 + d1;
     int32_t ae2 = e2 + d2;
     int mag_cmp;
@@ -2004,7 +3328,6 @@ static inline int mc_fast_compare_values(const value *op1, const value *op2) {
     } else if (e1 == e2) {
         mag_cmp = (c1 > c2) ? 1 : (c1 < c2 ? -1 : 0);
     } else if (e1 > e2) {
-        /* ae1 == ae2 => e1 - e2 == d2 - d1 <= 17, so c1 * 10^(e1-e2) < 10^18! */
         uint64_t sc1 = c1 * MC_POW10_U64[e1 - e2];
         mag_cmp = (sc1 > c2) ? 1 : (sc1 < c2 ? -1 : 0);
     } else {
@@ -2013,6 +3336,66 @@ static inline int mc_fast_compare_values(const value *op1, const value *op2) {
     }
     return s1 ? -mag_cmp : mag_cmp;
 }
+
+#if MC_HAS_UINT128
+/* O(nlimbs) Base-10^18 comparison of two finite `mc_view` values (FUZZ == 0). */
+static int mc_try_compare_views(const mc_view *v1, const mc_view *v2, int *cmp_out) {
+    if ((v1->bits | v2->bits) & DECSPECIAL) return 0;
+    int z1 = (v1->nlimbs == 1u && v1->limbs[0] == 0ULL);
+    int z2 = (v2->nlimbs == 1u && v2->limbs[0] == 0ULL);
+    if (z1 && z2) { *cmp_out = 0; return 1; }
+    int s1 = (v1->bits & DECNEG) != 0u;
+    int s2 = (v2->bits & DECNEG) != 0u;
+    if (z1) { *cmp_out = s2 ? 1 : -1; return 1; }
+    if (z2) { *cmp_out = s1 ? -1 : 1; return 1; }
+    if (s1 != s2) { *cmp_out = s1 ? -1 : 1; return 1; }
+
+    int64_t ae1 = (int64_t)v1->exponent + (int64_t)v1->digits;
+    int64_t ae2 = (int64_t)v2->exponent + (int64_t)v2->digits;
+    if (ae1 != ae2) {
+        int mag_cmp = (ae1 > ae2) ? 1 : -1;
+        *cmp_out = s1 ? -mag_cmp : mag_cmp;
+        return 1;
+    }
+    if (v1->exponent == v2->exponent) {
+        int mag_cmp = 0;
+        for (uint32_t idx = v1->nlimbs; idx > 0u; --idx) {
+            uint64_t a = v1->limbs[idx - 1u];
+            uint64_t b = v2->limbs[idx - 1u];
+            if (a != b) {
+                mag_cmp = (a > b) ? 1 : -1;
+                break;
+            }
+        }
+        *cmp_out = s1 ? -mag_cmp : mag_cmp;
+        return 1;
+    }
+
+    int max_d = (v1->digits > v2->digits) ? (int)v1->digits : (int)v2->digits;
+    if (max_d > MC_STACK_MAX_DIGITS) return 0;
+
+    uint64_t scaled[MC_STACK_LIMBS];
+    const uint64_t *a = v1->limbs;
+    const uint64_t *b = v2->limbs;
+    uint32_t n;
+    if (v1->exponent > v2->exponent) {
+        n = mc_limbs_scale_pow10(scaled, v1->limbs, v1->nlimbs, (int)(v1->exponent - v2->exponent));
+        a = scaled;
+    } else {
+        n = mc_limbs_scale_pow10(scaled, v2->limbs, v2->nlimbs, (int)(v2->exponent - v1->exponent));
+        b = scaled;
+    }
+    int mag_cmp = 0;
+    for (uint32_t idx = n; idx > 0u; --idx) {
+        if (a[idx - 1u] != b[idx - 1u]) {
+            mag_cmp = (a[idx - 1u] > b[idx - 1u]) ? 1 : -1;
+            break;
+        }
+    }
+    *cmp_out = s1 ? -mag_cmp : mag_cmp;
+    return 1;
+}
+#endif
 
 static int decimalCompareNumbers(decplugin *plugin, decContext *context,
                                  const decNumber *op1, const decNumber *op2) {
@@ -2030,8 +3413,8 @@ static int decimalCompareNumbers(decplugin *plugin, decContext *context,
 
     decNumber left_buffer;
     decNumber right_buffer;
-    decNumber *left = comparisonNumber(comparison_digits, &left_buffer);
-    decNumber *right = comparisonNumber(comparison_digits, &right_buffer);
+    decNumber *left = mc_alloc_decNumber(comparison_digits, &left_buffer);
+    decNumber *right = mc_alloc_decNumber(comparison_digits, &right_buffer);
     context->digits = (int32_t)comparison_digits;
     decNumberPlus(left, op1, context);
     decNumberPlus(right, op2, context);
@@ -2048,15 +3431,29 @@ static int decimalCompareNumbers(decplugin *plugin, decContext *context,
 static inline int decimalCompare_impl(decplugin *plugin, decContext *context,
                                       const value *op1, const value *op2) {
     const numeric_context *nc = plugin->num_context;
-    if ((!nc || nc->fuzz <= 0) &&
-        ((op1->dec_fast_flags & op2->dec_fast_flags) & RXVM_DEC_FAST_ACTIVE)) {
-        clear_signal_fast(plugin);
-        return mc_fast_compare_values(op1, op2);
+    if (!nc || nc->fuzz <= 0) {
+        if ((op1->dec_fast_flags & op2->dec_fast_flags) & RXVM_DEC_FAST_ACTIVE) {
+            clear_signal_fast(plugin);
+            return mc_fast_compare_values(op1, op2);
+        }
+#if MC_HAS_UINT128
+        mc_view v1, v2;
+        int cmp;
+        mc_unpack_value(op1, &v1);
+        mc_unpack_value(op2, &v2);
+        if (mc_try_compare_views(&v1, &v2, &cmp)) {
+            clear_signal_fast(plugin);
+            return cmp;
+        }
+#endif
     }
     decNumber b1, b2;
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
-    const decNumber *rhs = mc_get_decNumber(op2, &b2);
-    return decimalCompareNumbers(plugin, context, lhs, rhs);
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
+    decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
+    int cmp = decimalCompareNumbers(plugin, context, lhs, rhs);
+    if (rhs != &b2) free(rhs);
+    if (lhs != &b1) free(lhs);
+    return cmp;
 }
 
 static int decimalCompare(decplugin *plugin, const value *op1, const value *op2) {
@@ -2072,26 +3469,33 @@ int rxvm_mc_compare(decplugin *plugin, const value *op1, const value *op2) {
 static int decimalCompareString_impl(decplugin *plugin, decContext *context,
                                      const value *op1, const char *op2) {
     const numeric_context *nc = plugin->num_context;
-    if ((!nc || nc->fuzz <= 0) &&
-        context->digits <= MC_FAST_MAX_DIGITS &&
-        (op1->dec_fast_flags & RXVM_DEC_FAST_ACTIVE)) {
-        value lit_val = {0};
-        if (mc_try_fast_parse_value(context, op2, &lit_val)) {
-            clear_signal_fast(plugin);
-            return mc_fast_compare_values(op1, &lit_val);
+    if (!nc || nc->fuzz <= 0) {
+        if (context->digits <= MC_FAST_MAX_DIGITS &&
+            (op1->dec_fast_flags & RXVM_DEC_FAST_ACTIVE)) {
+            value lit_val = {0};
+            if (mc_try_parse_value(plugin, context, op2, &lit_val)) {
+                clear_signal_fast(plugin);
+                return mc_fast_compare_values(op1, &lit_val);
+            }
         }
-        decNumber lit_dn, b1;
-        decNumberFromString(&lit_dn, op2, context);
-        const decNumber *lhs = mc_get_decNumber(op1, &b1);
-        return decimalCompareNumbers(plugin, context, lhs, &lit_dn);
+#if MC_HAS_UINT128
+        mc_view v1, vlit;
+        uint64_t lit_limbs[MC_STACK_LIMBS];
+        int cmp;
+        mc_unpack_value(op1, &v1);
+        if (mc_try_parse_to_view(context, op2, &vlit, lit_limbs) &&
+            mc_try_compare_views(&v1, &vlit, &cmp)) {
+            clear_signal_fast(plugin);
+            return cmp;
+        }
+#endif
     }
     decNumber buffer, b1;
     decNumber *op2dn = mc_parse_literal(context, op2, &buffer);
-    const decNumber *lhs = mc_get_decNumber(op1, &b1);
+    decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
     int cmp = decimalCompareNumbers(plugin, context, lhs, op2dn);
-    if (op2dn != &buffer) {
-        free(op2dn);
-    }
+    if (lhs != &b1) free(lhs);
+    if (op2dn != &buffer) free(op2dn);
     return cmp;
 }
 
@@ -2105,25 +3509,8 @@ int rxvm_mc_compare_string(decplugin *plugin, const value *op1, const char *op2)
     return decimalCompareString_impl(plugin, context, op1, op2);
 }
 
-static void trim_numeric_trailing_zeros(char *str, char *end_ptr) {
-    if (end_ptr <= str)
-        return;
-
-    char *dot = strchr(str, '.');
-    if (!dot)
-        return;
-
-    char *end = end_ptr - 1;
-    while (end > dot && *end == '0') {
-        *end = '\0';
-        end--;
-    }
-    if (end == dot) {
-        *end = '\0';
-    }
-}
-
 static void decimalExtract(decplugin *plugin, char *coefficient, rxinteger *exponent, value *decimal) {
+    (void)plugin;
     if (decimal->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
         uint64_t c = decimal->dec_fast_coeff;
         if (c == 0ULL) {
@@ -2155,21 +3542,15 @@ static void decimalExtract(decplugin *plugin, char *coefficient, rxinteger *expo
         return;
     }
 
-    const Unit *up;
-    char *c = coefficient;
-    uInt u, pow;
-    Int cut;
-    decNumber fast_buf;
-    (void)plugin;
-
-    const decNumber *dn = mc_get_decNumber(decimal, &fast_buf);
-    if (decNumberIsNaN(dn)) {
+    mc_view v;
+    mc_unpack_value(decimal, &v);
+    if (v.bits & (DECNAN | DECSNAN)) {
         memcpy(coefficient, "nan", 4);
         *exponent = 0;
         return;
     }
-    if (decNumberIsInfinite(dn)) {
-        if (dn->bits & DECNEG) {
+    if (v.bits & DECINF) {
+        if (v.bits & DECNEG) {
             memcpy(coefficient, "-inf", 5);
         } else {
             memcpy(coefficient, "inf", 4);
@@ -2177,44 +3558,35 @@ static void decimalExtract(decplugin *plugin, char *coefficient, rxinteger *expo
         *exponent = 0;
         return;
     }
-
-    if (decNumberIsZero(dn) || dn->digits == 0) {
+    if (v.nlimbs == 1u && v.limbs[0] == 0ULL) {
         memcpy(coefficient, "0", 2);
         *exponent = 0;
         return;
     }
 
-    *exponent = dn->exponent + dn->digits - 1;
+    int d = (int)v.digits;
+    *exponent = (rxinteger)v.exponent + (rxinteger)d - 1;
 
-    if (dn->bits & DECNEG) *c++ = '-';
-
-    up = dn->lsu + D2U(dn->digits) - 1;
-    cut = MSUDIGITS(dn->digits) - 1;
-    u = *up;
-    TODIGIT(u, cut, c, pow);
-    c++;
-    cut--;
-
-    if (dn->digits > 1) {
-        *c++ = '.';
+    char stack_dig[MC_STACK_MAX_DIGITS + 8];
+    char *dig = (d <= MC_STACK_MAX_DIGITS) ? stack_dig : (char *)malloc((size_t)d + 4u);
+    if (!dig) {
+        RX_PANIC_OOM("malloc mc_decimal extract buffer", (size_t)d + 4u, "decimal extract");
+    }
+    mc_format_limbs_digits(dig, v.limbs, v.nlimbs, d);
+    while (d > 1 && dig[d - 1] == '0') {
+        d--;
     }
 
-    for (; cut >= 0; c++, cut--) {
-        TODIGIT(u, cut, c, pow);
+    char *out = coefficient;
+    if (v.bits & DECNEG) *out++ = '-';
+    *out++ = dig[0];
+    if (d > 1) {
+        *out++ = '.';
+        memcpy(out, dig + 1, (size_t)(d - 1));
+        out += d - 1;
     }
-
-    cut = DECDPUN - 1;
-    up--;
-    for (; up >= dn->lsu; up--) {
-        u = *up;
-        for (; cut >= 0; c++, cut--) {
-            TODIGIT(u, cut, c, pow);
-        }
-        cut = DECDPUN - 1;
-    }
-    *c = '\0';
-
-    trim_numeric_trailing_zeros(coefficient, c);
+    *out = '\0';
+    if (dig != stack_dig) free(dig);
 }
 
 void rxvm_mc_extract(decplugin *plugin, char *coefficient, rxinteger *exponent, value *decimal) {
@@ -2227,49 +3599,43 @@ static int decimalIsZero(decplugin *plugin, const value *number) {
     if (number->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
         return number->dec_fast_coeff == 0ULL;
     }
-    decNumber stack_buf;
-    const decNumber *dn = mc_get_decNumber(number, &stack_buf);
-    return decNumberIsZero(dn);
+    mc_view v;
+    mc_unpack_value(number, &v);
+    return !(v.bits & DECSPECIAL) && v.nlimbs == 1u && v.limbs[0] == 0ULL;
 }
 
 int rxvm_mc_is_zero(decplugin *plugin, const value *number) {
-    clear_signal_fast(plugin);
-    if (number->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
-        return number->dec_fast_coeff == 0ULL;
-    }
-    decNumber stack_buf;
-    const decNumber *dn = mc_get_decNumber(number, &stack_buf);
-    return decNumberIsZero(dn);
+    return decimalIsZero(plugin, number);
 }
 
 static void decimalTruncate(decplugin *plugin, value *result, const value *op1) {
     decContext *context = (decContext *)(plugin->base.private_context);
     decNumber b1, br;
-    const decNumber *src = mc_get_decNumber(op1, &b1);
+    decNumber *src = mc_get_decNumber_alloc(op1, &b1);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    if (src->digits > 0 && (size_t)src->digits > req) req = (size_t)src->digits;
+    decNumber *res = mc_alloc_decNumber(req, &br);
     enum rounding rounding_value = decContextGetRounding(context);
     decContextSetRounding(context, DEC_ROUND_DOWN);
-    if (context->digits <= DECNUMDIGITS) {
-        decNumberToIntegralValue(&br, src, context);
-        mc_store_decNumber(plugin, result, &br);
-    } else {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumberToIntegralValue(result->decimal_value, src, context);
-    }
+    decNumberToIntegralValue(res, src, context);
     decContextSetRounding(context, rounding_value);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (src != &b1) free(src);
     check_signal_fast(plugin, context);
 }
 
 static void decimalRound(decplugin *plugin, value *result, const value *op1) {
     decContext *context = (decContext *)(plugin->base.private_context);
     decNumber b1, br;
-    const decNumber *src = mc_get_decNumber(op1, &b1);
-    if (context->digits <= DECNUMDIGITS) {
-        decNumberToIntegralValue(&br, src, context);
-        mc_store_decNumber(plugin, result, &br);
-    } else {
-        EnsureCapacity(plugin, result, (size_t)context->digits);
-        decNumberToIntegralValue(result->decimal_value, src, context);
-    }
+    decNumber *src = mc_get_decNumber_alloc(op1, &b1);
+    size_t req = context->digits > 0 ? (size_t)context->digits : 1u;
+    if (src->digits > 0 && (size_t)src->digits > req) req = (size_t)src->digits;
+    decNumber *res = mc_alloc_decNumber(req, &br);
+    decNumberToIntegralValue(res, src, context);
+    mc_store_decNumber(plugin, result, res);
+    if (res != &br) free(res);
+    if (src != &b1) free(src);
     check_signal_fast(plugin, context);
 }
 
@@ -2300,8 +3666,8 @@ static rxvm_plugin *create_mc_decplugin(void (*sync_fn)(decplugin *)) {
     plugin->base.signal_string = NULL;
     plugin->base.private_context = context;
     plugin->base.name = "mcdecimal";
-    plugin->base.version = "Plugin:0.1 Library:3.64";
-    plugin->base.description = "Decimal Plugin using Mike Cowlishaw's decNumber library";
+    plugin->base.version = "Plugin:0.2 Library:3.68-limb64";
+    plugin->base.description = "62-bit Base-10^18 + decNumber Decimal Plugin";
     plugin->base.free = destroy_decplugin;
     plugin->syncNumericContext = sync_fn;
     plugin->getDigits = getDigits;

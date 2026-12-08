@@ -1003,6 +1003,137 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
             if (concat_binary(v0, v1, v2) != 0) return RXVM_AUTO_HELPER_DEOPT;
             return 0;
         }
+        case OP_ATTRGETS_REG_INT_REG: {
+            rxinteger idx = inst[2].iconst;
+            if (!v0 || !v1 || idx < 1 || (uint64_t)idx > v1->num_attributes)
+                return RXVM_AUTO_HELPER_DEOPT;
+            copy_string_component(v0, v1->attributes[(size_t)idx - 1u]);
+            return 0;
+        }
+        case OP_ATTRGETS_REG_REG_REG: {
+            if (!v0 || !v1 || !v2) return RXVM_AUTO_HELPER_DEOPT;
+            rxinteger idx = v1->int_value;
+            if (idx < 1 || (uint64_t)idx > v2->num_attributes)
+                return RXVM_AUTO_HELPER_DEOPT;
+            copy_string_component(v0, v2->attributes[(size_t)idx - 1u]);
+            return 0;
+        }
+        case OP_ATTRSETS_REG_INT_REG: {
+            rxinteger idx = inst[2].iconst;
+            if (!v0 || !v1 || idx < 1 || (uint64_t)idx > v0->num_attributes)
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            copy_string_component(v0->attributes[(size_t)idx - 1u], v1);
+            return 0;
+        }
+        case OP_ATTRSETS_REG_REG_REG: {
+            if (!v0 || !v1 || !v2) return RXVM_AUTO_HELPER_DEOPT;
+            rxinteger idx = v1->int_value;
+            if (idx < 1 || (uint64_t)idx > v0->num_attributes)
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            copy_string_component(v0->attributes[(size_t)idx - 1u], v2);
+            return 0;
+        }
+        case OP_ATTRSETS_REG_INT_STRING: {
+            rxinteger idx = inst[2].iconst;
+            if (!v0 || idx < 1 || (uint64_t)idx > v0->num_attributes)
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            copy_const_string_component(v0->attributes[(size_t)idx - 1u],
+                                        (const string_constant *)(cpool + inst[3].index));
+            return 0;
+        }
+        case OP_ATTRSETS_REG_REG_STRING: {
+            if (!v0 || !v1) return RXVM_AUTO_HELPER_DEOPT;
+            rxinteger idx = v1->int_value;
+            if (idx < 1 || (uint64_t)idx > v0->num_attributes)
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            copy_const_string_component(v0->attributes[(size_t)idx - 1u],
+                                        (const string_constant *)(cpool + inst[3].index));
+            return 0;
+        }
+        case OP_APPEND_REG_REG: {
+            if (!v0 || !v1 || v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            string_append(v0, v1);
+            return 0;
+        }
+        case OP_SAPPEND_REG_REG: {
+            if (!v0 || !v1 || v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            string_sappend(v0, v1);
+            return 0;
+        }
+        case OP_CONCAT_REG_REG_REG: {
+            if (!v0 || !v1 || !v2 || v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            string_concat(v0, v1, v2);
+            return 0;
+        }
+        case OP_SCONCAT_REG_REG_REG: {
+            if (!v0 || !v1 || !v2 || v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            string_sconcat(v0, v1, v2);
+            return 0;
+        }
+        case OP_CONCAT_REG_REG_STRING: {
+            if (!v0 || !v1 || v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            string_concat_var_const(v0, v1, (string_constant *)(cpool + inst[3].index));
+            return 0;
+        }
+        case OP_SCONCAT_REG_REG_STRING: {
+            if (!v0 || !v1 || v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            string_sconcat_var_const(v0, v1, (string_constant *)(cpool + inst[3].index));
+            return 0;
+        }
+        case OP_CONCAT_REG_STRING_REG: {
+            if (!v0 || !v1 || v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            string_concat_const_var(v0, (string_constant *)(cpool + inst[2].index), v1);
+            return 0;
+        }
+        case OP_SCONCAT_REG_STRING_REG: {
+            if (!v0 || !v1 || v0->reference_payload || rxvm_value_native_ops(v0))
+                return RXVM_AUTO_HELPER_DEOPT;
+            st->abi.global_epoch++;
+            string_sconcat_const_var(v0, (string_constant *)(cpool + inst[2].index), v1);
+            return 0;
+        }
+        case OP_SUBSTRING_REG_REG_REG_REG: {
+            if (!v0 || !v1 || !v3 || v0->reference_payload || rxvm_value_native_ops(v0) || v0->num_attributes)
+                return RXVM_AUTO_HELPER_DEOPT;
+#ifndef NUTF8
+            const uint32_t u_ok = RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID;
+            if (v1->string_length == 0 || (v1->status.all_type_flags & u_ok) == u_ok)
+#endif
+            {
+                rxinteger start = (hflags & 2u) ? (rxinteger)imm : (v2 ? v2->int_value : 0);
+                rxinteger length = v3->int_value;
+                if (length <= 0) {
+                    if (RXVM_VALUE_STRING_CAPACITY(v0) > 0) v0->string_value[0] = '\0';
+#ifndef NUTF8
+                    string_set_ascii_length(v0, 0);
+                    mark_ascii_string_valid_count(v0);
+#else
+                    v0->string_length = 0;
+                    clear_vm_private_flags(v0);
+#endif
+                    return 0;
+                }
+                if (string_slice_at(v0, v1, start < 0 ? 0u : (size_t)start, (size_t)length) != 0)
+                    return RXVM_AUTO_HELPER_DEOPT;
+                return 0;
+            }
+            goto exec_vm_op_fallback;
+        }
         case OP_ITOS_REG: {
             if (!v0 || !st->work_scratch || !st->root_caller_frame ||
                 v0->reference_payload || rxvm_value_native_ops(v0))
@@ -1075,7 +1206,8 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 return RXVM_AUTO_HELPER_DEOPT;
             return (int32_t)target;
         }
-        default: {
+        default:
+        exec_vm_op_fallback: {
             /* Delegate remaining string / binary / stem ops to VM handler bridge! */
             if (!st->hooks.exec_vm_op) return RXVM_AUTO_HELPER_DEOPT;
             /* Note: AUTO_OP_STRLEN slow path passes src in raw_v0 (unboxed_r0 == 0) */
@@ -1091,9 +1223,10 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                 return (int32_t)v0->string_length;
 #endif
             }
-            value tmp_r0 = {0};
-            value tmp_imm = {0};
+            value tmp_r0;
+            value tmp_imm;
             if (unboxed_r0) {
+                memset(&tmp_r0, 0, sizeof(tmp_r0));
                 tmp_r0.int_value = (rxinteger)st->abi.helper_int_out;
                 v0 = &tmp_r0;
             }
@@ -1102,6 +1235,7 @@ static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint3
                     tmp_r0.int_value = (rxinteger)imm;
                     v2 = &tmp_r0;
                 } else {
+                    memset(&tmp_imm, 0, sizeof(tmp_imm));
                     tmp_imm.int_value = (rxinteger)imm;
                     v2 = &tmp_imm;
                 }

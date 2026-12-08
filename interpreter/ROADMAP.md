@@ -204,52 +204,90 @@ Concrete `ISA-1.0` steps approved on 2026-12-07:
 
 ---
 
-## 3. Workstream 2 — Inline Fast Decimal, Hardware/Library `Decimal128`, & Numeric JIT/AOT
+## 3. Workstream 2 — Two-Tier 62-Bit Base-$10^{18}$ Decimal Engine, Hardware `Decimal128`, & Numeric JIT/AOT
 
-### A. Zero-Vtable Core & 16-Byte Inline Fast Decimal (`VM-DECIMAL-02`)
+### A. Two-Tier 62-Bit Base-$10^{18}$ Primary `mc_decimal` Engine (`VM-DECIMAL-02a/b/c` & `VM-DECIMAL-64LIMB` — Completed)
 
-1. **Dirty-Epoch `numeric_context` Synchronization:** Replace per-instruction
-   `syncNumericContext()` checks in
-   [`rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.c`](rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.c)
-   with a monotonic `num_context_epoch` counter incremented only when `SETNUM*`
-   or frame-return numeric restoration changes active `DIGITS`/`FUZZ`/`FORM`/`CASE`.
-2. **Direct Compile-Time Primary Backend Dispatch:** Call the build's selected
-   primary decimal backend directly (inlined in VM handlers and `rxforge`/JIT
-   helpers), reserving the indirect `decplugin` vtable in
-   [`rxvmplugin/rxvmplugin.h`](rxvmplugin/rxvmplugin.h) strictly for optional
-   dynamically loaded external decimal plugins.
-3. **Inline 16-Byte Fast-Decimal Slot in `value`:** Store decimals up to
-   **31–34 digits** directly inside `value` without `rxvm_value_reserve_decimal()`
-   heap sidecar allocation or sidecar `memcpy` on `COPY` / `DADD`, spilling to
-   an arbitrary-precision heap `decNumber` sidecar **only** when active
-   `NUMERIC DIGITS` or exponent range exceeds the 128-bit fast window.
-4. **Single-Pass `DTOS` Small-Exponent Formatting:** Format common non-zero
-   decimals (`-5 <= exp <= digits - 1`) in one pass without secondary
-   `decNumberNormalize` + `number_to_simple_format` scratch copies.
+`mc_decimal` ([`rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_engine.c`](rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_engine.c))
+is now RXVM's primary built-in decimal engine (`db_decimal` `long double` is
+retained strictly as an optional legacy external plugin; the inline 62-bit
+`mc_decimal` engine is `1.52x` faster than hardware `long double` `db_decimal`
+even on Classic 9-digit arithmetic while preserving exact REXX decimal
+semantics):
 
-### B. Hardware & Fast-Library `Decimal128` + IBM Mainframe Backends (`VM-DECIMAL-128` / `VM-DECIMAL-IBM`)
+1. **Direct Compile-Time C Dispatch & Value-Checked `numeric_context` Sync (`VM-DECIMAL-02a` — Completed):**
+   - VM decimal handlers and JIT/AOT helpers call `rxvm_mc_*` directly when the
+     built-in `mc_decimal` engine is active, bypassing `decplugin` vtable
+     indirection, per-literal `value_f()`/`value_free()` heap allocations, and
+     redundant `syncNumericContext()` calls (reserved `decplugin` vtable stays
+     intact for ABI-3 external dynamic plugins).
+2. **Tier-1 Inline 62-Bit Base-$10^{18}$ Fast Decimal in `value` Cache Line 0 (`VM-DECIMAL-02b` — Completed):**
+   - Finite decimals with `1..18` significant digits (`0 .. 10^18 - 1 < 2^60 < 2^62`)
+     and exponents `[-16000, +16000]` live directly inline inside `struct value`
+     (`dec_fast_coeff`, `dec_fast_exp`, `dec_fast_digits`, `dec_fast_flags` in
+     the existing offset `4..7` padding hole, keeping `sizeof(value) == 168`
+     bytes on 64-bit UTF-8 and `160` bytes on `NUTF8`) with zero sidecar heap
+     allocation, `O(1)` inline `DCOPY`, `O(1)` adjusted-exponent `DEQ..DLTE`, and
+     direct 64-bit / 128-bit integer `DADD`, `DSUB`, `DMULT`, `DDIV`, `DNEG`,
+     `ITOD`, `DTOI`, and `DTOF`.
+3. **Single-Pass 2-Digit-LUT `DTOS` & Single-Scan ASCII `STOD` (`VM-DECIMAL-02c` — Completed):**
+   - Single-pass `MC_DEC_PAIR` formatting (`mc_fast_to_string_len` and parallel
+     ILP=3 `mc_format_u64_18`) and single-scan ASCII parsing (`mc_try_parse_to_view`)
+     eliminate secondary `decNumberNormalize` + `number_to_simple_format` scratch
+     buffers across integer, fixed-point, scientific, and engineering formats.
+4. **Tier-2 Multi-Limb 62-Bit Base-$10^{18}$ Arbitrary-Precision Sidecar (`VM-DECIMAL-64LIMB` — Completed):**
+   - Wide decimals (`> 18` digits, including 34-digit IEEE `decimal128`,
+     50-digit, and 100+-digit precision) store 62-bit Base-$10^{18}$ `uint64_t`
+     limbs (`mc_dec64` in `value->decimal_value`: `2.25x` fewer limbs and
+     `5.06x` fewer schoolbook products than 32-bit `DECDPUN=8`), using
+     branchless 64-bit Barrett $10^{18}$ reduction (`mc_split_u128_1e18`, zero
+     `__udivti3` libcalls), single-`udiv` exact-quotient pre-checks, and Base-$10^{18}$
+     Knuth Algorithm D division (`1.95x` faster at 34 digits, `2.26x` at 50
+     digits, `3.10x` at 100 digits vs. `DECDPUN=8` `decNumber`), delegating
+     seamlessly to `decNumber` for fractional `DPOW`, `FUZZ > 0`, and
+     extreme-exponent clamping/subnormals.
+   - Measured gains (`e3ea01323 -> Step 5`): `RexxCPS 2.2d` `34.74 -> 40.19 MCPS`
+     (`rxtvm`, `+30.2%` vs. pre-`ISA-1.0` `30.87 MCPS`), `DECIMAL-01` VM
+     `classic9_all` `0.4385s -> 0.2092s` (`2.10x`; `.rxnative` AOT `0.1786s`,
+     `2.46x`), `common18_all` `0.5545s -> 0.2333s` (`2.38x`; `.rxnative` AOT
+     `0.2067s`, `2.68x`), and C adapter `classic9_arith` `0.0376s -> 0.0091s`
+     (`4.13x`), `common18_arith` `0.0308s -> 0.0106s` (`2.91x`), `common34_conv`
+     `0.2084s -> 0.0891s` (`2.34x`), `classic9_copy` `0.3334s -> 0.0357s` (`9.34x`).
 
-Where target silicon or platform libraries provide fast 128-bit decimal or
-hardware BCD arithmetic, RXVM selects a native 16-byte inline representation
-with transparent `decNumber` promotion above hardware precision limits:
+### B. Hardware `Decimal128` + IBM Mainframe Backends (`VM-DECIMAL-128` / `VM-DECIMAL-IBM`)
+
+Where target silicon provides hardware decimal or Packed BCD instructions, RXVM
+can map Tier 1/Tier 2 to silicon instructions with transparent fallback above
+hardware precision limits:
 
 | Backend Option | Target Platforms / Silicon | Underlying Mechanism | Inline Capacity & Precision | Overflow / High-Digits Path |
 | :--- | :--- | :--- | :--- | :--- |
+| **`mc_dec64` (Active Default)** | **x86-64, ARM64, RISC-V, WASM64** | Two-tier 62-bit Base-$10^{18}$ (`uint64_t` inline Cache Line 0 for `1..18` digits + multi-limb `mc_dec64` sidecar with branchless Barrett $10^{18}$ reduction & Knuth D) | `1..18` digits zero-alloc inline in `168`-byte `value`; `19..240` digits stack-accelerated multi-limb Base-$10^{18}$. | Lossless Base-$10^{18} \leftrightarrow$ `decNumber` bridge for `DPOW`, `FUZZ > 0`, and `> 240` digits. |
 | **`ibm_bcd370`** | **IBM S/360, S/370 (VM/370 CMS), ESA/390**, z/Arch BCD mode | Hardware **Packed Decimal (BCD)**: `AP`, `SP`, `MP`, `DP`, `ZAP`, `CP`, `SRP`, `PACK`/`UNPK`, `CVB`/`CVD` | 16-byte Packed BCD (up to **31 digits** + sign nibble; 15-digit single-op `MP`/`DP`) + signed scale byte (covers Classic `DIGITS 9` in silicon on VM/370). | Automatic promotion to `decNumber` when `DIGITS`, scale, or scientific exponent exceeds the 16-byte BCD window. |
-| **`hw_dfp128`** (`ibm_dfpz` / POWER DFP) | **IBM System z (`z9`–`z16`, z/OS & Linux `s390x`)**, **IBM POWER (`ppc64le`)**, and any ISA with silicon IEEE 754-2008 DFP | Hardware `_Decimal128` registers & instructions (`s390x` `AXTR`/`SXTR`/`MXTR`/`DXTR`/`CXTR`/`RXTR`; POWER `daddq`/`dsubq`/`dmulq`/`ddivq`) | 16-byte IEEE 754-2008 `_Decimal128` (**34 decimal digits**, exponent `-6143..+6144`) stored directly in the inline `value` slot. | Automatic promotion to `decNumber` only when `NUMERIC DIGITS > 34` or exponent exceeds `±6144`. |
-| **`bid128_fast`** *(evaluated vs. `mc_decimal_inline`)* | **x86-64, ARM64, RISC-V, WASM** | Binary-Integer-Decimal `Decimal128` via compiler/library support (C23 / GCC `libbid` `_Decimal128`, BSD Intel RDFP Math Library `BID128`, or native `__uint128_t` scaled-significand fast path, avoiding DPD `decQuad` nibble-unpacking overhead) | 16-byte `BID128` / `__uint128_t` (**34 decimal digits**) vs. inline `mc_decimal` (`DECDPUN=8` 64-bit limbs); select per-target winner under `DECIMAL-01` Gate 1 benchmarks. | Automatic promotion to `decNumber` above 34 digits. |
-| **`mc_decimal_inline`** | **Portable ANSI C / 32-bit fallback** | Direct inline `decNumber` limbs (`DECDPUN=8` on 64-bit, `DECDPUN=4` on 32-bit) | Up to 16 digits inline without heap sidecar; heap `decNumber` above. | Native arbitrary-precision `decNumber`. |
+| **`hw_dfp128`** (`ibm_dfpz` / POWER DFP) | **IBM System z (`z9`–`z16`, z/OS & Linux `s390x`)**, **IBM POWER (`ppc64le`)**, and any ISA with silicon IEEE 754-2008 DFP | Hardware `_Decimal128` registers & instructions (`s390x` `AXTR`/`SXTR`/`MXTR`/`DXTR`/`CXTR`/`RXTR`; POWER `daddq`/`dsubq`/`dmulq`/`ddivq`) | 16-byte IEEE 754-2008 `_Decimal128` (**34 decimal digits**, exponent `-6143..+6144`). | Automatic promotion to `mc_dec64` / `decNumber` only when `NUMERIC DIGITS > 34` or exponent exceeds `±6144`. |
+| **`mc_decimal_ansi`** | **Portable 32-bit / C89 fallback (`rxlean`)** | Tier-1 64-bit fast decimal (`<= 18` digits) + portable `DECDPUN=8`/`4` `decNumber` when `__uint128_t` is unavailable | `1..18` digits inline; `decNumber` sidecar above 18 digits. | Native arbitrary-precision `decNumber`. |
 
-### C. Native `--jit` and `rxforge` Numeric Lowering (`JIT-NUMERIC-01`)
+### C. Native `--jit` and `.rxnative` AOT Numeric Lowering (`JIT-NUMERIC-01` — Completed)
 
-- **Unboxed Binary Float (`OP_F*`):** Lower local float registers (`FADD`,
-  `FSUB`, `FMULT`, `FDIV`, `FCOPY`, `FEQ..FLTE`, `ITOF`/`FTOI`,
-  `FGETATTR1`/`FSETATTR1`) in [`jit/rxvm_jit_auto.c`](jit/rxvm_jit_auto.c) to
-  native IEEE-754 `double` (`f64`) SSA registers (`Mandelbrot`, `NBody`).
-- **Decimal (`OP_D*`, `STOD`, `DTOS`, `ITOD`, `DTOI`):** Lower decimal opcodes
-  through direct inline-slot helpers (and native LLVM `_Decimal128` / `i128`
-  operations where supported, including `s390x` hardware DFP) instead of
-  `AUTO_OP_DEOPT` (`RexxCPS 2.2d` and Classic/Common decimal loops).
+- **Unboxed Binary Float (`OP_F*`, `rxmath.*`, `rxfloat.*`):** Local float
+  registers (`RXVM_AUTO_REG_UNBOXED_F64`), `FADD`/`FSUB`/`FMULT`/`FDIV`/`FNEG`/
+  `FCOPY`/`FEQ..FLTE`/`F*BR`/`ITOF`/`FTOI`/`BTOF`/`FTOB`, inline
+  `ATTRGETF*`/`ATTRSETF*`/`PGETF`/`PSETF`/`BGETF*`/`BSETF*`, and guarded LLVM
+  `@llvm.sqrt.f64` / `@llvm.fabs.f64` + libcall-free `cb_fmath` intrinsics lower
+  directly to native IEEE-754 `double` (`f64`) SSA values in
+  [`jit/rxvm_jit_auto.c`](jit/rxvm_jit_auto.c) and
+  [`jit/rxvm_jit_auto_orc.inc`](jit/rxvm_jit_auto_orc.inc) (`RXVM_NATIVE_BUNDLE_ABI_VERSION = 6`,
+  `Mandelbrot` `0.173s -> 0.035s` = `4.94x`, `NBody` `1.467s -> 0.132s` = `11.12x`,
+  `CD` `3.357s -> 3.115s` = `1.08x`, 15-workload `Portfolio-v3` `.rxnative` AOT
+  geometric mean `1.539x` vs. pre-`ISA-1.0` and `2.825x` vs. interpreter).
+- **Full 5-Field `NUMERIC` Context & All 49 `CAP_DECIMAL` Opcodes (`431..479`):**
+  Lazy SSA tracking of `DIGITS`/`FUZZ`/`FORM`/`CASE`/`STANDARD` (`NUMSCI`,
+  `NUMENG`, `SETNUM*`, `GETNUM*`), inline Tier-1 fast-decimal `DCOPY`, direct
+  built-in `rxvm_mc_*` decimal helpers (`DADD..DEXTR`, `STOD`, `DTOS`, `ITOD`,
+  `DTOI`, `DEQ..DLTE`, `D*BR`), and direct `ATTRGETS`/`ATTRSETS`/`CONCAT`/
+  `APPEND`/`SUBSTRING` C helpers compile decimal and string procedures without
+  deoptimization (`RexxCPS 2.2d` `.rxnative` AOT `40.26 MCPS`, `classic9_all`
+  AOT `0.1786s`, `common18_all` AOT `0.2067s`).
 
 ---
 
@@ -285,8 +323,8 @@ with transparent `decNumber` promotion above hardware precision limits:
 | ID | Target Window | Deliverable & Acceptance Contract | Status |
 | :--- | :--- | :--- | :--- |
 | **Phase 0 (`VM-ROADMAP-01`, `SAN-016`, `RXS-DIAG`)** | Dec 2026 | Land `interpreter/ROADMAP.md` and cross-links on `develop`; close open Ubuntu Valgrind check (`SAN-016`) and `rxvml_last_error()` diagnostic closeout (`RXS-DIAG-STEP08`). | in progress |
-| **Phase 1 (`ISA-1.0`)** | Dec 2026 – Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Complete repository-wide opcode & metadata audit (`STEP01a..STEP05` landed on `develop`: human `.task`/`.line`, hidden inline execution metadata retired, 148 compound/dead/0-based/flag/`SWAP` opcodes removed `682 -> 534`, universal `CALL0..CALL4` + `local_identity[]` removal, readable `RXAS 1.0` mnemonics adopted, 6 contiguous `RxOpCapability` blocks + `RXBIN007_FEATURE_CAP_*` flags); ratify across all 5 CI platforms. | in progress (landed on `develop`; CI multi-platform qualification next) |
-| **Phase 2 (`VM-COPY-01`, `VM-DECIMAL-02`, `VM-DECIMAL-128`)** | Jan – Feb 2027 | Ship intra-worker COW string/binary buffers, fast-mask `copy_value()`, 16-byte inline decimal slot, dirty-epoch `numeric_context`, direct static decimal dispatch, `ibm_bcd370` (S/360–S/370 BCD), `hw_dfp128` (`s390x` / POWER `_Decimal128`), and benchmarked `bid128_fast` vs. `mc_decimal_inline` on x86-64/ARM64. | todo |
-| **Phase 3 (`RXFORGE-01`, `JIT-NUMERIC-01`)** | Feb – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | Lower `OP_F*` (unboxed `f64`) and `OP_D*`/`STOD`/`DTOS` in shared JIT/AOT lowering; ship standalone **`rxforge`** CLI (`crexx --forge` / `--aot`) emitting `.rxnative` bundles, zero-LLVM standalone native executables, and `wasm32` AOT modules. | todo |
+| **Phase 1 (`ISA-1.0`)** | Dec 2026 – Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Complete repository-wide opcode & metadata audit (`STEP01a..STEP06` landed on `develop`: human `.task`/`.line`, hidden inline execution metadata retired, 152 compound/dead/0-based/flag/`SWAP`/`ATTRLINKTO` opcodes removed `682 -> 530`, universal `CALL0..CALL4` + `local_identity[]` & `unlinked_attributes` removal, Two-Tier Aliasing, `RXAS_PASS_M09_DEAD_NULL` + `RXAS_PASS_LOCAL_BORROW_REF`, 6 contiguous `RxOpCapability` blocks); ratify across all 5 CI platforms. | in progress (landed on `develop`; CI multi-platform qualification next) |
+| **Phase 2 (`VM-DECIMAL-02`, `VM-DECIMAL-64LIMB`, `VM-COPY-01`, `VM-DECIMAL-128`)** | Dec 2026 – Feb 2027 | **Landed on `develop`:** direct static `mc_decimal` C dispatch & value-checked `numeric_context` sync (`VM-DECIMAL-02a`), inline 62-bit Base-$10^{18}$ fast decimal in `168`-byte `value` (`VM-DECIMAL-02b`), single-pass 2-digit-LUT `DTOS` & single-scan `STOD` (`VM-DECIMAL-02c`), and multi-limb 62-bit Base-$10^{18}$ `mc_dec64` arbitrary-precision engine (`VM-DECIMAL-64LIMB`). **Next:** intra-worker COW string/binary buffers (`VM-COPY-01a/b`), `ibm_bcd370` (S/360–S/370 BCD), and `hw_dfp128` (`s390x` / POWER `_Decimal128`). | in progress (`VM-DECIMAL-02a/b/c` + `VM-DECIMAL-64LIMB` landed; `VM-COPY-01` & IBM silicon backends next) |
+| **Phase 3 (`JIT-NUMERIC-01`, `RXFORGE-01`)** | Dec 2026 – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | **Landed on `develop`:** `JIT-NUMERIC-01` unboxed IEEE-754 `f64` float SSA lowering, `rxmath.*`/`rxfloat.*`, 5-field `NUMERIC` context, and all 49 `CAP_DECIMAL` opcodes in `--jit` and `.rxnative` AOT (`Mandelbrot` `4.94x`, `NBody` `11.12x`, `Portfolio-v3` AOT geomean `1.539x` vs. pre-`ISA-1.0`). **Next:** standalone **`rxforge`** CLI (`crexx --forge` / `--aot`) emitting zero-LLVM standalone native executables and `wasm32` AOT modules. | in progress (`JIT-NUMERIC-01` landed; standalone `rxforge` executable & `wasm32` targets next) |
 | **Phase 4 (`RXLEAN-01`, `WASM-01`)** | Feb – Mar 2027 | Formalize **`rxlean`** (`librxlean`) from `ports/single-threaded` + `PORT-C89` (`< 250 KB` footprint, VM/370 CMS convergence + `ibm_bcd370`); unify `ports/ui-web-wasm` onto `rxlean` (`UTF8=ON, INT64=ON`) + `rxforge --target=wasm32`. | todo |
 | **Phase 5 (`PERF-RELEASE1-01`)** | Apr 2027 *(RC1 `2027-04-15` → Rel 1 `2027-05-01`)* | Optimization freeze at Beta 6; exact-candidate multi-platform functional, sanitizer, and `portfolio-v3` qualification across **RXVM Frontier**, **`rxforge`**, and **`rxlean`**; promote to `master` and tag `v1.0.0`. | todo |
