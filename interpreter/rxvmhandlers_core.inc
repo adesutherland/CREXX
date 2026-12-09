@@ -158,34 +158,3 @@ RXVM_HANDLER(RET_INT,
         }
     }
 )
-
-/* Process-private fused handlers. */
-RXVM_PRIVATE_HANDLER(PRIVATE_R1_RELINK,
-        RXVM_PRIVATE_R1_RELINK_REG_REG, OP_UNLINK_REG,
-    DEBUG("TRACE - UNLINK R%lu\n", REG_IDX(1));
-    {
-        size_t site_index = VM_CANONICAL_INDEX(pc);
-        size_t destination = REG_IDX(1);
-        size_t source_register = (pc + 4)->index;
-        value *source = current_locals[source_register];
-        rxvm_reference_cell *cell;
-        value *target;
-
-        current_locals[destination] = current_frame->baselocals[destination];
-        if (context->debug_mode ||
-                (pending_interrupts &
-                 rxsignal_mask(RXSIGNAL_BREAKPOINT)) != 0) {
-            VM_SELECT_INDEX(site_index + 2u, RXVM_TRANSITION_SEQUENTIAL);
-            DISPATCH;
-        }
-        cell = rxvm_reference_payload_cell(source);
-        target = rxvm_reference_cell_target(cell);
-        if (!target) {
-            VM_SELECT_INDEX(site_index + 2u, RXVM_TRANSITION_SEQUENTIAL);
-            DISPATCH;
-        }
-        current_locals[destination] = target;
-        VM_SELECT_INDEX(site_index + 5u, RXVM_TRANSITION_SEQUENTIAL);
-        DISPATCH;
-    }
-)

@@ -1372,7 +1372,6 @@ RXVM_HANDLER(NUMSCI_INT_INT_INT, VM_ADVANCE(3);
         DISPATCH;
     }
     RXVM_APPLY_SCIENTIFIC_CONTEXT(current_frame, op1I, op2I, op3I)
-    RXVM_METHOD_ENTRY_SAFEPOINT();
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -2774,7 +2773,6 @@ RXVM_HANDLER(RET_REG,
                 free_frame(temp_frame);
                 RXVM_AUTO_SUBCALL_RETURN_CHECK();
                 VM_SELECT_RETURN(next_pc);
-                RXVM_CALLER_LOOP_SAFEPOINT();
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
                 }
@@ -3072,43 +3070,7 @@ RXVM_HANDLER(ATTRLINK_REG_REG_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_PRIVATE_HANDLER(PRIVATE_R2_COPYATTR1, RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT, OP_ATTRLINK_REG_REG_INT,
-            DEBUG("TRACE - ATTRLINK R%lu,R%lu,%d\n",
-                  REG_IDX(1), REG_IDX(2), (int)op3I);
-            {
-                size_t site_index = VM_CANONICAL_INDEX(pc);
-                size_t temporary = REG_IDX(1);
-                size_t destination = (pc + 5)->index;
-                value *object = op2R;
-                value *source;
-
-                if (op3I < 1 ||
-                        (uintmax_t)op3I > (uintmax_t)object->num_attributes) {
-                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
-                                                  "Attribute index out of range");
-                }
-
-                source = object->attributes[(size_t)op3I - 1u];
-                if (context->debug_mode ||
-                        (pending_interrupts & rxsignal_mask(RXSIGNAL_BREAKPOINT)) != 0 ||
-                        !rxvm_reference_payload_cell(source)) {
-                    /* Preserve instruction-by-instruction debug/breakpoint
-                     * observation and the complete generic value fallback. */
-                    current_locals[temporary] = source;
-                    VM_SELECT_INDEX(site_index + 4u,
-                                    RXVM_TRANSITION_SEQUENTIAL);
-                    DISPATCH;
-                }
-
-                copy_value(current_locals[destination], source);
-                current_locals[temporary] = current_frame->baselocals[temporary];
-                VM_SELECT_INDEX(site_index + 9u, RXVM_TRANSITION_SEQUENTIAL);
-                DISPATCH;
-            }
-
-            /* Link op2 to op1 */
-
-)
+/* Link op2 to op1 */
 
 RXVM_HANDLER(LINK_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - LINK R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));

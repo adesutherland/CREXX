@@ -701,14 +701,9 @@ if(_crexx_build_jit_orc)
         endif()
     endif()
 else()
-    message(STATUS "cREXX RXVM LLVM JIT/AOT backend: OFF (.rxnative AOT loading remains enabled)")
+    message(STATUS "cREXX RXVM LLVM JIT/AOT backend: OFF")
 endif()
 
-option(CREXX_RXVM_JIT_TEST "Build the experimental LLVM hot-region switch VM" OFF)
-if(CREXX_RXVM_JIT_TEST)
-    add_subdirectory("${CMAKE_SOURCE_DIR}/research/rxvm-jit/vm"
-                     "${CMAKE_CURRENT_BINARY_DIR}/jit-test")
-endif()
 if(BUILD_TESTING)
     add_executable(test_rxspawn_inheritance tests/test_rxspawn_inheritance.c)
     target_include_directories(test_rxspawn_inheritance PRIVATE

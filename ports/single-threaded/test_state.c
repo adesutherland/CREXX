@@ -150,6 +150,13 @@ int main(void) {
     CHECK(rxvm_worker_destroy(&b.worker) == 0);
     CHECK(rxvm_runtime_worker_count(runtime) == 0);
     CHECK(rxvm_runtime_destroy(runtime) == 0);
+    {
+        module compact_mod = {0};
+        bin_code dummy_cell = {0};
+        compact_mod.segment.binary = &dummy_cell;
+        compact_mod.execution_image = NULL;
+        CHECK(VM_MODULE_EXECUTION_BASE(&compact_mod) == &dummy_cell);
+    }
     printf("Single-thread state: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

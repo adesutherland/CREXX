@@ -189,14 +189,18 @@ The execution of a program within `rxvm` is handled in discrete phases (as defin
    their exact packaged RXBIN stems. Linking and hint resolution repeat to a
    fixed point. The call is dirty-checked, so repeated bridge/runtime entry
    points become fast no-ops when no module state changed.
-4. **Preparation**: `rxvm_prepare()` builds an owned per-module
-   `execution_image` for both VM modes. Operand cells are copied and direct
-   function operands are rebound to process-local `proc_runtime *` values.
-   Computed-goto `rxtvm` stores process-local handler pointers in instruction
-   cells; switch-dispatch `rxbvm` keeps copied opcodes there and may install
-   process-private opcode forms. Canonical `segment.binary` remains immutable
-   and is still the serialization, reflection, source/profile and debug
-   identity.
+4. **Preparation**: `rxvm_prepare()` prepares each module for dispatch.
+   In **RXVM Frontier** (`rxtvm` and `rxbvm`), it builds an owned per-module
+   `execution_image`: operand cells are copied, direct function operands are
+   rebound to process-local `proc_runtime *` values, computed-goto `rxtvm`
+   stores process-local handler pointers (`&&label`) in instruction cells, and
+   switch-dispatch `rxbvm` keeps canonical opcodes in instruction cells. In
+   compact builds (`CREXX_VM_COMPACT`, used by **`rxlean`** / `ports/single-threaded`
+   and dynamic **`rxwasm`**), preparation performs zero `execution_image`
+   allocation and executes directly from the immutable `segment.binary`
+   (`PROC_OP(n)` resolves `proc_runtime *` from the module's runtime procedure
+   index). Canonical `segment.binary` always remains immutable and is the
+   serialization, reflection, source/profile, debug, and JIT decoding identity.
 5. **Module initialization**: `rxvm_initialize()` runs every declared
    `META_INITIALIZER` once for its mutable module instance. Initializers run
    after provider resolution/linking and preparation, but before the instance
@@ -431,23 +435,8 @@ struct stack_frame {
     char unicode_loaded_here;        /* Whether this frame loaded Unicode support */
     value **baselocals;              /* Array of initial / fixed pointers */
     value **locals;                  /* Active pointer map to variable values */
-    uint32_t *local_identity;        /* Unique slot identities, permuted with locals */
 };
 ```
-
-Procedure-level `.inlinedprivate` declarations (RXBIN007 feature bit 10) split
-the encoded local extent into an owned prefix and a contiguous borrowed suffix.
-The loader resolves sealed provider globals after all module globals exist,
-without running initializers. Canonical runtime procedures own one binding
-table; imported wrappers share it. Frame entry/reuse installs its worker-local
-storage into both suffix pointer maps and resets slot identities, allocating
-value backing only for the owned prefix and `a0`. Full cleanup and reference
-expiry skip borrowed backing; references identify the original provider owner.
-RETURN copies its active value, including when its pointer has been swapped or
-linked; genuine MOVE retains storage-relocation semantics. Binding tables survive
-relink and are released once with their canonical procedure. A failed resolution
-keeps the context dirty and nonexecutable; partially prepared tables remain
-context-owned for retry or destruction.
 
 Frame recycling is a performance feature, not a semantic shortcut. When a
 frame is reused, the VM relinks local register pointers back to their base
@@ -475,7 +464,7 @@ storage-relocation MOVE retains its own semantics. Other dirty contents and
 reusable storage remain until the recycler is drained. One bit in each
 frame requests reference-lifetime cleanup. Creating a reference to an owned
 local can set that bit on the current frame alone. A helper can also execute
-`MKREF` on borrowed storage. That path marks the active ancestor chain.
+`REFMAKE` on borrowed storage. That path marks the active ancestor chain.
 A second bit records that the whole chain has already been marked, so
 subsequent walks can stop there. Both bits reset before the next activation.
 Only frames marked for cleanup run the reference-lifetime walk on return,
@@ -488,14 +477,14 @@ ancestors, so copied descriptor retains are released by their destination owner.
 The guard captures the callee reference flag or a returned root identity,
 descriptor, aggregate or native COPY hook before assignment; ordinary scalar
 returns require no ancestor walk or tree search.
-Lexical scopes that own local storage emit `endlife` for each
+Lexical scopes that own local storage emit `refexpire` for each
 storage-owning local before block metadata is closed and, when eligible, before
 the compiler returns those registers to the reuse pool. Register reuse is more
 conservative than lexical cleanup: arguments, `.ref` arguments,
 receiver/factory pseudo-locals, exposed symbols, reference-targeted storage,
 and compiler-generated inline scaffolding are not packed into the scoped reuse
 pool. Generated trace-helper locals are not a normal-program hot path; they may
-still receive ordinary block `endlife` / metadata closeout inside the generated
+still receive ordinary block `refexpire` / metadata closeout inside the generated
 TRACE helper, but they are excluded from scoped reuse allocation. This is the
 same lifetime invalidation operation as frame cleanup, but scoped to the
 storage whose block lifetime has ended.
@@ -670,18 +659,18 @@ normal signal handling, and can be probed without raising through the RXAS
 `refvalid` instruction. RXAS `refsame` is also non-raising: it compares the
 retained reference-identity cells without dereferencing, so copied references
 remain identical after target expiry while empty references compare false.
-Raising operations include `deref`, `linkref`, and
-`setref`; using a non-reference value with those operations is treated as an
-invalid reference. `endlife rLocal` is the RXAS storage-lifetime primitive used
-by compiler-generated scope cleanup. It invalidates references to `rLocal` and
-nested attribute storage, and releases any reference payload held by that
-register, but it does not clear ordinary register contents.
+Raising operations include `refcopy` and `reflink`; using a non-reference value
+with those operations is treated as an invalid reference. `refexpire rLocal` is
+the RXAS storage-lifetime primitive used by compiler-generated scope cleanup.
+It invalidates references to `rLocal` and nested attribute storage, and releases
+any reference payload held by that register, but it does not clear ordinary
+register contents.
 
 `OBJECT_NOT_INITIALIZED` is the dedicated signal for a typed object value that
 has not completed factory initialization. It defaults to halt and participates
-in normal signal handling. The raising check is `assertinitialized`; the
-non-raising probe is `isinitialized`. Type compatibility remains separate:
-`istype` and `asserttype` can succeed for a typed uninitialized object.
+in normal signal handling. The raising check is `checkinit`; the
+non-raising probe is `isinit`. Type compatibility remains separate:
+`istype` and `checktype` can succeed for a typed uninitialized object.
 
 `sigcalla` installs an action-aware call handler. It receives the same raw
 five-attribute interrupt object as `sigcall`, but the handler's return string
@@ -737,7 +726,7 @@ with five attributes:
 
 This raw shape is used by debugger/runtime code. Level B maps it through small
 raw interop classes with explicit `with register.N` attributes, rather than
-requiring library code to hand-write `linkattr1` for each slot.
+requiring library code to hand-write `attrlink` for each slot.
 
 Level B's `rxfnsb.runtime_signal_raw` maps the five raw VM slots, and
 `rxfnsb.runtime_signal` wraps that mapped raw object behind the public `.signal`
@@ -1550,13 +1539,13 @@ Attribute arrays therefore use a single pointer array `attributes` (`0..max_num_
 
 `ATTRGETI`/`ATTRGETF`/`ATTRGETS` and `ATTRSETI`/`ATTRSETF`/`ATTRSETS`
 access one existing one-based child directly, without a temporary pointer
-binding or count growth. The two `ATTRGETI` forms trust the caller/compiler
-to supply a positive index selecting an existing child. They perform no bounds
-check and raise no catchable condition. Checked callers can use `GETATTRS` and
-`ICHKRNG` at their admission boundary; a failing check must skip the read.
-The other typed forms check bounds before writes; `OUT_OF_RANGE` leaves the
-destination unchanged. Each instruction captures register indexes and sources
-before destination mutation, including self/linked aliases.
+binding or count growth. Under `ISA-1.0-STEP07`, all six typed attribute
+accessors enforce mandatory bounds checks (`1..num_attributes`) and raise an
+untrappable terminal VM panic (`RXSIGNAL_OUT_OF_RANGE`, `RXSC_TERMINAL`) on
+violation before any destination write; user-level growing/checked dynamic
+access uses `GETATTRS` / `MINATTRS` explicitly in bytecode. Each instruction
+captures register indexes and sources before destination mutation, including
+self/linked aliases.
 Integer/float forms touch only that scalar field. String forms own exact bytes
 and byte/character metrics, reset the private lookup cache and replace only
 UTF-valid/count and normalization certificates. Object initialization, other
@@ -1638,7 +1627,7 @@ type tests and interface dispatch. Graph-backed descriptors are materialized by
 `rxbin` when a checked graph is built or loaded; they contain canonical
 name/length plus graph/ID identity and reach precomputed assignability and
 dispatch views. VM-only synthetic types use immutable static descriptors.
-Class factories stamp object values with `setobjtype`, and later VM lookups use
+Class factories stamp object values with `objtype`, and later VM lookups use
 that concrete descriptor when resolving interface member calls. C providers
 publish the same identity through the sized RXPA `object_set_type` host service.
 It resolves a loaded class before modifying the destination; native module
@@ -1648,8 +1637,8 @@ preserves the provider's representation and clears the uninitialized marker.
 Copy, move and zero operations therefore transfer or clear one pointer rather than duplicating
 name, length, graph and ID fields on every value.
 Bare object class defaults are represented as ordinary object type metadata plus
-the VM-private `RXFLAG_VM_OBJECT_UNINITIALIZED` flag. `setobjuninit` creates
-that state, while `setobjtype` clears it when a factory has produced an
+the VM-private `RXFLAG_VM_OBJECT_UNINITIALIZED` flag. `objuninit` creates
+that state, while `objtype` clears it when a factory has produced an
 initialized object. The VM-private flag partition keeps this lifecycle marker
 out of public register flag writes such as `settp`.
 RXPA post-call UTF-8 validation refreshes text certificates without clearing
@@ -2005,7 +1994,7 @@ caller `value **` slots. Unlike transparent COPY hooks and finalizers, an ordina
 resource callback may reenter Rexx through a separate root activation and may
 mutate pointees, resources, lifetime state, context
 and pending signals. On normal return it preserves the suspended frame's
-`locals`, `baselocals` and `local_identity` pointer coordinates and structural
+`locals` and `baselocals` pointer coordinates and structural
 signal-handler policy. Nested handler-table changes belong to the child/COW
 activation. This statement does not cover ordinary invocation/return/scope ABI
 mapping or a delivered handler/resumed exceptional path. It is not a nonreentry or no-signal promise:
@@ -2353,12 +2342,12 @@ The VM uses conditional compilation (`#ifdef NTHREADED`) to flip between two exe
    `next_pc->handler`, and dispatch uses `goto *next_inst;`. The runtime image
    is process-local, is never serialized or exposed through reflection, and is
    refreshed safely after a late link.
-2. **Switch Dispatch (`rxbvm`, `NTHREADED`)**: Executes the owned
-   `execution_image` through a C `switch(opcode)` statement. Public instruction
-   cells initially contain copied canonical opcodes; preparation may replace a
-   selected cell with a process-private opcode while leaving
-   `segment.binary` unchanged. Operands, calls, branches and active-frame
-   transitions use the same owned-image contract as `rxtvm`.
+2. **Switch Dispatch (`rxbvm`, `NTHREADED`)**: Executes through a C
+   `switch(opcode)` statement. In **RXVM Frontier** (`rxbvm`), instruction cells
+   hold canonical opcodes in `execution_image` with pre-bound `proc_runtime *`
+   function operands. In compact builds (`CREXX_VM_COMPACT` — **`rxlean`** and
+   dynamic **`rxwasm`**), switch dispatch executes directly from immutable
+   `segment.binary` with zero `execution_image` allocation.
 
 Neither source form is assumed to be universally faster. Generated performance
 depends on compiler transformations, architecture, branch prediction, code
@@ -2420,19 +2409,17 @@ negative count or into the signed high bit.
 `INTERRUPT` is the internal dispatch target used by this macro, not a source
 instruction. `INULL` and `IUNKNOWN` are runtime sentinel handlers that raise
 `UNKNOWN_INSTRUCTION`; `rxas` intentionally rejects all three names as source
-mnemonics. Opcode slot 514 is now `ENDLIFE_REG`; the later opcode numbers are
-preserved.
+mnemonics.
 
 ### Handler definitions and placement policy
 
-Every public opcode handler, both runtime sentinels and both private
-execution-image handlers have one semantic definition behind
-`RXVM_HANDLER(...)` or `RXVM_PRIVATE_HANDLER(...)`. The definitions are split
-by concern across `rxvmhandlers_core.inc`, `rxvmhandlers_control.inc`,
-`rxvmhandlers_numeric.inc`, `rxvmhandlers_string.inc`, and
-`rxvmhandlers_system.inc`; `run()` no longer owns a second copy of any handler
-body. A definition keeps the instruction-entry/debug code and its
-implementation together.
+Every public opcode handler and both runtime sentinels have one semantic
+definition behind `RXVM_HANDLER(...)`. The definitions are split by concern
+across `rxvmhandlers_core.inc`, `rxvmhandlers_control.inc`,
+`rxvmhandlers_numeric.inc`, `rxvmhandlers_string.inc`,
+`rxvmhandlers_system.inc`, and `rxvmhandlers_channel.inc`; `run()` no longer
+owns a second copy of any handler body. A definition keeps the
+instruction-entry/debug code and its implementation together.
 
 The definition files are expanded twice. At file scope they produce
 force-noinline `rxvm_handler_NAME(rxvm_handler_state *)` functions. Inside the
@@ -2480,8 +2467,7 @@ shape:
 - `max-eligible` expands every normal eligible handler while keeping the
   reviewed host-bound, reserved and sentinel classes callable.
 
-Every handler has one central tier rather than one definition per panel. Both
-private fused handlers enter at the 5% tier. The current 55-handler
+Every handler has one central tier rather than one definition per panel. The
 `NEVER` class covers provider channels, sockets, console I/O,
 clocks/environment access, file I/O and dynamic module loading. It is a reviewed code-
 placement attribute: literal `all-inline` deliberately ignores it to remain
@@ -2489,85 +2475,29 @@ the exact equivalence control, while every profile and `max-eligible` honors
 it. A later profile can justify an explicit tier change, but a percentage
 threshold cannot silently override it.
 
-The current table has 584 source-visible public handlers, two private fused
-handlers, 68 reserved opcode handlers, two reserved sentinels and the
-owner-internal `INTERRUPT` target. The candidate totals remain 31, 61, 90, 120
-and 175 for the nominal 5%, 10%, 15%, 20% and 30% panels; three top-176 host
-operations remain callable. `max-eligible` is 531/586 (90.61%) across the
-normal public-plus-private handlers. `INTERRUPT` has an explicit owner-only,
+The `RXAS 1.0` table has 530 dense opcode slots (`OP_MAX_INSTRUCTIONS = 530`),
+including the two reserved runtime sentinels (`INULL` and `IUNKNOWN`), plus the
+owner-internal `INTERRUPT` target. `INTERRUPT` has an explicit owner-only,
 always-inline tier.
 
 The panel setting changes no RXAS/RXBIN encoding or public/plugin ABI. Adrian
 selected common `profile-20` as the provisional product default after the R5
-Apple comparison and explicitly accepted the measured 10.072% GCC `rxtvm`
-Bounce regression. On this Apple host, Clang's absolute profile-20 throughput
-was also directionally faster than GCC's in every governed workload/engine
-cell, although the compiler runs were not a paired compiler-selection trial.
-
-The exact 20% membership is not a permanent tuning claim. Release-finalisation
-work must rebuild the panel from a wider current benchmark portfolio, include
-private/fused dispatch and newly added instructions, audit the never-inline
-ledger, and retain panel-membership diffs over time. Intel Linux is the next
-platform validation. `all-inline` remains available as the invariant control,
-and explicit `-DCREXX_VM_HANDLER_PANEL=...` selections remain supported for
-diagnosis and cross-platform comparison. Existing CMake build directories keep
-their cached panel; use a fresh build tree or set the option explicitly when
-validating the new default.
+Apple comparison. Existing CMake build directories keep their cached panel; use
+a fresh build tree or set `-DCREXX_VM_HANDLER_PANEL=...` explicitly when
+comparing handler placement profiles.
 
 The complete sequence of accepted and rejected source shapes, the Clang/GCC
 code-generation differences, and the current rules for preserving maximum
 observed C optimisation are recorded in the
 [VM and C Compiler Optimisation Report](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/docs/planning/release-1/vm-c-compiler-optimisation-report-2026-08-09.md).
 
-### Process-private fused execution handlers
-
-Preparation performs two structural, process-private fusions in each module's
-owned execution image. This is immutable load-time quickening, not adaptive
-runtime rewriting: canonical RXBIN and `segment.binary` remain unchanged, and
-the prepared site is not subsequently rewritten or dequickened.
-
-- `PRIVATE_R1_RELINK` recognizes `unlink destination; linkref destination,
-  source_reference` when source and destination differ. It performs the fast
-  relink when the runtime reference target is valid, otherwise resumes the
-  canonical `linkref` path. Debug mode or a pending breakpoint also uses the
-  canonical observable path.
-- `PRIVATE_R2_COPYATTR1` recognizes `linkattr1 temporary, object, immediate;
-  copy destination, temporary; unlink temporary` with the required distinct
-  registers. It uses the fused reference-descriptor path only when the runtime
-  payload permits it; range errors, generic values, debug mode and pending
-  breakpoints retain the canonical instruction-by-instruction behaviour.
-
-`rxtvm` writes the corresponding private label address into its execution
-image; `rxbvm` writes a numeric opcode above the public opcode range. Both map
-instrumentation back to the first canonical public opcode so public semantic
-profiles remain comparable. Placement/heat profiling must additionally count
-the private dispatch identity: attributing it only to `UNLINK` or `LINKATTR1`
-can incorrectly classify a frequently executed private handler as cold.
-
-The shared inventory and gap report is complete in
-[`PERF3-FUSION-REGISTRY.md`](../../performance/PERF3-FUSION-REGISTRY.md), closing
-`PERF3-05-R4`. The pattern recognizers inspect only static bytecode facts that
-RXAS also has. Runtime payload guards explain the conditional fast path, not
-a fundamental need to select the pattern inside RXVM. RXAS could select an
-explicit instruction whose VM contract includes the guard and fallback, but
-that requires a public instruction/compatibility decision and preservation of
-intermediate entry points, source observations and signal continuations.
-The [2026-09-18 follow-up](../planning/release-1/optimization-maintainability-and-fusion-ownership.md)
-reviews removal, RXAS-owned instruction selection or bounded retention of the
-two mechanisms; no replacement architecture is selected. It also distinguishes
-these static fusions from adaptive instruction rewriting and the existing
-runtime method/factory caches. The earlier Q7 adaptive prototype was rejected
-for its measured clients and costs, not as proof that runtime learning can
-never help. The accepted result of that investigation was instead the direct,
-guarded owner-discovery improvement in canonical `MKREF_REG_REG`; it retains
-no learned site state and remains separate from R1/R2.
-
-A future adaptive handler could learn runtime receiver/representation behavior
-unavailable to RXAS and select a guarded implementation in the worker-owned
-execution image. It must improve on the existing direct handlers and caches,
-preserve canonical observation/signal behavior, and define refresh, re-entry
-and teardown. No general adaptive quickening framework is currently installed
-or selected by the follow-up review.
+Load-time superinstruction rewriting (`PRIVATE_R1_RELINK` and
+`PRIVATE_R2_COPYATTR1`) was retired in `RXVM-CLEANUP-01`: the two patterns were
+superseded by direct two-tier register borrowing (`LINK` / `ATTRLINK` /
+`REFLINK` + `ATTRGET*` / `ATTRSET*`), were completely bypassed by automatic
+`--jit` and `rxforge`, and prevented zero-copy `segment.binary` execution in
+compact `CREXX_VM_COMPACT` (`rxlean` / `rxwasm`) builds. Non-rewriting runtime
+inline caches on `RESOLVEMETHOD` and `RESOLVEFACTORY` remain active.
 
 ### Instruction Flow Example
 The assembler passes operands inline sequentially in the binary array. A
@@ -2590,8 +2520,7 @@ In this example:
 
 `VM_ADVANCE(n)` and `REG_OP(n)` accept any operand position represented by the
 opcode signature; handlers are not restricted to the traditional three named
-operand aliases. `CNOP_REG_REG_REG_REG_REG_REG_REG_REG_REG` is the focused
-nine-operand execution and tooling regression.
+operand aliases.
 
 ### Opcode effects inventory
 
@@ -2738,23 +2667,17 @@ attempts, exact actual arity, callable metadata kind, and fresh/reused/no-child
 frame disposition. `RET_REG` records its value copy in `ret_reg_copy`; the
 reserved legacy local-move counter remains zero. Void, ignored, immediate,
 terminal, and unwind domains
-remain distinct. `SRCMETHODSEL` and `SRCFPROCSEL` record
+remain distinct. `RESOLVEMETHOD` and `RESOLVEFACTORY` record
 attempt/success/failure separately from the later `DCALL`.
 
 Call-window attribution uses a dynamic backward slice of the executed
 straight-line trace, not source names or adjacency. The NR-04
 `rxop_effects()` kill/flow facts stop the slice at proven
-definitions. Reached `SWAP_REG_REG` operations are setup swaps and
-reached whole-value `COPY_REG_REG` definitions are defensive
-argument copies. For normal return, the profiler reconstructs the pointer
-permutation made by those setup swaps and buffers subsequent swaps until their
-combined effect recovers the pre-call mapping; only that completed restoration
-sequence receives credit. A setup whose mapping is deliberately carried into
-another call or to frame completion has no completed normal restoration, but
-does not by itself imply lost profiling data. All remaining executed
-swaps/copies stay unclassified. The cold signal paths report discarded frames, restored
-bytecode/native call windows, actual inverse pointer swaps, and restoration
-failures without changing the existing restoration algorithm.
+definitions. Reached `LINKARG` / `LINKARGS` operations are call-window bindings
+and reached whole-value `COPY_REG_REG` definitions are defensive
+argument copies. All remaining executed copies stay unclassified. The cold
+signal paths report discarded frames and restored bytecode/native call windows
+without changing the restoration algorithm.
 Reference cleanup records work at the existing retirement boundary. A flagged
 frame accumulates its owned roots and recursive physical attribute visits
 locally, then publishes the counts once under the retiring frame's profile ID.
@@ -3258,26 +3181,26 @@ buffer, while graph-bearing operands remain dense graph IDs.
 The current Level B interface runtime slice adds these VM-facing pieces on top
 of the older object model:
 
-- `SETOBJTYPE_REG_STRING` uses its serialized type ID to store one immutable
+- `OBJTYPE_REG_STRING` uses its serialized type ID to store one immutable
   `RxGraphTypeRef *` on an object value
-- `SRCMETHODSEL_REG_REG_STRING` uses its member ID, the receiver descriptor's
+- `RESOLVEMETHOD_REG_REG_STRING` uses its member ID, the receiver descriptor's
   dense dispatch row, the graph's bound callable array and a two-way
   generation-guarded instruction-site cache
-- `SRCFPROCSEL_REG_STRING_REG` uses its factory-bucket ID and a cached bound
+- `RESOLVEFACTORY_REG_STRING_REG` uses its factory-bucket ID and a cached bound
   provider range; a single-provider/no-match bucket has a direct-target path
 - `TYPEOF_REG_REG` returns the canonical source type name of an object value
 - `ISTYPE_REG_REG_STRING` tests an object value against an interface, class,
   or `.object`
-- `ASSERTTYPE_REG_STRING` raises `CONVERSION_ERROR` on a failed object cast
+- `CHECKTYPE_REG_STRING` raises `CONVERSION_ERROR` on a failed object cast
 
-`srcmethodsel` and `srcfprocsel` both return a `proc_runtime *` in a normal
+`resolvemethod` and `resolvefactory` both return a `proc_runtime *` in a normal
 register, and the existing `dcall` path performs the actual invocation. Human
 RXAS/RXDAS uses callable descriptors (`rxsig1|name|return_type|args`), but a
 linked 007 instruction carries a numeric graph member/factory ID. Signatures
 are validated while the graph and bindings are built, not reparsed on the
 sealed success path.
 
-### Current `srcmethodsel` semantics
+### Current `resolvemethod` semantics
 
 The current graph fast path is:
 
@@ -3292,7 +3215,7 @@ The current graph fast path is:
 - cross-graph/native compatibility may still use the legacy sorted registry,
   but the sealed numeric path does not
 
-### Current `srcfprocsel` semantics
+### Current `resolvefactory` semantics
 
 The current graph fast path is:
 
@@ -3305,7 +3228,7 @@ The current graph fast path is:
   by semantic-generation mismatch
 - a one-provider bucket with no explicit `match` returns its direct target
   without running the general scoring loop
-- `srcfprocsel` calls the effective `match` on every candidate with the same
+- `resolvefactory` calls the effective `match` on every candidate with the same
   argument list that will later be passed to the selected factory, even when
   only one candidate exists
 - if a candidate has no explicit `match`, the VM behaves as if it had an
@@ -3323,7 +3246,7 @@ instructions in addition to measuring a known-valid bucket.
 
 Runtime module loading matters here as well. `METALOADMODULE` marks the
 VM link state dirty and immediately calls `rxvm_link()` after a successful
-load, so later `srcfprocsel`, `srcmethodsel`, and direct imported calls can
+load, so later `resolvefactory`, `resolvemethod`, and direct imported calls can
 see the new provider without an automatic filesystem sweep.
 
 The `crexx` driver keeps bare `-l` names as packaged libraries below

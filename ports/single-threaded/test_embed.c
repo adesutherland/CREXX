@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
         CHECK(rxvml_array_set(ctx, array, 3, arg) != 0);
         /* A legacy opaque redirect must fail before interpreting its bytes. */
         memset(&request, 0, sizeof(request));
-        arg->binary_value = &legacy; arg->binary_length = 1;
+        arg->binary_value = (char *)&legacy; arg->binary_length = 1;
         request.stdout_endpoint = arg; request.stderr_endpoint = arg;
         CHECK(rxvml_address_emit_output(ctx, &request, "must not print") == -1);
         CHECK(rxvml_address_emit_error(ctx, &request, "must not print") == -1);

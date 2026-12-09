@@ -37,14 +37,6 @@
 #include "rxsignal.h"
 #include "rxsignature.h"
 #include "rxvminstrument.h"
-
-#ifdef CREXX_RXVM_JIT_ASYNC_TEST
-#include "../research/rxvm-jit/vm/tests/async_signal.h"
-#define RXVM_JIT_ASYNC_OPCODE_POLL(pending_, pc_, native_) \
-    rxvm_jit_async_test_gate((pending_), (pc_), (native_));
-#else
-#define RXVM_JIT_ASYNC_OPCODE_POLL(pending_, pc_, native_)
-#endif
 #include "rxvminvoke.h"
 #include "crexx_version.h"
 #include <assert.h>
@@ -320,7 +312,11 @@ typedef char rxvm_stack_frame_must_remain_176_bytes[
 #define VM_CANONICAL_POINTER(index_) (current_canonical_base + (size_t)(index_))
 #define VM_EXECUTION_POINTER(index_) (current_execution_base + (size_t)(index_))
 
+#ifdef CREXX_VM_COMPACT
+#define VM_MODULE_EXECUTION_BASE(module_) ((module_)->segment.binary)
+#else
 #define VM_MODULE_EXECUTION_BASE(module_) ((module_)->execution_image)
+#endif
 
 #ifndef NDEBUG
 #define VM_ASSERT_ACTIVE_FRAME()                                                \
@@ -495,7 +491,6 @@ typedef char rxvm_stack_frame_must_remain_176_bytes[
                 current_module->module_number, VM_CANONICAL_INDEX(next_pc),     \
                 RXVM_INSTRUMENTATION_CURRENT_TRANSITION());                     \
         pc = next_pc;                                                           \
-        RXVM_JIT_ASYNC_OPCODE_POLL(&pending_interrupts, VM_CANONICAL_INDEX(pc), 0) \
         RXVM_INSTRUMENTATION_INTERRUPT_POLL();                                  \
     } while (0)
 
@@ -542,7 +537,11 @@ typedef char rxvm_stack_frame_must_remain_176_bytes[
 #define FLOAT_OP(n)                  FLOAT_CONST_VALUE(current_const_pool, (pc+(n))->index)
 
 #define CONSTSTRING_OP(n)            ((string_constant *)(current_const_pool + (pc+(n))->index))
+#ifdef CREXX_VM_COMPACT
+#define PROC_OP(n)                   (rxvm_get_module_runtime_procedure(current_module, (pc+(n))->index))
+#else
 #define PROC_OP(n)                   ((proc_runtime *)((pc+(n))->handler))
+#endif
 #define INT_VAL(vx)                  vx->int_value
 #define FLOAT_VAL(vx)                vx->float_value
 

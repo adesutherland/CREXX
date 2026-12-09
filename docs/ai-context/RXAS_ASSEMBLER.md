@@ -312,51 +312,10 @@ source stripping clears the caller source-step reference. The VM reads this
 tree only for diagnostic reconstruction, with no per-call setup or heap work.
 Repeated `.srcstep` records with one ID may restore the same source anchor;
 their source payloads must agree when an inline frame references that ID.
-
-Executable cold exits use separate typed RXBIN 007 feature-12 records:
-
-```rxas
-clone_begin:
-    .inlineregion 1,0
-    .inlinerange clone_begin,clone_end,1
-    getnumdgts r8
-saved:
-    .inlineexit 1,saved,clone_end,0,"digits",r8
-    .inlineexit 1,saved,clone_end,1,"endlife",r3
-    .inlineexit 1,saved,clone_end,2,"link",r4,r9
-```
-
-`.inlineregion id,parent` defines a nonzero module-local executable region at
-the clone entry and records its current owning procedure; parent zero names
-that physical procedure. IDs are independent of diagnostic inline-frame IDs.
-`.inlinerange begin,end,id` supplies a half-open instruction range. One region
-may have several disjoint ranges. Every child range must fit within a parent
-range; unrelated regions cannot overlap, and ancestry stays in one procedure.
-Definitions must lie in one of their own ranges.
-
-`.inlineexit id,begin,end,order,"action",operands` applies only on a cold
-departure crossing that region, when its actual source PC is in the action's
-half-open phase. Nonoverlapping phases may reuse an order; active orders within
-one region are unique. The action names `digits`, `fuzz`, `form`, `case` and
-`standard` restore one numeric field from an integer literal or saved owned
-`rN` base. Effective FORM/CASE/STANDARD literals are 1 or 2. `endlife,rN`
-expires owned base backing without finalizing payloads. `unlink,slot`,
-`swap,slot,slot` and `link,slot,anchor` undo introduced pointer changes using
-the corresponding ordinary binding semantics. Binding slots use r/g/a banks;
-argument bounds are checked against the active frame before cleanup. Numeric
-saves and ENDLIFE cannot name borrowed private suffixes, globals or arguments.
-
-Phase boundaries describe changes in outstanding duties, such as completion
-of a GET save or ordinary normal-exit restoration; they need no per-instruction
-record. A phase must fit within one range of its region. The loader validates
-version 1, IDs/parents, procedure/storage ownership, boundaries, action operands
-and orders before publication; invalid active saved values or inactive/sibling
-destinations fail terminally on the cold path. These records survive source and
-compiler-inline stripping, and relocation updates their code/PROC references.
-Native optimization currently protects executable ranges and metadata-named
-storage as conservative barriers while allowing unrelated code to optimize;
-the generic target services own later cold-consumer optimization. There is no
-entry opcode/allocation, normal-return plan interpreter or new dispatch test.
+(The earlier experimental hidden-execution `.inlineregion`, `.inlinerange`,
+`.inlineexit`, and `.inlinedprivate` metadata directives were retired in
+`ISA-1.0`: all runtime unwind, numeric restoration, and reference expiry duties
+are expressed directly in visible RXAS instructions.)
 
 TRACE event records deliberately store compact codes, not presentation strings.
 Current event kinds include `A` assignment, `V` variable read, `C` resolved
@@ -581,41 +540,37 @@ operand is `.binary`; blank concat remains a text-only operation.
 
 ### Attribute Array Helpers
 
-RXAS exposes VM attribute-array operations for array/object backing storage:
+RXAS 1.0 standardizes exclusively on one-based attribute indexing (`1..num_attributes`)
+and two-tier register borrowing:
 
-- `getattrs rOut,rArray`
-- `setattrs rArray,rCount` / `setattrs rArray,count`
-- `minattrs rArray,rCount` / `minattrs rArray,count`
-- `linkattr` / `linkattr1`, `linktoattr` / `linktoattr1`, and
-  `unlinkattr` / `unlinkattr1`
-- `insattrs rArray,index,count` and `delattrs rArray,index,count`
-- `insattrs1 rArray,index,count` and `delattrs1 rArray,index,count`
+- `getattrs rOut,rArray` / `getattrs rOut,rArray,offset`
+- `setattrs rArray,rCount` / `setattrs rArray,count` / `setattrs rArray,rCount,offset`
+- `minattrs rArray,rCount` / `minattrs rArray,count` / `minattrs rArray,rCount,offset`
+- `attrlink rAlias,rArray,index` (unboxed Tier-1 stack-register borrow; heap
+  attribute slots never store external `value*` pointers, and `attrlinkto` /
+  `attrunlink` are retired)
+- `attrins rArray,index,count` and `attrdel rArray,index,count` (one-based)
 
-The forms without a `1` suffix use zero-based indexes. The `*1` forms use
-one-based indexes and are the usual fit for Level B array BIFs. Bulk insert
-accepts an index in `0..num_attributes` (`1..num_attributes+1` for `*1`) and
-inserts before that position. Bulk delete is strict: the requested range must
-fit inside the current attributes. Passing a count of zero is a no-op, but the
-index still must be in range. Invalid ranges raise `OUT_OF_RANGE`.
+Bulk insert accepts a one-based index in `1..num_attributes+1` and inserts
+before that position. Bulk delete is strict: the requested range must fit inside
+the current attributes (`OUT_OF_RANGE` on invalid ranges; passing a count of
+zero is a no-op when the index is valid).
 
-Typed scalar access uses `igetattr1`, `fgetattr1`, `sgetattr1`
-`destination,index,object` and `isetattr1`, `fsetattr1`, `ssetattr1`
-`object,index,source`. Indexes are integer literals or registers; SET sources
-are registers or matching typed literals. The two `igetattr1` forms trust
-the caller/compiler to supply an index in `1..num_attributes`. They do not
-check bounds or raise a catchable condition. A checked caller can use
-`getattrs` and `ichkrng` before admission and must skip the read if validation
-fails. Initialized class-field access needs no additional per-read check.
-The other typed forms check bounds before any write and raise `OUT_OF_RANGE`.
-None of these transfers grows or rebinds a slot; growing array access retains
-`minlinkattr1` when a missing child must be created.
+Typed scalar access uses `attrgeti`, `attrgetf`, `attrgets`
+`destination,index,object` and `attrseti`, `attrsetf`, `attrsets`
+`object,index,source`. Indexes are one-based integer literals or registers; SET
+sources are registers or matching typed literals. Under `ISA-1.0-STEP07`, all
+typed attribute getters and setters plus `attrlink` enforce mandatory bounds
+checks (`1..num_attributes`) and raise an untrappable terminal VM panic
+(`OUT_OF_RANGE`, `RXSC_TERMINAL`) on violation before any destination write.
+None of these transfers grows or rebinds a slot; growing array access uses
+`minattrs` before `attrlink` or `attrset*`.
 Index and source are captured before a destination can overwrite either.
 I/F access changes only the selected integer/float component. S access owns
 bytes and logical metrics, resets its private lookup cache, and transfers only
 UTF-valid/count and normalization certificates; it preserves object-init and
 all unrelated status, native/reference, numeric and child state. There is no
-whole-value cleanup or native COPY hook. Existing opcode 406 retains its
-literal-index/register-source integer execution; other forms occupy 665–681.
+whole-value cleanup or native COPY hook.
 
 Consumers must retain hidden child reads/writes and string-status effects.
 The native use owner currently records GET as an opaque observation, which
@@ -629,29 +584,30 @@ these accesses. These are precision limits, not extra runtime effects.
 
 ### Reference Helpers
 
-RXAS exposes the VM-first reference surface before any Rexx source syntax is
-finalized:
+RXAS 1.0 exposes the unified `ref*` storage-reference family (Tier-2 boxed
+escaping references):
 
-- `mkref rRef,rSource` creates a reference value to the storage currently named
+- `refmake rRef,rSource` creates a reference value to the storage currently named
   by `rSource`, after existing local links have resolved to their target
   storage.
-- `deref rDest,rRef` copies the current referenced value into `rDest`. This is
+- `refcopy rDest,rRef` copies the current referenced value into `rDest`. This is
   a snapshot copy, including nested attributes, not a live alias.
-- `linkref rLocal,rRef` links a local register to the referenced storage until
-  the existing `unlink rLocal` restores its base storage.
-- `setref rRef,rSource` copies `rSource` into the referenced storage.
+- `reflink rLocal,rRef` links a local register to the referenced storage until
+  `unlink rLocal` restores its base storage.
 - `refvalid rOut,rRef` stores `1` when the reference is still valid and `0`
   otherwise.
-- `unref rRef` clears a reference value and releases its reference-cell retain.
+- `refsame rOut,rRefA,rRefB` stores `1` when both references retain the same
+  identity cell (without dereferencing) and `0` otherwise.
+- `refexpire rLocal` invalidates references targeting `rLocal` and its nested
+  attribute storage at lexical scope exit.
 
-Invalid reference use raises `REFERENCE_INVALID`; `refvalid` is the non-raising
-probe. A reference becomes invalid when its target storage lifetime ends, such
-as deleted/shrunk attribute storage or frame-owned local storage after return.
-Plain overwrite of still-live storage keeps the reference valid. These
-instructions are optimiser barriers until reference alias effects are modelled
-more deeply. Assigning a scalar value into the register that holds a reference
-value clears that register's reference payload; it does not invalidate the
-referenced target storage.
+Invalid reference use raises `REFERENCE_INVALID`; `refvalid` and `refsame` are
+the non-raising probes. A reference becomes invalid when its target storage
+lifetime ends, such as deleted/shrunk attribute storage, `refexpire`, or
+frame-owned local storage after return. Plain overwrite of still-live storage
+keeps the reference valid. Assigning a scalar value or `null rRef` into the
+register holding a reference clears that register's reference payload without
+invalidating the referenced target storage.
 
 In UTF builds, RXAS string constants are text, not byte containers. Hand-written
 string operands are unescaped and validated before entering the constant pool;
@@ -755,40 +711,40 @@ remains human-readable and descriptor based.
 The current interface runtime slice relies on three assembler-visible opcodes
 and the metadata records above:
 
-- `setobjtype rX,"fully.qualified.class"` stamps a newly created object value
+- `objtype rX,"fully.qualified.class"` stamps a newly created object value
   with its concrete runtime class identity and clears any uninitialized-object
   marker
-- `setobjuninit rX,"fully.qualified.class"` writes a typed object placeholder
+- `objuninit rX,"fully.qualified.class"` writes a typed object placeholder
   and marks it uninitialized; the compiler uses this for bare object class
   defaults such as `.SomeClass`
-- `assertinitialized rX` raises `OBJECT_NOT_INITIALIZED` if `rX` is a typed
+- `checkinit rX` raises `OBJECT_NOT_INITIALIZED` if `rX` is a typed
   uninitialized object value
-- `isinitialized rOut,rX` stores `0` for a typed uninitialized object and `1`
+- `isinit rOut,rX` stores `0` for a typed uninitialized object and `1`
   otherwise
-- `srcmethodsel rProc,rObj,"rxsig1|member|return_type|args"` resolves a
+- `resolvemethod rProc,rObj,"rxsig1|member|return_type|args"` resolves a
   concrete procedure from an object value plus a method descriptor
-- `srcfprocsel rProc,"rxsig1|fully.qualified.interface|return_type|args",rArgs`
+- `resolvefactory rProc,"rxsig1|fully.qualified.interface|return_type|args",rArgs`
   resolves the default `*` factory provider for an interface
-- `srcfprocsel rProc,"rxsig1|fully.qualified.interface..factory_name|return_type|args",rArgs`
+- `resolvefactory rProc,"rxsig1|fully.qualified.interface..factory_name|return_type|args",rArgs`
   resolves a named factory provider for an interface
 - `typeof rOut,rObj` returns the canonical source type name of an object value
 - `istype rOut,rObj,"type"` checks an object value against an interface,
   class, or `.object`
-- `asserttype rObj,"type"` raises `CONVERSION_ERROR` if the object value does
+- `checktype rObj,"type"` raises `CONVERSION_ERROR` if the object value does
   not match the requested interface, class, or `.object`
 
-`istype` and `asserttype` check only object/class/interface compatibility.
-Initialization is a separate lifecycle check. `assertinitialized` is the
-raising check; `isinitialized` is the non-raising probe.
+`istype` and `checktype` check only object/class/interface compatibility.
+Initialization is a separate lifecycle check. `checkinit` is the
+raising check; `isinit` is the non-raising probe.
 
-`srcfprocsel` supports both the default `*` surface and named factory
+`resolvefactory` supports both the default `*` surface and named factory
 selectors. Provider selection is a VM concern: the assembler simply emits the
 opcode and the interface/class metadata needed for runtime lookup. The selector
 string is a callable descriptor (`rxsig1|name|return_type|args`), which lets the
 VM and linker reject providers whose metadata has the right name but the wrong
 signature.
 
-For `call ... , rArgs`, `dcall`, and `srcfprocsel ... , rArgs`, the trailing
+For `call ... , rArgs`, `dcall`, and `resolvefactory ... , rArgs`, the trailing
 register operand names the argument-count register. The actual argument values
 are taken from the contiguous registers immediately after that count register.
 That hidden contiguous argument block is semantically part of the instruction
@@ -876,7 +832,7 @@ fusion or reproduce the former fall-through defect.
   barriers. `RXOP_EFFECT_KNOWN` rows certify a complete route inventory;
   ordinary rows retain an unknown route. `rxop_callback_obligations()` combines
   that completeness with selector, host, invocation and other executable
-  callback routes. The reviewed `MINLINKATTR1 RRI`, `STOI RR/R`, `STOF R`
+  callback routes. The reviewed `STOI RR/R`, `STOF R`
   and packed `BSETI64 RRR`/`BSETF32 RRR` bodies have no Rexx callback route;
   their intrinsic failure, attribute binding and binary mutation obligations
   remain independent and may still be unknown. Transparent native COPY hooks
@@ -938,8 +894,8 @@ fusion or reproduce the former fall-through defect.
   inventory; buffer replacement alone no longer creates a finalizer route.
 - `rxop_signal_contract()` describes intrinsic instruction signals.
   The canonical context read/write inventory is independent: reviewed numeric
-  getters/setters, SAY/SAYX and MKREF have declared intrinsic context access.
-  SAY/SAYX byte output and MKREF reference identity work access no numeric
+  getters/setters, SAY/SAYX and REFMAKE have declared intrinsic context access.
+  SAY/SAYX byte output and REFMAKE reference identity work access no numeric
   fields even while their intrinsic signal inventory remains unresolved.
   The reviewed SAY/SAYX family also has no intrinsic operand/component writes
   on failure. Its explicit empty failure footprint keeps unknown names,
@@ -1350,7 +1306,7 @@ event. Procedure `.locals` and the assembler's current-local count advance only
 after every record in the transaction validates and commits; a rejected or
 zero-candidate plan cannot leak a local or leave a partial TRACE rewrite.
 
-An immediate one-based `linkattr1` can additionally name an interned attribute
+An immediate one-based `attrlink` can additionally name an interned attribute
 path.  Its identity contains the owner `StorageId`, exact attribute-count
 `ValueId`, reference-effect generation and slot.  The path is reusable through
 owner register aliases, but a dynamic/non-positive slot, unknown or merged
@@ -1394,7 +1350,7 @@ deletes the copy as one transaction. Integer/float copies followed by
 operations retain their published unknown callbacks and are not admitted by
 this proof. The mechanism remains component- and derivation-metadata driven.
 Reference objects are a separate observation from register-to-storage aliases:
-an earlier `mkref` may keep either storage visible even when the register alias
+an earlier `refmake` may keep either storage visible even when the register alias
 census is one. X01 therefore rejects a placement when such a reference-creation
 path can reach the candidate; reference lifetime/release is not guessed.
 
@@ -1736,7 +1692,7 @@ and `bcopy`; `bcopy` copies only the binary payload, not
 public/compiler/library status flags.
 
 Duplicate `link`/typed-copy/`unlink` reads and equivalent one-based
-`linkattr1` reads are no longer keyhole authorities. One immutable proof plan
+`attrlink` reads are no longer keyhole authorities. One immutable proof plan
 validates both exact triples, proves the full typed-copy component mask
 equivalent, and rewrites the later link to copy the first
 detached value before deleting its original copy/unlink. An attribute plan
@@ -1845,21 +1801,21 @@ ordinary process-local VM value state and are never serialized as an RXBIN
 section. Two-segment forms stream `left || "." || right` during lookup and
 materialize a canonical key only for a proved new insertion.
 
-`typeof`, `istype`, and `asserttype` are object-contract operations. Compiler
+`typeof`, `istype`, and `checktype` are object-contract operations. Compiler
 generated code uses them for object casts/tests/introspection; scalar
 `typeof`/`is` cases are folded earlier by `rxc`.
 
 Interface default methods use that same path. The assembler does not introduce
 new opcodes for them; it simply carries `META_MEMBER` kind `method final` and
 emits the interface method body as an ordinary procedure. The VM method
-registry then decides whether `srcmethodsel` should bind `class.member` directly
+registry then decides whether `resolvemethod` should bind `class.member` directly
 or fall back to the interface's emitted default-body procedure.
 
 At the current Level B stage, the runtime selection rule is:
 
 - each provider row may carry an optional resolved class-side `§match` or
   `§match.member` procedure
-- `srcfprocsel` causes the VM to call that effective `match` on every candidate
+- `resolvefactory` causes the VM to call that effective `match` on every candidate
   with the same argument list that will later be passed to the selected
   factory
 - if no explicit `match` exists, the candidate behaves as if it had an
