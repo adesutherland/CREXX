@@ -1,0 +1,266 @@
+/* cREXX License (MIT)
+ * cREXX Mobile showcase: one RXBIN that runs unchanged on Android, iOS and a
+ * desktop terminal. It demonstrates 16/256/24-bit ANSI colour, Unicode,
+ * 64-bit integers, exact decimal arithmetic, runtime capability inquiry,
+ * line input (LINEIN) and an interactive touch-aware rxconsole screen.
+ *
+ * Arguments: --batch  run the self-tests only (no line input, no console).
+ */
+options levelb
+import rxfnsb
+import rxconsole
+
+main: procedure = .int expose passed failed
+  arg args = .string[]
+  passed = 0
+  failed = 0
+  batch = 0
+  if args[0] > 0 then if args[1] = "--batch" then batch = 1
+  esc = '1B'x
+
+  call charout , esc || "]0;cREXX Mobile (rxlean)" || '07'x
+  call banner
+  call telemetry
+  call selftests
+
+  if failed = 0 then say esc || "[1;92m" || "ALL" passed "SELF-TESTS PASSED" || esc || "[0m"
+  else say esc || "[1;91m" || failed "SELF-TEST(S) FAILED," passed "passed" || esc || "[0m"
+
+  if batch then do
+    say "MOBILE_SHOWCASE_BATCH|passed=" || passed || "|failed=" || failed
+    return failed
+  end
+
+  say ""
+  say esc || "[96m" || "Type your name and press Enter:" || esc || "[0m"
+  name = strip(linein())
+  if name = "" then name = "friend"
+  say "Hello," esc || "[1;95m" || name || esc || "[0m" || "! Opening the interactive console..."
+  events = interactive(name)
+  if events < 0 then say esc || "[93m" || "rxconsole is not available here (rc=" || events || ")." || esc || "[0m"
+  else say "Console closed after" events "events. Goodbye," name || "!"
+  return failed
+
+/* ---- line-mode sections ---------------------------------------------- */
+
+banner: procedure = .void
+  esc = '1B'x
+  say esc || "[1;38;2;120;200;255m" || "╔══════════════════════════════════╗" || esc || "[0m"
+  say esc || "[1;38;2;120;200;255m" || "║" || esc || "[0m" || esc || "[1m" || "  cREXX Mobile · rxlean · RXBIN 8 " || esc || "[0m" || esc || "[1;38;2;120;200;255m" || "║" || esc || "[0m"
+  say esc || "[1;38;2;120;200;255m" || "╚══════════════════════════════════╝" || esc || "[0m"
+  say gradient(36)
+  return
+
+telemetry: procedure = .void
+  esc = '1B'x
+  say esc || "[1;4m" || "Runtime" || esc || "[0m"
+  say "  profile :" esc || "[92m" || getenv("__CREXX_VM_PROFILE") || esc || "[0m"
+  say "  decimal :" esc || "[92m" || getenv("__CREXX_VM_DECIMAL") || esc || "[0m"
+  say "  caps    :" esc || "[32m" || getenv("__CREXX_VM_CAPS") || esc || "[0m"
+  excluded = getenv("__CREXX_VM_EXCLUDED_CAPS")
+  if excluded = "" then excluded = "none"
+  say "  absent  :" esc || "[2m" || excluded || esc || "[0m"
+  return
+
+selftests: procedure = .void expose passed failed
+  numeric digits 34
+  esc = '1B'x
+  say esc || "[1;4m" || "Self-tests" || esc || "[0m"
+
+  big = 2147483659
+  call check "64-bit integer", big * 2 = 4294967318
+
+  seventh = .decimal
+  seventh = 1d / 7d
+  call check "decimal 1/7*7 = 1 (34 digits)", seventh * 7d = 1d
+
+  tenth = .decimal
+  tenth = 0
+  i = .int
+  do i = 1 to 10
+    tenth = tenth + 0.1d
+  end
+  call check "decimal 0.1 x10 = 1", tenth = 1d
+
+  floaty = .float
+  floaty = 0
+  do i = 1 to 10
+    floaty = floaty + 0.1
+  end
+  call check "float 0.1 x10 <> 1 (IEEE)", floaty <> 1.0
+
+  fact = .decimal
+  fact = 1
+  do i = 2 to 25
+    fact = fact * i
+  end
+  call check "decimal 25! exact", fact = 15511210043330985984000000d
+
+  text = "cREXX 東京 🚀"
+  call check "UTF-8 length", length(text) = 10
+  call check "UTF-8 substr", substr(text, 7, 2) = "東京"
+  call check "reverse", reverse("abc") = "cba"
+  call check "word parsing", word("alpha beta gamma", 2) = "beta"
+  return
+
+check: procedure = .void expose passed failed
+  arg label = .string, ok = .int
+  esc = '1B'x
+  if ok then do
+    passed = passed + 1
+    say "  " || esc || "[1;92m" || "[PASS]" || esc || "[0m" label
+  end
+  else do
+    failed = failed + 1
+    say "  " || esc || "[1;91m" || "[FAIL]" || esc || "[0m" label
+  end
+  return
+
+/* A 24-bit colour rainbow of the given width. */
+gradient: procedure = .string
+  arg width = .int
+  esc = '1B'x
+  out = ""
+  do i = 0 to width - 1
+    h = (i * 1530) % width
+    r = 0
+    g = 0
+    b = 0
+    if h < 255 then do; r = 255; g = h; end
+    else if h < 510 then do; r = 510 - h; g = 255; end
+    else if h < 765 then do; g = 255; b = h - 510; end
+    else if h < 1020 then do; g = 1020 - h; b = 255; end
+    else if h < 1275 then do; r = h - 1020; b = 255; end
+    else do; r = 255; b = 1530 - h; end
+    out = out || esc || "[48;2;" || r || ";" || g || ";" || b || "m "
+  end
+  return out || esc || "[0m"
+
+/* ---- interactive rxconsole screen ------------------------------------- */
+
+interactive: procedure = .int
+  arg name = .string
+  handle = rxconsole..open(3)
+  if handle < 0 then return handle
+  cols = 0
+  rows = 0
+  rc = rxconsole..size(handle, cols, rows)
+  fields = .int[]
+  text = ""
+  accent = 33
+  lastkey = "(none)"
+  lasttap = "(none)"
+  note = "Tap a button or press a key."
+  events = 0
+  rc = rxconsole..write(handle, screen(cols, rows, accent, name, lastkey, lasttap, events, note))
+  do forever
+    kind = rxconsole..poll(handle, 1000, fields, text)
+    if kind < 0 then leave
+    if kind = 0 then iterate
+    events = events + 1
+    action = ""
+    if kind = 1 then do
+      lastkey = text
+      if fields[5] > 0 then lastkey = "mod" || fields[5] || "+" || text
+      if text = "Escape" then action = "quit"
+    end
+    else if kind = 2 then do
+      lastkey = '"' || text || '"'
+      if text = "q" | text = "Q" then action = "quit"
+      else if text = "c" | text = "C" then action = "theme"
+      else if text = "d" | text = "D" then action = "decimal"
+    end
+    else if kind = 3 then lastkey = "paste(" || length(text) || ")"
+    else if kind = 4 then do
+      cols = fields[3]
+      rows = fields[4]
+      note = "Resized to" cols || "x" || rows
+    end
+    else if kind = 5 then do
+      if fields[8] = 1 then do
+        lasttap = "col" fields[1] "row" fields[2]
+        action = button(fields[1], fields[2])
+      end
+    end
+    else if kind = 6 then note = "Wheel" fields[9]
+    else if kind = 7 then do
+      note = "Stop requested"
+      action = "quit"
+    end
+    else if kind = 8 then action = "quit"
+
+    if action = "quit" then leave
+    if action = "theme" then do
+      if accent = 33 then accent = 41
+      else if accent = 41 then accent = 166
+      else if accent = 166 then accent = 135
+      else accent = 33
+      note = "Accent colour" accent
+    end
+    if action = "decimal" then note = "e =" eulers()
+    rc = rxconsole..write(handle, screen(cols, rows, accent, name, lastkey, lasttap, events, note))
+  end
+  rc = rxconsole..close(handle)
+  return events
+
+/* Map a tap (zero-based cell) on row 13 to a button action. */
+button: procedure = .string
+  arg col = .int, row = .int
+  if row <> 13 then return ""
+  if col >= 1 & col <= 9 then return "theme"
+  if col >= 12 & col <= 22 then return "decimal"
+  if col >= 25 & col <= 32 then return "quit"
+  return ""
+
+eulers: procedure = .string
+  numeric digits 30
+  e = .decimal
+  term = .decimal
+  e = 1
+  term = 1
+  do n = 1 to 40
+    term = term / n
+    e = e + term
+  end
+  return e
+
+at: procedure = .string
+  arg row = .int, col = .int
+  return '1B'x || "[" || row || ";" || col || "H"
+
+screen: procedure = .string
+  arg cols = .int, rows = .int, accent = .int, name = .string, lastkey = .string, lasttap = .string, events = .int, note = .string
+  esc = '1B'x
+  reset = esc || "[0m"
+  s = esc || "[?25l" || esc || "[0m" || esc || "[2J"
+  title = " cREXX Mobile · rxconsole "
+  s = s || at(1, 1) || esc || "[1;97;48;5;" || accent || "m" || left(title, cols) || reset
+  s = s || at(3, 2) || esc || "[1m" || "Hello," name || reset
+  s = s || at(4, 2) || "16:"
+  i = .int
+  do i = 0 to 15
+    s = s || esc || "[48;5;" || i || "m  "
+  end
+  s = s || reset
+  s = s || at(5, 2) || "256:"
+  width = cols - 7
+  if width > 48 then width = 48
+  if width < 8 then width = 8
+  do i = 0 to width - 1
+    s = s || esc || "[48;5;" || (16 + (i * 216) % width) || "m "
+  end
+  s = s || reset
+  s = s || at(6, 2) || "RGB:" || gradient(width)
+  s = s || at(8, 2) || esc || "[1m" || "Bold" || reset || " " || esc || "[2m" || "Dim" || reset || " "
+  s = s || esc || "[3m" || "Italic" || reset || " " || esc || "[4m" || "Under" || reset || " "
+  s = s || esc || "[7m" || "Inverse" || reset || " " || esc || "[9m" || "Strike" || reset
+  s = s || at(9, 2) || "Unicode: ✓ λ π ∑ 東京 🚀 ░▒▓█"
+  s = s || at(10, 2) || "Last key : " || esc || "[93m" || lastkey || reset
+  s = s || at(11, 2) || "Last tap : " || esc || "[93m" || lasttap || reset
+  s = s || at(12, 2) || "Events   : " || events || "   Grid: " || cols || "x" || rows
+  s = s || at(14, 2) || esc || "[1;30;48;5;" || accent || "m" || " Theme " || reset
+  s = s || at(14, 13) || esc || "[1;30;48;5;220m" || " Decimal " || reset
+  s = s || at(14, 26) || esc || "[1;97;48;5;160m" || " Quit " || reset
+  s = s || at(16, 2) || esc || "[96m" || left(note, cols - 2) || reset
+  s = s || at(rows, 1) || esc || "[2m" || left(" q quit · c theme · d decimal · tap a button", cols) || reset
+  return s

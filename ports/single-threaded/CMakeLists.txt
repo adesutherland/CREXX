@@ -17,6 +17,7 @@ set(CREXX_VM_MAX_POOLED_SIZE 2048 CACHE STRING "Maximum pooled byte/value alloca
 set(CREXX_VM_HANDLER_PANEL 0 CACHE STRING "VM handler placement panel for rxlean (0=single flat switch, 20=hybrid)")
 option(CREXX_VM_CAP_REFLECTION "Include RXAS 1.0 reflection instructions (METALOAD*)" OFF)
 option(CREXX_VM_CAP_FS_IO "Include RXAS 1.0 file stream instructions (FOPEN..FERROR)" ON)
+option(CREXX_VM_CAP_CLOCK "Include RXAS 1.0 clock instructions (TIME/DATE sources, automatic random seed)" OFF)
 
 set(CREXX_DECIMAL_BACKEND "mc_dec64" CACHE STRING
     "Static decimal backend for constrained VM (mc_dec64, ibm_bcd370, hw_dfp128)")
@@ -57,6 +58,9 @@ endif()
 if(NOT CREXX_VM_CAP_FS_IO)
     list(APPEND _single_cap_defs CREXX_VM_NO_FS_IO=1)
 endif()
+if(NOT CREXX_VM_CAP_CLOCK)
+    list(APPEND _single_cap_defs CREXX_VM_NO_CLOCK=1)
+endif()
 
 set(vm_sources
     interpreter/rxvmintp.c interpreter/rxvmparse.c interpreter/rxvmparse_cursor.c
@@ -91,7 +95,7 @@ target_include_directories(rxvm_single_core PUBLIC
     "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber")
 target_compile_definitions(rxvm_single_core PUBLIC CREXX_VM_SINGLE_THREADED=1
     NTHREADED=1 CREXX_VM_HANDLER_PANEL=${CREXX_VM_HANDLER_PANEL} MANUAL_PLUGIN_LINK=1
-    CREXX_VM_STATIC_ONLY=1 CREXX_VM_NO_SOCKETS=1 CREXX_VM_NO_CLOCK=1
+    CREXX_VM_STATIC_ONLY=1 CREXX_VM_NO_SOCKETS=1
     CREXX_VM_PORTABLE_ALLOC=1 CREXX_VM_COMPACT=1
     ${_single_cap_defs}
     ${_single_decimal_defs}

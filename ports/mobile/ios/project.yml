@@ -1,0 +1,102 @@
+# cREXX License (MIT)
+# XcodeGen spec for the cREXX Mobile iOS app.
+#   cd ports/mobile/ios && ./build-core-xcframework.sh && xcodegen generate
+# Generates CrexxMobile.xcodeproj (and CrexxMobile/Info.plist); both are
+# build products and are not committed.
+name: CrexxMobile
+options:
+  bundleIdPrefix: org.crexx
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEAD_CODE_STRIPPING: YES
+targets:
+  CrexxMobile:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: CrexxMobile
+        excludes:
+          - Info.plist
+    dependencies:
+      - framework: build/CrexxMobileCore.xcframework
+        embed: false
+        link: true
+    info:
+      path: CrexxMobile/Info.plist
+      properties:
+        CFBundleDisplayName: cREXX
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        LSSupportsOpeningDocumentsInPlace: false
+        UISupportsDocumentBrowser: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: cREXX RXBIN image
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - org.crexx.rxbin
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.crexx.rxbin
+            UTTypeDescription: cREXX RXBIN image
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - rxbin
+    settings:
+      base:
+        PRODUCT_NAME: CrexxMobile
+        PRODUCT_BUNDLE_IDENTIFIER: org.crexx.mobile
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: CrexxMobile/Info.plist
+        CODE_SIGN_STYLE: Automatic
+        "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": NO
+        "CODE_SIGNING_REQUIRED[sdk=iphonesimulator*]": NO
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": ""
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        ENABLE_PREVIEWS: NO
+schemes:
+  CrexxMobile:
+    build:
+      targets:
+        CrexxMobile: all
+      # A target script phase cannot produce the xcframework: Xcode's
+      # ProcessXCFramework task runs first (dependency cycle). A scheme
+      # pre-action runs before the build graph is evaluated.
+      preActions:
+        - name: Build CrexxMobileCore.xcframework (if missing)
+          settingsTarget: CrexxMobile
+          script: |
+            if [ ! -f "${SRCROOT}/build/CrexxMobileCore.xcframework/Info.plist" ]; then
+              "${SRCROOT}/build-core-xcframework.sh" > "${SRCROOT}/build/core-xcframework.log" 2>&1
+            fi
+    run:
+      config: Debug
+    archive:
+      config: Release

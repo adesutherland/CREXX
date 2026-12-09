@@ -2231,11 +2231,11 @@ int rxldmodm(rxvm_context *context, char *buffer_start, size_t buffer_length) {
                 }
                 break;
 
-            default: /* error */
+            default: /* error: report to the embedder, never terminate its process */
                 if (file_module_section) free_module(file_module_section);
                 fprintf(stderr, "ERROR: reading buffer\n");
                 rxbin_reader_close(&reader);
-                exit(-1);
+                return 0;
         }
     }
 
