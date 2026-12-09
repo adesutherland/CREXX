@@ -78,6 +78,11 @@ typedef int rxvm_socket_fd;
 #include <Security/SecProtocolOptions.h>
 #endif
 
+#ifdef CREXX_TLS_ANDROID
+#include <jni.h>
+#include <pthread.h>
+#endif
+
 #ifdef CREXX_TLS_SCHANNEL
 #ifndef SECURITY_WIN32
 #define SECURITY_WIN32
@@ -135,6 +140,11 @@ typedef struct rxvm_socket_entry {
 #ifdef CREXX_TLS_NETWORK
     nw_connection_t nw_conn;
     dispatch_queue_t nw_queue;
+#endif
+#ifdef CREXX_TLS_ANDROID
+    jobject android_ssl_socket;
+    jobject android_in;
+    jobject android_out;
 #endif
 #ifdef CREXX_TLS_SCHANNEL
     CredHandle schannel_cred;
@@ -511,6 +521,171 @@ static void rxvm_socket_schannel_clear(rxvm_socket_entry *entry) {
 }
 #endif
 
+#ifdef CREXX_TLS_ANDROID
+static JavaVM *g_android_jvm;
+static pthread_once_t g_android_tls_key_once = PTHREAD_ONCE_INIT;
+static pthread_key_t g_android_tls_key;
+
+static void rxvm_android_detach_thread(void *value) {
+    if (value && g_android_jvm) {
+        (*g_android_jvm)->DetachCurrentThread(g_android_jvm);
+    }
+}
+
+static void rxvm_android_init_tls_key(void) {
+    (void)pthread_key_create(&g_android_tls_key, rxvm_android_detach_thread);
+}
+
+void rxvm_tls_android_set_jvm(void *java_vm) {
+    g_android_jvm = (JavaVM *)java_vm;
+}
+
+static JNIEnv *rxvm_android_get_env(void) {
+    JNIEnv *env = 0;
+    jint st;
+    if (!g_android_jvm) return 0;
+    st = (*g_android_jvm)->GetEnv(g_android_jvm, (void **)&env, JNI_VERSION_1_6);
+    if (st == JNI_OK) return env;
+    if (st == JNI_EDETACHED) {
+        pthread_once(&g_android_tls_key_once, rxvm_android_init_tls_key);
+        if ((*g_android_jvm)->AttachCurrentThread(g_android_jvm, &env, 0) != JNI_OK) {
+            return 0;
+        }
+        (void)pthread_setspecific(g_android_tls_key, (void *)1);
+        return env;
+    }
+    return 0;
+}
+
+static rxinteger rxvm_socket_android_handle_exception(JNIEnv *env,
+                                                      rxvm_socket_entry *entry,
+                                                      rxinteger fallback,
+                                                      const char *prefix) {
+    jthrowable ex;
+    rxinteger status = fallback;
+    char detail[160];
+    jclass cls;
+    jmethodID mid;
+
+    if (!env || !(*env)->ExceptionCheck(env)) return RXSOCK_OK;
+    ex = (*env)->ExceptionOccurred(env);
+    (*env)->ExceptionClear(env);
+    detail[0] = 0;
+
+    cls = (*env)->FindClass(env, "java/net/SocketTimeoutException");
+    if (cls && (*env)->IsInstanceOf(env, ex, cls)) {
+        status = (entry && !entry->blocking) ? RXSOCK_WOULDBLOCK : RXSOCK_TIMEOUT;
+    }
+    if (cls) { (*env)->DeleteLocalRef(env, cls); (*env)->ExceptionClear(env); }
+
+    if (status == fallback) {
+        cls = (*env)->FindClass(env, "java/net/UnknownHostException");
+        if (cls && (*env)->IsInstanceOf(env, ex, cls)) status = RXSOCK_ERR_DNS;
+        if (cls) { (*env)->DeleteLocalRef(env, cls); (*env)->ExceptionClear(env); }
+    }
+    if (status == fallback) {
+        cls = (*env)->FindClass(env, "javax/net/ssl/SSLPeerUnverifiedException");
+        if (cls && (*env)->IsInstanceOf(env, ex, cls)) status = RXSOCK_ERR_TLS_VERIFY;
+        if (cls) { (*env)->DeleteLocalRef(env, cls); (*env)->ExceptionClear(env); }
+    }
+    if (status == fallback) {
+        jclass th_cls = (*env)->FindClass(env, "java/lang/Throwable");
+        jclass cert_cls = (*env)->FindClass(env, "java/security/cert/CertificateException");
+        (*env)->ExceptionClear(env);
+        if (th_cls && cert_cls) {
+            jmethodID cause_mid = (*env)->GetMethodID(env, th_cls, "getCause", "()Ljava/lang/Throwable;");
+            jobject cur = (*env)->NewLocalRef(env, ex);
+            int depth;
+            (*env)->ExceptionClear(env);
+            for (depth = 0; cur && depth < 6; ++depth) {
+                jobject next;
+                if ((*env)->IsInstanceOf(env, cur, cert_cls)) {
+                    status = RXSOCK_ERR_TLS_VERIFY;
+                    (*env)->DeleteLocalRef(env, cur);
+                    break;
+                }
+                next = cause_mid ? (*env)->CallObjectMethod(env, cur, cause_mid) : 0;
+                (*env)->ExceptionClear(env);
+                (*env)->DeleteLocalRef(env, cur);
+                cur = next;
+            }
+            if (cur) (*env)->DeleteLocalRef(env, cur);
+        }
+        if (th_cls) (*env)->DeleteLocalRef(env, th_cls);
+        if (cert_cls) (*env)->DeleteLocalRef(env, cert_cls);
+    }
+    if (status == fallback) {
+        cls = (*env)->FindClass(env, "javax/net/ssl/SSLException");
+        if (cls && (*env)->IsInstanceOf(env, ex, cls) && fallback == RXSOCK_ERR_OS) {
+            status = RXSOCK_ERR_TLS_HANDSHAKE;
+        }
+        if (cls) { (*env)->DeleteLocalRef(env, cls); (*env)->ExceptionClear(env); }
+    }
+
+    cls = (*env)->FindClass(env, "java/lang/Object");
+    (*env)->ExceptionClear(env);
+    if (cls) {
+        mid = (*env)->GetMethodID(env, cls, "toString", "()Ljava/lang/String;");
+        (*env)->ExceptionClear(env);
+        if (mid) {
+            jstring text = (jstring)(*env)->CallObjectMethod(env, ex, mid);
+            (*env)->ExceptionClear(env);
+            if (text) {
+                const char *utf = (*env)->GetStringUTFChars(env, text, 0);
+                if (utf) {
+                    snprintf(detail, sizeof(detail), "%s: %s",
+                             prefix ? prefix : "Android TLS error", utf);
+                    (*env)->ReleaseStringUTFChars(env, text, utf);
+                }
+                (*env)->DeleteLocalRef(env, text);
+            }
+        }
+        (*env)->DeleteLocalRef(env, cls);
+    }
+    (*env)->DeleteLocalRef(env, ex);
+    if (status == RXSOCK_ERR_TLS_VERIFY && !detail[0]) {
+        snprintf(detail, sizeof(detail), "TLS certificate verification failed");
+    } else if (!detail[0]) {
+        snprintf(detail, sizeof(detail), "%s", prefix ? prefix : "Android TLS error");
+    }
+    rxvm_socket_entry_status(entry, status, 0, detail);
+    return status;
+}
+
+static void rxvm_socket_android_clear(rxvm_socket_entry *entry) {
+    JNIEnv *env;
+    if (!entry) return;
+    if (!entry->android_ssl_socket && !entry->android_in && !entry->android_out) return;
+    env = rxvm_android_get_env();
+    if (env) {
+        (*env)->ExceptionClear(env);
+        if (entry->android_ssl_socket) {
+            jclass sock_cls = (*env)->FindClass(env, "java/net/Socket");
+            (*env)->ExceptionClear(env);
+            if (sock_cls) {
+                jmethodID close_mid = (*env)->GetMethodID(env, sock_cls, "close", "()V");
+                (*env)->ExceptionClear(env);
+                if (close_mid) {
+                    (*env)->CallVoidMethod(env, entry->android_ssl_socket, close_mid);
+                    (*env)->ExceptionClear(env);
+                }
+                (*env)->DeleteLocalRef(env, sock_cls);
+            }
+            (*env)->DeleteGlobalRef(env, entry->android_ssl_socket);
+        }
+        if (entry->android_in) (*env)->DeleteGlobalRef(env, entry->android_in);
+        if (entry->android_out) (*env)->DeleteGlobalRef(env, entry->android_out);
+    }
+    entry->android_ssl_socket = 0;
+    entry->android_in = 0;
+    entry->android_out = 0;
+}
+#else
+void rxvm_tls_android_set_jvm(void *java_vm) {
+    (void)java_vm;
+}
+#endif
+
 static void rxvm_socket_tls_clear(rxvm_socket_entry *entry) {
     if (!entry) return;
 #ifdef CREXX_TLS_OPENSSL
@@ -529,6 +704,9 @@ static void rxvm_socket_tls_clear(rxvm_socket_entry *entry) {
 #endif
 #ifdef CREXX_TLS_SCHANNEL
     rxvm_socket_schannel_clear(entry);
+#endif
+#ifdef CREXX_TLS_ANDROID
+    rxvm_socket_android_clear(entry);
 #endif
     entry->tls_active = 0;
 }
@@ -1126,6 +1304,13 @@ rxinteger rxvm_socket_shutdown(struct rxvm_context *context, rxinteger handle, r
         return RXSOCK_OK;
     }
 #endif
+#ifdef CREXX_TLS_ANDROID
+    if (entry->tls_active && entry->android_ssl_socket) {
+        rxvm_socket_tls_clear(entry);
+        rxvm_socket_entry_ok(entry);
+        return RXSOCK_OK;
+    }
+#endif
     if (!entry->tls_active && rxvm_socket_is_invalid(entry->fd)) {
         rxvm_socket_entry_status(entry, RXSOCK_ERR_NOT_OPEN, 0, "socket is not open");
         return RXSOCK_ERR_NOT_OPEN;
@@ -1585,6 +1770,418 @@ static rxinteger rxvm_socket_starttls_schannel(rxvm_socket_entry *entry,
 }
 #endif
 
+#ifdef CREXX_TLS_ANDROID
+static rxinteger rxvm_socket_connect_tls_android(rxvm_socket_entry *entry,
+                                                 const char *connect_host,
+                                                 rxinteger connect_port,
+                                                 const char *tls_host) {
+    JNIEnv *env;
+    jclass sock_cls = 0, addr_cls = 0, ssf_cls = 0, ssl_cls = 0, params_cls = 0;
+    jmethodID sock_ctor = 0, sock_connect = 0, sock_set_timeout = 0, sock_close = 0;
+    jmethodID addr_ctor = 0, addr_unresolved = 0;
+    jmethodID ssf_default = 0, ssf_create = 0;
+    jmethodID ssl_get_params = 0, ssl_set_params = 0, ssl_handshake = 0, ssl_get_in = 0, ssl_get_out = 0;
+    jmethodID params_set_alg = 0;
+    jobject plain_sock = 0, addr = 0, factory = 0, ssl_sock = 0, params = 0, in_stream = 0, out_stream = 0;
+    jstring j_connect_host = 0, j_tls_host = 0, j_https = 0;
+    jint connect_timeout_ms;
+    rxinteger status;
+
+    if (!connect_host || !connect_host[0] || !tls_host || !tls_host[0]) {
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_ARGUMENT, 0, "invalid TLS hostname");
+        return RXSOCK_ERR_ARGUMENT;
+    }
+    if (connect_port <= 0 || connect_port > 65535) {
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_ARGUMENT, 0, "invalid port");
+        return RXSOCK_ERR_ARGUMENT;
+    }
+    if (entry->is_server) {
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_STATE, 0,
+                                 "client TLS is not available on listening sockets");
+        return RXSOCK_ERR_TLS_STATE;
+    }
+    if (!entry->blocking) {
+        rxvm_socket_entry_status(entry, RXSOCK_WOULDBLOCK, 0,
+                                 "Android SSLSocket TLS requires blocking socket mode");
+        return RXSOCK_WOULDBLOCK;
+    }
+    env = rxvm_android_get_env();
+    if (!env) {
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_UNAVAILABLE, 0,
+                                 "Android JVM is not registered for TLS");
+        return RXSOCK_ERR_TLS_UNAVAILABLE;
+    }
+
+    rxvm_socket_close_entry_fd(entry);
+    rxvm_socket_clear_connect_target(entry);
+
+    if ((*env)->PushLocalFrame(env, 32) != 0) {
+        (*env)->ExceptionClear(env);
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_NO_MEMORY, 0, "out of JNI local refs");
+        return RXSOCK_ERR_NO_MEMORY;
+    }
+
+    sock_cls = (*env)->FindClass(env, "java/net/Socket");
+    if (!(*env)->ExceptionCheck(env)) addr_cls = (*env)->FindClass(env, "java/net/InetSocketAddress");
+    if (!(*env)->ExceptionCheck(env)) ssf_cls = (*env)->FindClass(env, "javax/net/ssl/SSLSocketFactory");
+    if (!(*env)->ExceptionCheck(env)) ssl_cls = (*env)->FindClass(env, "javax/net/ssl/SSLSocket");
+    if (!(*env)->ExceptionCheck(env)) params_cls = (*env)->FindClass(env, "javax/net/ssl/SSLParameters");
+    if (!sock_cls || !addr_cls || !ssf_cls || !ssl_cls || !params_cls ||
+        (*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_TLS_STATE,
+                                                      "Android TLS class lookup failed");
+        (*env)->PopLocalFrame(env, 0);
+        return status ? status : RXSOCK_ERR_TLS_STATE;
+    }
+
+    sock_ctor = (*env)->GetMethodID(env, sock_cls, "<init>", "()V");
+    if (!(*env)->ExceptionCheck(env))
+        sock_connect = (*env)->GetMethodID(env, sock_cls, "connect", "(Ljava/net/SocketAddress;I)V");
+    if (!(*env)->ExceptionCheck(env))
+        sock_set_timeout = (*env)->GetMethodID(env, sock_cls, "setSoTimeout", "(I)V");
+    if (!(*env)->ExceptionCheck(env))
+        sock_close = (*env)->GetMethodID(env, sock_cls, "close", "()V");
+    if (!(*env)->ExceptionCheck(env))
+        addr_ctor = (*env)->GetMethodID(env, addr_cls, "<init>", "(Ljava/lang/String;I)V");
+    if (!(*env)->ExceptionCheck(env))
+        addr_unresolved = (*env)->GetMethodID(env, addr_cls, "isUnresolved", "()Z");
+    if (!(*env)->ExceptionCheck(env))
+        ssf_default = (*env)->GetStaticMethodID(env, ssf_cls, "getDefault", "()Ljavax/net/SocketFactory;");
+    if (!(*env)->ExceptionCheck(env))
+        ssf_create = (*env)->GetMethodID(env, ssf_cls, "createSocket",
+                                         "(Ljava/net/Socket;Ljava/lang/String;IZ)Ljava/net/Socket;");
+    if (!(*env)->ExceptionCheck(env))
+        ssl_get_params = (*env)->GetMethodID(env, ssl_cls, "getSSLParameters", "()Ljavax/net/ssl/SSLParameters;");
+    if (!(*env)->ExceptionCheck(env))
+        ssl_set_params = (*env)->GetMethodID(env, ssl_cls, "setSSLParameters", "(Ljavax/net/ssl/SSLParameters;)V");
+    if (!(*env)->ExceptionCheck(env))
+        ssl_handshake = (*env)->GetMethodID(env, ssl_cls, "startHandshake", "()V");
+    if (!(*env)->ExceptionCheck(env))
+        ssl_get_in = (*env)->GetMethodID(env, ssl_cls, "getInputStream", "()Ljava/io/InputStream;");
+    if (!(*env)->ExceptionCheck(env))
+        ssl_get_out = (*env)->GetMethodID(env, ssl_cls, "getOutputStream", "()Ljava/io/OutputStream;");
+    if (!(*env)->ExceptionCheck(env))
+        params_set_alg = (*env)->GetMethodID(env, params_cls, "setEndpointIdentificationAlgorithm",
+                                             "(Ljava/lang/String;)V");
+    if ((*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_TLS_STATE,
+                                                      "Android TLS method lookup failed");
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+
+    j_connect_host = (*env)->NewStringUTF(env, connect_host);
+    if (!(*env)->ExceptionCheck(env)) j_tls_host = (*env)->NewStringUTF(env, tls_host);
+    if (!(*env)->ExceptionCheck(env)) j_https = (*env)->NewStringUTF(env, "HTTPS");
+    if (!j_connect_host || !j_tls_host || !j_https || (*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        (*env)->PopLocalFrame(env, 0);
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_NO_MEMORY, 0, "out of memory");
+        return RXSOCK_ERR_NO_MEMORY;
+    }
+
+    addr = (*env)->NewObject(env, addr_cls, addr_ctor, j_connect_host, (jint)connect_port);
+    if (!addr || (*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_DNS, "DNS lookup failed");
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+    if ((*env)->CallBooleanMethod(env, addr, addr_unresolved) == JNI_TRUE) {
+        (*env)->ExceptionClear(env);
+        (*env)->PopLocalFrame(env, 0);
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_DNS, 0, "name resolution failed");
+        return RXSOCK_ERR_DNS;
+    }
+
+    plain_sock = (*env)->NewObject(env, sock_cls, sock_ctor);
+    if (!plain_sock || (*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_OS, "socket creation failed");
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+    connect_timeout_ms = (jint)(entry->timeout_ms > 0 ? entry->timeout_ms : 15000);
+    (*env)->CallVoidMethod(env, plain_sock, sock_connect, addr, connect_timeout_ms);
+    if ((*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_OS, "TCP connect failed");
+        if (sock_close) {
+            (*env)->CallVoidMethod(env, plain_sock, sock_close);
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+
+    factory = (*env)->CallStaticObjectMethod(env, ssf_cls, ssf_default);
+    if (!factory || (*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_TLS_STATE,
+                                                      "SSLSocketFactory lookup failed");
+        if (sock_close) {
+            (*env)->CallVoidMethod(env, plain_sock, sock_close);
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+
+    ssl_sock = (*env)->CallObjectMethod(env, factory, ssf_create,
+                                        plain_sock, j_tls_host, (jint)connect_port, JNI_TRUE);
+    if (!ssl_sock || (*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_TLS_HANDSHAKE,
+                                                      "SSLSocket creation failed");
+        if (sock_close) {
+            (*env)->CallVoidMethod(env, plain_sock, sock_close);
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+
+    (*env)->CallVoidMethod(env, ssl_sock, sock_set_timeout,
+                           (jint)(entry->timeout_ms > 0 ? entry->timeout_ms : 0));
+    (*env)->ExceptionClear(env);
+
+    params = (*env)->CallObjectMethod(env, ssl_sock, ssl_get_params);
+    if (!params || (*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_TLS_STATE,
+                                                      "SSLParameters lookup failed");
+        if (sock_close) {
+            (*env)->CallVoidMethod(env, ssl_sock, sock_close);
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+    (*env)->CallVoidMethod(env, params, params_set_alg, j_https);
+    if (!(*env)->ExceptionCheck(env)) {
+        (*env)->CallVoidMethod(env, ssl_sock, ssl_set_params, params);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_TLS_STATE,
+                                                      "SSLParameters setup failed");
+        if (sock_close) {
+            (*env)->CallVoidMethod(env, ssl_sock, sock_close);
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+
+    (*env)->CallVoidMethod(env, ssl_sock, ssl_handshake);
+    if ((*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_TLS_HANDSHAKE,
+                                                      "TLS handshake failed");
+        if (sock_close) {
+            (*env)->CallVoidMethod(env, ssl_sock, sock_close);
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+
+    in_stream = (*env)->CallObjectMethod(env, ssl_sock, ssl_get_in);
+    if (!(*env)->ExceptionCheck(env)) {
+        out_stream = (*env)->CallObjectMethod(env, ssl_sock, ssl_get_out);
+    }
+    if (!in_stream || !out_stream || (*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_TLS_STATE,
+                                                      "TLS stream lookup failed");
+        if (sock_close) {
+            (*env)->CallVoidMethod(env, ssl_sock, sock_close);
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+
+    if (rxvm_socket_set_connect_target(entry, connect_host, connect_port) != 0) {
+        if (sock_close) {
+            (*env)->CallVoidMethod(env, ssl_sock, sock_close);
+            (*env)->ExceptionClear(env);
+        }
+        (*env)->PopLocalFrame(env, 0);
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_NO_MEMORY, 0, "out of memory");
+        return RXSOCK_ERR_NO_MEMORY;
+    }
+
+    entry->android_ssl_socket = (*env)->NewGlobalRef(env, ssl_sock);
+    entry->android_in = (*env)->NewGlobalRef(env, in_stream);
+    entry->android_out = (*env)->NewGlobalRef(env, out_stream);
+    (*env)->PopLocalFrame(env, 0);
+
+    if (!entry->android_ssl_socket || !entry->android_in || !entry->android_out) {
+        rxvm_socket_android_clear(entry);
+        rxvm_socket_clear_connect_target(entry);
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_NO_MEMORY, 0, "out of JNI global refs");
+        return RXSOCK_ERR_NO_MEMORY;
+    }
+
+    entry->is_server = 0;
+    entry->tls_active = 1;
+    rxvm_socket_entry_ok(entry);
+    return RXSOCK_OK;
+}
+
+static int rxvm_socket_android_send(rxvm_socket_entry *entry,
+                                    const char *data,
+                                    size_t length,
+                                    size_t *sent_out) {
+    JNIEnv *env;
+    jclass out_cls;
+    jmethodID write_mid, flush_mid;
+    jbyteArray buf;
+
+    if (!entry || !entry->android_out) {
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_STATE, 0,
+                                 "Android TLS connection is not active");
+        return -1;
+    }
+    env = rxvm_android_get_env();
+    if (!env) {
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_UNAVAILABLE, 0,
+                                 "Android JVM is not available");
+        return -1;
+    }
+    if ((*env)->PushLocalFrame(env, 8) != 0) {
+        (*env)->ExceptionClear(env);
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_NO_MEMORY, 0, "out of JNI local refs");
+        return -1;
+    }
+    out_cls = (*env)->FindClass(env, "java/io/OutputStream");
+    write_mid = (out_cls && !(*env)->ExceptionCheck(env))
+            ? (*env)->GetMethodID(env, out_cls, "write", "([BII)V") : 0;
+    flush_mid = (out_cls && !(*env)->ExceptionCheck(env))
+            ? (*env)->GetMethodID(env, out_cls, "flush", "()V") : 0;
+    buf = !(*env)->ExceptionCheck(env) ? (*env)->NewByteArray(env, (jsize)length) : 0;
+    if (!buf || !write_mid || !flush_mid || (*env)->ExceptionCheck(env)) {
+        (void)rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_NO_MEMORY,
+                                                   "TLS send allocation failed");
+        (*env)->PopLocalFrame(env, 0);
+        return -1;
+    }
+    (*env)->SetByteArrayRegion(env, buf, 0, (jsize)length, (const jbyte *)data);
+    (*env)->CallVoidMethod(env, entry->android_out, write_mid, buf, 0, (jint)length);
+    if (!(*env)->ExceptionCheck(env)) {
+        (*env)->CallVoidMethod(env, entry->android_out, flush_mid);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (void)rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_OS, "TLS send failed");
+        (*env)->PopLocalFrame(env, 0);
+        return -1;
+    }
+    (*env)->PopLocalFrame(env, 0);
+    if (sent_out) *sent_out = length;
+    rxvm_socket_entry_ok(entry);
+    return 0;
+}
+
+static rxinteger rxvm_socket_android_recv(rxvm_socket_entry *entry,
+                                          char *buffer,
+                                          size_t max_bytes) {
+    JNIEnv *env;
+    jclass sock_cls, in_cls;
+    jmethodID set_timeout_mid, read_mid;
+    jbyteArray buf;
+    jint chunk, n;
+    rxinteger status;
+
+    if (!entry || !entry->android_in || !entry->android_ssl_socket) {
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_STATE, 0,
+                                 "Android TLS connection is not active");
+        return RXSOCK_ERR_TLS_STATE;
+    }
+    if (!entry->blocking) {
+        rxvm_socket_entry_status(entry, RXSOCK_WOULDBLOCK, 0,
+                                 "Android SSLSocket TLS requires blocking socket mode");
+        return RXSOCK_WOULDBLOCK;
+    }
+    env = rxvm_android_get_env();
+    if (!env) {
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_UNAVAILABLE, 0,
+                                 "Android JVM is not available");
+        return RXSOCK_ERR_TLS_UNAVAILABLE;
+    }
+    if ((*env)->PushLocalFrame(env, 8) != 0) {
+        (*env)->ExceptionClear(env);
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_NO_MEMORY, 0, "out of JNI local refs");
+        return RXSOCK_ERR_NO_MEMORY;
+    }
+    chunk = (jint)(max_bytes > 65536u ? 65536u : max_bytes);
+    sock_cls = (*env)->FindClass(env, "java/net/Socket");
+    in_cls = !(*env)->ExceptionCheck(env) ? (*env)->FindClass(env, "java/io/InputStream") : 0;
+    set_timeout_mid = (sock_cls && !(*env)->ExceptionCheck(env))
+            ? (*env)->GetMethodID(env, sock_cls, "setSoTimeout", "(I)V") : 0;
+    read_mid = (in_cls && !(*env)->ExceptionCheck(env))
+            ? (*env)->GetMethodID(env, in_cls, "read", "([BII)I") : 0;
+    buf = !(*env)->ExceptionCheck(env) ? (*env)->NewByteArray(env, chunk) : 0;
+    if (!buf || !set_timeout_mid || !read_mid || (*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_NO_MEMORY,
+                                                      "TLS receive setup failed");
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+    (*env)->CallVoidMethod(env, entry->android_ssl_socket, set_timeout_mid,
+                           (jint)(entry->timeout_ms > 0 ? entry->timeout_ms : 0));
+    (*env)->ExceptionClear(env);
+    n = (*env)->CallIntMethod(env, entry->android_in, read_mid, buf, 0, chunk);
+    if ((*env)->ExceptionCheck(env)) {
+        status = rxvm_socket_android_handle_exception(env, entry, RXSOCK_ERR_OS, "TLS receive failed");
+        (*env)->PopLocalFrame(env, 0);
+        return status;
+    }
+    if (n < 0) {
+        (*env)->PopLocalFrame(env, 0);
+        rxvm_socket_entry_status(entry, RXSOCK_EOF, 0, "TLS connection closed");
+        return 0;
+    }
+    if (n > 0) {
+        (*env)->GetByteArrayRegion(env, buf, 0, n, (jbyte *)buffer);
+    }
+    (*env)->PopLocalFrame(env, 0);
+    rxvm_socket_entry_ok(entry);
+    return (rxinteger)n;
+}
+
+static rxinteger rxvm_socket_android_pending(rxvm_socket_entry *entry) {
+    JNIEnv *env;
+    jclass in_cls;
+    jmethodID avail_mid;
+    jint n;
+
+    if (!entry || !entry->android_in) {
+        rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_STATE, 0,
+                                 "Android TLS connection is not active");
+        return RXSOCK_ERR_TLS_STATE;
+    }
+    env = rxvm_android_get_env();
+    if (!env) {
+        rxvm_socket_entry_ok(entry);
+        return 0;
+    }
+    if ((*env)->PushLocalFrame(env, 4) != 0) {
+        (*env)->ExceptionClear(env);
+        rxvm_socket_entry_ok(entry);
+        return 0;
+    }
+    in_cls = (*env)->FindClass(env, "java/io/InputStream");
+    avail_mid = (in_cls && !(*env)->ExceptionCheck(env))
+            ? (*env)->GetMethodID(env, in_cls, "available", "()I") : 0;
+    if (!avail_mid || (*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        (*env)->PopLocalFrame(env, 0);
+        rxvm_socket_entry_ok(entry);
+        return 0;
+    }
+    n = (*env)->CallIntMethod(env, entry->android_in, avail_mid);
+    if ((*env)->ExceptionCheck(env) || n < 0) {
+        (*env)->ExceptionClear(env);
+        n = 0;
+    }
+    (*env)->PopLocalFrame(env, 0);
+    rxvm_socket_entry_ok(entry);
+    return (rxinteger)n;
+}
+#endif
+
 rxinteger rxvm_socket_connect_tls(struct rxvm_context *context,
                                   rxinteger handle,
                                   value *host_value,
@@ -1608,6 +2205,10 @@ rxinteger rxvm_socket_connect_tls(struct rxvm_context *context,
 
 #ifdef CREXX_TLS_NETWORK
     rc = rxvm_socket_connect_tls_network(entry, host, port, host);
+    free(host);
+    return rc;
+#elif defined(CREXX_TLS_ANDROID)
+    rc = rxvm_socket_connect_tls_android(entry, host, port, host);
     free(host);
     return rc;
 #elif defined(CREXX_TLS_SCHANNEL)
@@ -1733,6 +2334,11 @@ rxinteger rxvm_socket_starttls(struct rxvm_context *context, rxinteger handle, v
     free(host);
     rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_UNAVAILABLE, 0,
                              "true STARTTLS is not supported by the Network.framework backend; use socketconnecttls");
+    return RXSOCK_ERR_TLS_UNAVAILABLE;
+#elif defined(CREXX_TLS_ANDROID)
+    free(host);
+    rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_UNAVAILABLE, 0,
+                             "true STARTTLS is not supported by the Android SSLSocket backend; use socketconnecttls");
     return RXSOCK_ERR_TLS_UNAVAILABLE;
 #elif defined(CREXX_TLS_SCHANNEL)
     {
@@ -2184,6 +2790,16 @@ static rxinteger rxvm_socket_send_bytes(rxvm_socket_entry *entry, const char *da
                 }
                 sent = (int)schannel_sent;
             }
+#elif defined(CREXX_TLS_ANDROID)
+            {
+                size_t chunk = length - total;
+                size_t android_sent = 0;
+                if (chunk > 65536u) chunk = 65536u;
+                if (rxvm_socket_android_send(entry, data + total, chunk, &android_sent) != 0) {
+                    return total ? (rxinteger)total : entry->last_status;
+                }
+                sent = (int)android_sent;
+            }
 #else
             rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_UNAVAILABLE, 0,
                                      "TLS support is not enabled in this cREXX build");
@@ -2282,6 +2898,8 @@ static rxinteger rxvm_socket_recv_bytes(rxvm_socket_entry *entry, char *buffer, 
         return rxvm_socket_network_recv(entry, buffer, max_bytes);
 #elif defined(CREXX_TLS_SCHANNEL)
         return rxvm_socket_schannel_recv(entry, buffer, max_bytes);
+#elif defined(CREXX_TLS_ANDROID)
+        return rxvm_socket_android_recv(entry, buffer, max_bytes);
 #else
         rxvm_socket_entry_status(entry, RXSOCK_ERR_TLS_UNAVAILABLE, 0,
                                  "TLS support is not enabled in this cREXX build");
@@ -2416,6 +3034,8 @@ rxinteger rxvm_socket_pending(struct rxvm_context *context, rxinteger handle) {
 #elif defined(CREXX_TLS_NETWORK)
         rxvm_socket_entry_ok(entry);
         return 0;
+#elif defined(CREXX_TLS_ANDROID)
+        return rxvm_socket_android_pending(entry);
 #elif defined(CREXX_TLS_SCHANNEL)
         if (entry->schannel_decrypted &&
             entry->schannel_decrypted_len > entry->schannel_decrypted_pos) {

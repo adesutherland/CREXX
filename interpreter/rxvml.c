@@ -1033,7 +1033,7 @@ static int rxvml_address_emit_to_endpoint(
     rxvml_value* args[1];
     int64_t handled = 0;
     int call_rc;
-#ifndef CREXX_VM_SINGLE_THREADED
+#if !defined(CREXX_VM_SINGLE_THREADED) && !defined(CREXX_VM_NO_PROCESS_SPAWN)
     int write_rc;
 #endif
 
@@ -1052,7 +1052,7 @@ static int rxvml_address_emit_to_endpoint(
         endpoint_value->binary_length != 0) {
         /* Transitional compatibility for an already-running host whose
          * request was created before the Level B adapter migration. */
-#ifdef CREXX_VM_SINGLE_THREADED
+#if defined(CREXX_VM_SINGLE_THREADED) || defined(CREXX_VM_NO_PROCESS_SPAWN)
         if (ctx) ctx->last_error =
             "Legacy native ADDRESS redirects are not supported in this build";
         return -1;

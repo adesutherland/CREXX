@@ -38,11 +38,20 @@ The build produces first-class **`rxlean`** (retaining `rxbvm_single` as a
 compatible alias) and the self-contained embeddable static archive
 **`librxlean.a`** (`rxlean_lib`, combining the single-threaded core and public
 `rxvml` API; both targets are also built by the top-level CMake tree into
-`bin/rxlean` and `bin/librxlean.a`). It excludes worker executors, all channel
-providers, process launch and redirection, sockets, dynamic RXPA/VM plugin
+`bin/rxlean` and `bin/librxlean.a`). By default it excludes worker executors, all
+channel providers, process launch and redirection, sockets, dynamic RXPA/VM plugin
 loading, reflection (`METALOAD*`, restorable via `-DCREXX_VM_CAP_REFLECTION=ON`),
-and the OS interrupt bridge (file-stream opcodes `FOPEN..FERROR` remain enabled
-by default and can be excluded via `-DCREXX_VM_CAP_FS_IO=OFF`).
+clock (`-DCREXX_VM_CAP_CLOCK=ON`), and the OS interrupt bridge (file-stream
+opcodes `FOPEN..FERROR` remain enabled by default and can be excluded via
+`-DCREXX_VM_CAP_FS_IO=OFF`). Richer POSIX/mobile embeddings such as
+[`../mobile`](../mobile/README.md) can additionally restore sockets + native OS
+TLS via `-DCREXX_VM_CAP_NET_TLS=ON` (`-DCREXX_ENABLE_TLS=AUTO|NETWORK|ANDROID|SCHANNEL|OPENSSL|OFF`)
+and in-process `pthread` worker concurrency (`.taskpool.local` / `DO PARALLEL`
+and `ByteEndpoint`, with `CREXX_VM_NO_PROCESS_SPAWN=1` keeping child-process
+spawning and `dlopen` excluded) via `-DCREXX_VM_CAP_CONCURRENCY=ON` (selecting
+C11 atomics + `Threads::Threads`). All of those capability toggles remain `OFF`
+by default in this leaf so freestanding/CMS/TSO/WASM single-threaded C99 builds
+are unaffected.
 
 All valid `RXBIN 008` modules—including monolithic standard-library bundles
 such as `library.rxbin` containing uncalled wrappers for `NET_TLS`, `CONCURRENCY`

@@ -1,7 +1,9 @@
 # cREXX Mobile for iOS
 
-A SwiftUI app that runs RXBIN programs on iPhone and iPad with the
-single-threaded `rxlean` VM, an ANSI/xterm terminal model and a touch-aware
+A SwiftUI app that runs RXBIN programs on iPhone and iPad with the compact
+`rxlean` VM (with all 6 capability bands enabled: `CORE`, `DECIMAL`, `FS_IO`,
+`NET_TLS` via `Network.framework`, in-process `pthread` `CONCURRENCY`,
+`REFLECTION`, and `CLOCK`), an ANSI/xterm terminal model and a touch-aware
 `rxconsole` provider. All of the interpreter, terminal and console logic is
 the shared C core in [`../common`](../common) (also used by Android); this
 directory only contains the iOS shell.
@@ -11,7 +13,7 @@ directory only contains the iOS shell.
 Prerequisites: Xcode (license accepted, iOS Simulator runtime installed),
 CMake ≥ 3.22, Ninja, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and a
 built host cREXX tree (default `<repo>/cmake-build-release`, targets `rxc rxas
-rxlink library console`). The host tools compile and embed the showcase.
+rxlink library classlib console`). The host tools compile and embed the showcase.
 
 ```sh
 cd ports/mobile/ios
@@ -55,14 +57,19 @@ xcrun simctl io booted screenshot shot.png
 
 `project.yml` (XcodeGen) defines the `CrexxMobile` iOS 16+ app
 (`org.crexx.mobile`, iPhone + iPad, all orientations), declares the
-`org.crexx.rxbin` document type, and links the xcframework statically.
+`org.crexx.rxbin` document type, and links `CrexxMobileCore.xcframework`
+statically alongside Apple's `Network.framework` and `Security.framework`.
 
 ## Limitations
 
-- Programs must be self-contained RXBIN 008 images (link with `rxlink -s …
-  library.rxbin`), or several images selected together in load order. The
-  rxlean profile has no dynamic plugins (App Store compliant), sockets,
-  channels or reflection; those raise catchable `NOT_IMPLEMENTED`.
+- Programs must be self-contained RXBIN 008 images (link with `rxlink …
+  library.rxbin classlib.rxbin`; omit `-s` if the program uses `sourceinfo()`,
+  `symbol()`, `value()`, or `TRACE` reflection), or several images selected
+  together in load order. For App Store compliance, dynamic native plugins
+  (`dlopen`) and child-process spawning (`.taskpool.process`) are disabled;
+  in-process `pthread` worker pools (`.taskpool.local` / `DO PARALLEL`), TCP/TLS
+  sockets (`Network.framework`), reflection (`METALOAD*`), file I/O, clock, and
+  34-digit decimals are all enabled.
 - Stop/Ctrl-C is delivered at VM safe points (output writes, `rxconsole.poll`).
   A tight loop that never reaches one cannot be stopped; Restart then
   abandons that host (its thread keeps running until the app exits).

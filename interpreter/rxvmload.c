@@ -396,19 +396,19 @@ static int rxinimod_common(rxvm_context *context,
     if (!context || !runtime) return 0;
     rxvm_parse_cursor_init();
     rxvm_invoke_init();
-#if (defined(CREXX_VM_CLASSIC_PROVIDERS) || defined(CREXX_VM_CLASSIC_FULL_PROVIDERS)) && defined(CREXX_VM_SINGLE_THREADED)
+#if (defined(CREXX_VM_CLASSIC_PROVIDERS) || defined(CREXX_VM_CLASSIC_FULL_PROVIDERS)) && defined(CREXX_VM_STATIC_ONLY)
     { extern void crexx_cstream_init(void); crexx_cstream_init(); }
 #endif
-#if defined(CREXX_VM_CLASSIC_PROVIDERS) && defined(CREXX_VM_SINGLE_THREADED)
+#if defined(CREXX_VM_CLASSIC_PROVIDERS) && defined(CREXX_VM_STATIC_ONLY)
     { extern void crexx_mainframe_fs_init(void); crexx_mainframe_fs_init(); }
 #endif
-#if defined(CREXX_VM_CLASSIC_FULL_PROVIDERS) && defined(CREXX_VM_SINGLE_THREADED)
+#if defined(CREXX_VM_CLASSIC_FULL_PROVIDERS) && defined(CREXX_VM_STATIC_ONLY)
     /* Both CLI and RXVML retain these providers from the static archive. The
        catalogue is immutable process state; provider sessions remain per VM. */
     { extern void crexx_fs_init(void); extern void crexx_contract_init(void);
       crexx_fs_init(); crexx_contract_init(); }
 #endif
-#if defined(CREXX_MAINFRAME_ADDRESS) && defined(CREXX_VM_SINGLE_THREADED)
+#if defined(CREXX_MAINFRAME_ADDRESS) && defined(CREXX_VM_STATIC_ONLY)
     /* Native startup lacks C constructors. Both CLI and RXVML use this entry;
        only the immutable RXPA catalogue is process-wide, sessions remain per VM. */
     { extern void crexx_mainframe_address_init(void); crexx_mainframe_address_init(); }
@@ -570,7 +570,7 @@ void rxfremod(rxvm_context *context) {
 #ifndef CREXX_VM_NO_SOCKETS
     rxvm_socket_free_registry(context);
 #endif
-#ifndef CREXX_VM_SINGLE_THREADED
+#if !defined(CREXX_VM_SINGLE_THREADED) && !defined(CREXX_VM_NO_PROCESS_SPAWN)
     rxcrexxcmd_context_state_free(context);
 #endif
     context->active.say_exit_bytes = 0;

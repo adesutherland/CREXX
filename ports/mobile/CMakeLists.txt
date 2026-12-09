@@ -19,11 +19,11 @@ project(crexx_mobile C)
 
 get_filename_component(CREXX_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 set(CREXX_HOST_BUILD_DIR "${CREXX_SOURCE}/cmake-build-release" CACHE PATH
-        "Host cREXX build directory (generated/ headers, bin/rxc, bin/rxas, bin/rxlink, bin/library.rxbin)")
+        "Host cREXX build directory (generated/ headers, bin/rxc, bin/rxas, bin/rxlink, bin/library.rxbin, bin/classlib.rxbin)")
 if(NOT EXISTS "${CREXX_HOST_BUILD_DIR}/generated/crexx_version.h")
     message(FATAL_ERROR
             "CREXX_HOST_BUILD_DIR (${CREXX_HOST_BUILD_DIR}) is not a built cREXX host tree.\n"
-            "Build the host SDK first: cmake --build cmake-build-release --target rxc rxas rxlink library console")
+            "Build the host SDK first: cmake --build cmake-build-release --target rxc rxas rxlink library classlib console")
 endif()
 set(CREXX_GENERATED_DIR "${CREXX_HOST_BUILD_DIR}/generated" CACHE PATH
         "Generated headers from a normal cREXX build" FORCE)
@@ -41,16 +41,20 @@ endif()
 option(CREXX_MOBILE_TESTS "Build and register the host CTest qualification" ${_crexx_mobile_tests_default})
 
 # ---- Embedded VM profile -----------------------------------------------------
-# rxlean: single-threaded, static-only (no dlopen: App Store compliant), UTF-8,
-# 64-bit integers and exact mc_dec64 decimals. Phones have a real clock, so
-# TIME/DATE are enabled; sockets, channels and reflection stay excluded and
-# raise catchable NOT_IMPLEMENTED.
+# Mobile rxlean profile: static-only (no dlopen, no child-process fork/spawn:
+# App Store / Play Store compliant), UTF-8, 64-bit integers, exact mc_dec64
+# decimals, clock, reflection (METALOAD*), sockets + native OS TLS (Network.framework
+# on Apple/iOS, SSLSocket JNI on Android), and in-process pthread concurrency
+# (CHAN* local worker pools and byte endpoints).
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(CREXX_BUILD_COMPILER OFF CACHE BOOL "" FORCE)
 set(CREXX_VM_CLASSIC_PROVIDERS OFF CACHE BOOL "" FORCE)
 set(CREXX_VM_CLASSIC_FULL_PROVIDERS OFF CACHE BOOL "" FORCE)
 set(CREXX_VM_CAP_CLOCK ON CACHE BOOL "" FORCE)
 set(CREXX_VM_CAP_FS_IO ON CACHE BOOL "" FORCE)
+set(CREXX_VM_CAP_REFLECTION ON CACHE BOOL "" FORCE)
+set(CREXX_VM_CAP_NET_TLS ON CACHE BOOL "" FORCE)
+set(CREXX_VM_CAP_CONCURRENCY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../single-threaded" crexx-vm EXCLUDE_FROM_ALL)
 
 find_package(Threads REQUIRED)
@@ -71,8 +75,10 @@ if(CREXX_MOBILE_DEMO)
             message(FATAL_ERROR "Host tool ${_host_bin}/${_tool}${_host_exe} is missing; build the host SDK first")
         endif()
     endforeach()
-    if(NOT EXISTS "${_host_bin}/library.rxbin" OR NOT EXISTS "${_host_bin}/rxconsole.rxplugin")
-        message(FATAL_ERROR "Host library.rxbin / rxconsole.rxplugin missing; build targets 'library' and 'console'")
+    if(NOT EXISTS "${_host_bin}/library.rxbin" OR
+       NOT EXISTS "${_host_bin}/classlib.rxbin" OR
+       NOT EXISTS "${_host_bin}/rxconsole.rxplugin")
+        message(FATAL_ERROR "Host library.rxbin / classlib.rxbin / rxconsole.rxplugin missing; build targets 'library', 'classlib', and 'console'")
     endif()
     set(_showcase "${CMAKE_CURRENT_LIST_DIR}/apps/mobile_showcase.crexx")
     add_custom_command(
@@ -80,9 +86,9 @@ if(CREXX_MOBILE_DEMO)
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${_crexx_mobile_demo_dir}"
             COMMAND "${_host_bin}/rxc${_host_exe}" -i "${_host_bin}" -o mobile_showcase "${_showcase}"
             COMMAND "${_host_bin}/rxas${_host_exe}" -o mobile_showcase mobile_showcase
-            COMMAND "${_host_bin}/rxlink${_host_exe}" -s -o crexx_mobile_demo
-                    mobile_showcase.rxbin "${_host_bin}/library.rxbin"
-            DEPENDS "${_showcase}" "${_host_bin}/library.rxbin"
+            COMMAND "${_host_bin}/rxlink${_host_exe}" -o crexx_mobile_demo
+                    mobile_showcase.rxbin "${_host_bin}/library.rxbin" "${_host_bin}/classlib.rxbin"
+            DEPENDS "${_showcase}" "${_host_bin}/library.rxbin" "${_host_bin}/classlib.rxbin"
             WORKING_DIRECTORY "${_crexx_mobile_demo_dir}"
             COMMENT "Compiling cREXX mobile showcase (rxc -> rxas -> rxlink) ..."
             VERBATIM)

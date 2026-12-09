@@ -28,6 +28,8 @@ targets:
       - framework: build/CrexxMobileCore.xcframework
         embed: false
         link: true
+      - sdk: Network.framework
+      - sdk: Security.framework
     info:
       path: CrexxMobile/Info.plist
       properties:

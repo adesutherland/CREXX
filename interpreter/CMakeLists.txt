@@ -2736,6 +2736,37 @@ if(WIN32)
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:crexxsaa>")
 endif()
 
+add_custom_command(
+        OUTPUT test_local_thread_concurrency_linked.rxbin
+        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin
+                -o test_local_thread_concurrency
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_local_thread_concurrency.crexx
+        COMMAND $<TARGET_FILE:rxas> -o test_local_thread_concurrency.rxbin test_local_thread_concurrency
+        COMMAND $<TARGET_FILE:rxlink> -s -o test_local_thread_concurrency_linked
+                test_local_thread_concurrency.rxbin
+                ${CMAKE_BINARY_DIR}/bin/library.rxbin
+                ${CMAKE_BINARY_DIR}/bin/classlib.rxbin
+        DEPENDS tests/rexx/test_local_thread_concurrency.crexx rxc rxas rxlink library classlib compiler_exit_bin
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Compiling local-thread concurrency embedding contract ...")
+add_custom_target(test_local_thread_concurrency_bin DEPENDS test_local_thread_concurrency_linked.rxbin)
+add_executable(test_local_thread_concurrency tests/test_local_thread_concurrency.c)
+target_link_libraries(test_local_thread_concurrency PRIVATE rxvml rxpashim Threads::Threads)
+target_include_directories(test_local_thread_concurrency PRIVATE
+        . ./rxvmplugin ../assembler ../binutils/include
+        ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8 ../interpreter/rxvml)
+add_dependencies(test_local_thread_concurrency test_local_thread_concurrency_bin)
+add_test(NAME local_thread_concurrency
+        COMMAND test_local_thread_concurrency
+        ${CMAKE_CURRENT_BINARY_DIR}/test_local_thread_concurrency_linked.rxbin)
+set_tests_properties(local_thread_concurrency PROPERTIES
+        TIMEOUT 120
+        PASS_REGULAR_EXPRESSION "LOCAL_THREAD_CONCURRENCY_PASS"
+        LABELS "interpreter;embedding;concurrency;regression"
+        CREXX_PREP_TARGETS test_local_thread_concurrency)
+crexx_label_concurrency_tests(SP04 local_thread_concurrency)
+crexx_label_concurrency_tests(SP08 local_thread_concurrency)
+
 add_executable(test_rxvmlinkindex tests/test_rxvmlinkindex.c)
 target_link_libraries(test_rxvmlinkindex PRIVATE rxvml rxpashim)
 target_include_directories(test_rxvmlinkindex PRIVATE

@@ -105,7 +105,8 @@
 #include "rxvmsock.h"
 
 #if !defined(CREXX_VM_PROFILING) && !defined(CREXX_VM_INSTRUMENTATION_TEST) && \
-    (!defined(CREXX_VM_SINGLE_THREADED) || defined(CREXX_VM_FORGE_RUNTIME))
+    ((!defined(CREXX_VM_SINGLE_THREADED) && !defined(CREXX_VM_STATIC_ONLY)) || \
+     defined(CREXX_VM_FORGE_RUNTIME))
 #define RXVM_AUTO_JIT 1
 #include "jit/rxvm_jit_auto.h"
 #endif
@@ -8289,6 +8290,7 @@ START_OF_INSTRUCTIONS
 #undef RXVM_SPARSE_EMIT_INLINE
 #undef RXVM_SPARSE_CAPTURE_SOURCE
 
+#if CREXX_VM_HANDLER_PANEL != 0
 #if !RXVM_HANDLER_USE_POINTER_FACADE
     rxvm_sparse_handler_state_call:
         RXVM_HANDLER_STATE_SNAPSHOT(handler_state);
@@ -8331,6 +8333,7 @@ START_OF_INSTRUCTIONS
                 goto interprt_finished;
         }
         abort();
+#endif /* CREXX_VM_HANDLER_PANEL != 0 */
 
 #undef DISPATCH
 #define DISPATCH RXVM_OWNER_DISPATCH()

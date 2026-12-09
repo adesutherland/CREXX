@@ -11,7 +11,7 @@
 #ifndef CREXX_RXVMCAPS_H
 #define CREXX_RXVMCAPS_H
 
-#if defined(CREXX_VM_COMPACT) && defined(CREXX_VM_SINGLE_THREADED)
+#if defined(CREXX_VM_COMPACT)
 #define RXVM_PROFILE_NAME "rxlean"
 #else
 #define RXVM_PROFILE_NAME "rxvm"

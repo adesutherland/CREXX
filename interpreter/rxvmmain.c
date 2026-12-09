@@ -195,7 +195,7 @@ int main(int argc, char *argv[]) {
     /* Private, rebuild-together process-provider worker mode. It is kept out
      * of public help and executes only the versioned framed task protocol. */
     if (argc == 4 && strcmp(argv[1], "--rxvm-process-worker") == 0) {
-#ifdef CREXX_VM_SINGLE_THREADED
+#if defined(CREXX_VM_SINGLE_THREADED) || defined(CREXX_VM_NO_PROCESS_SPAWN)
         fputs("RXVM: process workers are not supported in this build\n", stderr);
         return 2;
 #else

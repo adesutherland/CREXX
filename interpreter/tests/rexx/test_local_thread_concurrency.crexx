@@ -1,0 +1,169 @@
+/* cREXX License (MIT)
+ * Dedicated in-process pthread concurrency fixture (provider 1 / TaskPool.local):
+ * - 4-worker persistent pthread pool executing concurrent 34-digit decimal math,
+ *   UTF-8 multibyte string slicing, recursive task calls, and typed object transfer
+ * - Concurrent worker-thread SAY output captured by inherited rxvml output_writer
+ * - Cooperative task timeout / cancellation on local worker threads
+ */
+options levelg
+namespace local_thread_concurrency
+import rxfnsb
+
+decimal_worker: task = .string
+  numeric digits 34
+  arg slot = .int, tag = .string
+  acc = .decimal
+  acc = 0
+  i = .int
+  do i = 1 to 10
+    acc = acc + 0.1d
+  end
+  seventh = .decimal
+  seventh = (1d / 7d) * 7d
+  fact = .decimal
+  fact = 1
+  do i = 2 to 20 + (slot % 6)
+    fact = fact * i
+  end
+  sample = "cREXX 東京 🚀 #" || slot
+  picked = substr(sample, 7, 2)
+  if acc <> 1d | seventh <> 1d | picked <> "東京" then return "BAD:" || slot
+  say tag || "|WORKER_SAY|" || slot || "|" || length(fact)
+  return "OK:" || slot || ":" || length(fact)
+
+recurse_sum: task = .int
+  arg n = .int
+  if n <= 1 then return n
+  return n + recurse_sum(n - 1)
+
+gated_endpoint_worker: class implements .taskwork
+  _mode = .int
+
+  *: factory
+    arg mode = .int
+    _mode = mode
+    return
+
+  run: method = .channelvalue
+    arg request = .channelvalue, context = .taskcontext
+    endpoint = context.endpoint(request)
+    if _mode = 0 then do
+      chunk = endpoint.start_read(8, 5000).wait(5000)
+      eof_comp = endpoint.start_read(8, 5000).wait(5000)
+      call endpoint.close()
+      if chunk.succeeded() = 0 | eof_comp.succeeded() = 0 then return .channelvalue.integer_value(-1)
+      if chunk.value().as_binary() <> 'c0ffee42'x as .binary then return .channelvalue.integer_value(-2)
+      if eof_comp.details().field("eof").as_boolean() = 0 then return .channelvalue.integer_value(-3)
+      return .channelvalue.integer_value(4)
+    end
+    comp = endpoint.start_read(1, 5000).wait(5000)
+    state = comp.state()
+    call endpoint.close()
+    if comp.succeeded() = 0 then return .channelvalue.string_value("GATE_FAIL:" || state)
+    return .channelvalue.string_value("UNBLOCKED")
+
+payload_box: class
+  _slot = .int
+  _label = .string
+
+  *: factory
+    arg slot = .int, label = .string
+    _slot = slot
+    _label = label
+    return
+
+  from_channel: factory
+    arg cv = .channelvalue
+    raw = cv.as_string()
+    sep = pos(":", raw)
+    _slot = substr(raw, 1, sep - 1)
+    _label = substr(raw, sep + 1)
+    return
+
+  to_channel: method = .channelvalue
+    return .channelvalue.string_value(_slot || ":" || _label)
+
+  compute: task = .string
+    arg delta = .int
+    return _label || "=" || (_slot + delta)
+
+main: procedure = .int
+  arg args = .string[]
+  tag = "HOST0"
+  if args[0] >= 1 then tag = args[1]
+
+  /* 1. Multi-worker local pthread fan-out with decimal, UTF-8, and SAY capture. */
+  r1 = ""
+  r2 = ""
+  r3 = ""
+  r4 = ""
+  r5 = ""
+  r6 = ""
+  r7 = ""
+  r8 = ""
+  do parallel
+    r1 = decimal_worker(1, tag)
+    r2 = decimal_worker(2, tag)
+    r3 = decimal_worker(3, tag)
+    r4 = decimal_worker(4, tag)
+    r5 = decimal_worker(5, tag)
+    r6 = decimal_worker(6, tag)
+    r7 = decimal_worker(7, tag)
+    r8 = decimal_worker(8, tag)
+  end
+  if left(r1, 3) <> "OK:" | left(r2, 3) <> "OK:" | left(r3, 3) <> "OK:" | left(r4, 3) <> "OK:" then return 11
+  if left(r5, 3) <> "OK:" | left(r6, 3) <> "OK:" | left(r7, 3) <> "OK:" | left(r8, 3) <> "OK:" then return 12
+
+  /* 2. Recursive task calls on worker thread stack + typed object transfer. */
+  deep = 0
+  boxed = ""
+  box = .payload_box(37, "東京")
+  do parallel
+    deep = recurse_sum(25)
+    boxed = box.compute(5)
+  end
+  if deep <> 325 then return 13
+  if boxed <> "東京=42" then return 14
+
+  /* 3a. Cross-thread ByteEndpoint binary streaming + EOF + blocked-read cancellation. */
+  pool4 = .taskpool.local(2, 8)
+  scope4 = .taskscope.collectall(pool4, 30000)
+  ep_stream = .byteendpoint.memory(3, 16)
+  stream_reader = scope4.submit(task .gated_endpoint_worker(0), ep_stream.provider_reference())
+  stream_write = ep_stream.start_write('c0ffee42'x as .binary, 5000).wait(5000)
+  call ep_stream.half_close(2)
+  reader_comp = stream_reader.wait(5000)
+  call scope4.finish()
+  call pool4.close()
+  call ep_stream.close()
+  if stream_write.succeeded() = 0 | stream_write.value().as_integer() <> 4 then return 15
+  if reader_comp.succeeded() = 0 | reader_comp.value().as_integer() <> 4 then return 15
+
+  ep_cancel = .byteendpoint.memory(1, 1)
+  blocked_read = ep_cancel.start_read(1, -1)
+  call ep_cancel.cancel(.channelvalue.string_value("cancel blocked read"))
+  cancelled_comp = blocked_read.wait(5000)
+  call ep_cancel.close()
+  if cancelled_comp.state() <> 3 then return 19
+
+  /* 3b. Queued Task.cancel() behind an active gated worker in TaskPool.local(1, 4). */
+  pool1 = .taskpool.local(1, 4)
+  scope1 = .taskscope.collectall(pool1, 30000)
+  gate = .byteendpoint.memory(3, 4)
+  unused_ep = .byteendpoint.memory(3, 4)
+  active_child = scope1.submit(task .gated_endpoint_worker(1), gate.provider_reference())
+  queued_child = scope1.submit(task .gated_endpoint_worker(1), unused_ep.provider_reference())
+  call queued_child.cancel(.channelvalue.string_value("drop queued"))
+  write_comp = gate.start_write('01'x as .binary, 5000).wait(5000)
+  active_comp = active_child.wait(10000)
+  queued_comp = queued_child.wait(10000)
+  call scope1.abort(.channelvalue.string_value("done"))
+  call pool1.close()
+  call gate.close()
+  call unused_ep.close()
+  if write_comp.succeeded() = 0 then return 16
+  if active_comp.succeeded() = 0 | active_comp.value().as_string() <> "UNBLOCKED" then return 17
+  if queued_comp.state() <> 3 then return 18
+
+  say tag || "|MAIN_DONE"
+  return 0

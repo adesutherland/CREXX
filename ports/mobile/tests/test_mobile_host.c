@@ -4,6 +4,7 @@
  * resize, touch and key events, exactly as the Android/iOS UIs do. */
 #include "crexx_mobile_host.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -92,7 +93,7 @@ static int has_truecolor(CrexxMobileHost *h) {
 }
 
 static void batch_run(void) {
-    CrexxMobileHost *h = crexx_mobile_host_create(48, 40);
+    CrexxMobileHost *h = crexx_mobile_host_create(72, 40);
     const char *argv[] = {"--batch"};
     char error[512];
     CrexxAnsiInfo info;
@@ -107,10 +108,14 @@ static void batch_run(void) {
     crexx_mobile_host_error(h, error, sizeof(error));
     if (error[0]) fprintf(stderr, "host error: %s\n", error);
     CHECK(crexx_mobile_host_exit_code(h) == 0, "batch rc 0");
-    CHECK(screen_has(h, "ALL 9 SELF-TESTS PASSED"), "self-tests passed");
-    CHECK(screen_has(h, "MOBILE_SHOWCASE_BATCH|passed=9|failed=0"), "batch marker");
+    CHECK(screen_has(h, "ALL 13 SELF-TESTS PASSED"), "self-tests passed");
+    CHECK(screen_has(h, "MOBILE_SHOWCASE_BATCH|passed=13|failed=0"), "batch marker");
     CHECK(screen_has(h, "profile : rxlean"), "rxlean profile");
-    CHECK(screen_has(h, "CLOCK"), "clock capability enabled on mobile");
+    CHECK(screen_has(h, "NET_TLS"), "NET_TLS capability enabled on mobile");
+    CHECK(screen_has(h, "CONCURRENCY"), "CONCURRENCY capability enabled on mobile");
+    CHECK(screen_has(h, "REFLECTION"), "REFLECTION capability enabled on mobile");
+    CHECK(screen_has(h, "CLOCK"), "CLOCK capability enabled on mobile");
+    CHECK(screen_has(h, "absent  : none"), "zero excluded capabilities on mobile");
     CHECK(has_truecolor(h), "24-bit colour cells rendered");
     crexx_mobile_host_snapshot(h, NULL, 0, &info);
     CHECK(strcmp(info.title, "cREXX Mobile (rxlean)") == 0, "OSC title");
@@ -171,6 +176,9 @@ static void interactive_run(void) {
     crexx_mobile_host_send_text(h, "c");
     CHECK(wait_for(h, "Accent colour 41", 5000), "text key action");
 
+    crexx_mobile_host_send_tap(h, 38, 13);  /* Threads button */
+    CHECK(wait_for(h, "4 threads sum = 250", 5000), "tap -> 4-thread parallel task action");
+
     crexx_mobile_host_send_tap(h, 27, 13);  /* Quit button */
     CHECK(crexx_mobile_host_wait(h, 10000) == CREXX_MOBILE_FINISHED, "interactive finished");
     CHECK(!crexx_mobile_host_console_open(h), "console lease released");
@@ -204,12 +212,51 @@ static void stop_run(void) {
     CHECK(crexx_mobile_host_destroy(h, 10000) == 0, "destroy while blocked in LINEIN");
 }
 
+typedef struct parallel_host_job {
+    int failed;
+} parallel_host_job;
+
+static void *parallel_host_worker(void *arg) {
+    parallel_host_job *job = (parallel_host_job *)arg;
+    CrexxMobileHost *h = crexx_mobile_host_create(56, 40);
+    const char *argv[] = {"--batch"};
+    if (!h) {
+        job->failed = 1;
+        return NULL;
+    }
+    if (crexx_mobile_host_add_demo(h) != 0 ||
+        crexx_mobile_host_start(h, 1, argv) != 0 ||
+        crexx_mobile_host_wait(h, 30000) != CREXX_MOBILE_FINISHED ||
+        crexx_mobile_host_exit_code(h) != 0 ||
+        !screen_has(h, "ALL 13 SELF-TESTS PASSED")) {
+        dump(h);
+        job->failed = 1;
+    }
+    if (crexx_mobile_host_destroy(h, 2000) != 0) job->failed = 1;
+    return NULL;
+}
+
+static void parallel_hosts_run(void) {
+    pthread_t threads[2];
+    parallel_host_job jobs[2] = {{0}, {0}};
+    int i;
+    for (i = 0; i < 2; ++i) {
+        CHECK(pthread_create(&threads[i], NULL, parallel_host_worker, &jobs[i]) == 0,
+              "spawn concurrent mobile host thread");
+    }
+    for (i = 0; i < 2; ++i) {
+        pthread_join(threads[i], NULL);
+        CHECK(jobs[i].failed == 0, "concurrent mobile host batch run succeeded");
+    }
+}
+
 int main(void) {
     printf("%s\n", crexx_mobile_version());
     batch_run();
     bad_module();
     interactive_run();
     stop_run();
+    parallel_hosts_run();
     if (failures) {
         printf("MOBILE_HOST_FAIL|failures=%d\n", failures);
         return 1;

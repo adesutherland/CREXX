@@ -28,15 +28,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32) && !defined(CREXX_VM_SINGLE_THREADED)
+#include <pthread.h>
+#endif
 #if defined(CREXX_VM_STATIC_ONLY)
 /* Dynamic library loading is unavailable. */
 #elif defined(_WIN32)
 #include <windows.h>
 #else
 #include <dlfcn.h> // Linux/OSX
-#ifndef CREXX_VM_SINGLE_THREADED
-#include <pthread.h>
-#endif
 #endif
 #include "rxpa.h"
 

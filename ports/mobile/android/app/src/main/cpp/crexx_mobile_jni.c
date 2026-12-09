@@ -23,6 +23,13 @@
 #include <string.h>
 
 #include "crexx_mobile_host.h"
+#include "rxvmsock.h"
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)reserved;
+    rxvm_tls_android_set_jvm(vm);
+    return JNI_VERSION_1_6;
+}
 
 #define LOG_TAG "crexx-mobile"
 #define INFO_LENGTH 14

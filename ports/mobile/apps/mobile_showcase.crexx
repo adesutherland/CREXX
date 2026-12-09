@@ -2,12 +2,16 @@
  * cREXX Mobile showcase: one RXBIN that runs unchanged on Android, iOS and a
  * desktop terminal. It demonstrates 16/256/24-bit ANSI colour, Unicode,
  * 64-bit integers, exact decimal arithmetic, runtime capability inquiry,
- * line input (LINEIN) and an interactive touch-aware rxconsole screen.
+ * reflection (METALOAD*), TCP sockets + native OS TLS, multi-threaded
+ * in-process concurrency (DO PARALLEL / TaskPool.local), line input (LINEIN)
+ * and an interactive touch-aware rxconsole screen.
  *
  * Arguments: --batch  run the self-tests only (no line input, no console).
  */
-options levelb
+options levelg
+namespace mobile_showcase
 import rxfnsb
+import rxsocket
 import rxconsole
 
 main: procedure = .int expose passed failed
@@ -101,7 +105,142 @@ selftests: procedure = .void expose passed failed
   call check "UTF-8 substr", substr(text, 7, 2) = "東京"
   call check "reverse", reverse("abc") = "cba"
   call check "word parsing", word("alpha beta gamma", 2) = "beta"
+
+  info = sourceinfo()
+  call check "reflection (METALOAD*)", pos("mobile_showcase", info) > 0 & symbol("big") = "VAR" & value("big") = "2147483659"
+
+  net_state = test_sockets_and_tls()
+  call check "TCP loopback socket", word(net_state, 1) = "1"
+  call check "native OS TLS engine", word(net_state, 2) = "1"
+
+  call check "4-thread parallel tasks", test_parallel_threads() = 1
   return
+
+tls_probe_worker: class implements .taskwork
+  _dummy = .int
+
+  *: factory
+    _dummy = 0
+    return
+
+  run: method = .channelvalue
+    arg request = .channelvalue, context = .taskcontext
+    port = request.as_integer()
+    c = socketcreate()
+    if c <= 0 then return .channelvalue.integer_value(99)
+    rc = sockettimeout(c, 4000)
+    tls_rc = socketconnecttls(c, "127.0.0.1", port)
+    rc = socketclose(c)
+    return .channelvalue.integer_value(tls_rc)
+
+test_sockets_and_tls: procedure = .string
+  rc = 0
+  host = "127.0.0.1"
+  server = socketcreate()
+  if server <= 0 then return "0 0"
+  if socketbind(server, host, 0) <> 0 then do
+    rc = socketclose(server)
+    return "0 0"
+  end
+  local = socketlocal(server)
+  colon = lastpos(":", local)
+  if colon = 0 then do
+    rc = socketclose(server)
+    return "0 0"
+  end
+  port_str = substr(local, colon + 1)
+  if datatype(port_str, "W") = 0 then do
+    rc = socketclose(server)
+    return "0 0"
+  end
+  port = .int
+  port = port_str
+  rc = sockettimeout(server, 4000)
+  if socketlisten(server, 5) <> 0 then do
+    rc = socketclose(server)
+    return "0 0"
+  end
+
+  client = socketcreate()
+  tcp_ok = 0
+  if client > 0 then do
+    rc = sockettimeout(client, 4000)
+    if socketconnect(client, host, port) = 0 then do
+      accepted = socketaccept(server)
+      if accepted > 0 then do
+        rc = sockettimeout(accepted, 4000)
+        s1 = socketsend(client, "ping")
+        got1 = socketrecv(accepted, 16)
+        s2 = socketsend(accepted, "pong")
+        got2 = socketrecv(client, 16)
+        if s1 = 4 & got1 = "ping" & s2 = 4 & got2 = "pong" then tcp_ok = 1
+        rc = socketclose(accepted)
+      end
+    end
+    rc = socketclose(client)
+  end
+
+  /* Exercise the native OS TLS stack (Network.framework on Apple/iOS, JNI
+   * SSLSocket on Android) from a worker pthread over loopback against a
+   * plain-TCP responder on the main thread: a real TLS ClientHello occurs and
+   * returns a negative TLS handshake error rather than -7 (UNSUPPORTED). */
+  pool = .taskpool.local(1, 2)
+  scope = .taskscope.collectall(pool, 10000)
+  probe = scope.submit(task .tls_probe_worker(), .channelvalue.integer_value(port))
+  peer = socketaccept(server)
+  if peer > 0 then do
+    rc = sockettimeout(peer, 4000)
+    sent = socketsend(peer, "PLAIN_NOT_TLS" || '0D0A'x)
+    rc = socketclose(peer)
+  end
+  comp = probe.wait(5000)
+  call scope.finish()
+  call pool.close()
+  rc = socketclose(server)
+  tls_rc = 99
+  if comp.succeeded() then tls_rc = comp.value().as_integer()
+  tls_ok = (peer > 0 & tls_rc < 0 & tls_rc <> -7)
+  return tcp_ok tls_ok
+
+parallel_decimal_task: task = .string
+  numeric digits 34
+  arg idx = .int
+  acc = .decimal
+  acc = 0
+  i = .int
+  do i = 1 to 10
+    acc = acc + 0.1d
+  end
+  seventh = (1d / 7d) * 7d
+  if acc <> 1d | seventh <> 1d then return "0"
+  return "" || (idx * 25)
+
+test_parallel_threads: procedure = .int
+  a1 = ""
+  a2 = ""
+  a3 = ""
+  a4 = ""
+  do parallel
+    a1 = parallel_decimal_task(1)
+    a2 = parallel_decimal_task(2)
+    a3 = parallel_decimal_task(3)
+    a4 = parallel_decimal_task(4)
+  end
+  sum_ok = (a1 = "25" & a2 = "50" & a3 = "75" & a4 = "100")
+
+  /* Mobile sandbox policy (CREXX_VM_NO_PROCESS_SPAWN=1): in-process threads
+   * work, while child-process pools raise catchable CHANNEL_ERROR on rxlean. */
+  no_spawn_ok = 1
+  if getenv("__CREXX_VM_PROFILE") = "rxlean" then do
+    no_spawn_ok = 0
+    do
+      proc_pool = .taskpool.process(1, 2)
+      call proc_pool.close()
+    on signal channel_error
+      no_spawn_ok = 1
+    end
+  end
+  return sum_ok & no_spawn_ok
 
 check: procedure = .void expose passed failed
   arg label = .string, ok = .int
@@ -169,6 +308,7 @@ interactive: procedure = .int
       if text = "q" | text = "Q" then action = "quit"
       else if text = "c" | text = "C" then action = "theme"
       else if text = "d" | text = "D" then action = "decimal"
+      else if text = "t" | text = "T" then action = "threads"
     end
     else if kind = 3 then lastkey = "paste(" || length(text) || ")"
     else if kind = 4 then do
@@ -198,6 +338,7 @@ interactive: procedure = .int
       note = "Accent colour" accent
     end
     if action = "decimal" then note = "e =" eulers()
+    if action = "threads" then note = parallel_note()
     rc = rxconsole..write(handle, screen(cols, rows, accent, name, lastkey, lasttap, events, note))
   end
   rc = rxconsole..close(handle)
@@ -210,7 +351,22 @@ button: procedure = .string
   if col >= 1 & col <= 9 then return "theme"
   if col >= 12 & col <= 22 then return "decimal"
   if col >= 25 & col <= 32 then return "quit"
+  if col >= 35 & col <= 44 then return "threads"
   return ""
+
+parallel_note: procedure = .string
+  r1 = ""
+  r2 = ""
+  r3 = ""
+  r4 = ""
+  do parallel
+    r1 = parallel_decimal_task(1)
+    r2 = parallel_decimal_task(2)
+    r3 = parallel_decimal_task(3)
+    r4 = parallel_decimal_task(4)
+  end
+  total = (r1 + 0) + (r2 + 0) + (r3 + 0) + (r4 + 0)
+  return "4 threads sum =" total "(25+50+75+100)"
 
 eulers: procedure = .string
   numeric digits 30
@@ -261,6 +417,7 @@ screen: procedure = .string
   s = s || at(14, 2) || esc || "[1;30;48;5;" || accent || "m" || " Theme " || reset
   s = s || at(14, 13) || esc || "[1;30;48;5;220m" || " Decimal " || reset
   s = s || at(14, 26) || esc || "[1;97;48;5;160m" || " Quit " || reset
+  s = s || at(14, 36) || esc || "[1;30;48;5;81m" || " Threads " || reset
   s = s || at(16, 2) || esc || "[96m" || left(note, cols - 2) || reset
-  s = s || at(rows, 1) || esc || "[2m" || left(" q quit · c theme · d decimal · tap a button", cols) || reset
+  s = s || at(rows, 1) || esc || "[2m" || left(" q quit · c theme · d decimal · t threads · tap", cols) || reset
   return s

@@ -54,7 +54,7 @@ for tool in cmake ninja xcrun libtool xcodebuild; do
 done
 if [[ ! -f "${HOST_BUILD}/generated/crexx_version.h" ]]; then
     echo "error: ${HOST_BUILD} is not a built cREXX host tree" >&2
-    echo "       cmake --build cmake-build-release --target rxc rxas rxlink library console" >&2
+    echo "       cmake --build cmake-build-release --target rxc rxas rxlink library classlib console" >&2
     exit 1
 fi
 

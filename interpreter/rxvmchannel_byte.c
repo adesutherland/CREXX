@@ -65,7 +65,7 @@ static int byte_condition_wait(byte_channel_condition *condition,
 #include <fcntl.h>
 #include <pthread.h>
 #include <unistd.h>
-#if defined(__linux__)
+#if defined(__linux__) && (!defined(__ANDROID__) || __ANDROID_API__ >= 28)
 #include <sys/random.h>
 #endif
 typedef pthread_mutex_t byte_channel_mutex;
@@ -217,11 +217,11 @@ static int byte_node_open(const unsigned char *data,
 static int byte_random(void *buffer, size_t length) {
 #if defined(_WIN32)
     return length <= ULONG_MAX && RtlGenRandom(buffer, (ULONG)length) ? 1 : 0;
-#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
-      defined(__NetBSD__)
+#elif defined(__APPLE__) || defined(__ANDROID__) || defined(__FreeBSD__) || \
+      defined(__OpenBSD__) || defined(__NetBSD__)
     arc4random_buf(buffer, length);
     return 1;
-#elif defined(__linux__)
+#elif defined(__linux__) && (!defined(__ANDROID__) || __ANDROID_API__ >= 28)
     {
         ssize_t received = getrandom(buffer, length, 0);
         if (received == (ssize_t)length) return 1;
