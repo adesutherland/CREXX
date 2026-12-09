@@ -31,14 +31,14 @@ endfunction()
 
 run_checked("channel assembly"
             "${RXAS}" -o "${WORK_DIR}/channel" "${SOURCE}")
-assert_header("${WORK_DIR}/channel.rxbin" "08000000"
-              "channel feature declaration")
+assert_header("${WORK_DIR}/channel.rxbin" "00000000"
+              "channel RXBIN 008 reserved-zero header")
 
 run_checked("channel link"
             "${RXLINK}" -o "${WORK_DIR}/channel_linked"
             "${WORK_DIR}/channel.rxbin")
-assert_header("${WORK_DIR}/channel_linked.rxbin" "08000000"
-              "linked channel feature declaration")
+assert_header("${WORK_DIR}/channel_linked.rxbin" "00000000"
+              "linked channel RXBIN 008 reserved-zero header")
 
 run_checked("channel disassembly"
             "${RXDAS}" -o "${WORK_DIR}/channel_roundtrip.rxas"
@@ -52,35 +52,20 @@ endforeach()
 run_checked("channel reassembly"
             "${RXAS}" -o "${WORK_DIR}/channel_roundtrip"
             "${WORK_DIR}/channel_roundtrip.rxas")
-assert_header("${WORK_DIR}/channel_roundtrip.rxbin" "08000000"
-              "round-trip channel feature declaration")
+assert_header("${WORK_DIR}/channel_roundtrip.rxbin" "00000000"
+              "round-trip channel RXBIN 008 reserved-zero header")
 
-run_checked("clear required channel feature"
+run_checked("set non-zero reserved header flags"
             "${MUTATE_FEATURE}" "${WORK_DIR}/channel.rxbin"
-            "${WORK_DIR}/missing_feature.rxbin" 0)
+            "${WORK_DIR}/nonzero_reserved.rxbin" 8)
 execute_process(
-        COMMAND "${RXDAS}" "${WORK_DIR}/missing_feature.rxbin"
+        COMMAND "${RXDAS}" "${WORK_DIR}/nonzero_reserved.rxbin"
         OUTPUT_VARIABLE out
         ERROR_VARIABLE err
         RESULT_VARIABLE result)
-if(result EQUAL 0 OR NOT err MATCHES
-        "opcode 513 requires feature flag 0x00000008")
+if(result EQUAL 0 OR NOT err MATCHES "non-zero reserved flags 0x00000008")
     message(FATAL_ERROR
-            "missing channel feature was not rejected precisely:\n${out}${err}")
-endif()
-
-# Bit 0x40 is the supported autoload-hints feature; use an unassigned high bit.
-run_checked("add unsupported feature"
-            "${MUTATE_FEATURE}" "${WORK_DIR}/channel.rxbin"
-            "${WORK_DIR}/unknown_feature.rxbin" 2147483656)
-execute_process(
-        COMMAND "${RXDAS}" "${WORK_DIR}/unknown_feature.rxbin"
-        OUTPUT_VARIABLE out
-        ERROR_VARIABLE err
-        RESULT_VARIABLE result)
-if(result EQUAL 0 OR NOT err MATCHES "unsupported feature flags 0x80000000")
-    message(FATAL_ERROR
-            "unknown RXBIN feature was not rejected precisely:\n${out}${err}")
+            "non-zero RXBIN 008 reserved flags were not rejected precisely:\n${out}${err}")
 endif()
 
 file(WRITE "${WORK_DIR}/wrong_arity.rxas"
@@ -110,23 +95,16 @@ if(result EQUAL 0 OR NOT "${out}${err}" MATCHES
             "duplicate channel outputs were not rejected precisely:\n${out}${err}")
 endif()
 
-# Request release has its own reader feature requirement in addition to channels.
+# Request release round-trips cleanly with RXBIN 008 reserved-zero header flags.
 file(WRITE "${WORK_DIR}/release.rxas"
      ".globals=0\nmain() .locals=3\n chanrelease r0,r1,r2\n ret\n")
 run_checked("release assembly" "${RXAS}" -o "${WORK_DIR}/release" "${WORK_DIR}/release.rxas")
-assert_header("${WORK_DIR}/release.rxbin" "88000000" "release feature declaration")
+assert_header("${WORK_DIR}/release.rxbin" "00000000" "release reserved-zero header")
 run_checked("release link" "${RXLINK}" -o "${WORK_DIR}/release_linked" "${WORK_DIR}/release.rxbin")
-assert_header("${WORK_DIR}/release_linked.rxbin" "88000000" "linked release feature")
+assert_header("${WORK_DIR}/release_linked.rxbin" "00000000" "linked release reserved-zero header")
 run_checked("release disassembly" "${RXDAS}" -o "${WORK_DIR}/release_roundtrip.rxas" "${WORK_DIR}/release.rxbin")
 run_checked("release reassembly" "${RXAS}" -o "${WORK_DIR}/release_roundtrip" "${WORK_DIR}/release_roundtrip.rxas")
-assert_header("${WORK_DIR}/release_roundtrip.rxbin" "88000000" "round-trip release feature")
-run_checked("clear required release feature" "${MUTATE_FEATURE}"
-            "${WORK_DIR}/release.rxbin" "${WORK_DIR}/missing_release.rxbin" 8)
-execute_process(COMMAND "${RXDAS}" "${WORK_DIR}/missing_release.rxbin"
-                RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
-if(result EQUAL 0 OR NOT "${out}${err}" MATCHES "opcode 518 requires feature flag 0x00000088")
-    message(FATAL_ERROR "missing release feature was not rejected precisely:\n${out}${err}")
-endif()
+assert_header("${WORK_DIR}/release_roundtrip.rxbin" "00000000" "round-trip release reserved-zero header")
 file(WRITE "${WORK_DIR}/release_arity.rxas"
      ".globals=0\nmain() .locals=3\n chanrelease r0,r1\n ret\n")
 execute_process(COMMAND "${RXAS}" -o "${WORK_DIR}/release_arity" "${WORK_DIR}/release_arity.rxas"

@@ -75,16 +75,16 @@ foreach(mode IN ITEMS fixed_opt fixed_noopt)
 
     run_checked("${mode} rxas"
                 "${RXAS}" -o "${WORK_DIR}/${mode}" "${WORK_DIR}/${mode}.rxas")
-    assert_header("${WORK_DIR}/${mode}.rxbin" "01000000"
-                  "fixed-call feature declaration")
+    assert_header("${WORK_DIR}/${mode}.rxbin" "00000000"
+                  "fixed-call RXBIN 008 reserved-zero header")
     assert_runs("${WORK_DIR}/${mode}.rxbin" "${expected}")
 endforeach()
 
 run_checked("fixed-call link"
             "${RXLINK}" -o "${WORK_DIR}/fixed_linked"
             "${WORK_DIR}/fixed_opt.rxbin")
-assert_header("${WORK_DIR}/fixed_linked.rxbin" "01000000"
-              "linked fixed-call feature declaration")
+assert_header("${WORK_DIR}/fixed_linked.rxbin" "00000000"
+              "linked fixed-call RXBIN 008 reserved-zero header")
 assert_runs("${WORK_DIR}/fixed_linked.rxbin" "${expected}")
 
 run_checked("fixed-call disassembly"
@@ -98,8 +98,8 @@ endforeach()
 run_checked("fixed-call reassembly"
             "${RXAS}" -o "${WORK_DIR}/fixed_roundtrip"
             "${WORK_DIR}/fixed_roundtrip.rxas")
-assert_header("${WORK_DIR}/fixed_roundtrip.rxbin" "01000000"
-              "round-trip fixed-call feature declaration")
+assert_header("${WORK_DIR}/fixed_roundtrip.rxbin" "00000000"
+              "round-trip fixed-call RXBIN 008 reserved-zero header")
 assert_runs("${WORK_DIR}/fixed_roundtrip.rxbin" "${expected}")
 
 run_checked("zero-feature compatibility fixture"
@@ -111,27 +111,14 @@ foreach(runner IN ITEMS RXVM RXBVM)
                 "${${runner}}" "${WORK_DIR}/zero_feature.rxbin")
 endforeach()
 
-run_checked("clear required feature"
+run_checked("set non-zero reserved header flags"
             "${MUTATE_FEATURE}" "${WORK_DIR}/fixed_opt.rxbin"
-            "${WORK_DIR}/missing_feature.rxbin" 0)
+            "${WORK_DIR}/nonzero_reserved.rxbin" 1)
 execute_process(
-        COMMAND "${RXDAS}" "${WORK_DIR}/missing_feature.rxbin"
+        COMMAND "${RXDAS}" "${WORK_DIR}/nonzero_reserved.rxbin"
         OUTPUT_VARIABLE out
         ERROR_VARIABLE err
         RESULT_VARIABLE result)
-if(result EQUAL 0 OR NOT err MATCHES "opcode 256 requires feature flag 0x00000001")
-    message(FATAL_ERROR "missing fixed-call feature was not rejected precisely:\n${out}${err}")
-endif()
-
-# Bit 0x40 is the supported autoload-hints feature; use an unassigned high bit.
-run_checked("add unsupported feature"
-            "${MUTATE_FEATURE}" "${WORK_DIR}/fixed_opt.rxbin"
-            "${WORK_DIR}/unknown_feature.rxbin" 2147483649)
-execute_process(
-        COMMAND "${RXDAS}" "${WORK_DIR}/unknown_feature.rxbin"
-        OUTPUT_VARIABLE out
-        ERROR_VARIABLE err
-        RESULT_VARIABLE result)
-if(result EQUAL 0 OR NOT err MATCHES "unsupported feature flags 0x80000000")
-    message(FATAL_ERROR "unknown RXBIN feature was not rejected precisely:\n${out}${err}")
+if(result EQUAL 0 OR NOT err MATCHES "non-zero reserved flags 0x00000001")
+    message(FATAL_ERROR "non-zero RXBIN 008 reserved flags were not rejected precisely:\n${out}${err}")
 endif()

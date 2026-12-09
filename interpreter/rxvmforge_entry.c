@@ -62,7 +62,6 @@ static void forge_wrapper_help(void) {
 #endif
         "  --autoload       Enable runtime RXBIN dependency autoload\n"
         "  --no-autoload    Disable runtime RXBIN dependency autoload (default)\n"
-        "  --strict-caps    Reject RXBIN 007 modules declaring excluded capabilities\n"
         "  --no-jit         Force pure bytecode interpreter fallback (disable forged fns)\n"
         "  --a              End wrapper options and pass remaining flags to program\n\n"
         "Wrapper options (if any) must precede program arguments.\n";
@@ -146,10 +145,6 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
             context.autoload_enabled = 0u;
             continue;
         }
-        if (strcmp(argv[i], "--strict-caps") == 0) {
-            context.strict_capabilities = 1u;
-            continue;
-        }
         if (strcmp(argv[i], "--no-jit") == 0) {
             context.jit_mode = 1u;
             continue;
@@ -205,9 +200,7 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
             return 2;
         }
         if (rxldmodm(&context, (char *)pkg->rxbin_data, pkg->rxbin_size) == 0) {
-            if (!context.strict_capabilities) {
-                fprintf(stderr, "ERROR: failed reading forged RXBIN package %u\n", (unsigned)pk);
-            }
+            fprintf(stderr, "ERROR: failed reading forged RXBIN package %u\n", (unsigned)pk);
             rxfremod(&context);
             clear_rxvmplugin_factories();
             return 2;

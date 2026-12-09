@@ -65,9 +65,9 @@ main: procedure = .int
       part = output.chunk(1)
       if <blen>(part) < 8 then do; say 'FAIL|short header'; return 1; end
       assembler bslice magic,part,headerstart,headerlength
-      expected = '6352655878303037'x as .binary
+      expected = '6352655878303038'x as .binary
       assembler bineq same,magic,expected
-      if same = 0 then do; say 'FAIL|RXBIN 007 header'; return 1; end
+      if same = 0 then do; say 'FAIL|RXBIN 008 header'; return 1; end
       started = time('us')
       message = llfileoutput..publish(output,destination)
       ended = time('us'); publish_us = ended - started

@@ -21,7 +21,7 @@ validname: procedure = .int
   end
   return 1
 
-/** Bounded RXBIN007 metadata view. It reads the portable envelope, expands its
+/** Bounded RXBIN008 metadata view. It reads the portable envelope, expands its
  * constant/metadata sections and resolves their pool-local IDs. Instructions
  * and optimiser templates are never executed or treated as declarations.
  * Known execution/inline records retain checked envelopes but opaque payloads;
@@ -165,12 +165,12 @@ catalog: class
     image = dereference image_ref
     size = <blen>(image)
     if reservework(304) = 0 then return
-    if size < 304 | size > _budget | (<at..binary>(0,8) image) <> 'cReXx007' as .binary then do
-      call fail('expected bounded RXBIN007 image'); return
+    if size < 304 | size > _budget | (<at..binary>(0,8) image) <> 'cReXx008' as .binary then do
+      call fail('expected bounded RXBIN008 image'); return
     end
-    /* rxbin.h RXBIN007_SUPPORTED_FEATURES contains bits 0 through 11 (4095). */
-    if <at..u32>(8) image <> 64 | <at..u32>(12) image > 4095 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | <at..u32>(28) image = 0 | <at..i64>(32) image <> 64 then do
-      call fail('invalid RXBIN007 header'); return
+    /* Offset 12..15 is reserved zero in RXBIN 008 (feature_flags retired). */
+    if <at..u32>(8) image <> 64 | <at..u32>(12) image <> 0 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | <at..u32>(28) image = 0 | <at..i64>(32) image <> 64 then do
+      call fail('invalid RXBIN008 header'); return
     end
     if bin2x(<at..binary>(40,24) image) <> copies('00',24) then do
       call fail('nonzero reserved header'); return
@@ -290,8 +290,8 @@ catalog: class
     data = dereference data_ref
     if _error <> '' then return
     extent = <blen>(data)
-    magic = 'RXC7'
-    if metadata then magic = 'RXD7'
+    magic = 'RXC8'
+    if metadata then magic = 'RXD8'
     if extent < 16 | (<at..binary>(0,4) data) <> magic as .binary then do
       call fail('record section magic'); return
     end

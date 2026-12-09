@@ -1,4 +1,4 @@
-/* Focused RXBIN feature-flag mutation helper for compatibility tests. */
+/* Focused RXBIN 008 header reserved-flags mutation helper for format tests. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
     if (fseek(input, 0, SEEK_END) != 0 || (length = ftell(input)) < 16 ||
         fseek(input, 0, SEEK_SET) != 0) {
         fclose(input);
-        fprintf(stderr, "input is not an RXBIN 007 container\n");
+        fprintf(stderr, "input is not an RXBIN 008 container\n");
         return 2;
     }
     size = (size_t)length;
@@ -42,9 +42,9 @@ int main(int argc, char **argv) {
         return 2;
     }
     fclose(input);
-    if (memcmp(data, "cReXx007", 8) != 0) {
+    if (memcmp(data, "cReXx008", 8) != 0) {
         free(data);
-        fprintf(stderr, "input is not an RXBIN 007 container\n");
+        fprintf(stderr, "input is not an RXBIN 008 container\n");
         return 2;
     }
     data[12] = (unsigned char)(flags & 0xffUL);

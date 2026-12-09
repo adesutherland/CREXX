@@ -50,15 +50,15 @@ set(expected "joined\ndefault\n1\nleft.right\njoined\n")
 
 run_checked("native-stem assembly"
             "${RXAS}" -o "${WORK_DIR}/native_stem" "${SOURCE}")
-assert_header("${WORK_DIR}/native_stem.rxbin" "04000000"
-              "native-stem feature declaration")
+assert_header("${WORK_DIR}/native_stem.rxbin" "00000000"
+              "native-stem RXBIN 008 reserved-zero header")
 assert_runs("${WORK_DIR}/native_stem.rxbin" "${expected}")
 
 run_checked("native-stem link"
             "${RXLINK}" -o "${WORK_DIR}/native_stem_linked"
             "${WORK_DIR}/native_stem.rxbin")
-assert_header("${WORK_DIR}/native_stem_linked.rxbin" "04000000"
-              "linked native-stem feature declaration")
+assert_header("${WORK_DIR}/native_stem_linked.rxbin" "00000000"
+              "linked native-stem RXBIN 008 reserved-zero header")
 assert_runs("${WORK_DIR}/native_stem_linked.rxbin" "${expected}")
 
 run_checked("native-stem disassembly"
@@ -74,34 +74,19 @@ endforeach()
 run_checked("native-stem reassembly"
             "${RXAS}" -o "${WORK_DIR}/native_stem_roundtrip"
             "${WORK_DIR}/native_stem_roundtrip.rxas")
-assert_header("${WORK_DIR}/native_stem_roundtrip.rxbin" "04000000"
-              "round-trip native-stem feature declaration")
+assert_header("${WORK_DIR}/native_stem_roundtrip.rxbin" "00000000"
+              "round-trip native-stem RXBIN 008 reserved-zero header")
 assert_runs("${WORK_DIR}/native_stem_roundtrip.rxbin" "${expected}")
 
-run_checked("clear required native-stem feature"
+run_checked("set non-zero reserved header flags"
             "${MUTATE_FEATURE}" "${WORK_DIR}/native_stem.rxbin"
-            "${WORK_DIR}/missing_feature.rxbin" 0)
+            "${WORK_DIR}/nonzero_reserved.rxbin" 4)
 execute_process(
-        COMMAND "${RXDAS}" "${WORK_DIR}/missing_feature.rxbin"
+        COMMAND "${RXDAS}" "${WORK_DIR}/nonzero_reserved.rxbin"
         OUTPUT_VARIABLE out
         ERROR_VARIABLE err
         RESULT_VARIABLE result)
-if(result EQUAL 0 OR NOT err MATCHES
-        "opcode 399 requires feature flag 0x00000004")
+if(result EQUAL 0 OR NOT err MATCHES "non-zero reserved flags 0x00000004")
     message(FATAL_ERROR
-            "missing native-stem feature was not rejected precisely:\n${out}${err}")
-endif()
-
-# Bit 0x40 is the supported autoload-hints feature; use an unassigned high bit.
-run_checked("add unsupported feature"
-            "${MUTATE_FEATURE}" "${WORK_DIR}/native_stem.rxbin"
-            "${WORK_DIR}/unknown_feature.rxbin" 2147483652)
-execute_process(
-        COMMAND "${RXDAS}" "${WORK_DIR}/unknown_feature.rxbin"
-        OUTPUT_VARIABLE out
-        ERROR_VARIABLE err
-        RESULT_VARIABLE result)
-if(result EQUAL 0 OR NOT err MATCHES "unsupported feature flags 0x80000000")
-    message(FATAL_ERROR
-            "unknown RXBIN feature was not rejected precisely:\n${out}${err}")
+            "non-zero RXBIN 008 reserved flags were not rejected precisely:\n${out}${err}")
 endif()

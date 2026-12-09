@@ -17,7 +17,7 @@ typedef struct rxbin_resolved_module {
      * all other operands hold their complete canonical physical value. */
     const unsigned char *cells;
     size_t cells_size;
-    /* Existing, complete RXC7/RXD7 sections, schema 1 and one shared pool. */
+    /* Existing, complete RXC8/RXD8 sections, schema 1 and one shared pool. */
     const unsigned char *constants;
     size_t constants_size;
     const unsigned char *metadata;

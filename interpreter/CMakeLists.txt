@@ -679,7 +679,7 @@ if(NOT CREXX_VM_PROFILING)
             ../platform/platform.c ../platform/platform_tso.c ../platform/platform_native.c
             ../platform/text_codec.c ../platform/oom.c ../platform/rxinteger.c
             ../third_party/avl_tree/avl_tree.c ../rxpa/rxpa.c
-            ../binutils/rxbin.c ../binutils/rxbin007.c ../binutils/rxsignature.c
+            ../binutils/rxbin.c ../binutils/rxbin008.c ../binutils/rxsignature.c
             ../binutils/rxcore_bindings.c ../binutils/rxcore_parse_decl.c ../binutils/rxcore_invoke_decl.c
             ../binutils/rxcontract.c ../binutils/rxsha256.c ../binutils/rxgraph.c)
 
@@ -2283,13 +2283,13 @@ target_include_directories(test_float_pool_format PRIVATE
 add_dependencies(test_float_pool_format run_tests_float_pool)
 add_test(NAME float_pool_format_check COMMAND test_float_pool_format WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
-# Portable RXBIN 007 compact-instruction format tests
+# Portable RXBIN 008 compact-instruction format tests
 add_custom_command(
         OUTPUT tests_compact_format.rxbin
         COMMAND $<TARGET_FILE:rxas> -o tests_compact_format ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_compact_format
         DEPENDS tests/tests_compact_format.rxas rxas rxvm mc_decimal_dynamic
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        COMMENT "cREXX RXBIN 007 portable-format tests ..."
+        COMMENT "cREXX RXBIN 008 portable-format tests ..."
 )
 
 add_custom_target(run_tests_compact_format ALL DEPENDS tests_compact_format.rxbin)
@@ -2435,7 +2435,7 @@ if(CREXX_THREADED_VM_SUPPORTED)
 endif()
 
 # With compacted RXAS 1.0 opcodes (no RESERVED_* tombstones), any opcode ID >=
-# OP_MAX_INSTRUCTIONS (530) in a stale or corrupted RXBIN 007 image must be
+# OP_MAX_INSTRUCTIONS (530) in a stale or corrupted RXBIN 008 image must be
 # rejected cleanly during module decoding before execution begins.
 add_custom_command(
         OUTPUT tests_retired_process_opcode_base.rxbin

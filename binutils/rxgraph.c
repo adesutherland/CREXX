@@ -2324,7 +2324,7 @@ int rx_graph_serialize(const RxGraph *graph,
     *data = 0;
     *size = 0u;
     memset(&buffer, 0, sizeof(buffer));
-    if (!rx_graph_buffer_bytes(&buffer, "RXG7", 4u) ||
+    if (!rx_graph_buffer_bytes(&buffer, "RXG8", 4u) ||
         !rx_graph_buffer_u32(&buffer, RX_GRAPH_SERIAL_VERSION) ||
         !rx_graph_buffer_u32(&buffer, graph->string_size) ||
         !rx_graph_buffer_u32(&buffer, graph->type_count) ||
@@ -2501,7 +2501,7 @@ RxGraph *rx_graph_deserialize(const unsigned char *data,
     reader.cursor = data;
     reader.end = data + size;
     if (!rx_graph_reader_bytes(&reader, magic, sizeof(magic)) ||
-        memcmp(magic, "RXG7", sizeof(magic)) != 0) {
+        memcmp(magic, "RXG8", sizeof(magic)) != 0) {
         rx_graph_set_error(error_message, "semantic graph has an invalid magic value");
         return 0;
     }
@@ -2941,7 +2941,7 @@ int rx_graph_serialize_sections(const RxGraph *graph,
     memcpy(*facts, combined, fact_bytes);
     memset(&index_buffer, 0, sizeof(index_buffer));
     index_payload_size = combined_size - fact_bytes;
-    if (!rx_graph_buffer_bytes(&index_buffer, "RXI7", 4u) ||
+    if (!rx_graph_buffer_bytes(&index_buffer, "RXI8", 4u) ||
         !rx_graph_buffer_u32(&index_buffer, RX_GRAPH_SERIAL_VERSION) ||
         !rx_graph_buffer_u32(&index_buffer, graph->type_count) ||
         !rx_graph_buffer_u32(&index_buffer, graph->member_count) ||
@@ -2989,14 +2989,14 @@ RxGraph *rx_graph_deserialize_sections(const unsigned char *facts,
                            "semantic graph facts or index section is truncated");
         return 0;
     }
-    if (memcmp(facts, "RXG7", 4u) != 0) {
+    if (memcmp(facts, "RXG8", 4u) != 0) {
         rx_graph_set_error(error_message, "semantic graph facts have an invalid magic value");
         return 0;
     }
     index_reader.cursor = indexes;
     index_reader.end = indexes + indexes_size;
     if (!rx_graph_reader_bytes(&index_reader, magic, sizeof(magic)) ||
-        memcmp(magic, "RXI7", sizeof(magic)) != 0 ||
+        memcmp(magic, "RXI8", sizeof(magic)) != 0 ||
         !rx_graph_reader_u32(&index_reader, &version)) {
         rx_graph_set_error(error_message, "semantic graph index has an invalid header");
         return 0;

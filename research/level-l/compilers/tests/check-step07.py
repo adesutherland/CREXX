@@ -646,8 +646,8 @@ try:
             metadata_image(directory, signature, **kwargs)
             reject(examples/'import-g.crexx', expected, label+'-reject', imports=directory)
         directory = work/'truncated'; directory.mkdir(exist_ok=True)
-        (directory/'scalelib.rxbin').write_bytes(b'cReXx007')
-        reject(examples/'import-g.crexx', b'RXBIN007', 'truncated-reject', imports=directory)
+        (directory/'scalelib.rxbin').write_bytes(b'cReXx008')
+        reject(examples/'import-g.crexx', b'RXBIN008', 'truncated-reject', imports=directory)
         reject(examples/'missing-g.crexx', b'required', 'required-source-reject')
     if a.c_only and a.mode == 'opt' and a.vm == 'rxbvm':
         classic_metadata()

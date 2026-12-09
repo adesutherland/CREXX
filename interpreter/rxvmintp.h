@@ -684,8 +684,6 @@ typedef struct rxvm_context {
     /* Packaged RXBIN dependency hints are followed by default. */
     unsigned char autoload_enabled;
     char **autoloaded_artifacts;
-    size_t *autoloaded_mod_begin;
-    size_t *autoloaded_mod_end;
     size_t autoloaded_artifact_count;
     size_t autoloaded_artifact_capacity;
     size_t num_modules;
@@ -734,10 +732,11 @@ typedef struct rxvm_context {
     size_t initializer_entry_depth;
     /* Cold collector state never shifts established runtime field offsets. */
     rxvm_reaper_state reaper;
-    /* Cold JIT/forge and capability-gate options at context tail preserve hot field offsets. */
+    /* Cold JIT/forge options at context tail preserve hot field offsets. */
     unsigned char jit_mode;      /* 0 = env default, 1 = force off, 2 = force auto */
-    unsigned char strict_capabilities; /* 1 = reject RXBIN 007 modules requiring excluded CAP_* */
     unsigned char forge_package_count;
+    size_t *autoloaded_mod_begin;
+    size_t *autoloaded_mod_end;
     const void *forge_packages[16]; /* registered const rxvm_forge_package_v1 * descriptors */
 #ifdef CREXX_VM_PROFILING
     /* Keep optional build-local fields last so existing field offsets stay stable. */

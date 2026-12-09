@@ -81,16 +81,16 @@ static int expand_sections(const char *input,
 
     *output = 0;
     *output_size = 0u;
-    if (!input || input_size < RXBIN007_HEADER_SIZE +
-                              RXBIN007_SECTION_COUNT * RXBIN007_DIRECTORY_ENTRY_SIZE) return 0;
-    next_offset = RXBIN007_HEADER_SIZE +
-                  RXBIN007_SECTION_COUNT * RXBIN007_DIRECTORY_ENTRY_SIZE;
-    for (section = 0u; section < RXBIN007_SECTION_COUNT; section++) {
+    if (!input || input_size < RXBIN008_HEADER_SIZE +
+                              RXBIN008_SECTION_COUNT * RXBIN008_DIRECTORY_ENTRY_SIZE) return 0;
+    next_offset = RXBIN008_HEADER_SIZE +
+                  RXBIN008_SECTION_COUNT * RXBIN008_DIRECTORY_ENTRY_SIZE;
+    for (section = 0u; section < RXBIN008_SECTION_COUNT; section++) {
         const unsigned char *row;
         uint64_t section_size;
 
-        row = (const unsigned char *)input + RXBIN007_HEADER_SIZE +
-              (size_t)section * RXBIN007_DIRECTORY_ENTRY_SIZE;
+        row = (const unsigned char *)input + RXBIN008_HEADER_SIZE +
+              (size_t)section * RXBIN008_DIRECTORY_ENTRY_SIZE;
         section_size = read_u64le(row +
                 ((expand_mask & (1u << section)) ? 32u : 24u));
         if (next_offset > SIZE_MAX - 7u) return 0;
@@ -103,12 +103,12 @@ static int expand_sections(const char *input,
     *output_size = next_offset;
     memcpy(*output,
            input,
-           RXBIN007_HEADER_SIZE +
-           RXBIN007_SECTION_COUNT * RXBIN007_DIRECTORY_ENTRY_SIZE);
+           RXBIN008_HEADER_SIZE +
+           RXBIN008_SECTION_COUNT * RXBIN008_DIRECTORY_ENTRY_SIZE);
     write_u64le((unsigned char *)*output + 16u, next_offset);
-    next_offset = RXBIN007_HEADER_SIZE +
-                  RXBIN007_SECTION_COUNT * RXBIN007_DIRECTORY_ENTRY_SIZE;
-    for (section = 0u; section < RXBIN007_SECTION_COUNT; section++) {
+    next_offset = RXBIN008_HEADER_SIZE +
+                  RXBIN008_SECTION_COUNT * RXBIN008_DIRECTORY_ENTRY_SIZE;
+    for (section = 0u; section < RXBIN008_SECTION_COUNT; section++) {
         const unsigned char *input_row;
         unsigned char *output_row;
         uint32_t flags;
@@ -117,19 +117,19 @@ static int expand_sections(const char *input,
         uint64_t expanded_size;
         int expand;
 
-        input_row = (const unsigned char *)input + RXBIN007_HEADER_SIZE +
-                    (size_t)section * RXBIN007_DIRECTORY_ENTRY_SIZE;
-        output_row = (unsigned char *)*output + RXBIN007_HEADER_SIZE +
-                     (size_t)section * RXBIN007_DIRECTORY_ENTRY_SIZE;
+        input_row = (const unsigned char *)input + RXBIN008_HEADER_SIZE +
+                    (size_t)section * RXBIN008_DIRECTORY_ENTRY_SIZE;
+        output_row = (unsigned char *)*output + RXBIN008_HEADER_SIZE +
+                     (size_t)section * RXBIN008_DIRECTORY_ENTRY_SIZE;
         flags = read_u32le(input_row + 4u);
         input_offset = read_u64le(input_row + 16u);
         stored_size = read_u64le(input_row + 24u);
         expanded_size = read_u64le(input_row + 32u);
-        expand = flags == RXBIN007_SECTION_LZSS &&
+        expand = flags == RXBIN008_SECTION_LZSS &&
                  (expand_mask & (1u << section));
         next_offset = (next_offset + 7u) & ~(size_t)7u;
         if (input_offset > input_size || stored_size > input_size - (size_t)input_offset ||
-            (flags != 0u && flags != RXBIN007_SECTION_LZSS)) goto error;
+            (flags != 0u && flags != RXBIN008_SECTION_LZSS)) goto error;
         if (expand) {
             if (!decompress_lzss((const unsigned char *)input + (size_t)input_offset,
                                  (size_t)stored_size,
@@ -166,11 +166,11 @@ static int image_matches(module_file *expected, char *image, size_t size,
     int plain = 0;
     int ok;
 
-    for (section = 0u; section < RXBIN007_SECTION_COUNT; section++) {
+    for (section = 0u; section < RXBIN008_SECTION_COUNT; section++) {
         const unsigned char *row = (const unsigned char *)image +
-                RXBIN007_HEADER_SIZE +
-                (size_t)section * RXBIN007_DIRECTORY_ENTRY_SIZE;
-        if (read_u32le(row + 4u) == RXBIN007_SECTION_LZSS) compressed = 1;
+                RXBIN008_HEADER_SIZE +
+                (size_t)section * RXBIN008_DIRECTORY_ENTRY_SIZE;
+        if (read_u32le(row + 4u) == RXBIN008_SECTION_LZSS) compressed = 1;
         else if (read_u32le(row + 4u) == 0u) plain = 1;
     }
     if (require_mixed_storage && (!compressed || !plain)) return 0;
@@ -377,8 +377,8 @@ static int imported_start_writer_is_canonical(module_file *module) {
     if (!bytes || fread(bytes, 1, (size_t)length, file) != (size_t)length ||
         !expand_sections(bytes, (size_t)length, UINT32_MAX,
                          &expanded, &expanded_size)) goto done;
-    section = (size_t)read_u64le((unsigned char *)expanded + RXBIN007_HEADER_SIZE +
-                                2u * RXBIN007_DIRECTORY_ENTRY_SIZE + 16u);
+    section = (size_t)read_u64le((unsigned char *)expanded + RXBIN008_HEADER_SIZE +
+                                2u * RXBIN008_DIRECTORY_ENTRY_SIZE + 16u);
     if (!find_record((unsigned char *)expanded + section, expanded_size - section,
                      PROC_CONST, &id, &payload)) goto done;
     ok = read_u32le((unsigned char *)expanded + section + payload + 4u) == UINT32_MAX &&
@@ -500,8 +500,8 @@ static int linked_error_cleanup(module_file *prototype) {
         free_module(second_read); second_read = 0;
 
         module_offset = (size_t)read_u64le((unsigned char *)expanded +
-                RXBIN007_HEADER_SIZE + 16u);
-        instruction_row = RXBIN007_HEADER_SIZE + RXBIN007_DIRECTORY_ENTRY_SIZE;
+                RXBIN008_HEADER_SIZE + 16u);
+        instruction_row = RXBIN008_HEADER_SIZE + RXBIN008_DIRECTORY_ENTRY_SIZE;
         instruction_size = (size_t)read_u64le((unsigned char *)expanded +
                 instruction_row + 32u);
         if (read_u32le((unsigned char *)expanded + 28u) != 2u ||
@@ -548,8 +548,8 @@ done:
 
 int main(void) {
     FILE *fp = 0;
-    unsigned char raw_header[RXBIN007_HEADER_SIZE];
-    unsigned char directory[RXBIN007_SECTION_COUNT * RXBIN007_DIRECTORY_ENTRY_SIZE];
+    unsigned char raw_header[RXBIN008_HEADER_SIZE];
+    unsigned char directory[RXBIN008_SECTION_COUNT * RXBIN008_DIRECTORY_ENTRY_SIZE];
     module_file *from_file = 0;
     module_file *from_memory = 0;
     char *buffer = 0;
@@ -572,17 +572,17 @@ int main(void) {
 
     if (fread(raw_header, 1u, sizeof(raw_header), fp) != sizeof(raw_header) ||
         fread(directory, 1u, sizeof(directory), fp) != sizeof(directory)) {
-        fprintf(stderr, "Failed to read RXBIN 007 header and directory\n");
+        fprintf(stderr, "Failed to read RXBIN 008 header and directory\n");
         fclose(fp);
         return 1;
     }
 
-    if (memcmp(raw_header, RXBIN007_MAGIC, 8u) != 0 ||
-        read_u32le(raw_header + 8u) != RXBIN007_HEADER_SIZE ||
+    if (memcmp(raw_header, RXBIN008_MAGIC, 8u) != 0 ||
+        read_u32le(raw_header + 8u) != RXBIN008_HEADER_SIZE ||
         read_u32le(raw_header + 12u) != 0u ||
-        read_u32le(raw_header + 24u) != RXBIN007_SECTION_COUNT ||
+        read_u32le(raw_header + 24u) != RXBIN008_SECTION_COUNT ||
         read_u32le(raw_header + 28u) != 1u) {
-        fprintf(stderr, "Fixture does not use the canonical RXBIN 007 container\n");
+        fprintf(stderr, "Fixture does not use the canonical RXBIN 008 container\n");
         fclose(fp);
         return 1;
     }
@@ -591,35 +591,35 @@ int main(void) {
         uint32_t section;
         int saw_compressed = 0;
         int saw_uncompressed = 0;
-        for (section = 0u; section < RXBIN007_SECTION_COUNT; section++) {
+        for (section = 0u; section < RXBIN008_SECTION_COUNT; section++) {
             const unsigned char *row = directory +
-                (size_t)section * RXBIN007_DIRECTORY_ENTRY_SIZE;
+                (size_t)section * RXBIN008_DIRECTORY_ENTRY_SIZE;
             uint32_t flags = read_u32le(row + 4u);
             uint64_t stored_size = read_u64le(row + 24u);
             uint64_t expanded_size = read_u64le(row + 32u);
             if (read_u32le(row) != section + 1u ||
-                (flags != 0u && flags != RXBIN007_SECTION_LZSS) ||
+                (flags != 0u && flags != RXBIN008_SECTION_LZSS) ||
                 read_u32le(row + 8u) != 8u ||
                 read_u32le(row + 12u) != 0u ||
-                (flags == RXBIN007_SECTION_LZSS
+                (flags == RXBIN008_SECTION_LZSS
                     ? stored_size >= expanded_size
                     : stored_size != expanded_size)) {
-                fprintf(stderr, "RXBIN 007 base section directory is not canonical\n");
+                fprintf(stderr, "RXBIN 008 base section directory is not canonical\n");
                 fclose(fp);
                 return 1;
             }
-            if (flags == RXBIN007_SECTION_LZSS) {
+            if (flags == RXBIN008_SECTION_LZSS) {
                 saw_compressed = 1;
                 if (compressed_row == SIZE_MAX) {
-                    compressed_row = RXBIN007_HEADER_SIZE +
-                                     (size_t)section * RXBIN007_DIRECTORY_ENTRY_SIZE;
+                    compressed_row = RXBIN008_HEADER_SIZE +
+                                     (size_t)section * RXBIN008_DIRECTORY_ENTRY_SIZE;
                 }
             } else {
                 saw_uncompressed = 1;
             }
         }
         if (!saw_compressed) {
-            fprintf(stderr, "RXBIN 007 fixture did not exercise compressed section storage\n");
+            fprintf(stderr, "RXBIN 008 fixture did not exercise compressed section storage\n");
             fclose(fp);
             return 1;
         }
@@ -628,7 +628,7 @@ int main(void) {
          * sections rather than depending on a one-byte compression margin. */
         if (!saw_uncompressed) mixed_expand_mask = 1u;
         instruction_bytes = read_u64le(
-            directory + RXBIN007_DIRECTORY_ENTRY_SIZE + 24u);
+            directory + RXBIN008_DIRECTORY_ENTRY_SIZE + 24u);
     }
 
     rewind(fp);
@@ -716,7 +716,7 @@ int main(void) {
     if (!expand_sections(buffer, buffer_size, mixed_expand_mask,
                          &mixed_buffer, &mixed_buffer_size) ||
         !image_matches(from_file, mixed_buffer, mixed_buffer_size, 1)) {
-        fprintf(stderr, "Mixed RXBIN 007 section storage did not decode equivalently\n");
+        fprintf(stderr, "Mixed RXBIN 008 section storage did not decode equivalently\n");
         free(mixed_buffer);
         free_module(from_memory);
         free(buffer);
@@ -731,7 +731,7 @@ int main(void) {
                          &expanded_buffer,
                          &expanded_buffer_size) ||
         !image_matches(from_file, expanded_buffer, expanded_buffer_size, 0)) {
-        fprintf(stderr, "Could not expand RXBIN 007 sections for corruption tests\n");
+        fprintf(stderr, "Could not expand RXBIN 008 sections for corruption tests\n");
         free(expanded_buffer);
         free_module(from_memory);
         free(buffer);
@@ -740,12 +740,12 @@ int main(void) {
     }
 
     {
-        size_t facts_row = RXBIN007_HEADER_SIZE +
-            (RXBIN007_SECTION_GRAPH_FACTS - 1u) * RXBIN007_DIRECTORY_ENTRY_SIZE;
-        size_t constants_row = RXBIN007_HEADER_SIZE +
-            (RXBIN007_SECTION_CONSTANTS - 1u) * RXBIN007_DIRECTORY_ENTRY_SIZE;
-        size_t metadata_row = RXBIN007_HEADER_SIZE +
-            (RXBIN007_SECTION_METADATA - 1u) * RXBIN007_DIRECTORY_ENTRY_SIZE;
+        size_t facts_row = RXBIN008_HEADER_SIZE +
+            (RXBIN008_SECTION_GRAPH_FACTS - 1u) * RXBIN008_DIRECTORY_ENTRY_SIZE;
+        size_t constants_row = RXBIN008_HEADER_SIZE +
+            (RXBIN008_SECTION_CONSTANTS - 1u) * RXBIN008_DIRECTORY_ENTRY_SIZE;
+        size_t metadata_row = RXBIN008_HEADER_SIZE +
+            (RXBIN008_SECTION_METADATA - 1u) * RXBIN008_DIRECTORY_ENTRY_SIZE;
         size_t facts_offset = (size_t)read_u64le((const unsigned char *)buffer +
                                                  facts_row + 16u);
         size_t constants_offset = (size_t)read_u64le((const unsigned char *)expanded_buffer +
@@ -788,19 +788,31 @@ int main(void) {
                                   "legacy-version") ||
             !mutation_is_rejected(buffer,
                                   buffer_size,
+                                  7u,
+                                  (unsigned char)'7',
+                                  2,
+                                  "legacy-007-version") ||
+            !mutation_is_rejected(buffer,
+                                  buffer_size,
+                                  12u,
+                                  1u,
+                                  -1,
+                                  "reserved-flags-offset12") ||
+            !mutation_is_rejected(buffer,
+                                  buffer_size,
                                   40u,
                                   1u,
                                   -1,
                                   "reserved-header") ||
             !mutation_is_rejected(buffer,
                                   buffer_size,
-                                  RXBIN007_HEADER_SIZE + 12u,
+                                  RXBIN008_HEADER_SIZE + 12u,
                                   1u,
                                   -1,
                                   "reserved-directory") ||
             !mutation_u32_is_rejected(buffer,
                                       buffer_size,
-                                      RXBIN007_HEADER_SIZE + 4u,
+                                      RXBIN008_HEADER_SIZE + 4u,
                                       2u,
                                       "unknown-section-compression") ||
             !mutation_u64_is_rejected(

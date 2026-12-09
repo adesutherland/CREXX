@@ -33,12 +33,15 @@ main: procedure = .int expose failed checks
 formatprojection: procedure = .void
   arg image_ref = reference .binary
   image = dereference image_ref
-  /* Published execution features do not change the selected callable ABI. */
-  broken = image; <at..u32>(12) broken = 4095
-  call ordinary(reference broken,'known RXBIN007 execution feature bits accepted')
-  broken = image; <at..u32>(12) broken = <at..u32>(12) image <or> 4096
+  /* Offset 12..15 is reserved zero in RXBIN008 (feature_flags retired). */
+  broken = image; <at..u32>(12) broken = 0
+  call ordinary(reference broken,'RXBIN008 reserved-zero header word accepted')
+  broken = image; <at..u32>(12) broken = 1
   reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
-  call check(pos('invalid RXBIN007 header',reader.error()) > 0,'unknown RXBIN007 feature bit refuses')
+  call check(pos('invalid RXBIN008 header',reader.error()) > 0,'nonzero RXBIN008 reserved header flags refuse')
+  broken = ('cReXx007' as .binary) || (<at..binary>(8,<blen>(image) - 8) image)
+  reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
+  call check(pos('expected bounded RXBIN008 image',reader.error()) > 0,'legacy RXBIN007 magic refuses')
   opaque = record(reference image,15,'classify.other','unrelated')
   call check(opaque > 0,'opaque projection mutation record located')
   if opaque = 0 then return

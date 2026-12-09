@@ -74,8 +74,6 @@ static void help() {
             "  --autoload      Load hinted packaged RXBIN dependencies (default)\n"
             "  -n, --no-autoload\n"
             "                  Do not load hinted packaged RXBIN dependencies\n"
-            "  -s, --strict-caps\n"
-            "                  Reject RXBIN 007 images declaring excluded capabilities\n"
             "  --jit           Enable automatic runtime native JIT compilation\n"
             "  --no-jit        Disable runtime JIT compilation\n"
             "  -c              Prints Copyright & License Details\n"
@@ -252,14 +250,6 @@ int main(int argc, char *argv[]) {
             context.autoload_enabled = 0u;
             continue;
         }
-        if (strcmp(argv[i], "--strict-caps") == 0) {
-            context.strict_capabilities = 1u;
-            continue;
-        }
-        if (strcmp(argv[i], "--no-strict-caps") == 0) {
-            context.strict_capabilities = 0u;
-            continue;
-        }
         if (strcmp(argv[i], "--jit") == 0 || strcmp(argv[i], "--jit=auto") == 0) {
             context.jit_mode = 2u;
             continue;
@@ -412,10 +402,6 @@ int main(int argc, char *argv[]) {
 
             case 'N': /* No autoload (8-byte CMS PLIST friendly alias for --no-autoload) */
                 context.autoload_enabled = 0u;
-                break;
-
-            case 'S': /* Strict capability lint (8-byte CMS PLIST friendly alias for --strict-caps) */
-                context.strict_capabilities = 1u;
                 break;
 
 #ifndef NDEBUG

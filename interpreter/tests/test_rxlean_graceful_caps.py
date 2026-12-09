@@ -8,7 +8,7 @@ Covers:
      in uncalled stdlib wrappers) without load-time rejection, plus normal execution.
   4. Runtime `NOT_IMPLEMENTED` (12) graceful degradation across excluded `SOCKNEW` (`NET_TLS`),
      `CHANOPEN` (`CONCURRENCY`), `METALOADEDMODULES` (`REFLECTION`), and `TIME` (`CLOCK`), plus
-     opt-in `--strict-caps` lint rejection when explicitly requested.
+     rejection of stale `cReXx007` binaries and non-zero reserved header flags in `RXBIN 008`.
   5. Full 5-section GDA/IEEE/Kahan decimal regression pack parity between `rxlean` and `rxbvm`.
   6. Standalone C embedder linked solely against `librxlean.a` (zero pthreads / dlopen / sockets).
 """
@@ -108,8 +108,8 @@ int main(int argc, char **argv) {
     rxinteger out = 0;
     if (argc != 2) return 2;
     if (strcmp(RXVM_PROFILE_NAME, "rxlean") != 0) return 3;
-    if ((rxvm_supported_feature_caps() & RXBIN007_FEATURE_CAP_NET_TLS) != 0u) return 4;
-    if ((rxvm_supported_feature_caps() & RXBIN007_FEATURE_CAP_REFLECTION) != 0u) return 5;
+    if (strstr(rxvm_excluded_caps_string(), "NET_TLS") == NULL) return 4;
+    if (strstr(rxvm_excluded_caps_string(), "REFLECTION") == NULL) return 5;
 
     ctx = rxvml_create(NULL, 0);
     if (!ctx) return 10;
@@ -192,8 +192,8 @@ def main() -> None:
             f"unexpected graceful output: {line}",
         )
 
-        # 3. Verify monolithic `library.rxbin` loads without rejection despite excluded header capability bits,
-        #    while explicit `--strict-caps` lint mode rejects `g_bin` (which uses SOCKNEW/CHANOPEN/META*).
+        # 3. Verify monolithic `library.rxbin` loads without rejection, while stale `cReXx007`
+        #    binaries and non-zero reserved header flags at offset 12..15 are rejected cleanly.
         stdlib_bin = rxlean.parent / "library.rxbin"
         if stdlib_bin.is_file():
             with_lib = run_cmd([rxlean, g_stem, stdlib_bin], env)
@@ -202,15 +202,28 @@ def main() -> None:
                 f"rxlean failed loading monolithic library.rxbin:\n{with_lib.stdout}\n{with_lib.stderr}",
             )
 
-        strict_run = run_cmd([rxlean, "--no-autoload", "--strict-caps", g_bin], env)
+        g_bytes = bytearray(g_bin.read_bytes())
+        require(bytes(g_bytes[:8]) == b"cReXx008", f"expected cReXx008 magic, got {g_bytes[:8]!r}")
+        require(bytes(g_bytes[12:16]) == b"\x00\x00\x00\x00", "expected reserved zero at offset 12..15")
+
+        stale_007 = work / "stale_007.rxbin"
+        stale_bytes = bytearray(g_bytes)
+        stale_bytes[7] = ord("7")
+        stale_007.write_bytes(stale_bytes)
+        stale_run = run_cmd([rxlean, "--no-autoload", stale_007], env)
         require(
-            strict_run.returncode != 0 and "requires excluded RXBIN capabilities" in strict_run.stderr,
-            f"expected --strict-caps rejection:\nstdout={strict_run.stdout}\nstderr={strict_run.stderr}",
+            stale_run.returncode != 0,
+            f"expected stale cReXx007 rejection:\nstdout={stale_run.stdout}\nstderr={stale_run.stderr}",
         )
-        strict_short = run_cmd([rxlean, "-n", "-s", g_bin], env)
+
+        bad_reserved = work / "bad_reserved.rxbin"
+        reserved_bytes = bytearray(g_bytes)
+        reserved_bytes[12] = 1
+        bad_reserved.write_bytes(reserved_bytes)
+        reserved_run = run_cmd([rxlean, "--no-autoload", bad_reserved], env)
         require(
-            strict_short.returncode != 0 and "requires excluded RXBIN capabilities" in strict_short.stderr,
-            f"expected -n -s short-flag rejection:\nstdout={strict_short.stdout}\nstderr={strict_short.stderr}",
+            reserved_run.returncode != 0,
+            f"expected non-zero reserved flags rejection:\nstdout={reserved_run.stdout}\nstderr={reserved_run.stderr}",
         )
 
         # 4. Verify full 5-section GDA/IEEE/Kahan decimal regression pack on `rxlean`

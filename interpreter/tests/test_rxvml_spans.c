@@ -308,7 +308,7 @@ static void check_reader_error_isolation(concurrent_case *test) {
     module_file *module = NULL;
     char *cursor;
     if (test->identity == 101) {
-        char truncated[] = "cReXx007";
+        char truncated[] = "cReXx008";
         const char *borrowed;
         char saved[512];
         cursor = truncated;

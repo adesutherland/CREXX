@@ -9,7 +9,7 @@ static int head_id(rxinteger value, uint32_t *out) {
     if (value < -1 || (uint64_t)value > UINT32_MAX) {
         if (value != -1) return 0;
     }
-    *out = value == -1 ? RXBIN007_NONE : (uint32_t)value;
+    *out = value == -1 ? RXBIN008_NONE : (uint32_t)value;
     return 1;
 }
 

@@ -4,15 +4,12 @@
  * Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, Rene Jansen
  *
  * Compile-time and runtime VM capability profile inquiry (`rxlean` vs `rxvm`).
- * Announces active and excluded `RXBIN 007` capability bands so portable REXX
+ * Announces active and excluded `RXAS 1.0` capability bands so portable REXX
  * programs (`GETENV("__CREXX_VM_*")`), CLI users (`-v`), and C embedders can
  * inspect capabilities and degrade gracefully without blocking module load.
  */
 #ifndef CREXX_RXVMCAPS_H
 #define CREXX_RXVMCAPS_H
-
-#include "rxbin.h"
-#include <stdint.h>
 
 #if defined(CREXX_VM_COMPACT) && defined(CREXX_VM_SINGLE_THREADED)
 #define RXVM_PROFILE_NAME "rxlean"
@@ -97,26 +94,6 @@
 static inline const char *rxvm_excluded_caps_string(void) {
     const char *raw = RXVM_EXCLUDED_CAPS_RAW;
     return (raw[0] == ' ') ? (raw + 1) : raw;
-}
-
-static inline uint32_t rxvm_supported_feature_caps(void) {
-    uint32_t caps = 0u;
-#ifndef CREXX_VM_NO_DECIMAL
-    caps |= RXBIN007_FEATURE_CAP_DECIMAL;
-#endif
-#ifndef CREXX_VM_NO_FS_IO
-    caps |= RXBIN007_FEATURE_CAP_FS_IO;
-#endif
-#ifndef CREXX_VM_NO_SOCKETS
-    caps |= RXBIN007_FEATURE_CAP_NET_TLS;
-#endif
-#ifndef CREXX_VM_SINGLE_THREADED
-    caps |= RXBIN007_FEATURE_CAP_CONCURRENCY;
-#endif
-#ifndef CREXX_VM_NO_REFLECTION
-    caps |= RXBIN007_FEATURE_CAP_REFLECTION;
-#endif
-    return caps;
 }
 
 #endif /* CREXX_RXVMCAPS_H */

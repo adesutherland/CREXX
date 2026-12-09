@@ -8,7 +8,7 @@ include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
 
 add_library(rxbin STATIC
         rxbin.c
-        rxbin007.c
+        rxbin008.c
         rxsignature.c
         rxcore_bindings.c
         rxcore_parse_decl.c

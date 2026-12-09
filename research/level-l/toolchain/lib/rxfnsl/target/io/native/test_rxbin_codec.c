@@ -31,18 +31,18 @@ int main(void) {
     size_t exact = 0u;
     int status;
 
-    section(constants, "RXC7", 1u);
+    section(constants, "RXC8", 1u);
     /* Independently authored PROC id0: main(), no locals, starts at cell0. */
     u32(constants + 20u, 0u); u32(constants + 24u, PROC_CONST);
     u64(constants + 32u, 28u);
-    u32(constants + 40u, RXBIN007_NONE); u32(constants + 44u, 0u);
-    u64(constants + 48u, 0u); u32(constants + 56u, RXBIN007_NONE);
+    u32(constants + 40u, RXBIN008_NONE); u32(constants + 44u, 0u);
+    u64(constants + 48u, 0u); u32(constants + 56u, RXBIN008_NONE);
     u32(constants + 60u, 4u); memcpy(constants + 64u, "main", 4u);
-    section(metadata, "RXD7", 0u);
+    section(metadata, "RXD8", 0u);
     u32(cells, OP_RET_INT); u32(cells + 4u, 1u); u64(cells + 8u, 42u);
     memset(&seed, 0, sizeof(seed));
     seed.name = "codec-owner"; seed.name_size = strlen(seed.name);
-    seed.procedure_head = 0u; seed.exposure_head = seed.metadata_head = RXBIN007_NONE;
+    seed.procedure_head = 0u; seed.exposure_head = seed.metadata_head = RXBIN008_NONE;
     seed.cells = cells; seed.cells_size = sizeof(cells);
     seed.constants = constants; seed.constants_size = sizeof(constants);
     seed.metadata = metadata; seed.metadata_size = sizeof(metadata);
@@ -103,17 +103,17 @@ int main(void) {
     /* Valid graph construction followed by an unresolved task relocation.
      * This reaches the writer's owned-graph failure cleanup, not a parser. */
     memcpy(task_constants, constants, sizeof(constants));
-    section(task_constants, "RXC7", 3u);
+    section(task_constants, "RXC8", 3u);
     u32(task_constants + 76u, 1u); u32(task_constants + 80u, STRING_CONST);
     u64(task_constants + 88u, 23u); u64(task_constants + 96u, 7u);
     u64(task_constants + 104u, 7u); memcpy(task_constants + 112u, "missing", 7u);
     u32(task_constants + 124u, 2u); u32(task_constants + 128u, BINARY_CONST);
     u64(task_constants + 136u, 96u); u64(task_constants + 144u, 80u);
     u64(task_constants + 152u, 80u);
-    section(task_metadata, "RXD7", 1u);
+    section(task_metadata, "RXD8", 1u);
     u32(task_metadata + 20u, 3u); u32(task_metadata + 24u, META_TASK_TARGET);
     u64(task_metadata + 32u, 28u);
-    u32(task_metadata + 40u, RXBIN007_NONE); u32(task_metadata + 44u, RXBIN007_NONE);
+    u32(task_metadata + 40u, RXBIN008_NONE); u32(task_metadata + 44u, RXBIN008_NONE);
     u64(task_metadata + 48u, 0u); u32(task_metadata + 56u, 1u);
     u32(task_metadata + 60u, 2u); u32(task_metadata + 64u, 1u);
     seed.constants = task_constants; seed.constants_size = sizeof(task_constants);
@@ -124,7 +124,7 @@ int main(void) {
           "unresolved task releases the already-built graph and publishes nothing");
     seed.constants = constants; seed.constants_size = sizeof(constants);
     seed.metadata = metadata; seed.metadata_size = sizeof(metadata);
-    seed.metadata_head = RXBIN007_NONE;
+    seed.metadata_head = RXBIN008_NONE;
     status = rxbin_encode_resolved_module(&seed, &output, &reserved);
     check(status == 0 && original.size == output.size &&
           memcmp(original.data, output.data, original.size) == 0,

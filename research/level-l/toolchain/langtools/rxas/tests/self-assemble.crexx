@@ -145,9 +145,9 @@ process: procedure = .int
         if size < 8 then do; say 'FAIL|short header'; return 1; end
         headerstart = 0; headerlength = 8; magic = .binary; same = .int
         assembler bslice magic,part,headerstart,headerlength
-        expected = '6352655878303037'x as .binary
+        expected = '6352655878303038'x as .binary
         assembler bineq same,magic,expected
-        if same = 0 then do; say 'FAIL|RXBIN 007 header'; return 1; end
+        if same = 0 then do; say 'FAIL|RXBIN 008 header'; return 1; end
       end
     end
     if remaining <> 0 then do; say 'FAIL|output extent'; return 1; end

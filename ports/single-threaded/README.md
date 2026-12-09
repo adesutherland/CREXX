@@ -1,7 +1,7 @@
 # Minimal single-thread RXVM experiment
 
 This opt-in build supports the Mainframe Lab application-port experiment. It
-uses the actual switch interpreter and RXBIN 007 loader, with unchanged 64-bit
+uses the actual switch interpreter and RXBIN 008 loader, with unchanged 64-bit
 Rexx integers, values, procedure calls and synchronous language signals.
 The normal top-level desktop build is unchanged.
 
@@ -44,11 +44,11 @@ loading, reflection (`METALOAD*`, restorable via `-DCREXX_VM_CAP_REFLECTION=ON`)
 and the OS interrupt bridge (file-stream opcodes `FOPEN..FERROR` remain enabled
 by default and can be excluded via `-DCREXX_VM_CAP_FS_IO=OFF`).
 
-All valid `RXBIN 007` modules—including monolithic standard-library bundles
-such as `library.rxbin` whose container header lists `NET_TLS`, `CONCURRENCY` or
-`REFLECTION`—load without rejection by default (`-s` / `--strict-caps` is an
-explicit opt-in CLI lint check, and `-n` aliases `--no-autoload` so both flags
-fit 8-byte CMS `PLIST` tokens). Programs can inspect the active runtime profile
+All valid `RXBIN 008` modules—including monolithic standard-library bundles
+such as `library.rxbin` containing uncalled wrappers for `NET_TLS`, `CONCURRENCY`
+or `REFLECTION`—load without rejection (`-n` aliases `--no-autoload` so flags
+fit 8-byte CMS `PLIST` tokens; container-level feature flags were retired in
+`RXBIN 008`). Programs can inspect the active runtime profile
 and capabilities proactively through `rxlean -v` or reserved read-only `GETENV`
 keys (`__CREXX_VM_PROFILE`, `__CREXX_VM_CAPS`, `__CREXX_VM_EXCLUDED_CAPS`,
 `__CREXX_VM_DECIMAL`). Channel, socket, reflection, clock and optional disabled

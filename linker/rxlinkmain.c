@@ -2637,7 +2637,7 @@ static int write_linked_image(const link_config *config, rxlink_build_context *c
     }
     ok = write_modules(modules, outputs->count, graph, fp) == 0;
     if (!ok) {
-        fprintf(stderr, "ERROR: writing linked RXBIN 007 image: %s\n",
+        fprintf(stderr, "ERROR: writing linked RXBIN 008 image: %s\n",
                 rxbin_last_error() ? rxbin_last_error() : "unknown RXBIN error");
     }
     if (fclose(fp) != 0) {

@@ -213,7 +213,7 @@ def main():
             elapsed = time.monotonic() - started
             assert target.is_file(), report.stdout
             data = target.read_bytes()
-            assert data[:8] == b'cReXx007', (name, 'compatible RXBIN 007 magic')
+            assert data[:8] == b'cReXx008', (name, 'compatible RXBIN 008 magic')
             print(f'RXAS_OFF_ASSEMBLY|case={name}|seconds={elapsed:.6f}', flush=True)
             return target
 
@@ -226,7 +226,7 @@ def main():
             assert left == right, name + ': canonical disassembly differs\n' + '\n'.join(
                 list(difflib.unified_diff(left.splitlines(), right.splitlines(),
                                          fromfile='native OFF', tofile='research OFF'))[:70])
-            assert original.read_bytes()[12:16] == image.read_bytes()[12:16], (name, 'feature bits')
+            assert original.read_bytes()[12:16] == b'\x00\x00\x00\x00' and image.read_bytes()[12:16] == b'\x00\x00\x00\x00', (name, 'reserved-zero flags')
             # PROC inventory includes same-start aliases hidden by the ordinary
             # code listing; pool offsets are deliberately absent from the oracle.
             procs = r'\* 0x[0-9a-f]+ PROC (.+)'
@@ -272,7 +272,7 @@ def main():
                           '-a', generated])
             assert report.stdout.replace(b'\r\n', b'\n') == (
                 b'RXAS_OFF_SERVICE_INSTALLED|PASS\nRXAS_FAST_SERVICE_INSTALLED|PASS\n'), report.stdout
-            assert generated.read_bytes()[:8] == b'cReXx007'
+            assert generated.read_bytes()[:8] == b'cReXx008'
             execute('installed-service-output', [generated], b'42\n', library=runtime[0])
             print('RXAS_OFF_SERVICE_INSTALLED|PASS')
             print('RXAS_FAST_SERVICE_INSTALLED|PASS')

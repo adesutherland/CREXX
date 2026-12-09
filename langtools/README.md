@@ -291,7 +291,7 @@ behavior. See the [service reference](doc/user-guide.md#callable-generation-serv
 
 The Level B helpers in `common/` are separately installed libraries:
 `llrxastext` escapes exact bytes and holds source-tagged instruction records;
-`llbinmeta` reads bounded RXBIN007 envelopes and raw callable metadata;
+`llbinmeta` reads bounded RXBIN008 envelopes and raw callable metadata;
 `llfileoutput` publishes owned writer output atomically. Compiler type/ABI
 admission stays in the research compiler. `tests/services.crexx` is their
 independent consumer, including failed-output preservation.

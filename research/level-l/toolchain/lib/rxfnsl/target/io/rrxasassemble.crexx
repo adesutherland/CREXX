@@ -1162,7 +1162,7 @@ binding: class
       if adm.take(<blen>(payload),<blen>(payload)) = 0 then return 0
       tabledata[id] = payload
     end
-    call constantout.append('RXC7' as .binary); call constantout.number(1); call constantout.number(1)
+    call constantout.append('RXC8' as .binary); call constantout.number(1); call constantout.number(1)
     call constantout.number(_kind[0] + _tables[0])
     do id = 1 to _kind[0]
       call admitentry(reference constantout,id - 1,_kind[id],_payload[id])
@@ -1177,7 +1177,7 @@ binding: class
     end
     start = _kind[0] + _tables[0]; head = -1
     if _metakinds[0] > 0 then head = start
-    call metadataout.append('RXD7' as .binary); call metadataout.number(1); call metadataout.number(1)
+    call metadataout.append('RXD8' as .binary); call metadataout.number(1); call metadataout.number(1)
     call metadataout.number(_metakinds[0])
     do original = 1 to _source.records()
       if adm.take(1) = 0 then return 0
@@ -1233,7 +1233,7 @@ binding: class
       call _admission.fail(error,state); return 0
     end
     return 1
-  /** Existing RXC7/RXD7 record envelope, also used by the original-view seed.
+  /** Existing RXC8/RXD8 record envelope, also used by the original-view seed.
    * The common codec remains the only RXBIN serializer and metadata validator. */
   admitentry: method = .void
     arg target = reference .buffer, id = .int, kind = .int, payload = .binary
@@ -1627,8 +1627,8 @@ binding: class
   section: method = .binary
     arg metadata = .int
     out = .buffer(reference _fuel); count = 0; kind = .int
-    if metadata then call out.append('RXD7' as .binary)
-    else call out.append('RXC7' as .binary)
+    if metadata then call out.append('RXD8' as .binary)
+    else call out.append('RXC8' as .binary)
     call out.number(1); call out.number(1); call out.number(0)
     do i = 1 to _kind[0]
       kind = _kind[i]

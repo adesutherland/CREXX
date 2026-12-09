@@ -1,9 +1,11 @@
-# RXBIN 007 semantic graph design
+# RXBIN 008 semantic graph design
 
 Status: T6 logical design retained; C3-style/R1 process-local views,
 one-time VM callable/factory binding, generation-guarded site caches, and
-transparent section compression pass the focused Release gate; graph-seed
-compaction and late-overlay work remain
+transparent section compression pass the focused Release gate; container magic
+bumped to `008` (`cReXx008` / `RX*8`) for the compacted `RXAS 1.0` 530-opcode
+ISA with the legacy header `feature_flags` word retired to reserved zero;
+graph-seed compaction and late-overlay work remain
 
 Date: 2026-07-16
 
@@ -28,11 +30,14 @@ bound/cache gate is in
 
 ## 1. Decision and scope
 
-RXBIN 007 is a deliberate format break. `rxas`, `rxlink`, `rxdas`, `rxvm`,
-`rxbvm`, `rxc` binary imports, `rxseq`, packagers, tests, and other RXBIN
-consumers move together. A 007 reader rejects 006, and there is no 006 fallback
-or conversion path in the product. Repository and installed RXBIN artifacts
-must be rebuilt.
+RXBIN 008 (`cReXx008`, superseding `007` after the `RXAS 1.0` 530-opcode ISA
+compaction) is a deliberate format break. `rxas`, `rxlink`, `rxdas`, `rxvm`,
+`rxbvm`, `rxlean`, `rxwasm`, `rxforge`, `rxc` binary imports, `llbinmeta`,
+`rxseq`, packagers, tests, and other RXBIN consumers move together. An `008`
+reader rejects `007` and `006` at the 8-byte magic header check with no
+backward-compatibility fallback, providing a belt-and-braces guard against
+stale pre-`RXAS 1.0` binaries using retired opcode numbering. Repository and
+installed RXBIN artifacts must be rebuilt.
 
 The format adds a first-class semantic graph for fast type, member, callable,
 factory, class, and interface traversal. The graph stores facts and indexes;
@@ -173,35 +178,23 @@ The 64-byte file header is:
 
 | Offset | Width | Field | Required value |
 |---:|---:|---|---|
-| 0 | 8 | magic/version | ASCII `cReXx007` |
+| 0 | 8 | magic/version | ASCII `cReXx008` |
 | 8 | 4 | header size | `64` |
-| 12 | 4 | feature flags | only defined 007 bits |
+| 12 | 4 | reserved | zero (former `007` `feature_flags` slot, retired in `008`) |
 | 16 | 8 | total file size | exact container byte count |
 | 24 | 4 | section count | initially `6` |
 | 28 | 4 | module count | at least `1` |
 | 32 | 8 | section-directory offset | initially `64` |
 | 40 | 24 | reserved | zero |
 
-Defined file feature bits are:
-
-- bit 0, `RXBIN007_FEATURE_FIXED_CALLS`: the instruction section may contain
-  the fixed direct-bytecode call opcodes `CALL1` through `CALL4` (401-404).
-  The writer derives this bit from the emitted instructions. A reader rejects
-  one of those opcodes when the bit is absent and rejects every unknown feature
-  bit, so the header is an enforced compatibility declaration rather than a
-  hint. Zero-feature RXBIN 007 images remain valid and readable.
-- bit 4, `RXBIN007_FEATURE_NATIVE_PROVIDERS`: the metadata section contains at
-  least one `META_PROVIDER` record. The record relates a callable symbol to a
-  stable RXPA provider ID and required/optional flags; its `META_FUNC` record
-  remains the signature authority. A reader rejects provider metadata when the
-  bit is absent.
-- bit 5, `RXBIN007_FEATURE_INITIALIZERS`: the metadata section contains at
-  least one `META_INITIALIZER` record. Each record contains typed references to
-  its namespace-qualified symbol string and local procedure constant. The
-  procedure must have a matching `.void`, zero-argument `META_FUNC` contract.
-  Metadata order is initializer execution order. A reader rejects initializer
-  metadata when the bit is absent and rejects an initializer record whose
-  references do not have the required kinds.
+Container-level feature flags were retired in `RXBIN 008`: every valid `008`
+container covers the unified `RXAS 1.0` 530-opcode (`0..529`) ISA and current
+`META_FUNC..META_AUTOLOAD` metadata schema, while optional host capabilities
+(`DECIMAL`, `FS_IO`, `NET_TLS`, `CONCURRENCY`, `REFLECTION`, `CLOCK`) are owned
+and announced by the executing VM profile (`rxvmcaps.h`, `GETENV("__CREXX_VM_*")`,
+and catchable runtime `NOT_IMPLEMENTED` on excluded opcodes) rather than gated
+by static opcode presence in `.rxbin` headers. Any non-zero value at offset
+`12..15` is rejected as invalid header padding.
 
 Each 40-byte directory row contains `kind:u32`, `flags:u32`,
 `alignment:u32`, `reserved:u32`, `file_offset:u64`, `stored_size:u64`, and
@@ -211,12 +204,12 @@ exactly one each of `MODULES=1`, `INSTRUCTIONS=2`, `CONSTANTS=3`,
 only where its schema permits it. Sections may not overlap the header,
 directory, one another, or the end of file. A raw section has flags zero and
 `stored_size == expanded_size`. A compressed section has
-`RXBIN007_SECTION_LZSS`, `stored_size < expanded_size`, and contains the
+`RXBIN008_SECTION_LZSS`, `stored_size < expanded_size`, and contains the
 bounded 4-KiB-window LZSS stream used by the shared RXBIN codec. Mixed raw and
 compressed sections are canonical; the writer selects compression separately
 for every section.
 
-The module section begins `RXM7`, schema `1`, module count, and constant-pool
+The module section begins `RXM8`, schema `1`, module count, and constant-pool
 count, followed by one 88-byte record per module and then its UTF-8 name and
 description bytes. A record contains, in order:
 
@@ -237,12 +230,12 @@ description bytes. A record contains, in order:
 | 4 | metadata-head ID or `RX_GRAPH_NONE` |
 | 8 | reserved zero |
 
-The instruction section begins `RXQ7`, schema `1`, then the per-module ranges
+The instruction section begins `RXQ8`, schema `1`, then the per-module ranges
 named above. Instructions use the existing bounded variable-integer coding,
 but constant-bearing operands contain pool-local constant IDs and graph-bearing
 operands contain graph IDs. They never contain native byte offsets.
 
-The constant and metadata sections begin `RXC7` and `RXD7` respectively,
+The constant and metadata sections begin `RXC8` and `RXD8` respectively,
 followed by schema `1`, pool count, and record count. Each record has a 24-byte
 envelope (`pool:u32`, `id:u32`, `kind:u32`, `flags:u32`, `payload_size:u64`),
 a kind-specific payload, and zero padding to eight-byte alignment. IDs share
@@ -262,14 +255,14 @@ writer's pointer size. Readers also accept the earlier `UINT32_MAX` spelling
 when the procedure's locals field is `-1` (an import); ordinary code addresses
 still undergo the target's size check.
 
-Graph facts begin `RXG7`, graph schema `1`; materialized indexes begin `RXI7`,
+Graph facts begin `RXG8`, graph schema `1`; materialized indexes begin `RXI8`,
 index schema `1`. Facts own graph-local text, nodes, signatures, relationships,
 declarations, callables, dispatch rows, and providers. Indexes own the sorted
 hash directories, both adjacency directions, dispatch index, and provider
 index. Both sections repeat their relevant counts and the reader requires exact
 agreement before publishing a graph.
 
-Existing library archives remain concatenations of complete standalone 007
+Existing library archives remain concatenations of complete standalone 008
 containers. The reader accepts back-to-back containers and validates and owns
 each independently. A linked image is different: it is one container with one
 graph and one shared pool covering all selected modules.
@@ -375,8 +368,8 @@ question by inventing a language rule.
 The shared implementation belongs in a compiled binutils library, not another
 header-only serializer. Its repository-internal component boundary is:
 
-- `binutils/include/rxbin.h` — declarative 007 container types and limits;
-- `binutils/rxbin007.c` — checked section codec and validation, with
+- `binutils/include/rxbin.h` — declarative 008 container types and limits;
+- `binutils/rxbin008.c` — checked section codec and validation, with
   `binutils/rxbin.c` retaining format-independent helpers;
 - `binutils/include/rxgraph.h` — builder, immutable view, query, remap, and
   policy-adapter API; and
@@ -392,8 +385,8 @@ the portable fixed-width integer definition but does not link `platform`.
 The optional research `llrxas` assembler shares this same boundary. Level B
 owns parsing, operand selection, symbols/constants/metadata, layout and fixups.
 A private call-only binding borrows resolved cells and complete existing
-RXC7/RXD7 record buffers, materializes them through this owner, and returns
-fresh RXBIN 007 bytes. It is not another source parser, serializer, graph
+RXC8/RXD8 record buffers, materializes them through this owner, and returns
+fresh RXBIN 008 bytes. It is not another source parser, serializer, graph
 algorithm, public SDK or persistent format. The ordinary native writer and
 this memory-output route share checked graph construction, section encoding,
 compression and container construction.
