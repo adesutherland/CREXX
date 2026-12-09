@@ -78,6 +78,7 @@ ollama: class
   _host = .string
   _port = .int
   _timeout = .int
+  _ollama_options = .string
   _status = .int
   _error = .string
   _last_json = .string
@@ -85,11 +86,18 @@ ollama: class
   _http = .httpclient
 
   *: factory
-    arg model = "gemma4:latest", host = "127.0.0.1", port = 11434, timeout = 120000
+    arg model = "gemma4:latest", host = "127.0.0.1", port = 11434, timeout = 120000, ollama_options = ""
     _model = model
     _host = host
     _port = port
     _timeout = timeout
+    _ollama_options = strip(ollama_options)
+    if _ollama_options <> "" then do
+      if jsonvalid(_ollama_options) = 0 | jsontype(_ollama_options, "") <> "object" then
+        call raise "INVALID_ARGUMENTS", "Ollama options must be a JSON object", ""
+      if jsontype(_ollama_options, "model") <> "missing" | jsontype(_ollama_options, "prompt") <> "missing" | jsontype(_ollama_options, "stream") <> "missing" then
+        call raise "INVALID_ARGUMENTS", "Ollama options cannot override model, prompt or stream", ""
+    end
     _status = 0
     _error = ""
     _last_json = ""
@@ -123,6 +131,8 @@ ollama: class
     arg prompt = .string
     keys = .string[]
     values = .string[]
+    extra_options = .string
+    options_body = .string
 
     keys[1] = "model"
     values[1] = jsonquote(_model)
@@ -130,8 +140,12 @@ ollama: class
     values[2] = jsonquote(prompt)
     keys[3] = "stream"
     values[3] = "false"
-
-    return jsonobject(keys, values)
+    body = jsonobject(keys, values)
+    extra_options = strip(_ollama_options)
+    if extra_options = "" then return body
+    options_body = strip(substr(extra_options, 2, length(extra_options) - 2))
+    if options_body = "" then return body
+    return left(body, length(body) - 1) || "," || options_body || "}"
 
   buildRequest: method = .string
     arg prompt = .string
@@ -687,7 +701,7 @@ llmconfig: class
     arg key = .string, value = .string
     i = .int
     key = lower(strip(key))
-    if wordpos(key, "driver model host api_key endpoint provider_path sha256 profile hardware_mode backend devices sampler pooling normalization query_prefix document_prefix chat_template system_prompt") = 0 then call raise "INVALID_ARGUMENTS", "unknown LLM text option: " || key, ""
+    if wordpos(key, "driver model host api_key endpoint provider_path sha256 profile hardware_mode backend devices sampler pooling normalization query_prefix document_prefix chat_template system_prompt ollama_options") = 0 then call raise "INVALID_ARGUMENTS", "unknown LLM text option: " || key, ""
     if key = "driver" then value = lower(strip(value))
     call _remember(key)
     do i = 1 to _names.0
@@ -745,7 +759,7 @@ llmconfig: class
     allowed = "driver model"
     select
       when driver = "llama" then allowed = allowed || " provider_path sha256 profile hardware_mode backend devices sampler pooling normalization query_prefix document_prefix chat_template system_prompt memory_bytes vram_bytes max_sessions threads batch_threads context_tokens request_rows request_tokens request_bytes batch_tokens output_tokens seed"
-      when driver = "ollama" then allowed = allowed || " host port timeout"
+      when driver = "ollama" then allowed = allowed || " host port timeout ollama_options"
       when wordpos(driver, "openai anthropic gemini") > 0 then allowed = allowed || " api_key endpoint timeout"
       otherwise call raise "INVALID_ARGUMENTS", "unknown LLM driver: " || driver, ""
     end
@@ -952,7 +966,7 @@ llm_client: class implements .llm
     select
       when _driver = "ollama" then do
         if model = "" then model = "gemma4:latest"
-        _ollama = .ollama(model, config.text("host"), config.integer("port"), config.integer("timeout"))
+        _ollama = .ollama(model, config.text("host"), config.integer("port"), config.integer("timeout"), config.text("ollama_options"))
       end
       when _driver = "openai" then do
         if model = "" then model = "gpt-4.1"

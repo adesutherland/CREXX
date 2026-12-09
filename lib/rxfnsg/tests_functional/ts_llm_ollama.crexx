@@ -14,6 +14,22 @@ failures = failures + check_str("body model", jsonget(body, "model"), "demo-mode
 failures = failures + check_str("body prompt", jsonget(body, "prompt"), "Say hi")
 failures = failures + check_str("body stream", jsonget(body, "stream"), "false")
 
+config = .llmconfig("ollama", "generic-options-model")
+call config.set_text("ollama_options", ,
+  '{"think":false,"format":"json","keep_alive":"10m","options":{"temperature":0.0,"num_predict":400,"num_ctx":4096,"seed":42}}')
+configured = .llm.open(config)
+configured_body = configured.buildBody("Say hi")
+failures = failures + check_int("configured body valid", jsonvalid(configured_body), 1)
+failures = failures + check_str("configured model preserved", jsonget(configured_body, "model"), "generic-options-model")
+failures = failures + check_str("configured stream preserved", jsonget(configured_body, "stream"), "false")
+failures = failures + check_str("configured think false", jsonget(configured_body, "think"), "false")
+failures = failures + check_str("configured format", jsonget(configured_body, "format"), "json")
+failures = failures + check_str("configured keep alive", jsonget(configured_body, "keep_alive"), "10m")
+failures = failures + check_str("configured num predict", jsonget(configured_body, "options.num_predict"), "400")
+failures = failures + check_str("configured context", jsonget(configured_body, "options.num_ctx"), "4096")
+failures = failures + check_str("configured seed", jsonget(configured_body, "options.seed"), "42")
+call configured.close()
+
 request = client.buildRequest("Say hi")
 failures = failures + check_int("request method", left(request, 23) = "POST /api/generate HTTP", 1)
 failures = failures + check_int("request content type", pos("Content-Type: application/json", request) > 0, 1)
