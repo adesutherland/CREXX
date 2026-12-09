@@ -57,7 +57,7 @@
  module = .string[]
 
  /* defaults for options for this program */
-native=0;version=0;help=0;compile=0;filename='';verbose=0
+native=0;forge=0;forgeLean=0;version=0;help=0;compile=0;filename='';verbose=0
 execute=1;noRun=0;linking=0;compile=1;optimize=1;nocolor=0;keep=1;decimal=1
 lastfile=0;sourceRoots='';binaryRoots='';importRxas=0;argsStart=0
 linkStripSource=1;linkPreserveInline=0;linkMap='';linkOptionsUsed=0
@@ -200,6 +200,9 @@ if  platformUpper = 'WINDOWS' then dirsep = '\'
 	 if fn.i = '-noexec'     then execute=0
 	 if fn.i = '-native'     then native=1
 	 if fn.i = '-nonative'   then native=0
+	 if fn.i = '-forge'      then forge=1
+	 if fn.i = '-noforge'    then forge=0
+	 if fn.i = '-lean'       then forgeLean=1
 	 if fn.i = '-compile'    then compile=1
 	 if fn.i = '-nocompile'  then compile=0
 	 if fn.i = '-version'    then version=1
@@ -376,7 +379,7 @@ if  platformUpper = 'WINDOWS' then dirsep = '\'
            else libraries = libraries';'fullLibrary
              modulenumber = modulenumber+1
 	   end
-	   else if left(fn.i,2)= '-l' & fn.i <> '-l' & left(fn.i,5) <> '-link' then do
+	   else if left(fn.i,2)= '-l' & fn.i <> '-l' & left(fn.i,5) <> '-link' & fn.i <> '-lean' & fn.i <> '-localisation' & fn.i <> '-localization' then do
              optarg = substr(fn.i,3)
              if optarg = '' then do
                say 'missing library path after' fn.i
@@ -462,6 +465,7 @@ if  platformUpper = 'WINDOWS' then dirsep = '\'
      if execute then say '  EXEC'
      else say 'NOEXEC'
      if native  then say '  NATIVE'
+     if forge   then say '  FORGE'
      else say 'NONATIVE'
      if keep  then say '  KEEP'
      else say 'NOKEEP'
@@ -500,6 +504,16 @@ if verbose>1 then say esc||ANSI_GREEN'using lpath     :'esc||ANSI_RESET lpath
 if verbose>1 then say esc||ANSI_GREEN'using s roots   :'esc||ANSI_RESET sourceRoots
 if verbose>1 then say esc||ANSI_GREEN'using i roots   :'esc||ANSI_RESET binaryRoots
 
+if native & forge then do
+  say '--native and --forge are mutually exclusive'
+  return 2
+end
+
+if forgeLean & \forge then do
+  say '--lean requires --forge'
+  return 2
+end
+
 if linkOptionsUsed & \native then do
   say 'link options require -native'
   return 2
@@ -537,14 +551,54 @@ if projectMode <> '' then do
     say '--nocompile is not available with --library or --program'
     return 2
   end
-  if projectMode = 'library' & native then do
-    say '--native is available with --program, not --library'
+  if projectMode = 'library' & (native | forge) then do
+    if forge then say '--forge is available with --program, not --library'
+    else say '--native is available with --program, not --library'
     return 2
   end
   projectBinaryRoots = rxpath || lpath
   if binaryRoots <> '' then projectBinaryRoots = projectBinaryRoots || ';' || binaryRoots
   projectRc = buildProject(projectMode, projectOutput, filenames, projectJobs, projectRebuild, optimize, native, sourceRoots, projectBinaryRoots, binaryRoots, libs, userLibs, importRxas, diagnosticsMode, diagnosticLocale, rxpath, dirsep, platformUpper)
-  if projectRc <> 0 | \implicitProject | projectMode = 'library' | \execute | native then return projectRc
+  if projectRc <> 0 then return projectRc
+  if forge & projectMode = 'program' then do
+    forgeProgOut = .string
+    forgeProgArgs = .string[]
+    libsRest = .string
+    modulePath = .string
+    staticModule = .string
+    sep = .int
+    forgeProgOut = projectOutput
+    if isWindowsPlatform(platformUpper) then forgeProgOut = projectOutput || '.exe'
+    call appendArrayValue forgeProgArgs, rxpath || 'bin' || dirsep || 'rxforge'
+    if \optimize then call appendArrayValue forgeProgArgs, '-O0'
+    if forgeLean then call appendArrayValue forgeProgArgs, '--lean'
+    call appendArrayValue forgeProgArgs, '-o'
+    call appendArrayValue forgeProgArgs, forgeProgOut
+    call appendArrayValue forgeProgArgs, projectOutput || '.rxbin'
+    libsRest = userLibs
+    do while libsRest <> ''
+      sep = pos(';', libsRest)
+      if sep = 0 then do
+        modulePath = libsRest
+        libsRest = ''
+      end
+      else do
+        modulePath = left(libsRest, sep - 1)
+        libsRest = substr(libsRest, sep + 1)
+      end
+      if modulePath = '' then iterate
+      staticModule = findStaticModule(modulePath)
+      if staticModule <> '' then do
+        call appendArrayValue forgeProgArgs, '-p'
+        call appendArrayValue forgeProgArgs, staticModule
+      end
+    end
+    address crexx "run :forgeProgArgs[]"
+    if rc <> 0 then return rc
+    say 'PUBLISHED: forged program' forgeProgOut
+    return 0
+  end
+  if \implicitProject | projectMode = 'library' | \execute | native then return projectRc
   runArgs = .string[]
   call appendArrayValue runArgs, rxpath || 'bin' || dirsep || 'rxvme'
   call appendArrayValue runArgs, projectOutput || '.rxbin'
@@ -1021,6 +1075,63 @@ do i=.int(1) to filenames[0]
       delrc = deleteFiles(nativeCleanupFiles,verbose)
     end
     end
+  else if forge then do
+    forgeOutExe = .string
+    forgeArgs = .string[]
+    libsRest = .string
+    modulePath = .string
+    staticModule = .string
+    sep = .int
+    delrc = .int
+    forgeOutExe = binfile
+    if isWindowsPlatform(platformUpper) then forgeOutExe = binfile || '.exe'
+    call appendArrayValue forgeArgs, rxpath || 'bin' || dirsep || 'rxforge'
+    if \optimize then call appendArrayValue forgeArgs, '-O0'
+    if forgeLean then call appendArrayValue forgeArgs, '--lean'
+    if verbose > 1 then call appendArrayValue forgeArgs, '--verbose'
+    call appendArrayValue forgeArgs, '-o'
+    call appendArrayValue forgeArgs, forgeOutExe
+    call appendArrayValue forgeArgs, binfile || '.rxbin'
+    libsRest = userLibs
+    do while libsRest <> ''
+      sep = pos(';', libsRest)
+      if sep = 0 then do
+        modulePath = libsRest
+        libsRest = ''
+      end
+      else do
+        modulePath = left(libsRest, sep - 1)
+        libsRest = substr(libsRest, sep + 1)
+      end
+      if modulePath = '' then iterate
+      staticModule = findStaticModule(modulePath)
+      if staticModule <> '' then do
+        call appendArrayValue forgeArgs, '-p'
+        call appendArrayValue forgeArgs, staticModule
+      end
+      else do
+        call appendArrayValue forgeArgs, modulePath
+      end
+    end
+    forge_command = renderCommand(forgeArgs, platformUpper)
+    if verbose > 1 then say esc||ANSI_GREEN'rxforge command :'esc||ANSI_RESET forge_command
+    address crexx "run :forgeArgs[]"
+    if verbose then do
+      res = .string
+      if RC = 0 then res = esc||ANSI_GREEN||'OK'esc||ANSI_RESET
+      else res = esc||ANSI_RED||RC||esc||ANSI_RESET
+      say '[ 'res' ] rxforge   - Forged    ' esc||ANSI_BLUE||forgeOutExe||esc||ANSI_RESET
+    end
+    if RC \= 0 then return RC
+    if \keep then do
+      forgeCleanupFiles = .string[]
+      if compile then do
+        call appendArrayUnique forgeCleanupFiles, binfile'.rxas'
+        call appendArrayUnique forgeCleanupFiles, binfile'.rxbin'
+      end
+      delrc = deleteFiles(forgeCleanupFiles, verbose)
+    end
+  end
   else do
     exArgs = .string[]
     call appendArrayValue exArgs, rxpath||'bin'||dirsep||'rxvme'
@@ -1052,7 +1163,7 @@ end   -- do i
 
   /* now determine if the compile/link intermediates need to be deleted */
   delrc = .int
-  if \keep & native=0 then do
+  if \keep & native=0 & forge=0 then do
     delrc = deleteFiles(cleanupFiles,verbose,1)
   end
 
@@ -1982,6 +2093,9 @@ say '-nocompile         -- skip rxc/rxas and reuse an existing .rxbin'
 say '-lock-timeout SEC  -- wait up to SEC for ordinary output locks (default 300; -1 unlimited; 0 no wait)'
 say '-native            -- package a native executable from the compiled program'
 say '-nonative          -- disable native packaging (default)'
+say '-forge             -- forge a zero-LLVM compiled native executable via rxforge'
+say '-noforge           -- disable rxforge compilation (default)'
+say '-lean              -- link --forge executable against minimal single-threaded librxlean_forge.a'
 say '-library output    -- incrementally build explicit sources into output.rxbin'
 say '-program output    -- incrementally build explicit sources into a linked program'
 say '-jobs auto|count   -- bounded parallel project compilation (default auto)'

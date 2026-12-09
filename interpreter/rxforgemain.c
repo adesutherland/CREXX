@@ -1,0 +1,1495 @@
+/*
+ * cREXX License (MIT)
+ *
+ * Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/* rxforge — Standalone Zero-LLVM Native & WebAssembly AOT Compiler for cREXX. */
+
+#include <ctype.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <process.h>
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+#include "platform.h"
+#include "rxbin.h"
+#include "rxvmintp.h"
+#include "rxvmplugin_framework.h"
+#include "rxvm.h"
+#include "jit/rxvm_jit_auto.h"
+
+#ifndef CREXX_AOT_CC_DEFAULT
+#define CREXX_AOT_CC_DEFAULT "cc"
+#endif
+
+#ifndef CREXX_FORGE_DECIMAL_ARCHIVE_BASENAME
+#define CREXX_FORGE_DECIMAL_ARCHIVE_BASENAME "rxvm_mc_decimal_manual"
+#endif
+
+typedef struct str_list {
+    char **items;
+    size_t count;
+    size_t cap;
+} str_list;
+
+static char *xstrdup(const char *s) {
+    size_t n;
+    char *p;
+    if (!s) return NULL;
+    n = strlen(s) + 1u;
+    p = (char *)malloc(n);
+    if (!p) RX_PANIC_OOM("rxforge strdup", n, s);
+    memcpy(p, s, n);
+    return p;
+}
+
+static void str_list_push(str_list *l, const char *s) {
+    if (!s) return;
+    if (l->count == l->cap) {
+        size_t nc = l->cap ? l->cap * 2u : 16u;
+        char **ni = (char **)realloc(l->items, nc * sizeof(*ni));
+        if (!ni) RX_PANIC_OOM("rxforge argv list", nc * sizeof(*ni), s);
+        l->items = ni;
+        l->cap = nc;
+    }
+    l->items[l->count++] = xstrdup(s);
+}
+
+static int str_list_contains(const str_list *l, const char *s) {
+    size_t i;
+    if (!l || !s) return 0;
+    for (i = 0u; i < l->count; ++i) {
+        if (strcmp(l->items[i], s) == 0) return 1;
+    }
+    return 0;
+}
+
+static void str_list_push_unique(str_list *l, const char *s) {
+    if (!str_list_contains(l, s)) str_list_push(l, s);
+}
+
+static void str_list_free(str_list *l) {
+    size_t i;
+    if (!l) return;
+    for (i = 0u; i < l->count; ++i) free(l->items[i]);
+    free(l->items);
+    l->items = NULL;
+    l->count = 0u;
+    l->cap = 0u;
+}
+
+static int path_is_file(const char *path) {
+    FILE *f;
+    if (!path || !*path) return 0;
+    f = fopen(path, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
+static char *join_path2(const char *dir, const char *leaf) {
+    size_t dl, ll;
+    int need_sep;
+    char sep;
+    char *out;
+    if (!dir || !*dir) return xstrdup(leaf ? leaf : "");
+    dl = strlen(dir);
+    ll = leaf ? strlen(leaf) : 0u;
+#ifdef _WIN32
+    sep = '\\';
+#else
+    sep = '/';
+#endif
+    need_sep = (dl > 0u && dir[dl - 1u] != '/' && dir[dl - 1u] != '\\');
+    out = (char *)malloc(dl + (size_t)(need_sep ? 1 : 0) + ll + 1u);
+    if (!out) RX_PANIC_OOM("rxforge join_path2", dl + ll + 2u, leaf);
+    memcpy(out, dir, dl);
+    if (need_sep) out[dl++] = sep;
+    if (ll) memcpy(out + dl, leaf, ll);
+    out[dl + ll] = '\0';
+    return out;
+}
+
+static unsigned char *read_entire_file(const char *path, size_t *out_size) {
+    FILE *f;
+    char *buf;
+    size_t sz = 0u;
+    if (out_size) *out_size = 0u;
+    f = fopen(path, "rb");
+    if (!f) return NULL;
+    buf = file2buf(f, &sz);
+    fclose(f);
+    if (!buf) return NULL;
+    if (out_size) *out_size = sz;
+    return (unsigned char *)buf;
+}
+
+static char *resolve_rxbin_input_path(const char *raw, const char *location) {
+    char *cand;
+    if (!raw || !*raw) return NULL;
+    if (path_is_file(raw)) return xstrdup(raw);
+    if (!has_any_extension(raw)) {
+        size_t n = strlen(raw);
+        cand = (char *)malloc(n + 7u);
+        if (!cand) RX_PANIC_OOM("rxforge rxbin path", n + 7u, raw);
+        memcpy(cand, raw, n);
+        memcpy(cand + n, ".rxbin", 7u);
+        if (path_is_file(cand)) return cand;
+        free(cand);
+    }
+    if (location && *location) {
+        char *loc_copy = xstrdup(location);
+        char *tok = strtok(loc_copy, ";");
+        while (tok) {
+            if (*tok) {
+                char *p1 = join_path2(tok, raw);
+                if (path_is_file(p1)) {
+                    free(loc_copy);
+                    return p1;
+                }
+                free(p1);
+                if (!has_any_extension(raw)) {
+                    size_t n = strlen(raw);
+                    char *with_ext = (char *)malloc(n + 7u);
+                    if (with_ext) {
+                        char *p2;
+                        memcpy(with_ext, raw, n);
+                        memcpy(with_ext + n, ".rxbin", 7u);
+                        p2 = join_path2(tok, with_ext);
+                        free(with_ext);
+                        if (path_is_file(p2)) {
+                            free(loc_copy);
+                            return p2;
+                        }
+                        free(p2);
+                    }
+                }
+            }
+            tok = strtok(NULL, ";");
+        }
+        free(loc_copy);
+    }
+    return NULL;
+}
+
+static char *extract_stem(const char *path) {
+    const char *base = filename(path);
+    const char *dot = strrchr(base, '.');
+    size_t len = dot ? (size_t)(dot - base) : strlen(base);
+    char *out = (char *)malloc(len + 1u);
+    if (!out) RX_PANIC_OOM("rxforge stem", len + 1u, path);
+    if (len) memcpy(out, base, len);
+    out[len] = '\0';
+    return out;
+}
+
+static char *sanitize_ident(const char *s) {
+    size_t n = s ? strlen(s) : 0u;
+    size_t i;
+    char *out = (char *)malloc(n + 2u);
+    if (!out) RX_PANIC_OOM("rxforge sanitize_ident", n + 2u, s);
+    if (n == 0u) {
+        strcpy(out, "pkg");
+        return out;
+    }
+    for (i = 0u; i < n; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        out[i] = (isalnum(c) || c == '_') ? (char)c : '_';
+    }
+    out[n] = '\0';
+    if (isdigit((unsigned char)out[0])) {
+        memmove(out + 1u, out, n + 1u);
+        out[0] = '_';
+    }
+    return out;
+}
+
+static char *read_first_config_line(const char *sdk_bin, const char *file_name) {
+    char *path = join_path2(sdk_bin, file_name);
+    FILE *f = fopen(path, "r");
+    char line[2048];
+    free(path);
+    if (!f) return NULL;
+    if (!fgets(line, (int)sizeof(line), f)) {
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    {
+        size_t len = strlen(line);
+        while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r' ||
+                            line[len - 1u] == ' ' || line[len - 1u] == '\t')) {
+            line[--len] = '\0';
+        }
+    }
+    return line[0] ? xstrdup(line) : NULL;
+}
+
+static void append_config_args(str_list *dst, const char *sdk_bin,
+                               const char *argv_file, const char *fallback_file) {
+    char *argv_path = join_path2(sdk_bin, argv_file);
+    FILE *f = fopen(argv_path, "r");
+    free(argv_path);
+    if (f) {
+        char line[2048];
+        while (fgets(line, (int)sizeof(line), f)) {
+            size_t len = strlen(line);
+            while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) {
+                line[--len] = '\0';
+            }
+            if (len > 0u) str_list_push(dst, line);
+        }
+        fclose(f);
+        return;
+    }
+    {
+        char *fb = read_first_config_line(sdk_bin, fallback_file);
+        if (fb) {
+            char *tok = strtok(fb, " \t");
+            while (tok) {
+                if (*tok) str_list_push(dst, tok);
+                tok = strtok(NULL, " \t");
+            }
+            free(fb);
+        }
+    }
+}
+
+static int run_subprocess(const str_list *argv_list, int verbose) {
+    if (!argv_list || argv_list->count == 0u) return 2;
+    if (verbose) {
+        size_t i;
+        fprintf(stderr, "[rxforge] exec:");
+        for (i = 0u; i < argv_list->count; ++i) {
+            fprintf(stderr, " %s", argv_list->items[i]);
+        }
+        fprintf(stderr, "\n");
+    }
+#ifdef _WIN32
+    {
+        char **av = (char **)calloc(argv_list->count + 1u, sizeof(char *));
+        intptr_t rc;
+        if (!av) return 2;
+        memcpy(av, argv_list->items, argv_list->count * sizeof(char *));
+        rc = _spawnvp(_P_WAIT, av[0], (const char *const *)av);
+        free(av);
+        if (rc == -1) {
+            fprintf(stderr, "ERROR: failed to execute %s: %s\n",
+                    argv_list->items[0], strerror(errno));
+            return 2;
+        }
+        return (int)rc;
+    }
+#else
+    {
+        char **av = (char **)calloc(argv_list->count + 1u, sizeof(char *));
+        pid_t pid;
+        int status = 0;
+        if (!av) return 2;
+        memcpy(av, argv_list->items, argv_list->count * sizeof(char *));
+        pid = fork();
+        if (pid < 0) {
+            free(av);
+            fprintf(stderr, "ERROR: fork failed: %s\n", strerror(errno));
+            return 2;
+        }
+        if (pid == 0) {
+            execvp(av[0], av);
+            fprintf(stderr, "ERROR: failed to execute '%s': %s\n", av[0], strerror(errno));
+            _exit(127);
+        }
+        free(av);
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR) return 2;
+        }
+        if (WIFEXITED(status)) return WEXITSTATUS(status);
+        return 2;
+    }
+#endif
+}
+
+static const char *forge_meta_string(const module *mod, size_t offset) {
+    const string_constant *sc;
+    if (!mod || offset >= mod->segment.const_size ||
+        mod->segment.const_size - offset < sizeof(string_constant)) {
+        return NULL;
+    }
+    sc = (const string_constant *)(mod->segment.const_pool + offset);
+    if (sc->base.type != STRING_CONST ||
+        sc->base.size_in_pool < offsetof(string_constant, string) + 1u ||
+        sc->base.size_in_pool > mod->segment.const_size - offset ||
+        sc->string_len >= sc->base.size_in_pool - offsetof(string_constant, string) ||
+        sc->string[sc->string_len] != '\0') {
+        return NULL;
+    }
+    return sc->string;
+}
+
+static void append_force_load_archive(str_list *link_args, const char *archive_path,
+                                      int is_msvc) {
+    if (is_msvc) {
+        size_t n = strlen("/WHOLEARCHIVE:") + strlen(archive_path) + 1u;
+        char *arg = (char *)malloc(n);
+        if (!arg) RX_PANIC_OOM("rxforge wholearchive", n, archive_path);
+        snprintf(arg, n, "/WHOLEARCHIVE:%s", archive_path);
+        str_list_push(link_args, arg);
+        free(arg);
+    }
+#ifdef __APPLE__
+    else {
+        size_t n = strlen("-Wl,-force_load,") + strlen(archive_path) + 1u;
+        char *arg = (char *)malloc(n);
+        if (!arg) RX_PANIC_OOM("rxforge force_load", n, archive_path);
+        snprintf(arg, n, "-Wl,-force_load,%s", archive_path);
+        str_list_push(link_args, arg);
+        free(arg);
+    }
+#else
+    else {
+        str_list_push(link_args, "-Wl,--whole-archive");
+        str_list_push(link_args, archive_path);
+        str_list_push(link_args, "-Wl,--no-whole-archive");
+    }
+#endif
+}
+
+static char *find_static_provider_archive(const char *sdk_bin, const char *provider_search,
+                                          const char *provider_id, int is_msvc) {
+    const char *ext = is_msvc ? ".lib" : ".a";
+    char cand[MAXFILEPATH * 2];
+
+    if (path_is_file(provider_id)) return xstrdup(provider_id);
+
+    if (provider_search && *provider_search) {
+        char *copy = xstrdup(provider_search);
+        char *tok = strtok(copy, ";");
+        while (tok) {
+            if (*tok) {
+                snprintf(cand, sizeof(cand), "%s/%s%s", tok, provider_id, ext);
+                if (path_is_file(cand)) { free(copy); return xstrdup(cand); }
+                snprintf(cand, sizeof(cand), "%s/%s_static%s", tok, provider_id, ext);
+                if (path_is_file(cand)) { free(copy); return xstrdup(cand); }
+            }
+            tok = strtok(NULL, ";");
+        }
+        free(copy);
+    }
+    if (sdk_bin && *sdk_bin) {
+        snprintf(cand, sizeof(cand), "%s/providers/%s%s", sdk_bin, provider_id, ext);
+        if (path_is_file(cand)) return xstrdup(cand);
+        snprintf(cand, sizeof(cand), "%s/providers/%s_static%s", sdk_bin, provider_id, ext);
+        if (path_is_file(cand)) return xstrdup(cand);
+        snprintf(cand, sizeof(cand), "%s/%s_static%s", sdk_bin, provider_id, ext);
+        if (path_is_file(cand)) return xstrdup(cand);
+        snprintf(cand, sizeof(cand), "%s/%s%s", sdk_bin, provider_id, ext);
+        if (path_is_file(cand)) return xstrdup(cand);
+    }
+    return NULL;
+}
+
+static int collect_static_providers(const rxvm_context *ctx,
+                                    const char *sdk_bin,
+                                    const char *provider_search,
+                                    const str_list *explicit_providers,
+                                    int uses_classlib,
+                                    int is_msvc,
+                                    str_list *out_force_args) {
+    str_list req_ids = {0};
+    str_list opt_ids = {0};
+    size_t mj, i;
+
+    for (mj = 0u; mj < ctx->num_modules; ++mj) {
+        const module *m = ctx->modules[mj];
+        int offset;
+        size_t visited = 0u;
+        if (!m || m->native) continue;
+        offset = m->meta_head;
+        while (offset != -1 && visited++ <= m->segment.const_size / 8u + 1u) {
+            const meta_entry *entry;
+            if (offset < 0 || (size_t)offset > m->segment.const_size ||
+                m->segment.const_size - (size_t)offset < sizeof(meta_entry)) {
+                break;
+            }
+            entry = (const meta_entry *)(m->segment.const_pool + (size_t)offset);
+            if (entry->base.type == META_PROVIDER &&
+                entry->base.size_in_pool >= sizeof(meta_provider_constant)) {
+                const meta_provider_constant *prov = (const meta_provider_constant *)entry;
+                const char *pid = forge_meta_string(m, prov->provider);
+                if (pid && *pid) {
+                    if (prov->flags & RXBIN_PROVIDER_REQUIRED) {
+                        str_list_push_unique(&req_ids, pid);
+                    } else {
+                        str_list_push_unique(&opt_ids, pid);
+                    }
+                }
+            }
+            offset = entry->next;
+        }
+    }
+
+    if (uses_classlib) {
+        str_list_push_unique(&opt_ids, "rx_treemap");
+        str_list_push_unique(&opt_ids, "rx_llist");
+        str_list_push_unique(&opt_ids, "rx_keyaccess");
+    }
+
+    for (i = 0u; i < explicit_providers->count; ++i) {
+        str_list_push_unique(&req_ids, explicit_providers->items[i]);
+    }
+
+    for (i = 0u; i < req_ids.count; ++i) {
+        char *arc = find_static_provider_archive(sdk_bin, provider_search,
+                                                 req_ids.items[i], is_msvc);
+        if (!arc) {
+            fprintf(stderr, "ERROR: missing required static RXPA provider archive for '%s'\n",
+                    req_ids.items[i]);
+            str_list_free(&req_ids);
+            str_list_free(&opt_ids);
+            return 2;
+        }
+        append_force_load_archive(out_force_args, arc, is_msvc);
+        free(arc);
+    }
+
+    for (i = 0u; i < opt_ids.count; ++i) {
+        char *arc;
+        if (str_list_contains(&req_ids, opt_ids.items[i])) continue;
+        arc = find_static_provider_archive(sdk_bin, provider_search,
+                                           opt_ids.items[i], is_msvc);
+        if (arc) {
+            append_force_load_archive(out_force_args, arc, is_msvc);
+            free(arc);
+        }
+    }
+
+    str_list_free(&req_ids);
+    str_list_free(&opt_ids);
+    return 0;
+}
+
+static uint32_t count_module_owned_procs(const module *m) {
+    uint32_t owned = 0u;
+    size_t pi;
+    if (!m || m->native || !m->procedures) return 0u;
+    for (pi = 0u; pi < m->procedure_count; ++pi) {
+        const proc_runtime *pe = &m->procedures[pi];
+        if (pe->frame_free_list == &pe->frame_free_list_head &&
+            pe->binarySpace == &m->segment && pe->start != SIZE_MAX) {
+            owned++;
+        }
+    }
+    return owned;
+}
+
+static char *make_temp_obj_path(const char *base_path, size_t idx, uint32_t target_kind) {
+    const char *ext = (target_kind == RXVM_FORGE_TARGET_WASM32) ? ".wasm.o" : ".o";
+    unsigned long pid_num = 0ul;
+#ifdef _WIN32
+    pid_num = (unsigned long)GetCurrentProcessId();
+#else
+    pid_num = (unsigned long)getpid();
+#endif
+    size_t n = strlen(base_path) + 64u;
+    char *buf = (char *)malloc(n);
+    if (!buf) RX_PANIC_OOM("rxforge temp obj path", n, base_path);
+    snprintf(buf, n, "%s.rxforge_%lu_%zu%s", base_path, pid_num, idx, ext);
+    return buf;
+}
+
+static char *build_provider_search(const char *sdk_bin, const char *cli_prov) {
+    const char *env_prov = getenv("CREXX_PROVIDER_PATH");
+    char *sdk_prov = sdk_bin ? join_path2(sdk_bin, "providers") : NULL;
+    size_t total = (cli_prov ? strlen(cli_prov) : 0u) +
+                   (env_prov ? strlen(env_prov) : 0u) +
+                   (sdk_prov ? strlen(sdk_prov) : 0u) + 8u;
+    char *res = (char *)malloc(total);
+    if (!res) RX_PANIC_OOM("rxforge provider search", total, sdk_bin);
+    res[0] = '\0';
+    if (cli_prov && *cli_prov) {
+        strcat(res, cli_prov);
+    }
+    if (env_prov && *env_prov) {
+        if (res[0]) strcat(res, ";");
+        strcat(res, env_prov);
+    }
+    if (sdk_prov && *sdk_prov) {
+        if (res[0]) strcat(res, ";");
+        strcat(res, sdk_prov);
+    }
+    free(sdk_prov);
+    return res;
+}
+
+static char *build_location_search(const char *sdk_bin, const char *cli_loc,
+                                   const char *first_input_path) {
+    char *in_dir = first_input_path ? file_dir(first_input_path) : NULL;
+    size_t total = (cli_loc ? strlen(cli_loc) : 0u) +
+                   (in_dir ? strlen(in_dir) : 0u) +
+                   (sdk_bin ? strlen(sdk_bin) : 0u) + 8u;
+    char *res = (char *)malloc(total);
+    if (!res) RX_PANIC_OOM("rxforge location search", total, sdk_bin);
+    res[0] = '\0';
+    if (cli_loc && *cli_loc) strcat(res, cli_loc);
+    if (in_dir && *in_dir) {
+        if (res[0]) strcat(res, ";");
+        strcat(res, in_dir);
+    }
+    if (sdk_bin && *sdk_bin) {
+        if (res[0]) strcat(res, ";");
+        strcat(res, sdk_bin);
+    }
+    free(in_dir);
+    return res;
+}
+
+static void print_help(void) {
+    const char *msg =
+        "cREXX rxforge — Standalone Native & WebAssembly AOT Compiler\n"
+        "Version : " rxversion "\n"
+        "Usage   : rxforge [options] input.rxbin [input2.rxbin ...]\n"
+        "Options :\n"
+        "  -h, --help            Prints this help message\n"
+        "  -v, --version         Prints version\n"
+        "  -c                    Prints Copyright & License Details\n"
+        "  -o <output>           Output executable, object (.o), archive (.a), or .mjs/.wasm\n"
+        "  --target=native|wasm32\n"
+        "                        Target architecture (default: native)\n"
+        "  --emit-obj            Emit single relocatable forge object (.o) without linking\n"
+        "  --emit-lib            Emit static forge library archive (.a) from input .rxbin(s)\n"
+        "  --lean                Link standalone native binary against minimal librxlean_forge.a\n"
+        "  --no-stdlib           Do not link pre-forged librxstdlib_forge.a (compile self-contained)\n"
+        "  --package-symbol <s>  Override exported rxvm_forge_package_v1 symbol (with --emit-obj)\n"
+        "  -O0|-O1|-O2|-O3       LLVM optimization level (default: -O2; -O1 for --emit-lib)\n"
+        "  -l <directories>      ';'-separated RXBIN module search locations\n"
+        "  --provider-path <d>   Trusted ';'-separated RXPA provider directories\n"
+        "  -p <provider>         Link additional static RXPA provider archive\n"
+        "  --cc <driver>         Override C/Wasm linker driver (default: configured CC / emcc)\n"
+        "  --keep-obj            Retain intermediate forge .o file after linking\n"
+        "  --verbose             Print invoked linker command and compilation diagnostics\n";
+    printf("%s", msg);
+}
+
+static int emit_library_archive(const str_list *raw_inputs,
+                                const char *output_archive,
+                                uint32_t target_kind,
+                                int opt_level,
+                                const char *sdk_bin,
+                                const char *cli_loc,
+                                const char *provider_search) {
+    str_list obj_paths = {0};
+    uint32_t custom_base_cursor = 4096u;
+    size_t idx;
+    int rc = 0;
+    int eff_opt = (opt_level >= 0) ? opt_level : 1;
+    char *tmp_dir = NULL;
+    {
+        unsigned long pid_num = 0ul;
+#ifdef _WIN32
+        pid_num = (unsigned long)GetCurrentProcessId();
+#else
+        pid_num = (unsigned long)getpid();
+#endif
+        size_t dn = strlen(output_archive) + 64u;
+        tmp_dir = (char *)malloc(dn);
+        if (!tmp_dir) RX_PANIC_OOM("rxforge archive tmp_dir", dn, output_archive);
+        snprintf(tmp_dir, dn, "%s.rxforge_%lu.d", output_archive, pid_num);
+#ifdef _WIN32
+        (void)CreateDirectoryA(tmp_dir, NULL);
+#else
+        (void)mkdir(tmp_dir, 0700);
+#endif
+    }
+
+    for (idx = 0u; idx < raw_inputs->count; ++idx) {
+        char *resolved = resolve_rxbin_input_path(raw_inputs->items[idx],
+                                                  cli_loc ? cli_loc : sdk_bin);
+        size_t rxbin_size = 0u;
+        unsigned char *rxbin_bytes = NULL;
+        char *stem = NULL;
+        char *clean_stem = NULL;
+        const char *canon_sym = NULL;
+        uint32_t canon_base = 0u;
+        char pkg_sym_buf[256];
+        char sym_pfx_buf[256];
+        char *obj_path = NULL;
+        char *loc_search = NULL;
+        rxvm_context context;
+        size_t unit_mod_end;
+        uint32_t *overrides = NULL;
+
+        if (!resolved) {
+            fprintf(stderr, "ERROR: rxforge cannot find input RXBIN '%s'\n",
+                    raw_inputs->items[idx]);
+            rc = 2;
+            break;
+        }
+        rxbin_bytes = read_entire_file(resolved, &rxbin_size);
+        if (!rxbin_bytes || rxbin_size == 0u) {
+            fprintf(stderr, "ERROR: rxforge failed reading '%s'\n", resolved);
+            free(resolved);
+            free(rxbin_bytes);
+            rc = 2;
+            break;
+        }
+
+        stem = extract_stem(resolved);
+        clean_stem = sanitize_ident(stem);
+        canon_base = rxvm_forge_canonical_stdlib_base(stem);
+        canon_sym = rxvm_forge_canonical_stdlib_symbol(stem);
+        if (canon_sym) {
+            snprintf(pkg_sym_buf, sizeof(pkg_sym_buf), "%s", canon_sym);
+        } else {
+            snprintf(pkg_sym_buf, sizeof(pkg_sym_buf), "rxforge_pkg_%s", clean_stem);
+        }
+        snprintf(sym_pfx_buf, sizeof(sym_pfx_buf), "rxforge_%s", clean_stem);
+
+        {
+            const char *mext = (target_kind == RXVM_FORGE_TARGET_WASM32) ? ".wasm.o" : ".o";
+            char member_leaf[320];
+            snprintf(member_leaf, sizeof(member_leaf), "%s%s", clean_stem, mext);
+            obj_path = join_path2(tmp_dir, member_leaf);
+        }
+
+        rxinimod(&context);
+        loc_search = build_location_search(sdk_bin, cli_loc, resolved);
+        context.location = loc_search;
+        context.provider_location = xstrdup(provider_search);
+        context.autoload_enabled = 1u;
+
+        if (rxldmodm(&context, (char *)rxbin_bytes, rxbin_size) == 0) {
+            fprintf(stderr, "ERROR: rxforge failed parsing RXBIN '%s'\n", resolved);
+            rxfremod(&context);
+            free(obj_path);
+            free(clean_stem);
+            free(stem);
+            free(rxbin_bytes);
+            free(resolved);
+            rc = 2;
+            break;
+        }
+        unit_mod_end = context.num_modules;
+        (void)rxldmodp(&context);
+
+        if (rxvm_link(&context) != 0) {
+            fprintf(stderr, "ERROR: rxforge failed linking dependencies of '%s'\n", resolved);
+            rxfremod(&context);
+            free(obj_path);
+            free(clean_stem);
+            free(stem);
+            free(rxbin_bytes);
+            free(resolved);
+            rc = 2;
+            break;
+        }
+
+        overrides = (uint32_t *)malloc((context.num_modules ? context.num_modules : 1u) *
+                                       sizeof(uint32_t));
+        if (!overrides) RX_PANIC_OOM("rxforge overrides", context.num_modules * 4u, resolved);
+        {
+            size_t mj, ai;
+            for (mj = 0u; mj < context.num_modules; ++mj) overrides[mj] = UINT32_MAX;
+            for (ai = 0u; ai < context.autoloaded_artifact_count; ++ai) {
+                uint32_t abase = rxvm_forge_canonical_stdlib_base(context.autoloaded_artifacts[ai]);
+                if (abase != 0u) {
+                    uint32_t cur = abase;
+                    for (mj = context.autoloaded_mod_begin[ai];
+                         mj < context.autoloaded_mod_end[ai] && mj < context.num_modules;
+                         ++mj) {
+                        overrides[mj] = cur;
+                        cur += count_module_owned_procs(context.modules[mj]);
+                    }
+                }
+            }
+        }
+
+        {
+            uint32_t unit_base = canon_base ? canon_base : custom_base_cursor;
+            rc = rxvm_forge_compile_context_unit(&context,
+                                                 0u,
+                                                 unit_mod_end,
+                                                 unit_base,
+                                                 /*is_library_pkg=*/1,
+                                                 target_kind,
+                                                 rxbin_bytes,
+                                                 rxbin_size,
+                                                 pkg_sym_buf,
+                                                 sym_pfx_buf,
+                                                 obj_path,
+                                                 eff_opt,
+                                                 overrides,
+                                                 /*emit_main_entry=*/0,
+                                                 0u,
+                                                 NULL);
+            if (!canon_base) {
+                size_t mj;
+                for (mj = 0u; mj < unit_mod_end; ++mj) {
+                    custom_base_cursor += count_module_owned_procs(context.modules[mj]);
+                }
+            }
+        }
+
+        free(overrides);
+        rxfremod(&context);
+        free(clean_stem);
+        free(stem);
+        free(rxbin_bytes);
+        free(resolved);
+
+        if (rc != 0) {
+            (void)remove(obj_path);
+            free(obj_path);
+            break;
+        }
+        str_list_push(&obj_paths, obj_path);
+        free(obj_path);
+    }
+
+    if (rc == 0) {
+        if (!rxvm_jit_auto_write_static_archive(output_archive,
+                                                (uint32_t)obj_paths.count,
+                                                (const char *const *)obj_paths.items,
+                                                target_kind)) {
+            fprintf(stderr, "ERROR: rxforge failed writing static archive '%s'\n",
+                    output_archive);
+            rc = 2;
+        }
+    }
+
+    for (idx = 0u; idx < obj_paths.count; ++idx) {
+        (void)remove(obj_paths.items[idx]);
+    }
+#ifdef _WIN32
+    (void)RemoveDirectoryA(tmp_dir);
+#else
+    (void)rmdir(tmp_dir);
+#endif
+    free(tmp_dir);
+    str_list_free(&obj_paths);
+    return rc;
+}
+
+int main(int argc, char *argv[]) {
+    str_list raw_inputs = {0};
+    str_list explicit_providers = {0};
+    const char *output_path = NULL;
+    const char *cli_loc = NULL;
+    const char *cli_prov = NULL;
+    const char *cc_override = NULL;
+    const char *pkg_sym_override = NULL;
+    uint32_t target_kind = RXVM_FORGE_TARGET_NATIVE;
+    int emit_obj = 0;
+    int emit_lib = 0;
+    int use_lean = 0;
+    int no_stdlib = 0;
+    int keep_obj = 0;
+    int verbose = 0;
+    int opt_level = -1;
+    int i;
+
+    platform_install_signal_handlers();
+
+    for (i = 1; i < argc; ++i) {
+        const char *a = argv[i];
+        if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
+            print_help();
+            str_list_free(&raw_inputs);
+            str_list_free(&explicit_providers);
+            return 0;
+        }
+        if (strcmp(a, "-v") == 0 || strcmp(a, "--version") == 0) {
+            printf("cREXX rxforge %s\n", rxversion);
+            str_list_free(&raw_inputs);
+            str_list_free(&explicit_providers);
+            return 0;
+        }
+        if (strcmp(a, "-c") == 0) {
+            printf("%s", CREXX_LICENSE_TEXT);
+            str_list_free(&raw_inputs);
+            str_list_free(&explicit_providers);
+            return 0;
+        }
+        if (strcmp(a, "-o") == 0) {
+            if (++i >= argc || !argv[i][0]) {
+                fprintf(stderr, "ERROR: missing output path after -o\n");
+                return 2;
+            }
+            output_path = argv[i];
+            continue;
+        }
+        if (strcmp(a, "--emit-obj") == 0) { emit_obj = 1; continue; }
+        if (strcmp(a, "--emit-lib") == 0) { emit_lib = 1; continue; }
+        if (strcmp(a, "--lean") == 0) { use_lean = 1; continue; }
+        if (strcmp(a, "--no-stdlib") == 0) { no_stdlib = 1; continue; }
+        if (strcmp(a, "--keep-obj") == 0) { keep_obj = 1; continue; }
+        if (strcmp(a, "--verbose") == 0) { verbose = 1; continue; }
+        if (strcmp(a, "-O0") == 0) { opt_level = 0; continue; }
+        if (strcmp(a, "-O1") == 0) { opt_level = 1; continue; }
+        if (strcmp(a, "-O2") == 0) { opt_level = 2; continue; }
+        if (strcmp(a, "-O3") == 0) { opt_level = 3; continue; }
+        if (strncmp(a, "--target=", 9) == 0) {
+            const char *t = a + 9;
+            if (strcmp(t, "native") == 0) target_kind = RXVM_FORGE_TARGET_NATIVE;
+            else if (strcmp(t, "wasm32") == 0 || strcmp(t, "wasm") == 0)
+                target_kind = RXVM_FORGE_TARGET_WASM32;
+            else {
+                fprintf(stderr, "ERROR: unsupported --target='%s' (expected native or wasm32)\n", t);
+                return 2;
+            }
+            continue;
+        }
+        if (strcmp(a, "--target") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "ERROR: missing value after --target\n");
+                return 2;
+            }
+            if (strcmp(argv[i], "native") == 0) target_kind = RXVM_FORGE_TARGET_NATIVE;
+            else if (strcmp(argv[i], "wasm32") == 0 || strcmp(argv[i], "wasm") == 0)
+                target_kind = RXVM_FORGE_TARGET_WASM32;
+            else {
+                fprintf(stderr, "ERROR: unsupported --target '%s' (expected native or wasm32)\n",
+                        argv[i]);
+                return 2;
+            }
+            continue;
+        }
+        if (strcmp(a, "--package-symbol") == 0) {
+            if (++i >= argc || !argv[i][0]) {
+                fprintf(stderr, "ERROR: missing symbol name after --package-symbol\n");
+                return 2;
+            }
+            pkg_sym_override = argv[i];
+            continue;
+        }
+        if (strcmp(a, "-l") == 0) {
+            if (++i >= argc || !argv[i][0]) {
+                fprintf(stderr, "ERROR: missing directory path after -l\n");
+                return 2;
+            }
+            cli_loc = argv[i];
+            continue;
+        }
+        if (strcmp(a, "--provider-path") == 0) {
+            if (++i >= argc || !argv[i][0]) {
+                fprintf(stderr, "ERROR: missing directory path after --provider-path\n");
+                return 2;
+            }
+            cli_prov = argv[i];
+            continue;
+        }
+        if (strncmp(a, "--provider-path=", 16) == 0) {
+            cli_prov = a + 16;
+            continue;
+        }
+        if (strcmp(a, "-p") == 0) {
+            if (++i >= argc || !argv[i][0]) {
+                fprintf(stderr, "ERROR: missing provider name after -p\n");
+                return 2;
+            }
+            str_list_push_unique(&explicit_providers, argv[i]);
+            continue;
+        }
+        if (strcmp(a, "--cc") == 0) {
+            if (++i >= argc || !argv[i][0]) {
+                fprintf(stderr, "ERROR: missing compiler driver after --cc\n");
+                return 2;
+            }
+            cc_override = argv[i];
+            continue;
+        }
+        if (strncmp(a, "--cc=", 5) == 0) {
+            cc_override = a + 5;
+            continue;
+        }
+        if (a[0] == '-') {
+            fprintf(stderr, "ERROR: unknown rxforge option '%s' (try rxforge --help)\n", a);
+            str_list_free(&raw_inputs);
+            str_list_free(&explicit_providers);
+            return 2;
+        }
+        str_list_push(&raw_inputs, a);
+    }
+
+    if (emit_obj && emit_lib) {
+        fprintf(stderr, "ERROR: --emit-obj and --emit-lib are mutually exclusive\n");
+        str_list_free(&raw_inputs);
+        str_list_free(&explicit_providers);
+        return 2;
+    }
+    if (raw_inputs.count == 0u) {
+        fprintf(stderr, "ERROR: rxforge requires at least one .rxbin input file\n");
+        str_list_free(&raw_inputs);
+        str_list_free(&explicit_providers);
+        return 2;
+    }
+    if (!rxvm_jit_auto_backend_available()) {
+        fprintf(stderr, "ERROR: rxforge requires the rxvm_jit_orc LLVM backend plugin\n");
+        str_list_free(&raw_inputs);
+        str_list_free(&explicit_providers);
+        return 2;
+    }
+    if (target_kind == RXVM_FORGE_TARGET_WASM32 && !rxvm_jit_auto_wasm32_available()) {
+        fprintf(stderr, "ERROR: LLVM WebAssembly target is not enabled in rxvm_jit_orc\n");
+        str_list_free(&raw_inputs);
+        str_list_free(&explicit_providers);
+        return 2;
+    }
+
+    /* Register static decimal plugin so rxvm_prepare succeeds during AOT compilation. */
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
+
+    {
+        const char *crexx_home = getenv("CREXX_HOME");
+        char *sdk_bin = (crexx_home && *crexx_home)
+            ? join_path2(crexx_home, "bin")
+            : exepath();
+        char *provider_search = build_provider_search(sdk_bin, cli_prov);
+        char *default_out = NULL;
+        int rc = 0;
+
+        if (!output_path) {
+            char *first_stem = extract_stem(raw_inputs.items[0]);
+            const char *suf = "";
+            if (emit_lib) suf = ".a";
+            else if (emit_obj) suf = (target_kind == RXVM_FORGE_TARGET_WASM32) ? ".wasm.o" : ".o";
+            else if (target_kind == RXVM_FORGE_TARGET_WASM32) suf = ".mjs";
+#ifdef _WIN32
+            else suf = ".exe";
+#endif
+            default_out = (char *)malloc(strlen(first_stem) + strlen(suf) + 1u);
+            if (!default_out) RX_PANIC_OOM("rxforge default_out", strlen(first_stem) + 16u, first_stem);
+            sprintf(default_out, "%s%s", first_stem, suf);
+            free(first_stem);
+            output_path = default_out;
+        }
+
+        if (emit_lib) {
+            rc = emit_library_archive(&raw_inputs, output_path, target_kind,
+                                      opt_level, sdk_bin, cli_loc, provider_search);
+            clear_rxvmplugin_factories();
+            free(default_out);
+            free(provider_search);
+            free(sdk_bin);
+            str_list_free(&raw_inputs);
+            str_list_free(&explicit_providers);
+            return rc;
+        }
+
+        /* Single-object (--emit-obj) or full executable link mode. */
+        {
+            char *first_resolved = resolve_rxbin_input_path(raw_inputs.items[0],
+                                                            cli_loc ? cli_loc : sdk_bin);
+            char *stdlib_arc_name = (target_kind == RXVM_FORGE_TARGET_WASM32)
+                ? "librxstdlib_forge_wasm.a"
+                : "librxstdlib_forge.a";
+            char *stdlib_arc_path = sdk_bin ? join_path2(sdk_bin, stdlib_arc_name) : NULL;
+            char *stdlib_arc_msvc = (sdk_bin && target_kind == RXVM_FORGE_TARGET_NATIVE)
+                ? join_path2(sdk_bin, "rxstdlib_forge.lib") : NULL;
+            int has_stdlib_arc = (!no_stdlib) &&
+                ((stdlib_arc_path && path_is_file(stdlib_arc_path)) ||
+                 (stdlib_arc_msvc && path_is_file(stdlib_arc_msvc)));
+            rxvm_context context;
+            unsigned char *app_rxbin_buf = NULL;
+            size_t app_rxbin_len = 0u;
+            size_t app_rxbin_cap = 0u;
+            size_t app_mod_end = 0u;
+            str_list ext_stdlib_stems = {0};
+            str_list ext_stdlib_syms = {0};
+            size_t *ext_mod_begins = NULL;
+            size_t *ext_mod_ends = NULL;
+            size_t ext_mod_count = 0u;
+            size_t ext_mod_cap = 0u;
+            int uses_classlib = 0;
+            size_t idx;
+
+            if (!first_resolved) {
+                fprintf(stderr, "ERROR: rxforge cannot find input RXBIN '%s'\n",
+                        raw_inputs.items[0]);
+                free(stdlib_arc_msvc);
+                free(stdlib_arc_path);
+                clear_rxvmplugin_factories();
+                free(default_out);
+                free(provider_search);
+                free(sdk_bin);
+                str_list_free(&raw_inputs);
+                str_list_free(&explicit_providers);
+                return 2;
+            }
+
+            rxinimod(&context);
+            context.location = build_location_search(sdk_bin, cli_loc, first_resolved);
+            context.provider_location = xstrdup(provider_search);
+            context.autoload_enabled = 1u;
+
+            #define APPEND_APP_RXBIN(bytes_, len_) do { \
+                if (app_rxbin_len + (len_) > app_rxbin_cap) { \
+                    size_t nc_ = app_rxbin_cap ? app_rxbin_cap * 2u : ((len_) + 4096u); \
+                    while (nc_ < app_rxbin_len + (len_)) nc_ *= 2u; \
+                    unsigned char *nb_ = (unsigned char *)realloc(app_rxbin_buf, nc_); \
+                    if (!nb_) RX_PANIC_OOM("rxforge app rxbin buf", nc_, output_path); \
+                    app_rxbin_buf = nb_; \
+                    app_rxbin_cap = nc_; \
+                } \
+                memcpy(app_rxbin_buf + app_rxbin_len, (bytes_), (len_)); \
+                app_rxbin_len += (len_); \
+            } while (0)
+
+            #define RECORD_EXT_RANGE(stem_, sym_, mb_, me_) do { \
+                if (!str_list_contains(&ext_stdlib_syms, (sym_))) { \
+                    str_list_push(&ext_stdlib_stems, (stem_)); \
+                    str_list_push(&ext_stdlib_syms, (sym_)); \
+                    if (strcmp((stem_), "classlib") == 0 || \
+                        strcmp((stem_), "classlib_native") == 0) { \
+                        uses_classlib = 1; \
+                    } \
+                    if (ext_mod_count == ext_mod_cap) { \
+                        size_t nc_ = ext_mod_cap ? ext_mod_cap * 2u : 8u; \
+                        size_t *nb1_ = (size_t *)realloc(ext_mod_begins, nc_ * sizeof(size_t)); \
+                        size_t *nb2_ = (size_t *)realloc(ext_mod_ends, nc_ * sizeof(size_t)); \
+                        if (!nb1_ || !nb2_) RX_PANIC_OOM("rxforge ext ranges", nc_ * 8u, (stem_)); \
+                        ext_mod_begins = nb1_; \
+                        ext_mod_ends = nb2_; \
+                        ext_mod_cap = nc_; \
+                    } \
+                    ext_mod_begins[ext_mod_count] = (mb_); \
+                    ext_mod_ends[ext_mod_count] = (me_); \
+                    ext_mod_count++; \
+                } \
+            } while (0)
+
+            /* First pass over CLI inputs: append application inputs first, defer canonical stdlib inputs. */
+            str_list deferred_stdlib_paths = {0};
+            str_list deferred_stdlib_stems = {0};
+            for (idx = 0u; idx < raw_inputs.count; ++idx) {
+                char *res_path = (idx == 0u)
+                    ? xstrdup(first_resolved)
+                    : resolve_rxbin_input_path(raw_inputs.items[idx], context.location);
+                char *stem;
+                const char *csym;
+                if (!res_path) {
+                    fprintf(stderr, "ERROR: rxforge cannot find input RXBIN '%s'\n",
+                            raw_inputs.items[idx]);
+                    rc = 2;
+                    break;
+                }
+                stem = extract_stem(res_path);
+                csym = rxvm_forge_canonical_stdlib_symbol(stem);
+                if (idx > 0u && !emit_obj && has_stdlib_arc && csym != NULL) {
+                    str_list_push(&deferred_stdlib_paths, res_path);
+                    str_list_push(&deferred_stdlib_stems, stem);
+                    free(stem);
+                    free(res_path);
+                    continue;
+                }
+                {
+                    size_t fsz = 0u;
+                    unsigned char *fbytes = read_entire_file(res_path, &fsz);
+                    if (!fbytes || fsz == 0u ||
+                        rxldmodm(&context, (char *)fbytes, fsz) == 0) {
+                        fprintf(stderr, "ERROR: rxforge failed loading RXBIN '%s'\n", res_path);
+                        free(fbytes);
+                        free(stem);
+                        free(res_path);
+                        rc = 2;
+                        break;
+                    }
+                    APPEND_APP_RXBIN(fbytes, fsz);
+                    free(fbytes);
+                }
+                free(stem);
+                free(res_path);
+            }
+            app_mod_end = context.num_modules;
+
+            /* Load any explicitly passed canonical stdlib .rxbin inputs after app_mod_end. */
+            if (rc == 0) {
+                for (idx = 0u; idx < deferred_stdlib_paths.count; ++idx) {
+                    size_t mb = context.num_modules;
+                    const char *st_name = deferred_stdlib_stems.items[idx];
+                    const char *csym = rxvm_forge_canonical_stdlib_symbol(st_name);
+                    if (rxldmod(&context, deferred_stdlib_paths.items[idx]) <= 0) {
+                        fprintf(stderr, "ERROR: rxforge failed loading '%s'\n",
+                                deferred_stdlib_paths.items[idx]);
+                        rc = 2;
+                        break;
+                    }
+                    RECORD_EXT_RANGE(st_name, csym, mb, context.num_modules);
+                }
+            }
+            str_list_free(&deferred_stdlib_paths);
+            str_list_free(&deferred_stdlib_stems);
+
+            /* Load any explicit RXPA dynamic plugins so their symbols resolve during rxvm_link. */
+            if (rc == 0) {
+                for (idx = 0u; idx < explicit_providers.count; ++idx) {
+                    (void)rxldmod(&context, explicit_providers.items[idx]);
+                }
+                (void)rxldmodp(&context);
+                if (rxvm_link(&context) != 0) {
+                    fprintf(stderr, "ERROR: rxforge failed linking RXBIN dependencies\n");
+                    rc = 2;
+                }
+            }
+
+            /* Classify autoloaded artifacts: canonical stdlib -> librxstdlib_forge.a;
+             * non-canonical user .rxbin -> embed directly into app unit so exe is self-contained! */
+            if (rc == 0) {
+                size_t ai;
+                for (ai = 0u; ai < context.autoloaded_artifact_count; ++ai) {
+                    const char *art = context.autoloaded_artifacts[ai];
+                    const char *csym = rxvm_forge_canonical_stdlib_symbol(art);
+                    size_t mb = context.autoloaded_mod_begin[ai];
+                    size_t me = context.autoloaded_mod_end[ai];
+                    if (!emit_obj && has_stdlib_arc && csym != NULL) {
+                        RECORD_EXT_RANGE(art, csym, mb, me);
+                    } else if (!emit_obj) {
+                        /* Non-canonical autoloaded user module (or --no-stdlib): embed its bytes! */
+                        char *art_path = resolve_rxbin_input_path(art, context.location);
+                        size_t asz = 0u;
+                        unsigned char *abytes = art_path ? read_entire_file(art_path, &asz) : NULL;
+                        if (!abytes || asz == 0u) {
+                            fprintf(stderr,
+                                    "ERROR: rxforge could not read autoloaded module '%s' for embedding\n",
+                                    art);
+                            free(abytes);
+                            free(art_path);
+                            rc = 2;
+                            break;
+                        }
+                        APPEND_APP_RXBIN(abytes, asz);
+                        if (me > app_mod_end) app_mod_end = me;
+                        free(abytes);
+                        free(art_path);
+                    }
+                }
+            }
+
+            if (rc == 0) {
+                uint32_t *overrides = (uint32_t *)malloc(
+                    (context.num_modules ? context.num_modules : 1u) * sizeof(uint32_t));
+                char *first_stem = extract_stem(first_resolved);
+                char *clean_first = sanitize_ident(first_stem);
+                const char *canon_first_sym = emit_obj
+                    ? rxvm_forge_canonical_stdlib_symbol(first_stem) : NULL;
+                uint32_t first_base = (emit_obj && canon_first_sym)
+                    ? rxvm_forge_canonical_stdlib_base(first_stem) : 0u;
+                char pkg_sym[256];
+                char sym_pfx[256];
+                char *obj_out_path = emit_obj
+                    ? xstrdup(output_path)
+                    : make_temp_obj_path(output_path, 0u, target_kind);
+                size_t mj, ei;
+
+                if (!overrides) RX_PANIC_OOM("rxforge app overrides", context.num_modules * 4u, output_path);
+                for (mj = 0u; mj < context.num_modules; ++mj) overrides[mj] = UINT32_MAX;
+
+                for (ei = 0u; ei < ext_mod_count; ++ei) {
+                    uint32_t base = rxvm_forge_canonical_stdlib_base(ext_stdlib_stems.items[ei]);
+                    uint32_t cur = base;
+                    for (mj = ext_mod_begins[ei];
+                         mj < ext_mod_ends[ei] && mj < context.num_modules;
+                         ++mj) {
+                        overrides[mj] = cur;
+                        cur += count_module_owned_procs(context.modules[mj]);
+                    }
+                }
+                if (emit_obj) {
+                    size_t ai;
+                    for (ai = 0u; ai < context.autoloaded_artifact_count; ++ai) {
+                        uint32_t abase = rxvm_forge_canonical_stdlib_base(context.autoloaded_artifacts[ai]);
+                        if (abase != 0u) {
+                            uint32_t cur = abase;
+                            for (mj = context.autoloaded_mod_begin[ai];
+                                 mj < context.autoloaded_mod_end[ai] && mj < context.num_modules;
+                                 ++mj) {
+                                overrides[mj] = cur;
+                                cur += count_module_owned_procs(context.modules[mj]);
+                            }
+                        }
+                    }
+                }
+
+                if (pkg_sym_override && *pkg_sym_override) {
+                    snprintf(pkg_sym, sizeof(pkg_sym), "%s", pkg_sym_override);
+                } else if (canon_first_sym) {
+                    snprintf(pkg_sym, sizeof(pkg_sym), "%s", canon_first_sym);
+                } else if (emit_obj) {
+                    snprintf(pkg_sym, sizeof(pkg_sym), "rxforge_pkg_%s", clean_first);
+                } else {
+                    snprintf(pkg_sym, sizeof(pkg_sym), "rxforge_pkg_app");
+                }
+                snprintf(sym_pfx, sizeof(sym_pfx), "rxforge_%s", clean_first);
+
+                rc = rxvm_forge_compile_context_unit(
+                    &context,
+                    0u,
+                    app_mod_end,
+                    first_base,
+                    /*is_library_pkg=*/emit_obj ? 1 : 0,
+                    target_kind,
+                    app_rxbin_buf,
+                    app_rxbin_len,
+                    pkg_sym,
+                    sym_pfx,
+                    obj_out_path,
+                    opt_level,
+                    overrides,
+                    /*emit_main_entry=*/emit_obj ? 0 : 1,
+                    emit_obj ? 0u : (uint32_t)ext_stdlib_syms.count,
+                    emit_obj ? NULL : (const char *const *)ext_stdlib_syms.items);
+
+                if (rc == 0 && !emit_obj) {
+                    if (target_kind == RXVM_FORGE_TARGET_WASM32) {
+                        const char *emcc = cc_override ? cc_override : getenv("CREXX_WASM_CC");
+                        char *lean_wasm_arc = sdk_bin ? join_path2(sdk_bin, "librxlean_forge_wasm.a") : NULL;
+                        str_list link_cmd = {0};
+                        if (!emcc || !*emcc) emcc = "emcc";
+                        str_list_push(&link_cmd, emcc);
+                        str_list_push(&link_cmd, "-O2");
+                        str_list_push(&link_cmd, obj_out_path);
+                        if (has_stdlib_arc && stdlib_arc_path && ext_stdlib_syms.count > 0u) {
+                            str_list_push(&link_cmd, stdlib_arc_path);
+                        }
+                        if (lean_wasm_arc && path_is_file(lean_wasm_arc)) {
+                            str_list_push(&link_cmd, lean_wasm_arc);
+                        }
+                        str_list_push(&link_cmd, "-o");
+                        str_list_push(&link_cmd, output_path);
+                        rc = run_subprocess(&link_cmd, verbose);
+                        if (rc != 0) {
+                            fprintf(stderr,
+                                    "ERROR: wasm32 link via '%s' failed (use --emit-obj for object-only emission or install Emscripten / Pillar 4 wasm runtime)\n",
+                                    emcc);
+                            rc = 2;
+                        }
+                        str_list_free(&link_cmd);
+                        free(lean_wasm_arc);
+                    } else {
+                        char *cfg_cc = read_first_config_line(sdk_bin, "crexx_native_compiler");
+                        char *cfg_style = read_first_config_line(sdk_bin, "crexx_native_compiler_style");
+                        const char *env_cc = getenv("CREXX_FORGE_CC");
+                        const char *cc_drv = cc_override ? cc_override
+                                           : (env_cc && *env_cc) ? env_cc
+                                           : (cfg_cc && *cfg_cc) ? cfg_cc
+                                           : CREXX_AOT_CC_DEFAULT;
+                        const char *cc_base = filename(cc_drv);
+                        int is_msvc = (cfg_style && strcmp(cfg_style, "MSVC") == 0) ||
+                                      strcmp(cc_base, "cl") == 0 ||
+                                      strcmp(cc_base, "cl.exe") == 0 ||
+                                      strcmp(cc_base, "CL.EXE") == 0;
+                        str_list static_prov_args = {0};
+                        str_list link_cmd = {0};
+
+                        rc = collect_static_providers(&context, sdk_bin, provider_search,
+                                                      &explicit_providers, uses_classlib,
+                                                      is_msvc, &static_prov_args);
+                        if (rc == 0) {
+                            str_list_push(&link_cmd, cc_drv);
+                            if (is_msvc) {
+                                char fe_arg[MAXFILEPATH + 16];
+                                char libpath_arg[MAXFILEPATH + 16];
+                                char dec_lib[MAXFILEPATH + 64];
+                                str_list_push(&link_cmd, "/nologo");
+                                append_config_args(&link_cmd, sdk_bin,
+                                                   "crexx_native_cflags_argv", "crexx_native_cflags");
+                                str_list_push(&link_cmd, obj_out_path);
+                                snprintf(fe_arg, sizeof(fe_arg), "/Fe:%s", output_path);
+                                str_list_push(&link_cmd, fe_arg);
+                                str_list_push(&link_cmd, "/link");
+                                snprintf(libpath_arg, sizeof(libpath_arg), "/LIBPATH:%s",
+                                         sdk_bin ? sdk_bin : ".");
+                                str_list_push(&link_cmd, libpath_arg);
+                                {
+                                    size_t pi;
+                                    for (pi = 0u; pi < static_prov_args.count; ++pi)
+                                        str_list_push(&link_cmd, static_prov_args.items[pi]);
+                                }
+                                if (has_stdlib_arc && ext_stdlib_syms.count > 0u) {
+                                    if (stdlib_arc_msvc && path_is_file(stdlib_arc_msvc))
+                                        str_list_push(&link_cmd, stdlib_arc_msvc);
+                                    else if (stdlib_arc_path)
+                                        str_list_push(&link_cmd, stdlib_arc_path);
+                                }
+                                if (use_lean) {
+                                    str_list_push(&link_cmd, "rxlean_forge.lib");
+                                } else {
+                                    str_list_push(&link_cmd, "rxvml.lib");
+                                    str_list_push(&link_cmd, "rxpashim.lib");
+                                    str_list_push(&link_cmd, "rxvmplugin.lib");
+                                    str_list_push(&link_cmd, "rxvmref.lib");
+                                    str_list_push(&link_cmd, "rxvmmemory.lib");
+                                    str_list_push(&link_cmd, "rxbin.lib");
+                                    str_list_push(&link_cmd, "platform.lib");
+                                    snprintf(dec_lib, sizeof(dec_lib), "%s/%s.lib",
+                                             sdk_bin ? sdk_bin : ".",
+                                             CREXX_FORGE_DECIMAL_ARCHIVE_BASENAME);
+                                    str_list_push(&link_cmd, dec_lib);
+                                    str_list_push(&link_cmd, "decnumber.lib");
+                                    str_list_push(&link_cmd, "avl_tree.lib");
+                                    str_list_push(&link_cmd, "rxpa.lib");
+                                    str_list_push(&link_cmd, "ws2_32.lib");
+                                    append_config_args(&link_cmd, sdk_bin,
+                                                       "crexx_native_libs_argv", "crexx_native_libs");
+                                }
+                                append_config_args(&link_cmd, sdk_bin,
+                                                   "crexx_native_ldflags_argv", "crexx_native_ldflags");
+                            } else {
+                                char ldir_arg[MAXFILEPATH + 8];
+                                char dec_arc[MAXFILEPATH + 64];
+                                size_t pi;
+                                append_config_args(&link_cmd, sdk_bin,
+                                                   "crexx_native_cflags_argv", "crexx_native_cflags");
+#ifdef __APPLE__
+                                str_list_push(&link_cmd, "-Wl,-search_paths_first");
+                                str_list_push(&link_cmd, "-Wl,-headerpad_max_install_names");
+                                if (use_lean) str_list_push(&link_cmd, "-Wl,-dead_strip");
+#elif !defined(_WIN32)
+                                if (use_lean) str_list_push(&link_cmd, "-Wl,--gc-sections");
+#endif
+                                str_list_push(&link_cmd, "-o");
+                                str_list_push(&link_cmd, output_path);
+                                str_list_push(&link_cmd, obj_out_path);
+                                snprintf(ldir_arg, sizeof(ldir_arg), "-L%s",
+                                         sdk_bin ? sdk_bin : ".");
+                                str_list_push(&link_cmd, ldir_arg);
+
+#ifdef __APPLE__
+                                if (has_stdlib_arc && stdlib_arc_path && ext_stdlib_syms.count > 0u) {
+                                    str_list_push(&link_cmd, stdlib_arc_path);
+                                }
+                                if (use_lean) {
+                                    str_list_push(&link_cmd, "-lrxlean_forge");
+                                    str_list_push(&link_cmd, "-lm");
+                                } else {
+                                    str_list_push(&link_cmd, "-lrxvml");
+                                    str_list_push(&link_cmd, "-lrxpashim");
+                                    str_list_push(&link_cmd, "-lrxvmplugin");
+                                    str_list_push(&link_cmd, "-lrxvmref");
+                                    str_list_push(&link_cmd, "-lrxvmmemory");
+                                    str_list_push(&link_cmd, "-lrxbin");
+                                    str_list_push(&link_cmd, "-lplatform");
+                                    snprintf(dec_arc, sizeof(dec_arc), "%s/%s.a",
+                                             sdk_bin ? sdk_bin : ".",
+                                             CREXX_FORGE_DECIMAL_ARCHIVE_BASENAME);
+                                    str_list_push(&link_cmd, dec_arc);
+                                    str_list_push(&link_cmd, "-ldecnumber");
+                                    str_list_push(&link_cmd, "-lavl_tree");
+                                    str_list_push(&link_cmd, "-lrxpa");
+                                    str_list_push(&link_cmd, "-lm");
+                                    append_config_args(&link_cmd, sdk_bin,
+                                                       "crexx_native_libs_argv", "crexx_native_libs");
+                                }
+                                append_config_args(&link_cmd, sdk_bin,
+                                                   "crexx_native_ldflags_argv", "crexx_native_ldflags");
+                                for (pi = 0u; pi < static_prov_args.count; ++pi)
+                                    str_list_push(&link_cmd, static_prov_args.items[pi]);
+#else
+                                str_list_push(&link_cmd, "-Wl,--start-group");
+                                for (pi = 0u; pi < static_prov_args.count; ++pi)
+                                    str_list_push(&link_cmd, static_prov_args.items[pi]);
+                                if (has_stdlib_arc && stdlib_arc_path && ext_stdlib_syms.count > 0u) {
+                                    str_list_push(&link_cmd, stdlib_arc_path);
+                                }
+                                if (use_lean) {
+                                    str_list_push(&link_cmd, "-lrxlean_forge");
+                                    str_list_push(&link_cmd, "-lm");
+                                } else {
+                                    str_list_push(&link_cmd, "-lrxvml");
+                                    str_list_push(&link_cmd, "-lrxpashim");
+                                    str_list_push(&link_cmd, "-lrxvmplugin");
+                                    str_list_push(&link_cmd, "-lrxvmref");
+                                    str_list_push(&link_cmd, "-lrxvmmemory");
+                                    str_list_push(&link_cmd, "-lrxbin");
+                                    str_list_push(&link_cmd, "-lplatform");
+                                    snprintf(dec_arc, sizeof(dec_arc), "%s/%s.a",
+                                             sdk_bin ? sdk_bin : ".",
+                                             CREXX_FORGE_DECIMAL_ARCHIVE_BASENAME);
+                                    str_list_push(&link_cmd, dec_arc);
+                                    str_list_push(&link_cmd, "-ldecnumber");
+                                    str_list_push(&link_cmd, "-lavl_tree");
+                                    str_list_push(&link_cmd, "-lrxpa");
+                                    str_list_push(&link_cmd, "-lm");
+#ifdef _WIN32
+                                    str_list_push(&link_cmd, "-lws2_32");
+#endif
+                                    append_config_args(&link_cmd, sdk_bin,
+                                                       "crexx_native_libs_argv", "crexx_native_libs");
+                                }
+                                append_config_args(&link_cmd, sdk_bin,
+                                                   "crexx_native_ldflags_argv", "crexx_native_ldflags");
+                                str_list_push(&link_cmd, "-Wl,--end-group");
+#endif
+                            }
+                            rc = run_subprocess(&link_cmd, verbose);
+                            if (rc != 0) {
+                                fprintf(stderr, "ERROR: rxforge native linker failed (exit %d)\n", rc);
+                                rc = 2;
+                            }
+                        }
+                        str_list_free(&link_cmd);
+                        str_list_free(&static_prov_args);
+                        free(cfg_style);
+                        free(cfg_cc);
+                    }
+                }
+
+                if (!emit_obj && !keep_obj) {
+                    (void)remove(obj_out_path);
+                }
+                free(obj_out_path);
+                free(clean_first);
+                free(first_stem);
+                free(overrides);
+            }
+
+            #undef RECORD_EXT_RANGE
+            #undef APPEND_APP_RXBIN
+
+            free(ext_mod_begins);
+            free(ext_mod_ends);
+            str_list_free(&ext_stdlib_stems);
+            str_list_free(&ext_stdlib_syms);
+            free(app_rxbin_buf);
+            rxfremod(&context);
+            free(stdlib_arc_msvc);
+            free(stdlib_arc_path);
+            free(first_resolved);
+        }
+
+        clear_rxvmplugin_factories();
+        free(default_out);
+        free(provider_search);
+        free(sdk_bin);
+        str_list_free(&raw_inputs);
+        str_list_free(&explicit_providers);
+        return rc;
+    }
+}

@@ -42,8 +42,18 @@
 
 /* Library Buffer */
 #ifdef LINK_CREXX_LIB
+#ifdef LINK_CREXX_FORGE_STDLIB
+#include "jit/rxvm_jit_auto.h"
+extern const rxvm_forge_package_v1 rxforge_pkg_library;
+extern const rxvm_forge_package_v1 rxforge_pkg_classlib;
+extern const rxvm_forge_package_v1 rxforge_pkg_classlib_native;
+extern const rxvm_forge_package_v1 rxforge_pkg_rxfnsc;
+extern const rxvm_forge_package_v1 rxforge_pkg_rxfnsg;
+extern const rxvm_forge_package_v1 rxforge_pkg_rexxscript;
+#else
 extern char rx__pg[];
 extern size_t rx__pg_l;
+#endif
 #endif
 
 static void help() {
@@ -67,11 +77,7 @@ static void help() {
             "  -s, --strict-caps\n"
             "                  Reject RXBIN 007 images declaring excluded capabilities\n"
             "  --jit           Enable automatic runtime native JIT compilation\n"
-            "  --no-jit        Disable runtime JIT and .rxnative sidecar loading\n"
-            "  --native file   Load explicit precompiled .rxnative AOT bundle\n"
-            "  --no-native     Do not auto-load adjacent .rxnative AOT bundle\n"
-            "  --compile-aot[=output.rxnative]\n"
-            "                  Compile loaded RXBIN image(s) ahead-of-time to .rxnative\n"
+            "  --no-jit        Disable runtime JIT compilation\n"
             "  -c              Prints Copyright & License Details\n"
 #ifndef NDEBUG
             "  -d              Debug/Trace Mode\n"
@@ -148,32 +154,6 @@ static char *provider_search_path(const char *application,
     return result;
 }
 
-static char *derive_rxnative_path(const char *module_arg) {
-    size_t len;
-    const char *slash;
-    const char *dot;
-    char *out;
-
-    if (!module_arg || !*module_arg) return 0;
-    len = strlen(module_arg);
-    slash = strrchr(module_arg, '/');
-#ifdef _WIN32
-    {
-        const char *bslash = strrchr(module_arg, '\\');
-        if (!slash || (bslash && bslash > slash)) slash = bslash;
-    }
-#endif
-    dot = strrchr(module_arg, '.');
-    if (dot && (!slash || dot > slash) && strcmp(dot, ".rxbin") == 0) {
-        len = (size_t)(dot - module_arg);
-    }
-    out = (char *)malloc(len + sizeof(".rxnative"));
-    if (!out) return 0;
-    memcpy(out, module_arg, len);
-    memcpy(out + len, ".rxnative", sizeof(".rxnative"));
-    return out;
-}
-
 static void error_and_exit(char* message) {
 
     fprintf(stderr, "ERROR: %s - try \"rxvm -h\"\n", message);
@@ -205,10 +185,6 @@ int main(int argc, char *argv[]) {
     char *application_provider_path = 0;
     char *installed_provider_path = 0;
     const char *configured_provider_path = 0;
-    const char *compile_aot_output = 0;
-    char *owned_aot_output = 0;
-    const char *first_module_arg = 0;
-    int compile_aot_requested = 0;
     int i, j;
     int rc;
     rxvm_context context;
@@ -290,34 +266,6 @@ int main(int argc, char *argv[]) {
         }
         if (strcmp(argv[i], "--no-jit") == 0 || strcmp(argv[i], "--jit=off") == 0) {
             context.jit_mode = 1u;
-            continue;
-        }
-        if (strcmp(argv[i], "--no-native") == 0) {
-            context.no_native = 1u;
-            continue;
-        }
-        if (strcmp(argv[i], "--native") == 0) {
-            i++;
-            if (i >= argc || !argv[i][0])
-                error_and_exit("Missing filename after --native");
-            context.native_bundle_path = argv[i];
-            continue;
-        }
-        if (strncmp(argv[i], "--native=", 9) == 0) {
-            if (!argv[i][9])
-                error_and_exit("Missing filename after --native=");
-            context.native_bundle_path = argv[i] + 9;
-            continue;
-        }
-        if (strcmp(argv[i], "--compile-aot") == 0) {
-            compile_aot_requested = 1;
-            continue;
-        }
-        if (strncmp(argv[i], "--compile-aot=", 14) == 0) {
-            if (!argv[i][14])
-                error_and_exit("Missing filename after --compile-aot=");
-            compile_aot_requested = 1;
-            compile_aot_output = argv[i] + 14;
             continue;
         }
         if (strcmp(argv[i], "--provider-path") == 0) {
@@ -555,7 +503,6 @@ int main(int argc, char *argv[]) {
         }
 
         /* Load Module */
-        if (!first_module_arg) first_module_arg = file_name;
         if (rxldmod(&context, file_name) <= 0) {
             fprintf(stderr, "ERROR reading module file %s\n", file_name);
             /* CLI input failure follows the other invocation errors. A
@@ -565,11 +512,34 @@ int main(int argc, char *argv[]) {
     }
 
 #ifdef LINK_CREXX_LIB
+#ifdef LINK_CREXX_FORGE_STDLIB
+    {
+        static const rxvm_forge_package_v1 *const stdlib_pkgs[] = {
+            &rxforge_pkg_library,
+            &rxforge_pkg_classlib,
+            &rxforge_pkg_classlib_native,
+            &rxforge_pkg_rxfnsc,
+            &rxforge_pkg_rxfnsg,
+            &rxforge_pkg_rexxscript
+        };
+        size_t pk;
+        for (pk = 0u; pk < sizeof(stdlib_pkgs) / sizeof(stdlib_pkgs[0]); ++pk) {
+            const rxvm_forge_package_v1 *sp = stdlib_pkgs[pk];
+            if (!sp || !sp->rxbin_data || !sp->rxbin_size ||
+                rxldmodm(&context, (char *)sp->rxbin_data, sp->rxbin_size) == 0) {
+                fprintf(stderr, "ERROR reading pre-forged library buffer\n");
+                exit(-1);
+            }
+            (void)rxvm_register_forge_package(&context, sp);
+        }
+    }
+#else
     /* Load CREXX Library from linked buffer */
     if (rxldmodm(&context, (char*)&rx__pg, rx__pg_l) == 0) {
         fprintf(stderr, "ERROR reading linked library buffer\n");
         exit(-1);
     }
+#endif
 #endif
 
     /* Load plugins statically linked from linked buffer */
@@ -589,25 +559,6 @@ int main(int argc, char *argv[]) {
     if (rxldmodp(&context) == -1) {
         fprintf(stderr, "ERROR reading linked plugins\n");
         exit(-1);
-    }
-
-    if (compile_aot_requested) {
-        if (!compile_aot_output) {
-            owned_aot_output = derive_rxnative_path(first_module_arg);
-            if (!owned_aot_output)
-                error_and_exit("Unable to derive .rxnative output path");
-            compile_aot_output = owned_aot_output;
-        }
-        rc = rxvm_compile_aot(&context, compile_aot_output, -1);
-        free(owned_aot_output);
-        rxfremod(&context);
-        clear_rxvmplugin_factories();
-        return rc;
-    }
-
-    if (first_module_arg && !context.no_native && context.jit_mode != 1u &&
-        !context.native_bundle_path) {
-        context.native_sidecar_path = derive_rxnative_path(first_module_arg);
     }
 
     /* Run the program */

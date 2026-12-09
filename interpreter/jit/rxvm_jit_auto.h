@@ -1,4 +1,4 @@
-/* Shared ABI for the automatic RXVM bytecode-to-native JIT and .rxnative AOT tier. */
+/* Shared ABI for RXVM Frontier automatic --jit and rxforge native/wasm32 AOT packages. */
 #ifndef CREXX_RXVM_JIT_AUTO_H
 #define CREXX_RXVM_JIT_AUTO_H
 
@@ -343,10 +343,27 @@ typedef struct rxvm_auto_proc_desc {
     const rxvm_auto_jump_table *jump_tables;
 } rxvm_auto_proc_desc;
 
-/* Hot runtime state accessed directly by generated code via fixed offsets. */
+/* Reserved procedure ID partition inside RXVM_AUTO_MAX_PROCS (16384):
+ *   0    .. 8191  : Application / dynamically loaded modules
+ *   8192 .. 16383 : Canonical pre-forged standard-library packages (librxstdlib_forge.a)
+ */
+enum {
+    RXVM_FORGE_STDLIB_BASE           = 8192u,
+    RXVM_FORGE_PKG_LIBRARY_BASE      = 8192u,  /* cap 768  */
+    RXVM_FORGE_PKG_CLASSLIB_BASE     = 8960u,  /* cap 768  */
+    RXVM_FORGE_PKG_CLASSLIB_NAT_BASE = 9728u,  /* cap 128  */
+    RXVM_FORGE_PKG_RXFNSC_BASE       = 9856u,  /* cap 1024 */
+    RXVM_FORGE_PKG_RXFNSG_BASE       = 10880u, /* cap 640  */
+    RXVM_FORGE_PKG_RXFNSL_BASE       = 11520u, /* cap 1856 */
+    RXVM_FORGE_PKG_REXXSCRIPT_BASE   = 13376u  /* cap 256  */
+};
+
+/* Hot runtime state accessed directly by generated code via fixed offsets.
+ * Scalar fixed-width fields precede pointer arrays so scalar offsets are identical across
+ * 32-bit wasm32 and 64-bit native targets, and pointer offsets scale cleanly by ptr_size. */
+#define RXVM_AUTO_ABI_PTR_BASE_OFFSET 65624u
+
 typedef struct rxvm_auto_runtime_abi {
-    volatile sig_atomic_t *pending;
-    void *omitted_arg_cell;
     uint32_t call_depth;
     uint32_t pad0;
     int64_t helper_int_out;
@@ -358,14 +375,25 @@ typedef struct rxvm_auto_runtime_abi {
     uint8_t num_pad[3];
     uint64_t global_epoch;
     uint32_t epoch_buckets[8];
-    rxvm_auto_fn proc_entries[RXVM_AUTO_MAX_PROCS];
     uint32_t proc_depth[RXVM_AUTO_MAX_PROCS];
+    /* Pointer suffix starting at byte offset RXVM_AUTO_ABI_PTR_BASE_OFFSET (65624): */
+    volatile sig_atomic_t *pending;
+    void *omitted_arg_cell;
+    rxvm_auto_fn proc_entries[RXVM_AUTO_MAX_PROCS];
     void **warm_frames[RXVM_AUTO_MAX_PROCS];
     void *const *fixed_slots[RXVM_AUTO_MAX_PROCS];
     const unsigned char *proc_cpools[RXVM_AUTO_MAX_PROCS];
     rxvm_auto_memo_table *memo_tables[RXVM_AUTO_MAX_PROCS];
     void *extra_args[RXVM_AUTO_MAX_ARGS];
 } rxvm_auto_runtime_abi;
+
+#ifdef __cplusplus
+static_assert(offsetof(rxvm_auto_runtime_abi, pending) == RXVM_AUTO_ABI_PTR_BASE_OFFSET,
+              "rxvm_auto_runtime_abi scalar prefix size");
+#else
+_Static_assert(offsetof(rxvm_auto_runtime_abi, pending) == RXVM_AUTO_ABI_PTR_BASE_OFFSET,
+               "rxvm_auto_runtime_abi scalar prefix size");
+#endif
 
 enum {
     RXVM_AUTO_CALLBACK_COUNT = 25
@@ -408,29 +436,31 @@ typedef struct rxvm_auto_callbacks {
 } rxvm_auto_callbacks;
 
 typedef struct rxvm_auto_layout {
-    size_t int_offset;
-    size_t float_offset;
-    size_t status_offset;
-    size_t dec_fast_exp_offset;
-    size_t dec_fast_digits_offset;
-    size_t dec_fast_flags_offset;
-    size_t dec_fast_coeff_offset;
-    size_t decimal_value_offset;
-    size_t string_value_offset;
-    size_t string_length_offset;
-    size_t string_chars_offset;
-    size_t binary_value_offset;
-    size_t binary_length_offset;
-    size_t binary_buffer_length_offset;
-    size_t attributes_offset;
-    size_t num_attributes_offset;
-    size_t ref_payload_offset;
-    size_t native_ops_offset;
-    size_t ref_cell_state_offset;
-    size_t ref_cell_target_offset;
-    size_t frame_baselocals_offset;
-    size_t frame_locals_offset;
-    size_t frame_ref_flags_offset;
+    uint32_t ptr_size;
+    uint32_t sig_atomic_bits;
+    uint32_t int_offset;
+    uint32_t float_offset;
+    uint32_t status_offset;
+    uint32_t dec_fast_exp_offset;
+    uint32_t dec_fast_digits_offset;
+    uint32_t dec_fast_flags_offset;
+    uint32_t dec_fast_coeff_offset;
+    uint32_t decimal_value_offset;
+    uint32_t string_value_offset;
+    uint32_t string_length_offset;
+    uint32_t string_chars_offset;
+    uint32_t binary_value_offset;
+    uint32_t binary_length_offset;
+    uint32_t binary_buffer_length_offset;
+    uint32_t attributes_offset;
+    uint32_t num_attributes_offset;
+    uint32_t ref_payload_offset;
+    uint32_t native_ops_offset;
+    uint32_t ref_cell_state_offset;
+    uint32_t ref_cell_target_offset;
+    uint32_t frame_baselocals_offset;
+    uint32_t frame_locals_offset;
+    uint32_t frame_ref_flags_offset;
     uint32_t ref_valid_state;
     uint32_t flag_obj_uninit;
     uint32_t flag_public_mask;
@@ -454,12 +484,58 @@ typedef struct rxvm_auto_batch {
     int *out_cache_hit;
 } rxvm_auto_batch;
 
-/* Self-contained .rxnative build-time AOT shared-library ABI (zero LLVM at runtime). */
-#define RXVM_NATIVE_BUNDLE_MAGIC UINT64_C(0x52584E4154563031) /* "RXNATV01" */
-#define RXVM_NATIVE_BUNDLE_ABI_VERSION 9u
-#define RXVM_NATIVE_BUNDLE_SYMBOL "rxvm_native_bind_v1"
+/* Direct C callbacks linked into zero-LLVM rxforge executables and librxstdlib_forge.a. */
+void *rxvm_auto_cb_acquire_warm_frame(void *rt, uint32_t proc_id, uint32_t depth);
+void rxvm_auto_cb_release_warm_frame_slow(void *rt, void *wf);
+int32_t rxvm_auto_cb_exec_helper(void *rt, uint32_t proc_id, uint32_t pc, uint32_t opcode,
+                                 void *v0, void *v1, void *v2, void *v3, int64_t imm);
+void rxvm_auto_cb_store_boxed_return(void *rt, void *ret_cell, void *src_cell, void *wf_or_null);
+void rxvm_auto_cb_store_scalar_return(void *ret_cell, int64_t val);
+int32_t rxvm_auto_cb_seq_const_slow(const void *val_cell, const char *str, uint32_t len);
+int32_t rxvm_auto_cb_req_const_slow(const void *val_cell, const char *str, uint32_t len, int32_t non_num);
+uint64_t rxvm_auto_cb_call_cold(void *rt, uint32_t caller_proc_id, uint32_t call_pc,
+                                uint32_t callee_id, void *ret_cell, uint64_t argc,
+                                void *a0, void *a1, void *a2, void *a3);
+void *rxvm_auto_cb_deopt_leaf(void *rt, uint32_t proc_id, uint32_t pc, uint32_t argc,
+                              void *wf_or_null, uint64_t num_lo, uint32_t num_hi);
+void *rxvm_auto_cb_deopt_caller(void *rt, uint32_t proc_id, uint32_t return_pc,
+                                uint32_t caller_arg_base, uint32_t argc,
+                                void *wf_or_null, uint64_t num_lo, uint32_t num_hi);
+void rxvm_auto_cb_deopt_bind_return(void *rt, void *caller_frame, uint32_t ret_reg_idx);
+void rxvm_auto_cb_null_reg(void *rt, void *val_cell);
+void rxvm_auto_cb_load_const_str(void *rt, void *val_cell, const void *const_str_ptr);
+void rxvm_auto_cb_scopy_reg(void *rt, void *dst_cell, void *src_cell);
+void rxvm_auto_cb_copy_reg(void *rt, uint32_t proc_id, void *dst_cell, void *src_cell);
+void rxvm_auto_cb_set_int_slow(void *rt, void *val_cell, int64_t val);
+void *rxvm_auto_cb_minlink_grow(void *rt, void *root_cell, int64_t one_based);
+void rxvm_auto_cb_store_float_return(void *ret_cell, double val);
+void rxvm_auto_cb_set_float_slow(void *rt, void *val_cell, double val);
+double rxvm_auto_cb_fmath(uint32_t math_op, double x, double y);
+void rxvm_auto_cb_dcopy_reg(void *rt, void *dst_cell, void *src_cell);
+int32_t rxvm_auto_cb_dec_unary(void *rt, uint32_t opcode, void *v0, const char *lit);
+int32_t rxvm_auto_cb_dec_rrr(void *rt, uint32_t proc_id, uint32_t pc, uint32_t packed_opcode,
+                             void *v0, void *v1, void *v2);
+int32_t rxvm_auto_cb_dec_lit(void *rt, uint32_t proc_id, uint32_t pc, uint32_t packed_opcode,
+                             void *v0, void *v1, const char *lit);
+int32_t rxvm_auto_cb_cow_detach_binary(void *val_cell);
 
-typedef struct rxvm_native_proc_meta {
+/* Static zero-LLVM rxforge AOT package ABI (used by app objects and librxstdlib_forge.a). */
+#define RXVM_FORGE_PACKAGE_MAGIC UINT64_C(0x5258464F52473031) /* "RXFORG01" */
+#define RXVM_FORGE_ABI_VERSION 1u
+
+typedef enum rxvm_forge_target_kind {
+    RXVM_FORGE_TARGET_NATIVE = 0,
+    RXVM_FORGE_TARGET_WASM32 = 1
+} rxvm_forge_target_kind;
+
+typedef struct rxvm_forge_module_meta {
+    uint64_t module_hash_lo;
+    uint64_t module_hash_hi;
+    uint32_t owned_proc_count;
+    uint32_t base_proc_id;
+} rxvm_forge_module_meta;
+
+typedef struct rxvm_forge_proc_meta {
     uint32_t proc_id;
     uint32_t start_pc;
     uint32_t inst_len;
@@ -467,60 +543,79 @@ typedef struct rxvm_native_proc_meta {
     uint8_t has_explicit_deopt;
     uint8_t memo_kind;
     uint8_t has_fixed_slots;
-} rxvm_native_proc_meta;
+    uint8_t overrides_num_ctx;
+    uint8_t pad[3];
+} rxvm_forge_proc_meta;
 
-typedef struct rxvm_native_bundle_header {
+typedef struct rxvm_forge_package_header {
     uint64_t magic;
     uint32_t abi_version;
-    uint32_t runtime_abi_size;
-    uint64_t catalogue_hash_lo;
-    uint64_t catalogue_hash_hi;
-    uint32_t total_proc_count;
+    uint32_t module_count;
     uint32_t compiled_proc_count;
+    uint32_t flags;
     rxvm_auto_layout layout;
-} rxvm_native_bundle_header;
+} rxvm_forge_package_header;
 
-typedef struct rxvm_native_bundle_v1 {
-    const rxvm_native_bundle_header *header;
-    const rxvm_native_proc_meta *metas;
+typedef struct rxvm_forge_package_v1 {
+    const rxvm_forge_package_header *header;
+    const rxvm_forge_module_meta *modules;
+    const rxvm_forge_proc_meta *procs;
     const rxvm_auto_fn *fns;
-} rxvm_native_bundle_v1;
+    const unsigned char *rxbin_data;
+    size_t rxbin_size;
+} rxvm_forge_package_v1;
 
-typedef const rxvm_native_bundle_v1 *(*rxvm_native_bind_fn)(
-    const rxvm_auto_callbacks *callbacks);
-
-typedef struct rxvm_auto_aot_request {
+typedef struct rxvm_forge_object_request {
     const rxvm_auto_batch *batch;
-    uint64_t catalogue_hash_lo;
-    uint64_t catalogue_hash_hi;
-    uint32_t total_proc_count;
-    const char *output_path;
-    const char *cc_driver;
-} rxvm_auto_aot_request;
+    uint32_t target_kind;       /* RXVM_FORGE_TARGET_NATIVE | RXVM_FORGE_TARGET_WASM32 */
+    uint32_t module_count;
+    const rxvm_forge_module_meta *modules;
+    const unsigned char *rxbin_data;
+    size_t rxbin_size;
+    const char *package_symbol; /* e.g. "rxforge_pkg_app" or "rxforge_pkg_library" */
+    const char *sym_prefix;     /* unique prefix for internal/hidden compiled functions */
+    const char *output_object_path;
+    int emit_main_entry;        /* 1 = also emit main / __main_argc_argv calling rxvm_forge_entry_main */
+    uint32_t extra_pkg_count;
+    const char *const *extra_pkg_symbols;
+} rxvm_forge_object_request;
 
-typedef struct rxvm_auto_backend_v2 {
+int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
+                          const rxvm_forge_package_v1 *const *pkgs);
+
+typedef struct rxvm_auto_backend_v3 {
     size_t layout_size;
     size_t batch_size;
     size_t proc_desc_size;
     size_t inst_size;
     size_t runtime_abi_size;
-    size_t aot_request_size;
+    size_t forge_request_size;
+    uint32_t has_wasm32_target;
     void *(*create_session)(const rxvm_auto_callbacks *callbacks);
     void (*destroy_session)(void *session);
     int (*compile_batch)(void *session, const rxvm_auto_batch *batch, rxvm_auto_fn *out_entries);
-    int (*emit_aot_bundle)(void *session, const rxvm_auto_aot_request *request);
-} rxvm_auto_backend_v2;
+    int (*emit_forge_object)(void *session, const rxvm_forge_object_request *request);
+    int (*write_static_archive)(const char *archive_path,
+                                uint32_t member_count,
+                                const char *const *object_paths,
+                                uint32_t target_kind);
+} rxvm_auto_backend_v3;
 
-#define RXVM_JIT_AUTO_BACKEND_SYMBOL "rxvm_jit_get_auto_backend_v2"
-typedef const rxvm_auto_backend_v2 *(*rxvm_jit_get_auto_backend_fn)(void);
+#define RXVM_JIT_AUTO_BACKEND_SYMBOL "rxvm_jit_get_auto_backend_v3"
+typedef const rxvm_auto_backend_v3 *(*rxvm_jit_get_auto_backend_fn)(void);
 
-const rxvm_auto_backend_v2 *rxvm_jit_get_auto_backend_v2(void);
+const rxvm_auto_backend_v3 *rxvm_jit_get_auto_backend_v3(void);
 int rxvm_jit_auto_backend_available(void);
+int rxvm_jit_auto_wasm32_available(void);
 void *rxvm_jit_auto_session_create(const rxvm_auto_callbacks *callbacks);
 void rxvm_jit_auto_session_destroy(void *session);
 int rxvm_jit_auto_compile_batch(void *session, const rxvm_auto_batch *batch,
                                 rxvm_auto_fn *out_entries);
-int rxvm_jit_auto_emit_aot_bundle(void *session, const rxvm_auto_aot_request *request);
+int rxvm_jit_auto_emit_forge_object(void *session, const rxvm_forge_object_request *request);
+int rxvm_jit_auto_write_static_archive(const char *archive_path,
+                                       uint32_t member_count,
+                                       const char *const *object_paths,
+                                       uint32_t target_kind);
 
 struct rxvm_context;
 struct module;
@@ -561,14 +656,25 @@ void rxvm_jit_auto_set_host_env(rxvm_jit_auto_state *st, void *host_env,
                                 volatile sig_atomic_t *pending);
 void rxvm_jit_auto_set_aot_only(rxvm_jit_auto_state *st, int aot_only);
 void rxvm_jit_auto_destroy(rxvm_jit_auto_state *st);
-int rxvm_jit_auto_load_native_bundle(rxvm_jit_auto_state *st,
-                                     struct rxvm_context *ctx,
-                                     const char *bundle_path,
-                                     int strict);
-int rxvm_jit_auto_compile_aot(struct rxvm_context *ctx,
-                              const rxvm_auto_vm_hooks *hooks,
-                              const char *output_path,
-                              int opt_level);
+uint32_t rxvm_forge_canonical_stdlib_base(const char *pkg_stem);
+const char *rxvm_forge_canonical_stdlib_symbol(const char *pkg_stem);
+int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
+                                     const rxvm_auto_vm_hooks *hooks,
+                                     size_t compile_mod_begin,
+                                     size_t compile_mod_end,
+                                     uint32_t base_proc_id,
+                                     int is_library_pkg,
+                                     uint32_t target_kind,
+                                     const unsigned char *rxbin_data,
+                                     size_t rxbin_size,
+                                     const char *package_symbol,
+                                     const char *sym_prefix,
+                                     const char *output_object_path,
+                                     int opt_level,
+                                     const uint32_t *module_base_overrides,
+                                     int emit_main_entry,
+                                     uint32_t extra_pkg_count,
+                                     const char *const *extra_pkg_symbols);
 void rxvm_jit_auto_on_backedge(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
                                struct proc_runtime *proc);
 int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,

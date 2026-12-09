@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-3-Tier Execution (Interpreter / Live --jit / .rxnative AOT) & rxas Guarded
+3-Tier Execution (Interpreter / Live --jit / rxforge AOT) & rxas Guarded
 Byte-Copy Widening Regression Suite for Workstream 3 (VM-COPY-01a / VM-COPY-01b).
 
 Covers:
   1. Intra-worker COW (>32B) string, binary, object-attribute (ATTRGETS/ATTRSETS),
      and native stem copying + detach-on-mutate isolation across pure interpreter,
-     live --jit (HOT_THRESHOLD=1), and precompiled .rxnative AOT — specifically
+     live --jit (HOT_THRESHOLD=1), and standalone rxforge AOT — specifically
      exercising inline native AUTO_OP_BSET, AUTO_OP_PSETI, AUTO_OP_PSETF, and
      AUTO_OP_BSETF cold COW-detach diamonds on shared binary buffers.
   2. Production C rxas guarded byte-copy loop widening (bgetu8/bsetu8 -> guarded
@@ -571,12 +571,19 @@ def check_widened_shape(body: str, proc: str, expect_widened: bool) -> None:
 def main() -> None:
     require(
         len(sys.argv) >= 5,
-        "usage: test_rxvm_copy_cow_and_bytecopy.py <rxas> <rxdas> <vm> <rxvm_jit_orc>",
+        "usage: test_rxvm_copy_cow_and_bytecopy.py <rxas> <rxdas> <vm> <rxvm_jit_orc> [<rxforge>]",
     )
     rxas = Path(sys.argv[1]).resolve()
     rxdas = Path(sys.argv[2]).resolve()
     vm = Path(sys.argv[3]).resolve()
     jit_backend = Path(sys.argv[4]).resolve()
+    exe_suf = ".exe" if os.name == "nt" else ""
+    rxforge = (
+        Path(sys.argv[5]).resolve()
+        if len(sys.argv) >= 6
+        else (vm.parent / f"rxforge{exe_suf}").resolve()
+    )
+    require(rxforge.is_file(), f"missing rxforge: {rxforge}")
 
     base_env = dict(os.environ, CREXX_RXVM_JIT_BACKEND=str(jit_backend))
 
@@ -597,7 +604,7 @@ def main() -> None:
         require(asm.returncode == 0, f"rxas failed on cow_jit:\n{asm.stdout}\n{asm.stderr}")
 
         expected_cow = "COW_BINARY_OK\nCOW_STRING_ATTR_STEM_OK\n"
-        interp = run_cmd([vm, "--no-jit", "--no-native", "--no-autoload", cow_stem], base_env)
+        interp = run_cmd([vm, "--no-jit", "--no-autoload", cow_stem], base_env)
         require(
             interp.returncode == 0 and interp.stdout == expected_cow,
             f"interpreter COW test failed:\nstdout={interp.stdout}\nstderr={interp.stderr}",
@@ -618,12 +625,13 @@ def main() -> None:
         require(int(jit_stats.get("procs", "0")) >= 1, f"expected JIT compile of hot_bin_mutator:\n{jit_run.stderr}")
 
         aot_env = dict(base_env, CREXX_RXVM_JIT_AUTO_STATS="1")
-        aot_build = run_cmd([vm, "--compile-aot", cow_rxbin], aot_env)
-        require(aot_build.returncode == 0, f"--compile-aot failed:\n{aot_build.stderr}")
-        aot_run = run_cmd([vm, "--no-autoload", cow_stem], aot_env)
+        cow_exe = work / f"cow_forged{exe_suf}"
+        aot_build = run_cmd([rxforge, "-o", cow_exe, cow_rxbin], aot_env)
+        require(aot_build.returncode == 0 and cow_exe.is_file(), f"rxforge failed:\n{aot_build.stderr}")
+        aot_run = run_cmd([cow_exe], aot_env)
         require(
             aot_run.returncode == 0 and aot_run.stdout == expected_cow,
-            f".rxnative AOT COW test failed:\nstdout={aot_run.stdout}\nstderr={aot_run.stderr}",
+            f"rxforge AOT COW test failed:\nstdout={aot_run.stdout}\nstderr={aot_run.stderr}",
         )
         aot_stats = parse_stats(aot_run.stderr)
         require(int(aot_stats.get("aot_procs", "0")) >= 1, f"expected AOT execution:\n{aot_run.stderr}")
@@ -670,8 +678,8 @@ def main() -> None:
             _, mirror_body = extract_proc(res_dis.stdout, "copy_mirror")
             check_widened_shape(mirror_body, f"{mode_name}:copy_mirror", expect_widened=False)
 
-            # Execute across interpreter, --jit, and .rxnative AOT!
-            r_int = run_cmd([vm, "--no-jit", "--no-native", "--no-autoload", b_stem], base_env)
+            # Execute across interpreter, --jit, and rxforge standalone AOT!
+            r_int = run_cmd([vm, "--no-jit", "--no-autoload", b_stem], base_env)
             require(
                 r_int.returncode == 0 and r_int.stdout == "BYTECOPY_FACETS|PASS\n",
                 f"interpreter bytecopy failed ({mode_name}):\n{r_int.stdout}\n{r_int.stderr}",
@@ -682,12 +690,13 @@ def main() -> None:
                     r_jit.returncode == 0 and r_jit.stdout == "BYTECOPY_FACETS|PASS\n",
                     f"--jit bytecopy failed ({mode_name}):\n{r_jit.stdout}\n{r_jit.stderr}",
                 )
-                b_aot = run_cmd([vm, "--compile-aot", b_rxbin], aot_env)
-                require(b_aot.returncode == 0, f"--compile-aot bytecopy failed:\n{b_aot.stderr}")
-                r_aot = run_cmd([vm, "--no-autoload", b_stem], aot_env)
+                b_exe = work / f"bytecopy_{mode_name}_forged{exe_suf}"
+                b_aot = run_cmd([rxforge, "-o", b_exe, b_rxbin], aot_env)
+                require(b_aot.returncode == 0 and b_exe.is_file(), f"rxforge bytecopy failed:\n{b_aot.stderr}")
+                r_aot = run_cmd([b_exe], aot_env)
                 require(
                     r_aot.returncode == 0 and r_aot.stdout == "BYTECOPY_FACETS|PASS\n",
-                    f".rxnative AOT bytecopy failed ({mode_name}):\n{r_aot.stdout}\n{r_aot.stderr}",
+                    f"rxforge AOT bytecopy failed ({mode_name}):\n{r_aot.stdout}\n{r_aot.stderr}",
                 )
 
     print(f"RXVM_COPY_COW_AND_BYTECOPY_PASS|vm={vm.name}")

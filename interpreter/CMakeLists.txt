@@ -512,20 +512,78 @@ add_custom_command(
 )
 add_custom_target(packed_library ALL DEPENDS library.c)
 
-# Compiler-selected product version.
-add_executable(rxvme rxvmmain.c ${CMAKE_CURRENT_BINARY_DIR}/library.c
+string(FIND "${_rxvmintp_sanitizer_flags}" "-fsanitize=" _rxvmintp_any_sanitizer)
+set(CREXX_ENABLE_JIT "AUTO" CACHE STRING
+        "Build optional LLVM ORC JIT/AOT backend plugin rxvm_jit_orc (AUTO, ON, OFF)")
+set_property(CACHE CREXX_ENABLE_JIT PROPERTY STRINGS AUTO ON OFF)
+string(TOUPPER "${CREXX_ENABLE_JIT}" _crexx_enable_jit_mode)
+set(_crexx_build_jit_orc OFF)
+if(_crexx_enable_jit_mode STREQUAL "OFF")
+    set(_crexx_build_jit_orc OFF)
+elseif(_crexx_enable_jit_mode STREQUAL "ON")
+    if(CREXX_VM_PROFILING OR CREXX_VM_SINGLE_THREADED)
+        message(FATAL_ERROR
+                "CREXX_ENABLE_JIT=ON is incompatible with CREXX_VM_PROFILING or CREXX_VM_SINGLE_THREADED")
+    endif()
+    find_package(LLVM REQUIRED CONFIG
+            HINTS /opt/homebrew/opt/llvm/lib/cmake/llvm
+                  /usr/local/opt/llvm/lib/cmake/llvm)
+    set(_crexx_build_jit_orc ON)
+elseif(_crexx_enable_jit_mode STREQUAL "AUTO")
+    if(_rxvmintp_any_sanitizer EQUAL -1
+            AND NOT CREXX_VM_PROFILING
+            AND NOT CREXX_VM_SINGLE_THREADED)
+        find_package(LLVM QUIET CONFIG
+                HINTS /opt/homebrew/opt/llvm/lib/cmake/llvm
+                      /usr/local/opt/llvm/lib/cmake/llvm)
+        if(LLVM_FOUND)
+            set(_crexx_build_jit_orc ON)
+        endif()
+    endif()
+else()
+    message(FATAL_ERROR
+            "Unsupported CREXX_ENABLE_JIT value '${CREXX_ENABLE_JIT}'. Use AUTO, ON, or OFF.")
+endif()
+
+if(CREXX_DECIMAL_BACKEND STREQUAL "ibm_bcd370")
+    set(_crexx_forge_dec_archive_base "rxvm_bcd370_decimal_manual")
+elseif(CREXX_DECIMAL_BACKEND STREQUAL "hw_dfp128")
+    set(_crexx_forge_dec_archive_base "rxvm_dfp128_decimal_manual")
+else()
+    set(_crexx_forge_dec_archive_base "rxvm_mc_decimal_manual")
+endif()
+
+# Standalone zero-LLVM AOT compiler CLI (RXFORGE-01).
+add_executable(rxforge rxforgemain.c
         $<TARGET_OBJECTS:${CREXX_DEFAULT_VM_CORE_OBJECT_TARGET}>)
-target_compile_definitions(rxvme PRIVATE LINK_CREXX_LIB=1)
+if(CREXX_DEFAULT_VM_USES_SWITCH)
+    target_compile_definitions(rxforge PRIVATE NTHREADED=1)
+endif()
+target_compile_definitions(rxforge PRIVATE
+        CREXX_AOT_CC_DEFAULT="${CMAKE_C_COMPILER}"
+        CREXX_FORGE_DECIMAL_ARCHIVE_BASENAME="${_crexx_forge_dec_archive_base}")
+target_link_libraries(rxforge rxvmplugin mc_decimal_manual avl_tree rxpa rxpashim)
+target_include_directories(rxforge PRIVATE . ./jit ./rxvmplugin
+        ../assembler ../binutils/include ${CMAKE_SOURCE_DIR}/rxpa ../platform
+        ../third_party/avl_tree ../third_party/utf8 ../interpreter/rxvml)
+
+# Compiler-selected product version.
+if(_crexx_build_jit_orc)
+    add_executable(rxvme rxvmmain.c
+            $<TARGET_OBJECTS:${CREXX_DEFAULT_VM_CORE_OBJECT_TARGET}>)
+    target_compile_definitions(rxvme PRIVATE LINK_CREXX_LIB=1 LINK_CREXX_FORGE_STDLIB=1)
+else()
+    add_executable(rxvme rxvmmain.c ${CMAKE_CURRENT_BINARY_DIR}/library.c
+            $<TARGET_OBJECTS:${CREXX_DEFAULT_VM_CORE_OBJECT_TARGET}>)
+    target_compile_definitions(rxvme PRIVATE LINK_CREXX_LIB=1)
+    add_dependencies(rxvme packed_library)
+endif()
 if(CREXX_DEFAULT_VM_USES_SWITCH)
     target_compile_definitions(rxvme PRIVATE NTHREADED=1)
 endif()
-# set_property(TARGET rxvme PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-# set_property(TARGET rxvme PROPERTY INTERPROCEDURAL_OPTIMIZATION_DEBUG FALSE)
-# set_property(TARGET rxvme PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
 target_link_libraries(rxvme rxvmplugin mc_decimal_manual avl_tree rxpa rxpashim)
-target_include_directories(rxvme PRIVATE . ./rxvmplugin
+target_include_directories(rxvme PRIVATE . ./jit ./rxvmplugin
 		../assembler ../binutils/include ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8 ../interpreter/rxvml)
-add_dependencies(rxvme packed_library)
 
 # Bytecode Version
 add_executable(rxbvme rxvmmain.c ${CMAKE_CURRENT_BINARY_DIR}/library.c $<TARGET_OBJECTS:rxbvm_core_objects>)
@@ -539,22 +597,19 @@ add_dependencies(rxbvme packed_library)
 # C Library Interpreter -  to be linked to make a standalone CREXX exe
 
 # Compiler-selected product library.
-add_library(rxvml STATIC rxvmlib.c rxvml.c
+add_library(rxvml STATIC rxvmlib.c rxvml.c rxvmforge_entry.c
         $<TARGET_OBJECTS:${CREXX_DEFAULT_VM_CORE_OBJECT_TARGET}>)
 if(CREXX_DEFAULT_VM_USES_SWITCH)
     target_compile_definitions(rxvml PRIVATE NTHREADED=1)
 endif()
-# set_property(TARGET rxvml PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-# set_property(TARGET rxvml PROPERTY INTERPROCEDURAL_OPTIMIZATION_DEBUG FALSE)
-# set_property(TARGET rxvml PROPERTY INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
 target_link_libraries(rxvml rxvmplugin mc_decimal_manual avl_tree rxpa)
-target_include_directories(rxvml PRIVATE . ./rxvmplugin
+target_include_directories(rxvml PRIVATE . ./jit ./rxvmplugin
 		../assembler ../binutils/include ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8 ../interpreter/rxvml)
 
 # Bytecode Version
-add_library(rxbvml STATIC rxvmlib.c rxvml.c $<TARGET_OBJECTS:rxbvm_core_objects>)
+add_library(rxbvml STATIC rxvmlib.c rxvml.c rxvmforge_entry.c $<TARGET_OBJECTS:rxbvm_core_objects>)
 target_link_libraries(rxbvml rxvmplugin mc_decimal_manual avl_tree rxpa)
-target_include_directories(rxbvml PRIVATE . ./rxvmplugin
+target_include_directories(rxbvml PRIVATE . ./jit ./rxvmplugin
 		../assembler ../binutils/include ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8 ../interpreter/rxvml)
 target_compile_definitions(rxbvml PRIVATE NTHREADED=1)
 
@@ -568,7 +623,7 @@ function(crexx_enable_vm_platform target_name)
     endif()
 endfunction()
 
-set(_crexx_vm_core_targets rxbvm rxvme rxbvme rxvml rxbvml)
+set(_crexx_vm_core_targets rxbvm rxforge rxvme rxbvme rxvml rxbvml)
 if(CREXX_THREADED_VM_SUPPORTED)
     list(APPEND _crexx_vm_core_targets rxtvm)
 endif()
@@ -665,13 +720,28 @@ if(NOT CREXX_VM_PROFILING)
     target_include_directories(rxlean_lib PRIVATE ${RXLEAN_INCLUDE_DIRS})
     target_compile_definitions(rxlean_lib PRIVATE ${RXLEAN_COMPILE_DEFS})
 
+    add_library(rxlean_forge_lib STATIC
+            ${RXLEAN_LIB_SOURCES}
+            ../binutils/rxjtable.c
+            jit/rxvm_jit_auto.c
+            jit/rxvm_jit_loader.c
+            rxvmforge_entry.c)
+    crexx_apply_vm_compile_resource_pool(rxlean_forge_lib)
+    set_target_properties(rxlean_forge_lib PROPERTIES OUTPUT_NAME rxlean_forge)
+    target_include_directories(rxlean_forge_lib PRIVATE
+            ${RXLEAN_INCLUDE_DIRS}
+            ${CMAKE_CURRENT_SOURCE_DIR}/jit)
+    target_compile_definitions(rxlean_forge_lib PRIVATE
+            ${RXLEAN_COMPILE_DEFS}
+            CREXX_VM_FORGE_RUNTIME=1)
+
     add_executable(rxlean rxvmmain.c)
     target_include_directories(rxlean PRIVATE ${RXLEAN_INCLUDE_DIRS})
     target_compile_definitions(rxlean PRIVATE ${RXLEAN_COMPILE_DEFS})
     target_link_libraries(rxlean PRIVATE rxlean_lib ${CREXX_MATH_LIBRARY})
 
     if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU" AND _rxvmintp_any_sanitizer EQUAL -1)
-        foreach(_rxlean_tgt IN ITEMS rxlean_lib rxlean)
+        foreach(_rxlean_tgt IN ITEMS rxlean_lib rxlean_forge_lib rxlean)
             target_compile_options(${_rxlean_tgt} PRIVATE
                     $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
                     $<$<AND:$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>
@@ -685,41 +755,9 @@ if(NOT CREXX_VM_PROFILING)
     endif()
     if(EMSCRIPTEN)
         target_compile_definitions(rxlean_lib PRIVATE _POSIX_C_SOURCE=200809L)
+        target_compile_definitions(rxlean_forge_lib PRIVATE _POSIX_C_SOURCE=200809L)
         target_compile_definitions(rxlean PRIVATE _POSIX_C_SOURCE=200809L)
     endif()
-endif()
-
-set(CREXX_ENABLE_JIT "AUTO" CACHE STRING
-        "Build optional LLVM ORC JIT/AOT backend plugin rxvm_jit_orc (AUTO, ON, OFF)")
-set_property(CACHE CREXX_ENABLE_JIT PROPERTY STRINGS AUTO ON OFF)
-string(TOUPPER "${CREXX_ENABLE_JIT}" _crexx_enable_jit_mode)
-set(_crexx_build_jit_orc OFF)
-string(FIND "${_rxvmintp_sanitizer_flags}" "-fsanitize=" _rxvmintp_any_sanitizer)
-if(_crexx_enable_jit_mode STREQUAL "OFF")
-    set(_crexx_build_jit_orc OFF)
-elseif(_crexx_enable_jit_mode STREQUAL "ON")
-    if(CREXX_VM_PROFILING OR CREXX_VM_SINGLE_THREADED)
-        message(FATAL_ERROR
-                "CREXX_ENABLE_JIT=ON is incompatible with CREXX_VM_PROFILING or CREXX_VM_SINGLE_THREADED")
-    endif()
-    find_package(LLVM REQUIRED CONFIG
-            HINTS /opt/homebrew/opt/llvm/lib/cmake/llvm
-                  /usr/local/opt/llvm/lib/cmake/llvm)
-    set(_crexx_build_jit_orc ON)
-elseif(_crexx_enable_jit_mode STREQUAL "AUTO")
-    if(_rxvmintp_any_sanitizer EQUAL -1
-            AND NOT CREXX_VM_PROFILING
-            AND NOT CREXX_VM_SINGLE_THREADED)
-        find_package(LLVM QUIET CONFIG
-                HINTS /opt/homebrew/opt/llvm/lib/cmake/llvm
-                      /usr/local/opt/llvm/lib/cmake/llvm)
-        if(LLVM_FOUND)
-            set(_crexx_build_jit_orc ON)
-        endif()
-    endif()
-else()
-    message(FATAL_ERROR
-            "Unsupported CREXX_ENABLE_JIT value '${CREXX_ENABLE_JIT}'. Use AUTO, ON, or OFF.")
 endif()
 
 if(_crexx_build_jit_orc)
@@ -731,84 +769,164 @@ if(_crexx_build_jit_orc)
         target_compile_definitions(rxtvm_core_objects PRIVATE
                 CREXX_RXVM_JIT_BACKEND_FILE="$<TARGET_FILE_NAME:rxvm_jit_orc>")
     endif()
-    foreach(_rxvm_jit_host IN ITEMS rxbvm rxtvm rxvme rxbvme)
+    foreach(_rxvm_jit_host IN ITEMS rxbvm rxtvm rxforge rxvme rxbvme)
         if(TARGET ${_rxvm_jit_host})
             add_dependencies(${_rxvm_jit_host} rxvm_jit_orc)
         endif()
     endforeach()
+
+    set(CREXX_FORGE_STDLIB_RXBINS
+            "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/classlib_native.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/rexxscript.rxbin")
+    set(CREXX_FORGE_STDLIB_DEPENDS
+            rxforge
+            rxvm_jit_orc
+            library
+            classlib
+            classlib_native
+            rxfnsc
+            rxfnsg
+            rxfnsl
+            rexxscript
+            float
+            fs
+            _platform
+            _hash
+            stats
+            vector
+            cstream
+            console
+            globalv
+            id
+            ${CREXX_FORGE_STDLIB_RXBINS})
+    set(_crexx_stdlib_forge_archive "${CMAKE_BINARY_DIR}/bin/librxstdlib_forge.a")
+    add_custom_command(
+            OUTPUT "${_crexx_stdlib_forge_archive}"
+            COMMAND $<TARGET_FILE:rxforge>
+                    --emit-lib -O1
+                    -l "${CMAKE_BINARY_DIR}/bin"
+                    --provider-path "${CMAKE_BINARY_DIR}/bin/providers"
+                    -o "${_crexx_stdlib_forge_archive}"
+                    ${CREXX_FORGE_STDLIB_RXBINS}
+            DEPENDS ${CREXX_FORGE_STDLIB_DEPENDS}
+            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+            COMMENT "Forging native standard library archive librxstdlib_forge.a ..."
+            VERBATIM)
+    add_custom_target(rxstdlib_forge ALL DEPENDS "${_crexx_stdlib_forge_archive}")
+    install(FILES "${_crexx_stdlib_forge_archive}" DESTINATION bin)
+
+    add_dependencies(rxvme rxstdlib_forge)
+    target_link_libraries(rxvme "${_crexx_stdlib_forge_archive}")
+    set_property(TARGET rxvme APPEND PROPERTY LINK_DEPENDS "${_crexx_stdlib_forge_archive}")
+
+    if(CREXX_LLVM_HAS_WASM32)
+        set(_crexx_stdlib_forge_wasm_archive "${CMAKE_BINARY_DIR}/bin/librxstdlib_forge_wasm.a")
+        add_custom_command(
+                OUTPUT "${_crexx_stdlib_forge_wasm_archive}"
+                COMMAND $<TARGET_FILE:rxforge>
+                        --target=wasm32 --emit-lib -O1
+                        -l "${CMAKE_BINARY_DIR}/bin"
+                        --provider-path "${CMAKE_BINARY_DIR}/bin/providers"
+                        -o "${_crexx_stdlib_forge_wasm_archive}"
+                        ${CREXX_FORGE_STDLIB_RXBINS}
+                DEPENDS ${CREXX_FORGE_STDLIB_DEPENDS}
+                WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+                COMMENT "Forging WebAssembly standard library archive librxstdlib_forge_wasm.a ..."
+                VERBATIM)
+        add_custom_target(rxstdlib_forge_wasm ALL DEPENDS "${_crexx_stdlib_forge_wasm_archive}")
+        install(FILES "${_crexx_stdlib_forge_wasm_archive}" DESTINATION bin)
+    endif()
     if(BUILD_TESTING)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        set(_rxforge_test_prep_targets rxas rxforge rxvm_jit_orc rxstdlib_forge rxvml)
+        if(TARGET rxlean_forge_lib)
+            list(APPEND _rxforge_test_prep_targets rxlean_forge_lib)
+        endif()
+        if(TARGET rxstdlib_forge_wasm)
+            list(APPEND _rxforge_test_prep_targets rxstdlib_forge_wasm)
+        endif()
         add_test(NAME rxvm_jit_aot_rxbvm
                 COMMAND "${Python3_EXECUTABLE}" -B
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.py"
-                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxvm_jit_orc>)
+                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
+                    $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>
+                    $<TARGET_FILE:rxvme> "${CMAKE_BINARY_DIR}/bin/crexx${CMAKE_EXECUTABLE_SUFFIX}")
         set_tests_properties(rxvm_jit_aot_rxbvm PROPERTIES
-                LABELS "interpreter;jit;aot;regression" TIMEOUT 90)
+                LABELS "interpreter;jit;aot;rxforge;regression" TIMEOUT 120)
         crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxbvm
-                TARGETS rxas rxbvm rxvm_jit_orc)
+                TARGETS rxbvm rxvme ${_rxforge_test_prep_targets})
         add_test(NAME rxvm_decimal_regression_pack_rxbvm
                 COMMAND "${Python3_EXECUTABLE}" -B
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.py"
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxvm_jit_orc>
-                    $<TARGET_FILE_DIR:db_decimal_dynamic>)
+                    $<TARGET_FILE_DIR:db_decimal_dynamic> $<TARGET_FILE:rxforge>)
         set_tests_properties(rxvm_decimal_regression_pack_rxbvm PROPERTIES
-                LABELS "interpreter;decimal;jit;aot;regression" TIMEOUT 90)
+                LABELS "interpreter;decimal;jit;aot;rxforge;regression" TIMEOUT 120)
         crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxbvm
-                TARGETS rxas rxbvm rxvm_jit_orc db_decimal_dynamic
+                TARGETS rxbvm ${_rxforge_test_prep_targets} db_decimal_dynamic
                         bcd370_decimal_dynamic dfp128_decimal_dynamic)
         add_test(NAME rxvm_copy_cow_and_bytecopy_rxbvm
                 COMMAND "${Python3_EXECUTABLE}" -B
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.py"
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxbvm>
-                    $<TARGET_FILE:rxvm_jit_orc>)
+                    $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
         set_tests_properties(rxvm_copy_cow_and_bytecopy_rxbvm PROPERTIES
-                LABELS "interpreter;memory;rxas;jit;aot;regression" TIMEOUT 90)
+                LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 120)
         crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxbvm
-                TARGETS rxas rxdas rxbvm rxvm_jit_orc)
+                TARGETS rxdas rxbvm ${_rxforge_test_prep_targets})
         add_test(NAME rxvm_safety_panics_rxbvm
                 COMMAND "${Python3_EXECUTABLE}" -B
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_safety_panics.py"
-                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxvm_jit_orc>)
+                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
+                    $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
         set_tests_properties(rxvm_safety_panics_rxbvm PROPERTIES
-                LABELS "interpreter;safety;jit;aot;regression" TIMEOUT 90)
+                LABELS "interpreter;safety;jit;aot;rxforge;regression" TIMEOUT 120)
         crexx_register_test_prep_targets(TESTS rxvm_safety_panics_rxbvm
-                TARGETS rxas rxbvm rxvm_jit_orc)
+                TARGETS rxbvm ${_rxforge_test_prep_targets})
         if(TARGET rxtvm)
             add_test(NAME rxvm_jit_aot_rxtvm
                     COMMAND "${Python3_EXECUTABLE}" -B
                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.py"
-                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm> $<TARGET_FILE:rxvm_jit_orc>)
+                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm>
+                        $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>
+                        $<TARGET_FILE:rxvme> "${CMAKE_BINARY_DIR}/bin/crexx${CMAKE_EXECUTABLE_SUFFIX}")
             set_tests_properties(rxvm_jit_aot_rxtvm PROPERTIES
-                    LABELS "interpreter;jit;aot;regression" TIMEOUT 90)
+                    LABELS "interpreter;jit;aot;rxforge;regression" TIMEOUT 120)
             crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxtvm
-                    TARGETS rxas rxtvm rxvm_jit_orc)
+                    TARGETS rxtvm rxvme ${_rxforge_test_prep_targets})
             add_test(NAME rxvm_decimal_regression_pack_rxtvm
                     COMMAND "${Python3_EXECUTABLE}" -B
                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.py"
                         $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm> $<TARGET_FILE:rxvm_jit_orc>
-                        $<TARGET_FILE_DIR:db_decimal_dynamic>)
+                        $<TARGET_FILE_DIR:db_decimal_dynamic> $<TARGET_FILE:rxforge>)
             set_tests_properties(rxvm_decimal_regression_pack_rxtvm PROPERTIES
-                    LABELS "interpreter;decimal;jit;aot;regression" TIMEOUT 90)
+                    LABELS "interpreter;decimal;jit;aot;rxforge;regression" TIMEOUT 120)
             crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxtvm
-                    TARGETS rxas rxtvm rxvm_jit_orc db_decimal_dynamic
+                    TARGETS rxtvm ${_rxforge_test_prep_targets} db_decimal_dynamic
                             bcd370_decimal_dynamic dfp128_decimal_dynamic)
             add_test(NAME rxvm_copy_cow_and_bytecopy_rxtvm
                     COMMAND "${Python3_EXECUTABLE}" -B
                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.py"
                         $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxtvm>
-                        $<TARGET_FILE:rxvm_jit_orc>)
+                        $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
             set_tests_properties(rxvm_copy_cow_and_bytecopy_rxtvm PROPERTIES
-                    LABELS "interpreter;memory;rxas;jit;aot;regression" TIMEOUT 90)
+                    LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 120)
             crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxtvm
-                    TARGETS rxas rxdas rxtvm rxvm_jit_orc)
+                    TARGETS rxdas rxtvm ${_rxforge_test_prep_targets})
             add_test(NAME rxvm_safety_panics_rxtvm
                     COMMAND "${Python3_EXECUTABLE}" -B
                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_safety_panics.py"
-                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm> $<TARGET_FILE:rxvm_jit_orc>)
+                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm>
+                        $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
             set_tests_properties(rxvm_safety_panics_rxtvm PROPERTIES
-                    LABELS "interpreter;safety;jit;aot;regression" TIMEOUT 90)
+                    LABELS "interpreter;safety;jit;aot;rxforge;regression" TIMEOUT 120)
             crexx_register_test_prep_targets(TESTS rxvm_safety_panics_rxtvm
-                    TARGETS rxas rxtvm rxvm_jit_orc)
+                    TARGETS rxtvm ${_rxforge_test_prep_targets})
         endif()
     endif()
 else()
@@ -3422,13 +3540,17 @@ if(TARGET rxtvm)
     crexx_label_smoke_tests(rxvm_cli_input_failure_threaded PREP_TARGETS rxtvm)
 endif()
 if(_crexx_build_jit_orc AND BUILD_TESTING)
-    crexx_label_smoke_tests(rxvm_jit_aot_rxbvm PREP_TARGETS rxas rxbvm rxvm_jit_orc)
+    crexx_label_smoke_tests(rxvm_jit_aot_rxbvm
+            PREP_TARGETS rxbvm rxvme ${_rxforge_test_prep_targets})
     crexx_label_smoke_tests(rxvm_decimal_regression_pack_rxbvm
-            PREP_TARGETS rxas rxbvm rxvm_jit_orc db_decimal_dynamic)
+            PREP_TARGETS rxbvm ${_rxforge_test_prep_targets} db_decimal_dynamic
+                         bcd370_decimal_dynamic dfp128_decimal_dynamic)
     if(TARGET rxtvm)
-        crexx_label_smoke_tests(rxvm_jit_aot_rxtvm PREP_TARGETS rxas rxtvm rxvm_jit_orc)
+        crexx_label_smoke_tests(rxvm_jit_aot_rxtvm
+                PREP_TARGETS rxtvm rxvme ${_rxforge_test_prep_targets})
         crexx_label_smoke_tests(rxvm_decimal_regression_pack_rxtvm
-                PREP_TARGETS rxas rxtvm rxvm_jit_orc db_decimal_dynamic)
+                PREP_TARGETS rxtvm ${_rxforge_test_prep_targets} db_decimal_dynamic
+                             bcd370_decimal_dynamic dfp128_decimal_dynamic)
     endif()
 endif()
 if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
@@ -3456,9 +3578,9 @@ endif()
 crexx_finalize_directory_qa_tiers()
 
 # Published products owned by this component.
-crexx_install_targets(rxbvm rxseq rxvme rxbvme rxvml rxbvml rxvmref rxvmmemory rxpashim)
+crexx_install_targets(rxbvm rxforge rxseq rxvme rxbvme rxvml rxbvml rxvmref rxvmmemory rxpashim)
 if(TARGET rxlean)
-    crexx_install_targets(rxlean rxlean_lib)
+    crexx_install_targets(rxlean rxlean_lib rxlean_forge_lib)
 endif()
 if(TARGET rxtvm)
     crexx_install_targets(rxtvm)

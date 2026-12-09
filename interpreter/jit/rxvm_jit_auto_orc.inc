@@ -23,21 +23,23 @@ inline void auto_set_module_triple(llvm::Module &mod, const llvm::Triple &triple
 template <typename TargetT>
 auto auto_create_aot_tm_impl(const TargetT *target, const llvm::Triple &tt,
                              llvm::StringRef cpu, llvm::StringRef features,
-                             const llvm::TargetOptions &opts, AutoCgOptLevel ol, int)
+                             const llvm::TargetOptions &opts, llvm::Reloc::Model rm,
+                             AutoCgOptLevel ol, int)
     -> decltype(target->createTargetMachine(tt, cpu, features, opts,
-                                            llvm::Reloc::PIC_, llvm::CodeModel::Small, ol, false)) {
+                                            rm, llvm::CodeModel::Small, ol, false)) {
     return target->createTargetMachine(tt, cpu, features, opts,
-                                       llvm::Reloc::PIC_, llvm::CodeModel::Small, ol, /*JIT=*/false);
+                                       rm, llvm::CodeModel::Small, ol, /*JIT=*/false);
 }
 
 template <typename TargetT>
 auto auto_create_aot_tm_impl(const TargetT *target, const llvm::Triple &tt,
                              llvm::StringRef cpu, llvm::StringRef features,
-                             const llvm::TargetOptions &opts, AutoCgOptLevel ol, long)
+                             const llvm::TargetOptions &opts, llvm::Reloc::Model rm,
+                             AutoCgOptLevel ol, long)
     -> decltype(target->createTargetMachine(tt.str(), cpu, features, opts,
-                                            llvm::Reloc::PIC_, llvm::CodeModel::Small, ol, false)) {
+                                            rm, llvm::CodeModel::Small, ol, false)) {
     return target->createTargetMachine(tt.str(), cpu, features, opts,
-                                       llvm::Reloc::PIC_, llvm::CodeModel::Small, ol, /*JIT=*/false);
+                                       rm, llvm::CodeModel::Small, ol, /*JIT=*/false);
 }
 
 static std::unique_ptr<llvm::TargetMachine> create_aot_target_machine(
@@ -50,7 +52,23 @@ static std::unique_ptr<llvm::TargetMachine> create_aot_target_machine(
     llvm::TargetOptions aot_opts;
     std::string feat_str = host_jtmb.getFeatures().getString();
     return std::unique_ptr<llvm::TargetMachine>(
-        auto_create_aot_tm_impl(target, tt, host_jtmb.getCPU(), feat_str, aot_opts, opt_level, 0));
+        auto_create_aot_tm_impl(target, tt, host_jtmb.getCPU(), feat_str, aot_opts,
+                                llvm::Reloc::PIC_, opt_level, 0));
+}
+
+static std::unique_ptr<llvm::TargetMachine> create_wasm32_target_machine(
+        AutoCgOptLevel opt_level) {
+    if (!wasm32_target_ready()) return nullptr;
+    llvm::Triple tt("wasm32-unknown-emscripten");
+    std::string err;
+    const llvm::Target *target = llvm::TargetRegistry::lookupTarget("", tt, err);
+    if (!target) return nullptr;
+    llvm::TargetOptions wasm_opts;
+    return std::unique_ptr<llvm::TargetMachine>(
+        auto_create_aot_tm_impl(
+            target, tt, "generic",
+            "+bulk-memory,+mutable-globals,+nontrapping-fptoint,+sign-ext",
+            wasm_opts, llvm::Reloc::Static, opt_level, 0));
 }
 
 struct AutoJitSession {
@@ -186,7 +204,7 @@ static std::string compute_proc_cache_file(const AutoJitSession &session,
                                            bool use_fast_cg) {
     if (!batch.cache_dir || !*batch.cache_dir) return {};
     AutoHash128 h;
-    const uint32_t schema_ver = 12u;
+    const uint32_t schema_ver = 13u;
     h.pod(schema_ver);
     h.str(LLVM_VERSION_STRING);
     h.str(session.tm->getTargetTriple().str());
@@ -283,6 +301,31 @@ static std::string auto_proc_sym(uint32_t proc_id) {
     return "rxvm_auto_p_" + std::to_string(proc_id);
 }
 
+static_assert(offsetof(rxvm_auto_runtime_abi, pending) ==
+                  RXVM_AUTO_ABI_PTR_BASE_OFFSET + 0u * sizeof(void *),
+              "rxvm_auto_runtime_abi::pending slot");
+static_assert(offsetof(rxvm_auto_runtime_abi, omitted_arg_cell) ==
+                  RXVM_AUTO_ABI_PTR_BASE_OFFSET + 1u * sizeof(void *),
+              "rxvm_auto_runtime_abi::omitted_arg_cell slot");
+static_assert(offsetof(rxvm_auto_runtime_abi, proc_entries) ==
+                  RXVM_AUTO_ABI_PTR_BASE_OFFSET + 2u * sizeof(void *),
+              "rxvm_auto_runtime_abi::proc_entries slot");
+static_assert(offsetof(rxvm_auto_runtime_abi, warm_frames) ==
+                  RXVM_AUTO_ABI_PTR_BASE_OFFSET + (2u + 1u * RXVM_AUTO_MAX_PROCS) * sizeof(void *),
+              "rxvm_auto_runtime_abi::warm_frames slot");
+static_assert(offsetof(rxvm_auto_runtime_abi, fixed_slots) ==
+                  RXVM_AUTO_ABI_PTR_BASE_OFFSET + (2u + 2u * RXVM_AUTO_MAX_PROCS) * sizeof(void *),
+              "rxvm_auto_runtime_abi::fixed_slots slot");
+static_assert(offsetof(rxvm_auto_runtime_abi, proc_cpools) ==
+                  RXVM_AUTO_ABI_PTR_BASE_OFFSET + (2u + 3u * RXVM_AUTO_MAX_PROCS) * sizeof(void *),
+              "rxvm_auto_runtime_abi::proc_cpools slot");
+static_assert(offsetof(rxvm_auto_runtime_abi, memo_tables) ==
+                  RXVM_AUTO_ABI_PTR_BASE_OFFSET + (2u + 4u * RXVM_AUTO_MAX_PROCS) * sizeof(void *),
+              "rxvm_auto_runtime_abi::memo_tables slot");
+static_assert(offsetof(rxvm_auto_runtime_abi, extra_args) ==
+                  RXVM_AUTO_ABI_PTR_BASE_OFFSET + (2u + 5u * RXVM_AUTO_MAX_PROCS) * sizeof(void *),
+              "rxvm_auto_runtime_abi::extra_args slot");
+
 struct AutoProcLower {
     llvm::Module &mod;
     llvm::LLVMContext &ctx;
@@ -352,7 +395,8 @@ struct AutoProcLower {
           lay(*b.layout), desc(d), fn(f), batch_fns(fns), direct_callee_ok(direct_ok),
           aot_hidden(hidden),
           i8(ir.getInt8Ty()), i16(ir.getInt16Ty()), i32(ir.getInt32Ty()), i64(ir.getInt64Ty()),
-          word(ir.getIntNTy(static_cast<unsigned>(sizeof(size_t) * CHAR_BIT))),
+          word(ir.getIntNTy(static_cast<unsigned>(
+              (b.layout->ptr_size ? b.layout->ptr_size : static_cast<uint32_t>(sizeof(size_t))) * 8u))),
           f64(ir.getDoubleTy()),
           ptr(llvm::PointerType::getUnqual(ctx)),
           hot_branch(md.createBranchWeights(100000, 1)),
@@ -362,12 +406,35 @@ struct AutoProcLower {
     AutoProcLower(const AutoProcLower &) = delete;
     AutoProcLower &operator=(const AutoProcLower &) = delete;
 
+    size_t rt_ptr_slot_offset(size_t slot_idx) const {
+        const size_t psize = lay.ptr_size ? static_cast<size_t>(lay.ptr_size) : sizeof(void *);
+        return static_cast<size_t>(RXVM_AUTO_ABI_PTR_BASE_OFFSET) + slot_idx * psize;
+    }
+    size_t rt_off_pending() const { return rt_ptr_slot_offset(0u); }
+    size_t rt_off_omitted_arg_cell() const { return rt_ptr_slot_offset(1u); }
+    size_t rt_off_proc_entry(uint32_t id) const { return rt_ptr_slot_offset(2u + id); }
+    size_t rt_off_warm_frames(uint32_t id) const {
+        return rt_ptr_slot_offset(2u + 1u * static_cast<size_t>(RXVM_AUTO_MAX_PROCS) + id);
+    }
+    size_t rt_off_fixed_slots(uint32_t id) const {
+        return rt_ptr_slot_offset(2u + 2u * static_cast<size_t>(RXVM_AUTO_MAX_PROCS) + id);
+    }
+    size_t rt_off_proc_cpools(uint32_t id) const {
+        return rt_ptr_slot_offset(2u + 3u * static_cast<size_t>(RXVM_AUTO_MAX_PROCS) + id);
+    }
+    size_t rt_off_memo_tables(uint32_t id) const {
+        return rt_ptr_slot_offset(2u + 4u * static_cast<size_t>(RXVM_AUTO_MAX_PROCS) + id);
+    }
+    size_t rt_off_extra_arg(uint32_t k) const {
+        return rt_ptr_slot_offset(2u + 5u * static_cast<size_t>(RXVM_AUTO_MAX_PROCS) + k);
+    }
+
     llvm::BasicBlock *add_bb(const char *name) {
         return llvm::BasicBlock::Create(ctx, name, fn);
     }
 
     llvm::Value *byte_gep(llvm::Value *base, size_t offset) {
-        return ir.CreateConstInBoundsGEP1_64(i8, base, offset);
+        return ir.CreateInBoundsGEP(i8, base, llvm::ConstantInt::get(word, offset));
     }
 
     llvm::FunctionCallee ext_cb(const char *sym_name, llvm::FunctionType *fty) {
@@ -487,10 +554,13 @@ struct AutoProcLower {
     }
 
     void emit_poll(uint32_t pc) {
-        auto *pend_ptr = ir.CreateLoad(ptr, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, pending)));
-        auto *pend_ty = ir.getIntNTy(static_cast<unsigned>(sizeof(sig_atomic_t) * CHAR_BIT));
+        auto *pend_ptr = ir.CreateLoad(ptr, byte_gep(rt_arg, rt_off_pending()));
+        const unsigned pbits = lay.sig_atomic_bits
+            ? static_cast<unsigned>(lay.sig_atomic_bits)
+            : static_cast<unsigned>(sizeof(sig_atomic_t) * CHAR_BIT);
+        auto *pend_ty = ir.getIntNTy(pbits);
         auto *val = ir.CreateLoad(pend_ty, pend_ptr);
-        val->setAlignment(llvm::Align(alignof(sig_atomic_t)));
+        val->setAlignment(llvm::Align((pbits / 8u) ? (pbits / 8u) : 1u));
         val->setAtomic(llvm::AtomicOrdering::Monotonic);
         guard_true(ir.CreateICmpEQ(val, llvm::ConstantInt::get(pend_ty, 0)), pc);
     }
@@ -934,10 +1004,10 @@ struct AutoProcLower {
         auto *refp = ir.CreateLoad(ptr, byte_gep(cell, lay.ref_payload_offset));
         auto *natp = ir.CreateLoad(ptr, byte_gep(cell, lay.native_ops_offset));
         auto *dvp = ir.CreateLoad(ptr, byte_gep(cell, lay.decimal_value_offset));
-        auto *or_p = ir.CreateOr(ir.CreateOr(ir.CreatePtrToInt(refp, i64),
-                                             ir.CreatePtrToInt(natp, i64)),
-                                 ir.CreatePtrToInt(dvp, i64));
-        return ir.CreateICmpEQ(or_p, ir.getInt64(0));
+        auto *or_p = ir.CreateOr(ir.CreateOr(ir.CreatePtrToInt(refp, word),
+                                             ir.CreatePtrToInt(natp, word)),
+                                 ir.CreatePtrToInt(dvp, word));
+        return ir.CreateICmpEQ(or_p, llvm::ConstantInt::get(word, 0));
     }
 
     void emit_store_fast_dec(llvm::Value *cell, llvm::Value *exp16,
@@ -1231,29 +1301,26 @@ struct AutoProcLower {
             is_mc_bool = ir.CreateICmpNE(mc_ld, ir.getInt8(0));
         }
         if (proc_needs_fslots) {
-            auto *fp = ir.CreateLoad(ptr, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, fixed_slots) +
-                                                           static_cast<size_t>(desc.proc_id) * sizeof(void *)));
+            auto *fp = ir.CreateLoad(ptr, byte_gep(rt_arg, rt_off_fixed_slots(desc.proc_id)));
             fp->setMetadata(llvm::LLVMContext::MD_invariant_load, llvm::MDNode::get(ctx, {}));
             fslots_base_val = fp;
         }
         if (proc_needs_cpool) {
-            auto *cp = ir.CreateLoad(ptr, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, proc_cpools) +
-                                                           static_cast<size_t>(desc.proc_id) * sizeof(void *)));
+            auto *cp = ir.CreateLoad(ptr, byte_gep(rt_arg, rt_off_proc_cpools(desc.proc_id)));
             cp->setMetadata(llvm::LLVMContext::MD_invariant_load, llvm::MDNode::get(ctx, {}));
             cpool_base_val = cp;
         }
 
         const uint32_t max_formal = std::min<uint32_t>(desc.min_args, RXVM_AUTO_MAX_ARGS);
         const uint32_t req_args = std::min<uint32_t>(desc.min_written_args, max_formal);
-        auto *omitted_cell = ir.CreateLoad(ptr, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, omitted_arg_cell)));
+        auto *omitted_cell = ir.CreateLoad(ptr, byte_gep(rt_arg, rt_off_omitted_arg_cell()));
         llvm::Value *incoming_args[RXVM_AUTO_MAX_ARGS] = {};
         if (max_formal > 0) incoming_args[0] = fn->getArg(3);
         if (max_formal > 1) incoming_args[1] = fn->getArg(4);
         if (max_formal > 2) incoming_args[2] = fn->getArg(5);
         if (max_formal > 3) incoming_args[3] = fn->getArg(6);
         for (uint32_t k = 4; k < max_formal; ++k) {
-            incoming_args[k] = ir.CreateLoad(ptr, byte_gep(rt_arg,
-                offsetof(rxvm_auto_runtime_abi, extra_args) + static_cast<size_t>(k) * sizeof(void *)));
+            incoming_args[k] = ir.CreateLoad(ptr, byte_gep(rt_arg, rt_off_extra_arg(k)));
         }
 
         for (uint32_t r = 0; r < n_slots; ++r) {
@@ -1294,8 +1361,7 @@ struct AutoProcLower {
 
         /* VM-MEMO-01: Bytecode-proved pure/read-only adaptive memoization lookup */
         if (desc.memo_kind != AUTO_MEMO_NONE && desc.min_args >= 1 && desc.min_args <= 4) {
-            auto *mtbl = ir.CreateLoad(ptr, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, memo_tables) +
-                                                             static_cast<size_t>(desc.proc_id) * sizeof(void *)));
+            auto *mtbl = ir.CreateLoad(ptr, byte_gep(rt_arg, rt_off_memo_tables(desc.proc_id)));
             auto *chk_bb = add_bb("memo.chk");
             auto *probe_bb = add_bb("memo.probe");
             auto *hit_bb = add_bb("memo.hit");
@@ -1324,8 +1390,10 @@ struct AutoProcLower {
                 } else if (desc.param_kinds[k] == AUTO_PARAM_INT) {
                     ks[k] = ir.CreateLoad(i64, byte_gep(incoming_args[k], lay.int_offset));
                 } else {
-                    auto *p_int = ir.CreatePtrToInt(incoming_args[k], i64);
-                    auto *attr_p = ir.CreatePtrToInt(ir.CreateLoad(ptr, byte_gep(incoming_args[k], lay.attributes_offset)), i64);
+                    auto *p_int = ir.CreateZExtOrTrunc(ir.CreatePtrToInt(incoming_args[k], word), i64);
+                    auto *attr_p = ir.CreateZExtOrTrunc(
+                        ir.CreatePtrToInt(ir.CreateLoad(ptr, byte_gep(incoming_args[k], lay.attributes_offset)), word),
+                        i64);
                     ks[k] = ir.CreateXor(p_int, ir.CreateShl(attr_p, 1));
                 }
             }
@@ -1425,9 +1493,8 @@ struct AutoProcLower {
             guard_true(ir.CreateICmpULT(d, ir.getInt32(RXVM_AUTO_MAX_DEPTH)), desc.start_pc);
             ir.CreateStore(d, wf_depth_var);
 
-            auto *wf_row = ir.CreateLoad(ptr, byte_gep(rt_arg, offsetof(rxvm_auto_runtime_abi, warm_frames) +
-                                                               static_cast<size_t>(desc.proc_id) * sizeof(void *)));
-            auto *wf_slot = ir.CreateGEP(ptr, wf_row, ir.CreateZExt(d, i64));
+            auto *wf_row = ir.CreateLoad(ptr, byte_gep(rt_arg, rt_off_warm_frames(desc.proc_id)));
+            auto *wf_slot = ir.CreateGEP(ptr, wf_row, ir.CreateZExt(d, word));
             auto *cached_wf = ir.CreateLoad(ptr, wf_slot);
             auto *have_wf = add_bb("wf.have");
             auto *alloc_wf = add_bb("wf.alloc");
@@ -3394,8 +3461,7 @@ struct AutoProcLower {
                             }
                         }
                         for (uint32_t k = 4; k < load_win; ++k) {
-                            ir.CreateStore(cargs[k], byte_gep(rt_arg,
-                                offsetof(rxvm_auto_runtime_abi, extra_args) + static_cast<size_t>(k) * sizeof(void *)));
+                            ir.CreateStore(cargs[k], byte_gep(rt_arg, rt_off_extra_arg(k)));
                         }
                     }
 
@@ -3418,8 +3484,7 @@ struct AutoProcLower {
                         call_res = ir.CreateCall(ext_proc_fn(callee_id),
                             {rt_arg, callee_ret_cell, call_argc, cargs[0], cargs[1], cargs[2], cargs[3]});
                     } else if (callee_id < RXVM_AUTO_MAX_PROCS) {
-                        auto *ep = ir.CreateLoad(ptr, byte_gep(rt_arg,
-                            offsetof(rxvm_auto_runtime_abi, proc_entries) + static_cast<size_t>(callee_id) * sizeof(rxvm_auto_fn)));
+                        auto *ep = ir.CreateLoad(ptr, byte_gep(rt_arg, rt_off_proc_entry(callee_id)));
                         auto *fast_c = add_bb("call.jit");
                         auto *cold_c = add_bb("call.cold");
                         auto *join_c = add_bb("call.join");
@@ -3932,507 +3997,322 @@ int compile_auto_batch_impl(void *raw, const rxvm_auto_batch *batch, rxvm_auto_f
     return 1;
 }
 
-static bool write_raw_object_file(llvm::StringRef path, llvm::StringRef bytes) {
-    std::error_code ec;
-    llvm::raw_fd_ostream out(path, ec, llvm::sys::fs::OF_None);
-    if (ec) return false;
-    out.write(bytes.data(), bytes.size());
-    out.close();
-    return !out.has_error();
-}
-
-static std::unique_ptr<llvm::MemoryBuffer> emit_aot_manifest_object(
-        llvm::TargetMachine &aot_tm,
-        const rxvm_auto_aot_request &req) {
-    const rxvm_auto_batch &batch = *req.batch;
-    auto ctx = std::make_unique<llvm::LLVMContext>();
-    auto mod = std::make_unique<llvm::Module>("rxvm.aot_manifest", *ctx);
-    mod->setDataLayout(aot_tm.createDataLayout());
-    auto_set_module_triple(*mod, aot_tm.getTargetTriple());
-
-    llvm::IRBuilder<> ir(*ctx);
-    auto *i8 = ir.getInt8Ty();
-    auto *i32 = ir.getInt32Ty();
-    auto *i64 = ir.getInt64Ty();
-    auto *f64 = ir.getDoubleTy();
-    auto *void_ty = ir.getVoidTy();
-    auto *ptr = llvm::PointerType::getUnqual(*ctx);
-    const bool is_coff = aot_tm.getTargetTriple().isOSWindows();
-
-    auto *cb_arr_ty = llvm::ArrayType::get(ptr, RXVM_AUTO_CALLBACK_COUNT);
-    auto *cb_table = new llvm::GlobalVariable(
-        *mod, cb_arr_ty, false, llvm::GlobalValue::InternalLinkage,
-        llvm::ConstantAggregateZero::get(cb_arr_ty), "rxvm_aot_cb_table");
-    cb_table->setAlignment(llvm::Align(8));
-
-    struct CbSpec {
-        const char *name;
-        llvm::FunctionType *fty;
-    };
-    const CbSpec specs[RXVM_AUTO_CALLBACK_COUNT] = {
-        {"rxvm_auto_cb_acquire_warm_frame",
-         llvm::FunctionType::get(ptr, {ptr, i32, i32}, false)},
-        {"rxvm_auto_cb_release_warm_frame_slow",
-         llvm::FunctionType::get(void_ty, {ptr, ptr}, false)},
-        {"rxvm_auto_cb_exec_helper",
-         llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i64}, false)},
-        {"rxvm_auto_cb_store_boxed_return",
-         llvm::FunctionType::get(void_ty, {ptr, ptr, ptr, ptr}, false)},
-        {"rxvm_auto_cb_store_scalar_return",
-         llvm::FunctionType::get(void_ty, {ptr, i64}, false)},
-        {"rxvm_auto_cb_seq_const_slow",
-         llvm::FunctionType::get(i32, {ptr, ptr, i32}, false)},
-        {"rxvm_auto_cb_req_const_slow",
-         llvm::FunctionType::get(i32, {ptr, ptr, i32, i32}, false)},
-        {"rxvm_auto_cb_call_cold",
-         llvm::FunctionType::get(i64, {ptr, i32, i32, i32, ptr, i64, ptr, ptr, ptr, ptr}, false)},
-        {"rxvm_auto_cb_deopt_leaf",
-         llvm::FunctionType::get(ptr, {ptr, i32, i32, i32, ptr, i64, i32}, false)},
-        {"rxvm_auto_cb_deopt_caller",
-         llvm::FunctionType::get(ptr, {ptr, i32, i32, i32, i32, ptr, i64, i32}, false)},
-        {"rxvm_auto_cb_deopt_bind_return",
-         llvm::FunctionType::get(void_ty, {ptr, ptr, i32}, false)},
-        {"rxvm_auto_cb_null_reg",
-         llvm::FunctionType::get(void_ty, {ptr, ptr}, false)},
-        {"rxvm_auto_cb_load_const_str",
-         llvm::FunctionType::get(void_ty, {ptr, ptr, ptr}, false)},
-        {"rxvm_auto_cb_scopy_reg",
-         llvm::FunctionType::get(void_ty, {ptr, ptr, ptr}, false)},
-        {"rxvm_auto_cb_copy_reg",
-         llvm::FunctionType::get(void_ty, {ptr, i32, ptr, ptr}, false)},
-        {"rxvm_auto_cb_set_int_slow",
-         llvm::FunctionType::get(void_ty, {ptr, ptr, i64}, false)},
-        {"rxvm_auto_cb_minlink_grow",
-         llvm::FunctionType::get(ptr, {ptr, ptr, i64}, false)},
-        {"rxvm_auto_cb_store_float_return",
-         llvm::FunctionType::get(void_ty, {ptr, f64}, false)},
-        {"rxvm_auto_cb_set_float_slow",
-         llvm::FunctionType::get(void_ty, {ptr, ptr, f64}, false)},
-        {"rxvm_auto_cb_fmath",
-         llvm::FunctionType::get(f64, {i32, f64, f64}, false)},
-        {"rxvm_auto_cb_dcopy_reg",
-         llvm::FunctionType::get(void_ty, {ptr, ptr, ptr}, false)},
-        {"rxvm_auto_cb_dec_unary",
-         llvm::FunctionType::get(i32, {ptr, i32, ptr, ptr}, false)},
-        {"rxvm_auto_cb_dec_rrr",
-         llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false)},
-        {"rxvm_auto_cb_dec_lit",
-         llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false)},
-        {"rxvm_auto_cb_cow_detach_binary",
-         llvm::FunctionType::get(i32, {ptr}, false)},
-    };
-
-    for (unsigned idx = 0; idx < RXVM_AUTO_CALLBACK_COUNT; ++idx) {
-        auto *wfn = llvm::Function::Create(
-            specs[idx].fty, llvm::GlobalValue::ExternalLinkage, specs[idx].name, *mod);
-        if (!is_coff) wfn->setVisibility(llvm::GlobalValue::HiddenVisibility);
-        wfn->setDSOLocal(true);
-        auto *bb = llvm::BasicBlock::Create(*ctx, "entry", wfn);
-        ir.SetInsertPoint(bb);
-        auto *slot = ir.CreateConstInBoundsGEP2_32(cb_arr_ty, cb_table, 0, idx);
-        auto *target = ir.CreateLoad(ptr, slot);
-        std::vector<llvm::Value *> args;
-        args.reserve(wfn->arg_size());
-        for (auto &a : wfn->args()) args.push_back(&a);
-        auto *call = ir.CreateCall(specs[idx].fty, target, args);
-        if (specs[idx].fty->getReturnType()->isVoidTy()) {
-            ir.CreateRetVoid();
-        } else {
-            ir.CreateRet(call);
+static bool write_object_file_atomic(llvm::StringRef dest_path, llvm::StringRef bytes) {
+    if (dest_path.empty() || bytes.empty()) return false;
+    llvm::SmallString<256> parent_dir(dest_path);
+    llvm::sys::path::remove_filename(parent_dir);
+    if (!parent_dir.empty()) {
+        (void)llvm::sys::fs::create_directories(parent_dir);
+    }
+    llvm::SmallString<256> tmp_path;
+    int fd = -1;
+    if (llvm::sys::fs::createUniqueFile(llvm::Twine(dest_path) + ".tmp%%%%%%", fd, tmp_path)) {
+        return false;
+    }
+    bool ok = true;
+    {
+        llvm::raw_fd_ostream out(fd, /*shouldClose=*/true);
+        out.write(bytes.data(), bytes.size());
+        out.flush();
+        if (out.has_error()) {
+            ok = false;
+            out.clear_error();
         }
     }
+    if (!ok || llvm::sys::fs::rename(tmp_path, dest_path)) {
+        (void)llvm::sys::fs::remove(tmp_path);
+        return false;
+    }
+    return true;
+}
 
-    rxvm_native_bundle_header hdr{};
-    hdr.magic = RXVM_NATIVE_BUNDLE_MAGIC;
-    hdr.abi_version = RXVM_NATIVE_BUNDLE_ABI_VERSION;
-    hdr.runtime_abi_size = static_cast<uint32_t>(sizeof(rxvm_auto_runtime_abi));
-    hdr.catalogue_hash_lo = req.catalogue_hash_lo;
-    hdr.catalogue_hash_hi = req.catalogue_hash_hi;
-    hdr.total_proc_count = req.total_proc_count;
+int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
+    (void)raw;
+    if (!req || !req->batch || !req->batch->layout ||
+        !req->package_symbol || !*req->package_symbol ||
+        !req->output_object_path || !*req->output_object_path) {
+        return 0;
+    }
+    const rxvm_auto_batch &batch = *req->batch;
+    const AutoCgOptLevel cg_opt = auto_select_cg_opt(batch.opt_level <= 0 ? 0 : 2);
+
+    std::unique_ptr<llvm::TargetMachine> tm;
+    if (req->target_kind == RXVM_FORGE_TARGET_WASM32) {
+        tm = create_wasm32_target_machine(cg_opt);
+    } else {
+        if (!native_target_ready()) return 0;
+        auto host_jtmb = llvm::orc::JITTargetMachineBuilder::detectHost();
+        if (!host_jtmb) {
+            llvm::consumeError(host_jtmb.takeError());
+            return 0;
+        }
+        host_jtmb->setRelocationModel(llvm::Reloc::PIC_);
+        tm = create_aot_target_machine(*host_jtmb, cg_opt);
+    }
+    if (!tm) return 0;
+
+    std::vector<uint8_t> all_direct_ok(RXVM_AUTO_MAX_PROCS, 0);
+    for (uint32_t i = 0; i < batch.proc_count; ++i) {
+        const auto &d = batch.procs[i];
+        if (d.proc_id >= RXVM_AUTO_MAX_PROCS) return 0;
+        if (!d.has_explicit_deopt) all_direct_ok[d.proc_id] = 1u;
+    }
+
+    auto ctx = std::make_unique<llvm::LLVMContext>();
+    auto mod = std::make_unique<llvm::Module>(
+        std::string("rxvm.forge.") + req->package_symbol, *ctx);
+    mod->setDataLayout(tm->createDataLayout());
+    auto_set_module_triple(*mod, tm->getTargetTriple());
+
+    auto *ptr = llvm::PointerType::getUnqual(*ctx);
+    auto *fty = auto_fn_type(*ctx);
+    const std::string prefix = (req->sym_prefix && *req->sym_prefix)
+        ? std::string(req->sym_prefix)
+        : std::string(req->package_symbol);
+
+    std::vector<llvm::Function *> local_fns(RXVM_AUTO_MAX_PROCS, nullptr);
+    std::vector<rxvm_forge_proc_meta> proc_metas(batch.proc_count ? batch.proc_count : 1u);
+    std::vector<llvm::Constant *> fn_ptrs;
+    fn_ptrs.reserve(batch.proc_count ? batch.proc_count : 1u);
+    bool has_huge_proc = false;
+
+    for (uint32_t i = 0; i < batch.proc_count; ++i) {
+        const auto &d = batch.procs[i];
+        auto *mfn = llvm::Function::Create(
+            fty, llvm::GlobalValue::InternalLinkage,
+            prefix + "_p_" + std::to_string(d.proc_id), *mod);
+        const uint64_t comp = static_cast<uint64_t>(d.inst_count) *
+                              static_cast<uint64_t>(d.owned_locals + 4u);
+        if (d.inst_count > 1200u || comp > 180000u) {
+            mfn->addFnAttr(llvm::Attribute::NoInline);
+            has_huge_proc = true;
+        } else if (d.small_inlineable && !d.has_explicit_deopt) {
+            if (batch.opt_level == 1) {
+                mfn->addFnAttr(llvm::Attribute::AlwaysInline);
+            } else if (batch.opt_level >= 2) {
+                mfn->addFnAttr(llvm::Attribute::InlineHint);
+            }
+        }
+        local_fns[d.proc_id] = mfn;
+        fn_ptrs.push_back(mfn);
+
+        rxvm_forge_proc_meta pm{};
+        pm.proc_id = d.proc_id;
+        pm.start_pc = d.start_pc;
+        pm.inst_len = d.bytecode_span;
+        pm.needs_warm_frame = d.needs_warm_frame;
+        pm.has_explicit_deopt = d.has_explicit_deopt;
+        pm.memo_kind = d.memo_kind;
+        uint8_t has_fixed = 0u;
+        if (d.fixed_slot_ptrs) {
+            for (uint32_t r = 0; r < d.nominal_slots; ++r) {
+                if (d.fixed_slot_ptrs[r] != nullptr) { has_fixed = 1u; break; }
+            }
+        }
+        pm.has_fixed_slots = has_fixed;
+        pm.overrides_num_ctx = d.overrides_num_ctx;
+        proc_metas[i] = pm;
+    }
+    if (fn_ptrs.empty()) {
+        fn_ptrs.push_back(llvm::ConstantPointerNull::get(ptr));
+    }
+
+    for (uint32_t i = 0; i < batch.proc_count; ++i) {
+        const auto &d = batch.procs[i];
+        AutoProcLower lower(*mod, batch, d, local_fns[d.proc_id],
+                            local_fns.data(), all_direct_ok.data(), /*hidden=*/false);
+        lower.lower();
+    }
+
+    rxvm_forge_package_header hdr{};
+    hdr.magic = RXVM_FORGE_PACKAGE_MAGIC;
+    hdr.abi_version = RXVM_FORGE_ABI_VERSION;
+    hdr.module_count = req->module_count;
     hdr.compiled_proc_count = batch.proc_count;
+    hdr.flags = req->target_kind;
     hdr.layout = *batch.layout;
 
     auto *hdr_init = llvm::ConstantDataArray::get(
         *ctx, llvm::ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(&hdr), sizeof(hdr)));
     auto *hdr_gv = new llvm::GlobalVariable(
         *mod, hdr_init->getType(), true, llvm::GlobalValue::InternalLinkage,
-        hdr_init, "rxvm_aot_header");
+        hdr_init, prefix + "_hdr");
     hdr_gv->setAlignment(llvm::Align(8));
 
-    std::vector<rxvm_native_proc_meta> metas(batch.proc_count ? batch.proc_count : 1u);
-    std::vector<llvm::Constant *> fn_ptrs;
-    fn_ptrs.reserve(batch.proc_count ? batch.proc_count : 1u);
-    auto *p_fty = auto_fn_type(*ctx);
+    rxvm_forge_module_meta dummy_mod{};
+    const rxvm_forge_module_meta *mods_ptr =
+        (req->module_count && req->modules) ? req->modules : &dummy_mod;
+    const size_t mods_elems = (req->module_count && req->modules) ? req->module_count : 1u;
+    auto *mods_init = llvm::ConstantDataArray::get(
+        *ctx, llvm::ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(mods_ptr),
+                                      mods_elems * sizeof(rxvm_forge_module_meta)));
+    auto *mods_gv = new llvm::GlobalVariable(
+        *mod, mods_init->getType(), true, llvm::GlobalValue::InternalLinkage,
+        mods_init, prefix + "_mods");
+    mods_gv->setAlignment(llvm::Align(8));
 
-    for (uint32_t i = 0; i < batch.proc_count; ++i) {
-        const auto &d = batch.procs[i];
-        rxvm_native_proc_meta m{};
-        m.proc_id = d.proc_id;
-        m.start_pc = d.start_pc;
-        m.inst_len = d.bytecode_span;
-        m.needs_warm_frame = d.needs_warm_frame;
-        m.has_explicit_deopt = d.has_explicit_deopt;
-        m.memo_kind = d.memo_kind;
-        uint8_t has_fixed = 0;
-        if (d.fixed_slot_ptrs) {
-            for (uint32_t r = 0; r < d.nominal_slots; ++r) {
-                if (d.fixed_slot_ptrs[r] != nullptr) { has_fixed = 1; break; }
-            }
-        }
-        m.has_fixed_slots = has_fixed;
-        metas[i] = m;
-
-        auto *pfn = llvm::Function::Create(
-            p_fty, llvm::GlobalValue::ExternalLinkage, auto_proc_sym(d.proc_id), *mod);
-        if (!is_coff) pfn->setVisibility(llvm::GlobalValue::HiddenVisibility);
-        pfn->setDSOLocal(true);
-        fn_ptrs.push_back(pfn);
-    }
-    if (fn_ptrs.empty()) {
-        fn_ptrs.push_back(llvm::ConstantPointerNull::get(ptr));
-    }
-
-    auto *metas_init = llvm::ConstantDataArray::get(
-        *ctx, llvm::ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(metas.data()),
-                                      metas.size() * sizeof(rxvm_native_proc_meta)));
-    auto *metas_gv = new llvm::GlobalVariable(
-        *mod, metas_init->getType(), true, llvm::GlobalValue::InternalLinkage,
-        metas_init, "rxvm_aot_metas");
-    metas_gv->setAlignment(llvm::Align(8));
+    auto *procs_init = llvm::ConstantDataArray::get(
+        *ctx, llvm::ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(proc_metas.data()),
+                                      proc_metas.size() * sizeof(rxvm_forge_proc_meta)));
+    auto *procs_gv = new llvm::GlobalVariable(
+        *mod, procs_init->getType(), true, llvm::GlobalValue::InternalLinkage,
+        procs_init, prefix + "_procs");
+    procs_gv->setAlignment(llvm::Align(8));
 
     auto *fns_arr_ty = llvm::ArrayType::get(ptr, fn_ptrs.size());
     auto *fns_init = llvm::ConstantArray::get(fns_arr_ty, fn_ptrs);
     auto *fns_gv = new llvm::GlobalVariable(
         *mod, fns_arr_ty, true, llvm::GlobalValue::InternalLinkage,
-        fns_init, "rxvm_aot_fns");
+        fns_init, prefix + "_fns");
     fns_gv->setAlignment(llvm::Align(8));
 
-    auto *bundle_ty = llvm::StructType::get(*ctx, {ptr, ptr, ptr});
-    static_assert(sizeof(rxvm_native_bundle_v1) == 3 * sizeof(void *), "bundle descriptor size");
-    auto *bundle_init = llvm::ConstantStruct::get(bundle_ty, {hdr_gv, metas_gv, fns_gv});
-    auto *bundle_gv = new llvm::GlobalVariable(
-        *mod, bundle_ty, true, llvm::GlobalValue::InternalLinkage,
-        bundle_init, "rxvm_aot_bundle");
-    bundle_gv->setAlignment(llvm::Align(8));
-
-    auto *bind_fty = llvm::FunctionType::get(ptr, {ptr}, false);
-    auto *bind_fn = llvm::Function::Create(
-        bind_fty, llvm::GlobalValue::ExternalLinkage, RXVM_NATIVE_BUNDLE_SYMBOL, *mod);
-    bind_fn->setVisibility(llvm::GlobalValue::DefaultVisibility);
-    if (is_coff) bind_fn->setDLLStorageClass(llvm::GlobalValue::DLLExportStorageClass);
-    auto *bind_bb = llvm::BasicBlock::Create(*ctx, "entry", bind_fn);
-    ir.SetInsertPoint(bind_bb);
-    auto *in_cb = bind_fn->getArg(0);
-    for (unsigned idx = 0; idx < RXVM_AUTO_CALLBACK_COUNT; ++idx) {
-        auto *src_slot = ir.CreateConstInBoundsGEP1_64(ptr, in_cb, idx);
-        auto *val = ir.CreateLoad(ptr, src_slot);
-        auto *dst_slot = ir.CreateConstInBoundsGEP2_32(cb_arr_ty, cb_table, 0, idx);
-        ir.CreateStore(val, dst_slot);
+    llvm::Constant *rxbin_ptr_const = llvm::ConstantPointerNull::get(ptr);
+    size_t rxbin_len = 0u;
+    if (req->rxbin_data && req->rxbin_size > 0u) {
+        auto *bin_init = llvm::ConstantDataArray::get(
+            *ctx, llvm::ArrayRef<uint8_t>(req->rxbin_data, req->rxbin_size));
+        auto *bin_gv = new llvm::GlobalVariable(
+            *mod, bin_init->getType(), true, llvm::GlobalValue::InternalLinkage,
+            bin_init, prefix + "_rxbin");
+        bin_gv->setAlignment(llvm::Align(8));
+        rxbin_ptr_const = bin_gv;
+        rxbin_len = req->rxbin_size;
     }
-    ir.CreateRet(bundle_gv);
 
-    if (llvm::verifyModule(*mod, &llvm::errs())) return nullptr;
-    llvm::orc::SimpleCompiler compiler(aot_tm);
-    return unwrap_compiled_obj(compiler(*mod));
+    const unsigned ptr_bits = (batch.layout->ptr_size ? batch.layout->ptr_size : 8u) * 8u;
+    auto *word_ty = llvm::IntegerType::get(*ctx, ptr_bits);
+    auto *pkg_ty = llvm::StructType::get(*ctx, {ptr, ptr, ptr, ptr, ptr, word_ty});
+    auto *pkg_init = llvm::ConstantStruct::get(
+        pkg_ty, {hdr_gv, mods_gv, procs_gv, fns_gv, rxbin_ptr_const,
+                 llvm::ConstantInt::get(word_ty, rxbin_len)});
+    auto *pkg_gv = new llvm::GlobalVariable(
+        *mod, pkg_ty, true, llvm::GlobalValue::ExternalLinkage,
+        pkg_init, req->package_symbol);
+    pkg_gv->setVisibility(llvm::GlobalValue::DefaultVisibility);
+    pkg_gv->setAlignment(llvm::Align(batch.layout->ptr_size ? batch.layout->ptr_size : 8u));
+
+    if (req->emit_main_entry) {
+        auto *i32 = llvm::Type::getInt32Ty(*ctx);
+        std::vector<llvm::Constant *> all_pkgs;
+        all_pkgs.reserve(1u + req->extra_pkg_count);
+        all_pkgs.push_back(pkg_gv);
+        for (uint32_t k = 0; k < req->extra_pkg_count; ++k) {
+            if (!req->extra_pkg_symbols || !req->extra_pkg_symbols[k] ||
+                !*req->extra_pkg_symbols[k]) {
+                return 0;
+            }
+            llvm::GlobalVariable *ext_gv = mod->getNamedGlobal(req->extra_pkg_symbols[k]);
+            if (!ext_gv) {
+                ext_gv = new llvm::GlobalVariable(
+                    *mod, pkg_ty, true, llvm::GlobalValue::ExternalLinkage,
+                    nullptr, req->extra_pkg_symbols[k]);
+                ext_gv->setAlignment(
+                    llvm::Align(batch.layout->ptr_size ? batch.layout->ptr_size : 8u));
+            }
+            all_pkgs.push_back(ext_gv);
+        }
+        auto *pkgs_arr_ty = llvm::ArrayType::get(ptr, all_pkgs.size());
+        auto *pkgs_init = llvm::ConstantArray::get(pkgs_arr_ty, all_pkgs);
+        auto *pkgs_gv = new llvm::GlobalVariable(
+            *mod, pkgs_arr_ty, true, llvm::GlobalValue::InternalLinkage,
+            pkgs_init, prefix + "_entry_pkgs");
+        pkgs_gv->setAlignment(llvm::Align(batch.layout->ptr_size ? batch.layout->ptr_size : 8u));
+
+        const char *main_sym = (req->target_kind == RXVM_FORGE_TARGET_WASM32)
+            ? "__main_argc_argv"
+            : "main";
+        auto *main_fty = llvm::FunctionType::get(i32, {i32, ptr}, false);
+        auto *main_fn = llvm::Function::Create(
+            main_fty, llvm::GlobalValue::ExternalLinkage, main_sym, *mod);
+        main_fn->setVisibility(llvm::GlobalValue::DefaultVisibility);
+
+        auto *entry_fty = llvm::FunctionType::get(i32, {i32, ptr, i32, ptr}, false);
+        auto entry_callee = mod->getOrInsertFunction("rxvm_forge_entry_main", entry_fty);
+
+        llvm::IRBuilder<> main_ir(*ctx);
+        auto *main_bb = llvm::BasicBlock::Create(*ctx, "entry", main_fn);
+        main_ir.SetInsertPoint(main_bb);
+        auto *rc_val = main_ir.CreateCall(
+            entry_callee,
+            {main_fn->getArg(0),
+             main_fn->getArg(1),
+             llvm::ConstantInt::get(i32, static_cast<uint32_t>(all_pkgs.size())),
+             pkgs_gv});
+        main_ir.CreateRet(rc_val);
+    }
+
+    if (llvm::verifyModule(*mod, &llvm::errs())) {
+        return 0;
+    }
+
+    int eff_opt = batch.opt_level;
+    if (has_huge_proc && eff_opt > 1) eff_opt = 1;
+    optimize_auto_module(*mod, tm.get(), eff_opt);
+
+    llvm::orc::SimpleCompiler compiler(*tm);
+    std::unique_ptr<llvm::MemoryBuffer> obj_buf = unwrap_compiled_obj(compiler(*mod));
+    if (!obj_buf || obj_buf->getBufferSize() == 0) {
+        return 0;
+    }
+    return write_object_file_atomic(req->output_object_path, obj_buf->getBuffer()) ? 1 : 0;
 }
 
-int emit_aot_bundle_impl(void *raw, const rxvm_auto_aot_request *req) {
-    if (!raw || !req || !req->batch || !req->batch->layout || !req->batch->callbacks ||
-        !req->output_path || !*req->output_path) {
+int write_static_archive_impl(const char *archive_path,
+                              uint32_t member_count,
+                              const char *const *object_paths,
+                              uint32_t target_kind) {
+    if (!archive_path || !*archive_path || member_count == 0u || !object_paths) {
         return 0;
     }
-    auto *session = static_cast<AutoJitSession *>(raw);
-    const rxvm_auto_batch &batch = *req->batch;
+    llvm::SmallString<256> parent_dir(archive_path);
+    llvm::sys::path::remove_filename(parent_dir);
+    if (!parent_dir.empty()) {
+        (void)llvm::sys::fs::create_directories(parent_dir);
+    }
 
-    std::vector<const rxvm_auto_proc_desc *> leaf_map(RXVM_AUTO_MAX_PROCS, nullptr);
-    std::vector<uint8_t> all_direct_ok(RXVM_AUTO_MAX_PROCS, 0);
-    for (uint32_t i = 0; i < batch.proc_count; ++i) {
-        const auto &d = batch.procs[i];
-        if (d.proc_id >= RXVM_AUTO_MAX_PROCS) return 0;
-        if (!d.has_explicit_deopt) all_direct_ok[d.proc_id] = 1u;
-        if (d.small_inlineable && !d.has_explicit_deopt) {
-            leaf_map[d.proc_id] = &d;
+    std::vector<llvm::NewArchiveMember> members;
+    members.reserve(member_count);
+    for (uint32_t i = 0; i < member_count; ++i) {
+        if (!object_paths[i] || !*object_paths[i]) return 0;
+        auto m_exp = llvm::NewArchiveMember::getFile(object_paths[i], /*Deterministic=*/true);
+        if (!m_exp) {
+            llvm::consumeError(m_exp.takeError());
+            return 0;
         }
+        m_exp->MemberName = llvm::sys::path::filename(m_exp->MemberName);
+        members.push_back(std::move(*m_exp));
     }
 
-    llvm::SmallString<256> tmp_dir;
-    if (llvm::sys::fs::createUniqueDirectory("crexx-aot", tmp_dir)) {
-        return 0;
-    }
+    llvm::object::Archive::Kind kind = (target_kind == RXVM_FORGE_TARGET_WASM32)
+        ? llvm::object::Archive::K_GNU
+        : members[0].detectKindFromObject();
 
-    std::vector<std::string> obj_files;
-    auto cleanup_tmp = [&]() {
-        for (const auto &f : obj_files) {
-            (void)llvm::sys::fs::remove(f);
-        }
-        (void)llvm::sys::fs::remove(tmp_dir);
-    };
-
-    constexpr uint32_t kChunkProcs = 24u;
-    struct AotChunk {
-        uint32_t base;
-        uint32_t end;
-        bool solo_fast;
-    };
-    std::vector<AotChunk> chunks;
-    for (uint32_t base = 0; base < batch.proc_count; ) {
-        const auto &first = batch.procs[base];
-        const uint64_t first_comp = static_cast<uint64_t>(first.inst_count) *
-                                    static_cast<uint64_t>(first.owned_locals + 4u);
-        const bool solo_fast = (first.inst_count > 900u || first_comp > 140000u) &&
-                               session->tm_fast != nullptr;
-
-        uint32_t end = base + 1u;
-        if (!solo_fast) {
-            while (end < batch.proc_count && (end - base) < kChunkProcs) {
-                const auto &cand = batch.procs[end];
-                const uint64_t ccomp = static_cast<uint64_t>(cand.inst_count) *
-                                       static_cast<uint64_t>(cand.owned_locals + 4u);
-                if (cand.inst_count > 900u || ccomp > 140000u) break;
-                end++;
-            }
-        }
-        chunks.push_back({base, end, solo_fast});
-        base = end;
-    }
-
-    auto host_jtmb = llvm::orc::JITTargetMachineBuilder::detectHost();
-    if (!host_jtmb) {
-        llvm::consumeError(host_jtmb.takeError());
-        cleanup_tmp();
-        return 0;
-    }
-    host_jtmb->setRelocationModel(llvm::Reloc::PIC_);
-
-    obj_files.resize(chunks.size());
-    for (size_t ci = 0; ci < chunks.size(); ++ci) {
-        obj_files[ci] = (llvm::Twine(tmp_dir) + "/chunk_" + llvm::Twine(ci) + ".o").str();
-    }
-
-    std::atomic<size_t> next_chunk{0};
-    std::atomic<bool> chunk_failed{false};
-
-    auto compile_worker = [&]() {
-        std::unique_ptr<llvm::TargetMachine> w_tm =
-            create_aot_target_machine(*host_jtmb, auto_select_cg_opt(session->cg_opt));
-        std::unique_ptr<llvm::TargetMachine> w_tm_fast =
-            create_aot_target_machine(*host_jtmb, AutoCgOptLevel::None);
-        if (!w_tm || !w_tm_fast) {
-            chunk_failed.store(true, std::memory_order_relaxed);
-            return;
-        }
-        llvm::orc::SimpleCompiler w_compiler(*w_tm);
-        llvm::orc::SimpleCompiler w_fast_compiler(*w_tm_fast);
-        std::vector<llvm::Function *> local_fns(RXVM_AUTO_MAX_PROCS, nullptr);
-
-        for (;;) {
-            if (chunk_failed.load(std::memory_order_relaxed)) return;
-            size_t ci = next_chunk.fetch_add(1u, std::memory_order_relaxed);
-            if (ci >= chunks.size()) return;
-
-            const uint32_t base = chunks[ci].base;
-            const uint32_t end = chunks[ci].end;
-            const bool solo_fast = chunks[ci].solo_fast;
-
-            auto ctx = std::make_unique<llvm::LLVMContext>();
-            auto module = std::make_unique<llvm::Module>(
-                "rxvm.aot_chunk_" + std::to_string(ci), *ctx);
-            module->setDataLayout(w_tm->createDataLayout());
-            auto_set_module_triple(*module, w_tm->getTargetTriple());
-            auto *fty = auto_fn_type(*ctx);
-
-            const bool is_coff = w_tm->getTargetTriple().isOSWindows();
-            std::vector<const rxvm_auto_proc_desc *> chunk_leaves;
-            for (uint32_t i = base; i < end; ++i) {
-                const auto &d = batch.procs[i];
-                auto *mfn = llvm::Function::Create(
-                    fty, llvm::Function::ExternalLinkage, auto_proc_sym(d.proc_id), *module);
-                if (!is_coff) mfn->setVisibility(llvm::GlobalValue::HiddenVisibility);
-                mfn->setDSOLocal(true);
-                local_fns[d.proc_id] = mfn;
-            }
-            for (uint32_t i = base; i < end; ++i) {
-                const auto &d = batch.procs[i];
-                for (uint32_t k = 0; k < d.inst_count; ++k) {
-                    const auto &ins = d.insts[k];
-                    if (ins.op == AUTO_OP_CALL_DIRECT && ins.aux < RXVM_AUTO_MAX_PROCS &&
-                        leaf_map[ins.aux] != nullptr && local_fns[ins.aux] == nullptr) {
-                        const auto *lf = leaf_map[ins.aux];
-                        auto *lfn = llvm::Function::Create(
-                            fty, llvm::Function::InternalLinkage,
-                            "rxvm_auto_inl_" + std::to_string(lf->proc_id), *module);
-                        lfn->addFnAttr(llvm::Attribute::AlwaysInline);
-                        local_fns[lf->proc_id] = lfn;
-                        chunk_leaves.push_back(lf);
-                    }
-                }
-            }
-            for (uint32_t i = base; i < end; ++i) {
-                const auto &d = batch.procs[i];
-                if (leaf_map[d.proc_id] != nullptr) {
-                    local_fns[d.proc_id]->addFnAttr(llvm::Attribute::InlineHint);
-                }
-            }
-
-            for (uint32_t i = base; i < end; ++i) {
-                const auto &d = batch.procs[i];
-                AutoProcLower lower(*module, batch, d, local_fns[d.proc_id],
-                                    local_fns.data(), all_direct_ok.data(), !is_coff);
-                lower.lower();
-            }
-            for (const auto *lf : chunk_leaves) {
-                AutoProcLower llower(*module, batch, *lf, local_fns[lf->proc_id],
-                                     local_fns.data(), all_direct_ok.data(), !is_coff);
-                llower.lower();
-            }
-
-            for (uint32_t i = base; i < end; ++i) local_fns[batch.procs[i].proc_id] = nullptr;
-            for (const auto *lf : chunk_leaves) local_fns[lf->proc_id] = nullptr;
-
-            if (llvm::verifyModule(*module, &llvm::errs())) {
-                chunk_failed.store(true, std::memory_order_relaxed);
-                return;
-            }
-            if (solo_fast) {
-                optimize_auto_module(*module, w_tm_fast.get(), batch.opt_level > 0 ? 1 : 0);
-            } else {
-                optimize_auto_module(*module, w_tm.get(), batch.opt_level);
-            }
-
-            std::unique_ptr<llvm::MemoryBuffer> obj_buf =
-                unwrap_compiled_obj(solo_fast ? w_fast_compiler(*module) : w_compiler(*module));
-            if (!obj_buf || obj_buf->getBufferSize() == 0 ||
-                !write_raw_object_file(obj_files[ci], obj_buf->getBuffer())) {
-                chunk_failed.store(true, std::memory_order_relaxed);
-                return;
-            }
-        }
-    };
-
-    unsigned hw = std::thread::hardware_concurrency();
-    if (hw == 0u) hw = 4u;
-    unsigned n_workers = static_cast<unsigned>(chunks.size());
-    if (n_workers > hw) n_workers = hw;
-    if (n_workers > 8u) n_workers = 8u;
-
-    if (n_workers <= 1u) {
-        if (!chunks.empty()) compile_worker();
-    } else {
-        std::vector<std::thread> workers;
-        workers.reserve(n_workers - 1u);
-        for (unsigned w = 1u; w < n_workers; ++w) {
-            workers.emplace_back(compile_worker);
-        }
-        compile_worker();
-        for (auto &th : workers) th.join();
-    }
-
-    if (chunk_failed.load(std::memory_order_relaxed)) {
-        cleanup_tmp();
-        return 0;
-    }
-
-    std::unique_ptr<llvm::TargetMachine> manifest_tm =
-        create_aot_target_machine(*host_jtmb, auto_select_cg_opt(session->cg_opt));
-    if (!manifest_tm) {
-        cleanup_tmp();
-        return 0;
-    }
-    auto manifest_buf = emit_aot_manifest_object(*manifest_tm, *req);
-    if (!manifest_buf || manifest_buf->getBufferSize() == 0) {
-        cleanup_tmp();
-        return 0;
-    }
-    std::string manifest_path = (llvm::Twine(tmp_dir) + "/manifest.o").str();
-    if (!write_raw_object_file(manifest_path, manifest_buf->getBuffer())) {
-        cleanup_tmp();
-        return 0;
-    }
-    obj_files.push_back(std::move(manifest_path));
-
-    const char *driver = (req->cc_driver && *req->cc_driver) ? req->cc_driver : "cc";
-    llvm::ErrorOr<std::string> cc_exe = llvm::sys::findProgramByName(driver);
-#if defined(_WIN32)
-    if (!cc_exe) cc_exe = llvm::sys::findProgramByName("cl");
-    if (!cc_exe) cc_exe = llvm::sys::findProgramByName("clang");
-    if (!cc_exe) cc_exe = llvm::sys::findProgramByName("gcc");
-#else
-    if (!cc_exe) cc_exe = llvm::sys::findProgramByName("cc");
-    if (!cc_exe) cc_exe = llvm::sys::findProgramByName("clang");
-    if (!cc_exe) cc_exe = llvm::sys::findProgramByName("gcc");
-#endif
-    if (!cc_exe) {
-        llvm::errs() << "ERROR: unable to locate C linker driver (" << driver << ")\n";
-        cleanup_tmp();
-        return 0;
-    }
-
-    const bool is_msvc_cl = [&]() {
-        llvm::StringRef bn = llvm::sys::path::filename(*cc_exe);
-        return bn.equals_insensitive("cl") || bn.equals_insensitive("cl.exe");
-    }();
-
-    llvm::SmallString<256> tmp_out;
-    int tmp_fd = -1;
-    llvm::Twine tmp_tpl = is_msvc_cl
-        ? (llvm::Twine(req->output_path) + ".tmp%%%%%%.dll")
-        : (llvm::Twine(req->output_path) + ".tmp%%%%%%");
-    if (llvm::sys::fs::createUniqueFile(tmp_tpl, tmp_fd, tmp_out)) {
-        cleanup_tmp();
+    llvm::SmallString<256> tmp_arc;
+    int fd = -1;
+    if (llvm::sys::fs::createUniqueFile(llvm::Twine(archive_path) + ".tmp%%%%%%", fd, tmp_arc)) {
         return 0;
     }
     {
-        llvm::raw_fd_ostream close_tmp(tmp_fd, true);
+        llvm::raw_fd_ostream close_fd(fd, /*shouldClose=*/true);
     }
 
-    std::string tmp_out_str = std::string(tmp_out.str());
-    std::string fe_arg = "/Fe:" + tmp_out_str;
-    std::string imp_path = tmp_out_str + ".lib";
-    std::string exp_path = tmp_out_str + ".exp";
-    std::string imp_arg = "/IMPLIB:" + imp_path;
-
-    std::vector<llvm::StringRef> link_args;
-    link_args.push_back(*cc_exe);
-    if (is_msvc_cl) {
-        link_args.push_back("/nologo");
-        link_args.push_back("/LD");
-        link_args.push_back(fe_arg);
-        for (const auto &of : obj_files) link_args.push_back(of);
-        link_args.push_back("/link");
-        link_args.push_back(imp_arg);
-    } else {
-        link_args.push_back("-shared");
-        if (host_jtmb->getTargetTriple().isOSDarwin()) {
-            if (host_jtmb->getTargetTriple().getArch() == llvm::Triple::x86_64) {
-                link_args.push_back("-arch");
-                link_args.push_back("x86_64");
-            } else if (host_jtmb->getTargetTriple().getArch() == llvm::Triple::aarch64) {
-                link_args.push_back("-arch");
-                link_args.push_back("arm64");
-            }
-        }
-#if defined(__linux__)
-        link_args.push_back("-Wl,--no-undefined");
+#if LLVM_VERSION_MAJOR >= 18
+    llvm::Error err = llvm::writeArchive(
+        tmp_arc, members, llvm::SymtabWritingMode::NormalSymtab,
+        kind, /*Deterministic=*/true, /*Thin=*/false);
+#else
+    llvm::Error err = llvm::writeArchive(
+        tmp_arc, members, /*WriteSymtab=*/true,
+        kind, /*Deterministic=*/true, /*Thin=*/false);
 #endif
-        link_args.push_back("-o");
-        link_args.push_back(tmp_out_str);
-        for (const auto &of : obj_files) link_args.push_back(of);
-    }
-
-    std::string err_msg;
-    int rc = llvm::sys::ExecuteAndWait(*cc_exe, link_args, std::nullopt, {}, 0, 0, &err_msg);
-    cleanup_tmp();
-    if (is_msvc_cl) {
-        (void)llvm::sys::fs::remove(imp_path);
-        (void)llvm::sys::fs::remove(exp_path);
-    }
-    if (rc != 0) {
-        (void)llvm::sys::fs::remove(tmp_out_str);
-        if (!err_msg.empty()) llvm::errs() << "ERROR: AOT link failed: " << err_msg << "\n";
+    if (err) {
+        llvm::errs() << "ERROR: rxforge archive write failed: "
+                     << llvm::toString(std::move(err)) << "\n";
+        (void)llvm::sys::fs::remove(tmp_arc);
         return 0;
     }
-    if (llvm::sys::fs::rename(tmp_out_str, req->output_path)) {
-        (void)llvm::sys::fs::remove(tmp_out_str);
+    if (llvm::sys::fs::rename(tmp_arc, archive_path)) {
+        (void)llvm::sys::fs::remove(tmp_arc);
         return 0;
     }
     return 1;

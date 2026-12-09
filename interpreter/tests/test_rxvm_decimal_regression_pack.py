@@ -6,11 +6,11 @@ Verifies exact known results (independently derived from Mike Cowlishaw's Genera
 Arithmetic specification, IEEE 754-2008/2019, Kahan's Paranoia guard/cancellation identities,
 Knuth TAOCP Vol. 2 Sec. 4.3.1 Base-10^18 Algorithm D boundaries, and ANSI X3.274 REXX numeric
 inheritance) identically across:
-  1. Pure interpreter (--no-jit --no-native)
+  1. Pure interpreter (--no-jit)
   2. Live automatic LLVM ORC JIT (--jit, CREXX_RXVM_JIT_HOT_THRESHOLD=1)
-  3. Precompiled .rxnative AOT sidecar (--compile-aot, zero runtime JIT batches)
-  4. External ABI-3 plugin fallback (-p rxvm_db_decimal) on a precompiled
-     .rxnative bundle, proving rt->is_builtin_mc == 0 routes inline fast-decimal diamonds
+  3. Standalone rxforge zero-LLVM native executable (zero runtime JIT batches)
+  4. External ABI-3 plugin fallback (--p rxvm_db_decimal) on a forged
+     rxforge executable, proving rt->is_builtin_mc == 0 routes inline fast-decimal diamonds
      cleanly to the dynamic plugin.
 """
 
@@ -381,7 +381,7 @@ s4_done:
 
 /* ---------------------------------------------------------------------------
  * Section 5: Catchable decimal signals across hot JIT/AOT deoptimization.
- *            Inner kernels have no entry sigbr so --compile-aot compiles them
+ *            Inner kernels have no entry sigbr so rxforge compiles them
  *            into native code and tests genuine AOT/JIT signal deopt + unwind.
  * --------------------------------------------------------------------------- */
 hot_div_zero_kernel() .locals=5
@@ -508,8 +508,8 @@ EXPECTED_LINES = [
     "S5|dz=84|dtoi=70|cpow=224",
 ]
 
-# Standalone Tier-1 decimal kernel to prove precompiled .rxnative bundles fall back cleanly
-# when launched under an external ABI-3 decimal plugin (-p rxvm_db_decimal).
+# Standalone Tier-1 decimal kernel to prove forged rxforge executables fall back cleanly
+# when launched under an external ABI-3 decimal plugin (--p rxvm_db_decimal).
 DB_FALLBACK_RXAS = """\
 .globals=0
 
@@ -585,9 +585,16 @@ def assemble(rxas: Path, out_stem: Path, source_text: str, env: dict[str, str]) 
 def main() -> None:
     rxas, vm, backend = (Path(p).resolve() for p in sys.argv[1:4])
     db_plugin_dir = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
+    exe_suf = ".exe" if os.name == "nt" else ""
+    rxforge = (
+        Path(sys.argv[5]).resolve()
+        if len(sys.argv) > 5
+        else (vm.parent / f"rxforge{exe_suf}").resolve()
+    )
     require(rxas.is_file(), f"missing rxas: {rxas}")
     require(vm.is_file(), f"missing vm: {vm}")
     require(backend.is_file(), f"missing backend: {backend}")
+    require(rxforge.is_file(), f"missing rxforge: {rxforge}")
 
     base_env = {
         k: v
@@ -604,7 +611,7 @@ def main() -> None:
         rxbin = assemble(rxas, stem, DECIMAL_REGRESSION_RXAS, base_env)
 
         # 1. Pure interpreter verification against independently derived GDA/IEEE/Kahan oracle
-        interp = run_cmd([vm, "--no-jit", "--no-native", stem], base_env)
+        interp = run_cmd([vm, "--no-jit", "--no-autoload", stem], base_env)
         require(interp.returncode == 0, f"interpreter run failed:\n{interp.stdout}\n{interp.stderr}")
         got_lines = [ln.strip() for ln in interp.stdout.strip().splitlines()]
         require(
@@ -620,7 +627,7 @@ def main() -> None:
             CREXX_RXVM_JIT_CACHE=str(cache_dir),
             CREXX_RXVM_JIT_AUTO_STATS="1",
         )
-        jit_run = run_cmd([vm, "--jit", stem], jit_env)
+        jit_run = run_cmd([vm, "--jit", "--no-autoload", stem], jit_env)
         require(
             jit_run.returncode == 0 and jit_run.stdout == interp.stdout,
             f"--jit output diverged from independent oracle:\nstdout={jit_run.stdout}\nstderr={jit_run.stderr}",
@@ -629,49 +636,49 @@ def main() -> None:
         require(int(jit_stats.get("procs", "0")) >= 7, f"expected >=7 JIT procs:\n{jit_run.stderr}")
         require(int(jit_stats.get("root_calls", "0")) > 0, f"expected native root_calls:\n{jit_run.stderr}")
 
-        # 3. Precompiled .rxnative AOT sidecar execution (0 runtime JIT batches)
+        # 3. Standalone zero-LLVM rxforge executable (0 runtime JIT batches)
         aot_env = dict(base_env, CREXX_RXVM_JIT_AUTO_STATS="1")
-        aot_build = run_cmd([vm, "--compile-aot", rxbin], aot_env)
-        require(aot_build.returncode == 0, f"--compile-aot failed:\n{aot_build.stderr}")
-        sidecar = stem.with_suffix(".rxnative")
-        require(sidecar.is_file() and sidecar.stat().st_size > 0, "missing .rxnative sidecar")
+        dec_exe = work / f"dec_pack_forged{exe_suf}"
+        aot_build = run_cmd([rxforge, "-o", dec_exe, rxbin], aot_env)
+        require(aot_build.returncode == 0 and dec_exe.is_file(), f"rxforge failed:\n{aot_build.stderr}")
 
-        aot_run = run_cmd([vm, stem], aot_env)
+        aot_run = run_cmd([dec_exe], aot_env)
         require(
             aot_run.returncode == 0 and aot_run.stdout == interp.stdout,
-            f".rxnative AOT output diverged from independent oracle:\nstdout={aot_run.stdout}\nstderr={aot_run.stderr}",
+            f"rxforge executable output diverged from independent oracle:\nstdout={aot_run.stdout}\nstderr={aot_run.stderr}",
         )
         aot_stats = parse_stats(aot_run.stderr)
         require(int(aot_stats.get("aot_procs", "0")) >= 11, f"expected >=11 AOT procs:\n{aot_run.stderr}")
         require(int(aot_stats.get("deopts", "0")) == 3, f"expected 3 AOT signal deopts:\n{aot_run.stderr}")
         require(int(aot_stats.get("batches", "99")) == 0, f"expected 0 runtime batches:\n{aot_run.stderr}")
 
-        # 4. External db_decimal plugin fallback (-p rxvm_db_decimal) on a precompiled .rxnative bundle
+        # 4. External db_decimal plugin fallback (--p rxvm_db_decimal) on a forged executable
         eff_plugin_dir = db_plugin_dir if (db_plugin_dir and db_plugin_dir.is_dir()) else vm.parent
         db_candidates = list(eff_plugin_dir.glob("*rxvm_db_decimal*"))
         require(len(db_candidates) > 0, f"expected rxvm_db_decimal dynamic plugin in {eff_plugin_dir}")
         db_stem = work / "db_fallback"
         db_rxbin = assemble(rxas, db_stem, DB_FALLBACK_RXAS, base_env)
-        db_aot = run_cmd([vm, "--compile-aot", db_rxbin], base_env)
-        require(db_aot.returncode == 0, f"db_fallback --compile-aot failed:\n{db_aot.stderr}")
+        db_exe = work / f"db_fallback_forged{exe_suf}"
+        db_aot = run_cmd([rxforge, "-o", db_exe, db_rxbin], base_env)
+        require(db_aot.returncode == 0 and db_exe.is_file(), f"db_fallback rxforge failed:\n{db_aot.stderr}")
 
         # 100.25 + 20 * (1.5 - 0.25) = 100.25 + 25.00 = 125.25
-        db_run = run_cmd([vm, "-p", "rxvm_db_decimal", db_stem], aot_env, cwd=eff_plugin_dir)
+        db_run = run_cmd([db_exe, "--p", "rxvm_db_decimal"], aot_env, cwd=eff_plugin_dir)
         require(
             db_run.returncode == 0 and db_run.stdout.strip() == "DB_OK|125.25",
-            f".rxnative under external -p rxvm_db_decimal failed:\nstdout={db_run.stdout}\nstderr={db_run.stderr}",
+            f"forged executable under external --p rxvm_db_decimal failed:\nstdout={db_run.stdout}\nstderr={db_run.stderr}",
         )
         db_stats = parse_stats(db_run.stderr)
         require(int(db_stats.get("aot_procs", "0")) >= 1, f"expected AOT execution under db_decimal:\n{db_run.stderr}")
 
         # 5. Full 5-section GDA/IEEE/Kahan decimal regression pack under S/370 Packed BCD
-        #    (-p rxvm_bcd370_decimal) and IEEE 754-2008 DFP (-p rxvm_dfp128_decimal) across
-        #    both pure interpreter and precompiled .rxnative AOT execution!
+        #    (rxvm_bcd370_decimal) and IEEE 754-2008 DFP (rxvm_dfp128_decimal) across
+        #    both pure interpreter and standalone rxforge AOT execution!
         for plugin_name in ("rxvm_bcd370_decimal", "rxvm_dfp128_decimal"):
             candidates = list(eff_plugin_dir.glob(f"*{plugin_name}*"))
             require(len(candidates) > 0, f"expected {plugin_name} dynamic plugin in {eff_plugin_dir}")
 
-            p_interp = run_cmd([vm, "--no-jit", "--no-native", "-p", plugin_name, stem], base_env, cwd=eff_plugin_dir)
+            p_interp = run_cmd([vm, "--no-jit", "--no-autoload", "-p", plugin_name, stem], base_env, cwd=eff_plugin_dir)
             require(
                 p_interp.returncode == 0,
                 f"{plugin_name} interpreter run failed:\n{p_interp.stdout}\n{p_interp.stderr}",
@@ -683,10 +690,10 @@ def main() -> None:
                 f"expected={EXPECTED_LINES}\nactual  ={p_lines}",
             )
 
-            p_aot = run_cmd([vm, "-p", plugin_name, stem], aot_env, cwd=eff_plugin_dir)
+            p_aot = run_cmd([dec_exe, "--p", plugin_name], aot_env, cwd=eff_plugin_dir)
             require(
                 p_aot.returncode == 0 and p_aot.stdout == interp.stdout,
-                f"{plugin_name} .rxnative AOT output diverged from independent oracle:\n"
+                f"{plugin_name} rxforge AOT output diverged from independent oracle:\n"
                 f"stdout={p_aot.stdout}\nstderr={p_aot.stderr}",
             )
             p_stats = parse_stats(p_aot.stderr)

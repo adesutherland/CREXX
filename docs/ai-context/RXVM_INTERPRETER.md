@@ -3255,47 +3255,72 @@ Late-loading applications should pass the intended `.rxbin` filename to
 `loadmodule()` explicitly; neither the driver regression nor the VM late-load
 path searches user-controlled directories for a provider.
 
-## 5. Production Automatic JIT and Precompiled Native Bundles (`.rxnative`)
+## 5. Production Automatic JIT and `rxforge` Ahead-of-Time Compilation (`RXFORGE-01`)
 
 Both `rxtvm` (direct-threaded) and `rxbvm` (portable switch dispatch), together
 with `rxvm`, `rxvme`, `rxbvme`, `rxvml`, and `rxbvml` (in ordinary non-profiling,
-multi-threaded builds), embed the lightweight bytecode-to-SSA runtime and
-`.rxnative` loader under `interpreter/jit/`:
+multi-threaded builds) and single-threaded `librxlean_forge.a`
+(`CREXX_VM_FORGE_RUNTIME=1`), embed the pure-C11 bytecode-to-SSA runtime and
+static forged-package binder under `interpreter/jit/`:
 
 - **Core runtime (`rxvm_jit_auto.h`, `rxvm_jit_auto.c`, `rxvm_jit_loader.c`)**:
-  pure C11 with zero LLVM link dependency. When neither `--jit` nor a matching
-  `.rxnative` bundle is active, `jit_auto == NULL` and steady-state interpretation
-  pays only a predictable null-pointer check on taken backward branches and calls.
-  During native execution, `ctx->reaper.jit_pin_depth` pins the periodic frame
-  reaper so lazy warm frames and unboxed local `value` slots remain undisturbed.
+  pure C11 with zero LLVM link dependency. External `.rxnative` sidecar probing,
+  `dlopen` sidecar loading, `--native`, `--no-native`, and `--compile-aot` are
+  retired (`RXFORGE-01`). When neither `--jit` nor a statically registered
+  `rxvm_forge_package_v1` package is active, `jit_auto == NULL` and steady-state
+  interpretation pays only a predictable null-pointer check on taken backward
+  branches and calls. During native execution, `ctx->reaper.jit_pin_depth` pins
+  the periodic frame reaper so lazy warm frames and unboxed local `value` slots
+  remain undisturbed.
+- **Target-neutral 32-bit/64-bit `rxvm_auto_runtime_abi`**: all fixed-width
+  scalar fields (`num_ctx`, `fast_dec_lim`, `is_builtin_mc`, `trace_mask`, and
+  the `pure_cache` arrays) occupy identical byte offsets (`0..65623`) on both
+  64-bit native hosts and 32-bit `wasm32`, while pointer-sized fields begin at
+  `RXVM_AUTO_ABI_PTR_BASE_OFFSET` (`65624`) and scale by `lay.ptr_size` (`4` or
+  `8`). Runtime helpers are exported as direct C symbols (`rxvm_auto_cb_*`),
+  eliminating dynamic callback-table binding.
 - **Optional LLVM ORC backend (`rxvm_jit_orc` / `librxvm_jit_orc`)**: controlled
   by `-DCREXX_ENABLE_JIT=AUTO|ON|OFF` (`AUTO` enables it on Darwin/Linux when
-  `LLVM` is installed and sanitizers/profiling/single-thread mode are inactive).
-  Loaded lazily via `dlopen()` strictly from the directory adjacent to the
-  running VM executable (`exefqname()`), never from `cwd` or untrusted search
+  `LLVM` is installed and sanitizers/profiling/single-thread mode are inactive;
+  links LLVM `WebAssembly` and `object` components when available for
+  cross-target `wasm32` object and GNU static-archive emission). Loaded lazily
+  via `dlopen()` strictly from the directory adjacent to the running VM or
+  `rxforge` executable (`exefqname()`), never from `cwd` or untrusted search
   paths. If absent, runtime JIT falls back silently to bytecode interpretation.
-  Linux product and comprehensive QA builds select LLVM 18 explicitly. With
-  Ubuntu's static LLVM 17, ORC session creation cannot resolve its EH-frame
-  registration wrapper with the backend loaded in local symbol scope.
 - **Runtime JIT CLI / Environment**:
   - `--jit` (or `CREXX_RXVM_JIT=auto`): enables hotness tracking, background ORC
     compilation, pure-function memoization, and content-addressed `.o` caching
     (`CREXX_RXVM_JIT_CACHE`, disabled with `0`/`off`).
-  - `--no-jit` (or `CREXX_RXVM_JIT=0`): disables runtime JIT compilation.
-- **Build-Time Precompiled Native Bundles (`--compile-aot` / `.rxnative`)**:
-  - `rxvm --compile-aot[=output.rxnative] <input.rxbin> [deps...]` prepares the
-    exact RXBIN module closure and emits a self-contained PIC shared library
-    (defaulting to `<first_module_stem>.rxnative`) containing native procedures,
-    hidden callback forwarding shims bound via `rxvm_native_bind_v1`, and a
-    sealed `rxvm_native_bundle_v1` manifest.
-  - Executing `.rxnative` bundles requires **no** LLVM libraries at runtime.
-  - At startup, the VM checks for an adjacent `<first_module_stem>.rxnative`
-    sidecar unless `--no-native` or `--no-jit` is passed, or loads an explicit
-    bundle via `--native <file.rxnative>`.
-  - Before installing any native entry, `rxvm_jit_auto_load_native_bundle()`
-    verifies `RXVM_NATIVE_BUNDLE_MAGIC`, ABI version, exact `value`/`stack_frame`
-    field offsets (`rxvm_auto_layout`), procedure count/spans, and a 128-bit
-    FNV-1a digest over every loaded module's constant pool, canonical bytecode,
-    and linked call targets. Implicit stale sidecars are silently ignored in
-    favor of bytecode interpretation; explicit `--native` bundles fail closed
-    with exit status `2`.
+  - `--no-jit` (or `CREXX_RXVM_JIT=0`): disables runtime JIT compilation and
+    bypasses pre-forged native entries (forcing pure bytecode interpretation).
+- **Pre-Forged Standard Library Static Archives (`librxstdlib_forge.a` &
+  `librxstdlib_forge_wasm.a`)**:
+  - Built during the SDK build via `rxforge --emit-lib` over the 7 shipped
+    standard-library packages (`library`, `classlib`, `classlib_native`,
+    `rxfnsc`, `rxfnsg`, `rxfnsl`, `rexxscript` — 3,942 procedures, deterministic
+    per-package archive members `library.o` .. `rexxscript.o` and
+    `library.wasm.o` .. `rexxscript.wasm.o` using reserved procedure ID slots
+    `8192..16383`).
+  - Each `rxvm_forge_package_v1` object embeds both the raw `RXBIN` module image
+    (for metadata, constant pools, reflection, and signal/trace deopt) and
+    precompiled `rxvm_auto_fn` machine functions matched by 128-bit FNV-1a
+    per-module digest and `rxvm_auto_layout`.
+  - `rxvme` links `librxstdlib_forge.a` (`LINK_CREXX_FORGE_STDLIB=1`) directly,
+    executing standard-library BIFs as native machine code from call 1 with zero
+    sidecar files or runtime JIT warm-up.
+- **Standalone `rxforge` AOT Compiler (`interpreter/rxforgemain.c`,
+  `interpreter/rxvmforge_entry.c`, `crexx --forge [--lean]`)**:
+  - `rxforge [options] <app.rxbin> [extra.rxbin ...] -o <output>` (or
+    `crexx --forge [--lean] -o <exe> <src.rexx>`) compiles RXBIN closures into:
+    1. **Standalone zero-LLVM native executables** (default): emits `app.o`
+       containing `rxvm_forge_pkg_app` plus an LLVM-generated `main` calling
+       `rxvm_forge_entry_main()`, automatically discovers required static RXPA
+       plugin archives from `META_PROVIDER` records, and links against
+       `librxstdlib_forge.a` + `librxvml.a` (or compact single-threaded
+       `librxlean_forge.a` with `--lean`), allowing the host linker to
+       dead-strip unused stdlib packages automatically.
+    2. **Relocatable native or `wasm32` objects and static archives**
+       (`--emit-obj`, `--emit-lib`, `--target=native|wasm32`, `-O0..-O3`),
+       producing standard native PIC objects or V8-validatable
+       `wasm32-unknown-emscripten` relocatable WASM objects/archives with
+       inline WASM `i64` 62-bit decimal and `f64` float lowering.

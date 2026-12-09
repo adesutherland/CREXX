@@ -2,8 +2,8 @@
 """
 ISA-1.0-STEP07 (ISA-SAFETY-PROVE-01) 3-Tier Safety Panic & Provability Suite.
 
-Verifies across pure interpreter (--no-jit --no-native), live --jit
-(CREXX_RXVM_JIT_HOT_THRESHOLD=1), and precompiled .rxnative AOT:
+Verifies across pure interpreter (--no-jit), live --jit
+(CREXX_RXVM_JIT_HOT_THRESHOLD=1), and standalone rxforge AOT:
   1. Mandatory bounds/range checks raise untrappable VM panics ("VM ERROR:" +
      non-zero exit) even when `sigignore` and `sigbr` are installed for
      OUT_OF_RANGE / INVALID_ARGUMENTS on:
@@ -339,22 +339,17 @@ def main() -> None:
     rxas = Path(sys.argv[1]).resolve()
     vm = Path(sys.argv[2]).resolve()
     jit_backend = Path(sys.argv[3]).resolve() if len(sys.argv) >= 4 else None
+    exe_suf = ".exe" if os.name == "nt" else ""
+    rxforge = (
+        Path(sys.argv[4]).resolve()
+        if len(sys.argv) >= 5
+        else (vm.parent / f"rxforge{exe_suf}").resolve()
+    )
 
     base_env = dict(os.environ)
     for k in list(base_env):
         if k.startswith("CREXX_RXVM_JIT") or k.startswith("CREXX_RXVM_AOT"):
             del base_env[k]
-
-    tiers = [("interp", ["--no-jit", "--no-native", "--no-autoload"], base_env)]
-    if jit_backend is not None and jit_backend.exists():
-        jit_env = dict(base_env)
-        jit_env["CREXX_RXVM_JIT_BACKEND"] = str(jit_backend)
-        jit_env["CREXX_RXVM_JIT_HOT_THRESHOLD"] = "1"
-        tiers.append(("jit", ["--jit", "--no-native", "--no-autoload"], jit_env))
-
-        aot_env = dict(base_env)
-        aot_env["CREXX_RXVM_JIT_BACKEND"] = str(jit_backend)
-        tiers.append(("aot", ["--no-jit", "--no-autoload"], aot_env))
 
     with tempfile.TemporaryDirectory(prefix="rxvm_step07_panics_") as td:
         work = Path(td)
@@ -366,17 +361,27 @@ def main() -> None:
         asm = run_cmd([rxas, "-o", stem, rxas_file], base_env)
         require(asm.returncode == 0, f"rxas failed:\n{asm.stdout}\n{asm.stderr}")
 
-        if any(t[0] == "aot" for t in tiers):
-            aot_env = next(t[2] for t in tiers if t[0] == "aot")
-            aot_compile = run_cmd([vm, "--compile-aot", rxbin_file], aot_env)
-            require(
-                aot_compile.returncode == 0,
-                f"--compile-aot failed:\n{aot_compile.stdout}\n{aot_compile.stderr}",
-            )
+        runners: list[tuple[str, list, dict]] = [
+            ("interp", [vm, "--no-jit", "--no-autoload", stem, "-a"], base_env),
+        ]
+        if jit_backend is not None and jit_backend.exists():
+            jit_env = dict(base_env)
+            jit_env["CREXX_RXVM_JIT_BACKEND"] = str(jit_backend)
+            jit_env["CREXX_RXVM_JIT_HOT_THRESHOLD"] = "1"
+            runners.append(("jit", [vm, "--jit", "--no-autoload", stem, "-a"], jit_env))
 
-        for tier_name, tier_flags, tier_env in tiers:
+            if rxforge.is_file():
+                forged_exe = work / f"safety_panics_forged{exe_suf}"
+                aot_compile = run_cmd([rxforge, "-o", forged_exe, rxbin_file], base_env)
+                require(
+                    aot_compile.returncode == 0 and forged_exe.is_file(),
+                    f"rxforge failed:\n{aot_compile.stdout}\n{aot_compile.stderr}",
+                )
+                runners.append(("rxforge_aot", [forged_exe], base_env))
+
+        for tier_name, cmd_prefix, tier_env in runners:
             for case in PANIC_CASES:
-                res = run_cmd([vm, *tier_flags, stem, "-a", case], tier_env)
+                res = run_cmd([*cmd_prefix, case], tier_env)
                 require(
                     res.returncode != 0,
                     f"{tier_name}:{case} exited 0 instead of panicking!\nstdout={res.stdout}\nstderr={res.stderr}",
@@ -391,33 +396,33 @@ def main() -> None:
                 )
 
             # Default OVERFLOW_UNDERFLOW root response is now HALT
-            ov_halt = run_cmd([vm, *tier_flags, stem, "-a", "overflow_default_halt"], tier_env)
+            ov_halt = run_cmd([*cmd_prefix, "overflow_default_halt"], tier_env)
             require(
                 ov_halt.returncode != 0 and "UNREACHABLE_OVERFLOW_DEFAULT" not in ov_halt.stdout,
                 f"{tier_name}:overflow_default_halt did not halt!\nstdout={ov_halt.stdout}\nstderr={ov_halt.stderr}",
             )
 
             # Under sigignore, integer arithmetic commits deterministic 2's-complement wrap
-            ov_wrap = run_cmd([vm, *tier_flags, stem, "-a", "overflow_sigignore_wrap"], tier_env)
+            ov_wrap = run_cmd([*cmd_prefix, "overflow_sigignore_wrap"], tier_env)
             require(
                 ov_wrap.returncode == 0 and "OVERFLOW_WRAP_OK" in ov_wrap.stdout,
                 f"{tier_name}:overflow_sigignore_wrap failed!\nstdout={ov_wrap.stdout}\nstderr={ov_wrap.stderr}",
             )
 
             # LINKPARENT remains permitted in BREAKPOINT (BPON) handlers and ordinary helper calls
-            bpon_ok = run_cmd([vm, *tier_flags, stem, "-a", "linkparent_bpon_ok"], tier_env)
+            bpon_ok = run_cmd([*cmd_prefix, "linkparent_bpon_ok"], tier_env)
             require(
                 bpon_ok.returncode == 0 and "BPON_LINKPARENT_OK" in bpon_ok.stdout,
                 f"{tier_name}:linkparent_bpon_ok failed!\nstdout={bpon_ok.stdout}\nstderr={bpon_ok.stderr}",
             )
 
-            helper_ok = run_cmd([vm, *tier_flags, stem, "-a", "linkparent_helper_ok"], tier_env)
+            helper_ok = run_cmd([*cmd_prefix, "linkparent_helper_ok"], tier_env)
             require(
                 helper_ok.returncode == 0 and "HELPER_LINKPARENT_OK" in helper_ok.stdout,
                 f"{tier_name}:linkparent_helper_ok failed!\nstdout={helper_ok.stdout}\nstderr={helper_ok.stderr}",
             )
 
-    print(f"RXVM_SAFETY_PANICS_PASS|vm={vm.name}|tiers={len(tiers)}|cases={len(PANIC_CASES)}")
+    print(f"RXVM_SAFETY_PANICS_PASS|vm={vm.name}|tiers={len(runners)}|cases={len(PANIC_CASES)}")
 
 
 if __name__ == "__main__":

@@ -442,6 +442,8 @@ static int rxinimod_common(rxvm_context *context,
     context->provider_location = 0;
     context->autoload_enabled = 1u;
     context->autoloaded_artifacts = 0;
+    context->autoloaded_mod_begin = 0;
+    context->autoloaded_mod_end = 0;
     context->autoloaded_artifact_count = 0u;
     context->autoloaded_artifact_capacity = 0u;
     context->ext_proc = 0;
@@ -493,10 +495,9 @@ static int rxinimod_common(rxvm_context *context,
                                     context->worker.memory_worker);
     context->channel_context = 0;
     context->jit_mode = 0u;
-    context->no_native = 0u;
     context->strict_capabilities = 0u;
-    context->native_bundle_path = 0;
-    context->native_sidecar_path = 0;
+    context->forge_package_count = 0u;
+    memset((void *)context->forge_packages, 0, sizeof(context->forge_packages));
 
     /* Support 128 modules initially - this grows automatically */
     context->module_buffer_size = 128;
@@ -634,14 +635,12 @@ void rxfremod(rxvm_context *context) {
     rxvm_reference_context_free(&context->references);
     if (context->location) free(context->location);
     if (context->provider_location) free(context->provider_location);
-    if (context->native_sidecar_path) {
-        free(context->native_sidecar_path);
-        context->native_sidecar_path = 0;
-    }
     for (j = 0; (size_t)j < context->autoloaded_artifact_count; j++) {
         free(context->autoloaded_artifacts[j]);
     }
     free(context->autoloaded_artifacts);
+    free(context->autoloaded_mod_begin);
+    free(context->autoloaded_mod_end);
 
     /* Provider instances are context-owned and must die while the worker is
      * idle and its allocator family is still available. */
@@ -2094,8 +2093,12 @@ static int autoload_artifact_seen(const rxvm_context *context,
 }
 
 static void remember_autoload_artifact(rxvm_context *context,
-                                       const char *artifact) {
+                                       const char *artifact,
+                                       size_t mod_begin,
+                                       size_t mod_end) {
     char **items;
+    size_t *begins;
+    size_t *ends;
     size_t capacity;
     size_t copy_size;
     char *copy;
@@ -2110,6 +2113,16 @@ static void remember_autoload_artifact(rxvm_context *context,
         if (!items) RX_PANIC_OOM("grow RXBIN autoload set",
                                  capacity * sizeof(*items), artifact);
         context->autoloaded_artifacts = items;
+        begins = (size_t *)realloc(context->autoloaded_mod_begin,
+                                   capacity * sizeof(*begins));
+        if (!begins) RX_PANIC_OOM("grow RXBIN autoload begin set",
+                                  capacity * sizeof(*begins), artifact);
+        context->autoloaded_mod_begin = begins;
+        ends = (size_t *)realloc(context->autoloaded_mod_end,
+                                 capacity * sizeof(*ends));
+        if (!ends) RX_PANIC_OOM("grow RXBIN autoload end set",
+                                capacity * sizeof(*ends), artifact);
+        context->autoloaded_mod_end = ends;
         context->autoloaded_artifact_capacity = capacity;
     }
     copy_size = strlen(artifact) + 1u;
@@ -2117,6 +2130,8 @@ static void remember_autoload_artifact(rxvm_context *context,
     if (!copy) RX_PANIC_OOM("copy RXBIN autoload stem",
                             copy_size, artifact);
     memcpy(copy, artifact, copy_size);
+    context->autoloaded_mod_begin[context->autoloaded_artifact_count] = mod_begin;
+    context->autoloaded_mod_end[context->autoloaded_artifact_count] = mod_end;
     context->autoloaded_artifacts[context->autoloaded_artifact_count++] = copy;
 }
 
@@ -2180,6 +2195,7 @@ int rxvm_resolve_autoload_dependencies(rxvm_context *context) {
                 }
                 if (module_symbol_unresolved(required_module, symbol) &&
                     !autoload_artifact_seen(context, artifact)) {
+                    size_t mod_begin = context->num_modules;
                     if (rxldmod(context, (char *)artifact) <= 0) {
                         fprintf(stderr,
                                 "ERROR: RXBIN autoload could not resolve %s for %s; searched for %s.rxbin in %s\n",
@@ -2187,7 +2203,8 @@ int rxvm_resolve_autoload_dependencies(rxvm_context *context) {
                                 context->location ? context->location : ".");
                         return -1;
                     }
-                    remember_autoload_artifact(context, artifact);
+                    remember_autoload_artifact(context, artifact,
+                                               mod_begin, context->num_modules);
                     loads++;
                 }
             }

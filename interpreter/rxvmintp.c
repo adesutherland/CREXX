@@ -105,7 +105,7 @@
 #include "rxvmsock.h"
 
 #if !defined(CREXX_VM_PROFILING) && !defined(CREXX_VM_INSTRUMENTATION_TEST) && \
-    !defined(CREXX_VM_SINGLE_THREADED)
+    (!defined(CREXX_VM_SINGLE_THREADED) || defined(CREXX_VM_FORGE_RUNTIME))
 #define RXVM_AUTO_JIT 1
 #include "jit/rxvm_jit_auto.h"
 #endif
@@ -7616,7 +7616,11 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #ifdef RXVM_AUTO_JIT
     handler_state.jit_general_fault = NULL;
     handler_state.jit_auto = NULL;
-    if (!compatibility_interrupts && !context->active.external_mailbox_claim &&
+    if (
+#ifndef CREXX_VM_SINGLE_THREADED
+        !compatibility_interrupts &&
+#endif
+        !context->active.external_mailbox_claim &&
         !context->debug_mode && !context->ext_proc && !previous_pending_interrupts) {
         const char *enabled = getenv("CREXX_RXVM_JIT");
         int force_off = (context->jit_mode == 1u) ||
@@ -7624,35 +7628,11 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         int want_auto = !force_off &&
                         ((context->jit_mode == 2u) ||
                          (enabled && (strcmp(enabled, "auto") == 0 || strcmp(enabled, "on") == 0)));
-        const char *explicit_bundle = (!force_off && !context->no_native)
-                ? context->native_bundle_path : NULL;
-        const char *sidecar_bundle = NULL;
-        if (!force_off && !context->no_native && !explicit_bundle &&
-            context->native_sidecar_path && *context->native_sidecar_path) {
-            FILE *sf = fopen(context->native_sidecar_path, "rb");
-            if (sf) {
-                fclose(sf);
-                sidecar_bundle = context->native_sidecar_path;
-            }
-        }
-        if (want_auto || explicit_bundle || sidecar_bundle) {
+        int has_forged = !force_off && (context->forge_package_count > 0u);
+        if (want_auto || has_forged) {
             jit_auto = rxvm_jit_auto_create(context, &pending_interrupts, &g_rxvm_auto_vm_hooks);
-            if (jit_auto) {
-                if (!want_auto) rxvm_jit_auto_set_aot_only(jit_auto, 1);
-                if (explicit_bundle) {
-                    if (rxvm_jit_auto_load_native_bundle(jit_auto, context, explicit_bundle, 1) < 0) {
-                        rxvm_jit_auto_destroy(jit_auto);
-                        jit_auto = NULL;
-                        rc = 2;
-                        goto interprt_finished;
-                    }
-                } else if (sidecar_bundle) {
-                    int loaded = rxvm_jit_auto_load_native_bundle(jit_auto, context, sidecar_bundle, 0);
-                    if (loaded <= 0 && !want_auto) {
-                        rxvm_jit_auto_destroy(jit_auto);
-                        jit_auto = NULL;
-                    }
-                }
+            if (jit_auto && !want_auto) {
+                rxvm_jit_auto_set_aot_only(jit_auto, 1);
             }
             if (jit_auto) {
                 auto_host_env_box = (rxvm_auto_host_env *)calloc(1, sizeof(*auto_host_env_box));
@@ -8702,20 +8682,78 @@ int run(rxvm_context *context, int argc, char *argv[]) {
     return run_with_signal(context, argc, argv, NULL, NULL, NULL);
 }
 
-int rxvm_compile_aot(rxvm_context *context, const char *output_path, int opt_level) {
-    if (!context || !output_path || !*output_path) return 2;
+int rxvm_register_forge_package(rxvm_context *context, const void *forge_pkg) {
+    unsigned char idx;
+    if (!context || !forge_pkg) return -1;
+    for (idx = 0u; idx < context->forge_package_count; ++idx) {
+        if (context->forge_packages[idx] == forge_pkg) return 0;
+    }
+    if (context->forge_package_count >=
+        (unsigned char)(sizeof(context->forge_packages) / sizeof(context->forge_packages[0]))) {
+        return -1;
+    }
+    context->forge_packages[context->forge_package_count++] = forge_pkg;
+    return 0;
+}
+
+int rxvm_forge_compile_context_unit(rxvm_context *context,
+                                    size_t compile_mod_begin,
+                                    size_t compile_mod_end,
+                                    uint32_t base_proc_id,
+                                    int is_library_pkg,
+                                    uint32_t target_kind,
+                                    const unsigned char *rxbin_data,
+                                    size_t rxbin_size,
+                                    const char *package_symbol,
+                                    const char *sym_prefix,
+                                    const char *output_object_path,
+                                    int opt_level,
+                                    const uint32_t *module_base_overrides,
+                                    int emit_main_entry,
+                                    uint32_t extra_pkg_count,
+                                    const char *const *extra_pkg_symbols) {
+    if (!context || !output_object_path || !*output_object_path) return 2;
 #ifdef RXVM_AUTO_JIT
     if (rxvm_link(context) != 0 || rxvm_prepare(context) != 0) {
-        fprintf(stderr, "ERROR: failed to link and prepare RXBIN image for --compile-aot\n");
+        fprintf(stderr, "ERROR: failed to link and prepare RXBIN image for rxforge\n");
         return 2;
     }
     rxvm_memory_worker *prev = rxvm_memory_enter(context->worker.memory_worker);
-    int rc = rxvm_jit_auto_compile_aot(context, &g_rxvm_auto_vm_hooks, output_path, opt_level);
+    int rc = rxvm_jit_auto_forge_compile_unit(context,
+                                              &g_rxvm_auto_vm_hooks,
+                                              compile_mod_begin,
+                                              compile_mod_end,
+                                              base_proc_id,
+                                              is_library_pkg,
+                                              target_kind,
+                                              rxbin_data,
+                                              rxbin_size,
+                                              package_symbol,
+                                              sym_prefix,
+                                              output_object_path,
+                                              opt_level,
+                                              module_base_overrides,
+                                              emit_main_entry,
+                                              extra_pkg_count,
+                                              extra_pkg_symbols);
     rxvm_memory_leave(prev);
     return rc;
 #else
+    (void)compile_mod_begin;
+    (void)compile_mod_end;
+    (void)base_proc_id;
+    (void)is_library_pkg;
+    (void)target_kind;
+    (void)rxbin_data;
+    (void)rxbin_size;
+    (void)package_symbol;
+    (void)sym_prefix;
     (void)opt_level;
-    fprintf(stderr, "ERROR: --compile-aot is not supported in profiling/single-threaded VM builds\n");
+    (void)module_base_overrides;
+    (void)emit_main_entry;
+    (void)extra_pkg_count;
+    (void)extra_pkg_symbols;
+    fprintf(stderr, "ERROR: rxforge compilation is not available in this VM build\n");
     return 2;
 #endif
 }
