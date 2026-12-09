@@ -338,16 +338,17 @@ static inline char *mc_format_exp_suffix(char *dst, int32_t e, char exp_ch) {
 }
 
 static inline int mc_clz64(uint64_t x) {
-#if defined(__GNUC__) || defined(__clang__)
+#if !defined(MC_FORCE_PORTABLE_U128) && (defined(__GNUC__) || defined(__clang__)) && (defined(__LP64__) || defined(_WIN64) || defined(__wasm__))
     return __builtin_clzll(x);
 #else
+    uint32_t y = (uint32_t)(x >> 32);
     int n = 0;
-    if ((x >> 32) == 0ULL) { n += 32; x <<= 32; }
-    if ((x >> 48) == 0ULL) { n += 16; x <<= 16; }
-    if ((x >> 56) == 0ULL) { n += 8;  x <<= 8;  }
-    if ((x >> 60) == 0ULL) { n += 4;  x <<= 4;  }
-    if ((x >> 62) == 0ULL) { n += 2;  x <<= 2;  }
-    if ((x >> 63) == 0ULL) { n += 1; }
+    if (y == 0u) { n = 32; y = (uint32_t)x; }
+    if ((y >> 16) == 0u) { n += 16; y <<= 16; }
+    if ((y >> 24) == 0u) { n += 8;  y <<= 8;  }
+    if ((y >> 28) == 0u) { n += 4;  y <<= 4;  }
+    if ((y >> 30) == 0u) { n += 2;  y <<= 2;  }
+    if ((y >> 31) == 0u) { n += 1; }
     return n;
 #endif
 }

@@ -46,9 +46,10 @@ by default and can be excluded via `-DCREXX_VM_CAP_FS_IO=OFF`).
 
 All valid `RXBIN 007` modules—including monolithic standard-library bundles
 such as `library.rxbin` whose container header lists `NET_TLS`, `CONCURRENCY` or
-`REFLECTION`—load without rejection by default (`--strict-caps` is an explicit
-opt-in CLI lint check). Programs can inspect the active runtime profile and
-capabilities proactively through `rxlean -v` or reserved read-only `GETENV`
+`REFLECTION`—load without rejection by default (`-s` / `--strict-caps` is an
+explicit opt-in CLI lint check, and `-n` aliases `--no-autoload` so both flags
+fit 8-byte CMS `PLIST` tokens). Programs can inspect the active runtime profile
+and capabilities proactively through `rxlean -v` or reserved read-only `GETENV`
 keys (`__CREXX_VM_PROFILE`, `__CREXX_VM_CAPS`, `__CREXX_VM_EXCLUDED_CAPS`,
 `__CREXX_VM_DECIMAL`). Channel, socket, reflection, clock and optional disabled
 file-stream instructions raise catchable `NOT_IMPLEMENTED` (12) with clean

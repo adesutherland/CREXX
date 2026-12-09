@@ -62,8 +62,10 @@ static void help() {
             "  --provider-path directories\n"
             "                  Trusted ';'-separated RXPA provider directories\n"
             "  --autoload      Load hinted packaged RXBIN dependencies (default)\n"
-            "  --no-autoload   Do not load hinted packaged RXBIN dependencies\n"
-            "  --strict-caps   Reject RXBIN 007 images declaring excluded capabilities\n"
+            "  -n, --no-autoload\n"
+            "                  Do not load hinted packaged RXBIN dependencies\n"
+            "  -s, --strict-caps\n"
+            "                  Reject RXBIN 007 images declaring excluded capabilities\n"
             "  --jit           Enable automatic runtime native JIT compilation\n"
             "  --no-jit        Disable runtime JIT and .rxnative sidecar loading\n"
             "  --native file   Load explicit precompiled .rxnative AOT bundle\n"
@@ -459,6 +461,14 @@ int main(int argc, char *argv[]) {
             case 'C': /* License */
                 license();
                 exit(0);
+
+            case 'N': /* No autoload (8-byte CMS PLIST friendly alias for --no-autoload) */
+                context.autoload_enabled = 0u;
+                break;
+
+            case 'S': /* Strict capability lint (8-byte CMS PLIST friendly alias for --strict-caps) */
+                context.strict_capabilities = 1u;
+                break;
 
 #ifndef NDEBUG
             case 'D': /* Debug */

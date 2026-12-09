@@ -207,6 +207,11 @@ def main() -> None:
             strict_run.returncode != 0 and "requires excluded RXBIN capabilities" in strict_run.stderr,
             f"expected --strict-caps rejection:\nstdout={strict_run.stdout}\nstderr={strict_run.stderr}",
         )
+        strict_short = run_cmd([rxlean, "-n", "-s", g_bin], env)
+        require(
+            strict_short.returncode != 0 and "requires excluded RXBIN capabilities" in strict_short.stderr,
+            f"expected -n -s short-flag rejection:\nstdout={strict_short.stdout}\nstderr={strict_short.stderr}",
+        )
 
         # 4. Verify full 5-section GDA/IEEE/Kahan decimal regression pack on `rxlean`
         d_stem = work / "dec_pack"
