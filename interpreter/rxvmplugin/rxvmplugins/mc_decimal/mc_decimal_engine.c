@@ -51,11 +51,114 @@
 #include "decNumber.h"
 #include "decNumberLocal.h"
 
-#if defined(__SIZEOF_INT128__)
-#define MC_HAS_UINT128 1
+/*
+ * Portable 128-bit unsigned arithmetic layer (`mc_u128`):
+ *   - Uses native `__uint128_t` on 64-bit GCC/Clang targets.
+ *   - Uses pure-C99 `uint64_t { lo, hi }` 64x64->128 widening arithmetic on
+ *     WebAssembly (`wasm32`, which has native 64-bit `i64` registers/instructions
+ *     without Clang `__SIZEOF_INT128__`), 32-bit C99 `rxlean` targets, and when
+ *     `MC_FORCE_PORTABLE_U128` is defined for continuous 64-bit CI verification.
+ */
+#if defined(__SIZEOF_INT128__) && !defined(MC_FORCE_PORTABLE_U128)
+#define MC_NATIVE_UINT128 1
 typedef __uint128_t mc_u128;
+#define MC_U128_CONST(hi_, lo_) ((((mc_u128)(hi_)) << 64) | ((mc_u128)(lo_)))
+
+static inline mc_u128 mc_u128_make(uint64_t hi, uint64_t lo) {
+    return (((mc_u128)hi) << 64) | (mc_u128)lo;
+}
+static inline mc_u128 mc_u128_from_u64(uint64_t x) { return (mc_u128)x; }
+static inline uint64_t mc_u128_lo(mc_u128 x) { return (uint64_t)x; }
+static inline uint64_t mc_u128_hi(mc_u128 x) { return (uint64_t)(x >> 64); }
+static inline int mc_u128_fits_u64(mc_u128 x) { return (x >> 64) == 0u; }
+static inline int mc_u128_eq(mc_u128 a, mc_u128 b) { return a == b; }
+static inline int mc_u128_lt(mc_u128 a, mc_u128 b) { return a < b; }
+static inline int mc_u128_gt(mc_u128 a, mc_u128 b) { return a > b; }
+static inline mc_u128 mc_u128_add(mc_u128 a, mc_u128 b) { return a + b; }
+static inline mc_u128 mc_u128_add_u64(mc_u128 a, uint64_t b) { return a + (mc_u128)b; }
+static inline mc_u128 mc_u128_sub(mc_u128 a, mc_u128 b) { return a - b; }
+static inline mc_u128 mc_u128_shl(mc_u128 a, int s) { return s ? (a << s) : a; }
+static inline mc_u128 mc_u128_shr(mc_u128 a, int s) {
+    if (s == 0) return a;
+    if (s == 64) return a >> 64;
+    return a >> s;
+}
+static inline mc_u128 mc_u128_mul64(uint64_t a, uint64_t b) {
+    return (mc_u128)a * (mc_u128)b;
+}
+static inline mc_u128 mc_u128_mul_u64(mc_u128 a, uint64_t b) {
+    return a * (mc_u128)b;
+}
 #else
-#define MC_HAS_UINT128 0
+#define MC_NATIVE_UINT128 0
+typedef struct mc_u128 {
+    uint64_t lo;
+    uint64_t hi;
+} mc_u128;
+#define MC_U128_CONST(hi_, lo_) { (uint64_t)(lo_), (uint64_t)(hi_) }
+
+static inline mc_u128 mc_u128_make(uint64_t hi, uint64_t lo) {
+    mc_u128 r;
+    r.lo = lo;
+    r.hi = hi;
+    return r;
+}
+static inline mc_u128 mc_u128_from_u64(uint64_t x) { return mc_u128_make(0ULL, x); }
+static inline uint64_t mc_u128_lo(mc_u128 x) { return x.lo; }
+static inline uint64_t mc_u128_hi(mc_u128 x) { return x.hi; }
+static inline int mc_u128_fits_u64(mc_u128 x) { return x.hi == 0ULL; }
+static inline int mc_u128_eq(mc_u128 a, mc_u128 b) {
+    return a.lo == b.lo && a.hi == b.hi;
+}
+static inline int mc_u128_lt(mc_u128 a, mc_u128 b) {
+    return (a.hi != b.hi) ? (a.hi < b.hi) : (a.lo < b.lo);
+}
+static inline int mc_u128_gt(mc_u128 a, mc_u128 b) {
+    return (a.hi != b.hi) ? (a.hi > b.hi) : (a.lo > b.lo);
+}
+static inline mc_u128 mc_u128_add(mc_u128 a, mc_u128 b) {
+    uint64_t lo = a.lo + b.lo;
+    uint64_t hi = a.hi + b.hi + (lo < a.lo ? 1ULL : 0ULL);
+    return mc_u128_make(hi, lo);
+}
+static inline mc_u128 mc_u128_add_u64(mc_u128 a, uint64_t b) {
+    uint64_t lo = a.lo + b;
+    uint64_t hi = a.hi + (lo < a.lo ? 1ULL : 0ULL);
+    return mc_u128_make(hi, lo);
+}
+static inline mc_u128 mc_u128_sub(mc_u128 a, mc_u128 b) {
+    uint64_t lo = a.lo - b.lo;
+    uint64_t hi = a.hi - b.hi - (a.lo < b.lo ? 1ULL : 0ULL);
+    return mc_u128_make(hi, lo);
+}
+static inline mc_u128 mc_u128_shl(mc_u128 a, int s) {
+    if (s == 0) return a;
+    if (s == 64) return mc_u128_make(a.lo, 0ULL);
+    return mc_u128_make((a.hi << s) | (a.lo >> (64 - s)), a.lo << s);
+}
+static inline mc_u128 mc_u128_shr(mc_u128 a, int s) {
+    if (s == 0) return a;
+    if (s == 64) return mc_u128_make(0ULL, a.hi);
+    return mc_u128_make(a.hi >> s, (a.lo >> s) | (a.hi << (64 - s)));
+}
+static inline mc_u128 mc_u128_mul64(uint64_t a, uint64_t b) {
+    uint64_t a0 = (uint32_t)a;
+    uint64_t a1 = a >> 32;
+    uint64_t b0 = (uint32_t)b;
+    uint64_t b1 = b >> 32;
+    uint64_t p00 = a0 * b0;
+    uint64_t p01 = a0 * b1;
+    uint64_t p10 = a1 * b0;
+    uint64_t p11 = a1 * b1;
+    uint64_t mid = (p00 >> 32) + (uint32_t)p01 + (uint32_t)p10;
+    uint64_t lo = (p00 & 0xFFFFFFFFULL) | (mid << 32);
+    uint64_t hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+    return mc_u128_make(hi, lo);
+}
+static inline mc_u128 mc_u128_mul_u64(mc_u128 a, uint64_t b) {
+    mc_u128 lo_prod = mc_u128_mul64(a.lo, b);
+    return mc_u128_make(lo_prod.hi + a.hi * b, lo_prod.lo);
+}
 #endif
 
 #define MC_FAST_MAX_DIGITS  18
@@ -262,67 +365,66 @@ static inline int mc_count_digits_u64(uint64_t x) {
     return g + (x >= MC_POW10_U64[g] ? 1 : 0);
 }
 
-#if MC_HAS_UINT128
-#define MC_U128_MUL10_19(hi_) (((mc_u128)(hi_)) * ((mc_u128)10000000000000000000ULL))
 static const mc_u128 MC_POW10_U128[39] = {
-    (mc_u128)1ULL,
-    (mc_u128)10ULL,
-    (mc_u128)100ULL,
-    (mc_u128)1000ULL,
-    (mc_u128)10000ULL,
-    (mc_u128)100000ULL,
-    (mc_u128)1000000ULL,
-    (mc_u128)10000000ULL,
-    (mc_u128)100000000ULL,
-    (mc_u128)1000000000ULL,
-    (mc_u128)10000000000ULL,
-    (mc_u128)100000000000ULL,
-    (mc_u128)1000000000000ULL,
-    (mc_u128)10000000000000ULL,
-    (mc_u128)100000000000000ULL,
-    (mc_u128)1000000000000000ULL,
-    (mc_u128)10000000000000000ULL,
-    (mc_u128)100000000000000000ULL,
-    (mc_u128)1000000000000000000ULL,
-    (mc_u128)10000000000000000000ULL,
-    MC_U128_MUL10_19(10ULL),
-    MC_U128_MUL10_19(100ULL),
-    MC_U128_MUL10_19(1000ULL),
-    MC_U128_MUL10_19(10000ULL),
-    MC_U128_MUL10_19(100000ULL),
-    MC_U128_MUL10_19(1000000ULL),
-    MC_U128_MUL10_19(10000000ULL),
-    MC_U128_MUL10_19(100000000ULL),
-    MC_U128_MUL10_19(1000000000ULL),
-    MC_U128_MUL10_19(10000000000ULL),
-    MC_U128_MUL10_19(100000000000ULL),
-    MC_U128_MUL10_19(1000000000000ULL),
-    MC_U128_MUL10_19(10000000000000ULL),
-    MC_U128_MUL10_19(100000000000000ULL),
-    MC_U128_MUL10_19(1000000000000000ULL),
-    MC_U128_MUL10_19(10000000000000000ULL),
-    MC_U128_MUL10_19(100000000000000000ULL),
-    MC_U128_MUL10_19(1000000000000000000ULL),
-    MC_U128_MUL10_19(10000000000000000000ULL)
+    MC_U128_CONST(0x0000000000000000ULL, 0x0000000000000001ULL), /* 10^0 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x000000000000000aULL), /* 10^1 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x0000000000000064ULL), /* 10^2 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x00000000000003e8ULL), /* 10^3 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x0000000000002710ULL), /* 10^4 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x00000000000186a0ULL), /* 10^5 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x00000000000f4240ULL), /* 10^6 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x0000000000989680ULL), /* 10^7 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x0000000005f5e100ULL), /* 10^8 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x000000003b9aca00ULL), /* 10^9 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x00000002540be400ULL), /* 10^10 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x000000174876e800ULL), /* 10^11 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x000000e8d4a51000ULL), /* 10^12 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x000009184e72a000ULL), /* 10^13 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x00005af3107a4000ULL), /* 10^14 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x00038d7ea4c68000ULL), /* 10^15 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x002386f26fc10000ULL), /* 10^16 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x016345785d8a0000ULL), /* 10^17 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x0de0b6b3a7640000ULL), /* 10^18 */
+    MC_U128_CONST(0x0000000000000000ULL, 0x8ac7230489e80000ULL), /* 10^19 */
+    MC_U128_CONST(0x0000000000000005ULL, 0x6bc75e2d63100000ULL), /* 10^20 */
+    MC_U128_CONST(0x0000000000000036ULL, 0x35c9adc5dea00000ULL), /* 10^21 */
+    MC_U128_CONST(0x000000000000021eULL, 0x19e0c9bab2400000ULL), /* 10^22 */
+    MC_U128_CONST(0x000000000000152dULL, 0x02c7e14af6800000ULL), /* 10^23 */
+    MC_U128_CONST(0x000000000000d3c2ULL, 0x1bcecceda1000000ULL), /* 10^24 */
+    MC_U128_CONST(0x0000000000084595ULL, 0x161401484a000000ULL), /* 10^25 */
+    MC_U128_CONST(0x000000000052b7d2ULL, 0xdcc80cd2e4000000ULL), /* 10^26 */
+    MC_U128_CONST(0x00000000033b2e3cULL, 0x9fd0803ce8000000ULL), /* 10^27 */
+    MC_U128_CONST(0x00000000204fce5eULL, 0x3e25026110000000ULL), /* 10^28 */
+    MC_U128_CONST(0x00000001431e0faeULL, 0x6d7217caa0000000ULL), /* 10^29 */
+    MC_U128_CONST(0x0000000c9f2c9cd0ULL, 0x4674edea40000000ULL), /* 10^30 */
+    MC_U128_CONST(0x0000007e37be2022ULL, 0xc0914b2680000000ULL), /* 10^31 */
+    MC_U128_CONST(0x000004ee2d6d415bULL, 0x85acef8100000000ULL), /* 10^32 */
+    MC_U128_CONST(0x0000314dc6448d93ULL, 0x38c15b0a00000000ULL), /* 10^33 */
+    MC_U128_CONST(0x0001ed09bead87c0ULL, 0x378d8e6400000000ULL), /* 10^34 */
+    MC_U128_CONST(0x0013426172c74d82ULL, 0x2b878fe800000000ULL), /* 10^35 */
+    MC_U128_CONST(0x00c097ce7bc90715ULL, 0xb34b9f1000000000ULL), /* 10^36 */
+    MC_U128_CONST(0x0785ee10d5da46d9ULL, 0x00f436a000000000ULL), /* 10^37 */
+    MC_U128_CONST(0x4b3b4ca85a86c47aULL, 0x098a224000000000ULL)  /* 10^38 */
 };
 
 /*
  * Exact branchless Barrett reduction of x in [0, 3 * 10^36) by 10^18 = 2^18 * 5^18.
- * Avoids software __udivti3 calls entirely (compiles to ~12 straight-line ALU ops).
+ * Avoids software __udivti3 calls entirely (compiles to straight-line 64-bit ALU ops).
  */
 static inline uint64_t mc_split_u128_1e18(mc_u128 x, uint64_t *rem_out) {
     const uint64_t M = 10633823966279326983ULL; /* floor(2^105 / 5^18) */
-    mc_u128 y = x >> 18;
-    uint64_t y_lo = (uint64_t)y;
-    uint64_t y_hi = (uint64_t)(y >> 64);
-    mc_u128 z = (mc_u128)y_hi * (mc_u128)M + (((mc_u128)y_lo * (mc_u128)M) >> 64);
-    uint64_t q = (uint64_t)(z >> 41);
-    mc_u128 r = x - (mc_u128)q * (mc_u128)MC_LIMB_RADIX;
-    if (r >= (mc_u128)MC_LIMB_RADIX) {
+    mc_u128 y = mc_u128_shr(x, 18);
+    uint64_t y_lo = mc_u128_lo(y);
+    uint64_t y_hi = mc_u128_hi(y);
+    uint64_t m_lo_hi = mc_u128_hi(mc_u128_mul64(y_lo, M));
+    mc_u128 z = mc_u128_add_u64(mc_u128_mul64(y_hi, M), m_lo_hi);
+    uint64_t q = mc_u128_lo(mc_u128_shr(z, 41));
+    mc_u128 r = mc_u128_sub(x, mc_u128_mul64(q, MC_LIMB_RADIX));
+    if (!mc_u128_fits_u64(r) || mc_u128_lo(r) >= MC_LIMB_RADIX) {
         q++;
-        r -= (mc_u128)MC_LIMB_RADIX;
+        r = mc_u128_sub(r, mc_u128_from_u64(MC_LIMB_RADIX));
     }
-    *rem_out = (uint64_t)r;
+    *rem_out = mc_u128_lo(r);
     return q;
 }
 
@@ -332,17 +434,17 @@ static inline uint64_t mc_split_u128_1e18(mc_u128 x, uint64_t *rem_out) {
  * and zero __udivti3 libcalls.
  */
 static inline uint64_t mc_udiv128_by_64(mc_u128 num, uint64_t den, uint64_t *rem_out) {
-    if ((num >> 64) == 0u) {
-        uint64_t n64 = (uint64_t)num;
+    if (mc_u128_fits_u64(num)) {
+        uint64_t n64 = mc_u128_lo(num);
         uint64_t q64 = n64 / den;
         *rem_out = n64 - q64 * den;
         return q64;
     }
     int s = mc_clz64(den);
     uint64_t d = den << s;
-    mc_u128 n = num << s;
-    uint64_t n_hi = (uint64_t)(n >> 64);
-    uint64_t n_lo = (uint64_t)n;
+    mc_u128 n = mc_u128_shl(num, s);
+    uint64_t n_hi = mc_u128_hi(n);
+    uint64_t n_lo = mc_u128_lo(n);
     uint64_t d1 = d >> 32;
     uint64_t d0 = (uint32_t)d;
 
@@ -353,7 +455,7 @@ static inline uint64_t mc_udiv128_by_64(mc_u128 num, uint64_t den, uint64_t *rem
         rhat += d1;
         if (rhat >= (1ULL << 32)) break;
     }
-    uint64_t rem1 = (uint64_t)((((mc_u128)n_hi << 32) | (n_lo >> 32)) - (mc_u128)q1 * (mc_u128)d);
+    uint64_t rem1 = ((n_hi << 32) | (n_lo >> 32)) - q1 * d;
 
     uint64_t q0 = rem1 / d1;
     rhat = rem1 - q0 * d1;
@@ -362,21 +464,20 @@ static inline uint64_t mc_udiv128_by_64(mc_u128 num, uint64_t den, uint64_t *rem
         rhat += d1;
         if (rhat >= (1ULL << 32)) break;
     }
-    uint64_t rem0 = (uint64_t)((((mc_u128)rem1 << 32) | (uint32_t)n_lo) - (mc_u128)q0 * (mc_u128)d);
+    uint64_t rem0 = ((rem1 << 32) | (uint32_t)n_lo) - q0 * d;
     *rem_out = rem0 >> s;
     return (q1 << 32) | q0;
 }
 
 /* Count decimal digits of x in [0, 3 * 10^36). */
 static inline int mc_count_digits_u128(mc_u128 x) {
-    if (x <= (mc_u128)UINT64_MAX) {
-        return mc_count_digits_u64((uint64_t)x);
+    if (mc_u128_fits_u64(x)) {
+        return mc_count_digits_u64(mc_u128_lo(x));
     }
     uint64_t r18;
     uint64_t q18 = mc_split_u128_1e18(x, &r18);
     return MC_LIMB_DIGITS + mc_count_digits_u64(q18);
 }
-#endif
 
 typedef struct mc_private_context {
     decContext ctx; /* Must stay at offset 0 for ABI-3 private_context stability */
@@ -609,44 +710,26 @@ static decNumber *mc_view_to_decNumber(const mc_view *view, decNumber *stack_buf
         }
         return dn;
     }
-#if MC_HAS_UINT128
-    mc_u128 acc = 0;
+    mc_u128 acc = mc_u128_from_u64(0ULL);
     int acc_digits = 0;
     uint32_t u = 0u;
     for (uint32_t i = 0u; i < view->nlimbs; ++i) {
         int limb_d = (i + 1u == view->nlimbs)
             ? (int)(view->digits - (int32_t)i * MC_LIMB_DIGITS)
             : MC_LIMB_DIGITS;
-        acc += (mc_u128)view->limbs[i] * (mc_u128)MC_POW10_U64[acc_digits];
+        acc = mc_u128_add(acc, mc_u128_mul64(view->limbs[i], MC_POW10_U64[acc_digits]));
         acc_digits += limb_d;
         while (acc_digits >= DECDPUN) {
-            mc_u128 q = acc / (mc_u128)100000000ULL;
-            dn->lsu[u++] = (Unit)(acc - q * (mc_u128)100000000ULL);
-            acc = q;
+            uint64_t rem8;
+            uint64_t q8 = mc_udiv128_by_64(acc, 100000000ULL, &rem8);
+            dn->lsu[u++] = (Unit)rem8;
+            acc = mc_u128_from_u64(q8);
             acc_digits -= DECDPUN;
         }
     }
     if (acc_digits > 0 || u == 0u) {
-        dn->lsu[u++] = (Unit)acc;
+        dn->lsu[u++] = (Unit)mc_u128_lo(acc);
     }
-#else
-    /* Portable 32/64-bit digit-by-digit unpack fallback when __uint128_t is absent. */
-    uint32_t nunits = (uint32_t)D2U(view->digits);
-    for (uint32_t u = 0u; u < nunits; ++u) dn->lsu[u] = 0;
-    int bit_pos = 0;
-    for (uint32_t i = 0u; i < view->nlimbs; ++i) {
-        uint64_t limb = view->limbs[i];
-        int limb_d = (i + 1u == view->nlimbs)
-            ? (int)(view->digits - (int32_t)i * MC_LIMB_DIGITS)
-            : MC_LIMB_DIGITS;
-        for (int k = 0; k < limb_d; ++k, ++bit_pos) {
-            uint64_t q = limb / 10ULL;
-            uint32_t dig = (uint32_t)(limb - q * 10ULL);
-            limb = q;
-            dn->lsu[bit_pos / DECDPUN] += (Unit)(dig * (uint32_t)MC_POW10_U64[bit_pos % DECDPUN]);
-        }
-    }
-#endif
     return dn;
 }
 
@@ -695,43 +778,26 @@ static void mc_store_decNumber(decplugin *plugin, value *v, const decNumber *dn)
     d->nlimbs = nlimbs;
 
     uint32_t nunits = (uint32_t)D2U(dn->digits);
-#if MC_HAS_UINT128
-    mc_u128 acc = 0;
+    mc_u128 acc = mc_u128_from_u64(0ULL);
     int acc_digits = 0;
     uint32_t k = 0u;
     for (uint32_t u = 0u; u < nunits; ++u) {
         int unit_d = (u + 1u == nunits)
             ? (int)(dn->digits - (int32_t)u * DECDPUN)
             : DECDPUN;
-        acc += (mc_u128)dn->lsu[u] * (mc_u128)MC_POW10_U64[acc_digits];
+        acc = mc_u128_add(acc, mc_u128_mul64((uint64_t)dn->lsu[u], MC_POW10_U64[acc_digits]));
         acc_digits += unit_d;
         if (acc_digits >= MC_LIMB_DIGITS) {
             uint64_t r18;
             uint64_t q18 = mc_split_u128_1e18(acc, &r18);
             d->limbs[k++] = r18;
-            acc = (mc_u128)q18;
+            acc = mc_u128_from_u64(q18);
             acc_digits -= MC_LIMB_DIGITS;
         }
     }
     if (acc_digits > 0 || k == 0u) {
-        d->limbs[k++] = (uint64_t)acc;
+        d->limbs[k++] = mc_u128_lo(acc);
     }
-#else
-    for (uint32_t k = 0u; k < nlimbs; ++k) d->limbs[k] = 0ULL;
-    int pos = 0;
-    for (uint32_t u = 0u; u < nunits; ++u) {
-        uint32_t val = dn->lsu[u];
-        int unit_d = (u + 1u == nunits)
-            ? (int)(dn->digits - (int32_t)u * DECDPUN)
-            : DECDPUN;
-        for (int j = 0; j < unit_d; ++j, ++pos) {
-            uint32_t q = val / 10u;
-            uint32_t dig = val - q * 10u;
-            val = q;
-            d->limbs[pos / MC_LIMB_DIGITS] += (uint64_t)dig * MC_POW10_U64[pos % MC_LIMB_DIGITS];
-        }
-    }
-#endif
 }
 
 /* Round 64-bit significand c (total_digits in p+1 .. 20) down to p <= 18 digits. */
@@ -758,15 +824,14 @@ static inline void mc_round_u64(uint64_t c, int total_digits, int p, int half_ev
     *out_e = exp_in;
 }
 
-#if MC_HAS_UINT128
 /*
  * Round 128-bit significand c (total_digits in p+1 .. 36) down to p <= 18 digits
  * using branchless `mc_split_u128_1e18` (zero __udivti3 calls!).
  */
 static inline void mc_round_u128(mc_u128 c, int total_digits, int p, int half_even,
                                  int32_t exp_in, uint64_t *out_c, int *out_d, int32_t *out_e) {
-    if (c <= (mc_u128)UINT64_MAX) {
-        mc_round_u64((uint64_t)c, total_digits, p, half_even, exp_in, out_c, out_d, out_e);
+    if (mc_u128_fits_u64(c)) {
+        mc_round_u64(mc_u128_lo(c), total_digits, p, half_even, exp_in, out_c, out_d, out_e);
         return;
     }
     int k = total_digits - p;
@@ -926,7 +991,7 @@ static uint32_t mc_limbs_scale_pow10(uint64_t *dst, const uint64_t *src,
     memset(dst, 0, (size_t)shift_limbs * sizeof(uint64_t));
     for (uint32_t i = 0u; i < nsrc; ++i) {
         uint64_t r18;
-        carry = mc_split_u128_1e18((mc_u128)in[i] * (mc_u128)mul + (mc_u128)carry, &r18);
+        carry = mc_split_u128_1e18(mc_u128_add_u64(mc_u128_mul64(in[i], mul), carry), &r18);
         dst[shift_limbs + i] = r18;
     }
     uint32_t ndst = shift_limbs + nsrc;
@@ -939,7 +1004,6 @@ static uint32_t mc_limbs_scale_pow10(uint64_t *dst, const uint64_t *src,
 static inline int mc_limbs_count_digits(const uint64_t *limbs, uint32_t nlimbs) {
     return (int)(nlimbs - 1u) * MC_LIMB_DIGITS + mc_count_digits_u64(limbs[nlimbs - 1u]);
 }
-#endif /* MC_HAS_UINT128 */
 
 static size_t getDigits(decplugin *plugin) {
     return (size_t)((decContext *)(plugin->base.private_context))->digits;
@@ -1131,7 +1195,6 @@ static size_t mc_fast_to_string_len(decplugin *plugin, const decContext *context
     return mc_layout_rexx_digits(plugin, dig, digits, exp, neg, precision, string);
 }
 
-#if MC_HAS_UINT128
 /* Multi-limb 62-bit Base-10^18 DTOS formatter for Tier-2 `mc_dec64` values. */
 static int mc_try_dec64_to_string_len(decplugin *plugin, const decContext *context,
                                       const mc_dec64 *d, char *string, size_t *len_out) {
@@ -1188,7 +1251,6 @@ static int mc_try_dec64_to_string_len(decplugin *plugin, const decContext *conte
     *len_out = mc_layout_rexx_digits(plugin, dig, digits, exp, neg, precision, string);
     return 1;
 }
-#endif
 
 static size_t decNumberToCREXXString_len(decplugin *plugin, decContext *context,
                                          decNumber *number, char *buffer) {
@@ -1397,7 +1459,6 @@ static int mc_try_parse_to_view(const decContext *context, const char *str,
         return 1;
     }
 
-#if MC_HAS_UINT128
     /* Multi-limb path: 19..240 significant digits in d_buf[0..sig_digits-1] */
     int kept = (sig_digits <= p) ? sig_digits : p;
     if (sig_digits > p) {
@@ -1436,9 +1497,6 @@ static int mc_try_parse_to_view(const decContext *context, const char *str,
     out_view->digits = kept;
     out_view->exponent = final_exp;
     return 1;
-#else
-    return 0;
-#endif
 }
 
 static inline int mc_try_parse_value(decplugin *plugin, const decContext *context,
@@ -1503,12 +1561,10 @@ static size_t decimalToString_impl(decplugin *plugin, decContext *context,
         return 3u;
     }
 
-#if MC_HAS_UINT128
     size_t fast_len = 0u;
     if (mc_try_dec64_to_string_len(plugin, context, d, string, &fast_len)) {
         return fast_len;
     }
-#endif
 
     decNumber stack_dn;
     decNumber *dn = mc_get_decNumber_alloc(number, &stack_dn);
@@ -1842,7 +1898,6 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
         return 1;
     }
 
-#if MC_HAS_UINT128
     int d1 = (int)op1->dec_fast_digits;
     int d2 = (int)op2->dec_fast_digits;
     if (e1 < e2) {
@@ -1883,26 +1938,27 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
             return 1;
         }
 
-        mc_u128 a = (mc_u128)c1 * (mc_u128)MC_POW10_U64[delta];
-        mc_u128 b = (mc_u128)c2;
+        mc_u128 a = mc_u128_mul64(c1, MC_POW10_U64[delta]);
+        mc_u128 b = mc_u128_from_u64(c2);
         if (s1 == s2) {
-            mc_u128 sum = a + b;
+            mc_u128 sum = mc_u128_add(a, b);
             int d = mc_count_digits_u128(sum);
             if (d <= p) {
-                mc_store_fast(result, (uint64_t)sum, e2, d, s1);
+                mc_store_fast(result, mc_u128_lo(sum), e2, d, s1);
             } else {
                 uint64_t rc; int rd; int32_t re;
                 mc_round_u128(sum, d, p, half_even, e2, &rc, &rd, &re);
                 mc_store_fast(result, rc, re, rd, s1);
             }
-        } else if (a == b) {
+        } else if (mc_u128_eq(a, b)) {
             mc_store_fast(result, 0ULL, e2, 1, 0);
         } else {
-            mc_u128 diff = (a > b) ? (a - b) : (b - a);
-            int rs = (a > b) ? s1 : s2;
+            int a_gt_b = mc_u128_gt(a, b);
+            mc_u128 diff = a_gt_b ? mc_u128_sub(a, b) : mc_u128_sub(b, a);
+            int rs = a_gt_b ? s1 : s2;
             int d = mc_count_digits_u128(diff);
             if (d <= p) {
-                mc_store_fast(result, (uint64_t)diff, e2, d, rs);
+                mc_store_fast(result, mc_u128_lo(diff), e2, d, rs);
             } else {
                 uint64_t rc; int rd; int32_t re;
                 mc_round_u128(diff, d, p, half_even, e2, &rc, &rd, &re);
@@ -1911,11 +1967,9 @@ static inline int mc_try_fast_add_sub(decplugin *plugin, const decContext *conte
         }
         return 1;
     }
-#endif
     return 0;
 }
 
-#if MC_HAS_UINT128
 /* Tier-2 multi-limb 62-bit Base-10^18 DADD / DSUB for arbitrary precision up to 240 digits. */
 static int mc_try_add_sub_views(decplugin *plugin, const decContext *context,
                                 value *result, const mc_view *v1, const mc_view *v2,
@@ -2078,7 +2132,6 @@ static int mc_try_add_sub_views(decplugin *plugin, const decContext *context,
     mc_store_limbs(plugin, result, out, nout, dout, eout, rs);
     return 1;
 }
-#endif
 
 static void decimalAdd_slow(decplugin *plugin, decContext *context,
                             value *result, const value *op1, const value *op2) {
@@ -2113,24 +2166,20 @@ static void decimalSub_slow(decplugin *plugin, decContext *context,
 static inline void decimalAdd_impl(decplugin *plugin, decContext *context,
                                    value *result, const value *op1, const value *op2) {
     if (mc_try_fast_add_sub(plugin, context, result, op1, op2, 0)) return;
-#if MC_HAS_UINT128
     mc_view v1, v2;
     mc_unpack_value(op1, &v1);
     mc_unpack_value(op2, &v2);
     if (mc_try_add_sub_views(plugin, context, result, &v1, &v2, 0)) return;
-#endif
     decimalAdd_slow(plugin, context, result, op1, op2);
 }
 
 static inline void decimalSub_impl(decplugin *plugin, decContext *context,
                                    value *result, const value *op1, const value *op2) {
     if (mc_try_fast_add_sub(plugin, context, result, op1, op2, 1)) return;
-#if MC_HAS_UINT128
     mc_view v1, v2;
     mc_unpack_value(op1, &v1);
     mc_unpack_value(op2, &v2);
     if (mc_try_add_sub_views(plugin, context, result, &v1, &v2, 1)) return;
-#endif
     decimalSub_slow(plugin, context, result, op1, op2);
 }
 
@@ -2151,7 +2200,6 @@ void rxvm_mc_add_lit(decplugin *plugin, value *result, const value *op1, const c
             return;
         }
     }
-#if MC_HAS_UINT128
     mc_view v1, vlit;
     uint64_t lit_limbs[MC_STACK_LIMBS];
     mc_unpack_value(op1, &v1);
@@ -2159,7 +2207,6 @@ void rxvm_mc_add_lit(decplugin *plugin, value *result, const value *op1, const c
         mc_try_add_sub_views(plugin, context, result, &v1, &vlit, 0)) {
         return;
     }
-#endif
     decNumber lit_buf, b1, br;
     decNumber *rhs = mc_parse_literal(context, lit, &lit_buf);
     decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
@@ -2190,7 +2237,6 @@ void rxvm_mc_sub_lit(decplugin *plugin, value *result, const value *op1, const c
             return;
         }
     }
-#if MC_HAS_UINT128
     mc_view v1, vlit;
     uint64_t lit_limbs[MC_STACK_LIMBS];
     mc_unpack_value(op1, &v1);
@@ -2198,7 +2244,6 @@ void rxvm_mc_sub_lit(decplugin *plugin, value *result, const value *op1, const c
         mc_try_add_sub_views(plugin, context, result, &v1, &vlit, 1)) {
         return;
     }
-#endif
     decNumber lit_buf, b1, br;
     decNumber *rhs = mc_parse_literal(context, lit, &lit_buf);
     decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
@@ -2221,7 +2266,6 @@ void rxvm_mc_rsub_lit(decplugin *plugin, value *result, const char *lit, const v
             return;
         }
     }
-#if MC_HAS_UINT128
     mc_view vlit, v2;
     uint64_t lit_limbs[MC_STACK_LIMBS];
     mc_unpack_value(op2, &v2);
@@ -2229,7 +2273,6 @@ void rxvm_mc_rsub_lit(decplugin *plugin, value *result, const char *lit, const v
         mc_try_add_sub_views(plugin, context, result, &vlit, &v2, 1)) {
         return;
     }
-#endif
     decNumber lit_buf, b2, br;
     decNumber *lhs = mc_parse_literal(context, lit, &lit_buf);
     decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
@@ -2282,20 +2325,15 @@ static inline int mc_try_fast_mul(decplugin *plugin, const decContext *context,
         return 1;
     }
 
-#if MC_HAS_UINT128
     clear_signal_fast(plugin);
-    mc_u128 prod = (mc_u128)c1 * (mc_u128)c2;
-    int d = d1 + d2 - (prod < MC_POW10_U128[d1 + d2 - 1] ? 1 : 0);
+    mc_u128 prod = mc_u128_mul64(c1, c2);
+    int d = d1 + d2 - (mc_u128_lt(prod, MC_POW10_U128[d1 + d2 - 1]) ? 1 : 0);
     uint64_t rc; int rd; int32_t re;
     mc_round_u128(prod, d, p, half_even, e, &rc, &rd, &re);
     mc_store_fast(result, rc, re, rd, s);
     return 1;
-#else
-    return 0;
-#endif
 }
 
-#if MC_HAS_UINT128
 /*
  * Tier-2 multi-limb 62-bit Base-10^18 DMULT using schoolbook 64x64->128 products
  * and branchless Barrett 10^18 reduction (4 products for 34-digit decimal128 vs
@@ -2342,7 +2380,7 @@ static int mc_try_mul_views(decplugin *plugin, const decContext *context,
                 nr = 2u;
             }
         } else {
-            mc_u128 p128 = (mc_u128)v1->limbs[0] * (mc_u128)v2->limbs[0];
+            mc_u128 p128 = mc_u128_mul64(v1->limbs[0], v2->limbs[0]);
             uint64_t r18;
             uint64_t q18 = mc_split_u128_1e18(p128, &r18);
             prod[0] = r18;
@@ -2357,10 +2395,12 @@ static int mc_try_mul_views(decplugin *plugin, const decContext *context,
         nr = na + nb;
         memset(prod, 0, (size_t)nr * sizeof(uint64_t));
         for (uint32_t i = 0u; i < na; ++i) {
-            mc_u128 ai = (mc_u128)v1->limbs[i];
+            uint64_t ai = v1->limbs[i];
             uint64_t carry = 0ULL;
             for (uint32_t j = 0u; j < nb; ++j) {
-                mc_u128 cur = (mc_u128)prod[i + j] + ai * (mc_u128)v2->limbs[j] + (mc_u128)carry;
+                mc_u128 cur = mc_u128_add_u64(
+                    mc_u128_add_u64(mc_u128_mul64(ai, v2->limbs[j]), prod[i + j]),
+                    carry);
                 uint64_t rem;
                 carry = mc_split_u128_1e18(cur, &rem);
                 prod[i + j] = rem;
@@ -2383,7 +2423,6 @@ static int mc_try_mul_views(decplugin *plugin, const decContext *context,
     mc_store_limbs(plugin, result, prod, nr, d, e, s);
     return 1;
 }
-#endif
 
 static void decimalMul_slow(decplugin *plugin, decContext *context,
                             value *result, const value *op1, const value *op2) {
@@ -2403,12 +2442,10 @@ static void decimalMul_slow(decplugin *plugin, decContext *context,
 static inline void decimalMul_impl(decplugin *plugin, decContext *context,
                                    value *result, const value *op1, const value *op2) {
     if (mc_try_fast_mul(plugin, context, result, op1, op2)) return;
-#if MC_HAS_UINT128
     mc_view v1, v2;
     mc_unpack_value(op1, &v1);
     mc_unpack_value(op2, &v2);
     if (mc_try_mul_views(plugin, context, result, &v1, &v2)) return;
-#endif
     decimalMul_slow(plugin, context, result, op1, op2);
 }
 
@@ -2429,7 +2466,6 @@ void rxvm_mc_mul_lit(decplugin *plugin, value *result, const value *op1, const c
             return;
         }
     }
-#if MC_HAS_UINT128
     mc_view v1, vlit;
     uint64_t lit_limbs[MC_STACK_LIMBS];
     mc_unpack_value(op1, &v1);
@@ -2437,7 +2473,6 @@ void rxvm_mc_mul_lit(decplugin *plugin, value *result, const value *op1, const c
         mc_try_mul_views(plugin, context, result, &v1, &vlit)) {
         return;
     }
-#endif
     decNumber lit_buf, b1, br;
     decNumber *rhs = mc_parse_literal(context, lit, &lit_buf);
     decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
@@ -2525,10 +2560,8 @@ static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
                 }
             }
         }
-    }
-#if MC_HAS_UINT128
-    else if (shift <= 36) {
-        mc_u128 n0 = (mc_u128)c1 * MC_POW10_U128[shift];
+    } else if (shift <= 36) {
+        mc_u128 n0 = mc_u128_mul_u64(MC_POW10_U128[shift], c1);
         uint64_t r0;
         uint64_t q0 = mc_udiv128_by_64(n0, c2, &r0);
 
@@ -2568,9 +2601,7 @@ static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
                 }
             }
         }
-    }
-#endif
-    else {
+    } else {
         return 0;
     }
 
@@ -2589,7 +2620,6 @@ static inline int mc_try_fast_div(decplugin *plugin, const decContext *context,
     return 1;
 }
 
-#if MC_HAS_UINT128
 /*
  * Multi-limb Base-10^18 unsigned integer division: `q_out[0..*nq_out-1] = floor(u / v)`,
  * returning `1` iff `u % v != 0` (sticky bit).
@@ -2605,11 +2635,11 @@ static int mc_limbs_div_knuth(uint64_t *q_out, uint32_t *nq_out,
         if (b0 < (1ULL << 32)) {
             for (uint32_t idx = nn; idx > 0u; --idx) {
                 uint32_t i = idx - 1u;
-                mc_u128 num = (mc_u128)rem * (mc_u128)MC_LIMB_RADIX + (mc_u128)u_in[i];
-                uint64_t top60 = (uint64_t)(num >> 32);
+                mc_u128 num = mc_u128_add_u64(mc_u128_mul64(rem, MC_LIMB_RADIX), u_in[i]);
+                uint64_t top60 = mc_u128_lo(mc_u128_shr(num, 32));
                 uint64_t q_hi = top60 / b0;
                 uint64_t r_hi = top60 - q_hi * b0;
-                uint64_t low64 = (r_hi << 32) | (uint32_t)num;
+                uint64_t low64 = (r_hi << 32) | (uint32_t)mc_u128_lo(num);
                 uint64_t q_lo = low64 / b0;
                 rem = low64 - q_lo * b0;
                 q_out[i] = (q_hi << 32) | q_lo;
@@ -2617,8 +2647,9 @@ static int mc_limbs_div_knuth(uint64_t *q_out, uint32_t *nq_out,
         } else {
             for (uint32_t idx = nn; idx > 0u; --idx) {
                 uint32_t i = idx - 1u;
-                q_out[i] = mc_udiv128_by_64((mc_u128)rem * (mc_u128)MC_LIMB_RADIX + (mc_u128)u_in[i],
-                                            b0, &rem);
+                q_out[i] = mc_udiv128_by_64(
+                    mc_u128_add_u64(mc_u128_mul64(rem, MC_LIMB_RADIX), u_in[i]),
+                    b0, &rem);
             }
         }
         uint32_t nq = nn;
@@ -2643,13 +2674,13 @@ static int mc_limbs_div_knuth(uint64_t *q_out, uint32_t *nq_out,
     uint64_t carry = 0ULL;
     for (uint32_t i = 0u; i < nb; ++i) {
         uint64_t r18;
-        carry = mc_split_u128_1e18((mc_u128)v_in[i] * (mc_u128)norm + (mc_u128)carry, &r18);
+        carry = mc_split_u128_1e18(mc_u128_add_u64(mc_u128_mul64(v_in[i], norm), carry), &r18);
         v[i] = r18;
     }
     carry = 0ULL;
     for (uint32_t i = 0u; i < nn; ++i) {
         uint64_t r18;
-        carry = mc_split_u128_1e18((mc_u128)u_in[i] * (mc_u128)norm + (mc_u128)carry, &r18);
+        carry = mc_split_u128_1e18(mc_u128_add_u64(mc_u128_mul64(u_in[i], norm), carry), &r18);
         u[i] = r18;
     }
     u[nn] = carry;
@@ -2670,12 +2701,13 @@ static int mc_limbs_div_knuth(uint64_t *q_out, uint32_t *nq_out,
                 rhat = sum;
             }
         } else {
-            qhat = mc_udiv128_by_64((mc_u128)u[j + nb] * (mc_u128)MC_LIMB_RADIX + (mc_u128)u[j + nb - 1u],
-                                    v[nb - 1u], &rhat);
+            qhat = mc_udiv128_by_64(
+                mc_u128_add_u64(mc_u128_mul64(u[j + nb], MC_LIMB_RADIX), u[j + nb - 1u]),
+                v[nb - 1u], &rhat);
         }
         if (check_v2) {
-            while ((mc_u128)qhat * (mc_u128)v[nb - 2u] >
-                   (mc_u128)rhat * (mc_u128)MC_LIMB_RADIX + (mc_u128)u[j + nb - 2u]) {
+            while (mc_u128_gt(mc_u128_mul64(qhat, v[nb - 2u]),
+                              mc_u128_add_u64(mc_u128_mul64(rhat, MC_LIMB_RADIX), u[j + nb - 2u]))) {
                 qhat--;
                 rhat += v[nb - 1u];
                 if (rhat >= MC_LIMB_RADIX) break;
@@ -2685,7 +2717,8 @@ static int mc_limbs_div_knuth(uint64_t *q_out, uint32_t *nq_out,
         uint64_t borrow = 0ULL;
         for (uint32_t i = 0u; i < nb; ++i) {
             uint64_t p_lo;
-            uint64_t p_hi = mc_split_u128_1e18((mc_u128)qhat * (mc_u128)v[i] + (mc_u128)borrow, &p_lo);
+            uint64_t p_hi = mc_split_u128_1e18(
+                mc_u128_add_u64(mc_u128_mul64(qhat, v[i]), borrow), &p_lo);
             borrow = p_hi;
             if (u[j + i] < p_lo) {
                 u[j + i] = (u[j + i] + MC_LIMB_RADIX) - p_lo;
@@ -2913,7 +2946,6 @@ static int mc_try_div_views(decplugin *plugin, const decContext *context,
     mc_store_limbs(plugin, result, q_limbs, nq, digits, exp, s);
     return 1;
 }
-#endif
 
 static void decimalDiv_slow(decplugin *plugin, decContext *context,
                             value *result, const value *op1, const value *op2) {
@@ -2933,12 +2965,10 @@ static void decimalDiv_slow(decplugin *plugin, decContext *context,
 static inline void decimalDiv_impl(decplugin *plugin, decContext *context,
                                    value *result, const value *op1, const value *op2) {
     if (mc_try_fast_div(plugin, context, result, op1, op2)) return;
-#if MC_HAS_UINT128
     mc_view v1, v2;
     mc_unpack_value(op1, &v1);
     mc_unpack_value(op2, &v2);
     if (mc_try_div_views(plugin, context, result, &v1, &v2)) return;
-#endif
     decimalDiv_slow(plugin, context, result, op1, op2);
 }
 
@@ -2959,7 +2989,6 @@ void rxvm_mc_div_lit(decplugin *plugin, value *result, const value *op1, const c
             return;
         }
     }
-#if MC_HAS_UINT128
     mc_view v1, vlit;
     uint64_t lit_limbs[MC_STACK_LIMBS];
     mc_unpack_value(op1, &v1);
@@ -2967,7 +2996,6 @@ void rxvm_mc_div_lit(decplugin *plugin, value *result, const value *op1, const c
         mc_try_div_views(plugin, context, result, &v1, &vlit)) {
         return;
     }
-#endif
     decNumber lit_buf, b1, br;
     decNumber *rhs = mc_parse_literal(context, lit, &lit_buf);
     decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
@@ -2990,7 +3018,6 @@ void rxvm_mc_rdiv_lit(decplugin *plugin, value *result, const char *lit, const v
             return;
         }
     }
-#if MC_HAS_UINT128
     mc_view vlit, v2;
     uint64_t lit_limbs[MC_STACK_LIMBS];
     mc_unpack_value(op2, &v2);
@@ -2998,7 +3025,6 @@ void rxvm_mc_rdiv_lit(decplugin *plugin, value *result, const char *lit, const v
         mc_try_div_views(plugin, context, result, &vlit, &v2)) {
         return;
     }
-#endif
     decNumber lit_buf, b2, br;
     decNumber *lhs = mc_parse_literal(context, lit, &lit_buf);
     decNumber *rhs = mc_get_decNumber_alloc(op2, &b2);
@@ -3257,7 +3283,6 @@ static inline void decimalNeg_impl(decplugin *plugin, decContext *context,
         }
     }
 
-#if MC_HAS_UINT128
     mc_view v;
     mc_unpack_value(op1, &v);
     if (!(v.bits & DECSPECIAL) &&
@@ -3283,7 +3308,6 @@ static inline void decimalNeg_impl(decplugin *plugin, decContext *context,
         mc_store_limbs(plugin, result, work, nl, d, e, !neg);
         return;
     }
-#endif
 
     decNumber b1, br;
     decNumber *src = mc_get_decNumber_alloc(op1, &b1);
@@ -3355,7 +3379,6 @@ static inline int mc_fast_compare_values(const value *op1, const value *op2) {
     return s1 ? -mag_cmp : mag_cmp;
 }
 
-#if MC_HAS_UINT128
 /* O(nlimbs) Base-10^18 comparison of two finite `mc_view` values (FUZZ == 0). */
 static int mc_try_compare_views(const mc_view *v1, const mc_view *v2, int *cmp_out) {
     if ((v1->bits | v2->bits) & DECSPECIAL) return 0;
@@ -3413,7 +3436,6 @@ static int mc_try_compare_views(const mc_view *v1, const mc_view *v2, int *cmp_o
     *cmp_out = s1 ? -mag_cmp : mag_cmp;
     return 1;
 }
-#endif
 
 static int decimalCompareNumbers(decplugin *plugin, decContext *context,
                                  const decNumber *op1, const decNumber *op2) {
@@ -3454,7 +3476,6 @@ static inline int decimalCompare_impl(decplugin *plugin, decContext *context,
             clear_signal_fast(plugin);
             return mc_fast_compare_values(op1, op2);
         }
-#if MC_HAS_UINT128
         mc_view v1, v2;
         int cmp;
         mc_unpack_value(op1, &v1);
@@ -3463,7 +3484,6 @@ static inline int decimalCompare_impl(decplugin *plugin, decContext *context,
             clear_signal_fast(plugin);
             return cmp;
         }
-#endif
     }
     decNumber b1, b2;
     decNumber *lhs = mc_get_decNumber_alloc(op1, &b1);
@@ -3496,7 +3516,6 @@ static int decimalCompareString_impl(decplugin *plugin, decContext *context,
                 return mc_fast_compare_values(op1, &lit_val);
             }
         }
-#if MC_HAS_UINT128
         mc_view v1, vlit;
         uint64_t lit_limbs[MC_STACK_LIMBS];
         int cmp;
@@ -3506,7 +3525,6 @@ static int decimalCompareString_impl(decplugin *plugin, decContext *context,
             clear_signal_fast(plugin);
             return cmp;
         }
-#endif
     }
     decNumber buffer, b1;
     decNumber *op2dn = mc_parse_literal(context, op2, &buffer);

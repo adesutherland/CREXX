@@ -190,6 +190,10 @@ int register_rxvm_decimal_plugin_v3(const rxvm_decimal_registration_v3 *registra
 // tyoedef for an initializer function - void f(void)
 typedef void (*initializer_function)();
 
+#ifndef CREXX_STATIC_DECIMAL_PLUGIN_ID
+#define CREXX_STATIC_DECIMAL_PLUGIN_ID decnumber
+#endif
+
 // Macro to manually call a plugin initializer which has been compiled with MANUAL_INIT
 // This is used to manually call the initializer for a statically linked plugin without
 // the need for linker 'magic'

@@ -99,6 +99,29 @@ target_include_directories(mc_decimal_full_tests PRIVATE
 target_link_libraries(mc_decimal_full_tests rxvmplugin ${CREXX_MATH_LIBRARY})
 add_dependencies(mc_decimal_full_tests mc_decimal_dynamic)
 
+# Portable pure-uint64_t 64x64->128 Barrett-10^18 test target (WASM/32-bit C99 verification)
+add_executable(mc_decimal_portable_u128_full_tests
+        mc_decimal_full_tests.c
+        mc_decimal.c
+        mc_decimal_engine.c
+        decnumber/decNumber.c
+        decnumber/decContext.c)
+set_target_properties(mc_decimal_portable_u128_full_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_definitions(mc_decimal_portable_u128_full_tests PRIVATE
+        MC_FORCE_PORTABLE_U128=1
+        MANUAL_PLUGIN_LINK=1
+        RXVM_PLUGIN_INIT_NAME=decnumber)
+target_include_directories(mc_decimal_portable_u128_full_tests PRIVATE
+        decnumber
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_SOURCE_DIR}/interpreter
+        ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
+        ${CMAKE_SOURCE_DIR}/third_party/utf8
+        ${CMAKE_SOURCE_DIR}/platform
+        ${CMAKE_SOURCE_DIR}/binutils/include)
+target_link_libraries(mc_decimal_portable_u128_full_tests rxvmplugin ${CREXX_MATH_LIBRARY})
+
 # Enable Testing
 enable_testing()
 
@@ -141,12 +164,15 @@ set_tests_properties(mc_decimal_manual_test1 PROPERTIES PASS_REGULAR_EXPRESSION
 add_test(NAME mc_decimal_full_tests COMMAND mc_decimal_full_tests)
 set_tests_properties(mc_decimal_full_tests PROPERTIES WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+add_test(NAME mc_decimal_portable_u128_full_tests COMMAND mc_decimal_portable_u128_full_tests)
+
 # Native owners must be known before their executables exist.
 crexx_register_test_prep_targets(TESTS decnumber_test TARGETS decnumber_test)
 crexx_register_test_prep_targets(TESTS mc_decimal_test1 mc_decimal_test2 mc_decimal_test3 TARGETS mc_decimal_test_harness)
 crexx_register_test_prep_targets(TESTS mc_decimal_dyn_test1 TARGETS mc_decimal_dyn_test_harness mc_decimal_dynamic)
 crexx_register_test_prep_targets(TESTS mc_decimal_manual_test1 TARGETS mc_decimal_manual_test_harness)
 crexx_register_test_prep_targets(TESTS mc_decimal_full_tests TARGETS mc_decimal_full_tests mc_decimal_dynamic)
+crexx_register_test_prep_targets(TESTS mc_decimal_portable_u128_full_tests TARGETS mc_decimal_portable_u128_full_tests)
 
 crexx_finalize_directory_qa_tiers()
 

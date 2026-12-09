@@ -1692,6 +1692,7 @@ struct AutoProcLower {
                     auto *v1 = read_ptr(ins.r0, ins.pc, true);
                     auto *v2 = read_ptr(ins.r1, ins.pc, true);
                     if (ins.subop != AUTO_DEC_NONE) {
+                        llvm::Value *mc_ok = is_mc_bool ? is_mc_bool : ir.getFalse();
                         auto *fast_bb = add_bb("dbr.fast");
                         auto *slow_bb = add_bb("dbr.slow");
                         auto *join_bb = add_bb("dbr.join");
@@ -1702,7 +1703,8 @@ struct AutoProcLower {
                             ir.CreateTrunc(ir.CreateLShr(nlo, 32), i32), ir.getInt32(0));
                         auto *both_fast = ir.CreateICmpNE(
                             ir.CreateAnd(ir.CreateAnd(fl1, fl2), ir.getInt8(1)), ir.getInt8(0));
-                        ir.CreateCondBr(ir.CreateAnd(fuzz_z, both_fast), fast_bb, slow_bb, hot_branch);
+                        ir.CreateCondBr(ir.CreateAnd(mc_ok, ir.CreateAnd(fuzz_z, both_fast)),
+                                        fast_bb, slow_bb, hot_branch);
 
                         ir.SetInsertPoint(fast_bb);
                         auto *c1 = ir.CreateLoad(i64, byte_gep(v1, lay.dec_fast_coeff_offset));
@@ -3029,7 +3031,7 @@ struct AutoProcLower {
                         auto *natp = ir.CreateLoad(ptr, byte_gep(v0, lay.native_ops_offset));
                         auto *no_pay = ir.CreateAnd(ir.CreateIsNull(refp), ir.CreateIsNull(natp));
                         auto *is_act = ir.CreateICmpNE(ir.CreateAnd(fl, ir.getInt8(1)), ir.getInt8(0));
-                        llvm::Value *fast_ok = ir.CreateAnd(is_act, no_pay);
+                        llvm::Value *fast_ok = ir.CreateAnd(mc_ok, ir.CreateAnd(is_act, no_pay));
                         if (dsub == AUTO_DEC_DTOI) {
                             auto *exp16 = ir.CreateLoad(i16, byte_gep(v0, lay.dec_fast_exp_offset));
                             auto *exp_ok = ir.CreateOr(ir.CreateICmpEQ(exp16, ir.getInt16(0)),
@@ -3087,6 +3089,7 @@ struct AutoProcLower {
                     auto *v1 = read_ptr(ins.r1, ins.pc, true);
                     auto *v2 = read_ptr(ins.r2, ins.pc, true);
                     const auto dsub = static_cast<rxvm_auto_dec_subop>(ins.subop);
+                    llvm::Value *mc_ok = is_mc_bool ? is_mc_bool : ir.getFalse();
 
                     if (dsub >= AUTO_DEC_EQ && dsub <= AUTO_DEC_LTE) {
                         auto *fl1 = ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_flags_offset));
@@ -3096,7 +3099,7 @@ struct AutoProcLower {
                             ir.CreateTrunc(ir.CreateLShr(nlo, 32), i32), ir.getInt32(0));
                         auto *both_fast = ir.CreateICmpNE(
                             ir.CreateAnd(ir.CreateAnd(fl1, fl2), ir.getInt8(1)), ir.getInt8(0));
-                        llvm::Value *fast_ok = ir.CreateAnd(fuzz_z, both_fast);
+                        llvm::Value *fast_ok = ir.CreateAnd(mc_ok, ir.CreateAnd(fuzz_z, both_fast));
                         if (!out_unboxed) {
                             auto *refp = ir.CreateLoad(ptr, byte_gep(v0, lay.ref_payload_offset));
                             auto *natp = ir.CreateLoad(ptr, byte_gep(v0, lay.native_ops_offset));
@@ -3149,8 +3152,9 @@ struct AutoProcLower {
                     if (!out_unboxed && (dsub == AUTO_DEC_ADD || dsub == AUTO_DEC_SUB || dsub == AUTO_DEC_MUL)) {
                         auto *fl1 = ir.CreateLoad(i8, byte_gep(v1, lay.dec_fast_flags_offset));
                         auto *fl2 = ir.CreateLoad(i8, byte_gep(v2, lay.dec_fast_flags_offset));
-                        auto *both_fast = ir.CreateICmpNE(
-                            ir.CreateAnd(ir.CreateAnd(fl1, fl2), ir.getInt8(1)), ir.getInt8(0));
+                        auto *both_fast = ir.CreateAnd(
+                            mc_ok,
+                            ir.CreateICmpNE(ir.CreateAnd(ir.CreateAnd(fl1, fl2), ir.getInt8(1)), ir.getInt8(0)));
                         auto *c1 = ir.CreateLoad(i64, byte_gep(v1, lay.dec_fast_coeff_offset));
                         auto *c2 = ir.CreateLoad(i64, byte_gep(v2, lay.dec_fast_coeff_offset));
                         auto *e1 = ir.CreateSExt(ir.CreateLoad(i16, byte_gep(v1, lay.dec_fast_exp_offset)), i32);

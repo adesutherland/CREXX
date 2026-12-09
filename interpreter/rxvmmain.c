@@ -259,7 +259,7 @@ int main(int argc, char *argv[]) {
     // First - the linker "magic" will take care of initializing static linked plugins with auto-initializers
 
     // Secondly - we manually initialize the plugins that are statically linked with manual initializers (hardcoded)
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
 
     // Finally - we manually load the dynamic plugins as we process the command line arguments (-p)
 

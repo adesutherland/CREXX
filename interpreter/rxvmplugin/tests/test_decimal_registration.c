@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
     };
     rxvmplugin_instance_set instances;
     decplugin *decimal;
-    if (argc != 8) return 2;
+    if (argc != 10) return 2;
     clear_rxvmplugin_factories();
     CHECK(rxvmplugin_catalogue_count() == 0u);
     register_rxvmplugin("old-static", old_decimal);
@@ -143,6 +143,18 @@ int main(int argc, char **argv) {
     decimal = (decplugin *)get_rxvmplugin(RXVM_PLUGIN_DECIMAL);
     CHECK(decimal != NULL);
     if (decimal) check_sync(decimal, 1);
+
+    /* Verify hardware-aligned Packed BCD (ibm_bcd370) and IEEE 754-2008 DFP (hw_dfp128) ABI-3 sync. */
+    CHECK(load_rxvmplugin(argv[1], argv[8]) == 0);
+    decimal = (decplugin *)get_rxvmplugin(RXVM_PLUGIN_DECIMAL);
+    CHECK(decimal != NULL && strcmp(decimal->base.name, "ibm_bcd370") == 0);
+    if (decimal) check_sync(decimal, 0);
+
+    CHECK(load_rxvmplugin(argv[1], argv[9]) == 0);
+    decimal = (decplugin *)get_rxvmplugin(RXVM_PLUGIN_DECIMAL);
+    CHECK(decimal != NULL && strcmp(decimal->base.name, "hw_dfp128") == 0);
+    if (decimal) check_sync(decimal, 0);
+
     count = rxvmplugin_catalogue_count();
     CHECK(load_rxvmplugin(argv[1], argv[7]) == 0);
     CHECK(rxvmplugin_catalogue_count() == count + 2u &&

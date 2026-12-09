@@ -645,7 +645,8 @@ if(_crexx_build_jit_orc)
         set_tests_properties(rxvm_decimal_regression_pack_rxbvm PROPERTIES
                 LABELS "interpreter;decimal;jit;aot;regression" TIMEOUT 90)
         crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxbvm
-                TARGETS rxas rxbvm rxvm_jit_orc db_decimal_dynamic)
+                TARGETS rxas rxbvm rxvm_jit_orc db_decimal_dynamic
+                        bcd370_decimal_dynamic dfp128_decimal_dynamic)
         add_test(NAME rxvm_copy_cow_and_bytecopy_rxbvm
                 COMMAND "${Python3_EXECUTABLE}" -B
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.py"
@@ -680,7 +681,8 @@ if(_crexx_build_jit_orc)
             set_tests_properties(rxvm_decimal_regression_pack_rxtvm PROPERTIES
                     LABELS "interpreter;decimal;jit;aot;regression" TIMEOUT 90)
             crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxtvm
-                    TARGETS rxas rxtvm rxvm_jit_orc db_decimal_dynamic)
+                    TARGETS rxas rxtvm rxvm_jit_orc db_decimal_dynamic
+                            bcd370_decimal_dynamic dfp128_decimal_dynamic)
             add_test(NAME rxvm_copy_cow_and_bytecopy_rxtvm
                     COMMAND "${Python3_EXECUTABLE}" -B
                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.py"

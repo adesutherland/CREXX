@@ -1684,6 +1684,13 @@ static int test_strategic_gda_ieee_kahan_vectors(void) {
 // Main function
 int main(int argc, char *argv[]) {
     int errors = 0;
+
+#ifdef MANUAL_PLUGIN_LINK
+    (void)argc;
+    (void)argv;
+    printf("decimal contract tests - Manually Initialising Static Plugin\n");
+    CALL_PLUGIN_INITIALIZER(decnumber);
+#else
     const char *provider_name = argc > 1 ? argv[1] : "rxvm_mc_decimal";
 
     // Load the plugin
@@ -1693,6 +1700,7 @@ int main(int argc, char *argv[]) {
         printf("Unable to load the rxvmplugin plugin\n");
         return 1;
     }
+#endif
 
     plugin = (decplugin*)get_rxvmplugin(RXVM_PLUGIN_DECIMAL);
     if (!plugin) {

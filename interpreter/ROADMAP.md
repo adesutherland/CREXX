@@ -297,7 +297,7 @@ semantics):
      (`4.13x`), `common18_arith` `0.0308s -> 0.0106s` (`2.91x`), `common34_conv`
      `0.2084s -> 0.0891s` (`2.34x`), `classic9_copy` `0.3334s -> 0.0357s` (`9.34x`).
 
-### B. Hardware `Decimal128`, IBM Mainframe BCD, & WebAssembly `i64` Backends (`RXDEC-HW-01`)
+### B. Hardware `Decimal128`, IBM Mainframe BCD, & WebAssembly `i64` Backends (`RXDEC-HW-01` — Completed)
 
 Where target silicon provides hardware decimal or Packed BCD instructions—or
 where 32-bit pointer targets such as **`wasm32`** provide hardware-backed 64-bit
@@ -478,17 +478,31 @@ by **`2026-12-24`**:
    - Aligned [`../docs/ai-context/RXVM_INTERPRETER.md`](../docs/ai-context/RXVM_INTERPRETER.md)
      and [`../docs/ai-context/RXAS_ASSEMBLER.md`](../docs/ai-context/RXAS_ASSEMBLER.md)
      with `RXAS 1.0` mnemonics and `CREXX_VM_COMPACT` dispatch.
-1. **Pillar 1 — Portable `wasm32`/C99 `i64` Decimal + Hardware Decimal Backends (`RXDEC-HW-01`):**
-   - Add portable pure-`uint64_t` 64×64→128 widening multiply + Barrett-$10^{18}$
-     reduction (`mc_u128_portable`) to
+1. **Pillar 1 — Portable `wasm32`/C99 `i64` Decimal + Hardware Decimal Backends (`RXDEC-HW-01` — *Completed on `develop`*):**
+   - Added a portable pure-`uint64_t` 64×64→128 widening multiply, Barrett-$10^{18}$
+     reduction, and 128÷64 Knuth division layer (`mc_u128` under
+     `!defined(__SIZEOF_INT128__) || defined(MC_FORCE_PORTABLE_U128)`) to
      [`rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_engine.c`](rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_engine.c)
-     so `wasm32` and 32-bit C99 `rxlean` targets retain full Tier-1 + Tier-2
-     64-bit Base-$10^{18}$ `mc_dec64` performance without `__uint128_t`.
-   - Implement **`ibm_bcd370`** (16-byte Packed BCD up to 31 digits: S/370–z/Arch
-     inline `AP`/`SP`/`MP`/`DP`/`SRP`/`CP` emitters + bit-exact C99 reference ALU)
-     and **`hw_dfp128`** (16-byte IEEE 754-2008 `_Decimal128` up to 34 digits in
-     `struct value` Cache Line 0 for `s390x` / POWER + GCC BID/DPD CI harness),
-     verified against the strategic decimal regression pack.
+     so `wasm32` and 32-bit C99 `rxlean` targets execute 100% of Tier-1 + Tier-2
+     62-bit Base-$10^{18}$ `mc_dec64` arithmetic without `__uint128_t` (locked by
+     `mc_decimal_portable_u128_full_tests`).
+   - Implemented **`ibm_bcd370`**
+     ([`rxvmplugin/rxvmplugins/bcd370_decimal/bcd370_decimal.c`](rxvmplugin/rxvmplugins/bcd370_decimal/bcd370_decimal.c):
+     Tier-1 inline 8-byte S/370 doubleword Packed BCD `1..15` digits in
+     `value.dec_fast_coeff` Cache Line 0, Tier-2 16-byte S/370 Packed BCD `16..31`
+     digits, Tier-3 `decNumber` promotion, S/370–z/Arch `AP`/`SP`/`MP`/`DP`/`SRP`/
+     `CP`/`PACK`/`UNPK`/`CVD`/`CVB` ALU + `s390x` inline-asm hooks) and
+     **`hw_dfp128`**
+     ([`rxvmplugin/rxvmplugins/dfp128_decimal/dfp128_decimal.c`](rxvmplugin/rxvmplugins/dfp128_decimal/dfp128_decimal.c):
+     Tier-1 inline 8-byte IEEE 754-2008 `Decimal64` `1..16` digits in Cache Line 0,
+     Tier-2 16-byte IEEE 754-2008 `Decimal128` `1..34` digits via hardware
+     `_Decimal128` on `s390x`/`powerpc64`/GCC DPD or Cowlishaw `decQuad`/`decDouble`,
+     and Tier-3 `decNumber` promotion), wired `-DCREXX_DECIMAL_BACKEND=mc_dec64|ibm_bcd370|hw_dfp128`
+     static selection across `rxvm` and [`../ports/single-threaded/`](../ports/single-threaded/CMakeLists.txt),
+     gated JIT/AOT `mc_dec64` inline arithmetic/comparison diamonds on
+     `is_builtin_mc` (`RXVM_NATIVE_BUNDLE_ABI_VERSION = 9u`), and verified bit-exact
+     parity across unit tests, ABI-3 registration, static single-threaded builds,
+     and the 5-section end-to-end interpreter + `.rxnative` AOT decimal regression pack.
 2. **Pillar 2 — `rxlean` Minimal-Footprint VM & Embeddable `librxlean` (`RXLEAN-01`):**
    - Formalize [`../ports/single-threaded/`](../ports/single-threaded/README.md)
      into a first-class CMake/portable C99 target producing **`rxlean`** and
@@ -531,7 +545,7 @@ by **`2026-12-24`**:
 | ID | Target Window | Deliverable & Acceptance Contract | Status |
 | :--- | :--- | :--- | :--- |
 | **Foundation (`ISA-1.0`, `VM-DECIMAL-02/64LIMB`, `JIT-NUMERIC-01`, `VM-COPY-01`, `LB-COPY-01`)** | Dec 2026 *(Completed `2026-12-08`)* | `RXAS 1.0` 530-opcode ISA (`STEP01a..07`: Two-Tier Aliasing, mandatory bounds safety & untrappable panics, `HALT` wrapped overflow, legacy + Level L optimizer proofs, `-132.4 KB` VM binaries); two-tier 62-bit Base-$10^{18}$ `mc_dec64` + GDA/IEEE/Kahan/Knuth regression pack; unboxed `f64` & inline 62-bit decimal LLVM IR; intra-worker COW `>64 B` buffers, byte-copy widening, and `rxc` `LB-COPY-01` child/receiver copy elision (`RexxCPS` `42.04 MCPS`, `CD` `7.82x` VM / `38.42x` AOT, `Portfolio-v3` `1.388x` VM / `2.222x` AOT). | **done on `develop`** |
-| **Pre-Xmas Architecture Sprint (`RXVM-CLEANUP-01`, `RXDEC-HW-01`, `RXLEAN-01`, `RXFORGE-01`, `RXWASM-01`)** | **By `2026-12-24`** *(Active Priority)* | Land the complete stable multi-engine & decimal infrastructure before Christmas: **(0)** `RXVM-CLEANUP-01` quickening retirement, zero-copy `CREXX_VM_COMPACT` `segment.binary` execution, & doc alignment (**done**); **(1)** portable `wasm32`/C99 `i64` `mc_dec64` + `ibm_bcd370` Packed BCD + `hw_dfp128` `_Decimal128`; **(2)** `rxlean` CLI & `librxlean.a` (`< 250 KB`); **(3)** standalone `rxforge` CLI (`crexx --forge`), pre-forged `librxstdlib_forge.a`, zero-LLVM native executables, `wasm32` AOT modules, and `.rxnative` sidecar retirement; **(4)** `rxwasm` convergence (`rxlean` dynamic `.wasm` + `rxforge --target=wasm32`). | **in progress (`Pillar 0` done)** |
+| **Pre-Xmas Architecture Sprint (`RXVM-CLEANUP-01`, `RXDEC-HW-01`, `RXLEAN-01`, `RXFORGE-01`, `RXWASM-01`)** | **By `2026-12-24`** *(Active Priority)* | Land the complete stable multi-engine & decimal infrastructure before Christmas: **(0)** `RXVM-CLEANUP-01` quickening retirement, zero-copy `CREXX_VM_COMPACT` `segment.binary` execution, & doc alignment (**done**); **(1)** `RXDEC-HW-01` portable `wasm32`/C99 `i64` `mc_dec64` + `ibm_bcd370` Packed BCD + `hw_dfp128` `Decimal64`/`Decimal128` (**done**); **(2)** `rxlean` CLI & `librxlean.a` (`< 250 KB`); **(3)** standalone `rxforge` CLI (`crexx --forge`), pre-forged `librxstdlib_forge.a`, zero-LLVM native executables, `wasm32` AOT modules, and `.rxnative` sidecar retirement; **(4)** `rxwasm` convergence (`rxlean` dynamic `.wasm` + `rxforge --target=wasm32`). | **in progress (`Pillars 0 & 1` done)** |
 | **Post-Xmas Phase A — Platform & Sanitizer Qualification (`ISA-1.0-CI`, `SAN-016`, `RXS-DIAG`)** | Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Ratify `RXAS 1.0` / `RXBIN 1.0` and the 3-engine + WASM lineup across all 5 hosted CI platforms; close Linux Valgrind Memcheck (`SAN-016`) and `rxvml_last_error()` hosted sanitizer gates (`RXS-DIAG-STEP08`); run guest CMS/TSO/z/OS (`rxlean` + `ibm_bcd370`) and browser/worker `rxwasm` qualification; freeze `RXAS 1.0` / `RXBIN 1.0` at Beta 5. | todo (post-Xmas) |
 | **Post-Xmas Phase B — Tightening & Performance Tuning (`PERF-BETA6-01`, `LB-COPY-02..03`)** | Feb – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | Tighten and optimize on top of the frozen architecture: Frontier private load-time `execution_image` dispatch fusions; `rxforge` interprocedural/stdlib cross-module specialization, compile-time trimming, and WASM code-size/throughput tuning; `rxlean` S/370 code-density & working-memory tuning; optional approved `LB-COPY-02..03` / `PERF-NEXT-01` tracks. | todo (post-Xmas) |
 | **Release 1.0 Qualification (`PERF-RELEASE1-01`)** | Apr 2027 *(RC1 `2027-04-15` → Rel 1 `2027-05-01`)* | Optimization freeze at Beta 6 (`2027-03-31`); exact-candidate multi-platform functional, sanitizer, and `Portfolio-v3` qualification across **RXVM Frontier**, **`rxforge`**, **`rxlean`**, and **`rxwasm`**; promote qualified `develop` to `master` and tag `v1.0.0`. | todo |

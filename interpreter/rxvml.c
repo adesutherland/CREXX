@@ -1995,7 +1995,7 @@ rxvml_context* rxvml_create(const char* location, unsigned flags) {
     static const char rxvml_address_plugin_id[] = "rxvml-address-bridge";
 
     /* Initialize mandatory plugins */
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
 
     ctx = malloc(sizeof(rxvml_context));
     if (!ctx) return NULL;

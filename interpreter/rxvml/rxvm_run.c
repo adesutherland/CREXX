@@ -35,7 +35,7 @@ struct rxvm_context* rxvm_create() {
     struct rxvm_context* ctx;
 
     /* Initialize mandatory plugins */
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
 
     ctx = calloc(1, sizeof(struct rxvm_context));
     if (!ctx) return NULL;
@@ -48,7 +48,7 @@ struct rxvm_context *rxvm_context_create_in_runtime(rxvm_runtime *runtime) {
 
     if (!runtime) return NULL;
     /* Match rxvm_create(): worker contexts see the mandatory static plugin. */
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
     ctx = calloc(1, sizeof(*ctx));
     if (!ctx) return NULL;
     if (!rxinimod_runtime(ctx, runtime)) {

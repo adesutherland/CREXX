@@ -664,6 +664,45 @@ def main() -> None:
         db_stats = parse_stats(db_run.stderr)
         require(int(db_stats.get("aot_procs", "0")) >= 1, f"expected AOT execution under db_decimal:\n{db_run.stderr}")
 
+        # 5. Full 5-section GDA/IEEE/Kahan decimal regression pack under S/370 Packed BCD
+        #    (-p rxvm_bcd370_decimal) and IEEE 754-2008 DFP (-p rxvm_dfp128_decimal) across
+        #    both pure interpreter and precompiled .rxnative AOT execution!
+        for plugin_name in ("rxvm_bcd370_decimal", "rxvm_dfp128_decimal"):
+            candidates = list(eff_plugin_dir.glob(f"*{plugin_name}*"))
+            require(len(candidates) > 0, f"expected {plugin_name} dynamic plugin in {eff_plugin_dir}")
+
+            p_interp = run_cmd([vm, "--no-jit", "--no-native", "-p", plugin_name, stem], base_env, cwd=eff_plugin_dir)
+            require(
+                p_interp.returncode == 0,
+                f"{plugin_name} interpreter run failed:\n{p_interp.stdout}\n{p_interp.stderr}",
+            )
+            p_lines = [ln.strip() for ln in p_interp.stdout.strip().splitlines()]
+            require(
+                p_lines == EXPECTED_LINES,
+                f"{plugin_name} interpreter output diverged from independent GDA oracle:\n"
+                f"expected={EXPECTED_LINES}\nactual  ={p_lines}",
+            )
+
+            p_aot = run_cmd([vm, "-p", plugin_name, stem], aot_env, cwd=eff_plugin_dir)
+            require(
+                p_aot.returncode == 0 and p_aot.stdout == interp.stdout,
+                f"{plugin_name} .rxnative AOT output diverged from independent oracle:\n"
+                f"stdout={p_aot.stdout}\nstderr={p_aot.stderr}",
+            )
+            p_stats = parse_stats(p_aot.stderr)
+            require(
+                int(p_stats.get("aot_procs", "0")) >= 11,
+                f"{plugin_name} expected >=11 AOT procs:\n{p_aot.stderr}",
+            )
+            require(
+                int(p_stats.get("deopts", "0")) == 3,
+                f"{plugin_name} expected 3 AOT signal deopts:\n{p_aot.stderr}",
+            )
+            require(
+                int(p_stats.get("batches", "99")) == 0,
+                f"{plugin_name} expected 0 runtime batches:\n{p_aot.stderr}",
+            )
+
     print(f"RXVM_DECIMAL_REGRESSION_PACK_PASS|vm={vm.name}")
 
 

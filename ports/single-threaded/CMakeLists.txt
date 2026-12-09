@@ -15,6 +15,34 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CREXX_VM_SLAB_SIZE 4096 CACHE STRING "Bytes per aligned VM allocator slab")
 set(CREXX_VM_MAX_POOLED_SIZE 2048 CACHE STRING "Maximum pooled byte/value allocation")
 
+set(CREXX_DECIMAL_BACKEND "mc_dec64" CACHE STRING
+    "Static decimal backend for constrained VM (mc_dec64, ibm_bcd370, hw_dfp128)")
+set_property(CACHE CREXX_DECIMAL_BACKEND PROPERTY STRINGS mc_dec64 ibm_bcd370 hw_dfp128)
+if(CREXX_DECIMAL_BACKEND STREQUAL "mc_dec64")
+    set(_single_decimal_sources
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.c
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_engine.c)
+    set(_single_decimal_defs CREXX_STATIC_DECIMAL_PLUGIN_ID=decnumber)
+elseif(CREXX_DECIMAL_BACKEND STREQUAL "ibm_bcd370")
+    set(_single_decimal_sources
+        interpreter/rxvmplugin/rxvmplugins/bcd370_decimal/bcd370_decimal.c)
+    set(_single_decimal_defs
+        CREXX_STATIC_DECIMAL_PLUGIN_ID=bcd370number
+        CREXX_NO_BUILTIN_MC_FASTPATH=1)
+elseif(CREXX_DECIMAL_BACKEND STREQUAL "hw_dfp128")
+    set(_single_decimal_sources
+        interpreter/rxvmplugin/rxvmplugins/dfp128_decimal/dfp128_decimal.c
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decQuad.c
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decDouble.c
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decimal64.c
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decimal128.c)
+    set(_single_decimal_defs
+        CREXX_STATIC_DECIMAL_PLUGIN_ID=dfp128number
+        CREXX_NO_BUILTIN_MC_FASTPATH=1)
+else()
+    message(FATAL_ERROR "CREXX_DECIMAL_BACKEND must be mc_dec64, ibm_bcd370, or hw_dfp128")
+endif()
+
 set(vm_sources
     interpreter/rxvmintp.c interpreter/rxvmparse.c interpreter/rxvmparse_cursor.c
     interpreter/rxvmlinkindex.c interpreter/rxvmmetaindex.c interpreter/rxvmworker.c interpreter/rxvmprogram.c
@@ -24,8 +52,7 @@ set(vm_sources
     interpreter/rxvml/rxvm_run.c
     interpreter/rxvmref.c interpreter/rxpacompat.c interpreter/rxvmmemory.c
     interpreter/rxpashim.c interpreter/rxvmplugin/rxvmplugin_framework.c
-    interpreter/rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.c
-    interpreter/rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_engine.c
+    ${_single_decimal_sources}
     interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decNumber.c
     interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decContext.c
     platform/platform.c platform/platform_tso.c platform/platform_native.c platform/text_codec.c platform/oom.c platform/rxinteger.c third_party/avl_tree/avl_tree.c rxpa/rxpa.c
@@ -44,11 +71,14 @@ target_include_directories(rxvm_single_core PUBLIC
     "${CREXX_SOURCE}/platform" "${CREXX_SOURCE}/third_party/avl_tree"
     "${CREXX_SOURCE}/third_party/utf8" "${CREXX_SOURCE}/interpreter/rxvml"
     "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/mc_decimal"
+    "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/bcd370_decimal"
+    "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/dfp128_decimal"
     "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber")
 target_compile_definitions(rxvm_single_core PUBLIC CREXX_VM_SINGLE_THREADED=1
     NTHREADED=1 CREXX_VM_HANDLER_PANEL=20 MANUAL_PLUGIN_LINK=1
     CREXX_VM_STATIC_ONLY=1 CREXX_VM_NO_SOCKETS=1 CREXX_VM_NO_CLOCK=1
     CREXX_VM_PORTABLE_ALLOC=1 CREXX_VM_COMPACT=1
+    ${_single_decimal_defs}
     RXVM_MEMORY_SLAB_SIZE=${CREXX_VM_SLAB_SIZE}
     RXVM_MEMORY_MAX_STANDARD_SIZE=${CREXX_VM_MAX_POOLED_SIZE})
 if(EMSCRIPTEN)

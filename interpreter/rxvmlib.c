@@ -261,7 +261,7 @@ end_wrapper_args:
      */
     // First - the linker "magic" will take care of initializing static linked plugins with auto-initializers
     // Secondly - we manually initialize the plugins that are statically linked with manual initializers (hardcoded)
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
 
     /* Run the program */
 #ifndef NDEBUG

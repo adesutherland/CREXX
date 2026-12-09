@@ -26,16 +26,19 @@ if(BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
             ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8)
     target_link_libraries(test_decimal_registration PRIVATE rxvmplugin)
     add_dependencies(test_decimal_registration mc_decimal_dynamic db_decimal_dynamic
+            bcd370_decimal_dynamic dfp128_decimal_dynamic
             sync_legacy_decimal sync_legacy_unicode sync_incompatible_decimal sync_dual_registration)
     add_test(NAME decimal_plugin_registration_v3
             COMMAND test_decimal_registration $<TARGET_FILE_DIR:mc_decimal_dynamic>
                 rxvm_mc_decimal rxvm_db_decimal rxvm_sync_legacy_decimal
-                rxvm_sync_legacy_unicode rxvm_sync_incompatible_decimal rxvm_sync_dual_registration)
+                rxvm_sync_legacy_unicode rxvm_sync_incompatible_decimal rxvm_sync_dual_registration
+                rxvm_bcd370_decimal rxvm_dfp128_decimal)
     set_tests_properties(decimal_plugin_registration_v3 PROPERTIES TIMEOUT 30
             LABELS "interpreter;decimal;plugin;compatibility;regression"
             PASS_REGULAR_EXPRESSION "PASS: decimal ABI 3 registration and value-only synchronization")
     crexx_register_test_prep_targets(TESTS decimal_plugin_registration_v3
             TARGETS test_decimal_registration mc_decimal_dynamic db_decimal_dynamic
+                bcd370_decimal_dynamic dfp128_decimal_dynamic
                 sync_legacy_decimal sync_legacy_unicode sync_incompatible_decimal sync_dual_registration)
 endif()
 
