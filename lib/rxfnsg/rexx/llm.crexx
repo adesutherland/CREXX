@@ -95,8 +95,13 @@ ollama: class
     if _ollama_options <> "" then do
       if jsonvalid(_ollama_options) = 0 | jsontype(_ollama_options, "") <> "object" then
         call raise "INVALID_ARGUMENTS", "Ollama options must be a JSON object", ""
-      if jsontype(_ollama_options, "model") <> "missing" | jsontype(_ollama_options, "prompt") <> "missing" | jsontype(_ollama_options, "stream") <> "missing" then
-        call raise "INVALID_ARGUMENTS", "Ollama options cannot override model, prompt or stream", ""
+      option_names = .string[]
+      option_count = jsonmembers(_ollama_options, "", option_names)
+      do option_index = 1 to option_count
+        option_name = lower(option_names[option_index])
+        if option_name = "model" | option_name = "prompt" | option_name = "stream" then
+          call raise "INVALID_ARGUMENTS", "Ollama options cannot override model, prompt or stream", ""
+      end
     end
     _status = 0
     _error = ""

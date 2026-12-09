@@ -30,6 +30,20 @@ failures = failures + check_str("configured context", jsonget(configured_body, "
 failures = failures + check_str("configured seed", jsonget(configured_body, "options.seed"), "42")
 call configured.close()
 
+failures = failures + check_int("mixed-case model rejected", reserved_option_rejected('{"MoDeL":"bad"}'), 1)
+failures = failures + check_int("mixed-case prompt rejected", reserved_option_rejected('{"PrOmPt":"bad"}'), 1)
+failures = failures + check_int("mixed-case stream rejected", reserved_option_rejected('{"StReAm":true}'), 1)
+failures = failures + check_int("malformed options rejected", option_rejected('{"think":false'), 1)
+failures = failures + check_int("non-object options rejected", option_rejected('["think",false]'), 1)
+
+nested = .ollama("nested-options-model", "127.0.0.1", 11434, 1000, ,
+  '{"options":{"MoDeL":"nested-value","PrOmPt":"nested-prompt","StReAm":true}}')
+nested_body = nested.buildBody("Say hi")
+failures = failures + check_int("nested options body valid", jsonvalid(nested_body), 1)
+failures = failures + check_str("nested option name preserved", jsonget(nested_body, "options.MoDeL"), "nested-value")
+failures = failures + check_str("nested option value preserved", jsonget(nested_body, "options.PrOmPt"), "nested-prompt")
+call nested.close()
+
 request = client.buildRequest("Say hi")
 failures = failures + check_int("request method", left(request, 23) = "POST /api/generate HTTP", 1)
 failures = failures + check_int("request content type", pos("Content-Type: application/json", request) > 0, 1)
@@ -132,3 +146,18 @@ utf8_len: procedure = .int
     else bytes = bytes + 4
   end
   return bytes
+
+reserved_option_rejected: procedure = .int
+  arg option_json = .string
+  return option_rejected(option_json)
+
+option_rejected: procedure = .int
+  arg option_json = .string
+  caught = 0
+  do
+    candidate = .ollama("reserved-option-model", "127.0.0.1", 11434, 1000, option_json)
+    call candidate.close()
+  on signal invalid_arguments
+    caught = 1
+  end
+  return caught
