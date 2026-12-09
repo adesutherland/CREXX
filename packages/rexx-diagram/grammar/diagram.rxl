@@ -36,6 +36,8 @@ node: token
 container: token
 inside: token
 edge: token
+port: token
+trunk: token
 head: token
 none: token
 filled: token
@@ -178,6 +180,8 @@ scan: lexer input utf8
   container.lex: rule = 'container' then emit container
   inside.lex: rule = 'inside' then emit inside
   edge.lex: rule = 'edge' then emit edge
+  port.lex: rule = 'port' then emit port
+  trunk.lex: rule = 'trunk' then emit trunk
   head.lex: rule = 'head' then emit head
   none.lex: rule = 'none' then emit none
   filled.lex: rule = 'filled' then emit filled
@@ -298,6 +302,7 @@ parse: parser start document backend ll1
     | paint word word paint_color paint_color
     | routing connector_style connector_spacing | node word word word label | container word number label
     | inside word word | edge word word word word word word? | head word arrowhead
+    | port word word side number | trunk word word word word*
     | place word number number | pin word number number | above word word word number
   connector_style: rule = square | rounded | flowing
   connector_spacing: rule = compact | adaptive
@@ -386,7 +391,7 @@ parse: parser start document backend ll1
   identifier: rule = ascii_id | date_iso | version_one | positive_short | positive_long | unsigned_short | unsigned_long
     | negative_short | negative_long | keyword
   keyword: rule = diagram | graph | object | sequence | uml | theme | paint | routing | square | rounded | flowing
-    | compact | adaptive | node | container | inside | edge | head | none | filled | open | place | pin | above
+    | compact | adaptive | node | container | inside | edge | port | trunk | head | none | filled | open | place | pin | above
     | participant | activations | on | call | reply | class | layout | auto | attribute | operation | association
     | generalization | component | interface | usage | realization | caption_offset | composite_structure | structure | part | connector
     | deployment | device | environment | deployed | communication | package | import | access | profile

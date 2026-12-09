@@ -220,7 +220,13 @@ def model_from_geometry(geometry, template=None):
     result["nodes"] = []
     for node in geometry["nodes"]:
         item = select(node, (*NODE, "x", "y"))
-        item["ports"] = supplied_ports[node["id"]] if template else infer_node_ports(node)
+        if template:
+            item["ports"] = supplied_ports[node["id"]]
+        elif "port_definitions" in node:
+            item["ports"] = {name: definition for name, definition in node["port_definitions"].items()
+                             if name not in ("east", "west")}
+        else:
+            item["ports"] = infer_node_ports(node)
         for name in ("parent", "shape", "drawing", "movement_weight"):
             if name in node:
                 item[name] = node[name]
@@ -245,6 +251,9 @@ def model_from_geometry(geometry, template=None):
         if "reporting_group" in edge:
             item["reporting_group"] = edge["reporting_group"]
         result["edges"].append(item)
+    if geometry.get("routing_groups"):
+        result["routing_groups"] = [select(group, ("id", "kind", "edges"))
+                                    for group in geometry["routing_groups"]]
     result["constraints"] = []
     for constraint in geometry["constraints"]:
         kind = constraint["kind"]
@@ -281,7 +290,7 @@ def load_source(source):
     try:
         fields(source, ("version", "units", "orientation", "connector_style", "connector_spacing",
                        "bounds", "nodes", "edges", "constraints", "layout"),
-               ("theme", "containers", "spans", "anchored_boxes"), "native geometry")
+               ("theme", "containers", "spans", "anchored_boxes", "routing_groups"), "native geometry")
         if source["layout"].get("preference"):
             raise ValueError("native preferred-positioner goals require explicit editable source")
         return model_from_geometry(source), source
@@ -297,7 +306,7 @@ def objects(source, key, required, optional=()):
 def source_records(source):
     fields(source, ("format", "nodes", "edges"),
            ("connector_style", "connector_spacing", "theme", "seed", "containers", "constraints",
-            "spans", "anchored_boxes"), "editable diagram")
+            "spans", "anchored_boxes", "routing_groups"), "editable diagram")
     nodes = list(objects(source, "nodes", NODE,
                          ("x", "y", "parent", "shape", "drawing", "ports", "texts", "pin", "movement_weight")))
     frames = list(objects(source, "containers", ("id", "label", "padding"), ("parent", "ports", "minimum_extent")))
@@ -360,6 +369,11 @@ def source_records(source):
             yield record("edge", *values)
             if "head" in edge:
                 yield record("head", edge["id"], text(edge["head"], "head"))
+    for group in objects(source, "routing_groups", ("id", "kind", "edges")):
+        if group["kind"] != "trunk":
+            raise ValueError(f"Unknown routing group kind {group['kind']!r}")
+        members = [text(member, "trunk edge ID") for member in array(group["edges"], "trunk edges")]
+        yield record("trunk", text(group["id"], "trunk ID"), *members)
     for span in objects(source, "spans", SPAN, ("reach", *SPAN_APPEARANCE)):
         identifier, source_id, target_id = (text(span[name], name) for name in ("id", "source", "target"))
         start = point(span["source_offset"], "source_offset")
@@ -422,6 +436,8 @@ def inventory(geometry):
                  "head": edge.get("head", "filled")}
         if "reporting_group" in edge:
             state["reporting_group"] = edge["reporting_group"]
+        if "routing_group" in edge:
+            state["routing_group"] = edge["routing_group"]
         edges[edge["id"]] = {"kind": "edge", **state}
         for role in ("source", "target"):
             attached[edge[role], edge[f"{role}_port"]].append({"edge": edge["id"], "role": role})

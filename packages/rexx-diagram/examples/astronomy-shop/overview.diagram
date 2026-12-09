@@ -1,0 +1,89 @@
+diagram 1 graph
+// Purpose: Locate Checkout in the web storefront and trace its direct dependencies and downstream order processing.
+// Audience: An engineer joining the Astronomy Shop.
+// Question: How does the storefront reach Checkout?
+// Question: Which services does Checkout call, and which ones have their own dependencies?
+// Question: Which services handle orders from Kafka?
+theme daylight #FFFFFF #F3F7FB #8DA4BA #364B62 #152D40
+paint daylight storefront #E8F0F8 #52728F
+paint daylight service #FFFFFF #7F96AD
+paint daylight focus #CCE7FC #216499
+paint daylight consumer #E8F4F0 #4D8076
+paint daylight data #DDF1ED #41796E
+routing rounded adaptive
+
+container shop 14 Astronomy Shop
+container orders 20 Order post-processing
+inside orders shop
+
+node proxy rectangle storefront Frontend Proxy
+node load rectangle storefront Load Generator
+node frontend rectangle storefront Frontend
+node images rectangle service Image Provider
+node checkout rectangle focus Checkout
+node cart rectangle service Cart
+node catalog rectangle service Product Catalog
+node currency rectangle service Currency
+node payment rectangle service Payment
+node shipping rectangle service Shipping
+node email rectangle service Email
+node valkey cylinder data Valkey
+node quote rectangle service Quote
+node kafka rectangle consumer Kafka
+node accounting rectangle consumer Accounting
+node fraud rectangle consumer Fraud Detection
+node pg cylinder data PostgreSQL
+
+inside proxy shop
+inside load shop
+inside frontend shop
+inside images shop
+inside checkout shop
+inside cart shop
+inside catalog shop
+inside currency shop
+inside payment shop
+inside shipping shop
+inside email shop
+inside valkey shop
+inside quote shop
+inside kafka orders
+inside accounting orders
+inside fraud orders
+inside pg orders
+
+edge proxy-front proxy east frontend west
+edge load-front load east frontend west
+head load-front none
+edge front-images frontend east images west
+edge front-checkout frontend east checkout west
+edge cart checkout east cart west
+edge catalog checkout east catalog west
+edge currency checkout east currency west
+edge payment checkout east payment west
+edge shipping checkout east shipping west
+edge email checkout east email west
+edge publish checkout east kafka west
+edge cart-valkey cart east valkey west
+edge shipping-quote shipping east quote west
+edge orders-accounting kafka east accounting west
+edge orders-fraud kafka east fraud west
+edge accounting-postgres accounting east pg east
+
+place proxy 0 0
+place load 0 66
+place frontend 155 0
+place images 318 0
+place checkout 155 238
+place cart 318 106
+place valkey 487 106
+place catalog 318 172
+place currency 318 238
+place payment 318 304
+place shipping 318 370
+place quote 487 370
+place email 318 436
+place kafka 286 547
+place fraud 487 534
+place accounting 487 602
+place pg 487 670

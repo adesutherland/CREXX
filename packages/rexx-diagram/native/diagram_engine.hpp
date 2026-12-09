@@ -95,6 +95,8 @@ struct Edge {
     bool source_frame = false, target_frame = false;
     ArrowHead head = ArrowHead::Filled;
     bool reporting = false;
+    // Explicit directed fan-out membership; coincident strokes alone never create a trunk.
+    std::string routing_group{};
     bool node_only() const noexcept { return !source_frame && !target_frame; }
 };
 struct Span {
@@ -201,6 +203,7 @@ struct Document {
     void add_edge(std::string id, std::string source, std::string source_port,
                   std::string target, std::string target_port);
     void add_reporting_edge(std::string id, std::string report, std::string manager);
+    void add_trunk(std::string id, const std::vector<std::string> &members);
     void rebind_edge(const std::string &id, std::string source_port, std::string target_port);
     void set_edge_head(const std::string &id, std::string_view head);
     void add_span(std::string id, const std::string &source, Point source_offset,

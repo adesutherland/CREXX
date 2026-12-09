@@ -107,7 +107,7 @@ def meaning(model):
     return {
         "nodes": keyed(model["nodes"], ("label", "parent", "shape", "drawing", "width", "height")),
         "containers": keyed(model.get("containers", []), ("label", "parent", "padding")),
-        "edges": keyed(model["edges"], ("source", "target", "head")),
+        "edges": keyed(model["edges"], ("source", "target", "head", "routing_group")),
         "spans": keyed(model.get("spans", []), ("source", "target", "source_offset", "target_offset", "label", "line", "head")),
         "activations": keyed(model.get("anchored_boxes", []), ("owner", "offset", "width", "height", "fill", "stroke")),
         "theme": model.get("theme"),

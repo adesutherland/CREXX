@@ -60,7 +60,9 @@ if the palette argument is omitted. Its `midnight` palette changes paint.
 | `node ID SHAPE ROLE LABEL` | Create a node with a registered shape. The shape measures the label and supplies the drawing and ports. |
 | `container ID PADDING LABEL` | Create a fitted frame with nonnegative padding in points. Node and container IDs share one namespace. |
 | `inside CHILD CONTAINER` | Assign an already declared node or container to a declared container. Each child has at most one membership declaration. Containment cycles are rejected. |
+| `port OWNER NAME SIDE FRACTION` | Add a named port to an already declared node or container. `SIDE` is `west`, `east`, `north` or `south`; the decimal fraction is from `0` to `1`, inclusive, along that side. Existing shape ports remain available and names must be unique on the owner. |
 | `edge ID SOURCE SOURCE_PORT TARGET TARGET_PORT [ALTERNATE_PORT]` | Join named ports on two distinct, already declared endpoints. Edge IDs are unique. The caller selects primary or alternate target ports for the entire read. In alternate mode an omitted alternate falls back to `TARGET_PORT`. |
+| `trunk GROUP EDGE EDGE...` | Declare one directed fan-out of at least two already declared edges. All members must have the same source and source port and distinct targets. Each edge can belong to one group; group IDs are unique. See the supported geometry below. |
 | `head EDGE HEAD` | Set an already declared edge's arrowhead to `none`, `filled` or `open`. The default is `filled`. |
 | `place ID X Y` | Supply a node's top-left world coordinates in points. With any `place`, supply exactly one for every node. Without `place`, dot positions the nodes. Frames fit their contents. |
 | `pin ID X Y` | Constrain an individual node to top-left world coordinates. Each node can be pinned once. |
@@ -79,6 +81,55 @@ The Service shapes provide `west` and `east` midpoint ports. The cylinder's
 its height. The Service command with an explicit source file selects the
 alternate ports where supplied. The multi-render example also produces a
 primary-port comparison.
+
+### Shared trunks and independent tracks
+
+Use a trunk when several directed relationships intentionally share one visible
+departure and bus. Keep every relationship as an edge with its own ID, target
+and arrowhead, then name those edges in one `trunk` declaration:
+
+```text
+edge to-cache gateway east cache west
+edge to-worker gateway east worker west
+trunk requests to-cache to-worker
+```
+
+The supported geometry has an east or west source port and aligned,
+opposite-facing receiver ports. Receiver attachments share an x coordinate,
+lie at least 16 points forward of the source attachment and have at least
+16 points between their y coordinates. The bus sits halfway between the
+source and receiver x coordinates. Its vertical range includes the source
+and every receiver attachment. The source stem, bus and receiver branches
+must pass the ordinary node and frame clearance checks. A reroute after a
+move repeats those checks; an unsupported or blocked arrangement returns a
+diagnostic and preserves the last successful result. It does not substitute
+independent routes. A trunk member's source port cannot be rebound separately.
+
+Trunks use square segments even with `rounded` or `flowing` routing. Each
+member retains a complete source-to-target path, and identical overlaid
+strokes produce one visible stem and clear tees. Geometry records contain
+the declared group, its members, stem and bus; SVG paths carry the matching
+group identity. The inspector verifies the rendered paths before treating
+their shared ink as intentional. Merely overlapping ordinary edges does not
+declare a trunk. Unrelated crossings and crowded arrivals remain findings.
+
+For independent tracks, give each edge a distinct attachment and omit `trunk`.
+For example, on a 48-point-high source these fractions put departure points
+12 points apart:
+
+```text
+port gateway upper east 0.25
+port gateway lower east 0.5
+edge to-cache gateway upper cache west
+edge to-worker gateway lower worker west
+```
+
+Choose fractions and placements for the intended display size, then inspect
+the rendered routes: separate ports alone do not guarantee clearance along
+their whole length. Ports added at a corner retain their declared side in
+geometry, so replay preserves the direction as well as the point. A native
+Rexx caller uses `document.add_port(owner,name,side,fraction)` and
+`document.add_trunk(group,edges)`, where `edges` is a `.string[]` of edge IDs.
 
 ### Object cards
 

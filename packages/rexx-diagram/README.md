@@ -1222,6 +1222,53 @@ paths at publication size before accepting a local improvement.
   difference between the drawing’s width/height and that target. Visual
   preferences do not contribute to the reading profile's pass/fail counts.
 
+### Connector review for routed graphs
+
+At the intended publication width, run the ordinary graph `assess --hints`
+command. Its `graph_connector_review` identifies the owners and member edges
+of shared ports, sustained parallel runs in the rendered paths, and shorter
+unobstructed routes between facing attachments. Follow two neighbouring
+lines from their origin to their arrowheads. The group evidence gives their
+IDs, the clear distance between the strokes and the length of the measured run.
+
+The current defaults flag an ink gap below 6 CSS pixels over 18 CSS pixels
+of parallel track, or 10 CSS pixels at an endpoint. Within a nearby group
+of three or more tracks the spread between adjacent ink gaps is compared
+with 1.5 CSS pixels. These are publication-scale design thresholds. Rounded
+corners use their rendered geometry. Curved portions do not contribute to
+the sustained straight-run length.
+
+An explicit directed trunk suits a family whose source, direction and meaning
+are shared in the overview. Use separate ports and tracks when tracing individual
+relationships matters or their roles differ. The inspector verifies trunk
+membership, attachments, stem, bus and branches against the visible paths.
+Only verified common ink receives group treatment. Each arrow and contact
+with unrelated ink remains eligible for inspection. A facing-port suggestion
+identifies any ports to add and checks the proposed corridor for obstacles.
+In the [original Shop overview](examples/astronomy-shop/overview.diagram),
+Checkout publishes orders and calls six services from the same port. The
+[trunk alternative](examples/astronomy-shop/trunk.diagram) groups those six
+calls. The [spaced alternative](examples/astronomy-shop/spaced.diagram) gives
+each its own port. Both separate order publication from the calls and keep
+the same services, containment and directed relationships. The designer chose
+the trunk for recognising Checkout’s service family. An independent reader
+preferred the spaced figure for following individual calls. The example
+uses the OpenTelemetry Authors’ [service descriptions](https://github.com/open-telemetry/opentelemetry.io/tree/3b0b6fe0968d394bbf14c9fc4c2b5704c6f88dde/content/en/docs/demo/services)
+and [checkout handler](https://github.com/open-telemetry/opentelemetry-demo/blob/449b6a4a4761e71848a6e70230a30022c48c7d09/src/checkout/main.go).
+
+From the package directory, reproduce all three with the same inspector
+and viewport. The [graph syntax reference](examples/authoring.md) describes
+the supported trunk geometry and how to add directional ports.
+
+```sh
+tool=cmake-build-debug/bin/crexx-diagram
+for variant in overview trunk spaced; do
+  out="cmake-build-debug/slice/shop-connectors/$variant"
+  "$tool" draw "examples/astronomy-shop/$variant.diagram" "$out"
+  "$tool" assess "$out/reading-profile.json" "$out/diagram.svg" "$out/diagram.json" --width 640 --hints
+done
+```
+
 ### Inspecting the Service routes into Database
 
 The comparison target writes `slice/compare/database-inspection.svg`. Each
@@ -1795,6 +1842,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC29 | Done (local slice) | A fresh LLM independently completes composition and polish from the original Kubernetes drawing with the public inspector and the earlier designs withheld. A replayable gallery shows every rendered trial at 640 CSS pixels, its parent, the selected composition and final choice, and what the reviewer did with each warning. Verify the content and a separate blind reading. |
 | AC30 | Done (local slice) | The ordinary inspector surfaces the stagger between comparable terminal providers in the journey’s chosen diagram. The designer receives the warning without guide input, renders an alternative and explains its choice at 640 CSS pixels. Independent fixtures distinguish a translated pair of matching branches from unrelated levels. |
 | AC31 | Done (local slice) | From the reader’s purpose an agent can discover and select any supported view, retrieve its own composition and polish guidance, and receive consistent advice from the ordinary inspector. Replay a same-width visual comparison for every concrete catalogue choice, including swimlanes, each strategy template and both example enterprise projections. Preserve the question and the facts, explain which proof the reviewer chose and why, and check that proposed edits respect positions that encode meaning. |
+| AC32 | Done (local slice) | At publication width the graph assessment groups crowded ports and sustained close tracks, verifies intentional directed trunks and flags avoidable facing-port detours. Compare an explicit trunk with independent evenly spaced tracks on the original Shop overview, preserve its relationships and record a fresh designer’s choice and independent trace. |
 
 ## Implementation steps
 
@@ -2094,6 +2142,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    - **STEP08.17 — Done (local slice) (AC31).** Reconcile discovery, the brief, review skill,
      reading profile and inspector. Test the review rules against editable
      pairs at documentation width and expose the decisions in a gallery.
+   - **STEP08.18 — Done (local slice) (AC32).** Expose connector groups and their member IDs, clear ink gaps, run lengths and edit choices through ordinary assessment and hints. Author shared versus separated fan-out through the public graph workflow. Exempt only verified shared ink. Exercise false connectivity, independent tracks, short joins, publication scale and a simple detour before the Shop trial.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

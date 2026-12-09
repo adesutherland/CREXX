@@ -183,6 +183,19 @@ read_model: procedure = .string
         if named_inputs & count = 7 then target_port = word(line, 7)
         status = document.add_edge(id, word(line, 3), word(line, 4), word(line, 5), target_port)
       end
+      when command == "port" then do
+        if count \= 5 then return "expected port OWNER NAME SIDE FRACTION"
+        if \is_number(word(line, 5)) then return "invalid port fraction"
+        status = document.add_port(id, word(line, 3), word(line, 4), word(line, 5) as .float)
+      end
+      when command == "trunk" then do
+        if count < 4 then return "expected trunk GROUP EDGE EDGE..."
+        members = .string[]
+        do member = 3 to count
+          members[member - 2] = word(line, member)
+        end
+        status = document.add_trunk(id, members)
+      end
       when command == "head" then do
         if count \= 3 then return "expected head EDGE none|filled|open"
         status = document.set_edge_head(id, word(line, 3))

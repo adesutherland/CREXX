@@ -950,6 +950,13 @@ struct Attachment {
     PortSide direction;
     unsigned pin;
 };
+std::size_t canonical_port_index(const std::vector<Port> &ports, std::size_t index) {
+    // Coincident aliases on one side share a native visibility pin. Keep
+    // every public name, but route aliases through the first pin class.
+    for (std::size_t i = 0; i < index; ++i)
+        if (ports[i].side == ports[index].side && ports[i].fraction == ports[index].fraction) return i;
+    return index;
+}
 Attachment attachment(const Snapshot &snapshot, const Endpoint &end,
                       std::optional<std::size_t> interior) {
     const auto &ports = end.frame ? snapshot.containers[end.index].ports : snapshot.nodes[end.index].ports;
@@ -958,7 +965,7 @@ Attachment attachment(const Snapshot &snapshot, const Endpoint &end,
     const auto point = end.frame ? port_position(snapshot.containers[end.index], port)
                                  : port_position(snapshot.nodes[end.index], port);
     return {point, end.frame && interior == end.index ? opposite(port.side) : port.side,
-            static_cast<unsigned>(index + 1)};
+            static_cast<unsigned>(canonical_port_index(ports, index) + 1)};
 }
 template<typename Rectangle>
 bool segment_hits(Point a, Point b, const Rectangle &box) {
@@ -979,9 +986,12 @@ void validate_route(const Snapshot &snapshot, const Edge &edge,
     const auto ends = endpoints(edge);
     const auto &source = ends[0];
     const auto &target = ends[1];
-    const auto check_terminal = [&](const Endpoint &end, Point point, Point next) {
+    const auto check_terminal = [&](const Endpoint &end, Point point, Point next, const char *role) {
         const auto port = attachment(snapshot, end, interior);
-        if (!near(point, port.point)) fail(-3, "route", edge.id, "route does not meet the named ports");
+        if (!near(point, port.point)) fail(-3, "route", edge.id, std::string("route ") + role +
+            " does not meet named port '" + endpoint_id(snapshot, end) + "." + end.port +
+            "': measured (" + number(point.x) + "," + number(point.y) + "), expected (" +
+            number(port.point.x) + "," + number(port.point.y) + ")");
         const auto normal = port_normal(port.direction);
         const double dx = next.x - point.x, dy = next.y - point.y;
         const double run = dx * normal.x + dy * normal.y;
@@ -990,8 +1000,8 @@ void validate_route(const Snapshot &snapshot, const Edge &edge,
         if (end.frame && run < clearance - geometry_epsilon)
             fail(-3, "route", edge.id, "route violates frame port clearance");
     };
-    check_terminal(source, points.front(), points[1]);
-    check_terminal(target, points.back(), points[points.size() - 2]);
+    check_terminal(source, points.front(), points[1], "source");
+    check_terminal(target, points.back(), points[points.size() - 2], "target");
     const auto terminal_at = [&](bool frame, std::size_t index, std::size_t segment) {
         return (segment == 1 && source.frame == frame && source.index == index) ||
                (segment + 1 == points.size() && target.frame == frame && target.index == index);
@@ -1038,6 +1048,7 @@ void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
     };
     const auto add_pins = [](Avoid::ShapeRef *shape, const std::vector<Port> &ports) {
         for (std::size_t i = 0; i < ports.size(); ++i) {
+            if (canonical_port_index(ports, i) != i) continue;
             const auto &port = ports[i];
             const auto offset = port_offset(port);
             auto *pin = new Avoid::ShapeConnectionPin(shape, static_cast<unsigned>(i + 1),
@@ -1144,17 +1155,54 @@ void route_reporting_group(Snapshot &snapshot, std::size_t manager, const std::v
         }
     }
 }
+void route_trunk_group(Snapshot &snapshot, const std::string &id, const std::vector<std::size_t> &edges) {
+    const auto &first = snapshot.edges[edges.front()];
+    const auto source = attachment(snapshot, endpoints(first)[0], enclosing_frame(snapshot, first));
+    const auto reject = [&](const std::string &message) { fail(-3, "route", id, "trunk group: " + message); };
+    if (source.direction != PortSide::East && source.direction != PortSide::West)
+        reject("requires an east or west source port");
+    const auto first_target = attachment(snapshot, endpoints(first)[1], enclosing_frame(snapshot, first));
+    const double forward = source.direction == PortSide::East ? 1 : -1;
+    if (forward * (first_target.point.x - source.point.x) < 2 * clearance - geometry_epsilon)
+        reject("requires at least 16 points between facing attachments");
+    const double bus = (source.point.x + first_target.point.x) / 2;
+    std::vector<double> target_heights;
+    for (const auto index : edges) {
+        auto &edge = snapshot.edges[index];
+        const auto interior = enclosing_frame(snapshot, edge);
+        const auto from = attachment(snapshot, endpoints(edge)[0], interior);
+        const auto target = attachment(snapshot, endpoints(edge)[1], interior);
+        if (!near(from.point, source.point) || from.direction != source.direction ||
+            target.direction != opposite(source.direction) || !near(target.point.x, first_target.point.x))
+            reject("requires one shared source and aligned opposite-facing target ports");
+        for (const auto height : target_heights)
+            if (std::abs(height - target.point.y) < 2 * clearance - geometry_epsilon)
+                reject("target attachments must be at least 16 points apart");
+        target_heights.push_back(target.point.y);
+        edge.points = {source.point, {bus, source.point.y}};
+        if (!near(source.point.y, target.point.y)) edge.points.push_back({bus, target.point.y});
+        edge.points.push_back(target.point);
+        try {
+            validate_route(snapshot, edge, blocked_frames(snapshot, edge), interior);
+        } catch (const Error &error) {
+            reject("edge '" + edge.id + "': " + error.diagnostic.message);
+        }
+    }
+}
 void route(Snapshot &snapshot, double ideal_distance) {
     // Endpoints sharing the same obstacle set can be routed in one transaction.
     using Scope = std::pair<std::vector<std::size_t>, std::optional<std::size_t>>;
     std::map<Scope, std::vector<std::size_t>> groups;
     std::map<std::size_t, std::vector<std::size_t>> reporting_groups;
+    std::map<std::string, std::vector<std::size_t>> trunk_groups;
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
-        if (edge.reporting) reporting_groups[edge.target].push_back(i);
+        if (!edge.routing_group.empty()) trunk_groups[edge.routing_group].push_back(i);
+        else if (edge.reporting) reporting_groups[edge.target].push_back(i);
         else groups[{blocked_frames(snapshot, edge), enclosing_frame(snapshot, edge)}].push_back(i);
     }
     for (const auto &[manager, edges] : reporting_groups) route_reporting_group(snapshot, manager, edges);
+    for (const auto &[id, edges] : trunk_groups) route_trunk_group(snapshot, id, edges);
     for (const auto &[scope, edges] : groups)
         route_group(snapshot, scope.first, edges, scope.second, ideal_distance);
 }
@@ -1456,7 +1504,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     paths.reserve(snapshot.edges.size());
     for (const auto &edge : snapshot.edges) {
         for (Point p : edge.points) bounds(p);
-        const auto edge_style = edge.reporting ? ConnectorStyle::Square : style;
+        const auto edge_style = edge.reporting || !edge.routing_group.empty() ? ConnectorStyle::Square : style;
         const auto &path = paths.emplace_back(connector_path(snapshot, edge, edge_style, blocked_frames(snapshot, edge)));
         path_bounds(path, 0);
     }
@@ -1542,6 +1590,8 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
             << "\" fill=\"none\" stroke=\"" << theme.connector
             << "\" stroke-width=\"" << connector_stroke_width << '"';
         if (edge.reporting) svg << " data-reporting-group=\"" << xml(snapshot.nodes[edge.target].id) << '"';
+        if (!edge.routing_group.empty()) svg << " data-routing-group=\"" << xml(edge.routing_group)
+            << "\" data-routing-kind=\"trunk\"";
         draw_arrow_end(svg, edge.head);
         draw_world_path(svg, paths[i]);
         svg << "/>\n";
@@ -1587,6 +1637,16 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
             geometry << json(port.id) << ":[" << point.x << ',' << point.y << ']';
         }
         geometry << '}';
+        if (node.ports.size() > 2) {
+            geometry << ",\"port_definitions\":{";
+            for (std::size_t p = 0; p < node.ports.size(); ++p) {
+                const auto &port = node.ports[p];
+                if (p) geometry << ',';
+                geometry << json(port.id) << ":{\"side\":\"" << port_side_name(port.side)
+                    << "\",\"fraction\":" << port.fraction << '}';
+            }
+            geometry << '}';
+        }
         if (has_containers) serialize_membership(geometry, snapshot.containers, node.parent, node.position);
         if (node.drawing) serialize_node_drawing(geometry, *node.drawing);
         svg << "<g id=\"n" << i << "\" data-id=\"" << xml(node.id) << '"';
@@ -1628,6 +1688,8 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         serialize_path(geometry, paths[i]);
         if (edge.head != ArrowHead::Filled) geometry << ",\"head\":\"" << arrow_marker(edge.head).name << '"';
         if (edge.reporting) geometry << ",\"reporting_group\":" << json(snapshot.nodes[edge.target].id);
+        if (!edge.routing_group.empty()) geometry << ",\"routing_group\":" << json(edge.routing_group)
+            << ",\"routing_kind\":\"trunk\"";
         geometry << '}';
     }
     double route_length = 0, movement = 0;
@@ -1647,7 +1709,33 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         for (std::size_t i = 0; i < snapshot.nodes.size(); ++i)
             movement += std::hypot(snapshot.nodes[i].position.x - input.nodes[i].position.x,
                                    snapshot.nodes[i].position.y - input.nodes[i].position.y);
-    geometry << "],\"constraints\":[";
+    geometry << ']';
+    std::map<std::string, std::vector<std::size_t>> trunk_groups;
+    for (std::size_t i = 0; i < snapshot.edges.size(); ++i)
+        if (!snapshot.edges[i].routing_group.empty()) trunk_groups[snapshot.edges[i].routing_group].push_back(i);
+    if (!trunk_groups.empty()) {
+        geometry << ",\"routing_groups\":[";
+        bool comma = false;
+        for (const auto &[id, members] : trunk_groups) {
+            if (comma) geometry << ',';
+            comma = true;
+            const auto &first = snapshot.edges[members.front()];
+            const auto source = first.points.front(), junction = first.points[1];
+            double top_bus = source.y, bottom_bus = source.y;
+            geometry << "{\"id\":" << json(id) << ",\"kind\":\"trunk\",\"edges\":[";
+            for (std::size_t i = 0; i < members.size(); ++i) {
+                const auto &edge = snapshot.edges[members[i]];
+                if (i) geometry << ',';
+                geometry << json(edge.id);
+                top_bus = std::min(top_bus, edge.points.back().y);
+                bottom_bus = std::max(bottom_bus, edge.points.back().y);
+            }
+            geometry << "],\"stem\":[[" << source.x << ',' << source.y << "],[" << junction.x << ',' << junction.y
+                << "]],\"bus\":[[" << junction.x << ',' << top_bus << "],[" << junction.x << ',' << bottom_bus << "]]}";
+        }
+        geometry << ']';
+    }
+    geometry << ",\"constraints\":[";
     bool wrote_constraint = false;
     const auto next_constraint = [&] {
         if (wrote_constraint) geometry << ',';
@@ -1846,6 +1934,37 @@ void Document::add_edge(std::string id, std::string source, std::string source_p
 void Document::add_reporting_edge(std::string id, std::string report, std::string manager) {
     add_edge(std::move(id), std::move(report), "manager", std::move(manager), "reports", true);
 }
+void Document::add_trunk(std::string id, const std::vector<std::string> &members) {
+    constexpr auto operation = "add_trunk";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid trunk group ID");
+    if (members.size() < 2 || members.size() > 256)
+        fail(-1, operation, id, "trunk requires between 2 and 256 edges");
+    if (std::any_of(edges.begin(), edges.end(), [&](const Edge &edge) { return edge.routing_group == id; }))
+        fail(-1, operation, id, "duplicate trunk group ID");
+    std::vector<std::size_t> indices;
+    for (const auto &member : members) {
+        const auto index = object_index(edges, member);
+        if (!index) fail(-1, operation, id, "unknown edge '" + member + "'");
+        if (std::find(indices.begin(), indices.end(), *index) != indices.end())
+            fail(-1, operation, id, "duplicate trunk member '" + member + "'");
+        const auto &edge = edges[*index];
+        if (edge.reporting || !edge.routing_group.empty())
+            fail(-1, operation, id, "edge '" + member + "' already belongs to a routing group");
+        if (!indices.empty()) {
+            const auto &first = edges[indices.front()];
+            if (edge.source != first.source || edge.source_frame != first.source_frame ||
+                edge.source_port != first.source_port)
+                fail(-1, operation, id, "trunk members must share the same directed source and source port");
+        }
+        for (const auto previous : indices)
+            if (edge.target == edges[previous].target && edge.target_frame == edges[previous].target_frame)
+                fail(-1, operation, id, "trunk members must have distinct targets");
+        indices.push_back(*index);
+    }
+    advance_revision(*this);
+    for (const auto index : indices) edges[index].routing_group = id;
+}
 void Document::add_edge(std::string id, std::string source, std::string source_port,
                         std::string target, std::string target_port, bool reporting) {
     const auto operation = reporting ? "add_reporting_edge" : "add_edge";
@@ -1887,7 +2006,7 @@ void Document::add_edge(std::string id, std::string source, std::string source_p
     advance_revision(*this);
     edges.push_back({std::move(id), std::move(source_port), std::move(target_port),
                      source_index, target_index, {}, source_frame, target_frame,
-                     reporting ? ArrowHead::None : ArrowHead::Filled, reporting});
+                     reporting ? ArrowHead::None : ArrowHead::Filled, reporting, {}});
 }
 void Document::rebind_edge(const std::string &id, std::string source_port, std::string target_port) {
     constexpr auto operation = "rebind_edge";
@@ -1910,6 +2029,8 @@ void Document::rebind_edge(const std::string &id, std::string source_port, std::
     const bool change_target = !target_port.empty() && target_port != edge.target_port;
     if (!change_source && !change_target) return;
     if (edge.reporting) fail(-1, operation, id, "reporting edge requires its manager and reports port bindings");
+    if (change_source && !edge.routing_group.empty())
+        fail(-1, operation, id, "trunk edge requires its shared source port binding");
     advance_revision(*this);
     if (change_source) edge.source_port.swap(source_port);
     if (change_target) edge.target_port.swap(target_port);

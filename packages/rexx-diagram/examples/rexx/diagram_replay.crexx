@@ -33,6 +33,13 @@ apply_record: procedure = .int
       return document.add_edge(id, field(record, 3), field(record, 4), field(record, 5), field(record, 6))
     when command == "reporting-edge" then
       return document.add_reporting_edge(id, field(record, 3), field(record, 4))
+    when command == "trunk" then do
+      members = .string[]
+      do i = 3 to words(record)
+        members[i - 2] = field(record, i)
+      end
+      return document.add_trunk(id, members)
+    end
     when command == "head" then
       return document.set_edge_head(id, field(record, 3))
     when command == "drawing" then

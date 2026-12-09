@@ -26,6 +26,7 @@ from diagram_margin_alignment import margin_alignment_warnings
 from diagram_style_aesthetics import style_aesthetics
 from diagram_timing import timing_stroke_attachments
 from diagram_reporting import reporting_review
+from diagram_graph_connectors import graph_connector_review
 from diagram_symbols import audit_symbols, audit_uml_triangles, validate_relationships
 from diagram_scorecard import check_outline
 from diagram_review import catalogue, review_for
@@ -277,10 +278,28 @@ class Drawing:
         self.symbols = None
         self.uml_triangles = {}
         self.reporting = {}
+        self.graph_connectors = None
+        self.graph_trunks = {}
         self.group_checks = []
         self.ink_groups = {}
         self.symbol_members = {}
         self.stroke_attachments = {}
+        if profile["notation"] == "graph":
+            widths = {}
+            for id_, path in paths.items():
+                width, = svg_values([path.get("stroke-width", "")], 1, f"Graph edge {id_} stroke width")
+                if not 0 < width <= 1000:
+                    raise ValueError(f"{id_}: unsupported graph stroke width")
+                widths[id_] = width
+            scale = min(profile["viewport"]["width_px"] / self.bounds[2],
+                        profile["viewport"]["height_px"] / self.bounds[3])
+            self.graph_connectors, self.graph_trunks = graph_connector_review(
+                model, self.routes, paths, widths, scale, self.bounds)
+            for group in self.graph_connectors["shared_trunks"]:
+                if group["verified"]:
+                    key = "trunk:" + group["id"]
+                    self.ink_groups[key] = {"id": key, "kind": "graph-trunk", "routing_group": group["id"],
+                                            "members": group["edge_ids"], "attachments": []}
         if profile["notation"] == "timing":
             self.stroke_attachments = timing_stroke_attachments(nodes, self.routes)
         if profile["notation"] == "archimate":
@@ -350,12 +369,12 @@ class Drawing:
         return result
 
 
-def trace_pair(a, b, scale, reporting_group=None):
+def trace_pair(a, b, scale, reporting_group=None, graph_trunk=None):
     crossings, shared, uncertain = path_contacts(
         [Primitive(i, points) for i, points in enumerate(a.parts)],
         [Primitive(i, points) for i, points in enumerate(b.parts)],
     )
-    runs, intended = [], []
+    runs, intended, intended_trunk = [], [], []
     for run in shared:
         detail = {"from_pt": run["from_pt"], "to_pt": run["to_pt"], "segments": run["command_indices"],
                   "length_px": run["length_pt"] * scale}
@@ -363,15 +382,20 @@ def trace_pair(a, b, scale, reporting_group=None):
             detail["length_error_px"] = run["length_error_pt"] * scale
         if reporting_group and reporting_group.intended_shared(a.id, b.id, run):
             intended.append(detail)
+        elif graph_trunk and graph_trunk.intended_shared(a.id, b.id, run):
+            intended_trunk.append(detail)
         else:
             runs.append(detail)
-    return {
+    result = {
         "peer": b.id, "intended_reporting_runs": intended,
         "proper_crossings_pt": [contact["point"] for contact in crossings],
         "shared_runs": runs,
         "uncertain_curve_contacts": uncertain,
         "dash_phase_unmeasured": bool(runs) and (a.dashed or b.dashed),
     }
+    if graph_trunk:
+        result["intended_trunk_runs"] = intended_trunk
+    return result
 
 
 def browser_executable():
@@ -564,6 +588,15 @@ def composition_review(drawing, profile, browser):
     if alignment_review["status"] == "notation-constrained":
         box_prompts = []
     prompts = inferred + box_prompts
+    if drawing.graph_connectors:
+        for group in drawing.graph_connectors["groups"]:
+            prompts.append({"kind": "connector-corridor", "id": group["id"], "edge_ids": group["edge_ids"],
+                            "location": group["location"], "min_clear_gap_px": group["min_clear_gap_px"],
+                            "gap_spread_px": group["gap_spread_px"], "sustained_length_px": group["sustained_length_px"],
+                            "status": "compare", "suggested_alternative": group["suggested_alternative"],
+                            "trials": group["trials"], "applicability": group["applicability"], "limits": group["limits"]})
+        for detour in drawing.graph_connectors["detours"]:
+            prompts.append({"kind": "connector-detour", **detour})
     layout["alignment"]["automatic_review"] = alignment_review
     if profile["notation"] == "component":
         prompts.extend(arrival_review(drawing.model, scale))
@@ -652,6 +685,27 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
         contrast(f"{kind}-contrast", id_, detail, "min_text_contrast" if kind == "glyph"
                  else "min_graphic_contrast")
 
+    if drawing.graph_connectors:
+        selected = set(drawing.path)
+        review = drawing.graph_connectors
+        for group in review["shared_trunks"]:
+            if profile["path"] and not selected.intersection(group["edge_ids"]):
+                continue
+            check("shared-trunk-structure", group["id"], len(group["issues"]), 0, "count", group, upper=True)
+        for group in review["groups"]:
+            if profile["path"] and not selected.intersection(group["edge_ids"]):
+                continue
+            check("connector-corridor", group["id"], group["min_clear_gap_px"],
+                  review["thresholds"]["min_clear_gap_px"], "css-px", group)
+            if len(group["tracks"]) >= 3:
+                check("connector-spacing-unevenness", group["id"], group["gap_spread_px"],
+                      review["thresholds"]["max_gap_spread_px"], "css-px", group, upper=True)
+        for detour in review["detours"]:
+            if profile["path"] and detour["id"] not in selected:
+                continue
+            check("connector-detour", detour["id"], detour["saving_px"],
+                  review["thresholds"]["min_detour_saving_px"], "css-px", detour, upper=True)
+
     for id_, detail in browser["labels"].items():
         ink("glyph", id_, detail, "min_glyph_height_px")
         if id_.startswith("message:"):
@@ -670,6 +724,8 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
         evidence = {**group, **detail}
         if group["kind"] == "reporting-bus":
             ink("reporting-ink", id_, evidence)
+        elif group["kind"] == "graph-trunk":
+            ink("graph-trunk-ink", id_, evidence)
         else:
             symbol = drawing.symbols.groups[id_]
             check("symbol-structure", id_, len(symbol["issues"]), 0, "count", symbol, upper=True)
@@ -682,7 +738,8 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
         check("symbol-structure", id_, len(triangle["issues"]), 0, "count", triangle, upper=True)
 
     for id_, detail in browser["routes"].items():
-        ink("stroke", id_, detail["stroke"])
+        if id_ not in drawing.graph_trunks:
+            ink("stroke", id_, detail["stroke"])
         if "arrow" in detail:
             ink("arrow", id_, detail["arrow"], "min_arrow_extent_px")
 
@@ -695,6 +752,7 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
         for part_id in parts:
             route = drawing.routes[part_id]
             family = drawing.reporting.get(part_id)
+            trunk = drawing.graph_trunks.get(part_id)
             for peer, other in drawing.routes.items():
                 pair_key = frozenset((part_id, peer))
                 if part_id == peer or pair_key in seen:
@@ -702,13 +760,15 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
                 seen.add(pair_key)
                 if drawing.symbols and drawing.symbols.intended_contact(part_id, peer):
                     continue
-                pair = trace_pair(route, other, scale, family if drawing.reporting.get(peer) is family else None)
+                pair = trace_pair(route, other, scale, family if drawing.reporting.get(peer) is family else None,
+                                  trunk if drawing.graph_trunks.get(peer) is trunk else None)
                 if len(parts) > 1:
                     pair["component"] = part_id
                 pairs.append(pair)
         curve_unknown = any(pair["uncertain_curve_contacts"] for pair in pairs)
         evidence = {"pairs": [pair for pair in pairs if pair["proper_crossings_pt"] or pair["shared_runs"]
-                               or pair["intended_reporting_runs"] or pair["uncertain_curve_contacts"]], "peer_count": len(pairs),
+                               or pair["intended_reporting_runs"] or pair.get("intended_trunk_runs")
+                               or pair["uncertain_curve_contacts"]], "peer_count": len(pairs),
                     "contact_tolerances": contact_tolerances()}
         count = sum(len(pair["proper_crossings_pt"]) for pair in pairs)
         limit = limits["max_crossings"]
@@ -734,7 +794,7 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
         alignment = aesthetics["layout"]["alignment"]["automatic_review"]
         constraint = alignment["scope"] if alignment["status"] == "notation-constrained" else None
         aesthetics["polish_guides"] = polish_guide_review(drawing.polish_guides, scale, position_constraint=constraint)
-    return {
+    result = {
         "version": 1, "profile": profile, "inputs": {"svg": str(svg), "geometry": str(geometry)},
         "review": review_for(aesthetics["review_selector"]),
         "display": {key: browser[key] for key in ("scale", "width_px", "height_px", "sampling_per_px", "browser")},
@@ -749,6 +809,9 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
         "counts": {status: sum(item["status"] == status for item in checks)
                    for status in ("pass", "fail", "unmeasured")},
     }
+    if drawing.graph_connectors is not None:
+        result["graph_connector_review"] = drawing.graph_connectors
+    return result
 
 
 def reading_findings(result):
@@ -760,6 +823,11 @@ def reading_findings(result):
         evidence = check["evidence"]
         keys = ("route_contacts", "issues", "invalid_routes", "invisible_members", "obscuring_activations",
                 "visible_bounds_px", "manager", "routes")
+        if check["metric"] in {"connector-corridor", "connector-spacing-unevenness", "connector-detour", "shared-trunk-structure"}:
+            keys += ("edge_ids", "location", "min_clear_gap_px", "clear_gaps_px", "gap_spread_px", "sustained_length_px",
+                     "suggested_alternative", "trials", "applicability", "limits", "verified", "shared_segments_pt",
+                     "candidate_points_pt", "rebind", "saving_px")
+            keys += ("port_additions", "longest_pair_witness")
         if check["metric"].endswith("-contrast"):
             keys += ("weakest", "contrast_samples", "below_contrast_limit")
         witness = {key: evidence[key] for key in keys if key in evidence and evidence[key] is not None}
@@ -783,6 +851,8 @@ def reading_hints(result):
              "review_prompts": aesthetics["review_prompts"], "reading_findings": reading_findings(result)}
     if "polish_guides" in aesthetics:
         hints["polish_guides"] = aesthetics["polish_guides"]
+    if "graph_connector_review" in result:
+        hints["graph_connector_review"] = result["graph_connector_review"]
     if hints["notation"] == "sequence":
         hints["nested_activations"] = result["nested_activations"]
     return hints

@@ -146,7 +146,7 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
         throw std::runtime_error("cannot publish complete diagram array text");
 }
 
-enum class Operation { create, add_node, set_node_drawing, add_edge, add_reporting_edge, rebind_edge, set_edge_head, add_span,
+enum class Operation { create, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head, add_span,
                        add_loop_span, set_span_style, set_span_caption_offset, set_span_stroke_width,
                        add_anchored_box, layout, last_result, doc_diagnostic, close,
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
@@ -177,6 +177,17 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
         break;
     case Operation::add_edge: doc.add_edge(id(1), id(2), id(3), id(4), id(5)); break;
     case Operation::add_reporting_edge: doc.add_reporting_edge(id(1), id(2), id(3)); break;
+    case Operation::add_trunk: {
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        const auto count = GETARRAYHI(args[2]);
+        if (count < 2 || count > 256)
+            throw diagram::Error({-1, name, id(1), "trunk requires between 2 and 256 edges"});
+        std::vector<std::string> members;
+        members.reserve(static_cast<std::size_t>(count));
+        for (rxinteger i = 0; i < count; ++i) members.push_back(input(GETATTR(args[2], i), name, 256));
+        doc.add_trunk(id(1), members);
+        break;
+    }
     case Operation::rebind_edge: doc.rebind_edge(id(1), id(2), id(3)); break;
     case Operation::set_edge_head:
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
@@ -276,6 +287,7 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::set_node_drawing:
         case Operation::add_edge:
         case Operation::add_reporting_edge:
+        case Operation::add_trunk:
         case Operation::rebind_edge:
         case Operation::set_edge_head:
         case Operation::add_span:
@@ -563,6 +575,7 @@ DIAGRAM_METHOD(set_node_drawing, set_node_drawing)
 DIAGRAM_METHOD(add_node_text, add_node_text)
 DIAGRAM_METHOD(add_edge, add_edge)
 DIAGRAM_METHOD(add_reporting_edge, add_reporting_edge)
+DIAGRAM_METHOD(add_trunk, add_trunk)
 DIAGRAM_METHOD(rebind_edge, rebind_edge)
 DIAGRAM_METHOD(set_edge_head, set_edge_head)
 DIAGRAM_METHOD(add_span, add_span)
@@ -706,6 +719,7 @@ ADDMETHODPROC(add_node_text, "diagram.document", "add_node_text", ".int",
 ADDMETHODPROC(set_node_drawing, "diagram.document", "set_node_drawing", ".int",
     "id=.string,shape=.string,outline=.string,detail=.string,fill=.string,stroke=.string");
 ADDMETHODPROC(add_port, "diagram.document", "add_port", ".int", "frame=.string,name=.string,side=.string,fraction=.float");
+ADDMETHODPROC(add_trunk, "diagram.document", "add_trunk", ".int", "id=.string,edges=.string[*]");
 ADDMETHODPROC(pin_axis, "diagram.document", "pin_axis", ".int", "id=.string,axis=.string,value=.float");
 ADDMETHODPROC(unpin_axis, "diagram.document", "unpin_axis", ".int", "id=.string,axis=.string");
 ADDMETHODPROC(add_alignment, "diagram.document", "add_alignment", ".int", "id=.string,axis=.string,first=.string,second=.string");

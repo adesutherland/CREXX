@@ -211,6 +211,12 @@ if(MODE STREQUAL "all")
         "${authoring_dir}" RXDIAGRAM_AUTHORING_ERRORS_OK ${authoring_modules})
     file(REMOVE "${authoring_dir}/reader-test.diagram")
     run("Rexx authoring geometry checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_authoring.py" "${authoring_dir}")
+    prepare_program(diagram_check "${SOURCE_ROOT}/examples/rexx/diagram_check.crexx" ${diagram_source_libraries})
+    prepare_program(diagram_replay "${SOURCE_ROOT}/examples/rexx/diagram_replay.crexx")
+    get_filename_component(component_build "${OUTPUT_ROOT}" DIRECTORY)
+    run("Connector corridors at publication scale" "${PYTHON}" "${SOURCE_ROOT}/tests/check_graph_connectors.py")
+    run("Editable connector groups and ports" "${PYTHON}" "${SOURCE_ROOT}/tests/check_graph_connector_authoring.py"
+        "${component_build}/bin/crexx-diagram")
 endif()
 if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
     consumer(compare_positioners "${SOURCE_ROOT}/examples/rexx/compare_positioners.crexx"
