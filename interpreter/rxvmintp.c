@@ -6086,6 +6086,8 @@ RX_INLINE rxinteger ascii_back_blank( unsigned char *s, rxinteger start, rxinteg
 }
 #endif
 
+#if !(defined(CREXX_VM_COMPACT) && defined(CREXX_VM_NO_REFLECTION) && \
+      !defined(CREXX_VM_PROFILING) && !defined(RXVM_AUTO_JIT))
 static const Instruction rxvm_instruction_meta_map[OP_MAX_INSTRUCTIONS] = {
 #define X(NAME, OPCODE, FMT, FLOW, FLAGS, DESC) \
     { OPCODE, #NAME, DESC, sizeof(FMT) - 1u, FMT },
@@ -6094,6 +6096,7 @@ static const Instruction rxvm_instruction_meta_map[OP_MAX_INSTRUCTIONS] = {
 };
 
 #define meta_map rxvm_instruction_meta_map
+#endif
 
 /* Frontier engines prepare a process-local execution_image (binding OP_FUNC
  * runtime procedure pointers and, in rxtvm, direct-threaded label addresses);
@@ -6116,9 +6119,10 @@ static int rxvm_prepare_execution_image(
         size_t vm_operand__;
         vm_i__ += vm_operand_count__ + 1;
         if (vm_opcode__ < OP_MAX_INSTRUCTIONS) {
+            OpFormat vm_fmt__ = rxbin_opcode_format((int)vm_opcode__);
             for (vm_operand__ = 0; vm_operand__ < vm_operand_count__;
                  vm_operand__++) {
-                if (rxop_format_operand_type(meta_map[vm_opcode__].format,
+                if (rxop_format_operand_type(vm_fmt__,
                                              vm_operand__) == OP_FUNC) {
                     size_t vm_offset__ = vm_module__->segment.binary[
                             vm_instruction__ + vm_operand__ + 1].index;
@@ -6699,6 +6703,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #undef RXVM_HANDLER_INTERRUPT_TABLE_OOM
 #define RXVM_HANDLER_INTERRUPT_TABLE_OOM()                                    \
     return RXVM_HANDLER_RESULT_INTERRUPT_TABLE_OOM
+#if CREXX_VM_HANDLER_PANEL != 0 || defined(RXVM_AUTO_JIT)
 #define RXVM_HANDLER(name_, ...)                                               \
     static RXVM_HELPER_NOINLINE rxvm_handler_result                            \
             rxvm_handler_##name_(rxvm_handler_state *rxvm_state) {             \
@@ -6740,6 +6745,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
 #endif
 
 #undef RXVM_HANDLER
+#endif /* CREXX_VM_HANDLER_PANEL != 0 || defined(RXVM_AUTO_JIT) */
 #ifdef RXVM_AUTO_JIT
 #undef RXVM_JIT_STAGE_SYNC_SIGNAL
 #undef RXVM_JIT_STAGE_SYNC_CODE
@@ -7204,6 +7210,7 @@ static const rxvm_auto_vm_hooks g_rxvm_auto_vm_hooks = {
 };
 #endif
 
+#ifndef CREXX_VM_SINGLE_THREADED
 typedef enum rxvm_sparse_safepoint_kind {
     RXVM_SPARSE_SAFEPOINT_NONE = 0,
     RXVM_SPARSE_SAFEPOINT_BACKEDGE,
@@ -7270,6 +7277,7 @@ rxvm_sparse_safepoint_kinds[OP_MAX_INSTRUCTIONS] = {
 #undef RXVM_SPARSE_BOUNDARY
 #undef RXVM_SPARSE_BACKEDGE
 };
+#endif /* !CREXX_VM_SINGLE_THREADED */
 
 /* INTERRUPT is a dispatch pseudo-op owned by run(), not an RXVM_HANDLER body. */
 #define RXVM_HANDLER_LABEL_INLINE(name_) &&name_
@@ -7280,6 +7288,14 @@ rxvm_sparse_safepoint_kinds[OP_MAX_INSTRUCTIONS] = {
 #define RXVM_HANDLER_LABEL(name_) \
     RXVM_HANDLER_LABEL_SELECT(RXVM_HANDLER_POLICY(name_))(name_)
 
+#ifdef CREXX_VM_SINGLE_THREADED
+#define RXVM_SELECTED_DISPATCH()                                               \
+    do {                                                                       \
+        RXVM_DISPATCH_PREPARE();                                               \
+        VM_DISPATCH_TARGET();                                                  \
+    } while (0)
+#define RXVM_SELECTED_TARGET() VM_DISPATCH_TARGET()
+#else
 /* Sparse compatibility observation is emitted only in the separately selected
  * targetable owner. The accepted E4 owner never expands this macro. */
 #define RXVM_SPARSE_OBSERVE()                                                  \
@@ -7332,6 +7348,7 @@ rxvm_sparse_safepoint_kinds[OP_MAX_INSTRUCTIONS] = {
         }                                                                      \
         VM_DISPATCH_TARGET();                                                  \
     } while (0)
+#endif /* !CREXX_VM_SINGLE_THREADED */
 
 /* Interpreter */
 static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
@@ -7390,20 +7407,28 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     int had_interrupt_visit = 0;
 #endif
     volatile sig_atomic_t *previous_pending_interrupts = 0;
+#ifndef CREXX_VM_SINGLE_THREADED
     volatile sig_atomic_t *compatibility_interrupts =
             context->active.compatibility_interrupts;
+#endif
 #ifdef RXVM_AUTO_JIT
     rxvm_auto_host_env *auto_host_env_box = NULL;
     rxvm_jit_auto_state *jit_auto = NULL;
 #endif
+#if CREXX_VM_HANDLER_PANEL != 0 || defined(RXVM_AUTO_JIT)
     rxvm_handler_state handler_state;
+#endif
+#ifndef CREXX_VM_SINGLE_THREADED
     unsigned int sparse_dispatch_opcode = OP_IUNKNOWN;
     size_t sparse_source_index = 0;
     int sparse_source_module = 0;
+#endif
 #if !RXVM_HANDLER_USE_POINTER_FACADE
     rxvm_handler_function handler_function = 0;
 #endif
+#if CREXX_VM_HANDLER_PANEL != 0
     rxvm_handler_result handler_result = RXVM_HANDLER_RESULT_DISPATCH;
+#endif
 #ifdef NTHREADED
     void *next_inst = 0;
     const void **address_map = 0;
@@ -7452,7 +7477,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                 rxvm_memory_enter(context->worker.memory_worker);
     }
     RXVM_INSTRUMENTATION_STATE();
-#if RXVM_HANDLER_USE_POINTER_FACADE
+#if RXVM_HANDLER_USE_POINTER_FACADE && (CREXX_VM_HANDLER_PANEL != 0 || defined(RXVM_AUTO_JIT))
     handler_state.context = context;
     handler_state.rc = &rc;
     handler_state.initSeed = &initSeed;
@@ -8169,6 +8194,7 @@ START_OF_INSTRUCTIONS
 
     END_OF_INSTRUCTIONS
 
+#ifndef CREXX_VM_SINGLE_THREADED
     /* The compatibility owner is selected once before rxvm_prepare(). It has
      * the same inline/outline placement as the accepted E4 owner, but owns a
      * distinct direct-threaded label map (or switch). Its normal DISPATCH does
@@ -8336,7 +8362,9 @@ START_OF_INSTRUCTIONS
         (void)(target_);                                                        \
         (void)(reason_);                                                        \
     } while (0)
+#endif /* !CREXX_VM_SINGLE_THREADED */
 
+#if CREXX_VM_HANDLER_PANEL != 0
 #if !RXVM_HANDLER_USE_POINTER_FACADE
     rxvm_handler_call:
         {
@@ -8385,6 +8413,7 @@ START_OF_INSTRUCTIONS
                 goto interprt_finished;
         }
         abort();
+#endif /* CREXX_VM_HANDLER_PANEL != 0 */
 
     interrupt_table_oom:
         RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE,

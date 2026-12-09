@@ -78,6 +78,11 @@ enum rxbin007_feature_flags {
     RXBIN007_FEATURE_CAP_NET_TLS = 1u << 10,
     RXBIN007_FEATURE_CAP_REFLECTION = 1u << 11,
     RXBIN007_FEATURE_CAP_CONCURRENCY = RXBIN007_FEATURE_CHANNELS,
+    RXBIN007_FEATURE_CAP_MASK = RXBIN007_FEATURE_CAP_DECIMAL |
+                                RXBIN007_FEATURE_CAP_FS_IO |
+                                RXBIN007_FEATURE_CAP_NET_TLS |
+                                RXBIN007_FEATURE_CAP_REFLECTION |
+                                RXBIN007_FEATURE_CAP_CONCURRENCY,
     RXBIN007_SUPPORTED_FEATURES = RXBIN007_FEATURE_FIXED_CALLS |
                                    RXBIN007_FEATURE_FROZEN_PARSE |
                                    RXBIN007_FEATURE_NATIVE_STEM |
@@ -424,6 +429,7 @@ typedef struct module_file {
     unsigned char* constant; /* Expanded constant pool byte stream in memory */
     RxGraph *semantic_graph; /* Shared immutable semantic graph for this image. */
     uint32_t semantic_module_index; /* Module ordinal used by graph procedure references. */
+    uint32_t container_feature_flags; /* RXBIN 007 container header feature/capability mask. */
     rxbin_shared_constant_pool *shared_constant_pool; /* Shared pool backing, if any */
     unsigned char fromfile : 1; /* Marks if the module owns heap allocations that free_module() should release */
     unsigned char native : 1;    /* Marks if the module is a native module */

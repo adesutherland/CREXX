@@ -494,6 +494,7 @@ static int rxinimod_common(rxvm_context *context,
     context->channel_context = 0;
     context->jit_mode = 0u;
     context->no_native = 0u;
+    context->strict_capabilities = 0u;
     context->native_bundle_path = 0;
     context->native_sidecar_path = 0;
 
@@ -1289,6 +1290,27 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
             switch (loaded_rc = rxbin_reader_next_module(&reader, &file_module_section)) {
                 case 0: /* Success */
                     DEBUG("Module Read\n");
+                    if (context->strict_capabilities) {
+                        uint32_t missing_caps =
+                                (file_module_section->container_feature_flags &
+                                 RXBIN007_FEATURE_CAP_MASK) &
+                                ~rxvm_supported_feature_caps();
+                        if (missing_caps != 0u) {
+                            fprintf(stderr,
+                                    "RXVM: module '%s' requires excluded RXBIN capabilities (0x%04x:%s%s%s%s%s)\n",
+                                    file_module_section->name ? file_module_section->name : file_name,
+                                    (unsigned int)missing_caps,
+                                    (missing_caps & RXBIN007_FEATURE_CAP_DECIMAL) ? " DECIMAL" : "",
+                                    (missing_caps & RXBIN007_FEATURE_CAP_FS_IO) ? " FS_IO" : "",
+                                    (missing_caps & RXBIN007_FEATURE_CAP_NET_TLS) ? " NET_TLS" : "",
+                                    (missing_caps & RXBIN007_FEATURE_CAP_CONCURRENCY) ? " CONCURRENCY" : "",
+                                    (missing_caps & RXBIN007_FEATURE_CAP_REFLECTION) ? " REFLECTION" : "");
+                            free_module(file_module_section);
+                            rxbin_reader_close(&reader);
+                            fclose(fp);
+                            return 0;
+                        }
+                    }
                     n = rxvm_materialize_module_overlay(
                             context, file_module_section);
                     DEBUG("Module Prep and linked\n");
@@ -2200,6 +2222,26 @@ int rxldmodm(rxvm_context *context, char *buffer_start, size_t buffer_length) {
         file_module_section = 0;
         switch (loaded_rc = rxbin_reader_next_module(&reader, &file_module_section)) {
             case 0: /* Success */
+                if (context->strict_capabilities) {
+                    uint32_t missing_caps =
+                            (file_module_section->container_feature_flags &
+                             RXBIN007_FEATURE_CAP_MASK) &
+                            ~rxvm_supported_feature_caps();
+                    if (missing_caps != 0u) {
+                        fprintf(stderr,
+                                "RXVM: module '%s' requires excluded RXBIN capabilities (0x%04x:%s%s%s%s%s)\n",
+                                file_module_section->name ? file_module_section->name : "<memory>",
+                                (unsigned int)missing_caps,
+                                (missing_caps & RXBIN007_FEATURE_CAP_DECIMAL) ? " DECIMAL" : "",
+                                (missing_caps & RXBIN007_FEATURE_CAP_FS_IO) ? " FS_IO" : "",
+                                (missing_caps & RXBIN007_FEATURE_CAP_NET_TLS) ? " NET_TLS" : "",
+                                (missing_caps & RXBIN007_FEATURE_CAP_CONCURRENCY) ? " CONCURRENCY" : "",
+                                (missing_caps & RXBIN007_FEATURE_CAP_REFLECTION) ? " REFLECTION" : "");
+                        free_module(file_module_section);
+                        rxbin_reader_close(&reader);
+                        return 0;
+                    }
+                }
                 n = rxvm_materialize_module_overlay(
                         context, file_module_section);
                 modules_processed++;

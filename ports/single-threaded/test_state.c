@@ -1,5 +1,6 @@
 /* cREXX License (MIT), Copyright (c) 2026 the cREXX contributors. */
 #include "rxvmintp.h"
+#include "rxvmvars.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -103,6 +104,57 @@ int main(void) {
         void *reference = rxvm_memory_alloc_reference_cell(a.worker.memory_worker);
         CHECK(reference != 0);
         CHECK(rxvm_memory_release(reference) == RXVM_MEMORY_OK);
+        rxvm_memory_get_stats(rxvm_runtime_memory_context(runtime), &stats);
+        CHECK(stats.live_allocations == 0);
+    }
+    /* Verify 32-bit/64-bit size_t COW tag-bit and 4 KiB micro-slab -> extent COW seam. */
+    CHECK((intptr_t)RXVM_COW_SHARED_BIT < 0);
+    CHECK((~RXVM_COW_SHARED_BIT) == (size_t)INTPTR_MAX);
+    {
+        const size_t cow_sizes[] = {128u, 2048u, 2049u, 8192u};
+        unsigned i;
+        for (i = 0; i < sizeof(cow_sizes) / sizeof(cow_sizes[0]); ++i) {
+            size_t sz = cow_sizes[i];
+            value s1 = {0}, s2 = {0}, b1 = {0}, b2 = {0};
+            prep_string_buffer(&s1, sz);
+            CHECK(s1.string_value != 0);
+            memset(s1.string_value, 'A', sz);
+            s1.string_value[sz] = '\0';
+            rxvm_value_set_string_length_known(&s1, sz);
+            rxvm_value_set_string_chars_known(&s1, sz);
+            copy_string_value(&s2, &s1);
+            CHECK(s2.string_value == s1.string_value);
+            CHECK(RXVM_VALUE_STRING_IS_COW(&s1) && RXVM_VALUE_STRING_IS_COW(&s2));
+            CHECK((intptr_t)s1.string_buffer_length < 0);
+            /* Mutating s2 must detach s2 while leaving s1 intact. */
+            prep_string_buffer(&s2, sz);
+            CHECK(s2.string_value != s1.string_value);
+            CHECK(!RXVM_VALUE_STRING_IS_COW(&s2));
+            s2.string_value[0] = 'B';
+            CHECK(s1.string_value[0] == 'A');
+            clear_value(&s2);
+            /* Unique-owner promotion in-place on surviving s1. */
+            {
+                char *orig_ptr = s1.string_value;
+                prep_string_buffer(&s1, sz);
+                CHECK(s1.string_value == orig_ptr);
+                CHECK(!RXVM_VALUE_STRING_IS_COW(&s1));
+            }
+            clear_value(&s1);
+
+            CHECK(set_binary(&b1, 0, sz) == 0);
+            memset(b1.binary_value, 0x42, sz);
+            copy_binary_value(&b2, &b1);
+            CHECK(b2.binary_value == b1.binary_value);
+            CHECK(RXVM_VALUE_BINARY_IS_COW(&b1) && RXVM_VALUE_BINARY_IS_COW(&b2));
+            CHECK((intptr_t)b1.binary_buffer_length < 0);
+            CHECK(reserve_binary_buffer(&b2, sz) == 0);
+            CHECK(b2.binary_value != b1.binary_value);
+            ((unsigned char *)b2.binary_value)[0] = 0x99u;
+            CHECK(((unsigned char *)b1.binary_value)[0] == 0x42u);
+            clear_value(&b2);
+            clear_value(&b1);
+        }
         rxvm_memory_get_stats(rxvm_runtime_memory_context(runtime), &stats);
         CHECK(stats.live_allocations == 0);
     }

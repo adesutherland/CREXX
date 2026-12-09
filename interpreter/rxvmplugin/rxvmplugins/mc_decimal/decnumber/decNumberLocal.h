@@ -30,9 +30,17 @@
   #include <stdlib.h>         /* for abs                              */
   #include <string.h>         /* for memset, strcpy                   */
 
-  /* Conditional code flag -- set this to match hardware platform     */
+  /* Conditional code flag -- auto-detect big-endian vs little-endian     */
   #if !defined(DECLITEND)
-  #define DECLITEND 1         /* 1=little-endian, 0=big-endian        */
+    #if (defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && \
+         __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__) || \
+        defined(__BIG_ENDIAN__) || defined(__ARMEB__) || \
+        defined(__s390__) || defined(__s390x__) || defined(__zarch__) || \
+        defined(__i370__) || defined(__MVS__) || defined(__CMS__)
+      #define DECLITEND 0       /* 0=big-endian                         */
+    #else
+      #define DECLITEND 1       /* 1=little-endian                      */
+    #endif
   #endif
 
   /* Conditional code flag -- set this to 1 for best performance      */

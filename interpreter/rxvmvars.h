@@ -188,6 +188,9 @@ RX_INLINE int rxvm_value_copy_decimal(value *dest, const value *source) {
 #define RXVM_COW_SHARED_BIT ((size_t)1u << (sizeof(size_t) * 8u - 1u))
 #define RXVM_COW_MIN_BYTES  ((size_t)64u)
 
+typedef char rxvm_cow_size_t_must_match_intptr_width[
+    sizeof(size_t) == sizeof(intptr_t) ? 1 : -1];
+
 #define RXVM_VALUE_STRING_IS_COW(value_) \
     (((value_)->string_buffer_length & RXVM_COW_SHARED_BIT) != 0u)
 #define RXVM_VALUE_BINARY_IS_COW(value_) \

@@ -2672,6 +2672,7 @@ static int rxbin007_parse_modules(const rxbin007_section_view *module_section,
         }
         module->header.name_size = (size_t)name_size;
         module->header.description_size = (size_t)description_size;
+        module->container_feature_flags = feature_flags;
         module->constant = pools[pool_index].shared->data;
         module->shared_constant_pool = pools[pool_index].shared;
         module->shared_constant_pool->refcount++;

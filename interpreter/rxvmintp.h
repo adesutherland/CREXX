@@ -27,6 +27,7 @@
 
 #include "rxas.h"
 #include "rxbin.h"
+#include "rxvmcaps.h"
 #include "rxpa.h"
 #include "rxpacompat.h"
 #include "rxvalue.h"
@@ -731,9 +732,10 @@ typedef struct rxvm_context {
     size_t initializer_entry_depth;
     /* Cold collector state never shifts established runtime field offsets. */
     rxvm_reaper_state reaper;
-    /* Cold JIT/AOT options at context tail preserve hot field offsets. */
+    /* Cold JIT/AOT and capability-gate options at context tail preserve hot field offsets. */
     unsigned char jit_mode;      /* 0 = env default, 1 = force off, 2 = force auto */
     unsigned char no_native;     /* 1 = skip .rxnative sidecar auto-discovery */
+    unsigned char strict_capabilities; /* 1 = reject RXBIN 007 modules requiring excluded CAP_* */
     const char *native_bundle_path; /* explicit --native <file.rxnative> */
     char *native_sidecar_path;   /* owned <first_module_stem>.rxnative candidate */
 #ifdef CREXX_VM_PROFILING

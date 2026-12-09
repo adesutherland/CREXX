@@ -164,7 +164,7 @@ static inline int bcd_cmp_mag(const uint8_t *a, const uint8_t *b, int nbytes) {
     return (al > bl) ? 1 : (al < bl ? -1 : 0);
 }
 
-#if (defined(__s390__) || defined(__s390x__) || defined(__zarch__)) && \
+#if (defined(__s390__) || defined(__s390x__) || defined(__zarch__) || defined(__i370__)) && \
     defined(__GNUC__) && defined(RXVM_BCD370_HW_ASM)
 #define BCD370_USE_HW_ASM 1
 /* Hardware z/Arch / S/370 16-byte AP (`Add Decimal`), returning CC (3 == overflow). */
@@ -172,6 +172,19 @@ static inline int bcd370_hw_ap16(uint8_t dst[16], const uint8_t src[16]) {
     int cc;
     __asm__ volatile (
         "ap 0(16,%1),0(16,%2)\n\t"
+        "ipm %0\n\t"
+        "srl %0,28"
+        : "=d"(cc)
+        : "a"(dst), "a"(src)
+        : "memory", "cc");
+    return cc;
+}
+
+/* Hardware z/Arch / S/370 16-byte SP (`Subtract Decimal`), returning CC (3 == overflow). */
+static inline int bcd370_hw_sp16(uint8_t dst[16], const uint8_t src[16]) {
+    int cc;
+    __asm__ volatile (
+        "sp 0(16,%1),0(16,%2)\n\t"
         "ipm %0\n\t"
         "srl %0,28"
         : "=d"(cc)
@@ -269,10 +282,10 @@ static int bcd370_ap_sp(uint8_t *dst, const uint8_t *a, const uint8_t *b,
     int sb = bcd_sign_is_neg((uint8_t)(b[nbytes - 1] & 0x0Fu)) ^ (negate_b ? 1 : 0);
 
 #if BCD370_USE_HW_ASM
-    if (nbytes == 16 && !negate_b) {
+    if (nbytes == 16) {
         uint8_t tmp[16];
         memcpy(tmp, a, 16);
-        int cc = bcd370_hw_ap16(tmp, b);
+        int cc = negate_b ? bcd370_hw_sp16(tmp, b) : bcd370_hw_ap16(tmp, b);
         if (cc != 3) {
             memcpy(dst, tmp, 16);
             return 0;
@@ -1968,6 +1981,7 @@ rxvm_plugin *rxvm_bcd370_new_decplugin(void) {
 int rxvm_bcd370_selftest(void) {
     int errors = 0;
     uint8_t a[16], b[16], r[16];
+    if (decContextTestEndian(1) != 0) errors++;
 
     /* Verify exact S/370 big-endian Packed BCD layout of +1234567 -> ... 01 23 45 67 0C?
      * Wait: 1234567 has 7 digits:

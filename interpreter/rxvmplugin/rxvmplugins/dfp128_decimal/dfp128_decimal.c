@@ -1453,6 +1453,7 @@ rxvm_plugin *rxvm_dfp128_new_decplugin(void) {
 /* Unit self-test verifying 8-byte Decimal64 inline widening & 16-byte Decimal128 IEEE 754-2008 ops. */
 int rxvm_dfp128_selftest(void) {
     int errors = 0;
+    if (decContextTestEndian(1) != 0) errors++;
     decContext dq_ctx, dd_ctx;
     decContextDefault(&dq_ctx, DEC_INIT_DECQUAD);
     decContextDefault(&dd_ctx, DEC_INIT_DECDOUBLE);

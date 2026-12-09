@@ -14,6 +14,9 @@ set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CREXX_VM_SLAB_SIZE 4096 CACHE STRING "Bytes per aligned VM allocator slab")
 set(CREXX_VM_MAX_POOLED_SIZE 2048 CACHE STRING "Maximum pooled byte/value allocation")
+set(CREXX_VM_HANDLER_PANEL 0 CACHE STRING "VM handler placement panel for rxlean (0=single flat switch, 20=hybrid)")
+option(CREXX_VM_CAP_REFLECTION "Include RXAS 1.0 reflection instructions (METALOAD*)" OFF)
+option(CREXX_VM_CAP_FS_IO "Include RXAS 1.0 file stream instructions (FOPEN..FERROR)" ON)
 
 set(CREXX_DECIMAL_BACKEND "mc_dec64" CACHE STRING
     "Static decimal backend for constrained VM (mc_dec64, ibm_bcd370, hw_dfp128)")
@@ -22,13 +25,16 @@ if(CREXX_DECIMAL_BACKEND STREQUAL "mc_dec64")
     set(_single_decimal_sources
         interpreter/rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.c
         interpreter/rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_engine.c)
-    set(_single_decimal_defs CREXX_STATIC_DECIMAL_PLUGIN_ID=decnumber)
+    set(_single_decimal_defs
+        CREXX_STATIC_DECIMAL_PLUGIN_ID=decnumber
+        "CREXX_DECIMAL_BACKEND_NAME=\"mc_dec64\"")
 elseif(CREXX_DECIMAL_BACKEND STREQUAL "ibm_bcd370")
     set(_single_decimal_sources
         interpreter/rxvmplugin/rxvmplugins/bcd370_decimal/bcd370_decimal.c)
     set(_single_decimal_defs
         CREXX_STATIC_DECIMAL_PLUGIN_ID=bcd370number
-        CREXX_NO_BUILTIN_MC_FASTPATH=1)
+        CREXX_NO_BUILTIN_MC_FASTPATH=1
+        "CREXX_DECIMAL_BACKEND_NAME=\"ibm_bcd370\"")
 elseif(CREXX_DECIMAL_BACKEND STREQUAL "hw_dfp128")
     set(_single_decimal_sources
         interpreter/rxvmplugin/rxvmplugins/dfp128_decimal/dfp128_decimal.c
@@ -38,9 +44,18 @@ elseif(CREXX_DECIMAL_BACKEND STREQUAL "hw_dfp128")
         interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decimal128.c)
     set(_single_decimal_defs
         CREXX_STATIC_DECIMAL_PLUGIN_ID=dfp128number
-        CREXX_NO_BUILTIN_MC_FASTPATH=1)
+        CREXX_NO_BUILTIN_MC_FASTPATH=1
+        "CREXX_DECIMAL_BACKEND_NAME=\"hw_dfp128\"")
 else()
     message(FATAL_ERROR "CREXX_DECIMAL_BACKEND must be mc_dec64, ibm_bcd370, or hw_dfp128")
+endif()
+
+set(_single_cap_defs)
+if(NOT CREXX_VM_CAP_REFLECTION)
+    list(APPEND _single_cap_defs CREXX_VM_NO_REFLECTION=1)
+endif()
+if(NOT CREXX_VM_CAP_FS_IO)
+    list(APPEND _single_cap_defs CREXX_VM_NO_FS_IO=1)
 endif()
 
 set(vm_sources
@@ -75,12 +90,18 @@ target_include_directories(rxvm_single_core PUBLIC
     "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/dfp128_decimal"
     "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber")
 target_compile_definitions(rxvm_single_core PUBLIC CREXX_VM_SINGLE_THREADED=1
-    NTHREADED=1 CREXX_VM_HANDLER_PANEL=20 MANUAL_PLUGIN_LINK=1
+    NTHREADED=1 CREXX_VM_HANDLER_PANEL=${CREXX_VM_HANDLER_PANEL} MANUAL_PLUGIN_LINK=1
     CREXX_VM_STATIC_ONLY=1 CREXX_VM_NO_SOCKETS=1 CREXX_VM_NO_CLOCK=1
     CREXX_VM_PORTABLE_ALLOC=1 CREXX_VM_COMPACT=1
+    ${_single_cap_defs}
     ${_single_decimal_defs}
     RXVM_MEMORY_SLAB_SIZE=${CREXX_VM_SLAB_SIZE}
     RXVM_MEMORY_MAX_STANDARD_SIZE=${CREXX_VM_MAX_POOLED_SIZE})
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(rxvm_single_core PRIVATE
+        $<$<CONFIG:MinSizeRel>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+        $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>)
+endif()
 if(EMSCRIPTEN)
     # Strict C99 otherwise hides the POSIX stream declarations used by the core.
     target_compile_definitions(rxvm_single_core PRIVATE _POSIX_C_SOURCE=200809L)
@@ -140,12 +161,45 @@ target_link_libraries(rxvm_single_embed PUBLIC rxvm_single_core)
 if(EMSCRIPTEN)
     target_compile_definitions(rxvm_single_embed PRIVATE _POSIX_C_SOURCE=200809L)
 endif()
+
+# Self-contained embeddable librxlean.a archive (core + public rxvml API).
+add_library(rxlean_lib STATIC ${vm_sources} "${CREXX_SOURCE}/interpreter/rxvml.c")
+set_target_properties(rxlean_lib PROPERTIES OUTPUT_NAME rxlean)
+target_include_directories(rxlean_lib PUBLIC
+    $<TARGET_PROPERTY:rxvm_single_core,INTERFACE_INCLUDE_DIRECTORIES>)
+target_compile_definitions(rxlean_lib PUBLIC
+    $<TARGET_PROPERTY:rxvm_single_core,INTERFACE_COMPILE_DEFINITIONS>)
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(rxlean_lib PRIVATE
+        $<$<CONFIG:MinSizeRel>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+        $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>)
+endif()
+if(EMSCRIPTEN)
+    target_compile_definitions(rxlean_lib PRIVATE _POSIX_C_SOURCE=200809L)
+endif()
+
 if(CREXX_BUILD_COMPILER)
     include("${CMAKE_CURRENT_LIST_DIR}/compiler.cmake")
 endif()
 
+add_executable(rxlean "${CREXX_SOURCE}/interpreter/rxvmmain.c")
+target_link_libraries(rxlean PRIVATE rxvm_single_core ${CMAKE_DL_LIBS} m)
+
 add_executable(rxbvm_single "${CREXX_SOURCE}/interpreter/rxvmmain.c")
 target_link_libraries(rxbvm_single PRIVATE rxvm_single_core ${CMAKE_DL_LIBS} m)
+
+foreach(_lean_exe IN ITEMS rxlean rxbvm_single)
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(${_lean_exe} PRIVATE
+            $<$<CONFIG:MinSizeRel>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+            $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>)
+        if(APPLE)
+            target_link_options(${_lean_exe} PRIVATE $<$<CONFIG:MinSizeRel>:-Wl,-dead_strip>)
+        elseif(NOT EMSCRIPTEN)
+            target_link_options(${_lean_exe} PRIVATE $<$<CONFIG:MinSizeRel>:-Wl,--gc-sections>)
+        endif()
+    endif()
+endforeach()
 
 include(CTest)
 set(CREXX_PARSE_CURSOR_FIXTURE "" CACHE FILEPATH "Core-only native PARSE cursor smoke bytecode")

@@ -56,8 +56,8 @@ main: procedure = .int
   flags=.string[]
   native=.string; item=.string; writer=.string; product=.string
   manifest=.string[]
-  dirs="platform interpreter interpreter/rxvmplugin assembler binutils/include third_party/avl_tree third_party/utf8 interpreter/rxvml rxpa compiler interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber"
-  i=.int; j=.int
+  dirs="platform interpreter interpreter/rxvmplugin assembler binutils/include third_party/avl_tree third_party/utf8 interpreter/rxvml rxpa compiler interpreter/rxvmplugin/rxvmplugins/mc_decimal interpreter/rxvmplugin/rxvmplugins/bcd370_decimal interpreter/rxvmplugin/rxvmplugins/dfp128_decimal interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber"
+  i=.int; j=.int; dec_kind=.int
   do i=1 to words(dirs)
     call arrayappend flags,"-I"||source||"/"||word(dirs,i)
   end
@@ -88,9 +88,28 @@ main: procedure = .int
   units=.string[]
   if tool="RXVM" | tool="RXC" then do
     units=readlines(single||"/vm_sources.txt")
-    defs="CREXX_VM_SINGLE_THREADED NTHREADED MANUAL_PLUGIN_LINK CREXX_VM_STATIC_ONLY CREXX_VM_NO_SOCKETS CREXX_VM_NO_CLOCK CREXX_VM_PORTABLE_ALLOC CREXX_VM_COMPACT CREXX_MAINFRAME_ADDRESS"
+    defs="CREXX_VM_SINGLE_THREADED NTHREADED MANUAL_PLUGIN_LINK CREXX_VM_STATIC_ONLY CREXX_VM_NO_SOCKETS CREXX_VM_NO_CLOCK CREXX_VM_NO_REFLECTION CREXX_VM_PORTABLE_ALLOC CREXX_VM_COMPACT CREXX_MAINFRAME_ADDRESS"
     do i=1 to words(defs)
       call arrayappend flags,"-D"||word(defs,i)||"=1"
+    end
+    dec_kind=0
+    do i=1 to units.0
+      if right(units[i],16)="bcd370_decimal.c" then dec_kind=1
+      if right(units[i],16)="dfp128_decimal.c" then dec_kind=2
+    end
+    if dec_kind=1 then do
+      call arrayappend flags,"-DCREXX_STATIC_DECIMAL_PLUGIN_ID=bcd370number"
+      call arrayappend flags,"-DCREXX_NO_BUILTIN_MC_FASTPATH=1"
+      call arrayappend flags,"-DCREXX_DECIMAL_BACKEND_NAME=""ibm_bcd370"""
+    end
+    else if dec_kind=2 then do
+      call arrayappend flags,"-DCREXX_STATIC_DECIMAL_PLUGIN_ID=dfp128number"
+      call arrayappend flags,"-DCREXX_NO_BUILTIN_MC_FASTPATH=1"
+      call arrayappend flags,"-DCREXX_DECIMAL_BACKEND_NAME=""hw_dfp128"""
+    end
+    else do
+      call arrayappend flags,"-DCREXX_STATIC_DECIMAL_PLUGIN_ID=decnumber"
+      call arrayappend flags,"-DCREXX_DECIMAL_BACKEND_NAME=""mc_dec64"""
     end
     call arrayappend flags,"-DCREXX_VM_HANDLER_PANEL=20"
     call arrayappend flags,"-DRXVM_MEMORY_SLAB_SIZE=4096"

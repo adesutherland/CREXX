@@ -503,14 +503,38 @@ by **`2026-12-24`**:
      `is_builtin_mc` (`RXVM_NATIVE_BUNDLE_ABI_VERSION = 9u`), and verified bit-exact
      parity across unit tests, ABI-3 registration, static single-threaded builds,
      and the 5-section end-to-end interpreter + `.rxnative` AOT decimal regression pack.
-2. **Pillar 2 — `rxlean` Minimal-Footprint VM & Embeddable `librxlean` (`RXLEAN-01`):**
-   - Formalize [`../ports/single-threaded/`](../ports/single-threaded/README.md)
-     into a first-class CMake/portable C99 target producing **`rxlean`** and
-     **`librxlean.a`** (`< 250 KB` stripped footprint).
-   - Enforce clean `RXBIN007_FEATURE_CAP_*` capability gating (`RXOP_CAP_CORE`
-     431-op switch loop + selectable `mc_dec64` or `ibm_bcd370` decimal), verify
-     32-bit `size_t` COW tag-bit and 4 KiB micro-slab safety, and preserve full
-     CMS / TSO / z/OS / PDOS build recipe compatibility.
+2. **Pillar 2 — `rxlean` Minimal-Footprint VM & Embeddable `librxlean` (`RXLEAN-01` — *Completed on `develop`*):**
+   - Formalized [`../ports/single-threaded/`](../ports/single-threaded/README.md)
+     and top-level [`CMakeLists.txt`](CMakeLists.txt) targets producing first-class
+     **`rxlean`** (`bin/rxlean`) and self-contained **`librxlean.a`**
+     (`bin/librxlean.a`, zero `pthreads` / `dlopen` / socket dependencies, locked
+     by [`tests/test_rxlean_graceful_caps.py`](tests/test_rxlean_graceful_caps.py)).
+   - Implemented **graceful capability degradation and proactive runtime capability
+     announcement** ([`rxvmcaps.h`](rxvmcaps.h), [`rxenv.c`](rxenv.c),
+     [`rxvmload.c`](rxvmload.c)): `rxlean` loads all valid `RXBIN 007` images
+     by default—including monolithic bundles such as `library.rxbin`—announces
+     its profile and capability mask via `rxlean -v` and zero-heap read-only
+     `GETENV` inquiry keys (`__CREXX_VM_PROFILE`, `__CREXX_VM_CAPS`,
+     `__CREXX_VM_EXCLUDED_CAPS`, `__CREXX_VM_DECIMAL`), raises catchable
+     `RXSIGNAL_NOT_IMPLEMENTED` (`12`) with clean operand advance only when an
+     excluded opcode (`NET_TLS`, `CONCURRENCY`, `REFLECTION`, `CLOCK`, or opt-out
+     `FS_IO`) executes, and retains `--strict-caps` as an opt-in CLI lint flag.
+   - Cut compact code and static RAM footprint by omitting the `46 KB` reflection
+     `rxvm_instruction_meta_map` (using `rxbin_opcode_format()`), omitting the
+     530 outlined handler wrappers / `handler_state` pointer facade under
+     `CREXX_VM_HANDLER_PANEL=0`, omitting the duplicate `rxvm_sparse_CASE_START`
+     switch loop, and replacing `__thread` `PARSE_LOCAL` TLV state with a 4-slot
+     static cache (`rxlean` stripped macOS `arm64` binary reduced from `613 KB`
+     to **`351 KB`** `-Oz` across both `mc_dec64` and `ibm_bcd370`, `304 KB`
+     fixed-4B ARM64 `__text` and `5.4 KB` static `.data + .bss`; `400 KB` with
+     `hw_dfp128`).
+   - Hardened 32-bit `size_t` COW sign-bit (`RXVM_COW_SHARED_BIT`) and 4 KiB
+     micro-slab / 2 KiB pooled-to-extent COW sharing/detaching (`test_state.c`),
+     added automatic big-endian `DECLITEND` detection in
+     [`rxvmplugin/rxvmplugins/mc_decimal/decnumber/decNumberLocal.h`](rxvmplugin/rxvmplugins/mc_decimal/decnumber/decNumberLocal.h)
+     verified by runtime `decContextTestEndian(1)` and 32-bit big-endian S/390
+     GCC 16.2 + `s370_check`, and wired `CREXX_DECIMAL_BACKEND` detection into
+     [`../ports/single-threaded/mainframe-build.crexx`](../ports/single-threaded/mainframe-build.crexx).
 3. **Pillar 3 — `rxforge` Standalone Native & `wasm32` AOT Compiler, Pre-Forged Stdlib, & `.rxnative` Sidecar Retirement (`RXFORGE-01`):**
    - **Retire external `.rxnative` sidecar files:** Remove `<stem>.rxnative`
      filesystem auto-probing, `dlopen` sidecar loading, `--native`, `--no-native`,
@@ -545,7 +569,7 @@ by **`2026-12-24`**:
 | ID | Target Window | Deliverable & Acceptance Contract | Status |
 | :--- | :--- | :--- | :--- |
 | **Foundation (`ISA-1.0`, `VM-DECIMAL-02/64LIMB`, `JIT-NUMERIC-01`, `VM-COPY-01`, `LB-COPY-01`)** | Dec 2026 *(Completed `2026-12-08`)* | `RXAS 1.0` 530-opcode ISA (`STEP01a..07`: Two-Tier Aliasing, mandatory bounds safety & untrappable panics, `HALT` wrapped overflow, legacy + Level L optimizer proofs, `-132.4 KB` VM binaries); two-tier 62-bit Base-$10^{18}$ `mc_dec64` + GDA/IEEE/Kahan/Knuth regression pack; unboxed `f64` & inline 62-bit decimal LLVM IR; intra-worker COW `>64 B` buffers, byte-copy widening, and `rxc` `LB-COPY-01` child/receiver copy elision (`RexxCPS` `42.04 MCPS`, `CD` `7.82x` VM / `38.42x` AOT, `Portfolio-v3` `1.388x` VM / `2.222x` AOT). | **done on `develop`** |
-| **Pre-Xmas Architecture Sprint (`RXVM-CLEANUP-01`, `RXDEC-HW-01`, `RXLEAN-01`, `RXFORGE-01`, `RXWASM-01`)** | **By `2026-12-24`** *(Active Priority)* | Land the complete stable multi-engine & decimal infrastructure before Christmas: **(0)** `RXVM-CLEANUP-01` quickening retirement, zero-copy `CREXX_VM_COMPACT` `segment.binary` execution, & doc alignment (**done**); **(1)** `RXDEC-HW-01` portable `wasm32`/C99 `i64` `mc_dec64` + `ibm_bcd370` Packed BCD + `hw_dfp128` `Decimal64`/`Decimal128` (**done**); **(2)** `rxlean` CLI & `librxlean.a` (`< 250 KB`); **(3)** standalone `rxforge` CLI (`crexx --forge`), pre-forged `librxstdlib_forge.a`, zero-LLVM native executables, `wasm32` AOT modules, and `.rxnative` sidecar retirement; **(4)** `rxwasm` convergence (`rxlean` dynamic `.wasm` + `rxforge --target=wasm32`). | **in progress (`Pillars 0 & 1` done)** |
+| **Pre-Xmas Architecture Sprint (`RXVM-CLEANUP-01`, `RXDEC-HW-01`, `RXLEAN-01`, `RXFORGE-01`, `RXWASM-01`)** | **By `2026-12-24`** *(Active Priority)* | Land the complete stable multi-engine & decimal infrastructure before Christmas: **(0)** `RXVM-CLEANUP-01` quickening retirement, zero-copy `CREXX_VM_COMPACT` `segment.binary` execution, & doc alignment (**done**); **(1)** `RXDEC-HW-01` portable `wasm32`/C99 `i64` `mc_dec64` + `ibm_bcd370` Packed BCD + `hw_dfp128` `Decimal64`/`Decimal128` (**done**); **(2)** `RXLEAN-01` `rxlean` CLI & self-contained `librxlean.a` (`351 KB` stripped macOS `arm64`, graceful capability degradation & `__CREXX_VM_*` runtime inquiry, 32-bit COW/4 KiB micro-slab & big-endian S/390 hardening — **done**); **(3)** standalone `rxforge` CLI (`crexx --forge`), pre-forged `librxstdlib_forge.a`, zero-LLVM native executables, `wasm32` AOT modules, and `.rxnative` sidecar retirement; **(4)** `rxwasm` convergence (`rxlean` dynamic `.wasm` + `rxforge --target=wasm32`). | **in progress (`Pillars 0, 1 & 2` done)** |
 | **Post-Xmas Phase A — Platform & Sanitizer Qualification (`ISA-1.0-CI`, `SAN-016`, `RXS-DIAG`)** | Jan 2027 *(Beta 5 freeze `2027-01-31`)* | Ratify `RXAS 1.0` / `RXBIN 1.0` and the 3-engine + WASM lineup across all 5 hosted CI platforms; close Linux Valgrind Memcheck (`SAN-016`) and `rxvml_last_error()` hosted sanitizer gates (`RXS-DIAG-STEP08`); run guest CMS/TSO/z/OS (`rxlean` + `ibm_bcd370`) and browser/worker `rxwasm` qualification; freeze `RXAS 1.0` / `RXBIN 1.0` at Beta 5. | todo (post-Xmas) |
 | **Post-Xmas Phase B — Tightening & Performance Tuning (`PERF-BETA6-01`, `LB-COPY-02..03`)** | Feb – Mar 2027 *(Beta 6 freeze `2027-03-31`)* | Tighten and optimize on top of the frozen architecture: Frontier private load-time `execution_image` dispatch fusions; `rxforge` interprocedural/stdlib cross-module specialization, compile-time trimming, and WASM code-size/throughput tuning; `rxlean` S/370 code-density & working-memory tuning; optional approved `LB-COPY-02..03` / `PERF-NEXT-01` tracks. | todo (post-Xmas) |
 | **Release 1.0 Qualification (`PERF-RELEASE1-01`)** | Apr 2027 *(RC1 `2027-04-15` → Rel 1 `2027-05-01`)* | Optimization freeze at Beta 6 (`2027-03-31`); exact-candidate multi-platform functional, sanitizer, and `Portfolio-v3` qualification across **RXVM Frontier**, **`rxforge`**, **`rxlean`**, and **`rxwasm`**; promote qualified `develop` to `master` and tag `v1.0.0`. | todo |

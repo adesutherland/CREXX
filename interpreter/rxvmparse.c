@@ -12,7 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_MSC_VER)
+#if defined(CREXX_VM_SINGLE_THREADED)
+#define PARSE_LOCAL
+#elif defined(_MSC_VER)
 #define PARSE_LOCAL __declspec(thread)
 #else
 #define PARSE_LOCAL __thread
@@ -46,7 +48,11 @@ enum {
     RXVM_PARSE_INLINE_ITEMS = 16u,
     RXVM_PARSE_INLINE_CAPTURES = 16u,
     RXVM_PARSE_INLINE_OFFSETS = 64u,
+#ifdef CREXX_VM_COMPACT
+    RXVM_PARSE_CACHE_SLOTS = 4u,
+#else
     RXVM_PARSE_CACHE_SLOTS = 16u,
+#endif
     RXVM_PARSE_CACHE_MAX_PLAN_BYTES = 96u
 };
 

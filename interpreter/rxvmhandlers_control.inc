@@ -430,6 +430,53 @@ RXVM_HANDLER(SIGNALT_STRING_STRING_REG, VM_ADVANCE(3);
 
 )
 
+#ifdef CREXX_VM_NO_REFLECTION
+/* Preserve exact RXAS 1.0 reflection opcode identities & operand widths; signal NOT_IMPLEMENTED on execution. */
+RXVM_HANDLER(METALOADMODULE_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADINST_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADEDMODULES_REG, VM_ADVANCE(1);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADEDPROCS_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METADECODEINST_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADIOPERAND_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADFOPERAND_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADSOPERAND_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADPOPERAND_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADDATA_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADCALLERADDR_REG, VM_ADVANCE(1);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+#else
 RXVM_HANDLER(METALOADMODULE_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - METALOADMODULE R%d,R%d\n", (int) REG_IDX(1), (int) REG_IDX(2));
             {
@@ -905,6 +952,7 @@ RXVM_HANDLER(METALOADCALLERADDR_REG, VM_ADVANCE(1);
         /* NULL (Clear the register) */
 
 )
+#endif /* !CREXX_VM_NO_REFLECTION */
 
 RXVM_HANDLER(NULL_REG, VM_ADVANCE(1);
             DEBUG("TRACE - NULL R%lu\n", REG_IDX(1));

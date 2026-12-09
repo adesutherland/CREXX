@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include "rxvmcaps.h"
 #ifdef CREXX_NATIVE_RAW_IO
 #include "platform_native.h"
 #endif
@@ -26,6 +27,26 @@ int getEnvVal(char **value, char *name, size_t name_length) {
     *value = NULL;
     if (!name_length) {
         *value = "";
+        return 0;
+    }
+    /* Reserved read-only VM capability inquiry keys (`__CREXX_VM_*`) let REXX
+     * programs inspect active/excluded capabilities and degrade gracefully on
+     * constrained/freestanding targets (rxlean, CMS, TSO, PDOS, WASM). */
+    if (name_length >= 18u && memcmp(name, "__CREXX_VM_", 11u) == 0) {
+        if (name_length == 18u && memcmp(name, "__CREXX_VM_PROFILE", 18u) == 0) {
+            *value = (char *)RXVM_PROFILE_NAME;
+            return 0;
+        }
+        if (name_length == 18u && memcmp(name, "__CREXX_VM_DECIMAL", 18u) == 0) {
+            *value = (char *)RXVM_STATIC_DECIMAL_NAME;
+            return 0;
+        }
+        if (name_length == 24u && memcmp(name, "__CREXX_VM_EXCLUDED_CAPS", 24u) == 0) {
+            *value = (char *)rxvm_excluded_caps_string();
+            return 0;
+        }
+    } else if (name_length == 15u && memcmp(name, "__CREXX_VM_CAPS", 15u) == 0) {
+        *value = (char *)RXVM_ACTIVE_CAPS_STRING;
         return 0;
     }
 #ifdef CREXX_NATIVE_RAW_IO

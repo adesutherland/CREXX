@@ -580,6 +580,115 @@ foreach(_rxvm_core_target IN LISTS _crexx_vm_core_targets)
     endif()
 endforeach()
 
+##########################################
+# rxlean & librxlean.a — Minimal-Footprint Single-Threaded C99 VM & Embeddable Archive (RXLEAN-01)
+if(NOT CREXX_VM_PROFILING)
+    if(CREXX_DECIMAL_BACKEND STREQUAL "ibm_bcd370")
+        set(_rxlean_dec_sources rxvmplugin/rxvmplugins/bcd370_decimal/bcd370_decimal.c)
+        set(_rxlean_dec_defs
+                CREXX_STATIC_DECIMAL_PLUGIN_ID=bcd370number
+                CREXX_NO_BUILTIN_MC_FASTPATH=1
+                "CREXX_DECIMAL_BACKEND_NAME=\"ibm_bcd370\"")
+    elseif(CREXX_DECIMAL_BACKEND STREQUAL "hw_dfp128")
+        set(_rxlean_dec_sources
+                rxvmplugin/rxvmplugins/dfp128_decimal/dfp128_decimal.c
+                rxvmplugin/rxvmplugins/mc_decimal/decnumber/decQuad.c
+                rxvmplugin/rxvmplugins/mc_decimal/decnumber/decDouble.c
+                rxvmplugin/rxvmplugins/mc_decimal/decnumber/decimal64.c
+                rxvmplugin/rxvmplugins/mc_decimal/decnumber/decimal128.c)
+        set(_rxlean_dec_defs
+                CREXX_STATIC_DECIMAL_PLUGIN_ID=dfp128number
+                CREXX_NO_BUILTIN_MC_FASTPATH=1
+                "CREXX_DECIMAL_BACKEND_NAME=\"hw_dfp128\"")
+    else()
+        set(_rxlean_dec_sources
+                rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.c
+                rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_engine.c)
+        set(_rxlean_dec_defs
+                CREXX_STATIC_DECIMAL_PLUGIN_ID=decnumber
+                "CREXX_DECIMAL_BACKEND_NAME=\"mc_dec64\"")
+    endif()
+
+    set(RXLEAN_LIB_SOURCES
+            rxvmintp.c rxvmparse.c rxvmparse_cursor.c
+            rxvmlinkindex.c rxvmmetaindex.c rxvmworker.c rxvmprogram.c
+            rxvmactive.c rxvmload.c interrupt_single.c
+            rxvminvoke.c resource_single.c
+            rxenv.c exitfunc.c rxpacallmethod.c rxpafuncs.c
+            rxvml/rxvm_run.c rxvml.c
+            rxvmref.c rxpacompat.c rxvmmemory.c
+            rxpashim.c rxvmplugin/rxvmplugin_framework.c
+            ${_rxlean_dec_sources}
+            rxvmplugin/rxvmplugins/mc_decimal/decnumber/decNumber.c
+            rxvmplugin/rxvmplugins/mc_decimal/decnumber/decContext.c
+            ../platform/platform.c ../platform/platform_tso.c ../platform/platform_native.c
+            ../platform/text_codec.c ../platform/oom.c ../platform/rxinteger.c
+            ../third_party/avl_tree/avl_tree.c ../rxpa/rxpa.c
+            ../binutils/rxbin.c ../binutils/rxbin007.c ../binutils/rxsignature.c
+            ../binutils/rxcore_bindings.c ../binutils/rxcore_parse_decl.c ../binutils/rxcore_invoke_decl.c
+            ../binutils/rxcontract.c ../binutils/rxsha256.c ../binutils/rxgraph.c)
+
+    set(RXLEAN_COMPILE_DEFS
+            CREXX_VM_SINGLE_THREADED=1
+            NTHREADED=1
+            CREXX_VM_HANDLER_PANEL=0
+            MANUAL_PLUGIN_LINK=1
+            CREXX_VM_STATIC_ONLY=1
+            CREXX_VM_NO_SOCKETS=1
+            CREXX_VM_NO_CLOCK=1
+            CREXX_VM_NO_REFLECTION=1
+            CREXX_VM_PORTABLE_ALLOC=1
+            CREXX_VM_COMPACT=1
+            ${_rxlean_dec_defs}
+            RXVM_MEMORY_SLAB_SIZE=4096
+            RXVM_MEMORY_MAX_STANDARD_SIZE=2048)
+
+    set(RXLEAN_INCLUDE_DIRS
+            ${CMAKE_BINARY_DIR}/generated
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}/rxvmplugin
+            ${CMAKE_CURRENT_SOURCE_DIR}/rxvmplugin/rxvmplugins/mc_decimal
+            ${CMAKE_CURRENT_SOURCE_DIR}/rxvmplugin/rxvmplugins/bcd370_decimal
+            ${CMAKE_CURRENT_SOURCE_DIR}/rxvmplugin/rxvmplugins/dfp128_decimal
+            ${CMAKE_CURRENT_SOURCE_DIR}/rxvmplugin/rxvmplugins/mc_decimal/decnumber
+            ${CMAKE_CURRENT_SOURCE_DIR}/rxvml
+            ${CMAKE_SOURCE_DIR}/assembler
+            ${CMAKE_SOURCE_DIR}/binutils/include
+            ${CMAKE_SOURCE_DIR}/rxpa
+            ${CMAKE_SOURCE_DIR}/platform
+            ${CMAKE_SOURCE_DIR}/third_party/avl_tree
+            ${CMAKE_SOURCE_DIR}/third_party/utf8)
+
+    add_library(rxlean_lib STATIC ${RXLEAN_LIB_SOURCES})
+    crexx_apply_vm_compile_resource_pool(rxlean_lib)
+    set_target_properties(rxlean_lib PROPERTIES OUTPUT_NAME rxlean)
+    target_include_directories(rxlean_lib PRIVATE ${RXLEAN_INCLUDE_DIRS})
+    target_compile_definitions(rxlean_lib PRIVATE ${RXLEAN_COMPILE_DEFS})
+
+    add_executable(rxlean rxvmmain.c)
+    target_include_directories(rxlean PRIVATE ${RXLEAN_INCLUDE_DIRS})
+    target_compile_definitions(rxlean PRIVATE ${RXLEAN_COMPILE_DEFS})
+    target_link_libraries(rxlean PRIVATE rxlean_lib ${CREXX_MATH_LIBRARY})
+
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU" AND _rxvmintp_any_sanitizer EQUAL -1)
+        foreach(_rxlean_tgt IN ITEMS rxlean_lib rxlean)
+            target_compile_options(${_rxlean_tgt} PRIVATE
+                    $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+                    $<$<AND:$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>
+                    $<$<AND:$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>,$<C_COMPILER_ID:GNU>>:-Os>)
+        endforeach()
+        if(APPLE)
+            target_link_options(rxlean PRIVATE $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,-dead_strip>)
+        elseif(NOT WIN32 AND NOT EMSCRIPTEN)
+            target_link_options(rxlean PRIVATE $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--gc-sections>)
+        endif()
+    endif()
+    if(EMSCRIPTEN)
+        target_compile_definitions(rxlean_lib PRIVATE _POSIX_C_SOURCE=200809L)
+        target_compile_definitions(rxlean PRIVATE _POSIX_C_SOURCE=200809L)
+    endif()
+endif()
+
 set(CREXX_ENABLE_JIT "AUTO" CACHE STRING
         "Build optional LLVM ORC JIT/AOT backend plugin rxvm_jit_orc (AUTO, ON, OFF)")
 set_property(CACHE CREXX_ENABLE_JIT PROPERTY STRINGS AUTO ON OFF)
@@ -3322,10 +3431,35 @@ if(_crexx_build_jit_orc AND BUILD_TESTING)
                 PREP_TARGETS rxas rxtvm rxvm_jit_orc db_decimal_dynamic)
     endif()
 endif()
+if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(_rxlean_test_cc "")
+    if(_rxvmintp_any_sanitizer EQUAL -1)
+        set(_rxlean_test_cc "${CMAKE_C_COMPILER}")
+    endif()
+    add_test(NAME rxvm_rxlean_graceful_caps
+            COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxlean_graceful_caps.py"
+                $<TARGET_FILE:rxas>
+                $<TARGET_FILE:rxlean>
+                $<TARGET_FILE:rxlean_lib>
+                "${_rxlean_test_cc}"
+                "${CMAKE_SOURCE_DIR}"
+                "${CMAKE_BINARY_DIR}/generated")
+    set_tests_properties(rxvm_rxlean_graceful_caps PROPERTIES
+            LABELS "interpreter;rxlean;decimal;regression" TIMEOUT 90)
+    crexx_register_test_prep_targets(TESTS rxvm_rxlean_graceful_caps
+            TARGETS rxas rxlean rxlean_lib library)
+    crexx_label_smoke_tests(rxvm_rxlean_graceful_caps
+            PREP_TARGETS rxas rxlean rxlean_lib library)
+endif()
 crexx_finalize_directory_qa_tiers()
 
 # Published products owned by this component.
 crexx_install_targets(rxbvm rxseq rxvme rxbvme rxvml rxbvml rxvmref rxvmmemory rxpashim)
+if(TARGET rxlean)
+    crexx_install_targets(rxlean rxlean_lib)
+endif()
 if(TARGET rxtvm)
     crexx_install_targets(rxtvm)
 endif()

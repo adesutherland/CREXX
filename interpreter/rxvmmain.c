@@ -63,6 +63,7 @@ static void help() {
             "                  Trusted ';'-separated RXPA provider directories\n"
             "  --autoload      Load hinted packaged RXBIN dependencies (default)\n"
             "  --no-autoload   Do not load hinted packaged RXBIN dependencies\n"
+            "  --strict-caps   Reject RXBIN 007 images declaring excluded capabilities\n"
             "  --jit           Enable automatic runtime native JIT compilation\n"
             "  --no-jit        Disable runtime JIT and .rxnative sidecar loading\n"
             "  --native file   Load explicit precompiled .rxnative AOT bundle\n"
@@ -273,6 +274,14 @@ int main(int argc, char *argv[]) {
             context.autoload_enabled = 0u;
             continue;
         }
+        if (strcmp(argv[i], "--strict-caps") == 0) {
+            context.strict_capabilities = 1u;
+            continue;
+        }
+        if (strcmp(argv[i], "--no-strict-caps") == 0) {
+            context.strict_capabilities = 0u;
+            continue;
+        }
         if (strcmp(argv[i], "--jit") == 0 || strcmp(argv[i], "--jit=auto") == 0) {
             context.jit_mode = 2u;
             continue;
@@ -432,6 +441,14 @@ int main(int argc, char *argv[]) {
 #else
                 printf("%s (Threaded Mode)\n", rxversion);
 #endif
+                {
+                    const char *excluded = rxvm_excluded_caps_string();
+                    printf("profile: %s | decimal: %s | capabilities: %s [excluded: %s]\n",
+                           RXVM_PROFILE_NAME,
+                           RXVM_STATIC_DECIMAL_NAME,
+                           RXVM_ACTIVE_CAPS_STRING,
+                           excluded[0] ? excluded : "none");
+                }
                 exit(0);
 
             case 'H': /* Help */

@@ -23,6 +23,32 @@
  */
 
 /* System RXAS handler definitions; body text is compiled by RXVM_HANDLER. */
+#ifdef CREXX_VM_NO_FS_IO
+RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FWRITE_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FWRITEB_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FWRITECDPT_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FEOF_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FERROR_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+#else
 RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
         DEBUG("TRACE - FREADCDPT R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
         {
@@ -207,6 +233,7 @@ RXVM_HANDLER(FERROR_REG_REG, VM_ADVANCE(2);
     /* ichkrng - if op1<op2 | op1>op3 signal OUT_OF_RANGE */
 
 )
+#endif /* !CREXX_VM_NO_FS_IO */
 
 RXVM_HANDLER(ICHKRNG_REG_INT_INT, VM_ADVANCE(3);
         DEBUG("TRACE - ICHKRNG R%lu,%d,%d\n", REG_IDX(1), (int)op2I, (int)op3I);
@@ -256,14 +283,22 @@ RXVM_HANDLER(ICHKRNG_INT_REG_REG, VM_ADVANCE(3);
 RXVM_HANDLER(GETENV_REG_REG, VM_ADVANCE(2);
         DEBUG("TRACE - GETENV R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
         {
-            char *value;
-            int should_free = getEnvVal(&value, op2R->string_value, op2R->string_length);
-            if (should_free < 0) {
-                SET_SIGNAL_MSG(RXSIGNAL_NOTREADY, "Unable to read environment value");
-                DISPATCH;
+            if (op2R->string_length == 18u &&
+                memcmp(op2R->string_value, "__CREXX_VM_DECIMAL", 18u) == 0 &&
+                current_frame && current_frame->decimal &&
+                !current_frame->decimal_is_builtin_mc &&
+                current_frame->decimal->base.name) {
+                set_null_string(op1R, current_frame->decimal->base.name);
+            } else {
+                char *value;
+                int should_free = getEnvVal(&value, op2R->string_value, op2R->string_length);
+                if (should_free < 0) {
+                    SET_SIGNAL_MSG(RXSIGNAL_NOTREADY, "Unable to read environment value");
+                    DISPATCH;
+                }
+                set_null_string(op1R, value);
+                if (should_free) free(value);
             }
-            set_null_string(op1R, value);
-            if (should_free) free(value);
         }
         DISPATCH;
 
@@ -275,14 +310,22 @@ RXVM_HANDLER(GETENV_REG_STRING, VM_ADVANCE(2);
         DEBUG("TRACE - GETENV R%lu,\"%.*s\"\n", REG_IDX(1),
               (int)(CONSTSTRING_OP(2))->string_len, (CONSTSTRING_OP(2))->string);
         {
-            char *value;
-            int should_free = getEnvVal(&value, (CONSTSTRING_OP(2))->string, (CONSTSTRING_OP(2))->string_len);
-            if (should_free < 0) {
-                SET_SIGNAL_MSG(RXSIGNAL_NOTREADY, "Unable to read environment value");
-                DISPATCH;
+            if ((CONSTSTRING_OP(2))->string_len == 18u &&
+                memcmp((CONSTSTRING_OP(2))->string, "__CREXX_VM_DECIMAL", 18u) == 0 &&
+                current_frame && current_frame->decimal &&
+                !current_frame->decimal_is_builtin_mc &&
+                current_frame->decimal->base.name) {
+                set_null_string(op1R, current_frame->decimal->base.name);
+            } else {
+                char *value;
+                int should_free = getEnvVal(&value, (CONSTSTRING_OP(2))->string, (CONSTSTRING_OP(2))->string_len);
+                if (should_free < 0) {
+                    SET_SIGNAL_MSG(RXSIGNAL_NOTREADY, "Unable to read environment value");
+                    DISPATCH;
+                }
+                set_null_string(op1R, value);
+                if (should_free) free(value);
             }
-            set_null_string(op1R, value);
-            if (should_free) free(value);
         }
         DISPATCH;
 

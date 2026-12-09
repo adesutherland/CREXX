@@ -1,0 +1,60 @@
+/* Verify __CREXX_VM_* capability announcement & graceful NOT_IMPLEMENTED degradation. */
+.globals=0
+
+main() .locals=8
+    getenv r1, "__CREXX_VM_PROFILE"
+    seq r0, r1, "rxlean"
+    brf fail_prof, r0
+
+    getenv r2, "__CREXX_VM_CAPS"
+    sne r0, r2, ""
+    brf fail_caps, r0
+
+    getenv r3, "__CREXX_VM_EXCLUDED_CAPS"
+    sne r0, r3, ""
+    brf fail_excl, r0
+
+    getenv r4, "__CREXX_VM_DECIMAL"
+    sne r0, r4, ""
+    brf fail_dec, r0
+
+    /* Dynamic key lookup via GETENV_REG_REG must agree with GETENV_REG_STRING. */
+    load r5, "__CREXX_VM_DECIMAL"
+    getenv r6, r5
+    seq r0, r6, r4
+    brf fail_dec_rr, r0
+
+    /* Excluded reflection opcode must raise catchable NOT_IMPLEMENTED (12) and advance PC cleanly. */
+    sigbr caught_meta, "NOT_IMPLEMENTED"
+    metaloadedmodules r7
+    /* If reflection was explicitly enabled in this build, execution succeeds cleanly too. */
+    br meta_done
+caught_meta:
+    sighalt "NOT_IMPLEMENTED"
+meta_done:
+    concat r0, "PASS: rxlean caps profile=", r1
+    concat r0, r0, " decimal="
+    append r0, r4
+    concat r0, r0, " active=["
+    append r0, r2
+    concat r0, r0, "] excluded=["
+    append r0, r3
+    concat r0, r0, "]"
+    say r0
+    ret 0
+
+fail_prof:
+    say "FAIL: __CREXX_VM_PROFILE"
+    ret 21
+fail_caps:
+    say "FAIL: __CREXX_VM_CAPS"
+    ret 22
+fail_excl:
+    say "FAIL: __CREXX_VM_EXCLUDED_CAPS"
+    ret 23
+fail_dec:
+    say "FAIL: __CREXX_VM_DECIMAL"
+    ret 24
+fail_dec_rr:
+    say "FAIL: GETENV_REG_REG __CREXX_VM_DECIMAL"
+    ret 25

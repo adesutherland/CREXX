@@ -2890,6 +2890,28 @@ RXVM_HANDLER(RXHASH_REG_REG_REG, VM_ADVANCE(3);
 
 )
 
+#ifdef CREXX_VM_NO_FS_IO
+RXVM_HANDLER(FOPEN_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FCLOSE_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FFLUSH_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FREADB_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+#else
 RXVM_HANDLER(FOPEN_REG_REG_REG, VM_ADVANCE(3);
         DEBUG("TRACE - FOPEN R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
         {
@@ -3036,4 +3058,5 @@ RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
     /* freadbyte - op1 (int) = read byte op2 file*(int) */
 
 )
+#endif /* !CREXX_VM_NO_FS_IO */
 
