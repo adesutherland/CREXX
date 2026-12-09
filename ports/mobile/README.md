@@ -1,43 +1,65 @@
-# cREXX Mobile (`RXMOBILE-01`, work in progress)
+# cREXX Mobile (`RXMOBILE-01`)
 
-The cREXX interpreter for Android and iOS, built on **`rxlean`** (the
-single-threaded VM in `../single-threaded`). It renders output in a native ANSI
-console view and bundles a showcase REXX app.
+Android and iOS ports of the cREXX interpreter built on **`rxlean`** (the
+single-threaded, static-only `RXBIN 008` VM in [`../single-threaded`](../single-threaded)),
+with native ANSI console views and a bundled touch-aware showcase REXX app.
 
-| Part | Path | Status |
+| Component | Path | Verification |
 | --- | --- | --- |
-| Shared C core | [`common/`](common), [`CMakeLists.txt`](CMakeLists.txt) | **Built and tested on the macOS host** (`ctest` 2/2). |
-| Showcase app | [`apps/mobile_showcase.crexx`](apps/mobile_showcase.crexx) | Runs on desktop `rxbvm` and under the mobile host (9/9 self-tests). |
-| Android app | [`android/`](android) | `./gradlew :app:assembleDebug` builds a 12 MB APK (arm64-v8a, x86_64). **Not yet run on an emulator or device.** |
-| iOS app | [`ios/`](ios) | `build-core-xcframework.sh` builds the xcframework. The Swift code typechecks, but the app build is **not yet verified** (see below). |
+| Shared C99 core | [`common/`](common), [`CMakeLists.txt`](CMakeLists.txt) | Host unit & integration CTests (`crexx_mobile_ansi_term`, `crexx_mobile_host` — 2/2 PASS). |
+| Showcase REXX app | [`apps/mobile_showcase.crexx`](apps/mobile_showcase.crexx) | Identical `RXBIN 008` image verified on desktop `rxbvm`, headless runner, iOS Simulator, and Android Emulator (9/9 self-tests + interactive `rxconsole`). |
+| Android app | [`android/`](android), [`android/README.md`](android/README.md) | Jetpack Compose + JNI (`arm64-v8a`, `x86_64`), verified end-to-end on `crexx35` (Android 15 / API 35) Emulator. |
+| iOS app | [`ios/`](ios), [`ios/README.md`](ios/README.md) | SwiftUI + `CrexxMobileCore.xcframework` (`iphoneos` `arm64`, `iphonesimulator` `arm64` + `x86_64`), verified end-to-end on `iPhone 17` (iOS 26.4) Simulator. |
 
-## Shared core
+## Shared core (`common/`)
 
-`common/` contains four parts:
+1. **ANSI terminal engine** ([`common/include/crexx_ansi_term.h`](common/include/crexx_ansi_term.h), [`common/crexx_ansi_term.c`](common/crexx_ansi_term.c)):
+   Portable C99 UTF-8 + VT100/xterm cell model with pre-resolved `0xRRGGBBAA`
+   colours (16-colour, 256-colour cube/greyscale, 24-bit TrueColor), SGR styles
+   (bold, dim, italic, underline, inverse, strikethrough, hidden), double-width
+   CJK/emoji cell pairs (`WIDE` / `WIDE_TRAILER`), `?1049h`/`?1049l` alternate
+   screen, 2,000-line scrollback ring, DECSTBM scroll regions, OSC `0`/`2`
+   window title, and bell counter.
+2. **Dedicated-thread VM host** ([`common/include/crexx_mobile_host.h`](common/include/crexx_mobile_host.h), [`common/crexx_mobile_host.c`](common/crexx_mobile_host.c)):
+   Runs `rxlean_lib` on a dedicated 16 MiB stack `pthread` (UI threads never
+   enter the single-owner VM directly), captures `SAY`/`stdout`/`stderr` via
+   `rxvml_set_context_output_writer()`, provides local-echo `stdin` pipe line
+   editing for `LINEIN`/`PULL`, and exposes a lock-protected generation counter,
+   cell snapshot API, 512-slot event queue, safe-point `HALT` interrupt, and
+   `reset()` reuse.
+3. **Static `rxconsole` provider** ([`common/crexx_mobile_rxconsole.c`](common/crexx_mobile_rxconsole.c)):
+   Implements the exact 7-callable `rxconsole` contract (`open`, `close`,
+   `modes`, `size`, `capabilities`, `write`, `poll`) statically via
+   `rxpa_addfunc_for_plugin("rxconsole", ...)` with zero `dlopen`, so Level B
+   `import rxconsole` binaries run unmodified and remain App Store compliant.
+4. **Embedded showcase** ([`apps/mobile_showcase.crexx`](apps/mobile_showcase.crexx)):
+   Compiled by the host `rxc -> rxas -> rxlink` toolchain into a standalone
+   `RXBIN 008` image (`crexx_mobile_demo.rxbin`) and packed as a C byte array
+   (`crexx_mobile_demo_blob.h`).
 
-- **ANSI terminal engine:** C99 UTF-8 VT/xterm model with 16, 256 and 24-bit colour, wide glyphs, alternate screen, scrollback, scroll regions and an OSC title.
-- **VM host:** runs the VM on a dedicated thread. Provides `LINEIN` line mode with local echo, input queue, resize, Stop and restart.
-- **Static `rxconsole` provider:** the same seven callables, descriptors and return codes as `lib/plugins/console`. A REXX program compiled against the desktop provider therefore runs unchanged on a phone. The provider uses no `dlopen`, so it is App Store compatible.
-- **Embedded showcase:** the showcase app is compiled into the library.
-
-The API is in [`common/include/crexx_mobile_host.h`](common/include/crexx_mobile_host.h)
-and [`common/include/crexx_ansi_term.h`](common/include/crexx_ansi_term.h).
+## Host build & headless verification
 
 ```sh
-# Build the host SDK first. Its rxc/rxas/rxlink compile the showcase.
+# 1. Build the host toolchain & runtime libraries first:
 cmake --build cmake-build-release --target rxc rxas rxlink library console
+
+# 2. Configure, build, and test the mobile core on the host:
 cmake -S ports/mobile -B cmake-build-mobile -G Ninja
-cmake --build cmake-build-mobile && ctest --test-dir cmake-build-mobile
-./cmake-build-mobile/crexx_mobile_headless -- --batch   # print the rendered screen
+cmake --build cmake-build-mobile
+ctest --test-dir cmake-build-mobile --output-on-failure
+
+# 3. Render the embedded showcase headlessly in batch mode:
+./cmake-build-mobile/crexx_mobile_headless -- --batch
 ```
 
-## Building the apps
+## Building the mobile apps
 
-- **Android:** run `cd ports/mobile/android && ./gradlew :app:assembleDebug`. This needs JDK 21 (`JAVA_HOME=/opt/homebrew/opt/openjdk@21`) and `ANDROID_HOME` pointing to an SDK with NDK 28.2 and CMake 3.31.6.
-- **iOS:** run `cd ports/mobile/ios && ./build-core-xcframework.sh && xcodegen generate`, then build the `CrexxMobile` scheme. See [`ios/README.md`](ios/README.md).
+- **Android:** see [`android/README.md`](android/README.md) (`cd ports/mobile/android && JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=/opt/homebrew/share/android-commandlinetools ./gradlew :app:assembleDebug`).
+- **iOS:** see [`ios/README.md`](ios/README.md) (`cd ports/mobile/ios && ./build-core-xcframework.sh && xcodegen generate && xcodebuild -project CrexxMobile.xcodeproj -scheme CrexxMobile -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build`).
 
-## Open items
+## Notes & limitations
 
-- **Android:** install the APK on the `crexx35` AVD, drive the showcase (name prompt, then the Decimal and Quit taps), check logcat, take screenshots, and write `android/README.md`.
-- **iOS:** the first `xcodebuild` failed with "Cycle inside CrexxMobile". The fix (moving the xcframework build from a target script phase to a scheme pre-action) is written but not rebuilt. After that: simulator install, a `-CrexxAutoDrive` run, and screenshots.
-- **Stop requests:** a program is stopped at safe points only: an output write or an `rxconsole.poll`. A tight loop that never writes or polls cannot be interrupted.
+- Stop / `^C` interrupts are delivered at VM safe points (output writes and
+  `rxconsole.poll`). A tight loop with neither output nor console polling cannot
+  be preempted; restarting from the UI abandons the wedged host thread after a
+  short grace timeout so the app remains responsive.

@@ -130,8 +130,25 @@ struct AnsiTerminalView: View {
                 liveFontSize = nil
                 pinchBase = nil
             })
-            .onAppear { vm.resize(cols: grid.cols, rows: grid.rows) }
-            .onChange(of: grid) { newGrid in vm.resize(cols: newGrid.cols, rows: newGrid.rows) }
+            .onAppear {
+                if geo.size.width >= metrics.cellWidth && geo.size.height >= metrics.cellHeight {
+                    vm.applyLayout(cols: grid.cols, rows: grid.rows)
+                }
+            }
+            .onChange(of: geo.size) { newSize in
+                let m = TerminalMetrics.forSize(fontSize)
+                if newSize.width >= m.cellWidth && newSize.height >= m.cellHeight {
+                    let g = m.grid(for: newSize)
+                    vm.applyLayout(cols: g.cols, rows: g.rows)
+                }
+            }
+            .onChange(of: fontSize) { newFont in
+                let m = TerminalMetrics.forSize(newFont)
+                if geo.size.width >= m.cellWidth && geo.size.height >= m.cellHeight {
+                    let g = m.grid(for: geo.size)
+                    vm.applyLayout(cols: g.cols, rows: g.rows)
+                }
+            }
             .accessibilityElement()
             .accessibilityLabel("Terminal")
             .accessibilityValue(Self.plainText(cells: cells, info: info))

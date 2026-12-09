@@ -76,12 +76,14 @@ struct ContentView: View {
         ToolbarItem(placement: .principal) {
             VStack(spacing: 0) {
                 Text(displayTitle)
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.72)
                 Text(stateLine)
                     .font(.caption2)
                     .foregroundColor(stateColor)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .accessibilityElement(children: .combine)
         }

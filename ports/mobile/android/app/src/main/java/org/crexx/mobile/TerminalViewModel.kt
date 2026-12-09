@@ -159,7 +159,7 @@ class TerminalViewModel : ViewModel() {
             Log.e(TAG, "failed to add program modules")
         }
         target.resize(gridCols, gridRows)
-        if (!target.start(arrayOf(programName))) Log.e(TAG, "start failed: ${target.error}")
+        if (!target.start(emptyArray())) Log.e(TAG, "start failed: ${target.error}")
         started = true
         lastGeneration = -1L
     }

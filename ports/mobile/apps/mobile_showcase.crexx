@@ -122,7 +122,7 @@ gradient: procedure = .string
   esc = '1B'x
   out = ""
   do i = 0 to width - 1
-    h = (i * 1530) % width
+    h = (i * 1530) <IDIV> width
     r = 0
     g = 0
     b = 0
@@ -247,7 +247,7 @@ screen: procedure = .string
   if width > 48 then width = 48
   if width < 8 then width = 8
   do i = 0 to width - 1
-    s = s || esc || "[48;5;" || (16 + (i * 216) % width) || "m "
+    s = s || esc || "[48;5;" || (16 + (i * 216) <IDIV> width) || "m "
   end
   s = s || reset
   s = s || at(6, 2) || "RGB:" || gradient(width)

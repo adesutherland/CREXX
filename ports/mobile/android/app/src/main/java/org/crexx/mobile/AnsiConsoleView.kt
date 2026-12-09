@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -85,7 +86,7 @@ fun AnsiConsoleView(
     modifier: Modifier = Modifier,
 ) {
     val renderer = AnsiRenderer
-    Canvas(modifier) {
+    Canvas(modifier.clipToBounds()) {
         @Suppress("UNUSED_EXPRESSION") frameVersion
         renderer.draw(this, frame, metrics)
     }
@@ -99,8 +100,8 @@ private object AnsiRenderer {
     fun draw(scope: DrawScope, frame: ConsoleFrame, m: CellMetrics) {
         scope.drawIntoCanvas { composeCanvas ->
             val c = composeCanvas.nativeCanvas
-            val defaultBg = rgbaToArgb(frame.defaultBg)
-            c.drawColor(defaultBg)
+            fill.color = rgbaToArgb(frame.defaultBg)
+            c.drawRect(0f, 0f, scope.size.width, scope.size.height, fill)
             val cols = frame.cols
             val rows = frame.rows
             val cells = frame.cells

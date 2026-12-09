@@ -56,6 +56,8 @@ final class MobileVM: ObservableObject {
     private var lastBell: UInt32 = 0
     private var displayLink: CADisplayLink?
     private var pendingRestart = false
+    private var pendingInitialStart = false
+    private var hasLayout = false
     private var stopRequestedAt: CFTimeInterval = 0
     private var arguments: [String] = []
     private let haptics = UINotificationFeedbackGenerator()
@@ -77,11 +79,17 @@ final class MobileVM: ObservableObject {
 
     // MARK: Lifecycle
 
-    /// Select what the next run executes; restarts if already running.
+    /// Select what the next run executes; starts once terminal layout is known,
+    /// or restarts immediately if already laid out.
     func load(_ program: Program, arguments: [String] = []) {
         self.program = program
         self.arguments = arguments
-        restart()
+        if hasLayout {
+            pendingInitialStart = false
+            restart()
+        } else {
+            pendingInitialStart = true
+        }
     }
 
     /// Start the current program (from IDLE, FINISHED or FAILED), or schedule
@@ -123,12 +131,16 @@ final class MobileVM: ObservableObject {
             runState = .failed("Could not add the RXBIN image(s)")
             return
         }
-        let argv = [program.displayName] + arguments
-        let cStrings = argv.map { strdup($0) }
-        defer { cStrings.forEach { free($0) } }
-        var pointers: [UnsafePointer<CChar>?] = cStrings.map { UnsafePointer($0) }
-        let rc = pointers.withUnsafeMutableBufferPointer { buf in
-            crexx_mobile_host_start(host, Int32(buf.count), buf.baseAddress)
+        let rc: Int32
+        if arguments.isEmpty {
+            rc = crexx_mobile_host_start(host, 0, nil)
+        } else {
+            let cStrings = arguments.map { strdup($0) }
+            defer { cStrings.forEach { free($0) } }
+            var pointers: [UnsafePointer<CChar>?] = cStrings.map { UnsafePointer($0) }
+            rc = pointers.withUnsafeMutableBufferPointer { buf in
+                crexx_mobile_host_start(host, Int32(buf.count), buf.baseAddress)
+            }
         }
         if rc != 0 { runState = .failed("crexx_mobile_host_start failed") }
         lastGeneration = .max
@@ -177,6 +189,15 @@ final class MobileVM: ObservableObject {
     func interrupt() {
         guard let host else { return }
         crexx_mobile_host_interrupt(host)
+    }
+
+    func applyLayout(cols newCols: Int, rows newRows: Int) {
+        hasLayout = true
+        resize(cols: newCols, rows: newRows)
+        if pendingInitialStart {
+            pendingInitialStart = false
+            restart()
+        }
     }
 
     func resize(cols newCols: Int, rows newRows: Int) {

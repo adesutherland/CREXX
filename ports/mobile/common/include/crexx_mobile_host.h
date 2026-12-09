@@ -60,7 +60,7 @@ int crexx_mobile_host_add_demo(CrexxMobileHost *host);
 size_t crexx_mobile_demo_size(void);
 
 /* Start the VM thread: create context, load modules, run main with argv
- * (argv[0] is the program name as REXX sees it; may be NULL/0). */
+ * (argv[0..argc-1] become REXX main's args[1..argc]; pass 0, NULL for none). */
 int crexx_mobile_host_start(CrexxMobileHost *host, int argc, const char *const *argv);
 
 int crexx_mobile_host_state(CrexxMobileHost *host);
