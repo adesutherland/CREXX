@@ -171,11 +171,41 @@ target_compile_definitions(rxlean_lib PUBLIC
     $<TARGET_PROPERTY:rxvm_single_core,INTERFACE_COMPILE_DEFINITIONS>)
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(rxlean_lib PRIVATE
-        $<$<CONFIG:MinSizeRel>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+        $<$<OR:$<CONFIG:MinSizeRel>,$<CONFIG:Release>>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
         $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>)
 endif()
 if(EMSCRIPTEN)
     target_compile_definitions(rxlean_lib PRIVATE _POSIX_C_SOURCE=200809L)
+    target_compile_options(rxlean_lib PRIVATE $<$<CONFIG:MinSizeRel>:-flto>)
+endif()
+
+# Self-contained forge runtime archive (librxlean_forge.a / librxlean_forge_wasm.a)
+# pairing rxlean with static rxvm_forge_package_v1 AOT binding and launcher entry.
+add_library(rxlean_forge_lib STATIC
+    ${vm_sources}
+    "${CREXX_SOURCE}/interpreter/rxvml.c"
+    "${CREXX_SOURCE}/binutils/rxjtable.c"
+    "${CREXX_SOURCE}/interpreter/jit/rxvm_jit_auto.c"
+    "${CREXX_SOURCE}/interpreter/jit/rxvm_jit_loader.c"
+    "${CREXX_SOURCE}/interpreter/rxvmforge_entry.c")
+if(EMSCRIPTEN)
+    set_target_properties(rxlean_forge_lib PROPERTIES OUTPUT_NAME rxlean_forge_wasm)
+else()
+    set_target_properties(rxlean_forge_lib PROPERTIES OUTPUT_NAME rxlean_forge)
+endif()
+target_include_directories(rxlean_forge_lib PUBLIC
+    $<TARGET_PROPERTY:rxvm_single_core,INTERFACE_INCLUDE_DIRECTORIES>
+    "${CREXX_SOURCE}/interpreter/jit")
+target_compile_definitions(rxlean_forge_lib PUBLIC
+    $<TARGET_PROPERTY:rxvm_single_core,INTERFACE_COMPILE_DEFINITIONS>
+    CREXX_VM_FORGE_RUNTIME=1)
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(rxlean_forge_lib PRIVATE
+        $<$<OR:$<CONFIG:MinSizeRel>,$<CONFIG:Release>>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+        $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>)
+endif()
+if(EMSCRIPTEN)
+    target_compile_definitions(rxlean_forge_lib PRIVATE _POSIX_C_SOURCE=200809L)
 endif()
 
 if(CREXX_BUILD_COMPILER)
@@ -195,7 +225,9 @@ foreach(_lean_exe IN ITEMS rxlean rxbvm_single)
             $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>)
         if(APPLE)
             target_link_options(${_lean_exe} PRIVATE $<$<CONFIG:MinSizeRel>:-Wl,-dead_strip>)
-        elseif(NOT EMSCRIPTEN)
+        elseif(EMSCRIPTEN)
+            target_link_options(${_lean_exe} PRIVATE $<$<CONFIG:MinSizeRel>:-Oz -Wl,--gc-sections>)
+        else()
             target_link_options(${_lean_exe} PRIVATE $<$<CONFIG:MinSizeRel>:-Wl,--gc-sections>)
         endif()
     endif()

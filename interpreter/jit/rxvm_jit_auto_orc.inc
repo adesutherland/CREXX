@@ -204,7 +204,7 @@ static std::string compute_proc_cache_file(const AutoJitSession &session,
                                            bool use_fast_cg) {
     if (!batch.cache_dir || !*batch.cache_dir) return {};
     AutoHash128 h;
-    const uint32_t schema_ver = 13u;
+    const uint32_t schema_ver = 14u;
     h.pod(schema_ver);
     h.str(LLVM_VERSION_STRING);
     h.str(session.tm->getTargetTriple().str());
@@ -338,6 +338,8 @@ struct AutoProcLower {
     llvm::Function *const *batch_fns;
     const uint8_t *direct_callee_ok;
     bool aot_hidden;
+    bool forge_aot;
+    llvm::StringMap<llvm::GlobalVariable *> *forge_rodata_map;
 
     llvm::IntegerType *i8;
     llvm::IntegerType *i16;
@@ -390,10 +392,11 @@ struct AutoProcLower {
 
     AutoProcLower(llvm::Module &m, const rxvm_auto_batch &b, const rxvm_auto_proc_desc &d,
                   llvm::Function *f, llvm::Function *const *fns, const uint8_t *direct_ok,
-                  bool hidden = false)
+                  bool hidden = false, bool is_forge = false,
+                  llvm::StringMap<llvm::GlobalVariable *> *rodata_map = nullptr)
         : mod(m), ctx(m.getContext()), ir(ctx), md(ctx), batch(b),
           lay(*b.layout), desc(d), fn(f), batch_fns(fns), direct_callee_ok(direct_ok),
-          aot_hidden(hidden),
+          aot_hidden(hidden), forge_aot(is_forge), forge_rodata_map(rodata_map),
           i8(ir.getInt8Ty()), i16(ir.getInt16Ty()), i32(ir.getInt32Ty()), i64(ir.getInt64Ty()),
           word(ir.getIntNTy(static_cast<unsigned>(
               (b.layout->ptr_size ? b.layout->ptr_size : static_cast<uint32_t>(sizeof(size_t))) * 8u))),
@@ -575,6 +578,29 @@ struct AutoProcLower {
     llvm::Value *cpool_ptr_at(uint32_t cpool_off) {
         if (!cpool_base_val) return llvm::ConstantPointerNull::get(ptr);
         return ir.CreateConstInBoundsGEP1_64(i8, cpool_base_val, cpool_off);
+    }
+
+    llvm::Value *rodata_lit_ptr(const char *bytes, uint32_t len) {
+        llvm::StringRef key(bytes ? bytes : "", len);
+        if (forge_rodata_map) {
+            auto it = forge_rodata_map->find(key);
+            if (it != forge_rodata_map->end()) return it->second;
+        }
+        std::vector<uint8_t> raw(static_cast<size_t>(len) + 1u, 0u);
+        if (bytes && len > 0u) std::memcpy(raw.data(), bytes, len);
+        auto *arr = llvm::ConstantDataArray::get(ctx, raw);
+        auto *gv = new llvm::GlobalVariable(
+            mod, arr->getType(), /*isConstant=*/true,
+            llvm::GlobalValue::PrivateLinkage, arr, ".rxf_lit");
+        gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+        gv->setAlignment(llvm::Align(1));
+        if (forge_rodata_map) (*forge_rodata_map)[key] = gv;
+        return gv;
+    }
+
+    llvm::Value *lit_bytes_ptr(const rxvm_auto_inst &ins) {
+        if (forge_aot) return rodata_lit_ptr(ins.str_ptr, ins.str_len);
+        return cpool_ptr_at(ins.cpool_off);
     }
 
     llvm::Value *base_cell_of(uint32_t r) {
@@ -1201,11 +1227,12 @@ struct AutoProcLower {
                 ins.op == AUTO_OP_DEC_LIT || ins.op == AUTO_OP_BR_DEC_RR) {
                 proc_needs_dec = true;
             }
-            if (ins.op == AUTO_OP_LOAD_STR || ins.op == AUTO_OP_RET_STR ||
-                (ins.op == AUTO_OP_SEQ_CONST && ins.str_len > 8) ||
-                ins.op == AUTO_OP_REQ_FAST_CONST || ins.op == AUTO_OP_BGET_CONST ||
-                ins.op == AUTO_OP_BGETF_CONST || ins.op == AUTO_OP_DEC_LIT ||
-                (ins.op == AUTO_OP_DEC_UNARY && (ins.flags & 1u) != 0u)) {
+            if (!forge_aot &&
+                (ins.op == AUTO_OP_LOAD_STR || ins.op == AUTO_OP_RET_STR ||
+                 (ins.op == AUTO_OP_SEQ_CONST && ins.str_len > 8) ||
+                 ins.op == AUTO_OP_REQ_FAST_CONST || ins.op == AUTO_OP_BGET_CONST ||
+                 ins.op == AUTO_OP_BGETF_CONST || ins.op == AUTO_OP_DEC_LIT ||
+                 (ins.op == AUTO_OP_DEC_UNARY && (ins.flags & 1u) != 0u))) {
                 proc_needs_cpool = true;
             }
             switch (static_cast<rxvm_auto_op>(ins.op)) {
@@ -1995,9 +2022,18 @@ struct AutoProcLower {
                     auto *done_rc = add_bb("ret.s.done");
                     ir.CreateCondBr(ir.CreateIsNotNull(ret_cell_arg), has_rc, done_rc);
                     ir.SetInsertPoint(has_rc);
-                    auto *ls_ty = llvm::FunctionType::get(ir.getVoidTy(), {ptr, ptr, ptr}, false);
-                    ir.CreateCall(ext_cb("rxvm_auto_cb_load_const_str", ls_ty),
-                                  {rt_arg, ret_cell_arg, cpool_ptr_at(ins.cpool_off)});
+                    if (forge_aot) {
+                        auto *lr_ty = llvm::FunctionType::get(
+                            ir.getVoidTy(), {ptr, ptr, ptr, i32, i32}, false);
+                        ir.CreateCall(
+                            ext_cb("rxvm_auto_cb_load_rodata_str", lr_ty),
+                            {rt_arg, ret_cell_arg, rodata_lit_ptr(ins.str_ptr, ins.str_len),
+                             ir.getInt32(ins.str_len), ir.getInt32(ins.aux)});
+                    } else {
+                        auto *ls_ty = llvm::FunctionType::get(ir.getVoidTy(), {ptr, ptr, ptr}, false);
+                        ir.CreateCall(ext_cb("rxvm_auto_cb_load_const_str", ls_ty),
+                                      {rt_arg, ret_cell_arg, cpool_ptr_at(ins.cpool_off)});
+                    }
                     ir.CreateBr(done_rc);
                     ir.SetInsertPoint(done_rc);
                     emit_leave_frame();
@@ -2028,9 +2064,18 @@ struct AutoProcLower {
                 case AUTO_OP_LOAD_STR: {
                     emit_slot_write_epoch(ins.r0);
                     auto *cell = read_ptr(ins.r0, ins.pc);
-                    auto *ls_ty = llvm::FunctionType::get(ir.getVoidTy(), {ptr, ptr, ptr}, false);
-                    ir.CreateCall(ext_cb("rxvm_auto_cb_load_const_str", ls_ty),
-                                  {rt_arg, cell, cpool_ptr_at(ins.cpool_off)});
+                    if (forge_aot) {
+                        auto *lr_ty = llvm::FunctionType::get(
+                            ir.getVoidTy(), {ptr, ptr, ptr, i32, i32}, false);
+                        ir.CreateCall(
+                            ext_cb("rxvm_auto_cb_load_rodata_str", lr_ty),
+                            {rt_arg, cell, rodata_lit_ptr(ins.str_ptr, ins.str_len),
+                             ir.getInt32(ins.str_len), ir.getInt32(ins.aux)});
+                    } else {
+                        auto *ls_ty = llvm::FunctionType::get(ir.getVoidTy(), {ptr, ptr, ptr}, false);
+                        ir.CreateCall(ext_cb("rxvm_auto_cb_load_const_str", ls_ty),
+                                      {rt_arg, cell, cpool_ptr_at(ins.cpool_off)});
+                    }
                     break;
                 }
                 case AUTO_OP_SCOPY: {
@@ -2592,7 +2637,7 @@ struct AutoProcLower {
                     } else {
                         auto *fn_ty = llvm::FunctionType::get(i32, {ptr, ptr, i32}, false);
                         auto *r = ir.CreateCall(ext_cb("rxvm_auto_cb_seq_const_slow", fn_ty),
-                            {src, cpool_ptr_at(ins.cpool_off), ir.getInt32(ins.str_len)});
+                            {src, lit_bytes_ptr(ins), ir.getInt32(ins.str_len)});
                         eq = ir.CreateICmpNE(r, ir.getInt32(0));
                     }
                     if (ins.subop != 0) eq = ir.CreateNot(eq);
@@ -2618,7 +2663,7 @@ struct AutoProcLower {
                             ir.SetInsertPoint(slow_bb);
                             auto *fn_ty = llvm::FunctionType::get(i32, {ptr, ptr, i32, i32}, false);
                             auto *r = ir.CreateCall(ext_cb("rxvm_auto_cb_req_const_slow", fn_ty),
-                                {src, cpool_ptr_at(ins.cpool_off), ir.getInt32(0), ir.getInt32(1)});
+                                {src, lit_bytes_ptr(ins), ir.getInt32(0), ir.getInt32(1)});
                             auto *s_eq = ir.CreateICmpNE(r, ir.getInt32(0));
                             ir.CreateBr(done_bb);
                             ir.SetInsertPoint(done_bb);
@@ -2645,7 +2690,7 @@ struct AutoProcLower {
                             ir.SetInsertPoint(trail_bb);
                             auto *fn_ty = llvm::FunctionType::get(i32, {ptr, ptr, i32, i32}, false);
                             auto *r = ir.CreateCall(ext_cb("rxvm_auto_cb_req_const_slow", fn_ty),
-                                {src, cpool_ptr_at(ins.cpool_off), ir.getInt32(ins.str_len), ir.getInt32(1)});
+                                {src, lit_bytes_ptr(ins), ir.getInt32(ins.str_len), ir.getInt32(1)});
                             auto *s_eq = ir.CreateICmpNE(r, ir.getInt32(0));
                             ir.CreateBr(done_bb);
                             ir.SetInsertPoint(done_bb);
@@ -2659,7 +2704,7 @@ struct AutoProcLower {
                     } else {
                         auto *fn_ty = llvm::FunctionType::get(i32, {ptr, ptr, i32, i32}, false);
                         auto *r = ir.CreateCall(ext_cb("rxvm_auto_cb_req_const_slow", fn_ty),
-                            {src, cpool_ptr_at(ins.cpool_off), ir.getInt32(ins.str_len),
+                            {src, lit_bytes_ptr(ins), ir.getInt32(ins.str_len),
                              ir.getInt32((ins.flags & 1u) ? 1 : 0)});
                         eq = ir.CreateICmpNE(r, ir.getInt32(0));
                     }
@@ -2745,7 +2790,7 @@ struct AutoProcLower {
                 case AUTO_OP_BGET_CONST: {
                     auto *off = read_int(ins.r1, ins.pc);
                     auto *bl = ir.getInt64(ins.str_len);
-                    auto *bp = cpool_ptr_at(ins.cpool_off);
+                    auto *bp = lit_bytes_ptr(ins);
                     const uint32_t w = ins.subop;
                     auto *in_rng = ir.CreateAnd(
                         ir.CreateICmpSGE(off, ir.getInt64(0)),
@@ -2923,7 +2968,7 @@ struct AutoProcLower {
                 case AUTO_OP_BGETF_CONST: {
                     auto *off = read_int(ins.r1, ins.pc);
                     auto *bl = ir.getInt64(ins.str_len);
-                    auto *bp = cpool_ptr_at(ins.cpool_off);
+                    auto *bp = lit_bytes_ptr(ins);
                     const uint32_t w = ins.subop;
                     auto *in_rng = ir.CreateAnd(
                         ir.CreateICmpSGE(off, ir.getInt64(0)),
@@ -3044,7 +3089,7 @@ struct AutoProcLower {
                         flush_num_ctx();
                         auto *du_ty = llvm::FunctionType::get(i32, {ptr, i32, ptr, ptr}, false);
                         auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_unary", du_ty),
-                            {rt_arg, ir.getInt32(ins.aux), v0, cpool_ptr_at(ins.cpool_off)});
+                            {rt_arg, ir.getInt32(ins.aux), v0, lit_bytes_ptr(ins)});
                         guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
                         ir.CreateBr(done_bb);
 
@@ -3138,7 +3183,7 @@ struct AutoProcLower {
 
                     flush_num_ctx();
                     llvm::Value *lit = (ins.flags & 1u)
-                        ? cpool_ptr_at(ins.cpool_off)
+                        ? lit_bytes_ptr(ins)
                         : static_cast<llvm::Value *>(llvm::ConstantPointerNull::get(ptr));
                     auto *du_ty = llvm::FunctionType::get(i32, {ptr, i32, ptr, ptr}, false);
                     auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_unary", du_ty),
@@ -3326,7 +3371,7 @@ struct AutoProcLower {
 
                         ir.SetInsertPoint(slow_bb);
                         flush_num_ctx();
-                        auto *lit = cpool_ptr_at(ins.cpool_off);
+                        auto *lit = lit_bytes_ptr(ins);
                         uint32_t packed = ins.aux | (static_cast<uint32_t>(out_unboxed ? 4u : 0u) << 24);
                         auto *dl_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
                         auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_lit", dl_ty),
@@ -3378,7 +3423,7 @@ struct AutoProcLower {
 
                         ir.SetInsertPoint(slow_bb);
                         flush_num_ctx();
-                        auto *lit = cpool_ptr_at(ins.cpool_off);
+                        auto *lit = lit_bytes_ptr(ins);
                         uint32_t packed = ins.aux;
                         auto *dl_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
                         auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_lit", dl_ty),
@@ -3393,7 +3438,7 @@ struct AutoProcLower {
                     }
 
                     flush_num_ctx();
-                    auto *lit = cpool_ptr_at(ins.cpool_off);
+                    auto *lit = lit_bytes_ptr(ins);
                     uint32_t packed = ins.aux | (static_cast<uint32_t>(out_unboxed ? 4u : 0u) << 24);
                     auto *dl_ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr}, false);
                     auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_dec_lit", dl_ty),
@@ -4117,10 +4162,12 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
         fn_ptrs.push_back(llvm::ConstantPointerNull::get(ptr));
     }
 
+    llvm::StringMap<llvm::GlobalVariable *> forge_rodata;
     for (uint32_t i = 0; i < batch.proc_count; ++i) {
         const auto &d = batch.procs[i];
         AutoProcLower lower(*mod, batch, d, local_fns[d.proc_id],
-                            local_fns.data(), all_direct_ok.data(), /*hidden=*/false);
+                            local_fns.data(), all_direct_ok.data(),
+                            /*hidden=*/false, /*is_forge=*/true, &forge_rodata);
         lower.lower();
     }
 

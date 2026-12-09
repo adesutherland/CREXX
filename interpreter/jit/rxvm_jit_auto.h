@@ -504,6 +504,8 @@ void *rxvm_auto_cb_deopt_caller(void *rt, uint32_t proc_id, uint32_t return_pc,
 void rxvm_auto_cb_deopt_bind_return(void *rt, void *caller_frame, uint32_t ret_reg_idx);
 void rxvm_auto_cb_null_reg(void *rt, void *val_cell);
 void rxvm_auto_cb_load_const_str(void *rt, void *val_cell, const void *const_str_ptr);
+void rxvm_auto_cb_load_rodata_str(void *rt, void *val_cell, const char *bytes,
+                                  uint32_t byte_len, uint32_t char_len);
 void rxvm_auto_cb_scopy_reg(void *rt, void *dst_cell, void *src_cell);
 void rxvm_auto_cb_copy_reg(void *rt, uint32_t proc_id, void *dst_cell, void *src_cell);
 void rxvm_auto_cb_set_int_slow(void *rt, void *val_cell, int64_t val);

@@ -107,6 +107,21 @@ static void str_list_free(str_list *l) {
     l->cap = 0u;
 }
 
+static int ends_with_ci(const char *str, const char *suffix) {
+    size_t sl, sufl, k;
+    if (!str || !suffix) return 0;
+    sl = strlen(str);
+    sufl = strlen(suffix);
+    if (sl < sufl) return 0;
+    for (k = 0u; k < sufl; ++k) {
+        if (tolower((unsigned char)str[sl - sufl + k]) !=
+            tolower((unsigned char)suffix[k])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int path_is_file(const char *path) {
     FILE *f;
     if (!path || !*path) return 0;
@@ -580,7 +595,7 @@ static void print_help(void) {
         "  -h, --help            Prints this help message\n"
         "  -v, --version         Prints version\n"
         "  -c                    Prints Copyright & License Details\n"
-        "  -o <output>           Output executable, object (.o), archive (.a), or .mjs/.wasm\n"
+        "  -o <output>           Output executable, object (.o), archive (.a), or .js/.mjs/.wasm\n"
         "  --target=native|wasm32\n"
         "                        Target architecture (default: native)\n"
         "  --emit-obj            Emit single relocatable forge object (.o) without linking\n"
@@ -593,6 +608,7 @@ static void print_help(void) {
         "  --provider-path <d>   Trusted ';'-separated RXPA provider directories\n"
         "  -p <provider>         Link additional static RXPA provider archive\n"
         "  --cc <driver>         Override C/Wasm linker driver (default: configured CC / emcc)\n"
+        "  --wasm-runtime <lib>  Override path to librxlean_forge_wasm.a for --target=wasm32\n"
         "  --keep-obj            Retain intermediate forge .o file after linking\n"
         "  --verbose             Print invoked linker command and compilation diagnostics\n";
     printf("%s", msg);
@@ -804,6 +820,7 @@ int main(int argc, char *argv[]) {
     const char *cli_loc = NULL;
     const char *cli_prov = NULL;
     const char *cc_override = NULL;
+    const char *wasm_runtime_override = NULL;
     const char *pkg_sym_override = NULL;
     uint32_t target_kind = RXVM_FORGE_TARGET_NATIVE;
     int emit_obj = 0;
@@ -929,6 +946,18 @@ int main(int argc, char *argv[]) {
             cc_override = a + 5;
             continue;
         }
+        if (strcmp(a, "--wasm-runtime") == 0) {
+            if (++i >= argc || !argv[i][0]) {
+                fprintf(stderr, "ERROR: missing archive path after --wasm-runtime\n");
+                return 2;
+            }
+            wasm_runtime_override = argv[i];
+            continue;
+        }
+        if (strncmp(a, "--wasm-runtime=", 15) == 0) {
+            wasm_runtime_override = a + 15;
+            continue;
+        }
         if (a[0] == '-') {
             fprintf(stderr, "ERROR: unknown rxforge option '%s' (try rxforge --help)\n", a);
             str_list_free(&raw_inputs);
@@ -980,7 +1009,7 @@ int main(int argc, char *argv[]) {
             const char *suf = "";
             if (emit_lib) suf = ".a";
             else if (emit_obj) suf = (target_kind == RXVM_FORGE_TARGET_WASM32) ? ".wasm.o" : ".o";
-            else if (target_kind == RXVM_FORGE_TARGET_WASM32) suf = ".mjs";
+            else if (target_kind == RXVM_FORGE_TARGET_WASM32) suf = ".js";
 #ifdef _WIN32
             else suf = ".exe";
 #endif
@@ -1268,30 +1297,78 @@ int main(int argc, char *argv[]) {
 
                 if (rc == 0 && !emit_obj) {
                     if (target_kind == RXVM_FORGE_TARGET_WASM32) {
-                        const char *emcc = cc_override ? cc_override : getenv("CREXX_WASM_CC");
-                        char *lean_wasm_arc = sdk_bin ? join_path2(sdk_bin, "librxlean_forge_wasm.a") : NULL;
-                        str_list link_cmd = {0};
-                        if (!emcc || !*emcc) emcc = "emcc";
-                        str_list_push(&link_cmd, emcc);
-                        str_list_push(&link_cmd, "-O2");
-                        str_list_push(&link_cmd, obj_out_path);
-                        if (has_stdlib_arc && stdlib_arc_path && ext_stdlib_syms.count > 0u) {
-                            str_list_push(&link_cmd, stdlib_arc_path);
-                        }
-                        if (lean_wasm_arc && path_is_file(lean_wasm_arc)) {
-                            str_list_push(&link_cmd, lean_wasm_arc);
-                        }
-                        str_list_push(&link_cmd, "-o");
-                        str_list_push(&link_cmd, output_path);
-                        rc = run_subprocess(&link_cmd, verbose);
-                        if (rc != 0) {
+                        char *cfg_emcc = read_first_config_line(sdk_bin, "crexx_wasm_compiler");
+                        const char *env_emcc = getenv("CREXX_WASM_CC");
+                        const char *env_emsdk = getenv("EMSDK");
+                        char *emsdk_emcc = (env_emsdk && *env_emsdk)
+                            ? join_path2(env_emsdk, "upstream/emscripten/emcc") : NULL;
+                        const char *emcc = (cc_override && *cc_override) ? cc_override
+                                         : (env_emcc && *env_emcc) ? env_emcc
+                                         : (cfg_emcc && *cfg_emcc) ? cfg_emcc
+                                         : (emsdk_emcc && path_is_file(emsdk_emcc)) ? emsdk_emcc
+                                         : "emcc";
+                        const char *env_wasm_rt = getenv("CREXX_WASM_RUNTIME_LIB");
+                        char *sdk_wasm_rt = sdk_bin ? join_path2(sdk_bin, "librxlean_forge_wasm.a") : NULL;
+                        const char *lean_wasm_arc =
+                            (wasm_runtime_override && *wasm_runtime_override) ? wasm_runtime_override
+                            : (env_wasm_rt && *env_wasm_rt) ? env_wasm_rt
+                            : sdk_wasm_rt;
+
+                        if (!lean_wasm_arc || !path_is_file(lean_wasm_arc)) {
                             fprintf(stderr,
-                                    "ERROR: wasm32 link via '%s' failed (use --emit-obj for object-only emission or install Emscripten / Pillar 4 wasm runtime)\n",
-                                    emcc);
+                                    "ERROR: wasm32 runtime archive librxlean_forge_wasm.a not found (checked '%s'). "
+                                    "Build ports/ui-web-wasm with -DCREXX_HOST_BUILD_DIR, pass --wasm-runtime <path>, "
+                                    "or use --emit-obj for object-only emission.\n",
+                                    lean_wasm_arc ? lean_wasm_arc : "librxlean_forge_wasm.a");
                             rc = 2;
+                        } else {
+                            str_list link_cmd = {0};
+                            int eff_opt = (opt_level >= 0) ? opt_level : 2;
+                            const char *opt_flag = (use_lean && eff_opt >= 2) ? "-Oz"
+                                                 : (eff_opt <= 0) ? "-O0"
+                                                 : (eff_opt == 1) ? "-O1"
+                                                 : (eff_opt >= 3) ? "-O3"
+                                                 : "-O2";
+                            size_t out_len = strlen(output_path);
+                            int is_standalone_wasm = (out_len > 5u &&
+                                                      ends_with_ci(output_path, ".wasm"));
+                            int is_es6_mjs = (out_len > 4u &&
+                                              ends_with_ci(output_path, ".mjs"));
+
+                            str_list_push(&link_cmd, emcc);
+                            str_list_push(&link_cmd, opt_flag);
+                            str_list_push(&link_cmd, "-Wl,--gc-sections");
+                            str_list_push(&link_cmd, "-sALLOW_MEMORY_GROWTH=1");
+                            str_list_push(&link_cmd, "-sSTACK_SIZE=1048576");
+                            if (is_standalone_wasm) {
+                                str_list_push(&link_cmd, "-sSTANDALONE_WASM=1");
+                                str_list_push(&link_cmd, "-sPURE_WASI=1");
+                            } else if (is_es6_mjs) {
+                                str_list_push(&link_cmd, "-sMODULARIZE=1");
+                                str_list_push(&link_cmd, "-sEXPORT_ES6=1");
+                                str_list_push(&link_cmd, "-sENVIRONMENT=web,worker,node");
+                            } else {
+                                str_list_push(&link_cmd, "-sEXIT_RUNTIME=1");
+                            }
+                            str_list_push(&link_cmd, obj_out_path);
+                            if (has_stdlib_arc && stdlib_arc_path && ext_stdlib_syms.count > 0u) {
+                                str_list_push(&link_cmd, stdlib_arc_path);
+                            }
+                            str_list_push(&link_cmd, lean_wasm_arc);
+                            str_list_push(&link_cmd, "-o");
+                            str_list_push(&link_cmd, output_path);
+                            rc = run_subprocess(&link_cmd, verbose);
+                            if (rc != 0) {
+                                fprintf(stderr,
+                                        "ERROR: wasm32 link via '%s' failed (exit %d)\n",
+                                        emcc, rc);
+                                rc = 2;
+                            }
+                            str_list_free(&link_cmd);
                         }
-                        str_list_free(&link_cmd);
-                        free(lean_wasm_arc);
+                        free(sdk_wasm_rt);
+                        free(emsdk_emcc);
+                        free(cfg_emcc);
                     } else {
                         char *cfg_cc = read_first_config_line(sdk_bin, "crexx_native_compiler");
                         char *cfg_style = read_first_config_line(sdk_bin, "crexx_native_compiler_style");

@@ -3309,9 +3309,12 @@ static forged-package binder under `interpreter/jit/`:
     executing standard-library BIFs as native machine code from call 1 with zero
     sidecar files or runtime JIT warm-up.
 - **Standalone `rxforge` AOT Compiler (`interpreter/rxforgemain.c`,
-  `interpreter/rxvmforge_entry.c`, `crexx --forge [--lean]`)**:
+  `interpreter/rxvmforge_entry.c`, `crexx --forge [--lean] [--target=wasm32]`)**:
   - `rxforge [options] <app.rxbin> [extra.rxbin ...] -o <output>` (or
-    `crexx --forge [--lean] -o <exe> <src.rexx>`) compiles RXBIN closures into:
+    `crexx --forge [--lean] [--target=wasm32] <src.rexx>`) compiles RXBIN closures,
+    lowering string/decimal/binary constants directly into deduplicated `.rodata`
+    globals (`rxvm_auto_cb_load_rodata_str`) and matching modules via 32/64-bit
+    architecture-neutral constant-pool ordinal digests, into:
     1. **Standalone zero-LLVM native executables** (default): emits `app.o`
        containing `rxvm_forge_pkg_app` plus an LLVM-generated `main` calling
        `rxvm_forge_entry_main()`, automatically discovers required static RXPA
@@ -3319,8 +3322,19 @@ static forged-package binder under `interpreter/jit/`:
        `librxstdlib_forge.a` + `librxvml.a` (or compact single-threaded
        `librxlean_forge.a` with `--lean`), allowing the host linker to
        dead-strip unused stdlib packages automatically.
-    2. **Relocatable native or `wasm32` objects and static archives**
+    2. **Standalone WebAssembly & pure-WASI executables** (`--target=wasm32`,
+       paired with `ports/ui-web-wasm` `librxlean_forge_wasm.a` +
+       `librxstdlib_forge_wasm.a`): links `-o app.js` (CLI/Node), `-o app.mjs`
+       (ES6 modularized Browser / Web Worker / Node factory), or `-o app.wasm`
+       (100% pure zero-JS `wasi_snapshot_preview1` binary via `-sPURE_WASI=1`).
+    3. **Relocatable native or `wasm32` objects and static archives**
        (`--emit-obj`, `--emit-lib`, `--target=native|wasm32`, `-O0..-O3`),
        producing standard native PIC objects or V8-validatable
        `wasm32-unknown-emscripten` relocatable WASM objects/archives with
        inline WASM `i64` 62-bit decimal and `f64` float lowering.
+- **Converged WebAssembly Runtime (`ports/ui-web-wasm/`, `RXWASM-01`)**:
+  - **`rxwasm`** (`rxwasm.js` + `rxwasm.wasm`, `377 KiB` raw / `145 KiB` gzipped
+    in `MinSizeRel` LTO + `emmalloc`) executes `.rxbin` closures dynamically on
+    `librxlean.a` (`UTF8=ON`, `INT64=ON`, 64-bit WASM `i64` `mc_dec64`).
+  - **`crexx_ui_vm`** (`crexx_ui_vm.mjs` + `crexx_ui_vm.wasm`) shares the same
+    `librxlean.a` core with Asyncify `stdin` suspension for browser UI Workers.

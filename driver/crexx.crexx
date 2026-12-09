@@ -57,7 +57,7 @@
  module = .string[]
 
  /* defaults for options for this program */
-native=0;forge=0;forgeLean=0;version=0;help=0;compile=0;filename='';verbose=0
+native=0;forge=0;forgeLean=0;forgeTarget='native';version=0;help=0;compile=0;filename='';verbose=0
 execute=1;noRun=0;linking=0;compile=1;optimize=1;nocolor=0;keep=1;decimal=1
 lastfile=0;sourceRoots='';binaryRoots='';importRxas=0;argsStart=0
 linkStripSource=1;linkPreserveInline=0;linkMap='';linkOptionsUsed=0
@@ -203,6 +203,25 @@ if  platformUpper = 'WINDOWS' then dirsep = '\'
 	 if fn.i = '-forge'      then forge=1
 	 if fn.i = '-noforge'    then forge=0
 	 if fn.i = '-lean'       then forgeLean=1
+	 if fn.i = '-target=native' then forgeTarget='native'
+	 if fn.i = '-target=wasm32' | fn.i = '-target=wasm' then forgeTarget='wasm32'
+	 if left(fn.i,8) = '-target=' & fn.i <> '-target=native' & fn.i <> '-target=wasm32' & fn.i <> '-target=wasm' then do
+	   say 'unsupported --target:' substr(fn.i,9) '(expected native or wasm32)'
+	   return 2
+	 end
+	 if fn.i = '-target' then do
+	   i = i + 1
+	   if i > fn.0 then do
+	     say 'missing target after --target (expected native or wasm32)'
+	     return 2
+	   end
+	   if fn.i = 'native' then forgeTarget='native'
+	   else if fn.i = 'wasm32' | fn.i = 'wasm' then forgeTarget='wasm32'
+	   else do
+	     say 'unsupported --target:' fn.i '(expected native or wasm32)'
+	     return 2
+	   end
+	 end
 	 if fn.i = '-compile'    then compile=1
 	 if fn.i = '-nocompile'  then compile=0
 	 if fn.i = '-version'    then version=1
@@ -568,8 +587,10 @@ if projectMode <> '' then do
     staticModule = .string
     sep = .int
     forgeProgOut = projectOutput
-    if isWindowsPlatform(platformUpper) then forgeProgOut = projectOutput || '.exe'
+    if forgeTarget = 'wasm32' then forgeProgOut = projectOutput || '.js'
+    else if isWindowsPlatform(platformUpper) then forgeProgOut = projectOutput || '.exe'
     call appendArrayValue forgeProgArgs, rxpath || 'bin' || dirsep || 'rxforge'
+    if forgeTarget = 'wasm32' then call appendArrayValue forgeProgArgs, '--target=wasm32'
     if \optimize then call appendArrayValue forgeProgArgs, '-O0'
     if forgeLean then call appendArrayValue forgeProgArgs, '--lean'
     call appendArrayValue forgeProgArgs, '-o'
@@ -1084,8 +1105,10 @@ do i=.int(1) to filenames[0]
     sep = .int
     delrc = .int
     forgeOutExe = binfile
-    if isWindowsPlatform(platformUpper) then forgeOutExe = binfile || '.exe'
+    if forgeTarget = 'wasm32' then forgeOutExe = binfile || '.js'
+    else if isWindowsPlatform(platformUpper) then forgeOutExe = binfile || '.exe'
     call appendArrayValue forgeArgs, rxpath || 'bin' || dirsep || 'rxforge'
+    if forgeTarget = 'wasm32' then call appendArrayValue forgeArgs, '--target=wasm32'
     if \optimize then call appendArrayValue forgeArgs, '-O0'
     if forgeLean then call appendArrayValue forgeArgs, '--lean'
     if verbose > 1 then call appendArrayValue forgeArgs, '--verbose'
@@ -2093,9 +2116,10 @@ say '-nocompile         -- skip rxc/rxas and reuse an existing .rxbin'
 say '-lock-timeout SEC  -- wait up to SEC for ordinary output locks (default 300; -1 unlimited; 0 no wait)'
 say '-native            -- package a native executable from the compiled program'
 say '-nonative          -- disable native packaging (default)'
-say '-forge             -- forge a zero-LLVM compiled native executable via rxforge'
+say '-forge             -- forge a zero-LLVM compiled native or wasm32 executable via rxforge'
 say '-noforge           -- disable rxforge compilation (default)'
 say '-lean              -- link --forge executable against minimal single-threaded librxlean_forge.a'
+say '-target=ARCH       -- target architecture for --forge: native (default) or wasm32'
 say '-library output    -- incrementally build explicit sources into output.rxbin'
 say '-program output    -- incrementally build explicit sources into a linked program'
 say '-jobs auto|count   -- bounded parallel project compilation (default auto)'

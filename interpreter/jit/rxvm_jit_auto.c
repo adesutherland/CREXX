@@ -2238,6 +2238,27 @@ void rxvm_auto_cb_null_reg(void *rt, void *val_cell) {
 void rxvm_auto_cb_load_const_str(void *rt, void *val_cell, const void *const_str_ptr) {
     cb_load_const_str(rt, val_cell, const_str_ptr);
 }
+void rxvm_auto_cb_load_rodata_str(void *rt, void *val_cell, const char *bytes,
+                                  uint32_t byte_len, uint32_t char_len) {
+    (void)rt;
+    value *v = (value *)val_cell;
+    if (!v) return;
+    const char *src = bytes ? bytes : "";
+    rxvm_string_metric length = rxvm_value_narrow_string_metric_or_fail((size_t)byte_len);
+    if (v->reference_payload) rxvm_reference_value_release_payload(v);
+    if (rxvm_value_native_ops(v)) clear_binary_payload(v);
+    prep_string_buffer_metric(v, length);
+    if (v->string_length) memcpy(v->string_value, src, v->string_length);
+    string_cache_reset(v);
+#ifndef NUTF8
+    rxvm_value_set_string_chars_known(v, (rxvm_string_metric)char_len);
+    if (char_len == byte_len) mark_ascii_string_valid_count(v);
+    else mark_utf8_valid_count(v);
+#else
+    (void)char_len;
+    clear_vm_private_flags(v);
+#endif
+}
 void rxvm_auto_cb_scopy_reg(void *rt, void *dst_cell, void *src_cell) {
     cb_scopy_reg(rt, dst_cell, src_cell);
 }
@@ -4076,10 +4097,17 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 break;
             }
             case OP_RET_STRING: {
+                string_constant *cs = (string_constant *)(cpool + code[pc + 1].index);
                 pure_int_ret = 0;
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_RET_STR);
                 ins->cpool_off = (uint32_t)code[pc + 1].index;
-                ins->str_ptr = (const char *)(cpool + code[pc + 1].index);
+                ins->str_ptr = cs->string;
+                ins->str_len = (uint32_t)cs->string_len;
+#ifndef NUTF8
+                ins->aux = (uint32_t)cs->string_chars;
+#else
+                ins->aux = (uint32_t)cs->string_len;
+#endif
                 break;
             }
             case OP_RET_FLOAT: {
@@ -4665,6 +4693,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 3].index;
                 ins->cpool_off = (uint32_t)(code[pc + 2].index + offsetof(string_constant, string));
+                ins->str_ptr = cs->string;
                 ins->str_len = (uint32_t)cs->string_len;
                 ins->subop = (op == OP_BGETU8_REG_BINARY_REG || op == OP_BGETI8_REG_BINARY_REG) ? 1u
                            : (op == OP_BGETU16_REG_BINARY_REG || op == OP_BGETI16_REG_BINARY_REG) ? 2u
@@ -4735,6 +4764,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->r1 = (uint32_t)code[pc + 3].index;
                 ins->cpool_off = (uint32_t)(code[pc + 2].index + offsetof(string_constant, string));
+                ins->str_ptr = cs->string;
                 ins->str_len = (uint32_t)cs->string_len;
                 ins->subop = (op == OP_BGETF64_REG_BINARY_REG) ? 8u : 4u;
                 break;
@@ -4849,10 +4879,17 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 break;
             }
             case OP_LOAD_REG_STRING: {
+                string_constant *cs = (string_constant *)(cpool + code[pc + 2].index);
                 rxvm_auto_inst *ins = EMIT(AUTO_OP_LOAD_STR);
                 ins->r0 = (uint32_t)code[pc + 1].index;
                 ins->cpool_off = (uint32_t)code[pc + 2].index;
-                ins->str_ptr = (const char *)(cpool + code[pc + 2].index);
+                ins->str_ptr = cs->string;
+                ins->str_len = (uint32_t)cs->string_len;
+#ifndef NUTF8
+                ins->aux = (uint32_t)cs->string_chars;
+#else
+                ins->aux = (uint32_t)cs->string_len;
+#endif
                 break;
             }
             case OP_SCOPY_REG_REG: {
@@ -6141,20 +6178,67 @@ static void aot_hash_u64(uint64_t *lo, uint64_t *hi, uint64_t v) {
     aot_hash_bytes(lo, hi, &v, sizeof(v));
 }
 
-static void aot_hash_const_pool(uint64_t *lo, uint64_t *hi,
-                                const unsigned char *pool, size_t pool_size,
-                                unsigned char is_native_module) {
-    size_t off = 0;
+static uint32_t cpool_entry_ordinal(const size_t *offs, uint32_t count, size_t target_off) {
+    uint32_t lo = 0u;
+    uint32_t hi = count;
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1u);
+        if (offs[mid] < target_off) lo = mid + 1u;
+        else hi = mid;
+    }
+    if (lo < count && offs[lo] == target_off) return lo;
+    return UINT32_MAX;
+}
+
+static size_t *collect_cpool_entry_offsets(const unsigned char *pool,
+                                           size_t pool_size,
+                                           uint32_t *out_count) {
+    size_t cap = 64u;
+    uint32_t cnt = 0u;
+    size_t off = 0u;
+    size_t *offs = NULL;
+    if (out_count) *out_count = 0u;
+    if (!pool || pool_size < sizeof(chameleon_constant)) return NULL;
+    offs = (size_t *)malloc(cap * sizeof(size_t));
+    if (!offs) return NULL;
     while (off + sizeof(chameleon_constant) <= pool_size) {
         const chameleon_constant *entry = (const chameleon_constant *)(pool + off);
         if (entry->size_in_pool < sizeof(chameleon_constant) ||
             entry->size_in_pool > pool_size - off) {
-            aot_hash_u64(lo, hi, (uint64_t)off);
             break;
         }
-        aot_hash_u64(lo, hi, (uint64_t)off);
+        if (cnt == cap) {
+            size_t ncap = cap * 2u;
+            size_t *noffs = (size_t *)realloc(offs, ncap * sizeof(size_t));
+            if (!noffs) {
+                free(offs);
+                return NULL;
+            }
+            offs = noffs;
+            cap = ncap;
+        }
+        offs[cnt++] = off;
+        off += entry->size_in_pool;
+    }
+    if (out_count) *out_count = cnt;
+    return offs;
+}
+
+static void aot_hash_const_pool(uint64_t *lo, uint64_t *hi,
+                                const unsigned char *pool, size_t pool_size,
+                                unsigned char is_native_module,
+                                const size_t *entry_offs, uint32_t entry_count) {
+    for (uint32_t ord = 0u; ord < entry_count; ++ord) {
+        size_t off = entry_offs[ord];
+        const chameleon_constant *entry = (const chameleon_constant *)(pool + off);
+        if (off + sizeof(chameleon_constant) > pool_size ||
+            entry->size_in_pool < sizeof(chameleon_constant) ||
+            entry->size_in_pool > pool_size - off) {
+            aot_hash_u64(lo, hi, UINT64_MAX);
+            break;
+        }
+        aot_hash_u64(lo, hi, (uint64_t)ord);
         aot_hash_u64(lo, hi, (uint64_t)entry->type);
-        aot_hash_u64(lo, hi, (uint64_t)entry->size_in_pool);
         switch (entry->type) {
             case STRING_CONST:
             case BINARY_CONST:
@@ -6181,11 +6265,15 @@ static void aot_hash_const_pool(uint64_t *lo, uint64_t *hi,
             case PROC_CONST: {
                 if (entry->size_in_pool >= offsetof(proc_constant, name)) {
                     const proc_constant *pc = (const proc_constant *)entry;
+                    uint32_t exp_ord = (pc->exposed == SIZE_MAX)
+                        ? UINT32_MAX
+                        : cpool_entry_ordinal(entry_offs, entry_count, pc->exposed);
                     aot_hash_u64(lo, hi, (uint64_t)(uint32_t)pc->locals);
                     if (!is_native_module) {
-                        aot_hash_u64(lo, hi, (uint64_t)pc->start);
+                        aot_hash_u64(lo, hi,
+                                     (pc->start == SIZE_MAX) ? UINT64_MAX : (uint64_t)pc->start);
                     }
-                    aot_hash_u64(lo, hi, (uint64_t)pc->exposed);
+                    aot_hash_u64(lo, hi, (uint64_t)exp_ord);
                     size_t max_n = entry->size_in_pool - offsetof(proc_constant, name);
                     size_t nlen = strnlen(pc->name, max_n);
                     aot_hash_bytes(lo, hi, pc->name, nlen);
@@ -6205,7 +6293,8 @@ static void aot_hash_const_pool(uint64_t *lo, uint64_t *hi,
             case EXPOSE_PROC_CONST: {
                 if (entry->size_in_pool >= offsetof(expose_proc_constant, index)) {
                     const expose_proc_constant *ep = (const expose_proc_constant *)entry;
-                    aot_hash_u64(lo, hi, (uint64_t)ep->procedure);
+                    uint32_t proc_ord = cpool_entry_ordinal(entry_offs, entry_count, ep->procedure);
+                    aot_hash_u64(lo, hi, (uint64_t)proc_ord);
                     aot_hash_u64(lo, hi, (uint64_t)ep->imported);
                     size_t max_n = entry->size_in_pool - offsetof(expose_proc_constant, index);
                     size_t nlen = strnlen(ep->index, max_n);
@@ -6216,7 +6305,6 @@ static void aot_hash_const_pool(uint64_t *lo, uint64_t *hi,
             default:
                 break;
         }
-        off += entry->size_in_pool;
     }
 }
 
@@ -6227,22 +6315,63 @@ static void compute_module_digest(const module *m,
     uint64_t lo = UINT64_C(0xcbf29ce484222325);
     uint64_t hi = UINT64_C(0x84222325cbf29ce4);
     uint32_t owned = 0u;
+    uint32_t entry_count = 0u;
+    size_t *entry_offs = NULL;
     if (!m) {
         *out_lo = 0u;
         *out_hi = 0u;
         if (out_owned_procs) *out_owned_procs = 0u;
         return;
     }
+    if (m->segment.const_pool && m->segment.const_size > 0u) {
+        entry_offs = collect_cpool_entry_offsets(
+            m->segment.const_pool, m->segment.const_size, &entry_count);
+    }
     aot_hash_u64(&lo, &hi, (uint64_t)m->native);
     aot_hash_u64(&lo, &hi, (uint64_t)m->segment.globals);
     aot_hash_u64(&lo, &hi, (uint64_t)m->segment.inst_size);
-    aot_hash_u64(&lo, &hi, (uint64_t)m->segment.const_size);
+    aot_hash_u64(&lo, &hi, (uint64_t)entry_count);
     if (m->segment.binary && m->segment.inst_size > 0u) {
-        aot_hash_bytes(&lo, &hi, m->segment.binary, m->segment.inst_size * sizeof(bin_code));
+        const bin_code *code = m->segment.binary;
+        size_t pc = 0u;
+        while (pc < m->segment.inst_size) {
+            unsigned int op = (unsigned int)code[pc].instruction.opcode;
+            size_t nops = (size_t)code[pc].instruction.no_ops;
+            const char *fmt = (op < OP_MAX_INSTRUCTIONS && g_op_info[op].fmt)
+                ? g_op_info[op].fmt : "";
+            aot_hash_u64(&lo, &hi, (uint64_t)op);
+            aot_hash_u64(&lo, &hi, (uint64_t)nops);
+            if (nops >= m->segment.inst_size - pc) break;
+            for (size_t k = 0u; k < nops; ++k) {
+                char fch = fmt[k];
+                const bin_code *cell = &code[pc + 1u + k];
+                if (fch == 'I') {
+                    aot_hash_u64(&lo, &hi, (uint64_t)cell->iconst);
+                } else if (fch == 'C') {
+                    aot_hash_u64(&lo, &hi, (uint64_t)(unsigned char)cell->cconst);
+                } else if (fch == 'S' || fch == 'B' || fch == 'D' || fch == 'F' || fch == 'P') {
+                    if (rx_graph_operand_kind((int)op, (unsigned int)k) != RX_GRAPH_OPERAND_NONE) {
+                        aot_hash_u64(&lo, &hi,
+                                     (cell->index == SIZE_MAX) ? UINT64_MAX : (uint64_t)cell->index);
+                    } else {
+                        uint32_t ord = (cell->index == SIZE_MAX)
+                            ? UINT32_MAX
+                            : cpool_entry_ordinal(entry_offs, entry_count, cell->index);
+                        aot_hash_u64(&lo, &hi, (uint64_t)ord);
+                    }
+                } else {
+                    aot_hash_u64(&lo, &hi,
+                                 (cell->index == SIZE_MAX) ? UINT64_MAX : (uint64_t)cell->index);
+                }
+            }
+            pc += nops + 1u;
+        }
     }
-    if (m->segment.const_pool && m->segment.const_size > 0u) {
-        aot_hash_const_pool(&lo, &hi, m->segment.const_pool, m->segment.const_size, m->native);
+    if (m->segment.const_pool && entry_count > 0u && entry_offs) {
+        aot_hash_const_pool(&lo, &hi, m->segment.const_pool, m->segment.const_size,
+                            m->native, entry_offs, entry_count);
     }
+    free(entry_offs);
     if (!m->native && m->procedures) {
         for (size_t pi = 0; pi < m->procedure_count; ++pi) {
             const proc_runtime *pe = &m->procedures[pi];
@@ -6537,10 +6666,11 @@ rxvm_jit_auto_state *rxvm_jit_auto_create(struct rxvm_context *ctx,
         snprintf(st->cache_dir_buf, sizeof(st->cache_dir_buf), "%s", cache_env);
         st->cache_dir = st->cache_dir_buf;
     } else {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__EMSCRIPTEN__) || defined(__wasi__) || defined(CREXX_VM_SINGLE_THREADED)
         const char *tmp_base = getenv("TEMP");
         if (!tmp_base || !*tmp_base) tmp_base = getenv("TMP");
-        if (!tmp_base || !*tmp_base) tmp_base = ".";
+        if (!tmp_base || !*tmp_base) tmp_base = getenv("TMPDIR");
+        if (!tmp_base || !*tmp_base) tmp_base = "/tmp";
         size_t tlen = strlen(tmp_base);
         while (tlen > 1 && (tmp_base[tlen - 1] == '/' || tmp_base[tlen - 1] == '\\')) tlen--;
         snprintf(st->cache_dir_buf, sizeof(st->cache_dir_buf),
