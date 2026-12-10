@@ -9,7 +9,7 @@ import rxfnsb
 
 /** Load a model or view and index its transitive model dependencies.
  * @param path Root model or view
- * @param views Additional view paths available to the views query
+ * @param views Additional view paths available to the views and evidence queries
  * @return The resolved model, with source diagnostics when resolution fails */
 load: procedure = .shared_model
   arg path = .string, views = .string[]
@@ -63,6 +63,7 @@ shared_model: class
   _mapping = .data..StringTreeMap
   _intent = .string[]
   _summaries = .string[]
+  _summary_marks = .data..StringTreeMap
 
   *: factory
     _file_slots = .data..StringTreeMap()
@@ -75,6 +76,7 @@ shared_model: class
     _origins = .data..StringTreeMap()
     _order = .data..StringTreeMap()
     _mapping = .data..StringTreeMap()
+    _summary_marks = .data..StringTreeMap()
     _metadata = "{}"
     return
 
@@ -709,8 +711,8 @@ shared_model: class
       slot = index_of(_type_ids.get(wanted))
       direction = "directed"
       if slot > 0 then direction = _type_direction[slot]
-      summary = inventory.evidence(_id[sender], _id[receiver], wanted, direction)
-      if summary == "" then do
+      group = inventory.matching_group(_id[sender], _id[receiver], wanted, direction)
+      if group = 0 then do
         call issue("D10_SUMMARY_NO_EVIDENCE", row, "", "one or more matching model relationships", ,
           "Check the direction, relationship type and shown endpoints", "Summary " || id || " has no matching relationship")
         iterate
@@ -720,7 +722,15 @@ shared_model: class
         ',"from":' || jq(_id[sender]) || ',"to":' || jq(_id[receiver]) || ,
         ',"label":' || jq(row.field("label")) || ',"desc":' || jq(row.field("desc")) || ,
         ',"detail":' || jq(row.field("detail")) || ',"fields":' || row_fields(row, "", 0) || ,
-        ',"field_sources":' || row_fields(row, "", 1) || ',"source":' || row_span(row, "") || summary || '}'
+        ',"field_sources":' || row_fields(row, "", 1) || ',"source":' || row_span(row, "") || inventory.evidence(group) || '}'
+      mark = view_mark(id, "summary", row.field("label"), row_span(row, ""), sender, receiver)
+      members = inventory.member_slots(group)
+      do j = 1 to members[0]
+        key = members[j] as .string
+        marks = _summary_marks.get(key)
+        if marks \== "" then marks = marks || ","
+        call _summary_marks.put(key, marks || mark)
+      end
     end
     return
 
@@ -867,13 +877,12 @@ shared_model: class
     type = type_for(slot)
     structure = structure_for(slot)
     shape = type
-    label = row.field("label")
-    if structure == "node" & \row.has("label") then label = row.id()
     description = row.field("desc")
     detail = row.field("detail")
     fields = "{}"
     spans = "{}"
     selection_source = "null"
+    selection = .diagram_v2_syntax..source_declaration
     if selected then do
       mapped = _mapping.get(type)
       if mapped \== "" then shape = mapped
@@ -882,13 +891,13 @@ shared_model: class
       selection = _selection[slot]
       if initialized(selection) then do
         selection_source = row_span(selection, "")
-        if selection.has("label") then label = selection.field("label")
         if selection.has("desc") then description = selection.field("desc")
         if selection.has("detail") then detail = selection.field("detail")
       end
       fields = presentation_fields(presentation, selection, 0)
       spans = presentation_fields(presentation, selection, 1)
     end
+    label = projected_label(row, selection, structure)
     payload = '{"id":' || jq(id) || ',"type":' || jq(type) || ',"meta":' || jq(structure) || ,
       ',"shape":' || jq(shape) || ',"label":' || jq(label) || ',"desc":' || jq(description) || ,
       ',"detail":' || jq(detail) || ',"fields":' || fields || ',"field_sources":' || spans || ,
@@ -1039,6 +1048,90 @@ shared_model: class
     arg slot = .int
     return '{"id":' || jq(_view) || ',"path":' || jq(_root) || ',"item":' || jq(_id[slot]) || '}'
 
+  /** Compare the requested declarations across the root graph and supplied views.
+   * @param ids Fact IDs or aliases in the root model or view
+   * @return JSON with the origin of each fact and its marks and status per view */
+  view_evidence: method = .string
+    arg ids = .string[]
+    failed = evidence_diagnostics(1)
+    if failed \== "[]" then return '{"diagnostics":' || failed || '}'
+    if ids[0] = 0 then return query_error("D10_VIEW_EVIDENCE_IDS", "view-evidence", "one or more declared model IDs")
+    if _kind == "model" & _views[0] = 0 then
+      return query_error("D10_VIEW_EVIDENCE_VIEWS", "view-evidence", "at least one candidate graph view file")
+
+    targets = .string[]
+    keys = .string[]
+    i = .int
+    do i = 1 to ids[0]
+      requested = ids[i]
+      slot = index_of(_ids.get(requested))
+      if slot = 0 then return query_error("D10_QUERY_ID", requested, "declared model ID")
+      row = _row[slot]
+      keys[i] = origin_key(row)
+      targets[i] = '{"id":' || jq(requested) || ',"type":' || jq(type_for(slot)) || ',"source":' || row_span(row, "") || '}'
+    end
+
+    result = .string[]
+    checked = .data..StringTreeMap()
+    no_views = .string[]
+    if _kind == "graph" then do
+      result[1] = evidence_view(ids, keys)
+      call checked.put(_root, "yes")
+    end
+    do i = 1 to _views[0]
+      path = absolute_path(_views[i])
+      if checked.containsKey(path) then iterate
+      call checked.put(path, "yes")
+      candidate = load(path, no_views)
+      failed = candidate.evidence_diagnostics(0)
+      if failed \== "[]" then return '{"diagnostics":' || failed || '}'
+      result[result[0] + 1] = candidate.evidence_view(ids, keys)
+    end
+    return envelope() || ',"targets":' || jarray(targets) || ',"views":' || jarray(result) || '}'
+
+  evidence_diagnostics: method = .string
+    arg allow_model = .int
+    if _docs[0] = 0 then return diagnostics()
+    source = _docs[1]
+    if source.diagnostic_count() > 0 then return diagnostics()
+    if source.route() == "model" & (_kind == "graph" | (_kind == "model" & allow_model)) then return diagnostics()
+    expected = "a shared diagram 2 graph view"
+    if allow_model then expected = "a model 2 file or a shared diagram 2 graph view"
+    diagnostic = .diagram_v2_syntax..source_diagnostic("D10_VIEW_EVIDENCE_KIND", _root, source.header_line(), 1, 1, ,
+      _kind, expected, "Supply " || expected, "View evidence requires " || expected)
+    return '[' || diagnostic.json() || ']'
+
+  evidence_view: method = .string
+    arg ids = .string[], keys = .string[]
+    items = .string[]
+    do i = 1 to ids[0]
+      slot = index_of(_origins.get(keys[i]))
+      status = "absent"
+      marks = _summary_marks.get(slot as .string)
+      if marks \== "" then status = "summarized"
+      if visible(slot) then do
+        status = "visible"
+        row = _row[slot]
+        selection = _selection[slot]
+        structure = structure_for(slot)
+        label = projected_label(row, selection, structure)
+        if \initialized(selection) then selection = row
+        kind = "relationship"
+        if structure == "node" then kind = "node"
+        mark = view_mark(_id[slot], kind, label, row_span(selection, ""), _from[slot], _to[slot])
+        if marks \== "" then mark = mark || "," || marks
+        marks = mark
+      end
+      items[i] = '{"id":' || jq(ids[i]) || ',"status":' || jq(status) || ',"marks":[' || marks || ']}'
+    end
+    return '{"id":' || jq(_view) || ',"path":' || jq(_root) || ',"metadata":' || _metadata || ',"items":' || jarray(items) || '}'
+
+  view_mark: method = .string
+    arg id = .string, kind = .string, label = .string, source = .string, sender = .int, receiver = .int
+    mark = '{"id":' || jq(id) || ',"kind":' || jq(kind) || ',"label":' || jq(label) || ',"source":' || source
+    if kind \== "node" then mark = mark || ',"from":' || jq(_id[sender]) || ',"to":' || jq(_id[receiver])
+    return mark || '}'
+
   query_between: method = .string
     arg first = .int, second = .int, depth = .string
     i = .int
@@ -1133,7 +1226,7 @@ shared_model: class
           direction = "forward"
           if a \= first then direction = "reverse"
         end
-        call groups.add(from_id, to_id, type_for(edge), direction, jq(_id[edge]), member)
+        call groups.add(from_id, to_id, type_for(edge), direction, jq(_id[edge]), member, edge)
       end
     end
     return groups
@@ -1147,6 +1240,10 @@ relationship_groups: class
   _count = .int[]
   _ids = .string[]
   _members = .string[]
+  _first_member = .int[]
+  _last_member = .int[]
+  _next_member = .int[]
+  _member_edge = .int[]
   _direct = .string[]
   _internal = .string[]
   _outside = .string[]
@@ -1173,9 +1270,12 @@ relationship_groups: class
     _outside[_outside[0] + 1] = member
 
   add: method
-    arg sender = .string, receiver = .string, type = .string, direction = .string, id = .string, member = .string
+    arg sender = .string, receiver = .string, type = .string, direction = .string, id = .string, member = .string, edge = .int
     key = sender || " " || receiver || " " || type
     slot = index_of(_index.get(key))
+    member_index = _member_edge[0] + 1
+    _member_edge[member_index] = edge
+    _next_member[member_index] = 0
     if slot = 0 then do
       slot = _from[0] + 1
       _from[slot] = sender
@@ -1185,22 +1285,37 @@ relationship_groups: class
       _count[slot] = 1
       _ids[slot] = id
       _members[slot] = member
+      _first_member[slot] = member_index
       call _index.put(key, slot as .string)
     end
     else do
       _count[slot] = _count[slot] + 1
       _ids[slot] = _ids[slot] || "," || id
       _members[slot] = _members[slot] || "," || member
+      _next_member[_last_member[slot]] = member_index
     end
+    _last_member[slot] = member_index
     return
 
-  evidence: method = .string
+  matching_group: method = .int
     arg sender = .string, receiver = .string, type = .string, direction = .string
     key = sender || " " || receiver || " " || type
     if direction == "symmetric" & sender > receiver then key = receiver || " " || sender || " " || type
-    slot = index_of(_index.get(key))
-    if slot = 0 then return ""
+    return index_of(_index.get(key))
+
+  evidence: method = .string
+    arg slot = .int
     return ',"members":[' || _ids[slot] || '],"evidence":[' || _members[slot] || ']'
+
+  member_slots: method = .int[]
+    arg slot = .int
+    result = .int[]
+    member_index = _first_member[slot]
+    do while member_index > 0
+      result[result[0] + 1] = _member_edge[member_index]
+      member_index = _next_member[member_index]
+    end
+    return result
 
   json: method = .string
     entries = .string[]
@@ -1276,6 +1391,14 @@ row_fields: procedure = .string
     out = out || jq(name) || ":" || value
   end
   return out || "}"
+
+projected_label: procedure = .string
+  arg row = .diagram_v2_syntax..source_declaration, selection = .diagram_v2_syntax..source_declaration, structure = .string
+  if initialized(selection) then do
+    if selection.has("label") then return selection.field("label")
+  end
+  if structure == "node" & \row.has("label") then return row.id()
+  return row.field("label")
 
 presentation_fields: procedure = .string
   arg inline = .diagram_v2_syntax..source_declaration, selected = .diagram_v2_syntax..source_declaration, spans = .int

@@ -209,8 +209,9 @@ chosen edit improved the answer to the original question.
    the review guide for that notation. On a shared model, `model FILE --projection`
    lists the visible objects, relationships, source locations and overrides.
    `query FILE between A B` identifies the relationships represented by a
-   summary arrow, including their direction and endpoints. The agent decides
-   which of those facts the reader needs to see.
+   summary arrow, including their direction and endpoints. Choose the facts
+   the reader needs, then use `view-evidence` to compare their marks across
+   the supplied shared graph views.
 2. **Read the composition, then inspect the details.** `check` validates the
    source. `draw` writes the SVG, matching geometry, brief, reading profile
    and, for a v2 view, the placed DSL. Read the unannotated figure at its
@@ -241,17 +242,19 @@ chosen edit improved the answer to the original question.
   neither picks a priority route nor checks that the answering component
   is visible. [Overview](examples/astronomy-shop/shared/overview.diagram) ·
   [Detail](examples/astronomy-shop/shared/detail.diagram)
-- **The agent has to connect a finding to its source.** The projection
-  already supplies source locations and summary members. The inspector
-  reports on rendered marks. Today the caller joins those IDs and decides
-  whether to change the shared fact, the view selection or its placement.
-  View lookup is scoped to supplied files. From the Shop source directory,
+- **The agent chooses which facts matter.** From the Shop source directory,
   the first command below identifies `publisher` as the source of `emit`.
-  The second finds the view that actually shows that component.
+  The second returns the answering marks and their source locations for the
+  candidate views. In the overview, `emit` is summarized by `order-events`
+  and `publisher` is absent. In the detail, both have direct marks. For a
+  service-level question the overview can be preferable because it shows
+  Checkout itself. Check the wording as well as the IDs. Both arrows say
+  “Publishes order”. The reader gets the word “completed” from the question.
 
   ```sh
   crexx-diagram query overview.diagram between checkout kafka
-  crexx-diagram query overview.diagram views publisher --view-file detail.diagram
+  crexx-diagram view-evidence overview.diagram publisher emit kafka --view-file detail.diagram \
+    --question "Which component publishes the completed order to Kafka?"
   ```
 
 - **Different edits have different routes back to source.** On a v2 shared
@@ -264,12 +267,9 @@ chosen edit improved the answer to the original question.
   v2 view. [Authoring and replay](examples/authoring.md#named-fields-and-shared-models) ·
   [Inspector and edit commands](#inspecting-and-improving-a-new-drawing)
 
-The next STEP11 increment should let an agent name the model IDs that answer
-the reader's question and see which are visible, represented by a summary
-or absent in each supplied view. For the Shop question, it should be possible
-to follow `order-events` to `emit` and choose the detail before trying a
-placement edit. AC36 still requires a fresh agent to make that choice and
-an independent reader to trace the result.
+AC36 still needs one complete trial from view choice through an inspector-led
+source edit, equal-width comparison and recovery after a rejected edit, with
+an independent reader checking the primary and competing paths.
 
 ### STEP12 · Output formats and Canvas
 
@@ -2460,6 +2460,13 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       [walkthrough](#how-an-agent-reviews-a-drawing-today) follows the Shop
       overview into its detail and identifies the gaps between inspection,
       source edits and verification of the reader's answer.
+    - **STEP11.2 · View evidence comparison, done in the local component (AC36).**
+      Given the reader's question and agent-selected model IDs, distinguish a
+      directly visible mark, a relationship carried by a summary arrow and
+      an absent fact. Match declarations across import aliases and identify
+      the marks and source locations to inspect. Check the Shop overview and
+      detail against their drawn marks, including an unrelated same-spelling
+      ID and an unknown ID. The agent retains the choice of view.
 12. **STEP12 — Planned output targets (AC37).** Use the shared scene and
     the STEP11 inspection contract to evaluate PNG, PDF and Canvas. Select
     and qualify each backend against the same fixtures.

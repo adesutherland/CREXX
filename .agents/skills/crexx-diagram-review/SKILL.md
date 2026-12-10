@@ -10,7 +10,13 @@ For an existing source run `crexx-diagram brief --source FILE`. Follow its `revi
 For a v2 shared-model view, run `crexx-diagram model FILE --projection` to see
 the selections and local overrides. Use `query FILE between A B` for the
 relationships behind a collapsed boundary. Choose summaries using the reading
-question and the member IDs. After drawing, inspect `diagram.placed` for actual
+question and the member IDs. Before adjusting placement, choose the model
+node and relationship IDs the reader needs. Run
+`crexx-diagram view-evidence VIEW ID... --view-file OTHER --question "..."`.
+Compare the direct marks and summary arrows across the supplied views. A
+summary can answer a question about a transfer while concealing the component
+that makes it. Follow the returned mark IDs into the drawing at publication
+width. After drawing, inspect `diagram.placed` for actual
 positions and authored requests. Use `place-edit` with that drawing to nudge
 or adopt an axis in the view, then redraw and compare at the same width.
 

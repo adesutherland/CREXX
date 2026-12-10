@@ -130,7 +130,7 @@ def check(source):
     return {"source": str(source), "syntax": "valid", "version": 2}
 
 
-def view_info(source, model):
+def shared_brief(source, model, *, purpose=None, audience=None, kind=None, geometry=None, view=None):
     import diagram_uml
 
     info = diagram_uml.source_info(source)
@@ -142,19 +142,23 @@ def view_info(source, model):
     questions = info.get("reading_questions", [])
     if metadata.get("question"):
         info["reading_questions"] = list(dict.fromkeys([metadata["question"], *questions]))
-    return info
+    context = diagram_uml.brief(purpose or info.get("purpose"), audience or info.get("audience"),
+                                kind or info["kind"], geometry, info, view)
+    if model["kind"] == "graph":
+        context["evidence_command"] = "crexx-diagram view-evidence --help"
+        context["selection_questions"].append("Which candidate view directly shows the model IDs needed to answer the reader?")
+    return context
 
 
 def source_brief(source, *, purpose=None, audience=None, kind=None, geometry=None, view=None):
     import diagram_language
     import diagram_uml
 
-    if diagram_language.route(source) == "notation":
-        with notation_source(source) as (lowered, _references):
-            info = diagram_uml.source_info(lowered)
-    else:
-        model = model_response(source, "projection")
-        info = view_info(source, model)
+    if diagram_language.route(source) != "notation":
+        return shared_brief(source, model_response(source, "projection"), purpose=purpose,
+                            audience=audience, kind=kind, geometry=geometry, view=view)
+    with notation_source(source) as (lowered, _references):
+        info = diagram_uml.source_info(lowered)
     return diagram_uml.brief(purpose or info.get("purpose"), audience or info.get("audience"),
                              kind or info["kind"], geometry, info, view)
 
@@ -183,9 +187,7 @@ def draw(source, output, *, purpose=None, audience=None, view=None, mode="reflow
             result = diagram_placement.draw(model, dest, mode=mode, placed=placed)
             references = model["dependencies"]
             geometry = read_json(dest / "diagram.json")
-            info = view_info(source, model)
-            context = diagram_uml.brief(purpose or info.get("purpose"), audience or info.get("audience"),
-                                        model["kind"], geometry, info)
+            context = shared_brief(source, model, purpose=purpose, audience=audience, geometry=geometry)
             write_json(dest / "brief.json", context)
             profile = read_json(runtime_path(None, "DIAGRAM_UML_IMAGE_DIR") / "profiles/reading-graph.json")
             profile.update(id="shared-graph", notation="graph",
@@ -220,6 +222,24 @@ def bind(commands):
                        help="Additional view to search for membership (repeatable)")
     query.set_defaults(handler=lambda a: model_response(a.source, "query", a.operation, a.id, a.other,
                                                         a.depth, *(p.resolve() for p in a.view_file)))
+
+    evidence = commands.add_parser("view-evidence",
+        help="See which shared graph views expose the facts needed for a reading question.",
+        description="For each supplied view, identify direct marks, summary arrows and absent model facts.")
+    evidence.add_argument("source", type=Path, help="Version 2 model or first shared graph view defining the IDs")
+    evidence.add_argument("ids", nargs="+", metavar="ID", help="Model node or relationship that the reader needs")
+    evidence.add_argument("--view-file", type=Path, action="append", default=[], metavar="FILE",
+                          help="Candidate shared graph view (repeatable, required with a model source)")
+    evidence.add_argument("--question", help="Reader's question to carry alongside the evidence")
+
+    def view_evidence(args):
+        report = model_response(args.source, "view-evidence", str(len(args.ids)), *args.ids,
+                                *(path.resolve() for path in args.view_file))
+        if args.question is not None:
+            report["question"] = args.question
+        return report
+
+    evidence.set_defaults(handler=view_evidence)
 
     replay = commands.add_parser("placed-replay", help="Replay measured geometry from a placed DSL file.")
     replay.add_argument("placed", type=Path)

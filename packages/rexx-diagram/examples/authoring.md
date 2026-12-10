@@ -57,6 +57,8 @@ shop=examples/astronomy-shop/shared
 "$tool" check "$shop/overview.diagram"
 "$tool" model "$shop/overview.diagram" --projection
 "$tool" query "$shop/overview.diagram" between checkout kafka
+"$tool" view-evidence "$shop/overview.diagram" publisher emit kafka \
+  --view-file "$shop/detail.diagram" --question "Which component publishes the completed order to Kafka?"
 "$tool" draw "$shop/overview.diagram" overview
 "$tool" draw "$shop/detail.diagram" detail
 "$tool" placed-replay detail/diagram.placed detail-replayed
@@ -71,14 +73,36 @@ options levelb
 import diagram_model
 
 extra_views = .string[]
+extra_views[1] = "examples/astronomy-shop/shared/detail.diagram"
 shop = diagram_model..load("examples/astronomy-shop/shared/overview.diagram", extra_views)
 say shop.projection()
 say shop.query("between", "checkout", "kafka", "descendants")
+needed = .string[]
+needed[1] = "publisher"
+needed[2] = "emit"
+say shop.view_evidence(needed)
 ```
 
 The query returns the underlying relationship IDs. Follow `emit` into the
 detail to find its actual source. Use `query ... children checkout` to inspect
 the hierarchy or `query ... analysis` to review which details the view exposes.
+
+For `view-evidence`, choose the required fact IDs from the starting view or
+model. A starting view counts as the first candidate. With a model file,
+supply at least one `--view-file`. The optional question records why the
+caller selected those IDs. Each entry in a candidate's `items` gives the
+requested fact, its status and the marks that represent it.
+
+| Status | Evidence to inspect |
+| --- | --- |
+| `visible` | A mark directly represents the fact. Use its view-local ID and label in the drawing. Any summary arrows carrying the same relationship are also listed. |
+| `summarized` | One or more summary arrows explicitly include this relationship. Each names its displayed endpoints and the source of the summary. |
+| `absent` | The view has no mark for this fact. An enclosing box or a summary's hidden endpoint does not give a component a visible mark. |
+
+The top-level `targets` identify the model declarations. A mark's `source`
+identifies its authoring location. This is a comparison of version 2 shared
+graph projections. Use `draw` and `assess` to check whether the marks can be
+read at the intended size; supplying another view file only compares it.
 
 To try a position, copy the inputs and render that copy first. The following edit takes its starting coordinate from the
 measured drawing. It fixes the publisher's new x coordinate in that view.

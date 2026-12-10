@@ -78,6 +78,11 @@ links type=calls
     assert {n["id"]: n["label"] for n in projection["nodes"]}["a1"] == "Local label"
     summary, = projection["relationships"]
     assert summary["members"] == ["deep-call", "model-direct"], summary
+    comparison = run(tool, "view-evidence", overview, "deep-call", "model-direct", "call-one", "call-back")
+    items = comparison["views"][0]["items"]
+    assert [(item["id"], item["status"], [mark["id"] for mark in item["marks"]]) for item in items] == [
+        ("deep-call", "summarized", ["crossing"]), ("model-direct", "summarized", ["crossing"]),
+        ("call-one", "absent", []), ("call-back", "absent", [])]
     assert [m["origin"] for m in summary["evidence"]] == ["detail", "direct"]
     deep, direct = summary["evidence"]
     assert (deep["from_role"], deep["to_role"], deep["criticality"]) == ("client", "server", "high")
