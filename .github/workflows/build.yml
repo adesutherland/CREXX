@@ -196,9 +196,6 @@ jobs:
                 "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/clang+llvm-18.1.8-x86_64-pc-windows-msvc.tar.xz"
               7z x "$archive" -so | 7z x -aoa -si -ttar -o"$llvm_root" >/dev/null
               rm -f "$archive"
-              # LLVM 18.1.8 Windows prebuilts hardcode the release builder's VS path for diaguids.lib;
-              # normalize it to bare diaguids.lib (resolved via LIB from msvc-dev-cmd).
-              python -c "import pathlib, re; p = pathlib.Path(r'$llvm_cmake/LLVMExports.cmake'); p.write_text(re.sub(r'[A-Za-z]:/[^;\"]*?/diaguids\.lib', 'diaguids.lib', p.read_text()))"
             fi
             echo "CREXX_CI_LLVM_DIR=$llvm_cmake" >> "$GITHUB_ENV"
             echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_cmake" >> "$GITHUB_ENV"

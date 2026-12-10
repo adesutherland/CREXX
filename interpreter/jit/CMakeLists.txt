@@ -124,15 +124,28 @@ set(CREXX_LLVM_HAS_WASM32 "${_rxvm_jit_has_wasm32}"
     CACHE INTERNAL "Whether rxvm_jit_orc includes LLVM WebAssembly target codegen" FORCE)
 
 if(_rxvm_jit_use_static_llvm)
-    # Official LLVM Windows MSVC prebuilts can embed the release builder's absolute
-    # Visual Studio DIA SDK path for diaguids.lib; normalize missing paths to bare diaguids.lib.
+    # LLVM's MSVC package can embed the release builder's DIA SDK path.
+    # Find the target architecture's library in the active Visual Studio installation.
     if(MSVC AND TARGET LLVMDebugInfoPDB)
         get_target_property(_llvm_pdb_iface LLVMDebugInfoPDB INTERFACE_LINK_LIBRARIES)
         if(_llvm_pdb_iface)
             set(_llvm_pdb_fixed)
             foreach(_dep IN LISTS _llvm_pdb_iface)
-                if(_dep MATCHES "[/\\\\]diaguids\\.lib$" AND NOT EXISTS "${_dep}")
-                    list(APPEND _llvm_pdb_fixed "diaguids.lib")
+                if(_dep MATCHES "(^|[/\\\\])diaguids\\.lib$" AND NOT EXISTS "${_dep}")
+                    string(TOLOWER "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}" _dia_arch)
+                    if(_dia_arch MATCHES "^arm")
+                        set(_dia_libdir "lib/${_dia_arch}")
+                    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+                        set(_dia_libdir "lib/amd64")
+                    else()
+                        set(_dia_libdir "lib")
+                    endif()
+                    find_library(CREXX_DIA_GUIDS_LIBRARY NAMES diaguids
+                        HINTS "$ENV{VSINSTALLDIR}/DIA SDK/${_dia_libdir}"
+                              "${CMAKE_GENERATOR_INSTANCE}/DIA SDK/${_dia_libdir}"
+                              ENV LIB
+                        REQUIRED)
+                    list(APPEND _llvm_pdb_fixed "${CREXX_DIA_GUIDS_LIBRARY}")
                 else()
                     list(APPEND _llvm_pdb_fixed "${_dep}")
                 endif()
