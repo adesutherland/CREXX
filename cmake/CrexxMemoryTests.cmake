@@ -66,6 +66,11 @@ add_test(NAME memory_san008_import_bounds
 set_tests_properties(memory_san008_import_bounds PROPERTIES
     LABELS "sanitizer;memory;compiler;san-008" TIMEOUT 300
     CREXX_PREP_TARGETS "rxc;memory_tool_fixtures;library;compiler_exit_bin")
+if(CREXX_QA_AUDIT_NATIVE_SOURCES AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+        AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$" AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    # Four import formats each run six instrumented compiler processes in series.
+    set_tests_properties(memory_san008_import_bounds PROPERTIES TIMEOUT 1200)
+endif()
 crexx_label_smoke_tests(memory_compiler_lifecycle memory_classic_compiler_lifecycle
     memory_assembler_lifecycle memory_linker_lifecycle memory_san008_import_bounds
     memory_disassembler_lifecycle memory_precomp_lifecycle)

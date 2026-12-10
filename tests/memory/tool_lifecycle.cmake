@@ -11,7 +11,7 @@ function(memory_call expected artifact)
         file(REMOVE "${WORK}/${artifact}")
     endif()
     execute_process(COMMAND "${TOOL}" ${ARGN} WORKING_DIRECTORY "${WORK}"
-        RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+        TIMEOUT 300 RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
     # Expected tool errors must never consume a sanitizer diagnostic as success.
     set(diagnostic "${out}\n${err}")
     if(diagnostic MATCHES "(ERROR|SUMMARY): (AddressSanitizer|LeakSanitizer):|AddressSanitizer:|LeakSanitizer has encountered a fatal error")
