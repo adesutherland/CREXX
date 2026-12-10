@@ -24,6 +24,83 @@ source), `sequence 1` selects a sequence, and `uml 1 KIND` selects one of the
 twelve structural or behavioral readers. The explicit kind also works with a
 generic `.uml` filename.
 
+## Named fields and shared models
+
+Use `crexx-diagram guide syntax KIND --version 2` for the fields and defaults
+of a particular kind. Add `--example` to obtain source you can draw or
+`--json` for machine-readable help. To migrate a v1 file, run
+`crexx-diagram convert old.diagram > new.diagram` and keep its file-relative
+dependencies available at the new location. Conversion retains exact v1
+placements through explicit pins.
+
+Version 2 accepts named fields in any order. Use double quotes for labels and
+descriptions containing spaces. Inside double quotes, escape a quote with
+`\"` and a backslash with `\\`. In a graph view, `x=` and `y=` request soft
+positions in world points. To fix one axis, write `pin kafka y=222`. The
+other axis stays available for automatic positioning. A version 1 file
+continues to use its original positional syntax and literal quote rules.
+
+The [shared Shop model](astronomy-shop/shared/shop.model) gives stable IDs to
+Checkout, its two components, Kafka and their relationships. A declared
+`type publishes meta=relationship` lets an agent recognise the relationship
+and read its definition. The [overview](astronomy-shop/shared/overview.diagram)
+selects two boxes and requests one derived publication arrow. The
+[drill-down](astronomy-shop/shared/detail.diagram) selects the publisher
+and the real `emit` relationship. Each view can override a description,
+choose ports or set its own pins. An edit to a shared fact reaches both.
+
+From the package directory, use the configured tool and a fresh output directory.
+
+```sh
+tool=cmake-build-debug/bin/crexx-diagram
+shop=examples/astronomy-shop/shared
+"$tool" check "$shop/overview.diagram"
+"$tool" model "$shop/overview.diagram" --projection
+"$tool" query "$shop/overview.diagram" between checkout kafka
+"$tool" draw "$shop/overview.diagram" overview
+"$tool" draw "$shop/detail.diagram" detail
+"$tool" placed-replay detail/diagram.placed detail-replayed
+```
+
+Rexx consumers can keep a loaded model and reuse its indexes across queries.
+The methods return JSON objects with the same fields as the CLI. Inspect the
+`diagnostics` array before using the result.
+
+```rexx
+options levelb
+import diagram_model
+
+extra_views = .string[]
+shop = diagram_model..load("examples/astronomy-shop/shared/overview.diagram", extra_views)
+say shop.projection()
+say shop.query("between", "checkout", "kafka", "descendants")
+```
+
+The query returns the underlying relationship IDs. Follow `emit` into the
+detail to find its actual source. Use `query ... children checkout` to inspect
+the hierarchy or `query ... analysis` to review which details the view exposes.
+
+To try a position, copy the inputs and render that copy first. The following edit takes its starting coordinate from the
+measured drawing. It fixes the publisher's new x coordinate in that view.
+The earlier drawing remains available for comparison.
+
+```sh
+cp -R "$shop" shop-edit
+"$tool" draw shop-edit/detail.diagram edit-start
+"$tool" place-edit shop-edit/detail.diagram edit-start/diagram.placed nudge publisher --dx 30 --pin
+"$tool" draw shop-edit/detail.diagram detail-adjusted
+```
+
+Use `adopt publisher --axis y --pin` in place of the nudge to adopt just the
+measured y coordinate. A changed source or model makes an earlier drawing
+stale for edits. Reroute using `draw SOURCE OUT --layout reroute --placed FILE`
+to preserve measured positions. Ordinary reflow computes a fresh layout
+from the authored pins and preferences. Standalone v2 notations also export
+their measured scene. Their own semantic fields control edits to dates,
+sequence order and other meaningful positions. Shared-model drawing and
+placement edits currently target generic graph views. A strict notation
+projection can be queried for its selections and checked for type mappings.
+
 ## Source conventions
 
 - Save UTF-8 text with LF or CRLF endings. Write one declaration per line. All

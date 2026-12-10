@@ -1,0 +1,268 @@
+/** Translate between named notation and the established positional readers. */
+options levelb
+namespace diagram_v2_conversion expose convert_v1 lower_v2 lower_with_spans
+import diagram_syntax
+import diagram_v2_schema
+import diagram_v2_syntax
+import rxfnsb
+import rxjson
+
+/** Keep every physical comment and every literal v1 caption. Geometry written
+ * as fixed top-left v1 coordinates is represented by explicit v2 pins. */
+convert_v1: procedure = .string
+  arg path = .string, expose error = .string
+  declarations = diagram_syntax..parse_file(path, error)
+  if error \== "" then return ""
+  line_number = 1
+  records = diagram_syntax..read_records(path, line_number)
+  header = declarations.field(1, 1)
+  kind = declarations.field(1, 3)
+  if header == "sequence" then kind = "sequence"
+  if kind == "" then do
+    kind = "graph"
+    if right(path, 8) == ".objects" then kind = "object"
+  end
+  automatic = 0
+  if declarations.count() >= 2 then automatic = declarations.field(2, 1) == "layout" & declarations.field(2, 2) == "auto"
+  result = ""
+  line = 1
+  order = 0
+  do number = 1 to declarations.count()
+    do while line < declarations.line(number)
+      result = result || records[line] || "0a"x
+      line = line + 1
+    end
+    if number = 1 then result = result || "diagram 2" kind || "0a"x
+    else do
+      keyword = declarations.field(number, 1)
+      spec = diagram_v2_schema..notation_fields(kind, keyword, automatic)
+      if spec == "" then do
+        error = path || ":" || line || ":1: no named notation mapping for" keyword
+        return ""
+      end
+      statement = keyword
+      pin = ""
+      id = ""
+      do index = 1 to words(spec)
+        if index + 1 > declarations.size(number) then leave
+        descriptor = word(spec, index)
+        name = diagram_v2_schema..spec_name(descriptor)
+        type = diagram_v2_schema..spec_type(descriptor)
+        role = diagram_v2_schema..spec_role(descriptor)
+        value = declarations.field(number, index + 1)
+        if type == "text" | type == "id-list" then value = declarations.caption(number, index + 1)
+        select
+          when role == "id" then do
+            id = value
+            statement = statement encode(value, type)
+          end
+          when role == "pin" then pin = pin name || "=" || value
+          otherwise statement = statement name || "=" || encode(value, type)
+        end
+      end
+      if kind == "sequence" & (keyword == "call" | keyword == "reply") then do
+        order = order + 1
+        statement = statement "order=" || order
+      end
+      result = result || statement || "0a"x
+      if pin \== "" then result = result || "pin" id || pin || "0a"x
+    end
+    line = line + 1
+  end
+  do while line <= records[0]
+    result = result || records[line] || "0a"x
+    line = line + 1
+  end
+  return result
+
+encode: procedure = .string
+  arg value = .string, type = .string
+  if type == "text" | type == "path" | type == "id-list" | left(value, 2) == "//" | ,
+      pos('"', value) > 0 | pos("=", value) > 0 then do
+    value = changestr("\", value, "\\")
+    value = changestr('"', value, '\"')
+    return '"' || value || '"'
+  end
+  return value
+
+/** Prepare the existing single-view renderer using the same declarations.
+ * Validate its complete field contract before dropping named syntax. */
+lower_v2: procedure = .string
+  arg document = .diagram_v2_syntax..source_document, expose problem = .diagram_v2_syntax..source_diagnostic
+  spans = .string[]
+  return lower_with_spans(document, problem, spans)
+
+/** Return one span record for every emitted v1 line. Token coordinates are
+ * in lowered source, with their original named field's line and columns. */
+lower_with_spans: procedure = .string
+  arg document = .diagram_v2_syntax..source_document, expose problem = .diagram_v2_syntax..source_diagnostic, ,
+    expose spans = .string[]
+  spans = .string[]
+  problem = .diagram_v2_syntax..source_diagnostic()
+  if document.diagnostic_count() > 0 then do
+    problem = document.diagnostic(1)
+    return ""
+  end
+  kind = document.kind()
+  automatic = document.automatic()
+  records = document.records()
+  result = ""
+  order = 0
+  next_row = 1
+  pins = .diagram_v2_syntax..source_declaration[]
+  consumed = .int[]
+  i = .int
+  slot = .int
+  descriptor = .string
+  pin = .diagram_v2_syntax..source_declaration
+  separate_pins = kind \== "graph" & kind \== "object"
+  if separate_pins then do i = 1 to document.count()
+    declaration = document.row(i)
+    if declaration.keyword() \== "pin" then iterate
+    if find_pin(pins, declaration.id()) > 0 then do
+      problem = row_error(declaration, "DUPLICATE_PIN", "duplicate pin for" declaration.id(), "one pin per positioned ID")
+      return ""
+    end
+    pins[pins[0] + 1] = declaration
+    consumed[consumed[0] + 1] = 0
+  end
+  do line = 1 to records[0]
+    tail = document.trailing_comment(line)
+    if line = document.header_line() then do
+      declaration_columns = .string[]
+      declaration_columns[1] = span("keyword", "diagram", 1, line, pos("diagram", records[line]), pos("diagram", records[line]) + 7)
+      kind_column = pos(kind, records[line])
+      declaration_columns[2] = span("kind", kind, 11, line, kind_column, kind_column + length(kind))
+      call emit result, spans, "diagram 1" kind, line_span(line, declaration_columns)
+      if tail \== "" then call emit result, spans, tail, "null"
+      iterate
+    end
+    row = .diagram_v2_syntax..source_declaration
+    if next_row <= document.count() then row = document.row(next_row)
+    if initialized(row) = 0 then do
+      call emit result, spans, records[line], "null"
+      iterate
+    end
+    if line \= row.line() then do
+      call emit result, spans, records[line], "null"
+      iterate
+    end
+    next_row = next_row + 1
+    keyword = row.keyword()
+    if separate_pins & keyword == "pin" then do
+      if tail \== "" then call emit result, spans, tail, "null"
+      iterate
+    end
+    spec = diagram_v2_schema..notation_fields(kind, keyword, automatic)
+    if spec == "" then do
+      problem = row_error(row, "UNSUPPORTED_NOTATION", keyword "is unavailable in this notation drawing", ,
+        "a " || kind || " notation declaration")
+      return ""
+    end
+    legacy_fields = ""
+    pin_at = 0
+    do slot = 1 to words(spec)
+      descriptor = word(spec, slot)
+      if diagram_v2_schema..spec_role(descriptor) == "pin" then do
+        if pin_at = 0 then pin_at = find_pin(pins, row.id())
+        if pin_at = 0 then do
+          problem = row_error(row, "MISSING_PIN", "supply exact x and y on pin" row.id(), "pin " || row.id() || " x=POINT y=POINT")
+          return ""
+        end
+        consumed[pin_at] = 1
+      end
+      else do
+        legacy_fields = strip(legacy_fields descriptor)
+      end
+    end
+    if kind == "sequence" & (keyword == "call" | keyword == "reply") then do
+      order = order + 1
+      legacy_fields = legacy_fields "?order:unsigned"
+      if row.has("order") then do
+        if row.field("order") as .int \= order then do
+          problem = .diagram_v2_syntax..source_diagnostic("SEQUENCE_ORDER", row.path(), line, row.field_column("order"), ,
+            row.field_end("order"), row.field("order"), order as .string, order as .string, ,
+            "message order must match the order of call and reply records")
+          return ""
+        end
+      end
+    end
+    problem = diagram_v2_syntax..validate_declaration(row, legacy_fields)
+    if problem.code() \== "" then return ""
+    statement = keyword
+    field_spans = .string[]
+    field_spans[1] = span("keyword", keyword, 1, line, row.column(), row.keyword_end())
+    origin_line = .int
+    origin_column = .int
+    origin_end = .int
+    do slot = 1 to words(spec)
+      descriptor = word(spec, slot)
+      field_name = diagram_v2_schema..spec_name(descriptor)
+      role = diagram_v2_schema..spec_role(descriptor)
+      type = diagram_v2_schema..spec_type(descriptor)
+      origin_line = line
+      select
+        when role == "id" then do
+          value = row.id()
+          origin_column = row.id_column()
+          origin_end = row.id_end()
+        end
+        when role == "pin" then do
+          pin = pins[pin_at]
+          value = pin.field(field_name)
+          origin_line = pin.line()
+          origin_column = pin.field_column(field_name)
+          origin_end = pin.field_end(field_name)
+        end
+        otherwise do
+          if row.has(field_name) = 0 then iterate
+          value = row.field(field_name)
+          origin_column = row.field_column(field_name)
+          origin_end = row.field_end(field_name)
+        end
+      end
+      if type \== "text" & type \== "id-list" & words(value) \= 1 then do
+        problem = row_error(row, "UNSUPPORTED_NOTATION_VALUE", field_name "contains whitespace in a positional field", "one word")
+        return ""
+      end
+      field_spans[field_spans[0] + 1] = span(field_name, value, length(statement) + 2, origin_line, origin_column, origin_end)
+      statement = statement value
+    end
+    call emit result, spans, statement, line_span(line, field_spans)
+    if tail \== "" then call emit result, spans, tail, "null"
+  end
+  do i = 1 to consumed[0]
+    if consumed[i] then iterate
+    pin = pins[i]
+    problem = row_error(pin, "UNKNOWN_PIN_TARGET", "no positioned declaration has ID" pin.id(), "the ID of a positioned declaration")
+    return ""
+  end
+  return result
+
+emit: procedure
+  arg expose result = .string, expose spans = .string[], text = .string, span_json = .string
+  result = result || text || "0a"x
+  spans[spans[0] + 1] = span_json
+
+line_span: procedure = .string
+  arg line = .int, fields = .string[]
+  return '{"line":' || line || ',"fields":' || jsonarray(fields) || '}'
+
+span: procedure = .string
+  arg name = .string, token = .string, lowered_column = .int, line = .int, source_column = .int, source_end = .int
+  return '{"field":' || jsonquote(name) || ',"token":' || jsonquote(token) || ',"column":' || lowered_column || ,
+    ',"end_column":' || (lowered_column + length(token)) || ',"origin":{"line":' || line || ',"column":' || source_column || ,
+    ',"end_column":' || source_end || '}}'
+
+find_pin: procedure = .int
+  arg pins = .diagram_v2_syntax..source_declaration[], id = .string
+  do i = 1 to pins[0]
+    pin = pins[i]
+    if pin.id() == id then return i
+  end
+  return 0
+
+row_error: procedure = .diagram_v2_syntax..source_diagnostic
+  arg row = .diagram_v2_syntax..source_declaration, code = .string, message = .string, expected = .string
+  return .diagram_v2_syntax..source_diagnostic(code, row.path(), row.line(), row.column(), row.keyword_end(), ,
+    row.keyword(), expected, "", message)

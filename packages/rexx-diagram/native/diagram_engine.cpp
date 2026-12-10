@@ -27,6 +27,7 @@ constexpr double arrow_extent = 10; // Contains either rotated marker and its st
 constexpr double span_label_size = 12;
 constexpr double span_label_lift = 6;
 constexpr double span_label_halo = 3;
+constexpr double dot_rank_separation = 54;
 constexpr double span_stroke_width_limit = 1000;
 constexpr double box_stroke_width = 1;
 constexpr std::size_t span_limit = 256;
@@ -818,6 +819,26 @@ std::vector<Agraph_t *> dot_clusters(Agraph_t *graph, const std::vector<Containe
     }
     return clusters;
 }
+double edge_label_width(std::string_view label) {
+    // Standard sans-serif ASCII advances in thousandths of an em. Include
+    // headroom for the browser's fallback metrics and wide Unicode glyphs.
+    static constexpr std::array<int, 95> advances{{
+        278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+        556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+        1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+        667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+        333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+        556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+    }};
+    double width = 0;
+    for (const unsigned char byte : label) {
+        if (byte >= 32 && byte <= 126) width += advances[byte - 32];
+        else if (byte >= 192) width += 1250;
+        else if (byte < 32) width += advances.front();
+    }
+    return 1.08 * width * span_label_size / 1000;
+}
+
 void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algorithm) {
     GraphvizCall call;
     call.context = gvContext();
@@ -827,7 +848,7 @@ void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algo
     if (!call.graph) fail(-4, "layout", "", "cannot create Graphviz graph");
     attribute(call.graph, "rankdir", "LR");
     attribute(call.graph, "nodesep", "0.5");
-    attribute(call.graph, "ranksep", "0.75");
+    attribute(call.graph, "ranksep", number(dot_rank_separation / 72));
     attribute(call.graph, "splines", "none");
     const bool neato = algorithm == "neato";
     if (neato) for (const auto &edge : input.edges)
@@ -889,9 +910,13 @@ void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algo
         auto *native_edge = agedge(call.graph, nodes[source], nodes[target], id.data(), 1);
         if (!native_edge)
             fail(-4, "layout", edge.id, "cannot create layout edge");
+        const double caption_room = edge.label.empty() ? 0 : edge_label_width(edge.label) + 2 * clearance;
         if (neato) {
             const auto &a = input.nodes[edge.source], &b = input.nodes[edge.target];
-            attribute(native_edge, "len", number((std::max(a.width, b.width) + std::max(a.height, b.height) + 96) / 72));
+            const auto minimum = std::max(a.width, b.width) + std::max(a.height, b.height) + 96;
+            attribute(native_edge, "len", number(std::max(minimum, (a.width + b.width) / 2 + caption_room) / 72));
+        } else if (caption_room > dot_rank_separation) {
+            attribute(native_edge, "minlen", number(std::ceil(caption_room / dot_rank_separation)));
         }
     }
     if (gvLayout(call.context, call.graph, algorithm.c_str()) != 0)
@@ -1206,7 +1231,7 @@ void route(Snapshot &snapshot, double ideal_distance) {
     for (const auto &[scope, edges] : groups)
         route_group(snapshot, scope.first, edges, scope.second, ideal_distance);
 }
-std::string xml(const std::string &text) {
+std::string xml(std::string_view text) {
     std::string result;
     for (char ch : text) {
         switch (ch) {
@@ -1449,6 +1474,78 @@ double span_label_width(std::string_view label) {
 double default_span_stroke_width(SpanLine line) {
     return line == SpanLine::Guide ? 1.0 : connector_stroke_width;
 }
+void draw_connector_label(std::ostream &svg, std::string_view text, Point label, const Theme &theme) {
+    svg << "<text x=\"" << label.x << "\" y=\"" << label.y << "\" text-anchor=\"middle\" font-family=\""
+        << (theme.canvas.empty() ? "sans-serif" : "system-ui,sans-serif") << "\" font-size=\"" << span_label_size
+        << "\" fill=\"" << theme.text << "\" stroke=\"" << (theme.canvas.empty() ? "#ffffff" : theme.canvas)
+        << "\" stroke-width=\"" << span_label_halo << "\" stroke-linejoin=\"round\" paint-order=\"stroke\">"
+        << xml(text) << "</text>";
+}
+struct ConnectorCaption {
+    Point anchor;
+    Bounds ink;
+};
+Bounds caption_ink(Point anchor, double width) {
+    const double halo = span_label_halo / 2;
+    return {{anchor.x - width / 2 - halo, anchor.y - span_label_size - halo},
+            {anchor.x + width / 2 + halo, anchor.y + span_label_size / 3 + halo}};
+}
+bool intersects(Bounds a, Bounds b) {
+    return a.top_left.x < b.bottom_right.x && b.top_left.x < a.bottom_right.x &&
+           a.top_left.y < b.bottom_right.y && b.top_left.y < a.bottom_right.y;
+}
+ConnectorCaption place_caption(const Edge &edge, const std::vector<Bounds> &occupied) {
+    const double width = edge_label_width(edge.label);
+    const auto clear = [&](Point point) {
+        const auto ink = caption_ink(point, width);
+        return std::none_of(occupied.begin(), occupied.end(), [&](Bounds box) { return intersects(ink, box); });
+    };
+    double longest = -1, best_length = -1;
+    Point best, fallback = edge.points.front();
+    for (std::size_t i = 1; i < edge.points.size(); ++i) {
+        const auto a = edge.points[i - 1], b = edge.points[i];
+        const Point center{(a.x + b.x) / 2, (a.y + b.y) / 2};
+        const double length = std::abs(a.x - b.x) + std::abs(a.y - b.y);
+        if (length > longest) {
+            longest = length;
+            fallback = {center.x, center.y - span_label_lift};
+        }
+        if (length <= best_length) continue;
+        const double side = width / 2 + span_label_lift;
+        const auto choices = near(a.y, b.y)
+            ? std::array<Point, 2>{{{center.x, center.y - span_label_lift},
+                                    {center.x, center.y + span_label_size + span_label_lift}}}
+            : std::array<Point, 2>{{{center.x - side, center.y + span_label_size / 3},
+                                    {center.x + side, center.y + span_label_size / 3}}};
+        for (const auto point : choices) {
+            if (!clear(point)) continue;
+            best = point;
+            best_length = length;
+            break;
+        }
+    }
+    if (best_length >= 0) return {best, caption_ink(best, width)};
+
+    // Exact placements can leave too little room along any segment. Keep the
+    // caption centred on the longest segment and find the nearest free y.
+    const auto outside = [&](bool upward) {
+        Point point = fallback;
+        for (;;) {
+            const auto ink = caption_ink(point, width);
+            Point next = point;
+            for (const auto box : occupied) {
+                if (!intersects(ink, box)) continue;
+                if (upward) next.y = std::min(next.y, box.top_left.y - (ink.bottom_right.y - point.y) - span_label_lift);
+                else next.y = std::max(next.y, box.bottom_right.y + (point.y - ink.top_left.y) + span_label_lift);
+            }
+            if (next.y == point.y) return point;
+            point = next;
+        }
+    };
+    const auto above = outside(true), below = outside(false);
+    best = fallback.y - above.y <= below.y - fallback.y ? above : below;
+    return {best, caption_ink(best, width)};
+}
 void draw_span(std::ostream &svg, const Span &span, const ResolvedSpan &resolved,
     std::size_t index, const Theme &theme) {
     const bool guide = span.line == SpanLine::Guide;
@@ -1460,14 +1557,7 @@ void draw_span(std::ostream &svg, const Span &span, const ResolvedSpan &resolved
     draw_arrow_end(svg, span.head);
     draw_world_path(svg, resolved.path);
     svg << "/>";
-    if (!span.label.empty()) {
-        const auto label = resolved.label_position;
-        svg << "<text x=\"" << label.x << "\" y=\"" << label.y << "\" text-anchor=\"middle\" font-family=\""
-            << (theme.canvas.empty() ? "sans-serif" : "system-ui,sans-serif") << "\" font-size=\"" << span_label_size
-            << "\" fill=\"" << theme.text << "\" stroke=\"" << (theme.canvas.empty() ? "#ffffff" : theme.canvas)
-            << "\" stroke-width=\"" << span_label_halo << "\" stroke-linejoin=\"round\" paint-order=\"stroke\">"
-            << xml(span.label) << "</text>";
-    }
+    if (!span.label.empty()) draw_connector_label(svg, span.label, resolved.label_position, theme);
     svg << "</g>\n";
 }
 void serialize_span(std::ostream &geometry, const std::vector<Node> &nodes,
@@ -1528,6 +1618,11 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
             }
         }
     };
+    const auto label_bounds = [&](std::string_view text, Point label) {
+        const auto half_width = span_label_width(text) / 2;
+        bounds({label.x - half_width, label.y - 2 * span_label_size}, span_label_halo / 2);
+        bounds({label.x + half_width, label.y + span_label_size}, span_label_halo / 2);
+    };
     for (const auto &frame : snapshot.containers) {
         bounds(frame.position);
         bounds({frame.position.x + frame.width, frame.position.y + frame.height});
@@ -1559,11 +1654,29 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
             ? connector_stroke_width / 2 : span.stroke_width / 2;
         path_bounds(resolved.path, extent);
         if (span.head != ArrowHead::None) bounds(resolved.path.back().end, arrow_extent);
-        if (!span.label.empty()) {
-            const auto label = resolved.label_position;
-            const auto half_width = span_label_width(span.label) / 2;
-            bounds({label.x - half_width, label.y - 2 * span_label_size}, span_label_halo / 2);
-            bounds({label.x + half_width, label.y + span_label_size}, span_label_halo / 2);
+        if (!span.label.empty()) label_bounds(span.label, resolved.label_position);
+    }
+    std::vector<std::optional<ConnectorCaption>> captions(snapshot.edges.size());
+    if (std::any_of(snapshot.edges.begin(), snapshot.edges.end(), [](const Edge &edge) { return !edge.label.empty(); })) {
+        std::vector<Bounds> occupied;
+        const auto occupy = [&](Point at, double width, double height) {
+            occupied.push_back({at, {at.x + width, at.y + height}});
+        };
+        for (const auto &node : snapshot.nodes) occupy(node.position, node.width, node.height);
+        for (const auto &frame : snapshot.containers) occupy(frame.position, frame.width, container_title_height);
+        for (std::size_t i = 0; i < boxes.size(); ++i) occupy(box_origins[i], boxes[i].width, boxes[i].height);
+        for (std::size_t i = 0; i < spans.size(); ++i) {
+            if (!spans[i].label.empty())
+                occupied.push_back(caption_ink(resolved_spans[i].label_position, span_label_width(spans[i].label)));
+        }
+        for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
+            const auto &edge = snapshot.edges[i];
+            if (edge.label.empty()) continue;
+            captions[i] = place_caption(edge, occupied);
+            const auto ink = captions[i]->ink;
+            occupied.push_back(ink);
+            bounds(ink.top_left);
+            bounds(ink.bottom_right);
         }
     }
     left -= 16; top -= 16; right += 16; bottom += 16;
@@ -1631,6 +1744,11 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         draw_arrow_end(svg, edge.head);
         draw_world_path(svg, paths[i]);
         svg << "/>\n";
+        if (captions[i]) {
+            svg << "<g data-edge-label=\"" << xml(edge.id) << "\">";
+            draw_connector_label(svg, edge.label, captions[i]->anchor, theme);
+            svg << "</g>\n";
+        }
     }
     if (!spans.empty()) {
         geometry << ",\"spans\":[";
@@ -1723,6 +1841,12 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         }
         geometry << "],\"path\":";
         serialize_path(geometry, paths[i]);
+        if (captions[i]) {
+            const auto [label, ink] = *captions[i];
+            geometry << ",\"label\":" << json(edge.label) << ",\"label_position\":[" << label.x << ',' << label.y << ']'
+                     << ",\"label_bounds\":[" << ink.top_left.x << ',' << ink.top_left.y << ','
+                     << ink.bottom_right.x - ink.top_left.x << ',' << ink.bottom_right.y - ink.top_left.y << ']';
+        }
         if (edge.head != ArrowHead::Filled) geometry << ",\"head\":\"" << arrow_marker(edge.head).name << '"';
         if (edge.reporting) geometry << ",\"reporting_group\":" << json(snapshot.nodes[edge.target].id);
         if (!edge.routing_group.empty()) geometry << ",\"routing_group\":" << json(edge.routing_group)
@@ -2108,6 +2232,17 @@ void Document::set_edge_head(const std::string &id, std::string_view head) {
     advance_revision(*this);
     edge.head = value;
 }
+void Document::set_edge_label(const std::string &id, std::string label) {
+    constexpr auto operation = "set_edge_label";
+    require_open(*this, operation);
+    const auto index = object_index(edges, id);
+    if (!index) fail(-1, operation, id, "unknown edge ID");
+    if (!valid_text(label, 4096, true)) fail(-1, operation, id, "invalid single-line UTF-8 label");
+    auto &edge = edges[*index];
+    if (edge.label == label) return;
+    advance_revision(*this);
+    edge.label.swap(label);
+}
 void Document::add_span(std::string id, const std::string &source, Point source_offset,
     const std::string &target, Point target_offset, std::string label,
     std::string_view line, std::string_view head) {
@@ -2222,7 +2357,7 @@ void Document::add_anchored_box(std::string id, const std::string &owner, Point 
 void Document::close() {
     closed = true; has_positions = false;
     nodes.clear(); containers.clear(); edges.clear(); spans_.clear(); constraints_.clear();
-    anchored_boxes_.clear(); axis_relations_.clear(); edge_lengths_.clear();
+    anchored_boxes_.clear(); axis_relations_.clear(); edge_lengths_.clear(); axis_preferences_.clear();
 }
 void Document::move(const std::string &id, Point delta) {
     constexpr auto operation = "move";
@@ -2385,6 +2520,19 @@ void Document::set_movement_weight(const std::string &id, double weight) {
     advance_revision(*this);
     node.movement_weight = weight;
 }
+void Document::prefer_axis(const std::string &id, std::string_view axis_name, double target, double weight) {
+    constexpr auto operation = "prefer_axis";
+    require_open(*this, operation);
+    const auto node = find_node(nodes, id, operation);
+    const auto axis = parse_axis(axis_name, operation, id);
+    if (!std::isfinite(target) || std::abs(target) > position_limit)
+        fail(-1, operation, id, "invalid or out-of-range preference target");
+    if (!std::isfinite(weight) || weight < 0)
+        fail(-1, operation, id, "preference weight must be finite and nonnegative");
+    if (axis_preferences_.size() == 256) fail(-1, operation, id, "preference limit is 256 axes");
+    advance_revision(*this);
+    axis_preferences_.push_back({node, axis, target, weight});
+}
 void Document::remove_constraint(const std::string &id) {
     constexpr auto operation = "remove_constraint";
     require_open(*this, operation);
@@ -2440,6 +2588,7 @@ std::shared_ptr<const LayoutInput> Document::capture(Settings settings) const {
     input->constraints = constraints_;
     input->axis_relations = axis_relations_;
     input->edge_lengths = edge_lengths_;
+    input->axis_preferences = axis_preferences_;
     input->has_cycles = cyclic(*input);
     return input;
 }
@@ -2450,6 +2599,7 @@ void Document::commit_edit(Document &candidate) noexcept {
     constraints_.swap(candidate.constraints_);
     axis_relations_.swap(candidate.axis_relations_);
     edge_lengths_.swap(candidate.edge_lengths_);
+    axis_preferences_.swap(candidate.axis_preferences_);
     revision = candidate.revision; has_positions = candidate.has_positions;
 }
 void Document::commit_result(std::shared_ptr<const Snapshot> result) noexcept {
@@ -2488,6 +2638,9 @@ std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, co
         if (!input->axis_relations.empty())
             fail(-6, "position", input->axis_relations.front().id,
                 "native placement does not solve alignment or separation; refine resolved geometry");
+        if (!input->axis_preferences.empty())
+            fail(-6, "position", input->nodes[input->axis_preferences.front().node].id,
+                "native placement does not apply axis preferences; use layout_view or refine resolved geometry");
         for (const auto &spring : input->edge_lengths)
             if (spring.weight > 0) fail(-6, "position", spring.id,
                 "native placement does not apply preferred edge lengths; refine resolved geometry");
@@ -2582,6 +2735,35 @@ std::shared_ptr<const Snapshot> layout(const Document &document) {
     auto fresh = std::make_shared<LayoutInput>(*document.capture(Settings{}));
     fresh->has_previous = false; // Preserve the fresh/no-argument layout contract.
     return finish(document, fresh, *position(fresh, "dot"));
+}
+std::shared_ptr<const Snapshot> layout_view(const Document &document, const std::string &engine, Settings settings) {
+    constexpr auto operation = "layout_view";
+    if (engine != "dot" && engine != "neato") fail(-6, operation, engine, "use dot or neato placement");
+    settings.use_previous = false;
+    auto input = document.capture(settings);
+    const bool pins = std::any_of(input->nodes.begin(), input->nodes.end(), [](const Node &node) {
+        return node.pin_mask() != 0;
+    });
+    if (!pins && input->constraints.empty() && !uses_general_refinement(*input))
+        return finish_result(document, input, *position(input, engine), operation);
+
+    // The selected engine proposes a fresh starting point. The shared solver
+    // resolves the authored goals and constraints together before any routing.
+    auto seed_input = std::make_shared<LayoutInput>(*input);
+    seed_input->has_previous = false;
+    for (auto &node : seed_input->nodes) set_pin_mask(node, 0);
+    seed_input->constraints.clear();
+    seed_input->axis_relations.clear();
+    seed_input->edge_lengths.clear();
+    seed_input->axis_preferences.clear();
+    auto baseline = position(seed_input, engine);
+    if (baseline->diagnostic.code) throw Error(baseline->diagnostic);
+    Positions candidate(input, engine, baseline->capabilities | 4);
+    candidate.profile = baseline->profile + "+refinement";
+    candidate.points = std::move(baseline->points);
+    candidate.assigned = std::move(baseline->assigned);
+    solve_refinement(*input, candidate.points, operation);
+    return finish_result(document, input, candidate, operation);
 }
 std::shared_ptr<const Snapshot> reroute(const Document &document) {
     require_open(document, "reroute");

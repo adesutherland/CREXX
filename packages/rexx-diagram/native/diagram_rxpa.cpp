@@ -146,15 +146,15 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
         throw std::runtime_error("cannot publish complete diagram array text");
 }
 
-enum class Operation { create, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head, add_span,
+enum class Operation { create, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head, set_edge_label, add_span,
                        add_loop_span, set_span_style, set_span_caption_offset, set_span_stroke_width,
-                       add_anchored_box, layout, last_result, doc_diagnostic, close,
+                       add_anchored_box, layout, layout_view, last_result, doc_diagnostic, close,
                        status, svg, geometry, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
                        capture, reflow, reroute, refine, add_node_text, add_node_mark,
                        move, pin, unpin, add_above, remove_constraint, add_container, set_container_extent, set_parent,
                        set_connector_style, set_connector_spacing, set_theme,
-                       add_port, pin_axis, unpin_axis, add_alignment, add_separation, add_edge_length, set_movement_weight,
+                       add_port, pin_axis, unpin_axis, add_alignment, add_separation, add_edge_length, set_movement_weight, prefer_axis,
                        positioner_name, positioner_capabilities, position,
                        set_position, position_point, reject_positions, positions_status, positions_diagnostic,
                        node_ids, node_parents, container_ids, container_parents, container_padding,
@@ -246,6 +246,8 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
     case Operation::add_separation: doc.add_separation(id(1), id(2), id(3), id(4), GETFLOAT(args[5])); break;
     case Operation::add_edge_length: doc.add_edge_length(id(1), id(2), GETFLOAT(args[3]), GETFLOAT(args[4])); break;
     case Operation::set_movement_weight: doc.set_movement_weight(id(1), GETFLOAT(args[2])); break;
+    case Operation::prefer_axis: doc.prefer_axis(id(1), id(2), GETFLOAT(args[3]), GETFLOAT(args[4])); break;
+    case Operation::set_edge_label: doc.set_edge_label(id(1), input(args[2], name, 4096)); break;
     case Operation::remove_constraint: doc.remove_constraint(id(1)); break;
     default: throw std::logic_error("invalid document edit");
     }
@@ -301,6 +303,7 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::add_trunk:
         case Operation::rebind_edge:
         case Operation::set_edge_head:
+        case Operation::set_edge_label:
         case Operation::add_span:
         case Operation::add_loop_span:
         case Operation::set_span_style:
@@ -321,6 +324,7 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::add_separation:
         case Operation::add_edge_length:
         case Operation::set_movement_weight:
+        case Operation::prefer_axis:
         case Operation::remove_constraint: {
             auto &document = *resource(args[0], Kind::document).document;
             diagram::Diagnostic diagnostic{0, method, "", ""};
@@ -370,15 +374,18 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             break;
         }
         case Operation::layout:
+        case Operation::layout_view:
         case Operation::reroute:
         case Operation::refine:
         case Operation::reflow: {
             auto &document = *resource(args[0], Kind::document).document;
             const char *name = operation == Operation::layout ? "layout" : operation == Operation::reroute ? "reroute" :
-                operation == Operation::refine ? "refine" : "reflow";
+                operation == Operation::refine ? "refine" : operation == Operation::layout_view ? "layout_view" : "reflow";
             std::shared_ptr<const diagram::Snapshot> snapshot;
             try {
                 if (operation == Operation::layout) snapshot = diagram::layout(document);
+                else if (operation == Operation::layout_view)
+                    snapshot = diagram::layout_view(document, input(args[1], name, 8), {GETINT(args[2]), false});
                 else if (operation == Operation::reroute) snapshot = diagram::reroute(document);
                 else if (operation == Operation::refine) snapshot = diagram::refine(document);
                 else {
@@ -590,6 +597,7 @@ DIAGRAM_METHOD(add_reporting_edge, add_reporting_edge)
 DIAGRAM_METHOD(add_trunk, add_trunk)
 DIAGRAM_METHOD(rebind_edge, rebind_edge)
 DIAGRAM_METHOD(set_edge_head, set_edge_head)
+DIAGRAM_METHOD(set_edge_label, set_edge_label)
 DIAGRAM_METHOD(add_span, add_span)
 DIAGRAM_METHOD(add_loop_span, add_loop_span)
 DIAGRAM_METHOD(set_span_style, set_span_style)
@@ -603,6 +611,7 @@ DIAGRAM_METHOD(add_alignment, add_alignment)
 DIAGRAM_METHOD(add_separation, add_separation)
 DIAGRAM_METHOD(add_edge_length, add_edge_length)
 DIAGRAM_METHOD(set_movement_weight, set_movement_weight)
+DIAGRAM_METHOD(prefer_axis, prefer_axis)
 DIAGRAM_METHOD(pin_axes, pin_axes)
 DIAGRAM_METHOD(edge_ids, edge_ids)
 DIAGRAM_METHOD(edge_source_ids, edge_source_ids)
@@ -613,6 +622,7 @@ DIAGRAM_METHOD(add_container, add_container)
 DIAGRAM_METHOD(set_container_extent, set_container_extent)
 DIAGRAM_METHOD(set_parent, set_parent)
 DIAGRAM_METHOD(layout_document, layout)
+DIAGRAM_METHOD(layout_view, layout_view)
 DIAGRAM_METHOD(last_result, last_result)
 DIAGRAM_METHOD(document_diagnostic, doc_diagnostic)
 DIAGRAM_METHOD(close_document, close)
@@ -741,6 +751,7 @@ ADDMETHODPROC(add_alignment, "diagram.document", "add_alignment", ".int", "id=.s
 ADDMETHODPROC(add_separation, "diagram.document", "add_separation", ".int", "id=.string,axis=.string,first=.string,second=.string,gap=.float");
 ADDMETHODPROC(add_edge_length, "diagram.document", "add_edge_length", ".int", "id=.string,edge=.string,length=.float,weight=.float");
 ADDMETHODPROC(set_movement_weight, "diagram.document", "set_movement_weight", ".int", "id=.string,weight=.float");
+ADDMETHODPROC(prefer_axis, "diagram.document", "prefer_axis", ".int", "id=.string,axis=.string,target=.float,weight=.float");
 ADDMETHODPROC(add_container, "diagram.document", "add_container", ".int", "id=.string,label=.string,padding=.float");
 ADDMETHODPROC(set_container_extent, "diagram.document", "set_container_extent", ".int",
     "id=.string,x=.float,y=.float,width=.float,height=.float");
@@ -749,6 +760,7 @@ ADDMETHODPROC(add_edge, "diagram.document", "add_edge", ".int", "id=.string,sour
 ADDMETHODPROC(add_reporting_edge, "diagram.document", "add_reporting_edge", ".int", "id=.string,report=.string,manager=.string");
 ADDMETHODPROC(rebind_edge, "diagram.document", "rebind_edge", ".int", "id=.string,source_port=.string,target_port=.string");
 ADDMETHODPROC(set_edge_head, "diagram.document", "set_edge_head", ".int", "id=.string,head=.string");
+ADDMETHODPROC(set_edge_label, "diagram.document", "set_edge_label", ".int", "id=.string,label=.string");
 ADDMETHODPROC(add_span, "diagram.document", "add_span", ".int",
     "id=.string,source=.string,sx=.float,sy=.float,target=.string,tx=.float,ty=.float,label=.string,line=.string,head=.string");
 ADDMETHODPROC(add_loop_span, "diagram.document", "add_loop_span", ".int",
@@ -759,6 +771,7 @@ ADDMETHODPROC(set_span_stroke_width, "diagram.document", "set_span_stroke_width"
 ADDMETHODPROC(add_anchored_box, "diagram.document", "add_anchored_box", ".int",
     "id=.string,owner=.string,x=.float,y=.float,width=.float,height=.float,fill=.string,stroke=.string");
 ADDMETHODPROC(layout_document, "diagram.document", "layout", ".diagram..result", "");
+ADDMETHODPROC(layout_view, "diagram.document", "layout_view", ".diagram..result", "engine=.string,seed=.int");
 ADDMETHODPROC(last_result, "diagram.document", "last_result", ".diagram..result", "");
 ADDMETHODPROC(document_diagnostic, "diagram.document", "diagnostic", ".diagram..diagnostic", "");
 ADDMETHODPROC(close_document, "diagram.document", "close", ".int", "");

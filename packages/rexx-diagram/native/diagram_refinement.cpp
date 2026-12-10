@@ -416,7 +416,7 @@ bool transverse_descent(const LayoutInput &input, const std::vector<const EdgeLe
 } // namespace
 
 bool uses_general_refinement(const LayoutInput &input) {
-    return !input.axis_relations.empty() ||
+    return !input.axis_relations.empty() || !input.axis_preferences.empty() ||
         std::any_of(input.edge_lengths.begin(), input.edge_lengths.end(), [](const EdgeLength &spring) {
             return spring.weight > 0;
         }) ||
@@ -432,6 +432,7 @@ void solve_refinement(const LayoutInput &input, std::vector<Point> &points, cons
     Real normalizer = preference ? preference->weight : 0;
     for (const auto &node : input.nodes) normalizer = std::max(normalizer, static_cast<Real>(node.movement_weight));
     for (const auto &spring : input.edge_lengths) normalizer = std::max(normalizer, static_cast<Real>(spring.weight));
+    for (const auto &goal : input.axis_preferences) normalizer = std::max(normalizer, static_cast<Real>(goal.weight));
     for (std::size_t i = 0; i < input.nodes.size(); ++i) {
         const Real weight = input.nodes[i].movement_weight / normalizer;
         if (weight == 0) throw Error({-1, operation, input.nodes[i].id, "movement weight exceeds numeric range of solve"});
@@ -442,6 +443,10 @@ void solve_refinement(const LayoutInput &input, std::vector<Point> &points, cons
         const Real weight = preference->weight / normalizer;
         x.add_target(preferred_node, preference->target.x, weight);
         y.add_target(preferred_node, preference->target.y, weight);
+    }
+    for (const auto &goal : input.axis_preferences) {
+        auto &axis = goal.axis == Axis::X ? x : y;
+        axis.add_target(goal.node, goal.target, goal.weight / normalizer);
     }
     x.start();
     y.start();

@@ -1,0 +1,30 @@
+/** JSON command adapter for the shared diagram model. */
+options levelb
+namespace diagram_model_cli
+import diagram_model
+import rxjson
+
+/** @param args SOURCE projection|facts or SOURCE query OP ID OTHER DEPTH [VIEWFILE ...] */
+main: procedure = .int
+  arg args = .string[]
+  operation = ""
+  if args[0] > 1 then operation = args[2]
+  if args[0] = 2 & (operation == "projection" | operation == "facts") then do
+    no_views = .string[]
+    model = diagram_model..load(args[1], no_views)
+    if operation == "projection" then say model.projection()
+    else say model.facts()
+    return 0
+  end
+  if operation == "query" & args[0] >= 6 then do
+    views = .string[]
+    do i = 7 to args[0]
+      views[i - 6] = args[i]
+    end
+    requested = diagram_model..load(args[1], views)
+    say requested.query(args[3], args[4], args[5], args[6])
+    return 0
+  end
+  usage = "Expected SOURCE projection|facts or SOURCE query OP ID OTHER DEPTH [VIEWFILE ...]"
+  say '{"diagnostics":[{"code":"D10_QUERY_ARGUMENTS","message":' || jsonquote(usage) || '}]}'
+  return 2

@@ -105,6 +105,7 @@ struct Edge {
     bool reporting = false;
     // Explicit directed fan-out membership; coincident strokes alone never create a trunk.
     std::string routing_group{};
+    std::string label{};
     bool node_only() const noexcept { return !source_frame && !target_frame; }
 };
 struct Span {
@@ -140,6 +141,11 @@ struct EdgeLength {
     std::size_t edge;
     double length, weight;
 };
+struct AxisPreference {
+    std::size_t node;
+    Axis axis;
+    double target, weight;
+};
 struct Settings { std::int64_t seed = 1; bool use_previous = false; };
 struct Identity { std::uint64_t number; };
 struct LayoutInput {
@@ -155,6 +161,7 @@ struct LayoutInput {
     std::vector<AboveConstraint> constraints;
     std::vector<AxisRelation> axis_relations;
     std::vector<EdgeLength> edge_lengths;
+    std::vector<AxisPreference> axis_preferences;
 };
 struct Positions {
     std::shared_ptr<const LayoutInput> input;
@@ -215,6 +222,7 @@ struct Document {
     void add_trunk(std::string id, const std::vector<std::string> &members);
     void rebind_edge(const std::string &id, std::string source_port, std::string target_port);
     void set_edge_head(const std::string &id, std::string_view head);
+    void set_edge_label(const std::string &id, std::string label);
     void add_span(std::string id, const std::string &source, Point source_offset,
         const std::string &target, Point target_offset, std::string label,
         std::string_view line, std::string_view head);
@@ -237,6 +245,7 @@ struct Document {
         const std::string &second, double gap);
     void add_edge_length(std::string id, const std::string &edge, double length, double weight);
     void set_movement_weight(const std::string &id, double weight);
+    void prefer_axis(const std::string &id, std::string_view axis, double target, double weight);
     void remove_constraint(const std::string &id);
     void set_connector_style(std::string_view style);
     ConnectorStyle connector_style() const noexcept { return connector_style_; }
@@ -257,6 +266,7 @@ private:
     std::vector<AboveConstraint> constraints_;
     std::vector<AxisRelation> axis_relations_;
     std::vector<EdgeLength> edge_lengths_;
+    std::vector<AxisPreference> axis_preferences_;
     void add_edge(std::string id, std::string source, std::string source_port,
         std::string target, std::string target_port, bool reporting);
     void add_span(std::string id, const std::string &source, Point source_offset, const std::string &target,
@@ -273,6 +283,7 @@ bool valid_text(const std::string &text, std::size_t limit, bool single_line);
 bool is_ancestor(const std::vector<Container> &containers, std::size_t ancestor,
     std::optional<std::size_t> parent);
 std::shared_ptr<const Snapshot> layout(const Document &document);
+std::shared_ptr<const Snapshot> layout_view(const Document &document, const std::string &engine, Settings settings);
 std::shared_ptr<const Snapshot> failed_result(Diagnostic diagnostic);
 std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, const std::string &algorithm);
 void validate_preference(const Preference &preference);

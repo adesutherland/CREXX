@@ -42,6 +42,8 @@ apply_record: procedure = .int
     end
     when command == "head" then
       return document.set_edge_head(id, field(record, 3))
+    when command == "edge-label" then
+      return document.set_edge_label(id, field(record, 3))
     when command == "drawing" then
       return document.set_node_drawing(id, field(record, 3), field(record, 4), field(record, 5), ,
           field(record, 6), field(record, 7))
@@ -95,6 +97,8 @@ apply_record: procedure = .int
       return document.remove_constraint(id)
     when command == "movement-weight" then
       return document.set_movement_weight(id, number(record, 3))
+    when command == "prefer-axis" then
+      return document.prefer_axis(id, field(record, 3), number(record, 4), number(record, 5))
     when command == "rebind" then
       return document.rebind_edge(id, field(record, 3), field(record, 4))
     otherwise
@@ -115,10 +119,48 @@ write_result: procedure = .int
   if writebinary(stem || ".json", geometry) \= binlength(geometry) then return 1
   return 0
 
+view_failure: procedure = .int
+  arg diagnostic = .diagram..diagnostic, index = .int
+  say "RXDIAGRAM_LAYOUT_ERROR" index diagnostic.code() diagnostic.operation()
+  say diagnostic.object_id()
+  say diagnostic.message()
+  return 1
+
+run_view: procedure = .int
+  arg document = .diagram..document, records = .string[], stem = .string
+  header = records[1]
+  seed = word(header, 3) as .int
+  mode = word(header, 2)
+  placement = .string[]
+  do index = 2 to records[0]
+    line = records[index]
+    select
+      when word(line, 1) == "position" then placement[placement[0] + 1] = line
+      when line == "CONSTRAINTS" then nop
+      otherwise
+        if apply_record(document, line) \= 0 then return view_failure(document.diagnostic(), index)
+    end
+  end
+  result = .diagram..result
+  if mode == "reflow" then result = document.layout_view(word(header, 4), seed)
+  else do
+    input = document.capture(.diagram..layout_settings(seed, 0))
+    candidate = .diagram..positions(input, mode, 7)
+    do entry = 1 to placement[0]
+      fixed_line = placement[entry]
+      if candidate.set(field(fixed_line, 2), number(fixed_line, 3), number(fixed_line, 4)) \= 0 then
+        return view_failure(candidate.diagnostic(), 0)
+    end
+    result = document.reflow(input, candidate)
+  end
+  if result.status() \= 0 then return view_failure(result.diagnostic(), 0)
+  return write_result(result, stem)
+
 run: procedure = .int
   arg document = .diagram..document, records = .string[], stem = .string
   if records[0] = 0 then return 2
   header = records[1]
+  if word(header, 1) == "RXDIAGRAM2" then return run_view(document, records, stem)
   if word(header, 1) \== "RXDIAGRAM1" then return 2
   placement = .string[]
   index = 2

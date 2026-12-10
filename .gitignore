@@ -45,6 +45,7 @@
 
 # Kernel Module Compile Results
 *.mod*
+!packages/rexx-diagram/examples/**/*.model
 *.cmd
 .tmp_versions/
 modules.order

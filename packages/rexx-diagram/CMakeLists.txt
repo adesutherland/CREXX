@@ -86,24 +86,30 @@ endif()
 
 if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     set(_diagram_imports "${CMAKE_CURRENT_BINARY_DIR}/install-imports")
-    set(_diagram_spec "${CMAKE_CURRENT_SOURCE_DIR}/grammar/diagram.rxl")
     set(_diagram_generate "${_diagram_repository}/langtools/cmake/generate.cmake")
-    set(_diagram_grammar "${CMAKE_CURRENT_BINARY_DIR}/grammar/diagram_grammar")
-    set(_diagram_grammar_image "${_diagram_imports}/diagram_grammar.rxbin")
-    add_custom_command(OUTPUT "${_diagram_grammar}.rxas"
-        COMMAND ${CMAKE_COMMAND} "-DLEVEL_L=${_diagram_rxlang}" "-DSPEC=${_diagram_spec}"
-            "-DOUTPUT=${_diagram_grammar}.rxas" -DFORMAT=rxas -DGENERATOR_LIMITS=grammar.clauses=1024
-            -P "${_diagram_generate}"
-        DEPENDS ${_diagram_generator_target} "${_diagram_rxlang}" "${_diagram_spec}" "${_diagram_generate}"
-        COMMENT "Generating the Level L diagram grammar"
-        VERBATIM)
-    add_custom_command(OUTPUT "${_diagram_grammar_image}"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${_diagram_imports}"
-        COMMAND "${_diagram_rxas}" -o "${_diagram_grammar}-staged" "${_diagram_grammar}"
-        COMMAND ${CMAKE_COMMAND} -E rename "${_diagram_grammar}-staged.rxbin" "${_diagram_grammar_image}"
-        DEPENDS "${_diagram_rxas}" "${_diagram_grammar}.rxas"
-        COMMENT "Assembling the Level L diagram grammar"
-        VERBATIM)
+    set(_diagram_grammar_images)
+    set(_diagram_specs)
+    foreach(_basename diagram diagram_v2)
+        set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/grammar/${_basename}.rxl")
+        set(_stem "${CMAKE_CURRENT_BINARY_DIR}/grammar/${_basename}_grammar")
+        set(_image "${_diagram_imports}/${_basename}_grammar.rxbin")
+        list(APPEND _diagram_grammar_images "${_image}")
+        list(APPEND _diagram_specs "${_spec}")
+        add_custom_command(OUTPUT "${_stem}.rxas"
+            COMMAND ${CMAKE_COMMAND} "-DLEVEL_L=${_diagram_rxlang}" "-DSPEC=${_spec}"
+                "-DOUTPUT=${_stem}.rxas" -DFORMAT=rxas -DGENERATOR_LIMITS=grammar.clauses=1024
+                -P "${_diagram_generate}"
+            DEPENDS ${_diagram_generator_target} "${_diagram_rxlang}" "${_spec}" "${_diagram_generate}"
+            COMMENT "Generating the Level L ${_basename} grammar"
+            VERBATIM)
+        add_custom_command(OUTPUT "${_image}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_diagram_imports}"
+            COMMAND "${_diagram_rxas}" -o "${_stem}-staged" "${_stem}"
+            COMMAND ${CMAKE_COMMAND} -E rename "${_stem}-staged.rxbin" "${_image}"
+            DEPENDS "${_diagram_rxas}" "${_stem}.rxas"
+            COMMENT "Assembling the Level L ${_basename} grammar"
+            VERBATIM)
+    endforeach()
     set(_diagram_core_files)
     foreach(_module library classlib rxfnsg rxfnsl rxcexits)
         list(APPEND _diagram_core_files "${REXX_DIAGRAM_TOOLS_DIR}/${_module}.rxbin")
@@ -134,9 +140,24 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
             ${_diagram_core_files} "$<TARGET_FILE:diagram_provider>" "${_diagram_imports}"
         ${_diagram_module_commands}
         DEPENDS diagram_provider ${_diagram_core_targets} "${_diagram_rxc}" "${_diagram_rxas}"
-            "${_diagram_grammar_image}" ${_diagram_core_files} ${_diagram_module_sources}
+            "${_diagram_imports}/diagram_grammar.rxbin" ${_diagram_core_files} ${_diagram_module_sources}
         COMMENT "Compiling and assembling the diagram library modules"
         VERBATIM)
+    set(_v2_dependencies "${_diagram_imports}/diagram_syntax.rxbin" "${_diagram_imports}/diagram_v2_grammar.rxbin")
+    foreach(_module diagram_v2_schema diagram_v2_syntax diagram_v2_conversion diagram_model)
+        set(_source "${CMAKE_CURRENT_SOURCE_DIR}/rexx/${_module}.crexx")
+        set(_stem "${_diagram_imports}/${_module}")
+        add_custom_command(OUTPUT "${_stem}.rxbin" BYPRODUCTS "${_stem}.rxas"
+            COMMAND "${_diagram_rxc}" --no-exe-import -i "${_diagram_imports}" -o "${_stem}" "${_source}"
+            COMMAND "${_diagram_rxas}" -o "${_stem}" "${_stem}"
+            DEPENDS "${_source}" ${_v2_dependencies} "${_diagram_rxc}" "${_diagram_rxas}"
+            COMMENT "Building ${_module}"
+            VERBATIM)
+        if(_module STREQUAL "diagram_v2_schema" OR _module STREQUAL "diagram_v2_syntax")
+            list(APPEND _v2_dependencies "${_stem}.rxbin")
+        endif()
+        list(APPEND _diagram_module_images "${_stem}.rxbin")
+    endforeach()
     add_custom_target(rexx_diagram_install_artifacts ALL DEPENDS ${_diagram_module_images})
     set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS rexx_diagram_install_artifacts)
 
@@ -146,8 +167,8 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     install(TARGETS diagram_provider
         LIBRARY DESTINATION bin/providers COMPONENT rexx-diagram
         RUNTIME DESTINATION bin/providers COMPONENT rexx-diagram)
-    install(FILES "${_diagram_grammar_image}" ${_diagram_module_images} DESTINATION bin COMPONENT rexx-diagram)
-    install(FILES "${_diagram_spec}" DESTINATION share/crexx/diagram/grammar COMPONENT rexx-diagram)
+    install(FILES ${_diagram_grammar_images} ${_diagram_module_images} DESTINATION bin COMPONENT rexx-diagram)
+    install(FILES ${_diagram_specs} DESTINATION share/crexx/diagram/grammar COMPONENT rexx-diagram)
     install(FILES examples/rexx/service_authoring.crexx examples/rexx/service_shapes.crexx examples/rexx/diagram_check.crexx
         examples/service.diagram examples/authoring.md examples/business.md examples/run_installed_service.cmake
         DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)
@@ -157,11 +178,14 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.diagram")
     install(DIRECTORY examples/astronomy-shop/ DESTINATION share/crexx/diagram/examples/astronomy-shop
         COMPONENT rexx-diagram FILES_MATCHING PATTERN "c4-*.diagram" PATTERN "charts" EXCLUDE)
+    install(DIRECTORY examples/astronomy-shop/shared/ DESTINATION share/crexx/diagram/examples/astronomy-shop/shared
+        COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.diagram" PATTERN "*.model")
     install(DIRECTORY examples/astronomy-shop/charts/ DESTINATION share/crexx/diagram/examples/astronomy-shop/charts
         COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.diagram")
     install(FILES examples/rexx/business.crexx examples/rexx/uml_structure.crexx examples/rexx/uml_behavior.crexx
         examples/rexx/uml_objects.crexx examples/rexx/object_example.crexx examples/rexx/sequence_example.crexx
         examples/rexx/c4.crexx examples/rexx/chart.crexx
+        examples/rexx/diagram_v2_tool.crexx examples/rexx/diagram_model_cli.crexx
         DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)
     install(DIRECTORY examples/uml/ DESTINATION share/crexx/diagram/examples/uml
         COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.uml" PATTERN "*.sequence" PATTERN "*.objects" PATTERN "*.md")
@@ -211,6 +235,17 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/examples/astronomy_gallery.py"
             "${CMAKE_CURRENT_BINARY_DIR}/slice/astronomy-shop-c4" --charts
         DEPENDS rexx_diagram_c4 VERBATIM)
+    add_custom_target(rexx_diagram_shared_views
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_v2_language.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_model_semantics.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram"
+        COMMAND ${CMAKE_COMMAND} -E env "CREXX_PROVIDER_PATH=${_review_provider_dir}"
+            "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_placement.py"
+            "${REXX_DIAGRAM_TOOLS_DIR}/rxvm" "${CMAKE_CURRENT_BINARY_DIR}/slice/diagram_replay-linked.rxbin"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shared_views.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram"
+        DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_connectors
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graph_connectors.py"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graph_connector_authoring.py"
@@ -242,6 +277,10 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
             COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=all -P "${_diagram_driver}")
         set_tests_properties(rexx_diagram_slice PROPERTIES TIMEOUT 120
             LABELS "rxpa;diagram;component")
+        add_test(NAME rexx_diagram_shared_views
+            COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --target rexx_diagram_shared_views)
+        set_tests_properties(rexx_diagram_shared_views PROPERTIES TIMEOUT 420 LABELS "rxpa;diagram;component")
+        set_tests_properties(rexx_diagram_slice rexx_diagram_shared_views PROPERTIES RESOURCE_LOCK diagram_slice_files)
         if(COMMAND crexx_register_test_prep_targets)
             crexx_register_test_prep_targets(TESTS rexx_diagram_slice TARGETS ${_diagram_consumer_dependencies})
         endif()

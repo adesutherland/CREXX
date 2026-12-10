@@ -1,0 +1,9 @@
+diagram 2 graph
+view checkout-detail purpose="Trace the handoff inside Checkout before publication to Kafka" audience="Checkout maintainers" question="Which component encodes the order after the handler finishes?"
+use "shop.model"
+// The publisher's wording is specific to this view.
+show handler
+show publisher desc="Encodes the completed order"
+show kafka
+show dispatch
+show emit

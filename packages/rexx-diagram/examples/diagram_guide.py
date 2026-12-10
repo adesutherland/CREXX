@@ -3,6 +3,7 @@
 from argparse import SUPPRESS
 from pathlib import Path
 
+import diagram_language
 from diagram_review import catalogue, review_for
 from uml_views import SELECTION
 
@@ -31,7 +32,7 @@ GUIDE_COMMANDS = (
     "crexx-diagram guide skill",
     "crexx-diagram guide kinds",
     "crexx-diagram guide review KIND",
-    "crexx-diagram guide syntax KIND",
+    "crexx-diagram guide syntax KIND --version 2",
 )
 
 
@@ -87,11 +88,15 @@ def overview(args):
 def syntax(args):
     if args.json and args.example:
         raise ValueError("Choose either --json or --example")
+    if args.version == 2 and args.selector == "model":
+        return named_syntax(args, "model", None, None)
     view = catalogue().get(args.selector)
     if view is None:
         raise ValueError(f"Unknown diagram kind {args.selector!r}. Run crexx-diagram guide kinds for supported kinds.")
     kind = view["source_kind"]
     sample, document, chapter = source_files(args.selector, view)
+    if args.version == 2:
+        return named_syntax(args, kind, view, sample)
     source = (EXAMPLES / sample).read_text(encoding="utf-8")
     if args.example:
         return source
@@ -110,12 +115,91 @@ def syntax(args):
     if args.json:
         return {"selector": args.selector, **view, "header": header, "conventions": common,
                 "reference": language, "example": {"path": f"examples/{sample}", "source": source},
-                "commands": commands}
+                "commands": commands, "named_syntax": f"crexx-diagram guide syntax {args.selector} --version 2"}
     command_text = "\n".join(commands)
     return (f"# {view['title']} source syntax\n\n{view['choose_when']}\n\nStart with `{header}`.\n\n"
+            f"Use `crexx-diagram guide syntax {args.selector} --version 2` for named fields.\n\n"
             f"{common['markdown']}\n{language['markdown']}\n"
             f"## Working example\n\n```text\n{source.rstrip()}\n```\n\n"
             f"Save, check, draw and inspect the example at 640 CSS pixels.\n\n```sh\n{command_text}\n```\n")
+
+
+NAMED_EXAMPLES = {
+    "model": 'model 2 shop\ncomponent checkout label="Checkout"\n',
+    "graph": 'diagram 2 graph\ncomponent checkout label="Checkout"\n',
+    "gantt": 'diagram 2 gantt\ntask release start=2026-12-01 end=2026-12-02 label="Publish"\n',
+    "sequence": (
+        'diagram 2 sequence\nparticipant reader label="Reader"\nparticipant shop label="Shop"\n'
+        'call request order=1 from=reader to=shop label="Check availability"\n'
+    ),
+}
+
+
+def named_syntax(args, kind, view, sample):
+    vocabulary = diagram_language.schema(kind)
+    if kind != "model":
+        vocabulary["placed_export"] = {
+            "artifact": "diagram.placed",
+            "replay": "crexx-diagram placed-replay diagram.placed replay-output",
+            "units": "world points",
+        }
+    example = NAMED_EXAMPLES.get(args.selector)
+    if example is None:
+        example = diagram_language.convert(EXAMPLES / sample)
+    if args.example:
+        return example
+    if args.json:
+        return {"selector": args.selector, **(view or {}), **vocabulary, "example": {"source": example}}
+    lines = [
+        f"# {args.selector} source syntax",
+        "",
+        f"Start with `{vocabulary['header']}`.",
+        "Write one declaration per line and put named fields in any order.",
+        r'Enclose text with spaces in double quotes. Escape a literal quote with `\"` and a backslash with `\\`.',
+        "Start a comment with `//` outside a quoted value.",
+        "",
+    ]
+    if kind == "graph":
+        lines.extend([
+            "Use a shared-model graph for `use`, `show`, summaries and soft placement. "
+            "A named palette graph uses its own `theme`, `paint` and port declarations.",
+            "",
+        ])
+    elif kind != "model":
+        lines.extend([
+            "The table describes standalone notation drawings. "
+            "Shared-model projections can be queried and checked for mappings in strict notation.",
+            "",
+        ])
+    if vocabulary["protected_axis"]:
+        lines.extend([f"Use the typed {vocabulary['protected_axis']} fields for this view.", ""])
+    lines.extend(["| Declaration | Required | Optional |", "| --- | --- | --- |"])
+    for declaration in vocabulary["declarations"]:
+        variants = [(declaration["keyword"], declaration["fields"])]
+        if "automatic_fields" in declaration:
+            variants.append((f"{declaration['keyword']} (automatic layout)", declaration["automatic_fields"]))
+        for keyword, fields in variants:
+            required = []
+            optional = []
+            for field in fields:
+                kind_text = field["type"].replace("|", r"\|")
+                if field["role"] == "id":
+                    item = f"`<{field['name']}>` ({kind_text})"
+                else:
+                    item = f"`{field['name']}=` {kind_text}"
+                if "default" in field:
+                    item += f" (default `{field['default']}`)"
+                (required if field["required"] else optional).append(item)
+            lines.append(f"| {keyword} | {', '.join(required)} | {', '.join(optional)} |")
+    lines.extend(["", "## Working example", "", "```text", example.rstrip(), "```", ""])
+    if "placed_export" in vocabulary:
+        replay = vocabulary["placed_export"]["replay"]
+        lines.extend([
+            "Drawing the example writes `diagram.placed` with measured geometry in world points.",
+            f"Replay that drawing with `{replay}`.",
+            "",
+        ])
+    return "\n".join(lines)
 
 
 def bind(commands):
@@ -159,6 +243,7 @@ def bind(commands):
     review_kind.set_defaults(handler=read_kind)
     selected = topics.add_parser("syntax", help="Show syntax and a working source example for one kind.")
     selected.add_argument("selector", metavar="KIND", help="A selector from guide kinds")
+    selected.add_argument("--version", type=int, choices=(1, 2), default=1, help="Source language version")
     output = selected.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", default=SUPPRESS, help="Write syntax and the example as JSON")
     output.add_argument("--example", action="store_true", help="Print only the runnable example source")

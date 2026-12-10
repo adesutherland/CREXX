@@ -83,12 +83,111 @@ hidden detail must identify the underlying relationship IDs. A reader or LLM
 can then follow it into the detailed view. Moving a box is a view edit.
 Renaming Checkout in the model should reach every view that uses its name.
 
-Extend the existing ArchiMate model/view pattern. Begin with inline definitions
-and evaluate a file-relative model include so several diagram files can share
-one definition. Decide include and name-resolution syntax, diagnostics and
-the v1 migration path using the palette examples. Level L owns syntax and
-source locations. Rexx owns the model, projection and notation rules.
-[Existing named views](examples/business.md#archimate-enterprise-views)
+**Implemented locally through placed DSL export.** The version 2 Level L reader,
+Rexx shared model and public tool cover the first seven approved capabilities.
+Generic graph views draw projections of shared facts. Strict notations can
+check a projection's mappings, and their standalone named sources draw through
+the existing notation renderers. The DSLSH editor trial remains open.
+[Named-field authoring and replay](examples/authoring.md#named-fields-and-shared-models) ·
+[Shop overview](examples/astronomy-shop/shared/overview.diagram) ·
+[Checkout detail](examples/astronomy-shop/shared/detail.diagram) ·
+[Current authoring syntax](examples/authoring.md) · [Existing named views](examples/business.md#archimate-enterprise-views)
+
+#### Language and model contracts
+
+| ID | Requirement and observable behaviour |
+| --- | --- |
+| D10.1 | **Two ways to author, one meaning.** Keep existing v1 sources working, including literal quotes in trailing labels. In v2 the usual line is a keyword, a stable ID and optional named fields in any order. Text with spaces uses double quotes with defined quote and backslash escapes. Keep short forms such as `show checkout`. Accept a positional v1 file through its versioned reader and offer an explicit conversion to canonical v2. Reject duplicate assignments and ambiguous mixtures. Equivalent declarations must produce the same facts, view choices and layout intent. |
+| D10.2 | **One discoverable vocabulary.** Level L parses declarations and retains their source spans. Rexx resolves IDs, validates notation and builds the projection. Share names, field types, defaults and examples across checking, CLI and Rexx help, and machine-readable discovery. A diagram kind or Rexx extension declares its additional vocabulary, capabilities and constraints. The existing `guide syntax KIND` should answer what is required, what can be omitted, what each position means and how to write the smallest working example. Check its examples with the real reader. |
+| D10.3 | **Model facts have an identity and a meaning.** Give every node and relationship a stable ID. A relationship records its type and endpoints, including their roles or direction where relevant. Parallel relationships retain distinct IDs. Supply built-in types and let authors declare domain types with a structural meaning and a free-text definition. Start with node, ordinary relationship and containment as the structural meanings. Keep the type definition, instance label, short description and optional long detail distinct. Generic graphs can draw a custom type using its structural meaning. A strict notation must explain any missing or invalid mapping. |
+| D10.4 | **Reuse one model across views.** Allow inline facts for a one-file drawing and file-relative `use` for a shared model. Resolve forward references after loading. Repeated imports of the same definition preserve its identity. Offer a qualified import when independent models reuse a local ID. Report ambiguous IDs, missing files and include cycles with their source chain. A containment relationship runs from owner to child and defines an acyclic hierarchy with one parent per child. Additional memberships use ordinary relationships. A visual frame is a view choice. |
+| D10.5 | **Show only what the author selects.** `show ID` includes a node or a relationship. Showing two nodes leaves the choice of links to the author. Showing a relationship with a missing visible endpoint identifies that endpoint and suggests the required selection or a deliberate summary. Provide explicit shortcuts for expanding a subtree or selecting links between shown nodes. Allow `omit` to narrow a bulk selection. Resolve selections before rendering, independent of declaration order, and diagnose contradictory explicit selections. A view can override a label, description, style, port or layout without changing other views. Type, containment and endpoints remain model facts. |
+| D10.6 | **Let the agent investigate the level of detail before drawing.** Query by ID for parent, children, ancestors, descendants, incoming and outgoing neighbours, and the views containing an item. Compare the relationships between two selected branches at direct-child or descendant depth. Return direction, type, count of distinct relationships, member and endpoint IDs, and source locations. Distinguish direct model facts, internal links, cross-boundary links and derived summaries. Report which branches are collapsed and where levels are mixed. Support intentional exceptions around the reader's focus. |
+| D10.7 | **Make layout intent editable by ID.** Start with automatic placement. In a v2 view, a bare `x=` or `y=` is a soft top-left target in world points. An omitted axis stays free. An explicit `pin` fixes only the supplied axes. Support weighted preferences, relative gaps and alignment where the view permits them. A nudge uses the measured position in an identified drawing and resolves its delta once. Reroute preserves node positions. Reflow recomputes eligible positions subject to hard constraints. Name conflicts and explain protected axes such as time in a sequence or dates in a Gantt chart. Shared model files contain no view coordinates. |
+| D10.8 | **Export the placed diagram in a readable form.** Emit a versioned, parseable placed DSL from the same geometry as the inspector. Carry model and view identity, revision, placement engine/settings, units, coordinate frame, node bounds, ports, connector paths and the IDs behind summaries. Identify authored pins, soft requests and measured positions separately. A reader can compare requested and achieved positions, replay the measured geometry, or adopt a named coordinate into the view. Reading an export must leave automatic nodes free on the next reflow. A stale edit identifies the revision it needs. Preserve comments and unrelated source when applying a targeted edit. |
+| D10.9 | **Make errors cheap to fix.** For syntax, reference, type, selection and layout errors, return the same stable code and meaning to people and tools. Give file, line and column range, offending token or ID, expected form, and a concrete repair when known. Point to both declarations for conflicts. Recover at the next independent declaration and avoid cascades from one unknown ID. A correction must clear that diagnostic in the next check. The previous valid drawing stays available after a failed edit. |
+| D10.10 | **Prove the editor boundary.** Try the existing DSLSH parser-side route using the same Level L tokens, comments, source spans and diagnostics. On a UTF-8 fixture, verify a healthy declaration, an incomplete edit and a correction through DSLSH's parser tester. Require correct highlighting ranges and agreement with command-line errors where both report an error. This is a bounded compatibility trial. A general editor rollout needs a separate decision after the result. [Level L integration boundary](../../research/level-l/PLAN.md) · [DSLSH parser tester](../../compiler/docs/dslsh_integration.md#manual-parser-mode-testing) |
+
+#### A Shop model and two views
+
+For a single diagram the shorthand can be as small as
+`component controller x=111 y=222 desc="Handles requests"` under a v2 header
+for a kind that admits components. It declares a local fact and supplies
+placement preferences for that view. An included model ID is selected with
+`show` so that creating a local fact cannot silently shadow a shared one.
+When converting v1, preserve the original meaning of positional coordinates,
+including exact placements. Translating them into soft targets would change
+the drawing. Sequence order, chart values and calendar dates keep their
+own typed fields and validation across both forms.
+For a mistyped `show publisher xx=111`, a useful diagnostic underlines
+`xx`, identifies an unknown field on `show` and suggests `x=111`. The
+machine-readable result supplies the same repair and its exact source range.
+
+In this `shop.model` excerpt, publication is a domain term and
+containment has a meaning the query engine can follow.
+
+```text
+model 2 shop
+type publishes meta=relationship desc="Sends an event to a destination"
+container checkout label="Checkout" desc="Coordinates each order"
+component publisher label="Order publisher"
+data-store kafka label="Kafka"
+contains owns-publisher from=checkout to=publisher
+publishes emit from=publisher to=kafka label="Publishes order"
+```
+
+An overview file can ask for one derived connector. Its source is the visible
+Checkout box. Its evidence is the real relationship `emit`, whose source is
+the publisher inside Checkout.
+
+```text
+diagram 2 graph
+use "shop.model"
+show checkout
+show kafka
+summary order-events from=checkout to=kafka type=publishes label="Publishes order"
+```
+
+A separate drill-down file uses the underlying relationship directly. Changing
+its local description or pinning Kafka has no effect on the overview.
+
+```text
+diagram 2 graph
+use "shop.model"
+show publisher desc="Encodes the completed order" x=111
+show kafka
+show emit
+pin kafka y=222
+```
+
+#### How relationship summaries guide the LLM
+
+Start with a set of visible model IDs. Attribute each relationship endpoint
+to its nearest shown ancestor, counting itself first. Keep edges whose ends
+map to the same box as internal detail. Report unmapped endpoints as outside
+the selection. Group crossing edges by the ordered visible endpoints and
+relationship type. An explicitly requested summary must have matching
+evidence. Preserve undirected semantics for symmetric types and
+count each underlying ID once. A stored parent relationship has its own ID.
+A summary exposes its member IDs and whether each is direct or inherited
+from detail. Exclude containment from traffic summaries by default.
+
+For example, if two children of A call children of B and one child of B
+publishes an event back to A, the result has two groups. A reader following
+event delivery may care more about the single publication. Return labels,
+descriptions and any authored criticality alongside counts. Expose the
+view's purpose, audience and reading questions to the same query consumer
+so the LLM can choose what to show. Queries return candidates.
+Only an explicit selection or summary draws a line.
+
+Index IDs, hierarchy membership and incoming/outgoing relationships once
+per model revision. A scoped query should visit the selected branches and
+their incident relationships without scanning unrelated edges. Keep model
+storage independent of the renderer's per-view limits. Check grouped results
+against hand-enumerated cases with parallel, reverse, internal and outside
+edges, and test that an edit invalidates affected answers. Return groups and
+members in stable ID order so an agent can compare revisions. Use a larger
+model with unrelated branches to check traversal cost and selective rendering.
 
 ### STEP11 · Inspector signals and LLM round-tripping
 
@@ -1948,7 +2047,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC32 | Done (local slice) | At publication width the graph assessment groups crowded ports and sustained close tracks, verifies intentional directed trunks and flags avoidable facing-port detours. Compare an explicit trunk with independent evenly spaced tracks on the original Shop overview, preserve its relationships and record a fresh designer’s choice and independent trace. |
 | AC33 | Done (local slice) | Each of the four core and three supporting C4 views is discoverable, authorable through Level L and renderable through the public tool. Check the scope and relationships at each level, dynamic interaction order and deployment instance placement. At 640 px a reader can find Checkout in the overview and follow it into a matching source-backed detail. |
 | AC34 | Done (local slice) | Render the same pie, bar and line chart definitions standalone and embedded in a generic graph. Check values, labels, units and IDs against fixture data, including pie shares and rejection of negative slices or a zero total. Move a parent containing a chart and verify child movement, connector clearance and inspection of an individual data mark. |
-| AC35 | Open | Two diagram files select different subsets of one shared model. Change a shared fact once and see it in both views. Expand a container, trace a projected relationship to its member IDs and verify that a local placement edit affects only its view. Diagnose missing references, duplicate IDs, missing or cyclic includes and containment cycles at their source locations. |
+| AC35 | Done (local slice) | Two diagram files select different subsets of one shared model. Change a shared fact once and see it in both views. Expand a container, trace a projected relationship to its member IDs and verify that a local placement edit affects only its view. Diagnose missing references, duplicate IDs, missing or cyclic includes and containment cycles at their source locations. The focused `rexx_diagram_shared_views` test covers syntax equivalence, query results and placement replay. |
 | AC36 | Open | A fresh agent can choose a view and its depth, inspect it, write back a targeted edit and replay it from source. Compare at equal width, verify the intended model or view diff and recover the previous version after a rejected edit. An independent reader checks the primary and competing paths. |
 | AC37 | Open | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
 
@@ -2274,9 +2373,25 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    - **STEP09.4 — Done (local slice), palette reading (AC33–AC34).** Publish at 640 px, inspect each
      view for its reader's question and have an independent reader trace the
      architecture and interpret the charts.
-10. **STEP10 — Planned DSL and shared-model revision (AC35).** Use STEP09
-    examples to settle model ownership, containment, includes and projections.
-    Review syntax and migration examples before changing the common grammar.
+10. **STEP10 — DSL and shared-model revision (AC35).** STEP10.1–10.4 are
+    complete in the local macOS Debug component. STEP10.5 remains open.
+    - **STEP10.1 · Language, help and diagnostics, done locally (D10.1–2, D10.9).** Test
+      v1 preservation, v2 field order, conversion and repair on a Shop view
+      and a view with a semantic axis. Replay representative v1 palette files.
+    - **STEP10.2 · Model and views, done locally (D10.3–5).** Share Shop facts across two
+      files. Check local overrides, import identity, invalid types, unresolved
+      endpoints and cycles against the relevant source spans.
+    - **STEP10.3 · Discovery and summaries, done locally (D10.6).** Exercise queries
+      through the public tool and Rexx. Verify exact group membership,
+      direction, drill-down and traversal of a scoped part of a larger model.
+    - **STEP10.4 · Placement and replay, done locally (D10.7–9).** Place automatically,
+      nudge one item, pin one axis and compare reroute with reflow. Reparse
+      the placed DSL and compare bounds, ports and paths with the published
+      geometry at its declared precision. Reject a stale edit and name a
+      forbidden edit on a semantic axis.
+    - **STEP10.5 · DSLSH compatibility trial, open (D10.10).** Exercise one real
+      editor-protocol edit and correction. Record supported behaviour and
+      any missing adapter capability before deciding wider integration.
 11. **STEP11 — Planned inspector and editing revision (AC36).** Use shared
     model and view IDs from STEP10 to scope findings, source edits and replay.
     Compare the agent’s selection, composition and final polish on unseen input.

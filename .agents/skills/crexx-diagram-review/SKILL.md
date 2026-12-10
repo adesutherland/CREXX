@@ -7,6 +7,13 @@ Start with the decision the reader needs to make. Recover the audience, purpose 
 
 For an existing source run `crexx-diagram brief --source FILE`. Follow its `review_command`. For a new drawing, use `crexx-diagram guide review KIND` for the selected view’s composition, polish and preservation rules, and `crexx-diagram guide syntax KIND` for the language and a runnable example. Check the source with `crexx-diagram check FILE`, then render with `crexx-diagram draw FILE OUT`. The output includes the editable source, brief, reading profile, SVG and matching geometry.
 
+For a v2 shared-model view, run `crexx-diagram model FILE --projection` to see
+the selections and local overrides. Use `query FILE between A B` for the
+relationships behind a collapsed boundary. Choose summaries using the reading
+question and the member IDs. After drawing, inspect `diagram.placed` for actual
+positions and authored requests. Use `place-edit` with that drawing to nudge
+or adopt an axis in the view, then redraw and compare at the same width.
+
 **Choose the composition.** Read the unannotated drawing at its intended size. Answer the main question, then trace a plausible competing route, or check a second item, category or value. Use the brief to decide what deserves space. If the hierarchy is unclear, try a different arrangement and keep the source of the one that best serves the reader.
 
 **Polish the selected drawing.** Read that version again, then run the ordinary inspector at the same display width.

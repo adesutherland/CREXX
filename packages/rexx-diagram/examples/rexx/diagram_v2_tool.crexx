@@ -1,0 +1,65 @@
+/** CLI bridge for the same Level L and Rexx vocabulary used by Rexx callers. */
+options levelb
+import diagram_v2_conversion
+import diagram_v2_schema
+import diagram_v2_syntax
+import rxfnsb
+import rxjson
+
+main: procedure = .int
+  arg cmd = .string[]
+  if cmd[0] \= 2 then return 2
+  result = .string
+  action = cmd[1]
+  argument = cmd[2]
+  if action == "schema" then do
+    if argument \== "model" & wordpos(argument, diagram_v2_schema..kinds()) = 0 then return 2
+    say diagram_v2_schema..schema_json(argument)
+    return 0
+  end
+  if action == "convert" then do
+    error = .string
+    result = diagram_v2_conversion..convert_v1(argument, error)
+    if error \== "" then do
+      say '{"error":' || jsonquote(error) || '}'
+      return 1
+    end
+    say left(result, length(result) - 1)
+    return 0
+  end
+  document = diagram_v2_syntax..parse_v2(argument)
+  if document.diagnostic_count() > 0 then do
+    say diagnostics(document)
+    return 1
+  end
+  if action == "check" then do
+    say diagnostics(document)
+    return 0
+  end
+  if action == "route" then do
+    say document.route()
+    return 0
+  end
+  if action == "lower" | action == "lower-map" then do
+    problem = .diagram_v2_syntax..source_diagnostic
+    spans = .string[]
+    result = diagram_v2_conversion..lower_with_spans(document, problem, spans)
+    if problem.code() \== "" then do
+      call document.report(problem)
+      say diagnostics(document)
+      return 1
+    end
+    if action == "lower-map" then say '{"source":' || jsonquote(result) || ',"lines":' || jsonarray(spans) || '}'
+    else say left(result, length(result) - 1)
+    return 0
+  end
+  return 2
+
+diagnostics: procedure = .string
+  arg document = .diagram_v2_syntax..source_document
+  problems = .string[]
+  do i = 1 to document.diagnostic_count()
+    problem = document.diagnostic(i)
+    problems[i] = problem.json()
+  end
+  return '{"version":2,"kind":' || jsonquote(document.kind()) || ',"diagnostics":' || jsonarray(problems) || '}'

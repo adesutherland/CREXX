@@ -25,7 +25,8 @@ if(NOT MODE STREQUAL "example")
     endif()
     foreach(module rxfnsl diagram_shapes diagram_grammar diagram_syntax diagram_chart diagram_text diagram_sequence
             diagram_positioners diagram_behavior_shapes diagram_lanes diagram_uml_structure diagram_uml_behavior
-            diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business diagram_c4)
+            diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business diagram_c4
+            diagram_v2_grammar diagram_v2_schema diagram_v2_syntax diagram_v2_conversion diagram_model)
         set(${module} "${OUTPUT_ROOT}/imports/${module}")
         configure_file("${MODULE_DIR}/${module}.rxbin" "${${module}}.rxbin" COPYONLY)
     endforeach()
@@ -78,6 +79,9 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "example")
         "${OUTPUT_ROOT}/example" RXDIAGRAM_EXAMPLE_OK)
 endif()
 if(MODE STREQUAL "tools")
+    set(v2_libraries "${diagram_v2_schema}" "${diagram_v2_syntax}" "${diagram_v2_grammar}" ${diagram_source_libraries})
+    prepare_program(diagram_v2_tool "${SOURCE_ROOT}/examples/rexx/diagram_v2_tool.crexx" "${diagram_v2_conversion}" ${v2_libraries})
+    prepare_program(diagram_model_cli "${SOURCE_ROOT}/examples/rexx/diagram_model_cli.crexx" "${diagram_model}" ${v2_libraries})
     prepare_program(diagram_replay "${SOURCE_ROOT}/examples/rexx/diagram_replay.crexx")
     consumer(reading_profiles "${SOURCE_ROOT}/examples/rexx/reading_profiles.crexx"
         "${OUTPUT_ROOT}/profiles" RXDIAGRAM_READING_PROFILES_OK)

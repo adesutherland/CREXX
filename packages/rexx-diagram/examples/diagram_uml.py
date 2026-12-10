@@ -9,6 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from diagram_edits import fields, read_json, runtime_path, stage_output, text, write_json
+import diagram_shared
 from diagram_c4 import FOCUS, profile_fields, question_pair, rendered_scope
 from diagram_inspector import collection
 from diagram_review import catalogue, source_selector
@@ -39,7 +40,7 @@ def source_info(path):
         kind = "sequence"
     elif header == ["diagram", "1"]:
         kind = "object" if Path(path).suffix == ".objects" else "graph"
-    elif header and len(header) == 3 and header[:2] == ["diagram", "1"] and header[2] in SOURCE_KINDS:
+    elif header and len(header) == 3 and header[:2] in (["diagram", "1"], ["diagram", "2"]) and header[2] in SOURCE_KINDS:
         kind = header[2]
     elif header and len(header) == 3 and header[:2] == ["uml", "1"] and header[2] in VIEWS:
         kind = header[2]
@@ -197,6 +198,8 @@ def check_syntax(source, *, kind=None, rxvm=None, images=None):
 
 
 def check_source(source):
+    if diagram_shared.version_two(source):
+        return diagram_shared.check(source)
     try:
         info = source_info(source)
     except (OSError, ValueError):
@@ -208,8 +211,14 @@ def check_source(source):
     return check_syntax(source, kind=info["kind"])
 
 
-def render(source, output, *, purpose=None, audience=None, view=None, rxvm=None, images=None):
+def render(source, output, *, purpose=None, audience=None, view=None, rxvm=None, images=None,
+           mode="reflow", placed=None):
     source = Path(source).resolve()
+    if diagram_shared.version_two(source):
+        return diagram_shared.draw(source, output, purpose=purpose, audience=audience, view=view,
+                                   mode=mode, placed=placed)
+    if mode != "reflow" or placed:
+        raise ValueError("--layout and --placed require a shared-model graph view")
     try:
         info = source_info(source)
     except ValueError:
@@ -311,7 +320,11 @@ def bind(commands):
     p.add_argument("--purpose", help="Reader's purpose, overriding the source comment")
     p.add_argument("--audience", help="Intended audience, overriding the source comment")
     p.add_argument("--view", help="Named ArchiMate projection, defaulting to the first declared view")
-    p.set_defaults(handler=lambda a: render(a.source, a.output, purpose=a.purpose, audience=a.audience, view=a.view))
+    p.add_argument("--layout", choices=("reroute", "reflow"), default="reflow",
+                   help="Keep measured graph positions or recompute eligible axes")
+    p.add_argument("--placed", type=Path, help="Placed DSL supplying the measured layout")
+    p.set_defaults(handler=lambda a: render(a.source, a.output, purpose=a.purpose, audience=a.audience,
+                                            view=a.view, mode=a.layout, placed=a.placed))
 
     p = commands.add_parser("brief", help="Give an LLM view-selection questions, reading tasks and model evidence.")
     p.add_argument("--source", type=Path, help="Diagram source with optional // Purpose: or // Audience: comments")
@@ -322,6 +335,10 @@ def bind(commands):
     p.add_argument("--kind", choices=list(catalogue()), help="Limit questions to one guide kinds selector")
 
     def from_args(a):
+        if a.source and diagram_shared.version_two(a.source):
+            return diagram_shared.source_brief(a.source, purpose=a.purpose, audience=a.audience,
+                                               kind=a.kind, view=a.view,
+                                               geometry=read_json(a.geometry) if a.geometry else None)
         info = source_info(a.source) if a.source else {}
         return brief(a.purpose or info.get("purpose"), a.audience or info.get("audience"),
                      a.kind or info.get("kind"), read_json(a.geometry) if a.geometry else None, info, a.view)

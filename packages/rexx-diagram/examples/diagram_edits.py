@@ -251,6 +251,8 @@ def model_from_geometry(geometry, template=None):
     result["edges"] = []
     for edge in geometry["edges"]:
         item = {**select(edge, EDGE), "head": edge.get("head", "filled")}
+        if "label" in edge:
+            item["label"] = edge["label"]
         if "reporting_group" in edge:
             item["reporting_group"] = edge["reporting_group"]
         result["edges"].append(item)
@@ -365,7 +367,7 @@ def source_records(source):
             if side not in PORT_SIDES or not 0 <= fraction <= 1:
                 raise ValueError(f"{owner['id']}.{name} needs a standard side and a fraction in 0..1")
             yield record("port", owner["id"], text(name, "port name"), side, fraction)
-    for edge in objects(source, "edges", EDGE, ("head", "reporting_group")):
+    for edge in objects(source, "edges", EDGE, ("head", "reporting_group", "label")):
         values = tuple(text(edge[name], name) for name in EDGE)
         if "reporting_group" in edge:
             identifier, source_id, source_port, target_id, target_port = values
@@ -377,6 +379,8 @@ def source_records(source):
             yield record("edge", *values)
             if "head" in edge:
                 yield record("head", edge["id"], text(edge["head"], "head"))
+        if "label" in edge:
+            yield record("edge-label", edge["id"], text(edge["label"], "edge label", empty=True))
     for group in objects(source, "routing_groups", ("id", "kind", "edges")):
         if group["kind"] != "trunk":
             raise ValueError(f"Unknown routing group kind {group['kind']!r}")
@@ -442,6 +446,9 @@ def inventory(geometry):
             raise ValueError(f"duplicate connector ID {edge['id']!r}")
         state = {**select(edge, ("source", "source_port", "target", "target_port", "path")),
                  "head": edge.get("head", "filled")}
+        for key in ("label", "label_position"):
+            if key in edge:
+                state[key] = edge[key]
         if "reporting_group" in edge:
             state["reporting_group"] = edge["reporting_group"]
         if "routing_group" in edge:

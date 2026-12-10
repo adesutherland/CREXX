@@ -7,6 +7,8 @@ import sys
 
 import diagram_edits
 import diagram_guide
+import diagram_language
+import diagram_shared
 import diagram_improve
 import diagram_reading
 import diagram_scan
@@ -17,7 +19,8 @@ from uml_views import CHART_VIEWS
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, prog="crexx-diagram")
     commands = parser.add_subparsers(dest="command", required=True)
-    for module in (diagram_scan, diagram_edits, diagram_reading, diagram_improve, diagram_uml, diagram_guide):
+    for module in (diagram_scan, diagram_edits, diagram_reading, diagram_improve, diagram_uml, diagram_guide,
+                   diagram_language, diagram_shared):
         module.bind(commands)
     describe = commands.add_parser("discover", help="List commands, parameters and edit examples as JSON.")
 
@@ -27,6 +30,8 @@ def main(argv=None):
             "coordinates": "world points, x right, y down; display measurements in CSS pixels",
             "commands": {name: command.format_help() for name, command in commands.choices.items()},
             "edit_fields": {**diagram_edits.EDIT_FIELDS, "rebind": ["id", "source_port and/or target_port"]},
+            "source_versions": {"1": "positional declarations", "2": "named fields, models and view selection"},
+            "versioned_help": "crexx-diagram guide syntax KIND --version 2 --json",
             "layout_modes": {"reroute": "keep working positions", "refine": "apply pins, relations and preferences",
                              "reflow": "compute fresh automatic placement"},
             "objectives": list(diagram_improve.METRICS),
@@ -55,7 +60,10 @@ def main(argv=None):
         else:
             print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
     except (OSError, ValueError) as exc:
-        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        report = {"error": str(exc)}
+        if getattr(exc, "diagnostics", None):
+            report["diagnostics"] = exc.diagnostics
+        print(json.dumps(report, ensure_ascii=False), file=sys.stderr)
         return 1
     return 0
 

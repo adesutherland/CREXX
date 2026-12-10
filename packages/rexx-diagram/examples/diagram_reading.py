@@ -249,7 +249,15 @@ class Drawing:
                                                 or next(iter(nodes.values())).get("shape") != profile["review_selector"]):
             raise ValueError("The chart reading profile must match one standalone chart")
 
+        edge_labels = svg_collection(self.svg, "g", "data-edge-label",
+                                     {key for key, item in edges.items() if item.get("label")})
         for id_, edge in edges.items():
+            if id_ in edge_labels:
+                caption = edge_labels[id_].find(SVG + "text")
+                add_label(self.labels, f"edge-label:{id_}", caption, edge["label"])
+                if geometry_values(edge.get("label_position"), 2, id_) != svg_values(
+                        [caption.get(key, "") for key in ("x", "y")], 2, id_):
+                    raise ValueError(f"{id_}: SVG and geometry edge label positions differ")
             if paths[id_].get("data-reporting-group") != edge.get("reporting_group"):
                 raise ValueError(f"{id_}: SVG and geometry reporting groups differ")
             if "reporting_group" in edge and edge["reporting_group"] != edge["target"]:
