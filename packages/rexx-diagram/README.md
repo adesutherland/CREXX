@@ -458,6 +458,12 @@ The output directory contains `before-640.png`, `after-640.png` and
 
 ##### Hosted Miro round trip
 
+The Hub demo uses `https://board-pilot.sutherlandonline.org/app/` as the
+Miro app URL. Web Hosting and Outreach keeps that route and its DNS record
+between demos. For the next run, start the broker on the configured upstream,
+set the development app's URL to the hosted entry point and pair a fresh
+session. [Broker setup](../session-broker/README.md#temporary-https-pilot)
+
 The same source client can publish to a paired Miro panel. The host operator
 creates the session privately and gives the source client a mode-0700 state
 directory containing `connection.json` with the public API URL, session ID and
@@ -2311,7 +2317,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC36 | Done for the local Shop trial | A fresh agent can choose a view and its depth, inspect it, write back a targeted edit and replay it from source. Compare at equal width, verify the intended model or view diff and recover the previous version after a rejected edit. An independent reader checks the primary and competing paths. |
 | AC37 | Done for the local macOS ARM64 Shop fixtures, including PDF typography | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
 | AC38 | Done for the local macOS ARM64 two-client trial | Two local clients exchange a Checkout scene and an edit through a generic broker. After acceptance, lose the acknowledgement and reconnect. Verify one publisher pin change, both attached arrows and the unchanged pricing branch. Reject a new stale edit and an expired pairing code. |
-| AC39 | Board, source and redraw verified. Public route and DNS removal pending. | After a measured hosting go-ahead, pair a real Miro board with the local Checkout source through the hosted broker. Inspect the initial review, accept a publisher move, verify the DSL diff and both routes at 640 px, then retire the temporary route with Hub health intact. |
+| AC39 | Done for the hosted Checkout pilot | Pair a real Miro board with the local source after checking Hub headroom. Verify an empty initial review, the publisher move, the DSL diff and both connector routes at 640 px. Stop the pilot broker, verify Hub health and retain the public route and DNS record for future demos. |
 
 ## Implementation steps
 
@@ -2718,14 +2724,14 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       semantics and revision checks in the clients. Use the four-box Checkout
       to exercise lost acknowledgement, reconnect and rejection. Hosting and
       browser integration are separate decisions.
-    - **STEP12.5 · Hosted Checkout pilot (AC39), round trip verified.** Measure spare memory, CPU
-      and disk on the Hub micro instance under ordinary traffic before enabling
-      a temporary HTTPS route. Pair one local source client and the app on a
+    - **STEP12.5 · Hosted Checkout pilot (AC39), done.** Measure spare memory, CPU
+      and disk on the Hub micro instance under ordinary traffic before starting
+      the broker behind the demo HTTPS route. Pair one local source client and the app on a
       fresh Miro board. Verify an empty initial review, move Order publisher,
       accept its revision-bound edit, redraw at 640 px and check both publisher
-      attachments and the pricing branch. The pilot service is retired and Hub
-      health is verified. Web Hosting and Outreach owns removal of the temporary
-      public route and DNS record.
+      attachments and the pricing branch. Stop the pilot service and verify Hub
+      health. Web Hosting and Outreach retains the public route and its DNS record
+      for subsequent PoCs and demos.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

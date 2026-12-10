@@ -75,9 +75,10 @@ with source revision checks, a deliberately dropped acknowledgement and a
 
 ## Temporary HTTPS pilot
 
-The optional public surface is for the temporary synthetic Checkout pilot behind
-an owning, trusted TLS tunnel. From the broker directory, stage the hosted
-panel with its shared board module, then start one session on loopback.
+Each hosted Checkout demo runs a temporary broker behind a trusted TLS tunnel.
+From the broker directory, stage the hosted panel with its shared board module,
+then start one session on loopback. The example below uses a placeholder
+origin and an automatically assigned port. The shared Hub settings follow below.
 
 ```sh
 pilot_work=$(mktemp -d)
@@ -146,11 +147,14 @@ Responses are not cached and request logs contain no credentials or messages.
 The tunnel owns public TLS, access/rate controls and its own log configuration.
 This service has no durable storage or account lifecycle.
 
-Before the pilot, inspect Hub memory, CPU and disk under ordinary traffic. After
-the single synthetic session, stop the service, remove its temporary route and
-private credential files, and confirm normal Hub health. The broker removes its
-own ready file on a normal stop and discards all in-memory sessions. This package
-does not deploy a service or provision a tunnel.
+For the shared Hub demo, Web Hosting and Outreach retains the Cloudflare route
+and dedicated DNS record for `board-pilot.sutherlandonline.org` between PoCs.
+At the start of a demo, check Hub headroom and bring up the capped broker on the
+route's configured upstream, `127.0.0.1:8766`, with that public HTTPS origin.
+Verify `/app/` serves the panel entry point before issuing fresh credentials.
+At the end, stop the broker, remove the session's private files and confirm Hub
+health. The hostname continues to resolve while the broker is stopped. A request
+to `/app/` can return HTTP 502 during that interval.
 
 `python3 test_broker.py` includes the local/public route and origin contracts,
 asset boundaries, HTTPS client settings and rejection of redirects. When
