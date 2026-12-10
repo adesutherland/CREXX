@@ -7,6 +7,10 @@
 #include "llvm/Config/llvm-config.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
 #include "llvm/ExecutionEngine/Orc/CompileUtils.h"
+#if LLVM_VERSION_MAJOR < 18
+#include "llvm/ExecutionEngine/JITLink/EHFrameSupport.h"
+#include "llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h"
+#endif
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Intrinsics.h"
@@ -133,6 +137,10 @@ extern "C" const rxvm_auto_backend_v3 *rxvm_jit_get_auto_backend_v3(void) {
 #else
 extern "C" int rxvm_jit_auto_backend_available(void) {
     return 1;
+}
+
+extern "C" const char *rxvm_jit_auto_backend_load_error(void) {
+    return "";
 }
 
 extern "C" int rxvm_jit_auto_wasm32_available(void) {

@@ -1039,7 +1039,14 @@ int main(int argc, char *argv[]) {
         return 2;
     }
     if (!rxvm_jit_auto_backend_available()) {
-        fprintf(stderr, "ERROR: rxforge requires the rxvm_jit_orc LLVM backend plugin\n");
+        const char *detail = rxvm_jit_auto_backend_load_error();
+        if (detail && *detail) {
+            fprintf(stderr,
+                    "ERROR: rxforge requires the rxvm_jit_orc LLVM backend plugin: %s\n",
+                    detail);
+        } else {
+            fprintf(stderr, "ERROR: rxforge requires the rxvm_jit_orc LLVM backend plugin\n");
+        }
         str_list_free(&raw_inputs);
         str_list_free(&explicit_providers);
         return 2;

@@ -354,6 +354,51 @@ def main() -> None:
             f"expected clean exit 2 without adjacent LLVM backend: {iso_compile}",
         )
 
+        # Genuine dynamic-loader failure diagnostic when an adjacent plugin file is corrupt
+        iso_bad = work / "isolated-corrupt-backend"
+        iso_bad.mkdir()
+        iso_bad_forge = iso_bad / rxforge.name
+        shutil.copy2(rxforge, iso_bad_forge)
+        (iso_bad / backend.name).write_bytes(b"not-a-valid-shared-object")
+        iso_bad_compile = run_cmd(
+            [iso_bad_forge, "--emit-obj", "-o", iso_bad / "bad.o", rxbin],
+            base_env,
+            cwd=iso_bad,
+        )
+        require(
+            iso_bad_compile.returncode == 2
+            and ("dlopen(" in iso_bad_compile.stderr or "LoadLibrary(" in iso_bad_compile.stderr),
+            f"expected genuine loader diagnostic on corrupt adjacent backend: {iso_bad_compile}",
+        )
+
+        # Session-free offline object & static archive emission + genuine write-error diagnostic
+        native_obj = work / "fixture_native.o"
+        obj_build = run_cmd([rxforge, "--emit-obj", "-O1", "-o", native_obj, rxbin], aot_env)
+        require(
+            obj_build.returncode == 0
+            and native_obj.is_file()
+            and native_obj.stat().st_size > 0,
+            f"rxforge --emit-obj failed:\n{obj_build.stdout}\n{obj_build.stderr}",
+        )
+        native_lib = work / "libfixture_native.a"
+        lib_build = run_cmd([rxforge, "--emit-lib", "-O1", "-o", native_lib, rxbin], aot_env)
+        require(
+            lib_build.returncode == 0
+            and native_lib.is_file()
+            and native_lib.stat().st_size > 0,
+            f"rxforge --emit-lib failed:\n{lib_build.stdout}\n{lib_build.stderr}",
+        )
+        blocker_file = work / "blocker_file"
+        blocker_file.write_text("regular-file", encoding="utf-8")
+        bad_write = run_cmd(
+            [rxforge, "--emit-obj", "-o", blocker_file / "impossible.o", rxbin],
+            base_env,
+        )
+        require(
+            bad_write.returncode == 2 and "ERROR: rxforge failed writing '" in bad_write.stderr,
+            f"expected genuine object-write failure diagnostic: {bad_write}",
+        )
+
         # 4. rxforge --lean minimal single-threaded zero-LLVM executable
         lean_arc = (
             (vm.parent / "rxlean_forge.lib")

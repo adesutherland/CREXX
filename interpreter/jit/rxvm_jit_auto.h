@@ -615,6 +615,7 @@ __attribute__((visibility("default")))
 #endif
 const rxvm_auto_backend_v3 *rxvm_jit_get_auto_backend_v3(void);
 int rxvm_jit_auto_backend_available(void);
+const char *rxvm_jit_auto_backend_load_error(void);
 int rxvm_jit_auto_wasm32_available(void);
 void *rxvm_jit_auto_session_create(const rxvm_auto_callbacks *callbacks);
 void rxvm_jit_auto_session_destroy(void *session);

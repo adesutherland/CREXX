@@ -42,33 +42,63 @@ auto auto_create_aot_tm_impl(const TargetT *target, const llvm::Triple &tt,
                                        rm, llvm::CodeModel::Small, ol, /*JIT=*/false);
 }
 
+static bool auto_jit_diag_enabled() {
+    const char *st_env = std::getenv("CREXX_RXVM_JIT_AUTO_STATS");
+    return st_env && *st_env && std::strcmp(st_env, "0") != 0;
+}
+
 static std::unique_ptr<llvm::TargetMachine> create_aot_target_machine(
         const llvm::orc::JITTargetMachineBuilder &host_jtmb,
-        AutoCgOptLevel opt_level) {
+        AutoCgOptLevel opt_level,
+        std::string *out_err = nullptr) {
     llvm::Triple tt = host_jtmb.getTargetTriple();
     std::string err;
     const llvm::Target *target = llvm::TargetRegistry::lookupTarget("", tt, err);
-    if (!target) return nullptr;
+    if (!target) {
+        if (out_err) {
+            *out_err = "TargetRegistry::lookupTarget('" + tt.str() + "') failed: " +
+                       (err.empty() ? std::string("target not registered") : err);
+        }
+        return nullptr;
+    }
     llvm::TargetOptions aot_opts;
     std::string feat_str = host_jtmb.getFeatures().getString();
-    return std::unique_ptr<llvm::TargetMachine>(
+    std::unique_ptr<llvm::TargetMachine> tm(
         auto_create_aot_tm_impl(target, tt, host_jtmb.getCPU(), feat_str, aot_opts,
                                 llvm::Reloc::PIC_, opt_level, 0));
+    if (!tm && out_err) {
+        *out_err = "Target::createTargetMachine('" + tt.str() + "') returned null";
+    }
+    return tm;
 }
 
 static std::unique_ptr<llvm::TargetMachine> create_wasm32_target_machine(
-        AutoCgOptLevel opt_level) {
-    if (!wasm32_target_ready()) return nullptr;
+        AutoCgOptLevel opt_level,
+        std::string *out_err = nullptr) {
+    if (!wasm32_target_ready()) {
+        if (out_err) *out_err = "WebAssembly LLVM target is not initialized";
+        return nullptr;
+    }
     llvm::Triple tt("wasm32-unknown-emscripten");
     std::string err;
     const llvm::Target *target = llvm::TargetRegistry::lookupTarget("", tt, err);
-    if (!target) return nullptr;
+    if (!target) {
+        if (out_err) {
+            *out_err = "TargetRegistry::lookupTarget('wasm32-unknown-emscripten') failed: " +
+                       (err.empty() ? std::string("target not registered") : err);
+        }
+        return nullptr;
+    }
     llvm::TargetOptions wasm_opts;
-    return std::unique_ptr<llvm::TargetMachine>(
+    std::unique_ptr<llvm::TargetMachine> tm(
         auto_create_aot_tm_impl(
             target, tt, "generic",
             "+bulk-memory,+mutable-globals,+nontrapping-fptoint,+sign-ext",
             wasm_opts, llvm::Reloc::Static, opt_level, 0));
+    if (!tm && out_err) {
+        *out_err = "Target::createTargetMachine('wasm32-unknown-emscripten') returned null";
+    }
+    return tm;
 }
 
 struct AutoJitSession {
@@ -3934,10 +3964,25 @@ struct AutoProcLower {
 };
 
 void *create_auto_session_impl(const rxvm_auto_callbacks *callbacks) {
-    if (!callbacks || !native_target_ready()) return nullptr;
+    const bool diag = auto_jit_diag_enabled();
+    auto report_err = [&](const char *step, llvm::Error err) {
+        if (diag) {
+            llvm::errs() << "[rxvm_jit_auto] ORC session " << step << " failed: "
+                         << llvm::toString(std::move(err)) << '\n';
+        } else {
+            llvm::consumeError(std::move(err));
+        }
+    };
+    if (!callbacks) return nullptr;
+    if (!native_target_ready()) {
+        if (diag) {
+            llvm::errs() << "[rxvm_jit_auto] ORC session native LLVM target initialization failed\n";
+        }
+        return nullptr;
+    }
     auto builder = llvm::orc::JITTargetMachineBuilder::detectHost();
     if (!builder) {
-        llvm::consumeError(builder.takeError());
+        report_err("detectHost", builder.takeError());
         return nullptr;
     }
     const char *cg_env = std::getenv("CREXX_RXVM_JIT_AUTO_CGOPT");
@@ -3948,23 +3993,56 @@ void *create_auto_session_impl(const rxvm_auto_callbacks *callbacks) {
     fast_builder.setCodeGenOptLevel(AutoCgOptLevel::None);
     auto tm_fast = fast_builder.createTargetMachine();
     if (!tm_fast) {
-        llvm::consumeError(tm_fast.takeError());
+        report_err("fast TargetMachine creation", tm_fast.takeError());
         return nullptr;
     }
     auto tm = builder->createTargetMachine();
     if (!tm) {
-        llvm::consumeError(tm.takeError());
+        report_err("TargetMachine creation", tm.takeError());
         return nullptr;
     }
-    auto jit = llvm::orc::LLJITBuilder()
-                   .setJITTargetMachineBuilder(std::move(*builder))
-                   .create();
+    llvm::orc::LLJITBuilder lljit_builder;
+#if LLVM_VERSION_MAJOR < 18
+    /* LLVM 16/17's default LLJIT JITLink setup constructs EPCEHFrameRegistrar::Create,
+     * which queries dlopen(NULL)/dlsym for llvm_orc_registerEHFrameSectionWrapper.
+     * Because rxvm_jit_orc is loaded as an isolated RTLD_LOCAL hidden-visibility plugin,
+     * those wrapper symbols are intentionally absent from the host global symbol namespace.
+     * Use InProcessEHFrameRegistrar directly so JITLink eh_frame registration succeeds
+     * in-process without exporting LLVM symbols from rxvm. */
+    const llvm::Triple &host_tt = builder->getTargetTriple();
+    const bool use_jitlink =
+        !host_tt.isOSBinFormatCOFF() &&
+        (host_tt.getArch() == llvm::Triple::x86_64 ||
+         host_tt.getArch() == llvm::Triple::aarch64 ||
+         host_tt.getArch() == llvm::Triple::riscv64 ||
+         host_tt.getArch() == llvm::Triple::loongarch64);
+    if (use_jitlink) {
+        builder->setCodeModel(llvm::CodeModel::Small);
+        lljit_builder.setObjectLinkingLayerCreator(
+            [](llvm::orc::ExecutionSession &es, const llvm::Triple &)
+                -> llvm::Expected<std::unique_ptr<llvm::orc::ObjectLayer>> {
+                auto layer = std::make_unique<llvm::orc::ObjectLinkingLayer>(es);
+                layer->addPlugin(std::make_unique<llvm::orc::EHFrameRegistrationPlugin>(
+                    es, std::make_unique<llvm::jitlink::InProcessEHFrameRegistrar>()));
+                return std::unique_ptr<llvm::orc::ObjectLayer>(std::move(layer));
+            });
+    }
+#endif
+    lljit_builder.setJITTargetMachineBuilder(std::move(*builder));
+    auto jit = lljit_builder.create();
     if (!jit) {
-        llvm::consumeError(jit.takeError());
+        report_err("LLJITBuilder::create", jit.takeError());
         return nullptr;
     }
     (*jit)->getExecutionSession().setErrorReporter(
-        [](llvm::Error error) { llvm::consumeError(std::move(error)); });
+        [diag](llvm::Error error) {
+            if (diag) {
+                llvm::errs() << "[rxvm_jit_auto] ORC ExecutionSession error: "
+                             << llvm::toString(std::move(error)) << '\n';
+            } else {
+                llvm::consumeError(std::move(error));
+            }
+        });
 
     /* Register all host C runtime callbacks as absolute symbols in MainJITDylib
      * so emitted Mach-O / ELF object files are 100% ASLR-independent & cacheable! */
@@ -4005,7 +4083,7 @@ void *create_auto_session_impl(const rxvm_auto_callbacks *callbacks) {
     add_cb("rxvm_auto_cb_cow_detach_binary", reinterpret_cast<const void *>(callbacks->cow_detach_binary));
 
     if (auto err = jd.define(llvm::orc::absoluteSymbols(std::move(sym_map)))) {
-        llvm::consumeError(std::move(err));
+        report_err("MainJITDylib::define", std::move(err));
         return nullptr;
     }
 
@@ -4022,14 +4100,21 @@ void destroy_auto_session_impl(void *raw) {
 }
 
 static std::unique_ptr<llvm::MemoryBuffer> unwrap_compiled_obj(
-        std::unique_ptr<llvm::MemoryBuffer> buf) {
+        std::unique_ptr<llvm::MemoryBuffer> buf,
+        const char *diag_prefix = nullptr) {
+    (void)diag_prefix;
     return buf;
 }
 
 static std::unique_ptr<llvm::MemoryBuffer> unwrap_compiled_obj(
-        llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> exp) {
+        llvm::Expected<std::unique_ptr<llvm::MemoryBuffer>> exp,
+        const char *diag_prefix = nullptr) {
     if (!exp) {
-        llvm::consumeError(exp.takeError());
+        if (diag_prefix) {
+            llvm::errs() << diag_prefix << llvm::toString(exp.takeError()) << '\n';
+        } else {
+            llvm::consumeError(exp.takeError());
+        }
         return nullptr;
     }
     return std::move(*exp);
@@ -4165,8 +4250,10 @@ int compile_auto_batch_impl(void *raw, const rxvm_auto_batch *batch, rxvm_auto_f
             }
             const auto tl2 = std::chrono::steady_clock::now();
 
+            const bool diag = auto_jit_diag_enabled();
             std::unique_ptr<llvm::MemoryBuffer> obj_buf =
-                unwrap_compiled_obj(use_fast_cg ? fast_compiler(*module) : compiler(*module));
+                unwrap_compiled_obj(use_fast_cg ? fast_compiler(*module) : compiler(*module),
+                                    diag ? "[rxvm_jit_auto] object compilation failed: " : nullptr);
             if (!obj_buf || obj_buf->getBufferSize() == 0) {
                 local_direct_ok[d.proc_id] = 0u;
                 for (const auto *lf : leaves) local_direct_ok[lf->proc_id] = 0u;
@@ -4180,7 +4267,12 @@ int compile_auto_batch_impl(void *raw, const rxvm_auto_batch *batch, rxvm_auto_f
                 write_cache_object_atomic(cache_file, obj_buf->getBuffer());
             }
             if (auto err = session->jit->addObjectFile(std::move(obj_buf))) {
-                llvm::consumeError(std::move(err));
+                if (diag) {
+                    llvm::errs() << "[rxvm_jit_auto] addObjectFile failed: "
+                                 << llvm::toString(std::move(err)) << '\n';
+                } else {
+                    llvm::consumeError(std::move(err));
+                }
                 local_direct_ok[d.proc_id] = 0u;
                 for (const auto *lf : leaves) local_direct_ok[lf->proc_id] = 0u;
                 return 0;
@@ -4219,29 +4311,57 @@ int compile_auto_batch_impl(void *raw, const rxvm_auto_batch *batch, rxvm_auto_f
     return 1;
 }
 
-static bool write_object_file_atomic(llvm::StringRef dest_path, llvm::StringRef bytes) {
-    if (dest_path.empty() || bytes.empty()) return false;
+static bool write_object_file_atomic(llvm::StringRef dest_path,
+                                     llvm::StringRef bytes,
+                                     std::string *out_err = nullptr) {
+    if (dest_path.empty() || bytes.empty()) {
+        if (out_err) *out_err = "empty destination path or object payload";
+        return false;
+    }
     llvm::SmallString<256> parent_dir(dest_path);
     llvm::sys::path::remove_filename(parent_dir);
     if (!parent_dir.empty()) {
-        (void)llvm::sys::fs::create_directories(parent_dir);
+        if (std::error_code dir_ec = llvm::sys::fs::create_directories(parent_dir)) {
+            if (out_err) {
+                *out_err = "create_directories('" + std::string(parent_dir.str()) +
+                           "') failed: " + dir_ec.message();
+            }
+            return false;
+        }
     }
     llvm::SmallString<256> tmp_path;
     int fd = -1;
-    if (llvm::sys::fs::createUniqueFile(llvm::Twine(dest_path) + ".tmp%%%%%%", fd, tmp_path)) {
+    if (std::error_code tmp_ec =
+            llvm::sys::fs::createUniqueFile(llvm::Twine(dest_path) + ".tmp%%%%%%", fd, tmp_path)) {
+        if (out_err) {
+            *out_err = "createUniqueFile near '" + dest_path.str() +
+                       "' failed: " + tmp_ec.message();
+        }
         return false;
     }
-    bool ok = true;
+    std::error_code io_ec;
     {
         llvm::raw_fd_ostream out(fd, /*shouldClose=*/true);
         out.write(bytes.data(), bytes.size());
         out.flush();
         if (out.has_error()) {
-            ok = false;
+            io_ec = out.error();
             out.clear_error();
         }
     }
-    if (!ok || llvm::sys::fs::rename(tmp_path, dest_path)) {
+    if (io_ec) {
+        if (out_err) {
+            *out_err = "writing temporary object '" + std::string(tmp_path.str()) +
+                       "' failed: " + io_ec.message();
+        }
+        (void)llvm::sys::fs::remove(tmp_path);
+        return false;
+    }
+    if (std::error_code ren_ec = llvm::sys::fs::rename(tmp_path, dest_path)) {
+        if (out_err) {
+            *out_err = "renaming '" + std::string(tmp_path.str()) + "' to '" +
+                       dest_path.str() + "' failed: " + ren_ec.message();
+        }
         (void)llvm::sys::fs::remove(tmp_path);
         return false;
     }
@@ -4253,30 +4373,45 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
     if (!req || !req->batch || !req->batch->layout ||
         !req->package_symbol || !*req->package_symbol ||
         !req->output_object_path || !*req->output_object_path) {
+        llvm::errs() << "ERROR: rxforge invalid object emission request\n";
         return 0;
     }
     const rxvm_auto_batch &batch = *req->batch;
     const AutoCgOptLevel cg_opt = auto_select_cg_opt(batch.opt_level <= 0 ? 0 : 2);
 
     std::unique_ptr<llvm::TargetMachine> tm;
+    std::string tm_err;
     if (req->target_kind == RXVM_FORGE_TARGET_WASM32) {
-        tm = create_wasm32_target_machine(cg_opt);
+        tm = create_wasm32_target_machine(cg_opt, &tm_err);
     } else {
-        if (!native_target_ready()) return 0;
+        if (!native_target_ready()) {
+            llvm::errs() << "ERROR: rxforge LLVM native target initialization failed\n";
+            return 0;
+        }
         auto host_jtmb = llvm::orc::JITTargetMachineBuilder::detectHost();
         if (!host_jtmb) {
-            llvm::consumeError(host_jtmb.takeError());
+            llvm::errs() << "ERROR: rxforge host target detection failed: "
+                         << llvm::toString(host_jtmb.takeError()) << '\n';
             return 0;
         }
         host_jtmb->setRelocationModel(llvm::Reloc::PIC_);
-        tm = create_aot_target_machine(*host_jtmb, cg_opt);
+        tm = create_aot_target_machine(*host_jtmb, cg_opt, &tm_err);
     }
-    if (!tm) return 0;
+    if (!tm) {
+        llvm::errs() << "ERROR: rxforge target machine creation failed: "
+                     << (tm_err.empty() ? std::string("unknown target error") : tm_err)
+                     << '\n';
+        return 0;
+    }
 
     std::vector<uint8_t> all_direct_ok(RXVM_AUTO_MAX_PROCS, 0);
     for (uint32_t i = 0; i < batch.proc_count; ++i) {
         const auto &d = batch.procs[i];
-        if (d.proc_id >= RXVM_AUTO_MAX_PROCS) return 0;
+        if (d.proc_id >= RXVM_AUTO_MAX_PROCS) {
+            llvm::errs() << "ERROR: rxforge procedure ID " << d.proc_id
+                         << " exceeds RXVM_AUTO_MAX_PROCS (" << RXVM_AUTO_MAX_PROCS << ")\n";
+            return 0;
+        }
         if (!d.has_explicit_deopt) all_direct_ok[d.proc_id] = 1u;
     }
 
@@ -4490,11 +4625,20 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
     }
 
     llvm::orc::SimpleCompiler compiler(*tm);
-    std::unique_ptr<llvm::MemoryBuffer> obj_buf = unwrap_compiled_obj(compiler(*mod));
+    std::unique_ptr<llvm::MemoryBuffer> obj_buf =
+        unwrap_compiled_obj(compiler(*mod), "ERROR: rxforge object codegen failed: ");
     if (!obj_buf || obj_buf->getBufferSize() == 0) {
+        llvm::errs() << "ERROR: rxforge produced empty object buffer for '"
+                     << req->output_object_path << "'\n";
         return 0;
     }
-    return write_object_file_atomic(req->output_object_path, obj_buf->getBuffer()) ? 1 : 0;
+    std::string write_err;
+    if (!write_object_file_atomic(req->output_object_path, obj_buf->getBuffer(), &write_err)) {
+        llvm::errs() << "ERROR: rxforge failed writing '" << req->output_object_path
+                     << "': " << write_err << '\n';
+        return 0;
+    }
+    return 1;
 }
 
 int write_static_archive_impl(const char *archive_path,
@@ -4502,12 +4646,17 @@ int write_static_archive_impl(const char *archive_path,
                               const char *const *object_paths,
                               uint32_t target_kind) {
     if (!archive_path || !*archive_path || member_count == 0u || !object_paths) {
+        llvm::errs() << "ERROR: rxforge invalid archive write request\n";
         return 0;
     }
     llvm::SmallString<256> parent_dir(archive_path);
     llvm::sys::path::remove_filename(parent_dir);
     if (!parent_dir.empty()) {
-        (void)llvm::sys::fs::create_directories(parent_dir);
+        if (std::error_code dir_ec = llvm::sys::fs::create_directories(parent_dir)) {
+            llvm::errs() << "ERROR: rxforge archive directory creation failed for '"
+                         << parent_dir << "': " << dir_ec.message() << '\n';
+            return 0;
+        }
     }
 
     std::vector<llvm::NewArchiveMember> members;
@@ -4516,7 +4665,9 @@ int write_static_archive_impl(const char *archive_path,
         if (!object_paths[i] || !*object_paths[i]) return 0;
         auto m_exp = llvm::NewArchiveMember::getFile(object_paths[i], /*Deterministic=*/true);
         if (!m_exp) {
-            llvm::consumeError(m_exp.takeError());
+            llvm::errs() << "ERROR: rxforge failed reading archive member '"
+                         << object_paths[i] << "': "
+                         << llvm::toString(m_exp.takeError()) << '\n';
             return 0;
         }
         m_exp->MemberName = llvm::sys::path::filename(m_exp->MemberName);
@@ -4529,7 +4680,10 @@ int write_static_archive_impl(const char *archive_path,
 
     llvm::SmallString<256> tmp_arc;
     int fd = -1;
-    if (llvm::sys::fs::createUniqueFile(llvm::Twine(archive_path) + ".tmp%%%%%%", fd, tmp_arc)) {
+    if (std::error_code tmp_ec =
+            llvm::sys::fs::createUniqueFile(llvm::Twine(archive_path) + ".tmp%%%%%%", fd, tmp_arc)) {
+        llvm::errs() << "ERROR: rxforge temporary archive creation near '"
+                     << archive_path << "' failed: " << tmp_ec.message() << '\n';
         return 0;
     }
     {
@@ -4551,7 +4705,9 @@ int write_static_archive_impl(const char *archive_path,
         (void)llvm::sys::fs::remove(tmp_arc);
         return 0;
     }
-    if (llvm::sys::fs::rename(tmp_arc, archive_path)) {
+    if (std::error_code ren_ec = llvm::sys::fs::rename(tmp_arc, archive_path)) {
+        llvm::errs() << "ERROR: rxforge renaming temporary archive to '"
+                     << archive_path << "' failed: " << ren_ec.message() << '\n';
         (void)llvm::sys::fs::remove(tmp_arc);
         return 0;
     }

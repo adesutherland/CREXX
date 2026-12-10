@@ -5,6 +5,7 @@
 #include "rxvm_jit_auto.h"
 #include "platform.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,6 +15,7 @@
 #define CREXX_RXVM_JIT_POSIX_DL 1
 #include <dlfcn.h>
 #include <pthread.h>
+#include <unistd.h>
 #endif
 
 #ifndef CREXX_RXVM_JIT_BACKEND_FILE
@@ -44,6 +46,7 @@ static INIT_ONCE g_auto_backend_once = INIT_ONCE_STATIC_INIT;
 static struct {
     HMODULE handle;
     const rxvm_auto_backend_v3 *api;
+    char load_error[512];
 } g_auto_backend;
 
 static BOOL CALLBACK load_auto_backend_win32(PINIT_ONCE once, PVOID param, PVOID *ctx) {
@@ -69,10 +72,18 @@ static BOOL CALLBACK load_auto_backend_win32(PINIT_ONCE once, PVOID param, PVOID
     if (prefix_len + (size_t)nw > sizeof(exe_path) / sizeof(exe_path[0])) return TRUE;
     memcpy(exe_path + prefix_len, backend_name, (size_t)nw * sizeof(wchar_t));
 
+    if (GetFileAttributesW(exe_path) == INVALID_FILE_ATTRIBUTES) return TRUE;
+
     HMODULE handle = LoadLibraryExW(exe_path, NULL,
                                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (!handle) handle = LoadLibraryW(exe_path);
-    if (!handle) return TRUE;
+    if (!handle) {
+        DWORD err = GetLastError();
+        snprintf(g_auto_backend.load_error, sizeof(g_auto_backend.load_error),
+                 "LoadLibrary(%s) failed with Win32 error %lu",
+                 CREXX_RXVM_JIT_BACKEND_FILE, (unsigned long)err);
+        return TRUE;
+    }
 
     FARPROC sym = GetProcAddress(handle, RXVM_JIT_AUTO_BACKEND_SYMBOL);
     if (sym) {
@@ -83,6 +94,13 @@ static BOOL CALLBACK load_auto_backend_win32(PINIT_ONCE once, PVOID param, PVOID
             g_auto_backend.api = api;
             return TRUE;
         }
+        snprintf(g_auto_backend.load_error, sizeof(g_auto_backend.load_error),
+                 "%s failed ABI compatibility check for %s",
+                 CREXX_RXVM_JIT_BACKEND_FILE, RXVM_JIT_AUTO_BACKEND_SYMBOL);
+    } else {
+        snprintf(g_auto_backend.load_error, sizeof(g_auto_backend.load_error),
+                 "%s is missing symbol %s",
+                 CREXX_RXVM_JIT_BACKEND_FILE, RXVM_JIT_AUTO_BACKEND_SYMBOL);
     }
     FreeLibrary(handle);
     return TRUE;
@@ -94,11 +112,17 @@ static const rxvm_auto_backend_v3 *ensure_auto_backend(void) {
     if (!InitOnceExecuteOnce(&g_auto_backend_once, load_auto_backend_win32, NULL, NULL)) return NULL;
     return g_auto_backend.api;
 }
+
+const char *rxvm_jit_auto_backend_load_error(void) {
+    (void)ensure_auto_backend();
+    return g_auto_backend.load_error;
+}
 #elif defined(CREXX_RXVM_JIT_POSIX_DL)
 static pthread_once_t g_auto_backend_once = PTHREAD_ONCE_INIT;
 static struct {
     void *handle;
     const rxvm_auto_backend_v3 *api;
+    char load_error[512];
 } g_auto_backend;
 
 static char *adjacent_backend_path(void) {
@@ -131,15 +155,27 @@ static char *adjacent_backend_path(void) {
 static void load_auto_backend_once(void) {
     char *path = adjacent_backend_path();
     if (!path) return;
+    if (access(path, F_OK) != 0) {
+        free(path);
+        return;
+    }
 
     int flags = RTLD_NOW | RTLD_LOCAL;
 #ifdef RTLD_FIRST
     flags |= RTLD_FIRST;
 #endif
+    (void)dlerror();
     void *handle = dlopen(path, flags);
-    free(path);
-    if (!handle) return;
+    if (!handle) {
+        const char *dl_err = dlerror();
+        snprintf(g_auto_backend.load_error, sizeof(g_auto_backend.load_error),
+                 "dlopen(%s) failed: %s",
+                 path, (dl_err && *dl_err) ? dl_err : "unknown error");
+        free(path);
+        return;
+    }
 
+    (void)dlerror();
     void *sym = dlsym(handle, RXVM_JIT_AUTO_BACKEND_SYMBOL);
     if (sym) {
         rxvm_jit_get_auto_backend_fn get_auto;
@@ -149,9 +185,20 @@ static void load_auto_backend_once(void) {
         if (backend_compatible(api)) {
             g_auto_backend.handle = handle;
             g_auto_backend.api = api;
+            free(path);
             return;
         }
+        snprintf(g_auto_backend.load_error, sizeof(g_auto_backend.load_error),
+                 "%s failed ABI compatibility check for %s",
+                 path, RXVM_JIT_AUTO_BACKEND_SYMBOL);
+    } else {
+        const char *dl_err = dlerror();
+        snprintf(g_auto_backend.load_error, sizeof(g_auto_backend.load_error),
+                 "dlsym(%s, %s) failed: %s",
+                 path, RXVM_JIT_AUTO_BACKEND_SYMBOL,
+                 (dl_err && *dl_err) ? dl_err : "missing symbol");
     }
+    free(path);
     dlclose(handle);
 }
 
@@ -161,9 +208,18 @@ static const rxvm_auto_backend_v3 *ensure_auto_backend(void) {
     if (pthread_once(&g_auto_backend_once, load_auto_backend_once) != 0) return NULL;
     return g_auto_backend.api;
 }
+
+const char *rxvm_jit_auto_backend_load_error(void) {
+    (void)ensure_auto_backend();
+    return g_auto_backend.load_error;
+}
 #else
 static const rxvm_auto_backend_v3 *ensure_auto_backend(void) {
     return NULL;
+}
+
+const char *rxvm_jit_auto_backend_load_error(void) {
+    return "";
 }
 #endif
 
@@ -197,7 +253,7 @@ int rxvm_jit_auto_compile_batch(void *session, const rxvm_auto_batch *batch,
 
 int rxvm_jit_auto_emit_forge_object(void *session, const rxvm_forge_object_request *request) {
     const rxvm_auto_backend_v3 *api = ensure_auto_backend();
-    if (!session || !api) return 0;
+    if (!api || !request) return 0;
     return api->emit_forge_object(session, request);
 }
 

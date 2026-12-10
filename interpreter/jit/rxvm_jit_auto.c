@@ -5905,7 +5905,15 @@ static void *auto_bg_worker_main(void *arg) {
         uint64_t t0 = auto_now_ns();
         if (!st->orc_session && !st->session_failed) {
             st->orc_session = rxvm_jit_auto_session_create(&g_auto_callbacks);
-            if (!st->orc_session) st->session_failed = 1;
+            if (!st->orc_session) {
+                st->session_failed = 1;
+                if (st->stats_enabled >= 1) {
+                    const char *detail = rxvm_jit_auto_backend_load_error();
+                    if (detail && *detail) {
+                        fprintf(stderr, "[rxvm_jit_auto] backend unavailable: %s\n", detail);
+                    }
+                }
+            }
         }
         int cache_hit = 0;
         job->batch.out_cache_hit = &cache_hit;
@@ -6602,7 +6610,15 @@ static void maybe_compile_batch_ex(rxvm_jit_auto_state *st, rxvm_context *ctx, i
 
     if (!st->orc_session && !st->session_failed) {
         st->orc_session = rxvm_jit_auto_session_create(&g_auto_callbacks);
-        if (!st->orc_session) st->session_failed = 1;
+        if (!st->orc_session) {
+            st->session_failed = 1;
+            if (st->stats_enabled >= 1) {
+                const char *detail = rxvm_jit_auto_backend_load_error();
+                if (detail && *detail) {
+                    fprintf(stderr, "[rxvm_jit_auto] backend unavailable: %s\n", detail);
+                }
+            }
+        }
     }
     int cache_hit = 0;
     job->batch.out_cache_hit = &cache_hit;
@@ -7291,7 +7307,14 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
         return 2;
     }
     if (!rxvm_jit_auto_backend_available()) {
-        fprintf(stderr, "ERROR: rxforge requires the rxvm_jit_orc LLVM backend adjacent to rxforge\n");
+        const char *detail = rxvm_jit_auto_backend_load_error();
+        if (detail && *detail) {
+            fprintf(stderr,
+                    "ERROR: rxforge requires the rxvm_jit_orc LLVM backend adjacent to rxforge: %s\n",
+                    detail);
+        } else {
+            fprintf(stderr, "ERROR: rxforge requires the rxvm_jit_orc LLVM backend adjacent to rxforge\n");
+        }
         return 2;
     }
     if (target_kind == RXVM_FORGE_TARGET_WASM32 && !rxvm_jit_auto_wasm32_available()) {
@@ -7720,9 +7743,7 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
         .extra_pkg_symbols = extra_pkg_symbols
     };
 
-    void *session = rxvm_jit_auto_session_create(&g_auto_callbacks);
-    int ok = session ? rxvm_jit_auto_emit_forge_object(session, &req) : 0;
-    if (session) rxvm_jit_auto_session_destroy(session);
+    int ok = rxvm_jit_auto_emit_forge_object(NULL, &req);
 
     uint64_t elapsed_ns = auto_now_ns() - t0;
     if (ok && st->stats_enabled >= 1) {
