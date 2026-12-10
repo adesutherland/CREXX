@@ -11,37 +11,21 @@ Use `rxlink` when you want to:
 - shrink downstream `rxcpack` / wrapped artifacts by removing duplicated pool entries
 - optionally strip source/TRACE debug metadata from deployable images
 
-This is now the normal native-packaging route for the shipped drivers too:
+This is the normal bytecode-packaging route for the shipped drivers too:
 `crexx`, `crxc`, `rxpp`, and related wrapped tools link a deployable image
-first and then pass that linked image to `rxcpack`.
+first and then pass that linked image to `rxcpack` (or, for ahead-of-time
+machine-code compilation via `crexx --forge` / `rxforge`, `rxforge` resolves and
+embeds non-canonical `.rxbin` dependencies while binding the 7 canonical
+standard-library packages directly against pre-forged `librxstdlib_forge.a`).
 
 `rxlink` is not a replacement for the VM loader. The output still contains multiple module records, and `rxvm` still performs the final runtime link/load work.
 
-Procedure-level `.inlinedprivate rK,"exact-provider",gN` declarations retain
-private provider storage through typed executable `META_INLINED_PRIVATE`
-records (RXBIN007 feature bit 10). Selection uses the exact input module name,
-never a basename or public export. The provider must exist uniquely and contain
-`gN`; omission, ambiguity and an invalid global index fail before publication.
-The linker seals the provider image identity and remaps both its selector and
-owning procedure reference into the output pool. Relinking resolves an existing
-seal within its original image before assigning new output ordinals. Source
-and compiler-inline stripping preserve this ownership metadata. This adds no
-initializer execution: readiness/poison/cycle remains a separate inliner proof.
-
-`main() .locals=N .entry=program-default` emits typed `META_ENTRY_STATE`
-(RXBIN007 feature bit 11, version 1, kind 1). The owning local PROC and entry
-address are validated by the codec. Linking preserves and relocates this
-runtime contract, including when stripping source/compiler inline metadata.
-More than one selected marked main is ambiguous. The native linker rejects
-an input in which that same PROC is also a module initializer through the
-shared typed RXBIN validator. Program and initializer roles remain distinct.
-The native linker also rejects
-executable procedure targets that resolve locally, through an import, or through
-an exact sealed image binding to marked main; the same check runs before and
-after its trusted inline service. Handler targets use the canonical P-operand
-rule. This metadata grants no permission to clone code.
-At runtime the existing `rxvm_run` and `rxvml_run` supply checked program entry; ordinary
-`rxvm_call` and child entry reject before initialization/preparation side effects.
+Research-only hidden-execution and entry-state metadata records
+(`.inlinedprivate` / `META_INLINED_PRIVATE`, `.entry=program-default` /
+`META_ENTRY_STATE`, `.inlineregion` / `.inlinerange` / `.inlineexit`, and
+`.inlineframe` / `.inlinemap`), together with container-header `feature_flags`,
+were retired in `ISA-1.0` and `RXBIN 008`. At runtime, `rxvm_run` and `rxvml_run`
+supply checked program entry directly.
 
 `-E encoding` selects the external page for control files, link maps and
 provider-requirements text before those files are opened. The shared platform
@@ -108,12 +92,15 @@ removes initializer metadata.
 
 ## Output Format
 
-RXLINK reads and writes only RXBIN 007. The complete toolchain moved atomically;
-006 inputs are rejected and rebuilt rather than decoded through a compatibility
-path. The format and semantic graph design are in
+RXLINK reads and writes only RXBIN 008 (`cReXx008`, section magics `RXM8`..`RXI8`,
+with header offset `12..15` reserved zero and container-level `feature_flags`
+retired; runtime capability ownership lives in the executing VM profile via
+`rxvmcaps.h`). Earlier `007`/`006` inputs are rejected immediately at header
+validation rather than decoded through a compatibility path. The format and
+semantic graph design are in
 [RXBIN_007_SEMANTIC_GRAPH.md](RXBIN_007_SEMANTIC_GRAPH.md).
 
-The 007 output is one fixed-width sectioned container with a module directory,
+The 008 output is one fixed-width sectioned container with a module directory,
 module instruction ranges, shared constant/canonical metadata data, and one
 image-wide semantic graph. The current shared-pool/module record stream is not
 carried forward.
@@ -155,7 +142,7 @@ selection then happens in this order:
 3. apply explicit `ROOT`
 4. if no roots were chosen, select modules containing `main`
 5. if there is still no root, select modules from the first input file
-6. walk imports, exact sealed inline/procedure/global references, `srcfprocsel`
+6. walk imports, exact sealed inline/procedure/global references, `resolvefactory`
    interface references, and interface relationships to pull in required providers
 7. reject duplicate selected exports
 
@@ -189,9 +176,9 @@ They are excluded from normal linker builds and are not supported `rxlink` optio
 - `proc_head` is used to find procedures and detect `main`
 - `expose_head` is used to discover imports and exports
 - `meta_head` is scanned for `META_INTERFACE` and `META_IMPLEMENTS` so interface definitions and implementations pull each other in
-- the instruction stream is scanned for `srcfprocsel` descriptor strings so
+- the instruction stream is scanned for `resolvefactory` descriptor strings so
   modules referenced only through runtime interface-factory lookup are still retained
-- the instruction stream is scanned for `srcmethodsel` member names. Because the
+- the instruction stream is scanned for `resolvemethod` member names. Because the
   receiver's concrete class can be known only at runtime, modules that expose
   or declare a matching member name are selected conservatively.
 - selected class/interface contracts are then checked against callable
@@ -202,8 +189,8 @@ The linker preserves the metadata chain in output because the VM and tooling
 still consume it at runtime. This includes packaged bytecode autoload hints;
 they are transport metadata, not linker discovery instructions.
 
-Task metadata is also runtime contract metadata. `.task1`, `.task2` and
-`.task3` entries carry an 80-byte sealed binding containing image digest,
+Task metadata is also runtime contract metadata. `.task` entries (`META_TASK_TARGET`
+kinds 1, 2, and 3) carry an 80-byte sealed binding containing image digest,
 callable id, signature digest and the optional adapter callable slot. Because
 RXLINK rebuilds and renumbers the semantic graph, it must regenerate these
 bindings from the linked graph rather than copy module-local bytes. Kind `2`
@@ -273,18 +260,9 @@ It intentionally does not remove runtime contract metadata such as:
 - `META_IMPLEMENTS`
 - `META_MEMBER`
 - `META_INITIALIZER`
-- `META_INLINE_REGION`, `META_INLINE_RANGE` and `META_INLINE_EXIT`
-- sealed `.task1`/`.task2`/`.task3` bindings
+- sealed `.task` (`META_TASK_TARGET`) bindings
 
-That keeps interface/class dispatch and metadata-aware tooling behaviour stable while still removing source text/file path payloads and source-level TRACE value metadata.
-
-Executable inline exits require RXBIN 007 feature 12. They are independent of
-diagnostic inline frames/maps and survive both source and compiler-inline
-stripping. Shared-pool linking relocates the region's owning PROC reference;
-code coordinates and typed r/g/a indices remain module-local. Relinking retains
-fragmented ranges, phase/order and every numeric/lifetime/binding operand. The
-checked codec rejects invalid ancestry, cross-procedure/overlapping sibling
-ranges, action phases/orders and owned-base bounds before output publication.
+That keeps interface/class dispatch and metadata-aware tooling behaviour stable while still removing source text/file path payloads and source-level TRACE value metadata (note: `sourceinfo()`, `symbol()`, and `value()` inspect `.meta_source_step` / variable metadata at runtime, so keep images unstripped without `-s` when `REFLECTION` BIFs are used).
 
 ## Control Files
 

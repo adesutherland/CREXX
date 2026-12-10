@@ -18,8 +18,8 @@ Branch on a zero counter; otherwise advance one counted-loop step.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x015e` | `bcf label,rCounter` | Branch if zero; otherwise decrement `rCounter`. |
-| `0x015f` | `bcf label,rCounter,rIndex` | On fall-through, decrement the counter and increment the index. |
+| `0x00f6` | `bcf label,rCounter` | Branch if zero; otherwise decrement `rCounter`. |
+| `0x00f7` | `bcf label,rCounter,rIndex` | On fall-through, decrement the counter and increment the index. |
 
 ### Operands And Semantics
 
@@ -30,8 +30,10 @@ or exhaustion test.
 
 ### Signals
 
-No overflow/underflow or control-flow signal is raised; integer mutation uses
-the VM integer representation.
+On 64-bit signed underflow (`rCounter` at minimum `rxinteger`) or index overflow
+(`rIndex` at maximum `rxinteger`), the wrapped 64-bit two's-complement result is
+written and `OVERFLOW_UNDERFLOW` is raised (`RXOP_SIGNAL_PHASE_AFTER_WRITES`,
+root default `HALT`).
 
 ### Example
 
@@ -59,8 +61,8 @@ Decrement a counter and branch while the new value remains positive.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0159` | `bct label,rCounter` | Decrement, then branch if greater than zero. |
-| `0x015a` | `bct label,rCounter,rIndex` | Also increment `rIndex` before testing the counter. |
+| `0x00f1` | `bct label,rCounter` | Decrement, then branch if greater than zero. |
+| `0x00f2` | `bct label,rCounter,rIndex` | Also increment `rIndex` before testing the counter. |
 
 ### Operands And Semantics
 
@@ -70,7 +72,9 @@ post-decrement counter value.
 
 ### Signals
 
-No integer overflow/underflow signal is raised.
+On 64-bit signed underflow of `rCounter` or overflow of `rIndex`, the wrapped
+64-bit two's-complement result is written and `OVERFLOW_UNDERFLOW` is raised
+(`RXOP_SIGNAL_PHASE_AFTER_WRITES`, root default `HALT`).
 
 ### Example
 
@@ -98,8 +102,8 @@ Decrement a counter and branch while the new value is nonnegative.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x015b` | `bctnm label,rCounter` | Decrement, then branch if at least zero. |
-| `0x015c` | `bctnm label,rCounter,rIndex` | Also increment `rIndex` before the test. |
+| `0x00f3` | `bctnm label,rCounter` | Decrement, then branch if at least zero. |
+| `0x00f4` | `bctnm label,rCounter,rIndex` | Also increment `rIndex` before the test. |
 
 ### Operands And Semantics
 
@@ -108,7 +112,9 @@ differs from `bct` by including the iteration whose resulting counter is zero.
 
 ### Signals
 
-No integer overflow/underflow signal is raised.
+On 64-bit signed underflow of `rCounter` or overflow of `rIndex`, the wrapped
+64-bit two's-complement result is written and `OVERFLOW_UNDERFLOW` is raised
+(`RXOP_SIGNAL_PHASE_AFTER_WRITES`, root default `HALT`).
 
 ### Example
 
@@ -136,7 +142,7 @@ Increment an integer register and branch unconditionally.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x015d` | `bctp label,rIndex` | Increment `rIndex`, then jump to `label`. |
+| `0x00f5` | `bctp label,rIndex` | Increment `rIndex`, then jump to `label`. |
 
 ### Operands And Semantics
 
@@ -146,7 +152,10 @@ through.
 
 ### Signals
 
-No integer overflow signal is raised.
+On 64-bit signed overflow of `rIndex`, the wrapped 64-bit two's-complement
+counter is written and `OVERFLOW_UNDERFLOW` is raised
+(`RXOP_SIGNAL_PHASE_AFTER_WRITES`, root default `HALT`). If
+`OVERFLOW_UNDERFLOW` is ignored, `bctp` still branches to `label`.
 
 ### Example
 
@@ -173,8 +182,8 @@ Branch when two VM integer values are equal.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0028` | `beq label,rLeft,rRight` | Compare two integer register payloads. |
-| `0x0029` | `beq label,rLeft,value` | Compare with an integer literal. |
+| `0x0023` | `beq label,rLeft,rRight` | Compare two integer register payloads. |
+| `0x0024` | `beq label,rLeft,value` | Compare with an integer literal. |
 
 ### Operands And Semantics
 
@@ -211,8 +220,8 @@ Branch when a VM integer value is greater than or equal to another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0162` | `bge label,rLeft,rRight` | Compare two integer register payloads. |
-| `0x0163` | `bge label,rLeft,value` | Compare with an integer literal. |
+| `0x00fa` | `bge label,rLeft,rRight` | Compare two integer register payloads. |
+| `0x00fb` | `bge label,rLeft,value` | Compare with an integer literal. |
 
 ### Operands And Semantics
 
@@ -249,8 +258,8 @@ Branch when a VM integer value is strictly greater than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0160` | `bgt label,rLeft,rRight` | Compare two integer register payloads. |
-| `0x0161` | `bgt label,rLeft,value` | Compare with an integer literal. |
+| `0x00f8` | `bgt label,rLeft,rRight` | Compare two integer register payloads. |
+| `0x00f9` | `bgt label,rLeft,value` | Compare with an integer literal. |
 
 ### Operands And Semantics
 
@@ -287,8 +296,8 @@ Branch when a VM integer value is less than or equal to another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0166` | `ble label,rLeft,rRight` | Compare two integer register payloads. |
-| `0x0167` | `ble label,rLeft,value` | Compare with an integer literal. |
+| `0x00fe` | `ble label,rLeft,rRight` | Compare two integer register payloads. |
+| `0x00ff` | `ble label,rLeft,value` | Compare with an integer literal. |
 
 ### Operands And Semantics
 
@@ -325,8 +334,8 @@ Branch when a VM integer value is strictly less than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0164` | `blt label,rLeft,rRight` | Compare two integer register payloads. |
-| `0x0165` | `blt label,rLeft,value` | Compare with an integer literal. |
+| `0x00fc` | `blt label,rLeft,rRight` | Compare two integer register payloads. |
+| `0x00fd` | `blt label,rLeft,value` | Compare with an integer literal. |
 
 ### Operands And Semantics
 
@@ -363,8 +372,8 @@ Branch when two VM integer values are unequal.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x002a` | `bne label,rLeft,rRight` | Compare two integer register payloads. |
-| `0x002b` | `bne label,rLeft,value` | Compare with an integer literal. |
+| `0x0025` | `bne label,rLeft,rRight` | Compare two integer register payloads. |
+| `0x0026` | `bne label,rLeft,value` | Compare with an integer literal. |
 
 ### Operands And Semantics
 
@@ -401,7 +410,7 @@ Transfer control unconditionally to a procedure-local label.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0024` | `br label` | Continue execution at `label`. |
+| `0x001f` | `br label` | Continue execution at `label`. |
 
 ### Operands And Semantics
 
@@ -436,7 +445,7 @@ Branch when an integer register payload is zero.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0026` | `brf label,rCondition` | Branch for integer false; otherwise fall through. |
+| `0x0021` | `brf label,rCondition` | Branch for integer false; otherwise fall through. |
 
 ### Operands And Semantics
 
@@ -473,7 +482,7 @@ Branch when an integer register payload is nonzero.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0025` | `brt label,rCondition` | Branch for integer true; otherwise fall through. |
+| `0x0020` | `brt label,rCondition` | Branch for integer true; otherwise fall through. |
 
 ### Operands And Semantics
 
@@ -510,7 +519,7 @@ Choose between two labels from one integer Boolean condition.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0027` | `brtf trueLabel,falseLabel,rCondition` | Branch true for nonzero, false for zero. |
+| `0x0022` | `brtf trueLabel,falseLabel,rCondition` | Branch true for nonzero, false for zero. |
 
 ### Operands And Semantics
 
@@ -540,83 +549,6 @@ false:
 
 `brt`, `brf`, `br`.
 
-## `brtpandt`
-
-Branch when any requested readable status-flag bit is set.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x020c` | `brtpandt label,rValue,mask` | Test `(readable_flags & mask) != 0`. |
-
-### Operands And Semantics
-
-The integer literal becomes a 32-bit mask intersected with
-`RXFLAG_READABLE_MASK`; the reserved sign bit cannot match. This is an any-bit
-test. The value and all flags remain unchanged.
-
-### Signals
-
-The flag test and branch do not signal.
-
-### Example
-
-<!-- rxas-example name="control-brtpandt" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    setortp r0,512
-    brtpandt matched,r0,512
-    ret
-matched:
-    ret
-```
-
-### Related
-
-`brtpt`, `getandtp`, `setortp`.
-
-## `brtpt`
-
-Branch when a value has any legacy public-test status-flag bit set.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x020b` | `brtpt label,rValue` | Test compiler, library, and user flag bands. |
-
-### Operands And Semantics
-
-The test uses `RXFLAG_PUBLIC_TEST_MASK`: compiler-ABI, library, and user bands.
-It deliberately excludes VM-private state, protected language metadata, and
-the reserved sign bit so cache/certificate changes cannot alter legacy branch
-behavior. It does not alter the value or flags.
-
-### Signals
-
-The flag test and branch do not signal.
-
-### Example
-
-<!-- rxas-example name="control-brtpt" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    setortp r0,512
-    brtpt matched,r0
-    ret
-matched:
-    ret
-```
-
-### Related
-
-`brtpandt`, `gettp`, `setortp`.
-
 ## `call`
 
 Invoke a named RXAS or native procedure, optionally collecting a return value
@@ -626,9 +558,9 @@ and passing a contiguous argument block.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x002c` | `call procedure()` | Call without a return destination or arguments. |
-| `0x002d` | `call rResult,procedure()` | Clear `rResult`, call, and collect a return value. |
-| `0x002e` | `call rResult,procedure(),rArgCount` | Call with a contiguous argument block. |
+| `0x0027` | `call procedure()` | Call without a return destination or arguments. |
+| `0x0028` | `call rResult,procedure()` | Clear `rResult`, call, and collect a return value. |
+| `0x0029` | `call rResult,procedure(),rArgCount` | Call with a contiguous argument block. |
 
 ### Operands And Semantics
 
@@ -664,26 +596,27 @@ worker() .locals=0
 
 ## `call1`
 
-Call a bytecode procedure with one explicit caller register as its argument.
+Call a procedure directly with one explicit caller register as its argument.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0191` | `call1 rResult,procedure(),rArg1` | Call with `rArg1` visible as `a1`. |
+| `0x0100` | `call1 rResult,procedure(),rArg1` | Call with `rArg1` passed as argument 1. |
 
 ### Operands And Semantics
 
-The callee receives the explicit register through the ordinary `a1` view and
-returns through `rResult`. Caller-side status/copy preparation remains separate
-and unchanged. This fixed form is for resolved bytecode targets; imported,
-native, dynamic, or unsupported calls retain the general `call` path.
+In `RXAS 1.0` (`RXOP_CAP_CORE`), `call1` is universal across local bytecode
+procedures, imported bytecode procedures, and native RXPA procedures without a
+contiguous caller argument block. Bytecode callees observe `rArg1` through
+`a1`; native callees receive the single argument through the plugin ABI. The
+return value is written to `rResult`.
 
 ### Signals
 
-Raises `FUNCTION_NOT_FOUND` for an unresolved target, `NOT_IMPLEMENTED` for a
-native target, and `FAILURE` if the bytecode frame cannot be allocated. Callee
-signals propagate normally.
+Raises `FUNCTION_NOT_FOUND` for an unresolved target and `FAILURE` if a
+bytecode call frame cannot be allocated. Native or callee signals propagate
+normally.
 
 ### Example
 
@@ -702,29 +635,30 @@ identity() .locals=0
 
 ### Related
 
-`call`, `call2`, `ret`.
+`call`, `call2`, `dcall`, `ret`.
 
 ## `call2`
 
-Call a bytecode procedure with two explicit caller registers as its arguments.
+Call a procedure directly with two explicit caller registers as its arguments.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0192` | `call2 rResult,procedure(),rArg1,rArg2` | Call with arguments visible as `a1` and `a2`. |
+| `0x0101` | `call2 rResult,procedure(),rArg1,rArg2` | Call with two explicit argument registers. |
 
 ### Operands And Semantics
 
-The two explicit registers become the callee's ordinary `a1` and `a2` views;
-the return value is written through `rResult`. Caller-side status/copy
-preparation remains separate. Only resolved bytecode targets use this form.
+In `RXAS 1.0` (`RXOP_CAP_CORE`), `call2` is universal across local bytecode,
+imported bytecode, and native RXPA procedures. Bytecode callees observe the two
+explicit registers through `a1` and `a2`; native callees receive them through
+the plugin ABI. The return value is written to `rResult`.
 
 ### Signals
 
-Raises `FUNCTION_NOT_FOUND` for an unresolved target, `NOT_IMPLEMENTED` for a
-native target, and `FAILURE` if the bytecode frame cannot be allocated. Callee
-signals propagate normally.
+Raises `FUNCTION_NOT_FOUND` for an unresolved target and `FAILURE` if a
+bytecode call frame cannot be allocated. Native or callee signals propagate
+normally.
 
 ### Example
 
@@ -748,25 +682,26 @@ second() .locals=0
 
 ## `call3`
 
-Call a bytecode procedure with three explicit caller registers as its arguments.
+Call a procedure directly with three explicit caller registers as its arguments.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0193` | `call3 rResult,procedure(),rArg1,rArg2,rArg3` | Call with arguments visible as `a1` through `a3`. |
+| `0x0102` | `call3 rResult,procedure(),rArg1,rArg2,rArg3` | Call with three explicit argument registers. |
 
 ### Operands And Semantics
 
-The explicit registers map in order to the callee's ordinary argument views;
-the return value is written through `rResult`. Caller-side status/copy
-preparation remains separate. Only resolved bytecode targets use this form.
+In `RXAS 1.0` (`RXOP_CAP_CORE`), `call3` is universal across local bytecode,
+imported bytecode, and native RXPA procedures. Bytecode callees observe the
+explicit registers in order as `a1` through `a3`; native callees receive them
+through the plugin ABI. The return value is written to `rResult`.
 
 ### Signals
 
-Raises `FUNCTION_NOT_FOUND` for an unresolved target, `NOT_IMPLEMENTED` for a
-native target, and `FAILURE` if the bytecode frame cannot be allocated. Callee
-signals propagate normally.
+Raises `FUNCTION_NOT_FOUND` for an unresolved target and `FAILURE` if a
+bytecode call frame cannot be allocated. Native or callee signals propagate
+normally.
 
 ### Example
 
@@ -791,26 +726,26 @@ third() .locals=0
 
 ## `call4`
 
-Call a bytecode procedure with four explicit caller registers as its arguments.
+Call a procedure directly with four explicit caller registers as its arguments.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0194` | `call4 rResult,procedure(),rArg1,rArg2,rArg3,rArg4` | Call with arguments visible as `a1` through `a4`. |
+| `0x0103` | `call4 rResult,procedure(),rArg1,rArg2,rArg3,rArg4` | Call with four explicit argument registers. |
 
 ### Operands And Semantics
 
-The explicit registers map in order to the callee's ordinary argument views;
-the return value is written through `rResult`. Caller-side status/copy
-preparation remains separate. Higher arities and non-bytecode targets retain
-the general counted `call` form.
+In `RXAS 1.0` (`RXOP_CAP_CORE`), `call4` is universal across local bytecode,
+imported bytecode, and native RXPA procedures. Bytecode callees observe the
+explicit registers in order as `a1` through `a4`; native callees receive them
+through the plugin ABI. Higher arities use the counted `call` form.
 
 ### Signals
 
-Raises `FUNCTION_NOT_FOUND` for an unresolved target, `NOT_IMPLEMENTED` for a
-native target, and `FAILURE` if the bytecode frame cannot be allocated. Callee
-signals propagate normally.
+Raises `FUNCTION_NOT_FOUND` for an unresolved target and `FAILURE` if a
+bytecode call frame cannot be allocated. Native or callee signals propagate
+normally.
 
 ### Example
 
@@ -843,15 +778,12 @@ points, or deliberately retained instruction positions.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0057` | `cnop rA,rB,rC,rD,rE,rF,rG,rH,rI` | Consume nine register inputs and advance without changing VM state. |
-| `0x021c` | `cnop` | Advance to the next instruction without changing VM state. |
+| `0x0133` | `cnop` | Advance to the next instruction without changing VM state. |
 
 ### Operands And Semantics
 
-The zero-operand form has no inputs. The nine-operand form records explicit
-register reads for optimiser liveness but intentionally leaves the register
-values unchanged. Flags, frames, and control metadata remain unchanged
-except for normal program-counter advance.
+`cnop` takes no operands and leaves registers, flags, frames, and control
+metadata unchanged except for normal program-counter advance.
 
 ### Signals
 
@@ -863,23 +795,54 @@ This instruction does not signal.
 ```rxas
 .globals=0
 
-main() .locals=9
-    load r0,0
-    load r1,1
-    load r2,2
-    load r3,3
-    load r4,4
-    load r5,5
-    load r6,6
-    load r7,7
-    load r8,8
-    cnop r0,r1,r2,r3,r4,r5,r6,r7,r8
+main() .locals=0
+    cnop
     ret
 ```
 
 ### Related
 
 `br`.
+
+## `dcall`
+
+Call a procedure dynamically through an opaque runtime procedure pointer.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x002a` | `dcall rResult,rProcedure,rCount` | Invoke pointer with a contiguous argument block. |
+
+### Operands And Semantics
+
+`rProcedure.int` must hold a runtime procedure pointer, commonly produced by
+`resolvemethod` or `resolvefactory`. `rCount.int` is the argument count and the
+arguments occupy consecutive registers immediately after `rCount`. Native calls
+copy their result into `rResult`; bytecode calls return into it after a new
+frame whose arguments link to the caller registers. The pointer, count, and
+argument registers are otherwise unchanged.
+
+### Signals
+
+Raises `FUNCTION_NOT_FOUND` for an unresolved procedure, `FAILURE` if a bytecode
+frame cannot be allocated, and propagates native or callee signals.
+
+### Example
+
+<!-- rxas-example name="control-dcall" test="assemble" -->
+```rxas
+.globals=0
+
+main() .locals=3
+    load r2,0
+    dcall r0,r1,r2
+    ret
+```
+
+### Related
+
+`call`, `resolvemethod`, `resolvefactory`.
 
 ## `exit`
 
@@ -889,9 +852,9 @@ Terminate the entire VM invocation immediately with an integer process result.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0035` | `exit` | Terminate with result code `0`. |
-| `0x0036` | `exit rCode` | Use the register's integer payload. |
-| `0x0037` | `exit code` | Use an integer literal. |
+| `0x0030` | `exit` | Terminate with result code `0`. |
+| `0x0031` | `exit rCode` | Use the register's integer payload. |
+| `0x0032` | `exit code` | Use an integer literal. |
 
 ### Operands And Semantics
 
@@ -925,7 +888,7 @@ Dispatch through a packed table using a whole logical binary value as the key.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0278` | `jumpb rKey,table` | Branch to the matching binary `.jcase`. |
+| `0x0186` | `jumpb rKey,table` | Branch to the matching binary `.jcase`. |
 
 ### Operands And Semantics
 
@@ -968,7 +931,7 @@ Dispatch through a fixed-width binary table using a zero-copy source slice.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0279` | `jumpbs rBinary,rOffset,table` | Match the table-width slice at a byte offset. |
+| `0x0187` | `jumpbs rBinary,rOffset,table` | Match the table-width slice at a byte offset. |
 
 ### Operands And Semantics
 
@@ -1015,7 +978,7 @@ Dispatch through a packed table using a VM integer key.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x027a` | `jumpi rKey,table` | Branch to the matching integer `.jcase`. |
+| `0x0188` | `jumpi rKey,table` | Branch to the matching integer `.jcase`. |
 
 ### Operands And Semantics
 
@@ -1050,6 +1013,93 @@ after_cases:
 
 `jumps`, `jumpb`, `jumpbs`.
 
+## `jumpn`
+
+Parse a string once and dispatch equivalent numeric spellings through a packed
+table.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x018a` | `jumpn rKey,table` | Match a canonical numeric string key. |
+
+### Operands And Semantics
+
+Assembler and VM use the shared string-to-double parser and canonical
+little-endian IEEE-754 key bytes; `-0` and `0` are one key. A numeric match
+branches, while nonnumeric input falls through. The source is unchanged. NaN
+input retains loose-comparison first-case alias behavior.
+
+### Signals
+
+Malformed packed data or targets raise `RXBIN_CORRUPTION`. Nonnumeric/NaN case
+keys, canonical duplicates, and mixed table modes are assembler errors.
+
+### Example
+
+<!-- rxas-example name="control-jumpn" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    .jtable numbers auto
+    br after_cases
+case_one: .jcase numbers "1"
+    ret
+after_cases:
+    load r0,"01.000"
+    jumpn r0,numbers
+    ret
+```
+
+### Related
+
+`jumpr`, `jumps`, `.jtable`, `.jcase`, `req`.
+
+## `jumpr`
+
+Dispatch using Rexx blank-padded nonnumeric string equality.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0189` | `jumpr rKey,table` | Match after ignoring trailing ASCII spaces. |
+
+### Operands And Semantics
+
+The assembler trims trailing ASCII spaces from case keys and the VM ignores
+them in the runtime string. Leading spaces remain significant. A match branches
+and a miss falls through without copying or changing the source. A
+table cannot mix exact, padded, and numeric string modes.
+
+### Signals
+
+Malformed packed data or a bad target raises `RXBIN_CORRUPTION`; canonical
+duplicate cases are assembler errors.
+
+### Example
+
+<!-- rxas-example name="control-jumpr" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    .jtable words auto
+    br after_cases
+word_if: .jcase words "if   "
+    ret
+after_cases:
+    load r0,"if"
+    jumpr r0,words
+    ret
+```
+
+### Related
+
+`jumps`, `jumpn`, `.jtable`, `.jcase`, `req`.
+
 ## `jumps`
 
 Dispatch through a packed table using a string's exact UTF-8 bytes.
@@ -1058,7 +1108,7 @@ Dispatch through a packed table using a string's exact UTF-8 bytes.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0277` | `jumps rKey,table` | Branch to an exact string `.jcase`. |
+| `0x0185` | `jumps rKey,table` | Branch to an exact string `.jcase`. |
 
 ### Operands And Semantics
 
@@ -1094,93 +1144,6 @@ after_cases:
 
 `jumpb`, `jumpbs`, `jumpi`, `jumpr`, `jumpn`, `.jtable`, `.jcase`.
 
-## `jumpr`
-
-Dispatch using Rexx blank-padded nonnumeric string equality.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x027b` | `jumpr rKey,table` | Match after ignoring trailing ASCII spaces. |
-
-### Operands And Semantics
-
-The assembler trims trailing ASCII spaces from case keys and the VM ignores
-them in the runtime string. Leading spaces remain significant. A match branches
-and a miss falls through without copying or changing the source. A
-table cannot mix exact, padded, and numeric string modes.
-
-### Signals
-
-Malformed packed data or a bad target raises `RXBIN_CORRUPTION`; canonical
-duplicate cases are assembler errors.
-
-### Example
-
-<!-- rxas-example name="control-jumpr" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    .jtable words auto
-    br after_cases
-word_if: .jcase words "if   "
-    ret
-after_cases:
-    load r0,"if"
-    jumpr r0,words
-    ret
-```
-
-### Related
-
-`jumps`, `jumpn`, `.jtable`, `.jcase`, `req`.
-
-## `jumpn`
-
-Parse a string once and dispatch equivalent numeric spellings through a packed
-table.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x027c` | `jumpn rKey,table` | Match a canonical numeric string key. |
-
-### Operands And Semantics
-
-Assembler and VM use the shared string-to-double parser and canonical
-little-endian IEEE-754 key bytes; `-0` and `0` are one key. A numeric match
-branches, while nonnumeric input falls through. The source is unchanged. NaN
-input retains loose-comparison first-case alias behavior.
-
-### Signals
-
-Malformed packed data or targets raise `RXBIN_CORRUPTION`. Nonnumeric/NaN case
-keys, canonical duplicates, and mixed table modes are assembler errors.
-
-### Example
-
-<!-- rxas-example name="control-jumpn" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    .jtable numbers auto
-    br after_cases
-case_one: .jcase numbers "1"
-    ret
-after_cases:
-    load r0,"01.000"
-    jumpn r0,numbers
-    ret
-```
-
-### Related
-
-`jumpr`, `jumps`, `.jtable`, `.jcase`, `req`.
-
 ## `ret`
 
 Return from the current procedure, optionally supplying a typed result.
@@ -1189,11 +1152,11 @@ Return from the current procedure, optionally supplying a typed result.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0030` | `ret` | Return without a value. |
-| `0x0031` | `ret rValue` | Return a complete register value. |
-| `0x0032` | `ret integer` | Return an integer literal payload. |
-| `0x0033` | `ret float` | Return a float literal payload. |
-| `0x0034` | `ret "text"` | Return a string constant payload. |
+| `0x002b` | `ret` | Return without a value. |
+| `0x002c` | `ret rValue` | Return a complete register value. |
+| `0x002d` | `ret integer` | Return an integer literal payload. |
+| `0x002e` | `ret float` | Return a float literal payload. |
+| `0x002f` | `ret "text"` | Return a string constant payload. |
 
 ### Operands And Semantics
 

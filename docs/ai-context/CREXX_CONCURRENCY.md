@@ -287,40 +287,38 @@ not a terminal child and never appears in `join()`.
 
 ## RXAS and RXBIN contract
 
-Concurrency is a core RXVM capability exposed to Level B through six
-RXAS instructions:
+Concurrency is an `RXOP_CAP_CONCURRENCY` RXVM capability exposed to Level B
+through six contiguous RXAS 1.0 instructions (`513..518`):
 
 | Opcode | RXAS shape |
 | ---: | --- |
-| `650` | `chanopen status,channel,providerType,requiredCapabilities,configuration` |
-| `651` | `chanstart status,ticket,channel,envelope,waitMicroseconds` |
-| `652` | `chanwait status,completion,channel,waitMicroseconds` |
-| `653` | `chancancel status,channel,ticket,reason` |
-| `654` | `chanclose status,channel,mode` |
-| `659` | `chanrelease status,channel,ticket` |
+| `513` | `chanopen status,channel,providerType,requiredCapabilities,configuration` |
+| `514` | `chanstart status,ticket,channel,envelope,waitMicroseconds` |
+| `515` | `chanwait status,completion,channel,waitMicroseconds` |
+| `516` | `chancancel status,channel,ticket,reason` |
+| `517` | `chanclose status,channel,mode` |
+| `518` | `chanrelease status,channel,ticket` |
 
 The exact operand rules, effects, failures and examples are in
 [`09-io-sockets-processes-and-time.md`](../reference/rxas/instructions/09-io-sockets-processes-and-time.md).
-The instructions are opaque optimization barriers and do not raise VM signals;
-they return operation status and failure-default companion outputs. Inputs are
+The instructions are opaque optimization barriers and do not raise VM signals
+when `CONCURRENCY` is enabled (freestanding `rxlean` builds that exclude
+`CONCURRENCY` load `RXBIN 008` modules without rejection and raise catchable
+`NOT_IMPLEMENTED` `12` only if a `CHAN*` instruction actually executes;
+mobile `rxlean` builds with `CREXX_VM_CAP_CONCURRENCY=ON` enable local `pthread`
+provider `1` and byte-endpoint provider `4` while refusing child-process
+providers `2` and `5` cleanly under `CREXX_VM_NO_PROCESS_SPAWN=1`). Inputs are
 snapshotted before outputs are changed, so a permitted output/input alias is
 deterministic.
 
-RXBIN 007 uses `RXBIN007_FEATURE_CHANNELS` (`1 << 3`). Writers set it when any
-channel opcode is present. Readers reject channel opcodes without the feature,
-unknown feature bits and every reserved opcode. Old pre-release process and
-redirect slots `466..471` are reserved; their source mnemonics are retired and
-images using them must be rebuilt.
+Under `RXBIN 008` (`cReXx008`), container-header `feature_flags` are retired
+(header offset `12..15` is reserved zero); runtime capability advertisement
+(`__CREXX_VM_CAPS` / `__CREXX_VM_EXCLUDED_CAPS`) is owned directly by the VM
+profile (`rxvmcaps.h`). Old pre-release process and redirect opcodes are retired
+and stale pre-`008` images are rejected at header validation.
 
-`chanrelease` additionally requires `RXBIN007_FEATURE_CHANNEL_RELEASE`
-(`1 << 7`), so its complete feature requirement is `0x88`. Older readers reject
-the new feature instead of executing an unknown operation. Rebuild and deploy
-the updated runtime and class library together; recompile consumers using the
-new method. Existing channel images remain readable by the updated runtime.
-
-The linker carries the validated union of input feature requirements. It also
-preserves sealed task bindings as runtime contract metadata even when source
-debug metadata is stripped.
+The linker preserves sealed `.task` (`META_TASK_TARGET`) bindings as runtime
+contract metadata even when source debug metadata is stripped.
 
 ## Providers and capabilities
 

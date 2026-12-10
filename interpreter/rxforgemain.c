@@ -299,6 +299,57 @@ static void append_config_args(str_list *dst, const char *sdk_bin,
     }
 }
 
+#ifdef _WIN32
+static char *win32_quote_arg(const char *arg) {
+    size_t i, len, backslashes, cap, out_pos;
+    int needs_quotes = 0;
+    char *out;
+    if (!arg) return xstrdup("\"\"");
+    len = strlen(arg);
+    if (len == 0u) return xstrdup("\"\"");
+    for (i = 0u; i < len; ++i) {
+        if (arg[i] == ' ' || arg[i] == '\t' || arg[i] == '"') {
+            needs_quotes = 1;
+            break;
+        }
+    }
+    if (!needs_quotes) return xstrdup(arg);
+    cap = len * 2u + 4u;
+    out = (char *)malloc(cap);
+    if (!out) RX_PANIC_OOM("rxforge win32_quote_arg", cap, arg);
+    out_pos = 0u;
+    out[out_pos++] = '"';
+    backslashes = 0u;
+    for (i = 0u; i < len; ++i) {
+        if (arg[i] == '\\') {
+            backslashes++;
+        } else if (arg[i] == '"') {
+            while (backslashes > 0u) {
+                out[out_pos++] = '\\';
+                out[out_pos++] = '\\';
+                backslashes--;
+            }
+            out[out_pos++] = '\\';
+            out[out_pos++] = '"';
+        } else {
+            while (backslashes > 0u) {
+                out[out_pos++] = '\\';
+                backslashes--;
+            }
+            out[out_pos++] = arg[i];
+        }
+    }
+    while (backslashes > 0u) {
+        out[out_pos++] = '\\';
+        out[out_pos++] = '\\';
+        backslashes--;
+    }
+    out[out_pos++] = '"';
+    out[out_pos] = '\0';
+    return out;
+}
+#endif
+
 static int run_subprocess(const str_list *argv_list, int verbose) {
     if (!argv_list || argv_list->count == 0u) return 2;
     if (verbose) {
@@ -313,9 +364,13 @@ static int run_subprocess(const str_list *argv_list, int verbose) {
     {
         char **av = (char **)calloc(argv_list->count + 1u, sizeof(char *));
         intptr_t rc;
+        size_t i;
         if (!av) return 2;
-        memcpy(av, argv_list->items, argv_list->count * sizeof(char *));
-        rc = _spawnvp(_P_WAIT, av[0], (const char *const *)av);
+        for (i = 0u; i < argv_list->count; ++i) {
+            av[i] = win32_quote_arg(argv_list->items[i]);
+        }
+        rc = _spawnvp(_P_WAIT, argv_list->items[0], (const char *const *)av);
+        for (i = 0u; i < argv_list->count; ++i) free(av[i]);
         free(av);
         if (rc == -1) {
             fprintf(stderr, "ERROR: failed to execute %s: %s\n",
@@ -526,7 +581,11 @@ static uint32_t count_module_owned_procs(const module *m) {
 }
 
 static char *make_temp_obj_path(const char *base_path, size_t idx, uint32_t target_kind) {
+#ifdef _WIN32
+    const char *ext = (target_kind == RXVM_FORGE_TARGET_WASM32) ? ".wasm.o" : ".obj";
+#else
     const char *ext = (target_kind == RXVM_FORGE_TARGET_WASM32) ? ".wasm.o" : ".o";
+#endif
     unsigned long pid_num = 0ul;
 #ifdef _WIN32
     pid_num = (unsigned long)GetCurrentProcessId();
@@ -1433,6 +1492,9 @@ int main(int argc, char *argv[]) {
                                     str_list_push(&link_cmd, "avl_tree.lib");
                                     str_list_push(&link_cmd, "rxpa.lib");
                                     str_list_push(&link_cmd, "ws2_32.lib");
+                                    str_list_push(&link_cmd, "secur32.lib");
+                                    str_list_push(&link_cmd, "crypt32.lib");
+                                    str_list_push(&link_cmd, "advapi32.lib");
                                     append_config_args(&link_cmd, sdk_bin,
                                                        "crexx_native_libs_argv", "crexx_native_libs");
                                 }
@@ -1516,6 +1578,9 @@ int main(int argc, char *argv[]) {
                                     str_list_push(&link_cmd, "-lm");
 #ifdef _WIN32
                                     str_list_push(&link_cmd, "-lws2_32");
+                                    str_list_push(&link_cmd, "-lsecur32");
+                                    str_list_push(&link_cmd, "-lcrypt32");
+                                    str_list_push(&link_cmd, "-ladvapi32");
 #endif
                                     append_config_args(&link_cmd, sdk_bin,
                                                        "crexx_native_libs_argv", "crexx_native_libs");

@@ -10,3 +10,7 @@ local.properties
 captures/
 .externalNativeBuild/
 .kotlin/
+*.apk
+*.aab
+*.jks
+*.keystore

@@ -1,290 +1,471 @@
 # Arrays, Attributes, References, And Objects
 
-These instructions manage attribute-backed arrays and objects, live register
-and attribute bindings, first-class storage references, and runtime object
-type/initialization metadata.
+These `RXOP_CAP_CORE` instructions manage attribute-backed arrays and objects,
+native associative stems, live register/argument/attribute bindings, first-class
+storage references, and runtime object type, initialization, and dispatch
+metadata.
 
-Attribute counts and bulk edits distinguish zero-based forms from the `*1`
-one-based forms. `link*` instructions rebind storage pointers rather than
-copying payloads; `unlink*` restores retained base storage without copy-back.
-Reference values track storage lifetime and raise `REFERENCE_INVALID` when a
-raising operation encounters a dead target.
+All attribute-indexing instructions in `RXAS 1.0` (`attrlink`, `attrins`,
+`attrdel`, `attrgeti`, `attrgetf`, `attrgets`, `attrseti`, `attrsetf`, and
+`attrsets`) are strictly **one-based** (`1..num_attributes`, or
+`1..num_attributes+1` for `attrins`). `link*` instructions rebind storage
+pointers rather than copying payloads; `unlink` restores retained base local
+storage without copy-back. Reference values (`refmake`, `refcopy`, `reflink`,
+`refvalid`, `refsame`, `refexpire`) track storage lifetime and raise
+`REFERENCE_INVALID` when a dereferencing operation encounters expired storage.
 
 <a id="typed-scalar-components"></a>
 
-Typed attribute GET/SET forms access one existing child without a pointer
-binding or growth. Their one-based index must be in `1..num_attributes`;
-`igetattr1` trusts this precondition and raises no catchable condition.
-The other forms check bounds and raise `OUT_OF_RANGE` before any destination
-write. Index and source values
-are captured before a destination can overwrite them, including linked aliases.
-Integer/float access changes only that scalar component. String access owns
-the exact bytes and logical metrics, resets the private lookup cache, and
-transfers only UTF-valid/count and normalization certificates. Object-init,
-other status, numeric, native/reference and child components are preserved.
-These instructions neither convert values nor invoke a native COPY hook.
+Typed attribute accessors (`attrgeti`, `attrgetf`, `attrgets`, `attrseti`,
+`attrsetf`, and `attrsets`) read or write one existing child component directly
+without creating an alias register or growing the object. Index and source
+values are captured before any destination write. Out-of-range indexes outside
+`1..num_attributes` trigger a mandatory untrappable `OUT_OF_RANGE` bounds panic
+(`RXSC_TERMINAL`), as do out-of-range counts/indexes on `attrlink`, `setattrs`,
+`minattrs`, and `linkarg`. Variable-range edits `attrins` and `attrdel` raise a
+trappable `OUT_OF_RANGE` signal (`RXSC_STATIC`).
 
-## `fgetattr1`
+## `attrdel`
 
-Read an existing child's float component into the destination float component.
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x029b` | `fgetattr1 rDest,index,rObject` | Literal one-based index. |
-| `0x029c` | `fgetattr1 rDest,rIndex,rObject` | Integer register index. |
-
-The [typed component contract](#typed-scalar-components) defines bounds and
-preservation; the destination's other components remain unchanged.
-
-## `fsetattr1`
-
-Write only an existing child's float component.
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x02a2` | `fsetattr1 rObject,index,rSource` | Literal index, register float. |
-| `0x02a3` | `fsetattr1 rObject,rIndex,rSource` | Register index and float. |
-| `0x02a4` | `fsetattr1 rObject,index,float` | Literal index and float. |
-| `0x02a5` | `fsetattr1 rObject,rIndex,float` | Register index, literal float. |
-
-The [typed component contract](#typed-scalar-components) applies.
-
-## `igetattr1`
-
-Read an existing child's integer component into the destination integer component.
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0299` | `igetattr1 rDest,index,rObject` | Literal one-based index. |
-| `0x029a` | `igetattr1 rDest,rIndex,rObject` | Integer register index. |
-
-The [typed component contract](#typed-scalar-components) applies. This also
-transfers Boolean values represented in the integer component. Both forms
-trust the caller/compiler to supply a positive index selecting an existing
-child; they perform no bounds check or child creation. Checked callers may
-validate with `getattrs` and `ichkrng` at their boundary, skipping the read on
-failure. Initialized typed class fields already provide this precondition.
-Growing array indexing continues to use `minlinkattr1` when construction is
-required. All other destination components, payloads and status survive.
-
-## `sgetattr1`
-
-Copy an existing child's logical string component into the destination.
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x029d` | `sgetattr1 rDest,index,rObject` | Literal one-based index. |
-| `0x029e` | `sgetattr1 rDest,rIndex,rObject` | Integer register index. |
-
-The [typed component contract](#typed-scalar-components) applies, including
-string ownership, metrics and the limited certificate mask. Other destination
-status bits, including object initialization, are preserved.
-
-## `ssetattr1`
-
-Copy only the string component into an existing child.
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x02a6` | `ssetattr1 rObject,index,rSource` | Literal index, register string. |
-| `0x02a7` | `ssetattr1 rObject,rIndex,rSource` | Register index and string. |
-| `0x02a8` | `ssetattr1 rObject,index,string` | Literal index and string. |
-| `0x02a9` | `ssetattr1 rObject,rIndex,string` | Register index, literal string. |
-
-The [typed component contract](#typed-scalar-components) applies. Register
-self-copy is a no-op; literal installation uses the constant's logical metrics.
-
-## `assertinitialized`
-
-Require that a register is not marked as an uninitialized typed object.
+Delete a strict one-based range of logical attributes from an object.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0055` | `assertinitialized rObject` | Continue only when `rObject` is initialized. |
+| `0x013e` | `attrdel rObject,rIndex,rCount` | Delete `rCount` attributes starting at one-based `rIndex`. |
+| `0x013f` | `attrdel rObject,rIndex,count` | Register one-based index, literal count. |
+| `0x0140` | `attrdel rObject,index,rCount` | Literal one-based index, register count. |
+| `0x0141` | `attrdel rObject,index,count` | Literal one-based index and count. |
 
 ### Operands And Semantics
 
-The register is inspected but not modified. Ordinary scalar and untyped values
-are considered initialized; the check specifically recognizes the marker set
-by `setobjuninit`.
+Removes `count` attributes starting at one-based position `index` and shifts
+later attributes left. Removed child storage is reset and references to it
+expire. Existing links move with surviving attribute slots. For a zero count,
+valid positions are `1..num_attributes+1`.
 
 ### Signals
 
-Raises `OBJECT_NOT_INITIALIZED` for a marked value, including its runtime type
-name in the message when that message can be allocated.
+Raises trappable `OUT_OF_RANGE` for an index less than one, a negative count, or
+a range extending past `rObject`'s logical attribute count.
 
 ### Example
 
-<!-- rxas-example name="object-assertinitialized" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    load r0,1
-    assertinitialized r0
-    ret
-```
-
-### Related
-
-`isinitialized`, `setobjuninit`, `setobjtype`.
-
-## `delattrs`
-
-Delete a strict zero-based range of logical attributes.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x022b` | `delattrs rObject,rIndex,rCount` | Register index and count. |
-| `0x022c` | `delattrs rObject,rIndex,count` | Register index, literal count. |
-| `0x022d` | `delattrs rObject,index,rCount` | Literal index, register count. |
-| `0x022e` | `delattrs rObject,index,count` | Literal index and count. |
-
-### Operands And Semantics
-
-The range is removed and later attributes shift left. Removed child storage is
-reset and references to it become invalid. A zero count is a no-op, but its
-index must still be in `0..logical_count`. Existing links move with surviving
-attribute slots; private capacity may shrink after a large deletion.
-
-### Signals
-
-Raises `OUT_OF_RANGE` for negative register operands, an index outside the
-allowed range, or a range extending past the logical count.
-
-### Example
-
-<!-- rxas-example name="attributes-delattrs" test="run" -->
+<!-- rxas-example name="attributes-attrdel" test="run" -->
 ```rxas
 .globals=0
 
 main() .locals=1
     setattrs r0,3
-    delattrs r0,1,1
+    attrdel r0,2,1
     ret
 ```
 
 ### Related
 
-`delattrs1`, `insattrs`, `setattrs`.
+`attrins`, `setattrs`, `getattrs`.
 
-## `delattrs1`
+## `attrgetf`
 
-Delete a strict one-based range of logical attributes.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x022f` | `delattrs1 rObject,rIndex,rCount` | Register index and count. |
-| `0x0230` | `delattrs1 rObject,rIndex,count` | Register index, literal count. |
-| `0x0231` | `delattrs1 rObject,index,rCount` | Literal index, register count. |
-| `0x0232` | `delattrs1 rObject,index,count` | Literal index and count. |
-
-### Operands And Semantics
-
-This is `delattrs` with the source index translated by subtracting one. Later
-attributes shift left and removed storage is reset. For a zero count, valid
-one-based insertion-style positions are `1..logical_count+1`.
-
-### Signals
-
-Raises `OUT_OF_RANGE` for an index less than one, negative count, or a range
-past the logical attributes.
-
-### Example
-
-<!-- rxas-example name="attributes-delattrs1" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    setattrs r0,3
-    delattrs1 r0,2,1
-    ret
-```
-
-### Related
-
-`delattrs`, `insattrs1`, `setattrs`.
-
-## `deref`
-
-Copy the current value of referenced storage into a destination register.
+Read an existing one-based attribute's float component into a destination
+register.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00c3` | `deref rDst,rReference` | Snapshot the referenced value into `rDst`. |
+| `0x019f` | `attrgetf rDest,index,rObject` | Read float component from literal one-based attribute `index`. |
+| `0x01a0` | `attrgetf rDest,rIndex,rObject` | Read float component from register one-based attribute `rIndex`. |
 
 ### Operands And Semantics
 
-`rReference` must hold a reference payload created by `mkref`. `rDst` receives
-a full value copy, including nested attributes; it is not linked to later
-updates. The reference and target are unchanged.
+Follows the [typed component contract](#typed-scalar-components): reads only the
+float component of attribute `1..num_attributes` on `rObject` into
+`rDest.float`, leaving `rObject`, `rIndex`, and other destination components
+unchanged.
 
 ### Signals
 
-Raises `REFERENCE_INVALID` if the register has no live reference target.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when the one-based index is outside `1..num_attributes`.
 
 ### Example
 
-<!-- rxas-example name="reference-deref" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=3
-    load r1,"value"
-    mkref r0,r1
-    deref r2,r0
-    ret
-```
-
-### Related
-
-`mkref`, `linkref`, `setref`.
-
-## `getabufs`
-
-Read an object's current private attribute-storage capacity.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00dc` | `getabufs rCapacity,rObject` | Store `rObject.max_num_attributes`. |
-
-### Operands And Semantics
-
-`rCapacity` receives an integer count of allocated attribute slots, which may
-exceed the logical count returned by `getattrs`. The source and all attribute
-values are unchanged. Capacity is an implementation detail for diagnostics and
-tuning, not a logical array bound.
-
-### Signals
-
-This instruction does not raise a signal.
-
-### Example
-
-<!-- rxas-example name="attributes-getabufs" test="run" -->
+<!-- rxas-example name="attributes-attrgetf" test="run" -->
 ```rxas
 .globals=0
 
 main() .locals=2
-    setattrs r1,2
-    getabufs r0,r1
+    setattrs r1,1
+    attrsetf r1,1,2.5
+    attrgetf r0,1,r1
     ret
 ```
 
 ### Related
 
-`getattrs`, `setattrs`, `minattrs`.
+`attrsetf`, `attrgeti`, `attrgets`, `attrlink`.
+
+## `attrgeti`
+
+Read an existing one-based attribute's integer component into a destination
+register.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x019d` | `attrgeti rDest,index,rObject` | Read integer component from literal one-based attribute `index`. |
+| `0x019e` | `attrgeti rDest,rIndex,rObject` | Read integer component from register one-based attribute `rIndex`. |
+
+### Operands And Semantics
+
+Follows the [typed component contract](#typed-scalar-components): reads only the
+64-bit integer (or Boolean integer) component of attribute `1..num_attributes`
+on `rObject` into `rDest.int`, preserving all other destination components,
+ownership, and flags.
+
+### Signals
+
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when the one-based index is outside `1..num_attributes`.
+
+### Example
+
+<!-- rxas-example name="attributes-attrgeti" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    setattrs r1,1
+    attrseti r1,1,42
+    attrgeti r0,1,r1
+    ret
+```
+
+### Related
+
+`attrseti`, `attrgetf`, `attrgets`, `attrlink`.
+
+## `attrgets`
+
+Read an existing one-based attribute's string component into a destination
+register.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x01a1` | `attrgets rDest,index,rObject` | Read string component from literal one-based attribute `index`. |
+| `0x01a2` | `attrgets rDest,rIndex,rObject` | Read string component from register one-based attribute `rIndex`. |
+
+### Operands And Semantics
+
+Follows the [typed component contract](#typed-scalar-components): copies the
+logical string bytes, length, and UTF/normalization certificates from attribute
+`1..num_attributes` on `rObject` into `rDest`, preserving unrelated destination
+status bits and components.
+
+### Signals
+
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when the one-based index is outside `1..num_attributes`.
+
+### Example
+
+<!-- rxas-example name="attributes-attrgets" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    setattrs r1,1
+    attrsets r1,1,"hello"
+    attrgets r0,1,r1
+    ret
+```
+
+### Related
+
+`attrsets`, `attrgeti`, `attrgetf`, `attrlink`.
+
+## `attrins`
+
+Insert cleared attributes before a one-based logical position.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x013a` | `attrins rObject,rIndex,rCount` | Insert `rCount` attributes before one-based `rIndex`. |
+| `0x013b` | `attrins rObject,rIndex,count` | Register one-based index, literal count. |
+| `0x013c` | `attrins rObject,index,rCount` | Literal one-based index, register count. |
+| `0x013d` | `attrins rObject,index,count` | Literal one-based index and count. |
+
+### Operands And Semantics
+
+Valid one-based positions are `1..num_attributes+1`; position
+`num_attributes+1` appends at the end. Existing attribute storage pointers,
+values, links, and reference identities shift right with their logical elements,
+and newly inserted slots receive cleared storage. A zero count is a no-op after
+position validation.
+
+### Signals
+
+Raises trappable `OUT_OF_RANGE` for an index less than one, a negative count, a
+position past `num_attributes+1`, or size arithmetic overflow.
+
+### Example
+
+<!-- rxas-example name="attributes-attrins" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=1
+    setattrs r0,2
+    attrins r0,2,1
+    ret
+```
+
+### Related
+
+`attrdel`, `setattrs`, `minattrs`.
+
+## `attrlink`
+
+Rebind a local register to a one-based attribute storage slot on an object.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0098` | `attrlink rLocal,rObject,rIndex` | Link `rLocal` to one-based attribute `rIndex.int` of `rObject`. |
+| `0x0099` | `attrlink rLocal,rObject,index` | Link `rLocal` to literal one-based attribute `index` of `rObject`. |
+
+### Operands And Semantics
+
+`rLocal` becomes a live storage alias of the selected one-based attribute
+(`1..num_attributes`). Reads and writes through `rLocal` directly observe and
+mutate that attribute until `unlink rLocal` restores the local register's
+frame-owned base storage.
+
+### Signals
+
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when the one-based index is less than one or greater than `rObject`'s logical
+attribute count.
+
+### Example
+
+<!-- rxas-example name="attributes-attrlink" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    setattrs r1,1
+    attrlink r0,r1,1
+    load r0,"value"
+    unlink r0
+    ret
+```
+
+### Related
+
+`unlink`, `link`, `attrgeti`, `attrseti`, `setattrs`, `minattrs`.
+
+## `attrsetf`
+
+Write a float component directly into an existing one-based attribute.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x01a7` | `attrsetf rObject,index,rSource` | Literal one-based index, float register source. |
+| `0x01a8` | `attrsetf rObject,rIndex,rSource` | Register one-based index, float register source. |
+| `0x01a9` | `attrsetf rObject,index,float` | Literal one-based index, float literal source. |
+| `0x01aa` | `attrsetf rObject,rIndex,float` | Register one-based index, float literal source. |
+
+### Operands And Semantics
+
+Follows the [typed component contract](#typed-scalar-components): updates only
+the float component of attribute `1..num_attributes` on `rObject` without
+creating an alias register or resizing `rObject`.
+
+### Signals
+
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when the one-based index is outside `1..num_attributes`.
+
+### Example
+
+<!-- rxas-example name="attributes-attrsetf" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=1
+    setattrs r0,1
+    attrsetf r0,1,3.14
+    ret
+```
+
+### Related
+
+`attrgetf`, `attrseti`, `attrsets`, `setattrs`.
+
+## `attrseti`
+
+Write an integer component directly into an existing one-based attribute.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x01a3` | `attrseti rObject,index,rSource` | Literal one-based index, integer register source. |
+| `0x01a4` | `attrseti rObject,rIndex,rSource` | Register one-based index, integer register source. |
+| `0x01a5` | `attrseti rObject,index,integer` | Literal one-based index, integer literal source. |
+| `0x01a6` | `attrseti rObject,rIndex,integer` | Register one-based index, integer literal source. |
+
+### Operands And Semantics
+
+Follows the [typed component contract](#typed-scalar-components): updates only
+the 64-bit integer component of attribute `1..num_attributes` on `rObject`
+without creating an alias register or resizing `rObject`.
+
+### Signals
+
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when the one-based index is outside `1..num_attributes`.
+
+### Example
+
+<!-- rxas-example name="attributes-attrseti" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=1
+    setattrs r0,1
+    attrseti r0,1,35
+    ret
+```
+
+### Related
+
+`attrgeti`, `attrsetf`, `attrsets`, `setattrs`.
+
+## `attrsets`
+
+Write a string component directly into an existing one-based attribute.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x01ab` | `attrsets rObject,index,rSource` | Literal one-based index, string register source. |
+| `0x01ac` | `attrsets rObject,rIndex,rSource` | Register one-based index, string register source. |
+| `0x01ad` | `attrsets rObject,index,"string"` | Literal one-based index, string constant source. |
+| `0x01ae` | `attrsets rObject,rIndex,"string"` | Register one-based index, string constant source. |
+
+### Operands And Semantics
+
+Follows the [typed component contract](#typed-scalar-components): copies the
+logical string bytes and string metrics into attribute `1..num_attributes` on
+`rObject`, preserving the child's unrelated scalar, attribute, and object
+metadata components.
+
+### Signals
+
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when the one-based index is outside `1..num_attributes`.
+
+### Example
+
+<!-- rxas-example name="attributes-attrsets" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=1
+    setattrs r0,1
+    attrsets r0,1,"widget"
+    ret
+```
+
+### Related
+
+`attrgets`, `attrseti`, `attrsetf`, `setattrs`.
+
+## `checkinit`
+
+Assert that a register is not marked as an uninitialized typed object.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x003a` | `checkinit rObject` | Continue when `rObject` is initialized; otherwise signal `OBJECT_NOT_INITIALIZED`. |
+
+### Operands And Semantics
+
+`rObject` is inspected without modification. Ordinary scalar and untyped values
+are considered initialized; `checkinit` specifically detects the uninitialized
+marker installed by `objuninit`.
+
+### Signals
+
+Raises trappable `OBJECT_NOT_INITIALIZED` when `rObject` carries the
+uninitialized-object marker.
+
+### Example
+
+<!-- rxas-example name="object-checkinit" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=1
+    objtype r0,"example.Widget"
+    checkinit r0
+    ret
+```
+
+### Related
+
+`isinit`, `objuninit`, `objtype`.
+
+## `checktype`
+
+Assert that a runtime value matches a requested source type name.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0038` | `checktype rValue,"source.Type"` | Continue when `rValue` matches `"source.Type"`; otherwise signal `CONVERSION_ERROR`. |
+
+### Operands And Semantics
+
+The type descriptor is a string constant. Matching consults the runtime concrete
+class and interface registry rather than comparing raw strings alone, and leaves
+`rValue` unchanged.
+
+### Signals
+
+Raises trappable `CONVERSION_ERROR` on a type mismatch.
+
+### Example
+
+<!-- rxas-example name="object-checktype" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=1
+    objtype r0,"example.Widget"
+    checktype r0,"example.Widget"
+    ret
+```
+
+### Related
+
+`istype`, `typeof`, `objtype`.
 
 ## `getattrs`
 
@@ -294,8 +475,8 @@ Return an object's logical attribute count, optionally with an integer bias.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00d6` | `getattrs rCount,rObject` | Store the logical attribute count. |
-| `0x00d7` | `getattrs rCount,rObject,adjustment` | Store the count plus an integer literal. |
+| `0x009c` | `getattrs rCount,rObject` | Store the logical attribute count. |
+| `0x009d` | `getattrs rCount,rObject,adjustment` | Store the count plus an integer literal. |
 
 ### Operands And Semantics
 
@@ -322,91 +503,9 @@ main() .locals=2
 
 ### Related
 
-`getabufs`, `setattrs`, `minattrs`.
+`setattrs`, `minattrs`, `attrlink`.
 
-## `insattrs`
-
-Insert cleared attributes before a zero-based logical position.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0223` | `insattrs rObject,rIndex,rCount` | Register index and count. |
-| `0x0224` | `insattrs rObject,rIndex,count` | Register index, literal count. |
-| `0x0225` | `insattrs rObject,index,rCount` | Literal index, register count. |
-| `0x0226` | `insattrs rObject,index,count` | Literal index and count. |
-
-### Operands And Semantics
-
-Valid indexes are `0..logical_count`; the end position appends. Existing
-attribute storage pointers, values, links, and reference identities move right
-with their logical elements. Inserted slots use cleared base storage. A zero
-count changes nothing but still requires a valid index.
-
-### Signals
-
-Raises `OUT_OF_RANGE` for negative register operands, an index beyond the end,
-or count/size arithmetic overflow.
-
-### Example
-
-<!-- rxas-example name="attributes-insattrs" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    setattrs r0,2
-    insattrs r0,1,1
-    ret
-```
-
-### Related
-
-`insattrs1`, `delattrs`, `setattrs`.
-
-## `insattrs1`
-
-Insert cleared attributes before a one-based logical position.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0227` | `insattrs1 rObject,rIndex,rCount` | Register index and count. |
-| `0x0228` | `insattrs1 rObject,rIndex,count` | Register index, literal count. |
-| `0x0229` | `insattrs1 rObject,index,rCount` | Literal index, register count. |
-| `0x022a` | `insattrs1 rObject,index,count` | Literal index and count. |
-
-### Operands And Semantics
-
-Valid positions are `1..logical_count+1`; the last position appends. The VM
-subtracts one and otherwise applies `insattrs` semantics, preserving the
-identity and bindings of shifted attributes. A zero count is a no-op after
-position validation.
-
-### Signals
-
-Raises `OUT_OF_RANGE` for an index less than one, a negative count, a position
-past the append point, or size arithmetic overflow.
-
-### Example
-
-<!-- rxas-example name="attributes-insattrs1" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    setattrs r0,2
-    insattrs1 r0,2,1
-    ret
-```
-
-### Related
-
-`insattrs`, `delattrs1`, `setattrs`.
-
-## `isinitialized`
+## `isinit`
 
 Test whether a register is free of the uninitialized-object marker.
 
@@ -414,32 +513,69 @@ Test whether a register is free of the uninitialized-object marker.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0056` | `isinitialized rResult,rValue` | Store integer `1` when initialized, otherwise `0`. |
+| `0x003b` | `isinit rResult,rValue` | Store integer `1` if `rValue` is initialized, else `0`. |
 
 ### Operands And Semantics
 
-The destination is first cleared and then receives an integer Boolean. The
-source is unchanged. Scalars and untyped values return `1`.
+`rResult` is cleared and receives integer Boolean `1` when `rValue` is
+initialized (including ordinary scalars and untyped values), or `0` when
+`rValue` carries the marker set by `objuninit`. `rValue` is unchanged.
 
 ### Signals
 
-This non-raising probe does not signal for an uninitialized value.
+This non-raising probe does not signal.
 
 ### Example
 
-<!-- rxas-example name="object-isinitialized" test="run" -->
+<!-- rxas-example name="object-isinit" test="run" -->
 ```rxas
 .globals=0
 
 main() .locals=2
-    load r1,1
-    isinitialized r0,r1
+    objuninit r1,"example.Widget"
+    isinit r0,r1
     ret
 ```
 
 ### Related
 
-`assertinitialized`, `setobjuninit`.
+`checkinit`, `objuninit`, `objtype`.
+
+## `istype`
+
+Probe whether a runtime value matches a requested source type name.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0037` | `istype rResult,rValue,"source.Type"` | Store integer `1` for a type match, else `0`. |
+
+### Operands And Semantics
+
+`rResult` is cleared and receives an integer Boolean. Matching consults runtime
+concrete class and interface relationships. `rValue` is unchanged, and a
+mismatch returns `0`.
+
+### Signals
+
+This non-raising probe does not signal for a type mismatch.
+
+### Example
+
+<!-- rxas-example name="object-istype" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    objtype r1,"example.Widget"
+    istype r0,r1,"example.Widget"
+    ret
+```
+
+### Related
+
+`checktype`, `typeof`, `objtype`.
 
 ## `link`
 
@@ -449,7 +585,7 @@ Rebind one local register number to another register's current storage.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00d4` | `link rLocal,rTarget` | Make `rLocal` a live alias of `rTarget`. |
+| `0x009a` | `link rLocal,rTarget` | Make `rLocal` a live alias of `rTarget`. |
 
 ### Operands And Semantics
 
@@ -479,7 +615,7 @@ main() .locals=2
 
 ### Related
 
-`unlink`, `linkref`, `linkattr`.
+`unlink`, `reflink`, `attrlink`, `linkarg`.
 
 ## `linkarg`
 
@@ -489,8 +625,8 @@ Rebind a local register to argument storage in the current frame.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01ff` | `linkarg rLocal,index` | Link to argument slot `index`. |
-| `0x0200` | `linkarg rLocal,rBase,adjustment` | Link to slot `rBase + adjustment`. |
+| `0x0128` | `linkarg rLocal,index` | Link to argument slot `index`. |
+| `0x0129` | `linkarg rLocal,rBase,adjustment` | Link to slot `rBase + adjustment`. |
 
 ### Operands And Semantics
 
@@ -504,10 +640,9 @@ the unchecked address calculation happens to reach one.
 
 ### Signals
 
-The VM performs no runtime argument-bound check in this opcode for performance.
-The compiler or hand-written caller must ensure the computed argument index is
-valid; a negative or out-of-range index is an invalid program with undefined
-behavior rather than a guaranteed `OUT_OF_RANGE` signal.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when the computed argument index is negative or outside the current frame's
+available argument region.
 
 ### Example
 
@@ -529,206 +664,7 @@ worker() .locals=1
 
 ### Related
 
-`link`, `unlink`, `linkref`.
-
-## `linkattr`
-
-Rebind a local register to a zero-based attribute storage slot.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00c8` | `linkattr rLocal,rObject,rIndex` | Use an integer register index. |
-| `0x00c9` | `linkattr rLocal,rObject,index` | Use an integer literal index. |
-
-### Operands And Semantics
-
-`rLocal` becomes a live alias of the attribute's currently bound storage.
-Writes through it update that attribute. `unlink rLocal` restores the local's
-base storage. The object and index are otherwise unchanged.
-
-### Signals
-
-Raises `OUT_OF_RANGE` for a negative index or an index at or beyond the logical
-attribute count.
-
-### Example
-
-<!-- rxas-example name="attributes-linkattr" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    setattrs r1,1
-    linkattr r0,r1,0
-    load r0,"value"
-    unlink r0
-    ret
-```
-
-### Related
-
-`linkattr1`, `linktoattr`, `unlink`.
-
-## `linkattr1`
-
-Rebind a local register to a one-based attribute storage slot.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00ca` | `linkattr1 rLocal,rObject,rIndex` | Use an integer register index. |
-| `0x00cb` | `linkattr1 rLocal,rObject,index` | Use an integer literal index. |
-
-### Operands And Semantics
-
-The VM subtracts one from the index and otherwise applies `linkattr` semantics.
-The local remains a live alias until `unlink`; updates are not copied back as a
-separate step.
-
-### Signals
-
-Raises `OUT_OF_RANGE` for an index less than one or greater than the logical
-attribute count.
-
-### Example
-
-<!-- rxas-example name="attributes-linkattr1" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    setattrs r1,1
-    linkattr1 r0,r1,1
-    load r0,"value"
-    unlink r0
-    ret
-```
-
-### Related
-
-`linkattr`, `linktoattr1`, `unlink`.
-
-## `linkref`
-
-Rebind a local register to the storage named by a reference value.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00c4` | `linkref rLocal,rReference` | Make `rLocal` a live alias of the reference target. |
-
-### Operands And Semantics
-
-The current frame's register binding is replaced with the target storage
-pointer. Subsequent reads and writes through `rLocal` affect that storage until
-`unlink rLocal` restores its original base storage. `rReference` is unchanged.
-
-### Signals
-
-Raises `REFERENCE_INVALID` when the reference has no live target.
-
-### Example
-
-<!-- rxas-example name="reference-linkref" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=3
-    load r1,"before"
-    mkref r0,r1
-    linkref r2,r0
-    load r2,"after"
-    unlink r2
-    ret
-```
-
-### Related
-
-`mkref`, `unlink`, `setref`.
-
-## `linktoattr`
-
-Bind a zero-based attribute slot to external register storage.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00cc` | `linktoattr rIndex,rObject,rTarget` | Use an integer register index. |
-| `0x00cd` | `linktoattr index,rObject,rTarget` | Use an integer literal index. |
-
-### Operands And Semantics
-
-The attribute pointer is replaced by `rTarget`'s currently bound storage.
-Reads or writes through the attribute therefore affect `rTarget`. The
-attribute's original base storage remains retained by the object and can be
-restored with `unlinkattr`.
-
-### Signals
-
-Raises `OUT_OF_RANGE` for a negative index or an index at or beyond the logical
-attribute count.
-
-### Example
-
-<!-- rxas-example name="attributes-linktoattr" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    setattrs r0,1
-    load r1,"external"
-    linktoattr 0,r0,r1
-    unlinkattr 0,r0
-    ret
-```
-
-### Related
-
-`linkattr`, `unlinkattr`, `linktoattr1`.
-
-## `linktoattr1`
-
-Bind a one-based attribute slot to external register storage.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00ce` | `linktoattr1 rIndex,rObject,rTarget` | Use an integer register index. |
-| `0x00cf` | `linktoattr1 index,rObject,rTarget` | Use an integer literal index. |
-
-### Operands And Semantics
-
-The VM subtracts one from the index and applies `linktoattr` semantics. The
-link is live and does not copy the target value into base attribute storage.
-`unlinkattr1` restores the retained base pointer.
-
-### Signals
-
-Raises `OUT_OF_RANGE` for an index less than one or beyond the logical count.
-
-### Example
-
-<!-- rxas-example name="attributes-linktoattr1" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    setattrs r0,1
-    load r1,"external"
-    linktoattr1 1,r0,r1
-    unlinkattr1 1,r0
-    ret
-```
-
-### Related
-
-`linkattr1`, `unlinkattr1`, `linktoattr`.
+`link`, `unlink`, `call`.
 
 ## `minattrs`
 
@@ -739,10 +675,10 @@ shrinking an existing larger object.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00dd` | `minattrs rObject,rCount` | Use an integer register count. |
-| `0x00de` | `minattrs rObject,count` | Use an integer literal count. |
-| `0x00df` | `minattrs rObject,rBase,adjustment` | Require `rBase + adjustment`. |
-| `0x00e0` | `minattrs rObject,base,adjustment` | Require the sum of two literals. |
+| `0x00a2` | `minattrs rObject,rCount` | Use an integer register count. |
+| `0x00a3` | `minattrs rObject,count` | Use an integer literal count. |
+| `0x00a4` | `minattrs rObject,rBase,adjustment` | Require `rBase + adjustment`. |
+| `0x00a5` | `minattrs rObject,base,adjustment` | Require the sum of two literals. |
 
 ### Operands And Semantics
 
@@ -752,9 +688,9 @@ attribute values and links are preserved.
 
 ### Signals
 
-The VM performs no explicit negative, overflow, or allocation signal check in
-these legacy forms. Portable RXAS must supply a nonnegative representable
-count; allocation failure is fatal rather than catchable.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when the requested attribute count is negative or overflows attribute index
+bounds. Allocation failure is fatal.
 
 ### Example
 
@@ -770,82 +706,242 @@ main() .locals=1
 
 ### Related
 
-`setattrs`, `getattrs`, `getabufs`.
+`setattrs`, `getattrs`, `attrlink`.
 
-## `mkref`
+## `objtype`
 
-Create a reference value that tracks a register's current storage.
+Stamp a value with concrete runtime object type metadata and mark it
+initialized.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00c2` | `mkref rReference,rSource` | Point `rReference` at `rSource` storage. |
+| `0x0033` | `objtype rObject,"fully.qualified.Type"` | Set runtime concrete object type metadata on `rObject`. |
 
 ### Operands And Semantics
 
-Existing links on `rSource` are resolved first, so the reference names the
-currently bound storage. `rReference` is cleared before receiving the reference
-payload. The target is marked for lifetime tracking and remains live while its
-owning storage remains live.
+The type name is a string constant retained from the module constant pool.
+Existing scalar, string, binary, decimal, attribute, reference, and public
+status payloads remain intact, and any uninitialized-object marker on `rObject`
+is cleared.
 
 ### Signals
 
-Raises `FAILURE` with an out-of-memory message if a reference identity cannot
-be allocated.
+This metadata update does not allocate or signal.
 
 ### Example
 
-<!-- rxas-example name="reference-mkref" test="run" -->
+<!-- rxas-example name="object-objtype" test="run" -->
 ```rxas
 .globals=0
 
-main() .locals=2
-    load r1,"value"
-    mkref r0,r1
+main() .locals=1
+    objtype r0,"example.Widget"
+    checkinit r0
     ret
 ```
 
 ### Related
 
-`deref`, `linkref`, `unref`.
+`objuninit`, `typeof`, `istype`, `checktype`, `checkinit`.
 
-## `refvalid`
+## `objuninit`
 
-Probe whether a reference payload still names live storage.
+Reset a register to an empty typed object placeholder and mark it uninitialized.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00c6` | `refvalid rResult,rReference` | Store integer `1` for a live reference, otherwise `0`. |
+| `0x0039` | `objuninit rObject,"fully.qualified.Type"` | Clear `rObject`, set its runtime type metadata, and mark it uninitialized. |
 
 ### Operands And Semantics
 
-The destination is cleared before receiving the Boolean. A non-reference,
-cleared reference, or reference whose target lifetime ended returns `0`.
-`rReference` is unchanged.
+Unlike `objtype`, `objuninit` first clears existing payloads, attributes, flags,
+references, and native payloads on `rObject`, then installs the constant-pool
+type descriptor and sets the uninitialized-object marker.
 
 ### Signals
 
-This is the non-raising validity check and does not raise `REFERENCE_INVALID`.
+The instruction itself does not signal. A subsequent `checkinit` or
+`resolvemethod` on `rObject` raises `OBJECT_NOT_INITIALIZED` until `objtype` or
+object construction initializes it.
 
 ### Example
 
-<!-- rxas-example name="reference-refvalid" test="run" -->
+<!-- rxas-example name="object-objuninit" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    objuninit r0,"example.Widget"
+    isinit r1,r0
+    ret
+```
+
+### Related
+
+`objtype`, `isinit`, `checkinit`.
+
+## `refcopy`
+
+Copy the current value of referenced storage into a destination register.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0095` | `refcopy rDst,rReference` | Copy the complete value targeted by `rReference` into `rDst`. |
+
+### Operands And Semantics
+
+`rReference` must hold a live reference value created by `refmake`. `rDst`
+receives an independent full value copy (including nested attributes) and is not
+aliased to subsequent target mutations. `rReference` and its target storage are
+unchanged.
+
+### Signals
+
+Raises trappable `REFERENCE_INVALID` if `rReference` does not hold a live
+reference target.
+
+### Example
+
+<!-- rxas-example name="reference-refcopy" test="run" -->
 ```rxas
 .globals=0
 
 main() .locals=3
     load r1,"value"
-    mkref r0,r1
+    refmake r0,r1
+    refcopy r2,r0
+    ret
+```
+
+### Related
+
+`refmake`, `reflink`, `refvalid`, `refsame`, `refexpire`.
+
+## `refexpire`
+
+End the storage reference lifetime associated with a register's storage tree.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x012b` | `refexpire rStorage` | Expire references targeting `rStorage` (and its nested attributes). |
+
+### Operands And Semantics
+
+Invalidates any outstanding references targeting `rStorage` or its nested
+attribute tree, and releases any reference payload held by `rStorage` itself.
+Ordinary scalar/string/binary payloads, attributes, type metadata, and flags on
+`rStorage` are not cleared. Compilers emit `refexpire` at lexical scope exit
+before reusing local storage.
+
+### Signals
+
+This instruction does not signal. A later `refcopy` or `reflink` through an
+expired reference raises `REFERENCE_INVALID`, while `refvalid` returns `0`.
+
+### Example
+
+<!-- rxas-example name="reference-refexpire" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=3
+    load r1,7
+    refmake r0,r1
+    refexpire r1
     refvalid r2,r0
     ret
 ```
 
 ### Related
 
-`mkref`, `unref`, `deref`.
+`refmake`, `refvalid`, `refsame`, `refcopy`, `reflink`.
+
+## `reflink`
+
+Rebind a local register to the storage targeted by a live reference value.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0096` | `reflink rLocal,rReference` | Make `rLocal` a live alias of `rReference`'s target storage. |
+
+### Operands And Semantics
+
+Replaces `rLocal`'s current frame register-pointer entry with the live target
+storage of `rReference`. Subsequent reads and writes through `rLocal` mutate the
+referenced storage directly until `unlink rLocal` restores `rLocal`'s
+frame-owned base storage. `rReference` is unchanged.
+
+### Signals
+
+Raises trappable `REFERENCE_INVALID` when `rReference` does not name live
+storage.
+
+### Example
+
+<!-- rxas-example name="reference-reflink" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=3
+    load r1,"before"
+    refmake r0,r1
+    reflink r2,r0
+    load r2,"after"
+    unlink r2
+    ret
+```
+
+### Related
+
+`refmake`, `unlink`, `refcopy`, `refvalid`, `refexpire`.
+
+## `refmake`
+
+Create a first-class reference value tracking a register's currently bound
+storage.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0094` | `refmake rReference,rSource` | Create a reference in `rReference` targeting `rSource` storage. |
+
+### Operands And Semantics
+
+Existing links on `rSource` are resolved first so the created reference names
+the underlying storage cell currently bound to `rSource`. `rReference` is
+cleared before receiving the reference payload. The target storage is marked for
+lifetime tracking until its owning frame or `refexpire` ends that lifetime.
+
+### Signals
+
+Raises `FAILURE` if a reference identity cell cannot be allocated.
+
+### Example
+
+<!-- rxas-example name="reference-refmake" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    load r1,"value"
+    refmake r0,r1
+    ret
+```
+
+### Related
+
+`refcopy`, `reflink`, `refvalid`, `refsame`, `refexpire`.
 
 ## `refsame`
 
@@ -856,7 +952,7 @@ dereferencing either operand.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0107` | `refsame rResult,rLeft,rRight` | Store integer `1` when both references retain the same identity cell, otherwise `0`. |
+| `0x00c3` | `refsame rResult,rLeft,rRight` | Store integer `1` when both references retain the same identity cell, otherwise `0`. |
 
 ### Operands And Semantics
 
@@ -879,7 +975,7 @@ This is a non-raising identity check and does not raise `REFERENCE_INVALID`.
 
 main() .locals=4
     load r1,"value"
-    mkref r0,r1
+    refmake r0,r1
     copy r2,r0
     refsame r3,r0,r2
     ret
@@ -887,7 +983,128 @@ main() .locals=4
 
 ### Related
 
-`mkref`, `refvalid`, `unref`, `endlife`.
+`refmake`, `refvalid`, `refcopy`, `refexpire`.
+
+## `refvalid`
+
+Probe whether a reference payload still names live storage.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0097` | `refvalid rResult,rReference` | Store integer `1` for a live reference, otherwise `0`. |
+
+### Operands And Semantics
+
+The destination is cleared before receiving the Boolean. A non-reference,
+cleared reference, or reference whose target lifetime ended returns `0`.
+`rReference` is unchanged.
+
+### Signals
+
+This is the non-raising validity check and does not raise `REFERENCE_INVALID`.
+
+### Example
+
+<!-- rxas-example name="reference-refvalid" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=3
+    load r1,"value"
+    refmake r0,r1
+    refvalid r2,r0
+    ret
+```
+
+### Related
+
+`refmake`, `refcopy`, `reflink`, `refsame`, `refexpire`.
+
+## `resolvefactory`
+
+Resolve the best registered interface factory procedure for a descriptor and
+contiguous argument block.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0035` | `resolvefactory rProcedure,"descriptor",rCount` | Resolve factory procedure pointer into `rProcedure.int`. |
+
+### Operands And Semantics
+
+`"descriptor"` is a string constant naming the factory signature descriptor.
+`rCount.int` holds the argument count and the candidate argument values occupy
+the consecutive registers immediately after `rCount`. Registered implementations
+score those values; nonpositive matches are rejected and the highest score wins
+(ties break deterministically by fully qualified class name). On success,
+`rProcedure` is cleared and its integer payload receives the opaque runtime
+procedure pointer for `dcall`. `rCount` and the argument registers are
+unchanged.
+
+### Signals
+
+Raises `FUNCTION_NOT_FOUND` when no registered factory matches, or `FAILURE` if
+resolver diagnostics cannot be allocated.
+
+### Example
+
+<!-- rxas-example name="object-resolvefactory" test="assemble" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    load r1,0
+    resolvefactory r0,"rxsig1|example.Factory.create|.example.Factory|",r1
+    ret
+```
+
+### Related
+
+`resolvemethod`, `dcall`, `call`.
+
+## `resolvemethod`
+
+Resolve a concrete method procedure pointer from an object's runtime class
+metadata and a method descriptor.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0034` | `resolvemethod rProcedure,rObject,"descriptor"` | Resolve concrete method procedure pointer into `rProcedure.int`. |
+
+### Operands And Semantics
+
+Combines `rObject`'s runtime class metadata with the constant method
+`"descriptor"`. On success, `rProcedure` is cleared and its integer payload
+receives the opaque runtime procedure pointer suitable for `dcall`. `rObject`,
+its attributes, and its flags remain unchanged.
+
+### Signals
+
+Raises `OBJECT_NOT_INITIALIZED` for an object marked uninitialized by
+`objuninit`, `FUNCTION_NOT_FOUND` when `rObject` has no concrete runtime class
+or the class does not implement `"descriptor"`, and `FAILURE` on diagnostic
+allocation failure.
+
+### Example
+
+<!-- rxas-example name="object-resolvemethod" test="assemble" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    objtype r1,"example.Widget"
+    resolvemethod r0,r1,"rxsig1|method|.unknown|"
+    ret
+```
+
+### Related
+
+`resolvefactory`, `dcall`, `objtype`, `checkinit`.
 
 ## `setattrs`
 
@@ -897,10 +1114,10 @@ Set an object's exact logical attribute count.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00d8` | `setattrs rObject,rCount` | Use an integer register count. |
-| `0x00d9` | `setattrs rObject,count` | Use an integer literal count. |
-| `0x00da` | `setattrs rObject,rBase,adjustment` | Set the count to a register plus a literal. |
-| `0x00db` | `setattrs rObject,base,adjustment` | Set the count to two literals' sum. |
+| `0x009e` | `setattrs rObject,rCount` | Use an integer register count. |
+| `0x009f` | `setattrs rObject,count` | Use an integer literal count. |
+| `0x00a0` | `setattrs rObject,rBase,adjustment` | Set the count to a register plus a literal. |
+| `0x00a1` | `setattrs rObject,base,adjustment` | Set the count to two literals' sum. |
 
 ### Operands And Semantics
 
@@ -911,8 +1128,9 @@ attributes retain their values and bindings.
 
 ### Signals
 
-There is no explicit negative, overflow, or allocation signal check. Counts
-must be nonnegative and representable; allocation failure is fatal.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when the requested attribute count is negative or overflows attribute index
+bounds. Allocation failure is fatal.
 
 ### Example
 
@@ -927,118 +1145,7 @@ main() .locals=1
 
 ### Related
 
-`minattrs`, `getattrs`, `delattrs`.
-
-## `setobjtype`
-
-Stamp a value with a concrete runtime object type and mark it initialized.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0038` | `setobjtype rObject,"fully.qualified.Type"` | Set runtime type metadata. |
-
-### Operands And Semantics
-
-The type name is a string constant retained by pointer from the module constant
-pool. Existing scalar, string, binary, decimal, attribute, reference, and
-status payloads remain intact. Any uninitialized-object marker is cleared.
-
-### Signals
-
-This metadata update does not allocate or signal.
-
-### Example
-
-<!-- rxas-example name="object-setobjtype" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    setobjtype r0,"example.Widget"
-    assertinitialized r0
-    ret
-```
-
-### Related
-
-`setobjuninit`, `typeof`, `assertinitialized`.
-
-## `setobjuninit`
-
-Reset a value to an empty typed object placeholder and mark it uninitialized.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0054` | `setobjuninit rObject,"fully.qualified.Type"` | Clear the value, set its type, and mark it uninitialized. |
-
-### Operands And Semantics
-
-Unlike `setobjtype`, this instruction first performs `value_zero`: existing
-payloads, attributes, flags, references, and native payloads are cleared. It
-then stores the constant-pool type name and sets the uninitialized marker.
-
-### Signals
-
-The instruction itself does not signal. A later `assertinitialized` raises
-`OBJECT_NOT_INITIALIZED` until initialization clears the marker.
-
-### Example
-
-<!-- rxas-example name="object-setobjuninit" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    setobjuninit r0,"example.Widget"
-    isinitialized r1,r0
-    ret
-```
-
-### Related
-
-`setobjtype`, `isinitialized`, `assertinitialized`.
-
-## `setref`
-
-Copy a complete value into storage named by a reference.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00c5` | `setref rReference,rSource` | Full-copy `rSource` into the reference target. |
-
-### Operands And Semantics
-
-The target receives all value payloads and attributes using normal full-copy
-semantics. The reference object and source are unchanged. Other aliases of the
-target observe the new value.
-
-### Signals
-
-Raises `REFERENCE_INVALID` if the reference target is no longer live.
-
-### Example
-
-<!-- rxas-example name="reference-setref" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=3
-    load r1,"before"
-    mkref r0,r1
-    load r2,"after"
-    setref r0,r2
-    ret
-```
-
-### Related
-
-`mkref`, `deref`, `linkref`.
+`minattrs`, `getattrs`, `attrins`, `attrdel`.
 
 ## `stemget`
 
@@ -1048,7 +1155,7 @@ Read one string key from the private native stem representation.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0282` | `stemget rDst,rStem,rKey` | Copy the key's current value or the current default into `rDst`. |
+| `0x0190` | `stemget rDst,rStem,rKey` | Copy the key's current value or the current default into `rDst`. |
 
 ### Operands And Semantics
 
@@ -1090,7 +1197,7 @@ Read a two-segment key without materializing the joined key on the lookup path.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0285` | `stemget2 rDst,rStem,rLeft,rRight` | Read `rLeft || "." || rRight`. |
+| `0x0193` | `stemget2 rDst,rStem,rLeft,rRight` | Read `rLeft || "." || rRight`. |
 
 ### Operands And Semantics
 
@@ -1132,7 +1239,7 @@ Initialize an empty receiver for native stem operations.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0281` | `steminit rStem` | Create an empty generation-zero native stem. |
+| `0x018f` | `steminit rStem` | Create an empty generation-zero native stem. |
 
 ### Operands And Semantics
 
@@ -1140,7 +1247,7 @@ The receiver's ordinary VM-owned binary payload holds the private
 little-endian header, 256 bucket heads, and fixed-width entry metadata. Three
 ordinary VM attribute values own insertion-ordered keys, insertion-ordered
 values, and the current default. These bytes are process-local value state,
-not an RXBIN section or public ABI. Initializing a receiver that already has a
+not a serialized module section or public ABI. Initializing a receiver that already has a
 binary payload is corruption rather than a reset.
 
 ### Signals
@@ -1172,7 +1279,7 @@ Return a stored key by insertion-order position.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0288` | `stemkeyat rDst,rStem,rIndex` | Copy the one-based key at `rIndex`. |
+| `0x0196` | `stemkeyat rDst,rStem,rIndex` | Copy the one-based key at `rIndex`. |
 
 ### Operands And Semantics
 
@@ -1214,7 +1321,7 @@ Replace a stem's default value in constant time.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0284` | `stemreset rStem,rDefault` | Copy the default and advance the generation. |
+| `0x0192` | `stemreset rStem,rDefault` | Copy the default and advance the generation. |
 
 ### Operands And Semantics
 
@@ -1255,7 +1362,7 @@ Insert or update one string key in a native stem.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0283` | `stemset rStem,rKey,rValue` | Set `rStem[rKey]` to `rValue`. |
+| `0x0191` | `stemset rStem,rKey,rValue` | Set `rStem[rKey]` to `rValue`. |
 
 ### Operands And Semantics
 
@@ -1297,7 +1404,7 @@ Insert or update a two-segment key with a streamed lookup.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0286` | `stemset2 rStem,rLeft,rRight,rValue` | Set `rStem[rLeft || "." || rRight]`. |
+| `0x0194` | `stemset2 rStem,rLeft,rRight,rValue` | Set `rStem[rLeft || "." || rRight]`. |
 
 ### Operands And Semantics
 
@@ -1338,7 +1445,7 @@ Return the number of stored keys in a native stem.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0287` | `stemsize rCount,rStem` | Store the insertion-order entry count. |
+| `0x0195` | `stemsize rCount,rStem` | Store the insertion-order entry count. |
 
 ### Operands And Semantics
 
@@ -1374,7 +1481,7 @@ Return a value by insertion-order position with generation-aware defaulting.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0289` | `stemvalueat rDst,rStem,rIndex` | Copy the one-based entry value. |
+| `0x0197` | `stemvalueat rDst,rStem,rIndex` | Copy the one-based entry value. |
 
 ### Operands And Semantics
 
@@ -1408,6 +1515,44 @@ main() .locals=5
 
 `stemget`, `stemkeyat`, `stemreset`, `stemsize`.
 
+## `typeof`
+
+Resolve the canonical source type name of a runtime value into a string
+register.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0036` | `typeof rTypeName,rValue` | Store the canonical source type spelling of `rValue` in `rTypeName`. |
+
+### Operands And Semantics
+
+Converts `rValue`'s runtime class metadata to its canonical source type
+spelling; values without concrete object metadata return `".object"`.
+`rTypeName` is cleared and receives the string result, while `rValue` is
+unchanged.
+
+### Signals
+
+Raises `FAILURE` if the destination string cannot be allocated.
+
+### Example
+
+<!-- rxas-example name="object-typeof" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    objtype r1,"example.Widget"
+    typeof r0,r1
+    ret
+```
+
+### Related
+
+`istype`, `checktype`, `objtype`.
+
 ## `unlink`
 
 Restore a local register number's original base storage binding.
@@ -1416,7 +1561,7 @@ Restore a local register number's original base storage binding.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00d5` | `unlink rLocal` | Replace the live binding with the frame's base pointer. |
+| `0x009b` | `unlink rLocal` | Replace the live binding with the frame's base pointer. |
 
 ### Operands And Semantics
 
@@ -1445,120 +1590,4 @@ main() .locals=2
 
 ### Related
 
-`link`, `linkref`, `linkattr`.
-
-## `unlinkattr`
-
-Restore a zero-based attribute slot's original base storage binding.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00d0` | `unlinkattr rIndex,rObject` | Use an integer register index. |
-| `0x00d1` | `unlinkattr index,rObject` | Use an integer literal index. |
-
-### Operands And Semantics
-
-The object's active attribute pointer is reset to its retained base pointer.
-No value is copied from the external linked target, and that target is not
-cleared. Calling the instruction on an already unlinked attribute is harmless.
-
-### Signals
-
-Raises `OUT_OF_RANGE` for a negative index or an index outside the logical
-attribute range.
-
-### Example
-
-<!-- rxas-example name="attributes-unlinkattr" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    setattrs r0,1
-    load r1,"external"
-    linktoattr 0,r0,r1
-    unlinkattr 0,r0
-    ret
-```
-
-### Related
-
-`linktoattr`, `unlinkattr1`, `linkattr`.
-
-## `unlinkattr1`
-
-Restore a one-based attribute slot's original base storage binding.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00d2` | `unlinkattr1 rIndex,rObject` | Use an integer register index. |
-| `0x00d3` | `unlinkattr1 index,rObject` | Use an integer literal index. |
-
-### Operands And Semantics
-
-After subtracting one from the index, the VM restores the retained base
-attribute pointer without copying the linked target's current value.
-
-### Signals
-
-Raises `OUT_OF_RANGE` for an index less than one or greater than the logical
-attribute count.
-
-### Example
-
-<!-- rxas-example name="attributes-unlinkattr1" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    setattrs r0,1
-    load r1,"external"
-    linktoattr1 1,r0,r1
-    unlinkattr1 1,r0
-    ret
-```
-
-### Related
-
-`linktoattr1`, `unlinkattr`, `linkattr1`.
-
-## `unref`
-
-Clear a reference value and release its retain on the reference cell.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00c7` | `unref rReference` | Clear every value payload in the register. |
-
-### Operands And Semantics
-
-The register is reset to an empty value, not merely stripped of its reference
-payload. The referenced target storage itself is not overwritten or
-invalidated; other reference values remain usable.
-
-### Signals
-
-This instruction does not signal, including when the register has no reference.
-
-### Example
-
-<!-- rxas-example name="reference-unref" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    load r1,"value"
-    mkref r0,r1
-    unref r0
-    ret
-```
-
-### Related
-
-`mkref`, `refvalid`, `endlife`.
+`link`, `reflink`, `attrlink`, `linkarg`.

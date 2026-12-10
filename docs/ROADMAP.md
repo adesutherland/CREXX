@@ -17,9 +17,11 @@ Use this authority split:
 - GitHub issues track concrete accepted work;
 - this roadmap orders proposed outcomes and future decisions;
 - [`../interpreter/ROADMAP.md`](../interpreter/ROADMAP.md) coordinates the
-  pre-Release-1 `RXAS 1.0` ISA rationalization, the three execution engines
-  (RXVM Frontier, `rxforge`, `rxlean`) + WebAssembly placement, and the core
-  decimal/copy/JIT runtime tracks;
+  pre-Release-1 `RXAS 1.0` / `RXBIN 008` 530-opcode ISA rationalization, the
+  three execution engines (**RXVM Frontier**, **`rxforge`**, **`rxlean`**) +
+  **WebAssembly (`rxwasm`)** and **Android/iOS mobile (`ports/mobile/`)**
+  placement, and the completed two-tier 62-bit `mc_dec64` / `ibm_bcd370` /
+  `hw_dfp128` decimal, COW buffer, `LB-COPY-01`, and JIT/AOT runtime tracks;
 - [`../performance/ROADMAP.md`](../performance/ROADMAP.md) tracks only live
   performance closeout and evidence-gated performance candidates.
 
@@ -313,10 +315,12 @@ Capture ideas now in the [performance roadmap](../performance/ROADMAP.md),
 prepare proof/framework prerequisites during normal core work, and rank actual
 implementation candidates using current residual cost and semantic evidence.
 
-Recorded candidates include adaptive procedure-result memoization, the R1/R2
-fusion ownership/benefit decision, other runtime specialization only where a
-measured client exists, compiler/inlining and RXAS improvements, and runtime
-value/copy/conversion costs. Consolidating the shared RXAS proof/application
+Recorded candidates include adaptive procedure-result memoization, Frontier
+private `execution_image` dispatch specialization (`PRIVATE_R1_RELINK` / `R2`
+load-time quickening was retired in `RXVM-CLEANUP-01`), other runtime
+specialization only where a measured client exists, `rxforge` interprocedural
+specialization, compiler/inlining and RXAS improvements (`LB-COPY-02..03`), and
+runtime value/copy/conversion costs. Consolidating the shared RXAS proof/application
 interfaces supports this work; it is not a reason to postpone known correctness
 repairs or duplicate proof machinery for a new optimization.
 
@@ -587,8 +591,9 @@ phase supplies a prerequisite.
    [current-format conformance document](../compiler/docs/metadata_conformance.md)
    specifies admitted grammar, malformed fields, ownership, versions and
    separately validated optional inline payloads. Permanent positive/negative
-   reader and builder tests verify the boundary. RXBIN 007 and callable/inline
-   wire formats are unchanged.
+   reader and builder tests verify the boundary. RXBIN 008 (`cReXx008`, with
+   container-header `feature_flags` retired) and callable/inline wire formats
+   retain that contract.
 
 **Numbered implementation steps and decision gates:**
 

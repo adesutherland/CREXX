@@ -1,46 +1,9 @@
 # Data Movement And Conversion
 
-These instructions copy, transfer, clear, load, or bind register values. Scalar
-loads change only their named payload unless stated otherwise; full-value copy
-and move include every payload, attribute, type, flag, and reference
-association.
-
-## `acopy`
-
-Copy the complete status-flag word between values.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x000d` | `acopy rDestination,rSource` | Copy all internal and public flags. |
-
-### Operands And Semantics
-
-Only `rDestination`'s status word changes. This includes VM-private validity
-flags as well as compiler, library, user, and reserved bands; payloads,
-attributes, and type metadata are untouched. The source is
-unchanged.
-
-### Signals
-
-This instruction does not signal.
-
-### Example
-
-<!-- rxas-example name="movement-acopy" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    setortp r1,65536
-    acopy r0,r1
-    ret
-```
-
-### Related
-
-`copy`, `icopy`, `scopy`, `gettp`.
+These instructions copy, transfer, clear, load, bind, or inspect/update status
+flags on register values. Scalar loads change only their named payload unless
+stated otherwise; full-value copy and move include every payload, attribute,
+type, flag, and reference association.
 
 ## `copy`
 
@@ -50,7 +13,7 @@ Deep-copy a complete value while leaving the source intact.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0008` | `copy rDestination,rSource` | Replace destination with an independent copy. |
+| `0x0005` | `copy rDestination,rSource` | Replace destination with an independent copy. |
 
 ### Operands And Semantics
 
@@ -77,7 +40,7 @@ main() .locals=2
 
 ### Related
 
-`move`, `load`, `acopy`.
+`move`, `load`, `icopy`, `fcopy`, `scopy`, `dcopy`, `bcopy`.
 
 ## `erase`
 
@@ -87,7 +50,7 @@ Reset a register to the VM's empty value state.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01fc` | `erase rValue` | Clear every value component. |
+| `0x0126` | `erase rValue` | Clear every value component. |
 
 ### Operands And Semantics
 
@@ -113,40 +76,74 @@ main() .locals=1
 
 ### Related
 
-`null`, `move`, `endlife`.
+`null`, `move`, `refexpire`.
 
-## `load`
+## `getflags`
 
-Load a scalar literal or bind one register slot to another.
+Read selected readable status-flag bits from a register value.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0001` | `load rDestination,integer` | Set integer payload. |
-| `0x0002` | `load rDestination,float` | Set float payload. |
-| `0x0003` | `load rDestination,"string"` | Set string payload from constant. |
-| `0x0004` | `load rDestination,rSource` | Rebind destination slot to source value. |
-| `0x0005` | `load rDestination,decimal` | Parse decimal constant through the plugin. |
-| `0x0006` | `load destinationIndex,sourceIndex` | Rebind raw numbered register slots. |
-| `0x0007` | `load destinationIndex,rSource` | Bind raw numbered slot to register value. |
-| `0x00b7` | `load rDestination,binary` | Replace binary payload with literal bytes. |
+| `0x012e` | `getflags rFlags,rValue,mask` | Store `rValue.readable_flags & mask` into `rFlags.int`. |
+
+### Operands And Semantics
+
+`mask` is converted to a 32-bit unsigned mask intersected with
+`RXFLAG_READABLE_MASK`, so the reserved sign bit is never returned. The result
+includes any selected readable VM-private, compiler-ABI, protected-language,
+library, and user flag bits. Only `rFlags`' integer payload changes; `rValue`
+and its flags are unchanged.
+
+### Signals
+
+This instruction does not signal.
+
+### Example
+
+<!-- rxas-example name="movement-getflags" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    setflags r1,512
+    getflags r0,r1,512
+    ret
+```
+
+### Related
+
+`setflags`, `brflags`.
+
+## `load`
+
+Load a literal value into a register or rebind one register slot to another.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0001` | `load rDestination,integer` | Set integer payload (`RXOP_CAP_CORE`). |
+| `0x0002` | `load rDestination,float` | Set float payload (`RXOP_CAP_CORE`). |
+| `0x0003` | `load rDestination,"string"` | Set string payload from constant (`RXOP_CAP_CORE`). |
+| `0x0004` | `load rDestination,rSource` | Rebind destination slot to source value (`RXOP_CAP_CORE`). |
+| `0x008b` | `load rDestination,binary` | Replace binary payload with literal bytes (`RXOP_CAP_CORE`). |
+| `0x01af` | `load rDestination,decimal` | Parse decimal constant through the decimal provider (`RXOP_CAP_DECIMAL`). |
 
 ### Operands And Semantics
 
 Integer and float forms write only that scalar payload. String and binary forms
-replace their payload. Decimal form replaces the
-decimal payload using the current decimal context. Register forms change the
-frame's register-pointer table persistently: later reads and writes through the
-destination access the same complete value as the source until another binding
-operation changes it; they are not copies. Raw indexes are zero-based and are
-not checked.
+replace their payload. The decimal form (`RXOP_CAP_DECIMAL`) replaces the
+decimal payload using the current numeric context. The register-to-register form
+changes the frame's register-pointer table persistently: later reads and writes
+through `rDestination` access the same complete value as `rSource` until another
+binding operation changes it (`copy` creates an independent value instead).
 
 ### Signals
 
 Binary allocation failure raises `FAILURE`. Decimal parsing propagates the
-decimal plugin's signal. Other forms do not signal; invalid raw register indexes
-are not translated into a VM signal.
+decimal plugin's signal. Other forms do not signal.
 
 ### Example
 
@@ -161,48 +158,7 @@ main() .locals=1
 
 ### Related
 
-`copy`, `link`, `unlink`, `loadsettp`.
-
-## `loadsettp`
-
-Load a scalar literal and set its externally writable status flags atomically.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0206` | `loadsettp rDestination,integer,flags` | Load integer and replace public flags. |
-| `0x0207` | `loadsettp rDestination,float,flags` | Load float and replace public flags. |
-| `0x0208` | `loadsettp rDestination,"string",flags` | Load string and update public flag bands. |
-
-### Operands And Semantics
-
-Only compiler, library, and user flag bands are writable. Integer and float
-forms replace all public-writable flags with the masked literal and discard
-VM-private/reserved bits. The string form replaces its payload but uses
-band-aware public write: VM-private flags survive, a zero public request clears
-all public bands, and nonzero requested bands replace only those bands. Other
-payloads and attributes remain intact.
-
-### Signals
-
-These forms do not signal; string allocation failure is fatal. Bits outside the
-public-writable masks are ignored.
-
-### Example
-
-<!-- rxas-example name="movement-loadsettp" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    loadsettp r0,7,65536
-    ret
-```
-
-### Related
-
-`load`, `settp`, `setortp`, `gettp`.
+`copy`, `link`, `unlink`, `setflags`.
 
 ## `move`
 
@@ -212,15 +168,14 @@ Transfer a complete value and its owned storage to another register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01fd` | `move rDestination,rSource` | Move the value, then reinitialize source. |
+| `0x0127` | `move rDestination,rSource` | Move the value, then reinitialize source. |
 
 ### Operands And Semantics
 
 The destination's old storage is destroyed, then all scalar payloads, buffers,
 attributes, type metadata, flags, and reference associations transfer
 from the source. The source becomes an empty initialized value. When both
-operands resolve to the same value, the instruction is a no-op. This mnemonic
-is retained for source compatibility but marked deprecated by the VM.
+operands resolve to the same value, the instruction is a no-op.
 
 ### Signals
 
@@ -240,7 +195,7 @@ main() .locals=2
 
 ### Related
 
-`copy`, `erase`, `swap`.
+`copy`, `erase`, `null`.
 
 ## `null`
 
@@ -250,7 +205,7 @@ Reset a register to the VM's empty value state.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x000e` | `null rValue` | Clear every value component. |
+| `0x0009` | `null rValue` | Clear every value component. |
 
 ### Operands And Semantics
 
@@ -277,4 +232,50 @@ main() .locals=1
 
 ### Related
 
-`erase`, `move`, `endlife`.
+`erase`, `move`, `refexpire`.
+
+## `setflags`
+
+Update externally writable or source-writable status-flag bits on a register
+value while preserving VM-private flags.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x012c` | `setflags rValue,rRequested,mask` | Masked replacement in source-writable (library/user) flag bands. |
+| `0x012d` | `setflags rValue,flags` | Band-aware update of externally writable status-flag bands. |
+
+### Operands And Semantics
+
+In the three-operand masked form (`0x012c`), only bits selected by both `mask`
+and `RXFLAG_SOURCE_WRITABLE_MASK` (library plus user bands) are replaced using
+the corresponding bits of `rRequested.int`; compiler-ABI, protected-language,
+VM-private, reserved, and unselected bits are preserved.
+
+In the two-operand literal form (`0x012d`), `flags` updates externally writable
+status-flag bands (`RXFLAG_PUBLIC_WRITABLE_MASK`: compiler-ABI,
+protected-language, library, and user bands) while preserving VM-private and
+reserved bits. Payloads, attributes, and type metadata remain unchanged in both
+forms.
+
+### Signals
+
+Neither form signals.
+
+### Example
+
+<!-- rxas-example name="movement-setflags" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    setflags r0,512
+    load r1,65536
+    setflags r0,r1,65536
+    ret
+```
+
+### Related
+
+`getflags`, `brflags`, `load`.

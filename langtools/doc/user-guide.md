@@ -3918,8 +3918,10 @@ export within the same pool. Imported prototypes do not become definitions
 when pools are merged. Genuine duplicate definitions remain ambiguous; private
 callables and malformed procedure/export references are rejected.
 
-The RXBIN007 envelope accepts the published `rxbin.h` feature bits 0–7 and
-record kinds through `META_AUTOLOAD` (22); unknown bits or kinds refuse.
+The RXBIN 008 envelope (`cReXx008`) requires reserved-zero header offset `12..15`
+(where `RXBIN 007` formerly stored container feature bits) and accepts record
+kinds through `META_AUTOLOAD` (22); non-zero reserved header fields or unknown
+kinds refuse.
 All records retain section, pool-local identity/order, reserved-flag, extent and
 padding checks. Execution and inline payloads remain opaque unless used by a
 requested metadata projection. Native binutils and the VM own executable-image
@@ -3940,7 +3942,7 @@ field queries and their error cases.
 ### Selected callable classification
 
 Use `llbinmeta` classification to distinguish an exported procedure from a
-callable with a hidden class/interface owner, using RXBIN007 metadata. It does not parse source,
+callable with a hidden class/interface owner, using RXBIN 008 metadata. It does not parse source,
 execute provider code or decide a consumer language's allowed ABI.
 
 `catalog.classify(name:.string)->.llbinmeta..callable` selects one real definition

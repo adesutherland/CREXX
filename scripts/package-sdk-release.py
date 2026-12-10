@@ -73,7 +73,9 @@ def required_inventory(prefix, platform):
     required = (
         'BUILDINFO', 'VERSION', 'LICENSE', 'README.md', 'SECURITY.md',
         'INSTALL-RUN.md', 'core-package.json',
-        'include/crexx_version.h', 'include/rxpa/crexxpa.h',
+        'include/crexx_version.h', 'include/crexxsaa.h',
+        'include/rxvml.h', 'include/rxvalue.h', 'include/rxvmcaps.h', 'include/rxvm.h',
+        'include/rxpa/crexxpa.h',
         'include/rxpa/crexx_version.h', 'include/platform/rxinteger.h',
         'lib/cmake/CREXX/CREXXConfig.cmake',
         'lib/cmake/CREXX/CREXXConfigVersion.cmake',
@@ -90,6 +92,8 @@ def required_inventory(prefix, platform):
         'bin/crexx-provider-package' + ('.exe' if platform.startswith('windows-') else ''),
         'share/crexx/licenses/nlohmann-json/LICENSE',
         'bin/crexx' + ('.exe' if platform.startswith('windows-') else ''),
+        'bin/rxforge' + ('.exe' if platform.startswith('windows-') else ''),
+        'bin/rxlean' + ('.exe' if platform.startswith('windows-') else ''),
     )
     for name in required:
         if not (prefix / name).is_file():
@@ -123,7 +127,7 @@ find_package(CREXX CONFIG REQUIRED PATHS "${SDK_PREFIX}" NO_DEFAULT_PATH)
 if(NOT TARGET CREXX::RXPA)
   message(FATAL_ERROR "Missing installed CREXX::RXPA export")
 endif()
-foreach(name IN ITEMS rxc rxas rxlink rxvm crexx)
+foreach(name IN ITEMS rxc rxas rxlink rxvm rxforge rxlean crexx)
   if(NOT EXISTS "${CREXX_${name}_EXECUTABLE}")
     message(FATAL_ERROR "Missing installed ${name}")
   endif()

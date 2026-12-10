@@ -277,10 +277,11 @@ with Adrian.
    exact frame/signal/numeric deopt verified across 59 CTests and 17 Release
    workloads.
 5. **PERF-JIT-01-AC05 — done (`DECISIONS.md#perf-jit-01-decision-2026-12-06--accept-production---jit-and-rxnative-aot-retain-profile-20-and-close-perf-jit-01`).**
-   Production two-layer `interpreter/jit/` (`--jit` and zero-LLVM `.rxnative`
-   AOT bundles) integrated across `rxtvm` and `rxbvm`, verified under Release,
-   Debug and Apple ASan (`1.84x` warm `--jit` / `1.98x` `.rxnative` AOT
-   16-workload geomean on `rxtvm`), and accepted by Adrian.
+   Production two-layer `interpreter/jit/` (`--jit` and AOT lowering, initially
+   shipped as `.rxnative` sidecars on 2026-12-06 and upgraded in `RXFORGE-01` to
+   standalone zero-LLVM `rxforge` executables + `librxstdlib_forge.a` /
+   `librxlean_forge.a`) integrated across `rxtvm`, `rxbvm`, `rxlean`, and `rxwasm`,
+   verified under Release, Debug and Apple ASan, and accepted by Adrian.
 
 ### Steps
 
@@ -891,33 +892,33 @@ with Adrian.
       and precisions when comparing formatters. The
       [conversion modes](../research/rxvm-jit/vm/README.md#integer-string-conversions)
       remain opt-in.
-   6. **PERF-JIT-01-AOT — done (`interpreter/jit/`).** Whole-image prebuilt
-      `.rxnative` bundles (`--compile-aot[=out.rxnative]`, `<stem>.rxnative`
-      sidecars, `--native`, `--no-native`) execute across both `rxtvm` and
-      `rxbvm` without loading LLVM (`+1.1 MiB` RSS vs `+26 MiB` live ORC),
-      verifying VM ABI and module/constant-pool FNV-1a digests in `< 0.2 ms`
-      and achieving `1.98x` (`rxtvm`) / `1.93x` (`rxbvm`) 16-workload Release
-      geometric mean speedup (`RESULTS.md`).
-5. **PERF-JIT-01-STEP05 — done, AC05.** Production two-layer `interpreter/jit/`
-   accepted and closed on `develop` (`DECISIONS.md`).
+   6. **PERF-JIT-01-AOT — done (`interpreter/jit/` & `rxforge`).** Initially
+      validated via whole-image `.rxnative` sidecar bundles (`1.98x` `rxtvm` /
+      `1.93x` `rxbvm` 16-workload Release geomean in `RESULTS.md`), then upgraded
+      under `RXFORGE-01` (2026-12-08) to standalone zero-LLVM **`rxforge`**
+      (`crexx --forge`) native executables linked directly against precompiled
+      `librxstdlib_forge.a` / `librxlean_forge.a` / `librxlean_forge_wasm.a`,
+      retiring `.rxnative` sidecars and `rxvm --compile-aot`.
+5. **PERF-JIT-01-STEP05 — done, AC05.** Production `interpreter/jit/` (`--jit`)
+   and `rxforge` standalone AOT accepted and closed on `develop` (`DECISIONS.md`).
 
-## Remaining Performance Roadmap (Post-RXVM Closeout, 2026-12-06)
+## Remaining Performance Roadmap (Post-RXVM Closeout, 2026-12-06; updated 2026-12-09)
 
 All core RXVM engine items in the Beta 6 runtime queue are now closed; only
 explicitly non-VM component tracks and release-qualification gates remain open:
 
-| Candidate | Status (2026-12-06) | Disposition or Remaining Scope |
+| Candidate | Status (2026-12-09) | Disposition or Remaining Scope |
 | --- | --- | --- |
 | VM-MEMO-01 | **Closed — delivered in `interpreter/jit/`** | Proved call-DAG `PURE_SCALAR`/`PURE_READONLY` memoization with 64-slot cache and `< 32/256` auto-disable gate (`DECISIONS.md`). Separate interpreter-only memoizer unselected. |
-| VM-FUSION-OWNERSHIP-01 | **Closed — retain as-is** | Private image fusions `R1` + `R2` retained (`1.57x` `List`, `1.09x` `Bounce`, `+3.8%` `rrxasopt`; zero public ISA growth; `DECISIONS.md`). |
-| VM-QUICKEN-REVIEW-01 | **Closed — no new quickener** | `RXBIN 007` site caches + `--jit`/`.rxnative` AOT cover runtime specialization (`DECISIONS.md`). |
+| VM-FUSION-OWNERSHIP-01 | **Closed — superseded by `ISA-1.0` / `RXVM-CLEANUP-01`** | Private load-time `R1`/`R2` fusions were retained at the 2026-12-06 closeout and subsequently retired during `ISA-1.0` / `RXVM-CLEANUP-01` alongside `NR-09` superinstructions in favor of COW value copies, `--jit`, and `rxforge` (`DECISIONS.md`). |
+| VM-QUICKEN-REVIEW-01 | **Closed — no bytecode quickener** | `RXBIN 008` graph-bound `resolvemethod`/`resolvefactory` site caches + `--jit` / `rxforge` AOT cover runtime specialization without bytecode mutation (`DECISIONS.md`). |
 | PERF-COMPILER-01 / RXAS-MAINT-01 | **Scoped to compiler/Level L** | Preserve compiler/ISA contracts; Level L native compilation follows [`research/level-l/toolchain/PLAN.md`](../research/level-l/toolchain/PLAN.md). |
 | PERF-COMPILE-LATENCY-01 (`COMP-PIPE-01`) | **Open — compiler/driver track** | Evaluate `-n` fast compile/assemble and in-memory `rxc -> rxas` handoff under [`docs/ROADMAP.md`](../docs/ROADMAP.md#compiler-profiles-and-low-latency-compilation--comp-pipe-01). |
-| PERF-RUNTIME-01 / VALUE-CACHE-01 / UNICODE-CERT-01 | **Closed for VM** | `DECIMAL-01` closed (`mc_decimal` kept); `VALUE-CACHE-01` numeric cache unselected; `UNICODE-CERT-01` merged on `develop`; `SEQ`/`SNE` length-first fast path landed. |
+| PERF-RUNTIME-01 / VALUE-CACHE-01 / UNICODE-CERT-01 | **Closed for VM** | `DECIMAL-01` closed (default 62-bit limb `mc_decimal`, plus opt-in `ibm_bcd370` and `hw_dfp128`); `VALUE-CACHE-01` numeric cache unselected; `UNICODE-CERT-01` merged on `develop`; `SEQ`/`SNE` length-first fast path landed. |
 | VM-PROFILER-COST-01 | **Closed** | Practical low-overhead attribution delivered by `langtools/perf/rxbvm_audit` (`ITIMER_PROF` + `O(1)` census). |
 | VM-FINALIZER-SCAN-01 | **Closed — retained** | TLS native-payload admission latch retained (`DECISIONS.md`). |
 | VM-REF-RETIRE-01 | **Closed for VM** | Ancestor-mark skip retained; no extra physical-backing retirement state selected. |
-| PERF-LINK-01 / VM-STARTUP-01 | **Closed for startup; AOT shipped** | `VM-STARTUP-01` lookup indexes (`63–79%` startup cut) and `.rxnative` sidecars shipped; static linker index prep unselected unless startup regresses. |
+| PERF-LINK-01 / VM-STARTUP-01 | **Closed for startup; `rxforge` AOT shipped** | `VM-STARTUP-01` lookup indexes (`63–79%` startup cut) and standalone `rxforge` (`crexx --forge`) native AOT executables shipped; static linker index prep unselected unless startup regresses. |
 
 The candidate descriptions below remain the detailed idea ledger. Inclusion
 means evaluate and decide, not promise every mechanism or a predetermined

@@ -1,7 +1,7 @@
 # Compiler import metadata conformance
 
 This is the current contract-field boundary for the approved C-first compiler
-split. It describes existing metadata, without changing RXBIN 007 or introducing
+split. It describes existing metadata, without changing RXBIN 008 or introducing
 another serialized format. A producer may be B, G, a native RXPA provider or
 another tool that emits the admitted contract. Consumers use its exported ABI
 and contract fields, independent of the producer's source grammar.

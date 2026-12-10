@@ -91,8 +91,12 @@ select their dependency closure. Files left in a shared build output directory
 do not thereby become installable products. Native support archives deliberately
 remain in installed `bin/` for `crexx -native`.
 
-`ports/single-threaded` owns the maintained CMS/TSO build and package recipes;
-`platform` owns their shared services and explicit target selection. The obsolete
+`ports/single-threaded` owns the minimal `rxlean` / `librxlean.a` static-only VM
+leaf and maintained CMS/TSO build and package recipes; `ports/mobile` owns the
+shared UTF-8/ANSI console host plus the native Android (Compose + JNI) and iOS
+(SwiftUI + XCFramework) applications; `ports/ui-web-wasm` owns the converged
+`rxwasm` / `crexx_ui_vm` and `librxlean_forge_wasm.a` WebAssembly builds; and
+`platform` owns shared services and explicit target selection. The obsolete
 S370 Docker/GCCLIB route and its legacy compiler hooks are retired. No archive
 or duplicate `ports/cms` subtree replaces them. Guest qualification remains
 separate from desktop and source-layout checks.

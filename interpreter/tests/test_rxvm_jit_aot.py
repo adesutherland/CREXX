@@ -355,7 +355,11 @@ def main() -> None:
         )
 
         # 4. rxforge --lean minimal single-threaded zero-LLVM executable
-        lean_arc = vm.parent / ("rxlean_forge.lib" if os.name == "nt" else "librxlean_forge.a")
+        lean_arc = (
+            (vm.parent / "rxlean_forge.lib")
+            if (vm.parent / "rxlean_forge.lib").is_file()
+            else (vm.parent / "librxlean_forge.a")
+        )
         if lean_arc.is_file():
             lean_exe = exe_path(iso / "fixture_lean")
             lean_build = run_cmd([rxforge, "--lean", "-o", lean_exe, rxbin], base_env)
@@ -376,7 +380,11 @@ def main() -> None:
             )
 
         # 5. Pre-forged standard library (librxstdlib_forge.a), rxvme, and crexx --forge
-        stdlib_arc = vm.parent / "librxstdlib_forge.a"
+        stdlib_arc = (
+            (vm.parent / "rxstdlib_forge.lib")
+            if (vm.parent / "rxstdlib_forge.lib").is_file()
+            else (vm.parent / "librxstdlib_forge.a")
+        )
         if stdlib_arc.is_file() and rxvme.is_file() and crexx_drv.is_file():
             rexx_src = work / "stdlib_forge_app.rexx"
             rexx_src.write_text(STDLIB_REXX_SOURCE, encoding="utf-8")

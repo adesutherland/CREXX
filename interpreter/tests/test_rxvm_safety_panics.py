@@ -348,7 +348,7 @@ def main() -> None:
 
     base_env = dict(os.environ)
     for k in list(base_env):
-        if k.startswith("CREXX_RXVM_JIT") or k.startswith("CREXX_RXVM_AOT"):
+        if k.startswith("CREXX_RXVM_JIT"):
             del base_env[k]
 
     with tempfile.TemporaryDirectory(prefix="rxvm_step07_panics_") as td:

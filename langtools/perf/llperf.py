@@ -44,18 +44,18 @@ MUTATING_ARRAY_BIFS = {
 
 
 def opcode_family(name: str) -> str:
-    if name.startswith(("CALL", "DCALL", "SWAPCALL", "SETTPCALL", "SETTPSWAPCALL", "RET", "SRCF")):
+    if name.startswith(("CALL", "DCALL", "RET", "RESOLVEFACTORY", "RESOLVEMETHOD")):
         return "calls_returns"
-    if "ATTR" in name or name.startswith(("UNLINK", "PRIVATE_R1_RELINK", "PRIVATE_R2_COPYATTR", "LINKTO")):
+    if "ATTR" in name or name.startswith(("UNLINK", "LINKTO")):
         return "object_attributes_links"
     if "REF" in name or name in ("ENDLIFE_REG",):
         return "references_lifetimes"
     if name.startswith(("REQ_", "RNE_", "SEQ_", "SNE_", "SGT_", "SLT_", "CONCAT", "APPEND",
-                        "STRLEN", "SUBSTR", "PARSE", "FNDBLNK", "FNDNBLNK", "STR", "TRIM", "ITOS", "STOI")):
+                        "STRLEN", "SUBSTR", "FNDBLNK", "FNDNBLNK", "STR", "TRIM", "ITOS", "STOI")):
         return "strings_parsing_loose_cmp"
-    if name.startswith(("COPY_", "ICOPY_", "SCOPY_", "BCOPY_", "MOVE_", "NULL", "SWAP", "SETFLAGS")):
-        return "copies_swaps_resets_flags"
-    if name.startswith(("BR", "BEQ", "BNE", "BGT", "BGE", "BLT", "BLE", "BCT", "BCF", "IGTBR", "ILTBR", "JUMP")):
+    if name.startswith(("COPY_", "ICOPY_", "SCOPY_", "BCOPY_", "BYTECOPY_", "MOVE_", "NULL", "SETFLAGS", "GETFLAGS")):
+        return "copies_moves_resets_flags"
+    if name.startswith(("BR", "BEQ", "BNE", "BGT", "BGE", "BLT", "BLE", "BCT", "BCF", "JUMP")):
         return "branches_jumps"
     if name.startswith(("IADD", "ISUB", "IMUL", "IDIV", "IMOD", "IEQ", "INE", "IGT", "IGE", "ILT", "ILE",
                         "INC", "DEC", "LOAD_REG_INT", "BTOI", "ITOB", "AND", "OR", "XOR")):

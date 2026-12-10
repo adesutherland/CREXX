@@ -51,6 +51,22 @@ set(CREXX_LLVM_HAS_WASM32 "${_rxvm_jit_has_wasm32}"
     CACHE INTERNAL "Whether rxvm_jit_orc includes LLVM WebAssembly target codegen" FORCE)
 
 if(_rxvm_jit_use_static_llvm)
+    # Official LLVM Windows MSVC prebuilts can embed the release builder's absolute
+    # Visual Studio DIA SDK path for diaguids.lib; normalize missing paths to bare diaguids.lib.
+    if(MSVC AND TARGET LLVMDebugInfoPDB)
+        get_target_property(_llvm_pdb_iface LLVMDebugInfoPDB INTERFACE_LINK_LIBRARIES)
+        if(_llvm_pdb_iface)
+            set(_llvm_pdb_fixed)
+            foreach(_dep IN LISTS _llvm_pdb_iface)
+                if(_dep MATCHES "[/\\\\]diaguids\\.lib$" AND NOT EXISTS "${_dep}")
+                    list(APPEND _llvm_pdb_fixed "diaguids.lib")
+                else()
+                    list(APPEND _llvm_pdb_fixed "${_dep}")
+                endif()
+            endforeach()
+            set_target_properties(LLVMDebugInfoPDB PROPERTIES INTERFACE_LINK_LIBRARIES "${_llvm_pdb_fixed}")
+        endif()
+    endif()
     # Prefer static zstd when LLVMSupport's imported interface pulls in shared Homebrew/ports zstd,
     # and drop unreferenced optional solver dylibs (such as libz3) via dead_strip_dylibs / as-needed.
     if(TARGET LLVMSupport AND TARGET zstd::libzstd_static)

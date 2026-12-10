@@ -9,15 +9,32 @@ text files. It does not transcode RXBIN or explicit `.binary` streams. Native
 platform builds use the shared seven-page selector; ordinary desktop selection
 remains UTF-8.
 
-The opt-in [single-threaded application port](../../ports/single-threaded/README.md)
-uses the same switch VM, 64-bit Rexx integers and RXBIN 008. `NTHREADED` alone
-only selects dispatch and leaves ordinary OS workers enabled. The port's
-explicit single-thread configuration removes executors/OS workers and keeps
+The opt-in [minimal static-only `rxlean` port](../../ports/single-threaded/README.md)
+(`bin/rxlean` and self-contained `bin/librxlean.a`) uses the same switch VM,
+64-bit Rexx integers, zero-copy `segment.binary` dispatch (`CREXX_VM_COMPACT`),
+and `RXBIN 008`. `NTHREADED` alone only selects switch dispatch and leaves
+ordinary OS workers enabled. In its freestanding single-threaded default
+(`CREXX_VM_SINGLE_THREADED=1`), `rxlean` removes executors/OS workers, keeps
 per-context execution-owner bookkeeping, nested active-context restoration and
-allocator ownership. It must not be called by multiple OS threads or
-asynchronous callbacks. Unavailable channel/socket/clock operations raise
-`NOT_IMPLEMENTED` (12); static-only loading and process-worker entry fail
-explicitly. The port guide owns its supported option bundle and tests.
+allocator ownership, and must not be called concurrently across OS threads.
+All valid `RXBIN 008` modules load without header capability rejection
+(`-n` aliases `--no-autoload`); programs can inspect the active runtime profile
+and capability mask proactively via `rxlean -v` or read-only `GETENV` keys
+(`__CREXX_VM_PROFILE`, `__CREXX_VM_CAPS`, `__CREXX_VM_EXCLUDED_CAPS`,
+`__CREXX_VM_DECIMAL`), and any excluded capability band (`NET_TLS`,
+`CONCURRENCY`, `REFLECTION`, `CLOCK`, or opt-out `FS_IO`) raises catchable
+`NOT_IMPLEMENTED` (12) with clean operand advance only if an excluded opcode
+executes. Static decimal selection (`-DCREXX_DECIMAL_BACKEND=mc_dec64|ibm_bcd370|hw_dfp128`)
+supports portable 62-bit Base-$10^{18}$ `mc_dec64` (including pure-`uint64_t`
+WASM/32-bit C99), IBM S/370 Packed BCD (`ibm_bcd370`), and IEEE 754-2008
+`Decimal128` (`hw_dfp128`). On richer POSIX/mobile embeddings such as
+[`ports/mobile/`](../../ports/mobile/README.md) (Android Compose + JNI and iOS
+SwiftUI + XCFramework), `rxlean` restores all 6 capability bands (`REFLECTION`,
+`CLOCK`, `NET_TLS` via Apple `Network.framework` or Android JNI
+`javax.net.ssl.SSLSocket` under `CREXX_TLS_ANDROID`, and in-process `pthread`
+`CONCURRENCY` via provider `1` and `ByteEndpoint` under
+`CREXX_VM_NO_PROCESS_SPAWN=1`) while keeping `dlopen` and child-process
+spawning disabled for App Store / Play Store compliance.
 
 The separate opt-in `CREXX_VM_CLASSIC_FULL_PROVIDERS` profile statically binds
 the existing `rxcstream`, full `rxfs` and `rxcontract` providers into this same
@@ -175,7 +192,7 @@ the correct execution host.
 
 The execution of a program within `rxvm` is handled in discrete phases (as defined in `interpreter/rxvml/rxvm.h`):
 1. **Creation**: `rxvm_create()` allocates the root `rxvm_context`.
-2. **Loading**: `rxvm_load()` ingests one or more 007 containers, validates the fixed header and six sections, materializes portable constants/metadata and the semantic graph, expands variable-integer instructions into the normal runtime image, and loads each module directory entry into an internal `module` struct. A linked container shares one materialized pool and graph across its modules; concatenated archive containers remain independently owned.
+2. **Loading**: `rxvm_load()` ingests one or more `008` (`cReXx008`) containers, validates the fixed header (with offset `12..15` reserved zero) and six sections, materializes portable constants/metadata and the semantic graph, expands variable-integer instructions into the normal runtime image, and loads each module directory entry into an internal `module` struct. A linked container shares one materialized pool and graph across its modules; concatenated archive containers remain independently owned.
    File and buffer loads each keep one caller-owned `rxbin_reader` through the
    complete operation, closing unread state on every exit. Delivered modules
    transfer to the VM independently of that reader. Concurrent contexts do not
@@ -360,7 +377,7 @@ dispatch policy remain with the existing VM code. An index from another
 context also selects the ordered fallback. This changes rebuild cost without
 changing the public rebuild APIs, dirty flags or canonical graph authority.
 
-Under RXBIN 007 the loader validates and retains the materialized sealed-image
+Under RXBIN 008 the loader validates and retains the materialized sealed-image
 semantic graph. During linking it builds one process-local graph binding with a
 dense callable-ID-to-`proc_runtime *` array and bound factory/provider rows.
 Numeric type/member/factory operands and graph indexes avoid rediscovering
@@ -562,40 +579,23 @@ Normal return still executes the
 compiler-emitted reverse swaps and pays no restoration scan. If a branch-style
 signal handler discards the callee before those instructions run, the unwind
 path uses that one index plus `number_args` to restore the caller's active
-pointer permutation. Each active slot has a unique u32 identity initialized on
-frame activation/reuse. Primitive and fused pointer SWAPs exchange identities;
-LINK/UNLINK changes a binding without changing its identity. The cold path finds
-the displaced call-slot identity and inversely swaps pointers and identities,
-preserving mutations and links without copying/resetting values. Linked
-receivers can hide their owned base pointer, and distinct slots can alias one
-value, so value-pointer equality cannot identify this inverse permutation.
-This restores canonical compiler call-window swaps; it does not reconstruct
-arbitrary intentional earlier SWAP state.
+In `ISA-1.0`, `OP_SWAP_REG_REG` and per-frame `local_identity[]` permutation
+tracking were retired: all register borrowing and call-argument binding use
+explicit `LINK`/`UNLINK`, direct `CALL` (0-arg) and `CALL1..CALL4`, or counted
+`CALL`/`DCALL` windows.
 
-The identity array occupies the existing checked frame allocation after owned
-values, retaining alignment and the full INT_MAX frame bound. Its structural
-cost is one pointer/frame, four bytes per allocated nominal slot, one identity
-store per active slot at activation and one u32 exchange per pointer SWAP.
-There is no per-call allocation or normal-return restoration scan; the cold
-scan remains O(argument count × local count). These costs are not performance
-or peak-resource measurements.
-
-`CALL1` through `CALL4` are direct-bytecode alternatives for the common fixed
-arities. They capture their explicitly named caller value pointers before
-frame activation and bind them as the callee's ordinary `a1...aN` entries. No
-caller pointer permutation exists, so their child frame deliberately has no
-`caller_arg_base` restoration work; the callee cannot distinguish the call
-form. Argument status is still established by the caller before entry. These
-forms require `RXBIN007_FEATURE_FIXED_CALLS` and do not target native
-procedures; compiler-generated imported/native, dynamic and higher-arity calls
-retain the counted path.
+`CALL` (0-arg) and `CALL1` through `CALL4` are universal direct-call forms for
+arities `0..4` across local bytecode procedures, imported `.rxbin` procedures,
+and native RXPA C functions. They capture their explicitly named caller value
+pointers before frame activation and bind them as the callee's ordinary
+`a1...aN` entries (or pass them directly to the RXPA native bridge). No caller
+pointer permutation exists, and the callee cannot distinguish the call form from
+a counted `CALL`. Dynamic and higher-arity (`> 4`) calls use the counted
+`CALL`/`DCALL` path.
 
 Native calls have no child frame; their cold branch path recovers the counted
-window from the interrupted `CALL`, `DCALL`, `SWAPCALL`, `SETTPSWAPCALL`,
-`SETTPCALL` or `SRCFPROCSEL` factory-selector instruction. All six forms carry the argument-count register at
-operand position three, so the fixed runtime image supplies the window base
-without a generic operand scan. Any future call-bearing fused opcode must be
-added to this cold decoder as part of its signal/unwind contract.
+window from the interrupted `CALL`, `DCALL`, or `RESOLVEFACTORY`
+factory-selector instruction (or the explicit operand slots of `CALL1..CALL4`).
 
 ### Signal / Interrupt Handling
 The VM signal model is implemented directly in the interpreter loop. A root
@@ -631,7 +631,7 @@ allocating during cleanup.
 
 Branch handlers retain the current interrupt-stack marker. Delivery unwinds
 entries pushed after that marker. To protect several tags in one scope, emit
-all `sigpush` instructions before installing any `sigbr`/`sigbrv` handlers;
+all `sigpush` instructions before installing any `sigbr`/`sigcatch` handlers;
 each handler then retains the same complete saved stack. Pair normal exits
 with reverse-order `sigpop` instructions. Interleaving push and installation
 can restore later tags prematurely when an earlier handler is delivered.
@@ -647,9 +647,9 @@ save still terminates the run with `INVALID_SIGNAL_CODE`.
 Signal codes are defined in `interpreter/rxsignal.h`. The handler responses are
 `IGNORE`, `HALT`, `SILENT_HALT`, `BRANCH`, `BRANCH_VALUE`, `CALL`,
 `CALL_ACTION` and `CALL_BRANCH`, exposed in RXAS as `sigignore`, `sighalt`,
-`sigshalt`, `sigbr`, `sigbrv`, `sigcall`, `sigcalla` and `sigcallbr`. SIGRET and
-the physical-frame RETURN response are retired; opcode 502 remains reserved
-and source/stale binary input is rejected. `KILL` is always
+`sigshalt`, `sigbr`, `sigcatch`, `sigcall`, `sigtrap` and `sigcallbr`. SIGRET and
+the physical-frame RETURN response are retired; source and stale pre-`008`
+binary inputs are rejected. `KILL` is always
 halt-only. `BREAKPOINT` is the debugger/trace signal rather than an ordinary
 error condition.
 
@@ -672,7 +672,7 @@ in normal signal handling. The raising check is `checkinit`; the
 non-raising probe is `isinit`. Type compatibility remains separate:
 `istype` and `checktype` can succeed for a typed uninitialized object.
 
-`sigcalla` installs an action-aware call handler. It receives the same raw
+`sigtrap` installs an action-aware call handler. It receives the same raw
 five-attribute interrupt object as `sigcall`, but the handler's return string
 is interpreted as a VM action marker:
 
@@ -733,7 +733,7 @@ Level B's `rxfnsb.runtime_signal_raw` maps the five raw VM slots, and
 interface. Its normal factory keeps the public `.signal(name, message)` shape,
 and generated handler wrappers attach the raw VM object through the internal
 `set_raw` method before invoking user code typed as `.signal`. Branch-value
-handlers installed with `sigbrv` perform the same wrapping in the VM before
+handlers installed with `sigcatch` perform the same wrapping in the VM before
 branching to the handler label, so compiler-generated block handlers can bind an
 `as name` local directly as a user-facing `.signal` value.
 
@@ -744,7 +744,7 @@ marker, and moves the completed raw value into place. Native copy hooks only
 clone/retain payload value and ownership; they cannot reenter Rexx or mutate
 other program-visible state during this private construction.
 
-`signalorigin "NAME",rPayload,rSignal` raises a signal with the complete value
+`sigraiseat "NAME",rPayload,rSignal` raises a signal with the complete value
 in `rPayload` and the source module/address carried by a VM-bound runtime event.
 Payload copying is identical to register-payload `signal`: preserve type,
 attributes and explicit text/binary length, including embedded NUL, without
@@ -756,49 +756,14 @@ installed handlers. The requested name may deliberately differ from the
 origin event's name. Capture the source before copying the payload, so the two
 register operands may alias. The override is per raised condition and consumed
 once by dispatch; ordinary `signal` retains its current-instruction source.
-Opcode 660, operand encoding, flow and handler policy are unchanged. Level C
-uses this form for typed outward relay and a missing delivered handler's 16.1,
-retaining the causing event rather than the generated handler-entry location.
+Level C uses this form for typed outward relay and a missing delivered
+handler's 16.1, retaining the causing event rather than the generated
+handler-entry location.
 
-#### Executable inline regions on signal departure
-
-RXBIN feature 12 supplies typed logical REGION, RANGE and EXIT records, separate
-from diagnostic inline frames. Their handwritable RXAS declarations and validation
-rules are documented in the [assembler guide](RXAS_ASSEMBLER.md). A region may
-have several disjoint code ranges, with checked parent ancestry and an exact
-owning procedure. Exit actions have source-PC phases and explicit order.
-
-The loader builds immutable region/range/action indexes once. Ordinary entry,
-execution and return do not push a scope, allocate a frame, interpret a return
-plan or add a dispatch condition. The producer emits ordinary normal-return
-restoration instructions where needed.
-
-When BRANCH, BRANCH_VALUE or CALL_BRANCH selects an outward destination, the VM
-copies the handler and identifies source ownership from the actual interrupted
-PC. For a real child it validates the suspended owner's canonical callsite;
-the child's return PC may equal a range endpoint. SIGNALORIGIN changes diagnostic
-provenance and never substitutes for this executable coordinate. A target must
-belong to the active region or an ancestor, not an inactive sibling/descendant.
-
-Before retiring anything, validate the selected action phases, owned numeric
-sources, effective numeric values and runtime argument-slot bounds. Then restore
-the real-child call windows and unwind real children, restore the selected
-handler's existing save marker, and retire crossed logical regions inside out.
-Cold actions expire owned reference bases and undo introduced LINK/UNLINK/SWAP
-deltas. SWAP restores pointer and unique slot identity; it does not copy values.
-Numeric restoration reattaches the decimal provider to the resulting live
-context before entering the handler. Malformed runtime state is an uncatchable
-VM-run error with ordinary embedding cleanup.
-Numeric bounds follow the ordinary RXAS setters independently, including an
-inherited FUZZ greater than or equal to DIGITS. Real signal-handler frames keep
-their actual suspended parent coordinate separately from diagnostic provenance;
-ordinary child calls recover the canonical instruction ending at return_pc.
-
-An internal catch or resuming CALL/CALL_ACTION keeps the region live. IGNORE
-resumes. HALT/SILENT_HALT and terminal self-errors finish the run and retire
-physical owners normally; no per-region finalizer scan is needed. Finalizer
-timing/context and external-interrupt placement retain their documented freedom,
-while reference expiry and ordinary ownership remain exact.
+(The earlier experimental `.inlineregion`/`.inlinerange`/`.inlineexit` and
+`INLINE_FRAME`/`INLINE_MAP` metadata records were retired in `ISA-1.0`: all
+runtime unwind, numeric restoration, and reference expiry duties are expressed
+directly in visible RXAS instructions.)
 
 #### Terminal caller-context transport
 
@@ -818,34 +783,15 @@ names/source text and coordinates. It retains no live frame, module, worker,
 metadata or value pointer. Private diagnostic callout scopes are independent
 of checked-invocation authorization and restore on every exit.
 
-Direct clones use typed RXBIN 007 `INLINE_FRAME`/`INLINE_MAP` metadata and its
-required inline-diagnostics feature bit. The module loader prepares immutable
-frame, parent, source-step and disjoint address-range indexes once. The
-diagnostic walker combines those static frames with ordinary physical callers
-and suspended callouts, including retained child calls. `logical origin` and
-`logical caller` labels identify the source procedure/module separately from
-the executable module/address; source records always use the physical
-instruction owner. COPY and SIGNALORIGIN retain the detached context after
-unwind. Ordinary execution adds no logical-scope state, per-call allocation or
-diagnostic instructions. Static records provide names and source identity
-only; they never select an executable provider.
-
-The same walker selects the initial static frame from the actual fault/resume
-PC and each suspended physical caller's static frame from its retained child's
-return PC. A SIGNALORIGIN raw-coordinate override does not choose static frames.
-Static parents contribute to the ordered caller chain. Each frame record's
-physical clone-entry address is its removed-call
-coordinate; its referenced source step supplies exact file/line/span text,
-including repeated identical step IDs at restored source anchors. SOURCE
-stripping preserves logical names and maps but clears these source-step
-references; INLINE stripping also preserves diagnostic frames and maps.
-The raw signal value layout is unchanged.
-Both the snapshot and its value-side descriptor survive worker teardown;
-descriptor publication reuses the allocator's existing detached extent scope.
+Copies and `SIGRAISEAT` retain the detached context after unwind. Ordinary
+execution adds no logical-scope state, per-call allocation or diagnostic
+instructions. The raw signal value layout is unchanged. Both the snapshot and
+its value-side descriptor survive worker teardown; descriptor publication reuses
+the allocator's existing detached extent scope.
 
 The raw container's existing native-payload resource hooks own this context;
 the five raw attributes, payload value, public wrapper and value ABI stay
-unchanged. Copies and SIGNALORIGIN retain the particular event's context, with
+unchanged. Copies and `SIGRAISEAT` retain the particular event's context, with
 alias-safe transfer before payload mutation. Fresh signals replace it; handled,
 ignored and completed executions release pending owners. Explicit captured-empty
 and unavailable witnesses prevent a stored rethrow from acquiring a later stack.
@@ -1329,13 +1275,16 @@ policy adds no public worker/channel API, plugin ABI or scheduling contract.
 ### Channel, Level B and Level G Task Substrate
 
 The public RXAS channel boundary is implemented without exposing a
-public RXPA threading ABI. Opcodes `650..654` implement `chanopen`,
-`chanstart`, `chanwait`, `chancancel` and `chanclose`; opcode `659` adds
-`chanrelease` in the shared VM core, so
-`rxbvm` and `rxtvm` execute the same logical behavior. They require RXBIN 007
-feature bit `1 << 3`, return operation statuses rather than VM signals, remain
-opaque optimizer barriers and are outlined/cold under profile-20.
-Request release additionally requires RXBIN feature bit `1 << 7`.
+public RXPA threading ABI. Opcodes `513..518` (`RXOP_CAP_CONCURRENCY`) implement
+`chanopen`, `chanstart`, `chanwait`, `chancancel`, `chanclose`, and
+`chanrelease` in the shared VM core, so `rxbvm`, `rxtvm`, and multi-threaded
+`rxlean` embeddings execute the same logical behavior. They return operation
+statuses rather than VM signals (except in freestanding `rxlean` builds without
+`CONCURRENCY`, where executing a `CHAN*` opcode raises catchable
+`NOT_IMPLEMENTED` `12`), remain opaque optimizer barriers, and are
+outlined/cold under profile-20. Under `CREXX_VM_NO_PROCESS_SPAWN=1` (used by
+mobile `rxlean` ports), in-process local-thread provider `1` and byte-endpoint
+provider `4` are active while child-process providers `2` and `5` are omitted.
 
 Each `rxvm_context` owns a generation-checked table of channel and ticket
 capabilities. Handles encode their execution owner, kind, slot and generation;
@@ -2553,8 +2502,7 @@ continue to own all string storage. Bucket and next indexes are one-based; zero
 is the chain sentinel. Entries stay in insertion order.
 
 The layout is private process-local state, not public ABI and not serialized
-into RXBIN. `RXBIN007_FEATURE_NATIVE_STEM` gates the nine instruction forms,
-while each runtime receiver is validated for magic, version, exact size,
+into RXBIN. Each runtime receiver is validated for magic, version, exact size,
 capacity/count consistency, attribute coverage, and bounded chain traversal.
 Allocation-reporting paths commit logical insertion, update, reset, or output
 replacement only after their required storage succeeds; reserved private
@@ -3031,14 +2979,8 @@ rank,count,sites,modules,symbols,status,pattern,mapping,example_module,example_s
 
 ### Frozen PARSE execution
 
-NR-14 adds four canonical RXBIN 007 instructions behind
-`RXBIN007_FEATURE_FROZEN_PARSE`. `parsewords3`, `parsepos2`, and
-`parsewords3d` implement exact common plans with direct register results; their
-handlers preserve source/output aliasing by snapshotting source bytes before
-the first write. `parsewords3` is also a chain primitive for eligible longer
-implicit-word templates.
-
-`parseplan` executes a compact descriptor from a string constant into a reusable
+`parseplan` (`RXOP_CAP_CORE`; the earlier `parsewords3`, `parsepos2`, and
+`parsewords3d` variants were retired in `ISA-1.0`) executes a compact descriptor from a string constant into a reusable
 result vector. Version 1 stores frozen item kinds, store/drop flags, literal
 bytes plus character lengths, fixed-width numeric movement, and the declared
 item/result counts. Version 2 additionally stores indexed dynamic delimiter and
@@ -3065,9 +3007,10 @@ moved cursor. A backward control using a literal-pattern anchor retains the
 pattern's capture start. These distinct cursor rules are covered by the
 compiled PARSE regression and frozen-plan linked-image contract.
 
-Compiler eligibility remains fail-closed: exact common forms use the direct
-instructions and every remaining supported exit form uses `parseplan`, including
-logging/TRACE and explicit `INTO`. Ordered source-level assignments remain
+Compiler eligibility remains fail-closed: every supported compiled `PARSE`/`ARG`
+form lowers through `parseplan` (paired with a zero-heap stack workspace,
+decoded-plan cache, and ASCII word/positional fast path in `rxvmparse.c`),
+including logging/TRACE and explicit `INTO`. Ordered source-level assignments remain
 outside the VM primitive, preserving repeated targets, source aliases, trimming,
 and TRACE source metadata. There is no runtime textual PARSE executor.
 
@@ -3170,7 +3113,7 @@ operand slot now contains an index into a `FLOAT_CONST` record in
 `const_pool`, and the interpreter resolves that record when a float operand is
 read.
 
-In RXBIN 007 the loader decodes the canonical variable-integer instruction
+In RXBIN 008 the loader decodes the canonical variable-integer instruction
 section and portable constant/metadata records before execution. The base
 format deliberately does not compress sections. By the time `run()` starts,
 the module again presents a normal `bin_code[]` plus native constant-pool
@@ -3196,7 +3139,7 @@ of the older object model:
 `resolvemethod` and `resolvefactory` both return a `proc_runtime *` in a normal
 register, and the existing `dcall` path performs the actual invocation. Human
 RXAS/RXDAS uses callable descriptors (`rxsig1|name|return_type|args`), but a
-linked 007 instruction carries a numeric graph member/factory ID. Signatures
+linked 008 instruction carries a numeric graph member/factory ID. Signatures
 are validated while the graph and bindings are built, not reparsed on the
 sealed success path.
 

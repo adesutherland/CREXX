@@ -31,9 +31,13 @@ targets one coherent architecture.
 ## 1. Architectural Lineup: One `RXAS 1.0` ISA, Three Core Engines + WASM
 
 **RXAS 1.0** is a formal register-based virtual Instruction Set Architecture
-partitioned into a mandatory **Core Profile** plus explicit **Capability
-Profiles** declared in the `RXBIN 1.0` module header (`CAP_DECIMAL`,
-`CAP_UTF8`, `CAP_FS_IO`, `CAP_NET_TLS`, `CAP_CONCURRENCY`, `CAP_REFLECTION`).
+partitioned into a mandatory **Core Profile** (`RXOP_CAP_CORE`, `0..430`) plus
+five contiguous **Capability Profile** opcode bands (`RXOP_CAP_DECIMAL`,
+`RXOP_CAP_FS_IO`, `RXOP_CAP_NET_TLS`, `RXOP_CAP_CONCURRENCY`,
+`RXOP_CAP_REFLECTION`, `431..529`), with runtime capability inquiry and graceful
+`NOT_IMPLEMENTED` (`12`) degradation owned directly by each VM profile
+([`rxvmcaps.h`](rxvmcaps.h); `RXBIN 008` carries no container header
+`feature_flags`).
 
 ```
 Compilers & Frontends (rxc B/C/G, rxlang Level L, rexxscript1)
@@ -64,12 +68,12 @@ Compilers & Frontends (rxc B/C/G, rxlang Level L, rexxscript1)
 
 ## 2. Workstream 1 — `RXAS 1.0` Instruction Set & Metadata Rationalization (`ISA-1.0`)
 
-Current [`../binutils/include/rxops.h`](../binutils/include/rxops.h) spans 682
-slots (`0..681`), including 72 `RESERVED_*` tombstones, ~37 compound
-superinstructions, redundant status-flag/prover variants, and research-only
-hidden-execution metadata directives. Before Beta 5 freezes the Release 1
-platform baseline, `RXAS 1.0` enforces the **Handwritten-Assembly &
-Three-Engine Design Rule**:
+[`../binutils/include/rxops.h`](../binutils/include/rxops.h) has been compacted
+from its pre-`ISA-1.0` 682 slots (`0..681` — which included 72 `RESERVED_*`
+tombstones, ~37 compound superinstructions, redundant status-flag/prover
+variants, and research-only hidden-execution metadata directives) down to **530
+contiguous opcodes (`0..529`)**. Ahead of the Beta 5 Release 1 platform freeze,
+`RXAS 1.0` enforces the **Handwritten-Assembly & Three-Engine Design Rule**:
 
 - **No hidden execution in metadata:** Every runtime action (calls, unwinding,
   aliasing, numeric restoration, reference expiry) must be expressed in visible

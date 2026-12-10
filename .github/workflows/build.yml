@@ -167,7 +167,7 @@ jobs:
           toolset: '14.44'
 
       - name: Install LLVM for RXVM JIT and AOT
-        if: matrix.platform != 'windows'
+        if: matrix.toolchain != 'mingw'
         shell: bash
         run: |
           set -euo pipefail
@@ -182,6 +182,22 @@ jobs:
               llvm_prefix="$(brew --prefix llvm)"
             fi
             echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_prefix/lib/cmake/llvm" >> "$GITHUB_ENV"
+          elif [ "${{ matrix.toolchain }}" = "msvc" ]; then
+            llvm_root="$(cygpath -m "${RUNNER_TEMP}")/llvm-18-msvc"
+            llvm_cmake="$llvm_root/clang+llvm-18.1.8-x86_64-pc-windows-msvc/lib/cmake/llvm"
+            if [ ! -f "$llvm_cmake/LLVMConfig.cmake" ]; then
+              mkdir -p "$llvm_root"
+              archive="$llvm_root/llvm-18.1.8-msvc.tar.xz"
+              curl.exe -fsSL --retry 4 -o "$archive" \
+                "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/clang+llvm-18.1.8-x86_64-pc-windows-msvc.tar.xz"
+              7z x "$archive" -so | 7z x -aoa -si -ttar -o"$llvm_root" >/dev/null
+              rm -f "$archive"
+              # LLVM 18.1.8 Windows prebuilts hardcode the release builder's VS path for diaguids.lib;
+              # normalize it to bare diaguids.lib (resolved via LIB from msvc-dev-cmd).
+              python -c "import pathlib, re; p = pathlib.Path(r'$llvm_cmake/LLVMExports.cmake'); p.write_text(re.sub(r'[A-Za-z]:/[^;\"]*?/diaguids\.lib', 'diaguids.lib', p.read_text()))"
+            fi
+            echo "CREXX_CI_LLVM_DIR=$llvm_cmake" >> "$GITHUB_ENV"
+            echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_cmake" >> "$GITHUB_ENV"
           fi
 
       - name: Configure
@@ -228,7 +244,7 @@ jobs:
         if: matrix.toolchain == 'msvc'
         shell: cmd
         run: |
-          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF ${{ matrix.cmake_args }}
+          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="%CREXX_CI_LLVM_DIR%" ${{ matrix.cmake_args }}
           if not "%errorlevel%"=="0" exit /b %errorlevel%
           python scripts/ci-msvc-atomics-preflight.py "${{ runner.temp }}/build"
           if not "%errorlevel%"=="0" exit /b %errorlevel%
@@ -461,7 +477,7 @@ jobs:
             sign_args=(--force --timestamp --options runtime --sign "$APPLE_DEVELOPER_ID_IDENTITY")
 
             case "$file_name" in
-              crexx|rxc|rxvm|rxtvm|rxvme|rxbvm|rxbvme|rxbvm_audit|rxpp|rxdb)
+              crexx|rxc|rxforge|rxvm|rxtvm|rxvme|rxbvm|rxbvme|rxbvm_audit|rxpp|rxdb)
                 sign_args+=(--entitlements "$entitlements")
                 ;;
             esac
@@ -1152,7 +1168,7 @@ jobs:
             sign_args=(--force --timestamp --options runtime --sign "$APPLE_DEVELOPER_ID_IDENTITY")
 
             case "$file_name" in
-              crexx|rxc|rxvm|rxtvm|rxvme|rxbvm|rxbvme|rxbvm_audit|rxpp|rxdb)
+              crexx|rxc|rxforge|rxvm|rxtvm|rxvme|rxbvm|rxbvme|rxbvm_audit|rxpp|rxdb)
                 sign_args+=(--entitlements "$entitlements")
                 ;;
             esac

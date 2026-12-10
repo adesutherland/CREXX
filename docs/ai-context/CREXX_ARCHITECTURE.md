@@ -3,9 +3,12 @@
 `crexx` is a custom Rexx-to-bytecode toolchain that translates Classic Rexx semantics into an optimized bytecode format executed by a specialized VM. The core bytecode path happens through four main binaries:
 
 1. `rxc` - The Compiler
-2. `rxas` - The Assembler
+2. `rxas` - The Assembler (`RXAS 1.0` 530-opcode ISA -> `RXBIN 008`)
 3. `rxlink` - The Linker
-4. `rxvm` - The Virtual Machine (Interpreter)
+4. Execution & AOT Engines (`interpreter/ROADMAP.md`):
+   - `rxvm` (`rxbvm` / `rxtvm` + `--jit`) - RXVM Frontier interpreter & automatic LLVM ORC JIT
+   - `rxforge` (`crexx --forge [--lean] [--target=wasm32]`) - Zero-LLVM native & WebAssembly/WASI AOT compiler (with pre-forged `librxstdlib_forge.a`)
+   - `rxlean` (`librxlean.a`) - Compact static-only VM scaling from VM/370 CMS & MVS/TSO (`ports/single-threaded/`) up to full 6-capability Android & iOS apps (`ports/mobile/`) and WebAssembly (`rxwasm` in `ports/ui-web-wasm/`)
 
 `rxpp` is a first-class preprocessor component for `.rxpp` sources. It runs
 before `rxc` when the wrapper or a build step asks for preprocessing, but `rxc`
@@ -36,7 +39,7 @@ It leaves the normal desktop configuration and language contracts intact.
 Source buffering accepts sequential streams and retains two scanner sentinels.
 The optional [CMS text adapter](../../ports/single-threaded/CMS-TEXT.md) converts
 external text before source/header/import lexical analysis and after RXC
-assembly emission. It does not change UTF-8 buffers or RXBIN 007. RXC/RXAS
+assembly emission. It does not change UTF-8 buffers or RXBIN 008. RXC/RXAS
 `-E` selects external encoding before opening files. The beta 3 native raw
 route uses the shared seven-page codec in the platform layer; `rxlink`, `rxdas`
 and the VM accept the same `-E` selector for supported text files. RXBIN and
@@ -290,7 +293,7 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      method-entry initialization check may be omitted only for a direct factory
      receiver or a non-aliased local with one dominating factory binding;
      arguments, replacement writes, aliases, labels and dynamic `SIGNAL`
-     retain `assertinitialized`.
+     retain `checkinit`.
    - Cross-file inlining uses compiler-owned `META_INLINE` payloads alongside
      normal callable metadata. The current `I6`/`I7` payloads begin with a versioned
      callable summary containing formal read/write/escape and exact-shape
@@ -326,7 +329,7 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      expands the caller body seen by this procedure-level analysis.
    - Translates human-readable IR assembly into packed binary format (`rxbin` bytecode).
    - Validates `.initializer` metadata against its local `.void`, zero-argument
-     bytecode procedure and sets the RXBIN 007 initializer feature bit.
+     bytecode procedure (`META_INITIALIZER` in `RXBIN 008`).
    - Generates the final executable bytecode file.
 
 6. **Linker (`rxlink`, optional)**
@@ -526,16 +529,16 @@ The VM register/value status word is a `uint32_t` field partitioned in
 - `0x7F000000`: user/experimental flags.
 - `0x80000000`: reserved to avoid signed integer ambiguity.
 
-`SETTP`, `SETORTP`, and `LOADSETTP` mask external writes so VM-private bits are
-preserved or cleared only by VM internals. Trusted RXAS may explicitly assert
-language certificates, but compiler ABI writes preserve that separate band and
-`SETTP reg,0` does not clear it. Level B exposes `.flags.language` as read-only.
-Non-zero writes replace only the requested public bands. This lets compiler
-call-ABI setup update `REGTP_*` without destroying protected language facts or
-runtime/library flags stored on the same value.
-`GETTP`, `GETANDTP`, and explicit `BRTPANDT` masks may observe readable
-VM-private and language bits; unmasked `BRTPT` excludes both bands so cached
-facts do not change old branch semantics.
+`SETFLAGS` (`SETFLAGS rDst,imm` and masked `SETFLAGS rDst,rSrc,mask`) masks
+external writes so VM-private bits are preserved or cleared only by VM
+internals. Trusted RXAS may explicitly assert language certificates, but
+compiler ABI writes preserve that separate band and `SETFLAGS reg,0` does not
+clear it. Level B exposes `.flags.language` as read-only. Non-zero writes
+replace only the requested public bands. This lets compiler call-ABI setup
+update `REGTP_*` without destroying protected language facts or runtime/library
+flags stored on the same value. `GETFLAGS` (`GETFLAGS rDst,rSrc,mask`) and
+`BRFLAGS` (`BRFLAGS label,rSrc,mask`) observe readable VM-private, language,
+compiler, library, and user bits according to their explicit mask.
 
 The four normalization bits are positive certificates about the current whole
 `.string` byte span: absence means unknown, not false. Exact whole-string copy
@@ -552,8 +555,8 @@ RXAS/RXBIN integer operands remain `rxinteger`. The canonical definition is
 compiler, assembler, VM, and RXPA ABI. Host pointer width is not the language
 integer width. Status instructions cast masks to the 32-bit flag word before
 applying the partition.
-Level B flag-view assignments use `SETTPMASK`, a masked replacement operation
-restricted to the source-writable library/user bands, so `.flags.compiler` and
+Level B flag-view assignments use masked `SETFLAGS rDst,rSrc,mask`, restricted
+to the source-writable library/user bands, so `.flags.compiler` and
 `.flags.language` remain read-only to source code while generated call setup
 and trusted language algorithms maintain their respective bands.
 
@@ -872,13 +875,13 @@ contract calls through load/link-time registries:
 - a method registry keyed by concrete class plus method descriptor
 - a factory-provider registry keyed by interface plus factory member name
 
-`srcmethodsel` resolves the effective method for an interface/class receiver.
+`resolvemethod` resolves the effective method for an interface/class receiver.
 The registry prefers a concrete class method and otherwise falls back to a
 final interface default method. The selector is a callable descriptor
 (`rxsig1|name|return_type|args`), and the resolved procedure metadata must
 match it.
 
-`srcfprocsel` resolves interface factories from the same descriptor form. Every
+`resolvefactory` resolves interface factories from the same descriptor form. Every
 candidate provider is evaluated through its effective `match`; omitted `match`
 behaves as score `1`, scores `<= 0` reject, highest positive score wins, and
 tied scores are broken alphabetically by concrete class name.

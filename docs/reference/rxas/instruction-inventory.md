@@ -1,42 +1,46 @@
 # RXAS Instruction Inventory
 
-This inventory indexes the documented instructions. Every documented mnemonic
-should appear exactly once with its current primary section. The source-accepted
-inventory comes from `rxas -i` and the canonical opcode table; current reference
-gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
+This inventory indexes every source-accepted `RXAS 1.0` (`RXBIN 008`) instruction.
+Every source-accepted mnemonic from `rxas -i` and `binutils/include/rxops.h`
+appears exactly once with its primary section.
 
-- Documented unique mnemonics: 384
-- Documented opcode/form rows: 602
-- Source-accepted inventory: 389 mnemonics and 607 opcode/form rows.
+- Documented unique mnemonics: 333
+- Documented opcode/form rows: 527
+- Source-accepted `rxas -i` inventory: 333 mnemonics and 527 opcode/form rows (530 total ISA opcodes minus internal `INULL`, `INTERRUPT`, and `IUNKNOWN`).
 
 ## Section Counts
 
 | Section | Mnemonics |
 | --- | ---: |
-| [Program Control And Calls](instructions/01-program-control.md) | 30 |
+| [Program Control And Calls](instructions/01-program-control.md) | 29 |
 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md) | 7 |
-| [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md) | 44 |
-| [Floating Point](instructions/04-floating-point.md) | 24 |
-| [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md) | 46 |
-| [Strings And Characters](instructions/06-strings-and-characters.md) | 31 |
-| [Binary Memory](instructions/07-binary-memory.md) | 41 |
-| [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md) | 42 |
-| [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md) | 49 |
-| [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md) | 18 |
-| [Metadata And Introspection](instructions/11-metadata-and-introspection.md) | 23 |
-| [Large And Fused Instructions](instructions/12-large-instructions.md) | 29 |
+| [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md) | 47 |
+| [Floating Point](instructions/04-floating-point.md) | 20 |
+| [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md) | 38 |
+| [Strings And Characters](instructions/06-strings-and-characters.md) | 34 |
+| [Binary Memory](instructions/07-binary-memory.md) | 44 |
+| [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md) | 39 |
+| [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md) | 46 |
+| [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md) | 17 |
+| [Metadata And Introspection](instructions/11-metadata-and-introspection.md) | 12 |
 | [Uncategorized Review](instructions/99-uncategorized-review.md) | 0 |
 
 ## Mnemonic Index
 
 | Mnemonic | Forms | Primary section |
 | --- | ---: | --- |
-| `acopy` | 1 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#acopy) |
 | `and` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#and) |
 | `append` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#append) |
 | `appendchar` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#appendchar) |
-| `assertinitialized` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#assertinitialized) |
-| `asserttype` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#asserttype) |
+| `attrdel` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#attrdel) |
+| `attrgetf` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#attrgetf) |
+| `attrgeti` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#attrgeti) |
+| `attrgets` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#attrgets) |
+| `attrins` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#attrins) |
+| `attrlink` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#attrlink) |
+| `attrsetf` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#attrsetf) |
+| `attrseti` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#attrseti) |
+| `attrsets` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#attrsets) |
 | `bappend` | 1 | [Binary Memory](instructions/07-binary-memory.md#bappend) |
 | `bcf` | 2 | [Program Control And Calls](instructions/01-program-control.md#bcf) |
 | `bcheckrange` | 1 | [Binary Memory](instructions/07-binary-memory.md#bcheckrange) |
@@ -62,8 +66,8 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `bgetu32` | 2 | [Binary Memory](instructions/07-binary-memory.md#bgetu32) |
 | `bgetu8` | 2 | [Binary Memory](instructions/07-binary-memory.md#bgetu8) |
 | `bgt` | 2 | [Program Control And Calls](instructions/01-program-control.md#bgt) |
-| `bineq` | 2 | [Binary Memory](instructions/07-binary-memory.md#bineq-and-binne) |
-| `binne` | 2 | [Binary Memory](instructions/07-binary-memory.md#bineq-and-binne) |
+| `bineq` | 2 | [Binary Memory](instructions/07-binary-memory.md#bineq) |
+| `binne` | 2 | [Binary Memory](instructions/07-binary-memory.md#binne) |
 | `bintos` | 1 | [Binary Memory](instructions/07-binary-memory.md#bintos) |
 | `ble` | 2 | [Program Control And Calls](instructions/01-program-control.md#ble) |
 | `blen` | 2 | [Binary Memory](instructions/07-binary-memory.md#blen) |
@@ -76,10 +80,9 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `br` | 1 | [Program Control And Calls](instructions/01-program-control.md#br) |
 | `bresize` | 1 | [Binary Memory](instructions/07-binary-memory.md#bresize) |
 | `brf` | 1 | [Program Control And Calls](instructions/01-program-control.md#brf) |
+| `brflags` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#brflags) |
 | `brt` | 1 | [Program Control And Calls](instructions/01-program-control.md#brt) |
 | `brtf` | 1 | [Program Control And Calls](instructions/01-program-control.md#brtf) |
-| `brtpandt` | 1 | [Program Control And Calls](instructions/01-program-control.md#brtpandt) |
-| `brtpt` | 1 | [Program Control And Calls](instructions/01-program-control.md#brtpt) |
 | `bsetf32` | 1 | [Binary Memory](instructions/07-binary-memory.md#bsetf32) |
 | `bsetf64` | 1 | [Binary Memory](instructions/07-binary-memory.md#bsetf64) |
 | `bseti16` | 1 | [Binary Memory](instructions/07-binary-memory.md#bseti16) |
@@ -107,24 +110,22 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `chanrelease` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanrelease) |
 | `chanstart` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanstart) |
 | `chanwait` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanwait) |
-| `cnop` | 2 | [Program Control And Calls](instructions/01-program-control.md#cnop) |
+| `checkinit` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#checkinit) |
+| `checktype` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#checktype) |
+| `cnop` | 1 | [Program Control And Calls](instructions/01-program-control.md#cnop) |
 | `concat` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#concat) |
 | `concchar` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#concchar) |
 | `copy` | 1 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#copy) |
 | `dadd` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dadd) |
-| `dcall` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dcall) |
+| `dcall` | 1 | [Program Control And Calls](instructions/01-program-control.md#dcall) |
 | `dcopy` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dcopy) |
 | `ddiv` | 3 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#ddiv) |
-| `dec` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dec) |
-| `dec0` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dec0) |
-| `dec1` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dec1) |
-| `dec2` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dec2) |
-| `decplnm` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#decplnm) |
-| `delattrs` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#delattrs) |
-| `delattrs1` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#delattrs1) |
+| `dec` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#dec) |
+| `dec0` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#dec0) |
+| `dec1` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#dec1) |
+| `dec2` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#dec2) |
 | `deq` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#deq) |
 | `deqbr` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#deqbr) |
-| `deref` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#deref) |
 | `dextr` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dextr) |
 | `dgt` | 3 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dgt) |
 | `dgtbr` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dgtbr) |
@@ -137,29 +138,23 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `dmult` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dmult) |
 | `dne` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dne) |
 | `dpow` | 3 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dpow) |
-| `dropchar` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dropchar) |
-| `dsex` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dsex) |
+| `dropchar` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#dropchar) |
 | `dsub` | 3 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dsub) |
 | `dtob` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtob) |
 | `dtof` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtof) |
 | `dtoi` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtoi) |
 | `dtos` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#dtos) |
-| `endlife` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#endlife) |
 | `erase` | 1 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#erase) |
 | `exit` | 3 | [Program Control And Calls](instructions/01-program-control.md#exit) |
 | `fadd` | 2 | [Floating Point](instructions/04-floating-point.md#fadd) |
-| `fclearerr` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fclearerr) |
 | `fclose` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fclose) |
 | `fcopy` | 1 | [Floating Point](instructions/04-floating-point.md#fcopy) |
 | `fdiv` | 3 | [Floating Point](instructions/04-floating-point.md#fdiv) |
-| `fdivsub` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#fdivsub) |
 | `feof` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#feof) |
 | `feq` | 2 | [Floating Point](instructions/04-floating-point.md#feq) |
 | `ferror` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#ferror) |
 | `fextr` | 1 | [Floating Point](instructions/04-floating-point.md#fextr) |
 | `fflush` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fflush) |
-| `fformat` | 1 | [Floating Point](instructions/04-floating-point.md#fformat) |
-| `fgetattr1` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#fgetattr1) |
 | `fgt` | 3 | [Floating Point](instructions/04-floating-point.md#fgt) |
 | `fgtbr` | 1 | [Floating Point](instructions/04-floating-point.md#fgtbr) |
 | `fgte` | 3 | [Floating Point](instructions/04-floating-point.md#fgte) |
@@ -169,18 +164,14 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `flte` | 3 | [Floating Point](instructions/04-floating-point.md#flte) |
 | `fmod` | 3 | [Floating Point](instructions/04-floating-point.md#fmod) |
 | `fmult` | 2 | [Floating Point](instructions/04-floating-point.md#fmult) |
-| `fmulticopy` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#fmulticopy) |
-| `fndblnk` | 1 | [Floating Point](instructions/04-floating-point.md#fndblnk) |
-| `fndnblnk` | 1 | [Floating Point](instructions/04-floating-point.md#fndnblnk) |
+| `fndblnk` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#fndblnk) |
+| `fndnblnk` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#fndnblnk) |
 | `fne` | 2 | [Floating Point](instructions/04-floating-point.md#fne) |
 | `fopen` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fopen) |
 | `fpow` | 3 | [Floating Point](instructions/04-floating-point.md#fpow) |
 | `freadb` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#freadb) |
-| `freadbyte` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#freadbyte) |
 | `freadcdpt` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#freadcdpt) |
 | `freadline` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#freadline) |
-| `fsetattr1` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#fsetattr1) |
-| `fsex` | 1 | [Floating Point](instructions/04-floating-point.md#fsex) |
 | `fsub` | 3 | [Floating Point](instructions/04-floating-point.md#fsub) |
 | `ftob` | 1 | [Floating Point](instructions/04-floating-point.md#ftob) |
 | `ftod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#ftod) |
@@ -188,19 +179,16 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `ftos` | 1 | [Floating Point](instructions/04-floating-point.md#ftos) |
 | `fwrite` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fwrite) |
 | `fwriteb` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fwriteb) |
-| `fwritebyte` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fwritebyte) |
 | `fwritecdpt` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#fwritecdpt) |
-| `getabufs` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#getabufs) |
-| `getandtp` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#getandtp) |
 | `getattrs` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#getattrs) |
 | `getbyte` | 1 | [Binary Memory](instructions/07-binary-memory.md#getbyte) |
 | `getenv` | 2 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#getenv) |
+| `getflags` | 1 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#getflags) |
 | `getnumcas` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#getnumcas) |
 | `getnumdgts` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#getnumdgts) |
 | `getnumfrm` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#getnumfrm) |
 | `getnumfuz` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#getnumfuz) |
 | `getnumstd` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#getnumstd) |
-| `gettp` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#gettp) |
 | `hexchar` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#hexchar) |
 | `iadd` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#iadd) |
 | `iand` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#iand) |
@@ -208,16 +196,12 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `icopy` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#icopy) |
 | `idiv` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#idiv) |
 | `ieq` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ieq) |
-| `igetattr1` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#igetattr1) |
-| `igetunlink` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#igetunlink) |
 | `igt` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#igt) |
 | `igtbr` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#igtbr) |
 | `igte` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#igte) |
 | `ilt` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ilt) |
 | `iltbr` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#iltbr) |
 | `ilte` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ilte) |
-| `iloadsetunlink` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#iloadsetunlink) |
-| `iloadsetunlinkn` | 2 | [Large And Fused Instructions](instructions/12-large-instructions.md#iloadsetunlinkn) |
 | `imod` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#imod) |
 | `imult` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#imult) |
 | `inc` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#inc) |
@@ -226,19 +210,12 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `inc2` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#inc2) |
 | `ine` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ine) |
 | `inot` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#inot) |
-| `insattrs` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#insattrs) |
-| `insattrs1` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#insattrs1) |
 | `ior` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ior) |
 | `ipow` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ipow) |
-| `irand` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#irand) |
-| `isex` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#isex) |
-| `isetattr1` | 4 | [Large And Fused Instructions](instructions/12-large-instructions.md#isetattr1) |
-| `isetunlink` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#isetunlink) |
-| `isetunlinkn` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#isetunlinkn) |
 | `ishl` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ishl) |
 | `ishr` | 2 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#ishr) |
-| `isinitialized` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#isinitialized) |
-| `istype` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#istype) |
+| `isinit` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#isinit) |
+| `istype` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#istype) |
 | `isub` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#isub) |
 | `itob` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#itob) |
 | `itod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#itod) |
@@ -253,21 +230,11 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `jumps` | 1 | [Program Control And Calls](instructions/01-program-control.md#jumps) |
 | `link` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#link) |
 | `linkarg` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#linkarg) |
-| `linkattr` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#linkattr) |
-| `linkattr1` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#linkattr1) |
-| `linkref` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#linkref) |
-| `linksetattrslinkadd` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#linksetattrslinkadd) |
-| `linktoattr` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#linktoattr) |
-| `linktoattr1` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#linktoattr1) |
-| `load` | 8 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#load) |
-| `loadsettp` | 3 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#loadsettp) |
-| `loadsettp2` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#loadsettp2) |
-| `loadsettpswap` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#loadsettpswap) |
+| `linkparent` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#linkparent) |
+| `load` | 6 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#load) |
 | `metadecodeinst` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#metadecodeinst) |
-| `metalinkpreg` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#metalinkpreg) |
 | `metaloadcalleraddr` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#metaloadcalleraddr) |
 | `metaloaddata` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#metaloaddata) |
-| `metaloadedeprocs` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#metaloadedeprocs) |
 | `metaloadedmodules` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#metaloadedmodules) |
 | `metaloadedprocs` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#metaloadedprocs) |
 | `metaloadfoperand` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#metaloadfoperand) |
@@ -277,26 +244,32 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `metaloadpoperand` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#metaloadpoperand) |
 | `metaloadsoperand` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#metaloadsoperand) |
 | `minattrs` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#minattrs) |
-| `minlinkattr1` | 2 | [Large And Fused Instructions](instructions/12-large-instructions.md#minlinkattr1) |
-| `mkref` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#mkref) |
 | `move` | 1 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#move) |
 | `mtime` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#mtime) |
 | `not` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#not) |
 | `null` | 1 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#null) |
-| `nulln` | 3 | [Large And Fused Instructions](instructions/12-large-instructions.md#nulln) |
 | `numeng` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#numeng) |
 | `numsci` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#numsci) |
+| `objtype` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#objtype) |
+| `objuninit` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#objuninit) |
 | `or` | 1 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#or) |
 | `padstr` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#padstr) |
-| `parseplan` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#parseplan) |
-| `parsepos2` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#parsepos2) |
-| `parsewords3` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#parsewords3) |
-| `parsewords3d` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#parsewords3d) |
+| `parseplan` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#parseplan) |
+| `pgetf` | 1 | [Binary Memory](instructions/07-binary-memory.md#pgetf) |
+| `pgeti` | 1 | [Binary Memory](instructions/07-binary-memory.md#pgeti) |
 | `poschar` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#poschar) |
+| `psetf` | 1 | [Binary Memory](instructions/07-binary-memory.md#psetf) |
+| `pseti` | 1 | [Binary Memory](instructions/07-binary-memory.md#pseti) |
 | `readline` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#readline) |
-| `refvalid` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#refvalid) |
+| `refcopy` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#refcopy) |
+| `refexpire` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#refexpire) |
+| `reflink` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#reflink) |
+| `refmake` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#refmake) |
 | `refsame` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#refsame) |
+| `refvalid` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#refvalid) |
 | `req` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#req) |
+| `resolvefactory` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#resolvefactory) |
+| `resolvemethod` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#resolvemethod) |
 | `ret` | 5 | [Program Control And Calls](instructions/01-program-control.md#ret) |
 | `rgt` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#rgt) |
 | `rgte` | 3 | [Integer, Logical, And Boolean](instructions/03-integer-logical-and-boolean.md#rgte) |
@@ -314,40 +287,27 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `seq` | 2 | [Strings And Characters](instructions/06-strings-and-characters.md#seq) |
 | `setattrs` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#setattrs) |
 | `setbyte` | 1 | [Binary Memory](instructions/07-binary-memory.md#setbyte) |
-| `setlinkattr1` | 2 | [Large And Fused Instructions](instructions/12-large-instructions.md#setlinkattr1) |
-| `setlinkiload` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#setlinkiload) |
+| `setflags` | 2 | [Data Movement And Conversion](instructions/02-data-movement-and-conversion.md#setflags) |
 | `setnumcas` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#setnumcas) |
 | `setnumdgts` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#setnumdgts) |
 | `setnumfrm` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#setnumfrm) |
 | `setnumfuz` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#setnumfuz) |
 | `setnumstd` | 2 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#setnumstd) |
-| `setobjtype` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#setobjtype) |
-| `setobjuninit` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#setobjuninit) |
-| `setortp` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#setortp) |
-| `setref` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#setref) |
-| `settp` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#settp) |
-| `settpcall` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#settpcall) |
-| `settpmask` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#settpmask) |
-| `settpswap` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#settpswap) |
-| `settpswapcall` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#settpswapcall) |
-| `settpswapsettpswap` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#settpswapsettpswap) |
-| `sget` | 1 | [Binary Memory](instructions/07-binary-memory.md#sget) |
-| `sgetattr1` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#sgetattr1) |
 | `sgt` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#sgt) |
 | `sgte` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#sgte) |
 | `sigbr` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigbr) |
-| `sigbrv` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigbrv) |
 | `sigcall` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigcall) |
-| `sigcalla` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigcalla) |
 | `sigcallbr` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigcallbr) |
+| `sigcatch` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigcatch) |
 | `sighalt` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sighalt) |
 | `sigignore` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigignore) |
 | `signal` | 5 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#signal) |
-| `signalf` | 2 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#signalf) |
 | `signalt` | 2 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#signalt) |
 | `sigpop` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigpop) |
 | `sigpush` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigpush) |
+| `sigraiseat` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigraiseat) |
 | `sigshalt` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigshalt) |
+| `sigtrap` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigtrap) |
 | `slt` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#slt) |
 | `slte` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#slte) |
 | `sne` | 2 | [Strings And Characters](instructions/06-strings-and-characters.md#sne) |
@@ -373,14 +333,6 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `sockstarttls` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#sockstarttls) |
 | `sockstatus` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#sockstatus) |
 | `socktimeout` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#socktimeout) |
-| `srcfprocsel` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#srcfprocsel) |
-| `srcmethodsel` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#srcmethodsel) |
-| `ssetattr1` | 4 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#ssetattr1) |
-| `stob` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#stob) |
-| `stobin` | 1 | [Binary Memory](instructions/07-binary-memory.md#stobin) |
-| `stod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#stod) |
-| `stof` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#stof) |
-| `stoi` | 2 | [Strings And Characters](instructions/06-strings-and-characters.md#stoi) |
 | `stemget` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#stemget) |
 | `stemget2` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#stemget2) |
 | `steminit` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#steminit) |
@@ -390,6 +342,11 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `stemset2` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#stemset2) |
 | `stemsize` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#stemsize) |
 | `stemvalueat` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#stemvalueat) |
+| `stob` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#stob) |
+| `stobin` | 1 | [Binary Memory](instructions/07-binary-memory.md#stobin) |
+| `stod` | 1 | [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md#stod) |
+| `stof` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#stof) |
+| `stoi` | 2 | [Strings And Characters](instructions/06-strings-and-characters.md#stoi) |
 | `strchar` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#strchar) |
 | `strlen` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#strlen) |
 | `strlower` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#strlower) |
@@ -397,21 +354,11 @@ gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 | `strupper` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#strupper) |
 | `substcut` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#substcut) |
 | `substring` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#substring) |
-| `swap` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#swap) |
-| `swapcall` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#swapcall) |
-| `swapn` | 3 | [Large And Fused Instructions](instructions/12-large-instructions.md#swapn) |
-| `swapsettp` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#swapsettp) |
-| `swapsettpswap` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#swapsettpswap) |
 | `time` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#time) |
 | `transchar` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#transchar) |
 | `triml` | 2 | [Strings And Characters](instructions/06-strings-and-characters.md#triml) |
 | `trimr` | 2 | [Strings And Characters](instructions/06-strings-and-characters.md#trimr) |
 | `trunc` | 1 | [Strings And Characters](instructions/06-strings-and-characters.md#trunc) |
-| `typeof` | 1 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md#typeof) |
+| `typeof` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#typeof) |
 | `unlink` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#unlink) |
-| `unlinkattr` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#unlinkattr) |
-| `unlinkattr1` | 2 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#unlinkattr1) |
-| `unlinkbr` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#unlinkbr) |
-| `unlinkn` | 1 | [Large And Fused Instructions](instructions/12-large-instructions.md#unlinkn) |
-| `unref` | 1 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md#unref) |
 | `xtime` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#xtime) |

@@ -19,10 +19,10 @@ now store one descriptor pointer. Isolated descriptor support/dispatch is
 approximately control cost and `sizeof(value)` is 248 bytes. The VM now binds
 every portable callable ID to `proc_runtime *` once per semantic generation,
 materializes bound factory/provider rows, and owns generation-guarded
-method/factory instruction-site caches. RXBIN 007 now compresses each complete
-section when the measured stored form is smaller, while retaining the same
-re-linkable six-section graph and canonical data. The graph seed is still
-broader than the minimum runtime view. Measurements and repair options are in
+method/factory instruction-site caches. RXBIN 008 (continuing the six-section
+container introduced in `007`) compresses each complete section when the measured
+stored form is smaller, while retaining the same re-linkable six-section graph
+and canonical data. The graph seed is still broader than the minimum runtime view. Measurements and repair options are in
 [`performance/NR-04A-RXBIN-007-IMPLEMENTATION-REVIEW.md`](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/NR-04A-RXBIN-007-IMPLEMENTATION-REVIEW.md); the first repaired
 evidence is in [`performance/evidence/2026-07-16-nr-04a-c3-candidate/`](https://github.com/adesutherland/CREXX/tree/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-07-16-nr-04a-c3-candidate) and the
 bound/cache gate is in
@@ -55,24 +55,25 @@ The selected architecture is T6:
 - generation-guarded monomorphic/polymorphic instruction-site caches; and
 - one query surface across the sealed seed and overlay.
 
-Milestone 1 implemented the portable 007 container, sealed semantic graph,
-link-time graph rebuild/re-ID, numeric graph operands, runtime type identities,
-indexed relationship/member/factory queries, checked reader, and RXDAS graph
-validation. The process-local resolved views, callable/factory binding and
-sealed-image instruction-site caches are now implemented. The append-only
-late-load overlay and compact portable policy-view/seed schemas remain T6
-follow-on work; measurements in section 7 select their physical representation.
+Milestone 1 originally implemented the portable six-section container in `007`
+(now `008`), sealed semantic graph, link-time graph rebuild/re-ID, numeric graph
+operands, runtime type identities, indexed relationship/member/factory queries,
+checked reader, and RXDAS graph validation. The process-local resolved views,
+callable/factory binding and sealed-image instruction-site caches are now
+implemented. The append-only late-load overlay and compact portable
+policy-view/seed schemas remain T6 follow-on work; measurements in section 7
+select their physical representation.
 
 This design deliberately optimizes the whole lookup path. Minimizing the
 number of changed components is not a selection objective.
 
 ```mermaid
 flowchart LR
-    A["RXAS: module facts"] --> B["007 local graph and numeric operands"]
+    A["RXAS: module facts"] --> B["008 local graph and numeric operands"]
     B --> C["RXLINK: select, merge, validate, re-ID, reindex"]
-    C --> D["007 sealed image graph and optional policy views"]
-    D --> E["RXVM/RXBVM: validated seed and bound ProcRefs"]
-    F["Late 007 or native facts"] --> G["Append-only context overlay"]
+    C --> D["008 sealed image graph and optional policy views"]
+    D --> E["RXVM/RXLEAN/RXFORGE: validated seed and bound ProcRefs"]
+    F["Late 008 or native facts"] --> G["Append-only context overlay"]
     G --> E
     H["Language policy adapter"] --> C
     H --> E
@@ -123,16 +124,18 @@ Graph IDs and table indexes are fixed-width 32-bit values, with
 are 64-bit. An image exceeding the graph-ID space is rejected rather than
 silently widening the runtime hot representation.
 
-## 3. RXBIN 007 container
+## 3. RXBIN 008 container
 
-RXBIN 007 replaces the native-layout 006 record stream with one fixed-width,
-little-endian container. The same shape represents a standalone RXAS result
-and a linked image; a standalone result simply has one module.
+RXBIN 008 (continuing the six-section layout introduced in `007`, which replaced
+the native-layout `006` record stream) uses one fixed-width, little-endian
+container. The same shape represents a standalone RXAS result and a linked image;
+a standalone result simply has one module.
 
-The header contains the magic/version, header size, feature flags, total file
-size, section count, and section-directory offset. Each directory entry contains
-a section kind, flags, alignment, file offset, stored byte size, and expanded
-byte size. No serialized structure contains C `size_t`, native pointers,
+The header contains the magic/version (`cReXx008`), header size, reserved zero
+padding (where `007` formerly carried container feature flags), total file size,
+section count, module count, and section-directory offset. Each directory entry
+contains a section kind, flags, alignment, file offset, stored byte size, and
+expanded byte size. No serialized structure contains C `size_t`, native pointers,
 compiler padding, or host-endian fields.
 
 The initial section vocabulary is:
@@ -156,7 +159,7 @@ be emitted under the frozen six-section schema without a feature/schema change.
 Source/TRACE and inline stripping operate on their canonical sections and do
 not remove the semantic graph required by execution. RXAS and RXLINK apply the
 same deterministic per-section LZSS storage transform after constructing the
-complete 007 image; a section remains raw when compression is not smaller. The
+complete 008 image; a section remains raw when compression is not smaller. The
 reader expands compressed sections before materializing the checked in-memory
 graph and native execution pool. Borrowed or zero-copy views require
 measurement and a later implementation change; they are not claimed by the
@@ -439,18 +442,18 @@ runtime.
 
 RXAS feeds the builder while processing semantic directives and signatures.
 After normal backpatching it resolves local procedure references, finalizes and
-validates the graph, and emits a one-module 007 container. Referenced external
+validates the graph, and emits a one-module 008 container. Referenced external
 types/members are represented by opaque nodes, so an RXAS module graph is
 complete even before link selection.
 
 Type-, member-, and factory-bearing instruction operands use module-local graph
-IDs in 007. In particular, object stamping/type tests use a type node;
-`srcmethodsel` uses a member node; and `srcfprocsel` uses a factory member node.
-Human-readable RXAS and RXDAS syntax remains descriptor/text based.
+IDs in 008. In particular, object stamping/type tests use a type node;
+`resolvemethod` uses a member node; and `resolvefactory` uses a factory member
+node. Human-readable RXAS and RXDAS syntax remains descriptor/text based.
 
 ### RXLINK
 
-RXLINK reads only 007 inputs. Milestone 1 retains the proven metadata-driven
+RXLINK reads only 008 inputs. Milestone 1 retains the proven metadata-driven
 module-selection pass, then merges normalized graph facts by canonical identity,
 preserves origin for diagnostics, assigns fresh image-local IDs, and rewrites
 all graph-bearing instruction references.
@@ -504,12 +507,12 @@ The first sealed image may retain its dense IDs as the initial context-ID
 range. A late image supplies a local-to-context remap; during its cold load the
 VM resolves graph-bearing operands into a runtime instruction/operand image so
 neither interpreter performs a remap on each execution. This keeps the
-serialized image immutable and requires the 007 migration to give both `rxvm`
-and `rxbvm` an appropriate runtime operand view.
+serialized image immutable and gives `rxtvm`, `rxbvm`, `rxlean`, and `rxforge`
+an appropriate runtime operand view.
 
 ### Late-loaded and native definitions
 
-The T6 late-load design remaps late 007/native definitions into an append-only
+The T6 late-load design remaps late 008/native definitions into an append-only
 overlay built by the same graph library. The current implementation preserves
 the existing late/native compatibility path using canonical text when graph
 identities do not share an image, then rebuilds complete process bindings and
@@ -544,7 +547,8 @@ overlay choice is inferred from them.
 
 The subsequent process-view/binding gate proves the sealed runtime target:
 descriptor support/dispatch and direct factory/provider access are at
-approximately control cost, final `SRCMETHODSEL` and `SRCFPROCSEL` attribution
+approximately control cost, final `RESOLVEMETHOD` and `RESOLVEFACTORY`
+(historically `SRCMETHODSEL` / `SRCFPROCSEL`) attribution
 is about 14 ns per instruction, and the focused final `rxvm` process is
 70.54-76.05% faster than exact 006 evidence. Focused Debug coverage passes
 82/82. The following section-compression slice reduces the retained interface
@@ -567,7 +571,7 @@ seconds-scale library/producer cells. The selected section compression changes
 file/load cost without changing the materialized hot view; a compact graph seed
 must prove that it reconstructs exactly that same view.
 
-1. **007 codec/container:** file size, encode/link time, validation time,
+1. **008 codec/container:** file size, encode/link time, validation time,
    compression effect, aligned borrowability, and deterministic golden files.
 2. **Graph layout:** construction time, retained/serialized bytes, positive and
    negative name lookup, incoming/outgoing traversal, member lookup, and
@@ -588,7 +592,7 @@ slower sub-encoding is replaced without reopening the T6 ownership model.
 
 ## 8. Deliberately unresolved language questions
 
-RXBIN 007 can represent future class inheritance and interface inheritance,
+RXBIN 008 can represent future class inheritance and interface inheritance,
 but this design does not choose:
 
 - single versus multiple class inheritance;

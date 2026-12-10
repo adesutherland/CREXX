@@ -3,3 +3,6 @@ build/
 DerivedData/
 CrexxMobile/Info.plist
 xcuserdata/
+*.xcworkspace
+.swiftpm/
+*.ipa

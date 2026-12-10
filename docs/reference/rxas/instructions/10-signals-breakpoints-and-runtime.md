@@ -1,13 +1,10 @@
 # Signals, Breakpoints, And Runtime
 
-These instructions raise and configure VM signals, control the persistent
-breakpoint interrupt, expose build information, and manage reference lifetime.
-Signal names are case-sensitive string constants or, for dynamic `signal`
-forms, string registers. Handler settings belong to the current frame and are
-copied into child frames on entry.
-
-`SIGRET` and its physical-frame RETURN response are retired. Opcode 502
-(`0x01f6`) remains reserved; RXAS source and stale binaries using it are rejected.
+These `RXOP_CAP_CORE` instructions raise and configure VM signals, manage the
+per-frame signal-handler stack, control the persistent breakpoint interrupt, and
+expose runtime hashing and build metadata. Signal names are case-sensitive
+string constants or, for dynamic `signal` forms, string registers. Handler
+settings belong to the current frame and are inherited by child frames on entry.
 
 ## `bpoff`
 
@@ -17,7 +14,7 @@ Disable breakpoint delivery.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01ef` | `bpoff` | Clear the pending `BREAKPOINT` bit. |
+| `0x011a` | `bpoff` | Clear the pending `BREAKPOINT` bit. |
 
 ### Operands And Semantics
 
@@ -53,8 +50,8 @@ handler first.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01ed` | `bpon handler()` | Install `handler` for `BREAKPOINT` and enable delivery. |
-| `0x01ee` | `bpon` | Enable delivery with the existing handler. |
+| `0x0118` | `bpon handler()` | Install `handler` for `BREAKPOINT` and enable delivery. |
+| `0x0119` | `bpon` | Enable delivery with the existing handler. |
 
 ### Operands And Semantics
 
@@ -84,44 +81,6 @@ main() .locals=0
 
 `bpoff`, `sigcall`, `signal`.
 
-## `endlife`
-
-End the storage lifetime represented by a register.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0202` | `endlife rStorage` | Invalidate references to this storage tree. |
-
-### Operands And Semantics
-
-References targeting `rStorage` or its nested attributes become invalid, and a
-reference payload held by `rStorage` is released. Ordinary payload, attributes,
-type metadata, and flags are not cleared. Compilers use this at lexical
-scope exit before reusing local storage.
-
-### Signals
-
-This instruction does not signal. Later `deref`, `linkref`, or `setref` through
-an invalidated reference raises `REFERENCE_INVALID`.
-
-### Example
-
-<!-- rxas-example name="runtime-endlife" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    load r0,7
-    endlife r0
-    ret
-```
-
-### Related
-
-`mkref`, `refvalid`, `unref`.
-
 ## `rxhash`
 
 Compute the conventional 32-bit FNV-1a hash of a string payload.
@@ -130,7 +89,7 @@ Compute the conventional 32-bit FNV-1a hash of a string payload.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0201` | `rxhash rHash,rString,rLength` | Store the hash in `rHash.int`. |
+| `0x012a` | `rxhash rHash,rString,rLength` | Store the hash in `rHash.int`. |
 
 ### Operands And Semantics
 
@@ -174,7 +133,7 @@ Return a compact description of the running VM build.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01cd` | `rxvers rVersion` | Store platform, pointer width, version, and build date. |
+| `0x0110` | `rxvers rVersion` | Store platform, pointer width, version, and build date. |
 
 ### Operands And Semantics
 
@@ -210,7 +169,7 @@ Install a label branch as a signal handler.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f3` | `sigbr label,"NAME"` | Branch to `label` when `NAME` is selected. |
+| `0x011e` | `sigbr label,"NAME"` | Branch to `label` when `NAME` is selected. |
 
 ### Operands And Semantics
 
@@ -238,45 +197,7 @@ caught:
 
 ### Related
 
-`sigbrv`, `sigcallbr`, `signal`.
-
-## `sigbrv`
-
-Install a branch handler that also binds a public runtime signal object.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0222` | `sigbrv label,rSignal,"NAME"` | Bind the signal, then branch to `label`. |
-
-### Operands And Semantics
-
-Delivery unwinds to the installing frame, clears `rSignal`, constructs a
-`rxfnsb.runtime_signal` value there, and branches. Its wrapped raw record carries
-signal code, module number, instruction address, name, and payload/message.
-
-### Signals
-
-Raises `INVALID_SIGNAL_CODE` for an unknown name or `KILL`. Runtime object
-allocation failure is fatal.
-
-### Example
-
-<!-- rxas-example name="runtime-sigbrv" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    sigbrv caught,r0,"OTHER"
-    signal "OTHER","example"
-caught:
-    ret
-```
-
-### Related
-
-`sigbr`, `sigcall`, `signal`.
+`sigcatch`, `sigcallbr`, `signal`.
 
 ## `sigcall`
 
@@ -286,7 +207,7 @@ Install a procedure call as a signal handler.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f4` | `sigcall handler(),"NAME"` | Call `handler` when `NAME` is selected. |
+| `0x011f` | `sigcall handler(),"NAME"` | Call `handler` when `NAME` is selected. |
 
 ### Operands And Semantics
 
@@ -317,50 +238,7 @@ handler() .locals=0
 
 ### Related
 
-`sigcalla`, `sigcallbr`, `sigbr`.
-
-## `sigcalla`
-
-Install an action-aware procedure call as a signal handler.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x021d` | `sigcalla handler(),"NAME"` | Let `handler` choose skip or fail. |
-
-### Operands And Semantics
-
-The handler receives the same five-attribute raw object as `sigcall`. Its return
-string is interpreted as `__rxsignal_skip` (resume after the signal point),
-or `__rxsignal_fail` (default panic). A missing or unknown return action,
-including the retired legacy `__rxsignal_retry` marker, also selects the panic
-path. Retrying work is expressed with an explicit source-level loop so partial
-writes and side effects remain visible.
-
-### Signals
-
-Raises `INVALID_SIGNAL_CODE` for an unknown name or `KILL`.
-`FUNCTION_NOT_FOUND` and `FAILURE` have the same delivery conditions as
-`sigcall`.
-
-### Example
-
-<!-- rxas-example name="runtime-sigcalla" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=0
-    sigcalla handler(),"OTHER"
-    ret
-
-handler() .locals=0
-    ret "__rxsignal_skip"
-```
-
-### Related
-
-`sigcall`, `signal`.
+`sigtrap`, `sigcallbr`, `sigbr`.
 
 ## `sigcallbr`
 
@@ -370,7 +248,7 @@ Install a call handler that branches to a label after the handler returns.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f5` | `sigcallbr label,handler(),"NAME"` | Call, then continue at `label`. |
+| `0x0120` | `sigcallbr label,handler(),"NAME"` | Call, then continue at `label`. |
 
 ### Operands And Semantics
 
@@ -403,6 +281,47 @@ handler() .locals=0
 
 `sigcall`, `sigbr`, `signal`.
 
+## `sigcatch`
+
+Install a branch signal handler that also binds a public runtime signal object.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0139` | `sigcatch label,rSignal,"NAME"` | Bind a runtime signal object to `rSignal` and branch to `label` when `"NAME"` is delivered. |
+
+### Operands And Semantics
+
+Delivery unwinds to the installing frame, resets `rSignal`, constructs an
+initialized `rxfnsb.runtime_signal` object in `rSignal` carrying the signal
+origin, code, name, and payload/message, and transfers control to `label`. The
+bound signal object can be inspected by the handler or passed to `sigraiseat` to
+re-raise while preserving its original runtime origin.
+
+### Signals
+
+An unknown signal name or `"KILL"` triggers an uncatchable `INVALID_SIGNAL_CODE`
+instruction self-error (`INVALID_ARGUMENTS` / `FAILURE` on invalid handler setup
+or allocation failure).
+
+### Example
+
+<!-- rxas-example name="runtime-sigcatch" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=1
+    sigcatch caught,r0,"OTHER"
+    signal "OTHER","example"
+caught:
+    ret
+```
+
+### Related
+
+`sigbr`, `sigraiseat`, `sigpush`, `sigpop`, `signal`.
+
 ## `sighalt`
 
 Configure a signal to stop the VM with a panic diagnostic.
@@ -411,7 +330,7 @@ Configure a signal to stop the VM with a panic diagnostic.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f1` | `sighalt "NAME"` | Install the normal halt response. |
+| `0x011c` | `sighalt "NAME"` | Install the normal halt response. |
 
 ### Operands And Semantics
 
@@ -447,7 +366,7 @@ Configure a signal to be discarded.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f0` | `sigignore "NAME"` | Install the ignore response. |
+| `0x011b` | `sigignore "NAME"` | Install the ignore response. |
 
 ### Operands And Semantics
 
@@ -484,11 +403,11 @@ Raise a named VM signal immediately, optionally with a message or value payload.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e6` | `signal "NAME"` | Raise a literal-name signal with an empty payload. |
-| `0x01e9` | `signal "NAME","message"` | Raise with a literal message. |
-| `0x01ea` | `signal "NAME",rPayload` | Raise with a copied value payload. |
-| `0x021e` | `signal rName` | Read the signal name from a register string. |
-| `0x021f` | `signal rName,rPayload` | Raise a dynamic-name signal with a copied payload. |
+| `0x0113` | `signal "NAME"` | Raise a literal-name signal with an empty payload. |
+| `0x0115` | `signal "NAME","message"` | Raise with a literal message. |
+| `0x0116` | `signal "NAME",rPayload` | Raise with a copied value payload. |
+| `0x0135` | `signal rName` | Read the signal name from a register string. |
+| `0x0136` | `signal rName,rPayload` | Raise a dynamic-name signal with a copied payload. |
 
 ### Operands And Semantics
 
@@ -517,46 +436,7 @@ main() .locals=1
 
 ### Related
 
-`signalt`, `signalf`, `sigignore`.
-
-## `signalf`
-
-Raise a literal-name signal only when a register integer is zero.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x01e8` | `signalf "NAME",rCondition` | Raise without a payload if false. |
-| `0x01ec` | `signalf "NAME","message",rCondition` | Raise with a message if false. |
-
-### Operands And Semantics
-
-The integer payload of `rCondition` is tested; zero raises and nonzero falls
-through. No operand is changed. A false condition uses the same
-pending-signal and handler process as `signal`.
-
-### Signals
-
-When the condition is false, an unknown name becomes `INVALID_SIGNAL_CODE`.
-When true, the name is not evaluated by the runtime and no signal is raised.
-
-### Example
-
-<!-- rxas-example name="runtime-signalf" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    sigignore "OTHER"
-    load r0,0
-    signalf "OTHER",r0
-    ret
-```
-
-### Related
-
-`signalt`, `signal`.
+`signalt`, `sigraiseat`, `sigignore`.
 
 ## `signalt`
 
@@ -566,8 +446,8 @@ Raise a literal-name signal only when a register integer is nonzero.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01e7` | `signalt "NAME",rCondition` | Raise without a payload if true. |
-| `0x01eb` | `signalt "NAME","message",rCondition` | Raise with a message if true. |
+| `0x0114` | `signalt "NAME",rCondition` | Raise without a payload if true. |
+| `0x0117` | `signalt "NAME","message",rCondition` | Raise with a message if true. |
 
 ### Operands And Semantics
 
@@ -594,7 +474,7 @@ main() .locals=1
 
 ### Related
 
-`signalf`, `signal`.
+`signal`, `sigraiseat`.
 
 ## `sigpop`
 
@@ -604,7 +484,7 @@ Restore the most recently saved handler for one signal in the current frame.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0221` | `sigpop "NAME"` | Remove and restore the latest matching saved entry. |
+| `0x0138` | `sigpop "NAME"` | Remove and restore the latest matching saved entry. |
 
 ### Operands And Semantics
 
@@ -645,7 +525,7 @@ Save one current handler entry on the current frame's handler stack.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0220` | `sigpush "NAME"` | Push a copy of the named handler. |
+| `0x0137` | `sigpush "NAME"` | Push a copy of the named handler. |
 
 ### Operands And Semantics
 
@@ -678,6 +558,52 @@ main() .locals=0
 
 `sigpop`, `sigignore`.
 
+## `sigraiseat`
+
+Raise a named VM signal with a payload at the origin captured by a bound runtime
+signal object.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x019c` | `sigraiseat "NAME",rPayload,rOrigin` | Raise `"NAME"` with copied `rPayload` using runtime signal origin `rOrigin`. |
+
+### Operands And Semantics
+
+`"NAME"` is a literal signal-name string, `rPayload` supplies a value payload
+copied into the raised event, and `rOrigin` must hold a valid bound
+`rxfnsb.runtime_signal` object (such as one bound by `sigcatch`). The raised
+signal preserves the origin module and instruction address recorded in `rOrigin`
+rather than overwriting the origin with the `sigraiseat` site.
+
+### Signals
+
+An unknown signal name or malformed/unbound `rOrigin` object triggers an
+uncatchable `INVALID_SIGNAL_CODE` or `INVALID_ARGUMENTS` instruction self-error.
+Otherwise the requested signal `"NAME"` is delivered through normal frame
+handler policy.
+
+### Example
+
+<!-- rxas-example name="runtime-sigraiseat" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    sigcatch first,r0,"OTHER"
+    signal "OTHER","initial"
+first:
+    sigignore "OTHER"
+    load r1,"wrapped"
+    sigraiseat "OTHER",r1,r0
+    ret
+```
+
+### Related
+
+`sigcatch`, `signal`, `signalt`.
+
 ## `sigshalt`
 
 Configure a signal to stop the VM successfully without a panic diagnostic.
@@ -686,7 +612,7 @@ Configure a signal to stop the VM successfully without a panic diagnostic.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f2` | `sigshalt "NAME"` | Install the silent-halt response. |
+| `0x011d` | `sigshalt "NAME"` | Install the silent-halt response. |
 
 ### Operands And Semantics
 
@@ -712,3 +638,48 @@ main() .locals=0
 ### Related
 
 `sighalt`, `sigignore`, `signal`.
+
+## `sigtrap`
+
+Install an action-aware procedure call as a signal handler.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0134` | `sigtrap handler(),"NAME"` | Call `handler()` on `"NAME"` and interpret its returned action string. |
+
+### Operands And Semantics
+
+The handler procedure receives the raw five-attribute signal record (signal
+code, module number, instruction address, signal name, and payload/message). Its
+returned string selects the continuation action: `"__rxsignal_skip"` resumes
+execution after the signaling instruction, while `"__rxsignal_fail"` (or any
+missing/unrecognized action string) selects the panic/halt path. Handler
+configuration is written only to the current frame.
+
+### Signals
+
+An unknown signal name or `"KILL"` triggers an uncatchable `INVALID_SIGNAL_CODE`
+instruction self-error (`INVALID_ARGUMENTS` / `FAILURE` on invalid handler setup
+or allocation failure). During delivery, an unresolved handler raises
+`FUNCTION_NOT_FOUND` and frame-allocation failure raises `FAILURE`.
+
+### Example
+
+<!-- rxas-example name="runtime-sigtrap" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=0
+    sigtrap handler(),"OTHER"
+    signal "OTHER"
+    ret
+
+handler() .locals=0
+    ret "__rxsignal_skip"
+```
+
+### Related
+
+`sigcall`, `sigcallbr`, `sigcatch`, `signal`.

@@ -191,10 +191,10 @@ iteration. Other counted calls retain affinity. Widening this end-check rule
 needs a separate proof because removing affinity for every call made an
 existing optimized WHILE loop fail to terminate.
 
-The serialized forms require RXBIN 007 feature bit
-`RXBIN007_FEATURE_FIXED_CALLS`. RXAS/RXLINK derive that bit from the emitted
-instruction stream, and readers reject a fixed-call opcode without it. See
-`docs/ai-context/RXAS_ASSEMBLER.md`,
+In `RXAS 1.0` / `RXBIN 008`, fixed-arity `CALL1..CALL4` are universal first-class
+opcodes across all engines (`rxvm`, `rxforge`, `rxlean`, `rxwasm`), and the
+former `RXBIN 007` header `feature_flags` bit (`RXBIN007_FEATURE_FIXED_CALLS`) is
+retired. See `docs/ai-context/RXAS_ASSEMBLER.md`,
 `docs/ai-context/RXBIN_007_SEMANTIC_GRAPH.md`, and
 `docs/ai-context/RXVM_INTERPRETER.md` for the assembler, format, and runtime
 contracts.

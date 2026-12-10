@@ -17,7 +17,7 @@ Append one register's complete string payload to another in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x008f` | `append rDst,rSrc` | Set `rDst` to `rDst || rSrc`. |
+| `0x0067` | `append rDst,rSrc` | Set `rDst` to `rDst || rSrc`. |
 
 ### Operands And Semantics
 
@@ -53,7 +53,7 @@ Append one Unicode code point, supplied as an integer payload, to a string.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x008c` | `appendchar rString,rCodepoint` | Append `rCodepoint` to `rString`. |
+| `0x0064` | `appendchar rString,rCodepoint` | Append `rCodepoint` to `rString`. |
 
 ### Operands And Semantics
 
@@ -90,9 +90,9 @@ Concatenate two strings without inserting a blank.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0086` | `concat rDst,rLeft,rRight` | Concatenate two register strings. |
-| `0x0087` | `concat rDst,rLeft,"text"` | Use a string constant on the right. |
-| `0x0088` | `concat rDst,"text",rRight` | Use a string constant on the left. |
+| `0x005e` | `concat rDst,rLeft,rRight` | Concatenate two register strings. |
+| `0x005f` | `concat rDst,rLeft,"text"` | Use a string constant on the right. |
+| `0x0060` | `concat rDst,"text",rRight` | Use a string constant on the left. |
 
 ### Operands And Semantics
 
@@ -128,7 +128,7 @@ Append the code point at a zero-based character index in a source string.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x008d` | `concchar rDst,rString,rIndex` | Append `rString[rIndex]` to `rDst`. |
+| `0x0065` | `concchar rDst,rString,rIndex` | Append `rString[rIndex]` to `rDst`. |
 
 ### Operands And Semantics
 
@@ -159,6 +159,132 @@ main() .locals=3
 
 `appendchar`, `strchar`.
 
+## `dropchar`
+
+Append source characters that do not occur in a removal-list string.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0074` | `dropchar rDestination,rSource,rRemovalList` | Filter by Unicode code point. |
+
+### Operands And Semantics
+
+Each source character is compared with every removal-list character and is
+appended to the destination only when absent. The destination is not cleared,
+so pre-existing text is retained.
+During scanning the VM overwrites `rSource.int` and `rRemovalList.int` with the
+last examined code points, while leaving their strings unchanged.
+
+### Signals
+
+Raises `UNICODE_ERROR` if either source string is invalid UTF-8. String-growth
+allocation failure is fatal.
+
+### Example
+
+<!-- rxas-example name="string-dropchar" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=3
+    load r0,""
+    load r1,"banana"
+    load r2,"an"
+    dropchar r0,r1,r2
+    ret
+```
+
+### Related
+
+`transchar`, `strlower`, `strupper`.
+
+## `fndblnk`
+
+Find a Unicode whitespace character in a string.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0079` | `fndblnk rIndex,rString,rStart` | Find the next blank at or after the requested position. |
+
+### Operands And Semantics
+
+`rString` supplies a string and `rStart` an integer character index. A
+nonnegative start searches forward. A negative start requests a reverse search
+from the absolute index, clamped to the last character. `rIndex` receives the
+zero-based character index. A failed forward search returns `-length`; a failed
+reverse search returns a negative value. In UTF builds, a non-ASCII scan may
+update the source register's VM-private UTF lookup cache while examining
+characters. This is not observable RXAS state; the logical string and start
+register are unchanged.
+
+### Signals
+
+Invalid UTF-8 in `rString` raises `UNICODE_ERROR`. Out-of-range start positions
+are handled by the search rules rather than raising `OUT_OF_RANGE`.
+
+### Example
+
+<!-- rxas-example name="string-fndblnk" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=3
+    load r1,"one two"
+    load r2,0
+    fndblnk r0,r1,r2
+    ret
+```
+
+### Related
+
+`fndnblnk`, `strchar`, `substring`.
+
+## `fndnblnk`
+
+Find a non-whitespace Unicode character in a string.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x007a` | `fndnblnk rIndex,rString,rStart` | Find the next nonblank at or after the requested position. |
+
+### Operands And Semantics
+
+`rString` supplies a string and `rStart` an integer character index. A
+nonnegative start searches forward. A negative start searches backward from the
+absolute index, clamped to the last character. `rIndex` receives the zero-based
+character index. A failed forward search returns `-length`; a failed reverse
+search returns `-1`. In UTF builds, a non-ASCII scan may update the source
+register's VM-private UTF lookup cache while examining characters; this is not
+observable RXAS state. The logical string and start register are unchanged.
+
+### Signals
+
+Invalid UTF-8 in `rString` raises `UNICODE_ERROR`. Out-of-range start positions
+are handled by the search rules rather than raising `OUT_OF_RANGE`.
+
+### Example
+
+<!-- rxas-example name="string-fndnblnk" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=3
+    load r1,"  word"
+    load r2,0
+    fndnblnk r0,r1,r2
+    ret
+```
+
+### Related
+
+`fndblnk`, `strchar`, `substring`.
+
 ## `hexchar`
 
 Format a selected source character as uppercase hexadecimal.
@@ -167,7 +293,7 @@ Format a selected source character as uppercase hexadecimal.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0098` | `hexchar rDst,rString,rIndex` | Format the zero-based character at `rIndex`. |
+| `0x006f` | `hexchar rDst,rString,rIndex` | Format the zero-based character at `rIndex`. |
 
 ### Operands And Semantics
 
@@ -208,7 +334,7 @@ Append one integer code point repeatedly to an existing string.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a3` | `padstr rDst,rCodepoint,rCount` | Append the code point `rCount` times. |
+| `0x0077` | `padstr rDst,rCodepoint,rCount` | Append the code point `rCount` times. |
 
 ### Operands And Semantics
 
@@ -238,6 +364,63 @@ main() .locals=3
 
 `appendchar`, `trunc`.
 
+## `parseplan`
+
+Execute a compact compiler-prepared `PARSE` descriptor in `RXOP_CAP_CORE`
+without decoding a textual plan at runtime.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0104` | `parseplan rResults,rSource,"descriptor"` | Populate result vector `rResults` from `rSource` using `"descriptor"`. |
+
+### Operands And Semantics
+
+`rResults` receives one one-based attribute per stored target; dropped fields do
+not consume an attribute. The string constant is the versioned compact
+descriptor emitted by `rxc`, not `PARSE` source text. Version 1 stores frozen
+item kinds and flags, literal byte and character lengths, numeric movements,
+item count, and result count in a portable little-endian payload.
+
+Version 2 also supports dynamic delimiter and position items. Each such item
+contains a compact index that selects either an earlier completed result or a
+temporary external-value slot after the public result slots. Compiler-generated
+code populates external slots before `parseplan`; the instruction reads them,
+executes the plan, and shrinks `rResults` to its declared public result count.
+Dynamic numeric values must convert to a nonnegative native integer.
+
+The VM validates the header and each item boundary before using it. It reuses
+the result vector's attribute storage across executions where possible. Normal
+compiler lowering evaluates and copies the source first and then reads result
+attributes with `attrgets` / `attrlink` into source targets in order.
+
+### Signals
+
+Raises `INVALID_ARGUMENTS` for a malformed, truncated, unsupported-version, or
+internally inconsistent descriptor. A dynamic numeric value that is not a
+nonnegative native integer raises `CONVERSION_ERROR`. Allocation failure is
+fatal.
+
+### Example
+
+`parseplan` is intended for compiler output; the string literal below is an
+assembly-only placeholder for the encoded descriptor payload:
+
+<!-- rxas-example name="string-parseplan" test="assemble" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    load r1,"alpha beta"
+    parseplan r0,r1,"rxpp"
+    ret
+```
+
+### Related
+
+`substring`, `strpos`, `fndblnk`, `fndnblnk`, `attrgets`.
+
 ## `poschar`
 
 Find the first occurrence of an integer code point in a string.
@@ -246,7 +429,7 @@ Find the first occurrence of an integer code point in a string.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0099` | `poschar rIndex,rString,rCodepoint` | Return a zero-based index or `-1`. |
+| `0x0070` | `poschar rIndex,rString,rCodepoint` | Return a zero-based index or `-1`. |
 
 ### Operands And Semantics
 
@@ -283,7 +466,7 @@ Append one ASCII blank and then another register's string payload.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x008e` | `sappend rDst,rSrc` | Set `rDst` to `rDst || " " || rSrc`. |
+| `0x0066` | `sappend rDst,rSrc` | Set `rDst` to `rDst || " " || rSrc`. |
 
 ### Operands And Semantics
 
@@ -319,9 +502,9 @@ Concatenate two strings with exactly one ASCII blank between them.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0089` | `sconcat rDst,rLeft,rRight` | Join two register strings. |
-| `0x008a` | `sconcat rDst,rLeft,"text"` | Use a string constant on the right. |
-| `0x008b` | `sconcat rDst,"text",rRight` | Use a string constant on the left. |
+| `0x0061` | `sconcat rDst,rLeft,rRight` | Join two register strings. |
+| `0x0062` | `sconcat rDst,rLeft,"text"` | Use a string constant on the right. |
+| `0x0063` | `sconcat rDst,"text",rRight` | Use a string constant on the left. |
 
 ### Operands And Semantics
 
@@ -357,7 +540,7 @@ Copy only a register's string payload.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x000b` | `scopy rDst,rSrc` | Copy the logical string to `rDst`. |
+| `0x0008` | `scopy rDst,rSrc` | Copy the logical string to `rDst`. |
 
 ### Operands And Semantics
 
@@ -393,8 +576,8 @@ Test two strings for exact equality.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0074` | `seq rResult,rLeft,rRight` | Compare two register strings. |
-| `0x0075` | `seq rResult,rLeft,"text"` | Compare a register with a string constant. |
+| `0x004c` | `seq rResult,rLeft,rRight` | Compare two register strings. |
+| `0x004d` | `seq rResult,rLeft,"text"` | Compare a register with a string constant. |
 
 ### Operands And Semantics
 
@@ -431,9 +614,9 @@ Test exact lexicographic greater-than ordering.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x007a` | `sgt rResult,rLeft,rRight` | Compare two register strings. |
-| `0x007b` | `sgt rResult,rLeft,"text"` | Constant on the right. |
-| `0x007c` | `sgt rResult,"text",rRight` | Constant on the left. |
+| `0x0052` | `sgt rResult,rLeft,rRight` | Compare two register strings. |
+| `0x0053` | `sgt rResult,rLeft,"text"` | Constant on the right. |
+| `0x0054` | `sgt rResult,"text",rRight` | Constant on the left. |
 
 ### Operands And Semantics
 
@@ -469,9 +652,9 @@ Test exact lexicographic greater-than-or-equal ordering.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x007d` | `sgte rResult,rLeft,rRight` | Compare two register strings. |
-| `0x007e` | `sgte rResult,rLeft,"text"` | Constant on the right. |
-| `0x007f` | `sgte rResult,"text",rRight` | Constant on the left. |
+| `0x0055` | `sgte rResult,rLeft,rRight` | Compare two register strings. |
+| `0x0056` | `sgte rResult,rLeft,"text"` | Constant on the right. |
+| `0x0057` | `sgte rResult,"text",rRight` | Constant on the left. |
 
 ### Operands And Semantics
 
@@ -507,9 +690,9 @@ Test exact lexicographic less-than ordering.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0080` | `slt rResult,rLeft,rRight` | Compare two register strings. |
-| `0x0081` | `slt rResult,rLeft,"text"` | Constant on the right. |
-| `0x0082` | `slt rResult,"text",rRight` | Constant on the left. |
+| `0x0058` | `slt rResult,rLeft,rRight` | Compare two register strings. |
+| `0x0059` | `slt rResult,rLeft,"text"` | Constant on the right. |
+| `0x005a` | `slt rResult,"text",rRight` | Constant on the left. |
 
 ### Operands And Semantics
 
@@ -545,9 +728,9 @@ Test exact lexicographic less-than-or-equal ordering.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0083` | `slte rResult,rLeft,rRight` | Compare two register strings. |
-| `0x0084` | `slte rResult,rLeft,"text"` | Constant on the right. |
-| `0x0085` | `slte rResult,"text",rRight` | Constant on the left. |
+| `0x005b` | `slte rResult,rLeft,rRight` | Compare two register strings. |
+| `0x005c` | `slte rResult,rLeft,"text"` | Constant on the right. |
+| `0x005d` | `slte rResult,"text",rRight` | Constant on the left. |
 
 ### Operands And Semantics
 
@@ -583,8 +766,8 @@ Test two strings for exact inequality.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0078` | `sne rResult,rLeft,rRight` | Compare two register strings. |
-| `0x0079` | `sne rResult,rLeft,"text"` | Compare a register with a constant. |
+| `0x0050` | `sne rResult,rLeft,rRight` | Compare two register strings. |
+| `0x0051` | `sne rResult,rLeft,"text"` | Compare a register with a constant. |
 
 ### Operands And Semantics
 
@@ -620,7 +803,7 @@ Convert a string payload to the VM's narrow Boolean convention.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00eb` | `stob rValue` | Write an integer Boolean in the same register. |
+| `0x00af` | `stob rValue` | Write an integer Boolean in the same register. |
 
 ### Operands And Semantics
 
@@ -655,7 +838,7 @@ Parse a register's complete string payload as a binary64 value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ec` | `stof rValue` | Write the float payload in the same register. |
+| `0x00b0` | `stof rValue` | Write the float payload in the same register. |
 
 ### Operands And Semantics
 
@@ -691,8 +874,8 @@ directly into a separate destination.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ed` | `stoi rValue` | Write the integer payload in the same register. |
-| `0x0128` | `stoi rResult,rValue` | Parse `rValue.string` directly into `rResult.int`. |
+| `0x00b1` | `stoi rValue` | Write the integer payload in the same register. |
+| `0x00c5` | `stoi rResult,rValue` | Parse `rValue.string` directly into `rResult.int`. |
 
 ### Operands And Semantics
 
@@ -728,7 +911,7 @@ Read a Unicode code point from a string into an integer payload.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0096` | `strchar rCodepoint,rString,rIndex` | Read zero-based character `rIndex`. |
+| `0x006e` | `strchar rCodepoint,rString,rIndex` | Read zero-based character `rIndex`. |
 
 ### Operands And Semantics
 
@@ -765,7 +948,7 @@ Return a string's logical character length.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0095` | `strlen rLength,rString` | Write the character count to `rLength`. |
+| `0x006d` | `strlen rLength,rString` | Write the character count to `rLength`. |
 
 ### Operands And Semantics
 
@@ -801,7 +984,7 @@ Copy a string and convert it to lowercase.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x009d` | `strlower rDst,rSrc` | Lowercase `rSrc` into `rDst`. |
+| `0x0071` | `strlower rDst,rSrc` | Lowercase `rSrc` into `rDst`. |
 
 ### Operands And Semantics
 
@@ -839,7 +1022,7 @@ Find a substring using one-based Rexx positions.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a4` | `strpos rStartResult,rNeedle,rHaystack` | Search from and return a one-based position. |
+| `0x0078` | `strpos rStartResult,rNeedle,rHaystack` | Search from and return a one-based position. |
 
 ### Operands And Semantics
 
@@ -879,7 +1062,7 @@ Copy a string and convert it to uppercase.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x009e` | `strupper rDst,rSrc` | Uppercase `rSrc` into `rDst`. |
+| `0x0072` | `strupper rDst,rSrc` | Uppercase `rSrc` into `rDst`. |
 
 ### Operands And Semantics
 
@@ -916,7 +1099,7 @@ Truncate a string in place to a number of leading Unicode characters.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a2` | `substcut rString,rLength` | Keep at most `rLength` leading characters. |
+| `0x0076` | `substcut rString,rLength` | Keep at most `rLength` leading characters. |
 
 ### Operands And Semantics
 
@@ -954,7 +1137,7 @@ Copy a character range using an explicit zero-based start and length.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a1` | `substring rDst,rSrc,rStart,rLength` | Copy characters `[rStart,rStart+rLength)`. |
+| `0x0075` | `substring rDst,rSrc,rStart,rLength` | Copy characters `[rStart,rStart+rLength)`. |
 
 ### Operands And Semantics
 
@@ -985,54 +1168,6 @@ main() .locals=4
 
 `strchar`, `substcut`, `trunc`.
 
-## `swap`
-
-Exchange two complete register bindings. The instruction is deprecated, but
-its effect is persistent.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x01fe` | `swap rLeft,rRight` | Exchange the two register storage bindings. |
-
-### Operands And Semantics
-
-The VM swaps the two pointers in the current frame's register table. All value
-payloads, attributes, reference/native payloads, and status flags therefore
-move together with their storage. This is not a
-payload copy and does not allocate. Subsequent uses of either register number
-see the other register's former complete value.
-
-### Signals
-
-This instruction does not raise a signal.
-
-### Example
-
-<!-- rxas-example name="string-swap" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    load r0,"left"
-    load r1,"right"
-    swap r0,r1
-    say r0
-    say r1
-    ret
-```
-
-<!-- rxas-output for="string-swap" -->
-```text
-right
-left
-```
-
-### Related
-
-`copy`, `move`, `link`.
-
 ## `transchar`
 
 Translate one integer code point through two parallel character lists.
@@ -1041,7 +1176,7 @@ Translate one integer code point through two parallel character lists.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x009f` | `transchar rCodepoint,rReplacementList,rSearchList` | Replace a matched code point. |
+| `0x0073` | `transchar rCodepoint,rReplacementList,rSearchList` | Replace a matched code point. |
 
 ### Operands And Semantics
 
@@ -1082,8 +1217,8 @@ Remove repeated leading bytes from a string.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0090` | `triml rString,rIgnored` | Deprecated in-place ASCII-space trim; operand 2 is ignored. |
-| `0x0092` | `triml rDst,rSrc,rTrim` | Copy, then trim the first byte of `rTrim`. |
+| `0x0068` | `triml rString,rIgnored` | Deprecated in-place ASCII-space trim; operand 2 is ignored. |
+| `0x006a` | `triml rDst,rSrc,rTrim` | Copy, then trim the first byte of `rTrim`. |
 
 ### Operands And Semantics
 
@@ -1121,8 +1256,8 @@ Remove repeated trailing bytes from a string.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0091` | `trimr rString,rIgnored` | Deprecated in-place ASCII-space trim; operand 2 is ignored. |
-| `0x0093` | `trimr rDst,rSrc,rTrim` | Copy, then trim the first byte of `rTrim`. |
+| `0x0069` | `trimr rString,rIgnored` | Deprecated in-place ASCII-space trim; operand 2 is ignored. |
+| `0x006b` | `trimr rDst,rSrc,rTrim` | Copy, then trim the first byte of `rTrim`. |
 
 ### Operands And Semantics
 
@@ -1160,7 +1295,7 @@ Copy a string and cap its logical byte length.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0094` | `trunc rDst,rSrc,rLength` | Keep at most `rLength` bytes. |
+| `0x006c` | `trunc rDst,rSrc,rLength` | Keep at most `rLength` bytes. |
 
 ### Operands And Semantics
 

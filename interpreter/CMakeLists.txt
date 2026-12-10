@@ -840,6 +840,13 @@ if(_crexx_build_jit_orc)
                 VERBATIM)
         add_custom_target(rxstdlib_forge_wasm ALL DEPENDS "${_crexx_stdlib_forge_wasm_archive}")
         install(FILES "${_crexx_stdlib_forge_wasm_archive}" DESTINATION bin)
+        install(FILES
+                "${CMAKE_BINARY_DIR}/bin/librxlean_forge_wasm.a"
+                "${CMAKE_BINARY_DIR}/bin/rxwasm.js"
+                "${CMAKE_BINARY_DIR}/bin/rxwasm.wasm"
+                "${CMAKE_BINARY_DIR}/bin/crexx_wasm_compiler"
+                DESTINATION bin
+                OPTIONAL)
     endif()
     if(BUILD_TESTING)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -1033,7 +1040,7 @@ install(TARGETS crexxsaa
         RUNTIME DESTINATION bin
         LIBRARY DESTINATION bin
         ARCHIVE DESTINATION lib)
-install(FILES crexxsaa.h DESTINATION include)
+install(FILES crexxsaa.h rxvml.h rxvalue.h rxvmcaps.h rxvml/rxvm.h DESTINATION include)
 
 add_executable(crexxsaa_tool crexxsaa_tool.c)
 target_link_libraries(crexxsaa_tool PRIVATE crexxsaa)

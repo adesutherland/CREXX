@@ -1,8 +1,13 @@
 # RXAS Program Syntax
 
-RXAS is the textual assembly form for cREXX VM bytecode. It is normally emitted
-by `rxc`, but it is also intended to remain readable enough for tests, focused
-runtime examples, and low-level diagnostic work.
+RXAS 1.0 is the textual assembly language for cREXX VM bytecode and assembles
+into `RXBIN 008` modules. `RXBIN 008` carries no container-header feature flags;
+instead, the 530-opcode `RXAS 1.0` ISA (`0x0000..0x0211`) is organized into
+contiguous capability profile ranges (`RXOP_CAP_CORE`, `RXOP_CAP_DECIMAL`,
+`RXOP_CAP_FS_IO`, `RXOP_CAP_NET_TLS`, `RXOP_CAP_CONCURRENCY`, and
+`RXOP_CAP_REFLECTION`). RXAS is normally emitted by `rxc`, while remaining
+concise and readable for tests, focused runtime examples, and low-level
+diagnostic work.
 
 An RXAS source file is line-oriented. Blank lines are allowed, comments are
 ignored, and each non-comment line is one directive, one procedure header, one
@@ -41,14 +46,16 @@ Block comments use `/* ... */` and may be nested:
 
 ## Module Headers
 
-Module headers describe global registers, exposed symbols, module metadata, and
-named constants. The common forms are:
+Module headers describe global registers, exposed symbols, module metadata, task
+targets, and named constants. The common forms are:
 
 ```rxas
 .globals=0
 g0 .expose=sharedValue
 .const bytes binary 0x01020304
 .const name string "lookup-key"
+.const workerBind task "demo.worker"
+.task "demo.worker" procedure
 ```
 
 `.globals=<integer>` declares the module global-register count. Global registers
@@ -56,17 +63,33 @@ are written as `g0`, `g1`, and so on. A global register may be exposed with
 `gN .expose=<name>` so other modules can link to it. Local registers `rN` and
 argument registers `aN` cannot be exposed with this header form.
 
-`.const` creates a module-scoped read-only alias for a pooled constant. Release
-1 supports binary and string constant aliases:
+`.const` creates a read-only alias for a pooled constant (`binary`, `string`, or
+`task` binding placeholder):
 
 ```rxas
 .const table binary 0x0001020304050607
 .const marker string "index"
+.const workerBind task "package.worker"
 ```
 
-The alias itself is an identifier operand. Each instruction form decides whether
-that identifier is legal as a string constant, binary constant, label, procedure
-name, or other symbolic operand.
+`.const` and `.task` may appear in module headers, procedure definitions, or
+procedure declarations. A `task` constant alias materializes a binary
+task-binding placeholder for the named callable symbol. The alias itself is an
+identifier operand; each instruction form decides whether that identifier is
+legal as a string constant, binary constant, label, procedure name, or other
+symbolic operand.
+
+`.task` declares a linkable task-target entry for an exposed callable symbol:
+
+```rxas
+.task "package.worker"
+.task "package.worker" procedure
+.task "package.Widget.run" method
+.task "package.Widget.create" factory
+```
+
+The optional target kind may be `procedure`, `method`, or `factory` (defaulting
+to `procedure`, optionally preceded by a comma).
 
 ## Procedures
 
@@ -106,7 +129,7 @@ limit:
 ret
 load r1,"hello"
 bgetu8 r2,table,r0
-add r3,r1,r2
+iadd r3,r1,r2
 ```
 
 The assembler checks the mnemonic, operand count, and operand types against the
@@ -119,7 +142,7 @@ identifier:
 
 ```rxas
 loop:
-    add r1,r1,r2
+    iadd r1,r1,r2
     br loop
 ```
 
@@ -158,11 +181,13 @@ load r1,42
 load r2,-1
 ```
 
-Floating-point literals use a decimal point or exponent:
+Floating-point literals use a decimal point, an exponent, or non-finite IEEE
+754 tokens (`inf`, `-inf`, `nan`, `nan(<16-hex-digits>)`):
 
 ```rxas
 load r1,1.5
 load r2,1e6
+load r3,inf
 ```
 
 Decimal literals use the same numeric spelling with a lowercase `d` suffix:
@@ -244,38 +269,52 @@ two bytes; tables of at least 256 cases also use it for average lengths up to
 four bytes. The remaining longer-key tables use `acph`. This policy is based on
 Release VM profiling and may be retuned without changing the RXAS surface.
 
-## Metadata
+## Source Locations And Metadata
 
-`.meta`, `.srcstep`, and `.traceevent` records carry compiler, linker, debug,
-interface, and trace information. Hand-written RXAS usually does not need them,
-but generated RXAS relies on them for source mapping, exposed callable metadata,
-classes, interfaces, attributes, inline bodies, and TRACE output.
+`.line`, `.srcstep`, `.traceevent`, `.task`, and `.meta` records carry source
+location, compiler, linker, debug, interface, task-target, and trace
+information.
 
-The source-step and trace-event forms are:
+For hand-written RXAS and lightweight code generators, `.line` attaches an
+exact authored source line (in `1..4294967295`) and optional source file name
+inside a procedure definition without full `.srcstep` boilerplate:
+
+```rxas
+main() .locals=2
+    .line 12 "example.rxas"
+    load r0,42
+    .line 13
+    ret r0
+```
+
+When the file string is omitted (or separated by an optional comma), `.line`
+reuses the most recently specified `.line` file name in the module, defaulting
+to the assembler's input file name.
+
+Compiler-generated code may also emit full source-step and trace-event records:
 
 ```rxas
 .srcstep <step-id> <clause-id> <flags> "<file>" <line> <start-col> <end-col> "<source line>"
 .traceevent "<kind>" <mode-mask> "<value-source>" "<value-type>" "<register-type>" <value-ref> <source-step-id> <clause-id> <flags> "<symbol>" "<resolved-name>"
 ```
 
-Use value-source `R` for a register or `N` for no attached value. The former
-`K` source form used a native constant-pool byte offset and is retired; both
-native and research assemblers reject it. Existing RXBIN 007 `K` records remain
-binary compatible, without a new portable-symbol source spelling.
+In `RXAS 1.0` / `RXBIN 008`, `.traceevent` accepts value-source `"R"` for a
+register or `"N"` for no attached value; constant-pool byte-offset value
+sources are rejected.
 
-`.meta` has several scoped forms. The compiler should be treated as the owner of
-most `.meta` payload formats unless an instruction or linking feature documents
-the record explicitly.
-
-One documented generated form declares a native provider dependency without
-duplicating the adjacent callable signature:
+`.meta` has several scoped forms owned by the compiler and linker contracts for
+exposed callables, registers, constants, classes, attributes, interfaces, and
+inline bodies. Documented module/declaration linkage forms include native
+provider dependencies and autoload artifact stems:
 
 ```rxas
 .meta "namespace.callable"=".provider" "provider-id"
+.meta "namespace.callable"=".autoload" "artifact-stem"
 ```
 
-Use `.provider.optional` for a best-effort dependency;
-`.provider.required` is an explicit alias of the default required form.
+Use `.provider.optional` for a best-effort provider dependency;
+`.provider.required` is an explicit alias of the default required `.provider`
+form.
 
 ## Minimal Example
 

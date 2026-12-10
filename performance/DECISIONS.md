@@ -1,9 +1,10 @@
 # cREXX performance decisions and lessons
 
-Status: **enduring decision record; PERF3/POSTPERF, DECIMAL-01, KeyAccess, and
+Status: **enduring decision record; PERF3/POSTPERF, DECIMAL-01, KeyAccess,
 2026-12-06 RXVM engine closeout (`PERF-JIT-01`, `PERF-JIT-01-AOT`, `VM-MEMO-01`,
 `VM-FUSION-OWNERSHIP-01`, `VM-QUICKEN-REVIEW-01`, `VALUE-CACHE-01`, and
-`PC-AC-04/07`) consolidated and closed**
+`PC-AC-04/07`), and 2026-12-09 `RXAS 1.0` / `RXBIN 008` / `RXFORGE-01`
+architecture updates consolidated and closed**
 
 This file records accepted mechanisms, rejected experiments, lessons and
 explicit reopening triggers. It prevents a later performance review from
@@ -41,7 +42,7 @@ current release or exact-head performance claims. Completed activity logs and su
 | PERF-DEC-05 | Reuse the immutable CFG, signal policy, sparse component/value proof, and transactional rewrite services for bounded RXAS consumers. Keep exact local normalizations in the cheap peephole. | Do not recreate dense whole-procedure scans or duplicate proof authorities for one optimization. | A selected consumer demonstrates that the shared proof lacks a required semantic fact or cannot scale. |
 | PERF-DEC-06 | Dynamic PARSE uses exit-owned compiled-pattern lowering through existing instructions; no new instruction was justified. Generic scalar access and bounded late-profitability consumers completed their governed verdicts. | Do not reopen an opcode or broad late-inline programme merely because the historical alternatives remain replayable. | A new semantic requirement or current profile establishes a material gap the existing instruction/proof surface cannot represent. |
 | PERF-DEC-07 | Storage/List and related graph deficits are product evidence for a Level G ownership/nested-container decision. They are not common-score cells or benchmark-local speed-patch authority. | Do not weaken Level B ownership, comparisons, or workload equivalence to improve a score. | Adrian selects a product ownership/lifetime contract and equivalent control. |
-| PERF-DEC-08 | Production opt-in `--jit` and zero-LLVM `.rxnative` AOT bundles (`interpreter/jit/`) are accepted across `rxtvm` and `rxbvm`, and `profile-20` remains the default handler panel (`PERF-JIT-01-DECISION-2026-12-06`). The [LLVM/RXIR and static RXPA track](../research/level-l/toolchain/PLAN.md#active-strategy) remains governed by its own plan; broad host-opcode ISA migration remains unselected. | Do not require LLVM at runtime for ordinary or `.rxnative` execution, and do not expand public RXBIN opcodes where `interpreter/jit` or private image fusions suffice. | Separate VM/ISA changes require their own architecture decision. |
+| PERF-DEC-08 | Production opt-in `--jit` (`interpreter/jit/`) and standalone zero-LLVM `rxforge` (`crexx --forge`) native AOT executables (superseding `.rxnative` sidecar bundles under `RXFORGE-01`) are accepted across `rxvm`, `rxlean`, and `rxwasm`, and `profile-20` remains the default handler panel (`PERF-JIT-01-DECISION-2026-12-06`, updated by `RXFORGE-01`). The [LLVM/RXIR and static RXPA track](../research/level-l/toolchain/PLAN.md#active-strategy) remains governed by its own plan; broad host-opcode ISA migration remains unselected. | Do not require LLVM at runtime for ordinary or `rxforge`-linked execution, and do not reintroduce `.rxnative` sidecars or expand public RXBIN opcodes where `interpreter/jit` / `rxforge` suffice. | Separate VM/ISA changes require their own architecture decision. |
 | PERF-DEC-09 | Concurrency product capability, portability, and publication moved to `concurrency/`; performance retains only workload and regression evidence. | Do not infer current concurrency product status from historical Gate E/F labels in the PERF3 ledger. | A selected concurrency change needs a governed performance verdict under the current concurrency contract. |
 
 ## BETA6-PERFORMANCE-DECISION-2026-09-18 — performance after functional completion
@@ -317,6 +318,19 @@ AOT), with `.rxnative` adding only **~1.1 MiB** peak RSS versus **~26 MiB** for
 live LLVM ORC. `PERF-JIT-01` (`AC01–AC05`) and `PERF-JIT-01-AOT` are closed;
 hosted Linux GCC Release and `RC1` candidate verification remain part of normal
 `PERF-RELEASE1-01` qualification.
+
+> **Architecture update (`RXFORGE-01` & `RXVM-CLEANUP-01`, 2026-12-08):** The
+> `.rxnative` sidecar format and `rxvm --compile-aot` / `--native` / `--no-native`
+> flags documented in the 2026-12-06 closeout above were superseded by standalone
+> **`rxforge`** (`crexx --forge`) native AOT executables linked directly against
+> precompiled `librxstdlib_forge.a` (`rxvm` profile), `librxlean_forge.a`
+> (`rxlean` profile), or `librxlean_forge_wasm.a` (`rxwasm` profile), with zero
+> runtime LLVM dependency. Under `ISA-1.0` / `RXBIN 008` and `RXVM-CLEANUP-01`,
+> legacy `NR-09` superinstructions and private load-time `R1`/`R2` fusions
+> (`PRIVATE_R1_RELINK` / `PRIVATE_R2_COPYATTR1`) were also retired in favor of the
+> orthogonal 530-opcode `RXAS 1.0` ISA, COW value copies, `--jit`, and `rxforge`.
+> Historical 2026-12-06 benchmark figures in `RESULTS.md` remain retained as
+> point-in-time evidence.
 
 ## VM-MEMO-01-DECISION-2026-12-06 — satisfied via proved JIT/AOT memoization; close `VM-MEMO-01`
 

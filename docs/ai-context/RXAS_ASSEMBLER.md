@@ -45,8 +45,9 @@ The assembler processes source files through a pipelined, pseudo-two-pass archit
      deliberately rejected as RXAS mnemonics). All 530 opcodes (`0..529`) are
      contiguously partitioned into six `RxOpCapability` blocks (`RXOP_CAP_CORE`,
      `RXOP_CAP_DECIMAL`, `RXOP_CAP_FS_IO`, `RXOP_CAP_NET_TLS`,
-     `RXOP_CAP_CONCURRENCY`, and `RXOP_CAP_REFLECTION`) mirrored by
-     `RXBIN007_FEATURE_CAP_*` header flags.
+     `RXOP_CAP_CONCURRENCY`, and `RXOP_CAP_REFLECTION`), with runtime capability
+     inquiry and graceful degradation owned directly by the executing VM profile
+     (`rxvmcaps.h`; `RXBIN 008` carries no container header `feature_flags`).
 
 3. **Instruction records and constant representation**:
    - Handled in `assembler/rxasassm.c`.
@@ -183,7 +184,7 @@ the canonical `META_FUNC` signature:
 IDs are platform-independent and restricted to ASCII letters/digits followed by
 letters, digits, `.`, `_`, or `-`. The assembler stores only symbol, provider
 ID and required/optional flags in this record; it does not duplicate the
-callable signature. RXBIN 007 writers set the native-provider feature bit.
+callable signature.
 
 Packaged bytecode provenance uses `META_AUTOLOAD`, also paired by callable
 symbol with the canonical `META_FUNC` signature:
@@ -195,7 +196,7 @@ symbol with the canonical `META_FUNC` signature:
 The payload is an exact platform-independent `.rxbin` filename stem, never a
 path. It must start with an ASCII letter or digit and may then contain ASCII
 letters, digits, `.`, `_`, or `-`. RXAS stores the symbol and artifact stem as
-typed string references. RXBIN 007 writers set the autoload-hints feature bit.
+typed string references.
 The VM may use the record only if that callable remains unresolved after the
 already loaded module set has linked.
 
@@ -212,7 +213,7 @@ and the local procedure reference. The assembler requires `.void`, an empty
 argument signature, and a local bytecode procedure. It stores the symbol and
 procedure as typed constant-pool references rather than treating the label as
 an exported callable. Multiple records are valid and their metadata-chain order
-is execution order. RXBIN 007 writers set the initializer feature bit.
+is execution order.
 The linker requires the matching ordinary callable metadata above, with the
 same symbol, local procedure, `.void` result and empty argument list. Neither
 record exposes the procedure as a public callable.
@@ -287,35 +288,11 @@ The RXAS spellings are:
 .traceevent "<kind>" <mode-mask> "<value-source>" "<value-type>" "<register-type>" <value-ref> <source-step-id> <clause-id> <flags> "<symbol>" "<resolved-name>"
 ```
 
-Direct inlining can additionally describe its static diagnostic call chain:
-
-```rxas
-.inlineframe 7 0 "provider.rxas" "helper" 42
-.inlinemap clone_begin,clone_end,7
-```
-
-`.inlineframe` fields are a nonzero module-local frame ID, parent frame ID
-(`0` means the containing physical procedure), diagnostic module and procedure
-names, and caller source-step ID (`0` means unavailable). Names are ordinary
-strings; they confer no executable binding or optimizer proof. `.inlinemap`
-maps a half-open physical instruction-cell range between labels to its deepest
-inline frame. Maps are disjoint; multiple ranges may name the same frame, and
-parent IDs describe nested copies. Emit each `.inlineframe` at the removed
-call's physical clone-entry anchor: its metadata address is the truthful
-fallback callsite coordinate when source text is stripped. Definitions, maps
-and all ancestor frames belong to one containing physical procedure; a map
-cannot cross a procedure boundary. IDs, parent acyclicity, names, source-step
-references and instruction boundaries are checked. These nonexecuting records
-use typed `META_INLINE_FRAME`/`META_INLINE_MAP` records and require RXBIN 007
-`INLINE_DIAGNOSTICS` bit 9. They survive source and compiler-inline stripping;
-source stripping clears the caller source-step reference. The VM reads this
-tree only for diagnostic reconstruction, with no per-call setup or heap work.
-Repeated `.srcstep` records with one ID may restore the same source anchor;
-their source payloads must agree when an inline frame references that ID.
-(The earlier experimental hidden-execution `.inlineregion`, `.inlinerange`,
-`.inlineexit`, and `.inlinedprivate` metadata directives were retired in
-`ISA-1.0`: all runtime unwind, numeric restoration, and reference expiry duties
-are expressed directly in visible RXAS instructions.)
+(The earlier experimental `.inlineframe`, `.inlinemap`, `.inlineregion`,
+`.inlinerange`, `.inlineexit`, `.inlinedprivate`, and `.entry=program-default`
+metadata directives were retired in `ISA-1.0`: all runtime unwind, numeric
+restoration, and reference expiry duties are expressed directly in visible RXAS
+instructions.)
 
 TRACE event records deliberately store compact codes, not presentation strings.
 Current event kinds include `A` assignment, `V` variable read, `C` resolved
@@ -325,11 +302,9 @@ prefixes such as `>=>`, `>V>`, `>C>`, `>L>`, `>O>`, `>P>`, `>F>`, and `+++`.
 The mode mask controls visibility in modes such as Results and Intermediates.
 In current RXAS source, use `value-source` `R` for a register or `N` when no
 value is attached. The former `K` source form used an integer native
-constant-pool byte offset and is retired: both assemblers reject it regardless
+constant-pool byte offset and is retired: assemblers reject it regardless
 of that integer, including `-1`. There is no portable-symbol replacement or
-shadow native-offset map. Existing RXBIN 007 `K` records retain binary
-read/write compatibility; a legacy `K` disassembly is not an admitted RXAS
-source form. Register-backed events must name an actual available
+shadow native-offset map. Register-backed events must name an actual available
 register at that address; handlers must not infer values from source text or
 scope metadata.
 
@@ -659,7 +634,7 @@ When the `EOF` is reached, the `backptch(Assembler_Context *context)` function o
 
 ## 4. Binary Emission (`.rxbin`)
 
-Once parsing and backpatching conclude without errors, the assembler flushes the `Assembler_Context` state into an RXBIN 007 container.
+Once parsing and backpatching conclude without errors, the assembler flushes the `Assembler_Context` state into an RXBIN 008 (`cReXx008`) container.
 
 The structural output consists of:
 
@@ -681,22 +656,23 @@ six-decimal rendering, while keeping integer-looking values parseable as RXAS
 float tokens (for example, `-0.0` rather than `-0`).
 
 RXAS still builds the normal in-memory `bin_code[]` and raw constant pool first.
-`write_module()` then emits only 007: signed integers use ZigZag variable
-integers, portable records replace native pool layouts, and the base sections
-are uncompressed. There is no legacy-output mode; 006 is rejected and repository
-artifacts are rebuilt. The 007 container and semantic graph are specified in
+`write_module()` then emits only `RXBIN 008` (`cReXx008`, section magics `RXM8`..`RXI8`,
+header offset `12..15` reserved zero with container `feature_flags` retired):
+signed integers use ZigZag variable integers, portable records replace native
+pool layouts, and the base sections are uncompressed. Earlier `007`/`006`
+containers are rejected. The container and semantic graph are specified in
 [RXBIN_007_SEMANTIC_GRAPH.md](RXBIN_007_SEMANTIC_GRAPH.md).
 
-The fixed direct-bytecode call forms `call1` through `call4` name each caller
-argument register explicitly. RXAS sets `RXBIN007_FEATURE_FIXED_CALLS` whenever
-one is present; `call` with a count register remains the general fallback for
-higher arity, imported/native and dynamically selected targets. The existing
-two-operand `call result,procedure()` remains the zero-argument direct form.
+The fixed direct-call forms `call` (two-operand zero-argument form) and `call1`
+through `call4` name each caller argument register explicitly and work
+universally across local bytecode, imported `.rxbin`, and native RXPA C targets;
+counted `call` / `dcall` with a count register handles higher arity (`> 4`) and
+dynamically selected targets.
 
 RXAS feeds the common `rxbin` graph builder from class, interface,
 implements, member, callable, factory, and signature facts. After ordinary
 backpatching it resolves local procedure references, finalizes the indexed
-module graph, and emits the same sectioned 007 container used for linked images,
+module graph, and emits the same sectioned `008` container used for linked images,
 with a one-entry module directory. Unknown external type/member references are
 complete opaque nodes, not dangling strings.
 
@@ -928,14 +904,12 @@ fusion or reproduce the former fall-through defect.
   restore can have a known empty pointee-write set. IGETUNLINK reads its second
   operand's integer, restores that slot, then writes only the first operand's
   integer; it does not acquire value-copy/finalizer hooks from the slot write.
-  ISETUNLINK directly copies the integer before restoring its destination slot;
-  unlike ILOADSETUNLINK's setter it has no payload-release or opaque effect.
 - `kills` is a proof set: every named operand is definitely overwritten
   without reading its previous value. It is always a subset of `writes` and is
   deliberately narrower than possible writes.
 - `implicit` covers fixed local-register read/modify/write, integer-coded local
   copy/target registers, argument-register indexes and the runtime-sized local
-  range after operand 3 used by `call`, `dcall`, and `srcfprocsel`.
+  range after operand 3 used by `call`, `dcall`, and `resolvefactory`.
 - `branch_targets` identifies explicit label operands through the same generic
   query representation. Packed jump-table
   instructions instead carry `RXOP_SEM_INDIRECT_BRANCH`.
@@ -947,17 +921,14 @@ fusion or reproduce the former fall-through defect.
   derived from the canonical `rxops.h` flow/flags. A non-classified state also
   forces the returned barrier bit.
 
-The current inventories each have 650 entries: 591 source opcodes (585
-classified and six explicitly conservative process/redirect operations), 56
-reserved slots and three internal handlers. The 2026-09-18 audit retains its
-historical 660-slot result for that earlier source revision. Inventory sizes
-come from `test_rxop_metadata`; coverage is not inferred from an instruction name
-or format. The audit used the VM handlers between `START_OF_INSTRUCTIONS` and
-`END_OF_INSTRUCTIONS`, the assembler/compiler behavior described here, and
-focused semantic tests. The tests mechanically validate table alignment,
-operand-mask legality, flow/branch/call/implicit consistency, source coverage,
-reserved/internal treatment and fail-closed unknown queries; they do not claim
-to parse arbitrary C handler bodies formally.
+The current `RXAS 1.0` inventories each have 530 contiguous entries (`0..529`):
+527 source-accepted opcodes across the six `RxOpCapability` blocks and three
+internal handlers (`INULL`, `INTERRUPT`, `IUNKNOWN`), with zero `RESERVED_*`
+tombstones. Inventory sizes come from `test_rxop_metadata`; coverage is not
+inferred from an instruction name or format. The tests mechanically validate
+table alignment, operand-mask legality, flow/branch/call/implicit consistency,
+source coverage, internal-entry treatment and fail-closed unknown queries; they
+do not claim to parse arbitrary C handler bodies formally.
 
 RXAS optimisation routing is explicit in `assembler/rxas_flow_pass.c`. Every
 current rule family has one stable owner—local mechanical scan, immutable CFG,
@@ -1754,52 +1725,40 @@ or raise their name. The canonical signal property
 `RXOP_SIGNAL_PROP_STATIC_NAMES_TERMINAL` marks terminal `static_names`
 alternatives separately from an operand-selected requested event. Pure policy
 setters have normal/terminal continuations; bare BPON/BPOFF retain pending-bit
-behavior. SIGRET is retired with opcode 502 reserved; source and stale binaries
-are rejected. SIGCALLBR remains supported.
+behavior. SIGRET is retired; source and stale pre-`008` binaries are rejected.
+SIGCALLBR remains supported.
 
 Optimiser rule operands use lowercase `r` for a captured register. Uppercase
 `R`, `G`, and `A` match literal local/global/argument register numbers. The
 assembler uses this to express rules such as `inc r0 -> inc0` without adding
 mnemonic-specific C code to the optimiser engine.
 
-Legacy rules retain three inline operand pairs for source compatibility. New
-superinstruction rules select a variable-length operand-pattern side table;
-matching and output generation iterate the whole pattern, and captured values
-are stored in a dynamically grown map rather than ten fixed slots. The wide
-`cnop` regression exercises nine captured input and output operands through
-this path.
+Legacy rules retain three inline operand pairs for source compatibility.
+Variable-length rules select an operand-pattern side table; matching and output
+generation iterate the whole pattern, and captured values are stored in a
+dynamically grown map rather than ten fixed slots.
 
 Opcode arity is likewise defined by the complete format string rather than a
 three-operand ceiling. RXAS parsing, RXBIN writing and reading, disassembly,
 link relocation, VM decoding, metadata inspection, compiler emission, and the
-`rxc` `ASSEMBLE` path all iterate that declared operand sequence. The NR-09
-large-instruction batch uses forms up to eight operands; adding another arity
-does not require a new fixed-width transport structure.
+`rxc` `ASSEMBLE` path all iterate that declared operand sequence. Adding
+another arity does not require a new fixed-width transport structure. (The 34
+compound NR-09 superinstructions and the `parsewords3*`/`parsepos2` variants
+were retired in `ISA-1.0` in favor of RISC primitives such as `call1..call4`,
+`attrgeti/f/s`, `attrseti/f/s`, `substring`/`bslice`, and `parseplan`.)
 
-The NR-09 fused instructions are catalogued in
-`docs/reference/rxas/instructions/12-large-instructions.md`. They preserve the
-ordered state changes and signals of their component sequence, including an
-intermediate write where that write is part of the public instruction contract.
-Compiler-owned rewrites may instead choose a result-only form when the removed
-temporary has no source-level observation.
+`parseplan` (catalogued in `docs/reference/rxas/instructions/06-strings-and-characters.md`)
+carries a compiler-generated versioned descriptor in an ordinary
+string-constant operand without adding any RXBIN section or relocation form.
 
-The NR-14 frozen-PARSE instructions are catalogued on the same reference page.
-`parsewords3`, `parsepos2`, and `parsewords3d` encode complete exact plans in
-their opcode identities; `parseplan` carries a compiler-generated versioned
-descriptor in an ordinary string-constant operand. RXBIN 007 writers set
-`RXBIN007_FEATURE_FROZEN_PARSE` when any of the four opcodes is present. Readers
-reject an image that uses one without that feature bit, and older readers reject
-the unknown feature bit, so a provisional image cannot be silently decoded with
-different semantics. The descriptor adds no RXBIN section or relocation form.
-
-The NR-15 native-stem family is catalogued under arrays, attributes,
-references, and objects. `steminit`, `stemget`, `stemset`, `stemreset`,
-`stemget2`, `stemset2`, `stemsize`, `stemkeyat`, and `stemvalueat` use ordinary
-register operands and set `RXBIN007_FEATURE_NATIVE_STEM`. The feature declares
-the instruction contract only: the receiver's private hash-table bytes remain
-ordinary process-local VM value state and are never serialized as an RXBIN
-section. Two-segment forms stream `left || "." || right` during lookup and
-materialize a canonical key only for a proved new insertion.
+The native-stem family is catalogued under arrays, attributes, references, and
+objects (`08-arrays-attributes-references-and-objects.md`). `steminit`,
+`stemget`, `stemset`, `stemreset`, `stemget2`, `stemset2`, `stemsize`,
+`stemkeyat`, and `stemvalueat` use ordinary register operands; the receiver's
+private hash-table bytes remain ordinary process-local VM value state and are
+never serialized as an RXBIN section. Two-segment forms stream
+`left || "." || right` during lookup and materialize a canonical key only for a
+proved new insertion.
 
 `typeof`, `istype`, and `checktype` are object-contract operations. Compiler
 generated code uses them for object casts/tests/introspection; scalar
@@ -1876,13 +1835,13 @@ a negative unsupported status instead of reconnecting behind the caller.
 Both TLS instructions are present in all builds. When no TLS backend is
 compiled in, they record a negative socket status; `sockstarttls` also returns
 that code in `rRc`. Backends are selected at CMake configure time. Fresh builds
-default to `CREXX_ENABLE_TLS=NETWORK` on Apple platforms,
-`CREXX_ENABLE_TLS=OPENSSL` on non-Windows Unix-like platforms, and
-`CREXX_ENABLE_TLS=SCHANNEL` on Windows. The Network backend uses
-Network.framework, Security.framework, CoreFoundation.framework, and the system
-trust store for `sockconnecttls`. The OpenSSL backend supports both direct TLS
-connect and true STARTTLS. The SChannel backend uses Windows SChannel/SSPI and
-the Windows trust store, and supports both direct TLS connect and true STARTTLS.
+default to `CREXX_ENABLE_TLS=NETWORK` on Apple platforms (macOS and iOS),
+`CREXX_ENABLE_TLS=ANDROID` on Android (`javax.net.ssl.SSLSocket` via JNI with
+automatic worker `pthread` attachment and RFC 6125 `HTTPS` endpoint
+verification), `CREXX_ENABLE_TLS=OPENSSL` on non-Android/non-Windows Unix-like
+platforms, and `CREXX_ENABLE_TLS=SCHANNEL` on Windows. The Network and Android
+backends use the native OS trust store for `sockconnecttls`. The OpenSSL and
+SChannel backends support both direct TLS connect and true STARTTLS.
 
 ## 7. Core Channel Instructions
 
@@ -1912,13 +1871,10 @@ effects. Optimizers must not move, duplicate, fold or remove them. TRACE,
 debugger and profiler identity remains the canonical opcode. The handlers are
 outlined/cold under the current `profile-20` policy.
 
-Any image containing one of these opcodes requires
-`RXBIN007_FEATURE_CHANNELS` (`1 << 3`). RXAS emits it, RXLINK retains the
-validated union, and RXBIN readers reject either a channel opcode without the
-bit or an unsupported feature bit. `chanrelease` also requires
-`RXBIN007_FEATURE_CHANNEL_RELEASE` (`1 << 7`); its combined requirement is
-`0x88`. RXAS/RXDAS round trips preserve the six
-mnemonics and operand order.
+Under `RXBIN 008`, container-header `feature_flags` are retired; runtime
+capability advertisement (`__CREXX_VM_CAPS` / `__CREXX_VM_EXCLUDED_CAPS`) is
+owned by the executing VM profile (`rxvmcaps.h`), and RXAS/RXDAS round trips
+preserve the six mnemonics and operand order.
 
 Observation does not release request authority. `chanrelease` succeeds only
 after successful terminal observation, destroys the provider request, and
@@ -1943,7 +1899,7 @@ documents. The current implementation includes the complete value tree, typed
 task register images, provider-owned deadlines/scopes, Level B classes and
 Level G lowering over sealed task procedure, transferable receiver and
 `.taskwork` factory targets.
-Assembler `.task1`, `.task2` and `.task3` metadata carry an 80-byte binding;
+Assembler `.task` metadata (`META_TASK_TARGET` kinds 1, 2, and 3) carries an 80-byte binding;
 RXAS resolves its image, callable, signature and adapter identity and RXBIN
 validation rejects malformed or stale bindings. Raw
 channel/ticket integers are execution-local capabilities, not transferable

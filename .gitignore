@@ -52,8 +52,10 @@ Module.symvers
 Mkfile.old
 dkms.conf
 
-# CMAKE
+# CMAKE / local build & test output roots
 cmake-build*/
+/build/
+/output/
 CMakeLists.txt.user
 CMakeCache.txt
 CMakeFiles

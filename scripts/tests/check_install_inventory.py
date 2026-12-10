@@ -46,8 +46,10 @@ try:
                                  'rxfnsl-rxas-assemble.rxbin'}
             assert not any(Path(p).name.removesuffix('.exe') in research_products
                            for p in inventory), 'research tool installed in the production payload'
-            for command in ('crexx', 'rxc', 'rxc-c', 'rxas', 'rxlink', 'rxdas', 'rxvm', 'rxlang', 'rxbuild'):
+            for command in ('crexx', 'rxc', 'rxc-c', 'rxas', 'rxlink', 'rxdas', 'rxvm', 'rxforge', 'rxlean', 'rxlang', 'rxbuild'):
                 assert (prefix/'bin'/command).exists() or (prefix/'bin'/f'{command}.exe').exists(), command
+            for header in ('crexx_version.h', 'crexxsaa.h', 'rxvml.h', 'rxvalue.h', 'rxvmcaps.h', 'rxvm.h'):
+                assert (prefix/'include'/header).is_file(), header
             for module in ('library', 'classlib', 'classlib_native', 'rxfnsc', 'rxfnsg', 'rxfnsl', 'rxlanglib'):
                 assert (prefix/'bin'/f'{module}.rxbin').is_file(), module
             for module in args.expect_bytecode:

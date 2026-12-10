@@ -14,7 +14,7 @@ Compute logical conjunction of two integer truth values.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00b4` | `and rResult,rLeft,rRight` | Store `1` iff both operands are nonzero. |
+| `0x0088` | `and rResult,rLeft,rRight` | Store `1` iff both operands are nonzero. |
 
 ### Operands And Semantics
 
@@ -42,6 +42,45 @@ main() .locals=3
 
 `or`, `not`, `iand`.
 
+## `brflags`
+
+Branch when any selected readable status-flag bit is set on a register value.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x012f` | `brflags label,rValue,mask` | Branch to `label` if `(rValue.readable_flags & mask) != 0`. |
+
+### Operands And Semantics
+
+`mask` is converted to a 32-bit unsigned mask intersected with
+`RXFLAG_READABLE_MASK` (excluding the reserved sign bit). If any selected bit
+is set on `rValue`, control transfers to `label`; otherwise execution falls
+through. `rValue` and its flags remain unchanged.
+
+### Signals
+
+This instruction does not signal.
+
+### Example
+
+<!-- rxas-example name="integer-brflags" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=1
+    setflags r0,512
+    brflags matched,r0,512
+    ret
+matched:
+    ret
+```
+
+### Related
+
+`getflags`, `setflags`, `brt`, `brf`.
+
 ## `btof`
 
 Convert an in-place Boolean integer to floating point.
@@ -50,7 +89,7 @@ Convert an in-place Boolean integer to floating point.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e3` | `btof rValue` | Set the float payload to `0.0` or `1.0`. |
+| `0x00a7` | `btof rValue` | Set the float payload to `0.0` or `1.0`. |
 
 ### Operands And Semantics
 
@@ -86,7 +125,7 @@ Canonicalize an in-place Boolean integer.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e1` | `btoi rValue` | Replace any nonzero integer with `1`. |
+| `0x00a6` | `btoi rValue` | Replace any nonzero integer with `1`. |
 
 ### Operands And Semantics
 
@@ -121,7 +160,7 @@ Convert an in-place Boolean integer to its one-character string form.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e4` | `btos rValue` | Set the string payload to `"0"` or `"1"`. |
+| `0x00a8` | `btos rValue` | Set the string payload to `"0"` or `"1"`. |
 
 ### Operands And Semantics
 
@@ -149,31 +188,180 @@ main() .locals=1
 
 `btof`, `btoi`, `itos`.
 
-## `iadd`
+## `dec`
 
-Add two signed integers with overflow checking.
+Decrement a selected 64-bit integer payload in place.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x000f` | `iadd rResult,rLeft,rRight` | Add two register integers. |
-| `0x0010` | `iadd rResult,rLeft,integer` | Add a register integer and literal. |
+| `0x0018` | `dec rValue` | Subtract one from `rValue.int`. |
 
 ### Operands And Semantics
 
-The destination integer receives the mathematical sum when representable.
-Sources are unchanged; only the destination integer payload is written.
+Only `rValue`'s integer payload changes; unrelated payloads, attributes, type
+metadata, and flags remain intact.
 
-All `iadd`, `isub` and `imult` forms preserve the destination's other payloads,
-reference/native ownership, attributes, type metadata and flags, as `icopy`
+### Signals
+
+At minimum 64-bit signed `rxinteger`, writes the wrapped two's-complement result
+(`INT64_MAX`) and raises `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`,
+root default `HALT`).
+
+### Example
+
+<!-- rxas-example name="integer-dec" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=1
+    load r0,2
+    dec r0
+    ret
+```
+
+### Related
+
+`dec0`, `dec1`, `dec2`, `inc`, `isub`.
+
+## `dec0`
+
+Decrement `r0`'s integer payload using a compact operand-free opcode.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x001a` | `dec0` | Subtract one from `r0.int`. |
+
+### Operands And Semantics
+
+Only the integer payload of local register zero changes; the frame must provide
+that register.
+
+### Signals
+
+At minimum 64-bit signed `rxinteger`, writes the wrapped two's-complement result
+into `r0.int` and raises `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`,
+root default `HALT`).
+
+### Example
+
+<!-- rxas-example name="integer-dec0" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=1
+    load r0,1
+    dec0
+    ret
+```
+
+### Related
+
+`dec`, `dec1`, `dec2`, `inc0`.
+
+## `dec1`
+
+Decrement `r1`'s integer payload using a compact operand-free opcode.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x001c` | `dec1` | Subtract one from `r1.int`. |
+
+### Operands And Semantics
+
+Only the integer payload of local register one changes; the frame must provide
+that register.
+
+### Signals
+
+At minimum 64-bit signed `rxinteger`, writes the wrapped two's-complement result
+into `r1.int` and raises `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`,
+root default `HALT`).
+
+### Example
+
+<!-- rxas-example name="integer-dec1" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    load r1,1
+    dec1
+    ret
+```
+
+### Related
+
+`dec`, `dec0`, `dec2`, `inc1`.
+
+## `dec2`
+
+Decrement `r2`'s integer payload using a compact operand-free opcode.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x001e` | `dec2` | Subtract one from `r2.int`. |
+
+### Operands And Semantics
+
+Only the integer payload of local register two changes; the frame must provide
+that register.
+
+### Signals
+
+At minimum 64-bit signed `rxinteger`, writes the wrapped two's-complement result
+into `r2.int` and raises `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`,
+root default `HALT`).
+
+### Example
+
+<!-- rxas-example name="integer-dec2" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=3
+    load r2,1
+    dec2
+    ret
+```
+
+### Related
+
+`dec`, `dec0`, `dec1`, `inc2`.
+
+## `iadd`
+
+Add two 64-bit signed integers with wrapped overflow signaling.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x000a` | `iadd rResult,rLeft,rRight` | Add two register integers. |
+| `0x000b` | `iadd rResult,rLeft,integer` | Add a register integer and literal. |
+
+### Operands And Semantics
+
+The destination integer receives the 64-bit two's-complement sum. Sources are
+unchanged; only the destination integer payload is written.
+
+All `iadd`, `isub`, and `imult` forms preserve the destination's other payloads,
+reference/native ownership, attributes, type metadata, and flags, as `icopy`
 does. The destination may alias a source. Explicit value reset or retirement
 owns cleanup; these arithmetic component writes do not invoke it.
 
 ### Signals
 
-Raises `OVERFLOW_UNDERFLOW` when the signed result is outside `rxinteger`.
-On that path the destination is not replaced with a wrapped result.
+When the mathematical sum lies outside signed 64-bit `rxinteger`, `iadd` writes
+the wrapped 64-bit two's-complement sum to `rResult.int` and then raises
+`OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`, root default `HALT`).
 
 ### Example
 
@@ -199,8 +387,8 @@ Compute bitwise AND of two fixed-width integers.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a8` | `iand rResult,rLeft,rRight` | AND two register integers. |
-| `0x00a9` | `iand rResult,rLeft,integer` | AND a register integer and literal. |
+| `0x007c` | `iand rResult,rLeft,rRight` | AND two register integers. |
+| `0x007d` | `iand rResult,rLeft,integer` | AND a register integer and literal. |
 
 ### Operands And Semantics
 
@@ -235,11 +423,11 @@ Require an integer to lie within an inclusive lower/upper bound.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x01f7` | `ichkrng rValue,minimum,maximum` | Register value, literal bounds. |
-| `0x01f8` | `ichkrng rValue,minimum,rMaximum` | Register value, mixed bounds. |
-| `0x01f9` | `ichkrng rValue,rMinimum,rMaximum` | All values in registers. |
-| `0x01fa` | `ichkrng value,minimum,rMaximum` | Literal value/minimum, register maximum. |
-| `0x01fb` | `ichkrng value,rMinimum,rMaximum` | Literal value, register bounds. |
+| `0x0121` | `ichkrng rValue,minimum,maximum` | Register value, literal bounds. |
+| `0x0122` | `ichkrng rValue,minimum,rMaximum` | Register value, mixed bounds. |
+| `0x0123` | `ichkrng rValue,rMinimum,rMaximum` | All values in registers. |
+| `0x0124` | `ichkrng value,minimum,rMaximum` | Literal value/minimum, register maximum. |
+| `0x0125` | `ichkrng value,rMinimum,rMaximum` | Literal value, register bounds. |
 
 ### Operands And Semantics
 
@@ -265,7 +453,7 @@ main() .locals=1
 
 ### Related
 
-`igt`, `ilt`, `asserttype`.
+`igt`, `ilt`, `checktype`.
 
 ## `icopy`
 
@@ -275,7 +463,7 @@ Copy only an integer payload between registers.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0009` | `icopy rDestination,rSource` | Assign `rDestination.int = rSource.int`. |
+| `0x0006` | `icopy rDestination,rSource` | Assign `rDestination.int = rSource.int`. |
 
 ### Operands And Semantics
 
@@ -311,9 +499,9 @@ Divide signed integers with truncation toward zero.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0016` | `idiv rResult,rDividend,rDivisor` | Divide two register integers. |
-| `0x0017` | `idiv rResult,rDividend,divisor` | Use a literal divisor. |
-| `0x0018` | `idiv rResult,dividend,rDivisor` | Use a literal dividend. |
+| `0x0011` | `idiv rResult,rDividend,rDivisor` | Divide two register integers. |
+| `0x0012` | `idiv rResult,rDividend,divisor` | Use a literal divisor. |
+| `0x0013` | `idiv rResult,dividend,rDivisor` | Use a literal dividend. |
 
 ### Operands And Semantics
 
@@ -350,8 +538,8 @@ Compare signed integers for equality.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0064` | `ieq rResult,rLeft,rRight` | Compare two register integers. |
-| `0x0065` | `ieq rResult,rLeft,integer` | Compare with a literal. |
+| `0x003c` | `ieq rResult,rLeft,rRight` | Compare two register integers. |
+| `0x003d` | `ieq rResult,rLeft,integer` | Compare with a literal. |
 
 ### Operands And Semantics
 
@@ -386,9 +574,9 @@ Compare whether one signed integer is greater than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0068` | `igt rResult,rLeft,rRight` | Test register > register. |
-| `0x0069` | `igt rResult,rLeft,integer` | Test register > literal. |
-| `0x006a` | `igt rResult,integer,rRight` | Test literal > register. |
+| `0x0040` | `igt rResult,rLeft,rRight` | Test register > register. |
+| `0x0041` | `igt rResult,rLeft,integer` | Test register > literal. |
+| `0x0042` | `igt rResult,integer,rRight` | Test literal > register. |
 
 ### Operands And Semantics
 
@@ -423,7 +611,7 @@ Branch when one register integer is greater than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0157` | `igtbr label,rLeft,rRight` | Branch if `rLeft.int > rRight.int`. |
+| `0x00ef` | `igtbr label,rLeft,rRight` | Branch if `rLeft.int > rRight.int`. |
 
 ### Operands And Semantics
 
@@ -461,9 +649,9 @@ Compare whether one signed integer is greater than or equal to another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x006b` | `igte rResult,rLeft,rRight` | Test register >= register. |
-| `0x006c` | `igte rResult,rLeft,integer` | Test register >= literal. |
-| `0x006d` | `igte rResult,integer,rRight` | Test literal >= register. |
+| `0x0043` | `igte rResult,rLeft,rRight` | Test register >= register. |
+| `0x0044` | `igte rResult,rLeft,integer` | Test register >= literal. |
+| `0x0045` | `igte rResult,integer,rRight` | Test literal >= register. |
 
 ### Operands And Semantics
 
@@ -498,9 +686,9 @@ Compare whether one signed integer is less than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x006e` | `ilt rResult,rLeft,rRight` | Test register < register. |
-| `0x006f` | `ilt rResult,rLeft,integer` | Test register < literal. |
-| `0x0070` | `ilt rResult,integer,rRight` | Test literal < register. |
+| `0x0046` | `ilt rResult,rLeft,rRight` | Test register < register. |
+| `0x0047` | `ilt rResult,rLeft,integer` | Test register < literal. |
+| `0x0048` | `ilt rResult,integer,rRight` | Test literal < register. |
 
 ### Operands And Semantics
 
@@ -535,7 +723,7 @@ Branch when one register integer is less than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0158` | `iltbr label,rLeft,rRight` | Branch if `rLeft.int < rRight.int`. |
+| `0x00f0` | `iltbr label,rLeft,rRight` | Branch if `rLeft.int < rRight.int`. |
 
 ### Operands And Semantics
 
@@ -573,9 +761,9 @@ Compare whether one signed integer is less than or equal to another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0071` | `ilte rResult,rLeft,rRight` | Test register <= register. |
-| `0x0072` | `ilte rResult,rLeft,integer` | Test register <= literal. |
-| `0x0073` | `ilte rResult,integer,rRight` | Test literal <= register. |
+| `0x0049` | `ilte rResult,rLeft,rRight` | Test register <= register. |
+| `0x004a` | `ilte rResult,rLeft,integer` | Test register <= literal. |
+| `0x004b` | `ilte rResult,integer,rRight` | Test literal <= register. |
 
 ### Operands And Semantics
 
@@ -610,9 +798,9 @@ Compute the signed remainder paired with truncating integer division.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0019` | `imod rResult,rDividend,rDivisor` | Register remainder register. |
-| `0x001a` | `imod rResult,rDividend,divisor` | Literal divisor. |
-| `0x001b` | `imod rResult,dividend,rDivisor` | Literal dividend. |
+| `0x0014` | `imod rResult,rDividend,rDivisor` | Register remainder register. |
+| `0x0015` | `imod rResult,rDividend,divisor` | Literal divisor. |
+| `0x0016` | `imod rResult,dividend,rDivisor` | Literal dividend. |
 
 ### Operands And Semantics
 
@@ -643,25 +831,28 @@ main() .locals=2
 
 ## `imult`
 
-Multiply two signed integers with overflow checking.
+Multiply two 64-bit signed integers with wrapped overflow signaling.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0014` | `imult rResult,rLeft,rRight` | Multiply register integers. |
-| `0x0015` | `imult rResult,rLeft,integer` | Multiply by a literal. |
+| `0x000f` | `imult rResult,rLeft,rRight` | Multiply register integers. |
+| `0x0010` | `imult rResult,rLeft,integer` | Multiply by a literal. |
 
 ### Operands And Semantics
 
-The destination integer receives the product when representable. Source
+The destination integer receives the 64-bit two's-complement product. Source
 integers and every other destination component remain unchanged. Multiplication
 by one has the same value effects as `icopy`, including for a destination that
 also holds a reference or native payload.
 
 ### Signals
 
-Raises `OVERFLOW_UNDERFLOW` rather than storing a wrapped product.
+When the mathematical product lies outside signed 64-bit `rxinteger`, `imult`
+writes the wrapped 64-bit two's-complement product to `rResult.int` and then
+raises `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`, root default
+`HALT`).
 
 ### Example
 
@@ -687,7 +878,7 @@ Increment a selected register integer in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x001c` | `inc rValue` | Add one to `rValue.int`. |
+| `0x0017` | `inc rValue` | Add one to `rValue.int`. |
 
 ### Operands And Semantics
 
@@ -696,9 +887,9 @@ attributes, type metadata, and flags remain intact.
 
 ### Signals
 
-Raises `OVERFLOW_UNDERFLOW` at maximum `rxinteger` without wrapping or changing
-the prior integer payload. A skip or retry handler therefore observes the
-pre-increment value.
+At maximum 64-bit signed `rxinteger`, writes the wrapped two's-complement result
+(`INT64_MIN`) and raises `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`,
+root default `HALT`).
 
 ### Example
 
@@ -714,7 +905,7 @@ main() .locals=1
 
 ### Related
 
-`inc0`, `inc1`, `inc2`, `iadd`.
+`inc0`, `inc1`, `inc2`, `dec`, `iadd`.
 
 ## `inc0`
 
@@ -724,7 +915,7 @@ Increment local register `r0` without encoding an operand.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x001e` | `inc0` | Add one to `r0.int`. |
+| `0x0019` | `inc0` | Add one to `r0.int`. |
 
 ### Operands And Semantics
 
@@ -733,8 +924,9 @@ frame to provide register zero.
 
 ### Signals
 
-Raises `OVERFLOW_UNDERFLOW` at maximum `rxinteger`; the prior `r0.int` is
-preserved on that path.
+At maximum 64-bit signed `rxinteger`, writes the wrapped two's-complement result
+into `r0.int` and raises `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`,
+root default `HALT`).
 
 ### Example
 
@@ -750,7 +942,7 @@ main() .locals=1
 
 ### Related
 
-`inc`, `inc1`, `inc2`.
+`inc`, `inc1`, `inc2`, `dec0`.
 
 ## `inc1`
 
@@ -760,7 +952,7 @@ Increment local register `r1` without encoding an operand.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0020` | `inc1` | Add one to `r1.int`. |
+| `0x001b` | `inc1` | Add one to `r1.int`. |
 
 ### Operands And Semantics
 
@@ -768,8 +960,9 @@ Only `r1`'s integer payload changes. The frame must provide register one.
 
 ### Signals
 
-Raises `OVERFLOW_UNDERFLOW` at maximum `rxinteger`; the prior `r1.int` is
-preserved on that path.
+At maximum 64-bit signed `rxinteger`, writes the wrapped two's-complement result
+into `r1.int` and raises `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`,
+root default `HALT`).
 
 ### Example
 
@@ -785,7 +978,7 @@ main() .locals=2
 
 ### Related
 
-`inc`, `inc0`, `inc2`.
+`inc`, `inc0`, `inc2`, `dec1`.
 
 ## `inc2`
 
@@ -795,7 +988,7 @@ Increment local register `r2` without encoding an operand.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0022` | `inc2` | Add one to `r2.int`. |
+| `0x001d` | `inc2` | Add one to `r2.int`. |
 
 ### Operands And Semantics
 
@@ -803,8 +996,9 @@ Only `r2`'s integer payload changes. The frame must provide register two.
 
 ### Signals
 
-Raises `OVERFLOW_UNDERFLOW` at maximum `rxinteger`; the prior `r2.int` is
-preserved on that path.
+At maximum 64-bit signed `rxinteger`, writes the wrapped two's-complement result
+into `r2.int` and raises `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`,
+root default `HALT`).
 
 ### Example
 
@@ -820,7 +1014,7 @@ main() .locals=3
 
 ### Related
 
-`inc`, `inc0`, `inc1`.
+`inc`, `inc0`, `inc1`, `dec2`.
 
 ## `ine`
 
@@ -830,8 +1024,8 @@ Compare signed integers for inequality.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0066` | `ine rResult,rLeft,rRight` | Compare register integers. |
-| `0x0067` | `ine rResult,rLeft,integer` | Compare with a literal. |
+| `0x003e` | `ine rResult,rLeft,rRight` | Compare register integers. |
+| `0x003f` | `ine rResult,rLeft,integer` | Compare with a literal. |
 
 ### Operands And Semantics
 
@@ -866,8 +1060,8 @@ Invert every bit of an integer.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00b2` | `inot rResult,rValue` | Complement a register integer. |
-| `0x00b3` | `inot rResult,integer` | Complement a literal integer. |
+| `0x0086` | `inot rResult,rValue` | Complement a register integer. |
+| `0x0087` | `inot rResult,integer` | Complement a literal integer. |
 
 ### Operands And Semantics
 
@@ -901,8 +1095,8 @@ Compute bitwise OR of two integers.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00aa` | `ior rResult,rLeft,rRight` | OR register integers. |
-| `0x00ab` | `ior rResult,rLeft,integer` | OR with a literal. |
+| `0x007e` | `ior rResult,rLeft,rRight` | OR register integers. |
+| `0x007f` | `ior rResult,rLeft,integer` | OR with a literal. |
 
 ### Operands And Semantics
 
@@ -937,9 +1131,9 @@ Raise a signed integer base to an integer exponent with checked multiplication.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0153` | `ipow rResult,rBase,rExponent` | Register base and exponent. |
-| `0x0154` | `ipow rResult,rBase,exponent` | Literal exponent. |
-| `0x0155` | `ipow rResult,base,rExponent` | Literal base. |
+| `0x00ec` | `ipow rResult,rBase,rExponent` | Register base and exponent. |
+| `0x00ed` | `ipow rResult,rBase,exponent` | Literal exponent. |
+| `0x00ee` | `ipow rResult,base,rExponent` | Literal base. |
 
 ### Operands And Semantics
 
@@ -969,102 +1163,27 @@ main() .locals=2
 
 `imult`, `fpow`.
 
-## `irand`
-
-Generate a process-library pseudorandom integer, optionally reseeding first.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x01d0` | `irand rResult,rSeed` | Use a seed from a register. |
-| `0x01d1` | `irand rResult,seed` | Use a literal seed. |
-
-### Operands And Semantics
-
-A nonnegative seed reseeds the C library generator on every call. A negative
-seed leaves an established sequence alone; on the first such call it seeds from
-seconds since midnight. The destination is set to the next nonnegative `rand()`
-result; the seed register is unchanged.
-
-### Signals
-
-This instruction does not signal. The generator is global C-library state and
-is not specified as cryptographically secure or cross-platform reproducible.
-
-### Example
-
-<!-- rxas-example name="integer-irand" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    irand r0,1
-    ret
-```
-
-### Related
-
-`rxhash`.
-
-## `isex`
-
-Negate a signed integer in place.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0156` | `isex rValue` | Replace `rValue.int` with its additive inverse. |
-
-### Operands And Semantics
-
-Only the integer payload changes; all other payloads, attributes, type
-metadata, and flags remain intact.
-
-### Signals
-
-Raises `OVERFLOW_UNDERFLOW` for minimum `rxinteger`, whose positive counterpart
-is not representable. The value is not wrapped.
-
-### Example
-
-<!-- rxas-example name="integer-isex" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    load r0,5
-    isex r0
-    ret
-```
-
-### Related
-
-`isub`, `fsex`, `dsex`.
-
 ## `ishl`
 
-Shift a signed integer bit pattern left.
+Bitwise logical left shift of a 64-bit integer bit pattern.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ae` | `ishl rResult,rValue,rCount` | Register shift count. |
-| `0x00af` | `ishl rResult,rValue,count` | Literal shift count. |
+| `0x0082` | `ishl rResult,rValue,rCount` | Logical left shift by register count `0..63`. |
+| `0x0083` | `ishl rResult,rValue,count` | Logical left shift by literal count `0..63`. |
 
 ### Operands And Semantics
 
-The VM applies the host C signed-left-shift operator and writes only the
-destination integer payload. Sources are unchanged. Callers must provide a
-nonnegative count smaller than the `rxinteger` bit width and a value whose
-shifted result is representable.
+Shifts the 64-bit bit pattern of `rValue.int` logically left by `count` bits
+(filling low bits with zeros) and writes the resulting 64-bit pattern to
+`rResult.int`. Sources and other destination components are unchanged.
 
 ### Signals
 
-There is no bounds or overflow check and no VM signal for invalid shift input;
-out-of-domain counts or signed overflow have host-C undefined behavior.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the shift count is negative or `>= 64`.
 
 ### Example
 
@@ -1080,29 +1199,30 @@ main() .locals=2
 
 ### Related
 
-`ishr`, `imult`.
+`ishr`, `iand`, `ior`, `ixor`.
 
 ## `ishr`
 
-Shift a signed integer bit pattern right.
+Bitwise logical right shift of a 64-bit integer bit pattern.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00b0` | `ishr rResult,rValue,rCount` | Register shift count. |
-| `0x00b1` | `ishr rResult,rValue,count` | Literal shift count. |
+| `0x0084` | `ishr rResult,rValue,rCount` | Logical right shift by register count `0..63`. |
+| `0x0085` | `ishr rResult,rValue,count` | Logical right shift by literal count `0..63`. |
 
 ### Operands And Semantics
 
-The VM applies host C signed right shift and writes only the destination
-integer. Nonnegative values shift logically; negative-value fill behavior is
-the host compiler's signed-shift behavior. Sources remain unchanged.
+Shifts the 64-bit unsigned bit pattern of `rValue.int` logically right by
+`count` bits (filling high bits with zeros) and writes the resulting 64-bit
+integer to `rResult.int`. Sources and other destination components remain
+unchanged.
 
 ### Signals
 
-No count validation or signal is provided. Counts must be nonnegative and less
-than the `rxinteger` bit width; other counts have undefined host-C behavior.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the shift count is negative or `>= 64`.
 
 ### Example
 
@@ -1118,28 +1238,32 @@ main() .locals=2
 
 ### Related
 
-`ishl`, `idiv`.
+`ishl`, `iand`, `ior`, `ixor`.
 
 ## `isub`
 
-Subtract signed integers with overflow checking.
+Subtract two 64-bit signed integers with wrapped overflow signaling.
 
 ### Forms
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0011` | `isub rResult,rLeft,rRight` | Register minus register. |
-| `0x0012` | `isub rResult,rLeft,integer` | Register minus literal. |
-| `0x0013` | `isub rResult,integer,rRight` | Literal minus register. |
+| `0x000c` | `isub rResult,rLeft,rRight` | Register minus register. |
+| `0x000d` | `isub rResult,rLeft,integer` | Register minus literal. |
+| `0x000e` | `isub rResult,integer,rRight` | Literal minus register. |
 
 ### Operands And Semantics
 
-The destination receives the mathematical difference when representable. Only
-its integer payload changes; source registers remain unchanged.
+The destination integer receives the 64-bit two's-complement difference. Only
+its integer payload changes; source registers and other destination components
+remain unchanged.
 
 ### Signals
 
-Raises `OVERFLOW_UNDERFLOW` instead of writing a wrapped result.
+When the mathematical difference lies outside signed 64-bit `rxinteger`, `isub`
+writes the wrapped 64-bit two's-complement difference to `rResult.int` and then
+raises `OVERFLOW_UNDERFLOW` (`RXOP_SIGNAL_PHASE_AFTER_WRITES`, root default
+`HALT`).
 
 ### Example
 
@@ -1155,7 +1279,7 @@ main() .locals=2
 
 ### Related
 
-`iadd`, `isex`.
+`iadd`, `dec`, `imult`.
 
 ## `itob`
 
@@ -1165,7 +1289,7 @@ Canonicalize an integer payload as Boolean in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ea` | `itob rValue` | Replace zero with `0`, nonzero with `1`. |
+| `0x00ae` | `itob rValue` | Replace zero with `0`, nonzero with `1`. |
 
 ### Operands And Semantics
 
@@ -1201,8 +1325,8 @@ into a separate destination.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e7` | `itof rValue` | Assign `(double)rValue.int` to its float payload. |
-| `0x0127` | `itof rResult,rValue` | Copy `rValue.int` and its floating-point conversion into `rResult`. |
+| `0x00ab` | `itof rValue` | Assign `(double)rValue.int` to its float payload. |
+| `0x00c4` | `itof rResult,rValue` | Copy `rValue.int` and its floating-point conversion into `rResult`. |
 
 ### Operands And Semantics
 
@@ -1239,7 +1363,7 @@ Format an integer payload as a decimal string in the same register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e5` | `itos rValue` | Replace the string payload with the integer spelling. |
+| `0x00a9` | `itos rValue` | Replace the string payload with the integer spelling. |
 
 ### Operands And Semantics
 
@@ -1275,8 +1399,8 @@ Compute bitwise exclusive OR of two integers.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ac` | `ixor rResult,rLeft,rRight` | XOR register integers. |
-| `0x00ad` | `ixor rResult,rLeft,integer` | XOR with a literal. |
+| `0x0080` | `ixor rResult,rLeft,rRight` | XOR register integers. |
+| `0x0081` | `ixor rResult,rLeft,integer` | XOR with a literal. |
 
 ### Operands And Semantics
 
@@ -1311,7 +1435,7 @@ Compute logical negation of an integer truth value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00b6` | `not rResult,rValue` | Store `1` for zero, otherwise `0`. |
+| `0x008a` | `not rResult,rValue` | Store `1` for zero, otherwise `0`. |
 
 ### Operands And Semantics
 
@@ -1346,7 +1470,7 @@ Compute logical disjunction of two integer truth values.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00b5` | `or rResult,rLeft,rRight` | Store `1` iff either operand is nonzero. |
+| `0x0089` | `or rResult,rLeft,rRight` | Store `1` iff either operand is nonzero. |
 
 ### Operands And Semantics
 
@@ -1382,9 +1506,9 @@ Perform loose REXX equality comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0233` | `req rResult,rLeft,rRight` | Compare register strings. |
-| `0x0234` | `req rResult,rLeft,"right"` | Compare register with constant. |
-| `0x0235` | `req rResult,"left",rRight` | Compare constant with register. |
+| `0x0142` | `req rResult,rLeft,rRight` | Compare register strings. |
+| `0x0143` | `req rResult,rLeft,"right"` | Compare register with constant. |
+| `0x0144` | `req rResult,"left",rRight` | Compare constant with register. |
 
 ### Operands And Semantics
 
@@ -1421,9 +1545,9 @@ Perform loose REXX greater-than comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0239` | `rgt rResult,rLeft,rRight` | Register strings. |
-| `0x023a` | `rgt rResult,rLeft,"right"` | Register and constant. |
-| `0x023b` | `rgt rResult,"left",rRight` | Constant and register. |
+| `0x0148` | `rgt rResult,rLeft,rRight` | Register strings. |
+| `0x0149` | `rgt rResult,rLeft,"right"` | Register and constant. |
+| `0x014a` | `rgt rResult,"left",rRight` | Constant and register. |
 
 ### Operands And Semantics
 
@@ -1459,9 +1583,9 @@ Perform loose REXX greater-than-or-equal comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x023c` | `rgte rResult,rLeft,rRight` | Register strings. |
-| `0x023d` | `rgte rResult,rLeft,"right"` | Register and constant. |
-| `0x023e` | `rgte rResult,"left",rRight` | Constant and register. |
+| `0x014b` | `rgte rResult,rLeft,rRight` | Register strings. |
+| `0x014c` | `rgte rResult,rLeft,"right"` | Register and constant. |
+| `0x014d` | `rgte rResult,"left",rRight` | Constant and register. |
 
 ### Operands And Semantics
 
@@ -1497,9 +1621,9 @@ Perform loose REXX less-than comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x023f` | `rlt rResult,rLeft,rRight` | Register strings. |
-| `0x0240` | `rlt rResult,rLeft,"right"` | Register and constant. |
-| `0x0241` | `rlt rResult,"left",rRight` | Constant and register. |
+| `0x014e` | `rlt rResult,rLeft,rRight` | Register strings. |
+| `0x014f` | `rlt rResult,rLeft,"right"` | Register and constant. |
+| `0x0150` | `rlt rResult,"left",rRight` | Constant and register. |
 
 ### Operands And Semantics
 
@@ -1535,9 +1659,9 @@ Perform loose REXX less-than-or-equal comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0242` | `rlte rResult,rLeft,rRight` | Register strings. |
-| `0x0243` | `rlte rResult,rLeft,"right"` | Register and constant. |
-| `0x0244` | `rlte rResult,"left",rRight` | Constant and register. |
+| `0x0151` | `rlte rResult,rLeft,rRight` | Register strings. |
+| `0x0152` | `rlte rResult,rLeft,"right"` | Register and constant. |
+| `0x0153` | `rlte rResult,"left",rRight` | Constant and register. |
 
 ### Operands And Semantics
 
@@ -1573,9 +1697,9 @@ Perform loose REXX inequality comparison.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0236` | `rne rResult,rLeft,rRight` | Compare register strings. |
-| `0x0237` | `rne rResult,rLeft,"right"` | Register and constant. |
-| `0x0238` | `rne rResult,"left",rRight` | Constant and register. |
+| `0x0145` | `rne rResult,rLeft,rRight` | Compare register strings. |
+| `0x0146` | `rne rResult,rLeft,"right"` | Register and constant. |
+| `0x0147` | `rne rResult,"left",rRight` | Constant and register. |
 
 ### Operands And Semantics
 
@@ -1611,8 +1735,8 @@ Compare strings for equality after trimming ASCII spaces at both ends.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0076` | `rseq rResult,rLeft,rRight` | Compare two register strings. |
-| `0x0077` | `rseq rResult,rLeft,"right"` | Compare register with constant. |
+| `0x004e` | `rseq rResult,rLeft,rRight` | Compare two register strings. |
+| `0x004f` | `rseq rResult,rLeft,"right"` | Compare register with constant. |
 
 ### Operands And Semantics
 
