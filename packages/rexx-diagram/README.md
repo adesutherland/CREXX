@@ -2623,12 +2623,16 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       local SDK contract. Native Checkout editing has been exercised on a real
       board. The registered app's insertion and metadata readback on a developer
       team remain open.
-      **File-based drawing verified for a single relationship.** The
+      **File-based drawing verified for the Shop publishing and Checkout views.** The
       [Shop publishing view](examples/astronomy-shop/shared/publish-event.diagram)
       exports two native rectangles and their labelled connector. Miro's Visio
       importer creates the board from that file. Moving Kafka reroutes the
-      imported arrow and preserves both named endpoints. The next file-based
-      check is the full branched Checkout view.
+      imported arrow and preserves both named endpoints. The
+      [branched Checkout view](examples/astronomy-shop/shared/checkout-paths-revised.diagram)
+      imports as four rectangles and three labelled connectors. Moving Order
+      publisher down to the Money arithmetic row reroutes its incoming arrow
+      from Order handler and its outgoing arrow to Kafka. The separate
+      Totals prices arrow stays in place.
     - **STEP12.3 · Board changes back to source, first slice implemented.**
       Translate moves and plain captions into a revision-bound view candidate.
       Review the diff, accept it with `view-edit` and redraw. Check that imports
