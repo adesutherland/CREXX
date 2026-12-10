@@ -390,6 +390,13 @@ Open the registered app from the toolbar on a disposable board, select
 python3 -m http.server 4173 --bind localhost --directory "$work/miro-app"
 ```
 
+If the installed app is missing from **Tools**, check the app frame on the
+board. Chrome can show `ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS` there
+even when the same localhost URL loads in its own tab. That error occurs
+before the app registers its toolbar button. An HTTPS host reachable by the
+board can serve the four runtime files (`index.html`, `panel.html`,
+`board.mjs` and `scene.json`) using the existing registration's App URL.
+
 Select **Collect review** and **Download JSON**. The app compares the seven
 original Miro item IDs in Checkout with their creation baselines and detects
 copied metadata, missing originals, reconnected arrows and unsupported edits.
