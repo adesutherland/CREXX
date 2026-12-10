@@ -165,14 +165,9 @@ zero byte into mutable binary memory. `bsets rBin,rOffset,"literal"` writes a
 string constant. The complete write, including the terminator, must fit in the
 existing binary length.
 
-## `sget`
-
-`sget rString,sConst,rOffset` extracts from a `STRING_CONST`, not from binary
-memory. `rOffset` is a byte offset into the UTF-8 string constant and must be a
-codepoint boundary. The current codepoint length of `rString` is the requested
-copy length. The VM scans that many codepoints, copies the exact bytes, sets the
-destination string byte length and codepoint count, and writes the safety NUL
-outside the logical value.
+When `rSrc` is a `BINARY` constant, `bgets` extracts zero-terminated UTF-8
+entries directly from an immutable binary table at byte offset `rOffset` without
+allocating or mutating a register buffer:
 
 \lstinputlisting[language=rxas]{../../examples/binary_text_fields.rxas}
 

@@ -1,4 +1,4 @@
-/* Binary text-field and string constant extraction example */
+/* Binary text-field read and write example */
 main() .locals=5
     load r1,0x
     load r2,16
@@ -9,8 +9,7 @@ main() .locals=5
     bgets r3,r1,r2
     say r3
 
-    load r4,"xxxxx"
     load r2,6
-    sget r4,"hello world",r2
+    bgets r4,0x68656c6c6f00776f726c6400,r2
     say r4
     ret

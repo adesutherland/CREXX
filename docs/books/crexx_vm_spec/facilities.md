@@ -29,7 +29,7 @@ form the basis of most compiler-generated code.
 The facility supports arithmetic operations, comparisons, sign manipulation,
 increment and decrement operations, and conversions between integer values and
 the other numeric representations supported by the virtual machine.
-Representative instructions include `iadd`, `isub`, `imul`, `idiv`, `isex`,
+Representative instructions include `iadd`, `isub`, `imult`, `idiv`,
 `inc`, and `dec`.
 
 Arithmetic operations perform the elementary mathematical functions on integer
@@ -49,7 +49,7 @@ than exact decimal representation.
 The facility supports arithmetic operations, comparisons, mathematical
 transformations, and conversions between floating-point values and the other
 numeric representations supported by the virtual machine. Representative
-instructions include `fadd`, `fsub`, `fmul`, `fdiv`, floating-point comparison
+instructions include `fadd`, `fsub`, `fmult`, `fdiv`, floating-point comparison
 operations, and the various conversion instructions.
 
 Unlike fixed-point arithmetic, floating-point operations may involve rounding,

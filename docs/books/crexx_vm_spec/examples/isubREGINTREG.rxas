@@ -1,0 +1,11 @@
+/* isub sign negation example */
+main()  .locals=2
+    say  "isub sign negation example:"
+    load r1,1       * load 1 into register 1
+    isub r1,0,r1    * negate sign (0 - r1)
+    itos r1         * integer to string for display
+    say  r1         * display the number, -1
+    isub r1,0,r1    * negate sign again
+    itos r1         * need to convert again
+    say  r1         * display the string, 1
+    ret             * return to caller

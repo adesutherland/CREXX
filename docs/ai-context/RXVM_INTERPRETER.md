@@ -1504,10 +1504,12 @@ The literal installer uses existing constant metrics; NUTF8 builds infer no
 UTF/count or normalization certificates. See the [RXAS attribute contract](RXAS_ASSEMBLER.md).
 
 Initialized typed class-field emission already supplies existing slots and
-needs no additional per-read check. Growing array indexing still uses
-`ATTRLINK` (minimum-extending 1-based link) when it must create a missing child; a trusted getter never
-performs that construction. Invalid trusted operands violate the instruction
-precondition; they do not introduce a resuming-handler edge in the catalogue.
+needs no additional per-access growth check. Growing array indexing emits
+`MINATTRS` explicitly before `ATTRLINK` or `ATTRSET*` when it must create
+missing children; neither `ATTRLINK` nor the typed getters/setters ever
+extend `num_attributes` implicitly. Out-of-bounds indexes violate the
+instruction precondition and raise an untrappable terminal `OUT_OF_RANGE`
+panic without introducing a resuming-handler edge in the catalogue.
 
 `status.all_type_flags` is a partitioned 32-bit status word stored as
 `uint32_t`. The masks live in `binutils/include/rxflags.h` so
@@ -1522,12 +1524,15 @@ compiler-emitted RXAS and VM code agree:
 - `0x80000000`: reserved
 
 The VM-private allocations cover UTF-8 validity, codepoint-count validity and
-object lifecycle. `SETTP`, `SETORTP`, and `LOADSETTP` cannot write that band.
-Trusted RXAS can explicitly assert language-owned normalization certificates;
-compiler ABI writes preserve them, and `SETTP reg,0` clears ordinary public
-flags while retaining protected language facts. `GETTP` and `GETANDTP` return
-readable flags. Unmasked `BRTPT` excludes VM-private and language metadata so
-neither cache changes legacy branch behavior.
+object lifecycle. `SETFLAGS` cannot write that band.
+Trusted RXAS can explicitly assert language-owned normalization certificates
+with two-operand `setflags reg,flags`; compiler ABI writes preserve them, and
+`setflags reg,0` clears ordinary public flags while retaining protected language
+facts. `GETFLAGS` (`getflags dst,src,mask`) returns selected readable flags
+intersected with `RXFLAG_READABLE_MASK`, and `BRFLAGS` (`brflags label,src,mask`)
+branches when any selected readable status bit is set; passing a public-band
+mask excludes VM-private and protected language metadata so neither cache
+changes public-flag branch checks.
 Status flag instructions still take normal `rxinteger` operands in RXAS/RXBIN;
 the VM applies only the low 32 bits when reading a flag mask.
 
@@ -1536,10 +1541,10 @@ system-programmer classes. VM-private, compiler call-ABI, protected-language,
 and all-readable views are read-only at source level. Library and user views are writable; a public
 write view covers library and user flags only, not compiler flags. Source-level
 flag-view writes replace only the selected masked band and must preserve all
-other status bits. The compiler emits `settpmask target,value,mask` for these
-writes; the VM applies `(old & ~mask) | (value & mask)` after restricting the
-mask to source-writable library/user bands. `.flags.language` observes the
-protected language band without granting ordinary source writes.
+other status bits. The compiler emits three-operand `setflags target,value,mask`
+for these writes; the VM applies `(old & ~mask) | (value & mask)` after
+restricting the mask to source-writable library/user bands. `.flags.language`
+observes the protected language band without granting ordinary source writes.
 
 Normalization certificates are independent positive bits for NFC, NFD, NFKC
 and NFKD. Shared logical string-length publication clears them, as do the

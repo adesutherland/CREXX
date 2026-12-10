@@ -17,11 +17,11 @@ main() .locals=7
    load r1,"w"
    .traceevent "L" 4 "R" "S" "r" 1 2 2 0 "" ""
    load r0,5
-   settp r1,768
-   settp r2,512
-   settp r3,512
-   settp r4,512
-   settp r5,512
+   setflags r1,768
+   setflags r2,512
+   setflags r3,512
+   setflags r4,512
+   setflags r5,512
    call r6,rxfnsb.date(),r0
    .traceevent "F" 4 "R" "S" "r" 6 2 2 0 "date" ""
    sconcat r6,"today is a",r6

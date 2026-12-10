@@ -1,0 +1,11 @@
+/* fsub sign negation example */
+main()  .locals=2
+    say  "fsub sign negation example:"
+    load r1,1.0     * load 1.0 into register 1
+    fsub r1,0.0,r1  * negate sign (0.0 - r1)
+    ftos r1         * float to string for display
+    say  r1         * display the string, -1
+    fsub r1,0.0,r1  * negate sign again
+    ftos r1         * need to convert again
+    say  r1         * display the string, 1
+    ret             * return to caller
