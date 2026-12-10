@@ -606,6 +606,13 @@ typedef struct rxvm_auto_backend_v3 {
 #define RXVM_JIT_AUTO_BACKEND_SYMBOL "rxvm_jit_get_auto_backend_v3"
 typedef const rxvm_auto_backend_v3 *(*rxvm_jit_get_auto_backend_fn)(void);
 
+#ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
+#ifdef _WIN32
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+#endif
 const rxvm_auto_backend_v3 *rxvm_jit_get_auto_backend_v3(void);
 int rxvm_jit_auto_backend_available(void);
 int rxvm_jit_auto_wasm32_available(void);

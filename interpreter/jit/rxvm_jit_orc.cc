@@ -40,7 +40,9 @@
 #include <utility>
 #include <vector>
 #include <sys/stat.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -107,14 +109,7 @@ void dump_object(llvm::StringRef path, llvm::StringRef bytes) {
 } // namespace
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
-#if defined(_WIN32)
-#define RXVM_JIT_EXPORT __declspec(dllexport)
-#else
-#define RXVM_JIT_EXPORT __attribute__((visibility("default")))
-#endif
-
-extern "C" RXVM_JIT_EXPORT
-const rxvm_auto_backend_v3 *rxvm_jit_get_auto_backend_v3(void) {
+extern "C" const rxvm_auto_backend_v3 *rxvm_jit_get_auto_backend_v3(void) {
     static const rxvm_auto_backend_v3 auto_api = {
         sizeof(rxvm_auto_layout),
         sizeof(rxvm_auto_batch),
