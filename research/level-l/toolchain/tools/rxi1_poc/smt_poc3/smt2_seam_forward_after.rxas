@@ -1,0 +1,8 @@
+* Only r0.int is live at return. Signed r1 > r2 selects r1, else zero.
+igtbr greater,r1,r2
+load r0,0
+br done
+greater:
+icopy r0,r1
+done:
+ret

@@ -1,0 +1,10 @@
+* With the default set to 1, the signed lower-bound test always selects ok.
+load r1,1
+ilt r2,r1,1
+brf ok,r2
+load r0,-1
+br done
+ok:
+icopy r0,r3
+done:
+ret

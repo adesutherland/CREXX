@@ -1,0 +1,3 @@
+* Only r0.int is live at return. It receives the incoming r3.int.
+icopy r0,r3
+ret

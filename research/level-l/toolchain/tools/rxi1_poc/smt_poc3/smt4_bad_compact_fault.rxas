@@ -1,0 +1,10 @@
+* Site one saves its result in r0.
+iand r3,r1,15
+ieq r4,r3,9
+ixor r0,r3,r4
+* Fault: the second site's comparison overwrites the still-live first result.
+iand r3,r2,7
+ilt r0,r3,3
+ixor r3,r3,r0
+ixor r0,r0,r3
+ret

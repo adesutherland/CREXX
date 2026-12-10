@@ -1,0 +1,10 @@
+* Site one saves its result in r0. Its r3 and r4 are then dead.
+iand r3,r1,15
+ieq r4,r3,9
+ixor r0,r3,r4
+* Site two uses a fresh pair. The first result stays live until the final XOR.
+iand r5,r2,7
+ilt r6,r5,3
+ixor r5,r5,r6
+ixor r0,r0,r5
+ret

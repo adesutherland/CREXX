@@ -1,0 +1,20 @@
+/*
+ * cREXX License (MIT)
+ *
+ * PoC-3 Metadata Completeness Fixture: verifies RXD8 META_PROVIDER (rec_kind=20)
+ * round-trip for both required (.provider, flags=1) and optional
+ * (.provider.optional, flags=0) provider declarations.
+ */
+.meta "ext.req_fn"=".provider" "rxfloat"
+.meta "ext.opt_fn"=".provider.optional" "rxstats"
+.globals=0
+
+main() .locals=3
+   numsci 18,1,1
+   load r0,"provider_ok"
+   call1 r1,rxfnsb.length(),r0
+   ret r1
+
+rxfnsb.length() .expose=rxfnsb.length
+ext.req_fn() .expose=ext.req_fn
+ext.opt_fn() .expose=ext.opt_fn

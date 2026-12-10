@@ -1,0 +1,54 @@
+/*
+ * cREXX License (MIT)
+ *
+ * PoC-3 Metadata Completeness Fixture: exercises RXG8 gkind=12 (resolvefactory)
+ * for both default (*: factory) and named (from_tag: factory) interface
+ * factories across modified (inlined length) and unmodified caller procedures.
+ */
+options levelb
+import rxfnsb
+
+main: procedure = .int
+  a = build_modified("alpha")
+  b = build_unmodified("bravo")
+  say "META_FACTORY|" || a.describe() || "|" || b.describe()
+  return 0
+
+build_modified: procedure = .poc3_widget
+  arg raw = .string
+  n = measure_len("item_" || raw)
+  w1 = .poc3_widget(raw)
+  w2 = .poc3_widget.from_tag(w1.describe() || ":" || (n as .string))
+  return w2
+
+measure_len: procedure = .int
+  arg s = .string
+  local_s = s
+  return length(local_s)
+
+build_unmodified: procedure = .poc3_widget
+  arg raw = .string
+  return .poc3_widget.from_tag(raw)
+
+poc3_widget: interface
+  *: factory
+    arg tag = .string
+  from_tag: factory
+    arg tag = .string
+  describe: method = .string
+
+poc3_box: class implements .poc3_widget
+  _tag = .string
+
+  *: factory
+    arg tag = .string
+    _tag = "def(" || tag || ")"
+    return
+
+  from_tag: factory
+    arg tag = .string
+    _tag = "named(" || tag || ")"
+    return
+
+  describe: method = .string
+    return _tag

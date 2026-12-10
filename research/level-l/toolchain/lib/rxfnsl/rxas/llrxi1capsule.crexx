@@ -930,7 +930,10 @@ service: class
   rxg8_operand_bytes: method = .binary
     arg rxg8_ref = reference .binary, gkind = .int, gid = .int
     rxg8 = .binary; ext = .int; str_sz = .int; type_cnt = .int; mem_cnt = .int
-    types_off = .int; mems_off = .int; noff = .int; nlen = .int; doff = .int; empty = .binary
+    param_cnt = .int; edge_cnt = .int; decl_cnt = .int; call_cnt = .int; disp_cnt = .int; fact_cnt = .int
+    types_off = .int; mems_off = .int; facts_off = .int; noff = .int; nlen = .int; doff = .int
+    iface_id = .int; mem_id = .int; iface_b = .binary; mname_b = .binary; mdesc_b = .binary
+    md_len = .int; bar1 = .int; bar2 = .int; rest_b = .binary; target_s = .string; empty = .binary
     rxg8 = dereference rxg8_ref
     ext = <blen>(rxg8)
     if ext < 48 | (<at..binary>(0, 4) rxg8) <> ('RXG8' as .binary) then return empty
@@ -951,7 +954,47 @@ service: class
       doff = <at..u32>(mems_off + gid * 32 + 4) rxg8
       return rxg8_string(reference rxg8, str_sz, doff)
     end
-    return ('factory#' || gid) as .binary
+    if gkind = 12 then do
+      param_cnt = <at..u32>(20) rxg8
+      edge_cnt = <at..u32>(24) rxg8
+      decl_cnt = <at..u32>(28) rxg8
+      call_cnt = <at..u32>(32) rxg8
+      disp_cnt = <at..u32>(36) rxg8
+      fact_cnt = <at..u32>(40) rxg8
+      facts_off = mems_off + mem_cnt * 32 + param_cnt * 8 + edge_cnt * 20 + decl_cnt * 20 + call_cnt * 40 + disp_cnt * 12
+      if gid < 0 | gid >= fact_cnt | facts_off + (gid + 1) * 16 > ext then return empty
+      iface_id = <at..u32>(facts_off + gid * 16) rxg8
+      mem_id = <at..u32>(facts_off + gid * 16 + 4) rxg8
+      if iface_id < 0 | iface_id >= type_cnt | types_off + (iface_id + 1) * 24 > ext then return empty
+      if mem_id < 0 | mem_id >= mem_cnt | mems_off + (mem_id + 1) * 32 > ext then return empty
+      iface_b = rxg8_string(reference rxg8, str_sz, <at..u32>(types_off + iface_id * 24) rxg8)
+      mname_b = rxg8_string(reference rxg8, str_sz, <at..u32>(mems_off + mem_id * 32) rxg8)
+      mdesc_b = rxg8_string(reference rxg8, str_sz, <at..u32>(mems_off + mem_id * 32 + 4) rxg8)
+      md_len = <blen>(mdesc_b)
+      if <blen>(iface_b) <= 0 | <blen>(mname_b) <= 0 | md_len < 8 then return empty
+      if (<at..binary>(0, 7) mdesc_b) <> ('rxsig1|' as .binary) then return empty
+      bar1 = 7
+      do while bar1 < md_len
+        if (<at..u8>(bar1) mdesc_b) = 124 then leave
+        bar1 = bar1 + 1
+      end
+      if bar1 >= md_len then return empty
+      bar2 = bar1 + 1
+      do while bar2 < md_len
+        if (<at..u8>(bar2) mdesc_b) = 124 then leave
+        bar2 = bar2 + 1
+      end
+      if bar2 >= md_len then return empty
+      rest_b = <at..binary>(bar1, md_len - bar1) mdesc_b
+      if <blen>(mname_b) = 1 & (<at..u8>(0) mname_b) = 42 then do
+        target_s = iface_b as .string
+      end
+      else do
+        target_s = (iface_b as .string) || '..' || (mname_b as .string)
+      end
+      return ('rxsig1|' || target_s || (rest_b as .string)) as .binary
+    end
+    return empty
 
   /** Count declared formal parameters in a META_FUNC args signature string. */
   count_sig_arity: method = .int

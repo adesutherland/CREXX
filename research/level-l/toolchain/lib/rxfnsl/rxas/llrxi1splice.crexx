@@ -401,6 +401,14 @@ service: class
     assembler bresize _reg_dec_state,sz
     return
 
+  /** Reset lazy capsule decode state across registered blobs for cold-reset scaling benchmarks. */
+  reset_decoded_cache: method = .void
+    e = .int
+    do e = 1 to _reg_count
+      <packed..int>(e) _reg_dec_state = 0
+    end
+    return
+
   /** Double and rehash the O(1) capsule registry when load factor reaches 50%. */
   rehash_registry: method = .void
     new_cap = .int; sz = .int; new_slots = .binary; mask = .int; e = .int; h = .int; slot = .int
@@ -490,13 +498,21 @@ service: class
   /** Look up or insert a constant (kind in {0..3,10..12}, raw_bytes) in caller constant table in O(1). */
   intern_const: method = .int
     arg ck = .int, cb = .binary, expose c_count = .int, expose c_kind_buf = .binary, expose c_off_buf = .binary, expose c_len_buf = .binary, expose c_data = .binary, expose c_data_len = .int, expose ch_cap = .int, expose ch_used = .int, expose ch_slots = .binary
-    norm_k = .int; new_cap = .int; sz = .int; new_slots = .binary; mask = .int
+    norm_k = .int; new_cap = .int; actual_used = .int; sz = .int; new_slots = .binary; mask = .int
     i = .int; ik = .int; ioff = .int; ilen = .int; ib = .binary; empty_ib = .binary; h = .int; slot = .int; cur = .int; bl = .int
     norm_k = ck
     if norm_k >= 10 then norm_k = 0
     if (ch_used + 1) * 2 >= ch_cap then do
+      actual_used = 0
+      do i = 0 to c_count - 1
+        ik = <packed..int>(i) c_kind_buf
+        if ik >= 0 & ik <= 3 then actual_used = actual_used + 1
+      end
       new_cap = ch_cap * 2
       if new_cap < 256 then new_cap = 256
+      do while new_cap <= (actual_used + 2) * 2
+        new_cap = new_cap * 2
+      end
       sz = new_cap * 8
       assembler bresize new_slots,sz
       mask = new_cap - 1
@@ -516,6 +532,7 @@ service: class
         end
       end
       ch_cap = new_cap
+      ch_used = actual_used
       ch_slots = new_slots
     end
 
@@ -551,11 +568,18 @@ service: class
   /** Look up or synthesize an imported procedure constant ID in O(1) via ph_slots hash table. */
   intern_proc: method = .int
     arg sym_name = .string, expose c_count = .int, expose c_kind_buf = .binary, expose c_off_buf = .binary, expose c_len_buf = .binary, expose proc_locals = .binary, expose proc_names = .string[], expose proc_exports = .string[], expose imp_list = .binary, expose imp_count = .int, expose ph_cap = .int, expose ph_used = .int, expose ph_slots = .binary
-    new_cap = .int; sz = .int; new_slots = .binary; mask = .int; i = .int; kstr = .string
+    new_cap = .int; actual_used = .int; sz = .int; new_slots = .binary; mask = .int; i = .int; kstr = .string
     h = .int; slot = .int; cur = .int
     if (ph_used + 1) * 2 >= ph_cap then do
+      actual_used = 0
+      do i = 0 to c_count - 1
+        if (<packed..int>(i) c_kind_buf) = 4 then actual_used = actual_used + 1
+      end
       new_cap = ph_cap * 2
       if new_cap < 256 then new_cap = 256
+      do while new_cap <= (actual_used + 2) * 2
+        new_cap = new_cap * 2
+      end
       sz = new_cap * 8
       assembler bresize new_slots,sz
       mask = new_cap - 1
@@ -574,6 +598,7 @@ service: class
         end
       end
       ph_cap = new_cap
+      ph_used = actual_used
       ph_slots = new_slots
     end
 
@@ -2451,6 +2476,7 @@ service: class
     mfunc_proc = .binary; mfunc_lines = .string[]; mfunc_count = .int
     mauto_syms = .string[]; mauto_arts = .string[]; mauto_count = .int
     sym_id = .int; opt_id = .int; type_id = .int; func_id = .int; args_id = .int; m_reg = .int
+    prov_id = .int; p_flags = .int
     sym_s = .string; opt_s = .string; type_s = .string; args_s = .string; m_s = .string
     cells = .binary; i = .int; j = .int; k = .int; p_idx = .int; nxt_start = .int
     sw = .int; ew = .int; wspan = .int; w = .int; op = .int; fbase = .int; ar = .int; spack = .int
@@ -2724,6 +2750,17 @@ service: class
           type_s = pool_str(type_id, reference c_off_buf, reference c_len_buf, reference c_data)
           args_s = pool_str(args_id, reference c_off_buf, reference c_len_buf, reference c_data)
           mod_hdr_len = buf_append_str(mod_hdr_buf, mod_hdr_len, '.meta ' || escape_rxas_string(sym_s) || '=' || escape_rxas_string(opt_s) || ' ' || escape_rxas_string(m_s) || ' ' || escape_rxas_string(type_s) || ' ' || escape_rxas_string(args_s) || ' .member' || nl)
+        end
+        else if rec_kind = 20 & rec_sz >= 28 then do
+          sym_id = <at..u32>(at + 16) rxd8; prov_id = <at..u32>(at + 20) rxd8; p_flags = <at..u32>(at + 24) rxd8
+          sym_s = pool_str(sym_id, reference c_off_buf, reference c_len_buf, reference c_data)
+          opt_s = pool_str(prov_id, reference c_off_buf, reference c_len_buf, reference c_data)
+          if (p_flags <and> 1) <> 0 then do
+            mod_hdr_len = buf_append_str(mod_hdr_buf, mod_hdr_len, '.meta ' || escape_rxas_string(sym_s) || '=".provider" ' || escape_rxas_string(opt_s) || nl)
+          end
+          else do
+            mod_hdr_len = buf_append_str(mod_hdr_buf, mod_hdr_len, '.meta ' || escape_rxas_string(sym_s) || '=".provider.optional" ' || escape_rxas_string(opt_s) || nl)
+          end
         end
         else if rec_kind = 21 & rec_sz >= 24 then do
           sym_id = <at..u32>(at + 16) rxd8; func_id = <at..u32>(at + 20) rxd8

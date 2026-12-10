@@ -1,0 +1,63 @@
+/*
+ * cREXX License (MIT)
+ *
+ * PoC-3 (RXI1-STEP03 / RXI1-AC04) Workload A:
+ * Clean cross-module RXAS hot loop (0 legacy I6 metadata, 500 x 800 = 400,000
+ * inner iterations) calling real Release rxfnsb.{length, c2d, pos(omitted ?start)}
+ * and data.stringarraylist.{§factory, init, add, set, get, size, contains}.
+ */
+.globals=0
+
+main() .locals=17
+   numsci 18,1,1
+   load r1,"alpha"
+   load r2,"beta"
+   load r3,"BETA2"
+   load r4,"Z"
+   load r5,"needle"
+   load r6,"haystack needle tail"
+   load r7,1
+   load r8,2
+   load r14,0
+   load r16,500
+outer_loop:
+   call r0,data.stringarraylist.§factory()
+   load r15,800
+hot_loop:
+   call1 r9,data.stringarraylist.init(),r0
+   call2 r9,data.stringarraylist.add(),r0,r1
+   call2 r9,data.stringarraylist.add(),r0,r2
+   call3 r9,data.stringarraylist.set(),r0,r8,r3
+   call2 r10,data.stringarraylist.get(),r0,r8
+   call1 r11,rxfnsb.length(),r10
+   iadd r14,r14,r11
+   call1 r11,data.stringarraylist.size(),r0
+   iadd r14,r14,r11
+   call2 r11,data.stringarraylist.contains(),r0,r3
+   iadd r14,r14,r11
+   call1 r11,rxfnsb.c2d(),r4
+   iadd r14,r14,r11
+   null r12
+   call3 r13,rxfnsb.pos(),r5,r6,r12
+   iadd r14,r14,r13
+   bct hot_loop,r15
+   bct outer_loop,r16
+   load r13,400000
+   itos r13
+   itos r14
+   sayx "BENCH_BIFS_OOP|iters="
+   sayx r13
+   sayx "|checksum="
+   say r14
+   ret 0
+
+rxfnsb.length() .expose=rxfnsb.length
+rxfnsb.c2d() .expose=rxfnsb.c2d
+rxfnsb.pos() .expose=rxfnsb.pos
+data.stringarraylist.§factory() .expose=data.stringarraylist.§factory
+data.stringarraylist.init() .expose=data.stringarraylist.init
+data.stringarraylist.add() .expose=data.stringarraylist.add
+data.stringarraylist.set() .expose=data.stringarraylist.set
+data.stringarraylist.get() .expose=data.stringarraylist.get
+data.stringarraylist.size() .expose=data.stringarraylist.size
+data.stringarraylist.contains() .expose=data.stringarraylist.contains
