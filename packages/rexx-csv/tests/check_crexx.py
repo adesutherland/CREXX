@@ -120,7 +120,7 @@ def run(command, directory, label, timeout=300):
     return output
 
 
-def inspect_shape(path):
+def inspect_shape(path, sdk_version):
     """Structural expectations, independent of temporary register numbers."""
     text = path.read_text(encoding="utf-8")
 
@@ -135,8 +135,17 @@ def inspect_shape(path):
     span = block("_csv_append_span()")
     field = block("§rexx_csv.csvdocument.field()")
     assert "bgetu8" in parse and "_csv_append_span()" in parse
-    assert "bcopy" in span and "bappend a1," in span
-    assert "attrlink" in field and "minattrs" in field
+    # Beta.3 uses BCOPY for a byte span. RXAS 1.0 uses explicit BSLICE.
+    if sdk_version == "crexx-1.0.0-beta.3":
+        slice_op = "bcopy"
+        field_ops = ("linkattr1", "minlinkattr1")
+    else:
+        slice_op = "bslice"
+        field_ops = ("attrlink", "minattrs")
+    assert re.search(rf"^\s*{slice_op}\s", span, re.MULTILINE), f"missing {slice_op} in _csv_append_span"
+    assert "bappend a1," in span, "span must append to the exposed target"
+    for opcode in field_ops:
+        assert re.search(rf"^\s*{opcode}\s", field, re.MULTILINE), f"missing {opcode} in csvdocument.field"
     assert not re.search(r"\bcopy\s+[^,\n]+,a1\b", field), "field access copied the table receiver"
     assert str(ROOT) not in text and str(path.parent) not in text, "host path leaked into emitted source"
 
@@ -150,7 +159,8 @@ def check(binary, modes, vms, work_root=None):
     cases = manifest["cases"]
     assert len(cases) == len({case["id"] for case in cases}), "duplicate fixture IDs"
     with tempfile.TemporaryDirectory(prefix="rexx-csv checks ", dir=work_root) as temp:
-        print(run([tool("rxc"), "-v"], Path(temp), "version").strip(), flush=True)
+        sdk_version = run([tool("rxc"), "-v"], Path(temp), "version").strip()
+        print(sdk_version, flush=True)
         for mode in modes:
             directory = Path(temp) / mode
             directory.mkdir()
@@ -163,7 +173,7 @@ def check(binary, modes, vms, work_root=None):
                 run([tool("rxc"), *flags, "-i", directory, "-o", module, module + ".crexx"],
                     directory, mode + " compile " + module)
                 if module == "rexx_csv" and mode == "opt":
-                    inspect_shape(directory / "rexx_csv.rxas")
+                    inspect_shape(directory / "rexx_csv.rxas", sdk_version)
                 run([tool("rxas"), *flags, module], directory, mode + " assemble " + module)
                 if module == "rexx_csv":
                     continue
