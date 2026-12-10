@@ -380,8 +380,10 @@ content before writing the bundle.
 From the package directory, reuse the Checkout drawing above and serve just
 its exported app directory. The included `app-manifest.yaml` supplies the
 local URL and the two board scopes for registration in a Miro developer team.
-Open the registered app from the toolbar on a disposable board, select
-**Insert diagram**, then move a shape or edit the caption of an attached arrow.
+Open the registered app from the toolbar on a fresh board and select
+**Insert diagram**. Use **Zoom and navigation → Fit to screen** to see the
+whole drawing. Collect a review before editing to check for an empty diff.
+Then move a shape or edit the caption of an attached arrow.
 [Miro Web SDK setup](https://developers.miro.com/docs/build-your-first-hello-world-app) ·
 [App manifest](https://developers.miro.com/docs/app-manifest)
 
@@ -426,8 +428,11 @@ The first mapping covers movements and plain captions on original items.
 Changing a relationship endpoint, editing chart data or promoting a local
 rename into the shared model requires a separate decision. The local
 `rexx_diagram_miro` target exercises the CLI, an SDK stand-in and a real DSL
-redraw. A registered-app trial additionally exercises Miro's own normalization,
-item IDs and permissions.
+redraw. On a live developer-team board, moving Order publisher to the Money
+arithmetic row produces the [same one-field view edit](examples/astronomy-shop/shared/checkout-paths-miro.diagram).
+The SDK reports the displacement in points. Miro's straight connectors turn
+diagonal as the publisher moves. The DSL redraw uses the view's square routing
+and keeps the pricing arrow and caption in place.
 
 ## Reading the Astronomy Shop C4 views
 
@@ -2637,9 +2642,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
     - **STEP12.2 · Editable Miro graph export implemented.** Export resolved
       rectangles and directed connectors with their attachment fractions and
       captions. Check original item identities, moves and label edits in the
-      local SDK contract. Native Checkout editing has been exercised on a real
-      board. The registered app's insertion and metadata readback on a developer
-      team remain open.
+      local SDK contract. The registered app's insertion of four shapes and
+      three attached connectors, empty initial review and readback of a single
+      publisher move are verified on a live Miro developer-team board.
       **File-based drawing verified for the Shop publishing and Checkout views.** The
       [Shop publishing view](examples/astronomy-shop/shared/publish-event.diagram)
       exports two native rectangles and their labelled connector. Miro's Visio
@@ -2654,9 +2659,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       Translate moves and plain captions into a revision-bound view candidate.
       Review the diff, accept it with `view-edit` and redraw. Check that imports
       retain their original bytes and that stale, copied and reconnected items
-      cannot silently change a view. The file-based Checkout example also
-      verifies a single vertical pin change measured from the edited board's
-      PNG and a fresh layout with the pricing branch preserved. Chart data,
+      cannot silently change a view. Both the registered app and the file-based
+      Checkout trial reproduce the same vertical pin change and preserve the
+      pricing branch on a fresh layout. Chart data,
       structural edits and shared model changes remain open.
 
 Each implementation increment selects checks for its changed mechanism.
