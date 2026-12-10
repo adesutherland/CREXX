@@ -8,5 +8,10 @@
 For work with an existing delivery plan, link the assignment to its numbered
 step and keep acceptance criteria in that plan.
 
-Step 2 is waiting on RXForge's native ASan instrumentation repair,
-[SAN-QA-030](../../docs/SANITIZER-WORKLIST.md#san-qa-030--rxforge-native-standard-library-lacks-asan-instrumentation).
+For step 2, Adrian selected GitHub's Ubuntu 24.04 x64 runner for the remaining
+Linux memory gate after the local ARM64 syntax-highlighting driver timed out.
+All other local panel checks passed. The steward verifies the Linux-only
+`daily` workflow and normal publication workflows on the published `develop`
+commit and reports their outcomes on the original Hub task.
+The [sanitizer worklist](../../docs/SANITIZER-WORKLIST.md#san-qa-030--rxforge-native-standard-library-lacks-asan-instrumentation)
+owns the outstanding Forge qualification.

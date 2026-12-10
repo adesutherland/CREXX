@@ -68,9 +68,9 @@ unchanged replay and scheduling review if that broad QA gate is resumed.
 
 ## SAN-QA-030 — RXForge native standard library lacks ASan instrumentation
 
-**Open — repair landed on `develop`; pending Build Steward two-platform `daily` panel replay.**
-Owner: RXVM/RXForge native object generation. The Build Steward owns replaying
-the component-memory panel before publishing the RXVM integration.
+**Open.** The macOS ARM64 `daily` panel passed. The Build Steward owns the
+remaining Linux ASan/LSan qualification on GitHub's Ubuntu 24.04 x64 runner
+for the published `develop` commit, as agreed with Adrian on 10 December.
 
 On `aeca54333`, a clean macOS ARM64 Debug `daily` build with ASan reaches the
 native instrumentation audit and stops at `bin/librxstdlib_forge.a`. The archive
@@ -103,16 +103,18 @@ Repair evidence (`interpreter/jit/CMakeLists.txt`, `interpreter/jit/rxvm_jit_orc
   `rxvm_safety_panics_rxbvm` pass `4/4` (exercising `rxvme`, standalone `rxforge`,
   `rxforge --lean`, and `crexx --forge` native consumers under ASan).
 
-Close by verifying that the sanitizer build instruments native memory accesses
-in the emitted procedures, links and runs an ordinary native Forge consumer,
-and passes the existing native audit and bounded macOS/Linux `daily` panels.
-Retain ordinary native Forge execution as a control.
+On Linux ARM64, generated native objects carried the host ASan ABI guard and
+instrumented loads and stores. A standalone Forge executable matched the
+ordinary VM with leak detection enabled. The local `daily` panel reached a
+separate syntax-highlighting test whose driver terminates the instrumented
+parser after ten seconds. Closure requires the hosted Linux `daily` panel to
+pass with leak detection enabled during both preparation and execution.
 
 ## SAN-QA-031 — RXVM LLVM pass pipeline crosses mixed libc++ ASan container-annotation boundary
 
-**Open — repair landed on `develop`; pending Build Steward two-platform `daily` panel replay.**
-Owner: RXVM LLVM JIT/RXForge backend (`interpreter/jit/`). The Build Steward owns
-two-platform replay alongside `SAN-QA-030`.
+**Open.** The RXVM LLVM JIT/RXForge backend owns the repair. Focused Debug
+and Release controls and the macOS ARM64 `daily` panel passed with the repair.
+The Build Steward owns the same hosted Linux closure check as `SAN-QA-030`.
 
 - Reproducer & diagnostic (observed while qualifying `SAN-QA-030` on `0618b4f98`,
   macOS ARM64 AppleClang 21.0.0 Debug ASan with `-DCREXX_ENABLE_JIT=ON` linking
