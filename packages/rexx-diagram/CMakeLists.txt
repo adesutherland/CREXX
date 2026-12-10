@@ -9,6 +9,8 @@ set(REXX_DIAGRAM_AVOID_INCLUDE_DIR "" CACHE PATH "Adaptagrams cola include root"
 set(REXX_DIAGRAM_AVOID_LIBRARY "" CACHE FILEPATH "Prepared pinned libavoid archive")
 set(REXX_DIAGRAM_VPSC_LIBRARY "" CACHE FILEPATH "Prepared pinned libvpsc archive")
 set(REXX_DIAGRAM_TOOLS_DIR "${CMAKE_BINARY_DIR}/bin" CACHE PATH "Prepared owning cREXX tool/library directory")
+set(REXX_DIAGRAM_DSLSH_MODULE_DIR "" CACHE PATH "Optional DSLSH cREXX core modules built with the diagram SDK")
+set(REXX_DIAGRAM_DSLSH_PARSER_TESTER "" CACHE FILEPATH "Optional DSLSH parser_tester executable for the live edit check")
 get_filename_component(_diagram_tool_build "${REXX_DIAGRAM_TOOLS_DIR}/.." ABSOLUTE)
 set(REXX_DIAGRAM_VERSION_HEADER "${_diagram_tool_build}/generated/crexx_version.h"
     CACHE FILEPATH "Generated version header matching the prepared tools")
@@ -207,6 +209,9 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     add_custom_target(rexx_diagram_tools
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=tools -P "${_diagram_driver}"
         DEPENDS ${_diagram_consumer_dependencies} VERBATIM)
+    if(REXX_DIAGRAM_DSLSH_MODULE_DIR)
+        include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DiagramHighlight.cmake")
+    endif()
     add_custom_target(rexx_diagram_review
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=review -P "${_diagram_driver}"
         DEPENDS rexx_diagram_tools VERBATIM)

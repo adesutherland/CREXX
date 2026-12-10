@@ -10,6 +10,13 @@ os.environ.setdefault("DIAGRAM_UML_IMAGE_DIR", r"@CMAKE_CURRENT_BINARY_DIR@/slic
 if "CREXX_PROVIDER_PATH" not in os.environ:
     os.environ["CREXX_PROVIDER_PATH"] = r"@_review_provider_dir@"
 
+if "--syntaxhighlight" in sys.argv[1:] and set(sys.argv[1:]) <= {"-d", "--syntaxhighlight", "--stdio"}:
+    image = r"@CMAKE_CURRENT_BINARY_DIR@/highlight/diagram_highlight.rxbin"
+    if not r"@REXX_DIAGRAM_DSLSH_MODULE_DIR@" or not os.path.isfile(image):
+        sys.exit("Configure REXX_DIAGRAM_DSLSH_MODULE_DIR and build rexx_diagram_highlight.")
+    vm = os.environ["DIAGRAM_RXVM"]
+    os.execv(vm, [vm, "--no-autoload", image, "-a", *sys.argv[1:]])
+
 from diagram_tool import main
 
 sys.exit(main())

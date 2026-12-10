@@ -83,11 +83,14 @@ hidden detail must identify the underlying relationship IDs. A reader or LLM
 can then follow it into the detailed view. Moving a box is a view edit.
 Renaming Checkout in the model should reach every view that uses its name.
 
-**Implemented locally through placed DSL export.** The version 2 Level L reader,
-Rexx shared model and public tool cover the first seven approved capabilities.
+**All eight STEP10 items are implemented in the local macOS Debug component.**
+The version 2 Level L reader, Rexx shared model and public tool support named
+fields, shared views, model queries and placed DSL export.
 Generic graph views draw projections of shared facts. Strict notations can
 check a projection's mappings, and their standalone named sources draw through
-the existing notation renderers. The DSLSH editor trial remains open.
+the existing notation renderers. The optional DSLSH parser highlights a live
+v2 buffer and reports the same declaration errors and repairs as the CLI.
+[Run the Shop editor trial](examples/authoring.md#dslsh-highlighting-for-the-named-dsl) ·
 [Named-field authoring and replay](examples/authoring.md#named-fields-and-shared-models) ·
 [Shop overview](examples/astronomy-shop/shared/overview.diagram) ·
 [Checkout detail](examples/astronomy-shop/shared/detail.diagram) ·
@@ -2373,8 +2376,8 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    - **STEP09.4 — Done (local slice), palette reading (AC33–AC34).** Publish at 640 px, inspect each
      view for its reader's question and have an independent reader trace the
      architecture and interpret the charts.
-10. **STEP10 — DSL and shared-model revision (AC35).** STEP10.1–10.4 are
-    complete in the local macOS Debug component. STEP10.5 remains open.
+10. **STEP10 — DSL and shared-model revision (AC35).** STEP10.1–10.5 are
+    complete in the local macOS Debug component.
     - **STEP10.1 · Language, help and diagnostics, done locally (D10.1–2, D10.9).** Test
       v1 preservation, v2 field order, conversion and repair on a Shop view
       and a view with a semantic axis. Replay representative v1 palette files.
@@ -2389,9 +2392,12 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       the placed DSL and compare bounds, ports and paths with the published
       geometry at its declared precision. Reject a stale edit and name a
       forbidden edit on a semantic axis.
-    - **STEP10.5 · DSLSH compatibility trial, open (D10.10).** Exercise one real
-      editor-protocol edit and correction. Record supported behaviour and
-      any missing adapter capability before deciding wider integration.
+    - **STEP10.5 · DSLSH compatibility trial, done locally (D10.10).** Use the v2 Level L
+      token stream and Rexx field checks on DSLSH's live buffer. Project their
+      ranges into the DSLSH parser result. Exercise the Shop detail in one
+      parser-tester session, introduce a field typo and an unfinished quote,
+      then restore the source. Compare Unicode ranges, messages and suggested
+      field repair with the public CLI. Wider editor integration is separate.
 11. **STEP11 — Planned inspector and editing revision (AC36).** Use shared
     model and view IDs from STEP10 to scope findings, source edits and replay.
     Compare the agent’s selection, composition and final polish on unseen input.

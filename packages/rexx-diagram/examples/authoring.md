@@ -101,6 +101,42 @@ sequence order and other meaningful positions. Shared-model drawing and
 placement edits currently target generic graph views. A strict notation
 projection can be queried for its selections and checked for type mappings.
 
+## DSLSH highlighting for the named DSL
+
+The build-tree parser command is `crexx-diagram --syntaxhighlight`. It reads
+the current editor buffer over DSLSH's stdio protocol. The diagram Level L
+grammar supplies tokens and the same Rexx declaration checker that serves
+`crexx-diagram check FILE` supplies field diagnostics and suggested spellings.
+Use the CLI for the full check of imported models, relationships and layout.
+The editor protocol measures offsets in Unicode characters. CLI locations use
+one-based lines and columns with an exclusive end column.
+
+To enable the endpoint, point the diagram build at the four bytecode modules
+from DSLSH's `dslsh_crexx_core` target built with the matching cREXX SDK.
+Supply the DSLSH `parser_tester` executable to enable the live-edit check.
+From the already configured diagram package directory, run
+
+```sh
+cmake -S . -B cmake-build-debug \
+  -DREXX_DIAGRAM_DSLSH_MODULE_DIR="$DSLSH_BUILD/crexx/modules" \
+  -DREXX_DIAGRAM_DSLSH_PARSER_TESTER="$DSLSH_BUILD/tools/parser_tester"
+cmake --build cmake-build-debug --target rexx_diagram_dslsh_check
+```
+
+To build only the parser, select `rexx_diagram_highlight`. For a record of the
+Shop edits, run the checker directly with `--json` after building the trial.
+
+```sh
+python3 tests/check_dslsh.py "$DSLSH_BUILD/tools/parser_tester" \
+  cmake-build-debug/bin/crexx-diagram --json
+```
+
+The test opens a temporary copy of the Shop checkout detail and puts Unicode
+text before `x=111` on the publisher line. Insert an extra `x` and both tools
+identify the two characters of `xx` and suggest `x`. Undo that edit and the
+error clears. Removing the closing quote of the label marks the opening quote
+and leaves the next declaration highlighted. Restoring it clears the error.
+
 ## Source conventions
 
 - Save UTF-8 text with LF or CRLF endings. Write one declaration per line. All

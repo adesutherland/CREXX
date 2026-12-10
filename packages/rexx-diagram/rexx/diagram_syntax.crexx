@@ -1,6 +1,6 @@
 /** Validate the common v1 grammar and project accepted declarations for Rexx. */
 options levelb
-namespace diagram_syntax expose validate parse_file read_records declarations
+namespace diagram_syntax expose validate parse_file read_records source_records declarations
 import diagram_grammar
 import lllanguage
 import lllimits
@@ -85,11 +85,20 @@ read_records: procedure = .string[]
   arg path = .string, expose line_number = .int
   /* Close the file before decoding individual records, including invalid UTF-8. */
   bytes = readbinary(path)
+  starts = .int[]
+  return source_records(bytes, line_number, starts)
+
+/** Decode physical records and retain each start in the original byte buffer. */
+source_records: procedure = .string[]
+  arg bytes = .binary, expose line_number = .int, expose starts = .int[]
   lf = "0a"x as .binary
   total = binlength(bytes)
   source = .string[]
+  starts = .int[]
+  starts[line_number] = 0
   start = 1
   do while start <= total
+    starts[line_number] = start - 1
     next = binpos(lf, bytes, start)
     if next = 0 then next = total + 1
     count = next - start

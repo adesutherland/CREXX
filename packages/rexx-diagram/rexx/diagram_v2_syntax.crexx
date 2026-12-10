@@ -1,6 +1,6 @@
 /** Parse named records with Level L and validate their vocabulary in Rexx. */
 options levelb
-namespace diagram_v2_syntax expose parse_v2 source_document source_declaration source_diagnostic validate_declaration
+namespace diagram_v2_syntax expose parse_v2 parse_v2_buffer source_document source_declaration source_diagnostic validate_declaration valid_decimal
 import diagram_v2_grammar
 import diagram_v2_schema
 import diagram_syntax
@@ -23,28 +23,58 @@ parse_v2: procedure = .source_document
     call document.report(.source_diagnostic("SOURCE_READ", path, line, 1, 1, "", "UTF-8 source", "", problem.message()))
     return document
   end
+  source = ""x as .binary
+  newline = "0a"x as .binary
+  if records[0] <= 1024 then do
+    do line = 1 to records[0]
+      call binappend source, records[line] as .binary
+      call binappend source, newline
+    end
+  end
+  tokens = .llcore..stream
+  grammar = diagram_v2_grammar..language()
+  call parse_source document, records, source, grammar, tokens
+  return document
+
+/** Parse a UTF-8 editor buffer with the diagram v2 definition. Tokens and
+ * line starts use original byte offsets. A buffer without a final LF has
+ * one virtual LF at the end of the recognition stream. */
+parse_v2_buffer: procedure = .source_document
+  arg path = .string, source = .binary, grammar = .lllanguage..definition, ,
+    expose tokens = .llcore..stream, expose starts = .int[]
+  document = .source_document(path)
+  line = 1
+  records = diagram_syntax..source_records(source, line, starts)
+  call parse_source document, records, source, grammar, tokens
+  return document
+
+parse_source: procedure
+  arg expose document = .source_document, records = .string[], source = .binary, grammar = .lllanguage..definition, ,
+    expose tokens = .llcore..stream
+  path = document.path()
+  tokens = .llcore..stream.tokens(source)
   if records[0] > 1024 then do
     call document.report(.source_diagnostic("SOURCE_LIMIT", path, 1025, 1, 1, "", "at most 1024 lines", "", ,
       "diagram source exceeds 1024 lines"))
-    return document
-  end
-  source = ""x as .binary
-  newline = "0a"x as .binary
-  do line = 1 to records[0]
-    call binappend source, records[line] as .binary
-    call binappend source, newline
+    return
   end
   call document.set_source(records, source)
   limits = .lllimits..policy()
-  grammar = diagram_v2_grammar..language()
-  request = .lllanguage..request(grammar, source, limits)
+  newline = "0a"x as .binary
+  recognition = source
+  bytes = binlength(source)
+  if bytes > 0 then do
+    if binbyte(source, bytes) \= 10 then call binappend recognition, newline
+  end
+  request = .lllanguage..request(grammar, recognition, limits)
   status = request.parse()
+  tokens = request.tokens()
   if status = 0 then
-    call collect document, request.tokens(), 1
+    call collect document, tokens, 1
   else do
-    if binlength(source) > limits.limit("source.bytes") then do
+    if binlength(recognition) > limits.limit("source.bytes") then do
       call document.report(.source_diagnostic("SOURCE_LIMIT", path, 1, 1, 1, "", "at most 1 MiB", "", request.error()))
-      return document
+      return
     end
     /* Newline-delimited declarations are independent. Request the identical
      * grammar for damaged records, so recovery never accepts a partial row. */
@@ -59,35 +89,42 @@ parse_v2: procedure = .source_document
       call document.report(.source_diagnostic("SOURCE_LIMIT", path, 1, 1, 1, "", "bounded diagram source", "", request.error()))
   end
   call document.finish()
-  return document
+  return
 
 collect: procedure
   arg expose document = .source_document, tokens = .llcore..stream, line = .int
   bytes = tokens.source()
   start = 0
+  column = 1
   count = 0
   parts = .string[]
   columns = .int[]
   ends = .int[]
   do i = 0 to tokens.size() - 1
     offset = tokens.start(i)
-    length_bytes = tokens.finish(i + 1) - offset
-    token = binsubstr(bytes, offset + 1, length_bytes) as .string
+    finish = tokens.finish(i + 1)
+    token = binsubstr(bytes, offset + 1, finish - offset) as .string
     if token == "0a"x then do
       if count > 0 then call accept_record document, line, parts, columns, ends, count
       line = line + 1
-      start = offset + 1
+      start = finish
+      column = 1
       count = 0
       iterate
     end
+    column = column + length(binsubstr(bytes, start + 1, offset - start) as .string)
+    next_column = column + length(token)
+    start = finish
     if left(token, 2) == "//" then do
       if count > 0 then call document.set_trailing_comment(line, token)
-      iterate
     end
-    count = count + 1
-    parts[count] = token
-    columns[count] = 1 + length(binsubstr(bytes, start + 1, offset - start) as .string)
-    ends[count] = columns[count] + length(token)
+    else do
+      count = count + 1
+      parts[count] = token
+      columns[count] = column
+      ends[count] = next_column
+    end
+    column = next_column
   end
 
 accept_record: procedure
