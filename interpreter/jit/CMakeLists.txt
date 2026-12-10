@@ -191,3 +191,24 @@ else()
 endif()
 
 crexx_install_targets(rxvm_jit_orc)
+
+if(MINGW)
+    # The core package helper stages the GNU C++ runtime into the same bin directory.
+    # Resolve the LLVM module's additional imports after those DLLs are in place.
+    add_dependencies(rxvm_jit_orc crexx-provider-package)
+    get_filename_component(_mingw_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    set(_jit_dll_list "${CMAKE_CURRENT_BINARY_DIR}/jit-runtime-$<CONFIG>.txt")
+    add_custom_command(TARGET rxvm_jit_orc POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" "-Dbackend=$<TARGET_FILE:rxvm_jit_orc>"
+            "-Dcompiler_bin=${_mingw_bin}" "-Dllvm_bin=${LLVM_TOOLS_BINARY_DIR}"
+            "-Dobjdump=${CMAKE_OBJDUMP}" "-Dinventory=${_jit_dll_list}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/StageMinGWRuntime.cmake"
+        BYPRODUCTS "${_jit_dll_list}"
+        VERBATIM)
+    install(CODE "
+        file(STRINGS [[${_jit_dll_list}]] jit_runtime_dlls)
+        if(jit_runtime_dlls)
+            file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}/bin\"
+                TYPE FILE FILES \${jit_runtime_dlls})
+        endif()")
+endif()
