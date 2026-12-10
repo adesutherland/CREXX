@@ -10,6 +10,7 @@ add_library(decnumber STATIC
         decnumber/decContext.c
         mc_decimal_engine.c
 )
+target_link_libraries(decnumber PRIVATE platform)
 target_include_directories(decnumber PUBLIC decnumber)
 target_include_directories(decnumber PRIVATE
         ${CMAKE_SOURCE_DIR}/interpreter
