@@ -640,14 +640,21 @@ source_document: class
     declaration = .source_declaration
     keyword = .string
     legacy_graph = 0
+    palette_fields = 0
     shared_view = 0
     do i = 1 to _rows[0]
       declaration = _rows[i]
       keyword = declaration.keyword()
       if keyword == "layout" & declaration.field("mode") == "auto" then _automatic = 1
-      if _name == "graph" & palette_feature(declaration) then legacy_graph = 1
+      if _name == "graph" then do
+        if wordpos(keyword, "theme paint routing chart inside head trunk place above") > 0 then legacy_graph = 1
+        if palette_field_hint(declaration) then palette_fields = 1
+      end
       if _type == "diagram" & shared_feature(kind(), declaration) then shared_view = 1
     end
+    /* Both graph schemas accept these fields. Use the palette default only
+     * when declarations do not identify the document as a shared view. */
+    if palette_fields & \shared_view then legacy_graph = 1
     if shared_view then _route = "model"
     if legacy_graph then _route = "notation"
     axes = diagram_v2_schema..protected_axis(kind())
@@ -685,10 +692,9 @@ source_document: class
     end
     return
 
-palette_feature: procedure = .int
+palette_field_hint: procedure = .int
   arg row = .source_declaration
   keyword = row.keyword()
-  if wordpos(keyword, "theme paint routing chart inside head trunk place above") > 0 then return 1
   if keyword == "node" then return row.has("shape") | row.has("role")
   if keyword == "container" then return row.has("padding")
   if keyword == "port" then return row.has("fraction") | row.has("name")

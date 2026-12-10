@@ -500,7 +500,7 @@ def check_native_baseline(original, resolved):
         raise ValueError("native geometry contains model state that could not be reconstructed")
 
 
-def comparison(before, after):
+def comparison(before, after, *, view_edit=False):
     left, top = (min(before["bounds"][axis], after["bounds"][axis]) for axis in (0, 1))
     right, bottom = (max(before["bounds"][axis] + before["bounds"][axis + 2],
                          after["bounds"][axis] + after["bounds"][axis + 2]) for axis in (0, 1))
@@ -509,14 +509,17 @@ def comparison(before, after):
         "units": "pt", "bounds": [left, top, right - left, bottom - top],
         "spacing": {"before": before["connector_spacing"], "after": after["connector_spacing"]},
     }
-    for name, original, changed in zip(("objects", "ports", "edges"), old, new):
-        if original.keys() != changed.keys():
+    for name, original, revised in zip(("objects", "ports", "edges"), old, new):
+        if not view_edit and original.keys() != revised.keys():
             raise ValueError(f"branch changed stable {name} inventory")
         entries = []
         stable = {"objects": ("kind", "label", "owner"), "ports": (), "edges": ("kind", "source", "target")}[name]
-        for key, item in original.items():
-            current = changed[key]
-            if any(item[field] != current[field] for field in stable):
+        if view_edit:
+            stable = tuple(field for field in stable if field == "kind")
+        for key in original | revised:
+            item, current = original.get(key), revised.get(key)
+            retained = item is not None and current is not None
+            if retained and any(item[field] != current[field] for field in stable):
                 raise ValueError(f"{name} identifier {key!r} refers to different model objects")
             if name != "edges" and item == current:
                 continue
@@ -525,10 +528,12 @@ def comparison(before, after):
             else:
                 identity = {"id": key[1] if name == "objects" else key}
             entry = {**identity, "before": item, "after": current}
+            if not retained:
+                entry["change"] = "added" if item is None else "removed"
             if name == "edges":
-                entry["path_changed"] = item["path"] != current["path"]
-                entry["binding_changed"] = any(item.get(f"{role}_port") != current.get(f"{role}_port")
-                                               for role in ("source", "target"))
+                entry["path_changed"] = item["path"] != current["path"] if retained else None
+                entry["binding_changed"] = (any(item.get(field) != current.get(field) for field in EDGE[1:])
+                                            if retained else None)
                 entry["changed"] = item != current
             entries.append(entry)
         result[name] = entries
@@ -541,7 +546,7 @@ def svg_element(parent, name, attributes, content=None):
     return element
 
 
-def overlay(path, delta, current):
+def overlay(path, delta, current, *, view_edit=False):
     ET.register_namespace("", SVG[1:-1])
     left, top, diagram_width, height = delta["bounds"]
     width = max(diagram_width, 340)
@@ -549,9 +554,13 @@ def overlay(path, delta, current):
     svg = ET.Element(SVG + "svg", {"viewBox": f"{left} {top - heading} {width} {height + heading}",
                                   "width": f"{width}pt", "height": f"{height + heading}pt",
                                   "role": "img", "aria-labelledby": "overlay-title overlay-description"})
-    svg_element(svg, "title", {"id": "overlay-title"}, "Diagram branch comparison")
+    svg_element(svg, "title", {"id": "overlay-title"},
+                "Authored view comparison" if view_edit else "Diagram branch comparison")
+    description = ("Before geometry is blue and dashed. After geometry is orange. Unchanged routes are gray. "
+                   "See comparison.json for changed labels, bindings and other drawing state." if view_edit else
+                   "Baseline geometry is blue and dashed. Branch geometry is orange. Unchanged routes are gray.")
     svg_element(svg, "desc", {"id": "overlay-description"},
-                "Baseline geometry is blue and dashed. Branch geometry is orange. Unchanged routes are gray.")
+                description)
     svg_element(svg, "rect", {"x": left, "y": top - heading, "width": width, "height": height + heading,
                               "fill": "#ffffff"})
     colors = {"before": "#176084", "after": "#a04419", "unchanged": "#697686"}
@@ -565,23 +574,33 @@ def overlay(path, delta, current):
                                          "fill": color if head == "filled" else "none", "stroke": color})
     svg_element(svg, "text", {"x": left + 8, "y": top - 8, "fill": "#223344",
                               "font-family": "system-ui, sans-serif", "font-size": 12},
+                "Before dashed blue · After orange · Unchanged gray" if view_edit else
                 "Baseline dashed blue · Branch orange · Unchanged gray")
 
     objects, _, _ = inventory(current)
-    changes = {(item["before"]["kind"], item["id"]) for item in delta["objects"]}
+    changes = {(item["after"]["kind"], item["id"]): item for item in delta["objects"] if item["after"] is not None}
     for (_, object_id), state in objects.items():
-        is_changed = (state["kind"], object_id) in changes
-        svg_element(svg, "rect", {**select(state, RECT), "data-id": object_id, "data-stage": "after",
-                                  "data-kind": state["kind"],
-                                  "fill": "none", "stroke": colors["after"] if is_changed else "#a5adb6"})
+        change = changes.get((state["kind"], object_id))
+        box = svg_element(svg, "rect", {**select(state, RECT), "data-id": object_id, "data-stage": "after",
+                                        "data-kind": state["kind"],
+                                        "fill": "none", "stroke": colors["after"] if change else "#a5adb6"})
+        if change and change.get("change") == "added":
+            svg_element(box, "title", {}, f"Added {state['label']}")
     for entry in delta["objects"]:
-        svg_element(svg, "rect", {**select(entry["before"], RECT), "data-id": entry["id"], "data-stage": "before",
-                                  "data-kind": entry["before"]["kind"],
-                                  "fill": "none", "stroke": colors["before"], "stroke-dasharray": "4 3"})
+        state = entry["before"]
+        if state is None:
+            continue
+        box = svg_element(svg, "rect", {**select(state, RECT), "data-id": entry["id"], "data-stage": "before",
+                                        "data-kind": state["kind"], "fill": "none", "stroke": colors["before"],
+                                        "stroke-dasharray": "4 3"})
+        if entry.get("change") == "removed":
+            svg_element(box, "title", {}, f"Removed {state['label']}")
     for entry in delta["edges"]:
         states = ("before", "after") if entry["changed"] else ("unchanged",)
         for stage in states:
             state = entry["before" if stage == "before" else "after"]
+            if state is None:
+                continue
             attributes = {"d": path_string(state["path"]), "fill": "none", "stroke": colors[stage],
                           "stroke-width": 1.5, "data-id": entry["id"], "data-stage": stage,
                           "data-kind": state["kind"]}
@@ -592,15 +611,18 @@ def overlay(path, delta, current):
             if state["head"] != "none":
                 attributes["marker-end"] = f"url(#{stage}-{state['head']})"
             route = svg_element(svg, "path", attributes)
-            svg_element(route, "title", {}, f"{stage.capitalize()} {entry['id']}")
+            svg_element(route, "title", {}, f"{entry.get('change', stage).capitalize()} {entry['id']}")
     for entry in delta["ports"]:
         for stage in ("before", "after"):
-            x, y = entry[stage]["point"]
+            state = entry[stage]
+            if state is None:
+                continue
+            x, y = state["point"]
             marker = svg_element(svg, "circle", {"cx": x, "cy": y, "r": 5 if stage == "before" else 3,
                                                   "fill": "none" if stage == "before" else "#fff",
                                                   "stroke": colors[stage], "data-owner": entry["owner"],
                                                   "data-port": entry["port"], "data-stage": stage})
-            svg_element(marker, "title", {}, f"{stage.capitalize()} {entry['owner']}.{entry['port']}")
+            svg_element(marker, "title", {}, f"{entry.get('change', stage).capitalize()} {entry['owner']}.{entry['port']}")
     for state in objects.values():
         if state["kind"] != "box":
             svg_element(svg, "text", {"x": state["x"] + state["width"] / 2,
@@ -737,18 +759,18 @@ def replay(manifest, output, rxvm=None, replay_image=None):
     return render_request(parse_json(data), operations, output, rxvm, replay_image)
 
 
-def compare(before, after, output):
-    """Overlay two saved native geometry snapshots with matching stable identities."""
+def compare(before, after, output, *, view_edit=False):
+    """Overlay saved geometry snapshots, optionally allowing changes to the view inventory."""
     original, current = read_json(before), read_json(after)
     for geometry in (original, current):
         if (not isinstance(geometry, dict) or geometry.get("version") != 1
                 or geometry.get("units") != "pt" or geometry.get("orientation") != "x-right-y-down"):
             raise ValueError("comparison requires two native world-coordinate geometry snapshots")
     try:
-        delta = comparison(original, current)
+        delta = comparison(original, current, view_edit=view_edit)
         with stage_output(output) as (delivery, _):
             write_json(delivery / "comparison.json", delta)
-            overlay(delivery / "comparison.svg", delta, current)
+            overlay(delivery / "comparison.svg", delta, current, view_edit=view_edit)
     except (AttributeError, IndexError, KeyError, TypeError) as error:
         raise ValueError(f"invalid geometry for comparison: {error}") from error
     return {"comparison": str(Path(output) / "comparison.json"), "overlay": str(Path(output) / "comparison.svg")}
@@ -767,6 +789,8 @@ def bind(subparsers):
             parser.add_argument("before", type=Path)
             parser.add_argument("after", type=Path)
             parser.add_argument("output", type=Path)
+            parser.add_argument("--view-edit", action="store_true",
+                                help="Compare revisions of one authored view, including added and removed marks")
             parser.set_defaults(handler=run_cli, edit_command=command)
             continue
         parser.add_argument("source", type=Path, metavar="MANIFEST" if command == "replay" else "SOURCE")
@@ -780,7 +804,7 @@ def bind(subparsers):
 
 def run_cli(args):
     if args.edit_command == "compare":
-        return compare(args.before, args.after, args.output)
+        return compare(args.before, args.after, args.output, view_edit=args.view_edit)
     if args.edit_command == "branch":
         return branch(args.source, read_json(args.operations), args.output, args.rxvm, args.replay_image)
     action = replay if args.edit_command == "replay" else render

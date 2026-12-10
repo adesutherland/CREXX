@@ -1,0 +1,6 @@
+model 2 checkout-paths
+use "shop.model"
+// The Checkout component view identifies the separate price calculation branch.
+component money label="Money arithmetic" desc="Adds and scales prices"
+contains owns-money from=checkout to=money
+calls price from=handler to=money label="Totals prices"

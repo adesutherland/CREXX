@@ -60,6 +60,16 @@ show publisher another-field=2
     reordered = draw(tool, alternate, directory / "reordered")
     assert geometry["nodes"] == reordered["nodes"] and geometry["edges"] == reordered["edges"]
 
+    palette = directory / "palette.diagram"
+    palette.write_text("diagram 2 graph\nport publisher side=east fraction=0.3\n", encoding="utf-8")
+    missing, = invoke(tool, "check", palette, success=False)["diagnostics"]
+    assert (missing["code"], missing["expected"], missing["line"]) == ("MISSING_FIELD", "name=id", 2), missing
+
+    mixed = directory / "mixed.diagram"
+    mixed.write_text('diagram 2 graph\nhead emit type=filled\nuse "shop.model"\n', encoding="utf-8")
+    problem, = invoke(tool, "check", mixed, success=False)["diagnostics"]
+    assert (problem["code"], problem["token"], problem["line"]) == ("MIXED_GRAPH_SOURCE", "use", 3), problem
+
 
 def check_conversion(tool, directory):
     for index, name in enumerate(PALETTE):

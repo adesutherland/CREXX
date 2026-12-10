@@ -7,11 +7,13 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import xml.etree.ElementTree as ET
 
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 sys.path.insert(0, str(EXAMPLES))
+from diagram_edits import SVG
 from diagram_reading import Drawing, validate_profile
 
 
@@ -31,6 +33,10 @@ def command(tool, *args, error=False):
 
 def geometry(drawing):
     return json.loads(Path(drawing["geometry"]).read_text())
+
+
+def snapshot(root):
+    return {path: path.read_bytes() if path.is_file() else None for path in root.rglob("*")}
 
 
 def by_id(objects):
@@ -141,6 +147,93 @@ summary other-events from=publisher to=kafka type=edge label="Other events"
     assert wrong_kind[0]["code"] == "D10_VIEW_EVIDENCE_KIND", wrong_kind
 
 
+def check_view_comparison(tool, root, previous, current):
+    rejected = root / "strict-comparison"
+    error = command(tool, "compare", previous["geometry"], current["geometry"], rejected, error=True)
+    assert "branch changed stable objects inventory" in error["error"] and not rejected.exists(), error
+
+    for first, second, change, present, absent in ((previous, current, "added", "after", "before"),
+                                                   (current, previous, "removed", "before", "after")):
+        comparison = command(tool, "compare", first["geometry"], second["geometry"], root / change, "--view-edit")
+        delta = json.loads(Path(comparison["comparison"]).read_text(encoding="utf-8"))
+        objects, edges = by_id(delta["objects"]), by_id(delta["edges"])
+        port, = [entry for entry in delta["ports"] if (entry["owner"], entry["port"]) == ("publisher", "publisher")]
+        for entry in (objects["handler"], edges["dispatch"], port):
+            assert entry["change"] == change and entry[absent] is None and entry[present] is not None, entry
+        assert edges["dispatch"]["changed"] and edges["dispatch"]["path_changed"] is None, edges["dispatch"]
+        assert edges["dispatch"]["binding_changed"] is None, edges["dispatch"]
+        assert edges["emit"]["binding_changed"] and edges["emit"][present]["source_port"] == "publisher", edges["emit"]
+        assert objects["kafka"][absent]["label"] == "Kafka", objects["kafka"]
+        assert objects["kafka"][present]["label"] == "Order event log", objects["kafka"]
+
+        overlay = ET.parse(comparison["overlay"])
+        for tag, attribute, identifier in (("rect", "data-id", "handler"), ("path", "data-id", "dispatch"),
+                                           ("circle", "data-port", "publisher")):
+            mark, = [mark for mark in overlay.iter(SVG + tag) if mark.get(attribute) == identifier]
+            assert mark.get("data-stage") == present and mark.findtext(SVG + "title").startswith(change.capitalize())
+
+
+def guarded_view_edit(tool, root, detail):
+    source = detail.with_name("trial.diagram")
+    # The destination basename supplies the view ID, and its directory supplies the imports.
+    original = b"".join(line for line in detail.read_bytes().splitlines(keepends=True)
+                        if not line.startswith(b"view ") and line not in (b"show handler\n", b"show dispatch\n"))
+    source.write_bytes(original)
+    previous = command(tool, "draw", source, root / "trial-original")
+    assert by_id(geometry(previous)["edges"])["emit"]["label"] == "Publishes order"
+
+    proposals = root / "proposals"
+    proposals.mkdir()
+    candidate, revert, invalid = (proposals / name for name in ("edit.diagram", "revert.diagram", "invalid.diagram"))
+    added = ['show kafka label="Order event log"', 'show emit label="Sends the order to Kafka" from-port=publisher',
+             "show handler", "show dispatch", "port publisher side=east fraction=0.3"]
+    revised = original.replace(b"show kafka\nshow emit\n", ("\n".join(added) + "\n").encode("utf-8"))
+    candidate.write_bytes(revised)
+    revert.write_bytes(original)
+    invalid.write_bytes(revised + b"show missing-publisher\n")
+    other_view = proposals / "other-view.diagram"
+    other_view.write_bytes(revised.replace(b"diagram 2 graph\n", b"diagram 2 graph\nview other-view\n"))
+    invalid_utf8 = proposals / "encoding.diagram"
+    invalid_utf8.write_bytes(revised + b"// caf\xc3\xa9 \xff\n")
+
+    expected = snapshot(root)
+    accepted = command(tool, "view-edit", source, previous["placed"], candidate)
+    assert accepted["changed"] and accepted["view"] == source.stem, accepted
+    assert Path(accepted["source"]).resolve() == source.resolve(), accepted
+    assert accepted["revision"] == accepted["source_revision"], accepted
+    diff = accepted["diff"].splitlines()
+    assert [line for line in diff[2:] if line.startswith(("-", "+"))] == [
+        "-show kafka", "-show emit", *("+" + line for line in added)], diff
+    expected[source] = revised
+    assert snapshot(root) == expected
+
+    current = command(tool, "draw", source, root / "trial-updated")
+    assert current["source_revision"] == accepted["source_revision"] != previous["source_revision"]
+    edge = by_id(geometry(current)["edges"])["emit"]
+    assert (edge["source"], edge["target"], edge["label"]) == ("publisher", "kafka", "Sends the order to Kafka")
+    replay = command(tool, "placed-replay", current["placed"], root / "trial-replay")
+    assert replay["revision"] == current["revision"]
+    assert geometry(replay) == geometry(current)
+    check_view_comparison(tool, root, previous, current)
+
+    expected = snapshot(root)
+    stale, = command(tool, "view-edit", source, previous["placed"], revert, error=True)["diagnostics"]
+    assert stale["code"] == "D10_STALE_REVISION" and Path(stale["path"]).resolve() == source.resolve(), stale
+    assert snapshot(root) == expected
+    rejected, = command(tool, "view-edit", source, current["placed"], invalid, error=True)["diagnostics"]
+    assert rejected["code"] == "D10_UNKNOWN_SELECTION", rejected
+    check_source(rejected, invalid, "show", "missing-publisher")
+    assert snapshot(root) == expected
+    wrong_view, = command(tool, "view-edit", source, current["placed"], other_view, error=True)["diagnostics"]
+    assert wrong_view["code"] == "D10_VIEW_EDIT_IDENTITY", wrong_view
+    assert Path(wrong_view["path"]).resolve() == other_view.resolve(), wrong_view
+    assert snapshot(root) == expected
+    encoding, = command(tool, "view-edit", source, current["placed"], invalid_utf8, error=True)["diagnostics"]
+    assert (encoding["code"], Path(encoding["path"]).resolve(), encoding["line"], encoding["column"]) == (
+        "SOURCE_READ", invalid_utf8.resolve(), revised.count(b"\n") + 1, 9)
+    assert snapshot(root) == expected
+
+
 def graph(tool, root):
     directory = root / "inputs"
     shutil.copytree(EXAMPLES / "astronomy-shop/shared", directory)
@@ -165,6 +258,7 @@ def graph(tool, root):
     coarse_drawing = check_reading_inputs(coarse, {"edge-label:order-events"})
     detail_drawing = check_reading_inputs(drawing, {"edge-label:dispatch", "edge-label:emit"})
     view_evidence(tool, overview, detail, model, coarse_drawing, detail_drawing)
+    guarded_view_edit(tool, root, detail)
     assert Path(coarse["placed"]).is_file()
     assert command(tool, "check", Path(coarse["source"]))["syntax"] == "valid"
     replay = command(tool, "placed-replay", drawing["placed"], root / "replay")
@@ -206,7 +300,7 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory() as temp:
         graph(args.tool.resolve(), Path(temp))
-    print("Shared Shop views, query, view evidence, placement, replay and guarded source edits passed")
+    print("Shared Shop views, query, view evidence, placement, replay and guarded view edits passed")
 
 
 if __name__ == "__main__":

@@ -173,8 +173,14 @@ def authored_checks(work, vm):
     require(Path(recovered["svg"]).read_bytes() == Path(result["svg"]).read_bytes(),
             "authored rectangular graph and corner port round-trip from editable source")
 
+    native = render(result["geometry"], work / "native-corner", *vm)
+    require(Path(native["svg"]).read_bytes() == Path(result["svg"]).read_bytes(),
+            "current native geometry retains the authored side of the corner port")
+    legacy = read(result["geometry"])
+    by_id(legacy["nodes"])["inside"].pop("port_definitions")
+    missing_side = write(work / "legacy-corner.json", legacy)
     rejected = work / "rejected-native-corner"
-    require_rejected(lambda: render(result["geometry"], rejected, *vm), "cannot recover the side", rejected)
+    require_rejected(lambda: render(missing_side, rejected, *vm), "cannot recover the side", rejected)
     authored["constraints"] = [{"id": "alien", "kind": "undeclared"}]
     invalid = write(work / "invalid-authored.json", authored)
     rejected = work / "rejected-constraint"

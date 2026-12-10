@@ -19,6 +19,15 @@ that makes it. Follow the returned mark IDs into the drawing at publication
 width. After drawing, inspect `diagram.placed` for actual
 positions and authored requests. Use `place-edit` with that drawing to nudge
 or adopt an axis in the view, then redraw and compare at the same width.
+For an edit to the authored shared graph, keep the starting view and drawing.
+Edit a separate copy of the view DSL. Submit it with
+`crexx-diagram view-edit SOURCE BEFORE/diagram.placed CANDIDATE`, read the
+source diff, then draw SOURCE into a new output directory. A rejected edit
+preserves SOURCE. Use `placed-replay` to recover a prior drawing, and the
+saved `inputs/` to recover its authored sources.
+For two authored versions of the same view, use
+`compare BEFORE/diagram.json AFTER/diagram.json OUT --view-edit` to see
+changed, added and removed marks.
 
 **Choose the composition.** Read the unannotated drawing at its intended size. Answer the main question, then trace a plausible competing route, or check a second item, category or value. Use the brief to decide what deserves space. If the hierarchy is unclear, try a different arrangement and keep the source of the one that best serves the reader.
 

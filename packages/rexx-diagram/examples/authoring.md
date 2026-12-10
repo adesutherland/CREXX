@@ -125,6 +125,40 @@ sequence order and other meaningful positions. Shared-model drawing and
 placement edits currently target generic graph views. A strict notation
 projection can be queried for its selections and checked for type mappings.
 
+### Trying a shared-view source edit
+
+Use `view-edit SOURCE PLACED CANDIDATE` when the edit changes what a reader
+sees, such as a selection, local label or port. Start from a drawing of
+SOURCE and edit a separate UTF-8 copy. The command interprets relative
+imports from SOURCE's directory and checks the candidate as the same named
+view. It resolves the DSL and runs layout before replacing the view file.
+Its JSON result includes the source diff. If the edit is rejected, the
+diagnostic identifies the problem and the working view and earlier drawing
+remain available.
+
+The Shop checkout-paths example adds the pricing branch from the
+[Checkout component diagram](astronomy-shop/c4-component.diagram). A maintainer
+can trace the publication route and check who receives the separate pricing
+call. From the package directory, with the configured `tool` and `shop`
+variables above, run the comparison in a temporary working copy.
+
+```sh
+work=$(mktemp -d)
+cp -R "$shop" "$work/shop"
+source_view="$work/shop/checkout-paths.diagram"
+"$tool" draw "$source_view" "$work/before"
+"$tool" view-edit "$source_view" "$work/before/diagram.placed" "$shop/checkout-paths-revised.diagram"
+"$tool" draw "$source_view" "$work/after"
+"$tool" compare "$work/before/diagram.json" "$work/after/diagram.json" "$work/diff" --view-edit
+"$tool" placed-replay "$work/before/diagram.placed" "$work/recovered"
+```
+
+Review both SVGs at the same width with the same reading profile. With
+`--view-edit`, the comparison follows mark IDs through local label changes
+and shows ports or other marks added or removed by the edit. The placed
+file reproduces the measured drawing. The `inputs/` directory beside it
+contains the version of the view and model that produced it.
+
 ## DSLSH highlighting for the named DSL
 
 The build-tree parser command is `crexx-diagram --syntaxhighlight`. It reads

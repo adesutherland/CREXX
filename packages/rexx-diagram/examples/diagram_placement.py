@@ -4,7 +4,9 @@ from copy import deepcopy
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
+from difflib import unified_diff
 from hashlib import sha256
+from io import StringIO
 import json
 import math
 import os
@@ -67,13 +69,20 @@ def digest(value):
     return sha256(canonical(value).encode("utf-8")).hexdigest()
 
 
+def source_hashes(projection, view, updated_source=None):
+    paths = {view, *(Path(path).resolve() for path in projection.get("sources", projection.get("dependencies", [])))}
+    return {path: sha256(updated_source if path == view and updated_source is not None
+                         else path.read_bytes()).hexdigest() for path in paths}
+
+
+def input_revision(view, hashes):
+    return digest(sorted((os.path.relpath(path, view.parent), checksum) for path, checksum in hashes.items()))
+
+
 def source_revision(projection, updated_source=None):
     """Bind a revision to exact source and import bytes, including comments."""
     view = Path(projection["source"]).resolve()
-    paths = {view, *(Path(path).resolve() for path in projection.get("sources", projection.get("dependencies", [])))}
-    return digest(sorted((os.path.relpath(path, view.parent),
-                          sha256(updated_source if path == view and updated_source is not None
-                                 else path.read_bytes()).hexdigest()) for path in paths))
+    return input_revision(view, source_hashes(projection, view, updated_source))
 
 
 def verified_source_revision(projection):
@@ -555,23 +564,109 @@ def source_edit_lock(source):
         os.close(descriptor)
 
 
-def edit(projection, placed, *, op, id, revision=None, axes=AXES, dx=None, dy=None, pin=False,
-         validate_candidate=None, rxvm=None, replay_image=None):
-    """Apply a drawing-relative edit to one view, preserving other source text."""
+def edit_basis(projection, placed, identifier, revision=None):
     source = Path(projection["source"]).resolve()
     original = source.read_bytes()
     current = verified_source_revision(projection)
-    plan = render_plan(projection)
     ident, _settings, _preferences, geometry = read_placed(placed)
     if ident.get("source_revision") != current or any(ident.get(key) != value for key, value in view_identity(projection).items()):
-        raise PlacementError("D10_STALE_REVISION", origin(projection), id,
+        raise PlacementError("D10_STALE_REVISION", origin(projection), identifier,
                              f"The edit needs a drawing of current source revision {current}.",
                              current, "Draw the current view and retry with its placed file.")
     if revision is not None and revision != ident["revision"]:
         expected = ident["revision"]
-        raise PlacementError("D10_STALE_REVISION", origin(projection), id,
+        raise PlacementError("D10_STALE_REVISION", origin(projection), identifier,
                              f"The edit needs drawing revision {expected}.", expected,
                              "Use the revision of the supplied placed drawing.")
+    return source, original, current, geometry
+
+
+def install_edit(projection, source, original, current, contents, validate_candidate, *,
+                 identifier, candidate=None, rxvm=None, replay_image=None):
+    """Validate a sibling staging file and publish it only while its inputs are current."""
+    temporary = NamedTemporaryFile(dir=source.parent, prefix=".diagram-edit-", suffix=source.suffix, delete=False)
+    path = Path(temporary.name)
+    display = candidate or source
+    try:
+        with temporary:
+            temporary.write(contents)
+        try:
+            updated = validate_candidate(path)
+            if candidate is not None:
+                # An explicit view ID cannot start with a dot. A view named
+                # after the staging file therefore uses the filename default.
+                view = updated["view"]
+                if view == path.stem:
+                    view = source.name.rpartition(".")[0] or source.name
+                if view != projection["view"]:
+                    raise PlacementError("D10_VIEW_EDIT_IDENTITY", origin(updated), view,
+                                         f"The candidate must keep view ID {projection['view']!r}.",
+                                         projection["view"], "Keep the target view's existing ID.")
+            candidate_revision = verified_source_revision(updated)
+            revised_plan = render_plan(updated)
+            with TemporaryDirectory(prefix="crexx-diagram-edit-") as directory:
+                scratch = Path(directory)
+                after = solve(revised_plan, updated, "reflow", scratch, scratch, rxvm, replay_image)
+        except ValueError as error:
+            for entry in getattr(error, "diagnostics", []):
+                for span in (entry, *entry.get("related", ())):
+                    if isinstance(span, dict) and span.get("path") == str(path):
+                        span["path"] = str(display)
+                for key in ("message", "repair"):
+                    if key in entry:
+                        entry[key] = entry[key].replace(str(path), str(display))
+            if str(path) in str(error):
+                error.args = (str(error).replace(str(path), str(display)),)
+            raise
+        with source_edit_lock(source):
+            staged = Path(updated["source"]).resolve()
+            hashes = source_hashes(updated, staged)
+            if (source.read_bytes() != original or source_revision(projection) != current
+                    or path.read_bytes() != contents or input_revision(staged, hashes) != candidate_revision):
+                raise PlacementError("D10_STALE_REVISION", origin(projection), identifier,
+                                     "A source file changed while validating the edit.", current,
+                                     "Draw the current view before applying another edit.")
+            hashes.pop(staged)
+            hashes[source] = sha256(contents).hexdigest()
+            next_revision = input_revision(source, hashes)
+            if contents != original:
+                path.chmod(stat.S_IMODE(source.stat().st_mode))
+                os.replace(path, source)
+    finally:
+        path.unlink(missing_ok=True)
+    return after, next_revision
+
+
+def replace_view(projection, placed, candidate, *, validate_candidate):
+    """Accept a complete authored replacement for this drawing's view."""
+    identifier = projection["view"]
+    source, original, current, _geometry = edit_basis(projection, placed, identifier)
+    candidate = Path(candidate).resolve()
+    contents = candidate.read_bytes()
+    # Split only at physical LF boundaries, keeping CRLF and UTF-8 characters.
+    before_lines = StringIO(original.decode("utf-8")).readlines()
+    try:
+        after_lines = StringIO(contents.decode("utf-8")).readlines()
+    except UnicodeDecodeError as error:
+        prefix = contents[:error.start].decode("utf-8")
+        column = len(prefix.rsplit("\n", 1)[-1]) + 1
+        span = {"path": str(candidate), "line": prefix.count("\n") + 1, "column": column, "end_column": column}
+        raise PlacementError("SOURCE_READ", span, "", f"Invalid UTF-8 at byte {error.start + 1}.",
+                             "UTF-8 source", "Save the candidate as UTF-8 and retry.") from error
+    diff = "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+                   for line in unified_diff(before_lines, after_lines,
+                                            fromfile=f"a/{source.name}", tofile=f"b/{source.name}"))
+    _geometry, next_revision = install_edit(projection, source, original, current, contents, validate_candidate,
+                                            identifier=identifier, candidate=candidate)
+    return {"source": str(source), "view": identifier, "source_revision": next_revision,
+            "revision": next_revision, "changed": contents != original, "diff": diff}
+
+
+def edit(projection, placed, *, op, id, revision=None, axes=AXES, dx=None, dy=None, pin=False,
+         validate_candidate=None, rxvm=None, replay_image=None):
+    """Apply a drawing-relative edit to one view, preserving other source text."""
+    source, original, current, geometry = edit_basis(projection, placed, id, revision)
+    plan = render_plan(projection)
     measured = indexed_nodes(geometry)
     item = plan.objects.get(id, {"id": id})
     if id not in measured or id not in {node["id"] for node in plan.model["nodes"]}:
@@ -604,34 +699,8 @@ def edit(projection, placed, *, op, id, revision=None, axes=AXES, dx=None, dy=No
     changed = contents != original
     if validate_candidate is None:
         from diagram_shared import projection as validate_candidate
-    temporary = NamedTemporaryFile(dir=source.parent, prefix=".diagram-edit-", suffix=source.suffix, delete=False)
-    path = Path(temporary.name)
-    try:
-        with temporary:
-            temporary.write(contents)
-        try:
-            updated = validate_candidate(path)
-            revised_plan = render_plan(updated)
-            with TemporaryDirectory(prefix="crexx-diagram-edit-") as directory:
-                scratch = Path(directory)
-                after = solve(revised_plan, updated, "reflow", scratch, scratch, rxvm, replay_image)
-        except ValueError as error:
-            for entry in getattr(error, "diagnostics", []):
-                for related in (entry, *entry.get("related", ())):
-                    if isinstance(related, dict) and related.get("path") == str(path):
-                        related["path"] = str(source)
-            raise
-        with source_edit_lock(source):
-            if source.read_bytes() != original or source_revision(projection) != current:
-                raise PlacementError("D10_STALE_REVISION", origin(projection), id,
-                                     "A source file changed while validating the edit.", current,
-                                     "Draw the current view before applying another edit.")
-            next_revision = source_revision(projection, contents)
-            if changed:
-                path.chmod(stat.S_IMODE(source.stat().st_mode))
-                os.replace(path, source)
-    finally:
-        path.unlink(missing_ok=True)
+    after, next_revision = install_edit(projection, source, original, current, contents, validate_candidate,
+                                        identifier=id, rxvm=rxvm, replay_image=replay_image)
     achieved = indexed_nodes(after)[id]
     return {"source": str(source), "source_revision": next_revision, "revision": next_revision,
             "edited": changed, "id": id, "position": coordinates,

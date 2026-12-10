@@ -62,6 +62,19 @@ def projection(source):
     return confirmed
 
 
+def graph_projection(source):
+    import diagram_language
+    from diagram_placement import PlacementError, origin
+
+    if diagram_language.route(source) == "model":
+        model = projection(source)
+        if model["kind"] == "graph":
+            return model
+    raise PlacementError("D10_VIEW_EDIT_KIND", origin({"source": Path(source).resolve()}), "",
+                         "View edits require a shared version 2 graph view.", "diagram 2 graph",
+                         "Use a graph view with shared-model syntax.")
+
+
 def copy_inputs(source, inputs, directory):
     paths = {Path(path).absolute() for path in [source, *inputs]}
     base = Path(os.path.commonpath([path.parent for path in paths]))
@@ -146,6 +159,7 @@ def shared_brief(source, model, *, purpose=None, audience=None, kind=None, geome
                                 kind or info["kind"], geometry, info, view)
     if model["kind"] == "graph":
         context["evidence_command"] = "crexx-diagram view-evidence --help"
+        context["view_edit_command"] = "crexx-diagram view-edit --help"
         context["selection_questions"].append("Which candidate view directly shows the model IDs needed to answer the reader?")
     return context
 
@@ -249,6 +263,16 @@ def bind(commands):
         from diagram_placement import replay
         return replay(a.placed, a.output)
     replay.set_defaults(handler=replay_placed)
+
+    replace = commands.add_parser("view-edit", help="Validate and write a candidate version of a shared graph view.")
+    replace.add_argument("source", type=Path, help="Existing shared version 2 graph view to update")
+    replace.add_argument("placed", type=Path, help="Placed drawing of the current source and models")
+    replace.add_argument("candidate", type=Path, help="Complete replacement source, with imports relative to SOURCE")
+
+    def apply_replacement(a):
+        from diagram_placement import replace_view
+        return replace_view(graph_projection(a.source), a.placed, a.candidate, validate_candidate=graph_projection)
+    replace.set_defaults(handler=apply_replacement)
 
     edit = commands.add_parser("place-edit", help="Nudge a measured item or adopt a coordinate into a v2 view.")
     edit.add_argument("source", type=Path)

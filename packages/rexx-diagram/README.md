@@ -224,8 +224,10 @@ chosen edit improved the answer to the original question.
 3. **Try one edit and compare.** On a shared graph, `place-edit` can nudge a
    measured node or adopt an axis into the authored view. It checks the
    revision and solves the candidate before writing. Redraw, compare the
-   unannotated alternatives at the same width and use `compare` to check
-   which boxes, ports and routes changed. `placed-replay` recovers the
+   unannotated alternatives at the same width. For a change to the view
+   source, `view-edit` checks the candidate against the prior drawing and
+   `compare --view-edit` shows which boxes, ports and routes changed.
+   `placed-replay` recovers the
    earlier geometry. The drawing's `inputs/` directory holds the authored
    sources if the earlier wording or selections are needed. An independent
    reader judges whether the change helped answer the question.
@@ -259,7 +261,8 @@ chosen edit improved the answer to the original question.
 
 - **Different edits have different routes back to source.** On a v2 shared
   graph, `place-edit` writes node placement. To expose a hidden component
-  or change a summary, edit the view declarations and redraw. Strict
+  or change a summary, edit a copy of the view and submit it with
+  `view-edit SOURCE PLACED CANDIDATE`, then redraw. Strict
   notations protect axes with semantic meaning, such as dates in a Gantt
   chart. The bounded `improve` command compares candidates for route
   length, detour or arrival separation on editable JSON or supported native
@@ -267,9 +270,23 @@ chosen edit improved the answer to the original question.
   v2 view. [Authoring and replay](examples/authoring.md#named-fields-and-shared-models) ·
   [Inspector and edit commands](#inspecting-and-improving-a-new-drawing)
 
-AC36 still needs one complete trial from view choice through an inspector-led
-source edit, equal-width comparison and recovery after a rejected edit, with
-an independent reader checking the primary and competing paths.
+#### Following the Checkout publication and pricing paths
+
+The [starting view](examples/astronomy-shop/shared/checkout-paths.diagram)
+and [revised view](examples/astronomy-shop/shared/checkout-paths-revised.diagram)
+use the same Shop model. A fresh designer selected this depth because it
+shows both the handoff to Order publisher and the separate call to Money
+arithmetic. In the starting drawing the two arrows share their departure
+from Order handler. At 640 px their captions appear next to the opposite
+branches. Changing the words alone still leaves shared stroke.
+
+The revised view routes pricing from the south side of Order handler into
+the north side of Money arithmetic and keeps publication on the horizontal
+line to Kafka. A blind reader could assign both captions to their destinations.
+The longer handoff caption reduces the fitted text size, and the four pinned
+positions may need revisiting if labels grow. The changes belong to this
+view. Replaying the placed file or redrawing the bundled sources recovers
+each version. [Replay the example](examples/authoring.md#trying-a-shared-view-source-edit)
 
 ### STEP12 · Output formats and Canvas
 
@@ -1860,8 +1877,9 @@ runs a fresh dot placement. The native method
 `document.rebind_edge(id,source_port,target_port)` changes the bindings of
 an existing edge. An empty string keeps that endpoint. Invalid operations
 return a diagnostic and leave the input and previously published outputs intact.
-For a node port exactly on a corner, keep the editable source so replay
-knows which side it belongs to. Older geometry supplies only its point.
+Current geometry records the side and fraction of a named corner port.
+For older geometry that supplies only the point, replay needs the editable
+source to recover which side the author chose.
 Transient preferred-positioner goals also require an explicitly authored
 source to describe the intended constraints.
 
@@ -2105,7 +2123,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC33 | Done (local slice) | Each of the four core and three supporting C4 views is discoverable, authorable through Level L and renderable through the public tool. Check the scope and relationships at each level, dynamic interaction order and deployment instance placement. At 640 px a reader can find Checkout in the overview and follow it into a matching source-backed detail. |
 | AC34 | Done (local slice) | Render the same pie, bar and line chart definitions standalone and embedded in a generic graph. Check values, labels, units and IDs against fixture data, including pie shares and rejection of negative slices or a zero total. Move a parent containing a chart and verify child movement, connector clearance and inspection of an individual data mark. |
 | AC35 | Done (local slice) | Two diagram files select different subsets of one shared model. Change a shared fact once and see it in both views. Expand a container, trace a projected relationship to its member IDs and verify that a local placement edit affects only its view. Diagnose missing references, duplicate IDs, missing or cyclic includes and containment cycles at their source locations. The focused `rexx_diagram_shared_views` test covers syntax equivalence, query results and placement replay. |
-| AC36 | Open | A fresh agent can choose a view and its depth, inspect it, write back a targeted edit and replay it from source. Compare at equal width, verify the intended model or view diff and recover the previous version after a rejected edit. An independent reader checks the primary and competing paths. |
+| AC36 | Done for the local Shop trial | A fresh agent can choose a view and its depth, inspect it, write back a targeted edit and replay it from source. Compare at equal width, verify the intended model or view diff and recover the previous version after a rejected edit. An independent reader checks the primary and competing paths. |
 | AC37 | Open | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
 
 ## Implementation steps
@@ -2453,7 +2471,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       parser-tester session, introduce a field typo and an unfinished quote,
       then restore the source. Compare Unicode ranges, messages and suggested
       field repair with the public CLI. Wider editor integration is separate.
-11. **STEP11 — Inspector and editing revision in progress (AC36 open).** Use shared
+11. **STEP11 — Inspector and editing revision complete for the local Shop trial (AC36).** Use shared
     model and view IDs from STEP10 to scope findings, source edits and replay.
     Compare the agent’s selection, composition and final polish on unseen input.
     - **STEP11.1 · Current workflow and limitations, documented.** The
@@ -2467,6 +2485,13 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       the marks and source locations to inspect. Check the Shop overview and
       detail against their drawn marks, including an unrelated same-spelling
       ID and an unknown ID. The agent retains the choice of view.
+    - **STEP11.3 · Source edit and recovery, done for the Shop trial (AC36).** Give a fresh
+      designer the Shop publication and pricing paths and the public tools.
+      Compare the chosen view before and after its edit at 640 px. Accept
+      a candidate version of that view only after checking its drawing
+      revision, resolving the DSL and laying it out. Verify the source diff,
+      unchanged shared facts and replay; exercise a rejected edit and have
+      a blind reader trace publication and its competing pricing branch.
 12. **STEP12 — Planned output targets (AC37).** Use the shared scene and
     the STEP11 inspection contract to evaluate PNG, PDF and Canvas. Select
     and qualify each backend against the same fixtures.
