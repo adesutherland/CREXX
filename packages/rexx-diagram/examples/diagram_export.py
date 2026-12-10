@@ -1,11 +1,13 @@
 """Export an already resolved cREXX drawing at a publication width."""
 
 from math import ceil, isfinite
+import os
 from pathlib import Path
 import re
 import shutil
 from struct import unpack
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 
@@ -28,6 +30,7 @@ SVG_ATTRIBUTES = frozenset("""
 SVG_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 SVG_PAINT = re.compile(r"#[0-9a-fA-F]{6}|none")
 LOCAL_REFERENCE = re.compile(r"url\(#([A-Za-z][A-Za-z0-9_-]*)\)")
+FONT_FAMILY_PART = re.compile(r"""(?:[^,'"\\]|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')+""")
 
 
 class PassiveSVGBuilder(ET.TreeBuilder):
@@ -88,7 +91,23 @@ def check_output(drawing, output, extension):
         raise ValueError(f"Export output must be a regular file: {output}")
 
 
-def convert(svg, target, format_, width, height):
+def macos_pdf_environment(svg):
+    families = [(element, family) for element in svg.iter() if (family := element.get("font-family"))]
+    if not any(part.strip().lower() == "system-ui" for _, family in families
+               for part in FONT_FAMILY_PART.findall(family)):
+        return None
+
+    # FreeType embeds the chosen macOS system font instance. Fontconfig
+    # uses different names for the system and default sans-serif faces.
+    names = {"system-ui": "System Font", "sans-serif": "Helvetica,sans-serif"}
+    for element, family in families:
+        element.set("font-family", FONT_FAMILY_PART.sub(
+            lambda part: names.get(part[0].strip().lower(), part[0]), family,
+        ))
+    return {**os.environ, "PANGOCAIRO_BACKEND": "fontconfig"}
+
+
+def convert(svg, target, format_, width, height, *, env=None):
     renderer = shutil.which("rsvg-convert")
     if renderer is None:
         raise ValueError(f"{format_.upper()} export requires rsvg-convert on PATH")
@@ -99,7 +118,7 @@ def convert(svg, target, format_, width, height):
         command.extend((f"--page-width={width_pt:.17g}pt", f"--page-height={height_pt:.17g}pt"))
     try:
         with target.open("wb") as stream:
-            run = subprocess.run(command, input=svg, stdout=stream, stderr=subprocess.PIPE, timeout=45)
+            run = subprocess.run(command, input=svg, stdout=stream, stderr=subprocess.PIPE, timeout=45, env=env)
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"rsvg-convert timed out during {format_.upper()} export") from error
     if run.returncode:
@@ -138,6 +157,7 @@ def export(drawing, output, format_, width):
     # Size the copy's viewport without changing the resolved world geometry.
     svg.set("width", f"{width}px")
     svg.set("height", f"{height:.17g}px")
+    env = macos_pdf_environment(svg) if format_ == "pdf" and sys.platform == "darwin" else None
     ET.register_namespace("", SVG[1:-1])
     document = ET.tostring(svg, encoding="utf-8").replace(b"\r", b"&#13;")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -149,7 +169,7 @@ def export(drawing, output, format_, width):
 
             write_canvas(document, target, width)
         else:
-            dimensions = convert(document, target, format_, width, height)
+            dimensions = convert(document, target, format_, width, height, env=env)
         target.replace(output)
 
     return {"format": format_, "svg": str(svg_path), "geometry": str(geometry_path), "output": str(output),

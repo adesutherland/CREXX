@@ -306,10 +306,13 @@ work=$(mktemp -d)
 
 PNG and vector PDF use `rsvg-convert` when requested. At 640 CSS pixels the
 PNG has 640 pixel columns and the PDF page is 480 points wide with extractable
-text. Inspecting the PDF at 96 dpi gives the same publication width. On macOS
-the PDF chart heading “Example checkout outcomes” renders visibly narrower
-and lighter than the same heading in SVG, PNG and Canvas. Use this heading
-to check font weight and text extent when qualifying the PDF backend.
+text. Inspecting the PDF at 96 dpi gives the same publication width. For
+macOS drawings that request `system-ui`, PDF export uses Pango's Fontconfig
+and FreeType backend to embed the selected system font weight. This requires
+a librsvg installation with that Pango backend. The browser export check
+compares the width and weight of “Example checkout outcomes” with the SVG
+at 640 px. The PDF check also reads the heading as text and inventories
+embedded images so a flattened chart cannot pass.
 
 The offline HTML paints the SVG into a Canvas at
 device resolution. A transparent copy of the SVG uses browser hit testing to
@@ -2193,7 +2196,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC34 | Done (local slice) | Render the same pie, bar and line chart definitions standalone and embedded in a generic graph. Check values, labels, units and IDs against fixture data, including pie shares and rejection of negative slices or a zero total. Move a parent containing a chart and verify child movement, connector clearance and inspection of an individual data mark. |
 | AC35 | Done (local slice) | Two diagram files select different subsets of one shared model. Change a shared fact once and see it in both views. Expand a container, trace a projected relationship to its member IDs and verify that a local placement edit affects only its view. Diagnose missing references, duplicate IDs, missing or cyclic includes and containment cycles at their source locations. The focused `rexx_diagram_shared_views` test covers syntax equivalence, query results and placement replay. |
 | AC36 | Done for the local Shop trial | A fresh agent can choose a view and its depth, inspect it, write back a targeted edit and replay it from source. Compare at equal width, verify the intended model or view diff and recover the previous version after a rejected edit. An independent reader checks the primary and competing paths. |
-| AC37 | Local geometry and selection checks pass for both Shop fixtures. PDF typography open. | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
+| AC37 | Done for the local macOS ARM64 Shop fixtures, including PDF typography | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
 
 ## Implementation steps
 
@@ -2567,9 +2570,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
     - **STEP12.1 · Local export comparison, done on macOS ARM64.** Render both Shop fixtures from
       their resolved drawings. Check the publication size, visual fidelity
       and scaled Canvas selection. Keep platform and wider notation checks open.
-      The PDF backend still needs a font-fidelity check before selection for
-      print. Compare the chart heading's width and weight with SVG at 640 px
-      while preserving text extraction, vectors and the 480-point page.
+      The PDF font check compares the chart heading's visible width and ink
+      density with SVG at 640 px. It also checks text extraction, vector
+      artwork and the 480-point page.
     - **STEP12.2 · Editable board feasibility documented, live proof pending.** Assess how Miro shapes,
       connectors and chart marks could retain model and view identity. Decide
       the initial board mapping before testing a live integration.

@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 
 SHOP = Path(__file__).resolve().parents[1] / "examples" / "astronomy-shop"
 WIDTH = 640
+CHART_HEADING = "Example checkout outcomes"
 FIXTURES = {
     "checkout": ("shared/checkout-paths-revised.diagram", (
         ("node", "handler"), ("edge", "dispatch"), ("edge", "price"),
@@ -85,8 +86,9 @@ def check_vector_text(path, expected):
     assert not re.search(r"^\s*\d+\s+\d+\s+", images, re.MULTILINE), (path, images)
 
 
-def check_fixture(tool, pdfinfo, destination, source, probes, scratch):
+def check_fixture(tool, pdfinfo, pdftoppm, destination, source, probes, scratch):
     drawing = command(tool, "draw", source, destination)
+    charts = destination.name == "charts"
     before = snapshot(destination)
     geometry = json.loads(Path(drawing["geometry"]).read_text(encoding="utf-8"))
     _, _, world_width, world_height = geometry["bounds"]
@@ -107,15 +109,22 @@ def check_fixture(tool, pdfinfo, destination, source, probes, scratch):
             assert page_width == report["width_pt"] == 480, report
             assert math.isclose(report["height_pt"], height * 0.75), report
             assert math.isclose(page_height, height * 0.75, abs_tol=0.01), (page_height, report)
-            labels = (["Declined", "18.0%", "Payment", "24", "Thu", "23"] if destination.name == "charts"
+            labels = ([CHART_HEADING, "Declined", "18.0%", "Payment", "24", "Thu", "23"]
+                      if charts
                       else ["Order handler", "Order publisher", "Publishes event", "Kafka", "Totals prices"])
             check_vector_text(path, labels)
         else:
             assert "<canvas " in path.read_text(encoding="utf-8"), path
     added = {destination / f"diagram.{suffix}" for suffix in ("png", "pdf", "html")}
     assert {path: data for path, data in snapshot(destination).items() if path not in added} == before, destination
-    return {"bounds": geometry["bounds"], "svg": drawing["svg"], "canvas": str(destination / "diagram.html"),
+    view = {"bounds": geometry["bounds"], "svg": drawing["svg"], "canvas": str(destination / "diagram.html"),
             "probes": probe_points(tool, drawing, geometry, probes, scratch)}
+    if pdftoppm and charts:
+        raster = scratch / "charts-pdf"
+        subprocess.run([pdftoppm, "-r", "96", "-singlefile", "-png", destination / "diagram.pdf", raster],
+                       check=True, capture_output=True, timeout=10)
+        view["heading_pdf_raster"] = str(raster.with_suffix(".png"))
+    return view
 
 
 def check_rejections(tool, drawing, scratch):
@@ -144,20 +153,23 @@ def check_rejections(tool, drawing, scratch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tool", type=Path, help="built crexx-diagram command")
-    parser.add_argument("--browser", action="store_true", help="test Canvas picking using Node and Playwright")
+    parser.add_argument("--browser", action="store_true", help="test Canvas picking and PDF heading fidelity")
     parser.add_argument("--output", type=Path, help="save exports and browser screenshots in this scratch directory")
     args = parser.parse_args()
     pdfinfo = shutil.which("pdfinfo")
     if not all((pdfinfo, shutil.which("pdftotext"), shutil.which("pdfimages"))):
         parser.error("PDF checks require Poppler's pdfinfo, pdftotext and pdfimages on PATH")
     node = shutil.which("node") if args.browser else None
+    pdftoppm = shutil.which("pdftoppm") if args.browser else None
     if args.browser and not node:
         parser.error("Node is required for --browser")
+    if args.browser and not pdftoppm:
+        parser.error("Poppler's pdftoppm is required for --browser")
     with TemporaryDirectory(prefix="crexx-diagram-exports-") as directory:
         scratch = Path(directory)
         work = args.output.resolve() if args.output else scratch
         authored = {**snapshot(SHOP / "shared"), **snapshot(SHOP / "charts")}
-        views = [check_fixture(args.tool.resolve(), pdfinfo, work / name, SHOP / source, probes, scratch)
+        views = [check_fixture(args.tool.resolve(), pdfinfo, pdftoppm, work / name, SHOP / source, probes, scratch)
                  for name, (source, probes) in FIXTURES.items()]
         check_rejections(args.tool.resolve(), work / "checkout", scratch)
         assert {**snapshot(SHOP / "shared"), **snapshot(SHOP / "charts")} == authored
