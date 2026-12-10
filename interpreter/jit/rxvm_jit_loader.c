@@ -74,14 +74,22 @@ static BOOL CALLBACK load_auto_backend_win32(PINIT_ONCE once, PVOID param, PVOID
 
     if (GetFileAttributesW(exe_path) == INVALID_FILE_ATTRIBUTES) return TRUE;
 
+    /* Return loader errors to the command line even on an unattended desktop. */
+    DWORD old_mode = GetThreadErrorMode();
+    BOOL mode_set = SetThreadErrorMode(old_mode | SEM_FAILCRITICALERRORS, NULL);
     HMODULE handle = LoadLibraryExW(exe_path, NULL,
                                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    if (!handle) handle = LoadLibraryW(exe_path);
+    DWORD load_error = handle ? ERROR_SUCCESS : GetLastError();
+    if (!handle && load_error == ERROR_INVALID_PARAMETER) {
+        /* Older systems may lack the LOAD_LIBRARY_SEARCH_* flags. */
+        handle = LoadLibraryW(exe_path);
+        load_error = handle ? ERROR_SUCCESS : GetLastError();
+    }
+    if (mode_set) SetThreadErrorMode(old_mode, NULL);
     if (!handle) {
-        DWORD err = GetLastError();
         snprintf(g_auto_backend.load_error, sizeof(g_auto_backend.load_error),
                  "LoadLibrary(%s) failed with Win32 error %lu",
-                 CREXX_RXVM_JIT_BACKEND_FILE, (unsigned long)err);
+                 CREXX_RXVM_JIT_BACKEND_FILE, (unsigned long)load_error);
         return TRUE;
     }
 
