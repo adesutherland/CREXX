@@ -7,6 +7,7 @@
 | Integrate or promote a revision | Follow the [checkout and release rules](../../AGENTS.md#checkout-branches-and-release-status) and the [Release 1 plan](../../docs/release-1-plan.md). Compare the local and remote tips and match hosted results to the intended commit. |
 | Publish a snapshot or release | The [build workflow](../../.github/workflows/build.yml) publishes the rolling development snapshot after a successful `develop` push build. Creating a version tag starts the release path, which checks the tag against [VERSION](../../VERSION). |
 | Check delivered packages | Use the [installation guide](../../INSTALL-RUN.md), the [versioned release notes](../../docs/releases/) and the [published assets](https://github.com/adesutherland/CREXX/releases). |
+| Verify the four books | Ordinary builds can publish binaries when book generation fails. Check that the run produced `documentation-release-asset` and that the matching release contains all four readable, version-stamped PDFs. The [book build guide](../../docs/BUILDING-DOCS.md) describes the expected filenames and diagnostic logs. |
 
 ## Agent Hub continuity
 
