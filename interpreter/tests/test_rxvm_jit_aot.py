@@ -447,8 +447,8 @@ def main() -> None:
 
             vme_run = run_cmd([rxvme, app_rxbin], aot_env)
             require(
-                vme_run.returncode == 0 and "FORGE_STDLIB_OK=" in vme_run.stdout,
-                f"rxvme pre-forged stdlib run failed:\n{vme_run.stdout}\n{vme_run.stderr}",
+                vme_run.returncode == 0 and vme_run.stdout.splitlines() == ["FORGE_STDLIB_OK=2142"],
+                f"rxvme pre-forged stdlib exited {vme_run.returncode}:\n{vme_run.stdout}\n{vme_run.stderr}",
             )
             vme_stats = parse_stats(vme_run.stderr)
             require(
