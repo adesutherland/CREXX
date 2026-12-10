@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Accept one Checkout edit delivered by the local generic session broker.
+"""Publish a Checkout scene or accept one edit delivered by its session broker.
 
 Run with --tool PATH --state DIR --source PATH --drawing DIR. The private
 DIR/connection.json contains {"url": ..., "session": ..., "token": ...}.
 The caller supplies an approved or disposable source and its placed drawing;
-this example is its single source-side writer. Initial scenes are sent by the
-trial driver, independently of this receiver.
+this example is its single source-side writer. Use --publish to send the
+checked drawing to the paired editor before accepting edits.
 
 Before view-edit, an atomic receipt records the complete candidate and its
 intended source/import revision. A restarted process can recognise installation
@@ -32,6 +32,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "session-broker"))
 from broker_client import BrokerClient
+from diagram_miro import scene_from_drawing
 from diagram_placement import source_revision
 
 
@@ -182,7 +183,7 @@ def apply_prepared(tool, source, placed, state, receipt):
     return completed(receipt, revision=revision)
 
 
-def receive_one(args):
+def exchange_one(args):
     with state_lock(args.state):
         connection = read_json(args.state / "connection.json")
         if not isinstance(connection, dict) or not all(
@@ -190,6 +191,15 @@ def receive_one(args):
             raise ValueError("connection.json requires url, session and token strings")
         session = connection["session"]
         client = BrokerClient(connection["url"], connection["token"])
+        if args.publish:
+            scene = scene_from_drawing(args.drawing)
+            projection, revision = current_state(args.tool, args.source)
+            if scene["sourceRevision"] != revision or scene["view"] != projection["view"]:
+                raise ValueError("Draw the current view before publishing its scene")
+            # A lost HTTP response can be retried without queuing a second scene.
+            client.send(session, "scene-" + scene["revision"], "diagram.scene.v1", scene)
+            return {"status": "published", "view": scene["view"], "revision": scene["revision"],
+                    "nodes": len(scene["nodes"]), "edges": len(scene["edges"])}
         message = client.receive(session)["message"]
         if message is None:
             return {"status": "idle", "replayed": False}
@@ -237,11 +247,12 @@ def main():
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--drawing", required=True, type=Path)
+    parser.add_argument("--publish", action="store_true", help="send the drawing to the session")
     args = parser.parse_args()
     for name in ("tool", "state", "source", "drawing"):
         setattr(args, name, getattr(args, name).resolve())
     try:
-        response = receive_one(args)
+        response = exchange_one(args)
     except Exception as error:
         # Transport errors, including a lost ACK, are process failures. Keep the
         # completed receipt and let a fresh invocation reconnect normally.

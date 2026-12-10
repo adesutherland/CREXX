@@ -131,8 +131,13 @@ def trial(tool, work, output):
 
         expired = creator.create()["code"]
         expires_by = time.monotonic() + 2.1
-        source_client.send(session, "initial", "diagram.scene.v1", scene)
-        report = editor_move(receive_kind(editor, session, "diagram.scene.v1"))
+        published = command(*worker, "--publish")
+        assert (published["status"], published["nodes"], published["edges"]) == ("published", 4, 3)
+        delivered = receive_kind(editor, session, "diagram.scene.v1")
+        assert delivered == scene
+        command(*worker, "--publish")
+        assert editor.receive(session)["message"] is None
+        report = editor_move(delivered)
         request = "move-publisher"
         editor.send(session, request, "diagram.edit.v1", report)
         first = subprocess.run(worker, capture_output=True, text=True, timeout=60)
@@ -141,6 +146,8 @@ def trial(tool, work, output):
         applied = receive_kind(editor, session, "diagram.result.v1")
         assert applied["request"] == request and applied["status"] == "applied", applied
         assert snapshot(inputs) == {**authored, source: expected}
+        stale_scene = command(*worker, "--publish", reject=True)
+        assert "current view" in stale_scene["error"] and editor.receive(session)["message"] is None
         written = source.stat()
         assert source_client.receive(session)["message"]["id"] == request
 

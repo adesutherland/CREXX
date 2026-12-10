@@ -456,6 +456,31 @@ move against the old drawing and attempts to join with an expired pairing code.
 The output directory contains `before-640.png`, `after-640.png` and
 `publisher.diff`. [Generic broker protocol](../session-broker/README.md)
 
+##### Hosted Miro round trip
+
+The same source client can publish to a paired Miro panel. The host operator
+creates the session privately and gives the source client a mode-0700 state
+directory containing `connection.json` with the public API URL, session ID and
+owner's session token. The board participant receives the single-use pairing
+code. Use a working copy of the view and its imported models. From this package
+directory, publish its resolved drawing, then process a review sent by the panel.
+
+```sh
+python3 examples/checkout_broker_client.py --tool "$tool" --state "$state" \
+    --source "$view" --drawing "$drawing" --publish
+python3 examples/checkout_broker_client.py --tool "$tool" --state "$state" \
+    --source "$view" --drawing "$drawing"
+```
+
+Use **Receive scene** and **Insert diagram once** on a fresh board. Check that
+the initial review shows zero changes and zero issues. After dragging Order
+publisher onto the Money arithmetic row, use **Inspect board**, confirm the
+single move and choose **Send proposal to source**. The second invocation
+accepts a valid incoming edit into the selected working copy. It returns
+`idle` if no review is waiting. Redraw that copy and choose **Check application
+result** on the board to see its accepted source revision. For the four-box
+Checkout, the resulting DSL matches the [publisher move example](examples/astronomy-shop/shared/checkout-paths-miro.diagram).
+
 ## Reading the Astronomy Shop C4 views
 
 Start with the [system context](examples/astronomy-shop/c4-context.diagram).
@@ -2286,6 +2311,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC36 | Done for the local Shop trial | A fresh agent can choose a view and its depth, inspect it, write back a targeted edit and replay it from source. Compare at equal width, verify the intended model or view diff and recover the previous version after a rejected edit. An independent reader checks the primary and competing paths. |
 | AC37 | Done for the local macOS ARM64 Shop fixtures, including PDF typography | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
 | AC38 | Done for the local macOS ARM64 two-client trial | Two local clients exchange a Checkout scene and an edit through a generic broker. After acceptance, lose the acknowledgement and reconnect. Verify one publisher pin change, both attached arrows and the unchanged pricing branch. Reject a new stale edit and an expired pairing code. |
+| AC39 | Board, source and redraw verified. Public route and DNS removal pending. | After a measured hosting go-ahead, pair a real Miro board with the local Checkout source through the hosted broker. Inspect the initial review, accept a publisher move, verify the DSL diff and both routes at 640 px, then retire the temporary route with Hub health intact. |
 
 ## Implementation steps
 
@@ -2653,7 +2679,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       revision, resolving the DSL and laying it out. Verify the source diff,
       unchanged shared facts and replay; exercise a rejected edit and have
       a blind reader trace publication and its competing pricing branch.
-12. **STEP12 — Output targets and editor round trips (AC37–AC38).** Use the shared scene and
+12. **STEP12 — Output targets and editor round trips (AC37–AC39).** Use the shared scene and
     the STEP11 inspection contract to evaluate PNG, PDF and Canvas. Select
     and qualify each backend against the same fixtures.
     - **STEP12.1 · Local export comparison, done on macOS ARM64.** Render both Shop fixtures from
@@ -2692,6 +2718,14 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       semantics and revision checks in the clients. Use the four-box Checkout
       to exercise lost acknowledgement, reconnect and rejection. Hosting and
       browser integration are separate decisions.
+    - **STEP12.5 · Hosted Checkout pilot (AC39), round trip verified.** Measure spare memory, CPU
+      and disk on the Hub micro instance under ordinary traffic before enabling
+      a temporary HTTPS route. Pair one local source client and the app on a
+      fresh Miro board. Verify an empty initial review, move Order publisher,
+      accept its revision-bound edit, redraw at 640 px and check both publisher
+      attachments and the pricing branch. The pilot service is retired and Hub
+      health is verified. Web Hosting and Outreach owns removal of the temporary
+      public route and DNS record.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

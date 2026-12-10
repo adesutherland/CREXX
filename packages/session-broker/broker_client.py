@@ -1,4 +1,4 @@
-"""Small synchronous JSON client for the loopback session broker.
+"""Small synchronous JSON client for the loopback or HTTPS session broker.
 
 Construct a client with the ready file's creator credential to create a session.
 Construct another client with each returned session token to exchange messages.
@@ -10,7 +10,10 @@ are deliberately absent. Receive is a nonblocking poll.
 import http.client
 import json
 import math
+import ssl
 from urllib.parse import urlsplit
+
+from broker_urls import https_origin
 
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -27,16 +30,35 @@ class BrokerError(Exception):
 
 class BrokerClient:
     def __init__(self, url, token=None, timeout=5):
+        message = "Expected loopback HTTP or an HTTPS broker URL ending in /api."
+        if (not isinstance(url, str) or not url.isascii()
+                or any(ord(char) <= 32 or ord(char) == 127 for char in url)
+                or "\\" in url or "?" in url or "#" in url):
+            raise ValueError(message)
         try:
             parsed = urlsplit(url)
-            port = 80 if parsed.port is None else parsed.port
+            port = parsed.port
         except (TypeError, ValueError):
-            raise ValueError("Expected a loopback HTTP URL.") from None
-        if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1"
-                or parsed.username is not None or parsed.password is not None
-                or parsed.path not in ("", "/") or parsed.query or parsed.fragment
-                or not 1 <= port <= 65535):
-            raise ValueError("Expected a loopback HTTP URL.")
+            raise ValueError(message) from None
+        self.remote = parsed.scheme == "https"
+        if self.remote:
+            if parsed.path not in ("/api", "/api/"):
+                raise ValueError(message)
+            origin = https_origin("https://" + parsed.netloc)
+            port = 443 if port is None else port
+            self.authority = origin[8:]
+            self.prefix = "/api"
+            self.origin = origin
+        else:
+            port = 80 if port is None else port
+            if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1"
+                    or parsed.username is not None or parsed.password is not None
+                    or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+                    or not 1 <= port <= 65535):
+                raise ValueError(message)
+            self.authority = "127.0.0.1:" + str(port)
+            self.prefix = ""
+            self.origin = "http://" + self.authority
         if token is not None and (not isinstance(token, str) or not token
                                   or not token.isascii()
                                   or any(ord(char) <= 32 or ord(char) == 127
@@ -44,7 +66,8 @@ class BrokerClient:
             raise ValueError("Invalid bearer credential.")
         if not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("Expected a positive finite timeout.")
-        self.url = "http://127.0.0.1:" + str(port)
+        self.url = self.origin + self.prefix
+        self.host = parsed.hostname
         self.port = port
         self.token = token
         self.timeout = timeout
@@ -55,13 +78,19 @@ class BrokerClient:
                                  separators=(",", ":")).encode("utf-8")
         except (ValueError, TypeError, UnicodeError, RecursionError):
             raise BrokerError(0, "invalid_request", "Request is not valid JSON.") from None
-        headers = {"Host": "127.0.0.1:" + str(self.port),
+        headers = {"Host": self.authority,
                    "Content-Type": "application/json; charset=utf-8"}
+        if self.remote:
+            headers["Origin"] = self.origin
         if self.token is not None:
             headers["Authorization"] = "Bearer " + self.token
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
+        if self.remote:
+            connection = http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout,
+                                                     context=ssl.create_default_context())
+        else:
+            connection = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         try:
-            connection.request("POST", path, body=encoded, headers=headers)
+            connection.request("POST", self.prefix + path, body=encoded, headers=headers)
             response = connection.getresponse()
             status = response.status
             raw = response.read(MAX_RESPONSE_BYTES + 1)
@@ -71,6 +100,8 @@ class BrokerClient:
             connection.close()
         if len(raw) > MAX_RESPONSE_BYTES:
             raise BrokerError(status, "invalid_response", "Response size limit exceeded.")
+        if 300 <= status < 400:
+            raise BrokerError(status, "redirect_rejected", "Broker redirects are not followed.")
         try:
             result = json.loads(raw.decode("utf-8"))
             if not isinstance(result, dict):

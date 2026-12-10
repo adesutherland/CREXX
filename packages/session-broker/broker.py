@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""A bounded, in-memory HTTP mailbox for pairs of local clients.
+"""A bounded, in-memory HTTP mailbox for pairs of clients.
 
 Run with ``--ready-file PATH --port 0``. The private, atomically published
 ready file contains ``url`` and the ``creator`` bearer credential. All routes
 use POST and JSON: /sessions, /pair, /send, /receive and /ack. Session and
 pairing deadlines are absolute; restarting discards every session.
+An optional --public-origin/--app-dir pair adds a restricted /api and /app
+surface behind a trusted HTTPS tunnel. The socket remains IPv4 loopback.
 """
 
 import argparse
@@ -19,15 +21,24 @@ from pathlib import Path
 import secrets
 import signal
 import socket
+import stat
 import tempfile
 import threading
 import time
+
+from broker_urls import https_origin
 
 
 DEFAULT_MAX_PAYLOAD = 64 * 1024
 MAX_PENDING_BYTES = 1024 * 1024
 MAX_CONNECTIONS = 16
 SOCKET_TIMEOUT = 5
+MAX_ASSET_BYTES = 512 * 1024
+PUBLIC_OPERATIONS = frozenset(("/pair", "/send", "/receive", "/ack"))
+PUBLIC_ASSETS = {"index.html": "text/html; charset=utf-8",
+                 "panel.html": "text/html; charset=utf-8",
+                 "board.mjs": "text/javascript; charset=utf-8",
+                 "session.mjs": "text/javascript; charset=utf-8"}
 HEADER_NAME_CHARS = frozenset(
     "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 
@@ -225,14 +236,36 @@ class Broker:
             raise RequestError(404, "not_found", "Unknown endpoint.")
 
 
+def load_app(directory):
+    """Read the explicit, bounded public assets once; never serve filesystem paths."""
+    assets = {}
+    for name, content_type in PUBLIC_ASSETS.items():
+        path = directory / name
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or path.is_symlink():
+                raise ValueError("Public app assets must be regular files: " + name)
+            encoded = stream.read(MAX_ASSET_BYTES + 1)
+        if len(encoded) > MAX_ASSET_BYTES:
+            raise ValueError("Public app asset exceeds 512 KiB: " + name)
+        assets["/app/" + name] = (encoded, content_type)
+    assets["/app/"] = assets["/app/index.html"]
+    return assets
+
+
 class Server(ThreadingHTTPServer):
     address_family = socket.AF_INET
     daemon_threads = True
     allow_reuse_address = False
     request_queue_size = MAX_CONNECTIONS
 
-    def __init__(self, port, broker):
+    def __init__(self, port, broker, public_origin=None, app_dir=None):
+        if (public_origin is None) != (app_dir is None):
+            raise ValueError("public-origin and app-dir must be supplied together")
         self.broker = broker
+        self.public_origin = https_origin(public_origin) if public_origin is not None else None
+        self.public_host = self.public_origin[8:] if self.public_origin else None
+        self.assets = load_app(Path(app_dir)) if app_dir is not None else {}
         self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         super().__init__(("127.0.0.1", port), Handler)
         self.url = "http://127.0.0.1:" + str(self.server_port)
@@ -272,20 +305,24 @@ class Handler(BaseHTTPRequestHandler):
         # Credentials and message contents never go into request logs.
         pass
 
-    def _write(self, status, value):
-        encoded = json_bytes(value)
+    def _write_bytes(self, status, encoded, content_type):
         self.close_connection = True
         try:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(encoded)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write(encoded)
+            if self.command != "HEAD":
+                self.wfile.write(encoded)
         except (OSError, TimeoutError):
             pass
+
+    def _write(self, status, value):
+        self._write_bytes(status, json_bytes(value), "application/json; charset=utf-8")
 
     def _error(self, status, code, message):
         self._write(status, {"error": {"code": code, "message": message}})
@@ -293,7 +330,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_error(self, code, message=None, explain=None):
         self._error(code, "invalid_request", "Invalid HTTP request.")
 
-    def _body(self):
+    def _request_headers(self):
         if self.headers.defects or any(
                 not name.isascii()
                 or any(char not in HEADER_NAME_CHARS for char in name)
@@ -301,19 +338,29 @@ class Handler(BaseHTTPRequestHandler):
                        for char in value)
                 for name, value in self.headers.items()):
             raise RequestError(400, "invalid_request", "Malformed request headers.")
-        expected_host = "127.0.0.1:" + str(self.server.server_port)
-        if self.headers.get_all("Host") != [expected_host]:
-            raise RequestError(403, "forbidden_origin", "Invalid request host.")
-        origins = self.headers.get_all("Origin", [])
-        if origins and origins != [self.server.url]:
-            raise RequestError(403, "forbidden_origin", "Cross-origin request rejected.")
-        sites = self.headers.get_all("Sec-Fetch-Site", [])
-        if sites and sites not in (["same-origin"], ["none"]):
-            raise RequestError(403, "forbidden_origin", "Cross-origin request rejected.")
         if self.request_version not in ("HTTP/1.0", "HTTP/1.1"):
             raise RequestError(400, "invalid_request", "Unsupported HTTP version.")
         if sum(len(name) + len(value) + 4 for name, value in self.headers.items()) > 8192:
             raise RequestError(431, "invalid_request", "Request headers too large.")
+        hosts = self.headers.get_all("Host")
+        if hosts == ["127.0.0.1:" + str(self.server.server_port)]:
+            return "private"
+        if self.server.public_host is not None and hosts == [self.server.public_host]:
+            return "public"
+        # Forwarded/X-Forwarded-* are deliberately not consulted. The trusted
+        # tunnel MUST preserve the public Host; rewriting it to loopback would
+        # expose the private surface through that tunnel.
+        raise RequestError(403, "forbidden_origin", "Invalid request host.")
+
+    def _body(self, boundary):
+        expected_origin = (self.server.public_origin if boundary == "public"
+                           else self.server.url)
+        origins = self.headers.get_all("Origin", [])
+        if ((boundary == "public" or origins) and origins != [expected_origin]):
+            raise RequestError(403, "forbidden_origin", "Cross-origin request rejected.")
+        sites = self.headers.get_all("Sec-Fetch-Site", [])
+        if sites and sites not in (["same-origin"], ["none"]):
+            raise RequestError(403, "forbidden_origin", "Cross-origin request rejected.")
         if self.headers.get_all("Transfer-Encoding"):
             raise RequestError(400, "invalid_request", "Transfer encoding is not supported.")
         if self.headers.get_all("Content-Encoding"):
@@ -360,21 +407,42 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
-            body, token = self._body()
-            result = self.server.broker.dispatch(self.path, body, token)
+            boundary = self._request_headers()
+            path = self.path
+            if boundary == "public":
+                if not path.startswith("/api/") or path[4:] not in PUBLIC_OPERATIONS:
+                    raise RequestError(404, "not_found", "Unknown endpoint.")
+                path = path[4:]
+            body, token = self._body(boundary)
+            result = self.server.broker.dispatch(path, body, token)
         except RequestError as error:
             self._error(error.status, error.code, str(error))
             return
         self._write(200, result)
 
     def do_GET(self):
-        self._error(405, "method_not_allowed", "POST required.")
+        try:
+            boundary = self._request_headers()
+            if boundary == "private":
+                raise RequestError(405, "method_not_allowed", "POST required.")
+            # Miro adds launch parameters to its iframe URL. The public path
+            # alone selects the immutable bytes; the query is never used.
+            asset = self.server.assets.get(self.path.partition("?")[0])
+            if asset is None:
+                raise RequestError(404, "not_found", "Unknown asset.")
+        except RequestError as error:
+            self._error(error.status, error.code, str(error))
+            return
+        self._write_bytes(200, *asset)
+
+    def _unsupported(self):
+        self._error(405, "method_not_allowed", "Unsupported method.")
 
     do_HEAD = do_GET
-    do_OPTIONS = do_GET
-    do_PUT = do_GET
-    do_PATCH = do_GET
-    do_DELETE = do_GET
+    do_OPTIONS = _unsupported
+    do_PUT = _unsupported
+    do_PATCH = _unsupported
+    do_DELETE = _unsupported
 
 
 def publish_ready(path, value):
@@ -431,11 +499,15 @@ def main(argv=None):
     parser.add_argument("--max-sessions", type=positive_integer, default=32)
     parser.add_argument("--max-messages", type=positive_integer, default=256)
     parser.add_argument("--max-payload", type=positive_integer, default=DEFAULT_MAX_PAYLOAD)
+    parser.add_argument("--public-origin", type=https_origin)
+    parser.add_argument("--app-dir", type=Path)
     options = parser.parse_args(argv)
     if not 0 <= options.port <= 65535:
         parser.error("port must be between 0 and 65535")
     if options.max_payload > MAX_PENDING_BYTES:
         parser.error("max-payload cannot exceed 1048576 bytes")
+    if (options.public_origin is None) != (options.app_dir is None):
+        parser.error("public-origin and app-dir must be supplied together")
     broker = Broker(options.pair_ttl, options.session_ttl, options.max_sessions,
                     options.max_messages, options.max_payload)
     identity = None
@@ -446,13 +518,16 @@ def main(argv=None):
 
     signal.signal(signal.SIGTERM, stop)
     try:
-        server = Server(options.port, broker)
-        identity = publish_ready(options.ready_file,
-                                 {"url": server.url, "creator": broker.creator})
+        server = Server(options.port, broker, options.public_origin, options.app_dir)
+        ready = {"url": server.url, "creator": broker.creator}
+        if server.public_origin is not None:
+            ready["public_url"] = server.public_origin + "/api"
+            ready["app_url"] = server.public_origin + "/app/"
+        identity = publish_ready(options.ready_file, ready)
         server.serve_forever(poll_interval=0.1)
     except KeyboardInterrupt:
         pass
-    except OSError as error:
+    except (OSError, ValueError) as error:
         parser.exit(1, "broker: " + str(error) + "\n")
     finally:
         if server is not None:
