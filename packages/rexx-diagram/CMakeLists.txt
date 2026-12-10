@@ -259,6 +259,11 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_miro.py"
             "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram"
         DEPENDS rexx_diagram_tools VERBATIM)
+    add_custom_target(rexx_diagram_session_broker
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../session-broker/test_broker.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_checkout_broker.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram"
+        DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_connectors
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graph_connectors.py"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graph_connector_authoring.py"

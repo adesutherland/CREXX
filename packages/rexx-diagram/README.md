@@ -434,6 +434,28 @@ The SDK reports the displacement in points. Miro's straight connectors turn
 diagonal as the publisher moves. The DSL redraw uses the view's square routing
 and keeps the pricing arrow and caption in place.
 
+##### Local two-client Checkout trial
+
+From this package directory, run the example with the built diagram command.
+The broker uses Python's standard library. The local editor uses Node and the
+same insertion and review functions as the board app, with an in-memory board.
+The source client applies edits to a temporary copy of the Checkout DSL.
+
+```sh
+python3 tests/check_checkout_broker.py cmake-build-debug/bin/crexx-diagram \
+    --output cmake-build-debug/slice/checkout-broker
+```
+
+The trial publishes the four-box scene, checks an empty initial review and
+moves Order publisher down 101 points. The source client records the revision
+it accepted. A loopback forwarder then drops its acknowledgement before the
+broker receives it. A fresh source client receives the same proposal, returns
+the recorded result and acknowledges delivery. The trial checks the source file
+was written once and the editor received one result. It also submits a different
+move against the old drawing and attempts to join with an expired pairing code.
+The output directory contains `before-640.png`, `after-640.png` and
+`publisher.diff`. [Generic broker protocol](../session-broker/README.md)
+
 ## Reading the Astronomy Shop C4 views
 
 Start with the [system context](examples/astronomy-shop/c4-context.diagram).
@@ -2263,6 +2285,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC35 | Done (local slice) | Two diagram files select different subsets of one shared model. Change a shared fact once and see it in both views. Expand a container, trace a projected relationship to its member IDs and verify that a local placement edit affects only its view. Diagnose missing references, duplicate IDs, missing or cyclic includes and containment cycles at their source locations. The focused `rexx_diagram_shared_views` test covers syntax equivalence, query results and placement replay. |
 | AC36 | Done for the local Shop trial | A fresh agent can choose a view and its depth, inspect it, write back a targeted edit and replay it from source. Compare at equal width, verify the intended model or view diff and recover the previous version after a rejected edit. An independent reader checks the primary and competing paths. |
 | AC37 | Done for the local macOS ARM64 Shop fixtures, including PDF typography | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
+| AC38 | Done for the local macOS ARM64 two-client trial | Two local clients exchange a Checkout scene and an edit through a generic broker. After acceptance, lose the acknowledgement and reconnect. Verify one publisher pin change, both attached arrows and the unchanged pricing branch. Reject a new stale edit and an expired pairing code. |
 
 ## Implementation steps
 
@@ -2630,7 +2653,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       revision, resolving the DSL and laying it out. Verify the source diff,
       unchanged shared facts and replay; exercise a rejected edit and have
       a blind reader trace publication and its competing pricing branch.
-12. **STEP12 — Output targets (AC37).** Use the shared scene and
+12. **STEP12 — Output targets and editor round trips (AC37–AC38).** Use the shared scene and
     the STEP11 inspection contract to evaluate PNG, PDF and Canvas. Select
     and qualify each backend against the same fixtures.
     - **STEP12.1 · Local export comparison, done on macOS ARM64.** Render both Shop fixtures from
@@ -2663,6 +2686,12 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       Checkout trial reproduce the same vertical pin change and preserve the
       pricing branch on a fresh layout. Chart data,
       structural edits and shared model changes remain open.
+    - **STEP12.4 · Local two-client broker (AC38), done for Checkout.** Pair a source
+      client and an editor through a loopback HTTP service with single-use codes,
+      bounded session state and replay of unacknowledged messages. Keep payload
+      semantics and revision checks in the clients. Use the four-box Checkout
+      to exercise lost acknowledgement, reconnect and rejection. Hosting and
+      browser integration are separate decisions.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,
