@@ -8,10 +8,8 @@
 For work with an existing delivery plan, link the assignment to its numbered
 step and keep acceptance criteria in that plan.
 
-For step 2, Adrian selected GitHub's Ubuntu 24.04 x64 runner for the remaining
-Linux memory gate after the local ARM64 syntax-highlighting driver timed out.
-All other local panel checks passed. The steward verifies the Linux-only
-`daily` workflow and normal publication workflows on the published `develop`
-commit and reports their outcomes on the original Hub task.
-The [sanitizer worklist](../../docs/SANITIZER-WORKLIST.md#san-qa-030--rxforge-native-standard-library-lacks-asan-instrumentation)
-owns the outstanding Forge qualification.
+For step 2, the macOS ARM64 and GitHub Ubuntu x64 component-memory gates are
+complete. The [sanitizer worklist](../../docs/SANITIZER-WORKLIST.md#san-qa-030--rxforge-native-standard-library-lacks-asan-instrumentation)
+records the Forge repair and its qualification. The steward verifies normal
+publication workflows and the contents of the rolling snapshot against the
+published revision, then reports the outcome on the original Hub task.

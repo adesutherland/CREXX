@@ -68,9 +68,9 @@ unchanged replay and scheduling review if that broad QA gate is resumed.
 
 ## SAN-QA-030 — RXForge native standard library lacks ASan instrumentation
 
-**Open.** The macOS ARM64 `daily` panel passed. The Build Steward owns the
-remaining Linux ASan/LSan qualification on GitHub's Ubuntu 24.04 x64 runner
-for the published `develop` commit, as agreed with Adrian on 10 December.
+**Closed.** The repaired Forge producer passed the macOS ARM64 ASan component
+panel and the Ubuntu 24.04 x64 ASan/LSan component panel with JIT enabled.
+Both panels passed their native instrumentation audits before and after testing.
 
 On `aeca54333`, a clean macOS ARM64 Debug `daily` build with ASan reaches the
 native instrumentation audit and stops at `bin/librxstdlib_forge.a`. The archive
@@ -105,16 +105,14 @@ Repair evidence (`interpreter/jit/CMakeLists.txt`, `interpreter/jit/rxvm_jit_orc
 
 On Linux ARM64, generated native objects carried the host ASan ABI guard and
 instrumented loads and stores. A standalone Forge executable matched the
-ordinary VM with leak detection enabled. The local `daily` panel reached a
-separate syntax-highlighting test whose driver terminates the instrumented
-parser after ten seconds. Closure requires the hosted Linux `daily` panel to
-pass with leak detection enabled during both preparation and execution.
+ordinary VM with leak detection enabled. The hosted Ubuntu x64 `daily` panel
+passed with leak detection enabled during preparation and execution, including
+the source-map regression that timed out on the local ARM64 guest.
 
 ## SAN-QA-031 — RXVM LLVM pass pipeline crosses mixed libc++ ASan container-annotation boundary
 
-**Open.** The RXVM LLVM JIT/RXForge backend owns the repair. Focused Debug
-and Release controls and the macOS ARM64 `daily` panel passed with the repair.
-The Build Steward owns the same hosted Linux closure check as `SAN-QA-030`.
+**Closed.** Focused Debug and Release controls and both the macOS ARM64 and
+Ubuntu x64 `daily` component panels passed with the repaired LLVM pass pipeline.
 
 - Reproducer & diagnostic (observed while qualifying `SAN-QA-030` on `0618b4f98`,
   macOS ARM64 AppleClang 21.0.0 Debug ASan with `-DCREXX_ENABLE_JIT=ON` linking
