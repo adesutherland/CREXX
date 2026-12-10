@@ -129,6 +129,15 @@ def bind(commands):
     parser.add_argument("output", type=Path, help="Absent or empty directory for the Miro app and scene")
     parser.set_defaults(handler=lambda args: export(args.drawing, args.output))
 
+    vsdx = commands.add_parser("miro-file", help="Export a resolved shared graph as an editable VSDX drawing.")
+    vsdx.add_argument("drawing", type=Path, help="Draw directory containing diagram.placed, diagram.svg and diagram.json")
+    vsdx.add_argument("output", type=Path, help="Destination .vsdx file")
+
+    def export_file(args):
+        from diagram_vsdx import export as export_vsdx
+        return export_vsdx(args.drawing, args.output)
+    vsdx.set_defaults(handler=export_file)
+
     proposal = commands.add_parser("miro-propose", help="Translate a Miro review into a new view candidate and diff.")
     proposal.add_argument("source", type=Path, help="Current shared graph view")
     proposal.add_argument("placed", type=Path, help="Placed file from the board export")

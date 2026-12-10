@@ -340,6 +340,24 @@ widths and two device pixel ratios and compares their IDs with the inspector.
 
 #### Editable Miro boards
 
+To try the drawing mechanism, export a file and import it into Miro. This
+example reads the shared Shop model and draws Order publisher, Kafka and the
+relationship between them.
+
+```sh
+"$tool" draw examples/astronomy-shop/shared/publish-event.diagram "$work/publish-event"
+"$tool" miro-file "$work/publish-event" "$work/publish-event.vsdx"
+```
+
+In a Miro board choose **Shapes and lines → More shapes → Import diagram**,
+select the file and choose **Go to board** when the import completes. Move
+Kafka and check the arrowhead at its border. The file stores both boxes,
+their text and the arrow as editable drawing objects, with a connection
+record for each endpoint. Miro controls rerouting and caption placement.
+Miro lists plan eligibility in its [Visio import guide](https://help.miro.com/hc/en-us/articles/11842818558738-Import-Visio-diagrams-to-Miro).
+
+##### Optional board app and source review
+
 The first editable export supports shared-model graph views drawn with plain
 rectangles and directed connectors. Each box becomes a Miro shape and each
 arrow attaches to two shape IDs at the measured fractional port positions.
@@ -2605,6 +2623,12 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       local SDK contract. Native Checkout editing has been exercised on a real
       board. The registered app's insertion and metadata readback on a developer
       team remain open.
+      **File-based drawing verified for a single relationship.** The
+      [Shop publishing view](examples/astronomy-shop/shared/publish-event.diagram)
+      exports two native rectangles and their labelled connector. Miro's Visio
+      importer creates the board from that file. Moving Kafka reroutes the
+      imported arrow and preserves both named endpoints. The next file-based
+      check is the full branched Checkout view.
     - **STEP12.3 · Board changes back to source, first slice implemented.**
       Translate moves and plain captions into a revision-bound view candidate.
       Review the diff, accept it with `view-edit` and redraw. Check that imports

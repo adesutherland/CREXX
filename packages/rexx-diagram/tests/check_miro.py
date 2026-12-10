@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 
 SHOP = Path(__file__).resolve().parents[1] / "examples" / "astronomy-shop"
@@ -28,6 +30,32 @@ def command(tool, *args, reject=False):
 
 def snapshot(directory):
     return {path: path.read_bytes() for path in directory.rglob("*") if path.is_file()}
+
+
+def check_editable_file(tool, source, scratch):
+    drawing = scratch / "publish-event"
+    command(tool, "draw", source, drawing)
+    output = scratch / "publish-event.vsdx"
+    command(tool, "miro-file", drawing, output)
+    with ZipFile(output) as archive:
+        assert archive.testzip() is None
+        page = ET.fromstring(archive.read("visio/pages/page1.xml"))
+        document = ET.fromstring(archive.read("visio/document.xml"))
+        defaults = document.find("{*}DocumentSettings")
+        styles = {style.attrib["ID"] for style in document.findall("./{*}StyleSheets/{*}StyleSheet")}
+        assert all(defaults.attrib[key] in styles for key in ("DefaultLineStyle", "DefaultFillStyle", "DefaultTextStyle"))
+        masters = {m.attrib["ID"]: m.attrib["NameU"] for m in
+                   ET.fromstring(archive.read("visio/masters/masters.xml")).findall("{*}Master")}
+        assert {masters[s.attrib["Master"]] for s in page.findall("./{*}Shapes/{*}Shape")} == {
+            "Rectangle", "Dynamic connector"}
+        assert not any(name.startswith("visio/media/") for name in archive.namelist())
+    marks = {shape.attrib["ID"]: "".join(shape.find("{*}Text").itertext()).strip()
+             for shape in page.findall("./{*}Shapes/{*}Shape")}
+    assert sorted(marks.values()) == sorted(("Order publisher", "Publishes order event", "Kafka")), marks
+    connections = {(marks[c.attrib["FromSheet"]], c.attrib["FromCell"], marks[c.attrib["ToSheet"]])
+                   for c in page.findall("./{*}Connects/{*}Connect")}
+    assert connections == {("Publishes order event", "BeginX", "Order publisher"),
+                           ("Publishes order event", "EndX", "Kafka")}, connections
 
 
 def read_json(path):
@@ -147,6 +175,7 @@ def main():
         authored = snapshot(SHOP / "shared") | snapshot(SHOP / "charts")
         inputs = scratch / "inputs"
         shutil.copytree(SHOP / "shared", inputs)
+        check_editable_file(tool, inputs / "publish-event.diagram", scratch)
         source = inputs / "checkout-paths-revised.diagram"
         checkout = scratch / "checkout"
         drawing = command(tool, "draw", source, checkout)
