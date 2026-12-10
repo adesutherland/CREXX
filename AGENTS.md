@@ -142,17 +142,36 @@ when the API itself goes away.
 
 ## Project context
 
-Follow the [architecture guide](docs/ai-context/CREXX_ARCHITECTURE.md). The
-bytecode path is `rxc` (REXX to RXAS), `rxas` (assembly), `rxlink` (shared-pool
-linking) and `rxvm` (register-based execution). `rxc-c` owns Classic C.
-`rxc`/`rxclib` retain typed-language/editor compatibility. Common/C uses
-`compiler/rxcp_tokens.h`, checked against the typed grammar, independently of
-generated B parser headers. Binutils `rxcontract` reads metadata, and
-`rxcp_contract` adapts it to the common AST. Preserve inline enum/payload
-identities and supported optimisation shapes under the
-[metadata contract](compiler/docs/metadata_conformance.md). C-only typed
-imports/editor mode need the installed owning `rxc`. `rxcc_parse` success
-precedes backend validation and does not implement INTERPRET.
+Follow the [architecture guide](docs/ai-context/CREXX_ARCHITECTURE.md). In the
+transitional C baseline, the bytecode path is `rxc` (REXX to RXAS; `rxc-c` for
+Classic C, with `rxc`/`rxclib` retaining typed/editor compatibility over
+`compiler/rxcp_tokens.h`, `binutils` `rxcontract`/`rxcp_contract`, and
+`rxcc_parse`, which precedes backend validation and does not implement
+INTERPRET), `rxas` (assembly), `rxlink` (shared-pool linking) and `rxvm`
+(register-based execution). Preserve inline enum/payload identities and
+supported optimisation shapes under the
+[metadata contract](compiler/docs/metadata_conformance.md).
+
+Under Adrian's **10 December 2026 Release 1 Self-Hosted Pure-Rexx & Simplified
+C Bootstrap Architecture**, Release 1 ships **Rexx implemented in Rexx**:
+production compilers (**Levels B, G, and C**; future post-Release-1 **Level N
+`NetRexx`** and **Level O `ooRexx`**, coordinating Level O dynamic
+message/concurrency ISA extensions with RXVM when scoped), `crexx`
+(`crexx_build_worker`), `rxpp`, and the RXAS toolchain (**optimising `rxas`,
+`rxlink`, `rxdas`, `crexx-contract`, `rxdb`, Level L `rxlang`/`rxfnsl`, and
+profiling tools**) all migrate to **pure Rexx** promoted into production
+directories outside `research/`. Ship **no** C/RXPA or LLVM/RXIR acceleration
+shims for compiler or optimising `rxas` passes (`~10x` slower than native C is
+acceptable in the interim while fixing Rexx algorithmic defects or
+Rexx/`rxforge`/`rxvm` weaknesses at their owners). Native execution/AOT/packaging
+engines (`rxvm`, `rxforge`, `rxlean`, `rxcpack`, `platform`, `rxpa`, `binutils`)
+remain C/C++, while C Level B `rxc` and C `rxas` simplify into hand-written
+zero-`lemon`/zero-`re2c` bootstrap tools (**`rxc-boot`**, **`rxas-boot`**) with
+minimal ASCII + permissive UTF-8 pass-through (strict Unicode class validation
+lives in pure-Rexx compilers via Rexx Unicode libraries; `third_party/lemon`,
+`third_party/re2c`, and `platform/encoding.re` retire) and link-free
+`rxvm`/`rxbin008` multi-module loading (no C bootstrap `rxlink`, `rxdas`,
+`crexx-contract`, `rxdb`, or profiler).
 
 ## Core knowledge sources
 
@@ -342,31 +361,39 @@ Keep current semantics and ISA throughout.
 
 ## Level L compiler delivery authority
 
-The [compiler plan](research/level-l/compilers/PLAN.md) governs the Classic C
-research increment narrowed by Adrian on 19 October 2026. New B/G features,
-proper B self-hosting and combined replacement are outside it. Preserve their
-open criteria and consumer regressions. Native B builds the implementation and L
-libraries. New C requests use L parsing, IR, transformation and emission and must
-never delegate to native source-compiler services. INTERPRET and Rexx source
+On **10 December 2026**, Adrian expanded the 19 October 2026 Classic C research
+increment into the **Release 1 Self-Hosted Pure-Rexx Architecture**: separate
+pure-Rexx **Level B, Level G, and Level C** compilers, `crexx`, `rxpp`, and the
+pure-Rexx RXAS toolchain (optimising `rxas`, `rxlink`, `rxdas`, `crexx-contract`,
+`rxdb`, Level L tools, profiling tools) promote into production directories
+outside `research/` (with **Level N `NetRexx`** and **Level O `ooRexx`**
+post-Release-1), seeded solely by zero-`lemon`/zero-`re2c` hand-written C
+`rxc-boot` and `rxas-boot` over link-free `rxvm`/`rxbin008` bootstrap loading
+(`lib/rxfnsl` and `langtools` are already bootstrapped from Level B). Update and
+follow the [compiler plan](research/level-l/compilers/PLAN.md) and
+[toolchain plan](research/level-l/toolchain/PLAN.md) under normal plan and
+review gates as each slice promotes. Pure-Rexx compilers and optimising `rxas`
+use L parsing, IR, transformation and emission, must never delegate to legacy C
+source-compiler services, and obey the Pure Rexx Policy (no C/RXPA or LLVM/RXIR
+pass helpers; `~10x` native C interim ceiling). INTERPRET and Rexx source
 calls use the approved same-frontend IR contract.
 
 Use the existing Classic instruction/BIF panel, compact interaction panel and
 maintained Classic fixtures for INTERPRET and source calls. Keep independent L
-expectations and identify native defects. Native C coverage and approved practical
+expectations and identify native defects. Legacy C coverage and approved practical
 TRACE are comparison inputs. Keep known defects in conformance/known limitations.
 Preserve enduring contracts in the user guide, architecture and conformance
 statement, then remove superseded C planning and review material.
 
-Standing authority covers reviewed local commits for the agreed C research
-closure. Record exact contracts and obtain internal coordinator review before
-product edits. Preserve G/C interfaces and one owner for each shared algorithm
-and data representation across compiler policy, generic L, shared B runtime/Unicode
-and RXAS/VM infrastructure. Necessary C/L/shared runtime and
-RXAS/VM interfaces within this architecture are in scope. Native C frontend
-edits, a second runtime algorithm, unrelated native changes, publication and
-new host/platform scope require separate authority. Delivery/platform
-qualification, optimisation, default replacement and release are future work.
-API/ISA, language, platform, production performance and actual SAN gates apply.
+Record exact contracts in the owning plan and obtain internal coordinator review
+before product edits, promotion outside `research/`, or C bootstrap retirement.
+Preserve B/G/C interfaces and one owner for each shared algorithm and data
+representation across compiler policy, generic L, shared B runtime/Unicode and
+RXAS/VM infrastructure. Necessary B/G/C/L/shared runtime, `rxc-boot`/`rxas-boot`
+simplification and RXAS/VM interfaces within approved plan increments are in
+scope; unrelated native changes, publication and new host/platform scope require
+separate authority. API/ISA, language, platform, production performance and
+actual SAN gates apply.
 
 ## Performance governance
 

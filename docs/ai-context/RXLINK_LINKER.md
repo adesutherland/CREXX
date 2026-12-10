@@ -2,6 +2,14 @@
 
 The `rxlink` tool combines one or more assembled `.rxbin` modules into a linked image that keeps module boundaries while deduplicating compatible constant-pool leaves into one shared pool.
 
+The installed linker is the native C implementation in `linker/rxlinkmain.c`.
+Release 1 plans to ship `rxlink` in pure Rexx alongside the optimising `rxas`,
+`rxdas` and `crexx-contract` outside `research/`. The C implementations are
+the current behavioural references. The Rexx linker must preserve the CLI,
+selection and validation rules, binary format and packaging projections below.
+Its passes run without C/RXPA or LLVM/RXIR helpers. See the
+[Release 1 plan](../release-1-plan.md#expanded-release-1-product-target).
+
 ## Purpose
 
 Use `rxlink` when you want to:
@@ -23,10 +31,22 @@ and links the pre-forged standard-library archive (`librxstdlib_forge.a` or
 `librxstdlib_forge_wasm.a`, or `librxlean_forge_wasm.a` in lean WebAssembly
 builds) depending on `--target`, archive availability, and `--no-stdlib`.
 
-`rxlink` is not a replacement for the VM loader. Its output is one six-section
-`RXBIN 008` (`cReXx008`) container whose module directory and sections preserve
-individual selected-module boundaries alongside shared constant and canonical
-metadata storage, and `rxvm` still performs final runtime link/load work.
+For bootstrap execution before the pure-Rexx linker is built, the Release 1
+plan uses the existing VM loader. For example, `rxvm root.rxbin library.rxbin`
+loads both input files before running the program. The CLI passes each filename
+to `rxldmod()`. The RXBIN reader yields each module in a container's directory,
+then reads the next complete container in the same file until EOF. A file may
+therefore hold one standalone module, a linked multi-module image, or several
+complete `RXBIN 008` containers concatenated byte for byte. Each container
+retains its own graph and pool on disk. See the [VM CLI](../../interpreter/rxvmmain.c),
+[module loader](../../interpreter/rxvmload.c) and [RXBIN reader](../../binutils/rxbin008.c).
+
+The two planned C bootstrap tools are the Level B compiler `rxc-boot` and
+assembler `rxas-boot`. There is no C bootstrap linker, disassembler, contract
+tool, debugger or profiler. Once built, the Rexx linker produces the deployable
+six-section `RXBIN 008` (`cReXx008`) container with one shared pool and one
+rebuilt graph for all selected modules. The VM performs final runtime linking
+and loading in either case.
 
 Research-only hidden-execution and entry-state metadata records
 (`.inlinedprivate` / `META_INLINED_PRIVATE`, `.entry=program-default` /
@@ -56,7 +76,7 @@ before any positional input files:
   and provider-requirements files before opening them (the shared platform codec
   supplies the seven beta 3 native selectors; desktop defaults to UTF-8, while
   RXBIN inputs and output remain raw binary bytes)
-- `-s`: strip source/TRACE debug metadata (`META_SOURCE_STEP`, `META_TRACE_EVENT`)
+- `-s`: strip source/TRACE debug metadata (`META_SOURCE_STEP`, `META_TRACE_EVENT`), retained by default
 - `-i`: preserve `META_INLINE` inline-body metadata (stripped by default)
 - `-d`: accepted for CLI compatibility (`debug_mode` is currently parsed and unused)
 - `-h` / `-?`: print help and exit
@@ -134,6 +154,11 @@ validation rather than decoded through a compatibility path. The format and
 semantic graph design are in
 [RXBIN_SEMANTIC_GRAPH.md](RXBIN_SEMANTIC_GRAPH.md).
 
+The Rexx port must read and write RXBIN as raw bytes regardless of the text
+encoding chosen with `-E`. It must reject malformed section extents, invalid
+record references and inconsistent graph indexes under the same
+[RXBIN validation rules](RXBIN_SEMANTIC_GRAPH.md#32-validation-limits).
+
 The `008` output is a single six-section container (`cReXx008`: `MODULES`,
 `INSTRUCTIONS`, `CONSTANTS`, `METADATA`, `GRAPH_FACTS`, `GRAPH_INDEXES`) with
 one module-directory row and instruction range per selected module, shared
@@ -163,10 +188,11 @@ RXLINK rebuilds the graph. RXLINK continues to reject a genuine value/reference
 mismatch and adopts the selected definition's complete descriptor and
 procedure reference only after the import contract matches.
 
-The common `rxbin` graph library owns structural merge, remap, validation, and
-fast rule-neutral traversal. Future language-policy adapters may decide
-inheritance, assignability, override/default conflicts, and provider selection
-without embedding those language rules in RXBIN itself.
+In the native C reference the common `rxbin` graph library owns structural
+merge, remap, validation, and fast rule-neutral traversal. Future
+language-policy adapters may decide inheritance, assignability, override/default
+conflicts, and provider selection without embedding those language rules in
+RXBIN itself.
 
 ## Selection Model
 
@@ -197,13 +223,13 @@ Selectors match by:
 
 ## What The Linker Reads From Metadata
 
-The production linker operates purely on `RXBIN 008` metadata, procedure/exposure
+The linker selects modules using `RXBIN 008` metadata, procedure/exposure
 chains, and graph-bearing `resolvefactory` / `resolvemethod` operands (former
 pre-`ISA-1.0` sealed `INL1`, `QGR1`, and `QPR1` inline/global/procedure
-relocations are retired). Experimental B/L service invocation and compiler-prepared
-`LP1` splicing are retained only as
-[research source](../../research/level-l/toolchain/native-tools/README.md);
-they are excluded from normal linker builds and are not supported `rxlink` options.
+relocations are retired). The installed linker and the Release 1 Rexx port
+exclude experimental B/L service invocation (`--inline-service`) and
+compiler-prepared `LP1` splicing (`--inline-prepared`). Those adapters are
+[research source](../../research/level-l/toolchain/native-tools/README.md).
 
 `rxlink` does not need all metadata equally:
 
@@ -230,12 +256,13 @@ they are transport metadata, not linker discovery instructions.
 Task metadata is also runtime contract metadata. `.task` entries (`META_TASK_TARGET`
 kinds 1, 2, and 3) carry an 80-byte sealed `"RXTB"` binding containing the
 rebuilt graph digest, target `RxCallableId`, callable-descriptor SHA-256 digest,
-and an optional 1-based auxiliary adapter callable slot. Because RXLINK rebuilds
-and renumbers the semantic graph, the `RXBIN 008` writer (`binutils/rxbin008.c`)
-validates each selected `META_TASK_TARGET` record's shape (`kind` in `1..3`,
+and an optional 1-based auxiliary adapter callable slot. Rebuilding the
+semantic graph assigns new callable IDs. Both the current native writer
+(`binutils/rxbin008.c`) and the planned Rexx linker must therefore validate
+each selected `META_TASK_TARGET` record's shape (`kind` in `1..3`,
 valid `STRING_CONST` symbol reference, and 80-byte `BINARY_CONST` binding
-reference), resolves the target callable in the rebuilt graph, and regenerates
-the sealed bytes rather than copying module-local bindings. Kind `1` binds an
+reference), resolve the target callable in the rebuilt graph, and regenerate
+the sealed bytes for that graph. Kind `1` binds an
 ordinary procedure (no adapter); kind `2` requires and relocates the owner's
 `§factory.from_channel(.channelvalue) = <owner>` receiver factory whenever the
 target callable has an owning type (`owner_type != RX_GRAPH_NONE`); and kind `3`

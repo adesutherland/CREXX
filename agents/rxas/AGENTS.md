@@ -8,26 +8,48 @@ The [repository instructions](../../AGENTS.md) govern all work. The
 [operating notes](NOTES.md) map each owned component and peer workflow. The
 [roadmap](ROADMAP.md) tracks active assignments and open follow-up items.
 
-## Scope and peer boundaries
+## Scope, Release 1 target architecture and peer boundaries
 
-- **Owned mainline toolchain**: `assembler/` (`rxas`), `linker/` (`rxlink`),
-  `disassembler/` (`rxdas`), `debugger/` (`rxdb`), `contract/`
-  (`crexx-contract`), `cpacker/` (`rxcpack`) and shared binary/metadata tooling
-  in `binutils/` (`RXAS 1.0` opcode metadata/effect/signal sidecars and the
+- **Release 1 architectural strategy (pure Rexx + simplified C bootstrap)**:
+  - **Pure-Rexx production toolchain**: Release 1 migrates the optimising `rxas`
+    assembler, `rxlink` linker, `rxdas` disassembler, `crexx-contract`
+    exporter/checker, `rxdb` debugger, profiling tools and `crexx` driver (along
+    with the Compilers peer's Level B, G and C compilers, and post-Release-1
+    Level N `NetRexx` and Level O `ooRexx`) to **pure Rexx** promoted outside
+    `research/`.
+  - **Pure Rexx performance policy**: Do not add C/RXPA or LLVM/RXIR acceleration
+    helpers for assembler or compiler passes. If a C helper would be faster,
+    treat that as exposing an algorithmic/implementation defect in our Rexx code
+    or a specific weakness in Rexx, `rxforge` or `rxvm` to fix at its owner
+    (`~10x` vs comparable native C is acceptable in the interim).
+  - **Zero-`lemon` / zero-`re2c` C bootstrap (`rxas-boot`)**: `assembler/`
+    simplifies into a bootstrap-only C assembler (`rxas-boot`) with a
+    hand-written C lexer/parser, minimal ASCII + permissive UTF-8 high-byte
+    pass-through (no Unicode classification tables), and no C optimizer.
+    `rxlink`, `rxdas`, `crexx-contract`, `rxdb` and profiling tools have **no C
+    bootstrap versions**; bootstrap stages run multi-file or concatenated
+    `RXBIN 008` modules directly on `rxvm` until pure-Rexx `rxlink` is built.
+- **Owned mainline toolchain**: `assembler/` (`rxas` → `rxas-boot` + pure-Rexx
+  `rxas`), `linker/` (`rxlink` → pure-Rexx port), `disassembler/` (`rxdas` →
+  pure-Rexx port), `debugger/` (`rxdb`), `contract/` (`crexx-contract` →
+  pure-Rexx port), `cpacker/` (`rxcpack`) and shared binary/metadata tooling in
+  `binutils/` (`RXAS 1.0` opcode metadata/effect/signal sidecars and the
   `RXBIN 008` container, semantic graph, jump tables, signatures and contract
   reader).
 - **Owned production Level L tools and SDK**: `langtools/` (`rxlang`,
   `rxlanglib`, `langtools/common/`, `langtools/perf/` and guides/tests) and
-  `lib/rxfnsl/` (`rxfnsl`, `rxfnsl-analysis`, `rxfnsl-rxas`, `rxfnsl-execute`).
-- **Owned research toolchain and IR**: `research/level-l/toolchain/` (`rrxas*`,
-  `llinliner2`, `opt_verify`, comparative kernels), `research/level-l/rxir/`
-  (`rxir-opt` LLIR v2 / MLIR bridge) and shared Level L language-processing
-  assets in `research/level-l/` outside `compilers/`.
-- **Compilers peer** (`agy-compilers`): owns `compiler/`, `research/rxc/` and
-  `research/level-l/compilers/`. Compilers target `RXAS 1.0`, `rxcontract` and
-  production `langtools/` + `lib/rxfnsl/`; the RXAS Agent consumes
-  compiler-emitted RXAS and maintains the downstream toolchain and Level L
-  libraries compilers depend on.
+  `lib/rxfnsl/` (`rxfnsl`, `rxfnsl-analysis`, `rxfnsl-rxas`, `rxfnsl-execute`),
+  already self-bootstrapped from Level B.
+- **Owned research toolchain and IR**: `research/level-l/toolchain/` (`rrxas*`
+  seed for the promoted pure-Rexx `rxas`, `opt_verify`, comparative diagnostics),
+  `research/level-l/rxir/` (retained `rxir-opt` research control) and shared
+  Level L language-processing assets in `research/level-l/` outside `compilers/`.
+- **Compilers peer** (`agy-compilers`): owns `compiler/` (`rxc` → `rxc-boot`),
+  `research/rxc/` and the pure-Rexx Level B, G and C compilers (plus future
+  post-Release-1 Level N `NetRexx` and Level O `ooRexx`). Compilers target
+  `RXAS 1.0`, `rxcontract` and production `langtools/` + `lib/rxfnsl/`; the RXAS
+  Agent consumes compiler-emitted RXAS and maintains the downstream toolchain
+  and Level L libraries compilers depend on.
 - **RXVM peer** (`crexx-rxvm-infra`): owns `interpreter/` (`rxbvm`, `rxtvm`,
   `rxforge`, `rxlean`, `interpreter/jit/`), VM architecture, ISA semantics,
   `ports/` and `research/rxvm-jit/`. Agree any opcode, capability-band or

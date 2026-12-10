@@ -2,11 +2,11 @@
 
 ## Cross-component baseline review
 
-The [toolchain plan](toolchain/PLAN.md#active-strategy) owns comparative Rexx/native/LLVM
-performance research and optional provider delivery. This plan retains the language/parser research contracts, completed
-SDK capabilities and open acceptance criteria. Existing correctness, delivery
-and sanitizer obligations remain with their owning plans; changing the
-optimisation strategy does not establish their completion.
+The [toolchain plan](toolchain/PLAN.md#active-strategy) owns the pure-Rexx
+RXAS work selected for [Release 1](../../docs/release-1-plan.md) on 10 December
+2026. This plan owns the language and parser research contracts, completed SDK
+capabilities and open acceptance criteria. The [compiler plan](compilers/PLAN.md)
+retains the separate Classic C research acceptance scope.
 
 ## Supporting increment: optional captured comment regions
 
@@ -36,16 +36,19 @@ never a truncated successful result. Capture cannot be selected after lexing.
 
 ## Proposed target-toolchain research
 
-The [single target-toolchain plan](toolchain/PLAN.md#active-strategy) owns comparative
-Rexx/native/LLVM performance research and optional RXPA provider delivery. Its
-[selected PoC](toolchain/PLAN.md#selected-increment--native-rxir-end-to-end-poc)
-connects existing research frontends, native MLIR transformation and existing
-RXAS selectors through execution. Basic Level B capabilities remain independent
-of LLVM; optional native capabilities need not have parity with that baseline.
-The current executable does not implement the packaged provider. This strategy
-does not add parser/language features or close the C compiler's separate
-delivery criteria. Existing public contracts and maintained fixtures remain
-binding; broader QA and publication require their own qualification.
+Release 1 calls for a pure-Rexx optimising `rxas`, linker, disassembler and
+contract tool in production directories. The C Level B compiler `rxc-boot`
+and assembler `rxas-boot` will bootstrap the Rexx standard library, Level L
+SDK and first Rexx toolchain. The default build, ordinary QA and installation
+must work with `research/` absent.
+
+Compiler and assembler passes run in Rexx. The interim budget allows about
+ten times the elapsed time of comparable native C work. Investigate a larger
+gap in the Rexx algorithm or in the owning language, `rxvm` or `rxforge`
+implementation. The [RXIR proof of concept](toolchain/PLAN.md#selected-increment--native-rxir-end-to-end-poc)
+retains the native MLIR comparison. C/RXPA kernels and LLVM/MLIR pass helpers
+are retired from the delivery plan. The [active toolchain plan](toolchain/PLAN.md#active-strategy)
+owns the promotion criteria and the existing research evidence.
 
 <a id="current-action-ir-schema-reads"></a>
 

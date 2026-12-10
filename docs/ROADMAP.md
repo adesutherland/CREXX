@@ -3,7 +3,9 @@
 Status: consolidated project direction; core/functional/performance milestones
 and the parallel application track revised by Adrian on 2026-09-18; beta 3
 documentation baseline finalized 2026-09-30; compiler-profile and fast-path
-study recorded 2026-10-07. This is not a release contract.
+study recorded 2026-10-07; Release 1 self-hosted pure-Rexx toolchain and
+simplified zero-`lemon`/zero-`re2c` C bootstrap architecture approved by Adrian
+on 2026-12-10. This is not a release contract.
 
 This is the single portfolio-ordering view for CREXX. It ranks product outcomes
 rather than every issue, experiment, or completed programme stage. Detailed
@@ -152,13 +154,19 @@ of feature work into the performance phase.
 | --- | --- | --- |
 | Beta 3 | 2026-09-30 | Publish the accumulated foundation and performance work; close release defects, package/demo/policy reconciliation, and the named hosted gates. KeyAccess verdicts were accepted and closed on 2026-09-18. Do not add a new broad architecture programme to this cut. |
 | Beta 4 — core complete | 2026-11-30 | Complete the core, including Level C and polymorphism. Level C means complete compatibility coverage except individually approved "won't implement" exceptions. Preserve RexxScript stabilization, documentation and conformance evidence. |
-| Beta 5 — platform functionally complete | 2027-01-31 | Deliver baseline Levels G and L and complete Release 1 platform functionality, integration and representative examples. Freeze language/runtime/baseline-library features and contracts. |
-| Beta 6 — Performance Beta | 2027-03-31 | Improve and qualify the functionally complete product through selected performance candidates, with current baselines and explicit verdicts. Freeze optimization implementation for RC1. |
-| Release 1 RC1 | 2027-04-15 | Exact-candidate correctness, sanitizer, performance, package, install and documentation qualification. Parallel application/tool/showcase assets reach their release cut; platform feature work remains closed. |
+| Beta 5 — platform functionally complete | 2027-01-31 | Deliver baseline Levels G and L, promote the self-hosted pure-Rexx production compilers (Levels B, G, C), `crexx` (`crexx_build_worker`), `rxpp`, and RXAS toolchain (optimising `rxas`, `rxlink`, `rxdas`, `crexx-contract`, `rxdb`, Level L `rxlang`/`rxfnsl`, profiling tools) outside `research/` over zero-`lemon`/zero-`re2c` `rxc-boot` + `rxas-boot` and link-free `rxvm`/`rxbin008` bootstrap loading, and complete Release 1 platform functionality, integration and representative examples. Freeze language/runtime/baseline-library features and contracts. |
+| Beta 6 — Performance Beta | 2027-03-31 | Improve and qualify the functionally complete self-hosted product through selected performance candidates under Pure Rexx governance (no C/RXPA or LLVM/RXIR pass-helper shims; `~10x` native C interim ceiling while fixing Rexx algorithmic defects and Rexx/`rxforge`/`rxvm` weaknesses at their owners), with current baselines and explicit verdicts. Freeze optimization implementation for RC1. |
+| Release 1 RC1 | 2027-04-15 | Exact-candidate correctness, sanitizer, performance, package, install (verified with `research/` absent) and documentation qualification across the pure-Rexx toolchain, native C execution/AOT/packaging engines, and simplified C bootstrap. Parallel application/tool/showcase assets reach their release cut; platform feature work remains closed. |
 | Release 1 | 2027-05-01 | Tag and publish the stable Release 1 assets for launch and presentation at the planned May London symposium. Update the event reference when RexxLA publishes the exact 2027 dates. |
 
-Release 1 therefore includes completed core Level C/polymorphism, baseline
-Levels G/L, the supported small RexxScript product and a parallel collection
+Release 1 therefore ships **Rexx implemented in Rexx**: self-hosted pure-Rexx
+production compilers for Levels B, G, and C, `crexx`, `rxpp`, and the RXAS
+toolchain (`rxas`, `rxlink`, `rxdas`, `crexx-contract`, `rxdb`, Level L tools,
+profiling tools) promoted outside `research/`, alongside completed core Level
+C/polymorphism, baseline Levels G/L, the supported small RexxScript product,
+native C/C++ execution/AOT/packaging engines (`rxvm`, `rxforge`, `rxlean`,
+`rxcpack`, `platform`, `rxpa`, `binutils`), zero-`lemon`/zero-`re2c` C bootstrap
+(`rxc-boot`, `rxas-boot`), and a parallel collection
 of useful applications and demonstrations. The selected Pipes contribution
 remains a candidate within those tracks, not permission for new platform
 features after January. The precise G/L baselines and polymorphism completion
@@ -266,13 +274,26 @@ ordinary profiling-off Release verdict must compare an equivalent consumer and
 control, guard unchanged arithmetic/control execution, and account separately
 for lifecycle and peak memory before Adrian decides on broader closeout.
 
-For Level L, the selected
-[native LLVM/RXIR and static RXPA track](../research/level-l/toolchain/PLAN.md#active-strategy)
-owns optimisation. Define the minimum useful language-engineering library/tooling
-product separately. The current TinyExpr generated-output proof informs its design; it is
-not itself a generator or automatically the complete baseline. Decide the
-reusable lexer/parser/generator capabilities explicitly and preserve the
-compiler's coherent AST-rewrite support.
+For Level L and toolchain self-hosting (approved by Adrian on 2026-12-10),
+production `langtools/` (`rxlang`/`llgenerate`, `llperf`) and `lib/rxfnsl/`
+(already bootstrapped from Level B) form the **Pure Rexx Release 1 compiler and
+optimisation foundation** (replacing the retired native LLVM/RXIR and static
+RXPA pass-provider strategy; see [`../research/level-l/toolchain/PLAN.md`](../research/level-l/toolchain/PLAN.md)
+and [`../langtools/README.md`](../langtools/README.md)). Production compilers
+for **Levels B, G, and C**, `crexx` (`crexx_build_worker`), `rxpp`, and the RXAS
+toolchain (**optimising `rxas`, `rxlink`, `rxdas`, `crexx-contract`, `rxdb`,
+Level L tools, and profiling tools**) ship in **pure Rexx** promoted into
+production directories outside `research/` (so default builds, ordinary QA, and
+installs work with `research/` absent). Under the **Pure Rexx Policy**, do not
+ship C/RXPA or LLVM/RXIR acceleration helper shims for compiler or optimising
+`rxas` passes: if a C helper speeds up a pass, treat that as exposing an
+algorithmic defect in the Rexx code or a weakness in Rexx / `rxforge` / `rxvm`
+to fix at its owner (`~10x` native C is acceptable in the interim). Current C
+Level B `rxc` and C `rxas` simplify into zero-`lemon` / zero-`re2c`
+hand-written-parser bootstrap tools (**`rxc-boot`** and **`rxas-boot`**, minimal
+ASCII + permissive UTF-8 pass-through) with link-free `rxvm`/`rxbin008`
+multi-module bootstrap loading and no C bootstrap `rxlink`, `rxdas`,
+`crexx-contract`, `rxdb`, or profiler.
 
 Retain cREXX Pipes as a contribution candidate: Phase 1 synchronous stage
 interfaces/reference executor, immutable PipePlan and named ports, deterministic
@@ -310,10 +331,18 @@ serial delivery queue.
 ### 5. Make Beta 6 the Performance Beta
 
 **Scope:** use February/March to measure and improve the functionally complete
-Beta 5 product, including representative Level C/G/L and application workloads.
+Beta 5 self-hosted pure-Rexx product, including representative Level B/C/G/L,
+self-hosted compiler/assembler, and application workloads.
 Capture ideas now in the [performance roadmap](../performance/ROADMAP.md),
 prepare proof/framework prerequisites during normal core work, and rank actual
 implementation candidates using current residual cost and semantic evidence.
+Enforce the **Pure Rexx Policy (2026-12-10)** throughout Beta 6: compiler and
+optimising `rxas` passes remain pure Rexx without C/RXPA or LLVM/RXIR helper
+crutches. Where a pass lags native C, `~10x` slower than comparable native C is
+an acceptable interim budget while fixing inefficient algorithms in Rexx and
+addressing runtime or AOT weaknesses directly in Rexx, `rxforge`, or `rxvm`
+(which remain native C/C++ alongside `rxlean`, `rxcpack`, `platform`, `rxpa`,
+and `binutils`).
 
 Recorded candidates include adaptive procedure-result memoization, Frontier
 private `execution_image` dispatch specialization (`PRIVATE_R1_RELINK` / `R2`
@@ -338,30 +367,54 @@ implementation freezes for RC1; April qualifies and repairs the candidate.
 
 ## Compiler profiles and low-latency compilation — COMP-PIPE-01
 
-**Status:** Adrian requested this connected roadmap study on 2026-10-07 and
-expanded the architecture review on 2026-10-08. The detailed
+**Status:** Adrian requested this connected roadmap study on 2026-10-07,
+expanded the architecture review on 2026-10-08, and approved the **Release 1
+Self-Hosted Pure-Rexx & Simplified C Bootstrap Architecture** on **2026-12-10**.
+The detailed
 [compiler split proposal](../compiler/docs/compiler_frontend_split_proposal.md)
-records the source audit, language principles/capability matrix, physical
-module boundaries and proof obligations. This section remains the authoritative
-implementation plan. The current task is review and proposal, not implementation
-or architectural acceptance. Adrian's requested direction is a compiler per
-B/C/G level with a common backend; B serves bootstrap/infrastructure integration,
-G general-purpose evolution, and C Classic compatibility. B requires explicit
-mapping for all stored class attributes; Adrian's later 2026-10-08 clarification
-supersedes the earlier infrastructure-only rule. G permits only automatic
-source-authored layout.
-B owns authored assembly and G language extensions. INTERPRET starts with C
-through a reusable service. The 24-bit target runs the standalone compiler,
-assembler and VM separately, not together in memory. The proposal distinguishes
-these requirements from the remaining decisions. G compiler exits may be
-implemented in B, but all returned replacement/helper source must be G; this
-separates implementation language from generated-language authority.
-Separate B/C/G compilers are the requested direction. Their detailed physical
-decomposition, remaining B/G capability choices, fast assembler build, direct
-compiler-to-assembler handoff and compiled execution mode remain proposals,
-not approved implementation work or a change to Release 1 dates. The parked
-Level C INTERPRET instruction remains unimplemented under the
-[Level C worklist](planning/release-1/levelc-compatibility-worklist.md#remaining-gap-decision-register-2026-10-07).
+records the 2026-10-08 C source audit, language principles/capability matrix,
+physical module boundaries and proof obligations. This section remains the
+authoritative roadmap record for language-level separation, low-latency
+execution, and standalone stage execution, updated for the 2026-12-10 pure-Rexx
+implementation target:
+
+- **Language-level split preserved in pure Rexx:** separate production **Level B,
+  Level G, and Level C** compilers, `crexx` (`crexx_build_worker`), `rxpp`, and
+  the RXAS toolchain (**optimising `rxas`, `rxlink`, `rxdas`, `crexx-contract`,
+  `rxdb`, Level L `rxlang`/`rxfnsl`, and profiling tools**) deliver in **pure
+  Rexx** over the Level L `langtools/` + `lib/rxfnsl/` foundation, promoted into
+  production directories outside `research/` (no C/RXPA or LLVM/RXIR pass shims;
+  `~10x` native C interim ceiling). B serves bootstrap/infrastructure
+  integration and requires explicit mapping for all stored class attributes
+  (Adrian's 2026-10-08 clarification superseding the earlier infrastructure-only
+  rule) plus authored `ASSEMBLER`; G serves general-purpose evolution with
+  automatic source-authored layout and user-defined compiler exits (which may be
+  implemented in B, while all returned replacement/helper source must be G); C
+  owns Classic compatibility and starts `INTERPRET` through a reusable
+  same-frontend IR service.
+- **Simplified zero-`lemon` / zero-`re2c` C bootstrap:** instead of splitting
+  and maintaining three permanent C production compilers, current C Level B
+  `rxc` and C `rxas` simplify into bootstrap-only **`rxc-boot`** and
+  **`rxas-boot`** used solely to compile and assemble the initial Rexx standard
+  library, Level L (`lib/rxfnsl/` and `langtools/`), and Stage-1 pure-Rexx
+  compilers/tools. Both bootstrap tools replace `lemon` and `re2c` with
+  hand-written C lexers/parsers (retiring `third_party/lemon`,
+  `third_party/re2c`, and `platform/encoding.re`, and decoupling
+  `CrexxClassicUnicode.cmake` from
+  `third_party/re2c/include/unicode_categories.re` in favor of vendored
+  `UnicodeData.txt` / Rexx stages) and carry minimal ASCII + permissive UTF-8
+  high-byte pass-through (strict Unicode class validation is enforced by the
+  production pure-Rexx compilers via Rexx Unicode libraries). `rxlink`, `rxdas`,
+  `crexx-contract`, `rxdb`, and profiling tools have **no** C bootstrap
+  versions; pre-`rxlink` bootstrap stages execute and import multi-file or
+  concatenated `RXBIN 008` streams directly via `rxvm` / `rxbin008`.
+- **Wire contracts and constrained-stage execution preserved:** the `RXAS 1.0` /
+  `RXBIN 008` wire format, [metadata conformance contract](../compiler/docs/metadata_conformance.md),
+  and standalone stage execution on 24-bit targets (running compiler, assembler
+  and VM separately rather than concurrently in memory) remain intact. The
+  parked Level C `INTERPRET` instruction remains governed by the
+  [Level C worklist](planning/release-1/levelc-compatibility-worklist.md#remaining-gap-decision-register-2026-10-07)
+  and `research/level-l/compilers/PLAN.md`.
 
 **Vision and intended outcome:** give Level B, Classic Level C and Level G
 clear source-language contracts and separate compiler executables,
@@ -373,16 +426,17 @@ optimizing, and examine whether it can later support a fully correct compiled
 INTERPRET. Preserve the ordinary optimized ahead-of-time product and a
 human-readable `.rxas` path for inspection and diagnostics.
 
-**Current basis and dependencies.** One `rxc` selects source levels and emits
-RXAS through a `FILE *`; `rxclib` already links `rxaslib`. Both `rxc -n` and
-`rxas -n` exist. `rxaslib` can initialize its parser from a bounded in-memory
-text buffer, so removing the intermediate `.rxas` *file* can be tried before
-inventing a typed assembler API. Removing RXAS text generation and parsing is
-a further interface change. Level G already gates task/parallel syntax, while
-authored `ASSEMBLER` is Level B only. Certified compiler exits currently lower
-some built-in B/G statements, so deciding that user-defined compiler exits
-belong only to Level G must separately preserve those compiler-owned forms.
-The Level C parser/lowerer already targets the canonical compiler tree.
+**Current C baseline and pure-Rexx cutover dependencies.** Today one C `rxc`
+(plus the extracted C `rxc-c` below) selects source levels and emits RXAS
+through a `FILE *`, `rxclib` links `rxaslib`, and both `rxc -n` and `rxas -n`
+exist. Under the 2026-12-10 Release 1 architecture, these C compiler/assembler
+paths transition to `rxc-boot` and `rxas-boot` while the separate B/C/G
+frontends, shared Level L IR/optimizer/emitter, optimising `rxas`, `rxlink`,
+`rxdas`, and `crexx-contract` cut over to pure Rexx. Level G already gates
+task/parallel syntax, while authored `ASSEMBLER` is Level B only. Certified
+compiler exits currently lower some built-in B/G statements, so restricting
+user-defined compiler exits to Level G must separately preserve those
+compiler-owned forms across bootstrap and pure-Rexx Level B.
 
 **Acceptance criteria — all open:**
 
@@ -505,19 +559,27 @@ Treat those as separate Level C acceptance and approval gates.
 
 ### Proposed C-first extraction phase — 2026-10-10
 
-**Status:** approved bounded implementation and local qualification complete on
+**Status:** approved bounded C implementation and local qualification complete on
 `develop`, based on synchronized `91313bcc5a447e9403f95b1f0bfc4dd9503d0618`.
 Adrian approved implementation on 2026-10-10: "work in develop and split level c
-out as agreed". The standalone tool is `rxc-c`; existing `rxc`/`crexx` retain
+out as agreed". The standalone C tool is `rxc-c`; existing `rxc`/`crexx` retain
 compatibility. Adrian authorized development publication on 2026-10-10; the
 qualified split and follow-up repairs are published together to `origin/develop`.
 This is development integration; no release is claimed.
-This phase serves CP-STEP-02/06 and CP-AC-02/06. The complete CP-AC-01–08
+This phase served CP-STEP-02/06 and CP-AC-02/06 and established the language-neutral
+`RXBIN 008` metadata conformance boundary (`CP-C-AC-02a..c`). Under Adrian's
+**2026-12-10 Release 1 Self-Hosted Pure-Rexx Architecture**, C `rxc-c` and C
+`crexx-contract` (`contract/`) serve as transitional C baselines and retire on
+production cutover to the pure-Rexx Level C compiler and pure-Rexx
+`crexx-contract` (leaving only zero-`lemon`/zero-`re2c` C `rxc-boot` and
+`rxas-boot` for Level B bootstrap), while the metadata wire contract and
+`binutils` runtime readers remain preserved. The complete CP-AC-01–08
 outcome and wider Level C compatibility remain open.
 
 Adrian explicitly assigned **SAN-011 and SAN-012 closure to Codex at the next
 Release 1 release-QA gate** on 2026-10-10. Both have permanent focused repairs
-and normal/maintained-sanitizer proof but remain open and release-blocking.
+and normal/maintained-sanitizer proof but remain open and release-blocking until
+verified or explicitly dispositioned when the owning C compiler code retires.
 This permits bounded local phase completion, not sanitizer-clean or release-ready
 claims. SAN-QA-018 retains the same previously assigned owner/gate. The
 [SAN register](SANITIZER-WORKLIST.md) owns all three closure obligations.
@@ -867,7 +929,15 @@ native CMS build and useful execution tests, not only a host-side syntax check.
 
 The initial profile uses switch dispatch, byte-character strings with explicit
 ASCII/EBCDIC handling, single-threaded execution and static library/plugin
-linkage where supported. Inventory GCCLIB, headers, compiler builtins, filenames,
+linkage where supported. Adrian's **2026-12-10 pure-Rexx & simplified C
+bootstrap decision** materially reduces the native C89/CMS porting surface:
+retiring `third_party/re2c`, `third_party/lemon`, massive generated scanner/Unicode
+tables (`platform/encoding.re`), C compiler/assembler optimizer mega-files, and
+C `rxlink` / `rxdas` / `crexx-contract` shrinks the required native CMS C build
+down to **`rxlean`/`rxvm`** (plus optional compact hand-written **`rxc-boot`**
+and **`rxas-boot`** without Unicode tables where on-host bootstrap compilation
+is desired) running portable `.rxbin` pure-Rexx compiler and toolchain images as
+separate standalone stages. Inventory GCCLIB, headers, compiler builtins, filenames,
 external symbols, generated-function size and memory/addressability limits;
 strict C89 flags alone do not enforce these constraints. In particular,
 `NTHREADED` selects switch dispatch; it does not remove OS-thread dependencies.
@@ -922,7 +992,9 @@ the February/March interpreter-loop performance experiments.
   positive/negative tests detect accidental newer-C, builtin or host-API use;
   record any explicitly permitted implementation extensions.
 - [ ] **C89-AC-02 — upstream convergence:** record the shared revision and each
-  target's status for `rxc`, `rxas`, `rxlink`, `rxvm` and the selected baseline
+  target's status for native `rxvm`/`rxlean` (and optional compact hand-written
+  `rxc-boot`/`rxas-boot`), portable `.rxbin` execution of pure-Rexx `rxc`,
+  `rxas`, and `rxlink`, and the selected baseline
   libraries. Portability fixes are maintained upstream, with target-specific
   regressions and no untracked downstream source transformations. Partial target
   completion is not whole-toolchain completion.
@@ -1022,6 +1094,14 @@ prototype has been qualified by this roadmap update.
   separate feasibility assessment after read-only query and persistence work;
   full local writes need a later implementation decision. UI effects integrate
   these services without moving their policy into the driver.
+- **Post-Release-1 pure-Rexx dialects — Level N (`NetRexx`) and Level O
+  (`ooRexx`)** (recorded 2026-12-10; post-Release-1 roadmap): neither dialect
+  exists yet. Both are planned future pure-Rexx compilers built atop the Release 1
+  Level L (`langtools/` + `lib/rxfnsl/`) self-hosted compiler and optimising
+  RXAS toolchain foundation. When **Level O (`ooRexx`)** is scoped, its dynamic
+  message dispatch, `UNKNOWN`/guard/concurrency semantics, and object-model ISA
+  extensions will be designed in explicit coordination with RXVM
+  ([`../interpreter/ROADMAP.md`](../interpreter/ROADMAP.md)).
 - First-class source provenance, shared Classic BIF behavior, and variable-pool
   integration are carried by Level C and RexxScript before becoming independent
   programmes.
@@ -1088,8 +1168,9 @@ prototype has been qualified by this roadmap update.
 #### Level B aggregate copying and checked borrows (proposal)
 
 **Owner: Level B language/compiler. Status: backlog proposal; no implementation
-or release assignment.** This is separate from the selected native Level L
-optimisation strategy and the C-only research compiler scope. Preserve ordinary value
+or release assignment.** This is a Level B language/ownership design question,
+distinct from the Pure Rexx Release 1 self-hosted compiler/toolchain migration.
+Preserve ordinary value
 semantics and the distinction between a live borrow and an explicit
 [`snapshot` deep copy](books/crexx_language_reference/data_types.md#references);
 this proposal does not make objects automatically pass by reference.
@@ -1118,22 +1199,24 @@ not create another interpreted optimiser programme or approve new borrow syntax.
 
 #### Native Level B imported-result inference
 
-**LB-INFER-01 — owner: native Level B compiler; todo; production reproduction pending.**
+**LB-INFER-01 — owner: Level B compiler (pure-Rexx production target / C `rxc` transitional baseline); todo; production verification pending.**
 The retained
 [`optimizer-service.crexx`](../research/level-l/toolchain/langtools/rxas/tests/optimizer-service.crexx)
 fixture has four explicit `.lltargetremap..recordchange` result declarations in
-`tableremapchecks`. Under the experimental native compiler snapshot, removing
+`tableremapchecks`. Under the experimental native C compiler snapshot, removing
 those declarations while retaining the call from `tablechecks` reproduced
 `INTERNAL_CONVERGENCE_ERROR` with validation flags `0x00A2` at the first result
 `status()` access. Bounded statement-prefix controls compiled the same rewrite
 assignments without that access, or the same access with an explicit result
 type; a standalone implicit-result probe also compiled.
 
-The experimental compiler and this fixture are outside the normal build.
-Reproduce the inference failure with production `rxc` before selecting a product
-repair. Closure still requires the complete retained fixture to compile with
-those four results inferred, both ordinarily and with `rxc -n`, then pass its
-existing assertions. The explicit types remain a research source workaround.
+The experimental C compiler and this fixture are outside the normal build, and
+under the 2026-12-10 architecture C Level B simplifies into `rxc-boot` while
+production Level B moves to pure Rexx. Verify that the production pure-Rexx
+Level B compiler infers all four results cleanly (both optimized and no-opt) and
+passes the fixture's assertions, reproducing or repairing on `rxc-boot` only if
+bootstrap Stage 0/1 compilation encounters the unannotated pattern. The explicit
+types remain a research source workaround in the meantime.
 
 ### Evidence-gated performance follow-ons
 
@@ -1142,16 +1225,21 @@ existing assertions. The explicit types remain a research source workaround.
   assumed optimizer defects or mandatory changes.
 - Value caching, string-copy fast paths, signal specialization, VM/link hygiene
   and RXAS instruction-family studies require fresh attribution and separate
-  selection. Level L optimisation follows the selected
-  [native strategy](../research/level-l/toolchain/PLAN.md#active-strategy).
+  selection. Level L and optimising `rxas`/compiler passes follow the **Pure
+  Rexx Policy (2026-12-10)** ([`../research/level-l/toolchain/PLAN.md`](../research/level-l/toolchain/PLAN.md)):
+  no C/RXPA or LLVM/RXIR pass-acceleration shims (`~10x` native C interim
+  ceiling; bottlenecks are resolved by fixing Rexx algorithms or
+  Rexx/`rxforge`/`rxvm` owner weaknesses).
   The Beta 6 queue owns candidate selection; broad host-opcode/ISA migration
   retains its existing post-Release-1 disposition unless explicitly changed.
 - The retained VM frame-retirement native-payload admission gate is owned by
   [VM-FINALIZER-SCAN-01](../performance/DECISIONS.md#vm-finalizer-scan-01--selected-tls-admission-gate),
   with its conservative ingress and cleanup contracts.
-- Generic JIT/MIR and VM/ISA replacement remain separately gated. This does
-  not defer the approved LLVM/RXIR and statically bundled RXPA provider; that
-  native capability track does not itself replace the VM/ISA.
+- Native execution/JIT/AOT engines (`rxvm` LLVM ORC JIT and `rxforge` zero-LLVM
+  native/Wasm AOT; see [`../interpreter/ROADMAP.md`](../interpreter/ROADMAP.md))
+  remain C/C++ runtime components, whereas the former static LLVM/RXIR RXPA
+  optimizer-provider track for Level L / `rxas` passes is retired under the Pure
+  Rexx policy.
 
 ### Later platform and service directions
 

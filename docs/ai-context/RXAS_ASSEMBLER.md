@@ -2,8 +2,32 @@
 
 The `rxas` assembler is responsible for translating human-readable Intermediate Representation (IR) assembly (`.rxas`) into packed executable bytecode (`.rxbin`) consumed by the `rxvm` interpreter.
 
-The production Level L SDK includes an RXAS-generation library. The separate
-Level L assembler and self-optimizer are preserved as [research source](../../research/level-l/toolchain/doc/target-consumer.md). The installed assembler is `rxas`.
+The installed `rxas` is the native C assembler in `assembler/`. Its CLI,
+generated frontend and optimiser described below are the current reference.
+The production Level L SDK already provides an RXAS-generation library.
+The Level L assembler `rrxas` and its self-optimisation code currently live
+under [research/level-l/toolchain](../../research/level-l/toolchain/doc/target-consumer.md).
+
+Release 1 plans to promote the optimising assembler from that work and ship
+`rxas`, `rxlink`, `rxdas` and `crexx-contract` in pure Rexx outside `research/`.
+The default build, ordinary QA and installation must work with that directory
+absent. The assembler preserves all 530 `RXAS 1.0` opcode numbers (`0..529`),
+their operand formats and the `RXBIN 008` output contract. Its passes run in
+Rexx without C/RXPA or LLVM/RXIR pass helpers. The interim ceiling is about
+ten times the run time of comparable native C on the same workload. Address
+excess cost in the Rexx algorithm or, when evidence identifies a language or
+execution limitation, in Rexx, `rxvm` or `rxforge`. See the
+[Release 1 plan](../release-1-plan.md#expanded-release-1-product-target).
+
+The planned C bootstrap consists of the Level B compiler `rxc-boot` and the
+non-optimising assembler `rxas-boot`. Both use hand-written C lexers and
+parsers with zero Lemon or re2c dependencies. They recognise ASCII syntax
+and pass high bytes of UTF-8 through without Unicode classification tables.
+The production Rexx compilers own strict Unicode classification through Rexx
+libraries. `rxas-boot` resolves labels and procedures and emits runnable
+modules without the native peephole, CFG or SSA optimiser. Before the Rexx
+linker is built, `rxvm` loads the assembled modules directly as described in
+the [linker guide](RXLINK_LINKER.md#purpose).
 
 RXAS `-E encoding` selects assembly input encoding before opening files.
 Desktop input remains UTF-8; explicit CMS/TSO raw profiles use the shared
@@ -38,7 +62,7 @@ appended when omitted):
 
 ## 1. Assembler Pipeline
 
-The assembler processes source files through a pipelined, pseudo-two-pass architecture:
+The current native C assembler uses a pseudo-two-pass pipeline.
 
 1. **Lexical Analysis (`re2c`)**:
    - Source defined in `assembler/rxasscan.re`.
@@ -140,10 +164,11 @@ still has entry policy or that an initializer succeeded. VM inventory,
 signal-code and numeric-default owners are part of the shared catalog
 fingerprint and generation dependencies.
 
-The experimental `--inline-service` adapter is retained only as
-[research source](../../research/level-l/toolchain/native-tools/README.md), outside
-normal assembler builds. It is not a supported `rxas` option. Exact
-provider-selection and codec/rebase primitives retain their independent contracts.
+The experimental `--inline-service` adapter exists only as research source.
+Both the installed assembler and the planned pure-Rexx passes exclude this
+adapter. Exact provider-selection and codec/rebase primitives retain their
+independent contracts. See the
+[retained native adapters](../../research/level-l/toolchain/native-tools/README.md).
 
 Direct inlining emits ordinary `RXAS 1.0` instructions; a site that cannot be
 expanded retains its ordinary `CALL` / `CALL1..CALL4`. Hidden-execution inline
@@ -274,15 +299,14 @@ optimizer repair. Adrian accepted the RXC-only inline transport and the public
 status-bit assertion contract on 2026-09-18; the explanatory probe does not
 reopen those decisions.
 
-The distinct optional `LP1;prepared=NAME;arity=N;result=0|1` convention uses that
-same opaque `.inline` string envelope and ordinary local RXAS procedures. It
-does not extend RXAS syntax, RXBIN records or the instruction set. RXAS owns
-assembly of both normal and prepared forms; the producer must preserve or
-invalidate its prepared contract across later transformations. LP1's stable
-borrowed input slots, result COPY, final void-RET seam and the opt-in native
-linker's structural responsibilities are specified in
-[retained native adapters](../../research/level-l/toolchain/native-tools/README.md). RXAS
-does not certify semantic equivalence between those two ordinary bodies.
+The research-only `LP1;prepared=NAME;arity=N;result=0|1` convention uses the
+same opaque `.inline` string envelope and ordinary local RXAS procedures.
+RXAS assembles both bodies as ordinary code and carries the string unchanged.
+The research producer is responsible for their semantic equivalence and for
+preserving or invalidating the prepared contract across transformations.
+Its stable borrowed input slots, result COPY, final void-RET seam and
+experimental linker splicer belong to the
+[retained native adapters](../../research/level-l/toolchain/native-tools/README.md).
 
 Source/debug metadata now has two separate identities:
 
@@ -952,7 +976,7 @@ table alignment, operand-mask legality, flow/branch/call/implicit consistency,
 source coverage, internal-entry treatment and fail-closed unknown queries; they
 do not claim to parse arbitrary C handler bodies formally.
 
-RXAS optimisation routing is explicit in `assembler/rxas_flow_pass.c`. Every
+The native C reference routes optimisation in `assembler/rxas_flow_pass.c`. Every
 current rule family has one stable owner—local mechanical scan, immutable CFG,
 component SSA/use proof or diagnostic-only—and a capability mask over local
 scan, CFG, dominance, signal, storage, value, use and loop facts. One linear
@@ -1000,9 +1024,9 @@ One immutable `RxasFlowProcedure` is then built for each rewrite epoch;
 surviving records still pass through the same assembler emission functions, so
 RXAS syntax, canonical RXBIN and the public ABI do not change.
 
-The peephole is a permanent preprocessing owner, not legacy code scheduled for
-removal. Exact local rewrites belong there when opcode metadata proves complete
-equivalence without procedure-wide liveness, alias/storage, signal-path,
+In this native optimiser the peephole owns preprocessing. Exact local rewrites
+belong there when opcode metadata proves complete equivalence without
+procedure-wide liveness, alias/storage, signal-path,
 hidden-cleanup or TRACE-observation reasoning. Adjacent non-signalling algebra
 and mechanical encoding selection are the normal cases. CFG/SSA remains the
 owner when any of those wider facts are required. Increasing the bound must be

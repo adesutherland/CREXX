@@ -69,19 +69,28 @@ code before editing user-facing docs.
 
 ## Source ownership
 
+The [Release 1 plan](release-1-plan.md) calls for self-hosted Level B, G and C
+compilers, the `crexx` wrapper, `rxpp`, optimising `rxas`, `rxlink`, `rxdas`,
+`crexx-contract`, `rxdb`, Level L tools and profilers in pure Rexx. Their
+production sources must support the default build, ordinary QA and install
+with `research/` absent. Level N (NetRexx) and Level O (ooRexx) are later
+dialect targets.
+
 | Source owner | Responsibility |
 | --- | --- |
-| `compiler`, `assembler`, `linker`, `disassembler`, `interpreter`, `preprocessor`, `debugger`, `contract`, `cpacker` | Toolchain components and their tests |
+| `compiler`, `assembler` | Current C compiler and assembler sources. Release 1 reduces the C Level B compiler and assembler to the handwritten bootstrap tools `rxc-boot` and `rxas-boot`. The production Rexx assembler owns optimisation. |
+| `linker`, `disassembler`, `contract` | Current C implementations define the behaviour of the planned pure-Rexx `rxlink`, `rxdas` and `crexx-contract`. During bootstrap, `rxvm` loads RXBIN 008 modules directly until the Rexx linker is available. |
+| `interpreter`, `preprocessor`, `debugger`, `cpacker` | VM execution, preprocessing, debugging and native packaging, with their component tests |
 | `binutils`, `platform`, `rxpa`, `messages` | Shared binary/platform/provider contracts and diagnostic data |
 | `driver` | `crexx`, build worker, supported `crxc` wrapper and driver tests |
 | `langtools` | Level L tool implementation, common tool libraries, guides, examples, and Level L SDK/tool tests (`langtools/tests/`) |
 | `lib/rxfnsl` | Generic Level L SDK libraries and build inputs (SDK and tool tests live in `langtools/tests/`) |
-| `research/level-l/compilers` | Experimental C and typed G/B compilers and their current plan |
-| `research/level-l/toolchain`, `research/level-l/rxir` | Paused `rrxas` comparative/self-build assembler stream, native adapters, and LLVM/RXIR research prototype |
+| `research/level-l/compilers` | Research implementations for Classic C and typed G/B and their compiler plan |
+| `research/level-l/toolchain`, `research/level-l/rxir` | The [toolchain plan](../research/level-l/toolchain/PLAN.md#active-strategy) owns the pure-Rexx assembler work leading to production promotion. Native adapters and the LLVM/RXIR prototype remain comparative research. |
 | `research/rxc`, `research/rxvm-jit` | Dormant native compiler experiment and standalone hot-region LLVM JIT experiments |
 | `agents` | Role instructions, operating notes, and roadmaps (`agents/build-steward`, `agents/rxas`) |
 | `tools/rxbuild`, `tools/build-system/{levelg,audit}`, `tools/texttools` | Named build tools, build-graph observation and document generation |
-| `third_party` | Root-level vendored re2c, Lemon, AVL and UTF-8 inputs; no vendor pruning |
+| `third_party` | Vendored re2c, Lemon, AVL and UTF-8 inputs. Release 1 retires re2c and Lemon once handwritten bootstrap parsers replace them and remaining consumers, including Classic Unicode data generation, use independent inputs. |
 | `examples`, component `tests`, `tests` | User examples, component regressions, cross-component regressions |
 | `packages` | Independently distributed source packages; each owns its specification, variants, examples, fixtures and packaging |
 | `research/pipes` | The unshipped pipe proposal and its two prototypes |
