@@ -1,5 +1,10 @@
 enable_language(CXX)
 
+# Let CMake deduplicate LLVM archives when generating the Apple link command.
+if(APPLE AND POLICY CMP0156)
+    cmake_policy(SET CMP0156 NEW)
+endif()
+
 # The global generated directory contains a text file named "VERSION", which
 # shadows the C++ standard header <version> on case-insensitive filesystems.
 get_directory_property(_rxvm_jit_orc_includes INCLUDE_DIRECTORIES)
