@@ -68,8 +68,9 @@ unchanged replay and scheduling review if that broad QA gate is resumed.
 
 ## SAN-QA-030 — RXForge native standard library lacks ASan instrumentation
 
-**Open.** Owner: RXVM/RXForge native object generation. The Build Steward owns
-replaying the component-memory panel before publishing the RXVM integration.
+**Open — repair landed on `develop`; pending Build Steward two-platform `daily` panel replay.**
+Owner: RXVM/RXForge native object generation. The Build Steward owns replaying
+the component-memory panel before publishing the RXVM integration.
 
 On `aeca54333`, a clean macOS ARM64 Debug `daily` build with ASan reaches the
 native instrumentation audit and stops at `bin/librxstdlib_forge.a`. The archive
@@ -77,6 +78,29 @@ contains native procedure bodies and has no ASan symbol references. The
 `rxstdlib_forge` target uses `rxforge --emit-lib` to emit machine code from
 LLVM IR. Instrumenting the C/C++ compiler driver and runtime does not instrument
 the emitted bodies. `rxvme` links this archive.
+
+Repair evidence (`interpreter/jit/CMakeLists.txt`, `interpreter/jit/rxvm_jit_orc.cc`,
+`interpreter/jit/rxvm_jit_auto_orc.inc`, `interpreter/rxforgemain.c`):
+- At configure time under `-fsanitize=address`, CMake probes a host C object
+  compiled by `CMAKE_C_COMPILER` to record the exact required ASan runtime ABI
+  version guard (`__asan_version_mismatch_check_apple_clang_*` on AppleClang,
+  `__asan_version_mismatch_check_v8` on Linux) and ELF global/ODR conventions.
+- Native host object emission (`emit_forge_object_impl`, `RXVM_FORGE_TARGET_NATIVE`)
+  stamps generated functions with `Attribute::SanitizeAddress` under ASan builds:
+  Clang/AppleClang host toolchains instrument and assemble the verified LLVM IR
+  directly (`-x ir -fsanitize=address`), while GNU/GCC toolchains run
+  `llvm::AddressSanitizerPass` (`InsertVersionCheck = true`) and fail closed if
+  the emitted `__asan_version_mismatch_check*` guard differs from the probed
+  host runtime ABI symbol. Cross-compiled `wasm32` emission and ordinary
+  uninstrumented builds remain uninstrumented (`0` ASan symbols verified in
+  Release `bin/librxstdlib_forge.a`, `rxvm_jit_aot_{rxbvm,rxtvm}` `2/2` pass).
+- Verified on macOS ARM64 Debug ASan via `tools/asan-run.sh`: all 7 archive
+  members in `bin/librxstdlib_forge.a` carry `___asan_init`,
+  `___asan_version_mismatch_check_apple_clang_2100`, and `61` `___asan_report_*`
+  load/store imports; pre- and post-test `verify-native` (`native-closure`) pass
+  across 87 native products; and `rxvm_jit_aot_rxbvm`, `rxvm_jit_aot_rxtvm`, and
+  `rxvm_safety_panics_rxbvm` pass `4/4` (exercising `rxvme`, standalone `rxforge`,
+  `rxforge --lean`, and `crexx --forge` native consumers under ASan).
 
 Close by verifying that the sanitizer build instruments native memory accesses
 in the emitted procedures, links and runs an ordinary native Forge consumer,

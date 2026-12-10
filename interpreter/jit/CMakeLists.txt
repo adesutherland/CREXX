@@ -19,6 +19,90 @@ set_target_properties(rxvm_jit_orc PROPERTIES
     VISIBILITY_INLINES_HIDDEN ON
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 target_compile_definitions(rxvm_jit_orc PRIVATE CREXX_RXVM_JIT_ADJACENT_BACKEND=1)
+set(_rxvm_jit_orc_san_flags
+    "${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS} ${CMAKE_MODULE_LINKER_FLAGS} ${CMAKE_SHARED_LINKER_FLAGS}")
+if(CMAKE_BUILD_TYPE)
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" _rxvm_jit_orc_btype)
+    string(APPEND _rxvm_jit_orc_san_flags
+        " ${CMAKE_CXX_FLAGS_${_rxvm_jit_orc_btype}}"
+        " ${CMAKE_C_FLAGS_${_rxvm_jit_orc_btype}}"
+        " ${CMAKE_MODULE_LINKER_FLAGS_${_rxvm_jit_orc_btype}}"
+        " ${CMAKE_SHARED_LINKER_FLAGS_${_rxvm_jit_orc_btype}}")
+endif()
+set(_rxvm_jit_orc_host_asan OFF)
+if(CREXX_QA_AUDIT_NATIVE_SOURCES OR _rxvm_jit_orc_san_flags MATCHES "-fsanitize=address")
+    set(_rxvm_jit_orc_host_asan ON)
+    # System LLVM archives/shared libraries are built without ASan container
+    # annotations, while rxvm_jit_orc passes std::vector-backed PassManager
+    # pipelines across the LLVM C++ boundary. Disable only libc++ unused-capacity
+    # container annotations on rxvm_jit_orc while keeping full -fsanitize=address.
+    target_compile_definitions(rxvm_jit_orc PRIVATE
+        RXVM_JIT_HOST_ASAN=1
+        __SANITIZER_DISABLE_CONTAINER_OVERFLOW__=1)
+
+    # Probe a tiny host C object compiled with CMAKE_C_COMPILER -fsanitize=address so
+    # native rxforge object emission preserves the exact host ASan runtime ABI guard
+    # (e.g. ___asan_version_mismatch_check_apple_clang_* on AppleClang,
+    # __asan_version_mismatch_check_v8 on Linux) and global registration convention.
+    set(_rxvm_jit_probe_dir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/CMakeTmp/asan_abi_probe")
+    file(REMOVE_RECURSE "${_rxvm_jit_probe_dir}")
+    file(MAKE_DIRECTORY "${_rxvm_jit_probe_dir}")
+    set(_rxvm_jit_probe_c "${_rxvm_jit_probe_dir}/probe.c")
+    set(_rxvm_jit_probe_o "${_rxvm_jit_probe_dir}/probe.o")
+    file(WRITE "${_rxvm_jit_probe_c}"
+        "int crexx_asan_probe_g = 1;\nint crexx_asan_probe_f(int *p) { return *p + crexx_asan_probe_g; }\n")
+    set(_rxvm_jit_probe_cmd "${CMAKE_C_COMPILER}" -fsanitize=address -c "${_rxvm_jit_probe_c}" -o "${_rxvm_jit_probe_o}")
+    if(APPLE AND CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_OSX_ARCHITECTURES MATCHES ";")
+        list(INSERT _rxvm_jit_probe_cmd 1 -arch "${CMAKE_OSX_ARCHITECTURES}")
+    endif()
+    execute_process(
+        COMMAND ${_rxvm_jit_probe_cmd}
+        RESULT_VARIABLE _rxvm_jit_probe_rc
+        OUTPUT_QUIET ERROR_QUIET)
+    set(_rxvm_jit_asan_ver_sym "")
+    set(_rxvm_jit_asan_elf_globals 0)
+    set(_rxvm_jit_asan_odr_ind 0)
+    if(_rxvm_jit_probe_rc EQUAL 0 AND EXISTS "${_rxvm_jit_probe_o}")
+        set(_rxvm_jit_nm_tool "${CMAKE_NM}")
+        if(NOT _rxvm_jit_nm_tool)
+            find_program(_rxvm_jit_nm_tool nm)
+        endif()
+        if(_rxvm_jit_nm_tool)
+            execute_process(
+                COMMAND "${_rxvm_jit_nm_tool}" -a "${_rxvm_jit_probe_o}"
+                RESULT_VARIABLE _rxvm_jit_nm_rc
+                OUTPUT_VARIABLE _rxvm_jit_nm_out
+                ERROR_QUIET)
+            if(_rxvm_jit_nm_rc EQUAL 0)
+                if(_rxvm_jit_nm_out MATCHES "(__asan_version_mismatch_check[A-Za-z0-9_]*)")
+                    set(_rxvm_jit_asan_ver_sym "${CMAKE_MATCH_1}")
+                endif()
+                if(_rxvm_jit_nm_out MATCHES "__asan_register_elf_globals")
+                    set(_rxvm_jit_asan_elf_globals 1)
+                endif()
+                if(_rxvm_jit_nm_out MATCHES "__odr_asan_gen_")
+                    set(_rxvm_jit_asan_odr_ind 1)
+                endif()
+            endif()
+        endif()
+    endif()
+    file(REMOVE_RECURSE "${_rxvm_jit_probe_dir}")
+
+    target_compile_definitions(rxvm_jit_orc PRIVATE
+        RXVM_JIT_HOST_ASAN_VERSION_SYMBOL="${_rxvm_jit_asan_ver_sym}"
+        RXVM_JIT_HOST_ASAN_ELF_GLOBALS=${_rxvm_jit_asan_elf_globals}
+        RXVM_JIT_HOST_ASAN_ODR_INDICATOR=${_rxvm_jit_asan_odr_ind})
+    if(CMAKE_C_COMPILER_ID MATCHES "^(Clang|AppleClang)$")
+        target_compile_definitions(rxvm_jit_orc PRIVATE
+            RXVM_JIT_HOST_ASAN_IR_CC="${CMAKE_C_COMPILER}")
+        if(APPLE AND CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_OSX_ARCHITECTURES MATCHES ";")
+            target_compile_definitions(rxvm_jit_orc PRIVATE
+                RXVM_JIT_HOST_ASAN_OSX_ARCH="${CMAKE_OSX_ARCHITECTURES}")
+        endif()
+    endif()
+    message(STATUS
+        "cREXX RXForge host ASan ABI: guard='${_rxvm_jit_asan_ver_sym}', compiler='${CMAKE_C_COMPILER_ID}'")
+endif()
 target_compile_features(rxvm_jit_orc PRIVATE cxx_std_17)
 target_include_directories(rxvm_jit_orc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(rxvm_jit_orc SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
@@ -45,7 +129,7 @@ if(CREXX_JIT_STATIC_LLVM AND TARGET LLVMOrcJIT)
     endif()
 endif()
 
-set(_rxvm_jit_orc_components orcjit native passes object)
+set(_rxvm_jit_orc_components orcjit native passes object instrumentation)
 set(_rxvm_jit_has_wasm32 OFF)
 if("WebAssembly" IN_LIST LLVM_TARGETS_TO_BUILD)
     list(APPEND _rxvm_jit_orc_components WebAssembly)

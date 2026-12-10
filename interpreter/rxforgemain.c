@@ -1585,9 +1585,9 @@ int main(int argc, char *argv[]) {
                                     append_config_args(&link_cmd, sdk_bin,
                                                        "crexx_native_libs_argv", "crexx_native_libs");
                                 }
+                                str_list_push(&link_cmd, "-Wl,--end-group");
                                 append_config_args(&link_cmd, sdk_bin,
                                                    "crexx_native_ldflags_argv", "crexx_native_ldflags");
-                                str_list_push(&link_cmd, "-Wl,--end-group");
 #endif
                             }
                             rc = run_subprocess(&link_cmd, verbose);

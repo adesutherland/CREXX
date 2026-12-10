@@ -19,10 +19,12 @@
 #include "llvm/Support/Format.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Program.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Transforms/IPO/AlwaysInliner.h"
+#include "llvm/Transforms/Instrumentation/AddressSanitizer.h"
 #include "llvm/Transforms/Scalar/EarlyCSE.h"
 #include "llvm/Transforms/Scalar/SimplifyCFG.h"
 #include "llvm/Transforms/Utils/Mem2Reg.h"
@@ -52,6 +54,19 @@ extern "C" void LLVMInitializeWebAssemblyTargetInfo(void);
 extern "C" void LLVMInitializeWebAssemblyTarget(void);
 extern "C" void LLVMInitializeWebAssemblyTargetMC(void);
 extern "C" void LLVMInitializeWebAssemblyAsmPrinter(void);
+#endif
+
+#ifndef RXVM_JIT_HOST_ASAN
+#if defined(__SANITIZE_ADDRESS__)
+#define RXVM_JIT_HOST_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define RXVM_JIT_HOST_ASAN 1
+#endif
+#endif
+#ifndef RXVM_JIT_HOST_ASAN
+#define RXVM_JIT_HOST_ASAN 0
+#endif
 #endif
 
 namespace {

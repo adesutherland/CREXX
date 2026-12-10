@@ -261,8 +261,189 @@ llvm::FunctionType *auto_fn_type(llvm::LLVMContext &ctx) {
     return llvm::FunctionType::get(i64, {ptr, ptr, i64, ptr, ptr, ptr, ptr}, false);
 }
 
-void optimize_auto_module(llvm::Module &module, llvm::TargetMachine *target, int opt_level) {
-    if (opt_level <= 0) return;
+static bool forge_host_asan_enabled(uint32_t target_kind) {
+    return (RXVM_JIT_HOST_ASAN != 0) && (target_kind == RXVM_FORGE_TARGET_NATIVE);
+}
+
+#ifndef RXVM_JIT_HOST_ASAN_VERSION_SYMBOL
+#define RXVM_JIT_HOST_ASAN_VERSION_SYMBOL ""
+#endif
+#ifndef RXVM_JIT_HOST_ASAN_ELF_GLOBALS
+#define RXVM_JIT_HOST_ASAN_ELF_GLOBALS 0
+#endif
+#ifndef RXVM_JIT_HOST_ASAN_ODR_INDICATOR
+#define RXVM_JIT_HOST_ASAN_ODR_INDICATOR 0
+#endif
+#ifndef RXVM_JIT_HOST_ASAN_IR_CC
+#define RXVM_JIT_HOST_ASAN_IR_CC ""
+#endif
+#ifndef RXVM_JIT_HOST_ASAN_OSX_ARCH
+#define RXVM_JIT_HOST_ASAN_OSX_ARCH ""
+#endif
+
+static bool verify_module_asan_version_guard(const llvm::Module &module) {
+    const llvm::StringRef expected(RXVM_JIT_HOST_ASAN_VERSION_SYMBOL);
+    if (expected.empty()) {
+        llvm::errs() << "ERROR: RXForge ASan build could not determine the host toolchain "
+                        "__asan_version_mismatch_check ABI symbol.\n";
+        return false;
+    }
+    llvm::StringRef observed{};
+    for (const llvm::Function &fn : module) {
+        if (fn.getName().starts_with("__asan_version_mismatch_check") && !fn.use_empty()) {
+            observed = fn.getName();
+            if (observed == expected) return true;
+        }
+    }
+    llvm::errs() << "ERROR: RXForge ASan runtime ABI mismatch: LLVM pass emitted '"
+                 << (observed.empty() ? llvm::StringRef("<none>") : observed)
+                 << "' while host toolchain requires '" << expected << "'.\n";
+    return false;
+}
+
+static void write_portable_llvm_ir(const llvm::Module &module, llvm::raw_ostream &out) {
+    /* LLVM 22+ prints IEEE-754 hex float literals as f0x<16-hex-digits>, while
+     * Clang 16..21 -x ir expects 0x<16-hex-digits>. Normalize outside quotes. */
+    std::string ir;
+    {
+        llvm::raw_string_ostream s(ir);
+        module.print(s, nullptr);
+    }
+    const size_t n = ir.size();
+    bool in_quotes = false;
+    size_t i = 0;
+    auto is_hex16 = [&](size_t pos) -> bool {
+        if (pos + 16 > n) return false;
+        for (size_t k = 0; k < 16; ++k) {
+            const unsigned char ch = static_cast<unsigned char>(ir[pos + k]);
+            if (!std::isxdigit(ch)) return false;
+        }
+        if (pos + 16 < n) {
+            const unsigned char after = static_cast<unsigned char>(ir[pos + 16]);
+            if (std::isalnum(after) || after == '_') return false;
+        }
+        return true;
+    };
+    while (i < n) {
+        const char c = ir[i];
+        if (c == '"') {
+            size_t bs = 0;
+            size_t p = i;
+            while (p > 0 && ir[p - 1] == '\\') { bs++; p--; }
+            if ((bs & 1u) == 0u) in_quotes = !in_quotes;
+            out << c;
+            ++i;
+            continue;
+        }
+        if (!in_quotes && c == ' ' && i + 22 <= n &&
+            std::memcmp(ir.data() + i, " nocreateundeforpoison", 22) == 0 &&
+            (i + 22 == n || ir[i + 22] == ' ' || ir[i + 22] == '}')) {
+            i += 22;
+            continue;
+        }
+        if (!in_quotes && c == 'f' && i > 0 && i + 19 <= n &&
+            ir[i + 1] == '0' && (ir[i + 2] == 'x' || ir[i + 2] == 'X')) {
+            const char prev = ir[i - 1];
+            if ((prev == ' ' || prev == '\t' || prev == ',' || prev == '[' || prev == '(') &&
+                is_hex16(i + 3)) {
+                ++i; /* drop leading 'f' before 0x<16-hex> */
+                continue;
+            }
+        }
+        out << c;
+        ++i;
+    }
+}
+
+static bool compile_ir_with_host_asan_cc(const llvm::Module &module,
+                                         const char *output_object_path,
+                                         int opt_level) {
+    const llvm::StringRef cc_path(RXVM_JIT_HOST_ASAN_IR_CC);
+    if (cc_path.empty() || !output_object_path || !*output_object_path) return false;
+
+    llvm::SmallString<256> parent_dir(output_object_path);
+    llvm::sys::path::remove_filename(parent_dir);
+    if (!parent_dir.empty()) {
+        (void)llvm::sys::fs::create_directories(parent_dir);
+    }
+
+    llvm::SmallString<256> ll_path;
+    int ll_fd = -1;
+    if (llvm::sys::fs::createUniqueFile(
+            llvm::Twine(output_object_path) + ".asan%%%%%%.ll", ll_fd, ll_path)) {
+        return false;
+    }
+    {
+        llvm::raw_fd_ostream ll_out(ll_fd, /*shouldClose=*/true);
+        write_portable_llvm_ir(module, ll_out);
+        ll_out.flush();
+        if (ll_out.has_error()) {
+            ll_out.clear_error();
+            (void)llvm::sys::fs::remove(ll_path);
+            return false;
+        }
+    }
+
+    llvm::SmallString<256> tmp_obj;
+    int obj_fd = -1;
+    if (llvm::sys::fs::createUniqueFile(
+            llvm::Twine(output_object_path) + ".tmp%%%%%%.o", obj_fd, tmp_obj)) {
+        (void)llvm::sys::fs::remove(ll_path);
+        return false;
+    }
+#ifdef _WIN32
+    ::_close(obj_fd);
+#else
+    ::close(obj_fd);
+#endif
+
+    const char *opt_flag = (opt_level <= 0) ? "-O0" : (opt_level == 1) ? "-O1" : "-O2";
+    llvm::SmallVector<llvm::StringRef, 18> args;
+    args.push_back(cc_path);
+#ifdef __APPLE__
+    const llvm::StringRef osx_arch(RXVM_JIT_HOST_ASAN_OSX_ARCH);
+    if (!osx_arch.empty()) {
+        args.push_back("-arch");
+        args.push_back(osx_arch);
+    }
+#endif
+    args.push_back("-x");
+    args.push_back("ir");
+    args.push_back("-Wno-override-module");
+    args.push_back("-c");
+    args.push_back("-fPIC");
+    args.push_back("-g");
+    args.push_back("-fsanitize=address");
+    args.push_back("-fno-omit-frame-pointer");
+    args.push_back(opt_flag);
+    args.push_back(ll_path.str());
+    args.push_back("-o");
+    args.push_back(tmp_obj.str());
+
+    std::string err_msg;
+    const int rc = llvm::sys::ExecuteAndWait(cc_path, args, std::nullopt, {}, 0, 0, &err_msg);
+    (void)llvm::sys::fs::remove(ll_path);
+    if (rc != 0) {
+        llvm::errs() << "ERROR: RXForge host ASan IR compilation failed via '" << cc_path
+                     << "' (rc=" << rc << ")";
+        if (!err_msg.empty()) llvm::errs() << ": " << err_msg;
+        llvm::errs() << '\n';
+        (void)llvm::sys::fs::remove(tmp_obj);
+        return false;
+    }
+
+    uint64_t obj_size = 0;
+    if (llvm::sys::fs::file_size(tmp_obj, obj_size) || obj_size == 0 ||
+        llvm::sys::fs::rename(tmp_obj, output_object_path)) {
+        (void)llvm::sys::fs::remove(tmp_obj);
+        return false;
+    }
+    return true;
+}
+
+void optimize_auto_module(llvm::Module &module, llvm::TargetMachine *target,
+                          int opt_level, bool sanitize_address = false) {
+    if (opt_level <= 0 && !sanitize_address) return;
     llvm::LoopAnalysisManager loops;
     llvm::FunctionAnalysisManager functions;
     llvm::CGSCCAnalysisManager sccs;
@@ -273,6 +454,12 @@ void optimize_auto_module(llvm::Module &module, llvm::TargetMachine *target, int
     passes.registerFunctionAnalyses(functions);
     passes.registerLoopAnalyses(loops);
     passes.crossRegisterProxies(loops, functions, sccs, modules);
+    auto make_asan_pass = []() {
+        return llvm::AddressSanitizerPass(
+            llvm::AddressSanitizerOptions{},
+            /*UseGlobalGC=*/RXVM_JIT_HOST_ASAN_ELF_GLOBALS != 0,
+            /*UseOdrIndicator=*/RXVM_JIT_HOST_ASAN_ODR_INDICATOR != 0);
+    };
     if (opt_level == 1) {
         llvm::ModulePassManager mpm;
         {
@@ -289,12 +476,27 @@ void optimize_auto_module(llvm::Module &module, llvm::TargetMachine *target, int
             fpm2.addPass(llvm::SimplifyCFGPass());
             mpm.addPass(llvm::createModuleToFunctionPassAdaptor(std::move(fpm2)));
         }
+        if (sanitize_address) {
+            mpm.addPass(make_asan_pass());
+        }
         mpm.run(module, modules);
         return;
     }
-    const auto level = opt_level >= 2 ? llvm::OptimizationLevel::O2 : llvm::OptimizationLevel::O1;
-    auto pipeline = passes.buildPerModuleDefaultPipeline(level);
-    pipeline.run(module, modules);
+    if (opt_level >= 2) {
+        auto pipeline = passes.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O2);
+        pipeline.run(module, modules);
+        if (sanitize_address) {
+            llvm::ModulePassManager asan_mpm;
+            asan_mpm.addPass(make_asan_pass());
+            asan_mpm.run(module, modules);
+        }
+        return;
+    }
+    if (sanitize_address) {
+        llvm::ModulePassManager asan_mpm;
+        asan_mpm.addPass(make_asan_pass());
+        asan_mpm.run(module, modules);
+    }
 }
 
 static std::string auto_proc_sym(uint32_t proc_id) {
@@ -4121,11 +4323,16 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
     fn_ptrs.reserve(batch.proc_count ? batch.proc_count : 1u);
     bool has_huge_proc = false;
 
+    const bool sanitize_address = forge_host_asan_enabled(req->target_kind);
+
     for (uint32_t i = 0; i < batch.proc_count; ++i) {
         const auto &d = batch.procs[i];
         auto *mfn = llvm::Function::Create(
             fty, llvm::GlobalValue::InternalLinkage,
             prefix + "_p_" + std::to_string(d.proc_id), *mod);
+        if (sanitize_address) {
+            mfn->addFnAttr(llvm::Attribute::SanitizeAddress);
+        }
         const uint64_t comp = static_cast<uint64_t>(d.inst_count) *
                               static_cast<uint64_t>(d.owned_locals + 4u);
         if (d.inst_count > 1200u || comp > 180000u) {
@@ -4272,6 +4479,9 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
         auto *main_fn = llvm::Function::Create(
             main_fty, llvm::GlobalValue::ExternalLinkage, main_sym, *mod);
         main_fn->setVisibility(llvm::GlobalValue::DefaultVisibility);
+        if (sanitize_address) {
+            main_fn->addFnAttr(llvm::Attribute::SanitizeAddress);
+        }
 
         auto *entry_fty = llvm::FunctionType::get(i32, {i32, ptr, i32, ptr}, false);
         auto entry_callee = mod->getOrInsertFunction("rxvm_forge_entry_main", entry_fty);
@@ -4294,7 +4504,13 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
 
     int eff_opt = batch.opt_level;
     if (has_huge_proc && eff_opt > 1) eff_opt = 1;
-    optimize_auto_module(*mod, tm.get(), eff_opt);
+    if (sanitize_address && std::strlen(RXVM_JIT_HOST_ASAN_IR_CC) > 0) {
+        return compile_ir_with_host_asan_cc(*mod, req->output_object_path, eff_opt) ? 1 : 0;
+    }
+    optimize_auto_module(*mod, tm.get(), eff_opt, sanitize_address);
+    if (sanitize_address && !verify_module_asan_version_guard(*mod)) {
+        return 0;
+    }
 
     llvm::orc::SimpleCompiler compiler(*tm);
     std::unique_ptr<llvm::MemoryBuffer> obj_buf = unwrap_compiled_obj(compiler(*mod));
