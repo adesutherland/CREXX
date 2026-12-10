@@ -8,17 +8,17 @@ The hand loop combines its increment and backedge. The check requires those
 shapes in the hand image and reports what the source path emits, including
 when it reaches the hand shape.
 
-From the checkout root, set `worker` and `codec` to the frozen worker and its
-codec. Use absolute paths for the matching prepared tool build (`tools`),
-ordinary Release VM build (`release`), profiling VM build (`profile`) and a
-private working directory (`scratch`). `KEEP_OUTPUT` writes the paired
-image manifest beside the linked images.
+From the checkout root, set `worker` and `codec` to the worker and codec from
+the frozen research cohort. Use absolute paths for the matching prepared tool
+build (`tools`), ordinary Release VM build (`release`), profiling VM build
+(`profile`) and a private working directory (`scratch`). `KEEP_OUTPUT` writes
+the paired image manifest beside the linked images.
 
 ```sh
 cmake -DVM="$release/bin/rxbvm" -DWORKER="$worker" -DPROVIDER="$codec" \
   -DRXLINK="$tools/bin/rxlink" -DRXDAS="$tools/bin/rxdas" \
   -DWORK="$scratch" -DKEEP_OUTPUT=ON \
-  -P langtools/rxas/tests/check-generated-quality.cmake
+  -P research/level-l/toolchain/langtools/rxas/tests/check-generated-quality.cmake
 ```
 
 Pass the reported manifest to the existing evidence runner. It measures the

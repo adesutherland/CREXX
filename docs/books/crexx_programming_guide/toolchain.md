@@ -16,8 +16,8 @@ The common flow is:
    constant pool.
 5. `rxcpack` can package a linked image as C data for native executable builds.
 
-The `crexx` driver (see [the crexx tool](the-crexx-tool) on page
-\pageref{the-crexx-tool}) wraps the usual compile, assemble, run, link, and
+The [`crexx` driver](crexx.md) (page \pageref{the-crexx-tool})
+wraps the usual compile, assemble, run, link, and
 package steps for day-to-day use. For a program made from several sources,
 `crexx main.crexx support.crexx` compiles the listed files and runs them
 together. Imports do not add further source files to that build.
@@ -86,8 +86,8 @@ loading rules when a compiled program must load bytecode or plugins at runtime.
 
 `rxlink` combines one or more `.rxbin` modules into a linked image with one
 shared constant pool. This reduces duplicate constants and resolves module and
-interface-provider relationships up front while preserving the module records
-needed by the VM loader.
+interface-provider relationships up front while preserving the module
+directory entries needed by the VM loader.
 
 The use of `rxlink` is a good choice for release-style deployable images and native packaging.
 

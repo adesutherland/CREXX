@@ -87,7 +87,7 @@ both owners and their summed totals; an optimizer refusal has no OFF fallback.
 Grammar/parser policy and the common codec's format/graph checks remain separate.
 Reported logical work and bytes are not whole-process CPU or memory measurements.
 Invalid input, limits and publication failure return nonzero and preserve an
-existing destination. A successful result is a complete RXBIN 007 file.
+existing destination. A successful result is a complete RXBIN 008 file.
 
 For a library request, import `rrxasassemble`, use its
 [`service.assemble` contract](rxas-design.md#assemble-physical-rxas-with-optimization-off)
@@ -301,12 +301,14 @@ proof. Both `syntax_validity` and `assembly_validity` are `not_checked`.
 False positives are intentional; a warning never authorizes removing a copy,
 changing VALUE semantics or ignoring aliases, lifetimes or required errors.
 
-With the toolchain packages already prepared:
+In a disposable source export, the [retained assembler build recipe](../../../../rxvm-jit/vm/README.md#measuring-the-retained-assembler)
+assigns the research targets the binary directory `langtools/research-rxas`.
+The following commands use an export configured in `cmake-build-debug`.
 
 ```sh
 cmake --build cmake-build-debug --target rrxaswarn_bytecode
 cmake-build-debug/bin/rxbvm --no-autoload \
-  cmake-build-debug/langtools/rxas/rrxaswarn-command-linked.rxbin -a input.rxas
+  cmake-build-debug/langtools/research-rxas/rrxaswarn-command-linked.rxbin -a input.rxas
 ```
 
 The VM's `-a` separates application arguments. Use `-a --format text input.rxas`

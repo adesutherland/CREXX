@@ -1895,10 +1895,15 @@ by this plan. Genuine validation, arithmetic/format failure, explicit strict API
 limits, owner/revision checks and atomic publication remain binding. Ordinary
 tool policy thresholds retain their documented warning behavior.
 
-- [IR design](../../../langtools/doc/ir-design.md): schema, checked owners,
-  construction, transformations, native RXIR boundary and saved forms.
-- [RXAS design](../../../langtools/doc/rxas-design.md): VALUE/LIVE, invocation,
-  typed effects, component identity, metadata and descriptive diagnostic mappings.
+- The [production IR design](../../../langtools/doc/ir-design.md) covers schema,
+  checked owners, construction, transformations and saved forms.
+- The [retained research IR design](langtools/doc/ir-design.md) covers persistent
+  SSA, proof observation, inlining and the native RXIR boundary.
+- The [production RXAS design](../../../langtools/doc/rxas-design.md) covers
+  instruction records, canonical instruction views and register assignment.
+- The [retained research RXAS design](langtools/doc/rxas-design.md) covers
+  VALUE/LIVE, invocation, typed effects, component identity, metadata and
+  descriptive diagnostic mappings.
 - [Inlining contracts](../../../compiler/docs/inlining_design.md): independent
   source/hand-target duties, prepared expansion and explicit capability limits.
 - [Five exit duties](doc/inlining.md#five-exit-duties) and

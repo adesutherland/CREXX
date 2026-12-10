@@ -4061,9 +4061,12 @@ else do
 end
 ```
 
-Here source is `.binary`. Formats are `rxas`, `crexx` and `graph`; optional
-arguments are `limits=.lllimits..policy()`, `rxl=0`, `bytes=67108864`, and a
-trailing optional `lexical=.binary` followed by `workers=0` (0, 1, 2, 4 or 8).
+The factory takes `source` (a `.binary`), `format='rxas'`, `filename='<source>'`,
+`limits=.lllimits..policy()`, `rxl=0`, `bytes=67108864`, optional
+`?lexical=.binary`, `workers=0` (0, 1, 2, 4 or 8) and `records='canonical'`.
+Formats are `rxas`, `crexx` and `graph`. The ninth argument accepts `canonical`
+or `compact`. Compact records require a generated nonregional LR1 parser
+and either `rxas` or `crexx` output.
 Set `rxl=1` for a short-form specification whose OPTIONS header is optional;
 the command selects this automatically for `.rxl` filenames. `filename` supplies
 the logical source name for diagnostics and does not open a file.

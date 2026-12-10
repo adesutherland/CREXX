@@ -339,8 +339,10 @@ checks, current limits or publication rules. Cache state is not grammar policy.
 
 The request factory takes `source`, `format='rxas'`, `filename='<source>'`,
 `limits=.lllimits..policy()`, `rxl=0`, `bytes=67108864`, optional
-`?lexical=.binary`, and trailing `workers=0`. Workers accepts 0, 1, 2, 4 or 8;
-it changes only cold DFA construction scheduling. The capsule queries are:
+`?lexical=.binary`, `workers=0` and `records='canonical'`. The worker count
+(0, 1, 2, 4 or 8) controls cold DFA construction scheduling. The ninth
+argument accepts `canonical` or `compact`. See the
+[compact record profile](#generated-compact-record-profile) for its generation requirements.
 
 | Call / input | Required behavior |
 |---|---|

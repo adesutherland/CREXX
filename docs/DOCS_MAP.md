@@ -32,7 +32,7 @@ code before editing user-facing docs.
 | `docs/books/crexx_language_reference` | Language reference | CREXX programmers | Syntax, types, statements, classes, libraries | Formal, as-implemented |
 | `docs/books/crexx_programming_guide` | Practical guide | Users and integrators | Build, run, tools, host integration, plugins | Practical and task-oriented |
 | `docs/books/crexx_vm_spec` | VM and bytecode reference | Implementers | VM model, instruction set, platform notes | Precise and technical |
-| `docs/reference/rxas` | Human RXAS reference source | RXAS authors, VM/toolchain implementers | Instruction prose skeletons and inventory intended to feed generated docs later | Reader-focused and structured |
+| `docs/reference/rxas` | Human RXAS reference source | RXAS authors, VM/toolchain implementers | 1-to-1 human `RXAS 1.0` instruction and syntax reference (333 mnemonics, 527 forms) | Reader-focused and structured |
 | `concurrency` | Concurrency control plane | Maintainers and contributors | Live task/channel/provider worklist, accepted decisions and current qualification summaries | Status-oriented and explicit |
 | `rexxscript/doc` | RexxScript product docs | Users, integrators, RexxScript developers | User guide, developer guide, runtime/product source of truth | Product-owned and current |
 | `docs/ai-context` | Current implementation context | Agents and maintainers | Architecture facts, debugging, Level B authoring, library/runtime notes | Operational and explicit |
@@ -74,9 +74,12 @@ code before editing user-facing docs.
 | `compiler`, `assembler`, `linker`, `disassembler`, `interpreter`, `preprocessor`, `debugger`, `contract`, `cpacker` | Toolchain components and their tests |
 | `binutils`, `platform`, `rxpa`, `messages` | Shared binary/platform/provider contracts and diagnostic data |
 | `driver` | `crexx`, build worker, supported `crxc` wrapper and driver tests |
-| `langtools` | Level L tool implementation, common tool libraries, guides and examples |
-| `lib/rxfnsl` | Generic Level L SDK libraries and their tests |
+| `langtools` | Level L tool implementation, common tool libraries, guides, examples, and Level L SDK/tool tests (`langtools/tests/`) |
+| `lib/rxfnsl` | Generic Level L SDK libraries and build inputs (SDK and tool tests live in `langtools/tests/`) |
 | `research/level-l/compilers` | Experimental C and typed G/B compilers and their current plan |
+| `research/level-l/toolchain`, `research/level-l/rxir` | Paused `rrxas` comparative/self-build assembler stream, native adapters, and LLVM/RXIR research prototype |
+| `research/rxc`, `research/rxvm-jit` | Dormant native compiler experiment and standalone hot-region LLVM JIT experiments |
+| `agents` | Role instructions, operating notes, and roadmaps (`agents/build-steward`, `agents/rxas`) |
 | `tools/rxbuild`, `tools/build-system/{levelg,audit}`, `tools/texttools` | Named build tools, build-graph observation and document generation |
 | `third_party` | Root-level vendored re2c, Lemon, AVL and UTF-8 inputs; no vendor pruning |
 | `examples`, component `tests`, `tests` | User examples, component regressions, cross-component regressions |

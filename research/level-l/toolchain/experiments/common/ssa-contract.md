@@ -1,13 +1,14 @@
 # Persistent SSA execution calibration
 
-These opt-in RPERF-STEP01 controls call the existing persistent solvers:
-`assembler/rxas_flow_ssa.c` and `lib/rxfnsl/analysis/llirssa.crexx`. They introduce
+These opt-in RPERF-STEP01 controls call the native persistent solver in
+`assembler/rxas_flow_ssa.c` and the retained Level L solver in
+`research/level-l/toolchain/lib/rxfnsl/analysis/llirssa.crexx`. They introduce
 no second solver, native product API or production algorithm change. The
 authoritative scope and open acceptance remain in `../../PLAN.md`.
 
 The approved batch extension adds the synchronous `llirssa.persistent.querybatch`
 capability to that existing owner; its exact lifecycle is in the owning
-[IR design](../../../../../langtools/doc/ir-design.md). Scalar query bodies and
+[research IR design](../../langtools/doc/ir-design.md). Scalar query bodies and
 the solver algorithms remain unchanged. The larger selected matched-chain
 ladder is 16, 64, 256; this is still a bounded research increment.
 

@@ -7,19 +7,26 @@ constants. User-facing RXAS syntax and instruction behavior are documented in
 
 ## Ownership
 
-- `rxas` collects procedure-local `.jtable`/`.jcase` declarations after
-  label optimization and writes one immutable `BINARY_CONST`.
+- `rxas` collects procedure-local `.jtable`/`.jcase` declarations during parsing
+  (before label optimization) and resolves, packs, and backpatches one immutable
+  `BINARY_CONST` per table during `backptch()` after optional `optimise_labels()`.
 - product `rxvm` and both concrete engines (`rxbvm`/`rxtvm`) read the packed
-  payload directly. Lookup does not
-  allocate or copy the source key.
+  payload directly: packed table lookup borrows its key bytes without copying,
+  while `jumpn` input conversion (`rx_string_to_double` in
+  `binutils/include/rxnumparse.h`) copies short numeric strings into a 128-byte
+  stack buffer and heap-allocates longer numeric strings before canonicalizing
+  to an eight-byte IEEE-754 key.
 - `rxdas` decodes the payload, synthesizes a stable table name and case
   labels, and emits reassemblable RXAS.
-- Binutils provides `rx_jtable_visit_acph` for checked enumeration of
-  hierarchical tables. The disassembler uses its keys and targets. The
-  research JIT also checks each target against the module's instruction
-  boundaries before using it in a loop-entry proof.
-- Shared constants, little-endian helpers, hashes, and `auto` policy belong in
-  `binutils/include/rxjtable.h`.
+- Binutils provides `rx_jtable_visit_acph` (`binutils/rxjtable.c`) for checked
+  enumeration of hierarchical tables. `rxdas`, the product automatic JIT
+  (`interpreter/jit/rxvm_jit_auto.c`), and the standalone research JIT
+  (`research/rxvm-jit/`) use it to enumerate keys and validate targets against
+  module/procedure instruction boundaries.
+- Shared format constants, hashes, `rx_jtable_select_auto()`, and the
+  `rx_jtable_visit_acph()` declaration belong in `binutils/include/rxjtable.h`;
+  little-endian byte read/write helpers remain private to their respective C
+  owners.
 
 The implementation is adapted from the byte-column discrimination approach
 reviewed in `adesutherland/acph` at commit `c8b99aa`. CREXX does not link
@@ -105,10 +112,19 @@ comparison at a leaf.
 variable/empty `jumpbs` widths, empty tables, unresolved procedure-local
 symbols, and values outside packed widths.
 
-The VM uses cheap bounds and structural checks while traversing. Invalid
-algorithms, headers, node/slot kinds, key offsets, leaf records, or matched
-targets raise `RXBIN_CORRUPTION`. Entry-local corruption that is never
-traversed need not be diagnosed eagerly.
+The VM uses cheap bounds and structural checks while traversing:
+
+- `jumpbs` raises trappable `OUT_OF_RANGE` when the table header declares a zero
+  (variable-length) `key_length` or when `[offset, offset + key_length)` falls
+  outside the source binary register's logical byte length.
+- Ordinary `ACPH` misses—an empty slot (`kind == 0`), a non-matching selected
+  column symbol (`stored_symbol <= 256 && stored_symbol != symbol`), or a final
+  leaf length/byte mismatch—simply fall through to the next instruction.
+- Invalid algorithms, malformed header sizes, invalid node `slot_count`/`prime`
+  or `stored_symbol > 256`, unknown slot kinds, out-of-bounds node/key/leaf
+  offsets, traversal exceeding `case_count` levels, or matched targets outside
+  the module's `inst_size` raise `RXBIN_CORRUPTION`. Entry-local corruption that
+  is never traversed need not be diagnosed eagerly.
 
 Post-assembly mutation tests cover all three algorithms through product
 `rxvm`. `rxdas` round-trip tests cover all six jump forms and re-execute
@@ -117,15 +133,17 @@ contract covers both concrete execution engines where available.
 
 ## Algorithm Policy
 
-Release 1 `auto` selection is:
+Release 1 `auto` selection (`rx_jtable_select_auto` in
+`binutils/include/rxjtable.h`) evaluates the final packed `case_count` and
+`total_key_length`—including `jumpn`'s synthetic NaN alias entry when present:
 
-| Shape | Algorithm |
+| Packed shape | Algorithm |
 | --- | --- |
-| One case | `linear` |
-| At least two cases, average key length at most two bytes | `openhash` |
-| 2-255 cases, longer average keys | `acph` |
-| At least 256 cases, average key length three or four bytes | `openhash` |
-| At least 256 cases, average key length above four bytes | `acph` |
+| `case_count <= 1` | `linear` |
+| `case_count >= 2` and mean key length `<= 2` bytes (`total_key_length <= 2 * case_count`, including fractional means) | `openhash` |
+| `2..255` packed cases and mean key length `> 2` bytes | `acph` |
+| `case_count >= 256` and mean key length `<= 4` bytes (`total_key_length <= 4 * case_count`, including fractional means) | `openhash` |
+| `case_count >= 256` and mean key length `> 4` bytes | `acph` |
 
 This chooses the packed lookup algorithm only. The compiler separately decides
 whether a source ladder is profitable enough to become a table.

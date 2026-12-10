@@ -1,9 +1,9 @@
 # Bounded ownership crossover kernel
 
 This opt-in experiment implements RPERF-STEP02 in the existing
-[toolchain plan](../../PLAN.md). It isolates the finite closure in
-`lib/rxfnsl/target/lltargettransfer.crexx`, `ownershipfact.rootnode` and
-`rootinventory`; that file remains the production semantic owner. The
+[toolchain plan](../../PLAN.md). It isolates the finite closure from
+`ownershipfact.rootnode` and `rootinventory` in the retained semantic owner,
+`research/level-l/toolchain/lib/rxfnsl/target/lltargettransfer.crexx`. The
 experiment is a numeric projection with independently written expected cells,
 not a second target decoder, general ownership API or production repair.
 

@@ -267,8 +267,8 @@ instructions; edge facts do not borrow a later consumer's exposure census.
 ## Assemble physical RXAS with optimization OFF
 
 The optional `rxfnsl-rxas-assemble.rxbin` image supplies
-`rrxasassemble..service`. It accepts the current public RXAS syntax and returns
-RXBIN 007 through the common binutils graph/codec owner. Level L owns source
+`rrxasassemble..service`. It reads physical RXAS records and returns an
+RXBIN 008 image through the common binutils graph and codec. Level L owns source
 admission, operand selection, constants, symbols, metadata, physical layout and
 fixups. It invokes no native RXAS parser or assembler. Existing native tools
 bootstrap its implementation.
@@ -326,10 +326,10 @@ aliases, fallthrough, ordered instructions, registers, forward fixups, exact
 literals and all supported metadata. It does not convert the source to the
 typed optimizer's more restrictive function/control model. Opaque compiler
 inline payloads remain opaque; assembling them does not certify their meaning.
-The retired TRACE value-source `K` source form is rejected by both assemblers;
-its old native pool offset has no portable source spelling. Existing RXBIN 007
-`K` binary records keep their codec compatibility. No shadow native-offset pool
-or new syntax is introduced by the research assembler.
+Both assemblers reject `K` as a TRACE value source in RXAS. Its old native
+pool offset has no portable source spelling. Within RXBIN 008, the codec
+encodes a TRACE constant reference as a value record ID and resolves that ID
+when reading the image. The reader rejects RXBIN 007 containers.
 
 Explicit level 1 selects `rrxaslegacy` over the shared private
 `rrxasmachine.stream`. The binder resolves and validates the complete authored
@@ -633,8 +633,8 @@ process-memory guarantee.
 
 Construction uses the explicit work/logical-byte caps with no larger retry.
 The prepared grammar and lexer/parser policies retain their separate named
-bounds. The private `rxllbincodec` provider borrows already resolved cells and
-RXC7/RXD7 records synchronously, materializes them through common `rxbin`, then
+bounds. The private `rxllbincodec` provider synchronously borrows resolved cells,
+`RXC8` constants and `RXD8` metadata, materializes them through common `rxbin`, then
 returns fresh binary output. Native pool/cell/output reservation is reported;
 common semantic-graph construction retains its own checked format limits.
 An adjacent private scalar primitive preserves binary64 field conversion,
@@ -1060,7 +1060,7 @@ The operational CFG constructs its generic projection with
 `llir.builder.deferrednames`: generated point blocks avoid repeated eager name
 scans while the unchanged complete freeze still verifies every name and record.
 Projection ownership, entry/byte admission and CFG work/byte charges are unchanged.
-The [target-analysis consumer map](../../../../../docs/ai-context/RXAS_ASSEMBLER.md#level-l-target-analysis-consumer-map)
+The [target-analysis consumer map](../../doc/target-consumer.md#level-l-target-analysis-consumer-map)
 names APIs, maintained controls and uncertainty boundaries. The
 [retained-contract boundary](../../PLAN.md#retained-contracts)
 separates the qualified local baseline from wider acceptance. Completed shared API contracts and their independent
@@ -1222,7 +1222,7 @@ keeps its existing call/normal-return owner. An UNKNOWN signal inventory alone
 does not make a complete normal value access conditional or erase a literal.
 It still supplies no must-write, ownership absence or instruction-removal proof.
 
-The native [RXAS optimizer](../../../../../docs/ai-context/RXAS_ASSEMBLER.md#level-l-target-analysis-consumer-map)
+The native [RXAS optimizer](../../../../../docs/ai-context/RXAS_ASSEMBLER.md#1-assembler-pipeline)
 uses per-procedure demand routing and sparse identity/SSA proofs. This L pipeline
 also performs branch-literal simplification, proved-safe dead scalar setup
 removal and final local assignment, using projected abstract state over a

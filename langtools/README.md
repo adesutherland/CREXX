@@ -280,13 +280,16 @@ independent producer. Its emitted program runs without these SDK images. The
 [execution guide](doc/execute-design.md) describes the admitted control profile and
 continuation ownership; it does not promise a full Classic or RexxScript backend.
 
-`llgenerate..request(source, format, filename, limits, rxl, bytes, ?lexical)` accepts exact
-binary source and returns `status()`, `error()` and owned `output()`. Defaults are
-`rxas`, `<source>`, a default Level L policy, `0` and 67108864. The service uses
+`llgenerate..request(source, format, filename, limits, rxl, bytes, ?lexical, workers, records)`
+accepts exact binary source and returns `status()`, `error()` and owned `output()`.
+Defaults are `format='rxas'`, `filename='<source>'`, a default Level L policy,
+`rxl=0`, `bytes=67108864`, `workers=0` and `records='canonical'`.
+For a nonregional LR1 parser, `records='compact'` adds a compact record parser
+to generated `rxas` or `crexx` output. The service uses
 `llir.writer`, returns no partial artifact on error and has no CLI/stdout or file
 publication dependency. `llfront` and `llgenerate` are in `rxlanglib.rxbin`;
-link it alongside `rxfnsl.rxbin` and the B runtime library. The optional final
-binary opts into lexical construction reuse; omission keeps ordinary cold
+link it alongside `rxfnsl.rxbin` and the B runtime library. The optional
+`lexical` binary opts into lexical construction reuse; omission keeps ordinary cold
 behavior. See the [service reference](doc/user-guide.md#callable-generation-service).
 
 The Level B helpers in `common/` are separately installed libraries:

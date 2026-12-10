@@ -18,6 +18,24 @@ Native mainframe tool diagnostics use the platform console writer independently
 of the selected file encoding. Raw SDK text files are converted by cREXX once;
 text update modes are unavailable and rejected before opening.
 
+### Command-Line Interface (`assembler/rxasmain.c`)
+
+`rxas [options] source_file` accepts single-letter options (case-insensitive for
+the standard short flags) ahead of `source_file` (default `.rxas` extension
+appended when omitted):
+
+- `-h` / `-?`: print help and exit
+- `-c`: print copyright/license details and exit
+- `-v`: print version and exit
+- `-a`: print host OS/type-size architecture details and exit
+- `-i`: print the filtered `RXAS 1.0` source-accepted instruction inventory and exit
+- `-d`: enable debug/verbose mode (writes `trace.out` in the resolved location and emits `PERF3` optimizer diagnostics)
+- `-l location`: add working directory to the `.;<location>;<exe_path>` lookup path
+- `-o output_stem`: output stem or `.rxbin` file path
+- `-E encoding` / `-e encoding`: select source text encoding before opening files
+- `-n`: disable both local peephole and whole-procedure flow optimization
+- `--syntaxhighlight [--stdio | --port N] [source_file]`: run the DSLSH syntax-highlighting server (`assembler/rxas_dsl.c`, available when built with `ENABLE_PARSER_MODE=ON`; defaults to `--stdio`)
+
 ## 1. Assembler Pipeline
 
 The assembler processes source files through a pipelined, pseudo-two-pass architecture:
@@ -420,7 +438,6 @@ slot, not its string slot. Binary-memory VM instructions exposed at RXAS are:
 - `bgets rString,0x...,rOffset`
 - `bsets rBin,rOffset,rString`
 - `bsets rBin,rOffset,"literal"`
-- `sget rString,"literal",rOffset`
 - `bmove rDst,rSrc,rLen`
 - `bmemmove rBin,rDstOffset,rLen`
 - `bcmpb rCmp,rBin,rNeedle`
@@ -440,15 +457,17 @@ slot, not its string slot. Binary-memory VM instructions exposed at RXAS are:
 
 Indexes, offsets, and lengths are bytes and zero-based. The typed `bget*` and
 `bset*` instructions use canonical little-endian storage order; they do not use
-host-native struct layout, alignment, or padding. Both `bgetu8` forms trust
-the caller to supply an offset inside the source's logical byte extent. They
-capture one unsigned byte and write only I, preserving every other destination
-component and payload; no bounds check or catchable condition occurs.
-`getbyte` retains its `-1` result for out-of-range reads. Other typed reads
-raise `OUT_OF_RANGE`. Checked owners may use `bcheckrange` to admit a complete
-span and must skip the trusted reads on failure. Typed writes raise
-`OUT_OF_RANGE` when the field does not fit or when an integer value is outside
-the target storage type's range. `bgeti64`/`bseti64` are the Release 1 `.int`
+host-native struct layout, alignment, or padding. Under `ISA-1.0-STEP07`,
+every typed binary-memory read and write (`bgetu8..bgetf64`, including both
+register and binary-constant `bgetu8` forms, and `bsetu8..bsetf64`) enforces a
+mandatory bounds check (`bset*` also checks integer domain against the target
+storage width) and terminates execution with an untrappable VM instruction
+error (`RXSC_TERMINAL` `OUT_OF_RANGE`) on violation before modifying the
+destination. On a valid read, `bgetu8` captures one unsigned byte and writes
+only I, preserving unrelated destination components. `getbyte` retains its `-1`
+result for out-of-range reads, while `bcheckrange` raises trappable
+`OUT_OF_RANGE` so checked callers can validate dynamic spans before issuing
+low-level typed reads or writes. `bgeti64`/`bseti64` are the Release 1 `.int`
 storage form. `bgetf32`/`bsetf32` store IEEE binary32 values and widen/narrow
 through the VM float register; `bgetf64`/`bsetf64` store IEEE binary64 values.
 
@@ -459,7 +478,8 @@ items have the exact host VM `double` representation. They deliberately do not
 provide endian or width conversion, and the same binary bytes may be viewed as
 either item type on different accesses. A negative index, index multiplication
 overflow, or an item that does not fit wholly inside the binary's logical byte
-length raises `OUT_OF_RANGE` before a write. RXAS accepts register operands for
+length terminates with an untrappable VM instruction error (`RXSC_TERMINAL`
+`OUT_OF_RANGE`) before a write. RXAS accepts register operands for
 these operations; the compiler materializes a readable binary constant into an
 aligned runtime binary register before emitting `pgeti` or `pgetf`.
 
@@ -468,17 +488,16 @@ VM may keep a larger private physical capacity, grown in blocks and reused
 across later logical resizes; `blen` reports only the logical length. Negative
 lengths raise `OUT_OF_RANGE`, and allocation failure raises `FAILURE`.
 `bclear` sets the logical byte length to zero. `bfill` fills the
-current logical byte range and raises `OUT_OF_RANGE` for bytes outside
-`0..255`.
+current logical byte range and terminates with an untrappable VM instruction
+error (`RXSC_TERMINAL` `OUT_OF_RANGE`) for bytes outside `0..255`.
 
 `bcopy rDst,rSrc,rOffset` copies exactly the current logical length of `rDst`
 from a binary register or constant source at a byte offset. `bcheckrange` is a
 strict side-effect-free range check for `rOffset..rOffset + rLen`; negative
 offsets, negative lengths, and ranges past the logical binary length raise
-`OUT_OF_RANGE`. `bgets`/`bsets` read and write zero-terminated UTF-8 fields in
+trappable `OUT_OF_RANGE`. `bgets`/`bsets` read and write zero-terminated UTF-8 fields in
 binary memory, including the stored NUL on writes but excluding it from the
-Rexx string value on reads. `sget` extracts a codepoint-counted slice from a
-`STRING_CONST`, starting at a byte offset that must be a UTF-8 boundary.
+Rexx string value on reads.
 `bcmpb` and `bcmps` compare without materializing a temporary copy; the compare
 register supplies the input source offset and is overwritten with `-1`, `0`, or
 `1`.
@@ -600,12 +619,14 @@ the accepted mapped byte escapes, including newline, back into character source.
 
 ### Symbol Tracking (AVL Trees)
 
-To deduplicate constants and resolve identifiers in `O(log N)` time, the assembler leverages a custom AVL tree implementation (`avl_tree.h`). Active trees include:
+To deduplicate constants and resolve identifiers in `O(log N)` time, the assembler leverages a custom AVL tree implementation (`avl_tree.h`). Active trees in `Assembler_Context` (`assembler/rxas.h`) are:
 - `string_constants_tree`
 - `decimal_constants_tree`
+- `float_constants_tree`
 - `binary_constants_tree`
-- `label_constants_tree`
+- `constant_aliases_tree`
 - `proc_constants_tree`
+- `label_constants_tree`
 - `extern_constants_tree`
 
 ## 3. Two-Pass Resolution (Backpatching)
@@ -659,7 +680,9 @@ RXAS still builds the normal in-memory `bin_code[]` and raw constant pool first.
 `write_module()` then emits only `RXBIN 008` (`cReXx008`, section magics `RXM8`..`RXI8`,
 header offset `12..15` reserved zero with container `feature_flags` retired):
 signed integers use ZigZag variable integers, portable records replace native
-pool layouts, and the base sections are uncompressed. Earlier `007`/`006`
+pool layouts, and each of the six base sections is independently LZSS-compressed
+(`RXBIN008_SECTION_LZSS`) when its compressed form is strictly smaller and stored
+raw otherwise (`binutils/rxbin008.c`). Earlier `007`/`006`
 containers are rejected. The container and semantic graph are specified in
 [RXBIN_SEMANTIC_GRAPH.md](RXBIN_SEMANTIC_GRAPH.md).
 
@@ -684,7 +707,7 @@ remains human-readable and descriptor based.
 
 ## 5. Current Interface-Dispatch Additions
 
-The current interface runtime slice relies on three assembler-visible opcodes
+The current interface runtime slice relies on nine assembler-visible opcodes
 and the metadata records above:
 
 - `objtype rX,"fully.qualified.class"` stamps a newly created object value
@@ -901,9 +924,8 @@ fusion or reproduce the former fall-through defect.
   its after-condition never claims the completed callback did not execute.
   Static callback CFG edges and effect versions remain conservative.
 - Component-write knownness is separate from those access masks: a pointer-slot
-  restore can have a known empty pointee-write set. IGETUNLINK reads its second
-  operand's integer, restores that slot, then writes only the first operand's
-  integer; it does not acquire value-copy/finalizer hooks from the slot write.
+  restore such as `UNLINK` has a known empty pointee-write set and does not
+  acquire value-copy or finalizer hooks from restoring the slot binding.
 - `kills` is a proof set: every named operand is definitely overwritten
   without reading its previous value. It is always a subset of `writes` and is
   deliberately narrower than possible writes.
@@ -937,12 +959,13 @@ scan, CFG, dominance, signal, storage, value, use and loop facts. One linear
 opcode/metadata census conservatively identifies potential consumers before
 whole-procedure analysis. A zero candidate count may avoid a consumer, but the
 census is never a correctness proof and is deliberately allowed to overselect.
-K05 branch threading and M00 reachability request CFG only; exact K06 copy/
-status subsumption remains local; M01-M06 and K01-K04 retain their component
-proof ownership. M01-M04 request the component base, while M05, M06 and
-K01-K04 additionally request the sparse use index. The established `-d` flow
-dump has its own explicit diagnostic route. H01 joined-key reuse and H02
-string-literal reuse request loop analysis when their census admits candidates.
+K05 branch threading, M00 reachability and M09 dead-`null` cleanup request CFG
+only; local mechanical rules and `local-borrow-ref` register under the local
+owner; M01-M06, M08 and K01-K04 retain their component proof ownership. M01-M04
+and M08 request the component base, while M05, M06 and K01-K04 additionally
+request the sparse use index. The established `-d` flow dump has its own
+explicit diagnostic route. H01 joined-key reuse and H02 string-literal reuse
+request loop analysis when their census admits candidates.
 
 Incoming argument/global base identities are not a no-alias guarantee. Shared
 component queries invalidate facts on writes through another possible incoming
@@ -1096,7 +1119,7 @@ phi inputs even when Stage 3 correctly reports one unique predecessor block.
 A raw signal-skip edge includes resumption after an inherited CALL/action
 handler, not just IGNORE. Its producer's before-write checkpoint does not
 preserve suspended caller bindings or values across that handler: even owned
-locals can be reached through `METALINKPREG`. Initialized-receiver guard proofs
+locals can be reached through `LINKPARENT` when breakpoint handlers run. Initialized-receiver guard proofs
 therefore require no intervening resumed-handler route. Explicit HALT,
 SILENT_HALT and IGNORE retain their separate no-handler continuation facts;
 a public procedure named `main` does not imply any of them.
@@ -1129,8 +1152,7 @@ proof keep the affected guard. Existing nonempty binary-literal payload
 precision remains separate: a partial-write `LOAD_REG_BINARY` failure may leave
 its length unproved even when an unrelated overflow is ignored.
 The existing M08 exact-type producer path also still uses status provenance;
-its separate `OBJECT_TYPE` descriptor projection is unverified. In particular,
-`ACOPY` transports status without changing the runtime descriptor, so no
+its separate `OBJECT_TYPE` descriptor projection is unverified, so no
 stronger descriptor-projection claim follows from this resume qualification.
 Named policy answers are retained lazily by exact owner/epoch and canonical
 signal name. Already resolved answers remain usable after unrelated queries;
@@ -1175,16 +1197,17 @@ Stage 5 adds `assembler/rxas_flow_ssa.c`, a third demand-driven epoch cache
 over the same immutable procedure.  It separates a register name from the
 storage currently named by that register.  Local, argument and global
 registers begin with distinct base `StorageId` definitions; `link`, `linkarg`,
-attribute/reference links, `swap`, their fused forms and `unlink` then create,
-move or restore symbolic storage identities.  In particular, `linkarg` names
+attribute/reference links (`attrlink`, `reflink`) and `unlink` then create or
+restore symbolic storage identities (`swap`/`swapn` and compound fused remap
+superinstructions were retired in `ISA-1.0`).  In particular, `linkarg` names
 caller-owned argument storage rather than inventing callee-local value state.
 Unknown aliases and unsupported indirect mutation remain explicit unknowns.
 Calls preserve mappings that are structurally unchanged but advance the Stage
 4 reference/effect identities needed to prevent a false unchanged-value proof.
-For a fused opcode that both remaps registers and writes values, the mapping is
-retained but component values fail closed until canonical metadata describes
-the order of its intra-instruction sub-events; the analysis does not guess
-whether the write named the pre- or post-remap storage.
+Any future opcode that both remaps registers and writes values would retain its
+mapping while failing component values closed unless canonical metadata
+describes the order of its intra-instruction sub-events; the analysis does not
+guess whether a write named pre- or post-remap storage.
 
 Each storage component is represented by a write-once `ValueId`.  The tracked
 set is integer, float, string, decimal, binary, attributes, reference,
@@ -1442,7 +1465,7 @@ them. `rxas -n`, together with compiler no-opt mode, provides the source-
 correspondent trace path; ordered batching is not a requirement to preserve
 every pre-optimisation event.
 
-The graph-owned storage-identity service follows direct `link`, `swap` and
+The graph-owned storage-identity service follows direct `link` and
 `unlink` mapping rather than equating raw register numbers. The first
 component consumer uses this identity to remove a later one-register `itos`
 only when an earlier `itos` for the same storage proves both the unchanged
@@ -1481,7 +1504,7 @@ when its before/after `StorageId` is unchanged, every reachable scalar
 `ValueId` leaf equals the candidate constant, and reference/native-payload
 components are already absent on every path.  This last condition preserves
 the VM assignment side effects that release a reference and finalize
-host-owned binary state.  Equal-value phis, direct link/swap mappings and
+host-owned binary state.  Equal-value phis, direct `link` mappings and
 ordered TRACE paths can therefore prove even though raw register or source
 order differs; different phis, signed-zero bit changes and hidden cleanup fail
 closed.  A cheap syntactic demand filter only decides whether to ask the proof
@@ -1502,8 +1525,8 @@ The proof deliberately uses pre-instruction storage: VM `NULL` clears the
 value reached by a register but does not change the register's link topology.
 
 M04 migrates exact same-storage copies. The canonical
-`rxop_same_storage_copy_is_noop()` contract covers `copy`, `icopy`,
-`fcopy`, `scopy`, `dcopy`, `acopy` and `bcopy`: when both operands
+`rxop_same_storage_copy_is_noop()` contract (`binutils/rxopmeta.c`) covers
+`copy`, `icopy`, `fcopy`, `scopy`, `dcopy`, `bcopy` and `move`: when both operands
 denote the same physical value storage, the VM path performs no write,
 allocation, signal or externally observable effect. This conditional contract is more
 exact than the opcode's general signal contract; different-storage `bcopy`
@@ -1549,11 +1572,13 @@ count. `rxas -d` prints per-candidate accept/reject reasons and a per-procedure
 summary. `-n` bypasses both the local and whole-procedure optimizers.
 
 The seven integer add/subtract/multiply forms (RRR/RRI and subtraction RIR)
-write only the destination I component on success. They preserve other scalar
+write only the destination I component. They preserve other scalar
 components, flags, references and native payloads, including a recycled slot's
-prior payload. Genuine overflow still occurs before the write; explicit cleanup
-and general setters retain their independent retirement duties. Division,
-increment/decrement and other numeric families keep their existing contracts.
+prior payload. Overflow uses `RXOP_SIGNAL_PHASE_AFTER_WRITES`, writing the
+deterministic wrapped 64-bit two's-complement integer result before raising
+`OVERFLOW_UNDERFLOW`; explicit cleanup and general setters retain their
+independent retirement duties. Division, increment/decrement and other numeric
+families keep their existing contracts.
 
 The canonical `rxop_integer_identity()` projection owns the immediate identities
 `iadd d,s,0`, `isub d,s,0` and `imult d,s,1`. One numeric descriptor encodes the
@@ -1641,26 +1666,10 @@ and float comparison are also non-signalling in the current VM handlers. The
 legacy `FGT`/`BRT` to `FGTBR` shortcut is not selected until the fused float
 opcode receives an explicit signal contract and equivalent component proof.
 
-Attribute/register-view cleanup also retains one small mechanical keyhole. A
-full `copy`
-already copies the VM value status word, so `copy rA,rB` followed immediately
-by `acopy rA,rB` is reduced to the full copy for hand-written or legacy RXAS.
-This is the closed K06 classification, not a proof-service consumer. Opcode
-metadata records full `COPY` as reading/writing every component and `ACOPY` as
-reading/writing only `RXOP_COMPONENT_ATTRIBUTES`; both are non-signalling. The
-VM handlers confirm `copy_value()` preserves the complete source status word,
-including across native payload cloning, so `ACOPY` would repeat that exact
-assignment. The declarative rule captures the
-same source/destination pair and permits no intervening executable instruction.
-`test_rxop_metadata` locks the subset/non-signalling invariant, while the
-focused optimizer fixture locks different-source, different-target and
-executable-gap negatives. Moving this exact local algebra into CFG/SSA would
-add analysis cost without adding a correctness fact.
-Compiler-generated RXAS should not emit that pair for typed payload access. A
-future explicit flag-copy operation would use `acopy`, but there is no current
-compiler use case. Typed payload copies are `icopy`, `fcopy`, `scopy`, `dcopy`,
-and `bcopy`; `bcopy` copies only the binary payload, not
-public/compiler/library status flags.
+Typed payload copies are `icopy`, `fcopy`, `scopy`, `dcopy`, and `bcopy` (plus
+full `copy` and source-destructive `move`); `bcopy` copies only the binary
+payload, not public/compiler/library status flags, while retired `acopy` and
+its former `K06` `copy + acopy` keyhole rule were removed in `ISA-1.0`.
 
 Duplicate `link`/typed-copy/`unlink` reads and equivalent one-based
 `attrlink` reads are no longer keyhole authorities. One immutable proof plan
@@ -1680,37 +1689,41 @@ Register aliasing is strictly two-tiered in RXAS 1.0: unboxed register borrows
 whereas heap-storable or returnable aliases use first-class `reference` values
 (`refmake`, `reflink`, `refcopy`, `refvalid`, `refsame`, `refexpire`);
 `swap`/`swapn` and `attrlinkto`/`attrunlink` are retired. In addition to the
-SSA-backed proof consumers, `assembler/rxas_flow.c` runs two CFG-owned semantic
-cleanup passes even on wide non-SSA procedures:
+SSA-backed proof consumers, `assembler/rxas_flow.c` runs two semantic cleanup
+passes over `flow_graph` blocks even on wide procedures where `allow_ssa` is disabled:
 
-- `M09-dead-null` (`flow_remove_dead_overwritten_nulls`): bit-packed backward
-  component-liveness (`INTEGER`, `FLOAT`, `STRING`, `OTHER` over pure unlinked
-  non-resource owned `r` locals) removes `null rX` whenever every component read
-  along every normal, before-write signal, and async-handler continuation is
-  first killed by a non-reading full or partial component overwrite (with
-  `.traceevent` metadata attached to instruction `I` evaluated at `I`'s
-  post-execution point, matching `trace.crexx`).
-- `local-borrow-ref` (`flow_elide_local_non_escaping_references`): rewrites
-  single-block non-escaping `refmake rRef, rSrc` + `reflink rAlias, rRef` (+
-  optional `null rRef`) on an unlinked owned local directly to `link rAlias, rSrc`,
-  avoiding heap `reference_value` allocation and owner-list insertion when `rRef`
-  never escapes and `rSrc` is not expired or unlinked while borrowed.
+- `M09-dead-null` (`flow_remove_dead_overwritten_nulls`, registered under
+  `RXAS_OPT_OWNER_CFG` / `RXAS_FLOW_CAP_CFG` in `assembler/rxas_flow_pass.c`):
+  bit-packed backward component-liveness (`INTEGER`, `FLOAT`, `STRING`, `OTHER`
+  over pure unlinked non-resource owned `r` locals) removes `null rX` whenever
+  every component read along every normal, before-write signal, and
+  async-handler continuation is first killed by a non-reading full or partial
+  component overwrite (with `.traceevent` metadata attached to instruction `I`
+  evaluated at `I`'s post-execution point, matching `trace.crexx`).
+- `local-borrow-ref` (`flow_elide_local_non_escaping_references`, which walks
+  `flow_graph` blocks without requiring `allow_ssa`, while its pass descriptor in
+  `assembler/rxas_flow_pass.c` is registered under `RXAS_OPT_OWNER_LOCAL` /
+  `RXAS_FLOW_CAP_LOCAL_SCAN`): rewrites single-block non-escaping
+  `refmake rRef, rSrc` + `reflink rAlias, rRef` (+ optional `null rRef`) on an
+  unlinked owned local directly to `link rAlias, rSrc`, avoiding heap
+  `reference_value` allocation and owner-list insertion when `rRef` never escapes
+  and `rSrc` is not expired or unlinked while borrowed.
 
 Signal support adds action-aware and dynamic-name forms:
 
-- `sigcalla proc(),"NAME"` installs a handler that returns an internal action
-  marker interpreted by the VM as `skip` or `fail`; the unused non-standard
+- `sigtrap handler(),"NAME"` installs an action-aware call handler whose return
+  marker is interpreted by the VM as `skip` or `fail`; the unused non-standard
   `retry` action has been retired
 - `sigpush "NAME"` saves the current handler entry for `NAME` on the current
   frame's handler stack
 - `sigpop "NAME"` restores the most recent saved handler entry for `NAME`
-- `sigbrv label,rSignal,"NAME"` installs a branch handler that wraps the raw
+- `sigcatch label,rSignal,"NAME"` installs a branch handler that wraps the raw
   interrupt object as a Level B `.signal` value in `rSignal` before branching
 - `signal rName` raises a signal whose name is read from a string register
 - `signal rName,rPayload` raises a dynamic-name signal with a payload object
-- `signalorigin "NAME",rPayload,rSignal` raises with the complete typed value
+- `sigraiseat "NAME",rPayload,rOrigin` raises with the complete typed value
   in `rPayload` and module/address from a VM-bound `.runtime_signal` created by
-  `sigbrv`. Preserve attributes and explicit text/binary length, including NUL,
+  `sigcatch`. Preserve attributes and explicit text/binary length, including NUL,
   with ordinary register-payload SIGNAL copy semantics. The requested tag may
   differ from the origin tag. Invalid names and origins terminate the current
   VM run with `INVALID_SIGNAL_CODE`/`INVALID_ARGUMENTS` at the current instruction;

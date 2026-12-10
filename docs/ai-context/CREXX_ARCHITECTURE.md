@@ -16,7 +16,11 @@ does not run RXPP internally.
 
 The [repository ownership map](../DOCS_MAP.md#source-ownership) separates the
 `driver/` implementation of `crexx` from `tools/rxbuild/`, which owns the build-plan
-reader, grammar and command. TextTools belongs to `tools/texttools/`; user demos
+reader, grammar and command. Installed companion CLIs include `contract/`
+(`crexx-contract`, exporting and compatibility-checking deterministic
+`crexx.operation-contract/1` JSON artifacts from `.rxbin` modules) and `cpacker/`
+(`rxcpack`, serializing linked `.rxbin` bytes into C byte arrays for
+`crexx -native` executable packaging). TextTools belongs to `tools/texttools/`; user demos
 belong to categorized `examples/`, and pipe prototypes to `research/pipes/`.
 Root-level vendor sources live under `third_party/`; the first-party scanner
 fragment is `platform/encoding.re` and the VM lifecycle header is
@@ -63,7 +67,9 @@ Shared code and C use checked stable identities in `compiler/rxcp_tokens.h`.
 The typed grammar build verifies its generated table against that header;
 building C alone needs only the options and C parser generators. Metadata
 imports use the independent binutils `rxcontract` reader and a separate
-`rxcp_contract` AST adapter without generating B source. The
+`rxcp_contract` AST adapter without generating B source, while the installed
+`contract/` CLI (`crexx-contract`) exports and compatibility-checks deterministic
+`crexx.operation-contract/1` JSON from `.rxbin` modules. The
 [metadata conformance boundary](../../compiler/docs/metadata_conformance.md)
 documents admitted B/G/provider contract fields, failure, ownership and versions.
 Both generated optional type fields and older authored
@@ -102,8 +108,11 @@ policy and runtime algorithms stay in their existing owners; see the public
 optional refers to import/link/runtime selection. The individual `rxfnsl`
 target and grammar bootstrap retain their core/library closure.
 
-Level L is comparing Rexx implementations, native kernels and optional LLVM/RXIR
-under the [comparative research plan](../../research/level-l/toolchain/PLAN.md#active-strategy).
+The `rrxas` comparative/self-build assembler stream comparing Rexx
+implementations, native kernels and optional LLVM/RXIR under the
+[comparative research plan](../../research/level-l/toolchain/PLAN.md#active-strategy)
+is currently paused (while production `langtools/` and `lib/rxfnsl/` remain
+active `stage-product` components).
 A statically bundled LLVM RXPA provider remains an approved delivery outcome.
 Keep C++/LLVM interfaces private behind versioned C/RXPA capabilities and opaque
 bulk owners. Provider packaging and adapter widening remain open; the existing
@@ -213,7 +222,7 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
    - **Implicit Main Argument Bridge**: when the compiler synthesizes the file-level `main()` wrapper, that procedure is marked `is_implicit_main`. Later typing and emission use that marker to interpret `arg[]` / `arg[n]` access against the hidden command-line `.string[]` that the VM already passes to `main`. Ordinary procedures still use normal vararg semantics, and explicit zero-argument `main()` does not gain accidental source-level visibility of the hidden VM argv payload.
    - **Exit Fragment Scope Lifecycle**: replacement fragments from exits are parsed and structurally normalized before grafting, but any new lexical block scopes created by structured replacements are finalized later during symbol structuring/build. Nested `DO` / `IF` / `INSTRUCTIONS` emitted by exits are therefore a supported shape, and debug validation is staged after that scope rebuild so the validator sees the stabilized tree rather than the transient pre-scope fragment form.
    - **Expose and Initializer Mechanics**: Implements automatic scope resolution that allows `namespace ... expose` global variables to implicitly bind into local `PROCEDURE` scopes. Procedure-level `name: procedure [= .type] expose var ...` remains the local form for selected private module state shared by specific procedures. `name: initialiser [expose var ...]` creates a private zero-argument `.void` lifecycle procedure. Multiple initializers are retained in declaration order; the compiler rejects calls to them, namespace exposure, arguments, and returned values, then emits dedicated `.initializer` metadata.
-   - **Automatic Register Allocation**: Within `rxcp_val_sym.c` (Step 3 - Pass 3), the compiler walks the AST (`build_symbols_walker`) to identify explicit `NODE_REGISTER` allocations via the `with register.N[.view]` clause on class attributes. `register.0` is the source-level convention for a typed view of the containing value itself; `register.1` and above are one-based child attribute slots. `register.0` and duplicate typed views of the same physical `register.N` slot are complex attributes: ordinary emitted reads copy the linked physical payload view into a local register before expression manipulation, and writes copy the selected payload view back through the physical slot. A bounded packed or encoded binary-memory operation is the narrow exception: exact `register.0.binary` storage is passed directly as the operation's receiver, while a child binary attribute may be linked only until that one operation consumes it. This compiler-managed borrow cannot escape, and ordinary binary-value reads still detach with `bcopy`. The compiler does not copy status flags as hidden cache maintenance for these typed views; runtime classes such as `RexxValue` own their library/user flag protocol explicitly. Register flag views are direct masked status-word views, with VM/compiler/readable partitions validated as read-only source views and writable source partitions lowered through `settpmask`. The compiler automatically maps any remaining unmapped attributes of a class to unused VM registers (`r1`, `r2`, etc.) by synthesizing implicit `NODE_REGISTER` AST nodes. For normal classes, prefer this implicit allocation and keep callers on factories/methods; explicit `with register...` mappings should be reserved for genuine physical interop where a fixed layout is required.
+   - **Automatic Register Allocation**: Within `rxcp_val_sym.c` (Step 3 - Pass 3), the compiler walks the AST (`build_symbols_walker`) to identify explicit `NODE_REGISTER` allocations via the `with register.N[.view]` clause on class attributes. `register.0` is the source-level convention for a typed view of the containing value itself; `register.1` and above are one-based child attribute slots. `register.0` and duplicate typed views of the same physical `register.N` slot are complex attributes: ordinary emitted reads copy the linked physical payload view into a local register before expression manipulation, and writes copy the selected payload view back through the physical slot. A bounded packed or encoded binary-memory operation is the narrow exception: exact `register.0.binary` storage is passed directly as the operation's receiver, while a child binary attribute may be linked only until that one operation consumes it. This compiler-managed borrow cannot escape, and ordinary binary-value reads still detach with `bcopy`. The compiler does not copy status flags as hidden cache maintenance for these typed views; runtime classes such as `RexxValue` own their library/user flag protocol explicitly. Register flag views are direct masked status-word views, with VM/compiler/readable partitions validated as read-only source views and writable source partitions lowered through `setflags` (`setflags rDst,rSrc,mask`). The compiler automatically maps any remaining unmapped attributes of a class to unused VM registers (`r1`, `r2`, etc.) by synthesizing implicit `NODE_REGISTER` AST nodes. For normal classes, prefer this implicit allocation and keep callers on factories/methods; explicit `with register...` mappings should be reserved for genuine physical interop where a fixed layout is required.
 
 4. **Emitter (IR -> Assembly)**
    - AST walkers (e.g., `rxcp_ast_walk.c`, `rxcp_emit_*.c`) traverse the tree.
@@ -333,11 +342,12 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
    - Generates the final executable bytecode file.
 
 6. **Linker (`rxlink`, optional)**
-   - Combines one or more `.rxbin` modules into a single linked image with one shared constant-pool record and one shared-backed module record per selected module.
+   - Combines one or more `.rxbin` modules into a single six-section `RXBIN 008` (`cReXx008`) container with one module-directory entry per selected module, shared constant and canonical metadata storage, and one rebuilt image-wide semantic graph (rather than separate on-disk shared-pool and module record streams).
    - Resolves imports and interface-provider relationships up front, while preserving the module boundaries needed by the VM loader.
    - Remaps and preserves ordered initializer metadata without turning the
      private lifecycle procedures into exports.
    - Can strip source-level debug metadata (`META_SOURCE_STEP` and `META_TRACE_EVENT`) for smaller deployable artifacts without removing runtime contract metadata.
+   - Feeds downstream packaging and contract tools: `cpacker/` (`rxcpack`) serializes linked `.rxbin` bytes into C arrays for `crexx -native` executable packaging, and `contract/` (`crexx-contract`) exports and checks `crexx.operation-contract/1` JSON contracts.
 
 7. **Interpreter (`rxvm`)**
    - `rxvm` reads and executes the `rxbin` bytecode.
@@ -928,7 +938,7 @@ For RXPP build shape, wrapper role, and source-map marker rules, see
 ## Core Data Structures
 
 ### `ASTNode` (from `compiler/rxcp_ast.h`)
-The `ASTNode` forms the backbone of the compilation process, maintaining context, tree structure (parent/child/sibling relations), value/target typing details, code generation fragments, and parser token details.
+The `ASTNode` forms the backbone of the compilation process, maintaining context, tree structure (parent/child/sibling relations), value/target typing details, code generation fragments, and parser token details. The listing below is an abbreviated excerpt of `struct ASTNode` from `compiler/rxcp_ast.h`:
 
 ```c
 struct ASTNode {
@@ -980,6 +990,7 @@ struct ASTNode {
     OutputFragment *loopstartchecks; /* Begin Loop exit checks */
     OutputFragment *loopinc;         /* Loop increments */
     OutputFragment *loopendchecks;   /* End Loop exit checks */
+    /* ... additional source-anchor, flow, diagnostic, and emitter fields in compiler/rxcp_ast.h ... */
 };
 ```
 

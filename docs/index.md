@@ -55,7 +55,7 @@ designs.
 - [rxdas disassembler](books/crexx_programming_guide/rxdas.md)
 - [Operation contracts](books/crexx_programming_guide/operation_contracts.md)
 - [Assembler programming guide](books/crexx_programming_guide/rxas_programming_guide.md)
-- [RXAS human reference skeleton](reference/rxas/README.md)
+- [RXAS 1.0 human instruction and syntax reference](reference/rxas/README.md): 1-to-1 coverage of all 333 source-accepted mnemonics and 527 forms
 - [Plugin architecture](books/crexx_programming_guide/rxpa.md)
 - [crexxsaa host integration](books/crexx_programming_guide/crexxsaa.md)
 - [Compiler exits](books/crexx_programming_guide/compiler_exits.md)

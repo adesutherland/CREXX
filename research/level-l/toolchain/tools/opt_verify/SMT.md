@@ -205,9 +205,9 @@ This is a bounded independent diagnostic oracle, not release, performance,
 full-program or sanitizer qualification.
 
 The owning semantics are the repository's RXAS instruction reference, especially
-[integer operations](../../docs/reference/rxas/instructions/03-integer-logical-and-boolean.md),
-[data movement](../../docs/reference/rxas/instructions/02-data-movement-and-conversion.md)
-and [program control](../../docs/reference/rxas/instructions/01-program-control.md).
+[integer operations](../../../../../docs/reference/rxas/instructions/03-integer-logical-and-boolean.md),
+[data movement](../../../../../docs/reference/rxas/instructions/02-data-movement-and-conversion.md)
+and [program control](../../../../../docs/reference/rxas/instructions/01-program-control.md).
 The solver encoding follows the official
 [SMT-LIB bitvector theory](https://smt-lib.org/theories-FixedSizeBitVectors.shtml)
 and [QF_UFBV logic](https://smt-lib.org/logics-all.shtml#QF_UFBV).

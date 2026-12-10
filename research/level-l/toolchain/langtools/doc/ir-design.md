@@ -86,7 +86,7 @@ the ordinary entry, and that ordinary entry does not dominate its independent
 input. Adapters must supply the incoming state as well as the root: a graph
 declaration alone grants no value, binding or initialization fact. The RXAS
 persistent adapter supplies unknown interrupted state and the separately defined
-delivered-value shell described in [RXAS design](../../../../../langtools/doc/rxas-design.md).
+delivered-value shell described in [RXAS design](rxas-design.md).
 The generic sparse overlay adds an independent unknown input for each retained
 root/key; the typed persistent adapter uses the existing unknown-value transfer.
 A block that is both an ordinary entry and a retained root receives both inputs.

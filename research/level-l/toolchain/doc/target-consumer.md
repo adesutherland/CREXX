@@ -2,12 +2,12 @@
 
 These contracts describe the frozen assembler sources. Standard builds exclude them. The [plan](../PLAN.md) records their status and the independently runnable controls. Source paths for the experimental target and commands are relative to the research toolchain directory.
 
-The retained optional research command `rrxas` implements the current public
-RXAS syntax, defaulting to optimization OFF. It uses the prepared Level L grammar and
+The retained research command `rrxas` reads physical RXAS and defaults to
+optimization OFF. It uses the prepared Level L grammar and
 generated opcode catalogue, preserves physical procedures/aliases/fallthrough,
 and owns operand binding, constants, metadata, layout and fixups in Level B.
-Its private `rxllbincodec` provider passes only resolved cells and existing
-RXC7/RXD7 records to the common binutils semantic-graph/codec owner. It invokes
+Its private `rxllbincodec` provider passes resolved cells, `RXC8` constants
+and `RXD8` metadata to the common binutils codec for RXBIN 008. It invokes
 no native RXAS parser or assembler. The OFF route constructs no optional
 analysis or register renaming; explicit optimization routes are described by
 the Level L service. Level 1 runs the compact legacy families. Level 2 also

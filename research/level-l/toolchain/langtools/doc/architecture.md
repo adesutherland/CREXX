@@ -20,7 +20,7 @@ The shared SSA kernels and typed-IR adapters are reusable qualified capabilities
 the forced-SSA cleanup integration still has an unmet elapsed replacement gate.
 No automatic strategy or full-budget fallback is implemented. See the
 [target strategy recipe](user-guide.md#rxas-cleanup-and-analysis-strategies) and
-[target contract](../../../../../langtools/doc/rxas-design.md).
+[target contract](rxas-design.md).
 
 Text parsing/emission belongs to `rrxasinput`/`rrxasoutput` in the separately
 selected target-I/O image. These producer libraries are not runtime dependencies
@@ -28,8 +28,8 @@ of the static application they emit. `rrxasinput` exposes distinct physical
 records and strict typed-target adapters over one prepared grammar.
 The separate `rrxasassemble` image binds physical records directly, preserving
 same-start procedures and fallthrough without optional analysis. It selects
-symbols/constants/metadata/layout/fixups in Level L and passes only resolved
-cells and existing RXC7/RXD7 records through the private `rxllbincodec` binding
+symbols/constants/metadata/layout/fixups in Level L and passes resolved cells,
+`RXC8` constants and `RXD8` metadata through the private `rxllbincodec` binding
 to common `rxbin`. The `rrxas` command packs this closure, including its native
 providers; ordinary invocation needs no native assembler. Optimization defaults to OFF:
 no cleanup, point flow, assignment or register renaming runs. The existing typed

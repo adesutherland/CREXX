@@ -16,7 +16,9 @@ first repair preserves the portable six-section seed but materializes dense
 assignability/dispatch/factory/provider views and stable `RxGraphTypeRef`
 descriptors inside `rxbin` after graph build or deserialization. Object values
 now store one descriptor pointer. Isolated descriptor support/dispatch is
-approximately control cost and `sizeof(value)` is 248 bytes. The VM now binds
+approximately control cost and 64-bit `sizeof(value)` is statically asserted at
+`168` bytes in normal UTF-8 builds and `160` bytes in `NUTF8` builds
+(`interpreter/rxvalue.h`). The VM now binds
 every portable callable ID to `proc_runtime *` once per semantic generation,
 materializes bound factory/provider rows, and owns generation-guarded
 method/factory instruction-site caches. RXBIN 008 (continuing the six-section
@@ -94,11 +96,14 @@ canonical UTF-8 text and a kind such as:
 - opaque/external; or
 - language-defined type expression.
 
-Signature parameter and return records refer to the type node by a dense
-`RxGraphId`. Reference, optional, variadic, and similar parameter properties
-remain flags on the parameter record rather than becoming separate type names.
-The node makes the text recoverable for diagnostics, `typeof`, tooling, and a
-language-policy callback while the ID makes traversal and comparison cheap.
+Member records embed their return-type `RxGraphId` and a contiguous range of
+`RxGraphParamRecord` entries (`type` `RxGraphId` plus reference, optional, and
+variadic parameter flags rather than separate type names), while callable
+records store their canonical symbol and descriptor text alongside optional
+owner/member IDs and portable procedure identity.
+The type node makes canonical text recoverable for diagnostics, `typeof`,
+tooling, and a language-policy callback while dense IDs make traversal and
+comparison cheap.
 
 Built-ins such as `.void`, `.object`, `.boolean`, `.int`, `.float`, `.decimal`,
 `.string`, and `.binary` are ordinary preseeded type nodes with a built-in flag. They do
@@ -174,8 +179,11 @@ can recover provenance.
 
 All integers below are unsigned little-endian unless explicitly marked. File
 offsets and byte sizes are `u64`; IDs and counts are `u32`; signed values are
-two's-complement. Reserved fields and alignment padding must be zero when
-written and are rejected when non-zero. Section starts are eight-byte aligned.
+two's-complement. The writer emits canonical zero bytes for reserved fields,
+8-byte `RXC8`/`RXD8` record alignment padding, and 8-byte inter-section
+alignment gaps; the reader rejects non-zero bytes in header/directory/module/factory
+reserved fields, `RXC8`/`RXD8` record alignment padding, and inter-section gaps.
+Section starts are eight-byte aligned.
 
 The 64-byte file header is:
 
@@ -277,7 +285,9 @@ and checks counts and arithmetic before allocating derived tables. Compressed
 sections must reduce size, may expand by at most the codec's 18-byte match
 bound, consume their stored stream exactly, and reconstruct exactly their
 declared expanded size. It rejects
-overflow, identities outside the fixed-width space, required text over 16 MiB,
+overflow, identities outside the fixed-width space, module `name` or
+`description` fields over 16 MiB (`rxbin008_section_text`), non-zero record
+padding or inter-section alignment gaps,
 truncated/trailing records or sections, wrong record kinds, module ranges
 outside their section, instruction ranges that do not consume exactly their
 declared bytes/word count, and graph/index invariant failures. The frozen base
@@ -299,15 +309,25 @@ The normalized graph has three layers.
 
 ### 4.1 Nodes and signatures
 
-- **type nodes** hold canonical text, kind, flags, origin, and declaration
-  payload;
-- **member nodes** hold canonical method/factory selector identity and
-  signature, independently of any one declaring contract;
-- **callable nodes** hold canonical symbol/signature and a portable `ProcRef`;
-- **provider records** associate an interface factory member with a class,
-  factory callable, optional match callable, and declaration origin; and
-- **signature records** hold a return type node and an ordered range of
-  parameter records whose type references are also nodes.
+In `binutils/rxgraph.c`, serialized facts use the following normalized records:
+
+- **type nodes** (`RxGraphTypeRecord`) hold canonical UTF-8 text offset and
+  length (`name_offset`, `name_length`), `kind`, `flags`, and 64-bit FNV-1a
+  `hash` (declaration provenance lives on edge, declaration, and provider
+  records rather than on the type node);
+- **member nodes** (`RxGraphMemberRecord`) hold canonical method/factory name
+  and descriptor text offsets, embedded signature `return_type` (`RxGraphId`)
+  and parameter-range (`parameter_first`, `parameter_count` into
+  `RxGraphParamRecord` entries carrying parameter `type` `RxGraphId` and `flags`),
+  member `flags`, and `hash`;
+- **callable nodes** (`RxGraphCallableRecord`) hold canonical symbol and
+  descriptor text offsets, optional `owner_type` and `member` IDs, portable
+  `ProcRef` (`module_index`, `procedure_offset`), `flags`, and `hash`;
+- **factory records** (`RxGraphFactoryRecord`) identify an
+  `(interface_type, member)` factory bucket (`RxFactoryId`); and
+- **provider records** (`RxGraphProviderRecord`) associate an interface type and
+  factory member with a concrete class, factory callable, optional match
+  callable, `origin_module`, and `ordinal`.
 
 A `MemberId` is the selector node ID, not merely a hash of its name. Its key
 includes the canonical name and signature so the same selector can be shared
@@ -339,15 +359,24 @@ first/last-wins behavior.
 
 ### 4.3 Materialized indexes
 
-A generic edge list is not the runtime fast path. Finalization materializes:
+A generic edge list is not the runtime fast path. Finalization (`binutils/rxgraph.c`)
+materializes sorted serialized indexes plus post-validation process-local dense views:
 
-- canonical-key hash directories for dense type, member, and callable IDs;
-- relation-specific outgoing and incoming compressed adjacency ranges;
-- per-owner member ranges plus name/signature lookup;
-- reverse interface-to-implementing-class ranges;
-- interface/factory-to-provider buckets across classes;
-- callable-symbol/signature-to-`ProcRef` ranges; and
-- a direct dispatch index for facts already resolved by current cREXX metadata.
+- sorted 64-bit hash indexes (`RxGraphHashIndex`: `type_index`, `member_index`,
+  `callable_index`) searched via binary search followed by a hash-match walk
+  (`rx_graph_find_callable` returns one matching `RxCallableId` or `RX_GRAPH_NONE`);
+- sorted outgoing and incoming relationship indexes (`RxGraphEdgeIndex`:
+  `(type, relation, other, edge)`), where adjacency lookup binary-searches
+  `(type, relation)` and walks contiguous matching rows;
+- a sorted per-owner declaration index (`RxGraphDeclarationIndex`:
+  `(owner, member, declaration)`), binary-searched by `owner` and walked across
+  matching declarations;
+- sorted dispatch, factory, and provider indexes (`RxGraphDispatchIndex`,
+  `RxGraphFactoryIndex`, `RxGraphProviderIndex`); and
+- process-local dense views materialized on `RxGraph` after validation
+  (`assignability_view` bitsets, `dispatch_view`, `factory_view`,
+  `provider_first_by_factory` / `provider_count_by_factory`, and stable
+  `RxGraphTypeRef` runtime descriptors).
 
 Outgoing and incoming indexes make both of these proportional to the answer,
 not to the size of the image:
@@ -440,16 +469,21 @@ runtime.
 
 ### RXAS
 
-RXAS feeds the builder while processing semantic directives and signatures.
-After normal backpatching it resolves local procedure references, finalizes and
-validates the graph, and emits a one-module 008 container. Referenced external
-types/members are represented by opaque nodes, so an RXAS module graph is
-complete even before link selection.
+Native `rxas` builds its normal in-memory `bin_code[]` instruction stream and
+raw constant/metadata pool through parsing, optional flow optimization, and
+backpatching, then hands the completed `module_file` image to `write_module()`
+in `binutils/rxbin008.c`. The `rxbin008` writer invokes `rx_graph_build_crexx()`
+to construct, finalize, and validate the semantic graph, materializes `.task`
+bindings, rewrites graph-bearing operands, and emits a one-module `008`
+container. Referenced external types/members are represented by opaque nodes, so
+an RXAS module graph is complete even before link selection.
 
 Type-, member-, and factory-bearing instruction operands use module-local graph
-IDs in 008. In particular, object stamping/type tests use a type node;
-`resolvemethod` uses a member node; and `resolvefactory` uses a factory member
-node. Human-readable RXAS and RXDAS syntax remains descriptor/text based.
+IDs in `008` (`rx_graph_operand_kind` in `binutils/rxgraph.c`): object
+stamping/type tests (`objtype`, `objuninit`, `istype`, `checktype`) store a
+type-node `RxGraphId`; `resolvemethod` stores a member-node `RxMemberId`; and
+`resolvefactory` stores a factory-bucket `RxFactoryId`. Human-readable RXAS and
+RXDAS syntax remains descriptor/text based.
 
 ### RXLINK
 
@@ -476,11 +510,15 @@ the input graph is a measured follow-on optimization.
 
 ### RXVM and RXBVM
 
-The loader validates section bounds, graph IDs, sorted/hash invariants, edge
-ranges, typed pool references, and `ProcRef`s once, then materializes the sealed
-graph's process-local type descriptors, transitive assignability bits, dense
-numeric dispatch/factory views and direct provider ranges. Canonical metadata
-remains available for generic introspection and compatibility fallbacks.
+On container load, `rxbin008` and `rxgraph` deserialization validate section
+bounds, graph IDs, flags, 64-bit hashes, sorted index order, edge/declaration
+ranges, and typed constant-pool references once (serialized `ProcRef` fields
+carry portable `module_index` and `procedure_offset` values), then materialize
+the sealed graph's process-local `RxGraphTypeRef` descriptors, transitive
+assignability bitsets, dense numeric dispatch/factory views, and direct provider
+ranges. The VM loader and linker bind executable `proc_runtime *` procedures
+separately when modules are loaded and linked into a `rxvm_context`. Canonical
+metadata remains available for generic introspection and compatibility fallbacks.
 
 Object values carry one immutable `RxGraphTypeRef *`. The descriptor owns the
 canonical name/length plus graph/ID identity, so exact identity is pointer
@@ -496,19 +534,24 @@ descriptor dispatch load followed by the dense bound-target load. Factory
 selection reads the bound bucket directly and has a direct path for a single
 provider with no user `match`.
 
-Runtime modules own side tables only for instructions that use dynamic method
-or factory selection. Method sites have a two-way type/target cache; factory
-sites cache the bound bucket or direct target. Both carry the semantic
-generation and clear on mismatch. Serialized bytecode remains immutable. Wider
-small-polymorphic/megamorphic policies are future workload-driven refinements,
-not prerequisites for the current direct sealed path.
+Runtime modules (`interpreter/rxvmload.c`) allocate a sparse
+`rxvm_dynamic_site_cache` entry array sized only to the module's dynamic
+`resolvemethod` and `resolvefactory` sites, paired with a dense
+instruction-word-to-slot table (`uint32_t dynamic_site_cache_slots[inst_size]`,
+`UINT32_MAX` for non-cached words) when at least one dynamic site exists. Method
+sites have a two-way type/target cache; factory sites cache the bound bucket or
+direct target. Both carry the semantic generation and clear on mismatch.
+Serialized bytecode remains immutable. Wider small-polymorphic/megamorphic
+policies are future workload-driven refinements, not prerequisites for the
+current direct sealed path.
 
-The first sealed image may retain its dense IDs as the initial context-ID
-range. A late image supplies a local-to-context remap; during its cold load the
-VM resolves graph-bearing operands into a runtime instruction/operand image so
-neither interpreter performs a remap on each execution. This keeps the
-serialized image immutable and gives `rxtvm`, `rxbvm`, `rxlean`, and `rxforge`
-an appropriate runtime operand view.
+Currently, each loaded `008` container retains its own `RxGraph` and
+container-local numeric graph operands, and the VM binds callables/factories per
+materialized graph while falling back to canonical text across separate graphs.
+In the planned T6 unified-context overlay, the first sealed image may retain its
+dense IDs as the initial context-ID range while a late image supplies a
+local-to-context remap during cold load into a runtime operand view, keeping the
+serialized image immutable for `rxtvm`, `rxbvm`, `rxlean`, and `rxforge`.
 
 ### Late-loaded and native definitions
 
@@ -533,6 +576,13 @@ generation wrap require explicit lifecycle rules before those capabilities are
 enabled.
 
 ## 7. Measurements and implementation gates
+
+> Historical `RXBIN 007` baseline evidence: the measurements and CTest counts in
+> this section record the 2026-07-16 `NR-04A` `RXBIN 007` qualification gates
+> that selected the six-section layout, C3 process-local views, bound
+> callable/factory tables, site caches, and per-section LZSS compression later
+> carried forward unchanged into `RXBIN 008` when `RXAS 1.0` compacted the ISA
+> to 530 opcodes and retired container `feature_flags`.
 
 T6 fixes the architecture, not every physical encoding. Short PoCs select the
 fastest representation within it:

@@ -3,26 +3,24 @@
 When investigating compiler bugs, follow this exact workflow to isolate the issue:
 
 ### 1. The Build Step
-Always ensure the compiler is built before testing.
+Always ensure the compiler and required stage prerequisites are built before testing.
 Command: `cmake --build cmake-build-debug` (or standard cmake build dir).
+Note: `./rxc`, `./rxas`, `./rxdas`, and `./rxvm` examples below assume the working directory is `<build-dir>/bin`; from the repository root, invoke `<build-dir>/bin/<tool>` instead.
 
 ### 2. AST Verification (-d2)
-If a bug involves parsing, scoping, or grammar logic, dump the AST.
+If a bug involves parsing, scoping, or grammar logic, dump the AST and parser trace.
 Command: `./rxc -d2 <test_file.rexx>`
-*Analysis:* Look at the tree output to ensure the Lemon parser (`compiler/rxcpbgmr.y` or `rxcpopgr.y`) pushed and popped scopes correctly and attached the right variable nodes.
+*Analysis:* Classic and typed parsing/scoping have separate owners: leading `options` clauses use `compiler/rxcpopgr.y` (`rxcpopar.c`), typed Level B/G uses `compiler/rxcpbgmr.y` (`rxcpbpar.c`), and Classic Level C uses `compiler/rxcpcgmr.y` (`rxcpcpar.c` and `rxcp_classic_*`). Check that the owning frontend pushed and popped scopes correctly and attached the expected AST and variable nodes.
 
 ### 3. Symbol Table / IR Verification (-d3)
-If the AST is correct but the emitted assembly is wrong, dump the compiler internals.
+If the parsed AST is structurally sound, inspect validation convergence and pre-emission symbols.
 Command: `./rxc -d3 <test_file.rexx>`
-*Analysis:* Trace the variable lifecycle and verify the register allocation before it hits the `rxas` assembler.
+*Analysis:* `-d3` prints per-iteration validation snapshots (and runs syntax-sugar idempotency checks in `rxcp_val_orch.c`), followed by the `STAGE_FINAL` AST and symbol-table dump after AST optimization and typed flow analysis (`compiler/rxcpmain.c`). Because `STAGE_FINAL` runs prior to emitter register allocation, `-d1`/`-d2`/`-d3` symbol dumps do not yet carry allocated VM register numbers—inspect the emitted `.rxas` (and `.meta` records) to verify final register assignments.
 
-For native flow/inlining diagnosis, staged `-d1` AST output shows held
-`[NR26 skip-store]` when an assignment store is omitted and
-`[NR26 source: symbol]` when a read uses a substituted source. Follow both
-markers through copy chains: a later read must use the effective RHS, not an
-unmaterialized capture named in the authored tree. Printing these existing
-fields requests no new analysis. Parsing-only `-dp` snapshots precede flow
-annotation and remain unchanged.
+Note: held `[NR26 skip-store]` and `[NR26 source: symbol]` `-d1` flow-substitution
+annotations belong only to the dormant compiler experiment under `research/rxc/`,
+not to production `compiler/`. Parsing-only `-dp` snapshots stop after frontend
+parse/source preparation before validation and flow analysis.
 
 ### 4. Running the Code
 To test end-to-end execution:
@@ -57,8 +55,10 @@ Keep fixtures outside the installed package/source checkout. The maintained
 `project_dependencies` and `crexx_project_build_contract` tests cover this
 protocol; build their `CREXX_PREP_TARGETS` before a focused CTest invocation.
 
-Always redirect verbose builds and `rxc -d*` stdout/stderr to a temporary log
-and inspect bounded slices. Preserve the complete log for attribution.
+Redirect verbose builds and `rxc -d*` stdout/stderr to a `mktemp` scratch file,
+inspect bounded diagnostic slices, and delete exact task-created scratch files
+after diagnosis (for example via Python `Path(path).unlink(missing_ok=True)`;
+never archive diagnostic logs in Git).
 
 ### QA preparation dependencies
 
@@ -94,12 +94,7 @@ EXPECTED FAILURE: SIGNAL ERROR at bytecode address 15, exit code 3; test passed
 ```
 
 The `crexx_expected_failure_contract` CTest proves that the assertion helper
-accepts the specified failure and rejects unexpected success. Existing positive
-tests that still use `PASS_REGULAR_EXPRESSION` are covered by the serialized
-`ctest_pass_regex_exit_contract`: their normal registration validates output,
-and the contract independently executes them and requires exit code zero. This
-audit intentionally adds time to a full CTest sweep and prevents a matched
-success marker from masking a later process failure.
+accepts the specified failure and rejects unexpected success.
 
 Verbose CTest output also lists `CREXX_DIAGNOSTICS=raw` for compiler tests. That
 is the deterministic machine-readable diagnostic mode used by golden tests, not
@@ -136,10 +131,13 @@ compare assembler output with and without the keyhole optimiser:
 ```sh
 ./rxas -n -o test_noopt test.rxas
 ./rxas -o test_opt test.rxas
-./rxdas -o test_noopt.dis test_noopt.rxbin
-./rxdas -o test_opt.dis test_opt.rxbin
-diff -u test_noopt.dis test_opt.dis
+./rxdas -o test_noopt test_noopt.rxbin
+./rxdas -o test_opt test_opt.rxbin
+diff -u test_noopt.rxas test_opt.rxas
 ```
+
+(`rxdas -o <stem>` always appends `.rxas` via `openfile(..., "rxas", ...)`; omit
+`-o` and redirect stdout if a custom filename extension is preferred.)
 
 `rxc -n` disables compiler optimisation when compiling source REXX. `rxas -n`
 specifically disables the assembler keyhole optimiser. Use `rxas -n` when the
@@ -167,10 +165,10 @@ LLM-readable output, run:
 rxdb llm
 ```
 
-`text` and `plain` are accepted aliases. The text mode is intentionally a
-small prototype surface for debugging the trace runtime without escape
-sequences. `llm` mode batches Enter-driven stepping in groups of 50 trace
-events and prints that policy in the banner and running prompt.
+`text` and `plain` are accepted aliases for escape-free text output. `text` and
+`plain` default to stepping `1` filtered trace event per Enter, whereas `llm`
+mode batches Enter-driven stepping in groups of `50` filtered trace events and
+prints that policy in the banner and running prompt.
 
 RXDB is experimental for the Release 1 beta line. Keep automated coverage to a
 small launch/usage smoke test until the debugger command model and UI contract
@@ -185,12 +183,13 @@ See `docs/ai-context/CREXX_TRACE_REQUIREMENTS.md` for the TRACE compatibility
 target, current implementation status, output formats, and enhancement roadmap.
 
 Keep watch-value reads in the interrupt handler unless the VM exposes a
-frame-safe abstraction: `metalinkpreg` must inspect the interrupted child frame,
-and moving that operation behind an ordinary method call changes the frame being
-linked. The shared `rxfnsb.trace` controller should own metadata lookup and
-target selection; generated/debugger handlers should limit themselves to the
-unavoidable frame-local register link and then hand the value back to the
-shared trace runtime.
+frame-safe abstraction: `linkparent` must inspect the interrupted parent/client
+frame, and moving that operation behind an ordinary procedure or method call
+changes the frame being linked. Currently, `debugger/rxdb.crexx` scans
+`.meta_reg`, `.meta_const`, and `.meta_clear` watch metadata directly via
+`metaloaddata` inside `stephandler` and links/prints watched registers inline;
+if watch metadata resolution is factored into `rxfnsb.trace` later, keep the
+unavoidable `linkparent` register borrow in the direct interrupt handler.
 
 ### 8. High-Risk Compiler Change Checklist
 
@@ -223,12 +222,12 @@ Process lessons:
   contract when the change touches dispatch or execution-image preparation.
   Optimizer or linker-only failures are common
   when metadata, imports, inlining, or register lifetimes change.
-* Use ASAN for ownership-sensitive changes. In sanitizer build trees, build the
-  test helper explicitly when needed:
-
-  ```sh
-  cmake --build cmake-build-asan --target crexx_test_driver
-  ```
+* Use ASan for ownership-sensitive changes via the maintained runner
+  (`tools/asan-run.sh`; see `docs/ai-context/CREXX_ASAN_TESTING.md`). Raw
+  `cmake --build` / `ctest` commands against a sanitizer tree are reserved for
+  diagnosing or bypassing a broken runner, and fresh build trees require explicit
+  staged prerequisites (such as `library`, `compiler_exit_bin`,
+  `crexx_test_driver`, or the owning `qa-prep-*` target) for generated fixtures.
 
 * Build broad generated prerequisites explicitly with
   `cmake --build <build-dir> --target qa-prep-linked-opt-runtime` before linked
@@ -250,18 +249,21 @@ Reference source-syntax lessons:
 * Source `snapshot ref` is the deep-copy operation. It should preserve ordinary
   value copy semantics and should be the required spelling when passing a
   reference where a plain `.T` is expected. Source `local = dereference ref` is
-  a scoped live link; it should emit `linkref` plus compiler-managed `unlink`
-  at scope exit. Do not confuse source `snapshot` with the RXAS `deref`
-  mnemonic, which remains the VM deep-copy instruction.
-* `<refvalid>(ref)` is only a validity preflight. Invalid use must still raise the
-  VM's catchable `REFERENCE_INVALID` signal through operations such as `deref`,
-  `linkref`, and `setref`.
-* When emitting `mkref` from a linked child expression, append the child cleanup
-  after the `mkref` instruction. Cleaning up first can unlink attribute/array
+  a scoped live link; it emits `reflink` plus compiler-managed `unlink`
+  at scope exit (and writes mutate through that `reflink`-aliased local register,
+  as `setref` is retired in `RXAS 1.0`). Do not confuse source `dereference`
+  with `refcopy`, which is the `RXAS 1.0` snapshot/deep-copy instruction.
+* `<refvalid>(ref)` is only a validity preflight (paired with `<refsame>()` /
+  `refsame` for identity comparison). Invalid dereferencing or copying must still
+  raise the VM's catchable `REFERENCE_INVALID` signal through `refcopy` and
+  `reflink` (after target lifetime ends via scope `refexpire`, attribute shrink,
+  or frame return).
+* When emitting `refmake` from a linked child expression, append the child cleanup
+  after the `refmake` instruction. Cleaning up first can unlink attribute/array
   storage before the reference is made.
 * Treat references as rare on hot paths. Avoid making ordinary scalar/object
-  operations chase references implicitly; use explicit opcodes such as `mkref`,
-  `deref`, `linkref`, `setref`, and `refvalid`.
+  operations chase references implicitly; use explicit `RXAS 1.0` opcodes
+  (`refmake`, `refcopy`, `reflink`, `refvalid`, `refsame`, and `refexpire`).
 * Inline import/export is a danger area. Reference operations and
   reference-typed symbols should fail closed. Mutating methods and factories
   should not be blanket-disabled just because they write class attributes; rely
@@ -281,14 +283,14 @@ Reference source-syntax lessons:
   `main` or another procedure rather than adding executable top-level
   assignments.
 
-Useful focused commands from the reference source slice:
+Useful focused commands from the reference source slice (stage prerequisites explicitly first in a fresh build tree, and use `tools/asan-run.sh` for the maintained sanitizer pass):
 
 ```sh
 cmake --build cmake-build-debug --target rxc rxas rxvm library compiler_exit_bin crexx_test_driver
 ctest --test-dir cmake-build-debug -R 'reference_source_' --output-on-failure
 ctest --test-dir cmake-build-debug -R 'reference_(iterator|generated|source)|type_ops|arg_semantics_(scalar|array|object)|object_reference_regression|inline_test_ref_|inline_ref_array_count|inline_test_block_expr_live_sibling' --output-on-failure
-cmake --build cmake-build-asan --target rxc rxas rxvm library crexx_test_driver
-ctest --test-dir cmake-build-asan -R 'reference_source_|reference_(iterator|generated)' --output-on-failure
+tools/asan-run.sh --profile affected --phase build --build-target rxc --build-target rxas --build-target rxvm --build-target library --build-target compiler_exit_bin --build-target crexx_test_driver
+tools/asan-run.sh --profile affected --phase ctest --regex 'reference_source_|reference_(iterator|generated)'
 ```
 
 For unexpected project-wide selection, inspect whether a synthetic binary
@@ -306,5 +308,5 @@ unset and present-empty `RXCP_DISABLE_EXIT` have different semantics.
 ### 9. Known Build and Platform Issues
 When encountering unusual build or execution errors on new platforms (e.g., macOS ARM, Windows), keep these documented issues in mind:
 *   **OpenSSL Resolution:** If CMake cannot find OpenSSL on macOS or Linux, ensure `CREXX_FORCE_SYSTEM_OPENSSL` is correctly handled. In `lib/plugins/socket/CMakeLists.txt`, hardcoded MSYS2 paths (`C:/msys64/...`) must be protected by an `if(WIN32)` check to prevent them from breaking path resolution on other OSs.
-*   **Massive Memory Leaks / Explosions (50+GB):** If the compiler (`rxc`) or assembler unexpectedly consumes gigabytes of memory and hangs, suspect a failure in `file2buf` (`platform/platform.c`). Endpoint security tools (like ThreatLocker) or stream abstractions can cause `ftell()` or `fseek()` to fail, returning `-1`. If this `-1` is cast directly to a `size_t` without error checking, it overflows to `SIZE_MAX`. A subsequent `malloc(*bytes + 2)` wraps around to `1`, and `fread()` then performs a massive heap buffer overflow trying to read `SIZE_MAX` bytes, corrupting allocator headers and causing the OS to infinitely allocate memory. Always ensure `ftell()` is stored in a signed integer (e.g., `long`) and checked for errors (`< 0`) before casting to `size_t`.
-*   **Allocation Panic Diagnostics:** Core tools use the shared `RX_PANIC_OOM` / `RX_REPORT_OOM` helpers from `platform/platform.h` for unrecoverable allocation failures. The panic output includes the allocation operation, requested byte count, source file/line/function, `errno`, process id, and best-effort system memory status. On Windows this includes commit available to the current process from `GlobalMemoryStatusEx`, system commit total/limit/available from `GetPerformanceInfo`, physical memory, page-file total, virtual memory, and memory-load values; use these fields to distinguish a genuinely unreasonable request from process commit headroom or system-wide commit pressure during parallel builds.
+*   **Stream and Size-Probe Handling (`file2buf`):** In `platform/platform.c`, `file2buf()` probes file length with `fseek(..., SEEK_END)` and signed `long pos = ftell(file)`. When the initial `fseek(..., SEEK_END)` fails (for example on sequential streams, pipes, or intercepted file handles), `file2buf()` clears the stream error and falls back to incremental `stream2buf()` growth rather than casting `-1` to `size_t`. Seekable reads check `pos < 0` and `(unsigned long)pos > (size_t)-1 - 2` before allocating `(size_t)pos + 2` bytes (preserving the two trailing NUL scanner sentinels), preventing signed-to-unsigned wraparound and heap buffer overflow.
+*   **Allocation Panic Diagnostics:** Core tools use the shared `RX_PANIC_OOM` / `RX_REPORT_OOM` helpers (`platform/platform.h`, `platform/oom.c`) for unrecoverable allocation failures. To avoid recursive heap, `stdio`, `strerror`, or locale calls during memory exhaustion, `rx_report_out_of_memory()` formats a bounded 2048-byte stack diagnostic and writes it directly through the unbuffered stderr/host emergency writer, reporting `allocation` (operation), `requested bytes` (byte count or `unknown`), optional `detail`, `source` (`file:line (function)`), and `errno`.

@@ -75,8 +75,9 @@ and `rxas` compilation keeps their default optimisations enabled. Native timed
 executables use ordinary Release optimisation. No timed native instrumented
 build or profiling VM substitutes for the ordinary executable.
 
-For an existing import directory containing `library.rxbin`, `rxfnsl.rxbin`
-and `rxfnsl-analysis.rxbin`, isolated SSA preparation can use:
+For isolated SSA preparation, use a prepared cohort with `library.rxbin`,
+`rxfnsl.rxbin` and the retained research `rxfnsl-analysis.rxbin` that includes
+`llirssa`.
 
 ```sh
 BUILD/bin/rxc -x --no-exe-import -i IMPORTS -o SCRATCH/ssa research/level-l/toolchain/experiments/rexx/ssa-kernel.crexx
@@ -732,7 +733,7 @@ of the checkout's current cleanup source, while retaining the other owner pins.
 Create the output parents first, then generate matching sources:
 
 ```sh
-cmake -DLANGUAGE=REXX -DINPUT=ROOT/lib/rxfnsl/target/lltargetcleanup.crexx -DOUTPUT=SCRATCH/rexx/lltargetcleanup.crexx -DLIVENESS_BINDING_DEMAND=ON -DLIVENESS_ROW_OPCODE=ON -P ROOT/research/level-l/toolchain/experiments/common/prepare-liveness-opcode.cmake
+cmake -DLANGUAGE=REXX -DINPUT=ROOT/research/level-l/toolchain/lib/rxfnsl/target/lltargetcleanup.crexx -DOUTPUT=SCRATCH/rexx/lltargetcleanup.crexx -DLIVENESS_BINDING_DEMAND=ON -DLIVENESS_ROW_OPCODE=ON -P ROOT/research/level-l/toolchain/experiments/common/prepare-liveness-opcode.cmake
 cmake -DLANGUAGE=C -DINPUT=ROOT/research/level-l/toolchain/experiments/native/liveness-current.c -DOUTPUT=SCRATCH/native/liveness-current.c -DLIVENESS_ROW_OPCODE=ON -P ROOT/research/level-l/toolchain/experiments/common/prepare-liveness-opcode.cmake
 ```
 

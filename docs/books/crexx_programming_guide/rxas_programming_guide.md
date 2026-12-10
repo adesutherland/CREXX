@@ -4,9 +4,13 @@ This chapter has general information about writing programs in assembly language
 
 ## The `rxas` command
 
-The assembler is started by invoking the `rxas` executable and takes options, which are specified before the name of the source file. For the options, see page \pageref{rxas---the-crexx-assembler}. The input file has a fixed filename extension of `.rxas`, the output file replaces the extension with `rxbin`. The input is UTF-8[^mf] and the output is `rxbm` bytecode, which is platform independent.
+Invoke `rxas` with any options before the source file name. For the options,
+see page \pageref{rxas---the-crexx-assembler}. The assembler reads `.rxas`
+source and writes portable RXBIN 008 bytecode with the `.rxbin` extension.
+Desktop builds read UTF-8 source.[^mf]
 
-[^mf]: except for older mainframe operating system versions, where it is EBDCIC.
+[^mf]: Native CMS and TSO profiles default to IBM1047 EBCDIC and accept
+  `-E UTF8` for UTF-8 source.
 
 ## The format of an assembler source file
 
@@ -49,7 +53,10 @@ After the instructions, their parameters are placed.
 
 ## Register names
 
-The cRexx Virtual Machine has a virtually unlimited number of registers. Registers are called r1..r*n. A procedure needs to specify the number of local registers it uses. 
+Register indices start at zero. Local registers are written `r0` through
+`rn`, argument registers `a0` through `an`, and module global registers
+`g0` through `gn`, where `n` is the highest index in each range. A procedure
+declares its local register count with `.locals`.
 
 ## Labels
 

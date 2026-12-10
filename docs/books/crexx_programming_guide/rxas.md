@@ -77,24 +77,14 @@ provider's text form; binary64 NaN payloads are specific to binary floats.
 
 ## Assembler Directives
 
-For machine instructions, see the *cRexx VM
-  Specification* publication. This section discusses instructions to the
-assembler, which are called *directives* to clearly distinguish
-them from virtual machine instructions. These are necessary to pass information into the compiled
-`.rxbin` binary file, to enable execution by the `rxvm`
-virtual machine. In the following itemized list, *italic*
-descriptors are categories, while items in roman type are literal directives.
+RXAS 1.0 directives declare registers, symbols, and metadata for the
+`.rxbin` module. The [RXAS program syntax](../../reference/rxas/program-syntax.md)
+describes the accepted forms and where each can appear. For VM instructions,
+see the *cRexx VM Specification*.
 
-
-comments
-: A block comment can be made by surrounding the text block with `/*` and `*/`
-  indicators. The `*` (asterisk) can be used as a line
-  comment. The remainder of the line after a line comment is ignored.
-
-labels
-: A label (a string ending with a colon, indicated in the machine instructions documentation as an `ID`, is a target for branching-type instructions.
-
-Example:
+Block comments use `/*` and `*/`. A line comment begins with `*`.
+Labels are identifiers followed by a colon. Branch instructions use them
+as targets, as in this example.
 
 ```rxas
 loop:
@@ -111,37 +101,23 @@ loop:
     brt break,r5        /* no word found                            */
     bct loop,r4,r3      /* continue to look for next non blank char */
 ```
-  
-registers
-: `r0 ...*n` are names of registers, indicated in the machine instructions documentation as `REG`.
 
-.globals=*INT*
+A procedure definition starts with a header such as `main() .locals=4`.
+Each call gets a stack frame for the callee's local registers.
 
-: Defines \emph{int} global variable \emph{g0 ... g\emph{n}}. These can be used within any procedure in the file.
-
-.locals=*INT*
-: The number of local registers (local to the source program). This number needs to be 1 greater than the highest
-  used register number.
-  
-.expose=*ID*
-: Any global register marked as exposed is available to any file which also has the corresponding exposed index/name.
-
-.srcstep
-: Used to document source-step metadata. This optional
-  directive records a self-contained source anchor: module-local step id,
-  clause id, provenance flags, source file, source line number, active column
-  range, and the whole source line. It is used by TRACE, SOURCELINE,
-  panic reporting, and debuggers.
-
-.traceevent
-: Used to document semantic TRACE events. This optional directive records compact event/value codes, mode visibility, value source, value type, source-step id, clause id, and optional symbol or resolved compound names. TRACE handlers use these records instead of guessing values from source text.
-
-.proc
-: A procedure is a scope delimiting mechanism for the access of registers. The registers of a procedure are independent of the caller's registers. The VM maps its registers to the registers in the caller. Each time a procedure/function is called a new *stack frame* is provided. This means that the called function has its own set of registers.
-
-The function header defines how many registers (called locals) the
-function can access - for practical purposes one can consider that any
-number of registers can be assigned to a function. In addition, each file defines a number of global registers that can be shared between procedures.
+| Directive | Purpose |
+| --- | --- |
+| `.globals=N` | Declares the number of global registers shared by procedures in the module. |
+| `.locals=N` | Declares the local register count in a procedure header. The count must exceed the highest local register index used. |
+| `.expose=NAME` | Gives a global register or defined procedure a link-visible name. A header such as `lookup() .expose=example.lookup` declares an imported procedure. |
+| `.const` | Creates a named alias for a pooled string, binary value, or task-binding placeholder. |
+| `.task` | Declares a linkable procedure, method, or factory as a task target. |
+| `.line` | Records a source line number and optional source file name in a procedure body. |
+| `.jtable` | Declares a procedure-local static jump table. |
+| `.jcase` | Associates a literal key with a target label in a jump table. |
+| `.srcstep` | Records the source file, line, column range, source text, step and clause identifiers, and provenance flags used by TRACE, SOURCELINE, panic reporting, and debuggers. |
+| `.traceevent` | Records a semantic TRACE event, its applicable TRACE modes, source step, clause, value source and type, and optional symbol or resolved name. |
+| `.meta` | Records scoped metadata for callables, registers, constants, classes, attributes, interfaces, and inline bodies. |
 
 ## Examples
 
@@ -217,9 +193,9 @@ a number of different strategies can be followed.
 ### Adding say statements
 
 It is easy to add `say` statements to your program. Unlike
-Rexx, there is no trace statement for assembler programs. However, it
-is easy to disassemble (see [rxdas](rxdas---the-disassembler) on page \pageref{rxdas---the-disassembler}) an `.rxbin` module, and reassemble it
-with added statements.
+Rexx, there is no trace statement for assembler programs. You can
+disassemble an `.rxbin` module with [rxdas](rxdas.md)
+(page \pageref{rxdas---the-disassembler}) and reassemble it with added statements.
 
 ### Using the debugger
 
@@ -227,7 +203,7 @@ The `rxdb` debugger has a mode for assembler. This can be used to
 set breakpoints and/or step through the code; here the registers can
 be traced so variables in your program can be followed and the
 comparisons and branches can be checked. For more information about the
-debugger, see [rxdb](rxdb---the-crexx-debugger) on page \pageref{rxdb---the-crexx-debugger}).
+debugger, see [rxdb](rxdb.md) (page \pageref{rxdb---the-crexx-debugger}).
 
 ### Using the Trace statement
 

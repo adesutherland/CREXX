@@ -25,7 +25,7 @@ is parked; the standard SDK and native tools do not prepare it.
 | Native B compiler | `compiler/rxc_main.c`: `main` → `compiler/rxcp_frontend_full.c`: `rxcmain` → `compiler/rxcpmain.c`: `rxcp_driver_main`. |
 | Native AST and optimization | `compiler/rxcp_ast.h`; `compiler/rxcp_ast_walk.c`; `compiler/rxcp_ast_rewrite.c`; `compiler/rxcp_opt.c`: `optimise`; `compiler/rxcp_flow.c`: `rxcp_flow_analyze`; `compiler/rxcpemit.c`: `emit`; `compiler/rxcp_emit_core.c`: emission helpers. |
 | Level L AST and typed IR | `lib/rxfnsl/rexx/llast.crexx`: `tree`, `rewrite.finish`; `lib/rxfnsl/rexx/llir.crexx`: `builder.finish`; `lib/rxfnsl/rexx/llirservices.crexx`: `optimise`, `rewrite`, `lower`. |
-| CFG and liveness | `lib/rxfnsl/analysis/llirgraph.crexx`: `index.liveness`, `index.accessliveness`, `live.solve`. |
+| Research CFG and liveness | `research/level-l/toolchain/lib/rxfnsl/analysis/llirgraph.crexx`: `index.liveness`, `index.accessliveness`, `live.solve`. |
 | SSA | `lib/rxfnsl/analysis/llirssa.crexx`: `graph.seal`, `graph.solve`, `persistent`; `lib/rxfnsl/analysis/llirssair.crexx`: `analysis.run`. |
 | Research source compilers | `research/level-l/compilers/levelc/llccompiler.crexx`: `request.run`; `research/level-l/compilers/levelc/llcfrontend.crexx`: `request.run`; `research/level-l/compilers/levelc/llcrxas.crexx`: `compilation.run`; `research/level-l/compilers/levelg/llgcompiler.crexx`: `request.run`. |
 | RXAS selection/register assignment | `lib/rxfnsl/rxas/llrxas.crexx`: `program.finish`, `assignment.finish`. |
@@ -73,9 +73,10 @@ Bootstrap and existing controls MUST be reused, not reinvented:
   `interpreter/rxvmprofile.c` and `interpreter/rxvminstrument_profile.h` own it;
   `docs/books/crexx_programming_guide/profiling.md` documents resource/sequence
   views too. Counts, instrumented timing and ordinary Release timing differ.
-- Passive causal observer: `lib/rxfnsl/analysis/llgraphobserve.crexx`, documented
-  in `langtools/doc/ir-design.md`; `langtools/rxas/tests/aggregate-observe.crexx`
-  is the bounded census client. No observation may demand additional proofs.
+- The [passive causal observer](langtools/doc/ir-design.md#passive-graph-and-proof-observation-implementation-contract)
+  lives in `research/level-l/toolchain/lib/rxfnsl/analysis/llgraphobserve.crexx`.
+  `research/level-l/toolchain/langtools/rxas/tests/aggregate-observe.crexx` is
+  the bounded census client. No observation may demand additional proofs.
 - Structural warning tool: `langtools/rxas/rrxaswarn-cli.crexx`, target
   `rrxaswarn_bytecode`, JSONL/text and structured help. Check completion and
   truncation; a clean scan proves neither correctness nor absence of costly

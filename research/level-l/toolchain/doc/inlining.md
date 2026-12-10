@@ -21,7 +21,7 @@ A [compiler-owned adapter](../../compilers/doc/backend.md#ownership-and-public-s
 supplies a normal callable and an ABI-normalized inline form from the existing
 research G static procedural IR, shared generic cloning and a bounded mechanical
 native linker consumer. Its selected functional panel is qualified locally.
-The [prepared-body reference](../../../../langtools/doc/rxas-design.md#prepare-a-compiler-owned-inline-body)
+The [prepared-body reference](../langtools/doc/rxas-design.md#prepare-a-compiler-owned-inline-body)
 owns the implemented protocol. The compiler owns all semantic
 normalization: argument/result and reported alias contracts, required COPY
 effects, owned lifetimes, one normal continuation, and numeric and signal
@@ -188,42 +188,53 @@ Rexx or deliver resumable signals; provider violations are not per-site proofs.
 
 ## Typed metadata and entry contracts
 
-These are approved handwritable runtime contracts, not evidence that the wider
-inliner integrated every combination. Keep the owning guides authoritative.
+The following contracts record the experimental RXBIN 007 design. The
+retained Level L target still models these forms. Production RXAS 1.0 retired
+the inline directives, exact private selectors and checked entry annotation.
+It expresses executable cleanup in ordinary instructions and retains a call
+when expansion cannot preserve its duties. RXBIN 008 reserves the former
+header `feature_flags` word at zero. See the [assembler guide](../../../../docs/ai-context/RXAS_ASSEMBLER.md#1-assembler-pipeline)
+and the [container specification](../../../../docs/ai-context/RXBIN_SEMANTIC_GRAPH.md).
 
 ### Static inline diagnostic frames
 
-RXBIN007 feature 9 `.inlineframe`/`.inlinemap` carries logical source ancestry and
-half-open ranges; it grants no executable cleanup or physical-frame authority.
-Validate identities, parents, source/code boundaries and procedure ownership,
-and relocate or strip under the published rules. No hot-path frame allocation.
+Feature 9 used `.inlineframe` and `.inlinemap` to describe logical source
+ancestry and half-open ranges. Validation checked identities, parents,
+source and code boundaries, and procedure ownership before relocation or
+stripping. These diagnostic records required no hot-path frame allocation
+and conferred no authority over cleanup or physical frames.
 
 ### Executable cold-exit boundaries
 
-Feature 12 `.inlineregion`/`.inlinerange`/`.inlineexit` describes finite active
-duties. Only a selected departure evaluates them. Literal or saved owned-local
-numeric fields, owned ENDLIFE roots and typed binding actions preserve phase,
-ancestry and slot ownership. Unwind real children first, copy the selected
-handler before cleanup, then restore crossed regions inside out. Normal/internal/
-resuming paths do not interpret cold plans. Unknown facts retain required rows;
-metadata pruning is optional, never authority to force a whole value/ABI solve.
+Feature 12 used `.inlineregion`, `.inlinerange` and `.inlineexit` to describe
+the duties of a selected departure. Literal or saved owned-local numeric
+fields, owned ENDLIFE roots and typed binding actions preserved phase, ancestry
+and slot ownership. The design unwound real children first, copied the selected
+handler before cleanup, then restored crossed regions inside out. Normal,
+internal and resuming paths bypassed the cold plan. When facts were unknown,
+the optimizer could retain the required rows without solving whole-value or ABI
+properties merely to prune metadata.
 
 ### Borrowed private globals and exact calls
 
-Feature 10 `.inlinedprivate` binds an owned-prefix/borrowed-suffix local layout to
-an exact selected provider. Borrowed slots survive optimization and are excluded
-from implicit retirement. A public exact source selector is sealed by linking;
-unsealed internal selectors manufacture no authority. QGR1/QPR1 exact private
-references retain provider identity and rebase under relinking, without export or
-fake calls. Preserve initializer/cycle/poison and original capture timing.
+Feature 10 used `.inlinedprivate` to bind an owned prefix and a borrowed suffix
+of local slots to an exact provider. Borrowed slots survived optimization and
+were excluded from implicit retirement. The linker sealed public exact source
+selectors. Unsealed internal selectors conferred no authority. QGR1/QPR1
+private references retained their provider identity across relinking without an
+export or synthetic call. The design preserved initializer, cycle and poison
+behavior and the original capture timing.
 
 ### Program-default entry and initializers
 
-Feature 11 checked program-default entry and META_INITIALIZER supply the VM-owned
-root signal/numeric view, not arbitrary runtime READY evidence or clean recycler
-locals. Ordinary helpers inherit unknown context. Preserve supported reentry,
-forbidden-ingress rejection before effects, once-only per-worker initialization,
-INITIALIZING lineage and FAILED poison. Untaken paths do not initialize early.
+Feature 11 used `.entry=program-default` to declare the VM's root signal and
+numeric defaults. The annotation established neither initializer readiness
+nor clean recycled locals. Ordinary helpers inherited unknown context. An
+inline expansion had to preserve initializer entry checks and avoid triggering
+an initializer on an untaken path. Production still uses `META_INITIALIZER`
+records. The VM runs initializers once per mutable module instance, checks
+initializing lineage and preserves failure on subsequent entry. See
+[module initializers](../../../../docs/ai-context/RXLINK_LINKER.md#module-initializers).
 
 ## Shared Level L ownership and facts
 
@@ -291,10 +302,12 @@ The [retained-contract boundary](../PLAN.md#retained-contracts) preserves these
 unverified language, runtime, resource and delivery duties. They are not a
 selected implementation block or a reopened milestone, and confer no blanket
 new B/G language, self-hosting, ISA or platform approval. The profile
-covers the full current UTF-8 RXAS grammar and current RXBIN007 six-section
-record/feature inventory, raw/LZSS library and linked images, fixed-width extrema,
-float bits, opaque payloads, selected providers, initializers, stripping and
-runtime/task graphs. Future format/API/platform changes need their own decision.
+covers the full UTF-8 RXAS grammar and the six-section RXBIN record inventory,
+raw/LZSS library and linked images, fixed-width extrema, float bits, opaque
+payloads, selected providers, initializers, stripping and runtime/task graphs.
+RXBIN 008 defines the current format. The feature numbers
+above refer to the historical 007 design. Future format/API/platform changes
+need their own decision.
 
 Current assembler routes are L0 OFF, L1 compact legacy cleanup and explicit L2
 legacy plus bounded aggregate-copy optimization. The rich `current` and SSA
