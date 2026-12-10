@@ -8,6 +8,7 @@ namespace diagram_text expose read_diagram read_source read_v1_source
 import diagram
 import diagram_shapes
 import diagram_syntax
+import diagram_chart
 import rxfnsb
 
 /**
@@ -36,7 +37,7 @@ read_diagram: procedure = .diagram..document
   line_number = 1
   message = .string
   do
-    message = read_model(source, document, shapes, palette, named_inputs, line_number)
+    message = read_model(path, source, document, shapes, palette, named_inputs, line_number)
   on signal as problem
     call document.close()
     call signalrelay problem
@@ -93,7 +94,8 @@ read_source: procedure = .string[]
   return diagram_syntax..read_records(path, line_number)
 
 read_model: procedure = .string
-  arg source = .string[], document = .diagram..document, shapes = .diagram_shapes..shape_registry, palette = .string, named_inputs = .int, expose line_number = .int
+  arg path = .string, source = .string[], document = .diagram..document, shapes = .diagram_shapes..shape_registry, ,
+      palette = .string, named_inputs = .int, expose line_number = .int
   themes = .string[]
   paint_keys = .string[]
   fills = .string[]
@@ -104,6 +106,8 @@ read_model: procedure = .string
   header_line = 0
   routing_seen = 0
   chosen_theme = 0
+  chart_fill = .string
+  chart_stroke = .string
   status = .int
 
   do record = 1 to source[0]
@@ -130,7 +134,9 @@ read_model: procedure = .string
         themes[themes[0] + 1] = id
         if id == palette then do
           chosen_theme = 1
-          status = document.set_theme(word(line, 3), word(line, 4), word(line, 5), word(line, 6), word(line, 7))
+          chart_fill = word(line, 4)
+          chart_stroke = word(line, 6)
+          status = document.set_theme(word(line, 3), chart_fill, word(line, 5), chart_stroke, word(line, 7))
         end
       end
       when command == "paint" then do
@@ -170,6 +176,16 @@ read_model: procedure = .string
         paint = key_index(paint_keys, palette || " " || role_name)
         if paint = 0 then return "unknown paint role '" || role_name || "' for theme '" || palette || "'"
         status = implementation.add_to(document, id, subword(line, 5), fills[paint], strokes[paint])
+      end
+      when command == "chart" then do
+        if \chosen_theme then return "declare selected theme '" || palette || "' before charts"
+        relative_name = word(line, 3)
+        chart_path = relative_chart_path(path, relative_name)
+        if chart_path == "" then return "expected a relative chart file path"
+        chart_error = .string
+        definition = diagram_chart..read_definition(chart_path, chart_error)
+        if chart_error \== "" then return chart_error
+        status = definition.add_to(document, id, chart_fill, chart_stroke)
       end
       when command == "inside" then do
         if count \= 3 then return "expected inside CHILD CONTAINER"
@@ -221,6 +237,13 @@ read_model: procedure = .string
   line_number = header_line
   if \chosen_theme then return "unknown theme '" || palette || "'"
   return place_model(source, document, place_lines, constraint_lines, line_number)
+
+relative_chart_path: procedure = .string
+  arg source = .string, relative_name = .string
+  backslash = "5c"x as .string
+  if left(relative_name, 1) == "/" | pos(backslash, relative_name) > 0 | pos(":", relative_name) > 0 then return ""
+  directory_end = max(lastpos("/", source), lastpos(backslash, source))
+  return left(source, directory_end) || relative_name
 
 place_model: procedure = .string
   arg source = .string[], document = .diagram..document, place_lines = .int[], constraint_lines = .int[], expose line_number = .int

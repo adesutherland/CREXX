@@ -10,7 +10,8 @@ so geometry and review questions still point to the same elements.
 | UML object snapshot (`.objects`) | `diagram 1 object` | [Library object snapshot](uml/object.objects) and [object labels and ports](#object-cards) |
 | UML sequence (`.sequence`) | `diagram 1 sequence` | [Library loan sequence](uml/sequence.sequence) and [sequence declarations](#sequences) |
 | Business and enterprise views | `diagram 1 org-chart`, `gantt`, `strategy`, `archimate` | [Chart declarations, strategy templates and projection rules](business.md) |
-| C4 architecture views | `diagram 1 c4-context`, `diagram 1 c4-container` | [Context, ownership and directed relationships](#c4-system-context-and-container) |
+| Pie, bar and line charts | `diagram 1 chart` | [Chart data, units, placement and inspection](#reusable-charts) |
+| C4 architecture views | `diagram 1 c4-KIND` | [System context and container](#c4-system-context-and-container) · [Component, code, landscape, dynamic and deployment](#c4-components-code-and-supporting-views) |
 | UML structural views (`.uml`) | `diagram 1 KIND` | [Class, component, composite structure, deployment, package and profile](uml/structural.md) |
 | UML behavioral and interaction views (`.uml`) | `diagram 1 KIND` | [Use case, activity, state machine, communication, interaction overview and timing](uml/behavioral.md) |
 
@@ -80,6 +81,77 @@ order. This selection lets a reader distinguish the payment request from
 publication of the order event. Both calls occur in the upstream
 [Checkout handler](https://github.com/open-telemetry/opentelemetry-demo/blob/449b6a4a4761e71848a6e70230a30022c48c7d09/src/checkout/main.go).
 
+## C4 components, code and supporting views
+
+These views use the [C4 card, description, relationship and routing declarations](#c4-system-context-and-container).
+Coordinates are the top-left of each card in points. A fitted frame takes its
+bounds from its members. Place neighbouring elements outside it.
+
+| Header suffix | Scope and declarations |
+| --- | --- |
+| `c4-component` | Name the container with `focus-container ID NAME`. Declare its collaborating parts with `component ID X Y NAME`, `technology ID TEXT`, `description ID TEXT` and `inside ID FOCUS`. Show a neighbouring container or data store as a positioned card outside that boundary. |
+| `c4-code` | Open one component with `focus-component ID NAME`. Use `code-element ID X Y ROLE NAME` and `inside ID FOCUS` for its symbols. The roles are `module`, `class`, `interface`, `function`, `method` and `type`. Preserve the names used in source. |
+| `c4-landscape` | Place multiple peer systems, external systems and people using `system`, `external-system` and `person`. Give their relationships direction and a verb. |
+| `c4-dynamic` | Place the participants and declare `interaction ID NUMBER FROM SIDE TO SIDE LABEL`. Start at 1 and use each consecutive number once. A new interaction can reuse an earlier sender and recipient. Its ID, attachment and caption remain independently editable. |
+| `c4-deployment` | Declare deployment nodes with `host ID NAME` and the applications they run with `logical-container ID NAME` or `logical-system ID NAME`. Use `instance ID X Y LOGICAL_ID NAME` and `inside INSTANCE HOST`. Connect running instances. Multiple instances can realise the same logical element. |
+
+Use the same ID and name when opening a container or component from another
+view. The Shop [component](astronomy-shop/c4-component.diagram) and
+[code](astronomy-shop/c4-code.diagram) views group implementation responsibilities
+inside a single Go process. The [dynamic](astronomy-shop/c4-dynamic.diagram)
+view numbers selected interactions on one successful path with Kafka enabled.
+The [deployment](astronomy-shop/c4-deployment.diagram) view shows the Docker
+containers from the upstream Compose configuration. The
+[landscape](astronomy-shop/c4-landscape.diagram) places the shopping and
+observability systems in their wider environment.
+
+## Reusable charts
+
+Use a pie chart for shares of one total, a bar chart to compare categories
+on a common baseline, or a line chart to follow ordered observations. The
+[pie](astronomy-shop/charts/pie.diagram), [bar](astronomy-shop/charts/bar.diagram)
+and [line](astronomy-shop/charts/line.diagram) examples use fictional checkout
+test data. The [graph example](astronomy-shop/charts/embedded.diagram) draws
+those same three definitions inside one frame and connects the outcome chart
+to the surrounding graph.
+
+| Declaration | Meaning |
+| --- | --- |
+| `chart ID pie\|bar\|line TITLE` | Declare one chart. The title is visible above the marks. |
+| `unit UNIT` | Declare one visible unit such as `attempts` or `cases`. |
+| `datum ID VALUE LABEL` | Supply one numeric value and visible category or observation label. Data order controls the legend, bar order or line sequence. |
+
+Each chart requires one to 24 datum rows. A line chart requires at least two.
+Chart and datum IDs use ASCII letters, digits, hyphens and underscores. Datum
+IDs are unique within the chart. Title, label and unit limits are 128, 80 and
+48 UTF-8 bytes respectively. Values are decimal literals of up to 20 characters
+without exponents. Pie values are nonnegative and their total must be positive.
+A zero slice keeps its labelled legend entry. Bar and line values may be signed.
+Line charts space the ordered observations evenly.
+
+In a `diagram 1 graph` source, `chart ID FILE` loads a chart definition from a
+file relative to that source. Declare the selected `theme` first. Give each
+instance a unique graph ID. That ID may match the definition's ID. Use `inside`
+to attach the instance to a frame and `place` to position it explicitly.
+Ordinary connectors use the chart node's ports and route around its measured
+bounds. The rendered source bundle carries the referenced chart files alongside
+`source.diagram`.
+
+Use `crexx-diagram guide syntax chart-pie`, `chart-bar` or `chart-line` to get a
+working source. The `guide review` commands give reading and appearance checks
+for each chart. Inspect an individual mark by its chart and datum IDs.
+
+```sh
+crexx-diagram draw astronomy-shop/charts/embedded.diagram checkout-output
+crexx-diagram inspect checkout-output/diagram.svg --mark outcomes:declined --output declined.svg
+```
+
+The inspection returns the actual rendered mark with its label, value, unit,
+position and pie share where applicable. The mark keeps the same ID when the
+chart moves. Assessment at the intended width includes the chart's visible text
+and named data marks. To move a containing frame on a geometry snapshot, use
+`branch` with a `move` operation and `layout` set to `reroute`.
+
 ## Routed graphs and object snapshots
 
 `diagram 1 graph` uses registered shapes, a selected palette and named ports. The
@@ -92,6 +164,7 @@ if the palette argument is omitted. Its `midnight` palette changes paint.
 | `paint THEME ROLE FILL STROKE` | Declare a unique role within an already declared theme. Both colours use `#RRGGBB`. A node's role must already be declared in the selected palette. |
 | `routing STYLE SPACING` | Optional, once per file. `STYLE` is `square`, `rounded` or `flowing`. `SPACING` is `compact` or `adaptive`. The default is `square compact`. |
 | `node ID SHAPE ROLE LABEL` | Create a node with a registered shape. The shape measures the label and supplies the drawing and ports. |
+| `chart ID FILE` | Create a measured chart node from a source-relative chart definition. |
 | `container ID PADDING LABEL` | Create a fitted frame with nonnegative padding in points. Node and container IDs share one namespace. |
 | `inside CHILD CONTAINER` | Assign an already declared node or container to a declared container. Each child has at most one membership declaration. Containment cycles are rejected. |
 | `port OWNER NAME SIDE FRACTION` | Add a named port to an already declared node or container. `SIDE` is `west`, `east`, `north` or `south`; the decimal fraction is from `0` to `1`, inclusive, along that side. Existing shape ports remain available and names must be unique on the owner. |

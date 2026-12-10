@@ -184,9 +184,9 @@ def check_span_width(element, span, context):
         raise InspectionError(f"{context}: SVG and native span must have the same supported stroke width")
 
 
-def rendered_path(element, expected, context):
+def rendered_path(element, expected, context, *, allow_subpaths=False):
     """Verify equivalent SVG and JSON commands without using the router's raw points."""
-    prefix, *parts = re.split(r"([MLC])", element.get("d", ""))
+    prefix, *parts = re.split(r"([MLCZ])" if allow_subpaths else r"([MLC])", element.get("d", ""))
     if prefix.strip() or not isinstance(expected, list) or len(parts) != 2 * len(expected):
         raise InspectionError(f"{context}: SVG path differs from geometry path")
     if len(expected) < 2:
@@ -194,11 +194,16 @@ def rendered_path(element, expected, context):
     commands = []
     for index, exported in enumerate(expected):
         command, arguments = parts[index * 2:index * 2 + 2]
-        if (command == "M") != (index == 0):
+        previous = commands[-1][0] if commands else None
+        if not allow_subpaths and (command == "M") != (index == 0):
             raise InspectionError(f"{context}: expected a single absolute SVG subpath")
+        if previous in (None, "Z") and command != "M":
+            raise InspectionError(f"{context}: expected an absolute move to begin the SVG subpath")
         if not isinstance(exported, list) or not exported or command != exported[0]:
             raise InspectionError(f"{context}: SVG path differs from geometry path at command {index}")
-        count = COMMAND_ARITY[command]
+        if (command == "M" and index == len(expected) - 1) or (previous == "M" and command in ("M", "Z")):
+            raise InspectionError(f"{context}: expected a drawn segment after a move")
+        count = 0 if command == "Z" else COMMAND_ARITY[command]
         values = svg_values(arguments.split(), count, f"{context} SVG path command {index}")
         if values != geometry_values(exported[1:], count, f"{context} geometry path command {index}"):
             raise InspectionError(f"{context}: SVG path differs from geometry path at command {index}")

@@ -8,5 +8,30 @@
     "composition": "Find the same named system as in the context view. Inside its boundary, follow the main interaction to the application that owns it and its next dependency. Then trace a competing path and check which participants remain outside the boundary.",
     "polish": "Keep each container’s name, responsibility and technology readable at the intended width. Check the boundary label and keep an arrow’s crossing of the boundary distinct from its attachment to a container. Compare another route or caption offset where the paths compete.",
     "preserve": "Keep the focus system ID and name, the ownership of its applications and data stores, their responsibilities and technology, and the direction and meaning of their relationships."
+  },
+  "c4-component": {
+    "composition": "Trace the entry component inside the named application to one of its collaborators. Follow a second call across its boundary.",
+    "polish": "Keep the application boundary legible where a relationship leaves it. Compare the space between a cross-boundary caption and an internal call.",
+    "preserve": "Preserve component ownership and the identity opened from the container view."
+  },
+  "c4-code": {
+    "composition": "Find the actual source entry point. Read the caller and callee names and locate the branch that changes the outcome.",
+    "polish": "Check symbol names at publication width. Give qualifiers and failure conditions enough room to stay associated with their symbol.",
+    "preserve": "Preserve source spelling, symbol roles, call direction and the enclosing component."
+  },
+  "c4-landscape": {
+    "composition": "Locate the systems that take part in the main interaction. Trace a second interaction serving a different person or goal.",
+    "polish": "Separate incoming business requests from supporting traffic. Verify both arrowheads and their captions at publication width.",
+    "preserve": "Preserve peer systems, people and directed relationships."
+  },
+  "c4-dynamic": {
+    "composition": "Start at interaction 1. Follow each numbered arrow in order, including the sender of the next interaction when control returns implicitly.",
+    "polish": "Trace neighbouring or repeated calls independently. Keep each visible number with its own arrow and check the last event at publication width.",
+    "preserve": "Preserve the scenario, order, sender, recipient and action of every step."
+  },
+  "c4-deployment": {
+    "composition": "Find the logical application, its running instance and the named host that contains it. Then trace a connection crossing a host boundary.",
+    "polish": "Check that frame labels and arrows remain distinct at publication width. Keep repeated instances individually readable.",
+    "preserve": "Preserve each logical-to-instance mapping, deployment node, nesting and directed connection."
   }
 }

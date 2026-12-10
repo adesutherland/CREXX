@@ -3,14 +3,14 @@
 from collections import defaultdict
 from itertools import combinations
 import json
-from math import isfinite
+from math import isclose, isfinite
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from diagram_curve_geometry import CHORD_MAX_ERROR, Primitive, contact_tolerances, path_contacts
 from diagram_inspector import (
     SVG, PORT_TOLERANCE, InspectionError, Segment, check_span_width, collection, compare_pair, enclosing_frame_boxes,
-    enclosing_frames, geometry_values, matches_point, measure_frame_clearances, orthogonal_route,
+    enclosing_frames, geometry_values, indexed, matches_point, measure_frame_clearances, orthogonal_route,
     owner_box, reject_svg_overrides, rendered_path, span_path, svg_collection, svg_frame_ports, svg_values,
 )
 from diagram_scorecard import check_outline
@@ -19,6 +19,7 @@ from diagram_scorecard import check_outline
 RECT_KEYS = ("x", "y", "width", "height")
 NEAR_PT = 12
 PADDING_PT = 16
+CHART_MARK_KINDS = {"chart-pie": "slice", "chart-bar": "bar", "chart-line": "point"}
 
 
 def box_attributes(box):
@@ -131,6 +132,50 @@ def straight_runs(commands):
     return segments, primitives, reason
 
 
+def read_chart_marks(owner, group, box):
+    expected = collection(owner, "marks")
+    paths = indexed(((path.get("data-mark"), path) for path in group.findall(f"{SVG}path[@data-mark]")),
+                    "SVG chart marks")
+    kind = CHART_MARK_KINDS.get(owner.get("shape"))
+    if paths.keys() != expected.keys() or bool(expected) != bool(kind):
+        raise InspectionError(f"Node {owner['id']!r}: SVG and geometry chart marks differ")
+    result = {}
+    for id_, mark in expected.items():
+        context = f"Chart mark {id_!r}"
+        element = paths[id_]
+        datum = mark.get("datum")
+        if (not isinstance(datum, str) or not datum or id_ != f"{owner['id']}:{datum}"
+                or mark.get("kind") != kind or element.get("data-mark-kind") != kind
+                or any(not isinstance(mark.get(key), str) or not mark[key] for key in ("label", "unit"))):
+            raise InspectionError(f"{context}: inconsistent mark identity or metadata")
+        value, = geometry_values([mark.get("value")], 1, context)
+        if kind == "slice":
+            share, = geometry_values([mark.get("share")], 1, context)
+            if value < 0 or not 0 <= share <= 1:
+                raise InspectionError(f"{context}: expected a nonnegative value and a share in 0..1")
+        elif "share" in mark:
+            raise InspectionError(f"{context}: only pie slices have shares")
+        if (any(mark.get(key) != element.get(key) for key in ("fill", "stroke"))
+                or element.findtext(SVG + "title") != mark["label"]):
+            raise InspectionError(f"{context}: SVG and geometry mark label or paint differ")
+        local = geometry_values(mark.get("local"), 2, context)
+        anchor = geometry_values(mark.get("anchor"), 2, context)
+        if any(not 0 <= value <= 1 for value in local) or not matches_point(
+                anchor, [box[i] + value * box[i + 2] for i, value in enumerate(local)]):
+            raise InspectionError(f"{context}: mark anchor differs from its chart coordinates")
+        commands = rendered_path(element, mark.get("path"), context, allow_subpaths=True)
+        check_outline(id_, element, mark, box)
+        bounds = bounds_for(point for command in commands for point in zip(command[1::2], command[2::2]))
+        result[id_] = (mark, element, bounds)
+    if kind == "slice":
+        total = sum(mark["value"] for mark in expected.values())
+        if not isfinite(total) or total <= 0 or any(
+                not isclose(mark["share"], mark["value"] / total, rel_tol=1e-10, abs_tol=1e-13)
+                for mark in expected.values()):
+            raise InspectionError(f"Node {owner['id']!r}: pie shares must match the positive total")
+    return result
+
+
 class Drawing:
     """Validate the native pair once and retain its world-space marks."""
 
@@ -169,8 +214,11 @@ class Drawing:
         self.markers = svg_frame_ports(self.svg)
         self.owner_bounds = {}
         self.ports = {}
+        self.chart_marks = {}
         for id_ in self.owners:
             self.read_owner(id_)
+        if len(self.svg.findall(f".//{SVG}path[@data-mark]")) != len(self.chart_marks):
+            raise InspectionError("SVG chart marks must belong to their geometry chart node")
         if self.markers.keys() != {key for key in self.ports if key[0] in self.frames}:
             raise InspectionError("SVG frame marker IDs differ from geometry frame ports")
         self.span_commands = {}
@@ -209,6 +257,7 @@ class Drawing:
         else:
             labels = [] if owner.get("texts") else [group.find(SVG + "text")]
             self.check_node_texts(owner, group, context)
+            self.chart_marks.update({mark_id: (id_, *mark) for mark_id, mark in read_chart_marks(owner, group, box).items()})
         if any(label is None or (label.text or "") != owner["label"] for label in labels):
             raise InspectionError(f"{context}: SVG label differs from geometry label")
         for port_id, port in ports.items():
@@ -328,10 +377,14 @@ class Drawing:
             if element not in pieces:
                 element.set("opacity", "0.22")
             elif element.tag == SVG + "path":
-                halo = ET.Element(SVG + "path", {"d": element.attrib["d"], "fill": "none", "stroke": "#d77e20",
-                                                "stroke-opacity": "0.65", "stroke-linejoin": "round",
-                                                "stroke-width": str(float(element.attrib["stroke-width"]) + 3)})
-                self.svg.insert(list(self.svg).index(element), halo)
+                highlight_path(self.svg, element)
+        if selection["kind"] == "mark":
+            owner, _, element, _ = self.chart_marks[selection["id"]]
+            group = self.groups[owner]
+            for child in group:
+                if child is not element:
+                    child.set("opacity", "0.22")
+            highlight_path(group, element)
         if selection.get("port_point") is not None:
             px, py = selection["port_point"]
             ET.SubElement(self.svg, SVG + "circle", {"cx": str(px), "cy": str(py), "r": "4",
@@ -340,6 +393,13 @@ class Drawing:
             ET.SubElement(self.svg, SVG + "rect", {**box_attributes(selection["region"]), "fill": "none",
                           "stroke": "#b65f11", "stroke-width": "1", "stroke-dasharray": "4 3"})
         ET.ElementTree(self.svg).write(output, encoding="utf-8", xml_declaration=True)
+
+
+def highlight_path(parent, element):
+    halo = ET.Element(SVG + "path", {"d": element.attrib["d"], "fill": "none", "stroke": "#d77e20",
+                                    "stroke-opacity": "0.65", "stroke-linejoin": "round",
+                                    "stroke-width": str(float(element.get("stroke-width", "0")) + 3)})
+    parent.insert(list(parent).index(element), halo)
 
 
 def endpoint_crowding(drawing, near_pt):
@@ -542,6 +602,10 @@ def select_region(drawing, region):
 def select(drawing, kind, value):
     if kind == "rect":
         return select_region(drawing, value)
+    if kind == "mark":
+        owner, mark, _element, bounds = lookup(drawing.chart_marks, value, "chart mark")
+        return {"title": mark["label"], "kind": kind, "id": value, "owners": [owner],
+                "bounds": bounds, "edge_ids": [], "mark": mark, "elements": [drawing.groups[owner]]}
     if kind in ("node", "frame"):
         item = lookup(drawing.nodes if kind == "node" else drawing.frames, value, kind)
         return {"title": item["label"], "kind": kind, "id": value, "owners": [value],
@@ -589,14 +653,14 @@ def select(drawing, kind, value):
             "elements": [drawing.paths[id_] for id_ in ids] + [drawing.groups[id_] for id_ in owners]}
 
 
-def inspect(svg, geometry, *, node=None, frame=None, edge=None, span=None, port=None, path=None, rect=None,
+def inspect(svg, geometry, *, node=None, frame=None, edge=None, span=None, mark=None, port=None, path=None, rect=None,
             output, padding_pt=PADDING_PT):
     """Write an SVG crop with the original marks highlighted by one selector."""
     check_distance(padding_pt, "Crop padding")
     selectors = [(kind, value) for kind, value in (("node", node), ("frame", frame), ("edge", edge),
-                 ("span", span), ("port", port), ("path", path), ("rect", rect)) if value is not None]
+                 ("span", span), ("mark", mark), ("port", port), ("path", path), ("rect", rect)) if value is not None]
     if len(selectors) != 1:
-        raise InspectionError("Choose exactly one node, frame, edge, span, port, directed path or rectangle")
+        raise InspectionError("Choose exactly one node, frame, edge, span, chart mark, port, directed path or rectangle")
     kind, value = selectors[0]
     if kind in ("port", "path") and (not isinstance(value, (tuple, list)) or len(value) != 2
                                     or any(not isinstance(id_, str) or not id_ for id_ in value)):
@@ -633,8 +697,8 @@ def scan_command(args):
 
 def inspect_command(args):
     return inspect(args.svg, args.geometry or args.svg.with_suffix(".json"),
-                   node=args.node, frame=args.frame, edge=args.edge, span=args.span, port=args.port, path=args.path,
-                   rect=args.rect, output=args.output, padding_pt=args.padding_pt)
+                   node=args.node, frame=args.frame, edge=args.edge, span=args.span, mark=args.mark,
+                   port=args.port, path=args.path, rect=args.rect, output=args.output, padding_pt=args.padding_pt)
 
 
 def bind(subparsers):
@@ -651,6 +715,7 @@ def bind(subparsers):
     selector.add_argument("--frame", metavar="ID", help="crop one frame")
     selector.add_argument("--edge", metavar="ID", help="show a connector and its endpoint owners")
     selector.add_argument("--span", metavar="ID", help="show a UML relationship, message or timed segment and its owners")
+    selector.add_argument("--mark", metavar="CHART:DATUM", help="show one chart mark with its value and unit")
     selector.add_argument("--port", nargs=2, metavar=("OWNER", "PORT"), help="show a named port and its local routes")
     selector.add_argument("--path", nargs=2, metavar=("SOURCE", "TARGET"), help="show directed routes between owners")
     selector.add_argument("--rect", nargs=4, type=float, metavar=("X", "Y", "WIDTH", "HEIGHT"),

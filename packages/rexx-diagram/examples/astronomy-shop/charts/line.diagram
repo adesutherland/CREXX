@@ -1,0 +1,11 @@
+diagram 1 chart
+// Purpose: Follow the rise and fall of a fictional checkout test series.
+// Audience: Someone reviewing the example checkout test data.
+// Question: On what day do the test runs peak?
+// Question: When does the count fall, and by how many runs?
+chart runs line Example daily checkout runs
+unit runs
+datum monday 12 Mon
+datum tuesday 19 Tue
+datum wednesday 15 Wed
+datum thursday 23 Thu

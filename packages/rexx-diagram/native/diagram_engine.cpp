@@ -138,9 +138,9 @@ bool parse_drawing_coordinate(std::string_view token, double &coordinate) {
         coordinate >= 0 && coordinate <= 1;
 }
 std::vector<PathCommand> parse_node_path(std::string_view path, const std::string &id,
-                                        const char *part, bool optional) {
+                                        const char *part, bool optional, const char *operation = "set_node_drawing") {
     const auto invalid = [&](const char *message) {
-        fail(-1, "set_node_drawing", id, std::string(part) + " path " + message);
+        fail(-1, operation, id, std::string(part) + " path " + message);
     };
     if (path.empty() && optional) return {};
     if (path.size() > node_drawing_path_limit) invalid("exceeds 4096 bytes");
@@ -1287,7 +1287,7 @@ void draw_world_path(std::ostream &svg, const std::vector<PathCommand> &path) {
         if (command.op == 'C')
             svg << command.control1.x << ' ' << command.control1.y << ' '
                 << command.control2.x << ' ' << command.control2.y << ' ';
-        svg << command.end.x << ' ' << command.end.y;
+        if (command.op != 'Z') svg << command.end.x << ' ' << command.end.y;
     }
     svg << '"';
 }
@@ -1341,6 +1341,42 @@ void write_node_texts(std::ostream &geometry, std::ostream &svg, const Node &nod
     }
     geometry << ']';
     svg << "</g>";
+}
+void write_node_marks(std::ostream &geometry, std::ostream &svg, const Node &node) {
+    const auto locate = [&node](Point unit) {
+        return Point{node.position.x + unit.x * node.width, node.position.y + unit.y * node.height};
+    };
+    geometry << ",\"marks\":[";
+    for (std::size_t i = 0; i < node.marks.size(); ++i) {
+        const auto &mark = node.marks[i];
+        const auto id = node.id + ':' + mark.id;
+        const auto anchor = locate(mark.anchor);
+        auto path = mark.outline;
+        for (auto &command : path) {
+            if (command.op == 'Z') continue;
+            command.end = locate(command.end);
+            if (command.op == 'C') {
+                command.control1 = locate(command.control1);
+                command.control2 = locate(command.control2);
+            }
+        }
+        if (i) geometry << ',';
+        geometry << "{\"id\":" << json(id) << ",\"datum\":" << json(mark.id) << ",\"kind\":" << json(mark.kind)
+                 << ",\"label\":" << json(mark.label) << ",\"unit\":" << json(mark.unit) << ",\"value\":" << mark.value;
+        if (mark.share) geometry << ",\"share\":" << *mark.share;
+        geometry << ",\"anchor\":[" << anchor.x << ',' << anchor.y << "],\"local\":["
+                 << mark.anchor.x << ',' << mark.anchor.y << "],\"fill\":" << json(mark.fill)
+                 << ",\"stroke\":" << json(mark.stroke) << ",\"outline\":";
+        serialize_path(geometry, mark.outline);
+        geometry << ",\"path\":";
+        serialize_path(geometry, path);
+        geometry << '}';
+        svg << "<path data-mark=\"" << xml(id) << "\" data-mark-kind=\"" << xml(mark.kind) << '"';
+        draw_world_path(svg, path);
+        svg << " fill=\"" << mark.fill << "\" stroke=\"" << mark.stroke << "\"><title>"
+            << xml(mark.label) << "</title></path>";
+    }
+    geometry << ']';
 }
 void draw_frame(std::ostream &svg, const Container &frame, std::size_t index, const Theme &theme) {
     const auto label = xml(frame.label);
@@ -1660,6 +1696,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
                 << (theme.canvas.empty() ? "#eff6ff" : theme.canvas) << "\" stroke=\""
                 << (theme.canvas.empty() ? "#2563eb" : theme.frame_stroke) << "\"/>";
         }
+        if (!node.marks.empty()) write_node_marks(geometry, svg, node);
         if (node.texts.empty()) {
             svg << "<text x=\"" << node.position.x + node.width / 2 << "\" y=\""
                 << node.position.y + node.height / 2 << "\" text-anchor=\"middle\" dominant-baseline=\"middle\" "
@@ -1845,6 +1882,29 @@ void Document::add_node_text(const std::string &owner, NodeText run) {
     if (run.style != "normal" && run.style != "heading" && run.style != "underline") fail(-1, op, owner, "invalid text style");
     advance_revision(*this);
     texts.push_back(std::move(run));
+}
+void Document::add_node_mark(const std::string &owner, NodeMark mark, std::string_view outline) {
+    constexpr auto op = "add_node_mark";
+    require_open(*this, op);
+    auto &marks = nodes[find_node(nodes, owner, op)].marks;
+    if (marks.size() == 128) fail(-1, op, owner, "node mark limit is 128");
+    if (mark.id.empty() || mark.id.find(':') != std::string::npos ||
+        !valid_text(mark.id, 256, true) || object_index(marks, mark.id))
+        fail(-1, op, owner, "invalid or duplicate node mark ID");
+    if (mark.kind.empty() || !valid_text(mark.kind, 256, true) ||
+        mark.label.empty() || !valid_text(mark.label, 4096, true) ||
+        mark.unit.empty() || !valid_text(mark.unit, 4096, true))
+        fail(-1, op, owner, "invalid node mark kind, label or unit");
+    if (!std::isfinite(mark.value) ||
+        (mark.share && (!std::isfinite(*mark.share) || *mark.share < 0 || *mark.share > 1)))
+        fail(-1, op, owner, "mark needs a finite value and an optional share in [0,1]");
+    if (!bounded(mark.anchor) || mark.anchor.x < 0 || mark.anchor.x > 1 || mark.anchor.y < 0 || mark.anchor.y > 1)
+        fail(-1, op, owner, "mark anchor must lie inside the unit box");
+    const auto paint = [](const std::string &color) { return color == "none" || valid_paint(color); };
+    if (!paint(mark.fill) || !paint(mark.stroke)) fail(-1, op, owner, "mark paint must be none or #RRGGBB");
+    mark.outline = parse_node_path(outline, owner, "mark", false, op);
+    advance_revision(*this);
+    marks.push_back(std::move(mark));
 }
 void Document::set_node_drawing(const std::string &id, std::string shape, std::string_view outline,
     std::string_view detail, std::string fill, std::string stroke) {

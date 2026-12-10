@@ -48,6 +48,10 @@ apply_record: procedure = .int
     when command == "text" then
       return document.add_node_text(id, field(record, 3), field(record, 4), number(record, 5), ,
           number(record, 6), field(record, 7), field(record, 8))
+    when command == "mark" then
+      return document.add_node_mark(id, field(record, 3), field(record, 4), field(record, 5), field(record, 6), ,
+          number(record, 7), number(record, 8), number(record, 9), number(record, 10), ,
+          field(record, 11), field(record, 12), field(record, 13))
     when command == "theme" then
       return document.set_theme(id, field(record, 3), field(record, 4), field(record, 5), field(record, 6))
     when command == "style" then

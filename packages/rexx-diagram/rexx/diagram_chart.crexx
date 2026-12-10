@@ -1,0 +1,331 @@
+/** Measured chart definitions for standalone diagrams and graph nodes. */
+options levelb
+namespace diagram_chart expose chart_definition read_definition read_chart
+import diagram
+import diagram_syntax
+import rxdecimal
+import rxfnsb
+
+/** Read a chart definition, retaining the first source-located diagnostic. */
+read_definition: procedure = .chart_definition
+  arg path = .string, expose error = .string
+  failed = .chart_definition
+  data = diagram_syntax..parse_file(path, error)
+  if error \== "" then return failed
+  definition = .chart_definition(data)
+  where = definition.error()
+  if where \== "" then do
+    error = path || ":" || where
+    return failed
+  end
+  return definition
+
+/** Lay out a chart as a single measured node using the same definition as a host graph. */
+read_chart: procedure = .diagram..document
+  arg path = .string, expose error = .string
+  failed = .diagram..document
+  definition = read_definition(path, error)
+  if error \== "" then return failed
+
+  document = .diagram..document()
+  do
+    status = document.set_theme("#F7FAFC", "#FFFFFF", "#7890A3", "#39566D", "#142B3C")
+    if status = 0 then status = definition.add_to(document, definition.id(), "#FFFFFF", "#39566D")
+    if status = 0 then do
+      result = document.layout()
+      if result.status() = 0 then return document
+      error = result.diagnostic().message()
+    end
+    else error = document.diagnostic().message()
+  on signal as problem
+    call document.close()
+    call signalrelay problem
+    return failed
+  end
+  error = path || ":1:1: " || error
+  call document.close()
+  return failed
+
+/** A validated single series in its declared presentation order. */
+chart_definition: class
+  _id = .string
+  _kind = .string
+  _title = .string
+  _unit = .string
+  _ids = .string[]
+  _labels = .string[]
+  _spellings = .string[]
+  _values = .float[]
+  _total = .float
+  _error = .string
+
+  *: factory
+    arg data = .diagram_syntax..declarations
+    _error = ""
+    _total = 0.0
+    if data.field(1, 1) \== "diagram" | data.field(1, 3) \== "chart" then do
+      _error = site(data, 1, 1) || "expected diagram 1 chart"
+      return
+    end
+    _id = data.field(2, 2)
+    _kind = data.field(2, 3)
+    _title = data.caption(2, 4)
+    _unit = data.caption(3, 2)
+    select
+      when length(_id) > 256 then _error = site(data, 2, 2) || "ID exceeds 256 characters"
+      when binlength(_title as .binary) > 128 then _error = site(data, 2, 4) || "chart title exceeds 128 UTF-8 bytes"
+      when binlength(_unit as .binary) > 48 then _error = site(data, 3, 2) || "chart unit exceeds 48 UTF-8 bytes"
+      when data.count() > 27 then _error = site(data, 28, 1) || "chart datum limit is 24"
+      when _kind == "line" & data.count() < 5 then _error = site(data, 2, 3) || "line chart needs at least two data points"
+      otherwise nop
+    end
+    if _error \== "" then return
+    do row = 4 to data.count()
+      key = data.field(row, 2)
+      label = data.caption(row, 4)
+      spelling = data.field(row, 3)
+      select
+        when length(key) > 256 then _error = site(data, row, 2) || "datum ID exceeds 256 characters"
+        when binlength(label as .binary) > 80 then _error = site(data, row, 4) || "datum label exceeds 80 UTF-8 bytes"
+        when length(spelling) > 20 then _error = site(data, row, 3) || "datum value exceeds 20 characters"
+        otherwise nop
+      end
+      if _error \== "" then return
+      do index = 1 to _ids[0]
+        if _ids[index] == key then do
+          _error = site(data, row, 2) || "duplicate datum '" || key || "'"
+          return
+        end
+      end
+      value = spelling as .float
+      if _kind == "pie" & value < 0.0 then do
+        _error = site(data, row, 3) || "pie slices require nonnegative values"
+        return
+      end
+      slot = row - 3
+      _ids[slot] = key
+      _labels[slot] = label
+      _spellings[slot] = spelling
+      _values[slot] = value
+      _total = _total + value
+    end
+    if _kind == "pie" & _total = 0.0 then _error = site(data, 2, 3) || "pie chart requires a positive total"
+    return
+
+  id: method = .string
+    return _id
+
+  error: method = .string
+    return _error
+
+  /** Add a chart with the given instance ID and host palette. */
+  add_to: method = .int
+    arg document = .diagram..document, owner = .string, fill = .string, stroke = .string
+    if _error \== "" then return -1
+    label_width = 0.0
+    value_width = 0.0
+    height = .float
+    count = _ids[0]
+    do index = 1 to count
+      label_width = floatmax(label_width, text_width(_labels[index]))
+      value_width = floatmax(value_width, text_width(_spellings[index]))
+    end
+    width = floatmax(36.0 + 1.2 * text_width(_title), 36.0 + text_width(_unit))
+    if _kind == "pie" then do
+      width = floatmax(width, floatmax(358.0, 297.0 + label_width + value_width))
+      height = floatmax(215.0, 68.0 + count * 21.0)
+    end
+    else do
+      axis_margin = floatmax(48.0, 12.0 + value_width)
+      width = floatmax(width, floatmax(348.0, axis_margin + 18.0 + count * (14.0 + floatmax(label_width, value_width))))
+      height = 236.0
+    end
+    status = document.add_node(owner, _title, width, height)
+    if status = 0 then status = label_at(document, owner, "title", _title, 18.0 / width, 24.0 / height, "start", "heading")
+    if status = 0 then status = label_at(document, owner, "unit", _unit, 18.0 / width, 46.0 / height, "start", "normal")
+    if status \= 0 then return status
+    if _kind == "pie" then return draw_pie(document, owner, width, height, fill, stroke, _unit, _ids, _labels, _spellings, _values, _total)
+    return draw_cartesian(document, owner, _kind, width, height, fill, stroke, _unit, _ids, _labels, _spellings, _values)
+
+draw_pie: procedure = .int
+  numeric digits 18
+  arg document = .diagram..document, owner = .string, width = .float, height = .float, fill = .string, stroke = .string, ,
+      unit_label = .string, ids = .string[], labels = .string[], spellings = .string[], values = .float[], total = .float
+  constant CENTRE_X = 90.0
+  constant RADIUS = 65.0
+  constant ROW_HEIGHT = 21.0
+  centre_y = (height + 56.0) / 2.0
+  status = chart_frame(document, owner, "chart-pie", "", fill, stroke)
+  if status \= 0 then return status
+  count = ids[0]
+  sum = 0.0
+  turn = 2 * rxdecimal..pi()
+  do index = 1 to count
+    start_fraction = sum / total
+    sum = sum + values[index]
+    end_fraction = sum / total
+    share = values[index] / total
+    row_y = centre_y + ROW_HEIGHT * (index - (count + 1.0) / 2.0)
+    outline = rectangle(180.0 / width, (row_y - 5.0) / height, 190.0 / width, (row_y + 5.0) / height)
+    anchor_x = 185.0 / width
+    anchor_y = row_y / height
+    if end_fraction > start_fraction then do
+      start_angle = turn * (start_fraction as .decimal)
+      end_angle = turn * (end_fraction as .decimal)
+      outline = wedge(start_angle, end_angle, CENTRE_X, centre_y, RADIUS, width, height) || " " || outline
+      mid_angle = (start_angle + end_angle) / 2
+      anchor_x = (CENTRE_X + RADIUS * 0.62 * (rxdecimal..sin(mid_angle) as .float)) / width
+      anchor_y = (centre_y - RADIUS * 0.62 * (rxdecimal..cos(mid_angle) as .float)) / height
+    end
+    status = document.add_node_mark(owner, ids[index], "slice", labels[index], unit_label, values[index], ,
+        share, anchor_x, anchor_y, outline, series_color(index), "none")
+    if status = 0 then status = label_at(document, owner, datum_text_id("datum", ids[index], index), ,
+        labels[index], 201.0 / width, row_y / height, "start", "normal")
+    percent = floatformat(share * 100.0, , 1) || "%"
+    caption = spellings[index] || "  (" || percent || ")"
+    if status = 0 then status = label_at(document, owner, datum_text_id("value", ids[index], index), ,
+        caption, 1.0 - 18.0 / width, row_y / height, "end", "normal")
+    if status \= 0 then return status
+  end
+  return 0
+
+/** Cubic circle segments no greater than an eighth of a turn. Each positive slice
+ * uses its own angular interval even when it comprises the entire circle. */
+wedge: procedure = .string
+  numeric digits 18
+  arg start_angle = .decimal, end_angle = .decimal, x = .float, y = .float, radius = .float, width = .float, height = .float
+  constant MAX_SEGMENT = 0.7853981633974483
+  segments = 1 + (floattrunc(((end_angle - start_angle) as .float) / MAX_SEGMENT) as .int)
+  step = (end_angle - start_angle) / segments
+  factor = (4.0 / 3.0) * ((rxdecimal..sin(step / 4) / rxdecimal..cos(step / 4)) as .float)
+  sine = rxdecimal..sin(start_angle) as .float
+  cosine = rxdecimal..cos(start_angle) as .float
+  outline = "M" unit_point(x / width, y / height) "L" unit_point((x + radius * sine) / width, (y - radius * cosine) / height)
+  do index = 1 to segments
+    theta = start_angle + index * step
+    next_sine = rxdecimal..sin(theta) as .float
+    next_cosine = rxdecimal..cos(theta) as .float
+    c1 = unit_point((x + radius * (sine + factor * cosine)) / width, (y + radius * (factor * sine - cosine)) / height)
+    c2 = unit_point((x + radius * (next_sine - factor * next_cosine)) / width, (y - radius * (next_cosine + factor * next_sine)) / height)
+    endpoint = unit_point((x + radius * next_sine) / width, (y - radius * next_cosine) / height)
+    outline = outline "C" c1 c2 endpoint
+    sine = next_sine
+    cosine = next_cosine
+  end
+  return outline "Z"
+
+draw_cartesian: procedure = .int
+  arg document = .diagram..document, owner = .string, kind = .string, width = .float, height = .float, fill = .string, stroke = .string, ,
+      unit_label = .string, ids = .string[], labels = .string[], spellings = .string[], values = .float[]
+  constant TOP = 77.0
+  constant BOTTOM = 188.0
+  constant INK = "#286D8C"
+  count = ids[0]
+  index = .int
+  x = .float
+  y = .float
+  value = .float
+  left = floatmax(48.0, 12.0 + text_width(spellings[1]))
+  low = values[1]
+  high = values[1]
+  do index = 1 to count
+    low = floatmin(low, values[index])
+    high = floatmax(high, values[index])
+    left = floatmax(left, 12.0 + text_width(spellings[index]))
+  end
+  if kind == "bar" then do
+    low = floatmin(low, 0.0)
+    high = floatmax(high, 0.0)
+  end
+  if high = low then do
+    margin = floatmax(1.0, floatabs(high) / 10.0)
+    high = high + margin
+    if kind == "line" then low = low - margin
+  end
+  right = width - 18.0
+  cell = (right - left) / count
+  base = BOTTOM
+  if kind == "bar" then base = value_y(0.0, low, high, TOP, BOTTOM)
+  axes = "M" unit_point(left / width, TOP / height) "L" unit_point(left / width, BOTTOM / height) ,
+      "M" unit_point(left / width, base / height) "L" unit_point(right / width, base / height)
+  if kind == "line" then do index = 1 to count
+    command = "L"
+    if index = 1 then command = "M"
+    x = (left + (index - 0.5) * cell) / width
+    value = values[index]
+    y = value_y(value, low, high, TOP, BOTTOM) / height
+    axes = axes command unit_point(x, y)
+  end
+  status = chart_frame(document, owner, "chart-" || kind, axes, fill, stroke)
+  if status = 0 then status = label_at(document, owner, "axis-high", high as .string, (left - 7.0) / width, TOP / height, "end", "normal")
+  if status = 0 then status = label_at(document, owner, "axis-low", low as .string, (left - 7.0) / width, BOTTOM / height, "end", "normal")
+  if status \= 0 then return status
+
+  mark_kind = "point"
+  if kind == "bar" then mark_kind = "bar"
+  half_bar = floatmin(29.0, cell * 0.29)
+  do index = 1 to count
+    x = left + (index - 0.5) * cell
+    value = values[index]
+    y = value_y(value, low, high, TOP, BOTTOM)
+    value_y_label = y - 11.0
+    outline = "M" unit_point(x / width, (y - 4.5) / height) "L" unit_point((x + 4.5) / width, y / height) ,
+        "L" unit_point(x / width, (y + 4.5) / height) "L" unit_point((x - 4.5) / width, y / height) "Z"
+    anchor_y = y
+    if kind == "bar" then do
+      outline = rectangle((x - half_bar) / width, floatmin(base, y) / height, ,
+          (x + half_bar) / width, floatmax(base, y) / height)
+      anchor_y = (y + base) / 2.0
+      if value < 0.0 then value_y_label = y + 11.0
+    end
+    status = document.add_node_mark(owner, ids[index], mark_kind, labels[index], unit_label, value, ,
+        -1.0, x / width, anchor_y / height, outline, INK, "none")
+    if status = 0 then status = label_at(document, owner, datum_text_id("datum", ids[index], index), ,
+        labels[index], x / width, 214.0 / height, "middle", "normal")
+    if status = 0 then status = label_at(document, owner, datum_text_id("value", ids[index], index), ,
+        spellings[index], x / width, value_y_label / height, "middle", "normal")
+    if status \= 0 then return status
+  end
+  return 0
+
+value_y: procedure = .float
+  arg value = .float, low = .float, high = .float, top_edge = .float, bottom_edge = .float
+  return bottom_edge - (value - low) / (high - low) * (bottom_edge - top_edge)
+
+chart_frame: procedure = .int
+  arg document = .diagram..document, owner = .string, shape = .string, detail = .string, fill = .string, stroke = .string
+  return document.set_node_drawing(owner, shape, "M 0 0 L 1 0 L 1 1 L 0 1 Z", detail, fill, stroke)
+
+label_at: procedure = .int
+  arg document = .diagram..document, owner = .string, id = .string, text = .string, x = .float, y = .float, align = .string, style = .string
+  return document.add_node_text(owner, id, text, x, y, align, style)
+
+datum_text_id: procedure = .string
+  arg prefix = .string, key = .string, slot = .int
+  if length(key) > 250 then return prefix || "-" || slot
+  return prefix || ":" || key
+
+rectangle: procedure = .string
+  arg left_edge = .float, top_edge = .float, right_edge = .float, bottom_edge = .float
+  return "M" unit_point(left_edge, top_edge) "L" unit_point(right_edge, top_edge) ,
+    "L" unit_point(right_edge, bottom_edge) "L" unit_point(left_edge, bottom_edge) "Z"
+
+unit_point: procedure = .string
+  arg x = .float, y = .float
+  return floatformat(x, 1, 9) floatformat(y, 1, 9)
+
+text_width: procedure = .float
+  arg text = .string
+  wide = countstr("W", translate(text, "W", "MWmw@&%", "W"))
+  return 8.0 * binlength(text as .binary) + 4.0 * wide
+
+series_color: procedure = .string
+  arg index = .int
+  colors = "#286D8C #B75A28 #397750 #7957A2 #9A3E63 #666F28 #316A6B #7F5544" ,
+    "#6779B5 #C48723 #72A136 #C06C9E #AA423D #429B9B #9C7362 #CC773B" ,
+    "#304782 #6391A3 #7D3691 #9E8D3A #346045 #C26964 #535C83 #326F44"
+  return word(colors, index)
+
+site: procedure = .string
+  arg data = .diagram_syntax..declarations, row = .int, field = .int
+  return data.line(row) || ":" || data.column(row, field) || ": "

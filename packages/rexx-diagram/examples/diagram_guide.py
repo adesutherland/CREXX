@@ -20,6 +20,9 @@ SOURCES = {
     "org-chart": ("business/org-chart.diagram", BUSINESS, "Organisation"),
     "gantt": ("business/gantt.diagram", BUSINESS, "Schedule"),
     "archimate": ("business/archimate-library.diagram", BUSINESS, "ArchiMate enterprise views"),
+    "chart-pie": ("astronomy-shop/charts/pie.diagram", COMMON, "Reusable charts"),
+    "chart-bar": ("astronomy-shop/charts/bar.diagram", COMMON, "Reusable charts"),
+    "chart-line": ("astronomy-shop/charts/line.diagram", COMMON, "Reusable charts"),
     "c4-context": ("astronomy-shop/c4-context.diagram", COMMON, "C4 system context and container"),
     "c4-container": ("astronomy-shop/c4-container.diagram", COMMON, "C4 system context and container"),
 }
@@ -35,6 +38,8 @@ GUIDE_COMMANDS = (
 def source_files(selector, view):
     if selector in SOURCES:
         return SOURCES[selector]
+    if view["family"] == "C4":
+        return f"astronomy-shop/{selector}.diagram", COMMON, "C4 components, code and supporting views"
     if view["source_kind"] == "strategy":
         template = view.get("template", "swot")
         return f"business/strategy-{template}.diagram", BUSINESS, "Strategy templates"

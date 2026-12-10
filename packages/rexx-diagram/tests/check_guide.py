@@ -26,8 +26,12 @@ def check(tool, scratch):
     assert "crexx-diagram brief" in skill and "intended size" in skill
     assert skill in invoke("guide")
     templates = {"swot", "five-forces", "pestle", "ansoff", "bcg"}
-    assert discovery["c4_kinds"] == ["c4-context", "c4-container"]
-    expected = {*discovery["uml_kinds"], *discovery["business_kinds"], *discovery["c4_kinds"], "graph", "swimlane",
+    assert discovery["c4_kinds"] == ["c4-context", "c4-container", "c4-component", "c4-code",
+                                      "c4-landscape", "c4-dynamic", "c4-deployment"]
+    assert discovery["chart_kinds"] == ["chart-pie", "chart-bar", "chart-line"]
+    assert "--mark" in discovery["commands"]["inspect"]
+    expected = {*discovery["uml_kinds"], *discovery["business_kinds"], *discovery["c4_kinds"],
+                *discovery["chart_kinds"], "graph", "swimlane",
                 *(f"strategy-{template}" for template in templates)}
     assert set(entries) == expected
     known_review = json.loads(invoke("guide", "--json", "review", "strategy"))

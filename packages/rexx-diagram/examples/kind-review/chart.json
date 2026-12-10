@@ -1,0 +1,17 @@
+{
+  "chart-pie": {
+    "composition": "Name the whole and put the largest share where a reader can find it quickly. Check a second category by matching its wedge to its label and exact share.",
+    "polish": "At the intended width, verify that adjacent slices and legend entries are distinguishable and the category, value, unit and percentage are readable together.",
+    "preserve": "Keep the categories, stable datum IDs and values. The shares follow from the total of the authored values. A category with value zero has no wedge area."
+  },
+  "chart-bar": {
+    "composition": "Use one baseline at zero and one value scale across categories. Check the largest category, then compare two named bars in the chart's unit.",
+    "polish": "At the intended width, read the category under each bar and find its value. Verify that bars and their labels are distinguishable, including any zero or below-zero values.",
+    "preserve": "Keep the category labels, stable datum IDs, signed values and unit. Each bar length represents its value on the common scale."
+  },
+  "chart-line": {
+    "composition": "Order observations as the reader encounters them. Check the peak and locate a distinct change between consecutive observations.",
+    "polish": "At the intended width, verify that the dot, value and observation label match as the reader follows the line. Confirm that its unit and observation order are legible.",
+    "preserve": "Keep the observation order, IDs, signed values and unit. Each interval is equally spaced in the drawing."
+  }
+}

@@ -1,0 +1,22 @@
+diagram 1 c4-deployment
+// Purpose: Find where the frontend, checkout and payment processes run in the demo's Compose deployment.
+// Question: Which Docker container hosts the Checkout process?
+// Question: Which instance calls Checkout, and which receives its charge request?
+host web-host Docker / frontend
+host order-host Docker / checkout
+host pay-host Docker / payment
+logical-container frontend Frontend
+logical-container checkout Checkout
+logical-container payment Payment
+instance web-process 0 0 frontend Next.js server
+description web-process Serves the storefront
+instance order-process 0 259 checkout Go service
+description order-process Runs the order handler
+instance pay-process 359 259 payment Node.js service
+description pay-process Processes charges
+inside web-process web-host
+inside order-process order-host
+inside pay-process pay-host
+relationship order web-process south@86 order-process north@86 Places order (gRPC)
+caption-offset order 80 0
+relationship charge order-process east pay-process west Charges card (gRPC)

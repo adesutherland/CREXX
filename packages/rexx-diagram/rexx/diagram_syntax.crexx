@@ -66,8 +66,18 @@ display_error: procedure = .string
   expected = changestr("use_case", expected, "use-case")
   expected = changestr("c4_context", expected, "c4-context")
   expected = changestr("c4_container", expected, "c4-container")
+  expected = changestr("c4_component", expected, "c4-component")
+  expected = changestr("c4_code", expected, "c4-code")
+  expected = changestr("c4_landscape", expected, "c4-landscape")
+  expected = changestr("c4_dynamic", expected, "c4-dynamic")
+  expected = changestr("c4_deployment", expected, "c4-deployment")
   expected = changestr("external_system", expected, "external-system")
   expected = changestr("data_store", expected, "data-store")
+  expected = changestr("focus_container", expected, "focus-container")
+  expected = changestr("focus_component", expected, "focus-component")
+  expected = changestr("code_element", expected, "code-element")
+  expected = changestr("logical_container", expected, "logical-container")
+  expected = changestr("logical_system", expected, "logical-system")
   return left(message, separator - 1) || expected
 
 /** Read bounded physical records, preserving original UTF-8 captions and spacing. */

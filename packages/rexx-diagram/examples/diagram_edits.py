@@ -44,6 +44,7 @@ PORT_SIDES = ("west", "east", "north", "south")
 RECT = ("x", "y", "width", "height")
 EDGE = ("id", "source", "source_port", "target", "target_port")
 NODE = ("id", "label", "width", "height")
+MARK = ("datum", "kind", "label", "unit", "value", "local", "outline", "fill", "stroke")
 SPAN = ("id", "source", "source_offset", "target", "target_offset", "label", "line", "head")
 SPAN_APPEARANCE = ("style", "axis", "caption_offset", "stroke_width")
 BOX = ("id", "owner", "offset", "width", "height", "fill", "stroke")
@@ -237,6 +238,8 @@ def model_from_geometry(geometry, template=None):
                            if node["pin_axes"] & (1 << index)}
         if node.get("texts"):
             item["texts"] = [select(run, ("id", "text", "anchor", "align", "style")) for run in node["texts"]]
+        if node.get("marks"):
+            item["marks"] = [select(mark, (*MARK, "share") if "share" in mark else MARK) for mark in node["marks"]]
         result["nodes"].append(item)
     result["containers"] = []
     for frame in geometry.get("containers", []):
@@ -308,7 +311,7 @@ def source_records(source):
            ("connector_style", "connector_spacing", "theme", "seed", "containers", "constraints",
             "spans", "anchored_boxes", "routing_groups"), "editable diagram")
     nodes = list(objects(source, "nodes", NODE,
-                         ("x", "y", "parent", "shape", "drawing", "ports", "texts", "pin", "movement_weight")))
+                         ("x", "y", "parent", "shape", "drawing", "ports", "texts", "marks", "pin", "movement_weight")))
     frames = list(objects(source, "containers", ("id", "label", "padding"), ("parent", "ports", "minimum_extent")))
     if not nodes:
         raise ValueError("editable diagram has no nodes")
@@ -338,6 +341,11 @@ def source_records(source):
         for run in objects(node, "texts", ("id", "text", "anchor", "align", "style")):
             yield record("text", node_id, text(run["id"], "text ID"), text(run["text"], "text"),
                          *point(run["anchor"], "text anchor"), text(run["align"], "align"), text(run["style"], "style"))
+        for mark in objects(node, "marks", MARK, ("share",)):
+            yield record("mark", node_id, *(text(mark[key], key) for key in ("datum", "kind", "label", "unit")),
+                         number(mark["value"], "value"), number(mark.get("share", -1), "share"),
+                         *point(mark["local"], "mark anchor"), path_string(mark["outline"], fixed=True),
+                         text(mark["fill"], "fill"), text(mark["stroke"], "stroke"))
     for frame in frames:
         yield record("frame", text(frame["id"], "frame ID"), text(frame["label"], "frame label", empty=True),
                      number(frame["padding"], "frame padding"))

@@ -28,10 +28,11 @@ from diagram_style_aesthetics import style_aesthetics
 from diagram_timing import timing_stroke_attachments
 from diagram_reporting import reporting_review
 from diagram_graph_connectors import graph_connector_review
+from diagram_scan import line_hits_box, pad, read_chart_marks
 from diagram_symbols import audit_symbols, audit_uml_triangles, validate_relationships
 from diagram_scorecard import check_outline
 from diagram_review import catalogue, review_for
-from uml_views import ALL_VIEWS, C4_VIEWS
+from uml_views import C4_VIEWS, SOURCE_KINDS
 from diagram_inspector import (
     SVG, check_span_width, collection, geometry_values, indexed, owner_box, rendered_path, span_path,
     svg_collection, svg_values,
@@ -68,16 +69,18 @@ def validate_profile(profile):
         raise ValueError(f"Reading profile requires fields {', '.join(sorted(fields))}")
     if type(profile["version"]) is not int or profile["version"] != 1:
         raise ValueError("Expected reading profile version 1")
-    if not isinstance(profile["notation"], str) or profile["notation"] not in {*ALL_VIEWS, "graph"}:
+    if not isinstance(profile["notation"], str) or profile["notation"] not in SOURCE_KINDS:
         raise ValueError("Reading notation must be a supported diagram kind")
     if profile["notation"] in C4_VIEWS:
-        validate_scope(profile.get("c4"))
+        validate_scope(profile.get("c4"), profile["notation"])
     elif "c4" in profile:
         raise ValueError("C4 scope requires a C4 reading profile")
     if "review_selector" in profile:
         selector = profile["review_selector"]
         if not isinstance(selector, str) or catalogue().get(selector, {}).get("source_kind") != profile["notation"]:
             raise ValueError("The review selector must belong to the reading notation")
+    elif profile["notation"] == "chart":
+        raise ValueError("A chart reading profile requires a chart review selector")
     if "source_layout" in profile and (profile["source_layout"] != "auto" or profile["notation"] not in {"class", "activity"}):
         raise ValueError("Automatic source layout requires a class or activity reading profile")
     if "preferred_canvas_ratio" in profile:
@@ -210,11 +213,15 @@ class Drawing:
         span_groups = svg_collection(self.svg, "g", "data-span-id", spans.keys())
         self.boxes = boxes if sequence else {}
         self.labels = []
+        self.chart_marks = {}
         self.routes = {}
         for kind, owners in (("node", nodes), ("frame", frames)):
             for id_, owner in owners.items():
                 group = groups[id_]
                 box = owner_box(id_, owner, group)
+                if kind == "node":
+                    marks = read_chart_marks(owner, group, box)
+                    self.chart_marks.update({mark_id: mark for mark_id, (mark, _, _) in marks.items()})
                 if kind == "node" and (self.c4 or profile["notation"] == "archimate"
                                        or (id_ in guide_nodes and "shape" in owner)):
                     body = group.find(SVG + "path[@data-part='outline']")
@@ -236,6 +243,11 @@ class Drawing:
                     add_label(self.labels, label_id, texts[0], owner.get("label"))
                 else:
                     raise ValueError(f"{label_id}: expected a single native label")
+        if len(self.svg.findall(f".//{SVG}path[@data-mark]")) != len(self.chart_marks):
+            raise ValueError("SVG chart marks must belong to their geometry chart node")
+        if profile["notation"] == "chart" and (len(nodes) != 1 or edges or frames or spans or boxes
+                                                or next(iter(nodes.values())).get("shape") != profile["review_selector"]):
+            raise ValueError("The chart reading profile must match one standalone chart")
 
         for id_, edge in edges.items():
             if paths[id_].get("data-reporting-group") != edge.get("reporting_group"):
@@ -554,6 +566,7 @@ def alignment_trials(warnings, other_prompts):
 # These source notations place their marks by declaration, time, category or projection.
 # Keep descriptive geometry in --aesthetics; arbitrary point moves cannot be replayed in their source.
 PLACEMENT_CONSTRAINTS = {
+    "chart": "Data order, shares and the chart scale determine mark placement.",
     "sequence": "Lifeline order and call nesting determine placement.",
     "timing": "State levels and elapsed time determine placement.",
     "gantt": "Calendar dates and task rows determine placement.",
@@ -752,6 +765,18 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
     for id_, triangle in drawing.uml_triangles.items():
         check("symbol-structure", id_, len(triangle["issues"]), 0, "count", triangle, upper=True)
 
+    if drawing.c4:
+        # These notation cards have filled rectangular outlines. A host frame
+        # is intentionally permeable. Ignore grazing the card border.
+        boxes = {n["id"]: pad(tuple(n[k] for k in ("x", "y", "width", "height")), -0.5)
+                 for n in drawing.model["nodes"]}
+        for route in drawing.routes.values():
+            pieces = [chord for i, part in enumerate(route.parts) for chord in Primitive(i, part).chords]
+            blockers = [key for key, box in boxes.items() if key not in (route.source, route.target)
+                        and any(line_hits_box(piece.start, piece.end, box) for piece in pieces)]
+            check("c4-route-through-card", route.id, len(blockers), 0, "cards",
+                  {"card_ids": blockers, "suggestion": "Move the competing card or change the route attachment."}, upper=True)
+
     for id_, detail in browser["routes"].items():
         if id_ not in drawing.graph_trunks:
             ink("stroke", id_, detail["stroke"])
@@ -828,6 +853,9 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
         result["graph_connector_review"] = drawing.graph_connectors
     if drawing.c4 is not None:
         result["c4"] = drawing.c4
+    if drawing.chart_marks:
+        result["chart_marks"] = [{key: mark[key] for key in ("id", "kind", "label", "unit", "value", "share") if key in mark}
+                                 for mark in drawing.chart_marks.values()]
     return result
 
 
@@ -852,6 +880,8 @@ def reading_findings(result):
             relevant = "proper_crossings_pt" if check["metric"] == "path-crossings" else "shared_runs"
             witness["peers"] = sorted({pair["peer"] for pair in evidence["pairs"]
                                        if pair[relevant] or pair["uncertain_curve_contacts"]})
+        if check["metric"] == "c4-route-through-card":
+            witness.update({key: evidence[key] for key in ("card_ids", "suggestion")})
         if witness:
             finding["evidence"] = witness
         findings.append(finding)
@@ -872,6 +902,8 @@ def reading_hints(result):
         hints["graph_connector_review"] = result["graph_connector_review"]
     if "c4" in result:
         hints["c4"] = result["c4"]
+    if "chart_marks" in result:
+        hints["chart_marks"] = result["chart_marks"]
     if hints["notation"] == "sequence":
         hints["nested_activations"] = result["nested_activations"]
     return hints

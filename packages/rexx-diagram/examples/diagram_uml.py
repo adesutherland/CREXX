@@ -1,17 +1,19 @@
 """Render editable diagram sources with the Rexx package and prepare a purpose brief."""
 
 import json
+from math import ceil
 from pathlib import Path
 import re
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 
 from diagram_edits import fields, read_json, runtime_path, stage_output, text, write_json
-from diagram_c4 import question_pair, rendered_scope
+from diagram_c4 import FOCUS, profile_fields, question_pair, rendered_scope
 from diagram_inspector import collection
 from diagram_review import catalogue, source_selector
 from diagram_symbols import validate_relationships
-from uml_views import ALL_VIEWS, BUSINESS_VIEWS, C4_VIEWS, SELECTION, VIEWS
+from uml_views import BUSINESS_VIEWS, C4_VIEWS, SELECTION, SOURCE_KINDS, VIEWS
 
 
 def source_info(path):
@@ -37,7 +39,7 @@ def source_info(path):
         kind = "sequence"
     elif header == ["diagram", "1"]:
         kind = "object" if Path(path).suffix == ".objects" else "graph"
-    elif header and len(header) == 3 and header[:2] == ["diagram", "1"] and header[2] in {*ALL_VIEWS, "graph"}:
+    elif header and len(header) == 3 and header[:2] == ["diagram", "1"] and header[2] in SOURCE_KINDS:
         kind = header[2]
     elif header and len(header) == 3 and header[:2] == ["uml", "1"] and header[2] in VIEWS:
         kind = header[2]
@@ -46,6 +48,33 @@ def source_info(path):
     else:
         raise ValueError("Expected diagram 1 KIND or a supported v1 header")
     return {"kind": kind, "declarations": declarations, **info}
+
+
+def chart_references(info):
+    if info["kind"] == "graph":
+        for record in info["declarations"]:
+            fields = record["declaration"].split()
+            if len(fields) == 3 and fields[0] == "chart":
+                yield record["line"], fields[1], fields[2]
+
+
+def copy_source(source, target, info):
+    references = list(chart_references(info))
+    if not references:
+        shutil.copyfile(source, target)
+        return
+    lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
+    dependencies = target.parent / "charts"
+    dependencies.mkdir()
+    bundled = {}
+    for line, owner, path in references:
+        definition = (source.parent / path).resolve()
+        if definition not in bundled:
+            filename = f"{line}-{Path(path).name}"
+            shutil.copyfile(definition, dependencies / filename)
+            bundled[definition] = filename
+        lines[line - 1] = f"chart {owner} charts/{bundled[definition]}\n"
+    target.write_text("".join(lines), encoding="utf-8")
 
 
 def route_inventory(geometry):
@@ -71,6 +100,8 @@ def route_inventory(geometry):
 
 def brief(purpose=None, audience=None, kind=None, geometry=None, source=None, view=None):
     entries = catalogue()
+    if kind == "chart":
+        kind = source_selector(kind, source or {})
     if kind and kind not in entries:
         raise ValueError(f"Unknown diagram kind {kind!r}")
     selector = kind
@@ -98,7 +129,7 @@ def brief(purpose=None, audience=None, kind=None, geometry=None, source=None, vi
         data["review_selector"] = selector
         data["review_command"] = f"crexx-diagram guide review {selector}"
         data["selection_questions"] = [entries[selector]["distinguish"]]
-        if kind in ("strategy", "timing"):
+        if kind in ("strategy", "timing", "chart"):
             data["route_questions"] = []
         data["reading_questions"] = (source or {}).get("reading_questions", entries[selector]["questions"])
     else:
@@ -123,8 +154,8 @@ def brief(purpose=None, audience=None, kind=None, geometry=None, source=None, vi
         data["reading_questions"] = list(dict.fromkeys([scope["primary_question"], scope["competing_question"], *questions]))
         for record in data.get("source_evidence", []):
             fields = record["declaration"].split(maxsplit=2)
-            if len(fields) > 1 and fields[0] == "system":
-                scope["system"] = fields[1]
+            if kind in FOCUS and len(fields) > 1 and fields[0] == FOCUS[kind][0]:
+                scope[FOCUS[kind][1]] = fields[1]
                 break
         data["c4"] = rendered_scope(geometry, kind, scope, infer_system=not source) if geometry is not None else scope
     return data
@@ -137,6 +168,8 @@ def renderer(kind):
         return "object_example", "objects", "RXDIAGRAM_OBJECTS_OK"
     if kind == "sequence":
         return "sequence_example", "sequence", "RXDIAGRAM_SEQUENCE_OK"
+    if kind == "chart":
+        return "chart", "diagram", "RXDIAGRAM_CHART_OK"
     if kind in BUSINESS_VIEWS:
         return "business", "diagram", "RXDIAGRAM_BUSINESS_OK"
     if kind in C4_VIEWS:
@@ -147,7 +180,7 @@ def renderer(kind):
 
 def check_syntax(source, *, kind=None, rxvm=None, images=None):
     vm = runtime_path(rxvm, "DIAGRAM_RXVM")
-    if kind in C4_VIEWS:
+    if kind == "chart" or kind in C4_VIEWS:
         program, _stem, marker = renderer(kind)
     else:
         program, marker = "diagram_check", "RXDIAGRAM_SYNTAX_OK"
@@ -165,10 +198,14 @@ def check_syntax(source, *, kind=None, rxvm=None, images=None):
 
 def check_source(source):
     try:
-        kind = source_info(source)["kind"]
+        info = source_info(source)
     except (OSError, ValueError):
-        kind = None  # Get the syntax diagnostic from Level L.
-    return check_syntax(source, kind=kind)
+        return check_syntax(source)  # Get the syntax diagnostic from Level L.
+    if any(chart_references(info)):
+        with TemporaryDirectory() as scratch:
+            render(source, Path(scratch) / "check")
+        return {"source": str(source), "syntax": "valid"}
+    return check_syntax(source, kind=info["kind"])
 
 
 def render(source, output, *, purpose=None, audience=None, view=None, rxvm=None, images=None):
@@ -205,17 +242,21 @@ def render(source, output, *, purpose=None, audience=None, view=None, rxvm=None,
             source_name = "source" + {"object": ".objects", "sequence": ".sequence"}.get(kind, ".uml")
         else:
             source_name = "source.diagram"
-        shutil.copyfile(source, dest / source_name)
+        copy_source(source, dest / source_name, info)
         context = brief(purpose or info.get("purpose"), audience or info.get("audience"), kind, geometry, info, view)
         write_json(dest / "brief.json", context)
         profile = read_json(image.parent / "profiles/reading-graph.json")
         task = " ".join(filter(None, (context["purpose"], *context["reading_questions"])))
         profile.update(id=f"uml-{kind}" if kind in VIEWS else f"reading-{kind}",
                        notation=kind, task=task, path=[])
+        if kind == "chart" or any(chart_references(info)):
+            _, _, width, height = geometry["bounds"]
+            viewport = profile["viewport"]
+            viewport["height_px"] = min(4096, max(viewport["height_px"], ceil(height * viewport["width_px"] / width)))
         if context["review_selector"] != kind:
             profile["review_selector"] = context["review_selector"]
         if kind in C4_VIEWS:
-            profile["c4"] = {key: context["c4"][key] for key in ("system", "primary_question", "competing_question")}
+            profile["c4"] = {key: context["c4"][key] for key in profile_fields(kind)}
         if any(record["declaration"].split() == ["layout", "auto"] for record in info["declarations"]):
             profile["source_layout"] = "auto"
         if kind == "archimate":
@@ -239,7 +280,7 @@ def validate_intent(intent, objective, geometry=None):
     for key in ("purpose", "rationale", "kind", "audience"):
         if key in intent and not text(intent[key], key).strip():
             raise ValueError(f"Blank intent {key}")
-    if "kind" in intent and intent["kind"] not in {*ALL_VIEWS, "graph"}:
+    if "kind" in intent and intent["kind"] not in SOURCE_KINDS:
         raise ValueError("Unknown view in intent")
     path = intent["priority_path"]
     if not isinstance(path, list) or not path or any(not isinstance(k, str) or not k for k in path):

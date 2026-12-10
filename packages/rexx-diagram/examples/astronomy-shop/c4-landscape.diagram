@@ -1,0 +1,20 @@
+diagram 1 c4-landscape
+// Purpose: Distinguish orders entering the Shop from telemetry leaving it.
+// Question: Who exercises the storefront, and which system receives its telemetry?
+// Question: Which person consults the observability system?
+person shopper 0 0 Shopper
+description shopper Buys telescopes
+system shop 310 0 Astronomy Shop
+description shop Runs web checkout
+system load 0 184 Load Generator
+description load Simulates shoppers
+system observe 310 368 Observability stack
+description observe Collects demo telemetry
+person operator 0 368 Operator
+description operator Investigates traces
+relationship buy shopper east shop west Places orders
+relationship exercise load east shop south@22 Runs test orders
+route exercise elbow horizontal
+relationship export shop south@88 observe north@88 Exports telemetry
+caption-offset export -67 95
+relationship trace operator east observe west Inspects traces

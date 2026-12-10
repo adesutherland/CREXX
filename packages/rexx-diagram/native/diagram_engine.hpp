@@ -53,6 +53,13 @@ struct NodeText {
     std::string id, text, align, style;
     Point anchor;
 };
+struct NodeMark {
+    std::string id, kind, label, unit, fill, stroke;
+    double value;
+    std::optional<double> share;
+    Point anchor;
+    std::vector<PathCommand> outline;
+};
 enum class PortSide { West, East, North, South };
 struct Port {
     std::string id;
@@ -71,6 +78,7 @@ struct Node {
     std::shared_ptr<const NodeDrawing> drawing{};
     std::vector<Port> ports{{"west", PortSide::West, 0.5}, {"east", PortSide::East, 0.5}};
     std::vector<NodeText> texts{};
+    std::vector<NodeMark> marks{};
     unsigned pin_mask() const noexcept { return pinned ? 3u : axis_pins; }
 };
 struct Container {
@@ -196,6 +204,7 @@ struct Document {
     void set_node_drawing(const std::string &id, std::string shape, std::string_view outline,
         std::string_view detail, std::string fill, std::string stroke);
     void add_node_text(const std::string &owner, NodeText run);
+    void add_node_mark(const std::string &owner, NodeMark mark, std::string_view outline);
     void add_container(std::string id, std::string label, double padding);
     void set_container_extent(const std::string &id, Point origin, double width, double height);
     void add_port(const std::string &owner, std::string name, std::string_view side, double fraction);

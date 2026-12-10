@@ -75,12 +75,28 @@ VIEWS = {
 }
 
 
+CHART_VIEWS = {
+    "chart-pie": View("Pie chart", "Chart", "Show how categories contribute to one positive total.",
+                      "Does the reader need a share of a whole?",
+                      ("Which category accounts for the largest share?",
+                       "What share and value does a second category represent?")),
+    "chart-bar": View("Bar chart", "Chart", "Compare quantities across named categories on a common scale.",
+                      "Does the reader need to compare magnitudes across categories?",
+                      ("Which category has the highest value?",
+                       "What is the difference between two categories in the plotted unit?")),
+    "chart-line": View("Line chart", "Chart", "Follow a single measured series through ordered observations.",
+                       "Does the order of observations carry the answer?",
+                       ("Where does the series peak?", "Between which observations does it fall?")),
+}
+
+
 SELECTION = (
     "What decision will the reader make, and what evidence must the drawing make visible?",
     "Does the answer depend on types, concrete instances, internal parts, software boundaries, hosts or modelling vocabulary?",
     "Is the reader following an actor's goal, a workflow, one object's lifecycle or a collaboration?",
     "Does the decision turn on an operational handoff, reporting authority, calendar dates, strategy, or an enterprise service?",
     "Does the reader need a software system in its surroundings, or the applications and data stores inside it?",
+    "Is the reader comparing shares of a whole, quantities across categories, or change through ordered observations?",
     "For a collaboration, do message order, participant links, flow between interactions or elapsed time carry the answer?",
 )
 
@@ -111,7 +127,23 @@ C4_VIEWS = {
                          ("Which application performs the work and which application or data store does it depend on?",
                           "Which relationship carries a different responsibility across the system boundary?",
                           "Which software system does this detail open?")),
+    "c4-component": View("C4 component", "C4", "Open one container to find the components that implement a responsibility.",
+                         "Which collaborating parts sit inside the application?",
+                         ("Which component owns the work?", "Which dependency lies outside the container?", "Which component should a maintainer open next?")),
+    "c4-code": View("C4 code", "C4", "Trace a component through named implementation symbols.",
+                    "Does the reader need actual methods, functions or types to find the implementation?",
+                    ("Which symbol is the entry point?", "Which call or type implements the next step?", "Where does a competing path branch?")),
+    "c4-landscape": View("C4 system landscape", "C4", "See how several software systems serve people across a landscape.",
+                         "Does the reader need a peer system's role as well as the system of interest?",
+                         ("Which systems exchange information?", "Who initiates the main interaction?", "Which relationship serves another purpose?")),
+    "c4-dynamic": View("C4 dynamic", "C4", "Follow numbered interactions for one scenario across the architecture.",
+                       "Does the order of calls or events change the answer?",
+                       ("What starts the scenario?", "Which participant receives the next numbered interaction?", "What is the final selected effect?")),
+    "c4-deployment": View("C4 deployment", "C4", "Locate running instances of logical software on named deployment nodes.",
+                          "Does the reader need to know where a particular instance runs?",
+                          ("Which host runs the selected instance?", "What logical application does it realise?", "Which connection crosses a host boundary?")),
 }
 
 
 ALL_VIEWS = {**VIEWS, **BUSINESS_VIEWS, **C4_VIEWS}
+SOURCE_KINDS = {*ALL_VIEWS, "graph", "chart"}

@@ -1,0 +1,11 @@
+diagram 1 chart
+// Purpose: Compare the number of fictional checkout test cases across scenarios.
+// Audience: Someone reviewing the example checkout test data.
+// Question: Which scenario has the most test cases?
+// Question: How many more cases cover payment than shipping?
+chart scenarios bar Example checkout cases
+unit cases
+datum payment 24 Payment
+datum shipping 16 Shipping
+datum catalogue 12 Catalogue
+datum cart 8 Cart

@@ -114,7 +114,7 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     set(_diagram_module_commands)
     # Compile serially within the private import root so each reader sees the
     # completed syntax adapter and its other dependencies.
-    foreach(_module diagram_shapes diagram_syntax diagram_text diagram_sequence diagram_positioners
+    foreach(_module diagram_shapes diagram_syntax diagram_chart diagram_text diagram_sequence diagram_positioners
             diagram_behavior_shapes diagram_lanes diagram_uml_structure diagram_uml_behavior
             diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business diagram_c4)
         set(_source "${CMAKE_CURRENT_SOURCE_DIR}/rexx/${_module}.crexx")
@@ -155,11 +155,13 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         DESTINATION share/crexx/diagram/tests COMPONENT rexx-diagram)
     install(DIRECTORY examples/business/ DESTINATION share/crexx/diagram/examples/business
         COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.diagram")
-    install(FILES examples/astronomy-shop/c4-context.diagram examples/astronomy-shop/c4-container.diagram
-        DESTINATION share/crexx/diagram/examples/astronomy-shop COMPONENT rexx-diagram)
+    install(DIRECTORY examples/astronomy-shop/ DESTINATION share/crexx/diagram/examples/astronomy-shop
+        COMPONENT rexx-diagram FILES_MATCHING PATTERN "c4-*.diagram" PATTERN "charts" EXCLUDE)
+    install(DIRECTORY examples/astronomy-shop/charts/ DESTINATION share/crexx/diagram/examples/astronomy-shop/charts
+        COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.diagram")
     install(FILES examples/rexx/business.crexx examples/rexx/uml_structure.crexx examples/rexx/uml_behavior.crexx
         examples/rexx/uml_objects.crexx examples/rexx/object_example.crexx examples/rexx/sequence_example.crexx
-        examples/rexx/c4.crexx
+        examples/rexx/c4.crexx examples/rexx/chart.crexx
         DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)
     install(DIRECTORY examples/uml/ DESTINATION share/crexx/diagram/examples/uml
         COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.uml" PATTERN "*.sequence" PATTERN "*.objects" PATTERN "*.md")
@@ -200,9 +202,15 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     add_custom_target(rexx_diagram_c4
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_c4.py"
             "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram" --output "${CMAKE_CURRENT_BINARY_DIR}/slice/astronomy-shop-c4"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/examples/astronomy-shop/c4.html"
-            "${CMAKE_CURRENT_BINARY_DIR}/slice/astronomy-shop-c4/index.html"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/examples/astronomy_gallery.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/slice/astronomy-shop-c4"
         DEPENDS rexx_diagram_tools VERBATIM)
+    add_custom_target(rexx_diagram_palette
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_charts.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram" --output "${CMAKE_CURRENT_BINARY_DIR}/slice/astronomy-shop-c4"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/examples/astronomy_gallery.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/slice/astronomy-shop-c4" --charts
+        DEPENDS rexx_diagram_c4 VERBATIM)
     add_custom_target(rexx_diagram_connectors
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graph_connectors.py"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graph_connector_authoring.py"

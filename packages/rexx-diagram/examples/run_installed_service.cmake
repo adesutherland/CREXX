@@ -16,7 +16,7 @@ file(MAKE_DIRECTORY "${imports}")
 foreach(module library classlib rxfnsg rxfnsl rxcexits)
     configure_file("${tools}/${module}.rxbin" "${imports}/${module}.rxbin" COPYONLY)
 endforeach()
-foreach(module diagram_shapes diagram_text diagram_syntax diagram_grammar)
+foreach(module diagram_shapes diagram_chart diagram_text diagram_syntax diagram_grammar)
     configure_file("${prefix}/bin/${module}.rxbin" "${imports}/${module}.rxbin" COPYONLY)
 endforeach()
 configure_file("${providers}/rxdiagram.rxplugin" "${imports}/rxdiagram.rxplugin" COPYONLY)
@@ -45,7 +45,7 @@ compile(service_shapes "${imports}/service_shapes")
 compile(service_authoring "${program}")
 run("Service link" "${tools}/rxlink" -o "${program}-linked" "${program}"
     "${imports}/library" "${imports}/classlib" "${imports}/rxfnsg" "${imports}/rxfnsl"
-    "${imports}/diagram_shapes" "${imports}/diagram_text" "${imports}/diagram_syntax"
+    "${imports}/diagram_shapes" "${imports}/diagram_chart" "${imports}/diagram_text" "${imports}/diagram_syntax"
     "${imports}/diagram_grammar" "${imports}/service_shapes")
 run("Service run" "${CMAKE_COMMAND}" -E env --unset=CREXX_PROVIDER_PATH
     "${tools}/rxvm" --provider-path "${providers}" "${program}-linked" -a "${output_root}")

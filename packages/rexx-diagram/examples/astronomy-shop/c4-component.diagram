@@ -1,0 +1,25 @@
+diagram 1 c4-component
+// Purpose: Open Checkout to locate the code that takes an order and publishes its result.
+// Question: Which part of Checkout accepts orders and which part publishes the completed result?
+// Question: Which component calculates prices, and where are the published events stored?
+focus-container checkout Checkout
+component handler 0 0 Order handler
+technology handler Go
+description handler Coordinates PlaceOrder
+component money 310 0 Money arithmetic
+technology money Go package
+description money Adds and scales prices
+component publisher 0 185 Order publisher
+technology publisher Go
+description publisher Encodes order events
+data-store kafka 0 405 Kafka
+technology kafka Apache Kafka
+description kafka Stores order events
+inside handler checkout
+inside money checkout
+inside publisher checkout
+relationship price handler east money west Totals prices
+relationship dispatch handler south publisher north Hands off result
+caption-offset dispatch 70 2
+relationship emit publisher south@82 kafka north@82 Publishes order
+caption-offset emit 70 0

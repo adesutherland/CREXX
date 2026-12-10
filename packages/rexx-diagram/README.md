@@ -6,8 +6,9 @@ views. The UML gallery contains fourteen editable library-lending views. Each vi
 has a reader, a purpose and three questions to answer from the drawing.
 The [diagram source reference](examples/authoring.md) covers Service graphs,
 all UML views and how the readers work. The
-[C4 system context and container pair](#reading-the-astronomy-shop-c4-views)
-follows checkout from the storefront into the applications that fulfil an order. The
+[Astronomy Shop gallery](#reading-the-astronomy-shop-c4-views) follows
+checkout through all seven C4 views and shows Rexx pie, bar and line charts
+both standalone and embedded in a generic graph. The
 [UML review guide](#choosing-and-reading-a-uml-diagram) includes the gallery
 build and commands. The Stage 6 visual corpus covers
 Service and the cache-miss sequence. The installed Service example runs
@@ -49,7 +50,7 @@ for tracing and documentation appearance in both blind comparisons.
 
 **Approved roadmap.** Complete the palette first, then revisit the authoring
 language, the inspector and LLM editing loop, and output targets. STEP09
-starts with the Astronomy Shop system context and container views. The
+covers all seven Astronomy Shop C4 views and three reusable chart forms. The
 acceptance table and numbered steps below track delivery.
 
 ### STEP09 · C4 views and reusable charts
@@ -119,15 +120,30 @@ The examples follow the upstream [test client](https://github.com/open-telemetry
 [frontend order handler](https://github.com/open-telemetry/opentelemetry-demo/blob/449b6a4a4761e71848a6e70230a30022c48c7d09/src/frontend/pages/api/checkout.ts)
 and [Checkout implementation](https://github.com/open-telemetry/opentelemetry-demo/blob/449b6a4a4761e71848a6e70230a30022c48c7d09/src/checkout/main.go).
 
-From the package directory, build the checked gallery and open
-`cmake-build-debug/slice/astronomy-shop-c4/index.html`. Each view displays
-at 640 CSS pixels. The public tool also provides source syntax, the editable
-example and reading guidance for either kind.
+Continue from Checkout into the [component view](examples/astronomy-shop/c4-component.diagram)
+and the [Go methods](examples/astronomy-shop/c4-code.diagram) of its order handler.
+Those components group responsibilities within the Checkout process. The
+[system landscape](examples/astronomy-shop/c4-landscape.diagram) places the
+Shop alongside its test and observability systems. The [dynamic view](examples/astronomy-shop/c4-dynamic.diagram)
+orders selected calls on a successful checkout. The [deployment view](examples/astronomy-shop/c4-deployment.diagram)
+shows which Docker container hosts each process in the [upstream Compose configuration](https://github.com/open-telemetry/opentelemetry-demo/blob/449b6a4a4761e71848a6e70230a30022c48c7d09/compose.yaml).
+
+The inspector identifies the focus of each drill-down, ordered interactions
+and physical-to-logical mappings. Its C4 route check names any unrelated card
+that hides part of an arrow so the author can try another attachment.
+The [chart examples](examples/authoring.md#reusable-charts) use fictional
+checkout test data. Each datum has a stable ID and can be inspected after the
+chart is embedded in a larger graph or moved with a parent frame.
+
+From the package directory, build the palette and open
+`cmake-build-debug/slice/astronomy-shop-c4/palette.html`. The C4-only target
+`rexx_diagram_c4` produces `index.html` in the same folder. Each figure is
+shown at 640 CSS pixels with links to source and assessment.
 
 ```sh
-cmake --build cmake-build-debug --target rexx_diagram_c4
-cmake-build-debug/bin/crexx-diagram guide syntax c4-context
-cmake-build-debug/bin/crexx-diagram guide review c4-container
+cmake --build cmake-build-debug --target rexx_diagram_palette
+cmake-build-debug/bin/crexx-diagram guide syntax c4-deployment
+cmake-build-debug/bin/crexx-diagram guide review chart-pie
 ```
 
 ## Staged approach: RXPA first
@@ -1930,8 +1946,8 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC30 | Done (local slice) | The ordinary inspector surfaces the stagger between comparable terminal providers in the journey’s chosen diagram. The designer receives the warning without guide input, renders an alternative and explains its choice at 640 CSS pixels. Independent fixtures distinguish a translated pair of matching branches from unrelated levels. |
 | AC31 | Done (local slice) | From the reader’s purpose an agent can discover and select any supported view, retrieve its own composition and polish guidance, and receive consistent advice from the ordinary inspector. Replay a same-width visual comparison for every concrete catalogue choice, including swimlanes, each strategy template and both example enterprise projections. Preserve the question and the facts, explain which proof the reviewer chose and why, and check that proposed edits respect positions that encode meaning. |
 | AC32 | Done (local slice) | At publication width the graph assessment groups crowded ports and sustained close tracks, verifies intentional directed trunks and flags avoidable facing-port detours. Compare an explicit trunk with independent evenly spaced tracks on the original Shop overview, preserve its relationships and record a fresh designer’s choice and independent trace. |
-| AC33 | Open | Each of the four core and three supporting C4 views is discoverable, authorable through Level L and renderable through the public tool. Check the scope and relationships at each level, dynamic interaction order and deployment instance placement. At 640 px a reader can find Checkout in the overview and follow it into a matching source-backed detail. |
-| AC34 | Open | Render the same pie, bar and line chart definitions standalone and embedded in a generic graph. Check values, labels, units and IDs against fixture data, including pie shares and rejection of negative slices or a zero total. Move a parent containing a chart and verify child movement, connector clearance and inspection of an individual data mark. |
+| AC33 | Done (local slice) | Each of the four core and three supporting C4 views is discoverable, authorable through Level L and renderable through the public tool. Check the scope and relationships at each level, dynamic interaction order and deployment instance placement. At 640 px a reader can find Checkout in the overview and follow it into a matching source-backed detail. |
+| AC34 | Done (local slice) | Render the same pie, bar and line chart definitions standalone and embedded in a generic graph. Check values, labels, units and IDs against fixture data, including pie shares and rejection of negative slices or a zero total. Move a parent containing a chart and verify child movement, connector clearance and inspection of an individual data mark. |
 | AC35 | Open | Two diagram files select different subsets of one shared model. Change a shared fact once and see it in both views. Expand a container, trace a projected relationship to its member IDs and verify that a local placement edit affects only its view. Diagnose missing references, duplicate IDs, missing or cyclic includes and containment cycles at their source locations. |
 | AC36 | Open | A fresh agent can choose a view and its depth, inspect it, write back a targeted edit and replay it from source. Compare at equal width, verify the intended model or view diff and recover the previous version after a rejected edit. An independent reader checks the primary and competing paths. |
 | AC37 | Open | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
@@ -2236,7 +2252,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
      pairs at documentation width and expose the decisions in a gallery.
    - **STEP08.18 — Done (local slice) (AC32).** Expose connector groups and their member IDs, clear ink gaps, run lengths and edit choices through ordinary assessment and hints. Author shared versus separated fan-out through the public graph workflow. Exempt only verified shared ink. Exercise false connectivity, independent tracks, short joins, publication scale and a simple detour before the Shop trial.
 
-9. **STEP09 — In progress (AC33–AC34).** Start
+9. **STEP09 — Done (local slice) (AC33–AC34).** Start
    with a C4 system context and container pair, then add component and code
    drill-downs and the three supporting views. Start chart support with one
    pie object used standalone and embedded, then exercise the same contract
@@ -2248,6 +2264,16 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
      named application inside the same Shop boundary at container level.
      Check scope errors, relationship identity and direction, both renders at
      640 px, and whether a reader given only the pictures can follow the handoff.
+   - **STEP09.2 — Done (local slice), remaining C4 views (AC33).** Follow Checkout into its components
+     and Go code, then show the landscape, the order of interactions on a
+     successful checkout and the deployment of named instances. Verify source
+     identities, boundary membership, interaction numbers and instance mappings.
+   - **STEP09.3 — Done (local slice), chart objects (AC34).** Author pie, bar and line figures in Rexx,
+     then place those same definitions in a generic diagram. Verify the marks,
+     quantities, bounds, error cases and a container move with connector rerouting.
+   - **STEP09.4 — Done (local slice), palette reading (AC33–AC34).** Publish at 640 px, inspect each
+     view for its reader's question and have an independent reader trace the
+     architecture and interpret the charts.
 10. **STEP10 — Planned DSL and shared-model revision (AC35).** Use STEP09
     examples to settle model ownership, containment, includes and projections.
     Review syntax and migration examples before changing the common grammar.

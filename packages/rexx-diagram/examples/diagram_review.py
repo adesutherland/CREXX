@@ -4,7 +4,7 @@ from functools import cache
 import json
 from pathlib import Path
 
-from uml_views import ALL_VIEWS, BUSINESS_VIEWS, C4_VIEWS, View
+from uml_views import ALL_VIEWS, BUSINESS_VIEWS, C4_VIEWS, CHART_VIEWS, View
 
 
 GRAPH = View("Routed graph", "Graph", "Trace directed dependencies or transfers between named ports.",
@@ -44,6 +44,7 @@ def catalogue():
                 entries[f"strategy-{template}"] = {
                     "source_kind": kind, **framework.describe(), "template": template,
                 }
+    entries.update({selector: {"source_kind": "chart", **view.describe()} for selector, view in CHART_VIEWS.items()})
     return entries
 
 
@@ -58,7 +59,9 @@ def review_for(selector):
     if entry is None:
         raise ValueError(f"Unknown diagram kind {selector!r}. Run crexx-diagram guide kinds for supported kinds.")
     kind = entry["source_kind"]
-    if kind in C4_VIEWS:
+    if kind == "chart":
+        family = "chart"
+    elif kind in C4_VIEWS:
         family = "c4"
     elif kind in BUSINESS_VIEWS or selector == "swimlane":
         family = "business"
@@ -71,6 +74,12 @@ def review_for(selector):
 
 def source_selector(kind, source):
     """Identify the authoring variant in the existing source declaration inventory."""
+    if kind == "chart":
+        for record in source.get("declarations", []):
+            fields = record["declaration"].split(maxsplit=3)
+            if len(fields) == 4 and fields[0] == "chart" and f"chart-{fields[2]}" in CHART_VIEWS:
+                return f"chart-{fields[2]}"
+        raise ValueError("Expected a chart declaration with kind pie, bar or line")
     if kind in ("activity", "strategy"):
         for record in source.get("declarations", []):
             fields = record["declaration"].split()
