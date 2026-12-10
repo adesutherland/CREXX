@@ -260,7 +260,7 @@ The serialized forms require RXBIN 007 feature bit
 `RXBIN007_FEATURE_FIXED_CALLS`. RXAS/RXLINK derive that bit from the emitted
 instruction stream, and readers reject a fixed-call opcode without it. See
 `docs/ai-context/RXAS_ASSEMBLER.md`,
-`docs/ai-context/RXBIN_007_SEMANTIC_GRAPH.md`, and
+`docs/ai-context/RXBIN_SEMANTIC_GRAPH.md`, and
 `docs/ai-context/RXVM_INTERPRETER.md` for the assembler, format, and runtime
 contracts.
 

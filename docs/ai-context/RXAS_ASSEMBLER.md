@@ -661,7 +661,7 @@ header offset `12..15` reserved zero with container `feature_flags` retired):
 signed integers use ZigZag variable integers, portable records replace native
 pool layouts, and the base sections are uncompressed. Earlier `007`/`006`
 containers are rejected. The container and semantic graph are specified in
-[RXBIN_007_SEMANTIC_GRAPH.md](RXBIN_007_SEMANTIC_GRAPH.md).
+[RXBIN_SEMANTIC_GRAPH.md](RXBIN_SEMANTIC_GRAPH.md).
 
 The fixed direct-call forms `call` (two-operand zero-argument form) and `call1`
 through `call4` name each caller argument register explicitly and work

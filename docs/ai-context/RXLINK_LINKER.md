@@ -98,7 +98,7 @@ retired; runtime capability ownership lives in the executing VM profile via
 `rxvmcaps.h`). Earlier `007`/`006` inputs are rejected immediately at header
 validation rather than decoded through a compatibility path. The format and
 semantic graph design are in
-[RXBIN_007_SEMANTIC_GRAPH.md](RXBIN_007_SEMANTIC_GRAPH.md).
+[RXBIN_SEMANTIC_GRAPH.md](RXBIN_SEMANTIC_GRAPH.md).
 
 The 008 output is one fixed-width sectioned container with a module directory,
 module instruction ranges, shared constant/canonical metadata data, and one

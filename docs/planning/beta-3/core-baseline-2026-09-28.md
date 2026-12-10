@@ -49,7 +49,7 @@ and the later product-definition, catalogue, example and distribution work.
   overlapping sentinel work, and compiler/VM allocation repairs.
 - cREXX references: `docs/ai-context/CREXX_ARCHITECTURE.md` (import discovery),
   `RXVM_INTERPRETER.md`, `RXAS_ASSEMBLER.md`, `RXLINK_LINKER.md`,
-  `RXBIN_007_SEMANTIC_GRAPH.md`, `RXPP_PREPROCESSOR.md`, `CREXX_ASAN_TESTING.md`,
+  `RXBIN_SEMANTIC_GRAPH.md`, `RXPP_PREPROCESSOR.md`, `CREXX_ASAN_TESTING.md`,
   published `ports/single-threaded/README.md` and `CMS-TEXT.md`,
   `compiler/docs/levelc_classic_bifs.md`, and the current shared Classic BIF and
   RexxScript developer guides. Read the relevant authoring guide before Rexx edits.
