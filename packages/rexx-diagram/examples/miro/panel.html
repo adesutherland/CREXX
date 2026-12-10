@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>cREXX diagram review</title>
+  <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
+  <style>
+    :root { font: 14px/1.5 system-ui, sans-serif; color: #151832; background: white; }
+    body { margin: 0; padding: 12px 0; }
+    h1 { margin: 0; font-size: 1.4rem; }
+    p { margin: .6em 0; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+    button { padding: 8px 12px; border: 1px solid #d3d5e3; border-radius: 6px;
+      background: white; color: inherit; font: inherit; cursor: pointer; }
+    button.primary { background: #364bf0; border-color: #364bf0; color: white; }
+    button:disabled { opacity: .55; cursor: default; }
+    button:focus-visible { outline: 2px solid #151832; outline-offset: 2px; }
+    pre { max-height: 280px; overflow: auto; padding: 10px; background: #f3f4f8;
+      border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <h1>cREXX diagram review</h1>
+  <p id="scene">Loading the diagram…</p>
+  <p>Insert the diagram once. Move shapes or edit captions on the board, then collect a review report.</p>
+  <div class="actions">
+    <button id="insert" class="primary" disabled>Insert diagram</button>
+    <button id="review" disabled>Collect review</button>
+  </div>
+  <p id="status" role="status"></p>
+  <pre id="report" hidden></pre>
+  <button id="download" hidden>Download JSON</button>
+  <script type="module">
+    import {insertScene, reviewScene} from './board.mjs';
+
+    const board = window.miro?.board;
+    const insert = document.querySelector('#insert');
+    const review = document.querySelector('#review');
+    const sceneInfo = document.querySelector('#scene');
+    const status = document.querySelector('#status');
+    const report = document.querySelector('#report');
+    const download = document.querySelector('#download');
+
+    async function run(action, message) {
+      insert.disabled = true;
+      review.disabled = true;
+      report.hidden = true;
+      download.hidden = true;
+      status.textContent = message;
+      try {
+        await action();
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        insert.disabled = false;
+        review.disabled = false;
+      }
+    }
+
+    async function load() {
+      if (window.parent === window) {
+        throw new Error('Open this app from the toolbar on your Miro board.');
+      }
+      if (!board) throw new Error('The Miro Web SDK did not load.');
+      const response = await fetch('./scene.json', {cache: 'no-store'});
+      if (!response.ok) throw new Error(`Could not load scene.json (HTTP ${response.status}).`);
+      const scene = await response.json();
+      sceneInfo.textContent = `${scene.view} · ${scene.nodes.length} shapes · ${scene.edges.length} connectors`;
+      insert.disabled = false;
+      review.disabled = false;
+
+      insert.addEventListener('click', () => run(async () => {
+        const create = () => insertScene(board, scene);
+        const result = navigator.locks
+          ? await navigator.locks.request('crexx-diagram-insert', create)
+          : await create();
+        status.textContent = `Inserted ${result.nodes} shapes and ${result.edges} connectors.`;
+      }, 'Inserting the diagram…'));
+
+      review.addEventListener('click', () => run(async () => {
+        const result = await reviewScene(board, scene);
+        report.textContent = JSON.stringify(result, null, 2);
+        report.hidden = false;
+        download.hidden = false;
+        status.textContent = `${result.changes.length} proposed changes · ${result.issues.length} issues`;
+      }, 'Reading the board…'));
+    }
+
+    download.addEventListener('click', () => {
+      const url = URL.createObjectURL(new Blob([report.textContent + '\n'], {type: 'application/json'}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'miro-review.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+    load().catch(error => { sceneInfo.textContent = error.message; });
+  </script>
+</body>
+</html>

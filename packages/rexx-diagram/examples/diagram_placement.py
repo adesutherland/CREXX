@@ -518,11 +518,16 @@ def replay(placed, output, *, rxvm=None, replay_image=None):
 
 
 def source_with_positions(data, source, declaration, coordinates, keyword, identifier):
+    # Source decimal fields do not accept scientific notation.
+    values = {axis: format(Decimal(str(value)).normalize(), "f") for axis, value in coordinates.items()}
+    return source_with_fields(data, source, declaration, values, keyword, identifier)
+
+
+def source_with_fields(data, source, declaration, values, keyword, identifier):
+    """Replace serialized field values at Level L source spans, preserving surrounding text."""
     content = data.decode("utf-8")
     lines = content.split("\n")
     ending = "\r\n" if "\r\n" in content else "\n"
-    # Source decimal fields do not accept scientific notation.
-    values = {axis: format(Decimal(str(value)).normalize(), "f") for axis, value in coordinates.items()}
     span = None if declaration is None else (declaration.get("selection_source") or declaration.get("source"))
     if span is None or Path(span["path"]).resolve() != source:
         assignments = " ".join(f"{axis}={value}" for axis, value in values.items())

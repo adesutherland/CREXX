@@ -340,33 +340,59 @@ widths and two device pixel ratios and compares their IDs with the inspector.
 
 #### Editable Miro boards
 
-A board user should be able to move Order publisher, change its visible
-caption and follow its attached arrows. The Miro Web SDK can create native
-shapes with dimensions, text and position, then connect them by board item
-ID with captions and attachment positions. The first proposed board export
-maps the four Checkout boxes and three relationships to those items. Record
-the view ID, local mark ID and base revision in app metadata, and compare
-Miro's routing and font fit visually. An uploaded SVG is a single image.
-[Miro shapes and metadata](https://developers.miro.com/docs/websdk-reference-shape) ·
-[Connector API](https://developers.miro.com/docs/websdk-reference-connector) ·
-[Supported file formats](https://help.miro.com/hc/en-us/articles/360017731613-Supported-file-formats)
+The first editable export supports shared-model graph views drawn with plain
+rectangles and directed connectors. Each box becomes a Miro shape and each
+arrow attaches to two shape IDs at the measured fractional port positions.
+The app converts world points to Miro units at 4/3 dp per point. Miro controls
+font fit, caption placement and the route between attachments. For a bent path
+the app requests an elbowed connector. Frames, styled shapes, bundled routes
+and embedded charts need separate mappings. The exporter reports unsupported
+content before writing the bundle.
 
-Board editing can stand alone. For an optional return trip, compare board
-items with their export baseline and present a diff. A move can propose a
-view pin and a caption change can propose a local label override. Use
-`view-edit` to check the base revision, validate the proposed view and redraw
-it before acceptance. A copied item can carry copied app metadata, so check
-the board item ID as well. A reconnected arrow, a deleted component or a new
-chart value needs an explicit model or data edit. For the first chart export,
-preserve each chart as one movable graphic with its data in Rexx. Editing a
-bar's height would need a separate chart-data contract.
+From the package directory, reuse the Checkout drawing above and serve just
+its exported app directory. The included `app-manifest.yaml` supplies the
+local URL and the two board scopes for registration in a Miro developer team.
+Open the registered app from the toolbar on a disposable board, select
+**Insert diagram**, then move a shape or edit the caption of an attached arrow.
+[Miro Web SDK setup](https://developers.miro.com/docs/build-your-first-hello-world-app) ·
+[App manifest](https://developers.miro.com/docs/app-manifest)
 
-For teams that only want a board copy, Miro also documents an editable
-one-way import through VSDX on eligible plans. Native item identities make
-the SDK route a better candidate for a later source round trip. The first
-live proof should move one Checkout box and relabel one connector, then
-check attachment, identity and the proposed DSL diff.
-[Miro diagram import](https://help.miro.com/hc/en-us/articles/11842913643538-Import-Draw-io-diagrams-to-Miro)
+```sh
+"$tool" miro-export "$work/checkout" "$work/miro-app"
+python3 -m http.server 4173 --bind localhost --directory "$work/miro-app"
+```
+
+Select **Collect review** and **Download JSON**. The app compares the seven
+original Miro item IDs in Checkout with their creation baselines and detects
+copied metadata, missing originals, reconnected arrows and unsupported edits.
+The report contains drawing-relative movements in world points and plain-text
+caption changes. Run the following commands with the original view, the placed
+file used for export, and the downloaded review. The first command writes a
+new candidate and prints its diff. Run the second only after accepting that diff.
+
+```sh
+view=examples/astronomy-shop/shared/checkout-paths-revised.diagram
+"$tool" miro-propose "$view" "$work/checkout/diagram.placed" miro-review.json "$work/candidate.diagram"
+"$tool" view-edit "$view" "$work/checkout/diagram.placed" "$work/candidate.diagram"
+"$tool" draw "$view" "$work/revised"
+```
+
+A move pins the axes that changed. A caption edit updates the visible item's
+explicit local `show` declaration. Both operations preserve the shared facts
+and all other authored text. A stale drawing or any unresolved board issue
+blocks the proposal. For a visual check, read the caption *and* trace both
+ends of the line. Moving Order publisher toward Kafka shortens the space for
+“Publishes order event”. Moving Kafka farther right gives the caption room.
+
+Use one insertion per board and app and one editor to perform the insertion.
+Miro's metadata API has no atomic multi-client reservation. An interrupted
+insertion reports partial state and blocks another insert on the same board.
+The first mapping covers movements and plain captions on original items.
+Changing a relationship endpoint, editing chart data or promoting a local
+rename into the shared model requires a separate decision. The local
+`rexx_diagram_miro` target exercises the CLI, an SDK stand-in and a real DSL
+redraw. A registered-app trial additionally exercises Miro's own normalization,
+item IDs and permissions.
 
 ## Reading the Astronomy Shop C4 views
 
@@ -2573,12 +2599,18 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       The PDF font check compares the chart heading's visible width and ink
       density with SVG at 640 px. It also checks text extraction, vector
       artwork and the 480-point page.
-    - **STEP12.2 · Editable board feasibility documented, live proof pending.** Assess how Miro shapes,
-      connectors and chart marks could retain model and view identity. Decide
-      the initial board mapping before testing a live integration.
-    - **STEP12.3 · Board changes back to source.** Decide which edits can
-      become reviewable local view overrides and how to handle stale revisions,
-      copied items and edits to shared facts before implementing import.
+    - **STEP12.2 · Editable Miro graph export implemented.** Export resolved
+      rectangles and directed connectors with their attachment fractions and
+      captions. Check original item identities, moves and label edits in the
+      local SDK contract. Native Checkout editing has been exercised on a real
+      board. The registered app's insertion and metadata readback on a developer
+      team remain open.
+    - **STEP12.3 · Board changes back to source, first slice implemented.**
+      Translate moves and plain captions into a revision-bound view candidate.
+      Review the diff, accept it with `view-edit` and redraw. Check that imports
+      retain their original bytes and that stale, copied and reconnected items
+      cannot silently change a view. Chart data, structural edits and shared
+      model changes remain open.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

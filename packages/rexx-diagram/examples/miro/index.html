@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>cREXX diagram for Miro</title>
+  <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
+</head>
+<body>
+  <p>Open this app from the toolbar on your Miro board.</p>
+  <script type="module">
+    const board = window.miro?.board;
+    if (board && window.parent !== window) {
+      board.ui.on('icon:click', async () => {
+        try {
+          await board.ui.openPanel({url: './panel.html'});
+        } catch (error) {
+          await board.notifications.showError(`Could not open the cREXX panel. ${error.message}`);
+        }
+      });
+    }
+  </script>
+</body>
+</html>

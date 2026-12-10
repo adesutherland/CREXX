@@ -179,10 +179,11 @@ def read_chart_marks(owner, group, box):
 class Drawing:
     """Validate the native pair once and retain its world-space marks."""
 
-    def __init__(self, svg, geometry, *, svg_root=None):
+    def __init__(self, svg, geometry, *, svg_root=None, geometry_model=None):
         self.inputs = (Path(svg), Path(geometry))
         try:
-            model = json.loads(self.inputs[1].read_text(encoding="utf-8"))
+            model = (json.loads(self.inputs[1].read_text(encoding="utf-8"))
+                     if geometry_model is None else geometry_model)
             self.svg = ET.parse(self.inputs[0]).getroot() if svg_root is None else svg_root
         except (UnicodeError, json.JSONDecodeError, ET.ParseError) as error:
             raise InspectionError(f"Could not read diagram artifacts: {error}") from error
