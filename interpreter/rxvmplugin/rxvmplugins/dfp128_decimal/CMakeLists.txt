@@ -30,13 +30,13 @@ set_target_properties(dfp128_decimal_dynamic PROPERTIES OUTPUT_NAME dfp128_decim
 
 add_static_rxvmplugin_target(dfp128_decimal_manual ${_dfp128_sources})
 target_include_directories(dfp128_decimal_manual PRIVATE ${_dfp128_inc})
-target_link_libraries(dfp128_decimal_manual decnumber ${CREXX_MATH_LIBRARY})
+target_link_libraries(dfp128_decimal_manual rxvmplugin decnumber ${CREXX_MATH_LIBRARY})
 target_compile_definitions(dfp128_decimal_manual PRIVATE MANUAL_PLUGIN_LINK)
 
 add_executable(dfp128_decimal_tests dfp128_decimal_tests.c)
 set_target_properties(dfp128_decimal_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(dfp128_decimal_tests PRIVATE ${_dfp128_inc})
-target_link_libraries(dfp128_decimal_tests rxvmplugin dfp128_decimal_manual decnumber ${CREXX_MATH_LIBRARY})
+target_link_libraries(dfp128_decimal_tests dfp128_decimal_manual)
 
 enable_testing()
 

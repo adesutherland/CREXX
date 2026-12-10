@@ -22,13 +22,13 @@ set_target_properties(bcd370_decimal_dynamic PROPERTIES OUTPUT_NAME bcd370_decim
 
 add_static_rxvmplugin_target(bcd370_decimal_manual bcd370_decimal.c)
 target_include_directories(bcd370_decimal_manual PRIVATE ${_bcd370_inc})
-target_link_libraries(bcd370_decimal_manual decnumber ${CREXX_MATH_LIBRARY})
+target_link_libraries(bcd370_decimal_manual rxvmplugin decnumber ${CREXX_MATH_LIBRARY})
 target_compile_definitions(bcd370_decimal_manual PRIVATE MANUAL_PLUGIN_LINK)
 
 add_executable(bcd370_decimal_tests bcd370_decimal_tests.c)
 set_target_properties(bcd370_decimal_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(bcd370_decimal_tests PRIVATE ${_bcd370_inc})
-target_link_libraries(bcd370_decimal_tests rxvmplugin bcd370_decimal_manual decnumber ${CREXX_MATH_LIBRARY})
+target_link_libraries(bcd370_decimal_tests bcd370_decimal_manual)
 
 enable_testing()
 
