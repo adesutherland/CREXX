@@ -1701,7 +1701,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
     binary_aliases = rxda_collect_binary_aliases(pgm, source, jump_tables,first,last);
 
     /* Pass 1b - Print Constant Pool and add Proc entry flags to the code listing */
-    fprintf(stream, "* CONSTANT POOL - Size 0x%lx.  ", pgm->const_size);
+    fprintf(stream, "* CONSTANT POOL - Size 0x%zx.  ", pgm->const_size);
     if (print_all_constant_pool) fprintf(stream, "Dump of all entries (option -p used):\n\n");
     else fprintf(stream, "Dump of EXPOSED entries only (option -p not used):\n\n");
 
@@ -1712,15 +1712,15 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
             switch(entry->type) {
                 case STRING_CONST:
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, i);
-                    fprintf(stream, "* 0x%.6lx STRING %s\n", i, line_buffer);
+                    fprintf(stream, "* 0x%.6zx STRING %s\n", i, line_buffer);
                     break;
                 case DECIMAL_CONST:
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, i);
-                    fprintf(stream, "* 0x%.6lx DECIMAL %s\n", i, line_buffer);
+                    fprintf(stream, "* 0x%.6zx DECIMAL %s\n", i, line_buffer);
                     break;
                 case FLOAT_CONST:
                     format_float_literal(line_buffer, MAX_LINE_SIZE, ((float_constant *)entry)->double_value);
-                    fprintf(stream, "* 0x%.6lx FLOAT %s\n", i, line_buffer);
+                    fprintf(stream, "* 0x%.6zx FLOAT %s\n", i, line_buffer);
                     break;
                 case BINARY_CONST:
                 {
@@ -1738,21 +1738,21 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                             encoded = line_buffer;
                         }
                     }
-                    fprintf(stream, "* 0x%.6lx BINARY %s\n", i, encoded);
+                    fprintf(stream, "* 0x%.6zx BINARY %s\n", i, encoded);
                     if (encoded != line_buffer) free(encoded);
                 }
                     break;
                 case PROC_CONST:
                     if (((proc_constant *) entry)->start == SIZE_MAX) {
                         fprintf(stream,
-                                "* 0x%.6lx PROC %s() exposed from external <-- %s\n",
+                                "* 0x%.6zx PROC %s() exposed from external <-- %s\n",
                                 i,
                                 ((proc_constant *) entry)->name,
                                 ((expose_proc_constant*)(pgm->const_pool + ((proc_constant *) entry)->exposed))->index
                         );
                     } else {
                         fprintf(stream,
-                                "* 0x%.6lx PROC @ 0x%.6lx %s() (locals=%d)\n",
+                                "* 0x%.6zx PROC @ 0x%.6zx %s() (locals=%d)\n",
                                 i,
                                 ((proc_constant *) entry)->start,
                                 ((proc_constant *) entry)->name,
@@ -1763,7 +1763,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
 
                 case EXPOSE_REG_CONST:
                     fprintf(stream,
-                            "* 0x%.6lx EXPOSED-REG g%d <-> as %s\n",
+                            "* 0x%.6zx EXPOSED-REG g%d <-> as %s\n",
                             i,
                             ((expose_reg_constant *) entry)->global_reg,
                             ((expose_reg_constant *) entry)->index);
@@ -1774,14 +1774,14 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
 
                     if (((expose_proc_constant *) entry)->imported) {
                         fprintf(stream,
-                                "* 0x%.6lx EXPOSED-PROC %s() <-- as %s\n",
+                                "* 0x%.6zx EXPOSED-PROC %s() <-- as %s\n",
                                 i,
                                 pentry->name,
                                 ((expose_proc_constant *) entry)->index
                         );
                     } else {
                         fprintf(stream,
-                                "* 0x%.6lx EXPOSED-PROC %s() --> as %s\n",
+                                "* 0x%.6zx EXPOSED-PROC %s() --> as %s\n",
                                 i,
                                 pentry->name,
                                 ((expose_proc_constant *) entry)->index
@@ -1793,7 +1793,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 {
                     meta_source_step_constant *mentry = (meta_source_step_constant *) entry;
                     fprintf(stream,
-                            "* 0x%.6lx META-SOURCE-STEP @0x%.6lx step=%u clause=%u flags=%u %u:%u-%u ",
+                            "* 0x%.6zx META-SOURCE-STEP @0x%.6zx step=%u clause=%u flags=%u %u:%u-%u ",
                             i,
                             mentry->base.address,
                             mentry->step_id,
@@ -1817,7 +1817,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                     trace_optional_string(pgm, mentry->symbol, symbol_buffer, sizeof(symbol_buffer));
                     trace_optional_string(pgm, mentry->resolved_name, resolved_buffer, sizeof(resolved_buffer));
                     fprintf(stream,
-                            "* 0x%.6lx META-TRACE-EVENT @0x%.6lx kind=%c modes=%u source=%c type=%c reg=%c value=",
+                            "* 0x%.6zx META-TRACE-EVENT @0x%.6zx kind=%c modes=%u source=%c type=%c reg=%c value=",
                             i,
                             mentry->base.address,
                             mentry->kind ? (char) mentry->kind : '-',
@@ -1840,7 +1840,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 case META_FUNC:
                 {
                     meta_func_constant *mentry = (meta_func_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-FUNC @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-FUNC @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s",line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -1857,7 +1857,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 case META_CLASS:
                 {
                     meta_class_constant *mentry = (meta_class_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-CLASS @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-CLASS @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s", line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -1870,7 +1870,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 case META_ATTR:
                 {
                     meta_attr_constant *mentry = (meta_attr_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-ATTR @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-ATTR @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s", line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -1884,7 +1884,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 case META_INTERFACE:
                 {
                     meta_interface_constant *mentry = (meta_interface_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-INTERFACE @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-INTERFACE @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s", line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -1897,7 +1897,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 case META_IMPLEMENTS:
                 {
                     meta_implements_constant *mentry = (meta_implements_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-IMPLEMENTS @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-IMPLEMENTS @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s", line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->interface_symbol);
@@ -1908,7 +1908,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 case META_MEMBER:
                 {
                     meta_member_constant *mentry = (meta_member_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-MEMBER @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-MEMBER @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->owner);
                     fprintf(stream, " %s", line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->kind);
@@ -1927,7 +1927,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                     meta_inline_constant *mentry = (meta_inline_constant *)entry;
                     char *symbol = get_const_string_alloc(pgm, mentry->symbol);
                     char *payload = get_const_string_alloc(pgm, mentry->payload);
-                    fprintf(stream, "* 0x%.6lx META-INLINE @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-INLINE @0x%.6zx", i, mentry->base.address);
                     if (symbol && payload) fprintf(stream, " %s %s\n", symbol, payload);
                     else fprintf(stream, "\n");
                     if (symbol) free(symbol);
@@ -1952,7 +1952,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                                          binding->string,
                                          binding->string_len);
                     fprintf(stream,
-                            "* 0x%.6lx META-TASK-TARGET @0x%.6lx %s kind=%u %s\n",
+                            "* 0x%.6zx META-TASK-TARGET @0x%.6zx %s kind=%u %s\n",
                             i,
                             mentry->base.address,
                             symbol_buffer,
@@ -1966,7 +1966,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                     meta_provider_constant *mentry =
                         (meta_provider_constant *)entry;
                     fprintf(stream,
-                            "* 0x%.6lx META-PROVIDER @0x%.6lx flags=%u",
+                            "* 0x%.6zx META-PROVIDER @0x%.6zx flags=%u",
                             i, mentry->base.address, mentry->flags);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE,
                                      mentry->symbol);
@@ -1982,7 +1982,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                     meta_initializer_constant *mentry =
                         (meta_initializer_constant *)entry;
                     fprintf(stream,
-                            "* 0x%.6lx META-INITIALIZER @0x%.6lx",
+                            "* 0x%.6zx META-INITIALIZER @0x%.6zx",
                             i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE,
                                      mentry->symbol);
@@ -1998,7 +1998,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                     meta_autoload_constant *mentry =
                         (meta_autoload_constant *)entry;
                     fprintf(stream,
-                            "* 0x%.6lx META-AUTOLOAD @0x%.6lx",
+                            "* 0x%.6zx META-AUTOLOAD @0x%.6zx",
                             i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE,
                                      mentry->symbol);
@@ -2012,7 +2012,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 case META_REG:
                 {
                     meta_reg_constant *mentry = (meta_reg_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-REG @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-REG @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s=",line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -2026,7 +2026,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 case META_CONST:
                 {
                     meta_const_constant *mentry = (meta_const_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-CONST @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-CONST @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s=",line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -2041,14 +2041,14 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 case META_CLEAR:
                 {
                     meta_clear_constant *mentry = (meta_clear_constant *) entry;
-                    fprintf(stream, "* 0x%.6lx META-CLEAR @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-CLEAR @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s\n", line_buffer);
                 }
                     break;
 
                 default:
-                    fprintf(stream, "* 0x%.6lx UNKNOWN\n", i);
+                    fprintf(stream, "* 0x%.6zx UNKNOWN\n", i);
             }
 
             i += entry->size_in_pool;
@@ -2060,7 +2060,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
     /* Pass 2a - Generate listing output - number of globals & header information */
     int globals = pgm->globals;
     int locals = 0;
-    fprintf(stream, "\n* CODE SEGMENT - Size 0x%lx\n", pgm->inst_size);
+    fprintf(stream, "\n* CODE SEGMENT - Size 0x%zx\n", pgm->inst_size);
     fprintf(stream, "\n.globals=%d\n", globals);
     rxda_output_binary_aliases(stream, pgm, binary_aliases);
 
@@ -2137,7 +2137,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
             rxda_output_jtable_declarations(stream, jump_tables, i);
         }
         else if (source[i].flags == show_label) {
-            snprintf(line_buffer, MAX_LINE_SIZE, "lb_%lx:", i);
+            snprintf(line_buffer, MAX_LINE_SIZE, "lb_%zx:", i);
             output_meta(stream, module, pgm, i, globals, locals);
         }
         else {
@@ -2211,7 +2211,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
             }
             while (instruction_width++ < 45) fputc(' ', stream);
         }
-        fprintf(stream, " * 0x%.6lx:%.4x %s\n", j, source[j].op->opcode, source[j].comment);
+        fprintf(stream, " * 0x%.6zx:%.4x %s\n", j, source[j].op->opcode, source[j].comment);
     }
 
     /* Final Meta entries at the code address + 1 */

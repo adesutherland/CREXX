@@ -2,6 +2,7 @@
 // System Information Plugin for crexx/pa - Plugin Architecture
 //
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include "crexxpa.h"    // crexx/pa - Plugin Architecture header file
 #include <math.h>
@@ -421,7 +422,7 @@ PROCEDURE(mget) {
 PROCEDURE(mprint) {
     int status = validateMatrix(GETINT(ARG0));
     if (status != MATRIX_VALID) {
-        printf("Matrix validation for %d failed: %d\n",GETINT(ARG0),status);
+        printf("Matrix validation for %jd failed: %d\n", (intmax_t)GETINT(ARG0), status);
         RETURNINT(status);
     }
     printMatrix(GETINT(ARG0),GETSTRING(ARG1));

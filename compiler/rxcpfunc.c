@@ -1706,8 +1706,6 @@ static walker_result class_signature_walker(walker_direction direction,
     return result_normal;
 }
 
-#pragma clang diagnostic push
-#pragma ide diagnostic ignored "ConstantFunctionResult"
 static walker_result procedure_signature_walker(walker_direction direction,
                                                 ASTNode* node,
                                                 void *pl) {
@@ -1771,7 +1769,6 @@ static walker_result procedure_signature_walker(walker_direction direction,
     }
     return result_normal;
 }
-#pragma clang diagnostic pop
 
 /* Get the constant string in a malloced buffer */
 static char* get_const_string(void* constpool, size_t ix) {
