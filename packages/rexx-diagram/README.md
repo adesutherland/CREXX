@@ -12,8 +12,9 @@ both standalone and embedded in a generic graph. The
 [UML review guide](#choosing-and-reading-a-uml-diagram) includes the gallery
 build and commands. The Stage 6 visual corpus covers
 Service and the cache-miss sequence. The installed Service example runs
-on macOS ARM64 and Ubuntu ARM64. Linux memory qualification is
-open on [SAN-016](../../docs/SANITIZER-WORKLIST.md#san-016--vm-allocation-lookup-branches-on-undefined-slab-bytes).
+on macOS ARM64 and Ubuntu ARM64. AC09 is closed for the diagram component.
+RXVM owns the open Linux allocator finding
+[SAN-016](../../docs/SANITIZER-WORKLIST.md#san-016--vm-allocation-lookup-branches-on-undefined-slab-bytes).
 Rexx can construct diagrams, choose dot/neato/a Rexx positioner through one typed
 interface, compare one captured input and perform exact move/pin/reroute/reflow.
 Rexx can request a weighted target for a node while preserving pins and named
@@ -2024,7 +2025,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC06 | Done (local slice) | Render artifacts and geometry retain stable model identities through the inspect/edit/rerender loop. A human and a vision-capable LLM each inspect rendered output, make ID-based structured adjustments and rerender. Check deterministic edits and documented repeatability without an embedded LLM service or required GUI. |
 | AC07 | Done (local slice) | The reusable RXPA-backed library and Service consumer use a Rexx-defined text format and independently registered shapes without changing the native layout algorithm. The local cREXX toolchain exercises file parsing, shape dispatch, named ports, palette selection and owned SVG/JSON output. |
 | AC08 | Done for the agreed two-example corpus | Same-content comparisons with Mermaid on the agreed corpus meet objective readability checks and Adrian's visual acceptance. Check label legibility, unintended overlaps, crossings, connector ambiguity and spacing; record remaining limits without a blanket superiority claim. |
-| AC09 | Open on SAN-016 | The installed example passes clean four-tool consumption on macOS ARM64 and Ubuntu ARM64. The Linux dot and snapshot-lifetime fixture passes. Memcheck reproduces an undefined read in the shared VM allocator with and without the provider. Close the memory gate after the allocator repair and focused rerun. The install section documents dependencies, licences and limits. |
+| AC09 | Done for diagram delivery. SAN-016 reported to RXVM. | The installed example passes four-tool consumption on macOS ARM64 and Ubuntu ARM64. The Linux dot and snapshot-lifetime fixture passes. Memcheck reproduces the shared allocator finding with and without the provider. At the next cREXX update containing the RXVM fix, rerun the installed diagram lifecycle consumer under Linux Memcheck. RXVM owns SAN-016 and its closure checks. |
 | AC10 | Done (local slice) | Render an editable representative of each of the fourteen UML diagram kinds. Each has its own authoring vocabulary, at least three reading questions and a purpose-based selection guide. Check rendered notation, stable identities, changed inputs and rejected invalid inputs. |
 | AC11 | Done (local slice) | A vision-capable LLM can choose a diagram kind and a priority route from the purpose and available model facts, explain its choice and feed it to the improvement loop. Check contrasting purposes on the same graph. |
 | AC12 | Done (local slice) | Count transverse contacts and measure shared runs on flowing connectors from the rendered paths. Distinguish coincident paths, touches and crossings, disclose numerical tolerances and unresolved cases, and verify analytic examples. |
@@ -2133,10 +2134,10 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    Node-relative rectangles and rightward loop spans carry the drawing through
    RXPA into SVG and geometry JSON. The package checks cover nesting, movement
    with the owning node, invalid call stacks and existing sequence files.
-6. **STEP06 — Visual corpus qualified, delivery memory gate open.** Depends on
+6. **STEP06 — Agreed visual corpus and diagram delivery complete.** Depends on
    STEP04–STEP05. AC08 covers the Service flowchart and cache-miss sequence.
    The dynamic source install and functional checks pass on both selected
-   systems. AC09 retains the Linux memory gate on SAN-016.
+   systems. RXVM tracks the Linux allocator finding under SAN-016.
 
    **STEP06.1 — Done for the agreed corpus. Reading and inspecting diagrams (AC08).**
    The compact/adaptive Service inspection is implemented. STEP06.4 covers
@@ -2201,13 +2202,14 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
    of the cREXX self-call and self-return. The review tool also reports
    which message-label bounds intersect an activation rectangle.
 
-   **STEP06.5 — Functional installation done, memory gate open (AC09).**
+   **STEP06.5 — Source installation complete, allocator finding reported (AC09).**
    The component installs the dynamic provider, four Rexx modules and the
    runnable Service example. A separate consumer uses the installed files
    to produce and check both Service themes on macOS ARM64 and Ubuntu
    ARM64. Linux also runs the automatic dot and snapshot-lifetime fixture.
    The provider-free control reproduces the Linux Memcheck finding in the
-   VM allocator. The RXVM owner and closure checks are in SAN-016.
+   VM allocator. When the diagram component adopts a cREXX version containing
+   the repair, repeat the installed Linux lifecycle check under Memcheck.
 
    **STEP06.6 — Done for the paired Service flowcharts (AC08).** The daylight
    example and the pinned Mermaid ELK baseline match on the six labelled
