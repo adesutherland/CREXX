@@ -1,4 +1,4 @@
-"""The reading decisions and questions for the UML views supported by cREXX."""
+"""The reading decisions and questions for diagram views supported by cREXX."""
 
 from dataclasses import asdict, dataclass
 
@@ -80,6 +80,7 @@ SELECTION = (
     "Does the answer depend on types, concrete instances, internal parts, software boundaries, hosts or modelling vocabulary?",
     "Is the reader following an actor's goal, a workflow, one object's lifecycle or a collaboration?",
     "Does the decision turn on an operational handoff, reporting authority, calendar dates, strategy, or an enterprise service?",
+    "Does the reader need a software system in its surroundings, or the applications and data stores inside it?",
     "For a collaboration, do message order, participant links, flow between interactions or elapsed time carry the answer?",
 )
 
@@ -99,4 +100,18 @@ BUSINESS_VIEWS = {
                       "Must different stakeholders be able to inspect views of the same architectural elements?",
                       ("Which service is in scope?", "What realises it?", "Which element appears in both views?")),
 }
-ALL_VIEWS = {**VIEWS, **BUSINESS_VIEWS}
+C4_VIEWS = {
+    "c4-context": View("C4 system context", "C4", "Show one software system, the people who use it and the external systems it depends on.",
+                       "Is the reader deciding who interacts with the system and what it relies on outside its boundary?",
+                       ("Who uses the system in scope and for what purpose?",
+                        "Which external system performs a different part of the work, and in which direction does the relationship run?",
+                        "Which system would the reader open for more detail?")),
+    "c4-container": View("C4 container", "C4", "Open one software system to show its applications, data stores and their responsibilities.",
+                         "Must the reader know which container owns a responsibility or which dependency crosses the system boundary?",
+                         ("Which application performs the work and which application or data store does it depend on?",
+                          "Which relationship carries a different responsibility across the system boundary?",
+                          "Which software system does this detail open?")),
+}
+
+
+ALL_VIEWS = {**VIEWS, **BUSINESS_VIEWS, **C4_VIEWS}

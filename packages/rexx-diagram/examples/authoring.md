@@ -10,6 +10,7 @@ so geometry and review questions still point to the same elements.
 | UML object snapshot (`.objects`) | `diagram 1 object` | [Library object snapshot](uml/object.objects) and [object labels and ports](#object-cards) |
 | UML sequence (`.sequence`) | `diagram 1 sequence` | [Library loan sequence](uml/sequence.sequence) and [sequence declarations](#sequences) |
 | Business and enterprise views | `diagram 1 org-chart`, `gantt`, `strategy`, `archimate` | [Chart declarations, strategy templates and projection rules](business.md) |
+| C4 architecture views | `diagram 1 c4-context`, `diagram 1 c4-container` | [Context, ownership and directed relationships](#c4-system-context-and-container) |
 | UML structural views (`.uml`) | `diagram 1 KIND` | [Class, component, composite structure, deployment, package and profile](uml/structural.md) |
 | UML behavioral and interaction views (`.uml`) | `diagram 1 KIND` | [Use case, activity, state machine, communication, interaction overview and timing](uml/behavioral.md) |
 
@@ -45,6 +46,39 @@ generic `.uml` filename.
   Generated marks such as lifelines, triangle tips, timing steps and tick marks
   also use the span budget. Native node labels and span captions allow up to
   4,096 UTF-8 bytes. Individual profiles can apply tighter text limits.
+
+## C4 system context and container
+
+Use `diagram 1 c4-context` to show who uses a software system and which other
+systems interact with it. Use `diagram 1 c4-container` to open that system and
+show its applications and data stores. Give the focal system the same ID and
+name in both files. A reader can then follow a capability in the first view
+to the application responsible for it in the second.
+
+| Declaration | Where and how to use it |
+| --- | --- |
+| `system ID X Y NAME` | Context. Place the focal system at these top-left coordinates in points. |
+| `system ID NAME` | Container. Name the automatically fitted boundary around the system's members. |
+| `person ID X Y NAME`, `external-system ID X Y NAME` | Both. Place a person or an interacting system outside the focus. |
+| `container ID X Y NAME`, `data-store ID X Y NAME` | Container. Place an application or data store. Declare its membership with `inside ID SYSTEM`. |
+| `description ID TEXT`, `technology ID TEXT` | Give every card a short responsibility. Give each internal application or data store its implementation technology. |
+| `relationship ID FROM SIDE TO SIDE LABEL` | Both. Draw a directed relationship. Name the operation, and include the protocol where it helps a container reader. Use `north`, `east`, `south` or `west` on each card. |
+| `caption-offset ID DX DY` | Both. Move the caption relative to its default position in points. |
+| `route ID straight\|elbow\|curved [horizontal\|vertical]` | Both. Select how the span runs between its two attachments. |
+
+Attach to the midpoint with a side name, or use a percentage from 1 through
+99, such as `east@30`. The `relationship` caption is the remaining text on
+the line. The same applies to card names, technologies and descriptions.
+The renderer wraps card text at word boundaries and diagnoses text that
+exceeds the available space.
+
+The [Shop context](astronomy-shop/c4-context.diagram) treats the Load Generator
+as a client of the shopping system. The [container view](astronomy-shop/c4-container.diagram)
+follows a human shopper and selects five internal containers for the checkout
+path in the full demo with Kafka enabled. Other services participate in an
+order. This selection lets a reader distinguish the payment request from
+publication of the order event. Both calls occur in the upstream
+[Checkout handler](https://github.com/open-telemetry/opentelemetry-demo/blob/449b6a4a4761e71848a6e70230a30022c48c7d09/src/checkout/main.go).
 
 ## Routed graphs and object snapshots
 

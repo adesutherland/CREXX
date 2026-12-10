@@ -4,7 +4,7 @@ from functools import cache
 import json
 from pathlib import Path
 
-from uml_views import BUSINESS_VIEWS, VIEWS, View
+from uml_views import ALL_VIEWS, BUSINESS_VIEWS, C4_VIEWS, View
 
 
 GRAPH = View("Routed graph", "Graph", "Trace directed dependencies or transfers between named ports.",
@@ -35,7 +35,7 @@ TEMPLATES = {
 
 def catalogue():
     entries = {"graph": {"source_kind": "graph", **GRAPH.describe()}}
-    for kind, view in {**VIEWS, **BUSINESS_VIEWS}.items():
+    for kind, view in ALL_VIEWS.items():
         entries[kind] = {"source_kind": kind, **view.describe()}
         if kind == "activity":
             entries["swimlane"] = {"source_kind": kind, **SWIMLANE.describe()}
@@ -58,7 +58,9 @@ def review_for(selector):
     if entry is None:
         raise ValueError(f"Unknown diagram kind {selector!r}. Run crexx-diagram guide kinds for supported kinds.")
     kind = entry["source_kind"]
-    if kind in BUSINESS_VIEWS or selector == "swimlane":
+    if kind in C4_VIEWS:
+        family = "c4"
+    elif kind in BUSINESS_VIEWS or selector == "swimlane":
         family = "business"
     elif selector == "graph" or entry["family"] == "Structure":
         family = "structure"

@@ -64,6 +64,10 @@ display_error: procedure = .string
   expected = changestr("interaction_overview", expected, "interaction-overview")
   expected = changestr("state_machine", expected, "state-machine")
   expected = changestr("use_case", expected, "use-case")
+  expected = changestr("c4_context", expected, "c4-context")
+  expected = changestr("c4_container", expected, "c4-container")
+  expected = changestr("external_system", expected, "external-system")
+  expected = changestr("data_store", expected, "data-store")
   return left(message, separator - 1) || expected
 
 /** Read bounded physical records, preserving original UTF-8 captions and spacing. */

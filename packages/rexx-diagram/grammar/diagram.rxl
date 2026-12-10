@@ -138,6 +138,13 @@ relationship: token
 view: token
 show: token
 date_iso: token
+c4_context: token
+c4_container: token
+person: token
+external_system: token
+data_store: token
+description: token
+technology: token
 
 scan: lexer input utf8
   space: charset = unicode.White_Space except U+000A
@@ -282,6 +289,13 @@ scan: lexer input utf8
   relationship.lex: rule = 'relationship' then emit relationship
   view.lex: rule = 'view' then emit view
   show.lex: rule = 'show' then emit show
+  c4_context.lex: rule = 'c4-context' then emit c4_context
+  c4_container.lex: rule = 'c4-container' then emit c4_container
+  person.lex: rule = 'person' then emit person
+  external_system.lex: rule = 'external-system' then emit external_system
+  data_store.lex: rule = 'data-store' then emit data_store
+  description.lex: rule = 'description' then emit description
+  technology.lex: rule = 'technology' then emit technology
 
   id.lex: rule = id_character+ then emit ascii_id
   text.lex: rule = visible+ then emit text_word
@@ -291,6 +305,7 @@ parse: parser start document backend ll1
   version: rule = version_one
   canonical: rule = (graph | object)? graph_body | sequence sequence_body | uml_body
     | org_chart org_body | gantt gantt_body | strategy strategy_body | archimate archimate_body
+    | c4_context c4_context_body | c4_container c4_container_body
   uml_body: rule = class class_body | component component_body | composite_structure composite_body
     | deployment deployment_body | package package_body | profile profile_body | use_case use_case_body
     | activity activity_body | state_machine state_machine_body | communication communication_body
@@ -377,6 +392,16 @@ parse: parser start document backend ll1
   archimate_statement: rule = element identifier identifier label | relationship identifier identifier identifier identifier
     | view identifier label | show identifier identifier
 
+  c4_context_body: rule = end_of_line trivia (c4_context_statement end_of_line trivia)*
+  c4_context_statement: rule = system positioned | c4_statement
+  c4_container_body: rule = end_of_line trivia (c4_container_statement end_of_line trivia)*
+  c4_container_statement: rule = system identifier label | c4_statement
+  c4_statement: rule = (person | external_system | container | data_store) positioned
+    | (description | technology) identifier label | inside identifier identifier
+    | relationship identifier identifier c4_attachment identifier c4_attachment label
+    | caption_offset identifier coordinate coordinate | route route_modifier
+  c4_attachment: rule = side | side_percent
+
   number: rule = version_one | positive_short | positive_long | unsigned_short | unsigned_long
     | negative_short | negative_long | decimal | message_pair
   paint_color: rule = color
@@ -401,6 +426,7 @@ parse: parser start document backend ll1
     | timing | axis | lifeline | level | change
     | org_chart | gantt | strategy | archimate | lane | role | reports_to | advises | task | milestone | depends
     | template | title | item | option | plot | threshold | element | relationship | view | show
+    | c4_context | c4_container | person | external_system | data_store | description | technology
 
 version_error: diagnostic rule version = 'expected version 1; found {found}'
 number_error: diagnostic rule number = 'expected a decimal number; found {found}'
@@ -410,6 +436,7 @@ unsigned_error: diagnostic rule unsigned_integer = 'expected one to four unsigne
 message_number_error: diagnostic rule message_number = 'expected positive decimal integers separated by dots; found {found}'
 identifier_error: diagnostic rule identifier = 'expected an ID using ASCII letters, digits, hyphens or underscores; found {found}'
 component_target_side_error: diagnostic rule component_target_side = 'expected a side or side@percent with a percentage from 1 to 99; found {found}'
+c4_attachment_error: diagnostic rule c4_attachment = 'expected a side or side@percent with a percentage from 1 to 99; found {found}'
 label_error: diagnostic rule label = 'expected label text; found {found}'
 word_error: diagnostic rule word = 'expected a nonempty field; found {found}'
 date_error: diagnostic rule calendar_date = 'expected calendar date YYYY-MM-DD; found {found}'

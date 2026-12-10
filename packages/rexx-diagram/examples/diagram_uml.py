@@ -1,4 +1,4 @@
-"""Render editable UML sources with the Rexx package and prepare a purpose brief."""
+"""Render editable diagram sources with the Rexx package and prepare a purpose brief."""
 
 import json
 from pathlib import Path
@@ -7,10 +7,11 @@ import shutil
 import subprocess
 
 from diagram_edits import fields, read_json, runtime_path, stage_output, text, write_json
+from diagram_c4 import question_pair, rendered_scope
 from diagram_inspector import collection
 from diagram_review import catalogue, source_selector
 from diagram_symbols import validate_relationships
-from uml_views import ALL_VIEWS, BUSINESS_VIEWS, SELECTION, VIEWS
+from uml_views import ALL_VIEWS, BUSINESS_VIEWS, C4_VIEWS, SELECTION, VIEWS
 
 
 def source_info(path):
@@ -116,6 +117,16 @@ def brief(purpose=None, audience=None, kind=None, geometry=None, source=None, vi
             data["reading_questions"] = [*source.get("reading_questions", []), *questions]
     if source:
         data["source_evidence"] = source["declarations"]
+    if kind in C4_VIEWS:
+        questions = data["reading_questions"]
+        scope = question_pair(questions, entries[selector]["questions"])
+        data["reading_questions"] = list(dict.fromkeys([scope["primary_question"], scope["competing_question"], *questions]))
+        for record in data.get("source_evidence", []):
+            fields = record["declaration"].split(maxsplit=2)
+            if len(fields) > 1 and fields[0] == "system":
+                scope["system"] = fields[1]
+                break
+        data["c4"] = rendered_scope(geometry, kind, scope, infer_system=not source) if geometry is not None else scope
     return data
 
 
@@ -128,22 +139,36 @@ def renderer(kind):
         return "sequence_example", "sequence", "RXDIAGRAM_SEQUENCE_OK"
     if kind in BUSINESS_VIEWS:
         return "business", "diagram", "RXDIAGRAM_BUSINESS_OK"
+    if kind in C4_VIEWS:
+        return "c4", "diagram", "RXDIAGRAM_C4_OK"
     family = "structure" if VIEWS[kind].family == "Structure" else "behavior"
     return f"uml_{family}", "diagram", "RXDIAGRAM_UML_OK"
 
 
-def check_syntax(source, *, rxvm=None, images=None):
+def check_syntax(source, *, kind=None, rxvm=None, images=None):
     vm = runtime_path(rxvm, "DIAGRAM_RXVM")
-    image = runtime_path(images, "DIAGRAM_UML_IMAGE_DIR") / "diagram_check-linked.rxbin"
+    if kind in C4_VIEWS:
+        program, _stem, marker = renderer(kind)
+    else:
+        program, marker = "diagram_check", "RXDIAGRAM_SYNTAX_OK"
+    image = runtime_path(images, "DIAGRAM_UML_IMAGE_DIR") / f"{program}-linked.rxbin"
     if not image.is_file():
         raise ValueError(f"Missing {image.name}; build rexx_diagram_tools")
     try:
         result = subprocess.run([vm, image, "-a", source], capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Diagram syntax check timed out") from exc
-    if result.returncode or "RXDIAGRAM_SYNTAX_OK" not in result.stdout.splitlines():
+    if result.returncode or marker not in result.stdout.splitlines():
         raise ValueError((result.stdout + result.stderr).strip() or "Diagram syntax check failed")
     return {"source": str(source), "syntax": "valid"}
+
+
+def check_source(source):
+    try:
+        kind = source_info(source)["kind"]
+    except (OSError, ValueError):
+        kind = None  # Get the syntax diagnostic from Level L.
+    return check_syntax(source, kind=kind)
 
 
 def render(source, output, *, purpose=None, audience=None, view=None, rxvm=None, images=None):
@@ -176,7 +201,10 @@ def render(source, output, *, purpose=None, audience=None, view=None, rxvm=None,
             for suffix in (".svg", ".json"):
                 (dest / (stem + suffix)).rename(dest / ("diagram" + suffix))
         geometry = read_json(dest / "diagram.json")
-        source_name = "source.diagram" if kind in BUSINESS_VIEWS else "source" + ({"graph": ".diagram", "object": ".objects", "sequence": ".sequence"}.get(kind, ".uml"))
+        if kind in VIEWS:
+            source_name = "source" + {"object": ".objects", "sequence": ".sequence"}.get(kind, ".uml")
+        else:
+            source_name = "source.diagram"
         shutil.copyfile(source, dest / source_name)
         context = brief(purpose or info.get("purpose"), audience or info.get("audience"), kind, geometry, info, view)
         write_json(dest / "brief.json", context)
@@ -186,6 +214,8 @@ def render(source, output, *, purpose=None, audience=None, view=None, rxvm=None,
                        notation=kind, task=task, path=[])
         if context["review_selector"] != kind:
             profile["review_selector"] = context["review_selector"]
+        if kind in C4_VIEWS:
+            profile["c4"] = {key: context["c4"][key] for key in ("system", "primary_question", "competing_question")}
         if any(record["declaration"].split() == ["layout", "auto"] for record in info["declarations"]):
             profile["source_layout"] = "auto"
         if kind == "archimate":
@@ -230,9 +260,9 @@ def validate_intent(intent, objective, geometry=None):
 
 
 def bind(commands):
-    p = commands.add_parser("check", help="Check source syntax using the shared diagram grammar.")
+    p = commands.add_parser("check", help="Check Level L source syntax and C4 model scope.")
     p.add_argument("source", type=Path)
-    p.set_defaults(handler=lambda a: check_syntax(a.source))
+    p.set_defaults(handler=lambda a: check_source(a.source))
 
     p = commands.add_parser("draw", aliases=["uml"], help="Render a diagram source and return a purpose brief.")
     p.add_argument("source", type=Path)
@@ -243,7 +273,7 @@ def bind(commands):
     p.set_defaults(handler=lambda a: render(a.source, a.output, purpose=a.purpose, audience=a.audience, view=a.view))
 
     p = commands.add_parser("brief", help="Give an LLM view-selection questions, reading tasks and model evidence.")
-    p.add_argument("--source", type=Path, help="UML source with an optional // Purpose: or // Audience: comment")
+    p.add_argument("--source", type=Path, help="Diagram source with optional // Purpose: or // Audience: comments")
     p.add_argument("--geometry", type=Path, help="Native geometry JSON containing stable relationship IDs")
     p.add_argument("--view", help="Use reading questions for a named ArchiMate projection")
     p.add_argument("--purpose", help="Purpose inferred from the request or known documentation context")

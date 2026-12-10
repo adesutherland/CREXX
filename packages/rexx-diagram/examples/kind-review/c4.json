@@ -1,0 +1,12 @@
+{
+  "c4-context": {
+    "composition": "Make the software system in scope easy to find. Trace the person’s main interaction to it, then trace a different relationship between that system and an external dependency. Keep application and data store detail for the container view.",
+    "polish": "At the intended width, check that the people and external systems are distinguishable from the system in scope, and that each relationship caption reads with the correct arrow and recipient. Try another attachment or caption offset where two relationships compete for space.",
+    "preserve": "Keep the focus system ID and name the reader will recognise in the container view. Preserve each person and external system’s role, relationship direction and meaning."
+  },
+  "c4-container": {
+    "composition": "Find the same named system as in the context view. Inside its boundary, follow the main interaction to the application that owns it and its next dependency. Then trace a competing path and check which participants remain outside the boundary.",
+    "polish": "Keep each container’s name, responsibility and technology readable at the intended width. Check the boundary label and keep an arrow’s crossing of the boundary distinct from its attachment to a container. Compare another route or caption offset where the paths compete.",
+    "preserve": "Keep the focus system ID and name, the ownership of its applications and data stores, their responsibilities and technology, and the direction and meaning of their relationships."
+  }
+}

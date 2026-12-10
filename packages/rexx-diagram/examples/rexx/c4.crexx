@@ -1,0 +1,32 @@
+/** Validate or render a C4 system context or container view.
+ * @docType example
+ */
+options levelb
+namespace c4
+import diagram
+import diagram_c4
+import rxfnsb
+
+/** @param args source path and optional output directory @return process status */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] < 1 | args[0] > 2 then do
+    say "Usage: c4 SOURCE [OUTPUT_DIRECTORY]"
+    return 2
+  end
+  message = .string
+  document = diagram_c4..read_c4(args[1], message)
+  if message \== "" then do
+    say message
+    return 1
+  end
+  result = document.last_result()
+  call document.close()
+  if args[0] = 2 then do
+    svg = result.svg() as .binary
+    geometry = result.geometry() as .binary
+    if writebinary(args[2] || "/diagram.svg", svg) \= binlength(svg) then return 1
+    if writebinary(args[2] || "/diagram.json", geometry) \= binlength(geometry) then return 1
+  end
+  say "RXDIAGRAM_C4_OK"
+  return 0

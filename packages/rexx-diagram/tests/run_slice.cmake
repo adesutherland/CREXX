@@ -25,7 +25,7 @@ if(NOT MODE STREQUAL "example")
     endif()
     foreach(module rxfnsl diagram_shapes diagram_grammar diagram_syntax diagram_text diagram_sequence
             diagram_positioners diagram_behavior_shapes diagram_lanes diagram_uml_structure diagram_uml_behavior
-            diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business)
+            diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business diagram_c4)
         set(${module} "${OUTPUT_ROOT}/imports/${module}")
         configure_file("${MODULE_DIR}/${module}.rxbin" "${${module}}.rxbin" COPYONLY)
     endforeach()
@@ -91,6 +91,7 @@ if(MODE STREQUAL "tools")
         ${diagram_source_libraries} "${diagram_behavior_shapes}" "${diagram_lanes}" "${diagram_uml_behavior}")
     prepare_program(business "${SOURCE_ROOT}/examples/rexx/business.crexx" ${diagram_source_libraries}
         "${diagram_org}" "${diagram_gantt}" "${diagram_strategy}" "${diagram_archimate}" "${diagram_business}")
+    prepare_program(c4 "${SOURCE_ROOT}/examples/rexx/c4.crexx" ${diagram_source_libraries} "${diagram_c4}")
     prepare_program(object_example "${SOURCE_ROOT}/examples/rexx/object_example.crexx"
         ${diagram_source_libraries} "${uml_objects}")
     prepare_program(sequence_example "${SOURCE_ROOT}/examples/rexx/sequence_example.crexx"

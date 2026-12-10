@@ -31,6 +31,7 @@ def main(argv=None):
             "objectives": list(diagram_improve.METRICS),
             "uml_kinds": list(diagram_uml.VIEWS),
             "business_kinds": list(diagram_uml.BUSINESS_VIEWS),
+            "c4_kinds": list(diagram_uml.C4_VIEWS),
             "edit_example": {"edits": [{"op": "move", "id": "ledger", "dx": 36, "dy": 0}], "layout": "reroute"},
             "polish_guides_example": {
                 "guides": [{"id": "left-column", "anchor": "left", "reference": "ledger", "members": ["dispatch"]}],

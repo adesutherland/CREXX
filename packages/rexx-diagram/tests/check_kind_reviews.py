@@ -10,6 +10,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from check_c4 import CASES as C4_CASES, check as check_c4
+
 
 CASES = Path(__file__).with_name("kind-review")
 sys.path.insert(0, str(CASES.parents[1] / "examples"))
@@ -222,9 +224,14 @@ def check(tool, destination, only=None):
     cases = [case for file in sorted(CASES.glob("*.json")) for case in read(file)]
     kinds = invoke(tool, "guide", "kinds", "--json")["kinds"]
     assert invoke(tool, "brief", "--purpose", "Choose the evidence needed by the reader")["available_views"] == kinds
-    assert Counter(c["selector"] for c in cases) == Counter([*(k for k in kinds if k != "strategy"), "archimate"])
+    assert Counter([*(c["selector"] for c in cases), *C4_CASES]) == Counter(
+        [*(k for k in kinds if k != "strategy"), "archimate"])
     assert {c["view"] for c in cases if c["selector"] == "archimate"} == {"service-delivery", "application-support"}
     if only:
+        if only in C4_CASES:
+            check_c4(tool, only=only)
+            print(f"Passed 640 px review: {only}")
+            return
         matches = [case for case in cases if case_id(case) == only or case["selector"] == only]
         if not matches:
             raise ValueError(f"Unknown review case {only!r}")
@@ -235,6 +242,7 @@ def check(tool, destination, only=None):
                 print(f"Passed 640 px review: {case_id(case)}")
         return
     assert destination.name == "kind-reviews" and not destination.is_symlink()
+    check_c4(tool)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as scratch:
         gallery = Path(scratch) / "kind-reviews"
@@ -263,6 +271,7 @@ def check(tool, destination, only=None):
                  f'The independent selector chose the same view from the purpose alone in {matched} of {len(cases)} cases.'
                  f' Readers who saw anonymous pairs preferred the designer’s first choice in {agreement}, selected the other drawing in '
                  f'{len(cases)-agreement-ties} and found {ties} tied. Each page links the editable drawings and inspector findings.</p>')
+        intro += '<p>The Astronomy Shop C4 context and container views have a paired publication-width reading check.</p>'
         table = '<table><thead><tr><th>View</th><th>Reader’s decision</th><th>First choice</th><th>Blind reader</th><th>Recommended</th></tr></thead>'
         (gallery / "index.html").write_text(page("Reviewing each diagram type", intro + table + "<tbody>" + "".join(rows) + "</tbody></table>"), encoding="utf-8")
         previous = Path(scratch) / "previous"

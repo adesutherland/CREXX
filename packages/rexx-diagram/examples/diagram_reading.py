@@ -19,6 +19,7 @@ from diagram_curve_geometry import Primitive, contact_tolerances, path_contacts
 from diagram_arrival_aesthetics import arrival_review
 from diagram_alignment_warnings import relationship_alignment_warnings
 from diagram_caption_association import caption_association_review
+from diagram_c4 import rendered_scope, validate_scope
 from diagram_edits import read_json as read_strict_json
 from diagram_layout_aesthetics import (GEOMETRY_TOLERANCE_PT, GUIDE_ANCHORS, layout_aesthetics,
                                        polish_guide_review, resolve_polish_guides)
@@ -30,7 +31,7 @@ from diagram_graph_connectors import graph_connector_review
 from diagram_symbols import audit_symbols, audit_uml_triangles, validate_relationships
 from diagram_scorecard import check_outline
 from diagram_review import catalogue, review_for
-from uml_views import ALL_VIEWS
+from uml_views import ALL_VIEWS, C4_VIEWS
 from diagram_inspector import (
     SVG, check_span_width, collection, geometry_values, indexed, owner_box, rendered_path, span_path,
     svg_collection, svg_values,
@@ -61,13 +62,18 @@ def read_json(path):
 
 def validate_profile(profile):
     fields = {"version", "id", "notation", "task", "viewport", "path", "thresholds"}
-    optional = {"connector_preferences", "archimate_relationships", "preferred_canvas_ratio", "review_selector", "source_layout"}
+    optional = {"connector_preferences", "archimate_relationships", "preferred_canvas_ratio",
+                "review_selector", "source_layout", "c4"}
     if not isinstance(profile, dict) or profile.keys() - optional != fields:
         raise ValueError(f"Reading profile requires fields {', '.join(sorted(fields))}")
     if type(profile["version"]) is not int or profile["version"] != 1:
         raise ValueError("Expected reading profile version 1")
     if not isinstance(profile["notation"], str) or profile["notation"] not in {*ALL_VIEWS, "graph"}:
         raise ValueError("Reading notation must be a supported diagram kind")
+    if profile["notation"] in C4_VIEWS:
+        validate_scope(profile.get("c4"))
+    elif "c4" in profile:
+        raise ValueError("C4 scope requires a C4 reading profile")
     if "review_selector" in profile:
         selector = profile["review_selector"]
         if not isinstance(selector, str) or catalogue().get(selector, {}).get("source_kind") != profile["notation"]:
@@ -190,6 +196,7 @@ class Drawing:
                 raise ValueError(f"Connector preference requires a flow or transition between distinct owners: {id_!r}")
         boxes = collection(model, "anchored_boxes")
         sequence = profile["notation"] == "sequence"
+        self.c4 = rendered_scope(model, profile["notation"], profile["c4"]) if "c4" in profile else None
         if (sequence and (edges or frames or not spans)) or (profile["notation"] == "graph" and (spans or boxes)):
             raise ValueError("Reading supports native dependency graphs and synchronous sequences")
         if edges.keys() & spans.keys():
@@ -208,7 +215,8 @@ class Drawing:
             for id_, owner in owners.items():
                 group = groups[id_]
                 box = owner_box(id_, owner, group)
-                if kind == "node" and (profile["notation"] == "archimate" or (id_ in guide_nodes and "shape" in owner)):
+                if kind == "node" and (self.c4 or profile["notation"] == "archimate"
+                                       or (id_ in guide_nodes and "shape" in owner)):
                     body = group.find(SVG + "path[@data-part='outline']")
                     if body is None:
                         outline = "ArchiMate element" if profile["notation"] == "archimate" else "native SVG"
@@ -422,6 +430,7 @@ def measure(drawing, profile):
     routes = dict.fromkeys(drawing.path)
     for shaft, triangle in drawing.uml_triangles.items():
         routes.update(dict.fromkeys(id_ for id_ in (shaft, *triangle["member_ids"]) if id_ in drawing.routes))
+    inspect_captions = drawing.c4 or drawing.symbols or profile["notation"] in FLOW_NOTATIONS | {"component"}
     payload = json.dumps({
         "svg": ET.tostring(drawing.svg, encoding="unicode"),
         "bounds": drawing.bounds, "viewport": profile["viewport"],
@@ -432,7 +441,7 @@ def measure(drawing, profile):
              "attachments": drawing.stroke_attachments.get(id_, [])}
             for id_ in routes if id_ not in grouped or drawing.routes[id_].head != "none"
         ],
-        "caption_routes": list(drawing.routes) if drawing.symbols or profile["notation"] in FLOW_NOTATIONS | {"component"} else None,
+        "caption_routes": list(drawing.routes) if inspect_captions else None,
     }).replace("<", "\\u003c")
     page = (
         '<!doctype html><meta charset="utf-8">'
@@ -612,6 +621,12 @@ def composition_review(drawing, profile, browser):
                 prompts.append({"kind": "caption-on-connector", "label": label, "contacts": competing,
                                 "suggestion": "Letters of this transition or flow caption touch a different connector. "
                                               "Trace both endpoints and compare another route or grid cell."})
+        elif drawing.c4 and label.startswith("span:"):
+            competing = [hit for hit in contacts if "span:" + hit["route"] != label]
+            if competing:
+                prompts.append({"kind": "caption-on-connector", "label": label, "contacts": competing,
+                                "suggestion": "Trace the named C4 relationship and the competing arrow from their senders. "
+                                              "Compare another caption offset or attachment side."})
         fraction = ink.get("painted_fraction")
         if fraction is not None and fraction < 1 and ink.get("clipped_bounds_px"):
             prompts.append({"kind": "obscured-type", "label": label, "visible_ink_fraction": fraction,
@@ -811,6 +826,8 @@ def assess(svg: Path, geometry: Path, profile: dict, *, guides: Path | None = No
     }
     if drawing.graph_connectors is not None:
         result["graph_connector_review"] = drawing.graph_connectors
+    if drawing.c4 is not None:
+        result["c4"] = drawing.c4
     return result
 
 
@@ -853,6 +870,8 @@ def reading_hints(result):
         hints["polish_guides"] = aesthetics["polish_guides"]
     if "graph_connector_review" in result:
         hints["graph_connector_review"] = result["graph_connector_review"]
+    if "c4" in result:
+        hints["c4"] = result["c4"]
     if hints["notation"] == "sequence":
         hints["nested_activations"] = result["nested_activations"]
     return hints

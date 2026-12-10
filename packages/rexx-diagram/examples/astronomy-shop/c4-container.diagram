@@ -1,0 +1,38 @@
+diagram 1 c4-container
+// Purpose: Follow a shopper's order to Checkout and distinguish payment from order publication.
+// Audience: An engineer joining the team responsible for the checkout path.
+// Question: How does the shopper's request reach Checkout inside Astronomy Shop?
+// Question: Which call requests a charge and which connection publishes an order event?
+system shop Astronomy Shop
+person shopper 28 0 Shopper
+description shopper Buys telescopes
+container proxy 28 190 Frontend Proxy
+technology proxy Envoy
+description proxy Routes web traffic
+container frontend 340 190 Frontend
+technology frontend Next.js
+description frontend Serves the storefront
+container checkout 340 365 Checkout
+technology checkout Go
+description checkout Coordinates each order
+container payment 28 365 Payment
+technology payment Node.js
+description payment Processes card charges
+data-store kafka 340 540 Kafka
+technology kafka Apache Kafka
+description kafka Stores order events
+
+inside proxy shop
+inside frontend shop
+inside checkout shop
+inside payment shop
+inside kafka shop
+
+relationship enter shopper south@88 proxy north@88 Opens shop
+caption-offset enter 48 -18
+relationship serve proxy east frontend west Forwards HTTP
+relationship order frontend south checkout north Places order (gRPC)
+caption-offset order -75 0
+relationship charge checkout west payment east Charges card (gRPC)
+relationship publish checkout south kafka north Publishes order
+caption-offset publish -60 0

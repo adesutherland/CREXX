@@ -6,6 +6,8 @@ views. The UML gallery contains fourteen editable library-lending views. Each vi
 has a reader, a purpose and three questions to answer from the drawing.
 The [diagram source reference](examples/authoring.md) covers Service graphs,
 all UML views and how the readers work. The
+[C4 system context and container pair](#reading-the-astronomy-shop-c4-views)
+follows checkout from the storefront into the applications that fulfil an order. The
 [UML review guide](#choosing-and-reading-a-uml-diagram) includes the gallery
 build and commands. The Stage 6 visual corpus covers
 Service and the cache-miss sequence. The installed Service example runs
@@ -42,6 +44,91 @@ The quality goal is better-looking diagrams than Mermaid on an agreed
 representative corpus. Adrian accepted the Service flowchart and the
 cache-miss sequence as the first corpus and preferred the cREXX renderings
 for tracing and documentation appearance in both blind comparisons.
+
+## Roadmap for the diagram palette and shared models
+
+**Approved roadmap.** Complete the palette first, then revisit the authoring
+language, the inspector and LLM editing loop, and output targets. STEP09
+starts with the Astronomy Shop system context and container views. The
+acceptance table and numbered steps below track delivery.
+
+### STEP09 · C4 views and reusable charts
+
+Use Astronomy Shop to follow a reader from the system in its surroundings,
+through its containers, into Checkout and a source-backed code detail. The
+four core C4 views are system context, container, component and code. Use the
+existing UML machinery where it fits the code view. Complete the family with
+system landscape, dynamic and deployment views. Distinguish a C4 container
+(an application or data store) from a visual grouping frame. Let each view
+explain its own question, boundary and relationships. [C4 diagram catalogue](https://c4model.com/diagrams)
+
+A chart should be a Rexx-defined diagram object with data, measured bounds
+and inspectable marks. Start with a pie chart, then add bars for comparing
+categories and a line chart for trends. The same chart definition should work
+on its own, as a node in a generic graph, or as a child inside a container.
+The host lays out and routes around the whole chart, while the inspector can
+identify an individual slice, bar or point. Support in additional host
+notations can follow where placement preserves their reading conventions.
+Use labelled fixture data so that a chart in the Shop example cannot be
+mistaken for production telemetry.
+
+### STEP10 · Common Level L DSL and object model
+
+Define domain objects, typed relationships and semantic containment once,
+with stable IDs. A view selects objects, relationships and depth, and owns
+its presentation choices. For example, a Shop overview can collapse Checkout
+while a drill-down shows its children. An overview relationship derived from
+hidden detail must identify the underlying relationship IDs. A reader or LLM
+can then follow it into the detailed view. Moving a box is a view edit.
+Renaming Checkout in the model should reach every view that uses its name.
+
+Extend the existing ArchiMate model/view pattern. Begin with inline definitions
+and evaluate a file-relative model include so several diagram files can share
+one definition. Decide include and name-resolution syntax, diagnostics and
+the v1 migration path using the palette examples. Level L owns syntax and
+source locations. Rexx owns the model, projection and notation rules.
+[Existing named views](examples/business.md#archimate-enterprise-views)
+
+### STEP11 · Inspector signals and LLM round-tripping
+
+At the intended output size, give the agent findings for the selected view,
+the affected model and mark IDs, the measured evidence and an edit it can
+try. Include choosing a different level of detail. Verify the complete loop
+from authored source through render, inspection, a scoped edit, source
+write-back and rerender. Use an independent reader to check whether the
+chosen edit improved the answer to the original question.
+
+### STEP12 · Output formats and Canvas
+
+Keep a single resolved drawing for SVG, matching geometry and additional
+outputs. Evaluate PNG for documents, PDF for vector print and an HTML Canvas
+view for interactive inspection. Reuse the [existing UI and scene ownership](#ui-and-inspection-boundary)
+for transforms and picking. Decide export dependencies and supported platforms
+after rendering the same diagram and embedded chart through each candidate.
+
+## Reading the Astronomy Shop C4 views
+
+Start with the [system context](examples/astronomy-shop/c4-context.diagram).
+The boundary is the shopping system. The human shopper places orders and
+the demo's Load Generator exercises checkout as an external test client.
+Open the same `shop` identity in the [container view](examples/astronomy-shop/c4-container.diagram).
+Follow the human request through the proxy and web frontend to Checkout.
+Trace the card-charge call to Payment and the order publication to Kafka.
+This projection selects the web checkout path in the full demo configuration.
+The examples follow the upstream [test client](https://github.com/open-telemetry/opentelemetry-demo/blob/449b6a4a4761e71848a6e70230a30022c48c7d09/src/load-generator/locustfile.py),
+[frontend order handler](https://github.com/open-telemetry/opentelemetry-demo/blob/449b6a4a4761e71848a6e70230a30022c48c7d09/src/frontend/pages/api/checkout.ts)
+and [Checkout implementation](https://github.com/open-telemetry/opentelemetry-demo/blob/449b6a4a4761e71848a6e70230a30022c48c7d09/src/checkout/main.go).
+
+From the package directory, build the checked gallery and open
+`cmake-build-debug/slice/astronomy-shop-c4/index.html`. Each view displays
+at 640 CSS pixels. The public tool also provides source syntax, the editable
+example and reading guidance for either kind.
+
+```sh
+cmake --build cmake-build-debug --target rexx_diagram_c4
+cmake-build-debug/bin/crexx-diagram guide syntax c4-context
+cmake-build-debug/bin/crexx-diagram guide review c4-container
+```
 
 ## Staged approach: RXPA first
 
@@ -1843,6 +1930,11 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC30 | Done (local slice) | The ordinary inspector surfaces the stagger between comparable terminal providers in the journey’s chosen diagram. The designer receives the warning without guide input, renders an alternative and explains its choice at 640 CSS pixels. Independent fixtures distinguish a translated pair of matching branches from unrelated levels. |
 | AC31 | Done (local slice) | From the reader’s purpose an agent can discover and select any supported view, retrieve its own composition and polish guidance, and receive consistent advice from the ordinary inspector. Replay a same-width visual comparison for every concrete catalogue choice, including swimlanes, each strategy template and both example enterprise projections. Preserve the question and the facts, explain which proof the reviewer chose and why, and check that proposed edits respect positions that encode meaning. |
 | AC32 | Done (local slice) | At publication width the graph assessment groups crowded ports and sustained close tracks, verifies intentional directed trunks and flags avoidable facing-port detours. Compare an explicit trunk with independent evenly spaced tracks on the original Shop overview, preserve its relationships and record a fresh designer’s choice and independent trace. |
+| AC33 | Open | Each of the four core and three supporting C4 views is discoverable, authorable through Level L and renderable through the public tool. Check the scope and relationships at each level, dynamic interaction order and deployment instance placement. At 640 px a reader can find Checkout in the overview and follow it into a matching source-backed detail. |
+| AC34 | Open | Render the same pie, bar and line chart definitions standalone and embedded in a generic graph. Check values, labels, units and IDs against fixture data, including pie shares and rejection of negative slices or a zero total. Move a parent containing a chart and verify child movement, connector clearance and inspection of an individual data mark. |
+| AC35 | Open | Two diagram files select different subsets of one shared model. Change a shared fact once and see it in both views. Expand a container, trace a projected relationship to its member IDs and verify that a local placement edit affects only its view. Diagnose missing references, duplicate IDs, missing or cyclic includes and containment cycles at their source locations. |
+| AC36 | Open | A fresh agent can choose a view and its depth, inspect it, write back a targeted edit and replay it from source. Compare at equal width, verify the intended model or view diff and recover the previous version after a rejected edit. An independent reader checks the primary and competing paths. |
+| AC37 | Open | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
 
 ## Implementation steps
 
@@ -2143,6 +2235,28 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
      reading profile and inspector. Test the review rules against editable
      pairs at documentation width and expose the decisions in a gallery.
    - **STEP08.18 — Done (local slice) (AC32).** Expose connector groups and their member IDs, clear ink gaps, run lengths and edit choices through ordinary assessment and hints. Author shared versus separated fan-out through the public graph workflow. Exempt only verified shared ink. Exercise false connectivity, independent tracks, short joins, publication scale and a simple detour before the Shop trial.
+
+9. **STEP09 — In progress (AC33–AC34).** Start
+   with a C4 system context and container pair, then add component and code
+   drill-downs and the three supporting views. Start chart support with one
+   pie object used standalone and embedded, then exercise the same contract
+   with bar and line charts. Give each addition syntax help, notation-specific
+   guidance, a source fixture and a publication-width reading test.
+   - **STEP09.1 — Done (local slice), system context and container (AC33).** Register both kinds in
+     the common Level L reader, Rexx renderer and public authoring/review
+     commands. Keep Checkout a capability of the Shop at context level and a
+     named application inside the same Shop boundary at container level.
+     Check scope errors, relationship identity and direction, both renders at
+     640 px, and whether a reader given only the pictures can follow the handoff.
+10. **STEP10 — Planned DSL and shared-model revision (AC35).** Use STEP09
+    examples to settle model ownership, containment, includes and projections.
+    Review syntax and migration examples before changing the common grammar.
+11. **STEP11 — Planned inspector and editing revision (AC36).** Use shared
+    model and view IDs from STEP10 to scope findings, source edits and replay.
+    Compare the agent’s selection, composition and final polish on unseen input.
+12. **STEP12 — Planned output targets (AC37).** Use the shared scene and
+    the STEP11 inspection contract to evaluate PNG, PDF and Canvas. Select
+    and qualify each backend against the same fixtures.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

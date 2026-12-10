@@ -20,6 +20,8 @@ SOURCES = {
     "org-chart": ("business/org-chart.diagram", BUSINESS, "Organisation"),
     "gantt": ("business/gantt.diagram", BUSINESS, "Schedule"),
     "archimate": ("business/archimate-library.diagram", BUSINESS, "ArchiMate enterprise views"),
+    "c4-context": ("astronomy-shop/c4-context.diagram", COMMON, "C4 system context and container"),
+    "c4-container": ("astronomy-shop/c4-container.diagram", COMMON, "C4 system context and container"),
 }
 
 GUIDE_COMMANDS = (

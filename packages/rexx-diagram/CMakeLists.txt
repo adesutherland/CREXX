@@ -116,7 +116,7 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     # completed syntax adapter and its other dependencies.
     foreach(_module diagram_shapes diagram_syntax diagram_text diagram_sequence diagram_positioners
             diagram_behavior_shapes diagram_lanes diagram_uml_structure diagram_uml_behavior
-            diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business)
+            diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business diagram_c4)
         set(_source "${CMAKE_CURRENT_SOURCE_DIR}/rexx/${_module}.crexx")
         set(_stem "${_diagram_imports}/${_module}")
         list(APPEND _diagram_module_sources "${_source}")
@@ -155,8 +155,11 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         DESTINATION share/crexx/diagram/tests COMPONENT rexx-diagram)
     install(DIRECTORY examples/business/ DESTINATION share/crexx/diagram/examples/business
         COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.diagram")
+    install(FILES examples/astronomy-shop/c4-context.diagram examples/astronomy-shop/c4-container.diagram
+        DESTINATION share/crexx/diagram/examples/astronomy-shop COMPONENT rexx-diagram)
     install(FILES examples/rexx/business.crexx examples/rexx/uml_structure.crexx examples/rexx/uml_behavior.crexx
         examples/rexx/uml_objects.crexx examples/rexx/object_example.crexx examples/rexx/sequence_example.crexx
+        examples/rexx/c4.crexx
         DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)
     install(DIRECTORY examples/uml/ DESTINATION share/crexx/diagram/examples/uml
         COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.uml" PATTERN "*.sequence" PATTERN "*.objects" PATTERN "*.md")
@@ -193,6 +196,12 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     add_custom_target(rexx_diagram_kind_reviews
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_kind_reviews.py"
             "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram" "${CMAKE_CURRENT_BINARY_DIR}/slice/kind-reviews"
+        DEPENDS rexx_diagram_tools VERBATIM)
+    add_custom_target(rexx_diagram_c4
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_c4.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram" --output "${CMAKE_CURRENT_BINARY_DIR}/slice/astronomy-shop-c4"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/examples/astronomy-shop/c4.html"
+            "${CMAKE_CURRENT_BINARY_DIR}/slice/astronomy-shop-c4/index.html"
         DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_connectors
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graph_connectors.py"
