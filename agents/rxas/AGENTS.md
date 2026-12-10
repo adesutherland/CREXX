@@ -52,8 +52,15 @@ The [repository instructions](../../AGENTS.md) govern all work. The
   and Level L libraries compilers depend on.
 - **RXVM peer** (`crexx-rxvm-infra`): owns `interpreter/` (`rxbvm`, `rxtvm`,
   `rxforge`, `rxlean`, `interpreter/jit/`), VM architecture, ISA semantics,
-  `ports/` and `research/rxvm-jit/`. Agree any opcode, capability-band or
-  runtime contract change with the RXVM owner.
+  `ports/` and `research/rxvm-jit/`. **Protect the ISA vs implementation
+  boundary**: `crexx-rxas` and `crexx-rxvm-infra` are deliberately separated so
+  VM implementation details (such as interpreter frame destruction internals,
+  `locals[]` vs `baselocals[]` array layout, or buffer-recycler timing) never
+  leak into assembler, linker or optimiser proofs and transformations. Rely
+  strictly on published, engine-independent `RXAS 1.0` ISA contracts across
+  `rxvm`, `rxbvm_jit` and `rxforge`; if an optimisation genuinely needs a stronger
+  guarantee, agree and publish an explicit ISA contract change with
+  `crexx-rxvm-infra` rather than coupling to C interpreter internals.
 - **Build Steward** (`crexx-build-steward`): owns shared checkout housekeeping,
   release qualification, branch promotion and publication. Coordinate paths and
   timing before editing a shared checkout during active qualification.

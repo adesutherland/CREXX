@@ -248,6 +248,7 @@ Rebind a local register to a one-based attribute storage slot on an object.
 (`1..num_attributes`). Reads and writes through `rLocal` directly observe and
 mutate that attribute until `unlink rLocal` restores the local register's
 frame-owned base storage.
+On `ret` or a signal that unwinds the frame, its local links disappear without copying or destroying the aliased attribute or caller storage, and every register in a surviving frame must retain a valid binding.
 
 ### Signals
 
@@ -593,6 +594,7 @@ The current frame's register-pointer entry for `rLocal` is replaced. All later
 payload, attribute, flag, and reference operations through `rLocal`
 affect the target storage. Links may be chained. `unlink rLocal` restores that
 register number's original base storage, not a copy of the target value.
+Returning or unwinding the frame on an uncaught signal drops its local links without copying or destroying aliased caller or object storage, and registers in surviving frames must keep valid bindings.
 
 ### Signals
 
@@ -1569,6 +1571,7 @@ The value in aliased target storage is not copied into the restored local.
 Instead, `rLocal` again exposes the storage allocated for that register when
 the frame was created. Calling `unlink` on an already unlinked local simply
 reassigns the same base pointer.
+A `ret` or signal that unwinds the frame discards its remaining local links without copying or destroying aliased caller or object storage, while registers in each surviving frame must still have valid bindings.
 
 ### Signals
 

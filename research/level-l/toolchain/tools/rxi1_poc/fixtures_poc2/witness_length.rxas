@@ -1,0 +1,9 @@
+.globals=0
+
+main() .locals=3
+   numsci 18,1,1
+   load r0,"hello crexx"
+   call1 r1,rxfnsb.length(),r0
+   ret r1
+
+rxfnsb.length() .expose=rxfnsb.length

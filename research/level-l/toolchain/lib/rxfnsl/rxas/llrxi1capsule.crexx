@@ -669,8 +669,9 @@ service: class
     cat = .llrxascatalog..catalog
     fp = .string; fp_bytes = .binary; nib_i = .int; ch = .int; nib = .int; dig = .int
     op = .int; sig = .string; sig_b = .binary; ar = .int; j = .int; c = .int; otype = .int
-    spack = .int; bmask = .int; rmask = .int; wmask = .int; nsucc = .int; base = .int
-    cont = .int; maysig = .int
+    spack = .int; bmask = .int; rmask = .int; wmask = .int; kmask = .int; rcpack = .int
+    rcomp = .int; rcnib = .int; wcomp1 = .int; attrpack = .int; ibrpack = .int
+    nsucc = .int; base = .int; cont = .int; maysig = .int
     cat = .llrxascatalog..catalog()
     fp = cat.fingerprint()
     fp_bytes = fp as .binary
@@ -684,14 +685,14 @@ service: class
       dig = (dig <shl> 4) <or> nib
     end
     _isa_digest = dig
-    base = 67840
+    base = 530 * 20 * 8
     assembler bresize _opfacts,base
     do op = 0 to 529
       _mnemonics[op + 1] = cat.mnemonic(op)
       sig = cat.signature(op)
       sig_b = sig as .binary
       ar = <blen>(sig_b)
-      spack = 0; bmask = 0; rmask = 0; wmask = 0
+      spack = 0; bmask = 0; rmask = 0; wmask = 0; kmask = 0; rcpack = 0
       do j = 1 to ar
         c = <at..u8>(j - 1) sig_b
         otype = 0
@@ -713,14 +714,30 @@ service: class
         end
         spack = spack <or> (otype <shl> ((j - 1) * 4))
         if cat.bit(op, 12, j) then bmask = bmask <or> (1 <shl> (j - 1))
-        if cat.bit(op, 9, j) then rmask = rmask <or> (1 <shl> (j - 1))
+        if cat.bit(op, 9, j) then do
+          rmask = rmask <or> (1 <shl> (j - 1))
+          rcomp = cat.readcomponents(op, j)
+          if cat.observedflags(op, j) <> 0 then rcnib = 8
+          else if rcomp = 1 then rcnib = 1
+          else if rcomp = 2 then rcnib = 2
+          else if rcomp = 4 then rcnib = 4
+          else rcnib = 8
+          if j <= 8 then rcpack = rcpack <or> (rcnib <shl> ((j - 1) * 4))
+        end
         if cat.bit(op, 10, j) then wmask = wmask <or> (1 <shl> (j - 1))
+        if cat.bit(op, 11, j) then kmask = kmask <or> (1 <shl> (j - 1))
       end
+      wcomp1 = 0
+      if ar >= 1 then wcomp1 = cat.writecomponents(op, 1) <and> 1023
+      kmask = kmask <or> (wcomp1 <shl> 16)
+      attrpack = (cat.attributekind(op) <and> 15) <or> ((cat.attributeobject(op) <and> 15) <shl> 4) <or> ((cat.attributeindex(op) <and> 15) <shl> 8)
+      ibrpack = (cat.integerbranchrelation(op) <and> 15) <or> ((cat.integerbranchleft(op) <and> 15) <shl> 4) <or> ((cat.integerbranchright(op) <and> 15) <shl> 8)
       cont = cat.executioncontinuations(op)
       maysig = 0
-      if (cont <and> 30) <> 0 then maysig = 1
+      /* Catchable continuations only: 2=SKIP | 4=HANDLER | 8=UNWIND = 14 (exclude 16=TERMINAL VM panics). */
+      if (cont <and> 14) <> 0 then maysig = 1
       nsucc = cat.normalsuccessors(op)
-      base = op * 16
+      base = op * 20
       <packed..int>(base) _opfacts = ar
       <packed..int>(base + 1) _opfacts = cat.flow(op)
       <packed..int>(base + 2) _opfacts = cat.implicit(op)
@@ -739,6 +756,10 @@ service: class
       /* Fold jump-table detection (nsucc == -2) into bit 28 of sig_pack. */
       if nsucc = -2 then spack = spack <or> (1 <shl> 28)
       <packed..int>(base + 15) _opfacts = spack
+      <packed..int>(base + 16) _opfacts = rcpack
+      <packed..int>(base + 17) _opfacts = kmask
+      <packed..int>(base + 18) _opfacts = attrpack
+      <packed..int>(base + 19) _opfacts = ibrpack
     end
     _var_pos = 0; _var_end = 0; _var_have_q = 0; _var_q = 0; _var_ok = 1
     return
@@ -747,11 +768,21 @@ service: class
   isa_digest: method = .int
     return _isa_digest
 
-  /** Query one pre-cached integer fact slot (0..15) for opcode 0..529. */
+  /** Query one pre-cached integer fact slot (0..19) for opcode 0..529. */
   opcode_fact: method = .int
     arg op = .int, slot = .int
-    if op < 0 | op >= 530 | slot < 0 | slot > 15 then return -1
-    return <packed..int>(op * 16 + slot) _opfacts
+    if op < 0 | op >= 530 | slot < 0 | slot > 19 then return -1
+    return <packed..int>(op * 20 + slot) _opfacts
+
+  /** Borrow the pre-cached 530 x 20 <packed..int> opcode facts table. */
+  opfacts_table: method = .binary
+    return _opfacts
+
+  /** Query the canonical mnemonic string for opcode 0..529. */
+  opcode_mnemonic: method = .string
+    arg op = .int
+    if op < 0 | op >= 530 then return ''
+    return _mnemonics[op + 1]
 
   /** Decompress an RXBIN008 LZSS section using bulk 8-byte copies where aligned. */
   lzss_expand: method = .binary
@@ -1017,6 +1048,1045 @@ service: class
     end
     return 0
 
+  /** Helper: merge active-link tuple [cur_acnt: (reg, sid, root, k)] into block succ_b.
+   * Returns 1 when succ_b needs to be (re-)enqueued on the forward worklist, else 0.
+   */
+  merge_attrlink_edge: method = .int
+    arg succ_b = .int, cur_acnt = .int, cur_act_regs_ref = reference .binary, active_sid_ref = reference .binary, active_root_ref = reference .binary, active_k_ref = reference .binary, expose b_lvis = .binary, expose b_acnt = .binary, expose b_atuple = .binary, expose span_meta = .binary
+    cur_act_regs = .binary; active_sid = .binary; active_root = .binary; active_k = .binary
+    vis = .int; dst_cnt = .int; t = .int; u = .int; areg = .int; asid = .int
+    s_reg = .int; s_sid = .int; tbase = .int; found = .int; changed = .int
+    cur_act_regs = dereference cur_act_regs_ref
+    active_sid = dereference active_sid_ref
+    active_root = dereference active_root_ref
+    active_k = dereference active_k_ref
+
+    vis = <packed..int>(succ_b) b_lvis
+    if cur_acnt > 8 then do
+      do t = 0 to cur_acnt - 1
+        areg = <packed..int>(t) cur_act_regs
+        asid = <packed..int>(areg) active_sid
+        if asid > 0 then <packed..int>(asid * 8 + 6) span_meta = 0
+      end
+      if vis <> 0 then do
+        dst_cnt = <packed..int>(succ_b) b_acnt
+        if dst_cnt <= 8 then do
+          do u = 0 to dst_cnt - 1
+            s_sid = <packed..int>((succ_b * 8 + u) * 4 + 1) b_atuple
+            if s_sid > 0 then <packed..int>(s_sid * 8 + 6) span_meta = 0
+          end
+        end
+      end
+      if vis = 0 | (<packed..int>(succ_b) b_acnt) <> 9 then do
+        <packed..int>(succ_b) b_acnt = 9
+        <packed..int>(succ_b) b_lvis = 1
+        return (vis <> 1)
+      end
+      return 0
+    end
+
+    if vis = 0 then do
+      <packed..int>(succ_b) b_acnt = cur_acnt
+      do t = 0 to cur_acnt - 1
+        areg = <packed..int>(t) cur_act_regs
+        tbase = (succ_b * 8 + t) * 4
+        <packed..int>(tbase) b_atuple = areg
+        <packed..int>(tbase + 1) b_atuple = <packed..int>(areg) active_sid
+        <packed..int>(tbase + 2) b_atuple = <packed..int>(areg) active_root
+        <packed..int>(tbase + 3) b_atuple = <packed..int>(areg) active_k
+      end
+      <packed..int>(succ_b) b_lvis = 1
+      return 1
+    end
+
+    dst_cnt = <packed..int>(succ_b) b_acnt
+    if dst_cnt = 9 then do
+      do t = 0 to cur_acnt - 1
+        areg = <packed..int>(t) cur_act_regs
+        asid = <packed..int>(areg) active_sid
+        if asid > 0 then <packed..int>(asid * 8 + 6) span_meta = 0
+      end
+      return 0
+    end
+
+    changed = 0
+    do u = 0 to dst_cnt - 1
+      tbase = (succ_b * 8 + u) * 4
+      s_reg = <packed..int>(tbase) b_atuple
+      s_sid = <packed..int>(tbase + 1) b_atuple
+      asid = <packed..int>(s_reg) active_sid
+      if asid <> s_sid then do
+        if s_sid > 0 then <packed..int>(s_sid * 8 + 6) span_meta = 0
+        if asid > 0 then <packed..int>(asid * 8 + 6) span_meta = 0
+        if s_sid <> -1 then do
+          <packed..int>(tbase + 1) b_atuple = -1
+          <packed..int>(tbase + 2) b_atuple = -2
+          <packed..int>(tbase + 3) b_atuple = -1
+          changed = 1
+        end
+      end
+    end
+
+    do t = 0 to cur_acnt - 1
+      areg = <packed..int>(t) cur_act_regs
+      asid = <packed..int>(areg) active_sid
+      found = 0
+      do u = 0 to dst_cnt - 1
+        if (<packed..int>((succ_b * 8 + u) * 4) b_atuple) = areg then do
+          found = 1; leave
+        end
+      end
+      if found = 0 then do
+        if asid > 0 then <packed..int>(asid * 8 + 6) span_meta = 0
+        if dst_cnt < 8 then do
+          tbase = (succ_b * 8 + dst_cnt) * 4
+          <packed..int>(tbase) b_atuple = areg
+          <packed..int>(tbase + 1) b_atuple = -1
+          <packed..int>(tbase + 2) b_atuple = -2
+          <packed..int>(tbase + 3) b_atuple = -1
+          dst_cnt = dst_cnt + 1
+          <packed..int>(succ_b) b_acnt = dst_cnt
+          changed = 1
+        end
+        else do
+          <packed..int>(succ_b) b_acnt = 9
+          changed = 1
+        end
+      end
+    end
+
+    if changed & vis = 2 then do
+      <packed..int>(succ_b) b_lvis = 1
+      return 1
+    end
+    return 0
+
+  /** General O(I) intra-procedural read-only scalar attrlink -> attrget{i,f,s} demotion pass.
+   * Identifies owned-local attrlink spans (152 = ATTRLINK_REG_REG_REG, 153 = ATTRLINK_REG_REG_INT)
+   * closed by balanced unlink (155) along all paths (including multi-unlink or early ret exits),
+   * verifies strict dominance, zero writes/escapes on rTmp, strictly single-scalar read component
+   * (1=INT -> 413/414, 2=FLOAT -> 415/416, 4=STRING -> 417/418), non-mutation of rObj.(idx) during
+   * the span, and zero post-unlink reads of rTmp prior to overwrite or ret.
+   * Rewrites qualifying attrlink cells in-place (swapping operands 2 and 3) and tombstones unlinks.
+   */
+  demote_attrlinks: method = .int
+    arg expose cells = .binary, sw = .int, raw_insns = .int, p_locals = .int, globals = .int, insn_words_ref = reference .binary, word_to_insn_ref = reference .binary, expose tombstone = .binary, num_blocks = .int, blk_start_ref = reference .binary, blk_end_ref = reference .binary, insn_to_blk_ref = reference .binary, b_vis_ref = reference .binary, branch_is_insn = .int, expose ticks_acc = .int
+    insn_words = .binary; word_to_insn = .binary; blk_start = .binary; blk_end = .binary
+    insn_to_blk = .binary; b_vis = .binary
+    cand_slot = .binary; cand_regs = .binary; cand_first_blk = .binary; cand_multi_blk = .binary
+    cand_outside_touch = .binary; cand_span_cnt = .binary; cand_mslot = .binary
+    insn_to_sid = .binary; unlink_sid = .binary; span_meta = .binary; ref_taken = .binary
+    b_lvis = .binary; b_acnt = .binary; b_atuple = .binary; b_q = .binary
+    active_sid = .binary; active_root = .binary; active_k = .binary
+    cur_act_regs = .binary; dirty_regs = .binary
+    blk_gen = .binary; blk_kill = .binary; blk_in = .binary; blk_out = .binary
+    blk_has_ul = .binary; pred_off = .binary; pred_cnt = .binary; pred_list = .binary
+    insn_lstate = .binary; live_reg = .binary
+    reg_cap = .int; b = .int; i = .int; j = .int; t = .int; u = .int; w = .int; op = .int
+    fbase = .int; ar = .int; flw = .int; imp = .int; sem = .int; peff = .int; bmask = .int
+    rmask = .int; wmask = .int; maysig = .int; spack = .int; rcpack = .int; kmask = .int
+    m_spans = .int; u_cands = .int; has_local_handler = .int; rtmp = .int; robj = .int; ridx = .int
+    r_src = .int; self_loop = .int; t_val = .int; t_insn = .int; succ_b = .int; last_i = .int; last_op = .int
+    reg_v = .int; q_head = .int; q_tail = .int; cur_acnt = .int; dirty_cnt = .int
+    tbase = .int; lreg = .int; s = .int; prev_u = .int; is_r = .int; is_w = .int; is_ind_w = .int
+    rcnib = .int; rcnt_reg = .int; areg = .int; asid = .int; s_root = .int; s_k = .int
+    arg_r = .int; mreg = .int; m_root = .int; m_k = .int; lit_k = .int
+    old_s = .int; new_s = .int; n_root = .int; n_k = .int; imm_k = .int
+    sid = .int; ok = .int; flags_rm = .int; rm = .int; surv_cnt = .int; m_slots = .int
+    mslot = .int; shift_b = .int; wcomp1 = .int; kill_b = .int; gen_b = .int; g_i = .int; k_i = .int
+    total_edges = .int; p_pos = .int; out_w = .int; in_w = .int; pred_b = .int; p_idx = .int
+    demoted = .int; new_op = .int; sz_tmp = .int
+
+    if p_locals <= 0 | raw_insns <= 0 | num_blocks <= 0 then return 0
+    insn_words = dereference insn_words_ref
+    word_to_insn = dereference word_to_insn_ref
+    blk_start = dereference blk_start_ref
+    blk_end = dereference blk_end_ref
+    insn_to_blk = dereference insn_to_blk_ref
+    b_vis = dereference b_vis_ref
+
+    reg_cap = p_locals + globals + 260
+    sz_tmp = (p_locals + 2) * 8
+    assembler bresize cand_slot,sz_tmp
+    sz_tmp = (raw_insns + 2) * 8
+    assembler bresize insn_to_sid,sz_tmp
+    sz_tmp = reg_cap * 8
+    assembler bresize ref_taken,sz_tmp
+    call buf_ensure_cap span_meta, 32 * 8 * 8
+    call buf_ensure_cap cand_regs, 32 * 8
+    call buf_ensure_cap cand_first_blk, 32 * 8
+    call buf_ensure_cap cand_multi_blk, 32 * 8
+    call buf_ensure_cap cand_outside_touch, 32 * 8
+    call buf_ensure_cap cand_span_cnt, 32 * 8
+    call buf_ensure_cap cand_mslot, 32 * 8
+
+    /* Step D1: Index candidate owned-local attrlinks in O(I). */
+    m_spans = 0; u_cands = 0; has_local_handler = 0
+    do b = 0 to num_blocks - 1
+      if (<packed..int>(b) b_vis) = 0 then iterate
+      do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+        if (<packed..int>(i) tombstone) <> 0 then iterate
+        ticks_acc = ticks_acc + 1
+        w = <packed..int>(i) insn_words
+        op = <at..u32>(w * 8) cells
+        fbase = op * 20
+        sem = <packed..int>(fbase + 4) _opfacts
+        peff = <packed..int>(fbase + 8) _opfacts
+        if peff = 7 | peff = 9 | peff = 14 then has_local_handler = 1
+        if (sem <and> 64) <> 0 then do
+          r_src = <at..i64>((w + 2) * 8) cells
+          if r_src >= 0 & r_src < reg_cap then <packed..int>(r_src) ref_taken = 1
+        end
+        if op = 152 | op = 153 then do
+          rtmp = <at..i64>((w + 1) * 8) cells
+          robj = <at..i64>((w + 2) * 8) cells
+          ridx = <at..i64>((w + 3) * 8) cells
+          if rtmp >= 0 & rtmp < p_locals then do
+            m_spans = m_spans + 1
+            call buf_ensure_cap span_meta, (m_spans + 2) * 8 * 8
+            <packed..int>(i) insn_to_sid = m_spans
+            <packed..int>(m_spans * 8) span_meta = i
+            <packed..int>(m_spans * 8 + 1) span_meta = b
+            <packed..int>(m_spans * 8 + 2) span_meta = op
+            <packed..int>(m_spans * 8 + 3) span_meta = rtmp
+            <packed..int>(m_spans * 8 + 4) span_meta = robj
+            <packed..int>(m_spans * 8 + 5) span_meta = ridx
+            <packed..int>(m_spans * 8 + 6) span_meta = (rtmp <> robj)
+            <packed..int>(m_spans * 8 + 7) span_meta = 0
+            u = (<packed..int>(rtmp) cand_slot) - 1
+            if u < 0 then do
+              u = u_cands; u_cands = u_cands + 1
+              <packed..int>(rtmp) cand_slot = u_cands
+              call buf_ensure_cap cand_regs, (u_cands + 2) * 8
+              call buf_ensure_cap cand_first_blk, (u_cands + 2) * 8
+              call buf_ensure_cap cand_multi_blk, (u_cands + 2) * 8
+              call buf_ensure_cap cand_outside_touch, (u_cands + 2) * 8
+              call buf_ensure_cap cand_span_cnt, (u_cands + 2) * 8
+              call buf_ensure_cap cand_mslot, (u_cands + 2) * 8
+              <packed..int>(u) cand_regs = rtmp
+              <packed..int>(u) cand_first_blk = -1
+              <packed..int>(u) cand_multi_blk = 0
+              <packed..int>(u) cand_outside_touch = 0
+              <packed..int>(u) cand_span_cnt = 0
+              <packed..int>(u) cand_mslot = -1
+            end
+            <packed..int>(u) cand_span_cnt = (<packed..int>(u) cand_span_cnt) + 1
+          end
+        end
+      end
+    end
+    if m_spans = 0 then return 0
+
+    /* Classify single-block vs multi-block candidate registers in O(I). */
+    do b = 0 to num_blocks - 1
+      if (<packed..int>(b) b_vis) = 0 then iterate
+      self_loop = 0
+      do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+        if (<packed..int>(i) tombstone) <> 0 then iterate
+        w = <packed..int>(i) insn_words
+        op = <at..u32>(w * 8) cells
+        fbase = op * 20
+        ar = <packed..int>(fbase) _opfacts
+        bmask = <packed..int>(fbase + 11) _opfacts
+        if bmask <> 0 then do
+          do j = 0 to ar - 1
+            if (bmask <and> (1 <shl> j)) <> 0 then do
+              t_val = <at..i64>((w + j + 1) * 8) cells
+              if branch_is_insn then t_insn = t_val
+              else t_insn = <packed..int>(t_val - sw) word_to_insn
+              if (<packed..int>(t_insn) insn_to_blk) = b then self_loop = 1
+            end
+          end
+        end
+      end
+      do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+        if (<packed..int>(i) tombstone) <> 0 then iterate
+        w = <packed..int>(i) insn_words
+        op = <at..u32>(w * 8) cells
+        fbase = op * 20
+        ar = <packed..int>(fbase) _opfacts
+        spack = <packed..int>(fbase + 15) _opfacts
+        do j = 0 to ar - 1
+          if ((spack <shr> (j * 4)) <and> 15) = 2 then do
+            reg_v = <at..i64>((w + j + 1) * 8) cells
+            if reg_v >= 0 & reg_v < p_locals then do
+              u = (<packed..int>(reg_v) cand_slot) - 1
+              if u >= 0 then do
+                if self_loop then <packed..int>(u) cand_multi_blk = 1
+                else if (<packed..int>(u) cand_first_blk) < 0 then <packed..int>(u) cand_first_blk = b
+                else if (<packed..int>(u) cand_first_blk) <> b then <packed..int>(u) cand_multi_blk = 1
+              end
+            end
+          end
+        end
+      end
+    end
+
+    /* Step D2: Forward O(B + E + I) active-span & alias propagation. */
+    sz_tmp = (num_blocks + 2) * 8
+    assembler bresize b_lvis,sz_tmp
+    assembler bresize b_acnt,sz_tmp
+    sz_tmp = (num_blocks + 2) * 8 * 4 * 8
+    assembler bresize b_atuple,sz_tmp
+    sz_tmp = (num_blocks * 10 + 16) * 8
+    assembler bresize b_q,sz_tmp
+    sz_tmp = (raw_insns + 2) * 8
+    assembler bresize unlink_sid,sz_tmp
+    sz_tmp = (p_locals + 2) * 8
+    assembler bresize active_sid,sz_tmp
+    assembler bresize active_root,sz_tmp
+    assembler bresize active_k,sz_tmp
+    call buf_ensure_cap cur_act_regs, (p_locals + 16) * 8
+    call buf_ensure_cap dirty_regs, (raw_insns + 32) * 8
+
+    <packed..int>(0) b_lvis = 1
+    <packed..int>(0) b_acnt = 0
+    <packed..int>(0) b_q = 0
+    q_head = 0; q_tail = 1
+
+    do while q_head < q_tail
+      b = <packed..int>(q_head) b_q; q_head = q_head + 1
+      <packed..int>(b) b_lvis = 2
+      cur_acnt = <packed..int>(b) b_acnt
+      dirty_cnt = 0
+      if cur_acnt = 9 then cur_acnt = 0
+      else do
+        do t = 0 to cur_acnt - 1
+          tbase = (b * 8 + t) * 4
+          areg = <packed..int>(tbase) b_atuple
+          <packed..int>(t) cur_act_regs = areg
+          <packed..int>(areg) active_sid = <packed..int>(tbase + 1) b_atuple
+          <packed..int>(areg) active_root = <packed..int>(tbase + 2) b_atuple
+          <packed..int>(areg) active_k = <packed..int>(tbase + 3) b_atuple
+          <packed..int>(dirty_cnt) dirty_regs = areg; dirty_cnt = dirty_cnt + 1
+        end
+      end
+
+      last_i = -1
+      do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+        if (<packed..int>(i) tombstone) <> 0 then iterate
+        last_i = i
+        ticks_acc = ticks_acc + 1
+        w = <packed..int>(i) insn_words
+        op = <at..u32>(w * 8) cells
+        fbase = op * 20
+        ar = <packed..int>(fbase) _opfacts
+        imp = <packed..int>(fbase + 2) _opfacts
+        sem = <packed..int>(fbase + 4) _opfacts
+        peff = <packed..int>(fbase + 8) _opfacts
+        bmask = <packed..int>(fbase + 11) _opfacts
+        rmask = <packed..int>(fbase + 12) _opfacts
+        wmask = <packed..int>(fbase + 13) _opfacts
+        maysig = <packed..int>(fbase + 14) _opfacts
+        spack = <packed..int>(fbase + 15) _opfacts
+        rcpack = <packed..int>(fbase + 16) _opfacts
+
+        /* Handle unlink (sem & 32). */
+        if (sem <and> 32) <> 0 then do
+          lreg = <at..i64>((w + 1) * 8) cells
+          if lreg >= 0 & lreg < p_locals then do
+            s = <packed..int>(lreg) active_sid
+            prev_u = <packed..int>(i) unlink_sid
+            if s > 0 then do
+              if prev_u = 0 then <packed..int>(i) unlink_sid = s
+              else if prev_u <> s then do
+                if prev_u > 0 then <packed..int>(prev_u * 8 + 6) span_meta = 0
+                <packed..int>(s * 8 + 6) span_meta = 0
+                <packed..int>(i) unlink_sid = -1
+              end
+              <packed..int>(s * 8 + 7) span_meta = (<packed..int>(s * 8 + 7) span_meta) <or> 256
+            end
+            else do
+              if prev_u > 0 then <packed..int>(prev_u * 8 + 6) span_meta = 0
+              <packed..int>(i) unlink_sid = -1
+              u = (<packed..int>(lreg) cand_slot) - 1
+              if u >= 0 then <packed..int>(u) cand_outside_touch = 1
+            end
+            <packed..int>(lreg) active_sid = 0
+            do t = 0 to cur_acnt - 1
+              if (<packed..int>(t) cur_act_regs) = lreg then do
+                <packed..int>(t) cur_act_regs = <packed..int>(cur_acnt - 1) cur_act_regs
+                cur_acnt = cur_acnt - 1
+                leave
+              end
+            end
+          end
+          iterate
+        end
+
+        /* 1. Check direct reads/writes on candidate & active registers. */
+        do j = 0 to ar - 1
+          if ((spack <shr> (j * 4)) <and> 15) = 2 then do
+            reg_v = <at..i64>((w + j + 1) * 8) cells
+            is_r = (rmask <and> (1 <shl> j)) <> 0
+            is_w = (wmask <and> (1 <shl> j)) <> 0
+            is_ind_w = (j = 0 & (sem <and> 2048) <> 0)
+            if reg_v >= 0 & reg_v < p_locals then do
+              s = <packed..int>(reg_v) active_sid
+              if s > 0 then do
+                if is_w | is_ind_w then <packed..int>(s * 8 + 6) span_meta = 0
+                if is_r then do
+                  rcnib = 8
+                  if j < 8 then rcnib = (rcpack <shr> (j * 4)) <and> 15
+                  if rcnib = 0 | (sem <and> 70) <> 0 then rcnib = 8
+                  else if (sem <and> 16) <> 0 & \(op = 152 & j = 2) then rcnib = 8
+                  <packed..int>(s * 8 + 7) span_meta = (<packed..int>(s * 8 + 7) span_meta) <or> rcnib
+                end
+              end
+              else if is_r then do
+                u = (<packed..int>(reg_v) cand_slot) - 1
+                if u >= 0 then <packed..int>(u) cand_outside_touch = 1
+              end
+            end
+          end
+        end
+
+        if imp = 5 then do
+          rcnt_reg = <at..i64>((w + 3) * 8) cells
+          do t = 0 to cur_acnt - 1
+            areg = <packed..int>(t) cur_act_regs
+            asid = <packed..int>(areg) active_sid
+            if asid > 0 & areg >= rcnt_reg then <packed..int>(asid * 8 + 6) span_meta = 0
+          end
+          do u = 0 to u_cands - 1
+            areg = <packed..int>(u) cand_regs
+            if areg >= rcnt_reg & (<packed..int>(areg) active_sid) <= 0 then <packed..int>(u) cand_outside_touch = 1
+          end
+        end
+
+        /* 2. Check rObj.(idx) mutations and catchable signals while spans are active. */
+        if cur_acnt > 0 then do
+          if maysig <> 0 then do
+            if immediate_numeric_safe(op, reference cells, w) = 0 then do
+              do t = 0 to cur_acnt - 1
+                asid = <packed..int>(<packed..int>(t) cur_act_regs) active_sid
+                if asid > 0 then <packed..int>(asid * 8 + 7) span_meta = (<packed..int>(asid * 8 + 7) span_meta) <or> 512
+              end
+            end
+          end
+
+          if (sem <and> 6) <> 0 | op = 53 then do
+            do t = 0 to cur_acnt - 1
+              areg = <packed..int>(t) cur_act_regs
+              asid = <packed..int>(areg) active_sid
+              if asid > 0 then do
+                s_root = <packed..int>(areg) active_root
+                s_k = <packed..int>(areg) active_k
+                if s_root < 0 | (s_root >= p_locals & s_root < p_locals + globals) then do
+                  <packed..int>(asid * 8 + 6) span_meta = 0
+                end
+                else if s_root < reg_cap & (<packed..int>(s_root) ref_taken) <> 0 then do
+                  <packed..int>(asid * 8 + 6) span_meta = 0
+                end
+                else if imp = 5 then do
+                  <packed..int>(asid * 8 + 6) span_meta = 0
+                end
+                else do
+                  do j = 2 to ar - 1
+                    if ((spack <shr> (j * 4)) <and> 15) = 2 then do
+                      arg_r = <at..i64>((w + j + 1) * 8) cells
+                      m_root = arg_r; m_k = 0
+                      if arg_r >= 0 & arg_r < p_locals & (<packed..int>(arg_r) active_sid) <> 0 then do
+                        m_root = <packed..int>(arg_r) active_root
+                        m_k = <packed..int>(arg_r) active_k
+                      end
+                      if m_root = -2 | (m_root = s_root & (m_k <= 0 | s_k <= 0 | m_k = s_k)) then do
+                        <packed..int>(asid * 8 + 6) span_meta = 0
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          end
+
+          if (sem <and> 16) = 0 then do
+            do j = 0 to ar - 1
+              if ((spack <shr> (j * 4)) <and> 15) = 2 then do
+                is_w = (wmask <and> (1 <shl> j)) <> 0
+                is_ind_w = (j = 0 & (sem <and> 2048) <> 0)
+                if is_w | is_ind_w then do
+                  mreg = <at..i64>((w + j + 1) * 8) cells
+                  m_root = mreg; m_k = 0; lit_k = 0
+                  if j = 0 & (op = 419 | op = 421 | op = 423 | op = 425 | op = 427 | op = 429) then do
+                    lit_k = <at..i64>((w + 2) * 8) cells
+                  end
+                  if mreg >= 0 & mreg < p_locals & (<packed..int>(mreg) active_sid) <> 0 then do
+                    m_root = <packed..int>(mreg) active_root
+                    m_k = <packed..int>(mreg) active_k
+                    if m_k = 0 & lit_k > 0 then m_k = lit_k
+                  end
+                  else if lit_k > 0 then m_k = lit_k
+                  do t = 0 to cur_acnt - 1
+                    areg = <packed..int>(t) cur_act_regs
+                    asid = <packed..int>(areg) active_sid
+                    if asid > 0 & areg <> mreg then do
+                      s_root = <packed..int>(areg) active_root
+                      s_k = <packed..int>(areg) active_k
+                      if m_root = -2 | s_root = -2 | (m_root = s_root & (m_k <= 0 | s_k <= 0 | m_k = s_k)) then do
+                        <packed..int>(asid * 8 + 6) span_meta = 0
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+
+        /* 3. Apply link creation (sem & 16). */
+        if (sem <and> 16) <> 0 then do
+          lreg = <at..i64>((w + 1) * 8) cells
+          if lreg >= 0 & lreg < p_locals then do
+            old_s = <packed..int>(lreg) active_sid
+            new_s = <packed..int>(i) insn_to_sid
+            if old_s <> 0 then do
+              if old_s > 0 then <packed..int>(old_s * 8 + 6) span_meta = 0
+              if new_s > 0 then <packed..int>(new_s * 8 + 6) span_meta = 0
+              <packed..int>(lreg) active_sid = -1
+              <packed..int>(lreg) active_root = -2
+              <packed..int>(lreg) active_k = -1
+            end
+            else do
+              if op = 153 then do
+                robj = <at..i64>((w + 2) * 8) cells
+                imm_k = <at..i64>((w + 3) * 8) cells
+                if robj >= 0 & robj < p_locals & (<packed..int>(robj) active_sid) <> 0 then do
+                  n_root = <packed..int>(robj) active_root
+                  n_k = <packed..int>(robj) active_k
+                  if n_k = 0 then n_k = imm_k
+                end
+                else do; n_root = robj; n_k = imm_k; end
+              end
+              else if op = 152 then do
+                robj = <at..i64>((w + 2) * 8) cells
+                if robj >= 0 & robj < p_locals & (<packed..int>(robj) active_sid) <> 0 then do
+                  n_root = <packed..int>(robj) active_root
+                  n_k = <packed..int>(robj) active_k
+                  if n_k = 0 then n_k = -1
+                end
+                else do; n_root = robj; n_k = -1; end
+              end
+              else if op = 154 | op = 4 then do
+                robj = <at..i64>((w + 2) * 8) cells
+                if robj >= 0 & robj < p_locals & (<packed..int>(robj) active_sid) <> 0 then do
+                  n_root = <packed..int>(robj) active_root
+                  n_k = <packed..int>(robj) active_k
+                end
+                else do; n_root = robj; n_k = 0; end
+              end
+              else do; n_root = -2; n_k = -1; end
+
+              if new_s > 0 then <packed..int>(lreg) active_sid = new_s
+              else <packed..int>(lreg) active_sid = -1
+              <packed..int>(lreg) active_root = n_root
+              <packed..int>(lreg) active_k = n_k
+              <packed..int>(cur_acnt) cur_act_regs = lreg; cur_acnt = cur_acnt + 1
+              <packed..int>(dirty_cnt) dirty_regs = lreg; dirty_cnt = dirty_cnt + 1
+            end
+          end
+        end
+
+        /* 4. Propagate active tuple along explicit branch edges. */
+        if bmask <> 0 then do
+          do j = 0 to ar - 1
+            if (bmask <and> (1 <shl> j)) <> 0 then do
+              t_val = <at..i64>((w + j + 1) * 8) cells
+              if branch_is_insn then t_insn = t_val
+              else t_insn = <packed..int>(t_val - sw) word_to_insn
+              succ_b = <packed..int>(t_insn) insn_to_blk
+              if merge_attrlink_edge(succ_b, cur_acnt, reference cur_act_regs, reference active_sid, reference active_root, reference active_k, b_lvis, b_acnt, b_atuple, span_meta) then do
+                <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
+              end
+            end
+          end
+        end
+      end
+
+      /* Fallthrough edge from b to b + 1. */
+      if last_i >= 0 then do
+        last_op = <at..u32>((<packed..int>(last_i) insn_words) * 8) cells
+        flw = <packed..int>(last_op * 20 + 1) _opfacts
+      end
+      else flw = 0
+      if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
+        succ_b = b + 1
+        if (<packed..int>(succ_b) b_vis) <> 0 then do
+          if merge_attrlink_edge(succ_b, cur_acnt, reference cur_act_regs, reference active_sid, reference active_root, reference active_k, b_lvis, b_acnt, b_atuple, span_meta) then do
+            <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
+          end
+        end
+      end
+      else if flw = 3 & last_i >= 0 then do
+        if (<packed..int>(last_op * 20 + 10) _opfacts) = 0 then do
+          do t = 0 to cur_acnt - 1
+            asid = <packed..int>(<packed..int>(t) cur_act_regs) active_sid
+            if asid > 0 then <packed..int>(asid * 8 + 6) span_meta = 0
+          end
+        end
+      end
+      else if b + 1 >= num_blocks then do
+        do t = 0 to cur_acnt - 1
+          asid = <packed..int>(<packed..int>(t) cur_act_regs) active_sid
+          if asid > 0 then <packed..int>(asid * 8 + 6) span_meta = 0
+        end
+      end
+
+      do t = 0 to dirty_cnt - 1
+        <packed..int>(<packed..int>(t) dirty_regs) active_sid = 0
+      end
+    end
+
+    /* Step D3: Filter read masks & verify post-unlink base_live == 0 in O(B + E + I). */
+    surv_cnt = 0; m_slots = 0
+    do sid = 1 to m_spans
+      ok = <packed..int>(sid * 8 + 6) span_meta
+      flags_rm = <packed..int>(sid * 8 + 7) span_meta
+      rm = flags_rm <and> 15
+      if ok <> 0 then do
+        if (flags_rm <and> 256) = 0 | \(rm = 1 | rm = 2 | rm = 4) then ok = 0
+        else if has_local_handler & (flags_rm <and> 512) <> 0 then do
+          rtmp = <packed..int>(sid * 8 + 3) span_meta
+          u = (<packed..int>(rtmp) cand_slot) - 1
+          if (<packed..int>(u) cand_outside_touch) <> 0 | (<packed..int>(u) cand_span_cnt) > 1 then ok = 0
+        end
+        <packed..int>(sid * 8 + 6) span_meta = ok
+      end
+      if ok <> 0 then do
+        surv_cnt = surv_cnt + 1
+        rtmp = <packed..int>(sid * 8 + 3) span_meta
+        u = (<packed..int>(rtmp) cand_slot) - 1
+        if (<packed..int>(u) cand_multi_blk) <> 0 & (<packed..int>(u) cand_mslot) < 0 then do
+          if m_slots < 20 then do
+            <packed..int>(u) cand_mslot = m_slots
+            m_slots = m_slots + 1
+          end
+          else do
+            <packed..int>(sid * 8 + 6) span_meta = 0
+            surv_cnt = surv_cnt - 1
+          end
+        end
+      end
+    end
+    if surv_cnt = 0 then return 0
+
+    sz_tmp = (num_blocks + 2) * 8
+    assembler bresize blk_out,sz_tmp
+    assembler bresize blk_has_ul,sz_tmp
+    sz_tmp = (raw_insns + 2) * 8
+    assembler bresize insn_lstate,sz_tmp
+
+    if m_slots > 0 then do
+      sz_tmp = (num_blocks + 2) * 8
+      assembler bresize blk_gen,sz_tmp
+      assembler bresize blk_kill,sz_tmp
+      assembler bresize blk_in,sz_tmp
+      assembler bresize pred_off,sz_tmp
+      assembler bresize pred_cnt,sz_tmp
+    end
+
+    total_edges = 0
+    do b = 0 to num_blocks - 1
+      if (<packed..int>(b) b_vis) = 0 then iterate
+      cur_acnt = <packed..int>(b) b_acnt
+      dirty_cnt = 0
+      if cur_acnt <= 8 then do
+        do t = 0 to cur_acnt - 1
+          areg = <packed..int>((b * 8 + t) * 4) b_atuple
+          <packed..int>(areg) active_sid = 1
+          <packed..int>(dirty_cnt) dirty_regs = areg; dirty_cnt = dirty_cnt + 1
+        end
+      end
+
+      last_i = -1
+      do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+        if (<packed..int>(i) tombstone) <> 0 then iterate
+        last_i = i
+        w = <packed..int>(i) insn_words
+        op = <at..u32>(w * 8) cells
+        fbase = op * 20
+        ar = <packed..int>(fbase) _opfacts
+        sem = <packed..int>(fbase + 4) _opfacts
+        bmask = <packed..int>(fbase + 11) _opfacts
+        spack = <packed..int>(fbase + 15) _opfacts
+        s = <packed..int>(i) unlink_sid
+        if s > 0 then do
+          if (<packed..int>(s * 8 + 6) span_meta) <> 0 then <packed..int>(b) blk_has_ul = 1
+        end
+
+        if (sem <and> 32) <> 0 then do
+          lreg = <at..i64>((w + 1) * 8) cells
+          if lreg >= 0 & lreg < p_locals then <packed..int>(lreg) active_sid = 0
+          <packed..int>(i) insn_lstate = -1
+        end
+        else if (sem <and> 16) <> 0 then do
+          in_w = 0
+          do j = 1 to ar - 1
+            if ((spack <shr> (j * 4)) <and> 15) = 2 then do
+              reg_v = <at..i64>((w + j + 1) * 8) cells
+              if reg_v >= 0 & reg_v < p_locals & (<packed..int>(reg_v) active_sid) <> 0 then do
+                in_w = in_w <or> (1 <shl> j)
+              end
+            end
+          end
+          <packed..int>(i) insn_lstate = in_w
+          lreg = <at..i64>((w + 1) * 8) cells
+          if lreg >= 0 & lreg < p_locals then do
+            <packed..int>(lreg) active_sid = 1
+            <packed..int>(dirty_cnt) dirty_regs = lreg; dirty_cnt = dirty_cnt + 1
+          end
+        end
+        else do
+          in_w = 0
+          do j = 0 to ar - 1
+            if ((spack <shr> (j * 4)) <and> 15) = 2 then do
+              reg_v = <at..i64>((w + j + 1) * 8) cells
+              if reg_v >= 0 & reg_v < p_locals & (<packed..int>(reg_v) active_sid) <> 0 then do
+                in_w = in_w <or> (1 <shl> j)
+              end
+            end
+          end
+          <packed..int>(i) insn_lstate = in_w
+        end
+
+        if m_slots > 0 & bmask <> 0 then do
+          do j = 0 to ar - 1
+            if (bmask <and> (1 <shl> j)) <> 0 then do
+              t_val = <at..i64>((w + j + 1) * 8) cells
+              if branch_is_insn then t_insn = t_val
+              else t_insn = <packed..int>(t_val - sw) word_to_insn
+              succ_b = <packed..int>(t_insn) insn_to_blk
+              <packed..int>(succ_b) pred_cnt = (<packed..int>(succ_b) pred_cnt) + 1
+              total_edges = total_edges + 1
+            end
+          end
+        end
+      end
+
+      if m_slots > 0 then do
+        if last_i >= 0 then flw = <packed..int>((<at..u32>((<packed..int>(last_i) insn_words) * 8) cells) * 20 + 1) _opfacts
+        else flw = 0
+        if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
+          if (<packed..int>(b + 1) b_vis) <> 0 then do
+            <packed..int>(b + 1) pred_cnt = (<packed..int>(b + 1) pred_cnt) + 1
+            total_edges = total_edges + 1
+          end
+        end
+      end
+
+      do t = 0 to dirty_cnt - 1
+        <packed..int>(<packed..int>(t) dirty_regs) active_sid = 0
+      end
+
+      if m_slots > 0 then do
+        gen_b = 0; kill_b = 0
+        do i = (<packed..int>(b) blk_end) to (<packed..int>(b) blk_start) by -1
+          if (<packed..int>(i) tombstone) <> 0 then iterate
+          in_w = <packed..int>(i) insn_lstate
+          if in_w < 0 then iterate
+          w = <packed..int>(i) insn_words
+          op = <at..u32>(w * 8) cells
+          fbase = op * 20
+          ar = <packed..int>(fbase) _opfacts
+          imp = <packed..int>(fbase + 2) _opfacts
+          sem = <packed..int>(fbase + 4) _opfacts
+          rmask = <packed..int>(fbase + 12) _opfacts
+          spack = <packed..int>(fbase + 15) _opfacts
+          rcpack = <packed..int>(fbase + 16) _opfacts
+          kmask = <packed..int>(fbase + 17) _opfacts
+          g_i = 0; k_i = 0
+          if (sem <and> 48) = 0 & (kmask <and> 1) <> 0 & (rmask <and> 1) = 0 & (in_w <and> 1) = 0 then do
+            reg_v = <at..i64>((w + 1) * 8) cells
+            if reg_v >= 0 & reg_v < p_locals then do
+              u = (<packed..int>(reg_v) cand_slot) - 1
+              if u >= 0 then do
+                mslot = <packed..int>(u) cand_mslot
+                if mslot >= 0 then do
+                  wcomp1 = (kmask <shr> 16) <and> 7
+                  k_i = wcomp1 <shl> (mslot * 3)
+                end
+              end
+            end
+          end
+          do j = 0 to ar - 1
+            if (rmask <and> (1 <shl> j)) <> 0 & (in_w <and> (1 <shl> j)) = 0 then do
+              if ((spack <shr> (j * 4)) <and> 15) = 2 then do
+                reg_v = <at..i64>((w + j + 1) * 8) cells
+                if reg_v >= 0 & reg_v < p_locals then do
+                  u = (<packed..int>(reg_v) cand_slot) - 1
+                  if u >= 0 then do
+                    mslot = <packed..int>(u) cand_mslot
+                    if mslot >= 0 then do
+                      rcnib = 8
+                      if j < 8 then rcnib = (rcpack <shr> (j * 4)) <and> 15
+                      if rcnib = 0 | rcnib = 8 then rcnib = 7
+                      g_i = g_i <or> (rcnib <shl> (mslot * 3))
+                    end
+                  end
+                end
+              end
+            end
+          end
+          if imp = 5 then do
+            rcnt_reg = <at..i64>((w + 3) * 8) cells
+            do u = 0 to u_cands - 1
+              mslot = <packed..int>(u) cand_mslot
+              if mslot >= 0 & (<packed..int>(u) cand_regs) >= rcnt_reg then do
+                g_i = g_i <or> (7 <shl> (mslot * 3))
+              end
+            end
+          end
+          gen_b = (gen_b <clear> k_i) <or> g_i
+          kill_b = kill_b <or> k_i
+        end
+        <packed..int>(b) blk_gen = gen_b
+        <packed..int>(b) blk_kill = kill_b
+        <packed..int>(b) blk_in = gen_b
+      end
+    end
+
+    /* Solve multi-block backward liveness fixed-point in O(B + E) bit-word steps. */
+    if m_slots > 0 then do
+      p_pos = 0
+      do b = 0 to num_blocks - 1
+        <packed..int>(b) pred_off = p_pos
+        p_pos = p_pos + (<packed..int>(b) pred_cnt)
+        <packed..int>(b) pred_cnt = 0
+        <packed..int>(b) b_lvis = 0
+      end
+      sz_tmp = (total_edges + 4) * 8
+      assembler bresize pred_list,sz_tmp
+      do b = 0 to num_blocks - 1
+        if (<packed..int>(b) b_vis) = 0 then iterate
+        last_i = -1
+        do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+          if (<packed..int>(i) tombstone) <> 0 then iterate
+          last_i = i
+          w = <packed..int>(i) insn_words
+          op = <at..u32>(w * 8) cells
+          fbase = op * 20
+          ar = <packed..int>(fbase) _opfacts
+          bmask = <packed..int>(fbase + 11) _opfacts
+          if bmask <> 0 then do
+            do j = 0 to ar - 1
+              if (bmask <and> (1 <shl> j)) <> 0 then do
+                t_val = <at..i64>((w + j + 1) * 8) cells
+                if branch_is_insn then t_insn = t_val
+                else t_insn = <packed..int>(t_val - sw) word_to_insn
+                succ_b = <packed..int>(t_insn) insn_to_blk
+                p_idx = (<packed..int>(succ_b) pred_off) + (<packed..int>(succ_b) pred_cnt)
+                <packed..int>(p_idx) pred_list = b
+                <packed..int>(succ_b) pred_cnt = (<packed..int>(succ_b) pred_cnt) + 1
+              end
+            end
+          end
+        end
+        if last_i >= 0 then flw = <packed..int>((<at..u32>((<packed..int>(last_i) insn_words) * 8) cells) * 20 + 1) _opfacts
+        else flw = 0
+        if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
+          if (<packed..int>(b + 1) b_vis) <> 0 then do
+            succ_b = b + 1
+            p_idx = (<packed..int>(succ_b) pred_off) + (<packed..int>(succ_b) pred_cnt)
+            <packed..int>(p_idx) pred_list = b
+            <packed..int>(succ_b) pred_cnt = (<packed..int>(succ_b) pred_cnt) + 1
+          end
+        end
+      end
+
+      q_head = 0; q_tail = 0
+      do b = num_blocks - 1 to 0 by -1
+        if (<packed..int>(b) b_vis) <> 0 & (<packed..int>(b) blk_in) <> 0 then do
+          do t = 0 to (<packed..int>(b) pred_cnt) - 1
+            pred_b = <packed..int>((<packed..int>(b) pred_off) + t) pred_list
+            if (<packed..int>(pred_b) b_lvis) = 0 then do
+              <packed..int>(pred_b) b_lvis = 1
+              <packed..int>(q_tail) b_q = pred_b; q_tail = q_tail + 1
+            end
+          end
+        end
+      end
+
+      do while q_head < q_tail
+        b = <packed..int>(q_head) b_q; q_head = q_head + 1
+        <packed..int>(b) b_lvis = 0
+        out_w = <packed..int>(b) blk_out
+        last_i = -1
+        do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+          if (<packed..int>(i) tombstone) <> 0 then iterate
+          last_i = i
+          w = <packed..int>(i) insn_words
+          op = <at..u32>(w * 8) cells
+          fbase = op * 20
+          ar = <packed..int>(fbase) _opfacts
+          bmask = <packed..int>(fbase + 11) _opfacts
+          if bmask <> 0 then do
+            do j = 0 to ar - 1
+              if (bmask <and> (1 <shl> j)) <> 0 then do
+                t_val = <at..i64>((w + j + 1) * 8) cells
+                if branch_is_insn then t_insn = t_val
+                else t_insn = <packed..int>(t_val - sw) word_to_insn
+                succ_b = <packed..int>(t_insn) insn_to_blk
+                out_w = out_w <or> (<packed..int>(succ_b) blk_in)
+              end
+            end
+          end
+        end
+        if last_i >= 0 then flw = <packed..int>((<at..u32>((<packed..int>(last_i) insn_words) * 8) cells) * 20 + 1) _opfacts
+        else flw = 0
+        if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
+          if (<packed..int>(b + 1) b_vis) <> 0 then do
+            out_w = out_w <or> (<packed..int>(b + 1) blk_in)
+          end
+        end
+        if out_w <> (<packed..int>(b) blk_out) then do
+          <packed..int>(b) blk_out = out_w
+          in_w = (out_w <clear> (<packed..int>(b) blk_kill)) <or> (<packed..int>(b) blk_gen)
+          if in_w <> (<packed..int>(b) blk_in) then do
+            <packed..int>(b) blk_in = in_w
+            do t = 0 to (<packed..int>(b) pred_cnt) - 1
+              pred_b = <packed..int>((<packed..int>(b) pred_off) + t) pred_list
+              if (<packed..int>(pred_b) b_lvis) = 0 then do
+                <packed..int>(pred_b) b_lvis = 1
+                <packed..int>(q_tail) b_q = pred_b; q_tail = q_tail + 1
+              end
+            end
+          end
+        end
+      end
+    end
+
+    /* Check live_reg[rTmp] == 0 at every unlink of a surviving span! */
+    sz_tmp = (p_locals + 2) * 8
+    assembler bresize live_reg,sz_tmp
+    do b = 0 to num_blocks - 1
+      if (<packed..int>(b) b_vis) = 0 | (<packed..int>(b) blk_has_ul) = 0 then iterate
+      dirty_cnt = 0
+      if m_slots > 0 then do
+        out_w = <packed..int>(b) blk_out
+        if out_w <> 0 then do
+          do u = 0 to u_cands - 1
+            mslot = <packed..int>(u) cand_mslot
+            if mslot >= 0 then do
+              shift_b = (out_w <shr> (mslot * 3)) <and> 7
+              if shift_b <> 0 then do
+                areg = <packed..int>(u) cand_regs
+                <packed..int>(areg) live_reg = shift_b
+                <packed..int>(dirty_cnt) dirty_regs = areg; dirty_cnt = dirty_cnt + 1
+              end
+            end
+          end
+        end
+      end
+
+      do i = (<packed..int>(b) blk_end) to (<packed..int>(b) blk_start) by -1
+        if (<packed..int>(i) tombstone) <> 0 then iterate
+        s = <packed..int>(i) unlink_sid
+        w = <packed..int>(i) insn_words
+        if s > 0 then do
+          if (<packed..int>(s * 8 + 6) span_meta) <> 0 then do
+            lreg = <at..i64>((w + 1) * 8) cells
+            if (<packed..int>(lreg) live_reg) <> 0 then do
+              <packed..int>(s * 8 + 6) span_meta = 0
+            end
+          end
+          iterate
+        end
+        in_w = <packed..int>(i) insn_lstate
+        if in_w < 0 then iterate
+        op = <at..u32>(w * 8) cells
+        fbase = op * 20
+        ar = <packed..int>(fbase) _opfacts
+        imp = <packed..int>(fbase + 2) _opfacts
+        sem = <packed..int>(fbase + 4) _opfacts
+        rmask = <packed..int>(fbase + 12) _opfacts
+        spack = <packed..int>(fbase + 15) _opfacts
+        rcpack = <packed..int>(fbase + 16) _opfacts
+        kmask = <packed..int>(fbase + 17) _opfacts
+        if (sem <and> 48) = 0 & (kmask <and> 1) <> 0 & (rmask <and> 1) = 0 & (in_w <and> 1) = 0 then do
+          reg_v = <at..i64>((w + 1) * 8) cells
+          if reg_v >= 0 & reg_v < p_locals then do
+            if (<packed..int>(reg_v) cand_slot) > 0 then do
+              wcomp1 = (kmask <shr> 16) <and> 7
+              <packed..int>(reg_v) live_reg = (<packed..int>(reg_v) live_reg) <clear> wcomp1
+            end
+          end
+        end
+        do j = 0 to ar - 1
+          if (rmask <and> (1 <shl> j)) <> 0 & (in_w <and> (1 <shl> j)) = 0 then do
+            if ((spack <shr> (j * 4)) <and> 15) = 2 then do
+              reg_v = <at..i64>((w + j + 1) * 8) cells
+              if reg_v >= 0 & reg_v < p_locals then do
+                if (<packed..int>(reg_v) cand_slot) > 0 then do
+                  rcnib = 8
+                  if j < 8 then rcnib = (rcpack <shr> (j * 4)) <and> 15
+                  if rcnib = 0 | rcnib = 8 then rcnib = 7
+                  if (<packed..int>(reg_v) live_reg) = 0 then do
+                    <packed..int>(dirty_cnt) dirty_regs = reg_v; dirty_cnt = dirty_cnt + 1
+                  end
+                  <packed..int>(reg_v) live_reg = (<packed..int>(reg_v) live_reg) <or> rcnib
+                end
+              end
+            end
+          end
+        end
+        if imp = 5 then do
+          rcnt_reg = <at..i64>((w + 3) * 8) cells
+          do u = 0 to u_cands - 1
+            areg = <packed..int>(u) cand_regs
+            if areg >= rcnt_reg then do
+              if (<packed..int>(areg) live_reg) = 0 then do
+                <packed..int>(dirty_cnt) dirty_regs = areg; dirty_cnt = dirty_cnt + 1
+              end
+              <packed..int>(areg) live_reg = 7
+            end
+          end
+        end
+      end
+
+      do t = 0 to dirty_cnt - 1
+        <packed..int>(<packed..int>(t) dirty_regs) live_reg = 0
+      end
+    end
+
+    /* Step D4: Rewrite surviving attrlinks -> attrget{i,f,s} (swap op2 & op3) and tombstone unlinks! */
+    demoted = 0
+    do sid = 1 to m_spans
+      if (<packed..int>(sid * 8 + 6) span_meta) <> 0 then do
+        i = <packed..int>(sid * 8) span_meta
+        op = <packed..int>(sid * 8 + 2) span_meta
+        robj = <packed..int>(sid * 8 + 4) span_meta
+        ridx = <packed..int>(sid * 8 + 5) span_meta
+        rm = (<packed..int>(sid * 8 + 7) span_meta) <and> 15
+        if rm = 1 then do
+          if op = 153 then new_op = 413; else new_op = 414
+        end
+        else if rm = 2 then do
+          if op = 153 then new_op = 415; else new_op = 416
+        end
+        else do
+          if op = 153 then new_op = 417; else new_op = 418
+        end
+        w = <packed..int>(i) insn_words
+        <at..u32>(w * 8) cells = new_op
+        <at..i64>((w + 2) * 8) cells = ridx
+        <at..i64>((w + 3) * 8) cells = robj
+        demoted = demoted + 1
+      end
+    end
+
+    if demoted > 0 then do
+      do b = 0 to num_blocks - 1
+        if (<packed..int>(b) b_vis) = 0 | (<packed..int>(b) blk_has_ul) = 0 then iterate
+        do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+          s = <packed..int>(i) unlink_sid
+          if s > 0 then do
+            if (<packed..int>(s * 8 + 6) span_meta) <> 0 then <packed..int>(i) tombstone = 1
+          end
+        end
+      end
+    end
+    return demoted
+
   /** Extract, verify all 6 RXAS 1.0 duties in O(I), and produce RXI1 capsules
    * for all local procedures in an RXBIN008 (cReXx008) image.
    * @param image raw RXBIN008 binary image
@@ -1063,8 +2133,8 @@ service: class
     numsci_stripped = .int; proc_may_signal = .int; reflife_may_signal = .int
     v1 = .int; v2 = .int; v3 = .int
     touched_setter_mask = .int; stack_ops = .int; sig_str = .string; scode = .int
-    sig_pmask = .int; has_links = .int; reg_v = .int; r_is_r = .int; r_is_w = .int
-    f_ord = .int; link_formal = .binary; local_f = .int
+    sig_pmask = .int; has_links = .int; has_attrlink = .int; reg_v = .int; r_is_r = .int; r_is_w = .int
+    f_ord = .int; link_formal = .binary; local_f = .int; rcnt_v = .int
     num_blocks = .int; insn_to_blk = .binary; blk_start = .binary; blk_end = .binary
     b = .int; b_vis = .binary; b_q = .binary; q_head = .int; q_tail = .int
     reach_rets = .int; last_i = .int; last_op = .int; last_fb = .int; succ_b = .int
@@ -1348,7 +2418,7 @@ service: class
       if _var_ok = 0 | op < 0 | op >= 530 then do
         return .module_result('LL_RXI1_IMPORT: invalid opcode in RXQ8 stream')
       end
-      fbase = op * 16
+      fbase = op * 20
       ar = <packed..int>(fbase) _opfacts
       spack = <packed..int>(fbase + 15) _opfacts
       if w + ar >= inst_words then do
@@ -1425,11 +2495,12 @@ service: class
       end
 
       /* Pass 1 (O(I)): Index instruction boundaries inside [sw, ew). */
-      raw_insns = 0; w = sw; rej = 0
+      raw_insns = 0; w = sw; rej = 0; has_attrlink = 0
       do while w < ew
         op = <at..u32>(w * 8) cells
         ar = <at..u32>(w * 8 + 4) cells
         if w + ar >= ew then do; rej = 10; leave; end
+        if op = 152 | op = 153 then has_attrlink = 1
         <packed..int>(w - sw) word_to_insn = raw_insns
         <packed..int>(raw_insns) insn_words = w
         <packed..int>(raw_insns) tombstone = 0
@@ -1459,7 +2530,7 @@ service: class
           ticks = ticks + 1
           w = <packed..int>(i) insn_words
           op = <at..u32>(w * 8) cells
-          fbase = op * 16
+          fbase = op * 20
           ar = <packed..int>(fbase) _opfacts
           flw = <packed..int>(fbase + 1) _opfacts
           imp = <packed..int>(fbase + 2) _opfacts
@@ -1524,12 +2595,19 @@ service: class
               end
             end
             else if otype = 2 then do
-              /* OP_REG: partition into locals (0..locals-1), globals, a0, a1..aN. */
+              /* OP_REG: partition into locals (0..locals-1), globals, a0, a1..aN.
+               * Attribute/indirect writes (sem & 2048 on j=0, or attributekind==2) and
+               * call* actual argument slots (sem & 6 on j>=2) may mutate a_k or rTmp->a_k.
+               */
               reg_v = op_val
               r_is_w = (wmask <and> (1 <shl> j)) <> 0
+              if j = 0 & ((sem <and> 2048) <> 0 | ((<packed..int>(fbase + 18) _opfacts) <and> 15) = 2) then r_is_w = 1
+              else if (sem <and> 6) <> 0 & j >= 2 then r_is_w = 1
+              else if (sem <and> 64) <> 0 & j = 1 & reg_v > p_locals + globals then r_is_w = 1
+              if (sem <and> 48) <> 0 & j = 0 then r_is_w = 0
               if reg_v < 0 then do; rej = 10; leave; end
               if reg_v < p_locals then do
-                if r_is_w & (<packed..int>(reg_v) link_formal) > 0 then do
+                if (r_is_w | ((sem <and> 64) <> 0 & j = 1)) & (<packed..int>(reg_v) link_formal) > 0 then do
                   local_f = <packed..int>(reg_v) link_formal
                   if local_f <= 32 then formal_wmask = formal_wmask <or> (1 <shl> (local_f - 1))
                 end
@@ -1553,7 +2631,18 @@ service: class
           end
           if rej <> 0 then leave
 
-          /* Track formal root propagation across link/attrlink (152, 153, 154). */
+          /* Counted call R,P,rCnt (op == 41): check any linked local in rCnt+1..p_locals-1. */
+          if op = 41 then do
+            rcnt_v = <at..i64>((w + 3) * 8) cells
+            if rcnt_v >= 0 & rcnt_v < p_locals then do
+              do lreg = rcnt_v + 1 to p_locals - 1
+                local_f = <packed..int>(lreg) link_formal
+                if local_f > 0 & local_f <= 32 then formal_wmask = formal_wmask <or> (1 <shl> (local_f - 1))
+              end
+            end
+          end
+
+          /* Track formal root propagation across link/attrlink (152, 153, 154) and clear on unlink (155). */
           if op = 152 | op = 153 | op = 154 then do
             lreg = <at..i64>((w + 1) * 8) cells
             reg_v = <at..i64>((w + 2) * 8) cells
@@ -1576,6 +2665,7 @@ service: class
           else if (sem <and> 32) <> 0 then do
             lreg = <at..i64>((w + 1) * 8) cells
             if lreg < 0 | lreg >= p_locals then do; rej = 9; leave; end
+            <packed..int>(lreg) link_formal = 0
           end
 
           /* DUTY-REFLIFE: refmake (semantics & 64) targeting owned local. */
@@ -1653,7 +2743,7 @@ service: class
           do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
             w = <packed..int>(i) insn_words
             op = <at..u32>(w * 8) cells
-            fbase = op * 16
+            fbase = op * 20
             ar = <packed..int>(fbase) _opfacts
             bmask = <packed..int>(fbase + 11) _opfacts
             rkind = <packed..int>(fbase + 10) _opfacts
@@ -1674,7 +2764,7 @@ service: class
           end
           last_i = <packed..int>(b) blk_end
           last_op = <at..u32>((<packed..int>(last_i) insn_words) * 8) cells
-          flw = <packed..int>(last_op * 16 + 1) _opfacts
+          flw = <packed..int>(last_op * 20 + 1) _opfacts
           if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
             if (<packed..int>(b + 1) b_vis) = 0 then do
               <packed..int>(b + 1) b_vis = 1
@@ -1683,6 +2773,11 @@ service: class
           end
         end
         if reach_rets = 0 then rej = 1
+      end
+
+      /* Pass 2.5 (O(I)): General read-only scalar attrlink -> attrget{i,f,s} demotion! */
+      if rej = 0 & has_attrlink <> 0 then do
+        call demote_attrlinks(cells, sw, raw_insns, p_locals, globals, reference insn_words, reference word_to_insn, tombstone, num_blocks, reference blk_start, reference blk_end, reference insn_to_blk, reference b_vis, 0, ticks)
       end
 
       /* Pass 3 (O(I)): DUTY-NUMERIC & Dead-numsci Strip + proc_may_signal. */
@@ -1694,9 +2789,10 @@ service: class
         do i = 0 to raw_insns - 1
           ticks = ticks + 1
           if i > 0 & (<packed..int>(i) is_leader) <> 0 then entry_can_scan = 0
+          if (<packed..int>(i) tombstone) <> 0 then iterate
           w = <packed..int>(i) insn_words
           op = <at..u32>(w * 8) cells
-          fbase = op * 16
+          fbase = op * 20
           sem = <packed..int>(fbase + 4) _opfacts
           ctx_r = <packed..int>(fbase + 5) _opfacts
           ctx_w = (<packed..int>(fbase + 6) _opfacts) <and> 31
@@ -1728,7 +2824,7 @@ service: class
           if (<packed..int>(i) tombstone) <> 0 then iterate
           w = <packed..int>(i) insn_words
           op = <at..u32>(w * 8) cells
-          maysig = <packed..int>(op * 16 + 14) _opfacts
+          maysig = <packed..int>(op * 20 + 14) _opfacts
           if maysig <> 0 then do
             if immediate_numeric_safe(op, reference cells, w) = 0 then do
               proc_may_signal = 1
@@ -1793,7 +2889,7 @@ service: class
               if (<packed..int>(i) tombstone) <> 0 then iterate
               w = <packed..int>(i) insn_words
               op = <at..u32>(w * 8) cells
-              fbase = op * 16
+              fbase = op * 20
               ar = <packed..int>(fbase) _opfacts
               sem = <packed..int>(fbase + 4) _opfacts
               rkind = <packed..int>(fbase + 10) _opfacts
@@ -1843,7 +2939,7 @@ service: class
             if rej <> 0 then leave
             last_i = <packed..int>(b) blk_end
             last_op = <at..u32>((<packed..int>(last_i) insn_words) * 8) cells
-            flw = <packed..int>(last_op * 16 + 1) _opfacts
+            flw = <packed..int>(last_op * 20 + 1) _opfacts
             if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
               succ_b = b + 1
               if (<packed..int>(succ_b) b_lvis) = 0 then do
@@ -1905,7 +3001,7 @@ service: class
               if (<packed..int>(i) tombstone) <> 0 then iterate
               w = <packed..int>(i) insn_words
               op = <at..u32>(w * 8) cells
-              fbase = op * 16
+              fbase = op * 20
               ar = <packed..int>(fbase) _opfacts
               peff = <packed..int>(fbase + 8) _opfacts
               pop_idx = <packed..int>(fbase + 9) _opfacts
@@ -2113,7 +3209,7 @@ service: class
             /* Fallthrough edge to b + 1. */
             last_i = <packed..int>(b) blk_end
             last_op = <at..u32>((<packed..int>(last_i) insn_words) * 8) cells
-            flw = <packed..int>(last_op * 16 + 1) _opfacts
+            flw = <packed..int>(last_op * 20 + 1) _opfacts
             if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
               succ_b = b + 1
               if (<packed..int>(succ_b) b_svis) = 0 then do
@@ -2221,7 +3317,7 @@ service: class
           if (<packed..int>(i) tombstone) <> 0 then iterate
           w = <packed..int>(i) insn_words
           op = <at..u32>(w * 8) cells
-          fbase = op * 16
+          fbase = op * 20
           ar = <packed..int>(fbase) _opfacts
           rkind = <packed..int>(fbase + 10) _opfacts
           spack = <packed..int>(fbase + 15) _opfacts
@@ -2470,7 +3566,7 @@ service: class
           do while w < norm_words
             op = <at..u32>(w * 8) norm_cells
             ar = <at..u32>(w * 8 + 4) norm_cells
-            spack = <packed..int>(op * 16 + 15) _opfacts
+            spack = <packed..int>(op * 20 + 15) _opfacts
             do j = 0 to ar - 1
               otype = (spack <shr> (j * 4)) <and> 15
               if otype = 1 then do
@@ -2538,7 +3634,7 @@ service: class
           do while w < norm_words
             op = <at..u32>(w * 8) norm_cells
             ar = <at..u32>(w * 8 + 4) norm_cells
-            spack = <packed..int>(op * 16 + 15) _opfacts
+            spack = <packed..int>(op * 20 + 15) _opfacts
             cap_pos = buf_append_varuint(cap_blob, cap_pos, op)
             do j = 0 to ar - 1
               otype = (spack <shr> (j * 4)) <and> 15
@@ -2623,8 +3719,8 @@ service: class
     do while w < c_words
       op = var_read(reference blob, 0)
       if _var_ok = 0 | op < 0 | op >= 530 then return .decoded_capsule('LL_RXI1_DECODE: invalid opcode')
-      ar = <packed..int>(op * 16) _opfacts
-      spack = <packed..int>(op * 16 + 15) _opfacts
+      ar = <packed..int>(op * 20) _opfacts
+      spack = <packed..int>(op * 20 + 15) _opfacts
       if w + ar >= c_words then return .decoded_capsule('LL_RXI1_DECODE: cell word overflow')
       <at..u32>(w * 8) cells = op
       <at..u32>(w * 8 + 4) cells = ar
@@ -2712,7 +3808,7 @@ service: class
     do while w < n_words
       op = <at..u32>(w * 8) cells
       ar = <at..u32>(w * 8 + 4) cells
-      spack = <packed..int>(op * 16 + 15) _opfacts
+      spack = <packed..int>(op * 20 + 15) _opfacts
       do j = 0 to ar - 1
         otype = (spack <shr> (j * 4)) <and> 15
         if otype = 1 then do
@@ -2735,7 +3831,7 @@ service: class
       end
       op = <at..u32>(w * 8) cells
       ar = <at..u32>(w * 8 + 4) cells
-      spack = <packed..int>(op * 16 + 15) _opfacts
+      spack = <packed..int>(op * 20 + 15) _opfacts
       out_len = buf_append_str(out, out_len, '   ' || _mnemonics[op + 1])
       do j = 0 to ar - 1
         if j = 0 then out_len = buf_append_str(out, out_len, ' ')
@@ -2787,7 +3883,7 @@ service: class
     do while w < n_words
       op = <at..u32>(w * 8) cells
       ar = <at..u32>(w * 8 + 4) cells
-      spack = <packed..int>(op * 16 + 15) _opfacts
+      spack = <packed..int>(op * 20 + 15) _opfacts
       do j = 0 to ar - 1
         otype = (spack <shr> (j * 4)) <and> 15
         if otype = 1 then do
@@ -2820,7 +3916,7 @@ service: class
       end
       op = <at..u32>(w * 8) cells
       ar = <at..u32>(w * 8 + 4) cells
-      spack = <packed..int>(op * 16 + 15) _opfacts
+      spack = <packed..int>(op * 20 + 15) _opfacts
       /* Elide default numsci 18,1,1 when splicing into standard numsci 18,1,1 caller. */
       if dec.ctx_mode() = 1 & op = 193 & (<at..i64>((w + 1) * 8) cells) = 18 & (<at..i64>((w + 2) * 8) cells) = 1 & (<at..i64>((w + 3) * 8) cells) = 1 then do
         w = w + ar + 1; idx = idx + 1; iterate

@@ -15,7 +15,7 @@ owns acceptance for the following work.
 | Plan step | Status | Outcome |
 | --- | --- | --- |
 | RXI1-STEP01 | Done | PoC-1. Implemented and verified pure-Rexx `llrxi1capsule.crexx` + `tools/rxi1_poc/` (`max(ticks_alpha) = 1.0280`, `14.3x` smaller than `I6`, `sigbr`/`SIGNAL_BLOCK`/corpus/`rxbvm` witness suite green). |
-| RXI1-STEP02 | Planned | PoC-2. Batch-splice eligible sites in the Rexx linker and clean up only modified callers. |
+| RXI1-STEP02 | Done | PoC-2. Implemented and verified pure-Rexx `llrxi1splice.crexx` + `rxi1_poc2.crexx` (`max(ticks_alpha) = 1.0001 <= 1.15`, flat `.locals`, `0` unmodified-caller cleanup ticks, 5/5 handwritten RXAS witnesses, 4/4 standalone `rxbvm` differential suites) and general `rxas` scalar `attrlink → attrget{i,f,s}` demotion + strict `(cont & 14) != 0` link rule (`StringArrayList` `9/16` at cap `28`, `10/16` + `arrayinsert` at cap `32`). |
 | RXI1-STEP03 | Planned | PoC-3. Compare expansion off/on under matched `rxvm` and standalone `rxforge` workloads, including the Richards and CD regression controls. |
 | RXI1-STEP04 | Planned | PoC-4. Preserve `arg expose` slot aliasing in shared `llirinline` and promote the qualified components outside `research/`. |
 

@@ -1,0 +1,116 @@
+.globals=0
+
+main() .locals=9
+   numsci 18,1,1
+   load r1,"A"
+   load r6,0
+   strlen r7,r1
+   beq l6,r7,1
+   signal "CONVERSION_ERROR","C2D expects exactly one character"
+l6:
+   strchar r2,r1,r6
+   load r1,"B"
+   load r6,0
+   strlen r7,r1
+   beq l12,r7,1
+   signal "CONVERSION_ERROR","C2D expects exactly one character"
+l12:
+   strchar r3,r1,r6
+   iadd r2,r2,r3
+   load r1,"C"
+   load r6,0
+   strlen r7,r1
+   beq l19,r7,1
+   signal "CONVERSION_ERROR","C2D expects exactly one character"
+l19:
+   strchar r3,r1,r6
+   iadd r2,r2,r3
+   load r1,"D"
+   load r6,0
+   strlen r7,r1
+   beq l26,r7,1
+   signal "CONVERSION_ERROR","C2D expects exactly one character"
+l26:
+   strchar r3,r1,r6
+   iadd r2,r2,r3
+   load r1,"E"
+   load r6,0
+   strlen r7,r1
+   beq l33,r7,1
+   signal "CONVERSION_ERROR","C2D expects exactly one character"
+l33:
+   strchar r3,r1,r6
+   iadd r2,r2,r3
+   null r6
+   setattrs r6,3
+   objtype r6,"data.stringarraylist"
+   load r7,0
+   attrseti r6,1,r7
+   copy r0,r6
+   load r1,"alpha"
+   checkinit r0
+   attrgeti r6,1,r0
+   iadd r7,r6,1
+   attrseti r0,1,r7
+   attrlink r7,r0,2
+   attrgeti r6,1,r0
+   minattrs r7,r6
+   attrlink r8,r7,r6
+   scopy r8,r1
+   unlink r8
+   unlink r7
+   load r3,1
+   iadd r2,r2,r3
+   load r1,"beta"
+   checkinit r0
+   attrgeti r6,1,r0
+   iadd r7,r6,1
+   attrseti r0,1,r7
+   attrlink r7,r0,2
+   attrgeti r6,1,r0
+   minattrs r7,r6
+   attrlink r8,r7,r6
+   scopy r8,r1
+   unlink r8
+   unlink r7
+   load r3,1
+   iadd r2,r2,r3
+   iadd r5,r3,1
+   checkinit r0
+   bge l74,r5,1
+   load r6,"0"
+   br l85
+l74:
+   attrgeti r7,1,r0
+   igt r8,r5,r7
+   brf l79,r8
+   load r6,"0"
+   br l85
+l79:
+   attrlink r8,r0,2
+   minattrs r8,r5
+   attrlink r7,r8,r5
+   copy r6,r7
+   unlink r7
+   unlink r8
+l85:
+   copy r4,r6
+   strlen r4,r4
+   iadd r2,r2,r4
+   checkinit r0
+   attrlink r6,r0,1
+   copy r7,r6
+   unlink r6
+   copy r3,r7
+   iadd r2,r2,r3
+   ret r2
+
+rxfnsb.c2d() .expose=rxfnsb.c2d
+
+data.stringarraylist.§factory() .expose=data.stringarraylist.§factory
+
+data.stringarraylist.add() .expose=data.stringarraylist.add
+
+data.stringarraylist.get() .expose=data.stringarraylist.get
+
+data.stringarraylist.size() .expose=data.stringarraylist.size

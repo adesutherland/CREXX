@@ -90,8 +90,25 @@ relocation retain their existing owners.
    zero-argument CALL's destination clear if a signal could precede a definite
    result write. Actual arity must cover the highest fixed argument referenced.
    An omitted optional value can occupy a null slot with presence bit 256
-   clear. Temporary `link`, `linkarg` and `attrlink` bindings must balance
-   before exit and cannot span a potentially signalling operation.
+   clear. Record writes to a formal in `formal_wmask`, including an attribute
+   mutation through that formal or a known alias. Use the catalogue's
+   `attributekind == SET` and `attributeobject` operand as well as direct
+   register writes. A setter changes the child even when its direct register
+   write mask is zero.
+
+   RXI1 requires **zero active Tier-1 links** (`link`, `attrlink`, `linkarg`
+   or `reflink`) across an instruction for which
+   `(executioncontinuations(op) & 14) != 0`. The mask covers SKIP (2),
+   HANDLER (4) and UNWIND (8), including callback continuations. TERMINAL
+   (16) alone ends the VM run and cannot transfer control to a surviving
+   frame. Balance links before normal exit. A real frame discards its local
+   bindings on return or unwind, but an expanded callee shares a surviving
+   caller frame whose registers must stay valid. A later `unlink` during
+   register reuse cannot discharge that duty on a catchable path.
+   The general [scalar attribute demotion](../../../../docs/ai-context/RXAS_ASSEMBLER.md#read-only-scalar-attribute-loads)
+   can replace a read-only `attrlink` with a typed load before arithmetic or
+   a loop. Apply the link rule to the resulting instructions. It depends
+   only on the ISA binding and continuation contracts.
 6. **DUTY-MODULE-SCOPE.** A cross-module site requires `uses_globals == 0`,
    `module_has_initializer == 0` and `calls_module_private_proc == 0`.
    Each module owns its global bank and private procedures. In-module cloning

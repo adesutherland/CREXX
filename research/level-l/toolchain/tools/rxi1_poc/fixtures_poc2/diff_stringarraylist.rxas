@@ -1,0 +1,75 @@
+.globals=0
+
+main() .locals=12
+   numsci 18,1,1
+   /* Cross-module workout of ALL 9 eligible StringArrayList methods:
+    * §factory, init, isempty, size, add, append, set, get, contains!
+    */
+   call r0,data.stringarraylist.§factory()
+   call1 r1,data.stringarraylist.isempty(),r0
+   call1 r2,data.stringarraylist.size(),r0
+   load r3,"alpha"
+   call2 r4,data.stringarraylist.add(),r0,r3
+   load r3,"beta"
+   call2 r4,data.stringarraylist.append(),r0,r3
+   load r3,"gamma"
+   call2 r4,data.stringarraylist.add(),r0,r3
+   call1 r5,data.stringarraylist.isempty(),r0
+   call1 r6,data.stringarraylist.size(),r0
+   load r7,2
+   load r3,"BETA2"
+   call3 r4,data.stringarraylist.set(),r0,r7,r3
+   load r7,1
+   call2 r8,data.stringarraylist.get(),r0,r7
+   load r7,2
+   call2 r9,data.stringarraylist.get(),r0,r7
+   load r7,9
+   call2 r10,data.stringarraylist.get(),r0,r7
+   load r3,"BETA2"
+   call2 r11,data.stringarraylist.contains(),r0,r3
+   itos r1
+   itos r2
+   itos r5
+   itos r6
+   itos r11
+   sayx "SAL|"
+   sayx r1
+   sayx "|"
+   sayx r2
+   sayx "|"
+   sayx r5
+   sayx "|"
+   sayx r6
+   sayx "|"
+   sayx r8
+   sayx "|"
+   sayx r9
+   sayx "|"
+   sayx r10
+   sayx "|has_BETA2="
+   sayx r11
+   load r3,"beta"
+   call2 r11,data.stringarraylist.contains(),r0,r3
+   itos r11
+   sayx "|has_beta="
+   sayx r11
+   call1 r4,data.stringarraylist.init(),r0
+   call1 r6,data.stringarraylist.size(),r0
+   call1 r5,data.stringarraylist.isempty(),r0
+   itos r6
+   itos r5
+   sayx "|after_init="
+   sayx r6
+   sayx ":"
+   say r5
+   ret 0
+
+data.stringarraylist.§factory() .expose=data.stringarraylist.§factory
+data.stringarraylist.init() .expose=data.stringarraylist.init
+data.stringarraylist.isempty() .expose=data.stringarraylist.isempty
+data.stringarraylist.size() .expose=data.stringarraylist.size
+data.stringarraylist.add() .expose=data.stringarraylist.add
+data.stringarraylist.append() .expose=data.stringarraylist.append
+data.stringarraylist.set() .expose=data.stringarraylist.set
+data.stringarraylist.get() .expose=data.stringarraylist.get
+data.stringarraylist.contains() .expose=data.stringarraylist.contains

@@ -623,8 +623,8 @@ sources are registers or matching typed literals. Under `ISA-1.0-STEP07`, all
 typed attribute getters and setters plus `attrlink` enforce mandatory bounds
 checks (`1..num_attributes`) and raise an untrappable terminal VM panic
 (`OUT_OF_RANGE`, `RXSC_TERMINAL`) on violation before any destination write.
-None of these transfers grows or rebinds a slot; growing array access uses
-`minattrs` before `attrlink` or `attrset*`.
+The getters and setters leave bindings intact. `attrlink` rebinds the local
+slot. To grow an array, use `minattrs` before `attrlink` or `attrset*`.
 Index and source are captured before a destination can overwrite either.
 I/F access changes only the selected integer/float component. S access owns
 bytes and logical metrics, resets its private lookup cache, and transfers only
@@ -641,6 +641,35 @@ whole-value content shadow, so unrelated whole-value edits can be retained
 even when component domains are masked. This does not imply identity,
 lifetime or native-payload exposure. Compact local/aggregate rewrites stop at
 these accesses. These are precision limits, not extra runtime effects.
+
+#### Read-only scalar attribute loads
+
+The planned pure-Rexx `rxas` demotes a read-only attribute link to a typed
+load during ordinary intra-procedural optimisation, before RXI1 capsule
+selection. Replace `attrlink rTmp,rObj,idx` (152 RRR or 153 RRI) at its
+original site with a typed getter using operands `rTmp,idx,rObj`, and remove
+the matching `unlink rTmp` (155). The getter puts the one-based index **before**
+the object. Its literal/register opcode pairs are `attrgeti` 413/414 (INT),
+`attrgetf` 415/416 (FLOAT) and `attrgets` 417/418 (STRING), with forms
+RIR/RRR respectively. The original
+bounds check and its terminal `OUT_OF_RANGE` outcome stay at the load site.
+
+Use a private frame-owned temporary on its base binding. Require a balanced
+link/unlink region, read-only use of one scalar component, and a dead
+temporary after unlink on all continuations. Its base storage must have no
+other observer. Check that no intervening operation, alias, call or handler
+can mutate the object's attributes. Keep the link for a write, escape,
+identity observation or use of
+status beyond the getter's component contract. In particular, a string
+getter transfers bytes and text certificates while preserving unrelated
+destination flags.
+
+This gives un-inlined object methods an ordinary scalar register that the
+JIT or `rxforge` can promote to unboxed SSA where supported. It can also
+remove the link that would otherwise cross a catchable instruction in an
+RXI1 candidate. The [ISA binding contract](../reference/rxas/instructions/08-arrays-attributes-references-and-objects.md#attrlink)
+and [RXI1 alias duty](../../research/level-l/toolchain/doc/inlining.md#six-assembly-time-summary-duties)
+govern both cases.
 
 ### Reference Helpers
 

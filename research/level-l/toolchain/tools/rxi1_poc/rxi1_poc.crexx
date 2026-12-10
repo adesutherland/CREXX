@@ -135,6 +135,23 @@ verify_roundtrip: procedure = .int
   end
   return 1
 
+/** Verify exact StringArrayList method eligibility, formal_write_mask a1 bit, and status. */
+check_sal_method: procedure = .int
+  arg res_ref = reference .llrxi1capsule..module_result, mname = .string, exp_elig = .int, exp_a1_w = .int, exp_status = .string
+  res = .llrxi1capsule..module_result; ps = .llrxi1capsule..proc_summary; got_a1_w = .int
+  res = dereference res_ref
+  ps = res.find_proc(mname)
+  if ps.name() == '' then do
+    say 'FAIL [' || mname || ']: method not found in StringArrayList'
+    return 0
+  end
+  got_a1_w = (ps.formal_write_mask() <and> 1) <> 0
+  if ps.eligible() <> exp_elig | ps.reject_reason() \== exp_status | got_a1_w <> exp_a1_w then do
+    say 'FAIL [' || mname || ']: expected elig=' || exp_elig || ' status=' || exp_status || ' a1_w=' || exp_a1_w || ', got elig=' || ps.eligible() || ' status=' || ps.reject_reason() || ' fw=' || ps.formal_write_mask()
+    return 0
+  end
+  return 1
+
 /** 1. Real Corpus Verification & RXI1 vs Legacy I6 Size Benchmark. */
 run_corpus: procedure = .int
   arg build_dir = .string
@@ -275,9 +292,27 @@ run_corpus: procedure = .int
     else if labels[idx] == 'StringArrayList' then do
       sal_elig = res.eligible_count()
       say '[StringArrayList summary] total_procs=' || res.proc_count() || ' eligible=' || sal_elig
-      if sal_elig <> 4 then do
-        say 'FAIL [StringArrayList]: expected 4 eligible methods (factory, init, size, isempty), got ' || sal_elig; failures = failures + 1
+      if sal_elig <> 9 then do
+        say 'FAIL [StringArrayList]: expected 9 eligible methods (factory, init, size, isempty, get, set, add, append, contains), got ' || sal_elig; failures = failures + 1
       end
+      /* Verify exact per-method eligibility & truthful formal_write_mask
+       * (note: get, contains, and indexof execute minattrs on rTmp->a1.2, truthfully setting a1_w=1!). */
+      if check_sal_method(reference res, 'data.stringarraylist.§factory', 1, 0, 'ELIGIBLE') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.init', 1, 1, 'ELIGIBLE') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.size', 1, 0, 'ELIGIBLE') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.isempty', 1, 0, 'ELIGIBLE') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.get', 1, 1, 'ELIGIBLE') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.set', 1, 1, 'ELIGIBLE') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.add', 1, 1, 'ELIGIBLE') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.append', 1, 1, 'ELIGIBLE') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.contains', 1, 1, 'ELIGIBLE') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.prepend', 0, 1, 'REJECT_LINK_UNWIND') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.insert', 0, 1, 'REJECT_LINK_UNWIND') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.remove', 0, 1, 'REJECT_LINK_UNWIND') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.clear', 0, 1, 'REJECT_LINK_UNWIND') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.iterator', 0, 1, 'REJECT_REFLIFE_UNWIND') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.snapshotiterator', 0, 1, 'REJECT_REFLIFE_UNWIND') = 0 then failures = failures + 1
+      if check_sal_method(reference res, 'data.stringarraylist.indexof', 0, 1, 'REJECT_SIZE_CAP') = 0 then failures = failures + 1
     end
   end
 

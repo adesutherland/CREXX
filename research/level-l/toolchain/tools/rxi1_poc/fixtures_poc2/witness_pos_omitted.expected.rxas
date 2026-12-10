@@ -1,0 +1,20 @@
+.globals=0
+
+main() .locals=6
+   numsci 18,1,1
+   load r1,"needle"
+   load r2,"haystack needle end"
+   seq r5,r1,""
+   brt l7,r5
+   seq r5,r2,""
+   brf l9,r5
+l7:
+   load r4,0
+   br l11
+l9:
+   load r4,1
+   strpos r4,r1,r2
+l11:
+   ret r4
+
+rxfnsb.pos() .expose=rxfnsb.pos
