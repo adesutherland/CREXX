@@ -53,8 +53,11 @@ status and keep later milestone QA open until verified.
 
 Prefer `gpt-6.2-astra` or `gpt-6.2-sol` at `xhigh` for coordination, design,
 implementation, review, builds, test execution, QA and diagnostics.
-Give each worker its checkout, scope, deliverable,
-observable finish conditions and checks. Assign one owner for shared preparation.
+GPT-6.2 agents tend to end a turn with agreed work still outstanding.
+Coordinators and workers state their scope, deliverables, observable finish
+conditions and required checks up front. Before ending a turn, verify each
+condition and continue any authorised work that can still advance it.
+Give each worker its checkout and assign one owner for shared preparation.
 Workers continue through verification, repair in-scope failures and finish
 independent work when blocked. The coordinator checks each result against the
 assignment and follows up on early exits. At an explicit stop or genuine
