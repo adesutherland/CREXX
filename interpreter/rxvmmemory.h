@@ -10,6 +10,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Shared by the memory routines and the inline value helpers in rxvmvars.h. */
+#if !defined(__GNUC__) && !defined(__clang__) && !defined(__builtin_expect)
+#define __builtin_expect(expr_, expected_) (expr_)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

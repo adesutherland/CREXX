@@ -27,12 +27,6 @@
 #endif
 #endif
 
-#if !defined(__GNUC__) && !defined(__clang__)
-#ifndef __builtin_expect
-#define __builtin_expect(expr_, val_) (expr_)
-#endif
-#endif
-
 #ifdef RXVM_AUTO_POSIX_BG
 #define AUTO_BG_HAS_DONE_RELAXED(st_) __atomic_load_n(&(st_)->bg_has_done, __ATOMIC_RELAXED)
 #define AUTO_BG_HAS_DONE_ACQUIRE(st_) __atomic_load_n(&(st_)->bg_has_done, __ATOMIC_ACQUIRE)
