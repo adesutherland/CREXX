@@ -67,14 +67,17 @@ grow_and_check() .locals=6
     iadd r0, r5, a3
     ret r0
 
-string_probe() .locals=6
+string_probe() .locals=8
     seq r2, a1, "ok"
     rne r3, a1, "building"
     req r4, a1, "007"
     strlen r5, a1
+    load r6, 0
+    strchar r7, a1, r6
     iadd r0, r2, r3
     iadd r0, r0, r4
     iadd r0, r0, r5
+    iadd r0, r0, r7
     ret r0
 
 step_entry() .locals=11

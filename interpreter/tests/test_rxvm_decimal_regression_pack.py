@@ -663,7 +663,7 @@ def main() -> None:
         require(db_aot.returncode == 0 and db_exe.is_file(), f"db_fallback rxforge failed:\n{db_aot.stderr}")
 
         # 100.25 + 20 * (1.5 - 0.25) = 100.25 + 25.00 = 125.25
-        db_run = run_cmd([db_exe, "--p", "rxvm_db_decimal"], aot_env, cwd=eff_plugin_dir)
+        db_run = run_cmd([db_exe, "--l", eff_plugin_dir, "--p", "rxvm_db_decimal"], aot_env, cwd=eff_plugin_dir)
         require(
             db_run.returncode == 0 and db_run.stdout.strip() == "DB_OK|125.25",
             f"forged executable under external --p rxvm_db_decimal failed:\nstdout={db_run.stdout}\nstderr={db_run.stderr}",
@@ -690,7 +690,7 @@ def main() -> None:
                 f"expected={EXPECTED_LINES}\nactual  ={p_lines}",
             )
 
-            p_aot = run_cmd([dec_exe, "--p", plugin_name], aot_env, cwd=eff_plugin_dir)
+            p_aot = run_cmd([dec_exe, "--l", eff_plugin_dir, "--p", plugin_name], aot_env, cwd=eff_plugin_dir)
             require(
                 p_aot.returncode == 0 and p_aot.stdout == interp.stdout,
                 f"{plugin_name} rxforge AOT output diverged from independent oracle:\n"

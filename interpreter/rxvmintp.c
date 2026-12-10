@@ -7021,25 +7021,66 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         dummy_frame.decimal->num_context = &dummy_frame.num_context;
     }
     stack_frame *frame_ptr = &dummy_frame;
+    stack_frame *temp_frame_var = NULL;
+    int rc_var = 0;
+    unsigned int seed_var = 0;
+    char has_seed_var = 0;
+    int mod_idx_var = mod->module_number > 0 ? mod->module_number - 1 : 0;
+    value *sig_val_var = NULL;
+    value *act_val_var = NULL;
+    value *args_arr_var = NULL;
+#ifndef NTHREADED
+    void *next_inst_var = NULL;
+#endif
+#ifdef CREXX_VM_PROFILING
+    rxvm_profile_state dummy_profile = {0};
+    rxvm_sequence_state dummy_sequence = {0};
+#endif
+#ifdef CREXX_VM_INSTRUMENTATION_TEST
+    rxvm_test_instrumentation_state dummy_instrumentation = {0};
+#endif
     volatile sig_atomic_t dummy_pending = 0;
     rxvm_jit_general_fault fault = {0};
 
+    /* GCC enables RXVM_HANDLER_USE_POINTER_FACADE, where VM_ADVANCE / DISPATCH /
+     * instrumentation macros dereference pointer members such as next_inst on
+     * threaded (rxtvm / rxvme) builds. Bind every facade pointer to stack state. */
     rxvm_handler_state hs = {
 #if RXVM_HANDLER_USE_POINTER_FACADE
+        .rc = &rc_var, .initSeed = &seed_var, .hasSeed = &has_seed_var,
         .pc = &pc_var, .next_pc = &next_pc_var, .interrupted_pc = &fault_pc_var,
+        .mod_index = &mod_idx_var, .signal_value = &sig_val_var,
+        .interrupt_action_value = &act_val_var, .arguments_array = &args_arr_var,
         .current_binary_space = &space, .current_execution_base = &image,
-        .current_frame = &frame_ptr, .current_canonical_base = &canonical,
+        .current_frame = &frame_ptr, .temp_frame = &temp_frame_var,
+        .current_canonical_base = &canonical,
         .current_module = &mod, .current_locals = &locals_ptr,
         .current_const_pool = &cpool, .work1 = &scratch_var,
+#ifndef NTHREADED
+        .next_inst = &next_inst_var,
+#endif
 #else
+        .rc = rc_var, .initSeed = seed_var, .hasSeed = has_seed_var,
         .pc = pc_var, .next_pc = next_pc_var, .interrupted_pc = NULL,
+        .mod_index = mod_idx_var, .signal_value = sig_val_var,
+        .interrupt_action_value = act_val_var, .arguments_array = args_arr_var,
         .current_binary_space = space, .current_execution_base = image,
-        .current_frame = frame_ptr, .current_canonical_base = canonical,
+        .current_frame = frame_ptr, .temp_frame = temp_frame_var,
+        .current_canonical_base = canonical,
         .current_module = mod, .current_locals = locals_ptr,
         .current_const_pool = cpool, .work1 = scratch_var,
+#ifndef NTHREADED
+        .next_inst = next_inst_var,
+#endif
 #endif
         .context = ctx, .pending_interrupts = &dummy_pending,
         .jit_general_fault = &fault,
+#ifdef CREXX_VM_PROFILING
+        .profile = &dummy_profile, .sequence = &dummy_sequence,
+#endif
+#ifdef CREXX_VM_INSTRUMENTATION_TEST
+        .test_instrumentation = &dummy_instrumentation,
+#endif
     };
 
     switch ((instructions)opcode) {
