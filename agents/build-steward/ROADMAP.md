@@ -7,3 +7,6 @@
 
 For work with an existing delivery plan, link the assignment to its numbered
 step and keep acceptance criteria in that plan.
+
+Step 2 is waiting on RXForge's native ASan instrumentation repair,
+[SAN-QA-030](../../docs/SANITIZER-WORKLIST.md#san-qa-030--rxforge-native-standard-library-lacks-asan-instrumentation).

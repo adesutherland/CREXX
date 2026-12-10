@@ -66,6 +66,23 @@ but stopped when `rxbuild_graph` reached its 180-second CTest limit, with no
 ASan/LSan report in the retained diagnostic artifact. Codex owns an isolated
 unchanged replay and scheduling review if that broad QA gate is resumed.
 
+## SAN-QA-030 — RXForge native standard library lacks ASan instrumentation
+
+**Open.** Owner: RXVM/RXForge native object generation. The Build Steward owns
+replaying the component-memory panel before publishing the RXVM integration.
+
+On `aeca54333`, a clean macOS ARM64 Debug `daily` build with ASan reaches the
+native instrumentation audit and stops at `bin/librxstdlib_forge.a`. The archive
+contains native procedure bodies and has no ASan symbol references. The
+`rxstdlib_forge` target uses `rxforge --emit-lib` to emit machine code from
+LLVM IR. Instrumenting the C/C++ compiler driver and runtime does not instrument
+the emitted bodies. `rxvme` links this archive.
+
+Close by verifying that the sanitizer build instruments native memory accesses
+in the emitted procedures, links and runs an ordinary native Forge consumer,
+and passes the existing native audit and bounded macOS/Linux `daily` panels.
+Retain ordinary native Forge execution as a control.
+
 ## SAN-016 — VM allocation lookup branches on undefined slab bytes
 
 Status: **open — repair merged to `develop`; pending Linux Memcheck, diagram AC09, and hosted `daily` sanitizer gates**.
