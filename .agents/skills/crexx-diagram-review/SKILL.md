@@ -29,6 +29,13 @@ For two authored versions of the same view, use
 `compare BEFORE/diagram.json AFTER/diagram.json OUT --view-edit` to see
 changed, added and removed marks.
 
+For a publication-format comparison, draw once and export each format from
+that directory with `crexx-diagram export DRAWING FILE --format png|pdf|canvas --width 640`.
+Read the SVG and the actual output side by side at the requested CSS width.
+Rasterize the PDF page at 96 dpi for that comparison. In the HTML Canvas,
+select a visible mark and check its ID against the inspector at a second
+viewport width. Use the authored view for changes to the diagram.
+
 **Choose the composition.** Read the unannotated drawing at its intended size. Answer the main question, then trace a plausible competing route, or check a second item, category or value. Use the brief to decide what deserves space. If the hierarchy is unclear, try a different arrangement and keep the source of the one that best serves the reader.
 
 **Polish the selected drawing.** Read that version again, then run the ordinary inspector at the same display width.

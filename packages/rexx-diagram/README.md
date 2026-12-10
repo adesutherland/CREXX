@@ -290,11 +290,80 @@ each version. [Replay the example](examples/authoring.md#trying-a-shared-view-so
 
 ### STEP12 · Output formats and Canvas
 
-Keep a single resolved drawing for SVG, matching geometry and additional
-outputs. Evaluate PNG for documents, PDF for vector print and an HTML Canvas
-view for interactive inspection. Reuse the [existing UI and scene ownership](#ui-and-inspection-boundary)
-for transforms and picking. Decide export dependencies and supported platforms
-after rendering the same diagram and embedded chart through each candidate.
+Draw a source once and use its directory for every export. The command checks
+the rendered SVG against the inspector geometry before changing the publication
+size. Positions, routed paths and chart marks stay in the drawing's coordinate
+system. Run these commands from the package directory.
+
+```sh
+tool=cmake-build-debug/bin/crexx-diagram
+work=$(mktemp -d)
+"$tool" draw examples/astronomy-shop/shared/checkout-paths-revised.diagram "$work/checkout"
+"$tool" export "$work/checkout" "$work/checkout.png" --format png --width 640
+"$tool" export "$work/checkout" "$work/checkout.pdf" --format pdf --width 640
+"$tool" export "$work/checkout" "$work/checkout.html" --format canvas --width 640
+```
+
+PNG and vector PDF use `rsvg-convert` when requested. At 640 CSS pixels the
+PNG has 640 pixel columns and the PDF page is 480 points wide with extractable
+text. Inspecting the PDF at 96 dpi gives the same publication width. On macOS
+the PDF chart heading “Example checkout outcomes” renders visibly narrower
+and lighter than the same heading in SVG, PNG and Canvas. Use this heading
+to check font weight and text extent when qualifying the PDF backend.
+
+The offline HTML paints the SVG into a Canvas at
+device resolution. A transparent copy of the SVG uses browser hit testing to
+identify a clicked box, route, caption or chart mark. The selector also works
+from the keyboard. This is an inspection view. The [UI scene contract](#ui-and-inspection-boundary)
+owns future editing gestures.
+
+The comparison uses the revised Checkout and the [fixture graph](examples/astronomy-shop/charts/embedded.diagram)
+with its pie, bar and line charts. To generate the gallery, use Poppler, Node
+and Playwright with Chromium available. Set `CHROME` to a local Chromium
+executable when using an existing browser installation.
+
+```sh
+gallery="$work/exports"
+python3 tests/check_exports.py "$tool" --browser --output "$gallery"
+for view in checkout charts; do
+    pdftoppm -r 96 -singlefile -png "$gallery/$view/diagram.pdf" "$gallery/$view/pdf-640"
+done
+cp examples/astronomy-shop/export-comparison.html "$gallery/index.html"
+```
+
+Open `index.html` to compare the SVG with each export and open the original
+files. The browser check picks Checkout arrows and chart data points at two
+widths and two device pixel ratios and compares their IDs with the inspector.
+
+#### Editable Miro boards
+
+A board user should be able to move Order publisher, change its visible
+caption and follow its attached arrows. The Miro Web SDK can create native
+shapes with dimensions, text and position, then connect them by board item
+ID with captions and attachment positions. The first proposed board export
+maps the four Checkout boxes and three relationships to those items. Record
+the view ID, local mark ID and base revision in app metadata, and compare
+Miro's routing and font fit visually. An uploaded SVG is a single image.
+[Miro shapes and metadata](https://developers.miro.com/docs/websdk-reference-shape) ·
+[Connector API](https://developers.miro.com/docs/websdk-reference-connector) ·
+[Supported file formats](https://help.miro.com/hc/en-us/articles/360017731613-Supported-file-formats)
+
+Board editing can stand alone. For an optional return trip, compare board
+items with their export baseline and present a diff. A move can propose a
+view pin and a caption change can propose a local label override. Use
+`view-edit` to check the base revision, validate the proposed view and redraw
+it before acceptance. A copied item can carry copied app metadata, so check
+the board item ID as well. A reconnected arrow, a deleted component or a new
+chart value needs an explicit model or data edit. For the first chart export,
+preserve each chart as one movable graphic with its data in Rexx. Editing a
+bar's height would need a separate chart-data contract.
+
+For teams that only want a board copy, Miro also documents an editable
+one-way import through VSDX on eligible plans. Native item identities make
+the SDK route a better candidate for a later source round trip. The first
+live proof should move one Checkout box and relabel one connector, then
+check attachment, identity and the proposed DSL diff.
+[Miro diagram import](https://help.miro.com/hc/en-us/articles/11842913643538-Import-Draw-io-diagrams-to-Miro)
 
 ## Reading the Astronomy Shop C4 views
 
@@ -2124,7 +2193,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC34 | Done (local slice) | Render the same pie, bar and line chart definitions standalone and embedded in a generic graph. Check values, labels, units and IDs against fixture data, including pie shares and rejection of negative slices or a zero total. Move a parent containing a chart and verify child movement, connector clearance and inspection of an individual data mark. |
 | AC35 | Done (local slice) | Two diagram files select different subsets of one shared model. Change a shared fact once and see it in both views. Expand a container, trace a projected relationship to its member IDs and verify that a local placement edit affects only its view. Diagnose missing references, duplicate IDs, missing or cyclic includes and containment cycles at their source locations. The focused `rexx_diagram_shared_views` test covers syntax equivalence, query results and placement replay. |
 | AC36 | Done for the local Shop trial | A fresh agent can choose a view and its depth, inspect it, write back a targeted edit and replay it from source. Compare at equal width, verify the intended model or view diff and recover the previous version after a rejected edit. An independent reader checks the primary and competing paths. |
-| AC37 | Open | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
+| AC37 | Local geometry and selection checks pass for both Shop fixtures. PDF typography open. | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
 
 ## Implementation steps
 
@@ -2492,9 +2561,21 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       revision, resolving the DSL and laying it out. Verify the source diff,
       unchanged shared facts and replay; exercise a rejected edit and have
       a blind reader trace publication and its competing pricing branch.
-12. **STEP12 — Planned output targets (AC37).** Use the shared scene and
+12. **STEP12 — Output targets (AC37).** Use the shared scene and
     the STEP11 inspection contract to evaluate PNG, PDF and Canvas. Select
     and qualify each backend against the same fixtures.
+    - **STEP12.1 · Local export comparison, done on macOS ARM64.** Render both Shop fixtures from
+      their resolved drawings. Check the publication size, visual fidelity
+      and scaled Canvas selection. Keep platform and wider notation checks open.
+      The PDF backend still needs a font-fidelity check before selection for
+      print. Compare the chart heading's width and weight with SVG at 640 px
+      while preserving text extraction, vectors and the 480-point page.
+    - **STEP12.2 · Editable board feasibility documented, live proof pending.** Assess how Miro shapes,
+      connectors and chart marks could retain model and view identity. Decide
+      the initial board mapping before testing a live integration.
+    - **STEP12.3 · Board changes back to source.** Decide which edits can
+      become reviewable local view overrides and how to handle stale revisions,
+      copied items and edits to shared facts before implementing import.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

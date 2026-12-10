@@ -6,6 +6,7 @@ import json
 import sys
 
 import diagram_edits
+import diagram_export
 import diagram_guide
 import diagram_language
 import diagram_shared
@@ -20,8 +21,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, prog="crexx-diagram",
                                      epilog="Use crexx-diagram --syntaxhighlight for the optional v2 DSLSH parser.")
     commands = parser.add_subparsers(dest="command", required=True)
-    for module in (diagram_scan, diagram_edits, diagram_reading, diagram_improve, diagram_uml, diagram_guide,
-                   diagram_language, diagram_shared):
+    for module in (diagram_scan, diagram_edits, diagram_reading, diagram_improve, diagram_uml, diagram_export,
+                   diagram_guide, diagram_language, diagram_shared):
         module.bind(commands)
     describe = commands.add_parser("discover", help="List commands, parameters and edit examples as JSON.")
 
