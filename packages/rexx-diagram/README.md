@@ -202,6 +202,75 @@ from authored source through render, inspection, a scoped edit, source
 write-back and rerender. Use an independent reader to check whether the
 chosen edit improved the answer to the original question.
 
+#### How an agent reviews a drawing today
+
+1. **Choose the view and its depth.** Start with the reader's question.
+   `brief --source FILE` reads the authored purpose and audience and points to
+   the review guide for that notation. On a shared model, `model FILE --projection`
+   lists the visible objects, relationships, source locations and overrides.
+   `query FILE between A B` identifies the relationships represented by a
+   summary arrow, including their direction and endpoints. The agent decides
+   which of those facts the reader needs to see.
+2. **Read the composition, then inspect the details.** `check` validates the
+   source. `draw` writes the SVG, matching geometry, brief, reading profile
+   and, for a v2 view, the placed DSL. Read the unannotated figure at its
+   intended width first. Then run `assess` at that width with `--hints`.
+   It reports failed and unmeasured checks alongside advice on alignment,
+   typography and connector spacing. Use `inspect` to examine the named
+   edge or span. The full assessment includes the individual passing checks;
+   `--hints` condenses the evidence for a review. The agent decides whether
+   a finding affects the primary reading path, a competing path, or neither.
+3. **Try one edit and compare.** On a shared graph, `place-edit` can nudge a
+   measured node or adopt an axis into the authored view. It checks the
+   revision and solves the candidate before writing. Redraw, compare the
+   unannotated alternatives at the same width and use `compare` to check
+   which boxes, ports and routes changed. `placed-replay` recovers the
+   earlier geometry. The drawing's `inputs/` directory holds the authored
+   sources if the earlier wording or selections are needed. An independent
+   reader judges whether the change helped answer the question.
+
+#### Where the loop still needs work
+
+- **A readable view can omit the answer.** Ask “Which component publishes
+  the completed order to Kafka?” The Shop overview shows Checkout → Kafka.
+  Its `order-events` arrow carries the member ID `emit`, but the reader
+  cannot see Order publisher. The detail shows Order handler → Order
+  publisher → Kafka. With the same question and a 640 px width, both views
+  pass the inspector's measured checks. The shared-graph profile starts
+  with an empty path, which measures all routes. The question text alone
+  neither picks a priority route nor checks that the answering component
+  is visible. [Overview](examples/astronomy-shop/shared/overview.diagram) ·
+  [Detail](examples/astronomy-shop/shared/detail.diagram)
+- **The agent has to connect a finding to its source.** The projection
+  already supplies source locations and summary members. The inspector
+  reports on rendered marks. Today the caller joins those IDs and decides
+  whether to change the shared fact, the view selection or its placement.
+  View lookup is scoped to supplied files. From the Shop source directory,
+  the first command below identifies `publisher` as the source of `emit`.
+  The second finds the view that actually shows that component.
+
+  ```sh
+  crexx-diagram query overview.diagram between checkout kafka
+  crexx-diagram query overview.diagram views publisher --view-file detail.diagram
+  ```
+
+- **Different edits have different routes back to source.** On a v2 shared
+  graph, `place-edit` writes node placement. To expose a hidden component
+  or change a summary, edit the view declarations and redraw. Strict
+  notations protect axes with semantic meaning, such as dates in a Gantt
+  chart. The bounded `improve` command compares candidates for route
+  length, detour or arrival separation on editable JSON or supported native
+  geometry. Its selected candidate has no automatic write-back to a named
+  v2 view. [Authoring and replay](examples/authoring.md#named-fields-and-shared-models) ·
+  [Inspector and edit commands](#inspecting-and-improving-a-new-drawing)
+
+The next STEP11 increment should let an agent name the model IDs that answer
+the reader's question and see which are visible, represented by a summary
+or absent in each supplied view. For the Shop question, it should be possible
+to follow `order-events` to `emit` and choose the detail before trying a
+placement edit. AC36 still requires a fresh agent to make that choice and
+an independent reader to trace the result.
+
 ### STEP12 · Output formats and Canvas
 
 Keep a single resolved drawing for SVG, matching geometry and additional
@@ -254,9 +323,8 @@ cmake-build-debug/bin/crexx-diagram guide review chart-pie
 The first proof is a native RXPA component with class factories and methods
 called directly by a cREXX example. Native C++ classes and dependencies are
 allowed behind the existing C RXPA ABI. Recommend Graphviz for initial placement
-and libavoid for orthogonal, port-aware routing in this first integration;
-the selected local slice configuration is recorded below. Broader backend and
-delivery choices remain open.
+and libavoid for orthogonal, port-aware routing in this first integration.
+The selected configuration and source-install platforms form the AC02 baseline.
 
 Start with external library reuse and focused modernization where needed,
 retaining provenance. A complete Graphviz fork or ELK port is not commissioned.
@@ -1123,34 +1191,19 @@ The public document methods used here are:
 
 ## Decisions for later increments
 
-- Select any Graphviz upgrades/extra plugins and associated dependency closure;
-  the local slice configuration above is already selected. Further source
-  adoption/change needs scope and provenance.
-- Evaluate libcola/VPSC for richer constraints and settle any new
-  source/license/delivery choices. C++ permission is established. Identify concrete layered gaps before selecting
-  any native ELK phase port or literature implementation. Confirm hard-pin and
-  conflict semantics and supported engine combinations before claims.
-- Define the RXPA classes/records, payload copy/finalize and close contracts,
-  host-service checks, signals/diagnostics, snapshot lifetime, exception boundary,
-  geometry extraction and serialized backend operation for additional owners.
-  The initial class surface is fixed above; cancellation/reentrancy guarantees
-  beyond that contract remain undecided.
-- Review the proposed points/origin convention; choose ranges, tolerances,
-  transforms, limits, child/port/label contracts and repeatability assumptions.
-  Define model persistence, artifact formats and Rexx extension grammar.
-- The first installation targets are macOS ARM64 and Linux. Exercise the
-  installed RXPA provider, Rexx modules and example from a separate consumer
-  directory. Document the Linux architecture and the dependency versions
-  used for each check. Source installation and binary redistribution have
-  separate dependency and licensing requirements.
-- The agreed first visual corpus is the Service dependency graph and
-  cache-miss sequence. Use the pinned Mermaid configurations, a common
-  display width, blind reading tasks and Adrian's separate preferences for
-  tracing and documentation appearance. Additional notations need their
-  own comparison.
+AC02 is complete for the current native architecture and source-install
+platforms. Evaluate additional engines, solver capabilities and delivery
+targets against a named requirement and fixture. For example, a compound
+diagram that defeats the current port ordering could justify comparing a
+native ELK phase with the current layered layout. An added dependency needs
+its build, provenance and distribution terms recorded.
 
-Record further decisions here as STEP04–STEP06 develop. Initial slice contracts
-are complete, while AC02/STEP02 remain open for the wider unresolved choices.
+The current RXPA contract covers serialized Graphviz calls and owned
+snapshots. Cancellation, reentrant layout and new native owner types need
+their own contracts if commissioned. The source installation covers macOS
+ARM64 and Ubuntu ARM64. Binary redistribution remains a separate decision.
+Additional notations need their own reading comparisons. The agreed first
+visual corpus remains the Service dependency graph and cache-miss sequence.
 
 ## Proposed future layout
 
@@ -2018,7 +2071,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | ID | Status | Outcome and verification |
 | --- | --- | --- |
 | AC01 | Done | Create the subproject directory and this single setup plan. Review the file and changed paths: README only, no implementation or dependency changes. |
-| AC02 | Open | Select and document the native baseline, components, provenance, build approach and contracts above, verified against owning sources and a reviewed integration design. The initial STEP03 choices/contracts are complete; wider backend/constraint/platform choices remain unresolved. |
+| AC02 | Done for the current baseline | AC02 complete for the current native architecture and source-install platforms. Evaluate additional engines, solver capabilities and delivery targets against a named requirement and fixture. See the [positioner contract](#positioner-and-snapshot-api) and [source installation](#installing-the-dynamic-provider-and-using-the-service-example). |
 | AC03 | Done (local slice) | A minimal RXPA class provider and direct cREXX consumer produce placement, named-port routing, owned geometry and SVG. Normal Debug `rxc`/`rxas`/`rxlink`/`rxvm` checks cover independent documents, reuse, invalid input, signals/diagnostics, payload copies/finalization, failure preservation and snapshots surviving document close; the independent oracle checks escaped output and geometric invariants. |
 | AC04 | Done (local slice) | Automatic positioning and connector routing work with absolute anchors, relative anchors, nudges and adjustable forces. Maintained fixtures check these features, conflicts, explicit refusal of unsupported engine combinations and rerouting after edits against independent expected constraints. |
 | AC05 | Done (local slice) | Child objects, container coordinates, bounds and ports remain coherent through layout and edits. Fixtures check nesting, parent movement, boundary connections and invalid containment. |
@@ -2059,9 +2112,9 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 
 1. **STEP01 — Done: setup.** Establish this directory and plan (AC01).
    No prerequisite; no product implementation in this increment.
-2. **STEP02 — Open: assess and decide.** Depends on STEP01. The initial baseline,
-   algorithms/dependency/build boundary and bounded first RXPA contract are
-   reviewed; complete the wider unresolved choices as their increments arise (AC02).
+2. **STEP02 — Current architecture and source-install baseline complete (AC02).**
+   Depends on STEP01. The baseline records the native components, provenance,
+   positioner and routing interfaces, build and supported source installations.
 3. **STEP03 — Done for local slice: prove the RXPA boundary.** Depends on STEP02.
    Native classes and direct cREXX example provide Graphviz placement, libavoid
    routing, owned results/diagnostics and focused lifecycle checks (AC03).
@@ -2400,9 +2453,13 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       parser-tester session, introduce a field typo and an unfinished quote,
       then restore the source. Compare Unicode ranges, messages and suggested
       field repair with the public CLI. Wider editor integration is separate.
-11. **STEP11 — Planned inspector and editing revision (AC36).** Use shared
+11. **STEP11 — Inspector and editing revision in progress (AC36 open).** Use shared
     model and view IDs from STEP10 to scope findings, source edits and replay.
     Compare the agent’s selection, composition and final polish on unseen input.
+    - **STEP11.1 · Current workflow and limitations, documented.** The
+      [walkthrough](#how-an-agent-reviews-a-drawing-today) follows the Shop
+      overview into its detail and identifies the gaps between inspection,
+      source edits and verification of the reader's answer.
 12. **STEP12 — Planned output targets (AC37).** Use the shared scene and
     the STEP11 inspection contract to evaluate PNG, PDF and Canvas. Select
     and qualify each backend against the same fixtures.
