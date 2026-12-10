@@ -356,6 +356,16 @@ their text and the arrow as editable drawing objects, with a connection
 record for each endpoint. Miro controls rerouting and caption placement.
 Miro lists plan eligibility in its [Visio import guide](https://help.miro.com/hc/en-us/articles/11842818558738-Import-Visio-diagrams-to-Miro).
 
+The [Checkout view before the board edit](examples/astronomy-shop/shared/checkout-paths-revised.diagram)
+and the [view after the edit](examples/astronomy-shop/shared/checkout-paths-miro.diagram)
+show a placement round trip. For this example, the four labelled rectangles
+are identifiable in Miro's PNG export. The three stationary centres establish
+the scale and origin. At whole-point precision the fourth centre moves 101 pt
+down. Applying that delta with `place-edit … nudge publisher --dy 101 --pin`
+changes one field. On redraw the two publisher arrows follow their ports and
+the pricing route and its caption keep their coordinates. This file-based
+check measures placement visually. The board app below tracks item identities.
+
 ##### Optional board app and source review
 
 The first editable export supports shared-model graph views drawn with plain
@@ -2637,8 +2647,10 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       Translate moves and plain captions into a revision-bound view candidate.
       Review the diff, accept it with `view-edit` and redraw. Check that imports
       retain their original bytes and that stale, copied and reconnected items
-      cannot silently change a view. Chart data, structural edits and shared
-      model changes remain open.
+      cannot silently change a view. The file-based Checkout example also
+      verifies a single vertical pin change measured from the edited board's
+      PNG and a fresh layout with the pricing branch preserved. Chart data,
+      structural edits and shared model changes remain open.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,
