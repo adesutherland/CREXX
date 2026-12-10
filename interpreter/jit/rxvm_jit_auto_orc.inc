@@ -268,12 +268,6 @@ static bool forge_host_asan_enabled(uint32_t target_kind) {
 #ifndef RXVM_JIT_HOST_ASAN_VERSION_SYMBOL
 #define RXVM_JIT_HOST_ASAN_VERSION_SYMBOL ""
 #endif
-#ifndef RXVM_JIT_HOST_ASAN_ELF_GLOBALS
-#define RXVM_JIT_HOST_ASAN_ELF_GLOBALS 0
-#endif
-#ifndef RXVM_JIT_HOST_ASAN_ODR_INDICATOR
-#define RXVM_JIT_HOST_ASAN_ODR_INDICATOR 0
-#endif
 #ifndef RXVM_JIT_HOST_ASAN_IR_CC
 #define RXVM_JIT_HOST_ASAN_IR_CC ""
 #endif
@@ -441,62 +435,40 @@ static bool compile_ir_with_host_asan_cc(const llvm::Module &module,
     return true;
 }
 
-void optimize_auto_module(llvm::Module &module, llvm::TargetMachine *target,
+bool optimize_auto_module(llvm::Module &module, llvm::TargetMachine *target,
                           int opt_level, bool sanitize_address = false) {
-    if (opt_level <= 0 && !sanitize_address) return;
-    llvm::LoopAnalysisManager loops;
-    llvm::FunctionAnalysisManager functions;
-    llvm::CGSCCAnalysisManager sccs;
-    llvm::ModuleAnalysisManager modules;
-    llvm::PassBuilder passes(target);
-    passes.registerModuleAnalyses(modules);
-    passes.registerCGSCCAnalyses(sccs);
-    passes.registerFunctionAnalyses(functions);
-    passes.registerLoopAnalyses(loops);
-    passes.crossRegisterProxies(loops, functions, sccs, modules);
-    auto make_asan_pass = []() {
-        return llvm::AddressSanitizerPass(
-            llvm::AddressSanitizerOptions{},
-            /*UseGlobalGC=*/RXVM_JIT_HOST_ASAN_ELF_GLOBALS != 0,
-            /*UseOdrIndicator=*/RXVM_JIT_HOST_ASAN_ODR_INDICATOR != 0);
-    };
+    if (opt_level <= 0 && !sanitize_address) return true;
+    if (!target) return false;
+    /* Run the New Pass Manager strictly through LLVM's owning C API (LLVMRunPasses)
+     * so all internal ModulePassManager/FunctionPassManager std::vector instances
+     * are constructed, mutated, and destroyed inside libLLVMPasses without crossing
+     * mixed ASan / non-ASan libc++ container-annotation boundaries. */
+    const char *pipeline = nullptr;
     if (opt_level == 1) {
-        llvm::ModulePassManager mpm;
-        {
-            llvm::FunctionPassManager fpm1;
-            fpm1.addPass(llvm::PromotePass());
-            fpm1.addPass(llvm::SimplifyCFGPass());
-            mpm.addPass(llvm::createModuleToFunctionPassAdaptor(std::move(fpm1)));
-        }
-        mpm.addPass(llvm::AlwaysInlinerPass());
-        {
-            llvm::FunctionPassManager fpm2;
-            fpm2.addPass(llvm::PromotePass());
-            fpm2.addPass(llvm::EarlyCSEPass(false));
-            fpm2.addPass(llvm::SimplifyCFGPass());
-            mpm.addPass(llvm::createModuleToFunctionPassAdaptor(std::move(fpm2)));
-        }
-        if (sanitize_address) {
-            mpm.addPass(make_asan_pass());
-        }
-        mpm.run(module, modules);
-        return;
+        pipeline = sanitize_address
+            ? "function(mem2reg,simplifycfg),always-inline,function(mem2reg,early-cse,simplifycfg),asan"
+            : "function(mem2reg,simplifycfg),always-inline,function(mem2reg,early-cse,simplifycfg)";
+    } else if (opt_level >= 2) {
+        pipeline = sanitize_address ? "default<O2>,asan" : "default<O2>";
+    } else {
+        pipeline = "asan";
     }
-    if (opt_level >= 2) {
-        auto pipeline = passes.buildPerModuleDefaultPipeline(llvm::OptimizationLevel::O2);
-        pipeline.run(module, modules);
-        if (sanitize_address) {
-            llvm::ModulePassManager asan_mpm;
-            asan_mpm.addPass(make_asan_pass());
-            asan_mpm.run(module, modules);
-        }
-        return;
+    LLVMPassBuilderOptionsRef opts = LLVMCreatePassBuilderOptions();
+    if (!opts) return false;
+    LLVMErrorRef err = LLVMRunPasses(
+        llvm::wrap(&module),
+        pipeline,
+        reinterpret_cast<LLVMTargetMachineRef>(target),
+        opts);
+    LLVMDisposePassBuilderOptions(opts);
+    if (err) {
+        char *msg = LLVMGetErrorMessage(err);
+        llvm::errs() << "ERROR: RXVM LLVMRunPasses('" << pipeline << "') failed: "
+                     << (msg ? msg : "<unknown>") << '\n';
+        if (msg) LLVMDisposeErrorMessage(msg);
+        return false;
     }
-    if (sanitize_address) {
-        llvm::ModulePassManager asan_mpm;
-        asan_mpm.addPass(make_asan_pass());
-        asan_mpm.run(module, modules);
-    }
+    return true;
 }
 
 static std::string auto_proc_sym(uint32_t proc_id) {
@@ -4183,10 +4155,13 @@ int compile_auto_batch_impl(void *raw, const rxvm_auto_batch *batch, rxvm_auto_f
                 for (const auto *lf : leaves) local_direct_ok[lf->proc_id] = 0u;
                 return 0;
             }
-            if (use_fast_cg) {
-                optimize_auto_module(*module, session->tm_fast.get(), batch->opt_level > 0 ? 1 : 0);
-            } else {
-                optimize_auto_module(*module, session->tm.get(), batch->opt_level);
+            const bool pass_ok = use_fast_cg
+                ? optimize_auto_module(*module, session->tm_fast.get(), batch->opt_level > 0 ? 1 : 0)
+                : optimize_auto_module(*module, session->tm.get(), batch->opt_level);
+            if (!pass_ok) {
+                local_direct_ok[d.proc_id] = 0u;
+                for (const auto *lf : leaves) local_direct_ok[lf->proc_id] = 0u;
+                return 0;
             }
             const auto tl2 = std::chrono::steady_clock::now();
 
@@ -4507,7 +4482,9 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
     if (sanitize_address && std::strlen(RXVM_JIT_HOST_ASAN_IR_CC) > 0) {
         return compile_ir_with_host_asan_cc(*mod, req->output_object_path, eff_opt) ? 1 : 0;
     }
-    optimize_auto_module(*mod, tm.get(), eff_opt, sanitize_address);
+    if (!optimize_auto_module(*mod, tm.get(), eff_opt, sanitize_address)) {
+        return 0;
+    }
     if (sanitize_address && !verify_module_asan_version_guard(*mod)) {
         return 0;
     }

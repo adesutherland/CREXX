@@ -32,18 +32,12 @@ endif()
 set(_rxvm_jit_orc_host_asan OFF)
 if(CREXX_QA_AUDIT_NATIVE_SOURCES OR _rxvm_jit_orc_san_flags MATCHES "-fsanitize=address")
     set(_rxvm_jit_orc_host_asan ON)
-    # System LLVM archives/shared libraries are built without ASan container
-    # annotations, while rxvm_jit_orc passes std::vector-backed PassManager
-    # pipelines across the LLVM C++ boundary. Disable only libc++ unused-capacity
-    # container annotations on rxvm_jit_orc while keeping full -fsanitize=address.
-    target_compile_definitions(rxvm_jit_orc PRIVATE
-        RXVM_JIT_HOST_ASAN=1
-        __SANITIZER_DISABLE_CONTAINER_OVERFLOW__=1)
+    target_compile_definitions(rxvm_jit_orc PRIVATE RXVM_JIT_HOST_ASAN=1)
 
     # Probe a tiny host C object compiled with CMAKE_C_COMPILER -fsanitize=address so
     # native rxforge object emission preserves the exact host ASan runtime ABI guard
     # (e.g. ___asan_version_mismatch_check_apple_clang_* on AppleClang,
-    # __asan_version_mismatch_check_v8 on Linux) and global registration convention.
+    # __asan_version_mismatch_check_v8 on Linux).
     set(_rxvm_jit_probe_dir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/CMakeTmp/asan_abi_probe")
     file(REMOVE_RECURSE "${_rxvm_jit_probe_dir}")
     file(MAKE_DIRECTORY "${_rxvm_jit_probe_dir}")
@@ -60,8 +54,6 @@ if(CREXX_QA_AUDIT_NATIVE_SOURCES OR _rxvm_jit_orc_san_flags MATCHES "-fsanitize=
         RESULT_VARIABLE _rxvm_jit_probe_rc
         OUTPUT_QUIET ERROR_QUIET)
     set(_rxvm_jit_asan_ver_sym "")
-    set(_rxvm_jit_asan_elf_globals 0)
-    set(_rxvm_jit_asan_odr_ind 0)
     if(_rxvm_jit_probe_rc EQUAL 0 AND EXISTS "${_rxvm_jit_probe_o}")
         set(_rxvm_jit_nm_tool "${CMAKE_NM}")
         if(NOT _rxvm_jit_nm_tool)
@@ -77,21 +69,13 @@ if(CREXX_QA_AUDIT_NATIVE_SOURCES OR _rxvm_jit_orc_san_flags MATCHES "-fsanitize=
                 if(_rxvm_jit_nm_out MATCHES "(__asan_version_mismatch_check[A-Za-z0-9_]*)")
                     set(_rxvm_jit_asan_ver_sym "${CMAKE_MATCH_1}")
                 endif()
-                if(_rxvm_jit_nm_out MATCHES "__asan_register_elf_globals")
-                    set(_rxvm_jit_asan_elf_globals 1)
-                endif()
-                if(_rxvm_jit_nm_out MATCHES "__odr_asan_gen_")
-                    set(_rxvm_jit_asan_odr_ind 1)
-                endif()
             endif()
         endif()
     endif()
     file(REMOVE_RECURSE "${_rxvm_jit_probe_dir}")
 
     target_compile_definitions(rxvm_jit_orc PRIVATE
-        RXVM_JIT_HOST_ASAN_VERSION_SYMBOL="${_rxvm_jit_asan_ver_sym}"
-        RXVM_JIT_HOST_ASAN_ELF_GLOBALS=${_rxvm_jit_asan_elf_globals}
-        RXVM_JIT_HOST_ASAN_ODR_INDICATOR=${_rxvm_jit_asan_odr_ind})
+        RXVM_JIT_HOST_ASAN_VERSION_SYMBOL="${_rxvm_jit_asan_ver_sym}")
     if(CMAKE_C_COMPILER_ID MATCHES "^(Clang|AppleClang)$")
         target_compile_definitions(rxvm_jit_orc PRIVATE
             RXVM_JIT_HOST_ASAN_IR_CC="${CMAKE_C_COMPILER}")

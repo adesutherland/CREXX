@@ -88,13 +88,14 @@ Repair evidence (`interpreter/jit/CMakeLists.txt`, `interpreter/jit/rxvm_jit_orc
 - Native host object emission (`emit_forge_object_impl`, `RXVM_FORGE_TARGET_NATIVE`)
   stamps generated functions with `Attribute::SanitizeAddress` under ASan builds:
   Clang/AppleClang host toolchains instrument and assemble the verified LLVM IR
-  directly (`-x ir -fsanitize=address`), while GNU/GCC toolchains run
-  `llvm::AddressSanitizerPass` (`InsertVersionCheck = true`) and fail closed if
-  the emitted `__asan_version_mismatch_check*` guard differs from the probed
-  host runtime ABI symbol. Cross-compiled `wasm32` emission and ordinary
+  directly (`-x ir -fsanitize=address`), while GNU/GCC toolchains run LLVM's
+  `asan` pass via the owning C pass-pipeline API (`LLVMRunPasses`) and fail
+  closed if the emitted `__asan_version_mismatch_check*` guard differs from the
+  probed host runtime ABI symbol. Cross-compiled `wasm32` emission and ordinary
   uninstrumented builds remain uninstrumented (`0` ASan symbols verified in
   Release `bin/librxstdlib_forge.a`, `rxvm_jit_aot_{rxbvm,rxtvm}` `2/2` pass).
-- Verified on macOS ARM64 Debug ASan via `tools/asan-run.sh`: all 7 archive
+- Verified on macOS ARM64 Debug ASan via `tools/asan-run.sh` (with full `libc++`
+  ASan container-overflow checking active and zero suppressions): all 7 archive
   members in `bin/librxstdlib_forge.a` carry `___asan_init`,
   `___asan_version_mismatch_check_apple_clang_2100`, and `61` `___asan_report_*`
   load/store imports; pre- and post-test `verify-native` (`native-closure`) pass
@@ -106,6 +107,35 @@ Close by verifying that the sanitizer build instruments native memory accesses
 in the emitted procedures, links and runs an ordinary native Forge consumer,
 and passes the existing native audit and bounded macOS/Linux `daily` panels.
 Retain ordinary native Forge execution as a control.
+
+## SAN-QA-031 — RXVM LLVM pass pipeline crosses mixed libc++ ASan container-annotation boundary
+
+**Open — repair landed on `develop`; pending Build Steward two-platform `daily` panel replay.**
+Owner: RXVM LLVM JIT/RXForge backend (`interpreter/jit/`). The Build Steward owns
+two-platform replay alongside `SAN-QA-030`.
+
+- Reproducer & diagnostic (observed while qualifying `SAN-QA-030` on `0618b4f98`,
+  macOS ARM64 AppleClang 21.0.0 Debug ASan with `-DCREXX_ENABLE_JIT=ON` linking
+  uninstrumented system LLVM static archives): running `rxvm --jit` or `rxforge`
+  at `-O2` triggered `AddressSanitizer: container-overflow` in
+  `std::__1::__uninitialized_allocator_relocate<...unique_ptr<llvm::detail::PassConcept<llvm::Function...>>>`
+  inside `llvm::PassBuilder::buildPerModuleDefaultPipeline` called from
+  `optimize_auto_module` (`interpreter/jit/rxvm_jit_auto_orc.inc`), because
+  `rxvm_jit_orc.cc` (compiled with `-fsanitize=address` and `libc++`
+  `_LIBCPP_ENABLE_ASAN_CONTAINER_CHECKS=1`) and uninstrumented external
+  `libLLVMPasses.a` shared C++ `llvm::ModulePassManager` /
+  `llvm::FunctionPassManager` `std::vector` ownership across the TU boundary.
+- Repair (`interpreter/jit/rxvm_jit_orc.cc`, `interpreter/jit/rxvm_jit_auto_orc.inc`,
+  `interpreter/jit/CMakeLists.txt`): replaced direct C++ `PassBuilder` /
+  `ModulePassManager` / `FunctionPassManager` construction in `optimize_auto_module`
+  with LLVM's owning C API (`LLVMRunPasses` in `llvm-c/Transforms/PassBuilder.h`)
+  so all `PassManager` `std::vector` containers are constructed, mutated, and
+  destroyed entirely inside `libLLVMPasses`, with no container-overflow
+  suppression on `rxvm_jit_orc`.
+- Closure check: verify focused Release/Debug `rxvm_jit_aot_{rxbvm,rxtvm}` and
+  maintained ASan `rxvm_jit_aot_{rxbvm,rxtvm}` + `rxstdlib_forge` with `libc++`
+  container-overflow checks active, plus the Build Steward's macOS/Linux `daily`
+  panels.
 
 ## SAN-016 — VM allocation lookup branches on undefined slab bytes
 
