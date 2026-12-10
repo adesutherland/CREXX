@@ -1,0 +1,15 @@
+/* RXI1 Witness: arity=2 max_formal=2 has_result=1 ctx_mode=0 temp_locals=3 insns=10 flags=112 sig_mask=0 formal_wmask=0 */
+step_adjust_witness() .locals=3
+   icopy r0,a2
+   inc r0
+   ieq r1,a1,0
+   brf l6,r1
+   copy r2,r0
+   br exit
+l6:
+   icopy r1,r0
+   dec r1
+   dec r1
+   copy r2,r1
+exit:
+   ret r2

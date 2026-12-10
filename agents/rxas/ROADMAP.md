@@ -9,6 +9,16 @@
 | 5. Deliver pure-Rexx `rxas`, `rxlink`, `rxdas` and `crexx-contract` | Planned (Release 1) | Promote and fix algorithmic bottlenecks in pure-Rexx optimising `rxas` (under `OPTIMIZER_RULES.md`, no C/RXPA shims), port `rxlink`, `rxdas` and `crexx-contract` to pure Rexx outside `research/`, and switch bootstrap build stages to link-free `rxvm`/`rxbin008` multi-module loading until Stage-1 Rexx `rxlink` is built. |
 | 6. Targeted toolchain bug/hygiene fixes | Awaiting direction | Review bounded audit candidates where still relevant under the Release 1 plan: `jumpn` synthetic NaN case round-trip ordering, `debugger/rxdb.crexx` interactive `library` lookup and negative load return check, and opt-in `research/level-l/toolchain/experiments/` CMake paths. |
 
+The [Release 1 RXI1 plan](../../research/level-l/toolchain/PLAN.md#release-1-rxi1-inlining)
+owns acceptance for the following work.
+
+| Plan step | Status | Outcome |
+| --- | --- | --- |
+| RXI1-STEP01 | Done | PoC-1. Implemented and verified pure-Rexx `llrxi1capsule.crexx` + `tools/rxi1_poc/` (`max(ticks_alpha) = 1.0280`, `14.3x` smaller than `I6`, `sigbr`/`SIGNAL_BLOCK`/corpus/`rxbvm` witness suite green). |
+| RXI1-STEP02 | Planned | PoC-2. Batch-splice eligible sites in the Rexx linker and clean up only modified callers. |
+| RXI1-STEP03 | Planned | PoC-3. Compare expansion off/on under matched `rxvm` and standalone `rxforge` workloads, including the Richards and CD regression controls. |
+| RXI1-STEP04 | Planned | PoC-4. Preserve `arg expose` slot aliasing in shared `llirinline` and promote the qualified components outside `research/`. |
+
 For work governed by an existing component plan (such as
 [research/level-l/toolchain/PLAN.md](../../research/level-l/toolchain/PLAN.md)),
 link assignments to its stable step and criterion IDs and keep acceptance

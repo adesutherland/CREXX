@@ -279,6 +279,32 @@ callable ID, descriptor digest, and required adapter slot) before execution,
 rejecting stale, malformed, or unresealed placeholder bindings rather than
 falling back to procedure-name dispatch.
 
+### Release 1 cross-module inlining
+
+In the [Release 1 plan](../../research/level-l/toolchain/PLAN.md#release-1-rxi1-inlining),
+source compilers handle in-module calls through the shared LLIR v2
+`llirinline` pass. The optimising pure-Rexx `rxas` seals eligible
+callees after optimisation. The pure-Rexx `rxlink` consumes only those capsules
+for cross-module inlining. The selected provider's ordinary callable remains
+available.
+
+After provider selection, the linker checks the `RXI1` magic, build ISA
+digest and site eligibility in O(1). The digest identifies the instruction
+schema. Admission requires a valid assembler-sealed capsule bound to the
+selected callee. Its summary must admit the site's reflection, numeric,
+signal-policy, reference-lifetime, aliasing and module-scope duties.
+An absent, stale or non-`RXI1` capsule, or an ineligible site, leaves the
+ordinary call in place. The linker still validates the RXBIN container and
+its references.
+
+The linker batches admitted sites and splices them in a single pass,
+remapping the capsule's instruction cells, registers, targets and pool
+references. It neither reparses RXAS nor interprets the callee to reconstruct
+its semantics. It then invokes the assembler-owned linear and bitset cleanup
+only on callers changed by the batch. See the
+[assembler's four cleanup steps](RXAS_ASSEMBLER.md#release-1-capsule-production-and-caller-cleanup)
+and the [Release 1 RXI1 inlining contract](../../research/level-l/toolchain/doc/inlining.md#release-1-rxi1-inlining-contract).
+
 ## Constant-Pool Rewriting
 
 Leaf constants are deduplicated across selected modules when their serialized bytes match:
@@ -320,12 +346,18 @@ deployable stripped image, and they may still expose variable names, compound
 names, constants, or live values. Keep the linked image unstripped when TRACE,
 RXDB source stepping, or source-level diagnostics are needed.
 
-Inline-body metadata (`META_INLINE`) is compile-time optimization transport
-rather than runtime contract metadata. It is not needed in a final deployable
-application image, so `rxlink` strips `META_INLINE` by default (`STRIP INLINE`).
-Pass `-i` or `PRESERVE INLINE` when producing linked library images that
-downstream compilers (`rxc`) will import for cross-module inlining, or for
-diagnostic/tooling builds that inspect the inline transport after linking.
+`META_INLINE` carries optional build-time information. The installed C linker
+strips it by default (`STRIP INLINE`). Pass `-i` or `PRESERVE INLINE` to keep
+opaque `I6`/`I7` template strings for downstream C compiler imports or for
+tools that inspect the linked metadata. The current C RXBIN reader requires
+string references for the callable name and template payload.
+
+The Release 1 pure-Rexx linker applies the same output policy **after** it
+uses eligible capsules. Final images strip `META_INLINE` by default. With
+`-i` or `PRESERVE INLINE`, linked libraries retain the assembler's compact
+binary `RXI1` capsules under `META_INLINE` (tag 16) for downstream links.
+Each retained capsule and its pool references must still describe the selected
+procedure after rewriting and relocation.
 
 It intentionally does not remove runtime contract metadata such as:
 

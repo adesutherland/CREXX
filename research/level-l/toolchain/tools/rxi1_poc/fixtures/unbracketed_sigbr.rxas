@@ -1,0 +1,13 @@
+/* Synthetic PoC-1 Fixture (a): Unbracketed sigbr helper (Subcase A O(1) wrap) */
+.globals=0
+
+safe_parse_div() .locals=3 .expose=poc.safe_parse_div
+   .meta "poc.safe_parse_div"="b" ".int" safe_parse_div() "text=.string,divisor=.int"
+   numsci 18,1,1
+   sigbr bad_conv,"CONVERSION_ERROR"
+   scopy r0,a1
+   stoi r0
+   idiv r1,r0,a2
+   ret r1
+bad_conv:
+   ret -999

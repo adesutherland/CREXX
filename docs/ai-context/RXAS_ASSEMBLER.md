@@ -117,6 +117,47 @@ The current native C assembler uses a pseudo-two-pass pipeline.
      a branch instruction. The `rxas_label_cycles` regression preserves loops
      and finite-chain results with optimization enabled and disabled.
 
+### Release 1 capsule production and caller cleanup
+
+The [Release 1 plan](../../research/level-l/toolchain/PLAN.md#release-1-rxi1-inlining)
+assigns in-module inlining in B, G and C to the shared LLIR v2 `llirinline`
+pass. Source compilers emit ordinary procedures and calls without exporting
+AST templates. The planned optimising pure-Rexx `rxas` is the sole producer
+and trust root for cross-module `RXI1` capsules. It derives each capsule from
+the callee's final optimised instructions.
+
+After optimisation, `rxas` scans a candidate in `O(I_proc)`, where `I_proc` is
+the procedure's instruction count. The default size limit is 28 instructions
+inclusive. The assembler rewrites implicit-register forms such as `inc0`
+through `dec2` with explicit register operands for remapping, removes dead
+`numsci` setup, and normalises returns to a single normal exit. It preserves
+live numeric effects and the duties on abrupt exits.
+
+For a balanced B/G `SIGNAL_BLOCK`, the assembler remaps the local labels and
+reuses the block's existing saves. For admitted unbracketed handler changes
+such as `sigbr` or `sigcatch`, it emits one `sigpush` per affected tag at
+entry, before any handler installation, and reverse-order `sigpop` at normal
+exit. On a branch to a handler, the VM unwinds younger saves to the handler's
+`stack_marker` even in the same physical frame. If the assembler cannot
+represent the required exit duties, it omits the capsule. See the
+[VM signal contract](RXVM_INTERPRETER.md#signal--interrupt-handling).
+
+The assembler seals the normalised instruction cells and pool references in
+one compact binary `RXI1` capsule under `RXBIN 008` `META_INLINE` (tag 16).
+Its `isa_digest_u32` identifies the build's `llrxascatalog` instruction
+catalogue derived from `rxops.h`. This is
+the only Release 1 cross-module inline-body carrier. The pure-Rexx linker
+consumes admitted capsules in one batch, then invokes the assembler's cleanup
+on **changed callers only**. The four steps use linear scans and bitsets.
+
+1. Fold constant `brflags` and other determined branches, then remove unreachable code.
+2. Eliminate single-use argument-marshalling copies and dead `null` instructions.
+3. Apply `local-borrow-ref` to eligible non-escaping local references.
+4. Compact local registers by linear scan while preserving call-window constraints.
+
+The [Release 1 RXI1 inlining contract](../../research/level-l/toolchain/doc/inlining.md#release-1-rxi1-inlining-contract)
+owns capsule admission, trust and relocation.
+
 ## 2. Core Internal Data Structures
 
 The state of the assembler is held within the `Assembler_Context` struct, specifically within the `context->binary` object, which mirrors the layout of the final `.rxbin` file.
@@ -174,9 +215,9 @@ Direct inlining emits ordinary `RXAS 1.0` instructions; a site that cannot be
 expanded retains its ordinary `CALL` / `CALL1..CALL4`. Hidden-execution inline
 metadata directives and records (`.inlineexit`, `.inlineregion`, `.inlinerange`,
 `.inlinedprivate`, `@module::proc()` `QPR1`/`QGR1`, `.inlineframe`, `.inlinemap`,
-and `.entry=program-default`) are retired; the `.rxas` instruction stream is
-self-describing, and optional `META_INLINE` compiler-AST summaries remain
-purely strippable build-time metadata.
+and `.entry=program-default`) are retired. The `.rxas` instruction stream is
+self-describing. The installed C toolchain's optional `META_INLINE` compiler
+AST summaries are strippable build-time metadata.
 
 Conservative component/flag may-effects describe possible access and never
 prove a definition or kill. Successful-normal definitions, transport source
@@ -273,9 +314,9 @@ path rather than introducing a second binary header mechanism. In addition to
 - `META_IMPLEMENTS` for one concrete-class-to-interface link
 - `META_MEMBER` for one interface method or factory declaration
 
-Cross-file compiler inlining also uses the metadata path. Callable signatures
-remain in `META_FUNC`; inline-body templates are carried separately in
-`META_INLINE`, emitted in RXAS as:
+The installed C toolchain uses this metadata path for cross-file compiler
+inlining. Callable signatures remain in `META_FUNC`. Its separate
+`META_INLINE` template has this RXAS spelling:
 
 ```rxas
 .meta "fully.qualified.callable"=".inline" "I6;c,1,..."
@@ -289,15 +330,16 @@ images normally strip `META_INLINE`; library artifacts preserve it for
 downstream `rxc` optimisation. The leading `c` record is a versioned callable
 proof summary; `rxc` reconstructs its facts from the transported body and
 requires exact agreement before enabling imported inlining.
-This check is performed by importing RXC, not RXAS. It is consistency checking
-of annotated compiler IR and the declaration, not a proof that the transported
-body matches executable code. RXAS only requires a string payload and preserves
-it; handwritten assembly and other producers can omit this optional extension.
+The importing C compiler checks consistency between its annotated IR and the
+declaration. Agreement with the executable body is outside that check. The
+native assembler preserves the opaque string, and the current C RXBIN reader
+requires `STRING_CONST` references for both symbol and payload. Handwritten
+assembly and other producers can omit this optional extension.
 The [boundary audit](../planning/release-1/optimization-boundary-audit-2026-09-18.md)
 retains a template/body disagreement probe and the published entry-alias
-optimizer repair. Adrian accepted the RXC-only inline transport and the public
-status-bit assertion contract on 2026-09-18; the explanatory probe does not
-reopen those decisions.
+optimizer repair. Adrian's 18 September 2026 decision covers the native
+compiler's transport and the public status-bit assertion contract. The
+Release 1 capsule described above requires coordinated producer and reader support.
 
 The research-only `LP1;prepared=NAME;arity=N;result=0|1` convention uses the
 same opaque `.inline` string envelope and ordinary local RXAS procedures.
@@ -1199,10 +1241,10 @@ rule must not be confused with call arguments: call-window argument slots are
 pointers to caller-owned value storage, so callee writes and reference effects
 can remain caller-visible after return.
 
-`sigpush` leaves the active handler unchanged, but the VM may silently fail to
-allocate its saved stack entry. A later `sigpop` therefore yields explicit
-stack-unknown policy unless a future proof establishes a successful matching
-push; the analysis never assumes restoration merely from lexical pairing.
+`sigpush` leaves the active handler unchanged. Failure to allocate its saved
+stack entry terminates the VM run. The native assembler's policy analysis
+still reports stack-unknown for the affected
+`sigpop`, since lexical pairing alone cannot identify the restored policy.
 
 Numeric context, plugin, locale, external state, reference-visible state,
 TRACE and call boundaries use separate sparse effect identities. Calls advance

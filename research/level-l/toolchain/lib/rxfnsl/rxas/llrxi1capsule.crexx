@@ -1,0 +1,2852 @@
+/* cREXX License (MIT). Pure-Rexx RXI1 Inline Capsule Producer, Verifier & Renderer. */
+options levelb
+namespace llrxi1capsule expose service module_result proc_summary decoded_capsule signal_code signal_name reason_name
+import rxfnsb
+import llrxascatalog
+
+/** Map an exact RXVM signal name string to its canonical RXSIGNAL_* code (1..31).
+ * Code 1 is unmaskable KILL (must be rejected by signal policy duties); codes
+ * 2..31 are valid maskable/handleable signals; 0 denotes an unknown spelling.
+ * @param name exact case-sensitive signal name bytes
+ * @return integer code 1..31, or 0 when unrecognized
+ */
+signal_code: procedure = .int
+  arg name = .string
+  raw = .binary; len = .int
+  raw = name as .binary
+  len = <blen>(raw)
+  if len = 4 then do
+    if name == 'KILL' then return 1
+    if name == 'QUIT' then return 19
+    if name == 'TERM' then return 20
+    return 0
+  end
+  if len = 5 then do
+    if name == 'ERROR' then return 3
+    if name == 'OTHER' then return 30
+    return 0
+  end
+  if len = 6 then do
+    if name == 'CANCEL' then return 18
+    return 0
+  end
+  if len = 7 then do
+    if name == 'FAILURE' then return 2
+    return 0
+  end
+  if len = 8 then do
+    if name == 'NOTREADY' then return 15
+    return 0
+  end
+  if len = 9 then do
+    if name == 'POSIX_INT' then return 21
+    if name == 'POSIX_HUP' then return 22
+    return 0
+  end
+  if len = 10 then do
+    if name == 'POSIX_USR1' then return 23
+    if name == 'POSIX_USR2' then return 24
+    if name == 'POSIX_CHLD' then return 25
+    if name == 'BREAKPOINT' then return 31
+    return 0
+  end
+  if len = 12 then do
+    if name == 'OUT_OF_RANGE' then return 8
+    if name == 'TASK_FAILURE' then return 27
+    return 0
+  end
+  if len = 13 then do
+    if name == 'UNICODE_ERROR' then return 9
+    if name == 'CHANNEL_ERROR' then return 26
+    return 0
+  end
+  if len = 14 then do
+    if name == 'CLASSIC_SYNTAX' then return 28
+    return 0
+  end
+  if len = 15 then do
+    if name == 'NOT_IMPLEMENTED' then return 12
+    return 0
+  end
+  if len = 16 then do
+    if name == 'DIVISION_BY_ZERO' then return 5
+    if name == 'CONVERSION_ERROR' then return 6
+    if name == 'RXBIN_CORRUPTION' then return 17
+    return 0
+  end
+  if len = 17 then do
+    if name == 'INVALID_ARGUMENTS' then return 7
+    if name == 'REFERENCE_INVALID' then return 14
+    if name == 'CLASSIC_CONDITION' then return 29
+    return 0
+  end
+  if len = 18 then do
+    if name == 'OVERFLOW_UNDERFLOW' then return 4
+    if name == 'FUNCTION_NOT_FOUND' then return 11
+    return 0
+  end
+  if len = 19 then do
+    if name == 'UNKNOWN_INSTRUCTION' then return 10
+    if name == 'INVALID_SIGNAL_CODE' then return 13
+    return 0
+  end
+  if len = 22 then do
+    if name == 'OBJECT_NOT_INITIALIZED' then return 16
+    return 0
+  end
+  return 0
+
+/** Map a canonical RXSIGNAL_* code (1..31) to its exact RXVM name string.
+ * @param code canonical signal code 1..31
+ * @return canonical signal name, or empty string when out of range
+ */
+signal_name: procedure = .string
+  arg code = .int
+  if code = 1 then return 'KILL'
+  if code = 2 then return 'FAILURE'
+  if code = 3 then return 'ERROR'
+  if code = 4 then return 'OVERFLOW_UNDERFLOW'
+  if code = 5 then return 'DIVISION_BY_ZERO'
+  if code = 6 then return 'CONVERSION_ERROR'
+  if code = 7 then return 'INVALID_ARGUMENTS'
+  if code = 8 then return 'OUT_OF_RANGE'
+  if code = 9 then return 'UNICODE_ERROR'
+  if code = 10 then return 'UNKNOWN_INSTRUCTION'
+  if code = 11 then return 'FUNCTION_NOT_FOUND'
+  if code = 12 then return 'NOT_IMPLEMENTED'
+  if code = 13 then return 'INVALID_SIGNAL_CODE'
+  if code = 14 then return 'REFERENCE_INVALID'
+  if code = 15 then return 'NOTREADY'
+  if code = 16 then return 'OBJECT_NOT_INITIALIZED'
+  if code = 17 then return 'RXBIN_CORRUPTION'
+  if code = 18 then return 'CANCEL'
+  if code = 19 then return 'QUIT'
+  if code = 20 then return 'TERM'
+  if code = 21 then return 'POSIX_INT'
+  if code = 22 then return 'POSIX_HUP'
+  if code = 23 then return 'POSIX_USR1'
+  if code = 24 then return 'POSIX_USR2'
+  if code = 25 then return 'POSIX_CHLD'
+  if code = 26 then return 'CHANNEL_ERROR'
+  if code = 27 then return 'TASK_FAILURE'
+  if code = 28 then return 'CLASSIC_SYNTAX'
+  if code = 29 then return 'CLASSIC_CONDITION'
+  if code = 30 then return 'OTHER'
+  if code = 31 then return 'BREAKPOINT'
+  return ''
+
+/** Map a numeric RXI1 eligibility/rejection status code to its symbolic name.
+ * @param code 0 for ELIGIBLE, >0 for deterministic rejection reason
+ * @return stable symbolic status name
+ */
+reason_name: procedure = .string
+  arg code = .int
+  if code = 0 then return 'ELIGIBLE'
+  if code = 1 then return 'REJECT_EMPTY_OR_NO_RET'
+  if code = 2 then return 'REJECT_SIZE_CAP'
+  if code = 3 then return 'REJECT_REFLECT'
+  if code = 4 then return 'REJECT_NUMERIC_UNWIND'
+  if code = 5 then return 'REJECT_SIGNAL_KILL_OR_INVALID'
+  if code = 6 then return 'REJECT_SIGNAL_STACK_UNBALANCED'
+  if code = 7 then return 'REJECT_REFLIFE_UNWIND'
+  if code = 8 then return 'REJECT_LINK_UNWIND'
+  if code = 9 then return 'REJECT_LINK_UNBALANCED'
+  if code = 10 then return 'REJECT_UNSUPPORTED_FORM'
+  return 'REJECT_UNKNOWN'
+
+/** Append raw bytes to a capacity-managed binary builder with geometric growth. */
+buf_append_bytes: procedure = .int
+  arg expose buf = .binary, cur_len = .int, chunk = .binary
+  add_len = .int; needed = .int; cap = .int; new_cap = .int
+  add_len = <blen>(chunk)
+  if add_len = 0 then return cur_len
+  needed = cur_len + add_len
+  cap = <blen>(buf)
+  if needed > cap then do
+    new_cap = cap
+    if new_cap < 64 then new_cap = 64
+    do while new_cap < needed
+      new_cap = new_cap * 2
+    end
+    assembler bresize buf,new_cap
+  end
+  assembler bupdate buf,cur_len,chunk
+  return needed
+
+/** Append UTF-8 string text to a capacity-managed binary builder. */
+buf_append_str: procedure = .int
+  arg expose buf = .binary, cur_len = .int, text = .string
+  chunk = .binary
+  chunk = text as .binary
+  return buf_append_bytes(buf, cur_len, chunk)
+
+/** Ensure a binary buffer has at least needed_bytes capacity via geometric growth. */
+buf_ensure_cap: procedure = .void
+  arg expose buf = .binary, needed_bytes = .int
+  cap = .int; new_cap = .int
+  cap = <blen>(buf)
+  if needed_bytes <= cap then return
+  new_cap = cap
+  if new_cap < 64 then new_cap = 64
+  do while new_cap < needed_bytes
+    new_cap = new_cap * 2
+  end
+  assembler bresize buf,new_cap
+  return
+
+/** Encode an RXQ8/RXI1 big-endian variable-length unsigned 64-bit token.
+ * Negative 64-bit signed inputs represent bit-63 unsigned tokens via 0xFF + 8B.
+ */
+buf_append_varuint: procedure = .int
+  arg expose buf = .binary, pos = .int, val = .int
+  b0 = .int; b1 = .int; b2 = .int; b3 = .int; b4 = .int; b5 = .int; b6 = .int; b7 = .int
+  call buf_ensure_cap buf, pos + 9
+  if val >= 0 then do
+    if val < 128 then do
+      <at..u8>(pos) buf = val
+      return pos + 1
+    end
+    if val < 8192 then do
+      <at..u8>(pos) buf = 192 <or> ((val <shr> 8) <and> 31)
+      <at..u8>(pos + 1) buf = val <and> 255
+      return pos + 2
+    end
+    if val < 1048576 then do
+      <at..u8>(pos) buf = 224 <or> ((val <shr> 16) <and> 15)
+      <at..u8>(pos + 1) buf = (val <shr> 8) <and> 255
+      <at..u8>(pos + 2) buf = val <and> 255
+      return pos + 3
+    end
+    if val < 134217728 then do
+      <at..u8>(pos) buf = 240 <or> ((val <shr> 24) <and> 7)
+      <at..u8>(pos + 1) buf = (val <shr> 16) <and> 255
+      <at..u8>(pos + 2) buf = (val <shr> 8) <and> 255
+      <at..u8>(pos + 3) buf = val <and> 255
+      return pos + 4
+    end
+    if val < 17179869184 then do
+      <at..u8>(pos) buf = 248 <or> ((val <shr> 32) <and> 3)
+      <at..u8>(pos + 1) buf = (val <shr> 24) <and> 255
+      <at..u8>(pos + 2) buf = (val <shr> 16) <and> 255
+      <at..u8>(pos + 3) buf = (val <shr> 8) <and> 255
+      <at..u8>(pos + 4) buf = val <and> 255
+      return pos + 5
+    end
+    if val < 2199023255552 then do
+      <at..u8>(pos) buf = 252 <or> ((val <shr> 40) <and> 1)
+      <at..u8>(pos + 1) buf = (val <shr> 32) <and> 255
+      <at..u8>(pos + 2) buf = (val <shr> 24) <and> 255
+      <at..u8>(pos + 3) buf = (val <shr> 16) <and> 255
+      <at..u8>(pos + 4) buf = (val <shr> 8) <and> 255
+      <at..u8>(pos + 5) buf = val <and> 255
+      return pos + 6
+    end
+    if val < 281474976710656 then do
+      <at..u8>(pos) buf = 254
+      <at..u8>(pos + 1) buf = (val <shr> 40) <and> 255
+      <at..u8>(pos + 2) buf = (val <shr> 32) <and> 255
+      <at..u8>(pos + 3) buf = (val <shr> 24) <and> 255
+      <at..u8>(pos + 4) buf = (val <shr> 16) <and> 255
+      <at..u8>(pos + 5) buf = (val <shr> 8) <and> 255
+      <at..u8>(pos + 6) buf = val <and> 255
+      return pos + 7
+    end
+  end
+  b0 = (val <shr> 56) <and> 255
+  b1 = (val <shr> 48) <and> 255
+  b2 = (val <shr> 40) <and> 255
+  b3 = (val <shr> 32) <and> 255
+  b4 = (val <shr> 24) <and> 255
+  b5 = (val <shr> 16) <and> 255
+  b6 = (val <shr> 8) <and> 255
+  b7 = val <and> 255
+  <at..u8>(pos) buf = 255
+  <at..u8>(pos + 1) buf = b0
+  <at..u8>(pos + 2) buf = b1
+  <at..u8>(pos + 3) buf = b2
+  <at..u8>(pos + 4) buf = b3
+  <at..u8>(pos + 5) buf = b4
+  <at..u8>(pos + 6) buf = b5
+  <at..u8>(pos + 7) buf = b6
+  <at..u8>(pos + 8) buf = b7
+  return pos + 9
+
+/** ZigZag encode a signed 64-bit integer into a 64-bit unsigned token bit-pattern. */
+zigzag_encode: procedure = .int
+  arg val = .int
+  shifted = .int
+  shifted = val <shl> 1
+  if val < 0 then return shifted <xor> -1
+  return shifted
+
+/** ZigZag decode a 64-bit unsigned token bit-pattern back to signed 64-bit .int. */
+zigzag_decode: procedure = .int
+  arg token = .int
+  constant MASK_63 = 9223372036854775807
+  half = .int
+  half = (token <shr> 1) <and> MASK_63
+  if (token <and> 1) <> 0 then return half <xor> -1
+  return half
+
+/** Escape an RXAS string literal for witness/splice rendering. */
+escape_rxas_string: procedure = .string
+  arg text = .string
+  raw = .binary; n = .int; out = .binary; out_len = .int; i = .int; c = .int
+  ch = .binary; esc = .binary
+  n1 = .int; n2 = .int
+  raw = text as .binary
+  n = <blen>(raw)
+  out_len = 0
+  out_len = buf_append_str(out, out_len, '"')
+  n1 = 1; n2 = 2
+  assembler bresize ch,n1
+  assembler bresize esc,n2
+  <at..u8>(0) esc = 92
+  do i = 0 to n - 1
+    c = <at..u8>(i) raw
+    if c = 34 then do
+      <at..u8>(1) esc = 34
+      out_len = buf_append_bytes(out, out_len, esc)
+    end
+    else if c = 92 then do
+      <at..u8>(1) esc = 92
+      out_len = buf_append_bytes(out, out_len, esc)
+    end
+    else if c = 10 then do
+      <at..u8>(1) esc = 110
+      out_len = buf_append_bytes(out, out_len, esc)
+    end
+    else if c = 13 then do
+      <at..u8>(1) esc = 114
+      out_len = buf_append_bytes(out, out_len, esc)
+    end
+    else if c = 9 then do
+      <at..u8>(1) esc = 116
+      out_len = buf_append_bytes(out, out_len, esc)
+    end
+    else do
+      <at..u8>(0) ch = c
+      out_len = buf_append_bytes(out, out_len, ch)
+    end
+  end
+  out_len = buf_append_str(out, out_len, '"')
+  assembler bresize out,out_len
+  return out as .string
+
+/** Immutable per-procedure summary and encoded binary RXI1 capsule.
+ * Holds all O(1) header duties, diagnostics, legacy I6 payload comparison size,
+ * and the encoded binary RXI1 capsule bytes when eligible() = 1.
+ */
+proc_summary: class
+  _proc_id = .int
+  _name = .string
+  _export_name = .string
+  _is_exposed = .int
+  _eligible = .int
+  _reject_code = .int
+  _raw_insns = .int
+  _insn_count = .int
+  _arity = .int
+  _max_formal = .int
+  _has_result = .int
+  _ctx_mode = .int
+  _numsci_stripped = .int
+  _temp_locals = .int
+  _flags = .int
+  _num_wmask = .int
+  _sig_pmask = .int
+  _formal_wmask = .int
+  _ref_emask = .int
+  _legacy_i6_bytes = .int
+  _capsule = .binary
+
+  *: factory
+    arg proc_id = .int, name = .string, export_name = .string, is_exposed = .int, eligible = .int, reject_code = .int, raw_insns = .int, insn_count = .int, arity = .int, max_formal = .int, has_result = .int, ctx_mode = .int, numsci_stripped = .int, temp_locals = .int, flags = .int, num_wmask = .int, sig_pmask = .int, formal_wmask = .int, ref_emask = .int, legacy_i6_bytes = .int, capsule = .binary
+    _proc_id = proc_id
+    _name = name
+    _export_name = export_name
+    _is_exposed = is_exposed
+    _eligible = eligible
+    _reject_code = reject_code
+    _raw_insns = raw_insns
+    _insn_count = insn_count
+    _arity = arity
+    _max_formal = max_formal
+    _has_result = has_result
+    _ctx_mode = ctx_mode
+    _numsci_stripped = numsci_stripped
+    _temp_locals = temp_locals
+    _flags = flags
+    _num_wmask = num_wmask
+    _sig_pmask = sig_pmask
+    _formal_wmask = formal_wmask
+    _ref_emask = ref_emask
+    _legacy_i6_bytes = legacy_i6_bytes
+    _capsule = capsule
+    return
+
+  proc_id: method = .int
+    return _proc_id
+  name: method = .string
+    return _name
+  export_name: method = .string
+    return _export_name
+  is_exposed: method = .int
+    return _is_exposed
+  eligible: method = .int
+    return _eligible
+  reject_code: method = .int
+    return _reject_code
+  reject_reason: method = .string
+    return reason_name(_reject_code)
+  raw_insn_count: method = .int
+    return _raw_insns
+  insn_count: method = .int
+    return _insn_count
+  arity: method = .int
+    return _arity
+  max_formal: method = .int
+    return _max_formal
+  has_result: method = .int
+    return _has_result
+  ctx_mode: method = .int
+    return _ctx_mode
+  numsci_stripped: method = .int
+    return _numsci_stripped
+  temp_locals: method = .int
+    return _temp_locals
+  flags: method = .int
+    return _flags
+  cross_module_eligible: method = .int
+    constant CROSS_MODULE_BLOCK_MASK = 14
+    if _eligible = 0 then return 0
+    if (_flags <and> CROSS_MODULE_BLOCK_MASK) <> 0 then return 0
+    return 1
+  numeric_write_mask: method = .int
+    return _num_wmask
+  signal_protect_mask: method = .int
+    return _sig_pmask
+  formal_write_mask: method = .int
+    return _formal_wmask
+  refexpire_local_mask: method = .int
+    return _ref_emask
+  legacy_i6_bytes: method = .int
+    return _legacy_i6_bytes
+  capsule_bytes: method = .int
+    return <blen>(_capsule)
+  capsule: method = .binary
+    return _capsule
+
+/** Decoded RXI1 binary capsule view produced by decode_header() or decode_capsule().
+ * Exposes the 36-byte fixed little-endian RXI1 header, constant-reference table,
+ * and expanded 8-byte normalized instruction cells.
+ */
+decoded_capsule: class
+  _error = .string
+  _isa_digest = .int
+  _arity = .int
+  _max_formal = .int
+  _has_result = .int
+  _ctx_mode = .int
+  _temp_locals = .int
+  _insn_count = .int
+  _flags = .int
+  _num_wmask = .int
+  _sig_pmask = .int
+  _formal_wmask = .int
+  _ref_emask = .int
+  _const_count = .int
+  _const_meta = .binary
+  _const_data = .binary
+  _cell_words = .int
+  _cells = .binary
+
+  *: factory
+    arg err = .string
+    _error = err
+    _isa_digest = 0; _arity = 0; _max_formal = 0; _has_result = 0; _ctx_mode = 0
+    _temp_locals = 0; _insn_count = 0; _flags = 0; _num_wmask = 0; _sig_pmask = 0
+    _formal_wmask = 0; _ref_emask = 0; _const_count = 0; _cell_words = 0
+    return
+
+  init_header: method = .void
+    arg isa_d = .int, ar = .int, max_f = .int, has_r = .int, ctx_m = .int, tmp_l = .int, insn_c = .int, flg = .int, num_m = .int, sig_m = .int, frm_m = .int, ref_m = .int
+    _isa_digest = isa_d
+    _arity = ar
+    _max_formal = max_f
+    _has_result = has_r
+    _ctx_mode = ctx_m
+    _temp_locals = tmp_l
+    _insn_count = insn_c
+    _flags = flg
+    _num_wmask = num_m
+    _sig_pmask = sig_m
+    _formal_wmask = frm_m
+    _ref_emask = ref_m
+    return
+
+  init_body: method = .void
+    arg c_count = .int, c_meta = .binary, c_data = .binary, words = .int, cells = .binary
+    _const_count = c_count
+    _const_meta = c_meta
+    _const_data = c_data
+    _cell_words = words
+    _cells = cells
+    return
+
+  error: method = .string
+    return _error
+  isa_digest: method = .int
+    return _isa_digest
+  arity: method = .int
+    return _arity
+  max_formal: method = .int
+    return _max_formal
+  has_result: method = .int
+    return _has_result
+  ctx_mode: method = .int
+    return _ctx_mode
+  temp_locals: method = .int
+    return _temp_locals
+  insn_count: method = .int
+    return _insn_count
+  flags: method = .int
+    return _flags
+  numeric_write_mask: method = .int
+    return _num_wmask
+  signal_protect_mask: method = .int
+    return _sig_pmask
+  formal_write_mask: method = .int
+    return _formal_wmask
+  refexpire_local_mask: method = .int
+    return _ref_emask
+  const_count: method = .int
+    return _const_count
+  const_kind: method = .int
+    arg idx = .int
+    if idx < 0 | idx >= _const_count then return -1
+    return <packed..int>(idx * 4) _const_meta
+  const_flags: method = .int
+    arg idx = .int
+    if idx < 0 | idx >= _const_count then return 0
+    return <packed..int>(idx * 4 + 1) _const_meta
+  const_bytes: method = .binary
+    arg idx = .int
+    off = .int; len = .int; empty = .binary
+    if idx < 0 | idx >= _const_count then return empty
+    off = <packed..int>(idx * 4 + 2) _const_meta
+    len = <packed..int>(idx * 4 + 3) _const_meta
+    if len <= 0 then return empty
+    return <at..binary>(off, len) _const_data
+  const_text: method = .string
+    arg idx = .int
+    raw = .binary
+    raw = const_bytes(idx)
+    if <blen>(raw) = 0 then return ''
+    return raw as .string
+  cell_words: method = .int
+    return _cell_words
+  cells: method = .binary
+    return _cells
+
+/** Result of extracting and analyzing all local procedures in one RXBIN008 module.
+ * Records module-level flags, primary instruction-loop ticks for scaling probes,
+ * and an ordered array of proc_summary objects sorted by code start offset.
+ */
+module_result: class
+  _error = .string
+  _module_name = .string
+  _globals = .int
+  _has_initializer = .int
+  _total_words = .int
+  _eligible_count = .int
+  _ticks = .int
+  _procs = .object[]
+
+  *: factory
+    arg err = .string
+    _error = err
+    _module_name = ''
+    _globals = 0
+    _has_initializer = 0
+    _total_words = 0
+    _eligible_count = 0
+    _ticks = 0
+    return
+
+  init_module: method = .void
+    arg mod_name = .string, globs = .int, has_init = .int, tot_words = .int
+    _module_name = mod_name
+    _globals = globs
+    _has_initializer = has_init
+    _total_words = tot_words
+    return
+
+  add_proc: method = .void
+    arg item = .proc_summary
+    idx = .int
+    idx = _procs[0] + 1
+    _procs[idx] = item as .object
+    if item.eligible() then _eligible_count = _eligible_count + 1
+    return
+
+  set_ticks: method = .void
+    arg t = .int
+    _ticks = t
+    return
+
+  error: method = .string
+    return _error
+  module_name: method = .string
+    return _module_name
+  globals: method = .int
+    return _globals
+  has_initializer: method = .int
+    return _has_initializer
+  total_words: method = .int
+    return _total_words
+  proc_count: method = .int
+    return _procs[0]
+  eligible_count: method = .int
+    return _eligible_count
+  ticks: method = .int
+    return _ticks
+  proc: method = .proc_summary
+    arg idx = .int
+    empty = .binary
+    if idx < 1 | idx > _procs[0] then return .proc_summary(-1, '', '', 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, empty)
+    return _procs[idx] as .proc_summary
+  find_proc: method = .proc_summary
+    arg wanted = .string
+    i = .int; item = .proc_summary; empty = .binary
+    do i = 1 to _procs[0]
+      item = _procs[i] as .proc_summary
+      if item.export_name() == wanted | item.name() == wanted then return item
+    end
+    return .proc_summary(-1, '', '', 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, empty)
+
+/** Stateful RXI1 capsule producer, decoder, and RXAS witness/splice renderer.
+ * Caches all 530 opcode contracts from llrxascatalog in a dense <packed..int>
+ * array at construction time so per-module and per-procedure O(I) analysis
+ * performs zero string/BIF lookups in its hot instruction loops.
+ *
+ * RXI1 Binary Capsule Wire Format (Little-Endian):
+ *   Offset  Size  Field
+ *   0..3    4B    Magic 'RXI1' (0x52 0x58 0x49 0x31)
+ *   4..7    u32   isa_digest (high 32 bits of llrxascatalog SHA-256 fingerprint)
+ *   8       u8    arity (declared formal parameter count)
+ *   9       u8    max_formal (highest 1-based formal a1..aN referenced)
+ *   10      u8    has_result (1 if value-returning, 0 if .void)
+ *   11      u8    ctx_mode (0=CTX_NONE, 1=CTX_DEFAULT_NUMSCI_18, 2=CTX_SAVE_RESTORE)
+ *   12..13  u16   temp_locals (capsule local count, r(temp_locals-1)=rRetTmp if has_result)
+ *   14..15  u16   insn_count (normalized instruction count)
+ *   16..19  u32   flags (1=USES_A0, 2=USES_GLOBALS, 4=MODULE_INIT, 8=CALLS_PRIVATE,
+ *                        16=MAY_SIGNAL, 32=NUMSCI_STRIPPED, 64=HAS_STAGED_RET)
+ *   20..23  u32   numeric_write_mask (context bits 0..4)
+ *   24..27  u32   signal_protect_mask (bits 2..31 for RXSIGNAL_* codes 2..31)
+ *   28..31  u32   formal_write_mask (bits 0..31 for formals a1..a32)
+ *   32..35  u32   refexpire_local_mask (bits 0..31 for owned locals r0..r31)
+ *   [End of 36-byte fixed header]
+ *   36..37  u16   const_count
+ *   38..39  u16   cell_words (expanded 8-byte cell word count)
+ *   40..    var   const_count entries of [u8 kind, u8 flags, u16 len, bytes[len]]
+ *   ..end   var   Normalized instruction stream (varuint opcode + arity * varuint
+ *                 operands, with OP_INT ZigZag-encoded and OP_REG partition-tagged:
+ *                 0x00000000|ord = local r<ord>, 0x10000000|k = arg a<k>,
+ *                 0x20000000|g = module global g<g>)
+ */
+service: class
+  _opfacts = .binary
+  _mnemonics = .string[]
+  _isa_digest = .int
+  _var_pos = .int
+  _var_end = .int
+  _var_have_q = .int
+  _var_q = .int
+  _var_ok = .int
+
+  *: factory
+    cat = .llrxascatalog..catalog
+    fp = .string; fp_bytes = .binary; nib_i = .int; ch = .int; nib = .int; dig = .int
+    op = .int; sig = .string; sig_b = .binary; ar = .int; j = .int; c = .int; otype = .int
+    spack = .int; bmask = .int; rmask = .int; wmask = .int; nsucc = .int; base = .int
+    cont = .int; maysig = .int
+    cat = .llrxascatalog..catalog()
+    fp = cat.fingerprint()
+    fp_bytes = fp as .binary
+    dig = 0
+    do nib_i = 0 to 7
+      ch = <at..u8>(nib_i) fp_bytes
+      if ch >= 48 & ch <= 57 then nib = ch - 48
+      else if ch >= 97 & ch <= 102 then nib = ch - 87
+      else if ch >= 65 & ch <= 70 then nib = ch - 55
+      else nib = 0
+      dig = (dig <shl> 4) <or> nib
+    end
+    _isa_digest = dig
+    base = 67840
+    assembler bresize _opfacts,base
+    do op = 0 to 529
+      _mnemonics[op + 1] = cat.mnemonic(op)
+      sig = cat.signature(op)
+      sig_b = sig as .binary
+      ar = <blen>(sig_b)
+      spack = 0; bmask = 0; rmask = 0; wmask = 0
+      do j = 1 to ar
+        c = <at..u8>(j - 1) sig_b
+        otype = 0
+        if c = 76 then otype = 1       /* 'L' = OP_ID */
+        else if c = 82 then otype = 2  /* 'R' = OP_REG */
+        else if c = 80 then otype = 3  /* 'P' = OP_FUNC */
+        else if c = 73 then otype = 4  /* 'I' = OP_INT */
+        else if c = 70 then otype = 5  /* 'F' = OP_FLOAT */
+        else if c = 67 then otype = 6  /* 'C' = OP_CHAR */
+        else if c = 83 then otype = 7  /* 'S' = OP_STRING */
+        else if c = 68 then otype = 8  /* 'D' = OP_DECIMAL */
+        else if c = 66 then otype = 9  /* 'B' = OP_BINARY */
+        /* Distinguish RXG8 graph-bearing operands (rx_graph_operand_kind). */
+        if otype = 7 then do
+          if (op = 51 | op = 56 | op = 57) & j = 2 then otype = 10
+          else if op = 55 & j = 3 then otype = 10
+          else if op = 52 & j = 3 then otype = 11
+          else if op = 53 & j = 2 then otype = 12
+        end
+        spack = spack <or> (otype <shl> ((j - 1) * 4))
+        if cat.bit(op, 12, j) then bmask = bmask <or> (1 <shl> (j - 1))
+        if cat.bit(op, 9, j) then rmask = rmask <or> (1 <shl> (j - 1))
+        if cat.bit(op, 10, j) then wmask = wmask <or> (1 <shl> (j - 1))
+      end
+      cont = cat.executioncontinuations(op)
+      maysig = 0
+      if (cont <and> 30) <> 0 then maysig = 1
+      nsucc = cat.normalsuccessors(op)
+      base = op * 16
+      <packed..int>(base) _opfacts = ar
+      <packed..int>(base + 1) _opfacts = cat.flow(op)
+      <packed..int>(base + 2) _opfacts = cat.implicit(op)
+      <packed..int>(base + 3) _opfacts = cat.explicitvariant(op)
+      <packed..int>(base + 4) _opfacts = cat.semantics(op)
+      <packed..int>(base + 5) _opfacts = cat.contextreadmask(op)
+      <packed..int>(base + 6) _opfacts = cat.contextwritemask(op)
+      <packed..int>(base + 7) _opfacts = cat.observations(op)
+      <packed..int>(base + 8) _opfacts = cat.policyeffect(op)
+      <packed..int>(base + 9) _opfacts = cat.policysourceoperand(op)
+      <packed..int>(base + 10) _opfacts = cat.returnkind(op)
+      <packed..int>(base + 11) _opfacts = bmask
+      <packed..int>(base + 12) _opfacts = rmask
+      <packed..int>(base + 13) _opfacts = wmask
+      <packed..int>(base + 14) _opfacts = maysig
+      /* Fold jump-table detection (nsucc == -2) into bit 28 of sig_pack. */
+      if nsucc = -2 then spack = spack <or> (1 <shl> 28)
+      <packed..int>(base + 15) _opfacts = spack
+    end
+    _var_pos = 0; _var_end = 0; _var_have_q = 0; _var_q = 0; _var_ok = 1
+    return
+
+  /** Return the 32-bit ISA catalog digest embedded in RXI1 headers. */
+  isa_digest: method = .int
+    return _isa_digest
+
+  /** Query one pre-cached integer fact slot (0..15) for opcode 0..529. */
+  opcode_fact: method = .int
+    arg op = .int, slot = .int
+    if op < 0 | op >= 530 | slot < 0 | slot > 15 then return -1
+    return <packed..int>(op * 16 + slot) _opfacts
+
+  /** Decompress an RXBIN008 LZSS section using bulk 8-byte copies where aligned. */
+  lzss_expand: method = .binary
+    arg input_ref = reference .binary, size = .int
+    input = .binary; result = .binary; extent = .int; at = .int; written = .int
+    control = .int; mask = .int; bit = .int; first = .int; second = .int
+    count = .int; distance = .int; copied = .int; empty = .binary
+    input = dereference input_ref
+    extent = <blen>(input)
+    if size < 1 | extent >= size | size > extent * 18 then return empty
+    assembler bresize result,size
+    at = 0; written = 0
+    do while written < size
+      if at >= extent then return empty
+      control = <at..u8>(at) input; at = at + 1
+      if control = 0 & at + 8 <= extent & written + 8 <= size then do
+        <at..i64>(written) result = <at..i64>(at) input
+        written = written + 8; at = at + 8; iterate
+      end
+      mask = 1
+      do bit = 0 to 7 while written < size
+        if (control <and> mask) <> 0 then do
+          if at + 2 > extent then return empty
+          first = <at..u8>(at) input; second = <at..u8>(at + 1) input; at = at + 2
+          count = (first <shr> 4) + 3; distance = (first <and> 15) * 256 + second + 1
+          if distance > written | count > size - written then return empty
+          if distance >= 8 then do
+            do while count >= 8
+              <at..i64>(written) result = <at..i64>(written - distance) result
+              written = written + 8; count = count - 8
+            end
+          end
+          do copied = 1 to count
+            <at..u8>(written) result = <at..u8>(written - distance) result
+            written = written + 1
+          end
+        end
+        else do
+          if at >= extent then return empty
+          <at..u8>(written) result = <at..u8>(at) input
+          written = written + 1; at = at + 1
+        end
+        mask = mask <shl> 1
+      end
+    end
+    if at <> extent then return empty
+    return result
+
+  /** Initialize varuint + paired-tiny cursor over a binary section. */
+  var_init: method = .void
+    arg start_off = .int, end_off = .int
+    _var_pos = start_off
+    _var_end = end_off
+    _var_have_q = 0
+    _var_q = 0
+    _var_ok = 1
+    return
+
+  /** Read next RXQ8/RXI1 varuint token (supporting paired-tiny 0x80..0xBF only when paired=1). */
+  var_read: method = .int
+    arg buf_ref = reference .binary, paired = .int
+    buf = .binary; first = .int; b0 = .int; b1 = .int; b2 = .int; b3 = .int
+    b4 = .int; b5 = .int; b6 = .int; b7 = .int; hi = .int; lo = .int
+    buf = dereference buf_ref
+    if _var_have_q then do
+      _var_have_q = 0
+      return _var_q
+    end
+    if _var_pos >= _var_end then do
+      _var_ok = 0; return 0
+    end
+    first = <at..u8>(_var_pos) buf
+    _var_pos = _var_pos + 1
+    if (first <and> 128) = 0 then return first
+    if (first <and> 192) = 128 then do
+      if paired = 0 then do; _var_ok = 0; return 0; end
+      _var_q = first <and> 7
+      _var_have_q = 1
+      return (first <shr> 3) <and> 7
+    end
+    if (first <and> 224) = 192 then do
+      if _var_end - _var_pos < 1 then do; _var_ok = 0; return 0; end
+      b0 = <at..u8>(_var_pos) buf; _var_pos = _var_pos + 1
+      return ((first <and> 31) <shl> 8) <or> b0
+    end
+    if (first <and> 240) = 224 then do
+      if _var_end - _var_pos < 2 then do; _var_ok = 0; return 0; end
+      b0 = <at..u8>(_var_pos) buf; b1 = <at..u8>(_var_pos + 1) buf
+      _var_pos = _var_pos + 2
+      return ((first <and> 15) <shl> 16) <or> (b0 <shl> 8) <or> b1
+    end
+    if (first <and> 248) = 240 then do
+      if _var_end - _var_pos < 3 then do; _var_ok = 0; return 0; end
+      b0 = <at..u8>(_var_pos) buf; b1 = <at..u8>(_var_pos + 1) buf; b2 = <at..u8>(_var_pos + 2) buf
+      _var_pos = _var_pos + 3
+      return ((first <and> 7) <shl> 24) <or> (b0 <shl> 16) <or> (b1 <shl> 8) <or> b2
+    end
+    if (first <and> 252) = 248 then do
+      if _var_end - _var_pos < 4 then do; _var_ok = 0; return 0; end
+      b0 = <at..u8>(_var_pos) buf; b1 = <at..u8>(_var_pos + 1) buf
+      b2 = <at..u8>(_var_pos + 2) buf; b3 = <at..u8>(_var_pos + 3) buf
+      _var_pos = _var_pos + 4
+      return ((first <and> 3) <shl> 32) <or> (b0 <shl> 24) <or> (b1 <shl> 16) <or> (b2 <shl> 8) <or> b3
+    end
+    if (first <and> 254) = 252 then do
+      if _var_end - _var_pos < 5 then do; _var_ok = 0; return 0; end
+      b0 = <at..u8>(_var_pos) buf; b1 = <at..u8>(_var_pos + 1) buf; b2 = <at..u8>(_var_pos + 2) buf
+      b3 = <at..u8>(_var_pos + 3) buf; b4 = <at..u8>(_var_pos + 4) buf
+      _var_pos = _var_pos + 5
+      return ((first <and> 1) <shl> 40) <or> (b0 <shl> 32) <or> (b1 <shl> 24) <or> (b2 <shl> 16) <or> (b3 <shl> 8) <or> b4
+    end
+    if first = 254 then do
+      if _var_end - _var_pos < 6 then do; _var_ok = 0; return 0; end
+      b0 = <at..u8>(_var_pos) buf; b1 = <at..u8>(_var_pos + 1) buf; b2 = <at..u8>(_var_pos + 2) buf
+      b3 = <at..u8>(_var_pos + 3) buf; b4 = <at..u8>(_var_pos + 4) buf; b5 = <at..u8>(_var_pos + 5) buf
+      _var_pos = _var_pos + 6
+      return (b0 <shl> 40) <or> (b1 <shl> 32) <or> (b2 <shl> 24) <or> (b3 <shl> 16) <or> (b4 <shl> 8) <or> b5
+    end
+    if _var_end - _var_pos < 8 then do; _var_ok = 0; return 0; end
+    b0 = <at..u8>(_var_pos) buf; b1 = <at..u8>(_var_pos + 1) buf
+    b2 = <at..u8>(_var_pos + 2) buf; b3 = <at..u8>(_var_pos + 3) buf
+    b4 = <at..u8>(_var_pos + 4) buf; b5 = <at..u8>(_var_pos + 5) buf
+    b6 = <at..u8>(_var_pos + 6) buf; b7 = <at..u8>(_var_pos + 7) buf
+    _var_pos = _var_pos + 8
+    hi = (b0 <shl> 24) <or> (b1 <shl> 16) <or> (b2 <shl> 8) <or> b3
+    lo = (b4 <shl> 24) <or> (b5 <shl> 16) <or> (b6 <shl> 8) <or> b7
+    return (hi <shl> 32) <or> lo
+
+  /** Resolve a NUL-terminated string at byte offset str_off inside RXG8 strings. */
+  rxg8_string: method = .binary
+    arg rxg8_ref = reference .binary, str_size = .int, str_off = .int
+    rxg8 = .binary; p = .int; limit = .int; empty = .binary
+    rxg8 = dereference rxg8_ref
+    if str_off < 0 | str_off >= str_size then return empty
+    limit = 48 + str_size
+    p = 48 + str_off
+    do while p < limit
+      if (<at..u8>(p) rxg8) = 0 then leave
+      p = p + 1
+    end
+    if p <= 48 + str_off then return empty
+    return <at..binary>(48 + str_off, p - (48 + str_off)) rxg8
+
+  /** Resolve an RXG8 graph operand (10=TYPE, 11=MEMBER, 12=FACTORY) in O(1). */
+  rxg8_operand_bytes: method = .binary
+    arg rxg8_ref = reference .binary, gkind = .int, gid = .int
+    rxg8 = .binary; ext = .int; str_sz = .int; type_cnt = .int; mem_cnt = .int
+    types_off = .int; mems_off = .int; noff = .int; nlen = .int; doff = .int; empty = .binary
+    rxg8 = dereference rxg8_ref
+    ext = <blen>(rxg8)
+    if ext < 48 | (<at..binary>(0, 4) rxg8) <> ('RXG8' as .binary) then return empty
+    str_sz = <at..u32>(8) rxg8
+    type_cnt = <at..u32>(12) rxg8
+    mem_cnt = <at..u32>(16) rxg8
+    types_off = 48 + str_sz
+    mems_off = types_off + type_cnt * 24
+    if gkind = 10 then do
+      if gid < 0 | gid >= type_cnt | types_off + (gid + 1) * 24 > ext then return empty
+      noff = <at..u32>(types_off + gid * 24) rxg8
+      nlen = <at..u32>(types_off + gid * 24 + 4) rxg8
+      if nlen <= 0 | noff + nlen > str_sz then return empty
+      return <at..binary>(48 + noff, nlen) rxg8
+    end
+    if gkind = 11 then do
+      if gid < 0 | gid >= mem_cnt | mems_off + (gid + 1) * 32 > ext then return empty
+      doff = <at..u32>(mems_off + gid * 32 + 4) rxg8
+      return rxg8_string(reference rxg8, str_sz, doff)
+    end
+    return ('factory#' || gid) as .binary
+
+  /** Count declared formal parameters in a META_FUNC args signature string. */
+  count_sig_arity: method = .int
+    arg args_bytes = .binary
+    n = .int; i = .int; c = .int; depth = .int; count = .int
+    n = <blen>(args_bytes)
+    if n = 0 then return 0
+    depth = 0; count = 1
+    do i = 0 to n - 1
+      c = <at..u8>(i) args_bytes
+      if c = 91 | c = 40 then depth = depth + 1
+      else if (c = 93 | c = 41) & depth > 0 then depth = depth - 1
+      else if c = 44 & depth = 0 then count = count + 1
+    end
+    return count
+
+  /** Iterative O(P log P) bottom-up merge sort of local procedures by start word.
+   * Returns number of merge comparisons/moves performed for inclusive tick accounting.
+   */
+  sort_procs_by_start: method = .int
+    arg expose order_buf = .binary, tmp_buf = .binary, start_buf = .binary, n = .int
+    width = .int; left = .int; mid = .int; right = .int; i = .int; j = .int; k = .int
+    idx_l = .int; idx_r = .int; sl = .int; sr = .int; steps = .int
+    steps = 0
+    if n <= 1 then return 0
+    width = 1
+    do while width < n
+      left = 0
+      do while left < n
+        mid = left + width
+        if mid > n then mid = n
+        right = left + width * 2
+        if right > n then right = n
+        i = left; j = mid; k = left
+        do while i < mid & j < right
+          steps = steps + 1
+          idx_l = <packed..int>(i) order_buf
+          idx_r = <packed..int>(j) order_buf
+          sl = <packed..int>(idx_l) start_buf
+          sr = <packed..int>(idx_r) start_buf
+          if sl <= sr then do
+            <packed..int>(k) tmp_buf = idx_l; i = i + 1
+          end
+          else do
+            <packed..int>(k) tmp_buf = idx_r; j = j + 1
+          end
+          k = k + 1
+        end
+        do while i < mid
+          steps = steps + 1
+          <packed..int>(k) tmp_buf = <packed..int>(i) order_buf
+          i = i + 1; k = k + 1
+        end
+        do while j < right
+          steps = steps + 1
+          <packed..int>(k) tmp_buf = <packed..int>(j) order_buf
+          j = j + 1; k = k + 1
+        end
+        left = left + width * 2
+      end
+      do k = 0 to n - 1
+        <packed..int>(k) order_buf = <packed..int>(k) tmp_buf
+      end
+      width = width * 2
+    end
+    return steps
+
+  /** Check whether an immediate numeric-context instruction cannot signal at runtime. */
+  immediate_numeric_safe: method = .int
+    arg op = .int, cells_ref = reference .binary, w = .int
+    cells = .binary; v1 = .int; v2 = .int; v3 = .int
+    cells = dereference cells_ref
+    if op = 193 | op = 194 then do
+      v1 = <at..i64>((w + 1) * 8) cells
+      v2 = <at..i64>((w + 2) * 8) cells
+      v3 = <at..i64>((w + 3) * 8) cells
+      if v1 >= 5 & (v2 = 1 | v2 = 2) & (v3 = 1 | v3 = 2) then return 1
+      return 0
+    end
+    if op = 179 then do
+      v1 = <at..i64>((w + 1) * 8) cells
+      if v1 >= 5 then return 1
+      return 0
+    end
+    if op = 182 then do
+      v1 = <at..i64>((w + 1) * 8) cells
+      if v1 >= 0 then return 1
+      return 0
+    end
+    if op = 185 | op = 188 | op = 191 then do
+      v1 = <at..i64>((w + 1) * 8) cells
+      if v1 = 1 | v1 = 2 then return 1
+      return 0
+    end
+    return 0
+
+  /** Extract, verify all 6 RXAS 1.0 duties in O(I), and produce RXI1 capsules
+   * for all local procedures in an RXBIN008 (cReXx008) image.
+   * @param image raw RXBIN008 binary image
+   * @param max_insns maximum normalized capsule instruction count (default 28)
+   * @return module_result containing per-procedure summaries, capsules, and ticks
+   */
+  analyze_rxbin: method = .module_result
+    arg image = .binary, max_insns = 28
+    constant RXBIN_NONE = 4294967295
+    constant FLAG_USES_A0 = 1
+    constant FLAG_USES_GLOBALS = 2
+    constant FLAG_MODULE_INIT = 4
+    constant FLAG_CALLS_PRIVATE = 8
+    constant FLAG_MAY_SIGNAL = 16
+    constant FLAG_NUMSCI_STRIPPED = 32
+    constant FLAG_HAS_STAGED_RET = 64
+    size = .int; mod_count = .int; prev_off = .int; sec = .int; row = .int
+    s_flags = .int; s_off = .int; s_stored = .int; s_exp = .int; slice = .binary
+    rxm8 = .binary; rxq8 = .binary; rxc8 = .binary; rxd8 = .binary; rxg8 = .binary
+    m_schema = .int; m_mods = .int; m_pools = .int
+    name_off = .int; name_sz = .int; mod_name = .string
+    inst_off = .int; inst_sz = .int; inst_words = .int; pool_idx = .int
+    globals = .int; c_count = .int; d_count = .int; max_id = .int
+    at = .int; ext = .int; i = .int; rec_pool = .int; rec_id = .int; rec_kind = .int; rec_sz = .int
+    rec_meta = .binary; proc_meta = .binary; proc_names = .string[]; proc_exports = .string[]
+    local_order = .binary; sort_tmp = .binary; start_arr = .binary; end_arr = .binary
+    local_count = .int; p_locals = .int; p_start = .int; p_exp = .int; p_nlen = .int
+    p_name = .string; exp_proc = .int; exp_imp = .int; exp_nlen = .int; exp_name = .string
+    has_initializer = .int; sym_id = .int; type_id = .int; func_id = .int; args_id = .int
+    pay_id = .int; i6_syms = .string[]; i6_lens = .binary; i6_count = .int
+    s_off_rec = .int; s_len_rec = .int; sym_str = .string; type_str = .string; args_raw = .binary
+    cells = .binary; w = .int; op = .int; fbase = .int; ar = .int; spack = .int
+    j = .int; tok = .int; otype = .int; ticks = .int
+    nxt_start = .int; k = .int; p_idx = .int; sw = .int; ew = .int; wspan = .int
+    word_to_insn = .binary; insn_words = .binary; raw_insns = .int
+    tombstone = .binary; is_leader = .binary
+    rej = .int; obs = .int; flw = .int; imp = .int; sem = .int; rkind = .int
+    peff = .int; pop_idx = .int; bmask = .int; rmask = .int; wmask = .int; maysig = .int
+    uses_globals = .int; calls_private = .int; uses_a0 = .int; max_formal = .int
+    formal_wmask = .int; ref_emask = .int; has_result = .int
+    t_proc = .int; t_cname = .string; t_exp = .int; t_word = .int; t_insn = .int
+    entry_num_insn = .int; entry_can_scan = .int; other_ctx_r = .int; other_ctx_w = .int
+    total_ctx_w = .int; ctx_r = .int; ctx_w = .int; num_wmask = .int; ctx_mode = .int
+    numsci_stripped = .int; proc_may_signal = .int; reflife_may_signal = .int
+    v1 = .int; v2 = .int; v3 = .int
+    touched_setter_mask = .int; stack_ops = .int; sig_str = .string; scode = .int
+    sig_pmask = .int; has_links = .int; reg_v = .int; r_is_r = .int; r_is_w = .int
+    f_ord = .int; link_formal = .binary; local_f = .int
+    num_blocks = .int; insn_to_blk = .binary; blk_start = .binary; blk_end = .binary
+    b = .int; b_vis = .binary; b_q = .binary; q_head = .int; q_tail = .int
+    reach_rets = .int; last_i = .int; last_op = .int; last_fb = .int; succ_b = .int
+    b_lmask = .binary; b_lvis = .binary; cur_lmask = .int; ret_unlinks = .binary
+    lreg = .int; lbit = .int
+    b_sdepth = .binary; b_sstack = .binary; b_hstate = .binary; b_svis = .binary
+    cur_depth = .int; cur_stack = .binary; cur_h = .binary; tmp_h = .binary
+    unprot_mask = .int; unrest_mask = .int; ret_drains = .binary; ret_dcounts = .binary
+    d = .int; found_d = .int; sv_pack = .int; sv_sig = .int; sv_h = .int
+    hs = .int; hm = .int; ht = .int; c_sig = .int; has_caller_save = .int
+    succ_d = .int; same_s = .int; h_changed = .int; succ_hs = .int
+    uw_d = .int; drain_pack = .int
+    base_locals = .int; r_ret_tmp = .int; temp_locals = .int
+    old_to_new = .binary; norm_cells = .binary; norm_words = .int; norm_insns = .int
+    last_live = .int; exit_idx = .int; pool_stamp = .binary; pool_map = .binary
+    cur_stamp = .int; cap_cmeta = .binary; cap_cdata = .binary; cap_cdata_len = .int; cap_ccount = .int
+    sig_pool_ids = .binary; c_idx = .int; c_bytes = .binary; c_flags = .int
+    exp_op = .int; imp_reg = .int; mapped_r = .int; ul_mask = .int; dr_cnt = .int
+    br_old_w = .int; br_old_i = .int; br_new_i = .int; op_val = .int
+    cap_blob = .binary; cap_pos = .int; c_kind = .int; c_off = .int; c_len = .int
+    p_flags = .int; decl_arity = .int; decl_ret = .int; leg_i6 = .int; i6_k = .int
+    ps = .proc_summary; res = .module_result; empty_bin = .binary
+
+    size = <blen>(image)
+    if size < 304 | (<at..binary>(0, 8) image) <> ('cReXx008' as .binary) then do
+      return .module_result('LL_RXI1_IMPORT: expected RXBIN008 image')
+    end
+    if (<at..u32>(8) image) <> 64 | (<at..u32>(12) image) <> 0 | (<at..i64>(16) image) <> size | (<at..u32>(24) image) <> 6 | (<at..u32>(28) image) = 0 | (<at..i64>(32) image) <> 64 then do
+      return .module_result('LL_RXI1_IMPORT: invalid RXBIN008 header')
+    end
+    mod_count = <at..u32>(28) image
+    prev_off = 304
+    do sec = 1 to 6
+      row = 64 + (sec - 1) * 40
+      s_flags = <at..u32>(row + 4) image
+      s_off = <at..i64>(row + 16) image
+      s_stored = <at..i64>(row + 24) image
+      s_exp = <at..i64>(row + 32) image
+      if (<at..u32>(row) image) <> sec | s_flags > 1 | s_off < prev_off | s_stored < 0 | s_off + s_stored > size | s_exp < 0 then do
+        return .module_result('LL_RXI1_IMPORT: invalid RXBIN008 directory section')
+      end
+      if s_flags = 0 & s_stored <> s_exp then do
+        return .module_result('LL_RXI1_IMPORT: uncompressed section size mismatch')
+      end
+      prev_off = s_off + s_stored
+      if sec <= 5 then do
+        slice = empty_bin
+        if s_stored > 0 then slice = <at..binary>(s_off, s_stored) image
+        if s_flags = 1 then do
+          slice = lzss_expand(reference slice, s_exp)
+          if <blen>(slice) <> s_exp then return .module_result('LL_RXI1_IMPORT: LZSS decompression failed')
+        end
+        if sec = 1 then rxm8 = slice
+        else if sec = 2 then rxq8 = slice
+        else if sec = 3 then rxc8 = slice
+        else if sec = 4 then rxd8 = slice
+        else if sec = 5 then rxg8 = slice
+      end
+    end
+
+    if <blen>(rxm8) < 104 | (<at..binary>(0, 4) rxm8) <> ('RXM8' as .binary) then do
+      return .module_result('LL_RXI1_IMPORT: invalid RXM8 section')
+    end
+    m_schema = <at..u32>(4) rxm8
+    m_mods = <at..u32>(8) rxm8
+    m_pools = <at..u32>(12) rxm8
+    if m_schema <> 1 | m_mods <> mod_count | m_mods < 1 | <blen>(rxm8) < 16 + m_mods * 88 then do
+      return .module_result('LL_RXI1_IMPORT: malformed RXM8 header')
+    end
+    /* Extract primary module 0 in RXM8. */
+    name_off = <at..i64>(16) rxm8
+    name_sz = <at..i64>(24) rxm8
+    inst_off = <at..i64>(48) rxm8
+    inst_sz = <at..i64>(56) rxm8
+    inst_words = <at..i64>(64) rxm8
+    pool_idx = <at..u32>(72) rxm8
+    globals = <at..i32>(80) rxm8
+    if name_sz < 1 | name_off < 0 | name_off + name_sz > (<blen>(rxm8)) then do
+      return .module_result('LL_RXI1_IMPORT: invalid module name range')
+    end
+    mod_name = ''
+    if name_sz > 1 then mod_name = (<at..binary>(name_off, name_sz - 1) rxm8) as .string
+
+    if (<blen>(rxq8)) < 8 | (<at..binary>(0, 4) rxq8) <> ('RXQ8' as .binary) | (<at..u32>(4) rxq8) <> 1 | inst_off < 8 | inst_off + inst_sz > (<blen>(rxq8)) then do
+      return .module_result('LL_RXI1_IMPORT: invalid RXQ8 section')
+    end
+    if <blen>(rxc8) < 16 | (<at..binary>(0, 4) rxc8) <> ('RXC8' as .binary) | (<at..u32>(8) rxc8) <> m_pools then do
+      return .module_result('LL_RXI1_IMPORT: invalid RXC8 section')
+    end
+    if <blen>(rxd8) < 16 | (<at..binary>(0, 4) rxd8) <> ('RXD8' as .binary) | (<at..u32>(8) rxd8) <> m_pools then do
+      return .module_result('LL_RXI1_IMPORT: invalid RXD8 section')
+    end
+
+    /* Pass 0: Scan RXC8 & RXD8 once to find max pool ID for O(1) dense indexing. */
+    c_count = <at..u32>(12) rxc8
+    d_count = <at..u32>(12) rxd8
+    max_id = -1
+    at = 16; ext = <blen>(rxc8)
+    do i = 1 to c_count
+      if at + 24 > ext then return .module_result('LL_RXI1_IMPORT: truncated RXC8 record')
+      rec_pool = <at..u32>(at) rxc8; rec_id = <at..u32>(at + 4) rxc8; rec_sz = <at..i64>(at + 16) rxc8
+      if rec_sz < 0 | at + 24 + rec_sz > ext then return .module_result('LL_RXI1_IMPORT: bad RXC8 payload')
+      if rec_pool = pool_idx & rec_id > max_id then max_id = rec_id
+      at = at + 24 + rec_sz
+      at = at + ((8 - (at <mod> 8)) <mod> 8)
+    end
+    at = 16; ext = <blen>(rxd8)
+    do i = 1 to d_count
+      if at + 24 > ext then return .module_result('LL_RXI1_IMPORT: truncated RXD8 record')
+      rec_pool = <at..u32>(at) rxd8; rec_id = <at..u32>(at + 4) rxd8; rec_sz = <at..i64>(at + 16) rxd8
+      if rec_sz < 0 | at + 24 + rec_sz > ext then return .module_result('LL_RXI1_IMPORT: bad RXD8 payload')
+      if rec_pool = pool_idx & rec_id > max_id then max_id = rec_id
+      at = at + 24 + rec_sz
+      at = at + ((8 - (at <mod> 8)) <mod> 8)
+    end
+
+    /* rec_meta: 4 ints per ID [kind+1 (0=absent), sec (0=RXC8,1=RXD8), payload_off, payload_len]
+     * proc_meta: 6 ints per ID [locals, start, exposed_id, decl_arity (-1=unset), decl_has_ret (-1=unset), legacy_i6]
+     */
+    call buf_ensure_cap rec_meta, (max_id + 2) * 4 * 8
+    call buf_ensure_cap proc_meta, (max_id + 2) * 6 * 8
+    at = 16; ext = <blen>(rxc8)
+    do i = 1 to c_count
+      rec_pool = <at..u32>(at) rxc8; rec_id = <at..u32>(at + 4) rxc8
+      rec_kind = <at..u32>(at + 8) rxc8; rec_sz = <at..i64>(at + 16) rxc8
+      if rec_pool = pool_idx then do
+        <packed..int>(rec_id * 4) rec_meta = rec_kind + 1
+        <packed..int>(rec_id * 4 + 1) rec_meta = 0
+        <packed..int>(rec_id * 4 + 2) rec_meta = at + 24
+        <packed..int>(rec_id * 4 + 3) rec_meta = rec_sz
+      end
+      at = at + 24 + rec_sz
+      at = at + ((8 - (at <mod> 8)) <mod> 8)
+    end
+    at = 16; ext = <blen>(rxd8)
+    do i = 1 to d_count
+      rec_pool = <at..u32>(at) rxd8; rec_id = <at..u32>(at + 4) rxd8
+      rec_kind = <at..u32>(at + 8) rxd8; rec_sz = <at..i64>(at + 16) rxd8
+      if rec_pool = pool_idx then do
+        <packed..int>(rec_id * 4) rec_meta = rec_kind + 1
+        <packed..int>(rec_id * 4 + 1) rec_meta = 1
+        <packed..int>(rec_id * 4 + 2) rec_meta = at + 24
+        <packed..int>(rec_id * 4 + 3) rec_meta = rec_sz
+      end
+      at = at + 24 + rec_sz
+      at = at + ((8 - (at <mod> 8)) <mod> 8)
+    end
+
+    /* Extract PROC_CONST, EXPOSE_PROC_CONST, META_FUNC, META_INLINE, META_INITIALIZER. */
+    call buf_ensure_cap local_order, (max_id + 2) * 8
+    call buf_ensure_cap sort_tmp, (max_id + 2) * 8
+    call buf_ensure_cap start_arr, (max_id + 2) * 8
+    call buf_ensure_cap end_arr, (max_id + 2) * 8
+    call buf_ensure_cap i6_lens, (d_count + 2) * 8
+    local_count = 0; has_initializer = 0; i6_count = 0
+
+    do rec_id = 0 to max_id
+      rec_kind = (<packed..int>(rec_id * 4) rec_meta) - 1
+      if rec_kind = 4 then do
+        /* PROC_CONST: u32 next(0), i32 locals(4), i64 start(8), u32 exposed(16), u32 nlen(20), name(24..) */
+        at = <packed..int>(rec_id * 4 + 2) rec_meta
+        rec_sz = <packed..int>(rec_id * 4 + 3) rec_meta
+        if rec_sz < 24 then return .module_result('LL_RXI1_IMPORT: short PROC_CONST')
+        p_locals = <at..i32>(at + 4) rxc8
+        p_start = <at..i64>(at + 8) rxc8
+        p_exp = <at..u32>(at + 16) rxc8
+        p_nlen = <at..u32>(at + 20) rxc8
+        p_name = ''
+        if p_nlen > 0 & 24 + p_nlen <= rec_sz then p_name = (<at..binary>(at + 24, p_nlen) rxc8) as .string
+        proc_names[rec_id + 1] = p_name
+        proc_exports[rec_id + 1] = ''
+        if p_locals = -1 & p_start = RXBIN_NONE then p_start = -1
+        <packed..int>(rec_id * 6) proc_meta = p_locals
+        <packed..int>(rec_id * 6 + 1) proc_meta = p_start
+        <packed..int>(rec_id * 6 + 2) proc_meta = p_exp
+        <packed..int>(rec_id * 6 + 3) proc_meta = -1
+        <packed..int>(rec_id * 6 + 4) proc_meta = -1
+        <packed..int>(rec_id * 6 + 5) proc_meta = 0
+        if p_locals >= 0 & p_start >= 0 & p_start < inst_words then do
+          <packed..int>(local_count) local_order = rec_id
+          <packed..int>(rec_id) start_arr = p_start
+          local_count = local_count + 1
+        end
+      end
+    end
+
+    do rec_id = 0 to max_id
+      rec_kind = (<packed..int>(rec_id * 4) rec_meta) - 1
+      if rec_kind = 6 then do
+        /* EXPOSE_PROC_CONST: u32 next(0), u32 proc(4), u32 imported(8), u32 nlen(12), index(16..) */
+        at = <packed..int>(rec_id * 4 + 2) rec_meta
+        rec_sz = <packed..int>(rec_id * 4 + 3) rec_meta
+        if rec_sz >= 16 then do
+          exp_proc = <at..u32>(at + 4) rxc8
+          exp_imp = <at..u32>(at + 8) rxc8
+          exp_nlen = <at..u32>(at + 12) rxc8
+          exp_name = ''
+          if exp_nlen > 0 & 16 + exp_nlen <= rec_sz then exp_name = (<at..binary>(at + 16, exp_nlen) rxc8) as .string
+          if exp_proc >= 0 & exp_proc <= max_id then proc_exports[exp_proc + 1] = exp_name
+        end
+      end
+      else if rec_kind = 21 then do
+        /* META_INITIALIZER (enum tag 21 in rxbin.h) */
+        has_initializer = 1
+      end
+      else if rec_kind = 7 then do
+        /* META_FUNC: base(16B: prev u32, next u32, addr i64) + sym(16), opt(20), type(24), func(28), args(32) */
+        at = <packed..int>(rec_id * 4 + 2) rec_meta
+        rec_sz = <packed..int>(rec_id * 4 + 3) rec_meta
+        if rec_sz >= 36 then do
+          sym_id = <at..u32>(at + 16) rxd8
+          type_id = <at..u32>(at + 24) rxd8
+          func_id = <at..u32>(at + 28) rxd8
+          args_id = <at..u32>(at + 32) rxd8
+          if func_id >= 0 & func_id <= max_id then do
+            if sym_id <= max_id & (<packed..int>(sym_id * 4) rec_meta) = 1 then do
+              s_off_rec = <packed..int>(sym_id * 4 + 2) rec_meta
+              s_len_rec = <at..i64>(s_off_rec) rxc8
+              sym_str = ''
+              if s_len_rec > 0 then sym_str = (<at..binary>(s_off_rec + 16, s_len_rec) rxc8) as .string
+              if proc_exports[func_id + 1] == '' then proc_exports[func_id + 1] = sym_str
+            end
+            if type_id <= max_id & (<packed..int>(type_id * 4) rec_meta) = 1 then do
+              s_off_rec = <packed..int>(type_id * 4 + 2) rec_meta
+              s_len_rec = <at..i64>(s_off_rec) rxc8
+              type_str = ''
+              if s_len_rec > 0 then type_str = (<at..binary>(s_off_rec + 16, s_len_rec) rxc8) as .string
+              if type_str == '.void' | type_str == '' then <packed..int>(func_id * 6 + 4) proc_meta = 0
+              else <packed..int>(func_id * 6 + 4) proc_meta = 1
+            end
+            if args_id <= max_id & (<packed..int>(args_id * 4) rec_meta) = 1 then do
+              s_off_rec = <packed..int>(args_id * 4 + 2) rec_meta
+              s_len_rec = <at..i64>(s_off_rec) rxc8
+              args_raw = empty_bin
+              if s_len_rec > 0 then args_raw = <at..binary>(s_off_rec + 16, s_len_rec) rxc8
+              <packed..int>(func_id * 6 + 3) proc_meta = count_sig_arity(args_raw)
+            end
+          end
+        end
+      end
+      else if rec_kind = 16 then do
+        /* META_INLINE (tag 16): base(16B) + sym_id(16), payload_id(20) */
+        at = <packed..int>(rec_id * 4 + 2) rec_meta
+        rec_sz = <packed..int>(rec_id * 4 + 3) rec_meta
+        if rec_sz >= 24 then do
+          sym_id = <at..u32>(at + 16) rxd8
+          pay_id = <at..u32>(at + 20) rxd8
+          if sym_id <= max_id & pay_id <= max_id & (<packed..int>(sym_id * 4) rec_meta) = 1 & (<packed..int>(pay_id * 4) rec_meta) = 1 then do
+            s_off_rec = <packed..int>(sym_id * 4 + 2) rec_meta
+            s_len_rec = <at..i64>(s_off_rec) rxc8
+            sym_str = ''
+            if s_len_rec > 0 then sym_str = (<at..binary>(s_off_rec + 16, s_len_rec) rxc8) as .string
+            s_off_rec = <packed..int>(pay_id * 4 + 2) rec_meta
+            s_len_rec = <at..i64>(s_off_rec) rxc8
+            i6_count = i6_count + 1
+            i6_syms[i6_count] = sym_str
+            <packed..int>(i6_count - 1) i6_lens = s_len_rec
+          end
+        end
+      end
+    end
+
+    /* Attach legacy I6 byte lengths to matching local procedures. */
+    if i6_count > 0 then do
+      do k = 0 to local_count - 1
+        p_idx = <packed..int>(k) local_order
+        do i6_k = 1 to i6_count
+          if proc_exports[p_idx + 1] == i6_syms[i6_k] | proc_names[p_idx + 1] == i6_syms[i6_k] then do
+            <packed..int>(p_idx * 6 + 5) proc_meta = <packed..int>(i6_k - 1) i6_lens
+          end
+        end
+      end
+    end
+
+    /* Decode RXQ8 varuint+paired-tiny+ZigZag stream into 8-byte expanded cells in O(W). */
+    call buf_ensure_cap cells, (inst_words + 1) * 8
+    call var_init(inst_off, inst_off + inst_sz)
+    w = 0; ticks = 0
+    do while w < inst_words
+      op = var_read(reference rxq8, 1)
+      if _var_ok = 0 | op < 0 | op >= 530 then do
+        return .module_result('LL_RXI1_IMPORT: invalid opcode in RXQ8 stream')
+      end
+      fbase = op * 16
+      ar = <packed..int>(fbase) _opfacts
+      spack = <packed..int>(fbase + 15) _opfacts
+      if w + ar >= inst_words then do
+        return .module_result('LL_RXI1_IMPORT: truncated operands in RXQ8 stream')
+      end
+      <at..u32>(w * 8) cells = op
+      <at..u32>(w * 8 + 4) cells = ar
+      ticks = ticks + 1
+      do j = 0 to ar - 1
+        tok = var_read(reference rxq8, 1)
+        if _var_ok = 0 then return .module_result('LL_RXI1_IMPORT: truncated operand token in RXQ8')
+        otype = (spack <shr> (j * 4)) <and> 15
+        if otype = 4 then tok = zigzag_decode(tok)
+        <at..i64>((w + j + 1) * 8) cells = tok
+      end
+      w = w + ar + 1
+    end
+    if _var_pos <> _var_end | _var_have_q <> 0 then do
+      return .module_result('LL_RXI1_IMPORT: trailing tokens in RXQ8 stream')
+    end
+
+    /* Partition local procedures in O(P log P) by sorted distinct start offsets. */
+    ticks = ticks + sort_procs_by_start(local_order, sort_tmp, start_arr, local_count)
+    nxt_start = inst_words
+    do k = local_count - 1 to 0 by -1
+      p_idx = <packed..int>(k) local_order
+      sw = <packed..int>(p_idx) start_arr
+      if k + 1 < local_count then do
+        if (<packed..int>(<packed..int>(k + 1) local_order) start_arr) > sw then do
+          nxt_start = <packed..int>(<packed..int>(k + 1) local_order) start_arr
+        end
+      end
+      <packed..int>(p_idx) end_arr = nxt_start
+    end
+
+    res = .module_result('')
+    call res.init_module(mod_name, globals, has_initializer, inst_words)
+
+    /* Reusable scratch buffers across all procedures in the module (geometric growth). */
+    call buf_ensure_cap pool_stamp, (max_id + 64) * 8
+    call buf_ensure_cap pool_map, (max_id + 64) * 8
+    call buf_ensure_cap sig_pool_ids, 256
+    call buf_ensure_cap cur_stack, 256
+    call buf_ensure_cap cur_h, 256
+    call buf_ensure_cap tmp_h, 256
+    cur_stamp = 1
+
+    /* Analyze each local procedure in O(I) passes. */
+    do k = 0 to local_count - 1
+      p_idx = <packed..int>(k) local_order
+      p_locals = <packed..int>(p_idx * 6) proc_meta
+      sw = <packed..int>(p_idx) start_arr
+      ew = <packed..int>(p_idx) end_arr
+      p_exp = <packed..int>(p_idx * 6 + 2) proc_meta
+      decl_arity = <packed..int>(p_idx * 6 + 3) proc_meta
+      decl_ret = <packed..int>(p_idx * 6 + 4) proc_meta
+      leg_i6 = <packed..int>(p_idx * 6 + 5) proc_meta
+      p_name = proc_names[p_idx + 1]
+      exp_name = proc_exports[p_idx + 1]
+      wspan = ew - sw
+
+      if wspan <= 0 then do
+        ps = .proc_summary(p_idx, p_name, exp_name, (p_exp <> RXBIN_NONE), 0, 1, 0, 0, max(0, decl_arity), 0, max(0, decl_ret), 0, 0, p_locals, 0, 0, 0, 0, 0, leg_i6, empty_bin)
+        call res.add_proc(ps)
+        iterate
+      end
+
+      call buf_ensure_cap word_to_insn, (wspan + 1) * 8
+      call buf_ensure_cap insn_words, (wspan + 1) * 8
+      call buf_ensure_cap tombstone, (wspan + 1) * 8
+      call buf_ensure_cap is_leader, (wspan + 2) * 8
+      do i = 0 to wspan
+        <packed..int>(i) word_to_insn = -1
+      end
+
+      /* Pass 1 (O(I)): Index instruction boundaries inside [sw, ew). */
+      raw_insns = 0; w = sw; rej = 0
+      do while w < ew
+        op = <at..u32>(w * 8) cells
+        ar = <at..u32>(w * 8 + 4) cells
+        if w + ar >= ew then do; rej = 10; leave; end
+        <packed..int>(w - sw) word_to_insn = raw_insns
+        <packed..int>(raw_insns) insn_words = w
+        <packed..int>(raw_insns) tombstone = 0
+        <packed..int>(raw_insns) is_leader = 0
+        raw_insns = raw_insns + 1
+        ticks = ticks + 1
+        w = w + ar + 1
+      end
+      if raw_insns = 0 & rej = 0 then rej = 1
+      <packed..int>(0) is_leader = 1
+      <packed..int>(raw_insns) is_leader = 0
+
+      /* Pass 2 (O(I)): Evaluate DUTY-REFLECT, DUTY-MODULE-SCOPE, branch span,
+       * register partitions, formal writes, refmake mask, policy scan, and leaders.
+       */
+      uses_globals = 0; calls_private = 0; uses_a0 = 0; max_formal = 0
+      formal_wmask = 0; ref_emask = 0; has_result = 0
+      if decl_ret = 1 then has_result = 1
+      touched_setter_mask = 0; stack_ops = 0; has_links = 0
+      call buf_ensure_cap link_formal, (p_locals + 4) * 8
+      do i = 0 to p_locals
+        <packed..int>(i) link_formal = 0
+      end
+
+      if rej = 0 then do
+        do i = 0 to raw_insns - 1
+          ticks = ticks + 1
+          w = <packed..int>(i) insn_words
+          op = <at..u32>(w * 8) cells
+          fbase = op * 16
+          ar = <packed..int>(fbase) _opfacts
+          flw = <packed..int>(fbase + 1) _opfacts
+          imp = <packed..int>(fbase + 2) _opfacts
+          sem = <packed..int>(fbase + 4) _opfacts
+          obs = <packed..int>(fbase + 7) _opfacts
+          peff = <packed..int>(fbase + 8) _opfacts
+          pop_idx = <packed..int>(fbase + 9) _opfacts
+          rkind = <packed..int>(fbase + 10) _opfacts
+          bmask = <packed..int>(fbase + 11) _opfacts
+          rmask = <packed..int>(fbase + 12) _opfacts
+          wmask = <packed..int>(fbase + 13) _opfacts
+          spack = <packed..int>(fbase + 15) _opfacts
+
+          /* DUTY-REFLECT: observations != 0, internal ops, exit*, dcall, counted window. */
+          if obs <> 0 | op = 0 | op = 305 | op = 306 then do; rej = 3; leave; end
+          if flw = 3 & rkind = 0 then do; rej = 3; leave; end
+          if op = 42 | imp = 7 then do; rej = 3; leave; end
+          if (spack <and> (1 <shl> 28)) <> 0 then do; rej = 10; leave; end
+
+          if rkind >= 2 then has_result = 1
+          if (sem <and> 48) <> 0 then has_links = 1
+          /* Implicit argument index (e.g. linkarg_reg_int = 296) reads a0. */
+          if imp = 6 | op = 296 | op = 297 then uses_a0 = 1
+          if op = 297 then formal_wmask = RXBIN_NONE
+          else if op = 296 then do
+            f_ord = <at..i64>((w + 2) * 8) cells
+            if f_ord >= 1 & f_ord <= 32 then formal_wmask = formal_wmask <or> (1 <shl> (f_ord - 1))
+            if f_ord > max_formal then max_formal = f_ord
+          end
+
+          /* Inspect explicit operands in O(arity). */
+          do j = 0 to ar - 1
+            otype = (spack <shr> (j * 4)) <and> 15
+            op_val = <at..i64>((w + j + 1) * 8) cells
+            if otype = 1 | (bmask <and> (1 <shl> j)) <> 0 then do
+              if op_val < sw | op_val >= ew then do
+                if peff <> 0 then rej = 5; else rej = 10
+                leave
+              end
+              t_insn = <packed..int>(op_val - sw) word_to_insn
+              if t_insn < 0 then do
+                if peff <> 0 then rej = 5; else rej = 10
+                leave
+              end
+              <packed..int>(t_insn) is_leader = 1
+              if i + 1 < raw_insns then <packed..int>(i + 1) is_leader = 1
+            end
+            else if otype = 3 then do
+              /* OP_FUNC: check reflective callees & private module-local calls. */
+              if op_val < 0 | op_val > max_id then do; rej = 10; leave; end
+              t_cname = proc_exports[op_val + 1]
+              if t_cname == '' then t_cname = proc_names[op_val + 1]
+              if t_cname == 'rxfnsb.value' | t_cname == 'rxfnsb.symbol' | t_cname == 'rxfnsb.sourceinfo' then do
+                rej = 3; leave
+              end
+              if (mod_name == 'value' & t_cname == 'value') | (mod_name == 'symbol' & t_cname == 'symbol') | (mod_name == 'sourceinfo' & t_cname == 'sourceinfo') then do
+                rej = 3; leave
+              end
+              t_exp = <packed..int>(op_val * 6 + 2) proc_meta
+              if (<packed..int>(op_val * 6) proc_meta) >= 0 & t_exp = RXBIN_NONE then do
+                calls_private = 1
+              end
+            end
+            else if otype = 2 then do
+              /* OP_REG: partition into locals (0..locals-1), globals, a0, a1..aN. */
+              reg_v = op_val
+              r_is_w = (wmask <and> (1 <shl> j)) <> 0
+              if reg_v < 0 then do; rej = 10; leave; end
+              if reg_v < p_locals then do
+                if r_is_w & (<packed..int>(reg_v) link_formal) > 0 then do
+                  local_f = <packed..int>(reg_v) link_formal
+                  if local_f <= 32 then formal_wmask = formal_wmask <or> (1 <shl> (local_f - 1))
+                end
+              end
+              else if reg_v < p_locals + globals then do
+                uses_globals = 1
+              end
+              else if reg_v = p_locals + globals then do
+                uses_a0 = 1
+              end
+              else do
+                f_ord = reg_v - (p_locals + globals)
+                if f_ord > max_formal then max_formal = f_ord
+                if f_ord > 255 then do; rej = 10; leave; end
+                if r_is_w then do
+                  if f_ord <= 32 then formal_wmask = formal_wmask <or> (1 <shl> (f_ord - 1))
+                  else do; rej = 10; leave; end
+                end
+              end
+            end
+          end
+          if rej <> 0 then leave
+
+          /* Track formal root propagation across link/attrlink (152, 153, 154). */
+          if op = 152 | op = 153 | op = 154 then do
+            lreg = <at..i64>((w + 1) * 8) cells
+            reg_v = <at..i64>((w + 2) * 8) cells
+            if lreg < 0 | lreg >= p_locals then do; rej = 9; leave; end
+            if reg_v > p_locals + globals then do
+              f_ord = reg_v - (p_locals + globals)
+              <packed..int>(lreg) link_formal = f_ord
+              if op = 154 & f_ord <= 32 then formal_wmask = formal_wmask <or> (1 <shl> (f_ord - 1))
+            end
+            else if reg_v >= 0 & reg_v < p_locals then do
+              <packed..int>(lreg) link_formal = <packed..int>(reg_v) link_formal
+            end
+            else <packed..int>(lreg) link_formal = 0
+          end
+          else if (sem <and> 16) <> 0 then do
+            lreg = <at..i64>((w + 1) * 8) cells
+            if lreg < 0 | lreg >= p_locals then do; rej = 9; leave; end
+            <packed..int>(lreg) link_formal = 0
+          end
+          else if (sem <and> 32) <> 0 then do
+            lreg = <at..i64>((w + 1) * 8) cells
+            if lreg < 0 | lreg >= p_locals then do; rej = 9; leave; end
+          end
+
+          /* DUTY-REFLIFE: refmake (semantics & 64) targeting owned local. */
+          if (sem <and> 64) <> 0 then do
+            reg_v = <at..i64>((w + 2) * 8) cells
+            if reg_v >= 0 & reg_v < p_locals then do
+              /* Note: if rLocal is currently attrlinked to an object attribute,
+               * refmake captures the linked attribute storage, not the local slot;
+               * when not linked (or conservatively for owned locals < 32), track bit. */
+              if reg_v >= 32 then do; rej = 7; leave; end
+              ref_emask = ref_emask <or> (1 <shl> reg_v)
+            end
+          end
+
+          /* DUTY-SIG-POLICY: decode signal name and classify setter vs stack op. */
+          if peff <> 0 then do
+            if peff = 10 | peff = 15 then do; rej = 5; leave; end
+            sig_str = ''
+            if pop_idx < 0 then do
+              sig_str = 'BREAKPOINT'
+            end
+            else do
+              if pop_idx >= ar then do; rej = 5; leave; end
+              sym_id = <at..i64>((w + pop_idx + 1) * 8) cells
+              if sym_id < 0 | sym_id > max_id | (<packed..int>(sym_id * 4) rec_meta) <> 1 then do
+                rej = 5; leave
+              end
+              s_off_rec = <packed..int>(sym_id * 4 + 2) rec_meta
+              s_len_rec = <at..i64>(s_off_rec) rxc8
+              if s_len_rec > 0 then sig_str = (<at..binary>(s_off_rec + 16, s_len_rec) rxc8) as .string
+            end
+            scode = signal_code(sig_str)
+            if scode <= 1 | scode > 31 then do; rej = 5; leave; end
+            if pop_idx >= 0 then <packed..int>(scode) sig_pool_ids = sym_id
+            if peff = 12 | peff = 13 then do
+              stack_ops = stack_ops + 1
+            end
+            else if peff = 1 | peff = 4 | peff = 5 | peff = 6 | peff = 7 | peff = 8 | peff = 9 | peff = 11 | peff = 14 then do
+              touched_setter_mask = touched_setter_mask <or> (1 <shl> scode)
+            end
+          end
+
+          if flw = 1 | flw = 2 | flw = 3 then do
+            if i + 1 < raw_insns then <packed..int>(i + 1) is_leader = 1
+          end
+        end
+      end
+
+      /* Build basic blocks and check reachability (at least 1 reachable ret*). */
+      num_blocks = 0; reach_rets = 0
+      if rej = 0 then do
+        call buf_ensure_cap insn_to_blk, (raw_insns + 1) * 8
+        call buf_ensure_cap blk_start, (raw_insns + 1) * 8
+        call buf_ensure_cap blk_end, (raw_insns + 1) * 8
+        do i = 0 to raw_insns - 1
+          if (<packed..int>(i) is_leader) <> 0 then do
+            if num_blocks > 0 then <packed..int>(num_blocks - 1) blk_end = i - 1
+            <packed..int>(num_blocks) blk_start = i
+            num_blocks = num_blocks + 1
+          end
+          <packed..int>(i) insn_to_blk = num_blocks - 1
+        end
+        if num_blocks > 0 then <packed..int>(num_blocks - 1) blk_end = raw_insns - 1
+
+        call buf_ensure_cap b_vis, (num_blocks + 1) * 8
+        call buf_ensure_cap b_q, (num_blocks + 4) * 8
+        do b = 0 to num_blocks - 1
+          <packed..int>(b) b_vis = 0
+        end
+        <packed..int>(0) b_vis = 1
+        <packed..int>(0) b_q = 0
+        q_head = 0; q_tail = 1
+        do while q_head < q_tail
+          b = <packed..int>(q_head) b_q; q_head = q_head + 1
+          do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+            w = <packed..int>(i) insn_words
+            op = <at..u32>(w * 8) cells
+            fbase = op * 16
+            ar = <packed..int>(fbase) _opfacts
+            bmask = <packed..int>(fbase + 11) _opfacts
+            rkind = <packed..int>(fbase + 10) _opfacts
+            if rkind > 0 then reach_rets = reach_rets + 1
+            if bmask <> 0 then do
+              do j = 0 to ar - 1
+                if (bmask <and> (1 <shl> j)) <> 0 then do
+                  t_word = <at..i64>((w + j + 1) * 8) cells
+                  t_insn = <packed..int>(t_word - sw) word_to_insn
+                  succ_b = <packed..int>(t_insn) insn_to_blk
+                  if (<packed..int>(succ_b) b_vis) = 0 then do
+                    <packed..int>(succ_b) b_vis = 1
+                    <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
+                  end
+                end
+              end
+            end
+          end
+          last_i = <packed..int>(b) blk_end
+          last_op = <at..u32>((<packed..int>(last_i) insn_words) * 8) cells
+          flw = <packed..int>(last_op * 16 + 1) _opfacts
+          if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
+            if (<packed..int>(b + 1) b_vis) = 0 then do
+              <packed..int>(b + 1) b_vis = 1
+              <packed..int>(q_tail) b_q = b + 1; q_tail = q_tail + 1
+            end
+          end
+        end
+        if reach_rets = 0 then rej = 1
+      end
+
+      /* Pass 3 (O(I)): DUTY-NUMERIC & Dead-numsci Strip + proc_may_signal. */
+      entry_num_insn = -1; entry_can_scan = 1
+      other_ctx_r = 0; other_ctx_w = 0; total_ctx_w = 0
+      num_wmask = 0; ctx_mode = 0; numsci_stripped = 0; proc_may_signal = 0; reflife_may_signal = 0
+
+      if rej = 0 then do
+        do i = 0 to raw_insns - 1
+          ticks = ticks + 1
+          if i > 0 & (<packed..int>(i) is_leader) <> 0 then entry_can_scan = 0
+          w = <packed..int>(i) insn_words
+          op = <at..u32>(w * 8) cells
+          fbase = op * 16
+          sem = <packed..int>(fbase + 4) _opfacts
+          ctx_r = <packed..int>(fbase + 5) _opfacts
+          ctx_w = (<packed..int>(fbase + 6) _opfacts) <and> 31
+          bmask = <packed..int>(fbase + 11) _opfacts
+          if entry_can_scan & entry_num_insn < 0 & (op = 193 | op = 194) then do
+            entry_num_insn = i
+            entry_can_scan = 0
+          end
+          else do
+            other_ctx_r = other_ctx_r <or> ctx_r
+            other_ctx_w = other_ctx_w <or> ctx_w
+            if (ctx_r <and> 543) <> 0 | ctx_w <> 0 | bmask <> 0 | (sem <and> 10) <> 0 then do
+              entry_can_scan = 0
+            end
+          end
+          total_ctx_w = total_ctx_w <or> ctx_w
+        end
+
+        if entry_num_insn >= 0 & (other_ctx_r <and> 543) = 0 & other_ctx_w = 0 then do
+          /* Dead entry numsci/numeng: strip via tombstone! */
+          <packed..int>(entry_num_insn) tombstone = 1
+          numsci_stripped = 1
+          num_wmask = 0
+          ctx_mode = 0
+        end
+
+        /* Compute proc_may_signal over surviving instructions. */
+        do i = 0 to raw_insns - 1
+          if (<packed..int>(i) tombstone) <> 0 then iterate
+          w = <packed..int>(i) insn_words
+          op = <at..u32>(w * 8) cells
+          maysig = <packed..int>(op * 16 + 14) _opfacts
+          if maysig <> 0 then do
+            if immediate_numeric_safe(op, reference cells, w) = 0 then do
+              proc_may_signal = 1
+              if op <> 148 then reflife_may_signal = 1
+            end
+          end
+        end
+
+        if numsci_stripped = 0 then do
+          if entry_num_insn >= 0 & other_ctx_w = 0 then do
+            w = <packed..int>(entry_num_insn) insn_words
+            op = <at..u32>(w * 8) cells
+            v1 = <at..i64>((w + 1) * 8) cells
+            v2 = <at..i64>((w + 2) * 8) cells
+            v3 = <at..i64>((w + 3) * 8) cells
+            if op = 193 & v1 = 18 & v2 = 1 & v3 = 1 then do
+              ctx_mode = 1
+              num_wmask = 31
+            end
+            else do
+              num_wmask = total_ctx_w <and> 31
+              if (total_ctx_w <and> 512) <> 0 then num_wmask = 31
+              if proc_may_signal = 0 then ctx_mode = 2
+              else rej = 4
+            end
+          end
+          else do
+            num_wmask = total_ctx_w <and> 31
+            if (total_ctx_w <and> 512) <> 0 then num_wmask = 31
+            if num_wmask = 0 then ctx_mode = 0
+            else if proc_may_signal = 0 then ctx_mode = 2
+            else rej = 4
+          end
+        end
+      end
+
+      /* DUTY-REFLIFE unwind check: refmake on owned local requires zero subsequent signaling ops. */
+      if rej = 0 & ref_emask <> 0 & reflife_may_signal <> 0 then rej = 7
+
+      /* Pass 4 (O(B + E)): DUTY-ALIAS Tier-1 link balance & unwind verification. */
+      call buf_ensure_cap ret_unlinks, (raw_insns + 1) * 8
+      do i = 0 to raw_insns - 1
+        <packed..int>(i) ret_unlinks = 0
+      end
+      if rej = 0 & has_links <> 0 then do
+        if p_locals > 60 then rej = 9
+        else do
+          call buf_ensure_cap b_lmask, (num_blocks + 1) * 8
+          call buf_ensure_cap b_lvis, (num_blocks + 1) * 8
+          do b = 0 to num_blocks - 1
+            <packed..int>(b) b_lmask = 0
+            <packed..int>(b) b_lvis = 0
+          end
+          <packed..int>(0) b_lvis = 1
+          <packed..int>(0) b_q = 0
+          q_head = 0; q_tail = 1
+          do while q_head < q_tail & rej = 0
+            b = <packed..int>(q_head) b_q; q_head = q_head + 1
+            cur_lmask = <packed..int>(b) b_lmask
+            do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+              ticks = ticks + 1
+              if (<packed..int>(i) tombstone) <> 0 then iterate
+              w = <packed..int>(i) insn_words
+              op = <at..u32>(w * 8) cells
+              fbase = op * 16
+              ar = <packed..int>(fbase) _opfacts
+              sem = <packed..int>(fbase + 4) _opfacts
+              rkind = <packed..int>(fbase + 10) _opfacts
+              bmask = <packed..int>(fbase + 11) _opfacts
+              maysig = <packed..int>(fbase + 14) _opfacts
+              if cur_lmask <> 0 & maysig <> 0 then do
+                if immediate_numeric_safe(op, reference cells, w) = 0 then do
+                  rej = 8; leave
+                end
+              end
+              if (sem <and> 16) <> 0 then do
+                lreg = <at..i64>((w + 1) * 8) cells
+                if lreg < 0 | lreg >= p_locals then do; rej = 9; leave; end
+                cur_lmask = cur_lmask <or> (1 <shl> lreg)
+              end
+              else if (sem <and> 32) <> 0 then do
+                lreg = <at..i64>((w + 1) * 8) cells
+                if lreg < 0 | lreg >= p_locals then do; rej = 9; leave; end
+                lbit = 1 <shl> lreg
+                if (cur_lmask <and> lbit) = 0 then do; rej = 9; leave; end
+                cur_lmask = cur_lmask <clear> lbit
+              end
+              if rkind > 0 then do
+                /* Record active local links at ret* so single-exit normalization
+                 * copies return value first and then emits explicit unlink before exit. */
+                <packed..int>(i) ret_unlinks = cur_lmask
+              end
+              if bmask <> 0 then do
+                do j = 0 to ar - 1
+                  if (bmask <and> (1 <shl> j)) <> 0 then do
+                    t_word = <at..i64>((w + j + 1) * 8) cells
+                    t_insn = <packed..int>(t_word - sw) word_to_insn
+                    succ_b = <packed..int>(t_insn) insn_to_blk
+                    if (<packed..int>(succ_b) b_lvis) = 0 then do
+                      <packed..int>(succ_b) b_lvis = 1
+                      <packed..int>(succ_b) b_lmask = cur_lmask
+                      <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
+                    end
+                    else if (<packed..int>(succ_b) b_lmask) <> cur_lmask then do
+                      rej = 9; leave
+                    end
+                  end
+                end
+              end
+              if rej <> 0 then leave
+            end
+            if rej <> 0 then leave
+            last_i = <packed..int>(b) blk_end
+            last_op = <at..u32>((<packed..int>(last_i) insn_words) * 8) cells
+            flw = <packed..int>(last_op * 16 + 1) _opfacts
+            if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
+              succ_b = b + 1
+              if (<packed..int>(succ_b) b_lvis) = 0 then do
+                <packed..int>(succ_b) b_lvis = 1
+                <packed..int>(succ_b) b_lmask = cur_lmask
+                <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
+              end
+              else if (<packed..int>(succ_b) b_lmask) <> cur_lmask then do
+                rej = 9; leave
+              end
+            end
+          end
+        end
+      end
+
+      /* Pass 5 (O(1) Subcase A / O(B + E) Subcase B): DUTY-SIG-POLICY verification. */
+      sig_pmask = 0
+      call buf_ensure_cap ret_dcounts, (raw_insns + 1) * 8
+      do i = 0 to raw_insns - 1
+        <packed..int>(i) ret_dcounts = 0
+      end
+
+      if rej = 0 & (touched_setter_mask <> 0 | stack_ops > 0) then do
+        if stack_ops = 0 then do
+          /* Subcase A: zero sigpush/sigpop -> O(1) wrap of touched_setter_mask! */
+          sig_pmask = touched_setter_mask
+        end
+        else do
+          /* Subcase B: O(B + E) forward block abstract-stack verification. */
+          call buf_ensure_cap b_sdepth, (num_blocks + 1) * 8
+          call buf_ensure_cap b_sstack, (num_blocks + 1) * 32 * 8
+          call buf_ensure_cap b_hstate, (num_blocks + 1) * 32 * 8
+          call buf_ensure_cap b_svis, (num_blocks + 1) * 8
+          call buf_ensure_cap ret_drains, (raw_insns + 1) * 32 * 8
+          do b = 0 to num_blocks - 1
+            <packed..int>(b) b_svis = 0
+            <packed..int>(b) b_sdepth = 0
+            do c_sig = 0 to 31
+              <packed..int>(b * 32 + c_sig) b_hstate = 0
+            end
+          end
+          unprot_mask = 0; unrest_mask = 0
+          <packed..int>(0) b_svis = 1
+          <packed..int>(0) b_q = 0
+          q_head = 0; q_tail = 1
+          do while q_head < q_tail & rej = 0
+            b = <packed..int>(q_head) b_q; q_head = q_head + 1
+            <packed..int>(b) b_svis = 2
+            cur_depth = <packed..int>(b) b_sdepth
+            do d = 0 to cur_depth - 1
+              <packed..int>(d) cur_stack = <packed..int>(b * 32 + d) b_sstack
+            end
+            do c_sig = 2 to 31
+              <packed..int>(c_sig) cur_h = <packed..int>(b * 32 + c_sig) b_hstate
+            end
+
+            do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
+              ticks = ticks + 1
+              if (<packed..int>(i) tombstone) <> 0 then iterate
+              w = <packed..int>(i) insn_words
+              op = <at..u32>(w * 8) cells
+              fbase = op * 16
+              ar = <packed..int>(fbase) _opfacts
+              peff = <packed..int>(fbase + 8) _opfacts
+              pop_idx = <packed..int>(fbase + 9) _opfacts
+              rkind = <packed..int>(fbase + 10) _opfacts
+              bmask = <packed..int>(fbase + 11) _opfacts
+              maysig = <packed..int>(fbase + 14) _opfacts
+
+              /* Propagate exceptional edges to active local branch handlers BEFORE mutations. */
+              if maysig <> 0 then do
+                if immediate_numeric_safe(op, reference cells, w) = 0 then do
+                  do c_sig = 2 to 31
+                    sv_h = <packed..int>(c_sig) cur_h
+                    hs = sv_h <and> 255
+                    if hs = 2 then do
+                      hm = ((sv_h <shr> 8) <and> 255) - 1
+                      ht = (sv_h <shr> 16) - 1
+                      if hm < 0 | hm > cur_depth | ht < 0 | ht >= num_blocks then do
+                        rej = 6; leave
+                      end
+                      do scode = 2 to 31
+                        <packed..int>(scode) tmp_h = <packed..int>(scode) cur_h
+                      end
+                      do d = cur_depth - 1 to hm by -1
+                        sv_pack = <packed..int>(d) cur_stack
+                        sv_sig = sv_pack <and> 255
+                        <packed..int>(sv_sig) tmp_h = sv_pack <shr> 8
+                      end
+                      if (<packed..int>(ht) b_svis) = 0 then do
+                        <packed..int>(ht) b_sdepth = hm
+                        do d = 0 to hm - 1
+                          <packed..int>(ht * 32 + d) b_sstack = <packed..int>(d) cur_stack
+                        end
+                        do scode = 2 to 31
+                          <packed..int>(ht * 32 + scode) b_hstate = <packed..int>(scode) tmp_h
+                        end
+                        <packed..int>(ht) b_svis = 1
+                        <packed..int>(q_tail) b_q = ht; q_tail = q_tail + 1
+                      end
+                      else do
+                        if (<packed..int>(ht) b_sdepth) <> hm then do; rej = 6; leave; end
+                        same_s = 1
+                        do d = 0 to hm - 1
+                          if ((<packed..int>(ht * 32 + d) b_sstack) <and> 255) <> ((<packed..int>(d) cur_stack) <and> 255) then same_s = 0
+                        end
+                        if same_s = 0 then do; rej = 6; leave; end
+                        h_changed = 0
+                        do scode = 2 to 31
+                          succ_hs = <packed..int>(ht * 32 + scode) b_hstate
+                          if succ_hs <> (<packed..int>(scode) tmp_h) & succ_hs <> 1 then do
+                            <packed..int>(ht * 32 + scode) b_hstate = 1
+                            h_changed = 1
+                          end
+                        end
+                        if h_changed & (<packed..int>(ht) b_svis) = 2 then do
+                          <packed..int>(ht) b_svis = 1
+                          <packed..int>(q_tail) b_q = ht; q_tail = q_tail + 1
+                        end
+                      end
+                    end
+                  end
+                end
+              end
+              if rej <> 0 then leave
+
+              /* Apply policy instruction effect to (cur_depth, cur_stack, cur_h). */
+              if peff <> 0 then do
+                if pop_idx < 0 then sig_str = 'BREAKPOINT'
+                else do
+                  sym_id = <at..i64>((w + pop_idx + 1) * 8) cells
+                  s_off_rec = <packed..int>(sym_id * 4 + 2) rec_meta
+                  s_len_rec = <at..i64>(s_off_rec) rxc8
+                  sig_str = ''
+                  if s_len_rec > 0 then sig_str = (<at..binary>(s_off_rec + 16, s_len_rec) rxc8) as .string
+                end
+                scode = signal_code(sig_str)
+                if peff = 12 then do
+                  /* sigpush */
+                  if cur_depth >= 32 then do; rej = 6; leave; end
+                  <packed..int>(cur_depth) cur_stack = scode <or> ((<packed..int>(scode) cur_h) <shl> 8)
+                  cur_depth = cur_depth + 1
+                end
+                else if peff = 13 then do
+                  /* sigpop: search top-down, check active local branch markers, restore & rebase. */
+                  found_d = -1
+                  do d = cur_depth - 1 to 0 by -1
+                    if ((<packed..int>(d) cur_stack) <and> 255) = scode then do
+                      found_d = d; leave
+                    end
+                  end
+                  if found_d < 0 then do; rej = 6; leave; end
+                  do c_sig = 2 to 31
+                    sv_h = <packed..int>(c_sig) cur_h
+                    if (sv_h <and> 255) = 2 then do
+                      hm = ((sv_h <shr> 8) <and> 255) - 1
+                      if found_d + 1 < hm then do; rej = 6; leave; end
+                    end
+                  end
+                  if rej <> 0 then leave
+                  sv_h = (<packed..int>(found_d) cur_stack) <shr> 8
+                  <packed..int>(scode) cur_h = sv_h
+                  do d = found_d to cur_depth - 2
+                    <packed..int>(d) cur_stack = <packed..int>(d + 1) cur_stack
+                  end
+                  cur_depth = cur_depth - 1
+                  /* Rebase any active or saved local branch markers > found_d. */
+                  do c_sig = 2 to 31
+                    sv_h = <packed..int>(c_sig) cur_h
+                    if (sv_h <and> 255) = 2 then do
+                      hm = ((sv_h <shr> 8) <and> 255) - 1
+                      ht = (sv_h <shr> 16) - 1
+                      if hm > found_d then do
+                        hm = hm - 1
+                        <packed..int>(c_sig) cur_h = 2 <or> ((hm + 1) <shl> 8) <or> ((ht + 1) <shl> 16)
+                      end
+                    end
+                  end
+                end
+                else if peff = 1 | peff = 4 | peff = 5 | peff = 6 | peff = 7 | peff = 8 | peff = 9 | peff = 11 | peff = 14 then do
+                  has_caller_save = 0
+                  do d = 0 to cur_depth - 1
+                    sv_pack = <packed..int>(d) cur_stack
+                    if (sv_pack <and> 255) = scode & ((sv_pack <shr> 8) <and> 255) = 0 then do
+                      has_caller_save = 1; leave
+                    end
+                  end
+                  if has_caller_save = 0 then unprot_mask = unprot_mask <or> (1 <shl> scode)
+                  if peff = 7 | peff = 9 | peff = 14 then do
+                    t_word = <at..i64>((w + 1) * 8) cells
+                    t_insn = <packed..int>(t_word - sw) word_to_insn
+                    succ_b = <packed..int>(t_insn) insn_to_blk
+                    <packed..int>(scode) cur_h = 2 <or> ((cur_depth + 1) <shl> 8) <or> ((succ_b + 1) <shl> 16)
+                  end
+                  else do
+                    <packed..int>(scode) cur_h = 1
+                  end
+                end
+              end
+
+              /* At ret*, record ret_drain pops and check unrestored caller handlers. */
+              if rkind > 0 then do
+                <packed..int>(i) ret_dcounts = cur_depth
+                do c_sig = 2 to 31
+                  <packed..int>(c_sig) tmp_h = <packed..int>(c_sig) cur_h
+                end
+                uw_d = 0
+                do d = cur_depth - 1 to 0 by -1
+                  sv_pack = <packed..int>(d) cur_stack
+                  sv_sig = sv_pack <and> 255
+                  <packed..int>(i * 32 + uw_d) ret_drains = sv_sig
+                  uw_d = uw_d + 1
+                  <packed..int>(sv_sig) tmp_h = sv_pack <shr> 8
+                end
+                do c_sig = 2 to 31
+                  if ((<packed..int>(c_sig) tmp_h) <and> 255) <> 0 then do
+                    unrest_mask = unrest_mask <or> (1 <shl> c_sig)
+                  end
+                end
+              end
+
+              /* Normal explicit branch edges (excluding policy setters whose L operand is handler entry). */
+              if bmask <> 0 & peff = 0 then do
+                do j = 0 to ar - 1
+                  if (bmask <and> (1 <shl> j)) <> 0 then do
+                    t_word = <at..i64>((w + j + 1) * 8) cells
+                    t_insn = <packed..int>(t_word - sw) word_to_insn
+                    succ_b = <packed..int>(t_insn) insn_to_blk
+                    if (<packed..int>(succ_b) b_svis) = 0 then do
+                      <packed..int>(succ_b) b_sdepth = cur_depth
+                      do d = 0 to cur_depth - 1
+                        <packed..int>(succ_b * 32 + d) b_sstack = <packed..int>(d) cur_stack
+                      end
+                      do scode = 2 to 31
+                        <packed..int>(succ_b * 32 + scode) b_hstate = <packed..int>(scode) cur_h
+                      end
+                      <packed..int>(succ_b) b_svis = 1
+                      <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
+                    end
+                    else do
+                      if (<packed..int>(succ_b) b_sdepth) <> cur_depth then do; rej = 6; leave; end
+                      same_s = 1
+                      do d = 0 to cur_depth - 1
+                        if ((<packed..int>(succ_b * 32 + d) b_sstack) <and> 255) <> ((<packed..int>(d) cur_stack) <and> 255) then same_s = 0
+                      end
+                      if same_s = 0 then do; rej = 6; leave; end
+                      h_changed = 0
+                      do scode = 2 to 31
+                        succ_hs = <packed..int>(succ_b * 32 + scode) b_hstate
+                        if succ_hs <> (<packed..int>(scode) cur_h) & succ_hs <> 1 then do
+                          <packed..int>(succ_b * 32 + scode) b_hstate = 1
+                          h_changed = 1
+                        end
+                      end
+                      if h_changed & (<packed..int>(succ_b) b_svis) = 2 then do
+                        <packed..int>(succ_b) b_svis = 1
+                        <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
+                      end
+                    end
+                  end
+                end
+              end
+              if rej <> 0 then leave
+            end
+            if rej <> 0 then leave
+
+            /* Fallthrough edge to b + 1. */
+            last_i = <packed..int>(b) blk_end
+            last_op = <at..u32>((<packed..int>(last_i) insn_words) * 8) cells
+            flw = <packed..int>(last_op * 16 + 1) _opfacts
+            if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
+              succ_b = b + 1
+              if (<packed..int>(succ_b) b_svis) = 0 then do
+                <packed..int>(succ_b) b_sdepth = cur_depth
+                do d = 0 to cur_depth - 1
+                  <packed..int>(succ_b * 32 + d) b_sstack = <packed..int>(d) cur_stack
+                end
+                do scode = 2 to 31
+                  <packed..int>(succ_b * 32 + scode) b_hstate = <packed..int>(scode) cur_h
+                end
+                <packed..int>(succ_b) b_svis = 1
+                <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
+              end
+              else do
+                if (<packed..int>(succ_b) b_sdepth) <> cur_depth then do; rej = 6; leave; end
+                same_s = 1
+                do d = 0 to cur_depth - 1
+                  if ((<packed..int>(succ_b * 32 + d) b_sstack) <and> 255) <> ((<packed..int>(d) cur_stack) <and> 255) then same_s = 0
+                end
+                if same_s = 0 then do; rej = 6; leave; end
+                h_changed = 0
+                do scode = 2 to 31
+                  succ_hs = <packed..int>(succ_b * 32 + scode) b_hstate
+                  if succ_hs <> (<packed..int>(scode) cur_h) & succ_hs <> 1 then do
+                    <packed..int>(succ_b * 32 + scode) b_hstate = 1
+                    h_changed = 1
+                  end
+                end
+                if h_changed & (<packed..int>(succ_b) b_svis) = 2 then do
+                  <packed..int>(succ_b) b_svis = 1
+                  <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
+                end
+              end
+            end
+          end
+          if rej = 0 then sig_pmask = touched_setter_mask <and> (unprot_mask <or> unrest_mask)
+        end
+      end
+
+      /* Pass 6 (O(I)): Normalize stream (entry sigpush, inc0..dec2, single-exit ret,
+       * exit refexpire + reverse sigpop), check max_insns, and encode binary RXI1!
+       */
+      base_locals = p_locals
+      if rej = 0 then do
+        do i = 0 to raw_insns - 1
+          if (<packed..int>(i) tombstone) <> 0 then iterate
+          op = <at..u32>((<packed..int>(i) insn_words) * 8) cells
+          if (op = 25 | op = 26) & base_locals < 1 then base_locals = 1
+          else if (op = 27 | op = 28) & base_locals < 2 then base_locals = 2
+          else if (op = 29 | op = 30) & base_locals < 3 then base_locals = 3
+        end
+      end
+      r_ret_tmp = base_locals
+      temp_locals = base_locals
+      if has_result then temp_locals = base_locals + 1
+
+      norm_insns = 0; norm_words = 0
+      cap_blob = empty_bin
+      if decl_arity < 0 then decl_arity = max_formal
+      else if max_formal > decl_arity & uses_a0 = 0 then decl_arity = max_formal
+
+      if rej = 0 then do
+        last_live = -1
+        do i = 0 to raw_insns - 1
+          if (<packed..int>(i) tombstone) = 0 then last_live = i
+        end
+        if last_live < 0 then rej = 1
+      end
+
+      if rej = 0 then do
+        cur_stamp = cur_stamp + 1
+        cap_ccount = 0; cap_cdata_len = 0
+        call buf_ensure_cap cap_cmeta, 64 * 4 * 8
+        call buf_ensure_cap old_to_new, (raw_insns + 2) * 8
+        /* Generous upper bound for normalized cells: (raw_insns * 3 + 96) * 8 words. */
+        call buf_ensure_cap norm_cells, (raw_insns * 8 + 256) * 8
+
+        /* 6a. Prepend entry sigpush for bits 2..31 in sig_pmask. */
+        if sig_pmask <> 0 then do
+          do c_sig = 2 to 31
+            if (sig_pmask <and> (1 <shl> c_sig)) <> 0 then do
+              c_bytes = (signal_name(c_sig)) as .binary
+              c_idx = cap_ccount; cap_ccount = cap_ccount + 1
+              call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
+              <packed..int>(c_idx * 4) cap_cmeta = 0
+              <packed..int>(c_idx * 4 + 1) cap_cmeta = 0
+              <packed..int>(c_idx * 4 + 2) cap_cmeta = cap_cdata_len
+              <packed..int>(c_idx * 4 + 3) cap_cmeta = <blen>(c_bytes)
+              cap_cdata_len = buf_append_bytes(cap_cdata, cap_cdata_len, c_bytes)
+              <packed..int>(c_sig) sig_pool_ids = c_idx
+              call buf_ensure_cap norm_cells, (norm_words + 4) * 8
+              <at..u32>(norm_words * 8) norm_cells = 311
+              <at..u32>(norm_words * 8 + 4) norm_cells = 1
+              <at..i64>((norm_words + 1) * 8) norm_cells = c_idx
+              norm_words = norm_words + 2
+              norm_insns = norm_insns + 1
+            end
+          end
+        end
+
+        /* 6b. Emit normalized body instructions and record old_to_new mapping. */
+        do i = 0 to raw_insns - 1
+          ticks = ticks + 1
+          <packed..int>(i) old_to_new = norm_insns
+          if (<packed..int>(i) tombstone) <> 0 then iterate
+          w = <packed..int>(i) insn_words
+          op = <at..u32>(w * 8) cells
+          fbase = op * 16
+          ar = <packed..int>(fbase) _opfacts
+          rkind = <packed..int>(fbase + 10) _opfacts
+          spack = <packed..int>(fbase + 15) _opfacts
+
+          if op >= 25 & op <= 30 then do
+            /* Normalize implicit r0..r2 inc0..dec2 -> explicit inc/dec (23/24). */
+            exp_op = <packed..int>(fbase + 3) _opfacts
+            imp_reg = (op - 25) <idiv> 2
+            call buf_ensure_cap norm_cells, (norm_words + 4) * 8
+            <at..u32>(norm_words * 8) norm_cells = exp_op
+            <at..u32>(norm_words * 8 + 4) norm_cells = 1
+            <at..i64>((norm_words + 1) * 8) norm_cells = imp_reg
+            norm_words = norm_words + 2
+            norm_insns = norm_insns + 1
+          end
+          else if rkind > 0 then do
+            /* Single-exit return normalization: stage rRetTmp, drain pops, br exit. */
+            if rkind = 2 then do
+              /* ret rX -> copy rRetTmp, mapped(rX) */
+              reg_v = <at..i64>((w + 1) * 8) cells
+              if reg_v < p_locals then mapped_r = reg_v
+              else if reg_v < p_locals + globals then mapped_r = (2 <shl> 28) <or> (reg_v - p_locals)
+              else mapped_r = (1 <shl> 28) <or> (reg_v - (p_locals + globals))
+              call buf_ensure_cap norm_cells, (norm_words + 6) * 8
+              <at..u32>(norm_words * 8) norm_cells = 5
+              <at..u32>(norm_words * 8 + 4) norm_cells = 2
+              <at..i64>((norm_words + 1) * 8) norm_cells = r_ret_tmp
+              <at..i64>((norm_words + 2) * 8) norm_cells = mapped_r
+              norm_words = norm_words + 3
+              norm_insns = norm_insns + 1
+            end
+            else if rkind = 3 then do
+              /* ret imm_int -> load rRetTmp, imm_int (OP_LOAD_REG_INT = 1) */
+              op_val = <at..i64>((w + 1) * 8) cells
+              call buf_ensure_cap norm_cells, (norm_words + 6) * 8
+              <at..u32>(norm_words * 8) norm_cells = 1
+              <at..u32>(norm_words * 8 + 4) norm_cells = 2
+              <at..i64>((norm_words + 1) * 8) norm_cells = r_ret_tmp
+              <at..i64>((norm_words + 2) * 8) norm_cells = op_val
+              norm_words = norm_words + 3
+              norm_insns = norm_insns + 1
+            end
+            else if rkind = 4 | rkind = 5 then do
+              /* ret imm_float / ret imm_str -> load rRetTmp, const_idx (2 or 3) */
+              sym_id = <at..i64>((w + 1) * 8) cells
+              if (<packed..int>(sym_id) pool_stamp) = cur_stamp then do
+                c_idx = <packed..int>(sym_id) pool_map
+              end
+              else do
+                c_idx = cap_ccount; cap_ccount = cap_ccount + 1
+                <packed..int>(sym_id) pool_stamp = cur_stamp
+                <packed..int>(sym_id) pool_map = c_idx
+                call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
+                s_off_rec = <packed..int>(sym_id * 4 + 2) rec_meta
+                if rkind = 4 then do
+                  c_bytes = <at..binary>(s_off_rec, 8) rxc8
+                  <packed..int>(c_idx * 4) cap_cmeta = 3
+                end
+                else do
+                  s_len_rec = <at..i64>(s_off_rec) rxc8
+                  c_bytes = empty_bin
+                  if s_len_rec > 0 then c_bytes = <at..binary>(s_off_rec + 16, s_len_rec) rxc8
+                  <packed..int>(c_idx * 4) cap_cmeta = 0
+                end
+                <packed..int>(c_idx * 4 + 1) cap_cmeta = 0
+                <packed..int>(c_idx * 4 + 2) cap_cmeta = cap_cdata_len
+                <packed..int>(c_idx * 4 + 3) cap_cmeta = <blen>(c_bytes)
+                cap_cdata_len = buf_append_bytes(cap_cdata, cap_cdata_len, c_bytes)
+              end
+              exp_op = 3
+              if rkind = 4 then exp_op = 2
+              call buf_ensure_cap norm_cells, (norm_words + 6) * 8
+              <at..u32>(norm_words * 8) norm_cells = exp_op
+              <at..u32>(norm_words * 8 + 4) norm_cells = 2
+              <at..i64>((norm_words + 1) * 8) norm_cells = r_ret_tmp
+              <at..i64>((norm_words + 2) * 8) norm_cells = c_idx
+              norm_words = norm_words + 3
+              norm_insns = norm_insns + 1
+            end
+
+            /* Emit any needed unlinks for active local links at this return site
+             * (after rRetTmp has been staged, before exit jump). */
+            ul_mask = <packed..int>(i) ret_unlinks
+            if ul_mask <> 0 then do
+              do lreg = 0 to p_locals - 1
+                if (ul_mask <and> (1 <shl> lreg)) <> 0 then do
+                  call buf_ensure_cap norm_cells, (norm_words + 4) * 8
+                  <at..u32>(norm_words * 8) norm_cells = 155
+                  <at..u32>(norm_words * 8 + 4) norm_cells = 1
+                  <at..i64>((norm_words + 1) * 8) norm_cells = lreg
+                  norm_words = norm_words + 2
+                  norm_insns = norm_insns + 1
+                end
+              end
+            end
+
+            /* Emit any Subcase B ret_drain sigpops at this return site. */
+            dr_cnt = <packed..int>(i) ret_dcounts
+            do d = 0 to dr_cnt - 1
+              c_sig = <packed..int>(i * 32 + d) ret_drains
+              c_bytes = (signal_name(c_sig)) as .binary
+              c_idx = cap_ccount; cap_ccount = cap_ccount + 1
+              call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
+              <packed..int>(c_idx * 4) cap_cmeta = 0
+              <packed..int>(c_idx * 4 + 1) cap_cmeta = 0
+              <packed..int>(c_idx * 4 + 2) cap_cmeta = cap_cdata_len
+              <packed..int>(c_idx * 4 + 3) cap_cmeta = <blen>(c_bytes)
+              cap_cdata_len = buf_append_bytes(cap_cdata, cap_cdata_len, c_bytes)
+              call buf_ensure_cap norm_cells, (norm_words + 4) * 8
+              <at..u32>(norm_words * 8) norm_cells = 312
+              <at..u32>(norm_words * 8 + 4) norm_cells = 1
+              <at..i64>((norm_words + 1) * 8) norm_cells = c_idx
+              norm_words = norm_words + 2
+              norm_insns = norm_insns + 1
+            end
+
+            /* Omit br exit_lbl on fallthrough from final live instruction! */
+            if i <> last_live then do
+              call buf_ensure_cap norm_cells, (norm_words + 4) * 8
+              <at..u32>(norm_words * 8) norm_cells = 31
+              <at..u32>(norm_words * 8 + 4) norm_cells = 1
+              /* Sentinel -1 patched to exit_idx once body finishes. */
+              <at..i64>((norm_words + 1) * 8) norm_cells = -1
+              norm_words = norm_words + 2
+              norm_insns = norm_insns + 1
+            end
+          end
+          else do
+            /* Ordinary instruction: remap registers, constants, and branch targets. */
+            call buf_ensure_cap norm_cells, (norm_words + ar + 4) * 8
+            <at..u32>(norm_words * 8) norm_cells = op
+            <at..u32>(norm_words * 8 + 4) norm_cells = ar
+            do j = 0 to ar - 1
+              otype = (spack <shr> (j * 4)) <and> 15
+              op_val = <at..i64>((w + j + 1) * 8) cells
+              if otype = 2 then do
+                if op_val < p_locals then mapped_r = op_val
+                else if op_val < p_locals + globals then mapped_r = (2 <shl> 28) <or> (op_val - p_locals)
+                else mapped_r = (1 <shl> 28) <or> (op_val - (p_locals + globals))
+                <at..i64>((norm_words + j + 1) * 8) norm_cells = mapped_r
+              end
+              else if otype = 1 then do
+                /* Store (-2 - old_target_insn) for O(1) remap after body loop. */
+                br_old_i = <packed..int>(op_val - sw) word_to_insn
+                <at..i64>((norm_words + j + 1) * 8) norm_cells = -2 - br_old_i
+              end
+              else if otype = 3 | otype = 5 | otype = 7 | otype = 8 | otype = 9 then do
+                if (<packed..int>(op_val) pool_stamp) = cur_stamp then do
+                  c_idx = <packed..int>(op_val) pool_map
+                end
+                else do
+                  c_idx = cap_ccount; cap_ccount = cap_ccount + 1
+                  <packed..int>(op_val) pool_stamp = cur_stamp
+                  <packed..int>(op_val) pool_map = c_idx
+                  call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
+                  c_kind = (<packed..int>(op_val * 4) rec_meta) - 1
+                  s_off_rec = <packed..int>(op_val * 4 + 2) rec_meta
+                  c_flags = 0
+                  if c_kind = 4 then do
+                    t_cname = proc_exports[op_val + 1]
+                    if t_cname == '' then t_cname = proc_names[op_val + 1]
+                    else c_flags = 1
+                    if (<packed..int>(op_val * 6) proc_meta) < 0 then c_flags = c_flags <or> 2
+                    c_bytes = t_cname as .binary
+                  end
+                  else if c_kind = 3 then do
+                    c_bytes = <at..binary>(s_off_rec, 8) rxc8
+                  end
+                  else do
+                    s_len_rec = <at..i64>(s_off_rec) rxc8
+                    c_bytes = empty_bin
+                    if s_len_rec > 0 then c_bytes = <at..binary>(s_off_rec + 16, s_len_rec) rxc8
+                  end
+                  <packed..int>(c_idx * 4) cap_cmeta = c_kind
+                  <packed..int>(c_idx * 4 + 1) cap_cmeta = c_flags
+                  <packed..int>(c_idx * 4 + 2) cap_cmeta = cap_cdata_len
+                  <packed..int>(c_idx * 4 + 3) cap_cmeta = <blen>(c_bytes)
+                  cap_cdata_len = buf_append_bytes(cap_cdata, cap_cdata_len, c_bytes)
+                end
+                <at..i64>((norm_words + j + 1) * 8) norm_cells = c_idx
+              end
+              else if otype >= 10 & otype <= 12 then do
+                /* RXG8 graph operand: store canonical string bytes with kind 10..12. */
+                c_bytes = rxg8_operand_bytes(reference rxg8, otype, op_val)
+                c_idx = cap_ccount; cap_ccount = cap_ccount + 1
+                call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
+                <packed..int>(c_idx * 4) cap_cmeta = otype
+                <packed..int>(c_idx * 4 + 1) cap_cmeta = 0
+                <packed..int>(c_idx * 4 + 2) cap_cmeta = cap_cdata_len
+                <packed..int>(c_idx * 4 + 3) cap_cmeta = <blen>(c_bytes)
+                cap_cdata_len = buf_append_bytes(cap_cdata, cap_cdata_len, c_bytes)
+                <at..i64>((norm_words + j + 1) * 8) norm_cells = c_idx
+              end
+              else do
+                <at..i64>((norm_words + j + 1) * 8) norm_cells = op_val
+              end
+            end
+            norm_words = norm_words + ar + 1
+            norm_insns = norm_insns + 1
+          end
+        end
+
+        /* Fix old_to_new for any tombstoned instruction to point to next live insn. */
+        <packed..int>(raw_insns) old_to_new = norm_insns
+        do i = raw_insns - 1 to 0 by -1
+          if (<packed..int>(i) tombstone) <> 0 then do
+            <packed..int>(i) old_to_new = <packed..int>(i + 1) old_to_new
+          end
+        end
+
+        /* 6c. Single exit seam (exit_lbl = exit_idx): emit refexpire & reverse sigpops! */
+        exit_idx = norm_insns
+        if ref_emask <> 0 then do
+          do lreg = 0 to 31
+            if (ref_emask <and> (1 <shl> lreg)) <> 0 then do
+              call buf_ensure_cap norm_cells, (norm_words + 4) * 8
+              <at..u32>(norm_words * 8) norm_cells = 299
+              <at..u32>(norm_words * 8 + 4) norm_cells = 1
+              <at..i64>((norm_words + 1) * 8) norm_cells = lreg
+              norm_words = norm_words + 2
+              norm_insns = norm_insns + 1
+            end
+          end
+        end
+        if sig_pmask <> 0 then do
+          do c_sig = 31 to 2 by -1
+            if (sig_pmask <and> (1 <shl> c_sig)) <> 0 then do
+              c_idx = <packed..int>(c_sig) sig_pool_ids
+              call buf_ensure_cap norm_cells, (norm_words + 4) * 8
+              <at..u32>(norm_words * 8) norm_cells = 312
+              <at..u32>(norm_words * 8 + 4) norm_cells = 1
+              <at..i64>((norm_words + 1) * 8) norm_cells = c_idx
+              norm_words = norm_words + 2
+              norm_insns = norm_insns + 1
+            end
+          end
+        end
+
+        /* Enforce size cap on final normalized instruction count! */
+        if norm_insns = 0 then rej = 1
+        else if norm_insns > max_insns then rej = 2
+
+        /* 6d. Patch branch targets in O(I) and serialize compact binary RXI1 capsule! */
+        if rej = 0 then do
+          w = 0
+          do while w < norm_words
+            op = <at..u32>(w * 8) norm_cells
+            ar = <at..u32>(w * 8 + 4) norm_cells
+            spack = <packed..int>(op * 16 + 15) _opfacts
+            do j = 0 to ar - 1
+              otype = (spack <shr> (j * 4)) <and> 15
+              if otype = 1 then do
+                op_val = <at..i64>((w + j + 1) * 8) norm_cells
+                if op_val = -1 then br_new_i = exit_idx
+                else do
+                  br_old_i = -2 - op_val
+                  br_new_i = <packed..int>(br_old_i) old_to_new
+                end
+                <at..i64>((w + j + 1) * 8) norm_cells = br_new_i
+              end
+            end
+            w = w + ar + 1
+          end
+
+          p_flags = 0
+          if uses_a0 then p_flags = p_flags <or> FLAG_USES_A0
+          if uses_globals then p_flags = p_flags <or> FLAG_USES_GLOBALS
+          if has_initializer then p_flags = p_flags <or> FLAG_MODULE_INIT
+          if calls_private then p_flags = p_flags <or> FLAG_CALLS_PRIVATE
+          if proc_may_signal then p_flags = p_flags <or> FLAG_MAY_SIGNAL
+          if numsci_stripped then p_flags = p_flags <or> FLAG_NUMSCI_STRIPPED
+          if has_result then p_flags = p_flags <or> FLAG_HAS_STAGED_RET
+
+          /* Encode 36-byte fixed RXI1 header + 4-byte table counts + consts + varuint stream. */
+          call buf_ensure_cap cap_blob, 40 + cap_ccount * 8 + cap_cdata_len + norm_words * 4
+          <at..u8>(0) cap_blob = 82
+          <at..u8>(1) cap_blob = 88
+          <at..u8>(2) cap_blob = 73
+          <at..u8>(3) cap_blob = 49
+          <at..u32>(4) cap_blob = _isa_digest
+          <at..u8>(8) cap_blob = decl_arity
+          <at..u8>(9) cap_blob = max_formal
+          <at..u8>(10) cap_blob = has_result
+          <at..u8>(11) cap_blob = ctx_mode
+          <at..u16>(12) cap_blob = temp_locals
+          <at..u16>(14) cap_blob = norm_insns
+          <at..u32>(16) cap_blob = p_flags
+          <at..u32>(20) cap_blob = num_wmask
+          <at..u32>(24) cap_blob = sig_pmask
+          <at..u32>(28) cap_blob = formal_wmask
+          <at..u32>(32) cap_blob = ref_emask
+          <at..u16>(36) cap_blob = cap_ccount
+          <at..u16>(38) cap_blob = norm_words
+          cap_pos = 40
+
+          do c_idx = 0 to cap_ccount - 1
+            c_kind = <packed..int>(c_idx * 4) cap_cmeta
+            c_flags = <packed..int>(c_idx * 4 + 1) cap_cmeta
+            c_off = <packed..int>(c_idx * 4 + 2) cap_cmeta
+            c_len = <packed..int>(c_idx * 4 + 3) cap_cmeta
+            call buf_ensure_cap cap_blob, cap_pos + 4 + c_len
+            <at..u8>(cap_pos) cap_blob = c_kind
+            <at..u8>(cap_pos + 1) cap_blob = c_flags
+            <at..u16>(cap_pos + 2) cap_blob = c_len
+            cap_pos = cap_pos + 4
+            if c_len > 0 then do
+              c_bytes = <at..binary>(c_off, c_len) cap_cdata
+              assembler bupdate cap_blob,cap_pos,c_bytes
+              cap_pos = cap_pos + c_len
+            end
+          end
+
+          w = 0
+          do while w < norm_words
+            op = <at..u32>(w * 8) norm_cells
+            ar = <at..u32>(w * 8 + 4) norm_cells
+            spack = <packed..int>(op * 16 + 15) _opfacts
+            cap_pos = buf_append_varuint(cap_blob, cap_pos, op)
+            do j = 0 to ar - 1
+              otype = (spack <shr> (j * 4)) <and> 15
+              op_val = <at..i64>((w + j + 1) * 8) norm_cells
+              if otype = 4 then op_val = zigzag_encode(op_val)
+              cap_pos = buf_append_varuint(cap_blob, cap_pos, op_val)
+            end
+            w = w + ar + 1
+          end
+          assembler bresize cap_blob,cap_pos
+        end
+      end
+
+      p_flags = 0
+      if uses_a0 then p_flags = p_flags <or> FLAG_USES_A0
+      if uses_globals then p_flags = p_flags <or> FLAG_USES_GLOBALS
+      if has_initializer then p_flags = p_flags <or> FLAG_MODULE_INIT
+      if calls_private then p_flags = p_flags <or> FLAG_CALLS_PRIVATE
+      if proc_may_signal then p_flags = p_flags <or> FLAG_MAY_SIGNAL
+      if numsci_stripped then p_flags = p_flags <or> FLAG_NUMSCI_STRIPPED
+      if has_result then p_flags = p_flags <or> FLAG_HAS_STAGED_RET
+
+      ps = .proc_summary(p_idx, p_name, exp_name, (p_exp <> RXBIN_NONE), (rej = 0), rej, raw_insns, norm_insns, max(0, decl_arity), max_formal, has_result, ctx_mode, numsci_stripped, temp_locals, p_flags, num_wmask, sig_pmask, formal_wmask, ref_emask, leg_i6, cap_blob)
+      call res.add_proc(ps)
+    end
+
+    call res.set_ticks(ticks)
+    return res
+
+  /** Decode only the 36-byte fixed RXI1 header in O(1). */
+  decode_header: method = .decoded_capsule
+    arg blob = .binary
+    dec = .decoded_capsule; isa_d = .int
+    if <blen>(blob) < 36 | (<at..binary>(0, 4) blob) <> ('RXI1' as .binary) then do
+      return .decoded_capsule('LL_RXI1_DECODE: invalid RXI1 magic or short header')
+    end
+    isa_d = <at..u32>(4) blob
+    if isa_d <> _isa_digest then do
+      return .decoded_capsule('LL_RXI1_DECODE: ISA catalog digest mismatch')
+    end
+    dec = .decoded_capsule('')
+    call dec.init_header(isa_d, (<at..u8>(8) blob), (<at..u8>(9) blob), (<at..u8>(10) blob), (<at..u8>(11) blob), (<at..u16>(12) blob), (<at..u16>(14) blob), (<at..u32>(16) blob), (<at..u32>(20) blob), (<at..u32>(24) blob), (<at..u32>(28) blob), (<at..u32>(32) blob))
+    return dec
+
+  /** Decode a complete RXI1 binary capsule (header + constants + instruction cells). */
+  decode_capsule: method = .decoded_capsule
+    arg blob = .binary
+    dec = .decoded_capsule; sz = .int; c_cnt = .int; c_words = .int; pos = .int
+    c_meta = .binary; c_data = .binary; c_dlen = .int; idx = .int
+    ck = .int; cf = .int; cl = .int; chunk = .binary
+    cells = .binary; w = .int; insns = .int; op = .int; ar = .int; spack = .int
+    j = .int; tok = .int; otype = .int
+    dec = decode_header(blob)
+    if dec.error() <> '' then return dec
+    sz = <blen>(blob)
+    if sz < 40 then return .decoded_capsule('LL_RXI1_DECODE: truncated RXI1 table header')
+    c_cnt = <at..u16>(36) blob
+    c_words = <at..u16>(38) blob
+    call buf_ensure_cap c_meta, (c_cnt + 1) * 4 * 8
+    c_dlen = 0; pos = 40
+    do idx = 0 to c_cnt - 1
+      if pos + 4 > sz then return .decoded_capsule('LL_RXI1_DECODE: truncated RXI1 constant entry')
+      ck = <at..u8>(pos) blob
+      cf = <at..u8>(pos + 1) blob
+      cl = <at..u16>(pos + 2) blob
+      pos = pos + 4
+      if pos + cl > sz then return .decoded_capsule('LL_RXI1_DECODE: truncated RXI1 constant bytes')
+      <packed..int>(idx * 4) c_meta = ck
+      <packed..int>(idx * 4 + 1) c_meta = cf
+      <packed..int>(idx * 4 + 2) c_meta = c_dlen
+      <packed..int>(idx * 4 + 3) c_meta = cl
+      if cl > 0 then do
+        chunk = <at..binary>(pos, cl) blob
+        c_dlen = buf_append_bytes(c_data, c_dlen, chunk)
+        pos = pos + cl
+      end
+    end
+    assembler bresize c_data,c_dlen
+    call buf_ensure_cap cells, (c_words + 1) * 8
+    call var_init(pos, sz)
+    w = 0; insns = 0
+    do while w < c_words
+      op = var_read(reference blob, 0)
+      if _var_ok = 0 | op < 0 | op >= 530 then return .decoded_capsule('LL_RXI1_DECODE: invalid opcode')
+      ar = <packed..int>(op * 16) _opfacts
+      spack = <packed..int>(op * 16 + 15) _opfacts
+      if w + ar >= c_words then return .decoded_capsule('LL_RXI1_DECODE: cell word overflow')
+      <at..u32>(w * 8) cells = op
+      <at..u32>(w * 8 + 4) cells = ar
+      do j = 0 to ar - 1
+        tok = var_read(reference blob, 0)
+        if _var_ok = 0 then return .decoded_capsule('LL_RXI1_DECODE: truncated operand')
+        otype = (spack <shr> (j * 4)) <and> 15
+        if otype = 4 then tok = zigzag_decode(tok)
+        <at..i64>((w + j + 1) * 8) cells = tok
+      end
+      w = w + ar + 1
+      insns = insns + 1
+    end
+    if _var_pos <> _var_end | insns <> dec.insn_count() then do
+      return .decoded_capsule('LL_RXI1_DECODE: instruction count or stream length mismatch')
+    end
+    call dec.init_body(c_cnt, c_meta, c_data, c_words, cells)
+    return dec
+
+  /** Render one decoded RXI1 operand into RXAS assembly text. */
+  format_operand_rxas: method = .string
+    arg dec_ref = reference .decoded_capsule, otype = .int, val = .int, lbl_prefix = .string, is_splice = .int, local_base = .int, actual_regs = .string[]
+    dec = .decoded_capsule; part = .int; ord = .int; raw = .binary; fval = .float; fstr = .string
+    dec = dereference dec_ref
+    if otype = 1 then do
+      if val = dec.insn_count() then return lbl_prefix || 'exit'
+      return lbl_prefix || 'l' || val
+    end
+    if otype = 2 then do
+      part = val <shr> 28
+      ord = val <and> 268435455
+      if part = 0 then do
+        if is_splice then return 'r' || (local_base + ord)
+        return 'r' || ord
+      end
+      if part = 1 then do
+        if is_splice then do
+          if ord = 0 then return 'r' || (local_base + dec.temp_locals())
+          if ord >= 1 & ord <= actual_regs[0] then return actual_regs[ord]
+        end
+        return 'a' || ord
+      end
+      return 'g' || ord
+    end
+    if otype = 3 then return dec.const_text(val) || '()'
+    if otype = 4 then return val as .string
+    if otype = 5 then do
+      raw = dec.const_bytes(val)
+      if <blen>(raw) = 8 then do
+        fval = <at..f64>(0) raw
+        fstr = fval as .string
+        if pos('.', fstr) = 0 & pos('e', fstr) = 0 & pos('E', fstr) = 0 then fstr = fstr || '.0'
+        return fstr
+      end
+      return '0.0'
+    end
+    if otype = 6 then return escape_rxas_string(d2c(val))
+    if otype = 7 | otype >= 10 then return escape_rxas_string(dec.const_text(val))
+    if otype = 8 then return dec.const_text(val) || 'd'
+    if otype = 9 then return '0x' || lower(bin2x(dec.const_bytes(val)))
+    return val as .string
+
+  /** Render an RXI1 binary capsule as a standalone human-readable RXAS procedure witness.
+   * @param blob encoded RXI1 binary capsule
+   * @param proc_name witness procedure name (default 'witness')
+   * @return clean standalone RXAS text assemblable by rxas
+   */
+  render_witness_rxas: method = .string
+    arg blob = .binary, proc_name = 'witness'
+    dec = .decoded_capsule; cells = .binary; n_insns = .int; n_words = .int
+    has_lbl = .binary; has_exit_lbl = .int; w = .int; idx = .int; op = .int; ar = .int
+    spack = .int; j = .int; otype = .int; val = .int
+    out = .binary; out_len = .int; empty_args = .string[]; op_text = .string
+    dec = decode_capsule(blob)
+    if dec.error() <> '' then return '/* ' || dec.error() || ' */'
+    cells = dec.cells()
+    n_insns = dec.insn_count()
+    n_words = dec.cell_words()
+    call buf_ensure_cap has_lbl, (n_insns + 2) * 8
+    do idx = 0 to n_insns
+      <packed..int>(idx) has_lbl = 0
+    end
+    has_exit_lbl = 0
+    w = 0; idx = 0
+    do while w < n_words
+      op = <at..u32>(w * 8) cells
+      ar = <at..u32>(w * 8 + 4) cells
+      spack = <packed..int>(op * 16 + 15) _opfacts
+      do j = 0 to ar - 1
+        otype = (spack <shr> (j * 4)) <and> 15
+        if otype = 1 then do
+          val = <at..i64>((w + j + 1) * 8) cells
+          if val = n_insns then has_exit_lbl = 1
+          else if val >= 0 & val < n_insns then <packed..int>(val) has_lbl = 1
+        end
+      end
+      w = w + ar + 1; idx = idx + 1
+    end
+
+    out_len = 0
+    out_len = buf_append_str(out, out_len, '/* RXI1 Witness: arity=' || dec.arity() || ' max_formal=' || dec.max_formal() || ' has_result=' || dec.has_result() || ' ctx_mode=' || dec.ctx_mode() || ' temp_locals=' || dec.temp_locals() || ' insns=' || n_insns || ' flags=' || dec.flags() || ' sig_mask=' || dec.signal_protect_mask() || ' formal_wmask=' || dec.formal_write_mask() || ' */' || d2c(10))
+    out_len = buf_append_str(out, out_len, proc_name || '() .locals=' || max(1, dec.temp_locals()) || d2c(10))
+
+    w = 0; idx = 0
+    do while w < n_words
+      if (<packed..int>(idx) has_lbl) <> 0 then do
+        out_len = buf_append_str(out, out_len, 'l' || idx || ':' || d2c(10))
+      end
+      op = <at..u32>(w * 8) cells
+      ar = <at..u32>(w * 8 + 4) cells
+      spack = <packed..int>(op * 16 + 15) _opfacts
+      out_len = buf_append_str(out, out_len, '   ' || _mnemonics[op + 1])
+      do j = 0 to ar - 1
+        if j = 0 then out_len = buf_append_str(out, out_len, ' ')
+        else out_len = buf_append_str(out, out_len, ',')
+        otype = (spack <shr> (j * 4)) <and> 15
+        val = <at..i64>((w + j + 1) * 8) cells
+        op_text = format_operand_rxas(reference dec, otype, val, '', 0, 0, empty_args)
+        out_len = buf_append_str(out, out_len, op_text)
+      end
+      out_len = buf_append_str(out, out_len, d2c(10))
+      w = w + ar + 1; idx = idx + 1
+    end
+    if has_exit_lbl then out_len = buf_append_str(out, out_len, 'exit:' || d2c(10))
+    if dec.has_result() then out_len = buf_append_str(out, out_len, '   ret r' || (dec.temp_locals() - 1) || d2c(10))
+    else out_len = buf_append_str(out, out_len, '   ret' || d2c(10))
+    assembler bresize out,out_len
+    return out as .string
+
+  /** Splice an RXI1 binary capsule directly into a caller RXAS procedure body.
+   * Remaps capsule locals r0..r(temp_locals-1) to r(local_base)..r(local_base+temp_locals-1),
+   * binds formals a1..aN to actual_regs[1..N], emits CTX_SAVE_RESTORE around the block
+   * if ctx_mode == 2, and copies the staged result rRetTmp into result_reg if non-empty.
+   * @param blob encoded RXI1 binary capsule
+   * @param site_prefix unique label prefix for this call site (e.g. 'inl1')
+   * @param local_base first scratch register in the caller frame reserved for this splice
+   * @param result_reg caller destination register (e.g. 'r2'), or '' to discard result
+   * @param actual_regs 1-based array of caller register names for formals a1..aN
+   * @return spliced RXAS block ready for assembly inside the caller procedure
+   */
+  render_spliced_rxas: method = .string
+    arg blob = .binary, site_prefix = 'inl0', local_base = 0, result_reg = '', actual_regs = .string[]
+    dec = .decoded_capsule; cells = .binary; n_insns = .int; n_words = .int
+    has_lbl = .binary; has_exit_lbl = .int; w = .int; idx = .int; op = .int; ar = .int
+    spack = .int; j = .int; otype = .int; val = .int; pfx = .string
+    out = .binary; out_len = .int; op_text = .string
+    ctx_save_base = .int; nmask = .int
+    dec = decode_capsule(blob)
+    if dec.error() <> '' then return '/* ' || dec.error() || ' */'
+    cells = dec.cells()
+    n_insns = dec.insn_count()
+    n_words = dec.cell_words()
+    pfx = site_prefix || '_'
+    call buf_ensure_cap has_lbl, (n_insns + 2) * 8
+    do idx = 0 to n_insns
+      <packed..int>(idx) has_lbl = 0
+    end
+    has_exit_lbl = 0
+    w = 0; idx = 0
+    do while w < n_words
+      op = <at..u32>(w * 8) cells
+      ar = <at..u32>(w * 8 + 4) cells
+      spack = <packed..int>(op * 16 + 15) _opfacts
+      do j = 0 to ar - 1
+        otype = (spack <shr> (j * 4)) <and> 15
+        if otype = 1 then do
+          val = <at..i64>((w + j + 1) * 8) cells
+          if val = n_insns then has_exit_lbl = 1
+          else if val >= 0 & val < n_insns then <packed..int>(val) has_lbl = 1
+        end
+      end
+      w = w + ar + 1; idx = idx + 1
+    end
+
+    out_len = 0
+    ctx_save_base = local_base + dec.temp_locals() + 1
+    nmask = dec.numeric_write_mask()
+    if dec.ctx_mode() = 2 & nmask <> 0 then do
+      if (nmask <and> 1) <> 0 then out_len = buf_append_str(out, out_len, '   getnumdgts r' || ctx_save_base || d2c(10))
+      if (nmask <and> 2) <> 0 then out_len = buf_append_str(out, out_len, '   getnumfuz r' || (ctx_save_base + 1) || d2c(10))
+      if (nmask <and> 4) <> 0 then out_len = buf_append_str(out, out_len, '   getnumfrm r' || (ctx_save_base + 2) || d2c(10))
+      if (nmask <and> 8) <> 0 then out_len = buf_append_str(out, out_len, '   getnumcas r' || (ctx_save_base + 3) || d2c(10))
+      if (nmask <and> 16) <> 0 then out_len = buf_append_str(out, out_len, '   getnumstd r' || (ctx_save_base + 4) || d2c(10))
+    end
+    if (dec.flags() <and> 1) <> 0 then do
+      out_len = buf_append_str(out, out_len, '   load r' || (local_base + dec.temp_locals()) || ',' || actual_regs[0] || d2c(10))
+    end
+
+    w = 0; idx = 0
+    do while w < n_words
+      if (<packed..int>(idx) has_lbl) <> 0 then do
+        out_len = buf_append_str(out, out_len, pfx || 'l' || idx || ':' || d2c(10))
+      end
+      op = <at..u32>(w * 8) cells
+      ar = <at..u32>(w * 8 + 4) cells
+      spack = <packed..int>(op * 16 + 15) _opfacts
+      /* Elide default numsci 18,1,1 when splicing into standard numsci 18,1,1 caller. */
+      if dec.ctx_mode() = 1 & op = 193 & (<at..i64>((w + 1) * 8) cells) = 18 & (<at..i64>((w + 2) * 8) cells) = 1 & (<at..i64>((w + 3) * 8) cells) = 1 then do
+        w = w + ar + 1; idx = idx + 1; iterate
+      end
+      out_len = buf_append_str(out, out_len, '   ' || _mnemonics[op + 1])
+      do j = 0 to ar - 1
+        if j = 0 then out_len = buf_append_str(out, out_len, ' ')
+        else out_len = buf_append_str(out, out_len, ',')
+        otype = (spack <shr> (j * 4)) <and> 15
+        val = <at..i64>((w + j + 1) * 8) cells
+        op_text = format_operand_rxas(reference dec, otype, val, pfx, 1, local_base, actual_regs)
+        out_len = buf_append_str(out, out_len, op_text)
+      end
+      out_len = buf_append_str(out, out_len, d2c(10))
+      w = w + ar + 1; idx = idx + 1
+    end
+    if has_exit_lbl then out_len = buf_append_str(out, out_len, pfx || 'exit:' || d2c(10))
+    if dec.ctx_mode() = 2 & nmask <> 0 then do
+      if (nmask <and> 1) <> 0 then out_len = buf_append_str(out, out_len, '   setnumdgts r' || ctx_save_base || d2c(10))
+      if (nmask <and> 2) <> 0 then out_len = buf_append_str(out, out_len, '   setnumfuz r' || (ctx_save_base + 1) || d2c(10))
+      if (nmask <and> 4) <> 0 then out_len = buf_append_str(out, out_len, '   setnumfrm r' || (ctx_save_base + 2) || d2c(10))
+      if (nmask <and> 8) <> 0 then out_len = buf_append_str(out, out_len, '   setnumcas r' || (ctx_save_base + 3) || d2c(10))
+      if (nmask <and> 16) <> 0 then out_len = buf_append_str(out, out_len, '   setnumstd r' || (ctx_save_base + 4) || d2c(10))
+    end
+    if dec.has_result() & result_reg \== '' then do
+      out_len = buf_append_str(out, out_len, '   copy ' || result_reg || ',r' || (local_base + dec.temp_locals() - 1) || d2c(10))
+    end
+    assembler bresize out,out_len
+    return out as .string

@@ -48,7 +48,51 @@ requires the exact candidate's default build, ordinary QA and install to work
 with `research/` absent. Existing production code and research proofs are the
 starting point for these open release gates.
 
+## Release 1 RXI1 inlining
+
+Adrian’s 10 December 2026 decision assigns three stages to the pure-Rexx
+toolchain. The [Release 1 RXI1 inlining contract](doc/inlining.md#release-1-rxi1-inlining-contract)
+owns capsule eligibility, the binary seal and the semantic duties.
+
+1. B, G and C use the shared LLIR v2 [`llirinline`](lib/rxfnsl/analysis/llirinline.crexx)
+   for in-module calls. Frontends supply call meaning through LLIR. There are
+   zero frontend-specific inlining templates.
+2. Optimising `rxas` alone seals eligible procedures after intra-procedural
+   optimisation. It writes a compact binary RXI1 capsule in RXBIN 008
+   `META_INLINE` tag 16, with the build catalogue’s ISA digest. The default
+   maximum is 28 instructions.
+3. Pure-Rexx `rxlink` checks the selected cross-module callee's RXI1 magic,
+   `isa_digest_u32` and site eligibility in O(1). It splices eligible sites
+   in one batch, then invokes shared `rxas` cleanup once per modified caller.
+   Ordinary call resolution covers sites without a usable capsule. The
+   callable procedure remains available.
+
+**Acceptance.** All six Release 1 criteria are open. The qualified LP1 and
+native RXIR research cases retain their original scope.
+
+| Criterion | Pass condition and check |
+|---|---|
+| **RXI1-AC01 — producer** | Seal in O(I) for I input instructions. Check admitted and retained handwritten bodies, the default 28/29 boundary, ISA digest, dead `numsci` elimination and `sigbr`/`sigcatch` normalisation preserving the handler’s `stack_marker`. Count visits and copied bytes over a size ladder. |
+| **RXI1-AC02 — linker and cleanup** | Batch splice and clean up in linear work over input and emitted instructions. Check constant `brflags`/branch folding and reachability, single-use argument-marshaling copy and dead-`null` elimination, local-borrow-ref, and linear-scan local register compaction. Use repeated non-overlapping calls to check that `.locals` follows simultaneous live demand and does not grow monotonically per splice. Check the retained call for an absent or mismatched seal and verify that unmodified callers bypass cleanup. |
+| **RXI1-AC03 — semantics** | Apply the contract’s five accepted SHRUGs and preserve all six observable duties. Compare off/on execution with `diff_oracle` and check admitted rewrites with `rxas_smt`. UNKNOWN leaves the SMT obligation open. Independently author and review handwritten RXAS witnesses for expansions, observable side effects and causal retained-call cases. See the [oracle guide](tools/opt_verify/README.md). |
+| **RXI1-AC04 — generated program** | Show an inlining off/on speedup independently on `rxvm` and on standalone `rxforge` executables. Match inputs, settings and checked outputs within each engine. Require zero regression on the Richards and CD controls from POSTPERF-05 and report their results individually. |
+| **RXI1-AC05 — build cost** | On matched profiling-off Release build workloads, keep elapsed-time scaling α ≤ 1.15 and pure-Rexx cost ≤ 10× genuinely comparable C work. Measure completed adjacent sizes with the same validation, optimisation and output duties. Include preparation and report build cost separately from AC04 execution. |
+| **RXI1-AC06 — exposed arguments and delivery** | Extend shared `llirinline` to map an `arg expose` formal to the caller’s slot. Witness mutation through aliased actuals and preserve ordinary by-value behaviour. Verify B/G/C use the shared owner, promote it and the RXI1 toolchain outside `research/`, and check the default build, ordinary QA and install with `research/` absent. |
+
+**Implementation sequence.** Steps share the same handwritten expectations
+across the assembler, linker and execution checks.
+
+| Step | Work, dependency and gate |
+|---|---|
+| **RXI1-STEP01 — PoC-1 producer** | **Done (PoC-1 verified).** Implemented pure-Rexx producer sealing and normalisation in `lib/rxfnsl/rxas/llrxi1capsule.crexx` and `tools/rxi1_poc/` (`max(ticks_alpha) = 1.0280 <= 1.15` over `N = 64..1024`, `14.3×` matched binary reduction vs legacy `I6`, and `rxbvm` execution witnesses for `sigbr`, `SIGNAL_BLOCK`, `CTX_SAVE_RESTORE`, `refexpire` and implicit-register/multi-`ret` normalisation). The planned [`rxopsignals.h`](../../../binutils/include/rxopsignals.h) reclassification (`STRPOS`, `FNDBLNK`, `FNDNBLNK` from `RXSC_UNKNOWN` to `RXSC_STATIC(UNICODE_ERROR, DEP_NONE)`, keeping the real Unicode error observable) remains queued for the native `binutils` promotion slice. |
+| **RXI1-STEP02 — batch splicer and cleanup** | **Todo after STEP01.** Implement pure-Rexx capsule consumption, one-pass batch splicing and the shared cleanup on changed callers (including compactor `unlink`-before-reuse for capsule-private `attrlink` temporaries across signaling ops so OOP accessors like `StringArrayList.get`/`set`/`prepend` inline safely, plus `28` vs `32` cap comparison for 31-op `arrayinsert`). Qualify AC02 and the producer-to-linker semantics in AC03. |
+| **RXI1-STEP03 — matched benchmarks** | **Todo after STEP02.** Freeze the semantically qualified inputs, compare off/on for each engine and apply the Richards/CD regression gate (AC04). Measure pure-Rexx build scaling and comparable C cost (AC05). |
+| **RXI1-STEP04 — shared LLIR and promotion** | **Todo after STEP03.** Qualify shared `arg expose` slot aliasing, review the production promotion and exercise the installed tools through a representative consumer. Close AC06 against the release packaging gate. |
+
 ## Current continuation point
+
+The RXI1 producer PoC is the current inlining increment. The controls below
+qualify earlier work and remain available for their stated cohorts.
 
 For Release 1, resume from the verified controls below. Before selecting a
 pass, reconcile the current Rexx owner and its imports, apply the scaling

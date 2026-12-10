@@ -1,0 +1,667 @@
+/* cREXX License (MIT). PoC-1 (RXI1-STEP01) Verification, Witness & Scaling Runner. */
+options levelb
+import rxfnsb
+import llrxi1capsule
+
+main: procedure = .int
+  arg argv = .string[]
+  mode = .string
+  if argv[0] < 2 then return usage()
+  mode = argv[1]
+  if mode == '--corpus' then return run_corpus(argv[2])
+  if mode == '--fixtures' then do
+    if argv[0] < 3 then return usage()
+    return run_fixtures(argv[2], argv[3])
+  end
+  if mode == '--gen-scale' then return gen_scale_ladders(argv[2])
+  if mode == '--run-scale' then return run_scale_probe(argv[2])
+  return usage()
+
+usage: procedure = .int
+  say 'Usage:'
+  say '  rxi1_poc --corpus <cmake_build_dir>'
+  say '  rxi1_poc --fixtures <fixtures_dir> <scratch_dir>'
+  say '  rxi1_poc --gen-scale <scratch_dir>'
+  say '  rxi1_poc --run-scale <scratch_dir>'
+  return 2
+
+/** Binary-squaring IEEE-754 log2(x) accurate to ~1e-12 without external math plugins. */
+log2_float: procedure = .float
+  arg x = .float
+  res = .float; frac = .float; bit = .int
+  if x <= 0.0 then return 0.0
+  res = 0.0
+  do while x >= 2.0
+    x = x / 2.0
+    res = res + 1.0
+  end
+  do while x < 1.0
+    x = x * 2.0
+    res = res - 1.0
+  end
+  frac = 0.5
+  do bit = 1 to 40
+    x = x * x
+    if x >= 2.0 then do
+      x = x / 2.0
+      res = res + frac
+    end
+    frac = frac * 0.5
+  end
+  return res
+
+/** Format a floating-point value to 4 decimal places. */
+fmt_f4: procedure = .string
+  arg v = .float
+  neg = .string; ftmp = .float; fone = .float; scaled = .int; whole = .int; rem = .int; rstr = .string
+  neg = ''
+  if v < 0.0 then do; neg = '-'; v = -v; end
+  ftmp = (v * 10000.0) + 0.5
+  fone = 1.0
+  assembler fidiv ftmp,ftmp,fone
+  scaled = ftmp as .int
+  whole = scaled <idiv> 10000
+  rem = scaled <mod> 10000
+  rstr = rem as .string
+  do while length(rstr) < 4
+    rstr = '0' || rstr
+  end
+  return neg || (whole as .string) || '.' || rstr
+
+/** Capacity-managed O(N) text builder for RXAS generation. */
+sb_append: procedure = .int
+  arg expose buf = .binary, cur_len = .int, text = .string
+  chunk = .binary; add_len = .int; needed = .int; cap = .int; new_cap = .int
+  chunk = text as .binary
+  add_len = <blen>(chunk)
+  if add_len = 0 then return cur_len
+  needed = cur_len + add_len
+  cap = <blen>(buf)
+  if needed > cap then do
+    new_cap = cap
+    if new_cap < 256 then new_cap = 256
+    do while new_cap < needed
+      new_cap = new_cap * 2
+    end
+    assembler bresize buf,new_cap
+  end
+  assembler bupdate buf,cur_len,chunk
+  return needed
+
+/** Normalize LF/CRLF line endings for deterministic witness comparison. */
+normalize_newlines: procedure = .string
+  arg text = .string
+  raw = .binary; n = .int; out = .binary; out_len = .int; i = .int; c = .int; ch = .binary
+  n1 = .int
+  raw = text as .binary
+  n = <blen>(raw)
+  out_len = 0
+  n1 = 1
+  assembler bresize ch,n1
+  do i = 0 to n - 1
+    c = <at..u8>(i) raw
+    if c = 13 then iterate
+    <at..u8>(0) ch = c
+    if out_len + 1 > (<blen>(out)) then do
+      n1 = (<blen>(out)) * 2
+      if n1 < 128 then n1 = 128
+      assembler bresize out,n1
+    end
+    assembler bupdate out,out_len,ch
+    out_len = out_len + 1
+  end
+  do while out_len > 0
+    c = <at..u8>(out_len - 1) out
+    if c = 10 | c = 32 | c = 9 then out_len = out_len - 1
+    else leave
+  end
+  assembler bresize out,out_len
+  return out as .string
+
+/** Verify round-trip binary decode integrity on an eligible proc_summary. */
+verify_roundtrip: procedure = .int
+  arg svc_ref = reference .llrxi1capsule..service, ps_ref = reference .llrxi1capsule..proc_summary, label = .string
+  svc = .llrxi1capsule..service; ps = .llrxi1capsule..proc_summary; dec = .llrxi1capsule..decoded_capsule
+  svc = dereference svc_ref
+  ps = dereference ps_ref
+  dec = svc.decode_capsule(ps.capsule())
+  if dec.error() \== '' then do
+    say 'FAIL [' || label || ']: decode_capsule failed: ' || dec.error()
+    return 0
+  end
+  if dec.arity() <> ps.arity() | dec.max_formal() <> ps.max_formal() | dec.has_result() <> ps.has_result() | dec.ctx_mode() <> ps.ctx_mode() | dec.temp_locals() <> ps.temp_locals() | dec.insn_count() <> ps.insn_count() | dec.flags() <> ps.flags() | dec.signal_protect_mask() <> ps.signal_protect_mask() | dec.formal_write_mask() <> ps.formal_write_mask() then do
+    say 'FAIL [' || label || ']: RXI1 header round-trip mismatch'
+    return 0
+  end
+  return 1
+
+/** 1. Real Corpus Verification & RXI1 vs Legacy I6 Size Benchmark. */
+run_corpus: procedure = .int
+  arg build_dir = .string
+  svc = .llrxi1capsule..service
+  paths = .string[]; labels = .string[]
+  idx = .int; p = .int; img = .binary; res = .llrxi1capsule..module_result
+  ps = .llrxi1capsule..proc_summary; pname = .string; ratio_s = .string
+  failures = .int; tot_procs = .int; tot_elig = .int; tot_rxi1 = .int; tot_i6 = .int
+  matched_rxi1 = .int; matched_i6 = .int; sal_elig = .int; addr_elig = .int
+  rat = .float
+
+  svc = .llrxi1capsule..service()
+  paths[1] = build_dir || '/lib/rxfnsb/rexx/length.rxbin'; labels[1] = 'length'
+  paths[2] = build_dir || '/lib/rxfnsb/rexx/c2d.rxbin'; labels[2] = 'c2d'
+  paths[3] = build_dir || '/lib/rxfnsb/rexx/pos.rxbin'; labels[3] = 'pos'
+  paths[4] = build_dir || '/lib/rxfnsb/rexx/max.rxbin'; labels[4] = 'max'
+  paths[5] = build_dir || '/lib/rxfnsb/rexx/arrayinsert.rxbin'; labels[5] = 'arrayinsert'
+  paths[6] = build_dir || '/lib/rxfnsb/rexx/value.rxbin'; labels[6] = 'value'
+  paths[7] = build_dir || '/lib/rxfnsb/rexx/symbol.rxbin'; labels[7] = 'symbol'
+  paths[8] = build_dir || '/lib/rxfnsb/rexx/sourceinfo.rxbin'; labels[8] = 'sourceinfo'
+  paths[9] = build_dir || '/lib/rxfnsb/rexx/strip.rxbin'; labels[9] = 'strip'
+  paths[10] = build_dir || '/lib/rxfnsb/rexx/_address.rxbin'; labels[10] = '_address'
+  paths[11] = build_dir || '/lib/classlib/members/StringArrayList/StringArrayList.rxbin'; labels[11] = 'StringArrayList'
+
+  failures = 0; tot_procs = 0; tot_elig = 0; tot_rxi1 = 0; tot_i6 = 0
+  matched_rxi1 = 0; matched_i6 = 0; sal_elig = 0; addr_elig = 0
+
+  say '=== PoC-1 Real Corpus Analysis (max_insns = 28) ==='
+  say left('Module', 16) || ' | ' || left('Procedure', 36) || ' | ' || left('Status', 28) || ' | ' || left('Insns', 9) || ' | ' || left('Ctx/Strp', 8) || ' | ' || left('Flags/FW', 9) || ' | ' || right('RXI1(B)', 8) || ' | ' || right('I6(B)', 8) || ' | ' || right('I6/RXI1', 8)
+  say copies('-', 154)
+
+  do idx = 1 to 11
+    img = readbinary(paths[idx])
+    res = svc.analyze_rxbin(img, 28)
+    if res.error() \== '' then do
+      say 'FAIL [' || labels[idx] || ']: ' || res.error()
+      failures = failures + 1
+      iterate
+    end
+    do p = 1 to res.proc_count()
+      ps = res.proc(p)
+      tot_procs = tot_procs + 1
+      pname = ps.export_name()
+      if pname == '' then pname = ps.name()
+      tot_i6 = tot_i6 + ps.legacy_i6_bytes()
+      ratio_s = '-'
+      if ps.eligible() then do
+        tot_elig = tot_elig + 1
+        tot_rxi1 = tot_rxi1 + ps.capsule_bytes()
+        if verify_roundtrip(reference svc, reference ps, pname) = 0 then failures = failures + 1
+        if ps.legacy_i6_bytes() > 0 then do
+          matched_rxi1 = matched_rxi1 + ps.capsule_bytes()
+          matched_i6 = matched_i6 + ps.legacy_i6_bytes()
+          rat = (ps.legacy_i6_bytes() as .float) / (ps.capsule_bytes() as .float)
+          ratio_s = fmt_f4(rat) || 'x'
+        end
+      end
+      if idx <= 9 | idx = 11 | ps.eligible() then do
+        say left(labels[idx], 16) || ' | ' || left(pname, 36) || ' | ' || left(ps.reject_reason(), 28) || ' | ' || right(ps.raw_insn_count(), 3) || '->' || left(ps.insn_count(), 4) || ' | ' || 'c' || ps.ctx_mode() || '/s' || ps.numsci_stripped() || '    | ' || right(ps.flags(), 3) || '/' || left(ps.formal_write_mask(), 5) || ' | ' || right(ps.capsule_bytes(), 8) || ' | ' || right(ps.legacy_i6_bytes(), 8) || ' | ' || right(ratio_s, 8)
+      end
+    end
+
+    /* Module-specific contract assertions! */
+    if labels[idx] == 'length' then do
+      ps = res.find_proc('rxfnsb.length')
+      if ps.eligible() <> 1 | ps.ctx_mode() <> 0 | ps.numsci_stripped() <> 1 | ps.insn_count() <> 3 then do
+        say 'FAIL [rxfnsb.length]: unexpected summary'; failures = failures + 1
+      end
+      say ''
+      say '--- Representative Standalone RXAS Witness: rxfnsb.length ---'
+      say svc.render_witness_rxas(ps.capsule(), 'length_witness')
+    end
+    else if labels[idx] == 'c2d' then do
+      ps = res.find_proc('rxfnsb.c2d')
+      if ps.eligible() <> 1 | ps.ctx_mode() <> 0 | ps.numsci_stripped() <> 1 then do
+        say 'FAIL [rxfnsb.c2d]: expected eligible with dead numsci stripped'; failures = failures + 1
+      end
+    end
+    else if labels[idx] == 'arrayinsert' then do
+      ps = res.find_proc('rxfnsb.arrayinsert')
+      /* Raw arrayinsert.rxbin has 31 physical RXAS instructions (31 > default 28 cap -> REJECT_SIZE_CAP),
+       * with dead numsci stripped (ctx_mode=0) and formal_write_mask=9 (a1 & a4 bits set).
+       * Also verify capsule emission at max_insns=32 where all 31 normalized instructions fit! */
+      if ps.ctx_mode() <> 0 | ps.numsci_stripped() <> 1 | (ps.formal_write_mask() <and> 1) = 0 then do
+        say 'FAIL [rxfnsb.arrayinsert@28]: expected ctx_mode=0, stripped=1, formal_write_mask a1 bit set'; failures = failures + 1
+      end
+      res = svc.analyze_rxbin(img, 32)
+      ps = res.find_proc('rxfnsb.arrayinsert')
+      if ps.eligible() <> 1 | ps.ctx_mode() <> 0 | ps.numsci_stripped() <> 1 | (ps.formal_write_mask() <and> 1) = 0 | verify_roundtrip(reference svc, reference ps, 'rxfnsb.arrayinsert@32') = 0 then do
+        say 'FAIL [rxfnsb.arrayinsert@32]: expected eligible capsule at max_insns=32'; failures = failures + 1
+      end
+      else do
+        say left('arrayinsert@32', 16) || ' | ' || left('rxfnsb.arrayinsert (max_insns=32)', 36) || ' | ' || left(ps.reject_reason(), 28) || ' | ' || right(ps.raw_insn_count(), 3) || '->' || left(ps.insn_count(), 4) || ' | ' || 'c' || ps.ctx_mode() || '/s' || ps.numsci_stripped() || '    | ' || right(ps.flags(), 3) || '/' || left(ps.formal_write_mask(), 5) || ' | ' || right(ps.capsule_bytes(), 8) || ' | ' || right(ps.legacy_i6_bytes(), 8) || ' | ' || right('-', 8)
+      end
+    end
+    else if labels[idx] == 'pos' then do
+      ps = res.find_proc('rxfnsb.pos')
+      if ps.eligible() <> 1 | ps.ctx_mode() <> 1 | ps.numeric_write_mask() <> 31 then do
+        say 'FAIL [rxfnsb.pos]: expected eligible with ctx_mode=1 (CTX_DEFAULT_NUMSCI_18)'; failures = failures + 1
+      end
+    end
+    else if labels[idx] == 'max' then do
+      ps = res.find_proc('rxfnsb.max')
+      /* True RXAS 1.0 contract: max sets setnumfuz/setnumcas/setnumstd with signaling decimal ops
+       * (REJECT_NUMERIC_UNWIND), and also executes signaling dgt while r5 holds linkarg. */
+      if ps.eligible() <> 0 | ps.reject_reason() \== 'REJECT_NUMERIC_UNWIND' then do
+        say 'FAIL [rxfnsb.max]: expected deterministic REJECT_NUMERIC_UNWIND, got ' || ps.reject_reason(); failures = failures + 1
+      end
+    end
+    else if labels[idx] == 'value' then do
+      ps = res.find_proc('rxfnsb.value')
+      if ps.eligible() <> 0 | ps.reject_reason() \== 'REJECT_REFLECT' then do
+        say 'FAIL [rxfnsb.value]: expected REJECT_REFLECT, got ' || ps.reject_reason(); failures = failures + 1
+      end
+    end
+    else if labels[idx] == 'symbol' then do
+      ps = res.find_proc('rxfnsb.symbol')
+      if ps.eligible() <> 0 | ps.reject_reason() \== 'REJECT_REFLECT' then do
+        say 'FAIL [rxfnsb.symbol]: expected REJECT_REFLECT, got ' || ps.reject_reason(); failures = failures + 1
+      end
+    end
+    else if labels[idx] == 'sourceinfo' then do
+      ps = res.find_proc('rxfnsb.sourceinfo')
+      if ps.eligible() <> 0 | ps.reject_reason() \== 'REJECT_REFLECT' then do
+        say 'FAIL [rxfnsb.sourceinfo]: expected REJECT_REFLECT, got ' || ps.reject_reason(); failures = failures + 1
+      end
+    end
+    else if labels[idx] == 'strip' then do
+      ps = res.find_proc('rxfnsb.strip')
+      if ps.eligible() <> 0 | ps.reject_reason() \== 'REJECT_SIZE_CAP' then do
+        say 'FAIL [rxfnsb.strip]: expected REJECT_SIZE_CAP, got ' || ps.reject_reason(); failures = failures + 1
+      end
+    end
+    else if labels[idx] == '_address' then do
+      addr_elig = res.eligible_count()
+      say '[_address summary] total_procs=' || res.proc_count() || ' eligible=' || addr_elig || ' globals=' || res.globals() || ' has_init=' || res.has_initializer()
+    end
+    else if labels[idx] == 'StringArrayList' then do
+      sal_elig = res.eligible_count()
+      say '[StringArrayList summary] total_procs=' || res.proc_count() || ' eligible=' || sal_elig
+      if sal_elig <> 4 then do
+        say 'FAIL [StringArrayList]: expected 4 eligible methods (factory, init, size, isempty), got ' || sal_elig; failures = failures + 1
+      end
+    end
+  end
+
+  say copies('-', 154)
+  rat = 0.0
+  if matched_rxi1 > 0 then rat = (matched_i6 as .float) / (matched_rxi1 as .float)
+  say 'CORPUS TOTALS: procedures=' || tot_procs || ' eligible=' || tot_elig || ' total_rxi1_bytes=' || tot_rxi1 || ' total_legacy_i6_bytes=' || tot_i6
+  say 'MATCHED CAPSULES (procedures having both I6 and RXI1): rxi1_bytes=' || matched_rxi1 || ' vs legacy_i6_bytes=' || matched_i6 || ' (' || fmt_f4(rat) || 'x smaller!)'
+  if failures > 0 then do
+    say 'CORPUS VERIFICATION FAILED (' || failures || ' failures)'
+    return 1
+  end
+  say 'CORPUS VERIFICATION PASSED'
+  return 0
+
+/** 2. Synthetic sigbr / SIGNAL_BLOCK / Edge-Case Tests & Spliced Harness Generation. */
+run_fixtures: procedure = .int
+  arg fixtures_dir = .string, scratch_dir = .string
+  svc = .llrxi1capsule..service
+  img = .binary; res = .llrxi1capsule..module_result; ps = .llrxi1capsule..proc_summary
+  dec = .llrxi1capsule..decoded_capsule; cells = .binary
+  failures = .int; nl = .string
+  actual_regs = .string[]; s1 = .string; s2 = .string; s3 = .string; harness = .string
+  w = .int; op = .int; ar = .int; push_cnt = .int; pop_cnt = .int
+  actual_w = .string; expected_w = .string
+
+  svc = .llrxi1capsule..service()
+  failures = 0
+  nl = d2c(10)
+
+  /* (a) Unbracketed sigbr helper: safe_parse_div */
+  img = readbinary(scratch_dir || '/unbracketed_sigbr.rxbin')
+  res = svc.analyze_rxbin(img, 28)
+  ps = res.find_proc('poc.safe_parse_div')
+  if ps.eligible() <> 1 | ps.numsci_stripped() <> 1 | ps.signal_protect_mask() <> (1 <shl> 6) then do
+    say 'FAIL [unbracketed_sigbr]: expected eligible=1, stripped=1, signal_protect_mask=64 (CONVERSION_ERROR), got elig=' || ps.eligible() || ' mask=' || ps.signal_protect_mask()
+    failures = failures + 1
+  end
+  else do
+    say 'PASS [unbracketed_sigbr analysis]: eligible=1 stripped=1 signal_protect_mask=' || ps.signal_protect_mask() || ' capsule_bytes=' || ps.capsule_bytes()
+    say svc.render_witness_rxas(ps.capsule(), 'safe_parse_div_witness')
+    /* Generate caller harness splicing safe_parse_div at 3 call sites!
+     * Caller owns r0..r9; splice scratch starts at local_base = 10 (r10..r15).
+     */
+    actual_regs[1] = 'r1'; actual_regs[2] = 'r2'
+    s1 = svc.render_spliced_rxas(ps.capsule(), 'site1', 10, 'r3', actual_regs)
+    s2 = svc.render_spliced_rxas(ps.capsule(), 'site2', 10, 'r4', actual_regs)
+    s3 = svc.render_spliced_rxas(ps.capsule(), 'site3', 10, 'r5', actual_regs)
+    harness = '.globals=0' || nl || 'main() .locals=18' || nl
+    harness = harness || '   numsci 18,1,1' || nl
+    /* Outer caller handlers for Test (i) (structured multi-handler block: push all, then catch) */
+    harness = harness || '   sigpush "CONVERSION_ERROR"' || nl
+    harness = harness || '   sigpush "DIVISION_BY_ZERO"' || nl
+    harness = harness || '   sigcatch outer_conv1,r6,"CONVERSION_ERROR"' || nl
+    harness = harness || '   sigcatch outer_div1,r7,"DIVISION_BY_ZERO"' || nl
+    /* Site 1: normal "120" / 3 == 40 */
+    harness = harness || '   load r1,"120"' || nl || '   load r2,3' || nl || s1
+    harness = harness || '   bne fail_s1,r3,40' || nl
+    /* Site 2: "not_an_int" / 3 -> caught by callee bad_conv -> -999 */
+    harness = harness || '   load r1,"not_an_int"' || nl || '   load r2,3' || nl || s2
+    harness = harness || '   bne fail_s2,r4,-999' || nl
+    /* Verify caller outer CONVERSION_ERROR handler STILL works after callee exit! */
+    harness = harness || '   load r8,"trigger_outer_conv1"' || nl
+    harness = harness || '   stoi r8' || nl
+    harness = harness || '   br fail_outer1_missed' || nl
+    harness = harness || 'outer_div1:' || nl
+    harness = harness || '   say "FAIL unexpected outer_div1"' || nl || '   ret 1' || nl
+    harness = harness || 'outer_conv1:' || nl
+    harness = harness || '   sigpop "DIVISION_BY_ZERO"' || nl
+    harness = harness || '   sigpop "CONVERSION_ERROR"' || nl
+    /* Test (ii): DIVISION_BY_ZERO inside callee unwinds callee sigpush via stack_marker,
+     * leaving caller outer CONVERSION_ERROR handler intact! */
+    harness = harness || '   sigpush "CONVERSION_ERROR"' || nl
+    harness = harness || '   sigcatch outer_conv2,r6,"CONVERSION_ERROR"' || nl
+    harness = harness || '   sigpush "DIVISION_BY_ZERO"' || nl
+    harness = harness || '   sigcatch outer_div2,r7,"DIVISION_BY_ZERO"' || nl
+    harness = harness || '   load r1,"100"' || nl || '   load r2,0' || nl || s3
+    harness = harness || '   br fail_div2_missed' || nl
+    harness = harness || 'outer_div2:' || nl
+    harness = harness || '   sigpop "DIVISION_BY_ZERO"' || nl
+    /* Trigger CONVERSION_ERROR now: must hit outer_conv2, NOT dead callee bad_conv! */
+    harness = harness || '   load r9,"trigger_outer_conv2"' || nl
+    harness = harness || '   stoi r9' || nl
+    harness = harness || '   br fail_outer2_missed' || nl
+    harness = harness || 'outer_conv2:' || nl
+    harness = harness || '   sigpop "CONVERSION_ERROR"' || nl
+    harness = harness || '   say "PASS_UNBRACKETED_SIGBR|40|-999|outer_conv1_ok|outer_div2_unwind_conv2_ok"' || nl
+    harness = harness || '   ret 0' || nl
+    harness = harness || 'fail_s1:' || nl || '   say "FAIL site1"' || nl || '   ret 1' || nl
+    harness = harness || 'fail_s2:' || nl || '   say "FAIL site2"' || nl || '   ret 1' || nl
+    harness = harness || 'fail_outer1_missed:' || nl || '   say "FAIL outer1 missed"' || nl || '   ret 1' || nl
+    harness = harness || 'fail_div2_missed:' || nl || '   say "FAIL div2 missed"' || nl || '   ret 1' || nl
+    harness = harness || 'fail_outer2_missed:' || nl || '   say "FAIL outer2 missed"' || nl || '   ret 1' || nl
+    call writebinary(scratch_dir || '/harness_unbracketed_sigbr.rxas', harness as .binary)
+  end
+
+  /* (b) Balanced structured SIGNAL_BLOCK: structured_parse */
+  img = readbinary(scratch_dir || '/balanced_signal_block.rxbin')
+  res = svc.analyze_rxbin(img, 28)
+  ps = res.find_proc('poc.structured_parse')
+  if ps.eligible() <> 1 | ps.numsci_stripped() <> 1 | ps.signal_protect_mask() <> 0 then do
+    say 'FAIL [balanced_signal_block]: expected eligible=1, stripped=1, signal_protect_mask=0, got elig=' || ps.eligible() || ' mask=' || ps.signal_protect_mask()
+    failures = failures + 1
+  end
+  else do
+    dec = svc.decode_capsule(ps.capsule())
+    cells = dec.cells()
+    w = 0; push_cnt = 0; pop_cnt = 0
+    do while w < dec.cell_words()
+      op = <at..u32>(w * 8) cells
+      ar = <at..u32>(w * 8 + 4) cells
+      if op = 311 then push_cnt = push_cnt + 1
+      if op = 312 then pop_cnt = pop_cnt + 1
+      w = w + ar + 1
+    end
+    if push_cnt <> 1 | pop_cnt <> 2 then do
+      say 'FAIL [balanced_signal_block]: expected zero extra sigpush/sigpop (1 push, 2 pops), got push=' || push_cnt || ' pop=' || pop_cnt
+      failures = failures + 1
+    end
+    say 'PASS [balanced_signal_block analysis]: eligible=1 signal_protect_mask=0 (0 extra sigpush/sigpop!) capsule_bytes=' || ps.capsule_bytes()
+    actual_regs[1] = 'r1'; actual_regs[2] = 'r2'
+    s1 = svc.render_spliced_rxas(ps.capsule(), 'blk1', 10, 'r3', actual_regs)
+    s2 = svc.render_spliced_rxas(ps.capsule(), 'blk2', 10, 'r4', actual_regs)
+    harness = '.globals=0' || nl || 'main() .locals=18' || nl
+    harness = harness || '   numsci 18,1,1' || nl
+    harness = harness || '   sigpush "CONVERSION_ERROR"' || nl
+    harness = harness || '   sigcatch outer_c,r6,"CONVERSION_ERROR"' || nl
+    harness = harness || '   load r1,"77"' || nl || '   load r2,-42' || nl || s1
+    harness = harness || '   bne bad_b1,r3,77' || nl
+    harness = harness || '   load r1,"oops"' || nl || '   load r2,-42' || nl || s2
+    harness = harness || '   bne bad_b2,r4,-42' || nl
+    harness = harness || '   load r7,"check_outer"' || nl || '   stoi r7' || nl
+    harness = harness || '   br bad_outer' || nl
+    harness = harness || 'outer_c:' || nl
+    harness = harness || '   sigpop "CONVERSION_ERROR"' || nl
+    harness = harness || '   say "PASS_BALANCED_SIGBLOCK|77|-42|outer_conv_ok"' || nl
+    harness = harness || '   ret 0' || nl
+    harness = harness || 'bad_b1:' || nl || '   say "FAIL blk1"' || nl || '   ret 1' || nl
+    harness = harness || 'bad_b2:' || nl || '   say "FAIL blk2"' || nl || '   ret 1' || nl
+    harness = harness || 'bad_outer:' || nl || '   say "FAIL outer"' || nl || '   ret 1' || nl
+    call writebinary(scratch_dir || '/harness_balanced_sigblock.rxas', harness as .binary)
+  end
+
+  /* (c) Negative cases: ITERATE loop sigpush leak, sighalt "KILL", unmatched sigpop */
+  img = readbinary(scratch_dir || '/negative_signal_cases.rxbin')
+  res = svc.analyze_rxbin(img, 28)
+  ps = res.find_proc('poc.iterate_leak')
+  if ps.eligible() <> 0 | ps.reject_reason() \== 'REJECT_SIGNAL_STACK_UNBALANCED' then do
+    say 'FAIL [iterate_leak]: expected REJECT_SIGNAL_STACK_UNBALANCED, got ' || ps.reject_reason()
+    failures = failures + 1
+  end
+  else say 'PASS [iterate_leak]: deterministically rejected with ' || ps.reject_reason()
+
+  ps = res.find_proc('poc.kill_policy')
+  if ps.eligible() <> 0 | ps.reject_reason() \== 'REJECT_SIGNAL_KILL_OR_INVALID' then do
+    say 'FAIL [kill_policy]: expected REJECT_SIGNAL_KILL_OR_INVALID, got ' || ps.reject_reason()
+    failures = failures + 1
+  end
+  else say 'PASS [kill_policy]: deterministically rejected with ' || ps.reject_reason()
+
+  ps = res.find_proc('poc.unmatched_pop')
+  if ps.eligible() <> 0 | ps.reject_reason() \== 'REJECT_SIGNAL_STACK_UNBALANCED' then do
+    say 'FAIL [unmatched_pop]: expected REJECT_SIGNAL_STACK_UNBALANCED, got ' || ps.reject_reason()
+    failures = failures + 1
+  end
+  else say 'PASS [unmatched_pop]: deterministically rejected with ' || ps.reject_reason()
+
+  /* (d) Implicit inc0/dec1 normalization + multi-ret witness comparison against handwritten oracle */
+  img = readbinary(scratch_dir || '/implicit_norm_multiret.rxbin')
+  res = svc.analyze_rxbin(img, 28)
+  ps = res.find_proc('poc.step_adjust')
+  if ps.eligible() <> 1 | ps.numsci_stripped() <> 1 | ps.temp_locals() <> 3 | ps.insn_count() <> 10 then do
+    say 'FAIL [implicit_norm_multiret]: unexpected summary elig=' || ps.eligible() || ' locals=' || ps.temp_locals() || ' insns=' || ps.insn_count()
+    failures = failures + 1
+  end
+  else do
+    actual_w = svc.render_witness_rxas(ps.capsule(), 'step_adjust_witness')
+    call writebinary(scratch_dir || '/actual_step_adjust_witness.rxas', actual_w as .binary)
+    expected_w = (readbinary(fixtures_dir || '/implicit_norm_multiret.expected.rxas')) as .string
+    if normalize_newlines(actual_w) \== normalize_newlines(expected_w) then do
+      say 'FAIL [implicit_norm_multiret]: witness mismatch vs handwritten target!'
+      say '--- ACTUAL ---'
+      say actual_w
+      say '--- EXPECTED ---'
+      say expected_w
+      failures = failures + 1
+    end
+    else do
+      say 'PASS [implicit_norm_multiret witness]: exact match against handwritten target witness!'
+      actual_regs[1] = 'r1'; actual_regs[2] = 'r2'
+      s1 = svc.render_spliced_rxas(ps.capsule(), 'norm1', 6, 'r3', actual_regs)
+      s2 = svc.render_spliced_rxas(ps.capsule(), 'norm2', 6, 'r4', actual_regs)
+      harness = '.globals=0' || nl || 'main() .locals=12' || nl
+      harness = harness || '   load r1,0' || nl || '   load r2,10' || nl || s1
+      harness = harness || '   bne fail_n1,r3,11' || nl
+      harness = harness || '   load r1,1' || nl || '   load r2,10' || nl || s2
+      harness = harness || '   bne fail_n2,r4,9' || nl
+      harness = harness || '   say "PASS_IMPLICIT_NORM|11|9"' || nl
+      harness = harness || '   ret 0' || nl
+      harness = harness || 'fail_n1:' || nl || '   say "FAIL norm1"' || nl || '   ret 1' || nl
+      harness = harness || 'fail_n2:' || nl || '   say "FAIL norm2"' || nl || '   ret 1' || nl
+      call writebinary(scratch_dir || '/harness_implicit_norm.rxas', harness as .binary)
+    end
+  end
+
+  /* (e) Module-scope flags, CTX_SAVE_RESTORE (ctx_mode=2), and DUTY-REFLIFE refexpire */
+  img = readbinary(scratch_dir || '/duty_edge_cases.rxbin')
+  res = svc.analyze_rxbin(img, 28)
+  if res.globals() <> 1 | res.has_initializer() <> 1 then do
+    say 'FAIL [duty_edge_cases module]: expected globals=1, has_initializer=1'
+    failures = failures + 1
+  end
+  ps = res.find_proc('poc.scoped_caller')
+  /* flags must carry FLAG_USES_GLOBALS(2) | FLAG_MODULE_INIT(4) | FLAG_CALLS_PRIVATE(8) = 14 -> cross_module_eligible == 0! */
+  if ps.eligible() <> 1 | (ps.flags() <and> 14) <> 14 | ps.cross_module_eligible() <> 0 then do
+    say 'FAIL [scoped_caller]: expected intra-module eligible=1, flags&14==14, cross_module_eligible=0, got elig=' || ps.eligible() || ' flags=' || ps.flags()
+    failures = failures + 1
+  end
+  else say 'PASS [scoped_caller]: intra-module eligible=1, cross_module_eligible=0 (flags=' || ps.flags() || ' carries USES_GLOBALS|MODULE_INIT|CALLS_PRIVATE)'
+
+  ps = res.find_proc('poc.short_digits_fmt')
+  if ps.eligible() <> 1 | ps.ctx_mode() <> 2 | ps.numeric_write_mask() <> 31 then do
+    say 'FAIL [short_digits_fmt]: expected eligible=1, ctx_mode=2 (CTX_SAVE_RESTORE), num_wmask=31, got elig=' || ps.eligible() || ' ctx=' || ps.ctx_mode()
+    failures = failures + 1
+  end
+  else do
+    say 'PASS [short_digits_fmt]: eligible=1 ctx_mode=2 (CTX_SAVE_RESTORE) capsule_bytes=' || ps.capsule_bytes()
+    actual_regs[1] = 'r1'
+    s1 = svc.render_spliced_rxas(ps.capsule(), 'ctx1', 6, 'r2', actual_regs)
+    ps = res.find_proc('poc.local_ref_check')
+    if ps.eligible() <> 1 | ps.refexpire_local_mask() <> 1 then do
+      say 'FAIL [local_ref_check]: expected eligible=1, refexpire_local_mask=1, got elig=' || ps.eligible() || ' refmask=' || ps.refexpire_local_mask()
+      failures = failures + 1
+    end
+    else do
+      say 'PASS [local_ref_check]: eligible=1 refexpire_local_mask=1 (refexpire r0 emitted at exit seam)'
+      actual_regs[1] = 'r3'
+      s2 = svc.render_spliced_rxas(ps.capsule(), 'ref1', 16, 'r4', actual_regs)
+      harness = '.globals=0' || nl || 'main() .locals=24' || nl
+      harness = harness || '   numsci 18,1,1' || nl
+      harness = harness || '   load r1,10.0' || nl
+      harness = harness || s1
+      /* Callee ran under numsci 6,1,1 -> 10.0/3.0 formats as "3.33333" (7 chars),
+       * and caller numeric digits MUST be restored to 18 afterwards! */
+      harness = harness || '   getnumdgts r5' || nl
+      harness = harness || '   bne fail_dgts,r5,18' || nl
+      harness = harness || '   bne fail_ref_str_check,r5,18' || nl
+      harness = harness || '   seq r5,r2,"3.33333"' || nl
+      harness = harness || '   brf fail_fmt,r5' || nl
+      harness = harness || '   load r3,42' || nl
+      harness = harness || s2
+      harness = harness || '   bne fail_ref,r4,1' || nl
+      harness = harness || '   say "PASS_DUTY_EDGES|3.33333|digits_restored_18|refvalid_1_expired"' || nl
+      harness = harness || '   ret 0' || nl
+      harness = harness || 'fail_dgts:' || nl || '   say "FAIL digits restore"' || nl || '   ret 1' || nl
+      harness = harness || 'fail_ref_str_check:' || nl || '   say "FAIL str check"' || nl || '   ret 1' || nl
+      harness = harness || 'fail_fmt:' || nl || '   say "FAIL fmt"' || nl || '   ret 1' || nl
+      harness = harness || 'fail_ref:' || nl || '   say "FAIL ref"' || nl || '   ret 1' || nl
+      call writebinary(scratch_dir || '/harness_duty_edges.rxas', harness as .binary)
+    end
+  end
+
+  if failures > 0 then return 1
+  return 0
+
+/** 3a. Generate Intra-Proc and Inter-Proc N in {64,128,256,512,1024} RXAS Ladders. */
+gen_scale_ladders: procedure = .int
+  arg scratch_dir = .string
+  sizes = .int[]; idx = .int; n = .int; buf = .binary; blen_cur = .int; nl = .string
+  i = .int; p = .int; body_ops = .int; out_slice = .binary
+  sizes[1] = 64; sizes[2] = 128; sizes[3] = 256; sizes[4] = 512; sizes[5] = 1024
+  nl = d2c(10)
+
+  do idx = 1 to 5
+    n = sizes[idx]
+    /* Intra-proc: 1 procedure with exactly N instructions (numsci + load + (N-3) iadd/ixor + ret). */
+    blen_cur = 0
+    blen_cur = sb_append(buf, blen_cur, '.globals=0' || nl)
+    blen_cur = sb_append(buf, blen_cur, 'intra_proc() .locals=6 .expose=scale.intra_proc' || nl)
+    blen_cur = sb_append(buf, blen_cur, '   .meta "scale.intra_proc"="b" ".int" intra_proc() "x=.int,y=.int"' || nl)
+    blen_cur = sb_append(buf, blen_cur, '   numsci 18,1,1' || nl)
+    blen_cur = sb_append(buf, blen_cur, '   icopy r0,a1' || nl)
+    blen_cur = sb_append(buf, blen_cur, '   icopy r1,a2' || nl)
+    body_ops = n - 4
+    do i = 1 to body_ops
+      if (i <mod> 2) = 1 then blen_cur = sb_append(buf, blen_cur, '   iadd r0,r0,1' || nl)
+      else blen_cur = sb_append(buf, blen_cur, '   ixor r0,r0,r1' || nl)
+    end
+    blen_cur = sb_append(buf, blen_cur, '   ret r0' || nl)
+    out_slice = <at..binary>(0, blen_cur) buf
+    call writebinary(scratch_dir || '/scale_intra_' || n || '.rxas', out_slice)
+
+    /* Inter-proc: N distinct 10-instruction procedures in 1 module. */
+    blen_cur = 0
+    blen_cur = sb_append(buf, blen_cur, '.globals=0' || nl)
+    do p = 1 to n
+      blen_cur = sb_append(buf, blen_cur, 'p' || p || '() .locals=4 .expose=scale.p' || p || nl)
+      blen_cur = sb_append(buf, blen_cur, '   .meta "scale.p' || p || '"="b" ".int" p' || p || '() "x=.int,y=.int"' || nl)
+      blen_cur = sb_append(buf, blen_cur, '   numsci 18,1,1' || nl)
+      blen_cur = sb_append(buf, blen_cur, '   icopy r0,a1' || nl)
+      blen_cur = sb_append(buf, blen_cur, '   icopy r1,a2' || nl)
+      blen_cur = sb_append(buf, blen_cur, '   iadd r2,r0,r1' || nl)
+      blen_cur = sb_append(buf, blen_cur, '   ixor r2,r2,' || (p <mod> 127) || nl)
+      blen_cur = sb_append(buf, blen_cur, '   ilt r3,r2,0' || nl)
+      blen_cur = sb_append(buf, blen_cur, '   brf l_ok_' || p || ',r3' || nl)
+      blen_cur = sb_append(buf, blen_cur, '   ret 0' || nl)
+      blen_cur = sb_append(buf, blen_cur, 'l_ok_' || p || ':' || nl)
+      blen_cur = sb_append(buf, blen_cur, '   ret r2' || nl)
+    end
+    out_slice = <at..binary>(0, blen_cur) buf
+    call writebinary(scratch_dir || '/scale_inter_' || n || '.rxas', out_slice)
+  end
+  say 'Generated 10 scale-probe RXAS modules in ' || scratch_dir
+  return 0
+
+/** 3b. Run Scaling Probe (N in {64,128,256,512,1024}), compute alpha, assert max(ticks_alpha) <= 1.15. */
+run_scale_probe: procedure = .int
+  arg scratch_dir = .string
+  svc = .llrxi1capsule..service
+  sizes = .int[]; modes = .string[]
+  m = .int; idx = .int; n = .int; mode = .string; img = .binary
+  res = .llrxi1capsule..module_result
+  t_arr = .int[]; us_arr = .int[]
+  t0 = .int; t1 = .int; elapsed = .int; rep = .int; best_us = .int
+  t_alpha = .float; us_alpha = .float; max_ticks_alpha = .float
+  t_alpha_s = .string; us_alpha_s = .string
+
+  svc = .llrxi1capsule..service()
+  sizes[1] = 64; sizes[2] = 128; sizes[3] = 256; sizes[4] = 512; sizes[5] = 1024
+  modes[1] = 'intra'; modes[2] = 'inter'
+  max_ticks_alpha = 0.0
+
+  say ''
+  say '=== PoC-1 Scaling Probe (N in {64, 128, 256, 512, 1024}, max_insns = 2048) ==='
+  say left('Mode', 8) || ' | ' || right('N', 6) || ' | ' || right('Procs', 6) || ' | ' || right('Elig', 6) || ' | ' || right('Words', 8) || ' | ' || right('Ticks', 10) || ' | ' || right('ticks_alpha', 12) || ' | ' || right('Elapsed(us)', 12) || ' | ' || right('time_alpha', 11)
+  say copies('-', 104)
+
+  do m = 1 to 2
+    mode = modes[m]
+    /* Warm up once on N=64 so service scratch buffers are warm. */
+    img = readbinary(scratch_dir || '/scale_' || mode || '_64.rxbin')
+    res = svc.analyze_rxbin(img, 2048)
+
+    do idx = 1 to 5
+      n = sizes[idx]
+      img = readbinary(scratch_dir || '/scale_' || mode || '_' || n || '.rxbin')
+      best_us = 999999999
+      do rep = 1 to 3
+        t0 = time('us') as .int
+        res = svc.analyze_rxbin(img, 2048)
+        t1 = time('us') as .int
+        elapsed = t1 - t0
+        if elapsed < 0 then elapsed = elapsed + 86400000000
+        if elapsed < 1 then elapsed = 1
+        if elapsed < best_us then best_us = elapsed
+      end
+      if res.error() \== '' then do
+        say 'FAIL [scale ' || mode || ' N=' || n || ']: ' || res.error()
+        return 1
+      end
+      if res.eligible_count() <> res.proc_count() then do
+        say 'FAIL [scale ' || mode || ' N=' || n || ']: expected all procedures eligible, got ' || res.eligible_count() || '/' || res.proc_count()
+        return 1
+      end
+      t_arr[idx] = res.ticks()
+      us_arr[idx] = best_us
+      t_alpha_s = '-'
+      us_alpha_s = '-'
+      if idx > 1 then do
+        t_alpha = log2_float((t_arr[idx] as .float) / (t_arr[idx - 1] as .float))
+        us_alpha = log2_float((us_arr[idx] as .float) / (us_arr[idx - 1] as .float))
+        if t_alpha > max_ticks_alpha then max_ticks_alpha = t_alpha
+        t_alpha_s = fmt_f4(t_alpha)
+        us_alpha_s = fmt_f4(us_alpha)
+      end
+      say left(mode, 8) || ' | ' || right(n, 6) || ' | ' || right(res.proc_count(), 6) || ' | ' || right(res.eligible_count(), 6) || ' | ' || right(res.total_words(), 8) || ' | ' || right(t_arr[idx], 10) || ' | ' || right(t_alpha_s, 12) || ' | ' || right(us_arr[idx], 12) || ' | ' || right(us_alpha_s, 11)
+    end
+    say copies('-', 104)
+  end
+
+  say 'MAX OBSERVED TICKS ALPHA = ' || fmt_f4(max_ticks_alpha) || ' (gate: <= 1.1500)'
+  if max_ticks_alpha > 1.15 then do
+    say 'FAIL: max(ticks_alpha) > 1.15!'
+    return 1
+  end
+  say 'SCALING PROBE PASSED (strictly O(I) / O(P log P + W) linear scaling confirmed!)'
+  return 0

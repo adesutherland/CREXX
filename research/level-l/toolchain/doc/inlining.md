@@ -1,23 +1,129 @@
 # RXAS inlining architecture and closed research scope
 
+## Release 1 RXI1 inlining contract
+
+Adrian approved this Release 1 design on 10 December 2026. In the target
+toolchain, the shared LLIR v2 cloner `llirinline` handles in-module calls.
+After intra-procedural optimisation, pure-Rexx `rxas` derives a capsule from
+the actual callee. Pure-Rexx `rxlink` uses it to expand calls to the exact
+selected definition.
+The [plan](../PLAN.md#release-1-rxi1-inlining) owns PoC status and acceptance.
+
+The current C compiler's I6/I7 AST and executable can disagree. Research
+`llinliner2` can rebuild a module of size M for each of S sites, costing
+O(S × M). LP1 uses a second prepared procedure and can leave argument-window
+copies and private locals in the caller. Release 1 places semantic
+normalisation in the assembler and shares the in-module cloner across
+frontends. Frontends emit ordinary procedures. Their declarations carry no
+authority to certify a cross-module expansion. See the [compiler audit](../../../../docs/planning/release-1/optimization-boundary-audit-2026-09-18.md)
+and [LP1 comparison](../../compilers/doc/backend.md).
+
+**Capsule production and consumption.** In O(I) time for I optimised callee
+instructions, `rxas` summarises the six duties below and seals eligible bodies,
+with a default cap of 28 instructions. The compact binary payload in RXBIN 008
+`META_INLINE` (tag 16) holds single-exit RXAS cells and constant-pool
+references. Implicit-register forms such as `inc0` and `dec2` become explicit
+operands before remapping. The header carries `RXI1` magic and
+`isa_digest_u32` for the build's opcode catalogue. Only the assembler produces
+the capsule. The digest checks schema compatibility. Each site uses the
+selected callee's validated capsule and constant-time summary checks. An
+absent, legacy, incompatible or ineligible capsule leaves the ordinary call.
+The installed C tools still implement the string-payload contract described
+in the [assembler guide](../../../../docs/ai-context/RXAS_ASSEMBLER.md).
+
+### Five approved inlining SHRUGs
+
+| ID | Allowed change and retained observation |
+| --- | --- |
+| **SHRUG-TRACE** | Diagnostic TRACE can omit the callee's call and return frames and describe transformed instructions and registers. Preserve available `.srcstep` coordinates and the effects of executable TRACE operations. |
+| **SHRUG-SIG-FRAME** | A signal inside an expansion reports the physical caller's module and PC with the callee's source coordinates where available. The physical “called from” chain can be one frame shorter. The selected handler, payload and continuation still follow the VM contract. |
+| **SHRUG-SIG-DEAD** | Removing a dead, otherwise unobserved computation or a dominated redundant guard such as `checkinit`, `checktype`, `ichkrng` or `bcheckrange` may remove its trap. An explicit `signal` or a required check on live work keeps its effect. |
+| **SHRUG-SIG-ORDER** | Hoisting invariant constants or keys and forwarding pure typed copies may shift the PC or relative order of independent checks. Preserve dependencies and authored `sigcatch` and `sigtrap` boundaries. |
+| **SHRUG-INTROSPECT** | Instruction counts, physical registers and PC addresses describe the transformed program. Executable address references still relocate. Operational access to a parent frame is covered by DUTY-REFLECT. |
+
+### Six assembly-time summary duties
+
+The assembler computes fixed-size facts during its linear pass. They let the
+linker make an O(1) admission decision at a site. Unknown required facts keep
+the call. Ordinary instruction execution, VM signal delivery and register
+relocation retain their existing owners.
+
+1. **DUTY-REFLECT.** Within the RXI1 profile, `rxop_observation_mask(op) != 0`
+   or a call to a reflective BIF such as `value`, `symbol` or `sourceinfo`
+   makes a callee ineligible. This covers `linkparent` (304) and
+   `metaloadcalleraddr` (529). Protect caller regions that inspect their own
+   frame through those operations or interactive TRACE. Apply the restriction
+   to the affected region.
+2. **DUTY-NUMERIC.** For a leaf or known non-numeric children, strip a dead
+   numeric prologue when the rest of the body has
+   `(other_ctx_read_union & 543) == 0` (all five numeric fields, 31, plus
+   UNKNOWN, 512). A stripped prologue or a body that only reads inherited
+   settings uses mode 0, with no save or restore. Mode 1,
+   `CTX_DEFAULT_NUMSCI_18`, admits an entry-only `numsci 18,1,1` as
+   idempotent where the caller is known to have those settings. A potentially
+   signalling callee keeps the call if the caller has changed those settings.
+   Live non-default writes in a non-signalling body use mode 2 to save and
+   restore the affected fields. Live non-default writes with a possible signal
+   require `NO_CAPSULE` because an abrupt exit would skip restoration.
+3. **DUTY-SIG-POLICY.** A verified balanced Level B/G `SIGNAL_BLOCK` needs
+   only local label remapping (`signal_protect_mask = 0`). For unbracketed
+   `sigbr`, `sigcatch`, `sigignore`, `sighalt` or `sigtrap`, accumulate
+   the touched maskable tags (2–31). Emit one `sigpush` per touched tag at
+   entry before copied labels and loops, and reverse-order `sigpop` at the
+   normal exit. The VM records the installing frame and its `stack_marker`
+   for branch handlers. On a transfer to one, it unwinds younger saves to
+   that marker, including in the same physical frame, and restores handler
+   entries and native signal modes. A `sigtrap` handler follows its existing
+   call-action protocol, including resumption on SKIP. Reject unpushable KILL
+   policy changes, unequal save stacks at CFG joins, and pops below an active
+   local handler's marker. See the [handler installation](../../../../interpreter/rxvmhandlers_control.inc)
+   and [VM unwind](../../../../interpreter/rxvmintp.c).
+4. **DUTY-REFLIFE.** A body that creates no reference to callee-owned locals
+   adds no reference expiry. If it creates one and cannot signal, emit
+   `refexpire` for each affected owned local at the single normal exit.
+   Possible signalling with such a local requires `NO_CAPSULE` because
+   ordinary exit instructions cannot expire it on an abrupt transfer.
+5. **DUTY-ALIAS.** Map each borrowed argument slot to its actual. Preserve
+   authored by-value copies and direct `arg expose` mutation. Stage the
+   returned value in `rRetTmp` and copy it to `rDst` at the exit seam,
+   including when result and actual alias (`call1 r0,f(),r0`). Preserve the
+   zero-argument CALL's destination clear if a signal could precede a definite
+   result write. Actual arity must cover the highest fixed argument referenced.
+   An omitted optional value can occupy a null slot with presence bit 256
+   clear. Temporary `link`, `linkarg` and `attrlink` bindings must balance
+   before exit and cannot span a potentially signalling operation.
+6. **DUTY-MODULE-SCOPE.** A cross-module site requires `uses_globals == 0`,
+   `module_has_initializer == 0` and `calls_module_private_proc == 0`.
+   Each module owns its global bank and private procedures. In-module cloning
+   retains that ownership.
+
+**After splicing.** The linker batches all admitted sites in a single rewrite.
+Only a caller with at least one expansion goes through the assembler’s shared
+linear/bitset cleanup. It folds constant `brflags` and branches and removes
+unreachable code, eliminates single-use marshaling copies and dead nulls,
+applies the local-borrow-ref simplification, then compacts locals by linear
+scan. Preserve aliased storage, contiguous call windows and handler-visible
+lifetimes. The linker then strips `META_INLINE` by default. For a library
+linked with `-i`, any retained capsule and pool references must still
+describe the selected procedure after rewriting and relocation.
+
 ## Ownership and qualification boundary
 
-This document retains semantic contracts, independent fixtures and unverified
-nonperformance acceptance. The [stopped-approach record](../PLAN.md#stopped-approach)
-owns the disposition of the former interpreted optimisation programme; this
-reference commissions no implementation or qualification milestone.
+The sections below retain the earlier research contracts, independent fixtures
+and open INL/TGT criteria. The [stopped-approach record](../PLAN.md#stopped-approach)
+records the disposition of the former interpreted optimisation programme.
 
 The [IR guide](../../../../langtools/doc/ir-design.md) and
 [RXAS guide](../../../../langtools/doc/rxas-design.md) own implemented shared APIs;
 [RXVM](../../../../docs/ai-context/RXVM_INTERPRETER.md),
 [RXAS](../../../../docs/ai-context/RXAS_ASSEMBLER.md) and
 [RXLINK](../../../../docs/ai-context/RXLINK_LINKER.md) own execution and formats.
-The [active plan](../PLAN.md#active-strategy) owns native RXIR and its optional
-provider delivery, separate from the retained contracts below.
+The [active plan](../PLAN.md#active-strategy) owns Release 1 delivery and the
+disposition of the native RXIR comparison.
 
 ## Compiler-produced inline form — separate selected approach
 
-A [compiler-owned adapter](../../compilers/doc/backend.md#ownership-and-public-surface)
+In the retained LP1 experiment, a [compiler-owned adapter](../../compilers/doc/backend.md#ownership-and-public-surface)
 supplies a normal callable and an ABI-normalized inline form from the existing
 research G static procedural IR, shared generic cloning and a bounded mechanical
 native linker consumer. Its selected functional panel is qualified locally.
@@ -31,7 +137,7 @@ must preserve those guarantees, including the VM's required boundary metadata.
 Read-only argument bindings and read-only referents are distinct promises.
 If a conforming inline form cannot be constructed, emit only the normal callable.
 
-The linker trusts a valid compiler- or author-declared contract like an ordinary
+The experimental LP1 linker trusts a valid compiler- or author-declared contract like an ordinary
 calling convention; it does not re-prove body compliance opcode by opcode.
 Its work is structural validation and exact provider/body/version binding,
 mechanical selection, register/block allocation and remapping, and label,
