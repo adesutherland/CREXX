@@ -681,6 +681,7 @@ if name == 'python3': print(os.environ['QA_PROFILE'])
             executable.write_text(recorder); executable.chmod(0o755)
         environment = {**os.environ, 'PATH': str(bindir)+os.pathsep+os.environ['PATH'],
             'CALL_LOG': str(log), 'RUNNER_TEMP': str(self.root/'runner temp'),
+            'CREXX_CI_LLVM_DIR': str(self.root/'LLVM package'),
             'GITHUB_OUTPUT': str(self.root/'output'), 'GITHUB_STEP_SUMMARY': str(self.root/'summary'),
             'GITHUB_EVENT_NAME': 'workflow_dispatch'}
         shells = sorted({str(Path(p).resolve()) for p in ('/bin/bash', shutil.which('bash') or '/bin/bash')})
@@ -701,6 +702,10 @@ if name == 'python3': print(os.environ['QA_PROFILE'])
                             GITHUB_EVENT_NAME='schedule', QA_BASELINES=baseline)
                         cmake = [args for name, args in calls if name == 'cmake']
                         self.assertEqual(len(cmake), 2 if profile == 'daily' else 1)
+                        for args in cmake:
+                            expects_forge = platform == 'linux' and profile == 'daily'
+                            self.assertEqual('-DCREXX_ENABLE_JIT=ON' in args, expects_forge)
+                            self.assertEqual(('-DLLVM_DIR=' + environment['CREXX_CI_LLVM_DIR']) in args, expects_forge)
                         self.assertIn('-DCMAKE_C_FLAGS=-fsanitize=address -fno-omit-frame-pointer', cmake[-1])
                         donor = '-DCREXX_QA_FIXTURE_TREE=' + environment['RUNNER_TEMP'] + '/ordinary'
                         self.assertEqual(donor in cmake[-1], profile == 'daily')

@@ -77,6 +77,11 @@ that entire suite a closure prerequisite. Explicit release/full qualification
 remains separate, and finding closure certifies only the repair and selected
 component-memory panel.
 
+The hosted Linux `daily` job configures both fixture and instrumented builds
+with the Ubuntu product's LLVM 18 package and `CREXX_ENABLE_JIT=ON`. This
+includes the machine code emitted by Forge for the native standard library
+in the instrumented build's archive audit.
+
 For SAN-014/SAN-015, the existing focused normal Debug and maintained
 sanitizer repair proof and the SAN-015 malformed linked-image trigger replay
 were followed by current-code hosted `daily` component-memory passes on both

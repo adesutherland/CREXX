@@ -155,6 +155,13 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install the production LLVM for Linux daily qualification
+        if: matrix.platform == 'linux' && matrix.profile == 'daily'
+        shell: bash
+        run: |
+          llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
+          echo "CREXX_CI_LLVM_DIR=$llvm_dir" >> "$GITHUB_ENV"
+
       - name: Configure matching ordinary and instrumented inputs
         id: configure
         shell: bash
@@ -174,6 +181,9 @@ jobs:
             "-DCREXX_BUILD_TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)"
             "-DCREXX_BUILD_COMMIT=${{ needs.assurance-gate.outputs.target_sha }}")
           if [ "$QA_PLATFORM" = macos ]; then common+=(-DCMAKE_OSX_ARCHITECTURES=arm64); fi
+          if [ "$QA_PLATFORM" = linux ] && [ "$QA_PROFILE" = daily ]; then
+            common+=(-DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=${CREXX_CI_LLVM_DIR:?}")
+          fi
           configure=(cmake -S . -G Ninja -B "$RUNNER_TEMP/debugasan" "${common[@]}")
           if [ "$QA_PROFILE" = daily ]; then
             cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}"

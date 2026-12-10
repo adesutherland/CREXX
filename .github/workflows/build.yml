@@ -172,9 +172,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ matrix.platform }}" = "linux" ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y llvm-18-dev zlib1g-dev libzstd-dev
-            echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$(llvm-config-18 --cmakedir)" >> "$GITHUB_ENV"
+            llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
+            echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_dir" >> "$GITHUB_ENV"
           elif [ "${{ matrix.platform }}" = "macos" ]; then
             llvm_prefix="$(brew --prefix llvm)"
             if [ ! -f "$llvm_prefix/lib/cmake/llvm/LLVMConfig.cmake" ]; then
@@ -1419,8 +1418,10 @@ jobs:
       - name: Configure Debug parity build
         shell: bash
         run: |
+          llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
           cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/debug-parity" \
             -DCMAKE_BUILD_TYPE=Debug \
+            -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="$llvm_dir" \
             -DCREXX_QA_CTEST_JOBS=5 \
             -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" \
             -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" \

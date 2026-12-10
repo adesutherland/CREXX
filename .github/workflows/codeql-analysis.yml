@@ -68,8 +68,10 @@ jobs:
     - name: Configure CMake
       shell: bash
       run: |
+        llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
         cmake -S . -G Ninja -B "${{ runner.temp }}/build" \
           -DCMAKE_BUILD_TYPE=Debug \
+          -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="$llvm_dir" \
           -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -DCREXX_BUILD_TARGET_IO=OFF -DCREXX_BUILD_RXIR_POC=OFF \
           -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON
 
