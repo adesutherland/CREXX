@@ -175,10 +175,15 @@ jobs:
             llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
             echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_dir" >> "$GITHUB_ENV"
           elif [ "${{ matrix.platform }}" = "macos" ]; then
-            llvm_prefix="$(brew --prefix llvm)"
+            llvm_formula=llvm
+            if [ "${{ matrix.core_platform }}" = macos-x86_64 ]; then
+              # The Intel runner image includes llvm@18. Unversioned LLVM builds from source.
+              llvm_formula=llvm@18
+            fi
+            llvm_prefix="$(brew --prefix "$llvm_formula")"
             if [ ! -f "$llvm_prefix/lib/cmake/llvm/LLVMConfig.cmake" ]; then
-              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install llvm
-              llvm_prefix="$(brew --prefix llvm)"
+              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install "$llvm_formula"
+              llvm_prefix="$(brew --prefix "$llvm_formula")"
             fi
             echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_prefix/lib/cmake/llvm" >> "$GITHUB_ENV"
           elif [ "${{ matrix.toolchain }}" = "msvc" ]; then
