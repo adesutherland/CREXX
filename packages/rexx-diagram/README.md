@@ -458,33 +458,38 @@ The output directory contains `before-640.png`, `after-640.png` and
 
 ##### Hosted Miro round trip
 
-The Hub demo uses `https://board-pilot.sutherlandonline.org/app/` as the
-Miro app URL. Web Hosting and Outreach keeps that route and its DNS record
-between demos. For the next run, start the broker on the configured upstream,
-set the development app's URL to the hosted entry point and pair a fresh
-session. [Broker setup](../session-broker/README.md#temporary-https-pilot)
-
-The same source client can publish to a paired Miro panel. The host operator
-creates the session privately and gives the source client a mode-0700 state
-directory containing `connection.json` with the public API URL, session ID and
-owner's session token. The board participant receives the single-use pairing
-code. Use a working copy of the view and its imported models. From this package
-directory, publish its resolved drawing, then process a review sent by the panel.
+On Adrian's Mac, the supervised broker and the Dev team Miro app share
+`https://board-pilot.sutherlandonline.org/app/`. Start from a terminal with
+the operator's Google Cloud sign-in. The Checkout launcher copies the editable
+DSL and its imports into a private local workspace, draws the scene, creates
+a session and publishes the four boxes and three connectors.
 
 ```sh
-python3 examples/checkout_broker_client.py --tool "$tool" --state "$state" \
-    --source "$view" --drawing "$drawing" --publish
-python3 examples/checkout_broker_client.py --tool "$tool" --state "$state" \
-    --source "$view" --drawing "$drawing"
+checkout-demo start --copy-code
 ```
+
+Open **cREXX Checkout** on a fresh Dev team board, paste the one-use code and
+choose **Pair this board**. The invitation stays open for an hour from creation.
+If you pair during that hour, the session continues until eight hours from
+creation. Reopening the panel in the same board tab resumes the paired session.
+To retrieve the code again during the invitation window, use
+`checkout-demo code | pbcopy`. Use `checkout-demo info` for the local workspace
+and expiry times. The checkout also provides the launcher at `./checkout-demo`
+in this package directory.
+
+Running `start` again reuses a live session and its drawing. If the invitation
+expired before anyone paired, or the broker restarted and cleared the session,
+`start` prepares a fresh demo and preserves the previous generation's files.
+If the broker is temporarily unreachable, retry once it is available.
 
 Use **Receive scene** and **Insert diagram once** on a fresh board. Check that
 the initial review shows zero changes and zero issues. After dragging Order
 publisher onto the Money arithmetic row, use **Inspect board**, confirm the
-single move and choose **Send proposal to source**. The second invocation
-accepts a valid incoming edit into the selected working copy. It returns
-`idle` if no review is waiting. Redraw that copy and choose **Check application
-result** on the board to see its accepted source revision. For the four-box
+single move and choose **Send proposal to source**. Run `checkout-demo apply`
+locally to accept the waiting edit in the working copy and redraw it at 640 px.
+Choose **Check application result** on the board to see the accepted revision.
+Use `checkout-demo close` to end the session and retain the local DSL and
+redraw. The broker stays available for the next demo. For the four-box
 Checkout, the resulting DSL matches the [publisher move example](examples/astronomy-shop/shared/checkout-paths-miro.diagram).
 
 ## Reading the Astronomy Shop C4 views
@@ -2318,6 +2323,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC37 | Done for the local macOS ARM64 Shop fixtures, including PDF typography | For each selected output target, render one common scene containing text, a routed edge and a chart. Check declared size, bounds, labels, ports and data marks against the SVG/geometry reference. For Canvas, verify that selecting a scaled mark returns the same stable ID as the inspector. |
 | AC38 | Done for the local macOS ARM64 two-client trial | Two local clients exchange a Checkout scene and an edit through a generic broker. After acceptance, lose the acknowledgement and reconnect. Verify one publisher pin change, both attached arrows and the unchanged pricing branch. Reject a new stale edit and an expired pairing code. |
 | AC39 | Done for the hosted Checkout pilot | Pair a real Miro board with the local source after checking Hub headroom. Verify an empty initial review, the publisher move, the DSL diff and both connector routes at 640 px. Stop the pilot broker, verify Hub health and retain the public route and DNS record for future demos. |
+| AC40 | Done on the operator's Mac and London Hub | With the hosted broker already running, one command on the operator's Mac starts Checkout and publishes its scene. The invitation stays usable for one hour or until paired, and the paired clients can reconnect during the session. Verify the public app loads, private issuance works twice without restarting the service, and another message kind travels through the same channel. |
 
 ## Implementation steps
 
@@ -2685,7 +2691,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       revision, resolving the DSL and laying it out. Verify the source diff,
       unchanged shared facts and replay; exercise a rejected edit and have
       a blind reader trace publication and its competing pricing branch.
-12. **STEP12 — Output targets and editor round trips (AC37–AC39).** Use the shared scene and
+12. **STEP12 — Output targets and editor round trips (AC37–AC40).** Use the shared scene and
     the STEP11 inspection contract to evaluate PNG, PDF and Canvas. Select
     and qualify each backend against the same fixtures.
     - **STEP12.1 · Local export comparison, done on macOS ARM64.** Render both Shop fixtures from
@@ -2732,6 +2738,14 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
       attachments and the pricing branch. Stop the pilot service and verify Hub
       health. Web Hosting and Outreach retains the public route and its DNS record
       for subsequent PoCs and demos.
+    - **STEP12.6 · Always-available demo broker and local session start (AC40), done.**
+      Keep the supervised, capped loopback broker on the existing route. Use
+      the operator's existing private access to start a session, write a private
+      local handoff and publish the four-box example in one command. Let users
+      retrieve their pending invitation and finish a session locally. Preserve
+      kind-tagged JSON, application-owned semantics and the Miro adapter.
+      Verify invitation expiry, single use, reconnect, a non-diagram exchange
+      and the standing service independently of the production Hub.
 
 Each implementation increment selects checks for its changed mechanism.
 STEP06 records the agreed visual and source-installation boundaries. Release,

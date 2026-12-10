@@ -3,6 +3,7 @@
 
 import concurrent.futures
 from contextlib import ExitStack, contextmanager
+from datetime import datetime, timezone
 import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -17,14 +18,15 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 sys.dont_write_bytecode = True
 
 from broker_client import BrokerClient, BrokerError
-from broker import Broker, Server, MAX_ASSET_BYTES, PUBLIC_ASSETS
+from broker import Broker, RequestError, Server, MAX_ASSET_BYTES, PUBLIC_ASSETS
 from broker_urls import https_origin
+import issue_session
 
 
 HERE = Path(__file__).resolve().parent
@@ -153,6 +155,209 @@ class BrokerContractTests(unittest.TestCase):
         winner = BrokerClient(self.url, winners[0]["token"])
         self.assertIsNone(winner.receive(created["session"])["message"])
 
+    def test_private_owner_close(self):
+        created = self.creator.create()
+        paired = BrokerClient(self.url).pair(created["code"])
+        self._assert_error(403, "forbidden", self.creator.close, created["session"])
+        self._assert_error(403, "forbidden", BrokerClient(self.url, paired["token"]).close,
+                           created["session"])
+        owner = BrokerClient(self.url, created["token"])
+        self.assertEqual(owner.close(created["session"]), {"closed": True})
+        self._assert_error(404, "unknown_session", owner.receive, created["session"])
+
+
+class BrokerLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.monotonic = 100.0
+        self.wall = datetime(2026, 12, 10, 19, tzinfo=timezone.utc).timestamp()
+        self.addCleanup(patch.stopall)
+        patch("broker.time.monotonic", side_effect=lambda: self.monotonic).start()
+        patch("broker.time.time", side_effect=lambda: self.wall).start()
+
+    def create(self, broker):
+        return broker.dispatch("/sessions", {}, broker.creator)
+
+    def assert_request_error(self, status, code, broker, path, body, token=None):
+        with self.assertRaises(RequestError) as caught:
+            broker.dispatch(path, body, token)
+        self.assertEqual((caught.exception.status, caught.exception.code), (status, code))
+
+    def test_creation_reports_exact_utc_and_shorter_session_bounds_pairing(self):
+        broker = Broker(pair_ttl=12.25, session_ttl=30.5)
+        created = self.create(broker)
+        self.assertEqual(set(created), {"session", "token", "code", "pairExpiresAt",
+                                        "sessionExpiresAt"})
+        self.assertEqual(created["pairExpiresAt"], "2026-12-10T19:00:12.250000Z")
+        self.assertEqual(created["sessionExpiresAt"], "2026-12-10T19:00:30.500000Z")
+        shorter = self.create(Broker(pair_ttl=30, session_ttl=5))
+        self.assertEqual(shorter["pairExpiresAt"], "2026-12-10T19:00:05Z")
+        self.assertEqual(shorter["pairExpiresAt"], shorter["sessionExpiresAt"])
+        self.assert_request_error(400, "invalid_request", broker, "/sessions",
+                                  {"op": "start"}, broker.creator)
+
+    def test_clock_jumps_do_not_change_pair_or_paired_session_deadlines(self):
+        broker = Broker(pair_ttl=5, session_ttl=20)
+        created = self.create(broker)
+        self.monotonic = 104.999
+        self.wall += 86400
+        paired = broker.dispatch("/pair", {"code": created["code"]}, None)
+        self.assert_request_error(400, "invalid_pairing", broker, "/pair",
+                                  {"code": created["code"]})
+        self.monotonic = 105
+        self.wall -= 172800
+        self.assertEqual(broker.dispatch("/receive", {"session": created["session"]},
+                                         paired["token"]), {"message": None})
+        self.monotonic = 119.999
+        self.assertEqual(broker.dispatch("/receive", {"session": created["session"]},
+                                         paired["token"]), {"message": None})
+        self.monotonic = 120
+        self.assert_request_error(404, "unknown_session", broker, "/receive",
+                                  {"session": created["session"]}, paired["token"])
+
+    def test_unpaired_expiry_at_boundary_releases_capacity_and_code(self):
+        for pair_ttl, session_ttl, lifetime in ((5, 20, 5), (20, 5, 5)):
+            with self.subTest(pair_ttl=pair_ttl, session_ttl=session_ttl):
+                self.monotonic = 100
+                broker = Broker(pair_ttl=pair_ttl, session_ttl=session_ttl, max_sessions=1)
+                created = self.create(broker)
+                self.monotonic = 100 + lifetime - 0.001
+                self.assert_request_error(429, "session_limit", broker, "/sessions", {},
+                                          broker.creator)
+                self.monotonic = 100 + lifetime
+                replacement = self.create(broker)
+                self.assertNotEqual(replacement["session"], created["session"])
+                self.assert_request_error(400, "invalid_pairing", broker, "/pair",
+                                          {"code": created["code"]})
+
+    def test_close_is_user_isolated_and_releases_pending_state_and_quota(self):
+        broker = Broker(max_sessions=2)
+        first, other = self.create(broker), self.create(broker)
+        peer = broker.dispatch("/pair", {"code": first["code"]}, None)
+        broker.dispatch("/send", {"session": first["session"], "id": "text-1",
+                                 "kind": "example.text.v1", "payload": {"text": "Hello"}},
+                        first["token"])
+        for token in (None, broker.creator, other["token"], peer["token"]):
+            self.assert_request_error(403, "forbidden", broker, "/close",
+                                      {"session": first["session"]}, token)
+        self.assert_request_error(429, "session_limit", broker, "/sessions", {}, broker.creator)
+        self.assertEqual(broker.dispatch("/close", {"session": first["session"]},
+                                         first["token"]), {"closed": True})
+        self.assert_request_error(404, "unknown_session", broker, "/receive",
+                                  {"session": first["session"]}, peer["token"])
+        self.assertEqual(broker.dispatch("/receive", {"session": other["session"]},
+                                         other["token"]), {"message": None})
+        replacement = self.create(broker)
+        self.assertIn(replacement["session"], broker.sessions)
+        broker.dispatch("/close", {"session": other["session"]}, other["token"])
+        self.assert_request_error(400, "invalid_pairing", broker, "/pair", {"code": other["code"]})
+
+
+class IssuerContractTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="session-issuer-test-")))
+        self.ready = stack.enter_context(running_broker(self.work, "--max-sessions", "1"))
+
+    def invoke(self, request, ready_file=None):
+        encoded = request if isinstance(request, bytes) else json.dumps(request).encode("utf-8")
+        result = subprocess.run([sys.executable, HERE / "issue_session.py", "--ready-file",
+                                 ready_file or self.work / "ready.json"], input=encoded,
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.stderr, b"")
+        self.assertLess(len(result.stdout), 2048)
+        self.assertNotIn(self.ready["creator"].encode(), result.stdout)
+        return result.returncode, json.loads(result.stdout)
+
+    def test_start_close_retry_isolation_and_released_capacity(self):
+        status, created = self.invoke({"op": "start"})
+        self.assertEqual(status, 0)
+        self.assertEqual(set(created), {"url", "session", "token", "code",
+                                        "pairExpiresAt", "sessionExpiresAt"})
+        self.assertEqual(created["url"], self.ready["url"])
+        self.assertTrue(issue_session.expiry(created["pairExpiresAt"]))
+        self.assertTrue(issue_session.expiry(created["sessionExpiresAt"]))
+        status, full = self.invoke({"op": "start"})
+        self.assertEqual(status, 1)
+        self.assertEqual(full["error"]["code"], "session_limit")
+        self.assertEqual(full["error"]["outcome"], "not_started")
+        close = {"op": "close", "session": created["session"], "token": created["token"]}
+        status, forbidden = self.invoke({**close, "token": "wrong-owner"})
+        self.assertEqual((status, forbidden["error"]["code"]), (1, "forbidden"))
+        peer = BrokerClient(self.ready["url"]).pair(created["code"])
+        status, forbidden = self.invoke({**close, "token": peer["token"]})
+        self.assertEqual((status, forbidden["error"]["code"]), (1, "forbidden"))
+        self.assertEqual(self.invoke(close), (0, {"closed": True}))
+        self.assertEqual(self.invoke(close), (0, {"closed": True}))
+        status, replacement = self.invoke({"op": "start"})
+        self.assertEqual(status, 0)
+        self.assertNotEqual(replacement["session"], created["session"])
+
+    def test_request_is_strict_bounded_and_has_no_command_or_url(self):
+        requests = ({"op": "start", "url": "https://not-accepted.example/api"},
+                    {"op": "start", "command": ["other-command"]},
+                    {"op": "close", "session": "s"}, {"op": "shell"},
+                    {"op": "close", "session": "s", "token": "line\nbreak"},
+                    b'{"op":"start","op":"start"}', b'{"op":"start"}\n{}',
+                    b"null", b"x" * (issue_session.MAX_REQUEST_BYTES + 1))
+        for request in requests:
+            with self.subTest(request=request):
+                status, failed = self.invoke(request)
+                self.assertEqual((status, failed["error"]["code"]), (1, "invalid_request"))
+                self.assertEqual(failed["error"]["outcome"], "not_started")
+        self.assertEqual(self.invoke({"op": "start"})[0], 0)
+
+    def test_ready_file_must_be_private_and_cannot_supply_remote_control_url(self):
+        bad = self.work / "bad-ready.json"
+        for ready in ({"url": "https://not-private.example/api", "creator": "hidden-secret"},
+                      {"url": self.ready["url"], "creator": "hidden-secret",
+                       "public_url": "http://127.0.0.1:1"}):
+            bad.write_text(json.dumps(ready), encoding="utf-8")
+            bad.chmod(0o600)
+            status, failed = self.invoke({"op": "start"}, bad)
+            self.assertEqual((status, failed["error"]["code"]), (1, "invalid_ready_file"))
+            self.assertNotIn("hidden-secret", json.dumps(failed))
+            self.assertNotIn(str(bad), json.dumps(failed))
+        if os.name == "posix":
+            bad.write_text(json.dumps(self.ready), encoding="utf-8")
+            bad.chmod(0o644)
+            self.assertEqual(self.invoke({"op": "start"}, bad)[1]["error"]["code"],
+                             "invalid_ready_file")
+        bad.unlink()
+        bad.symlink_to(self.work / "ready.json")
+        self.assertEqual(self.invoke({"op": "start"}, bad)[1]["error"]["code"],
+                         "invalid_ready_file")
+
+    def test_aborted_output_closes_created_session_without_exposing_credentials(self):
+        created = {"session": "private-session", "token": "private-owner", "code": "private-code",
+                   "pairExpiresAt": "2026-12-10T20:00:00Z",
+                   "sessionExpiresAt": "2026-12-11T03:00:00Z"}
+        private = Mock()
+        private.create.return_value = created
+        with patch.object(issue_session, "read_request", return_value={"op": "start"}), \
+             patch.object(issue_session, "read_ready", return_value=(private, self.ready["url"])), \
+             patch.object(issue_session, "write_result", side_effect=[BrokenPipeError(), None]) as write, \
+             patch.object(issue_session, "close_session", return_value={"closed": True}) as close, \
+             patch.object(issue_session.signal, "signal"):
+            self.assertEqual(issue_session.main(["--ready-file", str(self.work / "ready.json")]), 1)
+        close.assert_called_once_with(private, created["session"], created["token"])
+        failed = write.call_args.args[0]
+        self.assertEqual(failed["error"]["outcome"], "not_started")
+        self.assertNotIn("private-", json.dumps(failed))
+
+    def test_lost_create_response_has_no_safe_retry_claim(self):
+        private = Mock()
+        private.create.side_effect = BrokerError(0, "transport_error", "hidden-secret private path")
+        with patch.object(issue_session, "read_request", return_value={"op": "start"}), \
+             patch.object(issue_session, "read_ready", return_value=(private, self.ready["url"])), \
+             patch.object(issue_session, "write_result") as write, \
+             patch.object(issue_session.signal, "signal"):
+            self.assertEqual(issue_session.main(["--ready-file", str(self.work / "ready.json")]), 1)
+        failed = write.call_args.args[0]
+        self.assertEqual(failed["error"]["code"], "transport_error")
+        self.assertNotIn("outcome", failed["error"])
+        self.assertNotIn("hidden-secret", json.dumps(failed))
+
 
 PUBLIC_ORIGIN = "https://pilot.example"
 PUBLIC_HOST = "pilot.example"
@@ -267,7 +472,8 @@ class HostedBoundaryTests(unittest.TestCase):
                          origin="https://other.example", **options)[0], 403)
 
     def test_public_host_never_dispatches_private_control_routes(self):
-        for path in ("/sessions", "/api/sessions", "/pair", "/send", "/receive", "/ack",
+        for path in ("/sessions", "/api/sessions", "/close", "/api/close",
+                     "/pair", "/send", "/receive", "/ack",
                      "/api/../sessions", "/api/pair?extra"):
             self.assertEqual(self.json_request(path, {}, token=self.creator_token)[0], 404, path)
         for host in (None, "other.example", "localhost"):
@@ -281,6 +487,22 @@ class HostedBoundaryTests(unittest.TestCase):
                          host=urlsplit(self.url).netloc)[0], 403)
         # Creator operations still work privately, with no public prefix.
         self.assertIn("code", self.creator.create())
+
+    def test_private_issuer_returns_public_participant_url_only(self):
+        result = subprocess.run([sys.executable, HERE / "issue_session.py", "--ready-file",
+                                 self.work / "ready.json"], input=b'{"op":"start"}',
+                                capture_output=True, timeout=10)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        issued = json.loads(result.stdout)
+        self.assertEqual(issued["url"], PUBLIC_ORIGIN + "/api")
+        self.assertNotIn("creator", issued)
+        self.assertNotIn(self.creator_token.encode(), result.stdout)
+        self.assertNotIn(self.url.encode(), result.stdout)
+        owner = BrokerClient(self.url, issued["token"])
+        for path in ("/close", "/api/close"):
+            self.assertEqual(self.json_request(path, {"session": issued["session"]},
+                                               token=issued["token"])[0], 404)
+        self.assertEqual(owner.close(issued["session"]), {"closed": True})
 
     def test_configuration_and_asset_bounds(self):
         for options in (("--public-origin", PUBLIC_ORIGIN), ("--app-dir", str(self.app)),
@@ -302,6 +524,15 @@ class HostedBoundaryTests(unittest.TestCase):
 
 
 class ClientURLTests(unittest.TestCase):
+    def test_close_refuses_public_access_before_opening_a_connection(self):
+        client = BrokerClient(PUBLIC_ORIGIN + "/api", "credential")
+        with patch.object(client, "_request") as request:
+            with self.assertRaises(BrokerError) as caught:
+                client.close("session")
+            self.assertEqual((caught.exception.status, caught.exception.code),
+                             (0, "private_operation"))
+            request.assert_not_called()
+
     def test_https_url_contract_and_verified_context(self):
         self.assertEqual(https_origin("https://Pilot.Example:443/"), PUBLIC_ORIGIN)
         for url in ("http://pilot.example/api", "https://pilot.example", "https://user@host/api",

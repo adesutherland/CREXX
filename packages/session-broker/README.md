@@ -1,4 +1,4 @@
-# Local session broker
+# Session broker
 
 Two clients can pair, send each other JSON messages and reconnect to collect
 unacknowledged deliveries. Each application chooses its own message kinds and
@@ -62,9 +62,11 @@ peer.ack(session, message["id"])
   apply only to their session. Stopping the broker discards the sessions.
   Local clients must protect their credential files and remove them after use.
 
-The five HTTP operations are JSON POSTs to `/sessions`, `/pair`, `/send`,
-`/receive` and `/ack`. The example client opens a new loopback connection per
-operation. Default limits are two minutes to pair, one hour per session, 32
+The participant operations are JSON POSTs to `/pair`, `/send`, `/receive` and
+`/ack`. Issuers create sessions through the private `/sessions` endpoint and
+close them with the owner token through private `/close`. The example client
+opens a new connection per operation. The loopback defaults are two minutes to
+pair, one hour per session, 32
 sessions, 256 distinct message IDs per session and 64 KiB per payload.
 Acknowledgement releases queued payload data. The broker retains the message ID
 and digest until session expiry so a retry can still be recognised.
@@ -73,35 +75,65 @@ Run `python3 test_broker.py` for the transport contract. For a worked example
 with source revision checks, a deliberately dropped acknowledgement and a
 640 px redraw, see the [four-box Checkout trial](../rexx-diagram/README.md#local-two-client-checkout-trial).
 
-## Temporary HTTPS pilot
+## Starting a channel from the Mac
 
-Each hosted Checkout demo runs a temporary broker behind a trusted TLS tunnel.
-From the broker directory, stage the hosted panel with its shared board module,
-then start one session on loopback. The example below uses a placeholder
-origin and an automatically assigned port. The shared Hub settings follow below.
+From this package directory, start a source session and keep its state in a
+dedicated private directory. The installed `board-broker-issuer` uses the
+operator's Google Cloud identity over IAP to reach the Hub. The CLI also accepts
+an explicit issuer executable or a loopback broker's ready file for local use.
 
 ```sh
-pilot_work=$(mktemp -d)
+python3 session.py start --state "$HOME/.crexx-demo-channel"
+python3 session.py code --state "$HOME/.crexx-demo-channel" | pbcopy
+python3 session.py info --state "$HOME/.crexx-demo-channel"
+```
+
+Use `connection.json` in that directory with `BrokerClient`. A session has
+two participants. A sender assigns a stable ID and a versioned message kind,
+for example `annotation.add.v1`, and supplies any JSON payload. The receiver
+dispatches on the kind and acknowledges the message after recording its
+effect. A response can carry the request ID so the sender can distinguish
+delivery from application acceptance. The Checkout adapter uses
+`diagram.scene.v1`, `diagram.edit.v1` and `diagram.result.v1` in this way.
+Clients can introduce another kind without deploying a broker change. Both
+ends must understand the meaning of a new kind.
+
+Finish with `python3 session.py close --state "$HOME/.crexx-demo-channel"`.
+Closing releases the slot and expires the member tokens. The service stays up.
+Use the [Checkout launcher](../rexx-diagram/README.md#hosted-miro-round-trip)
+to start a diagram demo with its scene already queued.
+
+## Hosted HTTPS service
+
+From the broker directory, stage the hosted panel with its shared board module.
+The London Hub runs the broker as a boot-enabled systemd service with a
+64 MiB memory limit. Its existing tunnel forwards the app and participant
+requests. The service uses these broker settings:
+
+```sh
 miro=../rexx-diagram/examples/miro
-mkdir "$pilot_work/app"
+mkdir -p "$release/app"
 cp "$miro/hosted/index.html" "$miro/hosted/panel.html" \
-   "$miro/hosted/session.mjs" "$miro/board.mjs" "$pilot_work/app/"
-python3 broker.py --port 0 --ready-file "$pilot_work/ready.json" \
-  --public-origin https://pilot.example \
-  --app-dir "$pilot_work/app" --pair-ttl 300 --max-sessions 1
+   "$miro/hosted/session.mjs" "$miro/board.mjs" "$release/app/"
+python3 broker.py --port 8766 --ready-file "$runtime/ready.json" \
+  --public-origin https://board-pilot.sutherlandonline.org \
+  --app-dir "$release/app" --pair-ttl 3600 --session-ttl 28800 \
+  --max-sessions 2 --max-messages 48 --max-payload 16384
 ```
 
 The private ready file keeps `url` and `creator` and adds `public_url`
-(`https://pilot.example/api`) and `app_url` (`https://pilot.example/app/`).
+(the public origin plus `/api`) and `app_url` (the public origin plus `/app/`).
 Create the session privately through the loopback `url`. Give the local source
 client its member token, session and `public_url`, and give the Miro participant
 only the single-use pairing code. Keep the ready file and creator credential
-off the public route. Issue a code once the board panel is ready. If an
-unpaired session expires, issue a replacement and publish the scene to its
-new session. A remote source uses the ordinary client API:
+off the public route. The open invitation can be consumed once in the first
+hour. Paired sessions expire eight hours from issuance, or earlier if closed.
+The private creation response reports both deadlines in UTC. An unpaired
+session is reclaimed when the invitation expires. A remote source uses the
+ordinary client API.
 
 ```python
-source = BrokerClient("https://pilot.example/api", source_token)
+source = BrokerClient("https://board-pilot.sutherlandonline.org/api", source_token)
 source.send(session, "scene-1", "example.scene.v1", scene)
 ```
 
@@ -124,7 +156,7 @@ methods, so the pilot needs no additional gateway for method filtering.
 
 Terminate TLS for the configured authority. **The proxy MUST preserve the public
 Host, setting the upstream `Host` to that configured public authority** (for this
-example, `pilot.example`), and preserve the browser's `Origin`. Do not strip the
+example, `board-pilot.sutherlandonline.org`), and preserve the browser's `Origin`. Do not strip the
 `/api` or `/app` prefix. Do not rewrite `Host` to `127.0.0.1:<port>`, and do not
 let a caller choose a different upstream Host. The broker's private routes use
 that loopback Host for provisioning: rewriting public requests to it would
@@ -147,14 +179,10 @@ Responses are not cached and request logs contain no credentials or messages.
 The tunnel owns public TLS, access/rate controls and its own log configuration.
 This service has no durable storage or account lifecycle.
 
-For the shared Hub demo, Web Hosting and Outreach retains the Cloudflare route
-and dedicated DNS record for `board-pilot.sutherlandonline.org` between PoCs.
-At the start of a demo, check Hub headroom and bring up the capped broker on the
-route's configured upstream, `127.0.0.1:8766`, with that public HTTPS origin.
-Verify `/app/` serves the panel entry point before issuing fresh credentials.
-At the end, stop the broker, remove the session's private files and confirm Hub
-health. The hostname continues to resolve while the broker is stopped. A request
-to `/app/` can return HTTP 502 during that interval.
+Web Hosting and Outreach owns the service and its retained Cloudflare route.
+The broker runs under a 64 MiB memory limit. Ending a demo closes only its
+session. A process restart discards existing sessions; create a new session
+and publish its scene again. The service keeps no drawing data on disk.
 
 `python3 test_broker.py` includes the local/public route and origin contracts,
 asset boundaries, HTTPS client settings and rejection of redirects. When

@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+"""Start the four-box Checkout board demo and keep its local source and results.
+
+The broker issuer is an operator-installed executable, not a broker creator
+credential. Only the explicit code command writes a pairing code to stdout.
+"""
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "session-broker"))
+from broker_client import BrokerClient, BrokerError
+
+
+PACKAGE = Path(__file__).resolve().parent
+SESSION = PACKAGE.parent / "session-broker" / "session.py"
+CLIENT = PACKAGE / "examples" / "checkout_broker_client.py"
+CANONICAL = PACKAGE / "examples" / "astronomy-shop" / "shared"
+SOURCE = "checkout-paths-revised.diagram"
+INPUTS = (SOURCE, "checkout-paths.model", "shop.model")
+ROOT_MANIFEST = "checkout-demo.json"
+
+
+class DemoError(Exception):
+    pass
+
+
+def default_work():
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "cREXX" / "checkout-demo"
+    base = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
+    if not base.is_absolute():
+        base = Path.home() / ".local" / "state"
+    return base / "crexx" / "checkout-demo"
+
+
+def private_directory(path):
+    path.mkdir(parents=True, mode=0o700, exist_ok=True)
+    details = path.lstat()
+    if (not stat.S_ISDIR(details.st_mode) or stat.S_IMODE(details.st_mode) & 0o077
+            or details.st_uid != os.geteuid()):
+        raise DemoError("Choose a dedicated private workspace directory owned by you (mode 0700).")
+
+
+@contextmanager
+def work_lock(path):
+    private_directory(path)
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def read_private(path, *, versioned=True):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        details = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(details.st_mode) or stat.S_IMODE(details.st_mode) != 0o600
+                or details.st_uid != os.geteuid()):
+            raise DemoError("The demo metadata must be an owner-only regular file (mode 0600).")
+        encoded = stream.read(65537)
+    if len(encoded) > 65536:
+        raise DemoError("The demo metadata exceeds its size limit.")
+    value = json.loads(encoded)
+    if not isinstance(value, dict) or (versioned and value.get("version") != 1):
+        raise DemoError("The demo metadata is invalid; choose a new --work directory.")
+    return value
+
+
+def write_private(path, value):
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                            prefix=".demo-", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(value, stream, ensure_ascii=False, allow_nan=False, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def run(arguments, label, *, input=None, timeout=180):
+    try:
+        result = subprocess.run([str(arg) for arg in arguments], input=input,
+                                capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        raise DemoError(label + " could not complete.") from None
+    if result.returncode:
+        # Issuer/client output may carry credentials. Never relay it through
+        # an ordinary status or error message.
+        raise DemoError(label + " failed. The existing workspace has been kept.")
+    return result.stdout
+
+
+def run_json(arguments, label):
+    try:
+        value = json.loads(run(arguments, label))
+    except (ValueError, TypeError):
+        raise DemoError(label + " did not return a JSON object.") from None
+    if not isinstance(value, dict):
+        raise DemoError(label + " did not return a JSON object.")
+    return value
+
+
+def session(command, generation, options=None):
+    arguments = [sys.executable, SESSION, command, "--state", generation / "session"]
+    if command != "code":
+        arguments.append("--json")
+    if options is not None:
+        if options.issuer is not None:
+            arguments.extend(("--issuer", options.issuer))
+        if options.ready_file is not None:
+            arguments.extend(("--ready-file", options.ready_file))
+    if command == "code":
+        code = run(arguments, "Pairing code retrieval", timeout=30).strip()
+        if not code or len(code) > 128 or not all(c.isascii() and (c.isalnum() or c in "-_") for c in code):
+            raise DemoError("The pairing code is unavailable.")
+        return code
+    return run_json(arguments, "Session " + command)
+
+
+def chosen_tool(explicit=None):
+    configured = explicit or os.environ.get("CREXX_DIAGRAM")
+    if configured:
+        located = shutil.which(str(configured))
+        candidate = Path(located or configured).expanduser()
+    else:
+        candidate = PACKAGE / "cmake-build-debug" / "bin" / "crexx-diagram"
+        if not candidate.is_file():
+            located = shutil.which("crexx-diagram")
+            if not located:
+                raise DemoError("Build rexx_diagram_tools first, or supply --tool PATH to a built crexx-diagram.")
+            candidate = Path(located)
+    candidate = candidate.resolve()
+    if not candidate.is_file() or not os.access(candidate, os.X_OK):
+        raise DemoError("--tool must name an executable built crexx-diagram.")
+    return str(candidate)
+
+
+def current(work):
+    path = work / ROOT_MANIFEST
+    if not path.exists():
+        return None, None
+    pointer = read_private(path)
+    name = pointer.get("generation")
+    if (not isinstance(name, str) or not name.startswith("demo-")
+            or Path(name).name != name or "/" in name or "\\" in name):
+        raise DemoError("The demo workspace pointer is invalid.")
+    generation = work / name
+    private_directory(generation)
+    return generation, read_private(generation / "demo.json")
+
+
+def create_generation(work, tool):
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    generation = work / ("demo-" + stamp + "-" + uuid.uuid4().hex[:8])
+    generation.mkdir(mode=0o700)
+    for directory in ("authored", "inputs"):
+        target = generation / directory
+        target.mkdir(mode=0o700)
+        for name in INPUTS:
+            shutil.copyfile(CANONICAL / name, target / name)
+            (target / name).chmod(0o600)
+    (generation / "drawings").mkdir(mode=0o700)
+    metadata = {"version": 1, "tool": tool, "stage": "prepared",
+                "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
+    write_private(generation / "demo.json", metadata)
+    write_private(work / ROOT_MANIFEST, {"version": 1, "generation": generation.name})
+    return generation, metadata
+
+
+def draw(generation, metadata, name):
+    drawing = generation / "drawings" / name
+    # A preceding draw may have completed before preview export or metadata
+    # publication was interrupted. Keep that result and use a fresh directory.
+    if drawing.exists() or drawing.is_symlink():
+        drawing = drawing.with_name(name + "-" + uuid.uuid4().hex[:8])
+    result = run_json([metadata["tool"], "draw", generation / "inputs" / SOURCE, drawing], "Checkout drawing")
+    preview = drawing / "checkout-640.png"
+    run_json([metadata["tool"], "export", drawing, preview, "--format", "png", "--width", "640"],
+             "640 px preview")
+    return {"directory": str(drawing), "preview": str(preview),
+            "source_revision": result["source_revision"], "revision": result["revision"]}
+
+
+def client(generation, metadata, *, publish=False):
+    arguments = [sys.executable, CLIENT, "--tool", metadata["tool"],
+                 "--state", generation / "session", "--source", generation / "inputs" / SOURCE,
+                 "--drawing", metadata["initial"]["directory"]]
+    if publish:
+        arguments.append("--publish")
+    return run_json(arguments, "Scene publication" if publish else "Board edit check")
+
+
+def describe(work, generation, metadata, connection=None):
+    if generation is None:
+        return {"work": str(work), "status": "new", "workspace": None}
+    connection = connection if connection is not None else session("info", generation)
+    latest = metadata.get("latest", {})
+    return {"work": str(work), "workspace": str(generation), "status": connection["status"],
+            "stage": metadata["stage"], "source": str(generation / "inputs" / SOURCE),
+            "authored": str(generation / "authored"), "drawing": latest.get("directory"),
+            "preview": latest.get("preview"), "app_url": connection.get("app_url"),
+            "pair_expires_at": connection.get("pair_expires_at"),
+            "session_expires_at": connection.get("session_expires_at"),
+            "code_available": connection.get("code_available", False)}
+
+
+def session_missing(generation, connection):
+    """Confirm saved active state still exists in the broker.
+
+    Broker restarts can discard even a session with a live invitation. A
+    non-acking receive checks existence without applying or acknowledging a
+    waiting application message. Only an explicit unknown_session permits a
+    replacement; a transient failure preserves the saved session.
+    """
+    if connection["status"] != "active":
+        return False
+    saved = read_private(generation / "session" / "connection.json", versioned=False)
+    try:
+        BrokerClient(saved["url"], saved["token"]).receive(saved["session"])
+    except BrokerError as error:
+        if error.status == 404 and error.code == "unknown_session":
+            return True
+        raise DemoError("The existing session could not be confirmed. Its workspace and invitation have been kept; retry start.") from None
+    return False
+
+
+def start(work, options):
+    generation, metadata = current(work)
+    connection = session("info", generation) if generation is not None else None
+    if generation is not None and connection["status"] == "active":
+        # The generic start contract reuses active state without issuing again.
+        # It also checks an explicit issuer override and repairs missing exports.
+        connection = session("start", generation, options)
+    missing = generation is not None and session_missing(generation, connection)
+    if missing or (generation is not None and connection["status"] == "expired"):
+        session("close", generation, options)
+    if generation is None or missing or connection["status"] in ("closed", "expired"):
+        generation, metadata = create_generation(work, chosen_tool(options.tool))
+    elif options.tool and chosen_tool(options.tool) != metadata["tool"]:
+        raise DemoError("This demo already uses another tool. Close it before starting with a different --tool.")
+    if "initial" not in metadata:
+        initial = draw(generation, metadata, "initial")
+        metadata = {**metadata, "initial": initial, "latest": initial}
+        write_private(generation / "demo.json", metadata)
+    if metadata["stage"] != "published":
+        connection = session("start", generation, options)
+        publication = client(generation, metadata, publish=True)
+        metadata = {**metadata, "stage": "published", "publication": publication}
+        write_private(generation / "demo.json", metadata)
+    return describe(work, generation, metadata, connection), generation
+
+
+def apply(work, generation, metadata):
+    connection = session("info", generation)
+    if connection["status"] != "active" or metadata["stage"] != "published":
+        raise DemoError("Start an active demo before applying a board edit.")
+    result = client(generation, metadata)
+    if result.get("status") == "applied":
+        # Keep the original publication drawing as the receipt/revision anchor.
+        # Redraws are separate results, so reconnect keeps the same receipt paths.
+        revision = result["sourceRevision"]
+        if metadata["latest"]["source_revision"] != revision:
+            latest = draw(generation, metadata, "accepted-" + revision)
+            if latest["source_revision"] != revision:
+                raise DemoError("The source changed after acceptance; its new drawing is kept for review.")
+            metadata = {**metadata, "latest": latest}
+            write_private(generation / "demo.json", metadata)
+    return {**describe(work, generation, metadata, connection), "edit": result}
+
+
+def clipboard(generation):
+    code = session("code", generation)
+    program = shutil.which("pbcopy")
+    if not program:
+        raise DemoError("The demo is ready, but pbcopy is unavailable. Use the code command to retrieve its invitation.")
+    try:
+        run([program], "Clipboard copy", input=code + "\n", timeout=15)
+    except DemoError:
+        raise DemoError("The demo is ready, but clipboard copy failed. Use the code command; no new session was issued.") from None
+
+
+def utc_display(value):
+    if value is None:
+        return "unavailable"
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    except (ValueError, TypeError, AttributeError):
+        raise DemoError("The session returned an invalid expiry.") from None
+
+
+def show(info, *, copied=False):
+    print("Checkout demo: " + info["status"])
+    print("Demo home: " + info["work"])
+    if info["workspace"] is None:
+        print("Run checkout-demo start to create a demo.")
+        return
+    print("Workspace: " + info["workspace"])
+    print("Editable view: " + info["source"])
+    print("Original inputs: " + info["authored"])
+    if info["preview"]:
+        print("640 px preview: " + info["preview"])
+    if info["status"] in ("closed", "expired"):
+        print("Your local source and drawings are kept. Start again for a fresh workspace.")
+        return
+    if info["status"] != "active":
+        print("Setup is incomplete. Run start again to recover this workspace.")
+        return
+    print("Pair by: " + utc_display(info["pair_expires_at"]))
+    print("Session ends: " + utc_display(info["session_expires_at"]))
+    print("Open your Miro board, then open its registered Checkout app.")
+    if info["app_url"]:
+        print("App entry point: " + info["app_url"])
+    executable = shlex.quote(str(PACKAGE / "checkout-demo"))
+    arguments = " --work " + shlex.quote(info["work"])
+    print("Retrieve the one-use code: " + executable + " code" + arguments)
+    if sys.platform == "darwin":
+        print("Copy the code: " + executable + " code" + arguments + " | pbcopy")
+    if copied:
+        print("Pairing code copied to the clipboard.")
+    if not info["code_available"]:
+        print("The invitation has expired. If it was not used, close this demo and start again.")
+    print("After sending a board edit, accept and redraw: " + executable + " apply" + arguments)
+    print("End the live session and keep the results: " + executable + " close" + arguments)
+    if "edit" in info:
+        print("Board edit: " + info["edit"]["status"])
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("start", "info", "code", "apply", "close"))
+    parser.add_argument("--work", type=Path, default=default_work(), help="persistent private demo home")
+    parser.add_argument("--tool", help="built crexx-diagram (or CREXX_DIAGRAM)")
+    provisioning = parser.add_mutually_exclusive_group()
+    provisioning.add_argument("--issuer", help="operator-installed session issuer executable (or CREXX_BROKER_ISSUER)")
+    provisioning.add_argument("--ready-file", type=Path, help="private loopback broker ready file for a local test")
+    parser.add_argument("--json", action="store_true", help="print status and paths as JSON, without credentials")
+    parser.add_argument("--copy-code", action="store_true", help="on macOS, copy the pending invitation after start")
+    options = parser.parse_args(argv)
+    if options.copy_code and (options.command != "start" or sys.platform != "darwin"):
+        parser.error("--copy-code is available for start on macOS; use the code command on other platforms")
+    if options.command == "code" and options.json:
+        parser.error("code prints only the pairing code; --json is not supported")
+    os.umask(0o077)
+    work = options.work.expanduser().absolute()
+    clipboard_error = None
+    try:
+        if not work.exists() and options.command != "start":
+            if options.command != "info":
+                raise DemoError("No demo has been started in this workspace.")
+            response = describe(work, None, None)
+        else:
+            with work_lock(work):
+                if options.command == "start":
+                    response, generation = start(work, options)
+                    if options.copy_code:
+                        try:
+                            clipboard(generation)
+                        except DemoError as error:
+                            clipboard_error = str(error)
+                        response["code_copied"] = clipboard_error is None
+                else:
+                    generation, metadata = current(work)
+                    if generation is None:
+                        if options.command != "info":
+                            raise DemoError("No demo has been started in this workspace.")
+                        response = describe(work, None, None)
+                    elif options.command == "code":
+                        print(session("code", generation))
+                        return 0
+                    elif options.command == "apply":
+                        response = apply(work, generation, metadata)
+                    elif options.command == "close":
+                        response = describe(work, generation, metadata, session("close", generation, options))
+                    else:
+                        response = describe(work, generation, metadata)
+        if options.json:
+            print(json.dumps(response, ensure_ascii=False, allow_nan=False, sort_keys=True))
+        else:
+            show(response, copied=options.copy_code and clipboard_error is None)
+        if clipboard_error:
+            print("checkout-demo: " + clipboard_error, file=sys.stderr)
+            return 1
+        return 0
+    except (DemoError, OSError, ValueError, KeyError, TypeError) as error:
+        message = str(error) if isinstance(error, DemoError) else "The demo workspace could not be read or updated. Its files have been kept."
+        print("checkout-demo: " + message, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -120,6 +120,11 @@ class BrokerClient:
     def create(self):
         return self._request("/sessions", {})
 
+    def close(self, session):
+        if self.remote:
+            raise BrokerError(0, "private_operation", "Session close requires private access.")
+        return self._request("/close", {"session": session})
+
     def pair(self, code):
         return self._request("/pair", {"code": code})
 

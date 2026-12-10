@@ -261,8 +261,11 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_session_broker
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../session-broker/test_broker.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../session-broker/test_session_cli.py"
         COMMAND node "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_hosted_miro_panel.mjs"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_checkout_broker.py"
+            "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_demo_launcher.py"
             "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram"
         DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_connectors

@@ -3,8 +3,9 @@
 
 Run with ``--ready-file PATH --port 0``. The private, atomically published
 ready file contains ``url`` and the ``creator`` bearer credential. All routes
-use POST and JSON: /sessions, /pair, /send, /receive and /ack. Session and
-pairing deadlines are absolute; restarting discards every session.
+use POST and JSON: /sessions, /close, /pair, /send, /receive and /ack. Session
+creation reports UTC expiry instants; monotonic deadlines enforce expiry.
+Restarting discards every session.
 An optional --public-origin/--app-dir pair adds a restricted /api and /app
 surface behind a trusted HTTPS tunnel. The socket remains IPv4 loopback.
 """
@@ -12,6 +13,7 @@ surface behind a trusted HTTPS tunnel. The socket remains IPv4 loopback.
 import argparse
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -87,6 +89,10 @@ def matches(actual, expected):
                                        expected.encode("utf-8")))
 
 
+def utc_expiry(timestamp):
+    return datetime.fromtimestamp(timestamp, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 @dataclass
 class Message:
     id: str
@@ -157,11 +163,25 @@ class Broker:
                 while code in self.codes:
                     code = secrets.token_urlsafe(9)
                 credential = secrets.token_urlsafe(32)
+                pair_ttl = min(self.pair_ttl, self.session_ttl)
+                wall_now = time.time()
+                pair_expiry = utc_expiry(wall_now + pair_ttl)
+                session_expiry = utc_expiry(wall_now + self.session_ttl)
                 self.sessions[session_id] = Session(
-                    [credential, None], code, now + self.pair_ttl,
+                    [credential, None], code, now + pair_ttl,
                     now + self.session_ttl)
                 self.codes[code] = session_id
-                return {"session": session_id, "token": credential, "code": code}
+                return {"session": session_id, "token": credential, "code": code,
+                        "pairExpiresAt": pair_expiry, "sessionExpiresAt": session_expiry}
+
+            if path == "/close":
+                fields(body, ("session",))
+                session, peer = self._session(body, token)
+                if peer != 0:
+                    raise RequestError(403, "forbidden", "Owner credential required.")
+                del self.sessions[body["session"]]
+                self.codes.pop(session.code, None)
+                return {"closed": True}
 
             if path == "/pair":
                 fields(body, ("code",))
@@ -477,6 +497,10 @@ def positive_seconds(value):
         raise argparse.ArgumentTypeError("expected positive seconds") from None
     if not math.isfinite(result) or result <= 0:
         raise argparse.ArgumentTypeError("expected positive finite seconds")
+    try:
+        utc_expiry(time.time() + result)
+    except (OSError, OverflowError, ValueError):
+        raise argparse.ArgumentTypeError("seconds exceed the UTC timestamp range") from None
     return result
 
 
