@@ -437,7 +437,10 @@ add_test(NAME repository_source_hygiene
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-source-hygiene.py)
 add_test(NAME repository_cleanup_contracts
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.py)
-set(_product_install_inventory_bytecode_args)
+set(_product_install_inventory_bytecode_args
+    --expect-bytecode rxfnsl-analysis
+    --expect-bytecode rxfnsl-rxas
+    --expect-bytecode rxfnsl-execute)
 if(TARGET rxunicode_core)
     list(APPEND _product_install_inventory_bytecode_args --expect-bytecode rxunicode-core)
 endif()

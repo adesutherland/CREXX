@@ -9,14 +9,27 @@ import llirservices
  * has an object downcast. The wrapper has no graph or callback authority. */
 formalmap: class
   _items = .int[]
+  _callers = .int[]
+  _callees = .int[]
   *: factory
-    arg items = .int[]
-    _items = items; return
+    arg items = .int[], ?callers = .int[], ?callees = .int[]
+    _items = items
+    if ?callers then _callers = callers
+    if ?callees then _callees = callees
+    return
   size: method = .int
     return _items[0]
   at: method = .int
     arg ordinal = .int
     return _items[ordinal]
+  hasslots: method = .int
+    return _callers[0] > 0
+  callerslot: method = .int
+    arg ordinal = .int
+    return _callers[ordinal]
+  calleeslot: method = .int
+    arg ordinal = .int
+    return _callees[ordinal]
 
 /** Read-only coordinates of one expansion in the published result. These
  * coordinates describe structure, not an implicit lifetime or state duty.
@@ -85,12 +98,14 @@ region: class
     if last >= first then do; _first = first; _last = last; end
     return
 
-/** The frontend supplies the call meaning. formalInputs maps each callee
- * formal to one source-call input ordinal, or zero for an omitted optional.
- * Its trusted contract says that arguments are by value, a returned IR value
- * has the ordinary call's value semantics, and moving this body into the
- * caller preserves invocation-specific state. Core slots are private and
- * cannot escape. No language names, RXAS opcodes or semantic solver enter here.
+/** The frontend supplies the call meaning. formalInputs accounts for each
+ * source-call input exactly once. An ordinary formal reads that value as of
+ * the call. An exposed formal reads its supplied caller slot at the read
+ * operation and its mapped callee slot denotes the same storage. The adapter
+ * owns the identity of these typed, function-local slots, the returned
+ * value's ordinary call semantics and invocation-specific state.
+ * Slots cannot escape. No language names, RXAS opcodes or semantic solver
+ * enter here.
  * Selection, planning, copying and clone work share one cumulative allowance.
  * Only original selected sites expand; calls copied from a callee remain calls.
  */
@@ -112,6 +127,11 @@ request: class
   _selected = .int
   _targets = .int[]
   _arguments = .object[]
+  _selectionstamp = .int
+  _slotstamp = .int[]
+  _countuses = .int[]
+  _usesprepared = .int
+  _uses = .int[]
   _reasons = .string[]
   _simple = .int[]
   _inventoried = .int
@@ -217,12 +237,21 @@ request: class
     end
     return 1
   /** @return Empty on acceptance, or the precise unchanged-site reason.
+   * @param formalInputs Call operand ordinal for each formal, zero if none.
+   * @param callerSlots Optional caller slot IDs by formal. Positive means
+   * supplied, including when the call has no corresponding value operand.
+   * @param calleeSlots Optional binding slot IDs by formal. Supply both slot
+   * maps at formal arity or leave both empty. Repeated caller slots alias.
+   * A callee slot without a caller slot requires an omitted optional formal
+   * and is cloned privately. A caller slot alone supplies live argument reads.
    * Invalid maps and resource failures invalidate the whole unpublished batch.
    * Invocation-wide protection needs an adapter-specific scoped contract and
    * is refused here rather than silently outliving the removed invocation. */
   select: method = .string
-    arg opid = .int, callee = .int, formalInputs = .int[]
-    i = .int; input = .int; op = .int
+    arg opid = .int, callee = .int, formalInputs = .int[], ?callerSlots = .int[], ?calleeSlots = .int[]
+    i = .int; input = .int; op = .int; caller = .int; binding = .int
+    callerarity = .int; calleearity = .int; formaltype = .int; needuses = .int
+    hasslots = .int; ordinary = .int; fn = .int; slotcount = .int
     if _ready then return 'LL_IR_INLINE_LIFECYCLE: selection is closed'
     if validowner() = 0 | inventory() = 0 then return _message
     source = dereference _source; schema = dereference _contract.data()
@@ -236,26 +265,67 @@ request: class
     if opcode <= 16 then do
       call fail('invalid','LL_IR_INLINE_MAP: selected site is not an extension call'); return _message
     end
-    if schema.flow(opcode - 16) <> 'next' | source.get(3,opid,9) <> 0 then do
+    if ?callerSlots then callerarity = callerSlots[0]
+    if ?calleeSlots then calleearity = calleeSlots[0]
+    hasslots = callerarity > 0 | calleearity > 0
+    ordinary = schema.flow(opcode - 16) = 'next' & source.get(3,opid,9) = 0
+    if ordinary = 0 & hasslots = 0 then do
       _reasons[opid] = 'LL_IR_INLINE_UNKNOWN: call continuation is not ordinary next flow'; return _reasons[opid]
     end
     count = source.get(1,callee,5); first = source.get(1,callee,4)
     if formalInputs[0] <> count then do
       call fail('invalid','LL_IR_INLINE_MAP: formal map arity mismatch'); return _message
     end
+    if hasslots then do
+      if callerarity <> count | calleearity <> count then do
+        call fail('invalid','LL_IR_INLINE_MAP: exposed slot map arity mismatch'); return _message
+      end
+      slotcount = source.count(5); fn = source.get(2,source.get(3,opid,2),1)
+      if reserve(count * 16) = 0 then return _message
+      if _selectionstamp = 0 then do
+        if reserve(slotcount * 8) = 0 then return _message
+      end
+      _selectionstamp = _selectionstamp + 1
+    end
     seen = .int[]
     if reserve(count * 16) = 0 then return _message
     do i = 1 to count
       if spend() = 0 then return _message
       input = formalInputs[i]
+      formaltype = source.get(12,first + i - 1,2)
+      if hasslots then do
+        if spend(2) = 0 then return _message
+        caller = callerSlots[i]; binding = calleeSlots[i]
+        if caller < 0 | caller > slotcount then do
+          call fail('invalid','LL_IR_INLINE_MAP: invalid caller exposed slot'); return _message
+        end
+        if binding < 0 | binding > slotcount then do
+          call fail('invalid','LL_IR_INLINE_MAP: invalid or duplicate callee exposed slot'); return _message
+        end
+        if caller > 0 then do
+          if source.get(5,caller,1) <> fn | source.get(5,caller,2) <> formaltype then do
+            call fail('invalid','LL_IR_INLINE_MAP: invalid caller exposed slot'); return _message
+          end
+        end
+        if binding > 0 then do
+          if source.get(5,binding,1) <> callee | source.get(5,binding,2) <> formaltype | _slotstamp[binding] = _selectionstamp then do
+            call fail('invalid','LL_IR_INLINE_MAP: invalid or duplicate callee exposed slot'); return _message
+          end
+          _slotstamp[binding] = _selectionstamp
+          if caller = 0 & (input <> 0 | source.get(12,first + i - 1,3) = 0) then do
+            call fail('invalid','LL_IR_INLINE_MAP: supplied exposed formal requires caller slot'); return _message
+          end
+          if caller > 0 then needuses = 1
+        end
+      end
       if input = 0 then do
-        if source.get(12,first + i - 1,3) = 0 then call fail('invalid','LL_IR_INLINE_MAP: required formal omitted')
+        if caller = 0 & source.get(12,first + i - 1,3) = 0 then call fail('invalid','LL_IR_INLINE_MAP: required formal omitted')
       end
       else if input < 1 | input > source.get(3,opid,5) then call fail('invalid','LL_IR_INLINE_MAP: input ordinal outside call')
       else do
         if seen[input] then call fail('invalid','LL_IR_INLINE_MAP: input mapped twice')
         seen[input] = 1
-        if source.get(4,source.operand(opid,input),3) <> source.get(12,first + i - 1,2) then call fail('invalid','LL_IR_INLINE_MAP: formal/input type mismatch')
+        if source.get(4,source.operand(opid,input),3) <> formaltype then call fail('invalid','LL_IR_INLINE_MAP: formal/input type mismatch')
       end
     end
     do i = 1 to source.get(3,opid,5)
@@ -268,6 +338,9 @@ request: class
       if source.get(4,source.result(opid),3) <> resulttype then call fail('invalid','LL_IR_INLINE_MAP: result type mismatch')
     end
     if _status = 'invalid' | _status = 'limit' then return _message
+    if ordinary = 0 then do
+      _reasons[opid] = 'LL_IR_INLINE_UNKNOWN: call continuation is not ordinary next flow'; return _reasons[opid]
+    end
     simple = _blockcounts[callee] = 1; retained = 64 + (_blockcounts[callee] + _slotcounts[callee]) * 8
     block = _firstblocks[callee]
     do while block > 0
@@ -291,7 +364,16 @@ request: class
     end
     if simple then simple = source.get(3,source.get(2,_firstblocks[callee],3),1) = 7
     if reserve(retained) = 0 then return _message
-    _targets[opid] = callee; _arguments[opid] = .formalmap(formalInputs) as .object
+    if needuses then do
+      if _usesprepared = 0 then do
+        if reserve((source.count(1) + source.count(4)) * 8) = 0 then return _message
+        _usesprepared = 1
+      end
+      _countuses[callee] = 1
+    end
+    _targets[opid] = callee
+    if hasslots then _arguments[opid] = .formalmap(formalInputs,callerSlots,calleeSlots) as .object
+    else _arguments[opid] = .formalmap(formalInputs) as .object
     _simple[opid] = simple; _selected = _selected + 1; _reasons[opid] = ''
     return ''
   refusal: method = .string
@@ -356,6 +438,8 @@ request: class
    * is needed because immutable IR values never cross original blocks. */
   crossings: method = .void
     b = .int; segment = .int; op = .int; i = .int; value = .int; producer = .int
+    mapped = .int; input = .int; occurrences = .int; countuses = .int
+    formals = .formalmap
     source = dereference _source; segments = .int[]; definitions = .int[]
     do b = 1 to source.count(2)
       segment = 0; op = source.get(2,b,2)
@@ -370,9 +454,30 @@ request: class
       end
     end
     do op = 1 to source.count(3)
-      do i = 1 to source.get(3,op,5)
+      occurrences = source.get(3,op,5); mapped = 0
+      if _selectionstamp > 0 & _targets[op] > 0 then do
+        formals = _arguments[op] as .formalmap; mapped = formals.hasslots()
+        if mapped then occurrences = formals.size()
+      end
+      /* Count every source operand occurrence in a callee with an exposed
+       * binding. Cloned calls remain ordinary calls even if the original
+       * site is selected. The validated input map is a bijection. */
+      if _usesprepared then countuses = _countuses[source.get(2,source.get(3,op,2),1)]
+      do i = 1 to occurrences
         if spend() = 0 then return
-        value = source.operand(op,i)
+        input = i
+        if mapped then input = formals.at(i)
+        if input = 0 then iterate
+        value = source.operand(op,input)
+        if countuses then do
+          if spend() = 0 then return
+          _uses[value] = _uses[value] + 1
+        end
+        /* The cloned callee reads the slot directly. This call operand alone
+         * creates no demand to transport an immutable value across a split. */
+        if mapped then do
+          if formals.callerslot(i) > 0 then iterate
+        end
         if definitions[value] <> segments[op] then _cross[value] = 1
       end
     end
@@ -443,18 +548,34 @@ request: class
     if spend(3) = 0 then return 0
     dst_r = reference _dest; dst = dereference dst_r
     return dst.contributingorigin(source.get(9,old,1),source.get(9,old,2),source.get(9,old,3),3,parents)
+  /** A supplied exposed binding is already the caller slot. Only an adjacent
+   * store of this read into its own binding can disappear with the read.
+   * Another operand occurrence needs the immutable value at this point. */
+  bindingstore: method = .int
+    arg readop = .int, binding = .int
+    value = .int; nextop = .int; source = .llir..arena
+    source = dereference _source
+    value = source.result(readop)
+    if _uses[value] <> 1 then return 0
+    nextop = source.get(3,readop,3)
+    if nextop = 0 then return 0
+    if source.get(3,nextop,1) <> 4 | source.get(3,nextop,12) <> binding then return 0
+    if source.operand(nextop,1) <> value then return 0
+    return nextop
   /** Reconstruct one original selected call. Straight-line returns map the
-   * immutable result directly. A real CFG splice captures actuals once and
-   * transports return values through one typed join slot. */
+   * immutable result directly. A real CFG splice captures by-value actuals
+   * once, borrows exposed slots, and joins returns through one typed slot. */
   expand: method = .int
     arg site = .int, current = .int
     i = .int; oldslot = .int; id = .int; first = .int; op = .int
     bindex = .int; oldblock = .int; block = .int; oldop = .int
     opcode = .int; origin = .int; aux = .int; newop = .int; alias = .int
-    value = .int; constid = .int
+    value = .int; constid = .int; caller = .int; binding = .int; initstore = .int
+    hasslots = .int; present = .int; readslot = .int
     source = dereference _source; callee = _targets[site]
     fn = source.get(2,source.get(3,site,2),1); at = source.get(3,site,11)
-    formals = _arguments[site] as .formalmap; supplied = .int[]; captures = .int[]
+    formals = _arguments[site] as .formalmap; hasslots = formals.hasslots()
+    supplied = .int[]; captures = .int[]
     blocks = .int[]; slots = .int[]; cursor = _firstblocks[callee]
     do while cursor > 0
       blocks[blocks[0] + 1] = cursor; cursor = _nextblocks[cursor]
@@ -467,6 +588,15 @@ request: class
     empty = .int[]; inputs = .int[]; types = .int[]; edges = .int[]
     do i = 1 to formals.size()
       if spend() = 0 then return current
+      if hasslots then do
+        caller = formals.callerslot(i)
+        if caller > 0 then do
+          binding = formals.calleeslot(i)
+          /* copytables preserves original slots before allocating fresh ones. */
+          if binding > 0 then slotmap[binding] = caller
+          iterate
+        end
+      end
       if formals.at(i) > 0 then supplied[i] = originalinput(source.operand(site,formals.at(i)),current,at)
     end
     continuation = current
@@ -481,14 +611,16 @@ request: class
       call note.addblock(blockmap[blocks[i]])
     end
     do i = 1 to slots[0]
-      oldslot = slots[i]; id = freshslot(fn,source.get(5,oldslot,2)); slotmap[oldslot] = id
+      oldslot = slots[i]
+      if slotmap[oldslot] > 0 then iterate
+      id = freshslot(fn,source.get(5,oldslot,2)); slotmap[oldslot] = id
       call note.addslot(id)
     end
     returnslot = 0; resulttype = source.get(1,callee,2)
     dst_r = reference _dest; dst = dereference dst_r
     if _simple[site] = 0 then do
       do i = 1 to formals.size()
-        if formals.at(i) = 0 then iterate
+        if supplied[i] = 0 then iterate
         first = source.get(1,callee,4)
         captures[i] = freshslot(fn,source.get(12,first + i - 1,2)); call note.addslot(captures[i])
         inputs = empty; inputs[1] = supplied[i]
@@ -507,9 +639,21 @@ request: class
       oldblock = blocks[bindex]; block = blockmap[oldblock]; oldop = source.get(2,oldblock,2)
       do while oldop > 0 & dst.error() = ''
         if spend(1 + source.get(3,oldop,5) + source.get(3,oldop,7) + source.get(3,oldop,9)) = 0 then return current
-        opcode = source.get(3,oldop,1); origin = source.get(3,oldop,11)
+        opcode = source.get(3,oldop,1); aux = source.get(3,oldop,12)
+        caller = 0; binding = 0
+        if hasslots & (opcode = 2 | opcode = 9) then do
+          caller = formals.callerslot(aux); binding = formals.calleeslot(aux)
+          if caller > 0 & binding > 0 then do
+            if spend() = 0 then return current
+            initstore = bindingstore(oldop,binding)
+            if initstore > 0 then do
+              oldop = source.get(3,initstore,3); iterate
+            end
+          end
+        end
+        origin = source.get(3,oldop,11)
         if origins[origin] = 0 then origins[origin] = cloneorigin(origin,site)
-        origin = origins[origin]; aux = source.get(3,oldop,12)
+        origin = origins[origin]
         inputs = empty; edges = empty
         do i = 1 to source.get(3,oldop,5)
           inputs[i] = values[source.operand(oldop,i)]
@@ -520,15 +664,21 @@ request: class
         newop = 0; alias = 0
         select
           when opcode = 2 | opcode = 9 then do
-            if formals.at(aux) = 0 then alias = inputs[1]
-            else if _simple[site] then alias = supplied[aux]
-            else do
+            readslot = caller
+            if readslot = 0 then do
+              if formals.at(aux) = 0 then alias = inputs[1]
+              else if _simple[site] then alias = supplied[aux]
+              else readslot = captures[aux]
+            end
+            if readslot > 0 then do
               types = empty; types[1] = source.get(4,source.result(oldop),3)
-              newop = dst.append(block,3,empty,types,empty,origin,captures[aux])
+              newop = dst.append(block,3,empty,types,empty,origin,readslot)
             end
           end
           when opcode = 8 then do
-            codec = .llir..boolcodec(); bits = codec.parse((formals.at(aux) > 0) as .string)
+            present = formals.at(aux) > 0
+            if hasslots then present = present | (formals.callerslot(aux) > 0)
+            codec = .llir..boolcodec(); bits = codec.parse(present as .string)
             constid = dst.constant(_contract.boolean(),bits); types = empty; types[1] = 2
             newop = dst.append(block,1,empty,types,empty,origin,constid)
           end

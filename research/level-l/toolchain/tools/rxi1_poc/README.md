@@ -2,8 +2,8 @@
 
 This directory contains the verification runners, independent handwritten RXAS target witnesses, differential `rxbvm` harnesses, profiling-off Release `rxvm` & standalone `rxforge -O2` benchmarks, `POSTPERF-05` non-regression controls, Release build-cost scaling probes, and CMake automation scripts for:
 
-- **`llrxi1capsule`** (`research/level-l/toolchain/lib/rxfnsl/rxas/llrxi1capsule.crexx`) — Pure-Rexx `RXBIN008` procedure extractor, `RXG8` type/member/factory (`gkind` `10..12`) operand resolver, `O(I)` read-only scalar `attrlink -> attrget{i,f,s}` demoter, strict-ISA 6-duty verifier, and binary `RXI1` capsule encoder;
-- **`llrxi1splice`** (`research/level-l/toolchain/lib/rxfnsl/rxas/llrxi1splice.crexx`) — Pure-Rexx `O(1)` hash-indexed `RXI1` capsule registry, call-site seal/scope/duty/budget gate, one-pass batch splicer (`0` splice/cleanup ticks on unmodified callers), 4-step `O(|F'|)` linear/bitset post-inline cleanup & bucket linear-scan local register compactor, and `RXAS 1.0` module emitter (preserving classes, attributes, interfaces, members, initializers, autoloads, and required/optional `META_PROVIDER` records).
+- **`llrxi1capsule`** (`lib/rxfnsl/rxas/llrxi1capsule.crexx`) — Pure-Rexx `RXBIN008` procedure extractor, `RXG8` type/member/factory (`gkind` `10..12`) operand resolver, `O(I)` read-only scalar `attrlink -> attrget{i,f,s}` demoter, strict-ISA 6-duty verifier, and binary `RXI1` capsule encoder (production default `max_insns = 40`; PoC-1..3 scripts pass explicit `28`/`32` caps to keep historical benchmark and witness cohorts deterministic);
+- **`llrxi1splice`** (`lib/rxfnsl/rxas/llrxi1splice.crexx`) — Pure-Rexx `O(1)` hash-indexed `RXI1` capsule registry, call-site seal/scope/duty gate with two-tier `O(|sites|)` per-caller growth budget admission (production default `160`: Tier 1 leaves `<= 12` ops before Tier 2 medium bodies `> 12` ops), one-pass batch splicer (`0` splice/cleanup ticks on unmodified callers), 4-step `O(|F'|)` linear/bitset post-inline cleanup & bucket linear-scan local register compactor, and `RXAS 1.0` module emitter (preserving classes, attributes, interfaces, members, initializers, autoloads, and required/optional `META_PROVIDER` records).
 
 ## Running All Three Suites
 
@@ -29,7 +29,7 @@ All scratch compiled `.rxas`, `.rxbin`, and forged native binaries stay strictly
 
 ## PoC-2 (`RXI1-STEP02` — `llrxi1splice.crexx`, `rxi1_poc2.crexx`, `run_poc2.cmake`)
 
-- **`O(1)` Capsule Registry & Site Gate**: Verifies `magic == 'RXI1'` and `isa_digest == local_isa_digest` directly on the 36-byte capsule header, enforces `cross_module` `(flags & 14) == 0`, caller `DUTY-REFLECT`, `DUTY-NUMERIC` (`ctx_mode` `0`, `1`, `2` with `getnum*/setnum*` brackets where required), arity, non-self-call, and per-caller growth budget (`default 96`), supporting `call` (`39, 40`), `call1..call4` (`256..259`), and constant-loaded counted `call` (`41`).
+- **`O(1)` Capsule Registry & Site Gate**: Verifies `magic == 'RXI1'` and `isa_digest == local_isa_digest` directly on the 36-byte capsule header, enforces `cross_module` `(flags & 14) == 0`, caller `DUTY-REFLECT`, `DUTY-NUMERIC` (`ctx_mode` `0`, `1`, `2` with `getnum*/setnum*` brackets where required), arity, non-self-call, and two-tier `O(|sites|)` per-caller growth budget (`production default 160`, explicit `96`/`160`/`256` in PoC-2 witnesses), supporting `call` (`39, 40`), `call1..call4` (`256..259`), and constant-loaded counted `call` (`41`).
 - **One-Pass Batch Splicing & 4-Step `O(|F'|)` Post-Inline Cleanup (Modified Callers Only)**:
   1. **Step 1**: `demote_attrlinks` + constant `brflags` & integer-guard branch folding + 4-hop jump threading + `M00` forward CFG reachability + fallthrough `br` elision;
   2. **Step 2**: Chained single-use & multi-arm staged-return copy forwarding + 1-word 60-bit multi-block / exact single-block backward dead-`null` & dead-write elimination;

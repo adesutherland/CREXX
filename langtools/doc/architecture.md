@@ -7,8 +7,8 @@ or execution services. Applications supply the meaning of their language.
 
 This document explains how the parts fit together. The
 [user guide](user-guide.md) teaches their use; the linked design references own
-the detailed APIs and invariants. The [generic plan](../../research/level-l/PLAN.md)
-and [compiler plan](../../research/level-l/compilers/PLAN.md) own their respective
+the detailed APIs and invariants. When the optional `research/` tree is present,
+`research/level-l/PLAN.md` and `research/level-l/compilers/PLAN.md` record research
 scope and acceptance. The Classic research profile and its known limitations are
 distinct from later delivery, platform and production qualification.
 
@@ -22,8 +22,8 @@ VM toolchain. The Level L specification language remains `options levell`.
 |---|---|
 | `langtools/` | `rxlang`, callable generation, bootstrap, tool helpers, general examples, documentation and independent tests. |
 | `lib/rxfnsl/rexx/` | Core reusable source, lexer/parser, semantic records, tree, AST, flow, IR and transformation implementation. |
-| `lib/rxfnsl/analysis/` | Graph indexing, liveness and structured effect proofs. |
-| `lib/rxfnsl/rxas/` | Optional RXAS instruction catalogue, checked records and register assignment. |
+| `lib/rxfnsl/analysis/` | Graph indexing, liveness, structured effect proofs and resolved procedural IR inlining. |
+| `lib/rxfnsl/rxas/` | Optional RXAS instruction catalogue, checked records, register assignment, RXI1 inline capsules and batch call-site splicing. |
 | `lib/rxfnsl/execute/` | Optional neutral IR execution with trusted host handlers. |
 | `lib/rxfnsl/unicode/` | Pinned Unicode property data and its build inputs. |
 | `research/level-l/compilers/` | Source-language grammars, semantic families, frontends, selectors, compiler services and language runtime adapters. |
@@ -43,16 +43,16 @@ make it a runtime dependency of every Level L program.
 | Image | Build target | Purpose and image dependencies |
 |---|---|---|
 | `rxfnsl.rxbin` | `rxfnsl` | Core SDK; depends on `library.rxbin`. |
-| `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` | `llirgraph` and `llireffects`; depends on core and `library.rxbin`. |
-| `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog` and `llrxas`; depends on `library.rxbin`. |
+| `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` | `llirgraph`, `llireffects` and `llirinline`; depends on core and `library.rxbin`. |
+| `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxi1capsule` and `llrxi1splice`; depends on `library.rxbin`. |
 | `rxfnsl-execute.rxbin` | `rxfnsl_execute` | `llirexecute`; depends on core, analysis and `library.rxbin`. |
 | `rxlanglib.rxbin` | `rxlanglib` | Specification frontend `llfront` and generation service `llgenerate`; depends on core and the B runtime. |
 | `llrxastext.rxbin`, `llbinmeta.rxbin`, `llfileoutput.rxbin` | Corresponding module name | Separate tool helpers for records, binary metadata and publication; the file publisher also uses the filesystem provider. |
 
 `stage-l-libraries` prepares the four SDK images. `stage-l-tools` prepares the
 generator and tool libraries. Both are in normal `stage-product`.
-Experimental target tooling is retained separately in the
-[frozen research reference](../../research/level-l/toolchain/langtools/doc/README.md);
+Experimental target tooling is retained separately under
+`research/level-l/toolchain/langtools/doc/README.md` when `research/` is present;
 its historical target-IO integration is unavailable. Research compiler products
 require their own opt-in stage and install component. The
 [bootstrap guide](bootstrap.md) describes the build prerequisites and standalone
@@ -126,8 +126,8 @@ LFP1 definition. Both output formats call `lllanguage..compiled()` after normal
 build-time validation. Runtime creation checks only its short fixed envelope,
 owns the individual packed sections, and binds scalar headers. It does not
 hydrate metadata arrays, rebuild indexes or repeat semantic validation. Other
-backend generation remains unchanged. This selected implementation is subject
-to the [LFP qualification scope](../../research/level-l/PLAN.md#current-action-frozen-definitions).
+backend generation remains unchanged. This selected implementation follows the
+LFP qualification scope recorded in `research/level-l/PLAN.md`.
 
 The image carries raw grammar/revision/signature, canonical CFG rows and computed
 facts, DFA/LR tables and row directory, comments/shields, ordered stages, token
@@ -272,8 +272,10 @@ adds indexed control, reachability, dominators, SCCs, natural loops and liveness
 `llireffects` separates state domains, ownership, conditional result availability
 and failure/transfer/resume behavior. Its proof requests derive checked
 conclusions from declared premises. A caller-supplied fact is not interchangeable
-with a proved conclusion. Experimental SSA, passive observation and generic
-inlining remain in the [frozen IR research reference](../../research/level-l/toolchain/langtools/doc/ir-design.md).
+with a proved conclusion. `llirinline` expands resolved procedural calls in one
+generation, preserving both ordinary by-value conventions and optional
+`arg expose` caller-slot aliasing (including aliased actuals). Experimental SSA
+and passive observation remain in `research/level-l/toolchain/langtools/doc/ir-design.md`.
 
 Analysis objects and proofs belong to one exact live owner/revision; equal
 serialized bytes from another owner do not substitute. Protection, indirect
@@ -284,7 +286,7 @@ revision checks and the chunked text writer.
 
 ## Optional target and execution services
 
-### RXAS records and register assignment
+### RXAS records, register assignment and RXI1 inlining
 
 `llrxascatalog` is generated from the owning native opcode, effect and signal
 metadata at build time. It exposes names, operand kinds, component writes,
@@ -298,13 +300,24 @@ Only explicitly eligible scalar temporaries can reuse storage. Managed,
 addressed, observable and complex-control lifetimes retain conservative
 constraints. This is neither source-language instruction selection nor a new
 assembler. The emitted static application needs only its emitted runtime
-dependencies, not the producer's allocator. See the
+dependencies, not the producer's allocator.
+
+`llrxi1capsule` extracts procedures from `RXBIN008` images, demotes eligible
+read-only scalar `attrlink` spans, verifies the six RXAS 1.0 summary duties in
+`O(I)` time, and seals normalized bodies up to `max_insns = 40` by default into
+ISA-digest-stamped binary `RXI1` capsules. `llrxi1splice` maintains an `O(1)`
+capsule registry, gates direct call sites against a two-tier `max_growth = 160`
+per-caller budget (admitting small leaves `<= 12` instructions before medium
+bodies `> 12` instructions), splices admitted sites in a single pass with an
+immediate `0`-tick bypass on unmodified callers, and runs the four-step linear
+post-inline cleanup and local register compaction on modified callers. See the
 [RXAS reference](rxas-design.md).
 
 ### Research target tooling
 
 Typed RXAS analysis, target cleanup, text adapters and the Level L assembler
-are retained in the [frozen target reference](../../research/level-l/toolchain/langtools/doc/rxas-design.md).
+are retained under `research/level-l/toolchain/langtools/doc/rxas-design.md`
+when `research/` is present.
 They are outside the production packages and ordinary build/test/install graph.
 The supported `llrxas` module constructs selected instructions; the production
 `rxas` command assembles them.

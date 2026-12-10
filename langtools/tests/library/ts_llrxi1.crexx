@@ -1,0 +1,482 @@
+/* cREXX License (MIT). Independent production unit tests for llrxi1capsule and llrxi1splice. */
+options levelb
+import rxfnsb
+import llrxascatalog
+import llrxi1capsule
+import llrxi1splice
+
+buf_ensure: procedure = .void
+  arg expose buf = .binary, needed = .int
+  cap = .int; new_cap = .int
+  cap = <blen>(buf)
+  if needed <= cap then return
+  new_cap = cap
+  if new_cap < 64 then new_cap = 64
+  do while new_cap < needed
+    new_cap = new_cap * 2
+  end
+  assembler bresize buf,new_cap
+  return
+
+buf_bytes: procedure = .int
+  arg expose buf = .binary, cur_len = .int, chunk = .binary
+  add_len = .int
+  add_len = <blen>(chunk)
+  if add_len = 0 then return cur_len
+  call buf_ensure buf, cur_len + add_len
+  assembler bupdate buf,cur_len,chunk
+  return cur_len + add_len
+
+buf_varuint: procedure = .int
+  arg expose buf = .binary, pos = .int, val = .int
+  call buf_ensure buf, pos + 5
+  if val < 128 then do
+    <at..u8>(pos) buf = val
+    return pos + 1
+  end
+  if val < 8192 then do
+    <at..u8>(pos) buf = 192 <or> ((val <shr> 8) <and> 31)
+    <at..u8>(pos + 1) buf = val <and> 255
+    return pos + 2
+  end
+  if val < 1048576 then do
+    <at..u8>(pos) buf = 224 <or> ((val <shr> 16) <and> 15)
+    <at..u8>(pos + 1) buf = (val <shr> 8) <and> 255
+    <at..u8>(pos + 2) buf = val <and> 255
+    return pos + 3
+  end
+  <at..u8>(pos) buf = 240 <or> ((val <shr> 24) <and> 7)
+  <at..u8>(pos + 1) buf = (val <shr> 16) <and> 255
+  <at..u8>(pos + 2) buf = (val <shr> 8) <and> 255
+  <at..u8>(pos + 3) buf = val <and> 255
+  return pos + 4
+
+zigzag: procedure = .int
+  arg n = .int
+  if n >= 0 then return n * 2
+  return (-n) * 2 - 1
+
+count_sub: procedure = .int
+  arg needle = .string, hay = .string
+  cnt = .int; p = .int; step = .int
+  cnt = 0; p = 1; step = length(needle)
+  if step < 1 then return 0
+  do forever
+    p = pos(needle, hay, p)
+    if p = 0 then leave
+    cnt = cnt + 1
+    p = p + step
+  end
+  return cnt
+
+check: procedure = .int
+  arg condition = .int, description = .string
+  if condition then return 0
+  say 'FAIL:' description
+  return 1
+
+/** Minimal in-memory uncompressed RXBIN008 (cReXx008) module builder using canonical catalog opcodes. */
+rxbin_mod: class
+  _mod_name = .string
+  _q8 = .binary
+  _q8_len = .int
+  _q8_words = .int
+  _c8 = .binary
+  _c8_len = .int
+  _c8_cnt = .int
+
+  *: factory
+    arg mod_name = .string
+    _mod_name = mod_name
+    _q8_len = 0
+    _q8_len = buf_bytes(_q8, _q8_len, 'RXQ8' as .binary)
+    call buf_ensure _q8, 16
+    <at..u32>(4) _q8 = 1
+    _q8_len = 8
+    _q8_words = 0
+
+    _c8_len = 0
+    _c8_len = buf_bytes(_c8, _c8_len, 'RXC8' as .binary)
+    call buf_ensure _c8, 32
+    <at..u32>(4) _c8 = 1
+    <at..u32>(8) _c8 = 1
+    <at..u32>(12) _c8 = 0
+    _c8_len = 16
+    _c8_cnt = 0
+    return
+
+  pad_c8: method = .void
+    pad = .int; k = .int
+    pad = (8 - (_c8_len <mod> 8)) <mod> 8
+    if pad > 0 then do
+      call buf_ensure _c8, _c8_len + pad
+      do k = 0 to pad - 1
+        <at..u8>(_c8_len + k) _c8 = 0
+      end
+      _c8_len = _c8_len + pad
+    end
+    return
+
+  add_string: method = .int
+    arg text = .string
+    rec_id = .int; raw = .binary; slen = .int; rec_sz = .int; at = .int
+    rec_id = _c8_cnt; _c8_cnt = _c8_cnt + 1
+    raw = text as .binary
+    slen = <blen>(raw)
+    rec_sz = 16 + slen
+    at = _c8_len
+    call buf_ensure _c8, at + 24 + rec_sz + 8
+    <at..u32>(at) _c8 = 0
+    <at..u32>(at + 4) _c8 = rec_id
+    <at..u32>(at + 8) _c8 = 0
+    <at..u32>(at + 12) _c8 = 0
+    <at..i64>(at + 16) _c8 = rec_sz
+    <at..i64>(at + 24) _c8 = slen
+    <at..i64>(at + 32) _c8 = 0
+    _c8_len = at + 40
+    _c8_len = buf_bytes(_c8, _c8_len, raw)
+    call pad_c8()
+    return rec_id
+
+  write_proc_records: method = .int
+    arg pname = .string, exp_name = .string, locals = .int, start_w = .int, is_imp = .int
+    constant RXBIN_NONE = 4294967295
+    proc_id = .int; exp_id = .int; p_raw = .binary; plen = .int; rec_sz = .int; at = .int
+    e_raw = .binary; elen = .int
+    proc_id = _c8_cnt; _c8_cnt = _c8_cnt + 1
+    exp_id = RXBIN_NONE
+    if exp_name \== '' then do
+      exp_id = _c8_cnt; _c8_cnt = _c8_cnt + 1
+    end
+    p_raw = pname as .binary
+    plen = <blen>(p_raw)
+    rec_sz = 25 + plen
+    at = _c8_len
+    call buf_ensure _c8, at + 24 + rec_sz + 8
+    <at..u32>(at) _c8 = 0
+    <at..u32>(at + 4) _c8 = proc_id
+    <at..u32>(at + 8) _c8 = 4
+    <at..u32>(at + 12) _c8 = 0
+    <at..i64>(at + 16) _c8 = rec_sz
+    <at..u32>(at + 24) _c8 = RXBIN_NONE
+    <at..i32>(at + 28) _c8 = locals
+    <at..i64>(at + 32) _c8 = start_w
+    <at..u32>(at + 40) _c8 = exp_id
+    <at..u32>(at + 44) _c8 = plen
+    _c8_len = at + 48
+    _c8_len = buf_bytes(_c8, _c8_len, p_raw)
+    call buf_ensure _c8, _c8_len + 1
+    <at..u8>(_c8_len) _c8 = 0
+    _c8_len = _c8_len + 1
+    call pad_c8()
+
+    if exp_name \== '' then do
+      e_raw = exp_name as .binary
+      elen = <blen>(e_raw)
+      rec_sz = 17 + elen
+      at = _c8_len
+      call buf_ensure _c8, at + 24 + rec_sz + 8
+      <at..u32>(at) _c8 = 0
+      <at..u32>(at + 4) _c8 = exp_id
+      <at..u32>(at + 8) _c8 = 6
+      <at..u32>(at + 12) _c8 = 0
+      <at..i64>(at + 16) _c8 = rec_sz
+      <at..u32>(at + 24) _c8 = RXBIN_NONE
+      <at..u32>(at + 28) _c8 = proc_id
+      <at..u32>(at + 32) _c8 = is_imp
+      <at..u32>(at + 36) _c8 = elen
+      _c8_len = at + 40
+      _c8_len = buf_bytes(_c8, _c8_len, e_raw)
+      call buf_ensure _c8, _c8_len + 1
+      <at..u8>(_c8_len) _c8 = 0
+      _c8_len = _c8_len + 1
+      call pad_c8()
+    end
+    return proc_id
+
+  add_local_proc: method = .int
+    arg pname = .string, exp_name = .string, locals = .int
+    return write_proc_records(pname, exp_name, locals, _q8_words, 0)
+
+  add_import_proc: method = .int
+    arg pname = .string, exp_name = .string
+    constant RXBIN_NONE = 4294967295
+    return write_proc_records(pname, exp_name, -1, RXBIN_NONE, 1)
+
+  emit0: method = .void
+    arg op = .int
+    _q8_len = buf_varuint(_q8, _q8_len, op)
+    _q8_words = _q8_words + 1
+    return
+
+  emit1: method = .void
+    arg op = .int, a = .int
+    _q8_len = buf_varuint(_q8, _q8_len, op)
+    _q8_len = buf_varuint(_q8, _q8_len, a)
+    _q8_words = _q8_words + 2
+    return
+
+  emit2: method = .void
+    arg op = .int, a = .int, b = .int
+    _q8_len = buf_varuint(_q8, _q8_len, op)
+    _q8_len = buf_varuint(_q8, _q8_len, a)
+    _q8_len = buf_varuint(_q8, _q8_len, b)
+    _q8_words = _q8_words + 3
+    return
+
+  emit3: method = .void
+    arg op = .int, a = .int, b = .int, c = .int
+    _q8_len = buf_varuint(_q8, _q8_len, op)
+    _q8_len = buf_varuint(_q8, _q8_len, a)
+    _q8_len = buf_varuint(_q8, _q8_len, b)
+    _q8_len = buf_varuint(_q8, _q8_len, c)
+    _q8_words = _q8_words + 4
+    return
+
+  finish: method = .binary
+    rxm8 = .binary; m_raw = .binary; m_nlen = .int; rxm8_len = .int
+    rxd8 = .binary; img = .binary; total = .int; cur = .int; k = .int
+    sec_offs = .int[]; sec_lens = .int[]; row = .int; tag = .binary
+    <at..u32>(12) _c8 = _c8_cnt
+    assembler bresize _q8,_q8_len
+    assembler bresize _c8,_c8_len
+
+    m_raw = _mod_name as .binary
+    m_nlen = <blen>(m_raw)
+    rxm8_len = 105 + m_nlen
+    assembler bresize rxm8,rxm8_len
+    do k = 0 to rxm8_len - 1
+      <at..u8>(k) rxm8 = 0
+    end
+    zoff = .int
+    zoff = 0
+    tag = 'RXM8' as .binary
+    assembler bupdate rxm8,zoff,tag
+    <at..u32>(4) rxm8 = 1
+    <at..u32>(8) rxm8 = 1
+    <at..u32>(12) rxm8 = 1
+    <at..i64>(16) rxm8 = 104
+    <at..i64>(24) rxm8 = m_nlen + 1
+    <at..i64>(48) rxm8 = 8
+    <at..i64>(56) rxm8 = _q8_len - 8
+    <at..i64>(64) rxm8 = _q8_words
+    <at..u32>(72) rxm8 = 0
+    <at..i32>(80) rxm8 = 0
+    cur = 104
+    if m_nlen > 0 then assembler bupdate rxm8,cur,m_raw
+
+    k = 16
+    assembler bresize rxd8,k
+    tag = 'RXD8' as .binary
+    assembler bupdate rxd8,zoff,tag
+    <at..u32>(4) rxd8 = 1
+    <at..u32>(8) rxd8 = 1
+    <at..u32>(12) rxd8 = 0
+
+    sec_lens[1] = rxm8_len
+    sec_lens[2] = _q8_len
+    sec_lens[3] = _c8_len
+    sec_lens[4] = 16
+    sec_lens[5] = 0
+    sec_lens[6] = 0
+    cur = 304
+    do k = 1 to 6
+      sec_offs[k] = cur
+      cur = cur + sec_lens[k]
+    end
+    total = cur
+    assembler bresize img,total
+    do k = 0 to 303
+      <at..u8>(k) img = 0
+    end
+    tag = 'cReXx008' as .binary
+    assembler bupdate img,zoff,tag
+    <at..u32>(8) img = 64
+    <at..u32>(12) img = 0
+    <at..i64>(16) img = total
+    <at..u32>(24) img = 6
+    <at..u32>(28) img = 1
+    <at..i64>(32) img = 64
+    do k = 1 to 6
+      row = 64 + (k - 1) * 40
+      <at..u32>(row) img = k
+      <at..u32>(row + 4) img = 0
+      <at..i64>(row + 16) img = sec_offs[k]
+      <at..i64>(row + 24) img = sec_lens[k]
+      <at..i64>(row + 32) img = sec_lens[k]
+    end
+    cur = sec_offs[1]; assembler bupdate img,cur,rxm8
+    cur = sec_offs[2]; assembler bupdate img,cur,_q8
+    cur = sec_offs[3]; assembler bupdate img,cur,_c8
+    cur = sec_offs[4]; assembler bupdate img,cur,rxd8
+    return img
+
+/** Build a single-procedure integer-chain callee with exact norm_target normalized ops:
+ * icopy r0, a1; (norm_target - 2) x iadd r0, r0, 1; ret r0. */
+make_chain_callee: procedure = .binary
+  arg cat = .llrxascatalog..catalog, mod_name = .string, sym = .string, norm_target = .int
+  b = .rxbin_mod; op_icopy = .int; op_iadd = .int; op_ret = .int; pid = .int; k = .int
+  b = .rxbin_mod(mod_name)
+  op_icopy = cat.find('icopy', 'RR')
+  op_iadd = cat.find('iadd', 'RRI')
+  op_ret = cat.find('ret', 'R')
+  pid = b.add_local_proc(sym, sym, 1)
+  /* locals = 1 (r0 = 0), globals = 0 -> a0 = 1, a1 = 2 */
+  call b.emit2(op_icopy, 0, 2)
+  do k = 1 to norm_target - 2
+    call b.emit3(op_iadd, 0, 0, zigzag(1))
+  end
+  call b.emit1(op_ret, 0)
+  return b.finish()
+
+main: procedure = .int
+  failures = 0
+  nl = d2c(10)
+  cat = .llrxascatalog..catalog()
+  sp = .llrxi1splice..service()
+  svc = sp.capsule_service()
+
+  op_numsci = cat.find('numsci', 'III')
+  op_loads = cat.find('load', 'RS')
+  op_loadi = cat.find('load', 'RI')
+  op_strlen = cat.find('strlen', 'RR')
+  op_strpos = cat.find('strpos', 'RRR')
+  op_iadd = cat.find('iadd', 'RRI')
+  op_call1 = cat.find('call1', 'RPR')
+  op_retr = cat.find('ret', 'R')
+  op_ret = cat.find('ret', '')
+
+  failures = failures + check(op_numsci >= 0 & op_strlen >= 0 & op_strpos >= 0 & op_call1 >= 0, 'canonical RXI1 test opcodes exist')
+
+  /* 1. Verify STRPOS numeric-context-independent catalog contract and ctx_mode=0 / numsci_stripped=1 upgrade. */
+  failures = failures + check(cat.contextreadmask(op_strpos) = 0 & cat.contextwritemask(op_strpos) = 0, 'strpos has zero numeric context read/write dependency')
+  b_pos = .rxbin_mod('posmod')
+  pid_pos = b_pos.add_local_proc('demo.pos_like', 'demo.pos_like', 1)
+  /* locals=1 (r0=0), a1=2, a2=3 */
+  call b_pos.emit3(op_numsci, zigzag(18), zigzag(1), zigzag(1))
+  call b_pos.emit2(op_loadi, 0, zigzag(1))
+  call b_pos.emit3(op_strpos, 0, 2, 3)
+  call b_pos.emit1(op_retr, 0)
+  mres_pos = svc.analyze_rxbin(b_pos.finish())
+  failures = failures + check(mres_pos.error() == '', 'strpos module analyzed cleanly')
+  ps_pos = mres_pos.find_proc('demo.pos_like')
+  failures = failures + check(ps_pos.eligible() = 1 & ps_pos.ctx_mode() = 0 & ps_pos.numsci_stripped() = 1 & ps_pos.numeric_write_mask() = 0 & ps_pos.insn_count() = 3, 'strpos callee strips dead numsci 18,1,1 to ctx_mode=0')
+
+  /* 2. Small leaf witness: splice demo.slen into caller and compare against independent handwritten RXAS target. */
+  b_slen = .rxbin_mod('slenmod')
+  pid_slen = b_slen.add_local_proc('demo.slen', 'demo.slen', 1)
+  call b_slen.emit3(op_numsci, zigzag(18), zigzag(1), zigzag(1))
+  call b_slen.emit2(op_strlen, 0, 2)
+  call b_slen.emit1(op_retr, 0)
+  mres_slen = svc.analyze_rxbin(b_slen.finish())
+  ps_slen = mres_slen.find_proc('demo.slen')
+  failures = failures + check(ps_slen.eligible() = 1 & ps_slen.ctx_mode() = 0 & ps_slen.numsci_stripped() = 1 & ps_slen.insn_count() = 2, 'slen leaf capsule sealed with dead numsci stripped')
+  call sp.register_module_result(mres_slen)
+
+  b_wcall = .rxbin_mod('wcaller')
+  sid_hello = b_wcall.add_string('hello crexx')
+  imp_slen = b_wcall.add_import_proc('demo.slen', 'demo.slen')
+  pid_wmain = b_wcall.add_local_proc('main', '', 3)
+  call b_wcall.emit3(op_numsci, zigzag(18), zigzag(1), zigzag(1))
+  call b_wcall.emit2(op_loads, 0, sid_hello)
+  call b_wcall.emit3(op_call1, 1, imp_slen, 0)
+  call b_wcall.emit1(op_retr, 1)
+  sres_w = sp.splice_rxbin(b_wcall.finish())
+  failures = failures + check(sres_w.error() == '' & sres_w.total_accepted_sites() = 1, 'handwritten witness caller spliced cleanly')
+  expected_rxas = '.globals=0' || nl || nl
+  expected_rxas = expected_rxas || 'main() .locals=3' || nl
+  expected_rxas = expected_rxas || '   numsci 18,1,1' || nl
+  expected_rxas = expected_rxas || '   load r0,"hello crexx"' || nl
+  expected_rxas = expected_rxas || '   strlen r1,r0' || nl
+  expected_rxas = expected_rxas || '   ret r1' || nl || nl
+  expected_rxas = expected_rxas || 'demo.slen() .expose=demo.slen' || nl || nl
+  if sres_w.rxas_text() \== expected_rxas then do
+    say '--- EXPECTED WITNESS ---'
+    say expected_rxas
+    say '--- ACTUAL WITNESS ---'
+    say sres_w.rxas_text()
+  end
+  failures = failures + check(sres_w.rxas_text() == expected_rxas, 'spliced and cleaned RXAS matches independent handwritten witness')
+
+  /* 3. Default max_insns = 40 boundary checks (39 & 40 admitted at default, 39 rejected at 28, 41 rejected at default). */
+  med39_bin = make_chain_callee(cat, 'med39mod', 'demo.med39', 39)
+  mres_39_def = svc.analyze_rxbin(med39_bin)
+  ps_39_def = mres_39_def.find_proc('demo.med39')
+  failures = failures + check(ps_39_def.eligible() = 1 & ps_39_def.insn_count() = 39, '39-op medium callee admitted at default max_insns=40')
+
+  mres_39_c28 = svc.analyze_rxbin(med39_bin, 28)
+  ps_39_c28 = mres_39_c28.find_proc('demo.med39')
+  failures = failures + check(ps_39_c28.eligible() = 0 & ps_39_c28.reject_reason() == 'REJECT_SIZE_CAP', '39-op medium callee rejected at explicit max_insns=28')
+
+  med40_bin = make_chain_callee(cat, 'med40mod', 'demo.med40', 40)
+  mres_40_def = svc.analyze_rxbin(med40_bin)
+  ps_40_def = mres_40_def.find_proc('demo.med40')
+  failures = failures + check(ps_40_def.eligible() = 1 & ps_40_def.insn_count() = 40, '40-op callee admitted at inclusive default max_insns=40 boundary')
+
+  big41_bin = make_chain_callee(cat, 'big41mod', 'demo.big41', 41)
+  mres_41_def = svc.analyze_rxbin(big41_bin)
+  ps_41_def = mres_41_def.find_proc('demo.big41')
+  failures = failures + check(ps_41_def.eligible() = 0 & ps_41_def.reject_reason() == 'REJECT_SIZE_CAP', '41-op callee rejected at default max_insns=40 boundary')
+
+  /* 4. Two-tier O(|sites|) budget admission under default max_caller_growth = 160:
+   * Four 39-op setup calls at top of main() + two 3-op hot-loop leaf calls lower down (156 + 6 = 162 > 160).
+   * Tier 1 (<= 12 ops) admits BOTH 3-op leaf calls first (6 ops); Tier 2 (> 12 ops) admits three 39-op
+   * setup calls (6 + 117 = 123 <= 160) and budget-retains the fourth 39-op setup call (123 + 39 = 162 > 160). */
+  b_leaf3 = .rxbin_mod('leaf3mod')
+  pid_leaf3 = b_leaf3.add_local_proc('demo.leaf3', 'demo.leaf3', 1)
+  call b_leaf3.emit3(op_numsci, zigzag(18), zigzag(1), zigzag(1))
+  call b_leaf3.emit2(op_strlen, 0, 2)
+  call b_leaf3.emit3(op_iadd, 0, 0, zigzag(1))
+  call b_leaf3.emit1(op_retr, 0)
+  mres_leaf3 = svc.analyze_rxbin(b_leaf3.finish())
+  ps_leaf3 = mres_leaf3.find_proc('demo.leaf3')
+  failures = failures + check(ps_leaf3.eligible() = 1 & ps_leaf3.insn_count() = 3, '3-op leaf callee sealed')
+
+  sp = .llrxi1splice..service()
+  call sp.register_module_result(mres_39_def)
+  call sp.register_module_result(mres_leaf3)
+
+  b_tier = .rxbin_mod('tiercaller')
+  sid_abc = b_tier.add_string('abc')
+  imp_med39 = b_tier.add_import_proc('demo.med39', 'demo.med39')
+  imp_leaf3 = b_tier.add_import_proc('demo.leaf3', 'demo.leaf3')
+  pid_tmain = b_tier.add_local_proc('main', '', 4)
+  call b_tier.emit2(op_loads, 0, sid_abc)
+  call b_tier.emit2(op_loadi, 1, zigzag(10))
+  /* Four 39-op setup calls at top of procedure */
+  call b_tier.emit3(op_call1, 2, imp_med39, 1)
+  call b_tier.emit3(op_call1, 2, imp_med39, 2)
+  call b_tier.emit3(op_call1, 2, imp_med39, 2)
+  call b_tier.emit3(op_call1, 2, imp_med39, 2)
+  /* Two 3-op leaf calls lower down */
+  call b_tier.emit3(op_call1, 3, imp_leaf3, 0)
+  call b_tier.emit3(op_call1, 3, imp_leaf3, 0)
+  call b_tier.emit1(op_retr, 3)
+  /* Unmodified sibling procedure verifying 0 splice/cleanup ticks */
+  pid_unmod = b_tier.add_local_proc('untouched', '', 1)
+  call b_tier.emit0(op_ret)
+
+  sres_tier = sp.splice_rxbin(b_tier.finish())
+  failures = failures + check(sres_tier.error() == '', 'two-tier budget caller spliced cleanly')
+  pstat_tier = sres_tier.find_proc('main')
+  failures = failures + check(pstat_tier.call_sites_seen() = 6 & pstat_tier.accepted_sites() = 5 & pstat_tier.rejected_budget_sites() = 1, 'two-tier default 160 budget admits 5/6 sites and budget-retains 1 setup call')
+  failures = failures + check(count_sub('strlen ', sres_tier.rxas_text()) = 2 & count_sub('call1 ', sres_tier.rxas_text()) = 1 & count_sub('call1 r2,demo.med39(),r2', sres_tier.rxas_text()) = 1, 'both 3-op leaf calls inlined while 4th 39-op setup call is retained')
+  failures = failures + check(sres_tier.unmodified_cleanup_ticks() = 0, 'unmodified procedure incurs zero cleanup ticks')
+
+  /* 5. Tampered ISA digest seal rejection leaves caller untouched with 0 cleanup ticks. */
+  sp = .llrxi1splice..service()
+  bad_cap = ps_leaf3.capsule()
+  <at..u32>(4) bad_cap = (<at..u32>(4) bad_cap) <xor> 1
+  call sp.register_raw_capsule('demo.bad_seal', 'badmod', bad_cap)
+  b_bad = .rxbin_mod('badcaller')
+  sid_x = b_bad.add_string('x')
+  imp_bad = b_bad.add_import_proc('demo.bad_seal', 'demo.bad_seal')
+  pid_bmain = b_bad.add_local_proc('main', '', 3)
+  call b_bad.emit2(op_loads, 0, sid_x)
+  call b_bad.emit3(op_call1, 1, imp_bad, 0)
+  call b_bad.emit1(op_retr, 1)
+  sres_bad = sp.splice_rxbin(b_bad.finish())
+  failures = failures + check(sres_bad.total_accepted_sites() = 0 & sres_bad.total_rejected_seal() = 1 & sres_bad.total_cleanup_ticks() = 0, 'tampered ISA digest rejected in O(1) with zero cleanup ticks')
+
+  say 'failures=' || failures
+  return failures

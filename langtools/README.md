@@ -21,8 +21,8 @@ on generator implementation and qualification details.
 |---|---|
 | [Bootstrap](doc/bootstrap.md) | Native seed, L0/L1/L2, build dependencies and fixed-point publication. |
 | [Generation](doc/generation-design.md) | Pure generation, optional lexical capsules and atomic cache/output publication. |
-| [IR and analysis](doc/ir-design.md) | Checked IR, semantic services, facts, transformations and graph/effect proofs. |
-| [RXAS target](doc/rxas-design.md) | Canonical instruction metadata, selected records and register assignment. |
+| [IR and analysis](doc/ir-design.md) | Checked IR, semantic services, facts, transformations, resolved procedural inlining and graph/effect proofs. |
+| [RXAS target](doc/rxas-design.md) | Canonical instruction metadata, selected records, register assignment, RXI1 inline capsules and batch splicing. |
 | [IR execution](doc/execute-design.md) | Trusted runtime handlers, manifests, leases, frame lifetime and suspension. |
 | [Performance toolkit](perf/README.md) | `rxbvm_audit` VM sampler/census and `llperf` static Level L scanner, profiler and scaling probe. |
 
@@ -260,8 +260,8 @@ Both belong to normal `stage-product`. Research compilers have their own opt-in
 stage and install component; neither SDK nor Level L imports them.
 
 Optional IR packages have separate targets and images:
-`rxfnsl_analysis` supplies [graphs and proofs](doc/ir-design.md),
-`rxfnsl_rxas` supplies [RXAS records and register assignment](doc/rxas-design.md),
+`rxfnsl_analysis` supplies [graphs, proofs and resolved IR inlining](doc/ir-design.md),
+`rxfnsl_rxas` supplies [RXAS records, register assignment and RXI1 capsule splicing](doc/rxas-design.md),
 and `rxfnsl_execute` supplies [bounded IR execution](doc/execute-design.md).
 Select them through imports and linking; normal SDK installation delivers all
 four images. Building the individual `rxfnsl` target prepares only the core and
@@ -271,8 +271,8 @@ targets merely because they ship with the SDK.
 | Image / target | Public modules | Runtime image dependencies |
 |---|---|---|
 | `rxfnsl.rxbin` / `rxfnsl` | Core source, AST, IR and transformations | `library.rxbin` |
-| `rxfnsl-analysis.rxbin` / `rxfnsl_analysis` | `llirgraph`, `llireffects` | Core and `library.rxbin` |
-| `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas` | `library.rxbin` |
+| `rxfnsl-analysis.rxbin` / `rxfnsl_analysis` | `llirgraph`, `llireffects`, `llirinline` | Core and `library.rxbin` |
+| `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxi1capsule`, `llrxi1splice` | `library.rxbin` |
 | `rxfnsl-execute.rxbin` / `rxfnsl_execute` | `llirexecute` | Core, analysis and `library.rxbin` |
 
 The [RXAS guide](doc/rxas-design.md#construct-one-function) supplies a complete
@@ -301,9 +301,8 @@ independent consumer, including failed-output preservation.
 
 The [selected-callable classification API](doc/user-guide.md#selected-callable-classification)
 supplies pool-local procedure/method/factory facts and an opt-in bounded owning
-catalogue with monotonic usage queries. The
-[Level L plan](../research/level-l/PLAN.md#callable-metadata-helper-contracts)
-owns its acceptance criteria and implementation status. Existing metadata APIs remain compatible; language ABI policy stays
+catalogue with monotonic usage queries. The Level L research plan
+(`research/level-l/PLAN.md`, when present) owns its historical acceptance criteria and implementation status. Existing metadata APIs remain compatible; language ABI policy stays
 with the consumer. Pure `llbinmeta..validname(name)` checks the existing metadata
 identifier byte alphabet without allocating a catalogue; bounded catalogue name
 checks reserve work before using the same utility. The independent
@@ -323,13 +322,13 @@ missing L2 recovery and no-op/changed-input behaviour.
 
 ## Research tooling boundary
 
-The [frozen toolchain reference](../research/level-l/toolchain/langtools/doc/README.md)
-retains experimental SSA/observation, generic inlining, typed RXAS optimization,
+The frozen toolchain reference under `research/level-l/toolchain/langtools/doc/README.md`
+(when `research/` is present) retains experimental SSA/observation, typed RXAS optimization,
 assembler and native inline-adapter designs. Their source is retained under
 `research/level-l/toolchain/`; ordinary build, QA and installation do not use it.
 The historical `CREXX_BUILD_TARGET_IO` integration is unavailable. Research
 compiler selection remains separate from production SDK delivery.
 
-The [compiler-host contract projection](../research/level-l/toolchain/langtools/doc/compiler-host-contract.md)
+The compiler-host contract projection under `research/level-l/toolchain/langtools/doc/compiler-host-contract.md`
 documents the separately selected research compiler provider. It is outside
 the four production SDK images and the grammar bootstrap.

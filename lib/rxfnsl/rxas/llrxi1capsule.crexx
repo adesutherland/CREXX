@@ -2133,11 +2133,11 @@ service: class
   /** Extract, verify all 6 RXAS 1.0 duties in O(I), and produce RXI1 capsules
    * for all local procedures in an RXBIN008 (cReXx008) image.
    * @param image raw RXBIN008 binary image
-   * @param max_insns maximum normalized capsule instruction count (default 28)
+   * @param max_insns maximum normalized capsule instruction count (default 40)
    * @return module_result containing per-procedure summaries, capsules, and ticks
    */
   analyze_rxbin: method = .module_result
-    arg image = .binary, max_insns = 28
+    arg image = .binary, max_insns = 40
     constant RXBIN_NONE = 4294967295
     constant FLAG_USES_A0 = 1
     constant FLAG_USES_GLOBALS = 2

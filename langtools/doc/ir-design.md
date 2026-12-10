@@ -5,10 +5,11 @@ read-only views, exact saved forms and a text emitter. `llirservices` supplies
 revision-bound facts, flow analysis, semantic-service dispatch and atomic
 transformations. Both are Level B modules in `rxfnsl`.
 
-The optional `rxfnsl-analysis` package adds `llirgraph` and `llireffects`, with
-no cREXX frontend, runtime or instruction dependency. The separately selected
-[`rxfnsl-rxas` package](rxas-design.md) supplies instruction records and register
-assignment. Neither enters the core image or grammar bootstrap. Source-language
+The optional `rxfnsl-analysis` package adds `llirgraph`, `llireffects` and
+`llirinline`, with no cREXX frontend, runtime or instruction dependency. The
+separately selected [`rxfnsl-rxas` package](rxas-design.md) supplies instruction
+records, register assignment and `RXI1` inline capsule production and splicing.
+Neither enters the core image or grammar bootstrap. Source-language
 policy stays in its frontend/adapters. The optional
 [`rxfnsl-execute` package](execute-design.md) coordinates bounded runtime
 execution through trusted handlers; constant evaluators below do not execute
@@ -23,8 +24,9 @@ program needs only the runtime services selected by its emitted code.
 ## Optional analysis and proof services
 
 Build `rxfnsl_analysis` and link `rxfnsl-analysis.rxbin` with `rxfnsl.rxbin` and
-`library.rxbin`. Import `llirgraph` for graph analysis and `llireffects` for
-semantic premises and checked conclusions. These services accept any admitted
+`library.rxbin`. Import `llirgraph` for graph analysis, `llireffects` for
+semantic premises and checked conclusions, and `llirinline` for one-generation
+resolved procedural call expansion. These services accept any admitted
 Level L family; they do not recognize Classic variable names, BIFs or RXAS.
 Keep the module variable and index alive while using borrowed results:
 
@@ -89,9 +91,10 @@ Check `status()='proved'` and exact live `matches` before consuming a proof.
 Unknown is distinct from false; it prohibits the affected rewrite. Arbitrary
 `llirservices.facts.put` entries cannot turn into these checked conclusions.
 
-The separate [frozen research reference](../../research/level-l/toolchain/langtools/doc/ir-design.md)
-retains experimental SSA, passive observation, procedural inlining and native
-RXIR integration details. Those modules are outside the production package.
+The separate frozen research reference under
+`research/level-l/toolchain/langtools/doc/ir-design.md` (when `research/` is
+present) retains experimental SSA, passive observation and native RXIR
+integration details. Those modules are outside the production package.
 
 ## The model
 
@@ -801,14 +804,101 @@ should use a temporary file and rename after success. The writer's default byte
 budget is 64 MiB, configurable in its factory. It does not choose target
 instructions or machine registers.
 
+## Inline resolved procedural IR
+
+`llirinline` is an optional, language-neutral graph transformation in
+`rxfnsl-analysis.rxbin`. It depends on the core IR owners, with no dependency
+on graph solvers, RXAS, source grammars or a particular call family. A frontend
+resolves each selected call and supplies its ordinary by-value convention or
+optional `arg expose` caller-slot bindings:
+
+```rexx
+import llirinline
+edit = .llirinline..request(reference graph,1000000,1000000,67108864)
+formalInputs = .int[]
+formalInputs[1] = 1
+formalInputs[2] = 2
+callerSlots = .int[]
+calleeSlots = .int[]
+callerSlots[1] = s_x; calleeSlots[1] = slot_a
+callerSlots[2] = s_x; calleeSlots[2] = slot_b
+reason = edit.select(call_operation_id,callee_function_id,formalInputs,callerSlots,calleeSlots)
+change = edit.change()
+```
+
+Every formal maps in `formalInputs` to one original call-input ordinal, or zero
+when omitted or supplied solely through a caller slot. Every present call input
+must be accounted for once. Required presence, input/result types, result arity
+and ordinary next continuation are checked. There is no generic built-in CALL
+operation: the adapter promises that its resolved extension has the callee's
+argument/result semantics and that moving the body preserves invocation-specific
+numeric, signal, binding, ownership and observation duties.
+
+The three-argument form `edit.select(opid,callee,formalInputs)` selects pure
+by-value cloning. The optional five-argument form
+`edit.select(opid,callee,formalInputs,?callerSlots,?calleeSlots)` binds exposed
+formals directly to caller slots without inventing pointer types or target
+instructions. When either slot map is non-empty, both must match formal arity:
+
+- `callerSlots[i] > 0` and `calleeSlots[i] > 0`: binds the callee's formal
+  slot directly to the caller's live slot (`arg expose`). Repeated caller slot
+  IDs across formals preserve exact aliased-actual mutation order (for example,
+  `step(x, x)` where mutating formal `a` is immediately observed through formal
+  `b`). Redundant entry `readarg(i) -> store(calleeSlots[i])` initializations
+  are elided when the slot already holds the live caller binding, while mixed
+  calls (`callerSlots[j] = 0, calleeSlots[j] = 0`) snapshot their by-value
+  actuals before any exposed store can mutate an aliased caller slot.
+- `callerSlots[i] = 0` and `calleeSlots[i] > 0`: valid only for an omitted
+  optional exposed formal (`formalInputs[i] = 0`); allocates a private local
+  slot in the caller so default initialization and mutations stay local.
+- `callerSlots[i] > 0` and `calleeSlots[i] = 0`: supplies live caller-slot
+  loads to `readarg(i)` with `hasarg(i)` true even when no SSA call operand was
+  materialized.
+
+The transformation clones all existing scalar types, unaliased typed slots,
+ordinary blocks, ordered edges, attributes and source provenance. A
+straight-line callee ending in one return expands in the caller block and maps
+the immutable return value directly. A callee CFG captures by-value actuals in
+typed private slots, maps local and exposed storage, sends normal returns
+through one result slot and continuation, and spills only original caller
+values used across an actual split. Callee origins remain primary, with the
+removed callsite retained as an ordered contributor. Original normal functions
+remain available. Only original selected sites expand: calls copied inside a
+callee remain ordinary calls, so this is one generation, not recursive
+whole-program expansion.
+
+Invocation-wide `core.protect` and unknown continuations retain the call with
+`LL_IR_INLINE_UNKNOWN` and record the exact site reason in
+`refusal(operation_id)`. A malformed formal or exposed-slot map is `invalid`;
+insufficient work or logical storage is `limit`. Selection, inventory and
+reconstruction share the cumulative work allowance; planning storage and the
+output arena share the logical-byte cap. Empty slot maps preserve the exact
+three-argument work allowance, and an empty selection performs no graph
+inventory.
+
+`change()` returns the ordinary `llirservices.change` protocol. A candidate is
+published only after complete freeze/verification; failure retains the original
+graph. The exact source reference/revision must remain live and unchanged
+through publication and coordinate queries. `regions()` and `region(i)` expose
+`site`, `callee`, `entry`, `continuation`, inclusive `first`/`last` operation
+IDs, and `blocks`/`block(i)`, `slots`/`slot(i)`, `values`/`value(i)` and
+`exits`/`exit(i)` in the published revision. Coordinates are structural data,
+not authority to insert target resets, state saves or VM frames.
+
+The [independent neutral fixture](../tests/library/ts_llirinline.crexx) checks
+original, handwritten and transformed graphs across straight-line and branching
+bodies, omission/presence, exact byte values, exposed caller-slot mutation,
+aliased actuals (`step(x, x)`), mixed value/exposed arguments, omitted optional
+exposed slots, atomic map/limit refusals and stale-owner rejection.
+
 ## Worked examples and compiler families
 
-The [SAY example](../../research/level-l/compilers/examples/ir-demo.crexx) constructs `2+3`, converts it to
+When the research tree is present, `research/level-l/compilers/examples/ir-demo.crexx` constructs `2+3`, converts it to
 text, folds the arithmetic and conversion, and prints `5` from the retained SAY
 operation. It shows before/after IR. It does not invoke a new source compiler or
 an RXAS backend.
 
-The separate [compiler family module](../../research/level-l/compilers/typed/lltir.crexx)
+The separate research compiler family module (`research/level-l/compilers/typed/lltir.crexx`)
 registers `crexx.g.int64`, `crexx.g.text`, checked `iadd`, `itext`, and `say`;
 Classic `value`, explicit `numeric` context, `add` and `say`. Classic constants
 preserve literal bytes. Classic contextual arithmetic has no evaluator until

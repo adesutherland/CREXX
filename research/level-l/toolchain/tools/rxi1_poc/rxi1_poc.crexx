@@ -232,7 +232,7 @@ run_corpus: procedure = .int
     end
     else if labels[idx] == 'arrayinsert' then do
       ps = res.find_proc('rxfnsb.arrayinsert')
-      /* Raw arrayinsert.rxbin has 31 physical RXAS instructions (31 > default 28 cap -> REJECT_SIZE_CAP),
+      /* Raw arrayinsert.rxbin has 31 physical RXAS instructions (31 > explicit 28 cap -> REJECT_SIZE_CAP),
        * with dead numsci stripped (ctx_mode=0) and formal_write_mask=9 (a1 & a4 bits set).
        * Also verify capsule emission at max_insns=32 where all 31 normalized instructions fit! */
       if ps.ctx_mode() <> 0 | ps.numsci_stripped() <> 1 | (ps.formal_write_mask() <and> 1) = 0 then do
@@ -249,8 +249,8 @@ run_corpus: procedure = .int
     end
     else if labels[idx] == 'pos' then do
       ps = res.find_proc('rxfnsb.pos')
-      if ps.eligible() <> 1 | ps.ctx_mode() <> 1 | ps.numeric_write_mask() <> 31 then do
-        say 'FAIL [rxfnsb.pos]: expected eligible with ctx_mode=1 (CTX_DEFAULT_NUMSCI_18)'; failures = failures + 1
+      if ps.eligible() <> 1 | ps.ctx_mode() <> 0 | ps.numsci_stripped() <> 1 | ps.numeric_write_mask() <> 0 then do
+        say 'FAIL [rxfnsb.pos]: expected eligible with ctx_mode=0, numsci_stripped=1, numeric_write_mask=0'; failures = failures + 1
       end
     end
     else if labels[idx] == 'max' then do

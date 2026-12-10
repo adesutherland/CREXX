@@ -26,8 +26,8 @@ foreach(_req "${RXC}" "${RXAS}" "${RXBVM}" "${LIBRARY_RXBIN}" "${RXFNSL_RXAS_RXB
   endif()
 endforeach()
 
-set(CAPSULE_SRC "${REPO_ROOT}/research/level-l/toolchain/lib/rxfnsl/rxas/llrxi1capsule.crexx")
-set(SPLICE_SRC "${REPO_ROOT}/research/level-l/toolchain/lib/rxfnsl/rxas/llrxi1splice.crexx")
+set(CAPSULE_SRC "${REPO_ROOT}/lib/rxfnsl/rxas/llrxi1capsule.crexx")
+set(SPLICE_SRC "${REPO_ROOT}/lib/rxfnsl/rxas/llrxi1splice.crexx")
 set(POC2_SRC "${POC_DIR}/rxi1_poc2.crexx")
 set(FIXTURES1_DIR "${POC_DIR}/fixtures")
 set(FIXTURES2_DIR "${POC_DIR}/fixtures_poc2")

@@ -39,8 +39,8 @@ foreach(_req "${RXC}" "${RXAS}" "${RXLINK}" "${RXVM}" "${RXBVM}" "${RXFORGE}" "$
   endif()
 endforeach()
 
-set(CAPSULE_SRC "${REPO_ROOT}/research/level-l/toolchain/lib/rxfnsl/rxas/llrxi1capsule.crexx")
-set(SPLICE_SRC "${REPO_ROOT}/research/level-l/toolchain/lib/rxfnsl/rxas/llrxi1splice.crexx")
+set(CAPSULE_SRC "${REPO_ROOT}/lib/rxfnsl/rxas/llrxi1capsule.crexx")
+set(SPLICE_SRC "${REPO_ROOT}/lib/rxfnsl/rxas/llrxi1splice.crexx")
 set(POC3_SRC "${POC_DIR}/rxi1_poc3.crexx")
 set(FIXTURES3_DIR "${POC_DIR}/fixtures_poc3")
 set(RICHARDS_SRC "${REPO_ROOT}/tests/benchmarks/awfy_richards.crexx")

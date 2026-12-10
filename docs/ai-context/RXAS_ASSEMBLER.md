@@ -4,9 +4,9 @@ The `rxas` assembler is responsible for translating human-readable Intermediate 
 
 The installed `rxas` is the native C assembler in `assembler/`. Its CLI,
 generated frontend and optimiser described below are the current reference.
-The production Level L SDK already provides an RXAS-generation library.
-The Level L assembler `rrxas` and its self-optimisation code currently live
-under [research/level-l/toolchain](../../research/level-l/toolchain/doc/target-consumer.md).
+The production Level L SDK already provides an [RXAS-generation and RXI1 capsule library](../../langtools/doc/rxas-design.md).
+The experimental Level L assembler `rrxas` and its self-optimisation code currently live
+under `research/level-l/toolchain/` (when the optional `research/` tree is present).
 
 Release 1 plans to promote the optimising assembler from that work and ship
 `rxas`, `rxlink`, `rxdas` and `crexx-contract` in pure Rexx outside `research/`.
@@ -119,18 +119,22 @@ The current native C assembler uses a pseudo-two-pass pipeline.
 
 ### Release 1 capsule production and caller cleanup
 
-The [Release 1 plan](../../research/level-l/toolchain/PLAN.md#release-1-rxi1-inlining)
-assigns in-module inlining in B, G and C to the shared LLIR v2 `llirinline`
-pass. Source compilers emit ordinary procedures and calls without exporting
-AST templates. The planned optimising pure-Rexx `rxas` is the sole producer
+The [Release 1 plan](../release-1-plan.md#expanded-release-1-product-target)
+assigns in-module inlining in B, G and C to the shared LLIR v2
+[`llirinline` pass](../../langtools/doc/ir-design.md#inline-resolved-procedural-ir).
+Source compilers emit ordinary procedures and calls without exporting
+AST templates. The planned optimising pure-Rexx `rxas` (backed by
+`llrxi1capsule` in `rxfnsl-rxas.rxbin`) is the sole producer
 and trust root for cross-module `RXI1` capsules. It derives each capsule from
 the callee's final optimised instructions.
 
 After optimisation, `rxas` scans a candidate in `O(I_proc)`, where `I_proc` is
-the procedure's instruction count. The default size limit is 28 instructions
-inclusive. The assembler rewrites implicit-register forms such as `inc0`
+the procedure's instruction count. The default size limit is **40 instructions**
+inclusive. The assembler demotes eligible read-only scalar `attrlink` spans to
+`attrget{i,f,s}`, rewrites implicit-register forms such as `inc0`
 through `dec2` with explicit register operands for remapping, removes dead
-`numsci` setup, and normalises returns to a single normal exit. It preserves
+`numsci` setup (including `STRPOS`-based helpers such as `rxfnsb.pos`), and
+normalises returns to a single normal exit. It preserves
 live numeric effects and the duties on abrupt exits.
 
 For a balanced B/G `SIGNAL_BLOCK`, the assembler remaps the local labels and
@@ -147,15 +151,19 @@ one compact binary `RXI1` capsule under `RXBIN 008` `META_INLINE` (tag 16).
 Its `isa_digest_u32` identifies the build's `llrxascatalog` instruction
 catalogue derived from `rxops.h`. This is
 the only Release 1 cross-module inline-body carrier. The pure-Rexx linker
-consumes admitted capsules in one batch, then invokes the assembler's cleanup
-on **changed callers only**. The four steps use linear scans and bitsets.
+(`llrxi1splice` in `rxfnsl-rxas.rxbin`) admits eligible call sites under a
+two-tier **160-instruction** per-caller growth budget (admitting small leaves
+of at most 12 instructions in lexical order before medium bodies of 13–40
+instructions), splices admitted capsules in one batch, and invokes the
+assembler's cleanup on **changed callers only**. The four steps use linear
+scans and bitsets.
 
-1. Fold constant `brflags` and other determined branches, then remove unreachable code.
+1. Demote eligible read-only scalar `attrlink` spans, fold constant `brflags` and other determined branches, and remove unreachable code.
 2. Eliminate single-use argument-marshalling copies and dead `null` instructions.
 3. Apply `local-borrow-ref` to eligible non-escaping local references.
 4. Compact local registers by linear scan while preserving call-window constraints.
 
-The [Release 1 RXI1 inlining contract](../../research/level-l/toolchain/doc/inlining.md#release-1-rxi1-inlining-contract)
+The [Release 1 RXI1 inlining contract](../../langtools/doc/rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing)
 owns capsule admission, trust and relocation.
 
 ## 2. Core Internal Data Structures
@@ -208,8 +216,8 @@ fingerprint and generation dependencies.
 The experimental `--inline-service` adapter exists only as research source.
 Both the installed assembler and the planned pure-Rexx passes exclude this
 adapter. Exact provider-selection and codec/rebase primitives retain their
-independent contracts. See the
-[retained native adapters](../../research/level-l/toolchain/native-tools/README.md).
+independent contracts. Retained native research adapters live under
+`research/level-l/toolchain/native-tools/` when `research/` is present.
 
 Direct inlining emits ordinary `RXAS 1.0` instructions; a site that cannot be
 expanded retains its ordinary `CALL` / `CALL1..CALL4`. Hidden-execution inline
@@ -347,8 +355,8 @@ RXAS assembles both bodies as ordinary code and carries the string unchanged.
 The research producer is responsible for their semantic equivalence and for
 preserving or invalidating the prepared contract across transformations.
 Its stable borrowed input slots, result COPY, final void-RET seam and
-experimental linker splicer belong to the
-[retained native adapters](../../research/level-l/toolchain/native-tools/README.md).
+experimental linker splicer belong to the retained native research adapters under
+`research/level-l/toolchain/native-tools/`.
 
 Source/debug metadata now has two separate identities:
 
@@ -668,7 +676,7 @@ This gives un-inlined object methods an ordinary scalar register that the
 JIT or `rxforge` can promote to unboxed SSA where supported. It can also
 remove the link that would otherwise cross a catchable instruction in an
 RXI1 candidate. The [ISA binding contract](../reference/rxas/instructions/08-arrays-attributes-references-and-objects.md#attrlink)
-and [RXI1 alias duty](../../research/level-l/toolchain/doc/inlining.md#six-assembly-time-summary-duties)
+and [RXI1 alias duty](../../langtools/doc/rxas-design.md#six-assembly-time-summary-duties)
 govern both cases.
 
 ### Reference Helpers

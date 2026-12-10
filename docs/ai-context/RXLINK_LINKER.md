@@ -228,8 +228,8 @@ chains, and graph-bearing `resolvefactory` / `resolvemethod` operands (former
 pre-`ISA-1.0` sealed `INL1`, `QGR1`, and `QPR1` inline/global/procedure
 relocations are retired). The installed linker and the Release 1 Rexx port
 exclude experimental B/L service invocation (`--inline-service`) and
-compiler-prepared `LP1` splicing (`--inline-prepared`). Those adapters are
-[research source](../../research/level-l/toolchain/native-tools/README.md).
+compiler-prepared `LP1` splicing (`--inline-prepared`). Those adapters live only
+under `research/level-l/toolchain/native-tools/` when `research/` is present.
 
 `rxlink` does not need all metadata equally:
 
@@ -281,10 +281,12 @@ falling back to procedure-name dispatch.
 
 ### Release 1 cross-module inlining
 
-In the [Release 1 plan](../../research/level-l/toolchain/PLAN.md#release-1-rxi1-inlining),
+In the [Release 1 plan](../release-1-plan.md#expanded-release-1-product-target),
 source compilers handle in-module calls through the shared LLIR v2
-`llirinline` pass. The optimising pure-Rexx `rxas` seals eligible
-callees after optimisation. The pure-Rexx `rxlink` consumes only those capsules
+[`llirinline` pass](../../langtools/doc/ir-design.md#inline-resolved-procedural-ir).
+The optimising pure-Rexx `rxas` (`llrxi1capsule`) seals eligible
+callees (up to 40 normalized instructions by default) after optimisation. The
+pure-Rexx `rxlink` (`llrxi1splice`) consumes only those capsules
 for cross-module inlining. The selected provider's ordinary callable remains
 available.
 
@@ -297,13 +299,16 @@ An absent, stale or non-`RXI1` capsule, or an ineligible site, leaves the
 ordinary call in place. The linker still validates the RXBIN container and
 its references.
 
-The linker batches admitted sites and splices them in a single pass,
-remapping the capsule's instruction cells, registers, targets and pool
-references. It neither reparses RXAS nor interprets the callee to reconstruct
-its semantics. It then invokes the assembler-owned linear and bitset cleanup
-only on callers changed by the batch. See the
+The linker admits eligible sites under a two-tier **160-instruction** per-caller
+growth budget in `O(|sites|)` time — admitting small leaves (`<= 12`
+instructions) in lexical order before medium bodies (`13..40` instructions) so
+setup helpers cannot starve hot-loop leaves — and splices admitted sites in a
+single pass, remapping the capsule's instruction cells, registers, targets and
+pool references. It neither reparses RXAS nor interprets the callee to
+reconstruct its semantics. It then invokes the assembler-owned linear and
+bitset cleanup only on callers changed by the batch. See the
 [assembler's four cleanup steps](RXAS_ASSEMBLER.md#release-1-capsule-production-and-caller-cleanup)
-and the [Release 1 RXI1 inlining contract](../../research/level-l/toolchain/doc/inlining.md#release-1-rxi1-inlining-contract).
+and the [Release 1 RXI1 inlining contract](../../langtools/doc/rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing).
 
 ## Constant-Pool Rewriting
 

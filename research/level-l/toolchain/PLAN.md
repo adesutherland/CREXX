@@ -54,25 +54,37 @@ Adrian’s 10 December 2026 decision assigns three stages to the pure-Rexx
 toolchain. The [Release 1 RXI1 inlining contract](doc/inlining.md#release-1-rxi1-inlining-contract)
 owns capsule eligibility, the binary seal and the semantic duties.
 
-1. B, G and C use the shared LLIR v2 [`llirinline`](lib/rxfnsl/analysis/llirinline.crexx)
-   for in-module calls. Frontends supply call meaning through LLIR. There are
-   zero frontend-specific inlining templates.
-2. Optimising `rxas` alone seals eligible procedures after intra-procedural
-   optimisation. It writes a compact binary RXI1 capsule in RXBIN 008
-   `META_INLINE` tag 16, with the build catalogue’s ISA digest. The default
-   maximum is 28 instructions.
-3. Pure-Rexx `rxlink` checks the selected cross-module callee's RXI1 magic,
-   `isa_digest_u32` and site eligibility in O(1). It splices eligible sites
-   in one batch, then invokes shared `rxas` cleanup once per modified caller.
-   Ordinary call resolution covers sites without a usable capsule. The
-   callable procedure remains available.
+1. B, G and C use the shared LLIR v2 [`llirinline`](../../../lib/rxfnsl/analysis/llirinline.crexx)
+   ([IR contract](../../../langtools/doc/ir-design.md#inline-resolved-procedural-ir))
+   for in-module calls, including optional `arg expose` caller-slot aliasing.
+   Frontends supply call meaning through LLIR. There are zero frontend-specific
+   inlining templates.
+2. Optimising `rxas` ([`llrxi1capsule`](../../../lib/rxfnsl/rxas/llrxi1capsule.crexx),
+   [RXAS contract](../../../langtools/doc/rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing))
+   alone seals eligible procedures after intra-procedural optimisation. It
+   writes a compact binary RXI1 capsule in RXBIN 008 `META_INLINE` tag 16, with
+   the build catalogue’s ISA digest. The production default maximum is **40
+   instructions** inclusive (retaining explicit `28`/`32` boundary checks in
+   the PoC suites).
+3. Pure-Rexx `rxlink` ([`llrxi1splice`](../../../lib/rxfnsl/rxas/llrxi1splice.crexx))
+   checks the selected cross-module callee's RXI1 magic, `isa_digest_u32` and
+   site eligibility in O(1), admits sites under a two-tier `O(|sites|)`
+   **160-instruction** per-caller growth budget (small leaves `<= 12`
+   instructions admitted in lexical order before medium bodies `13..40`
+   instructions), splices eligible sites in one batch, and invokes shared
+   `rxas` cleanup once per modified caller. Ordinary call resolution covers
+   sites without a usable capsule. The callable procedure remains available.
 
-**Acceptance.** All six Release 1 criteria are open. The qualified LP1 and
-native RXIR research cases retain their original scope.
+**Acceptance.** `RXI1-STEP01..04` qualify the promoted shared `llirinline`,
+`llrxi1capsule` and `llrxi1splice` library owners; the six Release 1 criteria
+remain open at the CLI replacement milestone until pure-Rexx optimising `rxas`
+and `rxlink` replace the transitional C binaries and non-scalar `rxas_smt`
+`UNKNOWN` obligations are closed. The qualified LP1 and native RXIR research
+cases retain their original scope.
 
 | Criterion | Pass condition and check |
 |---|---|
-| **RXI1-AC01 — producer** | Seal in O(I) for I input instructions. Check admitted and retained handwritten bodies, the default 28/29 boundary, ISA digest, dead `numsci` elimination and `sigbr`/`sigcatch` normalisation preserving the handler’s `stack_marker`. Count visits and copied bytes over a size ladder. |
+| **RXI1-AC01 — producer** | Seal in O(I) for I input instructions. Check admitted and retained handwritten bodies, the production default 40/41 boundary (and retained 28/29 PoC boundary), ISA digest, dead `numsci` elimination and `sigbr`/`sigcatch` normalisation preserving the handler’s `stack_marker`. Count visits and copied bytes over a size ladder. |
 | **RXI1-AC02 — linker and cleanup** | Batch splice and clean up in linear work over input and emitted instructions. Check constant `brflags`/branch folding and reachability, single-use argument-marshaling copy and dead-`null` elimination, local-borrow-ref, and linear-scan local register compaction. Use repeated non-overlapping calls to check that `.locals` follows simultaneous live demand and does not grow monotonically per splice. Check the retained call for an absent or mismatched seal and verify that unmodified callers bypass cleanup. |
 | **RXI1-AC03 — semantics** | Apply the contract’s five accepted SHRUGs and preserve all six observable duties. Compare off/on execution with `diff_oracle` and check admitted rewrites with `rxas_smt`. UNKNOWN leaves the SMT obligation open. Independently author and review handwritten RXAS witnesses for expansions, observable side effects and causal retained-call cases. See the [oracle guide](tools/opt_verify/README.md). |
 | **RXI1-AC04 — generated program** | Show an inlining off/on speedup independently on `rxvm` and on standalone `rxforge` executables. Match inputs, settings and checked outputs within each engine. Require zero regression on the Richards and CD controls from POSTPERF-05 and report their results individually. |
@@ -84,14 +96,14 @@ across the assembler, linker and execution checks.
 
 | Step | Work, dependency and gate |
 |---|---|
-| **RXI1-STEP01 — PoC-1 producer** | **Done (PoC-1 verified).** Implemented pure-Rexx producer sealing and normalisation in `lib/rxfnsl/rxas/llrxi1capsule.crexx` and `tools/rxi1_poc/` (`max(ticks_alpha) = 1.0280 <= 1.15` over `N = 64..1024`, `14.3×` matched binary reduction vs legacy `I6`, and `rxbvm` execution witnesses for `sigbr`, `SIGNAL_BLOCK`, `CTX_SAVE_RESTORE`, `refexpire` and implicit-register/multi-`ret` normalisation). The planned [`rxopsignals.h`](../../../binutils/include/rxopsignals.h) reclassification (`STRPOS`, `FNDBLNK`, `FNDNBLNK` from `RXSC_UNKNOWN` to `RXSC_STATIC(UNICODE_ERROR, DEP_NONE)`, keeping the real Unicode error observable) remains queued for the native `binutils` promotion slice. |
-| **RXI1-STEP02 — batch splicer and cleanup** | **Done (PoC-2 verified).** Implemented pure-Rexx batch splicing and the four linear/bitset cleanup steps (ending with linear-scan local register compaction and handler-visible `O(B + E)` liveness) in `lib/rxfnsl/rxas/llrxi1splice.crexx` and `tools/rxi1_poc/` (`max(ticks_alpha) = 1.0001 <= 1.15` over `N = 64..1024`, `.locals` flat at `8 → 11` across `129` spliced sites, `unmodified_caller_cleanup_ticks = 0`), upgraded `llrxi1capsule.crexx` with general intra-procedural [scalar attribute demotion](../../../docs/ai-context/RXAS_ASSEMBLER.md#read-only-scalar-attribute-loads), strict `(executioncontinuations(op) & 14) != 0` link discipline and `attributekind == SET` `formal_wmask` (`StringArrayList` `9/16` eligible at cap `28`, `10/16` including `29`-op `indexof` plus `30`-op `rxfnsb.arrayinsert` at cap `32`), and verified all 5 handwritten RXAS witnesses and 4 standalone `rxbvm` differential suites (`rxas_smt` equivalence proof in AC03 remains open for STEP03/04). |
+| **RXI1-STEP01 — PoC-1 producer** | **Done (PoC-1 verified).** Implemented pure-Rexx producer sealing and normalisation in [`lib/rxfnsl/rxas/llrxi1capsule.crexx`](../../../lib/rxfnsl/rxas/llrxi1capsule.crexx) and `tools/rxi1_poc/` (`max(ticks_alpha) = 1.0280 <= 1.15` over `N = 64..1024`, `14.3×` matched binary reduction vs legacy `I6`, and `rxbvm` execution witnesses for `sigbr`, `SIGNAL_BLOCK`, `CTX_SAVE_RESTORE`, `refexpire` and implicit-register/multi-`ret` normalisation). Native [`binutils/rxopmeta.c`](../../../binutils/rxopmeta.c) numeric-context independence for `STRPOS`, `FNDBLNK` and `FNDNBLNK` completed in STEP04. |
+| **RXI1-STEP02 — batch splicer and cleanup** | **Done (PoC-2 verified).** Implemented pure-Rexx batch splicing and the four linear/bitset cleanup steps (ending with linear-scan local register compaction and handler-visible `O(B + E)` liveness) in [`lib/rxfnsl/rxas/llrxi1splice.crexx`](../../../lib/rxfnsl/rxas/llrxi1splice.crexx) and `tools/rxi1_poc/` (`max(ticks_alpha) = 1.0001 <= 1.15` over `N = 64..1024`, `.locals` flat at `8 → 11` across `129` spliced sites, `unmodified_caller_cleanup_ticks = 0`), upgraded `llrxi1capsule.crexx` with general intra-procedural [scalar attribute demotion](../../../docs/ai-context/RXAS_ASSEMBLER.md#read-only-scalar-attribute-loads), strict `(executioncontinuations(op) & 14) != 0` link discipline and `attributekind == SET` `formal_wmask` (`StringArrayList` `9/16` eligible at cap `28`, `10/16` including `29`-op `indexof` plus `30`-op `rxfnsb.arrayinsert` at cap `32`), and verified all 5 handwritten RXAS witnesses and 4 standalone `rxbvm` differential suites. |
 | **RXI1-STEP03 — matched benchmarks** | **Done (PoC-3 verified).** Completed `RXD8` `META_PROVIDER` (`.provider` / `.provider.optional`) and `RXG8` `resolvefactory` (`gkind = 12`) reconstruction plus geometric pool-rehash sizing across `llrxi1capsule.crexx` and `llrxi1splice.crexx`; verified [AC03 scalar SMT witnesses](tools/rxi1_poc/smt_poc3/) with `rxas_smt` and `z3` (Calibration C, guard folding, exit-copy forwarding, register reuse and seeded fault; non-scalar `UNKNOWN` remains open); verified matched profiling-off Release `rxvm` and standalone `rxforge -O2` speedups (including `cap = 28` vs `cap = 32` comparison) and `POSTPERF-05` `Richards`/`CD` non-regression controls in `tools/rxi1_poc/rxi1_poc3.crexx` and `run_poc3.cmake` (AC04); and verified profiling-off Release scaling (`alpha <= 1.15`) and pure-Rexx cost `<= 10×` comparable native C `rxlink` + `rxas` work over `N = 64..1024` (AC05). |
-| **RXI1-STEP04 — shared LLIR and promotion** | **Todo after STEP03.** Qualify shared `arg expose` slot aliasing, review the production promotion and exercise the installed tools through a representative consumer. Close AC06 against the release packaging gate. |
+| **RXI1-STEP04 — shared LLIR and promotion** | **Done (PoC-4 verified).** Extended [`lib/rxfnsl/analysis/llirinline.crexx`](../../../lib/rxfnsl/analysis/llirinline.crexx) with backwards-compatible `edit.select(opid, callee, formalInputs, ?callerSlots, ?calleeSlots)` for `arg expose` caller-slot aliasing and aliased actuals; recorded explicit `RXOP_CONTEXT_READ_NONE` for `STRPOS`, `FNDBLNK` and `FNDNBLNK` in [`binutils/rxopmeta.c`](../../../binutils/rxopmeta.c) while preserving conservative failure-flag signal contracts (`rxfnsb.pos` upgraded to `ctx_mode = 0`, `numsci_stripped = 1`); promoted `llirinline`, `llrxi1capsule` (default `max_insns = 40`) and `llrxi1splice` (two-tier `O(|sites|)` `max_growth = 160` plus `O(1)` `in_dirty_live` worklist deduplication) into production `rxfnsl-analysis.rxbin` and `rxfnsl-rxas.rxbin` with unit suites ([`ts_llirinline.crexx`](../../../langtools/tests/library/ts_llirinline.crexx), [`ts_llrxi1.crexx`](../../../langtools/tests/library/ts_llrxi1.crexx)), package-closure/install-inventory checks and isolated public-package consumers (`check-public-packages.py`); verified `llccompiler`/`llgcompiler` shared-owner `service.ctl` closures (`5/5` compiler CTests) and verified a physical `research/`-absent default `ALL` build (`2,886/2,886` targets), `418/418` ordinary QA CTests, `cmake --install`, and an isolated `<install>/bin` `rxc -> rxas -> rxlink -> rxvm` consumer (`output = 42`). |
 
 ## Current continuation point
 
-PoC-1 (`RXI1-STEP01`), PoC-2 (`RXI1-STEP02`) and PoC-3 (`RXI1-STEP03`) are verified. `RXI1-STEP04` (PoC-4 shared `llirinline` `arg expose` slot aliasing and production promotion outside `research/`) is next. The controls below
+PoC-1 (`RXI1-STEP01`), PoC-2 (`RXI1-STEP02`), PoC-3 (`RXI1-STEP03`) and PoC-4 (`RXI1-STEP04`) are verified, with `llirinline`, `llrxi1capsule` and `llrxi1splice` promoted into production `lib/rxfnsl/` (`rxfnsl-analysis.rxbin`, `rxfnsl-rxas.rxbin`). Wiring the promoted `RXI1` producer and batch splicer directly into the pure-Rexx `rxas` and `rxlink` CLI replacements remains part of the Release 1 CLI promotion milestone. The controls below
 qualify earlier work and remain available for their stated cohorts.
 
 For Release 1, resume from the verified controls below. Before selecting a

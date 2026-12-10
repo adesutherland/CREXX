@@ -629,7 +629,7 @@ if(TARGET rxbvm)
     PASS_REGULAR_EXPRESSION "LEVEL_L_PUBLIC_PACKAGES[|]PASS" TIMEOUT 300 RUN_SERIAL TRUE
     LABELS "level-l;component")
   crexx_register_test_prep_targets(TESTS levell_public_packages_opt_rxbvm
-    TARGETS library rxfnsl rxfnsl_rxas rxc rxas rxlink rxbvm)
+    TARGETS library rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute rxc rxas rxlink rxbvm)
 endif()
 
 # Independent lexical reuse: one ordinary prepared service and one intentionally

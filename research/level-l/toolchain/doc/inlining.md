@@ -3,11 +3,14 @@
 ## Release 1 RXI1 inlining contract
 
 Adrian approved this Release 1 design on 10 December 2026. In the target
-toolchain, the shared LLIR v2 cloner `llirinline` handles in-module calls.
-After intra-procedural optimisation, pure-Rexx `rxas` derives a capsule from
-the actual callee. Pure-Rexx `rxlink` uses it to expand calls to the exact
-selected definition.
-The [plan](../PLAN.md#release-1-rxi1-inlining) owns PoC status and acceptance.
+toolchain, the shared LLIR v2 cloner [`llirinline`](../../../../lib/rxfnsl/analysis/llirinline.crexx)
+handles in-module calls (including optional `arg expose` caller-slot aliasing).
+After intra-procedural optimisation, pure-Rexx `rxas` ([`llrxi1capsule`](../../../../lib/rxfnsl/rxas/llrxi1capsule.crexx))
+derives a capsule from the actual callee. Pure-Rexx `rxlink` ([`llrxi1splice`](../../../../lib/rxfnsl/rxas/llrxi1splice.crexx))
+uses it to expand calls to the exact selected definition. The production SDK
+contracts live in the [IR guide](../../../../langtools/doc/ir-design.md#inline-resolved-procedural-ir)
+and [RXAS guide](../../../../langtools/doc/rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing);
+the [plan](../PLAN.md#release-1-rxi1-inlining) owns PoC status and acceptance.
 
 The current C compiler's I6/I7 AST and executable can disagree. Research
 `llinliner2` can rebuild a module of size M for each of S sites, costing
@@ -20,14 +23,17 @@ and [LP1 comparison](../../compilers/doc/backend.md).
 
 **Capsule production and consumption.** In O(I) time for I optimised callee
 instructions, `rxas` summarises the six duties below and seals eligible bodies,
-with a default cap of 28 instructions. The compact binary payload in RXBIN 008
+with a default cap of **40 instructions** inclusive. The compact binary payload in RXBIN 008
 `META_INLINE` (tag 16) holds single-exit RXAS cells and constant-pool
 references. Implicit-register forms such as `inc0` and `dec2` become explicit
 operands before remapping. The header carries `RXI1` magic and
 `isa_digest_u32` for the build's opcode catalogue. Only the assembler produces
 the capsule. The digest checks schema compatibility. Each site uses the
-selected callee's validated capsule and constant-time summary checks. An
-absent, legacy, incompatible or ineligible capsule leaves the ordinary call.
+selected callee's validated capsule and constant-time summary checks, then
+applies a two-tier `O(|sites|)` **160-instruction** per-caller growth budget
+(admitting small leaves of at most 12 instructions in lexical order before
+medium bodies of 13–40 instructions so setup helpers cannot starve hot-loop
+leaves). An absent, legacy, incompatible or ineligible capsule leaves the ordinary call.
 The installed C tools still implement the string-payload contract described
 in the [assembler guide](../../../../docs/ai-context/RXAS_ASSEMBLER.md).
 

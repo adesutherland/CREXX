@@ -1,0 +1,540 @@
+/* cREXX License (MIT). Handwritten, language-neutral inline graph targets. */
+options levelb
+import rxfnsb
+import llir
+import llirinline
+import llirservices
+import llireffects
+import llirexecute
+
+main: procedure = .int
+  kind = .int; limit = .int; exactwork = .int; before = .int
+  saved = .binary; empty = .int[]; mapping = .int[]; reason = .string
+  cloned = .llir..origin; report = .llirservices..analysis
+  contract = makeschema(); failures = 0
+  graph = .llir..module; target = .llir..module; changed = .llir..module
+  edit = .llirinline..request; change = .llirservices..change
+  do kind = 1 to 4
+    graph = makegraph(contract,kind,0); target = makegraph(contract,kind,1)
+    failures = failures + check(graph.error() = '' & target.error() = '','source and handwritten target verify ' || kind)
+    if graph.error() <> '' | target.error() <> '' then iterate
+    saved = graph.binary(); mapping = empty; mapping[1] = 1
+    if kind = 3 then mapping[1] = 0
+    edit = .llirinline..request(reference graph)
+    reason = edit.select(2,2,mapping); change = edit.change(); changed = change.result()
+    if change.status() <> 'changed' then say change.status() change.message()
+    failures = failures + check(reason = '' & change.status() = 'changed','resolved call expands ' || kind)
+    failures = failures + check(bin2x(graph.binary()) = bin2x(saved),'input remains exact ' || kind)
+    if change.status() <> 'changed' then iterate
+    failures = failures + check(changed.functions() = 2 & calls(changed,1) = 0,'normal callee retained and caller call removed ' || kind)
+    report = llirservices..analyse(reference changed)
+    failures = failures + check(report.status() = 'ok' & report.issues() = 0,'expanded control and definite assignment ' || kind)
+    failures = failures + outcome(reference graph,kind) + outcome(reference target,kind) + outcome(reference changed,kind)
+    failures = failures + check(edit.regions() = 1 & edit.region(1).site() = 2 & edit.region(1).callee() = 2,'exact expanded-site coordinates ' || kind)
+    if kind = 1 then do
+      /* Independent target: 21 + (21+21) = 63. The inline body is exactly
+       * one ADD; there is no capture, join, frame or cleanup scaffolding. */
+      failures = failures + check(changed.blocks() = graph.blocks() & operations(changed,1) = 4,'straight-line target has two adds and no CFG transport')
+      exactwork = edit.work(); cloned = changed.operation(2).origin()
+      failures = failures + check(cloned.kind() = 'derived' & cloned.filename() = 'callee body' & cloned.parents() = 2 & cloned.parent(1).id() = 2 & cloned.parent(2).id() = 1,'callee stays primary and contributors retain callee then removed callsite order')
+    end
+    if kind = 2 then failures = failures + check(edit.region(1).exits() = 2 & edit.region(1).continuation() <> edit.region(1).entry(),'both returns reach the caller continuation')
+    if kind = 4 then failures = failures + check(edit.region(1).first() = 0 & edit.region(1).last() = 0 & operations(changed,1) = 2,'identity body needs no emitted operation')
+  end
+  graph = makegraph(contract,1,0); saved = graph.binary(); mapping = empty; mapping[1] = 1
+  edit = .llirinline..request(reference graph,exactwork)
+  reason = edit.select(2,2,mapping); change = edit.change()
+  failures = failures + check(change.status() = 'changed' & edit.work() = exactwork & edit.remaining() = 0,'exact successful cumulative allowance')
+  edit = .llirinline..request(reference graph,exactwork)
+  reason = edit.select(2,2,mapping,empty,empty); change = edit.change()
+  failures = failures + check(reason == '' & change.status() == 'changed' & edit.work() = exactwork & edit.remaining() = 0,'two empty slot maps retain the legacy allowance')
+  edit = .llirinline..request(reference graph,exactwork - 1)
+  reason = edit.select(2,2,mapping); change = edit.change()
+  failures = failures + check(change.status() = 'limit' & bin2x(graph.binary()) = bin2x(saved),'one-short cumulative allowance preserves input')
+  mapping[1] = 0
+  edit = .llirinline..request(reference graph); reason = edit.select(2,2,mapping); change = edit.change()
+  failures = failures + check(change.status() = 'invalid' & pos('required formal omitted',change.message()) > 0 & bin2x(graph.binary()) = bin2x(saved),'invalid formal map is atomic')
+  do limit = 1 to 2
+    mapping[1] = 1
+    if limit = 1 then edit = .llirinline..request(reference graph,1)
+    else edit = .llirinline..request(reference graph,1000000,1000000,1)
+    reason = edit.select(2,2,mapping); change = edit.change()
+    failures = failures + check(change.status() = 'limit' & pos('LL_RESOURCE_LIMIT:',change.message()) = 1 & bin2x(graph.binary()) = bin2x(saved),'cumulative allowance refuses atomically ' || limit)
+  end
+  edit = .llirinline..request(reference graph); reason = edit.select(2,2,mapping)
+  before = edit.work(); reason = edit.select(2,2,mapping); change = edit.change()
+  failures = failures + check(change.status() = 'invalid' & edit.work() >= before,'duplicate selection refuses without refunding prior work')
+  graph = makegraph(contract,5,0); saved = graph.binary()
+  edit = .llirinline..request(reference graph); reason = edit.select(2,2,mapping); change = edit.change()
+  failures = failures + check(change.status() = 'keep' & pos('invocation-wide protection',reason) > 0 & edit.refusal(2) = reason & bin2x(graph.binary()) = bin2x(saved),'invocation-wide protection has an explicit retained-call reason')
+  graph = makegraph(contract,1,0); edit = .llirinline..request(reference graph); reason = edit.select(2,2,mapping)
+  graph = makegraph(contract,4,0); change = edit.change()
+  failures = failures + check(change.status() = 'invalid' & pos('OWNER',change.message()) > 0 & edit.regions() = 0,'replaced source publishes no candidate or region authority')
+  failures = failures + exposedcases(contract) + invalidslotmaps(contract)
+  say 'failures=' || failures
+  return failures
+
+makeschema: procedure = .llir..contract
+  schema = .llir..schema(); family = schema.family('neutral',1)
+  integer = family.type('integer',.llir..intcodec() as .object)
+  bytes = family.type('bytes',.llir..bytescodec() as .object)
+  do i = 1 to 6
+    name = word('add leq call missing blob pair',i); op = family.operation(name)
+    if name = 'add' | name = 'leq' | name = 'pair' then do
+      call op.input('left',integer); call op.input('right',integer)
+    end
+    if name = 'call' then call op.input('argument',integer)
+    if name = 'blob' then call op.input('argument',bytes)
+    if name = 'leq' then call op.output('value',schema.boolean())
+    else if name = 'blob' then call op.output('value',bytes)
+    else call op.output('value',integer)
+    state = 'none'
+    if i > 2 then state = 'call'
+    call op.state(state); call op.failure('none'); call op.termination('returns')
+  end
+  return schema.finish()
+
+/** Hand main bodies below are authored independently from the transformed
+ * graph. Expected answers are arithmetic/byte contracts, never saved output.
+ * Both normal procedures remain in every target module. */
+makegraph: procedure = .llir..module
+  arg contract = .llir..contract, kind = .int, hand = .int
+  input = .llir..valuehandle; answer = .llir..valuehandle
+  seven = .llir..valuehandle; one = .llir..valuehandle; eight = .llir..valuehandle
+  doubled = .llir..valuehandle; saved = .llir..valuehandle; condition = .llir..valuehandle
+  value = .llir..valuehandle; fallback = .llir..valuehandle; zero = .llir..valuehandle
+  op = .llir..opdraft; called = .llir..opview; name = .string; literal = .string
+  normal = .llir..block; exceptional = .llir..block; yes = .llir..block; no = .llir..block
+  draft = .llir..builder(contract); at = draft.synthetic('handwritten inline graph')
+  integer = contract.type('neutral.integer'); bytes = contract.type('neutral.bytes')
+  resulttype = integer
+  if kind = 4 then resulttype = bytes
+  fn = draft.function('main',resulttype); entry = fn.block('entry')
+  if kind = 4 then do
+    input = entry.constantbytes(bytes,'00FF41'x as .binary,at)
+    if hand then answer = input
+    else do
+      op = entry.operation(contract.operation('neutral.blob'),at)
+      call op.input('argument',input); called = op.finish(); answer = called.result()
+    end
+    call entry.returnvalue(answer,at)
+  end
+  else if hand then do
+    /* Minimal handwritten witnesses for these fixed inputs: straight-line
+     * 21+(21+21), branching 7+(7+1), omitted optional 7+5. */
+    if kind = 1 then do
+      input = entry.constant(integer,'21',at)
+      doubled = entry.binary(contract.operation('neutral.add'),input,input,at)
+      answer = entry.binary(contract.operation('neutral.add'),input,doubled,at)
+    end
+    else if kind = 2 then do
+      seven = entry.constant(integer,'7',at)
+      one = entry.constant(integer,'1',at); eight = entry.binary(contract.operation('neutral.add'),seven,one,at)
+      answer = entry.binary(contract.operation('neutral.add'),seven,eight,at)
+    end
+    else do
+      seven = entry.constant(integer,'7',at); five = entry.constant(integer,'5',at)
+      answer = entry.binary(contract.operation('neutral.add'),seven,five,at)
+    end
+    call entry.returnvalue(answer,at)
+  end
+  else do
+    literal = '21'
+    if kind <> 1 then literal = '7'
+    saved = entry.constant(integer,literal,at)
+    name = 'neutral.call'
+    if kind = 3 then name = 'neutral.missing'
+    op = entry.operation(contract.operation(name),at)
+    if kind <> 3 then call op.input('argument',saved)
+    called = op.finish()
+    answer = entry.binary(contract.operation('neutral.add'),saved,called.result(),at)
+    call entry.returnvalue(answer,at)
+  end
+  at = draft.synthetic('callee body')
+  fn = draft.function('callee',resulttype); formal = fn.argument(resulttype,kind = 3)
+  entry = fn.block('entry')
+  if kind = 5 then do
+    normal = fn.block('normal'); exceptional = fn.block('exceptional')
+    call entry.protect(normal,exceptional,at)
+    value = normal.readarg(1,at); call normal.returnvalue(value,at)
+    value = exceptional.readarg(1,at); call exceptional.returnvalue(value,at)
+  end
+  else if kind = 4 then do
+    value = entry.readarg(1,at); call entry.returnvalue(value,at)
+  end
+  else if kind = 1 then do
+    value = entry.readarg(1,at)
+    answer = entry.binary(contract.operation('neutral.add'),value,value,at)
+    call entry.returnvalue(answer,at)
+  end
+  else do
+    yes = fn.block('yes'); no = fn.block('no'); savedslot = fn.slot('saved',integer)
+    if kind = 3 then do
+      fallback = entry.constant(integer,'5',at); value = entry.readarg(1,at,fallback)
+      condition = entry.hasarg(1,at)
+    end
+    else do
+      value = entry.readarg(1,at); zero = entry.constant(integer,'0',at)
+      condition = entry.binary(contract.operation('neutral.leq'),value,zero,at)
+    end
+    call entry.store(savedslot,value,at); call entry.branch(condition,yes,no,at)
+    if kind = 3 then do
+      value = yes.load(savedslot,at); one = yes.constant(integer,'1',at)
+      answer = yes.binary(contract.operation('neutral.add'),value,one,at); call yes.returnvalue(answer,at)
+      value = no.load(savedslot,at); call no.returnvalue(value,at)
+    end
+    else do
+      zero = yes.constant(integer,'0',at); call yes.returnvalue(zero,at)
+      value = no.load(savedslot,at); one = no.constant(integer,'1',at)
+      answer = no.binary(contract.operation('neutral.add'),value,one,at); call no.returnvalue(answer,at)
+    end
+  end
+  return draft.finish()
+
+registry: procedure = .llirexecute..registry
+  arg contract = .llir..contract
+  ok = .int
+  registry = .llirexecute..registry(contract)
+  call registry.type('core.boolean',.llirexecute..encodedtype(.llir..boolcodec()) as .object)
+  call registry.type('neutral.integer',.llirexecute..encodedtype(.llir..intcodec()) as .object)
+  call registry.type('neutral.bytes',.llirexecute..encodedtype(.llir..bytescodec()) as .object)
+  call registry.handler('scalar',.scalars() as .object)
+  do i = 1 to 6
+    name = word('add leq call missing blob pair',i); inputs = 1
+    if i < 3 | name = 'pair' then inputs = 2
+    if name = 'missing' then inputs = 0
+    summary = .llireffects..summary(inputs,1)
+    do j = 1 to inputs; call summary.operand(j,'value'); end
+    call summary.result(1,'normal'); call summary.control('none','none','none')
+    if i > 2 then call summary.write('call')
+    ok = summary.seal()
+    if i > 2 then call registry.call('neutral.' || name,2,summary)
+    else call registry.operation('neutral.' || name,'scalar',summary,8)
+  end
+  ok = registry.seal(); return registry
+
+scalars: class implements .llirexecute..handler
+  *: factory
+    return
+  execute: method = .llirexecute..outcome
+    arg input = .llirexecute..request
+    left = input.at(1).bits(); right = input.at(2).bits()
+    x = <at..i64>(0) left; y = <at..i64>(0) right
+    answer = .llirexecute..outcome('normal')
+    if input.operation().name() = 'neutral.add' then do
+      integercodec = .llir..intcodec()
+      call answer.add(.llirexecute..value('neutral.integer',integercodec.parse((x + y) as .string)))
+    end
+    else do
+      booleancodec = .llir..boolcodec()
+      call answer.add(.llirexecute..value('core.boolean',booleancodec.parse((x <= y) as .string)))
+    end
+    return answer
+  cleanup: method = .void
+    arg reason = .string
+    return
+
+outcome: procedure = .int
+  arg graph = reference .llir..module, kind = .int, ?integeranswer = .int, label = ''
+  source = dereference graph; store = dereference source.storage(); contract = dereference store.contract()
+  bindings = registry(contract); plan = .llirexecute..plan(graph,bindings)
+  if plan.valid() = 0 then do; say plan.status() plan.message(); return check(0,'execution plan'); end
+  run = .llirexecute..session(plan); args = .object[]; presence = .int[]
+  ignored = run.start(1,args,presence); answer = run.run()
+  if answer.status() <> 'done' | answer.size() <> 1 then do
+    say answer.status() answer.code() answer.message(); return check(0,'independent graph outcome ' || kind)
+  end
+  bits = answer.at(1).bits()
+  if kind = 4 then return check(bin2x(bits) = '00FF41','exact binary identity result')
+  expected = 63
+  if kind = 2 then expected = 15 /* 7 + callee(7), whose positive return is 8. */
+  if kind = 3 then expected = 12
+  if ?integeranswer then expected = integeranswer
+  if <blen>(bits) <> 8 then return check(0,'expected an eight-byte integer ' || label)
+  actual = <at..i64>(0) bits
+  return check(actual = expected,'independent arithmetic result ' || kind || ' ' || label || ' expected ' || expected || ' got ' || actual)
+
+calls: procedure = .int
+  arg graph = .llir..module, fn = .int
+  source = dereference graph.storage(); count = 0
+  do i = 1 to source.count(3)
+    if source.get(2,source.get(3,i,2),1) = fn then do
+      name = graph.operation(i).name()
+      if name = 'neutral.call' | name = 'neutral.missing' | name = 'neutral.blob' | name = 'neutral.pair' then count = count + 1
+    end
+  end
+  return count
+
+operations: procedure = .int
+  arg graph = .llir..module, fn = .int
+  source = dereference graph.storage(); count = 0
+  do i = 1 to source.count(3)
+    if source.get(2,source.get(3,i,2),1) = fn then count = count + 1
+  end
+  return count
+
+/* The unexpanded executor passes immutable values. The explicit caller-slot
+ * programs below are the executable oracle for each exposed convention.
+ * Both the hand target and expanded graph must return 2*x + calleeResult. */
+exposedcases: procedure = .int
+  arg contract = .llir..contract
+  failures = 0; cases = 'single aliases mixed mixedcfg omitted reused delayed direct'
+  empty = .int[]; inputs = .int[]; callers = .int[]; callees = .int[]
+  do i = 1 to words(cases)
+    kind = word(cases,i); graph = slotgraph(contract,kind,0); hand = slotgraph(contract,kind,1)
+    failures = failures + check(graph.error() == '' & hand.error() == '',kind || ' graphs verify ' || graph.error() || hand.error())
+    if graph.error() <> '' | hand.error() <> '' then iterate
+    inputs = empty; callers = empty; callees = empty
+    /* x is slot 1. Formal slots are allocated after all caller slots. */
+    inputs[1] = 0; callers[1] = 1; callees[1] = 2
+    if kind == 'aliases' | kind == 'mixed' | kind == 'mixedcfg' then do
+      inputs[1] = 1; inputs[2] = 2; callers[2] = 1
+      if kind == 'aliases' then callees[2] = 3
+      else do; callers[1] = 0; callees[1] = 0; callees[2] = 2; end
+    end
+    if kind == 'omitted' then callers[1] = 0
+    if kind == 'direct' then callees[1] = 0
+    store = dereference graph.storage(); originalslots = store.count(5)
+    saved = graph.binary(); site = callsite(graph,1)
+    edit = .llirinline..request(reference graph)
+    reason = edit.select(site,2,inputs,callers,callees); change = edit.change()
+    failures = failures + check(reason == '' & change.status() == 'changed',kind || ' exposed selection ' || reason || change.message())
+    failures = failures + check(bin2x(graph.binary()) == bin2x(saved),kind || ' preserves source')
+    if change.status() <> 'changed' then iterate
+    changed = change.result(); resultstore = dereference changed.storage()
+    failures = failures + check(changed.functions() = 2 & calls(changed,1) = 0 & edit.regions() = 1,kind || ' retains callee and removes selected call')
+    /* Names and slot identities of the operations cloned into the caller.
+     * x is the actual. "local" is a distinct slot owned by the caller. */
+    expected = 0; shape = ''; extraslots = 0
+    select kind
+      when 'single' then do
+        expected = 33; shape = 'constant store.x load.x'
+      end
+      when 'aliases' then do
+        expected = 15; shape = 'load.x constant add store.x load.x add store.x load.x'
+      end
+      when 'mixed' then do
+        expected = 36; shape = 'constant store.x load.x add'
+      end
+      when 'mixedcfg' then do
+        /* One private snapshot crosses the jump. One slot carries the return. */
+        expected = 36; extraslots = 2
+        shape = 'constant store.x jump load.local load.x add store.local jump'
+      end
+      when 'omitted' then do
+        expected = 12; extraslots = 1
+        shape = 'constant store.local load.local constant add store.local load.local'
+      end
+      when 'reused' then do
+        expected = 36; shape = 'load.x store.x constant store.x load.x add'
+      end
+      when 'delayed' then do
+        expected = 9; shape = 'load.x constant store.x store.x load.x'
+      end
+      when 'direct' then do
+        /* Presence with only a caller slot takes the yes edge. */
+        expected = 9; extraslots = 1
+        shape = 'constant branch constant load.x store.local jump constant store.local jump'
+      end
+      otherwise nop
+    end
+    actual = clonedshape(changed)
+    failures = failures + check(actual == shape,kind || ' expected [' || shape || '] got [' || actual || ']')
+    failures = failures + check(resultstore.count(5) = originalslots + extraslots,kind || ' allocates only required private slots')
+    failures = failures + outcome(reference hand,0,expected,kind || ' hand') + outcome(reference changed,0,expected,kind || ' expanded')
+    if kind == 'omitted' then failures = failures + outcome(reference graph,0,expected,'original omitted optional')
+  end
+  return failures
+
+slotgraph: procedure = .llir..module
+  arg contract = .llir..contract, kind = .string, hand = .int
+  value = .llir..valuehandle; actual = .llir..valuehandle; result = .llir..valuehandle
+  one = .llir..valuehandle; eleven = .llir..valuehandle; wrong = .llir..slot
+  op = .llir..opdraft; called = .llir..opview
+  draft = .llir..builder(contract); integer = contract.type('neutral.integer')
+  bytes = contract.type('neutral.bytes'); at = draft.synthetic('slot caller')
+  fn = draft.function('main',integer); entry = fn.block('entry'); x = fn.slot('x',integer)
+  if kind == 'invalid' then wrong = fn.slot('caller bytes',bytes)
+  three = entry.constant(integer,'3',at); call entry.store(x,three,at)
+  pair = kind == 'aliases' | kind == 'mixed' | kind == 'mixedcfg' | kind == 'invalid'
+  if hand then result = handbody(contract,kind,entry,x,at)
+  else if pair then do
+    /* Both source expressions evaluate x at the call. Their formal modes
+     * independently choose the snapshot or the live slot. */
+    actual = entry.load(x,at)
+    count = 1
+    if kind == 'invalid' then count = 2
+    do n = 1 to count
+      op = entry.operation(contract.operation('neutral.pair'),at)
+      call op.input('left',actual); call op.input('right',actual); called = op.finish()
+    end
+    result = called.result()
+  end
+  else do
+    /* No SSA call input. A positive caller slot alone supplies a formal. */
+    op = entry.operation(contract.operation('neutral.missing'),at)
+    called = op.finish(); result = called.result()
+  end
+  finalx = entry.load(x,at); plus = contract.operation('neutral.add')
+  twice = entry.binary(plus,finalx,finalx,at); answer = entry.binary(plus,twice,result,at)
+  call entry.returnvalue(answer,at)
+  fn = draft.function('callee',integer); formal = fn.argument(integer,kind == 'omitted' | kind == 'direct')
+  if pair then formal = fn.argument(integer)
+  at = draft.synthetic('slot body'); entry = fn.block('entry')
+  if kind == 'direct' then do
+    yes = fn.block('supplied'); no = fn.block('absent')
+    present = entry.hasarg(1,at); call entry.branch(present,yes,no,at)
+    fallback = yes.constant(integer,'19',at); value = yes.readarg(1,at,fallback); call yes.returnvalue(value,at)
+    value = no.constant(integer,'50',at); call no.returnvalue(value,at)
+  end
+  else do
+    target = fn.slot('formal slot',integer)
+    select
+      when kind == 'aliases' | kind == 'invalid' then do
+        other = fn.slot('second formal slot',integer)
+        if kind == 'invalid' then wrong = fn.slot('callee bytes',bytes)
+        value = entry.readarg(1,at); call entry.store(target,value,at)
+        value = entry.readarg(2,at); call entry.store(other,value,at)
+        value = entry.load(target,at); one = entry.constant(integer,'1',at)
+        value = entry.binary(plus,value,one,at); call entry.store(target,value,at)
+        value = entry.load(other,at); value = entry.binary(plus,value,one,at); call entry.store(other,value,at)
+        value = entry.load(target,at)
+      end
+      when kind == 'mixed' | kind == 'mixedcfg' then do
+        value = entry.readarg(2,at); call entry.store(target,value,at)
+        eleven = entry.constant(integer,'11',at); call entry.store(target,eleven,at)
+        if kind == 'mixedcfg' then do
+          tail = fn.block('after mutation'); call entry.jump(tail,at); entry = tail
+        end
+        byvalue = entry.readarg(1,at); live = entry.readarg(2,at)
+        value = entry.binary(plus,byvalue,live,at)
+      end
+      when kind == 'omitted' then do
+        five = entry.constant(integer,'5',at); value = entry.readarg(1,at,five)
+        call entry.store(target,value,at); value = entry.load(target,at)
+        one = entry.constant(integer,'1',at); value = entry.binary(plus,value,one,at)
+        call entry.store(target,value,at); value = entry.load(target,at)
+      end
+      otherwise do
+        original = entry.readarg(1,at)
+        if kind <> 'delayed' then call entry.store(target,original,at)
+        eleven = entry.constant(integer,'11',at); call entry.store(target,eleven,at)
+        if kind == 'delayed' then call entry.store(target,original,at)
+        if kind == 'single' then value = entry.readarg(1,at)
+        else value = entry.load(target,at)
+        if kind == 'reused' then value = entry.binary(plus,original,value,at)
+      end
+    end
+    call entry.returnvalue(value,at)
+  end
+  return draft.finish()
+
+/* The direct targets describe caller-visible mutation without argument IR,
+ * formal slots, a selected call, or a dependency on the inliner. */
+handbody: procedure = .llir..valuehandle
+  arg contract = .llir..contract, kind = .string, entry = .llir..block, x = .llir..slot, at = .llir..origin
+  integer = contract.type('neutral.integer'); plus = contract.operation('neutral.add')
+  one = .llir..valuehandle
+  original = entry.load(x,at); result = original
+  select kind
+    when 'aliases' then do
+      one = entry.constant(integer,'1',at)
+      first = entry.binary(plus,original,one,at); call entry.store(x,first,at)
+      second = entry.binary(plus,entry.load(x,at),one,at); call entry.store(x,second,at)
+      result = entry.load(x,at)
+    end
+    when 'omitted' then do
+      five = entry.constant(integer,'5',at); one = entry.constant(integer,'1',at)
+      result = entry.binary(plus,five,one,at)
+    end
+    when 'direct' then nop
+    otherwise do
+      eleven = entry.constant(integer,'11',at); call entry.store(x,eleven,at)
+      if kind == 'delayed' then call entry.store(x,original,at)
+      live = entry.load(x,at)
+      if kind == 'single' | kind == 'delayed' then result = live
+      else result = entry.binary(plus,original,live,at)
+    end
+  end
+  return result
+
+callsite: procedure = .int
+  arg graph = .llir..module, ordinal = .int
+  count = 0
+  do i = 1 to graph.operations()
+    name = graph.operation(i).name()
+    if name == 'neutral.pair' | name == 'neutral.missing' then do
+      count = count + 1
+      if count = ordinal then return i
+    end
+  end
+  return 0
+
+clonedshape: procedure = .string
+  arg graph = .llir..module
+  store = dereference graph.storage(); shape = ''
+  do i = 1 to graph.operations()
+    op = graph.operation(i)
+    if store.get(2,op.blockid(),1) <> 1 | op.origin().filename() <> 'slot body' then iterate
+    name = op.name(); token = substr(name,pos('.',name) + 1)
+    if name == 'core.load' | name == 'core.store' then do
+      slot = store.get(3,i,12)
+      if slot = 1 then token = token || '.x'
+      else token = token || '.local'
+    end
+    shape = strip(shape || ' ' || token)
+  end
+  return shape
+
+/* The first of two call sites is valid. A bad map on the second must
+ * invalidate the whole edit without publishing the first expansion. */
+invalidslotmaps: procedure = .int
+  arg contract = .llir..contract
+  graph = slotgraph(contract,'invalid',0); failures = check(graph.error() == '','two-site refusal input verifies ' || graph.error())
+  if failures then return failures
+  first = callsite(graph,1); second = callsite(graph,2); saved = graph.binary()
+  /* Caller slots are integer 1 and bytes 2. Callee slots are integer 3/4
+   * and bytes 5. Each supplied ordinal is distinct even for step(x,x). */
+  validinputs = .int[]; validinputs[1] = 1; validinputs[2] = 2
+  validcallers = .int[]; validcallers[1] = 1; validcallers[2] = 1
+  validcallees = .int[]; validcallees[1] = 3; validcallees[2] = 4
+  short = .int[]; short[1] = 1
+  cases = 'caller.arity callee.arity caller.owner callee.owner caller.type callee.type callee.duplicate missing.caller caller.range callee.range formal.arity formal.range formal.duplicate formal.unmapped required.omitted'
+  do i = 1 to words(cases)
+    kind = word(cases,i)
+    edit = .llirinline..request(reference graph); reason = edit.select(first,2,validinputs,validcallers,validcallees)
+    failures = failures + check(reason == '',kind || ' first selection accepted ' || reason)
+    inputs = validinputs; callers = validcallers; callees = validcallees
+    reasontext = ''
+    select kind
+      when 'caller.arity' then do; callers = short; reasontext = 'exposed slot map arity mismatch'; end
+      when 'callee.arity' then do; callees = short; reasontext = 'exposed slot map arity mismatch'; end
+      when 'caller.owner' then do; callers[1] = 3; reasontext = 'invalid caller exposed slot'; end
+      when 'callee.owner' then do; callees[1] = 1; reasontext = 'invalid or duplicate callee exposed slot'; end
+      when 'caller.type' then do; callers[1] = 2; reasontext = 'invalid caller exposed slot'; end
+      when 'callee.type' then do; callees[1] = 5; reasontext = 'invalid or duplicate callee exposed slot'; end
+      when 'callee.duplicate' then do; callees[2] = 3; reasontext = 'invalid or duplicate callee exposed slot'; end
+      when 'missing.caller' then do; callers[1] = 0; reasontext = 'supplied exposed formal requires caller slot'; end
+      when 'caller.range' then do; callers[1] = -1; reasontext = 'invalid caller exposed slot'; end
+      when 'callee.range' then do; callees[1] = 6; reasontext = 'invalid or duplicate callee exposed slot'; end
+      when 'formal.arity' then do; inputs = short; reasontext = 'formal map arity mismatch'; end
+      when 'formal.range' then do; inputs[1] = 3; reasontext = 'input ordinal outside call'; end
+      when 'formal.duplicate' then do; inputs[2] = 1; reasontext = 'input mapped twice'; end
+      when 'formal.unmapped' then do; inputs[1] = 0; reasontext = 'unmapped call input'; end
+      when 'required.omitted' then do
+        callers[1] = 0; inputs[1] = 0; reasontext = 'supplied exposed formal requires caller slot'
+      end
+      otherwise nop
+    end
+    reason = edit.select(second,2,inputs,callers,callees); change = edit.change(); retained = change.result()
+    expected = 'LL_IR_INLINE_MAP: ' || reasontext
+    failures = failures + check(reason == expected & change.status() == 'invalid' & change.message() == reason,kind || ' expected ' || expected || ' got ' || reason)
+    failures = failures + check(edit.regions() = 0 & bin2x(retained.binary()) == bin2x(saved) & bin2x(graph.binary()) == bin2x(saved),kind || ' publishes neither a new graph nor region')
+  end
+  return failures
+
+check: procedure = .int
+  arg condition = .int, description = .string
+  if condition then return 0
+  say 'FAIL:' description
+  return 1

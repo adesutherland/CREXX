@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Neutral analyses/transforms are separate: grammar bootstrap selects only core.
-set(_modules llirgraph llireffects)
+set(_modules llirgraph llireffects llirinline)
 set_property(GLOBAL PROPERTY RXFNSL_ANALYSIS_SELECTORS "${_modules}")
 set(_imports "${CMAKE_CURRENT_BINARY_DIR}/imports")
 crexx_add_import_root(rxfnsl_analysis_imports DIRECTORY "${_imports}"
@@ -13,6 +13,8 @@ if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)
 endif()
 set(_bins)
+set(_control_inputs "")
+set(_control_includes "")
 foreach(_module IN LISTS _modules)
   set(_source "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx")
   set(_deps)
@@ -26,6 +28,8 @@ foreach(_module IN LISTS _modules)
     DEPENDS rxc rxas rxfnsl_analysis_imports ${_import_files} ${_deps} "${_source}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
   list(APPEND _bins "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
+  string(APPEND _control_inputs "INPUT ${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin\n")
+  string(APPEND _control_includes "INCLUDE ${_module}\n")
 endforeach()
 set(_control "${CMAKE_CURRENT_BINARY_DIR}/analysis.ctl")
 set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
@@ -33,7 +37,7 @@ set(_link_image "${_link_root}/rxfnsl-analysis.rxbin")
 set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin")
 set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-analysis.rxbin.tmp")
 file(GENERATE OUTPUT "${_control}" CONTENT
-  "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llirgraph.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llireffects.rxbin\nINCLUDE llirgraph\nINCLUDE llireffects\nPRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-analysis\n")
+  "${_control_inputs}${_control_includes}PRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-analysis\n")
 crexx_add_fixture_command(OUTPUT "${_link_image}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_link_root}"
   COMMAND $<TARGET_FILE:rxlink> -c "${_control}"

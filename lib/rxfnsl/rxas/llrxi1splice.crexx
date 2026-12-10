@@ -24,10 +24,11 @@
 
 /**
  * Pure-Rexx RXI1 Batch Call-Site Splicer & 4-Step Linear Post-Inline Cleanup
- * (PoC-2 / RXI1-STEP02)
  *
  * Implements:
- *   1. O(1) hash-indexed RXI1 capsule registry and call-site seal/scope/duty/budget gate;
+ *   1. O(1) hash-indexed RXI1 capsule registry and call-site seal/scope/duty gate with
+ *      two-tier O(|sites|) per-caller growth budget admission (default 160: Tier 1 small
+ *      leaves <= 12 ops admitted first, Tier 2 medium bodies > 12 ops admitted second);
  *   2. One-pass batch splicing O(|F| + sum |spliced|) with immediate 0-tick bypass on
  *      unmodified callers (accepted_sites == 0);
  *   3. 4-step O(|F'|) linear/bitset post-inline cleanup on modified callers only:
@@ -802,7 +803,7 @@ service: class
     fold_pass = .int; pass_changes = .int; entry_i_fp = .int; entry_b_fp = .int; entry_has_back = .int; dom_cnt = .int
     free_mask = .int; low_b = .int; slot_s = .int
     blk_gen = .binary; blk_kill = .binary; blk_in = .binary; blk_out = .binary
-    pred_off = .binary; pred_cnt = .binary; pred_list = .binary; live_reg = .binary; dirty_live = .binary
+    pred_off = .binary; pred_cnt = .binary; pred_list = .binary; live_reg = .binary; in_dirty_live = .binary; dirty_live = .binary
     is_handler_blk = .binary; blk_may_sig = .binary; sig_blks = .binary; in_q = .binary
     sig_blk_cnt = .int; handler_in_union = .int; new_hu = .int; entry_has_loc_h = .int; entry_saw_sig = .int; sb_b = .int
     ref_src_of = .binary; ref_def_i = .binary; ref_bad = .binary; ref_rl_cnt = .binary; src_rm_cnt = .binary; src_to_ref = .binary
@@ -897,7 +898,7 @@ service: class
     assembler bresize dom_saved,sz_tmp
     assembler bresize dom_regs,sz_tmp
     assembler bresize dom_vals,sz_tmp
-    call buf_ensure_cap dirty_st, (s_insns * 2 + 32) * 8
+    call buf_ensure_cap dirty_st, (s_insns * 2 + state_cap + 64) * 8
 
     do i = 0 to s_insns - 1
       if (<packed..int>(i) tombstone) <> 0 then iterate
@@ -1622,8 +1623,9 @@ service: class
     assembler bresize multi_blk,sz_tmp
     assembler bresize mslot_of,sz_tmp
     assembler bresize live_reg,sz_tmp
+    assembler bresize in_dirty_live,sz_tmp
     call buf_ensure_cap mslot_regs, 64 * 8
-    call buf_ensure_cap dirty_live, (cur_locals + 32) * 8
+    call buf_ensure_cap dirty_live, (cur_locals + 64) * 8
 
     do sweep = 1 to 2
       /* Recompute exact pin/read/write/block summary over surviving instructions in O(|F'|). */
@@ -1634,6 +1636,8 @@ service: class
         <packed..int>(t) first_blk = -1
         <packed..int>(t) multi_blk = 0
         <packed..int>(t) mslot_of = -1
+        <packed..int>(t) live_reg = 0
+        <packed..int>(t) in_dirty_live = 0
       end
 
       sz_tmp = (num_blocks + 4) * 8
@@ -1992,7 +1996,10 @@ service: class
             if (out_w <and> (1 <shl> mslot)) <> 0 then do
               r_v = <packed..int>(mslot) mslot_regs
               <packed..int>(r_v) live_reg = 1
-              <packed..int>(dirty_cnt) dirty_live = r_v; dirty_cnt = dirty_cnt + 1
+              if (<packed..int>(r_v) in_dirty_live) = 0 then do
+                <packed..int>(r_v) in_dirty_live = 1
+                <packed..int>(dirty_cnt) dirty_live = r_v; dirty_cnt = dirty_cnt + 1
+              end
             end
           end
         end
@@ -2032,7 +2039,8 @@ service: class
             do mslot = 0 to m_slots - 1
               if (handler_in_union <and> (1 <shl> mslot)) <> 0 then do
                 r_v = <packed..int>(mslot) mslot_regs
-                if (<packed..int>(r_v) live_reg) = 0 then do
+                if (<packed..int>(r_v) in_dirty_live) = 0 then do
+                  <packed..int>(r_v) in_dirty_live = 1
                   <packed..int>(dirty_cnt) dirty_live = r_v; dirty_cnt = dirty_cnt + 1
                 end
                 <packed..int>(r_v) live_reg = 1
@@ -2044,7 +2052,8 @@ service: class
             if ((rmask <and> (1 <shl> j)) <> 0 | (j = 0 & (sem <and> 2048) <> 0)) & ((spack <shr> (j * 4)) <and> 15) = 2 then do
               r_v = <at..i64>((w + j + 1) * 8) s_cells
               if r_v >= 0 & r_v < cur_locals then do
-                if (<packed..int>(r_v) live_reg) = 0 then do
+                if (<packed..int>(r_v) in_dirty_live) = 0 then do
+                  <packed..int>(r_v) in_dirty_live = 1
                   <packed..int>(dirty_cnt) dirty_live = r_v; dirty_cnt = dirty_cnt + 1
                 end
                 <packed..int>(r_v) live_reg = 1
@@ -2054,7 +2063,9 @@ service: class
         end
 
         do t = 0 to dirty_cnt - 1
-          <packed..int>(<packed..int>(t) dirty_live) live_reg = 0
+          r_v = <packed..int>(t) dirty_live
+          <packed..int>(r_v) live_reg = 0
+          <packed..int>(r_v) in_dirty_live = 0
         end
       end
 
@@ -2449,11 +2460,11 @@ service: class
    * (with strictly 0 splice ticks and 0 cleanup ticks on unmodified procedures!), and emit
    * complete RXAS 1.0 module text ready for `rxas -n`.
    * @param image raw RXBIN008 binary image of caller module
-   * @param max_growth maximum added capsule instructions per caller procedure (default 96)
+   * @param max_growth maximum added capsule instructions per caller procedure (default 160; Tier 1 <= 12 ops admitted before Tier 2 > 12 ops)
    * @return splice_result containing RXAS 1.0 text and per-procedure tick/cleanup metrics
    */
   splice_rxbin: method = .splice_result
-    arg image = .binary, max_growth = 96
+    arg image = .binary, max_growth = 160
     constant RXBIN_NONE = 4294967295
     size = .int; mod_count = .int; prev_off = .int; sec = .int; row = .int
     s_flags = .int; s_off = .int; s_stored = .int; s_exp = .int; slice = .binary; empty_slice = .binary
@@ -2487,7 +2498,8 @@ service: class
     caller_reflect = .int; entry_can_scan = .int; entry_is_def18 = .int; other_ctx_w = .int; caller_def18 = .int
     has_kint = .binary; kint_val = .binary; dirty_kint = .binary; dk_cnt = .int
     site_cap_idx = .binary; site_flags_buf = .binary; site_arity_buf = .binary; site_dst_buf = .binary
-    site_actuals = .binary; sites_seen = .int; acc_sites = .int; rej_seal = .int; rej_duty = .int; rej_budg = .int
+    site_actuals = .binary; cand_insns = .binary; cand_cnt = .int
+    sites_seen = .int; acc_sites = .int; rej_seal = .int; rej_duty = .int; rej_budg = .int
     added_insns = .int; has_dst = .int; dst_tok = .int; callee_pid = .int; act_arity = .int; call_ok = .int
     rcnt_r = .int; kval = .int; e_idx = .int; c_sym = .string; raw_cap = .binary; dec_st = .int
     dec = .llrxi1capsule..decoded_capsule; is_cross = .int; need_ctx = .int; strip_n18 = .int; ctx_mask = .int
@@ -2941,6 +2953,8 @@ service: class
         call buf_ensure_cap site_arity_buf, (raw_insns + 4) * 8
         call buf_ensure_cap site_dst_buf, (raw_insns + 4) * 8
         call buf_ensure_cap site_actuals, (raw_insns * 8 + 16) * 8
+        call buf_ensure_cap cand_insns, (raw_insns + 4) * 8
+        cand_cnt = 0
         i = (p_locals + 4) * 8
         assembler bresize has_kint,i
         assembler bresize kint_val,i
@@ -3056,14 +3070,13 @@ service: class
                         end
 
                         if call_ok = 0 then rej_duty = rej_duty + 1
-                        else if added_insns + dec.insn_count() > max_growth then rej_budg = rej_budg + 1
                         else do
                           <packed..int>(i) site_cap_idx = e_idx
                           <packed..int>(i) site_flags_buf = has_dst <or> (need_ctx <shl> 1) <or> (strip_n18 <shl> 2) <or> ((op = 40) <shl> 3) <or> (ctx_mask <shl> 8)
                           <packed..int>(i) site_arity_buf = act_arity
                           <packed..int>(i) site_dst_buf = dst_tok
-                          acc_sites = acc_sites + 1
-                          added_insns = added_insns + dec.insn_count()
+                          <packed..int>(cand_cnt) cand_insns = i
+                          cand_cnt = cand_cnt + 1
                         end
                       end
                     end
@@ -3096,6 +3109,44 @@ service: class
               if ((wmask <and> (1 <shl> j)) <> 0 | ((sem <and> 48) <> 0 & j = 0)) & ((spack <shr> (j * 4)) <and> 15) = 2 then do
                 tok = <at..i64>((w + j + 1) * 8) cells
                 if tok >= 0 & tok < p_locals then <packed..int>(tok) has_kint = 0
+              end
+            end
+          end
+        end
+
+        /* Two-tier O(|sites|) per-caller growth budget admission:
+         *   Tier 1 (Small leaves <= 12 ops): admitted in lexical order first.
+         *   Tier 2 (Medium bodies > 12 ops): admitted in lexical order in remaining budget. */
+        do j = 0 to cand_cnt - 1
+          i = <packed..int>(j) cand_insns
+          e_idx = <packed..int>(i) site_cap_idx
+          dec = _reg_dec[e_idx]
+          cap_insns = dec.insn_count()
+          if cap_insns <= 12 then do
+            if added_insns + cap_insns <= max_growth then do
+              acc_sites = acc_sites + 1
+              added_insns = added_insns + cap_insns
+            end
+            else do
+              <packed..int>(i) site_cap_idx = 0
+              rej_budg = rej_budg + 1
+            end
+          end
+        end
+        do j = 0 to cand_cnt - 1
+          i = <packed..int>(j) cand_insns
+          e_idx = <packed..int>(i) site_cap_idx
+          if e_idx > 0 then do
+            dec = _reg_dec[e_idx]
+            cap_insns = dec.insn_count()
+            if cap_insns > 12 then do
+              if added_insns + cap_insns <= max_growth then do
+                acc_sites = acc_sites + 1
+                added_insns = added_insns + cap_insns
+              end
+              else do
+                <packed..int>(i) site_cap_idx = 0
+                rej_budg = rej_budg + 1
               end
             end
           end

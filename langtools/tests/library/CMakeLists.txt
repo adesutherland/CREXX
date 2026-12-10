@@ -151,15 +151,15 @@ crexx_register_test_prep_targets(TESTS levell_borrowed_rxas TARGETS rxfnsl)
 
 # Optional IR analyses, execution and RXAS constraints use one focused normal lane. These
 # packages are deliberately absent from the generic AST/bootstrap import root.
-foreach(_test llirgraph llrxas llirexecute llirexecute_dynamic)
+foreach(_test llirgraph llirinline llrxas llrxi1 llirexecute llirexecute_dynamic)
   set(_name "ts_${_test}_opt")
   set(_images "${CMAKE_BINARY_DIR}/bin/library.rxbin")
   set(_producers library)
-  if(_test STREQUAL "llirgraph" OR _test MATCHES "^llirexecute")
+  if(_test STREQUAL "llirgraph" OR _test STREQUAL "llirinline" OR _test MATCHES "^llirexecute")
     list(APPEND _images "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
       "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin")
     list(APPEND _producers rxfnsl rxfnsl_analysis)
-    if(_test MATCHES "^llirexecute")
+    if(_test STREQUAL "llirinline" OR _test MATCHES "^llirexecute")
       list(APPEND _images "${CMAKE_BINARY_DIR}/bin/rxfnsl-execute.rxbin")
       list(APPEND _producers rxfnsl_execute)
     endif()
@@ -182,6 +182,7 @@ foreach(_test llirgraph llrxas llirexecute llirexecute_dynamic)
       "${CMAKE_CURRENT_SOURCE_DIR}/ts_${_test}.crexx"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
   add_custom_target(${_name} DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin")
+  add_dependencies(testrxfnsl ${_name})
   if(TARGET rxbvm)
     add_test(NAME ${_name}_rxbvm
       COMMAND $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin")

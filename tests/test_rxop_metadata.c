@@ -2828,6 +2828,23 @@ int main(void) {
                   RXOP_COMPONENT_STRING,
           "STRPOS must read its operand-1 start position",
           &op_table[OP_STRPOS_REG_REG_REG]);
+    {
+        static const int utf8_search_ops[] = {
+            OP_STRPOS_REG_REG_REG,
+            OP_FNDBLNK_REG_REG_REG,
+            OP_FNDNBLNK_REG_REG_REG
+        };
+        size_t sidx;
+        for (sidx = 0; sidx < sizeof(utf8_search_ops) / sizeof(utf8_search_ops[0]); ++sidx) {
+            int code = utf8_search_ops[sidx];
+            RxOpSignalContract search_sig = rxop_execution_signal_contract(code);
+            check(search_sig.state == RXOP_SIGNAL_STATE_UNKNOWN &&
+                      rxop_context_read_mask(code) == RXOP_CONTEXT_NONE &&
+                      rxop_context_write_mask(code) == RXOP_CONTEXT_NONE,
+                  "UTF-8 string search opcodes are numeric-context independent while retaining conservative failure-flag signal contracts",
+                  &op_table[code]);
+        }
+    }
     effects = rxop_effects(OP_SIGNAL_STRING);
     signal = rxop_signal_contract(OP_SIGNAL_STRING);
     check(effects.semantics == RXOP_SEM_OPAQUE && effects.optimizer_barrier &&

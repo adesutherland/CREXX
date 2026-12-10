@@ -1435,7 +1435,7 @@ route owns individual packed sections and does not hydrate metadata or build
 indexes at startup. Explicit value/collection getters can still copy; packing
 does not imply copy-on-write. Borrowed owners must remain live and unchanged.
 See [the representation and trust contract](generation-design.md#trusted-frozen-definitions-lfp1)
-and [selected qualification](../../research/level-l/PLAN.md#current-action-frozen-definitions).
+(with historical qualification recorded in `research/level-l/PLAN.md` when `research/` is present).
 
 ### Save and load a prepared definition
 
@@ -1478,7 +1478,7 @@ signal ERROR. Handle failures before using the result. If a failure is handled
 or ignored, the procedure returns a typed absent definition and leaves earlier
 owners/results usable. Loading never silently switches recognition algorithms.
 See the [wire and trust contract](generation-design.md#prepared-definitions-ldp1).
-The [generic plan](../../research/level-l/PLAN.md#current-action-prepared-definitions)
+`research/level-l/PLAN.md` (when `research/` is present)
 tracks selected qualification; this API description is not a platform or
 performance result.
 
@@ -3210,7 +3210,8 @@ The core `rxfnsl.rxbin` image supplies parsing, trees, `llir` and
 | Construct, inspect, analyse or transform IR | `llir`, `llirservices` | `rxfnsl.rxbin` | `rxfnsl` |
 | Index IR control, loops or liveness | `llirgraph` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Describe effects and request checked proofs | `llireffects` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
-| Inspect RXAS instructions or assign registers | `llrxascatalog`, `llrxas` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
+| Inline resolved procedural IR calls (including exposed caller slots) | `llirinline` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
+| Inspect RXAS instructions, assign registers or seal/splice RXI1 capsules | `llrxascatalog`, `llrxas`, `llrxi1capsule`, `llrxi1splice` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
 | Run admitted IR with host-defined operations | `llirexecute` | `rxfnsl-execute.rxbin` | `rxfnsl_execute` |
 
 Analysis depends on core; execution depends on core and analysis. The RXAS
@@ -3220,9 +3221,9 @@ the modules your application uses when importing and linking. The
 [architecture package table](architecture.md#delivered-packages) also covers
 the generator and separately installed tool helpers.
 
-Experimental SSA, passive observation, generic inlining, typed-target cleanup
-and Level L assembly are retained in the
-[frozen toolchain reference](../../research/level-l/toolchain/langtools/doc/README.md).
+Experimental SSA, passive observation, typed-target cleanup
+and Level L assembly are retained under
+`research/level-l/toolchain/langtools/doc/README.md` when `research/` is present.
 Their historical commands and package names are outside the production SDK;
 `CREXX_BUILD_TARGET_IO=ON` reports the unavailable integration. The supported
 `llrxas` module constructs and renders already selected instructions; assemble
@@ -3470,8 +3471,8 @@ A caller can attach sparse facts with `.llirservices..facts(reference graph)`,
 but recording a fact states the caller's conclusion; it does not prove it.
 
 The [IR API reference](ir-design.md) owns the exact service interfaces,
-transformation mappings, supported control profiles and budgets. The
-[worked SAY example](../../research/level-l/compilers/examples/ir-demo.crexx)
+transformation mappings, supported control profiles and budgets. When `research/`
+is present, `research/level-l/compilers/examples/ir-demo.crexx`
 uses a separately registered G family: it folds arithmetic and conversion,
 retains the output effect, and prints the resulting constant `5`. Its final
 print is demonstration code, rather than a general IR executor or RXAS backend.
@@ -3537,9 +3538,13 @@ to rewrite. A liveness fact, an arbitrary annotation and a checked effect proof
 answer different questions.
 
 The [analysis and proof reference](ir-design.md#optional-analysis-and-proof-services)
-gives the exact APIs. The independent
-[graph/effect fixture](../tests/library/ts_llirgraph.crexx) constructs non-C/G
-examples, including loops, protection, ownership and refused proofs.
+gives the exact APIs. `llirinline` in the same `rxfnsl-analysis.rxbin` image
+expands resolved procedural calls in one generation, including optional
+`arg expose` caller-slot aliasing; see
+[inline resolved procedural IR](ir-design.md#inline-resolved-procedural-ir). The independent
+[graph/effect fixture](../tests/library/ts_llirgraph.crexx) and
+[inline fixture](../tests/library/ts_llirinline.crexx) construct non-C/G
+examples, including loops, protection, ownership, exposed aliases and refused proofs.
 
 ### Select RXAS instructions and assign registers
 
@@ -3575,9 +3580,13 @@ semantics.
 
 The [complete producer](rxas-design.md#construct-one-function) fills in the
 instructions, emits RXAS and runs through `rxas` and the VM. That emitted static
-program does not need the allocator package. The
-[RXAS reference](rxas-design.md) covers candidate restrictions, windows, budgets
-and the catalogue query surface.
+program does not need the allocator package. The same `rxfnsl-rxas.rxbin`
+package also provides `llrxi1capsule` (default `max_insns = 40` binary `RXI1`
+capsule sealing) and `llrxi1splice` (two-tier `max_growth = 160` small-leaf-first
+batch call-site splicing and four-step post-inline cleanup). The
+[RXAS reference](rxas-design.md) covers candidate restrictions, windows, budgets,
+the catalogue query surface and the
+[RXI1 capsule and splicing contract](rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing).
 
 ### Execute IR through trusted handlers
 
@@ -3765,7 +3774,7 @@ Bootstrap generation stays cold. The wrapper accepts
 `-DLEXER_WORKERS=0|1|2|4|8`; `CREXX_LEVEL_L_LEXER_WORKERS` defaults to zero.
 These explicit build choices do not change the direct command's serial default.
 The archived target grammar's separate worker policy belongs to its
-[research reference](../../research/level-l/toolchain/langtools/doc/generation-design.md).
+research reference (`research/level-l/toolchain/langtools/doc/generation-design.md`).
 
 `FORMAT=crexx` selects source output. Compile it with `rxc`, assemble with `rxas`,
 and link as for an RXAS-generated module. Level L delegates bytecode production
@@ -3820,8 +3829,8 @@ can be negative after earlier work has exceeded it.
 Warnings help identify expensive inputs and algorithms. They do not waive
 input validation, arithmetic/format limits or optimization correctness. Genuine
 errors still fail and preserve existing output. The direct library APIs and
-other explicitly bounded tools retain their strict contracts. The
-[resource-policy reference](../../research/level-l/toolchain/langtools/doc/rxas-design.md#tool-resource-policy) describes
+other explicitly bounded tools retain their strict contracts. The research
+resource-policy reference (`research/level-l/toolchain/langtools/doc/rxas-design.md`) describes
 scopes, nested requests and the machine-readable warning fields.
 
 ### Configure a request
@@ -4103,9 +4112,10 @@ still apply. Use the serial default when copying or worker setup dominates.
 ## Research C and G compilers
 
 Source-language compiler documentation is separate from the production SDK.
-The [compiler guides](../../research/level-l/compilers/doc/levelc-user-guide.md) own
-their selected language profiles and build requirements. The
-[frozen compiler/toolchain account](../../research/level-l/toolchain/langtools/doc/compiler-guide.md)
+When the optional `research/` tree is present,
+`research/level-l/compilers/doc/levelc-user-guide.md` owns
+the selected research language profiles and build requirements, and
+`research/level-l/toolchain/langtools/doc/compiler-guide.md`
 retains earlier G examples and prepared-inlining details. Experimental target
 and native inline-command integration is unavailable in the production tools;
 those archived commands are not current instructions.

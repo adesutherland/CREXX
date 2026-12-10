@@ -153,6 +153,11 @@ crexx_register_test_prep_targets(TESTS levell_borrowed_rxas TARGETS rxfnsl)
 # packages are deliberately absent from the generic AST/bootstrap import root.
 foreach(_test llirgraph llirssa llirinline llrxas llirexecute llirexecute_dynamic)
   set(_name "ts_${_test}_opt")
+  if(_test STREQUAL "llirinline")
+    set(_source "${CMAKE_SOURCE_DIR}/langtools/tests/library/ts_llirinline.crexx")
+  else()
+    set(_source "${CMAKE_CURRENT_SOURCE_DIR}/ts_${_test}.crexx")
+  endif()
   set(_images "${CMAKE_BINARY_DIR}/bin/library.rxbin")
   set(_producers library)
   if(_test STREQUAL "llirgraph" OR _test STREQUAL "llirssa" OR _test STREQUAL "llirinline" OR _test MATCHES "^llirexecute")
@@ -174,12 +179,12 @@ foreach(_test llirgraph llirssa llirinline llrxas llirexecute llirexecute_dynami
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin"
     COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
       -i "${CMAKE_CURRENT_BINARY_DIR}/${_name}-imports"
-      -o "${_name}" "${CMAKE_CURRENT_SOURCE_DIR}/ts_${_test}.crexx"
+      -o "${_name}" "${_source}"
     COMMAND $<TARGET_FILE:rxas> "${_name}"
     COMMAND $<TARGET_FILE:rxlink> -s -o "${_name}-linked" "${_name}"
       ${_images}
     DEPENDS rxc rxas rxlink ${_name}_imports ${_infrastructure_imports}
-      "${CMAKE_CURRENT_SOURCE_DIR}/ts_${_test}.crexx"
+      "${_source}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
   add_custom_target(${_name} DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin")
   if(TARGET rxbvm)
