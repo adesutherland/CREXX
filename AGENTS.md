@@ -493,23 +493,31 @@ verdict, not precede it.
 
 ## Agent models and escalation
 
-Adrian's current allocation applies to the primary coordinator and subagents:
+Adrian prefers **GPT-6.2 Sol Extra High** (`gpt-6.2-sol`, `xhigh`) and
+**GPT-6.2 Astra Extra High** (`gpt-6.2-astra`, `xhigh`). Either model is
+authorised to coordinate or work as a subagent, including design, implementation,
+review, build and test execution, QA and diagnostics. The coordinator assigns
+execution ownership and manages shared preparation and reuse of valid results.
 
-- **GPT-6 Sol Extra High** (`gpt-6-sol`, `xhigh`) coordinates work and owns
-  build/test execution, QA runs and diagnostics, including ASan/LSan, memory
-  ownership, signal unwinding, loaders and low-level VM debugging.
-- **GPT-6.1 Sol Extra High** (`gpt-6.1-sol`, `xhigh`) owns design, detailed
-  implementation and source review. These workers hand build/test execution
-  to the Sol 6 coordinator or execution worker, preserving central ownership
-  of shared preparation and valid results.
-- **GPT-6 Astra Extra High** (`gpt-6-astra`, `xhigh`) may be used for a
-  substantial blocker or key design decision only after Adrian explicitly
-  approves that escalation. Explain the question and why escalation is needed.
+GPT-6.2 agents tend to end turns before completing the assigned scope. For each
+assignment, the coordinator states the scope, deliverables, observable finish
+conditions and required checks up front. Coordinators and workers continue
+authorised work and checks through completion, verifying each finish condition
+before reporting success. If a blocker or a decision for Adrian prevents part
+of the work, continue any independent authorised work. If work ends early because
+of that dependency or an explicit instruction to stop, state which conditions are
+verified, what remains and why. Keep the work within the agreed scope and follow
+the development, testing and delivery lifecycle above, including its gates for
+broad QA.
 
-Use models available under the account's configured access. Confirm eligibility
-before changing the execution/debugging allocation. If the client cannot change
-the active coordinator model, report that limit and preserve the chat, checkout,
-running processes and completed results for continuation with the requested model.
+The earlier **GPT-6 Astra Extra High** (`gpt-6-astra`, `xhigh`) still requires
+Adrian's explicit approval for escalation on a substantial blocker or key design
+decision. Explain the question and why that escalation is needed.
+
+Use models available under the account's configured access. If the client cannot
+change the active coordinator model, report that limit and preserve the chat,
+checkout, running processes and completed results for continuation with the
+requested model.
 
 The coordinator inspects its own and subagent failures for explicit cybersecurity
 rejections, distinguishing them from tool, build and test failures. Identify the
