@@ -137,9 +137,42 @@ Ubuntu x64 `daily` component panels passed with the repaired LLVM pass pipeline.
   container-overflow checks active, plus the Build Steward's macOS/Linux `daily`
   panels.
 
+## SAN-017 — VM root dispatch reads an uninitialized initializer entry
+
+**Open.** The RXVM context and module-initializer maintainer owns the repair.
+Observed on `cdaa122591c41a2ee1117ab1d1545a98cfb18fbc` with normal Debug
+`rxtvm` and Valgrind Memcheck 3.26.0 on Ubuntu 26.04.1 ARM64.
+
+Use the provider-free `VM_BASELINE_OK` program and Memcheck command in
+[SAN-016](#san-016--vm-allocation-lookup-branches-on-undefined-slab-bytes).
+The program prints its expected marker and Memcheck exits 1. It reports one
+conditional branch on an uninitialized value in `rxvm_run_owned_core`
+(`interpreter/rxvmintp.c:7832`), originating in the stack frame of
+`main` (`interpreter/rxvmmain.c:167`). The result reproduces with and
+without the standard bytecode library linked, and in the installed
+Service example and the diagram `authoring_errors` lifecycle fixture.
+
+`rxinimod_common()` in `interpreter/rxvmload.c` leaves
+`initializer_entry_procedure` and `initializer_entry_depth` unset. Root
+dispatch reads `initializer_entry_procedure` even without a module initializer.
+`interpreter/rxvml/rxvm_run.c` saves and restores both fields around each
+module initializer, so an initializer can restore the unset state.
+
+Initialize both fields to their inactive values in the common context
+initializer. Add a focused regression that checks the inactive fields
+after initializing nonzero context storage and verifies save and restore
+through module initializer execution. Retain the existing
+`initializer_lineage-rxbvml` expectations for internal calls and public
+reentry. Run focused normal Debug and its maintained instrumented check,
+replay the original Linux Memcheck command to zero errors, and complete
+the owning Apple and Linux component-memory gates with Linux leak
+detection enabled.
+
 ## SAN-016 — VM allocation lookup branches on undefined slab bytes
 
-Status: **open — repair merged to `develop`; pending Linux Memcheck, diagram AC09, and hosted `daily` sanitizer gates**.
+**Open.** The allocator repair is in `develop` and passes its focused
+Linux Memcheck fixture. Clean Linux consumer replays and the hosted
+`daily` sanitizer gates remain pending.
 Owner: RXVM allocator maintainer. First observed with Valgrind Memcheck 3.26 on
 Ubuntu 26.04 ARM64, normal Debug `rxtvm`, revision `b28a8fad0`. The Stage 6
 diagram installation exposed the diagnostic; a provider-free program also
@@ -180,11 +213,23 @@ with TLS both entered and unentered.
 Local Release, normal Debug (`cmake-build-debug`), and maintained Apple ASan
 (`cmake-build-debugasan`, `--build-leaks off --leaks off`) pass
 `rxvmmemory_allocator`, `rxvmstem_allocator_family`, `sanitizer_fixture_integrity`,
-and the minimal `VM_BASELINE_OK` reproducer across `rxvm`, `rxbvm`, and `rxtvm`;
-temporary `asan-logs` and `/tmp` reproducer artifacts were deleted. Keep
-`SAN-016` open until the minimal Linux Valgrind Memcheck run, the installed
-diagram `AC09` lifecycle check, and current-code hosted Apple/Linux `daily`
-sanitizer gates (with Linux leak detection on) pass.
+and the minimal `VM_BASELINE_OK` reproducer across `rxvm`, `rxbvm`, and `rxtvm`.
+
+On `cdaa122591c41a2ee1117ab1d1545a98cfb18fbc` with normal Debug on Ubuntu
+26.04.1 ARM64, `rxvmmemory_allocator` and `sanitizer_fixture_integrity` pass.
+Memcheck 3.26.0 reports zero errors and no remaining heap blocks for
+`test_rxvmmemory`, including the allocator discriminator regression.
+The minimal program and both AC09 consumers (the installed Service example
+and the installed-provider dot and snapshot lifetime fixture) produce their
+expected results through `rxc`, `rxas`, `rxlink` and `rxvm` (`rxtvm`).
+The original undefined slab lookup is absent from all three Memcheck
+replays. Each reports zero definitely, indirectly or possibly lost bytes
+and exits 1 with the single context-initialization diagnostic tracked as
+[SAN-017](#san-017--vm-root-dispatch-reads-an-uninitialized-initializer-entry).
+
+Repeat the minimal and installed AC09 Memcheck replays after SAN-017 is
+repaired. Keep SAN-016 open until these pass and the current-code hosted
+Apple and Linux `daily` sanitizer gates pass with Linux leak detection on.
 
 ## SAN-015 — rejected linked RXBIN releases a shared pool twice
 
