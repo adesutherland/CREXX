@@ -49,6 +49,25 @@ for tracing and documentation appearance in both blind comparisons.
 
 ## Roadmap for the diagram palette and shared models
 
+### STEP13 · Private Apple Silicon alpha for Codex
+
+The recipient opens a starter project in Codex and asks it to draw and inspect
+a shared view, trace the impact of a changed requirement, find a path that
+bypasses a required check, and demonstrate the repair. Use the common Level L
+DSL, the Rexx model and the RXPA provider. The installed tool must work from a
+relocated directory without Python, a checkout, compiler or developer PATH.
+Prefer Rexx and native dependencies for project tooling too. Track remaining
+Python migration separately from what a recipient actually needs.
+
+| Step and criterion | Acceptance |
+| --- | --- |
+| 13.1 · AC41 · Integrate | Reconcile the diagram branch with develop. Check the shared Shop source, drawing, inspection and export on the combined revision. Exercise the installed Linux diagram lifecycle under Memcheck against the RXVM allocator repair. RXVM owns SAN-016 and its remaining gates. |
+| 13.2 · AC42 · Forge and relocate | Run an RXForge-built entry point, Level L source and the native provider in the installed path. In a fresh Apple Silicon Codex session, discover the local skill, draw an existing Shop view, inspect a relationship and show a 640 px PNG. Repeat after moving the installation. Identify bundled helpers and the supported inspection scope. |
+| 13.3 · AC43 · Model vocabulary | Add screen, control, action, requirement, acceptance criterion and test case roles plus typed navigation, dependency, satisfaction and verification links. One fictional library-booking model serves all views. Preserve older inputs and source-located diagnostics. |
+| 13.4 · AC44 · Views | Deliver a screen flow, low-fidelity wireframe, requirement trace and coverage matrix. Keep initial, preferred and polished versions. A reader traces recovery, validation, implementation and missing verification at 640 px. |
+| 13.5 · AC45 · Graph questions | Give Codex deterministic change impact, reachability, dominance and trace coverage. Show scope, typed witness paths or counterexamples and incomplete evidence. Check good, broken and repaired models and independence from view placement. |
+| 13.6 · AC46 · Handoff | Qualify the exact signed, notarised macOS ARM64 package in an independent Apple Silicon environment with Codex. Include the starter, skill, minimum tested macOS version and quick start. Run the complete booking exercise before recipient handoff. |
+
 **Approved roadmap.** Complete the palette first, then revisit the authoring
 language, the inspector and LLM editing loop, and output targets. STEP09
 covers all seven Astronomy Shop C4 views and three reusable chart forms. The
