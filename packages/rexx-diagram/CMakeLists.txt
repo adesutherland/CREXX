@@ -11,6 +11,7 @@ set(REXX_DIAGRAM_VPSC_LIBRARY "" CACHE FILEPATH "Prepared pinned libvpsc archive
 set(REXX_DIAGRAM_TOOLS_DIR "${CMAKE_BINARY_DIR}/bin" CACHE PATH "Prepared owning cREXX tool/library directory")
 set(REXX_DIAGRAM_DSLSH_MODULE_DIR "" CACHE PATH "Optional DSLSH cREXX core modules built with the diagram SDK")
 set(REXX_DIAGRAM_DSLSH_PARSER_TESTER "" CACHE FILEPATH "Optional DSLSH parser_tester executable for the live edit check")
+option(REXX_DIAGRAM_BUILD_ALPHA "Enable the private macOS ARM64 alpha bundle target" OFF)
 get_filename_component(_diagram_tool_build "${REXX_DIAGRAM_TOOLS_DIR}/.." ABSOLUTE)
 set(REXX_DIAGRAM_VERSION_HEADER "${_diagram_tool_build}/generated/crexx_version.h"
     CACHE FILEPATH "Generated version header matching the prepared tools")
@@ -84,6 +85,9 @@ if(TARGET rxc AND REXX_DIAGRAM_TOOLS_DIR STREQUAL "${CMAKE_BINARY_DIR}/bin")
     set(_diagram_core_targets rxc rxas library classlib rxfnsg rxfnsl compiler_exit_bin)
     set(_diagram_consumer_targets rxlink rxvm)
     set(_diagram_generator_target rxlang)
+endif()
+if(REXX_DIAGRAM_BUILD_ALPHA AND NOT _diagram_core_targets AND NOT EXISTS "${_diagram_rxc}")
+    message(FATAL_ERROR "Set REXX_DIAGRAM_TOOLS_DIR to the prepared cREXX SDK to build the diagram alpha")
 endif()
 
 if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
@@ -163,6 +167,10 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     add_custom_target(rexx_diagram_install_artifacts ALL DEPENDS ${_diagram_module_images})
     set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS rexx_diagram_install_artifacts)
 
+    if(REXX_DIAGRAM_BUILD_ALPHA)
+        include(cmake/DiagramAlpha.cmake)
+    endif()
+
     # Graphviz remains a host dependency. Keep the link search path for local
     # Graphviz installs outside the system loader's default directories.
     set_target_properties(diagram_provider PROPERTIES INSTALL_RPATH_USE_LINK_PATH TRUE)
@@ -193,8 +201,14 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         COMPONENT rexx-diagram FILES_MATCHING PATTERN "*.uml" PATTERN "*.sequence" PATTERN "*.objects" PATTERN "*.md")
 endif()
 
-if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+option(REXX_DIAGRAM_PYTHON_TOOLS "Enable the legacy Python review tools and their development fixtures when available" ON)
+if(REXX_DIAGRAM_PYTHON_TOOLS AND (_diagram_core_targets OR EXISTS "${_diagram_rxc}"))
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(NOT Python3_Interpreter_FOUND)
+        message(STATUS "Python unavailable: legacy diagram review tools and their tests are disabled")
+    endif()
+endif()
+if(REXX_DIAGRAM_PYTHON_TOOLS AND Python3_Interpreter_FOUND AND (_diagram_core_targets OR EXISTS "${_diagram_rxc}"))
     set(_diagram_driver "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_slice.cmake")
     set(_diagram_arguments
         "-DTOOLS=${REXX_DIAGRAM_TOOLS_DIR}"
@@ -307,6 +321,6 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
             crexx_register_test_prep_targets(TESTS rexx_diagram_slice TARGETS ${_diagram_consumer_dependencies})
         endif()
     endif()
-elseif(NOT _diagram_core_targets)
+elseif(NOT _diagram_core_targets AND NOT EXISTS "${_diagram_rxc}")
     message(STATUS "Set REXX_DIAGRAM_TOOLS_DIR to prepared tools to enable diagram example, check and install targets")
 endif()

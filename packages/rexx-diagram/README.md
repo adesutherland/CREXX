@@ -61,12 +61,34 @@ Python migration separately from what a recipient actually needs.
 
 | Step and criterion | Acceptance |
 | --- | --- |
-| 13.1 · AC41 · Integrate | Reconcile the diagram branch with develop. Check the shared Shop source, drawing, inspection and export on the combined revision. Exercise the installed Linux diagram lifecycle under Memcheck against the RXVM allocator repair. RXVM owns SAN-016 and its remaining gates. |
-| 13.2 · AC42 · Forge and relocate | Run an RXForge-built entry point, Level L source and the native provider in the installed path. In a fresh Apple Silicon Codex session, discover the local skill, draw an existing Shop view, inspect a relationship and show a 640 px PNG. Repeat after moving the installation. Identify bundled helpers and the supported inspection scope. |
+| 13.1 · AC41 · Integrated, Linux memory gate open | The merged Shop source passes drawing, inspection and export. The installed Linux consumers pass functionally. The original allocator diagnostic is absent. The strict Memcheck replay encounters [SAN-017](../../docs/SANITIZER-WORKLIST.md#san-017--vm-root-dispatch-reads-an-uninitialized-initializer-entry). RXVM owns the repair and the remaining SAN-016 gates. |
+| 13.2 · AC42 · Done on Apple Silicon | Run an RXForge-built entry point, Level L source and the native provider in the installed path. In a fresh Apple Silicon Codex session, discover the local skill, draw an existing Shop view, inspect a relationship and show a 640 px PNG. Repeat after moving the installation. Identify bundled helpers and the supported inspection scope. |
 | 13.3 · AC43 · Model vocabulary | Add screen, control, action, requirement, acceptance criterion and test case roles plus typed navigation, dependency, satisfaction and verification links. One fictional library-booking model serves all views. Preserve older inputs and source-located diagnostics. |
 | 13.4 · AC44 · Views | Deliver a screen flow, low-fidelity wireframe, requirement trace and coverage matrix. Keep initial, preferred and polished versions. A reader traces recovery, validation, implementation and missing verification at 640 px. |
 | 13.5 · AC45 · Graph questions | Give Codex deterministic change impact, reachability, dominance and trace coverage. Show scope, typed witness paths or counterexamples and incomplete evidence. Check good, broken and repaired models and independence from view placement. |
 | 13.6 · AC46 · Handoff | Qualify the exact signed, notarised macOS ARM64 package in an independent Apple Silicon environment with Codex. Include the starter, skill, minimum tested macOS version and quick start. Run the complete booking exercise before recipient handoff. |
+
+Steps 13.3 through 13.6 are pending.
+
+**Using the forged Shop tool.** Open the bundled `Shop` folder in Codex
+and ask it to draw Checkout, trace an order to Kafka and inspect the price
+branch. The [starter skill](examples/alpha-starter/.agents/skills/crexx-diagram-alpha/SKILL.md)
+uses the sibling `bin/crexx-diagram` command. The forged Rexx program
+reads the editable Level L shared graph, resolves model imports, calls the
+statically linked RXPA provider and measures the resulting geometry. SVG
+and geometry come from the same layout. PNG export uses the included native
+librsvg converter. The [build recipe](examples/forge-alpha.md) explains how
+to stage and relocate the tool on an Apple Silicon Mac.
+
+The alpha inspector reports endpoint IDs, labels, ports, route lengths and
+bends on an orthogonal routing skeleton, shared ports and clearance to
+unrelated node boxes. Use the rendering to judge caption associations.
+The full development inspector also measures rendered ink, proximity between
+connectors, typography and palette. That inspector, the multi-format command,
+and much of the gallery and regression harness still use Python. Configure
+the component with `-DREXX_DIAGRAM_PYTHON_TOOLS=OFF` to exclude those tools.
+Port the remaining features as they enter the recipient command's scope,
+using their current fixtures for behavioural comparison.
 
 **Approved roadmap.** Complete the palette first, then revisit the authoring
 language, the inspector and LLM editing loop, and output targets. STEP09

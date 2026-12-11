@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+libraries=$REXX_DIAGRAM_FORGE_LIBRARIES
+while [ -n "$libraries" ]; do
+    set -- "$@" "${libraries%%;*}"
+    case $libraries in
+        *';'*) libraries=${libraries#*;} ;;
+        *) libraries= ;;
+    esac
+done
+exec "$REXX_DIAGRAM_FORGE_CXX" "$@"
