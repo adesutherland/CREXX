@@ -1,0 +1,1395 @@
+/* cREXX License (MIT). Diagnosed dirty owned-local entry-state normalization. */
+options levelb
+namespace lltargetnormalize expose warning change normalize explicit bindings placement codeview scalarbinding bindingemission emitbinding
+import rxfnsb
+import lllimits
+import llir
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+import lltargetbodyview
+import lltargetremap
+import llrxascatalog
+
+/** An owned warning snapshot, located at the first original observation.
+ * The byte column follows the target's byte-offset source convention. */
+warning: class
+  _procedure = .string
+  _local = .int
+  _component = .string
+  _operation = .int
+  _origin = .llir..origin
+  _filename = .string
+  _first = .int
+  _last = .int
+  _line = .int
+  _column = .int
+  *: factory
+    arg routineName = .string, ownedIndex = .int, component = .string, operation = .int, at = .llir..origin
+    _procedure = routineName; _local = ownedIndex; _component = component; _operation = operation; _origin = at
+    _filename = at.filename(); _first = at.first(); _last = at.last(); _line = 1; _column = 1
+    source = at.sourcebytes()
+    do i = 0 to _first - 1
+      if <at..u8>(i) source = 10 then do; _line = _line + 1; _column = 1; end
+      else _column = _column + 1
+    end
+    return
+  code: method = .string
+    return 'LL_RXAS_ENTRY_READ'
+  procedure: method = .string
+    return _procedure
+  local: method = .int
+    return _local
+  component: method = .string
+    return _component
+  operation: method = .int
+    return _operation
+  origin: method = .llir..origin
+    return _origin
+  filename: method = .string
+    return _filename
+  first: method = .int
+    return _first
+  last: method = .int
+    return _last
+  line: method = .int
+    return _line
+  column: method = .int
+    return _column
+  message: method = .string
+    return 'dirty owned local r' || _local || ' component ' || _component || ' may be observed before definition in ' || _procedure
+  diagnostic: method = .string
+    return _filename || ':' || _line || ':' || _column || ': ' || code() || ': ' || message()
+
+/** Locals begin dirty; stale physical payloads are not semantic definitions.
+ * Defined-but-unknown values and borrowed dirty arguments remain distinct.
+ * Normalize only flow-proved dirty entry-dependent observations. A whole-cell NULL
+ * deliberately defines the existing VM reset state and can release/finalize
+ * recycled payloads. It is never inserted for an otherwise valid local.
+ * Missing observation/origin/binding facts, unsafe alternate/async entry or a
+ * failed stage retain the exact input. Policy correlation may remain unknown
+ * when complete possible local paths support the independent may-read proof;
+ * no signal, value or binding uncertainty is promoted to a known fact.
+ * Warnings and output publish together after validation.
+ * @param owner Exact checked source module.
+ * @param flow Exact live point/edge proof owner for that module.
+ * @param work Whole-request elementary work allowance.
+ * @param bytes Whole-request logical retained bytes.
+ */
+change: class
+  _owner = reference .lltarget..module
+  _flow = reference .lltargetflow..analysis
+  _status = .string
+  _message = .string
+  _worklimit = .int
+  _bytelimit = .int
+  _work = .int
+  _bytes = .int
+  _hasresult = .int
+  _result = .lltarget..module
+  _mapping = .int[]
+  _warnings = .warning[]
+  _complete = .int[]
+  _unknownreason = .string[]
+  _resultidentity = .int
+  _remapwork = .int
+  _remapbytes = .int
+  *: factory
+    arg owner = reference .lltarget..module, flow = reference .lltargetflow..analysis, work = 1000000, bytes = 67108864
+    _owner = owner; _flow = flow; _worklimit = work; _bytelimit = bytes; _status = 'building'
+    return
+  resolved: factory
+    arg status = .string, message = .string, ?result = .lltarget..module, ?mapping = .int[], ?warnings = .lltargetnormalize..warning[], work = 0, bytes = 0
+    _status = status; _message = message; _hasresult = ?result
+    _work = work; _bytes = bytes
+    if ?result then _result = result
+    if ?mapping then _mapping = mapping
+    if ?warnings then _warnings = warnings
+    return
+  fail: method = .void
+    arg status = .string, message = .string
+    _status = status; _message = message
+    return
+  spend: method = .int
+    arg amount = .int
+    if (_work < 0 | amount < 0 | amount > (9223372036854775807 - _work) | _work + amount > _worklimit) then do
+      if lllimits..admit('lltargetnormalize.work',_worklimit,_work,amount) = 0 then do; call fail('limit','normalization.work.exhausted'); return 0; end
+    end
+    _work = _work + amount; return 1
+  reserve: method = .int
+    arg amount = .int
+    if (_bytes < 0 | amount < 0 | amount > (9223372036854775807 - _bytes) | _bytes + amount > _bytelimit) then do
+      if lllimits..admit('lltargetnormalize.bytes',_bytelimit,_bytes,amount) = 0 then do; call fail('limit','normalization.bytes.exhausted'); return 0; end
+    end
+    _bytes = _bytes + amount; return 1
+  run: method = .void
+    if _status <> 'building' then return
+    owner = _owner; flowref = _flow
+    item = .lltarget..record; body = .lltarget..body
+    witness = .lltargetflow..entryread; previous = .lltargetflow..entryread; selected = .lltargetflow..entryread[]
+    staged = .warning[]; functions = .int[]; locals = .int[]; observations = .int[]; anchors = .int[]; entryanchors = .int[]; stagedmap = .int[]; operands = .object[]
+    operand = .lltarget..operand; remap = .lltargetremap..change; origin = .llir..origin
+    profile_ref = reference .lltargettransfer..profile
+    i = .int; j = .int; found = .int; fn = .int; ownedIndex = .int; next = .int; slot = .int
+    a = .int; b = .int; value = .int; first = .int; mapped = .int; flowid = .int; total = .int
+    do
+      source = .lltarget..module; proof = .lltargetflow..analysis
+      if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then do; call fail('limit','normalization.budgets.must.be.positive'); return; end
+      if <refvalid>(owner) = 0 then do; call fail('invalid','normalization.owner.expired'); return; end
+      source = dereference owner
+      _result = source; _hasresult = 1
+      if source.valid() = 0 then do; call fail('invalid',source.error()); return; end
+      if <refvalid>(flowref) = 0 then do; call fail('invalid','normalization.flow.expired'); return; end
+      proof = dereference flowref
+      if proof.status() <> 'ok' then do; call fail(proof.status(),proof.message()); return; end
+      if proof.matches(owner) = 0 then do; call fail('invalid','normalization.flow.foreign'); return; end
+      flowid = proof.identity()
+      /* Certify owned-local normalization per procedure. An unrelated
+       * incomplete body cannot veto normalization of a proved caller/site.
+       * Flow still owns every observed domain and entry origin over the CFG's
+       * conservative local paths; exact policy correlation is not this proof.
+       * No owned locals means there is no owned entry cell to clear; borrowed
+       * argument observations remain the caller-point proof's obligation. */
+      do i = 1 to source.procedures()
+        if spend(1) = 0 then return
+        body = source.procedure(i); fn = body.functionid()
+        if proof.includes(fn) = 0 then do
+          _complete[fn] = 0; _unknownreason[fn] = 'target.flow.procedure.outside.scope'
+          iterate
+        end
+        _complete[fn] = body.ownedlocals() = 0 | proof.complete(fn,'entry-normalization')
+        if _complete[fn] = 0 then _unknownreason[fn] = proof.unknownreason(fn,'entry-normalization')
+        else _unknownreason[fn] = ''
+      end
+      _resultidentity = source.identity()
+      total = proof.entryobservations()
+      do i = 1 to total
+        if spend(1) = 0 then return
+        witness = proof.entryobservation(i)
+        if witness.valid() = 0 then do; call fail('invalid','normalization.witness.expired'); return; end
+        fn = witness.function(); ownedIndex = witness.ownedindex(); body = source.body(fn); item = source.at(witness.operation())
+        if _complete[fn] = 0 then iterate
+        if witness.bank() <> 'r' | ownedIndex < 0 | ownedIndex >= body.ownedlocals() | item.procedureid() <> fn then do
+          call fail('invalid','normalization.witness.not.owned.base'); return
+        end
+        found = 0
+        do j = 1 to selected[0]
+          if spend(1) = 0 then return
+          previous = selected[j]
+          if previous.function() = fn & previous.ownedindex() = ownedIndex & previous.domainkey() = witness.domainkey() then do; found = j; leave; end
+        end
+        if found > 0 then do
+          previous = selected[found]
+          if witness.operation() < previous.operation() then selected[found] = witness
+        end
+        else do
+          if reserve(160) = 0 then return
+          selected[selected[0] + 1] = witness
+        end
+      end
+      if selected[0] = 0 then do; call fail('keep','normalization.no.entry.read'); return; end
+      /* One prelude clear per owned base; first observation supplies origin. */
+      do i = 1 to selected[0]
+        witness = selected[i]; fn = witness.function(); ownedIndex = witness.ownedindex(); found = 0
+        do j = 1 to functions[0]
+          if spend(1) = 0 then return
+          if functions[j] = fn & locals[j] = ownedIndex then do; found = j; leave; end
+        end
+        if found = 0 then do
+          if reserve(32) = 0 then return
+          next = functions[0] + 1; functions[next] = fn; locals[next] = ownedIndex; observations[next] = witness.operation()
+        end
+        else if witness.operation() < observations[found] then observations[found] = witness.operation()
+      end
+      /* Stable procedure/local order also fixes multiple insertions at anchor. */
+      do a = 2 to functions[0]
+        b = a
+        do while b > 1
+          if spend(1) = 0 then return
+          if functions[b - 1] < functions[b] then leave
+          if functions[b - 1] = functions[b] & locals[b - 1] <= locals[b] then leave
+          value = functions[b - 1]; functions[b - 1] = functions[b]; functions[b] = value
+          value = locals[b - 1]; locals[b - 1] = locals[b]; locals[b] = value
+          value = observations[b - 1]; observations[b - 1] = observations[b]; observations[b] = value
+          b = b - 1
+        end
+      end
+      graphref = source.ir(); graph = dereference graphref; storeref = graph.storage(); store = dereference storeref
+      do i = 1 to selected[0]
+        witness = selected[i]; origin = witness.origin(); bits = origin.filename() as .binary; key = witness.domainkey() as .binary
+        if reserve(160 + <blen>(bits) + <blen>(key)) = 0 then return
+        if spend(origin.first() + 1) = 0 then return
+      end
+      do i = 1 to functions[0]
+        body = source.body(functions[i])
+        if body.records() < 1 then do; call fail('invalid','normalization.missing.entry.record'); return; end
+        if entryanchors[functions[i]] = 0 then do
+          if spend(source.records()) = 0 then return
+          do j = 1 to source.records()
+            item = source.record(j)
+            if item.procedureid() <> functions[i] | item.kind() = 'procedure' | item.kind() = '.inlinedprivate' then iterate
+            entryanchors[functions[i]] = item.id(); leave
+          end
+        end
+        anchors[i] = entryanchors[functions[i]]; slot = 0
+        if anchors[i] = 0 then do; call fail('invalid','normalization.missing.executable.entry'); return; end
+        do j = 1 to store.count(5)
+          if spend(1) = 0 then return
+          if store.get(5,j,1) = functions[i] & store.text(store.get(5,j,3)) = ('r' || locals[i]) then do; slot = j; leave; end
+        end
+        if slot = 0 then do; call fail('invalid','normalization.owned.slot.missing'); return; end
+        operand = .lltarget..operand.bound(store.identity(),functions[i],slot,'r',locals[i])
+        operands[i] = operand as .object
+      end
+      if reserve(graph.operations() * 8) = 0 then return
+      if spend(source.records()) = 0 then return
+      /* The remapper has a private bounded envelope but no actual counters.
+       * Reserve it in full after precharging publication/mapping work. Proof
+       * rebuilding and its retained owners have a separate caller allowance. */
+      profile_ref = proof.operationalprofile()
+      _remapwork = lllimits..remaining(_worklimit,_work); _remapbytes = lllimits..remaining(_bytelimit,_bytes)
+      remap = .lltargetremap..change(owner,_remapwork,_remapbytes)
+      ignored = remap.useprofile(profile_ref)
+      do i = 1 to functions[0]
+        operand = operands[i] as .lltarget..operand
+        ignored = remap.insertnullbefore(anchors[i],operand,observations[i])
+      end
+      call remap.run()
+      if remap.status() <> 'changed' then do; call fail(remap.status(),remap.message()); return; end
+      if proof.matches(owner) = 0 | proof.identity() <> flowid then do; call fail('invalid','normalization.proof.changed'); return; end
+      candidate = remap.result()
+      do i = 1 to selected[0]
+        witness = selected[i]; body = source.body(witness.function()); mapped = remap.operation(witness.operation()); item = candidate.at(mapped)
+        staged[i] = .warning(body.name(),witness.ownedindex(),witness.domainkey(),mapped,item.origin())
+      end
+      do i = 1 to source.records(); item = source.record(i); stagedmap[item.id()] = remap.operation(item.id()); end
+      /* Function identities are allocated independently of inserted records.
+       * Resolve by source name when publishing rather than assuming that. */
+      certified = .int[]; reasons = .string[]
+      do i = 1 to source.procedures()
+        body = source.procedure(i); fn = candidate.procedureid(body.name())
+        if fn = 0 then do; call fail('invalid','normalization.procedure.mapping'); return; end
+        certified[fn] = _complete[body.functionid()]; reasons[fn] = _unknownreason[body.functionid()]
+      end
+      _result = candidate; _mapping = stagedmap; _warnings = staged
+      _complete = certified; _unknownreason = reasons; _resultidentity = candidate.identity()
+      _status = 'changed'; _message = 'normalization.entry.reads.cleared'
+    on signal as problem
+      call fail('invalid','normalization.failed: ' || problem.name() || ': ' || problem.message())
+    end
+    return
+  status: method = .string
+    call run(); return _status
+  message: method = .string
+    call run(); return _message
+  reason: method = .string
+    return message()
+  result: method = .lltarget..module
+    call run()
+    if _hasresult = 0 then assembler signal "ERROR","LL_TARGET_NORMALIZE: input owner expired"
+    return _result
+  reservedwork: method = .int
+    call run(); return _work + _remapwork
+  reservedbytes: method = .int
+    call run(); return _bytes + _remapbytes
+  complete: method = .int
+    arg functionid = .int
+    call run()
+    if _hasresult = 0 | wordpos(_status,'changed keep') = 0 then return 0
+    if _result.valid() = 0 | _resultidentity <> _result.identity() then return 0
+    if functionid < 2 | functionid > _complete[0] then return 0
+    return _complete[functionid]
+  unknownreason: method = .string
+    arg functionid = .int
+    if complete(functionid) then return ''
+    if _hasresult = 0 | _result.valid() = 0 | _resultidentity <> _result.identity() then return 'normalization.result.unavailable'
+    if functionid < 2 | functionid > _unknownreason[0] then return 'normalization.procedure.unproved'
+    if _unknownreason[functionid] = '' then return 'normalization.procedure.unproved'
+    return _unknownreason[functionid]
+  operation: method = .int
+    arg old = .int
+    call run()
+    if _status <> 'changed' then return old
+    return _mapping[old]
+  warnings: method = .int
+    call run(); return _warnings[0]
+  warning: method = .lltargetnormalize..warning
+    arg ordinal = .int
+    call run()
+    if ordinal < 1 | ordinal > _warnings[0] then assembler signal "ERROR","LL_TARGET_NORMALIZE: warning ordinal"
+    return _warnings[ordinal]
+
+/** Atomically clear only proved dirty owned entry reads and publish warnings. */
+normalize: procedure = .lltargetnormalize..change
+  arg owner = reference .lltarget..module, flow = reference .lltargetflow..analysis, work = 1000000, bytes = 67108864
+  return .change(owner,flow,work,bytes)
+
+/** Canonical explicit counterparts are part of the native opcode contract.
+ * Decode packed indices against the original layout before any caller grows.
+ * Remaining implicit references require a canonical typed transfer selector;
+ * ownership stays with the exact authored body and module.
+ * No inliner or cleanup client needs its own implicit-opcode cases. */
+explicit: procedure = .lltargetnormalize..change
+  arg owner = reference .lltarget..module, work = 1000000, bytes = 67108864
+  resource_debit = .int
+  initialwork = work; initialbytes = bytes
+  item = .lltarget..record; body = .lltarget..body; target = .lltarget..bodydraft
+  value = .lltarget..operand; fields = .object[]; replacements = .object[]
+  bodies = .object[]; origins = .object[]; sources = .object[]; mapping = .int[]; empty = .int[]
+  profile = .lltargettransfer..profile
+  context = .lltargetnormalize..change
+  instruction = .lltargettransfer..instruction; ref = .lltargettransfer..refview
+  i = .int; j = .int; found = .int; packed = .int; variant = .int
+  residual = .int; represented = .int; status = .string
+  if <refvalid>(owner) = 0 then return .change.resolved('invalid','normalization.owner.expired')
+  source = dereference owner
+  if source.valid() = 0 then return .change.resolved('invalid',source.error(),source)
+  if (1 > work) | (1 > bytes) then do
+    if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,0,1) = 0 then return .change.resolved('limit','normalization.budgets.must.be.positive',source)
+  end
+  catalog = .llrxascatalog..catalog()
+  do
+    do i = 1 to source.records()
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+      if (1 > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.explicit.work',source)
+      end
+      item = source.record(i)
+      if item.kind() <> 'instruction' then iterate
+      if catalog.explicitvariant(item.opcode()) >= 0 then found = 1
+      else if catalog.implicit(item.opcode()) <> 0 then residual = 1
+    end
+    if residual then do
+      profile = .lltargettransfer..profile(owner,work,bytes)
+      if profile.status() <> 'ok' then return .change.resolved(profile.status(),'normalization.explicit.transfer: ' || profile.message(),source)
+      work = lllimits..remaining(work,profile.usedwork()); bytes = lllimits..remaining(bytes,profile.usedbytes())
+      do i = 1 to source.records()
+        resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+        if (1 > work) | (1 > bytes) then do
+          if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,0,1) = 0 then return .change.resolved('limit','normalization.explicit.work.or.bytes',source)
+        end
+        item = source.record(i)
+        if item.kind() <> 'instruction' then iterate
+        if catalog.implicit(item.opcode()) = 0 | catalog.explicitvariant(item.opcode()) >= 0 then iterate
+        instruction = profile.instruction(item.id()); represented = 0
+        do j = 1 to instruction.references()
+          resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+          if (1 > work) then do
+            if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.explicit.work',source)
+          end
+          ref = instruction.ref(j)
+          if ref.kind() = 'window' then represented = 1
+          else if ref.kind() = 'address' then do
+            if wordpos(ref.addresskind(),'localindex argument reference attribute attribute1 parent') = 0 then return .change.resolved('invalid','normalization.implicit.address.unrepresented.' || ref.addresskind(),source)
+            represented = 1
+
+          end
+        end
+        if represented = 0 then return .change.resolved('invalid','normalization.implicit.reference.unrepresented: ' || instruction.unknownreason('references'),source)
+      end
+    end
+    if found = 0 then return .change.resolved('keep','normalization.no.implicit.operand',source,,,initialwork - work,initialbytes - bytes)
+    context = codeview(owner,work,bytes)
+    if context.status() <> 'keep' then return .change.resolved(context.status(),context.message(),source,,,initialwork - work + context.reservedwork(),initialbytes - bytes + context.reservedbytes())
+    if ((context.reservedwork()) < 0 | 1 > (9223372036854775807 - (context.reservedwork())) | (context.reservedwork()) + 1 > work) | ((context.reservedbytes()) < 0 | 1 > (9223372036854775807 - (context.reservedbytes())) | (context.reservedbytes()) + 1 > bytes) then do
+      if lllimits..admit('lltargetnormalize.work',work,context.reservedwork(),1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,context.reservedbytes(),1) = 0 then return .change.resolved('limit','normalization.explicit.codeview.budget',source)
+    end
+    work = lllimits..remaining(work,context.reservedwork()); bytes = lllimits..remaining(bytes,context.reservedbytes())
+    draft = .lltarget..draft(source.name(),source.artifact(),source.globals(),1000000,bytes,work); graph_ref = source.ir()
+    do i = 1 to source.records()
+      item = source.record(i)
+      if draft.preflight(1 + item.operands(),0) = 0 then return .change.resolved('limit',draft.error(),source)
+      at = lltargetremap..copyorigin(graph_ref,item.origin(),reference draft,reference sources,reference origins)
+      if item.kind() = 'procedure' then do
+        body = source.body(item.procedureid()); target = draft.procedure(body.name(),body.locals(),at,body.expose(),body.entrykind())
+        ignored = target.copytables(reference source,item.procedureid())
+        bodies[item.procedureid()] = target as .object; mapping[item.id()] = target.headerid(); iterate
+      end
+      if item.procedureid() = 0 then do
+        call objectarraydrop fields
+        do j = 1 to item.operands(); fields[j] = item.operand(j) as .object; end
+        mapping[item.id()] = draft.record(item.kind(),fields,at); iterate
+      end
+      target = bodies[item.procedureid()] as .lltarget..bodydraft; body = source.body(item.procedureid()); variant = -1
+      if item.kind() = 'instruction' then variant = catalog.explicitvariant(item.opcode())
+      call objectarraydrop fields
+      if variant >= 0 then do
+        selectors = translate(catalog.implicitrecipe(item.opcode()),' ', ';')
+        if words(selectors) = 0 then return .change.resolved('invalid','normalization.explicit.selector.unrepresented',source)
+        do j = 1 to words(selectors)
+          selector = translate(word(selectors,j),' ', ':')
+          if words(selector) <> 2 | wordpos(word(selector,1),'localindex local') = 0 then return .change.resolved('invalid','normalization.explicit.selector.unrepresented',source)
+          packed = word(selector,2) as .int
+          if word(selector,1) = 'localindex' then do; value = item.operand(packed); packed = value.index(); end
+          if packed < 0 then return .change.resolved('invalid','normalization.packed.index.negative',source)
+          bank = 'r'; index = packed
+          if packed >= body.locals() + source.globals() then do; bank = 'a'; index = packed - body.locals() - source.globals(); end
+          else if packed >= body.locals() then do; bank = 'g'; index = packed - body.locals(); end
+          fields[fields[0] + 1] = target.reg(bank,index) as .object
+        end
+        do j = 1 to item.operands()
+          value = item.operand(j)
+          if value.kind() = 'R' then fields[fields[0] + 1] = target.reg(value.bank(),value.index()) as .object
+        end
+        mapping[item.id()] = target.emit(catalog.mnemonic(variant),fields,at)
+      end
+      else do
+        call objectarraydrop replacements
+        do j = 1 to item.registerrefs()
+          value = item.registerref(j); replacements[j] = target.reg(value.bank(),value.index()) as .object
+        end
+        fields = lltarget..remapregisters(item,replacements)
+        if item.kind() = 'instruction' then mapping[item.id()] = target.emit(item.mnemonic(),fields,at)
+        else mapping[item.id()] = target.record(item.kind(),fields,at)
+      end
+    end
+    if draft.error() <> '' then do
+      status = 'invalid'; if pos('LL_RESOURCE_LIMIT',draft.error()) > 0 then status = 'limit'
+      return .change.resolved(status,draft.error(),source)
+    end
+    result = draft.finish()
+    if result.valid() = 0 then do
+      status = 'invalid'; if pos('LL_RESOURCE_LIMIT',result.error()) > 0 then status = 'limit'
+      return .change.resolved(status,result.error(),source)
+    end
+    return .change.resolved('changed','normalization.explicit.operands',result,mapping,,initialwork - work + draft.usedwork(),initialbytes - bytes + draft.usedbytes())
+  on signal as problem
+    status = 'invalid'
+    if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then status = 'limit'
+    return .change.resolved(status,'normalization.explicit.failed: ' || problem.name() || ': ' || problem.message(),source)
+  end
+  return .change.resolved('invalid','normalization.explicit.no.result',source)
+
+/** A scalar binding recipe has no instruction-local failure continuation to
+ * preserve. Attribute/index compounds are deliberately not decomposed: a
+ * resumed failure in an earlier step must skip their remaining authored work.
+ * This vocabulary describes semantic operations, never source opcode names. */
+scalarbinding: procedure = .int
+  arg kind = .string
+  return wordpos(kind,'link unlink swap icopy clear flags branch captureint putint setint') > 0
+
+/** Result of appending one checked canonical scalar recipe to an unpublished
+ * caller-owned draft. Only emitted exposes a first operation. Validation
+ * allowances are separate from the target draft's construction allowance. */
+bindingemission: class
+  _status = .string
+  _message = .string
+  _first = .int
+  _work = .int
+  _bytes = .int
+  *: factory
+    arg status = .string, message = '', first = 0, work = 0, bytes = 0
+    _status = status; _message = message; _first = first; _work = work; _bytes = bytes
+    return
+  status: method = .string
+    return _status
+  message: method = .string
+    return _message
+  firstoperation: method = .int
+    if _status <> 'emitted' then return 0
+    return _first
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+
+/** A mapped register belongs to this exact destination body and declared bank. */
+bindingregister: procedure = .int
+  arg value = .lltarget..operand, target = .lltarget..bodydraft, ownerid = .int
+  if value.kind() <> 'R' | value.owner() <> ownerid | value.procedureid() <> target.functionid() | value.slotid() < 1 then return 0
+  if value.index() < 0 | wordpos(value.bank(),'r g a') = 0 then return 0
+  if value.bank() = 'r' & value.index() >= target.locals() then return 0
+  if value.bank() = 'g' & value.index() >= target.globals() then return 0
+  return 1
+samebindingregister: procedure = .int
+  arg first = .lltarget..operand, second = .lltarget..operand
+  return first.kind() = 'R' & second.kind() = 'R' & first.owner() = second.owner() & first.procedureid() = second.procedureid() & first.bank() = second.bank() & first.index() = second.index()
+
+/** Append the source instruction's canonical scalar binding recipe, using
+ * mapped operands and caller-owned scratch. Attribute/index continuations and
+ * call preparation are not scalar recipes. All validation completes before
+ * the first executable operation is appended.
+ *
+ * @param target Unpublished destination body; its draft owns construction fuel.
+ * @param item Exact live source instruction owning the canonical recipe.
+ * @param program Checked recipe; every step must match the canonical owner.
+ * @param values One mapped typed operand per source operand, in source order.
+ * @param capture Fresh private R scratch for captureint/putint, or empty operand.
+ * @param field Separate fresh private R scratch for field setint, or empty operand.
+ * @param resets Source-operand-indexed optional R entry anchors. Fill unused
+ *   entries below the last override with typed empty operands. An UNLINK with
+ *   an anchor emits LINK to it; missing/empty entries emit physical UNLINK.
+ *   The caller proves these anchors retain their captured entry bindings.
+ * @param at Destination-owned source/provenance anchor for every emitted step.
+ * @param work Whole validation/planning work allowance, excluding draft work.
+ * @param bytes Whole validation/planning byte allowance, excluding draft bytes.
+ * @return emitted plus firstoperation, or unknown/invalid/limit with no first
+ *   operation. Prevalidation failure leaves the target untouched. Construction
+ *   failure may poison the unpublished draft; the caller must discard it.
+ * @note Caller owns codeview/placement, scratch freshness and activation proof.
+ *   This emitter supplies no permission to change a frame or executable image.
+ */
+emitbinding: procedure = .lltargetnormalize..bindingemission
+  arg target = .lltarget..bodydraft, item = .lltarget..record, program = .lltargettransfer..bindingprogram, values = .object[], capture = .lltarget..operand, field = .lltarget..operand, resets = .object[], at = .llir..origin, work = 1000000, bytes = 67108864
+  usedwork = 0; usedbytes = 0; i = .int; j = .int; ordinal = .int; needsvalue = 0; needsfield = 0
+  value = .lltarget..operand; original = .lltarget..operand; anchor = .lltarget..operand
+  resetuses = .int[]; kind = .string; writer = .string; state = .string
+  do
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then return .bindingemission('limit','normalization.binding.emission.budget')
+    if item.valid() = 0 then return .bindingemission('invalid','normalization.binding.emission.source.invalid')
+    if item.kind() <> 'instruction' then return .bindingemission('invalid','normalization.binding.emission.source.invalid')
+    storage = target.storage()
+    if <refvalid>(storage) = 0 then return .bindingemission('invalid','normalization.binding.emission.target.invalid')
+    store = dereference storage
+    if store.error() <> '' | target.functionid() < 2 | at.belongs(storage) = 0 then return .bindingemission('invalid','normalization.binding.emission.target.invalid')
+    catalog = .llrxascatalog..catalog()
+    if catalog.callinvokes(item.opcode()) then return .bindingemission('unknown','normalization.binding.emission.call.continuation')
+    text = catalog.bindingrecipe(item.opcode())
+    if text = '' then return .bindingemission('unknown','normalization.binding.emission.recipe.missing')
+    usedwork = length(text) * 4 + 1; usedbytes = length(text) * 128 + 64
+    if (usedwork < 0 | usedwork > work) | (usedbytes < 0 | usedbytes > bytes) then do
+      if lllimits..admit('lltargetnormalize.work',work,usedwork,0) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,usedbytes,0) = 0 then return .bindingemission('limit','normalization.binding.emission.recipe.budget')
+    end
+    canonical = .lltargettransfer..bindingprogram(item,text,length(text) + 1,1)
+    if canonical.status() <> 'ok' then do
+      state = canonical.status(); if state = 'unsupported' then state = 'unknown'
+      return .bindingemission(state,'normalization.binding.emission.' || canonical.reason(),0,usedwork,usedbytes)
+    end
+    if program.status() <> 'ok' | program.steps() <> canonical.steps() then return .bindingemission('invalid','normalization.binding.emission.program.mismatch',0,usedwork,usedbytes)
+    if values[0] <> item.operands() | resets[0] > item.operands() then return .bindingemission('invalid','normalization.binding.emission.operand.count',0,usedwork,usedbytes)
+    do i = 1 to values[0]
+      usedwork = usedwork + 2; usedbytes = usedbytes + 16
+      if (usedwork < 0 | usedwork > work) | (usedbytes < 0 | usedbytes > bytes) then do
+        if lllimits..admit('lltargetnormalize.work',work,usedwork,0) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,usedbytes,0) = 0 then return .bindingemission('limit','normalization.binding.emission.validation.budget',0,min(usedwork,work),min(usedbytes,bytes))
+      end
+      if values[i] is .lltarget..operand then value = values[i] as .lltarget..operand
+      else return .bindingemission('invalid','normalization.binding.emission.operand.type',0,usedwork,usedbytes)
+      original = item.operand(i)
+      if value.kind() <> original.kind() then return .bindingemission('invalid','normalization.binding.emission.operand.kind',0,usedwork,usedbytes)
+      usedwork = usedwork + value.length() + original.length()
+      usedbytes = usedbytes + value.length() * 2 + original.length() * 2
+      if (usedwork < 0 | usedwork > work) | (usedbytes < 0 | usedbytes > bytes) then do
+        if lllimits..admit('lltargetnormalize.work',work,usedwork,0) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,usedbytes,0) = 0 then return .bindingemission('limit','normalization.binding.emission.validation.budget',0,min(usedwork,work),min(usedbytes,bytes))
+      end
+      if value.kind() = 'R' then do
+        if bindingregister(value,target,store.identity()) = 0 then return .bindingemission('invalid','normalization.binding.emission.register.owner',0,usedwork,usedbytes)
+      end
+      else if value.kind() = 'L' then do
+        if value.length() = 0 then return .bindingemission('invalid','normalization.binding.emission.label.empty',0,usedwork,usedbytes)
+      end
+      else do
+        if value.index() <> original.index() | bin2x(value.bytes()) <> bin2x(original.bytes()) then return .bindingemission('invalid','normalization.binding.emission.literal.changed',0,usedwork,usedbytes)
+      end
+      resetuses[i] = 0
+    end
+    do i = 1 to program.steps()
+      usedwork = usedwork + program.arity(i) + 2
+      if (usedwork < 0 | usedwork > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,usedwork,0) = 0 then return .bindingemission('limit','normalization.binding.emission.validation.budget',0,work,usedbytes)
+      end
+      kind = program.kind(i)
+      if kind <> canonical.kind(i) | program.arity(i) <> canonical.arity(i) then return .bindingemission('invalid','normalization.binding.emission.program.mismatch',0,usedwork,usedbytes)
+      do j = 1 to program.arity(i)
+        if program.operand(i,j) <> canonical.operand(i,j) then return .bindingemission('invalid','normalization.binding.emission.program.mismatch',0,usedwork,usedbytes)
+      end
+      if scalarbinding(kind) = 0 then return .bindingemission('unknown','normalization.bindings.continuation.unproved.' || kind,0,usedwork,usedbytes)
+      if wordpos(kind,'captureint putint') > 0 then needsvalue = 1
+      if kind = 'unlink' then resetuses[program.operand(i,1)] = 1
+      if kind = 'setint' then do
+        writer = catalog.valuewriter(item.opcode(),program.operand(i,1))
+        if writer = 'field' then needsfield = 1
+        else if writer <> 'setter' then return .bindingemission('unknown','normalization.bindings.integer.writer.unproved',0,usedwork,usedbytes)
+      end
+    end
+    do i = 1 to 2
+      value = capture; needed = needsvalue; if i = 2 then do; value = field; needed = needsfield; end
+      if needed = 0 then iterate
+      if bindingregister(value,target,store.identity()) = 0 | value.bank() <> 'r' then return .bindingemission('invalid','normalization.binding.emission.scratch.invalid',0,usedwork,usedbytes)
+      do j = 1 to values[0]
+        usedwork = usedwork + 1
+        if (usedwork < 0 | usedwork > work) then do
+          if lllimits..admit('lltargetnormalize.work',work,usedwork,0) = 0 then return .bindingemission('limit','normalization.binding.emission.validation.budget',0,work,usedbytes)
+        end
+        original = values[j] as .lltarget..operand
+        if samebindingregister(value,original) then return .bindingemission('invalid','normalization.binding.emission.scratch.alias',0,usedwork,usedbytes)
+      end
+    end
+    if needsvalue & needsfield & samebindingregister(capture,field) then return .bindingemission('invalid','normalization.binding.emission.scratch.alias',0,usedwork,usedbytes)
+    do i = 1 to resets[0]
+      usedwork = usedwork + 2
+      if (usedwork < 0 | usedwork > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,usedwork,0) = 0 then return .bindingemission('limit','normalization.binding.emission.validation.budget',0,work,usedbytes)
+      end
+      if resets[i] is .lltarget..operand then anchor = resets[i] as .lltarget..operand
+      else return .bindingemission('invalid','normalization.binding.emission.reset.type',0,usedwork,usedbytes)
+      if anchor.kind() = '' then iterate
+      if resetuses[i] = 0 | bindingregister(anchor,target,store.identity()) = 0 then return .bindingemission('invalid','normalization.binding.emission.reset.invalid',0,usedwork,usedbytes)
+      if (needsvalue & samebindingregister(anchor,capture)) | (needsfield & samebindingregister(anchor,field)) then return .bindingemission('invalid','normalization.binding.emission.scratch.alias',0,usedwork,usedbytes)
+    end
+    first = bindingsteps(target,item,program,values,capture,field,resets,at)
+    if first = 0 | store.error() <> '' then do
+      state = 'invalid'; if pos('LL_RESOURCE_LIMIT',store.error()) > 0 then state = 'limit'
+      return .bindingemission(state,'normalization.binding.emission.failed: ' || store.error(),0,usedwork,usedbytes)
+    end
+    return .bindingemission('emitted','',first,usedwork,usedbytes)
+  on signal as problem
+    state = 'invalid'; if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then state = 'limit'
+    return .bindingemission(state,'normalization.binding.emission.failed: ' || problem.name() || ': ' || problem.message(),0,usedwork,usedbytes)
+  end
+  return .bindingemission('invalid','normalization.binding.emission.no.result',0,usedwork,usedbytes)
+
+/** Emit one fully checked scalar binding program. Captures use fresh owned
+ * integer fields; neither ICOPY nor a field set may clear destination payloads.
+ * Every ordinary operation keeps the original instruction's source anchor. */
+bindingsteps: procedure = .int
+  arg target = .lltarget..bodydraft, item = .lltarget..record, program = .lltargettransfer..bindingprogram, values = .object[], capture = .lltarget..operand, field = .lltarget..operand, resets = .object[], at = .llir..origin
+  fields = .object[]; catalog = .llrxascatalog..catalog(); first = 0; emitted = .int
+  i = .int; j = .int; ordinal = .int; kind = .string; mnemonic = .string
+  do i = 1 to program.steps()
+    call objectarraydrop fields
+    do j = 1 to program.arity(i); fields[j] = values[program.operand(i,j)]; end
+    kind = program.kind(i); mnemonic = kind
+    select kind
+      when 'captureint' then do
+        fields[2] = fields[1]; fields[1] = capture as .object; mnemonic = 'icopy'
+      end
+      when 'putint' then do
+        fields[2] = capture as .object; mnemonic = 'icopy'
+      end
+      when 'setint' then do
+        ordinal = program.operand(i,1)
+        if catalog.valuewriter(item.opcode(),ordinal) = 'field' then do
+          fields[1] = field as .object
+          emitted = target.emit('load',fields,at); if first = 0 then first = emitted
+          if emitted = 0 then return 0
+          fields[1] = values[ordinal]; fields[2] = field as .object; mnemonic = 'icopy'
+        end
+        else mnemonic = 'load'
+      end
+      when 'clear' then mnemonic = 'null'
+      when 'flags' then mnemonic = 'settp'
+      when 'branch' then mnemonic = 'br'
+      when 'unlink' then do
+        ordinal = program.operand(i,1)
+        if ordinal <= resets[0] then do
+          anchor = resets[ordinal] as .lltarget..operand
+          if anchor.kind() <> '' then do; fields[2] = anchor as .object; mnemonic = 'link'; end
+        end
+      end
+      otherwise nop
+    end
+    emitted = target.emit(mnemonic,fields,at); if first = 0 then first = emitted
+    if emitted = 0 then return 0
+  end
+  return first
+
+/** Check whether the executable image contains unrelocatable raw control.
+ * Image readers describe the transformed canonical image; their presence does
+ * not require preserving old instruction addresses, opcodes or module contents.
+ * Actual frame, call and value effects remain with their scoped shared owners.
+ * @param owner Exact checked source module, never mutated.
+ * @param work Allowance for the one checked raw-control marker query.
+ * @param bytes Diagnostic snapshot allowance.
+ * @param effort Set to 1 to receive only status, diagnostics and usage with
+ * typed effort.work or effort.bytes refusal at the checked allowance gate.
+ * @return change with keep when checked, unknown for raw unrelocatable control,
+ * and invalid or limit on failure. Ordinary requests with a
+ * live owner retain the original module. Effort receipts carry no module.
+ */
+codeview: procedure = .lltargetnormalize..change
+  arg owner = reference .lltarget..module, work = 10000000, bytes = 67108864, effort = 0
+  source = .lltarget..module
+  if <refvalid>(owner) = 0 then return .change.resolved('invalid','normalization.codeview.owner.expired')
+  source = dereference owner
+  if source.valid() = 0 then do
+    if effort then return .change.resolved('invalid',source.error())
+    return .change.resolved('invalid',source.error(),source)
+  end
+  if (1 > work) | (1 > bytes) then do
+    if effort then do
+      if work < 0 | bytes < 0 then return .change.resolved('invalid','normalization.effort.allowance.invalid')
+      if work = 0 then return .change.resolved('effort.work','normalization.codeview.work')
+      return .change.resolved('effort.bytes','normalization.codeview.bytes')
+    end
+    if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,0,1) = 0 then return .change.resolved('limit','normalization.budgets.must.be.positive',source)
+  end
+  if source.rawtables() then do
+    if effort then return .change.resolved('unknown','normalization.codeview.raw.table.addresses.unrelocatable',,,,1,0)
+    return .change.resolved('unknown','normalization.codeview.raw.table.addresses.unrelocatable',source,,,1,0)
+  end
+  if effort then return .change.resolved('keep','normalization.codeview.checked',,,,1,0)
+  return .change.resolved('keep','normalization.codeview.checked',source,,,1,0)
+
+/** A bounded source call/handler inventory rooted in checked main. This proves
+ * observer ingress, not inherited policy values or signal destinations. Only
+ * private ancestors of the affected bodies may borrow the checked root; other
+ * source entries and open execution routes remain explicit unknowns. */
+observeringress: class
+  _owner = reference .lltarget..module
+  _flow = reference .lltargetflow..analysis
+  _affected = .int[]
+  _members = .int[]
+  _heads = .int[]
+  _sources = .int[]
+  _next = .int[]
+  _pending = .int[]
+  _handlerowners = .int[]
+  _handlerprocedures = .int[]
+  _handlers = .int[]
+  _status = .string
+  _message = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  *: factory
+    arg owner = reference .lltarget..module, flow = reference .lltargetflow..analysis, affected = .int[], work = .int, bytes = .int
+    _owner = owner; _flow = flow; _affected = affected; _worklimit = work; _bytelimit = bytes; _status = 'building'
+    return
+  spend: method = .int
+    arg work = 1, bytes = 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetnormalize.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetnormalize.bytes',_bytelimit,_bytes,bytes) = 0 then return fail('limit','normalization.placement.ingress.budget')
+    end
+    _work = _work + work; _bytes = _bytes + bytes
+    return 1
+  fail: method = .int
+    arg status = .string, message = .string
+    _status = status; _message = message
+    return 0
+  add: method = .int
+    arg source = .int, destination = .int, handler = 0
+    if destination < 2 | destination > _members[0] then return fail('unknown','normalization.placement.ingress.target.unavailable')
+    if spend(1,16 + handler * 16) = 0 then return 0
+    edge = _sources[0] + 1; _sources[edge] = source; _next[edge] = _heads[destination]; _heads[destination] = edge
+    if handler then do
+      n = _handlerowners[0] + 1; _handlerowners[n] = source; _handlerprocedures[n] = destination
+    end
+    if _members[destination] = 0 then do; _members[destination] = 1; _pending[_pending[0] + 1] = destination; end
+    return 1
+  run: method = .void
+    ignored = .int; i = .int; p = .int; root = .int; cursor = .int; fn = .int; code = .int; child = .int; edge = .int; previous = .int
+    target = .lltargetflow..targetfact; provider = reference .lltarget..module
+    if _status <> 'building' then return
+    source = dereference _owner; flow = dereference _flow
+    if flow.matches(_owner) = 0 then do; ignored = fail('invalid','normalization.placement.ingress.owner.stale'); return; end
+    profile_ref = flow.transfers(); profile = dereference profile_ref; catalog = .llrxascatalog..catalog()
+    graph_ref = source.ir(); graph = dereference graph_ref
+    ancestors = .int[]; pending = .int[]; handlerseen = .int[]
+    item = .lltarget..record; value = .lltarget..operand; body = .lltarget..body
+    if (_bytes < 0 | 192 > (9223372036854775807 - _bytes) | _bytes + 192 > _bytelimit) then do
+      if lllimits..admit('normalization.placement.ingress.bytes',_bytelimit,_bytes,192) = 0 then do; ignored = fail('limit','normalization.placement.ingress.budget'); return; end
+    end
+    if ((graph.functions()) < 0 | (graph.functions()) > (9223372036854775807 - 192) <idiv> 64 | 192 + (graph.functions()) * 64 > (lllimits..remaining(_bytelimit,_bytes))) then do
+      if lllimits..admit('normalization.placement.ingress.bytes',lllimits..remaining(_bytelimit,_bytes),192,graph.functions(),64) = 0 then do; ignored = fail('limit','normalization.placement.ingress.budget'); return; end
+    end
+    if spend(source.procedures() + graph.functions() + 1,graph.functions() * 64 + 192) = 0 then return
+    root = source.procedureid('main')
+    if root < 2 then do; ignored = fail('unknown','normalization.placement.ingress.root.unmarked'); return; end
+    body = source.body(root)
+    if body.entrykind() <> 1 then do; ignored = fail('unknown','normalization.placement.ingress.root.unmarked'); return; end
+    do i = 1 to graph.functions(); _members[i] = 0; _heads[i] = 0; ancestors[i] = 0; handlerseen[i] = 0; end
+    do i = 1 to source.records()
+      if spend(1) = 0 then return
+      item = source.record(i)
+      if item.kind() = '.meta' & item.operands() > 1 then do
+        value = item.operand(2)
+        if value.text() = '.initializer' then do; ignored = fail('unknown','normalization.placement.ingress.initializer.unproved'); return; end
+      end
+    end
+    _members[root] = 1; _pending[1] = root; cursor = 1
+    do while cursor <= _pending[0]
+      fn = _pending[cursor]; cursor = cursor + 1
+      if spend(source.procedures() + 1) = 0 then return
+      body = source.body(fn)
+      do i = 1 to body.records()
+        if spend(1) = 0 then return
+        item = body.record(i)
+        if item.kind() <> 'instruction' then iterate
+        if flow.reached(item.id()) = 0 then iterate
+        code = item.opcode()
+        if catalog.classification(code) <> 0 then do; ignored = fail('unknown','normalization.placement.ingress.effects.unproved'); return; end
+        if catalog.selectionkind(code) <> 0 | (catalog.callinvokes(code) & catalog.callkind(code) <> 1) then do; ignored = fail('unknown','normalization.placement.ingress.target.unproved'); return; end
+        if spend(catalog.callcauses(code) + source.procedures() + 1) = 0 then return
+        if profile.callbackpolicyunknown(item.id()) then do; ignored = fail('unknown','normalization.placement.ingress.callback.unproved|procedure=' || body.name()); return; end
+        if catalog.callinvokes(code) then do
+          target = flow.targetat(item.id())
+          if flow.status() <> 'ok' then do; ignored = fail(flow.status(),flow.message()); return; end
+          if target.status() <> 'proved' then do; ignored = fail(target.status(),'normalization.placement.ingress.call.unproved|' || target.reason()); return; end
+          provider = target.provider()
+          if (provider <refsame> _owner) = 0 then do; ignored = fail('unknown','normalization.placement.ingress.provider.unavailable'); return; end
+          if add(fn,target.procedure()) = 0 then return
+        end
+        if catalog.signalproperties(code) <idiv> 8 % 2 then do
+          if catalog.policyeffect(code) = 15 then do; ignored = fail('unknown','normalization.placement.ingress.policy.unproved'); return; end
+          do p = 1 to item.operands()
+            if spend(source.procedures() + 1) = 0 then return
+            value = item.operand(p)
+            if value.kind() <> 'P' then iterate
+            child = source.procedureid(value.text())
+            if add(fn,child,1) = 0 then return
+          end
+        end
+      end
+    end
+    do i = 1 to _affected[0]
+      if spend(1) = 0 then return
+      fn = _affected[i]
+      if fn < 2 | fn > _members[0] then do; ignored = fail('invalid','normalization.placement.ingress.procedure.invalid'); return; end
+      if _members[fn] = 0 then do; ignored = fail('unknown','normalization.placement.ingress.procedure.outside.root'); return; end
+      if ancestors[fn] = 0 then do; ancestors[fn] = 1; pending[pending[0] + 1] = fn; end
+    end
+    cursor = 1
+    do while cursor <= pending[0]
+      fn = pending[cursor]; cursor = cursor + 1; edge = _heads[fn]
+      if spend(source.procedures() + 1) = 0 then return
+      body = source.body(fn)
+      if fn <> root & body.expose() <> '' then do; ignored = fail('unknown','normalization.placement.ingress.external.entry|procedure=' || body.name()); return; end
+      do while edge > 0
+        if spend(1) = 0 then return
+        previous = _sources[edge]
+        if ancestors[previous] = 0 then do; ancestors[previous] = 1; pending[pending[0] + 1] = previous; end
+        edge = _next[edge]
+      end
+    end
+    /* An unused source entry can still publish a helper address or invoke an
+     * unresolved target. It cannot borrow the selected root's handler table. */
+    do i = 1 to source.records()
+      if spend(1) = 0 then return
+      item = source.record(i)
+      if item.kind() <> 'instruction' then iterate
+      if _members[item.procedureid()] then iterate
+      code = item.opcode()
+      if catalog.selectionkind(code) <> 0 | (catalog.callinvokes(code) & catalog.callkind(code) <> 1) then do; ignored = fail('unknown','normalization.placement.ingress.external.target.unproved'); return; end
+      do p = 1 to item.operands()
+        if spend(source.procedures() + 1) = 0 then return
+        value = item.operand(p)
+        if value.kind() <> 'P' then iterate
+        child = source.procedureid(value.text())
+        if child > 1 then do
+          if ancestors[child] then do; ignored = fail('unknown','normalization.placement.ingress.external.reference|target=' || value.text()); return; end
+        end
+      end
+    end
+    do i = 1 to _handlerowners[0]
+      if spend(1) = 0 then return
+      if ancestors[_handlerowners[i]] = 0 then iterate
+      child = _handlerprocedures[i]
+      if handlerseen[child] then iterate
+      handlerseen[child] = 1; _handlers[_handlers[0] + 1] = child
+    end
+    _status = 'proved'
+    return
+  status: method = .string
+    call run(); return _status
+  message: method = .string
+    call run(); return _message
+  work: method = .int
+    return _work
+  bytes: method = .int
+    return _bytes
+  handlers: method = .int
+    return _handlers[0]
+  handler: method = .int
+    arg ordinal = .int
+    return _handlers[ordinal]
+
+/** Check a proposed physical register placement without changing the module.
+ * Exact call targets and feasible signal-delivery installations share one
+ * closure. A handler procedure can observe its interrupted parent's layout;
+ * a local label handler remains part of its owning procedure. Symbolic
+ * inherited/callback policies are unknown, never evidence of handler absence.
+ * Checked program-default main and its privately entered exact descendants
+ * use a closed source observer inventory despite symbolic inherited helper
+ * destinations. This does not resolve their signal or cleanup edges.
+ * Initializers and unclosed callback/foreign routes retain that uncertainty.
+ * An unrelated observer elsewhere in the module cannot veto this placement.
+ * @param owner Exact checked source module, never mutated.
+ * @param affectedFunctions Physical procedure identities whose layout may change.
+ * @param work Cumulative elementary work allowance, default 10000000.
+ * @param bytes Cumulative retained analysis/traversal byte allowance.
+ * @param flowref Optional already prepared canonical flow for this exact owner;
+ * its profile/CFG are borrowed and only new lazy-query work is charged.
+ * @param providers Optional exact peer-flow registry. Every crossed call still
+ * requires a matching selected body/profile view; missing peers stay unknown.
+ * @return change: keep when checked, unknown with a causal owner, invalid or
+ * limit on request failure. The result is always the unchanged input owner.
+ */
+placement: procedure = .lltargetnormalize..change
+  arg owner = reference .lltarget..module, affectedFunctions = .int[], work = 10000000, bytes = 67108864, ?flowref = reference .lltargetflow..analysis, ?providers = .lltargetbodyview..providers
+  initialwork = work; initialbytes = bytes
+  if <refvalid>(owner) = 0 then return .change.resolved('invalid','normalization.placement.owner.expired')
+  source_ref = owner; source = dereference source_ref
+  if source.valid() = 0 then return .change.resolved('invalid',source.error(),source)
+  if (1 > work) | (1 > bytes) then do
+    if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,0,1) = 0 then return .change.resolved('limit','normalization.budgets.must.be.positive',source)
+  end
+  ownedprofile = .lltargettransfer..profile; ownedcfg = .lltargetcfg..graph; ownedflow = .lltargetflow..analysis
+  selectedflow = reference .lltargetflow..analysis
+  do
+    if ?flowref then do
+      if <refvalid>(flowref) = 0 then return .change.resolved('invalid','normalization.placement.flow.expired',source)
+      supplied_ref = flowref; supplied = dereference supplied_ref
+      if supplied.matches(owner) = 0 then return .change.resolved('invalid','normalization.placement.flow.foreign.or.stale',source)
+      suppliedprofile_ref = supplied.transfers(); suppliedprofile = dereference suppliedprofile_ref
+      suppliedcfg_ref = supplied.cfg(); suppliedcfg = dereference suppliedcfg_ref
+      if suppliedprofile.matches(owner) = 0 | suppliedcfg.matches(owner,suppliedprofile_ref) = 0 then return .change.resolved('invalid','normalization.placement.premises.foreign.or.stale',source)
+      selectedflow = flowref
+      ingressroot = source.procedureid('main')
+      if ingressroot > 1 then do
+        if supplied.includes(ingressroot) = 0 then do
+          /* Broader ingress membership does not request scalar precision. */
+          if supplied.contractsonly() then ownedflow = .lltargetflow..analysis.contracts(owner,suppliedprofile_ref,suppliedcfg_ref,0,work,bytes)
+          else ownedflow = .lltargetflow..analysis(owner,suppliedprofile_ref,suppliedcfg_ref,work,bytes)
+          if ownedflow.status() <> 'ok' then return .change.resolved(ownedflow.status(),ownedflow.message(),source)
+          work = lllimits..remaining(work,ownedflow.usedwork()); bytes = lllimits..remaining(bytes,ownedflow.usedbytes())
+          selectedflow = reference ownedflow
+        end
+      end
+    end
+    else do
+      ownedprofile = .lltargettransfer..profile(owner,work,bytes)
+      if ownedprofile.status() <> 'ok' then return .change.resolved(ownedprofile.status(),ownedprofile.message(),source)
+      work = lllimits..remaining(work,ownedprofile.usedwork()); bytes = lllimits..remaining(bytes,ownedprofile.usedbytes())
+      ownedcfg = .lltargetcfg..graph(owner,reference ownedprofile,work,bytes)
+      if ownedcfg.status() <> 'ok' then return .change.resolved(ownedcfg.status(),ownedcfg.message(),source)
+      work = lllimits..remaining(work,ownedcfg.usedwork()); bytes = lllimits..remaining(bytes,ownedcfg.usedbytes())
+      ownedflow = .lltargetflow..analysis(owner,reference ownedprofile,reference ownedcfg,work,bytes)
+      if ownedflow.status() <> 'ok' then return .change.resolved(ownedflow.status(),ownedflow.message(),source)
+      work = lllimits..remaining(work,ownedflow.usedwork()); bytes = lllimits..remaining(bytes,ownedflow.usedbytes())
+      selectedflow = reference ownedflow
+    end
+    if ?providers then return placementchecked(owner,affectedFunctions,work,bytes,selectedflow,initialwork,initialbytes,providers)
+    return placementchecked(owner,affectedFunctions,work,bytes,selectedflow,initialwork,initialbytes)
+  on signal as problem
+    status = 'invalid'; if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then status = 'limit'
+    return .change.resolved(status,'normalization.placement.failed: ' || problem.name() || ': ' || problem.message(),source)
+  end
+  return .change.resolved('invalid','normalization.placement.no.result',source)
+
+/** All shared checks borrow their original owners in this lexical scope. */
+placementchecked: procedure = .lltargetnormalize..change
+  arg owner = reference .lltarget..module, affectedFunctions = .int[], work = .int, bytes = .int, flowref = reference .lltargetflow..analysis, initialwork = .int, initialbytes = .int, ?providers = .lltargetbodyview..providers
+  resource_debit = .int
+  source_ref = owner; source = dereference source_ref
+  points_ref = flowref; flow = dereference points_ref
+  profile_ref = flow.transfers(); profile = dereference profile_ref
+  cfg_ref = flow.cfg(); cfg = dereference cfg_ref
+  points = reference .lltargetflow..analysis; walkowner = reference .lltarget..module; peerowner = reference .lltarget..module
+  walkprofile_ref = reference .lltargettransfer..profile; walkcfg_ref = reference .lltargetcfg..graph
+  actualflow = reference .lltargetflow..analysis
+  pendingfunctions = .int[]; pendingowners = .int[]; seen = .int[]; peerwork = .int[]; peerbytes = .int[]; peerids = .int[]; unknown = ''; inheritedunknown = ''; status = .string
+  programroot = 0; rooted = 0; callbackclosed = 1; helperaffected = 0
+  i = .int; j = .int; k = .int; e = .int; p = .int; fn = .int; child = .int; cursor = .int; installedop = .int; n = .int; found = .int; currentowner = .int; childowner = .int; next = .int
+  flowwork = .int; flowbytes = .int; flowid = .int; profileid = .int; cfgid = .int; code = .int
+  operational_observations = .int; observed = .int
+  item = .lltarget..record; installed = .lltarget..record; body = .lltarget..body; value = .lltarget..operand
+  instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; edge = .lltargetcfg..edge
+  do
+    if (1 > work) | (1 > bytes) then do
+      if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,0,1) = 0 then return .change.resolved('limit','normalization.placement.analysis.budget',source)
+    end
+    flowwork = flow.usedwork(); flowbytes = flow.usedbytes(); flowid = flow.identity(); profileid = profile.identity(); cfgid = cfg.identity()
+    if profile.premise() <> 'canonical' then return .change.resolved('unknown','normalization.placement.canonical.profile.required',source,,,initialwork - work,initialbytes - bytes)
+    flows = .lltargetbodyview..providers()
+    if ?providers then flows = providers
+    if ?flowref then actualflow = flowref
+    else actualflow = reference flow
+    /* These are borrowed analysis owners, never a new binding premise. Each
+     * crossed call below still requires the exact selected body/profile view. */
+    rootowner = flows.index(owner)
+    if rootowner = 0 then do
+      if flows.add(actualflow) = 0 then return .change.resolved('invalid','normalization.placement.peer.registry.invalid',source)
+      rootowner = flows.index(owner)
+    end
+    /* Infer each borrowed alias in its own loop scope. Direct dereference
+     * rebinding unlinks first; a repeated typed reset would clear its owner. */
+    do i = 1 to flows.count()
+      points = flows.points(i); budgetpeer = dereference points
+      if budgetpeer.valid() = 0 then return .change.resolved('invalid','normalization.placement.peer.expired',source)
+      peerwork[i] = budgetpeer.usedwork(); peerbytes[i] = budgetpeer.usedbytes(); peerids[i] = budgetpeer.identity()
+    end
+    do i = 1 to flows.count()
+      points = flows.points(i); indexpeer = dereference points; peerowner = indexpeer.owner(); indexsource = dereference peerowner; graph = dereference indexsource.ir()
+      if ((graph.functions()) < 0 | (graph.functions()) > (9223372036854775807 - 64) <idiv> 24 | 64 + (graph.functions()) * 24 > bytes) then do
+        if lllimits..admit('normalization.placement.index.bytes',bytes,64,graph.functions(),24) = 0 then return .change.resolved('limit','normalization.placement.index.bytes',source)
+      end
+      bytes = lllimits..remaining(lllimits..remaining(bytes,graph.functions() * 24),64)
+    end
+    catalog = .llrxascatalog..catalog()
+    operational_observations = catalog.observationmask('code')
+    assembler inot operational_observations,operational_observations
+    resource_debit = (source.procedures()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+    if (1 > work) then do
+      if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+    end
+    programroot = source.procedureid('main')
+    if programroot > 1 then do
+      body = source.body(programroot)
+      rooted = body.entrykind() = 1
+    end
+    /* The typed main starts with the VM's handler defaults. A startup body
+     * outside this observer walk cannot donate that closed handler universe. */
+    do i = 1 to source.records()
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+      if (1 > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+      end
+      item = source.record(i)
+      if item.kind() = '.meta' & item.operands() > 1 then do
+        value = item.operand(2)
+        if value.text() = '.initializer' then rooted = 0
+      end
+    end
+    do i = 1 to source.procedures()
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+      if (1 > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+      end
+      body = source.procedure(i); seen[body.functionid()] = 0
+    end
+    do i = 1 to affectedFunctions[0]
+      resource_debit = (source.procedures()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+      if (1 > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+      end
+      fn = affectedFunctions[i]
+      if fn < 2 | fn > seen[0] then return .change.resolved('invalid','normalization.placement.procedure.invalid',source)
+      if fn <> programroot then helperaffected = 1
+      body = source.body(fn)
+      if seen[fn] then iterate
+      next = pendingfunctions[0] + 1; pendingfunctions[next] = fn; pendingowners[next] = rootowner; seen[fn] = 1
+    end
+    if rooted & helperaffected then do
+      ingress = .observeringress(owner,reference flow,affectedFunctions,work,bytes)
+      ingressstatus = ingress.status(); resource_debit = (ingress.work()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; bytes = lllimits..remaining(bytes,ingress.bytes())
+      if ingressstatus = 'limit' | ingressstatus = 'invalid' then return .change.resolved(ingressstatus,ingress.message(),source)
+      if ingressstatus <> 'proved' then do; rooted = 0; unknown = ingress.message(); end
+      else do i = 1 to ingress.handlers()
+        resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+        if (1 > work) then do
+          if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+        end
+        child = ingress.handler(i)
+        if seen[child] then iterate
+        seen[child] = 1; next = pendingfunctions[0] + 1; pendingfunctions[next] = child; pendingowners[next] = rootowner
+      end
+    end
+    cursor = 1
+    do while cursor <= pendingfunctions[0]
+      fn = pendingfunctions[cursor]; currentowner = pendingowners[cursor]; cursor = cursor + 1
+      points = flows.points(currentowner); walkflow = dereference points; walkowner = walkflow.owner(); walksource = dereference walkowner
+      walkprofile_ref = walkflow.transfers(); walkprofile = dereference walkprofile_ref; walkcfg_ref = walkflow.cfg(); walkcfg = dereference walkcfg_ref
+      resource_debit = (walksource.procedures()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+      if (1 > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+      end
+      if walkprofile.premise() <> 'canonical' then return .change.resolved('unknown','normalization.placement.peer.canonical.profile.required',source,,,initialwork - work,initialbytes - bytes)
+      body = walksource.body(fn)
+      do j = 1 to body.records()
+        resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+        if (1 > work) then do
+          if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+        end
+        item = body.record(j)
+        if item.kind() <> 'instruction' then iterate
+        if walkflow.reached(item.id()) = 0 then iterate
+        observed = catalog.observations(item.opcode())
+        assembler iand observed,observed,operational_observations
+        if observed <> 0 then do
+          unknown = 'normalization.placement.physical.observation|procedure=' || body.name() || '|operation=' || item.id()
+          leave
+        end
+        instruction = walkprofile.instruction(item.id())
+        if rooted & callbackclosed then do
+          resource_debit = (catalog.callcauses(item.opcode())); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; resource_debit = (walksource.procedures()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+          if (1 > work) then do
+            if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+          end
+          if walkprofile.callbackpolicyunknown(item.id()) then do
+            callbackclosed = 0
+            if unknown = '' then unknown = 'normalization.placement.callback.observation.unproved|procedure=' || body.name() || '|operation=' || item.id()
+          end
+        end
+        do k = 1 to instruction.actions()
+          resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+          if (1 > work) then do
+            if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+          end
+          action = instruction.action(k); if action.kind() <> 'call' then iterate
+          target = walkflow.targetat(item.id())
+          if walkflow.status() <> 'ok' then return .change.resolved(walkflow.status(),walkflow.message(),source)
+          if target.status() = 'limit' | target.status() = 'invalid' then return .change.resolved(target.status(),target.reason(),source)
+          if target.status() <> 'proved' then do
+            if unknown = '' then unknown = 'normalization.placement.child.observation.unproved|procedure=' || body.name() || '|reason=' || target.reason()
+            iterate
+          end
+          provider = target.provider(); selected = flows.view(points,item.id())
+          if selected.status() <> 'proved' then do
+            if unknown = '' then unknown = 'normalization.placement.child.observation.provider.unavailable|procedure=' || body.name() || '|reason=' || selected.reason()
+            iterate
+          end
+          childowner = flows.index(provider); child = target.procedure(); found = 0
+          resource_debit = (flows.count()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; resource_debit = (pendingfunctions[0]); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+          if (1 > work) then do
+            if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+          end
+          do n = 1 to pendingfunctions[0]
+            if pendingowners[n] = childowner & pendingfunctions[n] = child then found = 1
+          end
+          if found then iterate
+          next = pendingfunctions[0] + 1; pendingfunctions[next] = child; pendingowners[next] = childowner
+        end
+        /* Handler dependencies come from authored installations once, not
+         * from a potential signal origin crossed with every installer. */
+        code = item.opcode()
+        if (catalog.signalproperties(code) <idiv> 8) % 2 then do
+          if catalog.policyeffect(code) = 15 then do
+            if unknown = '' then unknown = 'normalization.placement.handler.installation.unproved|procedure=' || body.name()
+          end
+          else do p = 1 to item.operands()
+            resource_debit = (walksource.procedures()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; resource_debit = (pendingfunctions[0]); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit; resource_debit = 2; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
+            if (1 > work) then do
+              if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.placement.work',source)
+            end
+            value = item.operand(p)
+            if value.kind() <> 'P' then iterate
+            child = walksource.procedureid(value.text())
+            if child < 2 then do
+              if unknown = '' then unknown = 'normalization.placement.handler.body.unavailable|procedure=' || body.name() || '|installation=' || item.id() || '|target=' || value.text()
+              iterate
+            end
+            found = 0
+            do n = 1 to pendingfunctions[0]
+              if pendingowners[n] = currentowner & pendingfunctions[n] = child then found = 1
+            end
+            if found then iterate
+            next = pendingfunctions[0] + 1; pendingfunctions[next] = child; pendingowners[next] = currentowner
+          end
+        end
+      end
+    end
+    if flow.matches(owner) = 0 | flow.identity() <> flowid | profile.identity() <> profileid | cfg.identity() <> cfgid then return .change.resolved('invalid','normalization.placement.premises.changed',source)
+    do i = 1 to flows.count()
+      points = flows.points(i); settledpeer = dereference points
+      if settledpeer.valid() = 0 | settledpeer.identity() <> peerids[i] then return .change.resolved('invalid','normalization.placement.peer.changed',source)
+      workdelta = settledpeer.usedwork() - peerwork[i]; bytedelta = settledpeer.usedbytes() - peerbytes[i]
+      work = lllimits..remaining(work,workdelta)
+      if bytedelta >= 0 then bytes = lllimits..remaining(bytes,bytedelta)
+      else do
+        if bytes > 9223372036854775807 + bytedelta then return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization byte balance',source)
+        bytes = bytes - bytedelta
+      end
+    end
+    if (1 > work) | (1 > bytes) then do
+      if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,0,1) = 0 then return .change.resolved('limit','normalization.placement.analysis.budget',source)
+    end
+    if inheritedunknown <> '' & (rooted = 0 | callbackclosed = 0) & unknown = '' then unknown = inheritedunknown
+    if unknown <> '' then return .change.resolved('unknown',unknown,source,,,initialwork - work,initialbytes - bytes)
+    return .change.resolved('keep','normalization.placement.checked',source,,,initialwork - work,initialbytes - bytes)
+  on signal as problem
+    status = 'invalid'; if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then status = 'limit'
+    return .change.resolved(status,'normalization.placement.failed: ' || problem.name() || ': ' || problem.message(),source)
+  end
+  return .change.resolved('invalid','normalization.placement.no.result',source)
+
+/** Expose entry-bound UNLINKs hidden inside non-call scalar compounds.
+ * A caller transforming activations can then map each ordinary UNLINK to its
+ * captured entry anchor. Select g/a1+ by the canonical recipe's typed operand;
+ * ordinary compounds, private a0 and one-step bindings remain unchanged.
+ * Full selected programs are checked before construction. Unknown semantics,
+ * exhausted allowances and invalid output retain the exact original owner.
+ * Fresh captures prepend the affected procedure's packed vector, after the
+ * shared explicit pass decodes implicit local indices in the original layout.
+ * @param owner Exact checked source module, never mutated.
+ * @param work Cumulative elementary work allowance, default 10000000, covering
+ * both normalization passes, shared facts and final structural validation.
+ * @param bytes Cumulative retained construction/analysis byte allowance.
+ * @return change with operation(old) naming the first emitted operation.
+ */
+bindings: procedure = .lltargetnormalize..change
+  arg owner = reference .lltarget..module, work = 10000000, bytes = 67108864
+  resource_debit = .int
+  initialwork = work; initialbytes = bytes
+  original = .lltarget..module; source = .lltarget..module; result = .lltarget..module
+  item = .lltarget..record; body = .lltarget..body; target = .lltarget..bodydraft; value = .lltarget..operand
+  program = .lltargettransfer..bindingprogram; prepared = .lltargetnormalize..change; context = .lltargetnormalize..change
+  selected = .int[]; programs = .object[]; captureflags = .int[]; fieldflags = .int[]; affected = .int[]
+  prefixes = .int[]; captures = .int[]; fieldcells = .int[]; stagedmap = .int[]; mapping = .int[]
+  bodies = .object[]; fields = .object[]; replacements = .object[]; origins = .object[]; sources = .object[]
+  i = .int; j = .int; fn = .int; oldfn = .int; chosen = .int; needscratch = .int
+  count = .int; index = .int; prefix = .int; selectedindex = .int; mappedid = .int
+  text = .string; kind = .string; writer = .string; bank = .string; status = .string
+  if <refvalid>(owner) = 0 then return .change.resolved('invalid','normalization.bindings.owner.expired')
+  original = dereference owner; source = original
+  if original.valid() = 0 then return .change.resolved('invalid',original.error(),original)
+  if (1 > work) | (1 > bytes) then do
+    if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,0,1) = 0 then return .change.resolved('limit','normalization.budgets.must.be.positive',original)
+  end
+  catalog = .llrxascatalog..catalog()
+  do
+    graph = dereference source.ir()
+    if ((graph.operations()) < 0 | (graph.operations()) > 9223372036854775807 <idiv> 96 | (graph.operations()) * 96 > bytes) | ((graph.functions()) < 0 | (graph.functions()) > 9223372036854775807 <idiv> 128 | (graph.functions()) * 128 > bytes) then do
+      if lllimits..admit('normalization.bindings.index.bytes',bytes,0,graph.operations(),96) = 0 | lllimits..admit('normalization.bindings.index.bytes',bytes,0,graph.functions(),128) = 0 then return .change.resolved('limit','normalization.bindings.index.bytes',original)
+    end
+    bytes = lllimits..remaining(lllimits..remaining(bytes,graph.operations() * 96),graph.functions() * 128)
+    if (1 > bytes) then do
+      if lllimits..admit('lltargetnormalize.bytes',bytes,0,1) = 0 then return .change.resolved('limit','normalization.bindings.index.bytes',original)
+    end
+    do i = 1 to source.procedures()
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',original); end; work = work - resource_debit
+      if (1 > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.bindings.work',original)
+      end
+      body = source.procedure(i); fn = body.functionid(); captureflags[fn] = 0; fieldflags[fn] = 0
+    end
+    do i = 1 to source.records()
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',original); end; work = work - resource_debit
+      if (1 > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.bindings.work',original)
+      end
+      item = source.record(i)
+      if item.kind() <> 'instruction' then iterate
+      if catalog.callinvokes(item.opcode()) then iterate
+      text = catalog.bindingrecipe(item.opcode()); if text = '' then iterate
+      if ((length(text) * 4 + 1) < 0 | (length(text) * 4 + 1) > work) | ((length(text) * 128 + 64) < 0 | (length(text) * 128 + 64) > bytes) then do
+        if lllimits..admit('lltargetnormalize.work',work,length(text) * 4 + 1,0) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,length(text) * 128 + 64,0) = 0 then return .change.resolved('limit','normalization.bindings.recipe.budget',original)
+      end
+      program = .lltargettransfer..bindingprogram(item,text,length(text) + 1,1)
+      work = lllimits..remaining(work,program.usedwork()); bytes = lllimits..remaining(bytes,program.usedbytes())
+      if program.status() = 'unsupported' then return .change.resolved('unknown','normalization.bindings.' || program.reason(),original,,,initialwork - work,initialbytes - bytes)
+      if program.status() <> 'ok' then return .change.resolved(program.status(),'normalization.bindings.' || program.reason(),original)
+      if program.steps() < 2 then iterate
+      chosen = 0
+      do j = 1 to program.steps()
+        if program.kind(j) <> 'unlink' then iterate
+        value = item.operand(program.operand(j,1))
+        if value.bank() = 'g' | (value.bank() = 'a' & value.index() > 0) then chosen = 1
+      end
+      if chosen = 0 then iterate
+      fn = item.procedureid()
+      do j = 1 to program.steps()
+        kind = program.kind(j)
+        if scalarbinding(kind) = 0 then return .change.resolved('unknown','normalization.bindings.continuation.unproved.' || kind,original,,,initialwork - work,initialbytes - bytes)
+        if kind = 'captureint' then do; captureflags[fn] = 1; needscratch = 1; end
+        if kind = 'setint' then do
+          writer = catalog.valuewriter(item.opcode(),program.operand(j,1))
+          if writer = 'field' then do; fieldflags[fn] = 1; needscratch = 1; end
+          else if writer <> 'setter' then return .change.resolved('unknown','normalization.bindings.integer.writer.unproved',original,,,initialwork - work,initialbytes - bytes)
+        end
+      end
+      count = selected[0] + 1; selected[count] = item.id(); programs[count] = program as .object
+    end
+    if selected[0] = 0 then return .change.resolved('keep','normalization.no.entry.binding.compound',original,,,initialwork - work,initialbytes - bytes)
+    context = codeview(owner,work,bytes)
+    if context.status() <> 'keep' then return .change.resolved(context.status(),context.message(),original,,,initialwork - work + context.reservedwork(),initialbytes - bytes + context.reservedbytes())
+    if ((context.reservedwork()) < 0 | 1 > (9223372036854775807 - (context.reservedwork())) | (context.reservedwork()) + 1 > work) | ((context.reservedbytes()) < 0 | 1 > (9223372036854775807 - (context.reservedbytes())) | (context.reservedbytes()) + 1 > bytes) then do
+      if lllimits..admit('lltargetnormalize.work',work,context.reservedwork(),1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,context.reservedbytes(),1) = 0 then return .change.resolved('limit','normalization.bindings.codeview.budget',original)
+    end
+    work = lllimits..remaining(work,context.reservedwork()); bytes = lllimits..remaining(bytes,context.reservedbytes())
+    if needscratch then do
+      do i = 1 to source.procedures()
+        resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',original); end; work = work - resource_debit
+        if (1 > work) then do
+          if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.bindings.work',original)
+        end
+        body = source.procedure(i); fn = body.functionid()
+        if captureflags[fn] | fieldflags[fn] then affected[affected[0] + 1] = fn
+      end
+      context = placement(owner,affected,work,bytes)
+      if context.status() <> 'keep' then return .change.resolved(context.status(),context.message(),original,,,initialwork - work + context.reservedwork(),initialbytes - bytes + context.reservedbytes())
+      if ((context.reservedwork()) < 0 | 1 > (9223372036854775807 - (context.reservedwork())) | (context.reservedwork()) + 1 > work) | ((context.reservedbytes()) < 0 | 1 > (9223372036854775807 - (context.reservedbytes())) | (context.reservedbytes()) + 1 > bytes) then do
+        if lllimits..admit('lltargetnormalize.work',work,context.reservedwork(),1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,context.reservedbytes(),1) = 0 then return .change.resolved('limit','normalization.bindings.physical.context.budget',original)
+      end
+      work = lllimits..remaining(work,context.reservedwork()); bytes = lllimits..remaining(bytes,context.reservedbytes())
+      prepared = explicit(owner,work,bytes)
+      if wordpos(prepared.status(),'changed keep') = 0 then return .change.resolved(prepared.status(),prepared.message(),original)
+      if ((prepared.reservedwork()) < 0 | 1 > (9223372036854775807 - (prepared.reservedwork())) | (prepared.reservedwork()) + 1 > work) | ((prepared.reservedbytes()) < 0 | 1 > (9223372036854775807 - (prepared.reservedbytes())) | (prepared.reservedbytes()) + 1 > bytes) then do
+        if lllimits..admit('lltargetnormalize.work',work,prepared.reservedwork(),1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,prepared.reservedbytes(),1) = 0 then return .change.resolved('limit','normalization.bindings.explicit.budget',original)
+      end
+      work = lllimits..remaining(work,prepared.reservedwork()); bytes = lllimits..remaining(bytes,prepared.reservedbytes()); source = prepared.result()
+    end
+    /* Function identities are resolved by name after the optional shared pass. */
+    do i = 1 to original.procedures()
+      resource_debit = (source.records()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',original); end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',original); end; work = work - resource_debit
+      if (1 > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.bindings.procedure.work',original)
+      end
+      body = original.procedure(i); oldfn = body.functionid(); fn = source.procedureid(body.name())
+      if fn < 2 then return .change.resolved('invalid','normalization.bindings.procedure.mapping',original)
+      captures[fn] = -1; fieldcells[fn] = -1; prefixes[fn] = 0
+      if captureflags[oldfn] then do; captures[fn] = prefixes[fn]; prefixes[fn] = prefixes[fn] + 1; end
+      if fieldflags[oldfn] then do; fieldcells[fn] = prefixes[fn]; prefixes[fn] = prefixes[fn] + 1; end
+      if body.locals() > 2147483647 - prefixes[fn] then return .change.resolved('limit','normalization.bindings.local.extent',original)
+    end
+    do i = 1 to selected[0]
+      if needscratch then selected[i] = prepared.operation(selected[i])
+    end
+    draft = .lltarget..draft(source.name(),source.artifact(),source.globals(),1000000,bytes,work); graphref = source.ir()
+    selectedindex = 1
+    do i = 1 to source.records()
+      item = source.record(i); resource_debit = (item.operands()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',original); end; work = work - resource_debit; resource_debit = (item.registerrefs()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',original); end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',original); end; work = work - resource_debit
+      if (1 > work) then do
+        if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.bindings.construction.work',original)
+      end
+      at = lltargetremap..copyorigin(graphref,item.origin(),reference draft,reference sources,reference origins)
+      if item.kind() = 'procedure' then do
+        body = source.body(item.procedureid()); prefix = prefixes[body.functionid()]
+        target = draft.procedure(body.name(),body.locals() + prefix,at,body.expose(),body.entrykind())
+        ignored = target.copytables(reference source,item.procedureid())
+        bodies[item.procedureid()] = target as .object; stagedmap[item.id()] = target.headerid(); iterate
+      end
+      call objectarraydrop fields
+      if item.procedureid() = 0 then do
+        do j = 1 to item.operands(); fields[j] = item.operand(j) as .object; end
+        stagedmap[item.id()] = draft.record(item.kind(),fields,at); iterate
+      end
+      fn = item.procedureid(); target = bodies[fn] as .lltarget..bodydraft; prefix = prefixes[fn]
+      call objectarraydrop replacements
+      do j = 1 to item.registerrefs()
+        value = item.registerref(j); bank = value.bank(); index = value.index(); if bank = 'r' then index = index + prefix
+        replacements[j] = target.reg(bank,index) as .object
+      end
+      fields = lltarget..remapregisters(item,replacements)
+      chosen = 0
+      if selectedindex <= selected[0] then do; if selected[selectedindex] = item.id() then chosen = 1; end
+      if chosen then do
+        program = programs[selectedindex] as .lltargettransfer..bindingprogram
+        capturevalue = .lltarget..operand(); fieldvalue = .lltarget..operand(); resetanchors = .object[]
+        if captures[fn] >= 0 then capturevalue = target.reg('r',captures[fn])
+        if fieldcells[fn] >= 0 then fieldvalue = target.reg('r',fieldcells[fn])
+        emission = emitbinding(target,item,program,fields,capturevalue,fieldvalue,resetanchors,at,work,bytes)
+        work = lllimits..remaining(work,emission.usedwork()); bytes = lllimits..remaining(bytes,emission.usedbytes())
+        if emission.status() <> 'emitted' then return .change.resolved(emission.status(),emission.message(),original,,,initialwork - work,initialbytes - bytes)
+        stagedmap[item.id()] = emission.firstoperation()
+        selectedindex = selectedindex + 1
+      end
+      else if item.kind() = 'instruction' then stagedmap[item.id()] = target.emit(item.mnemonic(),fields,at)
+      else stagedmap[item.id()] = target.record(item.kind(),fields,at)
+    end
+    if selectedindex <> selected[0] + 1 then return .change.resolved('invalid','normalization.bindings.operation.mapping',original)
+    result = draft.finish()
+    if result.valid() = 0 then do
+      status = 'invalid'; if pos('LL_RESOURCE_LIMIT',result.error()) > 0 then status = 'limit'
+      return .change.resolved(status,result.error(),original)
+    end
+    if ((draft.usedwork()) < 0 | 1 > (9223372036854775807 - (draft.usedwork())) | (draft.usedwork()) + 1 > work) | ((draft.usedbytes()) < 0 | 1 > (9223372036854775807 - (draft.usedbytes())) | (draft.usedbytes()) + 1 > bytes) then do
+      if lllimits..admit('lltargetnormalize.work',work,draft.usedwork(),1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,draft.usedbytes(),1) = 0 then return .change.resolved('limit','normalization.bindings.construction.budget',original)
+    end
+    work = lllimits..remaining(work,draft.usedwork()); bytes = lllimits..remaining(bytes,draft.usedbytes())
+    if ((original.records()) < 0 | (original.records()) > work) then do
+      if lllimits..admit('lltargetnormalize.work',work,original.records(),0) = 0 then return .change.resolved('limit','normalization.bindings.publication.work',original)
+    end
+    resource_debit = (original.records()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',original); end; work = work - resource_debit
+    do i = 1 to original.records()
+      item = original.record(i); mappedid = item.id()
+      if needscratch then mappedid = prepared.operation(mappedid)
+      mapping[item.id()] = stagedmap[mappedid]
+    end
+    return .change.resolved('changed','normalization.entry.binding.compounds',result,mapping,,initialwork - work,initialbytes - bytes)
+  on signal as problem
+    status = 'invalid'; if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then status = 'limit'
+    return .change.resolved(status,'normalization.bindings.failed: ' || problem.name() || ': ' || problem.message(),original)
+  end
+  return .change.resolved('invalid','normalization.bindings.no.result',original)

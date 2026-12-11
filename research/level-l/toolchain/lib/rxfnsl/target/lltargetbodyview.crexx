@@ -1,0 +1,151 @@
+/* cREXX License (MIT). Exact executable provider view; no copied proof owner. */
+options levelb
+namespace lltargetbodyview expose view providers
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+
+/** A caller operation and the provider's original executable/analysis owners.
+ * Supplying a peer does not select it: the caller's checked target must name
+ * that exact module, procedure and transfer profile. No body is projected into
+ * a different arena, and record IDs always remain in their original owner.
+ * This view supplies availability only, never signal/activation permission. */
+view: class
+  _caller = reference .lltargetflow..analysis
+  _points = reference .lltargetflow..analysis
+  _target = .lltargetflow..targetfact
+  _operation = .int
+  _callerid = .int
+  _providerid = .int
+  _profileid = .int
+  _cfgid = .int
+  _bound = .int
+  _status = .string
+  _reason = .string
+  *: factory
+    arg caller = reference .lltargetflow..analysis, operation = .int, ?provider = reference .lltargetflow..analysis, reason = 'target.bodyview.provider.facts.unavailable'
+    _caller = caller; _operation = operation; _reason = reason; _status = 'unknown'
+    if <refvalid>(caller) = 0 then return
+    incoming = dereference caller
+    if incoming.status() <> 'ok' then do; _status = incoming.status(); _reason = incoming.reason(); return; end
+    _target = incoming.targetat(operation)
+    if _target.status() <> 'proved' then do; _reason = _target.reason(); return; end
+    if ?provider = 0 then return
+    if <refvalid>(provider) = 0 then return
+    _points = provider; points = dereference provider
+    if points.status() <> 'ok' then do; _status = points.status(); _reason = points.reason(); return; end
+    selected = _target.provider(); actual = points.owner()
+    if (selected <refsame> actual) = 0 then do; _reason = 'target.bodyview.provider.owner.mismatch'; return; end
+    selectedprofile = _target.transfers(); actualprofile = points.transfers()
+    if <refvalid>(selectedprofile) = 0 then do; _reason = 'target.bodyview.provider.profile.unavailable'; return; end
+    if (selectedprofile <refsame> actualprofile) = 0 then do; _reason = 'target.bodyview.provider.profile.mismatch'; return; end
+    profile = dereference actualprofile; cfgref = points.cfg(); cfg = dereference cfgref
+    if profile.matches(actual) = 0 | cfg.valid() = 0 then return
+    source = dereference actual; body = source.body(_target.procedure())
+    if body.functionid() <> _target.procedure() then do; _reason = 'target.bodyview.procedure.unavailable'; return; end
+    _callerid = incoming.identity(); _providerid = points.identity()
+    _profileid = profile.identity(); _cfgid = cfg.identity(); _bound = 1; _reason = ''
+    return
+  unavailable: factory
+    arg caller = reference .lltargetflow..analysis, operation = .int, reason = .string, status = 'unknown'
+    _caller = caller; _operation = operation; _reason = reason; _status = status
+    return
+  valid: method = .int
+    if _bound = 0 | <refvalid>(_caller) = 0 | <refvalid>(_points) = 0 then return 0
+    incoming = dereference _caller; points = dereference _points
+    if incoming.valid() = 0 | points.valid() = 0 | _target.valid() = 0 then return 0
+    if incoming.identity() <> _callerid | points.identity() <> _providerid then return 0
+    actual = points.owner(); selected = _target.provider()
+    if (actual <refsame> selected) = 0 then return 0
+    profileref = points.transfers(); selectedprofile = _target.transfers()
+    if (profileref <refsame> selectedprofile) = 0 then return 0
+    profile = dereference profileref; cfgref = points.cfg(); cfg = dereference cfgref
+    return profile.matches(actual) & profile.identity() = _profileid & cfg.valid() & cfg.identity() = _cfgid
+  status: method = .string
+    if valid() then return 'proved'
+    if _bound then return 'invalid'
+    if _status = '' then return 'unknown'
+    return _status
+  reason: method = .string
+    if _bound & valid() = 0 then return 'target.bodyview.owner.expired.or.replaced'
+    return _reason
+  require: method = .void
+    if valid() = 0 then assembler signal "ERROR","LL_TARGET_BODYVIEW: exact provider unavailable"
+    return
+  operation: method = .int
+    return _operation
+  procedure: method = .int
+    call require(); return _target.procedure()
+  caller: method = reference .lltargetflow..analysis
+    return _caller
+  points: method = reference .lltargetflow..analysis
+    call require(); return _points
+  owner: method = reference .lltarget..module
+    call require(); return _target.provider()
+  transfers: method = reference .lltargettransfer..profile
+    call require(); return _target.transfers()
+  cfg: method = reference .lltargetcfg..graph
+    call require(); points = dereference _points; return points.cfg()
+  foreign: method = .int
+    call require(); incoming = dereference _caller
+    caller = incoming.owner(); provider = _target.provider()
+    return (caller <refsame> provider) = 0
+  body: method = .lltarget..body
+    call require(); owner = _target.provider(); provider = dereference owner
+    return provider.body(_target.procedure())
+
+/** A borrowed peer-flow registry. Entries carry no selection authority: view()
+ * still checks the caller's native-qualified target, owner and exact profile.
+ * Keeping references, rather than copying analyses, preserves invalidation. */
+peer: class
+  _flow = reference .lltargetflow..analysis
+  *: factory
+    arg points = reference .lltargetflow..analysis
+    _flow = points
+    return
+  points: method = reference .lltargetflow..analysis
+    return _flow
+
+providers: class
+  _peers = .peer[]
+  *: factory
+    return
+  add: method = .int
+    arg points = reference .lltargetflow..analysis
+    if <refvalid>(points) = 0 then return 0
+    flow = dereference points
+    if flow.valid() = 0 then return 0
+    owner = flow.owner()
+    do i = 1 to _peers[0]
+      other = _peers[i].points(); incoming = dereference other; previous = incoming.owner()
+      if owner <refsame> previous then return other <refsame> points
+    end
+    _peers[_peers[0] + 1] = .peer(points)
+    return 1
+  count: method = .int
+    return _peers[0]
+  points: method = reference .lltargetflow..analysis
+    arg ordinal = .int
+    return _peers[ordinal].points()
+  index: method = .int
+    arg owner = reference .lltarget..module
+    do i = 1 to _peers[0]
+      points = _peers[i].points(); flow = dereference points; actual = flow.owner()
+      if actual <refsame> owner then return i
+    end
+    return 0
+  /** A matching view is still derived from the exact enrolled caller tuple. */
+  view: method = .lltargetbodyview..view
+    arg caller = reference .lltargetflow..analysis, operation = .int
+    incoming = dereference caller; selected = incoming.targetat(operation)
+    if selected.status() <> 'proved' then return .lltargetbodyview..view.unavailable(caller,operation,selected.reason(),selected.status())
+    targetowner = selected.provider(); own = incoming.owner()
+    if targetowner <refsame> own then return .lltargetbodyview..view(caller,operation,caller)
+    do i = 1 to _peers[0]
+      points = _peers[i].points()
+      if <refvalid>(points) = 0 then iterate
+      flow = dereference points; owner = flow.owner()
+      if targetowner <refsame> owner then return .lltargetbodyview..view(caller,operation,points)
+    end
+    return .lltargetbodyview..view.unavailable(caller,operation,'target.bodyview.provider.facts.unavailable')

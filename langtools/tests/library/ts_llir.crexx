@@ -27,9 +27,11 @@ main: procedure = .int
   sum = entry.binary(add,left,right,at)
   call entry.store(total,sum,at)
   call entry.returnvoid(at)
+  draftbytes = draft.bytes()
   graph = draft.finish()
   if graph.error() <> '' then say graph.error()
   failures = failures + check(graph.error() = '' & graph.operations() = 5,'constructed graph')
+  failures = failures + check(draftbytes > 0 & draft.bytes() = draftbytes & graph.bytes() = draftbytes,'builder byte preflight is read-only and matches the published arena ledger')
   held = graph.operation(3)
   failures = failures + check(held.name() = 'demo.add' & held.inputs() = 2,'structured view')
   original_identity = graph.identity(); restored = graph; copied_view = restored.operation(3); absent_view = graph.operation(0)
@@ -47,8 +49,214 @@ main: procedure = .int
   if restored.error() <> '' then say restored.error()
   failures = failures + check(restored.error() = '' & restored.text() = saved,'text round trip')
   failures = failures + check(pos('demo.add',graph.dump()) > 0,'named dump')
-  failures = failures + refusals(c,graph) + emission() + origins(c) + registration() + signatures() + optionalarguments() + protection(c) + schemareads() + schemabuckets()
+  failures = failures + poolextents(c,graph)
+  failures = failures + attributeconstants()
+  failures = failures + refusals(c,graph) + emission() + origins(c) + registration() + signatures() + optionalarguments() + protection(c) + schemareads() + schemabuckets() + controlschemas() + nameverification(c) + deferredadmission(c)
   say 'failures=' || failures
+  return failures
+
+/** Explicit sharing preserves ordinary attribute rows and checked ownership. */
+attributeconstants: procedure = .int
+  schema = .llir..schema(); family = schema.family('attributes',1)
+  integer = family.type('integer',.llir..intcodec() as .object)
+  descriptor = family.operation('annotate'); call descriptor.attribute('tag',integer)
+  contract = schema.finish(); codec = .llir..intcodec(); bits = codec.parse('42')
+  failures = 0; i = .int; mode = .int; rejected = .int
+  statement = .llir..opdraft; built = .llir..opview
+  store = .llir..arena(contract); sourceid = store.source('attributes',''x as .binary)
+  originid = store.origin(sourceid,0,0,4); at = .llir..origin(reference store,originid)
+  fnid = store.function('main',contract.voidtype()); fn = .llir..function(reference store,fnid); entry = fn.block('entry')
+  constantid = store.constant(integer,bits)
+  do i = 1 to 2
+    statement = entry.operation(descriptor,at)
+    call statement.attributeconstant('tag',reference store,constantid)
+    built = statement.finish()
+  end
+  call entry.returnvoid(at); ok = store.freeze(); graph = .llir..module(store)
+  failures = failures + check(ok & graph.error() = '' & store.count(8) = 1 & store.count(11) = 2,'explicit attributes reuse one constant with separate attribute rows')
+  failures = failures + check(store.get(11,1,4) = constantid & store.get(11,2,4) = constantid & codec.format(built.attribute('tag')) = '42','attribute references retain exact constant identity and value')
+  restored = llir..loadbinary(contract,graph.binary())
+  failures = failures + check(restored.error() = '' & bin2x(restored.binary()) = bin2x(graph.binary()),'shared attribute constant survives existing binary roundtrip')
+  rejected = 0
+  do
+    call statement.attributeconstant('tag',reference store,constantid)
+  on signal as problem
+    rejected = pos('LL_IR_LIFECYCLE',problem.message()) > 0
+  end
+  failures = failures + check(rejected & store.error() = '' & graph.error() = '','finished attribute draft retains lifecycle rejection')
+  do mode = 1 to 7
+    store = .llir..arena(contract); sourceid = store.source('attributes',''x as .binary)
+    originid = store.origin(sourceid,0,0,4); at = .llir..origin(reference store,originid)
+    fnid = store.function('main',contract.voidtype()); fn = .llir..function(reference store,fnid); entry = fn.block('entry')
+    constantid = store.constant(integer,bits); statement = entry.operation(descriptor,at)
+    select mode
+      when 1 then do
+        foreign = store
+        call statement.attributeconstant('tag',reference foreign,constantid)
+      end
+      when 2 then call statement.attributeconstant('tag',reference store,0)
+      when 3 then do
+        wrong = store.constant(contract.boolean(),'01'x as .binary)
+        call statement.attributeconstant('tag',reference store,wrong)
+      end
+      when 4 then do
+        call statement.attribute('tag',bits)
+        call statement.attributeconstant('tag',reference store,constantid)
+      end
+      when 5 then call statement.attributeconstant('absent',reference store,constantid)
+      when 6 then do
+        call statement.attributeconstant('tag',reference store,constantid)
+        call store.put(8,constantid,1,contract.boolean().id())
+      end
+      otherwise nop
+    end
+    built = statement.finish()
+    expected = word('LL_IR_OWNER LL_IR_CONSTANT LL_IR_TYPE LL_IR_ATTRIBUTE LL_IR_ATTRIBUTE LL_IR_TYPE LL_IR_ATTRIBUTE',mode)
+    failures = failures + check(pos(expected,store.error()) = 1 & store.count(3) = 0,'attribute reference refuses before operation mutation ' || mode)
+  end
+  return failures
+
+poolextents: procedure = .int
+  arg contract = .llir..contract, graph = .llir..module
+  failures = 0; mode = .int; id = .int; rejected = .int; extent = .int
+  store = .llir..arena(contract)
+  empty = store.pool(''x as .binary); payload = store.pool('00FF41'x as .binary)
+  beforeentries = store.entries(); beforebytes = store.bytes(); beforecapacity = store.capacity()
+  failures = failures + check(store.poolextent(empty) = 0 & store.poolextent(payload) = 3,'pool extent preserves empty and arbitrary byte lengths')
+  failures = failures + check(store.entries() = beforeentries & store.bytes() = beforebytes & store.capacity() = beforecapacity & bin2x(store.bits(payload)) = '00FF41','extent reads preserve payload and reservation state')
+  do mode = 1 to 2
+    id = 0; if mode = 2 then id = store.poolsize() + 1
+    rejected = 0
+    do
+      extent = store.poolextent(id)
+    on signal as problem
+      rejected = pos('LL_IR_POOL',problem.message()) > 0
+    end
+    failures = failures + check(rejected & store.error() = '' & store.entries() = beforeentries & store.bytes() = beforebytes,'invalid extent ID retains checked pool rejection ' || mode)
+  end
+  owner = dereference graph.storage(); frozenbits = owner.bits(1)
+  failures = failures + check(owner.sealed() & owner.poolextent(1) = <blen>(frozenbits),'extent query remains available on a frozen arena')
+  return failures
+
+/* Bulk admission changes when duplicate names are checked, never their
+ * identity or the mandatory publication gate. Ordinary drafts stay eager. */
+deferredadmission: procedure = .int
+  arg contract = .llir..contract
+  failures = 0
+  eager = .llir..arena(contract)
+  first = eager.function('1',contract.voidtype()); second = eager.function('01',contract.voidtype())
+  failures = failures + check(first > 0 & second = 0 & eager.error() == 'LL_IR_FUNCTION: duplicate function 01','ordinary arena retains immediate loose-name duplicate rejection')
+  duplicate = .llir..arena(contract,1000000,67108864,1)
+  sourceid = duplicate.source('bulk name validation',''x as .binary)
+  at = .llir..origin(reference duplicate,duplicate.origin(sourceid,0,0))
+  firstid = duplicate.function('1',contract.voidtype()); secondid = duplicate.function('01',contract.voidtype())
+  firstfn = .llir..function(reference duplicate,firstid); secondfn = .llir..function(reference duplicate,secondid)
+  firstblock = firstfn.block('entry'); secondblock = secondfn.block('entry')
+  call firstblock.returnvoid(at); call secondblock.returnvoid(at)
+  failures = failures + check(firstid > 0 & secondid > 0 & duplicate.error() = '' & duplicate.deferrednames(),'bulk names remain provisional until publication')
+  ok = duplicate.freeze()
+  failures = failures + check(ok = 0 & duplicate.sealed() & duplicate.error() == 'LL_IR_FUNCTION: duplicate function 01','bulk freeze preserves loose numeric-name rejection')
+  bulk = .llir..arena(contract,1000000,67108864,1)
+  sourceid = bulk.source('bulk owner-local names',''x as .binary)
+  at = .llir..origin(reference bulk,bulk.origin(sourceid,0,0))
+  firstid = bulk.function('alpha',contract.voidtype()); secondid = bulk.function('beta',contract.voidtype())
+  firstfn = .llir..function(reference bulk,firstid); secondfn = .llir..function(reference bulk,secondid)
+  call firstfn.exportas('1'); call secondfn.exportas('01')
+  firstblock = firstfn.block('entry'); secondblock = secondfn.block('entry')
+  firstslot = firstfn.slot('cell',contract.type('demo.integer')); secondslot = secondfn.slot('cell',contract.type('demo.integer'))
+  call firstblock.returnvoid(at); call secondblock.returnvoid(at)
+  renamed = bulk
+  call renamed.put(1,secondid,1,renamed.get(1,firstid,1))
+  ok = renamed.freeze()
+  failures = failures + check(ok = 0 & pos('LL_IR_FUNCTION: duplicate function',renamed.error()) = 1,'bulk freeze validates actual renamed rows without cached admission authority')
+  ok = bulk.freeze()
+  failures = failures + check(ok & bulk.error() = '' & firstslot.valid() & secondslot.valid(),'bulk freeze retains owner-local names and strict distinct exports in the unchanged owner')
+  guarded = .llir..arena(contract,1000000,67108864,1)
+  firstid = guarded.function('guarded',contract.voidtype()); firstfn = .llir..function(reference guarded,firstid)
+  call firstfn.exportas('first'); call firstfn.exportas('second')
+  failures = failures + check(guarded.error() == 'LL_IR_EXPORT: function already exported','bulk export never defers the same-function overwrite guard')
+  /* Independent target: one jump from point.1 to point.2, then return. Name
+   * admission changes neither the published graph nor its source identity. */
+  ordinary = .llir..builder(contract,1000000,67108864)
+  ordinaryat = ordinary.synthetic('builder name admission'); ordinaryfn = ordinary.function('main',contract.voidtype())
+  ordinaryentry = ordinaryfn.block('point.1'); ordinaryexit = ordinaryfn.block('point.2')
+  call ordinaryentry.jump(ordinaryexit,ordinaryat); call ordinaryexit.returnvoid(ordinaryat)
+  ordinarygraph = ordinary.finish()
+  deferred = .llir..builder.deferrednames(contract,1000000,67108864)
+  deferredat = deferred.synthetic('builder name admission'); deferredfn = deferred.function('main',contract.voidtype())
+  deferredentry = deferredfn.block('point.1'); deferredexit = deferredfn.block('point.2')
+  call deferredentry.jump(deferredexit,deferredat); call deferredexit.returnvoid(deferredat)
+  deferredgraph = deferred.finish()
+  failures = failures + check(ordinarygraph.error() = '' & deferredgraph.error() = '','ordinary and deferred builders publish the two-block hand target')
+  if ordinarygraph.error() = '' & deferredgraph.error() = '' then do
+    jump = deferredgraph.operation(1); finish = deferredgraph.operation(2)
+    failures = failures + check(deferredgraph.functions() = 1 & deferredgraph.blocks() = 2 & deferredgraph.operations() = 2 & jump.name() = 'core.jump' & jump.successors() = 1 & jump.successor(1) = 2 & finish.name() = 'core.return' & finish.successors() = 0,'deferred builder retains the independently authored jump and return')
+    failures = failures + check(bin2x(ordinarygraph.binary()) == bin2x(deferredgraph.binary()) & ordinarygraph.bytes() = deferredgraph.bytes(),'name admission preserves exact rows, payloads, provenance and logical bytes')
+  end
+  eagerbuilder = .llir..builder(contract,1000000,67108864)
+  eagerfn = eagerbuilder.function('main',contract.voidtype())
+  eagerfirst = eagerfn.block('point.1'); eagersecond = eagerfn.block('point.1')
+  failures = failures + check(eagerfirst.id() > 0 & eagersecond.id() = 0 & eagerbuilder.error() == 'LL_IR_BLOCK: duplicate block name point.1','ordinary three-argument builder retains immediate duplicate refusal')
+  deferredduplicate = .llir..builder.deferrednames(contract,1000000,67108864)
+  duplicateat = deferredduplicate.synthetic('deferred builder duplicate'); duplicatefn = deferredduplicate.function('main',contract.voidtype())
+  duplicatefirst = duplicatefn.block('point.1'); duplicatesecond = duplicatefn.block('point.1')
+  call duplicatefirst.returnvoid(duplicateat); call duplicatesecond.returnvoid(duplicateat)
+  failures = failures + check(duplicatefirst.id() > 0 & duplicatesecond.id() > 0 & deferredduplicate.error() = '','deferred builder names remain provisional before finish')
+  rejected = deferredduplicate.finish()
+  failures = failures + check(rejected.error() == 'LL_IR_BLOCK: duplicate block point.1' & rejected.functions() = 0 & <blen>(rejected.binary()) = 0,'mandatory deferred builder finish rejects duplicates without publishing a graph')
+  return failures
+
+/* Local names retain their owning function and loose Rexx identity; exports
+ * have an independent strict-text namespace. Mutate the image rather than
+ * relying on constructor rejection to exercise the publication validator. */
+nameverification: procedure = .int
+  arg contract = .llir..contract
+  draft = .llir..builder(contract); at = draft.synthetic('name verification')
+  padded = draft.source('cell ',''x as .binary)
+  paddedexport = draft.source('1 ',''x as .binary)
+  first = draft.function('Index',contract.voidtype()); call first.exportas('1')
+  entry = first.block('$entry'); tail = first.block('$tail')
+  cell = first.slot('cell',contract.type('demo.integer'))
+  spare = first.slot('spare',contract.type('demo.integer'))
+  call entry.jump(tail,at); call tail.returnvoid(at)
+  second = draft.function('Node',contract.voidtype()); call second.exportas('01')
+  otherentry = second.block('$entry'); othercell = second.slot('cell',contract.type('demo.integer'))
+  call otherentry.returnvoid(at)
+  graph = draft.finish()
+  failures = check(graph.error() = '' & graph.functions() = 2 & graph.blocks() = 3,'same local names across functions and strict numeric export names are legal')
+  if graph.error() <> '' then return failures
+  store_ref = graph.storage(); store = dereference store_ref
+  saved = graph.text(); restored = .llir..module
+  cases = .string[]; item = .string; damaged = .string; expected = .string
+  i = .int; table = .string; column = .int
+  cases[1] = 'functions 2 1 ' || store.get(1,1,1) || ' LL_IR_FUNCTION: duplicate function'
+  cases[2] = 'slots 2 3 ' || store.get(5,cell.id(),3) || ' LL_IR_SLOT: duplicate slot'
+  cases[3] = 'blocks 2 4 ' || store.get(2,entry.id(),4) || ' LL_IR_BLOCK: duplicate block'
+  cases[4] = 'functions 2 6 ' || store.get(1,1,6) || ' LL_IR_EXPORT: duplicate export name'
+  cases[5] = 'slots 2 3 ' || store.get(10,padded.id(),1) || ' LL_IR_SLOT: duplicate slot'
+  do i = 1 to cases[0]
+    item = cases[i]
+    damaged = corrupt(saved,word(item,1),word(item,2) as .int,word(item,3) as .int,word(item,4))
+    restored = llir..loadtext(contract,damaged); expected = subword(item,5)
+    failures = failures + check(pos(expected,restored.error()) = 1 & restored.functions() = 0,'raw owner-local or padded duplicate is rejected ' || i)
+  end
+  /* The same 1/01 pair must be rejected in each loose local-name namespace,
+   * while those exact spellings remain distinct exports in the valid image. */
+  do i = 1 to 3
+    table = word('functions blocks slots',i); column = word('1 4 3',i) as .int
+    damaged = corrupt(saved,table,1,column,store.get(1,1,6) as .string)
+    damaged = corrupt(damaged,table,2,column,store.get(1,2,6) as .string)
+    restored = llir..loadtext(contract,damaged)
+    expected = word('LL_IR_FUNCTION: LL_IR_BLOCK: LL_IR_SLOT:',i)
+    failures = failures + check(pos(expected || ' duplicate',restored.error()) = 1 & restored.functions() = 0,'raw numeric local-name equality is retained in ' || table)
+  end
+  damaged = corrupt(saved,'functions',2,6,store.get(10,paddedexport.id(),1) as .string)
+  restored = llir..loadtext(contract,damaged)
+  failures = failures + check(restored.error() = '' & restored.functions() = 2,'export trailing ASCII blank remains significant')
+  /* Raw name decoding remains checked; rejection publishes no partial owner. */
+  damaged = corrupt(saved,'pool',store.get(1,2,1),2,'FF')
+  restored = llir..loadtext(contract,damaged)
+  failures = failures + check(pos('LL_IR_INVALID:',restored.error()) = 1 & restored.functions() = 0,'undecodable raw name is rejected without publishing a partial owner')
   return failures
 
 /** Independent protected-invocation structure and setup-only slot facts. */
@@ -115,6 +323,36 @@ protection: procedure = .int
   call entry.protect(body,foreign,at); call body.returnvoid(at); restored = draft.finish()
   failures = failures + check(pos('protect successors or origin belong to another module',restored.error()) > 0,'builder refuses foreign protect owner')
   failures = failures + check(graph.text() = text & bin2x(graph.binary()) = bin2x(image),'protect refusals preserve original graph')
+  return failures
+
+/** Adding no structural control, or explicitly spelling its default, keeps
+ * the existing exact schema bytes. Invalid/frozen changes cannot broaden it. */
+controlschemas: procedure = .int
+  data = .llir..schema_data(); call data.bootstrap()
+  call data.addfamily('compat',1); op = data.addop('compat.step')
+  expected = 'LLIR-SCHEMA-1' || '0a'x || 'family core 1' || '0a'x || 'family compat 1' || '0a'x || 'type core.void' || '0a'x || 'type core.boolean' || '0a'x || 'operation compat.step unknown unknown unknown' || '0a'x
+  failures = check(data.manifest() == expected,'absent control preserves exact legacy manifest')
+  call data.control(op,'next'); ok = data.freeze(); contract = .llir..contract(data)
+  descriptor = contract.operation('compat.step')
+  failures = failures + check(ok & contract.manifest() == expected & descriptor.flow() = 'next' & descriptor.minsuccessors() = 0 & descriptor.maxsuccessors() = 0,'explicit default control preserves manifest and frozen reads')
+  caught = 0
+  do
+    call descriptor.control('terminal',1,1)
+  on signal error as problem
+    caught = pos('LL_IR_SCHEMA: contract is frozen',problem.message()) = 1
+  end
+  failures = failures + check(caught & contract.error() = '' & contract.manifest() == expected & descriptor.flow() = 'next','frozen control mutation preserves usable contract')
+  do mode = 1 to 6
+    data = .llir..schema_data(); call data.bootstrap(); op = data.addop('bad.control')
+    if mode = 1 then call data.control(op,'other')
+    if mode = 2 then call data.control(op,'next',0,1)
+    if mode = 3 then call data.control(op,'terminal',-1,0)
+    if mode = 4 then call data.control(op,'terminal',2,1)
+    if mode = 5 then call data.control(op,'terminal',0,4294967296)
+    if mode = 6 then call data.control(op,'next terminal')
+    ok = data.freeze()
+    failures = failures + check(ok = 0 & pos('LL_IR_SCHEMA',data.error()) > 0 & data.flow(op) = 'next','invalid structural control declaration ' || mode)
+  end
   return failures
 
 check: procedure = .int
@@ -208,7 +446,7 @@ schemareadfields: procedure = .int
   op = .int; mode = .int; ordinal = .int
   do i = 1 to rows[0]
     row = rows[i]; op = word(row,1) as .int; mode = word(row,2) as .int; ordinal = word(row,3) as .int
-    failures = failures + check(data.fieldid(op,mode,ordinal) = (word(row,4) as .int) & data.fieldname(op,mode,ordinal) == word(row,5) & data.fieldtype(op,mode,ordinal) = (word(row,6) as .int),label || ' independent original global ID/name/type ' || i)
+    failures = failures + check(data.fieldid(op,mode,ordinal) = (word(row,4) as .int) & data.fieldname(op,mode,ordinal) == word(row,5) & data.fieldordinal(op,mode,word(row,5)) = ordinal & data.fieldtype(op,mode,ordinal) = (word(row,6) as .int),label || ' independent original global ID/name/ordinal/type ' || i)
   end
   invalid = .string[]
   invalid[1] = '0 1 1 0'; invalid[2] = '-1 1 1 0'; invalid[3] = '3 1 1 0'
@@ -236,7 +474,7 @@ schemabuckets: procedure = .int
   failures = failures + check(ok = 0 & original_error == 'LL_IR_SCHEMA: duplicate operation field shared' & poisoned.error() == original_error & poisoned.arity(1,1) = 4 & poisoned.fieldid(1,1,5) = 0 & poisoned.fieldname(1,1,1) = 'shared' & poisoned.manifest() == saved & data.error() = '','duplicate walk reaches the oldest bucket member after growth and preserves prior data')
   numeric_owner = schemabucketowner(); numeric_id = numeric_owner.addop('bucket.numeric'); numeric_boolean = .llir..typeid(numeric_owner.identity(),2)
   call numeric_owner.field(numeric_id,1,'1',numeric_boolean); call numeric_owner.field(numeric_id,1,'01',numeric_boolean)
-  failures = failures + check(numeric_owner.error() == 'LL_IR_SCHEMA: duplicate operation field 01' & numeric_owner.arity(numeric_id,1) = 1 & numeric_owner.fieldid(numeric_id,1,1) = 10 & numeric_owner.fieldid(numeric_id,1,2) = 0 & numeric_owner.fieldname(numeric_id,1,1) == '1','bucket comparison preserves loose numeric name equality')
+  failures = failures + check(numeric_owner.error() == 'LL_IR_SCHEMA: duplicate operation field 01' & numeric_owner.arity(numeric_id,1) = 1 & numeric_owner.fieldid(numeric_id,1,1) = 10 & numeric_owner.fieldid(numeric_id,1,2) = 0 & numeric_owner.fieldname(numeric_id,1,1) == '1' & numeric_owner.fieldordinal(numeric_id,1,'01') = 1,'bucket comparison preserves loose numeric name equality')
   ok = data.freeze(); copy_ok = copied.freeze()
   failures = failures + check(ok & copy_ok & data.error() = '' & copied.error() = '' & data.arity(1,1) = 4 & data.fieldid(1,1,4) = 10 & data.fieldid(2,3,1) = 6 & data.manifest() == schemabucketmanifest('primaryonly') & copied.manifest() == schemabucketmanifest('copyonly'),'sealing replaces temporary heads without changing ordered fields or manifest')
   return failures
@@ -376,6 +614,7 @@ origins: procedure = .int
   arg contract = .llir..contract
   draft = .llir..builder(contract)
   source = draft.source('δοκιμή.crexx','CEB10D0A00FF'x as .binary)
+  unused = draft.source('unused',''x as .binary)
   exact = source.origin(0,6); derived = exact.derive()
   fn = draft.function('origins',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(derived)
   graph = draft.finish(); restored = llir..loadbinary(contract,graph.binary())
@@ -384,6 +623,89 @@ origins: procedure = .int
   failures = failures + check(bin2x(at.sourcebytes()) = 'CEB10D0A00FF','exact source bytes including CRLF, NUL and opaque byte')
   parent = at.parent(1)
   failures = failures + check(at.kind() = 'derived' & parent.kind() = 'exact','derived provenance survives image')
+  damaged = corrupt(graph.text(),'sources',unused.id(),2,'0')
+  refused = llir..loadtext(contract,damaged)
+  failures = failures + check(pos('LL_IR_INVALID:',refused.error()) = 1 & refused.functions() = 0,'invalid data pool ID on an unreferenced source is rejected atomically')
+  return failures + contributingorigins(contract) + originrefusals(contract)
+
+/** A contributor DAG retains source order and repeated contributors through
+ * the existing text/binary wire. Legacy zero/one-parent rows have fixed fields. */
+contributingorigins: procedure = .int
+  arg contract = .llir..contract
+  draft = .llir..builder(contract); source = draft.source('contributors','abcdef' as .binary)
+  first = source.origin(0,2); second = source.origin(4,6)
+  parents = .object[]; parents[1] = second as .object; parents[2] = first as .object; parents[3] = second as .object
+  combined = source.contributingorigin(0,6,'composite',parents)
+  outer = .object[]; outer[1] = combined as .object; outer[2] = first as .object
+  derived = source.contributingorigin(0,6,'derived',outer)
+  fn = draft.function('contributors',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(derived)
+  graph = draft.finish(); failures = check(graph.error() = '','ordered contributor DAG verifies')
+  if graph.error() <> '' then return failures
+  restored = llir..loadbinary(contract,graph.binary()); op = restored.operation(1); at = op.origin()
+  child = at.parent(1); left = child.parent(1); middle = child.parent(2); right = child.parent(3); root = at.parent(2)
+  failures = failures + check(restored.error() = '' & at.kind() = 'derived' & at.parents() = 2 & child.kind() = 'composite' & child.parents() = 3,'multi-parent DAG survives without flattening')
+  failures = failures + check(left.first() = 4 & left.last() = 6 & middle.first() = 0 & middle.last() = 2 & left.id() = right.id() & root.id() = middle.id(),'contributor order, multiplicity and shared ancestry survive')
+  failures = failures + check(bin2x(restored.binary()) = bin2x(graph.binary()),'multi-parent origin image round trip is exact')
+  legacy = origincompat(contract,0); extended = origincompat(contract,1)
+  expected = 'origins 2 6' || '0a'x || '1 0 2 1 0 0' || '0a'x || '1 0 2 3 1 1' || '0a'x
+  expectedparents = 'contributors 1 1' || '0a'x || '1' || '0a'x
+  failures = failures + check(legacy.error() = '' & extended.error() = '' & pos(expected,legacy.text()) > 0 & pos(expectedparents,legacy.text()) > 0,'zero/one-parent records retain the legacy wire fields')
+  failures = failures + check(bin2x(legacy.binary()) = bin2x(extended.binary()),'zero/one-parent entry points retain complete byte compatibility')
+  return failures
+
+origincompat: procedure = .llir..module
+  arg contract = .llir..contract, mode = .int
+  first = .llir..origin; child = .llir..origin; parents = .object[]
+  draft = .llir..builder(contract); source = draft.source('compat','ab' as .binary)
+  if mode = 0 then do
+    first = source.origin(0,2); child = first.derive()
+  end
+  else do
+    first = source.contributingorigin(0,2,'exact',parents); parents[1] = first as .object
+    child = source.contributingorigin(0,2,'derived',parents)
+  end
+  fn = draft.function('origin.compat',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(child)
+  return draft.finish()
+
+originrefusals: procedure = .int
+  arg contract = .llir..contract
+  store = .llir..arena; parents = .int[]; failures = 0
+  mode = .int; sourceid = .int; rootid = .int; sourcearg = .int; first = .int; last = .int; kind = .int; result = .int
+  beforeentries = .int; beforebytes = .int; budget = .int; entries = .int
+  do mode = 1 to 8
+    store = .llir..arena(contract); sourceid = store.source('s','abc' as .binary); rootid = store.origin(sourceid,0,3)
+    parents[1] = rootid; sourcearg = sourceid; first = 0; last = 3; kind = 2
+    select
+      when mode = 1 then parents[1] = 0
+      when mode = 2 then parents[1] = -1
+      when mode = 3 then parents[1] = rootid + 1
+      when mode = 4 then parents[1] = 999
+      when mode = 5 then sourcearg = 0
+      when mode = 6 then first = -1
+      when mode = 7 then last = 4
+      otherwise kind = 6
+    end
+    beforeentries = store.entries(); beforebytes = store.bytes()
+    result = store.contributingorigin(sourcearg,first,last,kind,parents)
+    failures = failures + check(result = 0 & pos('LL_IR_ORIGIN',store.error()) > 0 & store.count(9) = 1 & store.count(13) = 0 & store.entries() = beforeentries & store.bytes() = beforebytes,'invalid contributor input refuses before row mutation case ' || mode)
+  end
+  store = .llir..arena(contract); sourceid = store.source('s','abc' as .binary); rootid = store.origin(sourceid,0,3)
+  foreign = .llir..arena(contract); foreignsource = foreign.source('s','abc' as .binary); foreignroot = foreign.origin(foreignsource,0,3)
+  source = .llir..sourcefile(reference store,sourceid); handle = .llir..origin(reference foreign,foreignroot)
+  handles = .object[]; handles[1] = handle as .object; beforeentries = store.entries(); beforebytes = store.bytes()
+  rejected = source.contributingorigin(0,3,'composite',handles)
+  failures = failures + check(rejected.valid() = 0 & pos('LL_IR_OWNER',store.error()) > 0 & store.count(9) = 1 & store.count(13) = 0 & store.entries() = beforeentries & store.bytes() = beforebytes,'foreign contributor with a matching numeric ID is refused before mutation')
+  do mode = 1 to 3
+    entries = 1000; budget = 1000
+    if mode = 1 then entries = 6
+    if mode = 2 then budget = 67
+    if mode = 3 then entries = 5
+    store = .llir..arena(contract,entries,budget); sourceid = store.source('s','abc' as .binary); rootid = store.origin(sourceid,0,3)
+    parents[1] = rootid; parents[2] = rootid; beforeentries = store.entries(); beforebytes = store.bytes()
+    if mode = 3 then result = store.origin(sourceid,0,3,3,rootid)
+    else result = store.contributingorigin(sourceid,0,3,2,parents)
+    failures = failures + check(result = 0 & pos('LL_RESOURCE_LIMIT',store.error()) > 0 & store.count(9) = 1 & store.count(13) = 0 & store.entries() = beforeentries & store.bytes() = beforebytes,'origin and contributors are prospectively reserved together case ' || mode)
+  end
   return failures
 
 registration: procedure = .int
@@ -438,7 +760,7 @@ signatures: procedure = .int
     say graph.error(); return failures
   end
   restored = llir..loadbinary(contract,graph.binary()); held = restored.operation(2)
-  failures = failures + check(held.results() = 2 & codec.format(held.attribute('tag')) = '42','named attribute and result round trip')
+  failures = failures + check(held.results() = 2 & codec.format(held.attribute('tag')) = '42' & codec.format(held.attribute('tag ')) = '42','named attribute and result round trip retain padded-name equality')
   failures = failures + check(pos('tag="42"',graph.dump()) > 0,'named attributes in readable dump')
   cases = .string[]
   cases[1] = 'arguments 1 2 2 LL_IR_TYPE'

@@ -1,0 +1,50 @@
+/* Independent direct target, authored before generated output is inspected.
+ * Same runtime-selected input and final observations as stream-caller-g.crexx.
+ * No per-record calls, argument windows, fake frames or numeric context setup.
+ * This is a code-quality target; source metadata remains, without a claim of
+ * identical TRACE instruction checkpoints to generated code. Ordinary provider
+ * input is retained separately when assembling/linking this control. */
+.globals=0
+records() .expose=streaminput.records
+  .meta "streaminput.records"="b" ".int" records() ""
+seed() .expose=streaminput.seed
+  .meta "streaminput.seed"="b" ".int" seed() ""
+main() .locals=8
+  .srcstep 1 0 65 "stream-caller-g.crexx" 12 1 35 "remaining = streaminput..records()"
+  load r7,0
+  call r0,records(),r7
+  .srcstep 8 0 65 "stream-caller-g.crexx" 13 1 28 "state = streaminput..seed()"
+  load r7,0
+  call r1,seed(),r7
+  load r2,0
+  load r3,0
+stream_next:
+  .srcstep 2 0 65 "stream-caller-g.crexx" 16 1 23 "do while remaining > 0"
+  ble stream_done,r0,0
+  .srcstep 3 0 17 "stream-provider-g.crexx" 10 3 34 "  next = state + sample * 17 + 23"
+  imult r4,r2,17
+  iadd r1,r1,r4
+  iadd r1,r1,23
+  .srcstep 9 0 65 "stream-provider-g.crexx" 11 3 44 "  if next >= 65536 then next = next - 65536"
+  blt stream_accumulate,r1,65536
+  isub r1,r1,65536
+stream_accumulate:
+  .srcstep 4 0 17 "stream-caller-g.crexx" 18 3 30 "  checksum = checksum + state"
+  iadd r3,r3,r1
+  .srcstep 5 0 17 "stream-caller-g.crexx" 19 3 22 "  sample = sample + 1"
+  iadd r2,r2,1
+  .srcstep 10 0 65 "stream-caller-g.crexx" 20 3 35 "  if sample >= 256 then sample = 0"
+  blt stream_advance,r2,256
+  load r2,0
+stream_advance:
+  .srcstep 6 0 17 "stream-caller-g.crexx" 21 3 28 "  remaining = remaining - 1"
+  isub r0,r0,1
+  br stream_next
+stream_done:
+  .srcstep 7 0 65 "stream-caller-g.crexx" 23 1 10 "say state"
+  itos r1
+  say r1
+  .srcstep 11 0 65 "stream-caller-g.crexx" 24 1 13 "say checksum"
+  itos r3
+  say r3
+  ret 0

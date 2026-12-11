@@ -23,6 +23,7 @@
  */
 
 #include <ctype.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,7 @@ typedef struct string_list {
 
 typedef struct link_module_info {
     module_file *module;
+    uint32_t output_ordinal;
     char *input_path;
     size_t input_index;
     size_t member_index;
@@ -123,6 +125,7 @@ typedef struct leaf_dedupe_entry {
 } leaf_dedupe_entry;
 
 typedef struct rxlink_build_context {
+    module_list *modules;
     rxbin_byte_buffer shared_pool;
     leaf_dedupe_entry *leaf_entries;
     size_t leaf_count;
@@ -840,6 +843,7 @@ static void output_list_free(rxlink_output_list *list) {
 }
 
 static void build_context_init(rxlink_build_context *context) {
+    context->modules = NULL;
     rxbin_byte_buffer_init(&context->shared_pool);
     context->leaf_entries = 0;
     context->leaf_count = 0;
@@ -1143,7 +1147,7 @@ static int load_module_metadata(link_module_info *info) {
 
         opcode = ((bin_code *)module->instructions)[code_index].instruction.opcode;
         operand_count = rxop_format_operand_count(rxbin_opcode_format(opcode));
-        if (opcode == OP_SRCFPROCSEL_REG_STRING_REG) {
+        if (opcode == OP_RESOLVEFACTORY_REG_STRING_REG) {
             for (operand_index = 0; operand_index < operand_count; operand_index++) {
                 if (rxop_format_operand_type(rxbin_opcode_format(opcode), operand_index) == OP_STRING) {
                     size_t descriptor_offset;
@@ -1188,7 +1192,7 @@ static int load_module_metadata(link_module_info *info) {
                     if (!ok) return 0;
                 }
             }
-        } else if (opcode == OP_SRCMETHODSEL_REG_REG_STRING) {
+        } else if (opcode == OP_RESOLVEMETHOD_REG_REG_STRING) {
             for (operand_index = 0; operand_index < operand_count; operand_index++) {
                 if (rxop_format_operand_type(rxbin_opcode_format(opcode), operand_index) == OP_STRING) {
                     size_t descriptor_offset;
@@ -1252,6 +1256,7 @@ static int load_input_modules(module_list *modules, const link_config *config) {
                 string_list_init(&info.referenced_methods);
                 string_list_init(&info.unresolved_imports);
                 info.module = module;
+                info.output_ordinal = UINT32_MAX;
                 info.input_path = strdup(input_path);
                 if (!info.input_path) {
                     RX_REPORT_OOM("strdup rxlink input path", strlen(input_path) + 1, input_path);
@@ -2343,15 +2348,19 @@ static int rewrite_module_code(rxlink_build_context *context, rxlink_output_modu
     index = 0;
     while (index < input->header.instruction_size) {
         OpFormat format;
+        int opcode;
         size_t operand_count;
         size_t operand_index;
         int ok = 1;
 
-        format = rxbin_opcode_format(input_code[index].instruction.opcode);
+        opcode = input_code[index].instruction.opcode;
+        format = rxbin_opcode_format(opcode);
         operand_count = rxop_format_operand_count(format);
+        if (operand_count >= input->header.instruction_size - index) return 0;
         for (operand_index = 0; operand_index < operand_count; operand_index++) {
-            bin_code *operand = &output_code[index + (size_t)operand_index + 1];
-            if (rx_graph_operand_kind(input_code[index].instruction.opcode,
+            bin_code *operand = &output_code[index + operand_index + 1u];
+            size_t old_offset = input_code[index + operand_index + 1u].index;
+            if (rx_graph_operand_kind(opcode,
                                       (unsigned int)operand_index) != RX_GRAPH_OPERAND_NONE) {
                 continue;
             }
@@ -2362,7 +2371,7 @@ static int rewrite_module_code(rxlink_build_context *context, rxlink_output_modu
                 case OP_DECIMAL:
                 case OP_BINARY:
                     operand->index = link_constant_offset(context, output_module, input,
-                                                          input_code[index + (size_t)operand_index + 1].index, &ok);
+                                                          old_offset, &ok);
                     break;
                 default:
                     break;
@@ -2377,6 +2386,15 @@ static int rewrite_module_code(rxlink_build_context *context, rxlink_output_modu
 
 static int build_linked_modules(rxlink_build_context *context, module_list *modules, rxlink_output_list *outputs) {
     size_t i;
+    size_t selected_count = 0u;
+
+    context->modules = modules;
+    for (i = 0u; i < modules->count; ++i) {
+        if (!modules->items[i].selected || modules->items[i].omitted) continue;
+        if (selected_count >= UINT32_MAX) return 0;
+        modules->items[i].output_ordinal = (uint32_t)selected_count++;
+    }
+    if (selected_count > UINT32_MAX) return 0;
 
     for (i = 0; i < modules->count; i++) {
         rxlink_output_module output_module;
@@ -2435,7 +2453,14 @@ static int write_map_file(const module_list *modules,
         }
     }
 
-    fclose(fp);
+    {
+        int failed = ferror(fp);
+        if (fclose(fp) != 0) failed = 1;
+        if (failed) {
+            fprintf(stderr, "ERROR: writing map output %s\n", config->map_path);
+            return 0;
+        }
+    }
     return 1;
 }
 
@@ -2469,7 +2494,15 @@ static int write_provider_requirements_file(
                 requirement->args,
                 requirement->module_name);
     }
-    fclose(fp);
+    {
+        int failed = ferror(fp);
+        if (fclose(fp) != 0) failed = 1;
+        if (failed) {
+            fprintf(stderr, "ERROR: writing provider requirements output %s\n",
+                    config->provider_requirements_path);
+            return 0;
+        }
+    }
     return 1;
 }
 
@@ -2604,10 +2637,13 @@ static int write_linked_image(const link_config *config, rxlink_build_context *c
     }
     ok = write_modules(modules, outputs->count, graph, fp) == 0;
     if (!ok) {
-        fprintf(stderr, "ERROR: writing linked RXBIN 007 image: %s\n",
+        fprintf(stderr, "ERROR: writing linked RXBIN 008 image: %s\n",
                 rxbin_last_error() ? rxbin_last_error() : "unknown RXBIN error");
     }
-    fclose(fp);
+    if (fclose(fp) != 0) {
+        fprintf(stderr, "ERROR: finishing output %s\n", config->output_path);
+        ok = 0;
+    }
     free(modules);
     rx_graph_release(&graph);
     detach_linked_pool(outputs);
@@ -2718,7 +2754,6 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "ERROR: no output file specified\n");
         goto fail;
     }
-
     if (!load_input_modules(&modules, &config)) goto fail;
     if (!select_modules(&modules, &config)) goto fail;
     if (!rxlink_validate_contracts(&modules)) goto fail;

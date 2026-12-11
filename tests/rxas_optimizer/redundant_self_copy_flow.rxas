@@ -6,7 +6,6 @@ raw_copy_family() .locals=7
     fcopy r2,r2
     scopy r3,r3
     dcopy r4,r4
-    acopy r5,r5
     bcopy r6,r6
     ret
 

@@ -83,10 +83,10 @@ assert_count(nr06_noopt "\n[ \t]+call1 " 7
 assert_count(nr06_noopt "\n[ \t]+call2 " 4
              "fixed arity-two no-opt calls")
 assert_matches(nr06_opt
-               "\n[ \t]+settp r1,256\n[ \t]+call1 [^\n]*,optionalInt\\(\\),r1"
+               "\n[ \t]+setflags r1,256\n[ \t]+call1 [^\n]*,optionalInt\\(\\),r1"
                "fixed-call optional argument status")
 assert_matches(nr06_opt
-               "\n[ \t]+settp r8,256\n[ \t]+call1 [^\n]*,echoText\\(\\),r8"
+               "\n[ \t]+setflags r8,256\n[ \t]+call1 [^\n]*,echoText\\(\\),r8"
                "fixed-call string argument status")
 assert_matches(nr06_opt
                "\n[ \t]+call1 [^\n]*,incrementRef\\(\\),r1"
@@ -95,10 +95,10 @@ assert_matches(nr06_opt
                "\n[ \t]+call2 [^\n]*,add\\(\\),r1,r1"
                "fixed-call repeated scalar register")
 assert_matches(nr06_noopt
-               "\n[ \t]+settp r1,256\n[ \t]+call1 [^\n]*,optionalInt\\(\\),r1"
+               "\n[ \t]+setflags r1,256\n[ \t]+call1 [^\n]*,optionalInt\\(\\),r1"
                "fixed-call no-opt optional argument status")
 assert_matches(nr06_noopt
-               "\n[ \t]+settp r3,256\n[ \t]+call1 [^\n]*,echoText\\(\\),r3"
+               "\n[ \t]+setflags r3,256\n[ \t]+call1 [^\n]*,echoText\\(\\),r3"
                "fixed-call no-opt string argument status")
 assert_matches(nr06_noopt
                "\n[ \t]+call2 [^\n]*,add\\(\\),r2,r2"

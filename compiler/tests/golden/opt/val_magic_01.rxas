@@ -67,7 +67,7 @@ l51iffalse:
    .srcstep 17 17 17 "val_magic_01.crexx" 23 1 12 "len_c = c[1, ] /* Supporting arr[index, void] */"
    .meta "val_magic_01.main.len_c"="b" ".int" r5
    setattrs r2,3
-   linkattr1 r7,r2,1
+   attrlink r7,r2,1
    unlink r7
    load r7,4
    .traceevent "V" 6 "R" "I" "r" 7 17 17 0 "c" ""

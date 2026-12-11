@@ -57,7 +57,7 @@ def check_fatal_cleanup(text):
     assert receivers <= detached, ('detach borrowed receivers before clearing fatal temporaries', receivers, detached)
     restored = calls(suffix, 'rexxclassiccontext.rexxclassiccontext.bindpool')
     assert not calls(suffix, 'llctarget.failuremessage'), 'relay the original payload without message formatting'
-    relays = re.findall(r'^\s*signalorigin\s+"([A-Z_]+)",([^,\n]+),([^\n]+)', suffix, re.M)
+    relays = re.findall(r'^\s*sigraiseat\s+"([A-Z_]+)",([^,\n]+),([^\n]+)', suffix, re.M)
     names = {'CLASSIC_SYNTAX', 'DIVISION_BY_ZERO', 'CONVERSION_ERROR', 'INVALID_ARGUMENTS',
              'OBJECT_NOT_INITIALIZED', 'REFERENCE_INVALID', 'UNICODE_ERROR', 'OUT_OF_RANGE', 'FAILURE'}
     assert {name for name, _, _ in relays} == names, ('all finite fatal relays', relays)
@@ -70,8 +70,8 @@ def check_fatal_cleanup(text):
     branch = re.search(r'^\s*beq\s+llraise1_1,([^,\n]+),1\s*$', suffix, re.M)
     assert branch, 'saved discriminator selects the original fatal name'
     tag = branch.group(1).strip()
-    capture = re.search(r'^\s*linkattr1\s+([^,\n]+),' + re.escape(event) + r',5\s*\n'
-                        r'\s*linkattr1\s+([^,\n]+),\1,5\s*\n'
+    capture = re.search(r'^\s*attrlink\s+([^,\n]+),' + re.escape(event) + r',5\s*\n'
+                        r'\s*attrlink\s+([^,\n]+),\1,5\s*\n'
                         r'\s*copy\s+' + re.escape(payload) + r',\2\s*\n'
                         r'\s*unlink\s+\2\s*\n\s*unlink\s+\1\s*\n'
                         r'\s*null\s+\2\s*\n\s*null\s+\1\s*$', suffix, re.M)
@@ -95,7 +95,7 @@ def check_fatal_cleanup(text):
     before_capture = suffix[:capture.start()]
     for match in re.finditer(r'^\s*call\s+([^,\n]+),', before_capture, re.M):
         assert match.group(1).strip() not in (event, tag, saved_event, saved_tag), ('cleanup overwrites saved event/discriminator', match.group())
-    assert suffix.index('signalorigin') > capture.end(), 'cleanup and raw payload copy precede relay'
+    assert suffix.index('sigraiseat') > capture.end(), 'cleanup and raw payload copy precede relay'
 
 
 def main():
@@ -313,7 +313,7 @@ def main():
                     assert len(calls(body, 'rexxpool.rexxvariablepool.exposeindirect')) == 1, 'one indirect exposure site'
                     assert len(calls(body, 'rexxclassiccontext.rexxclassiccontext.bindpool')) >= 2, 'normal binding install/restoration'
                     check_fatal_cleanup(text)
-                    payload = re.search(r'^\s*signalorigin\s+"CLASSIC_SYNTAX",(r\d+),', text, re.M)[1]
+                    payload = re.search(r'^\s*sigraiseat\s+"CLASSIC_SYNTAX",(r\d+),', text, re.M)[1]
                     entry = re.search(r'^llf1\(\)[^\n]*\n', text, re.M)
                     stale = text[:entry.end()] + f'load {payload},"stale source location"\n' + text[entry.end():]
                     try:

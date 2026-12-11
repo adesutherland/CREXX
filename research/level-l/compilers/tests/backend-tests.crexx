@@ -6,6 +6,8 @@ import lltestrxas
 import lltestfrontend
 import lltestfamilies
 import llir
+import llirgraph
+import lltir
 import llcompilercontracts
 
 main: procedure = .int expose checks failures artifacts outputfile
@@ -25,12 +27,14 @@ main: procedure = .int expose checks failures artifacts outputfile
       when 'leave' then call leavechecks(outputfile)
       when 'leave-invalid' then call leavechecks(outputfile,1)
       when 'iterate' then call iteratechecks(outputfile)
+      when 'selection' then call selectionchecks(outputfile)
       otherwise return 2
     end
   end
   else do
     call requests()
     call graphs()
+    call selectionchecks(outputfile)
     call provenance()
     call cleanup()
     call nopchecks()
@@ -649,8 +653,6 @@ requests: procedure = .void expose artifacts
   request = .lltestcompiler..request('g','say 1' as .binary,artifacts,'bounded.crexx',1000000,512,10)
   call check(request.status() <> 0 & pos('LIMIT',request.error()) > 0,'output budget')
   other = request.output(); call check(other.bytes() = 0,'no partial bounded output')
-  request = .lltestcompiler..request('g','say 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9' as .binary,artifacts,'bounded.crexx',1000000,512,67108864,16,0)
-  call check(request.status() <> 0 & pos('LIMIT',request.error()) > 0,'register budget')
   request = .lltestcompiler..request('g','say 1' as .binary,artifacts,'bounded.crexx',1)
   call check(request.status() <> 0,'frontend operation budget')
   request = .lltestcompiler..request('c','say 1' as .binary,artifacts || '/missing','missing.crexx')
@@ -660,6 +662,13 @@ requests: procedure = .void expose artifacts
   call check(lltestrxas..quote('00225C0D0ACEB1'x as .binary) = '"\x00\x22\x5C\x0D\x0A\xCE\xB1"','byte exact target quoting')
   request = .lltestcompiler..request('g','d = .decimal; say d' as .binary,artifacts,'decimal.crexx')
   graph = request.graph(); call check(pos('crexx.g.decimal.default',graph.dump()) > 0,'decimal absence retained in IR')
+  return
+registerbudget: procedure = .void expose artifacts
+  /* Seventeen real actuals require their eighteen-cell contiguous count
+   * window even when every arithmetic literal can be selected immediately. */
+  source = 'say wide(1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1)' || '0a'x || 'wide: procedure = .int' || '0a'x || 'arg p1=.int,p2=.int,p3=.int,p4=.int,p5=.int,p6=.int,p7=.int,p8=.int,p9=.int,p10=.int,p11=.int,p12=.int,p13=.int,p14=.int,p15=.int,p16=.int,p17=.int' || '0a'x || 'return p1'
+  request = .lltestcompiler..request('g',source as .binary,artifacts,'bounded.crexx',1000000,512,67108864,16,0)
+  call check(request.status() <> 0 & pos('LIMIT',request.error()) > 0,'register budget')
   return
 cleanup: procedure = .void expose artifacts
   request = .lltestcompiler..request('g','say 1' as .binary,artifacts,'lean.crexx',1000000,512,67108864,16,0)
@@ -728,6 +737,98 @@ graphs: procedure = .void expose artifacts
   graph = builder.finish(); backend = .lltestrxas..compilation(graph,'g',artifacts)
   call check(backend.status() <> 0 & pos('invalid constant bytes',backend.error()) > 0,'canonical codec rejects forged bytes')
   return
+/* Independent direct RXAS targets, before generated output:
+ * RIR: LOAD X,x; BLE false,X,5; SAY "1"; ITOS X; SAY X; RET 0;
+ * false: SAY "0"; ITOS X; SAY X; RET 0. At 4/5/6 the first output is 0/0/1.
+ * Retained: LOAD L,5; LOAD X,7; IADD S,L,X; ILT B,X,L; BRT true,B;
+ * BTOS B; SAY B; RET 0; true: ITOS S; SAY S; RET 0. Output is 0.
+ * L and B have two actual IR uses: neither may lose its register definition.
+ * Both witnesses include source metadata and need no runtime provider. */
+selectionchecks: procedure = .void expose artifacts
+  arg destination = ''
+  call registerbudget()
+  nl = '0a'x; sample = .int
+  builder = .llir..builder; at = .llir..origin; fn = .llir..function
+  entry = .llir..block; yes = .llir..block; no = .llir..block
+  x = .llir..valuehandle; five = .llir..valuehandle; flag = .llir..valuehandle
+  message = .llir..valuehandle; zero = .llir..valuehandle; sum = .llir..valuehandle; armvalue = .llir..valuehandle
+  xslot = .llir..slot; sumslot = .llir..slot; flagslot = .llir..slot
+  draft = .llir..opdraft; op = .llir..opview; graph = .llir..module
+  backend = .lltestrxas..compilation; output = .llir..output
+  assembly = .string; hand = .string; expected = .string
+  schema = .llir..schema(); call lltir..registerfamilies(reference schema)
+  contract = schema.finish(); integer = contract.type('crexx.g.int64')
+  do sample = 4 to 6
+    builder = .llir..builder(contract); at = builder.synthetic('integer immediate-left branch')
+    fn = builder.function('$MAIN',integer)
+    entry = fn.block('entry'); yes = fn.block('true'); no = fn.block('false')
+    x = entry.constant(integer,sample as .string,at); xslot = fn.slot('x',integer)
+    call entry.store(xslot,x,at)
+    five = entry.constant(integer,'5',at)
+    flag = entry.binary(contract.operation('crexx.g.int64.lt'),five,x,at)
+    draft = entry.operation(contract.operation('crexx.g.truth'),at); call draft.input('value',flag); op = draft.finish()
+    call entry.branch(op.result(),yes,no,at)
+    message = yes.constant(contract.type('crexx.g.text'),'1',at)
+    draft = yes.operation(contract.operation('crexx.g.say'),at); call draft.input('text',message); op = draft.finish()
+    armvalue = yes.load(xslot,at); call selectionsay(yes,contract,armvalue,at)
+    zero = yes.constant(integer,'0',at); call yes.returnvalue(zero,at)
+    message = no.constant(contract.type('crexx.g.text'),'0',at)
+    draft = no.operation(contract.operation('crexx.g.say'),at); call draft.input('text',message); op = draft.finish()
+    armvalue = no.load(xslot,at); call selectionsay(no,contract,armvalue,at)
+    zero = no.constant(integer,'0',at); call no.returnvalue(zero,at)
+    graph = builder.finish(); backend = .lltestrxas..compilation(graph,'g',artifacts)
+    call check(backend.status() = 0,'immediate-left graph admitted ' || sample || ': ' || backend.error())
+    if backend.status() = 0 then do
+      output = backend.output(); assembly = output.text()
+      call check(pos('ble llb',assembly) > 0 & pos('ilt r',assembly) = 0,'catalogue reverses immediate-left comparison and inverts true fallthrough ' || sample)
+      hand = '.globals=0' || nl || 'main() .locals=1' || nl || '.srcstep 0 0 6 "" 0 0 0 ""' || nl || 'load r0,' || sample || nl || 'ble selection_false,r0,5' || nl || 'say "1"' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret 0' || nl || 'selection_false:' || nl || 'say "0"' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret 0' || nl
+      expected = (sample > 5) || nl || sample || nl
+      call selectionwrite(destination,'rir-' || sample,assembly,hand,expected)
+    end
+  end
+  builder = .llir..builder(contract); at = builder.synthetic('reused Boolean and literal')
+  fn = builder.function('$MAIN',integer)
+  entry = fn.block('entry'); yes = fn.block('true'); no = fn.block('false')
+  five = entry.constant(integer,'5',at); x = entry.constant(integer,'7',at)
+  sum = entry.binary(contract.operation('crexx.g.int64.add'),five,x,at)
+  sumslot = fn.slot('sum',integer); call entry.store(sumslot,sum,at)
+  flag = entry.binary(contract.operation('crexx.g.int64.lt'),x,five,at)
+  flagslot = fn.slot('flag',contract.type('crexx.g.boolean')); call entry.store(flagslot,flag,at)
+  draft = entry.operation(contract.operation('crexx.g.truth'),at); call draft.input('value',flag); op = draft.finish()
+  call entry.branch(op.result(),yes,no,at)
+  armvalue = yes.load(sumslot,at); call selectionsay(yes,contract,armvalue,at)
+  zero = yes.constant(integer,'0',at); call yes.returnvalue(zero,at)
+  armvalue = no.load(flagslot,at)
+  draft = no.operation(contract.operation('crexx.g.convert.boolean.text'),at); call draft.input('value',armvalue); op = draft.finish()
+  message = op.result(); draft = no.operation(contract.operation('crexx.g.say'),at); call draft.input('text',message); op = draft.finish()
+  zero = no.constant(integer,'0',at); call no.returnvalue(zero,at)
+  graph = builder.finish(); index = .llirgraph..index(reference graph)
+  call check(index.valid() & index.uses(five.id()) = 2 & index.uses(flag.id()) = 2,'retention witness has two real IR uses of its integer literal and Boolean')
+  backend = .lltestrxas..compilation(graph,'g',artifacts)
+  call check(backend.status() = 0,'retained graph admitted: ' || backend.error())
+  if backend.status() = 0 then do
+    output = backend.output(); assembly = output.text()
+    call check(pos('ilt r',assembly) > 0 & pos('brt llb',assembly) > 0 & pos(',5' || nl,assembly) > 0,'reused Boolean and integer literal retain their register definitions')
+    hand = '.globals=0' || nl || 'main() .locals=4' || nl || '.srcstep 0 0 6 "" 0 0 0 ""' || nl || 'load r0,5' || nl || 'load r1,7' || nl || 'iadd r2,r0,r1' || nl || 'ilt r3,r1,r0' || nl || 'brt selection_true,r3' || nl || 'btos r3' || nl || 'say r3' || nl || 'ret 0' || nl || 'selection_true:' || nl || 'itos r2' || nl || 'say r2' || nl || 'ret 0' || nl
+    call selectionwrite(destination,'retained',assembly,hand,'0' || nl)
+  end
+  return
+
+selectionsay: procedure = .void
+  arg block = .llir..block, contract = .llir..contract, value = .llir..valuehandle, at = .llir..origin
+  draft = block.operation(contract.operation('crexx.g.convert.int64.text'),at); call draft.input('value',value); op = draft.finish()
+  text = op.result(); draft = block.operation(contract.operation('crexx.g.say'),at); call draft.input('text',text); op = draft.finish()
+  return
+
+selectionwrite: procedure = .void
+  arg destination = .string, name = .string, assembly = .string, hand = .string, expected = .string
+  if destination = '' then return
+  path = destination || '-' || name
+  call check(writebinary(path || '.rxas',assembly as .binary) = length(assembly),'write generated selection witness ' || name)
+  call check(writebinary(path || '.hand.rxas',hand as .binary) = length(hand),'write independent selection hand target ' || name)
+  call check(writebinary(path || '.stdout',expected as .binary) = length(expected),'write independent selection values ' || name)
+  return
+
 injectcodec: class implements .llir..typecodec
   *: factory
     return

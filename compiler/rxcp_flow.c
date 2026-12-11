@@ -15,6 +15,7 @@
 
 #include "rxcpmain.h"
 #include "rxcp_flow.h"
+#include "rxcp_val.h"
 
 typedef struct FlowBits {
     uint64_t *words;
@@ -1738,7 +1739,9 @@ static void flow_reset_node_marks(RxcpFlowProcedure *procedure, ASTNode *node) {
         (node->node_type == PROCEDURE || node->node_type == METHOD ||
          node->node_type == FACTORY || node->node_type == MATCH)) return;
     node->flow_skip_assignment_store = 0;
+    node->flow_borrow_object_slot = 0;
     node->flow_substitute_symbol = 0;
+    node->flow_borrowed_unlink_head = 0;
     for (child = node->child; child; child = child->sibling) {
         flow_reset_node_marks(procedure, child);
     }
@@ -1751,7 +1754,10 @@ static void flow_prepare_values(RxcpFlowProcedure *procedure) {
     for (i = 0; i < procedure->value_count; i++) {
         RxcpFlowValue *value = &procedure->values[i];
         value->single_use = value->reads == 1;
-        if (value->symbol) value->symbol->flow_skip_default_initiation = 0;
+        if (value->symbol) {
+            value->symbol->flow_skip_default_initiation = 0;
+            value->symbol->flow_borrowed_unlink_next = 0;
+        }
     }
     args = flow_direct_child(procedure->node, ARGS);
     for (arg = args ? args->child : 0; arg; arg = arg->sibling) {
@@ -1759,6 +1765,639 @@ static void flow_prepare_values(RxcpFlowProcedure *procedure) {
         arg->flow_share_arg_input = 0;
     }
     flow_reset_node_marks(procedure, procedure->node);
+}
+
+static ASTNode *flow_class_owner_for_symbol(Symbol *symbol) {
+    ASTNode *node;
+    if (!symbol) return 0;
+    if (symbol->scope && symbol->scope->defining_node) {
+        if (symbol->scope->defining_node->node_type == CLASS_DEF) {
+            return symbol->scope->defining_node;
+        }
+        if (symbol->scope->defining_node->node_type == PROCEDURE ||
+            symbol->scope->defining_node->node_type == METHOD ||
+            symbol->scope->defining_node->node_type == FACTORY ||
+            symbol->scope->defining_node->node_type == BLOCK_EXPR ||
+            symbol->scope->defining_node->node_type == INSTRUCTIONS ||
+            symbol->scope->defining_node->node_type == DO) {
+            return 0;
+        }
+    }
+    for (node = symbol->creation_node; node; node = node->parent) {
+        if (node->node_type == PROCEDURE || node->node_type == METHOD ||
+            node->node_type == FACTORY || node->node_type == MATCH) {
+            return 0;
+        }
+        if (node->node_type == CLASS_DEF) return node;
+    }
+    if (symbol->shadowed_symbol && symbol->shadowed_symbol != symbol) {
+        return flow_class_owner_for_symbol(symbol->shadowed_symbol);
+    }
+    return 0;
+}
+
+static int flow_symbol_is_class_attribute(Symbol *symbol) {
+    return flow_class_owner_for_symbol(symbol) != 0;
+}
+
+static ASTNode *flow_class_owner_for_callable(ASTNode *node) {
+    while (node) {
+        if (node->node_type == CLASS_DEF) return node;
+        node = node->parent;
+    }
+    return 0;
+}
+
+static int flow_class_owners_match(ASTNode *left, ASTNode *right) {
+    if (!left || !right) return 0;
+    if (left == right) return 1;
+    if (left->scope && right->scope && left->scope->name && right->scope->name) {
+        return strcmp(left->scope->name, right->scope->name) == 0;
+    }
+    return 0;
+}
+
+static Symbol *flow_resolve_inline_alias_root(Symbol *symbol) {
+    size_t guard = 0;
+    while (symbol && symbol->inline_value_alias &&
+           symbol->inline_value_alias != symbol && guard++ < 32u) {
+        symbol = symbol->inline_value_alias;
+    }
+    return symbol;
+}
+
+static Symbol *flow_attribute_instance_symbol(ASTNode *attribute_node) {
+    Scope *scope;
+    ASTNode *attribute_class;
+    ASTNode *proc;
+
+    if (!attribute_node) return 0;
+    attribute_class = attribute_node->symbolNode ?
+                      flow_class_owner_for_symbol(attribute_node->symbolNode->symbol) : 0;
+
+    for (scope = attribute_node->scope; scope; scope = scope->parent) {
+        ASTNode *defining_node = scope->defining_node;
+        ASTNode *association = defining_node ? defining_node->association : 0;
+        if (association &&
+            (association->node_type == METHOD || association->node_type == FACTORY)) {
+            ASTNode lookup_node;
+            ASTNode *association_class = flow_class_owner_for_callable(association);
+            const char *name;
+            if (attribute_class && association_class &&
+                !flow_class_owners_match(association_class, attribute_class)) {
+                continue;
+            }
+            name = association->node_type == FACTORY ? "\xc2\xa7" "factory" : "\xc2\xa7" "this";
+            memset(&lookup_node, 0, sizeof(lookup_node));
+            lookup_node.node_string = (char *)name;
+            lookup_node.node_string_length = strlen(name);
+            return sym_lrsv(scope, &lookup_node);
+        }
+    }
+
+    proc = ast_proc(attribute_node);
+    if (proc && proc->scope &&
+        (proc->node_type == METHOD || proc->node_type == FACTORY)) {
+        ASTNode lookup_node;
+        const char *name = proc->node_type == FACTORY ? "\xc2\xa7" "factory" : "\xc2\xa7" "this";
+        memset(&lookup_node, 0, sizeof(lookup_node));
+        lookup_node.node_string = (char *)name;
+        lookup_node.node_string_length = strlen(name);
+        return sym_lrsv(proc->scope, &lookup_node);
+    }
+    return 0;
+}
+
+static int flow_class_attribute_register_index(Symbol *symbol) {
+    size_t i;
+    if (!symbol) return 0;
+    for (i = 0; i < sym_nond(symbol); i++) {
+        ASTNode *def_node = sym_trnd(symbol, i)->node;
+        if (def_node && def_node->parent && def_node->parent->node_type == DEFINE) {
+            ASTNode *nr = ast_chld(def_node->parent, NODE_REGISTER, 0);
+            if (nr) {
+                ASTNode *idx = ast_chld(nr, INTEGER, 0);
+                if (idx) return node_to_integer(idx);
+                if (nr->int_value) return (int)nr->int_value;
+                if (nr->child && nr->child->token && nr->child->token->token_string) {
+                    return (int)strtol(nr->child->token->token_string, NULL, 10);
+                }
+                if (nr->child && nr->child->node_string && nr->child->node_string_length) {
+                    char *buf = malloc(nr->child->node_string_length + 1);
+                    int result;
+                    if (!buf) return 0;
+                    memcpy(buf, nr->child->node_string, nr->child->node_string_length);
+                    buf[nr->child->node_string_length] = 0;
+                    result = (int)strtol(buf, NULL, 10);
+                    free(buf);
+                    return result;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int flow_class_attribute_is_plain_slot(Symbol *symbol) {
+    int index;
+    size_t i;
+    Symbol **symbols;
+
+    if (!symbol || !flow_symbol_is_class_attribute(symbol) || !symbol->scope) return 0;
+    index = flow_class_attribute_register_index(symbol);
+    if (index <= 0) return 0;
+
+    for (i = 0; i < sym_nond(symbol); i++) {
+        ASTNode *def_node = sym_trnd(symbol, i)->node;
+        ASTNode *nr;
+        ASTNode *child;
+        if (!def_node || !def_node->parent || def_node->parent->node_type != DEFINE) continue;
+        nr = ast_chld(def_node->parent, NODE_REGISTER, 0);
+        if (!nr) continue;
+        for (child = nr->child; child; child = child->sibling) {
+            if (child->node_type == INTEGER || child->node_type == CONSTANT) continue;
+            return 0; /* View / flag attribute */
+        }
+    }
+
+    symbols = scp_syms(symbol->scope);
+    if (!symbols) return 0;
+    for (i = 0; symbols[i]; i++) {
+        Symbol *other = symbols[i];
+        if (other == symbol || other->symbol_type != VARIABLE_SYMBOL) continue;
+        if (flow_class_attribute_register_index(other) == index) {
+            free(symbols);
+            return 0; /* Shared/complex multi-view attribute */
+        }
+    }
+    free(symbols);
+    return 1;
+}
+
+static int flow_borrow_callable_has_alternate_entry(ASTNode *node, ASTNode *callable) {
+    ASTNode *child;
+    if (!node) return 0;
+    if (node != callable &&
+        (node->node_type == PROCEDURE || node->node_type == METHOD ||
+         node->node_type == FACTORY || node->node_type == MATCH)) return 0;
+    switch (node->node_type) {
+        case LABEL:
+        case FRAME_LABEL:
+        case FRAME_BRANCH:
+        case SIGNAL_BLOCK:
+        case SIGNAL_HANDLER:
+        case FRAME_HANDLER_ON:
+        case FRAME_HANDLER_OFF:
+        case LEVELC_SIGNAL:
+            return 1;
+        default:
+            break;
+    }
+    for (child = node->child; child; child = child->sibling) {
+        if (flow_borrow_callable_has_alternate_entry(child, callable)) return 1;
+    }
+    return 0;
+}
+
+static int flow_borrow_pure_index_expr(ASTNode *node) {
+    ASTNode *child;
+    if (!node || node->value_dims != 0) return 0;
+    switch (node->node_type) {
+        case INTEGER:
+        case CONSTANT:
+        case CONST_SYMBOL:
+            return node->value_type == TP_INTEGER;
+        case VAR_SYMBOL:
+            if (node->child || !node->symbolNode || !node->symbolNode->symbol) return 0;
+            if (flow_symbol_is_class_attribute(node->symbolNode->symbol)) return 0;
+            return node->value_type == TP_INTEGER &&
+                   node->symbolNode->symbol->type == TP_INTEGER &&
+                   node->symbolNode->symbol->value_dims == 0;
+        case OP_ADD:
+        case OP_MINUS:
+        case OP_MULT:
+        case OP_PLUS:
+        case OP_NEG:
+            if (node->value_type != TP_INTEGER) return 0;
+            for (child = node->child; child; child = child->sibling) {
+                if (!flow_borrow_pure_index_expr(child)) return 0;
+            }
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int flow_top_statement_index(ASTNode *body, ASTNode *node, ASTNode **top_out) {
+    ASTNode *top = node;
+    ASTNode *stmt;
+    int idx = 0;
+    if (top_out) *top_out = 0;
+    if (!body || !node) return -1;
+    while (top && top->parent && top->parent != body) {
+        top = top->parent;
+    }
+    if (!top || top->parent != body) return -1;
+    for (stmt = body->child; stmt; stmt = stmt->sibling, idx++) {
+        if (stmt == top) {
+            if (top_out) *top_out = top;
+            return idx;
+        }
+    }
+    return -1;
+}
+
+static int flow_node_is_attached_to_callable(ASTNode *node, ASTNode *callable) {
+    ASTNode *cur;
+    if (!node || !callable) return 0;
+    for (cur = node; cur; cur = cur->parent) {
+        if (cur == callable) return 1;
+    }
+    return 0;
+}
+
+static int flow_node_is_detached_from_program(ASTNode *node) {
+    ASTNode *cur = node;
+    if (!cur) return 1;
+    while (cur->parent) {
+        ASTNode *sib;
+        int attached = 0;
+        for (sib = cur->parent->child; sib; sib = sib->sibling) {
+            if (sib == cur) {
+                attached = 1;
+                break;
+            }
+        }
+        if (!attached) return 1;
+        cur = cur->parent;
+    }
+    return cur->node_type != REXX_UNIVERSE &&
+           cur->node_type != PROGRAM_FILE &&
+           cur->node_type != IMPORTED_FILE;
+}
+
+static int flow_is_checkinit_assembler(ASTNode *node) {
+    return node && node->node_type == ASSEMBLER &&
+           node->node_string && node->node_string_length == 9 &&
+           strncasecmp(node->node_string, "checkinit", 9) == 0 &&
+           node->child && !node->child->sibling;
+}
+
+static int flow_is_synthetic_borrowed_receiver_link_assembler(ASTNode *node) {
+    Symbol *target;
+    if (!node || node->node_type != ASSEMBLER ||
+        node->source_provenance != AST_SOURCE_SYNTHETIC ||
+        !node->node_string || !node->child || !node->child->symbolNode) {
+        return 0;
+    }
+    target = node->child->symbolNode->symbol;
+    if (!target || !target->inline_borrowed_receiver) return 0;
+    if (node->node_string_length == 6 &&
+        strncasecmp(node->node_string, "unlink", 6) == 0 &&
+        !node->child->sibling) {
+        return 1;
+    }
+    if ((node->node_string_length == 8 &&
+         strncasecmp(node->node_string, "attrlink", 8) == 0) ||
+        (node->node_string_length == 7 &&
+         strncasecmp(node->node_string, "reflink", 7) == 0)) {
+        return 1;
+    }
+    return 0;
+}
+
+static int flow_borrow_type_is_plain_scalar(ValueType type) {
+    return type == TP_BOOLEAN || type == TP_INTEGER || type == TP_FLOAT ||
+           type == TP_DECIMAL || type == TP_STRING;
+}
+
+static void flow_scan_attribute_uses_of_symbol(ASTNode *node,
+                                               ASTNode *callable,
+                                               ASTNode *body,
+                                               Symbol *target,
+                                               int def_index,
+                                               int *last_index,
+                                               int *invalid) {
+    ASTNode *child;
+    if (!node || !invalid || *invalid) return;
+    if (node != callable &&
+        (node->node_type == PROCEDURE || node->node_type == METHOD ||
+         node->node_type == FACTORY || node->node_type == MATCH)) return;
+
+    if (node->symbolNode && node->symbolNode->symbol) {
+        Symbol *sym = node->symbolNode->symbol;
+        if (flow_symbol_is_class_attribute(sym)) {
+            Symbol *inst = flow_resolve_inline_alias_root(flow_attribute_instance_symbol(node));
+            if (inst == target) {
+                int stmt_idx = flow_top_statement_index(body, node, NULL);
+                if (stmt_idx <= def_index ||
+                    node->node_type != VAR_SYMBOL ||
+                    node->symbolNode->writeUsage ||
+                    (node->parent && (node->parent->node_type == OP_REFERENCE ||
+                                      node->parent->node_type == VAR_REFERENCE))) {
+                    *invalid = 1;
+                    return;
+                }
+                if (stmt_idx > *last_index) *last_index = stmt_idx;
+            }
+        } else if (sym != target && flow_resolve_inline_alias_root(sym) == target) {
+            int stmt_idx = flow_top_statement_index(body, node, NULL);
+            if (stmt_idx <= def_index) {
+                *invalid = 1;
+                return;
+            }
+            if (node->symbolNode->writeUsage) {
+                ASTNode *assign = node->parent;
+                ASTNode *rhs = assign && assign->node_type == ASSIGN ? node->sibling : NULL;
+                Symbol *rhs_root = (rhs && rhs->node_type == VAR_SYMBOL && !rhs->child &&
+                                    rhs->symbolNode) ?
+                                   flow_resolve_inline_alias_root(rhs->symbolNode->symbol) : NULL;
+                if (!assign || assign->child != node || node->child || rhs_root != target) {
+                    *invalid = 1;
+                    return;
+                }
+            } else if (!flow_is_checkinit_assembler(node->parent)) {
+                *invalid = 1;
+                return;
+            }
+            if (stmt_idx > *last_index) *last_index = stmt_idx;
+        }
+    }
+
+    for (child = node->child; child; child = child->sibling) {
+        flow_scan_attribute_uses_of_symbol(child, callable, body, target,
+                                           def_index, last_index, invalid);
+        if (*invalid) return;
+    }
+}
+
+static int flow_borrow_interval_node_safe(ASTNode *node,
+                                          ASTNode *callable,
+                                          Symbol *borrowed_sym,
+                                          Symbol *root_owner_sym) {
+    ASTNode *child;
+    if (!node) return 1;
+    if (node != callable &&
+        (node->node_type == PROCEDURE || node->node_type == METHOD ||
+         node->node_type == FACTORY || node->node_type == MATCH)) return 1;
+
+    switch (node->node_type) {
+        case RETURN:
+        case LEAVE:
+        case ITERATE:
+        case REPEAT:
+        case WHILE:
+        case UNTIL:
+        case FOR:
+        case TO:
+        case BY:
+        case CALL:
+        case MEMBER_CALL:
+        case FACTORY_CALL:
+        case ARRAY_APPEND:
+        case ARRAY_INSERT:
+        case ARRAY_REMOVE:
+        case ARRAY_REMOVE_RANGE:
+        case ARRAY_CLEAR:
+        case OP_REFERENCE:
+        case OP_DEREFERENCE:
+        case VAR_REFERENCE:
+            return 0;
+        case ASSEMBLER:
+            if (!flow_is_checkinit_assembler(node) &&
+                !flow_is_synthetic_borrowed_receiver_link_assembler(node)) return 0;
+            break;
+        case FUNCTION: {
+            ASTNode *arg;
+            Symbol *fn_sym = node->symbolNode ? node->symbolNode->symbol : NULL;
+            if (node->value_dims != 0 ||
+                !flow_borrow_type_is_plain_scalar(node->value_type)) return 0;
+            if (!fn_sym || (fn_sym->ast_template && ast_chld(fn_sym->ast_template, INSTRUCTIONS, 0))) {
+                /* Only external pure-scalar helpers (e.g. rxfnsb.floattrunc)
+                 * are permitted; same-module procedures could touch globals. */
+                return 0;
+            }
+            for (arg = node->child; arg; arg = arg->sibling) {
+                if (arg->is_ref_arg || arg->value_dims != 0 ||
+                    !flow_borrow_type_is_plain_scalar(arg->value_type)) {
+                    return 0;
+                }
+            }
+            break;
+        }
+        case VAR_TARGET: {
+            Symbol *written = node->symbolNode ? node->symbolNode->symbol : NULL;
+            Symbol *written_root = flow_resolve_inline_alias_root(written);
+            if (!written || node->child) return 0;
+            if (flow_symbol_is_class_attribute(written)) return 0;
+            if (written->value_dims != 0 || written->type == TP_REFERENCE ||
+                written->is_ref_arg || written->has_reference_target ||
+                written->exposed || written->is_global_var) return 0;
+            if (written == borrowed_sym || written == root_owner_sym) return 0;
+            if (written_root == borrowed_sym && !written->is_this) return 0;
+            if (written_root == root_owner_sym && !written->is_this) return 0;
+            break;
+        }
+        default:
+            break;
+    }
+
+    for (child = node->child; child; child = child->sibling) {
+        if (!flow_borrow_interval_node_safe(child, callable, borrowed_sym, root_owner_sym)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void flow_apply_readonly_object_borrows(RxcpFlowProcedure *procedure) {
+    ASTNode *callable;
+    ASTNode *body;
+    size_t i;
+
+    if (!procedure || !(callable = procedure->node)) return;
+    if (callable->node_type != PROCEDURE && callable->node_type != METHOD &&
+        callable->node_type != FACTORY) return;
+    body = flow_direct_child(callable, INSTRUCTIONS);
+    if (!body || flow_borrow_callable_has_alternate_entry(body, callable)) return;
+
+    for (i = 0; i < procedure->value_count; i++) {
+        RxcpFlowValue *val = &procedure->values[i];
+        Symbol *v = val->symbol;
+        ASTNode *def_lhs = NULL;
+        ASTNode *def_assign = NULL;
+        ASTNode *def_rhs = NULL;
+        ASTNode *def_top = NULL;
+        ASTNode *anc;
+        ASTNode *stmt;
+        ASTNode *last_stmt = NULL;
+        Symbol *rhs_sym;
+        Symbol *root_owner_sym = NULL;
+        int root_owner_is_enclosing_this = 0;
+        size_t u;
+        size_t read_count = 0;
+        int def_index;
+        int last_index = -1;
+        int invalid = 0;
+        int stmt_idx;
+
+        if (!v || val->aliased || v->symbol_type != VARIABLE_SYMBOL ||
+            v->type != TP_OBJECT || v->value_dims != 0 ||
+            v->scope != procedure->scope ||
+            v->is_arg || v->is_ref_arg || v->is_this || v->is_factory ||
+            v->exposed || v->is_global_var || v->has_reference_target ||
+            v->inline_value_alias || v->inline_borrowed_receiver ||
+            flow_symbol_is_class_attribute(v)) {
+            continue;
+        }
+
+        /* Require a single defining ASSIGN in an unconditional top-level region. */
+        for (u = 0; u < sym_nond(v); u++) {
+            SymbolNode *sn = sym_trnd(v, u);
+            ASTNode *node = sn ? sn->node : NULL;
+            if (!node) continue;
+            if (flow_node_is_detached_from_program(node)) continue;
+            if (!node->parent || !flow_node_is_attached_to_callable(node, callable)) {
+                invalid = 1;
+                break;
+            }
+            if (node->parent->node_type == DEFINE) continue;
+            if (sn->writeUsage) {
+                if (def_lhs || node->node_type != VAR_TARGET || node->child ||
+                    node->parent->node_type != ASSIGN || node->parent->child != node) {
+                    invalid = 1;
+                    break;
+                }
+                def_lhs = node;
+                def_assign = node->parent;
+                def_rhs = node->sibling;
+            }
+        }
+        if (invalid || !def_assign || !def_rhs || def_rhs->sibling) continue;
+
+        def_index = flow_top_statement_index(body, def_assign, &def_top);
+        if (def_index < 0 || !def_top) continue;
+        for (anc = def_assign->parent; anc && anc != body; anc = anc->parent) {
+            if (anc->node_type != INSTRUCTIONS) {
+                invalid = 1;
+                break;
+            }
+        }
+        /* No sibling instructions after def_assign inside def_top. */
+        for (anc = def_assign; anc && anc != def_top; anc = anc->parent) {
+            if (anc->sibling) {
+                invalid = 1;
+                break;
+            }
+        }
+        if (invalid) continue;
+
+        /* Validate borrowed RHS slot: plain object attribute or 1D object array slot. */
+        if (def_rhs->node_type != VAR_SYMBOL || def_rhs->value_type != TP_OBJECT ||
+            def_rhs->value_dims != 0 || !def_rhs->symbolNode ||
+            !(rhs_sym = def_rhs->symbolNode->symbol) ||
+            rhs_sym->type != TP_OBJECT || rhs_sym->has_reference_target) {
+            continue;
+        }
+        if (!def_rhs->child) {
+            if (rhs_sym->value_dims != 0 || !flow_class_attribute_is_plain_slot(rhs_sym)) {
+                continue;
+            }
+            root_owner_sym = flow_resolve_inline_alias_root(
+                    flow_attribute_instance_symbol(def_rhs));
+            if (!root_owner_sym && callable->node_type == METHOD &&
+                flow_class_owners_match(flow_class_owner_for_callable(callable),
+                                        flow_class_owner_for_symbol(rhs_sym))) {
+                root_owner_is_enclosing_this = 1;
+            }
+        } else if (!def_rhs->child->sibling &&
+                   rhs_sym->value_dims == 1 &&
+                   flow_borrow_pure_index_expr(def_rhs->child)) {
+            if (flow_symbol_is_class_attribute(rhs_sym)) {
+                if (!flow_class_attribute_is_plain_slot(rhs_sym)) continue;
+                root_owner_sym = flow_resolve_inline_alias_root(
+                        flow_attribute_instance_symbol(def_rhs));
+                if (!root_owner_sym && callable->node_type == METHOD &&
+                    flow_class_owners_match(flow_class_owner_for_callable(callable),
+                                            flow_class_owner_for_symbol(rhs_sym))) {
+                    root_owner_is_enclosing_this = 1;
+                }
+            } else {
+                root_owner_sym = flow_resolve_inline_alias_root(rhs_sym);
+            }
+        } else {
+            continue;
+        }
+
+        if (!root_owner_is_enclosing_this &&
+            (!root_owner_sym || root_owner_sym == v ||
+             root_owner_sym->symbol_type != VARIABLE_SYMBOL ||
+             root_owner_sym->is_ref_arg || root_owner_sym->has_reference_target ||
+             root_owner_sym->exposed || root_owner_sym->is_global_var)) {
+            continue;
+        }
+
+        /* Every direct read of v must be a read-only inspection strictly after def_top. */
+        for (u = 0; u < sym_nond(v); u++) {
+            SymbolNode *sn = sym_trnd(v, u);
+            ASTNode *node = sn ? sn->node : NULL;
+            ASTNode *parent = node ? node->parent : NULL;
+            int use_idx;
+            if (!node || flow_node_is_detached_from_program(node)) continue;
+            if (!parent || parent->node_type == DEFINE || node == def_lhs) continue;
+            use_idx = flow_top_statement_index(body, node, NULL);
+            if (use_idx <= def_index || sn->writeUsage ||
+                node->node_type != VAR_SYMBOL || node->child) {
+                invalid = 1;
+                break;
+            }
+            if (flow_is_checkinit_assembler(parent) ||
+                ((parent->node_type == OP_INITIALIZED ||
+                  parent->node_type == OP_TYPE_IS ||
+                  parent->node_type == OP_TYPEOF) && parent->child == node)) {
+                /* Direct read-only object inspection. */
+            } else if (parent->node_type == ASSIGN && parent->child &&
+                       parent->child->sibling == node &&
+                       parent->child->node_type == VAR_TARGET &&
+                       !parent->child->child && parent->child->symbolNode &&
+                       parent->child->symbolNode->symbol &&
+                       parent->child->symbolNode->symbol->is_this &&
+                       flow_resolve_inline_alias_root(
+                               parent->child->symbolNode->symbol) == v) {
+                /* Receiver alias binding for an inlined method on v. */
+            } else {
+                invalid = 1;
+                break;
+            }
+            read_count++;
+            if (use_idx > last_index) last_index = use_idx;
+        }
+        if (invalid || read_count == 0 || last_index <= def_index) continue;
+
+        /* Also bound all class-attribute reads and §this alias uses rooted at v. */
+        flow_scan_attribute_uses_of_symbol(body, callable, body, v,
+                                           def_index, &last_index, &invalid);
+        if (invalid || last_index <= def_index) continue;
+
+        /* Verify every intervening top-level statement in (def_index, last_index]. */
+        for (stmt = body->child, stmt_idx = 0;
+             stmt && stmt_idx <= last_index;
+             stmt = stmt->sibling, stmt_idx++) {
+            if (stmt_idx <= def_index) continue;
+            if (!flow_borrow_interval_node_safe(stmt, callable, v, root_owner_sym)) {
+                invalid = 1;
+                break;
+            }
+            if (stmt_idx == last_index) last_stmt = stmt;
+        }
+        if (invalid || !last_stmt) continue;
+
+        def_assign->flow_borrow_object_slot = 1;
+        def_rhs->flow_borrow_object_slot = 1;
+        v->flow_skip_default_initiation = 1;
+        v->flow_borrowed_unlink_next = last_stmt->flow_borrowed_unlink_head;
+        last_stmt->flow_borrowed_unlink_head = v;
+    }
 }
 
 static int flow_apply_transforms(RxcpFlowProcedure *procedure) {
@@ -1802,6 +2441,7 @@ static int flow_apply_transforms(RxcpFlowProcedure *procedure) {
             }
         }
     }
+    flow_apply_readonly_object_borrows(procedure);
     return 1;
 }
 

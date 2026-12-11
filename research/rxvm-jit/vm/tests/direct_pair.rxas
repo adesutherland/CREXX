@@ -1,0 +1,154 @@
+/* On (-31,17) the first hash is 1801141613. Pairing that value with
+ * -4294967298 gives 2927673441. The mask produces bucket 98; with just
+ * the first hash it gives 366. Incrementing the partial product by one
+ * in a returning signal handler changes the second bucket to 111. */
+.globals=1
+
+main() .locals=10
+    sigcall on_external(),"POSIX_USR1"
+    numsci 27,2,2
+    load g0,0
+    load r0,2
+    load r1,"argument payload"
+    load r1,-31
+    settp r1,1280
+    setattrs r1,1
+    linkattr1 r5,r1,1
+    load r2,17
+    load r3,-4294967298
+    load r4,5
+    load r6,98
+    link r8,r7
+repeat:
+    load r7,"old result"
+    load r7,-901
+    settp r7,256
+    setattrs r7,1
+    call4 r7,walk(),r0,r1,r2,r3
+    bne normal,g0,1
+    load g0,2
+    bne fail,r8,111
+    br check_result
+normal:
+    bne fail,r8,r6
+check_result:
+    getattrs r9,r8
+    bne fail,r9,0
+    strlen r9,r8
+    bne fail,r9,0
+    brtpandt fail,r8,256
+    bne fail,r1,-31
+    getandtp r9,r1,1280
+    bne fail,r9,1280
+    seq r9,r1,"argument payload"
+    brf fail,r9
+    getnumdgts r9
+    bne fail,r9,27
+    dec r4
+    bgt repeat,r4,0
+
+    load r0,1
+    load r6,366
+    call4 r7,walk(),r0,r1,r2,r3
+    bne fail,r8,r6
+
+    /* Bind the hash destination to a whole value with active attributes.
+     * Its first ordinary RET clears the nested payload through that alias. */
+    load r0,3
+    load r5,"nested old result"
+    settp r5,256
+    setattrs r5,1
+    load r6,98
+    call4 r7,walk(),r0,r1,r2,r3
+    bne fail,r8,r6
+    bne fail,r5,r6
+    getattrs r9,r5
+    bne fail,r9,0
+    strlen r9,r5
+    bne fail,r9,0
+    brtpandt fail,r5,256
+    say "PASS: pair calls preserve results, aliases and numeric context"
+    ret 0
+fail:
+    say "FAIL: pair result, value components or numeric context"
+    ret 1
+
+walk() .locals=1
+    call4 r0,llirssa.persistent.bucket(),a1,a2,a3,a4
+    ret r0
+
+llirssa.persistent.bucket() .locals=2
+    numsci 11,2,2
+    bne first,a1,3
+    linkattr1 r0,a2,1
+first:
+    settp r0,256
+    call2 r0,llirssa.nativepair(),a2,a3
+    brtpandt bucket_fail,r0,256
+    beq mask,a1,1
+    call2 r0,llirssa.nativepair(),r0,a4
+mask:
+    iand r0,r0,1023
+    iadd r0,r0,1
+    getnumdgts r1
+    bne bucket_fail,r1,11
+    ret r0
+bucket_fail:
+    ret -1
+
+llirssa.nativepair() .locals=6
+    numsci 18,1,1
+    icopy r0,a1
+    icopy r1,a2
+    iand r0,r0,4294967295
+    iand r1,r1,4294967295
+    iadd r2,r0,2654435769
+    imult r3,r2,64
+interior:
+    iadd r3,r1,r3
+    idiv r4,r2,4
+    iadd r3,r3,r4
+    ixor r5,r2,r3
+    iand r5,r5,4294967295
+    ret r5
+
+on_external() .locals=4
+    bne bad_external,g0,0
+    load g0,1
+    getnumdgts r0
+    bne bad_external,r0,18
+    getnumcas r0
+    bne bad_external,r0,1
+    getnumstd r0
+    bne bad_external,r0,1
+    load r0,0
+    metalinkpreg r1,r0
+    bne bad_external,r1,1801141613
+    load r0,1
+    metalinkpreg r1,r0
+    bne bad_external,r1,4294967294
+    load r0,2
+    metalinkpreg r1,r0
+    bne bad_external,r1,4455577382
+    load r0,3
+    metalinkpreg r1,r0
+    bne bad_external,r1,285156952448
+    inc r1
+    /* Six owned registers, one global, then the count and two arguments. */
+    load r0,7
+    metalinkpreg r1,r0
+    bne bad_external,r1,2
+    load r0,8
+    metalinkpreg r1,r0
+    bne bad_external,r1,1801141613
+    load r0,9
+    metalinkpreg r1,r0
+    bne bad_external,r1,-4294967298
+    igetattr1 r2,3,a1
+    itos r2
+    sayx "External pair origin="
+    say r2
+    ret 0
+bad_external:
+    signal "FAILURE","Wrong interrupted pair frame"
+    ret 1

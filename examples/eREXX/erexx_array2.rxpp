@@ -1,0 +1,56 @@
+/* Test: matrix declarations are local to a procedure. */
+options levelb
+import rxfnsb
+##cflags 3buf 4buf noscrmap format
+
+main: procedure = .int
+
+  matrix int A[2,3]
+
+  /* For A[2,3], column-major indexing gives:
+   * A[1,2] -> A[3]
+   */
+  A[1,2] = 123
+
+  say 'MAIN: A[1,2] =' A[1,2]
+  say 'MAIN: underlying A[3] =' A[3]
+
+  if A[1,2] <> 123 | A[3] <> 123 then do
+    say 'FAIL: main matrix'
+    return 1
+  end
+
+  rc = second()
+
+  if rc <> 0 then return rc
+
+  /* The second procedure should not have changed main's A. */
+  say 'MAIN after second: A[1,2] =' A[1,2]
+
+  if A[1,2] <> 123 then do
+    say 'FAIL: main matrix changed'
+    return 2
+  end
+
+  say 'PASS: matrix definitions are local to procedures'
+  return 0
+
+
+second: procedure = .int
+
+  matrix int A[4,3]
+
+  /* For A[4,3], column-major indexing gives:
+   * A[1,2] -> A[5]
+   */
+  A[1,2] = 456
+
+  say 'SECOND: A[1,2] =' A[1,2]
+  say 'SECOND: underlying A[5] =' A[5]
+
+  if A[1,2] <> 456 | A[5] <> 456 then do
+    say 'FAIL: second matrix'
+    return 3
+  end
+
+  return 0

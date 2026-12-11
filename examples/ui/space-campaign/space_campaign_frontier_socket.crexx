@@ -1,0 +1,13 @@
+/* Application-internal socket admission shared by the server and its fixture. */
+options levelg
+namespace space_campaign_frontier_socket expose accept_ready
+import rxsocket
+
+accept_ready: procedure = .int
+  arg listener = .int
+  accepted = socketaccept(listener)
+  /* WOULD_BLOCK is positive too. Inspect the listener before using the result
+   * as a handle; a status value may name an unrelated live socket. */
+  status = socketstatus(listener)
+  if status = 0 & accepted > 0 then return accepted
+  return -1

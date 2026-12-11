@@ -35,21 +35,7 @@ typedef struct Assembler_Token Assembler_Token;
 typedef struct Assembler_Error Assembler_Error;
 struct avl_tree_node;
 
-/* Keyhole Optimiser
- *
- * Keep a deliberately bounded local fixed-point stage ahead of procedure
- * CFG/SSA construction.  One hundred records gives locally provable rules
- * generous lookahead without turning the rule matcher into a procedure-wide
- * flow solver. */
-#define OPTIMISER_TARGET_MAX_QUEUE_SIZE 100
-/* We add 40 slots for any instruction growth caused by rules */
-#define OPTIMISER_QUEUE_EXTRA_BUFFER_SIZE 40
-
-enum queue_item_type {
-    EMPTY, ASM_LABEL, OP_CODE, SRC_STEP,
-    FUNC_META, REG_META, CONST_META, CLEAR_META,
-    CLASS_META, ATTR_META, INTERFACE_META, IMPLEMENTS_META, MEMBER_META, INLINE_META, TRACE_EVENT
-};
+#include "rxas_queue_kind.h"
 
 /* Keyhole Queue Item  */
 typedef struct instruction_queue {
@@ -84,6 +70,7 @@ typedef struct Assembler_Context {
     int token_counter;
     Assembler_Token* token_head;
     Assembler_Token* token_tail;
+    Assembler_Token* synth_token_head;
     Assembler_Error* error_tail;
     int severity;
     bin_space binary;
@@ -117,6 +104,8 @@ typedef struct Assembler_Context {
     int debug_mode;
     int quiet;
     Assembler_Token *last_label_token;
+    uint32_t next_line_step_id;
+    Assembler_Token *last_line_file;
 } Assembler_Context;
 
 /* Assembler_Token Functions */
@@ -154,6 +143,8 @@ const char* rxas_tpn(int type);
  * MUST be a ID Assembler_Token
  * Returns a new token which is a copy of the input token but with the new_id */
 Assembler_Token* rxas_tid(Assembler_Context* context, Assembler_Token *from_token, char* new_id);
+Assembler_Token* rxas_tint(Assembler_Context* context, Assembler_Token *from_token, rxinteger value);
+Assembler_Token* rxas_tstr(Assembler_Context* context, Assembler_Token *from_token, const char *str);
 
 /* Scanner */
 int rx_scan(Assembler_Context* s, char *buff_end);
@@ -251,5 +242,7 @@ Assembler_Token *rxas_queue_operand(const instruction_queue *item, size_t operan
 
 /* Release any variable-length operands owned by a queued opcode. */
 void rxas_free_queue_item(instruction_queue *item);
+
+int rxas_instruction_borrows_private(Assembler_Context *, const instruction_queue *);
 
 #endif //CREXX_RXSA_H

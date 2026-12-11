@@ -60,8 +60,8 @@ arraycopy: procedure=.string[]
   source_value = ""
   target_value = ""
   do count
-    assembler linkattr1 source_value,array,source_index
-    assembler linkattr1 target_value,result,target_index
+    assembler attrlink source_value,array,source_index
+    assembler attrlink target_value,result,target_index
     assembler scopy target_value,source_value
     assembler unlink source_value
     assembler unlink target_value

@@ -1,0 +1,23 @@
+.globals=0
+
+set_via_ref() .locals=2 .expose=poc2.set_via_ref
+   numsci 18,1,1
+   reflink r0,a1
+   icopy r1,r0
+   unlink r0
+   iadd r1,r1,10
+   reflink r0,a1
+   icopy r0,r1
+   unlink r0
+   ret r1
+
+main() .locals=4
+   numsci 18,1,1
+   load r0,32
+   refmake r1,r0
+   setflags r1,768
+   call1 r2,set_via_ref(),r1
+   null r1
+   refexpire r0
+   iadd r3,r0,r2
+   ret r3

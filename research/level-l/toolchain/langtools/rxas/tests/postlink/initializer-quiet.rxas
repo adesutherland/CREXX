@@ -1,0 +1,24 @@
+/* The initializer owns its root frame. Its child observes that frame's r0,
+ * never the suspended ordinary caller. Global increments witness both calls. */
+.globals=1
+  .meta "postlink.initialize"=".initializer" ".void" initialize() ""
+initialize() .locals=3
+  .meta "postlink.initialize"="b" ".void" initialize() ""
+  load r0,77
+  load r1,"init"
+  say r1
+  call r2,observeinit()
+  load g0,11
+  ret
+observeinit() .locals=2
+  load r0,0
+  metalinkpreg r1,r0
+  itos r1
+  say r1
+  ret 0
+probe() .locals=0 .expose=postlink.probe
+  .meta "postlink.probe"="b" ".int" probe() ""
+  iadd g0,g0,1
+  itos g0
+  say g0
+  ret 0

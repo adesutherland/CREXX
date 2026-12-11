@@ -72,7 +72,7 @@ jobs:
         with:
           update: true
           install: base-devel git
-          pacboy: toolchain:p cmake:p ninja:p openssl:p pkgconf:p python:p
+          pacboy: toolchain:p cmake:p ninja:p openssl:p pkgconf:p python:p llvm:p
       - uses: actions/setup-python@v6
         if: matrix.toolchain != 'mingw'
         with:
@@ -82,6 +82,36 @@ jobs:
         with:
           arch: x64
           toolset: '14.44'
+      - name: Install LLVM for RXVM JIT and AOT
+        if: matrix.toolchain != 'mingw'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.toolchain }}" = "gcc" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y llvm-18-dev zlib1g-dev libzstd-dev
+            echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$(llvm-config-18 --cmakedir)" >> "$GITHUB_ENV"
+          elif [ "${{ matrix.toolchain }}" = "clang" ]; then
+            llvm_prefix="$(brew --prefix llvm)"
+            if [ ! -f "$llvm_prefix/lib/cmake/llvm/LLVMConfig.cmake" ]; then
+              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install llvm
+              llvm_prefix="$(brew --prefix llvm)"
+            fi
+            echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_prefix/lib/cmake/llvm" >> "$GITHUB_ENV"
+          elif [ "${{ matrix.toolchain }}" = "msvc" ]; then
+            llvm_root="$(cygpath -m "${RUNNER_TEMP}")/llvm-18-msvc"
+            llvm_cmake="$llvm_root/clang+llvm-18.1.8-x86_64-pc-windows-msvc/lib/cmake/llvm"
+            if [ ! -f "$llvm_cmake/LLVMConfig.cmake" ]; then
+              mkdir -p "$llvm_root"
+              archive="$llvm_root/llvm-18.1.8-msvc.tar.xz"
+              curl.exe -fsSL --retry 4 -o "$archive" \
+                "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/clang+llvm-18.1.8-x86_64-pc-windows-msvc.tar.xz"
+              7z x "$archive" -so | 7z x -aoa -si -ttar -o"$llvm_root" >/dev/null
+              rm -f "$archive"
+              python -c "import pathlib, re; p = pathlib.Path(r'$llvm_cmake/LLVMExports.cmake'); p.write_text(re.sub(r'[A-Za-z]:/[^;\"]*?/diaguids\.lib', 'diaguids.lib', p.read_text()))"
+            fi
+            echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_cmake" >> "$GITHUB_ENV"
+          fi
       - name: Configure core without inference dependencies
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -91,6 +121,7 @@ jobs:
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DCREXX_QA_CTEST_JOBS=5 \
             -DCREXX_BUILD_CHANNEL=local \
             -DCREXX_BUILD_COMMIT="${{ inputs.commit || github.sha }}" \
+            ${CREXX_CI_LLVM_CMAKE_ARGS:-} \
             ${{ matrix.cmake_args }}
       - name: Configure core without inference dependencies (MinGW)
         if: matrix.toolchain == 'mingw'
@@ -98,6 +129,7 @@ jobs:
         run: |
           cmake -S . -G Ninja -B "${{ runner.temp }}/core-build" \
             -DCMAKE_BUILD_TYPE=Release -DENABLE_LLAMA=OFF \
+            -DCREXX_ENABLE_JIT=ON \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DCREXX_QA_CTEST_JOBS=5 \
             -DCREXX_BUILD_CHANNEL=local \
             -DCREXX_BUILD_COMMIT="${{ inputs.commit || github.sha }}" \

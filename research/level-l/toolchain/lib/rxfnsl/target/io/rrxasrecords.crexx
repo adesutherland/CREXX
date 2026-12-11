@@ -1,0 +1,254 @@
+/* cREXX License (MIT). Physical RXAS syntax records, without a control graph. */
+options levelb
+namespace rrxasrecords expose operand record module builder stringlength stringbytes
+import rxfnsb
+import lllimits
+
+/* Content identities qualify the physical snapshot across ordinary copies. */
+identities: initialiser expose physical_serial
+  physical_serial = 0
+  return
+nextidentity: procedure = .int expose physical_serial
+  if physical_serial = 9223372036854775807 then assembler signal "ERROR","LL_RXAS_OWNER: physical identities exhausted"
+  physical_serial = physical_serial + 1
+  return physical_serial
+
+/** A source operand. Registers have bank/index coordinates, never invented
+ * analysis slots. F/D/C/B retain their literal spelling for the single binder. */
+operand: class
+  _kind = .string
+  _bank = .string
+  _index = .int
+  _bytes = .binary
+  *: factory
+    arg kind = .string, bank = '', index = 0, ?bytes = .binary
+    _kind = kind; _bank = bank; _index = index
+    if ?bytes then _bytes = bytes
+    return
+  kind: method = .string
+    return _kind
+  bank: method = .string
+    return _bank
+  index: method = .int
+    return _index
+  /** Payload byte extent without copying; B measures its source spelling. */
+  length: method = .int
+    return <blen>(_bytes)
+  bytes: method = .binary
+    return _bytes
+  text: method = .string
+    return _bytes as .string
+
+/** Authored order and byte spans are authoritative. Procedure is the source
+ * declaration ordinal, not a code address, frame or control-flow assertion. */
+record: class
+  _kind = .string
+  _mnemonic = .string
+  _procedure = .int
+  _start = .int
+  _finish = .int
+  _fields = .rrxasrecords..operand[]
+  *: factory
+    arg kind = .string, mnemonic = .string, procedureid = .int, first = .int, last = .int, fields = .object[]
+    _kind = kind; _mnemonic = mnemonic; _procedure = procedureid
+    _start = first; _finish = last
+    do i = 1 to fields[0]; _fields[i] = fields[i] as .rrxasrecords..operand; end
+    return
+  kind: method = .string
+    return _kind
+  mnemonic: method = .string
+    return _mnemonic
+  opcode: method = .int
+    return -1
+  procedure: method = .int
+    return _procedure
+  start: method = .int
+    return _start
+  finish: method = .int
+    return _finish
+  operands: method = .int
+    return _fields[0]
+  operand: method = .rrxasrecords..operand
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _fields[0] then assembler signal "ERROR","LL_RXAS_RECORD_ID: operand outside record"
+    return _fields[ordinal]
+
+/** An immutable owned physical stream. Failure exposes no partial records;
+ * aliases, fallthrough and metadata positions acquire no synthetic RET. */
+module: class
+  _name = .string
+  _artifact = .string
+  _source = .binary
+  _records = .rrxasrecords..record[]
+  _globals = .int
+  _status = .int
+  _message = .string
+  _offset = .int
+  _work = .int
+  _bytes = .int
+  _identity = .int
+  *: factory
+    arg name = .string, artifact = .string, source = .binary, records = .rrxasrecords..record[], globals = .int, status = .int, message = .string, offset = .int, work = .int, bytes = .int
+    _name = name; _artifact = artifact; _source = source; _globals = globals
+    _status = status; _message = message; _offset = offset; _work = work; _bytes = bytes
+    _identity = nextidentity()
+    /* The ordinary VALUE formal is private; failure still publishes no rows. */
+    if status = 0 then assembler move _records,records
+    return
+  valid: method = .int
+    return _status = 0
+  status: method = .int
+    return _status
+  error: method = .string
+    return _message
+  offset: method = .int
+    return _offset
+  name: method = .string
+    return _name
+  artifact: method = .string
+    return _artifact
+  source: method = .binary
+    return _source
+  globals: method = .int
+    return _globals
+  records: method = .int
+    return _records[0]
+  record: method = .rrxasrecords..record
+    arg ordinal = .int
+    if _status <> 0 | ordinal < 1 | ordinal > _records[0] then assembler signal "ERROR","LL_RXAS_RECORD_ID: record outside complete module"
+    return _records[ordinal]
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  /** Fresh physical content identity; an ordinary value copy preserves it. */
+  identity: method = .int
+    return _identity
+
+/** One request's bounded construction owner. Parser policies remain separate;
+ * charged logical storage is not a process RSS or callback CPU measurement. */
+builder: class
+  _name = .string
+  _artifact = .string
+  _source = .binary
+  _records = .rrxasrecords..record[]
+  _globals = .int
+  _status = .int
+  _message = .string
+  _offset = .int
+  _entries = .int
+  _bytelimit = .int
+  _worklimit = .int
+  _bytes = .int
+  _work = .int
+  *: factory
+    arg name = .string, artifact = .string, source = .binary, entries = 1000000, bytes = 67108864, work = 1000000
+    _name = name; _artifact = artifact; _source = source
+    _entries = entries; _bytelimit = bytes; _worklimit = work
+    if name = '' | artifact = '' then do; _status = 1; _message = 'LL_RXAS_IDENTITY: explicit module and artifact identities are required'; return; end
+    if lllimits..allowance(entries) = 0 | (1 > bytes) | (1 > work) then do
+      if lllimits..allowance(entries) = 0 | lllimits..admit('rrxasrecords.bytes',bytes,0,1) = 0 | lllimits..admit('rrxasrecords.work',work,0,1) = 0 then do; _status = 2; _message = 'LL_RESOURCE_LIMIT: positive physical record allowances required'; return; end
+    end
+    initial = <blen>(source) + <blen>(name as .binary) + <blen>(artifact as .binary) + 128
+    if (initial < 0 | initial > bytes) then do
+      if lllimits..admit('rrxasrecords.bytes',bytes,initial,0) = 0 then do; _status = 2; _message = 'LL_RESOURCE_LIMIT: physical RXAS source'; return; end
+    end
+    _work = 1; _bytes = initial
+    return
+  fail: method = .void
+    arg status = .int, message = .string, offset = .int
+    if _status = 0 then do
+      _status = status; _message = message
+      if offset >= 0 then _offset = offset
+    end
+    return
+  position: method = .void
+    arg offset = .int
+    if _status = 0 then _offset = offset
+    return
+  preflight: method = .int
+    arg work = .int, bytes = .int
+    if _status <> 0 then return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('rrxasrecords.work',_worklimit,_work,work) = 0 | lllimits..admit('rrxasrecords.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        call fail(2,'LL_RESOURCE_LIMIT: physical RXAS construction',_offset); return 0
+      end
+    end
+    _work = _work + work
+    return 1
+  error: method = .string
+    return _message
+  globals: method = .void
+    arg count = .int
+    _globals = count
+    return
+  append: method = .void
+    arg kind = .string, mnemonic = .string, procedureid = .int, first = .int, last = .int, fields = .object[]
+    value = .rrxasrecords..operand; size = .int; i = .int; sourceextent = .int
+    if _status <> 0 then return
+    _offset = first; sourceextent = <blen>(_source)
+    if first < 0 | last < first | last > sourceextent then do; call fail(1,'LL_RXAS_SPAN: record outside source',first); return; end
+    if ((_records[0]) < 0 | 1 > (9223372036854775807 - (_records[0])) | (_records[0]) + 1 > _entries) then do
+      if lllimits..admit('rxas.records.entries',_entries,_records[0],1) = 0 then do; call fail(2,'LL_RESOURCE_LIMIT: physical RXAS record count',first); return; end
+    end
+    size = 80 + <blen>(kind as .binary) + <blen>(mnemonic as .binary) + fields[0] * 48
+    do i = 1 to fields[0]
+      if fields[i] is .rrxasrecords..operand then value = fields[i] as .rrxasrecords..operand
+      else do; call fail(1,'LL_RXAS_OPERAND: untyped source field',first); return; end
+      size = size + <blen>(value.bytes())
+    end
+    if preflight(fields[0] + 1,size) = 0 then return
+    _bytes = _bytes + size
+    _records[_records[0] + 1] = .rrxasrecords..record(kind,mnemonic,procedureid,first,last,fields)
+    return
+  finish: method = .rrxasrecords..module
+    return .rrxasrecords..module(_name,_artifact,_source,_records,_globals,_status,_message,_offset,_work,_bytes)
+
+/** Native RXAS escape decoding. Clients prepay the bounded token walk and
+ * reserve stringlength() bytes before stringbytes() allocates the result. */
+stringlength: procedure = .int
+  arg token = .binary
+  output = .binary
+  return decodequoted(output,token,0)
+stringbytes: procedure = .binary
+  arg token = .binary, length = .int
+  output = .binary
+  call binresize output,length
+  ignored = decodequoted(output,token,1)
+  return output
+decodequoted: procedure = .int
+  arg expose output = .binary, token = .binary, emit = .int
+  at = 1; last = <blen>(token) - 1; count = 0
+  do while at < last
+    c = <at..u8>(at) token; at = at + 1; prefix = -1
+    if c = 92 & at < last then do
+      next = <at..u8>(at) token; at = at + 1
+      select
+        when next = 92 | next = 39 | next = 34 | next = 63 then c = next
+        when next = 110 then c = 10
+        when next = 116 then c = 9
+        when next = 97 then c = 7
+        when next = 98 then c = 8
+        when next = 102 then c = 12
+        when next = 114 then c = 13
+        when next = 118 then c = 11
+        when next = 48 then c = 0
+        when next = 120 then do
+          if at + 1 < last then do
+            pair = binsubstr(token,at + 1,2) as .string
+            if datatype(pair,'X') then do; c = x2d(pair); at = at + 2; end
+            else do; prefix = 92; c = 120; end
+          end
+          else do; prefix = 92; c = 120; end
+        end
+        otherwise do; prefix = 92; c = next; end
+      end
+    end
+    if prefix >= 0 then do
+      if emit then <at..u8>(count) output = prefix
+      count = count + 1
+    end
+    if emit then <at..u8>(count) output = c
+    count = count + 1
+  end
+  return count

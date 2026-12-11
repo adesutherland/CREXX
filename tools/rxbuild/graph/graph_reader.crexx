@@ -1754,8 +1754,11 @@ run_program: procedure = .int
     argv[6] = argument_value
   end
   do i = 1 to runtime_args[0]
-    if argument = '' then argv[4 + i] = project_path(runtime_args[i])
-    else argv[6 + i] = project_path(runtime_args[i])
+    runtime_argument = runtime_args[i]
+    if left(runtime_argument,1) = '-' then resolved_runtime_argument = runtime_argument
+    else resolved_runtime_argument = project_path(runtime_argument)
+    if argument = '' then argv[4 + i] = resolved_runtime_argument
+    else argv[6 + i] = resolved_runtime_argument
   end
   input_lines = .string[]
   if stdin <> '' then input_lines[1] = stdin
@@ -1771,14 +1774,23 @@ run_program: procedure = .int
   address crexx "run :argv[]" input input_lines output captured error errors
   restore_rc = restore_environment(environment_names,unset_environment,previous_values,previous_present)
   if restore_rc <> 0 & rc = 0 then rc = restore_rc
-  do i = 1 to captured[0]
-    say captured[i]
+  say '>> PROGRAM STDOUT'
+  if captured[0] = 0 then say '  <empty>'
+  else do
+     do i = 1 to captured[0]
+        say captured[i]
+     end
+     say '>> END PROGRAM STDOUT'
   end
-  if rc <> 0 then do
-    say 'RXBUILD: failed execute rc=' || rc
+  if errors[0] <> 0 then do
+    say '>> PROGRAM STDERR:'
     do i = 1 to errors[0]
       say errors[i]
     end
+    say '>> END PROGRAM STDERR'
+  end
+  if rc <> 0 then do
+    say 'RXBUILD: failed execute rc=' || rc
   end
   return rc
 

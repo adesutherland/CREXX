@@ -1,7 +1,8 @@
 # VALUE-CACHE-01: value-derived cache and invalidation architecture spike
 
-Status: **numeric design and census only; no numeric production implementation
-selected — normalization certificates handed off to `UNICODE-CERT-01`**
+Status: **closed 2026-12-06 — numeric runtime cache unselected (static RXAS M01
+SSA retained); normalization certificates shipped and merged via `UNICODE-CERT-01`
+([`DECISIONS.md`](DECISIONS.md#vm-runtime-closeout-2026-12-06--close-remaining-vm-runtime-review-items-and-pc-ac-0407))**
 
 Started: 2026-08-28
 

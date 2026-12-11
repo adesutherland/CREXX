@@ -431,11 +431,11 @@ int main(void) {
     pgm.binary = code;
     pgm.const_pool = pool;
 
-    code[0].instruction.opcode = 48;
+    code[0].instruction.opcode = OP_RET;
     code[0].instruction.no_ops = 0;
-    code[1].instruction.opcode = 48;
+    code[1].instruction.opcode = OP_RET;
     code[1].instruction.no_ops = 0;
-    code[2].instruction.opcode = 183;
+    code[2].instruction.opcode = OP_LOAD_REG_BINARY;
     code[2].instruction.no_ops = 2;
     code[3].index = 0u;
     code[4].index = large_binary_const;

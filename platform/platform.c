@@ -503,7 +503,8 @@ static int termios_handlers_installed = 0;
 
 static int platform_term_disconnected_error(int error_number) {
     return error_number == EBADF || error_number == ENOTTY ||
-           error_number == EIO || error_number == ENXIO;
+           error_number == EIO || error_number == ENXIO ||
+           error_number == ENOSYS;
 }
 
 static void platform_term_report(const char *operation, int error_number) {
@@ -547,7 +548,9 @@ void platform_term_save(void) {
 
     duplicate_fd = platform_term_duplicate_stdin();
     if (duplicate_fd < 0) {
-        platform_term_report("duplicate", errno);
+        if (!platform_term_disconnected_error(errno)) {
+            platform_term_report("duplicate", errno);
+        }
         return;
     }
 

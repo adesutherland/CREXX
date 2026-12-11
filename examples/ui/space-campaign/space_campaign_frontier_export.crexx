@@ -1,0 +1,109 @@
+/* Host-only, offline witness export. Never link this into a side client. */
+options levelg
+namespace space_campaign_frontier_export
+import rxfnsb
+import rxjson
+import rxfs
+import space_campaign_frontier_store
+import space_campaign_frontier_coordinator
+
+arg paths = .string[]
+if paths[0] \= 2 & paths[0] \= 3 then do
+  say "Usage: three_claims_export SAVE PRIVATE_WITNESS_JSON [PRIVATE_CONVERSATIONS_JSON]"
+  exit 1
+end
+if rxfs..isfile(paths[2]) | (paths[0] = 3 & (rxfs..isfile(paths[3]) | paths[2] = paths[3])) then do
+  say "Export refused: output already exists."
+  exit 1
+end
+store = .frontier_journal_store(paths[1])
+if \store.held() then do
+  say "Export refused: close the game server before reading its private save."
+  exit 1
+end
+checkpoint = store.read_checkpoint()
+checkpoint_count = 0; checkpoint_sequence = 0; checkpoint_init = ""; checkpoint_anchor = ""; checkpoint_state = ""
+if checkpoint \= "" then do
+  document = .jsondocument(checkpoint)
+  if document.valid() then do
+    root = document.root()
+    count_node = document.member(root, "count")
+    sequence_node = document.member(root, "sequence")
+    init_node = document.member(root, "init")
+    anchor_node = document.member(root, "anchor")
+    state_node = document.member(root, "state")
+    if document.node_get(document.member(root, "schema")) = "SC-CHECKPOINT-1" & document.node_type(count_node) = "number" & document.node_type(sequence_node) = "number" & document.node_type(init_node) = "object" & document.node_type(anchor_node) = "object" & document.node_type(state_node) = "object" then do
+      count_text = document.node_get(count_node); sequence_text = document.node_get(sequence_node)
+      if length(count_text) <= 6 & length(sequence_text) <= 6 & datatype(count_text, "W") & datatype(sequence_text, "W") then do
+        checkpoint_count = count_text as .int; checkpoint_sequence = sequence_text as .int
+        if checkpoint_count > 0 & checkpoint_sequence > 0 then do
+          checkpoint_init = document.node_get(init_node)
+          checkpoint_anchor = document.node_get(anchor_node)
+          checkpoint_state = document.node_get(state_node)
+        end
+        else checkpoint_count = 0
+      end
+    end
+  end
+end
+loaded = store.load(0, checkpoint_count)
+if jsonget(loaded, "status") = "error" & checkpoint_count > 0 then do
+  call store.close()
+  store = .frontier_journal_store(paths[1])
+  checkpoint_count = 0
+  loaded = store.load()
+end
+if jsonget(loaded, "status") \= "ready" | jsontype(loaded, "record") \= "object" then do
+  say "Export refused: save is incomplete or unavailable."
+  call store.close()
+  exit 1
+end
+owner = .frontier_coordinator
+checkpoint_ok = 0
+if checkpoint_count > 0 & store.anchor_entry() = checkpoint_anchor & store.anchor_sequence() = checkpoint_sequence & store.init_entry() = checkpoint_init then do
+  do
+    owner = restore_checkpoint_coordinator(checkpoint_state, checkpoint_init, checkpoint_count, store.tail_record(checkpoint_count))
+    checkpoint_ok = 1
+  on signal as problem
+    checkpoint_ok = 0
+  end
+end
+if \checkpoint_ok then owner = restore_frontier_coordinator(jsonget(loaded, "record"))
+if checkpoint_ok then say "PRIVATE RESTORE | checkpoint " || checkpoint_count || " | tail " || (store.count() - checkpoint_count)
+else say "PRIVATE RESTORE | complete journal " || store.count()
+witness = owner.referee_witness()
+if jsonvalid(witness) \= 1 then do
+  say "Export refused: replay did not produce a witness."
+  call store.close()
+  exit 1
+end
+conversations = '['
+if paths[0] = 3 then do
+  first = 1
+  do index = 1 to store.count()
+    entry = store.entry(index)
+    kind = jsonget(entry, "kind")
+    if wordpos(kind, "client_chat client_registered client_approved client_discarded client_reports") = 0 then iterate
+    side = jsonget(entry, "data.side")
+    if side \= "1" & side \= "2" then iterate
+    if \first then conversations = conversations || ','
+    first = 0
+    conversations = conversations || entry
+  end
+end
+conversations = conversations || ']'
+conversations_written = 0
+written = writebinary(paths[2], witness as .binary)
+if paths[0] = 3 & written = binlength(witness as .binary) then
+  conversations_written = writebinary(paths[3], conversations as .binary)
+call store.close()
+if written \= binlength(witness as .binary) then do
+  say "Export failed while writing the private witness."
+  exit 1
+end
+if paths[0] = 3 & conversations_written \= binlength(conversations as .binary) then do
+  say "Export failed while writing the private conversations."
+  exit 1
+end
+say "PRIVATE WITNESS | tick" owner.tick() "| events" jsoncount(witness, "events")
+exit 0

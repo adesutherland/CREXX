@@ -1,0 +1,16 @@
+# Gradle / Android Studio
+.gradle/
+build/
+app/build/
+.cxx/
+app/.cxx/
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.kotlin/
+*.apk
+*.aab
+*.jks
+*.keystore

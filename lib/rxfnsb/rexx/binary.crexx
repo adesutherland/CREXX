@@ -269,6 +269,7 @@ binclear: procedure = .int
 binfill: procedure = .int
   arg expose data = .binary, byte = .int
   result = 0
+  if byte < 0 | byte > 255 then assembler signal "OUT_OF_RANGE", "invalid binary fill byte"
   assembler bfill data,byte
   assembler blen result,data
   return result

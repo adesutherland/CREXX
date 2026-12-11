@@ -1,0 +1,4 @@
+load r1,0
+load r0,0
+call ambient_worker()
+ret

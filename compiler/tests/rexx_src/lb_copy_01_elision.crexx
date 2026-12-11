@@ -1,0 +1,123 @@
+options levelb
+namespace lb_copy_01_elision expose makeVec Vec2
+
+Vec2: class
+  x_ = .float
+  y_ = .float
+
+  *: factory
+    arg ix = .float, iy = .float
+    x_ = ix
+    y_ = iy
+    return
+
+  x: method = .float
+    return x_
+
+  y: method = .float
+    return y_
+
+  addX: method = .void
+    arg delta = .float
+    x_ = x_ + delta
+    return
+
+Motion: class
+  first_ = .Vec2
+  second_ = .Vec2
+
+  *: factory
+    arg f = .Vec2, s = .Vec2
+    first_ = f
+    second_ = s
+    return
+
+  first: method = .Vec2
+    return first_
+
+  second: method = .Vec2
+    return second_
+
+  shiftFirstX: method = .void
+    arg delta = .float
+    call first_.addX(delta)
+    return
+
+Tree: class
+  color_ = .int[]
+  key_ = .float[]
+
+  *: factory
+    color_[1] = 1
+    key_[1] = 10.0
+    return
+
+  isRed: method = .int
+    arg node = .int
+    if node = 0 then return 0
+    return color_[node] = 1
+
+  compareKey: method = .int
+    arg x = .float, node = .int
+    if x < key_[node] then return -1
+    if x > key_[node] then return 1
+    return 0
+
+  probeOrder: method = .int
+    arg x = .float, node = .int
+    r0 = isRed(0)
+    r1 = isRed(node)
+    c1 = compareKey(x, node)
+    c2 = compareKey(10.0, node)
+    return (r1 - r0) + c1 * 10 + c2 + 19
+
+Detector: class
+  motions_ = .Motion[]
+
+  *: factory
+    motions_[1] = .Motion(.Vec2(1.25, 2.5), .Vec2(6.25, 9.5))
+    return
+
+  measureSpan: method = .float
+    arg idx = .int
+    motion = motions_[idx]
+    first = motion.first()
+    second = motion.second()
+    x0 = first.x()
+    y0 = first.y()
+    dx = second.x() - x0
+    dy = second.y() - y0
+    return dx + dy
+
+  snapshotSurvivesMutation: method = .float
+    arg idx = .int
+    snap = motions_[idx]
+    first = snap.first()
+    motions_[idx] = .Motion(.Vec2(99.0, 99.0), .Vec2(100.0, 100.0))
+    res = first.x()
+    motions_[idx] = .Motion(.Vec2(1.25, 2.5), .Vec2(6.25, 9.5))
+    return res
+
+  localMutationIsolated: method = .float
+    arg idx = .int
+    local_copy = motions_[idx]
+    call local_copy.shiftFirstX(50.0)
+    orig = motions_[idx]
+    orig_first = orig.first()
+    local_first = local_copy.first()
+    return local_first.x() * 1000.0 + orig_first.x()
+
+makeVec: procedure = .Vec2
+  arg x = .float, y = .float
+  return .Vec2(x, y)
+
+main: procedure = .int
+  v = makeVec(3.5, 4.5)
+  say v.x() + v.y()
+  t = .Tree()
+  say t.probeOrder(7.5, 1)
+  d = .Detector()
+  say d.measureSpan(1)
+  say d.snapshotSurvivesMutation(1)
+  say d.localMutationIsolated(1)
+  return 0

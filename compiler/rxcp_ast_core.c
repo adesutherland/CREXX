@@ -333,7 +333,9 @@ ASTNode *ast_ft(Context* context, NodeType type) {
     node->flow_skip_arg_copy = 0;
     node->flow_share_arg_input = 0;
     node->flow_skip_assignment_store = 0;
+    node->flow_borrow_object_slot = 0;
     node->flow_substitute_symbol = 0;
+    node->flow_borrowed_unlink_head = 0;
     node->free_list = context->free_list;
     node->source_node = 0;
     node->source_provenance = AST_SOURCE_NONE;
@@ -472,7 +474,9 @@ ASTNode *ast_dup(Context* new_context, ASTNode *node) {
     new_node->flow_skip_arg_copy = 0;
     new_node->flow_share_arg_input = 0;
     new_node->flow_skip_assignment_store = 0;
+    new_node->flow_borrow_object_slot = 0;
     new_node->flow_substitute_symbol = 0;
+    new_node->flow_borrowed_unlink_head = 0;
     new_node->source_node = node->source_node;
     new_node->source_provenance = node->source_provenance;
     new_node->is_metadata_declaration = node->is_metadata_declaration;

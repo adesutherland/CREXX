@@ -1,0 +1,13 @@
+/* a0 is a runtime argument count, not a producer literal. With one supplied
+ * argument this calls probe with r4=11. The unproved suffix remains fixed. */
+.globals=0
+probe() .expose=postlink.first
+  .meta "postlink.first"="b" ".int" probe() "p1=.int"
+main() .locals=10 .entry=program-default
+  load r4,11
+  load r9,123
+  icopy r3,a0
+  call r0,probe(),r3
+  itos r0
+  say r0
+  ret 0

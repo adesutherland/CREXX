@@ -1,0 +1,100 @@
+.globals=0
+
+short_digits_fmt() .locals=2 .expose=poc2.short_digits_fmt
+   numsci 6,1,1
+   fdiv r0,a1,3.0
+   ftos r0
+   ret r0
+
+main() .locals=6
+   numsci 18,1,1
+   call r1,test_default_bifs()
+   call r2,test_digits50_c2d()
+   iadd r3,r1,r2
+   ret r3
+
+test_default_bifs() .locals=12
+   numsci 18,1,1
+   /* 1. Direct call1 + counted call (op=41) to rxfnsb.length */
+   load r0,""
+   call1 r1,rxfnsb.length(),r0
+   load r0,"hello crexx"
+   call1 r2,rxfnsb.length(),r0
+   load r8,1
+   load r9,"counted!"
+   call r3,rxfnsb.length(),r8
+   /* 2. rxfnsb.pos with omitted ?start, explicit start=6, and invalid start=0 caught by sigcatch */
+   load r0,"needle"
+   load r4,"needle and needle"
+   null r5
+   call3 r6,rxfnsb.pos(),r0,r4,r5
+   load r5,6
+   setflags r5,256
+   call3 r7,rxfnsb.pos(),r0,r4,r5
+   sigpush "INVALID_ARGUMENTS"
+   sigcatch caught_pos,r10,"INVALID_ARGUMENTS"
+   load r5,0
+   setflags r5,256
+   call3 r11,rxfnsb.pos(),r0,r4,r5
+   say "FAIL_POS_SIGNAL_MISSED"
+   ret 1
+caught_pos:
+   sigpop "INVALID_ARGUMENTS"
+   itos r1
+   itos r2
+   itos r3
+   itos r6
+   itos r7
+   sayx "BIFS|"
+   sayx r1
+   sayx "|"
+   sayx r2
+   sayx "|"
+   sayx r3
+   sayx "|"
+   sayx r6
+   sayx "|"
+   sayx r7
+   say "|CAUGHT_INVALID_ARGUMENTS"
+   ret 0
+
+test_digits50_c2d() .locals=10
+   /* Non-default NUMERIC DIGITS 50 caller! */
+   numsci 50,1,1
+   load r0,"A"
+   call1 r1,rxfnsb.c2d(),r0
+   load r0,"Z"
+   call1 r2,rxfnsb.c2d(),r0
+   /* Call ctx_mode=2 helper (mutating digits to 6) and verify digits()==50 restored! */
+   load r3,10.0
+   call1 r5,short_digits_fmt(),r3
+   getnumdgts r6
+   /* Trigger CONVERSION_ERROR via c2d("") inside sigcatch and verify digits()==50 preserved! */
+   sigpush "CONVERSION_ERROR"
+   sigcatch caught_c2d,r7,"CONVERSION_ERROR"
+   load r0,""
+   call1 r8,rxfnsb.c2d(),r0
+   say "FAIL_C2D_SIGNAL_MISSED"
+   ret 1
+caught_c2d:
+   sigpop "CONVERSION_ERROR"
+   getnumdgts r9
+   itos r1
+   itos r2
+   itos r6
+   itos r9
+   sayx "C2D_DIGITS50|"
+   sayx r1
+   sayx "|"
+   sayx r2
+   sayx "|"
+   sayx r5
+   sayx "|dgts_after_ctx2="
+   sayx r6
+   sayx "|dgts_after_catch="
+   say r9
+   ret 0
+
+rxfnsb.length() .expose=rxfnsb.length
+rxfnsb.pos() .expose=rxfnsb.pos
+rxfnsb.c2d() .expose=rxfnsb.c2d

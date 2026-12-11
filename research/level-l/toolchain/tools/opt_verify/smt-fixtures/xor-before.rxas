@@ -1,0 +1,2 @@
+ixor r0,r1,r1
+ret

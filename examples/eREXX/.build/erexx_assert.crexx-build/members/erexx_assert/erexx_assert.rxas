@@ -1,0 +1,21 @@
+/*
+ * SOURCE                 : erexx_assert.crexx
+ */
+
+.globals=0
+
+main() .locals=0
+   .meta "erexx_assert.main"="b" ".int" main() ""
+   numsci 18,1,1
+   .srcstep 1 1 17 "erexx_assert.crexx" 11 29 64 "if \\ (result = 91) then do; say 'FAIL: ' || 'Unexpected result'; return 1; end"
+   .meta "erexx_assert.main.result"="b" ".int" "98"
+   say "FAIL: Unexpected result"
+   .srcstep 2 2 17 "erexx_assert.crexx" 11 66 74 "if \\ (result = 91) then do; say 'FAIL: ' || 'Unexpected result'; return 1; end"
+   ret 1
+   .srcstep 3 3 17 "erexx_assert.crexx" 13 1 28 "say 'assert.result=' result"
+   say "assert.result= 98"
+   .srcstep 4 4 17 "erexx_assert.crexx" 14 1 25 "say 'PASS: eREXX assert'"
+   say "PASS: eREXX assert"
+   .srcstep 5 5 17 "erexx_assert.crexx" 15 1 9 "return 0"
+   ret 0
+   .meta "erexx_assert.main.result"

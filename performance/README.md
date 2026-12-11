@@ -57,6 +57,28 @@ every sample, keeps process elapsed time separate from an optional
 benchmark-native metric, and writes the exact argv and cREXX version to
 `manifest.json`.
 
+Its elapsed interval surrounds the complete `ADDRESS CREXX "run :command[]"`
+statement: provider/controller dispatch, environment snapshots, child launch,
+wait, captured-stream draining and result publication are included. It is an
+ADDRESS-child lifecycle measurement, not child-only elapsed or kernel time.
+The current POSIX cancellable-child controller polls `waitpid` in 10 ms slices,
+which can impose an effective polling floor on very short cells. Switching to
+`ADDRESS SYSTEM` retains the same controller and adds shell dispatch.
+For tiny native-tool comparisons, keep this lifecycle explicitly labelled and
+use a matched direct-shell timing control with independent output correctness;
+the bounded RXAS diagnosis used zsh `TIMEFMT='%*E'` for that control. Do not
+interpret a ratio dominated by controller overhead as an assembler-kernel ratio.
+
+The [Level L research plan](../research/level-l/toolchain/PLAN.md#active-strategy)
+owns focused Rexx/native/LLVM comparisons and optional static RXPA delivery. Existing research source, handwritten
+RXAS and public-service fixtures remain independent controls. Their API,
+resource and ownership duties live in the
+[IR](../langtools/doc/ir-design.md) and
+[RXAS](../langtools/doc/rxas-design.md) guides. The former interpreted programme
+has one [stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach).
+
+The optional self-build and impact-replay drivers are retained in the [research toolchain](../research/level-l/toolchain/performance/README.md).
+
 `tools/run_lifecycle.crexx` is also Level B cREXX. It keeps lifecycle phases
 outside the steady-state aggregate and emits one CSV row per runtime, phase and
 sequence. The final phase is named `load_first_result` because the public CLIs

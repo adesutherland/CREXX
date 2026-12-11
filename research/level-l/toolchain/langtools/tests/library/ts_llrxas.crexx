@@ -1,0 +1,480 @@
+/* cREXX License (MIT). Independent optional RXAS target contract fixtures. */
+options levelb
+import rxfnsb
+import llrxas
+import llrxascatalog
+import llrxasinline
+
+main: procedure = .int
+  failures = 0
+  mapping = .int[]; v = .int; i = .int
+  catalog = .llrxascatalog..catalog()
+  failures = failures + check(catalog.version() = 'llrxas.catalog.v1','catalog profile')
+  failures = failures + check(catalog.fingerprint() <> '','catalog freshness identity')
+  loadop = catalog.find('load','RI'); copyop = catalog.find('icopy','RR')
+  failures = failures + check(loadop >= 0 & copyop >= 0,'canonical overload lookup')
+  failures = failures + check(catalog.find('load','RRRR') = -1 & catalog.find('inull','') = -1,'unknown/internal instructions refused')
+  failures = failures + check(catalog.kills(loadop,1) & catalog.reads(copyop,2),'canonical explicit effects')
+  failures = failures + check(catalog.writecomponents(loadop,1) = 1,'native integer component')
+  failures = failures + check(catalog.clearcomponents(loadop,1) = 192 & catalog.clearcomponents(loadop,2) = 0,'load clears reference and native payload only at destination')
+  failures = failures + check(catalog.clearcomponents(copyop,1) = 0,'typed integer copy preserves unrelated lifetime components')
+  swapop = catalog.find('swap','RR')
+  failures = failures + check(catalog.samecopyisnoop(copyop) = 1 & catalog.samecopyisnoop(loadop) = 0 & catalog.samecopyisnoop(swapop) = 0,'self-copy proof is distinct from writes and swaps')
+  stringop = catalog.find('itos','R'); floatop = catalog.find('itof','RR')
+  failures = failures + check(catalog.derivation(stringop) = 2 & catalog.derivationsource(stringop) = 0 & catalog.derivationcomponent(stringop) = 1,'integer-to-string derivation uses zero-based source and integer component')
+  failures = failures + check(catalog.derivation(floatop) = 1 & catalog.derivationsource(floatop) = 1 & catalog.derivationcomponent(floatop) = 1,'two-register conversion source remains zero-based operand one')
+  failures = failures + check(catalog.derivation(loadop) = 0 & catalog.derivationsource(loadop) = -1 & catalog.derivationcomponent(loadop) = 0,'absent derivation retains native source sentinel')
+  failures = failures + check(catalog.contextreads(stringop) = 1 & catalog.contextreads(floatop) = 0,'derivation numeric-context dependency follows native contract')
+  numericop = catalog.find('numsci','III')
+  failures = failures + check(catalog.contextwrites(numericop) = 1 & catalog.contextwrites(stringop) = 0 & catalog.contextreads(loadop) = 0,'context masks distinguish numeric setup from ordinary instructions')
+  addop = catalog.find('iadd','RRR')
+  failures = failures + check(catalog.signalstate(addop) = 1 & catalog.signalphase(addop) = 1 & catalog.signalnames(addop) = 'OVERFLOW_UNDERFLOW','checked integer addition signals before writing')
+  failures = failures + check(catalog.ignoredsuccessor(catalog.find('bctp','LR')) = 0 & catalog.ignoredsuccessor(catalog.find('inc','R')) = -1,'fused ignored-signal branch and ordinary lexical skip keep distinct continuations')
+  sayop = catalog.find('say','R')
+  failures = failures + check(catalog.signalstate(sayop) = 2,'native unknown host signal stays unknown')
+
+  inventory = .llrxas..program(2,2)
+  call inventory.record('load','r1,7')
+  failures = failures + check(inventory.contextreadmask() = 0 & inventory.contextwritemask() = 0,'plain integer body has no numeric context duty')
+  call inventory.record('getnumdgts','r1'); call inventory.record('setnumfuz','0')
+  failures = failures + check(inventory.contextreadmask() = 1 & inventory.contextwritemask() = 2,'independent DIGITS-read and FUZZ-write inventory')
+  call inventory.record('not_an_instruction','r1')
+  failures = failures + check(inventory.contextreadmask() = 512 & inventory.contextwritemask() = 512,'invalid admitted prefix cannot certify absent context')
+
+  numericvalues = .int[]; numericvalues[1] = 18; numericvalues[2] = 0; numericvalues[3] = 1; numericvalues[4] = 1; numericvalues[5] = 1
+  prepared = .llrxasinline..preparation('prepared_leaf',0,1,1,2,0,0,numericvalues)
+  target = .llrxas..program(prepared.locals(),2)
+  call target.record('prepared_leaf()','.locals=2')
+  call prepared.entry(reference target)
+  call target.record('load','r1,7')
+  call prepared.returning(reference target,'r1',1)
+  call prepared.exit(reference target)
+  result = target.finish()
+  /* Handwritten target: one literal, a COPY into captured output, final RET.
+   * The labels only name the common continuation. No numeric/cleanup entry. */
+  failures = failures + check(prepared.error() = '' & prepared.locals() = 2 & prepared.payload() = 'LP1;prepared=prepared_leaf;arity=0;result=1','neutral LP1 shape and zero-duty storage')
+  failures = failures + check(result.valid() & result.records() = 6,'handwritten scalar prepared target record extent')
+  if result.valid() & result.records() = 6 then failures = failures + check(result.text(2) = 'load r1,7' & result.text(3) = 'copy a0,r1' & result.text(4) = 'prepared_leaf_return:' & result.text(5) = 'prepared_leaf_end:' & result.text(6) = 'ret','handwritten scalar prepared target has no frame/window/context scaffolding')
+  prepared = .llrxasinline..preparation('prepared_digits',0,0,2,2,1,0,numericvalues)
+  failures = failures + check(prepared.error() = '' & prepared.locals() = 3,'DIGITS duty saves only DIGITS, not an unrelated FUZZ field')
+  numericvalues[2] = 18
+  prepared = .llrxasinline..preparation('independent_fuzz',0,0,3,2,1,0,numericvalues)
+  failures = failures + check(prepared.error() = '' & prepared.locals() = 3,'ordinary RXAS allows inherited FUZZ independently of DIGITS')
+  numericvalues[1] = 0
+  prepared = .llrxasinline..preparation('invalid_snapshot',0,0,4,2,1,0,numericvalues)
+  failures = failures + check(pos('invalid numeric snapshot',prepared.error()) > 0 & prepared.payload() = '','invalid producer snapshot exposes no prepared transport')
+  failures = failures + check(llrxasinline..descriptor('1invalid',0,0) = '','prepared carrier requires an ordinary identifier')
+  failures = failures + check(llrxasinline..preparedname('LP1;prepared=@carrier.$!;arity=0002;result=00') = '@carrier.$!','shared LP1 reader retains native symbols and decimal leading zeros')
+  failures = failures + check(llrxasinline..preparedname('LP2;prepared=opaque;arity=0;result=0') = '','unknown optional prepared version remains opaque')
+  failures = failures + check(badprepared(),'malformed recognized LP1 has no carrier identity')
+
+  target = .llrxas..program(5,4)
+  call target.record('demo()','.locals=5 .expose=sample',7)
+  call target.candidate(1); call target.candidate(2)
+  call target.candidate(3); call target.candidate(4)
+  call target.record('load','r1,1',8)
+  call target.record('icopy','r2,r1',9)
+  call target.record('say','r2',10)
+  call target.record('load','r3,3',11)
+  call target.record('icopy','r4,r3',12)
+  call target.record('.traceevent','"V" 1 "R" "I" "r" 1 12 1 0 "old" ""',12)
+  call target.record('ret','r4',13)
+  result = target.finish()
+  if result.error() <> '' then say result.error()
+  failures = failures + check(result.valid(),'physical budget checked after reuse')
+  if result.valid() then do
+    failures = failures + check(result.locals() = 4,'frame follows live scalar demand')
+    failures = failures + check(result.assigned(1) = result.assigned(3),'diagnostic-only late read does not prevent dead scalar reuse')
+    failures = failures + check(result.assigned(1) <> result.assigned(2),'same instruction endpoints interfere')
+    failures = failures + check(result.text(1) = 'demo() .locals=4 .expose=sample','header locals only rewritten')
+    failures = failures + check(result.records() = 8 & result.text(5) = 'null r1','new scalar lifetime clears stale components without retaining the stale diagnostic')
+    failures = failures + check(result.origin(5) = 11,'reset retains semantic origin')
+    do v = 0 to 4
+      mapping[v + 1] = result.assigned(v)
+    end
+    mapping[1] = 1
+    failures = failures + check(pos('fixed physical',target.validate(reference mapping,4)) > 0,'independent checker rejects a moved fixed cell')
+    mapping[1] = 0; mapping[3] = mapping[2]
+    failures = failures + check(pos('storage cells aliased',target.validate(reference mapping,4)) > 0,'independent checker rejects pinned alias corruption')
+  end
+
+  target = .llrxas..program(4,4)
+  call target.recordline('unknown_signal() .locals=4')
+  call target.candidate(1); call target.candidate(2); call target.candidate(3)
+  call target.recordline('load r1,1'); call target.recordline('load r2,2')
+  call target.recordline('iadd r3,r1,r2'); call target.recordline('ret r3')
+  result = target.finish()
+  failures = failures + check(result.valid(),'unknown-signal conservative program remains executable')
+  if result.valid() then failures = failures + check(result.assigned(1) <> result.assigned(2) & result.assigned(2) <> result.assigned(3),'unknown-signal operands retain distinct storage')
+
+  target = .llrxas..program(8,8)
+  call target.recordline('window_test() .locals=8')
+  call target.candidate(1); call target.candidate(2)
+  call target.recordline('load r1,4'); call target.recordline('say r1')
+  call target.recordline('load r2,5'); call target.recordline('say r2')
+  call target.window(5,3)
+  call target.recordline('load r5,1'); call target.recordline('copy r6,r2')
+  call target.recordline('settp r6,768'); call target.recordline('call r0,callee(),r5')
+  call target.recordline('null r6'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'count/argument call window accepted')
+  if result.valid() then do
+    failures = failures + check(result.assigned(6) = result.assigned(5) + 1 & result.assigned(7) = result.assigned(5) + 2,'whole call suffix remains contiguous')
+    do v = 0 to 7
+      mapping[v + 1] = result.assigned(v)
+    end
+    mapping[7] = mapping[6]
+    failures = failures + check(pos('window is not contiguous',target.validate(reference mapping,result.locals())) > 0,'independent checker rejects call window corruption')
+  end
+
+  target = .llrxas..program(4,4)
+  call target.recordline('trace_test() .locals=4')
+  call target.recordline('load r3,1',31)
+  call target.record('.traceevent','"L" 1 "R" "O" "o" 3 31 2 1 "r3,quoted" ""',31)
+  call target.recordline('say r3'); call target.recordline('ret')
+  result = target.finish(0)
+  failures = failures + check(result.valid(),'identity TRACE metadata admitted')
+  if result.valid() then do
+    expected = '"L" 1 "R" "O" "o" ' || result.assigned(3) || ' 31 2 1 "r3,quoted" ""'
+    failures = failures + check(result.assigned(3) = 3 & result.text(3) = '.traceevent ' || expected & result.origin(3) = 31,'finish(0) preserves authored TRACE location, quoted bytes and origin')
+  end
+
+  target = .llrxas..program(4,4)
+  call target.recordline('loop_test() .locals=4')
+  call target.candidate(1); call target.candidate(2)
+  call target.recordline('again:'); call target.recordline('load r1,1')
+  call target.recordline('icopy r2,r1'); call target.recordline('brt again,r2')
+  call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'backedge conservative profile')
+  if result.valid() then failures = failures + check(result.assigned(1) <> result.assigned(2),'loop storage remains distinct')
+
+  target = .llrxas..program(1,1,8192)
+  call target.recordline('dense_targets() .locals=1')
+  do i = 1 to 128
+    call target.record('br','dense128')
+  end
+  do i = 1 to 128
+    call target.record('dense' || i || ':')
+  end
+  call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'dense forward targets fit bounded indexed work')
+  if result.valid() then failures = failures + check(result.records() = 258,'indexed lookup preserves selected records')
+
+  target = .llrxas..program(5,5)
+  call target.recordline('first_target() .locals=5')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('again:'); call target.recordline('load r1,1')
+  call target.recordline('icopy r2,r1'); call target.recordline('br again')
+  call target.recordline('again:'); call target.recordline('load r3,3')
+  call target.recordline('icopy r4,r3'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'duplicate label refuses atomically')
+  failures = failures + check(result.error() = 'LL_RXAS_RECORD: duplicate label definition','duplicate label retains record error identity')
+
+  target = .llrxas..program(5,5)
+  call target.recordline('case_target() .locals=5')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('Again:'); call target.recordline('load r1,1')
+  call target.recordline('icopy r2,r1'); call target.recordline('br aGaIn')
+  call target.recordline('Other:'); call target.recordline('load r3,3')
+  call target.recordline('icopy r4,r3'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'ASCII case variants resolve to one label')
+  if result.valid() then do
+    failures = failures + check(result.assigned(1) <> result.assigned(3),'mixed-case backedge keeps overlapping storage distinct')
+    failures = failures + check(result.text(2) = 'Again:' & result.text(5) = 'br aGaIn','label identity preserves authored rendering')
+  end
+
+  target = .llrxas..program(1,1)
+  call target.recordline('folded_duplicate() .locals=1')
+  call target.recordline('Again:'); call target.recordline('again:'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'case-folded duplicate label refuses atomically')
+
+  target = .llrxas..program(1,1)
+  call target.recordline('missing_target() .locals=1')
+  call target.recordline('br absent')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'unresolved target refusal is atomic')
+  failures = failures + check(result.error() = 'LL_RXAS_RECORD: unresolved branch target','missing target retains record error identity')
+
+  /* Construction fits exactly; finalization has no work left for its index. */
+  target = .llrxas..program(1,1,38)
+  call target.recordline('fuel_branch() .locals=1')
+  call target.recordline('br later'); call target.recordline('later:')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'finish-time work refusal is atomic')
+  failures = failures + check(result.error() = 'LL_RXAS_LIMIT: target.work budget','finish-time work refusal is not replaced by missing target')
+
+  target = .llrxas..program(1,1,37)
+  call target.recordline('fuel_branch() .locals=1')
+  call target.recordline('br later'); call target.recordline('later:')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'admission work refusal is atomic with pending branch')
+  failures = failures + check(result.error() = 'LL_RXAS_LIMIT: target.work budget','pending branch cannot replace admission work error')
+
+  target = .llrxas..program(4,4)
+  call target.recordline('forward_entry() .locals=4')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('load r1,1'); call target.recordline('icopy r2,r1')
+  call target.recordline('br skip_definition'); call target.recordline('load r3,3')
+  call target.recordline('skip_definition:'); call target.recordline('icopy r2,r3')
+  call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'forward-entry conservative profile')
+  if result.valid() then failures = failures + check(result.assigned(1) <> result.assigned(3),'bypassed first definition cannot expose stale reused storage')
+
+  target = .llrxas..program(3,3)
+  call target.recordline('identity_test() .locals=3')
+  call target.recordline('load 2,1'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'numeric indirect addressing admitted conservatively')
+  if result.valid() then failures = failures + check(result.assigned(2) = 2 & result.locals() = 3,'numeric addressing exact identity fallback')
+
+  target = .llrxas..program(3,2)
+  call target.recordline('fixed_test() .locals=3'); call target.fixed(2)
+  call target.recordline('load r2,1'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'physical budget refusal is atomic')
+  failures = failures + check(left(result.error(),14) = 'LL_RXAS_LIMIT:','physical budget has a resource-limit identity')
+  target = .llrxas..program(3,3,1)
+  call target.recordline('fuel_test() .locals=3'); result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'work refusal is atomic')
+  target = .llrxas..program(3,3)
+  call target.recordline('invalid_test() .locals=3'); call target.recordline('not_an_instruction r1')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'unclassified instruction never publishes output')
+  target = .llrxas..program(3,3)
+  call target.fixed(-1); result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'invalid fixed identity is refused before array mutation')
+  failures = failures + typedchecks()
+  target = .llrxas..program(3,3)
+  call target.candidate(1); call target.candidate(2)
+  call target.recordline('metadata_test() .locals=3')
+  call target.recordline('.meta "x"="b" ".int" r2')
+  call target.recordline('load r1,1'); call target.recordline('load r2,2'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'unproved text META keeps executable identity')
+  if result.valid() then failures = failures + check(result.locals() = 3 & result.assigned(2) = 2,'unparsed META binding cannot authorize reuse or relocation')
+  target = .llrxas..program(3,3)
+  call target.recordline('native_trace() .locals=3')
+  call target.recordline('load r2,1')
+  call target.record('.traceevent','"V" 1 "R" "I" "r" 2 1 1 0 "x" ""')
+  call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'native r-bank TRACE input remains admitted')
+  if result.valid() then failures = failures + check(result.records() = 3 & result.text(3) = 'ret','optional placement omits diagnostic register values')
+  target = .llrxas..program(3,2)
+  call target.candidate(1); call target.candidate(2)
+  call target.recordline('opaque_trace() .locals=3')
+  call target.recordline('load r1,1'); call target.recordline('load r2,2')
+  call target.record('.traceevent','"V" 1 "?" "I" "r" 2 1 1 0 "x" ""')
+  call target.record('.traceevent','"V" 1 ' || "'R'" || ' "I" "r" 2 1 1 0 "x" ""')
+  call target.record('.traceevent','"V" 1 82 "I" "r" 2 1 1 0 "x" ""')
+  call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'alternate text TRACE source spellings add no allocation veto')
+  if result.valid() then failures = failures + check(result.locals() = 2 & result.assigned(1) = result.assigned(2) & result.records() = 5 & result.text(5) = 'ret','optional text placement omits every diagnostic event without source-token reinterpretation')
+  target = .llrxas..program(3,3)
+  call target.record('.traceevent','"V" 1 "R" "I" "r" 3 1 1 0 "x" ""')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0 & result.error() = 'LL_RXAS_RECORD: local outside virtual frame','TRACE input bounds are checked before optional omission')
+  if failures = 0 then say 'RXAS target checks passed'
+  say 'failures=' || failures
+  return failures
+
+/** Fixture notation becomes typed vectors before entering the shared owner. */
+ids: procedure = .int[]
+  arg text = .string
+  values = .int[]
+  do i = 1 to words(text); values[i] = word(text,i) as .int; end
+  return values
+putrow: procedure = .void
+  arg expose target = .llrxas..assignment, ordinal = .int, refsText = '', readsText = '', writesText = '', killsText = '', observationsText = '', origin = 0
+  refs = ids(refsText); reads = ids(readsText); writes = ids(writesText); kills = ids(killsText); observations = ids(observationsText)
+  call target.row(ordinal,reference refs,reference reads,reference writes,reference kills,reference observations,origin)
+  return
+disjoint: procedure = .llrxas..assignment
+  records = ids('10 20 30 40 50')
+  target = .llrxas..assignment(4,reference records,4)
+  call target.candidate(0); call target.candidate(1)
+  call putrow(target,1,'0','','0','0','',101)
+  call putrow(target,2,'0 2','0','2','2')
+  call putrow(target,3,'1','','1','1','',303)
+  call putrow(target,4,'1 3','1','3','3')
+  call putrow(target,5,'2 3','2 3','','','2 3')
+  return target
+typedchecks: procedure = .int
+  failures = 0; i = .int
+  mapping = .int[]; shortmap = .int[]; resets = .object[]; reset = .llrxas..typedreset
+  binding = .llrxas..assignmentresult
+  records = ids('11 12'); target = .llrxas..assignment(15,reference records,15)
+  do i = 0 to 14; call target.retain(i,0); end
+  call putrow(target,1,'0 8','','0 8','0 8')
+  call putrow(target,2,'8 14','8','14','14','8')
+  dense = target.finish('dense')
+  failures = failures + check(dense.valid(),'typed sparse unique placement')
+  if dense.valid() then do
+    failures = failures + check(dense.locals() = 3 & dense.assigned(0) <> dense.assigned(8) & dense.assigned(8) <> dense.assigned(14),'complete sparse refs compact to three distinct cells')
+    failures = failures + check(dense.assigned(1) = -1 & dense.resets() = 0,'proven absent declarations disappear without resets')
+    do i = 0 to 14; mapping[i + 1] = dense.assigned(i); end
+    mapping[9] = -1
+    failures = failures + check(pos('physical cell',target.validate(reference mapping,3,reference resets)) > 0,'independent checker rejects absence of a referenced cell')
+  end
+
+  target = disjoint(); reused = target.finish()
+  failures = failures + check(reused.valid(),'typed disjoint scalar reuse')
+  if reused.valid() then do
+    failures = failures + check(reused.locals() = 3 & reused.assigned(0) = reused.assigned(1),'private peak one plus two retained outputs needs three cells')
+    failures = failures + check(reused.assigned(2) <> reused.assigned(3) & reused.assigned(2) <> reused.assigned(0),'retained outputs preserve distinct storage')
+    failures = failures + check(reused.resets() = 1,'one new whole-cell lifetime needs one reset')
+    if reused.resets() = 1 then do
+      reset = reused.reset(1)
+      failures = failures + check(reset.virtual() = 1 & reset.physical() = reused.assigned(1) & reset.recordid() = 30 & reset.origin() = 303,'reset is ordered before the second arrival with its own origin')
+      /* A new map preserves the exact cardinality independently of dense15. */
+      shortmap = ids('0 0 0 0')
+      do i = 0 to 3; shortmap[i + 1] = reused.assigned(i); end
+      call objectarraydrop resets
+      failures = failures + check(pos('missing reset',target.validate(reference shortmap,3,reference resets)) > 0,'sharing without reset is rejected independently')
+      resets[1] = .llrxas..typedreset(1,reused.assigned(1),40,303) as .object
+      failures = failures + check(pos('reset order',target.validate(reference shortmap,3,reference resets)) > 0,'late reset is rejected independently')
+      resets[1] = .llrxas..typedreset(1,reused.assigned(1),30,999) as .object
+      failures = failures + check(pos('reset order',target.validate(reference shortmap,3,reference resets)) > 0,'wrong reset provenance is rejected independently')
+      resets[1] = reset as .object
+      failures = failures + check(target.validate(reference shortmap,3,reference resets) = '','independent reconstruction accepts the complete reset plan')
+    end
+  end
+  target = disjoint(); call target.pin(1); pinned = target.finish()
+  failures = failures + check(pinned.valid(),'live identity/status/release premise may pin a candidate')
+  if pinned.valid() then failures = failures + check(pinned.assigned(0) <> pinned.assigned(1),'pin prevents sharing without preserving authored indices')
+
+  records = ids('1 2 3'); target = .llrxas..assignment(2,reference records,2)
+  call target.candidate(0); call target.candidate(1)
+  call putrow(target,1,'0','','0','0')
+  call putrow(target,2,'1','','1','1')
+  call putrow(target,3,'0 1','0 1','','','0 1')
+  overlap = target.finish()
+  failures = failures + check(overlap.valid(),'overlapping typed snapshot remains assignable')
+  if overlap.valid() then do
+    failures = failures + check(overlap.assigned(0) <> overlap.assigned(1),'simultaneous snapshot observations interfere')
+    shortmap = ids('0 0'); call objectarraydrop resets
+    failures = failures + check(pos('interfering scalar',target.validate(reference shortmap,1,reference resets)) > 0,'forced overlap is rejected by source reconstruction')
+  end
+
+  /* Independent binding oracle: [1,2] and [3,4] each arrive with a complete
+   * active-view definition, so both use physical 0 without a whole-value NULL. */
+  records = ids('10 20 30 40'); target = .llrxas..assignment(2,reference records,2)
+  call target.candidate(0,'binding'); call target.candidate(1,'binding')
+  call putrow(target,1,'0','','0','0','',101)
+  call putrow(target,2,'0','0')
+  call putrow(target,3,'1','','1','1','',303)
+  call putrow(target,4,'1','1')
+  binding = target.finish(); shortmap = ids('0 0'); call objectarraydrop resets
+  failures = failures + check(binding.valid(),'typed disjoint binding reuse')
+  if binding.valid() then failures = failures + check(binding.locals() = 1 & binding.assigned(0) = 0 & binding.assigned(1) = 0 & binding.resets() = 0,'full-view binding arrivals share the handwritten one-cell map without resets')
+  failures = failures + check(target.validate(reference shortmap,1,reference resets) = '','independent checker accepts the handwritten binding map with no NULL reset')
+  resets[1] = .llrxas..typedreset(1,0,30,303) as .object
+  failures = failures + check(pos('unexpected reset',target.validate(reference shortmap,1,reference resets)) > 0,'binding reuse rejects an unnecessary scalar NULL reset')
+
+  /* Joint observation keeps both active views live; the handwritten shared
+   * map is invalid even though both arrivals separately define their views. */
+  records = ids('1 2 3'); target = .llrxas..assignment(2,reference records,2)
+  call target.candidate(0,'binding'); call target.candidate(1,'binding')
+  call putrow(target,1,'0','','0','0')
+  call putrow(target,2,'1','','1','1')
+  call putrow(target,3,'0 1','0 1','','','0 1')
+  binding = target.finish(); call objectarraydrop resets
+  failures = failures + check(binding.valid(),'overlapping binding views remain assignable')
+  if binding.valid() then failures = failures + check(binding.locals() = 2 & binding.assigned(0) <> binding.assigned(1) & binding.resets() = 0,'overlapping binding views require distinct physical cells')
+  failures = failures + check(pos('interfering',target.validate(reference shortmap,1,reference resets)) > 0,'checker rejects the handwritten shared map for overlapping bindings')
+
+  /* A later definition cannot repair an incoming-view read at the lifetime's
+   * first row. Disjoint intervals alone do not license binding reuse. */
+  records = ids('10 20 30 40'); target = .llrxas..assignment(2,reference records,2)
+  call target.candidate(0,'binding'); call target.candidate(1,'binding')
+  call putrow(target,1,'0','','0','0')
+  call putrow(target,2,'0','0')
+  call putrow(target,3,'1','1')
+  call putrow(target,4,'1','','1','1')
+  binding = target.finish()
+  failures = failures + check(binding.valid(),'incoming binding read remains assignable distinctly')
+  if binding.valid() then failures = failures + check(binding.locals() = 2 & binding.assigned(0) <> binding.assigned(1) & binding.resets() = 0,'read before full-view arrival prevents binding reuse')
+  failures = failures + check(pos('distinct storage',target.validate(reference shortmap,1,reference resets)) > 0,'checker rejects sharing when binding arrival reads the old view')
+
+  /* Scalar and binding lifetimes have different arrival/retirement duties.
+   * Their disjoint intervals still require the handwritten distinct map. */
+  records = ids('10 20 30 40'); target = .llrxas..assignment(2,reference records,2)
+  call target.candidate(0); call target.candidate(1,'binding')
+  call putrow(target,1,'0','','0','0')
+  call putrow(target,2,'0','0')
+  call putrow(target,3,'1','','1','1')
+  call putrow(target,4,'1','1')
+  binding = target.finish()
+  failures = failures + check(binding.valid(),'mixed scalar and binding lifetimes remain assignable distinctly')
+  if binding.valid() then failures = failures + check(binding.locals() = 2 & binding.assigned(0) <> binding.assigned(1) & binding.resets() = 0,'mixed scalar and binding candidates never share a physical cell')
+  failures = failures + check(pos('incompatible scalar/binding',target.validate(reference shortmap,1,reference resets)) > 0,'checker independently rejects forced scalar/binding sharing')
+
+  records = ids('4'); target = .llrxas..assignment(8,reference records,8)
+  do i = 0 to 7; call target.retain(i,0); end
+  call target.window(5,3)
+  call putrow(target,1,'5 6 7','5 6 7')
+  windowed = target.finish('dense')
+  failures = failures + check(windowed.valid(),'typed exact window placement')
+  if windowed.valid() then failures = failures + check(windowed.locals() = 3 & windowed.assigned(6) = windowed.assigned(5) + 1 & windowed.assigned(7) = windowed.assigned(5) + 2,'window moves as a complete contiguous group without fixing original indices')
+  records = ids('1'); target = .llrxas..assignment(6,reference records,6)
+  call target.fixed(1); call target.fixed(4); call target.window(2,2)
+  call putrow(target,1,'0 1 2 3 4 5','','0 1 2 3 4 5','0 1 2 3 4 5')
+  grouped = target.finish('dense')
+  failures = failures + check(grouped.valid(),'window placement is not fragmented by earlier scalar placement')
+  if grouped.valid() then failures = failures + check(grouped.locals() = 6 & grouped.assigned(1) = 1 & grouped.assigned(4) = 4 & grouped.assigned(3) = grouped.assigned(2) + 1,'fixed holes and a contiguous group fit the original six-cell budget')
+
+  target = disjoint(); call target.boundary(4); bounded = target.finish()
+  failures = failures + check(bounded.valid(),'declared boundary is retained')
+  if bounded.valid() then failures = failures + check(bounded.assigned(0) <> bounded.assigned(1),'cross-boundary lifetime cannot acquire scalar sharing')
+  target = disjoint(); call target.protect(3,3); protected = target.finish()
+  failures = failures + check(protected.valid(),'protected interval is retained')
+  if protected.valid() then failures = failures + check(protected.assigned(0) <> protected.assigned(1),'protected lifetime cannot acquire scalar sharing')
+  records = ids('1'); empty = .int[]
+  target = .llrxas..assignment(0,reference records,0)
+  call putrow(target,1)
+  zero = target.finish('dense')
+  failures = failures + check(zero.valid() & zero.locals() = 0 & zero.resets() = 0,'typed zero-local module is valid')
+  target = .llrxas..assignment(1,reference records,1)
+  missing = target.finish()
+  failures = failures + check(missing.valid() = 0 & missing.resets() = 0 & pos('missing declared row',missing.error()) > 0,'missing row publishes no allocation')
+  target = .llrxas..assignment(1,reference records,1)
+  call putrow(target,1,'0 0')
+  duplicate = target.finish()
+  failures = failures + check(duplicate.valid() = 0 & pos('duplicate vector',duplicate.error()) > 0,'duplicate typed refs are not silently discarded')
+  target = .llrxas..assignment(1,reference records,1,1000,1)
+  limited = target.finish()
+  failures = failures + check(limited.valid() = 0 & limited.resets() = 0 & pos('LIMIT',limited.error()) > 0,'constructor byte preflight is atomic')
+  target = .llrxas..assignment(1,reference records,1,1)
+  limited = target.finish()
+  failures = failures + check(limited.valid() = 0 & limited.resets() = 0,'constructor work preflight is atomic')
+  records = ids('20 10'); target = .llrxas..assignment(0,reference records,0)
+  call putrow(target,1); call putrow(target,2)
+  unordered = target.finish('dense')
+  failures = failures + check(unordered.valid(),'stable record IDs need not be numerically ordered')
+  records = ids('20 20'); target = .llrxas..assignment(0,reference records,0)
+  duplicate = target.finish('dense')
+  failures = failures + check(duplicate.valid() = 0 & pos('duplicate record ID',duplicate.error()) > 0,'record ID uniqueness is checked before owned publication')
+  failures = failures + check(dense.valid() & dense.locals() = 3,'later failed requests preserve an earlier owned allocation')
+  return failures
+
+/** A malformed known version must fail rather than grant a partial identity. */
+badprepared: procedure = .int
+  do
+    ignored = llrxasinline..preparedname('LP1;prepared=carrier;arity=65536;result=0')
+  on signal as problem
+    return pos('LL_RXAS_INLINE:',problem.message()) > 0
+  end
+  return 0
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL ' || message
+  return 1

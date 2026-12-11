@@ -50,9 +50,9 @@ ADDINTERFACE("rxpa_callmethod.callback");
 ADDMETHOD("rxpa_callmethod.callback", "on_value", ".int", "value=.int");
 ADDMETHOD("rxpa_callmethod.callback", "fail", ".int", "value=.int");
 ADDPROC(invoke, "rxpa_callmethod.invoke", "b", ".int",
-        "receiver=.callback,value=.int");
+        "expose receiver=.callback,value=.int");
 ADDPROC(invoke_failure, "rxpa_callmethod.invoke_failure", "b", ".int",
-        "receiver=.callback,value=.int");
+        "expose receiver=.callback,value=.int");
 ADDPROC(invoke_failure_replaced, "rxpa_callmethod.invoke_failure_replaced", "b", ".int",
-        "receiver=.callback,value=.int");
+        "expose receiver=.callback,value=.int");
 ENDLOADFUNCS

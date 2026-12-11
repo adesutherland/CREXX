@@ -1,0 +1,70 @@
+/* cREXX License (MIT). Independent bank-relative and packed-window controls. */
+options levelb
+import rxfnsb
+import llir
+import lltarget
+import lltargettransfer
+import lltargetremap
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+
+main: procedure = .int
+  failures = 0; fields = .object[]; value = .lltarget..operand
+  source = .lltarget..module; ignored = .int
+  draft = .lltarget..draft('bank.layout','fixture:bank.layout',1)
+  at = draft.synthetic('argument bank does not move when the local extent grows')
+  body = draft.procedure('main',2,at)
+  fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(1) as .object
+  loaded = body.emit('load',fields,at)
+  fields[1] = body.reg('r',1) as .object; fields[2] = body.reg('r',0) as .object; fields[3] = .lltarget..operand.integer(0) as .object
+  selected = body.emit('linkarg',fields,at)
+  fields[1] = body.reg('r',1) as .object; fields[2] = .lltarget..operand.procedure('leaf') as .object; fields[3] = body.reg('r',0) as .object
+  called = body.emit('call',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = body.emit('ret',fields,at)
+  leaf = draft.procedure('leaf',0,at); ignored = leaf.emit('ret',fields,at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'independent source validates')
+  if source.valid() = 0 then do; say source.error(); return 1; end
+  profile = .lltargettransfer..profile(reference source)
+  failures = failures + check(profile.status() = 'ok','canonical profile is sealed')
+  candidate = .lltarget..draft(source.name(),source.artifact(),source.globals())
+  targetat = candidate.synthetic('one owned prefix and one borrowed suffix')
+  target = candidate.procedure('main',4,targetat)
+  fields = .object[]; fields[1] = target.reg('r',3) as .object; fields[2] = .lltarget..operand.string('self' as .binary) as .object; fields[3] = .lltarget..operand.integer(0) as .object
+  ignored = target.record('.inlinedprivate',fields,targetat)
+  map = .lltargetremap..mapping(reference source,reference target)
+  ignored = map.useprofile(reference profile)
+  failures = failures + check(map.banks(source.procedureid('main'),1,1),'exact bank layout validates')
+  ignored = map.procedure('leaf','leaf')
+  ignored = map.origin(source.at(loaded).origin(),targetat)
+  result = map.rewrite(loaded)
+  failures = failures + check(result.status() = 'ok','ordinary explicit register mapping stays checked')
+  if result.status() = 'ok' then do
+    fields = result.fields(); value = fields[1] as .lltarget..operand
+    failures = failures + check(value.bank() = 'r' & value.index() = 1,'old r0 follows owned prefix')
+  end
+  result = map.rewrite(selected)
+  failures = failures + check(result.status() = 'ok','dynamic argument selector retains bank-relative meaning')
+  if result.status() = 'ok' then do
+    fields = result.fields(); value = fields[1] as .lltarget..operand
+    failures = failures + check(value.bank() = 'r' & value.index() = 2,'selector destination follows prefix')
+    value = fields[2] as .lltarget..operand
+    failures = failures + check(value.bank() = 'r' & value.index() = 1,'selector index value follows prefix')
+  end
+  result = map.rewrite(called)
+  failures = failures + check(result.status() = 'keep' & result.message() = 'remap.implicit.window.unproved','bank map grants no packed CALL window proof')
+  invalid = .lltargetremap..mapping(reference source,reference target)
+  ignored = invalid.useprofile(reference profile)
+  failures = failures + check(invalid.banks(source.procedureid('main'),1,2) = 0 & invalid.status() = 'invalid','wrong local extent cannot authorize a map')
+  conflicting = .lltargetremap..mapping(reference source,reference target)
+  ignored = conflicting.useprofile(reference profile)
+  failures = failures + check(conflicting.banks(source.procedureid('main'),1,1),'second valid layout is independent')
+  input = source.at(loaded); ignored = conflicting.bind(input.operand(1),target.reg('r',0))
+  failures = failures + check(conflicting.status() = 'invalid','explicit binding cannot contradict checked bank shift')
+  say 'TARGET_BANK_REMAP|failures=' || failures
+  return failures

@@ -1,0 +1,38 @@
+* Independent handwritten target, not captured generated output.
+* Private zero is skipped by BLE. Positive selector 1 names original r3;
+* only the remaining argument tail uses LINKARG with the composed -2 offset.
+* Register/label/frame alpha-renaming and equivalent scheduling are allowed.
+.globals=0
+main() .locals=6 .entry=program-default
+icopy r2,a0
+bgt affine_prefix.done,r2,1
+null r3
+load r3,7
+.inlineframe 1 0 "inliner2-affine-prefix.rxas" "affine_prefix_last" 0
+inline.begin:
+null r0
+icopy r4,r2
+ble inline.done,r4,0
+beq inline.first,r4,1
+linkarg r5,r4,-2
+br inline.selected
+inline.first:
+link r5,r3
+inline.selected:
+icopy r0,r5
+unlink r5
+inline.done:
+inline.end:
+.inlinemap inline.begin,inline.end,1
+itos r0
+say r0
+affine_prefix.done:
+ret 0
+
+affine_prefix_last() .locals=2
+null r1
+ble affine_prefix_last.done,a0,0
+linkarg r0,a0,0
+icopy r1,r0
+affine_prefix_last.done:
+ret r1

@@ -101,6 +101,7 @@ int rxasinbf(Assembler_Context *scanner) {
     scanner->line = 1;
     scanner->token_head = 0;
     scanner->token_tail = 0;
+    scanner->synth_token_head = 0;
     scanner->token_counter = 0;
     scanner->error_tail = 0;
     scanner->severity = 0;
@@ -158,6 +159,8 @@ int rxasinbf(Assembler_Context *scanner) {
     scanner->extern_regs = 0;
     scanner->current_proc_name = 0;
     scanner->last_label_token = 0;
+    scanner->next_line_step_id = 0;
+    scanner->last_line_file = 0;
     scanner->proc_head = -1;
     scanner->proc_tail = -1;
     scanner->expose_head = -1;
@@ -308,7 +311,7 @@ int rxasoutf(Assembler_Context *scanner) {
         module.instructions = pgm->binary;
         module.constant = pgm->const_pool;
         if (write_module(&module,outFile) != 0) {
-            fprintf(stderr, "Can't write RXBIN 007 output %s: %s\n",
+            fprintf(stderr, "Can't write RXBIN 008 output %s: %s\n",
                     effective_output_file_name,
                     rxbin_last_error() ? rxbin_last_error() : "unknown RXBIN error");
             fclose(outFile);

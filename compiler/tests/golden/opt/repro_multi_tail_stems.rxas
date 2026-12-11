@@ -14,8 +14,7 @@ main() .locals=6
    .traceevent "A" 6 "R" "I" "r" 4 1 1 0 "errors" ""
    .srcstep 2 2 17 "repro_multi_tail_stems.crexx" 5 1 13 "root = .stem()"
    .meta "repro_multi_tail_stems.main.root"="b" ".stem" r1
-   load r3,0
-   call r1,§rxfnsb.stem.§factory(),r3
+   call r1,§rxfnsb.stem.§factory()
    .traceevent "F" 4 "R" "O" "r" 1 2 2 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 1 2 2 0 "root" ""
    .srcstep 3 3 33 "repro_multi_tail_stems.crexx" 7 1 27 "root.tail1.tail2 = \"Jenny\""

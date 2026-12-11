@@ -1,0 +1,17 @@
+/* Synthetic PoC-1 Fixture (b): Balanced structured SIGNAL_BLOCK (Subcase B, mask == 0) */
+.globals=0
+
+structured_parse() .locals=4 .expose=poc.structured_parse
+   .meta "poc.structured_parse"="b" ".int" structured_parse() "text=.string,fallback=.int"
+   numsci 18,1,1
+   sigpush "CONVERSION_ERROR"
+   sigcatch on_conv,r2,"CONVERSION_ERROR"
+   null r2
+   scopy r0,a1
+   stoi r0
+   sigpop "CONVERSION_ERROR"
+   ret r0
+on_conv:
+   sigpop "CONVERSION_ERROR"
+   icopy r1,a2
+   ret r1

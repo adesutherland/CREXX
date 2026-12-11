@@ -14,7 +14,7 @@ main() .locals=6
    .meta "test_array_dump.main.a"="b" ".int[5]" r1
    null r1
    setattrs r1,5
-   linkattr1 r2,r1,1
+   attrlink r2,r1,1
    load r3,42
    icopy r2,r3
    unlink r2
@@ -28,7 +28,7 @@ l31dostart:
    concat r4,"a (.int[5])[",r0
    concat r4,r4,"] = "
    setattrs r1,5
-   linkattr1 r5,r1,r0
+   attrlink r5,r1,r0
    itos r5
    concat r4,r4,r5
    unlink r5

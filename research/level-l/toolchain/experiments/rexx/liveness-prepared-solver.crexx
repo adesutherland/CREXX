@@ -1,0 +1,106 @@
+/* cREXX License (MIT). Private prepared-input projected-live control.
+ * Only this diagnostic overlay calls these helpers. Production llirgraph owns
+ * the solver. Each timed iteration owns and retires one fresh result; its
+ * checked entry, borrowing, resource checks, scalar receipt and cleanup remain
+ * inside the outer batch clock. Input capture and complete oracles stay outside.
+ */
+options levelb
+namespace livenessprepared expose run check report
+import rxfnsb
+import llirgraph
+
+solverstate: initialiser expose _solver_ready _solver_iterations _solver_work _solver_bytes _solver_digest _solver_firstwork _solver_firstbytes _solver_firstsample _solver_pending _solver_rows
+  _solver_ready = .int[]; _solver_iterations = .int[]; _solver_work = .int[]; _solver_bytes = .int[]; _solver_digest = .int[]
+  _solver_firstwork = .int[]; _solver_firstbytes = .int[]; _solver_firstsample = .int[]
+  _solver_pending = .string[]; _solver_rows = .string[]
+  do site = 12 to 15; _solver_ready[site] = 0; end
+  return
+
+/* No result VALUE is returned. Explicit retirement precedes return even when
+ * a receipt refuses; frame cleanup also retains ordinary signal unwinding. */
+closed: procedure = .int
+  arg owner = reference .llirgraph..index, access = reference .llirgraph..access, worklimit = .int, bytelimit = .int, ordinal = .int, expose work = .int, expose bytes = .int, expose sample = .int
+  index = dereference owner
+  fresh = index.accessliveness(access,worklimit,bytelimit)
+  call fresh.run()
+  accepted = fresh.livenesssolverreceipt(ordinal,work,bytes,sample)
+  fresh = .llirgraph..live
+  return accepted
+
+/* Full fresh-result qualification is deliberately outside the timed batch.
+ * The raw record uses the existing live capture schema, including every IN/OUT
+ * byte and status/limit/fee/observer field. It requests no analysis proof. */
+qualified: procedure = .int
+  arg owner = reference .llirgraph..index, access = reference .llirgraph..access, worklimit = .int, bytelimit = .int, expose expected = .binary, expose work = .int, expose bytes = .int, expose sample = .int
+  index = dereference owner
+  fresh = index.accessliveness(access,worklimit,bytelimit)
+  call fresh.run()
+  accepted = fresh.livenesssolverreceipt(1,work,bytes,sample)
+  actual = fresh.livenesssolverstate()
+  fresh = .llirgraph..live
+  return accepted & bincompare(actual,expected) = 0
+
+run: procedure = .void expose _solver_ready _solver_iterations _solver_work _solver_bytes _solver_digest _solver_firstwork _solver_firstbytes _solver_firstsample _solver_pending _solver_rows
+  arg owner = reference .llirgraph..index, access = reference .llirgraph..access, original = reference .llirgraph..live, worklimit = .int, bytelimit = .int, site = .int, scope = .string
+  if site < 12 | site > 15 then do; assembler signal 'ERROR','prepared solver site outside captured liveness'; return; end
+  if _solver_ready[site] then do; assembler signal 'ERROR','prepared solver site repeated'; return; end
+  setting = getenv('CREXX_LIVENESS_SOLVER_ITERATIONS'); iterations = 128
+  if setting <> '' then do
+    if length(setting) > 4 | datatype(setting,'W') = 0 then do; assembler signal 'ERROR','prepared solver iterations need 1..4096'; return; end
+    iterations = setting as .int
+  end
+  if iterations < 1 | iterations > 4096 then do; assembler signal 'ERROR','prepared solver iterations need 1..4096'; return; end
+  work = .int; bytes = .int; sample = .int; accepted = .int; iteration = .int
+  result = dereference original; expected = result.livenesssolverstate()
+  frequency = time('TS') as .int
+  /* LPREP first begin */
+  accepted = qualified(owner,access,worklimit,bytelimit,expected,work,bytes,sample)
+  /* LPREP first end */
+  if accepted = 0 then do; assembler signal 'ERROR','prepared solver fresh full-state qualification failed'; return; end
+  _solver_firstwork[site] = work; _solver_firstbytes[site] = bytes; _solver_firstsample[site] = sample
+  totalwork = 0; totalbytes = 0; digest = 0; accepted = 1
+  /* LPREP repeat begin */
+  wallstarted = time('US') as .int
+  started = time('T') as .int
+  do iteration = 1 to iterations
+    if closed(owner,access,worklimit,bytelimit,iteration,work,bytes,sample) = 0 then do; accepted = 0; leave; end
+    totalwork = totalwork + work; totalbytes = totalbytes + bytes
+    digest = (131 * digest + sample + 1) % 1000000007
+  end
+  batchticks = (time('T') as .int) - started
+  batchwall = (time('US') as .int) - wallstarted
+  if batchwall < 0 then batchwall = batchwall + 86400000000
+  /* LPREP repeat end */
+  if accepted = 0 then do; assembler signal 'ERROR','prepared solver repeated owner refused'; return; end
+  if qualified(owner,access,worklimit,bytelimit,expected,work,bytes,sample) = 0 then do; assembler signal 'ERROR','prepared solver post-batch full-state qualification failed'; return; end
+  _solver_iterations[site] = iterations; _solver_work[site] = totalwork; _solver_bytes[site] = totalbytes; _solver_digest[site] = digest
+  _solver_pending[site] = 'LIVENESS_PREPARED|site=' || site || '|scope=' || scope || '|algorithm=trusted-traversal|iterations=' || iterations || '|input=ready-reused|batch.ticks=' || batchticks || '|batch.wall.us=' || batchwall || '|clock.frequency=' || frequency || '|warmup.work=' || _solver_firstwork[site] || '|warmup.bytes=' || _solver_firstbytes[site] || '|warmup.sample=' || _solver_firstsample[site] || '|work.sum=' || totalwork || '|bytes.sum=' || totalbytes || '|digest=' || digest
+  _solver_ready[site] = 1
+  return
+
+/* The untouched consumer result is also the repeated scalar-receipt oracle.
+ * Prepared-input immutability is checked against the frozen packet pair. */
+check: procedure = .void expose _solver_ready _solver_iterations _solver_work _solver_bytes _solver_digest _solver_firstwork _solver_firstbytes _solver_firstsample _solver_pending _solver_rows
+  arg owner = reference .llirgraph..live, site = .int
+  if site < 12 | site > 15 then do; assembler signal 'ERROR','prepared solver check site'; return; end
+  if _solver_ready[site] <> 1 then do; assembler signal 'ERROR','prepared solver check without batch'; return; end
+  result = dereference owner; work = .int; bytes = .int; sample = .int
+  if result.livenesssolverreceipt(1,work,bytes,sample) = 0 then do; assembler signal 'ERROR','prepared solver consumer result refused'; return; end
+  if work <> _solver_firstwork[site] | bytes <> _solver_firstbytes[site] | sample <> _solver_firstsample[site] then do; assembler signal 'ERROR','prepared solver first receipt mismatch'; return; end
+  expectedwork = work * _solver_iterations[site]; expectedbytes = bytes * _solver_iterations[site]; digest = 0
+  do iteration = 1 to _solver_iterations[site]
+    if result.livenesssolverreceipt(iteration,work,bytes,sample) = 0 then do; assembler signal 'ERROR','prepared solver expected receipt refused'; return; end
+    digest = (131 * digest + sample + 1) % 1000000007
+  end
+  if expectedwork <> _solver_work[site] | expectedbytes <> _solver_bytes[site] | digest <> _solver_digest[site] then do; assembler signal 'ERROR','prepared solver repeated receipts mismatch'; return; end
+  _solver_rows[_solver_rows[0] + 1] = _solver_pending[site] || '|verified=1'
+  _solver_ready[site] = 2
+  return
+
+report: procedure = .void expose _solver_ready _solver_rows
+  arg expose diagnostics = .string[]
+  do site = 12 to 15
+    if _solver_ready[site] = 1 then do; assembler signal 'ERROR','prepared solver batch lacks consumer oracle'; return; end
+  end
+  do row = 1 to _solver_rows[0]; diagnostics[diagnostics[0] + 1] = _solver_rows[row]; end
+  return

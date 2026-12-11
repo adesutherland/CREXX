@@ -244,8 +244,16 @@ projection: class
     return _status
   append: method = .void
     arg value = .int
-    if _entries >= _limit then do
-      _status = 2; _error = lllimits..describe('tree.entries',_limit,_entries + 1); return
+    policy_guard1 = .int
+    if _entries = 9223372036854775807 then do; _status = 2; _error = 'LL_REPRESENTATION_LIMIT: projection entries'; return; end
+    policy_guard1 = 0
+    if (_entries) >= 0 & (1) >= 0 & (1) >= 1 then do
+      if (1) <= (9223372036854775807 - (_entries)) <idiv> (1) then policy_guard1 = (_entries) + (1) * (1) <= (_limit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('projection.tree.entries',_limit,_entries,1) = 0 then do
+        _status = 2; _error = lllimits..describe('tree.entries',_limit,_entries + 1); return
+      end
     end
     _entries = _entries + 1; _flat[_entries] = value
     return

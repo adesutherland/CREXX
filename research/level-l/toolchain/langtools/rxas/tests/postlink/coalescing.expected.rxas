@@ -1,0 +1,15 @@
+/* Authored target: both assignments define the observed carrier directly. */
+.globals=0
+main() .locals=2 .entry=program-default
+  call r0,choose()
+  load r1,0
+  call1 r0,choose(),r1
+  ret 0
+choose() .locals=1
+  load r0,7
+  bne joined,a0,0
+  load r0,9
+joined:
+  itos r0
+  say r0
+  ret 0

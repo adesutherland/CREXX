@@ -47,6 +47,14 @@
 #include <limits.h>
 #include <string.h>
 
+#if defined(__GNUC__) || defined(__clang__)
+#define RXVM_VARS_COLD_NOINLINE static __attribute__((noinline, unused))
+#elif defined(_MSC_VER)
+#define RXVM_VARS_COLD_NOINLINE static __declspec(noinline)
+#else
+#define RXVM_VARS_COLD_NOINLINE static
+#endif
+
 /* Tests may replace the failure-atomic slice allocation boundary. */
 #ifdef RXVM_VALUE_MALLOC
 #define RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR 1
@@ -99,6 +107,9 @@ RX_INLINE void *rxvm_value_reserve_decimal(value *v, size_t size) {
     size_t copy_size;
 
     if (!v || size > SIZE_MAX - sizeof(*header)) return 0;
+    v->dec_fast_flags = 0u;
+    v->dec_fast_digits = 0u;
+    v->dec_fast_exp = 0;
     header = rxvm_value_decimal_header_from_data(v->decimal_value);
     if (!header || size > header->capacity) {
         allocation_size = sizeof(*header) + size;
@@ -125,10 +136,46 @@ RX_INLINE void *rxvm_value_reserve_decimal(value *v, size_t size) {
 
 RX_INLINE void rxvm_value_release_decimal_storage(value *v) {
     rxvm_decimal_metadata *header;
-    if (!v || !v->decimal_value) return;
+    if (!v) return;
+    v->dec_fast_flags = 0u;
+    v->dec_fast_digits = 0u;
+    v->dec_fast_exp = 0;
+    v->dec_fast_coeff = 0u;
+    if (!v->decimal_value) return;
     header = rxvm_value_decimal_header_from_data(v->decimal_value);
     RXVM_VALUE_FREE(header);
     v->decimal_value = 0;
+}
+
+RX_INLINE int rxvm_value_copy_decimal(value *dest, const value *source) {
+    if (source->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+        dest->dec_fast_exp = source->dec_fast_exp;
+        dest->dec_fast_digits = source->dec_fast_digits;
+        dest->dec_fast_flags = source->dec_fast_flags;
+        dest->dec_fast_coeff = source->dec_fast_coeff;
+        if (dest->decimal_value) {
+            rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(dest->decimal_value);
+            if (hdr) hdr->length = 0u;
+        }
+        return 0;
+    }
+    dest->dec_fast_flags = 0u;
+    dest->dec_fast_digits = 0u;
+    dest->dec_fast_exp = 0;
+    {
+        size_t len = rxvm_value_heap_decimal_length(source);
+        if (!source->decimal_value || len == 0u) {
+            if (dest->decimal_value) {
+                rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(dest->decimal_value);
+                if (hdr) hdr->length = 0u;
+            }
+            return 0;
+        }
+        void *storage = rxvm_value_reserve_decimal(dest, len);
+        if (!storage) return -1;
+        memcpy(storage, source->decimal_value, len);
+        return 0;
+    }
 }
 
 #define RXVM_VALUE_NATIVE_OPS_SLOT(value_) ((value_)->native_payload_ops)
@@ -138,20 +185,31 @@ RX_INLINE void rxvm_value_release_decimal_storage(value *v) {
 #define RXVM_VALUE_MAX_ATTRIBUTES_SLOT(value_) ((value_)->max_num_attributes)
 #define RXVM_VALUE_ATTRIBUTE_BUFFER_COUNT_SLOT(value_) ((value_)->num_attribute_buffers)
 
-#define RXVM_VALUE_STRING_CAPACITY(value_) ((value_)->string_buffer_length)
-#define RXVM_VALUE_BINARY_CAPACITY(value_) ((value_)->binary_buffer_length)
+#define RXVM_COW_SHARED_BIT ((size_t)1u << (sizeof(size_t) * 8u - 1u))
+#define RXVM_COW_MIN_BYTES  ((size_t)64u)
+
+typedef char rxvm_cow_size_t_must_match_intptr_width[
+    sizeof(size_t) == sizeof(intptr_t) ? 1 : -1];
+
+#define RXVM_VALUE_STRING_IS_COW(value_) \
+    (((value_)->string_buffer_length & RXVM_COW_SHARED_BIT) != 0u)
+#define RXVM_VALUE_BINARY_IS_COW(value_) \
+    (((value_)->binary_buffer_length & RXVM_COW_SHARED_BIT) != 0u)
+
+#define RXVM_VALUE_STRING_CAPACITY(value_) \
+    ((value_)->string_buffer_length & ~RXVM_COW_SHARED_BIT)
+#define RXVM_VALUE_BINARY_CAPACITY(value_) \
+    ((value_)->binary_buffer_length & ~RXVM_COW_SHARED_BIT)
 #define RXVM_VALUE_SET_STRING_CAPACITY(value_, capacity_) \
-    ((value_)->string_buffer_length = (size_t)(capacity_))
+    ((value_)->string_buffer_length = ((size_t)(capacity_) & ~RXVM_COW_SHARED_BIT))
 #define RXVM_VALUE_SET_BINARY_CAPACITY(value_, capacity_) \
-    ((value_)->binary_buffer_length = (size_t)(capacity_))
+    ((value_)->binary_buffer_length = ((size_t)(capacity_) & ~RXVM_COW_SHARED_BIT))
 #define RXVM_VALUE_SET_FOREIGN_STRING_CAPACITY(value_, capacity_) \
     RXVM_VALUE_SET_STRING_CAPACITY((value_), (capacity_))
 #define RXVM_VALUE_MOVE_STRING_CAPACITY(dest_, source_) \
-    RXVM_VALUE_SET_STRING_CAPACITY( \
-            (dest_), RXVM_VALUE_STRING_CAPACITY(source_))
+    ((dest_)->string_buffer_length = (source_)->string_buffer_length)
 #define RXVM_VALUE_MOVE_BINARY_CAPACITY(dest_, source_) \
-    RXVM_VALUE_SET_BINARY_CAPACITY( \
-            (dest_), RXVM_VALUE_BINARY_CAPACITY(source_))
+    ((dest_)->binary_buffer_length = (source_)->binary_buffer_length)
 
 /* L32SDH narrows logical string metrics only. Allocation sizes and all buffer
  * arithmetic remain size_t. These helpers are the sole size_t-to-metric
@@ -234,6 +292,11 @@ RX_INLINE rxvm_string_metric rxvm_value_string_size_add_or_fail(
     rxvm_profile_record_allocation((kind_), (bytes_), (value_slots_))
 #define RXVM_PROFILE_RECORD_VALUE(operation_, payload_) \
     rxvm_profile_record_value_operation((operation_), (payload_))
+#define RXVM_PANEL_COUNT(metric_, count_, bytes_) \
+    rxvm_profile_panel_metric((metric_), (count_), (bytes_))
+#define RXVM_PANEL_COPY_BYTES(bytes_) rxvm_profile_panel_copy_bytes((bytes_))
+#define RXVM_PANEL_COPY_ROLE(role_) rxvm_profile_panel_copy_role((role_))
+#define RXVM_PANEL_COPY_CANDIDATE(dest_, source_) rxvm_profile_panel_candidate((dest_), (source_))
 #define RXVM_PROFILE_REGISTER_VALUE(payload_) \
     rxvm_profile_register_value((payload_))
 #define RXVM_PROFILE_MARK_VALUE_ORIGIN(payload_, origin_) \
@@ -245,6 +308,10 @@ RX_INLINE rxvm_string_metric rxvm_value_string_size_add_or_fail(
 #else
 #define RXVM_PROFILE_RECORD_ALLOCATION(kind_, bytes_, value_slots_) ((void)0)
 #define RXVM_PROFILE_RECORD_VALUE(operation_, payload_) ((void)0)
+#define RXVM_PANEL_COUNT(metric_, count_, bytes_) ((void)0)
+#define RXVM_PANEL_COPY_BYTES(bytes_) ((void)0)
+#define RXVM_PANEL_COPY_ROLE(role_) ((void)0)
+#define RXVM_PANEL_COPY_CANDIDATE(dest_, source_) ((void)0)
 #define RXVM_PROFILE_REGISTER_VALUE(payload_) ((void)0)
 #define RXVM_PROFILE_MARK_VALUE_ORIGIN(payload_, origin_) ((void)0)
 #define RXVM_PROFILE_RECORD_VALUE_STORAGE(payload_) ((void)0)
@@ -314,6 +381,10 @@ RX_INLINE void clear_value_uninitialized_object(value *v) {
     set_vm_private_flags(v, v->status.all_type_flags & ~RXFLAG_VM_OBJECT_UNINITIALIZED);
 }
 
+RX_INLINE void clear_utf8_flags(value *v) {
+    v->status.all_type_flags &= ~RXFLAG_VM_UTF8_MASK;
+}
+
 #ifndef NUTF8
 RX_INLINE void string_cache_reset(value *v) {
     v->string_cache_byte_pos = 0;
@@ -321,8 +392,8 @@ RX_INLINE void string_cache_reset(value *v) {
 }
 
 RX_INLINE int has_utf8_valid_count(const value *v) {
-    return (v->status.all_type_flags & (RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID)) ==
-           (RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID);
+    return (v->status.all_type_flags & RXFLAG_VM_UTF8_MASK) ==
+           RXFLAG_VM_UTF8_MASK;
 }
 
 RX_INLINE int has_utf8_valid_count_or_empty(const value *v) {
@@ -330,7 +401,7 @@ RX_INLINE int has_utf8_valid_count_or_empty(const value *v) {
 }
 
 RX_INLINE void mark_utf8_valid_count(value *v) {
-    set_vm_private_flags(v, RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID);
+    v->status.all_type_flags |= RXFLAG_VM_UTF8_MASK;
 }
 
 RX_INLINE void mark_ascii_string_valid_count(value *v) {
@@ -350,8 +421,40 @@ RX_INLINE void refresh_utf8_flags(value *v) {
     } else {
         rxvm_value_set_string_chars_known(
                 v, utf8nlen(v->string_value, v->string_length));
-        clear_vm_private_flags(v);
+        clear_utf8_flags(v);
     }
+}
+
+/* Validate up to three UTF-8 register inputs before committing any lazy UTF-8
+ * cache or ASCII normalization-certificate flags so a failing UNICODE_ERROR
+ * leaves every operand's readable status flags untouched (BEFORE_WRITES). */
+RX_INLINE int ensure_valid_utf8_registers(value *r1, value *r2, value *r3) {
+    size_t c1 = 0, c2 = 0, c3 = 0;
+    int need1 = r1 && !has_utf8_valid_count_or_empty(r1);
+    int need2 = r2 && !has_utf8_valid_count_or_empty(r2);
+    int need3 = r3 && !has_utf8_valid_count_or_empty(r3);
+    if (need1 && utf8nvalid_count(r1->string_value, r1->string_length, &c1))
+        return 0;
+    if (need2 && utf8nvalid_count(r2->string_value, r2->string_length, &c2))
+        return 0;
+    if (need3 && utf8nvalid_count(r3->string_value, r3->string_length, &c3))
+        return 0;
+    if (need1) {
+        rxvm_value_set_string_chars_known(r1, c1);
+        if (c1 == r1->string_length) mark_ascii_string_valid_count(r1);
+        else mark_utf8_valid_count(r1);
+    }
+    if (need2) {
+        rxvm_value_set_string_chars_known(r2, c2);
+        if (c2 == r2->string_length) mark_ascii_string_valid_count(r2);
+        else mark_utf8_valid_count(r2);
+    }
+    if (need3) {
+        rxvm_value_set_string_chars_known(r3, c3);
+        if (c3 == r3->string_length) mark_ascii_string_valid_count(r3);
+        else mark_utf8_valid_count(r3);
+    }
+    return 1;
 }
 
 RX_INLINE void set_utf8_known_concat_flags(value *dest, int left_known, int right_known) {
@@ -360,7 +463,7 @@ RX_INLINE void set_utf8_known_concat_flags(value *dest, int left_known, int righ
             mark_ascii_string_valid_count(dest);
         else mark_utf8_valid_count(dest);
     }
-    else clear_vm_private_flags(dest);
+    else clear_utf8_flags(dest);
 }
 
 RX_INLINE int validate_utf8_bytes(const void *bytes, size_t length, size_t *chars) {
@@ -392,7 +495,7 @@ RX_INLINE void finish_string_write(value *v, size_t length) {
 #ifndef NUTF8
     refresh_utf8_flags(v);
 #else
-    clear_vm_private_flags(v);
+    clear_utf8_flags(v);
 #endif
     RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
 }
@@ -404,7 +507,7 @@ RX_INLINE void finish_ascii_string_write(value *v, size_t length) {
 #ifndef NUTF8
     mark_ascii_string_valid_count(v);
 #else
-    clear_vm_private_flags(v);
+    clear_utf8_flags(v);
 #endif
     RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
 }
@@ -416,13 +519,50 @@ RX_INLINE void clear_binary_payload(value *v) {
     ops = rxvm_value_native_ops(v);
     if (ops && ops->finalize) {
         rxvm_native_payload_finalize_call(ops, v);
+        RXVM_PANEL_COUNT(RXVM_PANEL_NATIVE_FINALIZE, 1, 0);
     }
-    if (v->binary_value) RXVM_VALUE_FREE(v->binary_value);
+    if (v->binary_value) {
+        RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_RELEASE, 1, RXVM_VALUE_BINARY_CAPACITY(v));
+        RXVM_VALUE_FREE(v->binary_value);
+    }
     v->binary_value = 0;
     v->binary_length = 0;
     RXVM_VALUE_SET_BINARY_CAPACITY(v, 0);
     v->native_payload_ops = 0;
     v->native_payload_flags = 0;
+}
+
+/* Retired frame backing stays dirty and reusable, but cannot keep ownership of
+ * a native payload with a finalizer. Every attribute slot is owned storage. */
+RX_MOSTLYINLINE void finalize_retired_native_payloads(value *v) {
+    size_t i;
+    const rxvm_native_payload_ops *ops;
+
+    if (!v) return;
+    if (v->attributes) {
+        for (i = 0; i < v->max_num_attributes; i++) {
+            finalize_retired_native_payloads(v->attributes[i]);
+        }
+    }
+    ops = rxvm_value_native_ops(v);
+    if (ops && ops->finalize) clear_binary_payload(v);
+}
+
+RXVM_VARS_COLD_NOINLINE void rxvm_value_release_cow_string_slow(value *v) {
+    if (v->string_value) RXVM_VALUE_FREE(v->string_value);
+    v->string_value = 0;
+    v->string_buffer_length = 0u;
+}
+
+RXVM_VARS_COLD_NOINLINE void rxvm_value_release_cow_binary_slow(value *v) {
+    if (v->binary_value) RXVM_VALUE_FREE(v->binary_value);
+    v->binary_value = 0;
+    v->binary_buffer_length = 0u;
+}
+
+RXVM_VARS_COLD_NOINLINE void rxvm_value_release_cow_both_slow(value *v) {
+    if (RXVM_VALUE_STRING_IS_COW(v)) rxvm_value_release_cow_string_slow(v);
+    if (RXVM_VALUE_BINARY_IS_COW(v)) rxvm_value_release_cow_binary_slow(v);
 }
 
 /* Zeros a register value */
@@ -433,20 +573,34 @@ RX_INLINE void value_zero(value *v) {
 
     if (v->reference_payload) rxvm_reference_value_release_payload(v);
 
-    if (v->num_attributes) {
+    if (v->num_attributes && v->attributes) {
         for (i = 0; i < v->num_attributes; i++) {
-            value *attribute = v->unlinked_attributes ? v->unlinked_attributes[i] :
-                               (v->attributes ? v->attributes[i] : 0);
-            if (attribute) reset_value_storage_for_reuse(attribute);
-            if (v->attributes && v->unlinked_attributes) {
-                v->attributes[i] = v->unlinked_attributes[i];
-            }
+            if (v->attributes[i]) reset_value_storage_for_reuse(v->attributes[i]);
         }
     }
 
     if (rxvm_value_native_ops(v)) {
         clear_binary_payload(v);
     }
+
+    /*
+     * Release shared COW references on logical reset so surviving owners can
+     * mutate in place without copying, while keeping unshared private buffers
+     * sticky for recycled registers. Gate on the monotonic COW admission latch
+     * so non-COW workloads skip the second-cache-line buffer_length loads.
+     */
+#ifdef RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR
+    if (__builtin_expect(((v->string_buffer_length | v->binary_buffer_length) &
+                          RXVM_COW_SHARED_BIT) != 0u, 0)) {
+        rxvm_value_release_cow_both_slow(v);
+    }
+#else
+    if (__builtin_expect(rxvm_memory_cow_is_admitted(), 0) &&
+        __builtin_expect(((v->string_buffer_length | v->binary_buffer_length) &
+                          RXVM_COW_SHARED_BIT) != 0u, 0)) {
+        rxvm_value_release_cow_both_slow(v);
+    }
+#endif
 
     /*
      * This is a logical register reset. Keep owned string, decimal, binary and
@@ -476,21 +630,29 @@ RX_INLINE void value_zero(value *v) {
 
 /* Setup a new value structure */
 RX_INLINE void value_init(value *v) {
+    /* A reused address may remain registered with the profiler. Initialise
+     * every census-visible field before value_zero observes the old state. */
     v->string_value = 0;
     RXVM_VALUE_SET_STRING_CAPACITY(v, 0u);
+    v->string_length = 0;
     v->attributes = 0;
-    v->unlinked_attributes = 0;
     v->attribute_buffers = 0;
     v->num_attribute_buffers = 0;
     v->max_num_attributes = 0;
     v->num_attributes = 0;
     v->binary_value = 0;
+    v->binary_length = 0;
     RXVM_VALUE_SET_BINARY_CAPACITY(v, 0);
     v->native_payload_ops = 0;
     v->native_payload_flags = 0;
     v->reference_identity = 0;
     v->reference_payload = 0;
+    v->dec_fast_exp = 0;
+    v->dec_fast_digits = 0;
+    v->dec_fast_flags = 0;
+    v->dec_fast_coeff = 0;
     v->decimal_value = 0;
+    v->object_type = 0;
     value_zero(v);
     RXVM_PROFILE_REGISTER_VALUE(v);
 }
@@ -554,15 +716,19 @@ RX_INLINE size_t power_of_two_size(size_t value) {
     return new_size;
 }
 
+/* Maximum attribute count whose power-of-two capacity fits without size_t wrap. */
+#define RXVM_MAX_ATTRIBUTES ((SIZE_MAX / sizeof(value)) >> 1)
+
 /* Sets up the required number of attributes. */
 RX_INLINE void set_num_attributes(value* v, size_t num) {
     size_t i;
     value *a;
 
-    if (num <= v->num_attributes) {
+    if (num == v->num_attributes) return;
+
+    if (num < v->num_attributes) {
         /* Reducing invalidates removed child storage but keeps it reusable. */
         for (i = num; i < v->num_attributes; i++) {
-            v->attributes[i] = v->unlinked_attributes[i];
             reset_value_storage_for_reuse(v->attributes[i]);
         }
         v->num_attributes = num;
@@ -571,10 +737,9 @@ RX_INLINE void set_num_attributes(value* v, size_t num) {
     }
 
     if (num <= v->max_num_attributes) {
-        /* Just need to reset the recycled attributes */
+        /* Just need to reset the recycled attributes while keeping sticky capacity */
         for (i = v->num_attributes; i < num; i++) {
-            v->attributes[i] = v->unlinked_attributes[i]; /* Ensure Attribute is unlinked */
-            clear_value_contents(v->attributes[i]);
+            reset_value_storage_for_reuse(v->attributes[i]);
         }
         v->num_attributes = num;
         RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
@@ -585,27 +750,18 @@ RX_INLINE void set_num_attributes(value* v, size_t num) {
 
     /* We first need to recycle any unused attributes */
     for (i = v->num_attributes; i < v->max_num_attributes; i++) {
-        v->attributes[i] = v->unlinked_attributes[i]; /* Ensure Attribute is unlinked */
-        clear_value_contents(v->attributes[i]);
+        reset_value_storage_for_reuse(v->attributes[i]);
     }
 
     /* Calculate the new maximum number of attributes using bit-twiddling */
     size_t new_max = power_of_two_size(num);
 
-    /* Now we need to make the pointer arrays big enough */
+    /* Now we need to make the pointer array big enough */
     if (v->attributes) v->attributes = RXVM_VALUE_RESIZE(
             v->attributes, sizeof(value*) * v->max_num_attributes,
             sizeof(value*) * new_max);
     else v->attributes = RXVM_VALUE_MALLOC(sizeof(value*) * new_max);
     if (v->attributes) RXVM_PROFILE_RECORD_ALLOCATION(
-            RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
-            sizeof(value*) * new_max, 0);
-
-    if (v->unlinked_attributes) v->unlinked_attributes = RXVM_VALUE_RESIZE(
-            v->unlinked_attributes, sizeof(value*) * v->max_num_attributes,
-            sizeof(value*) * new_max);
-    else v->unlinked_attributes = RXVM_VALUE_MALLOC(sizeof(value*) * new_max);
-    if (v->unlinked_attributes) RXVM_PROFILE_RECORD_ALLOCATION(
             RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
             sizeof(value*) * new_max, 0);
 
@@ -644,7 +800,7 @@ RX_INLINE void set_num_attributes(value* v, size_t num) {
         value_init(a);
         RXVM_PROFILE_MARK_VALUE_ORIGIN(
                 a, RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE);
-        v->attributes[i] = v->unlinked_attributes[i] = a;
+        v->attributes[i] = a;
     }
 
     /* Set the new number of attributes */
@@ -665,7 +821,6 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
     if (num <= v->num_attributes) {
         /* Reducing invalidates removed child storage but keeps it reusable. */
         for (i = num; i < v->num_attributes; i++) {
-            v->attributes[i] = v->unlinked_attributes[i];
             reset_value_storage_for_reuse(v->attributes[i]);
         }
         v->num_attributes = num;
@@ -674,10 +829,9 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
     }
 
     if (num <= v->max_num_attributes) {
-        /* Just need to reset the recycled attributes */
+        /* Just need to reset the recycled attributes while keeping sticky capacity */
         for (i = v->num_attributes; i < num; i++) {
-            v->attributes[i] = v->unlinked_attributes[i]; /* Ensure Attribute is unlinked */
-            clear_value_contents(v->attributes[i]);
+            reset_value_storage_for_reuse(v->attributes[i]);
         }
         v->num_attributes = num;
         RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
@@ -693,14 +847,13 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
     size_t new_buffer_count;
     size_t new_buffer_capacity;
     value **new_attributes;
-    value **new_unlinked_attributes;
     value **new_attribute_buffers;
     value *new_storage;
 
     if (new_max < num || new_max > SIZE_MAX / sizeof(value *)) return -1;
     new_value_count = new_max - v->max_num_attributes;
     if (new_value_count > SIZE_MAX / sizeof(value)) return -1;
-    if (v->num_attribute_buffers == SIZE_MAX) return -1;
+    if (v->num_attribute_buffers == UINT32_MAX) return -1;
 
     old_buffer_capacity = power_of_two_size(v->num_attribute_buffers);
     new_buffer_count = v->num_attribute_buffers + 1;
@@ -710,14 +863,8 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
 
     new_attributes = RXVM_VALUE_MALLOC(sizeof(value *) * new_max);
     if (!new_attributes) return -1;
-    new_unlinked_attributes = RXVM_VALUE_MALLOC(sizeof(value *) * new_max);
-    if (!new_unlinked_attributes) {
-        RXVM_VALUE_FREE(new_attributes);
-        return -1;
-    }
     new_storage = RXVM_VALUE_ALLOC_VALUES(new_value_count);
     if (!new_storage) {
-        RXVM_VALUE_FREE(new_unlinked_attributes);
         RXVM_VALUE_FREE(new_attributes);
         return -1;
     }
@@ -728,7 +875,6 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
                 sizeof(value *) * new_buffer_capacity);
         if (!new_attribute_buffers) {
             RXVM_VALUE_FREE(new_storage);
-            RXVM_VALUE_FREE(new_unlinked_attributes);
             RXVM_VALUE_FREE(new_attributes);
             return -1;
         }
@@ -741,14 +887,11 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
     if (v->max_num_attributes) {
         memcpy(new_attributes, v->attributes,
                sizeof(value *) * v->max_num_attributes);
-        memcpy(new_unlinked_attributes, v->unlinked_attributes,
-               sizeof(value *) * v->max_num_attributes);
     }
 
     /* Recycle unused existing attributes only after every allocation passed. */
     for (i = v->num_attributes; i < v->max_num_attributes; i++) {
-        new_attributes[i] = new_unlinked_attributes[i];
-        clear_value_contents(new_attributes[i]);
+        reset_value_storage_for_reuse(new_attributes[i]);
     }
 
     a = new_storage;
@@ -756,13 +899,10 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
         value_init(a);
         RXVM_PROFILE_MARK_VALUE_ORIGIN(
                 a, RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE);
-        new_attributes[i] = new_unlinked_attributes[i] = a;
+        new_attributes[i] = a;
     }
     new_attribute_buffers[new_buffer_count - 1] = new_storage;
 
-    RXVM_PROFILE_RECORD_ALLOCATION(
-            RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
-            sizeof(value*) * new_max, 0);
     RXVM_PROFILE_RECORD_ALLOCATION(
             RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
             sizeof(value*) * new_max, 0);
@@ -776,14 +916,12 @@ RX_INLINE int try_set_num_attributes(value* v, size_t num) {
                 sizeof(value) * new_value_count, new_value_count);
 
     RXVM_VALUE_FREE(v->attributes);
-    RXVM_VALUE_FREE(v->unlinked_attributes);
     if (new_attribute_buffers != v->attribute_buffers)
         RXVM_VALUE_FREE(v->attribute_buffers);
 
     v->attributes = new_attributes;
-    v->unlinked_attributes = new_unlinked_attributes;
     v->attribute_buffers = new_attribute_buffers;
-    v->num_attribute_buffers = new_buffer_count;
+    v->num_attribute_buffers = (uint32_t)new_buffer_count;
     v->num_attributes = num;
     v->max_num_attributes = new_max;
     RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
@@ -802,27 +940,201 @@ RX_INLINE size_t buffer_size(size_t value) {
     return power_of_two_size(value);
 }
 
-RX_INLINE int reserve_binary_buffer(value *v, size_t length) {
-    size_t capacity;
+RXVM_VARS_COLD_NOINLINE int rxvm_binary_detach_cow_slow(value *v) {
+    size_t keep_len;
+    size_t new_size;
+    char *new_buffer;
+    if (!v->binary_value) {
+        v->binary_buffer_length = 0u;
+        return 0;
+    }
+#ifndef RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR
+    if (rxvm_memory_cow_is_unique(v->binary_value)) {
+        v->binary_buffer_length &= ~RXVM_COW_SHARED_BIT;
+        return 0;
+    }
+#endif
+    keep_len = v->binary_length;
+    new_size = buffer_size(keep_len ? keep_len : 1u);
+    if (new_size < keep_len) return -1;
+    new_buffer = (char *)RXVM_VALUE_MALLOC(new_size);
+    if (!new_buffer) return -1;
+    if (keep_len) memcpy(new_buffer, v->binary_value, keep_len);
+    RXVM_PROFILE_RECORD_ALLOCATION(
+            RXVM_PROFILE_ALLOC_BINARY_BUFFER, new_size, 0);
+    RXVM_VALUE_FREE(v->binary_value);
+    v->binary_value = new_buffer;
+    RXVM_VALUE_SET_BINARY_CAPACITY(v, new_size);
+    return 0;
+}
 
-    if (rxvm_value_native_ops(v)) clear_binary_payload(v);
+RX_INLINE int rxvm_binary_ensure_writable(value *v) {
+    if (__builtin_expect(!RXVM_VALUE_BINARY_IS_COW(v), 1)) return 0;
+    return rxvm_binary_detach_cow_slow(v);
+}
+
+RXVM_VARS_COLD_NOINLINE void rxvm_string_detach_cow_slow(value *v) {
+    size_t keep_len;
+    size_t new_cap;
+    char *new_buffer;
+    if (!v->string_value) {
+        v->string_buffer_length = 0u;
+        return;
+    }
+#ifndef RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR
+    if (rxvm_memory_cow_is_unique(v->string_value)) {
+        v->string_buffer_length &= ~RXVM_COW_SHARED_BIT;
+        return;
+    }
+#endif
+    keep_len = v->string_length;
+    new_cap = buffer_size(keep_len);
+    new_buffer = (char *)RXVM_VALUE_MALLOC(new_cap);
+    if (!new_buffer) RX_PANIC_OOM("detach COW string buffer", new_cap, "string");
+    if (keep_len) memcpy(new_buffer, v->string_value, keep_len);
+    RXVM_PROFILE_RECORD_ALLOCATION(
+            RXVM_PROFILE_ALLOC_STRING_BUFFER, new_cap, 0);
+    RXVM_VALUE_FREE(v->string_value);
+    v->string_value = new_buffer;
+    RXVM_VALUE_SET_STRING_CAPACITY(v, new_cap);
+}
+
+RX_INLINE void rxvm_string_ensure_writable(value *v) {
+    if (__builtin_expect(!RXVM_VALUE_STRING_IS_COW(v), 1)) return;
+    rxvm_string_detach_cow_slow(v);
+}
+
+#ifndef RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR
+RXVM_VARS_COLD_NOINLINE int rxvm_cow_share_string_slow(value *dest, value *source) {
+    size_t cap;
+    if (!source->string_value) return 0;
+    if (dest->string_value == source->string_value &&
+        RXVM_VALUE_STRING_IS_COW(dest) && RXVM_VALUE_STRING_IS_COW(source)) {
+        dest->string_length = source->string_length;
+        return 1;
+    }
+    if (!rxvm_memory_cow_retain(source->string_value)) return 0;
+    cap = RXVM_VALUE_STRING_CAPACITY(source);
+    source->string_buffer_length = cap | RXVM_COW_SHARED_BIT;
+    if (RXVM_VALUE_STRING_IS_ALLOCATED(dest)) {
+        RXVM_VALUE_FREE(dest->string_value);
+    }
+    dest->string_value = source->string_value;
+    dest->string_buffer_length = cap | RXVM_COW_SHARED_BIT;
+    dest->string_length = source->string_length;
+    return 1;
+}
+
+RXVM_VARS_COLD_NOINLINE int rxvm_cow_share_binary_slow(value *dest, value *source) {
+    size_t cap;
+    if (!source->binary_value || rxvm_value_native_ops(source)) return 0;
+    if (dest->binary_value == source->binary_value &&
+        RXVM_VALUE_BINARY_IS_COW(dest) && RXVM_VALUE_BINARY_IS_COW(source)) {
+        dest->binary_length = source->binary_length;
+        dest->native_payload_ops = 0;
+        dest->native_payload_flags = 0;
+        return 1;
+    }
+    if (!rxvm_memory_cow_retain(source->binary_value)) return 0;
+    cap = RXVM_VALUE_BINARY_CAPACITY(source);
+    source->binary_buffer_length = cap | RXVM_COW_SHARED_BIT;
+    if (dest->binary_value) {
+        RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_RELEASE, 1, RXVM_VALUE_BINARY_CAPACITY(dest));
+        RXVM_VALUE_FREE(dest->binary_value);
+    }
+    dest->binary_value = source->binary_value;
+    dest->binary_buffer_length = cap | RXVM_COW_SHARED_BIT;
+    dest->binary_length = source->binary_length;
+    dest->native_payload_ops = 0;
+    dest->native_payload_flags = 0;
+    return 1;
+}
+#endif
+
+RX_INLINE int rxvm_try_cow_share_string_payload(value *dest, value *source) {
+#ifdef RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR
+    (void)dest;
+    (void)source;
+    return 0;
+#else
+    if (__builtin_expect(source->string_length <= RXVM_COW_MIN_BYTES, 1))
+        return 0;
+    return rxvm_cow_share_string_slow(dest, source);
+#endif
+}
+
+RX_INLINE int rxvm_try_cow_share_binary_payload(value *dest, value *source) {
+#ifdef RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR
+    (void)dest;
+    (void)source;
+    return 0;
+#else
+    if (__builtin_expect(source->binary_length <= RXVM_COW_MIN_BYTES, 1))
+        return 0;
+    return rxvm_cow_share_binary_slow(dest, source);
+#endif
+}
+
+RXVM_VARS_COLD_NOINLINE int rxvm_reserve_binary_buffer_slow(value *v, size_t length) {
+    size_t capacity;
+    if (RXVM_VALUE_BINARY_IS_COW(v)) {
+        size_t req_size = buffer_size(length ? length : 1u);
+        if (req_size < length) return -1;
+#ifndef RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR
+        if (v->binary_value && rxvm_memory_cow_is_unique(v->binary_value)) {
+            v->binary_buffer_length &= ~RXVM_COW_SHARED_BIT;
+        } else
+#endif
+        {
+            char *new_buffer = (char *)RXVM_VALUE_MALLOC(req_size);
+            size_t copy_len = v->binary_length < req_size ? v->binary_length : req_size;
+            if (!new_buffer) return -1;
+            if (copy_len && v->binary_value) memcpy(new_buffer, v->binary_value, copy_len);
+            RXVM_PROFILE_RECORD_ALLOCATION(
+                    RXVM_PROFILE_ALLOC_BINARY_BUFFER, req_size, 0);
+            if (v->binary_value) RXVM_VALUE_FREE(v->binary_value);
+            v->binary_value = new_buffer;
+            RXVM_VALUE_SET_BINARY_CAPACITY(v, req_size);
+            return 0;
+        }
+    }
     capacity = RXVM_VALUE_BINARY_CAPACITY(v);
     if (length > capacity) {
         size_t new_size = buffer_size(length);
         void *new_buffer;
-
+#ifdef CREXX_VM_PROFILING
+        uintptr_t old_address = (uintptr_t)v->binary_value;
+#endif
+        if (new_size < length) return -1;
         if (v->binary_value) new_buffer = RXVM_VALUE_RESIZE(
                 v->binary_value, v->binary_length, new_size);
         else new_buffer = RXVM_VALUE_MALLOC(new_size);
-
         if (!new_buffer) return -1;
-
+        RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_GROWTH, 1, new_size - capacity);
+#ifdef CREXX_VM_PROFILING
+        if (old_address && old_address != (uintptr_t)new_buffer)
+            rxvm_profile_panel_metric(RXVM_PANEL_BINARY_RELOCATE, 1, v->binary_length);
+#endif
         RXVM_PROFILE_RECORD_ALLOCATION(
                 RXVM_PROFILE_ALLOC_BINARY_BUFFER, new_size, 0);
-
         v->binary_value = new_buffer;
         RXVM_VALUE_SET_BINARY_CAPACITY(v, new_size);
+    } else if (length) {
+        RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_REUSE, 1, length);
     }
+    return 0;
+}
+
+RX_INLINE int reserve_binary_buffer(value *v, size_t length) {
+    if (__builtin_expect(rxvm_value_native_ops(v) != 0, 0)) clear_binary_payload(v);
+    /* RXVM_COW_SHARED_BIT is the sign bit of intptr_t: when set, signed
+     * binary_buffer_length is negative, routing both COW detach and capacity
+     * growth through one cold branch. */
+    if (__builtin_expect(length >= RXVM_COW_SHARED_BIT ||
+                         (intptr_t)v->binary_buffer_length < (intptr_t)length, 0)) {
+        return rxvm_reserve_binary_buffer_slow(v, length);
+    }
+    if (length) RXVM_PANEL_COUNT(RXVM_PANEL_BINARY_REUSE, 1, length);
     return 0;
 }
 
@@ -835,6 +1147,26 @@ RX_INLINE int prep_binary_buffer(value *v, size_t length) {
 
 RX_INLINE int set_binary(value *v, const void *data, size_t length) {
     if (v->reference_payload) rxvm_reference_value_release_payload(v);
+    if (__builtin_expect(RXVM_VALUE_BINARY_IS_COW(v), 0)) {
+        if (!v->binary_value ||
+            (data && (uintptr_t)data >= (uintptr_t)v->binary_value &&
+             (uintptr_t)data - (uintptr_t)v->binary_value < RXVM_VALUE_BINARY_CAPACITY(v))) {
+            /* `data` aliases `v->binary_value`: detach preserving bytes first. */
+            if (rxvm_binary_ensure_writable(v) != 0) return -1;
+        } else {
+#ifndef RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR
+            if (rxvm_memory_cow_is_unique(v->binary_value)) {
+                v->binary_buffer_length &= ~RXVM_COW_SHARED_BIT;
+            } else
+#endif
+            {
+                RXVM_VALUE_FREE(v->binary_value);
+                v->binary_value = 0;
+                v->binary_length = 0;
+                v->binary_buffer_length = 0u;
+            }
+        }
+    }
     if (prep_binary_buffer(v, length) != 0) return -1;
     if (length && data) memcpy(v->binary_value, data, length);
     else if (length) memset(v->binary_value, 0, length);
@@ -913,7 +1245,15 @@ RX_INLINE int slice_binary(value *dest, value *source, size_t offset, size_t len
     if ((dest == source && rxvm_value_native_ops(dest) && actual_length != 0) ||
         (dest != source &&
          (rxvm_value_native_ops(dest) ||
+          RXVM_VALUE_BINARY_IS_COW(dest) ||
           actual_length > RXVM_VALUE_BINARY_CAPACITY(dest)))) {
+        if (dest != source && offset == 0u &&
+            actual_length == source->binary_length &&
+            !rxvm_value_native_ops(dest) && !rxvm_value_native_ops(source) &&
+            rxvm_try_cow_share_binary_payload(dest, source)) {
+            clear_vm_private_flags(dest);
+            return 0;
+        }
         new_buffer_length = actual_length ? buffer_size(actual_length) : 0;
         if (new_buffer_length) {
             new_buffer = RXVM_VALUE_MALLOC(new_buffer_length);
@@ -933,7 +1273,7 @@ RX_INLINE int slice_binary(value *dest, value *source, size_t offset, size_t len
         return 0;
     }
 
-    if (new_buffer) {
+    if (new_buffer || (dest != source && RXVM_VALUE_BINARY_IS_COW(dest))) {
         if (dest->binary_value) RXVM_VALUE_FREE(dest->binary_value);
         dest->binary_value = new_buffer;
         RXVM_VALUE_SET_BINARY_CAPACITY(dest, new_buffer_length);
@@ -943,7 +1283,14 @@ RX_INLINE int slice_binary(value *dest, value *source, size_t offset, size_t len
     }
 
     if (dest == source) {
-        if (actual_length) memmove(dest->binary_value, source->binary_value + offset, actual_length);
+        if (actual_length) {
+            if (rxvm_binary_ensure_writable(dest) != 0) return -1;
+            memmove(dest->binary_value, dest->binary_value + offset, actual_length);
+        } else if (RXVM_VALUE_BINARY_IS_COW(dest)) {
+            if (dest->binary_value) RXVM_VALUE_FREE(dest->binary_value);
+            dest->binary_value = 0;
+            dest->binary_buffer_length = 0u;
+        }
         dest->binary_length = actual_length;
         clear_vm_private_flags(dest);
         return 0;
@@ -955,14 +1302,25 @@ RX_INLINE int slice_binary(value *dest, value *source, size_t offset, size_t len
     return 0;
 }
 
-RX_INLINE void prep_string_buffer_metric(value *v,
-                                              rxvm_string_metric length) {
-    size_t capacity = RXVM_VALUE_STRING_CAPACITY(v);
-
+RXVM_VARS_COLD_NOINLINE void rxvm_prep_string_buffer_slow(value *v,
+                                                          rxvm_string_metric length) {
+    size_t capacity;
+    if (RXVM_VALUE_STRING_IS_COW(v)) {
+#ifndef RXVM_VALUE_EXTERNAL_TEST_ALLOCATOR
+        if (v->string_value && rxvm_memory_cow_is_unique(v->string_value)) {
+            v->string_buffer_length &= ~RXVM_COW_SHARED_BIT;
+        } else
+#endif
+        {
+            if (v->string_value) RXVM_VALUE_FREE(v->string_value);
+            v->string_value = 0;
+            v->string_buffer_length = 0u;
+        }
+    }
+    capacity = RXVM_VALUE_STRING_CAPACITY(v);
     rxvm_value_set_string_length_known(v, length);
     if (!v->string_value || v->string_length > capacity) {
         size_t new_capacity;
-
         if (v->string_value) RXVM_VALUE_FREE(v->string_value);
         new_capacity = buffer_size(v->string_length);
         RXVM_VALUE_SET_STRING_CAPACITY(v, new_capacity);
@@ -973,15 +1331,32 @@ RX_INLINE void prep_string_buffer_metric(value *v,
     }
 }
 
+RX_INLINE void prep_string_buffer_metric(value *v,
+                                         rxvm_string_metric length) {
+    /* RXVM_COW_SHARED_BIT is the sign bit of intptr_t: when set, signed
+     * string_buffer_length is negative, routing both COW detach and capacity
+     * growth through one cold noinline slow path with zero extra hot branches. */
+    if (__builtin_expect(!v->string_value ||
+                         (size_t)length >= RXVM_COW_SHARED_BIT ||
+                         (intptr_t)v->string_buffer_length < (intptr_t)(size_t)length, 0)) {
+        rxvm_prep_string_buffer_slow(v, length);
+        return;
+    }
+    rxvm_value_set_string_length_known(v, length);
+}
+
 RX_INLINE void prep_string_buffer(value *v, size_t length) {
     prep_string_buffer_metric(
             v, rxvm_value_narrow_string_metric_or_fail(length));
 }
 
-RX_INLINE void extend_string_buffer_metric(value *v,
-                                            rxvm_string_metric length) {
-    size_t old_length = v->string_length;
-    size_t capacity = RXVM_VALUE_STRING_CAPACITY(v);
+RXVM_VARS_COLD_NOINLINE void rxvm_extend_string_buffer_slow(value *v,
+                                                            rxvm_string_metric length) {
+    size_t old_length;
+    size_t capacity;
+    rxvm_string_ensure_writable(v);
+    old_length = v->string_length;
+    capacity = RXVM_VALUE_STRING_CAPACITY(v);
     rxvm_value_set_string_length_known(v, length);
     if (!v->string_value) {
         size_t new_capacity = buffer_size(v->string_length);
@@ -990,8 +1365,7 @@ RX_INLINE void extend_string_buffer_metric(value *v,
         if (v->string_value) RXVM_PROFILE_RECORD_ALLOCATION(
                 RXVM_PROFILE_ALLOC_STRING_BUFFER,
                 new_capacity, 0);
-    }
-    else if (v->string_length > capacity) {
+    } else if (v->string_length > capacity) {
         size_t new_capacity = buffer_size(v->string_length);
         RXVM_VALUE_SET_STRING_CAPACITY(v, new_capacity);
         v->string_value = RXVM_VALUE_RESIZE(
@@ -1002,44 +1376,98 @@ RX_INLINE void extend_string_buffer_metric(value *v,
     }
 }
 
+RX_INLINE void extend_string_buffer_metric(value *v,
+                                           rxvm_string_metric length) {
+    if (__builtin_expect(!v->string_value ||
+                         (size_t)length >= RXVM_COW_SHARED_BIT ||
+                         (intptr_t)v->string_buffer_length < (intptr_t)(size_t)length, 0)) {
+        rxvm_extend_string_buffer_slow(v, length);
+        return;
+    }
+    rxvm_value_set_string_length_known(v, length);
+}
+
 RX_INLINE void extend_string_buffer(value *v, size_t length) {
     extend_string_buffer_metric(
             v, rxvm_value_narrow_string_metric_or_fail(length));
 }
 
-RX_INLINE void null_terminate_string_buffer(value *v) {
-    rxvm_string_metric terminated_length;
-
-    terminated_length = rxvm_value_string_size_add_or_fail(
-            v->string_length, 1u);
+RXVM_VARS_COLD_NOINLINE void rxvm_null_terminate_string_slow(value *v,
+                                                             rxvm_string_metric terminated_length) {
+    rxvm_string_ensure_writable(v);
     if (terminated_length > RXVM_VALUE_STRING_CAPACITY(v)) {
-        /* Make room for the null */
         extend_string_buffer_metric(v, terminated_length);
-
-        /* extend_string_buffer() increments string_length so put it back */
         v->string_length--;
     }
+    v->string_value[v->string_length] = 0;
+}
 
-    /* Add the null */
+RX_INLINE void null_terminate_string_buffer(value *v) {
+    rxvm_string_metric terminated_length = rxvm_value_string_size_add_or_fail(
+            v->string_length, 1u);
+    if (__builtin_expect(!v->string_value ||
+                         (size_t)terminated_length >= RXVM_COW_SHARED_BIT ||
+                         (intptr_t)v->string_buffer_length < (intptr_t)(size_t)terminated_length, 0)) {
+        rxvm_null_terminate_string_slow(v, terminated_length);
+        return;
+    }
     v->string_value[v->string_length] = 0;
 }
 
 /* Releases reference identities/payload retains for storage whose lifetime ended.
  * Reusable buffers and ordinary value contents are intentionally left intact.
  */
+#ifdef CREXX_VM_PROFILING
+static void rxvm_reference_lifetime_walk(value* v,
+                                         rxvm_profile_reference_walk *counts) {
+#else
 RX_MOSTLYINLINE void release_value_reference_lifetime(value* v) {
+#endif
     size_t i;
 
     if (!v) return;
-    if (v->reference_identity) rxvm_reference_identity_release(v);
-    if (v->reference_payload) rxvm_reference_value_release_payload(v);
+    if (v->reference_identity) {
+#ifdef CREXX_VM_PROFILING
+        if (counts) counts->identities_released++;
+#endif
+        rxvm_reference_identity_release(v);
+    }
+    if (v->reference_payload) {
+#ifdef CREXX_VM_PROFILING
+        if (counts) counts->payloads_released++;
+#endif
+        rxvm_reference_value_release_payload(v);
+    }
 
-    if (v->unlinked_attributes) {
+    if (v->attributes) {
+#ifdef CREXX_VM_PROFILING
+        if (counts) {
+            counts->capacity_slots += v->max_num_attributes;
+            counts->active_slots += v->num_attributes;
+        }
+#endif
         for (i = 0; i < v->max_num_attributes; i++) {
-            release_value_reference_lifetime(v->unlinked_attributes[i]);
+#ifdef CREXX_VM_PROFILING
+            rxvm_reference_lifetime_walk(v->attributes[i], counts);
+#else
+            release_value_reference_lifetime(v->attributes[i]);
+#endif
         }
     }
 }
+
+#ifdef CREXX_VM_PROFILING
+RX_MOSTLYINLINE void release_value_reference_lifetime(value* v) {
+    rxvm_profile_state *profile = rxvm_profile_reference_cleanup_scope();
+    if (!profile) {
+        rxvm_reference_lifetime_walk(v, NULL);
+        return;
+    }
+    rxvm_profile_reference_walk counts = {0};
+    rxvm_reference_lifetime_walk(v, &counts);
+    rxvm_profile_record_reference_walk(profile, &counts);
+}
+#endif
 
 /* Clears a value's contents while preserving its own storage reference identity. */
 RX_MOSTLYINLINE void clear_value_contents(value* v) {
@@ -1048,14 +1476,12 @@ RX_MOSTLYINLINE void clear_value_contents(value* v) {
     RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_CLEAR_CONTENTS, v);
 
     /* Clear attribute values */
-    if (v->unlinked_attributes) {
+    if (v->attributes) {
         for (i = 0; i < v->max_num_attributes; i++) {
-            if (v->unlinked_attributes[i]) {
-                destroy_value_storage(v->unlinked_attributes[i]);
+            if (v->attributes[i]) {
+                destroy_value_storage(v->attributes[i]);
             }
         }
-        RXVM_VALUE_FREE(v->unlinked_attributes);
-        v->unlinked_attributes = 0;
     }
 
     /* Free attribute buffer */
@@ -1155,11 +1581,9 @@ RX_INLINE void insert_attributes(value *v, size_t index, size_t count) {
 
     if (index < old_num) {
         rotate_attribute_pointer_blocks(v->attributes, index, old_num - index, count);
-        rotate_attribute_pointer_blocks(v->unlinked_attributes, index, old_num - index, count);
     }
 
     for (i = index; i < index + count; i++) {
-        v->attributes[i] = v->unlinked_attributes[i];
         reset_value_storage_for_reuse(v->attributes[i]);
     }
 }
@@ -1180,12 +1604,10 @@ RX_INLINE void delete_attributes(value *v, size_t index, size_t count) {
 
     if (tail_count > 0) {
         rotate_attribute_pointer_blocks(v->attributes, index, count, tail_count);
-        rotate_attribute_pointer_blocks(v->unlinked_attributes, index, count, tail_count);
     }
 
     new_num = old_num - count;
     for (i = new_num; i < old_num; i++) {
-        v->attributes[i] = v->unlinked_attributes[i];
         reset_value_storage_for_reuse(v->attributes[i]);
     }
     v->num_attributes = new_num;
@@ -1285,6 +1707,7 @@ RX_INLINE void set_string_metric(value *v, char *value,
     if (rxvm_value_native_ops(v)) clear_binary_payload(v);
     prep_string_buffer_metric(v, length);
     memcpy(v->string_value, value, v->string_length);
+    RXVM_PANEL_COPY_BYTES(v->string_length);
     string_cache_reset(v);
 #ifndef NUTF8
     refresh_utf8_flags(v);
@@ -1296,6 +1719,26 @@ RX_INLINE void set_string_metric(value *v, char *value,
 RX_INLINE void set_string(value *v, char *value, size_t length) {
     set_string_metric(
             v, value, rxvm_value_narrow_string_metric_or_fail(length));
+}
+
+RX_INLINE void set_known_utf8_string(value *v, const char *value,
+                                     size_t length, size_t chars) {
+    rxvm_string_metric metric_length =
+            rxvm_value_narrow_string_metric_or_fail(length);
+    if (v->reference_payload) rxvm_reference_value_release_payload(v);
+    if (rxvm_value_native_ops(v)) clear_binary_payload(v);
+    prep_string_buffer_metric(v, metric_length);
+    if (v->string_length) memcpy(v->string_value, value, v->string_length);
+    RXVM_PANEL_COPY_BYTES(v->string_length);
+    string_cache_reset(v);
+#ifndef NUTF8
+    rxvm_value_set_string_chars_known(v, chars);
+    if (chars == v->string_length) mark_ascii_string_valid_count(v);
+    else mark_utf8_valid_count(v);
+#else
+    (void)chars;
+    clear_vm_private_flags(v);
+#endif
 }
 
 /* set value string from null string value */
@@ -1347,6 +1790,7 @@ RX_INLINE void set_const_string(value *v, string_constant *from) {
     if (rxvm_value_native_ops(v)) clear_binary_payload(v);
     prep_string_buffer_metric(v, length);
     memcpy(v->string_value, from->string, v->string_length);
+    RXVM_PANEL_COPY_BYTES(v->string_length);
     string_cache_reset(v);
 #ifndef NUTF8
     rxvm_value_set_string_chars_known(v, (rxvm_string_metric)from->string_chars);
@@ -1362,8 +1806,11 @@ RX_INLINE void set_value_string(value *v, value *from) {
     if (v == from) return;
     if (v->reference_payload) rxvm_reference_value_release_payload(v);
     if (rxvm_value_native_ops(v)) clear_binary_payload(v);
-    prep_string_buffer_metric(v, from->string_length);
-    memcpy(v->string_value, from->string_value, v->string_length);
+    if (!rxvm_try_cow_share_string_payload(v, from)) {
+        prep_string_buffer_metric(v, from->string_length);
+        if (v->string_length)
+            memcpy(v->string_value, from->string_value, v->string_length);
+    }
     string_cache_reset(v);
 #ifndef NUTF8
     v->string_chars = from->string_chars;
@@ -1405,6 +1852,7 @@ RX_INLINE int set_native_payload(value *v,
                                  const rxvm_native_payload_ops *ops,
                                  unsigned int flags) {
     if (!v) return -1;
+    rxvm_native_payload_note_ops(ops);
 
     if (v->reference_payload) rxvm_reference_value_release_payload(v);
     clear_binary_payload(v);
@@ -1434,11 +1882,69 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
 
     RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_COPY, source);
 
+    /*
+     * Fast facet-mask check (VM-COPY-01b): when neither value holds references,
+     * native payloads, heap-decimal sidecars, binary bytes, or attributes,
+     * complete scalar + inline-62-bit-decimal + COW/small-string copy in one
+     * flat block without touching sidecar headers or attribute allocators.
+     */
+    if (__builtin_expect(
+            (((uintptr_t)dest->reference_payload | (uintptr_t)source->reference_payload |
+              (uintptr_t)dest->native_payload_ops | (uintptr_t)source->native_payload_ops |
+              (uintptr_t)source->decimal_value | (uintptr_t)dest->decimal_value) == 0u) &&
+            ((source->binary_length | dest->binary_length |
+              source->num_attributes | dest->num_attributes) == 0u), 1)) {
+        if (__builtin_expect(RXVM_VALUE_BINARY_IS_COW(dest), 0)) {
+            rxvm_value_release_cow_binary_slow(dest);
+        }
+        dest->status.all_type_flags = source->status.all_type_flags;
+        dest->int_value = source->int_value;
+        dest->float_value = source->float_value;
+        dest->object_type = source->object_type;
+        RXVM_PANEL_COPY_BYTES(sizeof(dest->status.all_type_flags) + sizeof(dest->int_value) +
+                              sizeof(dest->float_value) + sizeof(dest->object_type));
+        if (source->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+            dest->dec_fast_exp = source->dec_fast_exp;
+            dest->dec_fast_digits = source->dec_fast_digits;
+            dest->dec_fast_flags = source->dec_fast_flags;
+            dest->dec_fast_coeff = source->dec_fast_coeff;
+            RXVM_PANEL_COPY_BYTES(sizeof(dest->dec_fast_coeff));
+        } else {
+            dest->dec_fast_flags = 0u;
+            dest->dec_fast_digits = 0u;
+            dest->dec_fast_exp = 0;
+        }
+        if (source->string_length) {
+            if (!rxvm_try_cow_share_string_payload(dest, source)) {
+                prep_string_buffer_metric(dest, source->string_length);
+                memcpy(dest->string_value, source->string_value, dest->string_length);
+                RXVM_PANEL_COPY_BYTES(dest->string_length);
+                /* Restore full status flags that prep_string_buffer_metric cleared. */
+                dest->status.all_type_flags = source->status.all_type_flags;
+            }
+            string_cache_reset(dest);
+#ifndef NUTF8
+            dest->string_chars = source->string_chars;
+#endif
+        } else {
+            if (__builtin_expect(RXVM_VALUE_STRING_IS_COW(dest), 0)) {
+                rxvm_value_release_cow_string_slow(dest);
+            }
+            dest->string_length = 0;
+            string_cache_reset(dest);
+#ifndef NUTF8
+            dest->string_chars = 0;
+#endif
+        }
+        return;
+    }
+
     if (dest->reference_payload || source->reference_payload) {
         rxvm_reference_value_copy_payload(dest, source);
     }
 
     if (rxvm_value_native_ops(dest) || rxvm_value_native_ops(source)) {
+        rxvm_native_payload_note_ops(rxvm_value_native_ops(source));
         clear_binary_payload(dest);
     }
 
@@ -1446,30 +1952,50 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
     dest->int_value = source->int_value;
     dest->float_value = source->float_value;
     dest->object_type = source->object_type;
+    RXVM_PANEL_COPY_BYTES(sizeof(dest->status.all_type_flags) + sizeof(dest->int_value) +
+                          sizeof(dest->float_value) + sizeof(dest->object_type));
 
-    /* Copy the decimal payload while retaining destination-owned capacity. */
-    if (rxvm_value_decimal_length(source)) {
-        void *decimal = rxvm_value_reserve_decimal(
-                dest, rxvm_value_decimal_length(source));
+    /* Copy the decimal payload (inline 62-bit fast decimal or sticky heap sidecar). */
+    if (source->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+        dest->dec_fast_exp = source->dec_fast_exp;
+        dest->dec_fast_digits = source->dec_fast_digits;
+        dest->dec_fast_flags = source->dec_fast_flags;
+        dest->dec_fast_coeff = source->dec_fast_coeff;
+        if (dest->decimal_value) {
+            rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(dest->decimal_value);
+            if (hdr) hdr->length = 0u;
+        }
+        RXVM_PANEL_COPY_BYTES(sizeof(dest->dec_fast_coeff));
+    } else if (rxvm_value_heap_decimal_length(source)) {
+        size_t dec_len = rxvm_value_heap_decimal_length(source);
+        void *decimal = rxvm_value_reserve_decimal(dest, dec_len);
         if (!decimal) RX_PANIC_OOM(
                 "copy decimal sidecar payload",
-                rxvm_value_decimal_length(source), "decimal value");
-        memcpy(decimal, rxvm_value_decimal_data(source),
-               rxvm_value_decimal_length(source));
+                dec_len, "decimal value");
+        memcpy(decimal, rxvm_value_decimal_data(source), dec_len);
+        RXVM_PANEL_COPY_BYTES(dec_len);
+    } else {
+        rxvm_value_set_decimal_length(dest, 0u);
     }
-    else rxvm_value_set_decimal_length(dest, 0u);
 
     /* Copy Strings */
     if (source->string_length) {
-        /* Copy String Data */
-        prep_string_buffer_metric(dest, source->string_length);
+        if (!rxvm_try_cow_share_string_payload(dest, source)) {
+            prep_string_buffer_metric(dest, source->string_length);
+            memcpy(dest->string_value, source->string_value, dest->string_length);
+            RXVM_PANEL_COPY_BYTES(dest->string_length);
+        }
         string_cache_reset(dest);
 #ifndef NUTF8
         dest->string_chars = source->string_chars;
 #endif
-        memcpy(dest->string_value, source->string_value, dest->string_length);
     }
     else {
+        if (__builtin_expect(RXVM_VALUE_STRING_IS_COW(dest), 0)) {
+            if (dest->string_value) RXVM_VALUE_FREE(dest->string_value);
+            dest->string_value = 0;
+            dest->string_buffer_length = 0u;
+        }
         dest->string_length = 0;
         string_cache_reset(dest);
 #ifndef NUTF8
@@ -1483,14 +2009,23 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
     if (rxvm_value_native_ops(source) &&
         rxvm_value_native_ops(source)->copy) {
         rxvm_native_payload_copy_call(rxvm_value_native_ops(source), dest, source);
+        RXVM_PANEL_COUNT(RXVM_PANEL_NATIVE_COPY, 1, 0);
+        /* Payload installation must not erase COPY's full source status. */
+        copy_vm_private_flags(dest, source);
     }
     else if (source->binary_length) {
-        if (prep_binary_buffer(dest, source->binary_length) != 0) abort();
-        memcpy(dest->binary_value, source->binary_value, dest->binary_length);
-        dest->native_payload_ops = source->native_payload_ops;
-        dest->native_payload_flags = source->native_payload_flags;
+        if (!rxvm_try_cow_share_binary_payload(dest, source)) {
+            if (prep_binary_buffer(dest, source->binary_length) != 0) abort();
+            memcpy(dest->binary_value, source->binary_value, dest->binary_length);
+            RXVM_PANEL_COPY_BYTES(dest->binary_length);
+            dest->native_payload_ops = source->native_payload_ops;
+            dest->native_payload_flags = source->native_payload_flags;
+        }
     }
     else {
+        if (__builtin_expect(RXVM_VALUE_BINARY_IS_COW(dest), 0)) {
+            rxvm_value_release_cow_binary_slow(dest);
+        }
         dest->binary_length = 0;
         dest->native_payload_ops = 0;
         dest->native_payload_flags = 0;
@@ -1517,10 +2052,21 @@ RX_INLINE void move_value(value *dest, value *source) {
     dest->int_value = source->int_value;
     dest->float_value = source->float_value;
     dest->object_type = source->object_type;
+    RXVM_PANEL_COUNT(RXVM_PANEL_VALUE_MOVE, 1,
+            sizeof(dest->status.all_type_flags) + sizeof(dest->int_value) +
+            sizeof(dest->float_value) + sizeof(dest->object_type));
     source->object_type = 0;
 
     /* Move Decimal Value */
+    dest->dec_fast_exp = source->dec_fast_exp;
+    dest->dec_fast_digits = source->dec_fast_digits;
+    dest->dec_fast_flags = source->dec_fast_flags;
+    dest->dec_fast_coeff = source->dec_fast_coeff;
     dest->decimal_value = source->decimal_value;
+    source->dec_fast_flags = 0;
+    source->dec_fast_digits = 0;
+    source->dec_fast_exp = 0;
+    source->dec_fast_coeff = 0;
     source->decimal_value = 0;
 
     /* Move String */
@@ -1543,6 +2089,7 @@ RX_INLINE void move_value(value *dest, value *source) {
         if (dest->string_length) {
             memcpy(dest->string_value, source->string_value,
                    dest->string_length);
+            RXVM_PANEL_COUNT(RXVM_PANEL_VALUE_MOVE, 1, dest->string_length);
         }
     }
 
@@ -1568,7 +2115,6 @@ RX_INLINE void move_value(value *dest, value *source) {
 
     /* Move Attributes */
     dest->attributes = source->attributes;
-    dest->unlinked_attributes = source->unlinked_attributes;
     dest->attribute_buffers = source->attribute_buffers;
     dest->max_num_attributes = source->max_num_attributes;
     dest->num_attribute_buffers = source->num_attribute_buffers;
@@ -1585,28 +2131,14 @@ RX_INLINE void move_value(value *dest, value *source) {
     value_init(source);
 }
 
-RX_INLINE value *map_trimmed_attribute_pointer(value *old_attribute,
-                                               value **old_unlinked_attributes,
-                                               value *new_storage,
-                                               size_t active_count) {
-    size_t i;
-
-    for (i = 0; i < active_count; i++) {
-        if (old_attribute == old_unlinked_attributes[i]) return &new_storage[i];
-    }
-    return old_attribute;
-}
-
 /*
  * Compact inactive attribute capacity at an explicit quiescent reclamation
  * point. Ordinary shrink/delete paths deliberately retain reusable storage.
  */
 RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
     value **old_attributes;
-    value **old_unlinked_attributes;
     value **old_attribute_buffers;
     value **new_attributes;
-    value **new_unlinked_attributes;
     value **new_attribute_buffers;
     value *new_storage;
     size_t old_max;
@@ -1621,14 +2153,13 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
 
     old_max = v->max_num_attributes;
     old_attributes = v->attributes;
-    old_unlinked_attributes = v->unlinked_attributes;
     old_attribute_buffers = v->attribute_buffers;
     old_buffer_count = v->num_attribute_buffers;
 
     if (v->num_attributes == 0) {
-        if (old_unlinked_attributes) {
+        if (old_attributes) {
             for (i = 0; i < old_max; i++) {
-                if (old_unlinked_attributes[i]) clear_value_contents(old_unlinked_attributes[i]);
+                if (old_attributes[i]) clear_value_contents(old_attributes[i]);
             }
         }
         if (old_attribute_buffers) {
@@ -1639,9 +2170,7 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
             RXVM_VALUE_FREE(old_attribute_buffers);
         }
         if (old_attributes) RXVM_VALUE_FREE(old_attributes);
-        if (old_unlinked_attributes) RXVM_VALUE_FREE(old_unlinked_attributes);
         v->attributes = 0;
-        v->unlinked_attributes = 0;
         v->attribute_buffers = 0;
         v->num_attribute_buffers = 0;
         v->max_num_attributes = 0;
@@ -1652,13 +2181,9 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
     if (new_max >= old_max) return;
 
     new_attributes = RXVM_VALUE_MALLOC(sizeof(value*) * new_max);
-    new_unlinked_attributes = RXVM_VALUE_MALLOC(sizeof(value*) * new_max);
     new_attribute_buffers = RXVM_VALUE_MALLOC(sizeof(value*));
     new_storage = RXVM_VALUE_ALLOC_VALUES(new_max);
     if (new_attributes) RXVM_PROFILE_RECORD_ALLOCATION(
-            RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
-            sizeof(value*) * new_max, 0);
-    if (new_unlinked_attributes) RXVM_PROFILE_RECORD_ALLOCATION(
             RXVM_PROFILE_ALLOC_ATTRIBUTE_POINTERS,
             sizeof(value*) * new_max, 0);
     if (new_attribute_buffers) RXVM_PROFILE_RECORD_ALLOCATION(
@@ -1666,9 +2191,8 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
     if (new_storage) RXVM_PROFILE_RECORD_ALLOCATION(
             RXVM_PROFILE_ALLOC_ATTRIBUTE_VALUES,
             sizeof(value) * new_max, new_max);
-    if (!new_attributes || !new_unlinked_attributes || !new_attribute_buffers || !new_storage) {
+    if (!new_attributes || !new_attribute_buffers || !new_storage) {
         if (new_attributes) RXVM_VALUE_FREE(new_attributes);
-        if (new_unlinked_attributes) RXVM_VALUE_FREE(new_unlinked_attributes);
         if (new_attribute_buffers) RXVM_VALUE_FREE(new_attribute_buffers);
         if (new_storage) RXVM_VALUE_FREE(new_storage);
         return;
@@ -1678,26 +2202,16 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
         value_init(&new_storage[i]);
         RXVM_PROFILE_MARK_VALUE_ORIGIN(
                 &new_storage[i], RXVM_PROFILE_VALUE_ORIGIN_ATTRIBUTE);
-        new_unlinked_attributes[i] = &new_storage[i];
+        new_attributes[i] = &new_storage[i];
     }
 
     for (i = 0; i < v->num_attributes; i++) {
-        move_value(&new_storage[i], old_unlinked_attributes[i]);
+        move_value(&new_storage[i], old_attributes[i]);
     }
 
-    for (i = 0; i < v->num_attributes; i++) {
-        new_attributes[i] = map_trimmed_attribute_pointer(old_attributes[i],
-                                                          old_unlinked_attributes,
-                                                          new_storage,
-                                                          v->num_attributes);
-    }
-    for (i = v->num_attributes; i < new_max; i++) {
-        new_attributes[i] = new_unlinked_attributes[i];
-    }
-
-    if (old_unlinked_attributes) {
+    if (old_attributes) {
         for (i = 0; i < old_max; i++) {
-            if (old_unlinked_attributes[i]) clear_value_contents(old_unlinked_attributes[i]);
+            if (old_attributes[i]) clear_value_contents(old_attributes[i]);
         }
     }
     if (old_attribute_buffers) {
@@ -1708,11 +2222,9 @@ RX_MOSTLYINLINE void reclaim_attribute_storage(value *v) {
         RXVM_VALUE_FREE(old_attribute_buffers);
     }
     if (old_attributes) RXVM_VALUE_FREE(old_attributes);
-    if (old_unlinked_attributes) RXVM_VALUE_FREE(old_unlinked_attributes);
 
     new_attribute_buffers[0] = new_storage;
     v->attributes = new_attributes;
-    v->unlinked_attributes = new_unlinked_attributes;
     v->attribute_buffers = new_attribute_buffers;
     v->num_attribute_buffers = 1;
     v->max_num_attributes = new_max;
@@ -1723,15 +2235,22 @@ RX_INLINE void copy_string_value(value *dest, value *source) {
     if (dest == source) return;
     RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_STRING_COPY, source);
     if (source->string_length) {
-        /* Copy String Data */
-        prep_string_buffer_metric(dest, source->string_length);
+        if (!rxvm_try_cow_share_string_payload(dest, source)) {
+            prep_string_buffer_metric(dest, source->string_length);
+            memcpy(dest->string_value, source->string_value, source->string_length);
+            RXVM_PANEL_COPY_BYTES(source->string_length);
+        }
         string_cache_reset(dest);
 #ifndef NUTF8
         dest->string_chars = source->string_chars;
 #endif
-        memcpy(dest->string_value, source->string_value, source->string_length);
     }
     else {
+        if (__builtin_expect(RXVM_VALUE_STRING_IS_COW(dest), 0)) {
+            if (dest->string_value) RXVM_VALUE_FREE(dest->string_value);
+            dest->string_value = 0;
+            dest->string_buffer_length = 0u;
+        }
         dest->string_length = 0;
         string_cache_reset(dest);
 #ifndef NUTF8
@@ -1742,8 +2261,61 @@ RX_INLINE void copy_string_value(value *dest, value *source) {
     copy_string_normalization_certificates(dest, source);
 }
 
+/* String-component transport preserves all non-string facets, including the
+ * destination object's initialization marker and reference/native ownership. */
+RX_INLINE void copy_string_component(value *dest, const value *source) {
+    uint32_t flags;
+    if (dest == source) return;
+    flags = source->status.all_type_flags & RXFLAG_STRING_COMPONENT_MASK;
+    RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_STRING_COPY, (value *)source);
+    if (source->string_length) {
+        if (!rxvm_try_cow_share_string_payload(dest, (value *)source)) {
+            prep_string_buffer_metric(dest, source->string_length);
+            memcpy(dest->string_value, source->string_value, source->string_length);
+            RXVM_PANEL_COPY_BYTES(source->string_length);
+        }
+    } else {
+        if (__builtin_expect(RXVM_VALUE_STRING_IS_COW(dest), 0)) {
+            if (dest->string_value) RXVM_VALUE_FREE(dest->string_value);
+            dest->string_value = 0;
+            dest->string_buffer_length = 0u;
+        }
+        dest->string_length = 0;
+    }
+#ifndef NUTF8
+    dest->string_chars = source->string_chars;
+#endif
+    string_cache_reset(dest);
+    dest->status.all_type_flags =
+            (dest->status.all_type_flags & ~RXFLAG_STRING_COMPONENT_MASK) | flags;
+}
+
+RX_INLINE void copy_const_string_component(value *dest,
+                                            const string_constant *source) {
+    uint32_t flags = 0;
+    rxvm_string_metric length =
+            rxvm_value_narrow_string_metric_or_fail(source->string_len);
+    if (length) {
+        prep_string_buffer_metric(dest, length);
+        memcpy(dest->string_value, source->string, length);
+        RXVM_PANEL_COPY_BYTES(length);
+    } else {
+        dest->string_length = 0;
+    }
+#ifndef NUTF8
+    dest->string_chars = (rxvm_string_metric)source->string_chars;
+    flags = RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID;
+    if (source->string_chars == source->string_len)
+        flags |= RXFLAG_LANG_NORMAL_FORM_MASK;
+#endif
+    string_cache_reset(dest);
+    dest->status.all_type_flags =
+            (dest->status.all_type_flags & ~RXFLAG_STRING_COMPONENT_MASK) | flags;
+}
+
 /* Copy binary payload only. Public/compiler/library status flags are not copied. */
 RX_INLINE void copy_binary_value(value *dest, value *source) {
+    const rxvm_native_payload_ops *ops;
     if (dest == source) return;
 
     RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_BINARY_COPY, source);
@@ -1751,17 +2323,28 @@ RX_INLINE void copy_binary_value(value *dest, value *source) {
     if (dest->reference_payload) rxvm_reference_value_release_payload(dest);
     if (rxvm_value_native_ops(dest)) clear_binary_payload(dest);
 
-    if (rxvm_value_native_ops(source) &&
-        rxvm_value_native_ops(source)->copy) {
-        rxvm_native_payload_copy_call(rxvm_value_native_ops(source), dest, source);
+    ops = rxvm_value_native_ops(source);
+    if (ops) {
+        rxvm_native_payload_note_ops(ops);
+        if (ops->copy) {
+            rxvm_native_payload_copy_call(ops, dest, source);
+            RXVM_PANEL_COUNT(RXVM_PANEL_NATIVE_COPY, 1, 0);
+            return;
+        }
     }
-    else if (source->binary_length) {
-        if (prep_binary_buffer(dest, source->binary_length) != 0) abort();
-        memcpy(dest->binary_value, source->binary_value, dest->binary_length);
-        dest->native_payload_ops = source->native_payload_ops;
-        dest->native_payload_flags = source->native_payload_flags;
+    if (source->binary_length) {
+        if (!rxvm_try_cow_share_binary_payload(dest, source)) {
+            if (prep_binary_buffer(dest, source->binary_length) != 0) abort();
+            memcpy(dest->binary_value, source->binary_value, dest->binary_length);
+            RXVM_PANEL_COPY_BYTES(dest->binary_length);
+            dest->native_payload_ops = source->native_payload_ops;
+            dest->native_payload_flags = source->native_payload_flags;
+        }
     }
     else {
+        if (__builtin_expect(RXVM_VALUE_BINARY_IS_COW(dest), 0)) {
+            rxvm_value_release_cow_binary_slow(dest);
+        }
         dest->binary_length = 0;
         dest->native_payload_ops = 0;
         dest->native_payload_flags = 0;
@@ -1802,8 +2385,13 @@ RX_INLINE int string_slice_at(value *dest, value *source,
     byte_length = actual_chars;
 
     if (actual_chars == 0) {
-        if (RXVM_VALUE_STRING_CAPACITY(dest) > 0)
+        if (__builtin_expect(RXVM_VALUE_STRING_IS_COW(dest), 0)) {
+            if (dest->string_value) RXVM_VALUE_FREE(dest->string_value);
+            dest->string_value = 0;
+            dest->string_buffer_length = 0u;
+        } else if (RXVM_VALUE_STRING_CAPACITY(dest) > 0) {
             dest->string_value[0] = '\0';
+        }
         string_set_ascii_length(dest, 0);
         mark_ascii_string_valid_count(dest);
         return 0;
@@ -1825,8 +2413,22 @@ RX_INLINE int string_slice_at(value *dest, value *source,
     if (byte_length == SIZE_MAX) return -1;
     required_length = byte_length + 1;
 
+    if (dest != source && byte_pos == 0u &&
+        byte_length == source->string_length &&
+        rxvm_try_cow_share_string_payload(dest, source)) {
+        string_set_lengths(dest, byte_length, actual_chars);
+        if (has_utf8_valid_count(source)) {
+            if (dest->string_chars == dest->string_length)
+                mark_ascii_string_valid_count(dest);
+            else mark_utf8_valid_count(dest);
+        }
+        else clear_vm_private_flags(dest);
+        return 0;
+    }
+
     if (dest != source &&
-        required_length > RXVM_VALUE_STRING_CAPACITY(dest)) {
+        (RXVM_VALUE_STRING_IS_COW(dest) ||
+         required_length > RXVM_VALUE_STRING_CAPACITY(dest))) {
         new_buffer_length = buffer_size(required_length);
         new_buffer = RXVM_VALUE_MALLOC(new_buffer_length);
         if (!new_buffer) return -1;
@@ -1837,7 +2439,8 @@ RX_INLINE int string_slice_at(value *dest, value *source,
     }
 
     if (dest == source) {
-        memmove(dest->string_value, source->string_value + byte_pos, byte_length);
+        rxvm_string_ensure_writable(dest);
+        memmove(dest->string_value, dest->string_value + byte_pos, byte_length);
     } else if (new_buffer) {
         if (RXVM_VALUE_STRING_IS_ALLOCATED(dest))
             RXVM_VALUE_FREE(dest->string_value);
@@ -1895,8 +2498,13 @@ RX_INLINE int string_slice_at(value *dest, value *source,
     size_t new_buffer_length = 0;
 
     if (byte_length == 0) {
-        if (RXVM_VALUE_STRING_CAPACITY(dest) > 0)
+        if (__builtin_expect(RXVM_VALUE_STRING_IS_COW(dest), 0)) {
+            if (dest->string_value) RXVM_VALUE_FREE(dest->string_value);
+            dest->string_value = 0;
+            dest->string_buffer_length = 0u;
+        } else if (RXVM_VALUE_STRING_CAPACITY(dest) > 0) {
             dest->string_value[0] = '\0';
+        }
         string_set_ascii_length(dest, 0);
         clear_vm_private_flags(dest);
         return 0;
@@ -1905,8 +2513,17 @@ RX_INLINE int string_slice_at(value *dest, value *source,
     if (byte_length == SIZE_MAX) return -1;
     required_length = byte_length + 1;
 
+    if (dest != source && byte_pos == 0u &&
+        byte_length == source->string_length &&
+        rxvm_try_cow_share_string_payload(dest, source)) {
+        string_set_ascii_length(dest, byte_length);
+        clear_vm_private_flags(dest);
+        return 0;
+    }
+
     if (dest != source &&
-        required_length > RXVM_VALUE_STRING_CAPACITY(dest)) {
+        (RXVM_VALUE_STRING_IS_COW(dest) ||
+         required_length > RXVM_VALUE_STRING_CAPACITY(dest))) {
         new_buffer_length = buffer_size(required_length);
         new_buffer = RXVM_VALUE_MALLOC(new_buffer_length);
         if (!new_buffer) return -1;
@@ -1917,7 +2534,8 @@ RX_INLINE int string_slice_at(value *dest, value *source,
     }
 
     if (dest == source) {
-        memmove(dest->string_value, source->string_value + byte_pos, byte_length);
+        rxvm_string_ensure_writable(dest);
+        memmove(dest->string_value, dest->string_value + byte_pos, byte_length);
     } else if (new_buffer) {
         if (RXVM_VALUE_STRING_IS_ALLOCATED(dest))
             RXVM_VALUE_FREE(dest->string_value);
@@ -1954,14 +2572,29 @@ RX_INLINE int string_cmp(char *value1, size_t length1, char *value2, size_t leng
     return ret;
 }
 
+RX_INLINE int string_eq(const char *value1, size_t length1, const char *value2, size_t length2) {
+    if (length1 != length2) return 0;
+    return length1 == 0 || memcmp(value1, value2, length1) == 0;
+}
+
 RX_INLINE int string_cmp_value(value *v1, value *v2) {
     return string_cmp(v1->string_value, v1->string_length,
                       v2->string_value, v2->string_length);
 }
 
+RX_INLINE int string_eq_value(const value *v1, const value *v2) {
+    return string_eq(v1->string_value, v1->string_length,
+                     v2->string_value, v2->string_length);
+}
+
 RX_INLINE int string_cmp_const(value *v1, string_constant *v2) {
     return string_cmp(v1->string_value, v1->string_length,
                       v2->string, v2->string_len);
+}
+
+RX_INLINE int string_eq_const(const value *v1, const string_constant *v2) {
+    return string_eq(v1->string_value, v1->string_length,
+                     v2->string, v2->string_len);
 }
 
 RX_INLINE void string_append(value *v1, value *v2) {
@@ -2465,14 +3098,28 @@ RX_INLINE void string_concat_char(value *v1, value *v2) {
 
 /* Calculate the string value */
 RX_INLINE void int_to_string(numeric_context *cnt, value *temp, value *v) {
-    if (cnt->digits >= DIGITS_STRIKE_POINT) {
-        int written;
-        // Fast path for a large number of digits - just convert the integer to string and set exponent to 0
+    char buf[24];
+    char *p = buf + sizeof(buf);
+    rxinteger val = v->int_value;
+    uint64_t uval = val < 0 ? (uint64_t)(-(val + 1)) + 1u : (uint64_t)val;
+    size_t digit_count;
+
+    do {
+        *--p = (char)('0' + (uval % 10u));
+        uval /= 10u;
+    } while (uval != 0u);
+    digit_count = (size_t)((buf + sizeof(buf)) - p);
+
+    if (cnt->digits >= DIGITS_STRIKE_POINT ||
+        (cnt->digits > 0 && (size_t)cnt->digits >= digit_count)) {
+        size_t total_len = digit_count + (val < 0 ? 1u : 0u);
+        if (val < 0) *--p = '-';
+        if (v->reference_payload) rxvm_reference_value_release_payload(v);
+        if (rxvm_value_native_ops(v)) clear_binary_payload(v);
         prep_string_buffer(v, SMALLEST_STRING_BUFFER_LENGTH); // Large enough for an int
-        written = snprintf(v->string_value, SMALLEST_STRING_BUFFER_LENGTH,
-                           "%" RXINTEGER_PRI, v->int_value);
-        if (written < 0) abort();
-        rxvm_value_set_string_length_known(v, (size_t)written);
+        memcpy(v->string_value, p, total_len);
+        v->string_value[total_len] = 0;
+        rxvm_value_set_string_length_known(v, total_len);
         string_cache_reset(v);
 #ifndef NUTF8
         mark_ascii_string_valid_count(v);
@@ -2480,7 +3127,7 @@ RX_INLINE void int_to_string(numeric_context *cnt, value *temp, value *v) {
         return;
     }
 
-    extract_integer_decimal(cnt,temp, temp, v->int_value);
+    extract_integer_decimal(cnt, temp, temp, val);
     RexxDecimalFormat(cnt, temp, temp, v);
 }
 

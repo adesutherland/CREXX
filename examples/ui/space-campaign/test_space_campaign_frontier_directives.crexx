@@ -1,0 +1,137 @@
+/* Typed HQ intent and exact per-ship context resolution, without a referee. */
+options levelg
+namespace space_campaign_frontier_directives_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier_directives
+
+defaults = '{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]}'
+escort = fragment("escort-only", 'Protect the transport; retain "return fuel".' || '0A'x || 'Report damage.', '[7,12]', '[1]')
+shared = fragment("shared", "Compare the two surveyed routes.", '[18]', '[1,2,3]')
+sealed = fragment("courier-private", "SEALED COURIER CONTEXT", '[19]', '[3]')
+hq = command(1, '[' || escort || ',' || shared || ',' || sealed || ']', defaults)
+call check(frontier_hq_command(hq, 1) = hq, "exact valid HQ order changed")
+call check(frontier_hq_command(hq, 2) = "", "HQ order accepted wrong squadron")
+call check(frontier_hq_command(hq, 0) = "", "HQ order accepted invalid squadron")
+call check(frontier_hq_command('{"squadron":', 1) = "", "malformed HQ JSON accepted")
+call check(frontier_hq_command(left(hq, length(hq) - 1) || ',"raw_instruction":"Private staff discussion"}', 1) = "", "unsupported HQ disclosure field accepted")
+call check(frontier_hq_command(left(hq, length(hq) - 1) || ',"mission":"hold"}', 1) = "", "duplicate HQ key accepted")
+call check(frontier_hq_command(command(1, '[]', '{"ammunition_reserve":13,"preservation_threshold":2,"reporting_triggers":["arrival"]}'), 1) = "", "excess reserve accepted")
+call check(frontier_hq_command(command(1, '[]', '{"ammunition_reserve":0,"preservation_threshold":0,"reporting_triggers":["arrival"]}'), 1) = "", "invalid preservation threshold accepted")
+call check(frontier_hq_command(command(1, '[]', '{"ammunition_reserve":"0","preservation_threshold":2,"reporting_triggers":["arrival"]}'), 1) = "", "string reserve accepted")
+call check(frontier_hq_command(command(1, '[]', '{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","arrival"]}'), 1) = "", "duplicate reporting trigger accepted")
+call check(frontier_hq_command(command(1, '[]', '{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["hidden_loss"]}'), 1) = "", "unknown reporting trigger accepted")
+call check(frontier_hq_command(command(1, '[]', '{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":[]}'), 1) = "", "empty reporting triggers accepted")
+call check(frontier_hq_command(command(1, '[]', '{"ammunition_reserve":0,"ammunition_reserve":12,"reporting_triggers":["arrival"]}'), 1) = "", "duplicate typed constraint accepted")
+call check(frontier_hq_command(command(1, '[' || escort || ',' || escort || ']', defaults), 1) = "", "duplicate fragment identity accepted")
+call check(frontier_hq_command(command(1, '[' || fragment("foreign", "Foreign context", '[1]', '[4]') || ']', defaults), 1) = "", "foreign ship disclosure accepted")
+call check(frontier_hq_command(command(1, '[' || fragment("duplicate", "Duplicate ships", '[1]', '[1,1]') || ']', defaults), 1) = "", "duplicate permitted ship accepted")
+call check(frontier_hq_command(command(1, '[' || fragment("bad-source", "Malformed source", '[{"id":1}]', '[1]') || ']', defaults), 1) = "", "object source reference accepted")
+call check(frontier_hq_command(command(1, '[' || fragment("bad-source", "Zero source", '[0]', '[1]') || ']', defaults), 1) = "", "zero source reference accepted")
+call check(frontier_hq_command(command(1, '[' || fragment(copies("x", 33), "Long identity", '[]', '[1]') || ']', defaults), 1) = "", "oversize fragment identity was truncated")
+call check(frontier_hq_command(command(1, '[' || fragment("long", copies("x", 513), '[]', '[1]') || ']', defaults), 1) = "", "oversize disclosed text was truncated")
+
+parent = '{"id":17,"version":2,' || substr(hq, 2)
+escort_order = directive(1, 17, 2, "escort", '["shared","escort-only"]')
+transport_order = directive(2, 17, 2, "transport", '["shared"]')
+courier_order = directive(3, 17, 2, "courier", '[]')
+orders = '[' || escort_order || ',' || transport_order || ',' || courier_order || ']'
+resolved = frontier_subordinate_directives(orders, 1, parent)
+call check(resolved \= "" & jsoncount(resolved, "") = 3, "distinct escort/transport/courier duties refused")
+call check(jsonget(resolved, "1.duty") = "escort" & jsonget(resolved, "2.duty") = "transport" & jsonget(resolved, "3.duty") = "courier", "differentiated duties changed")
+call check(jsonget(resolved, "1.context[1].id") = "shared" & jsonget(resolved, "1.context[2].id") = "escort-only", "context selection order changed")
+call check(jsonget(resolved, "1.context[2].text") = 'Protect the transport; retain "return fuel".' || '0A'x || 'Report damage.', "approved exact context changed")
+call check(jsonget(resolved, "1.context[2].source_refs") = '[7,12]', "approved source provenance changed")
+call check(jsontype(resolved, "1.context[2].allowed_ship_ids") = "missing", "captain received fragment allowlist")
+call check(jsoncount(resolved, "3.context") = 0, "courier inherited unselected private context")
+call check(pos("SEALED COURIER CONTEXT", resolved) = 0, "unselected parent context leaked")
+call check(jsontype(resolved, "1.intent") = "missing" & jsontype(resolved, "1.objectives") = "missing", "captain inherited complete HQ intent")
+call check(jsonget(resolved, "1.reason") = "Duty escort; mission survey; destination 2.", "sealed reason is not a typed caption")
+private_reason = directive(1, 17, 2, "escort", '[]', 0, 2, "", "SEALED COURIER CONTEXT")
+private_result = frontier_subordinate_directives('[' || private_reason || ']', 1, parent)
+call check(private_result \= "" & pos("SEALED COURIER CONTEXT", private_result) = 0, "private reason disclosed unselected headquarters context")
+call check(jsoncount(private_result, "1.context") = 0 & jsonget(private_result, "1.reason") = "Duty escort; mission survey; destination 2.", "private reason changed approved context or caption")
+changed_reason = directive(1, 17, 2, "escort", '[]', 0, 2, "", "DIFFERENT PRIVATE DELIBERATION")
+call check(frontier_subordinate_directives('[' || changed_reason || ']', 1, parent) = private_result, "changed private reason changed captain payload")
+reason_first = '{"reason":"SEALED COURIER CONTEXT","ship":1,"parent_order_id":17,"parent_version":2,"duty":"escort","mission":"survey","destination":2,"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"],"context_refs":[]}'
+call check(frontier_subordinate_directives('[' || reason_first || ']', 1, parent) = private_result, "reason wire position changed sealed payload")
+call check(frontier_subordinate_directives('[]', 1, parent) = '[]', "valid zero-directive decision refused")
+changed_sealed = fragment("courier-private", "DIFFERENT HIDDEN COURIER CONTEXT", '[21]', '[3]')
+changed_parent = '{"id":17,"version":2,' || substr(command(1, '[' || escort || ',' || shared || ',' || changed_sealed || ']', defaults), 2)
+call check(frontier_subordinate_directives(orders, 1, changed_parent) = resolved, "changed unselected parent context changed captain plans")
+
+call check(frontier_subordinate_directives('[' || directive(4, 17, 2, "escort", '[]') || ']', 1, parent) = "", "foreign subordinate ship accepted")
+call check(frontier_subordinate_directives('[' || escort_order || ',' || escort_order || ']', 1, parent) = "", "two directives for one ship accepted")
+call check(frontier_subordinate_directives('[' || escort_order || ',' || transport_order || ',' || courier_order || ',' || courier_order || ']', 1, parent) = "", "four directives accepted")
+call check(frontier_subordinate_directives('[' || directive(1, 18, 2, "escort", '[]') || ']', 1, parent) = "", "wrong parent id accepted")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 1, "escort", '[]') || ']', 1, parent) = "", "superseded parent version accepted")
+call check(frontier_subordinate_directives('[' || directive(1, 0, 0, "hold", '[]') || ']', 1, parent) = "", "initial plan bypassed a delivered parent")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "teleport", '[]') || ']', 1, parent) = "", "unknown duty accepted")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '[]', 13) || ']', 1, parent) = "", "excess subordinate reserve accepted")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '[]', 0, 4) || ']', 1, parent) = "", "invalid subordinate preservation threshold accepted")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '[]', 0, 2, '["arrival","arrival"]') || ']', 1, parent) = "", "duplicate subordinate reporting trigger accepted")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '[]', 0, 2, '["arrival","damage","contact","mission"]') || ']', 1, parent) = "", "approved reporting trigger omitted")
+strict_constraints = '{"ammunition_reserve":2,"preservation_threshold":2,"reporting_triggers":["damage","contact"]}'
+strict_parent = '{"id":17,"version":2,' || substr(command(1, '[]', strict_constraints), 2)
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '[]', 2, 2, '["damage","contact"]') || ']', 1, strict_parent) \= "", "exact inherited constraints refused")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '[]', 3, 1) || ']', 1, strict_parent) \= "", "stronger inherited constraints refused")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '[]', 1, 2) || ']', 1, strict_parent) = "", "headquarters ammunition reserve relaxed")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '[]', 2, 3) || ']', 1, strict_parent) = "", "headquarters preservation threshold relaxed")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '[]', 2, 2, '["damage","arrival"]') || ']', 1, strict_parent) = "", "required parent trigger replaced by another trigger")
+call check(frontier_subordinate_directives('[' || directive(2, 17, 2, "transport", '["escort-only"]') || ']', 1, parent) = "", "forbidden fragment disclosed to sibling captain")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '["missing"]') || ']', 1, parent) = "", "forged context reference accepted")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '["shared","shared"]') || ']', 1, parent) = "", "duplicate context reference accepted")
+call check(frontier_subordinate_directives('[' || directive(1, 17, 2, "escort", '[1]') || ']', 1, parent) = "", "numeric context reference accepted")
+injected = left(escort_order, length(escort_order) - 1) || ',"context":[{"id":"forged","text":"Model-authored context","source_refs":[]}]}'
+call check(frontier_subordinate_directives('[' || injected || ']', 1, parent) = "", "model supplied resolved context accepted")
+invalid_final = '[' || escort_order || ',' || transport_order || ',{"ship":3}]'
+call check(frontier_subordinate_directives(invalid_final, 1, parent) = "", "invalid final directive returned a partial envelope")
+call check(frontier_subordinate_directives('[]', 1, '{"id":17}') = "", "empty decision accepted invalid parent")
+call check(frontier_subordinate_directives('[]', 2, parent) = "", "wrong squadron parent accepted")
+
+initial_hq = '{"squadron":1,"mission":"hold","destination":1,"intent":"Await headquarters intent","objectives":["Hold current position"],"constraints":' || defaults || ',"disclosures":[]}'
+initial = '{"id":0,"version":0,' || substr(initial_hq, 2)
+initial_order = directive(1, 0, 0, "hold", '[]')
+call check(frontier_subordinate_directives('[' || initial_order || ']', 1, initial) \= "", "explicit initial hold plan refused")
+false_initial = '{"id":0,"version":0,' || substr(hq, 2)
+call check(frontier_subordinate_directives('[]', 1, false_initial) = "", "zero parent carried noninitial intent or disclosures")
+mixed_parent = '{"id":0,"version":2,' || substr(initial_hq, 2)
+call check(frontier_subordinate_directives('[]', 1, mixed_parent) = "", "partial initial identity accepted")
+league_hq = command(4, '[' || fragment("league", "League-only context", '[2]', '[10,11,12]') || ']', defaults)
+league_parent = '{"id":3,"version":1,' || substr(league_hq, 2)
+league_order = directive(12, 3, 1, "courier", '["league"]')
+call check(frontier_hq_command(league_hq, 4) = league_hq, "League squadron command refused")
+call check(frontier_subordinate_directives('[' || league_order || ']', 4, league_parent) \= "", "League own-ship directive refused")
+call check(frontier_subordinate_directives('[' || league_order || ']', 1, parent) = "", "cross-side directive accepted")
+
+/* Expanded formations carry a packet boat and an auxiliary as well as the
+ * original three hulls. A complete five-hull delegation must stay atomic. */
+hold_parent = '{"id":1,"version":1,"squadron":2,"mission":"hold","destination":1,"intent":"Hold at Aster as fleet reserve","objectives":["Maintain readiness"],"constraints":{"ammunition_reserve":2,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+five_orders = '[' || hold_order(4, "hold") || ',' || hold_order(5, "hold") || ',' || hold_order(6, "hold") || ',' || hold_order(21, "courier") || ',' || hold_order(22, "escort") || ']'
+call check(frontier_subordinate_directives(five_orders, 2, hold_parent, '[4,5,6,21,22]', 1) \= "", "five-hull holding delegation refused")
+
+say "PASS: typed HQ commands and sealed subordinate directives"
+exit 0
+
+fragment: procedure = .string
+  arg id = .string, text = .string, sources = .string, ships = .string
+  return '{"id":' || jsonquote(id) || ',"text":' || jsonquote(text) || ',"source_refs":' || sources || ',"allowed_ship_ids":' || ships || '}'
+
+command: procedure = .string
+  arg squadron = .int, disclosures = .string, constraints = .string
+  return '{"squadron":' || squadron || ',"mission":"survey","destination":2,"intent":"Survey the claim and preserve a return route","objectives":["Find a useful site","Preserve the transports"],"constraints":' || constraints || ',"disclosures":' || disclosures || '}'
+
+directive: procedure = .string
+  arg ship = .int, parent_id = .int, parent_version = .int, duty = .string, context_refs = .string, reserve = 0, threshold = 2, triggers = "", reason = "Maintain the assigned local duty"
+  if triggers = "" then triggers = '["arrival","damage","contact","mission","scheduled"]'
+  return '{"ship":' || ship || ',"parent_order_id":' || parent_id || ',"parent_version":' || parent_version || ',"duty":' || jsonquote(duty) || ',"mission":"survey","destination":2,"ammunition_reserve":' || reserve || ',"preservation_threshold":' || threshold || ',"reporting_triggers":' || triggers || ',"context_refs":' || context_refs || ',"reason":' || jsonquote(reason) || '}'
+
+hold_order: procedure = .string
+  arg ship = .int, duty = .string
+  return '{"ship":' || ship || ',"parent_order_id":1,"parent_version":1,"duty":' || jsonquote(duty) || ',"mission":"hold","destination":1,"ammunition_reserve":2,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"],"context_refs":[],"reason":"Maintain reserve readiness"}'
+
+check: procedure = .void
+  arg valid = .int, description = .string
+  if valid then return
+  say "FAIL:" description
+  exit 1

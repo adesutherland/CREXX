@@ -1,0 +1,19 @@
+/* Independent diamond: an opaque argc selects I7 or I9. The copied versions
+ * may remain live together after their equalizing move. No value solve is
+ * needed to share their component lifelines. */
+.globals=0
+main() .locals=2 .entry=program-default
+  call r0,choose()
+  load r1,0
+  call1 r0,choose(),r1
+  ret 0
+choose() .locals=3
+  load r0,7
+  icopy r1,r0
+  bne joined,a0,0
+  load r2,9
+  icopy r1,r2
+joined:
+  itos r1
+  say r1
+  ret 0

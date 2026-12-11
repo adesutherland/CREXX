@@ -37,7 +37,7 @@ def linear_path(label, blocks):
     while label not in seen:
         assert label in blocks, ('declared block', label)
         seen.add(label); text = blocks[label]; parts.append(text)
-        if re.search(r'^\s*(?:brt|brf|brtf|beq|bne|bgt|bge|blt|ble|ret|exit|signal|signalorigin)(?:\s|$)', text, re.M):
+        if re.search(r'^\s*(?:brt|brf|brtf|beq|bne|bgt|bge|blt|ble|ret|exit|signal|sigraiseat)(?:\s|$)', text, re.M):
             break
         branch = re.search(r'^\s*br\s+(llb\d+)\s*$', text, re.M)
         if branch:

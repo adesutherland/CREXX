@@ -1,0 +1,74 @@
+/* cREXX License (MIT). Opt-in research frontend/native RXIR/selector boundary. */
+options levelb
+import rxfnsb
+import llir
+import lltfrontend
+import llcfrontend
+import lltrxas
+import llcrxas
+import llcompilercontracts
+import llfileoutput
+
+/** Export the checked source graph before optional Level L transformations, or
+ * select a returned lossless image. Selection repeats source admission solely
+ * to recover the exact schema, including source-dependent call declarations;
+ * the existing selector independently validates the returned graph. This
+ * prototype deliberately pays that frontend cost rather than adding another
+ * schema reconstruction or semantic validation owner.
+ */
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 4 & argv[0] <> 5 then do; call usage(); return 2; end
+  mode = argv[1]; level = ''; exporting = 0
+  if mode == 'export-g' then do; level = 'g'; exporting = 1; end
+  else if mode == 'export-c' then do; level = 'c'; exporting = 1; end
+  else if mode == 'select-g' then level = 'g'
+  else if mode == 'select-c' then level = 'c'
+  else do; call usage(); return 2; end
+  if (exporting & argv[0] <> 4) | (exporting = 0 & argv[0] <> 5) then do; call usage(); return 2; end
+  do
+    source = readbinary(argv[2]); logicalname = llcompilercontracts..sourcename(argv[2],1)
+    graph = .llir..module
+    if level == 'g' then do
+      frontend = .lltfrontend..request(source,argv[3],logicalname)
+      if frontend.status() <> 0 then do; say frontend.diagnostic(); return 1; end
+      graph = frontend.graph()
+    end
+    else do
+      classic = .llcfrontend..request(source,argv[3],logicalname)
+      if classic.status() <> 0 then do; say classic.diagnostic(); return 1; end
+      graph = classic.graph()
+    end
+    output = .llir..output
+    destination = argv[4]
+    if exporting then do
+      image = graph.binary(); chunks = .binary[]; origins = .int[]
+      chunks[1] = image; origins[1] = 0
+      output = .llir..output(chunks,origins,<blen>(image),'')
+    end
+    else do
+      store = dereference graph.storage(); contract = dereference store.contract()
+      restored = llir..loadbinary(contract,readbinary(argv[4]))
+      if restored.error() <> '' then do; say restored.error(); return 1; end
+      if level == 'g' then do
+        typed = .lltrxas..compilation(restored,argv[3]); output = typed.output()
+        if typed.status() <> 0 then do; say typed.error(); return 1; end
+      end
+      else do
+        selected = .llcrxas..compilation(restored,argv[3]); output = selected.output()
+        if selected.status() <> 0 then do; say selected.error(); return 1; end
+      end
+      destination = argv[5]
+    end
+    message = llfileoutput..publish(output,destination)
+    if message <> '' then do; say message; return 1; end
+  on signal as problem
+    say 'RXIR_RESEARCH_INPUT: ' || problem.name() || ': ' || problem.message()
+    return 1
+  end
+  return 0
+
+usage: procedure = .void
+  say 'Usage: rxir-research export-g|export-c source.crexx runtime-images output.llir'
+  say '       rxir-research select-g|select-c source.crexx runtime-images input.llir output.rxas'
+  return

@@ -20,7 +20,7 @@ static int test_append(rxbin_byte_buffer *buffer, const unsigned char *data, siz
 #define malloc test_malloc
 #define free test_free
 #define rxbin_byte_buffer_append_bytes test_append
-#include "../rxbin007.c"
+#include "../rxbin008.c"
 #undef malloc
 #undef free
 #undef rxbin_byte_buffer_append_bytes
@@ -43,8 +43,8 @@ int main(int argc, char **argv) {
         input[i] = i % 4096 < 2048 ? (unsigned char)(i % 19) : (unsigned char)(seed >> 24);
     }
     reset(0, 0);
-    assert(rxbin007_lzss_compress(input, sizeof(input), &output));
-    assert(rxbin007_lzss_decompress(output.data, output.size, decoded, sizeof(decoded)));
+    assert(rxbin008_lzss_compress(input, sizeof(input), &output));
+    assert(rxbin008_lzss_decompress(output.data, output.size, decoded, sizeof(decoded)));
     assert(!memcmp(input, decoded, sizeof(input)));
     for (i = 0; i < output.size; i++) digest = (digest ^ output.data[i]) * UINT64_C(1099511628211);
     printf("compressed=%zu digest=%016llx workspace_allocations=%d\n", output.size,
@@ -58,17 +58,17 @@ int main(int argc, char **argv) {
     assert(output.size == 12207);
     /* Empty input needs no workspace. */
     memset(&output, 0, sizeof(output)); reset(1, 1);
-    assert(rxbin007_lzss_compress(input, 0, &output));
+    assert(rxbin008_lzss_compress(input, 0, &output));
     assert(!allocations && !writes && !output.data);
     for (i = 1; i <= 2; i++) {
         memset(&output, 0, sizeof(output)); reset((int)i, 0);
-        assert(!rxbin007_lzss_compress(input, sizeof(input), &output));
+        assert(!rxbin008_lzss_compress(input, sizeof(input), &output));
         assert(releases == allocations - 1 && !output.data);
     }
     /* First output byte and a later byte both exercise workspace cleanup. */
     for (i = 1; i <= 67; i += 66) {
         memset(&output, 0, sizeof(output)); reset(0, (int)i);
-        assert(!rxbin007_lzss_compress(input, sizeof(input), &output));
+        assert(!rxbin008_lzss_compress(input, sizeof(input), &output));
         assert(releases == allocations && allocations == 2);
         free(output.data);
     }

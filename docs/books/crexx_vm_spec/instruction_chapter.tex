@@ -431,22 +431,6 @@
 \end{description}
 \clearpage
 \begin{description}
-\item[\texttt{ISEX}]  - Integer Sign Exchange\index{isex}\\
-\item[\texttt{Syntax}] - form \\
-\fontspec{IBM Plex Mono}
-\includesvg{../../svg/isex.gv}
-\fontspec{Minion Pro}
-\item[\texttt{Operation}]
-\IfFileExists{operation/isex.operation}{\input{operation/isex.operation}}{}
-\item[\texttt{}]
-\item[\texttt{0x0156}]\fontspec{IBM Plex Sans Condensed} dec op1 = -op1 (sign change) REG\\
-\fontspec{Minion Pro}
-\IfFileExists{../../examples/isexREG.def}{\input{../../examples/isexREG.def}}{}
-\IfFileExists{../../examples/isexREG.rexx}{\splice{rxc ../../examples/isexREG}}{}
-\IfFileExists{../../examples/isexREG.rxas}{\lstinputlisting[language=rxas,label=isex,caption=isex example.]{../../examples/isexREG.rxas} \splice{rxas ../../examples/isexREG} \obeylines \begin{terminaloutput} \fontspec{IBM Plex Mono}[Scale=0.7] \splice{rxvme  ../../examples/isexREG} \end{terminaloutput}}{}
-\end{description}
-\clearpage
-\begin{description}
 \item[\texttt{ISHL}]  - Integer Shift Left\index{ishl}\\
 \item[\texttt{Syntax}] - variants\\
 \fontspec{IBM Plex Mono}
@@ -883,22 +867,6 @@
 \IfFileExists{../../examples/fpowREGFLOATREG.def}{\input{../../examples/fpowREGFLOATREG.def}}{}
 \IfFileExists{../../examples/fpowREGFLOATREG.rexx}{\splice{rxc ../../examples/fpowREGFLOATREG}}{}
 \IfFileExists{../../examples/fpowREGFLOATREG.rxas}{\lstinputlisting[language=rxas,label=fpow,caption=fpow example.]{../../examples/fpowREGFLOATREG.rxas} \splice{rxas ../../examples/fpowREGFLOATREG} \obeylines \begin{terminaloutput} \fontspec{IBM Plex Mono}[Scale=0.7] \splice{rxvme  ../../examples/fpowREGFLOATREG} \end{terminaloutput}}{}
-\end{description}
-\clearpage
-\begin{description}
-\item[\texttt{FSEX}]  - Sign Exchange Float\index{fsex}\\
-\item[\texttt{Syntax}] - form \\
-\fontspec{IBM Plex Mono}
-\includesvg{../../svg/fsex.gv}
-\fontspec{Minion Pro}
-\item[\texttt{Operation}]
-\IfFileExists{operation/fsex.operation}{\input{operation/fsex.operation}}{}
-\item[\texttt{}]
-\item[\texttt{0x0151}]\fontspec{IBM Plex Sans Condensed} float op1 = -op1 (sign change) REG\\
-\fontspec{Minion Pro}
-\IfFileExists{../../examples/fsexREG.def}{\input{../../examples/fsexREG.def}}{}
-\IfFileExists{../../examples/fsexREG.rexx}{\splice{rxc ../../examples/fsexREG}}{}
-\IfFileExists{../../examples/fsexREG.rxas}{\lstinputlisting[language=rxas,label=fsex,caption=fsex example.]{../../examples/fsexREG.rxas} \splice{rxas ../../examples/fsexREG} \obeylines \begin{terminaloutput} \fontspec{IBM Plex Mono}[Scale=0.7] \splice{rxvme  ../../examples/fsexREG} \end{terminaloutput}}{}
 \end{description}
 \clearpage
 \begin{description}
@@ -1674,19 +1642,14 @@
 \clearpage
 \begin{description}
 \item[\texttt{CNOP}]  - No Operation\index{cnop}\\
-\item[\texttt{Syntax}] - variants\\
+\item[\texttt{Syntax}] - form \\
 \fontspec{IBM Plex Mono}
 \includesvg{../../svg/cnop.gv}
 \fontspec{Minion Pro}
 \item[\texttt{Operation}]
 \IfFileExists{operation/cnop.operation}{\input{operation/cnop.operation}}{}
 \item[\texttt{}]
-\item[\texttt{0x0057}]\fontspec{IBM Plex Sans Condensed} no operation with nine register inputs REGREGREGREGREGREGREGREGREG\\
-\fontspec{Minion Pro}
-\IfFileExists{../../examples/cnopREGREGREGREGREGREGREGREGREG.def}{\input{../../examples/cnopREGREGREGREGREGREGREGREGREG.def}}{}
-\IfFileExists{../../examples/cnopREGREGREGREGREGREGREGREGREG.rexx}{\splice{rxc ../../examples/cnopREGREGREGREGREGREGREGREGREG}}{}
-\IfFileExists{../../examples/cnopREGREGREGREGREGREGREGREGREG.rxas}{\lstinputlisting[language=rxas,label=cnop,caption=cnop example.]{../../examples/cnopREGREGREGREGREGREGREGREGREG.rxas} \splice{rxas ../../examples/cnopREGREGREGREGREGREGREGREGREG} \obeylines \begin{terminaloutput} \fontspec{IBM Plex Mono}[Scale=0.7] \splice{rxvme  ../../examples/cnopREGREGREGREGREGREGREGREGREG} \end{terminaloutput}}{}
-\item[\texttt{0x021c}]\fontspec{IBM Plex Sans Condensed} no operation no\\
+\item[\texttt{0x0133}]\fontspec{IBM Plex Sans Condensed} no operation no\\
 \fontspec{Minion Pro}
 \IfFileExists{../../examples/cnopno.def}{\input{../../examples/cnopno.def}}{}
 \IfFileExists{../../examples/cnopno.rexx}{\splice{rxc ../../examples/cnopno}}{}
@@ -3239,22 +3202,6 @@
 \end{description}
 \clearpage
 \begin{description}
-\item[\texttt{DECPLNM}]  - Decplnm\index{decplnm}\\
-\item[\texttt{Syntax}] - form \\
-\fontspec{IBM Plex Mono}
-\includesvg{../../svg/decplnm.gv}
-\fontspec{Minion Pro}
-\item[\texttt{Operation}]
-\IfFileExists{operation/decplnm.operation}{\input{operation/decplnm.operation}}{}
-\item[\texttt{}]
-\item[\texttt{0x0190}]\fontspec{IBM Plex Sans Condensed} Get Decimal Plugin Name op1=name op2=description op3=version REGREGREG\\
-\fontspec{Minion Pro}
-\IfFileExists{../../examples/decplnmREGREGREG.def}{\input{../../examples/decplnmREGREGREG.def}}{}
-\IfFileExists{../../examples/decplnmREGREGREG.rexx}{\splice{rxc ../../examples/decplnmREGREGREG}}{}
-\IfFileExists{../../examples/decplnmREGREGREG.rxas}{\lstinputlisting[language=rxas,label=decplnm,caption=decplnm example.]{../../examples/decplnmREGREGREG.rxas} \splice{rxas ../../examples/decplnmREGREGREG} \obeylines \begin{terminaloutput} \fontspec{IBM Plex Mono}[Scale=0.7] \splice{rxvme  ../../examples/decplnmREGREGREG} \end{terminaloutput}}{}
-\end{description}
-\clearpage
-\begin{description}
 \item[\texttt{DEQ}]  - Decimal Equals\index{deq}\\
 \item[\texttt{Syntax}] - variants\\
 \fontspec{IBM Plex Mono}
@@ -3552,22 +3499,6 @@
 \IfFileExists{../../examples/dpowREGDECIMALREG.def}{\input{../../examples/dpowREGDECIMALREG.def}}{}
 \IfFileExists{../../examples/dpowREGDECIMALREG.rexx}{\splice{rxc ../../examples/dpowREGDECIMALREG}}{}
 \IfFileExists{../../examples/dpowREGDECIMALREG.rxas}{\lstinputlisting[language=rxas,label=dpow,caption=dpow example.]{../../examples/dpowREGDECIMALREG.rxas} \splice{rxas ../../examples/dpowREGDECIMALREG} \obeylines \begin{terminaloutput} \fontspec{IBM Plex Mono}[Scale=0.7] \splice{rxvme  ../../examples/dpowREGDECIMALREG} \end{terminaloutput}}{}
-\end{description}
-\clearpage
-\begin{description}
-\item[\texttt{DSEX}]  - Decimal Sign Exchange\index{dsex}\\
-\item[\texttt{Syntax}] - form \\
-\fontspec{IBM Plex Mono}
-\includesvg{../../svg/dsex.gv}
-\fontspec{Minion Pro}
-\item[\texttt{Operation}]
-\IfFileExists{operation/dsex.operation}{\input{operation/dsex.operation}}{}
-\item[\texttt{}]
-\item[\texttt{0x018e}]\fontspec{IBM Plex Sans Condensed} Decimal op1 = -op1 (sign change) REG\\
-\fontspec{Minion Pro}
-\IfFileExists{../../examples/dsexREG.def}{\input{../../examples/dsexREG.def}}{}
-\IfFileExists{../../examples/dsexREG.rexx}{\splice{rxc ../../examples/dsexREG}}{}
-\IfFileExists{../../examples/dsexREG.rxas}{\lstinputlisting[language=rxas,label=dsex,caption=dsex example.]{../../examples/dsexREG.rxas} \splice{rxas ../../examples/dsexREG} \obeylines \begin{terminaloutput} \fontspec{IBM Plex Mono}[Scale=0.7] \splice{rxvme  ../../examples/dsexREG} \end{terminaloutput}}{}
 \end{description}
 \clearpage
 \begin{description}
@@ -4428,22 +4359,6 @@
 \IfFileExists{../../examples/setbyteREGREGREG.def}{\input{../../examples/setbyteREGREGREG.def}}{}
 \IfFileExists{../../examples/setbyteREGREGREG.rexx}{\splice{rxc ../../examples/setbyteREGREGREG}}{}
 \IfFileExists{../../examples/setbyteREGREGREG.rxas}{\lstinputlisting[language=rxas,label=setbyte,caption=setbyte example.]{../../examples/setbyteREGREGREG.rxas} \splice{rxas ../../examples/setbyteREGREGREG} \obeylines \begin{terminaloutput} \fontspec{IBM Plex Mono}[Scale=0.7] \splice{rxvme  ../../examples/setbyteREGREGREG} \end{terminaloutput}}{}
-\end{description}
-\clearpage
-\begin{description}
-\item[\texttt{SGET}]  - String Constant Extract\index{sget}\\
-\item[\texttt{Syntax}] - form \\
-\fontspec{IBM Plex Mono}
-\includesvg{../../svg/sget.gv}
-\fontspec{Minion Pro}
-\item[\texttt{Operation}]
-\IfFileExists{operation/sget.operation}{\input{operation/sget.operation}}{}
-\item[\texttt{}]
-\item[\texttt{0x026c}]\fontspec{IBM Plex Sans Condensed} Copy op1 codepoints from string constant op2 at byte offset op3 into op1 REGSTRINGREG\\
-\fontspec{Minion Pro}
-\IfFileExists{../../examples/sgetREGSTRINGREG.def}{\input{../../examples/sgetREGSTRINGREG.def}}{}
-\IfFileExists{../../examples/sgetREGSTRINGREG.rexx}{\splice{rxc ../../examples/sgetREGSTRINGREG}}{}
-\IfFileExists{../../examples/sgetREGSTRINGREG.rxas}{\lstinputlisting[language=rxas,label=sget,caption=sget example.]{../../examples/sgetREGSTRINGREG.rxas} \splice{rxas ../../examples/sgetREGSTRINGREG} \obeylines \begin{terminaloutput} \fontspec{IBM Plex Mono}[Scale=0.7] \splice{rxvme  ../../examples/sgetREGSTRINGREG} \end{terminaloutput}}{}
 \end{description}
 \clearpage
 \begin{description}

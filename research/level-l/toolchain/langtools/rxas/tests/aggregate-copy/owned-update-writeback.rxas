@@ -1,0 +1,32 @@
+/* cREXX License (MIT). Owned plain parent; copied child changes from 7 to 9,
+ * then the complete copy is written back to that same unobserved parent. */
+.globals=0
+main() .locals=4 .entry=program-default
+  null r3
+  call1 r3,harmless(),r3
+  null r0
+  load r0,41
+  setattrs r0,1
+  setobjtype r0,"aggregate.parent"
+  linkattr1 r2,r0,1
+  load r2,7
+  unlink r2
+  copy r1,r0
+  linkattr1 r2,r1,1
+  load r2,9
+  unlink r2
+  copy r0,r1
+  assertinitialized r0
+  linkattr1 r2,r0,1
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  icopy r3,r0
+  itos r3
+  say r3
+  ret 0
+
+/* The fixed-actual CALL1 has no counted argument window. */
+harmless() .locals=0
+  ret 0

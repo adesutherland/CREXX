@@ -166,16 +166,35 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Select the Linux product LLVM for RXVM JIT and AOT
+        id: linux-llvm
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y llvm-18-dev zlib1g-dev libzstd-dev
+          llvm_cmake_dir=$(llvm-config-18 --cmakedir)
+          test -f "$llvm_cmake_dir/LLVMConfig.cmake"
+          echo "cmake_dir=$llvm_cmake_dir" >> "$GITHUB_OUTPUT"
+
       - name: Configure Release qualification build
         if: matrix.toolchain != 'mingw'
         shell: bash
+        env:
+          CREXX_CI_LLVM_DIR: ${{ steps.linux-llvm.outputs.cmake_dir }}
         run: |
+          llvm_args=()
+          if [ -n "$CREXX_CI_LLVM_DIR" ]; then
+            llvm_args=(-DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=$CREXX_CI_LLVM_DIR")
+          fi
           cmake -S . -G Ninja -B "${{ runner.temp }}/qualification" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \
             -DCREXX_BUILD_COMMIT="${{ needs.assurance-gate.outputs.target_sha }}" \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF \
+            "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
       - name: Configure Release qualification build

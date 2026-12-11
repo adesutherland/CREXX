@@ -24,7 +24,7 @@ foreach(mode IN ITEMS opt noopt)
     set(base "${WORK}/inline_receiver_signal_cleanup_${mode}")
     file(READ "${base}.rxas" compiler_rxas)
     if(mode STREQUAL "opt")
-        if(NOT compiler_rxas MATCHES "linkattr1 r[0-9]+,[^\n]+" OR
+        if(NOT compiler_rxas MATCHES "attrlink r[0-9]+,[^\n]+" OR
            NOT compiler_rxas MATCHES
            "signalhandler0:[\n\r]+[ \t]+sigpop[^\n\r]*[\n\r]+[ \t]+unlink r[0-9]+")
             message(FATAL_ERROR
@@ -80,7 +80,7 @@ foreach(mode IN ITEMS opt noopt)
     endif()
     if(mode STREQUAL "opt")
         file(READ "${base}.dis.rxas" final_rxas)
-        if(NOT final_rxas MATCHES "linkattr1 r[0-9]+,[^\n]+" OR
+        if(NOT final_rxas MATCHES "attrlink r[0-9]+,[^\n]+" OR
            NOT final_rxas MATCHES
            "sigpop \"INVALID_ARGUMENTS\"[^\n\r]*[\n\r]+[ \t]+unlink r[0-9]+")
             message(FATAL_ERROR

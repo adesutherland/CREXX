@@ -1,0 +1,367 @@
+/* cREXX License (MIT). Final ordinary RXAS rendering from checked target records. */
+options levelb
+namespace rrxasoutput expose render renderbinary emission renderreceipt materialize
+import rxfnsb
+import lllimits
+import llir
+import lltarget
+import llrxastext
+import llrxascatalog
+
+imax: procedure = .int
+  arg a = .int, b = .int
+  if b > a then return b
+  return a
+imin: procedure = .int
+  arg a = .int, b = .int
+  if b < a then return b
+  return a
+
+/** Retain the source owner alongside chunk origin IDs. Output is independently
+ * streamable through the existing L sink/publication service. */
+emission: class
+  _module = .lltarget..module
+  _output = .llir..output
+  _usedwork = .int
+  _usedbytes = .int
+  *: factory
+    arg module = .lltarget..module, output = .llir..output, usedwork = 0, usedbytes = 0
+    _module = module; _output = output; _usedwork = usedwork; _usedbytes = usedbytes
+    return
+  /** Completed render usage; failed requests may reserve their supplied caps. */
+  usedwork: method = .int
+    return _usedwork
+  usedbytes: method = .int
+    return _usedbytes
+  error: method = .string
+    return _output.error()
+  output: method = .llir..output
+    return _output
+  module: method = reference .lltarget..module
+    return reference _module
+
+/** Completed formatting or materialization without a source or text copy. */
+renderreceipt: class
+  _error = .string
+  _work = .int
+  _bytes = .int
+  *: factory
+    arg error = .string, work = 0, bytes = 0
+    _error = error; _work = work; _bytes = bytes
+    return
+  error: method = .string
+    return _error
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+
+/** Render one complete module. No source template or parsed-token replacement
+ * participates: every structural field comes from the checked target owner. */
+render: procedure = .rrxasoutput..emission
+  arg owner = reference .lltarget..module, bytes = 67108864, work = 1000000
+  module = dereference owner; writer = .llir..writer(bytes,'')
+  report = formatrecords(owner,writer,bytes,work)
+  if report.error() <> '' then return failed(module,report.error(),report.usedwork(),report.usedbytes())
+  do
+    return .emission(module,writer.finish(),report.usedwork(),report.usedbytes())
+  on signal as problem
+    return failed(module,'LL_RXAS_OUTPUT: ' || problem.name() || ': ' || problem.message(),imax(0,work),imax(0,bytes))
+  end
+  return failed(module,'LL_RXAS_OUTPUT: rendering did not return',imax(0,work),imax(0,bytes))
+
+/** Deliver byte-complete RXAS to a caller-owned destination. The mandatory
+ * grant covers formatting and materialization, including chunk owner copies.
+ * A failed format or delivery leaves the caller's prior bytes untouched. */
+renderbinary: procedure = .rrxasoutput..renderreceipt
+  arg owner = reference .lltarget..module, expose destination = .binary, bytes = .int, work = .int
+  if bytes < 1 | work < 1 then return .renderreceipt('LL_RESOURCE_LIMIT: positive binary rendering allowances required')
+  writer = .llir..writer(bytes,'')
+  report = formatrecords(owner,writer,bytes,work)
+  if report.error() <> '' then return report
+  usedwork = report.usedwork(); usedbytes = report.usedbytes()
+  if usedwork < 0 | usedbytes < 0 | usedwork > work | usedbytes > bytes then return .renderreceipt('LL_RESOURCE_LIMIT: binary rendering grant',imin(work,imax(0,usedwork)),imin(bytes,imax(0,usedbytes)))
+  module = dereference owner; chunks = module.records() + 1
+  /* Four chunk/handle copies cover writer finalization. The payload also
+   * passes through the chunk getter, BINCOPY argument and bound formal,
+   * materialized buffer and exposed destination. */
+  if usedbytes > 9223372036854775807 <idiv> 9 then return .renderreceipt('LL_REPRESENTATION_LIMIT: binary rendering bytes',usedwork,usedbytes)
+  deliverybytes = usedbytes * 9
+  if chunks < 1 | chunks > (9223372036854775807 - deliverybytes) <idiv> 128 then return .renderreceipt('LL_REPRESENTATION_LIMIT: binary rendering chunks',usedwork,usedbytes)
+  deliverybytes = deliverybytes + chunks * 128
+  deliverywork = deliverybytes <idiv> 64 + chunks + 1
+  if deliverywork > work - usedwork | deliverybytes > bytes - usedbytes then return .renderreceipt('LL_RESOURCE_LIMIT: binary materialization allowance',usedwork,usedbytes)
+  output = writer.finish()
+  if output.error() <> '' then return .renderreceipt(output.error(),usedwork,usedbytes)
+  if output.bytes() > usedbytes | output.chunks() > chunks then return .renderreceipt('LL_RXAS_OUTPUT: formatted extent exceeds its admitted envelope',usedwork,usedbytes)
+  candidate = materialize(reference output)
+  completed = .renderreceipt('',usedwork + deliverywork,usedbytes + deliverybytes)
+  assembler move destination,candidate
+  return completed
+
+/** Materialize the complete rendered RXAS without a text round trip. */
+materialize: procedure = .binary
+  arg output_ref = reference .llir..output
+  output = dereference output_ref
+  data = .binary; call binresize data,output.bytes()
+  at = 0
+  do i = 1 to output.chunks()
+    part = output.chunk(i); size = <blen>(part)
+    if size > output.bytes() - at then assembler signal 'ERROR','LL_RXAS_OUTPUT: rendered extent'
+    call bincopy data,at,part,0,size
+    at = at + size
+  end
+  if at <> output.bytes() then assembler signal 'ERROR','LL_RXAS_OUTPUT: rendered extent'
+  return data
+
+formatrecords: procedure = .rrxasoutput..renderreceipt
+  arg owner = reference .lltarget..module, expose output = .llir..writer, bytes = .int, work = .int
+  initialwork = work; initialbytes = bytes
+  do
+    return formatrecordsbody(owner,output,bytes,work)
+  on signal as problem
+    return .renderreceipt('LL_RXAS_OUTPUT: ' || problem.name() || ': ' || problem.message(),imax(0,initialwork),imax(0,initialbytes))
+  end
+  return .renderreceipt('LL_RXAS_OUTPUT: rendering did not return',imax(0,initialwork),imax(0,initialbytes))
+
+formatrecordsbody: procedure = .rrxasoutput..renderreceipt
+  arg owner = reference .lltarget..module, expose output = .llir..writer, bytes = .int, work = .int
+  out_ref = reference output; out = dereference out_ref
+  resource_debit = .int
+  j = .int; nops = .int; initialwork = work; initialbytes = bytes
+  fieldlimit = .int
+  op = .lltarget..operand; op2 = .lltarget..operand
+  module = dereference owner
+  catalog = .llrxascatalog..catalog()
+  if module.error() <> '' then return .renderreceipt(module.error(),imax(0,initialwork),imax(0,initialbytes))
+  if (1 > work) then do
+    if lllimits..admit('rrxasoutput.work',work,0,1) = 0 then return .renderreceipt('LL_RESOURCE_LIMIT: positive RXAS rendering work required',imax(0,initialwork),imax(0,initialbytes))
+  end
+  header = '.globals=' || module.globals(); used = <blen>(header as .binary) + 1
+    if (used < 0 | used > bytes) then do
+      if lllimits..admit('rrxasoutput.bytes',bytes,used,0) = 0 then return .renderreceipt('LL_RESOURCE_LIMIT: output.bytes',imax(0,initialwork),imax(0,initialbytes))
+    end
+    call out.line(header)
+    nrecs = module.records()
+    do i = 1 to nrecs
+      item = module.record(i); kind = item.kind(); nops = item.operands(); resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .renderreceipt('LL_REPRESENTATION_LIMIT: rendering work balance'); end; work = work - resource_debit; resource_debit = nops; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .renderreceipt('LL_REPRESENTATION_LIMIT: rendering work balance'); end; work = work - resource_debit
+      if (0 > work) then do
+        if lllimits..admit('rrxasoutput.work',work,0) = 0 then return .renderreceipt('LL_RESOURCE_LIMIT: RXAS rendering work',imax(0,initialwork),imax(0,initialbytes))
+      end
+      if used < 0 | bytes < used - 9223372036854775807 - 1 then return .renderreceipt('LL_REPRESENTATION_LIMIT: rendering byte balance')
+      fieldlimit = bytes - used
+      size = recordbytes(item,work,fieldlimit)
+      if size < 0 then return .renderreceipt('LL_RESOURCE_LIMIT: output.bytes',imax(0,initialwork),imax(0,initialbytes))
+      if (used < 0 | size < 0 | size > (9223372036854775807 - used) | used + size > bytes) then do
+        if lllimits..admit('rxas.output.bytes',bytes,used,size) = 0 then return .renderreceipt('LL_RESOURCE_LIMIT: output.bytes',imax(0,initialwork),imax(0,initialbytes))
+      end
+      at = item.origin(); text = ''
+      select
+        when kind == 'instruction' then do
+          text = item.mnemonic()
+          do j = 1 to nops
+            if j = 1 then text = text || ' '
+            else text = text || ','
+            op = item.operand(j)
+            text = text || operandtext(op)
+          end
+        end
+        when kind == 'label' then do
+          name = item.operand(1); text = name.text() || ':'
+        end
+        when kind == '.meta' then do
+          name = item.operand(1); text = '.meta ' || operandtext(name)
+          if nops > 1 then text = text || '='
+          do j = 2 to nops
+            if j > 2 then text = text || ' '
+            op = item.operand(j)
+            text = text || operandtext(op)
+          end
+        end
+        when kind == '.srcstep' | kind == '.traceevent' | kind == '.inlineframe' then do
+          text = kind
+          do j = 1 to nops
+            op = item.operand(j)
+            if kind == '.traceevent' & (j = 1 | (j >= 3 & j <= 5)) then text = text || ' ' || codetext(op)
+            else text = text || ' ' || operandtext(op)
+          end
+        end
+        when kind == 'procedure' then do
+          name = item.operand(1); locals = item.operand(2); exportname = item.operand(3)
+          text = name.text() || '() .locals=' || locals.index()
+          if exportname.text() <> '' then text = text || ' .expose=' || exportname.text()
+          if nops = 4 then text = text || ' .entry=program-default'
+        end
+        when kind == '.import' then do
+          name = item.operand(1); exportname = item.operand(2)
+          text = name.text() || '() .expose=' || exportname.text()
+        end
+        when kind == '.globalexpose' then do
+          index = item.operand(1); exportname = item.operand(2)
+          text = 'g' || index.index() || ' .expose=' || exportname.text()
+        end
+        when kind == '.jtable' | kind == '.jcase' then do
+          op = item.operand(1); op2 = item.operand(2)
+          text = kind || ' ' || operandtext(op) || ' ' || operandtext(op2)
+        end
+        when kind == '.const' then do
+          name = item.operand(1); type = item.operand(2); op = item.operand(3)
+          text = '.const ' || name.text() || ' ' || type.text() || ' ' || operandtext(op)
+        end
+        when kind == '.inlinedprivate' then do
+          op = item.operand(1); op2 = item.operand(2); foreign = item.operand(3)
+          text = kind || ' ' || operandtext(op) || ',' || operandtext(op2) || ',g' || foreign.index()
+        end
+        when kind == '.inlineregion' | kind == '.inlinerange' | kind == '.inlineexit' then do
+          text = kind || ' '
+          do j = 1 to nops
+            if j > 1 then text = text || ','
+            op = item.operand(j)
+            text = text || operandtext(op)
+          end
+        end
+        when kind == '.inlinemap' then do
+          op = item.operand(1); op2 = item.operand(2); foreign = item.operand(3)
+          text = kind || ' ' || operandtext(op) || ',' || operandtext(op2) || ',' || operandtext(foreign)
+        end
+        otherwise return .renderreceipt('LL_RXAS_PROFILE: unsupported rendered record ' || kind,imax(0,initialwork),imax(0,initialbytes))
+      end
+      samecase = 0
+      if kind == 'label' & i < nrecs then do
+        resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .renderreceipt('LL_REPRESENTATION_LIMIT: rendering work balance'); end; work = work - resource_debit
+        if (0 > work) then do
+          if lllimits..admit('rrxasoutput.work',work,0) = 0 then return .renderreceipt('LL_RESOURCE_LIMIT: RXAS rendering work',imax(0,initialwork),imax(0,initialbytes))
+        end
+        following = module.record(i + 1); samecase = following.kind() == '.jcase'
+      end
+      if samecase then call out.write(text || ' ',at.id())
+      else call out.line(text,at.id())
+      if out.error() <> '' then return .renderreceipt(out.error(),imax(0,initialwork),imax(0,initialbytes))
+      used = used + size
+    end
+      if work < 0 then do
+        if initialwork > 9223372036854775807 + work then return .renderreceipt('LL_REPRESENTATION_LIMIT: rendering work usage')
+      end
+      return .renderreceipt('',initialwork - work,used)
+
+operandtext: procedure = .string
+  arg expose value = .lltarget..operand
+  val_ref = reference value; val = dereference val_ref
+  select val.kind()
+    when 'R' then return val.bank() || val.index()
+    when 'I' then return val.index() as .string
+    when 'S' then return llrxastext..quote(val.bytes())
+    when 'P' then return val.text() || '()'
+    when 'L' then return val.text()
+    when 'F' then return val.text()
+    when 'D' then return val.text()
+    when 'C' then return val.text()
+    when 'B' then return val.text()
+    otherwise assembler signal "ERROR","LL_RXAS_OPERAND: invalid rendered operand kind"
+  end
+  return ''
+
+/** Checked TRACE byte roles use literal interiors, unlike ordinary strings.
+ * recordbytes has charged exact output and work before this payload copy. */
+codetext: procedure = .string
+  arg expose value = .lltarget..operand
+  val_ref = reference value; val = dereference val_ref
+  return '"' || (val.bytes() as .string) || '"'
+
+failed: procedure = .rrxasoutput..emission
+  arg module = .lltarget..module, message = .string, work = 0, bytes = 0
+  chunks = .binary[]; origins = .int[]
+  return .emission(module,.llir..output(chunks,origins,0,message),work,bytes)
+
+/** Preflight exact byte size before constructing a line or quoting a payload.
+ * Subtraction checks avoid overflowing accumulated growth. Charge payload scans
+ * and final rendering before either pass can create an oversized temporary. */
+recordbytes: procedure = .int
+  arg expose item = .lltarget..record, expose work = .int, limit = .int
+  it_ref = reference item; it = dereference it_ref
+  fieldlimit = .int; op = .lltarget..operand
+  kind = it.kind(); count = it.operands()
+  select
+    when kind == 'instruction' then size = 1 + <blen>(it.mnemonic() as .binary) + count
+    when kind == 'label' then size = 2
+    when kind == '.meta' then do
+      size = 7
+      if count > 1 then size = size + 1 + imax(0,count - 2)
+    end
+    when kind == '.srcstep' | kind == '.traceevent' | kind == '.inlineframe' | kind == '.inlinemap' | kind == '.inlineregion' | kind == '.inlinerange' | kind == '.inlineexit' then size = 1 + <blen>(kind as .binary) + count
+    when kind == 'procedure' then do
+      size = 10; exposed = it.operand(3)
+      if exposed.text() <> '' then size = size + 9
+      if count = 4 then size = size + 23
+    end
+    when kind == '.import' then size = 10
+    when kind == '.globalexpose' then size = 11
+    when kind == '.jtable' then size = 10
+    when kind == '.jcase' then size = 9
+    when kind == '.const' then size = 10
+    when kind == '.inlinedprivate' then size = 2 + <blen>(kind as .binary) + count
+    otherwise assembler signal "ERROR","LL_RXAS_PROFILE: unsupported rendered record"
+  end
+  if (size < 0 | size > 9223372036854775807 | size > limit) then do
+    if lllimits..admit('rxas.output.bytes',limit,0,size) = 0 then return -1
+  end
+  do i = 1 to count
+    if kind == 'procedure' & i = 4 then iterate
+    if size < 0 | limit < size - 9223372036854775807 - 1 then return -1
+    fieldlimit = limit - size
+    op = it.operand(i)
+    if kind == '.traceevent' & (i = 1 | (i >= 3 & i <= 5)) then amount = codebytes(op,work,fieldlimit)
+    else amount = fieldbytes(op,work,fieldlimit)
+    if (size < 0 | amount < 0 | amount > (9223372036854775807 - size) | size + amount > limit) then do
+      if lllimits..admit('rxas.output.bytes',limit,size,amount) = 0 then return -1
+    end
+    size = size + amount
+  end
+  return size
+codebytes: procedure = .int
+  arg expose value = .lltarget..operand, expose work = .int, limit = .int
+  val_ref = reference value; val = dereference val_ref
+  resource_debit = .int
+  size = val.length()
+  if (size < 0 | size > (9223372036854775807 - 2) | 2 + size > limit) then do
+    if lllimits..admit('rxas.output.bytes',limit,2,size) = 0 then return -1
+  end
+  if (size < 0 | size > (9223372036854775807 - 2) | 2 + size > work) then do
+    if lllimits..admit('rxas.output.work',work,2,size) = 0 then do
+      assembler signal "ERROR","LL_RESOURCE_LIMIT: RXAS raw TRACE code rendering work"
+      return -1
+    end
+  end
+  resource_debit = size; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; assembler signal 'ERROR','LL_REPRESENTATION_LIMIT: rendering work balance'; return -1; end; work = work - resource_debit; resource_debit = 2; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; assembler signal 'ERROR','LL_REPRESENTATION_LIMIT: rendering work balance'; return -1; end; work = work - resource_debit
+  return size + 2
+fieldbytes: procedure = .int
+  arg expose value = .lltarget..operand, expose work = .int, limit = .int
+  val_ref = reference value; val = dereference val_ref
+  resource_debit = .int
+  kind = val.kind()
+  if kind == 'R' then return 1 + length(val.index() as .string)
+  if kind == 'I' then return length(val.index() as .string)
+  size = val.length(); overhead = 0
+  if kind == 'S' | kind == 'P' then overhead = 2
+  if (overhead < 0 | size < 0 | size > (9223372036854775807 - overhead) | overhead + size > limit) then do
+    if lllimits..admit('rxas.output.bytes',limit,overhead,size) = 0 then return -1
+  end
+  if (size < 0 | size > 9223372036854775807 <idiv> 2 | size * 2 > work) then do
+    if lllimits..admit('rxas.output.work',work,0,size,2) = 0 then do
+      assembler signal "ERROR","LL_RESOURCE_LIMIT: RXAS payload rendering work"
+      return -1
+    end
+  end
+  resource_debit = (size * 2); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; assembler signal 'ERROR','LL_REPRESENTATION_LIMIT: rendering work balance'; return -1; end; work = work - resource_debit
+  if kind \== 'S' then return size + overhead
+  payload = val.bytes(); result = 2
+  do i = 0 to size - 1
+    c = <at..u8>(i) payload
+    amount = 4
+    if c >= 32 & c < 127 & c <> 34 & c <> 92 then amount = 1
+    if (result < 0 | amount < 0 | amount > (9223372036854775807 - result) | result + amount > limit) then do
+      if lllimits..admit('rxas.output.bytes',limit,result,amount) = 0 then return -1
+    end
+    result = result + amount
+  end
+  return result

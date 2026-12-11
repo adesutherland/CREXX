@@ -1,0 +1,11 @@
+/* Independent hand target: exact int64 multiplication has no failure at 6*7.
+ * One integer-to-text conversion and SAY satisfy the source duty. Frontend
+ * private slots/call windows are not required by this standalone target.
+ */
+.globals=0
+main() .locals=1
+    .srcstep 1 0 17 "fold-g.crexx" 2 5 10 "say 6 * 7"
+    load r0,42
+    itos r0
+    say r0
+    ret 0

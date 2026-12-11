@@ -1,0 +1,297 @@
+/* cREXX License (MIT). Exact body owners, local IDs and startup facts. */
+options levelb
+import rxfnsb
+import llir
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+import lltargetbodyview
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+
+/** Equal construction order deliberately gives unrelated owners equal local
+ * procedure/instruction/source IDs. Those numbers never identify a provider. */
+model: procedure = .lltarget..module
+  arg name = .string, initializer = 0
+  ignored = .int
+  draft = .lltarget..draft(name,'fixture:' || name,0)
+  source = draft.source(name || '.rxas',name as .binary)
+  at = source.origin(0,length(name))
+  fields = .object[]
+  if initializer then do
+    fields[1] = .lltarget..operand.string('fixture.boot' as .binary) as .object
+    fields[2] = .lltarget..operand.string('.initializer' as .binary) as .object
+    fields[3] = .lltarget..operand.string('.void' as .binary) as .object
+    fields[4] = .lltarget..operand.procedure('leaf') as .object
+    fields[5] = .lltarget..operand.string(''x as .binary) as .object
+    ignored = draft.record('.meta',fields,at)
+  end
+  root = draft.procedure('main',0,at)
+  assembler setattrs fields,0
+  fields[1] = .lltarget..operand.procedure('leaf') as .object
+  ignored = root.emit('call',fields,at)
+  assembler setattrs fields,0
+  ignored = root.emit('ret',fields,at)
+  leaf = draft.procedure('leaf',0,at,'fixture.leaf')
+  fields[1] = .lltarget..operand.integer(7) as .object
+  ignored = leaf.emit('ret',fields,at)
+  return draft.finish()
+
+callsite: procedure = .int
+  arg source = .lltarget..module
+  body = source.body(source.procedureid('main'))
+  do i = 1 to body.records()
+    item = body.record(i)
+    if item.kind() = 'instruction' & item.mnemonic() = 'call' then return item.id()
+  end
+  return 0
+
+/** Freeze mixed typed records, multiple bodies and module-only declarations. The
+ * expected IDs come from construction, independently of either inventory. */
+indexedmodel: procedure = .lltarget..module
+  arg expose expected = .int[], expose expired = .lltarget..body
+  draft = .lltarget..draft('indexed.inventory','fixture:indexed.inventory',0)
+  at = draft.synthetic('typed body inventory order'); fields = .object[]; ignored = .int
+  fields[1] = .lltarget..operand.symbol('constant') as .object
+  fields[2] = .lltarget..operand.symbol('string') as .object
+  fields[3] = .lltarget..operand.string('module only' as .binary) as .object
+  ignored = draft.record('.const',fields,at)
+  root = draft.procedure('main',0,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('begin') as .object
+  expected[1] = root.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(3) as .object
+  expected[2] = root.record('.srcline',fields,at)
+  fields[1] = .lltarget..operand.string('inventory.rxas' as .binary) as .object
+  expected[3] = root.record('.srcfile',fields,at)
+  fields[1] = .lltarget..operand.integer(0) as .object
+  expected[4] = root.emit('ret',fields,at)
+  fields[1] = .lltarget..operand.string('trailing metadata' as .binary) as .object
+  expected[5] = root.record('.meta',fields,at)
+  fields[1] = .lltarget..operand.symbol('otherconstant') as .object
+  fields[2] = .lltarget..operand.symbol('string') as .object
+  fields[3] = .lltarget..operand.string('also module only' as .binary) as .object
+  ignored = draft.record('.const',fields,at)
+  leaf = draft.procedure('leaf',0,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(7) as .object
+  ignored = leaf.emit('ret',fields,at)
+  empty = draft.procedure('empty',0,at)
+  original = draft.finish(); ignored = original.valid()
+  expired = original.body(original.procedureid('main'))
+  copied = original; ignored = copied.valid()
+  return copied
+
+bodyqueryfails: procedure = .int
+  arg view = .lltarget..body, ordinal = -1
+  ignored = .int
+  do
+    if ordinal < 0 then ignored = view.records()
+    else do; item = view.record(ordinal); ignored = item.id(); end
+    return 0
+    on signal
+      return 1
+  end
+  return 0
+
+indexedbodies: procedure = .int
+  failures = 0; expected = .int[]; expired = .lltarget..body; ignored = .int; i = .int
+  item = .lltarget..record
+  source = indexedmodel(expected,expired)
+  failures = failures + check(source.valid(),'mixed-record inventory model validates: ' || source.error())
+  if source.valid() = 0 then return failures
+  body = source.body(source.procedureid('main')); empty = source.body(source.procedureid('empty'))
+  leaf = source.body(source.procedureid('leaf'))
+  failures = failures + check(body.records() = 5 & empty.records() = 0 & leaf.records() = 1,'body counts exclude headers, other bodies and module-only records')
+  failures = failures + check(bodyqueryfails(expired) & bodyqueryfails(expired,1),'returned prepared copy cannot revive its expired original body')
+  preparedwork = source.validationwork()
+  do pass = 1 to 3
+    do i = expected[0] to 1 by -1
+      item = body.record(i)
+      failures = failures + check(item.id() = expected[i],'indexed random access preserves typed record order ' || i)
+    end
+  end
+  failures = failures + check(source.validationwork() = preparedwork,'repeated indexed access reuses prepared inventory without another validation debit')
+  failures = failures + check(bodyqueryfails(body,0) & bodyqueryfails(body,6) & bodyqueryfails(empty,1),'indexed ordinals retain lower, upper and empty-body errors')
+  headerid = 0
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() = 'procedure' & item.procedureid() = body.functionid() then headerid = item.id()
+  end
+  graph_ref = source.ir(); graph = dereference graph_ref
+  legacy = .lltarget..body(graph_ref,body.functionid(),headerid); row = legacy.record(5)
+  failures = failures + check(legacy.records() = 5 & row.id() = expected[5],'target-less body constructor retains its existing inventory behavior')
+  copied = source; ignored = copied.valid(); foreigngraph_ref = copied.ir()
+  failures = failures + check(copied.identity() = source.identity() & (foreigngraph_ref <refsame> graph_ref) = 0,'owned module copy supplies equal graph identity through a distinct graph reference')
+  wrongowner = .lltarget..body(foreigngraph_ref,body.functionid(),headerid,reference source)
+  failures = failures + check(bodyqueryfails(wrongowner) & bodyqueryfails(wrongowner,1),'equal graph identities cannot substitute a foreign checked inventory owner')
+  exact = .lltarget..module(graph,preparedwork); limited = .lltarget..module(graph,preparedwork - 1)
+  failures = failures + check(exact.valid() & limited.valid() = 0 & left(limited.error(),17) = 'LL_RESOURCE_LIMIT','inventory preparation respects the exact complete validation allowance')
+  copybody = copied.body(copied.procedureid('main'))
+  source = model('replacement')
+  failures = failures + check(bodyqueryfails(body) & bodyqueryfails(body,1),'replacement expires count and ordinal queries on the old exact owner')
+  row = copybody.record(5)
+  failures = failures + check(copybody.records() = 5 & row.id() = expected[5] & row.kind() = '.meta','copied inventory survives original replacement with trailing metadata intact')
+  return failures
+
+run: procedure = .int
+  failures = 0; ignored = .int
+  caller = model('caller'); other = model('other'); startup = model('startup',1)
+  failures = failures + check(caller.valid() & other.valid() & startup.valid(),'constructed owners validate')
+  if caller.valid() = 0 | other.valid() = 0 | startup.valid() = 0 then return failures
+  operation = callsite(caller); otheroperation = callsite(other)
+  failures = failures + check(operation > 0 & operation = otheroperation,'unrelated owners intentionally share operation numbers')
+  failures = failures + check(caller.procedureid('leaf') = other.procedureid('leaf'),'unrelated owners intentionally share procedure numbers')
+  profile = .lltargettransfer..profile(reference caller)
+  otherprofile = .lltargettransfer..profile(reference other)
+  startupprofile = .lltargettransfer..profile(reference startup)
+  failures = failures + check(profile.initializerfree(reference caller),'global-free provider has no initializer user code')
+  failures = failures + check(profile.initializerfree(reference other) = 0,'structural startup fact rejects a different exact owner')
+  failures = failures + check(startupprofile.initializerfree(reference startup) = 0,'initializer declaration is not a no-startup fact')
+  cfg = .lltargetcfg..graph(reference caller,reference profile)
+  points = .lltargetflow..analysis(reference caller,reference profile,reference cfg)
+  othercfg = .lltargetcfg..graph(reference other,reference otherprofile)
+  otherpoints = .lltargetflow..analysis(reference other,reference otherprofile,reference othercfg)
+  failures = failures + check(points.status() = 'ok' & otherpoints.status() = 'ok','separate canonical flow owners build')
+  if points.status() <> 'ok' | otherpoints.status() <> 'ok' then return failures
+  exact = .lltargetbodyview..view(reference points,operation,reference points)
+  failures = failures + check(exact.status() = 'proved','same-owner view follows exact target facts')
+  if exact.valid() then do
+    failures = failures + check(exact.foreign() = 0,'local view does not invent a foreign owner')
+    owner = exact.owner(); caller_ref = reference caller; body = exact.body(); row = body.record(body.records())
+    failures = failures + check((owner <refsame> caller_ref) & body.name() = 'leaf','body records retain original provider owner')
+    failures = failures + check(row.origin().filename() = 'caller.rxas','body source coordinates remain in their own module')
+  end
+  wrongowner = .lltargetbodyview..view(reference points,operation,reference otherpoints)
+  failures = failures + check(wrongowner.status() = 'unknown' & wrongowner.reason() = 'target.bodyview.provider.owner.mismatch','equal IDs do not enroll another provider')
+  alternateprofile = .lltargettransfer..profile(reference caller)
+  alternatecfg = .lltargetcfg..graph(reference caller,reference alternateprofile)
+  alternatepoints = .lltargetflow..analysis(reference caller,reference alternateprofile,reference alternatecfg)
+  wrongprofile = .lltargetbodyview..view(reference points,operation,reference alternatepoints)
+  failures = failures + check(wrongprofile.status() = 'unknown' & wrongprofile.reason() = 'target.bodyview.provider.profile.mismatch','same module with a different profile cannot donate provider facts')
+  selected = .lltargetbodyview..view(reference points,operation,reference points)
+  failures = failures + check(selected.valid(),'repeated query retains the same checked body owners')
+  failures = failures + check(profile.callinitializerfree(operation),'local call preserves its separate no-user-code ingress fact')
+  limited = .lltargettransfer..profile(reference caller,1)
+  failures = failures + check(limited.initializerfree() = 0 & limited.status() = 'limit','startup scan cannot bypass preparation budget')
+  points = .lltargetflow..analysis(reference caller,reference profile,reference cfg)
+  ignoredstatus = points.status()
+  failures = failures + check(exact.valid() = 0 & selected.valid() = 0,'replacing an analysis owner expires retained bodyviews')
+  return failures
+
+/** Native callee effects are deferred until target composition. An exact
+ * invocation may bind that one canonical row; a constructed lookalike stays
+ * an independent unknown rather than borrowing native catalogue authority. */
+invocationpremises: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; i = .int; targetref = .int
+  source = model('invocation.premise.' || mode); operation = callsite(source)
+  profile = .lltargettransfer..profile
+  if mode = 0 then profile = .lltargettransfer..profile.closedcalls(reference source,source.procedureid('main'),'closed-main-default-halt.v1')
+  else do
+    premise = .lltargettransfer..profiledraft(reference source,'independent.invocation.premise.' || mode)
+    do i = 1 to source.records()
+      item = source.record(i)
+      if item.kind() = 'procedure' then iterate
+      ignored = premise.operation(item.id()); ignored = premise.relocation(item.id(),'none')
+      if item.id() = operation then do
+        targetref = premise.ref(operation,1,'procedure','symbolic')
+        ignored = premise.event(operation,'callcapture',0,0,'none',0,.lltarget..operand(),'must','all','after','fixture.call')
+        ignored = premise.event(operation,'call',0,0,'reference',targetref)
+        if mode = 1 then call premise.unknown(operation,'calls','catalog.call.callee.unknown')
+        if mode = 3 then call premise.unknown(operation,'order','fixture.capture.order.unknown')
+      end
+      else ignored = premise.event(item.id(),'return',0,0)
+    end
+    profile = premise.finish()
+  end
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  points = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(points.status() = 'ok','invocation premise flow builds ' || mode || ': ' || points.reason())
+  if points.status() <> 'ok' then return failures
+  instruction = profile.instruction(operation)
+  invocation = points.invocationat(operation)
+  if mode = 0 then do
+    failures = failures + check(instruction.complete('calls') = 0 & instruction.unknownreason('calls') = 'catalog.call.callee.unknown','canonical CALL retains its outward deferred-callee effect')
+    selected = invocation.target(); provider = selected.provider(); expected = reference source
+    failures = failures + check(invocation.status() = 'proved' & (provider <refsame> expected) & selected.procedure() = source.procedureid('leaf') & invocation.actuals() = 0,'deferred canonical CALL derives exact local target and capture without claiming effects pure: ' || invocation.reason())
+  end
+  else if mode = 2 then failures = failures + check(invocation.status() = 'proved','complete independent capture keeps its existing relative invocation proof: ' || invocation.reason())
+  else failures = failures + check(invocation.status() = 'unknown' & invocation.reason() = 'target.abi.invocation.premise.unproved','independent unknown call or capture order cannot borrow canonical deferral ' || mode || ': ' || invocation.reason())
+  return failures
+
+/** Hand target: the entry retains an exact call to Leaf and a separate
+ * import call. The Leaf body returns 7, its case mate returns 9, and the
+ * exposure alias cannot bind either executable call. The no-call arm must
+ * still seal an externally queryable module using its exact work grant. */
+namedmodel: procedure = .lltarget..module
+  arg selected = ''
+  ignored = .int
+  draft = .lltarget..draft('named.inventory','fixture:named.inventory',0)
+  at = draft.synthetic('exact procedure binding inventory')
+  fields = .object[]
+  if selected <> '' then do
+    fields[1] = .lltarget..operand.procedure('Foreign') as .object
+    fields[2] = .lltarget..operand.symbol('upstream.Foreign') as .object
+    ignored = draft.record('.import',fields,at)
+    fields[1] = .lltarget..operand.procedure('Leaf') as .object
+    fields[2] = .lltarget..operand.symbol('upstream.Leaf') as .object
+    ignored = draft.record('.import',fields,at)
+    call objectarraydrop fields
+  end
+  root = draft.managedprocedure('main',0,at,'',1)
+  if selected <> '' then do
+    fields[1] = .lltarget..operand.procedure(selected) as .object
+    ignored = root.emit('call',fields,at)
+    fields[1] = .lltarget..operand.procedure('Foreign') as .object
+    ignored = root.emit('call',fields,at)
+  end
+  fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = root.emit('ret',fields,at)
+  leaf = draft.managedprocedure('Leaf',0,at,'PublicLeaf')
+  fields[1] = .lltarget..operand.integer(7) as .object
+  ignored = leaf.emit('ret',fields,at)
+  leaf = draft.managedprocedure('leaf',0,at)
+  fields[1] = .lltarget..operand.integer(9) as .object
+  ignored = leaf.emit('ret',fields,at)
+  leaf = draft.managedprocedure('Leaf#',0,at)
+  ignored = leaf.emit('ret',fields,at)
+  leaf = draft.managedprocedure('§Leaf',0,at)
+  ignored = leaf.emit('ret',fields,at)
+  return draft.finish()
+
+namedbindings: procedure = .int
+  failures = 0; arm = .int; spelling = .string
+  do arm = 0 to 1
+    spelling = ''
+    if arm then spelling = 'Leaf'
+    source = namedmodel(spelling)
+    failures = failures + check(source.valid(),'procedure index seals both with and without a symbolic call: ' || source.error())
+    if source.valid() = 0 then iterate
+    failures = failures + check(source.procedureid('Leaf') = 3 & source.procedureid('leaf') = 4 & source.procedureid('Leaf#') = 5 & source.procedureid('§Leaf') = 6,'exact case, prefix, punctuation and section-sign lookups')
+    failures = failures + check(source.procedureid('LEAF') = 0 & source.procedureid('Foreign') = 0 & source.procedureid('PublicLeaf') = 0 & source.procedureid('Leaf ') = 0,'unknown, import and export spellings do not select a local body')
+    if arm then do
+      entry = source.procedure(1); callsite = entry.record(1); foreigncall = entry.record(2)
+      target = callsite.operand(1); external = foreigncall.operand(1)
+      leaf = source.body(source.procedureid(target.text())); row = leaf.record(1); result = row.operand(1)
+      failures = failures + check(callsite.mnemonic() == 'call' & target.text() == 'Leaf' & foreigncall.mnemonic() == 'call' & external.text() == 'Foreign' & leaf.name() == 'Leaf' & row.mnemonic() == 'ret' & result.index() = 7,'retained exact calls and Leaf return match the hand target')
+    end
+    work = source.validationwork(); graphref = source.ir(); graph = dereference graphref
+    exact = .lltarget..module(graph,work); short = .lltarget..module(graph,work - 1)
+    failures = failures + check(exact.valid() & exact.procedureid('Leaf') = 3 & exact.validationwork() = work,'warm lookups reuse the complete, exact validation charge')
+    failures = failures + check(short.status() == 'limit' & short.procedureid('Leaf') = 0,'short allowance never publishes an incomplete binding')
+  end
+  qualifiedowner = namedmodel('@0::1')
+  failures = failures + check(qualifiedowner.valid() & qualifiedowner.procedureid('@0::1') = 0,'qualified executable references retain separate binding authority')
+  aliasowner = namedmodel('PublicLeaf')
+  failures = failures + check(aliasowner.error() == 'LL_TARGET_BINDING: unresolved procedure PublicLeaf' & aliasowner.procedureid('Leaf') = 0,'a rejected binding cannot publish a usable local index')
+  return failures
+
+main: procedure = .int
+  failures = run() + indexedbodies() + namedbindings(); mode = .int
+  do mode = 0 to 3; failures = failures + invocationpremises(mode); end
+  say 'TARGET_BODYVIEW|failures=' || failures
+  return failures

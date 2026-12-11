@@ -1,7 +1,7 @@
 # Minimal single-thread RXVM experiment
 
 This opt-in build supports the Mainframe Lab application-port experiment. It
-uses the actual switch interpreter and RXBIN 007 loader, with unchanged 64-bit
+uses the actual switch interpreter and RXBIN 008 loader, with unchanged 64-bit
 Rexx integers, values, procedure calls and synchronous language signals.
 The normal top-level desktop build is unchanged.
 
@@ -34,15 +34,43 @@ memory owners and restore the active context on return. Internal `rxvm_worker`
 objects remain execution-owner bookkeeping; no executor or OS worker is built.
 This configuration is not safe to embed in a multithreaded caller.
 
-The build excludes worker executors, all channel providers, process launch and
-redirection, sockets, dynamic RXPA/VM plugin loading, and the OS interrupt bridge.
-Channel, socket and clock instructions raise existing `NOT_IMPLEMENTED` (12),
-which a Rexx signal handler can catch. Automatic random seeding also requires an
-unavailable clock; explicit seeding remains available. Dynamic loading and the
-private process-worker command entry fail with diagnostics. Ordinary VM signals
-do not require an OS handler. No green-thread scheduler is provided.
+The build produces first-class **`rxlean`** (retaining `rxbvm_single` as a
+compatible alias) and the self-contained embeddable static archive
+**`librxlean.a`** (`rxlean_lib`, combining the single-threaded core and public
+`rxvml` API; both targets are also built by the top-level CMake tree into
+`bin/rxlean` and `bin/librxlean.a`). By default it excludes worker executors, all
+channel providers, process launch and redirection, sockets, dynamic RXPA/VM plugin
+loading, reflection (`METALOAD*`, restorable via `-DCREXX_VM_CAP_REFLECTION=ON`),
+clock (`-DCREXX_VM_CAP_CLOCK=ON`), and the OS interrupt bridge (file-stream
+opcodes `FOPEN..FERROR` remain enabled by default and can be excluded via
+`-DCREXX_VM_CAP_FS_IO=OFF`). Richer POSIX/mobile embeddings such as
+[`../mobile`](../mobile/README.md) can additionally restore sockets + native OS
+TLS via `-DCREXX_VM_CAP_NET_TLS=ON` (`-DCREXX_ENABLE_TLS=AUTO|NETWORK|ANDROID|SCHANNEL|OPENSSL|OFF`)
+and in-process `pthread` worker concurrency (`.taskpool.local` / `DO PARALLEL`
+and `ByteEndpoint`, with `CREXX_VM_NO_PROCESS_SPAWN=1` keeping child-process
+spawning and `dlopen` excluded) via `-DCREXX_VM_CAP_CONCURRENCY=ON` (selecting
+C11 atomics + `Threads::Threads`). All of those capability toggles remain `OFF`
+by default in this leaf so freestanding/CMS/TSO/WASM single-threaded C99 builds
+are unaffected.
 
-Static decimal support remains selected. This is not a reduction of serialized
+All valid `RXBIN 008` modules—including monolithic standard-library bundles
+such as `library.rxbin` containing uncalled wrappers for `NET_TLS`, `CONCURRENCY`
+or `REFLECTION`—load without rejection (`-n` aliases `--no-autoload` so flags
+fit 8-byte CMS `PLIST` tokens; container-level feature flags were retired in
+`RXBIN 008`). Programs can inspect the active runtime profile
+and capabilities proactively through `rxlean -v` or reserved read-only `GETENV`
+keys (`__CREXX_VM_PROFILE`, `__CREXX_VM_CAPS`, `__CREXX_VM_EXCLUDED_CAPS`,
+`__CREXX_VM_DECIMAL`). Channel, socket, reflection, clock and optional disabled
+file-stream instructions raise catchable `NOT_IMPLEMENTED` (12) with clean
+operand advance only if actually executed. Automatic random seeding also
+requires an unavailable clock; explicit seeding remains available. Dynamic
+loading and the private process-worker command entry fail with diagnostics.
+Ordinary VM signals do not require an OS handler. No green-thread scheduler is
+provided.
+
+Static decimal support remains selected (`-DCREXX_DECIMAL_BACKEND=mc_dec64` by
+default, or `ibm_bcd370` / `hw_dfp128`, with automatic big-endian `DECLITEND`
+detection in `decNumberLocal.h`). This is not a reduction of serialized
 types or integer widths. Additional services can be restored explicitly after
 their host implementation is qualified. There is no fake pthread/atomic API.
 
@@ -55,10 +83,13 @@ explicit resource-service definition can resolve the symbol instead.
 The private synchronization operations are empty only in this selected build;
 the desktop implementations are retained. Compatibility callbacks keep nesting
 and lifecycle bookkeeping without a transition that waits on another thread.
-The compact build also removes forced helper inlining and flattening, allowing
-a size-optimizing compiler to share code across handlers. It keeps the existing
-profile-20 handler placement; no opcode or computational type is removed by
-this size policy.
+The compact build removes forced helper inlining and flattening, omits the
+46 KiB reflection `rxvm_instruction_meta_map` when reflection is excluded,
+eliminates thread-local `PARSE_LOCAL` TLV state (using a 4-slot static decoded
+parse-plan cache), and defaults to single-switch flat dispatch
+(`-DCREXX_VM_HANDLER_PANEL=0`, omitting outlined handler wrappers and duplicate
+sparse switch loops; `mainframe-build.crexx` retains `-DCREXX_VM_HANDLER_PANEL=20`
+for S/390 12-bit base-register literal-pool addressing).
 
 The portable slab allocator uses ISO C allocation with explicit alignment and
 retains the original pointer for freeing. Its extra alignment reservation must

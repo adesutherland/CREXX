@@ -44,6 +44,7 @@ typedef struct FlowValueUpdate {
     size_t target_register;
     unsigned int component;
     size_t value_id;
+    unsigned char may_write;
 } FlowValueUpdate;
 
 typedef struct FlowSsaState {
@@ -67,6 +68,7 @@ typedef struct FlowSsaState {
 #define FLOW_SSA_VALUE_CLOBBER_ALL 4u
 #define FLOW_SSA_VALUE_CLOBBER_DYNAMIC 8u
 #define FLOW_SSA_VALUE_CLOBBER_CALL_RANGE 16u
+#define FLOW_SSA_VALUE_CLOBBER_GLOBALS 32u
 #define FLOW_SSA_COMPONENT_COUNT 9u
 
 typedef struct FlowStorageVersion {
@@ -118,6 +120,7 @@ typedef struct FlowValueCacheEntry {
     size_t result;
     size_t next;
     unsigned char resolving;
+    unsigned char may_clobber;
 } FlowValueCacheEntry;
 
 typedef struct FlowAttributePathEntry {
@@ -147,6 +150,7 @@ typedef struct FlowBuildValueUpdate {
     unsigned int source_component;
     RxOpValueDerivation derivation;
     const Assembler_Token *constant_token;
+    unsigned char may_write;
 } FlowBuildValueUpdate;
 
 struct RxasFlowSsaAnalysis {
@@ -652,7 +656,7 @@ static int flow_ssa_append_value_updates(
                 analysis->procedure, analysis->metrics.epoch, instruction_id);
         version.signal_dependencies =
                 updates[index].kind == RXAS_FLOW_VALUE_DERIVED && instruction
-                ? instruction->signal.dependencies : RXOP_SIGNAL_DEP_NONE;
+                ? instruction->intrinsic_signal.dependencies : RXOP_SIGNAL_DEP_NONE;
         for (effect = 0; effect < RXAS_FLOW_EFFECT_CLASS_COUNT; effect++) {
             version.definition_effects[effect] = RXAS_FLOW_ID_NONE;
             if (updates[index].kind == RXAS_FLOW_VALUE_DERIVED &&
@@ -672,6 +676,7 @@ static int flow_ssa_append_value_updates(
         target->target_state = source_state;
         target->target_register = updates[index].target_register;
         target->component = updates[index].component;
+        target->may_write = updates[index].may_write;
         target->value_id = value_id;
     }
     analysis->metrics.component_updates += count;
@@ -723,6 +728,7 @@ static int flow_build_value_add(FlowBuildValueUpdate *updates, size_t *count,
     updates[*count].source_component = source_component;
     updates[*count].derivation = derivation;
     updates[*count].constant_token = constant_token;
+    updates[*count].may_write = 0;
     (*count)++;
     return 1;
 }
@@ -746,81 +752,11 @@ static size_t flow_ssa_create_site(RxasFlowSsaAnalysis *analysis,
 int rxas_flow_opcode_is_plain_mapping(int opcode) {
     return opcode == OP_LINK_REG_REG || opcode == OP_LINKARG_REG_INT ||
            opcode == OP_LINKARG_REG_REG_INT ||
-           opcode == OP_METALINKPREG_REG_REG ||
-           opcode == OP_LINKATTR_REG_REG_REG ||
-           opcode == OP_LINKATTR_REG_REG_INT ||
-           opcode == OP_LINKATTR1_REG_REG_REG ||
-           opcode == OP_LINKATTR1_REG_REG_INT ||
-           opcode == OP_LINKREF_REG_REG || opcode == OP_SWAP_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG ||
-           opcode == OP_UNLINK_REG || opcode == OP_UNLINKN_REG_REG ||
-           opcode == OP_UNLINKBR_REG_ID;
-}
-
-static int flow_ssa_swap_source(
-        const FlowBuildMapUpdate *updates, size_t count, size_t reg,
-        size_t *source) {
-    size_t index;
-    if (!updates || !source || reg == RXAS_FLOW_ID_NONE) return 0;
-    for (index = count; index; index--) {
-        const FlowBuildMapUpdate *update;
-        update = &updates[index - 1];
-        if (update->destination != reg) continue;
-        if (update->kind != FLOW_MAP_COPY_REGISTER) return 0;
-        *source = update->source_register;
-        return *source != RXAS_FLOW_ID_NONE;
-    }
-    *source = reg;
-    return 1;
-}
-
-static void flow_ssa_set_swap_source(
-        FlowBuildMapUpdate *updates, size_t *count, size_t capacity,
-        size_t destination, size_t source, int exact) {
-    size_t index;
-    if (!updates || !count || destination == RXAS_FLOW_ID_NONE) return;
-    for (index = *count; index; index--) {
-        FlowBuildMapUpdate *update;
-        update = &updates[index - 1];
-        if (update->destination != destination) continue;
-        update->kind = exact ? FLOW_MAP_COPY_REGISTER : FLOW_MAP_UNKNOWN;
-        update->source_register = exact ? source : RXAS_FLOW_ID_NONE;
-        update->storage_id = 0;
-        update->reference_effect_id = RXAS_FLOW_ID_NONE;
-        update->attribute_slot = 0;
-        return;
-    }
-    flow_build_map_add(
-            updates, count, capacity, destination,
-            exact ? FLOW_MAP_COPY_REGISTER : FLOW_MAP_UNKNOWN,
-            exact ? source : RXAS_FLOW_ID_NONE, 0);
-}
-
-/* SWAPN executes each operand pair in order.  Compose every pair against the
- * mapping already accumulated for this instruction, then retain one final
- * input-state source per touched destination.  Disjoint pairs are unchanged;
- * overlapping pairs no longer become an incorrect parallel assignment. */
-static void flow_ssa_add_swap(const RxasFlowSsaAnalysis *analysis,
-                              const instruction_queue *item,
-                              FlowBuildMapUpdate *updates, size_t *count,
-                              size_t capacity, size_t left, size_t right) {
-    size_t lreg;
-    size_t rreg;
-    size_t lsource;
-    size_t rsource;
-    int exact;
-    lsource = RXAS_FLOW_ID_NONE;
-    rsource = RXAS_FLOW_ID_NONE;
-    lreg = flow_ssa_operand_register(analysis, item, left);
-    rreg = flow_ssa_operand_register(analysis, item, right);
-    exact = flow_ssa_swap_source(updates, *count, lreg, &lsource) &&
-            flow_ssa_swap_source(updates, *count, rreg, &rsource);
-    flow_ssa_set_swap_source(
-            updates, count, capacity, lreg, rsource, exact);
-    flow_ssa_set_swap_source(
-            updates, count, capacity, rreg, lsource, exact);
+           opcode == OP_LINKPARENT_REG_REG ||
+           opcode == OP_ATTRLINK_REG_REG_REG ||
+           opcode == OP_ATTRLINK_REG_REG_INT ||
+           opcode == OP_REFLINK_REG_REG ||
+           opcode == OP_UNLINK_REG;
 }
 
 static unsigned int flow_component_bits[] = {
@@ -849,31 +785,12 @@ static size_t flow_ssa_call_argument_register_count(
                     instruction->op->opcode) : 0;
 }
 
-static int flow_ssa_same_register_operands(
-        RxasFlowSsaAnalysis *analysis, const instruction_queue *item,
-        size_t left_operand, size_t right_operand) {
-    size_t left;
-    size_t right;
-    left = flow_ssa_operand_register(analysis, item, left_operand);
-    right = flow_ssa_operand_register(analysis, item, right_operand);
-    return left != RXAS_FLOW_ID_NONE && left == right;
-}
-
-/* These fused calls permute registers before reading the count operand.  A
- * hand-written instruction may repeat a physical register operand; in that
- * case the pre-call count ValueId is not the value actually consumed and an
- * exact range must fail closed. */
 static int flow_ssa_fused_call_swaps_count(
         RxasFlowSsaAnalysis *analysis, const RxasFlowInstruction *instruction,
         const instruction_queue *item) {
-    if (!instruction || !instruction->op) return 0;
-    if (instruction->op->opcode == OP_SWAPCALL_REG_FUNC_REG_REG_REG)
-        return flow_ssa_same_register_operands(analysis, item, 2, 3) ||
-               flow_ssa_same_register_operands(analysis, item, 2, 4);
-    if (instruction->op->opcode ==
-            OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG)
-        return flow_ssa_same_register_operands(analysis, item, 2, 3) ||
-               flow_ssa_same_register_operands(analysis, item, 2, 5);
+    (void)analysis;
+    (void)instruction;
+    (void)item;
     return 0;
 }
 
@@ -897,7 +814,7 @@ static int flow_ssa_add_call_argument_clobbers(
             size_t target;
             target = flow_ssa_operand_register(
                     analysis, item, argument + 2);
-            for (bit = 0; bit < FLOW_SSA_COMPONENT_COUNT; bit++)
+            for (bit = 0; bit < FLOW_SSA_COMPONENT_COUNT; bit++) {
                 if (!flow_build_value_add(
                             values, value_count, value_capacity, target,
                             flow_component_bits[bit],
@@ -906,11 +823,17 @@ static int flow_ssa_add_call_argument_clobbers(
                             RXAS_FLOW_ID_NONE, RXOP_COMPONENT_NONE,
                             RXOP_DERIVATION_NONE, 0))
                     return 0;
+                values[*value_count - 1].may_write = 1;
+            }
         }
         return 1;
     }
     return 1;
 }
+
+static size_t flow_ssa_add_clobber_state(
+        RxasFlowSsaAnalysis *analysis, size_t parent, size_t block_id,
+        size_t instruction_id, unsigned int flags);
 
 static size_t flow_ssa_build_normal_transfer(
         RxasFlowSsaAnalysis *analysis, const RxasFlowInstruction *instruction,
@@ -931,12 +854,39 @@ static size_t flow_ssa_build_normal_transfer(
     unsigned int dynamic_value_components;
     unsigned int flags;
     int opcode;
+    int callback_postwrite;
     FlowSsaState state;
     record = rxas_flow_procedure_record(
             analysis->procedure, analysis->metrics.epoch,
             instruction->record_id);
     item = record ? record->queue_record : 0;
     if (!item) return input_state;
+    callback_postwrite = 0;
+    if (instruction->callback_obligations &&
+        !rxas_flow_instruction_has_known_call_contract(instruction)) {
+        if (!instruction->op ||
+            !rxop_callback_normal_preserves_frame(instruction->op->opcode))
+            return flow_ssa_add_clobber_state(
+                    analysis, input_state, instruction->block_id, instruction->id,
+                    FLOW_SSA_MAP_CLOBBER_ALL | FLOW_SSA_VALUE_CLOBBER_ALL);
+        /* Supported public-ABI callbacks return to the suspended frame's same
+         * pointer tables. Pointees, effects and lifetimes remain unknown. This
+         * excludes invocation/scope/return and every delivered handler path. */
+        callback_postwrite = instruction->op &&
+                rxop_callback_postwrite_operand(instruction->op->opcode) != 0;
+        if (!callback_postwrite) {
+            unsigned int clobber = FLOW_SSA_VALUE_CLOBBER_ALL;
+            const char *recipe = rxop_binding_recipe(instruction->op->opcode);
+            /* Callback table stability does not erase explicit compound
+             * binding/implicit effects of the instruction itself. */
+            if (!recipe || *recipe || instruction->effects.implicit != RXOP_IMPLICIT_NONE ||
+                rxop_binding_action(instruction->op->opcode) != RXOP_BINDING_NONE)
+                clobber |= FLOW_SSA_MAP_CLOBBER_ALL;
+            return flow_ssa_add_clobber_state(
+                    analysis, input_state, instruction->block_id, instruction->id, clobber);
+        }
+    }
+
     map_capacity = item->operandCount * 2 + 8;
     call_argument_count = flow_ssa_call_argument_register_count(
             instruction, item);
@@ -954,12 +904,15 @@ static size_t flow_ssa_build_normal_transfer(
     map_count = 0;
     value_count = 0;
     call_range_base = RXAS_FLOW_ID_NONE;
-    flags = 0;
+    flags = callback_postwrite ? FLOW_SSA_VALUE_CLOBBER_ALL : 0;
     opcode = instruction->op ? instruction->op->opcode : -1;
-    dynamic_value_components =
-            opcode == OP_ISETATTR1_REG_INT_REG ||
-            opcode == OP_IGETUNLINK_REG_REG
-            ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_ALL;
+    {
+        RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
+        dynamic_value_components = attribute.kind == RXOP_ATTRIBUTE_SET
+                ? attribute.component | (attribute.flag_mask
+                        ? RXOP_COMPONENT_ATTRIBUTES : RXOP_COMPONENT_NONE)
+                : RXOP_COMPONENT_ALL;
+    }
     if (!instruction->op ||
         instruction->effects.state != RXOP_EFFECT_CLASSIFIED) {
         flags = FLOW_SSA_MAP_CLOBBER_ALL | FLOW_SSA_VALUE_CLOBBER_ALL;
@@ -994,19 +947,17 @@ static size_t flow_ssa_build_normal_transfer(
                 else flow_build_map_add(map, &map_count, map_capacity, first,
                                         FLOW_MAP_SET_BASE, 0, second + 1);
                 break;
-            case OP_LINKATTR_REG_REG_REG:
-            case OP_LINKATTR_REG_REG_INT:
-            case OP_LINKATTR1_REG_REG_REG:
-            case OP_LINKREF_REG_REG:
+            case OP_ATTRLINK_REG_REG_REG:
+            case OP_REFLINK_REG_REG:
             case OP_LINKARG_REG_REG_INT:
-            case OP_METALINKPREG_REG_REG:
+            case OP_LINKPARENT_REG_REG:
                 first = flow_ssa_operand_register(analysis, item, 0);
                 site = flow_ssa_create_site(analysis, instruction->id,
                                             instruction->block_id, first);
                 flow_build_map_add(map, &map_count, map_capacity, first,
                                    FLOW_MAP_SET_SITE, 0, site);
                 break;
-            case OP_LINKATTR1_REG_REG_INT:
+            case OP_ATTRLINK_REG_REG_INT:
                 first = flow_ssa_operand_register(analysis, item, 0);
                 second = flow_ssa_operand_register(analysis, item, 1);
                 if (second != RXAS_FLOW_ID_NONE && item->operand3Token &&
@@ -1029,133 +980,20 @@ static size_t flow_ssa_build_normal_transfer(
                                        FLOW_MAP_SET_SITE, 0, site);
                 }
                 break;
-            case OP_SETLINKATTR1_REG_REG_INT_REG:
-            case OP_SETLINKATTR1_REG_REG_INT_REG_INT:
-            case OP_MINLINKATTR1_REG_REG_INT:
-            case OP_MINLINKATTR1_REG_REG_REG_INT:
-            case OP_SETLINKILOAD_REG_REG_INT_REG_REG_INT:
-                flags |= FLOW_SSA_MAP_CLOBBER_DYNAMIC |
-                         FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-                first = flow_ssa_operand_register(analysis, item, 0);
-                site = flow_ssa_create_site(analysis, instruction->id,
-                                            instruction->block_id, first);
-                flow_build_map_add(map, &map_count, map_capacity, first,
-                                   FLOW_MAP_SET_SITE, 0, site);
-                break;
-            case OP_LINKSETATTRSLINKADD_REG_REG_INT_INT_REG_REG_INT:
-                flags |= FLOW_SSA_MAP_CLOBBER_DYNAMIC |
-                         FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-                for (operand = 0; operand <= 4; operand += 4) {
-                    first = flow_ssa_operand_register(analysis, item, operand);
-                    site = flow_ssa_create_site(analysis, instruction->id,
-                                                instruction->block_id, first);
-                    flow_build_map_add(map, &map_count, map_capacity, first,
-                                       FLOW_MAP_SET_SITE, 0, site);
-                }
-                break;
-            case OP_SWAP_REG_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 1);
-                break;
-            case OP_SWAPN_REG_REG_REG_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 1);
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 2, 3);
-                break;
-            case OP_SWAPN_REG_REG_REG_REG_REG_REG:
-                for (operand = 0; operand < 6; operand += 2)
-                    flow_ssa_add_swap(analysis, item, map, &map_count,
-                                      map_capacity, operand, operand + 1);
-                break;
-            case OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG:
-                for (operand = 0; operand < 8; operand += 2)
-                    flow_ssa_add_swap(analysis, item, map, &map_count,
-                                      map_capacity, operand, operand + 1);
-                break;
-            case OP_SETTPSWAP_REG_INT_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 2);
-                break;
-            case OP_LOADSETTPSWAP_REG_INT_REG_INT_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 2, 4);
-                break;
-            case OP_SWAPSETTP_REG_REG_REG_INT:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 1);
-                break;
-            case OP_SWAPSETTPSWAP_REG_REG_REG_INT_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 1);
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 2, 4);
-                break;
-            case OP_SETTPSWAPSETTPSWAP_REG_INT_REG_REG_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 0, 2);
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 3, 4);
-                break;
-            case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 3, 4);
-                flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-                break;
-            case OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG:
-                flow_ssa_add_swap(analysis, item, map, &map_count,
-                                  map_capacity, 3, 5);
-                flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-                break;
             case OP_UNLINK_REG:
-            case OP_UNLINKBR_REG_ID:
                 first = flow_ssa_operand_register(analysis, item, 0);
                 flow_build_map_add(map, &map_count, map_capacity, first,
                                    FLOW_MAP_SET_BASE, 0, first + 1);
-                break;
-            case OP_UNLINKN_REG_REG:
-                for (operand = 0; operand < 2; operand++) {
-                    first = flow_ssa_operand_register(analysis, item, operand);
-                    flow_build_map_add(map, &map_count, map_capacity, first,
-                                       FLOW_MAP_SET_BASE, 0, first + 1);
-                }
-                break;
-            case OP_ISETUNLINK_REG_REG:
-            case OP_ILOADSETUNLINK_REG_INT:
-                first = flow_ssa_operand_register(analysis, item, 0);
-                flow_build_map_add(map, &map_count, map_capacity, first,
-                                   FLOW_MAP_SET_BASE, 0, first + 1);
-                break;
-            case OP_IGETUNLINK_REG_REG:
-                first = flow_ssa_operand_register(analysis, item, 1);
-                flow_build_map_add(map, &map_count, map_capacity, first,
-                                   FLOW_MAP_SET_BASE, 0, first + 1);
-                break;
-            case OP_ISETUNLINKN_REG_REG_REG:
-            case OP_ILOADSETUNLINKN_REG_INT_REG:
-                for (operand = 0; operand <= 2; operand += 2) {
-                    first = flow_ssa_operand_register(analysis, item, operand);
-                    flow_build_map_add(map, &map_count, map_capacity, first,
-                                       FLOW_MAP_SET_BASE, 0, first + 1);
-                }
-                break;
-            case OP_ILOADSETUNLINKN_REG_REG_INT_REG:
-                for (operand = 1; operand <= 3; operand += 2) {
-                    first = flow_ssa_operand_register(analysis, item, operand);
-                    flow_build_map_add(map, &map_count, map_capacity, first,
-                                       FLOW_MAP_SET_BASE, 0, first + 1);
-                }
                 break;
             default:
                 break;
         }
         if (instruction->effects.semantics &
                 (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL))
-            flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-        else if (opcode == OP_COPY_REG_REG || opcode == OP_ACOPY_REG_REG ||
-            opcode == OP_NULL_REG || opcode == OP_NULLN_REG_REG ||
-            opcode == OP_NULLN_REG_REG_REG ||
-            opcode == OP_NULLN_REG_REG_REG_REG ||
+            flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC |
+                     FLOW_SSA_VALUE_CLOBBER_GLOBALS;
+        else if (opcode == OP_COPY_REG_REG ||
+            opcode == OP_NULL_REG ||
             (instruction->effects.semantics &
              (RXOP_SEM_LIFETIME_END | RXOP_SEM_REFERENCE_RELEASE |
               RXOP_SEM_INDIRECT_WRITE | RXOP_SEM_OPAQUE)))
@@ -1184,24 +1022,21 @@ static size_t flow_ssa_build_normal_transfer(
                 const Assembler_Token *constant_token;
                 if (!rxop_effect_writes_operand(&instruction->effects, operand))
                     continue;
-                /* IGETUNLINK's second write restores the register mapping;
-                 * it does not write the linked value.  The switch above owns
-                 * that mapping update. */
-                if (opcode == OP_IGETUNLINK_REG_REG && operand == 1)
-                    continue;
                 target = flow_ssa_operand_register(analysis, item, operand);
                 if (target == RXAS_FLOW_ID_NONE) continue;
                 components = rxop_component_writes(opcode, operand);
                 if (!components) components = RXOP_COMPONENT_ALL;
                 cleared_components = rxop_component_clears(opcode, operand);
+                /* set_int/float/string clear native ops after the last hook.
+                 * Reference release precedes that hook and can be undone by
+                 * reentry, so it is not a post-hook absence theorem. */
+                if (callback_postwrite) cleared_components &= RXOP_COMPONENT_NATIVE_PAYLOAD;
                 derivation = rxop_value_derivation(opcode);
                 source = RXAS_FLOW_ID_NONE;
                 kind = RXAS_FLOW_VALUE_WRITE;
                 presence = RXAS_FLOW_COMPONENT_PRESENT;
                 constant_token = 0;
-                if (opcode == OP_NULL_REG || opcode == OP_NULLN_REG_REG ||
-                    opcode == OP_NULLN_REG_REG_REG ||
-                    opcode == OP_NULLN_REG_REG_REG_REG) {
+                if (opcode == OP_NULL_REG) {
                     kind = RXAS_FLOW_VALUE_ABSENT;
                     presence = RXAS_FLOW_COMPONENT_ABSENT;
                     components = RXOP_COMPONENT_ALL;
@@ -1217,27 +1052,30 @@ static size_t flow_ssa_build_normal_transfer(
                           opcode == OP_FCOPY_REG_REG ||
                           opcode == OP_SCOPY_REG_REG ||
                           opcode == OP_DCOPY_REG_REG ||
-                          opcode == OP_BCOPY_REG_REG ||
-                          opcode == OP_ACOPY_REG_REG) &&
+                          opcode == OP_BCOPY_REG_REG) &&
                          item->operandCount > 1) {
                     kind = RXAS_FLOW_VALUE_COPY;
                     presence = RXAS_FLOW_COMPONENT_PRESENCE_UNKNOWN;
                     source = flow_ssa_operand_register(analysis, item, 1);
                 }
-                else if (item->operandCount > 1 && operand == 0 &&
-                         !flow_token_is_register(flow_ssa_operand(item, 1))) {
+                else if (operand == 0 && rxop_literal_operand(opcode) &&
+                         rxop_literal_operand(opcode) <= item->operandCount &&
+                         (components & rxop_literal_components(opcode))) {
                     kind = RXAS_FLOW_VALUE_CONSTANT;
-                    constant_token = flow_ssa_operand(item, 1);
+                    constant_token = flow_ssa_operand(item, rxop_literal_operand(opcode) - 1u);
                 }
                 for (bit = 0; bit < FLOW_SSA_COMPONENT_COUNT; bit++) {
                     if (!(components & flow_component_bits[bit])) continue;
-                    flow_build_value_add(
+                    if (flow_build_value_add(
                             values, &value_count, value_capacity, target,
                             flow_component_bits[bit], kind, presence, source,
                             kind == RXAS_FLOW_VALUE_DERIVED
                                     ? rxop_derivation_source_component(opcode)
                                     : flow_component_bits[bit],
-                            derivation, constant_token);
+                            derivation, constant_token) &&
+                        (instruction->effects.semantics &
+                            (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL)))
+                        values[value_count - 1].may_write = 1;
                 }
                 for (bit = 0; bit < FLOW_SSA_COMPONENT_COUNT; bit++) {
                     if (!(cleared_components & flow_component_bits[bit]))
@@ -1346,22 +1184,8 @@ static size_t flow_ssa_build_normal_transfer(
      * metadata, retain the exact mapping result but do not attach the write to
      * an invented pre- or post-mapping storage. */
     if (map_count && value_count) {
-        size_t fused_destination;
-        size_t fused_mapping;
-        fused_destination = opcode == OP_IGETUNLINK_REG_REG
-                ? flow_ssa_operand_register(analysis, item, 0)
-                : RXAS_FLOW_ID_NONE;
-        fused_mapping = opcode == OP_IGETUNLINK_REG_REG
-                ? flow_ssa_operand_register(analysis, item, 1)
-                : RXAS_FLOW_ID_NONE;
-        if (fused_destination == RXAS_FLOW_ID_NONE ||
-            fused_mapping == RXAS_FLOW_ID_NONE ||
-            fused_destination == fused_mapping) {
-            value_count = 0;
-            if (opcode == OP_IGETUNLINK_REG_REG)
-                flags |= FLOW_SSA_VALUE_CLOBBER_DYNAMIC;
-            else flags |= FLOW_SSA_VALUE_CLOBBER_ALL;
-        }
+        value_count = 0;
+        flags |= FLOW_SSA_VALUE_CLOBBER_ALL;
     }
     if (!map_count && !value_count && !flags) {
         free(map);
@@ -1426,6 +1250,17 @@ static size_t flow_ssa_build_failure_transfer(
     size_t value_offset;
     FlowSsaState state;
     unsigned int flags;
+    RxasFlowInstruction call_projection;
+    if (rxas_flow_instruction_has_known_call_contract(instruction)) {
+        call_projection = *instruction;
+        call_projection.signal = instruction->intrinsic_signal;
+        instruction = &call_projection;
+    }
+    if (instruction->callback_obligations &&
+        !rxas_flow_instruction_has_known_call_contract(instruction))
+        return flow_ssa_add_clobber_state(
+                analysis, before_state, instruction->block_id, instruction->id,
+                FLOW_SSA_MAP_CLOBBER_ALL | FLOW_SSA_VALUE_CLOBBER_ALL);
     if (instruction->signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES)
         return before_state;
     if (instruction->signal.phase == RXOP_SIGNAL_PHASE_AFTER_WRITES)
@@ -1476,24 +1311,6 @@ static size_t flow_ssa_build_failure_transfer(
             flags |= FLOW_SSA_VALUE_CLOBBER_ALL;
         else flags |= FLOW_SSA_VALUE_CLOBBER_CALL_RANGE;
     }
-    switch (instruction->op->opcode) {
-        case OP_LINKSETATTRSLINKADD_REG_REG_INT_INT_REG_REG_INT:
-            flow_build_map_add(
-                    map, &map_count, map_capacity,
-                    flow_ssa_operand_register(analysis, item, 0),
-                    FLOW_MAP_UNKNOWN, 0, 0);
-            break;
-        case OP_SWAPCALL_REG_FUNC_REG_REG_REG:
-            flow_ssa_add_swap(analysis, item, map, &map_count,
-                              map_capacity, 3, 4);
-            break;
-        case OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG:
-            flow_ssa_add_swap(analysis, item, map, &map_count,
-                              map_capacity, 3, 5);
-            break;
-        default:
-            break;
-    }
     for (operand = 0; operand < item->operandCount; operand++) {
         size_t target;
         size_t bit;
@@ -1505,13 +1322,16 @@ static size_t flow_ssa_build_failure_transfer(
         components = instruction->signal.failure_component_writes;
         if (!components) components = RXOP_COMPONENT_ALL;
         for (bit = 0; bit < FLOW_SSA_COMPONENT_COUNT; bit++)
-            if (components & flow_component_bits[bit])
-                flow_build_value_add(
+            if (components & flow_component_bits[bit]) {
+                if (flow_build_value_add(
                         values, &value_count, value_capacity, target,
                         flow_component_bits[bit], RXAS_FLOW_VALUE_UNKNOWN,
                         RXAS_FLOW_COMPONENT_PRESENCE_UNKNOWN,
                         RXAS_FLOW_ID_NONE, RXOP_COMPONENT_NONE,
-                        RXOP_DERIVATION_NONE, 0);
+                        RXOP_DERIVATION_NONE, 0))
+                    values[value_count - 1].may_write =
+                            instruction->signal.phase != RXOP_SIGNAL_PHASE_AFTER_WRITES;
+            }
     }
     if (!flow_ssa_add_call_argument_clobbers(
                 analysis, instruction, item,
@@ -1617,7 +1437,9 @@ static int flow_ssa_set_edges(RxasFlowSsaAnalysis *analysis,
                               size_t after_last) {
     const RxasFlowBlock *block;
     const RxasFlowInstruction *instruction;
-    size_t failure_state;
+    size_t failure_state = RXAS_FLOW_ID_NONE;
+    size_t intrinsic_state = RXAS_FLOW_ID_NONE;
+    size_t handled_state = RXAS_FLOW_ID_NONE;
     size_t offset;
     block = rxas_flow_procedure_block(
             analysis->procedure, analysis->metrics.epoch, block_id);
@@ -1625,12 +1447,6 @@ static int flow_ssa_set_edges(RxasFlowSsaAnalysis *analysis,
             ? rxas_flow_procedure_instruction(
                     analysis->procedure, analysis->metrics.epoch,
                     block->last_instruction) : 0;
-    failure_state = instruction &&
-                    instruction->signal.state != RXOP_SIGNAL_STATE_NONE
-            ? flow_ssa_build_failure_transfer(
-                    analysis, instruction, before_last, after_last)
-            : before_last;
-    if (failure_state == RXAS_FLOW_ID_NONE) return 0;
     for (offset = analysis->outgoing_offsets[block_id];
          offset < analysis->outgoing_offsets[block_id + 1]; offset++) {
         size_t edge_id;
@@ -1643,8 +1459,57 @@ static int flow_ssa_set_edges(RxasFlowSsaAnalysis *analysis,
         if (edge->kind == RXAS_FLOW_EDGE_SIGNAL_SKIP ||
             edge->kind == RXAS_FLOW_EDGE_HANDLER ||
             edge->kind == RXAS_FLOW_EDGE_UNWIND ||
-            edge->kind == RXAS_FLOW_EDGE_TERMINAL)
+            edge->kind == RXAS_FLOW_EDGE_TERMINAL) {
+            if (failure_state == RXAS_FLOW_ID_NONE) {
+                failure_state = instruction &&
+                        instruction->signal.state != RXOP_SIGNAL_STATE_NONE
+                        ? flow_ssa_build_failure_transfer(
+                                analysis, instruction, before_last, after_last)
+                        : before_last;
+                if (failure_state == RXAS_FLOW_ID_NONE) return 0;
+            }
             state_id = failure_state;
+        }
+        if (instruction && edge->cause == RXAS_FLOW_CAUSE_CALLBACK &&
+            edge->checkpoint == RXOP_SIGNAL_PHASE_AFTER_WRITES)
+            state_id = after_last;
+        if (instruction && edge->cause == RXAS_FLOW_CAUSE_INTRINSIC) {
+            if (intrinsic_state == RXAS_FLOW_ID_NONE) {
+                RxasFlowInstruction intrinsic = *instruction;
+                intrinsic.signal = instruction->intrinsic_signal;
+                /* A single ordered output setter is not entered on an
+                 * intrinsic before-write failure. Other callback routes keep
+                 * the conservative failure transfer. */
+                if (instruction->op &&
+                    rxop_callback_postwrite_operand(instruction->op->opcode) &&
+                    intrinsic.signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES)
+                    intrinsic.callback_obligations = 0;
+                intrinsic_state = flow_ssa_build_failure_transfer(
+                        analysis, &intrinsic, before_last, after_last);
+                if (intrinsic_state == RXAS_FLOW_ID_NONE) return 0;
+            }
+            state_id = intrinsic_state;
+        }
+        /* AFTER is the producer checkpoint before policy delivery. Native or
+         * Rexx action handlers can mutate values before returning SKIP. */
+        if (edge->response == RXAS_FLOW_RESPONSE_HANDLED) {
+            if (handled_state == RXAS_FLOW_ID_NONE)
+                handled_state = flow_ssa_add_clobber_state(
+                        analysis, after_last, block_id,
+                        instruction ? instruction->id : RXAS_FLOW_ID_NONE,
+                        FLOW_SSA_MAP_CLOBBER_ALL | FLOW_SSA_VALUE_CLOBBER_ALL);
+            state_id = handled_state;
+        }
+        else if (edge->kind == RXAS_FLOW_EDGE_SIGNAL_SKIP &&
+                 edge->response == RXAS_FLOW_RESPONSE_UNRESOLVED) {
+            /* Before policy specialization, a signal continuation may run a
+             * resuming SIGCALL handler procedure, which can mutate module
+             * globals without rebinding or clobbering unescaped local slots. */
+            state_id = flow_ssa_add_clobber_state(
+                    analysis, state_id, block_id,
+                    instruction ? instruction->id : RXAS_FLOW_ID_NONE,
+                    FLOW_SSA_VALUE_CLOBBER_GLOBALS);
+        }
         if (edge->kind == RXAS_FLOW_EDGE_UNKNOWN)
             state_id = flow_ssa_add_clobber_state(
                     analysis, after_last, block_id,
@@ -2561,9 +2426,12 @@ static int flow_ssa_call_range_bounds(
         size_t *base_number, size_t *last_number) {
     size_t base_register;
     size_t count_storage;
+    size_t count_base;
     size_t count_value;
     size_t reg;
     size_t highest_local;
+    size_t effect;
+    RxasFlowEffectNode escape_effect;
     const FlowValueVersion *count_version;
     const Assembler_Token *count_token;
     if (!analysis || !state || !base_number || !last_number ||
@@ -2587,6 +2455,27 @@ static int flow_ssa_call_range_bounds(
     *last_number = highest_local;
     count_storage = flow_ssa_resolve_storage(
             analysis, state->parent, base_register);
+    /* The VM captures this count after a possible module initializer.
+     * A pre-call constant bounds that later window only while its owned local
+     * base has no possible reference escape. Prior calls can publish an
+     * actual's reference without changing the caller's slot coordinates. */
+    count_base = flow_ssa_storage_unique_base(analysis, count_storage);
+    if (!count_base ||
+        analysis->storage_versions[count_base - 1].register_id >= analysis->register_count ||
+        analysis->registers[analysis->storage_versions[count_base - 1].register_id].register_class !=
+                RXAS_FLOW_REGISTER_LOCAL)
+        return 1;
+    for (effect = 0; effect < 2; ++effect) {
+        size_t id;
+        if (!flow_ssa_consume(analysis, 1)) return 1;
+        id = rxas_flow_effect_at_instruction(
+                analysis->signal, analysis->metrics.epoch, state->instruction_id, 0,
+                effect ? RXAS_FLOW_EFFECT_REFERENCE : RXAS_FLOW_EFFECT_ALIAS);
+        if (!rxas_flow_effect_node(analysis->signal, analysis->metrics.epoch, id,
+                                  &escape_effect) ||
+            escape_effect.kind != RXAS_FLOW_EFFECT_NODE_ENTRY)
+            return 1;
+    }
     count_value = flow_ssa_resolve_value(
             analysis, state->parent, count_storage,
             RXOP_COMPONENT_INTEGER);
@@ -2645,10 +2534,58 @@ static int flow_ssa_call_range_clobbers_storage(
     return 0;
 }
 
+static int flow_ssa_storage_touches_global_recursive(
+        RxasFlowSsaAnalysis *analysis, size_t storage_id) {
+    const FlowStorageVersion *version;
+    size_t input;
+    storage_id = flow_ssa_storage_canonical(analysis, storage_id);
+    if (!storage_id || storage_id > analysis->storage_version_count) return 1;
+    if (analysis->storage_dynamic_marks[storage_id - 1] ==
+        analysis->storage_dynamic_generation)
+        return 0;
+    analysis->storage_dynamic_marks[storage_id - 1] =
+            analysis->storage_dynamic_generation;
+    if (!flow_ssa_consume(analysis, 1)) return 1;
+    version = &analysis->storage_versions[storage_id - 1];
+    if (version->kind == RXAS_FLOW_STORAGE_BASE) {
+        return version->register_id < analysis->register_count &&
+               analysis->registers[version->register_id].register_class ==
+                       RXAS_FLOW_REGISTER_GLOBAL;
+    }
+    if (version->kind == RXAS_FLOW_STORAGE_SITE ||
+        version->kind == RXAS_FLOW_STORAGE_ATTRIBUTE_PATH ||
+        version->kind == RXAS_FLOW_STORAGE_UNKNOWN)
+        return 1;
+    for (input = 0; input < version->input_count; input++) {
+        size_t input_storage = analysis->storage_inputs[version->input_offset + input];
+        if (input_storage == RXAS_FLOW_ID_NONE || input_storage == storage_id)
+            continue;
+        if (flow_ssa_storage_touches_global_recursive(analysis, input_storage))
+            return 1;
+    }
+    return 0;
+}
+
+static int flow_ssa_storage_touches_global(
+        RxasFlowSsaAnalysis *analysis, size_t storage_id) {
+    if (!flow_ssa_storage_dynamic_marks_ready(analysis)) return 1;
+    analysis->storage_dynamic_generation++;
+    if (!analysis->storage_dynamic_generation) {
+        memset(analysis->storage_dynamic_marks, 0,
+               analysis->storage_dynamic_mark_capacity *
+                       sizeof(*analysis->storage_dynamic_marks));
+        analysis->storage_dynamic_generation = 1;
+    }
+    return flow_ssa_storage_touches_global_recursive(analysis, storage_id);
+}
+
 static int flow_ssa_state_clobbers_value(
         RxasFlowSsaAnalysis *analysis, const FlowSsaState *state,
         size_t storage_id, unsigned int component) {
     if (state->flags & FLOW_SSA_VALUE_CLOBBER_ALL) return 1;
+    if ((state->flags & FLOW_SSA_VALUE_CLOBBER_GLOBALS) &&
+        flow_ssa_storage_touches_global(analysis, storage_id))
+        return 1;
     if ((state->flags & FLOW_SSA_VALUE_CLOBBER_DYNAMIC) &&
         flow_ssa_storage_is_dynamic(analysis, storage_id) &&
         (!state->dynamic_value_components ||
@@ -2676,6 +2613,7 @@ static int flow_ssa_component_update(
         target_storage = flow_ssa_resolve_storage(
                 analysis, update->target_state, update->target_register);
         if (flow_ssa_storage_equivalent(analysis, target_storage, storage_id)) {
+            if (update->may_write) return -1;
             *value_id = flow_ssa_value_canonical(analysis, update->value_id);
             return 1;
         }
@@ -2684,6 +2622,61 @@ static int flow_ssa_component_update(
             return -1;
     }
     return 0;
+}
+
+/* A may-write cannot kill the prior definition for liveness. Reuse the
+ * ordinary value graph to represent either the prior value or an unknown
+ * mutation. Cache the phi before resolving its parent so loop re-entry sees
+ * the same node, rather than allocating another uncertainty at every query. */
+static size_t flow_ssa_may_clobber_value(
+        RxasFlowSsaAnalysis *analysis, size_t state_id, size_t storage_id,
+        unsigned int component, size_t cache_id) {
+    size_t result;
+    size_t unknown;
+    size_t parent;
+    size_t previous;
+    size_t input_offset;
+    if (cache_id != RXAS_FLOW_ID_NONE &&
+        analysis->value_cache[cache_id].may_clobber)
+        return flow_ssa_value_canonical(
+                analysis, analysis->value_cache[cache_id].result);
+    parent = analysis->states[state_id].parent;
+    result = flow_ssa_create_value_version(analysis, RXAS_FLOW_VALUE_PHI,
+            RXAS_FLOW_COMPONENT_PRESENCE_UNKNOWN, component);
+    if (result == RXAS_FLOW_ID_NONE) return RXAS_FLOW_ID_NONE;
+    if (cache_id == RXAS_FLOW_ID_NONE)
+        cache_id = flow_ssa_value_cache_add(
+                analysis, state_id, storage_id, component, result);
+    if (cache_id == RXAS_FLOW_ID_NONE) return RXAS_FLOW_ID_NONE;
+    analysis->value_cache[cache_id].result = result;
+    analysis->value_cache[cache_id].may_clobber = 1;
+    analysis->value_cache[cache_id].resolving = 1;
+    if (!flow_ssa_consume(analysis, 2)) return RXAS_FLOW_ID_NONE;
+    if (analysis->value_input_count > (size_t)-1 - 2) {
+        analysis->metrics.status = RXAS_FLOW_ANALYSIS_OUT_OF_MEMORY;
+        return RXAS_FLOW_ID_NONE;
+    }
+    if (!flow_ssa_grow(analysis, (void **)&analysis->value_inputs,
+                       &analysis->value_input_capacity,
+                       analysis->value_input_count,
+                       sizeof(*analysis->value_inputs), 2))
+        return RXAS_FLOW_ID_NONE;
+    input_offset = analysis->value_input_count;
+    analysis->value_input_count += 2;
+    analysis->value_versions[result].input_offset = input_offset;
+    analysis->value_versions[result].input_count = 2;
+    analysis->value_inputs[input_offset] = result;
+    analysis->value_inputs[input_offset + 1] = result;
+    unknown = flow_ssa_create_value_version(analysis, RXAS_FLOW_VALUE_UNKNOWN,
+            RXAS_FLOW_COMPONENT_PRESENCE_UNKNOWN, component);
+    if (unknown == RXAS_FLOW_ID_NONE) return RXAS_FLOW_ID_NONE;
+    analysis->value_inputs[input_offset] = unknown;
+    previous = flow_ssa_resolve_value(analysis, parent, storage_id, component);
+    if (previous == RXAS_FLOW_ID_NONE) return RXAS_FLOW_ID_NONE;
+    analysis->value_inputs[input_offset + 1] =
+            flow_ssa_value_canonical(analysis, previous);
+    analysis->value_cache[cache_id].resolving = 0;
+    return result;
 }
 
 static size_t flow_ssa_resolve_value(RxasFlowSsaAnalysis *analysis,
@@ -2707,16 +2700,9 @@ static size_t flow_ssa_resolve_value(RxasFlowSsaAnalysis *analysis,
         update_kind = flow_ssa_component_update(
                 analysis, state, storage_id, component, &updated_value);
         if (update_kind < 0 || (!update_kind && flow_ssa_state_clobbers_value(
-                    analysis, state, storage_id, component))) {
-            if (result >= analysis->value_version_count ||
-                analysis->value_versions[result].kind !=
-                        RXAS_FLOW_VALUE_UNKNOWN) {
-                result = flow_ssa_create_value_version(
-                        analysis, RXAS_FLOW_VALUE_UNKNOWN,
-                        RXAS_FLOW_COMPONENT_PRESENCE_UNKNOWN, component);
-                analysis->value_cache[cache_id].result = result;
-            }
-        }
+                    analysis, state, storage_id, component)))
+            return flow_ssa_may_clobber_value(
+                    analysis, state_id, storage_id, component, cache_id);
         return result;
     }
     state = &analysis->states[state_id];
@@ -2728,9 +2714,9 @@ static size_t flow_ssa_resolve_value(RxasFlowSsaAnalysis *analysis,
         if (update_kind <= 0) {
             if (update_kind < 0 || flow_ssa_state_clobbers_value(
                         analysis, state, storage_id, component))
-                result = flow_ssa_create_value_version(
-                        analysis, RXAS_FLOW_VALUE_UNKNOWN,
-                        RXAS_FLOW_COMPONENT_PRESENCE_UNKNOWN, component);
+                return flow_ssa_may_clobber_value(
+                        analysis, state_id, storage_id, component,
+                        RXAS_FLOW_ID_NONE);
             else result = flow_ssa_resolve_value(
                     analysis, state->parent, storage_id, component);
         }
@@ -3285,22 +3271,19 @@ size_t rxas_flow_storage_input(
             analysis->storage_inputs[version->input_offset + input_index]);
 }
 
-static int flow_ssa_component_fact(
+static int flow_ssa_component_storage_fact(
         RxasFlowSsaAnalysis *analysis, size_t state_id,
-        RxasFlowRegister reg, unsigned int component,
+        size_t storage_id, unsigned int component,
         size_t instruction_id, int after_instruction, size_t edge_id,
         RxasFlowComponentFact *fact) {
-    size_t register_id;
-    size_t storage_id;
     size_t value_id;
     FlowValueVersion *version;
     size_t effect;
     if (!fact || !component || (component & (component - 1)) ||
         !(component & RXOP_COMPONENT_ALL))
         return 0;
-    register_id = flow_ssa_register_id(analysis, reg);
-    if (register_id == RXAS_FLOW_ID_NONE) return 0;
-    storage_id = flow_ssa_resolve_storage(analysis, state_id, register_id);
+    storage_id = flow_ssa_storage_canonical(analysis, storage_id);
+    if (storage_id > analysis->storage_version_count) return 0;
     memset(fact, 0, sizeof(*fact));
     fact->storage_id = storage_id;
     fact->component = component;
@@ -3380,6 +3363,37 @@ static int flow_ssa_component_fact(
     return 1;
 }
 
+static int flow_ssa_component_fact(
+        RxasFlowSsaAnalysis *analysis, size_t state_id,
+        RxasFlowRegister reg, unsigned int component,
+        size_t instruction_id, int after_instruction, size_t edge_id,
+        RxasFlowComponentFact *fact) {
+    size_t register_id = flow_ssa_register_id(analysis, reg);
+    size_t storage_id;
+    if (register_id == RXAS_FLOW_ID_NONE) return 0;
+    storage_id = flow_ssa_resolve_storage(analysis, state_id, register_id);
+    return flow_ssa_component_storage_fact(analysis, state_id, storage_id,
+            component, instruction_id, after_instruction, edge_id, fact);
+}
+
+int rxas_flow_component_for_storage_at_instruction(
+        const RxasFlowSsaAnalysis *analysis, unsigned long expected_epoch,
+        size_t instruction_id, int after_instruction,
+        size_t storage_id, unsigned int component,
+        RxasFlowComponentFact *fact) {
+    size_t state;
+    if (!flow_ssa_valid(analysis, expected_epoch) ||
+        instruction_id >= analysis->instruction_count || !storage_id ||
+        storage_id > analysis->storage_version_count ||
+        (after_instruction != 0 && after_instruction != 1))
+        return 0;
+    state = after_instruction ? analysis->instruction_after[instruction_id]
+                              : analysis->instruction_before[instruction_id];
+    return flow_ssa_component_storage_fact((RxasFlowSsaAnalysis *)analysis,
+            state, storage_id, component, instruction_id, after_instruction,
+            RXAS_FLOW_ID_NONE, fact);
+}
+
 int rxas_flow_component_at_instruction(
         const RxasFlowSsaAnalysis *analysis, unsigned long expected_epoch,
         size_t instruction_id, int after_instruction,
@@ -3394,6 +3408,115 @@ int rxas_flow_component_at_instruction(
     return flow_ssa_component_fact(
             (RxasFlowSsaAnalysis *)analysis, state, reg, component,
             instruction_id, after_instruction, RXAS_FLOW_ID_NONE, fact);
+}
+
+/* Every reachable leaf must independently establish the condition. ENTRY,
+ * unknown availability and phi-only cycles cannot donate absence. The walk
+ * follows only this checkpoint's already resolved, write-once value graph. */
+static int flow_ssa_callback_resource_absent(
+        RxasFlowSsaAnalysis *analysis, size_t value_id, unsigned int component) {
+    size_t capacity = analysis->value_version_count;
+    size_t *stack;
+    unsigned char *seen;
+    size_t head = 0, tail = 0, leaves = 0;
+    int proved = 0;
+    if (value_id == RXAS_FLOW_ID_NONE || value_id >= capacity ||
+        !flow_ssa_consume(analysis, capacity)) return 0;
+    stack = flow_ssa_calloc(analysis, capacity, sizeof(*stack));
+    seen = flow_ssa_calloc(analysis, capacity, sizeof(*seen));
+    if (!stack || !seen) { free(stack); free(seen); return 0; }
+    stack[tail++] = value_id; seen[value_id] = 1;
+    while (head < tail) {
+        RxasFlowValueNode node;
+        size_t input, inputs;
+        if (!flow_ssa_consume(analysis, 1) ||
+            !rxas_flow_value_node(analysis, analysis->metrics.epoch, stack[head++], &node))
+            goto done;
+        inputs = node.kind == RXAS_FLOW_VALUE_PHI ? node.input_count :
+                node.kind == RXAS_FLOW_VALUE_COPY ? 1u : 0u;
+        if (node.kind == RXAS_FLOW_VALUE_PHI && !inputs) goto done;
+        if (inputs) {
+            for (input = 0; input < inputs; input++) {
+                size_t child = node.kind == RXAS_FLOW_VALUE_COPY ? node.source_value_id :
+                        rxas_flow_value_input(analysis, analysis->metrics.epoch, node.id, input);
+                if (child == RXAS_FLOW_ID_NONE || child >= capacity) goto done;
+                if (!seen[child]) { seen[child] = 1; stack[tail++] = child; }
+            }
+            continue;
+        }
+        leaves++;
+        if (node.kind == RXAS_FLOW_VALUE_ABSENT && node.presence == RXAS_FLOW_COMPONENT_ABSENT)
+            continue;
+        if (component == RXOP_COMPONENT_ATTRIBUTE_COUNT &&
+            node.kind == RXAS_FLOW_VALUE_CONSTANT && node.presence == RXAS_FLOW_COMPONENT_PRESENT &&
+            node.constant_token && node.constant_token->token_type == INT &&
+            node.constant_token->token_value.integer == 0)
+            continue;
+        goto done;
+    }
+    proved = leaves != 0;
+done:
+    free(stack); free(seen);
+    return proved;
+}
+
+int rxas_flow_callback_resources_at_instruction(
+        const RxasFlowSsaAnalysis *const_analysis, unsigned long expected_epoch,
+        size_t instruction_id, int after_instruction,
+        RxasFlowCallbackResourceFact *fact) {
+    RxasFlowSsaAnalysis *analysis = (RxasFlowSsaAnalysis *)const_analysis;
+    const RxasFlowInstruction *instruction;
+    const RxasFlowRecord *record;
+    const instruction_queue *item;
+    unsigned int resource_routes = RXOP_CALLBACK_INPUT | RXOP_CALLBACK_OUTPUT;
+    size_t operand, state;
+    if (!fact) return 0;
+    memset(fact, 0, sizeof(*fact));
+    fact->reason = RXAS_FLOW_CALLBACK_RESOURCE_STALE;
+    if (!flow_ssa_valid(analysis, expected_epoch) || instruction_id >= analysis->instruction_count ||
+        (after_instruction != 0 && after_instruction != 1)) return 0;
+    instruction = rxas_flow_procedure_instruction(analysis->procedure, expected_epoch, instruction_id);
+    if (!instruction || !instruction->op) return 0;
+    fact->owner = const_analysis; fact->epoch = expected_epoch;
+    fact->instruction_id = instruction_id; fact->after_instruction = after_instruction;
+    fact->obligations = instruction->callback_obligations;
+    fact->unresolved_obligations = fact->obligations & ~resource_routes;
+    if (fact->unresolved_obligations) {
+        fact->reason = RXAS_FLOW_CALLBACK_RESOURCE_ROUTE_UNPROVED;
+        return 1;
+    }
+    record = rxas_flow_procedure_record(analysis->procedure, expected_epoch, instruction->record_id);
+    item = record ? record->queue_record : NULL;
+    if (!item) return 0;
+    state = after_instruction ? analysis->instruction_after[instruction_id] : analysis->instruction_before[instruction_id];
+    for (operand = 0; operand < item->operandCount; operand++) {
+        size_t reg = flow_ssa_operand_register(analysis, item, operand);
+        size_t storage = reg == RXAS_FLOW_ID_NONE ? 0 : flow_ssa_resolve_storage(analysis, state, reg);
+        unsigned int route;
+        for (route = RXOP_CALLBACK_INPUT; route <= RXOP_CALLBACK_OUTPUT; route <<= 1) {
+            unsigned int mask = route == RXOP_CALLBACK_INPUT ?
+                    rxop_callback_inputs(instruction->op->opcode, operand) :
+                    rxop_callback_outputs(instruction->op->opcode, operand);
+            unsigned int component;
+            for (component = RXOP_COMPONENT_NATIVE_PAYLOAD; component <= RXOP_COMPONENT_ATTRIBUTE_COUNT; component <<= 1) {
+                RxasFlowComponentFact resource;
+                if (!(mask & component)) continue;
+                fact->checked_resources++;
+                if (!storage || !flow_ssa_component_storage_fact(analysis, state, storage, component,
+                            instruction_id, after_instruction, RXAS_FLOW_ID_NONE, &resource) ||
+                    !flow_ssa_callback_resource_absent(analysis, resource.value_id, component))
+                    fact->unresolved_obligations |= route;
+            }
+        }
+    }
+    if (analysis->metrics.status != RXAS_FLOW_ANALYSIS_AVAILABLE) {
+        fact->unresolved_obligations |= fact->obligations;
+        fact->reason = RXAS_FLOW_CALLBACK_RESOURCE_LIMIT;
+        return 1;
+    }
+    fact->proved = !fact->unresolved_obligations;
+    fact->reason = fact->proved ? RXAS_FLOW_CALLBACK_RESOURCE_PROVED : RXAS_FLOW_CALLBACK_RESOURCE_VALUE_UNPROVED;
+    return 1;
 }
 
 int rxas_flow_component_at_record(

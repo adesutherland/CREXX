@@ -1,0 +1,11 @@
+.globals=0
+
+main() .locals=5
+   numsci 18,1,1
+   load r1,"needle"
+   load r2,"haystack needle end"
+   null r3
+   call3 r4,rxfnsb.pos(),r1,r2,r3
+   ret r4
+
+rxfnsb.pos() .expose=rxfnsb.pos

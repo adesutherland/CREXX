@@ -1,9 +1,12 @@
 # cREXX TSO31 batch proof of concept
 
-This is the October 2026 qualified batch payload, packaged for installation
-on z/OS. It is newer than the beta.3 mainframe package, but is **not a new
-general cREXX release**. It contains RXC, RXAS, RXLINK and RXVM load modules,
-matching RXBIN007 libraries, four batch procedures, source and example jobs.
+This is the historical October 2026 qualified batch proof-of-concept payload,
+packaged for installation on z/OS before the December 2026 `RXAS 1.0` /
+`RXBIN 008` / `rxlean` / `ibm_bcd370` migration. It is newer than the beta.3
+mainframe package, but is **not a new general cREXX release**. That pinned
+October 2026 snapshot contains RXC, RXAS, RXLINK and RXVM load modules, matching
+historical RXBIN007 libraries, four batch procedures, source and example jobs
+(current `develop` builds emit `RXBIN 008` and support `-DCREXX_DECIMAL_PROVIDER=ibm_bcd370`).
 The native tool heaps are 192 MiB; the procedures request REGION=256M.
 
 The ZIP contains one binary `CREXXB.XMI`, this guide, `INSTALL.jcl`, notices

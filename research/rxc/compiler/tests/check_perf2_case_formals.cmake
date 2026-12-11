@@ -1,0 +1,20 @@
+# A normal string VALUE formal owns either a copy or a consumed temporary.
+# Check both ingress paths and the register the assembler primitive reads.
+function(check_case_formals image)
+    foreach(op IN ITEMS strupper strlower)
+        string(REGEX MATCH "\n[ \t]+${op} r[0-9]+,(r[0-9]+)\n" use "${image}")
+        if(NOT use)
+            message(FATAL_ERROR "${op} lost its private string formal")
+        endif()
+        set(formal "${CMAKE_MATCH_1}")
+        string(REGEX MATCH "brtpandt ([^,\n]+),a1,512\n[ \t]+scopy ${formal},a1\n[ \t]+br ([^\n]+)\n([^:\n]+):\n[ \t]+swap ${formal},a1\n([^:\n]+):" ingress "${image}")
+        if(NOT ingress OR NOT CMAKE_MATCH_1 STREQUAL CMAKE_MATCH_3 OR NOT CMAKE_MATCH_2 STREQUAL CMAKE_MATCH_4)
+            message(FATAL_ERROR "${op} lost independently owned VALUE ingress")
+        endif()
+        # Advance past this primitive so one helper cannot satisfy the next.
+        string(FIND "${image}" "${use}" position)
+        string(LENGTH "${use}" length)
+        math(EXPR position "${position} + ${length}")
+        string(SUBSTRING "${image}" ${position} -1 image)
+    endforeach()
+endfunction()

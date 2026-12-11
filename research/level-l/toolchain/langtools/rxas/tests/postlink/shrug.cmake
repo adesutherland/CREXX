@@ -1,0 +1,63 @@
+# Finite SHRUG semantic panel. The hand target is authored independently;
+# generated output is never captured as an oracle.
+foreach(required VM ASSEMBLER LINKER HELPER COMMAND_IMAGE SOURCE WORK)
+  if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
+    message(FATAL_ERROR "Missing ${required}")
+  endif()
+endforeach()
+string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef nonce)
+set(task "${WORK}-${nonce}")
+if(EXISTS "${task}")
+  message(FATAL_ERROR "Refusing existing SHRUG scratch ${task}")
+endif()
+file(MAKE_DIRECTORY "${task}" "${task}/context")
+
+function(run_checked)
+  execute_process(COMMAND ${ARGN} RESULT_VARIABLE result
+    OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 90)
+  if(NOT result EQUAL 0)
+    message(FATAL_ERROR "SHRUG control failed (${result}): ${ARGN}\n${out}\n${err}")
+  endif()
+  set(last_output "${out}" PARENT_SCOPE)
+endfunction()
+
+set(expected "5\n41\n7\n9223372036854775807\n7\n1\n1\n77\n")
+run_checked("${ASSEMBLER}" -n -o "${task}/source" "${SOURCE}/shrug.rxas")
+run_checked("${ASSEMBLER}" -n -o "${task}/hand" "${SOURCE}/shrug.expected.rxas")
+run_checked("${LINKER}" -o "${task}/normal" "${task}/source.rxbin")
+run_checked("${LINKER}" -o "${task}/hand-linked" "${task}/hand.rxbin")
+foreach(image normal hand-linked)
+  run_checked("${VM}" "${task}/${image}.rxbin")
+  if(NOT last_output STREQUAL expected)
+    message(FATAL_ERROR "${image}: independent SHRUG value mismatch [${last_output}]")
+  endif()
+endforeach()
+
+run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
+  --rxas "${ASSEMBLER}" --image "${task}/normal.rxbin"
+  --scratch "${task}/context" --procedure deaddivide
+  --procedure retaineddivide --procedure overflowtarget --procedure branchread
+  --procedure bounddelivery --procedure poll --procedure parentobserve
+  --capabilities "layout dead copies assign" -o "${task}/cleaned.rxbin")
+file(READ "${task}/context/cleaned-root.rxas" cleaned)
+string(REGEX MATCHALL "(^|\n)[ \t]*idiv[ \t]" retained_divides "${cleaned}")
+list(LENGTH retained_divides retained_divide_count)
+if(NOT retained_divide_count EQUAL 1)
+  message(FATAL_ERROR "SHRUG must remove dead IDIV and retain the observed conditional write\n${cleaned}")
+endif()
+foreach(mnemonic sigbr sigbrv sigcall signal metalinkpreg)
+  if(NOT cleaned MATCHES "(^|\n)[ \t]*${mnemonic}[ \t]")
+    message(FATAL_ERROR "SHRUG lost required authored ${mnemonic} duty\n${cleaned}")
+  endif()
+endforeach()
+string(REGEX MATCHALL "\\.inlineexit[ \t]" cold_actions "${cleaned}")
+list(LENGTH cold_actions cold_action_count)
+if(NOT cold_action_count EQUAL 2 OR NOT cleaned MATCHES "\\.inlineregion[ \t]")
+  message(FATAL_ERROR "SHRUG lost real numeric-restoration/reference-expiry cold metadata\n${cleaned}")
+endif()
+run_checked("${VM}" "${task}/cleaned.rxbin")
+if(NOT last_output STREQUAL expected)
+  message(FATAL_ERROR "shared cleanup changed the independent SHRUG values [${last_output}]")
+endif()
+file(REMOVE_RECURSE "${task}")
+message("RXAS_POSTLINK_SHRUG|PASS")

@@ -1,0 +1,15 @@
+/* Independent caller: two real calls retain ordinary argument/result duties.
+ * The initializer runs once before main; only probe can observe caller r1. */
+.globals=0
+probe() .expose=postlink.probe
+  .meta "postlink.probe"="b" ".int" probe() ""
+main() .locals=4 .entry=program-default
+  load r0,7
+  load r1,9
+  load r2,0
+  call r3,probe(),r2
+  call r3,probe(),r2
+  iadd r0,r0,1
+  itos r0
+  say r0
+  ret 0

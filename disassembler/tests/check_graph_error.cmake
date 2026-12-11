@@ -5,7 +5,7 @@ execute_process(
         RESULT_VARIABLE result)
 
 if(result EQUAL 0)
-    message(FATAL_ERROR "RXDAS accepted a corrupted RXBIN 007 graph")
+    message(FATAL_ERROR "RXDAS accepted a corrupted RXBIN 008 graph")
 endif()
 
 string(FIND "${stderr}" "semantic graph is invalid" diagnostic_position)

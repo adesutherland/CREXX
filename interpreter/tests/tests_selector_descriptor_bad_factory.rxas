@@ -11,7 +11,7 @@
 
 main() .locals=2
    load r1,0
-   srcfprocsel r0,"rxsig1|selector_bad_factory.shape|.shape|",r1
+   resolvefactory r0,"rxsig1|selector_bad_factory.shape|.shape|",r1
    ret 0
 
 §selector_bad_factory.box.§factory() .locals=2

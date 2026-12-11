@@ -1,0 +1,23 @@
+counterstate: initialiser expose _counteractive _countervalues
+  _counteractive = 0; _countervalues = .int[]
+  counterindex = .int
+  do counterindex = 1 to 20; _countervalues[counterindex] = 0; end
+  return
+counterbegin: procedure = .void expose _counteractive _countervalues
+  if _counteractive then assembler signal 'ERROR','nested liveness work counters'
+  counterindex = .int
+  do counterindex = 1 to 20; _countervalues[counterindex] = 0; end
+  _counteractive = 1
+  return
+counternote: procedure = .void expose _counteractive _countervalues
+  arg metric = .int, amount = 1
+  if _counteractive = 0 then return
+  if metric < 1 | metric > 20 | amount < 0 then assembler signal 'ERROR','invalid liveness work metric'
+  _countervalues[metric] = _countervalues[metric] + amount
+  return
+counterend: procedure = .void expose _counteractive _countervalues
+  arg site = .int, scope = .string, expose rows = .string[]
+  if _counteractive = 0 then assembler signal 'ERROR','unmatched liveness work counters'
+  _counteractive = 0
+  rows[rows[0] + 1] = 'LIVENESS_WORK|site=' || site || '|scope=' || scope || @WORK_FIELDS@ || '|graph.queue_pushes=' || (_countervalues[13] + _countervalues[14]) || '|graph.queue_pops=' || _countervalues[15]
+  return

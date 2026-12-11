@@ -21,9 +21,10 @@ on generator implementation and qualification details.
 |---|---|
 | [Bootstrap](doc/bootstrap.md) | Native seed, L0/L1/L2, build dependencies and fixed-point publication. |
 | [Generation](doc/generation-design.md) | Pure generation, optional lexical capsules and atomic cache/output publication. |
-| [IR and analysis](doc/ir-design.md) | Checked IR, semantic services, facts, transformations and graph/effect proofs. |
-| [RXAS target](doc/rxas-design.md) | Canonical instruction metadata, selected records and register assignment. |
+| [IR and analysis](doc/ir-design.md) | Checked IR, semantic services, facts, transformations, resolved procedural inlining and graph/effect proofs. |
+| [RXAS target](doc/rxas-design.md) | Canonical instruction metadata, selected records, register assignment, RXI1 inline capsules and batch splicing. |
 | [IR execution](doc/execute-design.md) | Trusted runtime handlers, manifests, leases, frame lifetime and suspension. |
+| [Performance toolkit](perf/README.md) | `rxbvm_audit` VM sampler/census and `llperf` static Level L scanner, profiler and scaling probe. |
 
 Level L is reusable language-engineering infrastructure. RexxScript 1 is its
 first product consumer; the library has no dependency on RexxScript values,
@@ -259,8 +260,8 @@ Both belong to normal `stage-product`. Research compilers have their own opt-in
 stage and install component; neither SDK nor Level L imports them.
 
 Optional IR packages have separate targets and images:
-`rxfnsl_analysis` supplies [graphs and proofs](doc/ir-design.md),
-`rxfnsl_rxas` supplies [RXAS records and register assignment](doc/rxas-design.md),
+`rxfnsl_analysis` supplies [graphs, proofs and resolved IR inlining](doc/ir-design.md),
+`rxfnsl_rxas` supplies [RXAS records, register assignment and RXI1 capsule splicing](doc/rxas-design.md),
 and `rxfnsl_execute` supplies [bounded IR execution](doc/execute-design.md).
 Select them through imports and linking; normal SDK installation delivers all
 four images. Building the individual `rxfnsl` target prepares only the core and
@@ -270,8 +271,8 @@ targets merely because they ship with the SDK.
 | Image / target | Public modules | Runtime image dependencies |
 |---|---|---|
 | `rxfnsl.rxbin` / `rxfnsl` | Core source, AST, IR and transformations | `library.rxbin` |
-| `rxfnsl-analysis.rxbin` / `rxfnsl_analysis` | `llirgraph`, `llireffects` | Core and `library.rxbin` |
-| `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas` | `library.rxbin` |
+| `rxfnsl-analysis.rxbin` / `rxfnsl_analysis` | `llirgraph`, `llireffects`, `llirinline` | Core and `library.rxbin` |
+| `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxi1capsule`, `llrxi1splice` | `library.rxbin` |
 | `rxfnsl-execute.rxbin` / `rxfnsl_execute` | `llirexecute` | Core, analysis and `library.rxbin` |
 
 The [RXAS guide](doc/rxas-design.md#construct-one-function) supplies a complete
@@ -279,27 +280,29 @@ independent producer. Its emitted program runs without these SDK images. The
 [execution guide](doc/execute-design.md) describes the admitted control profile and
 continuation ownership; it does not promise a full Classic or RexxScript backend.
 
-`llgenerate..request(source, format, filename, limits, rxl, bytes, ?lexical)` accepts exact
-binary source and returns `status()`, `error()` and owned `output()`. Defaults are
-`rxas`, `<source>`, a default Level L policy, `0` and 67108864. The service uses
+`llgenerate..request(source, format, filename, limits, rxl, bytes, ?lexical, workers, records)`
+accepts exact binary source and returns `status()`, `error()` and owned `output()`.
+Defaults are `format='rxas'`, `filename='<source>'`, a default Level L policy,
+`rxl=0`, `bytes=67108864`, `workers=0` and `records='canonical'`.
+For a nonregional LR1 parser, `records='compact'` adds a compact record parser
+to generated `rxas` or `crexx` output. The service uses
 `llir.writer`, returns no partial artifact on error and has no CLI/stdout or file
 publication dependency. `llfront` and `llgenerate` are in `rxlanglib.rxbin`;
-link it alongside `rxfnsl.rxbin` and the B runtime library. The optional final
-binary opts into lexical construction reuse; omission keeps ordinary cold
+link it alongside `rxfnsl.rxbin` and the B runtime library. The optional
+`lexical` binary opts into lexical construction reuse; omission keeps ordinary cold
 behavior. See the [service reference](doc/user-guide.md#callable-generation-service).
 
 The Level B helpers in `common/` are separately installed libraries:
 `llrxastext` escapes exact bytes and holds source-tagged instruction records;
-`llbinmeta` reads bounded RXBIN007 envelopes and raw callable metadata;
+`llbinmeta` reads bounded RXBIN008 envelopes and raw callable metadata;
 `llfileoutput` publishes owned writer output atomically. Compiler type/ABI
 admission stays in the research compiler. `tests/services.crexx` is their
 independent consumer, including failed-output preservation.
 
 The [selected-callable classification API](doc/user-guide.md#selected-callable-classification)
 supplies pool-local procedure/method/factory facts and an opt-in bounded owning
-catalogue with monotonic usage queries. The
-[Level L plan](../research/level-l/PLAN.md#callable-metadata-helper-contracts)
-owns its acceptance criteria and implementation status. Existing metadata APIs remain compatible; language ABI policy stays
+catalogue with monotonic usage queries. The Level L research plan
+(`research/level-l/PLAN.md`, when present) owns its historical acceptance criteria and implementation status. Existing metadata APIs remain compatible; language ABI policy stays
 with the consumer. Pure `llbinmeta..validname(name)` checks the existing metadata
 identifier byte alphabet without allocating a catalogue; bounded catalogue name
 checks reserve work before using the same utility. The independent
@@ -317,53 +320,15 @@ Each invocation cleans its temporary build and logs. L1/L2 generated grammar
 agreement is a build prerequisite. The Make scheduling regression also checks
 missing L2 recovery and no-op/changed-input behaviour.
 
-## Compiler-host contract projection
+## Research tooling boundary
 
-With `CREXX_BUILD_RESEARCH_COMPILERS`, `llcontract` builds the optional RXPA
-provider `bin/providers/rxcontract.rxplugin`; `llcontract_static` supplies its
-static counterpart. Both and their native-package dependencies belong only to
-`ResearchCompilers`. The compiler-host binding imports/links the provider
-explicitly. It is outside the default SDK, Level L bootstrap and emitted
-application/runtime closure. `llcontract_projection` is the focused rxbvm
-fixture, prepared by `llcontract_test`.
+The frozen toolchain reference under `research/level-l/toolchain/langtools/doc/README.md`
+(when `research/` is present) retains experimental SSA/observation, typed RXAS optimization,
+assembler and native inline-adapter designs. Their source is retained under
+`research/level-l/toolchain/`; ordinary build, QA and installation do not use it.
+The historical `CREXX_BUILD_TARGET_IO` integration is unavailable. Research
+compiler selection remains separate from production SDK delivery.
 
-`rxcontract.project(name, result, args, flags, kind, task, bytes, work)` returns
-an owned `.string[]`. It decodes the complete callable grammar through
-binutils `rxcontract`, including recursive references/arrays and authored
-defaults. It does not implement a second parser or admit a source-language ABI.
-`kind` is 0 procedure, 1 method or 2 factory; `task` is 0/1. C scalar/reference
-admission remains the C consumer's policy.
-
-The one-based `rxcontract1` vector has 13 header fields followed by seven fields
-per argument:
-
-| Fields | Meaning |
-| --- | --- |
-| 1–7 | version, status, error field, error message, error byte offset, reserved bytes, reserved work |
-| 8–13 | canonical name, kind, task, normalized full result type, raw flags, argument count |
-| 14 + 7(n−1), through +6 | argument name, full type, exposed 0/1, optional 0/1, vararg 0/1, default kind, authored default literal |
-
-Default kinds are `none`, `integer`, `float` and `string`. Status is `ok`,
-`invalid`, `limit` or `allocation`. Failure contains the 13-field header and no
-partial declaration. Decimal counters/flags are textual fields. Byte/work
-allowances charge input, reserve repeated decoder scans before parsing, and
-charge output projection. They measure logical work/payload, not elapsed time
-or native allocation RSS. Embedded NUL metadata and nonrepresentable allowances
-are refused.
-
-`rxcontract.acquire(artifact, callable, bytes, work)` selects a real native
-provider declaration through the optional owning loader service. `artifact` is
-an explicitly selected `.rxplugin` file; no source, PATH or package-name sweep
-occurs. Its owned 13-field `rxnative1` vector is: version, status, diagnostic,
-used bytes, used work, actual provider id, canonical callable name, kind, owner,
-raw result, raw arguments, raw flags, task. The status family additionally
-includes `unavailable`. Failure retains only the version/status/diagnostic and
-counters. The caller then projects the raw callable fields with `project` and
-applies its language admission policy. A native manifest/provider identity is
-not inferred from RXBIN prototype declarations.
-
-The loader owns provider initialization/session lifetime and refuses a nested
-same-context declaration query. Logical acquisition allowances do not bound
-trusted initializer execution. Legacy prefix-only RXPA hosts safely report the
-optional service unavailable. The pure B `signature.projected` consumer in the
-research compiler accepts the checked vector without importing native code.
+The compiler-host contract projection under `research/level-l/toolchain/langtools/doc/compiler-host-contract.md`
+documents the separately selected research compiler provider. It is outside
+the four production SDK images and the grammar bootstrap.

@@ -351,11 +351,10 @@ value type or status is not known. To handle this the compiler uses the
 register status flags:
 
 \begin{verbatim}
-gettp - gets the readable register status flags (op1 = op2.flags)
-settp - sets trusted-RXAS-writable register status flags, preserving VM-private flags
-setortp - or trusted-RXAS-writable register status flags (op1.flags = op1.flags | op2)
-brtpt - if op2 has compiler-ABI, library, or user status flags then goto op1
-brtpandt - if op2 readable status flags & op3 true then goto op1
+getflags dst, src, mask - gets selected readable register status flags (dst.int = src.readable_flags & mask)
+setflags dst, flags     - sets externally writable status-flag bands, preserving VM-private flags
+setflags dst, req, mask - masked replacement in source-writable (library/user) flag bands
+brflags id, src, mask   - if (src.readable_flags & mask) != 0 then goto id
 \end{verbatim}
 
 The status flag word is 32-bit storage:

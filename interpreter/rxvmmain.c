@@ -42,8 +42,18 @@
 
 /* Library Buffer */
 #ifdef LINK_CREXX_LIB
+#ifdef LINK_CREXX_FORGE_STDLIB
+#include "jit/rxvm_jit_auto.h"
+extern const rxvm_forge_package_v1 rxforge_pkg_library;
+extern const rxvm_forge_package_v1 rxforge_pkg_classlib;
+extern const rxvm_forge_package_v1 rxforge_pkg_classlib_native;
+extern const rxvm_forge_package_v1 rxforge_pkg_rxfnsc;
+extern const rxvm_forge_package_v1 rxforge_pkg_rxfnsg;
+extern const rxvm_forge_package_v1 rxforge_pkg_rexxscript;
+#else
 extern char rx__pg[];
 extern size_t rx__pg_l;
+#endif
 #endif
 
 static void help() {
@@ -62,7 +72,10 @@ static void help() {
             "  --provider-path directories\n"
             "                  Trusted ';'-separated RXPA provider directories\n"
             "  --autoload      Load hinted packaged RXBIN dependencies (default)\n"
-            "  --no-autoload   Do not load hinted packaged RXBIN dependencies\n"
+            "  -n, --no-autoload\n"
+            "                  Do not load hinted packaged RXBIN dependencies\n"
+            "  --jit           Enable automatic runtime native JIT compilation\n"
+            "  --no-jit        Disable runtime JIT compilation\n"
             "  -c              Prints Copyright & License Details\n"
 #ifndef NDEBUG
             "  -d              Debug/Trace Mode\n"
@@ -71,6 +84,8 @@ static void help() {
             "  --profile       Print VM instruction/transition timing profile\n"
             "  --profile=counts\n"
             "                  Print deterministic counts with timing fields zero\n"
+            "  --profile=panel --profile-select=name[,name...]\n"
+            "                  Count selected bytecode callables (CSV output)\n"
             "  --profile-output file\n"
             "                  Write profile to file (.csv selects CSV format)\n"
             "  --sequence-count N\n"
@@ -153,6 +168,15 @@ int main(int argc, char *argv[]) {
 #if defined(CREXX_MAINFRAME_ELF)
     mainframe_set_text_conversion(0);
 #endif
+#if defined(CREXX_RXVM_JIT_NO_REQUEST) || defined(CREXX_RXVM_JIT_NO_BACKEDGE)
+    const char *jit_mode = getenv("CREXX_RXVM_JIT");
+    const char *caller_loop = getenv("CREXX_RXVM_JIT_CALLER_LOOP");
+    if ((jit_mode && *jit_mode && strcmp(jit_mode, "0") != 0) ||
+        (caller_loop && strcmp(caller_loop, "1") == 0)) {
+        fprintf(stderr, "ERROR: this RXVM research control requires JIT disabled\n");
+        return 2;
+    }
+#endif
     char *file_name;
     char *combined_location = 0;
     char *exe_path = 0;
@@ -171,7 +195,7 @@ int main(int argc, char *argv[]) {
     /* Private, rebuild-together process-provider worker mode. It is kept out
      * of public help and executes only the versioned framed task protocol. */
     if (argc == 4 && strcmp(argv[1], "--rxvm-process-worker") == 0) {
-#ifdef CREXX_VM_SINGLE_THREADED
+#if defined(CREXX_VM_SINGLE_THREADED) || defined(CREXX_VM_NO_PROCESS_SPAWN)
         fputs("RXVM: process workers are not supported in this build\n", stderr);
         return 2;
 #else
@@ -212,7 +236,7 @@ int main(int argc, char *argv[]) {
     // First - the linker "magic" will take care of initializing static linked plugins with auto-initializers
 
     // Secondly - we manually initialize the plugins that are statically linked with manual initializers (hardcoded)
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
 
     // Finally - we manually load the dynamic plugins as we process the command line arguments (-p)
 
@@ -224,6 +248,14 @@ int main(int argc, char *argv[]) {
         }
         if (strcmp(argv[i], "--no-autoload") == 0) {
             context.autoload_enabled = 0u;
+            continue;
+        }
+        if (strcmp(argv[i], "--jit") == 0 || strcmp(argv[i], "--jit=auto") == 0) {
+            context.jit_mode = 2u;
+            continue;
+        }
+        if (strcmp(argv[i], "--no-jit") == 0 || strcmp(argv[i], "--jit=off") == 0) {
+            context.jit_mode = 1u;
             continue;
         }
         if (strcmp(argv[i], "--provider-path") == 0) {
@@ -282,6 +314,14 @@ int main(int argc, char *argv[]) {
             context.profile_mode = 2;
             continue;
         }
+        if (strcmp(argv[i], "--profile=panel") == 0) {
+            context.profile_mode = 3;
+            continue;
+        }
+        if (strncmp(argv[i], "--profile-select=", 17) == 0) {
+            context.profile_select = argv[i] + 17;
+            continue;
+        }
         if (strcmp(argv[i], "--profile-output") == 0) {
             i++;
             if (i >= argc || !argv[i][0]) {
@@ -300,7 +340,7 @@ int main(int argc, char *argv[]) {
             continue;
         }
         if (strncmp(argv[i], "--profile=", 10) == 0) {
-            error_and_exit("Invalid profile mode (expected timing or counts)");
+            error_and_exit("Invalid profile mode (expected timing, counts or panel)");
         }
 #endif
         if (strlen(argv[i]) > 2) {
@@ -341,6 +381,14 @@ int main(int argc, char *argv[]) {
 #else
                 printf("%s (Threaded Mode)\n", rxversion);
 #endif
+                {
+                    const char *excluded = rxvm_excluded_caps_string();
+                    printf("profile: %s | decimal: %s | capabilities: %s [excluded: %s]\n",
+                           RXVM_PROFILE_NAME,
+                           RXVM_STATIC_DECIMAL_NAME,
+                           RXVM_ACTIVE_CAPS_STRING,
+                           excluded[0] ? excluded : "none");
+                }
                 exit(0);
 
             case 'H': /* Help */
@@ -351,6 +399,10 @@ int main(int argc, char *argv[]) {
             case 'C': /* License */
                 license();
                 exit(0);
+
+            case 'N': /* No autoload (8-byte CMS PLIST friendly alias for --no-autoload) */
+                context.autoload_enabled = 0u;
+                break;
 
 #ifndef NDEBUG
             case 'D': /* Debug */
@@ -367,6 +419,11 @@ int main(int argc, char *argv[]) {
         error_and_exit("--sequence-count requires --sequence-output");
     if (context.sequence_output && !context.sequence_count)
         error_and_exit("--sequence-output requires --sequence-count");
+    if (context.profile_mode == 3 &&
+            (!context.profile_select || !context.profile_select[0] || !context.profile_output))
+        error_and_exit("--profile=panel requires --profile-select and --profile-output");
+    if (context.profile_mode != 3 && context.profile_select)
+        error_and_exit("--profile-select requires --profile=panel");
     if (context.profile_mode && context.sequence_count)
         error_and_exit("--profile and --sequence-count are separate run modes");
 #endif
@@ -441,11 +498,34 @@ int main(int argc, char *argv[]) {
     }
 
 #ifdef LINK_CREXX_LIB
+#ifdef LINK_CREXX_FORGE_STDLIB
+    {
+        static const rxvm_forge_package_v1 *const stdlib_pkgs[] = {
+            &rxforge_pkg_library,
+            &rxforge_pkg_classlib,
+            &rxforge_pkg_classlib_native,
+            &rxforge_pkg_rxfnsc,
+            &rxforge_pkg_rxfnsg,
+            &rxforge_pkg_rexxscript
+        };
+        size_t pk;
+        for (pk = 0u; pk < sizeof(stdlib_pkgs) / sizeof(stdlib_pkgs[0]); ++pk) {
+            const rxvm_forge_package_v1 *sp = stdlib_pkgs[pk];
+            if (!sp || !sp->rxbin_data || !sp->rxbin_size ||
+                rxldmodm(&context, (char *)sp->rxbin_data, sp->rxbin_size) == 0) {
+                fprintf(stderr, "ERROR reading pre-forged library buffer\n");
+                exit(-1);
+            }
+            (void)rxvm_register_forge_package(&context, sp);
+        }
+    }
+#else
     /* Load CREXX Library from linked buffer */
     if (rxldmodm(&context, (char*)&rx__pg, rx__pg_l) == 0) {
         fprintf(stderr, "ERROR reading linked library buffer\n");
         exit(-1);
     }
+#endif
 #endif
 
     /* Load plugins statically linked from linked buffer */

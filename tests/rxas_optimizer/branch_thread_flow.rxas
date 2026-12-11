@@ -123,6 +123,6 @@ nonleading_target() .locals=2
 nonleading_target_block:
     null r1
     brt nonleading_true,r0
-    ret
+    ret r1
 nonleading_true:
-    ret
+    ret r1

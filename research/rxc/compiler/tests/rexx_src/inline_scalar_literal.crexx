@@ -1,0 +1,120 @@
+/* Literal VALUE binding shares the ordinary local/imported inline path. */
+options levelb
+namespace inline_scalar_literal expose bump keepvalue truth writable registeronly jointregisters escaping optional defaultcount latercalls pair later andright orright effectcount verdict stamp Choice
+
+boot: initialiser expose defaults later_count effect_count
+  defaults = 0
+  later_count = 0
+  effect_count = 0
+  return
+
+bump: procedure = .int
+  arg unit = .int, variable = .int
+  if variable < 0 then return unit
+  return unit + variable
+
+keepvalue: procedure = .int
+  arg widevalue = .int, marker = .int
+  if marker < 0 then return -17
+  return widevalue
+
+truth: procedure = .int
+  arg flag = .boolean, marker = .int
+  if marker < 0 then return -17
+  if flag then return 1
+  return 0
+
+writable: procedure = .int
+  arg written = .int
+  written = written + 10
+  return written
+
+/* ICOPY has no immediate source form. Read-only is insufficient here. */
+registeronly: procedure = .int
+  arg register_value = .int
+  result = .int
+  assembler icopy result,register_value
+  return result
+
+/* ISUB permits either single immediate orientation, but not both together.
+ * The opaque third actual keeps this a real inline/binding case. */
+jointregisters: procedure = .int
+  arg leftliteral = .int, rightliteral = .int, marker = .int
+  if marker < 0 then return 0
+  result = .int
+  assembler isub result,leftliteral,rightliteral
+  return result
+
+/* This formal's identity is required, even though its actual is a literal. */
+escaping: procedure = .int
+  arg escaped_value = .int
+  view = reference escaped_value
+  linked = dereference view
+  linked = linked + 2
+  return escaped_value
+
+optional: procedure = .int
+  arg ?value = defaultvalue()
+  return value
+
+defaultvalue: procedure = .int expose defaults
+  defaults = defaults + 1
+  return 41
+
+defaultcount: procedure = .int expose defaults
+  return defaults
+
+later: procedure = .int expose later_count
+  later_count = later_count + 1
+  return 9
+
+latercalls: procedure = .int expose later_count
+  return later_count
+
+pair: procedure = .int
+  arg first = .int, second = .int
+  return first + second
+
+/* A newly exposed right constant must not discard left evaluation. */
+andright: procedure = .boolean
+  arg rightflag = .boolean
+  return tick() & rightflag
+
+orright: procedure = .boolean
+  arg rightflag = .boolean
+  return tick() | rightflag
+
+tick: procedure = .boolean expose effect_count
+  effect_count = effect_count + 1
+  return 1 = 1
+
+effectcount: procedure = .int expose effect_count
+  return effect_count
+
+verdict: procedure = .int
+  arg selector = .int
+  if selector < 0 then return 7
+  return 0
+
+stamp: procedure = .int
+  arg expose sequence = .int, digit = .int
+  sequence = sequence * 10 + digit
+  return digit
+
+Choice: class
+  _stored = .int
+  _calls = .int
+  *: factory
+    arg initial = .int
+    _stored = initial
+    _calls = 0
+    return
+  classify: method = .int
+    arg selector = .int
+    _calls = _calls + 1
+    if selector < 0 then return 1
+    return 0
+  value: method = .int
+    return _stored
+  calls: method = .int
+    return _calls

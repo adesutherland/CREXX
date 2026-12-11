@@ -1,0 +1,9 @@
+* The integer attribute read and the flag-dependent alias exceed the scalar model.
+attrgeti r0,1,r1
+brflags supplied,r2,256
+ret
+supplied:
+link r3,r2
+icopy r0,r3
+unlink r3
+ret

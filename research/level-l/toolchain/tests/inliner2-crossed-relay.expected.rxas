@@ -1,0 +1,132 @@
+* Independent executable lowering of the source fixture's handwritten contract.
+* Main r0..r8 remain distinct caller cells. O=r9, relay locals=r10..r12,
+* relay count=r13 and formal2 binding=r14. Known DIGITS restores use literals.
+* The real child receives count3 and actuals (r1,r14,r1); no fake call stands
+* in for either expanded activation. Cold exits copy the child's payload before
+* retiring relay storage, restore 7->11->23 and retain enclosing ERROR IGNORE.
+* Expected stdout is 0,23,5,9,43 twice. Labels/registers may be alpha-renamed.
+* Only R0 has an inbound descriptor and needs ENDLIFE.
+.globals=0
+main() .locals=15 .entry=program-default
+setnumdgts 23
+sigignore "ERROR"
+null r0
+null r1
+null r2
+load r2,5
+null r3
+load r3,9
+null r4
+null r5
+null r6
+null r7
+null r8
+crossed.again:
+sigpush "OTHER"
+sigbrv crossed.caught,r5,"OTHER"
+hand.outer.begin:
+.inlineregion 1,0
+.inlineframe 1 0 "inliner2-crossed-relay.rxas" "crossed_outer" 0
+hand.outer.map.begin:
+null r9
+setnumdgts 11
+hand.outer.map.inner:
+.inlinemap hand.outer.map.begin,hand.outer.map.inner,1
+hand.relay.begin:
+.inlineregion 2,1
+link r14,r2
+hand.relay.binding.live:
+null r13
+load r13,3
+hand.relay.ready:
+sigpush "ERROR"
+.inlineframe 2 1 "inliner2-crossed-relay.rxas" "crossed_relay" 0
+hand.relay.map.begin:
+null r10
+load r10,42
+null r11
+null r12
+beq hand.relay.normal,r13,0
+setnumdgts 7
+sighalt "ERROR"
+mkref r1,r10
+link r14,r10
+call3 r12,crossed_child(),r1,r14,r1
+hand.relay.normal:
+copy r9,r10
+setnumdgts 11
+hand.relay.numeric.done:
+sigpop "ERROR"
+unlink r14
+hand.relay.binding.done:
+endlife r10
+hand.relay.owned.0.done:
+hand.relay.map.end:
+.inlinemap hand.relay.map.begin,hand.relay.map.end,2
+hand.relay.end:
+.inlinerange hand.relay.begin,hand.relay.end,2
+.inlineexit 2,hand.relay.ready,hand.relay.numeric.done,1,"digits",11
+.inlineexit 2,hand.relay.binding.live,hand.relay.binding.done,2,"unlink",r14
+.inlineexit 2,hand.relay.ready,hand.relay.owned.0.done,3,"endlife",r10
+hand.outer.map.after:
+copy r4,r9
+setnumdgts 23
+hand.outer.numeric.done:
+hand.outer.end:
+.inlinerange hand.outer.begin,hand.outer.end,1
+.inlineexit 1,hand.outer.begin,hand.outer.numeric.done,1,"digits",23
+hand.outer.map.end:
+.inlinemap hand.outer.map.after,hand.outer.map.end,1
+load r8,"UNREACHABLE returned relay"
+say r8
+ret 1
+crossed.caught:
+sigpop "OTHER"
+signal "ERROR","enclosing IGNORE must survive"
+refvalid r6,r1
+itos r6
+say r6
+getnumdgts r6
+itos r6
+say r6
+icopy r6,r2
+itos r6
+say r6
+icopy r6,r3
+itos r6
+say r6
+linkattr1 r6,r5,5
+linkattr1 r8,r6,5
+icopy r0,r8
+unlink r8
+unlink r6
+itos r0
+say r0
+inc r7
+blt crossed.again,r7,2
+ret 0
+
+* Callable originals remain available independently of the expanded main.
+crossed_outer() .locals=1
+null r0
+setnumdgts 11
+call3 r0,crossed_relay(),a1,a2,a3
+ret r0
+
+crossed_relay() .locals=3
+null r0
+load r0,42
+null r1
+null r2
+beq crossed.normal,a0,0
+setnumdgts 7
+sighalt "ERROR"
+mkref a1,r0
+link a2,r0
+call r2,crossed_child(),a0
+crossed.normal:
+ret r0
+
+crossed_child() .locals=0
+iadd a2,a2,1
+signal "OTHER",a2

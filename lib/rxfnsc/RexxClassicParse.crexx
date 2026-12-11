@@ -39,52 +39,52 @@ execute: procedure = .void
   on signal classic_condition as problem
     payload = problem.payload()
     if ready then call worker.failed()
-    assembler signalorigin "CLASSIC_CONDITION",payload,problem
+    assembler sigraiseat "CLASSIC_CONDITION",payload,problem
     return
   on signal classic_syntax as problem
     message = problem.message()
     if ready then do; call worker.failed(); message = worker.annotate(message); end
-    assembler signalorigin "CLASSIC_SYNTAX",message,problem
+    assembler sigraiseat "CLASSIC_SYNTAX",message,problem
     return
   on signal division_by_zero as problem
     message = problem.message()
     if ready then do; call worker.failed(); message = worker.annotate(message); end
-    assembler signalorigin "DIVISION_BY_ZERO",message,problem
+    assembler sigraiseat "DIVISION_BY_ZERO",message,problem
     return
   on signal conversion_error as problem
     message = problem.message()
     if ready then do; call worker.failed(); message = worker.annotate(message); end
-    assembler signalorigin "CONVERSION_ERROR",message,problem
+    assembler sigraiseat "CONVERSION_ERROR",message,problem
     return
   on signal invalid_arguments as problem
     message = problem.message()
     if ready then do; call worker.failed(); message = worker.annotate(message); end
-    assembler signalorigin "INVALID_ARGUMENTS",message,problem
+    assembler sigraiseat "INVALID_ARGUMENTS",message,problem
     return
   on signal object_not_initialized as problem
     message = problem.message()
     if ready then do; call worker.failed(); message = worker.annotate(message); end
-    assembler signalorigin "OBJECT_NOT_INITIALIZED",message,problem
+    assembler sigraiseat "OBJECT_NOT_INITIALIZED",message,problem
     return
   on signal reference_invalid as problem
     message = problem.message()
     if ready then do; call worker.failed(); message = worker.annotate(message); end
-    assembler signalorigin "REFERENCE_INVALID",message,problem
+    assembler sigraiseat "REFERENCE_INVALID",message,problem
     return
   on signal unicode_error as problem
     message = problem.message()
     if ready then do; call worker.failed(); message = worker.annotate(message); end
-    assembler signalorigin "UNICODE_ERROR",message,problem
+    assembler sigraiseat "UNICODE_ERROR",message,problem
     return
   on signal out_of_range as problem
     message = problem.message()
     if ready then do; call worker.failed(); message = worker.annotate(message); end
-    assembler signalorigin "OUT_OF_RANGE",message,problem
+    assembler sigraiseat "OUT_OF_RANGE",message,problem
     return
   on signal failure as problem
     message = problem.message()
     if ready then do; call worker.failed(); message = worker.annotate(message); end
-    assembler signalorigin "FAILURE",message,problem
+    assembler sigraiseat "FAILURE",message,problem
     return
   end
   call worker.close()

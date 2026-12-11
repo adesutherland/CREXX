@@ -3,39 +3,39 @@ main() .locals=16
 .srcstep 0 0 6 "" 0 0 0 ""
 copy r13,a1
 load r12,1
-settp r13,768
+setflags r13,768
 call r9,llctarget.mainargs(),r12
 null r13
 load r12,0
 call r10,llctarget.poolnew(),r12
 load r13,"UTF8"
 load r12,1
-settp r13,768
+setflags r13,768
 call r8,rexxclassicconfig.rexxclassicconfig.§factory(),r12
 null r13
-mkref r4,r8
-mkref r13,r9
-mkref r14,r10
+refmake r4,r8
+refmake r13,r9
+refmake r14,r10
 copy r15,r4
 load r12,3
-settp r13,768
-settp r14,768
-settp r15,768
+setflags r13,768
+setflags r14,768
+setflags r15,768
 call r11,rexxclassiccontext.rexxclassiccontext.§factory(),r12
 null r13
 null r14
 null r15
-mkref r13,r11
+refmake r13,r11
 load r14,0
 load r12,2
-settp r13,768
-settp r14,768
+setflags r13,768
+setflags r14,768
 call r0,llf1(),r12
 null r13
 null r14
 copy r13,r0
 load r12,1
-settp r13,768
+setflags r13,768
 call r0,llctarget.status(),r12
 null r13
 null r11
@@ -48,40 +48,40 @@ llf1() .locals=29
 .srcstep 0 0 6 "" 0 0 0 ""
 .meta "llprogram.$MAIN"="b" ".rexxactivation..rexxactivationarguments" llf1() "context=reference .rexxclassiccontext..rexxclassiccontext,entry=.int"
 load r25,"literal-c.crexx: entering $MAIN"
-sigbrv llerror1_1,r0,"CLASSIC_SYNTAX"
-sigbrv llerror1_2,r0,"DIVISION_BY_ZERO"
-sigbrv llerror1_3,r0,"CONVERSION_ERROR"
-sigbrv llerror1_4,r0,"INVALID_ARGUMENTS"
-sigbrv llerror1_5,r0,"OBJECT_NOT_INITIALIZED"
-sigbrv llerror1_6,r0,"REFERENCE_INVALID"
-sigbrv llerror1_7,r0,"UNICODE_ERROR"
-sigbrv llerror1_8,r0,"OUT_OF_RANGE"
-sigbrv llerror1_9,r0,"FAILURE"
+sigcatch llerror1_1,r0,"CLASSIC_SYNTAX"
+sigcatch llerror1_2,r0,"DIVISION_BY_ZERO"
+sigcatch llerror1_3,r0,"CONVERSION_ERROR"
+sigcatch llerror1_4,r0,"INVALID_ARGUMENTS"
+sigcatch llerror1_5,r0,"OBJECT_NOT_INITIALIZED"
+sigcatch llerror1_6,r0,"REFERENCE_INVALID"
+sigcatch llerror1_7,r0,"UNICODE_ERROR"
+sigcatch llerror1_8,r0,"OUT_OF_RANGE"
+sigcatch llerror1_9,r0,"FAILURE"
 numsci 18,1,2
-linkref r13,a1
+reflink r13,a1
 swap r13,r27
 load r26,1
-settp r27,256
+setflags r27,256
 call r17,rexxclassiccontext.rexxclassiccontext.activation(),r26
 swap r13,r27
 null r27
 unlink r13
-linkref r14,r17
+reflink r14,r17
 swap r14,r27
 load r26,1
-settp r27,256
+setflags r27,256
 call r18,rexxactivation.rexxactivationarguments.numericdigits(),r26
 swap r14,r27
 null r27
 swap r14,r27
 load r26,1
-settp r27,256
+setflags r27,256
 call r19,rexxactivation.rexxactivationarguments.numericfuzz(),r26
 swap r14,r27
 null r27
 swap r14,r27
 load r26,1
-settp r27,256
+setflags r27,256
 call r20,rexxactivation.rexxactivationarguments.numericform(),r26
 swap r14,r27
 null r27
@@ -107,18 +107,18 @@ load r7,0
 beq llprocedure1_8_match,r6,0
 br llprocedure1_8_done
 llprocedure1_8_match:
-linkref r13,r5
+reflink r13,r5
 swap r13,r27
 load r26,1
-settp r27,256
+setflags r27,256
 call r17,rexxclassiccontext.rexxclassiccontext.activation(),r26
 swap r13,r27
 null r27
 unlink r13
-linkref r14,r17
+reflink r14,r17
 swap r14,r27
 load r26,1
-settp r27,256
+setflags r27,256
 call r18,rexxactivation.rexxactivationarguments.procedureeligible(),r26
 swap r14,r27
 null r27
@@ -135,10 +135,10 @@ llb3:
 .srcstep 10 0 17 "literal-c.crexx" 1 9 15 "options levelc"
 load r25,"literal-c.crexx:1:9"
 copy r8,r1
-linkref r13,r8
+reflink r13,r8
 swap r13,r27
 load r26,1
-settp r27,256
+setflags r27,256
 call r15,rexxclassiccontext.rexxclassiccontext.pool(),r26
 swap r13,r27
 null r27
@@ -146,8 +146,8 @@ unlink r13
 copy r27,r15
 load r28,"levelc"
 load r26,2
-settp r27,768
-settp r28,768
+setflags r27,768
+setflags r28,768
 call r9,llctarget.poolread(),r26
 null r27
 null r28
@@ -156,14 +156,14 @@ null r15
 load r25,"literal-c.crexx:2:5"
 load r27,"01"
 load r26,1
-settp r27,768
+setflags r27,768
 call r10,llctarget.literal(),r26
 null r27
 .srcstep 11 0 17 "literal-c.crexx" 2 1 7 "say 01"
 load r25,"literal-c.crexx:2:1"
 copy r27,r10
 load r26,1
-settp r27,768
+setflags r27,768
 call r24,llctarget.sayvalue(),r26
 null r27
 .srcstep 2 0 98 "literal-c.crexx" 1 1 15 "options levelc"
@@ -233,8 +233,8 @@ null r23
 copy r27,r0
 copy r28,r25
 load r26,2
-settp r27,768
-settp r28,768
+setflags r27,768
+setflags r28,768
 call r25,llctarget.failuremessage(),r26
 null r27
 null r28
@@ -247,31 +247,31 @@ beq llraise1_6,r24,6
 beq llraise1_7,r24,7
 beq llraise1_8,r24,8
 llraise1_9:
-signalorigin "FAILURE",r25,r0
+sigraiseat "FAILURE",r25,r0
 ret
 llraise1_8:
-signalorigin "OUT_OF_RANGE",r25,r0
+sigraiseat "OUT_OF_RANGE",r25,r0
 ret
 llraise1_7:
-signalorigin "UNICODE_ERROR",r25,r0
+sigraiseat "UNICODE_ERROR",r25,r0
 ret
 llraise1_6:
-signalorigin "REFERENCE_INVALID",r25,r0
+sigraiseat "REFERENCE_INVALID",r25,r0
 ret
 llraise1_5:
-signalorigin "OBJECT_NOT_INITIALIZED",r25,r0
+sigraiseat "OBJECT_NOT_INITIALIZED",r25,r0
 ret
 llraise1_4:
-signalorigin "INVALID_ARGUMENTS",r25,r0
+sigraiseat "INVALID_ARGUMENTS",r25,r0
 ret
 llraise1_3:
-signalorigin "CONVERSION_ERROR",r25,r0
+sigraiseat "CONVERSION_ERROR",r25,r0
 ret
 llraise1_2:
-signalorigin "DIVISION_BY_ZERO",r25,r0
+sigraiseat "DIVISION_BY_ZERO",r25,r0
 ret
 llraise1_1:
-signalorigin "CLASSIC_SYNTAX",r25,r0
+sigraiseat "CLASSIC_SYNTAX",r25,r0
 ret
 llctarget.mainargs() .expose=llctarget.mainargs
   .meta "llctarget.mainargs"="b" ".rexxactivation..rexxactivationarguments" llctarget.mainargs() "vector=.object"

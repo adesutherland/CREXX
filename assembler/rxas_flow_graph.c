@@ -14,6 +14,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+int rxas_flow_instruction_has_known_call_contract(
+        const RxasFlowInstruction *instruction) {
+    return instruction && instruction->op &&
+            instruction->effects.state == RXOP_EFFECT_CLASSIFIED &&
+            instruction->effects.callback_inventory_complete &&
+            rxop_call_invokes(instruction->op->opcode) &&
+            rxop_call_frame_control_state(instruction->op->opcode) ==
+                    RXOP_CALL_FRAME_KNOWN;
+}
+
 static OperandType flow_graph_operand_type(const Assembler_Token *token) {
     if (!token) return OP_NONE;
     switch (token->token_type) {
@@ -226,11 +236,15 @@ static int flow_graph_collect_records(RxasFlowProcedure *procedure,
             instruction->op = op;
             if (op) {
                 instruction->effects = rxop_effects(op->opcode);
-                instruction->signal = rxop_signal_contract(op->opcode);
+                instruction->intrinsic_signal = rxop_signal_contract(op->opcode);
+                instruction->callback_obligations = rxop_callback_obligations(op->opcode);
+                instruction->signal = rxop_execution_signal_contract(op->opcode);
             }
             else {
                 instruction->effects = rxop_effects(-1);
-                instruction->signal = rxop_signal_contract(-1);
+                instruction->intrinsic_signal = rxop_signal_contract(-1);
+                instruction->callback_obligations = RXOP_CALLBACK_UNKNOWN;
+                instruction->signal = rxop_execution_signal_contract(-1);
                 procedure->metrics.complete_control_flow = 0;
             }
             record->instruction_id = instruction_count++;
@@ -449,6 +463,8 @@ static int flow_graph_add_edge(RxasFlowProcedure *procedure, size_t source,
         procedure->edges = new_edges;
         procedure->edge_capacity = new_capacity;
     }
+    memset(&procedure->edges[procedure->metrics.edges], 0, sizeof(*procedure->edges));
+    procedure->edges[procedure->metrics.edges].producer_instruction = RXAS_FLOW_ID_NONE;
     procedure->edges[procedure->metrics.edges].source = source;
     procedure->edges[procedure->metrics.edges].target = target;
     procedure->edges[procedure->metrics.edges].kind = kind;
@@ -621,10 +637,19 @@ static int flow_graph_add_instruction_edges(
             return 0;
     }
     if (instruction->signal.state != RXOP_SIGNAL_STATE_NONE) {
-        if ((continuations & RXOP_SIGNAL_CONT_SKIP) &&
-            !flow_graph_add_edge(procedure, block_id, next_block,
-                                 RXAS_FLOW_EDGE_SIGNAL_SKIP))
-            return 0;
+        size_t first_exception_edge = procedure->metrics.edges;
+        size_t edge_id;
+        if (continuations & RXOP_SIGNAL_CONT_SKIP) {
+            int ignored_operand = rxop_ignored_successor_operand(op->opcode);
+            if (ignored_operand >= 0) {
+                if (!flow_graph_add_label_edge(procedure,block_id,
+                        rxas_queue_operand(item,(size_t)ignored_operand),
+                        RXAS_FLOW_EDGE_SIGNAL_SKIP,0,0,0)) return 0;
+            }
+            else if (!flow_graph_add_edge(procedure,block_id,next_block,
+                                           RXAS_FLOW_EDGE_SIGNAL_SKIP))
+                return 0;
+        }
         if ((continuations & RXOP_SIGNAL_CONT_HANDLER) &&
             !flow_graph_add_edge(procedure, block_id,
                                  procedure->handler_root,
@@ -640,6 +665,11 @@ static int flow_graph_add_instruction_edges(
                                  procedure->terminal_exit,
                                  RXAS_FLOW_EDGE_TERMINAL))
             return 0;
+        for (edge_id = first_exception_edge; edge_id < procedure->metrics.edges; edge_id++) {
+            procedure->edges[edge_id].cause = RXAS_FLOW_CAUSE_COMBINED;
+            procedure->edges[edge_id].checkpoint = instruction->signal.phase;
+            procedure->edges[edge_id].producer_instruction = instruction->id;
+        }
     }
     return 1;
 }

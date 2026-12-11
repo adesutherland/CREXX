@@ -1,0 +1,26 @@
+.globals=0
+main() .locals=3 .entry=program-default
+setnumdgts 23
+null r0
+null r1
+load r1,1
+call1 r0,relay(),r1
+getnumdgts r2
+itos r0
+say r0
+itos r2
+say r2
+ret 0
+relay() .locals=4
+null r0
+load r0,0
+null r1
+load r1,11
+null r2
+load r2,22
+null r3
+swapcall r3,child(),r0,r1,r2
+ret r3
+child() .locals=0
+setnumdgts 7
+ret 7

@@ -1,7 +1,7 @@
 # UNICODE-CERT-01: intrinsic string normalization certificates
 
-Status: implementation frozen and Release-prepared; informal product-VM screen
-green, formal clean-host verdict not run
+Status: **merged to `develop` (`9a86fb37c`); Release-prepared and active in
+production UTF-8 runtime (final release-candidate sweep under `PERF-RELEASE1-01`)**
 
 Branch: `unicode`
 

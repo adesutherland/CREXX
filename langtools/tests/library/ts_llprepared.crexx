@@ -15,6 +15,7 @@ import llprepared
 main: procedure = .int expose checks failures
   checks = 0; failures = 0
   call codecs()
+  call lookupchecks()
   original = makelanguage()
   image = original.image()
   loaded = lllanguage..prepared(image)
@@ -56,6 +57,46 @@ main: procedure = .int expose checks failures
   call refusals(image,reference loaded)
   say 'PREPARED_DEFINITION|checks=' || checks || '|failures=' || failures
   return failures
+
+/* These profiles share one grammar, while ordinary table writes retain full
+ * .int answers. No image export is requested after the wide-value writes. */
+lookupchecks: procedure = .void
+  graph = makegrammar(); root = graph.size()
+  mutable = .lllr..tables(graph,root,'lr1')
+  merged = .lllr..tables(graph,root,'lalr')
+  call check(mutable.status() = 0 & merged.status() = 0,'independent canonical and merged table construction')
+  packed = .lllr..tables.loaded(graph,root,mutable.image(),graph.signature() || '|root=' || root)
+  call check(packed.status() = 0 & packed.packed() > 0,'independent packed table loading')
+  call lookupcontract(reference mutable,'mutable')
+  call lookupcontract(reference merged,'merged')
+  call lookupcontract(reference packed,'packed')
+  call check(packed.lookup(0,1,0) = 0 & packed.lookup(packed.states() + 1,root,1) = 0 & packed.lookup(0,root,1) = 0 & packed.lookup(packed.states() + 1,1,0) = 0,'packed invalid states remain absent for actions and transitions')
+  wide = 4294967297
+  call mutable.putaction(1,255,wide); call mutable.putaction(1,254,-wide)
+  call merged.putaction(1,255,wide); call merged.putaction(1,254,-wide)
+  call check(mutable.status() = 0 & mutable.lookup(1,255,0) = wide & mutable.action(1,255) = wide & mutable.lookup(1,254,0) = -wide & mutable.action(1,254) = -wide,'mutable lookup preserves positive and negative full-int answers')
+  call check(merged.status() = 0 & merged.lookup(1,255,0) = wide & merged.action(1,255) = wide & merged.lookup(1,254,0) = -wide & merged.action(1,254) = -wide,'merged lookup preserves positive and negative full-int answers')
+  return
+
+lookupcontract: procedure = .void
+  arg owner_ref = reference .lllr..tables, profile = .string
+  owner = dereference owner_ref
+  state = .int; i = .int; symbol = .int; actions = .int
+  terminals = .int[]; terminals[1] = 1; terminals[2] = 2; terminals[3] = 255; terminals[4] = 256
+  actions = 1; transitions = 1
+  do state = 1 to owner.states()
+    do i = 1 to terminals[0]
+      symbol = terminals[i]
+      if owner.lookup(state,symbol,0) <> owner.action(state,symbol) then actions = 0
+    end
+    do symbol = 1 to 7
+      if owner.lookup(state,symbol,1) <> owner.target(state,symbol) then transitions = 0
+    end
+  end
+  call check(actions & transitions,profile || ' owning lookup and compatibility wrappers agree')
+  call check(owner.lookup(1,1,0) > 0 & owner.lookup(1,6,1) > 0 & owner.lookup(1,-2,1) = owner.action(1,1),profile || ' first shift, root goto and encoded terminal transition')
+  call check(owner.lookup(1,255,0) = 0 & owner.lookup(1,7,1) = 0,profile || ' missing action and augmented-root transition stay zero')
+  return
 
 /* The input image and encoder locals die before the returned definition is read. */
 compilelocal: procedure = .lllanguage..definition

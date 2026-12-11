@@ -2,6 +2,7 @@
 options levelb
 namespace llprepared expose budget writer reader reject packedtext packedbytes frozenmutation
 import rxfnsb
+import lllimits
 
 /** A scalar view over an anchored packed owner; no reference escapes. */
 packedtext: procedure = .string
@@ -32,21 +33,35 @@ budget: class
   *: factory
     arg cap = .int
     _remaining = cap; _error = ''
-    if cap < 0 then do
+    if cap < 0 & lllimits..advisory() = 0 then do
       _remaining = 0; _error = 'LL_RESOURCE_LIMIT: prepared.bytes must be nonnegative'
     end
     return
   take: method = .int
     arg count = .int, width = 1
+    policy_guard1 = .int
     if _error <> '' then return 0
     if count < 0 | width < 0 then do
       _error = 'LL_RESOURCE_LIMIT: invalid prepared storage reservation'; return 0
     end
     if width = 0 then return 1
-    if count > _remaining <idiv> width then do
-      _error = 'LL_RESOURCE_LIMIT: prepared.bytes logical budget exhausted'; return 0
+    if count > 9223372036854775807 <idiv> width then do
+      _error = 'LL_REPRESENTATION_LIMIT: prepared storage extent'; return 0
     end
-    _remaining = _remaining - count * width
+    amount = count * width
+    if _remaining < amount - 9223372036854775807 - 1 then do
+      _error = 'LL_REPRESENTATION_LIMIT: prepared storage balance'; return 0
+    end
+    policy_guard1 = 0
+    if (0) >= 0 & (count) >= 0 & (width) >= 1 then do
+      if (count) <= (9223372036854775807 - (0)) <idiv> (width) then policy_guard1 = (0) + (count) * (width) <= (_remaining)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('prepared.bytes',_remaining,0,count,width) = 0 then do
+        _error = 'LL_RESOURCE_LIMIT: prepared.bytes logical budget exhausted'; return 0
+      end
+    end
+    _remaining = _remaining - amount
     return 1
   remaining: method = .int
     return _remaining

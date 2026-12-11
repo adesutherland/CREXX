@@ -38,6 +38,7 @@
 
 #include <ctype.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,6 +83,8 @@ typedef struct flow_graph {
     size_t block_count;
     size_t resolved_indirect_branches;
     size_t private_locals_planned;
+    size_t private_local_base;
+    int private_local_delta;
     int complete_control_flow;
 } flow_graph;
 
@@ -405,10 +408,8 @@ static size_t flow_remove_unreachable(flow_graph *graph, flow_stats *stats) {
     return removed;
 }
 static int flow_storage_is_pure_swap_opcode(int opcode) {
-    return opcode == OP_SWAP_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG_REG_REG ||
-           opcode == OP_SWAPN_REG_REG_REG_REG_REG_REG_REG_REG;
+    (void)opcode;
+    return 0;
 }
 
 static void flow_set_operand(instruction_queue *item, size_t operand_index,
@@ -484,8 +485,8 @@ static int flow_is_compare_opcode(int opcode) {
 }
 
 static int flow_successful_guard_family(int opcode) {
-    if (opcode == OP_ASSERTINITIALIZED_REG) return 1;
-    if (opcode == OP_ASSERTTYPE_REG_STRING) return 2;
+    if (opcode == OP_CHECKINIT_REG) return 1;
+    if (opcode == OP_CHECKTYPE_REG_STRING) return 2;
     if (opcode >= OP_ICHKRNG_REG_INT_INT &&
         opcode <= OP_ICHKRNG_INT_REG_REG) return 3;
     if (opcode == OP_BCHECKRANGE_REG_REG_REG) return 4;
@@ -592,293 +593,12 @@ static int flow_trace_event_matches_deletion(
                     deletion->expected_register.number;
 }
 
-typedef struct flow_swap_pair_slot {
-    int occupied;
-    char left_type;
-    char right_type;
-    size_t left_number;
-    size_t right_number;
-    size_t record_id;
-} flow_swap_pair_slot;
-
-static int flow_swap_pair_from_operands(
-        const instruction_queue *item, size_t first_operand,
-        char *left_type, size_t *left_number,
-        char *right_type, size_t *right_number) {
-    const Assembler_Token *left;
-    const Assembler_Token *right;
-    char temporary_type;
-    size_t temporary_number;
-    if (!item || !left_type || !left_number || !right_type ||
-        !right_number || first_operand + 1 >= item->operandCount)
-        return 0;
-    left = rxas_queue_operand(item, first_operand);
-    right = rxas_queue_operand(item, first_operand + 1);
-    *left_type = flow_register_type(left);
-    *right_type = flow_register_type(right);
-    if (!*left_type || !*right_type ||
-        left->token_value.integer < 0 || right->token_value.integer < 0)
-        return 0;
-    *left_number = (size_t)left->token_value.integer;
-    *right_number = (size_t)right->token_value.integer;
-    if (*left_type > *right_type ||
-        (*left_type == *right_type && *left_number > *right_number)) {
-        temporary_type = *left_type;
-        *left_type = *right_type;
-        *right_type = temporary_type;
-        temporary_number = *left_number;
-        *left_number = *right_number;
-        *right_number = temporary_number;
-    }
-    return *left_type != *right_type || *left_number != *right_number;
-}
-
-static size_t flow_swap_pair_hash(char left_type, size_t left_number,
-                                  char right_type, size_t right_number) {
-    size_t hash;
-    hash = (size_t)(unsigned char)left_type;
-    hash = hash * 131 + left_number;
-    hash = hash * 131 + (size_t)(unsigned char)right_type;
-    return hash * 131 + right_number;
-}
-
-static flow_swap_pair_slot *flow_swap_pair_find_slot(
-        flow_swap_pair_slot *slots, size_t capacity,
-        char left_type, size_t left_number,
-        char right_type, size_t right_number) {
-    size_t index;
-    size_t start;
-    if (!slots || !capacity) return 0;
-    index = flow_swap_pair_hash(
-            left_type, left_number, right_type, right_number) &
-            (capacity - 1);
-    start = index;
-    do {
-        if (!slots[index].occupied ||
-            (slots[index].left_type == left_type &&
-             slots[index].left_number == left_number &&
-             slots[index].right_type == right_type &&
-             slots[index].right_number == right_number))
-            return &slots[index];
-        index = (index + 1) & (capacity - 1);
-    } while (index != start);
-    return 0;
-}
-
-static int flow_storage_permutation_plan_matches(
-        const flow_graph *graph,
-        const RxasFlowStoragePermutationPlan *plan) {
-    const instruction_queue *first;
-    const instruction_queue *second;
-    if (!graph || !plan || !plan->proved ||
-        plan->first_record_id >= graph->item_count ||
-        plan->second_record_id >= graph->item_count)
-        return 0;
-    first = &graph->items[plan->first_record_id];
-    second = &graph->items[plan->second_record_id];
-    if (first->instrType != OP_CODE || second->instrType != OP_CODE ||
-        !graph->nodes[plan->first_record_id].op ||
-        !graph->nodes[plan->second_record_id].op ||
-        graph->nodes[plan->first_record_id].op->opcode !=
-                plan->expected_first_opcode ||
-        graph->nodes[plan->second_record_id].op->opcode !=
-                plan->expected_second_opcode ||
-        !flow_operand_matches_proof_register(
-                rxas_queue_operand(first, 0), plan->first_left) ||
-        !flow_operand_matches_proof_register(
-                rxas_queue_operand(first, 1), plan->first_right))
-        return 0;
-    if (plan->deletion_count == 1)
-        return plan->first_record_id == plan->second_record_id &&
-               first->operandCount == 4 &&
-               flow_operand_matches_proof_register(
-                    rxas_queue_operand(first, 2), plan->second_left) &&
-               flow_operand_matches_proof_register(
-                    rxas_queue_operand(first, 3), plan->second_right);
-    return plan->deletion_count == 2 &&
-           plan->first_record_id < plan->second_record_id &&
-           second->operandCount == 2 &&
-           flow_operand_matches_proof_register(
-                rxas_queue_operand(second, 0), plan->second_left) &&
-           flow_operand_matches_proof_register(
-                rxas_queue_operand(second, 1), plan->second_right);
-}
-
-/* K01 demand-filters exact repeated physical register pairs. The immutable
- * proof owns storage restoration, signals and every intervening observation
- * or write. One accepted plan is applied per epoch, then the graph is rebuilt. */
 static size_t flow_remove_swap_round_trips(
         flow_graph *graph, flow_stats *stats,
         flow_proof_session *session) {
-    const RxasFlowProofService *proof;
-    const RxasFlowRecord *first_record;
-    const RxasFlowRecord *second_record;
-    RxasFlowStoragePermutationPlan plan;
-    flow_swap_pair_slot *slots;
-    flow_swap_pair_slot *slot;
-    size_t capacity;
-    size_t required_capacity;
-    size_t swap_count;
-    size_t index;
-    size_t first_instruction;
-    size_t second_instruction;
-    char left_type;
-    char right_type;
-    char encoded_left_type;
-    char encoded_right_type;
-    size_t left_number;
-    size_t right_number;
-    size_t encoded_left_number;
-    size_t encoded_right_number;
-    swap_count = 0;
-    for (index = 0; index < graph->item_count; index++)
-        if (graph->items[index].instrType == OP_CODE &&
-            graph->nodes[index].reachable && graph->nodes[index].op &&
-            (graph->nodes[index].op->opcode == OP_SWAP_REG_REG ||
-             graph->nodes[index].op->opcode ==
-                    OP_SWAPN_REG_REG_REG_REG))
-            swap_count++;
-    if (!swap_count) return 0;
-    if (swap_count > ((size_t)-1 - 1) / 2) return 0;
-    required_capacity = swap_count * 2 + 1;
-    capacity = 8;
-    while (capacity < required_capacity) {
-        if (capacity > (size_t)-1 / 2) return 0;
-        capacity *= 2;
-    }
-    if (capacity > (size_t)-1 / sizeof(*slots)) return 0;
-    slots = calloc(capacity, sizeof(*slots));
-    if (!slots)
-        RX_PANIC_OOM("calloc RXAS swap-pair candidates",
-                     capacity * sizeof(*slots), 0);
-    proof = 0;
-    for (index = 0; index < graph->item_count; index++) {
-        if (graph->items[index].instrType != OP_CODE ||
-            !graph->nodes[index].reachable || !graph->nodes[index].op)
-            continue;
-        if (graph->nodes[index].op->opcode ==
-                OP_SWAPN_REG_REG_REG_REG &&
-            flow_swap_pair_from_operands(
-                    &graph->items[index], 0,
-                    &left_type, &left_number,
-                    &right_type, &right_number) &&
-            flow_swap_pair_from_operands(
-                    &graph->items[index], 2,
-                    &encoded_left_type, &encoded_left_number,
-                    &encoded_right_type, &encoded_right_number) &&
-            left_type == encoded_left_type &&
-            left_number == encoded_left_number &&
-            right_type == encoded_right_type &&
-            right_number == encoded_right_number) {
-            proof = flow_proof_session_require(
-                    session, graph, RXAS_PASS_K01_STORAGE_PERMUTATION);
-            first_record = session->procedure ? rxas_flow_procedure_record(
-                    session->procedure, session->epoch, index) : 0;
-            first_instruction = first_record
-                    ? first_record->instruction_id : RXAS_FLOW_ID_NONE;
-            if (!proof || first_instruction == RXAS_FLOW_ID_NONE ||
-                !rxas_flow_prove_storage_permutation_round_trip(
-                        proof, session->epoch, first_instruction,
-                        first_instruction, &plan)) {
-                stats->storage_permutation_rejected++;
-                continue;
-            }
-            stats->storage_permutation_queries++;
-            if (plan.proved &&
-                flow_storage_permutation_plan_matches(graph, &plan)) {
-                graph->items[index].instrType = EMPTY;
-                stats->storage_permutation_proved++;
-                stats->swap_round_trip_instructions_removed++;
-                flow_debug_accept(
-                        graph, index, "storage-permutation-round-trip", 0);
-                free(slots);
-                return 1;
-            }
-            stats->storage_permutation_rejected++;
-            if (graph->context->debug_mode)
-                fprintf(stderr,
-                        "PERF3 storage-permutation-proof procedure=%s "
-                        "first=%llu:swapn second=%llu:swapn proved=0 "
-                        "reason=%s\n",
-                        graph->context->current_proc_name
-                                ? graph->context->current_proc_name
-                                : "(directives)",
-                        (unsigned long long)index,
-                        (unsigned long long)index,
-                        rxas_flow_proof_reason_name(plan.reason));
-            continue;
-        }
-        if (graph->nodes[index].op->opcode != OP_SWAP_REG_REG ||
-            !flow_swap_pair_from_operands(
-                    &graph->items[index], 0,
-                    &left_type, &left_number,
-                    &right_type, &right_number))
-            continue;
-        slot = flow_swap_pair_find_slot(
-                slots, capacity, left_type, left_number,
-                right_type, right_number);
-        if (!slot) continue;
-        if (!slot->occupied) {
-            slot->occupied = 1;
-            slot->left_type = left_type;
-            slot->left_number = left_number;
-            slot->right_type = right_type;
-            slot->right_number = right_number;
-            slot->record_id = index;
-            continue;
-        }
-        proof = flow_proof_session_require(
-                session, graph, RXAS_PASS_K01_STORAGE_PERMUTATION);
-        first_record = session->procedure ? rxas_flow_procedure_record(
-                session->procedure, session->epoch, slot->record_id) : 0;
-        second_record = session->procedure ? rxas_flow_procedure_record(
-                session->procedure, session->epoch, index) : 0;
-        first_instruction = first_record
-                ? first_record->instruction_id : RXAS_FLOW_ID_NONE;
-        second_instruction = second_record
-                ? second_record->instruction_id : RXAS_FLOW_ID_NONE;
-        if (!proof || first_instruction == RXAS_FLOW_ID_NONE ||
-            second_instruction == RXAS_FLOW_ID_NONE ||
-            !rxas_flow_prove_storage_permutation_round_trip(
-                    proof, session->epoch, first_instruction,
-                    second_instruction, &plan)) {
-            stats->storage_permutation_rejected++;
-            slot->record_id = index;
-            continue;
-        }
-        stats->storage_permutation_queries++;
-        if (!plan.proved) {
-            stats->storage_permutation_rejected++;
-            if (graph->context->debug_mode)
-                fprintf(stderr,
-                        "PERF3 storage-permutation-proof procedure=%s "
-                        "first=%llu:swap second=%llu:swap proved=0 "
-                        "reason=%s\n",
-                        graph->context->current_proc_name
-                                ? graph->context->current_proc_name
-                                : "(directives)",
-                        (unsigned long long)slot->record_id,
-                        (unsigned long long)index,
-                        rxas_flow_proof_reason_name(plan.reason));
-            slot->record_id = index;
-            continue;
-        }
-        if (!flow_storage_permutation_plan_matches(graph, &plan)) {
-            stats->storage_permutation_rejected++;
-            slot->record_id = index;
-            continue;
-        }
-        graph->items[plan.first_record_id].instrType = EMPTY;
-        graph->items[plan.second_record_id].instrType = EMPTY;
-        stats->storage_permutation_proved++;
-        stats->swap_round_trip_instructions_removed += 2;
-        flow_debug_accept(
-                graph, plan.second_record_id,
-                "storage-permutation-round-trip", 0);
-        free(slots);
-        return 2;
-    }
-    free(slots);
+    (void)graph;
+    (void)stats;
+    (void)session;
     return 0;
 }
 
@@ -1495,7 +1215,7 @@ static size_t flow_reuse_duplicate_linked_read(
         link_opcode = graph->nodes[record_id].op->opcode;
         copy_opcode = graph->nodes[record_id + 1].op->opcode;
         if ((link_opcode != OP_LINK_REG_REG &&
-             link_opcode != OP_LINKATTR1_REG_REG_INT) ||
+             link_opcode != OP_ATTRLINK_REG_REG_INT) ||
             !flow_duplicate_linked_read_copy_opcode(copy_opcode) ||
             graph->nodes[record_id + 2].op->opcode != OP_UNLINK_REG)
             continue;
@@ -1944,6 +1664,101 @@ static Assembler_Token *flow_new_numbered_token(
     return token;
 }
 
+/* A shared entry may have different declared frame sizes. Preserve those
+ * differences by extending every alias by one common delta. Fresh cache
+ * cells start at the largest old frame and must be owned by the smallest
+ * new frame. Only actual ambiguous encoded coordinates prevent growth. */
+static int flow_private_local_layout(
+        const flow_graph *graph, size_t count, int check_coordinates,
+        size_t *base_out, int *delta_out) {
+    const Assembler_Context *context;
+    const proc_constant *active;
+    const proc_constant *entry;
+    size_t offset, visits, record, operand, minimum, maximum, delta;
+    int next;
+    if (!graph || !(context = graph->context) || !base_out || !delta_out ||
+        context->current_locals < 0 || context->proc_tail < 0 ||
+        !context->binary.const_pool)
+        return 0;
+    offset = (size_t)context->proc_tail;
+    if (offset > context->binary.const_size ||
+        context->binary.const_size - offset < sizeof(*active)) return 0;
+    active = (const proc_constant *)(context->binary.const_pool + offset);
+    if (active->base.type != PROC_CONST ||
+        active->locals != context->current_locals) return 0;
+    if (!count) {
+        *base_out = (size_t)context->current_locals;
+        *delta_out = 0;
+        return 1;
+    }
+    minimum = maximum = (size_t)active->locals;
+    next = context->proc_head;
+    visits = 0;
+    while (next >= 0) {
+        offset = (size_t)next;
+        if (++visits > context->binary.const_size / sizeof(*entry) + 1 ||
+            offset > context->binary.const_size ||
+            context->binary.const_size - offset < sizeof(*entry)) return 0;
+        entry = (const proc_constant *)(context->binary.const_pool + offset);
+        if (entry->base.type != PROC_CONST) return 0;
+        if (entry->start == active->start && entry->locals >= 0) {
+            if ((size_t)entry->locals < minimum) minimum = (size_t)entry->locals;
+            if ((size_t)entry->locals > maximum) maximum = (size_t)entry->locals;
+        }
+        next = entry->next;
+    }
+    if (count > (size_t)INT_MAX - (maximum - minimum)) return 0;
+    delta = maximum - minimum + count;
+    if (maximum > (size_t)INT_MAX - delta) return 0;
+    if (check_coordinates) {
+        for (record = 0; record < graph->item_count; ++record) {
+            const instruction_queue *item = &graph->items[record];
+            const OpInfo *op = 0;
+            RxOpEffects effects;
+            if (item->instrType == EMPTY) continue;
+            if (item->instrType == OP_CODE) {
+                op = rxas_flow_resolve_opcode(graph->context, item);
+                if (!op) return 0;
+                effects = rxop_effects(op->opcode);
+                if (effects.implicit >= RXOP_IMPLICIT_LOCAL_R0_READ_WRITE &&
+                    effects.implicit <= RXOP_IMPLICIT_LOCAL_R2_READ_WRITE &&
+                    (size_t)(effects.implicit - RXOP_IMPLICIT_LOCAL_R0_READ_WRITE) >= minimum)
+                    return 0;
+            }
+            for (operand = 0; operand < (item->instrType == OP_CODE
+                    ? item->operandCount : 10u); ++operand) {
+                Assembler_Token *token = rxas_queue_operand(item, operand);
+                if (!token) continue;
+                if (token->token_type == RREG &&
+                    (token->token_value.integer < 0 ||
+                     (uint64_t)token->token_value.integer >= minimum))
+                    return 0;
+                if (op && rxop_operand_relocation(op->opcode, operand) ==
+                        RXOP_RELOC_LOCAL_INDEX) {
+                    if (token->token_type != INT ||
+                        token->token_value.integer < 0 ||
+                        (minimum != maximum &&
+                         (uint64_t)token->token_value.integer >= minimum) ||
+                        token->token_value.integer > RXINTEGER_MAX - (rxinteger)delta ||
+                        (uint64_t)token->token_value.integer > SIZE_MAX - delta)
+                        return 0;
+                }
+            }
+            if (item->instrType == TRACE_EVENT &&
+                flow_token_is_string(item->operand2Token,"R") &&
+                item->operand4Token && item->operand4Token->token_type == STRING &&
+                tolower((unsigned char)item->operand4Token->token_value.string[0]) == 'r' &&
+                item->operand5Token && item->operand5Token->token_type == INT &&
+                item->operand5Token->token_value.integer >= 0 &&
+                (uint64_t)item->operand5Token->token_value.integer >= minimum)
+                return 0;
+        }
+    }
+    *base_out = maximum;
+    *delta_out = (int)delta;
+    return 1;
+}
+
 static int flow_joined_seed_rewrite_matches(
         const flow_graph *graph, const RxasFlowProofService *proof,
         unsigned long epoch, const RxasFlowJoinedKeyReusePlan *plan,
@@ -2325,9 +2140,9 @@ static size_t flow_reuse_joined_keys(
         }
     }
 
-    if (!selection_count || graph->context->current_locals < 0 ||
-        private_group_count >
-                (size_t)(INT_MAX - graph->context->current_locals)) {
+    if (!selection_count ||
+        !flow_private_local_layout(graph,private_group_count,1,
+                &graph->private_local_base,&graph->private_local_delta)) {
         if (selection_count) stats->rejected_effect += selection_count;
         free(claimed);
         free(groups);
@@ -2360,7 +2175,7 @@ static size_t flow_reuse_joined_keys(
             groups[index].trace_number_token = 0;
             continue;
         }
-        local_number = (size_t)graph->context->current_locals +
+        local_number = graph->private_local_base +
                 private_group_index++;
         groups[index].cache_token = flow_new_numbered_token(
                 graph, rxas_queue_operand(seed, 0),
@@ -2796,18 +2611,22 @@ static int flow_is_scalar_constant_candidate(const flow_graph *graph,
                                              size_t index) {
     unsigned int component;
     const Assembler_Token *constant;
+    int opcode;
     if (graph->items[index].instrType != OP_CODE ||
         !graph->nodes[index].reachable || !graph->nodes[index].op ||
         graph->items[index].operandCount != 2)
         return 0;
-    component = rxop_component_writes(
-            graph->nodes[index].op->opcode, 0);
+    opcode = graph->nodes[index].op->opcode;
+    component = rxop_component_writes(opcode, 0);
     constant = rxas_queue_operand(&graph->items[index], 1);
     return constant &&
            ((component == RXOP_COMPONENT_INTEGER &&
              constant->token_type == INT) ||
             (component == RXOP_COMPONENT_FLOAT &&
-            constant->token_type == FLOAT));
+             constant->token_type == FLOAT) ||
+            (opcode == OP_MINATTRS_REG_INT &&
+             constant->token_type == INT &&
+             constant->token_value.integer >= 0));
 }
 
 static int flow_same_scalar_constant(const flow_graph *graph,
@@ -2856,14 +2675,7 @@ static int flow_opcode_may_remap_storage(const flow_node *node) {
         (RXOP_SEM_ALIAS_CREATE | RXOP_SEM_ALIAS_RELEASE))
         return 1;
     opcode = node->op->opcode;
-    return flow_storage_is_pure_swap_opcode(opcode) ||
-           opcode == OP_SETTPSWAP_REG_INT_REG ||
-           opcode == OP_LOADSETTPSWAP_REG_INT_REG_INT_REG ||
-           opcode == OP_SWAPSETTP_REG_REG_REG_INT ||
-           opcode == OP_SWAPSETTPSWAP_REG_REG_REG_INT_REG ||
-           opcode == OP_SETTPSWAPSETTPSWAP_REG_INT_REG_REG_REG ||
-           opcode == OP_SWAPCALL_REG_FUNC_REG_REG_REG ||
-           opcode == OP_SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG;
+    return flow_storage_is_pure_swap_opcode(opcode);
 }
 
 static int flow_token_matches_local_register(
@@ -3076,7 +2888,7 @@ static int flow_plan_local_single_use_copy(
         graph->nodes[copy_record].effects.branch_targets != RXOP_OP_NONE ||
         graph->nodes[copy_record].effects.implicit != RXOP_IMPLICIT_NONE ||
         graph->nodes[copy_record].effects.semantics != RXOP_SEM_NONE ||
-        rxop_signal_contract(graph->nodes[copy_record].op->opcode).state !=
+        rxop_execution_signal_contract(graph->nodes[copy_record].op->opcode).state !=
                 RXOP_SIGNAL_STATE_NONE ||
         rxop_context_writes(graph->nodes[copy_record].op->opcode) !=
                 RXOP_CONTEXT_NONE ||
@@ -3096,7 +2908,7 @@ static int flow_plan_local_single_use_copy(
         graph->nodes[copy_record + 1].effects.state !=
                 RXOP_EFFECT_CLASSIFIED ||
         graph->nodes[copy_record + 1].effects.optimizer_barrier ||
-        rxop_signal_contract(
+        rxop_execution_signal_contract(
                 graph->nodes[copy_record + 1].op->opcode).state !=
                 RXOP_SIGNAL_STATE_NONE ||
         rxop_context_writes(
@@ -3167,6 +2979,1005 @@ static size_t flow_apply_local_single_use_copies(
     return removed;
 }
 
+#define FLOW_LIVE_DATA_MASK \
+    (RXOP_COMPONENT_INTEGER | RXOP_COMPONENT_FLOAT | \
+     RXOP_COMPONENT_STRING | RXOP_COMPONENT_DECIMAL | \
+     RXOP_COMPONENT_BINARY)
+#define FLOW_LIVE_PUBLIC_FLAGS (1u << 10)
+#define FLOW_LIVE_ALL_MASK (FLOW_LIVE_DATA_MASK | FLOW_LIVE_PUBLIC_FLAGS)
+#define FLOW_MAX_DEAD_NULL_BLOCK_WORDS 131072u
+
+static uint16_t flow_live_slot_get(const uint64_t *vec, size_t slot) {
+    return (uint16_t)((vec[slot >> 2] >> ((slot & 3u) * 16u)) & 0xFFFFu);
+}
+
+static void flow_live_slot_or(uint64_t *vec, size_t slot, uint16_t mask) {
+    vec[slot >> 2] |= ((uint64_t)mask) << ((slot & 3u) * 16u);
+}
+
+static uint16_t flow_trace_event_live_mask(const instruction_queue *item) {
+    char type;
+    if (!item || !item->operand3Token ||
+        item->operand3Token->token_type != STRING ||
+        !item->operand3Token->token_value.string[0])
+        return (uint16_t)FLOW_LIVE_ALL_MASK;
+    type = (char)toupper((unsigned char)
+            item->operand3Token->token_value.string[0]);
+    if (type == 'B' || type == 'I') return RXOP_COMPONENT_INTEGER;
+    if (type == 'F') return RXOP_COMPONENT_FLOAT;
+    if (type == 'S') return RXOP_COMPONENT_STRING;
+    if (type == 'D') return RXOP_COMPONENT_DECIMAL;
+    if (type == 'X') return RXOP_COMPONENT_BINARY;
+    return (uint16_t)FLOW_LIVE_ALL_MASK;
+}
+
+static int flow_trace_event_local_reg(const instruction_queue *item,
+                                      size_t local_count,
+                                      size_t *out_reg) {
+    if (!item || item->instrType != TRACE_EVENT || !out_reg ||
+        !item->operand2Token || item->operand2Token->token_type != STRING ||
+        strcmp((const char *)item->operand2Token->token_value.string, "R") ||
+        !item->operand4Token || item->operand4Token->token_type != STRING ||
+        tolower((unsigned char)item->operand4Token->token_value.string[0]) != 'r' ||
+        !item->operand5Token || item->operand5Token->token_type != INT ||
+        item->operand5Token->token_value.integer < 0 ||
+        (size_t)item->operand5Token->token_value.integer >= local_count)
+        return 0;
+    *out_reg = (size_t)item->operand5Token->token_value.integer;
+    return 1;
+}
+
+static void flow_dead_null_inst_effects(
+        const instruction_queue *item, const flow_node *node,
+        const int *reg_to_slot, size_t local_count,
+        uint64_t *kill_vec, uint64_t *gen_vec) {
+    size_t operand;
+    int opcode = node->op->opcode;
+    for (operand = 0; operand < item->operandCount; operand++) {
+        const Assembler_Token *tok = rxas_queue_operand(item, operand);
+        int slot;
+        size_t reg;
+        if (!tok || tok->token_type != RREG || tok->token_value.integer < 0)
+            continue;
+        reg = (size_t)tok->token_value.integer;
+        if (reg >= local_count || (slot = reg_to_slot[reg]) < 0)
+            continue;
+        if (rxop_effect_writes_operand(&node->effects, operand)) {
+            uint16_t k = 0;
+            if (opcode == OP_NULL_REG) {
+                k = (uint16_t)FLOW_LIVE_ALL_MASK;
+            } else if (opcode == OP_SETFLAGS_REG_INT) {
+                k = (uint16_t)FLOW_LIVE_PUBLIC_FLAGS;
+            } else if (opcode != OP_SETFLAGS_REG_REG_INT) {
+                k = (uint16_t)((rxop_component_writes(opcode, operand) |
+                                rxop_component_clears(opcode, operand)) &
+                               FLOW_LIVE_DATA_MASK);
+            }
+            if (k) flow_live_slot_or(kill_vec, (size_t)slot, k);
+        }
+        if (rxop_effect_reads_operand(&node->effects, operand)) {
+            uint16_t g = 0;
+            if (opcode == OP_SETFLAGS_REG_INT && operand == 0) {
+                g = 0;
+            } else if (opcode == OP_SETFLAGS_REG_REG_INT && operand == 0) {
+                g = (uint16_t)FLOW_LIVE_PUBLIC_FLAGS;
+            } else if ((opcode == OP_GETFLAGS_REG_REG_INT ||
+                        opcode == OP_BRFLAGS_ID_REG_INT) &&
+                       operand == 1) {
+                g = (uint16_t)(FLOW_LIVE_PUBLIC_FLAGS | RXOP_COMPONENT_STRING);
+            } else {
+                unsigned int cr = rxop_component_reads(opcode, operand) &
+                                  FLOW_LIVE_DATA_MASK;
+                g = (uint16_t)(cr ? cr : FLOW_LIVE_DATA_MASK);
+                if (opcode == OP_COPY_REG_REG ||
+                    opcode == OP_MOVE_REG_REG ||
+                    (node->effects.semantics &
+                     (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL | RXOP_SEM_RETURN))) {
+                    g |= (uint16_t)FLOW_LIVE_PUBLIC_FLAGS;
+                }
+            }
+            if (g) flow_live_slot_or(gen_vec, (size_t)slot, g);
+        }
+    }
+}
+
+/* Elide non-escaping single-block REFMAKE + REFLINK -> LINK on unlinked owned
+ * locals so local reference idioms pay zero boxed reference cell overhead. */
+static size_t flow_elide_local_non_escaping_references(
+        flow_graph *graph, flow_stats *stats) {
+    size_t local_count;
+    unsigned char *disq_ref = 0;
+    unsigned char *disq_target = 0;
+    size_t *mk_count = 0;
+    size_t *mk_record = 0;
+    size_t *mk_target = 0;
+    size_t *rl_count = 0;
+    size_t lowest_range_base = RXAS_FLOW_ID_NONE;
+    size_t record;
+    size_t r;
+    size_t removed = 0;
+
+    if (!graph || !graph->procedure || !graph->complete_control_flow ||
+        !graph->context || graph->context->current_locals <= 0)
+        return 0;
+    local_count = (size_t)graph->context->current_locals;
+    disq_ref = calloc(local_count, 1);
+    disq_target = calloc(local_count, 1);
+    mk_count = calloc(local_count, sizeof(*mk_count));
+    mk_record = calloc(local_count, sizeof(*mk_record));
+    mk_target = calloc(local_count, sizeof(*mk_target));
+    rl_count = calloc(local_count, sizeof(*rl_count));
+    if (!disq_ref || !disq_target || !mk_count || !mk_record ||
+        !mk_target || !rl_count)
+        goto cleanup;
+
+    for (record = 0; record < graph->item_count; record++) {
+        const instruction_queue *item = &graph->items[record];
+        const flow_node *node = &graph->nodes[record];
+        size_t trace_reg;
+        size_t operand;
+        int opcode;
+        if (item->instrType == REG_META && item->operand3Token &&
+            item->operand3Token->token_type == RREG &&
+            item->operand3Token->token_value.integer >= 0 &&
+            (size_t)item->operand3Token->token_value.integer < local_count) {
+            disq_ref[(size_t)item->operand3Token->token_value.integer] = 1;
+            continue;
+        }
+        if (flow_trace_event_local_reg(item, local_count, &trace_reg)) {
+            disq_ref[trace_reg] = 1;
+            continue;
+        }
+        if (item->instrType != OP_CODE) continue;
+        if (!node->op || node->effects.state != RXOP_EFFECT_CLASSIFIED)
+            goto cleanup;
+        opcode = node->op->opcode;
+        switch (node->effects.implicit) {
+            case RXOP_IMPLICIT_LOCAL_R0_READ_WRITE:
+            case RXOP_IMPLICIT_LOCAL_R1_READ_WRITE:
+            case RXOP_IMPLICIT_LOCAL_R2_READ_WRITE: {
+                size_t imp = node->effects.implicit ==
+                        RXOP_IMPLICIT_LOCAL_R0_READ_WRITE ? 0 :
+                        node->effects.implicit ==
+                        RXOP_IMPLICIT_LOCAL_R1_READ_WRITE ? 1 : 2;
+                if (imp < local_count) disq_ref[imp] = 1;
+                break;
+            }
+            case RXOP_IMPLICIT_LOCAL_COPY:
+                if (!item->operand1Token || item->operand1Token->token_type != INT ||
+                    item->operand1Token->token_value.integer < 0 ||
+                    !item->operand2Token || item->operand2Token->token_type != INT ||
+                    item->operand2Token->token_value.integer < 0)
+                    goto cleanup;
+                if ((size_t)item->operand1Token->token_value.integer < local_count) {
+                    disq_ref[(size_t)item->operand1Token->token_value.integer] = 1;
+                    disq_target[(size_t)item->operand1Token->token_value.integer] = 1;
+                }
+                if ((size_t)item->operand2Token->token_value.integer < local_count)
+                    disq_ref[(size_t)item->operand2Token->token_value.integer] = 1;
+                break;
+            case RXOP_IMPLICIT_LOCAL_TARGET:
+                goto cleanup;
+            case RXOP_IMPLICIT_LOCAL_RANGE_AFTER_OP3:
+                if (!item->operand3Token || item->operand3Token->token_type != RREG ||
+                    item->operand3Token->token_value.integer < 0)
+                    goto cleanup;
+                if (lowest_range_base == RXAS_FLOW_ID_NONE ||
+                    (size_t)item->operand3Token->token_value.integer < lowest_range_base)
+                    lowest_range_base = (size_t)item->operand3Token->token_value.integer;
+                break;
+            case RXOP_IMPLICIT_ARGUMENT_INDEX:
+            case RXOP_IMPLICIT_NONE:
+                break;
+            default:
+                goto cleanup;
+        }
+        if (rxop_binding_action(opcode) != RXOP_BINDING_NONE ||
+            opcode == OP_REFEXPIRE_REG) {
+            const Assembler_Token *op0 = rxas_queue_operand(item, 0);
+            if (op0 && op0->token_type == RREG && op0->token_value.integer >= 0 &&
+                (size_t)op0->token_value.integer < local_count)
+                disq_target[(size_t)op0->token_value.integer] = 1;
+        }
+        if (opcode == OP_REFMAKE_REG_REG && item->operandCount == 2) {
+            const Assembler_Token *dst = rxas_queue_operand(item, 0);
+            const Assembler_Token *src = rxas_queue_operand(item, 1);
+            if (dst && dst->token_type == RREG && dst->token_value.integer >= 0 &&
+                (size_t)dst->token_value.integer < local_count) {
+                size_t d = (size_t)dst->token_value.integer;
+                if (src && src->token_type == RREG && src->token_value.integer >= 0 &&
+                    (size_t)src->token_value.integer < local_count &&
+                    (size_t)src->token_value.integer != d) {
+                    mk_count[d]++;
+                    mk_record[d] = record;
+                    mk_target[d] = (size_t)src->token_value.integer;
+                } else {
+                    disq_ref[d] = 1;
+                }
+            }
+            if (src && src->token_type == RREG && src->token_value.integer >= 0 &&
+                (size_t)src->token_value.integer < local_count) {
+                disq_ref[(size_t)src->token_value.integer] = 1;
+            }
+            continue;
+        }
+        if (opcode == OP_REFLINK_REG_REG && item->operandCount == 2) {
+            const Assembler_Token *dst = rxas_queue_operand(item, 0);
+            const Assembler_Token *src = rxas_queue_operand(item, 1);
+            if (dst && dst->token_type == RREG && dst->token_value.integer >= 0 &&
+                (size_t)dst->token_value.integer < local_count) {
+                disq_ref[(size_t)dst->token_value.integer] = 1;
+            }
+            if (src && src->token_type == RREG && src->token_value.integer >= 0 &&
+                (size_t)src->token_value.integer < local_count) {
+                size_t s = (size_t)src->token_value.integer;
+                if (!dst || (dst->token_type == RREG &&
+                             dst->token_value.integer == (rxinteger)s))
+                    disq_ref[s] = 1;
+                else
+                    rl_count[s]++;
+            }
+            continue;
+        }
+        if (opcode == OP_NULL_REG && item->operandCount == 1) {
+            continue;
+        }
+        for (operand = 0; operand < item->operandCount; operand++) {
+            const Assembler_Token *tok = rxas_queue_operand(item, operand);
+            if (tok && tok->token_type == RREG && tok->token_value.integer >= 0 &&
+                (size_t)tok->token_value.integer < local_count) {
+                disq_ref[(size_t)tok->token_value.integer] = 1;
+            }
+        }
+    }
+
+    if (lowest_range_base != RXAS_FLOW_ID_NONE) {
+        for (r = lowest_range_base + 1; r < local_count; r++)
+            disq_ref[r] = 1;
+    }
+
+    for (r = 0; r < local_count; r++) {
+        size_t mk_rec;
+        size_t target_reg;
+        Assembler_Token *target_token;
+        size_t last_rl_rec = RXAS_FLOW_ID_NONE;
+        int seen_null_after_mk = 0;
+        int ok = 1;
+        size_t matched_rl = 0;
+
+        if (disq_ref[r] || mk_count[r] != 1 || rl_count[r] == 0)
+            continue;
+        mk_rec = mk_record[r];
+        target_reg = mk_target[r];
+        if (target_reg >= local_count || disq_target[target_reg] ||
+            !graph->nodes[mk_rec].reachable ||
+            !flow_record_matches_epoch(graph, mk_rec))
+            continue;
+        target_token = rxas_queue_operand(&graph->items[mk_rec], 1);
+        if (!target_token) continue;
+
+        for (record = 0; record < graph->item_count; record++) {
+            const instruction_queue *item = &graph->items[record];
+            const flow_node *node = &graph->nodes[record];
+            if (item->instrType != OP_CODE || !node->op) continue;
+            if (node->op->opcode == OP_NULL_REG &&
+                flow_token_matches_local_register(
+                        rxas_queue_operand(item, 0), r)) {
+                if (!flow_record_matches_epoch(graph, record)) {
+                    ok = 0;
+                    break;
+                }
+                if (record > mk_rec) seen_null_after_mk = 1;
+            } else if (node->op->opcode == OP_REFLINK_REG_REG &&
+                       flow_token_matches_local_register(
+                               rxas_queue_operand(item, 1), r)) {
+                if (record <= mk_rec || seen_null_after_mk ||
+                    !flow_record_matches_epoch(graph, record)) {
+                    ok = 0;
+                    break;
+                }
+                last_rl_rec = record;
+                matched_rl++;
+            }
+        }
+        if (!ok || matched_rl != rl_count[r] || last_rl_rec == RXAS_FLOW_ID_NONE)
+            continue;
+        for (record = mk_rec + 1u; record < last_rl_rec; record++) {
+            const instruction_queue *item = &graph->items[record];
+            const flow_node *node = &graph->nodes[record];
+            if (item->instrType == LABEL) {
+                ok = 0;
+                break;
+            }
+            if (item->instrType != OP_CODE) continue;
+            if (!node->op || node->effects.flow != FLOW_NEXT ||
+                (node->effects.semantics &
+                 (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL |
+                  RXOP_SEM_LIFETIME_END | RXOP_SEM_OPAQUE))) {
+                ok = 0;
+                break;
+            }
+        }
+        if (!ok) continue;
+
+        if (!flow_delete_record(graph, mk_rec)) continue;
+        removed++;
+        for (record = 0; record < graph->item_count; record++) {
+            instruction_queue *edited;
+            const instruction_queue *item = &graph->items[record];
+            const flow_node *node = &graph->nodes[record];
+            if (record == mk_rec || item->instrType != OP_CODE || !node->op)
+                continue;
+            if (node->op->opcode == OP_NULL_REG &&
+                flow_token_matches_local_register(
+                        rxas_queue_operand(item, 0), r)) {
+                if (flow_delete_record(graph, record)) {
+                    removed++;
+                    stats->redundant_initializations_removed++;
+                }
+            } else if (node->op->opcode == OP_REFLINK_REG_REG &&
+                       flow_token_matches_local_register(
+                               rxas_queue_operand(item, 1), r)) {
+                edited = flow_edit_record(graph, record);
+                if (!edited) continue;
+                edited->instrToken = rxas_tid(
+                        graph->context, edited->instrToken,
+                        (char *)op_table[OP_LINK_REG_REG].mnemonic);
+                flow_set_operand(edited, 1, target_token);
+                stats->operands_redirected++;
+                removed++;
+            }
+        }
+        flow_debug_accept(graph, mk_rec, "local-borrow-reference-elision",
+                          matched_rl);
+    }
+
+cleanup:
+    free(disq_ref);
+    free(disq_target);
+    free(mk_count);
+    free(mk_record);
+    free(mk_target);
+    free(rl_count);
+    return removed;
+}
+
+/* Remove dead OP_NULL_REG on pure non-resource, unlinked owned locals whose
+ * data and flag components are overwritten along all CFG/signal paths before
+ * any read or trace observation. */
+static size_t flow_remove_dead_overwritten_nulls(
+        flow_graph *graph, flow_stats *stats) {
+    const RxasFlowMetrics *metrics;
+    size_t local_count;
+    size_t block_count;
+    size_t edge_count;
+    unsigned char *disq = 0;
+    unsigned char *has_meta = 0;
+    unsigned char *has_null = 0;
+    int *reg_to_slot = 0;
+    size_t slot_count = 0;
+    size_t words = 0;
+    int has_call_or_bpon = 0;
+    size_t lowest_range_base = RXAS_FLOW_ID_NONE;
+    uint64_t *live_in = 0;
+    uint64_t *prefix_kill = 0;
+    uint64_t *prefix_gen = 0;
+    uint64_t *last_kill = 0;
+    uint64_t *last_gen = 0;
+    uint64_t *last_post_trace = 0;
+    uint64_t *scratch = 0;
+    unsigned char *block_has_null = 0;
+    unsigned char *block_has_ret = 0;
+    size_t *ret_blocks = 0;
+    size_t ret_block_count = 0;
+    size_t entry_block = RXAS_FLOW_ID_NONE;
+    size_t *out_offsets = 0;
+    size_t *out_edges = 0;
+    size_t *in_offsets = 0;
+    size_t *in_preds = 0;
+    size_t *fill = 0;
+    size_t *queue = 0;
+    unsigned char *in_queue = 0;
+    size_t head = 0;
+    size_t tail = 0;
+    size_t record;
+    size_t r;
+    size_t b;
+    size_t e;
+    size_t async_root;
+    size_t removed = 0;
+
+    if (!graph || !graph->procedure || !graph->complete_control_flow ||
+        !graph->context || graph->context->current_locals <= 0)
+        return 0;
+    metrics = rxas_flow_procedure_metrics(graph->procedure, graph->epoch);
+    if (!metrics || !metrics->blocks) return 0;
+    local_count = (size_t)graph->context->current_locals;
+    block_count = metrics->blocks;
+    edge_count = metrics->edges;
+
+    disq = calloc(local_count, 1);
+    has_meta = calloc(local_count, 1);
+    has_null = calloc(local_count, 1);
+    reg_to_slot = malloc(local_count * sizeof(*reg_to_slot));
+    if (!disq || !has_meta || !has_null || !reg_to_slot) goto cleanup;
+    for (r = 0; r < local_count; r++) reg_to_slot[r] = -1;
+
+    for (record = 0; record < graph->item_count; record++) {
+        const instruction_queue *item = &graph->items[record];
+        const flow_node *node = &graph->nodes[record];
+        size_t operand;
+        int opcode;
+
+        if (item->instrType == REG_META && item->operand3Token &&
+            item->operand3Token->token_type == RREG &&
+            item->operand3Token->token_value.integer >= 0 &&
+            (size_t)item->operand3Token->token_value.integer < local_count) {
+            has_meta[(size_t)item->operand3Token->token_value.integer] = 1;
+            continue;
+        }
+        if (item->instrType != OP_CODE || !node->reachable) continue;
+        if (!node->op || node->effects.state != RXOP_EFFECT_CLASSIFIED)
+            goto cleanup;
+        opcode = node->op->opcode;
+        if ((node->effects.semantics &
+             (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL)) ||
+            opcode == OP_BPON || opcode == OP_BPON_FUNC ||
+            opcode == OP_SIGCALL_FUNC_STRING ||
+            opcode == OP_SIGCALLBR_ID_FUNC_STRING ||
+            opcode == OP_SIGTRAP_FUNC_STRING) {
+            has_call_or_bpon = 1;
+        }
+        switch (node->effects.implicit) {
+            case RXOP_IMPLICIT_LOCAL_R0_READ_WRITE:
+            case RXOP_IMPLICIT_LOCAL_R1_READ_WRITE:
+            case RXOP_IMPLICIT_LOCAL_R2_READ_WRITE: {
+                size_t imp = node->effects.implicit ==
+                        RXOP_IMPLICIT_LOCAL_R0_READ_WRITE ? 0 :
+                        node->effects.implicit ==
+                        RXOP_IMPLICIT_LOCAL_R1_READ_WRITE ? 1 : 2;
+                if (imp < local_count) disq[imp] = 1;
+                break;
+            }
+            case RXOP_IMPLICIT_LOCAL_COPY:
+                if (!item->operand1Token || item->operand1Token->token_type != INT ||
+                    item->operand1Token->token_value.integer < 0 ||
+                    !item->operand2Token || item->operand2Token->token_type != INT ||
+                    item->operand2Token->token_value.integer < 0)
+                    goto cleanup;
+                if ((size_t)item->operand1Token->token_value.integer < local_count)
+                    disq[(size_t)item->operand1Token->token_value.integer] = 1;
+                if ((size_t)item->operand2Token->token_value.integer < local_count)
+                    disq[(size_t)item->operand2Token->token_value.integer] = 1;
+                break;
+            case RXOP_IMPLICIT_LOCAL_TARGET:
+                goto cleanup;
+            case RXOP_IMPLICIT_LOCAL_RANGE_AFTER_OP3:
+                if (!item->operand3Token || item->operand3Token->token_type != RREG ||
+                    item->operand3Token->token_value.integer < 0)
+                    goto cleanup;
+                if (lowest_range_base == RXAS_FLOW_ID_NONE ||
+                    (size_t)item->operand3Token->token_value.integer < lowest_range_base)
+                    lowest_range_base = (size_t)item->operand3Token->token_value.integer;
+                break;
+            case RXOP_IMPLICIT_ARGUMENT_INDEX:
+            case RXOP_IMPLICIT_NONE:
+                break;
+            default:
+                goto cleanup;
+        }
+
+        if (opcode == OP_NULL_REG && item->operandCount == 1) {
+            const Assembler_Token *tok = rxas_queue_operand(item, 0);
+            if (tok && tok->token_type == RREG && tok->token_value.integer >= 0 &&
+                (size_t)tok->token_value.integer < local_count &&
+                flow_record_matches_epoch(graph, record)) {
+                has_null[(size_t)tok->token_value.integer] = 1;
+            }
+            continue;
+        }
+
+        for (operand = 0; operand < item->operandCount; operand++) {
+            const Assembler_Token *tok = rxas_queue_operand(item, operand);
+            size_t reg;
+            if (!tok || tok->token_type != RREG || tok->token_value.integer < 0)
+                continue;
+            reg = (size_t)tok->token_value.integer;
+            if (reg >= local_count) continue;
+            if (rxop_binding_action(opcode) != RXOP_BINDING_NONE ||
+                opcode == OP_REFMAKE_REG_REG ||
+                opcode == OP_RESOLVEFACTORY_REG_STRING_REG ||
+                (node->effects.semantics &
+                 (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL |
+                  RXOP_SEM_REFERENCE_CREATE | RXOP_SEM_REFERENCE_WRITE |
+                  RXOP_SEM_REFERENCE_RELEASE | RXOP_SEM_LIFETIME_END))) {
+                disq[reg] = 1;
+                continue;
+            }
+            if (rxop_effect_writes_operand(&node->effects, operand)) {
+                if (opcode == OP_SETFLAGS_REG_INT ||
+                    (opcode == OP_SETFLAGS_REG_REG_INT && operand == 0))
+                    continue;
+                if ((node->effects.semantics &
+                     (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL |
+                      RXOP_SEM_OPAQUE | RXOP_SEM_INDIRECT_WRITE)) ||
+                    !rxop_component_write_is_known(opcode, operand)) {
+                    disq[reg] = 1;
+                } else {
+                    unsigned int w = rxop_component_writes(opcode, operand);
+                    if (!w || (w & ~FLOW_LIVE_DATA_MASK) != 0)
+                        disq[reg] = 1;
+                }
+            }
+        }
+    }
+
+    if (lowest_range_base != RXAS_FLOW_ID_NONE) {
+        for (r = lowest_range_base + 1; r < local_count; r++)
+            disq[r] = 1;
+    }
+    for (r = 0; r < local_count; r++) {
+        if (has_call_or_bpon && has_meta[r]) disq[r] = 1;
+        if (!disq[r] && has_null[r]) {
+            reg_to_slot[r] = (int)slot_count++;
+        }
+    }
+    if (!slot_count) goto cleanup;
+
+    words = (slot_count + 3u) / 4u;
+    if (block_count > FLOW_MAX_DEAD_NULL_BLOCK_WORDS / words)
+        goto cleanup;
+
+    live_in = calloc(block_count * words, sizeof(*live_in));
+    prefix_kill = calloc(block_count * words, sizeof(*prefix_kill));
+    prefix_gen = calloc(block_count * words, sizeof(*prefix_gen));
+    last_kill = calloc(block_count * words, sizeof(*last_kill));
+    last_gen = calloc(block_count * words, sizeof(*last_gen));
+    last_post_trace = calloc(block_count * words, sizeof(*last_post_trace));
+    scratch = calloc(words * 6u, sizeof(*scratch));
+    block_has_null = calloc(block_count, 1);
+    block_has_ret = calloc(block_count, 1);
+    ret_blocks = malloc(block_count * sizeof(*ret_blocks));
+    out_offsets = calloc(block_count + 1u, sizeof(*out_offsets));
+    out_edges = malloc((edge_count ? edge_count : 1u) * sizeof(*out_edges));
+    in_offsets = calloc(block_count + 1u, sizeof(*in_offsets));
+    in_preds = malloc((edge_count ? edge_count : 1u) * sizeof(*in_preds));
+    fill = calloc(block_count, sizeof(*fill));
+    queue = malloc((block_count + 1u) * sizeof(*queue));
+    in_queue = calloc(block_count, 1);
+    if (!live_in || !prefix_kill || !prefix_gen || !last_kill || !last_gen ||
+        !last_post_trace || !scratch || !block_has_null || !block_has_ret ||
+        !ret_blocks || !out_offsets || !out_edges || !in_offsets || !in_preds ||
+        !fill || !queue || !in_queue)
+        goto cleanup;
+    entry_block = rxas_flow_procedure_entry_block(graph->procedure, graph->epoch);
+
+    /* Build CSR outgoing-edge and incoming-predecessor tables in O(B + E). */
+    for (e = 0; e < edge_count; e++) {
+        const RxasFlowEdge *edge = rxas_flow_procedure_edge(
+                graph->procedure, graph->epoch, e);
+        if (!edge || edge->source >= block_count || edge->target >= block_count)
+            continue;
+        out_offsets[edge->source + 1u]++;
+        in_offsets[edge->target + 1u]++;
+    }
+    for (b = 0; b < block_count; b++) {
+        out_offsets[b + 1u] += out_offsets[b];
+        in_offsets[b + 1u] += in_offsets[b];
+    }
+    memcpy(fill, out_offsets, block_count * sizeof(*fill));
+    for (e = 0; e < edge_count; e++) {
+        const RxasFlowEdge *edge = rxas_flow_procedure_edge(
+                graph->procedure, graph->epoch, e);
+        if (!edge || edge->source >= block_count || edge->target >= block_count)
+            continue;
+        out_edges[fill[edge->source]++] = e;
+    }
+    memcpy(fill, in_offsets, block_count * sizeof(*fill));
+    for (e = 0; e < edge_count; e++) {
+        const RxasFlowEdge *edge = rxas_flow_procedure_edge(
+                graph->procedure, graph->epoch, e);
+        if (!edge || edge->source >= block_count || edge->target >= block_count)
+            continue;
+        in_preds[fill[edge->target]++] = edge->source;
+    }
+
+    /* Precompute per-block backward transfer summaries in O(I). */
+    for (b = 0; b < block_count; b++) {
+        const RxasFlowBlock *block;
+        size_t last_rec = RXAS_FLOW_ID_NONE;
+        uint64_t *pending_trace = scratch;
+        uint64_t *inst_kill = scratch + words;
+        uint64_t *inst_gen = scratch + words * 2u;
+        size_t rec;
+        size_t w;
+
+        if (!rxas_flow_procedure_block_reachable(
+                graph->procedure, graph->epoch, b))
+            continue;
+        block = rxas_flow_procedure_block(graph->procedure, graph->epoch, b);
+        if (!block || block->first_record == RXAS_FLOW_ID_NONE) continue;
+        if (block->last_instruction != RXAS_FLOW_ID_NONE) {
+            const RxasFlowInstruction *linst = rxas_flow_procedure_instruction(
+                    graph->procedure, graph->epoch, block->last_instruction);
+            if (linst) {
+                last_rec = linst->record_id;
+                if (last_rec < graph->item_count &&
+                    (graph->nodes[last_rec].effects.semantics & RXOP_SEM_RETURN)) {
+                    block_has_ret[b] = 1;
+                    ret_blocks[ret_block_count++] = b;
+                }
+            }
+        }
+
+        /* Forward scan inside block b attaches preceding TRACE_EVENTs to the
+         * next emitted OP_CODE (matching trace.crexx's post-instruction read),
+         * then composes instructions in reverse order. To avoid extra memory,
+         * walk backward: accumulate TRACE_EVENTs into the nearest preceding
+         * OP_CODE? Wait: in forward order, TRACE_EVENTs BEFORE an OP_CODE R
+         * attach to R! So walking BACKWARD: when we are at R, any TRACE_EVENTs
+         * immediately BEFORE R (between previous OP_CODE and R) belong to R's
+         * post-execution observation! Let's scan forward once to find OP_CODE
+         * boundaries or walk backward collecting R first and its preceding
+         * TRACE_EVENTs right before committing R! */
+        memset(pending_trace, 0, words * sizeof(*pending_trace));
+        {
+            size_t cur_op_rec = RXAS_FLOW_ID_NONE;
+            for (rec = block->last_record + 1u; rec-- > block->first_record;) {
+                const instruction_queue *item = &graph->items[rec];
+                const flow_node *node = &graph->nodes[rec];
+                size_t tr_reg;
+                if (flow_trace_event_local_reg(item, local_count, &tr_reg) &&
+                    reg_to_slot[tr_reg] >= 0) {
+                    flow_live_slot_or(pending_trace,
+                                      (size_t)reg_to_slot[tr_reg],
+                                      flow_trace_event_live_mask(item));
+                    continue;
+                }
+                if (item->instrType != OP_CODE || !node->op) continue;
+                if (cur_op_rec != RXAS_FLOW_ID_NONE) {
+                    /* Commit cur_op_rec with its collected preceding TRACE_EVENTs */
+                    const instruction_queue *c_item = &graph->items[cur_op_rec];
+                    const flow_node *c_node = &graph->nodes[cur_op_rec];
+                    memset(inst_kill, 0, words * sizeof(*inst_kill));
+                    memset(inst_gen, 0, words * sizeof(*inst_gen));
+                    flow_dead_null_inst_effects(c_item, c_node, reg_to_slot,
+                                                local_count, inst_kill, inst_gen);
+                    if (cur_op_rec == last_rec) {
+                        for (w = 0; w < words; w++)
+                            last_post_trace[b * words + w] |= pending_trace[w];
+                        memcpy(&last_kill[b * words], inst_kill,
+                               words * sizeof(*inst_kill));
+                        memcpy(&last_gen[b * words], inst_gen,
+                               words * sizeof(*inst_gen));
+                    } else {
+                        uint64_t *pk = &prefix_kill[b * words];
+                        uint64_t *pg = &prefix_gen[b * words];
+                        for (w = 0; w < words; w++) {
+                            uint64_t step_g = (pending_trace[w] & ~inst_kill[w]) |
+                                              inst_gen[w];
+                            pg[w] = ((pg[w] | pending_trace[w]) & ~inst_kill[w]) |
+                                    inst_gen[w];
+                            (void)step_g;
+                            pk[w] |= inst_kill[w];
+                        }
+                    }
+                    memset(pending_trace, 0, words * sizeof(*pending_trace));
+                } else {
+                    /* Trailing TRACE_EVENTs after last_rec in block b observe at block exit */
+                    if (last_rec != RXAS_FLOW_ID_NONE) {
+                        memcpy(&last_post_trace[b * words], pending_trace,
+                               words * sizeof(*pending_trace));
+                    } else {
+                        memcpy(&prefix_gen[b * words], pending_trace,
+                               words * sizeof(*pending_trace));
+                    }
+                    memset(pending_trace, 0, words * sizeof(*pending_trace));
+                }
+                if (node->op->opcode == OP_NULL_REG) {
+                    const Assembler_Token *tok = rxas_queue_operand(item, 0);
+                    if (tok && tok->token_type == RREG &&
+                        tok->token_value.integer >= 0 &&
+                        (size_t)tok->token_value.integer < local_count &&
+                        reg_to_slot[(size_t)tok->token_value.integer] >= 0)
+                        block_has_null[b] = 1;
+                }
+                cur_op_rec = rec;
+                if (rec == block->first_record) break;
+            }
+            if (cur_op_rec != RXAS_FLOW_ID_NONE) {
+                const instruction_queue *c_item = &graph->items[cur_op_rec];
+                const flow_node *c_node = &graph->nodes[cur_op_rec];
+                memset(inst_kill, 0, words * sizeof(*inst_kill));
+                memset(inst_gen, 0, words * sizeof(*inst_gen));
+                flow_dead_null_inst_effects(c_item, c_node, reg_to_slot,
+                                            local_count, inst_kill, inst_gen);
+                if (cur_op_rec == last_rec) {
+                    for (w = 0; w < words; w++)
+                        last_post_trace[b * words + w] |= pending_trace[w];
+                    memcpy(&last_kill[b * words], inst_kill,
+                           words * sizeof(*inst_kill));
+                    memcpy(&last_gen[b * words], inst_gen,
+                           words * sizeof(*inst_gen));
+                } else {
+                    uint64_t *pk = &prefix_kill[b * words];
+                    uint64_t *pg = &prefix_gen[b * words];
+                    for (w = 0; w < words; w++) {
+                        pg[w] = ((pg[w] | pending_trace[w]) & ~inst_kill[w]) |
+                                inst_gen[w];
+                        pk[w] |= inst_kill[w];
+                    }
+                }
+            } else {
+                for (w = 0; w < words; w++)
+                    prefix_gen[b * words + w] |= pending_trace[w];
+            }
+        }
+    }
+
+    /* Seed deduplicated FIFO backward worklist in reverse block order. */
+    for (b = block_count; b-- > 0;) {
+        if (!rxas_flow_procedure_block_reachable(
+                graph->procedure, graph->epoch, b))
+            continue;
+        queue[tail++] = b;
+        in_queue[b] = 1;
+        if (b == 0) break;
+    }
+
+    while (head != tail) {
+        const RxasFlowBlock *block;
+        uint64_t *after_last = scratch;
+        uint64_t *before_last = scratch + words;
+        int has_last;
+        int changed_block = 0;
+        size_t ei;
+        size_t pi;
+        size_t w;
+
+        b = queue[head++];
+        if (head > block_count) head = 0;
+        in_queue[b] = 0;
+
+        block = rxas_flow_procedure_block(graph->procedure, graph->epoch, b);
+        if (!block) continue;
+        has_last = block->last_instruction != RXAS_FLOW_ID_NONE;
+        memset(after_last, 0, words * sizeof(*after_last));
+        memset(before_last, 0, words * sizeof(*before_last));
+
+        if (block_has_ret[b] && entry_block < block_count) {
+            const uint64_t *entry_in = &live_in[entry_block * words];
+            for (w = 0; w < words; w++) after_last[w] |= entry_in[w];
+        }
+        for (ei = out_offsets[b]; ei < out_offsets[b + 1u]; ei++) {
+            const RxasFlowEdge *edge = rxas_flow_procedure_edge(
+                    graph->procedure, graph->epoch, out_edges[ei]);
+            const uint64_t *succ_in;
+            int is_after;
+            if (!edge || edge->target >= block_count) continue;
+            succ_in = &live_in[edge->target * words];
+            is_after = !has_last ||
+                       edge->kind == RXAS_FLOW_EDGE_NORMAL ||
+                       edge->kind == RXAS_FLOW_EDGE_BRANCH ||
+                       edge->checkpoint == RXOP_SIGNAL_PHASE_AFTER_WRITES;
+            if (is_after) {
+                for (w = 0; w < words; w++) after_last[w] |= succ_in[w];
+            } else {
+                for (w = 0; w < words; w++) before_last[w] |= succ_in[w];
+            }
+        }
+
+        for (w = 0; w < words; w++) {
+            uint64_t x;
+            uint64_t next_in;
+            if (has_last) {
+                x = (((after_last[w] | last_post_trace[b * words + w]) &
+                      ~last_kill[b * words + w]) |
+                     before_last[w]) |
+                    last_gen[b * words + w];
+            } else {
+                x = after_last[w] | before_last[w];
+            }
+            next_in = (x & ~prefix_kill[b * words + w]) |
+                      prefix_gen[b * words + w];
+            if (next_in != live_in[b * words + w]) {
+                live_in[b * words + w] = next_in;
+                changed_block = 1;
+            }
+        }
+
+        if (changed_block) {
+            for (pi = in_offsets[b]; pi < in_offsets[b + 1u]; pi++) {
+                size_t pred = in_preds[pi];
+                if (pred < block_count && !in_queue[pred] &&
+                    rxas_flow_procedure_block_reachable(
+                            graph->procedure, graph->epoch, pred)) {
+                    queue[tail++] = pred;
+                    if (tail > block_count) tail = 0;
+                    in_queue[pred] = 1;
+                }
+            }
+            if (b == entry_block) {
+                for (pi = 0; pi < ret_block_count; pi++) {
+                    size_t rpred = ret_blocks[pi];
+                    if (!in_queue[rpred]) {
+                        queue[tail++] = rpred;
+                        if (tail > block_count) tail = 0;
+                        in_queue[rpred] = 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Replay blocks containing candidate OP_NULL_REG and delete dead ones. */
+    async_root = rxas_flow_procedure_async_root(graph->procedure, graph->epoch);
+    for (b = 0; b < block_count; b++) {
+        const RxasFlowBlock *block;
+        uint64_t *after_last = scratch;
+        uint64_t *before_last = scratch + words;
+        uint64_t *cur_live = scratch + words * 2u;
+        uint64_t *pending_trace = scratch + words * 3u;
+        uint64_t *inst_kill = scratch + words * 4u;
+        uint64_t *inst_gen = scratch + words * 5u;
+        size_t last_rec = RXAS_FLOW_ID_NONE;
+        size_t cur_op_rec = RXAS_FLOW_ID_NONE;
+        size_t ei;
+        size_t rec;
+        size_t w;
+
+        if (!block_has_null[b] ||
+            !rxas_flow_procedure_block_reachable(
+                    graph->procedure, graph->epoch, b))
+            continue;
+        block = rxas_flow_procedure_block(graph->procedure, graph->epoch, b);
+        if (!block || block->first_record == RXAS_FLOW_ID_NONE) continue;
+        if (block->last_instruction != RXAS_FLOW_ID_NONE) {
+            const RxasFlowInstruction *linst = rxas_flow_procedure_instruction(
+                    graph->procedure, graph->epoch, block->last_instruction);
+            if (linst) last_rec = linst->record_id;
+        }
+
+        memset(after_last, 0, words * sizeof(*after_last));
+        memset(before_last, 0, words * sizeof(*before_last));
+        if (block_has_ret[b] && entry_block < block_count) {
+            const uint64_t *entry_in = &live_in[entry_block * words];
+            for (w = 0; w < words; w++) after_last[w] |= entry_in[w];
+        }
+        for (ei = out_offsets[b]; ei < out_offsets[b + 1u]; ei++) {
+            const RxasFlowEdge *edge = rxas_flow_procedure_edge(
+                    graph->procedure, graph->epoch, out_edges[ei]);
+            const uint64_t *succ_in;
+            int is_after;
+            if (!edge || edge->target >= block_count) continue;
+            succ_in = &live_in[edge->target * words];
+            is_after = last_rec == RXAS_FLOW_ID_NONE ||
+                       edge->kind == RXAS_FLOW_EDGE_NORMAL ||
+                       edge->kind == RXAS_FLOW_EDGE_BRANCH ||
+                       edge->checkpoint == RXOP_SIGNAL_PHASE_AFTER_WRITES;
+            if (is_after) {
+                for (w = 0; w < words; w++) after_last[w] |= succ_in[w];
+            } else {
+                for (w = 0; w < words; w++) before_last[w] |= succ_in[w];
+            }
+        }
+        memcpy(cur_live, after_last, words * sizeof(*cur_live));
+        memset(pending_trace, 0, words * sizeof(*pending_trace));
+
+        for (rec = block->last_record + 1u; rec-- > block->first_record;) {
+            const instruction_queue *item = &graph->items[rec];
+            const flow_node *node = &graph->nodes[rec];
+            size_t tr_reg;
+            if (flow_trace_event_local_reg(item, local_count, &tr_reg) &&
+                reg_to_slot[tr_reg] >= 0) {
+                flow_live_slot_or(pending_trace,
+                                  (size_t)reg_to_slot[tr_reg],
+                                  flow_trace_event_live_mask(item));
+                if (rec == block->first_record) break;
+                continue;
+            }
+            if (item->instrType != OP_CODE || !node->op) {
+                if (rec == block->first_record) break;
+                continue;
+            }
+            if (cur_op_rec != RXAS_FLOW_ID_NONE) {
+                const instruction_queue *c_item = &graph->items[cur_op_rec];
+                const flow_node *c_node = &graph->nodes[cur_op_rec];
+                for (w = 0; w < words; w++) cur_live[w] |= pending_trace[w];
+                if (c_node->op->opcode == OP_NULL_REG &&
+                    flow_record_matches_epoch(graph, cur_op_rec)) {
+                    const Assembler_Token *tok = rxas_queue_operand(c_item, 0);
+                    int slot = (tok && tok->token_type == RREG &&
+                                tok->token_value.integer >= 0 &&
+                                (size_t)tok->token_value.integer < local_count)
+                            ? reg_to_slot[(size_t)tok->token_value.integer] : -1;
+                    if (slot >= 0) {
+                        uint16_t async_mask = async_root < block_count
+                                ? flow_live_slot_get(&live_in[async_root * words],
+                                                     (size_t)slot) : 0;
+                        if ((flow_live_slot_get(cur_live, (size_t)slot) |
+                             async_mask) == 0 &&
+                            flow_delete_record(graph, cur_op_rec)) {
+                            flow_debug_accept(graph, cur_op_rec,
+                                              "dead-overwritten-local-null", 0);
+                            removed++;
+                            stats->redundant_initializations_removed++;
+                        }
+                    }
+                }
+                memset(inst_kill, 0, words * sizeof(*inst_kill));
+                memset(inst_gen, 0, words * sizeof(*inst_gen));
+                flow_dead_null_inst_effects(c_item, c_node, reg_to_slot,
+                                            local_count, inst_kill, inst_gen);
+                for (w = 0; w < words; w++) {
+                    if (cur_op_rec == last_rec) {
+                        cur_live[w] = ((cur_live[w] & ~inst_kill[w]) |
+                                       before_last[w]) | inst_gen[w];
+                    } else {
+                        cur_live[w] = (cur_live[w] & ~inst_kill[w]) | inst_gen[w];
+                    }
+                }
+                memset(pending_trace, 0, words * sizeof(*pending_trace));
+            } else {
+                for (w = 0; w < words; w++) cur_live[w] |= pending_trace[w];
+                memset(pending_trace, 0, words * sizeof(*pending_trace));
+            }
+            cur_op_rec = rec;
+            if (rec == block->first_record) break;
+        }
+        if (cur_op_rec != RXAS_FLOW_ID_NONE) {
+            const instruction_queue *c_item = &graph->items[cur_op_rec];
+            const flow_node *c_node = &graph->nodes[cur_op_rec];
+            for (w = 0; w < words; w++) cur_live[w] |= pending_trace[w];
+            if (c_node->op->opcode == OP_NULL_REG &&
+                flow_record_matches_epoch(graph, cur_op_rec)) {
+                const Assembler_Token *tok = rxas_queue_operand(c_item, 0);
+                int slot = (tok && tok->token_type == RREG &&
+                            tok->token_value.integer >= 0 &&
+                            (size_t)tok->token_value.integer < local_count)
+                        ? reg_to_slot[(size_t)tok->token_value.integer] : -1;
+                if (slot >= 0) {
+                    uint16_t async_mask = async_root < block_count
+                            ? flow_live_slot_get(&live_in[async_root * words],
+                                                 (size_t)slot) : 0;
+                    if ((flow_live_slot_get(cur_live, (size_t)slot) |
+                         async_mask) == 0 &&
+                        flow_delete_record(graph, cur_op_rec)) {
+                        flow_debug_accept(graph, cur_op_rec,
+                                          "dead-overwritten-local-null", 0);
+                        removed++;
+                        stats->redundant_initializations_removed++;
+                    }
+                }
+            }
+        }
+    }
+
+cleanup:
+    free(disq);
+    free(has_meta);
+    free(has_null);
+    free(reg_to_slot);
+    free(live_in);
+    free(prefix_kill);
+    free(prefix_gen);
+    free(last_kill);
+    free(last_gen);
+    free(last_post_trace);
+    free(scratch);
+    free(block_has_null);
+    free(block_has_ret);
+    free(ret_blocks);
+    free(out_offsets);
+    free(out_edges);
+    free(in_offsets);
+    free(in_preds);
+    free(fill);
+    free(queue);
+    free(in_queue);
+    return removed;
+}
+
 static int flow_storage_remap_connects_candidates(
         const flow_graph *graph, size_t left, size_t right) {
     const Assembler_Token *left_target;
@@ -3206,7 +4017,30 @@ static int flow_storage_remap_connects_candidates(
 static int flow_scalar_constant_may_repeat(const flow_graph *graph,
                                            size_t candidate) {
     size_t earlier;
+    int candidate_opcode;
     if (!flow_is_scalar_constant_candidate(graph, candidate)) return 0;
+    candidate_opcode = graph->nodes[candidate].op->opcode;
+    if (candidate_opcode == OP_MINATTRS_REG_INT) {
+        const Assembler_Token *target_constant =
+                rxas_queue_operand(&graph->items[candidate], 1);
+        if (target_constant && target_constant->token_type == INT &&
+            target_constant->token_value.integer == 0)
+            return 1;
+        for (earlier = 0; earlier < graph->item_count; earlier++) {
+            int earlier_opcode;
+            if (earlier == candidate ||
+                graph->items[earlier].instrType != OP_CODE ||
+                !graph->nodes[earlier].reachable || !graph->nodes[earlier].op)
+                continue;
+            earlier_opcode = graph->nodes[earlier].op->opcode;
+            if (earlier_opcode == OP_SETATTRS_REG_INT ||
+                earlier_opcode == OP_SETATTRS_REG_INT_INT ||
+                earlier_opcode == OP_MINATTRS_REG_INT ||
+                earlier_opcode == OP_MINATTRS_REG_INT_INT)
+                return 1;
+        }
+        return 0;
+    }
     for (earlier = 0; earlier < candidate; earlier++) {
         if (!flow_is_scalar_constant_candidate(graph, earlier) ||
             !flow_same_scalar_constant(graph, earlier, candidate))
@@ -3859,6 +4693,14 @@ static size_t flow_remove_redundant_successful_guards(
                     return removed;
                 }
                 if (proof_result.proved) break;
+                /* A nearer equal initialized-value guard whose failure can
+                 * reach this use cannot be bypassed by trying older guards.
+                 * A previously proved non-signalling guard is already a safe
+                 * certificate in the proof owner. Avoid a quadratic retry
+                 * ladder for repeated unproved inherited-handler guards. */
+                if (family == 1 && proof_result.reason ==
+                        RXAS_FLOW_PROOF_SUCCESS_EDGE_NOT_DOMINATING)
+                    break;
             }
         }
         if (candidate_key.kind != RXAS_FLOW_GUARD_KEY_NONE) {
@@ -3896,6 +4738,24 @@ static size_t flow_remove_redundant_successful_guards(
         stats->successful_guard_proof_proved++;
         stats->successful_guards_removed++;
         removed++;
+    }
+    if (graph->context->debug_mode) {
+        const RxasFlowProofMetrics *metrics = rxas_flow_proof_metrics(proof, session->epoch);
+        const RxasFlowSignalAnalysis *signal = rxas_flow_require_signal_analysis(
+                session->procedure, session->epoch, 0);
+        const RxasFlowSignalMetrics *policy = rxas_flow_signal_metrics(signal, session->epoch);
+        if (metrics && policy)
+            fprintf(stderr,
+                    "PERF3 successful-guard-cost procedure=%s work=%llu intervals=%llu interval-cache-hits=%llu interval-instructions=%llu policy-work=%llu policy-solves=%llu policy-cache-hits=%llu policy-bytes=%llu\n",
+                    graph->context->current_proc_name ? graph->context->current_proc_name : "(directives)",
+                    (unsigned long long)metrics->work,
+                    (unsigned long long)metrics->guard_interval_queries,
+                    (unsigned long long)metrics->guard_interval_cache_hits,
+                    (unsigned long long)metrics->guard_interval_instructions,
+                    (unsigned long long)policy->policy_query_work,
+                    (unsigned long long)policy->policy_query_solves,
+                    (unsigned long long)policy->policy_query_cache_hits,
+                    (unsigned long long)policy->policy_query_bytes);
     }
     free(guards);
     return removed;
@@ -4185,6 +5045,10 @@ static int flow_has_semantic_candidates(
     return rxas_optimisation_has_candidates(
                    census, RXAS_PASS_LOCAL_SINGLE_USE_COPY) ||
            rxas_optimisation_has_candidates(
+                   census, RXAS_PASS_LOCAL_BORROW_REF) ||
+           rxas_optimisation_has_candidates(
+                   census, RXAS_PASS_M09_DEAD_NULL) ||
+           rxas_optimisation_has_candidates(
                    census, RXAS_PASS_M04_SELF_COPY) ||
            rxas_optimisation_has_candidates(
                    census, RXAS_PASS_K02_K03_LINKED_READ) ||
@@ -4226,24 +5090,70 @@ static proc_constant *flow_private_local_procedure(flow_graph *graph) {
 }
 
 static int flow_private_locals_can_commit(flow_graph *graph) {
-    proc_constant *procedure;
+    size_t base;
+    int delta;
     if (!graph || !graph->private_locals_planned) return 1;
-    procedure = flow_private_local_procedure(graph);
-    return procedure && graph->context->current_locals >= 0 &&
-           procedure->locals == graph->context->current_locals &&
-           graph->private_locals_planned <=
-                   (size_t)(INT_MAX - graph->context->current_locals);
+    return flow_private_local_layout(graph,graph->private_locals_planned,0,
+                    &base,&delta) &&
+           base == graph->private_local_base &&
+           delta == graph->private_local_delta;
+}
+
+/* The shared relocation catalogue identifies physical indexed operands.
+ * Rebase only their nonlocal original coordinates, in the existing sparse
+ * transaction after proof consumers have finished using the old epoch. */
+static int flow_prepare_private_local_rebase(flow_graph *graph) {
+    size_t record, operand;
+    if (!graph || !graph->private_locals_planned) return 1;
+    for (record = 0; record < graph->item_count; ++record) {
+        instruction_queue *item = &graph->items[record];
+        const OpInfo *op;
+        if (item->instrType != OP_CODE) continue;
+        op = rxas_flow_resolve_opcode(graph->context,item);
+        if (!op) return 0;
+        for (operand = 0; operand < item->operandCount; ++operand) {
+            Assembler_Token *token;
+            Assembler_Token *replacement;
+            if (rxop_operand_relocation(op->opcode,operand) !=
+                    RXOP_RELOC_LOCAL_INDEX) continue;
+            token = rxas_queue_operand(item,operand);
+            if (!token || token->token_type != INT ||
+                token->token_value.integer < 0) return 0;
+            if (token->token_value.integer < graph->context->current_locals)
+                continue;
+            if (token->token_value.integer >
+                    RXINTEGER_MAX - graph->private_local_delta) return 0;
+            item = flow_edit_record(graph,record);
+            if (!item) return 0;
+            replacement = flow_new_numbered_token(graph,token,INT,
+                    token->token_subtype,
+                    (size_t)(token->token_value.integer +
+                             graph->private_local_delta));
+            if (!replacement) return 0;
+            flow_set_operand(item,operand,replacement);
+        }
+    }
+    return 1;
 }
 
 static void flow_commit_private_locals(flow_graph *graph) {
     proc_constant *procedure;
-    int new_count;
+    size_t start;
+    int next;
     if (!graph || !graph->private_locals_planned) return;
     procedure = flow_private_local_procedure(graph);
-    new_count = graph->context->current_locals +
-            (int)graph->private_locals_planned;
-    procedure->locals = new_count;
-    graph->context->current_locals = new_count;
+    start = procedure->start;
+    /* The complete chain and all prospective sums were validated before the
+     * atomic queue commit. No pool allocation occurs between these stages. */
+    next = graph->context->proc_head;
+    while (next >= 0) {
+        procedure = (proc_constant *)(graph->context->binary.const_pool +
+                                     (size_t)next);
+        if (procedure->start == start && procedure->locals >= 0)
+            procedure->locals += graph->private_local_delta;
+        next = procedure->next;
+    }
+    graph->context->current_locals += graph->private_local_delta;
 }
 
 /* D0.4 keeps proof facts immutable while compatible semantic consumers edit a
@@ -4258,6 +5168,7 @@ static size_t flow_apply_semantic_epoch(
     RxasFlowQueueBatchMetrics metrics;
     instruction_queue *original_items;
     size_t planned;
+    int private_ready;
 
     if (!flow_has_semantic_candidates(census)) return 0;
     memset(&batch, 0, sizeof(batch));
@@ -4270,6 +5181,9 @@ static size_t flow_apply_semantic_epoch(
     graph->queue_batch = &batch;
     planned = 0;
 
+    if (rxas_optimisation_has_candidates(
+            census, RXAS_PASS_LOCAL_BORROW_REF))
+        planned += flow_elide_local_non_escaping_references(graph, stats);
     if (rxas_optimisation_has_candidates(
             census, RXAS_PASS_LOCAL_SINGLE_USE_COPY))
         planned += flow_apply_local_single_use_copies(graph, stats);
@@ -4312,11 +5226,17 @@ static size_t flow_apply_semantic_epoch(
             census, RXAS_PASS_M03_ABSENT))
         planned += flow_remove_redundant_initializations(
                 graph, stats, session);
+    if (rxas_optimisation_has_candidates(
+            census, RXAS_PASS_M09_DEAD_NULL))
+        planned += flow_remove_dead_overwritten_nulls(graph, stats);
     if (allow_ssa && rxas_optimisation_has_candidates(
             census, RXAS_PASS_M01_DERIVATION))
         planned += flow_remove_redundant_conversions(
                 graph, stats, session);
 
+    private_ready = !planned ||
+            (flow_private_locals_can_commit(graph) &&
+             flow_prepare_private_local_rebase(graph));
     if (!rxas_flow_procedure_rebind_queue_records(
                 graph->procedure, graph->epoch,
                 original_items, graph->item_count)) {
@@ -4326,7 +5246,7 @@ static size_t flow_apply_semantic_epoch(
         return 0;
     }
     graph->queue_batch = 0;
-    if (planned && flow_private_locals_can_commit(graph) &&
+    if (planned && private_ready &&
         rxas_flow_queue_batch_commit(&batch, &metrics) &&
         metrics.records_changed) {
         flow_commit_private_locals(graph);

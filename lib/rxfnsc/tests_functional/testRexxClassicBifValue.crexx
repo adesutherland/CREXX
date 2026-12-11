@@ -122,7 +122,7 @@ check_error: procedure = .int
   return 1
 
 check_external_value: procedure = .int
-  arg config = .RexxClassicConfig, expected = .string, subject = .string, replacement = .string, pool_name = .string, replacement_exists = .boolean
+  arg expose config = .RexxClassicConfig, expected = .string, subject = .string, replacement = .string, pool_name = .string, replacement_exists = .boolean
   args = .RexxValue[]
   exists = .int[]
   args[1] = .RexxValue(subject)

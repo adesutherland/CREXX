@@ -330,16 +330,16 @@ char *rx_graph_type_source_name(const char *canonical_name) {
 
 RxGraphOperandKind rx_graph_operand_kind(int opcode, unsigned int operand_index) {
     switch (opcode) {
-        case OP_SETOBJTYPE_REG_STRING:
-        case OP_SETOBJUNINIT_REG_STRING:
+        case OP_OBJTYPE_REG_STRING:
+        case OP_OBJUNINIT_REG_STRING:
             return operand_index == 1u ? RX_GRAPH_OPERAND_TYPE : RX_GRAPH_OPERAND_NONE;
         case OP_ISTYPE_REG_REG_STRING:
             return operand_index == 2u ? RX_GRAPH_OPERAND_TYPE : RX_GRAPH_OPERAND_NONE;
-        case OP_ASSERTTYPE_REG_STRING:
+        case OP_CHECKTYPE_REG_STRING:
             return operand_index == 1u ? RX_GRAPH_OPERAND_TYPE : RX_GRAPH_OPERAND_NONE;
-        case OP_SRCMETHODSEL_REG_REG_STRING:
+        case OP_RESOLVEMETHOD_REG_REG_STRING:
             return operand_index == 2u ? RX_GRAPH_OPERAND_MEMBER : RX_GRAPH_OPERAND_NONE;
-        case OP_SRCFPROCSEL_REG_STRING_REG:
+        case OP_RESOLVEFACTORY_REG_STRING_REG:
             return operand_index == 1u ? RX_GRAPH_OPERAND_FACTORY : RX_GRAPH_OPERAND_NONE;
         default:
             return RX_GRAPH_OPERAND_NONE;
@@ -1897,6 +1897,40 @@ static int rx_graph_taskwork_run_adapter(
     return 1;
 }
 
+void rx_graph_task_placeholder(
+        const char *symbol,
+        unsigned char placeholder[RX_GRAPH_TASK_BINDING_SIZE]) {
+    unsigned char digest[32];
+    size_t i;
+
+    if (!placeholder) return;
+    if (!symbol) symbol = "";
+    rx_sha256(symbol, strlen(symbol), digest);
+    for (i = 0u; i < RX_GRAPH_TASK_BINDING_SIZE; i++) {
+        placeholder[i] = (unsigned char)(
+                digest[i & 31u] ^ (unsigned char)(i * 0x5bu + 0x31u));
+    }
+}
+
+void rx_graph_task_placeholder_hex(
+        const char *symbol,
+        char hex[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u]) {
+    static const char digits[] = "0123456789abcdef";
+    unsigned char placeholder[RX_GRAPH_TASK_BINDING_SIZE];
+    size_t i;
+
+    if (!hex) return;
+    rx_graph_task_placeholder(symbol, placeholder);
+    hex[0] = '0';
+    hex[1] = 'x';
+    for (i = 0u; i < RX_GRAPH_TASK_BINDING_SIZE; i++) {
+        unsigned char byte = placeholder[i];
+        hex[2u + i * 2u] = digits[byte >> 4u];
+        hex[3u + i * 2u] = digits[byte & 0x0fu];
+    }
+    hex[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u] = '\0';
+}
+
 int rx_graph_task_binding(const RxGraph *graph,
                           const char *symbol,
                           unsigned int kind,
@@ -2290,7 +2324,7 @@ int rx_graph_serialize(const RxGraph *graph,
     *data = 0;
     *size = 0u;
     memset(&buffer, 0, sizeof(buffer));
-    if (!rx_graph_buffer_bytes(&buffer, "RXG7", 4u) ||
+    if (!rx_graph_buffer_bytes(&buffer, "RXG8", 4u) ||
         !rx_graph_buffer_u32(&buffer, RX_GRAPH_SERIAL_VERSION) ||
         !rx_graph_buffer_u32(&buffer, graph->string_size) ||
         !rx_graph_buffer_u32(&buffer, graph->type_count) ||
@@ -2467,7 +2501,7 @@ RxGraph *rx_graph_deserialize(const unsigned char *data,
     reader.cursor = data;
     reader.end = data + size;
     if (!rx_graph_reader_bytes(&reader, magic, sizeof(magic)) ||
-        memcmp(magic, "RXG7", sizeof(magic)) != 0) {
+        memcmp(magic, "RXG8", sizeof(magic)) != 0) {
         rx_graph_set_error(error_message, "semantic graph has an invalid magic value");
         return 0;
     }
@@ -2907,7 +2941,7 @@ int rx_graph_serialize_sections(const RxGraph *graph,
     memcpy(*facts, combined, fact_bytes);
     memset(&index_buffer, 0, sizeof(index_buffer));
     index_payload_size = combined_size - fact_bytes;
-    if (!rx_graph_buffer_bytes(&index_buffer, "RXI7", 4u) ||
+    if (!rx_graph_buffer_bytes(&index_buffer, "RXI8", 4u) ||
         !rx_graph_buffer_u32(&index_buffer, RX_GRAPH_SERIAL_VERSION) ||
         !rx_graph_buffer_u32(&index_buffer, graph->type_count) ||
         !rx_graph_buffer_u32(&index_buffer, graph->member_count) ||
@@ -2955,14 +2989,14 @@ RxGraph *rx_graph_deserialize_sections(const unsigned char *facts,
                            "semantic graph facts or index section is truncated");
         return 0;
     }
-    if (memcmp(facts, "RXG7", 4u) != 0) {
+    if (memcmp(facts, "RXG8", 4u) != 0) {
         rx_graph_set_error(error_message, "semantic graph facts have an invalid magic value");
         return 0;
     }
     index_reader.cursor = indexes;
     index_reader.end = indexes + indexes_size;
     if (!rx_graph_reader_bytes(&index_reader, magic, sizeof(magic)) ||
-        memcmp(magic, "RXI7", sizeof(magic)) != 0 ||
+        memcmp(magic, "RXI8", sizeof(magic)) != 0 ||
         !rx_graph_reader_u32(&index_reader, &version)) {
         rx_graph_set_error(error_message, "semantic graph index has an invalid header");
         return 0;

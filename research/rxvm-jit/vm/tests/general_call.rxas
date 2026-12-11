@@ -1,0 +1,43 @@
+/* One persistent aliased receiver, two return sites, and a count-down latch. */
+.globals=0
+
+main() .locals=9
+    load r0,1
+    setattrs r0,1
+    load r1,0
+    isetattr1 r0,1,r1
+    mkref r2,r0
+    linkref r3,r2
+    load r4,6
+    load r5,0
+loop:
+    call1 r6,update(),r3
+    iadd r5,r5,r6
+    dec r4
+    bgt loop,r4,0
+    bne failed,r5,33
+    linkattr1 r7,r0,1
+    bne failed,r7,6
+    load r7,77
+    unlink r7
+    linkattr1 r7,r3,1
+    bne failed,r7,77
+    say "PASS: six calls, sum 33, original field 6, alias 77"
+    ret 0
+failed:
+    say "FAIL: call result or object identity"
+    ret 1
+
+update() .locals=4
+    assertinitialized a1
+    numsci 9,1,1
+    linkattr1 r0,a1,1
+    iadd r1,r0,1
+    unlink r0
+    isetattr1 a1,1,r1
+    bgt upper,r1,3
+    load r2,2
+    ret r2
+upper:
+    load r3,9
+    ret r3

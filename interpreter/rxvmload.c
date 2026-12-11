@@ -41,6 +41,7 @@
 #endif
 #include "rxvmintp.h"
 #include "rxvmlinkindex.h"
+#include "rxvmmetaindex.h"
 #include "rxvmchannel.h"
 #include "rxastree.h"
 #include "rxvmvars.h"
@@ -395,19 +396,19 @@ static int rxinimod_common(rxvm_context *context,
     if (!context || !runtime) return 0;
     rxvm_parse_cursor_init();
     rxvm_invoke_init();
-#if (defined(CREXX_VM_CLASSIC_PROVIDERS) || defined(CREXX_VM_CLASSIC_FULL_PROVIDERS)) && defined(CREXX_VM_SINGLE_THREADED)
+#if (defined(CREXX_VM_CLASSIC_PROVIDERS) || defined(CREXX_VM_CLASSIC_FULL_PROVIDERS)) && defined(CREXX_VM_STATIC_ONLY)
     { extern void crexx_cstream_init(void); crexx_cstream_init(); }
 #endif
-#if defined(CREXX_VM_CLASSIC_PROVIDERS) && defined(CREXX_VM_SINGLE_THREADED)
+#if defined(CREXX_VM_CLASSIC_PROVIDERS) && defined(CREXX_VM_STATIC_ONLY)
     { extern void crexx_mainframe_fs_init(void); crexx_mainframe_fs_init(); }
 #endif
-#if defined(CREXX_VM_CLASSIC_FULL_PROVIDERS) && defined(CREXX_VM_SINGLE_THREADED)
+#if defined(CREXX_VM_CLASSIC_FULL_PROVIDERS) && defined(CREXX_VM_STATIC_ONLY)
     /* Both CLI and RXVML retain these providers from the static archive. The
        catalogue is immutable process state; provider sessions remain per VM. */
     { extern void crexx_fs_init(void); extern void crexx_contract_init(void);
       crexx_fs_init(); crexx_contract_init(); }
 #endif
-#if defined(CREXX_MAINFRAME_ADDRESS) && defined(CREXX_VM_SINGLE_THREADED)
+#if defined(CREXX_MAINFRAME_ADDRESS) && defined(CREXX_VM_STATIC_ONLY)
     /* Native startup lacks C constructors. Both CLI and RXVML use this entry;
        only the immutable RXPA catalogue is process-wide, sessions remain per VM. */
     { extern void crexx_mainframe_address_init(void); crexx_mainframe_address_init(); }
@@ -417,6 +418,8 @@ static int rxinimod_common(rxvm_context *context,
     context->worker.owner_thread_token = 0;
     context->worker.execution_depth = 0u;
     context->worker.state = RXVM_WORKER_UNINITIALIZED;
+    memset(&context->reaper, 0, sizeof(context->reaper));
+    RXVM_REAPER_COUNTDOWN(context) = RXVM_REAPER_RETIREMENT_INTERVAL;
     context->owns_runtime = owns_runtime;
     context->program_generation = 0;
     if (!rxvm_worker_initialize(&context->worker, runtime)) {
@@ -430,6 +433,8 @@ static int rxinimod_common(rxvm_context *context,
 #ifdef CREXX_VM_PROFILING
     context->profile_mode = 0;
     context->profile_output = 0;
+    context->profile_select = 0;
+    context->profile_panel_error = 0;
     context->sequence_count = 0;
     context->sequence_output = 0;
 #endif
@@ -437,6 +442,8 @@ static int rxinimod_common(rxvm_context *context,
     context->provider_location = 0;
     context->autoload_enabled = 1u;
     context->autoloaded_artifacts = 0;
+    context->autoloaded_mod_begin = 0;
+    context->autoloaded_mod_end = 0;
     context->autoloaded_artifact_count = 0u;
     context->autoloaded_artifact_capacity = 0u;
     context->ext_proc = 0;
@@ -487,6 +494,9 @@ static int rxinimod_common(rxvm_context *context,
     rxpa_compatibility_context_init(&context->rxpa_compatibility,
                                     context->worker.memory_worker);
     context->channel_context = 0;
+    context->jit_mode = 0u;
+    context->forge_package_count = 0u;
+    memset((void *)context->forge_packages, 0, sizeof(context->forge_packages));
 
     /* Support 128 modules initially - this grows automatically */
     context->module_buffer_size = 128;
@@ -560,7 +570,7 @@ void rxfremod(rxvm_context *context) {
 #ifndef CREXX_VM_NO_SOCKETS
     rxvm_socket_free_registry(context);
 #endif
-#ifndef CREXX_VM_SINGLE_THREADED
+#if !defined(CREXX_VM_SINGLE_THREADED) && !defined(CREXX_VM_NO_PROCESS_SPAWN)
     rxcrexxcmd_context_state_free(context);
 #endif
     context->active.say_exit_bytes = 0;
@@ -613,6 +623,7 @@ void rxfremod(rxvm_context *context) {
             (void)rxvm_memory_release(context->modules[j]->execution_image);
         (void)rxvm_memory_release(context->modules[j]->dynamic_site_cache_slots);
         (void)rxvm_memory_release(context->modules[j]->dynamic_site_caches);
+        rxvm_meta_index_free(context->modules[j]->metadata_index);
         if (context->modules[j]->proc_runtime_lookup)
             (void)rxvm_memory_release(context->modules[j]->proc_runtime_lookup);
         if (context->modules[j]->procedures)
@@ -627,6 +638,8 @@ void rxfremod(rxvm_context *context) {
         free(context->autoloaded_artifacts[j]);
     }
     free(context->autoloaded_artifacts);
+    free(context->autoloaded_mod_begin);
+    free(context->autoloaded_mod_end);
 
     /* Provider instances are context-owned and must die while the worker is
      * idle and its allocator family is still available. */
@@ -661,6 +674,10 @@ void rxfremod(rxvm_context *context) {
     /* Release immutable program storage only after all worker-owned values,
      * references, providers, sessions and native code are unreachable. */
     rxvm_program_generation_release_context(context);
+
+    free(context->reaper.scratch);
+    context->reaper.scratch = NULL;
+    context->reaper.scratch_capacity = 0u;
 
     rxvm_memory_report_if_requested(rxvm_runtime_memory_context(runtime));
 
@@ -740,6 +757,18 @@ static int compare_proc_runtime_lookup_entries(const void *left, const void *rig
     return 0;
 }
 
+/* Only local bytecode entries have a binarySpace during initial construction.
+ * Temporarily sort the existing lookup storage; its offset order is restored
+ * before any lookup or external binding can observe it. */
+static int compare_proc_runtime_starts(const void *left, const void *right) {
+    const proc_runtime *a = ((const proc_runtime_lookup_entry *)left)->runtime;
+    const proc_runtime *b = ((const proc_runtime_lookup_entry *)right)->runtime;
+    int a_owned = a->binarySpace != NULL;
+    int b_owned = b->binarySpace != NULL;
+    if (a_owned != b_owned) return b_owned - a_owned;
+    return (a->start > b->start) - (a->start < b->start);
+}
+
 static int module_runtime_procedure_seen(const proc_runtime_lookup_entry *lookup, size_t count, size_t offset) {
     size_t i;
 
@@ -794,6 +823,7 @@ static void init_module_runtime_procedure(module *mod, proc_runtime *runtime, si
     runtime->frame_free_list_head = 0;
     runtime->frame_free_list = &runtime->frame_free_list_head;
     runtime->start = definition->start;
+    runtime->end = 0u;
     runtime->name = definition->name;
 #ifdef CREXX_VM_PROFILING
     runtime->profile_id = SIZE_MAX;
@@ -805,6 +835,7 @@ static void build_module_runtime_procedures(module *mod) {
     int i;
     size_t proc_index;
     size_t lookup_capacity;
+    size_t bytecode_count = 0u;
 
     mod->procedures = 0;
     mod->procedure_count = 0;
@@ -862,11 +893,32 @@ static void build_module_runtime_procedures(module *mod) {
         proc_runtime *runtime = &mod->procedures[proc_index];
         init_module_runtime_procedure(mod, runtime, mod->proc_runtime_lookup[proc_index].offset);
         mod->proc_runtime_lookup[proc_index].runtime = runtime;
+        if (runtime->binarySpace) bytecode_count++;
     }
 
     if (mod->proc_runtime_lookup_size > 1) {
+        if (bytecode_count) {
+            size_t first = 0u;
+            qsort(mod->proc_runtime_lookup, mod->proc_runtime_lookup_size,
+                  sizeof(proc_runtime_lookup_entry), compare_proc_runtime_starts);
+            while (first < bytecode_count) {
+                size_t after = first + 1u;
+                size_t start = mod->proc_runtime_lookup[first].runtime->start;
+                size_t end = mod->segment.inst_size;
+                while (after < bytecode_count &&
+                        mod->proc_runtime_lookup[after].runtime->start == start)
+                    after++;
+                if (after < bytecode_count &&
+                        mod->proc_runtime_lookup[after].runtime->start < end)
+                    end = mod->proc_runtime_lookup[after].runtime->start;
+                while (first < after)
+                    mod->proc_runtime_lookup[first++].runtime->end = end;
+            }
+        }
         qsort(mod->proc_runtime_lookup, mod->proc_runtime_lookup_size,
               sizeof(proc_runtime_lookup_entry), compare_proc_runtime_lookup_entries);
+    } else if (bytecode_count) {
+        mod->proc_runtime_lookup[0].runtime->end = mod->segment.inst_size;
     }
 }
 
@@ -883,8 +935,8 @@ static void build_module_dynamic_site_caches(module *mod) {
         size_t operand_count;
         opcode = (unsigned int)mod->segment.binary[instruction_index].instruction.opcode;
         operand_count = (size_t)mod->segment.binary[instruction_index].instruction.no_ops;
-        if (opcode == OP_SRCMETHODSEL_REG_REG_STRING ||
-            opcode == OP_SRCFPROCSEL_REG_STRING_REG) cache_count++;
+        if (opcode == OP_RESOLVEMETHOD_REG_REG_STRING ||
+            opcode == OP_RESOLVEFACTORY_REG_STRING_REG) cache_count++;
         if (operand_count >= mod->segment.inst_size - instruction_index) break;
         instruction_index += operand_count + 1u;
     }
@@ -917,8 +969,8 @@ static void build_module_dynamic_site_caches(module *mod) {
         size_t operand_count;
         opcode = (unsigned int)mod->segment.binary[instruction_index].instruction.opcode;
         operand_count = (size_t)mod->segment.binary[instruction_index].instruction.no_ops;
-        if (opcode == OP_SRCMETHODSEL_REG_REG_STRING ||
-            opcode == OP_SRCFPROCSEL_REG_STRING_REG) {
+        if (opcode == OP_RESOLVEMETHOD_REG_REG_STRING ||
+            opcode == OP_RESOLVEFACTORY_REG_STRING_REG) {
             mod->dynamic_site_cache_slots[instruction_index] = (uint32_t)cache_slot++;
         }
         if (operand_count >= mod->segment.inst_size - instruction_index) break;
@@ -1016,6 +1068,7 @@ void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
                             if (p_entry->start == SIZE_MAX ) { /* If not already linked up */
                                 p_entry->locals = p_entry_linked->locals;
                                 p_entry->start = p_entry_linked->start;
+                                p_entry->end = p_entry_linked->end;
                                 p_entry->binarySpace =
                                         p_entry_linked->binarySpace;
                                 p_entry->frame_free_list =
@@ -1137,7 +1190,9 @@ size_t rxvm_materialize_module_overlay(
     context->modules[n]->dynamic_site_cache_slots = 0;
     context->modules[n]->dynamic_site_caches = 0;
     context->modules[n]->dynamic_site_cache_count = 0u;
+    context->modules[n]->metadata_index = 0;
     build_module_runtime_procedures(context->modules[n]);
+    context->modules[n]->metadata_index = rxvm_meta_index_build(context->modules[n]);
     build_module_dynamic_site_caches(context->modules[n]);
     context->link_dirty = 1;
     context->interface_method_registry_dirty = 1;
@@ -2016,8 +2071,12 @@ static int autoload_artifact_seen(const rxvm_context *context,
 }
 
 static void remember_autoload_artifact(rxvm_context *context,
-                                       const char *artifact) {
+                                       const char *artifact,
+                                       size_t mod_begin,
+                                       size_t mod_end) {
     char **items;
+    size_t *begins;
+    size_t *ends;
     size_t capacity;
     size_t copy_size;
     char *copy;
@@ -2032,6 +2091,16 @@ static void remember_autoload_artifact(rxvm_context *context,
         if (!items) RX_PANIC_OOM("grow RXBIN autoload set",
                                  capacity * sizeof(*items), artifact);
         context->autoloaded_artifacts = items;
+        begins = (size_t *)realloc(context->autoloaded_mod_begin,
+                                   capacity * sizeof(*begins));
+        if (!begins) RX_PANIC_OOM("grow RXBIN autoload begin set",
+                                  capacity * sizeof(*begins), artifact);
+        context->autoloaded_mod_begin = begins;
+        ends = (size_t *)realloc(context->autoloaded_mod_end,
+                                 capacity * sizeof(*ends));
+        if (!ends) RX_PANIC_OOM("grow RXBIN autoload end set",
+                                capacity * sizeof(*ends), artifact);
+        context->autoloaded_mod_end = ends;
         context->autoloaded_artifact_capacity = capacity;
     }
     copy_size = strlen(artifact) + 1u;
@@ -2039,6 +2108,8 @@ static void remember_autoload_artifact(rxvm_context *context,
     if (!copy) RX_PANIC_OOM("copy RXBIN autoload stem",
                             copy_size, artifact);
     memcpy(copy, artifact, copy_size);
+    context->autoloaded_mod_begin[context->autoloaded_artifact_count] = mod_begin;
+    context->autoloaded_mod_end[context->autoloaded_artifact_count] = mod_end;
     context->autoloaded_artifacts[context->autoloaded_artifact_count++] = copy;
 }
 
@@ -2102,6 +2173,7 @@ int rxvm_resolve_autoload_dependencies(rxvm_context *context) {
                 }
                 if (module_symbol_unresolved(required_module, symbol) &&
                     !autoload_artifact_seen(context, artifact)) {
+                    size_t mod_begin = context->num_modules;
                     if (rxldmod(context, (char *)artifact) <= 0) {
                         fprintf(stderr,
                                 "ERROR: RXBIN autoload could not resolve %s for %s; searched for %s.rxbin in %s\n",
@@ -2109,7 +2181,8 @@ int rxvm_resolve_autoload_dependencies(rxvm_context *context) {
                                 context->location ? context->location : ".");
                         return -1;
                     }
-                    remember_autoload_artifact(context, artifact);
+                    remember_autoload_artifact(context, artifact,
+                                               mod_begin, context->num_modules);
                     loads++;
                 }
             }
@@ -2158,11 +2231,11 @@ int rxldmodm(rxvm_context *context, char *buffer_start, size_t buffer_length) {
                 }
                 break;
 
-            default: /* error */
+            default: /* error: report to the embedder, never terminate its process */
                 if (file_module_section) free_module(file_module_section);
                 fprintf(stderr, "ERROR: reading buffer\n");
                 rxbin_reader_close(&reader);
-                exit(-1);
+                return 0;
         }
     }
 

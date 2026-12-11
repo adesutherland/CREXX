@@ -1,0 +1,94 @@
+/* The project/body pair visits one child except at depth three, where
+ * the body visits both inputs. A leaf increments the same borrowed value.
+ * With leaf value 2, depth three returns 9 and each enclosing level adds 1. */
+.globals=1
+
+main() .locals=9
+    sigbr caught,"OUT_OF_RANGE"
+    sigcall on_external(),"POSIX_USR1"
+    numsci 12,1,1
+    load g0,1
+    setattrs g0,1
+    load r1,0
+    isetattr1 g0,1,r1
+    mkref r2,g0
+    linkref r3,r2
+    load r4,128
+repeat_helper:
+    call1 r8,acyclic(),r4
+    dec r4
+    bgt repeat_helper,r4,0
+    bne fail,r8,2
+    load r4,5
+    load r5,0
+    call3 r8,project(),r4,r3,r5
+    bne fail,r8,11
+    igetattr1 r7,1,g0
+    bne fail,r7,2
+    load r4,300
+    call3 r8,project(),r4,r3,r5
+    bne fail,r8,306
+    igetattr1 r7,1,g0
+    bne fail,r7,4
+    load r4,6
+    load r5,1
+    load r8,73
+    call3 r8,project(),r4,r3,r5
+    br fail
+caught:
+    bne fail,r8,73
+    igetattr1 r7,1,g0
+    bne fail,r7,5
+    igetattr1 r7,1,r3
+    bne fail,r7,5
+    getnumdgts r7
+    bne fail,r7,12
+    say "PASS: two PHI results, five borrowed updates and branch unwind"
+    ret 0
+fail:
+    say "FAIL: recursion results, alias or unwind"
+    ret 1
+
+acyclic() .locals=1
+    iadd r0,a1,1
+    ret r0
+
+project() .locals=2
+    numsci 18,1,1
+    beq leaf,a1,0
+    call3 r0,project_body(),a1,a2,a3
+    iadd r0,r0,1
+    ret r0
+leaf:
+    igetattr1 r0,1,a2
+    iadd r0,r0,1
+    isetattr1 a2,1,r0
+    bne leaf_result,a3,1
+    sgetattr1 r1,2,a2
+leaf_result:
+    load r0,1
+    call1 r0,acyclic(),r0
+    ret r0
+
+project_body() .locals=3
+    isub r0,a1,1
+    call3 r1,project(),r0,a2,a3
+    bne done,a1,3
+    call3 r2,project(),r0,a2,a3
+    iadd r1,r1,r2
+done:
+    ret r1
+
+on_external() .locals=2
+    igetattr1 r0,1,g0
+    bne wrong,r0,1
+    getnumdgts r0
+    bne wrong,r0,18
+    igetattr1 r1,3,a1
+    itos r1
+    sayx "External child origin="
+    say r1
+    ret 0
+wrong:
+    say "FAIL: external handler saw the wrong child state"
+    ret 0

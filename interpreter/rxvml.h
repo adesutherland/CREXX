@@ -342,7 +342,9 @@ void rxvml_set_context_say_exit_bytes(rxvml_context* ctx,
  * Existing SAY exits and explicit ADDRESS redirects take precedence. This
  * covers SAY and VM text stdout/stderr writes, not native panic diagnostics,
  * raw binary writes, child-process descriptors or stdin. NULL restores the
- * existing output routes. Call on the context's owning thread. */
+ * existing output routes. Call on the context's owning thread. Local-thread
+ * channel workers started from this context inherit its output writer and
+ * userdata, so hosts executing parallel local tasks must synchronize callbacks. */
 #define RXVML_OUTPUT_STDOUT 1
 #define RXVML_OUTPUT_STDERR 2
 typedef int (*rxvml_output_writer)(int stream, const char* bytes,

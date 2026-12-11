@@ -29,9 +29,10 @@ They are part of the current architecture, not a compatibility afterthought.
 
 ## Assembler
 
-`rxas` turns RXAS text into RXBIN bytecode. RXBIN is a record-stream format
-containing module records, a constant pool, instructions, and metadata. The
-Release 1 beta bytecode stream uses format version `006`.
+`rxas` turns RXAS 1.0 text into RXBIN 008 bytecode. An RXBIN 008 container
+starts with the `cReXx008` magic and has six sections for the module directory,
+instructions, constants, metadata, semantic graph facts, and semantic graph
+indexes.
 
 RXAS is useful both as compiler output and as a low-level language for runtime
 support. Inline assembler in Level B source is available for code that needs
@@ -53,8 +54,9 @@ and factories.
 on explicit registers rather than on an operand stack. Values carry runtime
 type information for integer, float, decimal, string, binary, and object data.
 
-The VM loader reads RXBIN records, links modules, exposes imported symbols, and
-builds the registries used for class/interface method and factory dispatch.
+The VM loader reads RXBIN containers, loads each module from its directory
+entry, resolves imports, and builds the registries used for class/interface
+method and factory dispatch.
 
 ## Libraries and Plugins
 

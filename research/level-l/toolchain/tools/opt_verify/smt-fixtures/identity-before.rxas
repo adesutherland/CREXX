@@ -1,0 +1,3 @@
+/* Independent multiply-by-one component witness. */
+imult r0,r1,1
+ret

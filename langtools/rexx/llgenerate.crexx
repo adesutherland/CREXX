@@ -28,7 +28,8 @@ import lllanguage
  * returned Level L output owns its bytes; failed requests expose no artifact.
  * format is crexx, rxas or graph. Limits are supplied explicitly by the host.
  * @param lexical Optional advisory owned capsule; omission avoids key/capsule work.
- * An empty supplied binary requests a cold capsule. Cache misses remain cold. */
+ * An empty supplied binary requests a cold capsule. Cache misses remain cold.
+ * @param workers 0 serial, or 1/2/4/8 actual lexer worker shards. */
 request: class
   _writer = .llir..writer
   _output = .llir..output
@@ -45,11 +46,17 @@ request: class
   _candidate = .binary
   _lexical = .binary
   _reused = .int
+  _workers = .int
+  _workersused = .int
   _lexcache = .lexicalcapsule
+  _recordmode = .string
+  _recordbundle = .binary
   *: factory
-    arg source = .binary, format = 'rxas', filename = '<source>', limits = .lllimits..policy(), rxl = 0, bytes = 67108864, ?lexical = .binary
+    arg source = .binary, format = 'rxas', filename = '<source>', limits = .lllimits..policy(), rxl = 0, bytes = 67108864, ?lexical = .binary, workers = 0, records = 'canonical'
     _source = source; _format = format; _filename = filename; _limits = limits; _rxl = rxl; _bytes = bytes; _ready = 0
     _lexicalenabled = ?lexical; _reused = 0
+    _workers = workers; _workersused = 0
+    _recordmode = records
     if ?lexical then _candidate = lexical
     return
   run: method = .void
@@ -59,6 +66,15 @@ request: class
     _writer = .llir..writer(bytes); _error = ''; _status = 0
     if format <> 'rxas' & format <> 'crexx' & format <> 'graph' then do
       call fail('LL_USAGE: unknown output format ' || format); _status = 2
+    end
+    else if (_recordmode == 'canonical' | _recordmode == 'compact') = 0 then do
+      call fail('LL_USAGE: record profile must be canonical or compact'); _status = 2
+    end
+    else if _recordmode == 'compact' & format == 'graph' then do
+      call fail('LL_USAGE: compact records require a generated language artifact'); _status = 2
+    end
+    else if _workers <> 0 & _workers <> 1 & _workers <> 2 & _workers <> 4 & _workers <> 8 then do
+      call fail('LL_USAGE: lexer workers must be 0, 1, 2, 4 or 8'); _status = 2
     end
     else _status = generate(source,format,filename,limits,rxl)
     if _error = '' then _error = _writer.error()
@@ -77,17 +93,26 @@ request: class
     end
     return
   status: method = .int
-    call run(); return _status
+    if _ready = 0 then call run()
+    return _status
   error: method = .string
-    call run(); return _error
+    if _ready = 0 then call run()
+    return _error
   output: method = .llir..output
-    call run(); return _output
+    if _ready = 0 then call run()
+    return _output
   /** Owned lexical construction only after successful opted-in generation. */
   lexical: method = .binary
-    call run(); return _lexical
+    if _ready = 0 then call run()
+    return _lexical
   /** A tentative hit is not observable if current admission/output fails. */
   reused: method = .int
-    call run(); return _reused
+    if _ready = 0 then call run()
+    return _reused
+  /** Actual cold-build shard count. Capsule hits and graph inspection use zero. */
+  workersused: method = .int
+    if _ready = 0 then call run()
+    return _workersused
   fail: method = .void
     arg message = .string
     if _error = '' then _error = message
@@ -104,10 +129,14 @@ request: class
       call fail(filename || ': ' || llsource..diagnostic(source,checked.offset(),'LL_SPECIFICATION',checked.error())); return 1
     end
     doc = .llfront..document(source as .string,0,limits,rxl)
-    if doc.run() <> 0 then do
-      if doc.run() = 4 then call fail(filename || ': ' || doc.error())
+    dstatus = doc.run()
+    if dstatus <> 0 then do
+      if dstatus = 4 then call fail(filename || ': ' || doc.error())
       else call fail(filename || ': LL_GRAMMAR: ' || doc.error())
       return 1
+    end
+    if _recordmode == 'compact' & (doc.root() = 0 | doc.backend() <> 'lr1' | doc.regiontoken() >= 0) then do
+      call fail('LL_RECORD_COMPACT: generated nonregional LR1 parser required'); return 1
     end
     if format = 'graph' then do
         inspected = doc.grammar()
@@ -120,8 +149,9 @@ request: class
     if doc.units() <> 'tokens' then do
       call fail('LL_BACKEND: generated DFA/LR requires parser input tokens'); return 1
     end
-    if doc.root() > 0 & wordpos(doc.backend(),'lr1 ll1 packrat earley pratt') = 0 then do
-      call fail('LL_BACKEND: unknown or unavailable backend ' || doc.backend() || '; available: lr1, ll1, packrat, earley, pratt'); return 1
+    bname = doc.backend()
+    if doc.root() > 0 & bname \== 'lr1' & bname \== 'll1' & bname \== 'packrat' & bname \== 'earley' & bname \== 'pratt' then do
+      call fail('LL_BACKEND: unknown or unavailable backend ' || bname || '; available: lr1, ll1, packrat, earley, pratt'); return 1
     end
     if doc.regiontoken() >= 0 & doc.backend() <> 'lr1' then do
       call fail('LL_REGION_CAPABILITY: the initial regional provider requires an LR(1) outer parser'); return 1
@@ -149,10 +179,11 @@ request: class
       dfa = _lexcache.machine(1); nfastates = _lexcache.nfa(1)
     end
     else do
-      lex = .llregular..builder(doc.lexgrammar(),doc.lexroots(),doc.lexkinds(),limits)
+      lex = .llregular..builder(doc.lexgrammar(),doc.lexroots(),doc.lexkinds(),limits,_workers)
       if lex.error() <> '' then do
         call fail(lex.error()); return 1
       end
+      _workersused = lex.workersused()
       dfa = lex.automaton(); nfastates = lex.nfastates()
       if <blen>(key) > 0 then do
         dfa = .llmunch..automaton.loaded(dfa.image())
@@ -210,10 +241,11 @@ request: class
       if hit then shieldmachine = _lexcache.machine(machineindex)
       else do
         roots = .int[]; kinds = .int[]; roots[1] = doc.commentroot(entry); kinds[1] = 1
-        shield = .llregular..builder(doc.lexgrammar(),roots,kinds,limits)
+        shield = .llregular..builder(doc.lexgrammar(),roots,kinds,limits,_workers)
         if shield.error() <> '' then do
           call fail(filename || ': ' || doc.commentlocation(entry) || ': outside pattern: ' || shield.error()); return 1
         end
+        if shield.workersused() > _workersused then _workersused = shield.workersused()
         shieldmachine = shield.automaton()
         if <blen>(key) > 0 then do
           shieldmachine = .llmunch..automaton.loaded(shieldmachine.image())
@@ -238,9 +270,9 @@ request: class
       else if doc.backend() = 'lr1' then packedprofile = 1
     end
     if packedprofile then do
-      prepared_image = definitionimage(reference doc,reference table,reference dfa,reference shields,reference policies)
+      prepared_image = definitionimage(reference doc,reference table,reference dfa,reference shields,reference policies,limits)
       if _error <> '' then return 1
-      extent = <blen>(prepared_image)
+      extent = <blen>(prepared_image) + <blen>(_recordbundle)
       /* Native B token lengths and RXAS text offsets are signed int fields.
        * Bound the hexadecimal literal before allocating its textual form. */
       if extent > (2147483647 - 64) <idiv> 2 then do
@@ -249,6 +281,9 @@ request: class
       if extent > _bytes <idiv> 2 then do
         call fail('LL_RESOURCE_LIMIT: prepared literal exceeds output.bytes budget'); return 1
       end
+    end
+    else if _recordmode == 'compact' then do
+      call fail('LL_RECORD_COMPACT: generated nonregional LR1 profile required'); return 1
     end
     if format = 'rxas' then do
       if packedprofile then call compiledassembly(reference doc,reference prepared_image)
@@ -289,7 +324,11 @@ request: class
     call line('language: procedure = .lllanguage..definition')
     if packedprofile then do
       call line("  constant FROZEN_LANGUAGE = '" || bin2x(prepared_image) || "'x as .binary")
-      call line('  return lllanguage..compiled(FROZEN_LANGUAGE)')
+      if _recordmode == 'compact' then do
+        call line("  constant FROZEN_RECORDS = '" || bin2x(_recordbundle) || "'x as .binary")
+        call line('  return lllanguage..compiledrecords(FROZEN_LANGUAGE,FROZEN_RECORDS)')
+      end
+      else call line('  return lllanguage..compiled(FROZEN_LANGUAGE)')
       call servicesource(doc)
       return 0
     end
@@ -365,8 +404,9 @@ request: class
    * Existing loaded APIs supply immutable DFA/LR owners; generated modules
    * bind the trusted result without replaying these construction steps. */
   definitionimage: method = .binary
-    arg doc_ref = reference .llfront..document, table_ref = reference .lllr..tables, dfa_ref = reference .llmunch..automaton, shields_ref = reference .binary[], policies_ref = reference .llcomments..rules
+    arg doc_ref = reference .llfront..document, table_ref = reference .lllr..tables, dfa_ref = reference .llmunch..automaton, shields_ref = reference .binary[], policies_ref = reference .llcomments..rules, limits = .lllimits..policy
     empty = .binary; i = .int; ok = .int
+    canonical = .binary; recordsource = .lllanguage..definition
     do
       doc = dereference doc_ref; dfa = dereference dfa_ref
       shields = dereference shields_ref; policies = dereference policies_ref
@@ -417,7 +457,13 @@ request: class
         end
       end
       /* Output text and logical prepared storage have different budget owners. */
-      return definition.frozenimage()
+      canonical = definition.frozenimage()
+      if _recordmode == 'compact' then do
+        if doc.backend() <> 'lr1' | doc.root() = 0 then do; call fail('LL_RECORD_COMPACT: generated LR1 parser required'); return empty; end
+        recordsource = lllanguage..compiled(canonical)
+        _recordbundle = recordsource.recordimage(reference canonical,1000000,67108864,limits)
+      end
+      return canonical
     on signal as problem
       call fail(problem.message())
       return empty
@@ -441,12 +487,19 @@ request: class
     doc = dereference doc_ref; image = dereference image_ref
     call assemblyclasses(doc_ref)
     call line('.globals=0')
-    call line('language() .locals=8 .expose=' || doc.module() || '.language')
+    if _recordmode == 'compact' then call line('language() .locals=10 .expose=' || doc.module() || '.language')
+    else call line('language() .locals=8 .expose=' || doc.module() || '.language')
     call line('  .meta ' || asmquote(doc.module() || '.language') || '="b" ".lllanguage..definition" language() ""')
     call asmload(7,'0x' || bin2x(image),256)
-    call asmcall(4,'lllanguage.compiled',1)
+    if _recordmode == 'compact' then do
+      call asmload(8,'0x' || bin2x(_recordbundle),256)
+      call asmload(9,'67108864',256)
+      call asmcall(4,'lllanguage.compiledrecords',3)
+    end
+    else call asmcall(4,'lllanguage.compiled',1)
     call line('  ret r4')
-    call asmimport('lllanguage.compiled')
+    if _recordmode == 'compact' then call asmimport('lllanguage.compiledrecords')
+    else call asmimport('lllanguage.compiled')
     call serviceassembly(doc)
     return
   quoted: method = .string
@@ -496,8 +549,8 @@ request: class
     call asmload(7,asmquote(graph.profile()),768)
     call asmcall(1,'llcore.grammar.§factory',1)
     do i = 1 to graph.size()
-      call line('  settp r1,256')
-      call line('  swap r7,r1')
+      call line('  link r7,r1')
+      call line('  setflags r7,256')
       op = graph.op(i)
       if op = 13 then do
         call asmload(8,'0x' || bin2x(graph.text(i)),256)
@@ -520,28 +573,28 @@ request: class
         call asmload(12,graph.line(i) as .string)
         call asmcall(0,'llcore.grammar.add',6)
       end
-      call line('  swap r1,r7')
+      call line('  unlink r7')
     end
     if doc.root() > 0 & doc.backend() = 'lr1' then do
-      call line('  settp r1,256')
-      call line('  swap r7,r1')
+      call line('  link r7,r1')
+      call line('  setflags r7,256')
       call asmload(8,doc.root() as .string)
       call asmload(9,'0x' || bin2x(table.image()),256)
       call asmload(10,asmquote(graph.signature() || '|root=' || doc.root()),768)
       call asmcall(2,'lllr.tables.§factory.loaded',4)
-      call line('  swap r1,r7')
+      call line('  unlink r7')
     end
     if doc.backend() = 'pratt' | doc.regiontoken() >= 0 then call asmoperators(doc)
     call asmload(7,'0x' || bin2x(dfa.image()),256)
     call asmcall(3,'llmunch.automaton.§factory.loaded',1)
-    call line('  settp r3,256')
-    call line('  swap r7,r3')
+    call line('  link r7,r3')
+    call line('  setflags r7,256')
     if doc.root() > 0 & doc.backend() = 'lr1' then do
-      call line('  settp r2,256')
-      call line('  swap r8,r2')
+      call line('  link r8,r2')
+      call line('  setflags r8,256')
       if doc.regiontoken() >= 0 then do
-        call line('  settp r5,256')
-        call line('  swap r9,r5')
+        call line('  link r9,r5')
+        call line('  setflags r9,256')
         call asmload(10,doc.regiontoken() as .string)
         call asmload(11,doc.regionopen() as .string)
         call asmload(12,doc.regionclose() as .string)
@@ -549,7 +602,7 @@ request: class
         call asmload(14,asmquote(doc.commentopen()),768)
         call asmload(15,asmquote(doc.commentclose()),768)
         call asmcall(4,'lllanguage.definition.§factory.regional',9)
-        call line('  swap r5,r9')
+        call line('  unlink r9')
       end
       else do
         call asmload(9,asmquote(doc.encoding()),768)
@@ -557,28 +610,28 @@ request: class
         call asmload(11,asmquote(doc.commentclose()),768)
         call asmcall(4,'lllanguage.definition.§factory',5)
       end
-      call line('  swap r2,r8')
+      call line('  unlink r8')
     end
     else if doc.root() > 0 & doc.backend() = 'pratt' then do
-      call line('  settp r5,256')
-      call line('  swap r8,r5')
+      call line('  link r8,r5')
+      call line('  setflags r8,256')
       call asmload(9,asmquote(doc.operatorname()),768)
       call asmload(10,asmquote(doc.encoding()),768)
       call asmload(11,asmquote(doc.commentopen()),768)
       call asmload(12,asmquote(doc.commentclose()),768)
       call asmcall(4,'lllanguage.definition.§factory.operatorform',6)
-      call line('  swap r5,r8')
+      call line('  unlink r8')
     end
     else if doc.root() > 0 then do
-      call line('  settp r1,256')
-      call line('  swap r8,r1')
+      call line('  link r8,r1')
+      call line('  setflags r8,256')
       call asmload(9,doc.root() as .string)
       call asmload(10,asmquote(doc.backend()),768)
       call asmload(11,asmquote(doc.encoding()),768)
       call asmload(12,asmquote(doc.commentopen()),768)
       call asmload(13,asmquote(doc.commentclose()),768)
       call asmcall(4,'lllanguage.definition.§factory.interpreted',7)
-      call line('  swap r1,r8')
+      call line('  unlink r8')
     end
     else do
       call asmload(8,asmquote(doc.encoding()),768)
@@ -586,11 +639,11 @@ request: class
       call asmload(10,asmquote(doc.commentclose()),768)
       call asmcall(4,'lllanguage.definition.§factory.scanner',4)
     end
-    call line('  swap r3,r7')
+    call line('  unlink r7')
     call asmcall(5,'llcomments.rules.§factory',0)
     do entry = 1 to policies.size()
-      call line('  settp r5,256')
-      call line('  swap r7,r5')
+      call line('  link r7,r5')
+      call line('  setflags r7,256')
       call asmload(8,asmquote(policies.name(entry)),768)
       call asmload(9,asmquote(policies.form(entry)),768)
       call asmload(10,asmquote(policies.opening(entry) as .string),768)
@@ -599,85 +652,85 @@ request: class
       call asmload(13,policies.line(entry) as .string)
       call asmload(14,policies.byte(entry) as .string)
       call asmcall(0,'llcomments.rules.add',8)
-      call line('  swap r5,r7')
+      call line('  unlink r7')
       if policies.custom(entry) then do
         call asmload(7,'0x' || bin2x(shields[entry]),256)
         call asmcall(3,'llmunch.automaton.§factory.loaded',1)
-        call line('  settp r5,256')
-        call line('  swap r7,r5')
+        call line('  link r7,r5')
+        call line('  setflags r7,256')
         call asmload(8,entry as .string)
-        call line('  settp r3,256')
-        call line('  swap r9,r3')
+        call line('  link r9,r3')
+        call line('  setflags r9,256')
         call asmcall(0,'llcomments.rules.shielding',3)
-        call line('  swap r5,r7')
-        call line('  swap r3,r9')
+        call line('  unlink r7')
+        call line('  unlink r9')
       end
     end
-    call line('  settp r4,256')
-    call line('  swap r7,r4')
-    call line('  settp r5,256')
-    call line('  swap r8,r5')
+    call line('  link r7,r4')
+    call line('  setflags r7,256')
+    call line('  link r8,r5')
+    call line('  setflags r8,256')
     call asmcall(0,'lllanguage.definition.usecomments',2)
-    call line('  swap r4,r7')
-    call line('  swap r5,r8')
-    call line('  settp r4,256')
-    call line('  swap r7,r4')
+    call line('  unlink r7')
+    call line('  unlink r8')
+    call line('  link r7,r4')
+    call line('  setflags r7,256')
     call asmload(8,asmquote(doc.malformed()),768)
     call asmload(9,asmquote(doc.unmatched()),768)
     call asmload(10,doc.eof() as .string)
     call asmcall(0,'lllanguage.definition.lexical',4)
-    call line('  swap r4,r7')
-    call line('  settp r4,256')
-    call line('  swap r7,r4')
+    call line('  unlink r7')
+    call line('  link r7,r4')
+    call line('  setflags r7,256')
     call asmload(8,asmquote(llproperties..version()),768)
     call asmcall(0,'lllanguage.definition.unicode',2)
-    call line('  swap r4,r7')
+    call line('  unlink r7')
     if doc.sync() >= 0 then do
-      call line('  settp r4,256')
-      call line('  swap r7,r4')
+      call line('  link r7,r4')
+      call line('  setflags r7,256')
       call asmload(8,doc.sync() as .string)
       call asmcall(0,'lllanguage.definition.recovery',2)
-      call line('  swap r4,r7')
+      call line('  unlink r7')
     end
     schema = doc.schema()
     do item = 1 to schema.size()
-      call line('  settp r4,256')
-      call line('  swap r7,r4')
+      call line('  link r7,r4')
+      call line('  setflags r7,256')
       call asmload(8,asmquote(schema.name(item)),768)
       call asmload(9,schema.kind(item) as .string)
       call asmload(10,schema.arity(item) as .string)
       call asmcall(0,'lllanguage.definition.keep',4)
-      call line('  swap r4,r7')
+      call line('  unlink r7')
     end
     astschema = doc.astschema()
     do item = 1 to astschema.size()
-      call line('  settp r4,256')
-      call line('  swap r7,r4')
+      call line('  link r7,r4')
+      call line('  setflags r7,256')
       call asmload(8,asmquote(astschema.rule(item)),768)
       call asmload(9,asmquote(astschema.kind(item)),768)
       call asmcall(0,'lllanguage.definition.astmap',3)
-      call line('  swap r4,r7')
+      call line('  unlink r7')
     end
     do item = 1 to astschema.fields()
-      call line('  settp r4,256')
-      call line('  swap r7,r4')
+      call line('  link r7,r4')
+      call line('  setflags r7,256')
       call asmload(8,asmquote(astschema.rule(astschema.owner(item))),768)
       call asmload(9,asmquote(astschema.name(item)),768)
       call asmload(10,asmquote(astschema.source(item)),768)
       call asmload(11,asmquote(astschema.mode(item)),768)
       call asmload(12,asmquote(astschema.card(item)),768)
       call asmcall(0,'lllanguage.definition.astfield',6)
-      call line('  swap r4,r7')
+      call line('  unlink r7')
     end
     do d = 1 to doc.declarations()
       name = doc.declarationname(d); type = doc.declarationtype(d)
       if type = 'token' then do
-        call line('  settp r4,256')
-        call line('  swap r7,r4')
+        call line('  link r7,r4')
+        call line('  setflags r7,256')
         call asmload(8,graph.left(doc.declarationhandle(d)) as .string)
         call asmload(9,asmquote(name),768)
         call asmcall(0,'lllanguage.definition.token',3)
-        call line('  swap r4,r7')
+        call line('  unlink r7')
       end
       else if type = 'tokenstage' then do
         stage = doc.stage(name)
@@ -685,8 +738,8 @@ request: class
         call asmload(8,'2147483647')
         call asmcall(5,'llstage.rules.§factory',2)
         do rule = 1 to stage.count()
-          call line('  settp r5,256')
-          call line('  swap r7,r5')
+          call line('  link r7,r5')
+          call line('  setflags r7,256')
           call asmload(8,asmquote(stage.label(rule)),768)
           call asmload(9,stage.field(rule,'state') as .string)
           call asmload(10,stage.field(rule,'first') as .string)
@@ -697,26 +750,26 @@ request: class
           call asmload(15,stage.emit(rule) as .string)
           call asmload(16,stage.next(rule) as .string)
           call asmcall(0,'llstage.rules.add',10)
-          call line('  swap r5,r7')
+          call line('  unlink r7')
         end
-        call line('  settp r4,256')
-        call line('  swap r7,r4')
-        call line('  settp r5,256')
-        call line('  swap r8,r5')
+        call line('  link r7,r4')
+        call line('  setflags r7,256')
+        call line('  link r8,r5')
+        call line('  setflags r8,256')
         call asmcall(0,'lllanguage.definition.addstage',2)
-        call line('  swap r4,r7')
-        call line('  swap r5,r8')
+        call line('  unlink r7')
+        call line('  unlink r8')
       end
       else if type = 'diagnostic' & doc.diagnosticrule(d) > 0 then do
         rule = doc.diagnosticrule(d)
-        call line('  settp r4,256')
-        call line('  swap r7,r4')
+        call line('  link r7,r4')
+        call line('  setflags r7,256')
         call asmload(8,asmquote(name),768)
         call asmload(9,asmquote(graph.label(rule)),768)
         call asmload(10,asmquote(doc.diagnostictext(d)),768)
         call asmload(11,'0x' || bin2x(contextmask(doc,table,rule)),256)
         call asmcall(0,'lllanguage.definition.diagnostic',5)
-        call line('  swap r4,r7')
+        call line('  unlink r7')
       end
     end
     call line('  ret r4')
@@ -764,22 +817,22 @@ request: class
     call asmcall(5,'llpratt.operators.§factory',4)
     do symbol = 0 to 255
       if ops.power(symbol) > 0 then do
-        call line('  settp r5,256')
-        call line('  swap r7,r5')
+        call line('  link r7,r5')
+        call line('  setflags r7,256')
         call asmload(8,symbol as .string)
         call asmload(9,ops.power(symbol) as .string)
         call asmload(10,ops.right(symbol) as .string)
         call asmload(11,asmquote(ops.name(symbol)),768)
         call asmcall(0,'llpratt.operators.infix',5)
-        call line('  swap r5,r7')
+        call line('  unlink r7')
       end
       if ops.prefixpower(symbol) > 0 then do
-        call line('  settp r5,256')
-        call line('  swap r7,r5')
+        call line('  link r7,r5')
+        call line('  setflags r7,256')
         call asmload(8,symbol as .string)
         call asmload(9,asmquote(ops.prefixname(symbol)),768)
         call asmcall(0,'llpratt.operators.prefix',3)
-        call line('  swap r5,r7')
+        call line('  unlink r7')
       end
     end
     return
@@ -792,7 +845,7 @@ request: class
     call line('  load r' || slot || ',' || literal)
     /* Every occupied argument is provided, including optional integer values.
      * Leaving REGTP_VAL unset silently substitutes the callee's default. */
-    call line('  settp r' || slot || ',' || typebits)
+    call line('  setflags r' || slot || ',' || typebits)
     return
   asmcall: method = .void
     arg result = .int, symbol = .string, count = .int
@@ -801,17 +854,32 @@ request: class
     return
   asmquote: method = .string
     arg text = .string
+    /* Fast path: printable ASCII without backslash or double-quote needs no escaping. */
+    raw = text as .binary; rawlen = <blen>(raw); i = .int; ch = .int
+    needs_escape = 0; has_ctrl = 0
+    do i = 0 to rawlen - 1
+      ch = <at..u8>(i) raw
+      if ch < 32 | ch = 34 | ch = 92 | ch = 127 then do
+        needs_escape = 1
+        if (ch < 32 & ch <> 9 & ch <> 10 & ch <> 13) | ch = 127 then do
+          has_ctrl = 1; leave
+        end
+      end
+    end
+    if needs_escape = 0 then return '"' || text || '"'
     /* RXAS uses C-style escapes. Escape backslashes before quotes. */
     escaped = changestr('\',text,'\\')
     escaped = changestr('"',escaped,'\"')
     escaped = changestr('0a'x,escaped,'\n')
     escaped = changestr('0d'x,escaped,'\r')
     escaped = changestr('09'x,escaped,'\t')
-    do control = 0 to 31
-      if control = 9 | control = 10 | control = 13 then iterate
-      escaped = changestr(d2c(control),escaped,'\x' || right(d2x(control),2,'0'))
+    if has_ctrl then do
+      do control = 0 to 31
+        if control = 9 | control = 10 | control = 13 then iterate
+        escaped = changestr(d2c(control),escaped,'\x' || right(d2x(control),2,'0'))
+      end
+      escaped = changestr('7F'x,escaped,'\x7F')
     end
-    escaped = changestr('7F'x,escaped,'\x7F')
     return '"' || escaped || '"'
 
   /** Small typed facades; all lifecycle and algorithms live in the common runtime. */
@@ -896,16 +964,16 @@ request: class
         call asmdefault(2,full)
         call asmcall(1,'llannotation.contract.§factory',0)
         do p = 1 to shape.size()
-          call line('  link r5,r1'); call line('  settp r5,256'); call line('  swap r7,r5')
+          call line('  link r7,r1'); call line('  setflags r7,256')
           call asmload(8,asmquote(shape.name(p)),768)
           call asmload(9,asmquote(shape.type(p)),768)
           call asmload(10,asmquote(shape.defaultvalue(p)),768)
           call asmcall(0,'llannotation.contract.add',4)
-          call line('  swap r5,r7'); call line('  unlink r5')
+          call line('  unlink r7')
         end
-        call line('  copy r7,a1'); call line('  settp r7,256')
-        call line('  copy r8,r1'); call line('  settp r8,256')
-        call line('  icopy r9,a2'); call line('  settp r9,256')
+        call line('  copy r7,a1'); call line('  setflags r7,256')
+        call line('  copy r8,r1'); call line('  setflags r8,256')
+        call line('  icopy r9,a2'); call line('  setflags r9,256')
         call asmcall(2,'llannotation.store.§factory',3)
         call asmwrap(full,2)
         call asmheader(full || '.§factory.frozen','.' || lower(doc.module()) || '..' || name,'data=.llannotation..store')
@@ -913,48 +981,49 @@ request: class
         call line('  copy r2,a1')
         call asmwrap(full,2)
         call asmheader(full || '.finish','.' || lower(doc.module()) || '..' || name,'')
-        call line('  linkattr1 r5,a1,1'); call line('  settp r5,256'); call line('  swap r7,r5')
+        call line('  attrlink r7,a1,1'); call line('  setflags r7,256')
         call asmcall(2,'llannotation.store.finish',1)
-        call line('  swap r5,r7'); call line('  unlink r5')
+        call line('  unlink r7')
         call asmwrap(full,2)
         call asmheader(full || '.at','.' || lower(doc.module()) || '..' || name || '_entry','node=.llast..node')
-        call line('  linkattr1 r3,a1,1'); call line('  mkref r7,r3'); call line('  unlink r3'); call line('  settp r7,256')
-        call line('  copy r8,a2'); call line('  settp r8,256')
+        call line('  attrlink r3,a1,1'); call line('  refmake r7,r3'); call line('  unlink r3'); call line('  setflags r7,256')
+        call line('  copy r8,a2'); call line('  setflags r8,256')
         call asmcall(2,'llannotation.entry.§factory',2)
         call asmwrap(full || '_entry',2)
         call asmheader(full || '_entry.§factory','.' || lower(doc.module()) || '..' || name || '_entry','data=reference .llannotation..store,node=.llast..node')
-        call line('  copy r7,a1'); call line('  settp r7,256')
-        call line('  copy r8,a2'); call line('  settp r8,256')
+        call line('  copy r7,a1'); call line('  setflags r7,256')
+        call line('  copy r8,a2'); call line('  setflags r8,256')
         call asmcall(2,'llannotation.entry.§factory',2)
         call asmwrap(full || '_entry',2)
         do operation = 1 to 2
-          member = word('error size',operation); resulttype = word('.string .int',operation)
+          if operation = 1 then do; member = 'error'; resulttype = '.string'; end
+          else do; member = 'size'; resulttype = '.int'; end
           call asmheader(full || '.' || member,resulttype,'')
-          call line('  linkattr1 r5,a1,1'); call line('  settp r5,256'); call line('  swap r7,r5')
+          call line('  attrlink r7,a1,1'); call line('  setflags r7,256')
           call asmcall(0,'llannotation.store.' || member,1)
-          call line('  swap r5,r7'); call line('  unlink r5'); call line('  ret r0')
+          call line('  unlink r7'); call line('  ret r0')
         end
         do p = 1 to shape.size()
           call asmheader(full || '.set' || shape.name(p),'.int','node=.llast..node,value=' || shape.type(p))
-          call line('  linkattr1 r5,a1,1'); call line('  settp r5,256'); call line('  swap r7,r5')
-          call line('  copy r8,a2'); call line('  settp r8,256')
+          call line('  attrlink r7,a1,1'); call line('  setflags r7,256')
+          call line('  copy r8,a2'); call line('  setflags r8,256')
           call asmload(9,p as .string)
           call asmload(10,asmquote(shape.type(p)),768)
           if shape.type(p) = '.int' then do
             call line('  icopy r11,a3'); call line('  itos r11')
           end
           else call line('  scopy r11,a3')
-          call line('  settp r11,768')
+          call line('  setflags r11,768')
           call asmcall(0,'llannotation.store.put',5)
-          call line('  swap r5,r7'); call line('  unlink r5'); call line('  ret r0')
+          call line('  unlink r7'); call line('  ret r0')
           do operation = 1 to 2
-            member = word('get has',operation); resulttype = '.int'
-            if operation = 1 then resulttype = shape.type(p)
+            if operation = 1 then do; member = 'get'; resulttype = shape.type(p); end
+            else do; member = 'has'; resulttype = '.int'; end
             call asmheader(full || '_entry.' || member || shape.name(p),resulttype,'')
-            call line('  linkattr1 r5,a1,1'); call line('  settp r5,256'); call line('  swap r7,r5')
+            call line('  attrlink r7,a1,1'); call line('  setflags r7,256')
             call asmload(8,p as .string)
             call asmcall(0,'llannotation.entry.' || member,2)
-            call line('  swap r5,r7'); call line('  unlink r5')
+            call line('  unlink r7')
             if member = 'get' & resulttype = '.int' then call line('  stoi r0')
             call line('  ret r0')
           end
@@ -966,24 +1035,33 @@ request: class
         call asmdefault(2,full)
         call asmcall(1,'llflow.mapping.§factory',0)
         do m = 1 to flow.size()
-          call line('  link r5,r1'); call line('  settp r5,256'); call line('  swap r7,r5')
+          call line('  link r7,r1'); call line('  setflags r7,256')
           call asmload(8,asmquote(flow.kind(m)),768)
           call asmload(9,asmquote(flow.op(m)),768)
           call asmload(10,asmquote(flow.fields(m)),768)
           call asmcall(0,'llflow.mapping.add',4)
-          call line('  swap r5,r7'); call line('  unlink r5')
+          call line('  unlink r7')
         end
-        call line('  copy r7,a1'); call line('  settp r7,256')
-        call line('  copy r8,r1'); call line('  settp r8,256')
-        call line('  icopy r9,a2'); call line('  settp r9,256')
+        call line('  copy r7,a1'); call line('  setflags r7,256')
+        call line('  copy r8,r1'); call line('  setflags r8,256')
+        call line('  icopy r9,a2'); call line('  setflags r9,256')
         call asmcall(0,'llflow.graph.§factory',3)
         call line('  ret r0')
       end
     end
-    symbols = 'llannotation.contract.§factory llannotation.contract.add llannotation.store.§factory llannotation.store.finish llannotation.store.put llannotation.store.error llannotation.store.size llannotation.entry.§factory llannotation.entry.get llannotation.entry.has llflow.mapping.§factory llflow.mapping.add llflow.graph.§factory'
-    do i = 1 to words(symbols)
-      call asmimport(word(symbols,i))
-    end
+    call asmimport('llannotation.contract.§factory')
+    call asmimport('llannotation.contract.add')
+    call asmimport('llannotation.store.§factory')
+    call asmimport('llannotation.store.finish')
+    call asmimport('llannotation.store.put')
+    call asmimport('llannotation.store.error')
+    call asmimport('llannotation.store.size')
+    call asmimport('llannotation.entry.§factory')
+    call asmimport('llannotation.entry.get')
+    call asmimport('llannotation.entry.has')
+    call asmimport('llflow.mapping.§factory')
+    call asmimport('llflow.mapping.add')
+    call asmimport('llflow.graph.§factory')
     return
   asmclass: method = .void
     arg full = .string, member = .string, type = .string
@@ -997,14 +1075,14 @@ request: class
     return
   asmwrap: method = .void
     arg full = .string, data = .int
-    call line('  setattrs r3,2'); call line('  setobjtype r3,' || asmquote(full))
-    call line('  linkattr1 r4,r3,1'); call line('  copy r4,r' || data); call line('  unlink r4')
+    call line('  setattrs r3,2'); call line('  objtype r3,' || asmquote(full))
+    call line('  attrlink r4,r3,1'); call line('  copy r4,r' || data); call line('  unlink r4')
     call line('  ret r3')
     return
   asmdefault: method = .void
     arg argument = .int, label = .string
     label = 'provided.' || label
-    call line('  brtpandt ' || label || ',a' || argument || ',256')
+    call line('  brflags ' || label || ',a' || argument || ',256')
     call line('  load a' || argument || ',1000000')
     call line(label || ':')
     return

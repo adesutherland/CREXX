@@ -1,0 +1,26 @@
+/* A resumed packed read must observe replacement of the live scanner receiver. */
+options levelb
+import llmunch
+import llcore
+
+main: procedure = .int expose owner scanner events
+  dfa = .llmunch..automaton(2,1)
+  ok = dfa.mapping(97,0); ok = dfa.transition(1,0,2); ok = dfa.accepting(2,5)
+  image = dfa.image()
+  /* Keep the first transition and omit the second state row. */
+  owner = .llmunch..automaton.compiled(reference image,0,<blen>(image) - 4)
+  scanner = .llmunch..scanner.borrowed(reference owner,'aa' as .binary,'munch')
+  events = 0
+  assembler sigcalla resume_read(),"OUT_OF_RANGE"
+  status = scanner.run()
+  result = scanner.tokens()
+  if events <> 2 | status <> 3 | scanner.offset() <> 0 | scanner.steps() <> 1 then return 1
+  if result.size() <> 1 | result.symbol(0) <> 5 | result.finish(1) <> 1 then return 1
+  if scanner.error() <> 'token span outside source or empty' then return 1
+  say 'munch-resume_failures=0'
+  return 0
+
+resume_read: procedure = .string expose owner scanner events
+  events = events + 1
+  if events = 1 then scanner = .llmunch..scanner.borrowed(reference owner,'a' as .binary,'munch')
+  return '__rxsignal_skip'

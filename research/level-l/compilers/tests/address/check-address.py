@@ -16,7 +16,7 @@ import tempfile
 
 
 def called(text, symbol):
-    return list(re.finditer(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+([^,\n]+),§?' +
+    return list(re.finditer(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+([^,\n]+),§?' +
                            re.escape(symbol) + r'\(\)(?:,|\s*$)', text, re.M | re.I))
 
 
@@ -80,7 +80,7 @@ def operand_exit_bypass(body, source, prefix):
     branch = re.search(r'^\s*brt\s+([^,\s]+),' + re.escape(query[1].strip()) +
                        r'\s*\n\s*br\s+([^\s]+)\s*$', after, re.M)
     assert branch, 'operand query controls explicit true/false continuations'
-    assert not re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s', after[:branch.start()], re.M), 'no helper between operand query and branch'
+    assert not re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s', after[:branch.start()], re.M), 'no helper between operand query and branch'
     blocks = {}
     labels = list(re.finditer(r'^(llb\d+):\s*$', body, re.M))
     for index, label in enumerate(labels):

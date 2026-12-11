@@ -1,0 +1,1017 @@
+/*
+ * cREXX License (MIT)
+ *
+ * PoC-3 (RXI1-STEP03) Metadata Completeness, Matched Release rxvm & Standalone
+ * rxforge -O2 Execution Benchmarks (RXI1-AC04, 28 vs 32 Cap, POSTPERF-05
+ * Richards & CD Non-Regression Controls), and Release Build-Cost Scaling vs
+ * Comparable Native C Denominator (RXI1-AC05).
+ */
+options levelb
+import rxfnsb
+import llrxi1capsule
+import llrxi1splice
+
+main: procedure = .int
+  arg argv = .string[]
+  mode = .string; kernel_only = .int
+  if argv[0] < 2 then return usage()
+  mode = argv[1]
+  if mode == '--prep-bench' then do
+    if argv[0] < 4 then return usage()
+    return prep_benchmarks(argv[2], argv[3], argv[4])
+  end
+  if mode == '--run-bench' then do
+    if argv[0] < 5 then return usage()
+    return run_benchmarks(argv[2], argv[3], argv[4] as .int, argv[5] as .int)
+  end
+  if mode == '--gen-scale' then do
+    return gen_scale_ladders(argv[2])
+  end
+  if mode == '--run-scale' then do
+    if argv[0] < 3 then return usage()
+    kernel_only = 0
+    if argv[0] >= 4 then do
+      if argv[4] == '--kernel-only' then kernel_only = 1
+    end
+    return run_scale_cost(argv[2], argv[3], kernel_only)
+  end
+  return usage()
+
+usage: procedure = .int
+  say 'Usage:'
+  say '  rxi1_poc3 --prep-bench <build_dir> <scratch_dir> <stdlib_manifest>'
+  say '  rxi1_poc3 --run-bench  <build_dir> <scratch_dir> <richards_reps> <cd_aircraft>'
+  say '  rxi1_poc3 --gen-scale  <scratch_dir>'
+  say '  rxi1_poc3 --run-scale  <build_dir> <scratch_dir> [--kernel-only]'
+  return 2
+
+/** Binary-squaring IEEE-754 log2(x) accurate to ~1e-12 without external math plugins. */
+log2_float: procedure = .float
+  arg x = .float
+  res = .float; frac = .float; bit = .int
+  if x <= 0.0 then return 0.0
+  res = 0.0
+  do while x >= 2.0
+    x = x / 2.0
+    res = res + 1.0
+  end
+  do while x < 1.0
+    x = x * 2.0
+    res = res - 1.0
+  end
+  frac = 0.5
+  do bit = 1 to 40
+    x = x * x
+    if x >= 2.0 then do
+      x = x / 2.0
+      res = res + frac
+    end
+    frac = frac * 0.5
+  end
+  return res
+
+/** Format a floating-point value to 4 decimal places. */
+fmt_f4: procedure = .string
+  arg v = .float
+  neg = .string; ftmp = .float; fone = .float; scaled = .int; whole = .int; rem = .int; rstr = .string
+  neg = ''
+  if v < 0.0 then do; neg = '-'; v = -v; end
+  ftmp = (v * 10000.0) + 0.5
+  fone = 1.0
+  assembler fidiv ftmp,ftmp,fone
+  scaled = ftmp as .int
+  whole = scaled <idiv> 10000
+  rem = scaled <mod> 10000
+  rstr = rem as .string
+  do while length(rstr) < 4
+    rstr = '0' || rstr
+  end
+  return neg || (whole as .string) || '.' || rstr
+
+/** Format a floating-point value to 2 decimal places. */
+fmt_f2: procedure = .string
+  arg v = .float
+  neg = .string; ftmp = .float; fone = .float; scaled = .int; whole = .int; rem = .int; rstr = .string
+  neg = ''
+  if v < 0.0 then do; neg = '-'; v = -v; end
+  ftmp = (v * 100.0) + 0.5
+  fone = 1.0
+  assembler fidiv ftmp,ftmp,fone
+  scaled = ftmp as .int
+  whole = scaled <idiv> 100
+  rem = scaled <mod> 100
+  rstr = rem as .string
+  do while length(rstr) < 2
+    rstr = '0' || rstr
+  end
+  return neg || (whole as .string) || '.' || rstr
+
+/** Format microseconds as milliseconds with 2 decimal places. */
+fmt_ms: procedure = .string
+  arg us = .int
+  return fmt_f2((us as .float) / 1000.0)
+
+/** Capacity-managed O(N) text builder for RXAS generation. */
+sb_append: procedure = .int
+  arg expose buf = .binary, cur_len = .int, text = .string
+  chunk = .binary; add_len = .int; needed = .int; cap = .int; new_cap = .int
+  chunk = text as .binary
+  add_len = <blen>(chunk)
+  if add_len = 0 then return cur_len
+  needed = cur_len + add_len
+  cap = <blen>(buf)
+  if needed > cap then do
+    new_cap = cap
+    if new_cap < 256 then new_cap = 256
+    do while new_cap < needed
+      new_cap = new_cap * 2
+    end
+    assembler bresize buf,new_cap
+  end
+  assembler bupdate buf,cur_len,chunk
+  return needed
+
+/** Count occurrences of needle in text. */
+count_substr: procedure = .int
+  arg needle = .string, hay = .string
+  cnt = .int; p = .int; step = .int
+  cnt = 0
+  step = length(needle)
+  if step <= 0 then return 0
+  p = pos(needle, hay, 1)
+  do while p > 0
+    cnt = cnt + 1
+    p = pos(needle, hay, p + step)
+  end
+  return cnt
+
+/** Split LF/CRLF-delimited text file into non-empty lines. */
+read_lines_file: procedure = .int
+  arg path = .string, expose out_lines = .string[]
+  raw = .binary; n = .int; i = .int; start_i = .int; c = .int; seg_len = .int; cnt = .int
+  raw = readbinary(path)
+  n = <blen>(raw)
+  cnt = 0
+  start_i = 0
+  do i = 0 to n - 1
+    c = <at..u8>(i) raw
+    if c = 10 then do
+      seg_len = i - start_i
+      if seg_len > 0 then do
+        if (<at..u8>(start_i + seg_len - 1) raw) = 13 then seg_len = seg_len - 1
+      end
+      if seg_len > 0 then do
+        cnt = cnt + 1
+        out_lines[cnt] = (<at..binary>(start_i, seg_len) raw) as .string
+      end
+      start_i = i + 1
+    end
+  end
+  if start_i < n then do
+    seg_len = n - start_i
+    if (<at..u8>(start_i + seg_len - 1) raw) = 13 then seg_len = seg_len - 1
+    if seg_len > 0 then do
+      cnt = cnt + 1
+      out_lines[cnt] = (<at..binary>(start_i, seg_len) raw) as .string
+    end
+  end
+  return cnt
+
+/** Load standard 4-module corpus capsules (length, c2d, pos, StringArrayList) at cap_insns. */
+load_core_capsules: procedure = .int
+  arg sp_ref = reference .llrxi1splice..service, build_dir = .string, cap_insns = .int
+  sp = .llrxi1splice..service; svc = .llrxi1capsule..service
+  mres = .llrxi1capsule..module_result; cnt = .int
+  sp = dereference sp_ref
+  svc = sp.capsule_service()
+  cnt = 0
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/length.rxbin'), cap_insns)
+  cnt = cnt + sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/c2d.rxbin'), cap_insns)
+  cnt = cnt + sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/pos.rxbin'), cap_insns)
+  cnt = cnt + sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/classlib/members/StringArrayList/StringArrayList.rxbin'), cap_insns)
+  cnt = cnt + sp.register_module_result(mres)
+  return cnt
+
+/** 1. Prepare All Spliced RXAS Artifacts & Verify Metadata Completeness (META_PROVIDER + RXG8 gkind=12). */
+prep_benchmarks: procedure = .int
+  arg build_dir = .string, scratch_dir = .string, manifest_path = .string
+  sp = .llrxi1splice..service; svc = .llrxi1capsule..service
+  mres = .llrxi1capsule..module_result; sres = .llrxi1splice..splice_result
+  pstat = .llrxi1splice..proc_splice_stats
+  rxas_txt = .string; paths = .string[]; m_cnt = .int; idx = .int
+  tot_procs = .int; tot_elig = .int; prov_cnt = .int; failures = .int
+
+  failures = 0
+  say '=== PoC-3 (RXI1-STEP03) Part 1 & Part 2 Preparation: Metadata Completeness & Splicing ==='
+
+  /* 1A. META_PROVIDER (.provider required + .provider.optional) */
+  sp = .llrxi1splice..service()
+  svc = sp.capsule_service()
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/length.rxbin'), 28)
+  call sp.register_module_result(mres)
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/meta_optional_provider_off.rxbin'), 96)
+  rxas_txt = sres.rxas_text()
+  if sres.error() \== '' | pos('.meta "ext.req_fn"=".provider" "rxfloat"', rxas_txt) = 0 | pos('.meta "ext.opt_fn"=".provider.optional" "rxstats"', rxas_txt) = 0 then do
+    say 'FAIL [META_PROVIDER check]: missing .provider / .provider.optional directives in spliced RXAS!'
+    say rxas_txt
+    failures = failures + 1
+  end
+  else do
+    call writebinary(scratch_dir || '/meta_optional_provider_on.rxas', rxas_txt as .binary)
+    say 'PASS [META_PROVIDER rec_kind=20]: preserved both .provider ("rxfloat") and .provider.optional ("rxstats")!'
+  end
+
+  /* 1B. RXG8 gkind=12 resolvefactory (default * and named ..from_tag across modified & unmodified procs) */
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/meta_factory_provider_off.rxbin'), 96)
+  rxas_txt = sres.rxas_text()
+  if sres.error() \== '' | sres.total_accepted_sites() < 1 | pos('factory#', rxas_txt) <> 0 | pos('resolvefactory ', rxas_txt) = 0 | pos('rxsig1|meta_factory_provider.poc3_widget|', rxas_txt) = 0 | pos('rxsig1|meta_factory_provider.poc3_widget..from_tag|', rxas_txt) = 0 then do
+    say 'FAIL [RXG8 gkind=12 resolvefactory]: failed exact factory descriptor reconstruction!'
+    say rxas_txt
+    failures = failures + 1
+  end
+  else do
+    call writebinary(scratch_dir || '/meta_factory_provider_on.rxas', rxas_txt as .binary)
+    say 'PASS [RXG8 gkind=12 resolvefactory]: reconstructed default (*) & named (..from_tag) factory descriptors (accepted=' || sres.total_accepted_sites() || ', unmod_ticks=' || sres.unmodified_cleanup_ticks() || ')!'
+  end
+
+  /* 2A. Workload A (bench_bifs_oop, cap=28 -> all 11 cross-module BIF+OOP sites spliced, 0 calls left!) */
+  sp = .llrxi1splice..service()
+  call load_core_capsules(reference sp, build_dir, 28)
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/bench_bifs_oop_off.rxbin'), 256)
+  rxas_txt = sres.rxas_text()
+  if sres.error() \== '' | sres.total_accepted_sites() <> 11 | pos('   call', rxas_txt) <> 0 then do
+    say 'FAIL [Workload A bench_bifs_oop]: err=' || sres.error() || ' accepted=' || sres.total_accepted_sites()
+    failures = failures + 1
+  end
+  else do
+    pstat = sres.find_proc('main')
+    call writebinary(scratch_dir || '/bench_bifs_oop_on.rxas', rxas_txt as .binary)
+    say 'PASS [Workload A bench_bifs_oop@28]: accepted=11/11 (0 calls left) insns=' || pstat.orig_insns() || '->' || pstat.final_insns() || ' locals=' || pstat.orig_locals() || '->' || pstat.final_locals() || ' demoted=' || pstat.demoted_attrlinks() || ' folded=' || pstat.folded_branches() || ' fwd=' || pstat.forwarded_copies() || ' dead=' || pstat.elided_dead_writes()
+  end
+
+  /* 2B-1. Workload B at cap=28 (length + §factory + add x3 inlined; indexof & arrayinsert retained!) */
+  sp = .llrxi1splice..service()
+  svc = sp.capsule_service()
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/length.rxbin'), 28)
+  call sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/arrayinsert.rxbin'), 28)
+  call sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/classlib/members/StringArrayList/StringArrayList.rxbin'), 28)
+  call sp.register_module_result(mres)
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/bench_cap28_vs_32_off.rxbin'), 256)
+  rxas_txt = sres.rxas_text()
+  if sres.error() \== '' | sres.total_accepted_sites() <> 5 | count_substr('   call', rxas_txt) <> 2 then do
+    say 'FAIL [Workload B cap=28]: expected accepted=5 and 2 retained hot-loop calls, got acc=' || sres.total_accepted_sites() || ' calls=' || count_substr('   call', rxas_txt)
+    failures = failures + 1
+  end
+  else do
+    pstat = sres.find_proc('main')
+    call writebinary(scratch_dir || '/bench_cap28_vs_32_cap28.rxas', rxas_txt as .binary)
+    say 'PASS [Workload B bench_cap28_vs_32@28]: accepted=5/7 (indexof & arrayinsert retained > 28 ops) insns=' || pstat.orig_insns() || '->' || pstat.final_insns() || ' locals=' || pstat.orig_locals() || '->' || pstat.final_locals()
+  end
+
+  /* 2B-2. Workload B at cap=32 (length + §factory + add x3 + indexof + arrayinsert ALL inlined, 0 calls left!) */
+  sp = .llrxi1splice..service()
+  svc = sp.capsule_service()
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/length.rxbin'), 32)
+  call sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/arrayinsert.rxbin'), 32)
+  call sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/classlib/members/StringArrayList/StringArrayList.rxbin'), 32)
+  call sp.register_module_result(mres)
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/bench_cap28_vs_32_off.rxbin'), 256)
+  rxas_txt = sres.rxas_text()
+  if sres.error() \== '' | sres.total_accepted_sites() <> 7 | pos('   call', rxas_txt) <> 0 then do
+    say 'FAIL [Workload B cap=32]: expected accepted=7 and 0 remaining calls, got acc=' || sres.total_accepted_sites() || ' err=' || sres.error()
+    failures = failures + 1
+  end
+  else do
+    pstat = sres.find_proc('main')
+    call writebinary(scratch_dir || '/bench_cap28_vs_32_cap32.rxas', rxas_txt as .binary)
+    say 'PASS [Workload B bench_cap28_vs_32@32]: accepted=7/7 (0 calls left; indexof 29 ops & arrayinsert 31 ops inlined!) insns=' || pstat.orig_insns() || '->' || pstat.final_insns() || ' locals=' || pstat.orig_locals() || '->' || pstat.final_locals() || ' demoted=' || pstat.demoted_attrlinks() || ' folded=' || pstat.folded_branches() || ' fwd=' || pstat.forwarded_copies() || ' dead=' || pstat.elided_dead_writes()
+  end
+
+  /* 2C & 2D. Full Stdlib Capsule Registry (144 rxfnsb + 53 classlib = 197 single-module .rxbins) -> Richards & CD */
+  sp = .llrxi1splice..service()
+  svc = sp.capsule_service()
+  m_cnt = read_lines_file(manifest_path, paths)
+  tot_procs = 0; tot_elig = 0
+  do idx = 1 to m_cnt
+    mres = svc.analyze_rxbin(readbinary(paths[idx]), 28)
+    if mres.error() \== '' then do
+      say 'FAIL [stdlib capsule ' || paths[idx] || ']: ' || mres.error()
+      failures = failures + 1
+    end
+    else do
+      tot_procs = tot_procs + mres.proc_count()
+      tot_elig = tot_elig + sp.register_module_result(mres)
+    end
+  end
+  say 'PASS [Full Release Stdlib RXI1 Seal]: modules=' || m_cnt || ' total_procs=' || tot_procs || ' registered_capsules@28=' || tot_elig
+
+  /* Control C: awfy_richards */
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/richards_off.rxbin'), 256)
+  if sres.error() \== '' | sres.unmodified_cleanup_ticks() <> 0 then do
+    say 'FAIL [Control C awfy_richards splice]: ' || sres.error()
+    failures = failures + 1
+  end
+  else do
+    call writebinary(scratch_dir || '/richards_on.rxas', (sres.rxas_text()) as .binary)
+    say 'PASS [Control C awfy_richards splice]: procs=' || sres.proc_count() || ' accepted_sites=' || sres.total_accepted_sites() || ' unmod_cleanup_ticks=' || sres.unmodified_cleanup_ticks()
+  end
+
+  /* Control D: awfy_cd (must preserve all 3 "rxfloat" META_PROVIDER directives!) */
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/cd_off.rxbin'), 256)
+  rxas_txt = sres.rxas_text()
+  prov_cnt = count_substr('=".provider" "rxfloat"', rxas_txt)
+  if sres.error() \== '' | prov_cnt <> 3 | sres.unmodified_cleanup_ticks() <> 0 then do
+    say 'FAIL [Control D awfy_cd splice]: err=' || sres.error() || ' rxfloat_providers=' || prov_cnt || ' (expected 3!)'
+    failures = failures + 1
+  end
+  else do
+    call writebinary(scratch_dir || '/cd_on.rxas', rxas_txt as .binary)
+    say 'PASS [Control D awfy_cd splice]: procs=' || sres.proc_count() || ' accepted_sites=' || sres.total_accepted_sites() || ' rxfloat_providers=' || prov_cnt || '/3 unmod_cleanup_ticks=' || sres.unmodified_cleanup_ticks()
+  end
+
+  if failures > 0 then return 1
+  return 0
+
+/** Execute a command argv once, capture concatenated stdout, verify rc == 0, and return elapsed microseconds. */
+exec_timed_us: procedure = .int
+  arg cmd_ref = reference .string[], expose joined_out = .string, label = .string
+  cmd = .string[]; out = .string[]; err = .string[]
+  t0 = .int; dt = .int; i = .int
+  cmd = dereference cmd_ref
+  t0 = time('us')
+  address crexx "run :cmd[]" output out error err
+  dt = time('us') - t0
+  if dt < 1 then dt = 1
+  if rc <> 0 then do
+    say 'FAIL [' || label || ']: command exited with rc=' || rc
+    do i = 1 to err[0]
+      say '  stderr: ' || err[i]
+    end
+    joined_out = '__EXEC_ERROR__'
+    return -1
+  end
+  joined_out = ''
+  do i = 1 to out[0]
+    if i > 1 then joined_out = joined_out || ' | '
+    joined_out = joined_out || out[i]
+  end
+  return dt
+
+/** In-place insertion sort of 1-based .int[] of length n. */
+sort_ints: procedure = .void
+  arg expose arr = .int[], n = .int
+  i = .int; j = .int; key = .int
+  do i = 2 to n
+    key = arr[i]
+    j = i - 1
+    do while j >= 1
+      if arr[j] <= key then leave
+      arr[j + 1] = arr[j]
+      j = j - 1
+    end
+    arr[j + 1] = key
+  end
+  return
+
+/** Run 1 warmup pair + 7 timed interleaved (off, on) pairs (alternating order), verify exact stdout & required substring. */
+bench_interleaved_pair: procedure = .int
+  arg title = .string, engine = .string, off_ref = reference .string[], on_ref = reference .string[], req_substr = .string
+  off_cmd = .string[]; on_cmd = .string[]
+  t_off = .int[]; t_on = .int[]
+  out_off = .string; out_on = .string
+  p = .int; us_a = .int; us_b = .int; sum_off = .int; sum_on = .int
+  med_off = .int; med_on = .int; mean_off = .float; mean_on = .float; sp_med = .float; sp_mean = .float
+  off_cmd = dereference off_ref
+  on_cmd = dereference on_ref
+
+  /* 1 Warmup pair */
+  us_a = exec_timed_us(reference off_cmd, out_off, title || ' warmup off')
+  us_b = exec_timed_us(reference on_cmd, out_on, title || ' warmup on')
+  if us_a < 0 | us_b < 0 then return 1
+  if out_off \== out_on then do
+    say 'FAIL [' || title || ' ' || engine || ']: stdout mismatch!'
+    say '  OFF: ' || out_off
+    say '  ON : ' || out_on
+    return 1
+  end
+  if req_substr \== '' & pos(req_substr, out_on) = 0 then do
+    say 'FAIL [' || title || ' ' || engine || ']: expected "' || req_substr || '" in output: ' || out_on
+    return 1
+  end
+
+  /* 7 Timed interleaved pairs (alternating off->on and on->off to cancel drift) */
+  sum_off = 0; sum_on = 0
+  do p = 1 to 7
+    if (p <mod> 2) = 1 then do
+      us_a = exec_timed_us(reference off_cmd, out_off, title || ' off #' || p)
+      us_b = exec_timed_us(reference on_cmd, out_on, title || ' on #' || p)
+    end
+    else do
+      us_b = exec_timed_us(reference on_cmd, out_on, title || ' on #' || p)
+      us_a = exec_timed_us(reference off_cmd, out_off, title || ' off #' || p)
+    end
+    if us_a < 0 | us_b < 0 | out_off \== out_on then return 1
+    t_off[p] = us_a
+    t_on[p] = us_b
+    sum_off = sum_off + us_a
+    sum_on = sum_on + us_b
+  end
+
+  call sort_ints(t_off, 7)
+  call sort_ints(t_on, 7)
+  med_off = t_off[4]
+  med_on = t_on[4]
+  mean_off = (sum_off as .float) / 7.0
+  mean_on = (sum_on as .float) / 7.0
+  sp_med = (med_off as .float) / (med_on as .float)
+  sp_mean = mean_off / mean_on
+
+  say left(title, 28) || ' | ' || left(engine, 11) || ' | ' || right(fmt_ms(med_off), 9) || ' | ' || right(fmt_ms(med_on), 9) || ' | ' || right(fmt_f2(mean_off / 1000.0), 9) || ' | ' || right(fmt_f2(mean_on / 1000.0), 9) || ' | ' || right(fmt_ms(t_off[1]) || '-' || fmt_ms(t_off[7]), 15) || ' | ' || right(fmt_ms(t_on[1]) || '-' || fmt_ms(t_on[7]), 15) || ' | ' || right(fmt_f4(sp_med) || 'x', 9) || ' | ' || right(fmt_f4(sp_mean) || 'x', 9)
+  return 0
+
+/** Run 1 warmup triplet + 7 timed interleaved (off, cap28, cap32) triplets for Workload B. */
+bench_interleaved_triplet: procedure = .int
+  arg engine = .string, off_ref = reference .string[], c28_ref = reference .string[], c32_ref = reference .string[], req_substr = .string
+  off_cmd = .string[]; c28_cmd = .string[]; c32_cmd = .string[]
+  t_off = .int[]; t_28 = .int[]; t_32 = .int[]
+  o_off = .string; o_28 = .string; o_32 = .string
+  p = .int; u0 = .int; u28 = .int; u32 = .int; s0 = .int; s28 = .int; s32 = .int
+  sp28 = .float; sp32 = .float; sp32_vs_28 = .float
+  off_cmd = dereference off_ref
+  c28_cmd = dereference c28_ref
+  c32_cmd = dereference c32_ref
+
+  u0 = exec_timed_us(reference off_cmd, o_off, 'cap warmup off')
+  u28 = exec_timed_us(reference c28_cmd, o_28, 'cap warmup 28')
+  u32 = exec_timed_us(reference c32_cmd, o_32, 'cap warmup 32')
+  if u0 < 0 | u28 < 0 | u32 < 0 then return 1
+  if o_off \== o_28 | o_off \== o_32 | pos(req_substr, o_32) = 0 then do
+    say 'FAIL [Workload B ' || engine || ']: output mismatch across off/cap28/cap32!'
+    say '  off  : ' || o_off
+    say '  cap28: ' || o_28
+    say '  cap32: ' || o_32
+    return 1
+  end
+
+  s0 = 0; s28 = 0; s32 = 0
+  do p = 1 to 7
+    if (p <mod> 2) = 1 then do
+      u0 = exec_timed_us(reference off_cmd, o_off, 'cap off #' || p)
+      u28 = exec_timed_us(reference c28_cmd, o_28, 'cap 28 #' || p)
+      u32 = exec_timed_us(reference c32_cmd, o_32, 'cap 32 #' || p)
+    end
+    else do
+      u32 = exec_timed_us(reference c32_cmd, o_32, 'cap 32 #' || p)
+      u28 = exec_timed_us(reference c28_cmd, o_28, 'cap 28 #' || p)
+      u0 = exec_timed_us(reference off_cmd, o_off, 'cap off #' || p)
+    end
+    if u0 < 0 | u28 < 0 | u32 < 0 | o_off \== o_28 | o_off \== o_32 then return 1
+    t_off[p] = u0; t_28[p] = u28; t_32[p] = u32
+    s0 = s0 + u0; s28 = s28 + u28; s32 = s32 + u32
+  end
+
+  call sort_ints(t_off, 7)
+  call sort_ints(t_28, 7)
+  call sort_ints(t_32, 7)
+  sp28 = (t_off[4] as .float) / (t_28[4] as .float)
+  sp32 = (t_off[4] as .float) / (t_32[4] as .float)
+  sp32_vs_28 = (t_28[4] as .float) / (t_32[4] as .float)
+
+  say left(engine, 12) || ' | ' || right(fmt_ms(t_off[4]), 8) || ' (' || right(fmt_ms(t_off[1]) || '-' || fmt_ms(t_off[7]), 15) || ') | ' || right(fmt_ms(t_28[4]), 8) || ' (' || right(fmt_ms(t_28[1]) || '-' || fmt_ms(t_28[7]), 15) || ') | ' || right(fmt_ms(t_32[4]), 8) || ' (' || right(fmt_ms(t_32[1]) || '-' || fmt_ms(t_32[7]), 15) || ') | ' || right(fmt_f4(sp28) || 'x', 9) || ' | ' || right(fmt_f4(sp32) || 'x', 9) || ' | ' || right(fmt_f4(sp32_vs_28) || 'x', 10)
+  return 0
+
+/** 2. Run Matched Release rxvm & Standalone rxforge -O2 Execution Benchmarks (RXI1-AC04 & POSTPERF-05). */
+run_benchmarks: procedure = .int
+  arg build_dir = .string, scratch_dir = .string, richards_reps = .int, cd_aircraft = .int
+  rxvm_bin = .string; sal_bin = .string; len_bin = .string; c2d_bin = .string; pos_bin = .string; ins_bin = .string
+  cmd_off = .string[]; cmd_on = .string[]; cmd_28 = .string[]; cmd_32 = .string[]
+  out_a = .string; out_b = .string; exp_cd = .string; failures = .int
+
+  rxvm_bin = build_dir || '/bin/rxvm'
+  sal_bin = build_dir || '/lib/classlib/members/StringArrayList/StringArrayList.rxbin'
+  len_bin = build_dir || '/lib/rxfnsb/rexx/length.rxbin'
+  c2d_bin = build_dir || '/lib/rxfnsb/rexx/c2d.rxbin'
+  pos_bin = build_dir || '/lib/rxfnsb/rexx/pos.rxbin'
+  ins_bin = build_dir || '/lib/rxfnsb/rexx/arrayinsert.rxbin'
+  failures = 0
+
+  /* First verify metadata completeness fixture (resolvefactory default + named) on BOTH rxvm and rxforge -O2! */
+  cmd_off = .string[]; cmd_off[1] = rxvm_bin; cmd_off[2] = scratch_dir || '/meta_factory_provider_off.rxbin'
+  cmd_on = .string[]; cmd_on[1] = rxvm_bin; cmd_on[2] = scratch_dir || '/meta_factory_provider_on.rxbin'
+  if exec_timed_us(reference cmd_off, out_a, 'meta_factory rxvm off') < 0 | exec_timed_us(reference cmd_on, out_b, 'meta_factory rxvm on') < 0 | out_a \== 'META_FACTORY|named(def(alpha):10)|named(bravo)' | out_a \== out_b then do
+    say 'FAIL [meta_factory_provider rxvm]: off=' || out_a || ' on=' || out_b
+    failures = failures + 1
+  end
+  cmd_off = .string[]; cmd_off[1] = scratch_dir || '/meta_factory_forge_off'
+  cmd_on = .string[]; cmd_on[1] = scratch_dir || '/meta_factory_forge_on'
+  if exec_timed_us(reference cmd_off, out_a, 'meta_factory forge off') < 0 | exec_timed_us(reference cmd_on, out_b, 'meta_factory forge on') < 0 | out_a \== 'META_FACTORY|named(def(alpha):10)|named(bravo)' | out_a \== out_b then do
+    say 'FAIL [meta_factory_provider rxforge]: off=' || out_a || ' on=' || out_b
+    failures = failures + 1
+  end
+  say 'PASS [Metadata Execution Check]: meta_factory_provider off === on === "META_FACTORY|named(def(alpha):10)|named(bravo)" on BOTH rxvm & rxforge -O2!'
+
+  say ''
+  say '=== PoC-3 (RXI1-AC04 & POSTPERF-05) Paired Interleaved Execution Benchmarks (1 Warmup + 7 Timed Pairs) ==='
+  say left('Workload', 28) || ' | ' || left('Engine', 11) || ' | ' || right('OffMed ms', 9) || ' | ' || right('OnMed ms', 9) || ' | ' || right('OffAvg ms', 9) || ' | ' || right('OnAvg ms', 9) || ' | ' || right('Off Min-Max', 15) || ' | ' || right('On Min-Max', 15) || ' | ' || right('MedSpdup', 9) || ' | ' || right('AvgSpdup', 9)
+  say copies('-', 150)
+
+  /* Workload A: bench_bifs_oop (400,000 inner iters, checksum=43200000) */
+  cmd_off = .string[]
+  cmd_off[1] = rxvm_bin
+  cmd_off[2] = scratch_dir || '/bench_bifs_oop_off.rxbin'
+  cmd_off[3] = sal_bin
+  cmd_off[4] = len_bin
+  cmd_off[5] = c2d_bin
+  cmd_off[6] = pos_bin
+  cmd_on = .string[]
+  cmd_on[1] = rxvm_bin
+  cmd_on[2] = scratch_dir || '/bench_bifs_oop_on.rxbin'
+  failures = failures + bench_interleaved_pair('A: BIF+StringArrayList@28', 'rxvm', reference cmd_off, reference cmd_on, 'BENCH_BIFS_OOP|iters=400000|checksum=43200000')
+
+  cmd_off = .string[]; cmd_off[1] = scratch_dir || '/bench_bifs_oop_forge_off'
+  cmd_on = .string[]; cmd_on[1] = scratch_dir || '/bench_bifs_oop_forge_on'
+  failures = failures + bench_interleaved_pair('A: BIF+StringArrayList@28', 'rxforge -O2', reference cmd_off, reference cmd_on, 'BENCH_BIFS_OOP|iters=400000|checksum=43200000')
+
+  /* Control C: POSTPERF-05 awfy_richards (reported individually on rxvm & rxforge -O2) */
+  cmd_off = .string[]
+  cmd_off[1] = rxvm_bin; cmd_off[2] = scratch_dir || '/richards_off.rxbin'; cmd_off[3] = '-a'; cmd_off[4] = richards_reps as .string
+  cmd_on = .string[]
+  cmd_on[1] = rxvm_bin; cmd_on[2] = scratch_dir || '/richards_on.rxbin'; cmd_on[3] = '-a'; cmd_on[4] = richards_reps as .string
+  failures = failures + bench_interleaved_pair('C: AWFY Richards(' || richards_reps || ')', 'rxvm', reference cmd_off, reference cmd_on, 'queue_packets=23246 holds=9297 | PASS: AWFY Richards')
+
+  cmd_off = .string[]
+  cmd_off[1] = scratch_dir || '/richards_forge_off'; cmd_off[2] = richards_reps as .string
+  cmd_on = .string[]
+  cmd_on[1] = scratch_dir || '/richards_forge_on'; cmd_on[2] = richards_reps as .string
+  failures = failures + bench_interleaved_pair('C: AWFY Richards(' || richards_reps || ')', 'rxforge -O2', reference cmd_off, reference cmd_on, 'queue_packets=23246 holds=9297 | PASS: AWFY Richards')
+
+  /* Control D: POSTPERF-05 awfy_cd (reported individually on rxvm & rxforge -O2, auto-discovered rxfloat!) */
+  exp_cd = 'PASS: AWFY CD'
+  if cd_aircraft = 10 then exp_cd = 'collisions=390 adaptation=indexed-red-black-tree-native-math | PASS: AWFY CD'
+  else if cd_aircraft = 100 then exp_cd = 'collisions=4305 adaptation=indexed-red-black-tree-native-math | PASS: AWFY CD'
+
+  cmd_off = .string[]
+  cmd_off[1] = rxvm_bin; cmd_off[2] = scratch_dir || '/cd_off.rxbin'; cmd_off[3] = '-a'; cmd_off[4] = cd_aircraft as .string
+  cmd_on = .string[]
+  cmd_on[1] = rxvm_bin; cmd_on[2] = scratch_dir || '/cd_on.rxbin'; cmd_on[3] = '-a'; cmd_on[4] = cd_aircraft as .string
+  failures = failures + bench_interleaved_pair('D: AWFY CD(' || cd_aircraft || ')', 'rxvm', reference cmd_off, reference cmd_on, exp_cd)
+
+  cmd_off = .string[]
+  cmd_off[1] = scratch_dir || '/cd_forge_off'; cmd_off[2] = cd_aircraft as .string
+  cmd_on = .string[]
+  cmd_on[1] = scratch_dir || '/cd_forge_on'; cmd_on[2] = cd_aircraft as .string
+  failures = failures + bench_interleaved_pair('D: AWFY CD(' || cd_aircraft || ')', 'rxforge -O2', reference cmd_off, reference cmd_on, exp_cd)
+  say copies('-', 146)
+
+  /* Workload B: 28 vs 32 Cap Comparison (indexof 29 ops + arrayinsert 31 ops + length 3 ops) */
+  say ''
+  say '=== PoC-3 Workload B: 28 vs 32 Instruction-Cap Comparison (500,000 iters, 1 Warmup + 7 Interleaved Triplets) ==='
+  say left('Engine', 12) || ' | ' || right('Off Med (Min-Max) ms', 26) || ' | ' || right('Cap28 Med (Min-Max) ms', 26) || ' | ' || right('Cap32 Med (Min-Max) ms', 26) || ' | ' || right('28 vs Off', 9) || ' | ' || right('32 vs Off', 9) || ' | ' || right('32 vs 28', 10)
+  say copies('-', 137)
+
+  cmd_off = .string[]
+  cmd_off[1] = rxvm_bin; cmd_off[2] = scratch_dir || '/bench_cap28_vs_32_off.rxbin'; cmd_off[3] = sal_bin; cmd_off[4] = ins_bin; cmd_off[5] = len_bin
+  cmd_28 = .string[]
+  cmd_28[1] = rxvm_bin; cmd_28[2] = scratch_dir || '/bench_cap28_vs_32_cap28.rxbin'; cmd_28[3] = sal_bin; cmd_28[4] = ins_bin
+  cmd_32 = .string[]
+  cmd_32[1] = rxvm_bin; cmd_32[2] = scratch_dir || '/bench_cap28_vs_32_cap32.rxbin'
+  failures = failures + bench_interleaved_triplet('rxvm', reference cmd_off, reference cmd_28, reference cmd_32, 'BENCH_CAP28_VS_32|iters=500000|checksum=5000000')
+
+  cmd_off = .string[]; cmd_off[1] = scratch_dir || '/bench_cap_forge_off'
+  cmd_28 = .string[]; cmd_28[1] = scratch_dir || '/bench_cap_forge_28'
+  cmd_32 = .string[]; cmd_32[1] = scratch_dir || '/bench_cap_forge_32'
+  failures = failures + bench_interleaved_triplet('rxforge -O2', reference cmd_off, reference cmd_28, reference cmd_32, 'BENCH_CAP28_VS_32|iters=500000|checksum=5000000')
+  say copies('-', 128)
+
+  if failures > 0 then do
+    say 'PoC-3 EXECUTION BENCHMARK SUITE FAILED (' || failures || ' failures)'
+    return 1
+  end
+  say 'ALL PoC-3 (RXI1-AC04 & POSTPERF-05) EXECUTION & NON-REGRESSION CHECKS PASSED!'
+  return 0
+
+/** 3A. Generate Both scale_splice_N.rxas (for llrxi1splice) AND Matched Pre-Expanded scale_expanded_N.rxas (for C rxas -O1). */
+gen_scale_ladders: procedure = .int
+  arg scratch_dir = .string
+  sizes = .int[]; idx = .int; n = .int; blocks = .int; b = .int
+  buf = .binary; len = .int; ebuf = .binary; elen = .int; nl = .string; out_b = .binary
+  t_cur = .int; t0 = .string; t1 = .string; t2 = .string
+  nl = d2c(10)
+  sizes[1] = 64; sizes[2] = 128; sizes[3] = 256; sizes[4] = 512; sizes[5] = 1024
+
+  do idx = 1 to 5
+    n = sizes[idx]
+    blocks = n <idiv> 8
+    len = 0
+    elen = 0
+
+    /* Shared unmodified_ctrl() procedure (32 instructions, 0 inline calls -> verifies unmodified_cleanup_ticks == 0!) */
+    len = sb_append(buf, len, '.globals=0' || nl || nl)
+    len = sb_append(buf, len, 'unmodified_ctrl() .locals=4' || nl)
+    len = sb_append(buf, len, '   numsci 18,1,1' || nl)
+    len = sb_append(buf, len, '   load r0,1' || nl)
+
+    elen = sb_append(ebuf, elen, '.globals=0' || nl || nl)
+    elen = sb_append(ebuf, elen, 'unmodified_ctrl() .locals=4' || nl)
+    elen = sb_append(ebuf, elen, '   numsci 18,1,1' || nl)
+    elen = sb_append(ebuf, elen, '   load r0,1' || nl)
+
+    do b = 1 to 29
+      len = sb_append(buf, len, '   iadd r0,r0,1' || nl)
+      elen = sb_append(ebuf, elen, '   iadd r0,r0,1' || nl)
+    end
+    len = sb_append(buf, len, '   ret r0' || nl || nl)
+    elen = sb_append(ebuf, elen, '   ret r0' || nl || nl)
+
+    /* Caller header (expanded version allocates distinct per-site temporaries r8.. matching raw pre-cleanup expansion). */
+    t_cur = 8 + (blocks + 2) * 3
+    len = sb_append(buf, len, 'scaled_caller() .locals=8' || nl)
+    len = sb_append(buf, len, '   numsci 18,1,1' || nl)
+    len = sb_append(buf, len, '   call r0,data.stringarraylist.§factory()' || nl)
+    len = sb_append(buf, len, '   load r1,"needle"' || nl)
+    len = sb_append(buf, len, '   load r2,"haystack needle"' || nl)
+    len = sb_append(buf, len, '   load r3,"A"' || nl)
+    len = sb_append(buf, len, '   load r4,0' || nl)
+
+    elen = sb_append(ebuf, elen, 'scaled_caller() .locals=' || t_cur || nl)
+    elen = sb_append(ebuf, elen, '   numsci 18,1,1' || nl)
+    /* Pre-expanded StringArrayList.§factory() -> r0 */
+    elen = sb_append(ebuf, elen, '   null r8' || nl)
+    elen = sb_append(ebuf, elen, '   setattrs r8,3' || nl)
+    elen = sb_append(ebuf, elen, '   attrseti r8,1,0' || nl)
+    elen = sb_append(ebuf, elen, '   copy r0,r8' || nl)
+    elen = sb_append(ebuf, elen, '   load r1,"needle"' || nl)
+    elen = sb_append(ebuf, elen, '   load r2,"haystack needle"' || nl)
+    elen = sb_append(ebuf, elen, '   load r3,"A"' || nl)
+    elen = sb_append(ebuf, elen, '   load r4,0' || nl)
+
+    t_cur = 9
+    do b = 1 to blocks - 1
+      t0 = 'r' || t_cur; t1 = 'r' || (t_cur + 1); t2 = 'r' || (t_cur + 2)
+      t_cur = t_cur + 3
+      if (b <mod> 4) = 1 then do
+        len = sb_append(buf, len, '   call1 r6,rxfnsb.length(),r2' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,r6' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+
+        elen = sb_append(ebuf, elen, '   load ' || t0 || ',0' || nl)
+        elen = sb_append(ebuf, elen, '   strlen ' || t0 || ',r2' || nl)
+        elen = sb_append(ebuf, elen, '   copy r6,' || t0 || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,r6' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+      end
+      else if (b <mod> 4) = 2 then do
+        len = sb_append(buf, len, '   null r5' || nl)
+        len = sb_append(buf, len, '   call3 r6,rxfnsb.pos(),r1,r2,r5' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,r6' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+
+        elen = sb_append(ebuf, elen, '   null r5' || nl)
+        elen = sb_append(ebuf, elen, '   brflags pos_arg_' || b || ',r5,256' || nl)
+        elen = sb_append(ebuf, elen, '   load r5,1' || nl)
+        elen = sb_append(ebuf, elen, '   br pos_chk_' || b || nl)
+        elen = sb_append(ebuf, elen, 'pos_arg_' || b || ':' || nl)
+        elen = sb_append(ebuf, elen, '   ilt ' || t0 || ',r5,1' || nl)
+        elen = sb_append(ebuf, elen, '   brf pos_chk_' || b || ',' || t0 || nl)
+        elen = sb_append(ebuf, elen, '   signal "INVALID_ARGUMENTS","POS start must be positive"' || nl)
+        elen = sb_append(ebuf, elen, 'pos_chk_' || b || ':' || nl)
+        elen = sb_append(ebuf, elen, '   seq ' || t0 || ',r1,""' || nl)
+        elen = sb_append(ebuf, elen, '   brt pos_z_' || b || ',' || t0 || nl)
+        elen = sb_append(ebuf, elen, '   seq ' || t0 || ',r2,""' || nl)
+        elen = sb_append(ebuf, elen, '   brf pos_go_' || b || ',' || t0 || nl)
+        elen = sb_append(ebuf, elen, 'pos_z_' || b || ':' || nl)
+        elen = sb_append(ebuf, elen, '   load ' || t1 || ',0' || nl)
+        elen = sb_append(ebuf, elen, '   br pos_end_' || b || nl)
+        elen = sb_append(ebuf, elen, 'pos_go_' || b || ':' || nl)
+        elen = sb_append(ebuf, elen, '   icopy ' || t1 || ',r5' || nl)
+        elen = sb_append(ebuf, elen, '   strpos ' || t1 || ',r1,r2' || nl)
+        elen = sb_append(ebuf, elen, 'pos_end_' || b || ':' || nl)
+        elen = sb_append(ebuf, elen, '   copy r6,' || t1 || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,r6' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+      end
+      else if (b <mod> 4) = 3 then do
+        len = sb_append(buf, len, '   call1 r6,rxfnsb.c2d(),r3' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,r6' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+
+        elen = sb_append(ebuf, elen, '   load ' || t0 || ',0' || nl)
+        elen = sb_append(ebuf, elen, '   strlen ' || t1 || ',r3' || nl)
+        elen = sb_append(ebuf, elen, '   ieq ' || t2 || ',' || t1 || ',1' || nl)
+        elen = sb_append(ebuf, elen, '   brt c2d_ok_' || b || ',' || t2 || nl)
+        elen = sb_append(ebuf, elen, '   signal "CONVERSION_ERROR","C2D expects exactly one character"' || nl)
+        elen = sb_append(ebuf, elen, 'c2d_ok_' || b || ':' || nl)
+        elen = sb_append(ebuf, elen, '   strchar ' || t2 || ',r3,' || t0 || nl)
+        elen = sb_append(ebuf, elen, '   copy r6,' || t2 || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,r6' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+      end
+      else do
+        len = sb_append(buf, len, '   load r7,2' || nl)
+        len = sb_append(buf, len, 'loop_' || b || ':' || nl)
+        len = sb_append(buf, len, '   call2 r6,data.stringarraylist.add(),r0,r1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,r6' || nl)
+        len = sb_append(buf, len, '   bct loop_' || b || ',r7' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+
+        elen = sb_append(ebuf, elen, '   load r7,2' || nl)
+        elen = sb_append(ebuf, elen, 'loop_' || b || ':' || nl)
+        elen = sb_append(ebuf, elen, '   attrlink ' || t0 || ',r0,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd ' || t1 || ',' || t0 || ',1' || nl)
+        elen = sb_append(ebuf, elen, '   icopy ' || t0 || ',' || t1 || nl)
+        elen = sb_append(ebuf, elen, '   unlink ' || t0 || nl)
+        elen = sb_append(ebuf, elen, '   attrlink ' || t0 || ',r0,2' || nl)
+        elen = sb_append(ebuf, elen, '   minattrs ' || t0 || ',' || t1 || nl)
+        elen = sb_append(ebuf, elen, '   attrlink ' || t2 || ',' || t0 || ',' || t1 || nl)
+        elen = sb_append(ebuf, elen, '   scopy ' || t2 || ',r1' || nl)
+        elen = sb_append(ebuf, elen, '   unlink ' || t2 || nl)
+        elen = sb_append(ebuf, elen, '   unlink ' || t0 || nl)
+        elen = sb_append(ebuf, elen, '   load ' || t1 || ',1' || nl)
+        elen = sb_append(ebuf, elen, '   copy r6,' || t1 || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,r6' || nl)
+        elen = sb_append(ebuf, elen, '   bct loop_' || b || ',r7' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+        elen = sb_append(ebuf, elen, '   iadd r4,r4,1' || nl)
+      end
+    end
+
+    t0 = 'r' || t_cur; t1 = 'r' || (t_cur + 1)
+    len = sb_append(buf, len, '   call1 r6,data.stringarraylist.size(),r0' || nl)
+    len = sb_append(buf, len, '   iadd r4,r4,r6' || nl)
+    len = sb_append(buf, len, '   ret r4' || nl || nl)
+    len = sb_append(buf, len, 'rxfnsb.length() .expose=rxfnsb.length' || nl)
+    len = sb_append(buf, len, 'rxfnsb.pos() .expose=rxfnsb.pos' || nl)
+    len = sb_append(buf, len, 'rxfnsb.c2d() .expose=rxfnsb.c2d' || nl)
+    len = sb_append(buf, len, 'data.stringarraylist.§factory() .expose=data.stringarraylist.§factory' || nl)
+    len = sb_append(buf, len, 'data.stringarraylist.add() .expose=data.stringarraylist.add' || nl)
+    len = sb_append(buf, len, 'data.stringarraylist.size() .expose=data.stringarraylist.size' || nl)
+
+    elen = sb_append(ebuf, elen, '   attrlink ' || t0 || ',r0,1' || nl)
+    elen = sb_append(ebuf, elen, '   icopy ' || t1 || ',' || t0 || nl)
+    elen = sb_append(ebuf, elen, '   unlink ' || t0 || nl)
+    elen = sb_append(ebuf, elen, '   copy r6,' || t1 || nl)
+    elen = sb_append(ebuf, elen, '   iadd r4,r4,r6' || nl)
+    elen = sb_append(ebuf, elen, '   ret r4' || nl)
+
+    out_b = <at..binary>(0, len) buf
+    call writebinary(scratch_dir || '/scale_splice_' || n || '.rxas', out_b)
+    out_b = <at..binary>(0, elen) ebuf
+    call writebinary(scratch_dir || '/scale_expanded_' || n || '.rxas', out_b)
+  end
+  say 'Generated 5 scale_splice_N.rxas + 5 matched pre-expanded scale_expanded_N.rxas modules in ' || scratch_dir
+  return 0
+
+/** Time R repetitions of a command after 1 warmup run, returning mean microseconds per run. */
+measure_cmd_mean_us: procedure = .int
+  arg cmd_ref = reference .string[], reps = .int, label = .string
+  cmd = .string[]; out_s = .string; r = .int; tot = .int; dt = .int
+  cmd = dereference cmd_ref
+  dt = exec_timed_us(reference cmd, out_s, label || ' warmup')
+  if dt < 0 then return -1
+  tot = 0
+  do r = 1 to reps
+    dt = exec_timed_us(reference cmd, out_s, label || ' #' || r)
+    if dt < 0 then return -1
+    tot = tot + dt
+  end
+  tot = tot <idiv> reps
+  if tot < 1 then tot = 1
+  return tot
+
+/** 3B. Release Build-Cost Scaling & Comparable Native C Denominator (N in {64, 128, 256, 512, 1024}, R = 20). */
+run_scale_cost: procedure = .int
+  arg build_dir = .string, scratch_dir = .string, kernel_only = .int
+  sp = .llrxi1splice..service; svc = .llrxi1capsule..service
+  mres = .llrxi1capsule..module_result; sres = .llrxi1splice..splice_result
+  pstat = .llrxi1splice..proc_splice_stats
+  callee_bins = .binary[]; callee_rxas = .string[]; imgs = .binary[]; sizes = .int[]
+  rxas_bin = .string; rxlink_bin = .string; cmd = .string[]
+  reps = .int; idx = .int; rep = .int; n = .int; t0 = .int
+  prep_rexx_us = .int; prep_c_us = .int; c_one = .int; prep_ratio = .float
+  rexx_k_us = .int; rxas_n_us = .int; rexx_inc_us = .int; c_link_us = .int; c_opt_us = .int; c_tot_us = .int
+  cur_ticks = .int; prev_ticks = .int; prev_us = .int
+  t_alpha = .float; u_alpha = .float; max_t_alpha = .float; max_u_alpha = .float
+  k_ratio = .float; inc_ratio = .float; max_k_ratio = .float; max_inc_ratio = .float
+  ta_str = .string; ua_str = .string; unmod_ticks = .int; failures = .int
+
+  reps = 20
+  rxas_bin = build_dir || '/bin/rxas'
+  rxlink_bin = build_dir || '/bin/rxlink'
+  sp = .llrxi1splice..service()
+  svc = sp.capsule_service()
+  failures = 0
+
+  /* 1. Separate Preparation Cost Measurement (R = 20 repetitions):
+   *    Pure-Rexx llrxi1capsule sealing [length, c2d, pos, StringArrayList]
+   *    vs Native C rxas assembling those same 4 callee modules.
+   */
+  callee_bins[1] = readbinary(build_dir || '/lib/rxfnsb/rexx/length.rxbin')
+  callee_bins[2] = readbinary(build_dir || '/lib/rxfnsb/rexx/c2d.rxbin')
+  callee_bins[3] = readbinary(build_dir || '/lib/rxfnsb/rexx/pos.rxbin')
+  callee_bins[4] = readbinary(build_dir || '/lib/classlib/members/StringArrayList/StringArrayList.rxbin')
+
+  callee_rxas[1] = build_dir || '/lib/rxfnsb/rexx/length.rxas'
+  callee_rxas[2] = build_dir || '/lib/rxfnsb/rexx/c2d.rxas'
+  callee_rxas[3] = build_dir || '/lib/rxfnsb/rexx/pos.rxas'
+  callee_rxas[4] = build_dir || '/lib/classlib/members/StringArrayList/StringArrayList.rxas'
+
+  /* Warmup capsule seal + register */
+  do idx = 1 to 4
+    mres = svc.analyze_rxbin(callee_bins[idx], 28)
+    call sp.register_module_result(mres)
+  end
+
+  t0 = time('us')
+  do rep = 1 to reps
+    do idx = 1 to 4
+      mres = svc.analyze_rxbin(callee_bins[idx], 28)
+    end
+  end
+  prep_rexx_us = (time('us') - t0) <idiv> reps
+  if prep_rexx_us < 1 then prep_rexx_us = 1
+
+  if kernel_only = 0 then do
+    prep_c_us = 0
+    do idx = 1 to 4
+      call arraydrop cmd
+      cmd[1] = rxas_bin
+      cmd[2] = '-o'
+      cmd[3] = scratch_dir || '/c_prep_callee_' || idx
+      cmd[4] = callee_rxas[idx]
+      c_one = measure_cmd_mean_us(reference cmd, reps, 'C rxas prep callee ' || idx)
+      if c_one < 0 then return 1
+      prep_c_us = prep_c_us + c_one
+    end
+    prep_ratio = (prep_rexx_us as .float) / (prep_c_us as .float)
+    say ''
+    say '=== PoC-3 (RXI1-AC05) Callee Preparation Cost (4 Modules: length, c2d, pos, StringArrayList; R=' || reps || ') ==='
+    say '  Pure-Rexx llrxi1capsule seal (4 modules) : ' || prep_rexx_us || ' us (' || fmt_ms(prep_rexx_us) || ' ms)'
+    say '  Native C rxas assemble       (4 modules) : ' || prep_c_us || ' us (' || fmt_ms(prep_c_us) || ' ms)'
+    say '  Preparation Ratio (Pure-Rexx / Native C) : ' || fmt_f4(prep_ratio) || 'x'
+  end
+  else do
+    say ''
+    say '=== Supplementary Standalone rxforge -O2 Native Binary Datapoint (rxi1_poc3_forge, R=' || reps || ') ==='
+    say '  Forged llrxi1capsule seal (4 modules)    : ' || prep_rexx_us || ' us (' || fmt_ms(prep_rexx_us) || ' ms)'
+  end
+
+  /* 2. 5-Point Size Ladder (N in {64, 128, 256, 512, 1024}, fixed R = 20 cold-reset runs per N). */
+  sizes[1] = 64; sizes[2] = 128; sizes[3] = 256; sizes[4] = 512; sizes[5] = 1024
+  do idx = 1 to 5
+    imgs[idx] = readbinary(scratch_dir || '/scale_splice_' || sizes[idx] || '.rxbin')
+  end
+
+  /* Warmup splice on N=64 before timed ladder */
+  call sp.reset_decoded_cache()
+  sres = sp.splice_rxbin(imgs[1], 8192)
+
+  say ''
+  if kernel_only = 0 then do
+    say '=== PoC-3 (RXI1-AC05) Release Build-Cost Scaling & Matched C Comparison (N=64..1024, R=' || reps || ' cold-reset runs) ==='
+    say right('N', 5) || ' | ' || right('Sites', 5) || ' | ' || right('In->Out', 9) || ' | ' || right('Ticks', 6) || ' | ' || right('t_alpha', 7) || ' | ' || right('RexxK(us)', 9) || ' | ' || right('u_alpha', 7) || ' | ' || right('RexxInc(us)', 11) || ' | ' || right('C_link(us)', 10) || ' | ' || right('C_opt(us)', 9) || ' | ' || right('K/C_opt', 8) || ' | ' || right('Inc/(L+O)', 9)
+    say copies('-', 128)
+  end
+  else do
+    say right('N', 5) || ' | ' || right('Sites', 5) || ' | ' || right('In->Out', 9) || ' | ' || right('Ticks', 6) || ' | ' || right('t_alpha', 7) || ' | ' || right('ForgeRexxK(us)', 14) || ' | ' || right('u_alpha', 7)
+    say copies('-', 72)
+  end
+
+  prev_ticks = 0; prev_us = 0
+  max_t_alpha = 0.0; max_u_alpha = 0.0; max_k_ratio = 0.0; max_inc_ratio = 0.0
+  unmod_ticks = 0
+
+  do idx = 1 to 5
+    n = sizes[idx]
+    t0 = time('us')
+    do rep = 1 to reps
+      call sp.reset_decoded_cache()
+      sres = sp.splice_rxbin(imgs[idx], 8192)
+    end
+    rexx_k_us = (time('us') - t0) <idiv> reps
+    if rexx_k_us < 1 then rexx_k_us = 1
+    if sres.error() \== '' then do
+      say 'FAIL [scale N=' || n || ']: ' || sres.error()
+      return 1
+    end
+
+    pstat = sres.find_proc('scaled_caller')
+    cur_ticks = sres.total_ticks()
+    unmod_ticks = unmod_ticks + sres.unmodified_cleanup_ticks()
+    if pstat.final_locals() > 11 then do
+      say 'FAIL [scale N=' || n || ']: expected flat final_locals <= 11, got ' || pstat.final_locals()
+      failures = failures + 1
+    end
+
+    ta_str = '-'; ua_str = '-'
+    if idx > 1 then do
+      t_alpha = log2_float((cur_ticks as .float) / (prev_ticks as .float))
+      u_alpha = log2_float((rexx_k_us as .float) / (prev_us as .float))
+      if t_alpha > max_t_alpha then max_t_alpha = t_alpha
+      if u_alpha > max_u_alpha then max_u_alpha = u_alpha
+      ta_str = fmt_f4(t_alpha)
+      ua_str = fmt_f4(u_alpha)
+    end
+
+    if kernel_only = 0 then do
+      call writebinary(scratch_dir || '/scale_spliced_' || n || '.rxas', (sres.rxas_text()) as .binary)
+
+      /* Inclusive Pure-Rexx + Release rxas -n .rxbin publication */
+      call arraydrop cmd
+      cmd[1] = rxas_bin; cmd[2] = '-n'; cmd[3] = '-o'; cmd[4] = scratch_dir || '/scale_pub_' || n; cmd[5] = scratch_dir || '/scale_spliced_' || n || '.rxas'
+      rxas_n_us = measure_cmd_mean_us(reference cmd, reps, 'rxas -n pub N=' || n)
+      if rxas_n_us < 0 then return 1
+      rexx_inc_us = rexx_k_us + rxas_n_us
+
+      /* Native C rxlink linking [scale_splice_N, length, c2d, pos, StringArrayList] */
+      call arraydrop cmd
+      cmd[1] = rxlink_bin
+      cmd[2] = '-o'
+      cmd[3] = scratch_dir || '/c_linked_' || n
+      cmd[4] = scratch_dir || '/scale_splice_' || n || '.rxbin'
+      cmd[5] = build_dir || '/lib/rxfnsb/rexx/length.rxbin'
+      cmd[6] = build_dir || '/lib/rxfnsb/rexx/c2d.rxbin'
+      cmd[7] = build_dir || '/lib/rxfnsb/rexx/pos.rxbin'
+      cmd[8] = build_dir || '/lib/classlib/members/StringArrayList/StringArrayList.rxbin'
+      c_link_us = measure_cmd_mean_us(reference cmd, reps, 'C rxlink N=' || n)
+      if c_link_us < 0 then return 1
+
+      /* Native C rxas (default optimise=1 CFG/SSA/attrlink/branch/copy/dead-null/borrow-ref + LZSS RXBIN008) on matched pre-expanded RXAS */
+      call arraydrop cmd
+      cmd[1] = rxas_bin
+      cmd[2] = '-o'
+      cmd[3] = scratch_dir || '/c_opt_' || n
+      cmd[4] = scratch_dir || '/scale_expanded_' || n || '.rxas'
+      c_opt_us = measure_cmd_mean_us(reference cmd, reps, 'C rxas opt N=' || n)
+      if c_opt_us < 0 then return 1
+
+      c_tot_us = c_link_us + c_opt_us
+      k_ratio = (rexx_k_us as .float) / (c_opt_us as .float)
+      inc_ratio = (rexx_inc_us as .float) / (c_tot_us as .float)
+      if k_ratio > max_k_ratio then max_k_ratio = k_ratio
+      if inc_ratio > max_inc_ratio then max_inc_ratio = inc_ratio
+
+      say right(n, 5) || ' | ' || right(pstat.accepted_sites(), 5) || ' | ' || right(pstat.orig_insns(), 4) || '->' || left(pstat.final_insns(), 4) || ' | ' || right(cur_ticks, 6) || ' | ' || right(ta_str, 7) || ' | ' || right(rexx_k_us, 9) || ' | ' || right(ua_str, 7) || ' | ' || right(rexx_inc_us, 11) || ' | ' || right(c_link_us, 10) || ' | ' || right(c_opt_us, 9) || ' | ' || right(fmt_f4(k_ratio) || 'x', 8) || ' | ' || right(fmt_f4(inc_ratio) || 'x', 9)
+    end
+    else do
+      say right(n, 5) || ' | ' || right(pstat.accepted_sites(), 5) || ' | ' || right(pstat.orig_insns(), 4) || '->' || left(pstat.final_insns(), 4) || ' | ' || right(cur_ticks, 6) || ' | ' || right(ta_str, 7) || ' | ' || right(rexx_k_us, 14) || ' | ' || right(ua_str, 7)
+    end
+
+    prev_ticks = cur_ticks
+    prev_us = rexx_k_us
+  end
+
+  if kernel_only = 0 then do
+    say copies('-', 128)
+    say 'SUMMARY GATES: max(ticks_alpha)=' || fmt_f4(max_t_alpha) || ' (<=1.1500), max(time_alpha)=' || fmt_f4(max_u_alpha) || ' (<=1.1500), unmodified_cleanup_ticks=' || unmod_ticks || ' (==0)'
+    say 'C-COST RATIOS: max(rexx_kernel / C_rxas_opt)=' || fmt_f4(max_k_ratio) || 'x (<=10.0x), max(rexx_inclusive / (C_rxlink + C_rxas_opt))=' || fmt_f4(max_inc_ratio) || 'x (<=10.0x)'
+    if max_t_alpha > 1.1500 | max_u_alpha > 1.1500 | unmod_ticks <> 0 | max_k_ratio > 10.0 | max_inc_ratio > 10.0 | failures > 0 then do
+      say 'PoC-3 RELEASE SCALING / C-DENOMINATOR GATE FAILED!'
+      return 1
+    end
+    say 'PoC-3 (RXI1-AC05) RELEASE SCALING & COMPARABLE-C DENOMINATOR GATES PASSED!'
+  end
+  else do
+    say copies('-', 72)
+    say 'FORGED SUMMARY: max(ticks_alpha)=' || fmt_f4(max_t_alpha) || ', max(time_alpha)=' || fmt_f4(max_u_alpha) || ', unmodified_cleanup_ticks=' || unmod_ticks
+  end
+  return 0

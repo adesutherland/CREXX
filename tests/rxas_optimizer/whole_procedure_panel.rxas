@@ -39,13 +39,15 @@ redundant_null_left:
     br redundant_null_join
 redundant_null_join:
     null r20
-    ret
+    ret r20
 
 null_intervening_write() .locals=22
     null r21
+    seq r8,r21,""
     load r21,1
     ieq r9,r21,1
     null r21
+    seq r8,r21,""
     ret r9
 
 redundant_conversion_join() .locals=23
@@ -114,7 +116,7 @@ unreachable_source_step_reachable:
     ret
 
 endlife_then_independent() .locals=39
-    endlife r36
+    refexpire r36
     load r37,83
     icopy r38,r37
     ieq r9,r38,83
@@ -123,11 +125,13 @@ endlife_then_independent() .locals=39
 copy_before_endlife() .locals=43
     load r39,89
     icopy r40,r39
-    endlife r41
+    refexpire r41
     ieq r42,r40,89
     ret r42
 
 relevant_register_metadata() .locals=46
+    null r43
+    null r44
     load r43,97
     icopy r44,r43
     .meta "nr27.relevant"="b" ".int" r44
@@ -136,6 +140,8 @@ relevant_register_metadata() .locals=46
     .meta "nr27.relevant"
 
 unrelated_register_metadata() .locals=49
+    null r46
+    null r47
     load r46,101
     icopy r47,r46
     .meta "nr27.unrelated"="b" ".int" r48

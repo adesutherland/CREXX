@@ -1,0 +1,13 @@
+/* No handler. The native and interpreted paths must raise at the same PC. */
+.globals=0
+
+main() .locals=2
+    load r1,0
+header:
+    iadd r1,r1,1
+    bne latch,r1,7
+    .srcstep 1 1 17 "unhandled.rexx" 70 1 8 "raise at seven"
+    signal "OTHER",r1
+latch:
+    blt header,r1,12
+    ret 0

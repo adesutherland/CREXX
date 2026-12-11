@@ -30,7 +30,8 @@ def main() -> int:
     graph = root / "tools" / "rxbuild" / "graph" / "policy" / "policy.graph.build"
     output = root / "tools" / "rxbuild" / "graph" / "policy" / "output.dat"
     output.unlink(missing_ok=True)
-    prefix = [str(args.rxbuild.resolve()), str(graph)]
+    prefix = [str(args.rxbuild.resolve()), str(graph),
+              "--toolchain-dir", str(args.rxbuild.resolve().parent)]
 
     rc, text = run(prefix, root)
     if (rc != 0 or output.exists() or "state=dry-run" not in text

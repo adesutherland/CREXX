@@ -1,5 +1,27 @@
 # Overnight QA repair — 14 October 2026
 
+## 7 December continuation — reproducible source discovery
+
+Restore reproducible Release library images from stable source and binary inputs.
+Source directory enumeration order must not change the compiler's imported
+declaration set. Preserve source root and extension precedence, optional roots,
+and iterator failure handling.
+
+The Level L generator stamp incorporates the base library digest. A changed
+`library.rxbin` therefore also changes the prepared generator and `rxlanglib.rxbin`.
+
+1. **D07-AC01:** Given the same source root in two enumeration orders, discovery
+   returns the same filename order and `rxqueue` emits identical RXAS and RXBIN.
+   Exercise the real compiler and extend the existing injected iterator control.
+2. **D07-AC02:** Library and Level L bootstrap output match in the scheduled
+   Release build at 1, 5 and 30 jobs. Keep the original manifest comparison.
+
+1. **D07-STEP01 — done:** Reproduce the source-order dependency at `rxc` and
+   trace the changed declarations through assembly and source stripping (AC01).
+2. **D07-STEP02 — done:** Reuse sorted discovery for source roots, verify resolver
+   behavior and the two controlled `rxqueue` builds (AC01).
+3. **D07-STEP03 — todo:** Verify the repaired revision in scheduled Deep QA (AC02).
+
 ## 27 October continuation — PHP fixture helper closure and fast coverage
 
 Restore the composed PHP grouping control and catch its source/helper closure

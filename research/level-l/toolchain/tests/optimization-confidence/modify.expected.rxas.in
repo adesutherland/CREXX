@@ -1,0 +1,38 @@
+* Independent negative hand target: A is not constant across the backedge.
+* INC changes the alias target, while an old-value carrier feeds the sum.
+* The unrelated constant lanes still collapse. Equivalent carriers are allowed.
+.globals=1
+main() .locals=6 .entry=program-default
+null r3
+load r3,0
+null r4
+load r4,0
+null r5
+load g0,0
+loop.again:
+call r5,tick()
+null r0
+icopy r0,r4
+iadd r0,r0,10
+null r2
+link r2,r0
+null r1
+icopy r1,r2
+inc r2
+iadd r3,r3,r1
+@HAND_LANES@
+unlink r2
+inc r4
+blt loop.again,r4,3
+itos r3
+say r3
+null r5
+icopy r5,g0
+itos r5
+say r5
+itos r0
+say r0
+ret 0
+tick() .locals=0
+inc g0
+ret 0

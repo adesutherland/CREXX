@@ -94,7 +94,7 @@ l20doend:
    .srcstep 17 17 17 "select_dispatch_general.crexx" 20 3 21 "  say string_if(\"b\")"
    load r8,"b"
    .traceevent "L" 4 "R" "S" "r" 8 17 17 0 "" ""
-   settp r8,768
+   setflags r8,768
    call1 r6,string_if(),r8
    itos r6
    .traceevent "F" 4 "R" "S" "r" 6 17 17 0 "string_if" ""
@@ -626,7 +626,7 @@ referenced_if() .locals=9
    .traceevent "A" 6 "R" "I" "r" 1 158 158 0 "value" ""
    .srcstep 159 159 17 "select_dispatch_general.crexx" 85 3 30 "  value_ref = reference value"
    .traceevent "V" 6 "R" "I" "r" 1 159 159 0 "value" ""
-   mkref r2,r1
+   refmake r2,r1
    .traceevent "A" 6 "R" "R" "r" 2 159 159 0 "value_ref" ""
    .srcstep 170 170 17 "select_dispatch_general.crexx" 87 3 15 "  if value = 1 then return 601"
    .traceevent "V" 6 "R" "I" "r" 1 170 170 0 "value" ""

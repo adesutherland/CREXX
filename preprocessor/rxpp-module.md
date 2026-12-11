@@ -283,6 +283,17 @@ This keeps RXPP aligned with Rexx’s flexible, text-oriented nature, reduces co
 
 ---
 
+### eREXX source transforms
+
+The eREXX prototype is applied after ordinary source collection and before the
+generated source is passed to `rxc`. It includes direct typed matrices, enums,
+constants, compound assignments, formatted strings, and line-oriented runtime
+assertions. The syntax and lowering contract are maintained in the dedicated
+[eREXX Source Extensions chapter](erexx.md); the matrix-specific design record
+is linked from that chapter.
+
+---
+
 ### A) Preprocessor directives
 
 Detected in `GetPreComp()` and dispatched via `CMD_*` handlers:

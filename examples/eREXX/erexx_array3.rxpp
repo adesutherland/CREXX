@@ -1,0 +1,106 @@
+/* Test: pass a matrix as a one-dimensional array. */
+options levelb
+import rxfnsb
+##cflags 3buf 4buf noscrmap format
+
+main: procedure = .int
+
+enum Color RED, GREEN, BLUE
+
+say 'enum.RED=' RED
+say 'enum.GREEN=' GREEN
+say 'enum.BLUE=' BLUE
+
+
+  matrix int A[2,3]
+  matrix int B[2,3]
+  matrix int C[2,2,2,2]
+
+  A[1,2] = 123
+  A[2,3] = 456
+
+  B[1,2] = 223
+  B[2,3] = 556
+
+  C[2,2,2,2]=1
+  say "4x4 matrix C[2,2,2,2]=" C[2,2,2,2]
+
+
+  say 'MAIN before: A[1,2] =' A[1,2]
+  say 'MAIN before: A[2,3] =' A[2,3]
+
+  rc = change_matrix(A)
+
+  if rc <> 0 then return rc
+
+  say 'MAIN after:  A[1,2] =' A[1,2]
+  say 'MAIN after:  A[2,3] =' A[2,3]
+
+  if A[1,2] <> 123 then do
+    say 'FAIL: first value changed unexpectedly'
+    return 1
+  end
+
+  if A[2,3] <> 999 then do
+    say 'FAIL: change from subprocedure not visible'
+    return 2
+  end
+
+  say "Test 2 - pass a matrix item to a subprocedure"
+  do i = 1 to 2
+    do j = 1 to 3
+       call report_matrix(i,j,A[i,j])
+    end
+  end
+
+
+
+  say "Test 3 - return a matrix from a subprocedure"
+  returned = change_matrix2(A,B,4711)
+  say 'MAIN returned: A[2,3] =' returned[6]
+  if returned[3] <> 123 | returned[6] <> 999 then do
+    say 'FAIL: matrix return from subprocedure not visible'
+    return 4
+  end
+
+  say 'PASS: matrix passed to and returned from subprocedure'
+  return 0
+
+
+change_matrix: procedure = .int
+  arg expose A = .matrix
+
+  say 'SUB:         A[1,2] =' A[1,2]
+  say 'SUB:         A[2,3] =' A[2,3]
+
+  if A[1,2] <> 123 | A[2,3] <> 456 then do
+    say 'FAIL: subprocedure received incorrect values'
+    return 3
+  end
+
+  A[2,3] = 999
+
+  return 0
+
+change_matrix2: procedure = .matrix
+  arg M = .matrix, M2 = .matrix,intval = .int
+
+  say 'SUB2:        M[1,2] =' M[1,2]
+  say 'SUB2:        M[2,3] =' M[2,3]
+
+  say 'SUB2b:        M2[1,2] =' M2[1,2]
+  say 'SUB2b:        M2[2,3] =' M2[2,3]
+  say 'intval:               =' intval
+
+  if M[1,2] <> 123 | M[2,3] <> 999 | M2[1,2] <> 223 | M2[2,3] <> 556 then do
+    say 'FAIL: subprocedure received incorrect values'
+    return M
+  end
+  M[2,3] = 999
+
+  return M
+
+report_matrix: procedure
+  arg i=.int, j=.int, ival=.int
+  say 'REPORT 'i','j' ival=' ival
+return

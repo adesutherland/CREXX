@@ -6,10 +6,18 @@ set(CMAKE_C_STANDARD 99)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
 
-add_executable(rxlink rxlinkmain.c ../binutils/include/rxbin.h ../binutils/include/rxsignature.h)
-target_link_libraries(rxlink rxbin platform)
+add_library(rxlink_main_object OBJECT rxlinkmain.c)
+add_executable(rxlink $<TARGET_OBJECTS:rxlink_main_object>
+        ../binutils/include/rxbin.h ../binutils/include/rxsignature.h)
+target_link_libraries(rxlink rxdaslib)
 target_include_directories(rxlink PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
+        ../assembler ../disassembler ../interpreter
+        ../platform
+        ../binutils/include)
+target_include_directories(rxlink_main_object PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ../assembler ../disassembler ../interpreter
         ../platform
         ../binutils/include)
 

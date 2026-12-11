@@ -51,6 +51,13 @@ Module and procedure indices are `.int`. Invalid metadata indices return the
 documented empty-string or zero status. `load_module` retains the VM's module
 number/non-positive status protocol.
 
+The runtime retains owned names for successfully queried module IDs in this
+VM's module globals, shared by controllers rather than copied with their VALUE
+state. A valid empty name is retained too. Missing future IDs remain uncached,
+and the loaded-module count and latest-module policy continue to observe later
+loads. Returned strings and copied controller policy retain ordinary VALUE
+independence.
+
 ## Namespace helpers
 
 The 30 exported `_trace_*` helpers are the compiler-exit-facing surface. They

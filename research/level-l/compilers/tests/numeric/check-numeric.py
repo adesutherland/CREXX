@@ -52,7 +52,7 @@ def exit_bypass(body, source):
     assert len(queries) == 1
     after = body[queries[0].end():]
     branch = re.search(r'^\s*brt\s+([^,\s]+),' + re.escape(results[0]) + r'\s*\n\s*br\s+(\S+)\s*$', after, re.M)
-    assert branch and not re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s', after[:branch.start()], re.M), 'query directly controls NUMERIC operand unwind'
+    assert branch and not re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s', after[:branch.start()], re.M), 'query directly controls NUMERIC operand unwind'
     labels = list(re.finditer(r'^(llb\d+):\s*$', body, re.M))
     blocks = {label[1]: body[label.end():labels[i + 1].start() if i + 1 < len(labels) else len(body)] for i, label in enumerate(labels)}
     assert branch[1] in blocks and branch[2] in blocks and branch[1] != branch[2]

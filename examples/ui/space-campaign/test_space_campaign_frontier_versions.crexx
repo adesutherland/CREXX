@@ -1,0 +1,83 @@
+/* Delayed copies retain history without reverting effective command intent. */
+options levelg
+namespace space_campaign_frontier_versions_test
+import rxjson
+import space_campaign_frontier
+
+mode = .int
+do mode = 0 to 1
+  captain = fixture()
+  first_payload = '{"text":"Earlier hold","reason":"Original intent","mission":"hold","destination":1}'
+  next_payload = '{"text":"Later hold","reason":"New approved intent","mission":"hold","destination":2'
+  if mode = 1 then next_payload = next_payload || ',"supersedes":1'
+  next_payload = next_payload || '}'
+  call check(captain.vessel_message(1, "commodore-1", "order", 8, 1, first_payload) = 1, "first captain order refused")
+  call check(captain.vessel_message(1, "commodore-1", "order", 8, 1, next_payload) = 2, "later captain order refused")
+  held = jsonget(captain.captain_input(1), "held_packets")
+  old_copy = jsonget(held, "1.handle") as .int
+  new_copy = jsonget(held, "2.handle") as .int
+  call check(captain.deliver_copy(1, "captain-1", new_copy) = 1, "new captain copy dispatch refused")
+  call hold_tick(captain)
+  call check(jsonget(captain.captain_input(2), "destination") = "2", "new captain intent not applied")
+  call check(captain.deliver_copy(1, "captain-1", old_copy) = 1, "old captain copy dispatch refused")
+  call hold_tick(captain)
+  call check(jsonget(captain.captain_input(2), "destination") = "2", "late old captain order replaced current intent")
+  call check(jsoncount(captain.captain_input(2), "messages") = 2, "late old captain receipt missing from history")
+  if mode = 1 then do
+    before = captain.observer_transport()
+    call check(captain.vessel_message(1, "commodore-1", "order", 8, 1, next_payload) = -1, "two different version-2 records admitted")
+    call check(captain.observer_transport() = before, "invalid revision changed logical/copy/custody state")
+  end
+
+  headquarters = fixture()
+  call check(headquarters.issue_order(1, 1, "hold", 1, "Original headquarters intent") = 1, "old HQ order refused")
+  call check(headquarters.captain_action(1, "hold", "quiet", 0, 0, "Delay the first receipt") = 1, "quiet receipt setup refused")
+  call hold_tick(headquarters)
+  call check(jsoncount(headquarters.commander_input(1), "messages") = 0, "old HQ order was not delayed")
+  call check(headquarters.issue_order(1, 1, "hold", 2, "Later headquarters intent", mode) > 0, "new HQ intent refused")
+  call hold_tick(headquarters)
+  call check(jsonget(headquarters.commander_input(1), "destination") = "2", "new HQ intent not delivered first")
+  call hold_tick(headquarters)
+  call check(jsonget(headquarters.commander_input(1), "destination") = "2", "late old HQ order replaced current command intent")
+  call check(jsonget(headquarters.captain_input(2), "destination") = "1", "HQ receipt silently retasked subordinate captain")
+  transport = headquarters.observer_transport()
+  local_orders = 0
+  do index = 1 to jsoncount(transport, "messages")
+    path = "messages[" || index || "]"
+    if jsonget(transport, path || ".kind") = "captain_order" then local_orders = local_orders + 1
+  end
+  call check(local_orders = 0, "HQ receipt generated an automatic subordinate order set")
+end
+
+say "PASS: three claims delayed order version precedence"
+exit 0
+
+hold_tick: procedure = .void
+  arg expose game = .frontier_campaign
+  call check(game.prepare_tick() = 1, "version tick did not prepare")
+  do ship = 1 to 12
+    call check(game.captain_action(ship, "hold", "scan", 0, 0, "Keep version fixture still") = 1, "version hold refused")
+  end
+  call check(game.resolve_tick() = 1, "version tick did not resolve")
+  return
+
+fixture: procedure = .frontier_campaign
+  game = .frontier_campaign(0)
+  mapping = '{'
+  do side = 1 to 2
+    if side > 1 then mapping = mapping || ','
+    mapping = mapping || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then mapping = mapping || ','
+      mapping = mapping || '{"target":' || target || ',"handle":' || 1000 + side * 100 + target || '}'
+    end
+    mapping = mapping || ']'
+  end
+  call check(game.configure_contacts(mapping || '}') = 1, "version fixture map refused")
+  return game
+
+check: procedure = .void
+  arg valid = .int, description = .string
+  if valid then return
+  say "FAIL:" description
+  exit 1

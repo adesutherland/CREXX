@@ -13,9 +13,9 @@ def prepared_call_shape(text):
     assert entry, 'prepared language entry'
     locals_count = int(entry[1])
     ops = [tuple(part.strip() for part in match[2].split(','))
-           for match in re.finditer(r'^\s+(load|settp|call|ret)\s+(.+)$', entry[2], re.M)]
+           for match in re.finditer(r'^\s+(load|setflags|call|ret)\s+(.+)$', entry[2], re.M)]
     names = [match[1] for match in re.finditer(r'^\s+([a-z][a-z0-9]*)\s+(.+)$', entry[2], re.M)]
-    assert names == ['load', 'settp', 'settp', 'settp', 'load', 'call', 'ret'], 'prepared call instructions'
+    assert names == ['load', 'setflags', 'setflags', 'setflags', 'load', 'call', 'ret'], 'prepared call instructions'
     assert len(ops[5]) == 3 and re.fullmatch(r'r[0-9]+', ops[5][2]), 'prepared call count register'
     result, target, count_reg = ops[5]
     count = int(count_reg[1:])
@@ -39,7 +39,7 @@ def compiled_call_shape(text):
     locals_count = int(entry[1])
     ops = [(match[1], tuple(part.strip() for part in match[2].split(',')))
            for match in re.finditer(r'^\s+([a-z][a-z0-9]*)\s+(.+)$', entry[2], re.M)]
-    assert [op for op, _ in ops] == ['load', 'settp', 'load', 'call', 'ret'], 'compiled wrapper instructions'
+    assert [op for op, _ in ops] == ['load', 'setflags', 'load', 'call', 'ret'], 'compiled wrapper instructions'
     result, target, count_reg = ops[3][1]
     assert target.lstrip('§') == 'lllanguage.compiled()', 'compiled target'
     assert re.fullmatch(r'r[0-9]+', count_reg), 'compiled count register'
@@ -56,11 +56,11 @@ def compiled_call_shape(text):
 
 def compiled_window_controls():
     valid = ('language() .locals=8 .expose=control.language\n'
-             '  load r7,0x4c465031\n  settp r7,256\n'
+             '  load r7,0x4c465031\n  setflags r7,256\n'
              '  load r6,1\n  call r4,§lllanguage.compiled(),r6\n  ret r4\n')
     assert compiled_call_shape(valid) == b'LFP1'
     for old, new in (('.locals=8', '.locals=7'), ('load r6,1', 'load r6,3'),
-                     ('settp r7,256', 'settp r7,0'), ('load r7,0x', 'load r5,0x'),
+                     ('setflags r7,256', 'setflags r7,0'), ('load r7,0x', 'load r5,0x'),
                      ('lllanguage.compiled()', 'lllanguage.prepared()'), ('ret r4', 'ret r3')):
         try:
             compiled_call_shape(valid.replace(old, new))
@@ -72,12 +72,12 @@ def compiled_window_controls():
 
 def prepared_window_controls():
     valid = ('language() .locals=10 .expose=control.language\n'
-             '  load r7,0x4c445031\n  settp r7,256\n  settp r8,512\n'
-             '  settp r9,0\n  load r6,3\n  call r4,§lllanguage.prepared(),r6\n  ret r4\n')
+             '  load r7,0x4c445031\n  setflags r7,256\n  setflags r8,512\n'
+             '  setflags r9,0\n  load r6,3\n  call r4,§lllanguage.prepared(),r6\n  ret r4\n')
     assert prepared_call_shape(valid) == b'LDP1'
     for old, new in (('.locals=10', '.locals=9'), ('load r6,3', 'load r6,1'),
-                     ('settp r8,512', 'settp r8,256'), ('settp r9,0', 'settp r9,256'),
-                     ('  settp r8,512\n', ''), ('lllanguage.prepared()', 'foreign.prepared()')):
+                     ('setflags r8,512', 'setflags r8,256'), ('setflags r9,0', 'setflags r9,256'),
+                     ('  setflags r8,512\n', ''), ('lllanguage.prepared()', 'foreign.prepared()')):
         try:
             prepared_call_shape(valid.replace(old, new))
         except AssertionError:

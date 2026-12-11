@@ -1,0 +1,11 @@
+/* cREXX License (MIT). Temporary calibration build input, never an optimizer.
+ * Both controlled headers deliberately share one line. The same instrumenter
+ * used for actual optimizer owners must discover both bodies. */
+options levelb
+namespace scalequadratic expose run
+import opt_meter
+
+run: procedure = .void
+  arg size = .int
+  do i = 1 to size; do j = 1 to size; end; end
+  return

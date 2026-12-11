@@ -1,0 +1,206 @@
+/* One executable RXBIN, invoked as image.rxbin -a MODE COUNT. Assemble with -n.
+ * Modes select the call or inline loop before starting the process clock.
+ * The first 64 trips use the same loop and warm any callee frame free list.
+ * The measured phase starts with a fresh integer field value and checksum.
+ *
+ * A matched call/inline difference includes entry, frame, return and cleanup.
+ * call-basic and call-copy use the same opcodes with different RET operands:
+ * an owned temporary moves, while a linked object attribute is copied.
+ * inline-copy explicitly copies that same integer-only attribute.
+ */
+.globals=0
+
+main() .locals=15
+    getattrs r14,a1,0
+    bne bad_arguments,r14,2
+    linkattr1 r14,a1,1
+    scopy r0,r14
+    unlink r14
+    linkattr1 r14,a1,2
+    stoi r3,r14
+    unlink r14
+    blt bad_arguments,r3,1
+    bgt bad_arguments,r3,20000000
+    setattrs r1,1
+    load r11,3
+    isetattr1 r1,1,r11
+    load r2,0
+    load r5,0
+    load r10,1
+    load r4,64
+dispatch:
+    seq r14,r0,"call-basic"
+    brt call_basic,r14
+    seq r14,r0,"inline-basic"
+    brt inline_basic,r14
+    seq r14,r0,"call-checked"
+    brt call_checked,r14
+    seq r14,r0,"inline-checked"
+    brt inline_checked,r14
+    seq r14,r0,"call-numsci"
+    brt call_numsci,r14
+    seq r14,r0,"inline-numsci"
+    brt inline_numsci,r14
+    seq r14,r0,"call-copy"
+    brt call_copy,r14
+    seq r14,r0,"inline-copy"
+    brt inline_copy,r14
+    br bad_arguments
+
+call_basic:
+    xtime r7,"T"
+call_basic_loop:
+    call1 r5,basic(),r1
+    iadd r2,r2,r5
+    bct call_basic_loop,r4
+    br finish_loop
+
+inline_basic:
+    xtime r7,"T"
+inline_basic_loop:
+    linkattr1 r6,r1,1
+    iadd r5,r6,1
+    isetattr1 r1,1,r5
+    iadd r2,r2,r5
+    bct inline_basic_loop,r4
+    br finish_loop
+
+call_checked:
+    xtime r7,"T"
+call_checked_loop:
+    call1 r5,checked(),r1
+    iadd r2,r2,r5
+    bct call_checked_loop,r4
+    br finish_loop
+
+inline_checked:
+    xtime r7,"T"
+inline_checked_loop:
+    assertinitialized r1
+    linkattr1 r6,r1,1
+    iadd r5,r6,1
+    isetattr1 r1,1,r5
+    iadd r2,r2,r5
+    bct inline_checked_loop,r4
+    br finish_loop
+
+call_numsci:
+    xtime r7,"T"
+call_numsci_loop:
+    call1 r5,with_numsci(),r1
+    iadd r2,r2,r5
+    bct call_numsci_loop,r4
+    br finish_loop
+
+inline_numsci:
+    xtime r7,"T"
+inline_numsci_loop:
+    assertinitialized r1
+    numsci 18,1,1
+    linkattr1 r6,r1,1
+    iadd r5,r6,1
+    isetattr1 r1,1,r5
+    iadd r2,r2,r5
+    bct inline_numsci_loop,r4
+    br finish_loop
+
+call_copy:
+    xtime r7,"T"
+call_copy_loop:
+    call1 r5,copy_result(),r1
+    iadd r2,r2,r5
+    bct call_copy_loop,r4
+    br finish_loop
+
+inline_copy:
+    xtime r7,"T"
+inline_copy_loop:
+    linkattr1 r6,r1,1
+    iadd r5,r6,1
+    isetattr1 r1,1,r5
+    copy r5,r6
+    iadd r2,r2,r5
+    bct inline_copy_loop,r4
+    br finish_loop
+
+finish_loop:
+    xtime r8,"T"
+    unlink r6
+    brf verify,r10
+    load r10,0
+    isetattr1 r1,1,r11
+    load r2,0
+    icopy r4,r3
+    br dispatch
+
+verify:
+    isub r8,r8,r7
+    blt bad_clock,r8,0
+    xtime r9,"C"
+    blt bad_clock,r9,1
+    linkattr1 r13,r1,1
+    iadd r12,r3,3
+    bne bad_result,r13,r12
+    bne bad_result,r5,r12
+    unlink r13
+    iadd r14,r3,1
+    imult r14,r14,r3
+    idiv r14,r14,2
+    imult r13,r3,3
+    iadd r14,r14,r13
+    bne bad_result,r2,r14
+    itos r3
+    itos r12
+    itos r2
+    itos r8
+    itos r9
+    sayx "call_cost mode="
+    sayx r0
+    sayx " iterations="
+    sayx r3
+    sayx " field="
+    sayx r12
+    sayx " checksum="
+    sayx r2
+    sayx " cpu_ticks="
+    sayx r8
+    sayx " ticks_per_second="
+    say r9
+    ret 0
+
+bad_arguments:
+    say "Usage: -a MODE COUNT (COUNT must be 1 through 20000000)"
+    ret 2
+bad_result:
+    say "FAIL: call cost field, return value or checksum"
+    ret 1
+bad_clock:
+    say "FAIL: call cost process clock"
+    ret 1
+
+basic() .locals=2
+    linkattr1 r0,a1,1
+    iadd r1,r0,1
+    isetattr1 a1,1,r1
+    ret r1
+
+checked() .locals=2
+    assertinitialized a1
+    linkattr1 r0,a1,1
+    iadd r1,r0,1
+    isetattr1 a1,1,r1
+    ret r1
+
+with_numsci() .locals=2
+    assertinitialized a1
+    numsci 18,1,1
+    linkattr1 r0,a1,1
+    iadd r1,r0,1
+    isetattr1 a1,1,r1
+    ret r1
+
+copy_result() .locals=2
+    linkattr1 r0,a1,1
+    iadd r1,r0,1
+    isetattr1 a1,1,r1
+    ret r0

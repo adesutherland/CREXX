@@ -1,0 +1,4 @@
+icopy r0,r1
+itof r0
+call r2,ambient_worker()
+ret

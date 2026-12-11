@@ -35,7 +35,7 @@ struct rxvm_context* rxvm_create() {
     struct rxvm_context* ctx;
 
     /* Initialize mandatory plugins */
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
 
     ctx = calloc(1, sizeof(struct rxvm_context));
     if (!ctx) return NULL;
@@ -48,7 +48,7 @@ struct rxvm_context *rxvm_context_create_in_runtime(rxvm_runtime *runtime) {
 
     if (!runtime) return NULL;
     /* Match rxvm_create(): worker contexts see the mandatory static plugin. */
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
     ctx = calloc(1, sizeof(*ctx));
     if (!ctx) return NULL;
     if (!rxinimod_runtime(ctx, runtime)) {
@@ -192,6 +192,8 @@ static int rxvm_execute_initializer(struct rxvm_context *ctx,
     value *saved_ret;
     value *ret;
     proc_runtime *saved_fault_entry;
+    proc_runtime *saved_initializer_entry;
+    size_t saved_initializer_entry_depth;
     value *fault_sink;
     int sink_was_empty, captured_fault;
     int rc;
@@ -217,7 +219,13 @@ static int rxvm_execute_initializer(struct rxvm_context *ctx,
     sink_was_empty = fault_sink && !fault_sink->num_attributes;
     if (fault_sink)
         ctx->active.invocation_fault_entry = procedure;
+    saved_initializer_entry = ctx->initializer_entry_procedure;
+    saved_initializer_entry_depth = ctx->initializer_entry_depth;
+    ctx->initializer_entry_procedure = procedure;
+    ctx->initializer_entry_depth = ctx->worker.execution_depth + 1u;
     rc = run(ctx, 0, 0);
+    ctx->initializer_entry_procedure = saved_initializer_entry;
+    ctx->initializer_entry_depth = saved_initializer_entry_depth;
     /* Only this scoped run's new owned event replaces its generic summary.
      * A pre-existing sink event does not witness this initializer's failure. */
     captured_fault = sink_was_empty && ctx->active.invocation_fault_sink == fault_sink &&
@@ -366,9 +374,19 @@ int rxvm_ensure_callee_initialized(struct rxvm_context *ctx,
                        target->module_number <= ctx->initialized_module_count
                 ? 0 : -1;
     }
-    if (target == caller || target->initializer_state == RXVM_INIT_READY) {
+    if (target->initializer_state == RXVM_INIT_READY) {
         return 0;
     }
+    if (target->initializer_state == RXVM_INIT_INITIALIZING) {
+        if (caller == target && ctx->current_initializer_module == target &&
+            ctx->initializer_entry_procedure &&
+            ctx->worker.execution_depth == ctx->initializer_entry_depth)
+            return 0;
+        fprintf(stderr, "ERROR: external entry or cycle reaches initializing module %s\n",
+                target->name);
+        return -1;
+    }
+    if (target->initializer_state == RXVM_INIT_FAILED || !caller) return -1;
     return rxvm_initialize_module(ctx, target);
 }
 
@@ -376,6 +394,22 @@ int rxvm_call(struct rxvm_context* ctx, char* proc_name, int argc, char** argv) 
     int initialization_rc;
     int rc;
     if (!ctx) return -1;
+    /* This legacy C entry does not save the running root's external call
+     * trampoline. An initializer callback cannot borrow its lineage or mutate
+     * that trampoline, even to call an already READY module. */
+    if (ctx->initializer_depth != 0u) {
+        fprintf(stderr, "ERROR: public rxvm_call during module initialization\n");
+        return -1;
+    }
+    if (ctx->worker.execution_depth != 0u &&
+        (!proc_name || strcmp(proc_name, "main") == 0)) {
+        fprintf(stderr, "ERROR: public main reentry requires a checked entry API\n");
+        return -1;
+    }
+    /* Resolve selected aliases without running user initializer code. An
+     * entry-only target must be refused before initialization and before the
+     * ordinary call allocates its result or argument window. */
+    if (rxvm_link(ctx) != 0) return -1;
     initialization_rc = rxvm_initialize(ctx);
     rxvm_memory_worker *previous =
             rxvm_memory_enter(ctx->worker.memory_worker);
@@ -472,6 +506,7 @@ int rxvm_call(struct rxvm_context* ctx, char* proc_name, int argc, char** argv) 
 }
 
 int rxvm_run(struct rxvm_context* ctx, int argc, char** argv) {
+    if (!ctx || ctx->worker.execution_depth != 0u) return -1;
     if (rxvm_link(ctx) != 0) return -1;
     if (rxvm_prepare(ctx) != 0) return -1;
     if (rxvm_initialize(ctx) != 0) return -1;

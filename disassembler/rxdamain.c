@@ -194,7 +194,7 @@ int main(int argc, char *argv[]) {
                     char *graph_error = 0;
                     if (!module->semantic_graph ||
                         !rx_graph_validate(module->semantic_graph, &graph_error)) {
-                        fprintf(stderr, "ERROR: invalid RXBIN 007 semantic graph in %s: %s\n",
+                        fprintf(stderr, "ERROR: invalid RXBIN 008 semantic graph in %s: %s\n",
                                 module->name ? module->name : file_name,
                                 graph_error ? graph_error : "missing semantic graph");
                         free(graph_error);
@@ -205,7 +205,7 @@ int main(int argc, char *argv[]) {
                     free(graph_error);
                     if (print_semantic_graph) {
                         fprintf(output,
-                                "* RXBIN 007 GRAPH types=%lu relationships=%lu members=%lu declarations=%lu callables=%lu factories=%lu providers=%lu\n",
+                                "* RXBIN 008 GRAPH types=%lu relationships=%lu members=%lu declarations=%lu callables=%lu factories=%lu providers=%lu\n",
                                 (unsigned long)rx_graph_type_count(module->semantic_graph),
                                 (unsigned long)rx_graph_relationship_count(module->semantic_graph),
                                 (unsigned long)rx_graph_member_count(module->semantic_graph),

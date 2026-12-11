@@ -1,0 +1,8 @@
+/* Outer comment /* inner */ load r0,999 * still inside outer */
+brt Chosen,r1
+load r0,42 * RXAS line comment, not multiplication
+br Done
+chosen:
+load r0,42
+done:
+ret

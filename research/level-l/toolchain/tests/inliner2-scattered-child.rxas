@@ -1,0 +1,30 @@
+* cREXX License (MIT). Finite scattered child window, including repeated aliases.
+* The child's digits change needs normal restoration and cold-exit metadata.
+.globals=0
+main() .locals=4 .entry=program-default
+null r0
+load r0,7
+null r1
+load r1,11
+call3 r2,scatter_relay(),r0,r1,r0
+itos r2
+say r2
+icopy r3,r0
+itos r3
+say r3
+icopy r3,r1
+itos r3
+say r3
+ret 0
+
+scatter_relay() .locals=1
+call r0,scatter_child(),a0
+ret r0
+
+scatter_child() .locals=1
+setnumdgts 7
+iadd a1,a1,1
+null r0
+iadd r0,a1,a2
+iadd r0,r0,a3
+ret r0

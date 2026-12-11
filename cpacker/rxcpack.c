@@ -187,7 +187,7 @@ int main(int argc, char *argv[])
     }
 
     fprintf(f_output, "\n};\n\n");
-    fprintf(f_output, "size_t %s_l = %lu;\n", GLOBAL_SYMBOL, j);
+    fprintf(f_output, "size_t %s_l = %zu;\n", GLOBAL_SYMBOL, j);
     fclose(f_output);
 
     return 0;

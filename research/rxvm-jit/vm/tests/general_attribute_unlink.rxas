@@ -1,0 +1,42 @@
+/* The first two attributes are independent storage. A temporary may name
+ * the same live cell as the destination even when their slots differ. */
+.globals=0
+
+main() .locals=7
+    setattrs r0,2
+    load r1,101
+    load r2,102
+    load r6,5
+again:
+    linkattr1 r1,r0,1
+    linkattr1 r2,r0,1
+    iloadsetunlinkn r2,r1,17,r2
+    bne failed,r1,101
+    bne failed,r2,102
+    igetattr1 r5,1,r0
+    bne failed,r5,17
+
+    linkattr1 r1,r0,1
+    linkattr1 r2,r0,2
+    isetunlinkn r2,r1,r1
+    bne failed,r1,101
+    bne failed,r2,102
+    igetattr1 r5,2,r0
+    bne failed,r5,17
+
+    linkattr1 r1,r0,1
+    unlinkbr r1,landed
+    br failed
+landed:
+    bne failed,r1,101
+    getattrs r4,r0,-3
+    bne failed,r4,-1
+    getattrs r0,r0,1
+    bne failed,r0,3
+    dec r6
+    bgt again,r6,0
+    say "PASS: attribute count, aliased integer stores and branch unlink"
+    ret 0
+failed:
+    say "FAIL: attribute or register binding changed"
+    ret 1

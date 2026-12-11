@@ -1,0 +1,31 @@
+main() .locals=4
+    load r2,3
+repeat:
+    load r1,"second"
+    call1 r0,choose(),r1
+    bne bad,r0,22
+    load r1,"first  "
+    call1 r0,choose(),r1
+    bne bad,r0,11
+    load r1,"unknown"
+    call1 r0,choose(),r1
+    bne bad,r0,33
+    dec r2
+    bgt repeat,r2,0
+    say "PASS: native jump table hits and misses"
+    ret 0
+bad:
+    signal "FAILURE","Wrong jump table destination"
+
+choose() .locals=1
+    call1 r0,lookup(),a1
+    ret r0
+
+lookup() .locals=1
+    .jtable choices linear
+    jumpr a1,choices
+    ret 33
+first: .jcase choices "first"
+    ret 11
+second: .jcase choices "second"
+    ret 22

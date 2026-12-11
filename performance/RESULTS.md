@@ -1,14 +1,16 @@
 # Current performance results and release closeout report
 
-Date: 2026-08-19
+Date: 2026-12-06 (August 2026 cross-runtime scorecard retained; December 2026 RXVM engine closeout added)
 
-Status: **Apple pre-release scorecard complete; final Linux verification
-pending**
+Status: **RXVM engine closeout complete on Apple ARM64 (`develop`); hosted Linux gate and April 2027 RC1 candidate refresh (`PERF-RELEASE1-01`) scheduled**
 
-This report describes the frozen 2026-08-18 scorecard candidate. Use
-[`ROADMAP.md`](ROADMAP.md) for current selection and closeout order; do not
-present these measurements as an unverified claim about a later `develop`
-revision or release tag.
+Sections 1–4 below preserve the frozen 2026-08-18 cross-runtime scorecard
+(`81f15918676d92a7d3e88954d94779ed759e9db8`) without pooling across source
+revisions. Section 5 records the December 2026 RXVM engine closeout scorecard
+on merged `develop` (`interpreter/jit/` `--jit` and `.rxnative` AOT,
+`VM-FUSION-OWNERSHIP-01`, and `PERF-JIT-01-AC03` handler placement). Use
+[`ROADMAP.md`](ROADMAP.md) for remaining non-VM tracks (`COMP-PIPE-01`,
+`PERF-NEXT-01`, Level L `E4`) and release verification (`PERF-RELEASE1-01`).
 
 ## Executive summary
 
@@ -158,11 +160,73 @@ first ordinary Release verdict before selecting an improvement.
 
 ## Release disposition
 
-The [closeout plan](PERFORMANCE-CLOSEOUT-PLAN.md) keeps formal exact-commit
-Linux QA-C, compact-baseline verification and weak-row dispositions visibly
-open. This scorecard describes `81f15918676d92a7d3e88954d94779ed759e9db8` on the
-recorded Apple host. Current release status is determined by tags and the
-[release notes](../docs/releases); it is not inferred from this measurement.
+The [closeout plan](PERFORMANCE-CLOSEOUT-PLAN.md) records the December 2026
+dispositions closing `PERF-CLOSEOUT-01` and the RXVM engine performance queue
+([`DECISIONS.md`](DECISIONS.md)). Sections 1–4 above describe
+`81f15918676d92a7d3e88954d94779ed759e9db8`; Section 5 below records the
+December 2026 `develop` RXVM closeout panel on Apple Silicon (`arm64` Release).
+Current release status is determined by tags and the
+[release notes](../docs/releases); it is not inferred from these measurements.
+
+---
+
+## December 2026 RXVM Engine Closeout Scorecard (`develop`, macOS ARM64 Release)
+
+Measured on merged `develop` (AppleClang `-O3 -DNDEBUG`, `CREXX_VM_PROFILING=OFF`,
+default `profile-20` handler panel, balanced pairwise forward/reverse rounds,
+every workload oracle verified). Precompiled `.rxnative` bundles execute with
+zero runtime LLVM dependency.
+
+### 1. Throughput, `.rxnative` Artifact Cost, and Peak RSS (`portfolio-v3` + 66-module `rrxasopt`)
+
+Executable sizes: `rxtvm` `2,328,824 B` (`2.22 MiB`), `rxbvm` `2,328,680 B`
+(`2.22 MiB`), optional `librxvm_jit_orc.so` `289,136 B` (`282 KiB`).
+
+| Workload | `.rxnative` (build) | `rxtvm` stock (s) | `rxtvm` `--jit` cold / warm (s) | `rxtvm` `.rxnative` (s / speedup) | `rxbvm` stock (s) | `rxbvm` `.rxnative` (s / speedup) | `rxtvm` Peak RSS stock / `--jit` / AOT (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sieve (5,500) | 33.5 KiB (0.07s) | 1.392 | 0.607 / 0.601 | **0.618 (2.25x)** | 1.244 | **0.631 (1.97x)** | 17.6 / 43.5 / 18.8 |
+| Permute (5,000) | 33.5 KiB (0.06s) | 2.322 | 0.910 / **0.922** | **0.974 (2.38x)** | 2.214 | **0.976 (2.27x)** | 16.1 / 42.4 / 17.3 |
+| Bounce (4,200) | 33.6 KiB (0.08s) | 1.968 | 0.576 / 0.563 | **0.521 (3.78x)** | 1.835 | **0.525 (3.50x)** | 16.6 / 43.1 / 17.6 |
+| Richards (20) | 82.4 KiB (0.20s) | 0.357 | 0.215 / 0.145 | **0.124 (2.87x)** | 0.339 | **0.126 (2.69x)** | 16.4 / 42.9 / 17.5 |
+| Towers (100) | 33.6 KiB (0.07s) | 2.143 | 1.933 / 1.958 | **1.938 (1.11x)** | 2.146 | **1.927 (1.11x)** | 16.5 / 42.8 / 17.7 |
+| Storage (20) | 33.6 KiB (0.07s) | 1.637 | 1.562 / 1.536 | **1.454 (1.13x)** | 1.644 | **1.460 (1.13x)** | 206.4 / 370.0 / 207.5 |
+| List (2,000) | 33.7 KiB (0.08s) | 1.496 | 0.953 / **0.940** | **0.966 (1.55x)** | 1.431 | **0.962 (1.49x)** | 16.4 / 43.0 / 17.6 |
+| Mandelbrot (500) | 33.5 KiB (0.05s) | 0.172 | 0.184 / 0.185 | 0.177 (0.97x) | 0.181 | 0.183 (0.99x) | 16.1 / 42.1 / 17.3 |
+| Full Json (10) | 163.3 KiB (0.50s) | 0.034 | 0.071 / 0.032 | **0.015 (2.29x)** | 0.032 | **0.014 (2.22x)** | 17.9 / 44.4 / 19.1 |
+| DeltaBlue (500) | 163.5 KiB (0.28s) | 0.365 | 0.370 / 0.369 | **0.349 (1.05x)** | 0.369 | **0.352 (1.05x)** | 42.9 / 69.0 / 43.9 |
+| CD (100) | 98.3 KiB (0.27s) | 3.626 | 3.643 / 3.603 | 3.636 (1.00x) | 3.614 | 3.612 (1.00x) | 21.3 / 51.2 / 22.5 |
+| Havlak (1, 50) | 114.9 KiB (0.32s) | 0.443 | 0.431 / **0.380** | **0.384 (1.15x)** | 0.440 | **0.362 (1.22x)** | 93.1 / 121.2 / 93.7 |
+| Queens (4,000) | 33.7 KiB (0.08s) | 1.430 | 0.188 / 0.156 | **0.140 (10.19x)** | 1.373 | **0.141 (9.75x)** | 16.5 / 42.8 / 17.5 |
+| NBody (250,000) | 33.5 KiB (0.07s) | 1.537 | 1.574 / 1.574 | 1.565 (0.98x) | 1.381 | 1.377 (1.00x) | 16.4 / 42.5 / 17.6 |
+| Base64 v2 (18,000) | 33.7 KiB (0.09s) | 2.030 | 0.199 / 0.166 | **0.138 (14.74x)** | 1.896 | **0.137 (13.87x)** | 16.3 / 42.4 / 17.4 |
+| `rrxasopt` (66-mod `llearley.rxas`) | 7.32 MiB (4.91s) | 4.287 | 7.108 / **2.976** | **3.331 (1.29x)** | 4.224 | **3.305 (1.28x)** | 1090.0 / 1146.6 / 1098.9 |
+| **16-workload geometric mean** | — | **1.00x** | **1.56x / 1.84x** | **1.98x** (`3.86x` common-5) | **1.00x** | **1.93x** (`3.58x` common-5) | **+1.1 MiB AOT / +26 MiB JIT** |
+
+*Separate native-rate control (`RexxCPS 2.2d`, post-`rxfnsc` `TRACE VALUE` runtime)*:
+`rxtvm` `30.87 MCPS` (`1.636 s` stock / `1.636 s` `.rxnative`), `rxbvm`
+`31.58 MCPS` (`1.634 s` stock / `1.632 s` `.rxnative`); reported separately and
+not pooled with the pre-`rxfnsc` August `2.2d` rate.
+
+### 2. Static Fusion Ownership (`VM-FUSION-OWNERSHIP-01`, Stock Interpreter)
+
+| Workload | `rxtvm` R1+R2 on (s) | `rxtvm` R1 off (s) | `rxtvm` R2 off (s) | `rxtvm` both off (s) | `rxbvm` R1+R2 on (s) | `rxbvm` both off (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bounce | **1.949** | 2.134 | 1.958 | 2.128 (`1.09x`) | **1.834** | 1.974 (`1.08x`) |
+| List | **1.484** | 2.238 | 1.564 | 2.324 (`1.57x`) | **1.446** | 1.996 (`1.38x`) |
+| `rrxasopt` (66-mod) | **4.243** | 4.406 | 4.243 | 4.384 (`1.03x`) | **4.196** | 4.310 (`1.03x`) |
+| Sieve / Richards / Towers / Storage / DeltaBlue | neutral | within ±1% | within ±1% | within ±1% | neutral | within ±1% |
+
+### 3. Handler Placement Panel (`PERF-JIT-01-AC03`, Stock Interpreter)
+
+- Binary sizes: `profile-20` `rxtvm` `2,328,824 B` / `rxbvm` `2,328,680 B`;
+  `profile-30` `rxtvm` `2,441,736 B` (`+110 KiB`) / `rxbvm` `2,458,200 B` (`+126 KiB`).
+- Median timings (`profile-20` vs `profile-30` on `rxtvm`): `Richards` `0.360 s`
+  vs `0.382 s` (`profile-20` `+6.1%`), `Queens` `1.421 s` vs `1.537 s`
+  (`profile-20` `+8.2%`), `Sieve` `1.395 s` vs `1.430 s` (`profile-20` `+2.5%`),
+  `Mandelbrot` `0.173 s` vs `0.175 s`, `DeltaBlue` `0.364 s` vs `0.367 s`,
+  `Bounce` `1.961 s` vs `1.940 s`, `rrxasopt` `4.274 s` vs `4.122 s`, `Base64 v2`
+  `1.992 s` vs `1.497 s` (superseded by `0.138 s` `.rxnative` AOT). Peak RSS
+  differs by `<= 0.15 MiB` across all workloads.
 
 ## Detailed sources
 

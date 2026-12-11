@@ -1,0 +1,55 @@
+/* Stable physical identities, active posts and atomic/replayable handover. */
+options levelg
+namespace space_campaign_scenario_handover_test
+import rxfnsb
+import rxjson
+import space_campaign_scenario
+import space_campaign_frontier_coordinator
+
+arg paths = .string[]
+call check(paths[0] = 1, "handover fixture needs its maintained alternate scenario")
+scenario = .frontier_scenario(readbinary(paths[1]), "scenarios/courier-crossing.rxs")
+call check(scenario.ready(), "alternate handover bootstrap failed")
+owner = .frontier_coordinator(0, mapping(), scenario.record())
+initial = owner.referee_witness(); record = owner.journal_record()
+wrong_hulls = '[{"officer_id":"captain-1","post_id":"captain:2","hull_id":"hull-2"},{"officer_id":"captain-2","post_id":"captain:1","hull_id":"hull-101"}]'
+call check(owner.assign_officers(wrong_hulls) = -1, "storage slot was accepted as a stable scenario hull")
+call check(owner.assign_officers('[{"officer_id":"captain-1","post_id":"captain:5","hull_id":"hull-5"}]') = -1, "inactive captain post admitted")
+call check(owner.assign_officers('[{"officer_id":"commodore-3","post_id":"commodore:3","office_id":"formation-3"}]') = -1, "inactive commodore post admitted")
+call check(owner.assign_officers('[{"officer_id":"","post_id":""}]') = -1, "empty inactive roster identity admitted")
+call check(owner.assign_officers('[{"officer_id":"captain-1","post_id":""}]') = -1, "required scenario captain post became vacant")
+foreign = '[{"officer_id":"captain-1","post_id":"captain:4","hull_id":"hull-901"},{"officer_id":"captain-7","post_id":"captain:1","hull_id":"hull-101"}]'
+call check(owner.assign_officers(foreign) = -1, "scenario handover crossed side authority")
+call check(owner.referee_witness() = initial & owner.journal_record() = record, "refused scenario handover changed state or journal")
+
+swap = '[{"officer_id":"captain-1","post_id":"captain:2","hull_id":"hull-205"},{"officer_id":"captain-2","post_id":"captain:1","hull_id":"hull-101"}]'
+call check(owner.assign_officers(swap) = 1, "explicit scenario hull handover refused")
+command_swap = '[{"officer_id":"commodore-3","post_id":"captain:4","hull_id":"hull-901"},{"officer_id":"captain-7","post_id":"commodore:2","office_id":"formation-22"}]'
+call check(owner.assign_officers(command_swap) = 1, "explicit scenario formation handover refused")
+witness = owner.referee_witness()
+call check(jsonget(witness, "truth.ships[1].captain.id") = "captain-2" & jsonget(witness, "truth.ships[2].captain.id") = "captain-1", "scenario hull occupants did not change together")
+call check(jsonget(witness, "captains[4].captain.id") = "commodore-3" & jsonget(witness, "commanders[2].commander.id") = "captain-7", "scenario command and captain posts lost their stable identities")
+record = owner.journal_record()
+restored = restore_frontier_coordinator(record)
+call check(restored.journal_record() = record & restored.referee_witness() = witness, "scenario handover replay changed roles, knowledge or history")
+say "PASS: stable scenario handover, active posts, side authority and replay"
+exit 0
+
+mapping: procedure = .string
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 16
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || side * 100000 + target * 101 || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg condition = .int, message = .string
+  if condition then return
+  say "FAIL:" message
+  exit 1

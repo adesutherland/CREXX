@@ -1,0 +1,74 @@
+/* Convert a completed all-six, physical-level-zero worker's three
+ * non-overlapping elapsed clocks into report_optimizer_impact phase rows. */
+options levelb
+import rxfnsb
+
+main: procedure = .int
+  arg args = .string[]
+  if args[0] <> 1 then do
+    say 'Usage: read_optimizer_worker_phases WORKER_STDOUT'
+    return 2
+  end
+  path = args[1]
+  if path == '' | pos('|',path) > 0 then return invalid('invalid evidence path')
+  rows = .string[]
+  do while lines(path) > 0
+    if rows[0] >= 9 then return invalid('unexpected extra stdout record')
+    rows[rows[0]+1] = linein(path)
+  end
+  call closefile path
+  if rows[0] <> 9 then return invalid('incomplete shared worker stdout')
+  if tag(rows[1]) \== 'SELFASSEMBLE_INPUT' then return invalid('missing worker input')
+  module = item(rows[1],'module')
+  if module == '' | item(rows[1],'level') \== '0' then return invalid('expected module and physical level zero')
+  if tag(rows[2]) \== 'SELFASSEMBLE_LIMITS' then return invalid('missing limits')
+  if tag(rows[3]) \== 'SELFASSEMBLE_SHARED_LIMITS' | item(rows[3],'engine') \== 'current' | ,
+     item(rows[3],'capabilities') \== 'all' | item(rows[3],'encoding.level') \== '0' then return invalid('expected all six groups and level zero')
+  if tag(rows[4]) \== 'SELFASSEMBLE_SHARED_RESULT' | item(rows[4],'module') \== module then return invalid('wrong rich result')
+  status = item(rows[4],'status')
+  if status \== 'changed' & status \== 'keep' then return invalid('incomplete rich result')
+  if tag(rows[5]) \== 'SELFASSEMBLE_SHARED_TIMING' | tag(rows[6]) \== 'SELFASSEMBLE_ENCODING_TIMING' then return invalid('missing phase clocks')
+  if tag(rows[7]) \== 'SELFASSEMBLE_RESULT' | item(rows[7],'module') \== module | item(rows[7],'status') \== 'ok' then return invalid('incomplete physical result')
+  if tag(rows[8]) \== 'SELFASSEMBLE_OUTPUT' | item(rows[8],'module') \== module | rows[9] \== 'SELFASSEMBLE|PASS' then return invalid('incomplete publication')
+  clocks = .string[]
+  clocks[1] = seconds(item(rows[5],'parse_cleanup_render_receive_us'))
+  clocks[2] = seconds(item(rows[5],'materialize_us'))
+  clocks[3] = seconds(item(rows[6],'physical_level0_receive_us'))
+  do k = 1 to 3
+    if clocks[k] == '' then return invalid('invalid microsecond clock')
+  end
+  source = module || ' ' || path
+  say 'phase|rich|' || clocks[1] || '|' || source
+  say 'phase|materialize|' || clocks[2] || '|' || source
+  say 'phase|physical|' || clocks[3] || '|' || source
+  return 0
+
+/* Duplicate fields are ambiguous even if the two values agree. */
+item: procedure = .string
+  arg row = .string, key = .string
+  prefix = '|' || key || '='
+  start = pos(prefix,row)
+  if start = 0 then return ''
+  start = start + length(prefix)
+  if pos(prefix,row,start) > 0 then return ''
+  finish = pos('|',row,start)
+  if finish = 0 then return substr(row,start)
+  return substr(row,start,finish-start)
+
+tag: procedure = .string
+  arg row = .string
+  at = pos('|',row)
+  if at < 2 then return ''
+  return left(row,at-1)
+
+seconds: procedure = .string
+  arg microseconds = .string
+  if microseconds == '' | length(microseconds) > 11 | verify(microseconds,'0123456789') <> 0 then return ''
+  if microseconds as .int >= 86400000000 then return ''
+  padded = right('0000000' || microseconds,max(7,length(microseconds)))
+  return left(padded,length(padded)-6) || '.' || right(padded,6)
+
+invalid: procedure = .int
+  arg reason = .string
+  say 'Invalid worker report:' reason
+  return 2

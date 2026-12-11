@@ -1,0 +1,32 @@
+/* cREXX License (MIT). A callee retains a weak reference to caller storage.
+ * Later COPY must update that cell, not replace its active binding with LINK. */
+.globals=1
+main() .locals=6 .entry=program-default
+  null r0
+  load r0,41
+  setattrs r0,1
+  linkattr1 r2,r0,1
+  load r2,7
+  unlink r2
+  null r1
+  load r1,99
+  call1 r3,leak_ref(),r1
+  copy r1,r0
+  linkattr1 r2,r1,1
+  icopy r4,r2
+  unlink r2
+  deref r5,g0
+  itos r4
+  say r4
+  itos r5
+  say r5
+  ret 0
+
+/* The reference duty crosses a retained ordinary child; it must survive
+ * caller-relative physical-frame summary composition. */
+leak_ref() .locals=1
+  call1 r0,capture_ref(),a1
+  ret 0
+capture_ref() .locals=0
+  mkref g0,a1
+  ret 0

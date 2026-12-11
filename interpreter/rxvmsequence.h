@@ -9,10 +9,12 @@
 #include "rxvminstrument.h"
 
 struct rxvm_context;
+union bin_code;
 
 typedef struct rxvm_sequence_module {
     uint64_t *counts;
     size_t instruction_size;
+    const union bin_code *instructions;
 } rxvm_sequence_module;
 
 typedef struct rxvm_sequence_state {
@@ -25,6 +27,7 @@ typedef struct rxvm_sequence_state {
     size_t window[4];
     unsigned int window_used;
     size_t window_module;
+    size_t next_instruction_index;
     rxvm_transition_reason previous_transition;
     int have_previous;
 } rxvm_sequence_state;

@@ -1,0 +1,360 @@
+/* Independent season, routing, resource and information-boundary expectations. */
+options levelg
+namespace space_campaign_frontier_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier
+
+turn = .int; side = .int; ship = .int; index = .int; source = .int; previous_contact = .int; enemy_contacts = .int; handle = .int
+path = .string; command = .string; expected = .int; survivors = .int; local_a = .string; local_b = .string
+
+unconfigured = .frontier_campaign(0)
+call check(unconfigured.prepare_tick() = -1, "unconfigured trusted contact map opened a turn")
+call check(unconfigured.captain_action(1, "hold", "scan", 0, 0, "Before trusted initialization") = -1, "unconfigured captain action admitted")
+call check(unconfigured.configure_contacts(test_mapping(1)) = -1, "duplicate contact handles admitted")
+call check(unconfigured.configure_contacts(test_mapping(0)) = 1, "valid map rejected after atomic invalid attempt")
+call check(unconfigured.configure_contacts(test_mapping(0)) = -1, "frozen contact mapping replaced")
+ordinary = fixture(0)
+alternate = fixture(1)
+call check(ordinary.staff_input(1) = alternate.staff_input(1), "hidden yields changed opening Union briefing")
+call check(ordinary.staff_input(2) = alternate.staff_input(2), "hidden yields changed opening League briefing")
+call check(ordinary.commander_input(1) = alternate.commander_input(1), "hidden yields changed commander input")
+call check(ordinary.captain_input(3) = alternate.captain_input(3), "hidden yields changed unsurveyed captain input")
+call check(jsonget(ordinary.staff_input(1), "baseline_enemy_intelligence.mobile_hulls") = "6", "baseline enemy strength absent")
+call check(jsonget(ordinary.staff_input(1), "baseline_enemy_intelligence.current_assignments") = "unknown", "baseline exposes enemy assignments")
+call check(jsonget(ordinary.captain_input(1), "captain.name") = "Edrin Pike", "named captain absent")
+call check(jsonget(ordinary.captain_input(1), "name") = "UCS Vigilant", "distinct hull name absent")
+call check(jsoncount(ordinary.staff_input(1), "ships") = 6, "opening briefing includes hidden enemy hull state")
+call check(jsonget(ordinary.staff_input(1), "sites[1].yield") = "", "opening briefing exposes unreceived yield")
+call check(pos("too close to the system", ordinary.captain_action_error(1, "jump", "scan", 2, 0, "Depart now")) > 0, "referee did not explain illegal inner-zone jump")
+call check(pos("Current zone 1", ordinary.captain_help(1, "jump")) > 0, "captain help omitted own zone")
+before = ordinary.staff_input(1)
+call check(ordinary.captain_action(1, "hold", "engage", 0, 7, "Guess an unseen enemy") = -1, "blind enemy target admitted")
+call check(alternate.captain_action(1, "hold", "engage", 0, 7, "Guess an unseen enemy") = -1, "hidden variant changed blind enemy refusal")
+call check(ordinary.captain_action(1, "hold", "engage", 0, 13, "Guess an unseen monitor") = -1, "blind monitor target admitted")
+call check(alternate.captain_action(1, "hold", "engage", 0, 13, "Guess an unseen monitor") = -1, "hidden variant changed blind monitor refusal")
+call check(ordinary.issue_order(1, 3, "mine", 2, "Wrong side") = -1, "cross-side HQ command admitted")
+call check(ordinary.issue_order(1, 1, "mine", 1, "Mine home system") = -1, "mine mission admitted at home")
+call check(ordinary.commander_order(1, 2, "raid", 1, "Raid own home") = -1, "home raid admitted")
+call check(ordinary.commander_summary(1, 999, "Invented report", "Forge a source") = -1, "forged source report admitted")
+call check(ordinary.staff_input(1) = before, "refused action changed HQ knowledge")
+call check(ordinary.resolve_tick() = -1, "unopened resolution admitted")
+call check(ordinary.issue_order(1, 1, "mine", 2, "Claim the nearer lead") = 1, "opening mission rejected")
+call check(jsonget(ordinary.commander_input(1), "mission") = "hold", "HQ mission delivered before radio tick")
+call check(ordinary.prepare_tick() = 1, "tick did not open")
+call check(ordinary.prepare_tick() = -1, "duplicate preparation admitted")
+call check(jsonget(ordinary.commander_input(1), "mission") = "mine", "commodore missed next-tick HQ mission")
+call check(jsonget(ordinary.captain_input(1), "mission") = "hold", "HQ command skipped commodore-to-captain hop")
+call delegate_received(ordinary)
+call check(ordinary.resolve_tick() = 1, "open tick did not resolve")
+call delegate_advance(ordinary)
+call check(jsonget(ordinary.captain_input(1), "mission") = "mine", "captain missed commodore order")
+call check(jsonget(ordinary.commander_input(1), "messages[1].reason") = "Claim the nearer lead", "commodore missed headquarters intent")
+call check(jsonget(ordinary.captain_input(1), "messages[1].command.mission") = "mine", "captain missed its explicit local directive")
+call check(jsonget(ordinary.role_history_page(7, "messages", 0), "entries[1].command.mission") = "mine", "captain could not retrieve its earlier directive")
+
+traffic = fixture(0)
+call check(traffic.issue_order(1, 1, "survey", 2, "Move Vale toward Kestrel") > 0, "movement-report setup order rejected")
+do turn = 1 to 3
+  call delegate_advance(traffic)
+end
+known_reports = captain_reports(traffic.observer_transport())
+call delegate_advance(traffic)
+call check(captain_reports(traffic.observer_transport()) = known_reports, "friendly movement authored another captain status report")
+
+deployment = fixture(0)
+call check(deployment.issue_order(1, 1, "survey", 2, "Survey Kestrel and preserve return fuel") > 0, "Vale deployment order rejected")
+call check(deployment.issue_order(1, 2, "survey", 3, "Survey Nadir and report the yield") > 0, "Arden deployment order rejected")
+do turn = 1 to 9
+  call delegate_advance(deployment)
+end
+union_briefing = deployment.staff_input(1)
+league_briefing = deployment.staff_input(2)
+call check(jsonget(deployment.truth(), "ships[1].system") = "2", "Vale flagship did not move under its delivered order")
+call check((jsonget(deployment.truth(), "ships[4].jump_left") as .int) > 0, "Arden flagship did not depart for Nadir")
+call check(pos("Could have arrived by t8", jsonget(union_briefing, "movement_assessments[1].assessment")) > 0, "Vale assessment froze at the opening position")
+call check(pos("In transit if following that order; earliest arrival t10", jsonget(union_briefing, "movement_assessments[4].assessment")) > 0, "Arden assessment ignored travel time")
+call check(jsonget(union_briefing, "movement_assessments[1].confidence") = "departure_projection", "unconfirmed Vale arrival claimed as fact")
+call check(deployment.issue_order(1, 1, "survey", 4, "Later redirection to Hallow") > 0, "later order rejected")
+call check(pos("assigns Kestrel", jsonget(deployment.staff_input(1), "movement_assessments[1].assessment")) > 0, "undelivered later order rewrote an earlier departure assessment")
+do ship = 1 to 6
+  path = "home_traffic[" || ship || "]"
+  call check(jsonget(union_briefing, path || ".status") = "departed", "Union home traffic missed a ship's departure")
+  call check(jsonget(union_briefing, path || ".observed_tick") = "4", "Union home traffic gave a wrong departure time")
+end
+call check(pos("UCS Vigilant", league_briefing) = 0, "Union home traffic leaked to League headquarters")
+call check(jsoncount(league_briefing, "home_traffic") = 6, "League home traffic included Union ships")
+deployment_hidden = fixture(1)
+call check(deployment_hidden.issue_order(1, 1, "survey", 2, "Survey Kestrel and preserve return fuel") > 0, "hidden-variant Vale order rejected")
+call check(deployment_hidden.issue_order(1, 2, "survey", 3, "Survey Nadir and report the yield") > 0, "hidden-variant Arden order rejected")
+do turn = 1 to 9
+  call delegate_advance(deployment_hidden)
+end
+call check(jsonget(union_briefing, "home_traffic") = jsonget(deployment_hidden.staff_input(1), "home_traffic"), "hidden yield changed home traffic")
+call check(jsonget(union_briefing, "movement_assessments") = jsonget(deployment_hidden.staff_input(1), "movement_assessments"), "hidden yield changed HQ movement assessment")
+
+held = fixture(0)
+call check(held.issue_order(1, 1, "survey", 2, "Depart for Kestrel") > 0, "held-fleet setup order rejected")
+do turn = 1 to 9
+  call check(held.prepare_tick() = 1, "held-fleet tick preparation failed")
+  if turn >= 2 then do ship = 1 to 3
+    call check(held.captain_action(ship, "hold", "scan", 0, 0, "Awaiting escort") = 1, "held-fleet captain action rejected")
+  end
+  call check(held.resolve_tick() = 1, "held-fleet tick resolution failed")
+end
+held_briefing = held.staff_input(1)
+call check(jsonget(held_briefing, "home_traffic[1].status") = "in_system", "held ship falsely shown as departed")
+call check(jsonget(held_briefing, "home_traffic[1].observed_tick") = "8", "held ship local observation was not delayed one tick")
+call check(jsonget(held_briefing, "movement_assessments[1].confidence") = "local_observation", "held ship treated as projected departure")
+call check(pos("Awaiting escort", held_briefing) = 0, "private captain decision leaked into HQ assessment")
+
+deploy = fixture(0)
+call check(deploy.commander_order(1, 2, "deploy", 2, "Deploy the rig after survey") > 0, "commodore deploy alias rejected")
+call check(jsonget(deploy.captain_input(2), "mission") = "hold", "deploy alias skipped radio delay")
+call delegate_advance(deploy)
+call check(jsonget(deploy.captain_input(2), "mission") = "mine", "commodore deploy alias did not propagate as mining mission")
+hq_deploy = fixture(0)
+call check(hq_deploy.issue_order(1, 1, "deploy", 2, "Deploy the squadron mining rig") > 0, "HQ deploy alias rejected")
+call delegate_advance(hq_deploy)
+call check(jsonget(hq_deploy.commander_input(1), "mission") = "mine", "HQ deploy alias did not reach commodore as mining mission")
+call delegate_advance(hq_deploy)
+call check(jsonget(hq_deploy.captain_input(2), "mission") = "mine", "HQ deploy alias did not propagate to transport")
+
+local = fixture(0)
+call check(local.captain_report(2, "PRIVATE-CAPTAIN-REPORT", "Report to travelling commodore") = 1, "captain authored report rejected")
+call check(pos("PRIVATE-CAPTAIN-REPORT", local.commander_input(1)) = 0, "captain report arrived early")
+call delegate_advance(local)
+call check(jsonget(local.commander_input(1), "messages[1].text") = "PRIVATE-CAPTAIN-REPORT", "commodore missed addressed captain report")
+call check(pos("PRIVATE-CAPTAIN-REPORT", local.captain_input(1)) = 0, "captain report leaked to flagship captain")
+call check(pos("PRIVATE-CAPTAIN-REPORT", local.staff_input(1)) = 0, "report skipped commander-to-HQ tick")
+call check(local.commander_summary(2, 1, "Forged squadron source", "Use another commander's report") = -1, "cross-squadron report source admitted")
+call delegate_advance(local)
+call check(pos("PRIVATE-CAPTAIN-REPORT", local.staff_input(1)) > 0, "local source-linked summary not delivered")
+call check(pos("PRIVATE-CAPTAIN-REPORT", local.staff_input(2)) = 0, "report leaked to opposing HQ")
+
+near = fixture(0)
+far = fixture(0)
+changed = fixture(0)
+call check(near.issue_order(1, 1, "mine", 2, "Nearest opportunity") = 1, "near deployment rejected")
+call check(far.issue_order(1, 1, "mine", 4, "Farther opportunity") = 1, "far deployment rejected")
+call check(changed.issue_order(1, 1, "mine", 2, "Initial opportunity") = 1, "changed deployment rejected")
+call check(alternate.issue_order(1, 1, "mine", 2, "Claim the nearer lead") = 1, "alternate setup rejected")
+sealed_checked = 0
+survey_received = 0
+do turn = 1 to 100
+  call delegate_advance(near)
+  call delegate_advance(far)
+  call delegate_advance(changed)
+  call delegate_advance(alternate)
+  if turn = 12 then do
+    command = near.commander_input(1)
+    do index = 1 to jsoncount(command, "messages")
+      path = "messages[" || index || "]"
+      if jsonget(command, path || ".kind") \= "captain_report" then iterate
+      source = jsonget(command, path || ".id") as .int
+      call check(near.commander_summary(1, source, "ONLY-HQ-SEALED-MARKER", "Sealed summary privacy check") > 0, "sealed summary setup failed")
+      leave
+    end
+  end
+  if turn = 14 then do
+    call check(jsonget(near.staff_input(1), "score") = "0", "remote mining score leaked before report")
+    call check(jsonget(near.staff_input(1), "sites[1].yield") = "", "survey reached HQ before courier")
+    call check(jsonget(near.staff_input(1), "sites[1].yield") = jsonget(alternate.staff_input(1), "sites[1].yield"), "hidden yield leaked into HQ view")
+  end
+  if turn = 30 then call check(changed.issue_order(1, 1, "redirect", 3, "Reallocate after first report cycle") > 0, "first post-opening mission change rejected")
+  if turn = 55 then call check(changed.issue_order(1, 1, "withdraw", 4, "Preserve the force after the next cycle") > 0, "second post-opening mission change rejected")
+  if turn < 100 then call check(near.outcome() = "", "season ended before tick100")
+  if jsonget(near.staff_input(1), "sites[1].yield") = "2" then survey_received = 1
+  if jsoncount(near.captain_input(3), "held_packets") > 0 then do
+    call check(pos('"sealed":true', near.captain_input(3)) > 0, "courier cargo not sealed")
+    call check(pos("ONLY-HQ-SEALED-MARKER", near.captain_input(3)) = 0, "courier received sealed commander text")
+    sealed_checked = 1
+  end
+end
+call check(near.tick() = 100 & near.outcome() \= "", "season did not end at tick100")
+call check(survey_received, "survey never reached HQ by physical courier")
+call check(sealed_checked, "no actual courier carriage exercised")
+call check(jsoncount(near.staff_input(1), "received_reports") >= 2, "fewer than two squadron summaries received")
+near_truth = near.truth()
+far_truth = far.truth()
+call check(jsonget(near_truth, "scores[1]") as .int > jsonget(far_truth, "scores[1]") as .int, "different legal deployments did not change season score")
+call check(jsonget(changed.truth(), "scores[1]") \= jsonget(near_truth, "scores[1]"), "post-opening retasking did not change result")
+call check(jsonget(changed.staff_input(1), "sent_orders[3].destination") = "1", "withdrawal destination was not normalized to home")
+call check(jsonget(changed.staff_input(1), "sent_orders[2].status") \= "delivered", "remote command receipt silently acknowledged to HQ")
+do side = 1 to 2
+  survivors = 0
+  do ship = 1 to 12
+    path = "ships[" || ship || "]"
+    if jsonget(near_truth, path || ".side") as .int = side & jsonget(near_truth, path || ".damage") as .int < 3 then survivors = survivors + 1
+    call check(jsonget(near_truth, path || ".fuel") as .int >= 0 & jsonget(near_truth, path || ".ammo") as .int >= 0, "negative physical resource")
+  end
+  expected = 5 * jsonget(near_truth, "delivered[" || side || "]") as .int + jsonget(near_truth, "work[" || side || "]") as .int + 2 * survivors
+  call check(jsonget(near_truth, "scores[" || side || "]") as .int = expected, "season score does not match independent formula")
+end
+before = near.truth()
+call check(near.prepare_tick() = -1, "terminal preparation admitted")
+call check(near.issue_order(1, 1, "withdraw", 1, "Post-season order") = -1, "terminal order admitted")
+call delegate_advance(near)
+call check(near.truth() = before, "terminal advance changed state")
+
+/* The same hidden enemy move and hit cannot update HQ before a courier. */
+contested_game = fixture(0)
+unopposed_game = fixture(0)
+call check(contested_game.issue_order(1, 1, "mine", 3, "Establish at Nadir") > 0, "contested Union setup")
+call check(unopposed_game.issue_order(1, 1, "mine", 3, "Establish at Nadir") > 0, "unopposed Union setup")
+call check(contested_game.issue_order(2, 3, "raid", 3, "Contest the same lead") > 0, "contested League setup")
+do turn = 1 to 11
+  if turn = 11 then do
+    command = contested_game.captain_input(1)
+    previous_contact = 0
+    enemy_contacts = 0
+    do index = 1 to jsoncount(command, "contacts")
+      path = "contacts[" || index || "]"
+      if jsonget(command, path || ".side") \= "2" then iterate
+      handle = jsonget(command, path || ".id") as .int
+      call check(handle > previous_contact, "enemy contacts expose hidden roster order")
+      previous_contact = handle; enemy_contacts = enemy_contacts + 1
+    end
+    call check(enemy_contacts >= 3, "contact ordering test did not identify all hostile hulls")
+    call check(contested_game.captain_action(1, "inward", "engage", 0, test_handle(1, 7), "Fire at identified same-zone hostile") = 1, "identified firing target rejected")
+  end
+  call delegate_advance(contested_game)
+  call delegate_advance(unopposed_game)
+end
+call check(test_handle(1, 7) > 1000 & test_handle(1, 7) \= 7, "test contact handle exposes roster ID")
+call check(jsonget(contested_game.truth(), "ships[1].damage") = "1", "same-zone encounter did not damage flagship")
+call check(jsonget(unopposed_game.truth(), "ships[1].damage") = "0", "unopposed flagship damaged unexpectedly")
+call check(contested_game.staff_input(1) = unopposed_game.staff_input(1), "unreceived enemy movement or damage reached HQ")
+do turn = 12 to 24
+  call delegate_advance(contested_game)
+end
+call check(jsonget(contested_game.truth(), "sites[2].monitor[1].active") = "1", "finite monitor kit did not assemble")
+call check(jsonget(contested_game.truth(), "sites[2].monitor[1].ammo") as .int < 6, "stationary monitor did not spend ammunition")
+call check(contested_game.captain_action(14, "jump", "scan", 2, 0, "Move a monitor") = -1, "stationary monitor admitted as mobile captain")
+do index = 1 to jsoncount(contested_game.staff_input(1), "ships")
+  path = "ships[" || index || "]"
+  if jsonget(contested_game.staff_input(1), path || ".side") \= "2" then iterate
+  call check(jsonget(contested_game.staff_input(1), path || ".id") as .int >= 1000, "HQ enemy contact contains raw roster ID")
+  call check(jsonget(contested_game.staff_input(1), path || ".ship") = "", "HQ enemy contact contains hidden hull index")
+  call check(jsonget(contested_game.staff_input(1), path || ".name") = "" & jsonget(contested_game.staff_input(1), path || ".role") = "" & jsonget(contested_game.staff_input(1), path || ".squadron") = "", "enemy contact enriched from referee identity")
+  call check(jsonget(contested_game.staff_input(1), path || ".fuel") = "" & jsonget(contested_game.staff_input(1), path || ".ammo") = "" & jsonget(contested_game.staff_input(1), path || ".cargo") = "" & jsonget(contested_game.staff_input(1), path || ".mission") = "", "enemy contact enriched with private resources or orders")
+end
+
+lost = fixture(0)
+safe = fixture(0)
+call check(lost.commander_order(1, 3, "survey", 3, "Detach scout to Nadir") > 0, "lost scout setup")
+call check(safe.commander_order(1, 3, "survey", 3, "Detach scout to Nadir") > 0, "safe scout setup")
+call check(lost.issue_order(2, 3, "raid", 3, "Intercept detached scout") > 0, "scout interception setup")
+do turn = 1 to 17
+  if turn >= 12 & jsonget(lost.truth(), "ships[3].damage") as .int < 2 then call check(lost.captain_action(3, "hold", "scan", 0, 0, "Keep observing despite danger") = 1, "scout observation override rejected")
+  call delegate_advance(lost)
+  call delegate_advance(safe)
+end
+call check(jsonget(lost.truth(), "ships[3].damage") = "3", "unprotected scout was not lost")
+call check(pos('"kind":"packet_lost"', lost.observer_events_since(0)) > 0, "trusted packet loss not recorded")
+call check(lost.staff_input(1) = safe.staff_input(1), "unacknowledged remote courier loss reached HQ")
+
+/* A remote mine must not change this site's hazard clock or local input. */
+hazard_alone = fixture(0)
+hazard_remote = fixture(0)
+call check(hazard_alone.issue_order(1, 2, "mine", 3, "Work the hazardous lead") > 0, "local hazard setup")
+call check(hazard_remote.issue_order(1, 2, "mine", 3, "Work the hazardous lead") > 0, "remote hazard setup")
+call check(hazard_remote.issue_order(1, 1, "mine", 4, "Independent remote mine") > 0, "unrelated remote mine setup")
+do turn = 1 to 24
+  if turn >= 16 then do
+    if jsonget(hazard_alone.truth(), "ships[5].damage") as .int < 2 then call check(hazard_alone.captain_action(5, "hold", "scan", 0, 0, "Keep local observations continuous") = 1, "local hazard observation override")
+    if jsonget(hazard_remote.truth(), "ships[5].damage") as .int < 2 then call check(hazard_remote.captain_action(5, "hold", "scan", 0, 0, "Keep local observations continuous") = 1, "remote hazard observation override")
+  end
+  call delegate_advance(hazard_alone)
+  call delegate_advance(hazard_remote)
+  local_a = hazard_alone.captain_input(5)
+  local_b = hazard_remote.captain_input(5)
+  call check(jsonget(local_a, "system") = jsonget(local_b, "system") & jsonget(local_a, "zone") = jsonget(local_b, "zone"), "unrelated remote work changed local physical position")
+  call check(jsonget(local_a, "fuel") = jsonget(local_b, "fuel") & jsonget(local_a, "ammo") = jsonget(local_b, "ammo"), "unrelated remote work changed local physical resources")
+  call check(jsonget(local_a, "damage") = jsonget(local_b, "damage") & jsonget(local_a, "cargo") = jsonget(local_b, "cargo") & jsonget(local_a, "endurance") = jsonget(local_b, "endurance"), "unrelated remote work changed local hazard/status")
+  call check(jsonget(local_a, "site.yield") = jsonget(local_b, "site.yield") & jsonget(local_a, "site.hazard") = jsonget(local_b, "site.hazard"), "unrelated remote work changed received local site facts")
+  call check(jsonget(local_a, "local_site.mine") = jsonget(local_b, "local_site.mine") & jsonget(local_a, "local_site.stock") = jsonget(local_b, "local_site.stock") & jsonget(local_a, "local_site.monitor_damage") = jsonget(local_b, "local_site.monitor_damage"), "unrelated remote work changed observed local infrastructure")
+  call check(jsonget(hazard_alone.truth(), "sites[2].work[1]") = jsonget(hazard_remote.truth(), "sites[2].work[1]"), "unrelated remote work changed this site's work/hazard counter")
+end
+call check(jsonget(hazard_alone.truth(), "ships[5].damage") = "1", "unprotected local hazard was not material")
+
+phase = fixture(0)
+do turn = 1 to 99
+  call delegate_advance(phase)
+end
+call check(phase.prepare_tick() = 1 & phase.outcome() = "", "prepared tick100 treated as terminal")
+call check(phase.captain_action(1, "hold", "scan", 0, 0, "Final season decision") = 1, "final prepared-tick captain decision rejected")
+call check(phase.resolve_tick() = 1 & phase.outcome() = "draw", "final equal season did not draw")
+call check(phase.captain_action(1, "hold", "scan", 0, 0, "Too late") = -1, "closed terminal decision admitted")
+cursor = near.observer_event_count()
+call check(cursor > 0 & near.observer_events_since(cursor) = '[]', "observer cursor replayed old events")
+say "PASS: three claims frontier campaign"
+exit 0
+
+/* Explicit test policy reproduces the original fleet deployment, while the
+ * physical referee itself leaves HQ intent with the commodore until tasked. */
+delegate_advance: procedure = .void
+  arg expose game = .frontier_campaign
+  call check(game.prepare_tick() = 1, "policy tick did not prepare")
+  call delegate_received(game)
+  call check(game.resolve_tick() = 1, "policy tick did not resolve")
+  return
+
+captain_reports: procedure = .int
+  arg transport = .string
+  count = 0
+  do index = 1 to jsoncount(transport, "messages")
+    if jsonget(transport, "messages[" || index || "].kind") = "captain_report" then count = count + 1
+  end
+  return count
+
+delegate_received: procedure = .void
+  arg expose game = .frontier_campaign
+  do squad = 1 to 4
+    input = game.commander_input(squad)
+    if jsonget(input, "available") \= "1" then iterate
+    do index = 1 to jsoncount(input, "messages")
+      path = "messages[" || index || "]"
+      if jsonget(input, path || ".kind") = "captain_report" & jsonget(input, path || ".id_scope") = "post" & jsonget(input, path || ".received_tick") = (game.tick() || "") then
+        call check(game.commander_summary(squad, jsonget(input, path || ".id") as .int, "Dated fleet report", "Explicit maintained fixture forwarding policy") > 0, "fixture forwarding refused")
+      if jsonget(input, path || ".kind") \= "hq_order" then iterate
+      if jsonget(input, path || ".received_tick") \= (game.tick() || "") | jsonget(input, path || ".id") \= jsonget(input, "command.id") then iterate
+      do ship = (squad - 1) * 3 + 1 to squad * 3
+        call check(game.commander_order(squad, ship, jsonget(input, "mission"), jsonget(input, "destination") as .int, "Explicit fixture delegation") > 0, "fixture commander delegation refused")
+      end
+    end
+  end
+  return
+
+check: procedure = .void
+  arg ok = .int, description = .string
+  if ok then return
+  say "FAIL:" description
+  exit 1
+
+fixture: procedure = .frontier_campaign
+  arg variant = .int
+  game = .frontier_campaign(variant)
+  rc = game.configure_contacts(test_mapping(0))
+  call check(rc = 1, "fixed direct-test contact configuration rejected")
+  return game
+
+test_handle: procedure = .int
+  arg side = .int, target = .int
+  return 1000 + ((target * 49157 + side * 3301) % 100000)
+
+test_mapping: procedure = .string
+  arg bad = .int
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      handle = test_handle(side, target)
+      if bad & target = 3 then handle = test_handle(side, 2)
+      result = result || '{"target":' || target || ',"handle":' || handle || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'

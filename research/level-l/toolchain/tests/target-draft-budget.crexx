@@ -1,0 +1,255 @@
+/* cREXX License (MIT). Successful owner debit and bounded finish failure. */
+options levelb
+import rxfnsb
+import lllimits
+import llir
+import lltarget
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+populate: procedure = .void
+  arg owner = reference .lltarget..draft
+  draft = dereference owner
+  at = draft.synthetic('bounded target construction')
+  body = draft.procedure('main',1,at); fields = .object[]
+  fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(7) as .object
+  ignored = body.emit('load',fields,at)
+  call objectarraydrop fields; fields[1] = body.reg('r',0) as .object
+  ignored = body.emit('ret',fields,at)
+  return
+main: procedure = .int
+  failures = 0
+  failures = failures + constructionreuse()
+  failures = failures + bindingaliases()
+  failures = failures + registerbindings()
+  failures = failures + advisoryconstruction()
+  draft = .lltarget..draft('draft.debit','fixture:draft.debit',0,1000000,1000000,1000000)
+  call populate(reference draft)
+  failures = failures + check(draft.usedwork() = 1000000 & draft.usedbytes() = 1000000,'unfinished construction grants no unused credit')
+  result = draft.finish()
+  failures = failures + check(result.valid() & result.status() = 'ok','ordinary bounded target construction validates')
+  if result.valid() = 0 then do; say result.error(); return failures; end
+  graphref = result.ir(); graph = dereference graphref; storeref = graph.storage(); store = dereference storeref
+  failures = failures + check(store.deferrednames() & store.sealed(),'target bulk admission publishes only after mandatory generic freeze')
+  failures = failures + check(result.validationwork() > 0 & draft.usedwork() >= result.validationwork() & draft.usedwork() < 1000000,'construction reports positive fuel/freeze and complete target validation debit')
+  failures = failures + check(draft.usedbytes() >= store.capacity() & draft.usedbytes() < 1000000,'construction accounts arena capacity and its validation/index/scratch envelope')
+  beforework = draft.usedwork(); beforebytes = draft.usedbytes(); identity = result.identity()
+  failures = failures + check(draft.usedwork() = beforework & draft.usedbytes() = beforebytes,'completed owner debit is immutable and reusable')
+  worklimited = .lltarget..draft('draft.work','fixture:draft.work',0,1000000,1000000,1)
+  call populate(reference worklimited)
+  refused = worklimited.finish()
+  failures = failures + check(refused.valid() = 0 & refused.status() = 'limit' & worklimited.usedwork() = 1 & worklimited.usedbytes() = 1000000,'work failure returns no successful construction credit')
+  bytelimited = .lltarget..draft('draft.bytes','fixture:draft.bytes',0,1000000,16384,1000000)
+  call populate(reference bytelimited)
+  refused = bytelimited.finish()
+  failures = failures + check(refused.valid() = 0 & refused.status() = 'limit' & pos('target.finish.bytes',bytelimited.error()) > 0 & bytelimited.usedbytes() = 16384,'validation scratch/index cap refuses before unchecked finish')
+  failures = failures + check(result.valid() & result.identity() = identity,'failed construction retains the last good immutable owner')
+  /* Source contents are retained for provenance and checked by extent during
+   * generic verification. They are not four additional byte-walking passes. */
+  sourced = .lltarget..draft('draft.source','fixture:draft.source',0,1000000,67108864,1000000)
+  file = sourced.source('retained-source.rxas',copies('x',300000) as .binary)
+  call populate(reference sourced)
+  sourceowner = sourced.finish()
+  failures = failures + check(sourceowner.valid() & sourced.usedwork() < 1000000,'source snapshot extent does not become verifier payload-walk work')
+  if sourceowner.valid() then do
+    sourceref = sourceowner.ir(); sourcegraph = dereference sourceref
+    arenaref = sourcegraph.storage(); arena = dereference arenaref
+    failures = failures + check(arena.poolextent(arena.get(10,file.id(),2)) = 300000 & sourced.usedbytes() > 300000,'large source remains retained and charged to logical bytes')
+  end
+  say 'TARGET_DRAFT_BUDGET|failures=' || failures
+  return failures
+
+/** Shared constants reduce construction rows, not executable records. A copied
+ * builder owns its rebound cache, and raw mutation is not a lasting hit proof. */
+constructionreuse: procedure = .int
+  ignored = .int
+  failures = 0; draft = .lltarget..draft('draft.cache','fixture:draft.cache',0)
+  at = draft.synthetic('shared primitive attributes'); body = draft.procedure('main',1,at)
+  fields = .object[]; fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(7) as .object
+  first = body.emit('load',fields,at)
+  ownerref = body.storage(); owner = dereference ownerref
+  attr = owner.get(3,first,10) + 2; originalconstant = owner.get(11,attr,4)
+  originalpool = owner.get(8,originalconstant,2); codec = .llir..intcodec()
+  changedpool = owner.pool(codec.parse('999999'))
+  call owner.put(8,originalconstant,2,changedpool)
+  second = body.emit('load',fields,at)
+  secondattr = owner.get(3,second,10) + 2
+  failures = failures + check(owner.get(11,secondattr,4) <> originalconstant,'changed cached scalar creates a fresh checked constant')
+  call owner.put(8,originalconstant,2,originalpool)
+  do i = 1 to 14; ignored = body.emit('load',fields,at); end
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = body.emit('ret',fields,at)
+  copied = draft
+  otherat = copied.synthetic('copied builder'); otherbody = copied.procedure('other',0,otherat)
+  ignored = otherbody.emit('ret',fields,otherat)
+  original = draft.finish(); expanded = copied.finish()
+  failures = failures + check(original.valid() & expanded.valid(),'original and copied builder caches validate independently')
+  if original.valid() & expanded.valid() then do
+    failures = failures + check(original.procedures() = 1 & expanded.procedures() = 2 & original.records() = 18,'construction reuse retains executable record and procedure identities')
+    graphref = original.ir(); graph = dereference graphref
+    arenaref = graph.storage(); arena = dereference arenaref
+    failures = failures + check(arena.count(8) < arena.count(11),'repeated primitive attributes share fewer actual constant rows')
+    failures = failures + check(original.at(first).origin().id() = at.id() & original.at(second).origin().id() = at.id(),'primitive sharing preserves each original source identity')
+  end
+  return failures
+
+/* The symbolic operand uses the first declaration in the actual draft.
+ * A legacy body grants access to the shared arena, even from old callers. */
+bindingaliases: procedure = .int
+  failures = 0; actual = .lltarget..operand
+  draft = .lltarget..draft('aliases.owned','fixture:aliases.owned',0)
+  at = draft.synthetic('managed alias construction')
+  body = draft.managedprocedure('main',0,at)
+  fields = .object[]; fields[1] = .lltarget..operand.symbol('next') as .object
+  branch = body.emit('br',fields,at)
+  ignored = body.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = body.emit('ret',fields,at)
+  copied = draft
+  ignored = draft.record('.const',aliasfields('message','owned value'),at)
+  receiver = draft.managedprocedure('receiver',1,at)
+  fields[1] = receiver.reg('r',0) as .object
+  fields[2] = .lltarget..operand.symbol('message') as .object
+  load = receiver.emit('load',fields,at)
+  call objectarraydrop fields
+  fields[1] = receiver.reg('r',0) as .object
+  ignored = receiver.emit('ret',fields,at)
+  copiedAt = copied.synthetic('copied alias-free construction')
+  independent = copied.managedprocedure('independent',0,copiedAt)
+  fields[1] = .lltarget..operand.integer(9) as .object
+  ignored = independent.emit('ret',fields,copiedAt)
+  result = draft.finish(); other = copied.finish()
+  failures = failures + check(result.valid() & other.valid(),'managed and copied draft bind independently')
+  if result.valid() then do
+    actual = result.at(branch).operand(1)
+    failures = failures + check(actual.kind() == 'L' & actual.text() == 'next','alias-free managed branch keeps its exact label')
+    actual = result.at(load).operand(2)
+    failures = failures + check(actual.kind() == 'S' & actual.text() == 'owned value','late typed alias resolves to its literal value')
+  end
+
+  mixed = .lltarget..draft('aliases.raw','fixture:aliases.raw',0)
+  at = mixed.synthetic('mixed handles and raw alias')
+  legacy = mixed.procedure('legacy',0,at)
+  fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = legacy.emit('ret',fields,at)
+  managed = mixed.managedprocedure('managed',1,at)
+  rawrecord = mixed.record('.meta',aliasfields('rawmessage','raw value'),at)
+  failures = failures + check(rawalias(legacy,rawrecord),'legacy caller installs a constant outside the managed cache')
+  fields[1] = managed.reg('r',0) as .object
+  fields[2] = .lltarget..operand.symbol('rawmessage') as .object
+  load = managed.emit('load',fields,at)
+  call objectarraydrop fields
+  fields[1] = managed.reg('r',0) as .object
+  ignored = managed.emit('ret',fields,at)
+  result = mixed.finish()
+  failures = failures + check(result.valid(),'managed body uses legacy resolver after a different body exposes the arena')
+  if result.valid() = 0 then say result.error()
+  if result.valid() then do
+    actual = result.at(load).operand(2)
+    failures = failures + check(actual.kind() == 'S' & actual.text() == 'raw value','raw alias retains its exact literal value')
+  end
+  collision = .lltarget..draft('aliases.collision','fixture:aliases.collision',0)
+  at = collision.synthetic('alias and label share a spelling')
+  ignored = collision.record('.const',aliasfields('same','value'),at)
+  colliding = collision.managedprocedure('main',0,at)
+  call objectarraydrop fields
+  fields[1] = .lltarget..operand.symbol('same') as .object
+  ignored = colliding.record('label',fields,at)
+  refused = colliding.emit('br',fields,at)
+  failures = failures + check(refused = 0 & pos('instruction/signature br/S',collision.error()) > 0,'the existing constant precedence still rejects a colliding branch label')
+  return failures
+
+registerbindings: procedure = .int
+  failures = 0
+  draft = .lltarget..draft('slots.managed','fixture:slots.managed',1,1000000,262144)
+  at = draft.synthetic('managed register bindings')
+  first = draft.managedprocedure('main',2,at)
+  second = draft.managedprocedure('peer',1,at)
+  mainlocal = first.reg('r',0); peerlocal = second.reg('r',0)
+  sharedglobal = first.reg('g',0); peerargument = second.reg('a',0)
+  alias = first; otherlocal = alias.reg('r',1); sparse = first.reg('a',1048576)
+  repeated = first.reg('r',0); repeatedpeer = second.reg('r',0)
+  repeatedsparse = alias.reg('a',1048576)
+  failures = failures + check(mainlocal.slotid() = 1 & peerlocal.slotid() = 2 & mainlocal.procedureid() <> peerlocal.procedureid(),'distinct procedures preserve the authored register slot order')
+  failures = failures + check(sharedglobal.slotid() = 3 & peerargument.slotid() = 4 & otherlocal.slotid() = 5 & sparse.slotid() = 6,'interleaved banks and sparse arguments allocate exactly once')
+  failures = failures + check(repeated.slotid() = 1 & repeatedpeer.slotid() = 2 & repeatedsparse.slotid() = 6,'shared handles and sparse lookups reuse the exact slot')
+  copied = draft
+  originalnew = first.reg('a',0)
+  otherat = copied.synthetic('independent copied draft')
+  third = copied.managedprocedure('third',1,otherat); copiednew = third.reg('r',0)
+  original = draft.finish(); other = copied.finish()
+  failures = failures + check(original.valid() & other.valid() & original.procedures() = 2 & other.procedures() = 3,'a copied target draft keeps complete independently valid slot inventories')
+  failures = failures + check(originalnew.slotid() = 7 & copiednew.slotid() = 7 & originalnew.bank() == 'a' & copiednew.bank() == 'r','new coordinates on either draft preserve its independent append order')
+
+  mixed = .lltarget..draft('slots.mixed','fixture:slots.mixed',0)
+  at = mixed.synthetic('raw access invalidates managed register evidence')
+  first = mixed.managedprocedure('main',1,at); old = first.reg('r',0)
+  raw = mixed.procedure('other',0,at); store_ref = raw.storage(); store = dereference store_ref
+  contract = dereference store.contract()
+  latest = store.slot(old.procedureid(),'r0',contract.type('rxas.target.cell'))
+  actual = first.reg('r',0)
+  failures = failures + check(latest > old.slotid() & actual.slotid() = latest,'raw access restores last exact slot selection in an existing managed body')
+  call store.put(5,old.slotid(),3,0)
+  rejected = 0
+  do
+    actual = first.reg('r',0)
+  on signal as problem
+    rejected = pos('LL_IR_POOL',problem.message()) > 0
+  end
+  failures = failures + check(rejected,'raw lookup still rejects an earlier malformed matching slot even when a later exact slot exists')
+
+  limited = .lltarget..draft('slots.limit','fixture:slots.limit',0,1000000,262144,4096)
+  at = limited.synthetic('strict register lookup extent')
+  first = limited.managedprocedure('main',0,at); actual = first.reg('a',1023)
+  refused = limited.finish()
+  failures = failures + check(actual.kind() == '' & refused.valid() = 0 & refused.status() = 'limit' & pos('requested=4096',limited.error()) > 0,'strict mode reserves the register index growth before publishing a binding')
+  return failures
+
+aliasfields: procedure = .object[]
+  arg name = .string, value = .string
+  fields = .object[]
+  fields[1] = .lltarget..operand.symbol(name) as .object
+  fields[2] = .lltarget..operand.symbol('string') as .object
+  fields[3] = .lltarget..operand.string(value) as .object
+  return fields
+
+rawalias: procedure = .int
+  arg body = .lltarget..bodydraft, recordid = .int
+  store_ref = body.storage(); store = dereference store_ref
+  if store.attribute(recordid,'kind') as .string \== '.meta' then return 0
+  contract = dereference store.contract()
+  kindid = store.constant(contract.type('rxas.target.bytes'),'.const' as .binary)
+  field = store.get(3,recordid,10)
+  call store.put(11,field,4,kindid)
+  return store.error() == '' & store.attribute(recordid,'kind') as .string == '.const'
+
+/** The same two-instruction hand target completes after all policy thresholds.
+ * Strict refusal and invalid requested dimensions remain distinct controls. */
+advisoryconstruction: procedure = .int
+  failures = 0; token = lllimits..beginpolicy()
+  do
+    draft = .lltarget..draft('draft.advice','fixture:draft.advice',0,1,1,1)
+    call populate(reference draft)
+    result = draft.finish()
+    failures = failures + check(result.valid() & result.records() = 3 & result.procedures() = 1,'advisory construction publishes a complete checked hand target')
+    failures = failures + check(draft.usedwork() > 1 & draft.usedbytes() > 1,'advisory owner usage remains cumulative beyond its thresholds')
+    if result.valid() then do
+      loaded = result.record(2); returned = result.record(3)
+      literal = loaded.operand(2); source = returned.operand(1)
+      failures = failures + check(loaded.mnemonic() = 'load' & literal.kind() = 'I' & literal.index() = 7 & returned.mnemonic() = 'ret' & source.bank() = 'r' & source.index() = 0,'advisory publication retains the independent literal and return coordinate')
+    end
+    invalid = .lltarget..draft('draft.invalid','fixture:draft.invalid',0,1,1,1)
+    failures = failures + check(invalid.preflight(-1,0) = 0 & invalid.error() <> '', 'advisory policy still refuses negative requested work')
+    call lllimits..endpolicy(token)
+  on signal as problem
+    call lllimits..endpolicy(token)
+    say 'FAIL: advisory construction signalled ' || problem.name() || ': ' || problem.message()
+    return failures + 1
+  end
+  strict = .lltarget..draft('draft.strict','fixture:draft.strict',0,1000000,1000000,1)
+  call populate(reference strict); refused = strict.finish()
+  failures = failures + check(refused.valid() = 0 & refused.status() = 'limit' & lllimits..advisory() = 0,'leaving the scope restores strict construction')
+  return failures

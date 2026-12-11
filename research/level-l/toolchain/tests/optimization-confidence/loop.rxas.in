@@ -1,0 +1,39 @@
+* Authored loop, expanded only at the fixed safe-lane markers by the B test.
+* Each iteration calls tick, then defines A=counter+10 and snapshots its alias.
+* @MUTATION@ is empty or INC through that same alias after the snapshot.
+* Outputs: 33+3*N*(N+1)/2, 3, then 12 (plain) or 13 (modified).
+.globals=1
+main() .locals=@LOCALS@ .entry=program-default
+null r3
+load r3,0
+null r4
+load r4,0
+null r5
+load g0,0
+loop.again:
+call r5,tick()
+null r0
+icopy r0,r4
+iadd r0,r0,10
+null r2
+link r2,r0
+null r1
+icopy r1,r2
+@MUTATION@
+iadd r3,r3,r1
+@SAFE_LANES@
+unlink r2
+inc r4
+blt loop.again,r4,3
+itos r3
+say r3
+null r5
+icopy r5,g0
+itos r5
+say r5
+itos r0
+say r0
+ret 0
+tick() .locals=0
+inc g0
+ret 0

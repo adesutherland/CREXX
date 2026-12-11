@@ -57,11 +57,13 @@ ACCESSOR
     task_inputs+=("$task_build/gl${task_spec//-/}.rxbin")
   done
 fi
-for task_case in toolkit squirrel lr earley munch c14cost tabpeg pratt repair front stage regional migration schedule pikalower witness lrrepair pikalex boundary format; do
+for task_case in toolkit squirrel lr earley munch munch-resume c14cost tabpeg pratt repair front stage regional migration schedule pikalower witness lrrepair pikalex boundary format; do
   if [[ "$task_group" == authoring ]]; then
     case "$task_case" in front|stage|regional) ;; *) continue;; esac
   elif [[ "$task_group" == front-stage ]]; then
     case "$task_case" in front|stage) ;; *) continue;; esac
+  elif [[ "$task_group" == munch ]]; then
+    case "$task_case" in munch|munch-resume) ;; *) continue;; esac
   elif [[ "$task_group" != all && "$task_group" != "$task_case" ]]; then continue
   fi
   compile "$task_case" "$task_dir/cases/$task_case.crexx"

@@ -1,0 +1,231 @@
+/* Exact headquarters correspondence, shared receipt authority and delayed mail. */
+options levelg
+namespace space_campaign_frontier_hq_packets_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier
+import space_campaign_frontier_coordinator
+
+/* A genuinely delivered personal message remains outside the shared HQ desk. */
+personal_game = .frontier_campaign(0)
+call check(personal_game.configure_contacts(mapping()) = 1, "personal HQ mail contacts unavailable")
+call check(personal_game.vessel_message(1, "captain-1", "inquiry", 1, 1, '{"text":"PRIVATE-DIRECT-HQ-MAIL","reason":"Personal inquiry to the named opening officer"}') > 0, "private HQ mail was not authored")
+call check(personal_game.deliver_copy(1, "captain-1", 1) = 1, "private HQ mail was not dispatched")
+call check(personal_game.prepare_tick() = 1, "private HQ mail tick unavailable")
+do ship = 1 to 12
+  call check(personal_game.captain_action(ship, "hold", "scan", 0, 0, "Keep personal-mail fixture local") = 1, "personal HQ mail local action refused")
+end
+call check(personal_game.resolve_tick() = 1, "private HQ mail resolution refused")
+call check(jsonget(personal_game.observer_transport(), "messages[1].received_tick") = "1" & pos("PRIVATE-DIRECT-HQ-MAIL", personal_game.inbox(1, 0)) > 0, "private mail oracle never delivered the actual message")
+call check(jsonget(personal_game.staff_input(1), "messages") = "[]" & pos("PRIVATE-DIRECT-HQ-MAIL", personal_game.staff_input(1)) = 0, "personal HQ mail leaked into the shared staff briefing")
+
+invalid = .frontier_coordinator(0, mapping())
+legal = packet("inquiry", "commodore-1", 1, "Please report readiness", 0, "", "[]")
+foreign = packet("inquiry", "captain-7", 5, "Unauthorised destination", 0, "", "[]")
+call refused(invalid, '[' || order() || ']', '[' || legal || ',' || foreign || ']')
+call refused(invalid, '[]', '[' || packet("report", "commodore-1", 1, "No received source", 0, "", "[]") || ']')
+call refused(invalid, '[]', '[' || packet("report", "commodore-1", 1, "Forged received source", 0, "", "[2147483647]") || ']')
+call refused(invalid, '[]', '[{"kind":"reply","recipient":"commodore-1","route":1,"text":"Oversized source","reply_to":9999999999,"reply_scope":"post","source_refs":[]}]')
+
+/* A real private staff-history fact is not a shared HQ receipt capability. */
+private_owner = .frontier_coordinator(0, mapping())
+request = private_owner.staff_request("PRIVATE-HQ-DELIBERATION")
+reply = private_owner.accept_staff(jsonget(request, "ticket") as .int, 1, '{"advice":"Retain the current plans","internal_notes":"PRIVATE-STAFF-ONLY-SOURCE"}')
+call check(jsonget(reply, "status") = "reply" & pos("PRIVATE-STAFF-ONLY-SOURCE", private_owner.conversation_page(0, 16)) = 0, "private staff rationale reached public conversation")
+request = private_owner.staff_request("Consider a report only from authorised shared evidence")
+ticket = jsonget(request, "ticket") as .int
+reply = private_owner.accept_staff(ticket, 1, '{"history":{"stream":"officer","query":"PRIVATE-STAFF-ONLY-SOURCE"}}')
+personal = lookup_result(reply)
+private_id = jsonget(personal, "entries[1].id") as .int
+call check(jsonget(reply, "status") = "request" & private_id > 0 & pos("PRIVATE-STAFF-ONLY-SOURCE", personal) > 0, "private source oracle did not retrieve an actual retained staff fact")
+before = private_owner.referee_witness()
+reply = private_owner.accept_staff(ticket, jsonget(reply, "attempt") as .int, '{"orders":[],"hq_packets":[' || packet("report", "commodore-1", 1, "Do not release private staff history", 0, "", '[' || private_id || ']') || ']}')
+call check(jsonget(reply, "status") = "request" & private_owner.referee_witness() = before, "private staff-history ID authorised a public report")
+call check(private_owner.discard_proposal(jsonget(request, "proposal_id") as .int, jsonget(request, "proposal_revision") as .int) = 1, "private source rejection cleanup failed")
+
+owner = .frontier_coordinator(0, mapping())
+public_text = copies("Report status. ", 8) || '0A'x || 'EXACT-HQ-TAIL "retain dates".'
+inquiry = packet("inquiry", "commodore-1", 1, public_text, 0, "", "[]")
+request = owner.staff_request("PRIVATE-HQ-INSTRUCTION: ask Vale for dated readiness")
+id = jsonget(request, "proposal_id") as .int
+revision = jsonget(request, "proposal_revision") as .int
+reply = owner.accept_staff(jsonget(request, "ticket") as .int, 1, '{"advice":"Ask before retasking","internal_notes":"PRIVATE-HQ-STAFF-REASON","orders":[],"hq_packets":[' || inquiry || ']}')
+exact = owner.current_proposal()
+call check(jsonget(reply, "status") = "reply" & jsonget(exact, "status") = "ready" & jsonget(exact, "orders") = "[]", "packet-only correspondence was not a ready exact proposal")
+call check(jsonget(exact, "hq_packets") = '[' || inquiry || ']' & jsonget(exact, "hq_packets[1].text") = public_text, "proposal changed or truncated an exact correspondence field")
+call check(jsonget(jsonget(reply, "response"), "hq_packets") = jsonget(exact, "hq_packets") & pos("PRIVATE-HQ-STAFF-REASON", owner.conversation_page(0, 16)) = 0, "public review lost packet fields or exposed private staff rationale")
+call check(jsoncount(owner.human_briefing(), "outbox") = 0 & owner.tick() = 0, "staff response dispatched before exact approval")
+restored = restore_frontier_coordinator(owner.journal_record())
+call check(restored.current_proposal() = exact & restored.human_briefing() = owner.human_briefing(), "ready correspondence replay changed its exact review or dispatched it")
+call check(owner.approve_proposal(id, revision) = 1, "packet-only exact approval refused")
+briefing = owner.human_briefing()
+call check(jsoncount(briefing, "sent_orders") = 0 & jsoncount(briefing, "outbox") = 1 & jsonget(briefing, "outbox[1].command") = inquiry, "packet approval created an order or reinterpreted correspondence")
+call check(jsonget(briefing, "outbox[1].confirmed_tick") = "-1" & jsonget(briefing, "messages") = "[]", "HQ inferred receipt before delayed transport")
+call check(jsonget(briefing, "outbox[1].recipient_received_tick") = "-1", "HQ office disclosed remote receipt time before a return confirmation")
+before = owner.referee_witness()
+call check(owner.approve_proposal(id, revision) = -1 & owner.referee_witness() = before, "duplicate correspondence approval repeated dispatch")
+call replay_equal(owner)
+
+/* League HQ's explicit frozen typed member is admitted with its opening order;
+ * Union and League packets each use ordinary local one-tick transport. */
+openings = 0
+call advance(owner, openings)
+call check(owner.tick() = 1, "first correspondence tick did not close")
+witness = owner.referee_witness()
+received = message(jsonget(witness, "commanders[1]"), "inquiry", public_text)
+call check(jsonget(received, "text") = public_text & jsonget(received, "received_tick") = "1" & jsonget(received, "id_scope") = "post", "exact HQ inquiry did not reach its named office after one tick")
+call check(pos("PRIVATE-HQ-INSTRUCTION", jsonget(witness, "commanders[1]")) = 0 & pos("PRIVATE-HQ-STAFF-REASON", jsonget(witness, "commanders[1]")) = 0, "physical recipient learned unapproved HQ prose")
+call check(jsonget(owner.human_briefing(), "outbox[1].confirmed_tick") = "-1", "HQ learned the recipient receipt without a returned confirmation")
+call check(jsoncount(witness, "hq2.outbox") = 1 & jsonget(witness, "hq2.outbox[1].text") = "LEAGUE-APPROVED-INQUIRY", "League frozen HQ response did not dispatch its explicit packet")
+call check(pos("LEAGUE-APPROVED-INQUIRY", owner.human_briefing()) = 0, "League HQ correspondence leaked into Union briefing")
+
+call advance(owner, openings)
+briefing = owner.human_briefing()
+confirmation = message(briefing, "confirmation", "Receipt recorded")
+call check(owner.tick() = 2 & jsonget(confirmation, "kind") = "confirmation" & jsonget(confirmation, "received_tick") = "2" & jsonget(confirmation, "observed_tick") = "1", "physical return confirmation lost actual recipient and sender dates")
+call check(jsonget(briefing, "outbox[1].confirmed_tick") = "2", "returned confirmation did not update the HQ office status shadow")
+call check(jsonget(briefing, "outbox[1].recipient_received_tick") = jsonget(confirmation, "observed_tick"), "HQ office receipt time did not come from the actual returned confirmation")
+call check(message(briefing, "reply", "") = "{}", "typed vessel reply arrived before its own delayed dispatch")
+
+call advance(owner, openings)
+briefing = owner.human_briefing()
+source = message(briefing, "reply", "")
+source_id = jsonget(source, "id") as .int
+call check(owner.tick() = 3 & source_id > 0 & jsonget(source, "id_scope") = "post", "typed vessel reply never became an authorised HQ-post receipt")
+call check(jsonget(source, "observed_tick") = "1" & jsonget(source, "dispatched_tick") = "2" & jsonget(source, "received_tick") = "3" & pos("Observed t1", jsonget(source, "text")) > 0, "reply re-observed truth or collapsed physical times")
+call check(pos("PRIVATE-VESSEL-REPLY-REASON", briefing) = 0, "physical reply disclosed private vessel rationale")
+call replay_equal(owner)
+
+/* Only now may a report cite that shared received reply. The receiver gets the
+ * reviewed text and dated provenance, with no fresh referee observation. */
+report_text = "Vale reports dated local readiness; retain the observation time."
+report_packet = packet("report", "commodore-2", 1, report_text, 0, "", '[' || source_id || ']')
+request = owner.staff_request("PRIVATE-REPORT-INSTRUCTION: release only the approved dated synopsis")
+reply = owner.accept_staff(jsonget(request, "ticket") as .int, 1, '{"orders":[],"hq_packets":[' || report_packet || ']}')
+exact = owner.current_proposal()
+call check(jsonget(reply, "status") = "reply" & jsonget(exact, "hq_packets[1].source_refs[1]") = (source_id || ""), "delivered shared reply was not usable as an exact HQ report source")
+call check(owner.approve_proposal(jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int) = 1, "source-linked HQ report approval refused")
+call check(jsoncount(owner.human_briefing(), "outbox") = 2 & message(jsonget(owner.referee_witness(), "commanders[2]"), "hq_report", report_text) = "{}", "report approval was mistaken for remote receipt")
+call advance(owner, openings)
+delivered = message(jsonget(owner.referee_witness(), "commanders[2]"), "hq_report", report_text)
+call check(jsonget(delivered, "text") = report_text & jsonget(delivered, "command") = report_packet & jsonget(delivered, "observation") = "{}", "HQ report changed approved text or attached fresh physical truth")
+call check(jsonget(delivered, "observed_tick") = "1" & jsonget(delivered, "dispatched_tick") = "3" & jsonget(delivered, "received_tick") = "4", "HQ report replaced dated source time with consultation or receipt time")
+call check(jsonget(delivered, "report_sources[1].source_post") = "hq-1" & jsonget(delivered, "report_sources[1].source_report_id") = (source_id || ""), "report lost the exact shared source namespace or receipt ID")
+call check(jsonget(delivered, "report_sources[1].report.observed_tick") = "1" & jsonget(delivered, "report_sources[1].report.dispatched_tick") = "2" & jsonget(delivered, "report_sources[1].report.received_tick") = "3", "report provenance collapsed the original reply times")
+call check(pos("PRIVATE-REPORT-INSTRUCTION", jsonget(owner.referee_witness(), "commanders[2]")) = 0, "report source linkage disclosed raw HQ instruction")
+call check(jsonget(owner.human_briefing(), "outbox[2].confirmed_tick") = "-1", "report sender learned receipt before its return path")
+call advance(owner, openings)
+call check(jsonget(owner.human_briefing(), "outbox[2].confirmed_tick") = "5", "report receipt did not return through ordinary delayed transport")
+call replay_equal(owner)
+
+say "PASS: exact HQ correspondence proposals and physical delivery"
+exit 0
+
+refused: procedure = .void
+  arg expose owner = .frontier_coordinator, orders = .string, packets = .string
+  request = owner.staff_request("Keep every member private until the whole set validates")
+  before = owner.referee_witness()
+  reply = owner.accept_staff(jsonget(request, "ticket") as .int, 1, '{"orders":' || orders || ',"hq_packets":' || packets || '}')
+  call check(jsonget(reply, "status") = "request" & owner.referee_witness() = before, "invalid final correspondence member changed an earlier order, packet or resource")
+  call check(jsoncount(owner.human_briefing(), "outbox") = 0 & jsoncount(owner.human_briefing(), "sent_orders") = 0 & jsonget(owner.current_proposal(), "status") = "pending", "invalid set left a ready or dispatched subset")
+  call check(owner.discard_proposal(jsonget(request, "proposal_id") as .int, jsonget(request, "proposal_revision") as .int) = 1, "invalid correspondence cleanup failed")
+  return
+
+advance: procedure = .void
+  arg expose owner = .frontier_coordinator, expose openings = .int
+  response = .string; packets = .string; input = .string
+  source = .string; handle = .int
+  call check(owner.begin_turn() = 1, "correspondence turn unavailable")
+  do decision = 1 to 80
+    if \owner.resolving() then return
+    request = owner.next_request()
+    call check(request \= "", "required correspondence decision missing")
+    ticket = jsonget(request, "ticket") as .int
+    input = owner.decision_input(ticket)
+    packets = '[]'
+    if jsonget(input, "ship") = "" & jsonget(input, "squadron") = "1" & jsonget(input, "tick") = "1" then do
+      source = message(input, "inquiry", "")
+      call check(jsonget(source, "id") \= "", "reply decision lacks its physically delivered inquiry")
+      packets = '[{"action":"reply","reply_to":' || jsonget(source, "id") || ',"reply_scope":"post","route":1,"topic":"status","reason":"PRIVATE-VESSEL-REPLY-REASON"}]'
+    end
+    if jsonget(input, "ship") = "1" & jsonget(input, "tick") = "2" then do
+      handle = 0
+      do index = 1 to jsoncount(input, "held_packets")
+        if jsonget(input, "held_packets[" || index || "].kind") = "reply" & jsonget(input, "held_packets[" || index || "].status") = "held" then handle = jsonget(input, "held_packets[" || index || "].handle") as .int
+      end
+      call check(handle > 0, "reply dispatch lacks its frozen held copy")
+      packets = '[{"action":"deliver","handle":' || handle || ',"reason":"Dispatch the sealed dated reply"}]'
+    end
+    if jsonget(input, "ship") \= "" then response = '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Keep the correspondence fixture local","report":"","packet_actions":' || packets || '}'
+    else if jsonget(input, "squadron") \= "" then response = '{"directives":[],"report_handling":' || handling(input) || ',"packet_actions":' || packets || '}'
+    else if jsonget(input, "tick") = "0" then do
+      openings = openings + 1
+      hq = '[]'
+      if openings = 1 then hq = '[' || packet("inquiry", "commodore-3", 5, "LEAGUE-APPROVED-INQUIRY", 0, "", "[]") || ']'
+      response = '{"orders":[{"squadron":' || openings + 2 || ',"mission":"hold","destination":5,"reason":"League private operational judgment"}],"hq_packets":' || hq || '}'
+    end
+    else response = '{"orders":[],"report_handling":' || handling(input) || ',"hq_packets":[]}'
+    call check(owner.accept_response(ticket, jsonget(request, "attempt") as .int, response) = 1, "valid frozen correspondence decision refused")
+  end
+  call check(\owner.resolving(), "correspondence turn did not close")
+  return
+
+replay_equal: procedure = .void
+  arg owner = .frontier_coordinator
+  record = owner.journal_record()
+  restored = restore_frontier_coordinator(record)
+  call check(restored.journal_record() = record & restored.referee_witness() = owner.referee_witness(), "correspondence replay changed physical state or duplicated dispatch")
+  call check(restored.current_proposal() = owner.current_proposal() & restored.human_briefing() = owner.human_briefing() & restored.conversation_page(0, 16) = owner.conversation_page(0, 16), "correspondence replay changed exact proposal or HQ-visible history")
+  return
+
+message: procedure = .string
+  arg input = .string, kind = .string, text = .string
+  do index = 1 to jsoncount(input, "messages")
+    entry = jsonget(input, "messages[" || index || "]")
+    if jsonget(entry, "kind") \= kind then iterate
+    if text = "" | jsonget(entry, "text") = text then return entry
+  end
+  return '{}'
+
+lookup_result: procedure = .string
+  arg reply = .string
+  prompt = jsonget(reply, "prompt")
+  marker = " Result of your history request: "
+  at = lastpos(marker, prompt)
+  if at = 0 then return '{}'
+  return substr(prompt, at + length(marker))
+
+packet: procedure = .string
+  arg kind = .string, recipient = .string, route = .int, text = .string, reply_to = .int, scope = .string, sources = .string
+  return '{"kind":' || jsonquote(kind) || ',"recipient":' || jsonquote(recipient) || ',"route":' || route || ',"text":' || jsonquote(text) || ',"reply_to":' || reply_to || ',"reply_scope":' || jsonquote(scope) || ',"source_refs":' || sources || '}'
+
+order: procedure = .string
+  return '{"squadron":1,"mission":"survey","destination":2,"intent":"Retain this exact order before final validation","objectives":["Survey before committing the rig"],"constraints":{"ammunition_reserve":1,"preservation_threshold":2,"reporting_triggers":["arrival","damage"]},"disclosures":[]}'
+
+handling: procedure = .string
+  arg input = .string
+  result = '['
+  do index = 1 to jsoncount(input, "report_docket.pending.reports")
+    if index > 1 then result = result || ','
+    result = result || '{"action":"note","reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":"Retain dated received evidence","text":"","revisit_tick":0,"attention":"routine"}'
+  end
+  return result || ']'
+
+mapping: procedure = .string
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || 1000 + side * 100 + target || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg valid = .int, text = .string
+  if valid then return
+  say "FAIL:" text
+  exit 1

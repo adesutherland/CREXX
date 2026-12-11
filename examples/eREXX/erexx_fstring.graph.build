@@ -1,0 +1,27 @@
+FORCE = "true";
+BUILD_DIR = "examples/eREXX/.build";
+SOURCE = "examples/eREXX/erexx_fstring.rxpp";
+
+RULE compile_rxpp_program
+  ACTION = "COMPILE RXPP PROGRAM"
+END RULE;
+RULE run_rxbin
+  ACTION = "RUN"
+END RULE;
+
+BUILD "${BUILD_DIR}/erexx_fstring.rxbin"
+  BUILD_NAME = erexx_fstring
+  RULE = compile_rxpp_program
+  INPUT = "${SOURCE}"
+END BUILD;
+
+BUILD "${BUILD_DIR}/run-erexx-fstring.stamp"
+  BUILD_NAME = run_erexx_fstring
+  RULE = run_rxbin
+  INPUT = "${BUILD_DIR}/erexx_fstring.rxbin"
+  DEPENDS_ON_BUILD = erexx_fstring
+  WORK_DIR = "${BUILD_DIR}"
+  ARGUMENT = "-a"
+END BUILD;
+
+DEFAULT_BUILD = run_erexx_fstring;

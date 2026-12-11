@@ -1,0 +1,44 @@
+/* cREXX License (MIT). Independent child and flag-only snapshot mutations. */
+.globals=0
+main() .locals=4 .entry=program-default
+  null r0
+  setattrs r0,1
+  linkattr1 r2,r0,1
+  load r2,7
+  unlink r2
+  copy r1,r0
+  linkattr1 r2,r1,1
+  load r2,3
+  unlink r2
+  linkattr1 r2,r0,1
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  linkattr1 r2,r1,1
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  settp r0,256
+  call1 r3,flag_snapshot(),r0
+  getandtp r2,r0,768
+  itos r2
+  say r2
+  itos r3
+  say r3
+  ret 0
+
+/* SETTP changes the snapshot's compiler ABI band, not the source's.
+ * Capture both child and flags before SAY, so only the flag write prevents
+ * treating this unknown incoming parent snapshot as a read-only borrow. */
+flag_snapshot() .locals=4
+  copy r0,a1
+  settp r0,512
+  linkattr1 r1,r0,1
+  icopy r2,r1
+  unlink r1
+  getandtp r3,r0,768
+  itos r2
+  say r2
+  ret r3

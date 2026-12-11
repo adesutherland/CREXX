@@ -1,0 +1,44 @@
+* Independent one-generation hand expansion. Root g0 stays 77; borrowed r6
+* names exact selected provider g0. One real child call per iteration
+* remains. Root r0..r4 keep their authored duties; r5 is its child result.
+* No numeric setting, reference descriptor or lifetime duty is introduced.
+* Default stdout is 1,77; a positive repeat argument N yields N,77.
+.globals=1
+foreign_bump() .expose=in2hot.bump
+  .meta "in2hot.bump"="b" ".int" foreign_bump() ""
+foreign_child() .expose=in2hot.child
+  .meta "in2hot.child"="b" ".int" foreign_child() ""
+main() .locals=7 .entry=program-default
+.inlinedprivate r6,"inliner2-hot-provider.rxas",g0
+null r0
+null r1
+null r2
+null r3
+null r4
+load g0,77
+load r2,1
+getattrs r3,a1,0
+beq hot.ready,r3,0
+linkattr1 r4,a1,1
+scopy r2,r4
+stoi r2
+unlink r4
+hot.ready:
+load r1,0
+hot.again:
+iadd r6,r6,1
+call r5,foreign_child()
+copy r0,r6
+inc r1
+blt hot.again,r1,r2
+itos r0
+say r0
+copy r1,g0
+itos r1
+say r1
+ret 0
+coldsite() .locals=1
+call r0,cold_leaf()
+ret r0
+cold_leaf() .locals=0
+ret 999

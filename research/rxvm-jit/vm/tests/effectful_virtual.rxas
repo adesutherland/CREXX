@@ -1,0 +1,126 @@
+/* Independent target: on the pressured call, WORK retires once before the
+ * signal. The returning handler sees WORK=11, BYTES=20 and digits=23. The
+ * callee resumes with its borrowed WORK alias still active, retires BYTES=22
+ * and its caller inherits no numeric setting from the virtual children. */
+.globals=3
+main() .locals=7
+    sigcall checked(),"OUT_OF_RANGE"
+    sigcall checked_os(),"POSIX_USR1"
+    numsci 12,1,1
+    load g0,1
+    setattrs g0,2
+    load g2,73
+    load r0,0
+    call2 r1,descend(),g0,r0
+    load r2,4
+    call2 r1,project(),r2,r0
+    bne fail,r1,1
+    igetattr1 r4,1,g0
+    bne fail,r4,2
+    igetattr1 r4,2,g0
+    bne fail,r4,4
+    load r2,10
+    isetattr1 g0,1,r2
+    load r2,20
+    isetattr1 g0,2,r2
+    load r2,4
+    load r3,1
+    call2 r1,project(),r2,r3
+    bne fail,r1,1
+    bne fail,g1,1
+    igetattr1 r4,1,g0
+    bne fail,r4,11
+    igetattr1 r4,2,g0
+    bne fail,r4,22
+    getnumdgts r4
+    bne fail,r4,12
+    say "PASS: returning signal between two borrowed updates"
+    ret 0
+fail:
+    say "FAIL: lost update, alias, continuation or numeric settings"
+    ret 1
+
+project() .locals=2
+    beq leaf,a1,0
+    isub r0,a1,1
+    call2 r1,project(),r0,a2
+    ret r1
+leaf:
+    call2 r1,descend(),g0,a2
+    ret r1
+
+descend() .locals=2
+    numsci 18,1,1
+    call2 r0,reserve(),a1,a2
+    bne descend_fail,r0,1
+    beq descend_ok,a2,0
+    getnumdgts r1
+    bne descend_fail,r1,18
+descend_ok:
+    ret 1
+descend_fail:
+    ret 0
+
+reserve() .locals=6
+    numsci 23,1,1
+    load r2,0
+    call r0,advisoryread(),r2
+    bne reserve_fail,r0,73
+    linkattr1 r1,a1,1
+    iadd r1,r1,1
+    beq resume,a2,0
+    signal "OUT_OF_RANGE","after the first debit"
+    bne reserve_fail,r1,11
+    getnumdgts r3
+    bne reserve_fail,r3,23
+resume:
+    unlink r1
+    igetattr1 r4,2,a1
+    iadd r4,r4,2
+    isetattr1 a1,2,r4
+    ret 1
+reserve_fail:
+    ret 0
+
+advisoryread() .locals=0
+    numsci 33,1,1
+    ret g2
+
+checked() .locals=5
+    igetattr1 r0,1,g0
+    bne bad_handler,r0,11
+    igetattr1 r1,2,g0
+    bne bad_handler,r1,20
+    getnumdgts r2
+    bne bad_handler,r2,23
+    load g1,1
+    ret 0
+bad_handler:
+    say "FAIL: handler saw the wrong partial commit or context"
+    ret 0
+
+checked_os() .locals=4
+    igetattr1 r3,3,a1
+    beq check_inline_leaf,r3,229
+    igetattr1 r0,1,g0
+    bne bad_os_handler,r0,11
+    igetattr1 r1,2,g0
+    bne bad_os_handler,r1,20
+    getnumdgts r2
+    bne bad_os_handler,r2,23
+    br report_os_origin
+check_inline_leaf:
+    igetattr1 r0,1,g0
+    bne bad_os_handler,r0,10
+    igetattr1 r1,2,g0
+    bne bad_os_handler,r1,20
+    getnumdgts r2
+    bne bad_os_handler,r2,33
+report_os_origin:
+    itos r3
+    sayx "OS origin="
+    say r3
+    ret 0
+bad_os_handler:
+    say "FAIL: OS handler saw the wrong partial commit or context"
+    ret 0

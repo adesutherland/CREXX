@@ -1,0 +1,61 @@
+/*
+ * cREXX License (MIT)
+ *
+ * PoC-3 (RXI1-STEP03 / RXI1-AC04) Workload B:
+ * Instruction-cap 28 vs 32 comparison calling data.stringarraylist.indexof
+ * (31 -> 29 normalized ops), rxfnsb.arrayinsert (31 normalized ops), and
+ * rxfnsb.length (4 -> 3 normalized ops) in a 500,000-iteration hot loop.
+ *
+ *   - off:   0 hot-loop sites inlined (indexof + arrayinsert + length external)
+ *   - cap28: length inlined; indexof & arrayinsert retained (> 28 ops)
+ *   - cap32: length, indexof, and arrayinsert ALL inlined (0 external calls!)
+ */
+.globals=0
+
+main() .locals=15
+   numsci 18,1,1
+   call r0,data.stringarraylist.§factory()
+   load r2,"alpha"
+   call2 r8,data.stringarraylist.add(),r0,r2
+   load r2,"beta"
+   call2 r8,data.stringarraylist.add(),r0,r2
+   load r2,"gamma"
+   call2 r8,data.stringarraylist.add(),r0,r2
+   null r1
+   minattrs r1,4
+   load r3,"head"
+   load r4,"tail"
+   load r13,0
+   load r14,500000
+hot_loop:
+   null r7
+   call3 r8,data.stringarraylist.indexof(),r0,r2,r7
+   iadd r13,r13,r8
+   setattrs r1,2
+   attrsets r1,1,r3
+   attrsets r1,2,r4
+   load r9,2
+   setflags r9,256
+   load r10,1
+   setflags r10,256
+   null r11
+   call4 r8,rxfnsb.arrayinsert(),r1,r9,r10,r11
+   iadd r13,r13,r8
+   attrgets r12,3,r1
+   call1 r8,rxfnsb.length(),r12
+   iadd r13,r13,r8
+   bct hot_loop,r14
+   load r8,500000
+   itos r8
+   itos r13
+   sayx "BENCH_CAP28_VS_32|iters="
+   sayx r8
+   sayx "|checksum="
+   say r13
+   ret 0
+
+rxfnsb.length() .expose=rxfnsb.length
+rxfnsb.arrayinsert() .expose=rxfnsb.arrayinsert
+data.stringarraylist.§factory() .expose=data.stringarraylist.§factory
+data.stringarraylist.add() .expose=data.stringarraylist.add
+data.stringarraylist.indexof() .expose=data.stringarraylist.indexof

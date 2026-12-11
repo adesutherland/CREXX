@@ -207,9 +207,38 @@ static void compare_independent_modules(const module *left,
     }
 }
 
+/* Linear strict-next-start oracle stays independent of loader sort/storage. */
+static void check_procedure_extents(const rxvm_context *context) {
+    size_t m, p, other;
+    for (m = 0; m < context->num_modules; m++) {
+        const module *mod = context->modules[m];
+        for (p = 0; p < mod->procedure_count; p++) {
+            const proc_runtime *procedure = &mod->procedures[p];
+            const module *owner;
+            size_t end;
+            if (!procedure->binarySpace) {
+                CHECK(procedure->end == 0u, "native/unresolved extent stays empty");
+                continue;
+            }
+            owner = procedure->binarySpace->module;
+            end = owner->segment.inst_size;
+            for (other = 0; other < owner->procedure_count; other++) {
+                const proc_runtime *candidate = &owner->procedures[other];
+                if (candidate->binarySpace == &owner->segment &&
+                        candidate->start > procedure->start && candidate->start < end)
+                    end = candidate->start;
+            }
+            CHECK(procedure->end == end, "owned/imported extent follows strict next start");
+        }
+    }
+}
+
 static void compare_independent_contexts(const rxvm_context *left,
                                          const rxvm_context *right) {
     size_t i;
+
+    check_procedure_extents(left);
+    check_procedure_extents(right);
 
     CHECK(left != right, "VM contexts are independent");
     CHECK(left->worker.runtime != right->worker.runtime,
@@ -288,6 +317,9 @@ static void compare_shared_modules(const module *left,
 static void compare_shared_contexts(const rxvm_context *left,
                                     const rxvm_context *right) {
     size_t i;
+
+    check_procedure_extents(left);
+    check_procedure_extents(right);
 
     CHECK(left != right, "shared-runtime VM contexts are independent");
     CHECK(left->worker.runtime == right->worker.runtime,

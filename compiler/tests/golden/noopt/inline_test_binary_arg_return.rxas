@@ -14,7 +14,7 @@ main() .locals=4
    .srcstep 2 2 17 "inline_test_binary_arg_return.crexx" 5 3 32 "  data = relayBinary(makeBinary())"
    call r2,makeBinary()
    .traceevent "F" 4 "R" "X" "r" 2 2 2 0 "makebinary" ""
-   settp r2,256
+   setflags r2,256
    call1 r0,relayBinary(),r2
    .traceevent "F" 4 "R" "X" "r" 0 2 2 0 "relaybinary" ""
    .traceevent "A" 6 "R" "X" "r" 0 2 2 0 "data" ""

@@ -11,7 +11,7 @@ main() .locals=3
    .srcstep 1 1 17 "select_dispatch_strings.crexx" 5 3 26 "  say c_padded(\"beta   \")"
    load r1,"beta   "
    .traceevent "L" 4 "R" "S" "r" 1 1 1 0 "" ""
-   settp r1,768
+   setflags r1,768
    call1 r2,c_padded(),r1
    itos r2
    .traceevent "F" 4 "R" "S" "r" 2 1 1 0 "c_padded" ""
@@ -19,7 +19,7 @@ main() .locals=3
    .srcstep 2 2 17 "select_dispatch_strings.crexx" 6 3 25 "  say c_numeric(\"02.00\")"
    load r2,"02.00"
    .traceevent "L" 4 "R" "S" "r" 2 2 2 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,c_numeric(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 2 2 0 "c_numeric" ""
@@ -27,7 +27,7 @@ main() .locals=3
    .srcstep 3 3 17 "select_dispatch_strings.crexx" 7 3 22 "  say c_mixed(\"03.0\")"
    load r2,"03.0"
    .traceevent "L" 4 "R" "S" "r" 2 3 3 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,c_mixed(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 3 3 0 "c_mixed" ""
@@ -35,7 +35,7 @@ main() .locals=3
    .srcstep 4 4 17 "select_dispatch_strings.crexx" 8 3 24 "  say c_mixed(\"green \")"
    load r2,"green "
    .traceevent "L" 4 "R" "S" "r" 2 4 4 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,c_mixed(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 4 4 0 "c_mixed" ""
@@ -43,7 +43,7 @@ main() .locals=3
    .srcstep 5 5 17 "select_dispatch_strings.crexx" 9 3 28 "  say strict_string(\"beta\")"
    load r2,"beta"
    .traceevent "L" 4 "R" "S" "r" 2 5 5 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,strict_string(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 5 5 0 "strict_string" ""
@@ -51,7 +51,7 @@ main() .locals=3
    .srcstep 6 6 17 "select_dispatch_strings.crexx" 10 3 29 "  say strict_string(\"beta \")"
    load r2,"beta "
    .traceevent "L" 4 "R" "S" "r" 2 6 6 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,strict_string(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 6 6 0 "strict_string" ""
@@ -59,7 +59,7 @@ main() .locals=3
    .srcstep 7 7 17 "select_dispatch_strings.crexx" 11 3 32 "  say padded_string(\"gamma   \")"
    load r2,"gamma   "
    .traceevent "L" 4 "R" "S" "r" 2 7 7 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,padded_string(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 7 7 0 "padded_string" ""
@@ -67,7 +67,7 @@ main() .locals=3
    .srcstep 8 8 17 "select_dispatch_strings.crexx" 12 3 32 "  say numeric_string(\"003.000\")"
    load r2,"003.000"
    .traceevent "L" 4 "R" "S" "r" 2 8 8 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,numeric_string(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 8 8 0 "numeric_string" ""
@@ -75,7 +75,7 @@ main() .locals=3
    .srcstep 9 9 17 "select_dispatch_strings.crexx" 13 3 28 "  say numeric_string(\"nan\")"
    load r2,"nan"
    .traceevent "L" 4 "R" "S" "r" 2 9 9 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,numeric_string(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 9 9 0 "numeric_string" ""
@@ -83,7 +83,7 @@ main() .locals=3
    .srcstep 10 10 17 "select_dispatch_strings.crexx" 14 3 27 "  say mixed_string(\"02.0\")"
    load r2,"02.0"
    .traceevent "L" 4 "R" "S" "r" 2 10 10 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,mixed_string(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 10 10 0 "mixed_string" ""
@@ -91,7 +91,7 @@ main() .locals=3
    .srcstep 11 11 17 "select_dispatch_strings.crexx" 15 3 30 "  say mixed_string(\"blue   \")"
    load r2,"blue   "
    .traceevent "L" 4 "R" "S" "r" 2 11 11 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,mixed_string(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 11 11 0 "mixed_string" ""
@@ -99,7 +99,7 @@ main() .locals=3
    .srcstep 12 12 17 "select_dispatch_strings.crexx" 16 3 32 "  say duplicate_padded(\"same \")"
    load r2,"same "
    .traceevent "L" 4 "R" "S" "r" 2 12 12 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,duplicate_padded(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 12 12 0 "duplicate_padded" ""
@@ -107,7 +107,7 @@ main() .locals=3
    .srcstep 13 13 17 "select_dispatch_strings.crexx" 17 3 32 "  say duplicate_numeric(\"01.0\")"
    load r2,"01.0"
    .traceevent "L" 4 "R" "S" "r" 2 13 13 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,duplicate_numeric(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 13 13 0 "duplicate_numeric" ""
@@ -115,7 +115,7 @@ main() .locals=3
    .srcstep 14 14 17 "select_dispatch_strings.crexx" 18 3 38 "  say binary_select(\"fe\"x as .binary)"
    load r2,0xfe
    .traceevent "L" 4 "R" "X" "r" 2 14 14 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,binary_select(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 14 14 0 "binary_select" ""
@@ -123,7 +123,7 @@ main() .locals=3
    .srcstep 15 15 17 "select_dispatch_strings.crexx" 19 3 37 "  say binary_short(\"fe\"x as .binary)"
    load r2,0xfe
    .traceevent "L" 4 "R" "X" "r" 2 15 15 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,binary_short(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 15 15 0 "binary_short" ""
@@ -131,7 +131,7 @@ main() .locals=3
    .srcstep 16 16 17 "select_dispatch_strings.crexx" 20 3 37 "  say binary_short(\"fd\"x as .binary)"
    load r2,0xfd
    .traceevent "L" 4 "R" "X" "r" 2 16 16 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,binary_short(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 16 16 0 "binary_short" ""
@@ -139,7 +139,7 @@ main() .locals=3
    .srcstep 17 17 17 "select_dispatch_strings.crexx" 21 3 19 "  say nan_key(\"2\")"
    load r2,"2"
    .traceevent "L" 4 "R" "S" "r" 2 17 17 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,nan_key(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 17 17 0 "nan_key" ""
@@ -147,7 +147,7 @@ main() .locals=3
    .srcstep 18 18 17 "select_dispatch_strings.crexx" 22 3 28 "  say padded_two(\"second \")"
    load r2,"second "
    .traceevent "L" 4 "R" "S" "r" 2 18 18 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,padded_two(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 18 18 0 "padded_two" ""
@@ -155,7 +155,7 @@ main() .locals=3
    .srcstep 19 19 17 "select_dispatch_strings.crexx" 23 3 26 "  say numeric_two(\"02.0\")"
    load r2,"02.0"
    .traceevent "L" 4 "R" "S" "r" 2 19 19 0 "" ""
-   settp r2,768
+   setflags r2,768
    call1 r0,numeric_two(),r2
    itos r0
    .traceevent "F" 4 "R" "S" "r" 0 19 19 0 "numeric_two" ""

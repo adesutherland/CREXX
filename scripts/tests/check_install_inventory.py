@@ -19,6 +19,8 @@ parser.add_argument('--build', required=True, type=Path)
 parser.add_argument('--cmake', default='cmake')
 parser.add_argument('--expect-bytecode', action='append', type=bytecode_module, default=[])
 args = parser.parse_args()
+
+
 build = args.build.resolve()
 name = 'test_obsolete_' + uuid.uuid4().hex
 sentinels = [build/'bin'/f'{name}.rxbin', build/'bin/providers'/f'{name}.rxplugin']
@@ -38,8 +40,16 @@ try:
             assert not any(name in p for p in inventory), 'stale artifact installed'
             assert not any(Path(p).name.startswith(('test_', 'rxbvm_instrumented', 'rxtvm_instrumented'))
                            for p in inventory if p.startswith('bin/')), 'test harness installed'
-            for command in ('crexx', 'rxc', 'rxc-c', 'rxas', 'rxlink', 'rxdas', 'rxvm', 'rxlang', 'rxbuild'):
+            research_products = {'rrxas', 'rrxasopt', 'rrxaspost', 'rrxaspost-image',
+                                 'llrxas', 'llrxasopt', 'llrxaspost', 'llrxaspost-image',
+                                 'rxfnsl-target.rxbin', 'rxfnsl-target-io.rxbin',
+                                 'rxfnsl-rxas-assemble.rxbin'}
+            assert not any(Path(p).name.removesuffix('.exe') in research_products
+                           for p in inventory), 'research tool installed in the production payload'
+            for command in ('crexx', 'rxc', 'rxc-c', 'rxas', 'rxlink', 'rxdas', 'rxvm', 'rxforge', 'rxlean', 'rxlang', 'rxbuild'):
                 assert (prefix/'bin'/command).exists() or (prefix/'bin'/f'{command}.exe').exists(), command
+            for header in ('crexx_version.h', 'crexxsaa.h', 'rxvml.h', 'rxvalue.h', 'rxvmcaps.h', 'rxvm.h'):
+                assert (prefix/'include'/header).is_file(), header
             for module in ('library', 'classlib', 'classlib_native', 'rxfnsc', 'rxfnsg', 'rxfnsl', 'rxlanglib'):
                 assert (prefix/'bin'/f'{module}.rxbin').is_file(), module
             for module in args.expect_bytecode:
@@ -67,6 +77,7 @@ try:
             if previous is not None:
                 assert inventory == previous, 'repeated install inventory changed'
             previous = inventory
+
         print(f'PASS: fresh/repeated install, spaces, {len(previous)} files, provider closure and stale-artifact exclusion')
 finally:
     for p in sentinels:

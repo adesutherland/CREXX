@@ -838,6 +838,7 @@ Symbol *sym_fn(Scope *scope, const char* name, size_t name_length) {
     symbol->inline_skip_default_initiation = 0;
     symbol->inline_value_alias = 0;
     symbol->inline_borrowed_receiver = 0;
+    symbol->flow_borrowed_unlink_next = 0;
     symbol->inline_summary = 0;
     symbol->is_inlinable = 0;
     symbol->ast_template = 0;

@@ -5,10 +5,11 @@ read-only views, exact saved forms and a text emitter. `llirservices` supplies
 revision-bound facts, flow analysis, semantic-service dispatch and atomic
 transformations. Both are Level B modules in `rxfnsl`.
 
-The optional `rxfnsl-analysis` package adds `llirgraph` and `llireffects`, with
-no cREXX frontend, runtime or instruction dependency. The separately selected
-[`rxfnsl-rxas` package](rxas-design.md) supplies instruction records and register
-assignment. Neither enters the core image or grammar bootstrap. Source-language
+The optional `rxfnsl-analysis` package adds `llirgraph`, `llireffects` and
+`llirinline`, with no cREXX frontend, runtime or instruction dependency. The
+separately selected [`rxfnsl-rxas` package](rxas-design.md) supplies instruction
+records, register assignment and `RXI1` inline capsule production and splicing.
+Neither enters the core image or grammar bootstrap. Source-language
 policy stays in its frontend/adapters. The optional
 [`rxfnsl-execute` package](execute-design.md) coordinates bounded runtime
 execution through trusted handlers; constant evaluators below do not execute
@@ -23,8 +24,9 @@ program needs only the runtime services selected by its emitted code.
 ## Optional analysis and proof services
 
 Build `rxfnsl_analysis` and link `rxfnsl-analysis.rxbin` with `rxfnsl.rxbin` and
-`library.rxbin`. Import `llirgraph` for graph analysis and `llireffects` for
-semantic premises and checked conclusions. These services accept any admitted
+`library.rxbin`. Import `llirgraph` for graph analysis, `llireffects` for
+semantic premises and checked conclusions, and `llirinline` for one-generation
+resolved procedural call expansion. These services accept any admitted
 Level L family; they do not recognize Classic variable names, BIFs or RXAS.
 Keep the module variable and index alive while using borrowed results:
 
@@ -88,6 +90,11 @@ actual core cells in one invocation, without inventing external alias facts.
 Check `status()='proved'` and exact live `matches` before consuming a proof.
 Unknown is distinct from false; it prohibits the affected rewrite. Arbitrary
 `llirservices.facts.put` entries cannot turn into these checked conclusions.
+
+The separate frozen research reference under
+`research/level-l/toolchain/langtools/doc/ir-design.md` (when `research/` is
+present) retains experimental SSA, passive observation and native RXIR
+integration details. Those modules are outside the production package.
 
 ## The model
 
@@ -170,6 +177,21 @@ scoped receiver alias. Scalar module readers and operation-view construction
 likewise address the module's anchored arena without snapshotting that arena.
 Returned strings/scalars keep their owned-value contract, and an operation view
 continues to borrow the same arena with its existing identity/lifetime checks.
+
+Named operation-attribute reads resolve their ordinal once through the schema
+owner's `fieldordinal` helper, using the existing ordered field-ID index or the
+unindexed field-table fallback. Loose name equality, first-match order and the
+missing-attribute error are unchanged, including numeric-looking and padded
+queries. The operation view performs its original lifetime/identity check before
+delegating to the single `arena.attribute(operation,name)` decoder. Target
+record views check the current arena's serial, error, operation range and record
+kind before reading that same decoder or a scalar row directly; they do not
+construct temporary operation views for individual record fields. No reference
+or validity result is retained across reads. Generic operation-view diagnostic
+reads retain their existing owner policy, while target records retain their
+existing rejection of an errored module. This adds no field/index/cache or
+unchecked read authority and preserves the missing-attribute error and owned
+binary result contract.
 These read aliases do not escape into persistent owner state.
 Private storage changes can still change `META_ATTR` slots used by imported
 inline templates. Restage current metadata and rebuild its declared consumer
@@ -186,6 +208,65 @@ trusted consumer's explicit operation IDs after it has checked their terminal
 control contract. The executor derives this list from checked graph-bound ports
 and structured summaries. This reuses the existing definite-assignment lattice;
 it neither changes graph edges nor authorizes execution or optimiser rewrites.
+
+### Declared extension control
+
+An extension may declare structural block control independently of its semantic
+termination summary:
+
+```rexx
+route = family.operation('route')
+call route.control('terminal',2,8)
+stop = family.operation('stop')
+call stop.control('terminal')
+```
+
+`control(flow,minimum=0,maximum=0)` admits `next` or `terminal`. The default
+`next/0/0` has no successors and continues to the next operation in the block.
+`terminal` ends the block and requires an inclusive successor-count range;
+`terminal/0/0` has no declared successor. Bounds are unsigned 32-bit counts,
+with `minimum <= maximum`; actual graph and draft growth still obey request
+budgets. A table-like operation can therefore declare bounded fanout without
+pretending to be a sequence of Boolean core branches. Edge meanings, including
+case order, normal/exceptional roles and dispatch behavior, belong to the
+registering family. This API does not redefine `core.protect`.
+
+Append actual targets in their declared order:
+
+```rexx
+statement = entry.operation(contract.operation('demo.route'),at)
+call statement.successor(first)
+call statement.successor(second)
+call statement.successor(first)
+operation = statement.finish()
+```
+
+`opdraft.successor(block)` requires a live block in the exact same module owner
+and function. Duplicate destinations remain distinct ordered edges. The method
+checks arity and prospective numeric-row budget before growing its private
+draft array; it neither allocates graph rows nor charges reservation counters.
+`finish()` checks the full count and writes the existing owned edge rows. A
+terminal extension must be last in its block, and no operation may follow it.
+Freeze and text/binary decoding apply the same arity, target ownership and
+terminator checks, including unreachable blocks.
+
+`operation.flow()`, `.minsuccessors()` and `.maxsuccessors()` expose the frozen
+descriptor's structural contract. Default controls emit no additional manifest
+line, preserving existing exact schema bytes. Nondefault controls add the
+canonical `control terminal MIN MAX` line after the operation declaration.
+The existing saved-form tables and envelopes carry the actual successor rows;
+exact manifest compatibility also checks the structural contract. Schema copies
+own these declarations, and frozen mutation remains forbidden.
+
+`llirservices` reconstruction preserves ordered edges and refuses a target
+schema with changed control bounds or flow. Constant evaluation, pure-operation
+deletion and pure lowering cannot remove a structural terminator, even if its
+state/failure/termination summaries otherwise look pure. Generic execution
+refuses structural `terminal` extension flow explicitly: declaring successors
+is not a runtime dispatch capability. This differs from a `next` extension whose
+semantic termination is `transfer`/`diverges`, admitted only through the
+executor's checked transfer port. The ordinary graph index can still analyze
+the declared CFG without a private graph or fabricated branch cascade.
 
 State and failure names are compiler-owned contract identifiers. Level L does
 not infer aliasing, effects or mathematical properties from a name. Complete
@@ -283,6 +364,21 @@ include `first`, `last`, `filename`, `sourcebytes`, `kind`, `parents` and `paren
 Kinds are `exact`, `composite`, `derived`, `synthetic` and `recovered`. Any
 recovered origin prevents successful executable-module publication.
 
+`source.contributingorigin(first,last,kind,parents)` accepts an ordered
+`.object[]` of `llir.origin` handles belonging to that exact arena. It retains
+every contributor, including repeated handles and shared DAG ancestors.
+Foreign, expired, future or invalid handles fail before adding origin rows.
+The low-level `arena.contributingorigin(source_id,first,last,kind,parents)`
+accepts the existing numeric kind and a `.int[]` of positive prior-origin IDs.
+Both APIs preserve input order and multiplicity. Construction validates the
+complete source/range/kind/parent set and prospectively checks the existing
+entry/byte limits for one six-column origin row and all contributor rows.
+Invalid input or insufficient budget adds neither origin nor contributor rows.
+`arena.origin(...,parent=0)` delegates through the same algorithm with zero or
+one contributor. The existing origin/contributor tables, successful legacy
+bytes and wire version are unchanged; no alternate provenance structure or
+parent-count restriction is introduced.
+
 `finish()` freezes and verifies the complete draft, including unreachable
 blocks. On failure the result reports an error and exposes no successful graph
 or encoded output. Existing published modules remain usable. A published module
@@ -293,14 +389,39 @@ supports `functions`, `function(id)`, `blocks`, `operations`, `operation(id)`, `
 
 | Owner | Methods |
 |---|---|
-| Builder | `function(name,resulttype)`, `source(name,bytes)`, `synthetic(description)`, `finish()`, `error()`. |
+| Builder | `function(name,resulttype)`, `source(name,bytes)`, `synthetic(description)`, `bytes()`, `finish()`, `error()`. |
 | Function | `argument(type,optional=0)` before creating blocks; `exportas(name)`; `block(name)`; `slot(name,type)`. The first block is the entry. |
 | Block | `constant`, `constantbytes`, `readarg(ordinal,origin,fallback)`, `hasarg(ordinal,origin)`, `load(slot,origin)`, `store(slot,value,origin)`. |
 | Block | `binary(descriptor,left,right,origin)` for two inputs, one result and no attributes; `operation(descriptor,origin)` for a named draft. |
 | Block | `jump(block,origin)`, `branch(boolean,yes,no,origin)`, `protect(normal,exceptional,origin)`, `returnvoid(origin)`, `returnvalue(value,origin)`. |
-| Operation draft | `input(name,value)`, `attribute(name,bits)`, `finish()`. Every declared field must be supplied once. |
+| Operation draft | `input(name,value)`, `attribute(name,bits)`, `attributeconstant(name,source,id)`, `finish()`. Every declared field must be supplied once. |
 | Operation view | `name`, `inputs`, `input`, `results`, `result`, `namedresult`, `attribute`, `origin`, `next`, `blockid`, `successors`, `successor`, `schema`. |
 | Value handle | `type`, `isconstant`, `bytes` for literal constants. |
+
+`builder.bytes()` reads the current arena's admitted logical row/pool extent,
+the quantity retained by `module.bytes()` after finish. It does not construct
+an owned snapshot, spend another allowance or report VM capacity/RSS. A
+composing owner can use it to reserve finish publication before construction.
+
+Shared construction owners can explicitly attach an already constructed
+constant with `opdraft.attributeconstant(name,source,id)`. `source` is a live
+reference to the draft's exact arena; an equal copied arena is foreign. The
+constant row must exist and match the declared field type, checked both when
+attached and again at `finish()`. Missing, duplicate and unknown fields keep
+their existing errors. Each operation still receives its own attribute row;
+only the referenced constant is shared. Ordinary `attribute(name,bits)` retains
+its original constant construction and codec checks. Explicit references add
+no automatic interning or codec-purity assumption; mandatory freeze still checks
+every actual constant and attribute. Record layouts and saved formats are
+unchanged. Framework owners must charge their bounded lookup/storage work.
+
+On a draft with no attributes yet, `stageattributeconstants` checks four
+field names in declaration order and the types of three constants from the
+same arena. On success it attaches those constants and returns the ordinal
+of the fourth field. If the group does not match, it returns zero and leaves
+the draft available for named insertion. `attributeat(ordinal,name,bits)`
+attaches bytes to the matching vacant field. The ordinary `finish()` path
+rechecks the constants and runs the codec for the byte value.
 
 An operation draft produces a view; use `namedresult('value')` to obtain a result
 by its declared name. Read operations in a block with `block.first()` and
@@ -368,6 +489,39 @@ language/target contract remains responsible for passing valid required values.
 `module.function(id)` returns a borrowed function view with `name`, `resulttype`,
 `arguments`, `argumenttype(n)`, `optional(n)` and `exportname`. Exports must be
 nonempty and unique; consumer-specific symbol syntax is outside Level L.
+
+Publication verification indexes function, owner-local block/slot and export
+names independently. It caches names once, sorts integer row IDs, then applies
+duplicate decisions at the original row gates; pre-recorded errors stay sticky.
+Ordinary symbolic names use ASCII-blank right-trimmed keys; the
+standalone runtime's C numeric locale permits a conservative symbolic-prefix
+fast path. Uncertain prefixes, including ordinary I/N-prefixed names, retain the
+original loose comparisons against all relevant prior rows, including
+cross-bucket pairs. Exports keep strict text
+identity. This is not an all-name n-log-n claim: exceptional comparisons and
+ordinary eager constructor scans remain bounded separately. Bulk consumers may
+construct `arena(contract,entries,bytes,deferrednames=1)` or
+`builder.deferrednames(contract,entries=1000000,bytes=67108864)`. The ordinary
+three-argument builder factory retains eager admission and its existing
+callable contract. The named factory selects the same immutable arena option;
+it adds no separate construction or verification algorithm. This option
+defers only cross-row function/block/slot/export duplicate scans to mandatory
+freeze. Ordinary construction defaults to eager rejection. Types, ownership,
+lifecycle, reservations, empty-name checks and the already-exported guard remain
+immediate; deferred drafts cannot publish without the same complete verifier.
+No cache, mutable toggle or alternate name identity is introduced.
+`arena.namebounds()`
+reports the populated count, maximum byte width, exceptional count and summed
+byte width used by consumers' verification preflight; it does not certify rows.
+`arena.poolextent(id)` returns one checked pool entry's exact byte length without
+returning an owned payload copy. It is read-only on mutable and frozen arenas,
+reserves no storage and retains the ordinary `LL_IR_POOL` invalid-ID rejection.
+Use it to bound a subsequent payload operation; `bits()` still returns owned
+bytes, while `bytes()` still counts the arena's logical storage, including rows.
+Bad pool IDs remain for checked row reads. Malformed UTF8 during bounded name
+preprocessing takes the existing freeze invalid-result boundary. No diagnostic
+precedence is promised between independently malformed records.
+
 Mutation of a frozen owner fails without changing its saved image. Unknown,
 foreign and expired handles are rejected. The display dump includes signature
 and export lines; it is still a view, not the lossless interchange format.
@@ -614,6 +768,10 @@ byte-pool payloads; `capacity()` additionally counts allocated table slack.
 These figures exclude VM objects, array indexes, schema/service objects and
 allocator overhead. They are storage accounting, not process peak memory.
 
+Source extent checks read a checked pool entry's logical length without copying
+its bytes. Publication still validates every source data pool ID, including
+unreferenced sources; `bits()` retains its checked owned-binary result.
+
 Builders and loaders default to 1,000,000 records/pool entries and 64 MiB of
 logical record/payload bytes. Hosts can supply different positive budgets.
 Loaders also apply their byte budget to the complete input image. Facts have
@@ -646,14 +804,101 @@ should use a temporary file and rename after success. The writer's default byte
 budget is 64 MiB, configurable in its factory. It does not choose target
 instructions or machine registers.
 
+## Inline resolved procedural IR
+
+`llirinline` is an optional, language-neutral graph transformation in
+`rxfnsl-analysis.rxbin`. It depends on the core IR owners, with no dependency
+on graph solvers, RXAS, source grammars or a particular call family. A frontend
+resolves each selected call and supplies its ordinary by-value convention or
+optional `arg expose` caller-slot bindings:
+
+```rexx
+import llirinline
+edit = .llirinline..request(reference graph,1000000,1000000,67108864)
+formalInputs = .int[]
+formalInputs[1] = 1
+formalInputs[2] = 2
+callerSlots = .int[]
+calleeSlots = .int[]
+callerSlots[1] = s_x; calleeSlots[1] = slot_a
+callerSlots[2] = s_x; calleeSlots[2] = slot_b
+reason = edit.select(call_operation_id,callee_function_id,formalInputs,callerSlots,calleeSlots)
+change = edit.change()
+```
+
+Every formal maps in `formalInputs` to one original call-input ordinal, or zero
+when omitted or supplied solely through a caller slot. Every present call input
+must be accounted for once. Required presence, input/result types, result arity
+and ordinary next continuation are checked. There is no generic built-in CALL
+operation: the adapter promises that its resolved extension has the callee's
+argument/result semantics and that moving the body preserves invocation-specific
+numeric, signal, binding, ownership and observation duties.
+
+The three-argument form `edit.select(opid,callee,formalInputs)` selects pure
+by-value cloning. The optional five-argument form
+`edit.select(opid,callee,formalInputs,?callerSlots,?calleeSlots)` binds exposed
+formals directly to caller slots without inventing pointer types or target
+instructions. When either slot map is non-empty, both must match formal arity:
+
+- `callerSlots[i] > 0` and `calleeSlots[i] > 0`: binds the callee's formal
+  slot directly to the caller's live slot (`arg expose`). Repeated caller slot
+  IDs across formals preserve exact aliased-actual mutation order (for example,
+  `step(x, x)` where mutating formal `a` is immediately observed through formal
+  `b`). Redundant entry `readarg(i) -> store(calleeSlots[i])` initializations
+  are elided when the slot already holds the live caller binding, while mixed
+  calls (`callerSlots[j] = 0, calleeSlots[j] = 0`) snapshot their by-value
+  actuals before any exposed store can mutate an aliased caller slot.
+- `callerSlots[i] = 0` and `calleeSlots[i] > 0`: valid only for an omitted
+  optional exposed formal (`formalInputs[i] = 0`); allocates a private local
+  slot in the caller so default initialization and mutations stay local.
+- `callerSlots[i] > 0` and `calleeSlots[i] = 0`: supplies live caller-slot
+  loads to `readarg(i)` with `hasarg(i)` true even when no SSA call operand was
+  materialized.
+
+The transformation clones all existing scalar types, unaliased typed slots,
+ordinary blocks, ordered edges, attributes and source provenance. A
+straight-line callee ending in one return expands in the caller block and maps
+the immutable return value directly. A callee CFG captures by-value actuals in
+typed private slots, maps local and exposed storage, sends normal returns
+through one result slot and continuation, and spills only original caller
+values used across an actual split. Callee origins remain primary, with the
+removed callsite retained as an ordered contributor. Original normal functions
+remain available. Only original selected sites expand: calls copied inside a
+callee remain ordinary calls, so this is one generation, not recursive
+whole-program expansion.
+
+Invocation-wide `core.protect` and unknown continuations retain the call with
+`LL_IR_INLINE_UNKNOWN` and record the exact site reason in
+`refusal(operation_id)`. A malformed formal or exposed-slot map is `invalid`;
+insufficient work or logical storage is `limit`. Selection, inventory and
+reconstruction share the cumulative work allowance; planning storage and the
+output arena share the logical-byte cap. Empty slot maps preserve the exact
+three-argument work allowance, and an empty selection performs no graph
+inventory.
+
+`change()` returns the ordinary `llirservices.change` protocol. A candidate is
+published only after complete freeze/verification; failure retains the original
+graph. The exact source reference/revision must remain live and unchanged
+through publication and coordinate queries. `regions()` and `region(i)` expose
+`site`, `callee`, `entry`, `continuation`, inclusive `first`/`last` operation
+IDs, and `blocks`/`block(i)`, `slots`/`slot(i)`, `values`/`value(i)` and
+`exits`/`exit(i)` in the published revision. Coordinates are structural data,
+not authority to insert target resets, state saves or VM frames.
+
+The [independent neutral fixture](../tests/library/ts_llirinline.crexx) checks
+original, handwritten and transformed graphs across straight-line and branching
+bodies, omission/presence, exact byte values, exposed caller-slot mutation,
+aliased actuals (`step(x, x)`), mixed value/exposed arguments, omitted optional
+exposed slots, atomic map/limit refusals and stale-owner rejection.
+
 ## Worked examples and compiler families
 
-The [SAY example](../../research/level-l/compilers/examples/ir-demo.crexx) constructs `2+3`, converts it to
+When the research tree is present, `research/level-l/compilers/examples/ir-demo.crexx` constructs `2+3`, converts it to
 text, folds the arithmetic and conversion, and prints `5` from the retained SAY
 operation. It shows before/after IR. It does not invoke a new source compiler or
 an RXAS backend.
 
-The separate [compiler family module](../../research/level-l/compilers/typed/lltir.crexx)
+The separate research compiler family module (`research/level-l/compilers/typed/lltir.crexx`)
 registers `crexx.g.int64`, `crexx.g.text`, checked `iadd`, `itext`, and `say`;
 Classic `value`, explicit `numeric` context, `add` and `say`. Classic constants
 preserve literal bytes. Classic contextual arithmetic has no evaluator until
@@ -663,3 +908,10 @@ observable output effect and are ineligible for constant replacement.
 The independent [semantic-service fixture](../tests/library/ts_llirservices.crexx)
 defines a small non-C/G arithmetic family, a target lowering, and flow examples.
 It demonstrates that the generic library has no compiler-family dependency.
+
+The [IR owner](../tests/library/ts_llir.crexx) covers checked construction,
+publication, codec and owned lifecycle, including eager versus deferred name
+admission. The [optimizer owner](../tests/library/ts_lloptimise.crexx) separately
+covers registered folding, control/slot cleanup, barriers and independent
+interpretation. These generic controls qualify their bounded contracts, not
+RXAS adapter precision, loop/alias performance or general compiler readiness.

@@ -1,0 +1,58 @@
+/* cREXX License (MIT). Independent direct getter target. The parent is
+ * borrowed only for its child read; CALL, guard, child capture and frame stay. */
+.globals=0
+main() .locals=11 .entry=program-default
+  .meta "aggregate.scalar.main"="b" ".int" main() "argv=.string[*]"
+  load r6,3
+  load r7,2
+  getattrs r8,a1,0
+  ieq r9,r8,0
+  brt construct,r9
+  ieq r9,r8,2
+  brf usage,r9
+  linkattr1 r4,a1,1
+  stoi r6,r4
+  unlink r4
+  linkattr1 r4,a1,2
+  stoi r7,r4
+  unlink r4
+  ilt r9,r6,1
+  brt usage,r9
+  ilt r9,r7,1
+  brt usage,r9
+construct:
+  null r0
+  setattrs r0,r7
+  setobjtype r0,"aggregate.parent"
+  linkattr1 r1,r0,1
+  load r1,7
+  unlink r1
+  load r5,0
+  load r8,0
+again:
+  call1 r3,scalar_getter(),r0
+  iadd r5,r5,r3
+  iadd r8,r8,1
+  ilt r9,r8,r6
+  brt again,r9
+  itos r5
+  say r5
+  setobjuninit r10,"aggregate.parent"
+  sigbr caught,"OBJECT_NOT_INITIALIZED"
+  call1 r3,scalar_getter(),r10
+  say "FAIL: missing initialization error"
+  ret 1
+caught:
+  say "caught"
+  ret 0
+usage:
+  say "Usage: argument-scalar-getter [positive-iterations positive-attributes]"
+  ret 2
+
+scalar_getter() .locals=3 .expose=aggregate.scalar.get
+  .meta "aggregate.scalar.get"="b" ".int" scalar_getter() "parent=.object"
+  assertinitialized a1
+  linkattr1 r1,a1,1
+  icopy r2,r1
+  unlink r1
+  ret r2

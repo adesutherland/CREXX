@@ -7,7 +7,7 @@ main: procedure = .int expose failures handled stripped expected_id
   failures = 0
   handled = 0
   stripped = test_args[0] > 0 & test_args[1] = "testRexxClassicConditionEvent_opt"
-  assembler sigcalla caught(),"CLASSIC_CONDITION"
+  assembler sigtrap caught(),"CLASSIC_CONDITION"
   do expected_id = 2 to 7
     event = .RexxClassicConditionEvent(expected_id, "Élan 😀")
     failures = failures + check(event.conditionId() = expected_id, "condition identity")

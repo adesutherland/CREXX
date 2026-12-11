@@ -23,6 +23,32 @@
  */
 
 /* System RXAS handler definitions; body text is compiled by RXVM_HANDLER. */
+#ifdef CREXX_VM_NO_FS_IO
+RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FWRITE_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FWRITEB_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FWRITECDPT_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FEOF_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(FERROR_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "File stream instructions are not supported in this build");
+    DISPATCH;
+)
+#else
 RXVM_HANDLER(FREADCDPT_REG_REG, VM_ADVANCE(2);
         DEBUG("TRACE - FREADCDPT R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
         {
@@ -147,15 +173,6 @@ RXVM_HANDLER(FWRITEB_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(FWRITEBYTE_REG_REG, VM_ADVANCE(2);
-        DEBUG("TRACE - FWRITEBYTE R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-        fputc(op2R->int_value, (FILE*)(uintptr_t)op1R->int_value);
-        DISPATCH;
-
-    /* fwritecdpt - write codepoint to op1 file*(int) op2 source(int) */
-
-)
-
 RXVM_HANDLER(FWRITECDPT_REG_REG, VM_ADVANCE(2);
         DEBUG("TRACE - FWRITECDPT R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
         {
@@ -199,15 +216,6 @@ RXVM_HANDLER(FWRITECDPT_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(FCLEARERR_REG, VM_ADVANCE(1);
-        DEBUG("TRACE - FCLEARERR R%lu\n", REG_IDX(1));
-        clearerr((FILE*)(uintptr_t)op1R->int_value);
-        DISPATCH;
-
-    /* feof - op1 rc(int) = feof op2 file*(int) */
-
-)
-
 RXVM_HANDLER(FEOF_REG_REG, VM_ADVANCE(2);
         DEBUG("TRACE - FEOF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
         op1R->int_value = feof((FILE*)(uintptr_t)op2R->int_value);
@@ -225,6 +233,7 @@ RXVM_HANDLER(FERROR_REG_REG, VM_ADVANCE(2);
     /* ichkrng - if op1<op2 | op1>op3 signal OUT_OF_RANGE */
 
 )
+#endif /* !CREXX_VM_NO_FS_IO */
 
 RXVM_HANDLER(ICHKRNG_REG_INT_INT, VM_ADVANCE(3);
         DEBUG("TRACE - ICHKRNG R%lu,%d,%d\n", REG_IDX(1), (int)op2I, (int)op3I);
@@ -274,14 +283,22 @@ RXVM_HANDLER(ICHKRNG_INT_REG_REG, VM_ADVANCE(3);
 RXVM_HANDLER(GETENV_REG_REG, VM_ADVANCE(2);
         DEBUG("TRACE - GETENV R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
         {
-            char *value;
-            int should_free = getEnvVal(&value, op2R->string_value, op2R->string_length);
-            if (should_free < 0) {
-                SET_SIGNAL_MSG(RXSIGNAL_NOTREADY, "Unable to read environment value");
-                DISPATCH;
+            if (op2R->string_length == 18u &&
+                memcmp(op2R->string_value, "__CREXX_VM_DECIMAL", 18u) == 0 &&
+                current_frame && current_frame->decimal &&
+                !current_frame->decimal_is_builtin_mc &&
+                current_frame->decimal->base.name) {
+                set_null_string(op1R, current_frame->decimal->base.name);
+            } else {
+                char *value;
+                int should_free = getEnvVal(&value, op2R->string_value, op2R->string_length);
+                if (should_free < 0) {
+                    SET_SIGNAL_MSG(RXSIGNAL_NOTREADY, "Unable to read environment value");
+                    DISPATCH;
+                }
+                set_null_string(op1R, value);
+                if (should_free) free(value);
             }
-            set_null_string(op1R, value);
-            if (should_free) free(value);
         }
         DISPATCH;
 
@@ -293,14 +310,22 @@ RXVM_HANDLER(GETENV_REG_STRING, VM_ADVANCE(2);
         DEBUG("TRACE - GETENV R%lu,\"%.*s\"\n", REG_IDX(1),
               (int)(CONSTSTRING_OP(2))->string_len, (CONSTSTRING_OP(2))->string);
         {
-            char *value;
-            int should_free = getEnvVal(&value, (CONSTSTRING_OP(2))->string, (CONSTSTRING_OP(2))->string_len);
-            if (should_free < 0) {
-                SET_SIGNAL_MSG(RXSIGNAL_NOTREADY, "Unable to read environment value");
-                DISPATCH;
+            if ((CONSTSTRING_OP(2))->string_len == 18u &&
+                memcmp((CONSTSTRING_OP(2))->string, "__CREXX_VM_DECIMAL", 18u) == 0 &&
+                current_frame && current_frame->decimal &&
+                !current_frame->decimal_is_builtin_mc &&
+                current_frame->decimal->base.name) {
+                set_null_string(op1R, current_frame->decimal->base.name);
+            } else {
+                char *value;
+                int should_free = getEnvVal(&value, (CONSTSTRING_OP(2))->string, (CONSTSTRING_OP(2))->string_len);
+                if (should_free < 0) {
+                    SET_SIGNAL_MSG(RXSIGNAL_NOTREADY, "Unable to read environment value");
+                    DISPATCH;
+                }
+                set_null_string(op1R, value);
+                if (should_free) free(value);
             }
-            set_null_string(op1R, value);
-            if (should_free) free(value);
         }
         DISPATCH;
 
@@ -349,6 +374,9 @@ RXVM_HANDLER(TRIML_REG_REG_REG, VM_ADVANCE(3);
                 if (i >= op1R->string_length) {
                     op1R->string_length = 0;
                 } else {
+                    if (i > 0) {
+                        rxvm_string_ensure_writable(op1R);
+                    }
                     rxvm_value_set_string_length_known(
                             op1R, op1R->string_length - i);
                     if (i > 0) memmove(op1R->string_value, op1R->string_value + i, op1R->string_length);
@@ -425,7 +453,7 @@ RXVM_HANDLER(EXIT_REG,
 
 )
 
-RXVM_HANDLER(SETOBJTYPE_REG_STRING, VM_ADVANCE(2);
+RXVM_HANDLER(OBJTYPE_REG_STRING, VM_ADVANCE(2);
             {
                 RxGraph *graph = runtime_module_graph(current_module);
                 RxGraphId type = (RxGraphId)(pc + 2)->index;
@@ -440,7 +468,7 @@ RXVM_HANDLER(SETOBJTYPE_REG_STRING, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SETOBJUNINIT_REG_STRING, VM_ADVANCE(2);
+RXVM_HANDLER(OBJUNINIT_REG_STRING, VM_ADVANCE(2);
             {
                 RxGraph *graph = runtime_module_graph(current_module);
                 RxGraphId type = (RxGraphId)(pc + 2)->index;
@@ -456,7 +484,7 @@ RXVM_HANDLER(SETOBJUNINIT_REG_STRING, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(ASSERTINITIALIZED_REG, VM_ADVANCE(1);
+RXVM_HANDLER(CHECKINIT_REG, VM_ADVANCE(1);
             DEBUG("TRACE - ASSERTINITIALIZED R%lu\n", REG_IDX(1));
             if (value_is_uninitialized_object(op1R)) {
                 char *error_message = build_runtime_uninitialized_object_error(op1R);
@@ -473,7 +501,7 @@ RXVM_HANDLER(ASSERTINITIALIZED_REG, VM_ADVANCE(1);
 
 )
 
-RXVM_HANDLER(ISINITIALIZED_REG_REG, VM_ADVANCE(2);
+RXVM_HANDLER(ISINIT_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - ISINITIALIZED R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             value_zero(op1R);
             set_int(op1R, value_is_uninitialized_object(op2R) ? 0 : 1);
@@ -482,7 +510,7 @@ RXVM_HANDLER(ISINITIALIZED_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SRCMETHODSEL_REG_REG_STRING, VM_ADVANCE(3);
+RXVM_HANDLER(RESOLVEMETHOD_REG_REG_STRING, VM_ADVANCE(3);
             {
                 proc_runtime *called_function;
                 const char *class_name;
@@ -523,7 +551,7 @@ RXVM_HANDLER(SRCMETHODSEL_REG_REG_STRING, VM_ADVANCE(3);
 
                 if (!class_name || !class_name_length) {
                     descriptor = rx_graph_operand_text(graph,
-                                                       OP_SRCMETHODSEL_REG_REG_STRING,
+                                                       OP_RESOLVEMETHOD_REG_REG_STRING,
                                                        2u,
                                                        member);
                     if (descriptor) {
@@ -547,10 +575,10 @@ RXVM_HANDLER(SRCMETHODSEL_REG_REG_STRING, VM_ADVANCE(3);
                           site_cache,
                           op2R,
                           member)
-                    : 0;
+                    : (RXVM_PANEL_COUNT(RXVM_PANEL_METHOD_CACHE_BYPASS, 1, 0), NULL);
                 if (!called_function) {
                     descriptor = rx_graph_operand_text(graph,
-                                                       OP_SRCMETHODSEL_REG_REG_STRING,
+                                                       OP_RESOLVEMETHOD_REG_REG_STRING,
                                                        2u,
                                                        member);
                     if (descriptor) {
@@ -589,7 +617,7 @@ RXVM_HANDLER(SRCMETHODSEL_REG_REG_STRING, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
+RXVM_HANDLER(RESOLVEFACTORY_REG_STRING_REG, VM_ADVANCE(3);
             {
                 proc_runtime *called_function;
                 char *error_message;
@@ -623,6 +651,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                 if (site_cache) {
                     if (site_cache->value.factory.state ==
                         RXVM_FACTORY_CACHE_UNKNOWN) {
+                        RXVM_PANEL_COUNT(RXVM_PANEL_FACTORY_CACHE_MISS, 1, 0);
                         factory_binding = rxvm_bound_graph_factory(
                             current_module->graph_binding, factory);
                         site_cache->value.factory.binding = factory_binding;
@@ -636,6 +665,11 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                                 RXVM_FACTORY_CACHE_GENERAL;
                         }
                     } else {
+                        RXVM_PANEL_COUNT(
+                            site_cache->value.factory.state == RXVM_FACTORY_CACHE_DIRECT
+                                ? RXVM_PANEL_FACTORY_DIRECT_CACHE_HIT
+                                : RXVM_PANEL_FACTORY_BINDING_CACHE_HIT,
+                            1, 0);
                         factory_binding = site_cache->value.factory.binding;
                     }
                     if (site_cache->value.factory.state ==
@@ -643,6 +677,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                         called_function = site_cache->value.factory.target;
                     }
                 } else {
+                    RXVM_PANEL_COUNT(RXVM_PANEL_FACTORY_CACHE_BYPASS, 1, 0);
                     factory_binding = rxvm_bound_graph_factory(
                         current_module->graph_binding, factory);
                     if (factory_binding) {
@@ -652,6 +687,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                 if (called_function) {
                     graph_result = 1;
                 } else {
+                    RXVM_PANEL_COUNT(RXVM_PANEL_FACTORY_GENERAL_RESOLUTION, 1, 0);
                     graph_result = resolve_runtime_graph_factory(
                         context,
                         factory_binding,
@@ -662,7 +698,7 @@ RXVM_HANDLER(SRCFPROCSEL_REG_STRING_REG, VM_ADVANCE(3);
                 }
                 if (graph_result < 0) {
                     descriptor = rx_graph_operand_text(graph,
-                                                       OP_SRCFPROCSEL_REG_STRING_REG,
+                                                       OP_RESOLVEFACTORY_REG_STRING_REG,
                                                        1u,
                                                        factory);
                     if (descriptor &&
@@ -751,7 +787,7 @@ RXVM_HANDLER(ISTYPE_REG_REG_STRING, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(ASSERTTYPE_REG_STRING, VM_ADVANCE(2);
+RXVM_HANDLER(CHECKTYPE_REG_STRING, VM_ADVANCE(2);
             {
                 RxGraph *graph = runtime_module_graph(current_module);
                 RxGraphId type = (RxGraphId)(pc + 2)->index;
@@ -1106,434 +1142,31 @@ RXVM_HANDLER(SOCKCONNECTTLS_REG_REG_REG, VM_ADVANCE(3);
 )
 #endif
 
-RXVM_HANDLER(CNOP_REG_REG_REG_REG_REG_REG_REG_REG_REG, VM_ADVANCE(9);
-            DEBUG("TRACE - CNOP R%lu,R%lu,R%lu,R%lu,R%lu,R%lu,R%lu,R%lu,R%lu\n",
-                  REG_IDX(1), REG_IDX(2), REG_IDX(3), REG_IDX(4), REG_IDX(5),
-                  REG_IDX(6), REG_IDX(7), REG_IDX(8), REG_IDX(9));
-            DISPATCH;
 
-)
 
-RXVM_HANDLER(RESERVED_088,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_089,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_090,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_091,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_092,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_093,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_094,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_095,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_096,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_097,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_098,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
 
-RXVM_HANDLER(RESERVED_099,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
 
-
-RXVM_HANDLER(RESERVED_151,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_154,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_155,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_156,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_188,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_189,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(SWAPN_REG_REG_REG_REG, VM_ADVANCE(4);
-            RXVM_SWAP_PAIR(1, 2);
-            RXVM_SWAP_PAIR(3, 4);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(SWAPN_REG_REG_REG_REG_REG_REG, VM_ADVANCE(6);
-            RXVM_SWAP_PAIR(1, 2);
-            RXVM_SWAP_PAIR(3, 4);
-            RXVM_SWAP_PAIR(5, 6);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(SWAPN_REG_REG_REG_REG_REG_REG_REG_REG, VM_ADVANCE(8);
-            RXVM_SWAP_PAIR(1, 2);
-            RXVM_SWAP_PAIR(3, 4);
-            RXVM_SWAP_PAIR(5, 6);
-            RXVM_SWAP_PAIR(7, 8);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(SETTPSWAP_REG_INT_REG, VM_ADVANCE(3);
-            REG_OP(1)->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(REG_OP(1)->status.all_type_flags,
-                                         (uint32_t)INT_OP(2));
-            RXVM_SWAP_PAIR(1, 3);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(LOADSETTP2_REG_INT_REG_INT, VM_ADVANCE(4);
-            set_int(REG_OP(1), INT_OP(2));
-            REG_OP(3)->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(REG_OP(3)->status.all_type_flags,
-                                         (uint32_t)INT_OP(4));
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(LOADSETTPSWAP_REG_INT_REG_INT_REG, VM_ADVANCE(5);
-            set_int(REG_OP(1), INT_OP(2));
-            REG_OP(3)->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(REG_OP(3)->status.all_type_flags,
-                                         (uint32_t)INT_OP(4));
-            RXVM_SWAP_PAIR(3, 5);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(SWAPSETTP_REG_REG_REG_INT, VM_ADVANCE(4);
-            RXVM_SWAP_PAIR(1, 2);
-            REG_OP(3)->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(REG_OP(3)->status.all_type_flags,
-                                         (uint32_t)INT_OP(4));
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(SWAPSETTPSWAP_REG_REG_REG_INT_REG, VM_ADVANCE(5);
-            RXVM_SWAP_PAIR(1, 2);
-            REG_OP(3)->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(REG_OP(3)->status.all_type_flags,
-                                         (uint32_t)INT_OP(4));
-            RXVM_SWAP_PAIR(3, 5);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(RESERVED_272,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-
-RXVM_HANDLER(SETTPSWAPSETTPSWAP_REG_INT_REG_REG_REG, VM_ADVANCE(5);
-            REG_OP(1)->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(REG_OP(1)->status.all_type_flags,
-                                         (uint32_t)INT_OP(2));
-            RXVM_SWAP_PAIR(1, 3);
-            REG_OP(4)->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(REG_OP(4)->status.all_type_flags,
-                                         (uint32_t)INT_OP(2));
-            RXVM_SWAP_PAIR(4, 5);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(NULLN_REG_REG, VM_ADVANCE(2);
-            value_zero(REG_OP(1));
-            value_zero(REG_OP(2));
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(NULLN_REG_REG_REG, VM_ADVANCE(3);
-            value_zero(REG_OP(1));
-            value_zero(REG_OP(2));
-            value_zero(REG_OP(3));
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(NULLN_REG_REG_REG_REG, VM_ADVANCE(4);
-            value_zero(REG_OP(1));
-            value_zero(REG_OP(2));
-            value_zero(REG_OP(3));
-            value_zero(REG_OP(4));
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(RESERVED_277,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_278,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_279,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-
-RXVM_HANDLER(SWAPCALL_REG_FUNC_REG_REG_REG, VM_ADVANCE(5);
-            RXVM_SWAP_PAIR(4, 5);
-            RXVM_MAPPED_CALL_BODY(REG_OP(1), PROC_OP(2),
-                                  REG_OP(3)->int_value, REG_IDX(3) + 1);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(SETTPSWAPCALL_REG_FUNC_REG_REG_INT_REG, VM_ADVANCE(6);
-            REG_OP(4)->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(REG_OP(4)->status.all_type_flags,
-                                         (uint32_t)INT_OP(5));
-            RXVM_SWAP_PAIR(4, 6);
-            RXVM_MAPPED_CALL_BODY(REG_OP(1), PROC_OP(2),
-                                  REG_OP(3)->int_value, REG_IDX(3) + 1);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(SETTPCALL_REG_FUNC_REG_REG_INT, VM_ADVANCE(5);
-            REG_OP(4)->status.all_type_flags =
-                    RXFLAGS_PUBLIC_WRITE(REG_OP(4)->status.all_type_flags,
-                                         (uint32_t)INT_OP(5));
-            RXVM_MAPPED_CALL_BODY(REG_OP(1), PROC_OP(2),
-                                  REG_OP(3)->int_value, REG_IDX(3) + 1);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(UNLINKN_REG_REG, VM_ADVANCE(2);
-            REG_OP(1) = current_frame->baselocals[REG_IDX(1)];
-            REG_OP(2) = current_frame->baselocals[REG_IDX(2)];
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(ISETUNLINK_REG_REG, VM_ADVANCE(2);
-            REG_OP(1)->int_value = REG_OP(2)->int_value;
-            REG_OP(1) = current_frame->baselocals[REG_IDX(1)];
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(IGETUNLINK_REG_REG, VM_ADVANCE(2);
-            {
-                rxinteger saved_value = REG_OP(2)->int_value;
-                REG_OP(2) = current_frame->baselocals[REG_IDX(2)];
-                REG_OP(1)->int_value = saved_value;
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(ILOADSETUNLINK_REG_INT, VM_ADVANCE(2);
-            set_int(REG_OP(1), INT_OP(2));
-            REG_OP(1) = current_frame->baselocals[REG_IDX(1)];
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(ISETUNLINKN_REG_REG_REG, VM_ADVANCE(3);
-            REG_OP(1)->int_value = REG_OP(2)->int_value;
-            REG_OP(1) = current_frame->baselocals[REG_IDX(1)];
-            REG_OP(3) = current_frame->baselocals[REG_IDX(3)];
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(UNLINKBR_REG_ID,
-            REG_OP(1) = current_frame->baselocals[REG_IDX(1)];
-            VM_SELECT_INDEX((pc + 2)->index, RXVM_TRANSITION_BRANCH);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(ILOADSETUNLINKN_REG_INT_REG, VM_ADVANCE(3);
-            set_int(REG_OP(1), INT_OP(2));
-            REG_OP(1) = current_frame->baselocals[REG_IDX(1)];
-            REG_OP(3) = current_frame->baselocals[REG_IDX(3)];
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(RESERVED_290,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-
-RXVM_HANDLER(SETLINKATTR1_REG_REG_INT_REG, VM_ADVANCE(4);
-            set_num_attributes(REG_OP(2), INT_OP(3));
-            if (REG_OP(4)->int_value < 1 ||
-                REG_OP(4)->int_value > REG_OP(2)->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            REG_OP(1) = REG_OP(2)->attributes[REG_OP(4)->int_value - 1];
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(SETLINKATTR1_REG_REG_INT_REG_INT, VM_ADVANCE(5);
-            {
-                rxinteger index;
-                set_num_attributes(REG_OP(2), INT_OP(3));
-                if (!rxinteger_checked_add(REG_OP(4)->int_value, INT_OP(5), &index)) {
-                    SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
-                    DISPATCH;
-                }
-                if (index < 1 || index > REG_OP(2)->num_attributes) {
-                    SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                    DISPATCH;
-                }
-                REG_OP(1) = REG_OP(2)->attributes[index - 1];
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(MINLINKATTR1_REG_REG_INT, VM_ADVANCE(3);
-            if (INT_OP(3) > REG_OP(2)->num_attributes) {
-                set_num_attributes(REG_OP(2), INT_OP(3));
-            }
-            if (INT_OP(3) < 1 || INT_OP(3) > REG_OP(2)->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            REG_OP(1) = REG_OP(2)->attributes[INT_OP(3) - 1];
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(MINLINKATTR1_REG_REG_REG_INT, VM_ADVANCE(4);
-            {
-                rxinteger index;
-                if (!rxinteger_checked_add(REG_OP(3)->int_value, INT_OP(4), &index)) {
-                    SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
-                    DISPATCH;
-                }
-                if (index > REG_OP(2)->num_attributes) {
-                    set_num_attributes(REG_OP(2), index);
-                }
-                if (index < 1 || index > REG_OP(2)->num_attributes) {
-                    SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                    DISPATCH;
-                }
-                REG_OP(1) = REG_OP(2)->attributes[index - 1];
-            }
-            DISPATCH;
-
-
-)
 
 RXVM_HANDLER(ITOF_REG_REG, VM_ADVANCE(2);
             REG_OP(1)->int_value = REG_OP(2)->int_value;
@@ -1554,27 +1187,6 @@ RXVM_HANDLER(STOI_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(FDIVSUB_REG_REG_REG_FLOAT, VM_ADVANCE(4);
-            REG_OP(3)->float_value = REG_OP(2)->float_value / REG_OP(3)->float_value;
-            REG_OP(1)->float_value = REG_OP(3)->float_value - FLOAT_OP(4);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(FMULTICOPY_REG_FLOAT_REG_REG, VM_ADVANCE(4);
-            REG_OP(1)->float_value *= FLOAT_OP(2);
-            REG_OP(3)->int_value = REG_OP(4)->int_value;
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(RESERVED_299,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
 
 #define RXVM_FIXED_CALL_BODY(ARITY_)                                           \
         do {                                                                    \
@@ -1589,7 +1201,10 @@ RXVM_HANDLER(RESERVED_299,
             if ((ARITY_) > 3) explicit_args__[3] = REG_OP(6);                  \
             if (explicit_called__->start == SIZE_MAX) {                        \
                 RXVM_INSTRUMENTATION_CALL(                                      \
-                        RXVM_PROFILE_CALL_DIRECT_BYTECODE, explicit_called__,  \
+                        explicit_called__->binarySpace                          \
+                            ? RXVM_PROFILE_CALL_DIRECT_BYTECODE                 \
+                            : RXVM_PROFILE_CALL_DIRECT_NATIVE,                  \
+                        explicit_called__,                                      \
                         (ARITY_), RXVM_PROFILE_FRAME_NONE_FAILED,               \
                         RXVM_PROFILE_CALL_UNRESOLVED, current_frame,            \
                         current_module->module_number, VM_CANONICAL_INDEX(pc),  \
@@ -1599,13 +1214,18 @@ RXVM_HANDLER(RESERVED_299,
             }                                                                   \
             if (!explicit_called__->binarySpace) {                             \
                 RXVM_INSTRUMENTATION_CALL(                                      \
-                        RXVM_PROFILE_CALL_DIRECT_NATIVE, explicit_called__,    \
-                        (ARITY_), RXVM_PROFILE_FRAME_NONE_FAILED,               \
-                        RXVM_PROFILE_CALL_INVALID, current_frame,               \
+                        RXVM_PROFILE_CALL_DIRECT_NATIVE, explicit_called__,     \
+                        (ARITY_), RXVM_PROFILE_FRAME_NO_CHILD_NATIVE,           \
+                        RXVM_PROFILE_CALL_SUCCESS, current_frame,               \
                         current_module->module_number, VM_CANONICAL_INDEX(pc),  \
                         0, 0);                                                  \
-                SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED,                       \
-                               "fixed direct calls require a bytecode target"); \
+                RXVM_INSTRUMENTATION_NATIVE_BEGIN(explicit_called__);           \
+                RXVM_SCOPED_NATIVE_CALL(explicit_called__, (ARITY_),            \
+                                           explicit_args__, explicit_result__,  \
+                                           signal_value);                       \
+                RXVM_INSTRUMENTATION_NATIVE_END();                              \
+                INTERRUPT_FROM_RXPA_SIGNAL(signal_value);                       \
+                RXVM_EXTERNAL_SAFEPOINT();                                      \
                 DISPATCH;                                                       \
             }                                                                   \
             if (context->initialized_module_count != context->num_modules &&  \
@@ -1615,6 +1235,8 @@ RXVM_HANDLER(RESERVED_299,
                                "Module initialization failed");               \
                 DISPATCH;                                                       \
             }                                                                   \
+            RXVM_NATIVE_CALL_ENTRY(explicit_called__, explicit_result__, (ARITY_), \
+                                   explicit_args__, UINT32_MAX, RXVM_JIT_FIXED_CALL); \
             temp_frame = frame_f(explicit_called__, (ARITY_), current_frame,   \
                                  next_pc, explicit_result__);                   \
             if (!temp_frame) {                                                  \
@@ -1677,116 +1299,18 @@ RXVM_HANDLER(CALL4_REG_FUNC_REG_REG_REG_REG, VM_ADVANCE(6);
 )
 #undef RXVM_FIXED_CALL_BODY
 
-RXVM_HANDLER(PARSEWORDS3_REG_REG_REG_REG, VM_ADVANCE(4);
-            {
-                rxvm_parse_span parse_spans__[3];
-                value *parse_source__ = REG_OP(4);
-                char *parse_snapshot__ = 0;
-                const char *parse_bytes__ = parse_source__->string_value;
-                rxvm_parse_words3_spans(parse_source__, parse_spans__);
-                if (op1R == parse_source__ || op2R == parse_source__ ||
-                    op3R == parse_source__) {
-                    parse_snapshot__ = rxvm_internal_alloc(
-                        parse_source__->string_length > 0 ?
-                        parse_source__->string_length : 1);
-                    if (!parse_snapshot__) {
-                        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
-                        DISPATCH;
-                    }
-                    if (parse_source__->string_length > 0) {
-                        memcpy(parse_snapshot__, parse_source__->string_value,
-                               parse_source__->string_length);
-                    }
-                    parse_bytes__ = parse_snapshot__;
-                }
-                rxvm_parse_set_span_bytes(op1R, parse_bytes__, &parse_spans__[0]);
-                rxvm_parse_set_span_bytes(op2R, parse_bytes__, &parse_spans__[1]);
-                rxvm_parse_set_span_bytes(op3R, parse_bytes__, &parse_spans__[2]);
-                rxvm_internal_free(parse_snapshot__);
+RXVM_HANDLER(ATTRSETI_REG_INT_REG, VM_ADVANCE(3);
+            if (INT_OP(2) < 1 || (uintmax_t)INT_OP(2) > (uintmax_t)REG_OP(1)->num_attributes) {
+                RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                              "Attribute index out of range");
             }
+            REG_OP(1)->attributes[(size_t)INT_OP(2) - 1u]->int_value = REG_OP(3)->int_value;
             DISPATCH;
 
 
 )
 
-RXVM_HANDLER(ISETATTR1_REG_INT_REG, VM_ADVANCE(3);
-            if (INT_OP(2) < 1 || INT_OP(2) > REG_OP(1)->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            REG_OP(1)->attributes[INT_OP(2) - 1]->int_value = REG_OP(3)->int_value;
-            DISPATCH;
 
-
-)
-
-RXVM_HANDLER(RESERVED_407,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-
-RXVM_HANDLER(PARSEPOS2_REG_REG_REG_INT, VM_ADVANCE(4);
-            {
-                rxvm_parse_span parse_spans__[2];
-                value *parse_source__ = op3R;
-                char *parse_snapshot__ = 0;
-                const char *parse_bytes__ = parse_source__->string_value;
-                rxvm_parse_position2_spans(parse_source__, INT_OP(4), parse_spans__);
-                if (op1R == parse_source__ || op2R == parse_source__) {
-                    parse_snapshot__ = rxvm_internal_alloc(
-                        parse_source__->string_length > 0 ?
-                        parse_source__->string_length : 1);
-                    if (!parse_snapshot__) {
-                        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
-                        DISPATCH;
-                    }
-                    if (parse_source__->string_length > 0) {
-                        memcpy(parse_snapshot__, parse_source__->string_value,
-                               parse_source__->string_length);
-                    }
-                    parse_bytes__ = parse_snapshot__;
-                }
-                rxvm_parse_set_span_bytes(op1R, parse_bytes__, &parse_spans__[0]);
-                rxvm_parse_set_span_bytes(op2R, parse_bytes__, &parse_spans__[1]);
-                rxvm_internal_free(parse_snapshot__);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(PARSEWORDS3D_REG_REG_REG_REG, VM_ADVANCE(4);
-            {
-                rxvm_parse_span parse_spans__[3];
-                value *parse_source__ = REG_OP(4);
-                char *parse_snapshot__ = 0;
-                const char *parse_bytes__ = parse_source__->string_value;
-                rxvm_parse_words3_drop_spans(parse_source__, parse_spans__);
-                if (op1R == parse_source__ || op2R == parse_source__ ||
-                    op3R == parse_source__) {
-                    parse_snapshot__ = rxvm_internal_alloc(
-                        parse_source__->string_length > 0 ?
-                        parse_source__->string_length : 1);
-                    if (!parse_snapshot__) {
-                        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
-                        DISPATCH;
-                    }
-                    if (parse_source__->string_length > 0) {
-                        memcpy(parse_snapshot__, parse_source__->string_value,
-                               parse_source__->string_length);
-                    }
-                    parse_bytes__ = parse_snapshot__;
-                }
-                rxvm_parse_set_span_bytes(op1R, parse_bytes__, &parse_spans__[0]);
-                rxvm_parse_set_span_bytes(op2R, parse_bytes__, &parse_spans__[1]);
-                rxvm_parse_set_span_bytes(op3R, parse_bytes__, &parse_spans__[2]);
-                rxvm_internal_free(parse_snapshot__);
-            }
-            DISPATCH;
-
-)
 
 RXVM_HANDLER(PARSEPLAN_REG_REG_STRING, VM_ADVANCE(3);
             {
@@ -1799,304 +1323,320 @@ RXVM_HANDLER(PARSEPLAN_REG_REG_STRING, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(RESERVED_411,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+RXVM_HANDLER(ATTRGETI_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        rxinteger source = selected->int_value;
+        REG_OP(1)->int_value = source;
+    }
     DISPATCH;
 )
 
-
-
-RXVM_HANDLER(LINKSETATTRSLINKADD_REG_REG_INT_INT_REG_REG_INT, VM_ADVANCE(7);
-            {
-                rxinteger index;
-                if (INT_OP(3) < 1 || INT_OP(3) > REG_OP(2)->num_attributes) {
-                    SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                    DISPATCH;
-                }
-                REG_OP(1) = REG_OP(2)->attributes[INT_OP(3) - 1];
-                set_num_attributes(REG_OP(1), INT_OP(4));
-                if (!rxinteger_checked_add(REG_OP(6)->int_value, INT_OP(7), &index)) {
-                    SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
-                    DISPATCH;
-                }
-                if (index < 1 || index > REG_OP(1)->num_attributes) {
-                    SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                    DISPATCH;
-                }
-                REG_OP(5) = REG_OP(1)->attributes[index - 1];
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(RESERVED_413,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRGETI_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        rxinteger source = selected->int_value;
+        REG_OP(1)->int_value = source;
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_414,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRGETF_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        double source = selected->float_value;
+        REG_OP(1)->float_value = source;
+    }
     DISPATCH;
 )
 
-
-
-RXVM_HANDLER(SETLINKILOAD_REG_REG_INT_REG_REG_INT, VM_ADVANCE(6);
-            set_num_attributes(REG_OP(2), INT_OP(3));
-            if (REG_OP(4)->int_value < 1 ||
-                REG_OP(4)->int_value > REG_OP(2)->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            REG_OP(1) = REG_OP(2)->attributes[REG_OP(4)->int_value - 1];
-            set_int(REG_OP(5), INT_OP(6));
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(RESERVED_416,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRGETF_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        double source = selected->float_value;
+        REG_OP(1)->float_value = source;
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_417,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRGETS_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(REG_OP(1), selected);
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_418,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRGETS_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(REG_OP(1), selected);
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_419,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETI_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        rxinteger source = REG_OP(3)->int_value;
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->int_value = source;
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_420,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETI_REG_INT_INT, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        rxinteger source = INT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->int_value = source;
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_421,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETI_REG_REG_INT, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        rxinteger source = INT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->int_value = source;
+    }
     DISPATCH;
 )
 
-
-
-RXVM_HANDLER(ILOADSETUNLINKN_REG_REG_INT_REG, VM_ADVANCE(4);
-            set_int(REG_OP(1), INT_OP(3));
-            REG_OP(2)->int_value = REG_OP(1)->int_value;
-            REG_OP(2) = current_frame->baselocals[REG_IDX(2)];
-            REG_OP(4) = current_frame->baselocals[REG_IDX(4)];
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(RESERVED_423,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETF_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        double source = REG_OP(3)->float_value;
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_424,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETF_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        double source = REG_OP(3)->float_value;
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_425,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETF_REG_INT_FLOAT, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        double source = FLOAT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_426,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETF_REG_REG_FLOAT, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        double source = FLOAT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_427,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETS_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        const value *source = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(selected, source);
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_428,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETS_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        const value *source = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(selected, source);
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_429,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETS_REG_INT_STRING, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        const string_constant *source = CONSTSTRING_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_const_string_component(selected, source);
+    }
     DISPATCH;
 )
 
-
-RXVM_HANDLER(RESERVED_430,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_431,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_432,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_433,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_434,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_435,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_436,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_437,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_438,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_439,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_440,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_441,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_442,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_443,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_444,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_445,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_446,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_447,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_448,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_449,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_466,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_467,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_468,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_469,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_470,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
-    DISPATCH;
-)
-
-
-RXVM_HANDLER(RESERVED_471,
-    SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
+RXVM_HANDLER(ATTRSETS_REG_REG_STRING, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        const string_constant *source = CONSTSTRING_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                          "Attribute index out of range");
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_const_string_component(selected, source);
+    }
     DISPATCH;
 )

@@ -80,3 +80,33 @@ main() .locals=2
     blen r1,table
     ret 0
 " FALSE "invalid operand")
+
+run_rxas_case(task_and_line_directives
+".globals=0
+ext() .expose=demo.ext
+.meta \"demo.worker\"=\"b\" \".int\" worker() \"\"
+.task \"demo.worker\" procedure
+.const worker_bind task \"demo.worker\"
+worker() .locals=1 .expose=demo.worker
+    .line 12 \"handwritten.rxas\"
+    ret 7
+main() .locals=3
+    .line 20
+    load r1,worker_bind
+    blen r2,r1
+    ret r2
+" TRUE "")
+
+run_rxas_case(bad_task_kind
+".globals=0
+.task \"demo.worker\" bogus
+main() .locals=1
+    ret 0
+" FALSE "Task target kind must be procedure, method, factory or 1..3")
+
+run_rxas_case(bad_line_zero
+".globals=0
+main() .locals=1
+    .line 0
+    ret 0
+" FALSE ".line number must be in 1..4294967295")

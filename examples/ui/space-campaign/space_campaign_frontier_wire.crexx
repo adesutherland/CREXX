@@ -1,0 +1,13 @@
+/* App-internal JSON text preparation for the one-line SC-CLIENT-1 framing. */
+options levelg
+namespace space_campaign_frontier_wire expose frontier_json_line
+import rxfnsb
+import rxjson
+
+frontier_json_line: procedure = .string
+  arg json = .string
+  /* Validate first: removing a literal line break inside a JSON string must
+   * never turn malformed input into an accepted request or response. */
+  if jsonvalid(json) \= 1 then return ""
+  line = changestr('0D'x, json, "")
+  return changestr('0A'x, line, "")

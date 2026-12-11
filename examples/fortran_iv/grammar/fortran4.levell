@@ -1,0 +1,133 @@
+/* Initial Fortran IV grammar prototype.
+ * Fixed-form columns are normalized before this grammar is invoked; see the
+ * directory README. The grammar recognizes syntax, not execution semantics.
+ */
+options levell
+namespace fortran4grammar
+
+identifier: token
+integer: token
+real: token
+string: token
+separator: token
+label: token
+plus: token
+minus: token
+multiply: token
+slash: token
+equals: token
+lparen: token
+rparen: token
+comma: token
+doword: token
+continueword: token
+gotoword: token
+ifword: token
+dataword: token
+writeword: token
+formatword: token
+printword: token
+stopword: token
+endword: token
+programword: token
+integerword: token
+realword: token
+rexxword: token
+dot: token
+
+scan: lexer input utf8
+  digit: charset = U+0030 to U+0039
+  letter: charset = U+0041 to U+005A |
+                   U+0061 to U+007A |
+                   U+005F
+  space: charset = U+0009 | U+0020
+  string.body: charset = U+0020 to U+0021 | U+0023 to U+007E | U+0009
+  line.character: charset = scalar except U+000A
+  integer.pattern: pattern = digit+
+  real.pattern: pattern = digit+ "." digit* (("E" | "e") ("+" | "-")? digit+)?
+  name.pattern: pattern = letter (letter | digit)*
+  label.pattern: pattern = digit+ ":"
+
+  whitespace: rule = space+ then skip
+  real.literal: rule = real.pattern then emit real
+  integer.literal: rule = integer.pattern then emit integer
+  label.literal: rule = label.pattern then emit label
+  string.literal: rule = "'" (string.body | "''")* "'" then emit string
+  newline: rule = U+000A then emit separator
+  plus.sign: rule = "+" then emit plus
+  minus.sign: rule = "-" then emit minus
+  multiply.sign: rule = "*" then emit multiply
+  slash.sign: rule = "/" then emit slash
+  equals.sign: rule = "=" then emit equals
+  left.parenthesis: rule = "(" then emit lparen
+  right.parenthesis: rule = ")" then emit rparen
+  comma.sign: rule = "," then emit comma
+  dot.sign: rule = "." then emit dot
+  do.keyword: rule = "DO" then emit doword
+  continue.keyword: rule = "CONTINUE" then emit continueword
+  goto.keyword: rule = "GOTO" then emit gotoword
+  if.keyword: rule = "IF" then emit ifword
+  data.keyword: rule = "DATA" then emit dataword
+  write.keyword: rule = "WRITE" then emit writeword
+  format.keyword: rule = "FORMAT" then emit formatword
+  print.keyword: rule = "PRINT" then emit printword
+  stop.keyword: rule = "STOP" then emit stopword
+  end.keyword: rule = "END" then emit endword
+  program.keyword: rule = "PROGRAM" then emit programword
+  integer.keyword: rule = "INTEGER" then emit integerword
+  real.keyword: rule = "REAL" then emit realword
+  rexx.keyword: rule = ("REXX" | "rexx") space+ line.character* then emit rexxword
+  name.literal: rule = name.pattern then emit identifier
+
+parse: parser semantics contextfree input tokens start program
+  program: rule = separator* (line separator*)*
+  line: rule = label? statement
+
+  statement: rule = assignment
+            | declaration
+            | do.statement
+            | continue.statement
+            | goto.statement
+            | arithmetic.if.statement
+            | data.statement
+            | write.statement
+            | print.statement
+            | format.statement
+            | stop.statement
+            | end.statement
+            | rexx.statement
+
+  declaration: rule = programword identifier
+              | integerword variable.list
+              | realword variable.list
+  variable.list: rule = variable (comma variable)*
+  assignment: rule = variable equals expression
+  variable: rule = identifier | identifier lparen arguments rparen
+  arguments: rule = expression (comma expression)*
+
+  expression: rule = additive
+  additive: rule = multiplicative ((plus | minus) multiplicative)*
+  multiplicative: rule = primary ((multiply | slash) primary)*
+  primary: rule = integer | real | string | variable | lparen expression rparen
+
+  do.statement: rule = doword integer identifier equals expression comma expression (comma expression)?
+  continue.statement: rule = continueword
+  goto.statement: rule = gotoword integer
+  arithmetic.if.statement: rule = ifword lparen expression rparen integer comma integer comma integer
+
+  data.statement: rule = dataword variable slash data.values slash
+  data.values: rule = data.expression (comma data.expression)*
+  data.expression: rule = data.primary ((plus | minus | multiply) data.primary)*
+  data.primary: rule = integer | real | string | variable | lparen data.expression rparen
+
+  write.statement: rule = writeword lparen multiply comma (multiply | integer) rparen write.items
+  write.items: rule = expression (comma expression)*
+  print.statement: rule = printword multiply comma write.items
+  format.statement: rule = formatword lparen format.items rparen
+  format.items: rule = format.item (comma format.item)*
+  format.item: rule = identifier (dot integer)? | string
+
+  rexx.statement: rule = rexxword
+
+  stop.statement: rule = stopword integer?
+  end.statement: rule = endword

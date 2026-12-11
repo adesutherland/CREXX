@@ -1,5 +1,39 @@
 # Classic C research closure
 
+## Cross-component baseline review
+
+The completed code, architecture and user-guide review covers shared Level L,
+implemented RXAS services and research compilers. Its selected repairs and
+documentation reconciliation are qualified for the reviewed local baseline;
+the [retained-contract boundary](../toolchain/PLAN.md#retained-contracts)
+keeps that qualification separate from wider delivery.
+Compiler-owned repairs preserve located child syntax diagnostics and restore
+enclosing TRACE mode/format after normal or abrupt COMMAND teardown, retaining
+primary and cleanup conditions. Existing C acceptance below remains complete
+for its stated scope; the selected local baseline milestone is complete. It
+introduces no B/G features, self-hosting, universal conformance or competing scope record.
+The C/G profile and wider qualification limits remain unchanged.
+
+The implemented [compiler-prepared inlining contract](doc/backend.md#ownership-and-public-surface)
+uses only the existing research G static procedural profile as its first compiler
+consumer of shared IR cloning. It adds no G syntax or language coverage. Native B
+remains the build seed; Classic C's activation/pool/dynamic calls remain ordinary
+calls. Its selected functional qualification is complete for that static profile;
+it does not extend completed CFC acceptance or establish wider language delivery.
+
+The qualified assignment-TRACE placement repair serves CFC-AC03/06.
+The emitter places an assignment event after successful `poolwrite`
+and before the existing pool-reference cleanup on that same control path,
+using the already selected authored clause; it suppresses later duplicate emission.
+An event must not inherit a following join's address and observe a value from
+an unreached arm. Runtime instructions, value registers and the maintained
+authored-value oracle remain unchanged: no extra instruction, snapshot or
+metadata fence is selected. Existing assembler TRACE rewrite authority may
+omit or relocate an event only while preserving truthful reached observations.
+Placement is implemented and qualified through the selected source-generated
+TRACE checks. This does not expand practical TRACE coverage or establish wider
+qualification.
+
 ## Vision and current scope
 
 The bounded C research acceptance is complete for the stated profile, selected
@@ -12,10 +46,13 @@ recorded honestly. It is not universal Rexx conformance or production readiness.
 
 The selected qualification is the existing Classic instruction/BIF panel plus
 four compact dynamic interaction cells and one current-default authored-TRACE
-control. Reuse the unchanged baseline of 79 Classic C cells and 21 existing
-support cells. The `^llcompiler_c_` selector identifies the C panel before the
-supplemental cells; shared/support cells are not full G qualification. No whole
-79/100/161-cell replay is required for documentation or selector-only edits.
+control. The earlier bounded baseline comprises 79 Classic C registrations and
+21 support cells. The current configured two-VM `^llcompiler_c_` selector has
+87 registrations, including supplemental component, COMMAND/browser and compact
+interaction controls; it no longer names only the earlier 79-cell base. These
+are test registrations, not counts of independent language cases or new G
+qualification. The current cross-component milestone owns its selected replay;
+documentation or selector-only edits do not independently commission a full panel.
 
 Only a local commit is authorized. G/B language work, self-hosting, default
 replacement, release, publication, installed/platform qualification, sanitizer

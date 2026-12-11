@@ -193,7 +193,7 @@ foreach(_decimal_standard IN ITEMS common18 classic9)
             TARGET_GROUP performance_decimal_gate1
             RUNNER rxvm
             IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
-            DEPENDS library compiler_exit_bin mc_decimal_dynamic db_decimal_dynamic
+            DEPENDS library classlib rxfnsc "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin" compiler_exit_bin mc_decimal_dynamic db_decimal_dynamic
             RUNTIME_ARGS ${LIBRPATH} -a all 2 1
             TEST_LABELS "performance;decimal;decimal01;gate1;qualification"
             REQUIRED_OUTPUT_REGEX "PASS: DECIMAL-01 Gate 1 decimal workload"
@@ -289,7 +289,7 @@ crexx_add_rexx_opt_matrix(
         TARGET_GROUP performance_decimal_gate1
         RUNNER rxvm
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
-        DEPENDS library compiler_exit_bin mc_decimal_dynamic db_decimal_dynamic
+        DEPENDS library classlib rxfnsc "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin" compiler_exit_bin mc_decimal_dynamic db_decimal_dynamic
         RUNTIME_ARGS ${LIBRPATH} -a decimal-string 2
         TEST_LABELS "performance;decimal;decimal01;gate1;qualification;rexxcps-control"
         REQUIRED_OUTPUT_REGEX "PASS: RexxCPS family control"

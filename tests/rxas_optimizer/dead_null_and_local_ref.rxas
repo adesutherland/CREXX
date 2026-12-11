@@ -1,0 +1,78 @@
+/* Independent handwritten target for M09-dead-null and local-borrow-ref:
+ * 1. dead_loop_null_and_borrow():
+ *    - Loop-body `null r1` (overwritten by `load r1,5`) and `null r2`
+ *      (overwritten by `scopy r2,r0` with post-write `.traceevent`) are dead
+ *      along every loop/exit path and MUST be deleted.
+ *    - Single-block non-escaping `refmake r4,r3` + `reflink r5,r4` + `null r4`
+ *      has no escape/query on `r4` and unlinked local `r3`, so it MUST lower to
+ *      `link r5,r3` with `refmake r4,r3` and `null r4` deleted.
+ * 2. retained_live_and_signal_nulls():
+ *    - `null r11` read by `seq r12,r11,""` MUST remain.
+ *    - `null r3` before `iadd r3,r4,r5` whose BEFORE_WRITES overflow handler
+ *      `caught:` reads `r3` MUST remain.
+ *    - `null r6` on a linked register (`link r6,r0`) MUST remain.
+ *    - `refmake r8,r7` queried by `refvalid r9,r8` MUST remain boxed.
+ * 3. recycled_entry_live_null():
+ *    - `null r13` before `ret` MUST remain when `r13` can be read uninitialized
+ *      from procedure entry on the next recycled frame activation.
+ */
+.globals=0
+
+dead_loop_null_and_borrow() .locals=8
+    load r0,"alpha"
+    load r7,0
+loop_head:
+    igte r6,r7,3
+    brt loop_done,r6
+    null r1
+    null r2
+    load r1,5
+    .traceevent "V" 6 "R" "S" "r" 2 0 0 0 "__tmp_str" ""
+    scopy r2,r0
+    say r2
+    iadd r7,r7,r1
+    br loop_head
+loop_done:
+    load r3,"borrowed-local"
+    refmake r4,r3
+    reflink r5,r4
+    say r5
+    unlink r5
+    null r4
+    ret r7
+
+retained_live_and_signal_nulls() .locals=13
+    load r0,"seed"
+    load r11,"stale"
+    null r11
+    seq r12,r11,""
+    load r3,99
+    null r3
+    load r4,1
+    load r5,2
+    sigbr caught,"OUT_OF_RANGE"
+    iadd r3,r4,r5
+    br after_signal
+caught:
+    say r3
+after_signal:
+    link r6,r0
+    null r6
+    unlink r6
+    load r7,"target"
+    refmake r8,r7
+    refvalid r9,r8
+    reflink r10,r8
+    say r10
+    unlink r10
+    ret r9
+
+recycled_entry_live_null() .locals=14
+    brt entry_read_branch,a0
+    load r13,"dirty"
+    say r13
+    null r13
+    ret
+entry_read_branch:
+    say r13
+    ret

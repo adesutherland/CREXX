@@ -1,0 +1,36 @@
+/* An alternate path changes the count after the previous trip compiled CALL. */
+.globals=0
+
+main() .locals=8
+    load r0,4
+    load r2,6
+    load r3,0
+    load r6,99
+    load r7,7
+loop:
+    beq one_argument,r2,3
+    loadsettpswap r5,2,r0,256,r6
+invoke:
+    call r4,total(),r5
+    swap r0,r6
+    iadd r3,r3,r4
+    dec r2
+    bgt loop,r2,0
+    bne failed,r3,59
+    bne failed,r0,4
+    bne failed,r6,99
+    say "PASS: changing counted call and swapped argument window"
+    ret 0
+one_argument:
+    loadsettpswap r5,1,r0,256,r6
+    br invoke
+failed:
+    say "FAIL: counted call or restored arguments"
+    ret 1
+
+total() .locals=1
+    beq only,a0,1
+    iadd r0,a1,a2
+    ret r0
+only:
+    ret a1

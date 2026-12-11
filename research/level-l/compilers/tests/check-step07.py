@@ -364,10 +364,10 @@ def classic_packets(text, body):
     windows = list(re.finditer(
         r'^link (?P<receiver>r\d+),(?P<owner>r\d+)\n'
         r'copy (?P<valuearg>r\d+),r\d+\nicopy (?P<presentarg>r\d+),r\d+\n'
-        r'swap (?P=receiver),(?P<receiverarg>r\d+)\nload (?P<count>r\d+),3\n'
-        r'settp (?P=receiverarg),256\nsettp (?P=valuearg),768\nsettp (?P=presentarg),768\n'
+        r'link (?P<receiverarg>r\d+),(?P=receiver)\nload (?P<count>r\d+),3\n'
+        r'setflags (?P=receiverarg),256\nsetflags (?P=valuearg),768\nsetflags (?P=presentarg),768\n'
         r'call r\d+,' + re.escape(target) + r'\(\),(?P=count)\n'
-        r'swap (?P=receiver),(?P=receiverarg)\nnull (?P=receiverarg)\n'
+        r'unlink (?P=receiverarg)\nnull (?P=receiverarg)\n'
         r'null (?P=valuearg)\nnull (?P=presentarg)\nunlink (?P=receiver)$', body, re.M))
     assert mutations and len(windows) == len(mutations), 'all fresh appends retain exact value/presence/receiver windows'
     for window in windows:
@@ -380,10 +380,10 @@ def classic_packets(text, body):
 
 def classic_packet_controls():
     seed = 'call r3,llctarget.arguments(),r20\n'
-    window = ('link r8,r3\ncopy r22,r4\nicopy r23,r5\nswap r8,r21\nload r20,3\n'
-              'settp r21,256\nsettp r22,768\nsettp r23,768\n'
+    window = ('link r8,r3\ncopy r22,r4\nicopy r23,r5\nlink r21,r8\nload r20,3\n'
+              'setflags r21,256\nsetflags r22,768\nsetflags r23,768\n'
               'call r9,rexxactivation.rexxactivationarguments.append(),r20\n'
-              'swap r8,r21\nnull r21\nnull r22\nnull r23\nunlink r8\n')
+              'unlink r21\nnull r21\nnull r22\nnull r23\nunlink r8\n')
     metadata = (' .meta "rexxactivation.rexxactivationarguments.append"="b" ".void" '
                 'rexxactivation.rexxactivationarguments.append() "value=.rexxvalue,exists=.boolean"\n')
     body = seed + window
@@ -457,15 +457,15 @@ def classic_shape(text, name):
         bundles = [call for call in calls if call[2] == bundle_factory]
         assert len(bundles) == len(local), (label, 'one separate bundle per root/child call')
         assert len(pools) == (1 if label == 'main' else len(labels)), (label, 'root or reached PROCEDURE pool sites')
-        assert not any(op == 'deref' for op, _ in instructions), (label, 'copied authoritative owner')
+        assert not any(op == 'refcopy' for op, _ in instructions), (label, 'copied authoritative owner')
         entry_calls = []
         for index, destination, target, window in local:
             assert target == 'llf1', (label, target, 'single source unit')
             first = 'r'+str(int(window[1:])+1)
             writes = [(op, args.split(',')[1]) for op, args in instructions[:index]
-                      if op in ('copy', 'mkref') and args.startswith(first+',')]
+                      if op in ('copy', 'refmake') and args.startswith(first+',')]
             preceding = [call for call in bundles if call[0] < index][-1]
-            assert writes[-1] == ('mkref', preceding[1]), (label, 'bundle reference')
+            assert writes[-1] == ('refmake', preceding[1]), (label, 'bundle reference')
             assert instructions[index+1] == ['null', first], (label, 'reference window cleanup')
             second = 'r'+str(int(window[1:])+2)
             entry_writes = [(op, args.split(',', 1)[1]) for op, args in instructions[:index]
@@ -480,13 +480,13 @@ def classic_shape(text, name):
             for ordinal in (1, 2, 3):
                 slot = f'r{base+ordinal}'
                 writes = [(op, args.split(',')[1]) for op, args in instructions[:index]
-                          if op in ('copy', 'mkref') and args.startswith(slot+',')]
+                          if op in ('copy', 'refmake') and args.startswith(slot+',')]
                 fields.append(writes[-1])
             if label == 'main':
-                assert [op for op, _ in fields] == ['mkref', 'mkref', 'copy'], 'root owns activation/pool and shares config'
+                assert [op for op, _ in fields] == ['refmake', 'refmake', 'copy'], 'root owns activation/pool and shares config'
                 assert fields[1][1] == pools[0][1], 'root pool owner'
             else:
-                assert [op for op, _ in fields] == ['mkref', 'copy', 'copy'], 'child owns activation and borrows caller pool/config'
+                assert [op for op, _ in fields] == ['refmake', 'copy', 'copy'], 'child owns activation and borrows caller pool/config'
                 assert fields[1][1] == [call for call in calls if call[0] < index and call[2] == pool_getter][-1][1], 'borrow current caller pool'
                 assert fields[2][1] == [call for call in calls if call[0] < index and call[2] == config_getter][-1][1], 'borrow caller configuration'
                 policy = [call for call in calls if call[0] < index and call[2] == activation_owner+'inheritsignalpolicy'][-1]
@@ -504,16 +504,16 @@ def classic_shape(text, name):
         assert len(installs) == settings+1, ('entry/successful NUMERIC install count', len(installs), settings)
         assert len(re.findall(r'^setnumdgts ', body, re.M)) == len(installs)
         assert len(re.findall(r'^setnumfrm ', body, re.M)) == len(installs)
-        handlers = [i for i, (op, _) in enumerate(instructions) if op == 'sigbrv']
+        handlers = [i for i, (op, _) in enumerate(instructions) if op == 'sigcatch']
         first_numeric = next(i for i, (op, _) in enumerate(instructions) if op == 'numsci')
         finite = {'CLASSIC_SYNTAX', 'DIVISION_BY_ZERO', 'CONVERSION_ERROR', 'INVALID_ARGUMENTS',
                   'OBJECT_NOT_INITIALIZED', 'REFERENCE_INVALID', 'UNICODE_ERROR', 'OUT_OF_RANGE', 'FAILURE'}
         assert len(handlers) == len(finite) and max(handlers) < first_numeric, 'own-frame diversion before context installation'
-        assert set(re.findall(r'^sigbrv [^\n]*,"([A-Z_]+)"$', body, re.M)) == finite
+        assert set(re.findall(r'^sigcatch [^\n]*,"([A-Z_]+)"$', body, re.M)) == finite
         error_body = body[body.index('\nllerror'):]
         assert set(re.findall(r'^sighalt "([A-Z_]+)"$', error_body, re.M)) == finite
         assert not re.search(r'^(?:setnumdgts|setnumfuz|setnumfrm) ', error_body, re.M)
-        assert len(re.findall(r'^signalorigin [^\n]+\nret$', error_body, re.M)) == len(finite)
+        assert len(re.findall(r'^sigraiseat [^\n]+\nret$', error_body, re.M)) == len(finite)
         assert all(target != config_factory for _, _, target, _ in calls)
         if name == 'calls':
             by_line = {}
@@ -588,10 +588,15 @@ try:
                     assert b'numeric-fatal-c.crexx:13:' in diagnostic, diagnostic
                     assert b'unreachable' not in diagnostic, diagnostic
                 if name == 'scale' and level == 'g':
-                    # Literal appears only in the missing branch, and missing callers
-                    # clear supplied status without constructing an empty/default value.
-                    assert re.search(r'brtpandt (llarg\d+)_present,a2,256\nload r\d+,2\n', text), text
-                    assert ',512\n' in text and not re.search(r'^load r\d+,""$', text, re.M)
+                    # Literal appears only in the missing branch. An ordinary
+                    # missing-actual call clears status; inlining removes that window.
+                    assert re.search(r'brflags (llarg\d+)_present,a2,256\nload r\d+,2\n', text), text
+                    assert not re.search(r'^load r\d+,""$', text, re.M)
+                    if ir == 'off':
+                        assert ',512\n' in text
+                    else:
+                        body = re.search(r'^llf1\(\)[^\n]*\n(.*?)(?=^[A-Za-z_][A-Za-z_0-9]*\(\)|\Z)', text, re.M | re.S)
+                        assert body and not re.search(r'^\s*call[1-4]?\s', body.group(1), re.M), text
                     execute(level, asm, expected, label+'-asopt', assembler='opt')
                 if a.c_only and name in ('scale', 'numeric'):
                     execute(level, asm, expected, label+'-asopt', assembler='opt')
@@ -641,8 +646,8 @@ try:
             metadata_image(directory, signature, **kwargs)
             reject(examples/'import-g.crexx', expected, label+'-reject', imports=directory)
         directory = work/'truncated'; directory.mkdir(exist_ok=True)
-        (directory/'scalelib.rxbin').write_bytes(b'cReXx007')
-        reject(examples/'import-g.crexx', b'RXBIN007', 'truncated-reject', imports=directory)
+        (directory/'scalelib.rxbin').write_bytes(b'cReXx008')
+        reject(examples/'import-g.crexx', b'RXBIN008', 'truncated-reject', imports=directory)
         reject(examples/'missing-g.crexx', b'required', 'required-source-reject')
     if a.c_only and a.mode == 'opt' and a.vm == 'rxbvm':
         classic_metadata()

@@ -19,6 +19,7 @@
 #endif
 
 struct rxvm_context;
+struct proc_runtime;
 
 typedef struct rxvm_profile_counter {
     uint64_t count;
@@ -48,6 +49,13 @@ typedef enum rxvm_profile_callable_kind {
     RXVM_PROFILE_FACTORY
 } rxvm_profile_callable_kind;
 
+typedef struct rxvm_profile_reference_frame {
+    uint64_t flagged;
+    uint64_t owned_slots;
+    uint64_t capacity_slots;
+    uint64_t inactive_slots;
+} rxvm_profile_reference_frame;
+
 typedef struct rxvm_profile_procedure {
     char *module_name;
     char *name;
@@ -65,6 +73,7 @@ typedef struct rxvm_profile_procedure {
     rxvm_profile_counter entry_overhead;
     rxvm_profile_counter exit_overhead;
     rxvm_profile_counter native_total;
+    rxvm_profile_reference_frame reference_frame;
 } rxvm_profile_procedure;
 
 typedef enum rxvm_profile_call_path {
@@ -107,7 +116,7 @@ typedef enum rxvm_profile_call_outcome {
 typedef enum rxvm_profile_return_placement {
     RXVM_PROFILE_RETURN_VOID = 0,
     RXVM_PROFILE_RETURN_MOVE_LOCAL,
-    RXVM_PROFILE_RETURN_COPY_NONLOCAL,
+    RXVM_PROFILE_RETURN_COPY_VALUE,
     RXVM_PROFILE_RETURN_VALUE_IGNORED,
     RXVM_PROFILE_RETURN_IMMEDIATE,
     RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL,
@@ -309,7 +318,58 @@ typedef struct rxvm_profile_branch_row {
     uint64_t cross_module;
 } rxvm_profile_branch_row;
 
+typedef enum rxvm_profile_reference_cleanup_metric {
+    RXVM_PROFILE_REFERENCE_FRAMES_FLAGGED = 0,
+    RXVM_PROFILE_REFERENCE_FRAMES_SKIPPED,
+    RXVM_PROFILE_REFERENCE_FRAME_OWNED_SLOTS,
+    RXVM_PROFILE_REFERENCE_ATTRIBUTE_CAPACITY_SLOTS,
+    RXVM_PROFILE_REFERENCE_ATTRIBUTE_ACTIVE_SLOTS,
+    RXVM_PROFILE_REFERENCE_ATTRIBUTE_INACTIVE_SLOTS,
+    RXVM_PROFILE_REFERENCE_IDENTITIES_RELEASED,
+    RXVM_PROFILE_REFERENCE_PAYLOADS_RELEASED,
+    RXVM_PROFILE_REFERENCE_ANCESTOR_PROBES,
+    RXVM_PROFILE_REFERENCE_ANCESTOR_WRITES,
+    RXVM_PROFILE_REFERENCE_ANCESTOR_COVERED_STOPS,
+    RXVM_PROFILE_REFERENCE_CLEANUP_METRIC_COUNT
+} rxvm_profile_reference_cleanup_metric;
+
+/* Batched per retired frame or standalone owned value walk. Each visited
+ * child is individually backed by a value and belongs to a unique physical
+ * parent, so one walk fits the process address space. Run totals saturate. */
+typedef struct rxvm_profile_reference_walk {
+    uint64_t capacity_slots;
+    uint64_t active_slots;
+    uint64_t identities_released;
+    uint64_t payloads_released;
+} rxvm_profile_reference_walk;
+
+typedef enum rxvm_panel_metric {
+    RXVM_PANEL_LOGICAL_COPY, RXVM_PANEL_LOGICAL_MOVE,
+    RXVM_PANEL_BODY_COPY, RXVM_PANEL_RESULT_COPY, RXVM_PANEL_EXTERNAL_ARG_COPY,
+    RXVM_PANEL_COPY_CANDIDATE, RXVM_PANEL_STAGED_ARG_COPY,
+    RXVM_PANEL_BINARY_MOVE, RXVM_PANEL_BINARY_ZERO_FILL,
+    RXVM_PANEL_BINARY_GROWTH, RXVM_PANEL_BINARY_REUSE, RXVM_PANEL_BINARY_RELOCATE,
+    RXVM_PANEL_BINARY_RELEASE, RXVM_PANEL_VALUE_RESET, RXVM_PANEL_VALUE_CLEAR,
+    RXVM_PANEL_FRAME_RELEASE, RXVM_PANEL_REFERENCE_OWNED, RXVM_PANEL_REFERENCE_ACTIVE,
+    RXVM_PANEL_REFERENCE_INACTIVE, RXVM_PANEL_REFERENCE_IDENTITIES, RXVM_PANEL_REFERENCE_PAYLOADS,
+    RXVM_PANEL_REFERENCE_PROBES, RXVM_PANEL_REFERENCE_WRITES,
+    RXVM_PANEL_ARGUMENT_BINDINGS, RXVM_PANEL_NATIVE_COPY, RXVM_PANEL_FRAME_REUSE,
+    RXVM_PANEL_NATIVE_FINALIZE, RXVM_PANEL_VALUE_MOVE,
+    RXVM_PANEL_METHOD_CACHE_HIT, RXVM_PANEL_METHOD_CACHE_MISS, RXVM_PANEL_METHOD_CACHE_BYPASS,
+    RXVM_PANEL_FACTORY_DIRECT_CACHE_HIT, RXVM_PANEL_FACTORY_BINDING_CACHE_HIT,
+    RXVM_PANEL_FACTORY_CACHE_MISS, RXVM_PANEL_FACTORY_CACHE_BYPASS,
+    RXVM_PANEL_FACTORY_GENERAL_RESOLUTION,
+    RXVM_PANEL_METRIC_COUNT
+} rxvm_panel_metric;
+
 typedef struct rxvm_profile_state {
+    struct rxvm_profile_panel *panel;
+    uint64_t panel_instruction_count;
+    int panel_selected;
+    int panel_edge;
+    int panel_instruction_selected;
+    int panel_suspended;
+    rxvm_panel_metric panel_copy_role;
     int enabled;
     int timing_enabled;
     int overflowed;
@@ -409,6 +469,9 @@ typedef struct rxvm_profile_state {
     rxvm_profile_branch_row *branch_rows;
     size_t branch_row_count;
     size_t branch_row_capacity;
+    /* Private lookup buckets retain row ordinals + 1 across row realloc. */
+    size_t *branch_row_index;
+    size_t branch_row_index_capacity;
 
     struct rxvm_context *context;
     rxvm_profile_call_row *call_rows;
@@ -426,6 +489,8 @@ typedef struct rxvm_profile_state {
     uint64_t swap_operations;
     uint64_t defensive_argument_copies;
     uint64_t attribution_degraded;
+    uint64_t reference_cleanup[RXVM_PROFILE_REFERENCE_CLEANUP_METRIC_COUNT];
+    int reference_cleanup_attribution_unavailable;
     uint64_t signal_unwind_events;
     uint64_t signal_bytecode_frames_discarded;
     uint64_t signal_argument_windows_restored;
@@ -444,6 +509,17 @@ typedef struct rxvm_profile_state {
 
 typedef const char *(*rxvm_profile_signal_name_fn)(unsigned char signal);
 
+void rxvm_profile_panel_activate(rxvm_profile_state *, const void *, size_t, rxvm_transition_reason);
+void rxvm_profile_panel_instruction(rxvm_profile_state *, int, size_t);
+void rxvm_profile_panel_edge(rxvm_profile_state *, size_t, size_t);
+void rxvm_profile_panel_frame_released(const void *);
+void rxvm_profile_panel_cancel_return(void);
+void rxvm_profile_panel_candidate(const value *, const value *);
+void rxvm_profile_panel_metric(rxvm_panel_metric, uint64_t, uint64_t);
+void rxvm_profile_panel_copy_bytes(size_t);
+void rxvm_profile_panel_copy_role(rxvm_panel_metric);
+void rxvm_profile_panel_return(rxvm_profile_state *, rxvm_profile_return_placement,
+                               const value *, rxvm_profile_value_shape);
 uint64_t rxvm_profile_now_ns(void);
 void rxvm_profile_begin(rxvm_profile_state *state, int enabled,
                         struct rxvm_context *context);
@@ -461,6 +537,14 @@ void rxvm_profile_record_allocation(rxvm_profile_allocation_kind kind,
 void rxvm_profile_record_frame_activation(int reused, size_t frame_bytes,
                                           size_t value_slots);
 void rxvm_profile_record_frame_release(void);
+rxvm_profile_state *rxvm_profile_reference_cleanup_scope(void);
+void rxvm_profile_record_reference_frame(rxvm_profile_state *state,
+                                         const struct proc_runtime *runtime,
+                                         size_t owned_slots,
+                                         const rxvm_profile_reference_walk *walk);
+void rxvm_profile_record_reference_walk(rxvm_profile_state *state,
+                                        const rxvm_profile_reference_walk *walk);
+void rxvm_profile_record_reference_ancestors(size_t writes, int covered_stop);
 void rxvm_profile_record_value_operation(rxvm_profile_value_operation operation,
                                          const value *payload);
 void rxvm_profile_record_value_typed(rxvm_profile_value_operation operation,
@@ -801,6 +885,17 @@ RXVM_PROFILE_INLINE void rxvm_profile_instruction_begin_at(
         int opcode, int handler_inline, uint64_t now_ns) {
     rxvm_profile_activation *activation;
     if (!state->enabled) return;
+    if (state->panel) {
+        rxvm_profile_increment(state, &state->panel_instruction_count);
+        state->active_module_id = module_id;
+        state->active_instruction_index = instruction_index;
+        state->active_opcode = opcode;
+        state->current_transition = RXVM_TRANSITION_SEQUENTIAL;
+        state->panel_instruction_selected = state->panel_selected;
+        if (state->panel_selected) rxvm_profile_panel_instruction(state, opcode, instruction_index);
+        else state->panel_edge = 0;
+        return;
+    }
     rxvm_profile_finish_mechanics_at(state, now_ns);
     rxvm_profile_finish_transition_at(state, now_ns);
     rxvm_profile_finish_pending_exit_at(state, now_ns);
@@ -840,7 +935,16 @@ RXVM_PROFILE_INLINE void rxvm_profile_instruction_retire_at(
         size_t target_instruction_index, rxvm_transition_reason reason,
         uint64_t now_ns) {
     uint64_t elapsed_ns;
-    if (!state->enabled || !state->instruction_active) return;
+    if (!state->enabled) return;
+    if (state->panel) {
+        if (state->panel_edge ||
+                (state->panel_instruction_selected && reason == RXVM_TRANSITION_BRANCH))
+            rxvm_profile_panel_edge(state, target_module_id, target_instruction_index);
+        state->panel_instruction_selected = 0;
+        state->panel_edge = 0;
+        return;
+    }
+    if (!state->instruction_active) return;
     rxvm_profile_record_branch_at(state, target_module_id,
                                   target_instruction_index, reason);
     elapsed_ns = rxvm_profile_elapsed(state->instruction_start_ns, now_ns);
@@ -866,7 +970,7 @@ RXVM_PROFILE_INLINE void rxvm_profile_instruction_retire_at(
 RXVM_PROFILE_INLINE void rxvm_profile_instruction_terminal_at(
         rxvm_profile_state *state, uint64_t now_ns) {
     int completed_return = 0;
-    if (!state->enabled) return;
+    if (!state->enabled || state->panel) return;
     if (state->instruction_active) {
         uint64_t elapsed_ns = rxvm_profile_elapsed(state->instruction_start_ns,
                                                    now_ns);
@@ -901,6 +1005,10 @@ RXVM_PROFILE_INLINE void rxvm_profile_frame_activate_at(
         rxvm_profile_state *state, const void *frame, size_t procedure_id,
         rxvm_transition_reason reason, uint64_t now_ns) {
     if (!state->enabled) return;
+    if (state->panel) {
+        rxvm_profile_panel_activate(state, frame, procedure_id, reason);
+        return;
+    }
     if (reason == RXVM_TRANSITION_RETURN) {
         if (state->activation_count) {
             uint64_t body_end_ns = state->instruction_active
@@ -934,7 +1042,7 @@ RXVM_PROFILE_INLINE void rxvm_profile_frame_activate_at(
 
 RXVM_PROFILE_INLINE void rxvm_profile_frame_unwind_at(
         rxvm_profile_state *state, const void *frame, uint64_t now_ns) {
-    if (!state->enabled || !frame) return;
+    if (!state->enabled || state->panel || !frame) return;
     rxvm_profile_finish_pending_exit_at(state, now_ns);
     if (state->instruction_active && state->activation_count &&
             state->instruction_activation_index == state->activation_count - 1) {
@@ -957,7 +1065,7 @@ RXVM_PROFILE_INLINE void rxvm_profile_frame_unwind_at(
 
 RXVM_PROFILE_INLINE void rxvm_profile_native_begin_at(
         rxvm_profile_state *state, size_t procedure_id, uint64_t now_ns) {
-    if (!state->enabled) return;
+    if (!state->enabled || state->panel) return;
     if (state->native_active) {
         rxvm_profile_increment(state, &state->invalid_events);
         return;

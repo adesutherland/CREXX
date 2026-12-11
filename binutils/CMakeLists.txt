@@ -8,16 +8,18 @@ include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
 
 add_library(rxbin STATIC
         rxbin.c
-        rxbin007.c
+        rxbin008.c
         rxsignature.c
         rxcore_bindings.c
         rxcore_parse_decl.c
         rxcore_invoke_decl.c
         rxcontract.c
+        rxjtable.c
         rxsha256.c
         rxgraph.c
         include/rxsignature.h
         include/rxcontract.h
+        include/rxjtable.h
         include/rxsha256.h
         include/rxgraph.h
         include/rxbin.h)
@@ -28,6 +30,13 @@ target_include_directories(rxbin
 set_target_properties(rxbin PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(BUILD_TESTING)
+    add_executable(test_rxjtable tests/test_rxjtable.c)
+    target_link_libraries(test_rxjtable PRIVATE rxbin)
+    add_test(NAME jump_table_acph_enumeration COMMAND test_rxjtable)
+    set_tests_properties(jump_table_acph_enumeration PROPERTIES
+        LABELS "unit;binutils;jump-table;regression" TIMEOUT 30
+        CREXX_PREP_TARGETS test_rxjtable)
+
     add_executable(test_rxcore_bindings tests/test_rxcore_bindings.c)
     target_link_libraries(test_rxcore_bindings PRIVATE rxbin)
     add_test(NAME core_native_binding_catalogue COMMAND test_rxcore_bindings)

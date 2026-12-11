@@ -47,7 +47,7 @@ copy r4,r19
 copy r20,r4
 copy r49,r20
 load r48,1
-settp r49,768
+setflags r49,768
 call r21,llf2(),r48
 null r49
 .srcstep 32 0 65 "pipeline-g.crexx" 5 19 35 "if total > 4 then say twice(total)"
@@ -116,7 +116,7 @@ copy r7,r39
 copy r40,r7
 copy r49,r40
 load r48,1
-settp r49,768
+setflags r49,768
 call r41,rxfnsb.length(),r48
 null r49
 .srcstep 96 0 17 "pipeline-g.crexx" 11 1 18 "say length('cat')"

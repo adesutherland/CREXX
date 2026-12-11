@@ -36,6 +36,10 @@ RXVM_HANDLER(BPON, VM_ADVANCE(0);
 RXVM_HANDLER(BPON_FUNC, VM_ADVANCE(1);
             {
                 proc_runtime *signal_function = PROC_OP(1);
+                if (!rxsignal_valid_handler(signal_function)) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS,
+                                                  "Invalid signal handler target");
+                }
                 DEBUG("TRACE - BPON %s()\n", signal_function->name);
                 if (!rxsignal_ensure_private_interrupt_table(current_frame))
                     RXVM_HANDLER_INTERRUPT_TABLE_OOM();
@@ -67,20 +71,21 @@ RXVM_HANDLER(BPOFF, VM_ADVANCE(0);
 RXVM_HANDLER(SIGIGNORE_STRING, VM_ADVANCE(1);
             DEBUG("TRACE - SIGIGNORE \"%.*s\"\n", (int) op1S->string_len, op1S->string);
             {
-                size_t sig = string_to_interrupt(op1S->string);
+                size_t sig = rxsignal_operand_code(op1S->string, op1S->string_len);
                 if (sig == RXSIGNAL_MAX || sig == RXSIGNAL_KILL) { // KILL cannot be masked
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 }
                 else {
                     if (!rxsignal_ensure_private_interrupt_table(current_frame))
                         RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                    if (ignore_interrupt((int)sig) != 0)
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to install native signal mode");
                     current_frame->interrupt_table[sig-1].response = RXSIGNAL_RESPONSE_IGNORE;
                     current_frame->interrupt_table[sig-1].function = 0;
                     current_frame->interrupt_table[sig-1].jump = 0;
                     current_frame->interrupt_table[sig-1].frame = 0;
                     current_frame->interrupt_table[sig-1].value_register = 0;
                     current_frame->interrupt_table[sig-1].stack_marker = 0;
-                    ignore_interrupt((int)sig); // Set the corresponding native interrupt to ignore
                 }
             }
             DISPATCH;
@@ -92,20 +97,21 @@ RXVM_HANDLER(SIGIGNORE_STRING, VM_ADVANCE(1);
 RXVM_HANDLER(SIGHALT_STRING, VM_ADVANCE(1);
             DEBUG("TRACE - SIGHALT \"%.*s\"\n", (int) op1S->string_len, op1S->string);
             {
-                size_t sig = string_to_interrupt(op1S->string);
+                size_t sig = rxsignal_operand_code(op1S->string, op1S->string_len);
                 if (sig == RXSIGNAL_MAX) { // Kill can be set to halt
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 }
                 else {
                     if (!rxsignal_ensure_private_interrupt_table(current_frame))
                         RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                    if (enable_interrupt((int)sig) != 0)
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to install native signal mode");
                     current_frame->interrupt_table[sig-1].response = RXSIGNAL_RESPONSE_HALT;
                     current_frame->interrupt_table[sig-1].function = 0;
                     current_frame->interrupt_table[sig-1].jump = 0;
                     current_frame->interrupt_table[sig-1].frame = 0;
                     current_frame->interrupt_table[sig-1].value_register = 0;
                     current_frame->interrupt_table[sig-1].stack_marker = 0;
-                    enable_interrupt((int)sig); // Enable the corresponding native interrupt
                 }
             }
             DISPATCH;
@@ -117,20 +123,21 @@ RXVM_HANDLER(SIGHALT_STRING, VM_ADVANCE(1);
 RXVM_HANDLER(SIGSHALT_STRING, VM_ADVANCE(1);
             DEBUG("TRACE - SIGSHALT \"%.*s\"\n", (int) op1S->string_len, op1S->string);
             {
-                size_t sig = string_to_interrupt(op1S->string);
+                size_t sig = rxsignal_operand_code(op1S->string, op1S->string_len);
                 if (sig == RXSIGNAL_MAX) { // KILL can be set to silent halt
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 }
                 else {
                     if (!rxsignal_ensure_private_interrupt_table(current_frame))
                         RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                    if (enable_interrupt((int)sig) != 0)
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to install native signal mode");
                     current_frame->interrupt_table[sig-1].response = RXSIGNAL_RESPONSE_SILENT_HALT;
                     current_frame->interrupt_table[sig-1].function = 0;
                     current_frame->interrupt_table[sig-1].jump = 0;
                     current_frame->interrupt_table[sig-1].frame = 0;
                     current_frame->interrupt_table[sig-1].value_register = 0;
                     current_frame->interrupt_table[sig-1].stack_marker = 0;
-                    enable_interrupt((int)sig); // Enable the corresponding native interrupt
                 }
             }
             DISPATCH;
@@ -142,20 +149,23 @@ RXVM_HANDLER(SIGSHALT_STRING, VM_ADVANCE(1);
 RXVM_HANDLER(SIGBR_ID_STRING, VM_ADVANCE(2);
             DEBUG("TRACE - SIGBR 0x%x,\"%.*s\"\n", (unsigned int)REG_IDX(1), (int)op2S->string_len, op2S->string);
             {
-                size_t sig = string_to_interrupt(op2S->string);
+                size_t sig = rxsignal_operand_code(op2S->string, op2S->string_len);
                 if (sig == RXSIGNAL_MAX || sig == RXSIGNAL_KILL) { // KILL cannot be masked
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 }
                 else {
+                    if (!runtime_procedure_contains(current_module, current_frame->procedure, REG_IDX(1)))
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS, "Invalid signal branch target");
                     if (!rxsignal_ensure_private_interrupt_table(current_frame))
                         RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                    if (enable_interrupt((int)sig) != 0)
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to install native signal mode");
                     current_frame->interrupt_table[sig-1].response = RXSIGNAL_RESPONSE_BRANCH;
                     current_frame->interrupt_table[sig-1].jump = REG_IDX(1);
                     current_frame->interrupt_table[sig-1].function = 0;
                     current_frame->interrupt_table[sig-1].frame = current_frame;
                     current_frame->interrupt_table[sig-1].value_register = 0;
                     current_frame->interrupt_table[sig-1].stack_marker = current_frame->interrupt_stack;
-                    enable_interrupt((int)sig); // Enable the corresponding native interrupt
                 }
             }
             DISPATCH;
@@ -164,23 +174,28 @@ RXVM_HANDLER(SIGBR_ID_STRING, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SIGBRV_ID_REG_STRING, VM_ADVANCE(3);
+RXVM_HANDLER(SIGCATCH_ID_REG_STRING, VM_ADVANCE(3);
             DEBUG("TRACE - SIGBRV 0x%x,R%d,\"%.*s\"\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2), (int)op3S->string_len, op3S->string);
             {
-                size_t sig = string_to_interrupt(op3S->string);
+                size_t sig = rxsignal_operand_code(op3S->string, op3S->string_len);
                 if (sig == RXSIGNAL_MAX || sig == RXSIGNAL_KILL) { // KILL cannot be masked
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 }
                 else {
+                    if (!runtime_procedure_contains(current_module, current_frame->procedure, REG_IDX(1)))
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS, "Invalid signal branch target");
+                    if (REG_IDX(2) >= current_frame->number_locals)
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS, "Invalid signal destination register");
                     if (!rxsignal_ensure_private_interrupt_table(current_frame))
                         RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                    if (enable_interrupt((int)sig) != 0)
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to install native signal mode");
                     current_frame->interrupt_table[sig-1].response = RXSIGNAL_RESPONSE_BRANCH_VALUE;
                     current_frame->interrupt_table[sig-1].jump = REG_IDX(1);
                     current_frame->interrupt_table[sig-1].function = 0;
                     current_frame->interrupt_table[sig-1].frame = current_frame;
                     current_frame->interrupt_table[sig-1].value_register = REG_IDX(2);
                     current_frame->interrupt_table[sig-1].stack_marker = current_frame->interrupt_stack;
-                    enable_interrupt((int)sig); // Enable the corresponding native interrupt
                 }
             }
             DISPATCH;
@@ -192,22 +207,27 @@ RXVM_HANDLER(SIGBRV_ID_REG_STRING, VM_ADVANCE(3);
 RXVM_HANDLER(SIGCALL_FUNC_STRING, VM_ADVANCE(2);
             {
                 proc_runtime *signal_function = PROC_OP(1);
+                if (!rxsignal_valid_handler(signal_function)) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS,
+                                                  "Invalid signal handler target");
+                }
                 DEBUG("TRACE - SIGCALL %s(),\"%.*s\"\n", signal_function->name, (int)op2S->string_len, op2S->string);
 
-                size_t sig = string_to_interrupt(op2S->string);
+                size_t sig = rxsignal_operand_code(op2S->string, op2S->string_len);
                 if (sig == RXSIGNAL_MAX || sig == RXSIGNAL_KILL) { // KILL cannot be masked
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 }
                 else {
                     if (!rxsignal_ensure_private_interrupt_table(current_frame))
                         RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                    if (enable_interrupt((int)sig) != 0)
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to install native signal mode");
                     current_frame->interrupt_table[sig-1].response = RXSIGNAL_RESPONSE_CALL;
                     current_frame->interrupt_table[sig-1].function = signal_function;
                     current_frame->interrupt_table[sig-1].jump = 0;
                     current_frame->interrupt_table[sig-1].frame = 0;
                     current_frame->interrupt_table[sig-1].value_register = 0;
                     current_frame->interrupt_table[sig-1].stack_marker = 0;
-                    enable_interrupt((int)sig); // Enable the corresponding native interrupt
                 }
             }
             DISPATCH;
@@ -216,25 +236,30 @@ RXVM_HANDLER(SIGCALL_FUNC_STRING, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SIGCALLA_FUNC_STRING, VM_ADVANCE(2);
+RXVM_HANDLER(SIGTRAP_FUNC_STRING, VM_ADVANCE(2);
             {
                 proc_runtime *signal_function = PROC_OP(1);
+                if (!rxsignal_valid_handler(signal_function)) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS,
+                                                  "Invalid signal handler target");
+                }
                 DEBUG("TRACE - SIGCALLA %s(),\"%.*s\"\n", signal_function->name, (int)op2S->string_len, op2S->string);
 
-                size_t sig = string_to_interrupt(op2S->string);
+                size_t sig = rxsignal_operand_code(op2S->string, op2S->string_len);
                 if (sig == RXSIGNAL_MAX || sig == RXSIGNAL_KILL) { // KILL cannot be masked
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 }
                 else {
                     if (!rxsignal_ensure_private_interrupt_table(current_frame))
                         RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                    if (enable_interrupt((int)sig) != 0)
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to install native signal mode");
                     current_frame->interrupt_table[sig-1].response = RXSIGNAL_RESPONSE_CALL_ACTION;
                     current_frame->interrupt_table[sig-1].function = signal_function;
                     current_frame->interrupt_table[sig-1].jump = 0;
                     current_frame->interrupt_table[sig-1].frame = 0;
                     current_frame->interrupt_table[sig-1].value_register = 0;
                     current_frame->interrupt_table[sig-1].stack_marker = 0;
-                    enable_interrupt((int)sig); // Enable the corresponding native interrupt
                 }
             }
             DISPATCH;
@@ -244,48 +269,30 @@ RXVM_HANDLER(SIGCALLA_FUNC_STRING, VM_ADVANCE(2);
 )
 
 RXVM_HANDLER(SIGCALLBR_ID_FUNC_STRING, VM_ADVANCE(3);
-            DEBUG("TRACE - SIGCALLBR 0x%x,%s(),\"%.*s\"\n", (unsigned int)REG_IDX(1), PROC_OP(2)->name, (int)op3S->string_len, op3S->string);
             {
                 proc_runtime *signal_function = PROC_OP(2);
-                size_t sig = string_to_interrupt(op3S->string);
+                if (!rxsignal_valid_handler(signal_function)) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS,
+                                                  "Invalid signal handler target");
+                }
+                DEBUG("TRACE - SIGCALLBR 0x%x,%s(),\"%.*s\"\n", (unsigned int)REG_IDX(1), signal_function->name, (int)op3S->string_len, op3S->string);
+                size_t sig = rxsignal_operand_code(op3S->string, op3S->string_len);
                 if (sig == RXSIGNAL_MAX || sig == RXSIGNAL_KILL) { // KILL cannot be masked
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 }
                 else {
+                    if (!runtime_procedure_contains(current_module, current_frame->procedure, REG_IDX(1)))
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS, "Invalid signal branch target");
                     if (!rxsignal_ensure_private_interrupt_table(current_frame))
                         RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                    if (enable_interrupt((int)sig) != 0)
+                        RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to install native signal mode");
                     current_frame->interrupt_table[sig-1].response = RXSIGNAL_RESPONSE_CALL_BRANCH;
                     current_frame->interrupt_table[sig-1].function = signal_function;
                     current_frame->interrupt_table[sig-1].jump = REG_IDX(1);
                     current_frame->interrupt_table[sig-1].frame = current_frame;
                     current_frame->interrupt_table[sig-1].value_register = 0;
                     current_frame->interrupt_table[sig-1].stack_marker = current_frame->interrupt_stack;
-                    enable_interrupt((int)sig); // Enable the corresponding native interrupt
-                }
-            }
-            DISPATCH;
-
-        /* Set Signal op1 Handle to Return */
-
-)
-
-RXVM_HANDLER(SIGRET_STRING, VM_ADVANCE(1);
-            DEBUG("TRACE - SIGRET \"%.*s\"\n", (int)op1S->string_len, op1S->string);
-            {
-                size_t sig = string_to_interrupt(op1S->string);
-                if (sig == RXSIGNAL_MAX || sig == RXSIGNAL_KILL) { // KILL cannot be masked
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
-                }
-                else {
-                    if (!rxsignal_ensure_private_interrupt_table(current_frame))
-                        RXVM_HANDLER_INTERRUPT_TABLE_OOM();
-                    current_frame->interrupt_table[sig-1].response = RXSIGNAL_RESPONSE_RETURN;
-                    current_frame->interrupt_table[sig-1].function = 0;
-                    current_frame->interrupt_table[sig-1].jump = 0;
-                    current_frame->interrupt_table[sig-1].frame = 0;
-                    current_frame->interrupt_table[sig-1].value_register = 0;
-                    current_frame->interrupt_table[sig-1].stack_marker = 0;
-                    enable_interrupt((int)sig); // Enable the corresponding native interrupt
                 }
             }
             DISPATCH;
@@ -294,14 +301,16 @@ RXVM_HANDLER(SIGRET_STRING, VM_ADVANCE(1);
 
 )
 
+/* Reserved dispatch sentinel; source/codec validation rejects opcode 502. */
 RXVM_HANDLER(SIGPUSH_STRING, VM_ADVANCE(1);
             DEBUG("TRACE - SIGPUSH \"%.*s\"\n", (int)op1S->string_len, op1S->string);
             {
-                size_t sig = string_to_interrupt(op1S->string);
+                size_t sig = rxsignal_operand_code(op1S->string, op1S->string_len);
                 if (sig == RXSIGNAL_MAX || sig == RXSIGNAL_KILL) {
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 } else {
-                    rxsignal_push_handler(current_frame, (unsigned char)sig);
+                    if (!rxsignal_push_handler(current_frame, (unsigned char)sig))
+                        RXVM_HANDLER_INTERRUPT_TABLE_OOM();
                 }
             }
             DISPATCH;
@@ -313,14 +322,16 @@ RXVM_HANDLER(SIGPUSH_STRING, VM_ADVANCE(1);
 RXVM_HANDLER(SIGPOP_STRING, VM_ADVANCE(1);
             DEBUG("TRACE - SIGPOP \"%.*s\"\n", (int)op1S->string_len, op1S->string);
             {
-                size_t sig = string_to_interrupt(op1S->string);
+                size_t sig = rxsignal_operand_code(op1S->string, op1S->string_len);
                 rxsignal_pop_result pop_result = RXSIGNAL_POP_NOT_FOUND;
                 if (sig != RXSIGNAL_MAX && sig != RXSIGNAL_KILL)
                     pop_result = rxsignal_pop_handler(current_frame, (unsigned char)sig);
                 if (pop_result == RXSIGNAL_POP_NO_MEMORY) RXVM_HANDLER_INTERRUPT_TABLE_OOM();
+                if (pop_result == RXSIGNAL_POP_NATIVE_ERROR)
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_FAILURE, "Unable to restore native signal mode");
                 if (sig == RXSIGNAL_MAX || sig == RXSIGNAL_KILL ||
                     pop_result == RXSIGNAL_POP_NOT_FOUND) {
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 }
             }
             DISPATCH;
@@ -331,8 +342,7 @@ RXVM_HANDLER(SIGPOP_STRING, VM_ADVANCE(1);
 
 RXVM_HANDLER(SIGNAL_REG, VM_ADVANCE(1);
             DEBUG("TRACE - SIGNAL R%d\n", (int)REG_IDX(1));
-            null_terminate_string_buffer(op1R);
-            SET_SIGNAL_FROM_NAME(op1R->string_value);
+            SET_SIGNAL_FROM_NAME(op1R->string_value, op1R->string_length);
             DISPATCH;
 
         /* SIGNALT_STRING_REG Signal type op1 if op2 true */
@@ -342,7 +352,7 @@ RXVM_HANDLER(SIGNAL_REG, VM_ADVANCE(1);
 RXVM_HANDLER(SIGNALT_STRING_REG, VM_ADVANCE(2);
             DEBUG("TRACE - SIGNALT \"%.*s\",R%d\n", (int)op1S->string_len, op1S->string, (int)REG_IDX(2));
             if (op2RI) {
-                SET_SIGNAL_FROM_NAME(op1S->string);
+                SET_SIGNAL_FROM_NAME(op1S->string, op1S->string_len);
             }
             DISPATCH;
 
@@ -350,20 +360,9 @@ RXVM_HANDLER(SIGNALT_STRING_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(SIGNALF_STRING_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SIGNALF \"%.*s\",R%d\n", (int)op1S->string_len, op1S->string, (int)REG_IDX(2));
-            if (!op2RI) {
-                SET_SIGNAL_FROM_NAME(op1S->string);
-            }
-            DISPATCH;
-
-        /* SIGNAL_STRING_STRING Signal type op1 (message op2) */
-
-)
-
 RXVM_HANDLER(SIGNAL_STRING_STRING, VM_ADVANCE(2);
             DEBUG("TRACE - SIGNAL \"%.*s\",\"%.*s\"\n", (int)op1S->string_len, op1S->string, (int)op2S->string_len, op2S->string);
-            SET_SIGNAL_MSG_FROM_NAME(op1S->string, op2S->string);
+            SET_SIGNAL_MSG_FROM_NAME(op1S->string, op1S->string_len, op2S->string);
             DISPATCH;
 
         /* SIGNAL_STRING_REG Signal type op1 (payload op2) */
@@ -372,23 +371,23 @@ RXVM_HANDLER(SIGNAL_STRING_STRING, VM_ADVANCE(2);
 
 RXVM_HANDLER(SIGNAL_STRING_REG, VM_ADVANCE(2);
             DEBUG("TRACE - SIGNAL \"%.*s\",R%d\n", (int)op1S->string_len, op1S->string, (int)REG_IDX(2));
-            SET_SIGNAL_PAYLOAD_FROM_NAME(op1S->string, op2R);
+            SET_SIGNAL_PAYLOAD_FROM_NAME(op1S->string, op1S->string_len, op2R);
             DISPATCH;
 
         /* Raise with the source location carried by a bound runtime signal. */
 
 )
 
-RXVM_HANDLER(SIGNALORIGIN_STRING_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(SIGRAISEAT_STRING_REG_REG, VM_ADVANCE(3);
             {
                 rxinteger source_module;
                 rxinteger source_address;
-                unsigned char signal_name = string_to_interrupt(op1S->string);
+                unsigned char signal_name = rxsignal_operand_code(op1S->string, op1S->string_len);
                 if (signal_name == RXSIGNAL_MAX) {
-                    SET_SIGNAL(RXSIGNAL_INVALID_SIGNAL_CODE);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_SIGNAL_CODE, "Invalid signal instruction name or missing save");
                 } else if (!rxsignal_runtime_origin(op3R, &source_module,
                                                     &source_address)) {
-                    SET_SIGNAL(RXSIGNAL_INVALID_ARGUMENTS);
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_INVALID_ARGUMENTS, "Invalid SIGRAISEAT event");
                 } else {
                     value diagnostic = {0};
                     /* Retain before copying the payload: both operands can
@@ -413,8 +412,7 @@ RXVM_HANDLER(SIGNALORIGIN_STRING_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(SIGNAL_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - SIGNAL R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
-            null_terminate_string_buffer(op1R);
-            SET_SIGNAL_PAYLOAD_FROM_NAME(op1R->string_value, op2R);
+            SET_SIGNAL_PAYLOAD_FROM_NAME(op1R->string_value, op1R->string_length, op2R);
             DISPATCH;
 
         /* SIGNALT_STRING_STRING_REG Signal type op1 (message op2) if op3 true */
@@ -424,7 +422,7 @@ RXVM_HANDLER(SIGNAL_REG_REG, VM_ADVANCE(2);
 RXVM_HANDLER(SIGNALT_STRING_STRING_REG, VM_ADVANCE(3);
             DEBUG("TRACE - SIGNALT \"%.*s\",\"%.*s\",R%d\n", (int)op1S->string_len, op1S->string, (int)op2S->string_len, op2S->string, (int)REG_IDX(2));
             if (op3RI) {
-                SET_SIGNAL_MSG_FROM_NAME(op1S->string, op2S->string);
+                SET_SIGNAL_MSG_FROM_NAME(op1S->string, op1S->string_len, op2S->string);
             }
             DISPATCH;
 
@@ -432,19 +430,53 @@ RXVM_HANDLER(SIGNALT_STRING_STRING_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(SIGNALF_STRING_STRING_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - SIGNALF \"%.*s\",\"%.*s\"\",R%d\n", (int)op1S->string_len, op1S->string, (int)op2S->string_len, op2S->string, (int)REG_IDX(2));
-            if (!op3RI) {
-                SET_SIGNAL_MSG_FROM_NAME(op1S->string, op2S->string);
-            }
-            DISPATCH;
-
-        /* Meta Instructions */
-
-        /* Load Module (op1 = module num of loaded op2) */
-
+#ifdef CREXX_VM_NO_REFLECTION
+/* Preserve exact RXAS 1.0 reflection opcode identities & operand widths; signal NOT_IMPLEMENTED on execution. */
+RXVM_HANDLER(METALOADMODULE_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
 )
-
+RXVM_HANDLER(METALOADINST_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADEDMODULES_REG, VM_ADVANCE(1);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADEDPROCS_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METADECODEINST_REG_REG, VM_ADVANCE(2);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADIOPERAND_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADFOPERAND_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADSOPERAND_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADPOPERAND_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADDATA_REG_REG_REG, VM_ADVANCE(3);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+RXVM_HANDLER(METALOADCALLERADDR_REG, VM_ADVANCE(1);
+    SET_SIGNAL_MSG(RXSIGNAL_NOT_IMPLEMENTED, "Reflection instructions are not supported in this build");
+    DISPATCH;
+)
+#else
 RXVM_HANDLER(METALOADMODULE_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - METALOADMODULE R%d,R%d\n", (int) REG_IDX(1), (int) REG_IDX(2));
             {
@@ -500,69 +532,6 @@ RXVM_HANDLER(METALOADEDMODULES_REG, VM_ADVANCE(1);
             DISPATCH;
 
         /* Loaded Exposed Procedures (op1 = array procedures in module op2) */
-
-)
-
-RXVM_HANDLER(METALOADEDEPROCS_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - METALOADEDEPROCS R%d\n", (int) REG_IDX(1));
-            {
-                chameleon_constant *c_entry;
-                proc_constant *p_entry;
-                expose_proc_constant *e_entry;
-                int i;
-                size_t entries;
-                value *entry;
-
-                /* Module to be listed */
-                size_t mod = op2R->int_value - 1;
-
-                /* op1R will become an array of procedure names and pointers */
-                value_zero(op1R);
-
-                /* How many entries are needed? */
-                i = context->modules[mod]->expose_head;
-                entries = 0;
-                while (i != -1) {
-                    c_entry = (chameleon_constant *) (context->modules[mod]->segment.const_pool + i);
-                    if (c_entry->type == EXPOSE_PROC_CONST) {
-                        if (!((expose_proc_constant *) c_entry)->imported) entries++;
-                    }
-                    i = ((expose_proc_constant *) c_entry)->next;
-                }
-
-                /* Set up array */
-                set_num_attributes(op1R, entries);
-                op1R->int_value = (rxinteger) entries; /* The cREXX convention for arrays */
-
-                /* Populate array */
-                i = context->modules[mod]->expose_head;
-                entries = 0;
-                while (i != -1) {
-                    c_entry = (chameleon_constant *) (context->modules[mod]->segment.const_pool + i);
-                    if (c_entry->type == EXPOSE_PROC_CONST) {
-                        /* Exposed Procedure */
-                        e_entry = (expose_proc_constant *) c_entry;
-                        p_entry = (proc_constant *) (
-                                context->modules[mod]->segment.const_pool
-                                + e_entry->procedure);
-                        if (!e_entry->imported) {
-                            /* Exported - Procedure - populate object and add to array  */
-                            entry = op1R->attributes[entries];
-                            set_num_attributes(entry, 2);
-                            set_null_string(entry->attributes[0], e_entry->index);
-                            entry->attributes[1]->int_value =
-                                    (rxinteger)(uintptr_t) rxvm_get_module_runtime_procedure(context->modules[mod],
-                                                                                  e_entry->procedure);
-
-                            entries++;
-                        }
-                    }
-                    i = e_entry->next;
-                }
-            }
-            DISPATCH;
-
-        /* Loaded Procedures (op1 = array procedures in module op2) */
 
 )
 
@@ -711,7 +680,7 @@ RXVM_HANDLER(METALOADDATA_REG_REG_REG, VM_ADVANCE(3);
             {
                 module *metadata_module = context->modules[op2R->int_value - 1];
                 unsigned char *pool = metadata_module->segment.const_pool;
-                int i = metadata_module->meta_head;
+                int i;
                 int j;
                 size_t x;
                 meta_entry *meta = 0;
@@ -721,14 +690,11 @@ RXVM_HANDLER(METALOADDATA_REG_REG_REG, VM_ADVANCE(3);
                 /* Clear return object */
                 value_zero(op1R);
 
-                /* Find the start of the metadata at this address. Generic
-                 * introspection deliberately preserves the canonical chain. */
-                while (i != -1) {
-                    meta = (meta_entry *) (pool + i);
-                    if (meta->address < op3R->int_value) i = meta->next;
-                    else break;
-                }
-                if (i == -1 || meta->address > op3R->int_value) {
+                /* Accelerate only the first-row search. Count/projection keep
+                 * canonical same-address order; unavailable indexes fall back. */
+                i = rxvm_meta_index_first(metadata_module,
+                        metadata_module->metadata_index, op3R->int_value);
+                if (i == -1) {
                     /* No metadata for the address */
                     DISPATCH;
                 }
@@ -986,6 +952,7 @@ RXVM_HANDLER(METALOADCALLERADDR_REG, VM_ADVANCE(1);
         /* NULL (Clear the register) */
 
 )
+#endif /* !CREXX_VM_NO_REFLECTION */
 
 RXVM_HANDLER(NULL_REG, VM_ADVANCE(1);
             DEBUG("TRACE - NULL R%lu\n", REG_IDX(1));
@@ -1023,25 +990,6 @@ RXVM_HANDLER(LOAD_REG_REG, VM_ADVANCE(2);
             op1R=op2R;
             DISPATCH;
 
-
-)
-
-RXVM_HANDLER(LOAD_INT_INT, VM_ADVANCE(2); // TODO - review instruction
-            DEBUG("TRACE - LOAD R%lu,R%lu\n",
-                  (long) op1I, (long) op2I);
-            REG_OP(op1I)=REG_OP(op2I);
-        DISPATCH;
-
-
-)
-
-RXVM_HANDLER(LOAD_INT_REG, VM_ADVANCE(2); // TODO - review instruction
-    DEBUG("TRACE - LOAD R%lu, R%d\n",
-          REG_IDX(1), (int) op2I);
-          REG_OP(op1I)=op2R;
-    DISPATCH;
-
-            /* Readline - Read a line from stdin to a register */
 
 )
 
@@ -1170,8 +1118,9 @@ RXVM_HANDLER(IMULT_REG_REG_REG, VM_ADVANCE(3);
                   REG_IDX(2), REG_IDX(3));
             {
                 rxinteger result;
-                if (rxinteger_checked_mul(op2RI, op3RI, &result)) REG_RETURN_INT(result)
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_mul(op2RI, op3RI, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
 
@@ -1184,8 +1133,9 @@ RXVM_HANDLER(IMULT_REG_REG_INT, {
                   (long)REG_IDX(2), (long)op3I);
             {
                 rxinteger result;
-                if (rxinteger_checked_mul(op2RI, op3I, &result)) REG_RETURN_INT(result)
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_mul(op2RI, op3I, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
         }
@@ -1198,8 +1148,9 @@ RXVM_HANDLER(IADD_REG_REG_REG, VM_ADVANCE(3);
                   REG_IDX(2), REG_IDX(3));
             {
                 rxinteger result;
-                if (rxinteger_checked_add(op2RI, op3RI, &result)) REG_RETURN_INT(result)
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_add(op2RI, op3RI, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
 
@@ -1211,8 +1162,9 @@ RXVM_HANDLER(ISUB_REG_REG_REG, VM_ADVANCE(3);
                   REG_IDX(2), REG_IDX(3));
             {
                 rxinteger result;
-                if (rxinteger_checked_sub(op2RI, op3RI, &result)) REG_RETURN_INT(result)
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_sub(op2RI, op3RI, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
 
@@ -1224,8 +1176,9 @@ RXVM_HANDLER(IADD_REG_REG_INT, VM_ADVANCE(3);
                   REG_IDX(2), (int)op3I);
             {
                 rxinteger result;
-                if (rxinteger_checked_add(op2RI, op3I, &result)) REG_RETURN_INT(result)
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_add(op2RI, op3I, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
 
@@ -1254,10 +1207,6 @@ RXVM_HANDLER(SETNUMDGTS_REG, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.digits = op1R->int_value;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1273,10 +1222,6 @@ RXVM_HANDLER(SETNUMDGTS_INT, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.digits = op1I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1303,10 +1248,6 @@ RXVM_HANDLER(SETNUMFUZ_REG, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.fuzz = op1R->int_value;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1322,10 +1263,6 @@ RXVM_HANDLER(SETNUMFUZ_INT, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.fuzz = op1I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1352,10 +1289,6 @@ RXVM_HANDLER(SETNUMFRM_REG, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.form = (int)op1R->int_value;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1371,10 +1304,6 @@ RXVM_HANDLER(SETNUMFRM_INT, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.form = (int)op1I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1401,10 +1330,6 @@ RXVM_HANDLER(SETNUMCAS_REG, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.casetype = (int)op1R->int_value;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1420,10 +1345,6 @@ RXVM_HANDLER(SETNUMCAS_INT, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.casetype = (int)op1I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1450,10 +1371,6 @@ RXVM_HANDLER(SETNUMSTD_REG, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.standard = (int)op1R->int_value;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1469,10 +1386,6 @@ RXVM_HANDLER(SETNUMSTD_INT, VM_ADVANCE(1);
         DISPATCH;
     }
     current_frame->num_context.standard = (int)op1I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1506,15 +1419,7 @@ RXVM_HANDLER(NUMSCI_INT_INT_INT, VM_ADVANCE(3);
         SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS, "Numeric Standard must be 1 (common) or 2 (classic)");
         DISPATCH;
     }
-    current_frame->num_context.digits = op1I;
-    current_frame->num_context.fuzz = 0;
-    current_frame->num_context.form = 1; // scientific
-    current_frame->num_context.casetype = (int)op2I;
-    current_frame->num_context.standard = (int)op3I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
+    RXVM_APPLY_SCIENTIFIC_CONTEXT(current_frame, op1I, op2I, op3I)
     DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1542,39 +1447,22 @@ RXVM_HANDLER(NUMENG_INT_INT_INT, VM_ADVANCE(3);
     current_frame->num_context.form = 2; // engineering
     current_frame->num_context.casetype = (int)op2I;
     current_frame->num_context.standard = (int)op3I;
-    // Sync the numeric context of the decimal plugin
-    if (current_frame->decimal) {
-        current_frame->decimal->syncNumericContext(current_frame->decimal);
-    }
     DISPATCH;
 
 /* ====================================================================================
- * Decimal Plugin instructions
+ * Decimal instructions (Direct built-in mc_decimal + ABI-3 external plugin fallback)
  * ==================================================================================== */
-
-/* ------------------------------------------------------------------------------------
- * DECPLNM_REG_REG_REG Get Decimal Plugin Name op1=name op2=description op3=version
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(DECPLNM_REG_REG_REG, VM_ADVANCE(3);
-    DEBUG("TRACE - DECPLNM R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_null_string(op1R, current_frame->decimal->base.name);
-    set_null_string(op2R, current_frame->decimal->base.description);
-    set_null_string(op3R, current_frame->decimal->base.version);
-    DISPATCH;
-/* ------------------------------------------------------------------------------------
- *  LOAD_REG_DECIMAL Load op1 with op2
- *  -----------------------------------------------------------------------------------
-*/
 
 )
 
 RXVM_HANDLER(LOAD_REG_DECIMAL, VM_ADVANCE(2);
     DEBUG("TRACE - LOAD R%d,%s\n",(int)REG_IDX(1),op2S->string);
-    current_frame->decimal->decimalFromString(current_frame->decimal, op1R, op2S->string);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_from_string(current_frame->decimal, op1R, op2S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalFromString(current_frame->decimal, op1R, op2S->string);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1587,10 +1475,13 @@ RXVM_HANDLER(LOAD_REG_DECIMAL, VM_ADVANCE(2);
 RXVM_HANDLER(STOD_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - STOD R%lu\n", REG_IDX(1));
-    // Ensure the string is null terminated
     null_terminate_string_buffer(op1R);
-    // Convert
-    current_frame->decimal->decimalFromString(current_frame->decimal, op1R, op1R->string_value);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_from_string(current_frame->decimal, op1R, op1R->string_value);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalFromString(current_frame->decimal, op1R, op1R->string_value);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1606,7 +1497,12 @@ RXVM_HANDLER(ITOD_REG,
     /* Integer-to-decimal is total for every rxinteger. The plugin contract
      * clears stale diagnostics; allocation failure follows the VM OOM panic
      * convention rather than becoming a language signal. */
-    current_frame->decimal->decimalFromInt(current_frame->decimal, op1R, op1R->int_value);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_from_int(current_frame->decimal, op1R, op1R->int_value);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalFromInt(current_frame->decimal, op1R, op1R->int_value);
+    }
     DISPATCH;
 /* ------------------------------------------------------------------------------------
  * Convert Boolean to Decimal                                     added August 2024 pej
@@ -1619,9 +1515,14 @@ RXVM_HANDLER(BTOD_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - BTOD R%lu\n", REG_IDX(1));
     /* Uses the same total integer-to-decimal plugin contract as ITOD. */
-    current_frame->decimal->decimalFromInt(current_frame->decimal, op1R, op1R->int_value ? 1 : 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_from_int(current_frame->decimal, op1R, op1R->int_value ? 1 : 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalFromInt(current_frame->decimal, op1R, op1R->int_value ? 1 : 0);
+    }
     DISPATCH;
-    /* ------------------------------------------------------------------------------------
+/* ------------------------------------------------------------------------------------
  * Convert Float to Decimal                                       added August 2024 pej
  * ------------------------------------------------------------------------------------
  */
@@ -1631,7 +1532,12 @@ RXVM_HANDLER(BTOD_REG,
 RXVM_HANDLER(FTOD_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - FTOD R%lu\n",REG_IDX(1));
-    current_frame->decimal->decimalFromDouble(current_frame->decimal, op1R, op1R->float_value);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_from_double(current_frame->decimal, op1R, op1R->float_value);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalFromDouble(current_frame->decimal, op1R, op1R->float_value);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1644,14 +1550,19 @@ RXVM_HANDLER(FTOD_REG,
 RXVM_HANDLER(DTOS_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - DTOS R%lu\n", REG_IDX(1));
-    /* Determine how long the string needs to be */
-    size_t string_size = current_frame->decimal->getRequiredStringSize(
-            current_frame->decimal, op1R);
-    /* Ensure the string buffer is big enough */
-    extend_string_buffer(op1R, string_size);
-    /* Convert */
-    current_frame->decimal->decimalToString(current_frame->decimal, op1R, op1R->string_value);
-    finish_ascii_string_write(op1R, strlen(op1R->string_value));
+    if (current_frame->decimal_is_builtin_mc) {
+        size_t string_size = rxvm_mc_required_string_size(current_frame->decimal, op1R);
+        extend_string_buffer(op1R, string_size);
+        size_t written = rxvm_mc_to_string_len(current_frame->decimal, op1R, op1R->string_value);
+        finish_ascii_string_write(op1R, written);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        size_t string_size = current_frame->decimal->getRequiredStringSize(
+                current_frame->decimal, op1R);
+        extend_string_buffer(op1R, string_size);
+        current_frame->decimal->decimalToString(current_frame->decimal, op1R, op1R->string_value);
+        finish_ascii_string_write(op1R, strlen(op1R->string_value));
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1664,7 +1575,12 @@ RXVM_HANDLER(DTOS_REG,
 RXVM_HANDLER(DTOI_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - DTOI R%lu\n", REG_IDX(1));
-    current_frame->decimal->decimalToInt(current_frame->decimal, op1R, &op1R->int_value);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_to_int(current_frame->decimal, op1R, &op1R->int_value);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalToInt(current_frame->decimal, op1R, &op1R->int_value);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1677,7 +1593,12 @@ RXVM_HANDLER(DTOI_REG,
 RXVM_HANDLER(DTOB_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - DTOB R%lu\n", REG_IDX(1));
-    op1R->int_value = current_frame->decimal->decimalIsZero(current_frame->decimal, op1R) ? 0 : 1; // Convert to boolean
+    if (current_frame->decimal_is_builtin_mc) {
+        op1R->int_value = rxvm_mc_is_zero(current_frame->decimal, op1R) ? 0 : 1;
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        op1R->int_value = current_frame->decimal->decimalIsZero(current_frame->decimal, op1R) ? 0 : 1;
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1687,10 +1608,15 @@ RXVM_HANDLER(DTOB_REG,
 
 )
 
-RXVM_HANDLER(DTOF_REG, // label not yet defined
+RXVM_HANDLER(DTOF_REG,
     VM_ADVANCE(1);
     DEBUG("TRACE - DTOF_REG\n");
-    current_frame->decimal->decimalToDouble(current_frame->decimal, op1R, &op1R->float_value);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_to_double(current_frame->decimal, op1R, &op1R->float_value);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalToDouble(current_frame->decimal, op1R, &op1R->float_value);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1703,7 +1629,12 @@ RXVM_HANDLER(DTOF_REG, // label not yet defined
 RXVM_HANDLER(DADD_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DADD R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    current_frame->decimal->decimalAdd(current_frame->decimal, op1R, op2R, op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_add(current_frame->decimal, op1R, op2R, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalAdd(current_frame->decimal, op1R, op2R, op3R);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1716,7 +1647,10 @@ RXVM_HANDLER(DADD_REG_REG_REG,
 RXVM_HANDLER(DADD_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DADD R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_add_lit(current_frame->decimal, op1R, op2R, op3S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op3S->string);
         current_frame->decimal->decimalAdd(current_frame->decimal, op1R, op2R, op);
         free_decimal_literal_value(op);
@@ -1733,7 +1667,12 @@ RXVM_HANDLER(DADD_REG_REG_DECIMAL,
 RXVM_HANDLER(DSUB_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DSUB R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    current_frame->decimal->decimalSub(current_frame->decimal, op1R, op2R, op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_sub(current_frame->decimal, op1R, op2R, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalSub(current_frame->decimal, op1R, op2R, op3R);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1746,7 +1685,10 @@ RXVM_HANDLER(DSUB_REG_REG_REG,
 RXVM_HANDLER(DSUB_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DSUB R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_sub_lit(current_frame->decimal, op1R, op2R, op3S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op3S->string);
         current_frame->decimal->decimalSub(current_frame->decimal, op1R, op2R, op);
         free_decimal_literal_value(op);
@@ -1754,7 +1696,7 @@ RXVM_HANDLER(DSUB_REG_REG_DECIMAL,
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
- *  DSUB_REG_REG_DECIMAL  Decimal Subtract (op1=op2-op3)              pej 17 Aug 2024
+ *  DSUB_REG_DECIMAL_REG  Decimal Subtract (op1=op2-op3)              pej 17 Aug 2024
  *  -----------------------------------------------------------------------------------
  */
 
@@ -1763,7 +1705,10 @@ RXVM_HANDLER(DSUB_REG_REG_DECIMAL,
 RXVM_HANDLER(DSUB_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DSUB R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_rsub_lit(current_frame->decimal, op1R, op2S->string, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op2S->string);
         current_frame->decimal->decimalSub(current_frame->decimal, op1R, op, op3R);
         free_decimal_literal_value(op);
@@ -1781,7 +1726,12 @@ RXVM_HANDLER(DSUB_REG_DECIMAL_REG,
 RXVM_HANDLER(DMULT_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DMULT R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    current_frame->decimal->decimalMul(current_frame->decimal, op1R, op2R, op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_mul(current_frame->decimal, op1R, op2R, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalMul(current_frame->decimal, op1R, op2R, op3R);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1794,7 +1744,10 @@ RXVM_HANDLER(DMULT_REG_REG_REG,
 RXVM_HANDLER(DMULT_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DMULT R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_mul_lit(current_frame->decimal, op1R, op2R, op3S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op3S->string);
         current_frame->decimal->decimalMul(current_frame->decimal, op1R, op2R, op);
         free_decimal_literal_value(op);
@@ -1811,7 +1764,12 @@ RXVM_HANDLER(DMULT_REG_REG_DECIMAL,
 RXVM_HANDLER(DDIV_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DDIV R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    current_frame->decimal->decimalDiv(current_frame->decimal, op1R, op2R, op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_div(current_frame->decimal, op1R, op2R, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalDiv(current_frame->decimal, op1R, op2R, op3R);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1824,7 +1782,10 @@ RXVM_HANDLER(DDIV_REG_REG_REG,
 RXVM_HANDLER(DDIV_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DDIV R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_rdiv_lit(current_frame->decimal, op1R, op2S->string, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op2S->string);
         current_frame->decimal->decimalDiv(current_frame->decimal, op1R, op, op3R);
         free_decimal_literal_value(op);
@@ -1841,7 +1802,10 @@ RXVM_HANDLER(DDIV_REG_DECIMAL_REG,
 RXVM_HANDLER(DDIV_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DDIV R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_div_lit(current_frame->decimal, op1R, op2R, op3S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op3S->string);
         current_frame->decimal->decimalDiv(current_frame->decimal, op1R, op2R, op);
         free_decimal_literal_value(op);
@@ -1907,7 +1871,12 @@ RXVM_HANDLER(DIDIV_REG_REG_DECIMAL,
 RXVM_HANDLER(DEQ_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DEQ R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) == 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) == 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) == 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1920,7 +1889,12 @@ RXVM_HANDLER(DEQ_REG_REG_REG,
 RXVM_HANDLER(DNE_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DNE R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) != 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) != 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) != 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1930,10 +1904,15 @@ RXVM_HANDLER(DNE_REG_REG_REG,
 
 )
 
-RXVM_HANDLER(DGT_REG_REG_REG, // label not yet defined
+RXVM_HANDLER(DGT_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGT R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) > 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) > 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) > 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1943,10 +1922,15 @@ RXVM_HANDLER(DGT_REG_REG_REG, // label not yet defined
 
 )
 
-RXVM_HANDLER(DGTE_REG_REG_REG, // label not yet defined
+RXVM_HANDLER(DGTE_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGTE R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) >= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) >= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) >= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1956,10 +1940,15 @@ RXVM_HANDLER(DGTE_REG_REG_REG, // label not yet defined
 
 )
 
-RXVM_HANDLER(DLT_REG_REG_REG, // label not yet defined
+RXVM_HANDLER(DLT_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLT R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) < 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) < 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) < 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1969,10 +1958,15 @@ RXVM_HANDLER(DLT_REG_REG_REG, // label not yet defined
 
 )
 
-RXVM_HANDLER(DLTE_REG_REG_REG, // label not yet defined
+RXVM_HANDLER(DLTE_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLTE R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) <= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare(current_frame->decimal, op2R, op3R) <= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) <= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1982,10 +1976,15 @@ RXVM_HANDLER(DLTE_REG_REG_REG, // label not yet defined
 
 )
 
-RXVM_HANDLER(DEQ_REG_REG_DECIMAL, // label not yet defined
+RXVM_HANDLER(DEQ_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DEQ R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) == 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) == 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) == 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -1996,11 +1995,19 @@ RXVM_HANDLER(DEQ_REG_REG_DECIMAL, // label not yet defined
 )
 
 RXVM_HANDLER(DLTBR_ID_REG_REG,
-    VM_ADVANCE(3); // This branch prediction for the condition not being met
+    VM_ADVANCE(3);
     DEBUG("TRACE - DLTBR 0x%x,0x%x,R%d\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    if (current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) < 0) {
-        VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
+    {
+        int cmp;
+        if (current_frame->decimal_is_builtin_mc) {
+            cmp = rxvm_mc_compare(current_frame->decimal, op2R, op3R);
+        } else {
+            RXVM_EXT_DEC_SYNC(current_frame);
+            cmp = current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R);
+        }
+        if (cmp < 0) {
+            VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
+        }
     }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
@@ -2014,9 +2021,17 @@ RXVM_HANDLER(DLTBR_ID_REG_REG,
 RXVM_HANDLER(DGTBR_ID_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLTBR 0x%x,0x%x,R%d\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    if (current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) > 0) {
-        VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
+    {
+        int cmp;
+        if (current_frame->decimal_is_builtin_mc) {
+            cmp = rxvm_mc_compare(current_frame->decimal, op2R, op3R);
+        } else {
+            RXVM_EXT_DEC_SYNC(current_frame);
+            cmp = current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R);
+        }
+        if (cmp > 0) {
+            VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
+        }
     }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
@@ -2030,9 +2045,17 @@ RXVM_HANDLER(DGTBR_ID_REG_REG,
 RXVM_HANDLER(DEQBR_ID_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DEQBR 0x%x,0x%x,R%d\n", (unsigned int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    if (current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R) == 0) {
-        VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
+    {
+        int cmp;
+        if (current_frame->decimal_is_builtin_mc) {
+            cmp = rxvm_mc_compare(current_frame->decimal, op2R, op3R);
+        } else {
+            RXVM_EXT_DEC_SYNC(current_frame);
+            cmp = current_frame->decimal->decimalCompare(current_frame->decimal, op2R, op3R);
+        }
+        if (cmp == 0) {
+            VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
+        }
     }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
@@ -2046,7 +2069,12 @@ RXVM_HANDLER(DEQBR_ID_REG_REG,
 RXVM_HANDLER(DNE_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DNE R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) != 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) != 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) != 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2059,7 +2087,12 @@ RXVM_HANDLER(DNE_REG_REG_DECIMAL,
 RXVM_HANDLER(DGT_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGT R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) > 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) > 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) > 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2072,7 +2105,12 @@ RXVM_HANDLER(DGT_REG_REG_DECIMAL,
 RXVM_HANDLER(DGT_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGT R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) < 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op3R, op2S->string) < 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) < 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2085,7 +2123,12 @@ RXVM_HANDLER(DGT_REG_DECIMAL_REG,
 RXVM_HANDLER(DGTE_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGTE R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) >= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) >= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) >= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2095,10 +2138,15 @@ RXVM_HANDLER(DGTE_REG_REG_DECIMAL,
 
 )
 
-RXVM_HANDLER(DGTE_REG_DECIMAL_REG, // label not yet defined
+RXVM_HANDLER(DGTE_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DGTE R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) <= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op3R, op2S->string) <= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) <= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2111,7 +2159,12 @@ RXVM_HANDLER(DGTE_REG_DECIMAL_REG, // label not yet defined
 RXVM_HANDLER(DLT_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLT R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) < 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) < 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) < 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2124,7 +2177,12 @@ RXVM_HANDLER(DLT_REG_REG_DECIMAL,
 RXVM_HANDLER(DLT_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLT R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) > 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op3R, op2S->string) > 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) > 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2137,7 +2195,12 @@ RXVM_HANDLER(DLT_REG_DECIMAL_REG,
 RXVM_HANDLER(DLTE_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLTE R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) <= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op2R, op3S->string) <= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op2R, op3S->string) <= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2150,7 +2213,12 @@ RXVM_HANDLER(DLTE_REG_REG_DECIMAL,
 RXVM_HANDLER(DLTE_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DLTE R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) >= 0);
+    if (current_frame->decimal_is_builtin_mc) {
+        set_int(op1R, rxvm_mc_compare_string(current_frame->decimal, op3R, op2S->string) >= 0);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        set_int(op1R, current_frame->decimal->decimalCompareString(current_frame->decimal, op3R, op2S->string) >= 0);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2160,7 +2228,7 @@ RXVM_HANDLER(DLTE_REG_DECIMAL_REG,
 
 )
 
-RXVM_HANDLER(DCOPY_REG_REG, // label not yet defined
+RXVM_HANDLER(DCOPY_REG_REG,
     VM_ADVANCE(2);
     DEBUG("TRACE - DCOPY R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
     if (op1R == op2R) {
@@ -2171,42 +2239,38 @@ RXVM_HANDLER(DCOPY_REG_REG, // label not yet defined
             RXVM_PROFILE_VALUE_DECIMAL_COPY,
             RXVM_PROFILE_VALUE_DECIMAL,
             rxvm_value_decimal_length(op2R));
+    if (op2R->dec_fast_flags & RXVM_DEC_FAST_ACTIVE) {
+        op1R->dec_fast_exp = op2R->dec_fast_exp;
+        op1R->dec_fast_digits = op2R->dec_fast_digits;
+        op1R->dec_fast_flags = op2R->dec_fast_flags;
+        op1R->dec_fast_coeff = op2R->dec_fast_coeff;
+        if (op1R->decimal_value) {
+            rxvm_decimal_metadata *hdr = rxvm_value_decimal_header_from_data(op1R->decimal_value);
+            if (hdr) hdr->length = 0u;
+        }
+        RXVM_PANEL_COPY_BYTES(sizeof(op1R->dec_fast_coeff));
+        DISPATCH;
+    }
     /* A zero logical length is decimal absence even when lazy backing storage
      * remains allocated.  Typed copy propagates that absence without changing
      * any unrelated component of the destination. */
     if (rxvm_value_decimal_data(op2R) == NULL ||
-        rxvm_value_decimal_length(op2R) == 0) {
+        rxvm_value_heap_decimal_length(op2R) == 0) {
         rxvm_value_set_decimal_length(op1R, 0u);
         DISPATCH;
     }
     {
-        size_t decimal_length = rxvm_value_decimal_length(op2R);
+        size_t decimal_length = rxvm_value_heap_decimal_length(op2R);
         void *decimal = rxvm_value_reserve_decimal(op1R, decimal_length);
         if (!decimal) RX_PANIC_OOM(
                 "copy decimal sidecar payload", decimal_length,
                 "DCOPY destination");
         memcpy(decimal, rxvm_value_decimal_data(op2R), decimal_length);
+        RXVM_PANEL_COPY_BYTES(decimal_length);
     }
     DISPATCH;
 /* ------------------------------------------------------------------------------------
- *  DSEX_REG  Decimal op1 = -op1 (sign change)              pej 17 Aug 2024
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(DSEX_REG,
-    VM_ADVANCE(1);
-    DEBUG("TRACE - DSEX R%lu\n", REG_IDX(1));
-    if (rxvm_value_decimal_data(op1R) == NULL) {
-        // Signal error
-        SET_SIGNAL_MSG(RXSIGNAL_INVALID_ARGUMENTS, "No Source Decimal Value")
-        DISPATCH;
-    }
-    current_frame->decimal->decimalNeg(current_frame->decimal, op1R, op1R);
-    DISPATCH;
-/* ------------------------------------------------------------------------------------
- *  DPOW_REG_REG_REG  op1=op2**op3              pej 17 Aug 2024
+ *  DPOW_REG_REG_REG  Decimal Power op1=op2**op3              pej 17 Aug 2024
  *  -----------------------------------------------------------------------------------
  */
 
@@ -2215,7 +2279,12 @@ RXVM_HANDLER(DSEX_REG,
 RXVM_HANDLER(DPOW_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DPOW R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-    current_frame->decimal->decimalPow(current_frame->decimal, op1R, op2R, op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_pow(current_frame->decimal, op1R, op2R, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        current_frame->decimal->decimalPow(current_frame->decimal, op1R, op2R, op3R);
+    }
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
     DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -2228,7 +2297,10 @@ RXVM_HANDLER(DPOW_REG_REG_REG,
 RXVM_HANDLER(DPOW_REG_REG_DECIMAL,
     VM_ADVANCE(3);
     DEBUG("TRACE - DPOW R%lu,R%lu,%s\n", REG_IDX(1), REG_IDX(2), op3S->string);
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_pow_lit(current_frame->decimal, op1R, op2R, op3S->string);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op3S->string);
         current_frame->decimal->decimalPow(current_frame->decimal, op1R, op2R, op);
         free_decimal_literal_value(op);
@@ -2245,7 +2317,10 @@ RXVM_HANDLER(DPOW_REG_REG_DECIMAL,
 RXVM_HANDLER(DPOW_REG_DECIMAL_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DPOW R%lu,%s,R%lu\n", REG_IDX(1), op2S->string, REG_IDX(3));
-    {
+    if (current_frame->decimal_is_builtin_mc) {
+        rxvm_mc_rpow_lit(current_frame->decimal, op1R, op2S->string, op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
         value *op = decimal_literal_value(current_frame->decimal, op2S->string);
         current_frame->decimal->decimalPow(current_frame->decimal, op1R, op, op3R);
         free_decimal_literal_value(op);
@@ -2267,9 +2342,15 @@ RXVM_HANDLER(DPOW_REG_DECIMAL_REG,
 RXVM_HANDLER(DEXTR_REG_REG_REG,
     VM_ADVANCE(3);
     DEBUG("TRACE - DEXTR R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-    prep_string_buffer(op1R, current_frame->decimal->getRequiredStringSize(
-            current_frame->decimal, op3R));
-    current_frame->decimal->decimalExtract(current_frame->decimal, op1R->string_value, &(op2R->int_value), op3R);
+    if (current_frame->decimal_is_builtin_mc) {
+        prep_string_buffer(op1R, rxvm_mc_required_string_size(current_frame->decimal, op3R));
+        rxvm_mc_extract(current_frame->decimal, op1R->string_value, &(op2R->int_value), op3R);
+    } else {
+        RXVM_EXT_DEC_SYNC(current_frame);
+        prep_string_buffer(op1R, current_frame->decimal->getRequiredStringSize(
+                current_frame->decimal, op3R));
+        current_frame->decimal->decimalExtract(current_frame->decimal, op1R->string_value, &(op2R->int_value), op3R);
+    }
     finish_ascii_string_write(op1R, strlen(op1R->string_value));
     DISPATCH;
 /* ====================================================================================
@@ -2281,10 +2362,10 @@ RXVM_HANDLER(DEXTR_REG_REG_REG,
 
 RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
             {
+                proc_runtime *called_function = PROC_OP(2);
                 /* Clear target return value register */
                 value_zero(op1R);
 
-                proc_runtime *called_function = PROC_OP(2);
                 DEBUG("TRACE - CALL R%lu,%s()\n", REG_IDX(1), called_function->name);
 
                 if (called_function->start == SIZE_MAX) {
@@ -2324,6 +2405,7 @@ RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
                                        "Module initialization failed")
                         DISPATCH;
                     }
+                    RXVM_AUTO_CALL_ENTRY(called_function, op1R, 0, NULL, UINT32_MAX, RXVM_JIT_FIXED_CALL);
                     temp_frame = frame_f(called_function, 0, current_frame, next_pc, op1R);
                     if (!temp_frame) {
                         RXVM_INSTRUMENTATION_CALL(
@@ -2397,6 +2479,9 @@ RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
                                    "Module initialization failed");            \
                     DISPATCH;                                                   \
                 }                                                               \
+                RXVM_AUTO_CALL_ENTRY(mapped_called__, mapped_result__,          \
+                                     mapped_arg_count__, NULL,                  \
+                                     mapped_arg_base__, RXVM_JIT_COUNTED_CALL); \
                 temp_frame = frame_f(mapped_called__, mapped_arg_count__,       \
                                      current_frame, next_pc, mapped_result__);   \
                 if (!temp_frame) {                                              \
@@ -2430,7 +2515,6 @@ RXVM_HANDLER(CALL_REG_FUNC, VM_ADVANCE(2);
                 }                                                               \
             }                                                                   \
         } while (0)
-
 
 RXVM_HANDLER(CALL_REG_FUNC_REG, VM_ADVANCE(3);
             {
@@ -2470,6 +2554,7 @@ RXVM_HANDLER(CALL_REG_FUNC_REG, VM_ADVANCE(3);
                     /* This is a CREXX Procedure */
                     /* New stackframe - grabbing a procedure object from the caller frame */
                     size_t caller_arg_base = REG_IDX(3) + 1;
+                    rxinteger captured_count;
                     if (context->initialized_module_count != context->num_modules &&
                         rxvm_ensure_callee_initialized(context, current_module,
                                                         called_function) != 0) {
@@ -2477,11 +2562,18 @@ RXVM_HANDLER(CALL_REG_FUNC_REG, VM_ADVANCE(3);
                                        "Module initialization failed")
                         DISPATCH;
                     }
-                    temp_frame = frame_f(called_function, (int) op3R->int_value, current_frame, next_pc, op1R);
+                    /* frame_f may finalize a recycled a0 and reenter. Never
+                     * reload the mutable caller count after that checkpoint. */
+                    captured_count = op3R->int_value;
+                    RXVM_NATIVE_CALL_ENTRY(called_function, op1R, captured_count, NULL,
+                                           caller_arg_base, RXVM_JIT_COUNTED_CALL);
+                    temp_frame = rxvm_call_count_fits(current_frame, captured_count, caller_arg_base)
+                        ? frame_f(called_function, (int)captured_count, current_frame, next_pc, op1R)
+                        : NULL;
                     if (!temp_frame) {
                         RXVM_INSTRUMENTATION_CALL(
                                 RXVM_PROFILE_CALL_DIRECT_BYTECODE,
-                                called_function, op3R->int_value,
+                                called_function, captured_count,
                                 RXVM_PROFILE_FRAME_NONE_FAILED,
                                 RXVM_PROFILE_CALL_FRAME_FAILED, current_frame,
                                 current_module->module_number,
@@ -2510,7 +2602,7 @@ RXVM_HANDLER(CALL_REG_FUNC_REG, VM_ADVANCE(3);
                     size_t k = (pc + 3)->index + 1; /* Caller register index */
                     size_t i;
                     for (i = 0;
-                         i < (current_frame->parent->locals[(pc + 3)->index])->int_value;
+                         i < (size_t)captured_count;
                          i++, j++, k++) {
                         /* Arguments have no frame-owned value storage.  Keep
                          * their entry mapping in baselocals so UNLINK and a
@@ -2564,6 +2656,7 @@ RXVM_HANDLER(DCALL_REG_REG_REG, VM_ADVANCE(3);
                 } else {
                     /* This is a CREXX Procedure */
                     size_t caller_arg_base = REG_IDX(3) + 1;
+                    rxinteger captured_count;
                     if (context->initialized_module_count != context->num_modules &&
                         rxvm_ensure_callee_initialized(context, current_module,
                                                         called_function) != 0) {
@@ -2571,11 +2664,16 @@ RXVM_HANDLER(DCALL_REG_REG_REG, VM_ADVANCE(3);
                                        "Module initialization failed")
                         DISPATCH;
                     }
-                    temp_frame = frame_f(called_function, (int) op3R->int_value, current_frame, next_pc, op1R);
+                    /* frame_f may finalize a recycled a0 and reenter. Never
+                     * reload the mutable caller count after that checkpoint. */
+                    captured_count = op3R->int_value;
+                    temp_frame = rxvm_call_count_fits(current_frame, captured_count, caller_arg_base)
+                        ? frame_f(called_function, (int)captured_count, current_frame, next_pc, op1R)
+                        : NULL;
                     if (!temp_frame) {
                         RXVM_INSTRUMENTATION_CALL(
                                 RXVM_PROFILE_CALL_DYNAMIC_BYTECODE,
-                                called_function, op3R->int_value,
+                                called_function, captured_count,
                                 RXVM_PROFILE_FRAME_NONE_FAILED,
                                 RXVM_PROFILE_CALL_FRAME_FAILED, current_frame,
                                 current_module->module_number,
@@ -2604,7 +2702,7 @@ RXVM_HANDLER(DCALL_REG_REG_REG, VM_ADVANCE(3);
                     size_t k = (pc + 3)->index + 1; /* Caller register index */
                     size_t i;
                     for (i = 0;
-                         i < (current_frame->parent->locals[(pc + 3)->index])->int_value;
+                         i < (size_t)captured_count;
                          i++, j++, k++) {
                         current_frame->baselocals[j] = current_frame->parent->locals[k];
                         current_locals[j] = current_frame->baselocals[j];
@@ -2623,6 +2721,10 @@ RXVM_HANDLER(RET,
                         current_frame->parent
                             ? RXVM_PROFILE_RETURN_VOID
                             : RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL);
+                RXVM_INSTRUMENTATION_PANEL_RETURN(
+                        current_frame->parent ? RXVM_PROFILE_RETURN_VOID
+                                              : RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL,
+                        NULL, RXVM_PROFILE_VALUE_EMPTY);
                 /* Where we return to */
                 next_pc = current_frame->return_pc;
                 unsigned char is_interrupt = current_frame->is_interrupt;
@@ -2632,35 +2734,18 @@ RXVM_HANDLER(RET,
                 VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent, RXVM_TRANSITION_RETURN);
                 if (!current_frame) {
                     DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                    /* Copy back arguments for external calls */
-                    if (context->ext_proc && context->ext_args) {
-                        int k, m;
-                        int nargs = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                                temp_frame->procedure->locals]->int_value;
-                        for (k = 0, m = temp_frame->procedure->binarySpace->globals + temp_frame->procedure->locals + 1;
-                             k < nargs && k < context->ext_argc;
-                             k++, m++) {
-                            copy_value(context->ext_args[k], temp_frame->locals[m]);
-                        }
-                    }
-                    /* Free Argument Values a1... */
-                    int i, j;
-                    /* a0 is the number of args */
-                    int num_args = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                               temp_frame->procedure->locals]->int_value;
-                    for (i = 0, j = temp_frame->procedure->binarySpace->globals + temp_frame->procedure->locals + 1;
-                         i < num_args;
-                         i++, j++) {
-                        value_free(temp_frame->baselocals[j]);
-                    }
+                    complete_root_arguments(context, temp_frame);
                     rc = 0;
                     free_frame(temp_frame);
+                    rxvm_reaper_defer_retirements(context, 1u);
                     arguments_array = 0; /* We have freed it in the loop above */
                     RXVM_HANDLER_FINISH();
                 }
+                rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
-                VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
+                VM_SELECT_RETURN(next_pc);
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
                 }
@@ -2679,28 +2764,41 @@ RXVM_HANDLER(RET_REG,
                 } else if (!current_frame->return_reg) {
                     RXVM_INSTRUMENTATION_RETURN(
                             RXVM_PROFILE_RETURN_VALUE_IGNORED);
-                } else if (REG_IDX(1) >= current_frame->procedure->locals ||
-                           current_locals[REG_IDX(1)] !=
-                               current_frame->baselocals[REG_IDX(1)]) {
-                    RXVM_INSTRUMENTATION_RETURN(
-                            RXVM_PROFILE_RETURN_COPY_NONLOCAL);
                 } else {
                     RXVM_INSTRUMENTATION_RETURN(
-                            RXVM_PROFILE_RETURN_MOVE_LOCAL);
+                            RXVM_PROFILE_RETURN_COPY_VALUE);
                 }
                 /* Where we return to */
                 next_pc = current_frame->return_pc;
                 unsigned char is_interrupt = current_frame->is_interrupt;
                 int return_rc = (int)op1R->int_value;
+                RXVM_INSTRUMENTATION_PANEL_RETURN(
+                        !current_frame->parent ? RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL
+                        : current_frame->return_reg ? RXVM_PROFILE_RETURN_COPY_VALUE
+                                                    : RXVM_PROFILE_RETURN_VALUE_IGNORED,
+                        op1R, RXVM_PROFILE_VALUE_EMPTY);
                 /* Set the result register */
                 if (current_frame->return_reg) {
-                    if (REG_IDX(1) >= current_frame->procedure->locals || /* Not a local */
-                        current_locals[REG_IDX(1)] != current_frame->baselocals[REG_IDX(1)]) /* swapped/linked so might not be a local really */
-                        copy_value(current_frame->return_reg,
-                                   op1R); /* Must do a copy if it could be an argument, object attribute or global because ... */
-                    else
-                        move_value(current_frame->return_reg,
-                                   op1R); /* ... the faster move deletes the source which is ok for locals going out of scope */
+                    const rxvm_native_payload_ops *return_ops = rxvm_value_native_ops(op1R);
+                    int reference_result =
+                            (current_frame->reference_lifetime_flags & RXVM_FRAME_REFERENCE_DIRTY) ||
+                            op1R->reference_payload || op1R->reference_identity ||
+                            op1R->num_attributes || (return_ops && return_ops->copy);
+                    /* RETURN assigns the value without relocating either
+                     * storage identity or active attribute bindings. Required
+                     * native copy hooks run before callee-owned expiry. */
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_RESULT_COPY);
+                    copy_value(current_frame->return_reg, op1R);
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
+                    /* A copied descriptor may now live in caller backing even
+                     * when MKREF marked only the callee. Aggregate contents
+                     * may carry nested descriptors, and a real COPY hook can
+                     * alter the source or install reference state. Capture
+                     * that risk before assignment, without a tree scan or an
+                     * ancestor walk on ordinary scalar returns. */
+                    if (reference_result) {
+                        rxvm_mark_reference_lifetime_ancestors(current_frame->parent);
+                    }
                 }
                 /* back to the parents stack frame */
                 if (current_frame->invocation) rxvm_invoke_complete(current_frame->invocation, 1);
@@ -2712,42 +2810,17 @@ RXVM_HANDLER(RET_REG,
                     if (temp_frame->return_reg) rc = (int) (temp_frame->return_reg->int_value);
                     else rc = return_rc;
 
-                    /* Copy back arguments for external calls */
-                    if (context->ext_proc && context->ext_args) {
-                        int k, m;
-                        int nargs = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                                temp_frame->procedure->locals]->int_value;
-                        for (k = 0, m = temp_frame->procedure->binarySpace->globals + temp_frame->procedure->locals + 1;
-                             k < nargs && k < context->ext_argc;
-                             k++, m++) {
-                            copy_value(context->ext_args[k], temp_frame->locals[m]);
-                        }
-                    }
-                    /* Free Argument Values a1... */
-                    int i, j;
-                    /* a0 is the number of args */
-                    int num_args = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                               temp_frame->procedure->locals]->int_value;
-                    for (i = 0, j =
-                                        temp_frame->procedure->binarySpace
-                                                ->globals +
-                                        temp_frame->procedure->locals + 1;
-                            i < num_args;
-                            i++, j++) {
-                        value_free(temp_frame->baselocals[j]);
-                    }
+                    complete_root_arguments(context, temp_frame);
                     free_frame(temp_frame);
+                    rxvm_reaper_defer_retirements(context, 1u);
                     arguments_array = 0; /* We have freed it in the loop above */
                     RXVM_HANDLER_FINISH();
                 }
-                // Set the numeric context of the decimal plugin
-                if (current_frame->decimal) {
-                    current_frame->decimal->num_context = &current_frame->num_context;
-                    current_frame->decimal->syncNumericContext(current_frame->decimal);
-                }
+                rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
-                VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
+                VM_SELECT_RETURN(next_pc);
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
                 }
@@ -2767,52 +2840,38 @@ RXVM_HANDLER(RET_FLOAT,
                                 ? RXVM_PROFILE_RETURN_IMMEDIATE
                                 : RXVM_PROFILE_RETURN_VALUE_IGNORED));
                 /* Where we return to */
+                RXVM_INSTRUMENTATION_PANEL_RETURN(
+                        !current_frame->parent ? RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL
+                        : current_frame->return_reg ? RXVM_PROFILE_RETURN_IMMEDIATE
+                                                    : RXVM_PROFILE_RETURN_VALUE_IGNORED,
+                        NULL, RXVM_PROFILE_VALUE_SCALAR);
                 next_pc = current_frame->return_pc;
                 unsigned char is_interrupt = current_frame->is_interrupt;
                 /* Set the result register */
-                if (current_frame->return_reg)
+                if (current_frame->return_reg) {
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_RESULT_COPY);
                     current_frame->return_reg->float_value = op1F;
+                    RXVM_PANEL_COPY_BYTES(sizeof(current_frame->return_reg->float_value));
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
+                }
                 /* back to the parents stack frame */
                 if (current_frame->invocation) rxvm_invoke_complete(current_frame->invocation, 1);
                 temp_frame = current_frame;
                 VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent, RXVM_TRANSITION_RETURN);
                 if (!current_frame) {
                     DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                    /* Copy back arguments for external calls */
-                    if (context->ext_proc && context->ext_args) {
-                        int k, m;
-                        int nargs = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                                temp_frame->procedure->locals]->int_value;
-                        for (k = 0, m = temp_frame->procedure->binarySpace->globals + temp_frame->procedure->locals + 1;
-                             k < nargs && k < context->ext_argc;
-                             k++, m++) {
-                            copy_value(context->ext_args[k], temp_frame->locals[m]);
-                        }
-                    }
-                    /* Free Argument Values a1... */
-                    int i, j;
-                    /* a0 is the number of args */
-                    int num_args = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                               temp_frame->procedure->locals]->int_value;
-                    for (i = 0, j = temp_frame->procedure->binarySpace->globals +
-                                    temp_frame->procedure->locals + 1;
-                            i < num_args;
-                            i++, j++) {
-                        value_free(temp_frame->baselocals[j]);
-                    }
+                    complete_root_arguments(context, temp_frame);
                     rc = 0;
                     free_frame(temp_frame);
+                    rxvm_reaper_defer_retirements(context, 1u);
                     arguments_array = 0; /* We have freed it in the loop above */
                     RXVM_HANDLER_FINISH();
                 }
-                // Set the numeric context of the decimal plugin
-                if (current_frame->decimal) {
-                    current_frame->decimal->num_context = &current_frame->num_context;
-                    current_frame->decimal->syncNumericContext(current_frame->decimal);
-                }
+                rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
-                VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
+                VM_SELECT_RETURN(next_pc);
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
                 }
@@ -2836,51 +2895,37 @@ RXVM_HANDLER(RET_STRING,
                                 ? RXVM_PROFILE_RETURN_IMMEDIATE
                                 : RXVM_PROFILE_RETURN_VALUE_IGNORED));
                 /* Where we return to */
+                RXVM_INSTRUMENTATION_PANEL_RETURN(
+                        !current_frame->parent ? RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL
+                        : current_frame->return_reg ? RXVM_PROFILE_RETURN_IMMEDIATE
+                                                    : RXVM_PROFILE_RETURN_VALUE_IGNORED,
+                        NULL, RXVM_PROFILE_VALUE_STRING);
                 next_pc = current_frame->return_pc;
                 unsigned char is_interrupt = current_frame->is_interrupt;
                 /* Set the result register */
-                if (current_frame->return_reg)
+                if (current_frame->return_reg) {
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_RESULT_COPY);
                     set_const_string(current_frame->return_reg, CONSTSTRING_OP(1));
+                    RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
+                }
                 /* back to the parents stack frame */
                 if (current_frame->invocation) rxvm_invoke_complete(current_frame->invocation, 1);
                 temp_frame = current_frame;
                 VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent, RXVM_TRANSITION_RETURN);
                 if (!current_frame) {
                     DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                    /* Copy back arguments for external calls */
-                    if (context->ext_proc && context->ext_args) {
-                        int k, m;
-                        int nargs = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                                temp_frame->procedure->locals]->int_value;
-                        for (k = 0, m = temp_frame->procedure->binarySpace->globals + temp_frame->procedure->locals + 1;
-                             k < nargs && k < context->ext_argc;
-                             k++, m++) {
-                            copy_value(context->ext_args[k], temp_frame->locals[m]);
-                        }
-                    }
-                    /* Free Argument Values a1... */
-                    int i, j;
-                    /* a0 is the number of args */
-                    int num_args = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                               temp_frame->procedure->locals]->int_value;
-                    for (i = 0, j = temp_frame->procedure->binarySpace->globals +
-                            temp_frame->procedure->locals + 1;
-                            i < num_args;
-                            i++, j++) {
-                        value_free(temp_frame->baselocals[j]);
-                    }
+                    complete_root_arguments(context, temp_frame);
                     rc = 0;
                     free_frame(temp_frame);
+                    rxvm_reaper_defer_retirements(context, 1u);
+                    arguments_array = 0;
                     RXVM_HANDLER_FINISH();
                 }
-                // Set the numeric context of the decimal plugin
-                if (current_frame->decimal) {
-                    current_frame->decimal->num_context = &current_frame->num_context;
-                    current_frame->decimal->syncNumericContext(current_frame->decimal);
-                }
+                rxvm_restore_frame_numeric_context(current_frame);
                 HANDLE_INTERRUPT_ACTION_RETURN()
                 free_frame(temp_frame);
-                VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+                RXVM_AUTO_SUBCALL_RETURN_CHECK();
+                VM_SELECT_RETURN(next_pc);
                 if (is_interrupt == RXSIGNAL_BREAKPOINT) {
                     VM_RESUME_INTERRUPTED(is_interrupt); /* Bypass the still-pending breakpoint check. */
                 }
@@ -2890,7 +2935,7 @@ RXVM_HANDLER(RET_STRING,
 
 )
 
-RXVM_HANDLER(MOVE_REG_REG, VM_ADVANCE(2); /* Deprecated */
+RXVM_HANDLER(MOVE_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - MOVE R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             move_value(op1R, op2R);
             DISPATCH;
@@ -2898,57 +2943,53 @@ RXVM_HANDLER(MOVE_REG_REG, VM_ADVANCE(2); /* Deprecated */
 
 )
 
-RXVM_HANDLER(SWAP_REG_REG, VM_ADVANCE(2); /* Deprecated */
-            DEBUG("TRACE - SWAP R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            RXVM_SWAP_PAIR(1, 2);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(MKREF_REG_REG, VM_ADVANCE(2);
+RXVM_HANDLER(REFMAKE_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - MKREF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             {
                 size_t site_index = VM_CANONICAL_INDEX(pc);
                 const bin_code *pair = 0;
-                int minlinkattr1_pair = 0;
+                int linkattr1_pair = 0;
                 void *owner = 0;
                 rxvm_ref_owner_kind owner_kind;
                 rxvm_reference_cell *cell;
                 int current_frame_owner = 0;
 
-                if (site_index >= 5u) {
-                    pair = current_canonical_base + site_index - 5u;
-                    minlinkattr1_pair =
-                            pair[0].instruction.opcode ==
-                                    OP_MINLINKATTR1_REG_REG_REG_INT &&
-                            pair[0].instruction.no_ops == 4 &&
+                if (site_index >= 4u) {
+                    pair = current_canonical_base + site_index - 4u;
+                    linkattr1_pair =
+                            (pair[0].instruction.opcode == OP_ATTRLINK_REG_REG_REG ||
+                             pair[0].instruction.opcode == OP_ATTRLINK_REG_REG_INT) &&
+                            pair[0].instruction.no_ops == 3 &&
                             pair[1].index == REG_IDX(2);
                 }
 
-                if (minlinkattr1_pair) {
+                if (linkattr1_pair) {
                     size_t root_register = pair[2].index;
-                    size_t index_register = pair[3].index;
-                    rxinteger index;
+                    rxinteger index = 0;
+                    int index_ok = 0;
                     value *root = 0;
 
-                    if (root_register < (size_t)current_frame->procedure->locals &&
-                        root_register < current_frame->number_locals &&
-                        index_register < current_frame->number_locals &&
-                        rxinteger_checked_add(current_locals[index_register]->int_value,
-                                              pair[4].iconst,
-                                              &index)) {
+                    if (pair[0].instruction.opcode == OP_ATTRLINK_REG_REG_INT) {
+                        index = pair[3].iconst;
+                        index_ok = 1;
+                    } else if (pair[3].index < current_frame->number_locals) {
+                        index = current_locals[pair[3].index]->int_value;
+                        index_ok = 1;
+                    }
+
+                    if (index_ok &&
+                        root_register < (size_t)rxvm_owned_local_count(current_frame->procedure) &&
+                        root_register < current_frame->number_locals) {
                         root = current_locals[root_register];
                         if (root == current_frame->baselocals[root_register] &&
                             index >= 1 && (size_t)index <= root->num_attributes &&
-                            root->attributes && root->unlinked_attributes &&
-                            root->attributes[(size_t)index - 1u] == op2R &&
-                            root->unlinked_attributes[(size_t)index - 1u] == op2R) {
+                            root->attributes &&
+                            root->attributes[(size_t)index - 1u] == op2R) {
                             owner_kind = RXVM_REF_ATTRIBUTE;
                             current_frame_owner = 1;
                         }
                     }
-                } else if (REG_IDX(2) < (size_t)current_frame->procedure->locals &&
+                } else if (REG_IDX(2) < (size_t)rxvm_owned_local_count(current_frame->procedure) &&
                            REG_IDX(2) < current_frame->number_locals &&
                            current_locals[REG_IDX(2)] ==
                                    current_frame->baselocals[REG_IDX(2)] &&
@@ -2975,17 +3016,14 @@ RXVM_HANDLER(MKREF_REG_REG, VM_ADVANCE(2);
                     DISPATCH;
                 }
 
-                if (current_frame_owner) current_frame->has_reference_lifetimes = 1;
-                else rxvm_mark_reference_lifetime_ancestors(current_frame);
-                clear_value_contents(op1R);
-                rxvm_reference_value_set_payload(op1R, cell);
+                RXVM_BIND_MKREF(current_frame, op1R, cell, current_frame_owner)
             }
             DISPATCH;
 
 
 )
 
-RXVM_HANDLER(DEREF_REG_REG, VM_ADVANCE(2);
+RXVM_HANDLER(REFCOPY_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - DEREF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             {
                 rxvm_reference_cell *cell = rxvm_reference_payload_cell(op2R);
@@ -3001,7 +3039,7 @@ RXVM_HANDLER(DEREF_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(LINKREF_REG_REG, VM_ADVANCE(2);
+RXVM_HANDLER(REFLINK_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - LINKREF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
             {
                 rxvm_reference_cell *cell = rxvm_reference_payload_cell(op2R);
@@ -3011,22 +3049,6 @@ RXVM_HANDLER(LINKREF_REG_REG, VM_ADVANCE(2);
                     DISPATCH;
                 }
                 op1R = target;
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(SETREF_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - SETREF R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            {
-                rxvm_reference_cell *cell = rxvm_reference_payload_cell(op1R);
-                value *target = rxvm_reference_cell_target(cell);
-                if (!target) {
-                    SET_SIGNAL_MSG(RXSIGNAL_REFERENCE_INVALID, "Reference is invalid");
-                    DISPATCH;
-                }
-                copy_value(target, op2R);
             }
             DISPATCH;
 
@@ -3059,15 +3081,7 @@ RXVM_HANDLER(REFSAME_REG_REG_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(UNREF_REG, VM_ADVANCE(1);
-            DEBUG("TRACE - UNREF R%lu\n", REG_IDX(1));
-            clear_value_contents(op1R);
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(ENDLIFE_REG, VM_ADVANCE(1);
+RXVM_HANDLER(REFEXPIRE_REG, VM_ADVANCE(1);
             DEBUG("TRACE - ENDLIFE R%lu\n", REG_IDX(1));
             release_value_reference_lifetime(op1R);
             DISPATCH;
@@ -3076,250 +3090,35 @@ RXVM_HANDLER(ENDLIFE_REG, VM_ADVANCE(1);
 
 )
 
-RXVM_HANDLER(LINKATTR_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKATTR R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            if (op3R->int_value < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op3R->int_value >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op1R = op2R->attributes[op3R->int_value];
-            DISPATCH;
-
-        /* Link attribute op3 of op2 to op1 */
-
-)
-
-RXVM_HANDLER(LINKATTR_REG_REG_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKATTR R%lu,R%lu,%d\n", REG_IDX(1), REG_IDX(2), (int)op3I);
-            if ((int)op3I < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if ((int)op3I >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op1R = op2R->attributes[(int)op3I];
-            DISPATCH;
-
-        /* Link attribute op3 (1 base) of op2 to op1 */
-
-)
-
-RXVM_HANDLER(LINKATTR1_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKATTR1 R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            if (op3R->int_value - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op3R->int_value - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op1R = op2R->attributes[op3R->int_value - 1];
-            DISPATCH;
-
-        /* Link attribute op3 (1 base) of op2 to op1 */
-
-)
-
-RXVM_HANDLER(LINKATTR1_REG_REG_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKATTR1 R%lu,R%lu,%d\n", REG_IDX(1), REG_IDX(2), (int)op3I);
-            if ((int)op3I - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if ((int)op3I - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op1R = op2R->attributes[(int)op3I - 1];
-            DISPATCH;
-
-
-)
-
-RXVM_PRIVATE_HANDLER(PRIVATE_R2_COPYATTR1, RXVM_PRIVATE_R2_COPYATTR1_REG_REG_INT, OP_LINKATTR1_REG_REG_INT,
-            DEBUG("TRACE - LINKATTR1 R%lu,R%lu,%d\n",
-                  REG_IDX(1), REG_IDX(2), (int)op3I);
+RXVM_HANDLER(ATTRLINK_REG_REG_REG, VM_ADVANCE(3);
+            DEBUG("TRACE - ATTRLINK R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
             {
-                size_t site_index = VM_CANONICAL_INDEX(pc);
-                size_t temporary = REG_IDX(1);
-                size_t destination = (pc + 5)->index;
-                value *object = op2R;
-                value *source;
-
-                if ((int)op3I - 1 < 0 ||
-                        (int)op3I - 1 >= object->num_attributes) {
-                    /* Canonical LINKATTR1 signals before changing the temporary
-                     * and resumes at COPY if the signal is ignored. */
-                    VM_SELECT_INDEX(site_index + 4u,
-                                    RXVM_TRANSITION_SEQUENTIAL);
-                    SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                    DISPATCH;
+                rxinteger idx = op3R->int_value;
+                if (idx < 1 || (uintmax_t)idx > (uintmax_t)op2R->num_attributes) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute index out of range");
                 }
-
-                source = object->attributes[(int)op3I - 1];
-                if (context->debug_mode ||
-                        (pending_interrupts & rxsignal_mask(RXSIGNAL_BREAKPOINT)) != 0 ||
-                        !rxvm_reference_payload_cell(source)) {
-                    /* Preserve instruction-by-instruction debug/breakpoint
-                     * observation and the complete generic value fallback. */
-                    current_locals[temporary] = source;
-                    VM_SELECT_INDEX(site_index + 4u,
-                                    RXVM_TRANSITION_SEQUENTIAL);
-                    DISPATCH;
-                }
-
-                copy_value(current_locals[destination], source);
-                current_locals[temporary] = current_frame->baselocals[temporary];
-                VM_SELECT_INDEX(site_index + 9u, RXVM_TRANSITION_SEQUENTIAL);
-                DISPATCH;
+                op1R = op2R->attributes[(size_t)idx - 1u];
             }
-
-        /* Link op3 to attribute op1 of op2 */
-
-)
-
-RXVM_HANDLER(LINKTOATTR_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKTOATTR R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            if (op1R->int_value < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op1R->int_value >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[op1R->int_value] = op3R;
             DISPATCH;
 
-        /* Link op3 to attribute op1 of op2 */
+        /* Link attribute op3 (1 base) of op2 to op1 */
 
 )
 
-RXVM_HANDLER(LINKTOATTR_INT_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKTOATTR %d,R%lu,R%lu\n", (int)op1I, REG_IDX(2), REG_IDX(3));
-            if ((int)op1I < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
+RXVM_HANDLER(ATTRLINK_REG_REG_INT, VM_ADVANCE(3);
+            DEBUG("TRACE - ATTRLINK R%lu,R%lu,%d\n", REG_IDX(1), REG_IDX(2), (int)op3I);
+            if (op3I < 1 || (uintmax_t)op3I > (uintmax_t)op2R->num_attributes) {
+                RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                              "Attribute index out of range");
             }
-            if ((int)op1I >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[(int)op1I] = op3R;
+            op1R = op2R->attributes[(size_t)op3I - 1u];
             DISPATCH;
 
-        /* Link op3 to attribute op1 (1 base) of op2 */
 
 )
 
-RXVM_HANDLER(LINKTOATTR1_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKTOATTR1 R%lu,R%lu,R%lu\n", REG_IDX(1), REG_IDX(2), REG_IDX(3));
-            if (op1R->int_value - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op1R->int_value - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[op1R->int_value - 1] = op3R;
-            DISPATCH;
-
-        /* Link op3 to attribute op1 (1 base) of op2 */
-
-)
-
-RXVM_HANDLER(LINKTOATTR1_INT_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - LINKTOATTR1 %d,R%lu,R%lu\n", (int)op1I, REG_IDX(2), REG_IDX(3));
-            if ((int)op1I - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if ((int)op1I - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[(int)op1I -1] = op3R;
-            DISPATCH;
-
-        /* Unlink attribute op1 of op2 */
-
-)
-
-RXVM_HANDLER(UNLINKATTR_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - UNLINKATTR R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            if (op1R->int_value < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op1R->int_value >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[op1R->int_value] = op2R->unlinked_attributes[op1R->int_value];
-            DISPATCH;
-
-        /* Unlink attribute op1 of op2 */
-
-)
-
-RXVM_HANDLER(UNLINKATTR_INT_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - UNLINKATTR %d,R%lu\n", (int)op1I, REG_IDX(2));
-            if ((int)op1I < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if ((int)op1I >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[(int)op1I] = op2R->unlinked_attributes[(int)op1I];
-            DISPATCH;
-
-        /* Unlink attribute op1 (1 base) of op2 */
-
-)
-
-RXVM_HANDLER(UNLINKATTR1_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - UNLINKATTR1 R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            if (op1R->int_value - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if (op1R->int_value - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[op1R->int_value - 1] = op2R->unlinked_attributes[op1R->int_value - 1];
-            DISPATCH;
-
-        /* Unlink attribute op1 (1 base) of op2 */
-
-)
-
-RXVM_HANDLER(UNLINKATTR1_INT_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - UNLINKATTR1 %d,R%lu\n", (int)op1I, REG_IDX(2));
-            if ((int)op1I - 1 < 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            if ((int)op1I - 1 >= op2R->num_attributes) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-                DISPATCH;
-            }
-            op2R->attributes[(int)op1I - 1] = op2R->unlinked_attributes[(int)op1I - 1];
-            DISPATCH;
-
-            /* Link op2 to op1 */
-
-)
+/* Link op2 to op1 */
 
 RXVM_HANDLER(LINK_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - LINK R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
@@ -3330,9 +3129,25 @@ RXVM_HANDLER(LINK_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(METALINKPREG_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - METALINKPREG R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            op1R = current_frame->parent->locals[op2R->int_value];
+RXVM_HANDLER(LINKPARENT_REG_REG, VM_ADVANCE(2);
+            DEBUG("TRACE - LINKPARENT R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+            {
+                stack_frame *parent = current_frame->parent;
+                rxinteger idx = op2R->int_value;
+                if (!parent ||
+                    (current_frame->is_interrupt != 0 &&
+                     current_frame->is_interrupt != RXSIGNAL_BREAKPOINT)) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(
+                            RXSIGNAL_INVALID_ARGUMENTS,
+                            "LINKPARENT requires a non-interrupt or breakpoint parent frame");
+                }
+                if (idx < 0 || (uintmax_t)idx >= (uintmax_t)parent->number_locals) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(
+                            RXSIGNAL_OUT_OF_RANGE,
+                            "LINKPARENT parent register index out of range");
+                }
+                op1R = parent->locals[(size_t)idx];
+            }
             DISPATCH;
 
         /* Unlink op1 */
@@ -3374,18 +3189,29 @@ RXVM_HANDLER(GETATTRS_REG_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(SETATTRS_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - SETATTRS R%lu,R%lu\n", REG_IDX(1),REG_IDX(2));
-            set_num_attributes(op1R, op2RI);
+            {
+                rxinteger target = op2RI;
+                if (target < 0 || (uintmax_t)target > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute count out of range");
+                }
+                set_num_attributes(op1R, (size_t)target);
+            }
             DISPATCH;
 
         /* ------------------------------------------------------------------------------------
-         *  SETATTRS_REG_REG Set Number Attributes op1.num_attributes = op2
+         *  SETATTRS_REG_INT Set Number Attributes op1.num_attributes = op2
          * ----------------------------------------------------------------------------------- */
 
 )
 
 RXVM_HANDLER(SETATTRS_REG_INT, VM_ADVANCE(2);
             DEBUG("TRACE - SETATTRS R%lu,%d\n", REG_IDX(1),(int)op2I);
-            set_num_attributes(op1R, op2I);
+            if (op2I < 0 || (uintmax_t)op2I > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                              "Attribute count out of range");
+            }
+            set_num_attributes(op1R, (size_t)op2I);
             DISPATCH;
 
         /* ------------------------------------------------------------------------------------
@@ -3396,7 +3222,15 @@ RXVM_HANDLER(SETATTRS_REG_INT, VM_ADVANCE(2);
 
 RXVM_HANDLER(SETATTRS_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - SETATTRS R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2), (int)op3I);
-            set_num_attributes(op1R, op2RI + op3I);
+            {
+                rxinteger target;
+                if (!rxinteger_checked_add(op2RI, op3I, &target) ||
+                    target < 0 || (uintmax_t)target > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute count out of range");
+                }
+                set_num_attributes(op1R, (size_t)target);
+            }
             DISPATCH;
 
         /* ------------------------------------------------------------------------------------
@@ -3407,7 +3241,15 @@ RXVM_HANDLER(SETATTRS_REG_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(SETATTRS_REG_INT_INT, VM_ADVANCE(3);
             DEBUG("TRACE - SETATTRS R%lu,%d,%d\n", REG_IDX(1),(int)op2I, (int)op3I);
-            set_num_attributes(op1R, op2I + op3I);
+            {
+                rxinteger target;
+                if (!rxinteger_checked_add(op2I, op3I, &target) ||
+                    target < 0 || (uintmax_t)target > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute count out of range");
+                }
+                set_num_attributes(op1R, (size_t)target);
+            }
             DISPATCH;
 
         /* ------------------------------------------------------------------------------------
@@ -3418,21 +3260,32 @@ RXVM_HANDLER(SETATTRS_REG_INT_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(MINATTRS_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - MINATTRS R%lu,R%lu\n", REG_IDX(1),REG_IDX(2));
-            if (op2RI > op1R->num_attributes) {
-                set_num_attributes(op1R, op2RI);
+            {
+                rxinteger target = op2RI;
+                if (target < 0 || (uintmax_t)target > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute count out of range");
+                }
+                if ((size_t)target > op1R->num_attributes) {
+                    set_num_attributes(op1R, (size_t)target);
+                }
             }
             DISPATCH;
 
         /* ------------------------------------------------------------------------------------
-         *  MINATTRS_REG_REG Ensure min number attributes op1.num_attributes >= op2
+         *  MINATTRS_REG_INT Ensure min number attributes op1.num_attributes >= op2
          * ----------------------------------------------------------------------------------- */
 
 )
 
 RXVM_HANDLER(MINATTRS_REG_INT, VM_ADVANCE(2);
             DEBUG("TRACE - MINATTRS R%lu,%d\n", REG_IDX(1),(int)op2I);
-            if (op2I > op1R->num_attributes) {
-                set_num_attributes(op1R, op2I);
+            if (op2I < 0 || (uintmax_t)op2I > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                              "Attribute count out of range");
+            }
+            if ((size_t)op2I > op1R->num_attributes) {
+                set_num_attributes(op1R, (size_t)op2I);
             }
             DISPATCH;
 

@@ -95,123 +95,242 @@ analysis: class
     text = .binary
     if _valid then return 1
     if structure() = 0 then return 0
-    i = .int; op = .int; a = .int; b = .int; symbol = .int; key = .int
+    i = .int; op = .int; a = .int; b = .int; symbol = .int; w = .int; idx = .int
+    base_i = .int; base_a = .int; base_b = .int; cur = .int; nxt = .int
+    f_i = .int; lf = .int; ls = .int; rs = .int; both = .int; bit = .int
+    emp_a = .int; emp_b = .int; empty = .int; changed = .int; sym = .int
+    root = .int; dtop = .int; scctop = .int; timer = .int; u = .int; v = .int
+    step = .int; parent = .int; first_member = .int; member = .int
+    ops = .int[]; lefts = .int[]; rights = .int[]
+    e1 = .int[]; e2 = .int[]; dfn = .int[]; low = .int[]; onstack = .int[]
+    sccstack = .int[]; dfs_u = .int[]; dfs_step = .int[]; incycle = .int[]
+    do i = 1 to _n
+      op = _g.op(i); a = _g.left(i); b = _g.right(i)
+      ops[i] = op; lefts[i] = a; rights[i] = b
+      empty = 0
+      if (op >= 6 & op <= 10) | op = 15 then empty = 1
+      else if op = 13 then do
+        text = _g.text(i); empty = <blen>(text) = 0
+      end
+      _empty[i] = empty
+    end
     changed = 1
     do while changed
       changed = 0
       do i = 1 to _n
-        op = _g.op(i); a = _g.left(i); b = _g.right(i); empty = 0
+        if _empty[i] then iterate
+        op = ops[i]; a = lefts[i]; b = rights[i]; empty = 0
         select op
           when 2 then empty = _empty[a] & _empty[b]
           when 3 then empty = _empty[a] | _empty[b]
           when 4 then empty = _empty[a] | _empty[b]
           when 5 then empty = _empty[a]
-          when 6 then empty = 1
-          when 7 then empty = 1
-          when 8 then empty = 1
-          when 9 then empty = 1
-          when 10 then empty = 1
-          when 13 then do
-            text = _g.text(i); empty = <blen>(text) = 0
-          end
           when 14 then empty = _empty[a]
-          when 15 then empty = 1
           otherwise nop
         end
-        if empty & _empty[i] = 0 then do
+        if empty then do
           _empty[i] = 1; changed = 1
         end
       end
     end
     do i = 1 to _n
-      op = _g.op(i); a = _g.left(i); b = _g.right(i)
+      op = ops[i]; a = lefts[i]; b = rights[i]
       if (op = 7 | op = 14) & _empty[a] then do
         if _emptyloop = 0 then _emptyloop = i
       end
+      e1[i] = 0; e2[i] = 0
       if (op >= 2 & op <= 9 & op <> 6) | op = 14 | op = 15 then do
-        _reach[(i - 1) * _n + a] = 1
-        if op = 3 | op = 4 | (op = 2 & _empty[a]) then _reach[(i - 1) * _n + b] = 1
+        e1[i] = a
+        if op = 3 | op = 4 | (op = 2 & _empty[a]) then e2[i] = b
       end
+      dfn[i] = 0; onstack[i] = 0; incycle[i] = 0
     end
-    do k = 1 to _n
-      do i = 1 to _n
-        if _reach[(i - 1) * _n + k] then do j = 1 to _n
-          if _reach[(k - 1) * _n + j] then _reach[(i - 1) * _n + j] = 1
-        end
-      end
-    end
-    do i = 1 to _n
-      if _reach[(i - 1) * _n + i] & _cycle = 0 then _cycle = i
-    end
-    changed = 1
-    do while changed
-      changed = 0
-      do i = 1 to _n
-        op = _g.op(i); a = _g.left(i); b = _g.right(i)
-        do symbol = 0 to 256
-          value = 0
-          select op
-            when 1 then value = symbol = a
-            when 11 then value = symbol >= a & symbol <= b
-            when 12 then value = symbol < 256
-            when 10 then value = symbol = 256
-            when 2 then value = _first[(a - 1) * 257 + symbol + 1] | (_empty[a] & _first[(b - 1) * 257 + symbol + 1])
-            when 3 then value = _first[(a - 1) * 257 + symbol + 1] | _first[(b - 1) * 257 + symbol + 1]
-            when 4 then value = _first[(a - 1) * 257 + symbol + 1] | _first[(b - 1) * 257 + symbol + 1]
-            when 5 then value = _first[(a - 1) * 257 + symbol + 1]
-            when 7 then value = _first[(a - 1) * 257 + symbol + 1]
-            when 13 then do
-              text = _g.text(i)
-              if <blen>(text) > 0 then value = symbol = <at..u8>(0) text
+    /* O(n) iterative Tarjan SCC + self-loop detection for left-corner cycles. */
+    timer = 0; scctop = 0
+    do root = 1 to _n
+      if dfn[root] > 0 then iterate
+      timer = timer + 1; dfn[root] = timer; low[root] = timer; onstack[root] = 1
+      scctop = scctop + 1; sccstack[scctop] = root
+      dtop = 1; dfs_u[1] = root; dfs_step[1] = 0
+      do while dtop > 0
+        u = dfs_u[dtop]; step = dfs_step[dtop]
+        if step < 2 then do
+          dfs_step[dtop] = step + 1
+          if step = 0 then v = e1[u]
+          else v = e2[u]
+          if v > 0 then do
+            if v = u then incycle[u] = 1
+            if dfn[v] = 0 then do
+              timer = timer + 1; dfn[v] = timer; low[v] = timer; onstack[v] = 1
+              scctop = scctop + 1; sccstack[scctop] = v
+              dtop = dtop + 1; dfs_u[dtop] = v; dfs_step[dtop] = 0
             end
-            when 14 then value = _first[(a - 1) * 257 + symbol + 1]
-            when 15 then value = _first[(a - 1) * 257 + symbol + 1]
-            when 16 then value = _g.contains(i,symbol)
-            otherwise nop
-          end
-          key = (i - 1) * 257 + symbol + 1
-          if value & _first[key] = 0 then do
-            _first[key] = 1; changed = 1
+            else if onstack[v] then do
+              if dfn[v] < low[u] then low[u] = dfn[v]
+            end
           end
         end
-      end
-    end
-    _follow[(_root - 1) * 257 + 257] = 1
-    changed = 1
-    do while changed
-      changed = 0
-      do i = 1 to _n
-        op = _g.op(i); a = _g.left(i); b = _g.right(i)
-        if (op >= 2 & op <= 7 & op <> 6) | op = 14 | op = 15 then do symbol = 0 to 256
-          following = _follow[(i - 1) * 257 + symbol + 1]
-          leftfollow = following
-          if op = 2 then leftfollow = _first[(b - 1) * 257 + symbol + 1] | (_empty[b] & following)
-          if op = 7 | op = 14 then leftfollow = following | _first[(a - 1) * 257 + symbol + 1]
-          key = (a - 1) * 257 + symbol + 1
-          if leftfollow & _follow[key] = 0 then do
-            _follow[key] = 1; changed = 1
+        else do
+          dtop = dtop - 1
+          if dtop > 0 then do
+            parent = dfs_u[dtop]
+            if low[u] < low[parent] then low[parent] = low[u]
           end
-          if op <= 4 then do
-            key = (b - 1) * 257 + symbol + 1
-            if following & _follow[key] = 0 then do
-              _follow[key] = 1; changed = 1
+          if low[u] = dfn[u] then do
+            first_member = sccstack[scctop]; scctop = scctop - 1; onstack[first_member] = 0
+            if first_member <> u then do
+              incycle[first_member] = 1
+              do forever
+                member = sccstack[scctop]; scctop = scctop - 1; onstack[member] = 0
+                incycle[member] = 1
+                if member = u then leave
+              end
             end
           end
         end
       end
     end
     do i = 1 to _n
-      op = _g.op(i); a = _g.left(i); b = _g.right(i)
-      if op = 3 | op = 4 | op = 7 | op = 14 | op = 15 then do symbol = 0 to 256
-        leftset = _first[(a - 1) * 257 + symbol + 1]
-        rightset = _follow[(i - 1) * 257 + symbol + 1]
-        if op = 3 | op = 4 then do
-          rightset = _first[(b - 1) * 257 + symbol + 1] | (_empty[b] & rightset)
-          leftset = leftset | (_empty[a] & _follow[(i - 1) * 257 + symbol + 1])
+      if incycle[i] then do
+        _cycle = i; leave
+      end
+    end
+    /* Pack 257 symbols (0..256) into 9 x 32-bit integer words per clause. */
+    do i = 1 to _n
+      base_i = (i - 1) * 9
+      do w = 1 to 9
+        _first[base_i + w] = 0
+        _follow[base_i + w] = 0
+      end
+      op = ops[i]; a = lefts[i]; b = rights[i]
+      select op
+        when 1 then do
+          idx = base_i + (a <shr> 5) + 1
+          _first[idx] = 1 <shl> (a <and> 31)
         end
-        if leftset & rightset & _conflict = 0 then do
-          _conflict = i; _witness = symbol
+        when 10 then _first[base_i + 9] = 1
+        when 11 then do
+          do symbol = a to b
+            idx = base_i + (symbol <shr> 5) + 1
+            _first[idx] = _first[idx] <or> (1 <shl> (symbol <and> 31))
+          end
         end
+        when 12 then do
+          do w = 1 to 8
+            _first[base_i + w] = 4294967295
+          end
+        end
+        when 13 then do
+          text = _g.text(i)
+          if <blen>(text) > 0 then do
+            sym = <at..u8>(0) text
+            idx = base_i + (sym <shr> 5) + 1
+            _first[idx] = 1 <shl> (sym <and> 31)
+          end
+        end
+        when 16 then do
+          do symbol = 0 to 255
+            if _g.contains(i,symbol) then do
+              idx = base_i + (symbol <shr> 5) + 1
+              _first[idx] = _first[idx] <or> (1 <shl> (symbol <and> 31))
+            end
+          end
+        end
+        otherwise nop
+      end
+    end
+    changed = 1
+    do while changed
+      changed = 0
+      do i = _n to 1 by -1
+        op = ops[i]
+        if (op >= 2 & op <= 5) | op = 7 | op = 14 | op = 15 then do
+          a = lefts[i]; base_i = (i - 1) * 9; base_a = (a - 1) * 9
+          if op = 3 | op = 4 | (op = 2 & _empty[a]) then do
+            b = rights[i]; base_b = (b - 1) * 9
+            do w = 1 to 9
+              cur = _first[base_i + w]
+              nxt = (cur <or> _first[base_a + w]) <or> _first[base_b + w]
+              if nxt <> cur then do
+                _first[base_i + w] = nxt; changed = 1
+              end
+            end
+          end
+          else do
+            do w = 1 to 9
+              cur = _first[base_i + w]
+              nxt = cur <or> _first[base_a + w]
+              if nxt <> cur then do
+                _first[base_i + w] = nxt; changed = 1
+              end
+            end
+          end
+        end
+      end
+    end
+    _follow[(_root - 1) * 9 + 9] = 1
+    changed = 1
+    do while changed
+      changed = 0
+      do i = _n to 1 by -1
+        op = ops[i]
+        if (op >= 2 & op <= 7 & op <> 6) | op = 14 | op = 15 then do
+          a = lefts[i]; b = rights[i]
+          base_i = (i - 1) * 9; base_a = (a - 1) * 9; base_b = (b - 1) * 9
+          emp_b = 0
+          if op = 2 then emp_b = _empty[b]
+          do w = 1 to 9
+            f_i = _follow[base_i + w]
+            lf = f_i
+            if op = 2 then do
+              lf = _first[base_b + w]
+              if emp_b then lf = lf <or> f_i
+            end
+            else if op = 7 | op = 14 then lf = f_i <or> _first[base_a + w]
+            if lf <> 0 then do
+              cur = _follow[base_a + w]; nxt = cur <or> lf
+              if nxt <> cur then do
+                _follow[base_a + w] = nxt; changed = 1
+              end
+            end
+            if op <= 4 & f_i <> 0 then do
+              cur = _follow[base_b + w]; nxt = cur <or> f_i
+              if nxt <> cur then do
+                _follow[base_b + w] = nxt; changed = 1
+              end
+            end
+          end
+        end
+      end
+    end
+    do i = 1 to _n
+      op = ops[i]
+      if op = 3 | op = 4 | op = 7 | op = 14 | op = 15 then do
+        a = lefts[i]; b = rights[i]
+        base_i = (i - 1) * 9; base_a = (a - 1) * 9; base_b = (b - 1) * 9
+        emp_a = _empty[a]; emp_b = 0
+        if op = 3 | op = 4 then emp_b = _empty[b]
+        do w = 1 to 9
+          f_i = _follow[base_i + w]
+          ls = _first[base_a + w]
+          rs = f_i
+          if op = 3 | op = 4 then do
+            rs = _first[base_b + w]
+            if emp_b then rs = rs <or> f_i
+            if emp_a then ls = ls <or> f_i
+          end
+          both = ls <and> rs
+          if both <> 0 then do
+            do bit = 0 to 31
+              if (both <and> (1 <shl> bit)) <> 0 then do
+                _conflict = i; _witness = (w - 1) * 32 + bit
+                leave
+              end
+            end
+            leave
+          end
+        end
+        if _conflict <> 0 then leave
       end
     end
     _valid = 1
@@ -229,10 +348,12 @@ analysis: class
     return _empty[clause]
   first: method = .int
     arg clause = .int, symbol = .int
-    return _first[(clause - 1) * 257 + symbol + 1]
+    if clause < 1 | clause > _n | symbol < 0 | symbol > 256 then return 0
+    return (_first[(clause - 1) * 9 + (symbol <shr> 5) + 1] <and> (1 <shl> (symbol <and> 31))) <> 0
   follow: method = .int
     arg clause = .int, symbol = .int
-    return _follow[(clause - 1) * 257 + symbol + 1]
+    if clause < 1 | clause > _n | symbol < 0 | symbol > 256 then return 0
+    return (_follow[(clause - 1) * 9 + (symbol <shr> 5) + 1] <and> (1 <shl> (symbol <and> 31))) <> 0
   cycle: method = .int
     return _cycle
   conflict: method = .int

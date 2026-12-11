@@ -1,0 +1,39 @@
+/* cREXX License (MIT). Retry checks the snapshot before its trusted GET,
+ * without recapturing it. The handler repairs only the original source.
+ * The old snapshot must fail twice and return 2; forwarding this checked
+ * read to the changed original would instead return 9. */
+.globals=1
+main() .locals=3 .entry=program-default
+  null g0
+  setattrs g0,1
+  setobjtype g0,"typed.retry.parent"
+  linkattr1 r0,g0,1
+  load r0,7
+  unlink r0
+  call1 r2,retry_getter(),g0
+  itos r2
+  say r2
+  ret 0
+
+retry_getter() .locals=4
+  assertinitialized a1
+  load r3,0
+  sigbr failed,"OUT_OF_RANGE"
+  null r0
+  copy r0,a1
+retry:
+  getattrs r1,r0
+  ichkrng 2,1,r1
+  igetattr1 r2,2,r0
+  ret r2
+failed:
+  iadd r3,r3,1
+  beq done,r3,2
+  setattrs g0,2
+  linkattr1 r1,g0,2
+  load r1,9
+  unlink r1
+  sigbr failed,"OUT_OF_RANGE"
+  br retry
+done:
+  ret r3

@@ -4,6 +4,7 @@ import data
 
 out = .string[]
 sorted = .StringTreeMap()
+opcode = ''
 
 address system 'rxas -i' output out
 

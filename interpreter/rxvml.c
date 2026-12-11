@@ -67,7 +67,8 @@ enum {
     RXVML_ADDRESS_BINDING_KIND = 3,
     RXVML_ADDRESS_BINDING_VALUE = 4,
     RXVML_ADDRESS_BINDING_VALUE_OBJECT = 5,
-    RXVML_ADDRESS_BINDING_ATTR_COUNT = 6
+    RXVML_ADDRESS_BINDING_ATTR_COUNT = 6,
+    RXVML_ADDRESS_BINDING_STEM_REF = 6
 };
 
 #include "rxaddress_layout.h"
@@ -657,10 +658,8 @@ static int rxvml_invoke_external_proc(
     ctx->vm.active.rxvml_context = ctx;
     {
         int initialization_rc = ctx->vm.initializer_depth != 0u
-                ? rxvm_ensure_callee_initialized(
-                        &ctx->vm, ctx->vm.current_initializer_module, proc)
-                : rxvm_initialize(&ctx->vm);
-        if (initialization_rc != 0 &&
+                ? 0 : rxvm_initialize(&ctx->vm);
+        if ((ctx->vm.initializer_depth != 0u || initialization_rc != 0) &&
             rxvm_ensure_callee_initialized(&ctx->vm, 0, proc) != 0) {
             ctx->vm.active.rxvml_context = previous_active_context;
             rxvml_value_free((rxvml_value*)call_ret);
@@ -712,6 +711,14 @@ static const char* rxvml_object_type_name(const value* v, size_t* length) {
     if (!v || !v->object_type) return NULL;
     if (length) *length = v->object_type->name_length;
     return v->object_type->name;
+}
+
+static value* rxvml_resolve_optional_ref(value* owned_fallback, value* optional_ref) {
+    if (optional_ref && optional_ref->reference_payload) {
+        value* target = rxvm_reference_cell_target(optional_ref->reference_payload);
+        if (target) return target;
+    }
+    return owned_fallback;
 }
 
 static int rxvml_populate_address_binding_value(value* binding_value, const rxvml_address_binding* binding) {
@@ -1026,7 +1033,7 @@ static int rxvml_address_emit_to_endpoint(
     rxvml_value* args[1];
     int64_t handled = 0;
     int call_rc;
-#ifndef CREXX_VM_SINGLE_THREADED
+#if !defined(CREXX_VM_SINGLE_THREADED) && !defined(CREXX_VM_NO_PROCESS_SPAWN)
     int write_rc;
 #endif
 
@@ -1045,7 +1052,7 @@ static int rxvml_address_emit_to_endpoint(
         endpoint_value->binary_length != 0) {
         /* Transitional compatibility for an already-running host whose
          * request was created before the Level B adapter migration. */
-#ifdef CREXX_VM_SINGLE_THREADED
+#if defined(CREXX_VM_SINGLE_THREADED) || defined(CREXX_VM_NO_PROCESS_SPAWN)
         if (ctx) ctx->last_error =
             "Legacy native ADDRESS redirects are not supported in this build";
         return -1;
@@ -1507,7 +1514,11 @@ static int rxvml_span_binding_snapshot(rxvml_context *ctx, value *source,
     RXVML_SNAPSHOT_LABEL(flags, RXVML_ADDRESS_BINDING_FLAGS);
 #undef RXVML_SNAPSHOT_LABEL
     if (rxvml_span_snapshot(ctx, source->attributes[RXVML_ADDRESS_BINDING_VALUE], &binding->value, used, 0)) return -1;
-    binding->value_object = (rxvml_value *)source->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT];
+    binding->value_object = (rxvml_value *)rxvml_resolve_optional_ref(
+            source->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT],
+            source->num_attributes > RXVML_ADDRESS_BINDING_STEM_REF
+                    ? source->attributes[RXVML_ADDRESS_BINDING_STEM_REF]
+                    : NULL);
     return 0;
 }
 static int rxvml_copy_address_response_spans(value *destination,
@@ -1604,7 +1615,11 @@ static void rxvml_native_address_execute_spans(rxvml_context *ctx,
     request.stdin_endpoint = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_STDIN_ENDPOINT];
     request.stdout_endpoint = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_STDOUT_ENDPOINT];
     request.stderr_endpoint = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_STDERR_ENDPOINT];
-    request.sandbox = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_SANDBOX];
+    request.sandbox = (rxvml_value *)rxvml_resolve_optional_ref(
+            source->attributes[RXVML_ADDRESS_REQUEST_SANDBOX],
+            source->num_attributes > RXVML_ADDRESS_REQUEST_SANDBOX_REF
+                    ? source->attributes[RXVML_ADDRESS_REQUEST_SANDBOX_REF]
+                    : NULL);
     callback_result = entry->callback_spans(ctx, &request, &response, entry->userdata);
     if (callback_result && !response.rc) response.rc = callback_result;
     result = rxvml_copy_address_response_spans(destination, &response);
@@ -1743,7 +1758,11 @@ static void rxvml_native_address_execute(
                 bindings[i].kind = rxvml_value_cstr(binding->attributes[RXVML_ADDRESS_BINDING_KIND]);
                 bindings[i].value = rxvml_value_cstr(binding->attributes[RXVML_ADDRESS_BINDING_VALUE]);
                 if (binding->num_attributes > RXVML_ADDRESS_BINDING_VALUE_OBJECT) {
-                    bindings[i].value_object = (rxvml_value*)binding->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT];
+                    bindings[i].value_object = (rxvml_value*)rxvml_resolve_optional_ref(
+                            binding->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT],
+                            binding->num_attributes > RXVML_ADDRESS_BINDING_STEM_REF
+                                    ? binding->attributes[RXVML_ADDRESS_BINDING_STEM_REF]
+                                    : NULL);
                 }
             }
         }
@@ -1756,7 +1775,11 @@ static void rxvml_native_address_execute(
     request.stderr_endpoint = (rxvml_value*)request_value->attributes[RXVML_ADDRESS_REQUEST_STDERR_ENDPOINT];
     request.binding_count = binding_count;
     request.bindings = bindings;
-    request.sandbox = (rxvml_value*)request_value->attributes[RXVML_ADDRESS_REQUEST_SANDBOX];
+    request.sandbox = (rxvml_value*)rxvml_resolve_optional_ref(
+            request_value->attributes[RXVML_ADDRESS_REQUEST_SANDBOX],
+            request_value->num_attributes > RXVML_ADDRESS_REQUEST_SANDBOX_REF
+                    ? request_value->attributes[RXVML_ADDRESS_REQUEST_SANDBOX_REF]
+                    : NULL);
 
     response.rc = 0;
     response.condition_name = NULL;
@@ -1972,7 +1995,7 @@ rxvml_context* rxvml_create(const char* location, unsigned flags) {
     static const char rxvml_address_plugin_id[] = "rxvml-address-bridge";
 
     /* Initialize mandatory plugins */
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
 
     ctx = malloc(sizeof(rxvml_context));
     if (!ctx) return NULL;
@@ -2282,6 +2305,7 @@ int rxvml_call_procedure_descriptor(
 
 static proc_runtime* rxvml_find_last_module_procedure(rxvm_context* vm, const char* name) {
     size_t mod_index;
+    proc_runtime *fallback = NULL;
 
     if (!vm || !name) return NULL;
     for (mod_index = vm->num_modules; mod_index > 0; mod_index--) {
@@ -2290,12 +2314,15 @@ static proc_runtime* rxvml_find_last_module_procedure(rxvm_context* vm, const ch
         while (i != -1) {
             proc_constant* definition = (proc_constant*)(mod->segment.const_pool + i);
             if (definition->base.type == PROC_CONST && strcmp(definition->name, name) == 0) {
-                return rxvm_get_module_runtime_procedure(mod, (size_t)i);
+                proc_runtime *candidate = rxvm_get_module_runtime_procedure(
+                        mod, (size_t)i);
+                if (!fallback) fallback = candidate;
+                break;
             }
             i = definition->next;
         }
     }
-    return NULL;
+    return fallback;
 }
 
 static int rxvml_run_internal(
@@ -2318,6 +2345,19 @@ static int rxvml_run_internal(
     if (!ctx || argc < 0) return -1;
     if (argc > 0 && !argv) {
         ctx->last_error = "Missing rxvml run argument vector";
+        return -1;
+    }
+    if (ctx->vm.worker.execution_depth != 0u) {
+        ctx->last_error = "Reentrant program entry requires an isolated entry API";
+        return -1;
+    }
+    if (ctx->vm.num_modules > 0 && rxvm_link(&ctx->vm) != 0) {
+        ctx->last_error = "Cannot link program entry";
+        return -1;
+    }
+    main_proc = rxvml_find_last_module_procedure(&ctx->vm, "main");
+    if (!main_proc) {
+        ctx->last_error = "Program main procedure not found";
         return -1;
     }
 
@@ -2352,17 +2392,10 @@ static int rxvml_run_internal(
         rxvml_value_free(arg_value);
     }
 
-    if (ctx->vm.num_modules > 0) {
-        rxvm_link(&ctx->vm);
-    }
-    main_proc = rxvml_find_last_module_procedure(&ctx->vm, "main");
-    if (!main_proc) {
-        ctx->last_error = "Program main procedure not found";
-        goto cleanup;
-    }
-
     arg_values[0] = arg_array;
-    if (rxvml_invoke_external_proc(ctx, main_proc, NULL, 1, arg_values, "rxvml_run", &result, &run_status) != 0) {
+    rc = rxvml_invoke_external_proc(ctx, main_proc, NULL, 1, arg_values,
+                                   "rxvml_run", &result, &run_status);
+    if (rc != 0) {
         goto cleanup;
     }
 

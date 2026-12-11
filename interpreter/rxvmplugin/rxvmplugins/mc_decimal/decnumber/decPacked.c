@@ -26,7 +26,7 @@
 /* formats are provided by the decimal32 through decimal128 modules.  */
 /* ------------------------------------------------------------------ */
 
-#include "../../../../../Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk/usr/include/string.h"           // for NULL
+#include <string.h>           // for NULL
 #include "decNumber.h"        // base number library
 #include "decPacked.h"        // packed decimal
 #include "decNumberLocal.h"   // decNumber local types, etc.

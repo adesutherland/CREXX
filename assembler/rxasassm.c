@@ -538,6 +538,31 @@ static size_t unescape_string(char *to, char* from) {
     return d - to;
 }
 
+/* CHAR is one decoded byte, using the same escapes as STRING. The scanner
+ * supplies one scalar or escaped scalar, so this bounded wrapper needs no
+ * allocation and does not introduce another escape parser. */
+int rxas_decode_char_literal(Assembler_Context *context, Assembler_Token *token,
+                             unsigned char *value) {
+    char raw[6], decoded[6];
+    size_t size;
+    if (!token || !token->token_source || !value) return 0;
+    if (token->length < 3 || (size_t)token->length - 2u >= sizeof(raw) ||
+        token->token_source[0] != '\'' ||
+        token->token_source[token->length - 1] != '\'') {
+        rxaserat(context, token, "CHAR literal must decode to one byte");
+        return 0;
+    }
+    size = (size_t)token->length - 2u;
+    memcpy(raw, token->token_source + 1, size);
+    raw[size] = 0;
+    if (unescape_string(decoded, raw) != 1u) {
+        rxaserat(context, token, "CHAR literal must decode to one byte");
+        return 0;
+    }
+    *value = (unsigned char)decoded[0];
+    return 1;
+}
+
 /* Reserves space in the constant pool for an entry and returns its index;
  * the caller can then populate the entry.
  * NOTE - THIS CALL MIGHT MOVE THE CONSTANT POOL - CHANGING ENTRY ADDRESSES (USE OFFSETS!)
@@ -794,6 +819,19 @@ static uint8_t trace_code_from_token(Assembler_Context *context, Assembler_Token
         return empty_value;
     }
     return (uint8_t) value[0];
+}
+
+/* Source K used allocation-dependent native pool offsets. Persisted binary
+ * metadata remains readable; both source queue paths reject the retired form. */
+int rxas_trace_source_allowed(Assembler_Context *context, Assembler_Token *value_source) {
+    const char *value = value_source
+            ? (const char *)value_source->token_value.string : NULL;
+    if (value && value[0] == RXBIN_TRACE_VALUE_CONSTANT && !value[1]) {
+        rxaserat(context, value_source,
+                 "K source retired; materialize register/use R");
+        return 0;
+    }
+    return 1;
 }
 
 static size_t trace_ref_from_token(Assembler_Token *token) {
@@ -1979,8 +2017,22 @@ void rxasconst(Assembler_Context *context, Assembler_Token *nameToken, Assembler
         if (pool_index == SIZE_MAX) return;
         operand_type = OP_STRING;
     }
+    else if (strcmp(kind, "task") == 0) {
+        char hex_buf[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u];
+        Assembler_Token *hex_tok;
+        if (valueToken->token_type != STRING ||
+            ((const char *)valueToken->token_value.string)[0] == '\0') {
+            rxaserat(context, valueToken, "task constant alias requires a non-empty callable symbol string");
+            return;
+        }
+        rx_graph_task_placeholder_hex((const char *)valueToken->token_value.string, hex_buf);
+        hex_tok = rxas_tstr(context, valueToken, hex_buf);
+        hex_tok->token_type = HEX;
+        pool_index = add_binary_to_pool(context, (char *)hex_tok->token_value.string);
+        operand_type = OP_BINARY;
+    }
     else {
-        rxaserat(context, kindToken, "constant alias kind must be binary or string");
+        rxaserat(context, kindToken, "constant alias kind must be binary, string or task");
         return;
     }
 
@@ -2011,7 +2063,7 @@ static size_t add_func_to_pool(Assembler_Context *context, Assembler_Token* toke
     else {
         /* No - Create entry in the tree */
         proc_constant *centry;
-        ref_header = malloc(sizeof(struct backpatching));
+        ref_header = calloc(1u, sizeof(struct backpatching));
         if (!ref_header) {
             RXAS_PANIC_OOM(context, "malloc rxas procedure backpatch header",
                            sizeof(struct backpatching), 0);
@@ -2125,7 +2177,7 @@ static void gen_operand(Assembler_Context *context, Assembler_Token *operandToke
             }
             else {
                 /* No - Create entry in the tree */
-                ref_header = malloc(sizeof(struct backpatching));
+                ref_header = calloc(1u, sizeof(struct backpatching));
                 if (!ref_header) {
                     RXAS_PANIC_OOM(context, "malloc rxas label backpatch header",
                                    sizeof(struct backpatching), 0);
@@ -2433,7 +2485,9 @@ void rxasgenv(Assembler_Context *context, Assembler_Token *instrToken,
             return;
         }
         gen_instr(context, inst->opcode, (int)operandCount);
-        for (i = 0; i < operandCount; i++) gen_operand(context, operandTokens[i]);
+        for (i = 0; i < operandCount; i++) {
+            gen_operand(context, operandTokens[i]);
+        }
     }
     free(operandTypes);
 }
@@ -2458,7 +2512,7 @@ static size_t define_proc(Assembler_Context *context, Assembler_Token *funcToken
     }
     else {
         /* No - Create entry in the tree */
-        ref_header = malloc(sizeof(struct backpatching));
+        ref_header = calloc(1u, sizeof(struct backpatching));
         if (!ref_header) {
             RXAS_PANIC_OOM(context, "malloc rxas defined procedure backpatch header",
                            sizeof(struct backpatching), 0);
@@ -2544,7 +2598,7 @@ void rxaslabl(Assembler_Context *context, Assembler_Token *labelToken) {
     }
     else {
         /* No - Create entry in the tree */
-        ref_header = malloc(sizeof(struct backpatching));
+        ref_header = calloc(1u, sizeof(struct backpatching));
         if (!ref_header) {
             RXAS_PANIC_OOM(context, "malloc rxas defined label backpatch header",
                            sizeof(struct backpatching), 0);
@@ -2723,11 +2777,13 @@ void rxasmete(Assembler_Context *context, Assembler_Token *kind, Assembler_Token
               Assembler_Token *value_source, Assembler_Token *value_type, Assembler_Token *register_type,
               Assembler_Token *value_ref, Assembler_Token *source_step, Assembler_Token *clause,
               Assembler_Token *flags, Assembler_Token *symbol, Assembler_Token *resolved_name) {
-    size_t entry = add_meta_entry(context, sizeof(meta_trace_event_constant), META_TRACE_EVENT);
-    size_t symbol_entry = add_optional_string_to_pool(context, symbol);
-    size_t resolved_name_entry = add_optional_string_to_pool(context, resolved_name);
+    size_t entry, symbol_entry, resolved_name_entry;
     meta_trace_event_constant *meta;
 
+    if (!rxas_trace_source_allowed(context, value_source)) return;
+    entry = add_meta_entry(context, sizeof(meta_trace_event_constant), META_TRACE_EVENT);
+    symbol_entry = add_optional_string_to_pool(context, symbol);
+    resolved_name_entry = add_optional_string_to_pool(context, resolved_name);
     meta = (meta_trace_event_constant*)(context->binary.const_pool + entry);
     meta->kind = trace_code_from_token(context, kind, 0);
     meta->mode_mask = trace_u32_from_token(mode_mask);
@@ -2917,8 +2973,8 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         const unsigned char *p;
         size_t s_artifact;
 
-        if (payload->token_type != STRING) {
-            rxaserat(context, payload, "Autoload metadata requires a string RXBIN artifact stem");
+        if (!payload || payload->token_type != STRING) {
+            rxaserat(context, payload ? payload : option, "Autoload metadata requires a string RXBIN artifact stem");
             return;
         }
         p = (const unsigned char *)payload->token_value.string;
@@ -2954,8 +3010,8 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         const unsigned char *p;
         size_t s_provider;
 
-        if (payload->token_type != STRING) {
-            rxaserat(context, payload, "Provider metadata requires a string provider ID");
+        if (!payload || payload->token_type != STRING) {
+            rxaserat(context, payload ? payload : option, "Provider metadata requires a string provider ID");
             return;
         }
         p = (const unsigned char *)payload->token_value.string;
@@ -2992,17 +3048,26 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         meta_task_target_constant *target;
         size_t binding;
 
-        if (payload->token_type != HEX) {
-            rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
-            return;
+        if (!payload) {
+            char hex_buf[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u];
+            Assembler_Token *hex_tok;
+            rx_graph_task_placeholder_hex((const char *)symbol->token_value.string, hex_buf);
+            hex_tok = rxas_tstr(context, symbol, hex_buf);
+            hex_tok->token_type = HEX;
+            binding = add_binary_to_pool(context, (char *)hex_tok->token_value.string);
+        } else {
+            if (payload->token_type != HEX) {
+                rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
+                return;
+            }
+            if (strlen((const char *)payload->token_value.string) !=
+                2u + RX_GRAPH_TASK_BINDING_SIZE * 2u) {
+                rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
+                return;
+            }
+            binding = add_binary_to_pool(
+                    context, (char *)payload->token_value.string);
         }
-        if (strlen((const char *)payload->token_value.string) !=
-            2u + RX_GRAPH_TASK_BINDING_SIZE * 2u) {
-            rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
-            return;
-        }
-        binding = add_binary_to_pool(
-                context, (char *)payload->token_value.string);
         entry = add_meta_entry(
                 context, sizeof(meta_task_target_constant), META_TASK_TARGET);
         s_sym = add_string_to_pool(
@@ -3018,8 +3083,8 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         rxaserat(context, option, "Expecting .autoload, .inline, .provider[.required|.optional] or .task1/.task2/.task3 metadata option");
         return;
     }
-    if (payload->token_type != STRING) {
-        rxaserat(context, payload, "Inline metadata requires a string payload");
+    if (!payload || payload->token_type != STRING) {
+        rxaserat(context, payload ? payload : option, "Inline metadata requires a string payload");
         return;
     }
 

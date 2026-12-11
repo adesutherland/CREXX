@@ -34,6 +34,144 @@ budgets, not a combined memory/CPU cap. These are protection limits,
 not throughput promises. Exhaustion fails the request and exposes no partial
 successful output. Register budgets below 16 are invalid.
 
+This `optimise` argument does not select the target cleanup service's
+`engine='current'|'ssa'`. Compiler requests call the shared IR optimizer and
+their language selector; the selector uses checked target records and register
+assignment. It does not invoke either target cleanup producer. Assembler
+optimization is a further, separately controlled stage.
+
+The implemented [compiler-prepared inlining contract](../../../../langtools/doc/rxas-design.md#prepare-a-compiler-owned-inline-body)
+provides a consumer of the existing static G procedure profile, qualified for
+the selected local checks. Compiler-owned resolved site and
+formal/presence/result maps feed generic IR cloning; language operation names do
+not become generic L policy. Normal callables remain independently usable. LP1
+prepared RXAS bodies carry compiler-owned normalization and use a distinct tag in
+the optional `META_INLINE` envelope, separate from native RXC's I4–I7 AST forms.
+The linker validates and remaps the declared splice ABI; it does not discover
+source-language semantics or re-prove instruction bodies. Native B stays the
+build seed, and Classic C activation/pool/dynamic calls stay on their present
+ordinary-call path. No new G language coverage or B compiler is selected.
+
+The G service runs ordinary semantic optimization before selecting one original
+generation of exact local static calls through shared `llirinline`; direct
+recursive sites remain calls and cloned inner calls are not recursively revisited.
+The returned graph is emitted without another reconstruction that would stale its
+clone coordinates. Its caller/callee origins and disjoint physical instruction
+segments produce existing diagnostic inline frames/maps. Normal procedures remain.
+
+The same selector also emits private `llpN` prepared carriers from this IR. G
+supplies its fixed numeric snapshot and current stable scalar/no-policy/no-reference
+profile to shared `llrxasinline`; the latter owns LP1 and the common numeric and
+return mechanics. Selected-body catalogue context inventory excludes the normal
+unconditional NUMSCI. Integer-only carriers therefore have no numeric scaffold;
+context-sensitive carriers save before changing fields and restore normal/cold
+departures. Optional arguments retain original presence bit 256 in `a1..aN`,
+defaults stay provider-owned, and formal values retain required COPY ingress.
+No binding proxies or blanket scalar cleanup are synthesized. The existing G
+profile still excludes exposed/reference arguments and varargs.
+
+The shared IR consumes G's existing logical scalar codec/calling contract.
+Argument reads, private-slot forwarding and returns transport immutable typed
+values; they do not describe the ancillary components of a whole RXAS register.
+This is the same value abstraction used by the existing ordinary IR optimizer.
+The G adapter may therefore bind immutable supplied/returned values directly,
+while mutation remains in fresh private slots and original presence stays
+independent. This is not a target-level assertion that scalar VM storage has no
+payload. Native LP1 splicing retains actual selected COPY operations and their
+published hooks; arbitrary raw-register/native-sidecar interoperability is not
+newly qualified by this research increment.
+
+The G selector carries this distinction into its instructions. Private typed
+slot LOAD/STORE, `fromtruth`, unary positive and conversion staging use `ICOPY`
+for integers/Booleans, `SCOPY` for text, `FCOPY` for float64 and `DCOPY` for
+decimal. These transports copy the component described by the exact verified
+IR type. Text retains its bytes and Unicode metrics/certificates; its lookup
+cache is VM-private, and no integer cursor belongs to a G text value. Float
+transport performs no arithmetic or formatting, preserving signed zero.
+Decimal transport copies its payload or absence without numeric-context reads,
+rounding or signalling. Conversion staging writes a fresh private result before
+the existing conversion instruction; it never rewrites a borrowed argument.
+Formal/optional supplied ingress, outgoing argument capture, LP1 result COPY
+and physical RET retain their whole-value ABI operations and published effects.
+Dead setup, control simplification and register assignment remain shared target
+service responsibilities; the selector adds no private analysis or allocator.
+
+After shared slot forwarding, the G selector uses the exact shared graph's
+`slotreads(slot)` count to omit storage and stores for private slots with no
+remaining reads. It still evaluates every input producer and its effects. This
+is a selection omission, with no graph reconstruction, scalar solve or new
+dead-store framework. Loaded slots remain, and current G has no slot address,
+escape or local-variable TRACE binding that could observe an omitted store.
+Normal function numeric entry is separate from per-expansion cost.
+
+Before assigning cells, the common G selector uses the exact shared IR
+definition/use index to select supported single-use integer constants as
+immediate operands. The existing constant codec still validates/formats them,
+and the RXAS catalogue must admit the resulting operand signature. Multiuse,
+unsupported and cross-inline-frame constants keep their register definition.
+A total integer comparison whose sole adjacent same-block use is the branch,
+optionally through one single-use truth operation, can select a direct branch
+through the catalogue's comparison/branch mapping. Matching inline-frame
+ownership and source anchors are retained; true fallthrough selects the inverse
+branch. Other comparison families and reused/cross-region Boolean values keep
+ordinary materialization. Omitted producers receive no cell, so this construction
+does not remove or weaken the allocator's required scalar-reuse resets. The
+same plan feeds ordinary, local-inline and LP1 emission/context inventory, under
+the existing target-work allowance. Calls, whole-value ABI transport, optional
+presence and failure/result behavior remain separately selected.
+
+Selected local normal Debug/rxbvm qualification covers immediate-left operand
+normalization/inversion, reused Boolean/literal retention and a genuine counted
+call-window register refusal, alongside the existing G/LP1, allocator, metadata
+and native prepared-link controls. Generated and independently authored hand
+witnesses agree. The matched profiling-off Release stream comparison confirms
+useful instruction/frame and runtime reductions for that synthetic consumer.
+This is finite G construction research qualification; broader compiler,
+platform, installation and release acceptance remain separate.
+
+The maintained [stream caller](../tests/inlining/stream-caller-g.crexx),
+[provider](../tests/inlining/stream-provider-g.crexx) and
+[independent direct RXAS target](../tests/inlining/stream-hand.rxas) supply a
+focused synthetic hot cross-module comparison. A cold native-B
+[input bridge](../tests/inlining/stream-input-b.crexx) reads
+`CREXX_PREPARED_RECORDS` (1..100000000) and `CREXX_PREPARED_SEED` (0..65535);
+missing, nondigit and out-of-range input exits with status 2. The G caller owns
+the repeated loop, and the G provider updates its 16-bit state for each cyclic
+byte. Final state and cumulative state checksum are the only output. Count 3
+and seed 7 give `127` and `227` on separate lines. This is neither a
+cryptographic checksum nor an application-throughput claim.
+
+An independent value oracle uses, for completed-record count `k`,
+`q = k div 256`, `r = k mod 256`, then
+`state(k) = (seed + 23*k + 17*(32640*q + r*(r-1)/2)) mod 65536`.
+Summing these states gives the cumulative checksum. The joint byte/state period
+is 131072 records, so an oracle can sum a bounded period/tail rather than repeat
+every timed update. Its full-period sum is 4294901760, independent of seed.
+For an isolated link-expansion comparison, off/on links must consume the same
+ordinary-optimized caller/provider objects and select the hot site's actual
+assembled procedure/ordinal; compiler `-n` disables other IR optimization too
+and is not an isolated cross-module-inlining switch. Retain source/TRACE,
+runtime/configuration inputs and the ordinary provider. Inspect the hand target
+before generated output, and keep retained metadata/cold procedures distinct
+from executed per-record instructions.
+
+The qualified stream comparison demonstrates useful mechanical LP1 expansion,
+with the normal call boundary and provider numeric entry removed. The selected
+common-selector construction removes that consumer's single-use integer
+comparison/truth and literal backing, including its associated reuse resets.
+Outgoing argument capture/count/presence and window cleanup remain, as do the
+carrier's whole-value ingress/result COPY, private stores and a larger caller
+frame than the direct hand target. LP1 itself performs no generic cleanup of
+those producer/assignment costs.
+Shared target cleanup and register assignment own any further proved reduction;
+the G producer and ordinary whole-value ABI retain their semantic obligations.
+Root-only target cleanup also lacks exact foreign-callee effects: a legitimate
+callee may inspect parent storage or continuation addresses, so an unavailable
+provider body retains frame observations. Exact provider-context integration
+remains separate work. The selected common-selector construction reduces only
+its independently proved literal/comparison machinery; it selects no automatic
+COPY/reset removal, new proof machinery or general-inliner restart.
+
 C additionally appends optional `providers:llcbindings.binding[]`,
 `routine_export:string` and `host_export:string` after those eight arguments.
 Bindings select prebuilt Classic activation-packet exports, admitted ordinary
@@ -217,11 +355,15 @@ through its formatting callback. All string/binary literal bytes go through one
 quoting routine: printable safe ASCII is literal; quotes, backslashes, control
 bytes and UTF-8 bytes use exactly two hexadecimal digits after `\x`.
 
-Target import catalogs are read as data, not executed. The initial adapter
-metadata uses existing runtime argument type spellings (`.rexxvalue`,
-`.rexxvariablepool`, `.rexxactivationarguments`) and fully qualified result
-spellings; the selector normalizes only these known argument names before
-checking. Broader module/type alias resolution remains a later ABI increment.
+Target import catalogs are read as data, not executed. The C selector's
+`qualifiedtype` maps an explicit set of established runtime/compiler short type
+names to their complete identities, preserving a leading `reference` qualifier.
+It includes the Classic value, pool, activation, context, host, condition and
+TRACE support types used by this ABI. Both argument and result checks use that
+mapping. Unrelated namespaces sharing a basename are not equivalent, and no
+general module/type alias resolver is implemented. C prepared provider
+signatures retain the complete types projected by `rxcontract`; compiler
+admission still decides which interfaces it can call.
 
 ## Source and errors
 

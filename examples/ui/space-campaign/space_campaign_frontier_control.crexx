@@ -1,0 +1,492 @@
+/* Allowlisted session facade. UI imports this contract, never the trusted owner. */
+options levelg
+namespace space_campaign_frontier_control expose frontier_control
+import rxfnsb
+import rxjson
+import space_campaign_frontier_coordinator
+import space_campaign_frontier_store
+
+/* One complete public call becomes one frame. Explicit exposed host values
+ * avoid a receiver snapshot and a complete-journal serialization per call. */
+frontier_persist_delta: procedure = .int
+  arg expose owner = .frontier_coordinator, expose store = .frontier_journal_store, expose saved_count = .int
+  count = owner.journal_count()
+  if count = saved_count then return 1
+  entries = '['
+  do index = saved_count + 1 to count
+    if index > saved_count + 1 then entries = entries || ','
+    entries = entries || owner.journal_entry(index)
+  end
+  if store.append(store.sequence() + 1, entries || ']') \= 1 then return -1
+  saved_count = count
+  return 1
+
+frontier_maybe_checkpoint: procedure = .int
+  arg expose owner = .frontier_coordinator, expose store = .frontier_journal_store, expose saved_count = .int, expose checkpoint_tick = .int, expose checkpoint_attempt_tick = .int, expose storage_notice = .string
+  if \owner.checkpoint_ready() then return 0
+  current_tick = owner.tick()
+  if current_tick <= checkpoint_attempt_tick then return 0
+  if current_tick \= 1 & current_tick - checkpoint_tick < 2 then return 0
+  checkpoint_attempt_tick = current_tick
+  state = ""; successful = 0
+  do
+    state = owner.checkpoint_state()
+    if state \= "" then do
+      checkpoint = '{"schema":"SC-CHECKPOINT-1","count":' || saved_count || ',"sequence":' || store.sequence() || ',"tick":' || current_tick || ',"init":' || store.init_entry() || ',"anchor":' || store.last_entry() || ',"state":' || state || '}'
+      successful = store.write_checkpoint(checkpoint) = 1
+    end
+  on signal as problem
+    successful = 0
+  end
+  if successful then do
+    checkpoint_tick = current_tick
+    return 1
+  end
+  storage_notice = "Campaign journal saved; checkpoint update failed. Recovery will use its earlier checkpoint and later commands."
+  return -1
+
+frontier_control: class
+  _owner = .frontier_coordinator
+  _store = .frontier_journal_store
+  _durable = .int
+  _ready = .int
+  _restored = .int
+  _saved_count = .int
+  _closed = .int
+  _close_status = .int
+  _storage_notice = .string
+  _checkpoint_tick = .int
+  _checkpoint_attempt_tick = .int
+  _checkpoint_recovered = .int
+  _checkpoint_deferred = .int
+
+  /** The host supplies the path. Empty is reserved for in-memory fixtures. */
+  *: factory
+    arg path = "", variant = 0, contacts = "", scenario = ""
+    rc = .int; restored_ok = .int
+    _durable = 0; _ready = 0; _restored = 0; _saved_count = 0
+    _closed = 0; _close_status = 1; _storage_notice = "In-memory campaign fixture."
+    _checkpoint_tick = 0; _checkpoint_attempt_tick = 0; _checkpoint_recovered = 0; _checkpoint_deferred = 0
+    if path = "" then do
+      _owner = .frontier_coordinator(variant, contacts, scenario)
+      _ready = 1
+      return
+    end
+    _durable = 1
+    _store = .frontier_journal_store(path)
+    if \_store.held() then do
+      _storage_notice = "Campaign storage could not be opened: " || left(_store.error(), 240)
+      return
+    end
+    /* A damaged optional checkpoint falls back to the complete journal. Its
+     * scratch file is never consulted. Parse the large private value once. */
+    checkpoint = _store.read_checkpoint()
+    checkpoint_count = 0; checkpoint_sequence = 0; checkpoint_tick = 0
+    checkpoint_init = ""; checkpoint_anchor = ""; checkpoint_state = ""
+    if checkpoint \= "" then do
+      document = .jsondocument(checkpoint)
+      if document.valid() then do
+        root = document.root()
+        count_node = document.member(root, "count")
+        sequence_node = document.member(root, "sequence")
+        tick_node = document.member(root, "tick")
+        init_node = document.member(root, "init")
+        anchor_node = document.member(root, "anchor")
+        state_node = document.member(root, "state")
+        if document.node_type(root) = "object" & document.node_get(document.member(root, "schema")) = "SC-CHECKPOINT-1" & document.node_type(count_node) = "number" & document.node_type(sequence_node) = "number" & document.node_type(tick_node) = "number" & document.node_type(init_node) = "object" & document.node_type(anchor_node) = "object" & document.node_type(state_node) = "object" then do
+          count_text = document.node_get(count_node); sequence_text = document.node_get(sequence_node); tick_text = document.node_get(tick_node)
+          if length(count_text) <= 6 & length(sequence_text) <= 6 & length(tick_text) <= 6 & datatype(count_text, "W") & datatype(sequence_text, "W") & datatype(tick_text, "W") then do
+            checkpoint_count = count_text as .int; checkpoint_sequence = sequence_text as .int; checkpoint_tick = tick_text as .int
+            if checkpoint_count < 1 | checkpoint_sequence < 1 | checkpoint_tick < 1 then checkpoint_count = 0
+            else do
+              checkpoint_init = document.node_get(init_node)
+              checkpoint_anchor = document.node_get(anchor_node)
+              checkpoint_state = document.node_get(state_node)
+            end
+          end
+        end
+      end
+    end
+    loaded_after_count = checkpoint_count
+    loaded = _store.load(loaded_after_count)
+    if jsonget(loaded, "status") = "error" & loaded_after_count > 0 then do
+      rc = _store.close()
+      _store = .frontier_journal_store(path)
+      if \_store.held() then do
+        _storage_notice = "Campaign recovery could not reopen the complete journal."
+        return
+      end
+      checkpoint_count = 0; loaded_after_count = 0
+      loaded = _store.load()
+    end
+    if jsonget(loaded, "status") = "torn" then do
+      if _store.repair() \= 1 then do
+        _storage_notice = "Campaign recovery could not repair the incomplete final write: " || left(_store.error(), 240)
+        return
+      end
+    end
+    else if jsonget(loaded, "status") \= "ready" then do
+      _storage_notice = "Campaign recovery refused the save: " || left(jsonget(loaded, "message"), 240)
+      return
+    end
+    /* A checkpoint must name the exact journal boundary that follows it. */
+    if checkpoint_count > 0 & (_store.anchor_entry() \= checkpoint_anchor | _store.anchor_sequence() \= checkpoint_sequence | _store.init_entry() \= checkpoint_init) then checkpoint_count = 0
+    if checkpoint_count > 0 then do
+      restored_ok = 0
+      do
+        _owner = restore_checkpoint_coordinator(checkpoint_state, checkpoint_init, checkpoint_count, jsonget(loaded, "record"))
+        restored_ok = 1
+      on signal as problem
+        restored_ok = 0
+        if getenv("SPACE_CAMPAIGN_DEBUG") = "1" then rc = lineout("stderr", "SC-CHECKPOINT-RESTORE: " || problem.name() || " " || left(problem.message(), 240))
+      end
+      if \restored_ok then checkpoint_count = 0
+    end
+    if checkpoint_count = 0 & loaded_after_count > 0 then do
+      rc = _store.close()
+      _store = .frontier_journal_store(path)
+      if \_store.held() then do
+        _storage_notice = "Campaign recovery could not reopen the complete journal."
+        return
+      end
+      loaded = _store.load()
+      if jsonget(loaded, "status") \= "ready" then do
+        _storage_notice = "Campaign recovery refused the complete journal: " || left(_store.error(), 240)
+        return
+      end
+    end
+    _saved_count = _store.count()
+    if jsontype(loaded, "record") = "null" then _owner = .frontier_coordinator(variant, contacts, scenario)
+    else if checkpoint_count = 0 then do
+      restored_ok = 0; recovery_problem = ""
+      do
+        _owner = restore_frontier_coordinator(jsonget(loaded, "record"))
+        restored_ok = 1
+      on signal as problem
+        restored_ok = 0
+        recovery_problem = left(problem.name() || " " || problem.message(), 240)
+      end
+      if \restored_ok then do
+        _storage_notice = "Campaign recovery refused an inconsistent journal. The save was preserved. " || recovery_problem
+        return
+      end
+      _restored = 1
+      rc = _owner.retry_after_restart()
+      rc = _owner.activate_policy_v3()
+      rc = _owner.activate_policy_v4()
+      rc = _owner.activate_policy_v5()
+      rc = _owner.activate_policy_v6()
+      rc = _owner.activate_policy_v7()
+      rc = _owner.activate_policy_v8()
+      rc = _owner.activate_policy_v9()
+      rc = _owner.activate_policy_v10()
+      rc = _owner.activate_policy_v11()
+      rc = _owner.activate_policy_v12()
+      rc = _owner.activate_policy_v13()
+    end
+    else do
+      _restored = 1
+      _checkpoint_recovered = 1
+      _checkpoint_tick = checkpoint_tick
+      _checkpoint_attempt_tick = checkpoint_tick
+      rc = _owner.retry_after_restart()
+      rc = _owner.activate_policy_v3()
+      rc = _owner.activate_policy_v4()
+      rc = _owner.activate_policy_v5()
+      rc = _owner.activate_policy_v6()
+      rc = _owner.activate_policy_v7()
+      rc = _owner.activate_policy_v8()
+      rc = _owner.activate_policy_v9()
+      rc = _owner.activate_policy_v10()
+      rc = _owner.activate_policy_v11()
+      rc = _owner.activate_policy_v12()
+      rc = _owner.activate_policy_v13()
+    end
+    if frontier_persist_delta(_owner, _store, _saved_count) \= 1 then do
+      _storage_notice = "Campaign save failed. Close and reopen before continuing: " || left(_store.error(), 240)
+      return
+    end
+    rc = frontier_maybe_checkpoint(_owner, _store, _saved_count, _checkpoint_tick, _checkpoint_attempt_tick, _storage_notice)
+    _ready = 1
+    if rc >= 0 then do
+      _storage_notice = "Campaign saved."
+      if _restored then _storage_notice = "Saved campaign restored; time is paused. Continue unfinished work explicitly."
+    end
+    return
+
+  ready: method = .int
+    return _ready & \_closed
+  restored: method = .int
+    return _restored
+  checkpoint_recovered: method = .int
+    return _checkpoint_recovered
+  defer_checkpoints: method = .void
+    _checkpoint_deferred = 1
+    return
+  storage_held: method = .int
+    if \_durable | _closed then return 0
+    return _store.held()
+  storage_notice: method = .string
+    return _storage_notice
+  recovery_status: method = .string
+    if \_ready | _closed then return '{"staff":0,"officers":0}'
+    return _owner.recovery_status()
+
+  /** Checkpoint failure affects startup speed, never the durable command or
+   * the player's clock. Try again after a later completed turn. */
+  maybe_checkpoint: method = .int
+    if \_durable then return 0
+    return frontier_maybe_checkpoint(_owner, _store, _saved_count, _checkpoint_tick, _checkpoint_attempt_tick, _storage_notice)
+
+  /* A failed write poisons this control. No result, effect or subsequent
+   * projection may expose the already-mutated but uncommitted owner. */
+  save_changes: method = .int
+    arg publish = 1
+    if \_ready | _closed then return -1
+    if publish then call _owner.publish_client_events()
+    if \_durable then return 1
+    _ready = 0
+    if frontier_persist_delta(_owner, _store, _saved_count) \= 1 then do
+      _storage_notice = "Campaign save failed. Close and reopen before continuing: " || left(_store.error(), 240)
+      return -1
+    end
+    _ready = 1
+    if \_checkpoint_deferred then checkpoint_rc = maybe_checkpoint()
+    return 1
+
+  close: method = .int
+    if _closed then return _close_status
+    _ready = 0; _closed = 1
+    if _durable then do
+      _close_status = _store.close()
+      if _close_status \= 1 then _storage_notice = "Campaign storage close failed; reopen and recover before continuing."
+    end
+    return _close_status
+
+  retry_staff: method = .string
+    if \_ready | _closed then return ""
+    result = _owner.retry_staff_after_restart()
+    if save_changes() \= 1 then return ""
+    return result
+
+  human_briefing: method = .string
+    if \_ready | _closed then return '{}'
+    return _owner.human_briefing()
+  tick: method = .int
+    if \_ready | _closed then return 0
+    return _owner.tick()
+  outcome: method = .string
+    if \_ready | _closed then return ''
+    return _owner.outcome()
+  resolving: method = .int
+    if \_ready | _closed then return 0
+    return _owner.resolving()
+  notice: method = .string
+    if \_ready | _closed then return _storage_notice
+    return _owner.notice()
+  system_name: method = .string
+    arg system = .int
+    if \_ready | _closed then return ''
+    return _owner.system_name(system)
+  dispatch_order: method = .int
+    arg squad = .int, mission = .string, destination = .int, reason = .string
+    if \_ready | _closed then return -1
+    result = _owner.approve_legacy(squad, mission, destination, reason)
+    if save_changes() \= 1 then return -1
+    return result
+  staff_request: method = .string
+    arg instruction = .string, reply_to = 0, revise_id = 0, revise_revision = 0
+    if \_ready | _closed then return ''
+    result = _owner.staff_request(instruction, reply_to, revise_id, revise_revision)
+    if save_changes() \= 1 then return ''
+    return result
+  proposal: method = .string
+    arg id = .int, revision = .int
+    if \_ready | _closed then return ''
+    return _owner.proposal(id, revision)
+  current_proposal: method = .string
+    if \_ready | _closed then return ''
+    return _owner.current_proposal()
+  conversation_page: method = .string
+    arg before = .int, limit = .int
+    if \_ready | _closed then return ''
+    return _owner.conversation_page(before, limit)
+  conversation_entry: method = .string
+    arg id = .int
+    if \_ready | _closed then return ''
+    return _owner.conversation_entry(id)
+  conversation_source: method = .string
+    arg entry = .int, source = .int
+    if \_ready | _closed then return ''
+    return _owner.conversation_source(entry, source)
+  human_reports_page: method = .string
+    arg before = .int, limit = .int
+    if \_ready | _closed then return ''
+    return _owner.human_reports_page(before, limit)
+  human_report: method = .string
+    arg id = .int
+    if \_ready | _closed then return ''
+    return _owner.human_report(id)
+  human_report_history: method = .string
+    arg id = .int, before = 0, limit = 8
+    if \_ready | _closed then return ''
+    return _owner.human_report_history(id, before, limit)
+  human_expectation: method = .string
+    arg id = .int, revision = .int
+    if \_ready | _closed then return ''
+    return _owner.human_expectation(id, revision)
+  human_alert: method = .string
+    arg id = .int, revision = .int
+    if \_ready | _closed then return ''
+    return _owner.human_alert(id, revision)
+  human_reports_handle: method = .int
+    arg actions = .string
+    if \_ready | _closed then return -1
+    result = _owner.human_reports_handle(actions)
+    if save_changes() \= 1 then return -1
+    return result
+  expectations_page: method = .string
+    arg before = .int, limit = .int
+    if \_ready | _closed then return ''
+    return _owner.expectations_page(before, limit)
+  alerts: method = .string
+    arg before = .int, limit = .int
+    if \_ready | _closed then return ''
+    return _owner.alerts(before, limit)
+  acknowledge_alert: method = .int
+    arg id = .int, revision = .int
+    if \_ready | _closed then return -1
+    result = _owner.acknowledge_alert(id, revision)
+    if save_changes() \= 1 then return -1
+    return result
+  pause_required: method = .int
+    if \_ready | _closed then return 0
+    return _owner.pause_required()
+  resume_after_alerts: method = .int
+    if \_ready | _closed then return -1
+    result = _owner.resume_after_alerts()
+    if save_changes() \= 1 then return -1
+    return result
+  approve_proposal: method = .int
+    arg id = .int, revision = .int
+    if \_ready | _closed then return -1
+    result = _owner.approve_proposal(id, revision)
+    if save_changes() \= 1 then return -1
+    return result
+  discard_proposal: method = .int
+    arg id = .int, revision = .int
+    if \_ready | _closed then return -1
+    result = _owner.discard_proposal(id, revision)
+    if save_changes() \= 1 then return -1
+    return result
+  invalidate_staff: method = .int
+    arg id = .int, revision = .int
+    if \_ready | _closed then return -1
+    result = _owner.invalidate_staff(id, revision)
+    if save_changes() \= 1 then return -1
+    return result
+  accept_staff: method = .string
+    arg ticket = .int, attempt = .int, reply = .string
+    if \_ready | _closed then return ''
+    result = _owner.accept_staff(ticket, attempt, reply)
+    if save_changes() \= 1 then return ''
+    return result
+  fail_staff: method = .int
+    arg ticket = .int, attempt = .int
+    if \_ready | _closed then return -1
+    result = _owner.fail_staff(ticket, attempt)
+    if save_changes() \= 1 then return -1
+    return result
+  human_history_page: method = .string
+    arg stream = .string, subject = .string, before = .int, limit = .int, query_text = .string
+    if \_ready | _closed then return ''
+    result = _owner.human_history_page(stream, subject, before, limit, query_text)
+    if save_changes() \= 1 then return ''
+    return result
+  human_history_entry: method = .string
+    arg stream = .string, subject = .string, id = .int
+    if \_ready | _closed then return ''
+    result = _owner.human_history_entry(stream, subject, id)
+    if save_changes() \= 1 then return ''
+    return result
+  human_history_refresh: method = .int
+    if \_ready | _closed then return -1
+    result = _owner.human_history_refresh()
+    if save_changes() \= 1 then return -1
+    return result
+  begin_turn: method = .int
+    if \_ready | _closed then return -1
+    result = _owner.begin_turn()
+    if save_changes() \= 1 then return -1
+    return result
+  next_request: method = .string
+    if \_ready | _closed then return ''
+    result = _owner.next_request()
+    /* Request/attempt bookkeeping is private to the server until a role
+     * decision commits. Persist it without rebuilding both side views. */
+    if save_changes(0) \= 1 then return ''
+    return result
+  accept_response: method = .int
+    arg ticket = .int, attempt = .int, reply = .string
+    if \_ready | _closed then return -1
+    result = _owner.accept_response(ticket, attempt, reply)
+    if save_changes() \= 1 then return -1
+    return result
+  fail_request: method = .int
+    arg ticket = .int, attempt = .int
+    if \_ready | _closed then return -1
+    result = _owner.fail_request(ticket, attempt)
+    if save_changes(0) \= 1 then return -1
+    return result
+
+  /* Private server facade. Authentication and side binding happen in service. */
+  configure_client_mode: method = .int
+    arg mode = .string, deadline_ms = 120000
+    if \_ready | _closed then return -1
+    result = _owner.configure_client_mode(mode, deadline_ms)
+    if save_changes() \= 1 then return -1
+    return result
+  client_read: method = .string
+    arg side = .int, kind = .string, payload = .string
+    if \_ready | _closed then return '{"error":"Campaign storage held."}'
+    result = _owner.client_read(side, kind, payload)
+    /* History reads journal an authorised lookup. Other side reads only
+     * observe the projection already published by the preceding mutation;
+     * polling must not rebuild both sides and write the save each time. */
+    if kind = "history.page" then do
+      if save_changes() \= 1 then return '{"error":"Campaign storage held."}'
+    end
+    return result
+  client_command: method = .string
+    arg side = .int, id = .string, kind = .string, payload = .string
+    if \_ready | _closed then return '{"error":"Campaign storage held."}'
+    result = _owner.client_command(side, id, kind, payload)
+    if save_changes() \= 1 then return '{"error":"Campaign storage held."}'
+    return result
+  server_should_start: method = .int
+    if \_ready | _closed then return 0
+    return _owner.server_should_start()
+  server_debug_events: method = .string
+    arg after_id = .int
+    if \_ready | _closed then return '{"cursor":0,"events":[]}'
+    return _owner.server_debug_events(after_id)
+  server_decision_feedback: method = .string
+    arg ticket = .int
+    if \_ready | _closed then return ""
+    return _owner.decision_feedback(ticket)
+  server_advance: method = .int
+    if \_ready | _closed then return -1
+    result = _owner.server_advance()
+    if save_changes() \= 1 then return -1
+    return result
+  fallback_decision: method = .int
+    arg ticket = .int, attempt = .int, reason = .string
+    if \_ready | _closed then return -1
+    result = _owner.fallback_decision(ticket, attempt, reason)
+    if save_changes() \= 1 then return -1
+    return result
+  server_expire_turn: method = .int
+    if \_ready | _closed then return -1
+    result = _owner.server_expire_turn()
+    if save_changes() \= 1 then return -1
+    return result

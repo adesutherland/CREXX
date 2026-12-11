@@ -458,15 +458,11 @@ void emit_proc(ASTNode *node, void *pl) {
                     }
                 }
                 if (node->is_task_callable || node_is_taskwork_factory(node)) {
-                    char *placeholder = rxcp_task_placeholder_hex(proc_fqn);
-                    const char *task_option = node_is_taskwork_factory(node)
-                            ? ".task3"
-                            : (node->node_type == METHOD ? ".task2" : ".task1");
-                    char *with_task = placeholder
-                        ? mprintf("%s   .meta \"%s\"=\"%s\" %s\n",
-                                  buf, proc_fqn, task_option, placeholder)
-                        : 0;
-                    free(placeholder);
+                    const char *task_kind = node_is_taskwork_factory(node)
+                            ? "factory"
+                            : (node->node_type == METHOD ? "method" : "procedure");
+                    char *with_task = mprintf("%s   .task \"%s\" %s\n",
+                                              buf, proc_fqn, task_kind);
                     if (with_task) {
                         free(buf);
                         buf = with_task;
@@ -547,15 +543,11 @@ void emit_proc(ASTNode *node, void *pl) {
                     buf = with_payload;
                 }
                 if (node->is_task_callable || node_is_taskwork_factory(node)) {
-                    char *placeholder = rxcp_task_placeholder_hex(proc_fqn);
-                    const char *task_option = node_is_taskwork_factory(node)
-                            ? ".task3"
-                            : (node->node_type == METHOD ? ".task2" : ".task1");
-                    char *with_task = placeholder
-                        ? mprintf("%s   .meta \"%s\"=\"%s\" %s\n",
-                                  buf, proc_fqn, task_option, placeholder)
-                        : 0;
-                    free(placeholder);
+                    const char *task_kind = node_is_taskwork_factory(node)
+                            ? "factory"
+                            : (node->node_type == METHOD ? "method" : "procedure");
+                    char *with_task = mprintf("%s   .task \"%s\" %s\n",
+                                              buf, proc_fqn, task_kind);
                     if (with_task) {
                         free(buf);
                         buf = with_task;
@@ -607,20 +599,24 @@ void emit_proc(ASTNode *node, void *pl) {
                     Symbol *star_sym = sym_lrsv(node->scope, &star_node);
                     int r_this = star_sym->register_num;
 
-                    temp1 = mprintf("   setattrs r%d,%d\n", r_this, n_attrs);
+                    /* A returned instance leaves this local populated. SETATTRS
+                       preserves existing fields, so each invocation must first
+                       detach the new receiver from that previous value. */
+                    temp1 = mprintf("   null r%d\n   setattrs r%d,%d\n",
+                                    r_this, r_this, n_attrs);
                     output_append_text(node->output, temp1);
                     free(temp1);
 
                     if (cls && cls->symbolNode && cls->symbolNode->symbol) {
                         class_fq = sym_frnm(cls->symbolNode->symbol);
-                        temp1 = mprintf("   setobjtype r%d,\"%s\"\n", r_this, class_fq);
+                        temp1 = mprintf("   objtype r%d,\"%s\"\n", r_this, class_fq);
                         output_append_text(node->output, temp1);
                         free(temp1);
                         free(class_fq);
                     }
                 } else if (node->node_type == METHOD) {
                     /* Methods require an initialized receiver in a1. */
-                    temp1 = mprintf("   assertinitialized a1\n");
+                    temp1 = mprintf("   checkinit a1\n");
                     output_append_text(node->output, temp1);
                     free(temp1);
                 }

@@ -1,0 +1,40 @@
+/* UI-independent bounded model worker shared by server officers and side clients. */
+options levelg
+namespace space_campaign_frontier_model expose frontier_llm_work frontier_model_timeout
+import rxfnsb
+import rxjson
+import rxfnsg
+import concurrency
+
+/* The terminal validates this host setting before opening persistent state. */
+frontier_model_timeout: procedure = .int
+  arg value = .string
+  if value = "" then return 120000
+  if length(value) > 6 | verify(value, "0123456789") \= 0 then return 0
+  milliseconds = value as .int
+  if milliseconds < 1000 | milliseconds > 600000 then return 0
+  return milliseconds
+
+frontier_llm_work: class implements .taskwork
+  _driver = .string
+  _model = .string
+  _timeout_ms = .int
+  *: factory
+    arg driver = .string, model = .string, timeout_ms = 120000
+    _driver = driver
+    _model = model
+    _timeout_ms = timeout_ms
+    return
+  run: method = .channelvalue
+    arg request = .channelvalue, context = .taskcontext
+    if context.cancellation_requested() then return .channelvalue.string_value('{"ok":0,"error":"cancelled"}')
+    config = .llmconfig(_driver, _model)
+    call config.set_int("timeout", _timeout_ms)
+    client = .llm.open(config)
+    answer = client.generate(request.as_string())
+    status = client.status()
+    diagnostic = client.error()
+    call client.close()
+    if status \= 0 then return .channelvalue.string_value('{"ok":0,"error":' || jsonquote(left(diagnostic, 512)) || '}')
+    if length(answer) > 8192 then return .channelvalue.string_value('{"ok":0,"error":"model response exceeds limit"}')
+    return .channelvalue.string_value('{"ok":1,"text":' || jsonquote(answer) || '}')

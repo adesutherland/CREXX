@@ -1,5 +1,13 @@
 # Understanding the cREXX UI framework and contract v0
 
+The v0 forms, message and session contract described here remains available.
+The additive version 1 scene, normalized pointer and precise host-operation
+surface is documented in [`../README.md`](../README.md#additive-scene-and-host-support-contract)
+and [`../PLAN.md`](../PLAN.md). It does not reinterpret the v0 catalogue.
+The catalogue has two additive input events for adopted hosts:
+`ui.view.refused` carries a typed operation refusal, and `ui.scene.resync`
+requests a full authoritative snapshot after a revision error.
+
 The cREXX UI framework lets you write an application's behaviour in Level G and
 present it through different user interfaces. You describe the information to
 show, the actions a user can take, and how those actions change application
@@ -7,11 +15,13 @@ state. A **driver** connects those descriptions to a particular interface, such
 as a terminal or a GTK window.
 
 The working example is Text Inspector: the same feature opens a text file,
-counts its contents and displays the results through three drivers—line-oriented
-terminal, ANSI full-screen terminal and GTK. This is an experimental framework
-with a small reference implementation. Browser and mobile requirements inform
-the design, but those drivers do not exist yet. The current views support a
-small set of controls; the framework is not yet a complete widget toolkit.
+counts its contents and displays the results through the line-oriented
+terminal, ANSI full-screen terminal and GTK v0 drivers. The additive browser
+host runs that feature through local WebAssembly and hosted native routes; see
+the [browser guide](../../../web/ui/README.md) for its current support profile.
+This is an experimental framework with a small reference implementation. The
+current views support a small set of controls; the framework is not yet a
+complete widget toolkit.
 
 The **contract** is the agreement that lets application code and drivers work
 together. It defines the messages they exchange, who handles each message, how

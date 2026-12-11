@@ -149,7 +149,7 @@ def check_provider_shape(text):
     assert len(re.findall(r'^call [^\n]*,' + re.escape(read) + r'\(\),', body, re.M)) == 3
     assert ',llctarget.poolread(),' not in body, 'final reads retain live NOVALUE policy'
     assert len(re.findall(r'^call [^\n]*,llctarget.poolwrite\(\),', body, re.M)) == 8
-    assert not re.search(r'^deref |asstring|resolve|split', body, re.M | re.I)
+    assert not re.search(r'^refcopy |asstring|resolve|split', body, re.M | re.I)
     assert re.findall(r'^beq llprocedure1_\d+_match,[^,\n]+,(\d+)$', body, re.M) == ['0'], 'checked exported entry zero'
     blocks = re.findall(r'^llb\d+:\n([\s\S]*?)(?=^llb\d+:|\Z)', body, re.M)
     semantic = [block for block in blocks if ',' + read + '(),' in block]
@@ -186,9 +186,9 @@ def check_fatal_shape(text):
     rhs = re.search(r'^call ([^,]+),llctarget.binaryop\(\),', body, re.M)
     write = re.search(r'^call [^\n]*,llctarget.poolwrite\(\),', body, re.M)
     assert rhs and write and rhs.end() < write.start()
-    assert re.search(r'^sigbrv llerror1_2,[^\n]*"DIVISION_BY_ZERO"$', body[:rhs.start()], re.M), 'own-frame handler is installed before RHS'
+    assert re.search(r'^sigcatch llerror1_2,[^\n]*"DIVISION_BY_ZERO"$', body[:rhs.start()], re.M), 'own-frame handler is installed before RHS'
     handlers = text[text.index('llerror1_1:'):]
-    assert 'sighalt "DIVISION_BY_ZERO"' in handlers and 'signalorigin "DIVISION_BY_ZERO"' in handlers
+    assert 'sighalt "DIVISION_BY_ZERO"' in handlers and 'sigraiseat "DIVISION_BY_ZERO"' in handlers
     assert not re.search(r'^call [^\n]*,llctarget.poolwrite\(\),', handlers, re.M), 'fatal handler cannot enter the store'
 
 

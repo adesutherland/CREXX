@@ -1,0 +1,69 @@
+/* cREXX License (MIT). Independent retained target. A normal-path scoped
+ * LINK/UNLINK cannot protect the parent when SIGBR skips that restoration. */
+.globals=0
+main() .locals=8 .entry=program-default
+  null r0
+  load r0,41
+  setattrs r0,1
+  linkattr1 r2,r0,1
+  load r2,7
+  unlink r2
+  sigbr caught,"OTHER"
+  copy r1,r0
+  linkattr1 r2,r1,1
+  icopy r3,r2
+  signal "OTHER","skip normal restore"
+  unlink r2
+  unlink r1
+  br observe
+caught:
+  load r1,99
+  load r2,13
+observe:
+  icopy r4,r0
+  itos r4
+  say r4
+  linkattr1 r2,r0,1
+  icopy r4,r2
+  unlink r2
+  itos r4
+  say r4
+  null r5
+  setobjtype r5,"aggregate.probe"
+  call1 r7,update_recovery(),r5
+  itos r7
+  say r7
+  setobjuninit r5,"aggregate.probe"
+  call1 r7,update_recovery(),r5
+  itos r7
+  say r7
+  ret 0
+
+/* Retain both update COPYs: local failure precedes the parent commit. */
+update_recovery() .locals=5
+  null r3
+  acopy r3,a1
+  null r0
+  load r0,41
+  setattrs r0,1
+  linkattr1 r2,r0,1
+  load r2,7
+  unlink r2
+  sigbr update_caught,"OBJECT_NOT_INITIALIZED"
+  copy r1,r0
+  linkattr1 r2,r1,1
+  load r2,9
+  unlink r2
+  assertinitialized r3
+  getandtp r3,r3,768
+  copy r0,r1
+  br update_observe
+update_caught:
+  unlink r2
+update_observe:
+  null r4
+  linkattr1 r2,r0,1
+  icopy r4,r2
+  unlink r2
+  iadd r4,r4,r3
+  ret r4

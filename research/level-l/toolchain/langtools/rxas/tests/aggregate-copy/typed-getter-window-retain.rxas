@@ -1,0 +1,28 @@
+/* cREXX License (MIT). A later counted CALL reads the snapshot implicitly.
+ * The temporary is spelled only at NULL/COPY/GET, but remains an actual
+ * argument after GET. Removing its COPY would return 0 instead of 41. */
+.globals=0
+main() .locals=3 .entry=program-default
+  null r0
+  load r0,41
+  setattrs r0,1
+  setobjtype r0,"typed.window.parent"
+  linkattr1 r1,r0,1
+  load r1,7
+  unlink r1
+  call1 r2,window_getter(),r0
+  itos r2
+  say r2
+  ret 0
+
+window_getter() .locals=3
+  assertinitialized a1
+  null r2
+  copy r2,a1
+  igetattr1 r0,1,r2
+  load r1,1
+  call r0,consume(),r1
+  ret r0
+
+consume() .locals=0
+  ret a1

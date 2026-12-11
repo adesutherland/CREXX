@@ -24,7 +24,7 @@ main: procedure = .int expose checks failures
   call visible.setString('RELAY_AFTER','untouched'); call visible.setString('AFTER_RELAY_RETURN','untouched')
   if mode == 'outer-relay' | mode == 'outer-untyped' then do
     assembler sigpush "CLASSIC_CONDITION"
-    assembler sigcalla outer_event(),"CLASSIC_CONDITION"
+    assembler sigtrap outer_event(),"CLASSIC_CONDITION"
     say 'SIGNAL_FATAL|before'
   end
   returned = invokeFixture(reference argv,reference visible)
@@ -73,7 +73,7 @@ invokeFixture: procedure = .rexxactivation..RexxActivationArguments
   return returned
 
 /* Default unhandled C failure cannot resume through an outer SKIP policy.
- * Native SIGNALORIGIN separately tests resumable IGNORE/SKIP semantics. */
+ * Native SIGRAISEAT separately tests resumable IGNORE/SKIP semantics. */
 outer_event: procedure = .string
   arg raw = .runtime_signal_raw
   bound = .runtime_signal(''); call bound.set_raw(raw)

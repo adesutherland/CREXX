@@ -55,9 +55,9 @@ RXINTEGER_INLINE int rxinteger_checked_add(rxinteger left,
 #if RXINTEGER_HAS_OVERFLOW_BUILTINS
     return !__builtin_add_overflow(left, right, result);
 #else
+    *result = (rxinteger)((uint64_t)left + (uint64_t)right);
     if ((right > 0 && left > RXINTEGER_MAX - right) ||
         (right < 0 && left < RXINTEGER_MIN - right)) return 0;
-    *result = left + right;
     return 1;
 #endif
 }
@@ -68,9 +68,9 @@ RXINTEGER_INLINE int rxinteger_checked_sub(rxinteger left,
 #if RXINTEGER_HAS_OVERFLOW_BUILTINS
     return !__builtin_sub_overflow(left, right, result);
 #else
+    *result = (rxinteger)((uint64_t)left - (uint64_t)right);
     if ((right > 0 && left < RXINTEGER_MIN + right) ||
         (right < 0 && left > RXINTEGER_MAX + right)) return 0;
-    *result = left - right;
     return 1;
 #endif
 }
@@ -92,13 +92,13 @@ RXINTEGER_INLINE int rxinteger_checked_mul(rxinteger left,
     uint64_t product;
     int negative;
 
+    *result = (rxinteger)((uint64_t)left * (uint64_t)right);
     left_magnitude = rxinteger_magnitude(left);
     right_magnitude = rxinteger_magnitude(right);
     negative = (left < 0) != (right < 0);
     limit = negative ? (UINT64_C(1) << 63) : (uint64_t)RXINTEGER_MAX;
 
     if (left_magnitude == 0 || right_magnitude == 0) {
-        *result = 0;
         return 1;
     }
     if (right_magnitude > limit / left_magnitude) return 0;

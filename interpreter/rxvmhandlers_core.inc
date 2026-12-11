@@ -41,7 +41,7 @@ RXVM_HANDLER(BR_ID,
 RXVM_HANDLER(SIGNAL_STRING,
     VM_ADVANCE(1);
     DEBUG("TRACE - SIGNAL \"%.*s\"\n", (int) op1S->string_len, op1S->string);
-    SET_SIGNAL_FROM_NAME(op1S->string);
+    SET_SIGNAL_FROM_NAME(op1S->string, op1S->string_len);
     DISPATCH;
 )
 
@@ -84,6 +84,7 @@ RXVM_HANDLER(CALL_FUNC,
                                "Module initialization failed")
                 DISPATCH;
             }
+            RXVM_AUTO_CALL_ENTRY(called_function, NULL, 0, NULL, UINT32_MAX, RXVM_JIT_FIXED_CALL);
             temp_frame = frame_f(called_function, 0, current_frame, next_pc, 0);
             if (!temp_frame) {
                 RXVM_INSTRUMENTATION_CALL(
@@ -119,90 +120,41 @@ RXVM_HANDLER(RET_INT,
                     : (current_frame->return_reg
                         ? RXVM_PROFILE_RETURN_IMMEDIATE
                         : RXVM_PROFILE_RETURN_VALUE_IGNORED));
+        RXVM_INSTRUMENTATION_PANEL_RETURN(
+                !current_frame->parent ? RXVM_PROFILE_RETURN_TERMINAL_EXTERNAL
+                : current_frame->return_reg ? RXVM_PROFILE_RETURN_IMMEDIATE
+                                            : RXVM_PROFILE_RETURN_VALUE_IGNORED,
+                NULL, RXVM_PROFILE_VALUE_SCALAR);
         next_pc = current_frame->return_pc;
         {
             unsigned char is_interrupt = current_frame->is_interrupt;
-            if (current_frame->return_reg)
+            if (current_frame->return_reg) {
+                RXVM_PANEL_COPY_ROLE(RXVM_PANEL_RESULT_COPY);
                 current_frame->return_reg->int_value = op1I;
+                RXVM_PANEL_COPY_BYTES(sizeof(current_frame->return_reg->int_value));
+                RXVM_PANEL_COPY_ROLE(RXVM_PANEL_BODY_COPY);
+            }
             if (current_frame->invocation) rxvm_invoke_complete(current_frame->invocation, 1);
                 temp_frame = current_frame;
             VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent,
                                       RXVM_TRANSITION_RETURN);
             if (!current_frame) {
-                int i;
-                int j;
-                int num_args;
                 DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                if (context->ext_proc && context->ext_args) {
-                    int k;
-                    int m;
-                    int nargs = (int) temp_frame->baselocals[
-                            temp_frame->procedure->binarySpace->globals +
-                            temp_frame->procedure->locals]->int_value;
-                    for (k = 0,
-                         m = temp_frame->procedure->binarySpace->globals +
-                             temp_frame->procedure->locals + 1;
-                         k < nargs && k < context->ext_argc;
-                         k++, m++) {
-                        copy_value(context->ext_args[k], temp_frame->locals[m]);
-                    }
-                }
-                num_args = (int) temp_frame->baselocals[
-                        temp_frame->procedure->binarySpace->globals +
-                        temp_frame->procedure->locals]->int_value;
-                for (i = 0,
-                     j = temp_frame->procedure->binarySpace->globals +
-                         temp_frame->procedure->locals + 1;
-                     i < num_args;
-                     i++, j++) {
-                    value_free(temp_frame->baselocals[j]);
-                }
+                complete_root_arguments(context, temp_frame);
                 rc = (int) op1I;
                 free_frame(temp_frame);
+                rxvm_reaper_defer_retirements(context, 1u);
                 arguments_array = 0;
                 RXVM_HANDLER_FINISH();
             }
-            if (current_frame->decimal) {
-                current_frame->decimal->num_context = &current_frame->num_context;
-                current_frame->decimal->syncNumericContext(current_frame->decimal);
-            }
+            rxvm_restore_frame_numeric_context(current_frame);
             HANDLE_INTERRUPT_ACTION_RETURN()
             free_frame(temp_frame);
-            VM_SELECT_POINTER(next_pc, RXVM_TRANSITION_RETURN);
+            RXVM_AUTO_SUBCALL_RETURN_CHECK();
+            VM_SELECT_RETURN(next_pc);
             if (is_interrupt == RXSIGNAL_BREAKPOINT)
                 VM_RESUME_INTERRUPTED(is_interrupt);
             DISPATCH;
         }
-    }
-)
-
-/* Process-private fused handlers. */
-RXVM_PRIVATE_HANDLER(PRIVATE_R1_RELINK,
-        RXVM_PRIVATE_R1_RELINK_REG_REG, OP_UNLINK_REG,
-    DEBUG("TRACE - UNLINK R%lu\n", REG_IDX(1));
-    {
-        size_t site_index = VM_CANONICAL_INDEX(pc);
-        size_t destination = REG_IDX(1);
-        size_t source_register = (pc + 4)->index;
-        value *source = current_locals[source_register];
-        rxvm_reference_cell *cell;
-        value *target;
-
-        current_locals[destination] = current_frame->baselocals[destination];
-        if (context->debug_mode ||
-                (pending_interrupts &
-                 rxsignal_mask(RXSIGNAL_BREAKPOINT)) != 0) {
-            VM_SELECT_INDEX(site_index + 2u, RXVM_TRANSITION_SEQUENTIAL);
-            DISPATCH;
-        }
-        cell = rxvm_reference_payload_cell(source);
-        target = rxvm_reference_cell_target(cell);
-        if (!target) {
-            VM_SELECT_INDEX(site_index + 2u, RXVM_TRANSITION_SEQUENTIAL);
-            DISPATCH;
-        }
-        current_locals[destination] = target;
-        VM_SELECT_INDEX(site_index + 5u, RXVM_TRANSITION_SEQUENTIAL);
-        DISPATCH;
     }
 )

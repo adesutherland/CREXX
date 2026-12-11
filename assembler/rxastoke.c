@@ -31,6 +31,7 @@
 #include <ctype.h>
 #include "rxasgrmr.h"
 #include "rxas.h"
+#include "rxasassm.h"
 #include "rxfloatformat.h"
 
 
@@ -140,8 +141,9 @@ Assembler_Token* rxast_f(Assembler_Context* context, int type) {
             for (c = (char*)token->token_value.string; *c; ++c) *c = (char) tolower(*c);
             break;
         case CHAR:
-            /* TODO escape chars */
-            token->token_value.character = token->token_source[1];
+            token->token_value.character = 0;
+            (void)rxas_decode_char_literal(context, token,
+                                           &token->token_value.character);
             break;
         case STRING:
             /* Remove the "s */
@@ -214,6 +216,63 @@ Assembler_Token* rxas_tid(Assembler_Context* context, Assembler_Token *from_toke
     return token;
 }
 
+Assembler_Token* rxas_tint(Assembler_Context* context, Assembler_Token *from_token, rxinteger value) {
+    Assembler_Token *token = malloc(sizeof(Assembler_Token));
+    token->token_type = INT;
+    /* Keep synthesized tokens off the physical scanner chain used by rxasque_span. */
+    token->token_prev = 0;
+    token->token_next = context->synth_token_head;
+    context->synth_token_head = token;
+    token->token_number = ++(context->token_counter);
+    token->token_subtype = 0;
+    if (from_token) {
+        token->length = from_token->length;
+        token->line = from_token->line;
+        token->column = from_token->column;
+        token->token_source = from_token->token_source;
+    } else {
+        token->length = 0;
+        token->line = 0;
+        token->column = 0;
+        token->token_source = 0;
+    }
+    token->optimised = 1;
+    token->token_value.integer = value;
+    return token;
+}
+
+Assembler_Token* rxas_tstr(Assembler_Context* context, Assembler_Token *from_token, const char *str) {
+    int extra_for_value;
+    Assembler_Token *token;
+
+    if (!str) str = "";
+    extra_for_value =
+            (int) strlen(str) - (int) sizeof(((Assembler_Token *) 0)->token_value) + 1;
+    if (extra_for_value < 0) extra_for_value = 0;
+    token = malloc(sizeof(Assembler_Token) + (size_t)extra_for_value);
+    token->token_type = STRING;
+    /* Keep synthesized tokens off the physical scanner chain used by rxasque_span. */
+    token->token_prev = 0;
+    token->token_next = context->synth_token_head;
+    context->synth_token_head = token;
+    token->token_number = ++(context->token_counter);
+    token->token_subtype = 0;
+    if (from_token) {
+        token->length = from_token->length;
+        token->line = from_token->line;
+        token->column = from_token->column;
+        token->token_source = from_token->token_source;
+    } else {
+        token->length = 0;
+        token->line = 0;
+        token->column = 0;
+        token->token_source = 0;
+    }
+    token->optimised = 1;
+    strcpy((char *)token->token_value.string, str);
+    return token;
+}
+
 void rxasp_t(Assembler_Token* token) {
 /*
     printf("%d:%d %s \"%.*s\"", (int)token->line, (int)token->column,
@@ -257,4 +316,13 @@ void rxasf_t(Assembler_Context* context) {
         free(t);
         t = n;
     }
+    context->token_head = 0;
+    context->token_tail = 0;
+    t = context->synth_token_head;
+    while (t) {
+        n = t->token_next;
+        free(t);
+        t = n;
+    }
+    context->synth_token_head = 0;
 }

@@ -1,0 +1,5 @@
+* Independent hand target: neither unused setup nor untaken arms survive.
+.globals=0
+main() .locals=0 .entry=program-default
+say "42"
+ret 0

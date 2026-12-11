@@ -1,0 +1,83 @@
+/* Independently authored useful target: no dead99 or branch-to-next in main.
+ * Keep the ordinary call/return entries and all table cases/misses. Source
+ * values derive 11,12,19,21,22,29,31,32,39, not captured compiler output. */
+.globals=0
+main() .locals=2 .entry=program-default
+main_queries:
+  load r1,"A"
+  call1 r0,tableexact(),r1
+  itos r0
+  say r0
+  load r1,"A "
+  call1 r0,tableexact(),r1
+  itos r0
+  say r0
+  load r1,"missing"
+  call1 r0,tableexact(),r1
+  itos r0
+  say r0
+  load r1,"A   "
+  call1 r0,tablepadded(),r1
+  itos r0
+  say r0
+  load r1,"B"
+  call1 r0,tablepadded(),r1
+  itos r0
+  say r0
+  load r1,"missing"
+  call1 r0,tablepadded(),r1
+  itos r0
+  say r0
+  load r1,-7
+  call1 r0,tableinteger(),r1
+  itos r0
+  say r0
+  load r1,42
+  call1 r0,tableinteger(),r1
+  itos r0
+  say r0
+  load r1,43
+  call1 r0,tableinteger(),r1
+  itos r0
+  say r0
+  ret 0
+
+tableexact() .locals=0
+  .meta "tables.exact"="b" ".int" tableexact() "value=.string"
+  .jtable Route openhash
+  br exact_dispatch
+Route:
+exact_alias: .jcase rOuTe "A"
+  .srcstep 10 10 17 "tables.fixture" 10 1 7 "exact A"
+  ret 11
+exact_space: .jcase Route "A "
+  ret 12
+exact_dispatch:
+  jumps a1,rOuTe
+  ret 19
+
+tablepadded() .locals=0
+  .meta "tables.padded"="b" ".int" tablepadded() "value=.string"
+  .jtable Route acph
+  br padded_dispatch
+padded_a: .jcase Route "A   "
+  .srcstep 20 20 17 "tables.fixture" 20 1 8 "padded A"
+  ret 21
+padded_b: .jcase Route "B"
+  ret 22
+padded_dispatch:
+  jumpr a1,ROUTE
+  ret 29
+
+tableinteger() .locals=0
+  .meta "tables.integer"="b" ".int" tableinteger() "value=.int"
+  .jtable Route linear
+  br integer_dispatch
+integer_negative: .jcase Route -7
+  .srcstep 30 30 17 "tables.fixture" 30 1 11 "negative -7"
+  ret 31
+integer_answer: .jcase Route 42
+  ret 32
+integer_dispatch:
+  jumpi a1,route
+  ret 39

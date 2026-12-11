@@ -29,7 +29,7 @@ if errors = 0 then say "PASS: Level C RANDOM BIF"
 return errors <> 0
 
 check_call: procedure = .int
-  arg config = .RexxClassicConfig, expected = .string, first_exists = .boolean, second_exists = .boolean, first = .string, second = .string, third = .string
+  arg expose config = .RexxClassicConfig, expected = .string, first_exists = .boolean, second_exists = .boolean, first = .string, second = .string, third = .string
   context = make_context(config,first_exists,second_exists,third <> "",first,second,third)
   result = rexxclassicbif_random(reference context)
   if \context.hasError() & result.asString() = expected then return 0
@@ -37,7 +37,7 @@ check_call: procedure = .int
   return 1
 
 check_range_call: procedure = .int
-  arg config = .RexxClassicConfig, minimum = .int, maximum = .int, first = .string, second = .string, third = .string
+  arg expose config = .RexxClassicConfig, minimum = .int, maximum = .int, first = .string, second = .string, third = .string
   context = make_context(config,first <> "",second <> "",third <> "",first,second,third)
   result = rexxclassicbif_random(reference context)
   value = result.asString() + 0
@@ -46,7 +46,7 @@ check_range_call: procedure = .int
   return 1
 
 check_error: procedure = .int
-  arg config = .RexxClassicConfig, expected = .string, ... = .string
+  arg expose config = .RexxClassicConfig, expected = .string, ... = .string
   first = ""
   second = ""
   third = ""
@@ -60,7 +60,7 @@ check_error: procedure = .int
   return 1
 
 make_context: procedure = .RexxBifCallContext
-  arg config = .RexxClassicConfig, first_exists = .boolean, second_exists = .boolean, third_exists = .boolean, first = .string, second = .string, third = .string
+  arg expose config = .RexxClassicConfig, first_exists = .boolean, second_exists = .boolean, third_exists = .boolean, first = .string, second = .string, third = .string
   args = .RexxValue[]
   exists = .int[]
   if first_exists | second_exists | third_exists then do
@@ -81,7 +81,7 @@ make_context: procedure = .RexxBifCallContext
   return context
 
 check_too_many: procedure = .int
-  arg config = .RexxClassicConfig
+  arg expose config = .RexxClassicConfig
   args = .RexxValue[]
   exists = .int[]
   do i = 1 to 4

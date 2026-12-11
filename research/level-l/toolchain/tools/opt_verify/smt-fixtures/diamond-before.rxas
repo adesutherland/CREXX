@@ -1,0 +1,8 @@
+/* Both sides produce the same value for every nonzero Boolean too. */
+brt true_path,r1
+load r0,42
+br joined
+true_path:
+load r0,42
+joined:
+ret

@@ -100,7 +100,35 @@ static int inline_duplicate_scope_symbols(Scope *old_scope,
             free(symbols);
             return 0;
         }
-        new_alias = inline_find_mapped_symbol(state, old_symbol->inline_value_alias);
+        new_alias = NULL;
+        {
+            InlineRefActualEntry *ref_entry =
+                    inline_find_ref_actual(state, old_symbol->inline_value_alias);
+            if (ref_entry &&
+                ref_entry->locator.captured_count == 0 &&
+                ref_entry->locator.source_node &&
+                ref_entry->locator.source_node->node_type == VAR_SYMBOL &&
+                !ref_entry->locator.source_node->child &&
+                ref_entry->locator.source_node->symbolNode) {
+                Symbol *actual_sym = ref_entry->locator.source_node->symbolNode->symbol;
+                if (actual_sym && actual_sym->inline_value_alias &&
+                    !actual_sym->inline_borrowed_receiver) {
+                    actual_sym = actual_sym->inline_value_alias;
+                }
+                if (actual_sym && actual_sym->symbol_type == VARIABLE_SYMBOL &&
+                    actual_sym->type == TP_OBJECT && actual_sym->value_dims == 0 &&
+                    !actual_sym->is_ref_arg &&
+                    !inline_symbol_is_class_attribute(actual_sym) &&
+                    (actual_sym->is_this ||
+                     (!inline_symbol_has_generated_storage_scope(actual_sym) &&
+                      !actual_sym->inline_value_alias))) {
+                    new_alias = actual_sym;
+                }
+            }
+        }
+        if (!new_alias) {
+            new_alias = inline_find_mapped_symbol(state, old_symbol->inline_value_alias);
+        }
         if (!new_alias) new_alias = old_symbol->inline_value_alias;
         if (new_alias == new_symbol) {
             free(symbols);
@@ -147,7 +175,12 @@ static Scope *inline_prepare_cloned_node_scope(Context *context,
 
     node_scope = current_scope ? current_scope : old_node->scope;
 
-    if (old_node->inherit_parent_scope && old_node->scope) {
+    /* Attribute nodes carry a lexical receiver independently of a
+     * surrounding synthetic assignment's destination scope. */
+    if (old_node->scope &&
+        (old_node->inherit_parent_scope ||
+         (old_node->symbolNode && old_node->symbolNode->symbol &&
+          inline_symbol_is_class_attribute(old_node->symbolNode->symbol)))) {
         Scope *mapped_scope;
 
         mapped_scope = inline_find_mapped_scope(state, old_node->scope);

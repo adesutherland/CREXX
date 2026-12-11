@@ -6,7 +6,7 @@
 .globals=0
 
 main() .locals=0
-    sigcalla legacy_retry(),"OTHER"
+    sigtrap legacy_retry(),"OTHER"
     signal "OTHER","retired retry marker"
     say "FAIL: retired retry marker resumed execution"
     ret 1

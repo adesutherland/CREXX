@@ -500,6 +500,18 @@ set_tests_properties(rxas_exposed_global_bounds PROPERTIES
         LABELS "rxas;assembler;negative;regression"
         CREXX_PREP_TARGETS "rxas")
 
+add_test(NAME implicit_constant_entry_contract
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXBVM=$<TARGET_FILE:rxbvm>
+                 -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/implicit_constant_entry_contract_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/implicit_constant_entry_contract.cmake)
+set_tests_properties(implicit_constant_entry_contract PROPERTIES
+        LABELS "compiler;optimizer;correctness;regression"
+        TIMEOUT 180
+        CREXX_PREP_TARGETS "rxc;rxas;rxbvm;compiler_exit_bin")
+
 set(RXAS_INVALID_UTF8_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxas_invalid_utf8_string.cmake")
 set(RXAS_INVALID_UTF8_CONTENT "")
 string(APPEND RXAS_INVALID_UTF8_CONTENT
@@ -797,7 +809,7 @@ string(APPEND RXC_BINARY_MEMORY_SOURCE_CONTENT
        "endif()\n"
        "file(READ \"${CMAKE_CURRENT_BINARY_DIR}/binary_memory_source_rxas_check.rxas\" rxas_out)\n"
        "string(REPLACE \"\\r\\n\" \"\\n\" rxas_out \"${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
-       "foreach(_opcode blen bgetu32 bgetu8 bsetu16 bgetu16 bgetf64 bgeti64 bseti64 bgetf32 bsetf32 bresize bcopy bintos bgets bsets bcmpb bcmps stod dtos)\n"
+       "foreach(_opcode blen bgetu32 bgetu8 bsetu16 bgetu16 bgetf64 bgeti64 bseti64 bgetf32 bsetf32 bcheckrange bslice bintos bgets bsets bcmpb bcmps stod dtos)\n"
        "  if(NOT rxas_out MATCHES \"${RXAS_DIAG_DOLLAR}{_opcode}\")\n"
        "    message(FATAL_ERROR \"Binary memory source did not emit ${RXAS_DIAG_DOLLAR}{_opcode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
        "  endif()\n"
@@ -815,11 +827,9 @@ string(APPEND RXC_BINARY_MEMORY_SOURCE_CONTENT
        "if(NOT rxas_out MATCHES \"bgetu32 [^\\n]*,${RXAS_DIAG_DOLLAR}{header_alias},\")\n"
        "  message(FATAL_ERROR \"Binary memory source did not read a fixed-width field through its named constant.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
        "endif()\n"
-       "foreach(_opcode bcheckrange bslice)\n"
-       "  if(rxas_out MATCHES \"${RXAS_DIAG_DOLLAR}{_opcode}\")\n"
-       "    message(FATAL_ERROR \"Binary memory source emitted unnecessary checked-range/slice opcode ${RXAS_DIAG_DOLLAR}{_opcode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
-       "  endif()\n"
-       "endforeach()\n"
+       "if(rxas_out MATCHES \"bresize\" OR rxas_out MATCHES [=[bcopy +[a-z][0-9]+,[a-z][0-9]+,[a-z][0-9]+]=])\n"
+       "  message(FATAL_ERROR \"Binary memory source materialized a span through mutable destination storage.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
+       "endif()\n"
        "if(NOT rxas_out MATCHES [=[load r[0-9]+,4]=])\n"
        "  message(FATAL_ERROR \"Binary memory <sizeof..type> did not lower to a literal width load.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
        "endif()\n"
@@ -972,7 +982,7 @@ foreach(_mode IN ITEMS noopt opt)
            "endif()\n"
            "file(READ \"${CMAKE_CURRENT_BINARY_DIR}/constants_levelb_${_mode}.rxas\" rxas_${_mode}_out)\n"
            "string(REPLACE \"\\r\\n\" \"\\n\" rxas_${_mode}_out \"${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[settp r[0-9]+,196608]=])\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[setflags r[0-9]+,196608]=])\n"
            "  message(FATAL_ERROR \"Named constants did not fold to an assembler immediate in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
            "if(NOT rxas_${_mode}_out MATCHES [=[(load r[0-9]+,196608|ret 196608)]=])\n"
@@ -1008,11 +1018,11 @@ foreach(_mode IN ITEMS noopt opt)
            "endif()\n"
            "file(READ \"${CMAKE_CURRENT_BINARY_DIR}/register_flag_views_${_mode}.rxas\" rxas_${_mode}_out)\n"
            "string(REPLACE \"\\r\\n\" \"\\n\" rxas_${_mode}_out \"${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[getandtp r[0-9]+,a1,768]=])\n"
-           "  message(FATAL_ERROR \"Compiler flag view did not lower to masked getandtp in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[getflags r[0-9]+,a1,768]=])\n"
+           "  message(FATAL_ERROR \"Compiler flag view did not lower to masked getflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[getandtp r[0-9]+,a1,64512]=])\n"
-           "  message(FATAL_ERROR \"Language flag view did not lower to masked getandtp in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[getflags r[0-9]+,a1,64512]=])\n"
+           "  message(FATAL_ERROR \"Language flag view did not lower to masked getflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
            "if(NOT rxas_${_mode}_out MATCHES [=[bcopy r[0-9]+,(a1|r[0-9]+)]=])\n"
            "  message(FATAL_ERROR \"Binary register view did not lower through bcopy in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
@@ -1020,11 +1030,11 @@ foreach(_mode IN ITEMS noopt opt)
            "if(rxas_${_mode}_out MATCHES [=[(^|\\n)[ \\t]*acopy[ \\t]]=])\n"
            "  message(FATAL_ERROR \"Register view codegen emitted acopy in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[settpmask a1,r[0-9]+,16711680]=])\n"
-           "  message(FATAL_ERROR \"Library flag view write did not lower to settpmask in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[setflags a1,r[0-9]+,16711680]=])\n"
+           "  message(FATAL_ERROR \"Library flag view write did not lower to setflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[settpmask a1,r[0-9]+,2147418112]=])\n"
-           "  message(FATAL_ERROR \"Public flag view write did not lower to source-writable settpmask in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[setflags a1,r[0-9]+,2147418112]=])\n"
+           "  message(FATAL_ERROR \"Public flag view write did not lower to source-writable setflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n")
 endforeach()
 file(GENERATE OUTPUT "${RXC_REGISTER_FLAG_VIEWS_SCRIPT}" CONTENT "${RXC_REGISTER_FLAG_VIEWS_CONTENT}")
@@ -1138,7 +1148,7 @@ string(APPEND RXC_SCOPED_REGISTER_REUSE_CONTENT
        "  endif()\n"
        "  math(EXPR scope_length \"${RXAS_DIAG_DOLLAR}{scope_end} - ${RXAS_DIAG_DOLLAR}{scope_start}\")\n"
        "  string(SUBSTRING \"${RXAS_DIAG_DOLLAR}{rxas_noopt_out}\" ${RXAS_DIAG_DOLLAR}{scope_start} ${RXAS_DIAG_DOLLAR}{scope_length} scope_block)\n"
-       "  string(FIND \"${RXAS_DIAG_DOLLAR}{scope_block}\" \"endlife r${RXAS_DIAG_DOLLAR}{reg}\" endlife_pos)\n"
+       "  string(FIND \"${RXAS_DIAG_DOLLAR}{scope_block}\" \"refexpire r${RXAS_DIAG_DOLLAR}{reg}\" endlife_pos)\n"
        "  if(expected STREQUAL \"absent\" AND NOT endlife_pos EQUAL -1)\n"
        "    message(FATAL_ERROR \"Reference-lifetime-free scalar ${RXAS_DIAG_DOLLAR}{symbol} retained endlife.\\nBlock:\\n${RXAS_DIAG_DOLLAR}{scope_block}\")\n"
        "  elseif(expected STREQUAL \"present\" AND endlife_pos EQUAL -1)\n"
@@ -2015,13 +2025,13 @@ function(add_crexx_reference_source_test FIXTURE RUNNER MODE)
     if(FIXTURE STREQUAL "reference_source_dereference_live" OR
        FIXTURE STREQUAL "reference_source_iterator" OR
        FIXTURE STREQUAL "reference_source_inline_lifetime")
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref deref linkref refvalid)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake refcopy reflink refvalid)\n")
     elseif(FIXTURE STREQUAL "reference_source_qualified")
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref linkref refvalid refsame)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake reflink refvalid refsame)\n")
     elseif(FIXTURE STREQUAL "reference_source_contract")
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref deref refvalid refsame)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake refcopy refvalid refsame)\n")
     else()
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref deref refvalid)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake refcopy refvalid)\n")
     endif()
     string(APPEND CONTENT "  string(FIND \"\${rxas}\" \"\${op} \" op_pos)\n")
     string(APPEND CONTENT "  if(op_pos EQUAL -1)\n")
@@ -2936,9 +2946,10 @@ if(NOT res EQUAL 0)
   message(FATAL_ERROR \"Imported taskwork library rxc failure:\\n\${out}\\n\${err}\")
 endif()
 file(READ \"${WORK_DIR}/taskwork_lib.rxas\" taskwork_rxas)
-string(FIND \"\${taskwork_rxas}\" \".task3\" taskwork_meta)
-if(taskwork_meta EQUAL -1)
-  message(FATAL_ERROR \"Imported taskwork library omitted sealed .task3 metadata\")
+string(FIND \"\${taskwork_rxas}\" \".task \\\"\" taskwork_meta)
+string(FIND \"\${taskwork_rxas}\" \"\\\" factory\" taskwork_factory)
+if(taskwork_meta EQUAL -1 OR taskwork_factory EQUAL -1)
+  message(FATAL_ERROR \"Imported taskwork library omitted sealed .task factory metadata\")
 endif()
 execute_process(
   COMMAND \"$<TARGET_FILE:rxas>\" ${RXAS_FLAGS}
@@ -3346,22 +3357,22 @@ string(APPEND INLINE_CROSS_FILE_CONTENT "file(READ \"\${work}/inline_cross_file_
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(FIND \"\${main_rxas}\" \"\\\"inline_cross_file_dep.crexx\\\" 70 3 16 \\\"  result = .int\\\"\" main_dep_source_pos)\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(FIND \"\${main_rxas}\" \"\\\"inline_cross_file_dep.crexx\\\" 71 13 32 \\\"  assembler strlen result,value\\\"\" main_dep_asm_source_pos)\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_dep_source_pos EQUAL -1 OR main_dep_asm_source_pos EQUAL -1)\n  message(FATAL_ERROR \"Optimized binary import did not preserve inlined dependency source metadata:\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inc\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls inc():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*classify\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls classify():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*scoped\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls scoped():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*nested\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls nested():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*sumto\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls sumTo():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*countuntil\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls countUntil():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*buildarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls buildArray():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*renderarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls renderArray():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*identitybox\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls identityBox():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*refbump\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls refBump():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*optadd\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls optAdd():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*residualfunctiondependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls residualFunctionDependency():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*residualcalldependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls residualCallDependency():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.getname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls box.getName():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls box.setName():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "foreach(inlined_name inc classify scoped nested sumto countuntil buildarray renderarray identitybox refbump optadd safelength typebump vargtotal residualfunctiondependency residualcalldependency)\n  if(main_rxas MATCHES \"call [^\\n]*inline_cross_file_dep\\\\.\${inlined_name}\\\\(\\\\)\")\n    message(FATAL_ERROR \"Optimized binary import still calls \${inlined_name}():\\n\${main_rxas}\")\n  endif()\nendforeach()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inc\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls inc():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*classify\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls classify():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*scoped\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls scoped():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*nested\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls nested():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*sumto\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls sumTo():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*countuntil\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls countUntil():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*buildarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls buildArray():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*renderarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls renderArray():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*identitybox\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls identityBox():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*refbump\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls refBump():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*optadd\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls optAdd():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*residualfunctiondependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls residualFunctionDependency():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*residualcalldependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls residualCallDependency():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.box\\.getname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls box.getName():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls box.setName():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "foreach(inlined_name inc classify scoped nested sumto countuntil buildarray renderarray identitybox refbump optadd safelength typebump vargtotal residualfunctiondependency residualcalldependency)\n  if(main_rxas MATCHES \"call[0-5]? [^\\n]*inline_cross_file_dep\\\\.\${inlined_name}\\\\(\\\\)\")\n    message(FATAL_ERROR \"Optimized binary import still calls \${inlined_name}():\\n\${main_rxas}\")\n  endif()\nendforeach()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(REPLACE \"\\n\" \"|\" flat_main_rxas \"\${main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"shared\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"value\"]=] shared_binding \"\${flat_main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "set(shared_source_reg \"\${CMAKE_MATCH_1}\")\nset(shared_formal_reg \"\${CMAKE_MATCH_2}\")\n")
@@ -3369,8 +3380,8 @@ string(APPEND INLINE_CROSS_FILE_CONTENT "if(shared_binding STREQUAL \"\" OR NOT 
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"same\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"§this\"]=] receiver_binding \"\${flat_main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "set(receiver_source_reg \"\${CMAKE_MATCH_1}\")\nset(receiver_this_reg \"\${CMAKE_MATCH_2}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(receiver_binding STREQUAL \"\" OR NOT receiver_source_reg STREQUAL receiver_this_reg)\n  message(FATAL_ERROR \"Binary-import method summary did not preserve direct receiver equivalence:\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.vargpick\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import unexpectedly inlined dynamic vargPick():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.residualcalltarget\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import did not preserve residual call dependency:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.vargpick\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import unexpectedly inlined dynamic vargPick():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.residualcalltarget\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import did not preserve residual call dependency:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on inline main: \${out}\")\nendif()\n")
@@ -3408,7 +3419,7 @@ string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "file(REMOVE \"\${work}/in
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on old-version summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
-string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.inc\\(\\)]=])\n  message(FATAL_ERROR \"Old-version summary payload did not retain inc() call:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.inc\\(\\)]=])\n  message(FATAL_ERROR \"Old-version summary payload did not retain inc() call:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on old-version summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/inline_cross_file_dep.rxbin\" \"\${work}/inline_cross_file_main.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE run_out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3442,7 +3453,7 @@ string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "file(REMOVE \"\${work}/inli
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on mismatched summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
-string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.inc\\(\\)]=])\n  message(FATAL_ERROR \"Mismatched summary payload did not retain inc() call:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.inc\\(\\)]=])\n  message(FATAL_ERROR \"Mismatched summary payload did not retain inc() call:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on mismatched summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/inline_cross_file_dep.rxbin\" \"\${work}/inline_cross_file_main.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE run_out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3478,7 +3489,7 @@ string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "file(REMOVE \"\${work}/inl
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on contradictory formal-effect consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
-string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.refbump\\(\\)]=])\n  message(FATAL_ERROR \"Contradictory formal-effect summary did not retain refbump() call:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[1-4]? [^\\n]*inline_cross_file_dep\\.refbump\\(\\)]=])\n  message(FATAL_ERROR \"Contradictory formal-effect summary did not retain refbump() call:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on contradictory formal-effect consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/inline_cross_file_dep.rxbin\" \"\${work}/inline_cross_file_main.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE run_out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3513,7 +3524,7 @@ string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "file(REMOVE \"\${work}/i
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o inline_receiver_summary_main \"\${work}/inline_receiver_summary_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on contradictory receiver-summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "file(READ \"\${work}/inline_receiver_summary_main.rxas\" main_rxas)\n")
-string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Contradictory receiver summary did not retain setName() call:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[1-4]? [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Contradictory receiver summary did not retain setName() call:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o inline_receiver_summary_main.rxbin inline_receiver_summary_main WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on receiver-summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/inline_cross_file_dep.rxbin\" \"\${work}/inline_receiver_summary_main.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE run_out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3542,7 +3553,7 @@ string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "file(REMOVE \"\${work}/inline_ref_
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_ref_array_count_main\" \"\${work}/inline_ref_array_count_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on inline ref-array-count main: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "file(READ \"\${work}/inline_ref_array_count_main.rxas\" main_rxas)\n")
-string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*firstor\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls firstOr():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(main_rxas MATCHES [=[call[1-4]? [^\\n]*firstor\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls firstOr():\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(main_rxas MATCHES [=[slt [^\\n]*\\\"1\\\"]=])\n  message(FATAL_ERROR \"Optimized binary import lowered array[0] count compare as string compare:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT main_rxas MATCHES [=[ilt [^\\n]*,1]=])\n  message(FATAL_ERROR \"Optimized binary import did not lower array[0] count compare as integer compare:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_ref_array_count_main.rxbin\" \"inline_ref_array_count_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3615,22 +3626,22 @@ string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "file(READ \"\${work}/inline_cros
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(FIND \"\${main_rxas}\" \"\\\"inline_cross_file_dep.crexx\\\" 70 3 16 \\\"  result = .int\\\"\" main_dep_source_pos)\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(FIND \"\${main_rxas}\" \"\\\"inline_cross_file_dep.crexx\\\" 71 13 32 \\\"  assembler strlen result,value\\\"\" main_dep_asm_source_pos)\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_dep_source_pos EQUAL -1 OR main_dep_asm_source_pos EQUAL -1)\n  message(FATAL_ERROR \"Optimized source import did not preserve inlined dependency source metadata:\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inc\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls inc():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*classify\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls classify():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*scoped\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls scoped():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*nested\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls nested():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*sumto\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls sumTo():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*countuntil\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls countUntil():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*buildarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls buildArray():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*renderarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls renderArray():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*identitybox\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls identityBox():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*refbump\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls refBump():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*optadd\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls optAdd():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*residualfunctiondependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls residualFunctionDependency():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*residualcalldependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls residualCallDependency():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.getname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls box.getName():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls box.setName():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "foreach(inlined_name inc classify scoped nested sumto countuntil buildarray renderarray identitybox refbump optadd safelength typebump vargtotal residualfunctiondependency residualcalldependency)\n  if(main_rxas MATCHES \"call [^\\n]*inline_cross_file_dep\\\\.\${inlined_name}\\\\(\\\\)\")\n    message(FATAL_ERROR \"Optimized source import still calls \${inlined_name}():\\n\${main_rxas}\")\n  endif()\nendforeach()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inc\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls inc():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*classify\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls classify():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*scoped\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls scoped():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*nested\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls nested():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*sumto\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls sumTo():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*countuntil\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls countUntil():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*buildarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls buildArray():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*renderarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls renderArray():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*identitybox\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls identityBox():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*refbump\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls refBump():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*optadd\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls optAdd():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*residualfunctiondependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls residualFunctionDependency():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*residualcalldependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls residualCallDependency():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.box\\.getname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls box.getName():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls box.setName():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "foreach(inlined_name inc classify scoped nested sumto countuntil buildarray renderarray identitybox refbump optadd safelength typebump vargtotal residualfunctiondependency residualcalldependency)\n  if(main_rxas MATCHES \"call[0-5]? [^\\n]*inline_cross_file_dep\\\\.\${inlined_name}\\\\(\\\\)\")\n    message(FATAL_ERROR \"Optimized source import still calls \${inlined_name}():\\n\${main_rxas}\")\n  endif()\nendforeach()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(REPLACE \"\\n\" \"|\" flat_main_rxas \"\${main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"shared\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"value\"]=] shared_binding \"\${flat_main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "set(shared_source_reg \"\${CMAKE_MATCH_1}\")\nset(shared_formal_reg \"\${CMAKE_MATCH_2}\")\n")
@@ -3638,8 +3649,8 @@ string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(shared_binding STREQUAL \"\" 
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"same\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"§this\"]=] receiver_binding \"\${flat_main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "set(receiver_source_reg \"\${CMAKE_MATCH_1}\")\nset(receiver_this_reg \"\${CMAKE_MATCH_2}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(receiver_binding STREQUAL \"\" OR NOT receiver_source_reg STREQUAL receiver_this_reg)\n  message(FATAL_ERROR \"Source-import method summary did not preserve direct receiver equivalence:\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.vargpick\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import unexpectedly inlined dynamic vargPick():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.residualcalltarget\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import did not preserve residual call dependency:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.vargpick\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import unexpectedly inlined dynamic vargPick():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.residualcalltarget\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import did not preserve residual call dependency:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on source-import main: \${out}\")\nendif()\n")
@@ -3901,6 +3912,21 @@ add_test(NAME inline_receiver_detached_guard_opt
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_guard_opt.cmake)
 set_tests_properties(inline_receiver_detached_guard_opt PROPERTIES
         LABELS "linked_opt;receiver")
+
+add_test(NAME lb_copy_01_elision_opt
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                 -DRXBVM=$<TARGET_FILE:rxbvm>
+                 -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
+                 -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/lb_copy_01_elision.crexx
+                 -DWITNESS=${CMAKE_CURRENT_SOURCE_DIR}/golden/witness/lb_copy_01_elision_hand_target.rxas
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/lb_copy_01_elision_opt_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_lb_copy_01_elision.cmake)
+set_tests_properties(lb_copy_01_elision_opt PROPERTIES
+        LABELS "compiler;inlining;flow;receiver;regression")
 
 add_test(NAME inline_receiver_production_ladder_opt
          COMMAND ${CMAKE_COMMAND}
@@ -4186,6 +4212,7 @@ add_crexx_run_test(inline_test_call rexx_src/inline_test_call.crexx)
 add_crexx_run_test(inline_test_expr rexx_src/inline_test_expr.crexx)
 add_crexx_run_test(inline_test_expr_negative rexx_src/inline_test_expr_negative.crexx)
 add_crexx_run_test(inline_test_nested_call_expr rexx_src/inline_test_nested_call_expr.crexx)
+add_crexx_run_test(inline_receiver_return_target rexx_src/inline_receiver_return_target.crexx)
 add_crexx_run_test(inline_nested_binary_block_owner rexx_src/inline_nested_binary_block_owner.crexx)
 add_crexx_run_test(inline_test_concat_expr rexx_src/inline_test_concat_expr.crexx)
 add_crexx_run_test(inline_test_say_expr rexx_src/inline_test_say_expr.crexx)
@@ -4205,6 +4232,20 @@ add_crexx_run_test(inline_test_loop_bound_expr rexx_src/inline_test_loop_bound_e
 add_crexx_run_test(inline_test_member_receiver_expr rexx_src/inline_test_member_receiver_expr.crexx)
 add_crexx_run_test(inline_test_named_factory_selector rexx_src/inline_test_named_factory_selector.crexx)
 add_crexx_run_test(inline_test_factory_arg_scope rexx_src/inline_test_factory_arg_scope.crexx)
+add_crexx_run_test(factory_fresh_instances rexx_src/factory_fresh_instances.crexx)
+set_tests_properties(factory_fresh_instances_run_noopt
+        factory_fresh_instances_run_opt PROPERTIES
+        LABELS "compiler;factory;inlining;regression")
+add_test(NAME factory_fresh_instances_shape
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/factory_fresh_instances.crexx
+                 -DWRAPPER_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_test_member_receiver_expr.crexx
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/factory_fresh_instances_shape_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_factory_fresh_instances_shape.cmake)
+set_tests_properties(factory_fresh_instances_shape PROPERTIES
+        LABELS "compiler;factory;inlining;regression"
+        TIMEOUT 60 CREXX_PREP_TARGETS "rxc")
 add_crexx_run_test(san003_inline_scoped_array_actual
         rexx_src/san003_inline_scoped_array_actual.crexx)
 add_test(NAME san003_inline_scoped_array_actual_compile
@@ -4247,7 +4288,8 @@ add_test(NAME san007_imported_inline_payload_lifetime
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/san007_imported_inline_payload_lifetime.cmake)
 set_tests_properties(san007_imported_inline_payload_lifetime PROPERTIES
         LABELS "sanitizer;san-007;compiler;imports;inlining;regression"
-        TIMEOUT 60)
+        # Apple ASan compiles the full HTTP core import chain alongside other tests.
+        TIMEOUT 180)
 crexx_register_test_prep_targets(TESTS import_discovery_snapshot TARGETS test_import_discovery_snapshot)
 crexx_register_test_prep_targets(TESTS import_resolution_report TARGETS test_import_resolution_report)
 crexx_register_test_prep_targets(
@@ -4356,6 +4398,19 @@ add_crexx_run_test(inline_test_array_return_temp rexx_src/inline_test_array_retu
 add_crexx_run_test(inline_test_block_expr_live_sibling rexx_src/inline_test_block_expr_live_sibling.crexx)
 add_crexx_run_test(inline_test_imported_bif_block_expr_lifetime rexx_src/inline_test_imported_bif_block_expr_lifetime.crexx)
 add_crexx_run_test(attr_array_call_result_lifetime rexx_src/attr_array_call_result_lifetime.crexx)
+add_crexx_run_test(inline_receiver_argument_owner rexx_src/inline_receiver_argument_owner.crexx)
+set_tests_properties(inline_receiver_argument_owner_run_noopt
+        inline_receiver_argument_owner_run_opt PROPERTIES
+        LABELS "compiler;inlining;receiver;regression")
+add_test(NAME inline_receiver_argument_owner_shape
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_receiver_argument_owner.crexx
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_receiver_argument_owner_shape_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_argument_owner_shape.cmake)
+set_tests_properties(inline_receiver_argument_owner_shape PROPERTIES
+        LABELS "compiler;inlining;receiver;regression"
+        TIMEOUT 60 CREXX_PREP_TARGETS "rxc")
 add_crexx_run_test(array_index_live_receiver rexx_src/array_index_live_receiver.crexx)
 set_tests_properties(array_index_live_receiver_run_noopt
         array_index_live_receiver_run_opt PROPERTIES

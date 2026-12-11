@@ -58,6 +58,10 @@ typedef struct RxasFlowSignalMetrics {
     size_t call_effect_writes;
     size_t edge_states;
     size_t unknown_edge_states;
+    size_t policy_query_work;
+    size_t policy_query_solves;
+    size_t policy_query_cache_hits;
+    size_t policy_query_bytes;
 } RxasFlowSignalMetrics;
 
 typedef enum RxasFlowEffectNodeKind {

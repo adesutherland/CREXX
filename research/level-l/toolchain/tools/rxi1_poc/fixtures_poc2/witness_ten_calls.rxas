@@ -1,0 +1,38 @@
+.globals=0
+
+main() .locals=6
+   numsci 18,1,1
+   load r1,"A"
+   call1 r2,rxfnsb.c2d(),r1
+   load r1,"B"
+   call1 r3,rxfnsb.c2d(),r1
+   iadd r2,r2,r3
+   load r1,"C"
+   call1 r3,rxfnsb.c2d(),r1
+   iadd r2,r2,r3
+   load r1,"D"
+   call1 r3,rxfnsb.c2d(),r1
+   iadd r2,r2,r3
+   load r1,"E"
+   call1 r3,rxfnsb.c2d(),r1
+   iadd r2,r2,r3
+   call r0,data.stringarraylist.§factory()
+   load r1,"alpha"
+   call2 r3,data.stringarraylist.add(),r0,r1
+   iadd r2,r2,r3
+   load r1,"beta"
+   call2 r3,data.stringarraylist.add(),r0,r1
+   iadd r2,r2,r3
+   iadd r5,r3,1
+   call2 r4,data.stringarraylist.get(),r0,r5
+   strlen r4,r4
+   iadd r2,r2,r4
+   call1 r3,data.stringarraylist.size(),r0
+   iadd r2,r2,r3
+   ret r2
+
+rxfnsb.c2d() .expose=rxfnsb.c2d
+data.stringarraylist.§factory() .expose=data.stringarraylist.§factory
+data.stringarraylist.add() .expose=data.stringarraylist.add
+data.stringarraylist.get() .expose=data.stringarraylist.get
+data.stringarraylist.size() .expose=data.stringarraylist.size

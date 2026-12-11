@@ -1,0 +1,116 @@
+options levelb
+namespace receiver_argument_modes expose bare repairs selections loop_calls
+import rxfnsb
+
+/* Default/check: the small correctness witness matched by the handwritten RXAS.
+ * bench ITERATIONS OWNER_SIZE: only the real exposed-owner getter loop, so an
+ * older compiler's intentionally failing signal control does not block a cost
+ * comparison. Compile this same source with each compiler, then use one fixed
+ * ordinary Release VM. The expected benchmark checksum is 3 * ITERATIONS. */
+main: procedure = .int expose bare repairs selections loop_calls
+  arg argv = .string[]
+  mode = 'check'
+  iterations = 4
+  owner_size = 8
+  if argv[0] > 0 then mode = argv[1]
+  if argv[0] > 1 then iterations = argv[2] as .int
+  if argv[0] > 2 then owner_size = argv[3] as .int
+  if argv[0] > 3 | iterations < 1 | owner_size < 1 then return 2
+  if mode \== 'check' & mode \== 'bench' then return 2
+
+  /* Bind the same module storage used by the selector and repair procedures.
+   * A typed declaration inside the DO would instead create a block local. */
+  bare = .Box
+  repairs = 0
+  selections = 0
+  loop_calls = 0
+  if mode == 'check' then do
+    direct = .Box(1)
+    say 'direct ' || direct.replace(direct,2)
+    say 'direct-kept ' || direct.get()
+
+    items = .Box[2]
+    items[1] = .Box(3)
+    items[2] = .Box(4)
+    say 'indexed ' || items[nextIndex()].replace(items[2],5)
+    say 'indexed-kept ' || items[2].get()
+    say 'other ' || items[1].get()
+    say 'selected ' || selections
+
+    signal on object_not_initialized call repair
+    say 'signal ' || readRepaired(bare)
+    signal off object_not_initialized
+    say 'repairs ' || repairs
+  end
+
+  owner = .LargeOwner(owner_size)
+  checksum = hotLoop(owner,iterations)
+  if mode == 'bench' then say checksum
+  else do
+    say 'checksum ' || checksum
+    say 'loops ' || loop_calls
+  end
+  return 0
+
+nextIndex: procedure = .int expose selections
+  selections = selections + 1
+  return 2
+
+repairStamp: procedure = .int expose repairs
+  return repairs
+
+/* Keep the ordinary procedure boundary: the getter's receiver is an exposed
+ * formal, and the handler must repair that same live selected storage. */
+readRepaired: procedure = .int expose repairs
+  arg expose owner = .Box
+  return owner.get()
+
+repair: procedure = .signalaction expose bare repairs
+  arg problem = .signal
+  bare = .Box(9)
+  repairs = repairs + 1
+  return .signalaction.skip()
+
+/* The call count is observable in check mode. This ordinary source procedure
+ * borrows its owner's storage; every status() in the compound sum is a METHOD
+ * receiver, even though the containing owner also has a large owned array. */
+hotLoop: procedure = .int expose loop_calls
+  arg expose owner = .LargeOwner, iterations = .int
+  loop_calls = loop_calls + 1
+  checksum = 0
+  do step = 1 to iterations
+    checksum = checksum + owner.status()
+  end
+  return checksum
+
+Box: class
+  value = .int
+
+  *: factory
+    arg initial = .int
+    value = initial
+    return
+
+  replace: method = .int
+    arg expose target = .Box, next = .int
+    target = .Box(next)
+    return value
+
+  get: method = .int
+    arg ?stamp = repairStamp()
+    /* Method entry validates the receiver before an omitted default runs. */
+    if stamp <> repairStamp() then return -1
+    return value
+
+LargeOwner: class
+  padding = .int[]
+  code = .int
+
+  *: factory
+    arg count = .int
+    padding[count] = count
+    code = 3
+    return
+
+  status: method = .int
+    return code

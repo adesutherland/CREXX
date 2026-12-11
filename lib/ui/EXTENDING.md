@@ -68,6 +68,16 @@ code drives the shape of the API.
 each host demonstrates deferred completion. Subscriptions/progress are exercised
 by session tests, not yet by a production worker or streaming-file executor.
 
+The ANSI host can take one optional `.uiansiexecutor` before `run`. Its
+`start(effect)` accepts application work without blocking the owner loop;
+`poll()` returns at most one correlated completion on an owner turn, or an
+empty-name message. The host retries a completion if the session queue is full
+and drops a stale/duplicate result. `close()` cancels physical work before
+session teardown. The application advertises its effect capability only when
+the executor is installed. The Three Claims terminal entry uses this seam for
+staff inference and its live-tick timer; the UI core does not inspect game
+orders or model prompts.
+
 For an application repository, register namespaced save, load, journal or other
 operations in that application's composition. Reuse the common request and
 outcome lifecycle; keep serialization, schema evolution, transactions, undo,
@@ -113,8 +123,8 @@ driver additionally needs transport authentication, bounded parsing, session
 identity/reconnection and resource authority; the generated TypeScript schema
 does not provide those services by itself.
 
-The [UI expansion plan](PLAN.md) covers the proposed in-browser Wasm host,
-interactive 2D scenes and the current `DEFINE-GUI` ownership/validation gaps.
+The [UI expansion plan](PLAN.md) covers the in-browser Wasm host, interactive
+2D scenes and the bounded `DEFINE-GUI` authoring contract.
 For a local Worker host, browser-to-Worker messages still need bounded input,
 version and stale-revision checks even without a network transport. A hosted
 browser session additionally needs the authentication and reconnection rules

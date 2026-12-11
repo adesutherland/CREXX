@@ -30,13 +30,13 @@ def unit(text):
 
 
 def named_call(text, name):
-    return re.search(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+[^,\n]+,' +
+    return re.search(r'^\s*call[1-4]?\s+[^,\n]+,' +
                      r'§?' + re.escape(name) + r'\(\)(?:,|\s*$)', text, re.M)
 
 
 def bif_checks(text):
     """Every direct BIF checks its context and raises after releasing aliases."""
-    call = r'^[ \t]*(?:settp)?(?:swap)?call[1-4]?[ \t]+'
+    call = r'^[ \t]*call[1-4]?[ \t]+'
     entries = list(re.finditer(call + r'[^,\n]+,§?'
                               r'(rexxclassicbif[a-z0-9]+\.rexxclassicbif_[a-z0-9_]+)\(\)', text, re.M))
     assert entries, 'direct BIF error-check paths are present'
@@ -49,14 +49,18 @@ def bif_checks(text):
         guard = re.search(call + r'(r\d+),' + context + r'haserror\(\)', tail[:branch.start()], re.M)
         assert guard and guard[1] == branch[2], ('BIF error flag controls its normal continuation', entry[1])
         links = list(re.finditer(r'^[ \t]*link[ \t]+(r\d+),(r\d+)[ \t]*$', tail[:guard.start()], re.M))
-        assert links, ('BIF error check retains its context alias', entry[1])
-        receiver, owner = links[-1].groups()
+        assert len(links) >= 2, ('BIF error check retains its context alias', entry[1])
+        receiver, owner = links[-2].groups()
+        win_slot, linked_receiver = links[-1].groups()
+        assert linked_receiver == receiver, ('BIF call window links context receiver', entry[1])
         ready = re.search(r'^' + re.escape(branch[1]) + r':[ \t]*$', tail[branch.end():], re.M)
         assert ready, ('BIF error guard reaches its own continuation', entry[1])
         error = tail[branch.end():branch.end() + ready.start()]
         detail = re.search(call + r'(r\d+),' + context + r'errordetail\(\)', error, re.M)
         assert detail, ('BIF error reads the shared context detail', entry[1])
-        cleanup = (r'^[ \t]*unlink[ \t]+' + re.escape(receiver) + r'[ \t]*\n'
+        cleanup = (r'^[ \t]*unlink[ \t]+' + re.escape(win_slot) + r'[ \t]*\n'
+                   r'[ \t]*null[ \t]+' + re.escape(win_slot) + r'[ \t]*\n'
+                   r'[ \t]*unlink[ \t]+' + re.escape(receiver) + r'[ \t]*\n'
                    r'[ \t]*null[ \t]+' + re.escape(owner) + r'[ \t]*\n'
                    r'[ \t]*null[ \t]+r\d+[ \t]*\n'
                    r'[ \t]*signal[ \t]+"CLASSIC_SYNTAX",' + re.escape(detail[1]) + r'[ \t]*\n'
@@ -86,7 +90,7 @@ def shared_dispatch(text):
     assert len(re.findall(r'^llterminal1:$', body, re.M)) == 1, 'one normal invocation epilogue'
     closes = re.findall(r'^\s*call\s+[^,\n]+,llcdynamic\.scope\.close\(\)', body, re.M)
     assert len(closes) == 3, ('one normal close and two distinct fatal close paths', len(closes))
-    guards = re.findall(r'^sigbrv lldispatch1_childfailure,r0,"([^"]+)"$', body, re.M)
+    guards = re.findall(r'^sigcatch lldispatch1_childfailure,r0,"([^"]+)"$', body, re.M)
     assert len(guards) == 25 and len(set(guards)) == 25, 'one complete child signal guard set'
     assert len(text.splitlines()) <= 40000, 'bounded maintained CALL target records'
     assert len(text.encode('utf-8')) <= 1600000, 'bounded maintained CALL target bytes'
@@ -112,10 +116,11 @@ def shapes(text, helper_text):
     assert seeds and mutations and len(seeds) == len(set(seeds)), 'one distinct fixed owner per fresh seed'
     for mutation in mutations:
         aliases = list(re.finditer(r'^\s*link\s+(r\d+),(r\d+)\s*$', body[:mutation.start()], re.M))
-        assert aliases and aliases[-1][2] in seeds, 'append borrows its fresh seed owner'
-        receiver = aliases[-1][1]
+        seed_aliases = [a for a in aliases[-2:] if a[2] in seeds]
+        assert seed_aliases, 'append borrows its fresh seed owner'
+        receiver = seed_aliases[-1][1]
         tail = body[mutation.end():]
-        next_call = re.search(r'^\s*call\s+', tail, re.M)
+        next_call = re.search(r'^\s*call[1-4]?\s+', tail, re.M)
         assert re.search(r'^\s*unlink\s+' + receiver + r'\s*$', tail[:next_call.start()] if next_call else tail, re.M), 'append releases receiver before later work'
     assert named_call(body, 'llctarget.lengthvalue'), 'admitted one-argument LENGTH specialization'
     assert named_call(routine(helper_text, 'llctarget.lengthvalue'),
@@ -134,11 +139,11 @@ def shapes(text, helper_text):
         parameters = re.findall(r'^\s*\.meta "llctarget\.bifarguments\.[^"]+"="b" "' +
                                 spelling + r'" (a\d+)\s*$', transport, re.M)
         assert len(parameters) == 1, ('raw vector reference argument', kind, parameters)
-        assert re.search(r'^\s*linkref\s+[^,\n]+,' + parameters[0] + r'\s*$', transport, re.M), ('scoped raw vector alias', kind)
+        assert re.search(r'^\s*reflink\s+[^,\n]+,' + parameters[0] + r'\s*$', transport, re.M), ('scoped raw vector alias', kind)
     assert not re.search(r'^\s*\.meta "llctarget\.bifarguments\.[^"]+"="b" '
                          r'"reference \.rexxactivation[^"\n]*" a\d+\s*$', transport, re.M), 'no full packet reference formal'
-    vector_links = re.findall(r'^\s*linkattr1\s+([^,\n]+),([^,\n]+),(\d+)\s*\n'
-                             r'\s*mkref\s+[^,\n]+,\1\s*\n\s*unlink\s+\1\s*$', body, re.M)
+    vector_links = re.findall(r'^\s*attrlink\s+([^,\n]+),([^,\n]+),(\d+)\s*\n'
+                             r'\s*refmake\s+[^,\n]+,\1\s*\n\s*unlink\s+\1\s*$', body, re.M)
     assert any(packet == other_packet and int(index) > 0 and int(other_index) > 0 and index != other_index
                for _, packet, index in vector_links for _, other_packet, other_index in vector_links), 'distinct raw vector attributes are borrowed and detached before transport'
     for forbidden in ('rexxpool.rexxvariablepool.§factory', 'rexxclassicconfig.rexxclassicconfig.§factory'):

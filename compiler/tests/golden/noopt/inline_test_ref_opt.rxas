@@ -26,8 +26,8 @@ main() .locals=5
    .traceevent "V" 6 "R" "S" "r" 0 4 4 0 "x" ""
    say r0
    .srcstep 5 5 17 "inline_test_ref_opt.crexx" 8 3 13 "  say optAdd()"
-   settp r2,0
-   settp r3,0
+   setflags r2,0
+   setflags r3,0
    call2 r4,optAdd(),r2,r3
    itos r4
    .traceevent "F" 4 "R" "S" "r" 4 5 5 0 "optadd" ""
@@ -35,8 +35,8 @@ main() .locals=5
    .srcstep 6 6 17 "inline_test_ref_opt.crexx" 9 3 16 "  say optAdd(3)"
    load r3,3
    .traceevent "L" 4 "R" "I" "r" 3 6 6 0 "" ""
-   settp r3,256
-   settp r4,0
+   setflags r3,256
+   setflags r4,0
    call2 r1,optAdd(),r3,r4
    itos r1
    .traceevent "F" 4 "R" "S" "r" 1 6 6 0 "optadd" ""
@@ -69,17 +69,17 @@ optAdd() .locals=3
    numsci 18,1,1
    .srcstep 14 14 17 "inline_test_ref_opt.crexx" 19 8 14 "  arg ?a = 10, ?b = 5"
    .meta "inline_test_ref_opt.optadd.a"="b" ".int" a1
-   brtpandt l41a,a1,256
+   brflags l41a,a1,256
    load a1,10
    .traceevent "L" 4 "R" "I" "a" 1 0 0 0 "" ""
-   settp a1,0
+   setflags a1,0
 l41a:
    .srcstep 15 15 17 "inline_test_ref_opt.crexx" 19 17 22 "  arg ?a = 10, ?b = 5"
    .meta "inline_test_ref_opt.optadd.b"="b" ".int" a2
-   brtpandt l45a,a2,256
+   brflags l45a,a2,256
    load a2,5
    .traceevent "L" 4 "R" "I" "a" 2 0 0 0 "" ""
-   settp a2,0
+   setflags a2,0
 l45a:
    .srcstep 16 16 17 "inline_test_ref_opt.crexx" 20 3 15 "  return a + b"
    .traceevent "V" 6 "R" "I" "a" 1 16 16 0 "a" ""

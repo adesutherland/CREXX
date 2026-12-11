@@ -102,7 +102,7 @@ strlen_end:
 	    say "PASS: SCOPY logical value"
 	scopy_value_end:
 
-	    /* UTF8 SUBSTRING regression: one codepoint substring must keep correct char count. */
+	    /* UTF8 SUBSTRING regression: one codepoint substring must keep correct char count and UTF-8 bytes. */
 	    load r1, "🔥fire"
     load r2, 0
     load r3, 1
@@ -111,25 +111,17 @@ strlen_end:
     strlen r7, r4
     ieq r0, r7, 1
     brf utf_substr_fail, r0
+    seq r0, r4, "🔥"
+    brf utf_substr_fail, r0
 
     load r6, 0
     hexchar r5, r4, r6
     seq r0, r5, "25"
     brf utf_substr_fail, r0
 
-    load r6, 1
+    load r5, "UTFV1"
     hexchar r5, r4, r6
-    seq r0, r5, "00"
-    brf utf_substr_fail, r0
-
-    load r6, 2
-    hexchar r5, r4, r6
-    seq r0, r5, "00"
-    brf utf_substr_fail, r0
-
-    load r6, 3
-    hexchar r5, r4, r6
-    seq r0, r5, "00"
+    seq r0, r5, "F09F94A5"
     brf utf_substr_fail, r0
 
     /* UTF8 SUBSTRING must use codepoint positions and lengths, not bytes. */
@@ -199,30 +191,6 @@ strlen_end:
 utf_substr_fail:
     say "FAIL: UTF substring metadata"
 utf_hexchar_end:
-
-    /* TRIML (3-reg) - Trims the character specified in R3 */
-    load r1, "   TrimMe"
-    load r2, " "
-    triml r3, r1, r2
-    seq r0, r3, "TrimMe"
-    brt triml_pass, r0
-    say "FAIL: TRIML"
-    br triml_end
-triml_pass:
-    say "PASS: TRIML"
-triml_end:
-
-    /* TRIMR (3-reg) */
-    load r1, "TrimMe!!!"
-    load r2, "!"
-    trimr r3, r1, r2
-    seq r0, r3, "TrimMe"
-    brt trimr_pass, r0
-    say "FAIL: TRIMR"
-    br trimr_end
-trimr_pass:
-    say "PASS: TRIMR"
-trimr_end:
 
     /* STRLOWER */
     load r1, "MIXED Case"
@@ -315,17 +283,5 @@ fndblnk_end:
 explicit_position_fail:
     say "FAIL: explicit string positions"
 explicit_position_end:
-
-    /* Robustness: Whitespace-only strings */
-    load r1, "   "
-    load r2, " "
-    triml r3, r1, r2
-    seq r0, r3, ""
-    brt trim_ws_pass, r0
-    say "FAIL: Trim whitespace-only"
-    br trim_ws_end
-trim_ws_pass:
-    say "PASS: Trim whitespace-only"
-trim_ws_end:
 
     ret 0

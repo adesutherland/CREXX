@@ -197,7 +197,7 @@ bad: procedure = .void
 
 /** Format authored context without raising another condition. The generated
  * fatal handler retains the bound event and relays its original fault using
- * signalorigin. Only the standalone profile's string-message errors apply.
+ * sigraiseat. Only the standalone profile's string-message errors apply.
  * @param object Original VM-bound signal.
  * @param location Authored location or explicit generated-entry context.
  * @return Context followed by the original condition message. */
@@ -286,7 +286,7 @@ selectmissing: procedure = .void
     call rexxvalue_select_missing(line)
   on signal error as problem
     message = problem.message()
-    assembler signalorigin "CLASSIC_SYNTAX",message,problem
+    assembler sigraiseat "CLASSIC_SYNTAX",message,problem
   end
   return
 
@@ -302,7 +302,7 @@ invalidtransfer: procedure = .void
     call rexxdostate_invalid_transfer(code,name)
   on signal error as problem
     message = problem.message()
-    assembler signalorigin "CLASSIC_SYNTAX",message,problem
+    assembler sigraiseat "CLASSIC_SYNTAX",message,problem
   end
   return
 
@@ -324,7 +324,7 @@ donew: procedure = .rexxdostate..RexxDoState
     result = .rexxdostate..RexxDoState(pool_ref,name)
   on signal error as problem
     message = problem.message()
-    assembler signalorigin "CLASSIC_SYNTAX",message,problem
+    assembler sigraiseat "CLASSIC_SYNTAX",message,problem
   end
   call result.bindContext(context)
   return result
@@ -351,7 +351,7 @@ docapture: procedure = .void
     end
   on signal error as problem
     message = problem.message()
-    assembler signalorigin "CLASSIC_SYNTAX",message,problem
+    assembler sigraiseat "CLASSIC_SYNTAX",message,problem
   end
   return
 
@@ -368,7 +368,7 @@ dostart: procedure = .void
     call current.startControl()
   on signal error as problem
     message = problem.message()
-    assembler signalorigin "CLASSIC_SYNTAX",message,problem
+    assembler sigraiseat "CLASSIC_SYNTAX",message,problem
   end
   return
 
@@ -387,7 +387,7 @@ doentry: procedure = .int
     result = current.entryAllowed() as .int
   on signal error as problem
     message = problem.message()
-    assembler signalorigin "CLASSIC_SYNTAX",message,problem
+    assembler sigraiseat "CLASSIC_SYNTAX",message,problem
   end
   return result
 
@@ -404,7 +404,7 @@ doadvance: procedure = .void
     call current.advance()
   on signal error as problem
     message = problem.message()
-    assembler signalorigin "CLASSIC_SYNTAX",message,problem
+    assembler sigraiseat "CLASSIC_SYNTAX",message,problem
   end
   return
 

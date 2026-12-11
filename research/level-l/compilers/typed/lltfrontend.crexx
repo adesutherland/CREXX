@@ -298,8 +298,15 @@ request: class
     return 'void'
   type: method = .llir..typeid
     arg name = .string
-    if name = 'void' then return _contract.voidtype()
-    return _contract.type('crexx.g.' || name)
+    contract_ref = reference _contract
+    contract = dereference contract_ref
+    if name == 'void' then return contract.voidtype()
+    if name == 'int64' then return contract.type('crexx.g.int64')
+    if name == 'text' then return contract.type('crexx.g.text')
+    if name == 'boolean' then return contract.type('crexx.g.boolean')
+    if name == 'float64' then return contract.type('crexx.g.float64')
+    if name == 'decimal' then return contract.type('crexx.g.decimal')
+    return contract.type('crexx.g.' || name)
   schematype: method = .llir..typeid
     arg name = .string
     /* Registry handles must precede freeze. Temporary contracts are read-only
@@ -412,9 +419,17 @@ request: class
     return item
   metatype: method = .string
     arg node = .llast..node, spelling = .string, allowvoid = 0
-    index = wordpos(spelling,'.int .string .boolean .float .decimal .void')
-    if index = 0 | (index = 6 & allowvoid = 0) then do; call fail(node,'IMPORT: unsupported scalar type ' || spelling); return ''; end
-    return word('int64 text boolean float64 decimal void',index)
+    select spelling
+      when '.int' then return 'int64'
+      when '.string' then return 'text'
+      when '.boolean' then return 'boolean'
+      when '.float' then return 'float64'
+      when '.decimal' then return 'decimal'
+      when '.void' then if allowvoid then return 'void'
+      otherwise nop
+    end
+    call fail(node,'IMPORT: unsupported scalar type ' || spelling)
+    return ''
   binding: method = .int
     arg name = .string
     do i = 1 to _bindnames[0]
@@ -537,11 +552,11 @@ request: class
         result = expressiontype(node.child('operands',1)); op = .string
         do i = 1 to node.count('operators')
           op = node.child('operators',i).kind()
-          if wordpos(op,'assign ne lt le gt ge strict and or xor') > 0 then result = 'boolean'
-          else if wordpos(op,'concat blank abut') > 0 then result = 'text'
+          if op == 'assign' | op == 'ne' | op == 'lt' | op == 'le' | op == 'gt' | op == 'ge' | op == 'strict' | op == 'and' | op == 'or' | op == 'xor' then result = 'boolean'
+          else if op == 'concat' | op == 'blank' | op == 'abut' then result = 'text'
           else do
             result = promote(result,expressiontype(node.child('operands',i + 1)))
-            if result = 'boolean' & op = 'divide' then result = 'float64'
+            if result == 'boolean' & op == 'divide' then result = 'float64'
           end
         end
         return result

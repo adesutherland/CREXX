@@ -32,7 +32,7 @@ code before editing user-facing docs.
 | `docs/books/crexx_language_reference` | Language reference | CREXX programmers | Syntax, types, statements, classes, libraries | Formal, as-implemented |
 | `docs/books/crexx_programming_guide` | Practical guide | Users and integrators | Build, run, tools, host integration, plugins | Practical and task-oriented |
 | `docs/books/crexx_vm_spec` | VM and bytecode reference | Implementers | VM model, instruction set, platform notes | Precise and technical |
-| `docs/reference/rxas` | Human RXAS reference source | RXAS authors, VM/toolchain implementers | Instruction prose skeletons and inventory intended to feed generated docs later | Reader-focused and structured |
+| `docs/reference/rxas` | Human RXAS reference source | RXAS authors, VM/toolchain implementers | 1-to-1 human `RXAS 1.0` instruction and syntax reference (333 mnemonics, 527 forms) | Reader-focused and structured |
 | `concurrency` | Concurrency control plane | Maintainers and contributors | Live task/channel/provider worklist, accepted decisions and current qualification summaries | Status-oriented and explicit |
 | `rexxscript/doc` | RexxScript product docs | Users, integrators, RexxScript developers | User guide, developer guide, runtime/product source of truth | Product-owned and current |
 | `docs/ai-context` | Current implementation context | Agents and maintainers | Architecture facts, debugging, Level B authoring, library/runtime notes | Operational and explicit |
@@ -69,16 +69,28 @@ code before editing user-facing docs.
 
 ## Source ownership
 
+The [Release 1 plan](release-1-plan.md) calls for self-hosted Level B, G and C
+compilers, the `crexx` wrapper, `rxpp`, optimising `rxas`, `rxlink`, `rxdas`,
+`crexx-contract`, `rxdb`, Level L tools and profilers in pure Rexx. Their
+production sources must support the default build, ordinary QA and install
+with `research/` absent. Level N (NetRexx) and Level O (ooRexx) are later
+dialect targets.
+
 | Source owner | Responsibility |
 | --- | --- |
-| `compiler`, `assembler`, `linker`, `disassembler`, `interpreter`, `preprocessor`, `debugger`, `contract`, `cpacker` | Toolchain components and their tests |
+| `compiler`, `assembler` | Current C compiler and assembler sources. Release 1 reduces the C Level B compiler and assembler to the handwritten bootstrap tools `rxc-boot` and `rxas-boot`. The production Rexx assembler owns optimisation. |
+| `linker`, `disassembler`, `contract` | Current C implementations define the behaviour of the planned pure-Rexx `rxlink`, `rxdas` and `crexx-contract`. During bootstrap, `rxvm` loads RXBIN 008 modules directly until the Rexx linker is available. |
+| `interpreter`, `preprocessor`, `debugger`, `cpacker` | VM execution, preprocessing, debugging and native packaging, with their component tests |
 | `binutils`, `platform`, `rxpa`, `messages` | Shared binary/platform/provider contracts and diagnostic data |
 | `driver` | `crexx`, build worker, supported `crxc` wrapper and driver tests |
-| `langtools` | Level L tool implementation, common tool libraries, guides and examples |
-| `lib/rxfnsl` | Generic Level L SDK libraries and their tests |
-| `research/level-l/compilers` | Experimental C and typed G/B compilers and their current plan |
+| `langtools` | Level L tool implementation, common tool libraries, guides, examples, and Level L SDK/tool tests (`langtools/tests/`) |
+| `lib/rxfnsl` | Generic Level L SDK libraries and build inputs (SDK and tool tests live in `langtools/tests/`) |
+| `research/level-l/compilers` | Research implementations for Classic C and typed G/B and their compiler plan |
+| `research/level-l/toolchain`, `research/level-l/rxir` | The [toolchain plan](../research/level-l/toolchain/PLAN.md#active-strategy) owns the pure-Rexx assembler work leading to production promotion. Native adapters and the LLVM/RXIR prototype remain comparative research. |
+| `research/rxc`, `research/rxvm-jit` | Dormant native compiler experiment and standalone hot-region LLVM JIT experiments |
+| `agents` | Role instructions, operating notes, and roadmaps (`agents/build-steward`, `agents/rxas`) |
 | `tools/rxbuild`, `tools/build-system/{levelg,audit}`, `tools/texttools` | Named build tools, build-graph observation and document generation |
-| `third_party` | Root-level vendored re2c, Lemon, AVL and UTF-8 inputs; no vendor pruning |
+| `third_party` | Vendored re2c, Lemon, AVL and UTF-8 inputs. Release 1 retires re2c and Lemon once handwritten bootstrap parsers replace them and remaining consumers, including Classic Unicode data generation, use independent inputs. |
 | `examples`, component `tests`, `tests` | User examples, component regressions, cross-component regressions |
 | `packages` | Independently distributed source packages; each owns its specification, variants, examples, fixtures and packaging |
 | `research/pipes` | The unshipped pipe proposal and its two prototypes |
@@ -91,8 +103,12 @@ select their dependency closure. Files left in a shared build output directory
 do not thereby become installable products. Native support archives deliberately
 remain in installed `bin/` for `crexx -native`.
 
-`ports/single-threaded` owns the maintained CMS/TSO build and package recipes;
-`platform` owns their shared services and explicit target selection. The obsolete
+`ports/single-threaded` owns the minimal `rxlean` / `librxlean.a` static-only VM
+leaf and maintained CMS/TSO build and package recipes; `ports/mobile` owns the
+shared UTF-8/ANSI console host plus the native Android (Compose + JNI) and iOS
+(SwiftUI + XCFramework) applications; `ports/ui-web-wasm` owns the converged
+`rxwasm` / `crexx_ui_vm` and `librxlean_forge_wasm.a` WebAssembly builds; and
+`platform` owns shared services and explicit target selection. The obsolete
 S370 Docker/GCCLIB route and its legacy compiler hooks are retired. No archive
 or duplicate `ports/cms` subtree replaces them. Guest qualification remains
 separate from desktop and source-layout checks.

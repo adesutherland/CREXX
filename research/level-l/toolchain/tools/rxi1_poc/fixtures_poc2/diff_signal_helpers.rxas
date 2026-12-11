@@ -1,0 +1,74 @@
+.globals=0
+
+main() .locals=12
+   numsci 18,1,1
+   sigpush "CONVERSION_ERROR"
+   sigpush "DIVISION_BY_ZERO"
+   sigcatch outer_conv1,r6,"CONVERSION_ERROR"
+   sigcatch outer_div1,r7,"DIVISION_BY_ZERO"
+   load r1,"120"
+   load r2,3
+   call2 r3,poc.safe_parse_div(),r1,r2
+   load r1,"not_an_int"
+   load r2,3
+   call2 r4,poc.safe_parse_div(),r1,r2
+   load r8,"trigger_outer1"
+   stoi r8
+   say "FAIL_OUTER1"
+   ret 1
+outer_div1:
+   say "FAIL_DIV1"
+   ret 1
+outer_conv1:
+   sigpop "DIVISION_BY_ZERO"
+   sigpop "CONVERSION_ERROR"
+
+   sigpush "CONVERSION_ERROR"
+   sigcatch outer_conv2,r6,"CONVERSION_ERROR"
+   sigpush "DIVISION_BY_ZERO"
+   sigcatch outer_div2,r7,"DIVISION_BY_ZERO"
+   load r1,"100"
+   load r2,0
+   call2 r5,poc.safe_parse_div(),r1,r2
+   say "FAIL_DIV2_MISSED"
+   ret 1
+outer_div2:
+   sigpop "DIVISION_BY_ZERO"
+   load r9,"trigger_outer2"
+   stoi r9
+   say "FAIL_OUTER2_MISSED"
+   ret 1
+outer_conv2:
+   sigpop "CONVERSION_ERROR"
+
+   sigpush "CONVERSION_ERROR"
+   sigcatch outer_conv3,r6,"CONVERSION_ERROR"
+   load r1,"77"
+   load r2,-42
+   call2 r10,poc.structured_parse(),r1,r2
+   load r1,"oops"
+   load r2,-42
+   call2 r11,poc.structured_parse(),r1,r2
+   load r9,"trigger_outer3"
+   stoi r9
+   say "FAIL_OUTER3_MISSED"
+   ret 1
+outer_conv3:
+   sigpop "CONVERSION_ERROR"
+   itos r3
+   itos r4
+   itos r10
+   itos r11
+   sayx "SIGNALS|"
+   sayx r3
+   sayx "|"
+   sayx r4
+   sayx "|div_unwind_ok|"
+   sayx r10
+   sayx "|"
+   sayx r11
+   say "|outer3_ok"
+   ret 0
+
+poc.safe_parse_div() .expose=poc.safe_parse_div
+poc.structured_parse() .expose=poc.structured_parse

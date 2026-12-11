@@ -314,7 +314,7 @@ The focused native callback and maintained sanitizer receipts qualify the change
 
 ### 6.4 Assembler, linker, VM and installed layout
 
-[RXAS](../../docs/ai-context/RXAS_ASSEMBLER.md) translates assembly and metadata into RXBIN 007. [RXLINK](../../docs/ai-context/RXLINK_LINKER.md) selects explicitly provided modules, checks signatures, remaps the semantic graph/constants and preserves required provider/source metadata. Packaged autoload hints are not a Classic late-lookup service or a way for the linker to discover missing inputs.
+[RXAS](../../docs/ai-context/RXAS_ASSEMBLER.md) translates assembly and metadata into RXBIN 008. [RXLINK](../../docs/ai-context/RXLINK_LINKER.md) selects explicitly provided modules, checks signatures, remaps the semantic graph/constants and preserves required provider/source metadata. Packaged autoload hints are not a Classic late-lookup service or a way for the linker to discover missing inputs.
 
 The VM loads the resulting image and resolves runtime procedures. Product rxvm selects the supported threaded or portable concrete engine; the maintained suites also exercise rxtvm/rxbvm where configured. Classic lowering uses the current frame, label, signal, source and PARSE facilities; this review proposes no new opcode, linker rule or host ABI.
 

@@ -103,6 +103,33 @@ foreach(module IN ITEMS ui_catalog ui_contract)
     add_dependencies(${module} ${module_dependencies})
     crexx_install_bytecode(${module} "${CMAKE_BINARY_DIR}/bin/${module}.rxbin")
 endforeach()
+
+# Version 1 operation/scene contract is an additive Level G module. Existing
+# form consumers keep their v0 imports and ABI.
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${CMAKE_BINARY_DIR}/bin" -o ui_scene
+                "${CMAKE_CURRENT_SOURCE_DIR}/ui_scene.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o "${CMAKE_BINARY_DIR}/bin/ui_scene" ui_scene
+        DEPENDS rxc rxas library compiler_exit_bin ui ui_scene.crexx
+                "${CMAKE_BINARY_DIR}/bin/ui.rxbin"
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/ui_scene.rxas"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+add_custom_target(ui_scene ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin")
+crexx_install_bytecode(ui_scene "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin")
+set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS ui_scene)
+
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/ui_web.rxbin"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${CMAKE_BINARY_DIR}/bin" -o ui_web
+                "${CMAKE_CURRENT_SOURCE_DIR}/ui_web.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o "${CMAKE_BINARY_DIR}/bin/ui_web" ui_web
+        DEPENDS rxc rxas library compiler_exit_bin ui_contract ui_scene ui_web.crexx
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/ui_web.rxas"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+add_custom_target(ui_web ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/ui_web.rxbin")
+crexx_install_bytecode(ui_web "${CMAKE_BINARY_DIR}/bin/ui_web.rxbin")
+set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS ui_web)
 install(FILES contracts/catalogue.json contracts/README.md contracts/conformance.jsonl
         "${CREXX_UI_CONTRACT_DIR}/ui-contract.ts"
         "${CREXX_UI_CONTRACT_DIR}/ui-contract.schema.json"
@@ -148,8 +175,9 @@ if(ENABLE_GTK)
                     -i "${CMAKE_BINARY_DIR}/bin"
                     -o ui_gtk "${CMAKE_CURRENT_SOURCE_DIR}/ui_gtk.crexx"
             COMMAND $<TARGET_FILE:rxas> -o "${CMAKE_BINARY_DIR}/bin/ui_gtk" ui_gtk
-            DEPENDS rxc rxas library compiler_exit_bin ui _ui_gtk_native ui_contract ui_local_resources
+            DEPENDS rxc rxas library compiler_exit_bin ui ui_scene _ui_gtk_native ui_contract ui_local_resources
                     "${CREXX_UI_CORE_IMAGE}" "$<TARGET_FILE:_ui_gtk_native>"
+                    "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin"
                     "${CMAKE_BINARY_DIR}/bin/ui_contract.rxbin"
                     "${CMAKE_BINARY_DIR}/bin/ui_local_resources.rxbin"
                     "${CMAKE_CURRENT_SOURCE_DIR}/ui_gtk.crexx"

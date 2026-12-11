@@ -333,7 +333,7 @@ emit: procedure = .void
     text = text || proc || ' .locals=' || locals || '0a'x
     if f = 1 then do
       text = text || 'load r' || base || ',0' || '0a'x
-      text = text || 'call r0,classicbridge.targetnew(),r' || base || '0a'x || 'mkref r1,r0' || '0a'x
+      text = text || 'call r0,classicbridge.targetnew(),r' || base || '0a'x || 'refmake r1,r0' || '0a'x
     end
     else text = text || 'copy r1,a1' || '0a'x
     do op = 1 to graph.operations()
@@ -392,7 +392,7 @@ targetcall: procedure = .string
   arg name = .string, base = .int, count = .int, destination = .int
   i = .int
   text = 'load r' || base || ',' || count || '0a'x
-  do i = 1 to count; text = text || 'settp r' || (base + i) || ',768' || '0a'x; end
+  do i = 1 to count; text = text || 'setflags r' || (base + i) || ',768' || '0a'x; end
   text = text || 'call r' || destination || ',' || name || ',r' || base || '0a'x
   do i = 1 to count; text = text || 'null r' || (base + i) || '0a'x; end
   return text

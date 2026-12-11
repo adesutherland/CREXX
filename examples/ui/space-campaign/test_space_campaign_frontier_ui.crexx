@@ -1,0 +1,761 @@
+/* Focused semantic desk checks; the actual terminal canvas checks visible actions. */
+options levelg
+namespace space_campaign_frontier_ui_test
+import rxfnsb
+import rxjson
+import ui
+import ui_contract
+import ui_terminal_view
+import space_campaign_frontier_ui
+
+caps = .uicapabilities()
+tick = .int
+call caps.enable("campaign.llm")
+call caps.enable("campaign.clock")
+session = make_frontier_session("frontier-exact-desk", caps)
+call check(pos("PAUSED", label(session, "clock")) > 0, "game did not start paused")
+board = read_all(session)
+call check(pos("unconfirmedcatalystlead", space(board, 0)) > 0, "opening leads missing")
+call check(pos("LCS Talon", board) = 0, "hidden hostile hull shown")
+call invoke(session, "campaign.resume")
+clock_request = session.take_effect()
+call check(clock_request.name() = "campaign.clock.wait", "live clock effect missing")
+call invoke(session, "campaign.pause")
+call check(session.complete(.uimessage("campaign.clock.pulsed", .uipayload(), clock_request.target(), "event", clock_request.request_id(), clock_request.session_id())) = 0, "clock completion refused")
+call check(session.pump() = 1, "clock completion not processed")
+call check(pos("Tick 0", label(session, "clock")) > 0, "paused clock advanced time")
+
+call invoke(session, "campaign.compose")
+call edit(session, "Survey Kestrel and Nadir with separate squadrons; preserve return fuel")
+call invoke(session, "campaign.interpret")
+request = session.take_effect()
+call check(request.name() = "campaign.staff.interpret", "staff effect missing")
+call check(pos("baseline_enemy_intelligence", request.body().text("prompt")) > 0, "staff lacks HQ briefing")
+call check(pos('"scores"', request.body().text("prompt")) = 0, "observer scores leaked into staff prompt")
+mixed_packet_text = "Please report the formation position before the transports sail. MIXEDPACKETTAIL"
+answer = '{"advice":"Compare the two claims before committing the rigs.","orders":[' || order(1, 2, "FIRSTINTENT") || ',' || order(2, 3, "SECONDINTENT") || '],"hq_packets":[' || hq_packet(mixed_packet_text) || ']}'
+reply = completion(request, answer)
+call check(session.complete(reply) = 0, "staff answer refused")
+call check(session.complete(reply) = -1, "duplicate staff completion admitted")
+call check(session.pump() = 1, "staff answer not processed")
+call check(pos("Proposal ready", label(session, "notice")) > 0, "whole-set proposal notice missing")
+call check(action_present(session, "campaign.approve") = 0, "response automatically armed approval")
+call invoke(session, "campaign.approve")
+call check(pos("No reviewed", label(session, "notice")) > 0, "unreviewed set could approve")
+call invoke(session, "campaign.review")
+call viewport(session, 32, 10)
+call check(action_present(session, "campaign.approve") = 0, "first narrow page armed approval")
+call invoke(session, "campaign.approve")
+call check(pos("No reviewed", label(session, "notice")) > 0, "first-page approval issued an unread whole set")
+call fits(session, 32, 10)
+proposal = read_all(session)
+call check(pos("FIRSTINTENT", proposal) > 0 & pos("SECONDINTENT", proposal) > 0, "review omitted a whole-set member")
+call check(pos(space(mixed_packet_text, 0), space(proposal, 0)) > 0, "mixed order/packet review omitted exact correspondence")
+call check(pos("ammunition", translate(proposal, "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")) > 0, "review omitted material constraints")
+call check(action_present(session, "campaign.approve") = 1, "final page did not arm the complete pinned set")
+call fits(session, 32, 10)
+call viewport(session, 40, 12)
+call check(action_present(session, "campaign.approve") = 0, "viewport change retained old presentation proof")
+call fits(session, 40, 12)
+call viewport(session, 32, 10)
+proposal = read_all(session)
+call check(action_present(session, "campaign.approve") = 1, "narrow final-page re-review failed")
+call invoke(session, "campaign.approve")
+call check(pos("Whole set approved", label(session, "notice")) > 0, "two-member approval failed")
+call viewport(session, 80, 24)
+call fits(session, 80, 24)
+call invoke(session, "campaign.approve")
+call check(pos("No reviewed", label(session, "notice")) > 0, "duplicate approval retained an armed target")
+call invoke(session, "campaign.orders")
+orders = read_all(session)
+call check(pos("Order2of2", space(orders, 0)) > 0, "whole approval did not issue both orders")
+call invoke(session, "campaign.order_earlier")
+call check(pos("Order1of2", space(details(session), 0)) > 0, "earlier order inaccessible")
+call invoke(session, "campaign.order_later")
+call check(pos("Order2of2", space(details(session), 0)) > 0, "later order inaccessible")
+
+/* A historical Revise must not invalidate the different current ready target. */
+call invoke(session, "campaign.compose")
+call edit(session, "Prepare a second independent whole-set decision")
+call invoke(session, "campaign.interpret")
+second_request = session.take_effect()
+call answer_staff(session, second_request, '{"advice":"Second decision","orders":[' || order(1, 4, "CURRENTTWOONE") || ',' || order(2, 2, "CURRENTTWOTWO") || ']}')
+call invoke(session, "campaign.entry_latest")
+call invoke(session, "campaign.entry_earlier")
+call invoke(session, "campaign.entry_earlier")
+call invoke(session, "campaign.review")
+call check(pos("P1 r1", label(session, "notice")) > 0, "historical committed proposal was not selected")
+call invoke(session, "campaign.revise")
+call check(pos("Historical proposal", label(session, "notice")) > 0, "historical revision was not refused before mutation")
+call invoke(session, "campaign.review")
+call check(pos("P2 r1", label(session, "notice")) > 0 & pos("ready", label(session, "notice")) > 0, "historical revision cancelled current ready proposal")
+second_proposal = read_all(session)
+call check(pos("CURRENTTWOONE", second_proposal) > 0 & pos("CURRENTTWOTWO", second_proposal) > 0, "current target changed after historical revision refusal")
+call invoke(session, "campaign.approve")
+call check(pos("Whole set approved", label(session, "notice")) > 0, "preserved second proposal could not approve")
+
+call invoke(session, "campaign.staffdesk")
+call invoke(session, "campaign.entry_latest")
+newest = details(session)
+call invoke(session, "campaign.entry_earlier")
+older = details(session)
+call check(older \= newest, "chronological earlier exchange did not change selection")
+call invoke(session, "campaign.entry_later")
+call check(details(session) = newest, "chronological forward navigation lost selection")
+call invoke(session, "campaign.compose")
+call edit(session, "What do we know about their route?")
+call invoke(session, "campaign.interpret")
+request = session.take_effect()
+long_advice = copies("A dated report describes the route. ", 40) || '0A'x || 'FINALTAIL "keep the courier available".'
+call answer_staff(session, request, '{"advice":' || jsonquote(long_advice) || '}')
+call check(pos("Advice ready", label(session, "notice")) > 0, "advice-only reply became an order")
+call invoke(session, "campaign.staffdesk")
+call invoke(session, "campaign.entry_latest")
+call viewport(session, 40, 12)
+first_page = details(session)
+call invoke(session, "campaign.text_more")
+call check(details(session) \= first_page, "full-text forward navigation did not advance")
+call invoke(session, "campaign.text_back")
+call check(details(session) = first_page, "full-text backward navigation did not restore page")
+whole = read_all(session)
+call check(pos("FINALTAIL", whole) > 0, "long advice final text was lost")
+call check(pos("Tick 0", label(session, "clock")) > 0, "advice advanced simulation time")
+call invoke(session, "campaign.reply")
+call check(pos("Reply #", label(session, "composer-context")) > 0, "composer lacks selected follow-up context")
+call edit(session, "Explain that last recommendation")
+call invoke(session, "campaign.interpret")
+followup = session.take_effect()
+call check(pos("FINALTAIL", followup.body().text("prompt")) > 0, "follow-up lost the referenced earlier exchange")
+call answer_staff(session, followup, '{"clarification":"Should the courier return before the transport sails?"}')
+call check(pos("Clarification ready", label(session, "notice")) > 0, "clarification was not preserved")
+call invoke(session, "campaign.entry_latest")
+clarification_text = read_all(session)
+call check(pos("Shouldthecourier", space(clarification_text, 0)) > 0, "clarification full text missing")
+
+/* A packet-only staff proposal is reviewable correspondence, never advice or an
+ * implicit send. Every canonical field and the full transmitted text is paged. */
+correspondence = make_frontier_session("frontier-hq-correspondence", caps)
+packet_text = copies("Please report the formation position. ", 3) || "PACKETONLYTAIL"
+call invoke(correspondence, "campaign.compose")
+call edit(correspondence, "Ask Vale to report the formation position before the transports sail")
+call invoke(correspondence, "campaign.interpret")
+packet_request = correspondence.take_effect()
+call answer_staff(correspondence, packet_request, '{"advice":"Ask before retasking the transports.","orders":[],"hq_packets":[' || hq_packet(packet_text) || ']}')
+call check(pos("Proposal ready", label(correspondence, "notice")) > 0, "packet-only dispatch was classified as advice")
+call check(action_present(correspondence, "campaign.approve") = 0, "packet-only response implicitly armed dispatch")
+call invoke(correspondence, "campaign.approve")
+call check(pos("No reviewed", label(correspondence, "notice")) > 0, "unreviewed packet-only proposal could dispatch")
+call invoke(correspondence, "campaign.staffdesk")
+call invoke(correspondence, "campaign.entry_latest")
+packet_exchange = read_all(correspondence)
+call check(pos("PACKETONLYTAIL", packet_exchange) > 0, "staff conversation omitted the packet-only proposal")
+packet_size = .int; packet_width = .int; packet_height = .int
+do packet_size = 1 to 3
+  packet_width = 32; packet_height = 10
+  if packet_size = 2 then do
+    packet_width = 40; packet_height = 12
+  end
+  else if packet_size = 3 then do
+    packet_width = 80; packet_height = 24
+  end
+  call viewport(correspondence, packet_width, packet_height)
+  call invoke(correspondence, "campaign.review")
+  if packet_size = 1 then call check(action_present(correspondence, "campaign.approve") = 0, "first narrow packet page armed unread dispatch")
+  call fits(correspondence, packet_width, packet_height)
+  packet_review = space(read_all(correspondence), 0)
+  call check(pos("0orders;1HQpackets", packet_review) > 0 & pos("HQPACKET1:inquiry", packet_review) > 0, "packet-only review lost dispatch count or kind")
+  call check(pos("Recipient:commodore-1;routesystem1", packet_review) > 0, "packet recipient or physical route omitted")
+  call check(pos("Replyto:0;scope", packet_review) > 0 & pos("Sourcereceipts:[]", packet_review) > 0, "packet reply target or source fields omitted")
+  call check(pos(space(packet_text, 0), packet_review) > 0, "full exact packet text was clipped by the review reader")
+  call check(action_present(correspondence, "campaign.approve") = 1, "complete packet review did not arm exact dispatch")
+  call fits(correspondence, packet_width, packet_height)
+end
+call invoke(correspondence, "campaign.approve")
+call check(pos("Whole set approved", label(correspondence, "notice")) > 0, "reviewed packet-only proposal could not dispatch")
+call check(correspondence.take_effect().name() = "" & pos("Tick 0", label(correspondence, "clock")) > 0, "packet approval invoked inference or advanced time")
+call invoke(correspondence, "campaign.approve")
+call check(pos("No reviewed", label(correspondence, "notice")) > 0, "duplicate packet approval kept its review pin")
+
+/* The Mail docket uses only shared received mail and sender-known status.
+ * Both lists retain independent selections and expose complete text pages. */
+call invoke(correspondence, "campaign.mail_sent")
+pending_mail = space(read_all(correspondence), 0)
+call check(pos(space(packet_text, 0), pending_mail) > 0 & pos("Confirmednotknown;recipientreceiptnotknown", pending_mail) > 0, "sent correspondence hid its body or inferred unconfirmed receipt")
+second_mail_text = copies("Retain the dated account. ", 4) || "SECONDMAILTAIL"
+call invoke(correspondence, "campaign.compose")
+call edit(correspondence, "Ask Vale to retain the dated account")
+call invoke(correspondence, "campaign.interpret")
+second_mail_request = correspondence.take_effect()
+call answer_staff(correspondence, second_mail_request, '{"orders":[],"hq_packets":[' || hq_packet(second_mail_text) || ']}')
+call invoke(correspondence, "campaign.review")
+second_mail_review = read_all(correspondence)
+call check(pos("SECONDMAILTAIL", second_mail_review) > 0, "second mail was not fully reviewed")
+call invoke(correspondence, "campaign.approve")
+call invoke(correspondence, "campaign.board")
+call check(action_present(correspondence, "campaign.mail") = 1 & pos("MailR0/S2;mMenutFiles", space(details(correspondence), 0)) > 0, "board lacks visible Mail counts and Menu/Files keyboard hints")
+call invoke(correspondence, "campaign.files")
+call check(action_present(correspondence, "campaign.mail") = 1, "Files lacks a Mail control")
+call invoke(correspondence, "campaign.mail_received")
+call check(pos("NoReceivedcorrespondenceyet", space(read_all(correspondence), 0)) > 0, "undelivered mail appeared in the received list")
+mail_openings = 0; mail_remote_critical = 0
+call advance_reports(correspondence, "routine", "routine", mail_openings, mail_remote_critical)
+call advance_reports(correspondence, "routine", "routine", mail_openings, mail_remote_critical)
+call check(pos("Tick 2", label(correspondence, "clock")) > 0, "Mail fixture did not reach physical return confirmations")
+mail_size = .int; mail_width = .int; mail_height = .int
+do mail_size = 1 to 3
+  mail_width = 32; mail_height = 10
+  if mail_size = 2 then do
+    mail_width = 40; mail_height = 12
+  end
+  else if mail_size = 3 then do
+    mail_width = 80; mail_height = 24
+  end
+  call viewport(correspondence, mail_width, mail_height)
+  call invoke(correspondence, "campaign.board")
+  call fits(correspondence, mail_width, mail_height)
+  call check(pos("MailR2/S2;mMenutFiles", space(details(correspondence), 0)) > 0, "narrow board hides Mail counts or Menu/Files key hints")
+  board_key = .uipayload()
+  call board_key.put_text("text", "m")
+  call check(correspondence.post(.uimessage("ui.input.text", board_key)) = 0 & correspondence.pump() = 1, "board Menu key route failed")
+  call check(action_present(correspondence, "campaign.compose") = 1 & action_present(correspondence, "campaign.files") = 1, "board Menu key did not open Menu")
+  call invoke(correspondence, "campaign.board")
+  call board_key.put_text("text", "t")
+  call check(correspondence.post(.uimessage("ui.input.text", board_key)) = 0 & correspondence.pump() = 1, "board Files key route failed")
+  call check(action_present(correspondence, "campaign.mail") = 1 & action_present(correspondence, "campaign.recovery") = 1, "board Files key did not open Files")
+  call invoke(correspondence, "campaign.files")
+  call fits(correspondence, mail_width, mail_height)
+  call invoke(correspondence, "campaign.mail_sent")
+  call invoke(correspondence, "campaign.mail_later")
+  call fits(correspondence, mail_width, mail_height)
+  mail_first_page = details(correspondence)
+  if mail_size = 1 then do
+    call invoke(correspondence, "campaign.text_more")
+    call check(details(correspondence) \= mail_first_page, "narrow sent Mail reader did not advance")
+    call invoke(correspondence, "campaign.text_back")
+    call check(details(correspondence) = mail_first_page, "narrow sent Mail reader did not restore its prior page")
+  end
+  sent_mail = space(read_all(correspondence), 0)
+  call check(pos("Mail:2received/2sent", sent_mail) > 0 & pos("Sent2of2", sent_mail) > 0 & pos(space(second_mail_text, 0), sent_mail) > 0, "sent Mail selection, counts or complete body missing")
+  call check(pos("Confirmedt2;recipientreceiptt1", sent_mail) > 0 & pos("Recipient:commodore-1;routesystem1", sent_mail) > 0, "sent Mail omitted public routing or actual returned receipt dates")
+  call invoke(correspondence, "campaign.mail_earlier")
+  call check(pos("PACKETONLYTAIL", read_all(correspondence)) > 0, "earlier sent correspondence inaccessible")
+  call invoke(correspondence, "campaign.mail_received")
+  call fits(correspondence, mail_width, mail_height)
+  call invoke(correspondence, "campaign.mail_later")
+  received_mail = space(read_all(correspondence), 0)
+  call check(pos("Received2of2;confirmation", received_mail) > 0 & pos("Receiptrecorded", received_mail) > 0 & pos("Observedt1;receivedt2", received_mail) > 0, "received Mail omitted its real confirmation body or separate dates")
+  call invoke(correspondence, "campaign.mail_earlier")
+  received_first = space(read_all(correspondence), 0)
+  call check(pos("Received1of2", received_first) > 0, "earlier received correspondence inaccessible")
+  call invoke(correspondence, "campaign.mail_sent")
+  call check(pos("Sent1of2", space(read_all(correspondence), 0)) > 0, "switching lists lost independent sent selection")
+  call invoke(correspondence, "campaign.mail_received")
+  call check(space(read_all(correspondence), 0) = received_first, "switching lists lost independent received selection or exact text")
+  call fits(correspondence, mail_width, mail_height)
+  call invoke(correspondence, "campaign.files")
+  call invoke(correspondence, "campaign.board")
+  call check(action_present(correspondence, "campaign.mail") = 1 & action_present(correspondence, "campaign.quit") = 1, "Mail to Files to Board route lost its controls")
+end
+
+/* Every mode uses the actual drawn buttons, with no clipped or unfocusable action. */
+do size = 1 to 3
+  width = 32; height = 10
+  if size = 2 then do
+    width = 40; height = 12
+  end
+  else if size = 3 then do
+    width = 80; height = 24
+  end
+  call viewport(session, width, height)
+  modes = "board menu files compose staffdesk reports orders details source alerts expectations mail mail_received mail_sent"
+  do mode = 1 to words(modes)
+    call invoke(session, "campaign." || word(modes, mode))
+    call fits(session, width, height)
+  end
+end
+
+/* Editing and revision during inference must never resurrect an old target. */
+stale = make_frontier_session("frontier-stale-review", caps)
+call invoke(stale, "campaign.compose")
+call edit(stale, "Survey Kestrel")
+call invoke(stale, "campaign.interpret")
+old = stale.take_effect()
+call edit(stale, "Survey Hallow instead")
+call answer_staff(stale, old, answer)
+call check(pos("Superseded", label(stale, "notice")) > 0, "edited inference accepted an old result")
+call invoke(stale, "campaign.review")
+call check(action_present(stale, "campaign.approve") = 0, "edited inference left old approval available")
+call invoke(stale, "campaign.interpret")
+current = stale.take_effect()
+call answer_staff(stale, current, answer)
+call invoke(stale, "campaign.review")
+call check(action_present(stale, "campaign.approve") = 0, "new exact pin bypassed full presentation")
+call invoke(stale, "campaign.revise")
+call check(pos("revise P", label(stale, "composer-context")) > 0, "revision target not visible in composer")
+call edit(stale, "Use Hallow for the second squadron")
+call invoke(stale, "campaign.interpret")
+revision_request = stale.take_effect()
+call invoke(stale, "campaign.approve")
+call check(pos("No reviewed", label(stale, "notice")) > 0, "revision inference could approve previous revision")
+call answer_staff(stale, revision_request, '{"advice":"Revised whole set","orders":[' || order(1, 2, "REVISEDONE") || ',' || order(2, 4, "REVISEDTWO") || ']}')
+call check(action_present(stale, "campaign.approve") = 0, "revision completion automatically armed approval")
+call invoke(stale, "campaign.review")
+call check(pos("r2", label(stale, "notice")) > 0, "exact new revision not selected")
+call edit(stale, copies("x", 513))
+call invoke(stale, "campaign.approve")
+call check(pos("No reviewed", label(stale, "notice")) > 0, "invalid draft approved old exact set")
+call invoke(stale, "campaign.orders")
+call check(pos("No sent_orders", details(stale)) > 0, "invalid/stale approvals issued orders")
+call invoke(stale, "campaign.review")
+call invoke(stale, "campaign.discard")
+call check(pos("Proposal discarded", label(stale, "notice")) > 0, "whole-set discard did not reach coordinator")
+call invoke(stale, "campaign.approve")
+call check(pos("No reviewed", label(stale, "notice")) > 0, "discarded whole set retained approval")
+
+/* Player JSON is exact prose, even when it resembles the public staff schema. */
+verbatim = make_frontier_session("frontier-verbatim-player", caps)
+call invoke(verbatim, "campaign.compose")
+json_instruction = '{"advice":"This is player wording","tail":"KEEPJSONTAIL","orders":[]}'
+call edit(verbatim, json_instruction)
+call invoke(verbatim, "campaign.interpret")
+json_request = verbatim.take_effect()
+call answer_staff(verbatim, json_request, '{"advice":"The original wording is retained."}')
+call invoke(verbatim, "campaign.compose")
+call edit(verbatim, "A later question")
+call invoke(verbatim, "campaign.interpret")
+later_request = verbatim.take_effect()
+call answer_staff(verbatim, later_request, '{"advice":"A later reply."}')
+call invoke(verbatim, "campaign.entry_latest")
+call invoke(verbatim, "campaign.entry_earlier")
+call invoke(verbatim, "campaign.entry_earlier")
+call invoke(verbatim, "campaign.entry_earlier")
+call viewport(verbatim, 40, 12)
+original_entry = read_all(verbatim)
+call check(pos("KEEPJSONTAIL", original_entry) > 0, "JSON-shaped player entry lost its tail")
+call check(pos(space(json_instruction, 0), space(original_entry, 0)) > 0, "older JSON-shaped player wording was reformatted as a staff reply")
+
+/* Staff stays responsive beside an independently correlated officer effect. */
+turn = make_frontier_session("frontier-pending-staff", caps)
+call invoke(turn, "campaign.next")
+role = turn.take_effect()
+other_role = turn.take_effect()
+call check(other_role.name() = "campaign.role.decide" & turn.take_effect().name() = "", "opening officer work was not bounded to two lanes")
+call check(role.name() = "campaign.role.decide", "officer request missing")
+frozen = role.body().text("prompt")
+call invoke(turn, "campaign.compose")
+call edit(turn, "What has headquarters received?")
+call invoke(turn, "campaign.interpret")
+staff = turn.take_effect()
+call check(staff.name() = "campaign.staff.interpret", "staff unavailable during officer turn")
+call viewport(turn, 32, 10)
+call fits(turn, 32, 10)
+
+/* The session creates real packets through correlated officer effects. Foreign
+ * high-priority news never latches the fixed Union headquarters clock. */
+routine = make_frontier_session("frontier-routine-reports", caps)
+openings = 0
+league_critical_seen = 0
+routine_tick3 = .string
+do tick = 1 to 4
+  call advance_reports(routine, "routine", "critical", openings, league_critical_seen)
+  if tick = 3 then routine_tick3 = label(routine, "clock")
+end
+call check(league_critical_seen = 1, "fixture never observed actual critical delivery in the League HQ frozen docket")
+call check(pos("ALERT", label(routine, "clock")) = 0, "League-only critical news paused Union HQ")
+call invoke(routine, "campaign.reports")
+routine_docket = read_all(routine)
+latest_docket = routine_docket
+call invoke(routine, "campaign.report_earlier")
+earlier_docket = read_all(routine)
+call check(earlier_docket \= routine_docket, "older delivered HQ docket inaccessible")
+call invoke(routine, "campaign.report_later")
+call check(read_all(routine) = routine_docket, "forward docket navigation lost its exact receipt")
+call check(pos("Originalsourcelinks:3", space(routine_docket, 0)) > 0 & pos('"kind":"aggregate"', routine_docket) > 0, "routine delivered HQ aggregate/source links missing")
+call check(pos("LCS", routine_docket) = 0, "foreign report entered the human docket")
+call invoke(routine, "campaign.report_source")
+call invoke(routine, "campaign.report_source_later")
+routine_original = read_all(routine)
+call check(pos("UCSBastionstatusatAster,damage0,cargo0", space(routine_original, 0)) > 0, "linked routine original lost its exact automatic status text")
+call check(pos('"author_officer":"captain-4"', routine_original) > 0 & pos("Observedt1;dispatchedt1;receivedt2", space(routine_original, 0)) > 0, "linked routine original lost its captured author or distinct transport times")
+call check(pos("Observedt1;dispatchedt2;receivedt3", space(routine_docket, 0)) > 0 & pos('"dispatched_tick":2,"sent_tick":2,"received_tick":3', routine_docket) > 0, "routine outer aggregate lost its exact dispatch2/HQ receipt3 timing")
+call check(routine_tick3 = "Tick 3 | PAUSED", "routine aggregate did not arrive at the closed tick3 boundary")
+call check(pos("LCS", routine_original) = 0, "foreign original entered a Union source link")
+call invoke(routine, "campaign.reports")
+call invoke(routine, "campaign.report_handle")
+call invoke(routine, "campaign.report_mark")
+call invoke(routine, "campaign.reports")
+if routine_docket = latest_docket then call invoke(routine, "campaign.report_earlier")
+else call invoke(routine, "campaign.report_later")
+call invoke(routine, "campaign.report_handle")
+call invoke(routine, "campaign.report_mark")
+call invoke(routine, "campaign.report_group")
+call input_value(routine, "hq.handling_reason", "HQGROUP: compare these two dated routine accounts")
+call invoke(routine, "campaign.handling_fields")
+call input_value(routine, "hq.handling_text", "Retain both immutable accounts as one local assessment")
+call invoke(routine, "campaign.handling_apply")
+call check(pos("Report handling recorded", label(routine, "notice")) > 0, "explicit routine group refused")
+call check(pos('"action":"group"', read_all(routine)) > 0, "local group disposition missing")
+call invoke(routine, "campaign.handling_apply")
+call check(pos("Handling refused", label(routine, "notice")) > 0, "stale human handling revisions were reused")
+call invoke(routine, "campaign.report_handle")
+call input_value(routine, "hq.handling_reason", "HQDEFER: reconsider after the next route account")
+call invoke(routine, "campaign.handling_action")
+call invoke(routine, "campaign.handling_action")
+call invoke(routine, "campaign.handling_fields")
+call input_value(routine, "hq.handling_revisit", "4")
+call invoke(routine, "campaign.handling_apply")
+call check(pos("Handling refused", label(routine, "notice")) > 0, "nonfuture human deferral admitted")
+call input_value(routine, "hq.handling_revisit", "8")
+call invoke(routine, "campaign.handling_apply")
+call check(pos("Reconsiderattick8", space(read_all(routine), 0)) > 0, "explicit future reconsideration not retained")
+call viewport(routine, 32, 10)
+call check(action_present(routine, "campaign.report_history") = 1, "narrow report docket lacks its exact handling history action")
+call invoke(routine, "campaign.report_history")
+call fits(routine, 32, 10)
+latest_handling = read_all(routine)
+call check(pos("HQDEFER", latest_handling) > 0, "current handling revision not retrieved")
+call invoke(routine, "campaign.text_start")
+history_start = details(routine)
+call invoke(routine, "campaign.text_more")
+call check(details(routine) \= history_start, "handling full-text More did not advance")
+call invoke(routine, "campaign.text_back")
+call check(details(routine) = history_start, "handling full-text Back lost the selected exact revision")
+call invoke(routine, "campaign.handling_earlier")
+earlier_handling = read_all(routine)
+call check(pos("HQGROUP", earlier_handling) > 0 & pos("HQDEFER", earlier_handling) = 0, "later HQ disposition overwrote the earlier exact reason")
+call check(pos('"post":"hq-1"', earlier_handling) > 0 & pos('"post":"hq-2"', earlier_handling) = 0, "handling history lost its own-post boundary")
+call invoke(routine, "campaign.handling_later")
+call check(read_all(routine) = latest_handling, "handling revision Newer failed to restore the exact later decision")
+call invoke(routine, "campaign.alerts")
+call check(pos("Noheadquartersalerts", space(read_all(routine), 0)) > 0, "routine report generated an alert")
+/* The next periodic status really travels captain -> commodore -> HQ. Its
+ * newer observation revises the same source-derived expectation. */
+do tick = 5 to 14
+  call advance_reports(routine, "routine", "critical", openings, league_critical_seen)
+end
+call invoke(routine, "campaign.expectations")
+call viewport(routine, 32, 10)
+call check(action_present(routine, "campaign.expectation_versions") = 1, "narrow expectation lacks authorised revision navigation")
+call invoke(routine, "campaign.expectation_versions")
+call fits(routine, 32, 10)
+retained_expectation = read_all(routine)
+compact_expectation = space(retained_expectation, 0)
+marker = "Expectation#"
+call check(pos(marker, compact_expectation) > 0, "retained expectation identity missing")
+start = pos(marker, compact_expectation) + length(marker)
+call check(pos("r", compact_expectation, start) > start, "retained expectation revision marker missing")
+expectation_identity = substr(compact_expectation, start, pos("r", compact_expectation, start) - start)
+call check(pos(marker || expectation_identity || "r2", compact_expectation) > 0, "later physical observation did not create expectation revision two")
+call invoke(routine, "campaign.expectation_revision_earlier")
+earlier_expectation = read_all(routine)
+call check(pos(marker || expectation_identity || "r1", space(earlier_expectation, 0)) > 0, "expectation Older did not retain its ID and select revision one")
+call check(earlier_expectation \= retained_expectation & pos('"revision":2', earlier_expectation) = 0, "expectation Older reused the newer exact record")
+call invoke(routine, "campaign.expectation_revision_later")
+call check(read_all(routine) = retained_expectation, "expectation Newer failed to restore revision two exactly")
+call invoke(routine, "campaign.expectation_current")
+
+critical = make_frontier_session("frontier-hq-alert", caps)
+openings = 0
+league_critical_seen = 0
+do tick = 1 to 8
+  call advance_reports(critical, "critical", "routine", openings, league_critical_seen)
+  if pos("ALERT", label(critical, "clock")) > 0 then leave
+end
+call check(pos("ALERT PAUSED", label(critical, "clock")) > 0, "delivered HQ critical report did not pause at closure")
+call check(label(critical, "clock") = "Tick 3 | ALERT PAUSED", "critical aggregate did not latch at the closed tick3 boundary")
+call check(pos("RESOLVING", label(critical, "clock")) = 0, "alert interrupted its atomic officer turn")
+alert_tick = label(critical, "clock")
+call invoke(critical, "campaign.next")
+call check(critical.take_effect().name() = "" & label(critical, "clock") = alert_tick, "Next crossed the alert latch")
+call invoke(critical, "campaign.day")
+call check(critical.take_effect().name() = "" & label(critical, "clock") = alert_tick, "Day crossed the alert latch")
+call invoke(critical, "campaign.resume")
+call check(critical.take_effect().name() = "" & pos("Resume refused", label(critical, "notice")) > 0, "Live bypassed unacknowledged news")
+call viewport(critical, 32, 10)
+call invoke(critical, "campaign.alerts")
+call fits(critical, 32, 10)
+call check(action_present(critical, "campaign.alert_ack") = 1 & action_present(critical, "campaign.alert_resume") = 1, "separate narrow Ack/Resume controls missing")
+alert_text = read_all(critical)
+call check(pos("critical", alert_text) > 0 & pos("Ackdoesnothandle", space(alert_text, 0)) > 0, "alert lifecycle explanation missing")
+call check(action_present(critical, "campaign.alert_versions") = 1, "narrow alert lacks authorised revision navigation")
+call invoke(critical, "campaign.alert_report")
+docket = read_all(critical)
+call check(pos("Observed", docket) > 0 & pos("dispatched", docket) > 0 & pos("received", docket) > 0, "docket omitted original report times")
+call check(pos("Originalsourcelinks:3", space(docket, 0)) > 0 & pos('"kind":"aggregate"', docket) > 0 & pos("LCS", docket) = 0, "docket lost its source links or exposed foreign reports")
+call invoke(critical, "campaign.report_handle")
+call fits(critical, 32, 10)
+call input_value(critical, "hq.handling_reason", "HQNOTE: preserve this dated report for the next decision")
+call invoke(critical, "campaign.handling_fields")
+call fits(critical, 32, 10)
+call invoke(critical, "campaign.handling_editor")
+call invoke(critical, "campaign.handling_apply")
+call check(pos("Report handling recorded", label(critical, "notice")) > 0, "explicit HQ report note refused")
+call check(pos("ALERT PAUSED", label(critical, "clock")) > 0, "handling silently acknowledged or resumed the alert")
+handled = read_all(critical)
+call check(pos("HQNOTE", handled) > 0 & pos('"action":"note"', handled) > 0, "handling decision/reason not retained")
+call invoke(critical, "campaign.report_source")
+call fits(critical, 32, 10)
+call invoke(critical, "campaign.report_source_later")
+original = read_all(critical)
+call check(pos("Exactoriginalenvelope", space(original, 0)) > 0 & pos("UCSVigilantstatusatAster,damage0,cargo0", space(original, 0)) > 0, "full original automatic report text inaccessible")
+call check(pos('"author_officer":"captain-1"', original) > 0 & pos("Observedt1;dispatchedt1;receivedt2", space(original, 0)) > 0, "full original report author/times were replaced by aggregate metadata")
+call check(pos("Observedt1;dispatchedt2;receivedt3", space(docket, 0)) > 0 & pos('"dispatched_tick":2,"sent_tick":2,"received_tick":3', docket) > 0, "critical outer aggregate lost its exact dispatch2/HQ receipt3 timing")
+call check(pos("LCS", original) = 0, "exact original reader exposed a foreign report")
+/* An explicit later HQ classification creates another revision of the same
+ * alert. Historical browsing cannot acknowledge the previously current pin. */
+call invoke(critical, "campaign.reports")
+call invoke(critical, "campaign.report_handle")
+call input_value(critical, "hq.handling_reason", "HQALERTV2: delivered readiness evidence requires action rather than a critical response")
+call invoke(critical, "campaign.handling_fields")
+call check(action_present(critical, "campaign.handling_attention") = 1, "explicit received-evidence attention control missing")
+call invoke(critical, "campaign.handling_attention")
+call invoke(critical, "campaign.handling_attention")
+call check(pos("action_required", label(critical, "handling-fields")) > 0, "selected attention level is not visible")
+call fits(critical, 32, 10)
+call invoke(critical, "campaign.handling_apply")
+call check(pos("Report handling recorded", label(critical, "notice")) > 0, "later explicit local classification refused")
+call invoke(critical, "campaign.alerts")
+call invoke(critical, "campaign.alert_versions")
+call fits(critical, 32, 10)
+retained_alert = read_all(critical)
+call check(pos("RetainedHQalert#1r2", space(retained_alert, 0)) > 0 & pos("HQALERTV2", retained_alert) > 0, "second exact alert revision was not created")
+call invoke(critical, "campaign.alert_revision_earlier")
+earlier_alert = read_all(critical)
+call check(pos("RetainedHQalert#1r1", space(earlier_alert, 0)) > 0 & pos("critical", earlier_alert) > 0, "alert Older did not retain its ID and select revision one")
+call check(earlier_alert \= retained_alert & pos("HQALERTV2", earlier_alert) = 0, "alert Older reused the newer classification")
+call invoke(critical, "campaign.alert_ack")
+call check(pos("Ack requires the current alert screen", label(critical, "notice")) > 0, "historical semantic Ack could acknowledge a different current target")
+call check(read_all(critical) = earlier_alert, "historical Ack changed the displayed alert record")
+call invoke(critical, "campaign.alert_revision_later")
+call check(read_all(critical) = retained_alert, "alert Newer failed to restore revision two exactly")
+call invoke(critical, "campaign.alert_current")
+call check(pos('"acknowledged":false', read_all(critical)) > 0, "historical Ack consumed the current revision")
+call invoke(critical, "campaign.alert_resume")
+call check(critical.take_effect().name() = "" & pos("Resume refused", label(critical, "notice")) > 0, "historical Ack released the current alert latch")
+call invoke(critical, "campaign.expectations")
+call fits(critical, 32, 10)
+expectation = read_all(critical)
+call check(pos("conditional", expectation) > 0 & pos("Assumption", expectation) > 0 & pos("Arrivalrange", space(expectation, 0)) > 0, "conditional expectation evidence/assumptions missing")
+call invoke(critical, "campaign.alerts")
+call invoke(critical, "campaign.alert_ack")
+call check(pos("Alert acknowledged", label(critical, "notice")) > 0, "selected exact alert acknowledgement refused")
+call check(pos("ALERT PAUSED", label(critical, "clock")) > 0, "Ack resumed time without explicit Resume")
+call invoke(critical, "campaign.reports")
+call check(pos("HQALERTV2", read_all(critical)) > 0, "alert acknowledgement changed report handling")
+call invoke(critical, "campaign.alerts")
+call invoke(critical, "campaign.alert_resume")
+clock_after_ack = critical.take_effect()
+call check(clock_after_ack.name() = "campaign.clock.wait", "explicit Resume did not release the acknowledged latch")
+call check(pos("LIVE", label(critical, "clock")) > 0 & pos("ALERT", label(critical, "clock")) = 0, "acknowledged alert latch remained after Resume")
+call invoke(critical, "campaign.pause")
+call check(critical.complete(.uimessage("campaign.clock.pulsed", .uipayload(), clock_after_ack.target(), "event", clock_after_ack.request_id(), clock_after_ack.session_id())) = 0, "resumed clock completion refused")
+call check(critical.pump() = 1, "resumed clock completion not processed")
+call check(word(label(critical, "clock"), 2) = word(alert_tick, 2), "Ack/Resume or paused pulse advanced time")
+call answer_staff(turn, staff, '{"advice":"Headquarters has no new courier report."}')
+call check(pos("Advice ready", label(turn, "notice")) > 0, "pending-turn advice missing")
+call check(pos("Tick 0", label(turn, "clock")) > 0, "consultation advanced pending turn")
+body = .uipayload()
+call body.put_text("code", "role_model_unavailable")
+call body.put_text("message", "provider failed")
+failure = .uimessage("ui.effect.failed", body, role.target(), "event", role.request_id(), role.session_id())
+call check(turn.complete(failure) = 0, "officer failure correlation refused")
+call check(turn.complete(failure) = -1, "duplicate officer failure admitted")
+call check(turn.pump() = 1, "officer failure not processed")
+call check(pos("Officer request failed", label(turn, "notice")) > 0, "officer failure missing")
+call invoke(turn, "campaign.next")
+retry = turn.take_effect()
+call check(retry.name() = "campaign.role.decide" & retry.body().text("prompt") = frozen, "officer retry lost frozen input")
+role_body = .uipayload()
+call role_body.put_integer("ticket", retry.body().integer("ticket"))
+call role_body.put_integer("attempt", retry.body().integer("attempt"))
+call role_body.put_text("response", '{"reason":"Open the nearer claim","orders":[' || order(3, 4, "Survey Hallow") || ']}')
+role_reply = .uimessage("campaign.role.decided", role_body, retry.target(), "event", retry.request_id(), retry.session_id())
+call check(turn.complete(role_reply) = 0, "officer success correlation refused")
+call check(turn.complete(role_reply) = -1, "duplicate officer success admitted")
+call check(turn.pump() = 1, "officer success not processed")
+call check(turn.take_effect().name() = "campaign.role.decide", "officer result did not continue its frozen turn")
+call invoke(turn, "campaign.pause")
+call invoke(turn, "campaign.staffdesk")
+call fits(turn, 32, 10)
+
+closing = make_frontier_session("frontier-close-inference", caps)
+call invoke(closing, "campaign.compose")
+call edit(closing, "Assess the opening deployment")
+call invoke(closing, "campaign.interpret")
+pending = closing.take_effect()
+call invoke(closing, "campaign.quit")
+call check(closing.take_effect().name() = "ui.close", "quit lost while staff inference pending")
+call closing.close()
+call check(closing.complete(completion(pending, '{"advice":"late"}')) < 0, "closed session accepted late reply")
+
+say "PASS: exact teletype desk, report handling, alert lifecycle and narrow terminal navigation"
+exit 0
+
+hq_packet: procedure = .string
+  arg text = .string
+  return '{"kind":"inquiry","recipient":"commodore-1","route":1,"text":' || jsonquote(text) || ',"reply_to":0,"reply_scope":"","source_refs":[]}'
+
+order: procedure = .string
+  arg squad = .int, destination = .int, intent = .string
+  return '{"squadron":' || squad || ',"mission":"survey","destination":' || destination || ',"intent":' || jsonquote(intent) || ',"objectives":["Survey before using the rig"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+
+completion: procedure = .uimessage
+  arg request = .uimessage, response = .string
+  body = .uipayload()
+  call body.put_text("response", response)
+  return .uimessage("campaign.staff.interpreted", body, request.target(), "event", request.request_id(), request.session_id())
+
+answer_staff: procedure = .void
+  arg session = .uisession, request = .uimessage, response = .string
+  call check(session.complete(completion(request, response)) = 0, "staff completion refused")
+  call check(session.pump() = 1, "staff completion not processed")
+  return
+
+invoke: procedure = .void
+  arg session = .uisession, action = .string
+  call check(session.invoke(action) = 0, "command not admitted: " || action)
+  call check(session.pump() = 1, "command not processed: " || action)
+  return
+
+edit: procedure = .void
+  arg session = .uisession, value = .string
+  call input_value(session, "hq.instruction", value)
+  return
+
+input_value: procedure = .void
+  arg session = .uisession, node = .string, value = .string
+  body = .uipayload()
+  call body.put_text("node", node)
+  call body.put_text("value", value)
+  call check(session.post(.uimessage("widget.value.changed", body)) = 0, "composer edit refused")
+  call check(session.pump() = 1, "composer edit not processed")
+  return
+
+advance_reports: procedure = .void
+  arg session = .uisession, union_attention = .string, league_attention = .string, expose openings = .int, expose league_critical_seen = .int
+  call invoke(session, "campaign.next")
+  do decision = 1 to 80
+    request = session.take_effect()
+    if request.name() = "" then return
+    call check(request.name() = "campaign.role.decide", "unexpected report-fixture effect")
+    prompt = request.body().text("prompt")
+    marker = "until it is zero. "
+    start = pos(marker, prompt)
+    call check(start > 0, "role fixture lacks the documented frozen-input suffix")
+    input = substr(prompt, start + length(marker))
+    call check(jsonvalid(input) = 1, "report fixture received an unexpected retry or invalid frozen input")
+    /* Trusted fixture observation only; no opposing prompt enters a UI view. */
+    if jsonget(input, "side") = "2" & jsonget(input, "ship") = "" & jsonget(input, "flagship") = "" then do
+      do alert = 1 to jsoncount(input, "report_docket.alerts.alerts")
+        path = "report_docket.alerts.alerts[" || alert || "]"
+        if jsonget(input, path || ".post") = "hq-2" & jsonget(input, path || ".attention") = "critical" then league_critical_seen = 1
+      end
+    end
+    response = report_answer(input, union_attention, league_attention, openings)
+    body = .uipayload()
+    call body.put_integer("ticket", request.body().integer("ticket"))
+    call body.put_integer("attempt", request.body().integer("attempt"))
+    call body.put_text("response", response)
+    reply = .uimessage("campaign.role.decided", body, request.target(), "event", request.request_id(), request.session_id())
+    call check(session.complete(reply) = 0, "report-fixture role completion refused")
+    call check(session.pump() = 1, "report-fixture role completion not processed")
+  end
+  call check(0, "report-fixture turn exceeded its decision bound")
+  return
+
+report_answer: procedure = .string
+  arg input = .string, union_attention = .string, league_attention = .string, expose openings = .int
+  attention = union_attention
+  if jsonget(input, "side") = "2" then attention = league_attention
+  if jsonget(input, "ship") \= "" then return '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Retain the home position","report":""}'
+  handling = '[]'; refs = jsonget(input, "report_docket.pending.reports")
+  commander = jsonget(input, "flagship") \= ""
+  /* One formation per side supplies the high-priority fixture variant. */
+  if commander then do
+    if jsonget(input, "squadron") = "2" | jsonget(input, "squadron") = "4" then attention = "routine"
+  end
+  if jsoncount(refs, "") > 0 then do
+    action = "note"; text = ""
+    if commander then do
+      action = "forward"; text = "Consider the dated readiness originals at headquarters"
+    end
+    handling = '[{"action":' || jsonquote(action) || ',"reports":' || refs || ',"reason":"Explicitly consider every pending report","text":' || jsonquote(text) || ',"revisit_tick":0,"attention":' || jsonquote(attention) || '}]'
+  end
+  if commander then return '{"directives":[],"report_handling":' || handling || '}'
+  if jsonget(input, "tick") = "0" then do
+    openings = openings + 1
+    return '{"orders":[{"squadron":' || (openings + 2) || ',"mission":"hold","destination":5,"reason":"Retain the League home position"}]}'
+  end
+  return '{"orders":[],"report_handling":' || handling || '}'
+
+viewport: procedure = .void
+  arg session = .uisession, width = .int, height = .int
+  body = .uipayload()
+  call body.put_integer("width", width)
+  call body.put_integer("height", height)
+  call body.put_text("unit", "cells")
+  call check(session.post(.uimessage("ui.viewport.changed", body)) = 0, "viewport refused")
+  call check(session.pump() = 1, "viewport not processed")
+  return
+
+fits: procedure = .void
+  arg session = .uisession, width = .int, height = .int
+  index = .int
+  canvas = .uiterminal_canvas()
+  call canvas.resize(width, height)
+  view = session.view()
+  frame = canvas.render(view, "")
+  focus = ""; drawn = "|"
+  do index = 1 to view.count()
+    focus = canvas.next_focus(focus, 1)
+    drawn = drawn || focus || "|"
+  end
+  do index = 1 to view.count()
+    if view.node_kind(index) \= "button" & view.node_kind(index) \= "input" then iterate
+    call check(pos("|" || view.node_id(index) || "|", drawn) > 0, "action clipped/unfocusable at " || width || "x" || height || ": " || view.node_id(index))
+    if view.node_kind(index) = "button" then call check(pos("[ " || view.node_text(index) || " ]", frame) > 0, "button caption clipped: " || view.node_text(index))
+  end
+  return
+
+label: procedure = .string
+  arg session = .uisession, id = .string
+  view = session.view()
+  do index = 1 to view.count()
+    if view.node_id(index) = id then return view.node_text(index)
+  end
+  return ""
+
+action_present: procedure = .int
+  arg session = .uisession, action = .string
+  view = session.view()
+  do index = 1 to view.count()
+    if view.node_action(index) = action then return 1
+  end
+  return 0
+
+details: procedure = .string
+  arg session = .uisession
+  view = session.view()
+  result = ""
+  do index = 1 to view.count()
+    if left(view.node_id(index), 6) = "detail" then result = result || view.node_text(index)
+  end
+  return result
+
+read_all: procedure = .string
+  arg session = .uisession
+  call invoke(session, "campaign.text_start")
+  result = ""
+  do page = 1 to 400
+    result = result || details(session)
+    call invoke(session, "campaign.text_more")
+    if pos("End of text", label(session, "notice")) > 0 then return result
+  end
+  call check(0, "bounded full-text reader did not terminate")
+  return ""
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

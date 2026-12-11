@@ -1,0 +1,34 @@
+/* A nested aggregate return must retain the already-inlined getter receiver. */
+options levelb
+namespace inline_nested_receiver_clone
+
+main: procedure
+  value = outer('abc')
+  say <blen>(value)
+  say <at..u8>(0) value
+  say <at..u8>(1) value
+  say <at..u8>(2) value
+  return
+
+outer: procedure = .binary
+  arg text = .string
+  value = inner(text)
+  return value
+
+inner: procedure = .binary
+  arg text = .string
+  item = .Box(text)
+  return item.bytes()
+
+Box: class
+  _data = .binary
+  *: factory
+    arg text = .string
+    _data = text as .binary
+    /* Retain this constructor call; the test owns getter/body cloning. */
+    view = .binary
+    assembler link view, _data
+    assembler unlink view
+    return
+  bytes: method = .binary
+    return _data

@@ -1,0 +1,20 @@
+* Expanding local_leaf grows owned locals before the existing borrowed suffix.
+* Its executable private binding must move with r2 and keep its provider owner.
+* The inert original TRACE event follows the returned value in owned r0.
+.globals=0
+main() .locals=3 .entry=program-default
+.inlinedprivate r2,"inliner2-import-provider.rxas",g0
+null r0
+null r1
+call r0,local_leaf()
+.traceevent "V" 6 "R" "I" "r" 0 0 0 0 "relocation.value" ""
+iadd r2,r2,r0
+copy r1,r2
+itos r1
+say r1
+ret 0
+
+local_leaf() .locals=1
+null r0
+load r0,5
+ret r0

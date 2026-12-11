@@ -1,0 +1,49 @@
+/* cREXX License (MIT).
+ * The first two calls take the BR-to-conditional route with opposite
+ * conditions. The next two reach that conditional by fallthrough. */
+.globals=0
+main() .locals=3 .entry=program-default
+  load r0,1
+  load r1,0
+  call2 r2,choose(),r0,r1
+  itos r2
+  say r2
+  load r1,1
+  call2 r2,choose(),r0,r1
+  itos r2
+  say r2
+  load r0,0
+  call2 r2,choose(),r0,r1
+  itos r2
+  say r2
+  load r1,0
+  call2 r2,choose(),r0,r1
+  itos r2
+  say r2
+  load r0,65536
+  call1 r2,count_loop(),r0
+  itos r2
+  say r2
+  ret 0
+
+choose() .locals=1
+  brf choose_other,a1
+  load r0,10
+  br choose_test
+choose_other:
+  load r0,20
+choose_test:
+  brt choose_yes,a2
+  ret r0
+choose_yes:
+  inc r0
+  ret r0
+
+count_loop() .locals=1
+  load r0,0
+count_again:
+  bge count_done,r0,a1
+  inc r0
+  br count_again
+count_done:
+  ret r0

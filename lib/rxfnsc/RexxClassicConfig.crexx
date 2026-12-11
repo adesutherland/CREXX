@@ -254,7 +254,7 @@ RexxClassicConfig: class
     selected = 0
     do
       if slot <= zz_host_traps[0] then do
-        assembler linkattr1 hook,zz_host_traps,slot
+        assembler attrlink hook,zz_host_traps,slot
         if initialized(hook) then do
           response = hook.invoke(operation,values,presence,window)
           if response.hasCondition() | response.hasCommand() then selected = 1
@@ -268,7 +268,7 @@ RexxClassicConfig: class
       if \selected then do
         response = .RexxClassicHostHookResult()
         if slot <= zz_host_hooks[0] then do
-          assembler linkattr1 hook,zz_host_hooks,slot
+          assembler attrlink hook,zz_host_hooks,slot
           if initialized(hook) then response = hook.invoke(operation,values,presence,window)
           assembler unlink hook
         end
@@ -366,7 +366,7 @@ RexxClassicConfig: class
     failed = 0
     do index = 1 to zz_host_owned_count
       stream = .RexxClassicStream
-      assembler linkattr1 stream,zz_host_owned_streams,index
+      assembler attrlink stream,zz_host_owned_streams,index
       if \stream.closed() then do
         status = stream.close()
         if status <> 0 then failed = 1
@@ -389,7 +389,7 @@ RexxClassicConfig: class
     slot = streamSlot("",2)
     if slot > 0 then do
       stream = .RexxClassicStream
-      assembler linkattr1 stream,streams,slot
+      assembler attrlink stream,streams,slot
       status = stream.writeLine(text,-1)
       if status <> 0 then assembler signal "NOTREADY","Classic configured output failed"
       assembler unlink stream
@@ -423,13 +423,13 @@ RexxClassicConfig: class
   processInput: method = .binary
     arg slot = .int
     stream = .RexxClassicStream
-    assembler linkattr1 stream,streams,slot
+    assembler attrlink stream,streams,slot
     return stream.processInput()
 
   processOutput: method = .void
     arg slot = .int, bytes = .binary
     stream = .RexxClassicStream
-    assembler linkattr1 stream,streams,slot
+    assembler attrlink stream,streams,slot
     call stream.processOutput(bytes)
     return
 
@@ -517,7 +517,7 @@ RexxClassicConfig: class
     slot = streamSlot("",1)
     if slot > 0 then do
       stream = .RexxClassicStream
-      assembler linkattr1 stream,streams,slot
+      assembler attrlink stream,streams,slot
       text = stream.readLine(-1,1)
       error = stream.error()
       eof = stream.readEof()
@@ -771,7 +771,7 @@ RexxClassicConfig: class
     slot = findExternalPool(normalized)
     pool = .RexxExternalValuePool
     if slot > 0 then do
-      assembler linkattr1 pool,external_pools,slot
+      assembler attrlink pool,external_pools,slot
       return pool
     end
     return pool
@@ -781,7 +781,7 @@ RexxClassicConfig: class
     slot = findExternalPool(normalizeExternalPoolName(pool_name))
     if slot = 0 then return .RexxExternalValueResult(0,.RexxValue(""))
     pool = .RexxExternalValuePool
-    assembler linkattr1 pool,external_pools,slot
+    assembler attrlink pool,external_pools,slot
     return pool.get(subject)
 
   externalValueSet: method = .boolean
@@ -789,7 +789,7 @@ RexxClassicConfig: class
     slot = findExternalPool(normalizeExternalPoolName(pool_name))
     if slot = 0 then return 0
     pool = .RexxExternalValuePool
-    assembler linkattr1 pool,external_pools,slot
+    assembler attrlink pool,external_pools,slot
     return pool.set(subject,value)
 
   normalizeExternalPoolName: method = .string

@@ -92,6 +92,9 @@ static CB_NodeType map_c_token_to_cb_type(Assembler_Token *t) {
         case KW_MEMBER:
         case KW_LOCALS:
         case KW_TRACEEVENT:
+        case KW_CONST:
+        case KW_TASK:
+        case KW_LINE:
         case KW_SRCSTEP: return LEXER_PREPROCESSOR; // Directives -> Magenta
         case EQUAL: return LEXER_OPERATOR_ASSIGN;
         case COMMA: return LEXER_SEPARATOR;
@@ -313,7 +316,7 @@ int rxas_parser_mode_main(int stdio_mode, int port, const char *file_name, int d
 
     const char *rxas_config = 
         "[.rxas]\n"
-        "keywords=.globals,.expose,.meta,.class,.attr,.interface,.implements,.member,.locals,.srcstep,.traceevent\n"
+        "keywords=.globals,.expose,.meta,.class,.attr,.interface,.implements,.member,.locals,.const,.task,.line,.srcstep,.traceevent\n"
         "operators=:\n"
         "line_comment=*\n"
         "quotes=\"\n";

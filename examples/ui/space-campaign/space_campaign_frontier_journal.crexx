@@ -1,0 +1,51 @@
+/* Private campaign command/event journal. Never a role or player projection. */
+options levelg
+namespace space_campaign_frontier_journal expose frontier_journal
+import rxfnsb
+import rxjson
+
+frontier_journal: class
+  _entries = .string[]
+  _offset = .int
+
+  *: factory
+    _offset = 0
+    return
+
+  /** The on-disk prefix remains available to the historian, but is not
+   * reconstructed in the live owner after a private state checkpoint. */
+  seed_position: method = .int
+    arg count = .int
+    if count < 1 | _entries[0] > 0 | _offset \= 0 then return -1
+    _offset = count
+    return 1
+
+  append: method = .int
+    arg kind = .string, data = .string
+    if jsonvalid(data) \= 1 then return -1
+    index = _entries[0] + 1
+    id = _offset + index
+    _entries[index] = '{"id":' || id || ',"kind":' || jsonquote(kind) || ',"data":' || data || '}'
+    return id
+
+  count: method = .int
+    return _offset + _entries[0]
+
+  entry: method = .string
+    arg index = .int
+    local = index - _offset
+    if local < 1 | local > _entries[0] then return ""
+    return _entries[local]
+
+  record: method = .string
+    if _offset > 0 then return ""
+    result_bytes = '{"schema":"SC-COORD-1","entries":[' as .binary
+    separator = ',' as .binary
+    closing = ']}' as .binary
+    do index = 1 to _entries[0]
+      if index > 1 then call binappend result_bytes,separator
+      entry_bytes = _entries[index] as .binary
+      call binappend result_bytes,entry_bytes
+    end
+    call binappend result_bytes,closing
+    return result_bytes as .string

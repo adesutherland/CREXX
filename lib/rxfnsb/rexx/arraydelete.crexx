@@ -53,5 +53,5 @@ arraydelete: procedure = .int
   available = hi - from + 1
   if count > available then count = available
 
-  assembler DELATTRS1 array,from,count
+  assembler ATTRDEL array,from,count
   return array[0]

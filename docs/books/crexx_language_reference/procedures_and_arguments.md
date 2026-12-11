@@ -72,6 +72,13 @@ The user-visible rules are:
 * The compiler is allowed to optimise away an internal defensive copy only when that cannot change caller-visible behaviour, for example when the formal is provably read-only or when the actual value is a temporary expression that has no caller-side symbol to preserve.
 * If the caller wants the callee to update the original variable, the parameter must be declared with `expose`.
 
+**Known native Level B compiler limitation.** When a procedure takes a plain
+object argument and calls a mutating method on that argument, `rxc` can expose
+the mutation to the caller. For example, `mutateBox(box)` can change
+`box.name` in the caller even though its formal reads `arg value = .Box`.
+The `inline_test_object_const_arg_mutation` regression records this existing
+behavior. The language requires the caller's original value to survive.
+
 By example:
 
 ```rexx 

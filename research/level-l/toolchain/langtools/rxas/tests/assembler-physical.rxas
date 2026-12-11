@@ -1,0 +1,20 @@
+/* Independent physical-layout witness. first and alias share their entry;
+ * first falls through into tail in the same frame and returns exactly 42.
+ * An OFF assembler retains both headers and all authored instructions. */
+.globals=0
+main() .locals=1
+  call r0,first()
+  itos r0
+  say r0
+  ret 0
+first() .locals=1
+
+alias() .locals=1
+  load r0,40
+tail() .locals=1
+  iadd r0,r0,2
+  br done
+unused:
+  load r0,99
+done:
+  ret r0

@@ -1,0 +1,95 @@
+/* Trusted test/backend protocol, never a player-facing endpoint.
+ * The orchestrator can select all roles. A player API must bind its side
+ * server-side and expose only that side's projection. Observer records use a
+ * separately configured host-owned file, never this stdout protocol.
+ */
+options levelg
+namespace space_campaign_frontier_playtest
+import rxfnsb
+import rxjson
+import space_campaign_frontier
+
+game = .frontier_campaign(0)
+cursor = 0
+observer_path = ""
+contacts_ready = 0
+role = ""
+identity = 0
+accepted = 0
+write_rc = .int
+say 'STATE {"accepted":0,"tick":' || game.tick() || ',"outcome":' || jsonquote(game.outcome()) || ',"input":{}}'
+do forever
+  request = linein()
+  if request = "" then exit 0
+  kind = jsonget(request, "type")
+  if kind = "quit" then do
+    say "BYE"
+    exit 0
+  end
+  accepted = -1
+  role = ""
+  identity = 0
+  if kind = "configure_contacts" then do
+    accepted = game.configure_contacts(jsonget(request, "mapping"))
+    if accepted = 1 then contacts_ready = 1
+  end
+  else if kind = "observe" & observer_path = "" then do
+    candidate_path = jsonget(request, "path")
+    if left(candidate_path, 1) = "/" & length(candidate_path) <= 1024 then do
+      observer_path = candidate_path
+      write_rc = lineout(observer_path, '{"truth":' || game.truth() || ',"events":' || game.observer_events_since(cursor) || '}')
+      if write_rc \= 0 then exit 3
+      cursor = game.observer_event_count()
+      accepted = 1
+    end
+  end
+  else if kind = "reset" & game.tick() = 0 & \contacts_ready then do
+    variant = jsonget(request, "variant") as .int
+    if variant >= 0 & variant <= 1 then do
+      game = .frontier_campaign(variant)
+      cursor = 0
+      accepted = 1
+      if observer_path \= "" then do
+        write_rc = lineout(observer_path, '{"truth":' || game.truth() || ',"events":' || game.observer_events_since(cursor) || '}')
+        if write_rc \= 0 then exit 3
+        cursor = game.observer_event_count()
+      end
+    end
+  end
+  else if kind = "view" then do
+    role = jsonget(request, "role")
+    identity = jsonget(request, "id") as .int
+    if role = "staff" & identity >= 1 & identity <= 2 then accepted = 1
+    else if role = "commander" & identity >= 1 & identity <= 4 then accepted = 1
+    else if role = "captain" & identity >= 1 & identity <= 12 then accepted = 1
+    else do
+      role = ""
+      identity = 0
+    end
+  end
+  else if kind = "order" then accepted = game.issue_order(jsonget(request, "side") as .int, jsonget(request, "squadron") as .int, jsonget(request, "mission"), jsonget(request, "site") as .int, jsonget(request, "reason"))
+  else if kind = "commander_order" then accepted = game.commander_order(jsonget(request, "squadron") as .int, jsonget(request, "ship") as .int, jsonget(request, "mission"), jsonget(request, "site") as .int, jsonget(request, "reason"))
+  else if kind = "captain_action" then accepted = game.captain_action(jsonget(request, "ship") as .int, jsonget(request, "course"), jsonget(request, "posture"), jsonget(request, "destination") as .int, jsonget(request, "target") as .int, jsonget(request, "reason"))
+  else if kind = "captain_report" then accepted = game.captain_report(jsonget(request, "ship") as .int, jsonget(request, "body"), jsonget(request, "reason"))
+  else if kind = "commander_summary" then accepted = game.commander_summary(jsonget(request, "squadron") as .int, jsonget(request, "received_report_id") as .int, jsonget(request, "body"), jsonget(request, "reason"))
+  else if kind = "prepare" & observer_path \= "" then accepted = game.prepare_tick()
+  else if kind = "resolve" & observer_path \= "" then do
+    accepted = game.resolve_tick()
+    if accepted = 1 then do
+      write_rc = lineout(observer_path, '{"truth":' || game.truth() || ',"events":' || game.observer_events_since(cursor) || '}')
+      if write_rc \= 0 then exit 3
+      cursor = game.observer_event_count()
+    end
+  end
+  else if kind = "snapshot" & observer_path \= "" then do
+    accepted = 1
+    write_rc = lineout(observer_path, '{"truth":' || game.truth() || ',"events":' || game.observer_events_since(cursor) || '}')
+    if write_rc \= 0 then exit 3
+    cursor = game.observer_event_count()
+  end
+  projection = '{}'
+  if role = "staff" then projection = game.staff_input(identity)
+  else if role = "commander" then projection = game.commander_input(identity)
+  else if role = "captain" then projection = game.captain_input(identity)
+  say 'STATE {"accepted":' || accepted || ',"tick":' || game.tick() || ',"outcome":' || jsonquote(game.outcome()) || ',"input":' || projection || '}'
+end

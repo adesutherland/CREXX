@@ -120,7 +120,7 @@ def reference_flow(procedure, attributes):
     links, validated, writes, returns = {}, [], [], []
     for index, (op, operands) in enumerate(procedure.instructions):
         parts = operands.split(',')
-        if op == 'linkattr1':
+        if op == 'attrlink':
             links[parts[0]] = slots.get(int(parts[2]))
         elif op == 'unlink':
             links.pop(parts[0], None)
@@ -142,9 +142,9 @@ def attribute_borrows(procedure, attributes):
     links, borrowed = {}, {}
     for op, operands in procedure.instructions:
         parts = operands.split(',')
-        if op == 'linkattr1':
+        if op == 'attrlink':
             links[parts[0]] = slots.get(int(parts[2]))
-        elif op == 'linkref':
+        elif op == 'reflink':
             borrowed[parts[0]] = links.get(parts[1])
         elif op == 'unlink':
             links.pop(parts[0], None)
@@ -172,7 +172,7 @@ def check_context(procedures, attributes):
     for name in primitives | observers:
         p = public[name]
         require(not p.calls(), f'{p.name}: bundle must not call constructors or other services')
-        require(not any(op in {'mkref', 'deref', 'setref'} for op, _ in p.instructions),
+        require(not any(op in {'refmake', 'refcopy', 'setref'} for op, _ in p.instructions),
                 f'{p.name}: bundle must copy existing reference payloads, not create owners or snapshots')
 
     factory = public['§factory']
@@ -194,7 +194,7 @@ def check_context(procedures, attributes):
         parts = operands.split(',')
         if op == 'load':
             constants[parts[0]] = parts[1]
-        elif op == 'isetattr1' and int(parts[1]) == flag_slot:
+        elif op == 'attrseti' and int(parts[1]) == flag_slot:
             defaults.append((index, constants.get(parts[2], parts[2])))
     require(len(defaults) == 1 and defaults[0][1] == '0'
             and max(index for index, _ in validated) < defaults[0][0],
@@ -226,14 +226,14 @@ def check_context(procedures, attributes):
                             'parseobservations': ('.boolean', '')}.items():
         p = public[name]
         require((p.result, p.arguments) == signature, f'{p.name}: observation signature changed')
-        accesses = [(op, int(args.split(',')[2 if op == 'linkattr1' else 1]))
-                    for op, args in p.instructions if op in {'linkattr1', 'isetattr1'}]
-        expected_op = 'isetattr1' if name == 'enableparseobservations' else 'linkattr1'
+        accesses = [(op, int(args.split(',')[2 if op == 'attrlink' else 1]))
+                    for op, args in p.instructions if op in {'attrlink', 'attrseti'}]
+        expected_op = 'attrseti' if name == 'enableparseobservations' else 'attrlink'
         require(accesses == [(expected_op, flag_slot)], f'{p.name}: access only the observation flag')
-        require(not any(op == 'linkref' for op, _ in p.instructions), f'{p.name}: must not borrow another owner')
+        require(not any(op == 'reflink' for op, _ in p.instructions), f'{p.name}: must not borrow another owner')
     setter = public['enableparseobservations']
     receiver, enabled = (setter.variables[name][1] for name in ('§this', 'enabled'))
-    require(('isetattr1', f'{receiver},{flag_slot},{enabled}') in setter.instructions,
+    require(('attrseti', f'{receiver},{flag_slot},{enabled}') in setter.instructions,
             'context: observation setter stores the supplied Boolean')
     require(reference_flow(public['parseobservations'], attributes) == ([], [], ['zz_parse_observations']),
             'context: observation getter returns the stored flag without mutation')
@@ -246,7 +246,7 @@ def check_context(procedures, attributes):
     require(borrowed == {p.variables['current_pool'][1]: 'pool_ref',
                          p.variables['current_activation'][1]: 'activation_ref'},
             'readSymbol: borrow the live pool and activation bindings')
-    require(not any(op in {'mkref', 'deref', 'setref'} or
+    require(not any(op in {'refmake', 'refcopy', 'setref'} or
                     (op == 'copy' and args.split(',')[0] in owner_registers)
                     for op, args in p.instructions), 'readSymbol: no owner construction or snapshots')
     targets = ['§rexxpool.rexxvariablepool.' + name
@@ -357,7 +357,7 @@ def check_adapter(procedures):
     bundle = helper.variables['bundle'][1]
     incoming = helper.variables['context'][1]
     borrows = [index for index, instruction in enumerate(helper.instructions)
-               if instruction == ('linkref', f'{bundle},{incoming}')]
+               if instruction == ('reflink', f'{bundle},{incoming}')]
     actual = binding_operands[3]
     require(actual not in {register for _, register in helper.variables.values()},
             'bifcontext: host snapshot transport must not replace a named value or owner')
@@ -370,7 +370,7 @@ def check_adapter(procedures):
                     for _, operands in helper.instructions[transport + 1:binding]),
             'bifcontext: host snapshot argument must reach its binding without other use or mutation')
     for p in borrowed.values():
-        require(not any(op == 'deref' for op, _ in p.instructions), f'{p.name}: live-owner snapshot introduced')
+        require(not any(op == 'refcopy' for op, _ in p.instructions), f'{p.name}: live-owner snapshot introduced')
         owner_registers = {register for kind, register in p.variables.values()
                            if kind in {CONTEXT_TYPE, '.rexxactivation..rexxactivationarguments',
                                        '.rexxpool..rexxvariablepool', '.rexxclassicconfig..rexxclassicconfig'}}
@@ -408,9 +408,9 @@ def check_adapter(procedures):
     for name in ('donew', 'docapture', 'dostart', 'doentry', 'doadvance'):
         p = procedures[name]
         captures = [(i, args.split(',')[1]) for i, (op, args) in enumerate(p.instructions)
-                    if op == 'sigbrv' and args.endswith(',"ERROR"')]
+                    if op == 'sigcatch' and args.endswith(',"ERROR"')]
         bridges = [(i, args.split(',')[-1]) for i, (op, args) in enumerate(p.instructions)
-                   if op == 'signalorigin' and args.startswith('"CLASSIC_SYNTAX",')]
+                   if op == 'sigraiseat' and args.startswith('"CLASSIC_SYNTAX",')]
         require(len(captures) == len(bridges) == 1
                 and captures[0][1] == bridges[0][1] and captures[0][0] < bridges[0][0],
                 f'{name}: forward the captured shared ERROR event unchanged')
@@ -430,14 +430,14 @@ def check_adapter(procedures):
                 f'{name}: expected existing helper call or source-backed inline ERROR')
         captures = [(index, operands.split(',')[1])
                     for index, (op, operands) in enumerate(missing.instructions)
-                    if op == 'sigbrv' and operands.endswith(',"ERROR"')]
+                    if op == 'sigcatch' and operands.endswith(',"ERROR"')]
         bridges = [(index, operands.split(',')[-1])
                    for index, (op, operands) in enumerate(missing.instructions)
-                   if op == 'signalorigin' and operands.startswith('"CLASSIC_SYNTAX",')]
+                   if op == 'sigraiseat' and operands.startswith('"CLASSIC_SYNTAX",')]
         require(len(captures) == len(bridges) == 1
                 and captures[0][1] == bridges[0][1]
                 and captures[0][0] < (helper_sites + inline_sites)[0] < bridges[0][0],
-                f'{name}: bind one ERROR and forward that same event through signalorigin')
+                f'{name}: bind one ERROR and forward that same event through sigraiseat')
     binary = procedures['binaryop']
     transport = binary.call_index('bifcontext')
     for name in ['strictcompareequal', 'concat', 'spaceconcat']:
@@ -464,12 +464,12 @@ def check_adapter(procedures):
         source.call_index(target)
     state_register = source.variables['state'][1]
     fresh = [index for index, (op, operands) in enumerate(source.instructions)
-             if op == 'mkref' and operands.split(',')[-1] == state_register]
+             if op == 'refmake' and operands.split(',')[-1] == state_register]
     linein = source.call_index('rexxclassicbifstream.rexxclassicbif_linein')
     require(len(fresh) == 1 and positions[0] < fresh[0] < linein,
             'parsesource: renew reference from stable linked owner after destructive reset')
     p = procedures['setting']
-    require(sum(op == 'linkref' for op, _ in p.instructions) >= 2,
+    require(sum(op == 'reflink' for op, _ in p.instructions) >= 2,
             'setting: bundle and activation must be live links')
     for name in ['setnumericdigits', 'setnumericfuzz', 'setnumericform']:
         p.call_index('§rexxactivation.rexxactivationarguments.' + name)

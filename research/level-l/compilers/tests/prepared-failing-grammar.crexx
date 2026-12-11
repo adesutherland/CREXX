@@ -23,7 +23,7 @@ language: procedure = .lllanguage..definition expose constructions
       <at..i64>(0) payload = original.module()
       <at..i64>(8) payload = original.address()
       payload = payload || ('7479706564007461696c'x as .binary)
-      assembler signalorigin 'ERROR',payload,original
+      assembler sigraiseat 'ERROR',payload,original
     end
     else call rxfnsb..signalrelay(original)
   end

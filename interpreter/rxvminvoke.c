@@ -377,10 +377,12 @@ static void make_scalar(scalar_kind kind, value *payload, const char *nominal, v
         case INV_INT: case INV_BOOLEAN: scalar->payload.int_value=payload->int_value; break;
         case INV_FLOAT: scalar->payload.float_value=payload->float_value; break;
         case INV_DECIMAL: {
-            size_t length=rxvm_value_decimal_length(payload);
-            void *data=rxvm_value_reserve_decimal(&scalar->payload,length);
-            if (length && !data) { release_resource(&scalar->base); SETINT(signal,SIGNAL_FAILURE); SETSTRING(signal,"Cannot copy decimal scalar"); return; }
-            if (length) memcpy(data,rxvm_value_decimal_data(payload),length);
+            if (rxvm_value_copy_decimal(&scalar->payload, payload) != 0) {
+                release_resource(&scalar->base);
+                SETINT(signal, SIGNAL_FAILURE);
+                SETSTRING(signal, "Cannot copy decimal scalar");
+                return;
+            }
             break;
         }
         case INV_STRING: set_string(&scalar->payload,payload->string_value ? payload->string_value : "",payload->string_length); break;
@@ -445,6 +447,10 @@ PROCEDURE(prepare_invocation) {
         ((value *)ARG3)->int_value<0 || ((value *)ARG4)->int_value<0 ||
         (uint64_t)((value *)ARG3)->int_value>SIZE_MAX || (uint64_t)((value *)ARG4)->int_value>SIZE_MAX) { RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,"Stale invocation binding or invalid budget") }
     target=&binding->catalogue->targets[binding->ordinal]; vector=ARG1; presence=ARG2;
+    if (!target->procedure) {
+        RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS,
+                     "Program entry cannot be prepared as an invocation")
+    }
     extent=(size_t)((value *)ARG3)->int_value; budget=(size_t)((value *)ARG4)->int_value;
     vararg=target->contract.arg_count && target->contract.args[target->contract.arg_count-1].vararg;
     fixed=target->contract.arg_count-(vararg ? 1u : 0u); count=extent>fixed ? extent : fixed;

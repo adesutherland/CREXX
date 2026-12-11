@@ -38,6 +38,25 @@ body. HTTP framing, including byte-counted `Content-Length` and chunked
 responses, is handled by the shared HTTP core before the decoded body is passed
 to `rxjson`.
 
+For Ollama, `llmconfig` accepts the optional text setting `ollama_options`.
+It must contain a JSON object whose members are merged into the generated
+request. This supports Ollama request fields such as `think`, `format` and
+`keep_alive`, as well as the nested `options` object, without adding a separate
+configuration setter for every Ollama release feature. The fixed `model`,
+`prompt` and `stream` fields cannot be overridden:
+
+```rexx
+config = .llmconfig("ollama", "qwen3:4b")
+call config.set_int("timeout", 600000)
+call config.set_text("ollama_options", ,
+  '{"think":false,"format":"json","keep_alive":"10m","options":{"temperature":0.0,"num_predict":400,"num_ctx":4096,"seed":42}}')
+client = .llm.open(config)
+```
+
+The setting is Ollama-specific and is omitted when no extra request fields are
+needed. The model name remains only `qwen3:4b`; CLI text such as
+`qwen3:4b --think=false` is not part of the model name.
+
 ## Hosted Provider Contracts
 
 OpenAI posts to `https://api.openai.com/v1/responses` with an

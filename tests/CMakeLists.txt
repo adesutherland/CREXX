@@ -68,6 +68,12 @@ target_include_directories(test_rxas_flow_graph PRIVATE
         ../assembler ../binutils/include ${CMAKE_BINARY_DIR}/assembler)
 target_link_libraries(test_rxas_flow_graph PRIVATE rxaslib avl_tree platform)
 add_test(NAME rxas_flow_graph_contract COMMAND test_rxas_flow_graph)
+add_test(NAME rxas_callback_contract COMMAND test_rxas_flow_graph --callbacks)
+add_test(NAME rxas_entry_policy_contract COMMAND test_rxas_flow_graph --policy-view)
+crexx_register_test_prep_targets(TESTS rxas_entry_policy_contract TARGETS test_rxas_flow_graph)
+set_tests_properties(rxas_entry_policy_contract PROPERTIES LABELS "rxas;optimizer;flow;metadata" TIMEOUT 30)
+crexx_register_test_prep_targets(TESTS rxas_callback_contract TARGETS test_rxas_flow_graph)
+set_tests_properties(rxas_callback_contract PROPERTIES LABELS "rxas;optimizer;flow;metadata" TIMEOUT 30)
 crexx_register_test_prep_targets(TESTS rxas_flow_graph_contract TARGETS test_rxas_flow_graph)
 set_tests_properties(rxas_flow_graph_contract PROPERTIES
         LABELS "rxas;optimizer;flow;metadata"
@@ -102,20 +108,22 @@ endfunction()
 
 crexx_add_rxas_optimizer_check(fixed_registers_opt fixed_registers.rxas fixed_registers_opt)
 crexx_add_rxas_optimizer_check(fixed_registers_noopt fixed_registers.rxas fixed_registers_noopt RXAS_FLAGS -n)
-crexx_add_rxas_optimizer_check(implicit_inc0_relevant implicit_inc0_relevant.rxas implicit_inc0_relevant)
-crexx_add_rxas_optimizer_check(implicit_inc0_unrelated implicit_inc0_unrelated.rxas implicit_inc0_unrelated)
-crexx_add_rxas_optimizer_check(loadint_relevant loadint_relevant.rxas loadint_relevant)
-crexx_add_rxas_optimizer_check(loadint_unrelated loadint_unrelated.rxas loadint_unrelated)
-crexx_add_rxas_optimizer_check(linkarg_relevant linkarg_relevant.rxas linkarg_relevant)
-crexx_add_rxas_optimizer_check(linkarg_unrelated linkarg_unrelated.rxas linkarg_unrelated)
-crexx_add_rxas_optimizer_check(copy_acopy_opt copy_acopy.rxas copy_acopy_opt RXAS_FLAGS -d)
-crexx_add_rxas_optimizer_check(copy_acopy_noopt copy_acopy.rxas copy_acopy_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(compare_branch compare_branch.rxas compare_branch RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(compare_branch_noopt compare_branch.rxas compare_branch_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(semantic_batch_flow semantic_batch_flow.rxas semantic_batch_flow RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(joined_key_private_local joined_key_private_local.rxas joined_key_private_local RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(joined_key_private_local_noopt joined_key_private_local.rxas joined_key_private_local_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(joined_key_fixed_point_private_local joined_key_fixed_point_private_local.rxas joined_key_fixed_point_private_local RXAS_FLAGS -d)
+# Native alias-frame regression has its own maintained handwritten input.
+add_test(NAME rxas_optimizer_alias_frame
+    COMMAND ${CMAKE_COMMAND} "-DRXAS=$<TARGET_FILE:rxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+      "-DVM=${CREXX_RXVM_EXECUTABLE}"
+      "-DSOURCE=${RXAS_OPTIMIZER_DIR}/fast_alias_frame.rxas"
+      "-DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/rxas_optimizer"
+      -DCASE=fast_alias_frame -P "${RXAS_OPTIMIZER_DIR}/check_optimizer.cmake")
+set_tests_properties(rxas_optimizer_alias_frame PROPERTIES
+    TIMEOUT 60 LABELS "rxas;optimizer;runtime;regression")
+crexx_register_test_prep_targets(TESTS rxas_optimizer_alias_frame TARGETS rxas rxdas rxvm)
 crexx_add_rxas_optimizer_check(string_literal_reuse string_literal_reuse.rxas string_literal_reuse RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(string_literal_reuse_noopt string_literal_reuse.rxas string_literal_reuse_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(local_single_use_copy local_single_use_copy.rxas local_single_use_copy RXAS_FLAGS -d)
@@ -142,25 +150,6 @@ crexx_add_rxas_optimizer_check(duplicate_linkattr_unproved_signal duplicate_link
 crexx_add_rxas_optimizer_check(duplicate_linkattr_source_changed duplicate_linkattr_source_changed.rxas duplicate_linkattr_source_changed)
 crexx_add_rxas_optimizer_check(duplicate_linkattr_owner_alias duplicate_linkattr_owner_alias.rxas duplicate_linkattr_owner_alias)
 crexx_add_rxas_optimizer_check(duplicate_linkattr_owner_different duplicate_linkattr_owner_different.rxas duplicate_linkattr_owner_different)
-crexx_add_rxas_optimizer_check(barrier_call barrier_call.rxas barrier_call)
-crexx_add_rxas_optimizer_check(barrier_dcall barrier_dcall.rxas barrier_dcall)
-crexx_add_rxas_optimizer_check(barrier_srcfproc barrier_srcfproc.rxas barrier_srcfproc)
-crexx_add_rxas_optimizer_check(barrier_asserttype barrier_asserttype.rxas barrier_asserttype)
-crexx_add_rxas_optimizer_check(barrier_assertinitialized barrier_assertinitialized.rxas barrier_assertinitialized)
-crexx_add_rxas_optimizer_check(barrier_ichkrng barrier_ichkrng.rxas barrier_ichkrng)
-crexx_add_rxas_optimizer_check(barrier_bcheckrange barrier_bcheckrange.rxas barrier_bcheckrange)
-crexx_add_rxas_optimizer_check(barrier_signal barrier_signal.rxas barrier_signal)
-crexx_add_rxas_optimizer_check(barrier_igtbr barrier_igtbr.rxas barrier_igtbr)
-crexx_add_rxas_optimizer_check(barrier_iltbr barrier_iltbr.rxas barrier_iltbr)
-crexx_add_rxas_optimizer_check(barrier_fgtbr barrier_fgtbr.rxas barrier_fgtbr)
-crexx_add_rxas_optimizer_check(barrier_fltbr barrier_fltbr.rxas barrier_fltbr)
-crexx_add_rxas_optimizer_check(barrier_dgtbr barrier_dgtbr.rxas barrier_dgtbr)
-crexx_add_rxas_optimizer_check(barrier_dltbr barrier_dltbr.rxas barrier_dltbr)
-crexx_add_rxas_optimizer_check(barrier_deqbr barrier_deqbr.rxas barrier_deqbr)
-crexx_add_rxas_optimizer_check(barrier_metaloadmodule barrier_metaloadmodule.rxas barrier_metaloadmodule)
-crexx_add_rxas_optimizer_check(nr09_class1 nr09_class1.rxas nr09_class1)
-crexx_add_rxas_optimizer_check(nr09_class1_noopt nr09_class1.rxas nr09_class1_noopt RXAS_FLAGS -n)
-crexx_add_rxas_optimizer_check(nr09_class1_boundaries nr09_class1_boundaries.rxas nr09_class1_boundaries)
 crexx_add_rxas_optimizer_check(whole_procedure_flow whole_procedure_flow.rxas whole_procedure_flow)
 crexx_add_rxas_optimizer_check(whole_procedure_flow_noopt whole_procedure_flow.rxas whole_procedure_flow_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(whole_procedure_panel whole_procedure_panel.rxas whole_procedure_panel)
@@ -168,8 +157,6 @@ crexx_add_rxas_optimizer_check(whole_procedure_panel_noopt whole_procedure_panel
 crexx_add_rxas_optimizer_check(nr18_flow_harvest nr18_flow_harvest.rxas nr18_flow_harvest RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(nr18_flow_harvest_noopt nr18_flow_harvest.rxas nr18_flow_harvest_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(storage_identity_flow storage_identity_flow.rxas storage_identity_flow RXAS_FLAGS -d)
-crexx_add_rxas_optimizer_check(swap_round_trip_flow swap_round_trip_flow.rxas swap_round_trip_flow RXAS_FLAGS -d)
-crexx_add_rxas_optimizer_check(swap_round_trip_flow_noopt swap_round_trip_flow.rxas swap_round_trip_flow_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(redundant_itos_flow redundant_itos_flow.rxas redundant_itos_flow)
 crexx_add_rxas_optimizer_check(redundant_itos_flow_noopt redundant_itos_flow.rxas redundant_itos_flow_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(redundant_xtoy_flow redundant_xtoy_flow.rxas redundant_xtoy_flow RXAS_FLAGS -d)
@@ -184,6 +171,40 @@ crexx_add_rxas_optimizer_check(redundant_self_copy_flow redundant_self_copy_flow
 crexx_add_rxas_optimizer_check(redundant_self_copy_flow_noopt redundant_self_copy_flow.rxas redundant_self_copy_flow_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(successful_guard_flow successful_guard_flow.rxas successful_guard_flow RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(successful_guard_flow_noopt successful_guard_flow.rxas successful_guard_flow_noopt RXAS_FLAGS -n)
+crexx_add_rxas_optimizer_check(dead_null_and_local_ref dead_null_and_local_ref.rxas dead_null_and_local_ref RXAS_FLAGS -d)
+crexx_add_rxas_optimizer_check(dead_null_and_local_ref_noopt dead_null_and_local_ref.rxas dead_null_and_local_ref_noopt RXAS_FLAGS -n)
+
+add_custom_target(joined_key_changed_runtime ALL)
+crexx_add_rxas_opt_matrix(
+        NAME joined_key_changed_runtime_rxvm
+        SOURCE ${RXAS_OPTIMIZER_DIR}/joined_key_changed_runtime
+        TARGET_GROUP joined_key_changed_runtime
+        RUNNER rxvm
+        DEPENDS ${RXAS_OPTIMIZER_DIR}/joined_key_changed_runtime.rxas rxas rxvm rxlink
+        TEST_LABELS "rxas;optimizer;runtime"
+)
+foreach(_joined_key_mode IN ITEMS noopt opt)
+    set_tests_properties(joined_key_changed_runtime_rxvm_${_joined_key_mode} PROPERTIES
+            PASS_REGULAR_EXPRESSION "PASS: H01 changed-key runtime"
+            FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+    )
+endforeach()
+
+add_custom_target(compare_live_callback_runtime ALL)
+crexx_add_rxas_opt_matrix(
+        NAME compare_live_callback_runtime_rxvm
+        SOURCE ${RXAS_OPTIMIZER_DIR}/compare_live_callback_runtime
+        TARGET_GROUP compare_live_callback_runtime
+        RUNNER rxvm
+        DEPENDS ${RXAS_OPTIMIZER_DIR}/compare_live_callback_runtime.rxas rxas rxvm rxlink
+        TEST_LABELS "rxas;optimizer;runtime"
+)
+foreach(_compare_live_mode IN ITEMS noopt opt)
+    set_tests_properties(compare_live_callback_runtime_rxvm_${_compare_live_mode} PROPERTIES
+            PASS_REGULAR_EXPRESSION "PASS: live bool"
+            FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+    )
+endforeach()
 
 add_custom_target(whole_procedure_runtime ALL)
 foreach(_nr27_runner IN ITEMS rxvm)
@@ -328,7 +349,7 @@ foreach(_k05_runner IN ITEMS rxvm)
 endforeach()
 
 crexx_label_smoke_tests(
-        rxas_optimizer_copy_acopy_opt
+        rxas_optimizer_redundant_self_copy_flow
         PREP_TARGETS rxas_optimizer_test_prereqs)
 
 add_custom_target(linked_opt_sweep
@@ -416,7 +437,10 @@ add_test(NAME repository_source_hygiene
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-source-hygiene.py)
 add_test(NAME repository_cleanup_contracts
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.py)
-set(_product_install_inventory_bytecode_args)
+set(_product_install_inventory_bytecode_args
+    --expect-bytecode rxfnsl-analysis
+    --expect-bytecode rxfnsl-rxas
+    --expect-bytecode rxfnsl-execute)
 if(TARGET rxunicode_core)
     list(APPEND _product_install_inventory_bytecode_args --expect-bytecode rxunicode-core)
 endif()

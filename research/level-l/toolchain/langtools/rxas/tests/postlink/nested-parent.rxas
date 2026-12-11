@@ -1,0 +1,22 @@
+/* A's dead9 is unrelated to C's physical read of its immediate parent B.
+ * Select main and middle: B's local37 must retain its original location. */
+.globals=0
+main() .locals=4 .entry=program-default
+  load r0,7
+  load r1,9
+  load r2,0
+  call r3,middle(),r2
+  iadd r0,r0,1
+  itos r0
+  say r0
+  ret 0
+middle() .locals=2
+  load r1,37
+  call r0,leaf()
+  ret 0
+leaf() .locals=2
+  load r0,1
+  metalinkpreg r1,r0
+  itos r1
+  say r1
+  ret 0

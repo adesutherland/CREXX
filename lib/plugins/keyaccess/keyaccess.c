@@ -949,7 +949,7 @@ PROCEDURE(backup) {
     }
 
     // Write header
-    fprintf(backupFile, "KVDB_BACKUP_V1\n%ld\n", time(NULL));
+    fprintf(backupFile, "KVDB_BACKUP_V1\n%jd\n", (intmax_t)time(NULL));
 
     // Copy data file
     rewind(handle->dataFile);
@@ -1563,7 +1563,7 @@ PROCEDURE(get_statistics) {
 
     snprintf(stats, sizeof(stats),
              "Statistics:\n"
-             "Uptime: %ld seconds\n"
+             "Uptime: %jd seconds\n"
              "Reads: %lu\n"
              "Writes: %lu\n"
              "Deletes: %lu\n"
@@ -1573,7 +1573,7 @@ PROCEDURE(get_statistics) {
              "Cache hits: %lu\n"
              "Cache misses: %lu\n"
              "Cache hit ratio: %.2f%%\n",
-             uptime,
+             (intmax_t)uptime,
              handle->stats.reads,
              handle->stats.writes,
              handle->stats.deletes,

@@ -359,23 +359,44 @@ Implemented behaviour:
   unused-receiver proof creates no receiver-owned link and therefore has no
   per-exit receiver cleanup to bypass.
 - A nested-`§this`, multi-return method may share a direct receiver only for
-  the bounded attribute-reading detached-guard shape: one or more top-level `IF` statements whose
-  Boolean conditions each contain exactly one indexed scalar Boolean receiver
-  attribute read and whose bodies immediately return a scalar Boolean,
-  followed by a final scalar Boolean return. Each condition is first evaluated
-  into compiler-owned scalar storage, so its receiver-derived alias cleanup is
-  complete before the following branch or `LEAVE_WITH`.
+  the bounded attribute-reading detached-guard shape (`LB-COPY-01`): one or more top-level `IF` statements whose
+  Boolean conditions each contain at most one scalar or 1D-scalar-array receiver
+  attribute read and whose bodies immediately return a plain scalar
+  (`.boolean`, `.int`, `.float`, `.decimal`, or `.string`) containing at most
+  one such receiver attribute read, followed by a final plain scalar return
+  containing at most one such receiver attribute read. Each condition is first
+  evaluated into compiler-owned scalar storage, and each scalar return unlinks
+  any transient element link before `LEAVE_WITH`, so alias cleanup is complete
+  before every branch or early exit.
 - The detached-guard path rejects calls, writes, non-guard receiver reads,
   loops, references, nested-return blocks, assembler, callee-local signal
   constructs and same-caller-frame signal continuations. The cloned
   assignment/`IF`/`LEAVE_WITH` sequence and attribute-read count are validated
-  again before the rewrite commits. `I6` may transport only this exact
-  otherwise-unportable indexed Boolean attribute shape, and the reader repeats
-  the same structural proof; the summary schema and runtime ABI are unchanged.
-- An already-bound, non-reference scalar object formal may serve directly as a
-  nested method receiver. Generated/captured storage, inline value aliases,
+  again before the rewrite commits. `I6` transports this bounded scalar
+  detached-guard shape and the reader repeats the same structural proof; the
+  summary schema and runtime ABI are unchanged.
+- Statement-inlined `RETURN` assignments propagate the destination scalar type
+  to `ret_assign` (and untyped `ret_rhs` nodes) so typed scalar returns emit
+  typed scalar copies (`icopy`, `fcopy`, `scopy`, `dcopy`, `bcopy`) and fuse
+  with `attrlink` + `unlink` into `attrgeti`/`attrgetf`/`attrgets`.
+- Single-exit `FACTORY` `BLOCK_EXPR` expansions (`LEAVE_WITH §factory`, not
+  under `OP_REFERENCE` and without crossed cleanup exits) donate `§factory`'s
+  permanent local register directly as `block_expr->register_num`, avoiding an
+  extra whole-object `copy` out of the expression block.
+- An already-bound, non-reference scalar object formal (including nested
+  read-only `is_const_arg` object formals forwarded through direct-symbol
+  `ref_entries`) may serve directly as a nested method receiver. Generated/captured storage, unremapped inline value aliases,
   array-shaped values, references and flow-substituted symbols remain excluded;
   their existing materialisation/copyback paths are unchanged.
+- In straight-line top-level callable statements (`rxcp_flow.c`
+  `flow_apply_readonly_object_borrows`), a single-assignment procedure-private
+  plain object local initialized from a plain object attribute (`v = attr_`) or
+  1D plain object array element (`v = arr_[idx]`) borrows the slot directly via
+  `attrlink` (`flow_borrow_object_slot`) and emits `unlink` immediately after
+  its last read (`flow_borrowed_unlink_head`) whenever every transitive use of
+  `v` is a read-only inspection and no intervening statement exits, loops,
+  traps signals, mutates any class attribute/array/reference/owner, or calls an
+  object-reaching callable.
 - Simple whole-RHS assignment of a value-returning mutating method can copy
   back through a computed variable-like receiver such as
   `saved = items[pickIndex()].setAndReport("changed")`. The receiver locator
@@ -1771,3 +1792,54 @@ Proposed sequence for approval:
    retain recursion and code-growth limits, then select migration and default
    policy from correctness, resource and code-quality evidence. Research
    feasibility is not a production speed or replacement verdict.
+
+### Receiver scopes in rewritten assignments
+
+A rewritten return assignment keeps its destination in the caller's receiver
+scope and its returned attribute reads in the callee's mapped receiver scope.
+Attribute-node scopes survive nested clones, and a store selects its owner
+from the left-hand storage node. A captured unqualified attribute locator also
+retains its authored caller receiver. Distinct objects of the same class do
+not share storage. The independent `inline_receiver_argument_owner` and
+`inline_receiver_return_target` fixtures cover selected/indexed arguments,
+direct/computed returns, exposed scalar writeback and block-local shadowing.
+
+### Implicit scalar initialization dominance
+
+Implicit constant promotion requires the initializer to precede every
+substituted value read in one straight-line instruction region. The region
+must be the callable body or the instruction region owned by the symbol's
+actual lexical scope (`INSTRUCTIONS`, `BLOCK_EXPR` or `DO`). A folded conditional
+may retain a plain instruction carrier with parent-owned symbols; an unbroken
+chain of `INSTRUCTIONS` to the callable body proves that carrier unconditional.
+A live conditional or loop does not supply that certificate. This includes
+fresh inline bindings without giving a conditional/loop write to parent storage
+an entry certificate. Every value use must remain inside that region
+and after the initializer; scope membership and instruction order establish
+this proof, not the number of writers alone. The existing factory construction
+contract clears its owned receiver before its synthetic fixed attribute resize.
+That distinct, unaliased receiver in the same inline scope cannot expose a
+private scalar formal. The resize retains its complete construction/lifetime
+work without becoming an incoming-edge veto for that scalar initializer.
+
+A direct initializer may follow earlier work only for private local storage
+without argument, exposure, global, reference-target or shared inline-alias
+identity. This proves dominance when execution reaches a read; it does not
+hoist earlier work or move an observable initializer evaluation. Earlier reads
+or early returns that observe the default, conditional/zero-trip-loop first
+writes and alternate labels/branches/handlers retain runtime storage. Authored
+assembler uses the existing canonical exact-form catalogue: unknown forms,
+non-fallthrough control, opaque/callback/indirect effects, signal-policy changes
+and implicit-register effects cannot establish entry. Failure alone is an
+outgoing edge, so an exact receiver guard does not create a new entry after an
+initializer. Exact pointer bindings on other storage do not expose a private
+scalar; bindings naming the candidate still pin its identity. Explicit data
+reads/writes and legal immediate forms remain binding. Captured reference
+mutation remains observable and prevents constant
+promotion. `implicit_constant_entry` keeps these positive/default/escape
+controls together.
+
+One known cost of the lexical scope check appears in
+`inline_test_object_return_assign`. A literal crosses two nested inline
+factory scopes and retains an extra scalar `SCOPY` at each of the two call
+sites. Eliminating these copies would require proving the binding across scopes.

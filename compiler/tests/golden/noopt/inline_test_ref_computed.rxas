@@ -19,17 +19,15 @@ main() .locals=6
    .traceevent "A" 6 "R" "I" "g" 0 2 2 0 "idx" ""
    .srcstep 3 3 17 "inline_test_ref_computed.crexx" 7 3 17 "  values[1] = 10"
    setattrs r0,3
-   linkattr1 r1,r0,1
    load r2,10
    .traceevent "L" 4 "R" "I" "r" 2 3 3 0 "" ""
-   isetunlink r1,r2
+   attrseti r0,1,10
    .traceevent "A" 6 "R" "I" "r" 2 3 3 0 "values" ""
    .srcstep 4 4 17 "inline_test_ref_computed.crexx" 8 3 17 "  values[2] = 20"
    setattrs r0,3
-   linkattr1 r2,r0,2
    load r1,20
    .traceevent "L" 4 "R" "I" "r" 1 4 4 0 "" ""
-   isetunlink r2,r1
+   attrseti r0,2,20
    .traceevent "A" 6 "R" "I" "r" 1 4 4 0 "values" ""
    .srcstep 5 5 17 "inline_test_ref_computed.crexx" 10 3 30 "  say bump(values[idx + 0 + 1])"
    .traceevent "V" 6 "R" "I" "g" 0 5 5 0 "idx" ""
@@ -38,7 +36,8 @@ main() .locals=6
    iadd r3,r3,1
    .traceevent "O" 4 "R" "I" "r" 3 5 5 0 "" ""
    .traceevent "C" 4 "R" "I" "r" 3 5 5 0 "values" ""
-   setlinkattr1 r4,r0,3,r3
+   setattrs r0,3
+   attrlink r4,r0,r3
    .traceevent "V" 6 "R" "I" "r" 4 5 5 0 "values" ""
    call1 r5,bump(),r4
    unlink r4
@@ -51,7 +50,7 @@ main() .locals=6
    say g0
    .srcstep 7 7 17 "inline_test_ref_computed.crexx" 12 3 15 "  say values[2]"
    setattrs r0,3
-   linkattr1 r5,r0,2
+   attrlink r5,r0,2
    itos r5
    .traceevent "V" 6 "R" "S" "r" 5 7 7 0 "values" ""
    say r5

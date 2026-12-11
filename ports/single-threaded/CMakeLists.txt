@@ -8,27 +8,140 @@ if(NOT EXISTS "${CREXX_GENERATED_DIR}/crexx_version.h")
     message(FATAL_ERROR "Set CREXX_GENERATED_DIR to a cREXX build's generated directory")
 endif()
 get_filename_component(CREXX_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
-set(CMAKE_C_STANDARD 99)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS OFF)
+option(CREXX_VM_CAP_REFLECTION "Include RXAS 1.0 reflection instructions (METALOAD*)" OFF)
+option(CREXX_VM_CAP_FS_IO "Include RXAS 1.0 file stream instructions (FOPEN..FERROR)" ON)
+option(CREXX_VM_CAP_CLOCK "Include RXAS 1.0 clock instructions (TIME/DATE sources, automatic random seed)" OFF)
+option(CREXX_VM_CAP_NET_TLS "Include RXAS 1.0 socket and TLS instructions (SOCK*)" OFF)
+option(CREXX_VM_CAP_CONCURRENCY "Include in-process pthread worker channels (CHAN* local/byte providers, without child-process fork/spawn)" OFF)
+set(CREXX_ENABLE_TLS "AUTO" CACHE STRING
+    "TLS backend when CREXX_VM_CAP_NET_TLS=ON (AUTO, OFF, NETWORK, ANDROID, OPENSSL, SCHANNEL)")
+set_property(CACHE CREXX_ENABLE_TLS PROPERTY STRINGS AUTO OFF NETWORK ANDROID OPENSSL SCHANNEL)
+
+if(CREXX_VM_CAP_CONCURRENCY OR CREXX_VM_CAP_NET_TLS)
+    set(CMAKE_C_STANDARD 11)
+    set(CMAKE_C_STANDARD_REQUIRED ON)
+    set(CMAKE_C_EXTENSIONS ON)
+else()
+    set(CMAKE_C_STANDARD 99)
+    set(CMAKE_C_STANDARD_REQUIRED ON)
+    set(CMAKE_C_EXTENSIONS OFF)
+endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CREXX_VM_SLAB_SIZE 4096 CACHE STRING "Bytes per aligned VM allocator slab")
 set(CREXX_VM_MAX_POOLED_SIZE 2048 CACHE STRING "Maximum pooled byte/value allocation")
+set(CREXX_VM_HANDLER_PANEL 0 CACHE STRING "VM handler placement panel for rxlean (0=single flat switch, 20=hybrid)")
+
+set(CREXX_DECIMAL_BACKEND "mc_dec64" CACHE STRING
+    "Static decimal backend for constrained VM (mc_dec64, ibm_bcd370, hw_dfp128)")
+set_property(CACHE CREXX_DECIMAL_BACKEND PROPERTY STRINGS mc_dec64 ibm_bcd370 hw_dfp128)
+if(CREXX_DECIMAL_BACKEND STREQUAL "mc_dec64")
+    set(_single_decimal_sources
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.c
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/mc_decimal_engine.c)
+    set(_single_decimal_defs
+        CREXX_STATIC_DECIMAL_PLUGIN_ID=decnumber
+        "CREXX_DECIMAL_BACKEND_NAME=\"mc_dec64\"")
+elseif(CREXX_DECIMAL_BACKEND STREQUAL "ibm_bcd370")
+    set(_single_decimal_sources
+        interpreter/rxvmplugin/rxvmplugins/bcd370_decimal/bcd370_decimal.c)
+    set(_single_decimal_defs
+        CREXX_STATIC_DECIMAL_PLUGIN_ID=bcd370number
+        CREXX_NO_BUILTIN_MC_FASTPATH=1
+        "CREXX_DECIMAL_BACKEND_NAME=\"ibm_bcd370\"")
+elseif(CREXX_DECIMAL_BACKEND STREQUAL "hw_dfp128")
+    set(_single_decimal_sources
+        interpreter/rxvmplugin/rxvmplugins/dfp128_decimal/dfp128_decimal.c
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decQuad.c
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decDouble.c
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decimal64.c
+        interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decimal128.c)
+    set(_single_decimal_defs
+        CREXX_STATIC_DECIMAL_PLUGIN_ID=dfp128number
+        CREXX_NO_BUILTIN_MC_FASTPATH=1
+        "CREXX_DECIMAL_BACKEND_NAME=\"hw_dfp128\"")
+else()
+    message(FATAL_ERROR "CREXX_DECIMAL_BACKEND must be mc_dec64, ibm_bcd370, or hw_dfp128")
+endif()
+
+set(_single_cap_defs)
+set(_single_extra_sources)
+set(_single_platform_libs)
+if(NOT CREXX_VM_CAP_REFLECTION)
+    list(APPEND _single_cap_defs CREXX_VM_NO_REFLECTION=1)
+endif()
+if(NOT CREXX_VM_CAP_FS_IO)
+    list(APPEND _single_cap_defs CREXX_VM_NO_FS_IO=1)
+endif()
+if(NOT CREXX_VM_CAP_CLOCK)
+    list(APPEND _single_cap_defs CREXX_VM_NO_CLOCK=1)
+endif()
+
+if(CREXX_VM_CAP_CONCURRENCY)
+    find_package(Threads REQUIRED)
+    list(APPEND _single_platform_libs Threads::Threads)
+    list(APPEND _single_cap_defs CREXX_VM_NO_PROCESS_SPAWN=1)
+    set(_single_interrupt_source interpreter/interrupt.c)
+    list(APPEND _single_extra_sources
+        interpreter/rxvmexecutor.c
+        interpreter/rxvmchannel.c
+        interpreter/rxvmbyteendpoint.c
+        interpreter/rxvmchannel_byte.c)
+else()
+    list(APPEND _single_cap_defs CREXX_VM_SINGLE_THREADED=1)
+    set(_single_interrupt_source interpreter/interrupt_single.c)
+endif()
+
+if(CREXX_VM_CAP_NET_TLS)
+    list(APPEND _single_extra_sources interpreter/rxvmsock.c)
+    string(TOUPPER "${CREXX_ENABLE_TLS}" _single_tls_mode)
+    if(_single_tls_mode STREQUAL "AUTO")
+        if(APPLE)
+            set(_single_tls_mode "NETWORK")
+        elseif(ANDROID)
+            set(_single_tls_mode "ANDROID")
+        elseif(WIN32)
+            set(_single_tls_mode "SCHANNEL")
+        else()
+            set(_single_tls_mode "OPENSSL")
+        endif()
+    endif()
+    if(_single_tls_mode STREQUAL "NETWORK")
+        list(APPEND _single_cap_defs CREXX_TLS_NETWORK=1)
+        list(APPEND _single_platform_libs "-framework Network" "-framework Security" "-framework CoreFoundation")
+    elseif(_single_tls_mode STREQUAL "ANDROID")
+        list(APPEND _single_cap_defs CREXX_TLS_ANDROID=1)
+    elseif(_single_tls_mode STREQUAL "SCHANNEL")
+        list(APPEND _single_cap_defs CREXX_TLS_SCHANNEL=1)
+        list(APPEND _single_platform_libs ws2_32 secur32 crypt32 advapi32)
+    elseif(_single_tls_mode STREQUAL "OPENSSL")
+        find_package(OpenSSL REQUIRED)
+        list(APPEND _single_cap_defs CREXX_TLS_OPENSSL=1)
+        list(APPEND _single_platform_libs OpenSSL::SSL OpenSSL::Crypto)
+    elseif(NOT _single_tls_mode STREQUAL "OFF")
+        message(FATAL_ERROR "Unsupported CREXX_ENABLE_TLS '${CREXX_ENABLE_TLS}'")
+    endif()
+    if(WIN32 AND NOT _single_tls_mode STREQUAL "SCHANNEL")
+        list(APPEND _single_platform_libs ws2_32 advapi32)
+    endif()
+else()
+    list(APPEND _single_cap_defs CREXX_VM_NO_SOCKETS=1)
+endif()
 
 set(vm_sources
     interpreter/rxvmintp.c interpreter/rxvmparse.c interpreter/rxvmparse_cursor.c
-    interpreter/rxvmlinkindex.c interpreter/rxvmworker.c interpreter/rxvmprogram.c
-    interpreter/rxvmactive.c interpreter/rxvmload.c interpreter/interrupt_single.c
+    interpreter/rxvmlinkindex.c interpreter/rxvmmetaindex.c interpreter/rxvmworker.c interpreter/rxvmprogram.c
+    interpreter/rxvmactive.c interpreter/rxvmload.c ${_single_interrupt_source}
     interpreter/rxvminvoke.c ports/single-threaded/resource_single.c
     interpreter/rxenv.c interpreter/exitfunc.c interpreter/rxpacallmethod.c interpreter/rxpafuncs.c
     interpreter/rxvml/rxvm_run.c
+    ${_single_extra_sources}
     interpreter/rxvmref.c interpreter/rxpacompat.c interpreter/rxvmmemory.c
     interpreter/rxpashim.c interpreter/rxvmplugin/rxvmplugin_framework.c
-    interpreter/rxvmplugin/rxvmplugins/mc_decimal/mc_decimal.c
+    ${_single_decimal_sources}
     interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decNumber.c
     interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber/decContext.c
     platform/platform.c platform/platform_tso.c platform/platform_native.c platform/text_codec.c platform/oom.c platform/rxinteger.c third_party/avl_tree/avl_tree.c rxpa/rxpa.c
-    binutils/rxbin.c binutils/rxbin007.c binutils/rxsignature.c
+    binutils/rxbin.c binutils/rxbin008.c binutils/rxsignature.c
     binutils/rxcore_bindings.c binutils/rxcore_parse_decl.c binutils/rxcore_invoke_decl.c
     binutils/rxcontract.c
     binutils/rxsha256.c binutils/rxgraph.c)
@@ -42,13 +155,26 @@ target_include_directories(rxvm_single_core PUBLIC
     "${CREXX_SOURCE}/binutils/include" "${CREXX_SOURCE}/rxpa"
     "${CREXX_SOURCE}/platform" "${CREXX_SOURCE}/third_party/avl_tree"
     "${CREXX_SOURCE}/third_party/utf8" "${CREXX_SOURCE}/interpreter/rxvml"
+    "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/mc_decimal"
+    "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/bcd370_decimal"
+    "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/dfp128_decimal"
     "${CREXX_SOURCE}/interpreter/rxvmplugin/rxvmplugins/mc_decimal/decnumber")
-target_compile_definitions(rxvm_single_core PUBLIC CREXX_VM_SINGLE_THREADED=1
-    NTHREADED=1 CREXX_VM_HANDLER_PANEL=20 MANUAL_PLUGIN_LINK=1
-    CREXX_VM_STATIC_ONLY=1 CREXX_VM_NO_SOCKETS=1 CREXX_VM_NO_CLOCK=1
+target_compile_definitions(rxvm_single_core PUBLIC
+    NTHREADED=1 CREXX_VM_HANDLER_PANEL=${CREXX_VM_HANDLER_PANEL} MANUAL_PLUGIN_LINK=1
+    CREXX_VM_STATIC_ONLY=1
     CREXX_VM_PORTABLE_ALLOC=1 CREXX_VM_COMPACT=1
+    ${_single_cap_defs}
+    ${_single_decimal_defs}
     RXVM_MEMORY_SLAB_SIZE=${CREXX_VM_SLAB_SIZE}
     RXVM_MEMORY_MAX_STANDARD_SIZE=${CREXX_VM_MAX_POOLED_SIZE})
+if(_single_platform_libs)
+    target_link_libraries(rxvm_single_core PUBLIC ${_single_platform_libs})
+endif()
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(rxvm_single_core PRIVATE
+        $<$<CONFIG:MinSizeRel>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+        $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>)
+endif()
 if(EMSCRIPTEN)
     # Strict C99 otherwise hides the POSIX stream declarations used by the core.
     target_compile_definitions(rxvm_single_core PRIVATE _POSIX_C_SOURCE=200809L)
@@ -108,12 +234,83 @@ target_link_libraries(rxvm_single_embed PUBLIC rxvm_single_core)
 if(EMSCRIPTEN)
     target_compile_definitions(rxvm_single_embed PRIVATE _POSIX_C_SOURCE=200809L)
 endif()
+
+# Self-contained embeddable librxlean.a archive (core + public rxvml API).
+add_library(rxlean_lib STATIC ${vm_sources} "${CREXX_SOURCE}/interpreter/rxvml.c")
+set_target_properties(rxlean_lib PROPERTIES OUTPUT_NAME rxlean)
+target_include_directories(rxlean_lib PUBLIC
+    $<TARGET_PROPERTY:rxvm_single_core,INTERFACE_INCLUDE_DIRECTORIES>)
+target_compile_definitions(rxlean_lib PUBLIC
+    $<TARGET_PROPERTY:rxvm_single_core,INTERFACE_COMPILE_DEFINITIONS>)
+if(_single_platform_libs)
+    target_link_libraries(rxlean_lib PUBLIC ${_single_platform_libs})
+endif()
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(rxlean_lib PRIVATE
+        $<$<OR:$<CONFIG:MinSizeRel>,$<CONFIG:Release>>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+        $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>)
+endif()
+if(EMSCRIPTEN)
+    target_compile_definitions(rxlean_lib PRIVATE _POSIX_C_SOURCE=200809L)
+    target_compile_options(rxlean_lib PRIVATE $<$<CONFIG:MinSizeRel>:-flto>)
+endif()
+
+# Self-contained forge runtime archive (librxlean_forge.a / librxlean_forge_wasm.a)
+# pairing rxlean with static rxvm_forge_package_v1 AOT binding and launcher entry.
+add_library(rxlean_forge_lib STATIC
+    ${vm_sources}
+    "${CREXX_SOURCE}/interpreter/rxvml.c"
+    "${CREXX_SOURCE}/binutils/rxjtable.c"
+    "${CREXX_SOURCE}/interpreter/jit/rxvm_jit_auto.c"
+    "${CREXX_SOURCE}/interpreter/jit/rxvm_jit_loader.c"
+    "${CREXX_SOURCE}/interpreter/rxvmforge_entry.c")
+if(EMSCRIPTEN)
+    set_target_properties(rxlean_forge_lib PROPERTIES OUTPUT_NAME rxlean_forge_wasm)
+else()
+    set_target_properties(rxlean_forge_lib PROPERTIES OUTPUT_NAME rxlean_forge)
+endif()
+target_include_directories(rxlean_forge_lib PUBLIC
+    $<TARGET_PROPERTY:rxvm_single_core,INTERFACE_INCLUDE_DIRECTORIES>
+    "${CREXX_SOURCE}/interpreter/jit")
+target_compile_definitions(rxlean_forge_lib PUBLIC
+    $<TARGET_PROPERTY:rxvm_single_core,INTERFACE_COMPILE_DEFINITIONS>
+    CREXX_VM_FORGE_RUNTIME=1)
+if(_single_platform_libs)
+    target_link_libraries(rxlean_forge_lib PUBLIC ${_single_platform_libs})
+endif()
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(rxlean_forge_lib PRIVATE
+        $<$<OR:$<CONFIG:MinSizeRel>,$<CONFIG:Release>>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+        $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>)
+endif()
+if(EMSCRIPTEN)
+    target_compile_definitions(rxlean_forge_lib PRIVATE _POSIX_C_SOURCE=200809L)
+endif()
+
 if(CREXX_BUILD_COMPILER)
     include("${CMAKE_CURRENT_LIST_DIR}/compiler.cmake")
 endif()
 
+add_executable(rxlean "${CREXX_SOURCE}/interpreter/rxvmmain.c")
+target_link_libraries(rxlean PRIVATE rxvm_single_core ${CMAKE_DL_LIBS} m)
+
 add_executable(rxbvm_single "${CREXX_SOURCE}/interpreter/rxvmmain.c")
 target_link_libraries(rxbvm_single PRIVATE rxvm_single_core ${CMAKE_DL_LIBS} m)
+
+foreach(_lean_exe IN ITEMS rxlean rxbvm_single)
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(${_lean_exe} PRIVATE
+            $<$<CONFIG:MinSizeRel>:-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables>
+            $<$<AND:$<CONFIG:MinSizeRel>,$<C_COMPILER_ID:Clang,AppleClang>>:-Oz>)
+        if(APPLE)
+            target_link_options(${_lean_exe} PRIVATE $<$<CONFIG:MinSizeRel>:-Wl,-dead_strip>)
+        elseif(EMSCRIPTEN)
+            target_link_options(${_lean_exe} PRIVATE $<$<CONFIG:MinSizeRel>:-Oz -Wl,--gc-sections>)
+        else()
+            target_link_options(${_lean_exe} PRIVATE $<$<CONFIG:MinSizeRel>:-Wl,--gc-sections>)
+        endif()
+    endif()
+endforeach()
 
 include(CTest)
 set(CREXX_PARSE_CURSOR_FIXTURE "" CACHE FILEPATH "Core-only native PARSE cursor smoke bytecode")

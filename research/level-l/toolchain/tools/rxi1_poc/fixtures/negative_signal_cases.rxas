@@ -1,0 +1,28 @@
+/* Synthetic PoC-1 Fixture (c): Negative cases - ITERATE loop sigpush leak, KILL policy, unmatched sigpop */
+.globals=0
+
+iterate_leak() .locals=3 .expose=poc.iterate_leak
+   .meta "poc.iterate_leak"="b" ".int" iterate_leak() "n=.int"
+   icopy r0,a1
+loop_top:
+   ilt r1,r0,1
+   brt loop_done,r1
+   sigpush "CONVERSION_ERROR"
+   sigbr handler,"CONVERSION_ERROR"
+   dec r0
+   /* ITERATE leak: jumps back to loop_top without sigpop! */
+   br loop_top
+handler:
+   sigpop "CONVERSION_ERROR"
+loop_done:
+   ret r0
+
+kill_policy() .locals=1 .expose=poc.kill_policy
+   .meta "poc.kill_policy"="b" ".int" kill_policy() ""
+   sighalt "KILL"
+   ret 0
+
+unmatched_pop() .locals=1 .expose=poc.unmatched_pop
+   .meta "poc.unmatched_pop"="b" ".int" unmatched_pop() ""
+   sigpop "ERROR"
+   ret 0

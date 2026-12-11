@@ -13,10 +13,10 @@ tradeoffs; the architecture/reference pages carry the actual contracts.
 | IR-D06 | Registered effect/type/evaluation/lowering contracts; unknown facts grant no optimisation permission. | Generic algorithms remain sound under their stated semantic premises. | Approved design; implementation status below. |
 | IR-D07 | Generated DFA plus canonical LR(1) frontends; explicit Classic token classification. | Reuse established algorithms; handle unreserved words and expression/control syntax without speculative parser adoption. | Implemented and qualified for the admitted C/G scope. |
 | IR-D08 | First profile is POC-01–10, using shared Level L IR and emitter services. | Exercise genuine semantic differences, local calls, loops and imports before full migration. | Approved design; implementation status below. |
-| IR-D09 | Compiler-host Level B closure separate from generated-program runtime packages. | Current full `rxfnsc` packaging depends on G; importing it into the host would undermine bootstrap independence. | B/L host closure for families and both frontends verified separately from target-runtime metadata in STEP03. |
+| IR-D09 | Compiler-host Level B closure separate from generated-program runtime packages. | Reading runtime metadata must not acquire or execute its target runtime in the compiler host. | Separate B/L host and target-metadata closures are implemented. The current B-built `rxfnsc` no longer requires G. |
 | IR-D10 | Preserve runtime error timing; a fold that would fail keeps the operation. | Dead-path arithmetic cannot become an unconditional compiler error. | Approved design; implementation status below. |
 | IR-D11 | Retain native B as a seed; build proper B through Level L, then rebuild the full B/L/compiler closure twice to check convergence. | Make the normal B compiler self-hosted and expose every dependency on seed-built products. | Proper B destination clarified by Adrian; detailed stage/comparison procedure proposed for review. |
-| IR-D12 | Build C and G compiler hosts independently from qualified B/L. | Avoid a G dependency in the foundation and C compiler; track the existing Classic target-runtime packaging dependency separately. | Independent C/G source/build closures verified in the directory reorganisation; target-runtime split remains separate. |
+| IR-D12 | Build C and G compiler hosts independently from qualified B/L. | Avoid a G dependency in the foundation, C compiler and Classic runtime. | Independent C/G source/build closures and the B-built Classic runtime are implemented; new B/G work remains outside the C-only increment. |
 
 STEP02–06 implemented and qualified the bounded PoC, including backend
 execution and safe optimisation. STEP07A adds the reviewed routine/import/default
@@ -24,7 +24,18 @@ contracts. The current independent C and typed/G owners use shared Level L IR,
 writer and tool helpers; no common language-selecting main remains. Runtime
 error timing is covered by reached/dead-path arithmetic regressions.
 
-Proper B implementation and convergence under IR-D11 remain STEP07B, deferred
-behind complete Classic delivery. Existing C/G PoC qualification does not close
-full Classic, INTERPRET, replacement or platform acceptance. The plan owns those
-open criteria. Preserve these decision IDs when changing their contracts.
+The admitted G lowerer marks only its synthetic language-owned `$MAIN`
+startup wrapper with the existing `.entry=program-default` target contract.
+That wrapper executes at fresh VM entry; ordinary function bodies, prepared
+forms and provider/library graphs remain callable procedures. Shared analysis
+can use the declared entry after its ordinary ingress checks; an unmarked
+RXAS procedure named `main` does not imply the same closed entry.
+
+Proper B implementation and convergence under IR-D11 remain STEP07B, outside
+the accepted C-only increment. The current
+[C architecture](levelc-architecture.md) and
+[conformance profile](levelc-conformance.md) describe the implemented static and
+dynamic C profile, including INTERPRET and Rexx source calls; their qualification
+does not extend G or establish replacement or wider platform acceptance. The
+plan owns those open criteria. Preserve these decision IDs when changing their
+contracts.

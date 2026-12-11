@@ -101,6 +101,12 @@ table copy is introduced.
 ### Procedures & Program Structure (`rxcp_emit_proc.c`)
 - **Functionality**: Logic for `PROCEDURE`, `PROGRAM_FILE`, and `REXX_UNIVERSE`.
 - **Key Functions**: `add_scope_initiators`.
+- Factory entry clears its new receiver before allocating attributes; returned
+  storage may still contain a prior invocation's value. Inline expansion keeps
+  the same clear after actual-argument capture. Its synthetic receiver reset
+  remains part of executable and serialized costs, while the tiny-helper body
+  classification excludes that implicit ABI setup. Ordinary authored clears
+  and the strict profitability checks for larger helpers keep their full cost.
 
 ### Metadata & Symbols (`rxcp_emit_meta.c`)
 - **Functionality**: Emitting `.meta` directives and symbol-related metadata.
@@ -185,11 +191,11 @@ iteration. Other counted calls retain affinity. Widening this end-check rule
 needs a separate proof because removing affinity for every call made an
 existing optimized WHILE loop fail to terminate.
 
-The serialized forms require RXBIN 007 feature bit
-`RXBIN007_FEATURE_FIXED_CALLS`. RXAS/RXLINK derive that bit from the emitted
-instruction stream, and readers reject a fixed-call opcode without it. See
-`docs/ai-context/RXAS_ASSEMBLER.md`,
-`docs/ai-context/RXBIN_007_SEMANTIC_GRAPH.md`, and
+In `RXAS 1.0` / `RXBIN 008`, fixed-arity `CALL1..CALL4` are universal first-class
+opcodes across all engines (`rxvm`, `rxforge`, `rxlean`, `rxwasm`), and the
+former `RXBIN 007` header `feature_flags` bit (`RXBIN007_FEATURE_FIXED_CALLS`) is
+retired. See `docs/ai-context/RXAS_ASSEMBLER.md`,
+`docs/ai-context/RXBIN_SEMANTIC_GRAPH.md`, and
 `docs/ai-context/RXVM_INTERPRETER.md` for the assembler, format, and runtime
 contracts.
 
@@ -254,3 +260,10 @@ The Emitter operates on a "clean" AST. Following the validation finalization pha
 *   All symbols resolved to their final definitions (no `UNRESOLVED` symbols remain).
 *   All diagnostic nodes (`WARNING`, `ERROR`) removed and stashed in the `Context`.
 *   All high-level system instructions (like `ADDRESS` or `EXIT`) rewritten to internal calls.
+
+### Owned binary-span extraction
+
+`<at..binary>(offset,length)` checks the complete source range before writing
+the result and extracts an owned `BSLICE`. Source and destination may be the
+same register; a failed range check preserves the previous result for its
+handler. Constant offsets used by span extraction remain materialized.

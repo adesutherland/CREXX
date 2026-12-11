@@ -61,7 +61,7 @@ def compile_source(level, source, name):
     assert 'generated Classic entry' not in text
     assert 'llctarget.failure()' not in text
     if level == 'c':
-        assert 'signalorigin "CLASSIC_SYNTAX"' in text and 'entering $MAIN' in text
+        assert 'sigraiseat "CLASSIC_SYNTAX"' in text and 'entering $MAIN' in text
     # Retain distinct anchors and control-flow boundaries, while rejecting
     # repeated unchanged metadata/context within one emitted straight path.
     last_source = last_location = None
@@ -186,7 +186,7 @@ try:
                            ('CONVERSION_ERROR', 6), ('INVALID_ARGUMENTS', 7)]:
         assert original.count('llb1:\n') == 1
         prologue = original.split('llb1:\n', 1)[0]
-        assert re.search(r'^sigbrv [^,\n]+,r[0-9]+,"'+signal+r'"$', prologue, re.MULTILINE), signal
+        assert re.search(r'^sigcatch [^,\n]+,r[0-9]+,"'+signal+r'"$', prologue, re.MULTILINE), signal
         assembly = work/(signal+'.rxas')
         marker = '.srcstep 900 0 17 "bound-fault.rexx" 7 3 8 "  fault"\n'
         injected = 'llb1:\n'+marker+'signal "'+signal+'","original-message"\n'

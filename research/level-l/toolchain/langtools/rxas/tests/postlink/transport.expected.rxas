@@ -1,0 +1,13 @@
+/* Hand target: integer snapshot equality crosses an irrelevant flag write;
+ * real call/count, multiplication and output remain. Expected output: 14. */
+.globals=0
+probe() .expose=postlink.probe
+  .meta "postlink.probe"="b" ".int" probe() ""
+main() .locals=3 .entry=program-default
+  load r1,7
+  load r2,0
+  call r0,probe(),r2
+  imult r1,r1,2
+  itos r1
+  say r1
+  ret 0

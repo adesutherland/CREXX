@@ -90,6 +90,22 @@ try:
             run('exact-'+mode+'-link', [tool('rxlink'), '-o', str(work/'exact-linked'), str(work/'exact.rxbin'), str(runtime/'library.rxbin')])
             result = run('exact-'+mode+'-run', [tool(args.vm), str(work/'exact-linked.rxbin')])
             assert result.stdout.replace(b'\r\n', b'\n') == b'A\x00B"\\\xce\xb1\n-inf\n', result.stdout
+        # Four inputs cover two construction duties, with authored direct
+        # witnesses. Use only native optimization OFF and this invocation's VM.
+        for selection, expected in [('rir-4', b'0\n4\n'), ('rir-5', b'0\n5\n'),
+                                    ('rir-6', b'1\n6\n'), ('retained', b'0\n')]:
+            prefix = str(exact) + '-' + selection
+            assert Path(prefix + '.stdout').read_bytes() == expected
+            for arm, suffix in [('generated', '.rxas'), ('hand', '.hand.rxas')]:
+                label = 'selection-' + selection + '-' + arm
+                assembly = Path(prefix + suffix)
+                run(label+'-assemble', [tool('rxas'), '-n', str(assembly)])
+                linked = work / (label + '-linked')
+                run(label+'-link', [tool('rxlink'), '-o', str(linked),
+                                    str(assembly.with_suffix('.rxbin')), str(runtime/'library.rxbin')])
+                result = run(label+'-run', [tool(args.vm), str(linked)+'.rxbin'])
+                assert result.stdout.replace(b'\r\n', b'\n') == expected, (label, result.stdout, expected)
+                assert not result.stderr, (label, result.stderr)
     for case in cases:
         stem = case['name'] + '-' + case['level']
         source = (source_dir / case['source']).resolve()

@@ -17,7 +17,7 @@ import tempfile
 
 
 def named_calls(text, symbol):
-    return list(re.finditer(r'^\s*(?:settp)?(?:swap)?call[1-4]?\s+([^,\n]+),§?' +
+    return list(re.finditer(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+([^,\n]+),§?' +
                            re.escape(symbol) + r'\(\)(?:,|\s*$)', text, re.M))
 
 

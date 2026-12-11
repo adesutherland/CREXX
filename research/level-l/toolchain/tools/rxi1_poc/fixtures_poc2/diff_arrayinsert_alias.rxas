@@ -1,0 +1,58 @@
+.globals=0
+
+aliased_self() .locals=2 .expose=poc2.aliased_self
+   numsci 18,1,1
+   iadd r0,a1,100
+   imult r1,r0,2
+   ret r1
+
+main() .locals=10
+   numsci 18,1,1
+   /* Build 2-element string array ["first", "last"] in r1 */
+   null r1
+   setattrs r1,2
+   minattrs r1,2
+   attrsets r1,1,"first"
+   attrsets r1,2,"last"
+   /* Insert 2 elements "mid" at index 2 -> ["first", "mid", "mid", "last"] (len 4) */
+   load r2,2
+   setflags r2,256
+   load r3,2
+   setflags r3,256
+   load r4,"mid"
+   setflags r4,256
+   call4 r5,rxfnsb.arrayinsert(),r1,r2,r3,r4
+   /* Insert 1 omitted-default "" element at index 1 -> ["", "first", "mid", "mid", "last"] (len 5) */
+   load r2,1
+   setflags r2,256
+   load r3,1
+   setflags r3,256
+   null r4
+   call4 r6,rxfnsb.arrayinsert(),r1,r2,r3,r4
+   /* Aliased destination == argument check: call1 r0, aliased_self(), r0 */
+   load r0,7
+   call1 r0,aliased_self(),r0
+   attrgets r7,1,r1
+   attrgets r8,2,r1
+   attrgets r9,3,r1
+   itos r5
+   itos r6
+   itos r0
+   sayx "ARRAYINSERT|"
+   sayx r5
+   sayx "|"
+   sayx r6
+   sayx "|<"
+   sayx r7
+   sayx ">|"
+   sayx r8
+   sayx "|"
+   sayx r9
+   sayx "|"
+   attrgets r9,5,r1
+   sayx r9
+   sayx "|alias="
+   say r0
+   ret 0
+
+rxfnsb.arrayinsert() .expose=rxfnsb.arrayinsert

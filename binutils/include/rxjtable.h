@@ -32,6 +32,26 @@
 #define RX_JTABLE_ACPH_SLOT_LEAF 1u
 #define RX_JTABLE_ACPH_SLOT_CHILD 2u
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef int (*rx_jtable_case_visitor)(void *context, const unsigned char *key,
+                                     uint32_t key_length, uint32_t target);
+
+/* Enumerate the leaves in an ACPH payload, validating their bounds and target
+ * range. The caller checks any stronger target conditions in the visitor.
+ * Return zero on malformed input, resource failure or visitor rejection. A
+ * failed walk may have reported some cases, so use the result before committing
+ * visitor side effects. Keys point into the supplied payload. */
+int rx_jtable_visit_acph(const unsigned char *payload, size_t payload_length,
+                        size_t instruction_count, rx_jtable_case_visitor visit,
+                        void *context);
+
+#ifdef __cplusplus
+}
+#endif
+
 static inline uint32_t rx_jtable_hash_bytes(const unsigned char *bytes, size_t length) {
     uint32_t hash = UINT32_C(2166136261);
     size_t i;

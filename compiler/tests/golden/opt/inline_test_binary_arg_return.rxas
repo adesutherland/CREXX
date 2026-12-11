@@ -25,7 +25,7 @@ main() .locals=5
    .traceevent "V" 6 "R" "X" "r" 3 6 6 0 "data" ""
    bcopy r4,r3
 l58bexprend:
-   endlife r3
+   refexpire r3
    .meta "inline_test_binary_arg_return.main.data"
    bcopy r1,r4
    .traceevent "A" 6 "R" "X" "r" 1 6 6 0 "__inline_bind_43_0" ""

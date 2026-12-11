@@ -49,6 +49,15 @@ typedef struct FlowEffectVersion {
     size_t block_id;
 } FlowEffectVersion;
 
+/* A completed named query already solves every immutable policy version.
+ * Retain that answer once per requested canonical name, rather than solving
+ * the whole owner again for each instruction that asks the same question. */
+typedef struct FlowPolicyQueryCache {
+    char *name;
+    RxasFlowPolicyFact *facts;
+    struct FlowPolicyQueryCache *next;
+} FlowPolicyQueryCache;
+
 struct RxasFlowSignalAnalysis {
     const RxasFlowProcedure *procedure;
     const RxasFlowStructuralAnalysis *structural;
@@ -78,6 +87,7 @@ struct RxasFlowSignalAnalysis {
     FlowPolicyVersion *policy_versions;
     size_t policy_version_count;
     size_t policy_version_capacity;
+    FlowPolicyQueryCache *policy_queries;
     FlowEffectVersion *effect_versions;
     size_t effect_version_count;
     size_t effect_version_capacity;
@@ -258,7 +268,10 @@ static unsigned int flow_signal_instruction_effect_mask(
     unsigned int mask;
     unsigned int alias_semantics;
     unsigned int mutation_semantics;
-    if (!instruction || !instruction->op) return flow_signal_all_effects();
+    if (!instruction || !instruction->op ||
+        (instruction->callback_obligations &&
+         !rxas_flow_instruction_has_known_call_contract(instruction)))
+        return flow_signal_all_effects();
     /* Signal-set/dependency uncertainty belongs to exceptional-edge state.
      * It does not turn a classified normal instruction transfer into a write
      * of every independent effect class. */
@@ -515,14 +528,21 @@ static size_t flow_signal_policy_transfer(
     const instruction_queue *item;
     Assembler_Token *operand;
     const char *name;
+    int callback_preserves_policy;
     if (!instruction) return current;
-    contract = &instruction->signal;
+    callback_preserves_policy =
+            rxas_flow_instruction_has_known_call_contract(instruction) ||
+            (instruction->op &&
+             rxop_callback_normal_preserves_frame(instruction->op->opcode));
+    contract = callback_preserves_policy ? &instruction->intrinsic_signal : &instruction->signal;
     /* An unknown signal set is not an unknown handler-policy transfer.  In
      * particular, a CALL may signal and mutate pointer-bound argument values,
      * but its callee-local COW handler table is discarded on return/unwind.
-     * Only an unresolved opcode, or an explicit but unknown policy writer,
-     * clobbers the caller frame's policy proof. */
+     * A resource-only public callback also preserves this suspended frame's
+     * structural policy on normal return. Pending signal delivery and its
+     * resumed/handler paths remain separate unknown transfers. */
     if (!instruction->op ||
+        (instruction->callback_obligations && !callback_preserves_policy) ||
         ((contract->properties & RXOP_SIGNAL_PROP_POLICY_WRITE) &&
          contract->policy_effect == RXOP_POLICY_EFFECT_UNKNOWN))
         return flow_signal_add_policy_version(
@@ -570,11 +590,13 @@ static int flow_signal_set_edge_state(
     const RxasFlowEdge *edge;
     const RxasFlowBlock *source_block;
     const RxasFlowInstruction *instruction;
+    const RxOpSignalContract *contract;
     size_t policy;
     size_t instruction_id;
     size_t effect_class;
     unsigned int write_mask;
     int failure_edge;
+    int intrinsic_callback_prefix;
     edge = rxas_flow_procedure_edge(
             analysis->procedure, analysis->metrics.epoch, edge_id);
     if (!edge) {
@@ -589,6 +611,14 @@ static int flow_signal_set_edge_state(
             : rxas_flow_procedure_instruction(
                     analysis->procedure, analysis->metrics.epoch,
                     instruction_id);
+    contract = instruction ? ((edge->cause == RXAS_FLOW_CAUSE_INTRINSIC ||
+            rxas_flow_instruction_has_known_call_contract(instruction))
+            ? &instruction->intrinsic_signal : &instruction->signal) : 0;
+    intrinsic_callback_prefix = instruction && edge->cause == RXAS_FLOW_CAUSE_INTRINSIC &&
+            instruction->callback_obligations &&
+            !rxas_flow_instruction_has_known_call_contract(instruction) &&
+            !(instruction->op && rxop_callback_postwrite_operand(instruction->op->opcode) &&
+              contract->phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES);
     policy = block_policy;
     failure_edge = edge->kind == RXAS_FLOW_EDGE_SIGNAL_SKIP ||
                    edge->kind == RXAS_FLOW_EDGE_HANDLER ||
@@ -602,13 +632,14 @@ static int flow_signal_set_edge_state(
                 instruction_id, edge->source, 0, 0,
                 RXOP_POLICY_EFFECT_UNKNOWN, 0);
     }
-    else if (failure_edge && instruction &&
-             instruction->signal.state != RXOP_SIGNAL_STATE_NONE) {
-        if (instruction->signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES)
+    else if (failure_edge && contract && contract->state != RXOP_SIGNAL_STATE_NONE) {
+        RxOpSignalPhase phase = edge->cause == RXAS_FLOW_CAUSE_CALLBACK
+                ? edge->checkpoint : contract->phase;
+        if (phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES)
             policy = analysis->instruction_policy_before[instruction_id];
-        else if (instruction->signal.phase == RXOP_SIGNAL_PHASE_AFTER_WRITES)
+        else if (phase == RXOP_SIGNAL_PHASE_AFTER_WRITES)
             policy = analysis->instruction_policy_after[instruction_id];
-        else if ((instruction->signal.properties &
+        else if ((contract->properties &
                   RXOP_SIGNAL_PROP_POLICY_WRITE) || !instruction->op)
             policy = flow_signal_add_policy_version(
                     analysis, FLOW_POLICY_CLOBBER,
@@ -616,6 +647,12 @@ static int flow_signal_set_edge_state(
                     instruction_id, edge->source, 0, 0,
                     RXOP_POLICY_EFFECT_UNKNOWN, 0);
     }
+    if (edge->response == RXAS_FLOW_RESPONSE_HANDLED ||
+        (intrinsic_callback_prefix && (!instruction->op ||
+         !rxop_callback_normal_preserves_frame(instruction->op->opcode))))
+        policy = flow_signal_add_policy_version(
+                analysis, FLOW_POLICY_CLOBBER, policy, instruction_id,
+                edge->source, 0, 0, RXOP_POLICY_EFFECT_UNKNOWN, 0);
     if (edge->target == rxas_flow_procedure_normal_exit(
                                 analysis->procedure,
                                 analysis->metrics.epoch) ||
@@ -629,12 +666,13 @@ static int flow_signal_set_edge_state(
          effect_class < RXAS_FLOW_EFFECT_CLASS_COUNT; effect_class++) {
         size_t value;
         value = block_effect[effect_class];
-        if (failure_edge && instruction &&
-            instruction->signal.state != RXOP_SIGNAL_STATE_NONE) {
-            if (instruction->signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES)
+        if (failure_edge && contract && contract->state != RXOP_SIGNAL_STATE_NONE) {
+            RxOpSignalPhase phase = edge->cause == RXAS_FLOW_CAUSE_CALLBACK
+                    ? edge->checkpoint : contract->phase;
+            if (phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES)
                 value = analysis->instruction_effect_before[
                         FLOW_EFFECT_INDEX(instruction_id, effect_class)];
-            else if (instruction->signal.phase ==
+            else if (phase ==
                      RXOP_SIGNAL_PHASE_AFTER_WRITES)
                 value = analysis->instruction_effect_after[
                         FLOW_EFFECT_INDEX(instruction_id, effect_class)];
@@ -643,10 +681,10 @@ static int flow_signal_set_edge_state(
              * writes come from rxop_context_writes(); an exact known failure
              * contract may additionally name failure-only context state. */
             else if ((write_mask & (1u << effect_class)) ||
-                     (instruction->signal.state ==
+                     (contract->state ==
                               RXOP_SIGNAL_STATE_KNOWN &&
                       effect_class == RXAS_FLOW_EFFECT_NUMERIC_CONTEXT &&
-                      instruction->signal.failure_context_writes &
+                      contract->failure_context_writes &
                               RXOP_CONTEXT_NUMERIC))
                 value = flow_signal_unknown_effect(
                         analysis, (RxasFlowEffectClass)effect_class,
@@ -655,7 +693,8 @@ static int flow_signal_set_edge_state(
                                                   effect_class)],
                         instruction_id, edge->source);
         }
-        if (edge->kind == RXAS_FLOW_EDGE_UNKNOWN)
+        if (edge->kind == RXAS_FLOW_EDGE_UNKNOWN ||
+            edge->response == RXAS_FLOW_RESPONSE_HANDLED || intrinsic_callback_prefix)
             value = flow_signal_unknown_effect(
                     analysis, (RxasFlowEffectClass)effect_class,
                     block_effect[effect_class], instruction_id, edge->source);
@@ -886,6 +925,13 @@ static void flow_signal_free(RxasFlowSignalAnalysis *analysis) {
     free(analysis->edge_effect);
     free(analysis->policy_versions);
     free(analysis->effect_versions);
+    while (analysis->policy_queries) {
+        FlowPolicyQueryCache *query = analysis->policy_queries;
+        analysis->policy_queries = query->next;
+        free(query->name);
+        free(query->facts);
+        free(query);
+    }
     free(analysis);
 }
 
@@ -1039,11 +1085,9 @@ const RxasFlowSignalMetrics *rxas_flow_signal_metrics(
 
 static int flow_policy_effect_is_constant(
         RxOpSignalPolicyEffect effect) {
-    return effect == RXOP_POLICY_EFFECT_BREAKPOINT_DISABLE ||
-           effect == RXOP_POLICY_EFFECT_IGNORE ||
+    return effect == RXOP_POLICY_EFFECT_IGNORE ||
            effect == RXOP_POLICY_EFFECT_HALT ||
-           effect == RXOP_POLICY_EFFECT_SILENT_HALT ||
-           effect == RXOP_POLICY_EFFECT_RETURN;
+           effect == RXOP_POLICY_EFFECT_SILENT_HALT;
 }
 
 static int flow_policy_fact_equal(const RxasFlowPolicyFact *left,
@@ -1053,6 +1097,43 @@ static int flow_policy_fact_equal(const RxasFlowPolicyFact *left,
     if (left->effect != right->effect) return 0;
     if (flow_policy_effect_is_constant(left->effect)) return 1;
     return left->version_id == right->version_id;
+}
+
+typedef struct FlowPolicyQueryWork {
+    RxasFlowSignalAnalysis *owner;
+    size_t name_cost;
+} FlowPolicyQueryWork;
+
+/* Record newly performed canonical solver work. The existing per-query
+ * iteration refusal remains independent of request order; consumers may debit
+ * this actual-work ledger against their own optional proof budget. */
+static void flow_signal_query_charge(FlowPolicyQueryWork *work, size_t amount) {
+    size_t used = work->owner->metrics.policy_query_work;
+    work->owner->metrics.policy_query_work = amount > (size_t)-1 - used
+            ? (size_t)-1 : used + amount;
+}
+
+/* The fixed native contract inventory owns the cache's finite name universe.
+ * Unknown API query names retain the existing uncached solver behavior. */
+static int flow_signal_query_cacheable_name(const char *name) {
+    int opcode;
+    for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; opcode++) {
+        RxOpSignalContract contract = rxop_signal_contract(opcode);
+        const char *start = contract.static_names;
+        if (contract.policy_static_name && flow_signal_name_equal(contract.policy_static_name, name))
+            return 1;
+        while (start && *start) {
+            const char *end = strchr(start, '|');
+            size_t length = end ? (size_t)(end - start) : strlen(start);
+            size_t index;
+            for (index = 0; index < length && name[index]; index++)
+                if (toupper((unsigned char)start[index]) != toupper((unsigned char)name[index])) break;
+            if (index == length && !name[index]) return 1;
+            if (!end) break;
+            start = end + 1;
+        }
+    }
+    return 0;
 }
 
 static int flow_signal_policy_delegates(
@@ -1069,7 +1150,8 @@ static int flow_signal_policy_delegates(
 static int flow_signal_evaluate_policy(
         const RxasFlowSignalAnalysis *analysis, size_t version_id,
         const char *signal_name, const unsigned char *resolved,
-        const RxasFlowPolicyFact *facts, RxasFlowPolicyFact *fact) {
+        const RxasFlowPolicyFact *facts, RxasFlowPolicyFact *fact,
+        FlowPolicyQueryWork *query_work) {
     const FlowPolicyVersion *version;
     size_t input_index;
     int have_fact;
@@ -1079,7 +1161,12 @@ static int flow_signal_evaluate_policy(
     fact->version_id = version_id;
     fact->defining_instruction = RXAS_FLOW_ID_NONE;
     if (version->kind == FLOW_POLICY_ENTRY) {
-        fact->state = RXAS_FLOW_POLICY_INHERITED_UNKNOWN;
+        if (analysis->procedure->entry_policy) {
+            fact->state = RXAS_FLOW_POLICY_EXACT;
+            fact->effect = analysis->procedure->entry_policy == RXAS_FLOW_ENTRY_POLICY_HALT
+                    ? RXOP_POLICY_EFFECT_HALT : RXOP_POLICY_EFFECT_IGNORE;
+        }
+        else fact->state = RXAS_FLOW_POLICY_INHERITED_UNKNOWN;
         return 1;
     }
     if (version->kind == FLOW_POLICY_CLOBBER) {
@@ -1087,6 +1174,7 @@ static int flow_signal_evaluate_policy(
         return 1;
     }
     if (version->kind == FLOW_POLICY_WRITE) {
+        flow_signal_query_charge(query_work, query_work->name_cost);
         if (flow_signal_policy_delegates(version, signal_name)) {
             if (version->parent >= analysis->policy_version_count ||
                 !resolved[version->parent])
@@ -1117,6 +1205,7 @@ static int flow_signal_evaluate_policy(
     for (input_index = 0; input_index < version->input_count;
          input_index++) {
         size_t input_version;
+        flow_signal_query_charge(query_work, 1);
         input_version = analysis->policy_phi_inputs[
                 version->input_offset + input_index];
         if (input_version >= analysis->policy_version_count) return 0;
@@ -1164,9 +1253,29 @@ static int flow_signal_policy_query(
     size_t work;
     size_t work_limit;
     int ok;
+    FlowPolicyQueryWork query_work;
+    FlowPolicyQueryCache *cached;
+    size_t name_length;
     if (!signal_name || !fact || version_id >= analysis->policy_version_count)
         return 0;
+    for (cached = analysis->policy_queries; cached; cached = cached->next) {
+        if (flow_signal_name_equal(cached->name, signal_name)) {
+            *fact = cached->facts[version_id];
+            ((RxasFlowSignalAnalysis *)analysis)->metrics.policy_query_cache_hits++;
+            return 1;
+        }
+    }
+    query_work.owner = (RxasFlowSignalAnalysis *)analysis;
+    query_work.name_cost = 0;
+    name_length = 0;
+    do {
+        flow_signal_query_charge(&query_work, 1);
+    } while (signal_name[name_length++]);
+    query_work.name_cost = name_length;
     version_count = analysis->policy_version_count;
+    if (version_count > ((size_t)-1 - 1) / 7) return 0;
+    flow_signal_query_charge(&query_work, version_count * 7 + 1);
+    query_work.owner->metrics.policy_query_solves++;
     facts = calloc(version_count, sizeof(*facts));
     queued = calloc(version_count, 1);
     resolved = calloc(version_count, 1);
@@ -1183,7 +1292,10 @@ static int flow_signal_policy_query(
 
     for (current = 0; current < version_count; current++) {
         const FlowPolicyVersion *version;
+        flow_signal_query_charge(&query_work, 1);
         version = &analysis->policy_versions[current];
+        if (version->kind == FLOW_POLICY_WRITE)
+            flow_signal_query_charge(&query_work, query_work.name_cost);
         if (flow_signal_policy_delegates(version, signal_name)) {
             if (version->parent >= version_count ||
                 dependency_counts[version->parent] == (size_t)-1 ||
@@ -1199,6 +1311,7 @@ static int flow_signal_policy_query(
             for (input_index = 0; input_index < version->input_count;
                  input_index++) {
                 size_t input_version;
+                flow_signal_query_charge(&query_work, 1);
                 input_version = analysis->policy_phi_inputs[
                         version->input_offset + input_index];
                 if (input_version >= version_count ||
@@ -1212,6 +1325,7 @@ static int flow_signal_policy_query(
             }
         }
     }
+    flow_signal_query_charge(&query_work, dependency_count + 1);
     dependants = calloc(dependency_count ? dependency_count : 1,
                         sizeof(*dependants));
     if (!dependants) {
@@ -1219,6 +1333,7 @@ static int flow_signal_policy_query(
         goto complete;
     }
     for (current = 0; current < version_count; current++) {
+        flow_signal_query_charge(&query_work, 1);
         if (dependency_offsets[current] >
             (size_t)-1 - dependency_counts[current]) {
             ok = 0;
@@ -1230,7 +1345,10 @@ static int flow_signal_policy_query(
     }
     for (current = 0; current < version_count; current++) {
         const FlowPolicyVersion *version;
+        flow_signal_query_charge(&query_work, 1);
         version = &analysis->policy_versions[current];
+        if (version->kind == FLOW_POLICY_WRITE)
+            flow_signal_query_charge(&query_work, query_work.name_cost);
         if (flow_signal_policy_delegates(version, signal_name)) {
             dependants[dependency_cursors[version->parent]++] = current;
         }
@@ -1239,6 +1357,7 @@ static int flow_signal_policy_query(
             for (input_index = 0; input_index < version->input_count;
                  input_index++) {
                 size_t input_version;
+                flow_signal_query_charge(&query_work, 1);
                 input_version = analysis->policy_phi_inputs[
                         version->input_offset + input_index];
                 dependants[dependency_cursors[input_version]++] = current;
@@ -1250,6 +1369,7 @@ static int flow_signal_policy_query(
     tail = 0;
     queued_count = version_count;
     for (current = 0; current < version_count; current++) {
+        flow_signal_query_charge(&query_work, 1);
         queue[current] = current;
         queued[current] = 1;
     }
@@ -1264,6 +1384,7 @@ static int flow_signal_policy_query(
         RxasFlowPolicyFact next_fact;
         int next_resolved;
         int changed;
+        flow_signal_query_charge(&query_work, 1);
         if (++work > work_limit) {
             ok = 0;
             goto complete;
@@ -1274,7 +1395,7 @@ static int flow_signal_policy_query(
         queued[current] = 0;
         next_resolved = flow_signal_evaluate_policy(
                 analysis, current, signal_name, resolved, facts,
-                &next_fact);
+                &next_fact, &query_work);
         changed = next_resolved &&
                   (!resolved[current] ||
                    !flow_policy_fact_equal(&facts[current], &next_fact));
@@ -1283,6 +1404,7 @@ static int flow_signal_policy_query(
         facts[current] = next_fact;
         for (offset = dependency_offsets[current];
              offset < dependency_offsets[current + 1]; offset++) {
+            flow_signal_query_charge(&query_work, 1);
             dependant = dependants[offset];
             if (queued[dependant]) continue;
             queue[tail] = dependant;
@@ -1291,13 +1413,33 @@ static int flow_signal_policy_query(
             queued_count++;
         }
     }
-    if (resolved[version_id]) *fact = facts[version_id];
-    else {
-        memset(fact, 0, sizeof(*fact));
-        fact->state = RXAS_FLOW_POLICY_MERGED_UNKNOWN;
-        fact->version_id = version_id;
-        fact->defining_instruction = RXAS_FLOW_ID_NONE;
+    /* Unresolved phi-only cycles stay unknown, including cached queries for
+     * a different version than the one that first demanded this name. */
+    for (current = 0; current < version_count; current++) {
+        flow_signal_query_charge(&query_work, 1);
+        if (resolved[current]) continue;
+        memset(&facts[current], 0, sizeof(facts[current]));
+        facts[current].state = RXAS_FLOW_POLICY_MERGED_UNKNOWN;
+        facts[current].version_id = current;
+        facts[current].defining_instruction = RXAS_FLOW_ID_NONE;
     }
+    *fact = facts[version_id];
+    if (!flow_signal_query_cacheable_name(signal_name)) goto complete;
+    flow_signal_query_charge(&query_work, name_length + 1);
+    cached = calloc(1, sizeof(*cached));
+    if (!cached) { ok = 0; goto complete; }
+    cached->name = malloc(name_length);
+    if (!cached->name) { free(cached); ok = 0; goto complete; }
+    memcpy(cached->name, signal_name, name_length);
+    cached->facts = facts;
+    cached->next = query_work.owner->policy_queries;
+    query_work.owner->policy_queries = cached;
+    query_work.owner->metrics.retained_bytes += sizeof(*cached) + name_length +
+            version_count * sizeof(*facts);
+    query_work.owner->metrics.policy_query_bytes += sizeof(*cached) + name_length +
+            version_count * sizeof(*facts);
+    *fact = facts[version_id];
+    facts = NULL;
 complete:
     free(facts);
     free(queued);
@@ -1446,7 +1588,7 @@ int rxas_flow_signal_dump(const RxasFlowSignalAnalysis *analysis,
             flow_signal_status_name(analysis->metrics.status),
             (unsigned long long)analysis->metrics.budget_limit,
             (unsigned long long)analysis->metrics.work,
-            (unsigned long long)analysis->metrics.retained_bytes,
+            (unsigned long long)(analysis->metrics.retained_bytes - analysis->metrics.policy_query_bytes),
             (unsigned long long)analysis->metrics.policy_versions,
             (unsigned long long)analysis->metrics.policy_writes,
             (unsigned long long)analysis->metrics.policy_phis,

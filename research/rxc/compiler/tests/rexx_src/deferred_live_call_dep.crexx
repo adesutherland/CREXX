@@ -1,0 +1,20 @@
+options levelb
+namespace deferred_live_call_dep expose Child
+
+Child: class
+  _code = .int
+
+  *: factory
+    arg code = .int
+    _code = code
+    return
+
+  /* The imported call must remain real: this is the existing ordinary-call
+   * control pattern, not an inline expansion of the predicate. */
+  valid: method = .int
+    value = _code
+    assembler unlink value
+    return value = 7
+
+  code: method = .int
+    return _code

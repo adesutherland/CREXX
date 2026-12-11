@@ -1,0 +1,34 @@
+/* Synthetic PoC-1 Fixture (e): Module-scope flags, CTX_SAVE_RESTORE (ctx_mode=2), and DUTY-REFLIFE */
+.globals=1
+
+boot() .locals=1
+   .meta "poc.boot"=".initializer" ".void" boot() ""
+   load g0,100
+   ret
+
+priv_helper() .locals=1
+   icopy r0,g0
+   ret r0
+
+/* Calls private helper and reads g0 in a module with META_INITIALIZER -> flags bits 2|4|8 set! */
+scoped_caller() .locals=2 .expose=poc.scoped_caller
+   .meta "poc.scoped_caller"="b" ".int" scoped_caller() ""
+   call r0,priv_helper()
+   fcopy r1,g0
+   ret r0
+
+/* Non-default numeric context (numsci 6,1,1) with non-signaling float ops -> ctx_mode == 2 (CTX_SAVE_RESTORE) */
+short_digits_fmt() .locals=2 .expose=poc.short_digits_fmt
+   .meta "poc.short_digits_fmt"="b" ".string" short_digits_fmt() "num=.float"
+   numsci 6,1,1
+   fdiv r0,a1,3.0
+   ftos r0
+   ret r0
+
+/* Local refmake without any signaling instruction -> eligible with refexpire_local_mask bit 0 (refexpire r0 at exit) */
+local_ref_check() .locals=3 .expose=poc.local_ref_check
+   .meta "poc.local_ref_check"="b" ".int" local_ref_check() "x=.int"
+   icopy r0,a1
+   refmake r1,r0
+   refvalid r2,r1
+   ret r2

@@ -1,0 +1,13 @@
+* Eager startup makes this exact provider's private storage READY before main.
+.globals=2
+boot() .locals=0
+  .meta "in2import.boot"="b" ".void" boot() ""
+  .meta "in2import.boot"=".initializer" ".void" boot() ""
+load g0,0
+load g1,321
+ret
+
+bump() .locals=0 .expose=in2import.bump
+  .meta "in2import.bump"="b" ".int" bump() ""
+iadd g0,g0,1
+ret g0

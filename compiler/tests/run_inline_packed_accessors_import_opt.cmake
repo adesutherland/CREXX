@@ -130,7 +130,7 @@ foreach(mode IN ITEMS source binary)
         message(FATAL_ERROR
                 "${mode} imported packed getter retained scalar handoff work:\n${image}")
     endif()
-    string(REGEX MATCHALL "assertinitialized " receiver_asserts "${image}")
+    string(REGEX MATCHALL "checkinit " receiver_asserts "${image}")
     list(LENGTH receiver_asserts receiver_assert_count)
     if(NOT receiver_assert_count EQUAL 1)
         message(FATAL_ERROR

@@ -1,0 +1,24 @@
+* A selected body with an unrepresented normal exit must retain its CALL1.
+* With assembly optimisation off, the taken tail falls into the next encoded
+* procedure's literal RET while the original partial() frame remains active.
+* The original result is 13; treating body falloff as caller continuation
+* incorrectly preserves the caller's result sentinel 77.
+.globals=0
+main() .locals=2 .entry=program-default
+null r0
+load r0,1
+null r1
+load r1,77
+call1 r1,partial(),r0
+itos r1
+say r1
+ret 0
+partial() .locals=1
+null r0
+load r0,5
+bgt partial.tail,a1,0
+ret r0
+partial.tail:
+inc r0
+fallthrough_tail() .locals=0 .expose=fallthrough_tail
+ret 13

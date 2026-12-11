@@ -1,0 +1,257 @@
+/* Public chronology, frozen follow-ups, source custody and replay. */
+options levelg
+namespace space_campaign_frontier_desk_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier_coordinator
+
+call check_packet_corrections()
+
+owner = .frontier_coordinator(0, mapping())
+before = owner.referee_witness()
+request = owner.staff_request("What is our opening situation?")
+call check(jsonget(request, "entry_id") = "1", "submitted question missing from conversation")
+advice = copies("Retain the dated opening estimate. ", 80) || "FIRST-RETRIEVAL-MARKER" || copies("Retain the dated opening estimate. ", 100) || "END-OF-FULL-ADVICE"
+reply = owner.accept_staff(1, 1, '{"advice":' || jsonquote(advice) || ',"internal_notes":"PRIVATE-STAFF-NOTES"}')
+advice_entry = jsonget(reply, "entry_id") as .int
+exact_advice = owner.conversation_entry(advice_entry)
+call check(jsonget(jsonget(exact_advice, "text"), "advice") = advice, "full advice was truncated")
+call check(pos("PRIVATE-STAFF-NOTES", exact_advice) = 0 & pos("PRIVATE-STAFF-NOTES", reply) = 0, "private staff field entered public conversation")
+call check(owner.referee_witness() = before & owner.tick() = 0, "advice advanced time or dispatched orders")
+call check(jsonget(owner.current_proposal(), "status") = "discarded", "advice created an approvable set")
+
+call check(owner.begin_turn() = 1, "opening officer turn unavailable")
+officer_ticket = owner.decision_ticket(1)
+frozen_officer = owner.decision_input(officer_ticket)
+request = owner.staff_request("Explain your earlier estimate?", advice_entry)
+call check(pos('"cited_exchange"', jsonget(request, "prompt")) > 0, "follow-up omitted its cited exchange")
+call check(length(jsonget(request, "prompt")) <= 32768, "initial staff prompt was unbounded")
+call check(pos("FIRST-RETRIEVAL-MARKER", jsonget(request, "prompt")) = 0 & pos("END-OF-FULL-ADVICE", jsonget(request, "prompt")) = 0, "retrieval markers already appeared in the bounded initial window")
+ticket = jsonget(request, "ticket") as .int
+reply = owner.accept_staff(ticket, 1, '{"conversation":{"id":' || advice_entry || ',"offset":1}}')
+call check(pos("FIRST-RETRIEVAL-MARKER", jsonget(reply, "prompt")) > 0 & pos("END-OF-FULL-ADVICE", jsonget(reply, "prompt")) = 0, "first exact text chunk setup failed")
+reply = owner.accept_staff(ticket, 2, '{"conversation":{"id":' || advice_entry || ',"offset":4001}}')
+call check(pos("FIRST-RETRIEVAL-MARKER", jsonget(reply, "prompt")) > 0 & pos("END-OF-FULL-ADVICE", jsonget(reply, "prompt")) > 0, "second model request lost its first retrieved chunk")
+call check(length(jsonget(reply, "prompt")) <= 32768 & pos("PRIVATE-STAFF-NOTES", jsonget(reply, "prompt")) = 0, "accumulated public retrieval exceeded its bound or exposed private notes")
+working = restore_frontier_coordinator(owner.journal_record())
+reply = owner.accept_staff(ticket, 3, '{"conversation":{"side":2,"id":1}}')
+working_reply = working.accept_staff(ticket, 3, '{"conversation":{"side":2,"id":1}}')
+call check(working_reply = reply, "replay lost the pending private retrieval transcript")
+call check(pos('"error":"Conversation unavailable."', jsonget(reply, "prompt")) > 0, "model selected another conversation side")
+do budget_attempt = 4 to 11
+  working_reply = working.accept_staff(ticket, budget_attempt, '{"conversation":{"id":' || advice_entry || ',"offset":1}}')
+  if jsonget(working_reply, "status") = "held" then leave
+end
+call check(jsonget(working_reply, "status") = "held" & pos("narrower", jsonget(working_reply, "message")) > 0 & working.tick() = 0, "accumulated retrieval did not hold explicitly at the prompt budget")
+reply = owner.accept_staff(ticket, 4, '{"history":{"stream":"officer","subject":"staff-1","query":"PRIVATE-STAFF-NOTES"}}')
+private_page = lookup_result(reply)
+private_id = jsonget(private_page, "entries[1].id") as .int
+call check(private_id > 0 & jsonget(private_page, "entries[1].scope") = "officer", "existing private-only history source setup failed")
+before_private = owner.referee_witness()
+reply = owner.accept_staff(ticket, 5, '{"orders":[' || disclosed_order(1, private_id) || ']}')
+call check(jsonget(reply, "status") = "request" & jsoncount(owner.current_proposal(), "orders") = 0 & owner.referee_witness() = before_private, "private staff grant became a public disclosure source")
+call check(pos("Shared receipt context", owner.conversation_page(0, 8)) = 0, "refused private disclosure entered the public ledger")
+reply = owner.accept_staff(ticket, 6, '{"advice":"The estimate remains dated; no operational news has arrived."}')
+call check(jsonget(reply, "status") = "reply" & owner.decision_input(officer_ticket) = frozen_officer, "staff follow-up changed a frozen officer input")
+call check(owner.conversation_entry(advice_entry) = exact_advice, "follow-up rewrote earlier full advice")
+before_refusal = owner.journal_record()
+call check(owner.staff_request("Forged exchange", 2147483647) = "" & owner.journal_record() = before_refusal, "forged conversation reference mutated state")
+
+request = owner.staff_request("Prepare an allocation")
+old_ticket = jsonget(request, "ticket") as .int
+id = jsonget(request, "proposal_id") as .int
+request = owner.staff_request("Revise that pending allocation", jsonget(request, "entry_id") as .int, id, 1)
+call check(jsonget(request, "proposal_revision") = "2", "pending revision was not correlated")
+page = owner.conversation_page(0, 8)
+reply = owner.accept_staff(old_ticket, 1, '{"advice":"Old effect"}')
+call check(jsonget(reply, "status") = "stale" & owner.conversation_page(0, 8) = page, "old inference appended a public reply")
+call check(owner.approve_proposal(id, 1) = -1, "superseded pending revision dispatched")
+call check(owner.fail_staff(jsonget(request, "ticket") as .int, 1) = 1, "failed revised consultation not recorded")
+
+call finish_turn(owner)
+call check(owner.begin_turn() = 1, "second delivered turn unavailable")
+call finish_turn(owner)
+call check(owner.begin_turn() = 1, "third delivered turn unavailable")
+news = newest_news(owner)
+call check(jsonget(news, "kind") = "news", "physical HQ report did not append a news notice")
+news_id = jsonget(news, "id") as .int
+source_id = jsonget(news, "sources[1]") as .int
+source = owner.conversation_source(news_id, source_id)
+call check(jsonget(source, "schema") = "SC-HQ-SOURCE-1" & jsonget(source, "data.received_tick") = "3", "news source lost its physical receipt timing")
+call check(jsontype(source, "officer_id") = "missing" & jsontype(source, "assignment_id") = "missing" & jsontype(source, "view") = "missing", "source exposed personal history counters or capability")
+call check(owner.conversation_source(news_id, 2147483647) = owner.conversation_source(2147483647, source_id), "forged source error disclosed source ownership")
+officer_ticket = owner.decision_ticket(1)
+frozen_officer = owner.decision_input(officer_ticket)
+request = owner.staff_request("Compare this news with your opening advice?", advice_entry)
+ticket = jsonget(request, "ticket") as .int
+call check(pos("delivered_news", jsonget(request, "prompt")) > 0, "follow-up after news omitted recent received notices")
+reply = owner.accept_staff(ticket, 1, '{"history":{"stream":"office","subject":"hq-1","query":' || jsonquote('"id":' || source_id || ',"id_scope":"post","receipt_post":1') || '}}')
+personal_page = lookup_result(reply)
+personal_id = 0
+do index = 1 to jsoncount(personal_page, "entries")
+  if jsonget(personal_page, "entries[" || index || "].data.id") = (source_id || "") then personal_id = jsonget(personal_page, "entries[" || index || "].id") as .int
+end
+call check(personal_id > 0 & personal_id \= source_id, "receipt/public source did not differ from personal history numbering")
+reply = owner.accept_staff(ticket, 2, '{"shared_history":{"side":2,"id":' || source_id || '}}')
+call check(pos('"error":"History unavailable."', jsonget(reply, "prompt")) > 0, "shared-source query selected another principal")
+reply = owner.accept_staff(ticket, 3, '{"advice":"Reject a forged source","sources":[2147483647]}')
+call check(jsonget(reply, "status") = "request", "forged public source was accepted")
+reply = owner.accept_staff(ticket, 4, '{"advice":"The delivered report revises the opening estimate.","sources":[' || source_id || '],"internal_notes":"PRIVATE-AFTER-NEWS"}')
+reply_entry = jsonget(reply, "entry_id") as .int
+call check(jsonget(reply, "status") = "reply" & owner.conversation_source(reply_entry, source_id) = source, "staff reply lost its authorised exact news source")
+call check(owner.decision_input(officer_ticket) = frozen_officer, "news consultation changed pending officer snapshot")
+call check(pos("PRIVATE-AFTER-NEWS", owner.conversation_entry(reply_entry)) = 0, "private staff reasoning reached the ledger")
+call finish_turn(owner)
+
+hq_swap = '[{"officer_id":"headquarters-1","post_id":"captain:4","hull_id":"hull-4"},{"officer_id":"captain-4","post_id":"headquarters:1","office_id":"hq-1"}]'
+call check(owner.assign_officers(hq_swap) = 1, "HQ handover refused")
+call check(owner.conversation_source(news_id, source_id) = source, "HQ handover retargeted an earlier conversation source")
+request = owner.staff_request("Retain both squadrons until the next dated report")
+id = jsonget(request, "proposal_id") as .int
+reply = owner.accept_staff(jsonget(request, "ticket") as .int, 1, '{"advice":"Retain both forces.","orders":[' || disclosed_order(1, source_id) || ',' || order(2) || ']}')
+proposal_entry = jsonget(reply, "entry_id") as .int
+call check(jsonget(owner.proposal(id, 1), "orders[1].disclosures[1].source_refs[1]") = (source_id || ""), "staged proposal rewrote the approved public receipt ID")
+call check(owner.approve_proposal(id, 1) = 1, "exact reviewed set was refused")
+call check(jsonget(owner.referee_witness(), "hq1.sent_orders[1].command.disclosures[1].source_refs[1]") = (source_id || ""), "approval reinterpreted public source as a personal history ID")
+before = owner.referee_witness()
+call check(owner.approve_proposal(id, 1) = -1 & owner.referee_witness() = before, "duplicate approval repeated dispatch")
+page = owner.conversation_page(0, 1)
+call check(jsonget(jsonget(page, "entries[1].text"), "action") = "approve_refused" & jsonget(page, "entries[1].reply_to") = (proposal_entry || ""), "duplicate approval refusal lost exact exchange link")
+request = owner.staff_request("An explicitly discarded draft")
+call check(owner.discard_proposal(jsonget(request, "proposal_id") as .int, 1) = 1, "draft discard refused")
+page = owner.conversation_page(0, 1)
+call check(jsonget(jsonget(page, "entries[1].text"), "action") = "discard", "discard missing from chronology")
+record = owner.journal_record()
+restored = restore_frontier_coordinator(record)
+call check(restored.journal_record() = record & restored.referee_witness() = owner.referee_witness(), "conversation replay changed command/physical state")
+call check(restored.conversation_page(0, 8) = owner.conversation_page(0, 8) & restored.conversation_entry(advice_entry) = exact_advice, "replay changed exact conversation chronology")
+call check(restored.conversation_source(news_id, source_id) = source, "replay changed old authorised source")
+
+say "PASS: persistent frozen headquarters conversation and news sources"
+exit 0
+
+check_packet_corrections: procedure = .void
+  campaign = .frontier_coordinator(0, mapping())
+  instruction = "Send an inquiry to Commodore Vale at home requesting the current position."
+  request = campaign.staff_request(instruction)
+  ticket = jsonget(request, "ticket") as .int
+  id = jsonget(request, "proposal_id") as .int
+  before = campaign.referee_witness()
+  packet = '{"kind":"inquiry","recipient":"commodore-1","route":1,"text":"Report your current position.","reply_to":0,"reply_scope":"","source_refs":[]}'
+  malformed = '{"orders":[],"hq_packets":[{"kind":"inquiry","recipient":"commodore-1","route":["1"],"text":"Report your current position.","reply_to":0,"reply_scope":"","source_refs":[]}]}'
+  reply = campaign.accept_staff(ticket, 1, malformed)
+  feedback = "Draft syntax invalid; no correspondence was issued or refused by the recipient."
+  call check(jsonget(reply, "status") = "request" & jsonget(reply, "attempt") = "2" & jsonget(reply, "message") = feedback, "malformed packet was described as a physical recipient refusal")
+  prompt = jsonget(reply, "prompt")
+  call check(pos(feedback, prompt) > 0 & pos('"route":1', prompt) > 0 & pos('"reply_to":0,"reply_scope":""', prompt) > 0, "packet correction omitted exact numeric and string field examples")
+  call check(pos("reply_to is a nonnegative integer", prompt) > 0 & pos('"orders":[],"hq_packets":[]', prompt) > 0 & pos(instruction, prompt) > 0 & length(prompt) <= 32768, "packet correction lost its typed empty-set example, frozen instruction or bound")
+  record = campaign.journal_record()
+  call check(jsonget(campaign.accept_staff(ticket, 1, '{"orders":[],"hq_packets":[' || packet || ']}'), "status") = "stale" & campaign.journal_record() = record, "old malformed attempt accepted its correction twice")
+  restored = restore_frontier_coordinator(record)
+  malformed = '{"orders":[],"hq_packets":[{"kind":"inquiry","recipient":"commodore-1","route":1,"text":"Report your current position.","reply_to":null,"reply_scope":[],"source_refs":[]}]}'
+  reply = campaign.accept_staff(ticket, 2, malformed)
+  call check(restored.accept_staff(ticket, 2, malformed) = reply & jsonget(reply, "message") = feedback & jsonget(reply, "attempt") = "3", "frozen packet correction or typed null/array refusal changed after replay")
+  reply = campaign.accept_staff(ticket, 3, '{"advice":"Proposed headquarters inquiry.","orders":[],"hq_packets":[' || packet || ']}')
+  call check(jsonget(reply, "status") = "reply" & jsonget(campaign.current_proposal(), "status") = "ready" & jsonget(campaign.current_proposal(), "hq_packets[1]") = packet, "valid corrected packet-only draft was not ready for exact review")
+  call check(campaign.referee_witness() = before & campaign.tick() = 0, "packet draft correction issued correspondence before approval")
+  call check(campaign.approve_proposal(id, 1) = 1 & jsoncount(campaign.human_briefing(), "outbox") = 1, "corrected packet-only proposal did not issue exactly once after approval")
+  before = campaign.referee_witness()
+  request = campaign.staff_request("Retain a bounded draft correction.")
+  ticket = jsonget(request, "ticket") as .int
+  bad_address = '{"orders":[],"hq_packets":[{"kind":"inquiry","recipient":"not-authorised","route":1,"text":"Report your current position.","reply_to":0,"reply_scope":"","source_refs":[]}]}'
+  reply = campaign.accept_staff(ticket, 1, bad_address)
+  call check(jsonget(reply, "message") = "Draft validation failed at headquarters; no correspondence was issued or refused by the recipient.", "well-typed draft admission failure was misclassified as syntax or physical refusal")
+  do attempt = 2 to 4
+    reply = campaign.accept_staff(ticket, attempt, malformed)
+  end
+  call check(jsonget(reply, "status") = "held" & campaign.referee_witness() = before & campaign.tick() = 0, "packet correction cap changed or an invalid draft altered physical state")
+  restored = restore_frontier_coordinator(campaign.journal_record())
+  call check(restored.journal_record() = campaign.journal_record() & restored.referee_witness() = before, "corrected packet/held retry replay repeated issue or changed physical state")
+  return
+
+lookup_result: procedure = .string
+  arg response = .string
+  prompt = jsonget(response, "prompt")
+  marker = " Result of your history request: "
+  at = lastpos(marker, prompt)
+  if at = 0 then return '{}'
+  return substr(prompt, at + length(marker))
+
+newest_news: procedure = .string
+  arg campaign = .frontier_coordinator
+  before = 0
+  do page_index = 1 to 20
+    page = campaign.conversation_page(before, 8)
+    do index = jsoncount(page, "entries") to 1 by -1
+      entry = jsonget(page, "entries[" || index || "]")
+      if jsonget(entry, "kind") = "news" then return entry
+    end
+    before = jsonget(page, "next_before") as .int
+    if before = 0 then leave
+  end
+  return '{}'
+
+finish_turn: procedure = .void
+  arg expose campaign = .frontier_coordinator
+  response = .string; index = .int
+  opening = 0
+  do decision = 1 to 40
+    if \campaign.resolving() then return
+    request = campaign.next_request()
+    call check(request \= "", "required officer request missing")
+    ticket = jsonget(request, "ticket") as .int
+    input = campaign.decision_input(ticket)
+    if jsonget(input, "ship") \= "" then response = '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Retain the desk fixture position","report":""}'
+    else if jsonget(input, "squadron") \= "" then do
+      response = '{"directives":[],"report_handling":['
+      do index = 1 to jsoncount(input, "report_docket.pending.reports")
+        if index > 1 then response = response || ','
+        response = response || '{"action":"forward","reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":"Explicit fixture forwarding policy","text":"Dated readiness report received","revisit_tick":0,"attention":"routine"}'
+      end
+      response = response || ']}'
+
+    end
+    else if campaign.tick() = 0 then do
+      opening = opening + 1
+      response = '{"orders":[{"squadron":' || opening + 2 || ',"mission":"hold","destination":5,"reason":"Retain the initial force"}]}'
+    end
+    else do
+      response = '{"orders":[],"report_handling":['
+      do index = 1 to jsoncount(input, "report_docket.pending.reports")
+        if index > 1 then response = response || ','
+        response = response || '{"action":"note","reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":"Retain the delivered evidence","text":"","revisit_tick":0,"attention":"routine"}'
+      end
+      response = response || ']}'
+    end
+    call check(campaign.accept_response(ticket, jsonget(request, "attempt") as .int, response) = 1, "desk fixture officer response refused")
+  end
+  call check(0, "desk fixture exceeded bounded officer decisions")
+  return
+
+order: procedure = .string
+  arg squad = .int
+  return '{"squadron":' || squad || ',"mission":"hold","destination":1,"intent":"Await dated news","objectives":["Retain the current force"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+
+disclosed_order: procedure = .string
+  arg squad = .int, source = .int
+  result = order(squad)
+  return left(result, length(result) - 3) || '[{"id":"received-context","text":"Shared receipt context","source_refs":[' || source || '],"allowed_ship_ids":[' || (squad - 1) * 3 + 1 || ']}]}'
+
+mapping: procedure = .string
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || 1000 + side * 100 + target || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

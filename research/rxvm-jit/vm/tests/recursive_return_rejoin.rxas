@@ -1,0 +1,76 @@
+/* A returning handler adds eight through the child's borrowed register.
+ * The child adds one before the signal and two after it. The caller adds
+ * four after the return. The unwinding handler sees only the first write. */
+.globals=1
+
+main() .locals=5
+    sigcalla resume(),"OTHER"
+    load g0,0
+    load r1,0
+    load r2,3
+    link r3,r0
+warm:
+    load r0,10
+    call2 r4,walk(),r0,r1
+    bne fail,r3,17
+    bne fail,r4,17
+    dec r2
+    bgt warm,r2,0
+
+    load r0,30
+    load r1,1
+    call2 r4,walk(),r0,r1
+    bne fail,r3,45
+    bne fail,r4,45
+    bne fail,g0,1
+
+    sigbr unwind,"OTHER"
+    load r0,40
+    load r4,71
+    call2 r4,walk(),r0,r1
+    br fail
+unwind:
+    bne fail,r3,41
+    bne fail,r4,71
+    bne fail,g0,1
+    say "PASS: native returns, borrowed writes and signal unwind"
+    ret 0
+fail:
+    say "FAIL: result, alias or signal continuation"
+    ret 1
+
+walk() .locals=2
+    mkref r0,a1
+    link r1,r0
+    ieq r1,a1,10
+    beq check_match,a2,0
+    bne bad_compare,r0,0
+    br invoke_child
+check_match:
+    bne bad_compare,r0,1
+invoke_child:
+    call2 a1,child(),a1,a2
+    iadd a1,a1,4
+    refvalid r1,r0
+    bne bad_compare,r1,0
+    ret a1
+bad_compare:
+    ret -1
+
+child() .locals=1
+    iadd a1,a1,1
+    beq child_result,a2,0
+    signal "OTHER",a1
+child_result:
+    iadd a1,a1,2
+    ret a1
+
+resume() .locals=2
+    load r0,3
+    metalinkpreg r1,r0
+    bne wrong,r1,31
+    iadd r1,r1,8
+    inc g0
+    ret "__rxsignal_skip"
+wrong:
+    ret "__rxsignal_fail"

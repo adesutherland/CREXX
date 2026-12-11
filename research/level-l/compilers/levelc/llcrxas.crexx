@@ -182,15 +182,20 @@ compilation: class
   _cataloguecount = .int
   _definitionrows = .int
   _definitionhex = .string
+  _admittedimports = .stem
+  _admittedclasses = .stem
+  _invokeidx = .stem
   *: factory
     arg graph = .llir..module, artifacts = .string, bytes = 67108864, registers = 65536
     _graph = graph; _path = artifacts; _limit = bytes; _reglimit = registers
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   bound: factory
     arg graph = .llir..module, providers = reference .llcbindings..prepared, bytes = 67108864, registers = 65536, routine_export = '', host_export = ''
     _graph = graph; _path = ''; _providers = providers; _bound = 1; _export = routine_export; _hostexport = host_export; _limit = bytes; _reglimit = registers
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   /** Private synchronous proof borrows. Owners stay strong in the caller;
    * validity and actual charges are checked before any output work. */
@@ -199,12 +204,14 @@ compilation: class
     _graph = graph; _path = artifacts; _limit = bytes; _reglimit = registers
     _programborrow = entries; _signalborrow = signals; _prechecked = 1
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   boundprechecked: factory
     arg graph = .llir..module, entries = reference .llcprocedureprotocol..checked, signals = reference .llcsignalprotocol..checked, providers = reference .llcbindings..prepared, bytes = 67108864, registers = 65536, routine_export = '', host_export = ''
     _graph = graph; _path = ''; _providers = providers; _bound = 1; _export = routine_export; _hostexport = host_export; _limit = bytes; _reglimit = registers
     _programborrow = entries; _signalborrow = signals; _prechecked = 1
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   precheckedclauses: factory
     arg graph = .llir..module, entries = reference .llcprocedureprotocol..checked, signals = reference .llcsignalprotocol..checked, loops = reference .llcdoprotocol..checked, clauses = reference .llcclauseprotocol..checked, artifacts = .string, bytes = 67108864, registers = 65536
@@ -212,6 +219,7 @@ compilation: class
     _programborrow = entries; _signalborrow = signals; _loopborrow = loops; _clauseborrow = clauses
     _prechecked = 1; _clauseprechecked = 1
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   boundprecheckedclauses: factory
     arg graph = .llir..module, entries = reference .llcprocedureprotocol..checked, signals = reference .llcsignalprotocol..checked, loops = reference .llcdoprotocol..checked, clauses = reference .llcclauseprotocol..checked, providers = reference .llcbindings..prepared, bytes = 67108864, registers = 65536, routine_export = '', host_export = ''
@@ -219,6 +227,7 @@ compilation: class
     _programborrow = entries; _signalborrow = signals; _loopborrow = loops; _clauseborrow = clauses
     _prechecked = 1; _clauseprechecked = 1
     _ready = 0; _error = ''; _origin = 0; _offset = 0; _classicready = 0; _bifvalues = 0; _bifpresence = 0
+    _admittedimports = .stem(); _admittedclasses = .stem(); _invokeidx = .stem()
     return
   loopproof: method = reference .llcdoprotocol..checked
     if _clauseprechecked then return _loopborrow
@@ -374,6 +383,9 @@ compilation: class
     return signature
   imported: method = .string
     arg package = .string, name = .string, result = .string, arguments = .string, optional = ''
+    if _error \== '' then return ''
+    cachekey = package || '|' || name || '|' || result || '|' || arguments || '|' || optional
+    if _admittedimports.get(cachekey) == '1' then return name
     signature = importsignature(package,name)
     if _error <> '' then return ''
     if signature.flags_text() <> 'b' | qualifiedtype(signature.result()) <> result | signature.arguments() <> words(arguments) then call fail('IMPORT: incompatible target signature ' || name)
@@ -382,6 +394,7 @@ compilation: class
       if qualifiedtype(signature.type(i)) <> expected | signature.optional(i) <> (substr(optional,i,1) = '1') | signature.exposed(i) then call fail('IMPORT: incompatible target argument ' || name || ':' || i)
     end
     if _error <> '' then return ''
+    call _admittedimports.set(cachekey,'1')
     return name
   /** Only these established Classic short identities have selected aliases.
    * Unrelated namespaces with the same basename never compare equivalent. */
@@ -419,12 +432,11 @@ compilation: class
     if _error <> '' then return ''
     /* The catalog bytes are immutable for this compilation. Owner admission
      * is reusable; each member's exact signature above is checked every time. */
-    do i = 1 to _classes[0]
-      if _classes[i] = owner then return symbol
-    end
+    if _admittedclasses.get(owner) == '1' then return symbol
     if _classiccatalog.field(11,owner,'',2) <> 'b' then call fail('IMPORT: incompatible target class ' || owner)
     if _error <> '' then return ''
     _classes[_classes[0] + 1] = owner
+    call _admittedclasses.set(owner,'1')
     return symbol
   dynamicmember: method = .string
     arg owner = .string, name = .string, result = .string, arguments = '', optional = ''
@@ -439,18 +451,24 @@ compilation: class
     /* Native B maps physical argument slots, including absent optionals.
      * Presence flags carry omission; shortening the window leaves a callee's
      * optional-argument prologue addressing unrelated storage. */
-    do i = 1 to _names[0]
-      if _names[i] = name then do
-        signature = _signatures[i]
-        declared = signature.arguments()
-        if signature.vararg(declared) then declared = declared - 1
-        physical = max(count,declared + shift)
-        do field = count + 1 - shift to declared
-          if signature.optional(field) = 0 then do
-            call fail('IMPORT: missing required target argument ' || name || ':' || field); return
-          end
+    foundidx = _invokeidx.get(name)
+    idx = 0
+    if foundidx \== '' then idx = foundidx as .int
+    else do
+      do i = 1 to _names[0]
+        if _names[i] == name then do; idx = i; leave; end
+      end
+      if idx > 0 then call _invokeidx.set(name,idx as .string)
+    end
+    if idx > 0 then do
+      sig_ref = reference _signatures[idx]; signature = dereference sig_ref
+      declared = signature.arguments()
+      if signature.vararg(declared) then declared = declared - 1
+      physical = max(count,declared + shift)
+      do field = count + 1 - shift to declared
+        if signature.optional(field) = 0 then do
+          call fail('IMPORT: missing required target argument ' || name || ':' || field); return
         end
-        leave
       end
     end
     if destination = '' then destination = reg(_scratch)
@@ -463,23 +481,23 @@ compilation: class
     do i = count + 1 to physical
       call emit('null',reg(_callbase + i))
     end
-    if receiver <> '' then call emit('swap',receiver || ',' || reg(_callbase + 1))
+    if receiver <> '' then call emit('link',reg(_callbase + 1) || ',' || receiver)
     call emit('load',reg(_callbase) || ',' || physical)
     do i = 1 to physical
       flags = 768
       if i > count then flags = 512
       if i = 1 & receiver <> '' then flags = 256
-      call emit('settp',reg(_callbase + i) || ',' || flags)
+      call emit('setflags',reg(_callbase + i) || ',' || flags)
     end
     call emit('call',destination || ',' || name || '(),' || reg(_callbase))
-    if receiver <> '' then call emit('swap',receiver || ',' || reg(_callbase + 1))
+    if receiver <> '' then call emit('unlink',reg(_callbase + 1))
     do i = 1 to physical
       call emit('null',reg(_callbase + i))
     end
     return
   argcopy: method = .void
     arg ordinal = .int, value = .string, borrow = 0
-    mnemonic = 'copy'; if borrow then mnemonic = 'mkref'
+    mnemonic = 'copy'; if borrow then mnemonic = 'refmake'
     call emit(mnemonic,reg(_callbase + ordinal) || ',' || value)
     return
   argtext: method = .void
@@ -644,7 +662,7 @@ compilation: class
       cost = at - first + 32
       if cost > _limit - _sourceworkspace then do; call fail('LIMIT: source inventory workspace exceeded'); return; end
       _sourceworkspace = _sourceworkspace + cost
-      _inventory[_inventory[0] + 1] = binsubstr(source,first + 1,at - first)
+      _inventory[_inventory[0] + 1] = <at..binary>(first,at - first) source
       if at < extent then do
         byte = <at..u8>(at) source; at = at + 1
         if byte = 13 & at < extent then do
@@ -658,7 +676,7 @@ compilation: class
     arg config = .string
     if _needsinventory = 0 then return
     receiver = reg(_workbase)
-    call emit('linkref',receiver || ',' || config)
+    call emit('reflink',receiver || ',' || config)
     symbol = member('rexxclassicconfig.rexxclassicconfig','clearsourcelines','.void')
     call invoke('',symbol,1,receiver)
     symbol = member('rexxclassicconfig.rexxclassicconfig','appendsourceline','.void','.string')
@@ -692,7 +710,7 @@ compilation: class
       _parseclauses[op.id()] = op.origin().first() + 1
       _hastrace = 1
     end
-    if wordpos(name,'crexx.c.signal.mark crexx.c.signal.name crexx.c.signal.invalid') > 0 then do
+    if name == 'crexx.c.signal.mark' | name == 'crexx.c.signal.name' | name == 'crexx.c.signal.invalid' then do
       call checkselectorigin(op,'SIGNAL')
       if _error <> '' then return
       opid = op.id(); clausefirst = op.origin().first() + 1
@@ -717,9 +735,9 @@ compilation: class
       _parseclauses[opid] = clausefirst
       if name = 'crexx.c.command.run' then _parselines[opid] = _selectlines[opid]
     end
-    if name = 'core.constant' then do
+    if name == 'core.constant' then do
       type = typename(op.result().type().id())
-      if wordpos(type,'core.boolean crexx.g.int64 crexx.g.text crexx.c.value') = 0 then call fail('LOWERING: unsupported constant type ' || type)
+      if type \== 'core.boolean' & type \== 'crexx.g.int64' & type \== 'crexx.g.text' & type \== 'crexx.c.value' then call fail('LOWERING: unsupported constant type ' || type)
     end
     if name = 'core.optionalargument' then call fail('LOWERING: optional Classic parameter ABI')
     if name = 'crexx.c.select.missing' then call checkselectorigin(op)
@@ -731,7 +749,7 @@ compilation: class
       call checkselectorigin(op,'EXIT')
       _parseclauses[op.id()] = op.origin().first() + 1
     end
-    if wordpos(name,'crexx.c.return.empty crexx.c.bif crexx.c.call.missing crexx.c.requirevalue crexx.c.call.external') > 0 then do
+    if name == 'crexx.c.return.empty' | name == 'crexx.c.bif' | name == 'crexx.c.call.missing' | name == 'crexx.c.requirevalue' | name == 'crexx.c.call.external' then do
       call checkselectorigin(op,'CALL/RETURN')
       if _error <> '' then return
       _parseclauses[op.id()] = op.origin().first() + 1
@@ -766,7 +784,7 @@ compilation: class
     end
     if name = 'crexx.c.parse.source' then do
       kind = op.attribute('kind') as .string; bytes = op.attribute('ordinal'); ordinal = <at..i64>(0) bytes
-      if wordpos(kind,'ARG PULL LINEIN SOURCE VERSION') = 0 then do; call fail('LOWERING: invalid PARSE source kind'); return; end
+      if kind \== 'ARG' & kind \== 'PULL' & kind \== 'LINEIN' & kind \== 'SOURCE' & kind \== 'VERSION' then do; call fail('LOWERING: invalid PARSE source kind'); return; end
       if (kind = 'ARG' & ordinal < 1) | (kind <> 'ARG' & ordinal <> 0) then do; call fail('LOWERING: invalid PARSE source ordinal'); return; end
       call checkselectorigin(op,'PARSE source')
       _parselines[op.id()] = _selectlines[op.id()]
@@ -1084,7 +1102,7 @@ compilation: class
     store = dereference _store; canonical = dereference _canonical.data()
     do i = 1 to store.count(8)
       type = typename(store.get(8,i,1))
-      if wordpos(type,'core.boolean crexx.g.int64 crexx.g.text crexx.c.value crexx.c.parseprogram') = 0 then do
+      if type \== 'core.boolean' & type \== 'crexx.g.int64' & type \== 'crexx.g.text' & type \== 'crexx.c.value' & type \== 'crexx.c.parseprogram' then do
         call fail('LOWERING: unsupported constant type ' || type); return
       end
       codec = canonical.codec(canonical.typeindex(type)) as .llir..typecodec
@@ -1128,7 +1146,7 @@ compilation: class
     if name = 'pool' then type = '.rexxpool..rexxvariablepool'
     if name = 'config' then type = '.rexxclassicconfig..rexxclassicconfig'
     receiver = reg(_workbase)
-    call emit('linkref',receiver || ',' || context)
+    call emit('reflink',receiver || ',' || context)
     symbol = member('rexxclassiccontext.rexxclassiccontext',name,'reference ' || type)
     call invoke(destination,symbol,1,receiver)
     call emit('unlink',receiver)
@@ -1141,7 +1159,7 @@ compilation: class
     symbol = .string
     pool = reg(_workbase + 2); receiver = reg(_workbase + 1)
     call binding(input(op),'pool',pool)
-    call emit('linkref',receiver || ',' || pool)
+    call emit('reflink',receiver || ',' || pool)
     bytes = op.attribute('indirect')
     if <at..u8>(0) bytes = 0 then do
       symbol = member('rexxpool.rexxvariablepool','dropsymbol','.void','.string')
@@ -1177,7 +1195,7 @@ compilation: class
     call argcopy(1,input(op)); call emit('load',reg(_callbase + 2) || ',1')
     call invoke(text,symbol,2)
     call binding(input(op,2),'config',config)
-    call emit('linkref',receiver || ',' || config)
+    call emit('reflink',receiver || ',' || config)
     symbol = member('rexxclassicconfig.rexxclassicconfig',name || 'text','.void','.string')
     call argcopy(2,text); call invoke('',symbol,2,receiver)
     call emit('unlink',receiver); call emit('null',config); call emit('null',text)
@@ -1197,7 +1215,7 @@ compilation: class
       call emit('load',text || ',' || llrxastext..quote(op.attribute('resource'))); return
     end
     value = reg(_workbase + 8)
-    call emit('linkref',reg(_workbase + 1) || ',' || input(op))
+    call emit('reflink',reg(_workbase + 1) || ',' || input(op))
     symbol = member('rexxclassiccontext.rexxclassiccontext','readsymbol','.rexxvalue..rexxvalue','.string')
     call argtext(2,op.attribute('resource') as .string); call invoke(value,symbol,2,reg(_workbase + 1))
     call emit('unlink',reg(_workbase + 1))
@@ -1217,7 +1235,7 @@ compilation: class
     select
       when name = 'address.swap' | name = 'address.select' then do
         if name = 'address.select' then call addresstext(input(op))
-        call binding(context,'activation',activation); call emit('linkref',receiver || ',' || activation)
+        call binding(context,'activation',activation); call emit('reflink',receiver || ',' || activation)
         count = 1
         if name = 'address.select' then do
           symbol = member('rexxactivation.rexxactivationarguments','setaddressenvironment','.void','.string'); count = 2
@@ -1230,7 +1248,7 @@ compilation: class
       when name = 'command.new' | name = 'command.active' then do
         call addresstext(input(op)); call binding(context,'pool',pool); call binding(context,'activation',activation)
         if name = 'command.active' then do
-          call emit('linkref',receiver || ',' || activation)
+          call emit('reflink',receiver || ',' || activation)
           symbol = member('rexxactivation.rexxactivationarguments','addressenvironment','.string')
           call invoke(reg(_workbase + 8),symbol,1,receiver); call emit('unlink',receiver)
         end
@@ -1253,7 +1271,7 @@ compilation: class
       when name = 'address.connection' | name = 'command.connection' then do
         call addressresource(op)
         if name = 'address.connection' then do
-          call binding(context,'activation',activation); call emit('linkref',receiver || ',' || activation)
+          call binding(context,'activation',activation); call emit('reflink',receiver || ',' || activation)
           symbol = member('rexxactivation.rexxactivationarguments','setaddressconnection','.void','.string .string .string .string')
         end
         else do
@@ -1296,9 +1314,9 @@ compilation: class
     arg context = .string
     receiver = reg(_workbase + 1); config = reg(_workbase + 3)
     call binding(context,'config',config)
-    call emit('linkref',receiver || ',' || context)
+    call emit('reflink',receiver || ',' || context)
     call argcopy(2,receiver); call emit('unlink',receiver)
-    call emit('linkref',receiver || ',' || config)
+    call emit('reflink',receiver || ',' || config)
     symbol = member('rexxclassicconfig.rexxclassicconfig','bindhostcontext','.void','.object')
     call invoke('',symbol,2,receiver)
     call emit('unlink',receiver); call emit('null',config)
@@ -1309,7 +1327,7 @@ compilation: class
     receiver = reg(_workbase + 1); activation = reg(_workbase + 4); condition = reg(_workbase + 5)
     description = reg(_workbase + 6); flag = reg(_workbase + 7); event = reg(_workbase + 9)
     call emit('beq',prefix || '_done,' || condition || ',0')
-    call binding(context,'activation',activation); call emit('linkref',receiver || ',' || activation)
+    call binding(context,'activation',activation); call emit('reflink',receiver || ',' || activation)
     symbol = member('rexxactivation.rexxactivationarguments','queuecallcondition','.boolean','.int .string .int')
     call argcopy(2,condition); call argcopy(3,description); call emit('load',reg(_callbase + 4) || ',' || line)
     call invoke('',symbol,4,receiver)
@@ -1329,7 +1347,7 @@ compilation: class
     arg context = .string
     activation = reg(_workbase + 4); receiver = reg(_workbase + 1)
     call binding(context,'activation',activation)
-    call emit('linkref',receiver || ',' || activation)
+    call emit('reflink',receiver || ',' || activation)
     do i = 1 to 3
       symbol = member('rexxactivation.rexxactivationarguments',word('numericdigits numericfuzz numericform',i),'.int')
       call invoke(reg(_workbase + 4 + i),symbol,1,receiver)
@@ -1361,7 +1379,7 @@ compilation: class
     call invoke(pool,symbol,0)
     symbol = member('rexxclassicconfig.rexxclassicconfig','§factory','.rexxclassicconfig..rexxclassicconfig','.string','1')
     call argtext(1,'UTF8'); call invoke(config,symbol,1)
-    call emit('mkref',configref || ',' || config)
+    call emit('refmake',configref || ',' || config)
     call sourceinventory(configref)
     call newbundle(bundle,activation,pool,configref)
     call argcopy(1,bundle,1); call emit('load',reg(_callbase + 2) || ',0'); call invoke('r0','llf1',2)
@@ -1417,13 +1435,13 @@ compilation: class
     symbol = member(requestclass,'activation','.rexxactivation..rexxactivationarguments'); call invoke(activation,symbol,1,receiver)
     symbol = member(requestclass,'pool','.rexxpool..rexxvariablepool'); call invoke(pool,symbol,1,receiver)
     symbol = member(requestclass,'configuration','.rexxclassicconfig..rexxclassicconfig'); call invoke(config,symbol,1,receiver)
-    call emit('unlink',receiver); call emit('mkref',configref || ',' || config)
+    call emit('unlink',receiver); call emit('refmake',configref || ',' || config)
     call newbundle(bundle,activation,pool,configref)
     symbol = member(scopeclass,'§factory','.rexxclassichost..rexxclassichostscope','reference@.rexxclassiccontext..rexxclassiccontext .rexxclassichost..rexxclassichostrequest')
     call argcopy(1,bundle,1); call argcopy(2,request); call invoke(scope,symbol,2)
     signals = caughtsignals()
     do i = 1 to words(signals); call emit('sigpush',llrxastext..quote(word(signals,i) as .binary)); end
-    do i = 1 to words(signals); call emit('sigbrv','llhost_failed,' || event || ',' || llrxastext..quote(word(signals,i) as .binary)); end
+    do i = 1 to words(signals); call emit('sigcatch','llhost_failed,' || event || ',' || llrxastext..quote(word(signals,i) as .binary)); end
     call emit('link',receiver || ',' || scope)
     symbol = member(scopeclass,'enter','.void'); call invoke('',symbol,1,receiver); call emit('unlink',receiver)
     call sourceinventory(configref)
@@ -1440,7 +1458,7 @@ compilation: class
     call argcopy(2,event); call invoke(response,symbol,2,receiver); call emit('unlink',receiver)
     call emit('llhost_complete:')
     do i = 1 to words(signals); call emit('sigpush',llrxastext..quote(word(signals,i) as .binary)); end
-    do i = 1 to words(signals); call emit('sigbrv','llhost_closefailed,' || event || ',' || llrxastext..quote(word(signals,i) as .binary)); end
+    do i = 1 to words(signals); call emit('sigcatch','llhost_closefailed,' || event || ',' || llrxastext..quote(word(signals,i) as .binary)); end
     call emit('link',receiver || ',' || scope)
     symbol = member(scopeclass,'close','.void'); call invoke('',symbol,1,receiver); call emit('unlink',receiver)
     do i = words(signals) to 1 by -1; call emit('sigpop',llrxastext..quote(word(signals,i) as .binary)); end
@@ -1465,11 +1483,11 @@ compilation: class
     receiver = reg(_workbase); poolref = reg(_workbase + 2)
     value = reg(_workbase + 6); present = reg(_workbase + 5)
     call emit('null',activation)
-    call emit('brtpandt','llprovider_disposable,a1,512')
+    call emit('brflags','llprovider_disposable,a1,512')
     call emit('copy',activation || ',a1')
     call emit('br','llprovider_bound')
     call emit('llprovider_disposable:')
-    call emit('swap',activation || ',a1')
+    call emit('link',activation || ',a1')
     call emit('llprovider_bound:')
     call emit('link',receiver || ',' || activation)
     symbol = member('rexxactivation.rexxactivationarguments','beginexternalconditionscope','.void')
@@ -1479,14 +1497,14 @@ compilation: class
     call emit('unlink',receiver)
     symbol = imported('llctarget','llctarget.poolnew','.rexxpool..rexxvariablepool','')
     call invoke(pool,symbol,0)
-    call emit('mkref',poolref || ',' || pool)
+    call emit('refmake',poolref || ',' || pool)
     call emit('link',receiver || ',' || activation)
     symbol = member('rexxactivation.rexxactivationarguments','applycommandstatustopool','.void','reference@.rexxpool..rexxvariablepool')
     call argcopy(2,poolref); call invoke('',symbol,2,receiver)
     call emit('unlink',receiver); call emit('null',poolref)
     symbol = member('rexxclassicconfig.rexxclassicconfig','§factory','.rexxclassicconfig..rexxclassicconfig','.string','1')
     call argtext(1,'UTF8'); call invoke(config,symbol,1)
-    call emit('mkref',configref || ',' || config)
+    call emit('refmake',configref || ',' || config)
     call sourceinventory(configref)
     call newbundle(bundle,activation,pool,configref)
     call argcopy(1,bundle,1); call emit('load',reg(_callbase + 2) || ',0'); call invoke('r0','llf1',2)
@@ -1510,8 +1528,9 @@ compilation: class
     call emit('null',value); call emit('null',present)
     call emit('null',bundle); call emit('null',configref)
     call emit('null',pool); call emit('null',config)
-    /* Do not NULL the writable disposable frame: its value is caller-owned.
-     * The existing ARG permutation restores it through normal VM return. */
+    /* Unlink before clearing local storage so a caller-owned disposable frame
+     * remains intact while a copied non-disposable frame is released. */
+    call emit('unlink',activation); call emit('null',activation)
     call emit('ret')
     return
   /** The caller owns the fresh activation and separate bundle throughout the
@@ -1539,7 +1558,7 @@ compilation: class
       if _error <> '' then return
       line = _selectlines[op.id()]
     end
-    call emit('linkref',receiver || ',' || parentpool)
+    call emit('reflink',receiver || ',' || parentpool)
     symbol = member('rexxpool.rexxvariablepool','setcalltrapsigl','.void','.int')
     call emit('load',reg(_callbase + 2) || ',' || line); call invoke('',symbol,2,receiver)
     call emit('unlink',receiver)
@@ -1603,12 +1622,11 @@ compilation: class
     symbol = _names[_externalindices[op.id()]]
     if _sizing then _maxargs = max(_maxargs,1)
     else do
-      call emit('swap',activation || ',' || reg(_callbase + 1))
+      call emit('link',reg(_callbase + 1) || ',' || activation)
       call emit('load',reg(_callbase) || ',1')
-      call emit('settp',reg(_callbase + 1) || ',768')
+      call emit('setflags',reg(_callbase + 1) || ',768')
       call emit('call',reg(_scratch) || ',' || symbol || '(),' || reg(_callbase))
-      call emit('swap',activation || ',' || reg(_callbase + 1))
-      call emit('null',reg(_callbase + 1))
+      call emit('unlink',reg(_callbase + 1))
       call emit('move',result(op) || ',' || activation)
     end
     if _dynamicscope >= 0 then do
@@ -1672,7 +1690,7 @@ compilation: class
     if route = 'process' then do
       vector = reg(_workbase + 7); call emit('null',vector); call emit('setattrs',vector || ',' || count)
       do ordinal = 1 to count
-        call emit('linkattr1',receiver || ',' || vector || ',' || ordinal)
+        call emit('attrlink',receiver || ',' || vector || ',' || ordinal)
         call emit('move',receiver || ',' || reg(_typedbase + ordinal - 1)); call emit('unlink',receiver)
       end
       /* The execution owner supplies only its three explicit raw stream
@@ -1681,7 +1699,7 @@ compilation: class
       else call binding(context,'config',reg(_workbase + 3))
       symbol = member('rexxclassicconfig.rexxclassicconfig','processendpoint','._rxsysb..addressredirect','.int')
       do ordinal = 1 to 3
-        call emit('linkref',receiver || ',' || reg(_workbase + 3))
+        call emit('reflink',receiver || ',' || reg(_workbase + 3))
         call emit('load',reg(_callbase + 2) || ',' || ordinal)
         call invoke(reg(_workbase + 3 + ordinal),symbol,2,receiver); call emit('unlink',receiver)
       end
@@ -1702,7 +1720,7 @@ compilation: class
           if variable & ordinal > fixed then formal = signature.arguments()
           if signature.exposed(formal) then flags = 256
         end
-        call emit('settp',cell || ',' || flags)
+        call emit('setflags',cell || ',' || flags)
       end
       call emit('load',reg(_callbase) || ',' || count)
       call emit('call',returned || ',' || _names[index] || '(),' || reg(_callbase))
@@ -2204,7 +2222,7 @@ compilation: class
       id = store.get(2,blocks[i],2)
       do while id > 0 & _error = ''
         op = _graph.operation(id); _origin = op.origin().id(); _offset = op.origin().first()
-        call selectop(op,entry_ref,signal_ref,clause_ref,loop_ref)
+        call selectop(op,entry_ref,signal_ref,clause_ref,loop_ref,0)
         id = store.get(3,id,3)
       end
     end
@@ -2278,7 +2296,7 @@ compilation: class
       /* BRV delivery unwinds to its saved stack marker. All handlers must
        * capture the same complete set of saved outer policies. */
       do i = 1 to words(_signals)
-        call emit('sigbrv','llerror' || _fn || '_' || i || ',r0,' || llrxastext..quote(word(_signals,i) as .binary))
+        call emit('sigcatch','llerror' || _fn || '_' || i || ',r0,' || llrxastext..quote(word(_signals,i) as .binary))
       end
       call emit('load',reg(_handlersactive) || ',1')
     end
@@ -2316,8 +2334,10 @@ compilation: class
           query = 0; if entryfacts.programcall(id) > 0 then query = id
           call source(op.origin(),clause,op.name() = 'crexx.c.clause.begin',query)
           if _captureowner >= 0 & signalfacts.owner(id) = 0 then call faultsite(op)
-          call selectop(op,entry_ref,signal_ref,clause_ref,loop_ref)
-          if _hastrace then call traceevent(op,clause)
+          call selectop(op,entry_ref,signal_ref,clause_ref,loop_ref,clause)
+          if _hastrace then do
+            if op.name() <> 'crexx.c.store' then call traceevent(op,clause)
+          end
         end
         id = store.get(3,id,3)
       end
@@ -2367,7 +2387,7 @@ compilation: class
       do i = words(_signals) to 1 by -1
         call emit('llraise' || _fn || '_' || i || ':')
         call emit('sighalt',llrxastext..quote(word(_signals,i) as .binary))
-        call emit('signalorigin',llrxastext..quote(word(_signals,i) as .binary) || ',' || reg(_fatalpayload) || ',r0')
+        call emit('sigraiseat',llrxastext..quote(word(_signals,i) as .binary) || ',' || reg(_fatalpayload) || ',r0')
         call emit('ret')
       end
     return
@@ -2417,7 +2437,7 @@ compilation: class
       symbol = imported('llcdynamic','llcdynamic.unlinkchild','.void','.int')
       call argcopy(1,reg(_dynamicticket)); call invoke('',symbol,1); call emit('load',reg(_dynamicticket) || ',0')
       prefix = 'lldynamicclose' || _fn || '_' || _cleanupnumber; _cleanupnumber = _cleanupnumber + 1
-      call emit('isinitialized',reg(_workbase + 7) || ',' || reg(_dynamicscope))
+      call emit('isinit',reg(_workbase + 7) || ',' || reg(_dynamicscope))
       call emit('brf',prefix || '_done,' || reg(_workbase + 7))
       call emit('link',reg(_workbase) || ',' || reg(_dynamicscope))
       symbol = dynamicmember('scope','close','.void','.object','1')
@@ -2432,7 +2452,7 @@ compilation: class
     _cleanupnumber = _cleanupnumber + 1
     call emit('brf',prefix || '_done,' || reg(_poolcommitted))
     receiver = reg(_workbase)
-    call emit('linkref',receiver || ',a1')
+    call emit('reflink',receiver || ',a1')
     symbol = member('rexxclassiccontext.rexxclassiccontext','bindpool','.void','reference@.rexxpool..rexxvariablepool')
     call argcopy(2,reg(_savedpool)); call invoke(reg(_cleanupresult),symbol,2,receiver)
     call emit('unlink',receiver)
@@ -2539,7 +2559,7 @@ compilation: class
       else if flags = 34 then flags = 98
     end
     filename = llcompilercontracts..sourcename(origin.filename())
-    sourcetext = binsubstr(bytes,first + 1,last - first)
+    sourcetext = <at..binary>(first,last - first) bytes
     mapped = mappedorigin(origin)
     if _error <> '' then return
     if mapped.valid() then do
@@ -2569,7 +2589,7 @@ compilation: class
     end
     return
   selectop: method = .void
-    arg op = .llir..opview, entry_ref = reference .llcprocedureprotocol..checked, signal_ref = reference .llcsignalprotocol..checked, clause_ref = reference .llcclauseprotocol..checked, loop_ref = reference .llcdoprotocol..checked
+    arg op = .llir..opview, entry_ref = reference .llcprocedureprotocol..checked, signal_ref = reference .llcsignalprotocol..checked, clause_ref = reference .llcclauseprotocol..checked, loop_ref = reference .llcdoprotocol..checked, traceclause = .int
     i = .int
     entryfacts = dereference entry_ref
     signalfacts = dereference signal_ref
@@ -2602,7 +2622,7 @@ compilation: class
       end
       when name = 'core.argument' then call emit('copy',dest || ',a' || store.get(3,id,12))
       when name = 'core.hasarg' then do
-        call emit('getandtp',dest || ',a' || store.get(3,id,12) || ',256')
+        call emit('getflags',dest || ',a' || store.get(3,id,12) || ',256')
       end
       when name = 'core.load' then do
         slot = store.get(3,id,12)
@@ -2618,7 +2638,7 @@ compilation: class
           call emit('sigpush',llrxastext..quote(word(_signals,i) as .binary))
         end
         do i = 1 to words(_signals)
-          call emit('sigbrv','llb' || op.successor(2) || ',r0,' || llrxastext..quote(word(_signals,i) as .binary))
+          call emit('sigcatch','llb' || op.successor(2) || ',r0,' || llrxastext..quote(word(_signals,i) as .binary))
         end
         call emit('load',reg(_handlersactive) || ',1')
         if _savedpool >= 0 then call binding('a1','pool',reg(_savedpool))
@@ -2649,13 +2669,13 @@ compilation: class
         end
       end
       otherwise do
-        if left(name,8) = 'crexx.c.' then call classic(op,substr(name,9),entry_ref,signal_ref,loop_ref)
+        if left(name,8) = 'crexx.c.' then call classic(op,substr(name,9),entry_ref,signal_ref,loop_ref,traceclause)
         else call fail('LOWERING: unsupported operation ' || name)
       end
     end
     return
   classic: method = .void
-    arg op = .llir..opview, name = .string, entry_ref = reference .llcprocedureprotocol..checked, signal_ref = reference .llcsignalprotocol..checked, loop_ref = reference .llcdoprotocol..checked
+    arg op = .llir..opview, name = .string, entry_ref = reference .llcprocedureprotocol..checked, signal_ref = reference .llcsignalprotocol..checked, loop_ref = reference .llcdoprotocol..checked, traceclause = .int
     symbol = .string
     v = '.rexxvalue..rexxvalue'; a = '.rexxactivation..rexxactivationarguments'; p = '.rexxpool..rexxvariablepool'
     contexttype = 'reference@.rexxclassiccontext..rexxclassiccontext'
@@ -2744,7 +2764,7 @@ compilation: class
       end
       when name = 'length' then call adapter(op,'lengthvalue',v,v || ' ' || contexttype)
       when name = 'load' then do
-        receiver = reg(_workbase + 1); call emit('linkref',receiver || ',' || input(op))
+        receiver = reg(_workbase + 1); call emit('reflink',receiver || ',' || input(op))
         symbol = member('rexxclassiccontext.rexxclassiccontext','readsymbol',v,'.string')
         call argtext(2,op.attribute('name') as .string); call invoke(result(op),symbol,2,receiver)
         call emit('unlink',receiver)
@@ -2753,7 +2773,11 @@ compilation: class
         symbol = imported('llctarget','llctarget.poolwrite','.void','reference@' || p || ' ' || v || ' .string')
         poolref = reg(_workbase + 2); call binding(input(op),'pool',poolref)
         call argcopy(1,poolref); call argcopy(2,input(op,2)); call argtext(3,op.attribute('name') as .string)
-        call invoke('',symbol,3); call emit('null',poolref)
+        call invoke('',symbol,3)
+        /* The existing cleanup is reached only after this store succeeds.
+         * A later metadata-only boundary could share a following join. */
+        if _hastrace & _sizing = 0 then call traceevent(op,traceclause)
+        call emit('null',poolref)
       end
       when name = 'numeric.digits' | name = 'numeric.fuzz' | name = 'numeric.form' then do
         setting = substr(name,9)
@@ -2880,9 +2904,9 @@ compilation: class
       count = signals.labels(fn)
       call emit('setattrs',names || ',' || count); call emit('setattrs',entries || ',' || count)
       do i = 1 to count
-        call emit('linkattr1',receiver || ',' || names || ',' || i)
+        call emit('attrlink',receiver || ',' || names || ',' || i)
         call emit('load',receiver || ',' || llrxastext..quote(signals.labelname(fn,i) as .binary)); call emit('unlink',receiver)
-        call emit('linkattr1',receiver || ',' || entries || ',' || i)
+        call emit('attrlink',receiver || ',' || entries || ',' || i)
         call emit('load',receiver || ',' || signals.labelentry(fn,i)); call emit('unlink',receiver)
       end
       symbol = dynamicmember('catalogue','§factory','.llcdynamic..catalogue','.string .string[*] .int[*] .string reference@.llcdynamic..declaration[*]')
@@ -2916,7 +2940,7 @@ compilation: class
       if providers.status() then do; _error = providers.error(); return; end
       call emit('setattrs',projection || ',' || fields[0])
       do field = 1 to fields[0]
-        call emit('linkattr1',receiver || ',' || projection || ',' || field)
+        call emit('attrlink',receiver || ',' || projection || ',' || field)
         call emit('load',receiver || ',' || llrxastext..quote(fields[field] as .binary)); call emit('unlink',receiver)
       end
       symbol = dynamicmember('declaration','§factory','.llcdynamic..declaration','.string .string .string .string .string .string .string[*]')
@@ -2924,7 +2948,7 @@ compilation: class
       call argtext(5,arguments); call argtext(6,provider); call argcopy(7,projection); call invoke(row,symbol,7)
       call emit('link',receiver || ',' || row); symbol = dynamicmember('declaration','ready','.int')
       call invoke(ready,symbol,1,receiver); call emit('unlink',receiver); call emit('brf','llcatalogues_invalid,' || ready)
-      call emit('linkattr1',receiver || ',g0,' || i); call emit('copy',receiver || ',' || row); call emit('unlink',receiver)
+      call emit('attrlink',receiver || ',g0,' || i); call emit('copy',receiver || ',' || row); call emit('unlink',receiver)
       call emit('null',row); call emit('null',projection)
     end
     return
@@ -3012,9 +3036,9 @@ compilation: class
           callable = providers.callable(index)
           if _sizing then _maxargs = max(_maxargs,1)
           else do
-            call emit('swap',reg(_dynamicarguments) || ',' || reg(_callbase + 1)); call emit('load',reg(_callbase) || ',1')
-            call emit('settp',reg(_callbase + 1) || ',768'); call emit('call',reg(_scratch) || ',' || callable || '(),' || reg(_callbase))
-            call emit('swap',reg(_dynamicarguments) || ',' || reg(_callbase + 1)); call emit('null',reg(_callbase + 1))
+            call emit('link',reg(_callbase + 1) || ',' || reg(_dynamicarguments)); call emit('load',reg(_callbase) || ',1')
+            call emit('setflags',reg(_callbase + 1) || ',768'); call emit('call',reg(_scratch) || ',' || callable || '(),' || reg(_callbase))
+            call emit('unlink',reg(_callbase + 1))
             call emit('move',reg(_dynamicreturned) || ',' || reg(_dynamicarguments))
           end
         end
@@ -3105,7 +3129,7 @@ compilation: class
     call dynamicroute('linkchild')
     call emit(prefix || '_protected:')
     do index = 1 to words(_signals); call emit('sigpush',llrxastext..quote(word(_signals,index) as .binary)); end
-    do index = 1 to words(_signals); call emit('sigbrv',prefix || '_childfailure,r0,' || llrxastext..quote(word(_signals,index) as .binary)); end
+    do index = 1 to words(_signals); call emit('sigcatch',prefix || '_childfailure,r0,' || llrxastext..quote(word(_signals,index) as .binary)); end
     if _bound then do
       providers = dereference _providers
       do index = 1 to providers.count()
@@ -3147,7 +3171,7 @@ compilation: class
     call emit('link',receiver || ',' || reg(_dynamicreturned))
     symbol = member('rexxactivation.rexxactivationarguments','returnvalue','.rexxvalue..rexxvalue'); call invoke(reg(_workbase + 6),symbol,1,receiver)
     symbol = member('rexxactivation.rexxactivationarguments','hasreturnvalue','.boolean'); call invoke(reg(_workbase + 7),symbol,1,receiver); call emit('unlink',receiver)
-    call emit('linkref',receiver || ',' || reg(_workbase + 4))
+    call emit('reflink',receiver || ',' || reg(_workbase + 4))
     symbol = member('rexxactivation.rexxactivationarguments','requestprogramexit','.void','.rexxvalue..rexxvalue .boolean')
     call argcopy(2,reg(_workbase + 6)); call argcopy(3,reg(_workbase + 7)); call invoke('',symbol,3,receiver); call emit('unlink',receiver)
     call emit(prefix || '_return:'); call normalterminal(reg(_dynamicreturned))
@@ -3189,7 +3213,9 @@ compilation: class
   /** Select admitted same-frame SIGNAL work. Table payload/transport has no
    * runtime representation; name transport aliases one owned scalar register. */
   /** Metadata observes the owned value after its actual producer. No
-   * conversion, helper call or artificial executable boundary is introduced. */
+   * conversion, helper call or artificial executable boundary is introduced.
+   * Assignment events precede the store's existing pool-reference cleanup,
+   * so an unreached predecessor cannot contribute an event at a shared join. */
   traceevent: method = .void
     arg op = .llir..opview, clause = .int
     name = op.name(); kind = ''; mask = 4; value = 0
@@ -3215,7 +3241,7 @@ compilation: class
     text = reg(_workbase + 9); activation = reg(_workbase + 4); receiver = reg(_workbase + 1)
     symbol = member('rexxvalue.rexxvalue','asstring','.string','.int','1')
     call argcopy(1,input(op)); call emit('load',reg(_callbase + 2) || ',1'); call invoke(text,symbol,2)
-    call binding(input(op,2),'activation',activation); call emit('linkref',receiver || ',' || activation)
+    call binding(input(op,2),'activation',activation); call emit('reflink',receiver || ',' || activation)
     symbol = member('rexxactivation.rexxactivationarguments','settraceoption','.boolean','.string')
     call argcopy(2,text); call invoke(reg(_workbase + 5),symbol,2,receiver)
     call emit('unlink',receiver); call emit('null',activation); call emit('null',text)
@@ -3232,7 +3258,7 @@ compilation: class
     symbol = imported('library','rxfnsb._trace_current_format','.string','')
     call invoke(reg(_traceouterformat),symbol,0)
     call emit('sigpush','"BREAKPOINT"'); call emit('load',reg(_traceactive) || ',1')
-    call emit('linkref',reg(_workbase + 1) || ',a1')
+    call emit('reflink',reg(_workbase + 1) || ',a1')
     symbol = member('rexxclassiccontext.rexxclassiccontext','parseobservations','.boolean')
     call invoke(reg(_traceparse),symbol,1,reg(_workbase + 1))
     symbol = member('rexxclassiccontext.rexxclassiccontext','enableparseobservations','.void','.boolean')
@@ -3245,7 +3271,7 @@ compilation: class
     arg context = .string
     activation = reg(_workbase + 4); receiver = reg(_workbase + 1); text = reg(_workbase + 9)
     call emit('bpoff')
-    call binding(context,'activation',activation); call emit('linkref',receiver || ',' || activation)
+    call binding(context,'activation',activation); call emit('reflink',receiver || ',' || activation)
     symbol = member('rexxactivation.rexxactivationarguments','tracesetting','.string')
     call invoke(text,symbol,1,receiver); call emit('unlink',receiver); call emit('null',activation)
     symbol = imported('library','rxfnsb._trace_mode_from_option','.string','.string')
@@ -3264,7 +3290,7 @@ compilation: class
     call emit('brf',prefix || '_done,' || reg(_traceactive))
     call emit('copy',reg(_traceevent) || ',r0'); call emit('copy',reg(_tracescratch) || ',' || reg(_scratch))
     call emit('bpoff')
-    call emit('linkref',reg(_workbase + 1) || ',a1')
+    call emit('reflink',reg(_workbase + 1) || ',a1')
     symbol = member('rexxclassiccontext.rexxclassiccontext','enableparseobservations','.void','.boolean')
     call argcopy(2,reg(_traceparse)); call invoke('',symbol,2,reg(_workbase + 1))
     call emit('unlink',reg(_workbase + 1)); call emit('null',reg(_traceparse))
@@ -3286,7 +3312,7 @@ compilation: class
   clauseoperation: method = .void
     activation = reg(_workbase + 4); receiver = reg(_workbase + 1)
     call binding('a1','activation',activation)
-    call emit('linkref',receiver || ',' || activation)
+    call emit('reflink',receiver || ',' || activation)
     symbol = member('rexxactivation.rexxactivationarguments','beginclausetime','.void')
     call invoke('',symbol,1,receiver)
     call emit('unlink',receiver); call emit('null',activation)
@@ -3313,7 +3339,7 @@ compilation: class
       call invoke(reg(_dynamickind),symbol,1,receiver); call emit('unlink',receiver)
       call emit('seq',flag || ',' || reg(_dynamickind) || ',"static"'); call emit('brt',prefix || '_static,' || flag)
       call dynamicdispatch('',prefix || '_dynamic')
-      call binding(context,'activation',activation); call emit('linkref',receiver || ',' || activation)
+      call binding(context,'activation',activation); call emit('reflink',receiver || ',' || activation)
       symbol = member('rexxactivation.rexxactivationarguments','programexitrequested','.boolean'); call invoke(flag,symbol,1,receiver); call emit('unlink',receiver)
       call emit('brf',prefix || '_noexit,' || flag)
       call emit('copy',result(op) || ',' || reg(_dynamicreturned)); call emit('br',prefix || '_finished')
@@ -3337,7 +3363,7 @@ compilation: class
     call emit('brf',prefix || '_ready,' || delivered)
     if _hastrace then call tracesync(context)
     call binding(context,'activation',activation)
-    call emit('linkref',receiver || ',' || activation)
+    call emit('reflink',receiver || ',' || activation)
     symbol = member('rexxactivation.rexxactivationarguments','takecalldispatcherror','.string')
     call invoke(detail,symbol,1,receiver); call emit('unlink',receiver)
     call emit('strlen',flag || ',' || detail)
@@ -3373,13 +3399,13 @@ compilation: class
     end
     call emit('load',reg(_handlersactive) || ',0'); call emit(prefix || '_done:')
     return
-  /** Capture reads only a VM-bound runtime_signal produced by sigbrv. Links
+  /** Capture reads only a VM-bound runtime_signal produced by sigcatch. Links
    * expose raw fields synchronously; the destination is a separate owned cell. */
   rawcondition: method = .void
     arg event = .string, destination = .string, ordinal = .int
     raw = reg(_workbase + 5); field = reg(_workbase + 6)
-    call emit('linkattr1',raw || ',' || event || ',5')
-    call emit('linkattr1',field || ',' || raw || ',' || ordinal)
+    call emit('attrlink',raw || ',' || event || ',5')
+    call emit('attrlink',field || ',' || raw || ',' || ordinal)
     call emit('copy',destination || ',' || field)
     call emit('unlink',field); call emit('unlink',raw)
     call emit('null',field); call emit('null',raw)
@@ -3390,7 +3416,7 @@ compilation: class
     arg event = .string, destination = .string, prefix = .string
     activation = reg(_workbase + 4); receiver = reg(_workbase + 1); accepted = reg(_workbase + 9)
     call binding('a1','activation',activation)
-    call emit('linkref',receiver || ',' || activation)
+    call emit('reflink',receiver || ',' || activation)
     symbol = member('rexxactivation.rexxactivationarguments','requestprogramfailure','.boolean','.rxfnsb..runtime_signal')
     call argcopy(2,event); call invoke(accepted,symbol,2,receiver)
     call emit('unlink',receiver); call emit('null',activation)
@@ -3424,7 +3450,7 @@ compilation: class
     do i = 1 to words(_signals)
       call emit(prefix || '_raise' || i || ':')
       call emit('sighalt',llrxastext..quote(word(_signals,i) as .binary))
-      call emit('signalorigin',llrxastext..quote(word(_signals,i) as .binary) || ',' || reg(_capturepayload) || ',' || reg(_captureowner))
+      call emit('sigraiseat',llrxastext..quote(word(_signals,i) as .binary) || ',' || reg(_capturepayload) || ',' || reg(_captureowner))
       call emit('br',prefix || '_resumed')
     end
     call emit(prefix || '_resumed:')
@@ -3450,7 +3476,7 @@ compilation: class
         call emit('load',reg(_callbase + 7) || ',' || _selectlines[op.id()]); call invoke('',symbol,7)
         return
       end
-      call binding(input(op,2),'activation',activation); call emit('linkref',receiver || ',' || activation)
+      call binding(input(op,2),'activation',activation); call emit('reflink',receiver || ',' || activation)
       setter = 'setsignalpolicy'
       if name = 'call.policy' & handler > 0 then setter = 'setcallpolicy'
       symbol = member('rexxactivation.rexxactivationarguments',setter,'.void','.int .int')
@@ -3490,7 +3516,7 @@ compilation: class
         call argcopy(1,reg(_dynamicscope),1); call argcopy(2,reg(_captureowner)); call invoke(reg(_dynamicboundary),symbol,2)
         call dynamicdispatch('',prefix || '_dynamic')
       end
-      call binding(input(op,2),'activation',activation); call emit('linkref',receiver || ',' || activation)
+      call binding(input(op,2),'activation',activation); call emit('reflink',receiver || ',' || activation)
       symbol = member('rexxactivation.rexxactivationarguments','signalpolicy','.int','.int')
       call argcopy(2,input(op)); call invoke(result(op),symbol,2,receiver)
       call emit('unlink',receiver); call emit('null',activation)
@@ -3502,7 +3528,7 @@ compilation: class
     end
     if name = 'signal.deliver' then do
       bits = op.attribute('condition'); condition = <at..i64>(0) bits
-      call binding(input(op),'activation',activation); call emit('linkref',receiver || ',' || activation)
+      call binding(input(op),'activation',activation); call emit('reflink',receiver || ',' || activation)
       symbol = member('rexxactivation.rexxactivationarguments','setsignalpolicy','.void','.int .int')
       call emit('load',reg(_callbase + 2) || ',' || condition); call emit('load',reg(_callbase + 3) || ',0')
       call invoke('',symbol,3,receiver); call emit('unlink',receiver)
@@ -3530,7 +3556,7 @@ compilation: class
       /* A second armed SYNTAX handler sees this delivery failure in the same
        * activation. Preserve the original helper-site override as well. */
       call emit('copy',reg(_faultline) || ',' || reg(_captureline)); call emit('load',reg(_capturebusy) || ',0')
-      call emit('signalorigin','"CLASSIC_SYNTAX",' || detail || ',' || reg(_captureowner))
+      call emit('sigraiseat','"CLASSIC_SYNTAX",' || detail || ',' || reg(_captureowner))
       symbol = imported('llctarget','llctarget.absent','.rexxactivation..rexxactivationarguments','')
       call invoke(result(op),symbol,0); return
     end
@@ -3559,7 +3585,7 @@ compilation: class
     if name = 'signal.mark' then do
       pool = reg(_workbase + 2); receiver = reg(_workbase + 1)
       call binding(input(op,2),'pool',pool)
-      call emit('linkref',receiver || ',' || pool)
+      call emit('reflink',receiver || ',' || pool)
       symbol = member('rexxpool.rexxvariablepool','setsignalline','.void','.int')
       call emit('load',reg(_callbase + 2) || ',' || _selectlines[opid]); call invoke('',symbol,2,receiver)
       call emit('unlink',receiver); call emit('null',pool)
@@ -3592,7 +3618,7 @@ compilation: class
       end
       callid = entryfacts.programcall(op.id())
       if _graph.operation(callid).name() <> 'crexx.c.call' then call binding(input(op),'activation',activation)
-      call emit('linkref',receiver || ',' || activation)
+      call emit('reflink',receiver || ',' || activation)
       symbol = member('rexxactivation.rexxactivationarguments','programexitrequested','.boolean')
       call invoke(result(op),symbol,1,receiver)
       call emit('unlink',receiver); call emit('null',activation)
@@ -3606,7 +3632,7 @@ compilation: class
     call invoke(present,symbol,1,packet)
     call emit('unlink',packet)
     call binding(input(op,2),'activation',activation)
-    call emit('linkref',receiver || ',' || activation)
+    call emit('reflink',receiver || ',' || activation)
     symbol = member('rexxactivation.rexxactivationarguments','requestprogramexit','.void','.rexxvalue..rexxvalue .boolean')
     call argcopy(2,value); call argcopy(3,present); call invoke('',symbol,3,receiver)
     call emit('unlink',receiver)
@@ -3621,10 +3647,10 @@ compilation: class
     receiver = reg(_workbase); valuesref = reg(_workbase + 2); presenceref = reg(_workbase + 3)
     /* Metadata proves these are distinct array attributes of the stable
      * packet. Detach the temporary field links before any fallible call. */
-    call emit('linkattr1',receiver || ',' || input(op) || ',' || _bifvalues)
-    call emit('mkref',valuesref || ',' || receiver); call emit('unlink',receiver)
-    call emit('linkattr1',receiver || ',' || input(op) || ',' || _bifpresence)
-    call emit('mkref',presenceref || ',' || receiver); call emit('unlink',receiver)
+    call emit('attrlink',receiver || ',' || input(op) || ',' || _bifvalues)
+    call emit('refmake',valuesref || ',' || receiver); call emit('unlink',receiver)
+    call emit('attrlink',receiver || ',' || input(op) || ',' || _bifpresence)
+    call emit('refmake',presenceref || ',' || receiver); call emit('unlink',receiver)
     symbol = imported('llctarget','llctarget.bifarguments','.rexxclassicbifs..rexxbifcallcontext','reference@.rexxclassiccontext..rexxclassiccontext .string reference@.rexxvalue[*] reference@.int[*]')
     call argcopy(1,input(op,2)); call argtext(2,name); call argcopy(3,valuesref); call argcopy(4,presenceref)
     call invoke(owner,symbol,4)
@@ -3685,7 +3711,7 @@ compilation: class
         call emit('load',result(op) || ',1'); call emit(prefix || '_done:'); return
       end
       call binding(input(op),'activation',activation)
-      call emit('linkref',receiver || ',' || activation)
+      call emit('reflink',receiver || ',' || activation)
       symbol = member('rexxactivation.rexxactivationarguments','procedureeligible','.boolean')
       call invoke(reg(_workbase + 5),symbol,1,receiver)
       call emit('unlink',receiver); call emit('null',activation)
@@ -3714,7 +3740,7 @@ compilation: class
     end
     if name = 'procedure.consume' | name = 'procedure.enter' then do
       call binding(input(op),'activation',activation)
-      call emit('linkref',receiver || ',' || activation)
+      call emit('reflink',receiver || ',' || activation)
       membername = 'consumefirstinstruction'
       if name = 'procedure.enter' then membername = 'enterprocedure'
       symbol = member('rexxactivation.rexxactivationarguments',membername,'.void')
@@ -3728,7 +3754,7 @@ compilation: class
       symbol = member('rexxpool.rexxvariablepool','inheritcommandstatus','.void','reference@.rexxpool..rexxvariablepool')
       call argcopy(2,reg(_savedpool)); call invoke('',symbol,2,receiver)
       call emit('unlink',receiver)
-      call emit('linkref',receiver || ',' || input(op))
+      call emit('reflink',receiver || ',' || input(op))
       symbol = member('rexxclassiccontext.rexxclassiccontext','bindpool','.void','reference@.rexxpool..rexxvariablepool')
       call argcopy(2,reg(_privatepool),1); call invoke('',symbol,2,receiver)
       /* Commit immediately after the checked atomic bind, before any later

@@ -9,10 +9,9 @@ The [UI expansion plan](PLAN.md) treats this ANSI host as the full-screen
 terminal track alongside GTK and a proposed browser host. Graph editing may
 use a labeled node/edge list or bounded cell viewport, and a strategy map may
 use a bounded cell viewport with keyboard selection and actions. These are
-planned semantic alternatives, not implemented 2D graphics. The application
-must receive an explicit unsupported result when an operation has no usable
-terminal path; the current view renderer does not yet provide that refusal
-contract.
+semantic alternatives rather than 2D graphics. Unsupported complete views
+receive `ui.view.refused` before replacement; the application may select one
+supported fallback while the last valid frame and its hit geometry remain.
 
 ## Responsibilities and lifecycle
 
@@ -65,6 +64,66 @@ names leak into the feature. A second simultaneous dialog is reported as
 `dialog_busy`; unsupported effects/purposes get explicit failure, not false
 success. The current host handles admission errors by stopping cleanly; it is
 not an unbounded, concurrent event service.
+
+## Responsive semantic workspace
+
+UIX-STEP14 adds nested `group`, `document`, `collection` and `textarea`
+projection. Qualification stays open in [the existing plan](PLAN.md); a source
+fixture or local library result does not establish campaign/human acceptance.
+Legacy flat views retain their row/column projection. Semantic views use one
+virtual column root inside the viewport, below the title and above the key
+help; application groups supply all further composition. No layout branch
+treats 80 columns or 24 rows as a preferred size.
+
+A group uses `layout="column"`, `row`, `responsive` or `deck`; `parent` names an
+earlier group. Bounded `minWidth` and `minHeight` use character/line measures,
+`grow` allocates spare space and `gap` separates children. A group's `minHeight`
+is a lower bound; its intrinsic heading/control height still applies. Responsive layout
+chooses a row when child minima fit both axes, otherwise a fitting column,
+otherwise a one-child deck. Deck arrows select stable child IDs; a compact
+selected caption remains visible when all tab captions do not fit. Hidden
+children have no drawn focus, hit or presentation ranges. Explicit nonresponsive
+rows/columns clip within their parent; applications should place adaptive
+workspace regions inside responsive groups and reserve small fixed rows for
+essential status/composer/actions.
+
+Documents contain the existing bounded semantic blocks and runs. Optional
+run `tone` values color a chronological dialogue without splitting it into one
+control per line; text/actions remain plain semantic content. ANSI refuses
+external document links explicitly. Collections contain bounded stable
+`id/text/tone?` summaries and a selected item. Each text region scrolls
+independently: Page keys target focus and the wheel targets the pointer region.
+Resize retains an original-text anchor. `follow="tail"` follows appended text
+only while already at the end; otherwise `+new` signals additional content.
+Collection/deck selection uses `widget.selection.changed`; Enter activates a
+selected collection item through `widget.item.activated`.
+
+Textarea edits insert at a scalar caret, with Left/Right/Home/End/Up/Down,
+Backspace/Delete and cursor-follow wrapping. Enter inserts LF; sending uses an
+ordinary labelled button. Unrelated progress/resize does not replace a draft.
+Semantic focus targets are stable strings; legacy `focus=true` names that
+node. Disabled controls do not enter hit/focus geometry or shortcut activation.
+Resize or changed view content invalidates an outstanding pointer press.
+
+The shared `uiterminal_editor` owns multiline insertion, deletion and visual-row
+navigation; resize changes its wrapping width without replacing its draft or
+caret. The ANSI host admits at most sixteen adjacent native text records before
+redraw and stops the burst on other input. Semantic projection compares cells
+with the last successful complete frame, so an unchanged frame writes nothing
+and ordinary editing changes only affected cells. Initial, resized and
+post-modal frames clear once. Relative right-hand controls in column/root
+layouts share compact row bands; a fixed control-only group does not absorb
+spare vertical space.
+
+After a complete successful native frame write, `ui.content.presented` may
+report `node`, `content_id`, `revision`, `start` and `end`. The range is 1-based
+and half-open in original scalar text: runs concatenate and blocks join with
+one LF. It reports visible source coverage, never generated wrapped row IDs or
+proof of reading. The feature owns exact-pin validation and proposal coverage.
+Unchanged ranges do not create a redraw/event loop; hidden, refused and failed
+frames contribute nothing. Revision is bounded to 999999999.
+Very large viewports may require several native output batches, each within
+the provider's 1 MiB UTF-8 bound; no observation is posted unless all succeed.
 
 ## Standard dialogs and RXPP
 

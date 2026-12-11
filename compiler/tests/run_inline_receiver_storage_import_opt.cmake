@@ -99,8 +99,8 @@ foreach(import_mode IN ITEMS source binary)
                         "${import_mode} optimized receiver storage introduced an avoidable full-value copy: copies=${optimized_value_copy_count}, expected at most 7")
             endif()
 
-            string(REGEX MATCHALL "\n[ \t]+mkref " receiver_reference_captures "${main_rxas}")
-            string(REGEX MATCHALL "\n[ \t]+linkref " receiver_live_links "${main_rxas}")
+            string(REGEX MATCHALL "\n[ \t]+refmake " receiver_reference_captures "${main_rxas}")
+            string(REGEX MATCHALL "\n[ \t]+reflink " receiver_live_links "${main_rxas}")
             string(REGEX MATCHALL
                    "\.traceevent \"[A-Z]\" [^\n]* \"I\" [^\n]*\"__inline_receiver_ref_[^\"]*\""
                    integer_receiver_captures "${main_rxas}")
@@ -111,7 +111,7 @@ foreach(import_mode IN ITEMS source binary)
                NOT receiver_live_link_count EQUAL 4 OR
                integer_receiver_capture_count LESS 4)
                 message(FATAL_ERROR
-                        "${import_mode} optimized computed receivers did not retain four integer evaluate-once live storage links: mkref=${receiver_reference_count}, linkref=${receiver_live_link_count}, integer captures=${integer_receiver_capture_count}")
+                        "${import_mode} optimized computed receivers did not retain four integer evaluate-once live storage links: refmake=${receiver_reference_count}, reflink=${receiver_live_link_count}, integer captures=${integer_receiver_capture_count}")
             endif()
 
             string(FIND "${main_rxas}"
@@ -153,7 +153,7 @@ foreach(import_mode IN ITEMS source binary)
                 message(FATAL_ERROR
                         "${import_mode} optimized class-attribute receiver was deep-copied instead of live-linked:\n${holder_section}")
             endif()
-            string(REGEX MATCH "linkattr1 [^\n]*,a1,1" holder_live_link "${holder_section}")
+            string(REGEX MATCH "attrlink [^\n]*,a1,1" holder_live_link "${holder_section}")
             string(FIND "${holder_section}"
                     "inline_receiver_storage_dep.token.settext()"
                     holder_mutator)

@@ -486,6 +486,31 @@ static int inline_expansion_cost_collect(ASTNode *root, InlineExpansionCost *cos
     return cost->valid;
 }
 
+/* Fresh receiver storage is implicit in an ordinary factory call. Expanding
+ * that ABI setup must not turn an otherwise tiny helper into authored body
+ * complexity. Keep these nodes in the full executable/serialized cost; this
+ * count is used only by the existing tiny-helper classification. */
+static size_t inline_implicit_factory_reset_nodes(ASTNode *node) {
+    ASTNode *child;
+    size_t count = 0;
+
+    if (!node || inline_node_is_callable_def(node)) return 0;
+    child = node->child;
+    if (node->node_type == ASSEMBLER &&
+        node->source_provenance == AST_SOURCE_SYNTHETIC &&
+        node->node_string && node->node_string_length == 4 &&
+        memcmp(node->node_string, "null", 4) == 0 &&
+        child && child->node_type == VAR_TARGET &&
+        !child->child && !child->sibling && child->symbolNode &&
+        child->symbolNode->symbol && child->symbolNode->symbol->is_factory) {
+        return 2; /* instruction and its single receiver operand */
+    }
+    for (; child; child = child->sibling) {
+        count += inline_implicit_factory_reset_nodes(child);
+    }
+    return count;
+}
+
 static int inline_expansion_cost_is_strict_improvement(const InlineExpansionCost *reference,
                                                        const InlineExpansionCost *candidate) {
     int strict;
@@ -824,6 +849,7 @@ static int inline_expansion_plan_commit(Context *context,
                                         ASTNode *candidate_root) {
     int exact_scalar_accessor;
     int tiny_callable;
+    size_t implicit_factory_nodes;
 
     if (!plan || !plan->original_call || !plan->replacement_target ||
         !candidate_root || plan->committed) {
@@ -856,8 +882,12 @@ static int inline_expansion_plan_commit(Context *context,
     exact_scalar_accessor = plan->callee_symbol && plan->callee_symbol->ast_template &&
                             inline_exact_scalar_accessor_kind(plan->callee_symbol->ast_template) !=
                                 INLINE_SCALAR_ACCESSOR_NONE;
+    implicit_factory_nodes = plan->callee_symbol && plan->callee_symbol->ast_template ?
+            inline_implicit_factory_reset_nodes(
+                    ast_chld(plan->callee_symbol->ast_template, INSTRUCTIONS, 0)) : 0;
     tiny_callable = plan->callee_symbol && plan->callee_symbol->inline_summary &&
-                    plan->callee_symbol->inline_summary->structural_nodes <= 20;
+                    implicit_factory_nodes <= plan->callee_symbol->inline_summary->structural_nodes &&
+                    plan->callee_symbol->inline_summary->structural_nodes - implicit_factory_nodes <= 20;
     if (!exact_scalar_accessor && !tiny_callable) {
         InlineExpansionCost executable_reference;
 
@@ -1211,24 +1241,44 @@ static int inline_validate_detached_receiver_guard_clone(ASTNode *instr_list,
         attribute_reads = 0;
         if (!guard_symbol || !rhs ||
             !inline_receiver_guard_condition_walk(rhs, &attribute_reads) ||
-            attribute_reads != 1 || !guard_if || guard_if->node_type != IF ||
+            attribute_reads > 1 || !guard_if || guard_if->node_type != IF ||
             !condition || condition->node_type != VAR_SYMBOL || condition->child ||
             condition->value_type != TP_BOOLEAN || condition->value_dims != 0 ||
             !condition->symbolNode || condition->symbolNode->symbol != guard_symbol ||
             !leave || leave->node_type != LEAVE_WITH || leave->sibling ||
-            leave->association != block_expr || leave->value_type != TP_BOOLEAN ||
+            leave->association != block_expr ||
+            !inline_type_is_detached_guard_scalar(block_expr->value_type) ||
+            ((leave->target_type != TP_UNKNOWN && leave->target_type != TP_VOID
+                  ? leave->target_type
+                  : leave->value_type) != block_expr->value_type) ||
             leave->value_dims != 0 || !leave->child || leave->child->sibling) {
+            return 0;
+        }
+        attribute_reads = 0;
+        if (!inline_receiver_guard_condition_walk(leave->child, &attribute_reads) ||
+            attribute_reads > 1) {
             return 0;
         }
         guard_count++;
         statement = guard_if->sibling;
     }
 
-    return guard_count == clone_state->method_receiver_detached_guard_expected &&
-           statement && statement->node_type == LEAVE_WITH &&
-           statement->association == block_expr && statement->value_type == TP_BOOLEAN &&
-           statement->value_dims == 0 && statement->child &&
-           !statement->child->sibling && !statement->sibling;
+    if (guard_count != clone_state->method_receiver_detached_guard_expected ||
+        !statement || statement->node_type != LEAVE_WITH ||
+        statement->association != block_expr ||
+        !inline_type_is_detached_guard_scalar(block_expr->value_type) ||
+        ((statement->target_type != TP_UNKNOWN && statement->target_type != TP_VOID
+              ? statement->target_type
+              : statement->value_type) != block_expr->value_type) ||
+        statement->value_dims != 0 || !statement->child ||
+        statement->child->sibling || statement->sibling) {
+        return 0;
+    }
+    {
+        size_t final_attr_reads = 0;
+        return inline_receiver_guard_condition_walk(statement->child, &final_attr_reads) &&
+               final_attr_reads <= 1;
+    }
 }
 
 static ASTNode *inline_build_block_expr(Context *context,
@@ -1518,9 +1568,11 @@ static int ast_inline_statement(Context *context,
             if (return_plan && return_plan->return_target) {
                 Scope *caller_scope;
 
-                caller_scope = call_node->scope ? call_node->scope :
-                               (return_plan->return_target->scope ?
-                                return_plan->return_target->scope :
+                /* The destination belongs to the caller, even when the
+                 * call itself already carries an inline callee scope. */
+                caller_scope = return_plan->return_target->scope ? return_plan->return_target->scope :
+                               (call_node->scope ?
+                                call_node->scope :
                                 inline_scope);
                 ret_assign->scope = caller_scope;
                 ret_lhs = inline_clone_subtree_in_scope(context,
@@ -1620,9 +1672,12 @@ static int ast_inline_statement(Context *context,
                 /* This assignment is created after final type validation;
                  * the cloned callee target does not describe its new caller. */
                 ast_sttn(ret_rhs, ret_lhs);
-                ast_svtn(ret_assign, ret_lhs);
-                ast_rttp(ret_assign);
+            } else if (ret_lhs->value_dims == 0 && ret_rhs->value_dims == 0 &&
+                       ret_rhs->target_type == TP_UNKNOWN) {
+                ast_sttn(ret_rhs, ret_lhs);
             }
+            ast_svtn(ret_assign, ret_lhs);
+            ast_rttp(ret_assign);
 
             /* Aggregate caller locals can use the direct register-copy form.
              * A class attribute is receiver-owned storage, so keep the

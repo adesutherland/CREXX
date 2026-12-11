@@ -42,7 +42,6 @@
 
 /* Max buffer size - todo change to a dynamic solution */
 #define MAX_LINE_SIZE 5000
-#include "../binutils/include/opdata.c"
 
 static void get_mnemonic(char *dest, const char *name) {
     int i = 0;
@@ -55,7 +54,7 @@ static void get_mnemonic(char *dest, const char *name) {
 
 /* Encodes a string to a buffer. Like snprintf() it returns the number of characters
  * that would have been written */
-static size_t encode_print(char* buffer, size_t buffer_len, char* string, size_t length) {
+static size_t encode_print(char* buffer, size_t buffer_len, const char* string, size_t length) {
 
 #define ADD_CHAR_TO_BUFFER(ch) {out_len++; if (buffer_len) { *(buffer++) = (ch); buffer_len--; }}
 
@@ -134,6 +133,43 @@ static size_t encode_print(char* buffer, size_t buffer_len, char* string, size_t
     if (buffer_len) *buffer = 0;
     return out_len;
 #undef ADD_CHAR_TO_BUFFER
+}
+
+/* Preserve snprintf-style length reporting while reserving a terminator at
+ * every capacity, including the exact closing-quote boundary. */
+static size_t rxda_quote_delimited(char *buffer, size_t capacity,
+                                    const char *source, size_t length,
+                                    char delimiter) {
+    size_t encoded;
+    size_t copied;
+    if (capacity < 2u) {
+        encoded = encode_print(NULL, 0u, source, length);
+        if (capacity) buffer[0] = 0;
+    } else {
+        buffer[0] = delimiter;
+        encoded = encode_print(buffer + 1u, capacity - 2u, source, length);
+        copied = encoded < capacity - 2u ? encoded : capacity - 2u;
+        if (copied < capacity - 2u) buffer[1u + copied++] = delimiter;
+        buffer[1u + copied] = 0;
+    }
+    return encoded > SIZE_MAX - 2u ? SIZE_MAX : encoded + 2u;
+}
+
+size_t rxda_quote_text(char *buffer, size_t capacity,
+                       const char *source, size_t length) {
+    return rxda_quote_delimited(buffer, capacity, source, length, '"');
+}
+
+/* CHAR accepts the existing one-byte escape spellings, not STRING's arbitrary
+ * hex escape form. Leave the historical raw spelling for unmapped bytes. */
+static size_t rxda_quote_character(char *buffer, size_t capacity, char value) {
+    switch (value) {
+        case 0: case '\n': case '\t': case '\a': case '\b': case '\f':
+        case '\r': case '\v': case '\'': case '"': case '\\': case '?':
+            return rxda_quote_delimited(buffer, capacity, &value, 1u, '\'');
+        default:
+            return (size_t)snprintf(buffer, capacity, "'%c'", value);
+    }
 }
 
 /* Encodes a binary array to a hex string buffer. Like snprintf() it returns the number of characters
@@ -237,10 +273,23 @@ static void output_meta_task_target_line(FILE *stream,
                                          const char *indent) {
     char symbol_buffer[MAX_LINE_SIZE];
     char binding_buffer[MAX_LINE_SIZE];
+    string_constant *symbol_const;
     string_constant *binding;
+    unsigned char placeholder[RX_GRAPH_TASK_BINDING_SIZE];
+    const char *kind_name = mentry->kind == 3u ? "factory"
+                          : mentry->kind == 2u ? "method" : "procedure";
 
     get_const_string(pgm, symbol_buffer, sizeof(symbol_buffer), mentry->symbol);
+    symbol_const = (string_constant *)(pgm->const_pool + mentry->symbol);
     binding = (string_constant *)(pgm->const_pool + mentry->binding);
+    rx_graph_task_placeholder(symbol_const->string, placeholder);
+    if (mentry->kind >= 1u && mentry->kind <= 3u &&
+        binding->string_len == RX_GRAPH_TASK_BINDING_SIZE &&
+        (memcmp(binding->string, "RXTB\x01", 5u) == 0 ||
+         memcmp(binding->string, placeholder, RX_GRAPH_TASK_BINDING_SIZE) == 0)) {
+        fprintf(stream, "%s.task %s %s\n", indent, symbol_buffer, kind_name);
+        return;
+    }
     encode_binary_to_hex(binding_buffer,
                          sizeof(binding_buffer),
                          binding->string,
@@ -445,37 +494,15 @@ static void output_meta_autoload_for_symbol(FILE *stream,
 static size_t get_func_string(bin_space *pgm, char *buffer,
                               size_t buffer_len, size_t index);
 
-static void output_meta_initializer_for_symbol(FILE *stream,
-                                               module_file *module,
-                                               bin_space *pgm,
-                                               const char *symbol,
-                                               const char *indent) {
-    int m;
-
-    if (!symbol) return;
-    m = module->header.meta_head;
-    while (m != -1) {
-        chameleon_constant *entry =
-            (chameleon_constant *)(module->constant + m);
-        if (entry->type == META_INITIALIZER) {
-            meta_initializer_constant *initializer =
-                (meta_initializer_constant *)(module->constant + m);
-            char *initializer_symbol =
-                get_const_raw_string_alloc(pgm, initializer->symbol);
-            if (initializer_symbol && strcmp(initializer_symbol, symbol) == 0) {
-                char symbol_buffer[MAX_LINE_SIZE];
-                char function_buffer[MAX_LINE_SIZE];
-                get_const_string(pgm, symbol_buffer, sizeof(symbol_buffer),
-                                 initializer->symbol);
-                get_func_string(pgm, function_buffer, sizeof(function_buffer),
-                                initializer->function);
-                fprintf(stream,
-                        "%s.meta %s=\".initializer\" \".void\" %s \"\"\n",
-                        indent ? indent : "", symbol_buffer, function_buffer);
-            }
-            free(initializer_symbol);
-        }
-        m = ((meta_entry *)(module->constant + m))->next;
+static void output_meta_initializer_line(FILE *stream, bin_space *pgm,
+                                         const meta_initializer_constant *initializer,
+                                         const char *indent) {
+    char *symbol = get_const_string_alloc(pgm,initializer->symbol);
+    const proc_constant *procedure = (const proc_constant *)(pgm->const_pool + initializer->function);
+    if (symbol) {
+        fprintf(stream,"%s.meta %s=\".initializer\" \".void\" %s() \"\"\n",
+                indent ? indent : "",symbol,procedure->name);
+        free(symbol);
     }
 }
 
@@ -564,33 +591,13 @@ static size_t disassemble_operand(bin_space *pgm,
     if (module && module->graph_operands &&
         rx_graph_operand_kind(opcode, operand_index) != RX_GRAPH_OPERAND_NONE) {
         char *text;
-        size_t encoded;
 
         text = rx_graph_operand_text(module->semantic_graph,
                                      opcode,
                                      operand_index,
                                      (uint32_t)pgm->binary[index].index);
         if (!text) return (size_t)snprintf(buffer, buffer_len, "*INVALID_GRAPH_ID*");
-        out_len = 1u;
-        if (buffer_len) {
-            *buffer++ = '"';
-            buffer_len--;
-        }
-        encoded = encode_print(buffer, buffer_len, text, strlen(text));
-        out_len += encoded;
-        if (encoded < buffer_len) {
-            buffer += encoded;
-            buffer_len -= encoded;
-        } else {
-            buffer += buffer_len;
-            buffer_len = 0u;
-        }
-        out_len++;
-        if (buffer_len) {
-            *buffer++ = '"';
-            buffer_len--;
-            *buffer = 0;
-        }
+        out_len = rxda_quote_text(buffer, buffer_len, text, strlen(text));
         free(text);
         return out_len;
     }
@@ -623,7 +630,8 @@ static size_t disassemble_operand(bin_space *pgm,
                                            FLOAT_CONST_VALUE(pgm->const_pool, pgm->binary[index].index));
             break;
         case OP_CHAR:
-            out_len = snprintf(buffer, buffer_len, "\'%c\'", pgm->binary[index].cconst);
+            out_len = rxda_quote_character(buffer, buffer_len,
+                                            pgm->binary[index].cconst);
             break;
         case OP_STRING:
             ix = pgm->binary[index].index;
@@ -706,23 +714,27 @@ static int rxda_range_valid(size_t total, size_t offset, size_t length) {
     return offset <= total && length <= total - offset;
 }
 
-static int rxda_add_jtable_case(rxda_jtable *table, const unsigned char *payload,
-                                size_t payload_length, uint32_t key_offset,
-                                uint32_t key_length, uint32_t target,
-                                size_t instruction_count) {
-    rxda_jtable_case *entry;
-
-    if (!rxda_range_valid(payload_length, key_offset, key_length) ||
-        target >= instruction_count) return 0;
-    entry = calloc(1, sizeof(*entry));
+static int rxda_append_jtable_case(void *context, const unsigned char *key,
+                                    uint32_t key_length, uint32_t target) {
+    rxda_jtable *table = context;
+    rxda_jtable_case *entry = calloc(1, sizeof(*entry));
     if (!entry) return 0;
-    entry->key = payload + key_offset;
+    entry->key = key;
     entry->key_length = key_length;
     entry->target = target;
     if (table->cases_tail) table->cases_tail->next = entry;
     else table->cases = entry;
     table->cases_tail = entry;
     return 1;
+}
+
+static int rxda_add_jtable_case(rxda_jtable *table, const unsigned char *payload,
+                                size_t payload_length, uint32_t key_offset,
+                                uint32_t key_length, uint32_t target,
+                                size_t instruction_count) {
+    if (!rxda_range_valid(payload_length, key_offset, key_length) ||
+        target >= instruction_count) return 0;
+    return rxda_append_jtable_case(table, payload + key_offset, key_length, target);
 }
 
 static int rxda_decode_linear_jtable(rxda_jtable *table, const unsigned char *payload,
@@ -772,92 +784,6 @@ static int rxda_decode_open_jtable(rxda_jtable *table, const unsigned char *payl
     return found == case_count;
 }
 
-static int rxda_decode_acph_jtable(rxda_jtable *table, const unsigned char *payload,
-                                   size_t payload_length, uint32_t case_count,
-                                   size_t instruction_count) {
-    uint32_t *pending;
-    uint32_t *visited;
-    size_t pending_count = 0;
-    size_t visited_count = 0;
-    size_t found = 0;
-    size_t capacity = (size_t)case_count + 1u;
-    int ok = 1;
-
-    if (!rxda_range_valid(payload_length, 0, RX_JTABLE_ACPH_HEADER_SIZE) ||
-        capacity > SIZE_MAX / sizeof(*pending)) return 0;
-    pending = malloc(capacity * sizeof(*pending));
-    visited = malloc(capacity * sizeof(*visited));
-    if (!pending || !visited) {
-        free(pending);
-        free(visited);
-        return 0;
-    }
-    pending[pending_count++] = rxda_read_u32le(payload + 12u);
-    while (pending_count && ok) {
-        uint32_t node_offset = pending[--pending_count];
-        uint16_t slot_count;
-        size_t node_length;
-        size_t i;
-
-        for (i = 0; i < visited_count; i++) {
-            if (visited[i] == node_offset) {
-                ok = 0;
-                break;
-            }
-        }
-        if (!ok || visited_count >= capacity ||
-            !rxda_range_valid(payload_length, node_offset, RX_JTABLE_ACPH_NODE_SIZE)) {
-            ok = 0;
-            break;
-        }
-        visited[visited_count++] = node_offset;
-        slot_count = rxda_read_u16le(payload + node_offset + 4u);
-        if (slot_count == 0 || slot_count > RX_JTABLE_ACPH_SYMBOL_COUNT ||
-            (size_t)slot_count > (SIZE_MAX - RX_JTABLE_ACPH_NODE_SIZE) / RX_JTABLE_ACPH_SLOT_SIZE) {
-            ok = 0;
-            break;
-        }
-        node_length = RX_JTABLE_ACPH_NODE_SIZE + (size_t)slot_count * RX_JTABLE_ACPH_SLOT_SIZE;
-        if (!rxda_range_valid(payload_length, node_offset, node_length)) {
-            ok = 0;
-            break;
-        }
-        for (i = 0; i < slot_count; i++) {
-            size_t slot_offset = node_offset + RX_JTABLE_ACPH_NODE_SIZE +
-                                 i * RX_JTABLE_ACPH_SLOT_SIZE;
-            unsigned char kind = payload[slot_offset + 2u];
-            uint32_t value_offset = rxda_read_u32le(payload + slot_offset + 4u);
-            if (kind == RX_JTABLE_ACPH_SLOT_EMPTY) continue;
-            if (kind == RX_JTABLE_ACPH_SLOT_CHILD) {
-                if (pending_count >= capacity) {
-                    ok = 0;
-                    break;
-                }
-                pending[pending_count++] = value_offset;
-            }
-            else if (kind == RX_JTABLE_ACPH_SLOT_LEAF) {
-                if (!rxda_range_valid(payload_length, value_offset, RX_JTABLE_ACPH_LEAF_SIZE) ||
-                    !rxda_add_jtable_case(table, payload, payload_length,
-                                          rxda_read_u32le(payload + value_offset),
-                                          rxda_read_u32le(payload + value_offset + 4u),
-                                          rxda_read_u32le(payload + value_offset + 8u),
-                                          instruction_count)) {
-                    ok = 0;
-                    break;
-                }
-                found++;
-            }
-            else {
-                ok = 0;
-                break;
-            }
-        }
-    }
-    free(pending);
-    free(visited);
-    return ok && found == case_count;
-}
-
 static int rxda_decode_jtable(bin_space *pgm, rxda_jtable *table) {
     string_constant *constant;
     const unsigned char *payload;
@@ -885,9 +811,8 @@ static int rxda_decode_jtable(bin_space *pgm, rxda_jtable *table) {
             return rxda_decode_open_jtable(table, payload, payload_length,
                                            case_count, pgm->inst_size);
         case RX_JTABLE_ALG_ACPH:
-            if (header_size != RX_JTABLE_ACPH_HEADER_SIZE) return 0;
-            return rxda_decode_acph_jtable(table, payload, payload_length,
-                                           case_count, pgm->inst_size);
+            return rx_jtable_visit_acph(payload, payload_length, pgm->inst_size,
+                                        rxda_append_jtable_case, table);
         default:
             return 0;
     }
@@ -924,13 +849,14 @@ static rxda_jtable *rxda_find_jtable(rxda_jtable *tables, size_t pool_index) {
     return NULL;
 }
 
-static rxda_jtable *rxda_collect_jtables(bin_space *pgm, code_line *source) {
+static rxda_jtable *rxda_collect_jtables(bin_space *pgm, code_line *source,
+                                       size_t first, size_t last) {
     rxda_jtable *tables = NULL;
     rxda_jtable *tail = NULL;
     size_t procedure_start = SIZE_MAX;
-    size_t i = 0;
+    size_t i = first;
 
-    while (i < pgm->inst_size) {
+    while (i < last) {
         size_t instruction = i;
         const OpInfo *op = &op_table[pgm->binary[i++].instruction.opcode];
         size_t operand_count = rxop_format_operand_count(op->format);
@@ -984,12 +910,13 @@ static int rxda_binary_needs_alias(bin_space *pgm, size_t pool_index) {
  * their own symbolic .jtable representation and do not need another alias. */
 static rxda_binary_alias *rxda_collect_binary_aliases(bin_space *pgm,
                                                       code_line *source,
-                                                      rxda_jtable *jump_tables) {
+                                                      rxda_jtable *jump_tables,
+                                                      size_t first, size_t last) {
     rxda_binary_alias *aliases = NULL;
     rxda_binary_alias *tail = NULL;
-    size_t i = 0;
+    size_t i = first;
 
-    while (i < pgm->inst_size) {
+    while (i < last) {
         size_t instruction = i;
         const OpInfo *op = source[instruction].op;
         size_t operand_count = rxop_format_operand_count(op->format);
@@ -1283,8 +1210,6 @@ static void output_imported_proc_meta(FILE *stream, module_file *module, bin_spa
                     output_meta_provider_for_symbol(stream, module, pgm, raw_symbol, "");
                     output_meta_autoload_for_symbol(stream, module, pgm,
                                                     raw_symbol, "");
-                    output_meta_initializer_for_symbol(stream, module, pgm,
-                                                       raw_symbol, "");
                     if (raw_symbol) free(raw_symbol);
                 }
                 m = mentry->base.next;
@@ -1299,7 +1224,9 @@ static void output_imported_proc_meta(FILE *stream, module_file *module, bin_spa
     }
 }
 
-/* Print Meta Data for address starting a procedure - before the procedure header  */
+/* Print class/layout and clear metadata at the procedure-start address. The
+ * defined header must already be emitted: an earlier imported declaration may
+ * still be the assembler/typed reader context, which cannot own these forms. */
 static void output_meta_pre_proc(FILE *stream, module_file *module, bin_space *pgm, size_t address, int globals, int locals) {
     char line_buffer[MAX_LINE_SIZE];
     int  m;
@@ -1421,6 +1348,10 @@ static void output_meta_post_proc(FILE *stream, module_file *module, bin_space *
     m  = get_first_meta_at(module, address);
     while (m != -1) {
         switch ( ((chameleon_constant*)(module->constant + m))->type ) {
+            case META_INITIALIZER:
+                output_meta_initializer_line(stream,pgm,(const meta_initializer_constant *)(module->constant + m),"                ");
+                break;
+
             case META_SOURCE_STEP: {
                 meta_source_step_constant *mentry = ((meta_source_step_constant *) (module->constant + m));
                 output_meta_source_step_line(stream, pgm, mentry, "                ");
@@ -1543,6 +1474,10 @@ static void output_meta(FILE *stream, module_file *module, bin_space *pgm, size_
     m  = get_first_meta_at(module, address);
     while (m != -1) {
         switch ( ((chameleon_constant*)(module->constant + m))->type ) {
+            case META_INITIALIZER:
+                output_meta_initializer_line(stream,pgm,(const meta_initializer_constant *)(module->constant + m),"                ");
+                break;
+
             case META_SOURCE_STEP: {
                 meta_source_step_constant *mentry = ((meta_source_step_constant *) (module->constant + m));
                 output_meta_source_step_line(stream, pgm, mentry, "                ");
@@ -1693,7 +1628,23 @@ static void output_meta(FILE *stream, module_file *module, bin_space *pgm, size_
 }
 
 /* Actual Disassembler */
-void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_all_constant_pool) {
+static int range_uses_procedure(bin_space *pgm, size_t first, size_t last,
+                                size_t procedure) {
+    size_t at = first;
+    while (at < last) {
+        const OpInfo *op = &op_table[pgm->binary[at].instruction.opcode];
+        size_t width = rxop_format_operand_count(op->format), j;
+        for (j = 0; j < width; ++j)
+            if (rxop_format_operand_type(op->format,j) == OP_FUNC &&
+                pgm->binary[at + j + 1u].index == procedure) return 1;
+        at += width + 1u;
+    }
+    return 0;
+}
+
+static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
+                               int print_all_constant_pool, size_t first,
+                               size_t last, size_t selected_procedure) {
     size_t i, j;
     chameleon_constant *entry;
     proc_constant* pentry;
@@ -1704,10 +1655,14 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
     rxda_binary_alias *binary_aliases;
 
     /* Prepare to Print Code */
-    i = 0;
+    i = first;
 
     /* calloc() so values will be zeroed */
-    code_line *source = calloc(pgm->inst_size, sizeof(code_line));
+    code_line *source = calloc(pgm->inst_size + 1u, sizeof(code_line));
+    if (!source) {
+        fputs("ERROR: out of memory preparing disassembly\n",stderr);
+        return 0;
+    }
 
     /* Module Header */
     fprintf(stream, "*******************************************************************************\n"
@@ -1715,7 +1670,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                     "* DESCRIPTION - %s\n\n", module->name, module->description );
 
     /* Pass 1 - Go through the code, decode and flag destination labels */
-    while (i < pgm->inst_size) {
+    while (i < last) {
         j = i;
         int opcode = pgm->binary[i++].instruction.opcode;
         const OpInfo *op = &op_table[opcode];
@@ -1738,11 +1693,15 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
     }
 
     mark_module_procedure_sources(module, pgm, source);
-    jump_tables = rxda_collect_jtables(pgm, source);
-    binary_aliases = rxda_collect_binary_aliases(pgm, source, jump_tables);
+    if (selected_procedure != SIZE_MAX) {
+        source[first].flags = show_proc;
+        source[first].proc_index = selected_procedure;
+    }
+    jump_tables = rxda_collect_jtables(pgm, source,first,last);
+    binary_aliases = rxda_collect_binary_aliases(pgm, source, jump_tables,first,last);
 
     /* Pass 1b - Print Constant Pool and add Proc entry flags to the code listing */
-    fprintf(stream, "* CONSTANT POOL - Size 0x%lx.  ", pgm->const_size);
+    fprintf(stream, "* CONSTANT POOL - Size 0x%zx.  ", pgm->const_size);
     if (print_all_constant_pool) fprintf(stream, "Dump of all entries (option -p used):\n\n");
     else fprintf(stream, "Dump of EXPOSED entries only (option -p not used):\n\n");
 
@@ -1753,15 +1712,15 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
             switch(entry->type) {
                 case STRING_CONST:
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, i);
-                    fprintf(stream, "* 0x%.6lx STRING %s\n", i, line_buffer);
+                    fprintf(stream, "* 0x%.6zx STRING %s\n", i, line_buffer);
                     break;
                 case DECIMAL_CONST:
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, i);
-                    fprintf(stream, "* 0x%.6lx DECIMAL %s\n", i, line_buffer);
+                    fprintf(stream, "* 0x%.6zx DECIMAL %s\n", i, line_buffer);
                     break;
                 case FLOAT_CONST:
                     format_float_literal(line_buffer, MAX_LINE_SIZE, ((float_constant *)entry)->double_value);
-                    fprintf(stream, "* 0x%.6lx FLOAT %s\n", i, line_buffer);
+                    fprintf(stream, "* 0x%.6zx FLOAT %s\n", i, line_buffer);
                     break;
                 case BINARY_CONST:
                 {
@@ -1779,21 +1738,21 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                             encoded = line_buffer;
                         }
                     }
-                    fprintf(stream, "* 0x%.6lx BINARY %s\n", i, encoded);
+                    fprintf(stream, "* 0x%.6zx BINARY %s\n", i, encoded);
                     if (encoded != line_buffer) free(encoded);
                 }
                     break;
                 case PROC_CONST:
                     if (((proc_constant *) entry)->start == SIZE_MAX) {
                         fprintf(stream,
-                                "* 0x%.6lx PROC %s() exposed from external <-- %s\n",
+                                "* 0x%.6zx PROC %s() exposed from external <-- %s\n",
                                 i,
                                 ((proc_constant *) entry)->name,
                                 ((expose_proc_constant*)(pgm->const_pool + ((proc_constant *) entry)->exposed))->index
                         );
                     } else {
                         fprintf(stream,
-                                "* 0x%.6lx PROC @ 0x%.6lx %s() (locals=%d)\n",
+                                "* 0x%.6zx PROC @ 0x%.6zx %s() (locals=%d)\n",
                                 i,
                                 ((proc_constant *) entry)->start,
                                 ((proc_constant *) entry)->name,
@@ -1804,7 +1763,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
 
                 case EXPOSE_REG_CONST:
                     fprintf(stream,
-                            "* 0x%.6lx EXPOSED-REG g%d <-> as %s\n",
+                            "* 0x%.6zx EXPOSED-REG g%d <-> as %s\n",
                             i,
                             ((expose_reg_constant *) entry)->global_reg,
                             ((expose_reg_constant *) entry)->index);
@@ -1815,14 +1774,14 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
 
                     if (((expose_proc_constant *) entry)->imported) {
                         fprintf(stream,
-                                "* 0x%.6lx EXPOSED-PROC %s() <-- as %s\n",
+                                "* 0x%.6zx EXPOSED-PROC %s() <-- as %s\n",
                                 i,
                                 pentry->name,
                                 ((expose_proc_constant *) entry)->index
                         );
                     } else {
                         fprintf(stream,
-                                "* 0x%.6lx EXPOSED-PROC %s() --> as %s\n",
+                                "* 0x%.6zx EXPOSED-PROC %s() --> as %s\n",
                                 i,
                                 pentry->name,
                                 ((expose_proc_constant *) entry)->index
@@ -1834,7 +1793,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 {
                     meta_source_step_constant *mentry = (meta_source_step_constant *) entry;
                     fprintf(stream,
-                            "* 0x%.6lx META-SOURCE-STEP @0x%.6lx step=%u clause=%u flags=%u %u:%u-%u ",
+                            "* 0x%.6zx META-SOURCE-STEP @0x%.6zx step=%u clause=%u flags=%u %u:%u-%u ",
                             i,
                             mentry->base.address,
                             mentry->step_id,
@@ -1858,7 +1817,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                     trace_optional_string(pgm, mentry->symbol, symbol_buffer, sizeof(symbol_buffer));
                     trace_optional_string(pgm, mentry->resolved_name, resolved_buffer, sizeof(resolved_buffer));
                     fprintf(stream,
-                            "* 0x%.6lx META-TRACE-EVENT @0x%.6lx kind=%c modes=%u source=%c type=%c reg=%c value=",
+                            "* 0x%.6zx META-TRACE-EVENT @0x%.6zx kind=%c modes=%u source=%c type=%c reg=%c value=",
                             i,
                             mentry->base.address,
                             mentry->kind ? (char) mentry->kind : '-',
@@ -1881,7 +1840,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 case META_FUNC:
                 {
                     meta_func_constant *mentry = (meta_func_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-FUNC @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-FUNC @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s",line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -1898,7 +1857,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 case META_CLASS:
                 {
                     meta_class_constant *mentry = (meta_class_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-CLASS @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-CLASS @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s", line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -1911,7 +1870,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 case META_ATTR:
                 {
                     meta_attr_constant *mentry = (meta_attr_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-ATTR @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-ATTR @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s", line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -1925,7 +1884,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 case META_INTERFACE:
                 {
                     meta_interface_constant *mentry = (meta_interface_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-INTERFACE @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-INTERFACE @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s", line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -1938,7 +1897,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 case META_IMPLEMENTS:
                 {
                     meta_implements_constant *mentry = (meta_implements_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-IMPLEMENTS @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-IMPLEMENTS @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s", line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->interface_symbol);
@@ -1949,7 +1908,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 case META_MEMBER:
                 {
                     meta_member_constant *mentry = (meta_member_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-MEMBER @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-MEMBER @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->owner);
                     fprintf(stream, " %s", line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->kind);
@@ -1968,7 +1927,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                     meta_inline_constant *mentry = (meta_inline_constant *)entry;
                     char *symbol = get_const_string_alloc(pgm, mentry->symbol);
                     char *payload = get_const_string_alloc(pgm, mentry->payload);
-                    fprintf(stream, "* 0x%.6lx META-INLINE @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-INLINE @0x%.6zx", i, mentry->base.address);
                     if (symbol && payload) fprintf(stream, " %s %s\n", symbol, payload);
                     else fprintf(stream, "\n");
                     if (symbol) free(symbol);
@@ -1993,7 +1952,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                                          binding->string,
                                          binding->string_len);
                     fprintf(stream,
-                            "* 0x%.6lx META-TASK-TARGET @0x%.6lx %s kind=%u %s\n",
+                            "* 0x%.6zx META-TASK-TARGET @0x%.6zx %s kind=%u %s\n",
                             i,
                             mentry->base.address,
                             symbol_buffer,
@@ -2007,7 +1966,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                     meta_provider_constant *mentry =
                         (meta_provider_constant *)entry;
                     fprintf(stream,
-                            "* 0x%.6lx META-PROVIDER @0x%.6lx flags=%u",
+                            "* 0x%.6zx META-PROVIDER @0x%.6zx flags=%u",
                             i, mentry->base.address, mentry->flags);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE,
                                      mentry->symbol);
@@ -2023,7 +1982,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                     meta_initializer_constant *mentry =
                         (meta_initializer_constant *)entry;
                     fprintf(stream,
-                            "* 0x%.6lx META-INITIALIZER @0x%.6lx",
+                            "* 0x%.6zx META-INITIALIZER @0x%.6zx",
                             i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE,
                                      mentry->symbol);
@@ -2039,7 +1998,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                     meta_autoload_constant *mentry =
                         (meta_autoload_constant *)entry;
                     fprintf(stream,
-                            "* 0x%.6lx META-AUTOLOAD @0x%.6lx",
+                            "* 0x%.6zx META-AUTOLOAD @0x%.6zx",
                             i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE,
                                      mentry->symbol);
@@ -2053,7 +2012,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 case META_REG:
                 {
                     meta_reg_constant *mentry = (meta_reg_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-REG @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-REG @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s=",line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -2067,7 +2026,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 case META_CONST:
                 {
                     meta_const_constant *mentry = (meta_const_constant *)entry;
-                    fprintf(stream, "* 0x%.6lx META-CONST @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-CONST @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s=",line_buffer);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->option);
@@ -2082,14 +2041,14 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 case META_CLEAR:
                 {
                     meta_clear_constant *mentry = (meta_clear_constant *) entry;
-                    fprintf(stream, "* 0x%.6lx META-CLEAR @0x%.6lx", i, mentry->base.address);
+                    fprintf(stream, "* 0x%.6zx META-CLEAR @0x%.6zx", i, mentry->base.address);
                     get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->symbol);
                     fprintf(stream, " %s\n", line_buffer);
                 }
                     break;
 
                 default:
-                    fprintf(stream, "* 0x%.6lx UNKNOWN\n", i);
+                    fprintf(stream, "* 0x%.6zx UNKNOWN\n", i);
             }
 
             i += entry->size_in_pool;
@@ -2101,7 +2060,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
     /* Pass 2a - Generate listing output - number of globals & header information */
     int globals = pgm->globals;
     int locals = 0;
-    fprintf(stream, "\n* CODE SEGMENT - Size 0x%lx\n", pgm->inst_size);
+    fprintf(stream, "\n* CODE SEGMENT - Size 0x%zx\n", pgm->inst_size);
     fprintf(stream, "\n.globals=%d\n", globals);
     rxda_output_binary_aliases(stream, pgm, binary_aliases);
 
@@ -2112,14 +2071,16 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
         entry = (chameleon_constant *)(pgm->const_pool + i);
         if (entry->type == EXPOSE_PROC_CONST) {
             eentry = (expose_proc_constant *)entry;
-            if (eentry->imported) {
+            if (eentry->imported && (selected_procedure == SIZE_MAX ||
+                range_uses_procedure(pgm,first,last,eentry->procedure))) {
                 pentry = (proc_constant *)(pgm->const_pool + eentry->procedure);
                 fprintf(stream,
                         "%s() .expose=%s\n",
                         pentry->name,
                         eentry->index
                 );
-                output_imported_proc_meta(stream, module, pgm, eentry->procedure);
+                if (selected_procedure == SIZE_MAX)
+                    output_imported_proc_meta(stream, module, pgm, eentry->procedure);
             }
             i = eentry->next;
         } else if (entry->type == EXPOSE_REG_CONST) {
@@ -2134,11 +2095,24 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
         }
     }
 
+    if (selected_procedure != SIZE_MAX) {
+        /* The projection retains exact P spellings but imports their bodies
+         * from its descriptive cohort. It is never assembled for execution. */
+        int procedure = module->header.proc_head;
+        while (procedure != -1) {
+            pentry = (proc_constant *)(pgm->const_pool + procedure);
+            if ((size_t)procedure != selected_procedure &&
+                range_uses_procedure(pgm,first,last,(size_t)procedure)) {
+                fprintf(stream,"%s() .expose=%s\n",pentry->name,pentry->name);
+            }
+            procedure = pentry->next;
+        }
+    }
+
     /* Pass 2c - The assembler code itself */
-    i = 0;
-    while (i < pgm->inst_size) {
+    i = first;
+    while (i < last) {
         if (source[i].flags == show_proc) {
-            output_meta_pre_proc(stream, module, pgm, i, globals, locals);
             pentry = (proc_constant *)(pgm->const_pool +
                                        source[i].proc_index);
             if (pentry->exposed == SIZE_MAX) {
@@ -2158,11 +2132,12 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                         eentry->index);
                 line_buffer[0] = 0;
             }
+            output_meta_pre_proc(stream, module, pgm, i, globals, locals);
             output_meta_post_proc(stream, module, pgm, i, globals, locals);
             rxda_output_jtable_declarations(stream, jump_tables, i);
         }
         else if (source[i].flags == show_label) {
-            snprintf(line_buffer, MAX_LINE_SIZE, "lb_%lx:", i);
+            snprintf(line_buffer, MAX_LINE_SIZE, "lb_%zx:", i);
             output_meta(stream, module, pgm, i, globals, locals);
         }
         else {
@@ -2236,11 +2211,12 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
             }
             while (instruction_width++ < 45) fputc(' ', stream);
         }
-        fprintf(stream, " * 0x%.6lx:%.4x %s\n", j, source[j].op->opcode, source[j].comment);
+        fprintf(stream, " * 0x%.6zx:%.4x %s\n", j, source[j].op->opcode, source[j].comment);
     }
 
     /* Final Meta entries at the code address + 1 */
-    output_meta(stream, module, pgm, i, globals, locals);
+    if (selected_procedure == SIZE_MAX)
+        output_meta(stream, module, pgm, i, globals, locals);
 
     fprintf(stream, "*******************************************************************************\n\n");
 
@@ -2248,4 +2224,39 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
     rxda_free_binary_aliases(binary_aliases);
     rxda_free_jtables(jump_tables);
     free(source);
+    return !ferror(stream);
+}
+
+void disassemble(bin_space *pgm, module_file *module, FILE *stream,
+                  int print_all_constant_pool) {
+    (void)disassemble_range(pgm,module,stream,print_all_constant_pool,0,
+                            pgm->inst_size,SIZE_MAX);
+}
+
+int disassemble_procedure(bin_space *pgm, module_file *module, FILE *stream,
+                          size_t procedure_offset) {
+    const proc_constant *selected;
+    size_t last, at;
+    int tail = -1;
+    int current;
+    if (!pgm || !module || !stream || procedure_offset >= pgm->const_size) return 0;
+    selected = (const proc_constant *)(pgm->const_pool + procedure_offset);
+    if (selected->base.type != PROC_CONST || selected->start >= pgm->inst_size) return 0;
+    last = pgm->inst_size;
+    current = module->header.proc_head;
+    while (current != -1) {
+        const proc_constant *other = (const proc_constant *)(pgm->const_pool + current);
+        if (other->start > selected->start && other->start < last) last = other->start;
+        current = other->next;
+    }
+    at = selected->start;
+    while (at < last) {
+        tail = pgm->binary[at].instruction.opcode;
+        at += rxop_format_operand_count(rxbin_opcode_format(tail)) + 1u;
+    }
+    /* A single-body analysis input cannot invent a terminal boundary where
+     * the physical image falls into the next procedure or off its image. */
+    if (at != last || tail < 0 || rxop_normal_successors(tail) == -1 ||
+        rxop_normal_fallthrough(tail)) return 0;
+    return disassemble_range(pgm,module,stream,0,selected->start,last,procedure_offset);
 }

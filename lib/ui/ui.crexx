@@ -6,8 +6,9 @@
  * application classes own feature state, update logic and logical views.
  */
 options levelg
-namespace ui expose uiview uiview_impl
+namespace ui expose uiview uiview_impl view_error document_error document_text collection_error property_integer
 import rxfnsb
+import rxjson
 
 /** A flat logical view rendered by the tracer drivers. */
 uiview: interface
@@ -17,7 +18,8 @@ uiview: interface
   count: method = .int
   /** @param index one-based node index
    * @return `label`, `statusbar`, `line`, `input`, `button`, `checkbox`,
-   * `progress`, `choice`, `combo`, or `integer`
+   * `progress`, `choice`, `combo`, `integer`, `textarea`, `group`, `document`,
+   * `link`, or `collection`. Hosts advertise each supported operation separately.
    */
   node_kind: method = .string
     arg index = .int
@@ -64,6 +66,10 @@ uiview: interface
   /** @param index one-based node index @return current editable/selected value */
   node_value: method = .string
     arg index = .int
+  /** @param index node index @return bounded semantic presentation properties
+   * as JSON; an empty object means the original flat-view behavior. */
+  node_properties: method = .string
+    arg index = .int
   /** @param index one-based node index @return single-choice option count */
   node_option_count: method = .int
     arg index = .int
@@ -99,6 +105,7 @@ uiview_impl: class implements .uiview
   _rows = .int[]
   _columns = .int[]
   _values = .string[]
+  _properties = .string[]
   _option_counts = .int[]
   _option_offsets = .int[]
   _option_ids = .string[]
@@ -132,6 +139,16 @@ uiview_impl: class implements .uiview
     _shortcuts[_count] = ""
     call initialise_control()
     call place_current relation, anchor
+    return
+
+  /** Add a bounded scene packet as one logical control. Graph/map meaning
+   * stays in the feature; graphical hosts project it and semantic hosts may
+   * select an application-provided alternative. */
+  add_scene: method = .void
+    arg id = .string, packet = .string, relation = "below", anchor = ""
+    call add_label(id, "", relation, anchor)
+    _kinds[_count] = "scene"
+    _values[_count] = packet
     return
 
   /** Append a single-message status bar. Drivers may use a native statusbar
@@ -189,6 +206,77 @@ uiview_impl: class implements .uiview
     _kinds[_count] = "input"
     _values[_count] = text
     return
+
+  /** Append a multiline text editor. The feature validates its committed value;
+   * properties supply its accessible label and maximum length (at most 1024).
+   * @param id stable field identity @param text current editable value
+   * @param relation placement @param anchor stable preceding node */
+  add_textarea: method = .void
+    arg id = .string, text = .string, relation = "below", anchor = ""
+    call add_input(id, text, relation, anchor)
+    _kinds[_count] = "textarea"
+    return
+
+  /** Append a labelled semantic group. Its children name this ID in their
+   * parent property. Unsupported hosts refuse before partial projection.
+   * @param id stable group identity @param text accessible group title
+   * @param relation placement @param anchor stable preceding node */
+  add_group: method = .void
+    arg id = .string, text = .string, relation = "below", anchor = ""
+    call add_label(id, text, relation, anchor)
+    _kinds[_count] = "group"
+    return
+
+  /** Append a bounded semantic document, never HTML. Its JSON value contains
+   * paragraph/heading/list blocks and text, action or HTTP(S) link runs.
+   * @param id stable document identity @param document semantic document JSON
+   * @param relation placement @param anchor stable preceding node */
+  add_document: method = .void
+    arg id = .string, document = .string, relation = "below", anchor = ""
+    call add_label(id, "", relation, anchor)
+    _kinds[_count] = "document"
+    _values[_count] = document
+    return
+
+  /** Append a bounded selectable list. Items have stable id/text and optional
+   * tone; selected is a stable item ID. Hosts retain independent scroll state.
+   * @param id stable control identity @param items collection JSON
+   * @param relation placement @param anchor stable preceding node
+   * @return 1 when added, 0 for an invalid collection, leaving the view intact */
+  add_collection: method = .int
+    arg id = .string, items = .string, relation = "below", anchor = ""
+    if collection_error(items) \= "" then return 0
+    call add_label(id, "", relation, anchor)
+    _kinds[_count] = "collection"
+    _values[_count] = items
+    return 1
+
+  /** Append an external HTTP(S) link. The host validates its URL before use.
+   * @param id stable node identity @param text link label @param url locator
+   * @param relation placement @param anchor stable preceding node */
+  add_link: method = .void
+    arg id = .string, text = .string, url = .string, relation = "below", anchor = ""
+    call add_label(id, text, relation, anchor)
+    _kinds[_count] = "link"
+    _values[_count] = url
+    return
+
+  /** Set optional semantic properties on an existing node. The browser validates
+   * the complete view atomically. Properties are presentation, never domain
+   * authority: parent, label, description, disabled, expanded, controls, role,
+   * level, maxLength, focus, tone and bounded layout/scroll/content identity.
+   * @param id stable node ID @param properties JSON
+   * @return 1 when stored, 0 for an unknown ID or an oversized value */
+  set_properties: method = .int
+    arg id = .string, properties = .string
+    if length(properties) > 4096 then return 0
+    do i = 1 to _count
+      if _ids[i] = id then do
+        _properties[i] = properties
+        return 1
+      end
+    end
+    return 0
 
   /** Append a boolean checkbox. The value is `0` or `1`. */
   add_checkbox: method = .void
@@ -281,6 +369,7 @@ uiview_impl: class implements .uiview
   /** Initialise optional fields for the just-added logical node. */
   initialise_control: method = .void
     _values[_count] = ""
+    _properties[_count] = "{}"
     _option_counts[_count] = 0
     _option_offsets[_count] = 0
     _minimums[_count] = 0
@@ -316,6 +405,10 @@ uiview_impl: class implements .uiview
     else if kind = "checkbox" then call add_checkbox(id, text, "0", relation, anchor)
     else if kind = "progress" then call add_progress(id, text, relation, anchor)
     else if kind = "input" then call add_input(id, text, relation, anchor)
+    else if kind = "textarea" then call add_textarea(id, text, relation, anchor)
+    else if kind = "group" then call add_group(id, text, relation, anchor)
+    else if kind = "document" then call add_document(id, text, relation, anchor)
+    else if kind = "collection" then call add_collection(id, text, relation, anchor)
     else if kind = "line" then call add_line(id, relation, anchor)
     else if kind = "button" then call add_button(id, text, action, shortcut, relation, anchor)
     return
@@ -382,6 +475,11 @@ uiview_impl: class implements .uiview
     arg index = .int
     if index < 1 | index > _count then return ""
     return _kinds[index]
+
+  node_properties: method = .string
+    arg index = .int
+    if index < 1 | index > _count then return "{}"
+    return _properties[index]
 
   node_id: method = .string
     arg index = .int
@@ -459,3 +557,191 @@ uiview_impl: class implements .uiview
     arg index = .int
     if index < 1 | index > _count then return 0
     return _steps[index]
+
+/** Read a bounded integer property after whole-view validation.
+ * @param properties JSON properties @param name member @param fallback default
+ * @return integer value, or fallback for a missing/noninteger property */
+property_integer: procedure = .int
+  arg properties = .string, name = .string, fallback = .int
+  value = jsonget(properties, name)
+  if jsontype(properties, name) \= "number" | length(value) > 9 then return fallback
+  if \datatype(value, "W") then return fallback
+  return value as .int
+
+/** Validate the complete portable form before replacing a host projection.
+ * @param view candidate view @return diagnostic, empty when structurally valid */
+view_error: procedure = .string
+  arg view = .uiview
+  i = .int; prior = .int; member_index = .int; child = .int
+  raw = .string; value = .int; name = .string; error = .string
+  p = .string; kind = .string; layout = .string; parent = .string; active = .string
+  count = view.count()
+  if count < 0 | count > 512 then return "View exceeds 512 controls"
+  ids = .string[]
+  parents = .int[]
+  depths = .int[]
+  do i = 1 to count
+    id = view.node_id(i)
+    if id = "" | length(id) > 128 | words(id) \= 1 then return "Invalid control ID"
+    if verify(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") > 0 then return "Invalid control ID"
+    if verify(left(id, 1), "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") > 0 then return "Invalid control ID"
+    do prior = 1 to i - 1
+      if ids[prior] = id then return "Duplicate control ID"
+    end
+    ids[i] = id; parents[i] = 0; depths[i] = 0
+    p = view.node_properties(i)
+    if length(p) > 4096 | jsonvalid(p) \= 1 then return "Invalid control properties"
+    if jsontype(p, "") \= "object" then return "Invalid control properties"
+    members = .string[]
+    member_count = jsonmembers(p, "", members)
+    do member_index = 1 to member_count
+      name = members[member_index]
+      if wordpos(name, "parent label description disabled expanded controls role level maxLength focus cancel tone format layout minWidth minHeight grow gap active scroll follow contentId revision") = 0 then return "Unknown control property: " || name
+      if wordpos(name, "parent label description controls role cancel tone format layout active follow contentId") > 0 then do
+        if jsontype(p, name) \= "string" | length(jsonget(p, name)) > 1024 then return "Invalid text property: " || name
+      end
+      if wordpos(name, "disabled expanded scroll") > 0 then
+        if jsontype(p, name) \= "boolean" then return "Invalid boolean property: " || name
+      if name = "focus" then
+        if jsontype(p, name) \= "string" & jsonget(p, name) \= "true" then return "Invalid focus target"
+      if wordpos(name, "level maxLength minWidth minHeight grow gap revision") > 0 then do
+        raw = jsonget(p, name)
+        if jsontype(p, name) \= "number" | length(raw) > 9 then return "Invalid integer property: " || name
+        if \datatype(raw, "W") then return "Invalid integer property: " || name
+        value = raw as .int
+        if value < 0 then return "Negative integer property: " || name
+        if name = "level" & (value < 2 | value > 6) then return "Invalid heading level"
+        if name = "maxLength" & (value < 1 | value > 1024) then return "Invalid text maximum"
+        if name = "minWidth" & (value < 1 | value > 240) then return "Invalid minimum width"
+        if name = "minHeight" & (value < 1 | value > 120) then return "Invalid minimum height"
+        if name = "grow" & value > 32 then return "Invalid growth weight"
+        if name = "gap" & value > 4 then return "Invalid layout gap"
+      end
+    end
+    if jsonget(p, "role") \= "" & wordpos(jsonget(p, "role"), "region complementary log status") = 0 then return "Invalid semantic role"
+    if jsonget(p, "tone") \= "" & wordpos(jsonget(p, "tone"), "neutral busy waiting done answer error friendly enemy muted warning") = 0 then return "Invalid semantic tone"
+    if jsonget(p, "format") \= "" & jsonget(p, "format") \= "markdown" then return "Invalid document format"
+    if jsonget(p, "follow") \= "" & wordpos(jsonget(p, "follow"), "tail anchor") = 0 then return "Invalid scroll policy"
+    if length(jsonget(p, "contentId")) > 128 then return "Invalid content identity"
+    layout = jsonget(p, "layout")
+    if layout \= "" then do
+      if view.node_kind(i) \= "group" | wordpos(layout, "column row responsive deck") = 0 then return "Invalid group layout"
+    end
+    parent = jsonget(p, "parent")
+    if parent \= "" then do
+      do prior = 1 to i - 1
+        if ids[prior] = parent & view.node_kind(prior) = "group" then parents[i] = prior
+      end
+      if parents[i] = 0 then return "Parent must be an earlier group"
+      depths[i] = depths[parents[i]] + 1
+      if depths[i] > 8 then return "View nesting exceeds eight groups"
+    end
+    kind = view.node_kind(i)
+    if kind = "document" then do
+      error = document_error(view.node_value(i))
+      if error \= "" then return error
+    end
+    if kind = "collection" then do
+      error = collection_error(view.node_value(i))
+      if error \= "" then return error
+    end
+    if kind = "textarea" then
+      if length(view.node_value(i)) > property_integer(p, "maxLength", 1024) then return "Editor value exceeds maximum"
+    if kind = "input" then
+      if length(view.node_value(i)) > property_integer(p, "maxLength", 16384) then return "Editor value exceeds maximum"
+  end
+  do i = 1 to count
+    active = jsonget(view.node_properties(i), "active")
+    if active = "" then iterate
+    if view.node_kind(i) \= "group" then return "Active child belongs to a group"
+    found = 0
+    do child = i + 1 to count
+      if parents[child] = i & ids[child] = active then found = 1
+    end
+    if \found then return "Active target must be a direct group child"
+  end
+  return ""
+
+/** @param document bounded semantic document JSON @return validation error */
+document_error: procedure = .string
+  arg document = .string
+  block = .int; run = .int; scalar = .int; count = .int; code = .int
+  path = .string; run_path = .string; action = .string; href = .string; tone = .string
+  if length(document) > 49152 | jsonvalid(document) \= 1 then return "Invalid semantic document"
+  if jsontype(document, "") \= "object" | jsontype(document, "blocks") \= "array" then return "Invalid document blocks"
+  blocks = jsoncount(document, "blocks")
+  if blocks > 64 then return "Document exceeds 64 blocks"
+  runs = 0
+  do block = 1 to blocks
+    path = "blocks[" || block || "]"
+    if wordpos(jsonget(document, path || ".kind"), "paragraph heading list-item") = 0 then return "Invalid document block kind"
+    if jsontype(document, path || ".runs") \= "array" then return "Invalid document runs"
+    count = jsoncount(document, path || ".runs")
+    if count < 1 | count > 128 then return "Invalid document run count"
+    runs = runs + count
+    if runs > 512 then return "Document exceeds 512 runs"
+    do run = 1 to count
+      run_path = path || ".runs[" || run || "]"
+      if jsontype(document, run_path || ".text") \= "string" | length(jsonget(document, run_path || ".text")) > 16384 then return "Invalid document run text"
+      action = jsonget(document, run_path || ".action")
+      href = jsonget(document, run_path || ".href")
+      tone = jsonget(document, run_path || ".tone")
+      if tone \= "" & wordpos(tone, "neutral busy waiting done answer error friendly enemy muted warning") = 0 then return "Invalid document run tone"
+      if action \= "" then do
+        if jsontype(document, run_path || ".action") \= "string" | length(action) > 128 | words(action) \= 1 then return "Invalid document action"
+        if verify(action, "abcdefghijklmnopqrstuvwxyz0123456789_.-") > 0 then return "Invalid document action"
+      end
+      if href \= "" then do
+        if action \= "" | jsontype(document, run_path || ".href") \= "string" | length(href) > 2048 then return "Invalid document link"
+        if left(href, 7) \= "http://" & left(href, 8) \= "https://" & left(href, 1) \= "/" then return "Invalid document link"
+        if left(href, 2) = "//" then return "Invalid document link"
+        do scalar = 1 to length(href)
+          code = c2d(substr(href, scalar, 1))
+          if code <= 32 | code = 127 then return "Invalid document link"
+        end
+      end
+    end
+  end
+  return ""
+
+/** Canonical presentation text: concatenate runs and join blocks with one LF.
+ * @param document validated semantic document @return original scalar text */
+document_text: procedure = .string
+  arg document = .string
+  result = ""
+  do block = 1 to jsoncount(document, "blocks")
+    if block > 1 then result = result || '0A'x
+    path = "blocks[" || block || "].runs"
+    do run = 1 to jsoncount(document, path)
+      result = result || jsonget(document, path || '[' || run || '].text')
+    end
+  end
+  return result
+
+/** @param collection bounded stable-item list JSON @return validation error */
+collection_error: procedure = .string
+  arg collection = .string
+  i = .int; prior = .int; path = .string; id = .string; tone = .string
+  if length(collection) > 49152 | jsonvalid(collection) \= 1 then return "Invalid collection"
+  if jsontype(collection, "") \= "object" | jsontype(collection, "items") \= "array" then return "Invalid collection items"
+  count = jsoncount(collection, "items")
+  if count > 64 then return "Collection exceeds 64 items"
+  if jsontype(collection, "selected") \= "missing" & jsontype(collection, "selected") \= "string" then return "Invalid selected collection item"
+  selected = jsonget(collection, "selected")
+  found = selected = ""
+  ids = .string[]
+  do i = 1 to count
+    path = "items[" || i || "]"
+    id = jsonget(collection, path || ".id")
+    if jsontype(collection, path || ".id") \= "string" | id = "" | length(id) > 128 | words(id) \= 1 then return "Invalid collection item ID"
+    if jsontype(collection, path || ".text") \= "string" | length(jsonget(collection, path || ".text")) > 4096 then return "Invalid collection item text"
+    do prior = 1 to i - 1
+      if ids[prior] = id then return "Duplicate collection item ID"
+    end
+    ids[i] = id
+    if id = selected then found = 1
+    tone = jsonget(collection, path || ".tone")
+    if tone \= "" & wordpos(tone, "neutral busy waiting done answer error friendly enemy muted warning") = 0 then return "Invalid collection item tone"
+  end
+  if \found then return "Unknown selected collection item"
+  return ""

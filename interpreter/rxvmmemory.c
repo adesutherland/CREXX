@@ -81,9 +81,9 @@ static void rxvm_memory_mutex_unlock(rxvm_memory_mutex *mutex) {
 #endif
 
 #define RXVM_MEMORY_SLAB_MAGIC UINT32_C(0x52584d53)
-#define RXVM_MEMORY_EXTENT_MAGIC UINT64_C(0xd34f5258564d4531)
-#define RXVM_MEMORY_HEADER_VERSION 1u
-#define RXVM_MEMORY_SLAB_HEADER_SIZE 64u
+#define RXVM_MEMORY_EXTENT_MAGIC UINT32_C(0x52584d45)
+#define RXVM_MEMORY_HEADER_VERSION 2u
+#define RXVM_MEMORY_SLAB_HEADER_SIZE 80u
 #define RXVM_MEMORY_ALIGNMENT 16u
 #define RXVM_MEMORY_DEPOT_PER_CLASS_LIMIT 2u
 #define RXVM_MEMORY_DEPOT_GLOBAL_LIMIT 32u
@@ -99,6 +99,8 @@ _Static_assert(RXVM_MEMORY_ALIGNMENT % _Alignof(rxinteger) == 0u,
                "VM binary allocation must align rxinteger");
 _Static_assert(RXVM_MEMORY_ALIGNMENT % _Alignof(double) == 0u,
                "VM binary allocation must align rxfloat");
+_Static_assert(RXVM_MEMORY_SLAB_HEADER_SIZE % RXVM_MEMORY_ALIGNMENT == 0u,
+               "VM slab payload must retain 16-byte alignment");
 
 typedef struct rxvm_memory_slab rxvm_memory_slab;
 typedef struct rxvm_memory_extent rxvm_memory_extent;
@@ -114,7 +116,9 @@ typedef struct rxvm_memory_class_state {
 struct rxvm_memory_slab {
     rxvm_memory_context *context;
     rxvm_memory_worker *owner;
+    rxvm_memory_slab *owner_prev;
     rxvm_memory_slab *owner_next;
+    rxvm_memory_slab *class_prev;
     rxvm_memory_slab *class_next;
     void *local_free;
     uint32_t magic;
@@ -125,14 +129,15 @@ struct rxvm_memory_slab {
     uint16_t live_count;
     uint8_t class_id;
     uint8_t flags;
-    uint32_t version_reserved;
+    uint16_t version_reserved;
+    uint16_t cow_table_slot; /* 0 = none; 1-based index into owner->cow_tables[] */
 #if UINTPTR_MAX == UINT32_MAX
-    /* Preserve the fixed 64-byte slab header with five 32-bit pointers. */
-    uint32_t pointer_padding[5];
+    /* Seven 32-bit pointers plus 24 scalar bytes need 28 padding bytes. */
+    uint32_t pointer_padding[7];
 #endif
 };
 
-typedef char rxvm_memory_slab_header_must_be_64_bytes[
+typedef char rxvm_memory_slab_header_must_be_80_bytes[
         sizeof(rxvm_memory_slab) == RXVM_MEMORY_SLAB_HEADER_SIZE ? 1 : -1];
 typedef char rxvm_memory_slab_size_must_be_power_of_two[
         RXVM_MEMORY_SLAB_SIZE != 0u &&
@@ -154,7 +159,8 @@ typedef char rxvm_memory_smallest_slot_count_must_fit_header[
         RXVM_MEMORY_ALIGNMENT <= UINT16_MAX ? 1 : -1];
 
 struct rxvm_memory_extent {
-    uint64_t magic;
+    uint32_t magic;
+    uint32_t cow_extra;
     rxvm_memory_worker *owner;
     rxvm_memory_context *context;
     rxvm_memory_extent *previous;
@@ -164,13 +170,36 @@ struct rxvm_memory_extent {
     size_t capacity;
 };
 
+typedef struct rxvm_memory_addr_set {
+    uintptr_t *keys;
+    uint32_t cap;
+    uint32_t live;
+    uint32_t used;
+} rxvm_memory_addr_set;
+
+typedef struct rxvm_memory_extent_map {
+    uintptr_t *keys;
+    rxvm_memory_extent **values;
+    uint32_t cap;
+    uint32_t live;
+    uint32_t used;
+} rxvm_memory_extent_map;
+
 struct rxvm_memory_worker {
     rxvm_memory_context *context;
     rxvm_memory_worker *context_next;
     rxvm_memory_slab *owned_slabs;
     rxvm_memory_extent *oversized;
+    uintptr_t last_slab_base;
+    rxvm_memory_addr_set slab_set;
+    rxvm_memory_extent_map extent_map;
     rxvm_memory_class_state classes[RXVM_MEMORY_CLASS_COUNT];
     rxvm_memory_stats stats;
+    uint32_t **cow_tables;
+    uint16_t *cow_free_slots;
+    uint32_t cow_tables_count;
+    uint32_t cow_tables_cap;
+    uint32_t cow_free_count;
     uint32_t id;
     uint32_t generation;
     uintptr_t owner_thread_token;
@@ -197,6 +226,282 @@ struct rxvm_memory_context {
 
 static RXVM_MEMORY_THREAD_LOCAL rxvm_memory_worker *rxvm_memory_tls_worker;
 static RXVM_MEMORY_THREAD_LOCAL unsigned char rxvm_memory_thread_marker;
+
+/* Authoritative allocation directory (SAN-016): tracks every live aligned slab
+ * base and every live oversized/detached extent payload in allocator-initialised
+ * tables so pointer classification never speculatively reads uninitialised slab
+ * bytes before `pointer` or unowned pages at `pointer & ~(SLAB_SIZE - 1)`. */
+static rxvm_memory_addr_set rxvm_memory_global_slabs;
+static rxvm_memory_extent_map rxvm_memory_global_extents;
+uint8_t rxvm_memory_cow_admitted_flag = 0u;
+
+static inline void rxvm_memory_note_cow_admitted(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    if (!__atomic_load_n(&rxvm_memory_cow_admitted_flag, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&rxvm_memory_cow_admitted_flag, 1u, __ATOMIC_RELAXED);
+    }
+#else
+    if (!rxvm_memory_cow_admitted_flag) rxvm_memory_cow_admitted_flag = 1u;
+#endif
+}
+#if defined(CREXX_VM_SINGLE_THREADED)
+static void rxvm_memory_dir_lock(void) {}
+static void rxvm_memory_dir_unlock(void) {}
+#elif defined(_WIN32)
+static INIT_ONCE rxvm_memory_dir_once = INIT_ONCE_STATIC_INIT;
+static CRITICAL_SECTION rxvm_memory_dir_cs;
+static BOOL CALLBACK rxvm_memory_dir_init_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once; (void)param; (void)ctx;
+    InitializeCriticalSection(&rxvm_memory_dir_cs);
+    return TRUE;
+}
+static void rxvm_memory_dir_lock(void) {
+    InitOnceExecuteOnce(&rxvm_memory_dir_once, rxvm_memory_dir_init_cb, 0, 0);
+    EnterCriticalSection(&rxvm_memory_dir_cs);
+}
+static void rxvm_memory_dir_unlock(void) {
+    LeaveCriticalSection(&rxvm_memory_dir_cs);
+}
+#else
+static pthread_mutex_t rxvm_memory_dir_mutex = PTHREAD_MUTEX_INITIALIZER;
+static void rxvm_memory_dir_lock(void) {
+    (void)pthread_mutex_lock(&rxvm_memory_dir_mutex);
+}
+static void rxvm_memory_dir_unlock(void) {
+    (void)pthread_mutex_unlock(&rxvm_memory_dir_mutex);
+}
+#endif
+
+#define RXVM_MEMORY_TOMBSTONE ((uintptr_t)1u)
+
+static uint32_t rxvm_memory_hash_addr(uintptr_t key) {
+    uint64_t x = (uint64_t)key;
+    x ^= x >> 33u;
+    x *= UINT64_C(0xff51afd7ed558ccd);
+    x ^= x >> 33u;
+    return (uint32_t)x;
+}
+
+static int rxvm_memory_addr_set_reserve(rxvm_memory_addr_set *set) {
+    uint32_t new_cap;
+    uint32_t i;
+    uintptr_t *new_keys;
+
+    if (set->cap && (uint64_t)(set->used + 1u) * 2u <= (uint64_t)set->cap) {
+        return 1;
+    }
+    if (!set->cap) {
+        new_cap = 32u;
+    } else if ((uint64_t)set->live * 4u > (uint64_t)set->cap) {
+        if (set->cap > (UINT32_MAX / 2u)) return 0;
+        new_cap = set->cap * 2u;
+    } else {
+        new_cap = set->cap;
+    }
+    new_keys = (uintptr_t *)calloc(new_cap, sizeof(*new_keys));
+    if (!new_keys) return 0;
+    for (i = 0; i < set->cap; i++) {
+        uintptr_t k = set->keys[i];
+        if (k > RXVM_MEMORY_TOMBSTONE) {
+            uint32_t mask = new_cap - 1u;
+            uint32_t idx = rxvm_memory_hash_addr(k) & mask;
+            while (new_keys[idx] != 0u) idx = (idx + 1u) & mask;
+            new_keys[idx] = k;
+        }
+    }
+    free(set->keys);
+    set->keys = new_keys;
+    set->cap = new_cap;
+    set->used = set->live;
+    return 1;
+}
+
+static void rxvm_memory_addr_set_insert_reserved(rxvm_memory_addr_set *set,
+                                                 uintptr_t key) {
+    uint32_t mask = set->cap - 1u;
+    uint32_t idx = rxvm_memory_hash_addr(key) & mask;
+    uint32_t first_tomb = UINT32_MAX;
+
+    for (;;) {
+        uintptr_t cur = set->keys[idx];
+        if (cur == key) return;
+        if (cur == 0u) {
+            if (first_tomb != UINT32_MAX) {
+                set->keys[first_tomb] = key;
+            } else {
+                set->keys[idx] = key;
+                set->used++;
+            }
+            set->live++;
+            return;
+        }
+        if (cur == RXVM_MEMORY_TOMBSTONE && first_tomb == UINT32_MAX) {
+            first_tomb = idx;
+        }
+        idx = (idx + 1u) & mask;
+    }
+}
+
+static int rxvm_memory_addr_set_contains(const rxvm_memory_addr_set *set,
+                                         uintptr_t key) {
+    uint32_t mask;
+    uint32_t idx;
+
+    if (!set->cap || key <= RXVM_MEMORY_TOMBSTONE) return 0;
+    mask = set->cap - 1u;
+    idx = rxvm_memory_hash_addr(key) & mask;
+    for (;;) {
+        uintptr_t cur = set->keys[idx];
+        if (cur == key) return 1;
+        if (cur == 0u) return 0;
+        idx = (idx + 1u) & mask;
+    }
+}
+
+static void rxvm_memory_addr_set_remove(rxvm_memory_addr_set *set,
+                                        uintptr_t key,
+                                        int free_when_empty) {
+    uint32_t mask;
+    uint32_t idx;
+
+    if (!set->cap || key <= RXVM_MEMORY_TOMBSTONE) return;
+    mask = set->cap - 1u;
+    idx = rxvm_memory_hash_addr(key) & mask;
+    for (;;) {
+        uintptr_t cur = set->keys[idx];
+        if (cur == key) {
+            set->keys[idx] = RXVM_MEMORY_TOMBSTONE;
+            if (set->live) set->live--;
+            if (free_when_empty && set->live == 0u) {
+                free(set->keys);
+                set->keys = 0;
+                set->cap = 0u;
+                set->used = 0u;
+            }
+            return;
+        }
+        if (cur == 0u) return;
+        idx = (idx + 1u) & mask;
+    }
+}
+
+static int rxvm_memory_extent_map_reserve(rxvm_memory_extent_map *map) {
+    uint32_t new_cap;
+    uint32_t i;
+    uintptr_t *new_keys;
+    rxvm_memory_extent **new_values;
+
+    if (map->cap && (uint64_t)(map->used + 1u) * 2u <= (uint64_t)map->cap) {
+        return 1;
+    }
+    if (!map->cap) {
+        new_cap = 16u;
+    } else if ((uint64_t)map->live * 4u > (uint64_t)map->cap) {
+        if (map->cap > (UINT32_MAX / 2u)) return 0;
+        new_cap = map->cap * 2u;
+    } else {
+        new_cap = map->cap;
+    }
+    new_keys = (uintptr_t *)calloc(new_cap, sizeof(*new_keys));
+    new_values = (rxvm_memory_extent **)calloc(new_cap, sizeof(*new_values));
+    if (!new_keys || !new_values) {
+        free(new_keys);
+        free(new_values);
+        return 0;
+    }
+    for (i = 0; i < map->cap; i++) {
+        uintptr_t k = map->keys[i];
+        if (k > RXVM_MEMORY_TOMBSTONE) {
+            uint32_t mask = new_cap - 1u;
+            uint32_t idx = rxvm_memory_hash_addr(k) & mask;
+            while (new_keys[idx] != 0u) idx = (idx + 1u) & mask;
+            new_keys[idx] = k;
+            new_values[idx] = map->values[i];
+        }
+    }
+    free(map->keys);
+    free(map->values);
+    map->keys = new_keys;
+    map->values = new_values;
+    map->cap = new_cap;
+    map->used = map->live;
+    return 1;
+}
+
+static void rxvm_memory_extent_map_insert_reserved(rxvm_memory_extent_map *map,
+                                                   uintptr_t key,
+                                                   rxvm_memory_extent *extent) {
+    uint32_t mask = map->cap - 1u;
+    uint32_t idx = rxvm_memory_hash_addr(key) & mask;
+    uint32_t first_tomb = UINT32_MAX;
+
+    for (;;) {
+        uintptr_t cur = map->keys[idx];
+        if (cur == key) {
+            map->values[idx] = extent;
+            return;
+        }
+        if (cur == 0u) {
+            uint32_t dst = (first_tomb != UINT32_MAX) ? first_tomb : idx;
+            if (first_tomb == UINT32_MAX) map->used++;
+            map->keys[dst] = key;
+            map->values[dst] = extent;
+            map->live++;
+            return;
+        }
+        if (cur == RXVM_MEMORY_TOMBSTONE && first_tomb == UINT32_MAX) {
+            first_tomb = idx;
+        }
+        idx = (idx + 1u) & mask;
+    }
+}
+
+static rxvm_memory_extent *rxvm_memory_extent_map_find(
+        const rxvm_memory_extent_map *map,
+        uintptr_t key) {
+    uint32_t mask;
+    uint32_t idx;
+
+    if (!map->cap || key <= RXVM_MEMORY_TOMBSTONE) return 0;
+    mask = map->cap - 1u;
+    idx = rxvm_memory_hash_addr(key) & mask;
+    for (;;) {
+        uintptr_t cur = map->keys[idx];
+        if (cur == key) return map->values[idx];
+        if (cur == 0u) return 0;
+        idx = (idx + 1u) & mask;
+    }
+}
+
+static void rxvm_memory_extent_map_remove(rxvm_memory_extent_map *map,
+                                          uintptr_t key,
+                                          int free_when_empty) {
+    uint32_t mask;
+    uint32_t idx;
+
+    if (!map->cap || key <= RXVM_MEMORY_TOMBSTONE) return;
+    mask = map->cap - 1u;
+    idx = rxvm_memory_hash_addr(key) & mask;
+    for (;;) {
+        uintptr_t cur = map->keys[idx];
+        if (cur == key) {
+            map->keys[idx] = RXVM_MEMORY_TOMBSTONE;
+            map->values[idx] = 0;
+            if (map->live) map->live--;
+            if (free_when_empty && map->live == 0u) {
+                free(map->keys);
+                free(map->values);
+                map->keys = 0;
+                map->values = 0;
+                map->cap = 0u;
+                map->used = 0u;
+            }
+            return;
+        }
+        if (cur == 0u) return;
+        idx = (idx + 1u) & mask;
+    }
+}
 
 static uintptr_t rxvm_memory_current_thread_token(void) {
     return (uintptr_t)&rxvm_memory_thread_marker;
@@ -357,24 +662,32 @@ static unsigned char *rxvm_memory_slab_payload(rxvm_memory_slab *slab) {
 
 static void rxvm_memory_worker_add_owned_slab(rxvm_memory_worker *worker,
                                                rxvm_memory_slab *slab) {
+    slab->owner_prev = 0;
     slab->owner_next = worker->owned_slabs;
+    if (slab->owner_next) slab->owner_next->owner_prev = slab;
     worker->owned_slabs = slab;
     worker->stats.standard_slabs_owned++;
+    rxvm_memory_addr_set_insert_reserved(&worker->slab_set, (uintptr_t)slab);
+    worker->last_slab_base = (uintptr_t)slab;
 }
 
 static void rxvm_memory_worker_remove_owned_slab(rxvm_memory_worker *worker,
                                                   rxvm_memory_slab *slab) {
-    rxvm_memory_slab **cursor = &worker->owned_slabs;
-    while (*cursor) {
-        if (*cursor == slab) {
-            *cursor = slab->owner_next;
-            slab->owner_next = 0;
-            if (worker->stats.standard_slabs_owned) {
-                worker->stats.standard_slabs_owned--;
-            }
-            return;
-        }
-        cursor = &(*cursor)->owner_next;
+    if (slab->owner_prev) {
+        slab->owner_prev->owner_next = slab->owner_next;
+    } else {
+        worker->owned_slabs = slab->owner_next;
+    }
+    if (slab->owner_next) slab->owner_next->owner_prev = slab->owner_prev;
+    slab->owner_prev = 0;
+    slab->owner_next = 0;
+    if (worker->stats.standard_slabs_owned) {
+        worker->stats.standard_slabs_owned--;
+    }
+    rxvm_memory_addr_set_remove(&worker->slab_set, (uintptr_t)slab, 0);
+    if (worker->last_slab_base == (uintptr_t)slab) {
+        worker->last_slab_base = worker->owned_slabs
+                ? (uintptr_t)worker->owned_slabs : 0u;
     }
 }
 
@@ -382,7 +695,9 @@ static void rxvm_memory_class_add_available(rxvm_memory_worker *worker,
                                             rxvm_memory_slab *slab) {
     rxvm_memory_class_state *state = &worker->classes[slab->class_id];
     if (slab->flags & RXVM_MEMORY_SLAB_FLAG_AVAILABLE) return;
+    slab->class_prev = 0;
     slab->class_next = state->available;
+    if (slab->class_next) slab->class_next->class_prev = slab;
     state->available = slab;
     slab->flags |= RXVM_MEMORY_SLAB_FLAG_AVAILABLE;
 }
@@ -390,18 +705,15 @@ static void rxvm_memory_class_add_available(rxvm_memory_worker *worker,
 static void rxvm_memory_class_remove_available(rxvm_memory_worker *worker,
                                                rxvm_memory_slab *slab) {
     rxvm_memory_class_state *state = &worker->classes[slab->class_id];
-    rxvm_memory_slab **cursor = &state->available;
     if (!(slab->flags & RXVM_MEMORY_SLAB_FLAG_AVAILABLE)) return;
-    while (*cursor) {
-        if (*cursor == slab) {
-            *cursor = slab->class_next;
-            slab->class_next = 0;
-            slab->flags &= (uint8_t)~RXVM_MEMORY_SLAB_FLAG_AVAILABLE;
-            return;
-        }
-        cursor = &(*cursor)->class_next;
+    if (slab->class_prev) {
+        slab->class_prev->class_next = slab->class_next;
+    } else {
+        state->available = slab->class_next;
     }
+    if (slab->class_next) slab->class_next->class_prev = slab->class_prev;
     slab->flags &= (uint8_t)~RXVM_MEMORY_SLAB_FLAG_AVAILABLE;
+    slab->class_prev = 0;
     slab->class_next = 0;
 }
 
@@ -429,6 +741,8 @@ static rxvm_memory_slab *rxvm_memory_depot_acquire(rxvm_memory_worker *worker,
     rxvm_memory_context *context = worker->context;
     rxvm_memory_slab *slab;
 
+    if (!rxvm_memory_addr_set_reserve(&worker->slab_set)) return 0;
+
     rxvm_memory_mutex_lock(&context->mutex);
     context->depot_refills++;
     slab = context->reserve[class_id];
@@ -442,8 +756,20 @@ static rxvm_memory_slab *rxvm_memory_depot_acquire(rxvm_memory_worker *worker,
     rxvm_memory_mutex_unlock(&context->mutex);
 
     if (!slab) {
+        int registered = 0;
         slab = (rxvm_memory_slab *)rxvm_memory_system_slab_allocate();
         if (!slab) return 0;
+        rxvm_memory_dir_lock();
+        if (rxvm_memory_addr_set_reserve(&rxvm_memory_global_slabs)) {
+            rxvm_memory_addr_set_insert_reserved(&rxvm_memory_global_slabs,
+                                                 (uintptr_t)slab);
+            registered = 1;
+        }
+        rxvm_memory_dir_unlock();
+        if (!registered) {
+            rxvm_memory_system_slab_free(slab);
+            return 0;
+        }
         rxvm_memory_mutex_lock(&context->mutex);
         context->standard_slabs_from_system++;
         rxvm_memory_mutex_unlock(&context->mutex);
@@ -455,12 +781,72 @@ static rxvm_memory_slab *rxvm_memory_depot_acquire(rxvm_memory_worker *worker,
     return slab;
 }
 
+static void rxvm_memory_slab_release_cow_table(rxvm_memory_worker *worker,
+                                               rxvm_memory_slab *slab) {
+    uint16_t slot;
+    if (!worker || !slab || slab->cow_table_slot == 0u) return;
+    slot = slab->cow_table_slot;
+    slab->cow_table_slot = 0u;
+    if ((uint32_t)(slot - 1u) < worker->cow_tables_count) {
+        free(worker->cow_tables[slot - 1u]);
+        worker->cow_tables[slot - 1u] = 0;
+        if (worker->cow_free_slots &&
+            worker->cow_free_count < worker->cow_tables_cap) {
+            worker->cow_free_slots[worker->cow_free_count++] = slot;
+        }
+    }
+}
+
+static uint32_t *rxvm_memory_slab_ensure_cow_table(rxvm_memory_worker *worker,
+                                                   rxvm_memory_slab *slab) {
+    uint16_t slot;
+    uint32_t *table;
+    if (slab->cow_table_slot != 0u) {
+        return worker->cow_tables[slab->cow_table_slot - 1u];
+    }
+    if (worker->cow_free_count > 0u) {
+        slot = worker->cow_free_slots[--worker->cow_free_count];
+    } else {
+        if (worker->cow_tables_count >= (uint32_t)(UINT16_MAX - 1u)) return 0;
+        if (worker->cow_tables_count == worker->cow_tables_cap) {
+            uint32_t new_cap = worker->cow_tables_cap
+                    ? worker->cow_tables_cap * 2u : 16u;
+            uint32_t **new_tables;
+            uint16_t *new_free;
+            if (new_cap > (uint32_t)UINT16_MAX) new_cap = (uint32_t)UINT16_MAX;
+            new_tables = (uint32_t **)realloc(
+                    worker->cow_tables, (size_t)new_cap * sizeof(*new_tables));
+            if (!new_tables) return 0;
+            worker->cow_tables = new_tables;
+            new_free = (uint16_t *)realloc(
+                    worker->cow_free_slots, (size_t)new_cap * sizeof(*new_free));
+            if (!new_free) return 0;
+            worker->cow_free_slots = new_free;
+            worker->cow_tables_cap = new_cap;
+        }
+        slot = (uint16_t)(++worker->cow_tables_count);
+        worker->cow_tables[slot - 1u] = 0;
+    }
+    table = (uint32_t *)calloc(slab->slot_count, sizeof(uint32_t));
+    if (!table) {
+        if (worker->cow_free_slots &&
+            worker->cow_free_count < worker->cow_tables_cap) {
+            worker->cow_free_slots[worker->cow_free_count++] = slot;
+        }
+        return 0;
+    }
+    worker->cow_tables[slot - 1u] = table;
+    slab->cow_table_slot = slot;
+    return table;
+}
+
 static void rxvm_memory_depot_return(rxvm_memory_worker *worker,
                                      rxvm_memory_slab *slab) {
     rxvm_memory_context *context = worker->context;
     uint8_t class_id = slab->class_id;
     int retain;
 
+    rxvm_memory_slab_release_cow_table(worker, slab);
     rxvm_memory_class_remove_available(worker, slab);
     if (worker->classes[class_id].empty == slab) {
         worker->classes[class_id].empty = 0;
@@ -473,6 +859,8 @@ static void rxvm_memory_depot_return(rxvm_memory_worker *worker,
     slab->bump_count = 0;
     slab->live_count = 0;
     slab->flags = 0;
+    /* The depot reuses class_next as an unowned singly linked chain. */
+    slab->class_prev = 0;
 
     rxvm_memory_mutex_lock(&context->mutex);
     context->depot_returns++;
@@ -489,7 +877,13 @@ static void rxvm_memory_depot_return(rxvm_memory_worker *worker,
     }
     rxvm_memory_mutex_unlock(&context->mutex);
 
-    if (!retain) rxvm_memory_system_slab_free(slab);
+    if (!retain) {
+        rxvm_memory_dir_lock();
+        rxvm_memory_addr_set_remove(&rxvm_memory_global_slabs,
+                                    (uintptr_t)slab, 1);
+        rxvm_memory_dir_unlock();
+        rxvm_memory_system_slab_free(slab);
+    }
 }
 
 static void rxvm_memory_stats_allocate(rxvm_memory_worker *worker,
@@ -648,6 +1042,10 @@ static void *rxvm_memory_alloc_oversized(rxvm_memory_worker *worker,
         if (worker) worker->stats.allocation_failures++;
         return 0;
     }
+    if (worker && !rxvm_memory_extent_map_reserve(&worker->extent_map)) {
+        worker->stats.allocation_failures++;
+        return 0;
+    }
     system_pointer = malloc(total);
     if (!system_pointer) {
         if (worker) worker->stats.allocation_failures++;
@@ -656,6 +1054,21 @@ static void *rxvm_memory_alloc_oversized(rxvm_memory_worker *worker,
     aligned = rxvm_memory_align_up((uintptr_t)system_pointer + sizeof(*extent),
                                    RXVM_MEMORY_ALIGNMENT);
     extent = (rxvm_memory_extent *)(aligned - sizeof(*extent));
+    {
+        int registered = 0;
+        rxvm_memory_dir_lock();
+        if (rxvm_memory_extent_map_reserve(&rxvm_memory_global_extents)) {
+            rxvm_memory_extent_map_insert_reserved(&rxvm_memory_global_extents,
+                                                   aligned, extent);
+            registered = 1;
+        }
+        rxvm_memory_dir_unlock();
+        if (!registered) {
+            free(system_pointer);
+            if (worker) worker->stats.allocation_failures++;
+            return 0;
+        }
+    }
     memset(extent, 0, sizeof(*extent));
     extent->magic = RXVM_MEMORY_EXTENT_MAGIC;
     extent->owner = worker;
@@ -667,22 +1080,20 @@ static void *rxvm_memory_alloc_oversized(rxvm_memory_worker *worker,
         extent->next = worker->oversized;
         if (worker->oversized) worker->oversized->previous = extent;
         worker->oversized = extent;
+        rxvm_memory_extent_map_insert_reserved(&worker->extent_map,
+                                               aligned, extent);
         rxvm_memory_stats_allocate(worker, 0, wanted, wanted, 1);
     }
     return (void *)aligned;
 }
 
-static rxvm_memory_slab *rxvm_memory_find_slab(const void *pointer) {
-    uintptr_t address;
-    rxvm_memory_slab *slab;
+static rxvm_memory_slab *rxvm_memory_validate_slab_slot(rxvm_memory_slab *slab,
+                                                        uintptr_t address) {
     uintptr_t payload;
     uintptr_t offset;
 
-    if (!pointer) return 0;
-    address = (uintptr_t)pointer;
-    slab = (rxvm_memory_slab *)(address &
-            ~((uintptr_t)RXVM_MEMORY_SLAB_SIZE - 1u));
-    if (slab->magic != RXVM_MEMORY_SLAB_MAGIC ||
+    if (!slab ||
+        slab->magic != RXVM_MEMORY_SLAB_MAGIC ||
         slab->version_reserved != RXVM_MEMORY_HEADER_VERSION ||
         !slab->slot_size || slab->class_id >= RXVM_MEMORY_CLASS_COUNT) {
         return 0;
@@ -699,21 +1110,63 @@ static rxvm_memory_slab *rxvm_memory_find_slab(const void *pointer) {
     return slab;
 }
 
-static rxvm_memory_extent *rxvm_memory_find_extent(const void *pointer) {
-    rxvm_memory_extent *extent;
+static int rxvm_memory_classify(const void *pointer,
+                                rxvm_memory_slab **out_slab,
+                                rxvm_memory_extent **out_extent) {
+    uintptr_t address;
+    uintptr_t base;
+    rxvm_memory_worker *tls;
+
+    *out_slab = 0;
+    *out_extent = 0;
     if (!pointer) return 0;
-    extent = (rxvm_memory_extent *)((const unsigned char *)pointer -
-                                    sizeof(*extent));
-#ifdef RXVM_MEMORY_HAS_ASAN
-    /* A standard slot can immediately follow an ASan-poisoned free slot.
-     * Do not inspect that neighbouring storage as a speculative extent
-     * header; the subsequent slab lookup will classify the pointer. */
-    if (__asan_region_is_poisoned(extent, sizeof(*extent))) return 0;
-#endif
-    if (extent->magic != RXVM_MEMORY_EXTENT_MAGIC) {
-        return 0;
+    address = (uintptr_t)pointer;
+    if ((address & (sizeof(void *) - 1u)) != 0u) return 0;
+    base = address & ~((uintptr_t)RXVM_MEMORY_SLAB_SIZE - 1u);
+
+    /* Lock-free fast path on the owning worker's initialised tables. */
+    tls = rxvm_memory_tls_worker;
+    if (tls && rxvm_memory_worker_is_current_thread_owner(tls)) {
+        if (base != 0u &&
+            (base == tls->last_slab_base ||
+             rxvm_memory_addr_set_contains(&tls->slab_set, base))) {
+            rxvm_memory_slab *slab = rxvm_memory_validate_slab_slot(
+                    (rxvm_memory_slab *)base, address);
+            if (!slab) return 0;
+            tls->last_slab_base = base;
+            *out_slab = slab;
+            return 1;
+        }
+        if (tls->oversized) {
+            rxvm_memory_extent *extent =
+                    rxvm_memory_extent_map_find(&tls->extent_map, address);
+            if (extent && extent->magic == RXVM_MEMORY_EXTENT_MAGIC) {
+                *out_extent = extent;
+                return 1;
+            }
+        }
     }
-    return extent;
+
+    /* Authoritative slow path for unentered threads, detached extents,
+     * depot slabs, cross-worker ownership checks, and invalid pointers. */
+    rxvm_memory_dir_lock();
+    if (rxvm_memory_addr_set_contains(&rxvm_memory_global_slabs, base)) {
+        rxvm_memory_slab *slab = rxvm_memory_validate_slab_slot(
+                (rxvm_memory_slab *)base, address);
+        rxvm_memory_dir_unlock();
+        if (!slab) return 0;
+        *out_slab = slab;
+        return 1;
+    }
+    {
+        rxvm_memory_extent *extent =
+                rxvm_memory_extent_map_find(&rxvm_memory_global_extents, address);
+        if (extent && extent->magic != RXVM_MEMORY_EXTENT_MAGIC) extent = 0;
+        rxvm_memory_dir_unlock();
+        if (!extent) return 0;
+        *out_extent = extent;
+        return 1;
+    }
 }
 
 static rxvm_memory_result rxvm_memory_release_standard(rxvm_memory_slab *slab,
@@ -735,6 +1188,16 @@ static rxvm_memory_result rxvm_memory_release_standard(rxvm_memory_slab *slab,
                 slab->slot_size >= slab->bump_count) {
         worker->stats.invalid_frees++;
         return RXVM_MEMORY_INVALID_POINTER;
+    }
+    if (__builtin_expect(slab->cow_table_slot != 0u, 0)) {
+        size_t slot_idx = ((uintptr_t)pointer -
+                           (uintptr_t)rxvm_memory_slab_payload(slab)) /
+                          slab->slot_size;
+        uint32_t *cow_table = worker->cow_tables[slab->cow_table_slot - 1u];
+        if (cow_table && cow_table[slot_idx] > 0u) {
+            cow_table[slot_idx]--;
+            return RXVM_MEMORY_OK;
+        }
     }
 #ifndef NDEBUG
     {
@@ -790,14 +1253,25 @@ static rxvm_memory_result rxvm_memory_release_extent(rxvm_memory_extent *extent)
                 worker, RXVM_MEMORY_WRONG_OWNER_FREE);
         return RXVM_MEMORY_WRONG_OWNER;
     }
-    if (worker) {
-        if (extent->previous) {
-            extent->previous->next = extent->next;
-        } else {
-            worker->oversized = extent->next;
+    if (__builtin_expect(extent->cow_extra > 0u, 0)) {
+        extent->cow_extra--;
+        return RXVM_MEMORY_OK;
+    }
+    {
+        uintptr_t payload = (uintptr_t)((unsigned char *)extent + sizeof(*extent));
+        if (worker) {
+            if (extent->previous) {
+                extent->previous->next = extent->next;
+            } else {
+                worker->oversized = extent->next;
+            }
+            if (extent->next) extent->next->previous = extent->previous;
+            rxvm_memory_extent_map_remove(&worker->extent_map, payload, 0);
+            rxvm_memory_stats_free(worker, 0, extent->capacity, 1);
         }
-        if (extent->next) extent->next->previous = extent->previous;
-        rxvm_memory_stats_free(worker, 0, extent->capacity, 1);
+        rxvm_memory_dir_lock();
+        rxvm_memory_extent_map_remove(&rxvm_memory_global_extents, payload, 1);
+        rxvm_memory_dir_unlock();
     }
     extent->magic = 0;
     free(extent->system_pointer);
@@ -856,6 +1330,17 @@ int rxvm_memory_worker_is_current_thread_owner(
         const rxvm_memory_worker *worker) {
     return worker && worker->owner_thread_token != 0u &&
            worker->owner_thread_token == rxvm_memory_current_thread_token();
+}
+
+int rxvm_memory_worker_pressure(const rxvm_memory_worker *worker,
+                                uint64_t *live_capacity_bytes,
+                                uint64_t *oversized_live_bytes) {
+    if (!rxvm_memory_worker_is_current_thread_owner(worker)) return 0;
+    if (live_capacity_bytes)
+        *live_capacity_bytes = worker->stats.live_capacity_bytes;
+    if (oversized_live_bytes)
+        *oversized_live_bytes = worker->stats.oversized_live_bytes;
+    return 1;
 }
 
 void *rxvm_memory_alloc_bytes(rxvm_memory_worker *worker, size_t size) {
@@ -936,15 +1421,17 @@ void *rxvm_memory_resize_bytes(rxvm_memory_worker *worker,
     size_t old_capacity;
     void *replacement;
     rxvm_memory_worker *owner;
+    rxvm_memory_slab *slab;
+    rxvm_memory_extent *extent;
 
     if (!pointer) return rxvm_memory_alloc_bytes(worker, new_size);
     if (!new_size) {
         (void)rxvm_memory_release(pointer);
         return 0;
     }
-    owner = rxvm_memory_owner(pointer);
+    if (!rxvm_memory_classify(pointer, &slab, &extent)) return 0;
+    owner = slab ? slab->owner : extent->owner;
     if (!owner) {
-        rxvm_memory_extent *extent = rxvm_memory_find_extent(pointer);
         if (!extent) return 0;
         if (new_size <= extent->capacity) return pointer;
         /* Detached/process-global extents must not adopt the active worker. */
@@ -969,9 +1456,19 @@ void *rxvm_memory_resize_bytes(rxvm_memory_worker *worker,
         return 0;
     }
     worker->stats.reallocation_calls++;
-    old_capacity = rxvm_memory_capacity(pointer);
-    if (new_size <= old_capacity && old_capacity <= RXVM_MEMORY_MAX_STANDARD_SIZE) {
-        return pointer;
+    old_capacity = slab ? (size_t)slab->slot_size : extent->capacity;
+    if (slab && new_size <= old_capacity) {
+        int is_shared = 0;
+        if (__builtin_expect(slab->cow_table_slot != 0u, 0)) {
+            size_t slot_idx = ((uintptr_t)pointer -
+                               (uintptr_t)rxvm_memory_slab_payload(slab)) /
+                              slab->slot_size;
+            uint32_t *cow_table = owner->cow_tables[slab->cow_table_slot - 1u];
+            if (cow_table && cow_table[slot_idx] > 0u) is_shared = 1;
+        }
+        if (!is_shared) {
+            return pointer;
+        }
     }
     replacement = rxvm_memory_alloc_bytes(worker, new_size);
     if (!replacement) return 0;
@@ -995,37 +1492,121 @@ void *rxvm_memory_resize_bytes(rxvm_memory_worker *worker,
     return replacement;
 }
 
+int rxvm_memory_cow_retain(void *pointer) {
+    uintptr_t address;
+    uintptr_t base;
+    rxvm_memory_worker *tls = rxvm_memory_tls_worker;
+
+    if (!pointer || !tls || !rxvm_memory_worker_is_current_thread_owner(tls))
+        return 0;
+    address = (uintptr_t)pointer;
+    if ((address & (sizeof(void *) - 1u)) != 0u) return 0;
+    base = address & ~((uintptr_t)RXVM_MEMORY_SLAB_SIZE - 1u);
+
+    if (base != 0u &&
+        (base == tls->last_slab_base ||
+         rxvm_memory_addr_set_contains(&tls->slab_set, base))) {
+        rxvm_memory_slab *slab = rxvm_memory_validate_slab_slot(
+                (rxvm_memory_slab *)base, address);
+        uint32_t *cow_table;
+        size_t slot_idx;
+        if (!slab || slab->owner != tls ||
+            slab->owner_generation != tls->generation || !slab->live_count)
+            return 0;
+        slot_idx = (address - (uintptr_t)rxvm_memory_slab_payload(slab)) /
+                   slab->slot_size;
+        if (slot_idx >= slab->bump_count) return 0;
+        cow_table = rxvm_memory_slab_ensure_cow_table(tls, slab);
+        if (!cow_table || cow_table[slot_idx] == UINT32_MAX) return 0;
+        tls->last_slab_base = base;
+        cow_table[slot_idx]++;
+        rxvm_memory_note_cow_admitted();
+        return 1;
+    }
+
+    if (tls->oversized) {
+        rxvm_memory_extent *extent =
+                rxvm_memory_extent_map_find(&tls->extent_map, address);
+        if (extent && extent->magic == RXVM_MEMORY_EXTENT_MAGIC &&
+            extent->owner == tls && extent->cow_extra < UINT32_MAX) {
+            extent->cow_extra++;
+            rxvm_memory_note_cow_admitted();
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int rxvm_memory_cow_is_unique(const void *pointer) {
+    uintptr_t address;
+    uintptr_t base;
+    rxvm_memory_worker *tls = rxvm_memory_tls_worker;
+
+    if (!pointer || !tls || !rxvm_memory_worker_is_current_thread_owner(tls))
+        return 0;
+    address = (uintptr_t)pointer;
+    if ((address & (sizeof(void *) - 1u)) != 0u) return 0;
+    base = address & ~((uintptr_t)RXVM_MEMORY_SLAB_SIZE - 1u);
+
+    if (base != 0u &&
+        (base == tls->last_slab_base ||
+         rxvm_memory_addr_set_contains(&tls->slab_set, base))) {
+        rxvm_memory_slab *slab = rxvm_memory_validate_slab_slot(
+                (rxvm_memory_slab *)base, address);
+        size_t slot_idx;
+        uint32_t *cow_table;
+        if (!slab || slab->owner != tls ||
+            slab->owner_generation != tls->generation || !slab->live_count)
+            return 0;
+        if (slab->cow_table_slot == 0u) return 1;
+        slot_idx = (address - (uintptr_t)rxvm_memory_slab_payload(slab)) /
+                   slab->slot_size;
+        if (slot_idx >= slab->bump_count) return 0;
+        cow_table = tls->cow_tables[slab->cow_table_slot - 1u];
+        return !cow_table || cow_table[slot_idx] == 0u;
+    }
+
+    if (tls->oversized) {
+        rxvm_memory_extent *extent =
+                rxvm_memory_extent_map_find(&tls->extent_map, address);
+        if (extent && extent->magic == RXVM_MEMORY_EXTENT_MAGIC &&
+            extent->owner == tls) {
+            return extent->cow_extra == 0u;
+        }
+    }
+    return 0;
+}
+
 rxvm_memory_result rxvm_memory_release(void *pointer) {
     rxvm_memory_slab *slab;
     rxvm_memory_extent *extent;
     if (!pointer) return RXVM_MEMORY_OK;
-    extent = rxvm_memory_find_extent(pointer);
-    if (extent) return rxvm_memory_release_extent(extent);
-    slab = rxvm_memory_find_slab(pointer);
-    if (slab) return rxvm_memory_release_standard(slab, pointer);
+    if (rxvm_memory_classify(pointer, &slab, &extent)) {
+        if (slab) return rxvm_memory_release_standard(slab, pointer);
+        return rxvm_memory_release_extent(extent);
+    }
     if (rxvm_memory_tls_worker) rxvm_memory_tls_worker->stats.invalid_frees++;
     return RXVM_MEMORY_INVALID_POINTER;
 }
 
 size_t rxvm_memory_capacity(const void *pointer) {
-    rxvm_memory_extent *extent = rxvm_memory_find_extent(pointer);
     rxvm_memory_slab *slab;
-    if (extent) return extent->capacity;
-    slab = rxvm_memory_find_slab(pointer);
-    return slab ? slab->slot_size : 0u;
+    rxvm_memory_extent *extent;
+    if (!rxvm_memory_classify(pointer, &slab, &extent)) return 0u;
+    return slab ? (size_t)slab->slot_size : extent->capacity;
 }
 
 rxvm_memory_worker *rxvm_memory_owner(const void *pointer) {
-    rxvm_memory_extent *extent = rxvm_memory_find_extent(pointer);
     rxvm_memory_slab *slab;
-    if (extent) return extent->owner;
-    slab = rxvm_memory_find_slab(pointer);
-    return slab ? slab->owner : 0;
+    rxvm_memory_extent *extent;
+    if (!rxvm_memory_classify(pointer, &slab, &extent)) return 0;
+    return slab ? slab->owner : extent->owner;
 }
 
 int rxvm_memory_is_owned(const void *pointer) {
-    return rxvm_memory_find_extent(pointer) != 0 ||
-           rxvm_memory_find_slab(pointer) != 0;
+    rxvm_memory_slab *slab;
+    rxvm_memory_extent *extent;
+    return rxvm_memory_classify(pointer, &slab, &extent);
 }
 
 void rxvm_memory_trim(rxvm_memory_context *context) {
@@ -1052,6 +1633,10 @@ void rxvm_memory_trim(rxvm_memory_context *context) {
 
     while (release) {
         rxvm_memory_slab *next = release->class_next;
+        rxvm_memory_dir_lock();
+        rxvm_memory_addr_set_remove(&rxvm_memory_global_slabs,
+                                    (uintptr_t)release, 1);
+        rxvm_memory_dir_unlock();
         rxvm_memory_system_slab_free(release);
         release = next;
     }
@@ -1151,6 +1736,7 @@ size_t rxvm_memory_worker_destroy(rxvm_memory_worker *worker) {
     rxvm_memory_slab *slab;
     rxvm_memory_extent *extent;
     size_t leaks;
+    uint32_t ci;
     if (!worker) return 0;
     if (!rxvm_memory_worker_is_current_thread_owner(worker)) {
         fprintf(stderr,
@@ -1175,20 +1761,28 @@ size_t rxvm_memory_worker_destroy(rxvm_memory_worker *worker) {
     extent = worker->oversized;
     while (extent) {
         rxvm_memory_extent *next = extent->next;
+        uintptr_t payload = (uintptr_t)((unsigned char *)extent + sizeof(*extent));
+        rxvm_memory_dir_lock();
+        rxvm_memory_extent_map_remove(&rxvm_memory_global_extents, payload, 1);
+        rxvm_memory_dir_unlock();
         extent->magic = 0;
         free(extent->system_pointer);
         extent = next;
     }
     worker->oversized = 0;
 
-    slab = worker->owned_slabs;
-    while (slab) {
-        rxvm_memory_slab *next = slab->owner_next;
-        slab->owner_next = 0;
+    while ((slab = worker->owned_slabs) != 0) {
         slab->live_count = 0;
         rxvm_memory_depot_return(worker, slab);
-        slab = next;
     }
+    for (ci = 0u; ci < worker->cow_tables_count; ++ci) {
+        free(worker->cow_tables[ci]);
+    }
+    free(worker->cow_tables);
+    free(worker->cow_free_slots);
+    free(worker->slab_set.keys);
+    free(worker->extent_map.keys);
+    free(worker->extent_map.values);
     free(worker);
     return leaks;
 }

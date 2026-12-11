@@ -85,7 +85,7 @@ end
 
 if res \= '' then say res
 if left(res, 6) = 'ERROR:' then exit 1
-if left(res, 8) = 'SELFTEST' & right(res, 8) \= '0 failed' then exit 1
+if action = 'SELFTEST' & res \== 'SELFTEST 0 failed' then exit 1
 exit 0
 
 /* ------------------------------------------------------------------ */

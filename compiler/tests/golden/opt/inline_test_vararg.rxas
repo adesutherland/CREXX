@@ -29,17 +29,15 @@ l109bexprend:
    null r4
    .srcstep 6 6 33 "inline_test_vararg.crexx" 16 26 30 "  arg base = .int, ... = .int"
    setattrs r4,2
-   linkattr1 r3,r4,1
    load r2,20
    .traceevent "L" 4 "R" "I" "r" 2 6 6 0 "" ""
-   isetunlink r3,r2
+   attrseti r4,1,20
    .traceevent "A" 6 "R" "I" "r" 2 6 6 0 "__inline_varg_array_50" ""
    .srcstep 7 7 33 "inline_test_vararg.crexx" 16 26 30 "  arg base = .int, ... = .int"
    setattrs r4,2
-   linkattr1 r3,r4,2
    load r5,30
    .traceevent "L" 4 "R" "I" "r" 5 7 7 0 "" ""
-   isetunlink r3,r5
+   attrseti r4,2,30
    .traceevent "A" 6 "R" "I" "r" 5 7 7 0 "__inline_varg_array_50" ""
    .srcstep 8 8 17 "inline_test_vararg.crexx" 17 3 20 "  return base + arg[]"
    load r3,12
@@ -57,17 +55,15 @@ l118bexprend:
    null r7
    .srcstep 12 12 33 "inline_test_vararg.crexx" 20 26 30 "  arg base = .int, ... = .int"
    setattrs r7,2
-   linkattr1 r6,r7,1
    load r3,7
    .traceevent "L" 4 "R" "I" "r" 3 12 12 0 "" ""
-   isetunlink r6,r3
+   attrseti r7,1,7
    .traceevent "A" 6 "R" "I" "r" 3 12 12 0 "__inline_varg_array_64" ""
    .srcstep 13 13 33 "inline_test_vararg.crexx" 20 26 30 "  arg base = .int, ... = .int"
    setattrs r7,2
-   linkattr1 r6,r7,2
    load r8,11
    .traceevent "L" 4 "R" "I" "r" 8 13 13 0 "" ""
-   isetunlink r6,r8
+   attrseti r7,2,11
    .traceevent "A" 6 "R" "I" "r" 8 13 13 0 "__inline_varg_array_64" ""
    .srcstep 14 14 17 "inline_test_vararg.crexx" 21 3 22 "  return base + arg[2]"
    load r6,16
@@ -89,17 +85,15 @@ l141bexprend:
    null r10
    .srcstep 19 19 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
    setattrs r10,2
-   linkattr1 r9,r10,1
    load r6,1
    .traceevent "L" 4 "R" "I" "r" 6 19 19 0 "" ""
-   isetunlink r9,r6
+   attrseti r10,1,1
    .traceevent "A" 6 "R" "I" "r" 6 19 19 0 "__inline_varg_array_74" ""
    .srcstep 20 20 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
    setattrs r10,2
-   linkattr1 r9,r10,2
    load r11,2
    .traceevent "L" 4 "R" "I" "r" 11 20 20 0 "" ""
-   isetunlink r9,r11
+   attrseti r10,2,2
    .traceevent "A" 6 "R" "I" "r" 11 20 20 0 "__inline_varg_array_74" ""
    .srcstep 21 21 17 "inline_test_vararg.crexx" 25 3 24 "  return <argexists>(3)"
    load r9,0
@@ -116,24 +110,21 @@ l164bexprend:
    null r13
    .srcstep 25 25 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
    setattrs r13,3
-   linkattr1 r12,r13,1
    load r9,1
    .traceevent "L" 4 "R" "I" "r" 9 25 25 0 "" ""
-   isetunlink r12,r9
+   attrseti r13,1,1
    .traceevent "A" 6 "R" "I" "r" 9 25 25 0 "__inline_varg_array_74" ""
    .srcstep 26 26 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
    setattrs r13,3
-   linkattr1 r12,r13,2
    load r14,2
    .traceevent "L" 4 "R" "I" "r" 14 26 26 0 "" ""
-   isetunlink r12,r14
+   attrseti r13,2,2
    .traceevent "A" 6 "R" "I" "r" 14 26 26 0 "__inline_varg_array_74" ""
    .srcstep 27 27 33 "inline_test_vararg.crexx" 24 13 17 "  arg ... = .int"
    setattrs r13,3
-   linkattr1 r12,r13,3
    load r15,3
    .traceevent "L" 4 "R" "I" "r" 15 27 27 0 "" ""
-   isetunlink r12,r15
+   attrseti r13,3,3
    .traceevent "A" 6 "R" "I" "r" 15 27 27 0 "__inline_varg_array_74" ""
    .srcstep 28 28 17 "inline_test_vararg.crexx" 25 3 24 "  return <argexists>(3)"
    load r12,1
@@ -149,17 +140,15 @@ l182bexprend:
    null r17
    .srcstep 32 32 33 "inline_test_vararg.crexx" 28 26 30 "  arg base = .int, ... = .int"
    setattrs r17,2
-   linkattr1 r16,r17,1
    load r12,9
    .traceevent "L" 4 "R" "I" "r" 12 32 32 0 "" ""
-   isetunlink r16,r12
+   attrseti r17,1,9
    .traceevent "A" 6 "R" "I" "r" 12 32 32 0 "__inline_varg_array_91" ""
    .srcstep 33 33 33 "inline_test_vararg.crexx" 28 26 30 "  arg base = .int, ... = .int"
    setattrs r17,2
-   linkattr1 r16,r17,2
    load r18,12
    .traceevent "L" 4 "R" "I" "r" 18 33 33 0 "" ""
-   isetunlink r16,r18
+   attrseti r17,2,12
    .traceevent "A" 6 "R" "I" "r" 18 33 33 0 "__inline_varg_array_91" ""
    .srcstep 34 34 17 "inline_test_vararg.crexx" 29 3 19 "  say base + arg[2]"
    say "15"

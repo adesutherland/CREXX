@@ -274,7 +274,6 @@ static void emit_dispatch(ASTNode *node) {
 
 static void flow_emit_scope_dereference_unlinks(OutputFragment *output, Scope *scope) {
     size_t i;
-    Symbol *pending = 0;
 
     if (!output || !scope) return;
     for (i = scp_dereference_symbol_count(scope); i > 0; i--) {
@@ -282,20 +281,8 @@ static void flow_emit_scope_dereference_unlinks(OutputFragment *output, Scope *s
         char *line;
 
         if (!symbol || symbol->register_num < 0 || symbol->register_type != 'r') continue;
-        if (!pending) {
-            pending = symbol;
-        } else {
-            line = mprintf("   unlinkn %c%d,%c%d\n",
-                           pending->register_type, pending->register_num,
-                           symbol->register_type, symbol->register_num);
-            output_append_text(output, line);
-            free(line);
-            pending = 0;
-        }
-    }
-    if (pending) {
-        char *line = mprintf("   unlink %c%d\n",
-                             pending->register_type, pending->register_num);
+        line = mprintf("   unlink %c%d\n",
+                       symbol->register_type, symbol->register_num);
         output_append_text(output, line);
         free(line);
     }
@@ -368,7 +355,7 @@ void emit_scope_reference_lifetimes(OutputFragment *output, ASTNode *node) {
 
         if (!flow_symbol_owns_scope_lifetime(symbol)) continue;
         if (flow_symbol_is_reference_lifetime_free_scalar(symbol)) continue;
-        line = mprintf("   endlife %c%d\n", symbol->register_type, symbol->register_num);
+        line = mprintf("   refexpire %c%d\n", symbol->register_type, symbol->register_num);
         output_append_text(output, line);
         free(line);
     }
@@ -628,8 +615,18 @@ void emit_flow(ASTNode *node, void *pl) {
             if (!node->output) node->output = output_f();
             n = child1;
             while (n) {
+                Symbol *borrowed;
                 if (n->output) output_concat(node->output, n->output);
                 if (n->cleanup) output_concat(node->output, n->cleanup);
+                for (borrowed = n->flow_borrowed_unlink_head;
+                     borrowed;
+                     borrowed = borrowed->flow_borrowed_unlink_next) {
+                    if (borrowed->register_type == 'r' && borrowed->register_num >= 0) {
+                        temp1 = mprintf("   unlink r%d\n", borrowed->register_num);
+                        output_append_text(node->output, temp1);
+                        free(temp1);
+                    }
+                }
                 n = ast_nsib(n);
             }
             if (flow_scope_owns_cleanup(node)) {
@@ -697,7 +694,7 @@ void emit_flow(ASTNode *node, void *pl) {
                     }
 
                     if (binding) {
-                        temp1 = mprintf("   sigbrv l%dsignalhandler%zu,%c%d,\"%s\"\n",
+                        temp1 = mprintf("   sigcatch l%dsignalhandler%zu,%c%d,\"%s\"\n",
                                         node->node_number,
                                         handler_index,
                                         binding_register_type,
@@ -818,7 +815,7 @@ void emit_flow(ASTNode *node, void *pl) {
                     binding_register = binding->symbolNode->symbol->register_num;
                     binding_register_type = binding->symbolNode->symbol->register_type;
                 }
-                temp1 = mprintf("   sigbrv l%dframe,%c%d,\"%s\"\n",
+                temp1 = mprintf("   sigcatch l%dframe,%c%d,\"%s\"\n",
                                 node->association->node_number,
                                 binding_register_type,
                                 binding_register,

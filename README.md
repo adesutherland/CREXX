@@ -25,10 +25,23 @@ for package selection, installers, and a first program, and the
 The [Dev Snapshot](https://github.com/adesutherland/CREXX/releases/tag/dev-snapshot)
 tracks ongoing `develop` work and is replaced after each successful publication.
 
-Current `develop` also includes the [Level L language toolkit](langtools/doc/user-guide.md):
-the `rxlang` grammar generator, its runtime library, and the separately selected
-modern `rexxscript1` interpreter. These are development additions after Beta 3;
-the existing `rexxscript` command and `REXXSCRIPT` compiler exit keep their dialect.
+Current `develop` also includes post-Beta-3 development additions toward the
+Beta 5 platform freeze:
+- the [Level L language toolkit](langtools/doc/user-guide.md) (`rxlang` grammar
+  generator, runtime library, and the separately selected modern `rexxscript1`
+  interpreter; the existing `rexxscript` command and `REXXSCRIPT` compiler exit
+  keep their dialect);
+- the rationalized 530-opcode `RXAS 1.0` / `RXBIN 008` runtime lineup
+  ([`interpreter/ROADMAP.md`](interpreter/ROADMAP.md)): **RXVM Frontier** (`rxvm`
+  / `rxbvm` / `rxtvm` with automatic `--jit`, mandatory bounds panics, and
+  intra-worker COW buffers), **`rxforge`** (`crexx --forge [--lean]
+  [--target=wasm32]` zero-LLVM native and WebAssembly/WASI AOT compiler with
+  pre-forged `librxstdlib_forge.a`), **`rxlean`** (`librxlean.a` minimal
+  static-only VM scaling from VM/370 CMS & MVS/TSO up to full 6-capability
+  [Android and iOS apps](ports/mobile/README.md)), **`rxwasm`**
+  ([`ports/ui-web-wasm/`](ports/ui-web-wasm/CMakeLists.txt)), and the two-tier
+  62-bit Base-$10^{18}$ `mc_dec64`, IBM S/370 Packed BCD (`ibm_bcd370`), and
+  IEEE 754-2008 `Decimal128` (`hw_dfp128`) decimal engines.
 
 ## What Is Included
 

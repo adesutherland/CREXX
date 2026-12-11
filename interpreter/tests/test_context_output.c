@@ -71,9 +71,28 @@ static void text_write(rxvml_context *ctx, const char *target, const char *bytes
     rxvml_value_free(args[1]);
 }
 
+static void finish_endpoint(rxvml_context *ctx, rxvml_value *endpoint) {
+    rxvml_value *result = NULL;
+    CHECK(!rxvml_call_method_descriptor(ctx, endpoint, "_rxsysb.addressredirect",
+            "rxsig1|finish|.void|", 0, NULL, &result));
+    rxvml_value_free(result);
+}
+
 static int address_output(rxvml_context *ctx, const rxvml_address_request *request,
                           rxvml_address_response *response, void *userdata) {
     (void)userdata;
+    if (!strcmp(request->command, "chunks")) {
+        CHECK(!rxvml_address_emit_output(ctx, request, "first\r"));
+        CHECK(!rxvml_address_emit_error(ctx, request, "std"));
+        CHECK(!rxvml_address_emit_output(ctx, request, "\n"));
+        finish_endpoint(ctx, request->stdout_endpoint);
+        finish_endpoint(ctx, request->stdout_endpoint);
+        CHECK(!rxvml_address_emit_output(ctx, request, "sec"));
+        CHECK(!rxvml_address_emit_output(ctx, request, "ond"));
+        CHECK(!rxvml_address_emit_error(ctx, request, "err"));
+        response->rc = 0;
+        return 0;
+    }
     CHECK(!rxvml_address_emit_output(ctx, request, "ADDRESS_PRIVATE"));
     CHECK(!rxvml_address_emit_error(ctx, request, "ADDRESS_ERROR_PRIVATE"));
     response->rc = 0;

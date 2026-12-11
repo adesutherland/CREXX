@@ -21,118 +21,74 @@ static void expect_absent(const char *output, const char *text) {
 
 int main(void) {
     const char *input =
-        "withdrawn01:\n"
-        "   load r1,7\n"
-        "   icopy r2,r1\n"
-        "   unlink r2\n"
-        "case01:\n"
-        "   load r1,8\n"
-        "   icopy r2,r1\n"
-        "   .traceevent \"A\" 6 \"R\" \"I\" \"r\" 2 1 1 0 \"wide_alias\" \"\"\n"
-        "   unlink r2\n"
-        "   unlink r3\n"
-        "case02:\n"
-        "   icopy r2,r4\n"
-        "   .traceevent \"A\" 6 \"R\" \"I\" \"r\" 2 1 1 0 \"multi_alias\" \"\"\n"
-        "   unlink r2\n"
-        "   unlink r3\n"
-        "case03:\n"
-        "   setattrs r1,6\n"
-        "   iadd r2,r3,1\n"
-        "   linkattr1 r4,r1,r2\n"
-        "case04:\n"
-        "   linkattr1 r1,r2,3\n"
+        "case_isetattr1_rewrite:\n"
+        "   attrlink r1,r2,3\n"
         "   icopy r1,r4\n"
         "   .traceevent \"A\" 6 \"R\" \"I\" \"r\" 1 1 1 0 \"v\" \"\"\n"
         "   unlink r1\n"
-        "case05:\n"
-        "   setattrs r1,6\n"
-        "   linkattr1 r2,r1,r3\n"
-        "   load r4,9\n"
-        "case06:\n"
-        "   linkattr1 r1,r2,3\n"
-        "   setattrs r1,6\n"
-        "   iadd r4,r5,1\n"
-        "   linkattr1 r6,r1,r4\n"
-        "case07:\n"
-        "   icopy r1,r2\n"
-        "   .traceevent \"A\" 6 \"R\" \"I\" \"r\" 1 1 1 0 \"single_alias\" \"\"\n"
-        "   unlink r1\n"
-        "case08:\n"
-        "   icopy r1,r2\n"
+        "case_reg_attrseti_rewrite:\n"
+        "   attrlink r9,r0,r2\n"
+        "   load r10,0\n"
+        "   icopy r9,r10\n"
+        "   unlink r9\n"
+        "case_reg_attrgetf_rewrite:\n"
+        "   attrlink r5,r0,r2\n"
+        "   .traceevent \"V\" 6 \"R\" \"F\" \"r\" 5 1 1 0 \"v\" \"\"\n"
+        "   fcopy r6,r5\n"
+        "   unlink r5\n"
+        "case_attrgets_rewrite:\n"
+        "   attrlink r5,r0,2\n"
+        "   .traceevent \"V\" 6 \"R\" \"S\" \"r\" 5 1 1 0 \"sv\" \"\"\n"
+        "   scopy r6,r5\n"
+        "   unlink r5\n"
+        "case_attrsets_rewrite:\n"
+        "   attrlink r5,r0,2\n"
+        "   scopy r5,r6\n"
+        "   .traceevent \"A\" 6 \"R\" \"S\" \"r\" 5 1 1 0 \"sa\" \"\"\n"
+        "   unlink r5\n"
+        "case_attrgeti_rewrite:\n"
+        "   attrlink r5,r0,r2\n"
+        "   icopy r6,r5\n"
+        "   unlink r5\n"
+        "case_unlinked_different_reg:\n"
+        "   attrlink r1,r2,3\n"
+        "   icopy r1,r4\n"
         "   unlink r2\n"
-        "case09:\n"
-        "   unlink r1\n"
-        "   unlink r2\n"
-        "case10:\n"
-        "   unlink r1\n"
-        "   br done10\n"
-        "case11:\n"
-        "   minattrs r1,r2,1\n"
-        "   linkattr1 r3,r1,r2\n"
-        "case12:\n"
-        "   minattrs r1,3\n"
-        "   linkattr1 r2,r1,3\n"
-        "case13:\n"
-        "   setattrs r1,6\n"
-        "   linkattr1 r2,r1,r3\n"
-        "generic_itof_stays_expanded:\n"
-        "   icopy r1,r2\n"
-        "   itof r1\n"
-        "measured_arithmetic_chain:\n"
-        "   icopy r1,r2\n"
-        "   itof r1\n"
-        "   fmult r1,r1,2.0\n"
-        "   icopy r3,r4\n"
-        "   itof r3\n"
-        "case14:\n"
-        "   fdiv r1,r2,r1\n"
-        "   fsub r3,r1,1.5\n"
-        "case15:\n"
-        "   fmult r1,r1,2.0\n"
-        "   icopy r2,r3\n"
-        "promote_link_setlink:\n"
-        "   linkattr1 r1,r2,3\n"
-        "   setlinkattr1 r6,r1,6,r5,1\n"
-        "promote_setlink_load:\n"
-        "   setlinkattr1 r2,r1,6,r3\n"
-        "   load r4,11\n"
-        "negative01:\n"
-        "   fsub r1,r2,1.0\n"
+        "case_barrier_prevents_combine:\n"
+        "   attrlink r1,r2,3\n"
         "   .srcstep 1 1 17 \"x.crexx\" 1 1 1 \"x\"\n"
-        "   load r3,14\n";
+        "   icopy r1,r4\n"
+        "   unlink r1\n"
+        "case_no_retired_compounds:\n"
+        "   setattrs r1,6\n"
+        "   iadd r2,r3,1\n"
+        "   attrlink r4,r1,r2\n"
+        "   minattrs r1,r2,1\n"
+        "   attrlink r3,r1,r2\n"
+        "   unlink r1\n"
+        "   unlink r2\n"
+        "   unlink r3\n"
+        "   br done10\n";
     char *output = rxcp_combine_superinstructions(input);
 
     if (!output) return 2;
 
-    expect_present(output, "   load r1,7\n   isetunlink r2,r1\n");
-    expect_absent(output, "   iloadsetunlink r1,r2,7\n");
-    expect_present(output, "   iloadsetunlinkn r1,r2,8,r3\n");
-    expect_present(output, "\"r\" 1 1 1 0 \"wide_alias\"");
-    expect_present(output, "   isetunlinkn r2,r4,r3\n");
-    expect_present(output, "\"r\" 4 1 1 0 \"multi_alias\"");
-    expect_present(output, "   setlinkattr1 r4,r1,6,r3,1\n");
-    expect_present(output, "   isetattr1 r2,3,r4\n");
+    expect_present(output, "case_isetattr1_rewrite:\n   attrseti r2,3,r4\n");
     expect_present(output, "\"r\" 4 1 1 0 \"v\"");
-    expect_present(output, "   setlinkiload r2,r1,6,r3,r4,9\n");
-    expect_present(output, "   linksetattrslinkadd r1,r2,3,6,r6,r5,1\n");
-    expect_present(output, "   isetunlink r1,r2\n");
-    expect_present(output, "\"r\" 2 1 1 0 \"single_alias\"");
-    expect_present(output, "   igetunlink r1,r2\n");
-    expect_present(output, "   unlinkn r1,r2\n");
-    expect_present(output, "   unlinkbr r1,done10\n");
-    expect_present(output, "   minlinkattr1 r3,r1,r2,1\n");
-    expect_present(output, "   minlinkattr1 r2,r1,3\n");
-    expect_present(output, "   setlinkattr1 r2,r1,6,r3\n");
-
-    expect_present(output, "generic_itof_stays_expanded:\n   icopy r1,r2\n   itof r1\n");
-    expect_present(output, "measured_arithmetic_chain:\n   itof r1,r2\n   fmulticopy r1,2.0,r3,r4\n   itof r3\n");
-    expect_present(output, "   fdivsub r3,r2,r1,1.5\n");
-    expect_present(output, "   fmulticopy r1,2.0,r2,r3\n");
-    expect_present(output, "promote_link_setlink:\n   linksetattrslinkadd r1,r2,3,6,r6,r5,1\n");
-    expect_present(output, "promote_setlink_load:\n   setlinkiload r2,r1,6,r3,r4,11\n");
-    expect_present(output, "   fsub r1,r2,1.0\n   .srcstep");
-    expect_present(output, "   load r3,14\n");
+    expect_present(output, "case_reg_attrseti_rewrite:\n   load r10,0\n   attrseti r0,r2,0\n");
+    expect_present(output, "case_reg_attrgetf_rewrite:\n   attrgetf r6,r2,r0\n");
+    expect_present(output, "\"r\" 6 1 1 0 \"v\"");
+    expect_present(output, "case_attrgets_rewrite:\n   attrgets r6,2,r0\n");
+    expect_present(output, "\"r\" 6 1 1 0 \"sv\"");
+    expect_present(output, "case_attrsets_rewrite:\n   attrsets r0,2,r6\n");
+    expect_present(output, "\"r\" 6 1 1 0 \"sa\"");
+    expect_present(output, "case_attrgeti_rewrite:\n   attrgeti r6,r2,r0\n");
+    expect_present(output, "case_unlinked_different_reg:\n   attrlink r1,r2,3\n   icopy r1,r4\n   unlink r2\n");
+    expect_present(output, "case_barrier_prevents_combine:\n   attrlink r1,r2,3\n   .srcstep");
+    expect_absent(output, "setlinkattr1");
+    expect_absent(output, "minlinkattr1");
+    expect_absent(output, "unlinkn");
+    expect_absent(output, "unlinkbr");
 
     free(output);
     if (failures) return 1;
