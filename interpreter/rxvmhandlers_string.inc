@@ -2485,8 +2485,7 @@ RXVM_HANDLER(TRANSCHAR_REG_REG_REG, VM_ADVANCE(3);
                 rxinteger len, out_len, i;
                 int ch;
 
-                REQUIRE_VALID_UTF8_REGISTER(op2R);
-                REQUIRE_VALID_UTF8_REGISTER(op3R);
+                REQUIRE_VALID_UTF8_REGISTERS_2(op2R, op3R);
                 GETSTRLEN(out_len, op2R)
                 GETSTRLEN(len, op3R)
 
@@ -2520,8 +2519,7 @@ RXVM_HANDLER(DROPCHAR_REG_REG_REG, VM_ADVANCE(3);
                 rxinteger i, len1, len2;
                 int found;
                 int ch;
-                REQUIRE_VALID_UTF8_REGISTER(op2R);
-                REQUIRE_VALID_UTF8_REGISTER(op3R);
+                REQUIRE_VALID_UTF8_REGISTERS_2(op2R, op3R);
                 GETSTRLEN(len1, op2R)
                 GETSTRLEN(len2, op3R)
                 if (len2 == 0) len2 = (rxinteger) op3R->string_length;
@@ -2633,8 +2631,7 @@ RXVM_HANDLER(STRPOS_REG_REG_REG, VM_ADVANCE(3);
                 size_t start_offset;
                 size_t needle_length;
 
-                REQUIRE_VALID_UTF8_REGISTER(op2R);
-                REQUIRE_VALID_UTF8_REGISTER(op3R);
+                REQUIRE_VALID_UTF8_REGISTERS_2(op2R, op3R);
                 if (start_pos <= 0) {
                     REG_RETURN_INT(0);
                 } else {
@@ -3039,7 +3036,9 @@ RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
         RXVM_UTF8_ONLY(
         {
             size_t chars = 0;
+            clear_string_normalization_certificates(op1R);
             if (validate_utf8_bytes(op1R->string_value, op1R->string_length, &chars) != 0) {
+                clear_utf8_flags(op1R);
                 SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 in text file read");
             } else {
                 rxvm_value_set_string_chars_known(op1R, chars);
@@ -3051,7 +3050,8 @@ RXVM_HANDLER(FREADLINE_REG_REG, VM_ADVANCE(2);
         }
         )
         RXVM_BYTE_ONLY(
-        clear_vm_private_flags(op1R);
+        clear_utf8_flags(op1R);
+        clear_string_normalization_certificates(op1R);
         )
         DISPATCH;
 

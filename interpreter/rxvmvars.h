@@ -381,6 +381,10 @@ RX_INLINE void clear_value_uninitialized_object(value *v) {
     set_vm_private_flags(v, v->status.all_type_flags & ~RXFLAG_VM_OBJECT_UNINITIALIZED);
 }
 
+RX_INLINE void clear_utf8_flags(value *v) {
+    v->status.all_type_flags &= ~RXFLAG_VM_UTF8_MASK;
+}
+
 #ifndef NUTF8
 RX_INLINE void string_cache_reset(value *v) {
     v->string_cache_byte_pos = 0;
@@ -388,8 +392,8 @@ RX_INLINE void string_cache_reset(value *v) {
 }
 
 RX_INLINE int has_utf8_valid_count(const value *v) {
-    return (v->status.all_type_flags & (RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID)) ==
-           (RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID);
+    return (v->status.all_type_flags & RXFLAG_VM_UTF8_MASK) ==
+           RXFLAG_VM_UTF8_MASK;
 }
 
 RX_INLINE int has_utf8_valid_count_or_empty(const value *v) {
@@ -397,7 +401,7 @@ RX_INLINE int has_utf8_valid_count_or_empty(const value *v) {
 }
 
 RX_INLINE void mark_utf8_valid_count(value *v) {
-    set_vm_private_flags(v, RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID);
+    v->status.all_type_flags |= RXFLAG_VM_UTF8_MASK;
 }
 
 RX_INLINE void mark_ascii_string_valid_count(value *v) {
@@ -417,8 +421,40 @@ RX_INLINE void refresh_utf8_flags(value *v) {
     } else {
         rxvm_value_set_string_chars_known(
                 v, utf8nlen(v->string_value, v->string_length));
-        clear_vm_private_flags(v);
+        clear_utf8_flags(v);
     }
+}
+
+/* Validate up to three UTF-8 register inputs before committing any lazy UTF-8
+ * cache or ASCII normalization-certificate flags so a failing UNICODE_ERROR
+ * leaves every operand's readable status flags untouched (BEFORE_WRITES). */
+RX_INLINE int ensure_valid_utf8_registers(value *r1, value *r2, value *r3) {
+    size_t c1 = 0, c2 = 0, c3 = 0;
+    int need1 = r1 && !has_utf8_valid_count_or_empty(r1);
+    int need2 = r2 && !has_utf8_valid_count_or_empty(r2);
+    int need3 = r3 && !has_utf8_valid_count_or_empty(r3);
+    if (need1 && utf8nvalid_count(r1->string_value, r1->string_length, &c1))
+        return 0;
+    if (need2 && utf8nvalid_count(r2->string_value, r2->string_length, &c2))
+        return 0;
+    if (need3 && utf8nvalid_count(r3->string_value, r3->string_length, &c3))
+        return 0;
+    if (need1) {
+        rxvm_value_set_string_chars_known(r1, c1);
+        if (c1 == r1->string_length) mark_ascii_string_valid_count(r1);
+        else mark_utf8_valid_count(r1);
+    }
+    if (need2) {
+        rxvm_value_set_string_chars_known(r2, c2);
+        if (c2 == r2->string_length) mark_ascii_string_valid_count(r2);
+        else mark_utf8_valid_count(r2);
+    }
+    if (need3) {
+        rxvm_value_set_string_chars_known(r3, c3);
+        if (c3 == r3->string_length) mark_ascii_string_valid_count(r3);
+        else mark_utf8_valid_count(r3);
+    }
+    return 1;
 }
 
 RX_INLINE void set_utf8_known_concat_flags(value *dest, int left_known, int right_known) {
@@ -427,7 +463,7 @@ RX_INLINE void set_utf8_known_concat_flags(value *dest, int left_known, int righ
             mark_ascii_string_valid_count(dest);
         else mark_utf8_valid_count(dest);
     }
-    else clear_vm_private_flags(dest);
+    else clear_utf8_flags(dest);
 }
 
 RX_INLINE int validate_utf8_bytes(const void *bytes, size_t length, size_t *chars) {
@@ -459,7 +495,7 @@ RX_INLINE void finish_string_write(value *v, size_t length) {
 #ifndef NUTF8
     refresh_utf8_flags(v);
 #else
-    clear_vm_private_flags(v);
+    clear_utf8_flags(v);
 #endif
     RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
 }
@@ -471,7 +507,7 @@ RX_INLINE void finish_ascii_string_write(value *v, size_t length) {
 #ifndef NUTF8
     mark_ascii_string_valid_count(v);
 #else
-    clear_vm_private_flags(v);
+    clear_utf8_flags(v);
 #endif
     RXVM_PROFILE_RECORD_VALUE_STORAGE(v);
 }

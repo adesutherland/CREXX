@@ -524,8 +524,7 @@ RXVM_HANDLER(STEMGET_REG_REG_REG, VM_ADVANCE(3);
 RXVM_HANDLER(STEMSET_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - STEMSET R%d,R%d,R%d\n",
                   (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(2));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(3));
+            REQUIRE_VALID_UTF8_REGISTERS_2(REG_OP(2), REG_OP(3));
             {
                 rxstem_key_parts parts = rxstem_one_part(REG_OP(2));
                 RXSTEM_REQUIRE_RESULT(
@@ -552,8 +551,7 @@ RXVM_HANDLER(STEMGET2_REG_REG_REG_REG, VM_ADVANCE(4);
             DEBUG("TRACE - STEMGET2 R%d,R%d,R%d,R%d\n",
                   (int)REG_IDX(1), (int)REG_IDX(2),
                   (int)REG_IDX(3), (int)REG_IDX(4));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(3));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(4));
+            REQUIRE_VALID_UTF8_REGISTERS_2(REG_OP(3), REG_OP(4));
             {
                 rxstem_key_parts parts =
                         rxstem_two_parts(REG_OP(3), REG_OP(4));
@@ -570,9 +568,7 @@ RXVM_HANDLER(STEMSET2_REG_REG_REG_REG, VM_ADVANCE(4);
             DEBUG("TRACE - STEMSET2 R%d,R%d,R%d,R%d\n",
                   (int)REG_IDX(1), (int)REG_IDX(2),
                   (int)REG_IDX(3), (int)REG_IDX(4));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(2));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(3));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(4));
+            REQUIRE_VALID_UTF8_REGISTERS_3(REG_OP(2), REG_OP(3), REG_OP(4));
             {
                 rxstem_key_parts parts =
                         rxstem_two_parts(REG_OP(2), REG_OP(3));

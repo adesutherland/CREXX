@@ -2837,11 +2837,23 @@ int main(void) {
         size_t sidx;
         for (sidx = 0; sidx < sizeof(utf8_search_ops) / sizeof(utf8_search_ops[0]); ++sidx) {
             int code = utf8_search_ops[sidx];
+            RxOpSignalContract raw_sig = rxop_signal_contract(code);
             RxOpSignalContract search_sig = rxop_execution_signal_contract(code);
-            check(search_sig.state == RXOP_SIGNAL_STATE_UNKNOWN &&
+            check(raw_sig.state == RXOP_SIGNAL_STATE_KNOWN &&
+                      raw_sig.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+                      raw_sig.source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
+                      raw_sig.static_names &&
+                      strcmp(raw_sig.static_names, "UNICODE_ERROR") == 0 &&
+                      raw_sig.failure_writes == RXOP_OP_NONE &&
+                      raw_sig.failure_component_writes == RXOP_COMPONENT_NONE &&
+                      raw_sig.failure_context_writes == RXOP_CONTEXT_NONE &&
+                      raw_sig.dependencies == RXOP_SIGNAL_DEP_NONE &&
+                      (raw_sig.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE) &&
+                      search_sig.state == RXOP_SIGNAL_STATE_KNOWN &&
+                      search_sig.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
                       rxop_context_read_mask(code) == RXOP_CONTEXT_NONE &&
                       rxop_context_write_mask(code) == RXOP_CONTEXT_NONE,
-                  "UTF-8 string search opcodes are numeric-context independent while retaining conservative failure-flag signal contracts",
+                  "UTF-8 string search opcodes expose exact BEFORE_WRITES UNICODE_ERROR and numeric-context independence",
                   &op_table[code]);
         }
     }

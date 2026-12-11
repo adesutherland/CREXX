@@ -5889,14 +5889,35 @@ else { SET_SIGNAL_PAYLOAD(signal__, (payload)); } }
 #ifndef NUTF8
 #define REQUIRE_VALID_UTF8_REGISTER(reg) \
 do { \
-    if (!has_utf8_valid_count_or_empty((reg))) refresh_utf8_flags((reg)); \
-    if (!has_utf8_valid_count_or_empty((reg))) { \
+    if (!has_utf8_valid_count_or_empty((reg)) && \
+        !ensure_valid_utf8_registers((reg), NULL, NULL)) { \
+        SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string operand"); \
+        DISPATCH; \
+    } \
+} while (0)
+#define REQUIRE_VALID_UTF8_REGISTERS_2(reg1, reg2) \
+do { \
+    if ((!has_utf8_valid_count_or_empty((reg1)) || \
+         !has_utf8_valid_count_or_empty((reg2))) && \
+        !ensure_valid_utf8_registers((reg1), (reg2), NULL)) { \
+        SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string operand"); \
+        DISPATCH; \
+    } \
+} while (0)
+#define REQUIRE_VALID_UTF8_REGISTERS_3(reg1, reg2, reg3) \
+do { \
+    if ((!has_utf8_valid_count_or_empty((reg1)) || \
+         !has_utf8_valid_count_or_empty((reg2)) || \
+         !has_utf8_valid_count_or_empty((reg3))) && \
+        !ensure_valid_utf8_registers((reg1), (reg2), (reg3))) { \
         SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 string operand"); \
         DISPATCH; \
     } \
 } while (0)
 #else
 #define REQUIRE_VALID_UTF8_REGISTER(reg) do { } while (0)
+#define REQUIRE_VALID_UTF8_REGISTERS_2(reg1, reg2) do { } while (0)
+#define REQUIRE_VALID_UTF8_REGISTERS_3(reg1, reg2, reg3) do { } while (0)
 #endif
 
 // Macro and function to detect and throw a signal if a RXPA plugin-raised error is present

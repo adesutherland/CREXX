@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=8
+main() .locals=10
    load r0,"A©"
 
    getflags r1,r0,3
@@ -69,6 +69,168 @@ public_branch:
    ieq r2,r1,0
    brf fail_case_invalidation,r2
 
+   /* Verify UTF-8 cache refresh preserves RXFLAG_VM_OBJECT_UNINITIALIZED (0x80)
+    * across valid ASCII, valid multi-byte UTF-8, and invalid UTF-8 inputs. */
+   load r1,"test_utf_flags_isinit.tmp"
+   load r2,"wb"
+   fopen r3,r1,r2
+   ine r2,r3,0
+   brf fail_open_fixture,r2
+   load r4,0x6162630a41c2a90aff0a
+   fwriteb r3,r4
+   fclose r2,r3
+
+   load r2,"rb"
+   fopen r3,r1,r2
+   ine r2,r3,0
+   brf fail_open_fixture,r2
+
+   objuninit r5,"utf_flags.Widget"
+   isinit r2,r5
+   ieq r2,r2,0
+   brf fail_isinit_preserved,r2
+
+   freadline r5,r3
+   getflags r1,r5,15491
+   ieq r2,r1,15491
+   brf fail_isinit_preserved,r2
+   isinit r2,r5
+   ieq r2,r2,0
+   brf fail_isinit_preserved,r2
+
+   freadline r5,r3
+   getflags r1,r5,15491
+   ieq r2,r1,131
+   brf fail_isinit_preserved,r2
+   isinit r2,r5
+   ieq r2,r2,0
+   brf fail_isinit_preserved,r2
+
+   sigignore "UNICODE_ERROR"
+   freadline r5,r3
+   fclose r2,r3
+   getflags r1,r5,15491
+   ieq r2,r1,128
+   brf fail_isinit_preserved,r2
+   isinit r2,r5
+   ieq r2,r2,0
+   brf fail_isinit_preserved,r2
+
+   /* FNDBLNK and FNDNBLNK BEFORE_WRITES on UNICODE_ERROR must preserve
+    * destination registers, protected language flags (0x400), and ISINIT (0x80). */
+   setflags r5,1024
+   getflags r1,r5,1155
+   ieq r2,r1,1152
+   brf fail_isinit_preserved,r2
+
+   load r8,777
+   load r9,0
+   sigbr catch_fndblnk_unicode,"UNICODE_ERROR"
+   fndblnk r8,r5,r9
+   br fail_missing_unicode_signal
+
+catch_fndblnk_unicode:
+   ieq r2,r8,777
+   brf fail_before_writes_dest,r2
+   getflags r1,r5,1155
+   ieq r2,r1,1152
+   brf fail_isinit_preserved,r2
+   isinit r2,r5
+   ieq r2,r2,0
+   brf fail_isinit_preserved,r2
+
+   sigbr catch_fndnblnk_unicode,"UNICODE_ERROR"
+   fndnblnk r8,r5,r9
+   br fail_missing_unicode_signal
+
+catch_fndnblnk_unicode:
+   ieq r2,r8,777
+   brf fail_before_writes_dest,r2
+   getflags r1,r5,1155
+   ieq r2,r1,1152
+   brf fail_isinit_preserved,r2
+   isinit r2,r5
+   ieq r2,r2,0
+   brf fail_isinit_preserved,r2
+
+   /* Multi-operand UTF-8 guards (STRPOS, TRANSCHAR) must not populate an
+    * earlier valid uncached operand's UTF-8 cache flags (0x03) or ASCII
+    * normalization certificates when a later operand fails UTF-8 validation. */
+   load r6,"A©"
+   bclear r6
+   getflags r1,r6,15363
+   ieq r2,r1,0
+   brf fail_uncached_setup,r2
+
+   load r8,1
+   sigbr catch_strpos_op3_bad,"UNICODE_ERROR"
+   strpos r8,r6,r5
+   br fail_missing_unicode_signal
+
+catch_strpos_op3_bad:
+   ieq r2,r8,1
+   brf fail_before_writes_dest,r2
+   getflags r1,r6,15363
+   ieq r2,r1,0
+   brf fail_earlier_operand_mutated,r2
+   getflags r1,r5,1155
+   ieq r2,r1,1152
+   brf fail_isinit_preserved,r2
+
+   load r6,"ok"
+   bclear r6
+   getflags r1,r6,3
+   ieq r2,r1,0
+   brf fail_uncached_setup,r2
+
+   sigbr catch_strpos_ascii_op3_bad,"UNICODE_ERROR"
+   strpos r8,r6,r5
+   br fail_missing_unicode_signal
+
+catch_strpos_ascii_op3_bad:
+   ieq r2,r8,1
+   brf fail_before_writes_dest,r2
+   getflags r1,r6,3
+   ieq r2,r1,0
+   brf fail_earlier_operand_mutated,r2
+   getflags r1,r5,1155
+   ieq r2,r1,1152
+   brf fail_isinit_preserved,r2
+
+   sigbr catch_strpos_op2_bad,"UNICODE_ERROR"
+   strpos r8,r5,r6
+   br fail_missing_unicode_signal
+
+catch_strpos_op2_bad:
+   ieq r2,r8,1
+   brf fail_before_writes_dest,r2
+   getflags r1,r6,3
+   ieq r2,r1,0
+   brf fail_earlier_operand_mutated,r2
+   getflags r1,r5,1155
+   ieq r2,r1,1152
+   brf fail_isinit_preserved,r2
+
+   sigbr catch_transchar_op3_bad,"UNICODE_ERROR"
+   transchar r8,r6,r5
+   br fail_missing_unicode_signal
+
+catch_transchar_op3_bad:
+   ieq r2,r8,1
+   brf fail_before_writes_dest,r2
+   getflags r1,r6,3
+   ieq r2,r1,0
+   brf fail_earlier_operand_mutated,r2
+
+   sighalt "UNICODE_ERROR"
+   load r7,"xxok"
+   strpos r8,r6,r7
+   ieq r2,r8,3
+   brf fail_strpos_success,r2
+   getflags r1,r6,15363
+   ieq r2,r1,15363
+   brf fail_strpos_success,r2
+
    say "PASS: UTF Flag Cache"
    ret 0
 
@@ -122,4 +284,32 @@ fail_scopy_certificates:
 
 fail_case_invalidation:
    say "FAIL: in-place case conversion retained normalization certificates"
+   ret 1
+
+fail_open_fixture:
+   say "FAIL: could not open UTF-8/ISINIT test fixture"
+   ret 1
+
+fail_isinit_preserved:
+   say "FAIL: UTF-8 flag refresh or failure clobbered OBJUNINIT / status flags"
+   ret 1
+
+fail_missing_unicode_signal:
+   say "FAIL: malformed UTF-8 operand did not signal UNICODE_ERROR"
+   ret 1
+
+fail_before_writes_dest:
+   say "FAIL: BEFORE_WRITES instruction modified destination register on UNICODE_ERROR"
+   ret 1
+
+fail_uncached_setup:
+   say "FAIL: BCLEAR did not clear UTF-8 and normalization cache flags"
+   ret 1
+
+fail_earlier_operand_mutated:
+   say "FAIL: multi-operand UTF-8 guard mutated earlier operand flags before UNICODE_ERROR"
+   ret 1
+
+fail_strpos_success:
+   say "FAIL: successful STRPOS did not compute position and populate UTF-8 cache"
    ret 1
