@@ -366,12 +366,26 @@ service: class
   _reg_blobs = .binary[]
   _reg_dec_state = .binary
   _reg_dec = .llrxi1capsule..decoded_capsule[]
+  _flag_fx = .binary
+  _comp_fx = .binary
+  _flag_bands = .binary
+  _flag_private = .int
+  _flag_lang = .int
+  _flag_public = .int
+  _flag_pubtest = .int
 
   *: factory
     sz = .int
     _svc = .llrxi1capsule..service()
     _opfacts = _svc.opfacts_table()
     _isa_digest = _svc.isa_digest()
+    _flag_fx = _svc.flag_fx_table()
+    _comp_fx = _svc.comp_fx_table()
+    _flag_bands = _svc.flag_bands_table()
+    _flag_private = <packed..int>(4) _flag_bands
+    _flag_lang = <packed..int>(1) _flag_bands
+    _flag_public = <packed..int>(5) _flag_bands
+    _flag_pubtest = <packed..int>(6) _flag_bands
     _reg_cap = 256
     _reg_count = 0
     sz = _reg_cap * 8
@@ -383,6 +397,41 @@ service: class
   /** Return the underlying capsule service instance. */
   capsule_service: method = .llrxi1capsule..service
     return _svc
+
+  /**
+   * Apply a literal band-replace flag write (catalogue rule `band-replace`,
+   * SETFLAGS_REG_INT) to the known-one/known-zero masks of its target.
+   * Following rxflags_public_write in binutils/include/rxflags.h, a request
+   * with no writable bit clears the compiler-ABI, library and user bands and
+   * keeps the private and language bands. Otherwise each writable band with a
+   * requested bit is replaced exactly and every other band keeps its current
+   * knowledge. The VM-private band is always kept.
+   * @param fone known-one mask, updated in place
+   * @param fzero known-zero mask, updated in place
+   * @param requested literal flag request
+   * @param writable catalogue fixed writable mask of the rule
+   */
+  flag_band_replace: method = .void
+    arg expose fone = .int, expose fzero = .int, requested = .int, writable = .int
+    req = .int; keep = .int; nfo = .int; nfz = .int; k = .int; band = .int
+    req = requested <and> writable
+    keep = _flag_private
+    nfo = 0; nfz = 0
+    if req = 0 then do
+      keep = keep <or> _flag_lang
+      nfz = writable <and> ((-1) <xor> _flag_lang)
+    end
+    else do k = 0 to 3
+      band = (<packed..int>(k) _flag_bands) <and> writable
+      if (req <and> band) <> 0 then do
+        nfo = nfo <or> (req <and> band)
+        nfz = nfz <or> (band <and> ((-1) <xor> req))
+      end
+      else keep = keep <or> band
+    end
+    fone = nfo <or> (fone <and> keep)
+    fzero = nfz <or> (fzero <and> keep)
+    return
 
   /** Return the local ISA catalog FNV-1a 32-bit digest used by the O(1) seal gate. */
   isa_digest: method = .int
@@ -796,7 +845,8 @@ service: class
     arg expose s_cells = .binary, s_insns = .int, s_iwords_ref = reference .binary, orig_locals = .int, cur_locals = .int, globals = .int, expose out_cells = .binary, expose out_iwords = .binary, expose out_insns = .int, expose cl_ticks = .int, expose st_demoted = .int, expose st_folded = .int, expose st_forwarded = .int, expose st_dead = .int, expose st_borrow = .int
     s_iwords = .binary; tombstone = .binary; is_leader = .binary; next_live = .binary
     insn_to_blk = .binary; blk_start = .binary; blk_end = .binary; b_vis = .binary; b_q = .binary
-    dummy_w2i = .binary; is_pinned = .binary; read_cnt = .binary; write_cnt = .binary
+    dummy_w2i = .binary; is_pinned = .binary; read_cnt = .binary; write_cnt = .binary; obs_comp = .binary
+    non_copy_dirty = .binary; copy_w_cnt = .binary
     first_blk = .binary; multi_blk = .binary; mslot_of = .binary; mslot_regs = .binary
     k_fzero = .binary; k_fone = .binary; k_has_int = .binary; k_int_val = .binary; dirty_st = .binary
     non_entry_w = .binary; dom_saved = .binary; dom_regs = .binary; dom_vals = .binary
@@ -828,6 +878,8 @@ service: class
     active_alias_ref = .binary; alias_r = .int; ref_r = .int; src_r = .int
     out_w_pos = .int; num_temps = .int; active_end = .int; c_idx = .int; f_u = .int; l_u = .int
     c1 = .int; free_top = .int; peak_temps = .int
+    fl_fo = .int; fl_fz = .int; fl_mw = .int; fl_fixed = .int
+    kill_m = .int; eff_m = .int; rm_m = .int; arm_kill = .int; p_kill = .int; prior_dirty = .int
 
     s_iwords = dereference s_iwords_ref
     sz_tmp = (s_insns + 4) * 8
@@ -1170,8 +1222,10 @@ service: class
                 else if op >= 67 & op <= 69 then cmp_v = (lv >= rv)
                 else if op >= 70 & op <= 72 then cmp_v = (lv < rv)
                 else cmp_v = (lv <= rv)
-                <packed..int>(sz) k_fzero = -1
-                <packed..int>(sz) k_fone = 0
+                /* The comparison (and a folded load) may write any readable flag. */
+                fl_mw = <packed..int>(op * 2) _flag_fx
+                <packed..int>(sz) k_fzero = (<packed..int>(sz) k_fzero) <and> ((-1) <xor> fl_mw)
+                <packed..int>(sz) k_fone = (<packed..int>(sz) k_fone) <and> ((-1) <xor> fl_mw)
                 <packed..int>(sz) k_has_int = 1
                 <packed..int>(sz) k_int_val = cmp_v
                 <packed..int>(dirty_cnt) dirty_st = sz; dirty_cnt = dirty_cnt + 1
@@ -1186,7 +1240,13 @@ service: class
             end
           end
 
-          /* 5. Track / propagate known_flags & known_int_const across defs & copies. */
+          /* 5. Track / propagate known_flags & known_int_const across defs & copies.
+           *    Flag knowledge follows the catalogue: a write keeps knowledge only
+           *    outside the operand's flag may-write mask. NULL clears compiler-ABI,
+           *    library and user flags (`public-test` = 0x7FFF0300); UTF-8 builds set
+           *    empty-string normalization bits (0x3C00) in the language band while
+           *    VM-private bits belong to the VM, so neither is marked known zero.
+           *    COPY publishes a complete copy including flags. */
           if op = 9 then do
             tok = <at..i64>((w + 1) * 8) s_cells
             sx = -1
@@ -1194,8 +1254,9 @@ service: class
             else if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then sx = cur_locals + (tok <and> 268435455)
             if sx >= 0 then do
               if (<packed..int>(sx) is_pinned) = 0 then do
-                <packed..int>(sx) k_fzero = -1
-                <packed..int>(sx) k_fone = 0
+                fl_mw = <packed..int>(op * 2) _flag_fx
+                <packed..int>(sx) k_fzero = ((<packed..int>(sx) k_fzero) <and> ((-1) <xor> fl_mw)) <or> _flag_pubtest
+                <packed..int>(sx) k_fone = (<packed..int>(sx) k_fone) <and> ((-1) <xor> fl_mw) <and> ((-1) <xor> _flag_pubtest)
                 <packed..int>(sx) k_has_int = 0
                 <packed..int>(dirty_cnt) dirty_st = sx; dirty_cnt = dirty_cnt + 1
               end
@@ -1209,8 +1270,9 @@ service: class
             else if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then sx = cur_locals + (tok <and> 268435455)
             if sx >= 0 then do
               if (<packed..int>(sx) is_pinned) = 0 then do
-                <packed..int>(sx) k_fzero = -1
-                <packed..int>(sx) k_fone = 0
+                fl_mw = <packed..int>(op * 2) _flag_fx
+                <packed..int>(sx) k_fzero = (<packed..int>(sx) k_fzero) <and> ((-1) <xor> fl_mw)
+                <packed..int>(sx) k_fone = (<packed..int>(sx) k_fone) <and> ((-1) <xor> fl_mw)
                 <packed..int>(sx) k_has_int = 1
                 <packed..int>(sx) k_int_val = iv
                 <packed..int>(dirty_cnt) dirty_st = sx; dirty_cnt = dirty_cnt + 1
@@ -1224,15 +1286,16 @@ service: class
             else if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then sx = cur_locals + (tok <and> 268435455)
             if sx >= 0 then do
               if (<packed..int>(sx) is_pinned) = 0 then do
-                <packed..int>(sx) k_fzero = -1
-                <packed..int>(sx) k_fone = 0
+                fl_mw = <packed..int>(op * 2) _flag_fx
+                <packed..int>(sx) k_fzero = (<packed..int>(sx) k_fzero) <and> ((-1) <xor> fl_mw)
+                <packed..int>(sx) k_fone = (<packed..int>(sx) k_fone) <and> ((-1) <xor> fl_mw)
                 <packed..int>(sx) k_has_int = 0
                 <packed..int>(dirty_cnt) dirty_st = sx; dirty_cnt = dirty_cnt + 1
               end
             end
           end
-          else if op = 301 then do
-            /* SETFLAGS_REG_INT updates flags while preserving known_int_const! */
+          else if (<packed..int>(op * 2 + 1) _flag_fx) <> 0 then do
+            /* Literal band-replace (SETFLAGS_REG_INT) updates flags while preserving known_int_const. */
             tok = <at..i64>((w + 1) * 8) s_cells
             mask_imm = <at..i64>((w + 2) * 8) s_cells
             sx = -1
@@ -1240,8 +1303,12 @@ service: class
             else if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then sx = cur_locals + (tok <and> 268435455)
             if sx >= 0 then do
               if (<packed..int>(sx) is_pinned) = 0 then do
-                <packed..int>(sx) k_fone = mask_imm
-                <packed..int>(sx) k_fzero = (-1) <xor> mask_imm
+                fl_fo = <packed..int>(sx) k_fone
+                fl_fz = <packed..int>(sx) k_fzero
+                fl_fixed = <packed..int>(op * 2 + 1) _flag_fx
+                call flag_band_replace fl_fo, fl_fz, mask_imm, fl_fixed
+                <packed..int>(sx) k_fone = fl_fo
+                <packed..int>(sx) k_fzero = fl_fz
                 <packed..int>(dirty_cnt) dirty_st = sx; dirty_cnt = dirty_cnt + 1
               end
             end
@@ -1619,6 +1686,9 @@ service: class
     sz_tmp = (cur_locals + 4) * 8
     assembler bresize read_cnt,sz_tmp
     assembler bresize write_cnt,sz_tmp
+    assembler bresize obs_comp,sz_tmp
+    assembler bresize non_copy_dirty,sz_tmp
+    assembler bresize copy_w_cnt,sz_tmp
     assembler bresize first_blk,sz_tmp
     assembler bresize multi_blk,sz_tmp
     assembler bresize mslot_of,sz_tmp
@@ -1633,6 +1703,7 @@ service: class
         <packed..int>(t) is_pinned = 0
         <packed..int>(t) read_cnt = 0
         <packed..int>(t) write_cnt = 0
+        <packed..int>(t) obs_comp = 0
         <packed..int>(t) first_blk = -1
         <packed..int>(t) multi_blk = 0
         <packed..int>(t) mslot_of = -1
@@ -1745,6 +1816,10 @@ service: class
               if r_v >= 0 & r_v < cur_locals then do
                 if (rmask <and> (1 <shl> j)) <> 0 | (j = 0 & (sem <and> 2048) <> 0) then do
                   <packed..int>(r_v) read_cnt = (<packed..int>(r_v) read_cnt) + 1
+                  if j = 0 & (sem <and> 2048) <> 0 then rm_m = 2047
+                  else if j < 4 then rm_m = <packed..int>(op * 6 + 2 + j) _comp_fx
+                  else rm_m = 2047
+                  <packed..int>(r_v) obs_comp = (<packed..int>(r_v) obs_comp) <or> rm_m
                 end
                 if (wmask <and> (1 <shl> j)) <> 0 then do
                   <packed..int>(r_v) write_cnt = (<packed..int>(r_v) write_cnt) + 1
@@ -1833,9 +1908,11 @@ service: class
             spack = <packed..int>(fbase + 15) _opfacts
             kmask = <packed..int>(fbase + 17) _opfacts
             g_i = 0; k_i = 0
-            if (sem <and> 48) = 0 & (kmask <and> 1) <> 0 & (rmask <and> 1) = 0 & op <> 300 & op <> 301 then do
+            kill_m = <packed..int>(op * 6) _comp_fx
+            if kill_m = 2047 & (spack <and> 15) = 2 then do
               r_v = <at..i64>((w + 1) * 8) s_cells
-              if r_v >= 0 & r_v < cur_locals then do
+              if (op = 5 | op = 295) & ar >= 2 & r_v = (<at..i64>((w + 2) * 8) s_cells) then kill_m = 0
+              if kill_m = 2047 & r_v >= 0 & r_v < cur_locals then do
                 mslot = <packed..int>(r_v) mslot_of
                 if mslot >= 0 then k_i = 1 <shl> mslot
               end
@@ -1995,7 +2072,7 @@ service: class
           do mslot = 0 to m_slots - 1
             if (out_w <and> (1 <shl> mslot)) <> 0 then do
               r_v = <packed..int>(mslot) mslot_regs
-              <packed..int>(r_v) live_reg = 1
+              <packed..int>(r_v) live_reg = <packed..int>(r_v) obs_comp
               if (<packed..int>(r_v) in_dirty_live) = 0 then do
                 <packed..int>(r_v) in_dirty_live = 1
                 <packed..int>(dirty_cnt) dirty_live = r_v; dirty_cnt = dirty_cnt + 1
@@ -2020,7 +2097,8 @@ service: class
           if (wmask <and> 1) <> 0 & (spack <and> 15) = 2 then do
             r_dst = <at..i64>((w + 1) * 8) s_cells
             if r_dst >= 0 & r_dst < cur_locals then do
-              if (<packed..int>(r_dst) is_pinned) = 0 & (<packed..int>(r_dst) mslot_of) <> -2 & ((<packed..int>(r_dst) live_reg) = 0 | (<packed..int>(r_dst) read_cnt) = 0) then do
+              eff_m = <packed..int>(op * 6 + 1) _comp_fx
+              if (<packed..int>(r_dst) is_pinned) = 0 & (<packed..int>(r_dst) mslot_of) <> -2 & (((<packed..int>(r_dst) live_reg) <and> eff_m) = 0 | (<packed..int>(r_dst) read_cnt) = 0) then do
                 if is_pure_dead_write_op(op, fbase, reference _opfacts) then do
                   <packed..int>(i) tombstone = 1
                   st_dead = st_dead + 1
@@ -2030,9 +2108,13 @@ service: class
             end
           end
 
-          if (sem <and> 48) = 0 & (kmask <and> 1) <> 0 & (rmask <and> 1) = 0 & op <> 300 & op <> 301 then do
+          kill_m = <packed..int>(op * 6) _comp_fx
+          if kill_m <> 0 & (spack <and> 15) = 2 then do
             r_dst = <at..i64>((w + 1) * 8) s_cells
-            if r_dst >= 0 & r_dst < cur_locals then <packed..int>(r_dst) live_reg = 0
+            if (op = 5 | op = 295) & ar >= 2 & r_dst = (<at..i64>((w + 2) * 8) s_cells) then kill_m = 0
+            if kill_m <> 0 & r_dst >= 0 & r_dst < cur_locals then do
+              <packed..int>(r_dst) live_reg = (<packed..int>(r_dst) live_reg) <clear> kill_m
+            end
           end
 
           if (<packed..int>(fbase + 14) _opfacts) <> 0 & handler_in_union <> 0 then do
@@ -2043,7 +2125,7 @@ service: class
                   <packed..int>(r_v) in_dirty_live = 1
                   <packed..int>(dirty_cnt) dirty_live = r_v; dirty_cnt = dirty_cnt + 1
                 end
-                <packed..int>(r_v) live_reg = 1
+                <packed..int>(r_v) live_reg = (<packed..int>(r_v) live_reg) <or> (<packed..int>(r_v) obs_comp)
               end
             end
           end
@@ -2056,7 +2138,10 @@ service: class
                   <packed..int>(r_v) in_dirty_live = 1
                   <packed..int>(dirty_cnt) dirty_live = r_v; dirty_cnt = dirty_cnt + 1
                 end
-                <packed..int>(r_v) live_reg = 1
+                if j = 0 & (sem <and> 2048) <> 0 then rm_m = 2047
+                else if j < 4 then rm_m = <packed..int>(op * 6 + 2 + j) _comp_fx
+                else rm_m = 2047
+                <packed..int>(r_v) live_reg = (<packed..int>(r_v) live_reg) <or> rm_m
               end
             end
           end
@@ -2071,11 +2156,14 @@ service: class
 
       /* Run Copy Forwarding right after Sweep 1 (then Sweep 2 cleans up any exposed dead writes!). */
       if sweep = 1 then do
-        /* Recompute exact read_cnt & write_cnt + up-to-4 def_insns + next_live after Sweep 1 DCE in O(|F'|). */
+        /* Recompute exact read_cnt, write_cnt, obs_comp, non_copy_dirty, copy_w_cnt, up-to-4 def_insns & next_live in O(|F'|). */
         call buf_ensure_cap def_insns, (cur_locals + 4) * 4 * 8
         do t = 0 to cur_locals - 1
           <packed..int>(t) read_cnt = 0
           <packed..int>(t) write_cnt = 0
+          <packed..int>(t) obs_comp = 0
+          <packed..int>(t) non_copy_dirty = 0
+          <packed..int>(t) copy_w_cnt = 0
         end
         <packed..int>(s_insns) next_live = s_insns
         has_loc_h = 0
@@ -2101,11 +2189,23 @@ service: class
               if r_v >= 0 & r_v < cur_locals then do
                 if (rmask <and> (1 <shl> j)) <> 0 | (j = 0 & (sem <and> 2048) <> 0) then do
                   <packed..int>(r_v) read_cnt = (<packed..int>(r_v) read_cnt) + 1
+                  if j = 0 & (sem <and> 2048) <> 0 then rm_m = 2047
+                  else if j < 4 then rm_m = <packed..int>(op * 6 + 2 + j) _comp_fx
+                  else rm_m = 2047
+                  <packed..int>(r_v) obs_comp = (<packed..int>(r_v) obs_comp) <or> rm_m
                 end
                 if (wmask <and> (1 <shl> j)) <> 0 then do
                   w_ord = <packed..int>(r_v) write_cnt
                   if w_ord < 4 then <packed..int>(r_v * 4 + w_ord) def_insns = i
                   <packed..int>(r_v) write_cnt = w_ord + 1
+                  if op = 5 & j = 0 then do
+                    <packed..int>(r_v) copy_w_cnt = (<packed..int>(r_v) copy_w_cnt) + 1
+                  end
+                  else if op <> 9 then do
+                    if j = 0 then eff_m = <packed..int>(op * 6 + 1) _comp_fx
+                    else eff_m = 2047
+                    <packed..int>(r_v) non_copy_dirty = (<packed..int>(r_v) non_copy_dirty) <or> eff_m
+                  end
                 end
               end
             end
@@ -2122,7 +2222,7 @@ service: class
             if r_src >= orig_locals & r_src < cur_locals then do
               w_ord = <packed..int>(r_src) write_cnt
               if (<packed..int>(r_src) is_pinned) = 0 & (<packed..int>(r_src) read_cnt) = 1 & w_ord >= 2 & w_ord <= 4 then do
-                seam_ok = 1
+                seam_ok = 1; arm_kill = 2047
                 if r_dst >= 0 & r_dst < cur_locals then do
                   if (<packed..int>(r_dst) is_pinned) <> 0 then seam_ok = 0
                 end
@@ -2135,6 +2235,7 @@ service: class
                       pop = <at..u32>(pw * 8) s_cells
                       if \(pop = 1 | pop = 2 | pop = 3 | pop = 5 | pop = 6 | pop = 7 | pop = 8) | (<at..i64>((pw + 1) * 8) s_cells) <> r_src then seam_ok = 0
                       else do
+                        arm_kill = arm_kill <and> (<packed..int>(pop * 6) _comp_fx)
                         nxt_i = <packed..int>(t + 1) next_live
                         if nxt_i <> i then do
                           if nxt_i >= s_insns then seam_ok = 0
@@ -2148,11 +2249,27 @@ service: class
                   end
                 end
                 if seam_ok then do
+                  if r_dst < 0 | r_dst >= cur_locals then do
+                    if arm_kill <> 2047 then seam_ok = 0
+                  end
+                  else if arm_kill <> 2047 then do
+                    if (<packed..int>(r_dst) copy_w_cnt) > 1 then prior_dirty = 2047
+                    else prior_dirty = <packed..int>(r_dst) non_copy_dirty
+                    if ((prior_dirty <and> (<packed..int>(r_dst) obs_comp)) <clear> arm_kill) <> 0 then seam_ok = 0
+                  end
+                end
+                if seam_ok then do
+                  if r_dst >= 0 & r_dst < cur_locals then do
+                    <packed..int>(r_dst) copy_w_cnt = (<packed..int>(r_dst) copy_w_cnt) - 1
+                  end
                   do j = 0 to w_ord - 1
                     t = <packed..int>(r_src * 4 + j) def_insns
                     pw = <packed..int>(t) s_iwords
+                    pop = <at..u32>(pw * 8) s_cells
                     <at..i64>((pw + 1) * 8) s_cells = r_dst
                     if r_dst >= 0 & r_dst < cur_locals then do
+                      if pop = 5 then <packed..int>(r_dst) copy_w_cnt = (<packed..int>(r_dst) copy_w_cnt) + 1
+                      else if pop <> 9 then <packed..int>(r_dst) non_copy_dirty = (<packed..int>(r_dst) non_copy_dirty) <or> (<packed..int>(pop * 6 + 1) _comp_fx)
                       if (<packed..int>(r_dst) write_cnt) < 4 then do
                         <packed..int>(r_dst * 4 + (<packed..int>(r_dst) write_cnt)) def_insns = t
                       end
@@ -2206,6 +2323,15 @@ service: class
                   if (<packed..int>(r_src) read_cnt) = 1 & (<packed..int>(r_src) write_cnt) = 1 then do
                     if pwmask = 1 & (pkmask <and> 1) <> 0 & (prmask <and> 1) = 0 & (psem <and> 2174) = 0 & (<packed..int>(pfbase + 1) _opfacts) = 0 & (<packed..int>(pfbase + 8) _opfacts) = 0 & (<packed..int>(pfbase + 11) _opfacts) = 0 then do
                       if (<at..i64>((pw + 1) * 8) s_cells) = r_src then do
+                        p_kill = <packed..int>(pop * 6) _comp_fx
+                        if r_dst < 0 | r_dst >= cur_locals then do
+                          if p_kill <> 2047 then clobber = 1
+                        end
+                        else if p_kill <> 2047 then do
+                          if (<packed..int>(r_dst) copy_w_cnt) > 1 then prior_dirty = 2047
+                          else prior_dirty = <packed..int>(r_dst) non_copy_dirty
+                          if ((prior_dirty <and> (<packed..int>(r_dst) obs_comp)) <clear> p_kill) <> 0 then clobber = 1
+                        end
                         if pmaysig <> 0 then do
                           do j = 1 to par - 1
                             if ((pspack <shr> (j * 4)) <and> 15) = 2 then do
@@ -2217,6 +2343,11 @@ service: class
                           <at..i64>((pw + 1) * 8) s_cells = r_dst
                           <packed..int>(r_src) read_cnt = 0
                           <packed..int>(r_src) write_cnt = 0
+                          if r_dst >= 0 & r_dst < cur_locals then do
+                            <packed..int>(r_dst) copy_w_cnt = (<packed..int>(r_dst) copy_w_cnt) - 1
+                            if pop = 5 then <packed..int>(r_dst) copy_w_cnt = (<packed..int>(r_dst) copy_w_cnt) + 1
+                            else if pop <> 9 then <packed..int>(r_dst) non_copy_dirty = (<packed..int>(r_dst) non_copy_dirty) <or> (<packed..int>(pop * 6 + 1) _comp_fx)
+                          end
                           <packed..int>(i) tombstone = 1
                           st_forwarded = st_forwarded + 1
                           /* Keep prev_i = prev_i so multi-hop `producer -> copy -> copy` chains! */
@@ -2231,6 +2362,13 @@ service: class
                     p2op = <at..u32>(p2w * 8) s_cells
                     if (p2op = 1 | p2op = 2 | p2op = 3 | p2op = 5 | p2op = 6 | p2op = 7 | p2op = 8) & (<at..i64>((p2w + 1) * 8) s_cells) = r_src & (<at..i64>((pw + 1) * 8) s_cells) = r_src then do
                       if pwmask = 1 & (prmask <and> 1) <> 0 & (psem <and> 2174) = 0 & (pmaysig = 0 | has_loc_h = 0 | (r_dst >= orig_locals & r_dst < cur_locals)) & (<packed..int>(pfbase + 1) _opfacts) = 0 & (<packed..int>(pfbase + 11) _opfacts) = 0 then do
+                        p_kill = (<packed..int>(p2op * 6) _comp_fx) <and> 1023
+                        if r_dst < 0 | r_dst >= cur_locals then clobber = 1
+                        else do
+                          if (<packed..int>(r_dst) copy_w_cnt) > 1 then prior_dirty = 2047
+                          else prior_dirty = <packed..int>(r_dst) non_copy_dirty
+                          if ((prior_dirty <and> (<packed..int>(r_dst) obs_comp)) <clear> p_kill) <> 0 then clobber = 1
+                        end
                         if p2op >= 5 & (<at..i64>((p2w + 2) * 8) s_cells) = r_src then clobber = 1
                         do j = 1 to par - 1
                           if ((pspack <shr> (j * 4)) <and> 15) = 2 then do
@@ -2242,6 +2380,10 @@ service: class
                           <at..i64>((pw + 1) * 8) s_cells = r_dst
                           <packed..int>(r_src) read_cnt = 0
                           <packed..int>(r_src) write_cnt = 0
+                          if r_dst >= 0 & r_dst < cur_locals then do
+                            <packed..int>(r_dst) copy_w_cnt = (<packed..int>(r_dst) copy_w_cnt) - 1
+                            <packed..int>(r_dst) non_copy_dirty = (<packed..int>(r_dst) non_copy_dirty) <or> (<packed..int>(p2op * 6 + 1) _comp_fx) <or> (<packed..int>(pop * 6 + 1) _comp_fx)
+                          end
                           <packed..int>(i) tombstone = 1
                           st_forwarded = st_forwarded + 1
                           iterate

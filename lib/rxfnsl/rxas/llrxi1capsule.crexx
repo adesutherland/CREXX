@@ -658,6 +658,10 @@ module_result: class
 service: class
   _opfacts = .binary
   _mnemonics = .string[]
+  _opfacts = .binary
+  _flag_fx = .binary
+  _comp_fx = .binary
+  _flag_bands = .binary
   _isa_digest = .int
   _var_pos = .int
   _var_end = .int
@@ -671,7 +675,8 @@ service: class
     op = .int; sig = .string; sig_b = .binary; ar = .int; j = .int; c = .int; otype = .int
     spack = .int; bmask = .int; rmask = .int; wmask = .int; kmask = .int; rcpack = .int
     rcomp = .int; rcnib = .int; wcomp1 = .int; attrpack = .int; ibrpack = .int
-    nsucc = .int; base = .int; cont = .int; maysig = .int
+    nsucc = .int; base = .int; cont = .int; maysig = .int; sem_v = .int
+    fixed = .int; kill_m = .int; eff_m = .int; rc_m = .int; rf_m = .int; rm_m = .int
     cat = .llrxascatalog..catalog()
     fp = cat.fingerprint()
     fp_bytes = fp as .binary
@@ -687,6 +692,19 @@ service: class
     _isa_digest = dig
     base = 530 * 20 * 8
     assembler bresize _opfacts,base
+    base = 530 * 2 * 8
+    assembler bresize _flag_fx,base
+    base = 530 * 6 * 8
+    assembler bresize _comp_fx,base
+    base = 7 * 8
+    assembler bresize _flag_bands,base
+    <packed..int>(0) _flag_bands = cat.flagmask('compiler-abi')
+    <packed..int>(1) _flag_bands = cat.flagmask('language')
+    <packed..int>(2) _flag_bands = cat.flagmask('library')
+    <packed..int>(3) _flag_bands = cat.flagmask('user')
+    <packed..int>(4) _flag_bands = cat.flagmask('private')
+    <packed..int>(5) _flag_bands = cat.flagmask('public-writable')
+    <packed..int>(6) _flag_bands = cat.flagmask('public-test')
     do op = 0 to 529
       _mnemonics[op + 1] = cat.mnemonic(op)
       sig = cat.signature(op)
@@ -742,7 +760,8 @@ service: class
       <packed..int>(base + 1) _opfacts = cat.flow(op)
       <packed..int>(base + 2) _opfacts = cat.implicit(op)
       <packed..int>(base + 3) _opfacts = cat.explicitvariant(op)
-      <packed..int>(base + 4) _opfacts = cat.semantics(op)
+      sem_v = cat.semantics(op)
+      <packed..int>(base + 4) _opfacts = sem_v
       <packed..int>(base + 5) _opfacts = cat.contextreadmask(op)
       <packed..int>(base + 6) _opfacts = cat.contextwritemask(op)
       <packed..int>(base + 7) _opfacts = cat.observations(op)
@@ -760,6 +779,48 @@ service: class
       <packed..int>(base + 17) _opfacts = kmask
       <packed..int>(base + 18) _opfacts = attrpack
       <packed..int>(base + 19) _opfacts = ibrpack
+
+      fixed = 0
+      if ar > 0 then fixed = cat.maywriteflags(op, 1)
+      <packed..int>(op * 2) _flag_fx = fixed
+      fixed = 0
+      if cat.flagrule(op) == 'band-replace' then do
+        if cat.flagtarget(op) = 1 & cat.flagliteral(op) = 2 then fixed = cat.flagmaskfixed(op)
+      end
+      <packed..int>(op * 2 + 1) _flag_fx = fixed
+
+      kill_m = 0
+      if ar > 0 & (sem_v <and> 48) = 0 & (kmask <and> 1) <> 0 & (rmask <and> 1) = 0 then do
+        if op = 9 | op = 5 | op = 295 then kill_m = 2047
+        else if wcomp1 = 0 & cat.writecomplete(op, 1) = 0 then kill_m = 1023
+        else kill_m = (wcomp1 <or> cat.clearcomponents(op, 1)) <and> 1023
+      end
+      <packed..int>(op * 6) _comp_fx = kill_m
+
+      eff_m = 0
+      if ar > 0 & (wmask <and> 1) <> 0 then do
+        if op = 9 | op = 5 | op = 295 then eff_m = 2047
+        else if op = 300 | op = 301 then eff_m = 1024
+        else if wcomp1 <> 0 then do
+          eff_m = wcomp1
+          if (wcomp1 <and> 4) <> 0 then eff_m = eff_m <or> 1024
+        end
+        else if (cat.clearcomponents(op, 1) <and> 192) <> 0 then eff_m = 1023
+        else eff_m = 2047
+      end
+      <packed..int>(op * 6 + 1) _comp_fx = eff_m
+
+      do j = 0 to 3
+        rm_m = 0
+        if j < ar & (rmask <and> (1 <shl> j)) <> 0 then do
+          rc_m = cat.readcomponents(op, j + 1) <and> 1023
+          rf_m = 0
+          if cat.mayreadflags(op, j + 1) <> 0 | cat.observedflags(op, j + 1) <> 0 | rc_m = 1023 then rf_m = 1024
+          rm_m = rc_m <or> rf_m
+          if rm_m = 0 then rm_m = 2047
+        end
+        <packed..int>(op * 6 + 2 + j) _comp_fx = rm_m
+      end
     end
     _var_pos = 0; _var_end = 0; _var_have_q = 0; _var_q = 0; _var_ok = 1
     return
@@ -777,6 +838,18 @@ service: class
   /** Borrow the pre-cached 530 x 20 <packed..int> opcode facts table. */
   opfacts_table: method = .binary
     return _opfacts
+
+  /** Borrow the pre-cached 530 x 2 <packed..int> flag may-write & band-replace table. */
+  flag_fx_table: method = .binary
+    return _flag_fx
+
+  /** Borrow the pre-cached 530 x 6 <packed..int> 11-bit component+flag kill/effect/read table. */
+  comp_fx_table: method = .binary
+    return _comp_fx
+
+  /** Borrow the pre-cached 7-element <packed..int> flag-band mask table. */
+  flag_bands_table: method = .binary
+    return _flag_bands
 
   /** Query the canonical mnemonic string for opcode 0..529. */
   opcode_mnemonic: method = .string
