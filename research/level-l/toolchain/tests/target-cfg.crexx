@@ -125,8 +125,8 @@ shapes: procedure = .int
   ignored = namedlabel(leaf,'same_target',at); ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
   leaf = draft.procedure('statusbranch',1,at)
   ignored = two(leaf,'load',leaf.reg('r',0),.lltarget..operand.integer(0),at)
-  ignored = two(leaf,'settp',leaf.reg('r',0),.lltarget..operand.integer(256),at)
-  statusbranch = three(leaf,'brtpandt',.lltarget..operand.symbol('status_present'),leaf.reg('r',0),.lltarget..operand.integer(256),at)
+  ignored = two(leaf,'setflags',leaf.reg('r',0),.lltarget..operand.integer(256),at)
+  statusbranch = three(leaf,'brflags',.lltarget..operand.symbol('status_present'),leaf.reg('r',0),.lltarget..operand.integer(256),at)
   statusfall = one(leaf,'ret',.lltarget..operand.integer(0),at)
   ignored = namedlabel(leaf,'status_present',at)
   ignored = one(leaf,'ret',.lltarget..operand.integer(1),at)
@@ -438,18 +438,8 @@ binaryliterals: procedure = .int
   failures = failures + binaryliteralcase('0x0G' as .binary,0)
   failures = failures + binaryliteralcase('0xé0' as .binary,0)
   failures = failures + binaryliteralcase('30783000'x as .binary,0)
-  /* Conversion must signal before either digit or bad-prefix rejection. */
-  do i = 1 to 2
-    spelling = '3078ff30'x as .binary
-    if i = 2 then spelling = 'ff'x as .binary
-    caught = 0
-    do
-      value = .lltarget..operand.literal('B',spelling)
-    on signal unicode_error
-      caught = 1
-    end
-    failures = failures + check(caught,'malformed binary spelling preserves eager UTF8 failure ' || i)
-  end
+  failures = failures + binaryliteralcase('3078ff30'x as .binary,0)
+  failures = failures + binaryliteralcase('ff'x as .binary,0)
   draft = .lltarget..draft('cfg.literal','fixture:cfg.literal',0)
   at = draft.synthetic('fixture:cfg.literal'); root = draft.procedure('main',1,at)
   spelling = '0X00aAFF' as .binary; value = .lltarget..operand.literal('B',spelling)

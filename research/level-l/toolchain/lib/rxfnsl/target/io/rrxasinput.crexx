@@ -184,7 +184,7 @@ inputtables: class
     do while cursor.next()
       item = cursor.node(); _offset = item.start(); kind = item.kind()
       if reserve(1,0) = 0 then return
-      if kind = 'Procedure' | kind = 'ExposedProcedure' | kind = 'ExposedEntryProcedure' then do; ordinal = ordinal + 1; active = 1; end
+      if kind = 'Procedure' | kind = 'ExposedProcedure' then do; ordinal = ordinal + 1; active = 1; end
       if kind = 'Import' then active = 0
       if kind = 'JumpTable' | kind = 'JumpTableMode' | kind = 'JumpCase' then do
         if active = 0 then do; _error = 'LL_RXAS_BINDING: table record outside a local procedure'; return; end
@@ -310,6 +310,7 @@ reader: class
   parsetypedbody: method = .void
     arg expose parsed = .rrxasinput..parsed, source_ref = reference .binary, logicalModule = .string, artifact = .string, limits = .lllimits..policy, entries = .int, bytes = .int, work = .int, omittrace = .int, expose failureOffset = .int
     source = dereference source_ref
+    cursor = .syntaxchildren
     resource_debit = .int; rowidx = .int; rowcount = .int; itemslot = .int; rrow = .int; rkind = .int
     kind = .string; j = .int; codevalue = .int; traceerror = .string; recordstart = 1; metacontext = .int; usecompact = 0
     if logicalModule = '' | artifact = '' then do; parsed = .parsed(source,logicalModule,3,'LL_RXAS_IDENTITY: explicit module and artifact identities are required',0,,imax(0,work),imax(0,bytes)); return; end
@@ -331,7 +332,7 @@ reader: class
          * slice rather than capturing the complete source as a VALUE input. */
         first = tokens.start(i); last = tokens.finish(i + 1)
         spelling = lower((<at..binary>(first,last - first) source) as .string)
-        if (spelling \== '.globals' & spelling \== '.locals' & spelling \== '.expose' & spelling \== '.entry' & spelling \== '.meta' & spelling \== '.const' & spelling \== '.srcstep' & spelling \== '.traceevent' & spelling \== '.inlineframe' & spelling \== '.inlinemap' & spelling \== '.inlineregion' & spelling \== '.inlinerange' & spelling \== '.inlineexit' & spelling \== '.inlinedprivate' & spelling \== '.jtable' & spelling \== '.jcase') then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported directive ' || spelling,first,,imax(0,work),imax(0,bytes)); return; end
+        if (spelling \== '.globals' & spelling \== '.locals' & spelling \== '.expose' & spelling \== '.meta' & spelling \== '.const' & spelling \== '.srcstep' & spelling \== '.traceevent' & spelling \== '.jtable' & spelling \== '.jcase') then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported directive ' || spelling,first,,imax(0,work),imax(0,bytes)); return; end
       end
       recordstart = symbol = terminator
     end
@@ -369,7 +370,7 @@ reader: class
           if lllimits..admit('rrxasinput.work',remaining,0) = 0 then do; parsed = .parsed(source,logicalModule,2,'LL_RESOURCE_LIMIT: RXAS binding work',failureOffset,,imax(0,work),imax(0,bytes)); return; end
         end
         rkind = records.kind(rrow); kind = proj2.kind(rkind)
-        if kind == 'Procedure' | kind == 'ExposedProcedure' | kind == 'ExposedEntryProcedure' | kind == 'Import' then inbody = 1
+        if kind == 'Procedure' | kind == 'ExposedProcedure' | kind == 'Import' then inbody = 1
         if kind == 'Globals' then do
           if lower(records.text(rrow,proj2.slot(rkind,1))) <> '.globals' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: expected .globals directive',failureOffset,,imax(0,work),imax(0,bytes)); return; end
           if seen | inbody then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: duplicate or misplaced .globals',failureOffset,,imax(0,work),imax(0,bytes)); return; end
@@ -388,7 +389,7 @@ reader: class
           if lllimits..admit('rrxasinput.work',remaining,0) = 0 then do; parsed = .parsed(source,logicalModule,2,'LL_RESOURCE_LIMIT: RXAS binding work',item.start(),,imax(0,work),imax(0,bytes)); return; end
         end
         kind = item.kind()
-        if kind = 'Procedure' | kind = 'ExposedProcedure' | kind = 'ExposedEntryProcedure' | kind = 'Import' then inbody = 1
+        if kind = 'Procedure' | kind = 'ExposedProcedure' | kind = 'Import' then inbody = 1
         if kind = 'Globals' then do
           if lower(item.text('directive')) <> '.globals' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: expected .globals directive',item.start(),,imax(0,work),imax(0,bytes)); return; end
           if seen | inbody then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: duplicate or misplaced .globals',item.start(),,imax(0,work),imax(0,bytes)); return; end
@@ -408,6 +409,7 @@ reader: class
     draft = .lltarget..draft(logicalModule,artifact,globalcount,entries,lllimits..remaining(bytes,tables.usedbytes()),remaining)
     file = draft.source(logicalModule,source)
     if draft.error() <> '' then do; parsed = bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes); return; end
+    linefile = logicalModule as .binary; linestep = 0
     body = .lltarget..managedbody; active = 0; functionsStarted = 0; bodyordinal = 0
     cursor = root.eachslot(1,'items')
     do while cursor.next()
@@ -423,28 +425,15 @@ reader: class
       fields = .object[]
       select
         when kind = 'Blank' | kind = 'Globals' then nop
-        when kind = 'Procedure' | kind = 'ExposedProcedure' | kind = 'ExposedEntryProcedure' then do
+        when kind = 'Procedure' | kind = 'ExposedProcedure' then do
           if lower(item.text('locals')) <> '.locals' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: procedure requires .locals',item.start(),,imax(0,work),imax(0,bytes)); return; end
           if natural(item.text('count')) = 0 then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: invalid local count',item.start(),,imax(0,work),imax(0,bytes)); return; end
-          exposed = ''; entrykind = 0; entrycontract = ''; name = procname(item.text('name'))
-          if kind = 'ExposedProcedure' | kind = 'ExposedEntryProcedure' then do
-            option = lower(item.text('expose'))
-            if kind = 'ExposedProcedure' & option = '.entry' then entrycontract = lower(item.text('symbol'))
-            else do
-              if option <> '.expose' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: expected .expose before .entry',item.start(),,imax(0,work),imax(0,bytes)); return; end
-              exposed = item.text('symbol')
-            end
+          exposed = ''; name = procname(item.text('name'))
+          if kind == 'ExposedProcedure' then do
+            if lower(item.text('expose')) \== '.expose' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: expected .expose',item.start(),,imax(0,work),imax(0,bytes)); return; end
+            exposed = item.text('symbol')
           end
-          if kind = 'ExposedEntryProcedure' then do
-            if lower(item.text('entry')) <> '.entry' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: expected .entry',item.start(),,imax(0,work),imax(0,bytes)); return; end
-            entrycontract = lower(item.text('contract'))
-          end
-          if entrycontract <> '' then do
-            if entrycontract <> 'program-default' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: unsupported entry contract',item.start(),,imax(0,work),imax(0,bytes)); return; end
-            if name <> 'main' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: program-default entry requires main',item.start(),,imax(0,work),imax(0,bytes)); return; end
-            entrykind = 1
-          end
-          body = draft.managedprocedure(name,number(item.text('count')),at,fold(exposed),entrykind); active = 1; functionsStarted = 1
+          body = draft.managedprocedure(name,number(item.text('count')),at,fold(exposed)); active = 1; functionsStarted = 1
           bodyordinal = bodyordinal + 1; call tables.declare(bodyordinal,reference body)
         end
         when kind = 'Import' then do
@@ -486,6 +475,40 @@ reader: class
           fields[2] = operand(item.child('value'),body,reference draft) as .object
           ignored = body.record('.jcase',fields,at)
         end
+        when kind == 'Task' then do
+          taskname = unquote(item.text('name'),reference draft,item.finish() - item.start())
+          if draft.error() <> '' then do; parsed = bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes); return; end
+          if <blen>(taskname) = 0 then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: .task requires a nonempty callable symbol',item.start(),,imax(0,work),imax(0,bytes)); return; end
+          option = '.task1'; values = item.each('option')
+          if values.next() then do
+            field = values.node(); raw = field.text('spelling')
+            if field.kind() == 'String' then raw = unquote(raw,reference draft,field.finish() - field.start()) as .string
+            if draft.error() <> '' then do; parsed = bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes); return; end
+            option = taskoption(field.kind(),raw)
+            if option == '' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: invalid task target kind',field.start(),,imax(0,work),imax(0,bytes)); return; end
+          end
+          fields[1] = .lltarget..operand.string(taskname) as .object
+          fields[2] = .lltarget..operand.string(option as .binary) as .object
+          if active then ignored = body.record('.meta',fields,at)
+          else ignored = draft.record('.meta',fields,at)
+        end
+        when kind == 'Line' then do
+          if active = 0 then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: .line requires a local procedure',item.start(),,imax(0,work),imax(0,bytes)); return; end
+          linenumber = number(item.text('number'))
+          if linenumber < 1 | linenumber > 4294967295 then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: .line number must be in 1..4294967295',item.start(),,imax(0,work),imax(0,bytes)); return; end
+          values = item.each('file')
+          if values.next() then do
+            field = values.node(); linefile = unquote(field.text('spelling'),reference draft,field.finish() - field.start())
+            if draft.error() <> '' then do; parsed = bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes); return; end
+          end
+          if linestep < 4294967295 then linestep = linestep + 1
+          fields[1] = .lltarget..operand.integer(linestep) as .object; fields[2] = fields[1]
+          fields[3] = .lltarget..operand.integer(3) as .object; fields[4] = .lltarget..operand.string(linefile) as .object
+          fields[5] = .lltarget..operand.integer(linenumber) as .object
+          fields[6] = .lltarget..operand.integer(0) as .object; fields[7] = fields[6]
+          fields[8] = .lltarget..operand.string('' as .binary) as .object
+          ignored = body.record('.srcstep',fields,at)
+        end
         when kind = 'Metadata' then do
           if lower(item.text('directive')) <> '.meta' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported metadata directive',item.start(),,imax(0,work),imax(0,bytes)); return; end
           fields[1] = .lltarget..operand.string(unquote(item.text('name'),reference draft,item.finish() - item.start())) as .object
@@ -517,7 +540,8 @@ reader: class
           fields[1] = .lltarget..operand.symbol(fold(item.text('name'))) as .object
           fields[2] = .lltarget..operand.symbol(fold(item.text('type'))) as .object
           field = item.child('value')
-          if (fold(item.text('type')) <> 'string' | field.kind() <> 'String') & (fold(item.text('type')) <> 'binary' | field.kind() <> 'Binary') then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: constant alias needs matching string/binary literal',item.start(),,imax(0,work),imax(0,bytes)); return; end
+          consttype = fold(item.text('type'))
+          if ((consttype \== 'string' & consttype \== 'task') | field.kind() <> 'String') & (fold(item.text('type')) <> 'binary' | field.kind() <> 'Binary') then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: constant alias needs a matching string, binary or task literal',item.start(),,imax(0,work),imax(0,bytes)); return; end
           fields[3] = operand(field,body,reference draft) as .object
           if draft.error() <> '' then do; parsed = bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes); return; end
           ignored = draft.record('.const',fields,at)
@@ -553,55 +577,6 @@ reader: class
             if draft.error() <> '' then do; parsed = bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes); return; end
           end
           ignored = body.record('.traceevent',fields,at)
-        end
-        when kind = 'InlineFrame' then do
-          if active = 0 | lower(item.textslot(1,'directive')) <> '.inlineframe' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: inline frame requires a procedure',item.start(),,imax(0,work),imax(0,bytes)); return; end
-          names = 'id parent provider member step'
-          do j = 1 to 5
-            if item.iscompact() then raw = item.compactslot(j + 1)
-            else raw = item.text(word(names,j))
-            if j = 3 | j = 4 then fields[j] = .lltarget..operand.string(unquote(raw,reference draft,item.finish() - item.start())) as .object
-            else fields[j] = .lltarget..operand.integer(number(raw)) as .object
-            if draft.error() <> '' then do; parsed = bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes); return; end
-          end
-          ignored = body.record('.inlineframe',fields,at)
-        end
-        when kind = 'InlineMap' then do
-          directivekind = lower(item.text('directive'))
-          if active = 0 | (directivekind \== '.inlinemap' & directivekind \== '.inlinerange') then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: inline map requires a procedure',item.start(),,imax(0,work),imax(0,bytes)); return; end
-          fields[1] = .lltarget..operand.symbol(fold(item.text('first'))) as .object
-          fields[2] = .lltarget..operand.symbol(fold(item.text('last'))) as .object
-          fields[3] = .lltarget..operand.integer(number(item.text('frame'))) as .object
-          ignored = body.record(directivekind,fields,at)
-        end
-        when kind = 'InlineRegion' then do
-          if active = 0 | lower(item.text('directive')) <> '.inlineregion' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: inline region requires a procedure',item.start(),,imax(0,work),imax(0,bytes)); return; end
-          fields[1] = .lltarget..operand.integer(number(item.text('id'))) as .object
-          fields[2] = .lltarget..operand.integer(number(item.text('parent'))) as .object
-          ignored = body.record('.inlineregion',fields,at)
-        end
-        when kind = 'InlineExit' then do
-          if active = 0 | lower(item.text('directive')) <> '.inlineexit' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: inline exit requires a procedure',item.start(),,imax(0,work),imax(0,bytes)); return; end
-          fields[1] = .lltarget..operand.integer(number(item.text('id'))) as .object
-          fields[2] = .lltarget..operand.symbol(fold(item.text('first'))) as .object
-          fields[3] = .lltarget..operand.symbol(fold(item.text('last'))) as .object
-          fields[4] = .lltarget..operand.integer(number(item.text('order'))) as .object
-          fields[5] = .lltarget..operand.string(unquote(item.text('action'),reference draft,item.finish() - item.start())) as .object
-          values = item.each('values'); j = 5
-          do while values.next()
-            field = values.node(); j = j + 1; fields[j] = operand(field,body,reference draft) as .object
-            if draft.error() <> '' then do; parsed = bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes); return; end
-          end
-          ignored = body.record('.inlineexit',fields,at)
-        end
-        when kind = 'PrivateBinding' then do
-          if active = 0 | lower(item.text('directive')) <> '.inlinedprivate' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: private binding requires a procedure',item.start(),,imax(0,work),imax(0,bytes)); return; end
-          raw = item.text('local'); foreign = item.text('global')
-          if lower(left(raw,1)) <> 'r' | lower(left(foreign,1)) <> 'g' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: private binding requires local r and provider g slots',item.start(),,imax(0,work),imax(0,bytes)); return; end
-          fields[1] = body.reg('r',number(substr(raw,2))) as .object
-          fields[2] = .lltarget..operand.string(unquote(item.text('provider'),reference draft,item.finish() - item.start())) as .object
-          fields[3] = .lltarget..operand.integer(number(substr(foreign,2))) as .object
-          ignored = body.record('.inlinedprivate',fields,at)
         end
         otherwise do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported source record ' || kind,item.start(),,imax(0,work),imax(0,bytes)); return; end
       end
@@ -642,7 +617,7 @@ physicalparse: procedure = .rrxasrecords..module
   failureOffset = 0; status = .int
   do
     if ?limits = 0 then limits = .lllimits..policy()
-    call physicalparsebody(reference builder,language,planref,canonicalref,projectionref,reference source,limits,failureOffset)
+    call physicalparsebody(reference builder,language,planref,canonicalref,projectionref,reference source,limits,name,failureOffset)
     return builder.finish()
   on signal as problem
     status = 1; if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then status = 2
@@ -651,7 +626,7 @@ physicalparse: procedure = .rrxasrecords..module
   return builder.finish()
 
 physicalparsebody: procedure = .void
-  arg builder_ref = reference .rrxasrecords..builder, language = reference .lllanguage..definition, planref = reference .llrecords..plan, canonicalref = reference .llrecords..plan, projectionref = reference .rrxasprojection..layout, source_ref = reference .binary, limits = .lllimits..policy, expose failureOffset = .int
+  arg builder_ref = reference .rrxasrecords..builder, language = reference .lllanguage..definition, planref = reference .llrecords..plan, canonicalref = reference .llrecords..plan, projectionref = reference .rrxasprojection..layout, source_ref = reference .binary, limits = .lllimits..policy, logicalModule = .string, expose failureOffset = .int
   builder = dereference builder_ref
   source = dereference source_ref
   definition = dereference language; prepared = dereference planref; projection = dereference projectionref
@@ -661,8 +636,9 @@ physicalparsebody: procedure = .void
   kindid = .int; fieldkind = .int; recordindex = .int; fieldindex = .int; fieldcount = .int; items = .int
   procedureid = 0; context = 0; started = 0
   labelend = -1; labelprocedure = 0; raw = .string; kind = .string; spelling = .string
-  option = .string; exposed = .string; entrycontract = .string; entrykind = .int
+  option = .string; exposed = .string
   types = .string; recordkind = .string
+  linefile = .rrxasrecords..operand('S',,0,logicalModule as .binary); linestep = 0
     if builder.error() <> '' then return
     if prepared.status() <> 0 then do
       status = 1; if prepared.status() = 2 then status = 2
@@ -699,29 +675,16 @@ physicalparsebody: procedure = .void
           value = physicalvalue('Integer',syntax.text(item,projection.slot(kindid,2)),reference builder,bound)
           fields[1] = value as .object; call builder.globals(value.index()); recordkind = 'globals'
         end
-        when kind = 'Procedure' | kind = 'ExposedProcedure' | kind = 'ExposedEntryProcedure' then do
+        when kind = 'Procedure' | kind = 'ExposedProcedure' then do
           if lower(syntax.text(item,projection.slot(kindid,2))) <> '.locals' then do; call builder.fail(1,'LL_RXAS_SYNTAX: procedure requires .locals',syntax.start(item)); return; end
-          procedureid = procedureid + 1; started = 1; context = 2; exposed = ''; entrycontract = ''; entrykind = 0
+          procedureid = procedureid + 1; started = 1; context = 2; exposed = ''
           fields[1] = physicalvalue('Function',syntax.text(item,projection.slot(kindid,1)),reference builder,bound) as .object
           fields[2] = physicalvalue('Integer',syntax.text(item,projection.slot(kindid,3)),reference builder,bound) as .object
-          if kind <> 'Procedure' then do
-            option = lower(syntax.text(item,projection.slot(kindid,4)))
-            if kind = 'ExposedProcedure' & option = '.entry' then entrycontract = lower(syntax.text(item,projection.slot(kindid,5)))
-            else do
-              if option <> '.expose' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .expose before .entry',syntax.start(item)); return; end
-              exposed = fold(syntax.text(item,projection.slot(kindid,5)))
-            end
-          end
-          if kind = 'ExposedEntryProcedure' then do
-            if lower(syntax.text(item,projection.slot(kindid,6))) <> '.entry' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .entry',syntax.start(item)); return; end
-            entrycontract = lower(syntax.text(item,projection.slot(kindid,7)))
-          end
-          if entrycontract <> '' then do
-            if entrycontract <> 'program-default' then do; call builder.fail(1,'LL_RXAS_SYNTAX: unknown entry contract',syntax.start(item)); return; end
-            entrykind = 1
+          if kind == 'ExposedProcedure' then do
+            if lower(syntax.text(item,projection.slot(kindid,4))) \== '.expose' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .expose',syntax.start(item)); return; end
+            exposed = fold(syntax.text(item,projection.slot(kindid,5)))
           end
           fields[3] = .rrxasrecords..operand('L',,0,exposed as .binary) as .object
-          fields[4] = .rrxasrecords..operand('I',,entrykind) as .object
           recordkind = 'procedure'
         end
         when kind = 'Import' then do
@@ -751,6 +714,43 @@ physicalparsebody: procedure = .void
           raw = syntax.text(item,projection.slot(kindid,1)); raw = left(raw,length(raw) - 1)
           fields[1] = physicalvalue('Symbol',raw,reference builder,bound) as .object
           labelend = syntax.finish(item); labelprocedure = procedureid; recordkind = 'label'
+        end
+        when kind == 'Task' then do
+          value = physicalvalue('String',syntax.text(item,projection.slot(kindid,1)),builder_ref,bound)
+          if builder.error() <> '' then return
+          if value.length() = 0 then do; call builder.fail(1,'LL_RXAS_SYNTAX: .task requires a nonempty callable symbol',failureOffset); return; end
+          fields[1] = value as .object; option = '.task1'; values = projection.slot(kindid,2)
+          if syntax.count(item,values) > 0 then do
+            field = syntax.child(item,values,1); fieldkind = syntax.kind(field)
+            raw = syntax.text(field,projection.slot(fieldkind,1))
+            if projection.kind(fieldkind) == 'String' then do
+              value = physicalvalue('String',raw,builder_ref,syntax.finish(field) - syntax.start(field))
+              if builder.error() <> '' then return
+              raw = value.text()
+            end
+            option = taskoption(projection.kind(fieldkind),raw)
+            if option == '' then do; call builder.fail(1,'LL_RXAS_SYNTAX: invalid task target kind',syntax.start(field)); return; end
+          end
+          fields[2] = .rrxasrecords..operand('S',,0,option as .binary) as .object
+          recordkind = '.meta'
+        end
+        when kind == 'Line' then do
+          if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: .line requires a local procedure',failureOffset); return; end
+          linenumber = number(syntax.text(item,projection.slot(kindid,1)))
+          if linenumber < 1 | linenumber > 4294967295 then do; call builder.fail(1,'LL_RXAS_SYNTAX: .line number must be in 1..4294967295',failureOffset); return; end
+          values = projection.slot(kindid,2)
+          if syntax.count(item,values) > 0 then do
+            field = syntax.child(item,values,1); fieldkind = syntax.kind(field)
+            linefile = physicalvalue('String',syntax.text(field,projection.slot(fieldkind,1)),builder_ref,syntax.finish(field) - syntax.start(field))
+            if builder.error() <> '' then return
+          end
+          if linestep < 4294967295 then linestep = linestep + 1
+          fields[1] = .rrxasrecords..operand('I',,linestep) as .object; fields[2] = fields[1]
+          fields[3] = .rrxasrecords..operand('I',,3) as .object; fields[4] = linefile as .object
+          fields[5] = .rrxasrecords..operand('I',,linenumber) as .object
+          fields[6] = .rrxasrecords..operand('I',,0) as .object; fields[7] = fields[6]
+          fields[8] = .rrxasrecords..operand('S',,0,'' as .binary) as .object
+          recordkind = '.srcstep'
         end
         when kind = 'Metadata' then do
           if lower(syntax.text(item,projection.slot(kindid,1))) <> '.meta' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .meta',syntax.start(item)); return; end
@@ -805,14 +805,9 @@ physicalparsebody: procedure = .void
               if message <> '' then do; call builder.fail(1,message,syntax.start(item)); return; end
               recordkind = '.traceevent'; types = 'SISSSIIIISS'
             end
-            when kind = 'InlineFrame' then do; recordkind = '.inlineframe'; types = 'IISSI'; end
-            when kind = 'InlineMap' then do; recordkind = lower(syntax.text(item,projection.slot(kindid,1))); types = 'LLI'; end
-            when kind = 'InlineRegion' then do; recordkind = '.inlineregion'; types = 'II'; end
-            when kind = 'InlineExit' then do; recordkind = '.inlineexit'; types = 'ILLIS'; end
-            when kind = 'PrivateBinding' then do; recordkind = '.inlinedprivate'; types = 'RSR'; end
             otherwise do; call builder.fail(1,'LL_RXAS_SYNTAX: unknown physical source record',syntax.start(item)); return; end
           end
-          if lower(syntax.text(item,projection.slot(kindid,1))) <> recordkind | (kind = 'InlineMap' & recordkind <> '.inlinemap' & recordkind <> '.inlinerange') then do; call builder.fail(1,'LL_RXAS_SYNTAX: unexpected metadata directive',syntax.start(item)); return; end
+          if lower(syntax.text(item,projection.slot(kindid,1))) <> recordkind then do; call builder.fail(1,'LL_RXAS_SYNTAX: unexpected metadata directive',syntax.start(item)); return; end
           do j = 1 to length(types)
             raw = syntax.text(item,projection.slot(kindid,j + 1)); spelling = substr(types,j,1)
             select spelling
@@ -822,13 +817,6 @@ physicalparsebody: procedure = .void
               otherwise spelling = 'String'
             end
             fields[j] = physicalvalue(spelling,raw,builder_ref,bound,(kind == 'TraceEvent' & (j = 1 | j = 3 | j = 4 | j = 5))) as .object
-          end
-          if kind = 'InlineExit' then do
-            values = projection.slot(kindid,7); fieldcount = syntax.count(item,values); j = 5
-            do fieldindex = 1 to fieldcount
-              field = syntax.child(item,values,fieldindex); fieldkind = syntax.kind(field); j = j + 1
-              fields[j] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),builder_ref,syntax.finish(field) - syntax.start(field)) as .object
-            end
           end
         end
       end
@@ -906,12 +894,13 @@ physicalvalue: procedure = .rrxasrecords..operand
 
 physicalmetadata: procedure = .string
   arg fields = .object[], context = .int
-  value = .rrxasrecords..operand; signature = ''; marker = ''; kind = .string; i = .int
+  value = .rrxasrecords..operand; option = .rrxasrecords..operand; signature = ''; marker = ''; kind = .string; i = .int
   do i = 1 to fields[0]
     value = fields[i] as .rrxasrecords..operand; kind = value.kind()
     if kind == 'K' then do; marker = value.text(); kind = 'L'; end
     signature = signature || kind
   end
+  if signature == 'SS' then do; option = fields[2] as .rrxasrecords..operand; marker = option.text(); end
   if llrxas..metadataform(signature,marker,context) then do
     if signature == 'SSS' | signature == 'SSB' then do
       option = fields[2] as .rrxasrecords..operand; payload = fields[3] as .rrxasrecords..operand
@@ -929,6 +918,16 @@ bindingfailure: procedure = .rrxasinput..parsed
   status = 1
   if pos('LL_RESOURCE_LIMIT',message) > 0 then status = 2
   return .parsed(source,name,status,message,offset,,imax(0,work),imax(0,bytes))
+
+/** Map the source task kind onto the ordinary two-string metadata record. */
+taskoption: procedure = .string
+  arg kind = .string, raw = .string
+  if kind == 'Integer' then raw = number(raw) as .string
+  if kind == 'Directive' then raw = lower(raw)
+  if raw == '.task1' | raw == '1' | lower(raw) == 'procedure' then return '.task1'
+  if raw == '.task2' | raw == '2' | lower(raw) == 'method' then return '.task2'
+  if raw == '.task3' | raw == '3' | lower(raw) == 'factory' then return '.task3'
+  return ''
 
 /** ASCII symbol folding matches native RXAS; Unicode name bytes stay exact. */
 fold: procedure = .string
@@ -973,16 +972,14 @@ operand: procedure = .lltarget..operand
   return .lltarget..operand.symbol('')
 metaprofile: procedure = .string
   arg fields = .object[], context = .int
-  value = .lltarget..operand; signature = ''; marker = ''; i = .int; message = .string
+  value = .lltarget..operand; option = .lltarget..operand; signature = ''; marker = ''; i = .int; message = .string
   do i = 1 to fields[0]
     value = fields[i] as .lltarget..operand; signature = signature || value.kind()
     if value.kind() = 'L' then marker = value.text()
   end
+  if signature == 'SS' then do; option = fields[2] as .lltarget..operand; marker = option.text(); end
   if llrxas..metadataform(signature,marker,context) = 0 then return 'LL_RXAS_BINDING: unsupported metadata shape at this source position'
-  if fields[0] = 1 then do
-    return ''
-  end
-  if fields[0] < 3 then return 'LL_RXAS_BINDING: incomplete metadata record'
+  if fields[0] < 3 then return ''
   option = fields[2] as .lltarget..operand
   if option.kind() <> 'S' then return 'LL_RXAS_BINDING: metadata option must be a string'
   text = option.bytes() as .string

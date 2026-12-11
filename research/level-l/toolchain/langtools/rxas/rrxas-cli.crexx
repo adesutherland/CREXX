@@ -11,13 +11,17 @@ main: procedure = .int
   sourcefile = ''; destination = ''; work = 1000000; bytes = 67108864
   workoption = 0; bytesoption = 0; i = 1
   level = 0; leveloption = 0; optwork = 1000000; optbytes = 67108864
-  optworkoption = 0; optbytesoption = 0
+  optworkoption = 0; optbytesoption = 0; sealinline = -1
   do while i <= argv[0]
     option = argv[i]
     if option = '-h' | option = '--help' then do; call usage(); return 0; end
     if option = '-n' then do
       if leveloption then do; say 'LL_RXAS_OPTIONS: repeated optimization level'; return 2; end
       leveloption = 1; level = 0
+    end
+    else if option == '--seal-inline' | option == '--no-seal-inline' then do
+      if sealinline <> -1 then do; say 'LL_RXAS_OPTIONS: repeated inline sealing option'; return 2; end
+      sealinline = option == '--seal-inline'
     end
     else if option = '-o' | option = '--work' | option = '--bytes' | option = '--opt-level' | option = '--opt-work' | option = '--opt-bytes' then do
       if i = argv[0] then do; say 'LL_RXAS_OPTIONS: missing value for ' || option; return 2; end
@@ -61,19 +65,33 @@ main: procedure = .int
     else sourcefile = option
     i = i + 1
   end
-  if sourcefile = '' | destination = '' then do; call usage(); return 2; end
+  if sourcefile = '' then do; call usage(); return 2; end
+  filename = basename(sourcefile); suffix = lastpos('.',filename)
+  stem = sourcefile
+  if suffix > 1 then stem = left(sourcefile,length(sourcefile) - length(filename) + suffix - 1)
+  else do
+    candidate = sourcefile || '.rxas'
+    handle = 0; mode = 'rb'
+    assembler fopen handle,candidate,mode
+    if handle <> 0 then do
+      closed = 0
+      assembler fclose closed,handle
+      sourcefile = candidate
+    end
+  end
+  if destination = '' then destination = stem || '.rxbin'
   policytoken = lllimits..beginpolicy()
-  outcome = process(sourcefile,destination,work,bytes,level,optwork,optbytes)
+  outcome = process(sourcefile,destination,work,bytes,level,optwork,optbytes,sealinline)
   call lllimits..endpolicy(policytoken)
   return outcome
 
 /** All admitted work, lazy validation and publication settle inside this scope. */
 process: procedure = .int
-  arg sourcefile = .string, destination = .string, work = .int, bytes = .int, level = .int, optwork = .int, optbytes = .int
+  arg sourcefile = .string, destination = .string, work = .int, bytes = .int, level = .int, optwork = .int, optbytes = .int, sealinline = .int
   do
     source = readbinary(sourcefile); name = basename(sourcefile)
     assembler_service = .rrxasassemble..service()
-    assembled = assembler_service.assemble(source,name,'rrxas:' || name,work,bytes,,level,optwork,optbytes)
+    assembled = assembler_service.assemble(source,name,'rrxas:' || name,work,bytes,,level,optwork,optbytes,,sealinline)
     say 'LL_RXAS: ' || name || ': ' || assembled.status() || '|work=' || assembled.usedwork() || '|bytes=' || assembled.usedbytes()
     say 'LL_RXAS_STAGE: level=' || level || '|assembly.work=' || assembled.assemblywork() || '|assembly.bytes=' || assembled.assemblybytes() || '|optimization.work=' || assembled.optimizationwork() || '|optimization.bytes=' || assembled.optimizationbytes()
     if assembled.status() <> 'ok' then do
@@ -89,8 +107,9 @@ process: procedure = .int
   return 0
 
 usage: procedure = .void
-  say 'Usage: rrxas [-n | --opt-level 0|1|2] [--work N] [--bytes N] [--opt-work N] [--opt-bytes N] -o output.rxbin input.rxas'
+  say 'Usage: rrxas [-n | --opt-level 0|1|2] [--work N] [--bytes N] [--opt-work N] [--opt-bytes N] [--seal-inline | --no-seal-inline] [-o output] input[.rxas]'
   say 'Research RXAS levels. 0 disables optimization (default). 1 runs compact legacy optimization. 2 adds aggregate views and widens guarded byte-copy loops.'
+  say 'Positive levels seal eligible procedures by default. -o selects the exact output path; the default is the input stem plus .rxbin.'
   say 'Current/SSA analysis strategies remain separate explicit rrxasopt choices.'
   say 'Work/byte options are advisory thresholds: a deduplicated stderr warning continues complete validation and publication.'
   say 'Invalid input, representation overflow and publication failures still fail; direct library requests remain strict by default.'

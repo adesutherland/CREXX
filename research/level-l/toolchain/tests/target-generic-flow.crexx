@@ -6,7 +6,6 @@ import lltarget
 import lltargettransfer
 import lltargetcfg
 import lltargetflow
-import lltargetcleanup
 
 check: procedure = .int
   arg condition = .int, message = .string
@@ -117,7 +116,7 @@ conversion: procedure = .int
   arg missingcontext = 0
   i = .int; ignored = .int; captured = .int
   failures = 0; nl = '0a'x; reader = .rrxasinput..reader(); catalog = .llrxascatalog..catalog()
-  text = 'main() .locals=3' || nl || 'load r0,7' || nl || 'itos r0' || nl || 'fcopy r0,r1' || nl || 'settp r0,1' || nl || 'link r2,r0' || nl || 'load r0,9' || nl || 'ret 0' || nl
+  text = 'main() .locals=3' || nl || 'load r0,7' || nl || 'itos r0' || nl || 'fcopy r0,r1' || nl || 'setflags r0,1' || nl || 'link r2,r0' || nl || 'load r0,9' || nl || 'ret 0' || nl
   parsed = reader.parse(text as .binary,'conversion.rxas','fixture:constructed-conversion')
   failures = failures + check(parsed.status() = 0,'constructed conversion carrier parses')
   if parsed.status() <> 0 then do; say parsed.error(); return failures; end
@@ -126,7 +125,7 @@ conversion: procedure = .int
   floating = draft.domain('component','fixture.float',catalog.componentmask('F'))
   string = draft.domain('component','fixture.string',catalog.componentmask('S'))
   flag = draft.domain('flag','fixture.flag',1)
-  converted = findop(source,'itos'); unrelated = findop(source,'fcopy'); flags = findop(source,'settp'); linked = findop(source,'link'); changed = findop(source,'load',2)
+  converted = findop(source,'itos'); unrelated = findop(source,'fcopy'); flags = findop(source,'setflags'); linked = findop(source,'link'); changed = findop(source,'load',2)
   do i = 1 to source.records()
     item = source.record(i)
     if item.kind() = 'procedure' then iterate
@@ -144,7 +143,7 @@ conversion: procedure = .int
         other = draft.ref(item.id(),2)
         ignored = draft.event(item.id(),'transport',subject,floating,'reference',other)
       end
-      when 'settp' then ignored = draft.event(item.id(),'flagwrite',subject,flag,'literal',0,.lltarget..operand.integer(1))
+      when 'setflags' then ignored = draft.event(item.id(),'flagwrite',subject,flag,'literal',0,.lltarget..operand.integer(1))
       when 'link' then do
         other = draft.ref(item.id(),2); ignored = draft.event(item.id(),'link',subject,0,'reference',other)
       end
@@ -259,14 +258,12 @@ delivery: procedure = .int
   old = .lltargetflow..valuefact; copy = .lltargetflow..callbackfact; target = .lltargetflow..storagefact; alias = .lltargetflow..storagefact
   text = 'main() .locals=5' || nl || 'null r1' || nl || 'load r1,"old"' || nl || 'null r2' || nl || 'load r2,"alias"' || nl || 'getnumdgts r4' || nl
   if mode = 4 then text = text || 'brt second,r4' || nl
-  text = text || 'sigbrv caught,r1,"ERROR"' || nl || 'installed:' || nl
-  if mode = 1 | mode = 2 then text = text || 'link r3,r1' || nl || 'link r1,r2' || nl
+  text = text || 'sigcatch caught,r1,"ERROR"' || nl || 'installed:' || nl
+  if mode = 1 then text = text || 'link r3,r1' || nl || 'link r1,r2' || nl
   if mode = 3 then text = text || 'brt caught,r4' || nl
-  if mode = 2 then text = text || 'outer.begin:' || nl || '.inlineregion 11,0' || nl || '.inlinerange outer.begin,outer.end,11' || nl || 'getnumdgts r0' || nl || 'inner.begin:' || nl || '.inlineregion 12,11' || nl || '.inlinerange inner.begin,inner.end,12' || nl || '.inlineexit 12,inner.begin,inner.end,0,"swap",r1,r4' || nl || '.inlineexit 11,outer.begin,outer.end,0,"unlink",r1' || nl
   text = text || 'signal "ERROR"' || nl
-  if mode = 2 then text = text || 'inner.end:' || nl || 'getnumdgts r0' || nl || 'outer.end:' || nl
   text = text || 'ret 0' || nl
-  if mode = 4 then text = text || 'second:' || nl || 'sigbrv caught,r2,"ERROR"' || nl || 'signal "ERROR"' || nl || 'ret 0' || nl
+  if mode = 4 then text = text || 'second:' || nl || 'sigcatch caught,r2,"ERROR"' || nl || 'signal "ERROR"' || nl || 'ret 0' || nl
   text = text || 'caught:' || nl || 'getnumdgts r0' || nl || 'ret 0' || nl
   parsed = reader.parse(text as .binary,'delivery.rxas','fixture:delivery.' || mode)
   failures = failures + check(parsed.status() = 0,'bound delivery source parses ' || mode)
@@ -275,7 +272,7 @@ delivery: procedure = .int
   cfg = .lltargetcfg..graph(reference source,reference profile,10000000); flow = .lltargetflow..analysis(reference source,reference profile,reference cfg,10000000)
   failures = failures + check(flow.status() = 'ok','bound delivery uses shared edge state ' || mode)
   if flow.status() <> 'ok' then do; say flow.message(); return failures; end
-  installed = findop(source,'sigbrv'); item = source.at(installed); initmask = catalog.deliveryinitializedflag(item.opcode())
+  installed = findop(source,'sigcatch'); item = source.at(installed); initmask = catalog.deliveryinitializedflag(item.opcode())
   do i = 1 to profile.domains()
     domain = profile.domain(i)
     if domain.kind() = 'component' then do
@@ -304,7 +301,7 @@ delivery: procedure = .int
   end
   do i = 1 to cfg.coldentries()
     installation = source.at(cfg.coldinstaller(i))
-    if installation.mnemonic() <> 'sigbrv' then iterate
+    if installation.mnemonic() <> 'sigcatch' then iterate
     delivered = delivered + 1; selected = installation.operand(2); incoming = cfg.coldentry(i); incomingitem = source.at(incoming)
     failures = failures + check(installation.procedureid() = incomingitem.procedureid() & selected.kind() = 'R','cold entry retains the authored owning installation and saved slot ' || mode)
     shell = flow.componentat(incoming,selected.bank(),selected.index(),typeid); literal = shell.literal()
@@ -315,7 +312,7 @@ delivery: procedure = .int
       failures = failures + check(shell.known() & literal.kind() = 'S' & literal.text() = 'rxfnsb.runtime_signal' & layout.known() & count.index() = 6 & init.known() & flag.index() = 0,'delivered shell has exact initialized type and layout independently of binding precision ' || mode)
       failures = failures + check(contents.availability() = 'defined' & contents.dirty() = 0 & contents.entrydependent() = 0 & contents.known() = 0,'delivery defines unknown contents and kills old entry origins ' || mode)
     end
-    if mode = 1 | mode = 2 then do
+    if mode = 1 then do
       old = flow.componentat(incoming,'r',3,typeid)
       failures = failures + check(old.known() = 0,'unknown interrupted binding never writes a manufactured installation-time physical base ' || mode)
     end
@@ -334,7 +331,7 @@ deliverycoverage: procedure = .int
   failures = 0; nl = '0a'x; reader = .rrxasinput..reader()
   text = 'main() .locals=2' || nl || 'call leaf()' || nl
   if incallee then text = text || 'call wrapper()' || nl || 'call leaf()' || nl || 'ret 0' || nl || 'wrapper() .locals=2' || nl
-  text = text || 'sigbrv caught,r1,"ERROR"' || nl || 'signal "ERROR"' || nl || 'ret 0' || nl || 'caught:' || nl
+  text = text || 'sigcatch caught,r1,"ERROR"' || nl || 'signal "ERROR"' || nl || 'ret 0' || nl || 'caught:' || nl
   if incallee = 0 then text = text || 'call leaf()' || nl
   text = text || 'ret 0' || nl || 'leaf() .locals=0' || nl || 'ret 0' || nl
   parsed = reader.parse(text as .binary,'delivery-coverage.rxas','fixture:delivery-coverage')
@@ -354,40 +351,7 @@ deliverycoverage: procedure = .int
   failures = failures + check(flow.complete(root,'entry-normalization') & flow.unknownreason(root,'entry-normalization') = '','transparent delivery adds no fabricated entry-normalization gap ' || incallee)
   return failures
 
-cold: procedure = .int
-  i = .int; item = .lltarget..record
-  failures = 0; nl = '0a'x; reader = .rrxasinput..reader()
-  text = 'main() .locals=3' || nl || 'getnumdgts r0' || nl || 'sigbr caught,"ERROR"' || nl || 'begin:' || nl || '.inlineregion 1,0' || nl || '.inlinerange begin,done,1' || nl || 'setnumdgts 5' || nl || 'saved:' || nl || '.inlineexit 1,saved,done,0,"digits",r0' || nl || '.inlineexit 1,saved,done,1,"endlife",r1' || nl || '.inlineexit 1,saved,done,2,"unlink",r2' || nl || 'signal "ERROR"' || nl || 'done:' || nl || 'ret 0' || nl || 'caught:' || nl || 'ret 1' || nl
-  parsed = reader.parse(text as .binary,'cold.rxas','fixture:generic-cold')
-  failures = failures + check(parsed.status() = 0,'ordinary executable-region source parses')
-  if parsed.status() <> 0 then do; say parsed.error(); return failures; end
-  source = parsed.result(); profile = .lltargettransfer..profile(reference source)
-  cfg = .lltargetcfg..graph(reference source,reference profile,10000000)
-  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg,10000000)
-  failures = failures + check(flow.status() = 'ok','cold numeric/reference/binding flow completes')
-  if flow.status() <> 'ok' then do; say flow.message(); return failures; end
-  rows = 0
-  do i = 1 to source.records()
-    item = source.record(i)
-    if item.kind() <> '.inlineexit' then iterate
-    rows = rows + 1
-    failures = failures + check(flow.coldactionused(item.id()) <> 0,'a retained local handler cannot authorize omission of an executable cold duty')
-  end
-  failures = failures + check(cfg.coldentries() = 1 & source.regions() = 1 & rows = 3,'one retained handler owns the authored numeric/reference/binding cold metadata')
-  affected = .string[]; affected[1] = 'main'
-  changed = lltargetcleanup..cleanup(reference source,affected)
-  failures = failures + check(changed.status() = 'keep' | changed.status() = 'changed','shared L cleanup admits the cold metadata consumer: ' || changed.message())
-  if changed.status() = 'keep' | changed.status() = 'changed' then do
-    result = changed.result(); rows = 0
-    do i = 1 to result.records()
-      item = result.record(i)
-      if item.kind() = '.inlineexit' then rows = rows + 1
-    end
-    failures = failures + check(result.regions() = 1 & rows = 3,'shared L pruning retains all three executable cold duties')
-  end
-  return failures
-
 main: procedure = .int
-  failures = policy() + constructedpolicy() + constructedpolicy(1) + policybounds() + conversion() + conversion(1) + floatconversion() + sourcehooks() + sourcehooks(1) + delivery() + delivery(1) + delivery(2) + delivery(3) + delivery(4) + deliverycoverage() + deliverycoverage(1) + cold()
+  failures = policy() + constructedpolicy() + constructedpolicy(1) + policybounds() + conversion() + conversion(1) + floatconversion() + sourcehooks() + sourcehooks(1) + delivery() + delivery(1) + delivery(3) + delivery(4) + deliverycoverage() + deliverycoverage(1)
   say 'TARGET_GENERIC_FLOW|failures=' || failures
   return failures

@@ -89,23 +89,14 @@ stream: class
   _inputlocals = .int[]
   _minlocals = .int[]
   _maxlocals = .int[]
-  _minowned = .int[]
   _growth = .int[]
   _framefixed = .int[]
-  _owned = .int[]
-  _entry = .int[]
-  _entrycommon = .int[]
   _leader = .int[]
   _entries = .int[]
   _procordinal = .int[]
   _proctotal = .int[]
   _labels = .int[]
   _labelknown = .int[]
-  _labelobserved = .int[]
-  _anchorindex = .int[]
-  _anchorrow = .int[]
-  _anchorbegin = .int[]
-  _anchorend = .int[]
   _tablefirst = .int[]
   _tablecount = .int[]
   _tablecomplete = .int[]
@@ -161,8 +152,8 @@ stream: class
     extent = count * 64; assembler bresize _corefacts,extent
     _descriptors[count] = ''; _signatures[count] = ''
     count = source.records()
-    if spend(count * 3,count * 24) = 0 then return 0
-    do i = 1 to count; _labels[i] = 0; _labelknown[i] = 0; _labelobserved[i] = 0; end
+    if spend(count * 2,count * 16) = 0 then return 0
+    do i = 1 to count; _labels[i] = 0; _labelknown[i] = 0; end
     return 1
   live: method = .int
     if _ready = 0 | <refvalid>(_source) = 0 then return 0
@@ -283,12 +274,6 @@ stream: class
       when kind == '.meta' then code = 7
       when kind == '.srcstep' then code = 8
       when kind == '.traceevent' then code = 9
-      when kind == '.inlineframe' then code = 10
-      when kind == '.inlinemap' then code = 11
-      when kind == '.inlineregion' then code = 12
-      when kind == '.inlinerange' then code = 13
-      when kind == '.inlineexit' then code = 14
-      when kind == '.inlinedprivate' then code = 15
       when kind == '.jtable' then code = 16
       when kind == '.jcase' then code = 17
       when kind == 'globals' then code = 18
@@ -331,7 +316,7 @@ stream: class
     <at..i64>(at + 48) _rows = _last
     if _last > 0 then <at..i64>((_last - 1) * 64 + 40) _rows = _rowcount
     else _first = _rowcount
-    _last = _rowcount; _overhead[_rowcount] = 0; _anchorindex[_rowcount] = 0
+    _last = _rowcount; _overhead[_rowcount] = 0
     do i = 1 to count
       slot = _fieldcount * 24; _fieldcount = _fieldcount + 1
       fieldkind = substr(signature,i,1)
@@ -355,18 +340,16 @@ stream: class
       slot = values[1]
       if slot < 1 then return fail('invalid','LL_RXAS_MACHINE: label identity')
       if spend(1,16) = 0 then return 0
-      _labels[slot] = _rowcount; _labelknown[slot] = 1; _labelobserved[slot] = 0
+      _labels[slot] = _rowcount; _labelknown[slot] = 1
     end
     return _rowcount
   procedure: method = .int
-    arg id = .int, header = .int, locals = .int, owned = .int, entry = .int
-    if _sealed | id < 1 | header < 1 | header > _rowcount | owned < 0 | owned > imax(0,locals) then return fail('invalid','LL_RXAS_MACHINE: procedure declaration')
-    if spend(14,112) = 0 then return 0
-    _headers[id] = header; _locals[id] = locals; _owned[id] = owned; _entry[id] = entry; _leader[id] = id; _procordinal[id] = 0; _proctotal[id] = 0
+    arg id = .int, header = .int, locals = .int
+    if _sealed | id < 1 | header < 1 | header > _rowcount | locals < -1 then return fail('invalid','LL_RXAS_MACHINE: procedure declaration')
+    if spend(10,80) = 0 then return 0
+    _headers[id] = header; _locals[id] = locals; _leader[id] = id; _procordinal[id] = 0; _proctotal[id] = 0
     _inputlocals[id] = locals; _minlocals[id] = locals; _maxlocals[id] = locals; _framefixed[id] = 0
-    _minowned[id] = owned
     _growth[id] = 0
-    _entrycommon[id] = entry
     _procedures = imax(_procedures,id)
     return 1
   pool: method = .int
@@ -393,13 +376,6 @@ stream: class
       _tablelabels[_tablelabels[0] + 1] = labels[i]
     end
     return 1
-  anchor: method = .int
-    arg row = .int, begin = .int, finish = .int
-    if _sealed | row < 1 | row > _rowcount | begin < 1 | finish < 1 then return fail('invalid','LL_RXAS_MACHINE: metadata anchor coordinates')
-    if _anchorindex[row] <> 0 then return fail('invalid','LL_RXAS_MACHINE: duplicate metadata anchor')
-    if spend(1,24) = 0 then return 0
-    id = _anchorrow[0] + 1; _anchorrow[id] = row; _anchorbegin[id] = begin; _anchorend[id] = finish; _anchorindex[row] = id
-    return 1
   seal: method = .int
     row = .int; pc = 0; priorpc = -1; leader = 0; id = .int; group = .int; i = .int
     if _sealed | valid() = 0 then return fail('invalid','LL_RXAS_MACHINE: seal outside construction')
@@ -414,26 +390,15 @@ stream: class
       if kind(row) = 'instruction' then pc = pc + 1
       id = procedureid(row)
       if id > 0 then do
-        /* Native H01 never extends a declared provider-private frame, even
-         * when its current borrowed suffix happens to be empty. */
-        if kind(row) = '.inlinedprivate' then _framefixed[id] = 1
         group = _leader[id]; _procordinal[group] = _procordinal[group] + 1; _proctotal[group] = _proctotal[group] + 1
         <at..u32>((row - 1) * 64 + 60) _rows = _procordinal[group]
       end
       row = nextrow(row)
     end
-    if spend(_anchorrow[0]) = 0 then return 0
-    owner_ref = reference self; owner = dereference owner_ref
-    do i = 1 to _anchorrow[0]
-      if owner.labelrow(_anchorbegin[i]) = 0 | owner.labelrow(_anchorend[i]) = 0 then return fail('invalid','LL_RXAS_MACHINE: unresolved metadata anchor')
-      _labelobserved[_anchorbegin[i]] = 1; _labelobserved[_anchorend[i]] = 1
-    end
     do i = 1 to _procedures
       group = _leader[i]
       if _inputlocals[i] < 0 then iterate
       _minlocals[group] = imin(_minlocals[group],_inputlocals[i]); _maxlocals[group] = imax(_maxlocals[group],_inputlocals[i])
-      _minowned[group] = imin(_minowned[group],_owned[i])
-      if _entry[i] = 0 then _entrycommon[group] = 0
     end
     _sealed = 1; _status = 'ok'
     return 1
@@ -460,17 +425,6 @@ stream: class
     data_ref = reference _rows; data = dereference data_ref
     flags = <at..u32>((row - 1) * 64 + 56) data
     return (flags <and> 1) = 0
-  protected: method = .int
-    arg row = .int
-    if row < 1 | row > _rowcount then return 1
-    data_ref = reference _rows; data = dereference data_ref
-    flags = <at..u32>((row - 1) * 64 + 56) data
-    return (flags <and> 2) <> 0
-  protect: method = .void
-    arg row = .int
-    flags = <at..u32>((row - 1) * 64 + 56) _rows
-    <at..u32>((row - 1) * 64 + 56) _rows = flags <or> 2
-    return
   proctotal: method = .int
     arg procedureid = .int
     if procedureid < 1 | procedureid > _procedures then return 0
@@ -495,12 +449,6 @@ stream: class
       when 7 then return '.meta'
       when 8 then return '.srcstep'
       when 9 then return '.traceevent'
-      when 10 then return '.inlineframe'
-      when 11 then return '.inlinemap'
-      when 12 then return '.inlineregion'
-      when 13 then return '.inlinerange'
-      when 14 then return '.inlineexit'
-      when 15 then return '.inlinedprivate'
       when 16 then return '.jtable'
       when 17 then return '.jcase'
       when 18 then return 'globals'
@@ -649,7 +597,7 @@ stream: class
     arg procedureid = .int
     if procedureid < 1 | procedureid > _procedures then return 0
     leader = _leader[procedureid]
-    return _minowned[leader] + _growth[leader]
+    return _minlocals[leader] + _growth[leader]
   /** First fresh R owned by every alias after a common-delta extension.
    * Original frame differences stay intact; A/G rebasing uses that delta. */
   freshlocal: method = .int
@@ -669,14 +617,6 @@ stream: class
     if procedureid < 1 | procedureid > _procedures then return fail('invalid','LL_RXAS_MACHINE: frame pin outside declarations')
     _framefixed[procedureid] = 1
     return 1
-  procowned: method = .int
-    arg procedureid = .int
-    if procedureid < 1 | procedureid > _procedures then return 0
-    return _owned[procedureid]
-  entrykind: method = .int
-    arg procedureid = .int
-    if procedureid < 1 | procedureid > _procedures then return 0
-    return _entrycommon[_leader[procedureid]]
   labelrow: method = .int
     arg id = .int
     if id < 1 | id > _labels[0] then return 0
@@ -686,7 +626,7 @@ stream: class
   newlabel: method = .int
     if _sealed = 0 | valid() = 0 then return 0
     if spend(1,16) = 0 then return 0
-    id = _labels[0] + 1; _labels[id] = 0; _labelknown[id] = 1; _labelobserved[id] = 0
+    id = _labels[0] + 1; _labels[id] = 0; _labelknown[id] = 1
     return id
   knownlabel: method = .int
     arg id = .int
@@ -699,24 +639,10 @@ stream: class
     if _sealed = 0 | valid() = 0 then return fail('invalid','LL_RXAS_MACHINE: label redirect owner')
     owner_ref = reference self; owner = dereference owner_ref
     if owner.knownlabel(label) = 0 | owner.knownlabel(target) = 0 then return fail('invalid','LL_RXAS_MACHINE: label redirect')
-    if owner.observedlabel(label) | _labels[label] = _labels[target] then return 0
+    if _labels[label] = _labels[target] then return 0
     if spend(1) = 0 then return 0
     _labels[label] = _labels[target]; _changes = _changes + 1; _revision = _revision + 1
     return 1
-  observedlabel: method = .int
-    arg id = .int
-    if id < 1 | id > _labelobserved[0] then return 1
-    return _labelobserved[id]
-  anchorbegin: method = .int
-    arg row = .int
-    if row < 1 | row > _rowcount then return 0
-    id = _anchorindex[row]; if id = 0 then return 0
-    return _anchorbegin[id]
-  anchorend: method = .int
-    arg row = .int
-    if row < 1 | row > _rowcount then return 0
-    id = _anchorindex[row]; if id = 0 then return 0
-    return _anchorend[id]
   tabletargets: method = .int
     arg id = .int
     if id < 1 | id > _tablecount[0] then return 0
@@ -898,7 +824,7 @@ stream: class
     else _last = id
     if prior > 0 then <at..i64>((prior - 1) * 64 + 40) _rows = id
     else _first = id
-    _overhead[id] = 0; _anchorindex[id] = 0
+    _overhead[id] = 0
     call applyreplace(id,opcode,signature,banks,values)
     return id
   applylabelinsert: method = .int
@@ -968,7 +894,7 @@ stream: class
     if delta > 0 & delta <= _maxlocals[leader] - _minlocals[leader] then return 0
     do i = 1 to _procedures
       if _leader[i] <> leader then iterate
-      if _owned[i] <> _locals[i] | _framefixed[i] then return 0
+      if _framefixed[i] then return 0
       if delta > 2147483647 - _locals[i] then return 0
     end
     return 1
@@ -979,7 +905,7 @@ stream: class
     leader = _leader[procedureid]; delta = extent - _locals[procedureid]
     do i = 1 to _procedures
       if _leader[i] <> leader then iterate
-      _locals[i] = _locals[i] + delta; _owned[i] = _owned[i] + delta
+      _locals[i] = _locals[i] + delta
     end
     _growth[leader] = _growth[leader] + delta
     _changes = _changes + 1
@@ -1303,7 +1229,6 @@ epoch: class
   _record = .int[]
   _block = .int[]
   _leaders = .int[]
-  _parents = .int[]
   _ir = .llir..module
   _profile = .llirgraph..edgeprofile
   _index = .llirgraph..index
@@ -1359,7 +1284,7 @@ epoch: class
       end
       if source.alive(row) & id > 0 & source.leader(id) = source.leader(_procedure) then do
         i = _rows[0] + 1; _rows[i] = row; _block[i] = 0; _operation[i] = 0; _leaders[i] = 0
-        if source.kind(row) <> '.inlinedprivate' then do j = 1 to source.arity(row)
+        do j = 1 to source.arity(row)
           if source.fieldtype(row,j) <> 'R' then iterate
           if admitregister(source.bank(row,j),source.value(row,j)) = 0 then return 0
         end
@@ -1383,7 +1308,6 @@ epoch: class
       row = source.nextrow(row)
     end
     _ready = 1
-    if protect() = 0 then return 0
     if topology then return buildgraph()
     return 1
   valid: method = .int
@@ -1454,10 +1378,6 @@ epoch: class
     arg block = .int
     if block < 1 | block > _blocks[0] then return 0
     return _lastinstruction[block]
-  protected: method = .int
-    arg row = .int
-    source = dereference _stream
-    return source.protected(row)
   admitregister: method = .int
     arg bank = .int, index = .int
     source = dereference _stream
@@ -1469,103 +1389,6 @@ epoch: class
     if source.spend(length(key) + 1,length(key) + 32) = 0 then return 0
     call _registerkeys.set(key,'1'); _registers = _registers + 1
     return 1
-  root: method = .int
-    arg value = .int
-    source = dereference _stream; first = value; next = .int
-    do while _parents[value] <> value
-      if source.spend(1) = 0 then return 0
-      value = _parents[value]
-    end
-    do while _parents[first] <> first
-      next = _parents[first]; _parents[first] = value; first = next
-    end
-    return value
-  join: method = .int
-    arg first = .int, second = .int
-    first = root(first); second = root(second)
-    if first = 0 | second = 0 then return 0
-    _parents[first] = second
-    return 1
-  /** Native private-root transport and LP1 cold rows are structural barriers,
-   * not permission to invent a whole-frame point solve. */
-  protect: method = .int
-    rowkind = .string; fieldbank = .string; actualbank = .int; expectedbank = .int
-    i = .int; j = .int; k = .int; row = .int; op = .int; first = .int; last = .int; sourceid = .int
-    locals = .int; owned = .int; binding = .int; external = .int; selected = .int
-    source = dereference _stream; locals = source.proclocals(_procedure); owned = source.procowned(_procedure)
-    if owned < locals then do
-      if source.spend((locals + 1) * 2,(locals + 1) * 8) = 0 then return 0
-      do i = 1 to locals + 1; _parents[i] = i; end
-      do i = owned to locals - 1
-        if join(i + 1,locals + 1) = 0 then return 0
-      end
-      do i = 1 to _rows[0]
-        row = _rows[i]; if source.kind(row) <> 'instruction' then iterate
-        op = source.opcode(row); binding = source.corefact(op,9)
-        if source.corefact(op,10) > 0 then do
-          do j = 1 to locals; if join(j,locals + 1) = 0 then return 0; end
-        end
-        if binding = 0 | binding = 2 | binding = 6 then iterate
-        external = binding <> 1 & binding <> 3; selected = 0
-        if source.spend(source.arity(row)) = 0 then return 0
-        do j = 1 to source.arity(row)
-          if source.fieldtype(row,j) <> 'R' then iterate
-          if source.bank(row,j) <> 0 then do; external = 1; iterate; end
-          k = source.value(row,j) + 1
-          if k > locals then iterate
-          if selected = 0 then selected = k
-          else do; if join(selected,k) = 0 then return 0; end
-        end
-        if selected > 0 & external then do; if join(selected,locals + 1) = 0 then return 0; end
-        binding = source.corefact(op,2)
-        if binding = 1 | binding = 2 then do
-          do j = 1 to locals; if join(j,locals + 1) = 0 then return 0; end
-        end
-      end
-      external = root(locals + 1)
-      do i = 1 to _rows[0]
-        row = _rows[i]; if source.kind(row) <> 'instruction' then iterate
-        do j = 1 to source.arity(row)
-          if source.fieldtype(row,j) <> 'R' | source.bank(row,j) <> 0 then iterate
-          k = source.value(row,j) + 1
-          if k <= locals then do; if root(k) = external then call source.protect(row); end
-        end
-      end
-    end
-    physical_ref = source.source(); physical = dereference physical_ref
-    item = .rrxasrecords..record; field = .rrxasrecords..operand
-    do i = 1 to _rows[0]
-      row = _rows[i]
-      rowkind = source.kind(row)
-      if (rowkind \== '.inlinerange' & rowkind \== '.inlineexit') then iterate
-      first = ordinal(source.labelrow(source.anchorbegin(row))); last = ordinal(source.labelrow(source.anchorend(row)))
-      if first < 1 | last <= first then return source.fail('invalid','LL_RXAS_MACHINE: cold range outside procedure')
-      if source.spend(last - first) = 0 then return 0
-      do j = first to last - 1
-        if source.kind(_rows[j]) = 'instruction' then call source.protect(_rows[j])
-      end
-      if source.kind(row) <> '.inlineexit' then iterate
-      item = physical.record(source.original(row))
-      do j = 6 to item.operands()
-        field = item.operand(j); if field.kind() <> 'R' then iterate
-        if source.spend(_rows[0] * 11) = 0 then return 0
-        do k = 1 to _rows[0]
-          sourceid = _rows[k]; if source.kind(sourceid) <> 'instruction' then iterate
-          do selected = 1 to source.arity(sourceid)
-            if source.fieldtype(sourceid,selected) <> 'R' then iterate
-            actualbank = source.bank(sourceid,selected); fieldbank = field.bank()
-            select
-              when fieldbank == 'r' then expectedbank = 0
-              when fieldbank == 'g' then expectedbank = 1
-              when fieldbank == 'a' then expectedbank = 2
-              otherwise expectedbank = -1
-            end
-            if actualbank = expectedbank & source.value(sourceid,selected) = field.index() then call source.protect(sourceid)
-          end
-        end
-      end
-    end
-    return source.status() = 'ok'
   targetordinal: method = .int
     arg label = .int
     source = dereference _stream
@@ -1626,16 +1449,7 @@ epoch: class
     do i = 1 to n
       row = _rows[i]
       rowkind = source.kind(row)
-      if (rowkind == 'label' | rowkind == '.inlineframe' | rowkind == '.inlinemap' | rowkind == '.inlineregion' | rowkind == '.inlinerange' | rowkind == '.inlineexit') then _leaders[i] = 1
-      target = source.anchorbegin(row)
-      if target > 0 then do
-        target = targetordinal(target)
-        if target = 0 then return source.fail('invalid','LL_RXAS_MACHINE: metadata begin outside epoch')
-        _leaders[target] = 1
-        target = targetordinal(source.anchorend(row))
-        if target = 0 then return source.fail('invalid','LL_RXAS_MACHINE: metadata end outside epoch')
-        _leaders[target] = 1
-      end
+      if rowkind == 'label' then _leaders[i] = 1
       if source.kind(row) <> 'instruction' then iterate
       op = source.opcode(row); mask = source.corefact(op,14)
       do j = 1 to source.arity(row)

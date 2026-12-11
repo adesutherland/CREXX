@@ -36,7 +36,7 @@ joins: procedure = .int
   call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('join') as .object; fields[2] = body.reg('r',3) as .object
   ignored = body.emit('brf',fields,at)
   call objectarraydrop fields; fields[1] = body.reg('r',0) as .object; fields[2] = body.reg('r',1) as .object
-  ignored = body.emit('swap',fields,at)
+  ignored = body.emit('link',fields,at)
   joined = label(body,'join',at)
   ignored = one(body,'ret',.lltarget..operand.integer(0),at)
   target = draft.finish(); root = target.procedureid('main')
@@ -52,12 +52,12 @@ joins: procedure = .int
   failures = failures + check(flow.status() = 'ok','incompatible join remains a valid analysis')
   if flow.status() = 'ok' then do
     binding = flow.storageat(joined,'r',0)
-    failures = failures + check(binding.active() = 0 & binding.slotidentity() = 0,'join of different storage/slot permutations stays unknown despite equal payloads')
+    failures = failures + check(binding.active() = 0,'join of different active storage stays unknown despite equal payloads')
   end
   else say flow.reason()
   return failures
 
-/** The ordered ISETUNLINK recipe writes the integer before restoring its
+/** The ordinary ICOPY writes the integer before restoring its
  * binding. A later UNLINK cannot resurrect the earlier integer. */
 orderedbinding: procedure = .int
   i = .int; failures = 0; fields = .object[]
@@ -67,7 +67,7 @@ orderedbinding: procedure = .int
   ignored = load(body,0,.lltarget..operand.integer(17),at)
   ignored = load(body,1,.lltarget..operand.integer(99),at)
   fields[1] = body.reg('r',0) as .object; fields[2] = body.reg('r',1) as .object
-  compound = body.emit('isetunlink',fields,at)
+  compound = body.emit('icopy',fields,at)
   restored = one(body,'unlink',body.reg('r',0),at)
   ignored = one(body,'ret',.lltarget..operand.integer(0),at)
   target = draft.finish(); root = target.procedureid('main')
@@ -80,7 +80,7 @@ orderedbinding: procedure = .int
   if cfg.status() <> 'ok' then do; say cfg.message(); return failures; end
   failures = failures + check(cfg.matches(reference target,reference profile),'binding CFG retains its exact source/profile owners')
   flow = .lltargetflow..analysis(reference target,reference profile,reference cfg,10000000)
-  failures = failures + check(flow.status() = 'ok','ordered compound binding retains usable flow')
+  failures = failures + check(flow.status() = 'ok','ordered binding retains usable flow')
   if flow.status() <> 'ok' then do; say flow.reason(); return failures; end
   instruction = profile.instruction(compound); unknown = 0
   do i = 1 to instruction.actions()
@@ -88,7 +88,7 @@ orderedbinding: procedure = .int
     if action.kind() = 'unknown' then unknown = 1
   end
   failures = failures + check(unknown = 0,'ordered binding recipe has no generic unknown transfer')
-  failures = failures + check(instruction.complete('components') & instruction.complete('values') & instruction.complete('ownership') & instruction.complete('bindings') & instruction.complete('order'),'ordered compound recipe has complete affected fact families')
+  failures = failures + check(instruction.complete('components') & instruction.complete('values') & instruction.complete('ownership') & instruction.complete('bindings') & instruction.complete('order'),'integer copy has complete affected fact families')
   integer = 0
   do i = 1 to profile.domains()
     domain = profile.domain(i)
@@ -115,13 +115,13 @@ stringresult: procedure = .int
   binarydefinition = load(body,1,.lltarget..operand.literal('B','0x00FF' as .binary),at)
   if referencevalue then do
     fields[1] = body.reg('r',1) as .object; fields[2] = body.reg('r',0) as .object
-    ignored = body.emit('mkref',fields,at)
+    ignored = body.emit('refmake',fields,at)
   end
   call objectarraydrop fields; fields[1] = body.reg('r',1) as .object; fields[2] = .lltarget..operand.integer(256) as .object
-  ignored = body.emit('settp',fields,at)
+  ignored = body.emit('setflags',fields,at)
   call objectarraydrop fields; fields[1] = body.reg('r',0) as .object; fields[2] = body.reg('r',1) as .object
   fields[3] = .lltarget..operand.integer(256) as .object
-  ignored = body.emit('getandtp',fields,at)
+  ignored = body.emit('getflags',fields,at)
   call objectarraydrop fields; fields[1] = body.reg('r',1) as .object; fields[2] = .lltarget..operand.procedure('leaf') as .object
   fields[3] = body.reg('r',0) as .object
   entry = body.emit('call1',fields,at)

@@ -2,7 +2,7 @@
  * Keep the ordinary call/return entries and all table cases/misses. Source
  * values derive 11,12,19,21,22,29,31,32,39, not captured compiler output. */
 .globals=0
-main() .locals=2 .entry=program-default
+main() .locals=2
 main_queries:
   load r1,"A"
   call1 r0,tableexact(),r1

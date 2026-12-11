@@ -2,7 +2,7 @@
  * side-components, linked destinations and a real handler entry are observable.
  * Nonidentity overflow must preserve the old integer and string destination. */
 .globals=1
-main() .locals=2 .entry=program-default
+main() .locals=2
   load g0,"retained"
   load r1,-9223372036854775808
   call1 r0,identity_product(),r1
@@ -31,6 +31,7 @@ main() .locals=2 .entry=program-default
   say g0
   itos r0
   say r0
+  load r1,-9223372036854775808
   call1 r0,retained_overflow(),r1
   say g0
   itos r0
@@ -66,7 +67,7 @@ retained_overflow() .locals=0
   load g0,41
   load g0,"retained"
   sigbr overflow_caught,"OVERFLOW_UNDERFLOW"
-  iadd g0,a1,1
+  idiv g0,a1,-1
   ret 0
 overflow_caught:
   ret g0

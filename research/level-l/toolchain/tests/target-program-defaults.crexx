@@ -16,7 +16,7 @@ main: procedure = .int
   expected = 'KILL FAILURE ERROR OVERFLOW_UNDERFLOW DIVISION_BY_ZERO CONVERSION_ERROR INVALID_ARGUMENTS OUT_OF_RANGE UNICODE_ERROR UNKNOWN_INSTRUCTION FUNCTION_NOT_FOUND NOT_IMPLEMENTED INVALID_SIGNAL_CODE REFERENCE_INVALID NOTREADY OBJECT_NOT_INITIALIZED RXBIN_CORRUPTION CANCEL QUIT TERM POSIX_INT POSIX_HUP POSIX_USR1 POSIX_USR2 POSIX_CHLD CHANNEL_ERROR TASK_FAILURE CLASSIC_SYNTAX CLASSIC_CONDITION OTHER BREAKPOINT'
   failures = failures + check(catalog.programdefaultcontract() == 'program-default.v1','versioned VM entry-default contract')
   failures = failures + check(signals == expected & words(signals) = 31,'all valid canonical names remain in native signal-code order')
-  ignored = 'OVERFLOW_UNDERFLOW INVALID_SIGNAL_CODE POSIX_HUP POSIX_USR1 POSIX_USR2 POSIX_CHLD BREAKPOINT'
+  ignored = 'INVALID_SIGNAL_CODE POSIX_HUP POSIX_USR1 POSIX_USR2 POSIX_CHLD BREAKPOINT'
   do i = 1 to words(expected)
     name = word(expected,i); response = 'HALT'
     if name = 'CANCEL' then response = 'SILENT_HALT'

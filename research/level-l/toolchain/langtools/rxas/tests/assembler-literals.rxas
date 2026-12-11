@@ -28,6 +28,4 @@ literals() .locals=3
   blen r1,bytes
   blen r1,empty
   load r2,text
-  /* This qualified procedure identity is encoded, not executed or linked. */
-  call @1::0()
   ret

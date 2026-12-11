@@ -73,7 +73,7 @@ if(TARGET rrxas_self_assemble AND TARGET llcompiler_llrxc-g_opt)
         performance_rrxas_selfbuild_runner rrxas_self_assemble
         rrxas_bytecode rrxasopt_bytecode llcompiler_llrxc-g_opt
         rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_target rxfnsl_target_io
-        rxfnsl_rxas_assemble llrxastext llfileoutput library llrxbin_codec
+        rxfnsl_rxas_assemble llrxastext llfileoutput library
         rxas rxlink rxbvm)
 endif()
 if(TARGET rxbvm)

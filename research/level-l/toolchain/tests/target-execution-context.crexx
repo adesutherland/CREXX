@@ -53,6 +53,7 @@ binding: procedure = .int
     if source.valid() = 0 then return check(0,'accepted binding ' || target || ': ' || source.error())
     return check(source.procedureid('Local') > 1 & source.procedureid('External') = 0,'lookup API retains local-only identity: ' || target)
   end
+  if left(target,1) == '@' then return check(source.error() == 'LL_TARGET_NAME: unsupported identifier spelling','retired image-qualified procedure is refused')
   return check(source.status() == 'invalid' & source.error() == ('LL_TARGET_BINDING: unresolved procedure ' || target),'missing exact internal spelling ' || target || ': ' || source.error())
 
 main: procedure = .int
@@ -96,7 +97,7 @@ main: procedure = .int
   failures = failures + check(limited.status() = 'limit','tiny witness allowance cannot publish partial membership')
   source = sample(1)
   failures = failures + check(profile.valid() = 0,'replacing the exact source invalidates its bound execution witness')
-  failures = failures + binding('External',1) + binding('Local',1) + binding('@1::2',1)
+  failures = failures + binding('External',1) + binding('Local',1) + binding('@1::2',0)
   failures = failures + binding('external',0) + binding('provider.exported',0)
   say 'TARGET_EXECUTION_CONTEXT|failures=' || failures
   return failures

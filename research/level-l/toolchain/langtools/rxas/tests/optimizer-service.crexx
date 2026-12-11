@@ -18,7 +18,7 @@ import llrxas
 main: procedure = .int expose checks failures
   checks = 0; failures = 0; nl = '0a'x
   engine = .rrxasopt..service()
-  source = 'main() .locals=1 .entry=program-default' || nl
+  source = 'main() .locals=1' || nl
   source = source || 'load r0,42' || nl || 'beq good,r0,42' || nl || 'say "BAD"' || nl || 'ret 1' || nl
   source = source || 'good:' || nl || 'say "42"' || nl || 'ret 0' || nl
   first = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer')
@@ -168,7 +168,7 @@ tablesource: procedure = .string
   algorithms = .string[]; algorithms[1] = 'openhash'; algorithms[2] = 'acph'; algorithms[3] = 'linear'
   firstkeys = .string[]; firstkeys[1] = '"A"'; firstkeys[2] = '"A   "'; firstkeys[3] = '-7'
   secondkeys = .string[]; secondkeys[1] = '"A "'; secondkeys[2] = '"B"'; secondkeys[3] = '42'
-  source = '.globals=0' || nl || 'main() .locals=1 .entry=program-default' || nl
+  source = '.globals=0' || nl || 'main() .locals=1' || nl
   source = source || 'load r0,99' || nl || 'br main_done' || nl || 'main_done:' || nl || 'ret 0' || nl
   i = .int
   do i = 1 to names[0]
@@ -413,7 +413,7 @@ metadatachecks: procedure = .void
   lines[14] = '.meta "metafixture.task3"=".task3" 0x' || copies('33',80)
   source = '.globals=0' || nl
   do i = 1 to lines[0]; source = source || lines[i] || nl; end
-  source = source || 'main() .locals=1 .entry=program-default' || nl
+  source = source || 'main() .locals=1' || nl
   callable = '.meta "metafixture.main"="b" ".int" main() ""'
   source = source || callable || nl || 'load r0,7' || nl || 'ret 0' || nl
   importloader = '.meta "metafixture.dependency"=".autoload" "fixture-import"'
@@ -477,13 +477,13 @@ metadatachecks: procedure = .void
  * the normal interpreter attribute hand panel owns the matching runtime lane. */
 typedattributechecks: procedure = .void
   arg expose engine = .rrxasopt..service, nl = .string
-  source = 'main() .locals=7 .entry=program-default' || nl || 'setattrs r1,1' || nl || 'linkattr1 r2,r1,1' || nl
-  source = source || 'load r3,61' || nl || 'icopy r2,r3' || nl || 'igetattr1 r4,1,r1' || nl || 'isetattr1 r1,1,67' || nl
+  source = 'main() .locals=7' || nl || 'setattrs r1,1' || nl || 'attrlink r2,r1,1' || nl
+  source = source || 'load r3,61' || nl || 'icopy r2,r3' || nl || 'attrgeti r4,1,r1' || nl || 'attrseti r1,1,67' || nl
   source = source || 'ieq r0,r2,67' || nl || 'brf bad,r0' || nl || 'ieq r0,r4,61' || nl || 'brf bad,r0' || nl
-  source = source || 'load r3,"old"' || nl || 'scopy r2,r3' || nl || 'settp r2,65536' || nl
-  source = source || 'sgetattr1 r5,1,r1' || nl || 'ssetattr1 r1,1,"next"' || nl
+  source = source || 'load r3,"old"' || nl || 'scopy r2,r3' || nl || 'setflags r2,65536' || nl
+  source = source || 'attrgets r5,1,r1' || nl || 'attrsets r1,1,"next"' || nl
   source = source || 'seq r0,r5,"old"' || nl || 'brf bad,r0' || nl || 'seq r0,r2,"next"' || nl || 'brf bad,r0' || nl
-  source = source || 'getandtp r6,r2,65536' || nl || 'ieq r0,r6,65536' || nl || 'brf bad,r0' || nl
+  source = source || 'getflags r6,r2,65536' || nl || 'ieq r0,r6,65536' || nl || 'brf bad,r0' || nl
   source = source || 'say "typed-child"' || nl || 'ret 0' || nl || 'bad:' || nl || 'ret 1' || nl
   result = engine.optimise(source as .binary,'typed-child.rxas','fixture:typed-child')
   call check(result.status() = 'keep' | result.status() = 'changed','typed child hand control remains an admitted optimizer request')
@@ -497,7 +497,7 @@ typedattributechecks: procedure = .void
     item = module.record(i)
     if item.kind() <> 'instruction' then iterate
     name = item.mnemonic()
-    if name = 'igetattr1' | name = 'isetattr1' | name = 'sgetattr1' | name = 'ssetattr1' then transfers = transfers + 1
+    if name = 'attrgeti' | name = 'attrseti' | name = 'attrgets' | name = 'attrsets' then transfers = transfers + 1
     if name = 'icopy' | name = 'scopy' then do
       target = item.operand(1)
       if target.kind() = 'R' & target.bank() = 'r' & target.index() = 2 then do
@@ -587,7 +587,7 @@ tracechecks: procedure = .void
 advisoryreaderchecks: procedure = .void
   arg nl = .string
   crlf = '0d0a'x; reader = .rrxasinput..reader()
-  header = 'main() .locals=2 .entry=program-default'
+  header = 'main() .locals=2'
   source_step = '.srcstep 1 1 17 "méta.crexx" 1 0 1 "say 7"'
   register_event = '.traceevent "V" 4 "R" "I" "r" 1 1 1 0 "diagnostic" ""'
   novalue_event = '.traceevent "V" 4 "N" "" "" -1 1 1 0 "no value" ""'
@@ -644,33 +644,33 @@ advisoryreaderchecks: procedure = .void
  *   mkpair() .locals=3
  *   load r0,"left"
  *   setattrs r1,2
- *   linkattr1 r2,r1,1
+ *   attrlink r2,r1,1
  *   move r2,r0
  *   unlink r2
  *   ret r1
  *   consume() .locals=3
- *   assertinitialized a1
- *   linkattr1 r2,a1,1
+ *   checkinit a1
+ *   attrlink r2,a1,1
  *   scopy r0,r2
  *   unlink r2
  *   setattrs r1,1
- *   linkattr1 r2,a1,2
+ *   attrlink r2,a1,2
  *   copy r2,r1
  *   unlink r2
  *   ret r0
  *   reuser() .locals=5
  *   load r0,"tag"
  *   setattrs r4,2
- *   linkattr1 r2,r4,1
+ *   attrlink r2,r4,1
  *   scopy r2,r0
  *   unlink r2
  *   move r2,r4
  *   load r1,2
- *   settp r2,768
- *   settp a1,256
- *   swap r3,a1
+ *   setflags r2,256
+ *   setflags a1,256
+ *   link r3,a1
  *   call r0,consume(),r1
- *   swap a1,r3
+ *   unlink r3
  *   ret r0
  *   crosslabel() .locals=3
  *   .meta "crosslabel.k"="b" ".int" r1
@@ -681,12 +681,12 @@ advisoryreaderchecks: procedure = .void
  *   .srcstep 2 2 1 "fixture.crexx" 2 1 1 "after-label"
  *   iadd r0,r1,r2
  *   ret r0
- *   main() .locals=3 .entry=program-default
+ *   main() .locals=3
  *   load r0,0
  *   call r1,mkpair(),r0
  *   move r2,r1
- *   settp r2,768
- *   settp a1,256
+ *   setflags r2,256
+ *   setflags a1,256
  *   call2 r0,consume(),r2,a1
  *   ret r0
  *
@@ -694,39 +694,39 @@ advisoryreaderchecks: procedure = .void
  * 1. `mkpair`: dying private owned `r3` moves into private owned `r1`'s child view
  *    (`copy -> move`), and terminal staging `copy r4,r1; ret r4` collapses to `ret r1`.
  * 2. `consume`: read-only receiver snapshot `copy r2,a1` is elided to read `a1`
- *    directly (`assertinitialized a1; linkattr1 r*,a1,1`), whereas writing into
- *    `linkattr1 r*,a1,2` on unowned incoming `a1` retains `copy` (never `move`)
+ *    directly (`checkinit a1; attrlink r*,a1,1`), whereas writing into
+ *    `attrlink r*,a1,2` on unowned incoming `a1` retains `copy` (never `move`)
  *    because a caller could hold `reference_identity` on `a1`'s attribute cell.
- * 3. `reuser`: `r2` is linked (`linkattr1 r2,r4,1`), unlinked (`unlink r2`), and
+ * 3. `reuser`: `r2` is linked (`attrlink r2,r4,1`), unlinked (`unlink r2`), and
  *    reused as an unlinked value register (`copy r2,r4 -> move r2,r4`) and windowed
- *    call actual (`load r1,2; settp r2,256 -> 768`) without `r4` being kept alive
+ *    call actual (`load r1,2; setflags r2,256`) without `r4` being kept alive
  *    past `r1..r3`.
  * 4. `crosslabel`: negative control where `r2` is copied to `r1` (`copy r1,r2`) and
  *    subsequently read across projected `.srcstep` and `label` blocks
  *    (`afterlbl: ... iadd r0,r1,r2`), so `r2` remains live across the non-instruction
  *    projected blocks and `copy` MUST NOT become `move`.
  * 5. `main`: dying owned `copy r2,r1` becomes `move`, and dead owned actual
- *    `settp r*,256` promotes to `768` (`REGTP_NOTSYM`) while incoming `settp a1,256`
+ *    `setflags r*,256` stays visible to the callee while incoming `setflags a1,256`
  *    stays `256`. */
 ownedcopychecks: procedure = .void
   arg expose engine = .rrxasopt..service, nl = .string
   source = '.globals=0' || nl
   source = source || 'mkpair() .locals=5' || nl
   source = source || 'load r3,"left"' || nl || 'setattrs r1,2' || nl
-  source = source || 'linkattr1 r2,r1,1' || nl || 'copy r2,r3' || nl || 'unlink r2' || nl
+  source = source || 'attrlink r2,r1,1' || nl || 'copy r2,r3' || nl || 'unlink r2' || nl
   source = source || 'copy r4,r1' || nl || 'ret r4' || nl
   source = source || 'consume() .locals=4' || nl
-  source = source || 'copy r2,a1' || nl || 'assertinitialized r2' || nl
-  source = source || 'linkattr1 r3,r2,1' || nl || 'scopy r0,r3' || nl || 'unlink r3' || nl
+  source = source || 'checkinit a1' || nl || 'copy r2,a1' || nl
+  source = source || 'attrlink r3,r2,1' || nl || 'scopy r0,r3' || nl || 'unlink r3' || nl
   source = source || 'setattrs r1,1' || nl
-  source = source || 'linkattr1 r3,a1,2' || nl || 'copy r3,r1' || nl || 'unlink r3' || nl
+  source = source || 'attrlink r3,a1,2' || nl || 'copy r3,r1' || nl || 'unlink r3' || nl
   source = source || 'ret r0' || nl
   source = source || 'reuser() .locals=5' || nl
   source = source || 'load r0,"tag"' || nl || 'setattrs r4,2' || nl
-  source = source || 'linkattr1 r2,r4,1' || nl || 'scopy r2,r0' || nl || 'unlink r2' || nl
+  source = source || 'attrlink r2,r4,1' || nl || 'scopy r2,r0' || nl || 'unlink r2' || nl
   source = source || 'copy r2,r4' || nl || 'load r1,2' || nl
-  source = source || 'settp r2,256' || nl || 'settp a1,256' || nl || 'swap r3,a1' || nl
-  source = source || 'call r0,consume(),r1' || nl || 'swap a1,r3' || nl || 'ret r0' || nl
+  source = source || 'setflags r2,256' || nl || 'setflags a1,256' || nl || 'link r3,a1' || nl
+  source = source || 'call r0,consume(),r1' || nl || 'unlink r3' || nl || 'ret r0' || nl
   source = source || 'crosslabel() .locals=3' || nl
   source = source || '.meta "crosslabel.k"="b" ".int" r1' || nl
   source = source || 'strlen r2,a1' || nl || 'copy r1,r2' || nl
@@ -734,9 +734,9 @@ ownedcopychecks: procedure = .void
   source = source || 'afterlbl:' || nl
   source = source || '.srcstep 2 2 1 "fixture.crexx" 2 1 1 "after-label"' || nl
   source = source || 'iadd r0,r1,r2' || nl || 'ret r0' || nl
-  source = source || 'main() .locals=3 .entry=program-default' || nl
+  source = source || 'main() .locals=3' || nl
   source = source || 'load r0,0' || nl || 'call r1,mkpair(),r0' || nl
-  source = source || 'copy r2,r1' || nl || 'settp r2,256' || nl || 'settp a1,256' || nl
+  source = source || 'copy r2,r1' || nl || 'setflags r2,256' || nl || 'setflags a1,256' || nl
   source = source || 'call2 r0,consume(),r2,a1' || nl || 'ret r0' || nl
 
   do variant = 1 to 2
@@ -751,9 +751,9 @@ ownedcopychecks: procedure = .void
     mod = parsed.result()
     mk_copies = 0; mk_moves = 0; mk_rets = 0
     co_copies = 0; co_moves = 0; co_assert_a1 = 0; co_link_a1 = 0
-    re_copies = 0; re_moves = 0; re_settp768 = 0
+    re_copies = 0; re_moves = 0; re_actual_flags = 0
     cl_copies = 0; cl_moves = 0
-    ca_copies = 0; ca_moves = 0; ca_settp768 = 0; ca_settp256_a1 = 0
+    ca_copies = 0; ca_moves = 0; ca_actual_flags = 0; ca_arg_flags = 0
     do i = 1 to mod.records()
       item = mod.record(i)
       if item.kind() \== 'instruction' then iterate
@@ -766,13 +766,13 @@ ownedcopychecks: procedure = .void
       else if pname == 'consume' then do
         if mn == 'copy' then co_copies = co_copies + 1
         if mn == 'move' then co_moves = co_moves + 1
-        if mn == 'assertinitialized' & item.operand(1).bank() == 'a' & item.operand(1).index() = 1 then co_assert_a1 = co_assert_a1 + 1
-        if mn == 'linkattr1' & item.operand(2).bank() == 'a' & item.operand(2).index() = 1 then co_link_a1 = co_link_a1 + 1
+        if mn == 'checkinit' & item.operand(1).bank() == 'a' & item.operand(1).index() = 1 then co_assert_a1 = co_assert_a1 + 1
+        if mn == 'attrlink' & item.operand(2).bank() == 'a' & item.operand(2).index() = 1 then co_link_a1 = co_link_a1 + 1
       end
       else if pname == 'reuser' then do
         if mn == 'copy' then re_copies = re_copies + 1
         if mn == 'move' then re_moves = re_moves + 1
-        if mn == 'settp' & item.operand(1).bank() == 'r' & (item.operand(2).index() = 768 | item.operand(2).text() == '768') then re_settp768 = re_settp768 + 1
+        if mn == 'setflags' & item.operand(1).bank() == 'r' & (item.operand(2).index() = 256 | item.operand(2).text() == '256') then re_actual_flags = re_actual_flags + 1
       end
       else if pname == 'crosslabel' then do
         if mn == 'copy' then cl_copies = cl_copies + 1
@@ -781,14 +781,14 @@ ownedcopychecks: procedure = .void
       else if pname == 'main' then do
         if mn == 'copy' then ca_copies = ca_copies + 1
         if mn == 'move' then ca_moves = ca_moves + 1
-        if mn == 'settp' & item.operand(1).bank() == 'r' & (item.operand(2).index() = 768 | item.operand(2).text() == '768') then ca_settp768 = ca_settp768 + 1
-        if mn == 'settp' & item.operand(1).bank() == 'a' & item.operand(1).index() = 1 & (item.operand(2).index() = 256 | item.operand(2).text() == '256') then ca_settp256_a1 = ca_settp256_a1 + 1
+        if mn == 'setflags' & item.operand(1).bank() == 'r' & (item.operand(2).index() = 256 | item.operand(2).text() == '256') then ca_actual_flags = ca_actual_flags + 1
+        if mn == 'setflags' & item.operand(1).bank() == 'a' & item.operand(1).index() = 1 & (item.operand(2).index() = 256 | item.operand(2).text() == '256') then ca_arg_flags = ca_arg_flags + 1
       end
     end
     call check(mk_copies = 0 & mk_moves = 1 & mk_rets = 1,'mkpair matches hand target: child-view copy->move and staging copy+ret elided (' || mode || ')')
     call check(co_copies = 1 & co_moves = 0 & co_assert_a1 = 1 & co_link_a1 = 2,'consume matches hand target: snapshot copy elided to a1 while unowned child-view copy is preserved (' || mode || ')')
-    call check(re_copies = 0 & re_moves = 1 & re_settp768 = 1,'reuser matches hand target: unlinked view-temp reuse converts copy->move and windowed settp 256->768 (' || mode || ')')
+    call check(re_copies = 0 & re_moves = 1 & re_actual_flags = 1,'reuser matches hand target: unlinked view-temp reuse converts copy->move and windowed setflags 256 is preserved (' || mode || ')')
     call check(cl_copies = 1 & cl_moves = 0,'crosslabel matches hand target: source live across label block retains copy (' || mode || ')')
-    call check(ca_copies = 0 & ca_moves = 1 & ca_settp768 = 1 & ca_settp256_a1 = 1,'main matches hand target: dying copy->move and dead local settp 256->768 while incoming a1 stays 256 (' || mode || ')')
+    call check(ca_copies = 0 & ca_moves = 1 & ca_actual_flags = 1 & ca_arg_flags = 1,'main matches hand target: dying copy->move and callee-visible local and incoming actual flags remain 256 (' || mode || ')')
   end
   return

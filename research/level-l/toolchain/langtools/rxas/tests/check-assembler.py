@@ -18,19 +18,14 @@ NATIVE_FIXTURES = (
     'assembler/parsingtests/test_01_init.rxas',
     'langtools/tests/metadata-definition.rxas',
     'langtools/tests/metadata-import.rxas',
-    'interpreter/tests/program_entry.rxas',
-    'interpreter/tests/inlined_private_root.rxas',
-    'interpreter/tests/inlined_private_provider.rxas',
     'disassembler/tests/tests_disassembler_roundtrip.rxas',
     'disassembler/tests/tests_disassembler_imported.rxas',
-    'disassembler/tests/tests_inline_diagnostics.rxas',
-    'disassembler/tests/tests_inline_exit_roundtrip.rxas',
     'interpreter/tests/tests_jump_table.rxas',
     'interpreter/tests/tests_jump_table_hash_edges.rxas',
     'interpreter/tests/tests_jump_table_rexx_strings.rxas',
 )
 HAND_OUTPUTS = {
-    'local-hand': b'14\n9\n11\n1\n2\n12\n10\n',
+    'local-hand': b'14\n9\n11\n1\n2\n12\n10\n78\n7\n',
     'cross-hand': b'8\n',
     'numeric-hand': b'0.333333333333333333\nnormal-restored\ncold-restored\n',
 }
@@ -120,7 +115,7 @@ def opcode_inventory(root):
     operations = re.findall(r'^X\((\w+),\s*(\d+),\s*(FMT_\w+|"[A-Z]*"),',
                             (root / 'binutils/include/rxops.h').read_text(), re.M)
     lines = ['.globals=0', 'main() .locals=0', 'ret 0', 'inventory() .locals=64']
-    expected = [50]  # authored main RET_INT, not captured assembler output
+    expected = [45]  # authored main RET_INT, not captured assembler output
     values = {'I': '1', 'F': '1.5', 'D': '1d', 'C': "'A'", 'B': '0x01',
               'S': '"x"', 'L': 'inventory_done', 'P': 'inventory_helper()'}
     for name, opcode, signature in operations:
@@ -130,11 +125,11 @@ def opcode_inventory(root):
         mnemonic = name.split('_', 1)[0].lower()
         operands = [f'r{index}' if kind == 'R' else values[kind]
                     for index, kind in enumerate(signature)]
-        if mnemonic == 'srcmethodsel':
+        if mnemonic == 'resolvemethod':
             operands[2] = '"rxsig1|inventory_method|.void|"'
-        elif mnemonic == 'srcfprocsel':
+        elif mnemonic == 'resolvefactory':
             operands[1] = '"rxsig1|inventory.shape|.shape|"'
-        elif mnemonic in ('setobjtype', 'setobjuninit', 'istype', 'asserttype'):
+        elif mnemonic in ('objtype', 'objuninit', 'istype', 'checktype'):
             operands[-1] = '".int"'
         if mnemonic in ('jumps', 'jumpr', 'jumpn', 'jumpb', 'jumpbs', 'jumpi'):
             table = 'inventory_table_' + opcode
@@ -145,7 +140,7 @@ def opcode_inventory(root):
         lines.append(mnemonic + (' ' + ','.join(operands) if operands else ''))
         expected.append(int(opcode))
     lines.extend(['inventory_done:', 'ret 0', 'inventory_helper() .locals=0', 'ret 0'])
-    expected.extend([50, 50])
+    expected.extend([45, 45])
     return '\n'.join(lines) + '\n', expected
 
 
@@ -162,7 +157,7 @@ def main():
     parser.add_argument('--work-cap', type=int, default=1000000)
     parser.add_argument('--byte-cap', type=int, default=67108864)
     args = parser.parse_args()
-    root = Path(__file__).resolve().parents[3]
+    root = Path(__file__).resolve().parents[6]
     build = args.build.resolve()
     tools = build / 'bin'
     native_tools = args.native_tools.resolve() if args.native_tools else tools
@@ -252,23 +247,22 @@ def main():
         if args.installed_library:
             prefix = args.installed_library.resolve()
             runtime = [prefix / 'bin' / name for name in (
-                'library.rxbin', 'rxfnsl.rxbin', 'rxfnsl-analysis.rxbin',
-                'rxfnsl-rxas.rxbin', 'rxfnsl-target.rxbin', 'rxfnsl-target-io.rxbin',
+                'library.rxbin', 'rxfnsl.rxbin', 'rxfnsl-research-analysis.rxbin',
+                'rxfnsl-research-rxas.rxbin', 'rxfnsl-target.rxbin', 'rxfnsl-target-io.rxbin',
                 'rxfnsl-rxas-assemble.rxbin', 'llrxastext.rxbin')]
-            provider = prefix / 'bin/providers/rxllbincodec.rxplugin'
             imports = work / 'installed-imports'
             imports.mkdir()
-            for image in [*runtime, provider]:
+            for image in runtime:
                 assert image.is_file(), ('missing installed dependency', image)
                 shutil.copy2(image, imports / image.name)
             client = work / 'installed-client'
             run([tool('rxc'), '-x', '--no-exe-import', '-i', imports, '-o', client,
-                 root / 'langtools/rxas/tests/assembler-installed.crexx'])
+                 Path(__file__).with_name('assembler-installed.crexx')])
             run([tool('rxas'), client])
             linked = work / 'installed-client-linked.rxbin'
             run([tool('rxlink'), '-o', linked, client.with_suffix('.rxbin'), *runtime])
             generated = work / 'installed-service-output.rxbin'
-            report = run([tool('rxbvm'), '--no-autoload', linked, provider,
+            report = run([tool('rxbvm'), '--no-autoload', linked,
                           '-a', generated])
             assert report.stdout.replace(b'\r\n', b'\n') == (
                 b'RXAS_OFF_SERVICE_INSTALLED|PASS\nRXAS_FAST_SERVICE_INSTALLED|PASS\n'), report.stdout
@@ -280,7 +274,7 @@ def main():
 
         if args.installed:
             assert not (args.installed / 'bin' / ('rxas' + suffix)).exists(), 'command-only prefix must contain no native assembler'
-            source = root / 'langtools/rxas/tests/assembler-physical.rxas'
+            source = Path(__file__).with_name('assembler-physical.rxas')
             image = assemble(source, 'installed-physical')
             execute('installed-physical', [image], b'42\n')
             print('RXAS_OFF_INSTALLED|PASS')
@@ -290,7 +284,7 @@ def main():
         images = {}
         for name, expected in HAND_OUTPUTS.items():
             if wanted(name):
-                source = fixtures / (name + '.rxas')
+                source = Path(__file__).with_name('numeric-hand.rxas') if name == 'numeric-hand' else fixtures / (name + '.rxas')
                 baseline = args.native_baseline / (name + '.rxbin') if args.native_baseline else None
                 if baseline:
                     assert source.read_bytes() == baseline.with_suffix('.rxas').read_bytes(), (name, 'frozen source changed')
@@ -322,22 +316,12 @@ def main():
                 # interface programs. Link interoperability is covered below.
                 direct = name in ('tests_disassembler_roundtrip', 'tests_disassembler_imported')
                 execute(name, [image], expected, direct=direct)
-        if 'inlined_private_root' in images and 'inlined_private_provider' in images:
-            # Match the independent owner's deliberate exact module identities.
-            # The frozen comparison above retains the original source filenames.
-            for member in ('root', 'provider'):
-                source = work / ('private-' + member + '.rxas')
-                shutil.copy2(root / 'interpreter/tests' / ('inlined_private_' + member + '.rxas'), source)
-                images['private-' + member] = assemble(source, 'private-' + member)
-            execute('private-globals', [images['private-root'], images['private-provider']],
-                    b'', 'private-root.rxas')
-
         for name in ('assembler-physical', 'assembler-literals', 'assembler-constructors'):
             if not wanted(name):
                 continue
             # Escaped CHAR has an independently identified native constructor
             # repair: compare its fixed current owner, never the old wrong byte.
-            image, text = compare(root / 'langtools/rxas/tests' / (name + '.rxas'), name,
+            image, text = compare(Path(__file__).with_name(name + '.rxas'), name,
                                   current_native=name == 'assembler-literals')
             if name == 'assembler-physical':
                 procedures = dict((member, (int(address, 16), int(locals_)))
@@ -400,6 +384,7 @@ def main():
                 '.const wrong binary "not-binary"\nmain() .locals=0\nret\n',
                 '.const wrong unknown 0x00\nmain() .locals=0\nret\n',
                 '@1::0() .locals=0\nret\n',
+                'main() .locals=0\ncall @1::0()\nret 0\n',
                 '.globals=0\ng0 .expose=outside\nmain() .locals=0\nret\n',
                 'main() .locals=0\n.inlineframe 4294967297 0 "provider" "helper" 0\n.inlinemap begin,end,1\nbegin:\nret 0\nend:\n',
                 'main() .locals=1\njumps r0,0x00\nret\n',

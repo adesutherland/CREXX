@@ -107,90 +107,19 @@ rendering behavior.
 
 ## Query the canonical instruction view
 
-### Prepare a compiler-owned inline body
+### Assemble and consume RXI1 capsules
 
-`llrxasinline` is a language-neutral member of the optional `rxfnsl-rxas` image,
-alongside `llrxas` and `llrxascatalog`. It depends only on those owners and the B
-runtime; it adds no frontend, core IR or analysis dependency. The
-[research compiler adapter](../../../compilers/doc/backend.md#ownership-and-public-surface)
-is qualified for its selected generic/G and native consumer panel; wider
-language and platform outcomes remain separate.
+With the research assembler enabled, levels 1 and 2 seal eligible procedures
+of up to 40 instructions using the production `llrxi1capsule` service. Level
+0 leaves sealing off by default. The command accepts `--seal-inline` and
+`--no-seal-inline`. Bounded assembly seals after the optional work completes.
+A sealing or resource failure leaves the previous destination intact.
 
-`descriptor(name,arity,result)` returns
-`LP1;prepared=NAME;arity=N;result=0|1`, or empty for an invalid descriptor. The
-name is a local ordinary identifier without parentheses, at most 1024 bytes;
-arity is 0..65535. Put that optional string
-in the existing `META_INLINE` envelope on the normal callable. Its ordinary
-signature remains the owner of types and optional formals; LP1 is a separate
-splice convention, not an I4–I7 AST template or an executable proof trace.
-
-`preparedname(payload)` reads the same LP1 descriptor and returns its exact
-carrier name. It accepts the native ordinary-symbol byte spelling and decimal
-leading zeros; the existing field order, name extent, arity and result bounds
-remain binding. Other optional versions return empty and remain opaque.
-Malformed recognized LP1 raises `LL_RXAS_INLINE` and supplies no identity.
-This shared reader identifies a relocatable body; it grants no callable,
-signature, provider or expansion proof. Bounded clients charge the payload
-before calling it.
-
-`preparation(name,arity,result,region,locals,reads,writes,settings)` plans neutral
-entry/exit mechanics. `settings` has five compiler-declared integers in the order
-DIGITS, FUZZ, FORM, CASE, STANDARD. `reads` and `writes` are canonical catalogue
-context masks from the selected body, excluding artificial normal entry setup.
-Check `error()` before using `locals()` or `payload()`. Invalid contracts and
-numeric snapshots produce no payload or emitted records. UNKNOWN512 means all
-five numeric dependencies; it is never a sixth setting. Numeric fields retain
-the independent ordinary RXAS setter bounds, including an inherited FUZZ greater
-than or equal to DIGITS; no unrelated save or temporary FUZZ reset is introduced.
-
-Construct a target with the returned local extent, then use
-`entry(reference target)`, `returning(reference target,value,fallthrough=0)` at
-each source return, and `exit(reference target)` once. All GETs precede SETs.
-Only required fields are installed and restored, with existing executable
-region/phase metadata restoring them on cold departures. A value return COPYs
-to output-only `a0` before restoration; a void return leaves the captured result
-unchanged. The final RET has no operand and is the single splice seam. A final
-physical return may use `fallthrough=1` to omit its redundant branch. Integer
-bodies with no numeric duty gain no numeric entry/exit records or saved cells.
-The helper adds no lifetime clear, ENDLIFE, fake call or runtime context object.
-
-The [numeric timing contract](../../doc/inlining.md#duty-2--numeric-and-provider-context)
-allows removed-RET, queued-interrupt and resuming-handler timing to differ around
-ordinary successive numeric setters. No NOP, atomic return or hook-absence proof
-is required to recreate those checkpoints. Real COPY effects remain, and a
-selected outward departure restores required context before its owning handler.
-Handlers must not rely on a numeric snapshot midway through setup/restoration.
-
-The producer still owns the convention's semantic promises: `a1..aN` are stable
-borrowed actual pointers with original presence flags; only value COPY and
-presence ingress may read them, and they are not rebound, overwritten or escaped.
-`a0` is output-only and is written after all required ingress. The producer owns
-source evaluation order, value/alias/result duties, policy/ref/lifetime behavior
-and any other normal or abrupt exit work. A required duty that cannot be expressed
-keeps the normal callable without a prepared form. The native consumer trusts
-that declaration and validates structure and exact provider/body binding.
-
-`program.contextreadmask()` and `contextwritemask()` aggregate the already
-catalogued admitted instructions without another parser or solver. They are
-structural inventories, not point facts. An invalid draft returns UNKNOWN512,
-so an admitted prefix cannot certify an absent duty. Existing admission work
-charges cover aggregation; no separate proof budget or default increase is added.
-`remainingwork()` reports the admitted draft's remaining allowance, or zero on
-error. The compiler's preparation draft passes that remainder to final admission
-and allocation, keeping its selected-body preparation and publication cumulative.
-
-To extend this capability for another language, first state that language's
-evaluation, formal presence/value/alias, result, ownership and normal/abrupt exit
-duties. Supply resolved facts through its adapter; keep generic clone/mapping,
-resource and publication algorithms in their shared Level L owners. This helper
-currently describes a fixed numeric snapshot and LP1's stable borrowed-input,
-output-only-result convention. It does not implement a language activation,
-variable pool, dynamic source call, handler policy or reference-lifetime algorithm.
-An actual new duty belongs in its existing shared owner when it has a consumer;
-do not create a compiler-private inliner or teach the linker language-family
-names. If the current convention cannot represent a required duty, retain the
-normal callable until the exact extension is designed and qualified. Optional
-cleanup must not be needed to make a prepared form correct.
+Capsules use the existing tag-16 `.meta "symbol"=".inline"` envelope with a
+binary RXI1 payload. Legacy string metadata remains opaque to this assembler.
+The pure-Rexx `llrxi1splice` consumer registers sealed module bytes and checks
+eligible call sites against that inventory. The public package guide describes
+the [production RXAS services](../../../../../langtools/doc/rxas-design.md).
 
 ### Inspect canonical instruction contracts
 
@@ -472,23 +401,18 @@ cover fast fusion, a hidden actual, an alias observation and all-path overwrite
 through the exact fallback. The maintained comparison group additionally
 requires the passive `proved.K04.structural-use` activation counter.
 
-Before optional deletion, one bounded original-address view of those resolved
-cells and cached metadata is admitted by private `llbincodec.validate`. This
-shares the common codec's resolved materialization and existing inline-metadata
-validator. It produces no RXBIN image or semantic graph, and prevents unreachable
-bad frame metadata from disappearing before admission. Its temporary seed IDs,
-buffers and native pool/cell reservations debit the same optimizer owner;
-level 0 never invokes it. Existing final encoding semantics and the public
-RXBIN/ISA are unchanged.
+Before optional deletion, `llrxgraph.validate_resolved` checks the original
+resolved cells and metadata at their original addresses. Validation charges its
+reserved storage against the assembly budget. A validation failure stops the
+request before any output is published.
 
 Final code addresses, jump tables, procedure frames and metadata come from the
 same binder after optimization. Register bank/index coordinates survive until
 that final packing, including admitted new-private-local growth across physical
 entry aliases. Unequal entry extents grow by a common delta, preserving their
-differences and original G/A interpretations; only actual ambiguous coordinates
-or private-suffix obligations prevent that growth. LP1 stays opaque;
-source/control provenance and private/cold observations retain
-their published optimized duties; diagnostic values do not pin frame growth.
+differences and original G/A interpretations. Ambiguous coordinates prevent
+growth. Source and control mappings follow the transformed instructions.
+Diagnostic values do not pin the frame.
 Pool borrows end before final pool growth.
 Level 1 may retain unused canonical literal-pool entries after removing their
 instruction or TRACE users; it does not compact that pool.
@@ -633,23 +557,15 @@ process-memory guarantee.
 
 Construction uses the explicit work/logical-byte caps with no larger retry.
 The prepared grammar and lexer/parser policies retain their separate named
-bounds. The private `rxllbincodec` provider synchronously borrows resolved cells,
-`RXC8` constants and `RXD8` metadata, materializes them through common `rxbin`, then
-returns fresh binary output. Native pool/cell/output reservation is reported;
-common semantic-graph construction retains its own checked format limits.
-An adjacent private scalar primitive preserves binary64 field conversion,
-including signed zero and subnormals. Level L still selects literal kinds,
-checks explicit NaN payloads and decides promotions; the primitive parses no
-RXAS records or symbols. Runtime numeric-key conversion retains its separate
-range policy.
-These are logical construction bounds, not a process RSS or native CPU cap.
-No format, graph algorithm, native parser or optimizer is duplicated in Level L.
+bounds. Production `llrxgraph` encodes the resolved cells, constants and
+metadata. Its binary64 conversion preserves signed zero and subnormal values.
+The binder selects the input literal kind and checks explicit NaN payloads.
+The service charges the encoded image and any positive growth from RXI1
+sealing against the same logical byte budget.
 
-`CREXX_BUILD_TARGET_IO=ON` selects the new image, native provider package and
-`rrxas` command. The command's packed executable statically owns the required
-codec/filesystem providers and does not need native `rxas` when invoked. The
-library service's installed closure includes `rxllbincodec`; existing typed I/O,
-text optimization and minimal RXAS packages gain no codec dependency. Wider
+`CREXX_BUILD_TARGET_IO=ON` builds the research packages in the research build
+directory, including the extended analysis and RXAS images. The packed `rrxas`
+launcher uses the ordinary VM and filesystem bindings. Wider
 platform and delivery acceptance remains separate in the
 [complete-profile criteria](../../doc/inlining.md#complete-profile-tgt-acceptance--retained-ids).
 
@@ -805,13 +721,10 @@ The separate five-field `.initializer` profile still requires a no-argument
 effect proof. Loading, provider selection, task binding, inline interpretation
 and native contract/type/link checks retain their existing owners.
 
-LP1 descriptors and normal callable signatures remain separate metadata.
-Supported edits retain procedure/provider names and prepared-body bindings,
-source/TRACE identities, diagnostic frames/maps and executable cold actions.
-Existing typed assignment remaps their register associations; it does not infer
-a language's activation or numeric policy. This text service emits RXAS;
-the separate Level L OFF assembler encodes that output. Post-link binary
-cleanup is separate.
+The text service retains callable signatures, procedure and provider names,
+opaque legacy metadata and source identities. Typed assignment remaps the
+register associations it can preserve. The research assembler encodes the
+result, and the binary splice consumer validates RXI1 capsule identities.
 
 ## Tool resource policy
 
@@ -1606,27 +1519,9 @@ reference and ownership transfer; transparent COPY hooks add no numeric-context
 mutation or Rexx callback. `summary.contextrestoration()` omits a field
 only when every reached normal return and required outward continuation
 preserves it; partial or unknown restoration still needs ordinary GET/SET work.
-Numeric delta construction inventories the selected procedure's validated
-numeric `.inlineexit` fields structurally. If a feasible edge from a known
-active region has only its selected destination unknown, this potential union
-supplies a conservative delta; those fields cannot be omitted as preserved.
-Actual edge-region/cold-action and control/ownership facts remain unknown.
-Invalid regions, nonancestor destinations and missing numeric domains still
-refuse. This upper bound may include inactive metadata and uses existing
-literal-or-GET/save lowering; it invents no selected exit or runtime guard.
-`contextrestoration(operation,?points,mode='structural')` instead requests a
-construction may-change mask, without point-value or signal-route solving.
-Unchanged fields need no save; possibly changed fields use ordinary GET before
-the clone and SET on required exits. The default `precise` mode remains available
-for later optimization, including literal restoration and redundant-save removal.
-Native payload presence alone does not widen numeric saves or require recursive
-hook-absence proof: structural restoration follows actual numeric writes and
-genuine executable callbacks. This is not an exact alias or scalar summary.
-UNKNOWN512 is a dependency-top sentinel,
-not a sixth public setting; structural restoration widens it to the existing
-five fields. Its direct field oracle belongs to affected baseline QA. Unused
-coarse procedure-query wrappers are excluded from the baseline; the qualified
-underlying summaries remain.
+Numeric delta construction inventories actual context writes and the procedure's
+normal returns and outward continuations. Unknown callback effects keep the
+affected restoration duty.
 
 Target drafts opt into immutable deferred name admission in the generic arena,
 so cross-row constructor scans are replaced by mandatory publication verification.
@@ -1641,27 +1536,6 @@ function/block/slot/export; row terms use the generic IR table ID. The inliner
 observer's failure event includes the cached request reason within its existing
 payload bound, with visible truncation. These snapshots add no proof queries,
 charges or per-row trace events.
-
-`flow.coldactionused(actionOperation)` checks one exact current-owner
-`.inlineexit` record without starting point solving. Only 0 licenses omission,
-from cheap structural absence of a possible current-frame consumer. Retained
-branch handlers and unresolved installation/control keep -1; no unused-handler
-or exhaustive route proof is attempted. Stale, omitted-scope or limited requests
-also retain -1. Work uses the ordinary allowance and a refusal publishes no
-omission fact. An inherited ancestor handler retires the current physical frame;
-this cannot prove a row unnecessary after cloning into a different surviving
-owner. This fact neither omits normal numeric restoration nor overrides LP1.
-
-Cleanup also preserves the future use promised by an existing LP1 declaration.
-Its paid structural inventory resolves the shared descriptor's carrier name
-through the current module's ASCII-folded ordinary procedure identity. Known
-missing/ambiguous carriers or malformed LP1 refuse atomically; unknown optional
-versions stay opaque.
-While a carrier remains exported by LP1, its cold actions and their region/range
-are retained: retirement of its present physical frame does not prove that a
-future caller's surviving handler cannot consume those rows after splicing.
-This does not veto other carrier cleanup or change numeric entry facts.
-Ordinary physical regions retain the exact-owner `coldactionused` optimization.
 
 Owned-tree absence distinguishes pointer aliases from reference state. A
 LINK/LINKARG/UNLINK/SWAP changes bindings without itself creating a target
@@ -1918,24 +1792,26 @@ Provider-body parsing debits one cumulative text-preparation allowance; lazy
 provider profiles and summaries debit the enclosing cleanup allowance. There is
 no per-provider cap reset and no eager whole-library target construction.
 
-The explicit research bytecode consumer `rrxaspost-command-linked.rxbin`
-composes that path with `rrxaspost-image`: native export describes member zero
-and the exact linked target map, shared L cleans named procedures, native RXAS
-assembles the resulting text with optimization OFF, and the common graph/codec
-owner repacks the original image members. The helper preserves procedure and
-exposure identities, globals, ordered initializers, original module identity
-and sealed foreign targets. It writes only scratch. Final binary publication
-uses the existing `llfileoutput.publish` atomic owner. Call it with explicit
-`--helper`, `--rxas`, `--image`, existing `--scratch` directory, one or more
-`--procedure` names and `-o` destination. This selected root-member consumer is
-separate from numeric assembler levels and the stopped general inliner.
-Its optional `--capabilities GROUPS` forwards the existing cleanup selector,
-with the unchanged `all` default; `rrxaspost.optimise` accepts that string as
-its trailing optional argument. The caller records the deliberately selected
-panel alongside its separate preparation and cleanup budgets.
-The trailing `capabilities` selector supports bounded capability assessment;
-existing argument positions, the `all` default and ordinary allowances remain
-unchanged. Accept `all` or `none` alone, or a space-separated subset of
+The research command `rrxaspost-command-linked.rxbin` accepts
+`--cohort DIRECTORY`, one or more `--procedure NAME` options and
+`-o CLEANED.rxas`. The caller stages `manifest.tsv` in LLPOST1 format,
+the root source at `member-0.rxas`, and the RXAS procedure snapshots named
+by the manifest. The manifest identifies the selected members, procedure
+ordinals, canonical procedure owners, initializer presence and callable bindings.
+The command loads each requested procedure from the staged directory and
+publishes the transformed root RXAS through `llfileoutput.publish`.
+An unavailable provider leaves its effects unknown. The caller keeps the
+staged inputs stable throughout the request.
+
+The maintained postlink checks stage the selected handwritten members,
+assemble the cleaned root with `rrxas -n`, link it with its selected provider
+when applicable and run it on `rxbvm`. RXI1-STEP09 owns linked-binary input,
+member replacement and publication through the pure-Rexx linker.
+
+The optional `--capabilities GROUPS` argument selects the cleanup groups.
+The library entry point is `rrxaspost..optimise(directory, affected, work,
+bytes, preparationwork, capabilities)`. The default selector is `all`.
+Accept `all` or `none` alone, or a space-separated subset of
 `values control layout dead copies assign`. Unknown names, duplicates and mixed
 `all`/`none` lists are invalid before edits. Other token-list spellings pay a
 bounded admission scan from the same work allowance. The groups select existing
@@ -1957,7 +1833,7 @@ mechanisms, not numeric levels or mutually exclusive effects:
 `none` still performs initial facts and affected-procedure admission, then
 returns `keep` with `cleanup.analysis.only` and the original owner. It is an
 analysis-only control, distinct from `rrxasopt` engine `none`, which bypasses
-cleanup. Required ownership, quietness, cold/LP1, liveness and binding premises,
+cleanup. Required ownership, quietness, liveness and binding premises,
 dependent rebuilds, effective-signature validation and empty-map coherence
 remain in force. Disabling a group does not turn off shared initial analysis
 or prove the isolated cost of its underlying kernel. No numeric optimization

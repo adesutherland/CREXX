@@ -4,7 +4,7 @@ file(MAKE_DIRECTORY "${WORK}")
 string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef nonce)
 set(prefix "${WORK}/command prefix-${nonce}")
 set(library_prefix "${WORK}/library prefix-${nonce}")
-set(install_args --install "${COMMAND_BUILD}" --prefix "${prefix}")
+set(install_args --install "${COMMAND_BUILD}" --component ResearchRxas --prefix "${prefix}")
 if(NOT CONFIG STREQUAL "")
   list(APPEND install_args --config "${CONFIG}")
 endif()
@@ -30,9 +30,12 @@ foreach(attempt RANGE 1 2)
 
   # Install the selected SDK/tool owners without building a product tree.
   # Bootstrap tools build the tiny client; every imported/linked image and
-  # its explicitly loaded private provider comes from this installed prefix.
-  foreach(owner lib/rxfnsb lib/rxfnsl langtools/common)
+  # its dependencies come from this installed prefix.
+  foreach(owner lib/rxfnsb lib/rxfnsl langtools/common research/level-l/toolchain)
     set(library_install --install "${BUILD}/${owner}" --prefix "${library_prefix}")
+    if(owner STREQUAL "research/level-l/toolchain")
+      list(APPEND library_install --component ResearchRxas)
+    endif()
     if(NOT CONFIG STREQUAL "")
       list(APPEND library_install --config "${CONFIG}")
     endif()

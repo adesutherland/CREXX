@@ -12,7 +12,7 @@ initialize() .locals=3
   ret
 observeinit() .locals=2
   load r0,0
-  metalinkpreg r1,r0
+  linkparent r1,r0
   itos r1
   say r1
   ret 0

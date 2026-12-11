@@ -228,7 +228,7 @@ change: class
           if spend(source.records()) = 0 then return
           do j = 1 to source.records()
             item = source.record(j)
-            if item.procedureid() <> functions[i] | item.kind() = 'procedure' | item.kind() = '.inlinedprivate' then iterate
+            if item.procedureid() <> functions[i] | item.kind() = 'procedure' then iterate
             entryanchors[functions[i]] = item.id(); leave
           end
         end
@@ -668,7 +668,7 @@ bindingsteps: procedure = .int
         else mnemonic = 'load'
       end
       when 'clear' then mnemonic = 'null'
-      when 'flags' then mnemonic = 'settp'
+      when 'flags' then mnemonic = 'setflags'
       when 'branch' then mnemonic = 'br'
       when 'unlink' then do
         ordinal = program.operand(i,1)

@@ -146,11 +146,11 @@ offsetvalue: procedure = .lltargetflow..cell
 committedignoreedge: procedure = .int
   arg expose edge = .lltargetcfg..edge
   edge_ref = reference edge; e = dereference edge_ref
-  return e.role() == 'skip' & e.exposure() == 'program-default-ignore-async' & e.asynchronous() & e.phase() == 'after' & e.complete() & e.regioncomplete() & e.coldactions() = 0
+  return e.role() == 'skip' & e.exposure() == 'program-default-ignore-async' & e.asynchronous() & e.phase() == 'after' & e.complete() & e.regioncomplete()
 defaultignoreedge: procedure = .int
   arg expose edge = .lltargetcfg..edge
   edge_ref = reference edge; e = dereference edge_ref
-  if e.role() \== 'skip' | e.targetblock() < 1 | e.complete() = 0 | e.regioncomplete() = 0 | e.coldactions() <> 0 | e.policyinstallation() <> 0 then return 0
+  if e.role() \== 'skip' | e.targetblock() < 1 | e.complete() = 0 | e.regioncomplete() = 0 | e.policyinstallation() <> 0 then return 0
   if e.exposure() == 'program-default-ignore' then do
     if e.asynchronous() <> 0 then return 0
     phase = e.phase()
@@ -1218,8 +1218,9 @@ state: class
     arg source = reference .lltargetflow..state
     return _checkpoint > 0 & (_source <refsame> source)
   usearena: method = .void
-    arg arena = reference .cellarena
+    arg arena = reference .cellarena, ?catalogue = reference .analysis
     _arena = arena
+    if ?catalogue then _catalogue = catalogue
     layout_ref = arena; layout = dereference layout_ref
     _lookuprows = layout.lookuprows(); _lookupcolumns = layout.lookupcolumns(); _lookupwidth = layout.lookupwidth()
     return
@@ -2269,10 +2270,10 @@ state: class
       if sharedcatalogue = 0 | lm1 <> lm2 | (lm1 <> -2 & lifedefextent() <> other.lifedefextent()) then result = result + imax(imax(stores(),other.stores()),imax(entryregisters(),other.entryregisters())) * 4
     end
     else if lm1 <> lm2 | (lm1 <> -2 & lifedefextent() <> other.lifedefextent()) then do
-      cat = dereference catalogueref()
-      if (lm1 = -2) <> (lm2 = -2) | (lm1 >= 0 & lm2 >= 0 & lifedefextent() <> other.lifedefextent()) then result = result + cat.stateglobalstores() * 4
-      if lm1 > 0 then result = result + cat.statestorecount(lm1) * 4
-      if lm2 > 0 then result = result + cat.statestorecount(lm2) * 4
+      storagecat = dereference catalogueref()
+      if (lm1 = -2) <> (lm2 = -2) | (lm1 >= 0 & lm2 >= 0 & lifedefextent() <> other.lifedefextent()) then result = result + storagecat.stateglobalstores() * 4
+      if lm1 > 0 then result = result + storagecat.statestorecount(lm1) * 4
+      if lm2 > 0 then result = result + storagecat.statestorecount(lm2) * 4
     end
     return result
   same: method = .int
@@ -2356,26 +2357,26 @@ state: class
       end
     end
     else if sharedcatalogue & lm1 <> -1 & lm2 <> -1 then do
-      cat = dereference catalogueref()
+      storagecat = dereference catalogueref()
       na = controlstores(); nb = oth.controlstores()
       ng = 0
-      if (lm1 = -2) <> (lm2 = -2) | (lm1 >= 0 & lm2 >= 0 & lifedefextent() <> oth.lifedefextent()) then ng = cat.stateglobalstores()
+      if (lm1 = -2) <> (lm2 = -2) | (lm1 >= 0 & lm2 >= 0 & lifedefextent() <> oth.lifedefextent()) then ng = storagecat.stateglobalstores()
       a = 1; b = 1; g = 1
-      r1 = 0; if lm1 > 0 then r1 = cat.statestorehead(lm1)
-      r2 = 0; if lm2 > 0 then r2 = cat.statestorehead(lm2)
+      r1 = 0; if lm1 > 0 then r1 = storagecat.statestorehead(lm1)
+      r2 = 0; if lm2 > 0 then r2 = storagecat.statestorehead(lm2)
       do forever
         key = 0
         if a <= na then do; cand = controlstore(a); if key = 0 | cand < key then key = cand; end
         if b <= nb then do; cand = oth.controlstore(b); if key = 0 | cand < key then key = cand; end
-        if g <= ng then do; cand = cat.stateglobalstore(g); if key = 0 | cand < key then key = cand; end
+        if g <= ng then do; cand = storagecat.stateglobalstore(g); if key = 0 | cand < key then key = cand; end
         if r1 > 0 then do; if key = 0 | r1 < key then key = r1; end
         if r2 > 0 then do; if key = 0 | r2 < key then key = r2; end
         if key = 0 then leave
         if a <= na then do; if controlstore(a) = key then a = a + 1; end
         if b <= nb then do; if oth.controlstore(b) = key then b = b + 1; end
-        if g <= ng then do; if cat.stateglobalstore(g) = key then g = g + 1; end
-        if r1 = key then r1 = cat.statestorenext(r1)
-        if r2 = key then r2 = cat.statestorenext(r2)
+        if g <= ng then do; if storagecat.stateglobalstore(g) = key then g = g + 1; end
+        if r1 = key then r1 = storagecat.statestorenext(r1)
+        if r2 = key then r2 = storagecat.statestorenext(r2)
         if vectorwork(1,4) = 0 then return 0
         if samestorage(oth,key,observation) = 0 then return 0
       end
@@ -4576,7 +4577,9 @@ analysis: class
     ar_ref = reference _arena; ar = dereference ar_ref
     cp_ref = reference _checkpoints[id]; cp = dereference cp_ref
     call ar.bind(reference self)
-    call cp.usearena(ar_ref)
+    /* A copied checkpoint resolves both its cells and its implicit entry
+     * bindings against the receiving analysis. */
+    call cp.usearena(ar_ref,reference self)
     return .state.sealed(cp_ref,ar_ref,id)
   retaincheckpoint: method = .int
     arg expose value = .state
@@ -6930,7 +6933,7 @@ analysis: class
    * identity effect, borrowed tree ingress, retained child, possible callback
    * or unclosed delivery keeps unknown for the whole procedure. Later NULL,
    * COPY and setters never erase a previous identity exposure. This does not
-   * infer native/capacity/scalar cleanliness or remove an authored ENDLIFE.
+   * infer native/capacity/scalar cleanliness or remove an authored REFEXPIRE.
    * @param operation Exact source operation in this frozen analysis.
    * @param bank Register bank r/g/a.
    * @param number Register index.
@@ -8243,77 +8246,7 @@ analysis: class
       end
     end
     return 1
-  /** A returning foreign handler can inspect or change reachable values,
-   * including private cells exposed through parent-frame reflection. Preserve
-   * the possibility of the old entry value as well as an arbitrary write.
-   * Returning real handler frames restore ambient numeric state and cannot
-   * replace this frame's register-slot bindings. */
-  coldtransfer: method = .lltargetflow..state
-    arg incoming = .state, edge = .lltargetcfg..edge
-    ownership_ref = reference self; ownership = dereference ownership_ref
-    if edge.regioncomplete() = 0 then do
-      source = dereference _owner
-      if edge.sourceop() > 0 then do; if source.regionat(edge.sourceop()) = 0 then return incoming; end
-      if spend(incoming.copywork()) = 0 | scratch(incoming.bytes(),1) = 0 then return incoming
-      unknown = incoming.copy(); call unknown.clobber(); call unknown.clobberbindings(13); return unknown
-    end
-    if edge.coldactions() = 0 then return incoming
-    if spend(incoming.copywork() + edge.coldactions() + 1) = 0 | scratch(incoming.bytes(),1) = 0 then return incoming
-    result = incoming.copy(); action = .lltarget..record; operand = .lltarget..operand
-    profile = dereference _transfers; catalog = .llrxascatalog..catalog(); domain = .lltargettransfer..domain
-    reg = .int; second = .int; storage = .int; value = .cell; bit = .int; i = .int; d = .int; ordinal = .int
-    do ordinal = 1 to edge.coldactions()
-      action = edge.coldaction(ordinal); kind = action.action(); operand = action.operand(6)
-      reg = 0; storage = 0
-      if operand.kind() = 'R' then do
-        if spend(_regfunction[0]) = 0 then return result
-        reg = findregister(edge.function(),operand.bank(),operand.index())
-        if reg > 0 then storage = result.mapping(reg)
-      end
-      field = wordpos(kind,'digits fuzz form case standard')
-      if field > 0 then do
-        bit = 1; do i = 2 to field; bit = bit * 2; end
-        value = .cell()
-        if operand.kind() = 'I' then value = .cell('constant',0,0,'defined','present',operand)
-        else if reg > 0 then value = integercell(result,_bases[reg])
-        if spend(_regfunction[0] + _domains + 1) = 0 then return result
-        context = findregister(edge.function(),'context',0)
-        if context > 0 then do d = 1 to _domains
-          domain = profile.domain(d)
-          if domain.kind() = 'context' & domain.nativebit() = bit then do
-            if writecell(result,_bases[context],d,value,1,edge.function()) = 0 then return result
-          end
-        end
-      end
-      else if kind = 'endlife' then do
-        if reg > 0 then storage = _bases[reg]
-        if ownership.ownedbase(storage) then do
-          call result.setlifetime(storage,'ended',_storefunction[0] + action.id() * 2 + 1)
-          if spend(_domains) = 0 then return result
-          do d = 1 to _domains
-            domain = profile.domain(d)
-            if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('reference') then do
-              if writecell(result,storage,d,.cell('absent',0,0,'defined','absent'),1,edge.function()) = 0 then return result
-            end
-          end
-        end
-        else call result.clobber()
-      end
-      else if kind = 'unlink' then do
-        if reg > 0 then call result.bind(reg,result.base(reg),14)
-        else call result.clobberbindings(14)
-      end
-      else if kind = 'swap' | kind = 'link' then do
-        if spend(_regfunction[0]) = 0 then return result
-        operand = action.operand(7); second = findregister(edge.function(),operand.bank(),operand.index())
-        if reg = 0 | second = 0 then call result.clobberbindings(15)
-        else if kind = 'swap' then call result.exchange(reg,second)
-        else call result.bind(reg,result.mapping(second),15)
-      end
-    end
-    return result
-  /** A policy stores a syntactic slot, not its installation-time pointee.
-   * Resolve it only against the owning frame after crossed cold actions. */
+  /** Resolve the installed policy slot against its owning frame at delivery. */
   deliveryregister: method = .int
     arg edge = .lltargetcfg..edge
     if wordpos(edge.exposure(),'event-binding event-binding-async') = 0 | edge.policyinstallation() < 1 then return 0
@@ -8749,7 +8682,6 @@ analysis: class
       if spend(normal.copywork()) = 0 then return .state()
       next = normal.copy()
     end
-    next = coldtransfer(next,edge)
     if _status <> 'building' & _status <> 'ok' then return .state()
     if edge.targetblock() > 0 then do
       exp = edge.exposure()
@@ -9710,41 +9642,6 @@ analysis: class
     cfg = dereference _cfg; edge = cfg.edge(edgeid)
     if _scope[edge.function()] = 0 then return 1
     return currentedgepossible(edge)
-  /** Unused-handler elimination is outside the accepted SHRUG. Retain a
-   * cold row whenever its physical owner has an authored branch installer or
-   * an unresolved installation; absence needs only this structural check. */
-  coldactionused: method = .int
-    arg actionOperation = .int
-    i = .int
-    if <refvalid>(_owner) = 0 | <refvalid>(_transfers) = 0 | actionOperation < 1 then return -1
-    if _status <> 'building' & _status <> 'ok' then return -1
-    source = dereference _owner; profile = dereference _transfers
-    if source.pendingidentity() <> _inputrevision | profile.pendingidentity() <> _inputprofile then return -1
-    if source.valid() = 0 | profile.matches(_owner) = 0 | profile.premise() <> 'canonical' then return -1
-    if _scoped & _status <> 'ok' then return -1
-    source = dereference _owner; item = source.at(actionOperation)
-    if item.valid() = 0 | item.kind() <> '.inlineexit' then return -1
-    functionid = item.procedureid()
-    if functionid < 2 then return -1
-    if _scoped then do; if functionid > _scope[0] then return -1; if _scope[functionid] = 0 then return -1; end
-    profile = dereference _transfers; catalog = .llrxascatalog..catalog()
-    if spend(profile.handleroperations() + 1) = 0 then return -1
-    do i = 1 to profile.handleroperations()
-      installed = source.at(profile.handleroperation(i))
-      if installed.procedureid() <> functionid then iterate
-      effect = catalog.policyeffect(installed.opcode())
-      if effect = 7 | effect = 9 | effect = 14 | effect = 15 then return -1
-    end
-    body = source.body(functionid); candidate = .lltarget..record
-    if spend(body.records()) = 0 then return -1
-    do i = 1 to body.records()
-      candidate = body.record(i)
-      if candidate.kind() <> 'instruction' then iterate
-      if catalog.callbackobligations(candidate.opcode()) = 0 then iterate
-      if spend(source.procedures() * 3 + catalog.callcauses(candidate.opcode()) + 1) = 0 then return -1
-      if profile.callbackpolicyunknown(candidate.id()) then return -1
-    end
-    return 0
   /** A default IGNORE after dispatch resumes the already selected normal
    * successor without a handler or cold action. This describes delivery
    * only; the source operation's own effects still need their usual proof. */
@@ -9786,7 +9683,7 @@ analysis: class
       if edge.targetblock() <> block then iterate
       if edge.role() = 'normal' then do
         normals = normals + 1
-        if edge.phase() <> 'none' | edge.asynchronous() | edge.complete() = 0 | edge.regioncomplete() = 0 | edge.coldactions() <> 0 then return 0
+        if edge.phase() <> 'none' | edge.asynchronous() | edge.complete() = 0 | edge.regioncomplete() = 0 then return 0
         if edge.exposure() <> '' & edge.exposure() <> 'local' then return 0
       end
       else if currentedgepossible(edge) then do
@@ -10180,7 +10077,7 @@ analysis: class
           edge = cfg.outedge(sourceop,j)
           if edge.targetblock() <> block | cfg.edgefeasible(edge.id()) = 0 then iterate
           _intervalreason = 'cold-or-incomplete'
-          if edge.regioncomplete() = 0 | edge.coldactions() > 0 then return 0
+          if edge.regioncomplete() = 0 then return 0
           exposure = edge.exposure()
           _intervalreason = 'foreign-resume'
           if exposure = 'inherited' | exposure = 'inherited-async' | exposure = 'handler-call' | exposure = 'handler-call-async' | exposure = 'event-binding' | exposure = 'event-binding-async' then return 0
@@ -11133,28 +11030,6 @@ analysis: class
       reg = _regnext[reg]
     end
     return
-  coldedgeaccess: method = .void
-    arg expose row = .accessrow, current = .state, edge = .lltargetcfg..edge
-    profile = dereference _transfers; catalog = .llrxascatalog..catalog()
-    if edge.regioncomplete() = 0 then do
-      source = dereference _owner
-      if edge.sourceop() > 0 then do; if source.regionat(edge.sourceop()) = 0 then return; end
-      call row.add('observe',0); return
-    end
-    do ordinal = 1 to edge.coldactions()
-      action = edge.coldaction(ordinal); operand = action.operand(6); kind = action.action()
-      if wordpos(kind,'unlink swap link') > 0 then do; call row.add('observe',0); iterate; end
-      if operand.kind() <> 'R' then iterate
-      reg = findregister(edge.function(),operand.bank(),operand.index()); storage = 0
-      if reg > 0 then storage = _bases[reg]
-      do d = 1 to _domains
-        domain = profile.domain(d)
-        if domain.kind() <> 'component' & domain.kind() <> 'flag' then iterate
-        if kind <> 'endlife' & (domain.kind() <> 'component' | domain.nativebit() <> catalog.componentmask('I')) then iterate
-        call row.add('observe',accessdomain(edge.function(),storage,d))
-      end
-    end
-    return
   deliveryedgeaccess: method = .void
     arg expose row = .accessrow, incoming = .state, edge = .lltargetcfg..edge
     ownership_ref = reference self; ownership = dereference ownership_ref
@@ -11177,8 +11052,8 @@ analysis: class
     _projection = .llirgraph..access(_index,'rxas.target.flow.v1.' || _profileid,1000000,lllimits..remaining(_bytelimit,_bytes),lllimits..remaining(_worklimit,_work))
     row = .accessrow; empty = .int[]; before = .state; departing = .state; boundaryrow = .accessrow
     paths = .object[]; observations = .int[]; list = .int[]
-    action = .lltargettransfer..action; j = .int; k = .int
-    edge = .lltargetcfg..edge; continuation = .accessrow; abi = .abicallbackfact
+    action = .lltargettransfer..action; j = .int; k = .int; exp = .string
+    edge = .lltargetcfg..edge; abi = .abicallbackfact
     do i = 1 to _instructions[0]
       op = _instructions[i]; projected = cfg.projectedop(op)
       if projected = 0 | index.opcode(projected) <= 16 then iterate
@@ -11213,8 +11088,9 @@ analysis: class
           /* Delivery resets/resizes the saved destination and its owned
            * child lifetimes. Pin that real continuation effect, independently
            * of transparent payload COPY and install-time observations. */
-          if wordpos(edge.exposure(),'event-binding event-binding-async') > 0 then call _projection.pincontinuation(projected)
-          exceptional = edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async'
+          exp = edge.exposure()
+          if exp == 'event-binding' | exp == 'event-binding-async' then call _projection.pincontinuation(projected)
+          exceptional = edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(exp,6) <> '-async'
           row = projectpath(instruction,before,exceptional,edge.phase(),edge.id())
           abi = abicallbackat(op,edge.id())
           if abi.possible() then call _projection.pincontinuation(projected)
@@ -11222,17 +11098,7 @@ analysis: class
           if _afterpresent[op] then do
             if edge.phase() = 'after' | edge.role() = 'normal' then departing = checkpoint(_after[op])
           end
-          continuation = .accessrow()
-          call coldedgeaccess(continuation,departing,edge)
-          if wordpos(edge.exposure(),'event-binding event-binding-async') > 0 then do
-            departing = coldtransfer(departing,edge)
-            call deliveryedgeaccess(row,departing,edge)
-          end
-          if continuation.complete() = 0 then call _projection.pincontinuation(projected)
-          else do
-            observations = continuation.observations()
-            do k = 1 to observations[0]; call row.add('observe',observations[k]); end
-          end
+          if exp == 'event-binding' | exp == 'event-binding-async' then call deliveryedgeaccess(row,departing,edge)
           if _status <> 'ok' then leave
           paths[j] = row as .object
           if row.complete() = 0 then complete = 0

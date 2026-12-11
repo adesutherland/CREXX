@@ -1,10 +1,11 @@
 # One selected ordinary VM cell. Independent source/hand targets own values and
 # physical observations; no output is recorded as a new golden.
-foreach(required VM ASSEMBLER LINKER HELPER COMMAND_IMAGE OWNER_IMAGE SOURCE WORK)
+foreach(required VM ASSEMBLER LINKER RXDAS ASSEMBLER_IMAGE COMMAND_IMAGE OWNER_IMAGE SOURCE WORK)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "Missing ${required}")
   endif()
 endforeach()
+include("${CMAKE_CURRENT_LIST_DIR}/stage.cmake")
 string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef nonce)
 set(task "${WORK}-${nonce}")
 if(EXISTS "${task}")
@@ -103,9 +104,8 @@ foreach(kind quiet frame code)
   if(NOT normal STREQUAL expected OR NOT hand STREQUAL hand_expected)
     message(FATAL_ERROR "${kind}: independent ordinary/hand value mismatch: [${normal}] [${hand}]")
   endif()
-  run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-    --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-    --scratch "${arm}/context" --procedure main -o "${arm}/cleaned.rxbin")
+  clean_fixture("${arm}/context" "${arm}/normal.rxbin"
+    "${SOURCE}/root.rxas" "${SOURCE}/${kind}.rxas" "${arm}/provider.rxbin" "${arm}/cleaned.rxbin" --procedure main)
   set(diagnostic "${last_output}")
   file(READ "${arm}/context/cleaned-root.rxas" cleaned)
   if(kind STREQUAL "code")
@@ -121,10 +121,9 @@ foreach(kind quiet frame code)
       message(FATAL_ERROR "quiet: shared cleanup must remove the unobserved literal9 store\n${diagnostic}\n${cleaned}")
     endif()
     file(MAKE_DIRECTORY "${arm}/terminal-context")
-    run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-      --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-      --scratch "${arm}/terminal-context" --procedure main
-      --capabilities "dead assign" -o "${arm}/terminal.rxbin")
+    clean_fixture("${arm}/terminal-context" "${arm}/normal.rxbin"
+    "${SOURCE}/root.rxas" "${SOURCE}/${kind}.rxas" "${arm}/provider.rxbin" "${arm}/terminal.rxbin" --procedure main
+      --capabilities "dead assign")
     if(NOT last_output MATCHES "linked-root: changed:")
       message(FATAL_ERROR "quiet: terminal schedule must publish cleanup\n${last_output}")
     endif()
@@ -138,15 +137,14 @@ foreach(kind quiet frame code)
     endif()
     # A caller threshold warns while the complete validated image is published.
     file(MAKE_DIRECTORY "${arm}/advisory-context")
-    execute_process(COMMAND "${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-      --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-      --scratch "${arm}/advisory-context" --procedure main --work 1
-      -o "${arm}/advisory.rxbin" RESULT_VARIABLE advised
-      OUTPUT_VARIABLE advisory_output ERROR_VARIABLE advisory_error TIMEOUT 90)
-    if(NOT advised EQUAL 0 OR NOT advisory_output MATCHES "linked-root: changed:")
-      message(FATAL_ERROR "quiet: advisory cleanup did not complete\n${advised}\n${advisory_output}\n${advisory_error}")
+    clean_fixture("${arm}/advisory-context" "${arm}/normal.rxbin"
+      "${SOURCE}/root.rxas" "${SOURCE}/${kind}.rxas" "${arm}/provider.rxbin" "${arm}/advisory.rxbin"
+      --procedure main --work 1)
+    if(NOT last_output MATCHES "linked-root: changed:")
+      message(FATAL_ERROR "Advisory cleanup did not complete
+${last_output}")
     endif()
-    require_resource_warning("${advisory_error}")
+    require_resource_warning("${last_warnings}")
     run_checked("${VM}" "${arm}/advisory.rxbin")
     if(NOT last_output STREQUAL expected)
       message(FATAL_ERROR "quiet: advisory cleanup disagrees with the independent hand value8\n${last_output}")
@@ -159,7 +157,9 @@ foreach(kind quiet frame code)
       cleaned MATCHES "load[ \t]+r[0-9]+,[ \t]*9([ \t\r\n]|$)")
     message(FATAL_ERROR "code: current-image reflection must permit removing the unobserved literal9 store\n${diagnostic}\n${cleaned}")
   endif()
-  run_checked("${VM}" "${OWNER_IMAGE}" -a "${HELPER}" "${arm}/normal.rxbin" "${arm}/context" "${kind}")
+  file(MAKE_DIRECTORY "${arm}/context/missing-provider")
+  configure_file("${arm}/context/manifest.tsv" "${arm}/context/missing-provider/manifest.tsv" COPYONLY)
+  run_checked("${VM}" "${OWNER_IMAGE}" -a "${arm}/context" "${kind}")
   if(NOT last_output MATCHES "POSTLINK_OWNER[|]PASS[|]${kind}")
     message(FATAL_ERROR "${kind}: exact-source lifecycle/resource control missing\n${last_output}")
   endif()
@@ -189,9 +189,8 @@ foreach(kind initializer-quiet initializer-frame)
   if(NOT normal STREQUAL expected OR NOT last_output STREQUAL expected)
     message(FATAL_ERROR "${kind}: independent startup/global/caller values disagree: [${normal}] [${last_output}]")
   endif()
-  run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-    --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-    --scratch "${arm}/context" --procedure main --capabilities all -o "${arm}/cleaned.rxbin")
+  clean_fixture("${arm}/context" "${arm}/normal.rxbin"
+    "${SOURCE}/initializer-root.rxas" "${SOURCE}/${kind}.rxas" "${arm}/provider.rxbin" "${arm}/cleaned.rxbin" --procedure main --capabilities all)
   set(diagnostic "${last_output}")
   file(READ "${arm}/context/cleaned-root.rxas" cleaned)
   run_checked("${VM}" "${arm}/cleaned.rxbin")
@@ -207,7 +206,9 @@ foreach(kind initializer-quiet initializer-frame)
   endif()
   # Existing lifecycle/owner assertions also cover warm provider reuse, failed
   # loads, one-work refusal and replacement under this initializer-bearing call.
-  run_checked("${VM}" "${OWNER_IMAGE}" -a "${HELPER}" "${arm}/normal.rxbin" "${arm}/context" "${owner_kind}")
+  file(MAKE_DIRECTORY "${arm}/context/missing-provider")
+  configure_file("${arm}/context/manifest.tsv" "${arm}/context/missing-provider/manifest.tsv" COPYONLY)
+  run_checked("${VM}" "${OWNER_IMAGE}" -a "${arm}/context" "${owner_kind}")
   if(NOT last_output MATCHES "POSTLINK_OWNER[|]PASS[|]${owner_kind}")
     message(FATAL_ERROR "${kind}: exact-source lifecycle/resource control missing\n${last_output}")
   endif()
@@ -221,10 +222,8 @@ run_checked("${ASSEMBLER}" -n -o "${arm}/root" "${SOURCE}/nested-parent.rxas")
 run_checked("${ASSEMBLER}" -n -o "${arm}/hand" "${SOURCE}/nested-parent.expected.rxas")
 run_checked("${LINKER}" -o "${arm}/normal" "${arm}/root.rxbin")
 run_checked("${LINKER}" -o "${arm}/hand-linked" "${arm}/hand.rxbin")
-run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-  --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-  --scratch "${arm}/context" --procedure main --procedure middle --capabilities all
-  -o "${arm}/cleaned.rxbin")
+clean_fixture("${arm}/context" "${arm}/normal.rxbin"
+    "${SOURCE}/nested-parent.rxas" "" "" "${arm}/cleaned.rxbin" --procedure main --procedure middle --capabilities all)
 set(diagnostic "${last_output}")
 file(READ "${arm}/context/cleaned-root.rxas" cleaned)
 if(NOT diagnostic MATCHES "linked-root: changed:" OR
@@ -246,13 +245,16 @@ foreach(kind transport window-exact window-unknown)
   file(MAKE_DIRECTORY "${arm}" "${arm}/context")
   if(kind STREQUAL "transport")
     set(provider "${task}/quiet/provider.rxbin")
+    set(provider_source "${SOURCE}/quiet.rxas")
     set(expected "14\n")
   elseif(kind STREQUAL "window-exact")
     run_checked("${ASSEMBLER}" -n -o "${arm}/provider" "${SOURCE}/window-sum.rxas")
+    set(provider_source "${SOURCE}/window-sum.rxas")
     set(provider "${arm}/provider.rxbin")
     set(expected "16\n")
   else()
     run_checked("${ASSEMBLER}" -n -o "${arm}/provider" "${SOURCE}/window-first.rxas")
+    set(provider_source "${SOURCE}/window-first.rxas")
     set(provider "${arm}/provider.rxbin")
     set(expected "11\n")
   endif()
@@ -272,10 +274,9 @@ foreach(kind transport window-exact window-unknown)
   if(NOT last_output STREQUAL expected)
     message(FATAL_ERROR "${kind}: independent hand value mismatch [${last_output}]")
   endif()
-  run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-    --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-    --scratch "${arm}/context" --procedure main
-    --capabilities "dead copies assign" -o "${arm}/cleaned.rxbin")
+  clean_fixture("${arm}/context" "${arm}/normal.rxbin"
+    "${SOURCE}/${kind}.rxas" "${provider_source}" "${provider}" "${arm}/cleaned.rxbin" --procedure main
+    --capabilities "dead copies assign")
   run_checked("${VM}" "${arm}/cleaned.rxbin" ${runtime_args})
   if(NOT last_output STREQUAL expected)
     message(FATAL_ERROR "${kind}: shared cleanup disagrees with the independent hand value [${last_output}]")
@@ -292,7 +293,7 @@ foreach(kind transport window-exact window-unknown)
   elseif(NOT locals LESS 10)
     message(FATAL_ERROR "${kind}: finite window must allow frame relocation/compaction\n${cleaned}")
   endif()
-  if(kind STREQUAL "transport" AND cleaned MATCHES "(^|\n)[ \t]*(copy|settp|nulln|loadsettp2)[ \t]")
+  if(kind STREQUAL "transport" AND cleaned MATCHES "(^|\n)[ \t]*(copy|setflags|null)[ \t]")
     message(FATAL_ERROR "transport: typed reads must eliminate unused full snapshots/flag/reset staging\n${cleaned}")
   endif()
 endforeach()
@@ -316,8 +317,8 @@ padded_unselected() .locals=128
   load r1,1
   setattrs r0,r1
   load r2,7
-  isetattr1 r0,1,r2
-  igetattr1 r3,1,r0
+  attrseti r0,1,r2
+  attrgeti r3,1,r0
   ret r3
 ]=])
     set(zero [=[
@@ -349,10 +350,9 @@ scoped_zero() .locals=0
   if(kind STREQUAL "coalescing" OR kind STREQUAL "coalescing-unselected")
     list(APPEND procedures --procedure choose)
   endif()
-  run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-    --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-    --scratch "${arm}/context" ${procedures}
-    --capabilities "${capabilities}" -o "${arm}/cleaned.rxbin")
+  clean_fixture("${arm}/context" "${arm}/normal.rxbin"
+    "${input}" "" "" "${arm}/cleaned.rxbin" ${procedures}
+    --capabilities "${capabilities}")
   file(READ "${arm}/context/cleaned-root.rxas" cleaned)
   if(kind STREQUAL "coalescing" OR kind STREQUAL "coalescing-unselected")
     set(expected "9\n7\n")
@@ -361,7 +361,7 @@ scoped_zero() .locals=0
     endif()
   elseif(kind STREQUAL "coalescing-overflow")
     set(expected "7\n")
-    if(NOT cleaned MATCHES "(^|\n)[ \t]*iadd[ \t]" OR NOT cleaned MATCHES "(^|\n)[ \t]*icopy[ \t]")
+    if(NOT cleaned MATCHES "(^|\n)[ \t]*idiv[ \t]" OR NOT cleaned MATCHES "(^|\n)[ \t]*icopy[ \t]")
       message(FATAL_ERROR "overflow: independent old temporary and its commit must remain\n${cleaned}")
     endif()
   else()
@@ -404,7 +404,7 @@ scoped_zero() .locals=0
       string(REGEX REPLACE "[ \t]*,[ \t]*" "," row "${row}")
       list(APPEND actual_padding "${row}")
     endforeach()
-    set(expected_padding "null r0;load r1,1;setattrs r0,r1;load r2,7;isetattr1 r0,1,r2;igetattr1 r3,1,r0;ret r3")
+    set(expected_padding "null r0;load r1,1;setattrs r0,r1;load r2,7;attrseti r0,1,r2;attrgeti r3,1,r0;ret r3")
     if(NOT actual_padding STREQUAL expected_padding)
       message(FATAL_ERROR "unselected padded body changed: [${actual_padding}]")
     endif()
@@ -426,11 +426,10 @@ run_checked("${ASSEMBLER}" -n -o "${arm}/hand" "${SOURCE}/tables.expected.rxas")
 run_checked("${LINKER}" -o "${arm}/normal" "${arm}/root.rxbin")
 run_checked("${LINKER}" -o "${arm}/hand-linked" "${arm}/hand.rxbin")
 set(expected "11\n12\n19\n21\n22\n29\n31\n32\n39\n")
-run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-  --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-  --scratch "${arm}/context" --procedure main --procedure tableexact
+clean_fixture("${arm}/context" "${arm}/normal.rxbin"
+    "${SOURCE}/tables.rxas" "" "" "${arm}/cleaned.rxbin" --procedure main --procedure tableexact
   --procedure tablepadded --procedure tableinteger
-  --capabilities "layout dead copies assign" -o "${arm}/cleaned.rxbin")
+  --capabilities "layout dead copies assign")
 if(NOT last_output MATCHES "linked-root: changed:")
   message(FATAL_ERROR "tables: rich cleanup must remove the independent dead99/next-hop\n${last_output}")
 endif()
@@ -480,10 +479,8 @@ foreach(kind argument-typed-scalar-getter typed-getter-retry-retain typed-getter
   else()
     set(procedures --procedure main)
   endif()
-  run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-    --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-    --scratch "${arm}/context" ${procedures} --capabilities all
-    -o "${arm}/cleaned.rxbin")
+  clean_fixture("${arm}/context" "${arm}/normal.rxbin"
+    "${aggregate_source}/${kind}.rxas" "" "" "${arm}/cleaned.rxbin" ${procedures} --capabilities all)
   file(READ "${arm}/context/cleaned-root.rxas" cleaned)
   if(kind STREQUAL "argument-typed-scalar-getter" OR kind STREQUAL "typed-getter-retry-retain" OR kind STREQUAL "typed-getter-window-retain")
     string(REGEX MATCHALL "(^|\n)[ \t]*copy[ \t]" copies "${cleaned}")
@@ -499,9 +496,9 @@ foreach(kind argument-typed-scalar-getter typed-getter-retry-retain typed-getter
       endif()
       string(FIND "${cleaned}" "${header}" getter_start)
       string(SUBSTRING "${cleaned}" ${getter_start} -1 getter)
-      if(NOT getter MATCHES "(^|\n)[ \t]*assertinitialized[ \t]+a1([^A-Za-z0-9_]|$)" OR
+      if(NOT getter MATCHES "(^|\n)[ \t]*checkinit[ \t]+a1([^A-Za-z0-9_]|$)" OR
           NOT getter MATCHES "(^|\n)[ \t]*null[ \t]+r[0-9]+" OR
-          NOT getter MATCHES "(^|\n)[ \t]*igetattr1[ \t]+r[0-9]+,[ \t]*1,[ \t]*a1([^A-Za-z0-9_]|$)")
+          NOT getter MATCHES "(^|\n)[ \t]*attrgeti[ \t]+r[0-9]+,[ \t]*1,[ \t]*a1([^A-Za-z0-9_]|$)")
         message(FATAL_ERROR "typed getter lost its guard, old temporary cleanup or direct integer read\n${getter}")
       endif()
     elseif(NOT copy_count EQUAL 1)
@@ -517,13 +514,12 @@ foreach(kind argument-typed-scalar-getter typed-getter-retry-retain typed-getter
   if(kind STREQUAL "argument-typed-scalar-getter")
     # Cover refine=0 with the already assembled original and its same oracle.
     file(MAKE_DIRECTORY "${arm}/copies-context")
-    run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-      --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-      --scratch "${arm}/copies-context" --procedure scalar_getter
-      --capabilities copies -o "${arm}/copies-only.rxbin")
+    clean_fixture("${arm}/copies-context" "${arm}/normal.rxbin"
+    "${aggregate_source}/${kind}.rxas" "" "" "${arm}/copies-only.rxbin" --procedure scalar_getter
+      --capabilities copies)
     file(READ "${arm}/copies-context/cleaned-root.rxas" copies_cleaned)
     if(copies_cleaned MATCHES "(^|\n)[ \t]*copy[ \t]" OR
-        NOT copies_cleaned MATCHES "(^|\n)[ \t]*igetattr1[ \t]+r[0-9]+,[ \t]*1,[ \t]*a1([^A-Za-z0-9_]|$)")
+        NOT copies_cleaned MATCHES "(^|\n)[ \t]*attrgeti[ \t]+r[0-9]+,[ \t]*1,[ \t]*a1([^A-Za-z0-9_]|$)")
       message(FATAL_ERROR "copies-only typed getter must remove COPY and read the incoming parent\n${copies_cleaned}")
     endif()
     run_checked("${VM}" "${arm}/copies-only.rxbin")
@@ -563,7 +559,7 @@ function(require_integer_identity_shape text arm)
       message(FATAL_ERROR "${arm}/${name}: expected ${wanted} typed commit(s), found ${count}\n${body}")
     endif()
   endforeach()
-  foreach(mnemonic iadd sigbr signal)
+  foreach(mnemonic idiv sigbr signal)
     if(NOT text MATCHES "${instruction_start}${mnemonic}[ \t]")
       message(FATAL_ERROR "${arm}: lost genuine overflow or authored ${mnemonic} duty\n${text}")
     endif()
@@ -584,15 +580,13 @@ run_checked("${ASSEMBLER}" -n -o "${arm}/hand" "${SOURCE}/integer-identities.exp
 foreach(image root native-root hand)
   run_checked("${LINKER}" -o "${arm}/${image}-linked" "${arm}/${image}.rxbin")
 endforeach()
-run_checked("${HELPER}" export "${arm}/native-root-linked.rxbin" "${arm}/native-export")
+run_checked("${RXDAS}" -o "${arm}/native-export/member-0.rxas" "${arm}/native-root-linked.rxbin")
 file(READ "${arm}/native-export/member-0.rxas" native)
 require_integer_identity_shape("${native}" native)
-run_checked("${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
-  --rxas "${ASSEMBLER}" --image "${arm}/root-linked.rxbin"
-  --scratch "${arm}/context" --procedure identity_product --procedure identity_sum
+clean_fixture("${arm}/context" "${arm}/root-linked.rxbin"
+    "${SOURCE}/integer-identities.rxas" "" "" "${arm}/cleaned.rxbin" --procedure identity_product --procedure identity_sum
   --procedure identity_difference --procedure identity_alias --procedure identity_self
-  --procedure identity_cold --procedure retained_overflow --capabilities all
-  -o "${arm}/cleaned.rxbin")
+  --procedure identity_cold --procedure retained_overflow --capabilities all)
 file(READ "${arm}/context/cleaned-root.rxas" cleaned)
 require_integer_identity_shape("${cleaned}" rich)
 file(READ "${SOURCE}/integer-identities.output" expected)

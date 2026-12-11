@@ -98,8 +98,8 @@ main: procedure = .int
   if fastinvalid.status() <> 'invalid' | fastinvalid.output().bytes() <> 0 then do; say 'FAIL|fast validates before optional deletion'; return 1; end
   deadframe = 'main() .locals=0' || nl || 'ret 0' || nl || '.inlineframe 1 1 "invalid.rxas" "main" 0' || nl || 'say "unreachable"' || nl || 'ret 0' || nl
   refusedframe = assembler_service.assemble(deadframe as .binary,'invalid-frame.rxas','installed:invalid-frame',,,,1)
-  if refusedframe.status() <> 'invalid' | refusedframe.output().bytes() <> 0 | refusedframe.optimizationwork() < 1 then do
-    say 'FAIL|dead-code frame cycle cannot disappear before source admission'; return 1
+  if refusedframe.status() <> 'invalid' | refusedframe.output().bytes() <> 0 | refusedframe.optimizationwork() <> 0 then do
+    say 'FAIL|retired directive in unreachable code must fail before optimization'; return 1
   end
   /* Retired source syntax is rejected before optional diagnostic omission. */
   traceinput = 'main() .locals=1' || nl || '.traceevent "A" 6 "K" "S" "s" 0 0 0 0 "" ""' || nl || 'ret 0' || nl
@@ -178,7 +178,12 @@ boundedcontrol: procedure = .int
     say 'FAIL|late bounded cutoff must retain committed physical edits: ' || retained.diagnostic(); return 0
   end
   retained_output = retained.output(); retained_image = retained_output.chunk(1)
-  assembler bineq same,full_image,retained_image
+  /* An incomplete optional pass does not seal, even when all executable
+   * edits were already committed. Compare against the unsealed full queue. */
+  plain = assembler_service.assemblebounded(edited as .binary,name,artifact,work,bytes,work,bytes,work,bytes,,,0)
+  if plain.status() \== 'ok' | plain.effort() \== 'complete' then do; say 'FAIL|unsealed full queue'; return 0; end
+  plain_output = plain.output(); plain_image = plain_output.chunk(1)
+  assembler bineq same,plain_image,retained_image
   if same = 0 then do; say 'FAIL|late physical cutoff altered the committed queue'; return 0; end
 
   refused = assembler_service.assemblebounded(deadframe as .binary,name,artifact,work,bytes,work,bytes,0,0)

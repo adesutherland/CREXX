@@ -249,10 +249,9 @@ windowfacts: procedure = .int
   if mode = 1 then ignored = two(body,'link',body.reg('r',4),body.reg('r',3),at)
   fields = .object[]
   fields[1] = body.reg('r',7) as .object; fields[2] = .lltarget..operand.procedure('callee') as .object; fields[3] = body.reg('r',3) as .object
-  name = 'call'
-  if mode = 2 then do; name = 'swapcall'; fields[4] = body.reg('r',3) as .object; fields[5] = body.reg('r',6) as .object; end
-  if mode = 3 then do; name = 'settpcall'; fields[4] = body.reg('r',3) as .object; fields[5] = .lltarget..operand.integer(768) as .object; end
-  called = body.emit(name,fields,at)
+  if mode = 2 then ignored = two(body,'icopy',body.reg('r',3),body.reg('r',6),at)
+  if mode = 3 then ignored = two(body,'setflags',body.reg('r',3),.lltarget..operand.integer(768),at)
+  called = body.emit('call',fields,at)
   unrequested = one(body,'ret',.lltarget..operand.integer(0),at)
   body = draft.procedure('callee',0,at); ignored = one(body,'ret',.lltarget..operand.integer(0),at)
   source = draft.finish(); failures = failures + check(source.valid(),'captured-window source validates ' || mode)
@@ -268,7 +267,8 @@ windowfacts: procedure = .int
   if flow.status() <> 'ok' then return failures
   count = flow.windowcount(called)
   if mode = 0 | mode = 3 then failures = failures + check(count = 2,'nonadjacent count and neutral flags retain captured integer2 ' || mode)
-  else failures = failures + check(count = -1,'actual alias or fused binding change retains unknown capture ' || mode)
+  else if mode = 2 then failures = failures + check(count = 1,'the later integer assignment supplies one argument at the call')
+  else failures = failures + check(count = -1,'actual argument aliases the count cell')
   if mode = 0 then do
     failures = failures + check(flow.reached(unrequested),'window-only omitted descendants remain possibly reached')
     limited = .rrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer',1)

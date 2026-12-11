@@ -3,7 +3,7 @@
 .globals=0
 probe() .expose=postlink.probe
   .meta "postlink.probe"="b" ".int" probe() ""
-main() .locals=3 .entry=program-default
+main() .locals=3
   load r1,0
   call r2,probe(),r1
   call r2,probe(),r1

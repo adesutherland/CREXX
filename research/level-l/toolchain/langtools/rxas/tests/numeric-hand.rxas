@@ -1,0 +1,57 @@
+/* The VM restores the calling numeric context on a normal return and when
+ * DIVISION_BY_ZERO transfers to the caller's handler. */
+.globals=0
+main() .locals=4
+  numsci 7,2,2
+  setnumfuz 2
+  setnumfrm 2
+  load r1,3d
+  load r0,1
+  setflags r1,768
+  call r2,quotient(),r0
+  say r2
+  getnumdgts r3
+  bne numeric_bad,r3,7
+  getnumfuz r3
+  bne numeric_bad,r3,2
+  getnumfrm r3
+  bne numeric_bad,r3,2
+  getnumcas r3
+  bne numeric_bad,r3,2
+  getnumstd r3
+  bne numeric_bad,r3,2
+  load r3,"normal-restored"
+  say r3
+  sigbr numeric_caught,"DIVISION_BY_ZERO"
+  load r1,0d
+  load r0,1
+  setflags r1,768
+  call r2,quotient(),r0
+  load r3,"missing-division-by-zero"
+  say r3
+  ret 1
+numeric_caught:
+  getnumdgts r3
+  bne numeric_bad,r3,7
+  getnumfuz r3
+  bne numeric_bad,r3,2
+  getnumfrm r3
+  bne numeric_bad,r3,2
+  getnumcas r3
+  bne numeric_bad,r3,2
+  getnumstd r3
+  bne numeric_bad,r3,2
+  load r3,"cold-restored"
+  say r3
+  ret 0
+numeric_bad:
+  load r3,"numeric-context-not-restored"
+  say r3
+  ret 1
+
+quotient() .locals=4
+  numsci 18,1,1
+  load r2,1d
+  ddiv r3,r2,a1
+  dtos r3
+  ret r3

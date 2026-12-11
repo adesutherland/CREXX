@@ -2,7 +2,7 @@
  * may remain live together after their equalizing move. No value solve is
  * needed to share their component lifelines. */
 .globals=0
-main() .locals=2 .entry=program-default
+main() .locals=2
   call r0,choose()
   load r1,0
   call1 r0,choose(),r1

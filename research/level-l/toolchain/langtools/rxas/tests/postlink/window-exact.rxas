@@ -3,7 +3,7 @@
 .globals=0
 probe() .expose=postlink.sum
   .meta "postlink.sum"="b" ".int" probe() "p1=.int,p2=.int"
-main() .locals=10 .entry=program-default
+main() .locals=10
   load r6,2
   icopy r3,r6
   load r4,7

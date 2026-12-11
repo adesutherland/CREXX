@@ -10,7 +10,8 @@ import llrxascatalog
 import llrxas
 import rrxasmachine
 import rrxaslegacy
-import llbincodec
+import llrxgraph
+import llrxi1capsule
 import llgraphobserve
 
 imax: procedure = .int
@@ -21,7 +22,7 @@ imax: procedure = .int
 /** Complete binary result. No failure has a publishable replacement. Assembly
  * and optional optimization retain separate bounded owners. Total usage sums
  * their logical construction reservations, not CPU time or process RSS; the
- * existing native graph/codec has its own checked structural limits. */
+ * shared RXBIN graph and codec enforce their own structural limits. */
 result: class
   _status = .string
   _message = .string
@@ -294,14 +295,16 @@ key: procedure = .string
  * optimizer allowance. Level 2 also uses aggregate views and widens guarded
  * byte-copy loops after legacy optimization.
  * An optional borrowed observer records bounded diagnostics with its own
- * allowance; it changes no decision, image or public producer ledger. */
+ * allowance; it changes no decision, image or public producer ledger.
+ * sealinline defaults to enabled at positive levels. On success the complete
+ * RXBIN includes the selected RXI1 seals. A sealing failure returns no image. */
 service: class
   _reader = .rrxasinput..reader
   *: factory
     _reader = .rrxasinput..reader()
     return
   assemble: method = .rrxasassemble..result
-    arg source = .binary, name = .string, artifact = .string, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy, level = 0, optwork = 1000000, optbytes = 67108864, ?observer = reference .llgraphobserve..session
+    arg source = .binary, name = .string, artifact = .string, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy, level = 0, optwork = 1000000, optbytes = 67108864, ?observer = reference .llgraphobserve..session, sealinline = -1
     physical = .rrxasrecords..module
     if level <> 0 & level <> 1 & level <> 2 then return .result('invalid','optimization level must be 0, 1 or 2',0,0,0)
     if level > 0 & (lllimits..allowance(optwork) = 0 | lllimits..allowance(optbytes) = 0) then return .result('limit','positive optimization allowances required',0,0,0)
@@ -312,14 +315,15 @@ service: class
       status = 'invalid'; if physical.status() = 2 then status = 'limit'
       return .result(status,physical.error(),physical.offset(),physical.usedwork(),physical.usedbytes())
     end
-    request = .binding(physical,work,bytes,level,optwork,optbytes)
+    request = .binding(physical,work,bytes,level,optwork,optbytes,sealinline)
     if ?observer then ignored = request.observe(observer)
     return request.assemble()
   /** Explicit bounded level 2 for the research worker. `work/bytes` cover
    * ordinary physical assembly, `queuework/queuebytes` cover the mandatory
-   * numeric queue, and `optwork/optbytes` are the remaining optional grant. */
+   * numeric queue, and `optwork/optbytes` are the optional grant. Sealing is
+   * eligible only with a positive grant in both dimensions and completed effort. */
   assemblebounded: method = .rrxasassemble..result
-    arg source = .binary, name = .string, artifact = .string, work = .int, bytes = .int, queuework = .int, queuebytes = .int, optwork = .int, optbytes = .int, ?limits = .lllimits..policy, ?observer = reference .llgraphobserve..session
+    arg source = .binary, name = .string, artifact = .string, work = .int, bytes = .int, queuework = .int, queuebytes = .int, optwork = .int, optbytes = .int, ?limits = .lllimits..policy, ?observer = reference .llgraphobserve..session, sealinline = -1
     if work < 1 | bytes < 1 | queuework < 1 | queuebytes < 1 | optwork < 0 | optbytes < 0 then
       return .result('invalid','LL_RXAS_FAST: invalid bounded assembly allowances',0,0,0)
     physical = .rrxasrecords..module; assembled = .rrxasassemble..result
@@ -333,7 +337,7 @@ service: class
         assembled = .result(status,physical.error(),physical.offset(),physical.usedwork(),physical.usedbytes())
       end
       else do
-        request = .binding(physical,work,bytes,2,queuework,queuebytes)
+        request = .binding(physical,work,bytes,2,queuework,queuebytes,sealinline)
         call request.configureeffort(optwork,optbytes)
         if ?observer then ignored = request.observe(observer)
         assembled = request.assemble()
@@ -358,14 +362,12 @@ binding: class
   _payload = .binary[]
   _procids = .int[]
   _proclocals = .int[]
-  _procowned = .int[]
   _procrecord = .int[]
   _address = .int[]
   _opcodes = .int[]
   _signatures = .string[]
   _instructiontables = .int[]
   _tablepositions = .int[]
-  _aliases = .int[]
   _aliaskind = .string[]
   _tables = .rrxasassemble..jumptable[]
   _procedurehead = .int
@@ -376,6 +378,7 @@ binding: class
   _metadatatail = .int
   _cells = .buffer
   _level = .int
+  _sealinline = .int
   _optworklimit = .int
   _optbytelimit = .int
   _machine = .rrxasmachine..stream
@@ -398,10 +401,12 @@ binding: class
   _workeffortwork = .int
   _workeffortbytes = .int
   *: factory
-    arg source = .rrxasrecords..module, work = .int, bytes = .int, level = 0, optwork = 1000000, optbytes = 67108864
+    arg source = .rrxasrecords..module, work = .int, bytes = .int, level = 0, optwork = 1000000, optbytes = 67108864, sealinline = -1
     /* VALUE ingress owns this tree; consume it before publishing any view. */
     assembler move _source,source
     _fuel = .allowance(work,bytes,_source.usedwork(),_source.usedbytes())
+    _sealinline = sealinline
+    if sealinline = -1 then _sealinline = level > 0
     _level = level; _optworklimit = optwork; _optbytelimit = optbytes
     _catalog = .llrxascatalog..catalog()
     _procedurehead = -1; _exposurehead = -1; _metadatahead = -1
@@ -487,7 +492,7 @@ binding: class
     return id
   inventory: method = .void
     item = .rrxasrecords..record; field = .rrxasrecords..operand; out = .buffer
-    codeaddress = 0; id = .int; ordinal = .int; locals = .int; name = .string; exposed = .string; code = .int[]
+    codeaddress = 0; id = .int; ordinal = .int; locals = .int; name = .string; exposed = .string
     source_ref = reference _source; source = dereference source_ref
     fuel_ref = reference _fuel; fuel = dereference fuel_ref
     sym_r = reference _symbols; sym = dereference sym_r
@@ -499,7 +504,6 @@ binding: class
       select
         when item.kind() = 'procedure' | item.kind() = 'import' then do
           ordinal = item.procedure(); field = item.operand(1); name = field.text(); locals = 0
-          if left(name,1) = '@' then do; call fuel.fail('qualified procedure references are operand-only'); return; end
           if item.kind() = 'procedure' then do; field = item.operand(2); locals = field.index(); field = item.operand(3); end
           else do; field = item.operand(2); locals = -1; end
           if item.kind() = 'procedure' & (locals < 0 | locals > 2147483647) then do; call fuel.fail('procedure local count exceeds RXBIN physical range'); return; end
@@ -508,7 +512,7 @@ binding: class
           if item.kind() = 'import' then call out.number(-1,8)
           else call out.number(codeaddress,8)
           call out.number(-1); call out.number(<blen>(name as .binary)); call out.append(name as .binary)
-          id = add(4,out.bytes()); _procids[ordinal] = id; _proclocals[ordinal] = locals; _procowned[ordinal] = locals; _procrecord[ordinal] = i
+          id = add(4,out.bytes()); _procids[ordinal] = id; _proclocals[ordinal] = locals; _procrecord[ordinal] = i
           call sym.put('p|' || name,id + 1)
           if item.kind() = 'procedure' then do
             if _proceduretail < 0 then _procedurehead = id
@@ -530,24 +534,22 @@ binding: class
           if _level > 0 then call sym.put('l|' || field.text(),i + 1)
           else call sym.put('l|' || field.text(),codeaddress + 1)
         end
-        when item.kind() = 'instruction' then do; codeaddress = codeaddress + item.operands() + 1; code[item.procedure()] = 1; end
+        when item.kind() = 'instruction' then do; codeaddress = codeaddress + item.operands() + 1; end
         when item.kind() = '.const' then do
           field = item.operand(2); typename = field.text(); field = item.operand(3)
-          if (typename <> 'string' & typename <> 'binary') | (typename = 'string' & field.kind() <> 'S') | (typename = 'binary' & field.kind() <> 'B') then do; call fuel.fail('constant alias requires matching string or binary kind and literal'); return; end
-          field = item.operand(3); id = literal(field)
+          select
+            when typename == 'task' & field.kind() == 'S' then id = taskconstant(field)
+            when typename == 'string' & field.kind() == 'S' then id = literal(field)
+            when typename == 'binary' & field.kind() == 'B' then id = literal(field)
+            otherwise do; call fuel.fail('constant alias type and literal differ'); return; end
+          end
           field = item.operand(1); name = field.text(); call sym.put('a|' || name,id + 1)
-          if id >= 0 then do; _aliases[id + 1] = id + 1; if _kind[id + 1] = 0 then _aliaskind[id + 1] = 'S'; else _aliaskind[id + 1] = 'B'; end
+          if id >= 0 then do; if _kind[id + 1] = 0 then _aliaskind[id + 1] = 'S'; else _aliaskind[id + 1] = 'B'; end
         end
         when item.kind() = '.jtable' then do
           field = item.operand(1); name = tablekey(item.procedure(),field.text()); field = item.operand(2)
           table = .jumptable(fuel_ref,field.text()); id = _tables[0] + 1; _tables[id] = table
           call sym.put(name,id)
-        end
-        when item.kind() = '.inlinedprivate' then do
-          field = item.operand(1); ordinal = item.procedure()
-          foreign = item.operand(3)
-          if code[ordinal] | field.bank() <> 'r' | field.index() >= _proclocals[ordinal] | foreign.bank() <> 'g' | foreign.index() > 4294967295 then do; call fuel.fail('private bindings must precede code and name a local plus provider global'); return; end
-          _procowned[ordinal] = min(_procowned[ordinal],field.index())
         end
         otherwise nop
       end
@@ -622,33 +624,24 @@ binding: class
     end
     if kind = 'F' then return leaf(3,floatbits(spelling))
     call _fuel.fail('nonconstant literal in pool'); return -1
+  taskconstant: method = .int
+    arg field = .rrxasrecords..operand
+    if _fuel.take(field.length() + 80,80) = 0 then return -1
+    return leaf(1,llrxgraph..task_placeholder(field.bytes()))
   floatbits: method = .binary
     arg spelling = .string
-    out = .binary; bits = .int; number = .float
-    if _fuel.take(length(spelling) * 2 + 32,length(spelling) + 25) = 0 then return ''x as .binary
-    call binresize out,8
-    /* Literal tags are exact text; numeric NaN comparison is not spelling. */
-    select
-      when lower(spelling) == 'inf' | lower(spelling) == '+inf' then <at..i64>(0) out = 9218868437227405312
-      when lower(spelling) == '-inf' then <at..i64>(0) out = -4503599627370496
-      when left(lower(spelling),4) == 'nan(' then do
-        hex = substr(spelling,5,length(spelling) - 5)
-        if left(hex,2) == '0x' then hex = substr(hex,3)
-        raw = x2bin(right(hex,16,'0')); bits = 0
-        do i = 0 to 7; <at..u8>(i) out = <at..u8>(7 - i) raw; end
-        bits = <at..i64>(0) out
-        if (bits <and> 9218868437227405312) <> 9218868437227405312 | (bits <and> 4503599627370495) = 0 then call _fuel.fail('NaN literal bits must encode a binary64 NaN')
-      end
-      when lower(spelling) == 'nan' then <at..i64>(0) out = 9221120237041090560
-      otherwise do
-        error = .string
-        status = llbincodec..f64(spelling as .binary,out,error)
-        if status <> 0 then do
-          state = 'invalid'; if status = 2 then state = 'limit'
-          call _fuel.fail(error,state)
-        end
-      end
+    out = .binary; bits = .int; error = .string
+    if _fuel.take(length(spelling) * 2 + 32,length(spelling) + 25) = 0 then return out
+    if left(lower(spelling),4) == 'nan(' then do
+      hex = substr(spelling,5,length(spelling) - 5)
+      if left(lower(hex),2) == '0x' then hex = substr(hex,3)
+      raw = x2bin(right(hex,16,'0'))
+      call binresize out,8
+      do i = 0 to 7; <at..u8>(i) out = <at..u8>(7 - i) raw; end
+      bits = <at..i64>(0) out
+      if (bits <and> 9218868437227405312) <> 9218868437227405312 | (bits <and> 4503599627370495) = 0 then call _fuel.fail('NaN literal bits must encode a binary64 NaN')
     end
+    else if llrxgraph..f64(spelling as .binary,out,error) <> 0 then call _fuel.fail(error)
     return out
   assemble: method = .rrxasassemble..result
     /* Bind interior borrowers only after this request is received by its live
@@ -663,22 +656,40 @@ binding: class
     if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
     constants = section(0); metadatasection = section(1); cells = _cells.bytes()
     if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
-    image = .binary; error = .string; reserved = .int
-    source_ref = reference _source; source = dereference source_ref
-    namebytes = (source.name() as .binary) || '00'x
-    if fuel.take(1) = 0 then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
-    if lllimits..advisory() then status = llbincodec..encodeadvisory(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,fuel.remainingbytes(),image,error,reserved)
-    else status = llbincodec..encode(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,fuel.remainingbytes(),image,error,reserved)
-    if fuel.take(0,reserved) = 0 then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
-    if status <> 0 then do
-      state = 'invalid'; if status = 2 then state = 'limit'
-      return .result(state,error,fuel.offset(),fuel.usedwork(),fuel.usedbytes())
-    end
+    image = encode(cells,constants,metadatasection,_sealinline)
+    if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
     return .result('ok','',0,fuel.usedwork(),fuel.usedbytes(),image)
     on signal as problem
       call fuel.fail('LL_RXAS_BINDING: ' || problem.name() || ': ' || problem.message())
     end
     return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
+  /** Encode one admitted image and settle the physical reservation once.
+   * Advisory thresholds observe the completed debit. Sealing uses the same
+   * compressed image contract and charges any increase in output bytes. */
+  encode: method = .binary
+    arg expose cells = .binary, expose constants = .binary, expose metadata = .binary, sealinline = .int
+    image = .binary; empty = .binary; error = .string; reserved = .int
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    if fuel.take(1) = 0 then return empty
+    source_ref = reference _source; source = dereference source_ref
+    name = (source.name() as .binary) || '00'x
+    cap = fuel.remainingbytes()
+    if lllimits..advisory() then cap = 9223372036854775807
+    status = llrxgraph..encode_resolved(name,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadata,cap,image,error,reserved)
+    if fuel.take(0,reserved) = 0 then return empty
+    if status <> 0 then do
+      state = 'invalid'; if status = 2 then state = 'limit'
+      call fuel.fail(error,state); return empty
+    end
+    if sealinline then do
+      producer = .llrxi1capsule..service()
+      sealed = producer.seal_rxbin(image,1)
+      if <blen>(sealed) = 0 then do; call fuel.fail(producer.seal_error()); return empty; end
+      delta = <blen>(sealed) - <blen>(image)
+      if fuel.take(1,max(0,delta)) = 0 then return empty
+      return sealed
+    end
+    return image
   instructions: method = .void
     arg emit = 1
     item = .rrxasrecords..record; field = .rrxasrecords..operand; table = .jumptable
@@ -769,11 +780,7 @@ binding: class
             if <blen>(bytes) <> 1 then call fuel.fail('character operand must decode to one byte')
             else value = <at..u8>(0) bytes
           end
-          when actual = 'P' then do
-            name = field.text()
-            if left(name,1) = '@' then value = qualified(name)
-            else value = lookup('p|' || name)
-          end
+          when actual = 'P' then value = lookup('p|' || field.text())
           when actual = 'L' then value = lookup('l|' || field.text())
           otherwise do
             if field.kind() = 'L' then do
@@ -810,11 +817,7 @@ binding: class
         if <blen>(bytes) <> 1 then call _fuel.fail('character operand must decode to one byte')
         else value = <at..u8>(0) bytes
       end
-      when actual = 'P' then do
-        name = field.text()
-        if left(name,1) = '@' then value = qualified(name)
-        else value = lookup('p|' || name)
-      end
+      when actual = 'P' then value = lookup('p|' || field.text())
       when actual = 'L' then value = lookup('l|' || field.text())
       otherwise do
         if field.kind() = 'L' then do
@@ -830,31 +833,6 @@ binding: class
       end
     end
     return value
-  qualified: method = .int
-    arg name = .string
-    split = pos('::',name)
-    if split < 3 then do; call _fuel.fail('qualified procedure requires module::procedure ordinals'); return -1; end
-    module = substr(name,2,split - 2); proceduretext = substr(name,split + 2)
-    if _fuel.take(length(name) + 16,16) = 0 then return -1
-    codec = .llir..intcodec(); modulebits = codec.parse(module); procedurebits = codec.parse(proceduretext)
-    moduleid = <at..i64>(0) modulebits; procedureid = <at..i64>(0) procedurebits
-    if moduleid < 0 | moduleid >= 4294967295 | procedureid < 0 | procedureid >= 4294967295 then do; call _fuel.fail('qualified procedure ordinal overflow'); return -1; end
-    out = .buffer(reference _fuel); call out.append('QPR1' as .binary)
-    call out.number(moduleid); call out.number(procedureid); call out.number(0)
-    return leaf(1,out.bytes())
-  provider: method = .int
-    arg name = .string
-    bytes = name as .binary; size = <blen>(bytes)
-    if size < 1 | size > 4096 | binpos('00'x as .binary,bytes) > 0 then do; call _fuel.fail('private provider selector extent'); return -1; end
-    if left(name,1) = '@' then do
-      number = substr(name,2)
-      if _fuel.take(length(number) + 8,8) = 0 then return -1
-      codec = .llir..intcodec(); numberbits = codec.parse(number); ordinal = <at..i64>(0) numberbits
-      if ordinal < 0 | ordinal >= 4294967295 then do; call _fuel.fail('private provider ordinal'); return -1; end
-    end
-    out = .buffer(reference _fuel); call out.append('QGR1' as .binary); call out.number(-1)
-    call out.number((name = 'self') * 2); call out.number(size); call out.append(bytes)
-    return leaf(1,out.bytes())
   textfield: method = .string
     arg item = .rrxasrecords..record, ordinal = .int
     field = item.operand(ordinal)
@@ -863,16 +841,6 @@ binding: class
     arg item = .rrxasrecords..record, ordinal = .int
     field = item.operand(ordinal)
     return field.index()
-  inlineinteger: method = .int
-    arg item = .rrxasrecords..record, ordinal = .int, minimum = 0
-    value = intfield(item,ordinal)
-    if value < minimum | value > 4294967295 then call _fuel.fail('inline metadata integer outside checked u32 range')
-    return value
-  inlineindex: method = .int
-    arg field = .rrxasrecords..operand
-    value = field.index()
-    if field.kind() <> 'R' | value < 0 | value > 4294967295 then call _fuel.fail('inline exit register index outside checked u32 range')
-    return value
   /** Only sparse edited metadata fields need an owned operand. Unchanged
    * metadata continues through the original formatter and raw source owner. */
   overrideoperand: method = .rrxasrecords..operand
@@ -958,7 +926,7 @@ binding: class
     return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
 
   fastassemble: method = .rrxasassemble..result
-    image = .binary; error = .string; reserved = .int; status = .int; state = .string
+    image = .binary; state = .string
     fuel_ref = reference _fuel; fuel = dereference fuel_ref
     do
       _machine = .rrxasmachine..stream(reference _source,_optworklimit,_optbytelimit); _fastready = 1
@@ -996,17 +964,10 @@ binding: class
       if fuel.status() <> 'ok' | machine.status() <> 'ok' then return fastfailure()
       constants = section(0); metadatasection = section(1); cells = _cells.bytes()
       if fuel.status() <> 'ok' then return fastfailure()
-      source_ref = reference _source; source = dereference source_ref
-      namebytes = (source.name() as .binary) || '00'x
-      if fuel.take(1) = 0 then return fastfailure()
-      if lllimits..advisory() then status = llbincodec..encodeadvisory(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,fuel.remainingbytes(),image,error,reserved)
-      else status = llbincodec..encode(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,fuel.remainingbytes(),image,error,reserved)
-      if fuel.take(0,reserved) = 0 then return fastfailure()
-      if status <> 0 then do
-        state = 'invalid'; if status = 2 then state = 'limit'
-        if _workbounded then return boundedresult(state,error,image)
-        return .result(state,error,fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
-      end
+      sealinline = _sealinline
+      if _workbounded then sealinline = sealinline & _workeffortwork > 0 & _workeffortbytes > 0 & machine.effort() == 'complete'
+      image = encode(cells,constants,metadatasection,sealinline)
+      if fuel.status() <> 'ok' then return fastfailure()
       if _workbounded then return boundedresult('ok','',image)
       return .result('ok','',0,fuel.usedwork(),fuel.usedbytes(),image,machine.usedwork(),machine.usedbytes())
     on signal as problem
@@ -1038,7 +999,7 @@ binding: class
     source_ref = reference _source; source = dereference source_ref
     item = .rrxasrecords..record; field = .rrxasrecords..operand; table = .jumptable
     banks = .int[]; values = .int[]; labels = .int[]
-    i = .int; j = .int; id = .int; value = .int; bank = .int; capacity = 0; count = .int; entry = .int; ignored = .int
+    i = .int; j = .int; id = .int; value = .int; bank = .int; capacity = 0; count = .int; ignored = .int
     opcode = .int; signature = .string; actual = .string; kind = .string
     if machine.spend(source.records() * 3,source.records() * 24) = 0 then return
     do i = 1 to source.records(); _rowids[i] = 0; _metafirst[i] = 0; _metalast[i] = 0; end
@@ -1063,10 +1024,7 @@ binding: class
           else do
             value = resolvevalue(field,actual,item.procedure())
             if actual = 'R' then do; bank = banknumber(field.bank()); value = field.index(); end
-            if actual = 'P' then do
-              if left(field.text(),1) = '@' then bank = 1
-              else value = _poolprocedures[value + 1]
-            end
+            if actual = 'P' then value = _poolprocedures[value + 1]
           end
           banks[j] = bank; values[j] = value
         end
@@ -1079,7 +1037,7 @@ binding: class
         if capacity < 1 then do; if machine.spend(2,16) = 0 then return; capacity = 1; end
         signature = 'L'; banks[1] = 0; values[1] = i
       end
-      if (kind == '.meta' | kind == '.srcstep' | kind == '.traceevent' | kind == '.inlineframe' | kind == '.inlinemap' | kind == '.inlineregion' | kind == '.inlinerange' | kind == '.inlineexit' | kind == '.inlinedprivate') then do
+      if (kind == '.meta' | kind == '.srcstep' | kind == '.traceevent') then do
         count = item.operands()
         if count > capacity then do
           if machine.spend((count - capacity) * 2,(count - capacity) * 16) = 0 then return
@@ -1089,17 +1047,13 @@ binding: class
           field = item.operand(j); actual = field.kind(); signature = signature || actual; bank = 0
           select
             when actual = 'R' then do
-              /* A private provider G coordinate is not this module's G bank. */
-              if kind <> '.inlinedprivate' | j <> 3 then value = reg(field,item.procedure())
+              value = reg(field,item.procedure())
               bank = banknumber(field.bank()); value = field.index()
             end
             when actual = 'K' then value = string(field.text())
             otherwise do
               value = resolvevalue(field,actual,item.procedure())
-              if actual = 'P' then do
-                if left(field.text(),1) = '@' then bank = 1
-                else value = _poolprocedures[value + 1]
-              end
+              if actual = 'P' then value = _poolprocedures[value + 1]
             end
           end
           banks[j] = bank; values[j] = value
@@ -1108,8 +1062,7 @@ binding: class
       if _fuel.status() <> 'ok' then return
       id = machine.row(i,kind,item.procedure(),opcode,signature,banks,values); _rowids[i] = id
       if kind = 'procedure' | kind = 'import' then do
-        entry = 0; if kind = 'procedure' then do; field = item.operand(4); entry = field.index(); end
-        ignored = machine.procedure(item.procedure(),id,_proclocals[item.procedure()],max(0,_procowned[item.procedure()]),entry)
+        ignored = machine.procedure(item.procedure(),id,_proclocals[item.procedure()])
       end
     end
     do i = 1 to _tables[0]
@@ -1151,7 +1104,7 @@ binding: class
     fuel_ref = reference _fuel; fuel = dereference fuel_ref
     row = .int; ordinal = .int; original = .int; slot = .int; id = .int; kind = .int
     bank = .int; value = .int; procedureid = .int; actual = .string; start = .int
-    body = .buffer; head = .int; prior = .int; next = .int; beginlabel = .int; endlabel = .int
+    body = .buffer; head = .int; prior = .int; next = .int
     tabledata = .binary[]; payload = .binary; constants = .binary; metadata = .binary; cells = .binary
     namebytes = .binary; error = .string; reserved = .int; status = .int; state = .string
     constantout = .buffer(adm_ref); metadataout = .buffer(adm_ref); cellout = .buffer(adm_ref)
@@ -1185,10 +1138,6 @@ binding: class
       do while slot > 0
         if adm.take(<blen>(_metabodies[slot]) + 1,<blen>(_metabodies[slot])) = 0 then return 0
         payload = _metabodies[slot]; kind = _metakinds[slot]
-        if (kind = 24 | kind = 28 | kind = 29) then do
-          beginlabel = <at..i64>(0) payload; endlabel = <at..i64>(8) payload
-          <at..i64>(0) payload = _address[beginlabel]; <at..i64>(8) payload = _address[endlabel]
-        end
         body = .buffer(adm_ref)
         prior = -1; next = -1
         if slot > 1 then prior = start + slot - 2
@@ -1210,7 +1159,7 @@ binding: class
           select
             when actual = 'R' then value = coordinate(bank,value,procedureid)
             when actual = 'L' then value = _address[value]
-            when actual = 'P' then do; if bank = 0 then value = _procids[value]; end
+            when actual = 'P' then value = _procids[value]
             when actual = 'B' then do; if bank = 1 then value = _kind[0] + value - 1; end
             otherwise nop
           end
@@ -1225,8 +1174,9 @@ binding: class
     if adm.take(<blen>(source.name() as .binary) + 1,<blen>(source.name() as .binary) + 1) = 0 then return 0
     namebytes = (source.name() as .binary) || '00'x
     if adm.take(1) = 0 then return 0
-    if lllimits..advisory() then status = llbincodec..validateadvisory(namebytes,source.globals(),_procedurehead,_exposurehead,head,cells,constants,metadata,adm.remainingbytes(),error,reserved)
-    else status = llbincodec..validate(namebytes,source.globals(),_procedurehead,_exposurehead,head,cells,constants,metadata,adm.remainingbytes(),error,reserved)
+    cap = adm.remainingbytes()
+    if lllimits..advisory() then cap = 9223372036854775807
+    status = llrxgraph..validate_resolved(namebytes,source.globals(),_procedurehead,_exposurehead,head,cells,constants,metadata,cap,error,reserved)
     if adm.take(0,reserved) = 0 then return 0
     if status <> 0 then do
       state = 'invalid'; if status = 2 then state = 'limit'
@@ -1257,7 +1207,7 @@ binding: class
       procedureid = machine.procedureid(row); kind = machine.kind(row)
       if procedureid > 0 then do
         unequal = machine.sameentrylayout(procedureid) = 0; minimum = machine.minlocals(procedureid)
-        if kind <> '.inlinedprivate' then do ordinal = 1 to machine.arity(row)
+        do ordinal = 1 to machine.arity(row)
           if machine.spend(1) = 0 then return
           if unequal & machine.fieldtype(row,ordinal) = 'R' & machine.bank(row,ordinal) = 0 then do
             if machine.value(row,ordinal) >= minimum then ignored = machine.pinframe(procedureid)
@@ -1281,7 +1231,7 @@ binding: class
 
   fastlayout: method = .void
     machine_ref = reference _machine; machine = dereference machine_ref
-    row = .int; original = .int; pc = 0; i = .int; locals = .int; owned = .int; header = .int
+    row = .int; original = .int; pc = 0; i = .int; locals = .int; header = .int
     if machine.spend(machine.rows() * 2,machine.rows() * 8) = 0 then return
     do row = 1 to machine.rows(); _rowaddress[row] = -1; end
     row = machine.firstrow()
@@ -1292,9 +1242,9 @@ binding: class
       row = machine.nextrow(row)
     end
     do i = 1 to machine.procedures()
-      locals = machine.proclocals(i); owned = machine.procowned(i); header = _procrecord[i]
-      if locals < -1 | locals > 2147483647 | owned < 0 | owned > max(0,locals) then do; call _fuel.fail('optimized procedure frame exceeds physical range'); return; end
-      _proclocals[i] = locals; _procowned[i] = owned
+      locals = machine.proclocals(i); header = _procrecord[i]
+      if locals < -1 | locals > 2147483647 then do; call _fuel.fail('optimized procedure frame exceeds physical range'); return; end
+      _proclocals[i] = locals
       call patch(_procids[i],4,locals)
       if locals < 0 then call patch(_procids[i],8,-1,8)
       else call patch(_procids[i],8,_address[header],8)
@@ -1347,7 +1297,7 @@ binding: class
               end
             end
             when actual = 'L' then value = labeladdress(value)
-            when actual = 'P' then do; if bank = 0 then value = _procids[value]; end
+            when actual = 'P' then value = _procids[value]
             when actual = 'B' then do; if bank = 1 then value = tableconstant(reference _tables[value]); end
             otherwise nop
           end
@@ -1363,7 +1313,7 @@ binding: class
     fuel_ref = reference _fuel; fuel = dereference fuel_ref
     source_ref = reference _source; source = dereference source_ref
     row = .int; original = .int; at = .int; j = .int; changed = .int; slot = .int
-    payload = .binary; begin = .int; finish = .int; item = .rrxasrecords..record; field = .rrxasrecords..operand
+    payload = .binary; item = .rrxasrecords..record; field = .rrxasrecords..operand
     row = machine.firstrow()
     do while row > 0
       if fuel.status() <> 'ok' | machine.status() <> 'ok' then return
@@ -1379,16 +1329,10 @@ binding: class
             do while slot > 0
               if machine.spend(<blen>(_metabodies[slot]) + 1,<blen>(_metabodies[slot])) = 0 then return
               payload = _metabodies[slot]
-              if (_metakinds[slot] = 24 | _metakinds[slot] = 28 | _metakinds[slot] = 29) then do
-                begin = labeladdress(<at..i64>(0) payload); finish = labeladdress(<at..i64>(8) payload)
-                if begin >= finish then do; call fuel.fail('optimized inline range must remain nonempty'); return; end
-                <at..i64>(0) payload = begin; <at..i64>(8) payload = finish
-              end
               if _metakinds[slot] = 8 then do
                 field = item.operand(4)
                 <at..i64>(12) payload = reg(field,item.procedure())
               end
-              if _metakinds[slot] = 25 then <at..u32>(16) payload = _procowned[item.procedure()]
               at = chained(_metakinds[slot],payload,_address[original])
               slot = _metanext[slot]
             end
@@ -1400,10 +1344,8 @@ binding: class
     return
   metadata: method = .void
     arg only = 0
-    actionkind = .int
-    item = .rrxasrecords..record; field = .rrxasrecords..operand; first = .rrxasrecords..operand; second = .rrxasrecords..operand
-    out = .buffer; body = .buffer; kind = .int; id = .int; at = .int; n = .int; j = .int
-    begin = .int; finish = .int; action = .string; bank = .int; index = .int; source = .int; literal = .int
+    item = .rrxasrecords..record
+    body = .buffer; kind = .int; id = .int; at = .int; n = .int; j = .int
     fuel_ref = reference _fuel; fuel = dereference fuel_ref
     source_ref = reference _source; src = dereference source_ref
     firstrecord = 1; lastrecord = src.records()
@@ -1420,10 +1362,6 @@ binding: class
       if fuel.take(1) = 0 then return
       body = .buffer(fuel_ref)
       select
-        when item.kind() = 'procedure' then do
-          if intfield(item,4) = 0 then iterate
-          kind = 26; call body.number(_procids[item.procedure()]); call body.number(1); call body.number(1)
-        end
         when item.kind() = '.meta' then do; call ordinarymeta(item,at); iterate; end
         when item.kind() = '.srcstep' then do
           kind = 17; call body.number(string(textfield(item,4))); call body.number(string(textfield(item,8)))
@@ -1442,91 +1380,6 @@ binding: class
           name = textfield(item,10); value = -1; if name <> '' then value = string(name)
           call body.number(value); name = textfield(item,11); value = -1; if name <> '' then value = string(name)
           call body.number(value); call body.number(imax(0,intfield(item,7)) <and> 4294967295); call body.number(imax(0,intfield(item,8)) <and> 4294967295)
-        end
-        when item.kind() = '.inlineframe' then do
-          kind = 23; call body.number(inlineinteger(item,1,1)); call body.number(inlineinteger(item,2)); call body.number(inlineinteger(item,5))
-          call body.number(string(textfield(item,3))); call body.number(string(textfield(item,4)))
-        end
-        when item.kind() = '.inlinemap' | item.kind() = '.inlinerange' then do
-          kind = 24; if item.kind() = '.inlinerange' then kind = 28
-          begin = lookup('l|' || textfield(item,1)); finish = lookup('l|' || textfield(item,2))
-          if _level > 0 then do
-            if _metacapture then do
-              if _fuel.status() <> 'ok' then return
-              if _address[begin] >= _address[finish] then do; call _fuel.fail('inline address range must be nonempty'); return; end
-              range_machine_ref = reference _machine; range_machine = dereference range_machine_ref
-              if range_machine.anchor(_rowids[i],begin,finish) = 0 then do; call _fuel.fail(range_machine.message(),range_machine.status()); return; end
-            end
-            else do; begin = labeladdress(begin); finish = labeladdress(finish); end
-          end
-          if _level = 0 | _metacapture = 0 then do
-            if begin >= finish then do; call _fuel.fail('inline address range must be nonempty'); return; end
-          end
-          call body.number(begin,8); call body.number(finish,8); call body.number(inlineinteger(item,3,1))
-        end
-        when item.kind() = '.inlineregion' then do
-          kind = 27; call body.number(_procids[item.procedure()]); call body.number(1)
-          call body.number(inlineinteger(item,1,1)); call body.number(inlineinteger(item,2))
-        end
-        when item.kind() = '.inlineexit' then do
-          kind = 29; begin = lookup('l|' || textfield(item,2)); finish = lookup('l|' || textfield(item,3))
-          if _level > 0 then do
-            if _metacapture then do
-              if _fuel.status() <> 'ok' then return
-              if _address[begin] >= _address[finish] then do; call _fuel.fail('inline exit range must be nonempty'); return; end
-              exit_machine_ref = reference _machine; exit_machine = dereference exit_machine_ref
-              if exit_machine.anchor(_rowids[i],begin,finish) = 0 then do; call _fuel.fail(exit_machine.message(),exit_machine.status()); return; end
-            end
-            else do; begin = labeladdress(begin); finish = labeladdress(finish); end
-          end
-          if _level = 0 | _metacapture = 0 then do
-            if begin >= finish then do; call _fuel.fail('inline exit range must be nonempty'); return; end
-          end
-          call body.number(begin,8); call body.number(finish,8); call body.number(inlineinteger(item,1,1)); call body.number(inlineinteger(item,4))
-          action = textfield(item,5); first = item.operand(6)
-          select
-            when action == 'digits' then actionkind = 1
-            when action == 'fuzz' then actionkind = 2
-            when action == 'form' then actionkind = 3
-            when action == 'case' then actionkind = 4
-            when action == 'standard' then actionkind = 5
-            otherwise actionkind = 0
-          end
-          source = 0; literal = 0
-          bank = 0; index = 0; bank2 = 0; index2 = 0; context = 0
-          if actionkind > 0 then do
-            context = 2 ** (actionkind - 1); actionkind = 1
-            if item.operands() <> 6 then call _fuel.fail('numeric inline exit requires one source')
-            if first.kind() = 'I' then do; source = 1; literal = first.index(); end
-            else do
-              source = 2; bank = banknumber(first.bank()); index = inlineindex(first)
-              if first.kind() <> 'R' | bank <> 0 then call _fuel.fail('numeric inline exit requires an owned R base')
-            end
-          end
-          else do
-            select
-              when action == 'endlife' then actionkind = 2
-              when action == 'unlink' then actionkind = 3
-              when action == 'swap' then actionkind = 4
-              when action == 'link' then actionkind = 5
-              otherwise actionkind = 1
-            end
-            if actionkind < 2 | first.kind() <> 'R' then call _fuel.fail('invalid inline exit action')
-            bank = banknumber(first.bank()); index = inlineindex(first)
-            if actionkind >= 4 then do
-              if item.operands() <> 7 then do; call _fuel.fail('binary inline exit requires two registers'); return; end
-              second = item.operand(7); bank2 = banknumber(second.bank()); index2 = inlineindex(second)
-              if second.kind() <> 'R' then call _fuel.fail('binary inline exit requires two registers')
-            end
-            else if item.operands() <> 6 | (actionkind = 2 & bank <> 0) then call _fuel.fail('invalid unary inline exit register')
-          end
-          call body.number(actionkind); call body.number(context); call body.number(source)
-          call body.number(bank); call body.number(index); call body.number(bank2); call body.number(index2); call body.number(literal,8)
-        end
-        when item.kind() = '.inlinedprivate' then do
-          kind = 25; first = item.operand(1); second = item.operand(3)
-          call body.number(_procids[item.procedure()]); call body.number(provider(textfield(item,2)))
-          call body.number(first.index()); call body.number(second.index()); call body.number(_procowned[item.procedure()])
         end
         otherwise iterate
       end
@@ -1594,6 +1447,16 @@ binding: class
       when signature = 'SSSSSK' then do
         kind = 15; if textfield(item,6) <> '.member' then call _fuel.fail('unknown member metadata marker')
         do i = 1 to 5; call body.number(string(textfield(item,i))); end
+      end
+      when signature == 'SS' then do
+        option = textfield(item,2)
+        if option \== '.task1' & option \== '.task2' & option \== '.task3' then do
+          call _fuel.fail('task metadata requires a task kind'); return
+        end
+        kind = 19
+        field = item.operand(1)
+        call body.number(string(field.text())); call body.number(taskconstant(field))
+        call body.number(right(option,1) as .int)
       end
       when signature = 'SSS' | signature = 'SSB' then do
         option = textfield(item,2); call body.number(string(textfield(item,1))); field = item.operand(3)

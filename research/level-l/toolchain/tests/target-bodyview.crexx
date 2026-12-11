@@ -285,7 +285,7 @@ namedbindings: procedure = .int
     failures = failures + check(short.status() == 'limit' & short.procedureid('Leaf') = 0,'short allowance never publishes an incomplete binding')
   end
   qualifiedowner = namedmodel('@0::1')
-  failures = failures + check(qualifiedowner.valid() & qualifiedowner.procedureid('@0::1') = 0,'qualified executable references retain separate binding authority')
+  failures = failures + check(qualifiedowner.status() == 'invalid' & qualifiedowner.error() == 'LL_TARGET_NAME: unsupported identifier spelling','qualified executable references cannot enter the ordinary target')
   aliasowner = namedmodel('PublicLeaf')
   failures = failures + check(aliasowner.error() == 'LL_TARGET_BINDING: unresolved procedure PublicLeaf' & aliasowner.procedureid('Leaf') = 0,'a rejected binding cannot publish a usable local index')
   return failures

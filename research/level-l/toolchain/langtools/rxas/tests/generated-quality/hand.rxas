@@ -2,7 +2,7 @@
  * Direct two-target branch preserves the alternate ingress to choose_test.
  * The counted backedge combines the same increment and jump. */
 .globals=0
-main() .locals=3 .entry=program-default
+main() .locals=3
   load r0,1
   load r1,0
   call2 r2,choose(),r0,r1

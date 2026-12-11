@@ -426,8 +426,7 @@ option(CREXX_BUILD_RESEARCH_COMPILERS "Build experimental Level L source compile
 set(CREXX_RESEARCH_LANGUAGES "C;G" CACHE STRING "Experimental compiler languages to build")
 add_subdirectory(langtools)
 if(CREXX_BUILD_TARGET_IO)
-  message(FATAL_ERROR
-    "CREXX_BUILD_TARGET_IO selects frozen research that is no longer integrated with the production packages. See research/level-l/toolchain/PLAN.md for its retained source and independent smoke boundary.")
+  add_subdirectory(research/level-l/toolchain)
 endif()
 if(CREXX_BUILD_RESEARCH_COMPILERS)
   add_subdirectory(research/level-l/compilers)

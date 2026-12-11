@@ -48,7 +48,7 @@ sample: procedure = .int
     else do
       fields[2] = body.reg('r',1) as .object
       fields[3] = .lltarget..operand.string('OTHER' as .binary) as .object
-      binding = body.emit('sigbrv',fields,at)
+      binding = body.emit('sigcatch',fields,at)
     end
   end
   observed = one(body,'say',body.reg('r',0),at)
@@ -66,7 +66,7 @@ sample: procedure = .int
       call objectarraydrop fields
       fields[1] = .lltarget..operand.string('OTHER' as .binary) as .object
       fields[2] = body.reg('r',0) as .object; fields[3] = body.reg('r',1) as .object
-      relay = body.emit('signalorigin',fields,at)
+      relay = body.emit('sigraiseat',fields,at)
     end
     ignored = one(body,'ret',.lltarget..operand.integer(1),at)
   end

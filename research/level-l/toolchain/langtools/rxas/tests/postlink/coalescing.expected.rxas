@@ -1,6 +1,6 @@
 /* Authored target: both assignments define the observed carrier directly. */
 .globals=0
-main() .locals=2 .entry=program-default
+main() .locals=2
   call r0,choose()
   load r1,0
   call1 r0,choose(),r1

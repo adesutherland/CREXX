@@ -126,7 +126,6 @@ runner: class
     i = .int; at = .int; kind = .int; op = .int; count = .int; type = .int; slot = .int
     bank = .int; value = .int; expected = .string; actual = .string
     source = dereference _stream
-    if source.protected(row) then return 0
     at = pattern(step); kind = <at..u32>(at) _program; op = <at..i32>(at + 4) _program; count = <at..u32>(at + 8) _program
     if kind <> 2 | source.kind(row) <> 'instruction' | source.opcode(row) <> op | source.arity(row) <> count then return 0
     if source.spend(count + 1) = 0 then return 0
@@ -170,8 +169,6 @@ runner: class
     arg row = .int
     i = .int; implicit = .int; bank = .int; number = .int; op = .int
     source = dereference _stream; kind = source.kind(row)
-    if source.protected(row) then return 1
-    if (kind == '.inlineframe' | kind == '.inlinemap' | kind == '.inlineregion' | kind == '.inlinerange' | kind == '.inlineexit') then return 1
     do i = 1 to source.arity(row)
       if source.fieldtype(row,i) <> 'R' then iterate
       if hasregister(source.bank(row,i),source.value(row,i)) then return 1
@@ -206,7 +203,7 @@ runner: class
     arg row = .int
     fieldtag = .string
     source = dereference _stream; kind = source.kind(row)
-    if source.protected(row) | (kind == 'label' | kind == '.inlineregion' | kind == '.inlinerange' | kind == '.inlineexit') then return 1
+    if kind == 'label' then return 1
     if kind <> 'instruction' then return 0
     op = source.opcode(row)
     if source.corefact(op,0) <> 0 | source.corefact(op,4) <> 0 then return 1
@@ -373,10 +370,7 @@ runner: class
       if block < 1 then iterate
       if graph.reachable(block) then iterate
       kind = source.kind(row)
-      if kind = 'instruction' then do
-        if source.protected(row) then iterate
-      end
-      else if (kind \== '.traceevent' & kind \== '.srcstep' & kind \== '.inlineframe' & kind \== '.inlinemap') then iterate
+      if kind \== 'instruction' & kind \== '.traceevent' & kind \== '.srcstep' then iterate
       ignored = plans.remove(row)
     end
     return plans.changed()
@@ -393,7 +387,7 @@ runner: class
     do i = 1 to epoch.rows()
       if source.spend(1) = 0 then return 0
       row = epoch.row(i)
-      if source.kind(row) <> 'instruction' | source.protected(row) then iterate
+      if source.kind(row) <> 'instruction' then iterate
       op = source.opcode(row)
       if op <> _br & op <> _brt & op <> _brf then iterate
       if source.corefact(op,5) <> 0 then iterate
@@ -450,8 +444,7 @@ runner: class
       ignored = plans.replace(row,replacement,sig,banks,values)
     end
     return plans.changed()
-  /** Final native label backpatch threading changes symbolic destinations,
-   * including table uses, but never moves an observed LP1 range endpoint. */
+  /** Thread symbolic destinations, including table uses, through final branches. */
   backpatch: method = .int
     label = .int; selected = .int; row = .int; target = .int; n = .int; i = .int; stamp = .int
     seen = .int[]; source = dereference _stream; n = source.labels()
@@ -459,7 +452,6 @@ runner: class
     do i = 1 to n; seen[i] = 0; end
     do label = 1 to n
       if source.knownlabel(label) = 0 then iterate
-      if source.observedlabel(label) then iterate
       selected = label; stamp = label; seen[selected] = stamp
       do forever
         if source.spend(1) = 0 then return 0
@@ -471,7 +463,7 @@ runner: class
         if row = 0 then leave
         if source.opcode(row) <> _br then leave
         target = source.value(row,1)
-        if source.knownlabel(target) = 0 | source.observedlabel(selected) then leave
+        if source.knownlabel(target) = 0 then leave
         if seen[target] = stamp then do; selected = label; leave; end
         if source.labelrow(target) = source.labelrow(selected) then leave
         seen[target] = stamp; selected = target
@@ -659,10 +651,10 @@ runner: class
     source = dereference _stream
     before = source.ordinal(first); after = source.ordinal(tail)
     headerrow = source.labelrow(header); head = source.ordinal(headerrow)
-    if head <= before | head >= after | source.observedlabel(header) then return 0
+    if head <= before | head >= after then return 0
     row = source.firstrow(procedureid); owner = source.leader(procedureid)
     cat_ref = reference _catalog; cat = dereference cat_ref
-    swap = cat.find('swap','RR'); numsci = cat.find('numsci','III')
+    borrow = cat.find('link','RR'); numsci = cat.find('numsci','III')
     signalop = cat.find('signal','SR'); setattrs = cat.find('setattrs','RI')
     do i = 1 to 512 while row > 0
       if source.spend(1) = 0 then return 0
@@ -672,16 +664,12 @@ runner: class
       end
       if source.alive(row) then do
         at = source.ordinal(row); kind = source.kind(row)
-        if source.protected(row) | (kind == 'procedure' & row <> source.firstrow(procedureid)) then return 0
-        if (kind == '.inlineframe' | kind == '.inlinemap' | kind == '.inlineregion' | kind == '.inlinerange' | kind == '.inlineexit') then return 0
-        if kind == 'label' & at >= before & at <= after then do
-          if source.observedlabel(source.value(row,1)) then return 0
-        end
+        if kind == 'procedure' & row <> source.firstrow(procedureid) then return 0
         if kind == 'instruction' then do
           op = source.opcode(row); sem = source.corefact(op,3)
           if source.corefact(op,1) <> 0 | (sem <and> 4096) <> 0 then return 0
           if at < before then do
-            if op = swap then do
+            if op = borrow then do
               if source.bank(row,1) <> 0 | source.value(row,1) <> input | source.bank(row,2) <> 2 | source.value(row,2) < 1 then return 0
             end
             else do

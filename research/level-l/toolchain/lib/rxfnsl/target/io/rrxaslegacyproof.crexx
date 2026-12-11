@@ -74,6 +74,8 @@ session: class
   _scanned = .int
   _semanticadmitted = .int
   _callerexposure = .int
+  _breakpointexposure = .int
+  _framepoint = .int[]
   _histories = .int
   _effectlocation = .int
   _wanted = .int[]
@@ -414,6 +416,13 @@ session: class
     if _descriptors[at + 16] <> 0 then return ''
     if catalog.signalsource(opcode) = 1 then return _signalnames[(at - 1) <idiv> 64 + 1]
     return ''
+  /** A breakpoint delivered at this row can expose any owned local to
+   * LINKPARENT. BPON additionally permits asynchronous breakpoint ingress. */
+  framevisible: method = .int
+    arg ordinal = .int
+    if _breakpointexposure then return 1
+    if ordinal > _framepoint[0] then return 0
+    return _framepoint[ordinal]
   /** One structural inventory admits actual coordinates and family demand.
    * Opcode families here select consumers; they never grant rewrite proof. */
   scan: method = .int
@@ -422,11 +431,12 @@ session: class
     if start() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; graph = dereference _index
     i = .int; j = .int; rowid = .int; at = .int; admitted = .int; implicit = .int; n = .int; extent = .int
-    bank = .int; number = .int; mask = .int; opcode = .int; knowncall = .int; semantics = .int; wasexposed = .int; isprotected = .int
+    bank = .int; number = .int; mask = .int; opcode = .int; knowncall = .int; semantics = .int; wasexposed = .int
     names = .string; selectedname = .string; exposuredetail = .string
     if charge(held.rows() + graph.operations() + 44,held.rows() * 64 + graph.operations() * 16 + 360) = 0 then return 0
+    cat_ref = reference _catalog; cat = dereference cat_ref
     do i = 1 to 26; _candidate[i] = 0; end
-    _callerexposure = 0
+    _callerexposure = 0; _breakpointexposure = 0
     do i = 1 to 17; _wanted[i] = 0; end
     do i = 1 to graph.operations(); _before[i] = 0; _after[i] = 0; end
     do i = 1 to held.rows()
@@ -439,7 +449,6 @@ session: class
         if machine.kind(rowid) = '.traceevent' then iterate
         /* This declaration names a foreign provider-global coordinate. It
          * is not a read of this module's G frame. */
-        if machine.kind(rowid) = '.inlinedprivate' then iterate
         do j = 1 to machine.arity(rowid)
           if charge(1) = 0 then return 0
           if machine.fieldtype(rowid,j) <> 'R' then iterate
@@ -453,10 +462,26 @@ session: class
       /* This negative procedure contract is separate from ordinary effect
        * clocks: indirect writes/retirement do not export private backing. */
       wasexposed = _callerexposure
+      /* Either BPON form enables a frame whose handler may use LINKPARENT
+       * without a preceding reference or alias to that caller slot. */
+      if _descriptors[at + 57] = 1 | _descriptors[at + 57] = 2 then do
+        _callerexposure = 1; _breakpointexposure = 1
+      end
+      signalform = cat.signalsource(opcode); directbreak = signalform = 3
+      if signalform = 2 then do
+        ordinal = cat.signalsourceoperand(opcode) + 1
+        if ordinal > 0 then directbreak = literaltext(machine.value(rowid,ordinal)) == 'BREAKPOINT'
+      end
+      if directbreak then do
+        if _framepoint[0] = 0 then do
+          if charge(held.rows(),held.rows() * 8) = 0 then return 0
+          do j = 1 to held.rows(); _framepoint[j] = 0; end
+        end
+        _framepoint[i] = 1
+      end
       semantics = _descriptors[at + 4]; implicit = _descriptors[at + 3]
       knowncall = _descriptors[at + 55] & _descriptors[at + 56] & (_descriptors[at + 16] <and> 256) = 0
-      isprotected = machine.protected(rowid)
-      if _descriptors[at] <> 0 | isprotected | (semantics <and> 464) <> 0 then _callerexposure = 1
+      if _descriptors[at] <> 0 | (semantics <and> 464) <> 0 then _callerexposure = 1
       if implicit = 1 | implicit = 2 | implicit >= 6 | (_descriptors[at + 20] <and> 4352) <> 0 then _callerexposure = 1
       if _descriptors[at + 16] <> 0 & knowncall = 0 then _callerexposure = 1
       if _descriptors[at + 55] <> 0 then do
@@ -464,7 +489,7 @@ session: class
       end
       if wasexposed = 0 & _callerexposure & machine.observing() then do
         exposuredetail = 'proc=' || _body || ' opcode=' || opcode || ' mnemonic=' || name
-        exposuredetail = exposuredetail || ' class=' || _descriptors[at] || ' protected=' || isprotected || ' semantics=' || semantics || ' implicit=' || implicit
+        exposuredetail = exposuredetail || ' class=' || _descriptors[at] || ' semantics=' || semantics || ' implicit=' || implicit
         exposuredetail = exposuredetail || ' observations=' || _descriptors[at + 20] || ' callback=' || _descriptors[at + 16] || ' knowncall=' || knowncall
         exposuredetail = exposuredetail || ' result=' || _descriptors[at + 19] || ' window=' || _descriptors[at + 54] || ' actuals=' || _callactuals[(at - 1) <idiv> 64 + 1]
         call machine.recordevent('rxas.exposure',rowid,'possible',exposuredetail)
@@ -507,14 +532,14 @@ session: class
         _candidate[12] = _candidate[12] + 1; call want(256)
       end
       if name = 'null' then do; _candidate[13] = _candidate[13] + 1; call want(511); end
-      if (name == 'copy' | name == 'icopy' | name == 'fcopy' | name == 'scopy' | name == 'dcopy' | name == 'acopy' | name == 'bcopy') then _candidate[14] = _candidate[14] + 1
+      if (name == 'copy' | name == 'icopy' | name == 'fcopy' | name == 'scopy' | name == 'dcopy' | name == 'bcopy') then _candidate[14] = _candidate[14] + 1
       if (name == 'icopy' | name == 'fcopy' | name == 'scopy') then do
         _candidate[15] = _candidate[15] + 1; call want(_descriptors[at + 25]); call want(192)
       end
       if (name == 'icopy' | name == 'fcopy') then do
         _candidate[16] = _candidate[16] + 1; _candidate[17] = _candidate[17] + 1; call want(511)
       end
-      if name = 'link' | name = 'attrlink' | name = 'linkattr1' then do; _candidate[21] = _candidate[21] + 1; call want(511); end
+      if name = 'link' | name = 'attrlink' then do; _candidate[21] = _candidate[21] + 1; call want(511); end
       if (name == 'ieq' | name == 'ine' | name == 'igt' | name == 'igte' | name == 'ilt' | name == 'ilte') then do; _candidate[22] = _candidate[22] + 1; call want(511); end
       if name = 'concat' & machine.arity(rowid) = 3 & machine.fieldtype(rowid,2) = 'S' then do
         _candidate[24] = _candidate[24] + 1; call want(511)
@@ -522,7 +547,7 @@ session: class
       if name = 'load' & machine.arity(rowid) = 2 & machine.fieldtype(rowid,2) = 'S' then do
         _candidate[25] = _candidate[25] + 1; call want(511)
       end
-      if (name == 'checkinit' | name == 'checktype' | name == 'assertinitialized' | name == 'asserttype' | name == 'ichkrng' | name == 'bcheckrange') then do
+      if (name == 'checkinit' | name == 'checktype' | name == 'ichkrng' | name == 'bcheckrange') then do
         _candidate[26] = _candidate[26] + 1; call want(511)
       end
       if _descriptors[at + 5] <> 0 & (machine.corefact(opcode,7) <and> 6) = 6 then do
@@ -730,7 +755,7 @@ session: class
         if siteid = 0 then return 0
         return versions.map(point,_reglocation[first],'set',0,0,siteid)
       end
-      when (name == 'attrlink' | name == 'linkattr1') & machine.arity(rowid) = 3 & machine.fieldtype(rowid,3) = 'I' then do
+      when name == 'attrlink' & machine.arity(rowid) = 3 & machine.fieldtype(rowid,3) = 'I' then do
         if first = 0 | second = 0 then return havoc(point,previous,1)
         slot = machine.value(rowid,3)
         if slot > 0 then do
@@ -742,7 +767,7 @@ session: class
         if siteid = 0 then return 0
         return versions.map(point,_reglocation[first],'set',0,0,siteid)
       end
-      when (name == 'attrlink' | name == 'linkattr' | name == 'linkattr1' | name == 'reflink' | name == 'linkref' | name == 'linkparent' | name == 'metalinkpreg' | name == 'linkarg') then do
+      when (name == 'attrlink' | name == 'reflink' | name == 'linkparent' | name == 'linkarg') then do
         if first = 0 then return havoc(point,previous,1)
         siteid = versions.site(_reglocation[first],rowid)
         if siteid = 0 then return 0
@@ -784,10 +809,6 @@ session: class
     versionsref = reference _versions; versions = dereference versionsref
     at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
     point = versions.transfer(previous,held.block(rowid),rowid); if point = 0 then return 0
-    if machine.protected(rowid) then do
-      if havoc(point,previous,1) = 0 then return 0
-      return versions.finishtransfer(point)
-    end
     if effects(rowid,previous,point,at) = 0 then return 0
     /* A typed access preserves pointer mappings. Until this adapter resolves
      * its child selector, stores invalidate only the affected value domain
@@ -835,13 +856,13 @@ session: class
     end
     name = _mnemonics[(at - 1) <idiv> 64 + 1]
     semantics = _descriptors[at + 4]
-    if knowncall = 0 & ((name == 'copy' | name == 'acopy' | name == 'null' | name == 'nulln') | (semantics <and> 11776) <> 0) then do
+    if knowncall = 0 & ((name == 'copy' | name == 'null') | (semantics <and> 11776) <> 0) then do
       if havoc(point,previous,1,1,1) = 0 then return 0
     end
     if (name == 'setlinkattr1' | name == 'minlinkattr1' | name == 'linksetattrslinkadd' | name == 'setlinkiload') then do
       if havoc(point,previous,1,1,1) = 0 then return 0
     end
-    mixed = _bindingtext[(at - 1) <idiv> 64 + 1] <> '' & (name \== 'link' & name \== 'unlink' & name \== 'unlinkn' & name \== 'unlinkbr' & name \== 'linkarg' & name \== 'attrlink' & name \== 'linkattr' & name \== 'linkattr1' & name \== 'reflink' & name \== 'linkref' & name \== 'linkparent' & name \== 'metalinkpreg' & name \== 'swap' & name \== 'swapn' & name \== 'load')
+    mixed = _bindingtext[(at - 1) <idiv> 64 + 1] <> '' & (name \== 'link' & name \== 'unlink' & name \== 'unlinkn' & name \== 'unlinkbr' & name \== 'linkarg' & name \== 'attrlink' & name \== 'reflink' & name \== 'linkparent' & name \== 'swap' & name \== 'swapn' & name \== 'load')
     mapsbefore = 0
     if mixed then do
       if charge(1) = 0 then return 0
@@ -866,7 +887,7 @@ session: class
       if name = 'igetunlink' & i = 2 then iterate
       writes = _descriptors[at + 25 + (i - 1) * 3]; clears = _descriptors[at + 26 + (i - 1) * 3]
       /* Mapping verbs change a pointer table, never its pointee. */
-      if (name == 'link' | name == 'unlink' | name == 'unlinkn' | name == 'unlinkbr' | name == 'linkarg' | name == 'attrlink' | name == 'linkattr' | name == 'linkattr1' | name == 'reflink' | name == 'linkref' | name == 'linkparent' | name == 'metalinkpreg' | name == 'swap' | name == 'swapn') then iterate
+      if (name == 'link' | name == 'unlink' | name == 'unlinkn' | name == 'unlinkbr' | name == 'linkarg' | name == 'attrlink' | name == 'reflink' | name == 'linkparent' | name == 'swap' | name == 'swapn') then iterate
       if name = 'load' & machine.fieldtype(rowid,1) = 'R' & machine.fieldtype(rowid,2) = 'R' then iterate
       bit = 1 <shl> (i - 1)
       /* A missing projection on a genuine unknown writer is not an empty
@@ -885,7 +906,7 @@ session: class
         sourcecomponent = maskdomain(_descriptors[at + 9])
       end
       if i = 1 & _descriptors[at + 14] > 0 then token = rowliteral(rowid,_descriptors[at + 14])
-      absent = (name == 'null' | name == 'nulln')
+      absent = name == 'null'
       if absent then do; writes = 511; clears = 0; end
       if writepayload(rowid,previous,point,_reglocation[destination],writes,clears,source,sourcecomponent,token,_descriptors[at + 7],absent,(_descriptors[at + 4] <and> 6) <> 0,_descriptors[at + 15]) = 0 then return 0
     end
@@ -979,8 +1000,9 @@ session: class
     arg rowid = .int, previous = .int, point = .int
     versionsref = reference _versions; versions = dereference versionsref
     inputs = .int[]; i = .int; value = .int; guard = .int
-    guard = 0
-    if _callerexposure then do
+    held = dereference _epoch; frame = framevisible(held.ordinal(rowid))
+    exposed = _callerexposure | frame; guard = 0
+    if exposed & frame = 0 then do
       if charge(2,16) = 0 then return 0
       do i = 1 to 2
         value = versions.value('copy',13 + i,0,previous,_effectlocation,13 + i,rowid)
@@ -994,18 +1016,18 @@ session: class
       if _wanted[i] = 0 then iterate
       if versions.clobber(point,previous,0,i,0,'dynamic') = 0 then return 0
       if versions.clobber(point,previous,0,i,0,'external') = 0 then return 0
-      if _callerexposure then do
+      if exposed then do
         if versions.clobber(point,previous,0,i,guard) = 0 then return 0
       end
     end
     /* Numeric restoration and named structural policy are separate from
      * the handler's possible order, external, alias and reference effects. */
     do i = 11 to 17
-      if (i = 14 | i = 15) & _callerexposure = 0 then iterate
+      if (i = 14 | i = 15) & exposed = 0 then iterate
       value = versions.value('write',i,0,0,0,0,rowid,1)
       if value = 0 then return 0
       if i = 14 | i = 15 then do
-        /* External reference work cannot first expose private caller cells. */
+        /* A breakpoint can form a new reference through LINKPARENT. */
         if versions.write(point,previous,_effectlocation,i,value,0,guard) = 0 then return 0
       end
       else if versions.write(point,previous,_effectlocation,i,value) = 0 then return 0
@@ -1105,7 +1127,7 @@ session: class
     held = dereference _epoch; machine = dereference _stream; graph = dereference _index
     if held.complete() = 0 then return 0
     i = .int; b = .int; ordinal = .int; rowid = .int; point = .int; operationid = .int; edgeid = .int; target = .int; arity = .int; value = .int; ignored = .int
-    recovery = .int; resuming = .int; inputs = .int[]
+    recovery = .int; inputs = .int[]
     if machine.checkeffort(1,1) = 0 then return fail(machine.status(),machine.message())
     _versions = .llirssa..persistent(_index,'rxas.legacy.physical.v1',machine.remainingwork(),machine.remainingbytes())
     _versionsready = 1
@@ -1139,16 +1161,7 @@ session: class
     end
     do i = 1 to words(_policywords)
       if _policywords == '' then leave
-      kind = 'unknown'; token = 0
-      if machine.entrykind(_body) = 1 then do
-        cat_ref = reference _catalog; cat = dereference cat_ref
-        response = cat.programdefaultresponse(word(_policywords,i))
-        if response = 'HALT' then do; kind = 'constant'; token = 5; end
-        else if response = 'SILENT_HALT' then do; kind = 'constant'; token = 6; end
-        else if response = 'IGNORE' then do; kind = 'constant'; token = 4; end
-      end
-      resuming = 2; if kind == 'constant' then resuming = 0
-      value = versions.value(kind,100 + i,token,0,0,0,0,2,resuming)
+      value = versions.value('unknown',100 + i,0,0,0,0,0,2,2)
       if value = 0 | versions.write(seeded,initial,_effectlocation,100 + i,value) = 0 then do; ignored = settle(); return 0; end
     end
     initial = seeded
@@ -1361,7 +1374,7 @@ session: class
       if _descriptors[at + 3] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 55] <> 0 then _agbarrier[i] = 1
       if catalog.attributekind(opcode) <> 0 then _agbarrier[i] = 1
       observations = catalog.observations(opcode)
-      if (observations <and> 4352) <> 0 then do; if _agframe = 0 then _agframe = i; end
+      if (observations <and> 4352) <> 0 | framevisible(i) then do; if _agframe = 0 then _agframe = i; end
       guard = 0; count = 0
       if _descriptors[at + 55] & _callbase[i] >= 0 then do
         if tighten() = 0 then return 0
@@ -2407,7 +2420,7 @@ session: class
       if machine.kind(rowid) <> 'instruction' then do
         do j = 1 to machine.arity(rowid)
           selected = rowreg(rowid,j)
-          if selected > 0 & machine.kind(rowid) <> '.inlinedprivate' then do
+          if selected > 0 then do
             if read(state,selected,511,rowid,domain,0,1) = 0 then return 0
           end
         end
@@ -2419,6 +2432,11 @@ session: class
        * Preserve its typed read with the existing opaque-use kind, without
        * manufacturing a root component read or demanding a path solver. */
       cat1_r = reference _catalog; cat1 = dereference cat1_r
+      if framevisible(i) then do selected = 1 to _regbank[0]
+        if _regbank[selected] = 0 then do
+          if read(state,selected,511,rowid,domain,0,2) = 0 then return 0
+        end
+      end
       if cat1.attributekind(machine.opcode(rowid)) = 1 then do
         mask = cat1.attributecomponent(machine.opcode(rowid))
         if cat1.attributeflags(machine.opcode(rowid)) <> 0 then mask = mask <or> 32
@@ -2507,7 +2525,7 @@ session: class
     arg rowid = .int
     machine = dereference _stream; held = dereference _epoch; graph = dereference _index
     if rowid < 1 | _touched[rowid] then return 0
-    if machine.kind(rowid) <> 'instruction' | machine.protected(rowid) then return 0
+    if machine.kind(rowid) <> 'instruction' then return 0
     block = held.block(rowid); if block < 1 then return 0
     return graph.reachable(block)
   remove: method = .int
@@ -2603,7 +2621,6 @@ session: class
         end
         iterate
       end
-      if machine.protected(rowid) then return 0
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
       cat2_r = reference _catalog; cat2 = dereference cat2_r
       if cat2.attributekind(machine.opcode(rowid)) <> 0 then return 0
@@ -2636,7 +2653,7 @@ session: class
     i = .int; j = .int; rowid = .int; at = .int; selected = .int; nextrow = .int; ordinal = .int
     if charge(_regbank[0],_regbank[0] * 16) = 0 then return 0
     do i = 1 to _regbank[0]; occurrences[i] = 0; observed[i] = _named[i]; end
-    all = 0; range = -1
+    all = _breakpointexposure | _framepoint[0] > 0; range = -1
     do i = 1 to held.rows()
       rowid = held.row(i); if machine.kind(rowid) <> 'instruction' then iterate
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
@@ -2701,7 +2718,7 @@ session: class
     do i = 1 to held.rows()
       rowid = held.row(i); if editable(rowid) = 0 then iterate
       name = mnemonic(rowid)
-      if (name \== 'copy' & name \== 'icopy' & name \== 'fcopy' & name \== 'scopy' & name \== 'dcopy' & name \== 'acopy' & name \== 'bcopy') | machine.arity(rowid) <> 2 then iterate
+      if (name \== 'copy' & name \== 'icopy' & name \== 'fcopy' & name \== 'scopy' & name \== 'dcopy' & name \== 'bcopy') | machine.arity(rowid) <> 2 then iterate
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
       if _descriptors[at + 18] = 0 then iterate
       left = rowreg(rowid,1); right = rowreg(rowid,2); if left = 0 | right = 0 then iterate
@@ -3064,7 +3081,7 @@ session: class
       rowid = held.row(i)
       /* Earlier plans may introduce operands absent from this epoch. */
       if _touched[rowid] then _footprintmask = 511
-      if machine.kind(rowid) == '.traceevent' | machine.kind(rowid) == '.inlinedprivate' then iterate
+      if machine.kind(rowid) == '.traceevent' then iterate
       do j = 1 to machine.arity(rowid)
         if charge(1) = 0 then return 0
         selected = rowreg(rowid,j)
@@ -3076,7 +3093,7 @@ session: class
       if _descriptors[at] <> 0 | (_descriptors[at + 16] <> 0 & knowncall = 0) then _footprintmask = 511
       /* FRAME256/UNKNOWN4096 are actual activation observations, separately
        * from scoped numeric/reference effects or diagnostic mappings. */
-      if (_descriptors[at + 20] <and> 4352) <> 0 then _footprintmask = 511
+      if (_descriptors[at + 20] <and> 4352) <> 0 | framevisible(i) then _footprintmask = 511
       implicit = _descriptors[at + 3]
       if implicit = 1 | implicit = 2 | (implicit >= 6 & knowncall = 0) then _footprintmask = 511
       if implicit >= 3 & implicit <= 5 then do
@@ -3224,7 +3241,7 @@ session: class
       end
       producer = versions.valueorigin(value); if settle() = 0 then return 0
       if producer < 1 then return 0
-      if mnemonic(producer) <> 'objtype' & mnemonic(producer) <> 'setobjtype' then return 0
+      if mnemonic(producer) <> 'objtype' then return 0
       if exact then do
         if rowliteral(producer,2) <> rowliteral(rowid,2) then return 0
       end
@@ -3314,9 +3331,9 @@ session: class
     do i = 1 to held.rows()
       rowid = held.row(i); if editable(rowid) = 0 then iterate
       name = mnemonic(rowid)
-      if (name \== 'checkinit' & name \== 'checktype' & name \== 'assertinitialized' & name \== 'asserttype' & name \== 'ichkrng' & name \== 'bcheckrange') then iterate
+      if (name \== 'checkinit' & name \== 'checktype' & name \== 'ichkrng' & name \== 'bcheckrange') then iterate
       covered = 0; domain = 6
-      if name = 'checkinit' | name = 'checktype' | name = 'assertinitialized' | name = 'asserttype' then covered = typecovered(rowvalue(rowid,1,6),rowid,name = 'checktype' | name = 'asserttype')
+      if name = 'checkinit' | name = 'checktype' then covered = typecovered(rowvalue(rowid,1,6),rowid,name = 'checktype')
       else if name = 'ichkrng' then do
         domain = 1; one = guardtoken(rowid,1); two = guardtoken(rowid,2); three = guardtoken(rowid,3)
         if one > 0 & two > 0 & three > 0 then do
@@ -3350,7 +3367,7 @@ session: class
         if machine.kind(generator) <> 'instruction' then iterate
         if mnemonic(generator) <> name | dominates(generator,rowid) = 0 then iterate
         if terminalpolicy(generator) = 0 then iterate
-        if name = 'checktype' | name = 'asserttype' then do
+        if name = 'checktype' then do
           if rowliteral(generator,2) <> rowliteral(rowid,2) then iterate
         end
         if guardmatch(generator,rowid,1,domain) = 0 then iterate
@@ -3387,14 +3404,14 @@ session: class
     do i = 1 to held.rows() - 2
       second = held.row(i); copied = held.row(i + 1); unlinked = held.row(i + 2)
       if editable(second) = 0 | editable(copied) = 0 | editable(unlinked) = 0 then iterate
-      name = mnemonic(second); if name <> 'link' & name <> 'attrlink' & name <> 'linkattr1' then iterate
+      name = mnemonic(second); if name <> 'link' & name <> 'attrlink' then iterate
       copyname = mnemonic(copied)
-      if (copyname \== 'copy' & copyname \== 'icopy' & copyname \== 'fcopy' & copyname \== 'scopy' & copyname \== 'dcopy' & copyname \== 'acopy' & copyname \== 'bcopy') | mnemonic(unlinked) <> 'unlink' then iterate
+      if (copyname \== 'copy' & copyname \== 'icopy' & copyname \== 'fcopy' & copyname \== 'scopy' & copyname \== 'dcopy' & copyname \== 'bcopy') | mnemonic(unlinked) <> 'unlink' then iterate
       temporary = rowreg(second,1); destination = rowreg(copied,1)
       if temporary = 0 | destination = 0 | _regbank[temporary] <> 0 | _regbank[destination] <> 0 then iterate
       if rowreg(copied,2) <> temporary | rowreg(unlinked,1) <> temporary then iterate
       root = storage(point(second,1),_reglocation[temporary]); if root = 0 then iterate
-      if name = 'attrlink' | name = 'linkattr1' then do
+      if name = 'attrlink' then do
         if attributeinrange(second) = 0 then iterate
       end
       at = descriptor(machine.opcode(copied)); if at = 0 then return 0
@@ -3406,7 +3423,7 @@ session: class
         firsttemp = rowreg(first,1); detached = rowreg(firstcopy,1)
         if firsttemp = 0 | detached = 0 | rowreg(firstcopy,2) <> firsttemp | rowreg(held.row(j + 2),1) <> firsttemp then iterate
         if _regbank[firsttemp] <> 0 | _regbank[detached] <> 0 | dominates(first,second) = 0 then iterate
-        if name = 'attrlink' | name = 'linkattr1' then do; if attributeinrange(first) = 0 then iterate; end
+        if name = 'attrlink' then do; if attributeinrange(first) = 0 then iterate; end
         firstroot = storage(point(first,1),_reglocation[firsttemp])
         if firstroot = 0 | root <> firstroot then iterate
         detachedroot = storage(point(firstcopy,1),_reglocation[detached]); laterroot = storage(point(copied),_reglocation[detached])

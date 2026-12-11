@@ -1,7 +1,7 @@
 /* Hand target: advance and observe read the loop-carried cursor. Refresh
  * can read the unchanged seed because each traversal runs the capture. */
 .globals=0
-main() .locals=2 .entry=program-default
+main() .locals=2
   load r0,2
   call1 r1,advance(),r0
   itos r1

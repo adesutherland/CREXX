@@ -12,9 +12,9 @@ main: procedure = .int
   if arguments[0] > 0 then engine = arguments[1]
   if wordpos(engine,'current ssa') = 0 then do; say 'FAIL: unknown requested engine'; return 1; end
   nl = '0a'x
-  source = '.globals=0' || nl || 'main() .locals=1 .entry=program-default' || nl
-  source = source || 'null r0' || nl || 'load r0,42' || nl || 'settp r0,256' || nl
-  source = source || 'brtpandt FLAG.YES,r0,256' || nl || 'say "BADFLAG"' || nl || 'ret 1' || nl
+  source = '.globals=0' || nl || 'main() .locals=1' || nl
+  source = source || 'null r0' || nl || 'load r0,42' || nl || 'setflags r0,256' || nl
+  source = source || 'brflags FLAG.YES,r0,256' || nl || 'say "BADFLAG"' || nl || 'ret 1' || nl
   source = source || 'Flag.Yes:' || nl || 'beq CoNsTaNt.YeS,r0,42' || nl || 'say "BADCONST"' || nl || 'ret 2' || nl
   source = source || 'constant.yes:' || nl || 'say "42"' || nl || 'ret 0' || nl
   frontend = .rrxasinput..reader()

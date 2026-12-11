@@ -13,6 +13,8 @@ string: token
 character: token
 binary: token
 directive: token
+task: token
+line: token
 equals: token
 comma: token
 newline: token
@@ -46,9 +48,10 @@ scan: lexer input utf8
   string.literal: rule = quoted.string then emit string
   char.literal: rule = quoted.char then emit character
   register.literal: rule = ('r' | 'R' | 'g' | 'G' | 'a' | 'A') digit+ then emit register
-  qualified.function.literal: rule = '@' digit+ '::' digit+ '()' then emit function
   function.literal: rule = name '()' then emit function
   label.literal: rule = name ':' then emit label
+  task.literal: rule = '.' ('t' | 'T') ('a' | 'A') ('s' | 'S') ('k' | 'K') then emit task
+  line.literal: rule = '.' ('l' | 'L') ('i' | 'I') ('n' | 'N') ('e' | 'E') then emit line
   directive.literal: rule = '.' name then emit directive
   name.literal: rule = name then emit identifier
   assignment: rule = '=' then emit equals
@@ -56,8 +59,8 @@ scan: lexer input utf8
 
 parse: parser semantics contextfree input tokens start module backend lr1
 module: rule = (record as item)* then tree Module(items = item*)
-record: rule = declaration | exposure | global.exposure | header | metadata | instruction | label.record | constant | jump.table | jump.table.mode | jump.case | source.step | trace.event | inline.frame | inline.map | inline.region | inline.exit | private.binding | blank
-declaration: rule = plain.declaration | exposed.declaration | exposed.entry.declaration
+record: rule = declaration | exposure | global.exposure | header | metadata | instruction | label.record | constant | jump.table | jump.table.mode | jump.case | source.step | trace.event | task.record | line.record | blank
+declaration: rule = plain.declaration | exposed.declaration
 /* Share the same capture reduction before '='; the following integer/name
  * distinguishes .locals declarations from .expose imports. Directive spelling
  * remains checked by the reader, and each mapped AST keeps its public fields. */
@@ -65,10 +68,6 @@ plain.declaration: rule = function as name directive as option equals integer as
   then tree Procedure(name = text(name), locals = text(option), count = text(count))
 exposed.declaration: rule = function as name directive as option equals integer as count directive as expose equals identifier as symbol newline
   then tree ExposedProcedure(name = text(name), locals = text(option), count = text(count), expose = text(expose), symbol = text(symbol))
-/* A single named option may be .expose or .entry. The two-option spelling
- * shares the same prefix reductions and is checked in canonical header order. */
-exposed.entry.declaration: rule = function as name directive as option equals integer as count directive as expose equals identifier as symbol directive as entry equals identifier as contract newline
-  then tree ExposedEntryProcedure(name = text(name), locals = text(option), count = text(count), expose = text(expose), symbol = text(symbol), entry = text(entry), contract = text(contract))
 exposure: rule = function as name directive as option equals identifier as symbol newline
   then tree Import(name = text(name), expose = text(option), symbol = text(symbol))
 header: rule = directive as directive equals integer as count newline
@@ -93,21 +92,12 @@ source.step: rule = directive as directive integer as step integer as clause int
   then tree SourceStep(directive = text(directive), step = text(step), clause = text(clause), flags = text(flags), file = text(file), line = text(line), first = text(first), last = text(last), source = text(source))
 trace.event: rule = directive as directive string as kind integer as modes string as source string as type string as bank integer as value integer as step integer as clause integer as flags string as symbol string as resolved newline
   then tree TraceEvent(directive = text(directive), kind = text(kind), modes = text(modes), source = text(source), type = text(type), bank = text(bank), value = text(value), step = text(step), clause = text(clause), flags = text(flags), symbol = text(symbol), resolved = text(resolved))
-/* SRCSTEP and INLINEFRAME share directive/integer/integer. Reuse the same
- * capture reductions for that prefix; the next integer/string token chooses
- * the record before their remaining public AST fields are constructed. */
-inline.frame: rule = directive as directive integer as step integer as clause string as provider string as member integer as callsite newline
-  then tree InlineFrame(directive = text(directive), id = text(step), parent = text(clause), provider = text(provider), member = text(member), step = text(callsite))
-inline.map: rule = directive as directive identifier as first comma identifier as last comma integer as frame newline
-  then tree InlineMap(directive = text(directive), first = text(first), last = text(last), frame = text(frame))
-/* Executable regions and cold phases are typed public metadata. The range
- * spelling shares InlineMap's fields; the reader checks the directive kind. */
-inline.region: rule = directive as directive integer as step comma integer as clause newline
-  then tree InlineRegion(directive = text(directive), id = text(step), parent = text(clause))
-inline.exit: rule = directive as directive integer as step comma identifier as first comma identifier as last comma integer as order comma string as action comma operand as value (comma operand as value)* newline
-  then tree InlineExit(directive = text(directive), id = text(step), first = text(first), last = text(last), order = text(order), action = text(action), values = value*)
-private.binding: rule = directive as directive register as slot comma string as provider comma register as global newline
-  then tree PrivateBinding(directive = text(directive), local = text(slot), provider = text(provider), global = text(global))
+/* Authored shorthand lowers to ordinary metadata before assembly. */
+task.record: rule = task string as name (comma? task.kind as option)? newline
+  then tree Task(name = text(name), option = option?)
+task.kind: rule = symbol.operand | integer.operand | string.operand | directive.operand
+line.record: rule = line integer as number (comma? string.operand as file)? newline
+  then tree Line(number = text(number), file = file?)
 blank: rule = newline then tree Blank()
 operand: rule = register.operand | integer.operand | float.operand | decimal.operand | string.operand | char.operand | binary.operand | function.operand | symbol.operand
 meta.operand: rule = operand | directive.operand

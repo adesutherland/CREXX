@@ -91,10 +91,10 @@ bounddelivery: procedure = .int
   ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(41),at)
   fields[1] = .lltarget..operand.symbol('caught') as .object; fields[2] = body.reg('r',0) as .object
   fields[3] = .lltarget..operand.string('OTHER' as .binary) as .object
-  installed = body.emit('sigbrv',fields,at)
+  installed = body.emit('sigcatch',fields,at)
   hotreturn = one(body,'ret',body.reg('r',0),at)
   caught = label(body,'caught',at)
-  delivered = two(body,'isinitialized',body.reg('r',1),body.reg('r',0),at)
+  delivered = two(body,'isinit',body.reg('r',1),body.reg('r',0),at)
   ignored = one(body,'ret',body.reg('r',1),at)
   source = draft.finish(); failures = failures + check(source.valid(),'delivery shell source validates')
   if source.valid() = 0 then return failures

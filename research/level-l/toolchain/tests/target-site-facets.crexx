@@ -48,7 +48,8 @@ points: procedure = .int
   first = two(root,'load',root.reg('r',0),.lltarget..operand.integer(7),at)
   ignored = two(root,'load',root.reg('r',1),.lltarget..operand.integer(9),at)
   ignored = two(root,'link',root.reg('r',1),root.reg('r',0),at)
-  captured = two(root,'igetunlink',root.reg('r',2),root.reg('r',1),at)
+  copyop = two(root,'icopy',root.reg('r',2),root.reg('r',1),at)
+  captured = one(root,'unlink',root.reg('r',1),at)
   ignored = one(root,'null',root.reg('r',3),at)
   loaded = two(root,'load',root.reg('r',3),.lltarget..operand.integer(17),at)
   ignored = label(root,'consumer',at)
@@ -77,9 +78,9 @@ points: procedure = .int
     if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integer = i
   end
   row = profile.instruction(captured); action = row.action(1)
-  capture = flow.actioncapture(captured,action.id(),integer); literal = capture.literal()
-  failures = failures + check(capture.known() & literal.index() = 7,'capture owns the value before the source unlink')
-  action = row.action(2); before = flow.actionstorage(captured,2,action.subject())
+  capture = flow.componentat(copyop,'r',2,integer,1); literal = capture.literal()
+  failures = failures + check(capture.known() & literal.index() = 7,'independent integer copy precedes the source unlink')
+  before = flow.actionstorage(captured,1,action.subject())
   restored = flow.storageat(captured,'r',1,1)
   failures = failures + check(before.active() <> before.entry() & restored.active() = restored.entry(),'before-action binding and restored base stay distinct')
   value = flow.componentat(captured,'r',1,integer,1); literal = value.literal()
@@ -90,7 +91,7 @@ points: procedure = .int
     edge = cfg.edge(i)
     if edge.sourceop() <> captured & edge.sourceop() > 0 then do; foreignedge = i; leave; end
   end
-  failures = failures + check(foreignedge > 0 & wrongedge(reference flow,captured,2,action.subject(),foreignedge),'a foreign edge cannot supply a same-op checkpoint')
+  failures = failures + check(foreignedge > 0 & wrongedge(reference flow,captured,1,action.subject(),foreignedge),'a foreign edge cannot supply a same-op checkpoint')
   target = flow.targetat(unreachable)
   failures = failures + check(target.status() = 'unknown' & target.reason() = 'target.call.unreached','valid unreachable dynamic call has an explicit unknown target')
   summaries = .lltargetsummary..analysis(reference flow)
@@ -98,7 +99,7 @@ points: procedure = .int
   failures = failures + check(output.safeifdead() = 0,'literal external output is observable with zero scalar outputs')
   removable = summaries.discardability(loaded)
   failures = failures + check(removable.status() = 'proved' & removable.safeifdead(),'labelled LOAD with an explicitly cleared destination is discardable when its result is dead')
-  footprint = summaries.footprint(captured)
+  footprint = summaries.footprint(copyop)
   failures = failures + check(footprint.status() = 'proved','ordered recipe references have a typed footprint')
   if footprint.status() = 'proved' then failures = failures + check(footprint.roles() >= 2,'ordered footprint includes both independent register roles')
   /* Query this helper through its exact closedcalls flow. The current
@@ -128,11 +129,11 @@ points: procedure = .int
   rootprofile = .lltargettransfer..profile.closedmain(reference source,source.procedureid('main'),'closed-main-default-halt.v1')
   failures = failures + check(rootprofile.status() = 'ok' & rootprofile.defaulthalt(source.procedureid('leaf')) = 0,'root-only operational profile does not assert helper closed-call context')
   independent = .lltargettransfer..profiledraft(reference source,'unsupported.site.recipe')
-  ignored = independent.binding(captured,'link:1:2;future:1')
+  ignored = independent.binding(copyop,'link:1:2;future:1')
   unsupported = independent.finish(); othercfg = .lltargetcfg..graph(reference source,reference unsupported)
   otherflow = .lltargetflow..analysis(reference source,reference unsupported,reference othercfg)
   othersummary = .lltargetsummary..analysis(reference otherflow)
-  unknownfootprint = othersummary.footprint(captured)
+  unknownfootprint = othersummary.footprint(copyop)
   failures = failures + check(unknownfootprint.status() <> 'proved','unsupported ordered suffix never becomes an empty proved footprint')
   limited = .lltargetsummary..analysis(reference flow,1)
   failures = failures + check(limited.status() = 'limit','site owner respects a tiny work allowance')
@@ -144,9 +145,9 @@ points: procedure = .int
   copied = flow; priorcapture = capture; copiedwork = copied.usedwork()
   owner_ref = flow.owner(); transfer_ref = flow.transfers(); cfg_ref = flow.cfg()
   flow = .lltargetflow..analysis(owner_ref,transfer_ref,cfg_ref)
-  copiedcapture = copied.actioncapture(captured,row.action(1).id(),integer); copiedliteral = copiedcapture.literal()
-  copiedpoint = copied.actioncomponent(captured,2,action.subject(),integer); pointliteral = copiedpoint.literal()
-  failures = failures + check(priorcapture.valid() = 0 & copiedcapture.valid() & copiedcapture.known() & copiedliteral.index() = 7,'copied capture survives original owner replacement without reviving the old view')
+  copiedcapture = copied.componentat(copyop,'r',2,integer,1); copiedliteral = copiedcapture.literal()
+  copiedpoint = copied.actioncomponent(captured,1,action.subject(),integer); pointliteral = copiedpoint.literal()
+  failures = failures + check(priorcapture.valid() = 0 & copiedcapture.valid() & copiedcapture.known() & copiedliteral.index() = 7,'copied capture survives original owner replacement without reviving the old view: prior=' || priorcapture.valid() || ' copied=' || copiedcapture.valid() || ' known=' || copiedcapture.known() || ' value=' || copiedliteral.index())
   failures = failures + check(copiedpoint.valid() & copiedpoint.known() & pointliteral.index() = 7,'copied before-action component resolves its own arena')
   failures = failures + check(copied.usedwork() > copiedwork & flow.usedwork() = 0,'copied action queries debit only the copied analysis')
   return failures
@@ -346,7 +347,7 @@ objecttype: procedure = .int
   attributes = catalog.componentmask('attributes')
   assembler iand overlap,mask,attributes
   failures = failures + check(mask > 0 & mask < catalog.componentmask('ALL') & overlap = 0,'object type has a canonical component independent of attributes')
-  setter = catalog.find('setobjtype','RS'); copier = catalog.find('acopy','RR'); observer = catalog.find('asserttype','RS')
+  setter = catalog.find('objtype','RS'); copier = catalog.find('icopy','RR'); observer = catalog.find('checktype','RS')
   written = catalog.writecomponents(setter,1); copied = catalog.writecomponents(copier,1); read = catalog.readcomponents(observer,1)
   cleared = catalog.clearcomponents(copier,1); transported = catalog.transportcomponents(copier)
   assembler ior copied,copied,cleared
@@ -354,12 +355,12 @@ objecttype: procedure = .int
   assembler iand written,written,mask
   assembler iand copied,copied,mask
   assembler iand read,read,mask
-  failures = failures + check(written = mask & copied = 0 & read = mask,'type assignment and observation surround an ACOPY that preserves type')
+  failures = failures + check(written = mask & copied = 0 & read = mask,'type assignment and observation surround an integer copy that preserves type')
   draft = .lltarget..draft('site.object.type','fixture:site.object.type',0)
-  at = draft.synthetic('live type survives status-only transport'); root = draft.procedure('main',2,at)
-  stamp = two(root,'setobjtype',root.reg('r',0),.lltarget..operand.string('site.box' as .binary),at)
-  copiedstatus = two(root,'acopy',root.reg('r',0),root.reg('r',1),at)
-  checkedtype = two(root,'asserttype',root.reg('r',0),.lltarget..operand.string('site.box' as .binary),at)
+  at = draft.synthetic('live type survives integer-only transport'); root = draft.procedure('main',2,at)
+  stamp = two(root,'objtype',root.reg('r',0),.lltarget..operand.string('site.box' as .binary),at)
+  copiedstatus = two(root,'icopy',root.reg('r',0),root.reg('r',1),at)
+  checkedtype = two(root,'checktype',root.reg('r',0),.lltarget..operand.string('site.box' as .binary),at)
   ignored = one(root,'ret',.lltarget..operand.integer(0),at)
   source = draft.finish()
   failures = failures + check(source.valid(),'type liveness target model validates')
@@ -382,7 +383,7 @@ objecttype: procedure = .int
         if edge.role() = 'normal' & edge.targetblock() > 0 then needed = needed | live.domainin(edge.targetblock(),discard.outputdomain(i))
       end
     end
-    failures = failures + check(needed,'type assignment remains live across ACOPY before ASSERTTYPE')
+    failures = failures + check(needed,'type assignment remains live across integer copy before CHECKTYPE')
   end
   return failures
 
@@ -662,7 +663,7 @@ nestedunwind: procedure = .int
     locals = 0; if mode = 2 then locals = 1
     body = draft.procedure('leaf',locals,at)
   end
-  if mode = 2 then ignored = two(body,'mkref',body.reg('r',0),body.reg('a',0),at)
+  if mode = 2 then ignored = two(body,'refmake',body.reg('r',0),body.reg('a',0),at)
   fields = .object[]; fields[1] = body.reg('a',0) as .object
   fields[2] = .lltarget..operand.integer(1) as .object; fields[3] = .lltarget..operand.integer(1) as .object
   checked = body.emit('ichkrng',fields,at)

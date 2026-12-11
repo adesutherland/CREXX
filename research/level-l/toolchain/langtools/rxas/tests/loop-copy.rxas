@@ -1,7 +1,7 @@
 /* Each protected read belongs to the current traversal. The counter bounds
  * all loops even if the optimiser mistakenly reuses a preheader value. */
 .globals=0
-main() .locals=2 .entry=program-default
+main() .locals=2
   load r0,2
   call1 r1,advance(),r0
   itos r1

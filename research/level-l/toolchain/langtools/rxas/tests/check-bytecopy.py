@@ -11,7 +11,7 @@ def kernel(name, linked=False):
     # the destination to the borrowed source before its resize.
     link = "    link r14,r10\n" if linked else ""
     return f"""{name}() .locals=19
-    swap r10,a1
+    link r10,a1
     icopy r3,a2
     icopy r16,a3
     load r14,"destination"
@@ -35,15 +35,15 @@ def kernel(name, linked=False):
     bsetu8 r14,r6,r17
     bctp {name}_loop,r6
 {name}_end:
-    igetattr1 r1,1,r10
-    isetattr1 r14,1,r6
-    isetattr1 r14,2,r12
-    isetattr1 r14,3,r4
-    isetattr1 r14,4,r17
-    isetattr1 r14,5,r10
-    fsetattr1 r14,6,r10
-    ssetattr1 r14,6,r10
-    isetattr1 r14,7,r1
+    attrgeti r1,1,r10
+    attrseti r14,1,r6
+    attrseti r14,2,r12
+    attrseti r14,3,r4
+    attrseti r14,4,r17
+    attrseti r14,5,r10
+    attrsetf r14,6,r10
+    attrsets r14,6,r10
+    attrseti r14,7,r1
     ret r14
 """
 
@@ -79,7 +79,7 @@ def fixture():
         expected = available[origin:origin + n]
         assert len(expected) == n, "fixture must admit every raw byte read"
         emit("load g0,0", f"load r10,0x{supplied.hex()}", "scopy r10,r5",
-             "icopy r10,r6", "fcopy r10,r7", "setattrs r10,1", "isetattr1 r10,1,618",
+             "icopy r10,r6", "fcopy r10,r7", "setattrs r10,1", "attrseti r10,1,618",
              f"load r11,{n}", f"load r12,{origin - 3}", f"call3 r13,{proc}(),r10,r11,r12")
         if n:
             equal("bineq", f"r13,0x{expected.hex()}", "bytes_fail")
@@ -93,13 +93,13 @@ def fixture():
         equal("feq", f"r13,{-4.75 if linked else 9.5}", "facets_fail")
         live = (n, 1, origin + n - 1 if n else -44, expected[-1] if n else -55, -437)
         for field, value in enumerate(live, 1):
-            emit(f"igetattr1 r8,{field},r13")
+            emit(f"attrgeti r8,{field},r13")
             equal("ieq", f"r8,{value}", "live_fail")
-        emit("fgetattr1 r8,6,r13")
+        emit("attrgetf r8,6,r13")
         equal("feq", "r8,-4.75", "facets_fail")
-        emit("sgetattr1 r8,6,r13")
+        emit("attrgets r8,6,r13")
         equal("seq", 'r8,"source"', "facets_fail")
-        emit("igetattr1 r8,7,r13")
+        emit("attrgeti r8,7,r13")
         equal("ieq", "r8,618", "facets_fail")
 
     emit('say "BYTECOPY_FACETS|PASS"', "ret 0")

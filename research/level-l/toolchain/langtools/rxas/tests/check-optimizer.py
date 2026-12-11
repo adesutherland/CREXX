@@ -46,7 +46,7 @@ def main():
     build = args.build.resolve()
     tools = build / 'bin'
     optimizer = (args.installed.resolve() / 'bin' if args.installed else tools) / ('rrxasopt.exe' if os.name == 'nt' else 'rrxasopt')
-    root = Path(__file__).resolve().parents[3]
+    root = Path(__file__).resolve().parents[6]
     fixtures = root / 'research/level-l/compilers/tests/inlining'
     compiler = build / 'research/level-l/compilers/backend/opt/llrxc-g-linked.rxbin'
     suffix = '.exe' if os.name == 'nt' else ''
@@ -117,14 +117,9 @@ def main():
             run([tool('rxas'), *([] if legacy else ['-n']), source])
             return source.with_suffix('.rxbin')
 
-        def execute(name, inputs, expected, prepared=False, selected=None):
+        def execute(name, inputs, expected):
             image = work / (name + '.rxbin')
-            report = run([tool('rxlink'), *(['--inline-prepared', '--inline-policy', 'all-legal'] if prepared else []),
-                         '-o', image, *inputs, runtime / 'library.rxbin'])
-            if prepared:
-                assert selected is not None, 'prepared case requires an expansion witness'
-                marker = ('RXLINK_PREPARED|selected=' + str(selected) + '|').encode()
-                assert marker in report.stderr, report.stderr
+            run([tool('rxlink'), '-o', image, *inputs, runtime / 'library.rxbin'])
             actual = run([tool('rxbvm'), image]).stdout.replace(b'\r\n', b'\n')
             assert actual == expected, (name, expected, actual)
 
@@ -160,7 +155,7 @@ def main():
 
         if args.installed:
             hand = work / 'installed-hand.rxas'
-            hand.write_text('main() .locals=1 .entry=program-default\n'
+            hand.write_text('main() .locals=1\n'
                             'load r0,42\nbeq good,r0,42\nsay "BAD"\nret 1\n'
                             'good:\nsay "42"\nret 0\n')
             optimized = optimize(hand, 'installed-optimized', 1000000, 67108864)
@@ -171,7 +166,7 @@ def main():
             print('RXAS_OPT_INSTALLED|PASS')
             return
 
-        local_expected = b'14\n9\n11\n1\n2\n12\n10\n'
+        local_expected = b'14\n9\n11\n1\n2\n12\n10\n78\n7\n'
         quality_findings = []
         local = compile_source(fixtures / 'local-g.crexx', 'local')
         local_optimized = optimize(local, 'local-optimized')
@@ -189,7 +184,7 @@ def main():
                 quality_findings.append(f'actual local code must improve: {len(before[1])} -> {len(after[1])}')
         quality_report = (f'RXAS_OPT_QUALITY|engine={args.engine}|locals.before={before[0]}|locals.after={after[0]}'
                           f'|instructions.before={len(before[1])}|instructions.after={len(after[1])}')
-        assert '.inlineframe ' in local_optimized.read_text() and '.inlinemap ' in local_optimized.read_text()
+        assert '.inlineframe ' not in local_optimized.read_text() and '.inlinemap ' not in local_optimized.read_text()
         if args.engine == 'none':
             execute('local-native-legacy', [assemble(local_optimized, True)], local_expected)
 
@@ -201,19 +196,15 @@ def main():
         caller_optimized = optimize(caller, 'caller-optimized')
         provider_text = provider_optimized.read_text()
         assert 'inlineprovider.bump' in provider_text and 'inlineprovider.quotient' in provider_text
-        assert len(re.findall(r'LP1;prepared=', provider_text)) == 2
-        for field in ('digits', 'fuzz', 'form', 'case', 'standard'):
-            assert re.search(r'\.inlineexit\s+[^\n]*,"' + field + r'",r\d+', provider_text), field
+        assert 'LP1;prepared=' not in provider_text
         optimized_provider_image = assemble(provider_optimized)
         optimized_caller_image = assemble(caller_optimized)
         execute('cross-normal', [assemble(caller), raw_provider], b'8\n')
         execute('cross-optimized', [optimized_caller_image, optimized_provider_image], b'8\n')
-        execute('cross-prepared', [optimized_caller_image, optimized_provider_image], b'8\n', True, 1)
         if args.engine == 'none':
             legacy_provider_image = assemble(provider_optimized, True)
             legacy_caller_image = assemble(caller_optimized, True)
             execute('cross-native-legacy', [legacy_caller_image, legacy_provider_image], b'8\n')
-            execute('cross-native-legacy-prepared', [legacy_caller_image, legacy_provider_image], b'8\n', True, 1)
         cross_hand = work / 'cross-hand.rxas'
         shutil.copy2(fixtures / cross_hand.name, cross_hand)
         execute('cross-hand', [assemble(cross_hand)], b'8\n')
@@ -222,13 +213,11 @@ def main():
         numeric = work / 'numeric-caller.rxas'
         shutil.copy2(fixtures / numeric.name, numeric)
         execute('numeric-optimized', [assemble(numeric), optimized_provider_image], numeric_expected)
-        execute('numeric-prepared', [numeric.with_suffix('.rxbin'), optimized_provider_image], numeric_expected, True, 2)
         if args.engine == 'none':
             legacy_numeric_image = assemble(numeric, True)
             execute('numeric-native-legacy', [legacy_numeric_image, legacy_provider_image], numeric_expected)
-            execute('numeric-native-legacy-prepared', [legacy_numeric_image, legacy_provider_image], numeric_expected, True, 2)
         numeric_hand = work / 'numeric-hand.rxas'
-        shutil.copy2(fixtures / numeric_hand.name, numeric_hand)
+        shutil.copy2(Path(__file__).with_name(numeric_hand.name), numeric_hand)
         execute('numeric-hand', [assemble(numeric_hand)], numeric_expected)
 
         previous = work / 'previous.rxas'

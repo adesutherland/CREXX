@@ -83,7 +83,7 @@ commitconditional: procedure = .int
  * ordinary symbol role L; physical token adapters normalize their K marker.
  * This validates shape/context, not class resolution, callable ABI or effects.
  * @param signature Operand-kind sequence, including the leading name string.
- * @param marker Exact normalized metadata marker, or empty for unmarked forms.
+ * @param marker Exact normalized metadata marker, or the option in a two-string task declaration.
  * @param context Zero for module header, one for import, two for local body.
  * @return One for an existing admitted envelope, otherwise zero.
  */
@@ -91,6 +91,7 @@ metadataform: procedure = .int
   arg signature = .string, marker = .string, context = .int
   if context < 0 | context > 2 then return 0
   if signature == 'SSSPS' | signature == 'SSS' | signature == 'SSB' then return 1
+  if signature == 'SS' then return marker == '.task1' | marker == '.task2' | marker == '.task3'
   if context = 1 then return 0
   if signature == 'SSSL' & (marker == '.class' | marker == '.interface') then return 1
   if signature == 'SSSLI' & marker == '.attr' then return 1
@@ -110,8 +111,18 @@ metadataform: procedure = .int
  */
 metadatatransport: procedure = .string
   arg option = .string, kind = .string, expose payload = .binary
+  i = .int; c = .int
   if option == '.inline' then do
-    if kind \== 'S' then return 'inline metadata requires a string'
+    if kind == 'S' then return ''
+    size = <blen>(payload)
+    if kind \== 'B' | size < 10 | size % 2 <> 0 then return 'inline metadata requires a string or RXI1 hex payload'
+    if <at..u8>(0) payload <> 48 | (<at..u8>(1) payload <> 120 & <at..u8>(1) payload <> 88) then return 'invalid RXI1 hex prefix'
+    if (<at..binary>(2,8) payload) as .string \== '52584931' then return 'binary inline metadata requires RXI1 magic'
+    do i = 10 to size - 1
+      c = <at..u8>(i) payload
+      if (c >= 48 & c <= 57) | (c >= 65 & c <= 70) | (c >= 97 & c <= 102) then iterate
+      return 'invalid RXI1 hex payload'
+    end
     return ''
   end
   if option == '.autoload' | option == '.provider' | option == '.provider.required' | option == '.provider.optional' then do
@@ -264,18 +275,18 @@ instruction: class
       quoted = ''; c = .string; charlen = length(operands)
       do i = 1 to charlen + 1
         c = substr(operands,i,1)
-        if quoted <> '' then do
+        if quoted \== '' then do
           if escaped then escaped = 0
-          else if c = '\' then escaped = 1
-          else if c = quoted then quoted = ''
+          else if c == '\' then escaped = 1
+          else if c == quoted then quoted = ''
           iterate
         end
-        if c = '"' | c = "'" then do; quoted = c; iterate; end
-        delimiter = c = ','
-        if istrace then delimiter = c = ' ' | c = '09'x
+        if c == '"' | c == "'" then do; quoted = c; iterate; end
+        delimiter = c == ','
+        if istrace then delimiter = c == ' ' | c == '09'x
         if delimiter | i > charlen then do
           if i > start then call token(start,i - start)
-          else if isinst & operands <> '' then _error = 'LL_RXAS_RECORD: empty operand'
+          else if isinst & operands \== '' then _error = 'LL_RXAS_RECORD: empty operand'
           start = i + 1
         end
       end
@@ -1183,7 +1194,7 @@ program: class
    * policy stay here; assignment and its checker live only in the kernel. */
   prepare: method = .void
     i = .int; j = .int; k = .int; v = .int; found = .int; bytebudget = .int
-    label = .string; opcode = .int
+    label = .string; opcode = .int; op1 = .int
     item = .instruction; other = .instruction
     if _prepared | _error <> '' then return
     ids = .int[]; labeltargets = .stem(); locations = .int[]

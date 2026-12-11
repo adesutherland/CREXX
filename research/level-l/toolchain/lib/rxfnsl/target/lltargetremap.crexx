@@ -554,10 +554,6 @@ mapping: class
       call reject('keep','remap.module.declaration.requires.module.map')
       return .lltargetremap..recordchange(status(),message(),item.kind(),item.opcode(),fields,at)
     end
-    if item.kind() = '.inlinedprivate' & _samemodule = 0 then do
-      call reject('keep','remap.private.provider.exact.module.required')
-      return .lltargetremap..recordchange(status(),message(),item.kind(),item.opcode(),fields,at)
-    end
     if reserve(96,item.operands() + item.registerrefs() + 1) = 0 then return .lltargetremap..recordchange(status(),message(),item.kind(),item.opcode(),fields,at)
     do i = 1 to item.registerrefs(); registers[i] = mapped(item.registerref(i)) as .object; end
     if status() = 'ok' then fields = lltarget..remapregisters(item,registers)
@@ -569,7 +565,7 @@ mapping: class
         tablerole = (item.kind() = '.jtable' | item.kind() = '.jcase') & i = 1
         if item.kind() = 'instruction' then tablerole = catalog.tableoperand(item.opcode()) = i
         if tablerole then fields[i] = mappedtable(value,item.procedureid()) as .object
-        else if item.kind() = 'instruction' | item.kind() = 'label' | item.kind() = '.inlinemap' | item.kind() = '.inlinerange' | item.kind() = '.inlineexit' then fields[i] = mapped(value) as .object
+        else if item.kind() = 'instruction' | item.kind() = 'label' then fields[i] = mapped(value) as .object
       end
     end
     if item.kind() = '.srcstep' | item.kind() = '.traceevent' then do
@@ -579,25 +575,6 @@ mapping: class
         value = fields[step] as .lltarget..operand; fields[step] = .lltarget..operand.integer(identity(value.index(),'source')) as .object
         value = fields[clause] as .lltarget..operand; fields[clause] = .lltarget..operand.integer(identity(value.index(),'clause')) as .object
       end
-    end
-    if item.kind() = '.inlineframe' then do
-      do i = 1 to 2
-        value = fields[i] as .lltarget..operand; fields[i] = .lltarget..operand.integer(identity(value.index(),'frame')) as .object
-      end
-      value = fields[5] as .lltarget..operand; fields[5] = .lltarget..operand.integer(identity(value.index(),'source')) as .object
-    end
-    if item.kind() = '.inlinemap' then do
-      value = fields[3] as .lltarget..operand; fields[3] = .lltarget..operand.integer(identity(value.index(),'frame')) as .object
-    end
-    if item.kind() = '.inlineregion' then do
-      do i = 1 to 2
-        value = fields[i] as .lltarget..operand; fields[i] = .lltarget..operand.integer(identity(value.index(),'region')) as .object
-      end
-    end
-    if item.kind() = '.inlinerange' | item.kind() = '.inlineexit' then do
-      ordinal = 1
-      if item.kind() = '.inlinerange' then ordinal = 3
-      value = fields[ordinal] as .lltarget..operand; fields[ordinal] = .lltarget..operand.integer(identity(value.index(),'region')) as .object
     end
     oldat = item.origin()
     if oldat.id() <= _originpresent[0] then do
@@ -776,23 +753,6 @@ change: class
         if (1 > remaining) | (1 > remainingbytes) then do
           if lllimits..admit('lltargetremap.work',remaining,0,1) = 0 | lllimits..admit('lltargetremap.bytes',remainingbytes,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap mapper'; return; end
         end
-        /* Borrowed declarations all have the entry coordinate. Emit them
-         * before a new executable prelude, preserving every original field
-         * and origin even when source labels precede the declarations. */
-        targetbody = bodies[f]
-        if draft.preflight(source.records(),0) = 0 then leave
-        do privateordinal = 1 to source.records()
-          privateitem = source.record(privateordinal)
-          if privateitem.procedureid() <> f | privateitem.kind() <> '.inlinedprivate' then iterate
-          privateat = copyorigin(graph_ref,privateitem.origin(),reference draft,reference sources,reference origins)
-          call objectarraydrop fields
-          do j = 1 to privateitem.operands()
-            value = privateitem.operand(j)
-            if value.kind() = 'R' then value = targetbody.reg(value.bank(),value.index())
-            fields[j] = value as .object
-          end
-          _operations[privateitem.id()] = targetbody.record('.inlinedprivate',fields,privateat)
-        end
         headerorigins[f] = at; _operations[opid] = bodies[f].headerid(); iterate
       end
       if f < 2 then do
@@ -802,7 +762,6 @@ change: class
         _operations[opid] = draft.record(item.kind(),fields,at); iterate
       end
       if f <> activefunction then do; _status = 'invalid'; _message = 'LL_TARGET_REMAP: noncontiguous source procedure'; return; end
-      if item.kind() = '.inlinedprivate' then iterate
       targetbody = bodies[f]
       ignored = mapper.origin(item.origin(),at)
       do j = 1 to item.registerrefs()
@@ -811,7 +770,7 @@ change: class
       do j = 1 to item.operands()
         value = item.operand(j)
         if value.kind() = 'L' then do
-          ordinarylabel = item.kind() = 'label' | item.kind() = '.inlinemap' | item.kind() = '.inlinerange' | item.kind() = '.inlineexit'
+          ordinarylabel = item.kind() = 'label'
           if item.kind() = 'instruction' then do
             tablecatalog = .llrxascatalog..catalog(); ordinarylabel = tablecatalog.tableoperand(item.opcode()) <> j
           end
@@ -825,15 +784,6 @@ change: class
         value = item.operand(step); ignored = mapper.sourceid(value.index(),value.index())
         value = item.operand(clause); ignored = mapper.clauseid(value.index(),value.index())
       end
-      if item.kind() = '.inlineframe' then do
-        do j = 1 to 2; value = item.operand(j); ignored = mapper.frameid(value.index(),value.index()); end
-        value = item.operand(5); ignored = mapper.sourceid(value.index(),value.index())
-      end
-      if item.kind() = '.inlinemap' then do; value = item.operand(3); ignored = mapper.frameid(value.index(),value.index()); end
-      if item.kind() = '.inlineregion' then do
-        do j = 1 to 2; value = item.operand(j); ignored = mapper.regionid(value.index(),value.index()); end
-      end
-      if item.kind() = '.inlinerange' | item.kind() = '.inlineexit' then do; ignored = mapper.regionid(item.regionid(),item.regionid()); end
       insertion = _inserthead[opid]
       do while insertion > 0
         value = _registers[insertion]; clear = targetbody.reg('r',value.index())
@@ -1105,18 +1055,15 @@ correspondence: class
         a = source.record(i)
         if a.id() > _operations[0] then do; ignored = fail('invalid','correspondence.operation.missing'); return; end
         mapped = _operations[a.id()]
-        if a.kind() = '.inlinedprivate' then b = candidate.at(mapped)
-        else do
         do while next <= candidate.records()
           b = candidate.record(next)
-          if b.kind() = '.inlinedprivate' then do; next = next + 1; iterate; end
           if b.id() = mapped then leave
           if b.kind() <> 'instruction' | b.mnemonic() <> 'null' | b.operands() <> 1 | a.kind() = 'procedure' | a.procedureid() = 0 then do; ignored = fail('unknown','correspondence.insertion.unrepresented'); return; end
           body = source.body(a.procedureid()); firstid = 0
           if spend(source.records()) = 0 then return
           do j = 1 to source.records()
             first = source.record(j)
-            if first.procedureid() <> a.procedureid() | first.kind() = 'procedure' | first.kind() = '.inlinedprivate' then iterate
+            if first.procedureid() <> a.procedureid() | first.kind() = 'procedure' then iterate
             firstid = first.id(); leave
           end
           if firstid <> a.id() then do; ignored = fail('unknown','correspondence.insertion.not.entry'); return; end
@@ -1127,7 +1074,6 @@ correspondence: class
         end
         if next > candidate.records() then do; ignored = fail('invalid','correspondence.operation.missing'); return; end
         b = candidate.record(next); next = next + 1
-        end
         if a.kind() <> b.kind() | a.opcode() <> b.opcode() | a.operands() <> b.operands() then do; ignored = fail('unknown','correspondence.record.changed'); return; end
         leftorigin = a.origin(); rightorigin = b.origin()
         if sameorigin(leftorigin,rightorigin) = 0 then do
@@ -1146,7 +1092,7 @@ correspondence: class
             return
           end
         end
-        if a.procedureid() < 2 | a.kind() = 'procedure' | a.kind() = '.inlinedprivate' then iterate
+        if a.procedureid() < 2 | a.kind() = 'procedure' then iterate
         if source.regionat(a.id()) <> candidate.regionat(b.id()) then do; ignored = fail('unknown','correspondence.region.changed'); return; end
         left = before.instruction(a.id()); right = after.instruction(b.id())
         if sametransfer(left,right) = 0 then do
@@ -1583,30 +1529,6 @@ modulemap: class
     arg source = reference .lltarget..module, old = .int, replacement = .int
     if old <= 0 | replacement <= 0 then do; call reject('invalid','LL_TARGET_REMAP: clause identity must be positive'); return 0; end
     return named(source,'clause',0,old as .string,replacement as .string,_receiver)
-  frameid: method = .int
-    arg source = reference .lltarget..module, old = .int, replacement = .int
-    if old < 1 | old > 4294967295 | replacement < 1 | replacement > 4294967295 then do; call reject('invalid','LL_TARGET_REMAP: inline frame identity must be canonical nonzero u32'); return 0; end
-    original = dereference source
-    if original.inlineframeindex(old) = 0 then do; call reject('invalid','LL_TARGET_REMAP: source inline frame missing'); return 0; end
-    return named(source,'frame',0,old as .string,replacement as .string,_receiver)
-  regionid: method = .int
-    arg source = reference .lltarget..module, old = .int, replacement = .int
-    if old < 1 | old > 4294967295 | replacement < 1 | replacement > 4294967295 then do; call reject('invalid','LL_TARGET_REMAP: region identity must be canonical nonzero u32'); return 0; end
-    original = dereference source; found = 0
-    do i = 1 to original.regions()
-      if reserve(0,1) = 0 then return 0
-      if original.regionid(i) = old then found = 1
-    end
-    if found = 0 then do; call reject('invalid','LL_TARGET_REMAP: source region missing'); return 0; end
-    return named(source,'region',0,old as .string,replacement as .string,_receiver)
-  /** Bind a textual private-global selector to an already selected exact
-   * provider. The selected image still owns final QGR1 sealing. */
-  privateprovider: method = .int
-    arg source = reference .lltarget..module, selector = .string, target = reference .lltarget..module
-    targetid = selected(target)
-    if targetid = 0 then return 0
-    provider = _modules[targetid]
-    return named(source,'module',0,selector,'@' || provider.imageid(),target)
   seal: method = .int
     if _sealed then return valid()
     if _status <> 'building' then return 0
@@ -1701,7 +1623,7 @@ modulemap: class
       providers[i] = .lltargetremap..modulebinding(); value = fields[i] as .lltarget..operand
       kind = ''; functionid = 0
       if value.kind() = 'P' then kind = 'procedure'
-      if value.kind() = 'L' & (item.kind() = 'instruction' | item.kind() = 'label' | wordpos(item.kind(),'.inlinemap .inlinerange .inlineexit') > 0) then do; kind = 'label'; functionid = item.procedureid(); end
+      if value.kind() = 'L' & (item.kind() = 'instruction' | item.kind() = 'label') then do; kind = 'label'; functionid = item.procedureid(); end
       if kind = '' then iterate
       found = lookup(moduleid,kind,functionid,value.text())
       if found = 0 then do; resultstate = 'keep'; reason = 'remap.' || kind || '.binding.missing'; iterate; end
@@ -1726,57 +1648,6 @@ modulemap: class
         found = lookup(moduleid,kind,0,value.index() as .string)
         if found = 0 then do; resultstate = 'keep'; reason = 'remap.' || kind || '.binding.missing'; end
         else fields[ordinal] = .lltarget..operand.integer(_bindingnew[found] as .int) as .object
-      end
-    end
-    if item.kind() = '.inlineframe' | item.kind() = '.inlinemap' then do
-      first = 1; last = 2
-      if item.kind() = '.inlinemap' then do; first = 3; last = 3; end
-      do i = first to last
-        value = fields[i] as .lltarget..operand
-        if value.index() = 0 then iterate
-        found = lookup(moduleid,'frame',0,value.index() as .string)
-        if found = 0 then do; resultstate = 'keep'; reason = 'remap.frame.binding.missing'; end
-        else fields[i] = .lltarget..operand.integer(_bindingnew[found] as .int) as .object
-      end
-      if item.kind() = '.inlineframe' then do
-        value = fields[5] as .lltarget..operand
-        if value.index() > 0 then do
-          found = lookup(moduleid,'source',0,value.index() as .string)
-          if found = 0 then do; resultstate = 'keep'; reason = 'remap.source.binding.missing'; end
-          else fields[5] = .lltarget..operand.integer(_bindingnew[found] as .int) as .object
-        end
-      end
-    end
-    if wordpos(item.kind(),'.inlineregion .inlinerange .inlineexit') > 0 then do
-      first = 1; last = 1
-      if item.kind() = '.inlineregion' then last = 2
-      if item.kind() = '.inlinerange' then do; first = 3; last = 3; end
-      do i = first to last
-        value = fields[i] as .lltarget..operand
-        if value.index() = 0 then iterate
-        found = lookup(moduleid,'region',0,value.index() as .string)
-        if found = 0 then do; resultstate = 'keep'; reason = 'remap.region.binding.missing'; end
-        else fields[i] = .lltarget..operand.integer(_bindingnew[found] as .int) as .object
-      end
-    end
-    if item.kind() = '.inlinedprivate' & resultstate = 'ok' then do
-      selector = item.operand(2); foreign = item.operand(3); providerid = moduleid
-      if selector.text() <> 'self' then do
-        found = lookup(moduleid,'module',0,selector.text())
-        if found = 0 then do; resultstate = 'keep'; reason = 'remap.private.provider.selection.missing'; end
-        else providerid = _bindingtarget[found]
-      end
-      if resultstate = 'ok' then do
-        provider = _modules[providerid]; provider_ref = provider.owner(); providerowner = dereference provider_ref
-        if foreign.index() >= providerowner.globals() then do; resultstate = 'invalid'; reason = 'LL_TARGET_REMAP: private global exceeds selected provider'; end
-        else do
-          providers[2] = provider
-          if provider.matches(_receiver) then fields[2] = .lltarget..operand.string('self' as .binary) as .object
-          else do
-            fields[2] = .lltarget..operand.string(('@' || provider.imageid()) as .binary) as .object
-            renderreason = 'remap.private.provider.image.sealing.required'
-          end
-        end
       end
     end
     if item.kind() = 'instruction' then do

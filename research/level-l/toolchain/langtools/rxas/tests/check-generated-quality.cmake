@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-foreach(required IN ITEMS VM WORKER PROVIDER RXLINK RXDAS WORK)
+foreach(required IN ITEMS VM WORKER RXLINK RXDAS WORK)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "Missing ${required}")
   endif()
@@ -37,8 +37,7 @@ endfunction()
 set(fixtures "${CMAKE_CURRENT_LIST_DIR}/generated-quality")
 file(READ "${fixtures}/expected.output" expected)
 string(REPLACE "\r\n" "\n" expected "${expected}")
-get_filename_component(provider_dir "${PROVIDER}" DIRECTORY)
-set(vm "${VM}" --no-autoload --provider-path "${provider_dir}")
+set(vm "${VM}" --no-autoload)
 string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef nonce)
 set(task "${WORK}/generated-quality-${nonce}")
 if(EXISTS "${task}")
@@ -57,7 +56,7 @@ foreach(arm IN ITEMS source hand)
   set(image "${stem}.rxbin")
   set(rich "${stem}-rich.rxas")
   set(disassembled "${stem}-linked.rxas")
-  run_checked(receipt ${vm} "${WORKER}" "${PROVIDER}" -a "${input}" "${raw}"
+  run_checked(receipt ${vm} "${WORKER}" -a "${input}" "${raw}"
     shared all 1000000000000 1073741824 1000000000000 --checkpoint "${rich}")
   if(NOT receipt MATCHES "capabilities=all[^\n]*encoding[.]level=0\n" OR
       NOT receipt MATCHES "optimization_work=0[|]optimization_bytes=0\n" OR

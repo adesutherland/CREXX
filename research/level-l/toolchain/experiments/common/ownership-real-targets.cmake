@@ -10,10 +10,6 @@ get_property(_real_catalog_inputs GLOBAL PROPERTY CREXX_RXAS_CATALOG_INPUTS)
 add_custom_command(OUTPUT "${_real_dir}/support/llrxascatalog.crexx"
   COMMAND $<TARGET_FILE:llrxascataloggen> "${_real_dir}/support/llrxascatalog.crexx"
   DEPENDS llrxascataloggen ${_real_catalog_inputs} VERBATIM)
-crexx_add_fixture_command(OUTPUT "${_real_dir}/support/_rxlinkinline.rxbin"
-  COMMAND $<TARGET_FILE:rxas> -o "${_real_dir}/support/_rxlinkinline"
-    "${_real_source}/target/_rxlinkinline.rxas"
-  DEPENDS rxas "${_real_source}/target/_rxlinkinline.rxas" VERBATIM)
 
 # Each stage sees exactly its predecessors; ordinary and diagnostic namespace
 # definitions are never staged together. Native declarations are import-only.
@@ -66,7 +62,7 @@ foreach(_variant IN ITEMS plain diagnostic)
   endif()
   _levell_real_module(levell_ownership_real_${_variant}_transfer
     "${_variant_dir}/lltargettransfer" "${_source}"
-    ${_real_images} "${_real_dir}/support/_rxlinkinline.rxbin")
+    ${_real_images})
   set(_variant_images ${_real_images} "${_variant_dir}/lltargettransfer.rxbin")
   crexx_add_import_root(levell_ownership_real_${_variant}_imports
     DIRECTORY "${_variant_dir}/imports" OUTPUT_VARIABLE _driver_imports

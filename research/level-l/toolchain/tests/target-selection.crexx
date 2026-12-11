@@ -81,13 +81,13 @@ main: procedure = .int
   at = draft.synthetic('selection is not invocation'); root = draft.procedure('main',8,at)
   fields = .object[]; fields[1] = root.reg('r',0) as .object; fields[2] = root.reg('r',1) as .object
   fields[3] = .lltarget..operand.string('member()' as .binary) as .object
-  methodid = root.emit('srcmethodsel',fields,at)
+  methodid = root.emit('resolvemethod',fields,at)
   /* Result/receiver alias cannot move observations after the setter. */
   fields[1] = root.reg('r',1) as .object
-  unusedid = root.emit('srcmethodsel',fields,at)
+  unusedid = root.emit('resolvemethod',fields,at)
   call objectarraydrop fields; fields[1] = root.reg('r',2) as .object
   fields[2] = .lltarget..operand.string('fixture.new()' as .binary) as .object; fields[3] = root.reg('r',3) as .object
-  factoryid = root.emit('srcfprocsel',fields,at)
+  factoryid = root.emit('resolvefactory',fields,at)
   fields[1] = root.reg('r',4) as .object; fields[2] = root.reg('r',0) as .object
   dynamicid = root.emit('dcall',fields,at)
   call objectarraydrop fields; fields[1] = .lltarget..operand.string('visible' as .binary) as .object

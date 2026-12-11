@@ -1,11 +1,12 @@
-/* OVERFLOW_UNDERFLOW defaults to IGNORE. IADD leaves its old destination I7
- * unchanged. Its old source/state I5 is independently needed at that point;
+/* Ignored INT64_MIN/-1 division leaves its old destination I7
+ * unchanged. Its dividend still has to be INT64_MIN at that point;
  * making these physical cells identical would change the failed result. */
 .globals=0
-main() .locals=3 .entry=program-default
+main() .locals=3
   load r0,7
-  load r1,5
-  iadd r0,r1,9223372036854775807
+  sigignore "OVERFLOW_UNDERFLOW"
+  load r1,-9223372036854775808
+  idiv r0,r1,-1
   icopy r1,r0
   itos r1
   say r1

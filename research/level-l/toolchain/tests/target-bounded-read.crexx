@@ -97,7 +97,7 @@ runone: procedure = .int
      * selected handler changes only the private owner in main's slot eight. */
     body = draft.procedure('handler',2,at)
     ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(8),at)
-    ignored = two(body,'metalinkpreg',body.reg('r',1),body.reg('r',0),at)
+    ignored = two(body,'linkparent',body.reg('r',1),body.reg('r',0),at)
     ignored = two(body,'load',body.reg('r',1),.lltarget..operand.literal('B','0x58595A57' as .binary),at)
     ignored = one(body,'ret',.lltarget..operand.integer(0),at)
   end

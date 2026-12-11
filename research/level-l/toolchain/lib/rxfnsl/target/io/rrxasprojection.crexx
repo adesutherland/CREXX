@@ -16,7 +16,7 @@ layout: class
   *: factory
     arg planref = reference .llrecords..plan
     plan = dereference planref
-    names = 'Module Procedure ExposedProcedure ExposedEntryProcedure Import Globals GlobalExpose Metadata Instruction Label Constant JumpTable JumpTableMode JumpCase SourceStep TraceEvent InlineFrame InlineMap InlineRegion InlineExit PrivateBinding Blank Register Integer Float Decimal String Character Binary Function Symbol Directive'
+    names = 'Module Procedure ExposedProcedure Import Globals GlobalExpose Metadata Instruction Label Constant JumpTable JumpTableMode JumpCase SourceStep TraceEvent Task Line Blank Register Integer Float Decimal String Character Binary Function Symbol Directive'
     ids = .int[]; i = .int; j = .int; id = .int; maximum = 0
     name = .string; fields = .string; slot = .int
     _error = ''
@@ -38,7 +38,6 @@ layout: class
         when 'Module' then fields = 'items'
         when 'Procedure' then fields = 'name locals count'
         when 'ExposedProcedure' then fields = 'name locals count expose symbol'
-        when 'ExposedEntryProcedure' then fields = 'name locals count expose symbol entry contract'
         when 'Import' then fields = 'name expose symbol'
         when 'Globals' then fields = 'directive count'
         when 'GlobalExpose' then fields = 'slot expose symbol'
@@ -51,11 +50,8 @@ layout: class
         when 'JumpCase' then fields = 'directive name value'
         when 'SourceStep' then fields = 'directive step clause flags file line first last source'
         when 'TraceEvent' then fields = 'directive kind modes source type bank value step clause flags symbol resolved'
-        when 'InlineFrame' then fields = 'directive id parent provider member step'
-        when 'InlineMap' then fields = 'directive first last frame'
-        when 'InlineRegion' then fields = 'directive id parent'
-        when 'InlineExit' then fields = 'directive id first last order action values'
-        when 'PrivateBinding' then fields = 'directive local provider global'
+        when 'Task' then fields = 'name option'
+        when 'Line' then fields = 'number file'
         when 'Blank' then nop
         otherwise fields = 'spelling'
       end

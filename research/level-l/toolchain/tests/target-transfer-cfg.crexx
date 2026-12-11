@@ -234,9 +234,9 @@ typedattributes: procedure = .int
   writes = .int; flagreads = .int; flagwrites = .int; firstread = .int; firstwrite = .int; incoming = .int
   selected = .lltargettransfer..refview
   catalog = .llrxascatalog..catalog()
-  getter = catalog.find('sgetattr1','RIR'); setter = catalog.find('ssetattr1','RRR')
-  integer = catalog.find('isetattr1','RIR'); scalar = catalog.find('icopy','RR')
-  failures = failures + check(getter > 664 & setter > 664 & integer = 406,'typed attribute forms append without replacing the existing integer setter')
+  getter = catalog.find('attrgets','RIR'); setter = catalog.find('attrsets','RRR')
+  integer = catalog.find('attrseti','RIR'); scalar = catalog.find('icopy','RR')
+  failures = failures + check(getter = 417 & setter = 428 & integer = 419,'typed attribute getter and setters use the RXAS 1.0 opcode identities')
   failures = failures + check(catalog.attributekind(getter) = 1 & catalog.attributeobject(getter) = 3 & catalog.attributeindex(getter) = 2 & catalog.attributevalue(getter) = 1,'generated GET selectors retain destination,index,object order')
   failures = failures + check(catalog.attributekind(setter) = 2 & catalog.attributeobject(setter) = 1 & catalog.attributeindex(setter) = 2 & catalog.attributevalue(setter) = 3,'generated SET selectors retain object,index,source order')
   failures = failures + check(catalog.attributecomponent(getter) = 4 & catalog.attributecomponent(setter) = 4 & catalog.attributeflags(getter) = 15363 & catalog.attributeflags(setter) = 15363,'string projection carries UTF validity/count and normalization facts only')
@@ -248,11 +248,11 @@ typedattributes: procedure = .int
   ignored = emittwo(root,'load',root.reg('r',2),.lltarget..operand.integer(1),at)
   fields = .object[]; fields[1] = root.reg('r',1) as .object; fields[2] = .lltarget..operand.integer(1) as .object
   fields[3] = .lltarget..operand.string('seed' as .binary) as .object
-  ignored = root.emit('ssetattr1',fields,at)
+  ignored = root.emit('attrsets',fields,at)
   fields[1] = root.reg('r',0) as .object; fields[3] = root.reg('r',1) as .object
-  operations = .int[]; operations[1] = root.emit('sgetattr1',fields,at)
+  operations = .int[]; operations[1] = root.emit('attrgets',fields,at)
   fields[1] = root.reg('r',1) as .object; fields[2] = root.reg('r',2) as .object; fields[3] = root.reg('r',0) as .object
-  operations[2] = root.emit('ssetattr1',fields,at)
+  operations[2] = root.emit('attrsets',fields,at)
   ignored = emitone(root,'ret',.lltarget..operand.integer(0),at)
   source = draft.finish(); failures = failures + check(source.valid(),'typed child effect source is valid ordinary RXAS')
   if source.valid() = 0 then return failures
@@ -346,7 +346,7 @@ main: procedure = .int
   failures = failures + check(canonical.status() = 'ok','canonical transfer profile is callable')
   failures = failures + check(canonical.complete(before,'numeric'),'canonical scalar LOAD proves no numeric-context read')
   failures = failures + check(canonical.complete(before,'invented-family') = 0,'unknown query family is not known empty')
-  failures = failures + check(canonical.complete(numericgetter,'numeric') & canonical.complete(extract,'signals') = 0,'getter read is described while unknown FEXTR signals stay unknown')
+  failures = failures + check(canonical.complete(numericgetter,'numeric') & canonical.complete(extract,'signals'),'numeric getter and signal-free floating extraction carry complete canonical effects')
   failures = failures + check(canonical.complete(copiedload,'bindings'),'register LOAD has an ordered canonical link action')
   copied = original
   failures = failures + check(canonical.matches(reference copied) = 0,'equal copied module is a foreign owner')

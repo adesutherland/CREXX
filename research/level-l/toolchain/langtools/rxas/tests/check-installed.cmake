@@ -2,7 +2,7 @@
 # Native encoding/linking/execution remain ordinary prepared build tools.
 file(MAKE_DIRECTORY "${WORK}")
 set(prefix "${WORK}/prefix")
-set(install_args --install "${COMMAND_BUILD}" --prefix "${prefix}")
+set(install_args --install "${COMMAND_BUILD}" --component ResearchRxas --prefix "${prefix}")
 if(NOT CONFIG STREQUAL "")
   list(APPEND install_args --config "${CONFIG}")
 endif()

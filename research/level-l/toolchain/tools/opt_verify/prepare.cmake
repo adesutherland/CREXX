@@ -42,7 +42,6 @@ if(canonical_tools)
   # never be packaged as substitutes for the host's native implementations.
   set(import_files ${base_images}
     "${TOOLS}/bin/rxcexits.rxbin"
-    "${TOOLS}/lib/rxfnsl/target/_rxlinkinline.rxbin"
     "${TOOLS}/bin/rxfs.rxplugin")
   foreach(input IN LISTS import_files)
     if(NOT EXISTS "${input}")

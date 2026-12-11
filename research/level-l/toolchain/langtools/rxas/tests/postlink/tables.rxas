@@ -3,7 +3,7 @@
  * declared cases and a real miss. Table names are procedure-local, labels
  * globally unique; Route names both a table and an ordinary label. */
 .globals=0
-main() .locals=3 .entry=program-default
+main() .locals=3
   load r2,99
   br main_queries
 main_queries:

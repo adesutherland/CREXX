@@ -106,7 +106,7 @@ unit: class
     if _ready <> 2 then return 0
     return _profile.usedwork()
 
-/** A native snapshot manifest describes one actual selected program. It
+/** A staged LLPOST1 manifest describes one selected program. It
  * supplies procedure identities, never claimed purity or analysis results.
  * Member-local target names bind only through its exact frozen target rows.
  * Root and demand-loaded sources are validated independently of profiles,
@@ -114,8 +114,6 @@ unit: class
 cohort: class
   _root = reference .lltarget..module
   _rootidentity = .int
-  _helper = .string
-  _image = .string
   _directory = .string
   _imagehash = .string
   _ready = .int
@@ -140,8 +138,8 @@ cohort: class
   /* Sparse successful-publication index; the canonical state map stays dense. */
   _zzreadyunits = .int[]
   *: factory
-    arg helper = .string, image = .string, directory = .string, preparationwork = 5000000, bytes = 67108864
-    _helper = helper; _image = image; _directory = directory
+    arg directory = .string, preparationwork = 5000000, bytes = 67108864
+    _directory = directory
     _preparationlimit = preparationwork; _bytelimit = bytes
     _status = 'building'; _targets = .stem(); _procedures = .stem()
     _reader = .rrxasinput..reader()
@@ -287,13 +285,13 @@ cohort: class
     if _loaded[found] = 0 then do
       _loaded[found] = 1
       path = _directory || '/' || _snapshot[found]
-      argv = .string[]; argv[1] = _helper; argv[2] = 'procedure'; argv[3] = _image
-      argv[4] = _member[found] as .string; argv[5] = _ordinal[found] as .string
-      argv[6] = path; argv[7] = _imagehash
-      captured = .string[]; errors = .string[]
-      address crexx 'run :argv[]' output captured error errors
-      if rc <> 0 then do; _loaded[found] = 3; return 0; end
-      source = readbinary(path); reader_ref = reference _reader; reader = dereference reader_ref
+      source = .binary
+      do
+        source = readbinary(path)
+      on signal notready
+        _loaded[found] = 3; return 0
+      end
+      reader_ref = reference _reader; reader = dereference reader_ref
       parsed = reader.parse(source,'linked-procedure-' || _member[found] || '-' || _ordinal[found],'linked:procedure',,1000000,lllimits..remaining(_bytelimit,_bytes),lllimits..remaining(_preparationlimit,_preparation))
       if preparecharge(parsed.usedwork(),parsed.usedbytes()) = 0 then do
         ignored = account.constructionfailure('limit',_message); return 0
@@ -341,12 +339,12 @@ cohort: class
     end
     return work
 
-/** Optimize one root member using a native-exported descriptive cohort. The
- * caller owns export and replacement publication. Parsing has one cumulative
+/** Optimize one root member from a staged LLPOST1 source cohort. The caller
+ * supplies its manifest, member-0.rxas and the named procedure snapshots. Parsing has one cumulative
  * preparation allowance; all provider profiles/effects share cleanup's cap.
  * Capabilities use the existing cleanup groups, with its unchanged all default. */
 optimise: procedure = .rrxasopt..result
-  arg helper = .string, image = .string, directory = .string, affected = .string[], work = 1000000, bytes = 67108864, preparationwork = 5000000, capabilities = 'all'
+  arg directory = .string, affected = .string[], work = 1000000, bytes = 67108864, preparationwork = 5000000, capabilities = 'all'
   reader = .rrxasinput..reader()
   source = readbinary(directory || '/member-0.rxas')
   parsed = reader.parse(source,'linked-root','linked:root',,1000000,bytes,preparationwork)
@@ -355,7 +353,7 @@ optimise: procedure = .rrxasopt..result
     return .rrxasopt..result(state,parsed.diagnostic(),'linked-root','current',parsed.usedwork(),parsed.usedbytes())
   end
   root = parsed.result()
-  context = .rrxaspost..cohort(helper,image,directory,preparationwork,bytes)
+  context = .rrxaspost..cohort(directory,preparationwork,bytes)
   if context.prepare(reference root,parsed.usedwork(),parsed.usedbytes()) = 0 then return .rrxasopt..result(context.status(),context.message(),'linked-root','current',context.usedwork(),context.usedbytes())
   facade = .rrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
   cleaned = lltargetcleanup..cleanup(reference root,affected,work,bytes,,,,,capabilities,facade,0)

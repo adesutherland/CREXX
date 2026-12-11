@@ -33,10 +33,8 @@ main: procedure = .int
   profile = .lltargettransfer..profile(reference source)
   failures = failures + check(profile.status() = 'ok','canonical profile is sealed')
   candidate = .lltarget..draft(source.name(),source.artifact(),source.globals())
-  targetat = candidate.synthetic('one owned prefix and one borrowed suffix')
+  targetat = candidate.synthetic('one additional local before and after the original register bank')
   target = candidate.procedure('main',4,targetat)
-  fields = .object[]; fields[1] = target.reg('r',3) as .object; fields[2] = .lltarget..operand.string('self' as .binary) as .object; fields[3] = .lltarget..operand.integer(0) as .object
-  ignored = target.record('.inlinedprivate',fields,targetat)
   map = .lltargetremap..mapping(reference source,reference target)
   ignored = map.useprofile(reference profile)
   failures = failures + check(map.banks(source.procedureid('main'),1,1),'exact bank layout validates')

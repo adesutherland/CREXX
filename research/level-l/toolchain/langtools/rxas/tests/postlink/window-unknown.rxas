@@ -3,7 +3,7 @@
 .globals=0
 probe() .expose=postlink.first
   .meta "postlink.first"="b" ".int" probe() "p1=.int"
-main() .locals=10 .entry=program-default
+main() .locals=10
   load r4,11
   load r9,123
   icopy r3,a0

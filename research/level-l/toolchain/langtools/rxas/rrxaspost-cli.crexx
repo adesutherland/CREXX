@@ -2,19 +2,18 @@
 options levelb
 import rxfnsb
 import lllimits
-import llir
 import rrxaspost
 import llfileoutput
 
 main: procedure = .int
   arg argv = .string[]
-  helper = ''; assembler_tool = ''; image = ''; directory = ''; destination = ''
+  directory = ''; destination = ''
   capabilities = 'all'
   work = 1000000; bytes = 67108864; preparationwork = 5000000
   affected = .string[]; i = 1; seen = .stem()
   do while i <= argv[0]
     option = argv[i]
-    if option = '--helper' | option = '--rxas' | option = '--image' | option = '--scratch' | option = '--procedure' | option = '--work' | option = '--bytes' | option = '--prepare-work' | option = '--capabilities' | option = '-o' then do
+    if option = '--cohort' | option = '--procedure' | option = '--work' | option = '--bytes' | option = '--prepare-work' | option = '--capabilities' | option = '-o' then do
       if i = argv[0] then return usage('missing value for ' || option)
       if option <> '--procedure' then do
         if seen.get(option) <> '' then return usage('repeated ' || option)
@@ -22,10 +21,7 @@ main: procedure = .int
       end
       i = i + 1; value = argv[i]
       select option
-        when '--helper' then helper = value
-        when '--rxas' then assembler_tool = value
-        when '--image' then image = value
-        when '--scratch' then directory = value
+        when '--cohort' then directory = value
         when '--procedure' then affected[affected[0] + 1] = value
         when '-o' then destination = value
         when '--work' then work = positive(value)
@@ -37,54 +33,32 @@ main: procedure = .int
     else return usage('unknown option ' || option)
     i = i + 1
   end
-  if helper = '' | assembler_tool = '' | image = '' | directory = '' | destination = '' | affected[0] = 0 then return usage('required option missing')
+  if directory = '' | destination = '' | affected[0] = 0 then return usage('required option missing')
   if work < 1 | bytes < 1 | preparationwork < 1 then return usage('positive decimal allowances required')
   policytoken = lllimits..beginpolicy()
-  outcome = process(helper,assembler_tool,image,directory,destination,capabilities,work,bytes,preparationwork,affected)
+  outcome = process(directory,destination,capabilities,work,bytes,preparationwork,affected)
   call lllimits..endpolicy(policytoken)
   return outcome
 
 /** All admitted work, lazy validation and publication settle inside this scope. */
 process: procedure = .int
-  arg helper = .string, assembler_tool = .string, image = .string, directory = .string, destination = .string, capabilities = .string, work = .int, bytes = .int, preparationwork = .int, affected = .string[]
-  command = .string[]; command[1] = helper; command[2] = 'export'; command[3] = image; command[4] = directory
-  if invoke(command) <> 0 then return 1
-  manifest = readlines(directory || '/manifest.tsv')
-  if manifest[0] < 2 | left(manifest[2],6) <> 'image' || '09'x then return usage('linked image identity missing')
-  imagehash = substr(manifest[2],7)
-  result = rrxaspost..optimise(helper,image,directory,affected,work,bytes,preparationwork,capabilities)
-  say result.diagnostic()
-  if result.status() <> 'changed' & result.status() <> 'keep' then return 1
-  source = directory || '/cleaned-root.rxas'; object = directory || '/cleaned-root.rxbin'
-  message = llfileoutput..publish(result.output(),source)
-  if message <> '' then do; say message; return 1; end
-  /* Shared L owns every optional edit. Native assembly is deliberately OFF
-   * here, so the cleanup arm does not silently add another optimizer. */
-  command[1] = assembler_tool; command[2] = '-n'; command[3] = '-o'; command[4] = directory || '/cleaned-root'; command[5] = source
-  if invoke(command) <> 0 then return 1
-  repacked = directory || '/repacked.rxbin'
-  command[1] = helper; command[2] = 'replace'; command[3] = image; command[4] = '0'; command[5] = object; command[6] = repacked; command[7] = imagehash
-  if invoke(command) <> 0 then return 1
-  chunks = .binary[]; origins = .int[]
-  chunks[1] = readbinary(repacked); origins[1] = 0
-  output = .llir..output(chunks,origins,<blen>(chunks[1]),'')
-  message = llfileoutput..publish(output,destination)
-  if message <> '' then do; say message; return 1; end
+  arg directory = .string, destination = .string, capabilities = .string, work = .int, bytes = .int, preparationwork = .int, affected = .string[]
+  do
+    result = rrxaspost..optimise(directory,affected,work,bytes,preparationwork,capabilities)
+    say result.diagnostic()
+    if result.status() <> 'changed' & result.status() <> 'keep' then return 1
+    message = llfileoutput..publish(result.output(),destination)
+    if message <> '' then do; say message; return 1; end
+  on signal as problem
+    say 'LL_RXAS_POST_INPUT: ' || directory || ': ' || problem.name() || ': ' || problem.message()
+    return 1
+  end
   return 0
-
-invoke: procedure = .int
-  arg argv = .string[]
-  captured = .string[]; errors = .string[]; i = .int
-  address crexx 'run :argv[]' output captured error errors
-  result = rc
-  do i = 1 to captured[0]; say captured[i]; end
-  do i = 1 to errors[0]; say errors[i]; end
-  return result
 
 usage: procedure = .int
   arg message = .string
   say 'LL_RXAS_POST_OPTIONS: ' || message
-  say 'Usage: rrxaspost --helper PATH --rxas PATH --image INPUT --scratch DIRECTORY --procedure NAME ... [--work N] [--bytes N] [--prepare-work N] [--capabilities GROUPS] -o OUTPUT'
+  say 'Usage: rrxaspost --cohort DIRECTORY --procedure NAME ... [--work N] [--bytes N] [--prepare-work N] [--capabilities GROUPS] -o CLEANED.rxas'
   say 'Work/byte options are advisory thresholds; warnings continue complete validation and publication. Genuine errors still fail.'
   return 2
 

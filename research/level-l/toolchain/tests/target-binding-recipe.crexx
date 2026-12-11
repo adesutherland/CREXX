@@ -90,7 +90,7 @@ writercontracts: procedure = .int
     if i <= 5 then do
       mask = catalog.componentmask('reference'); bit = catalog.componentmask('native-payload'); assembler ior mask,mask,bit
       failures = failures + check(catalog.valuewriter(item.opcode(),1) = 'setter' & cleared = mask & firstwrite > 0 & captured = 0 & callback = 0 & (callbacks > 0) = (profile.callbackobligations(item.id()) > 0),'shared setter clears released payloads without inventing a destination cleanup callback ' || i)
-      if i <= 2 then failures = failures + check(row.complete('signals') = 0,'writer precision does not silently remove bitwise signal uncertainty ' || i)
+      if i <= 2 then failures = failures + check(row.complete('signals') & catalog.signalstate(item.opcode()) = 0,'integer bitwise AND has a complete signal-free contract ' || i)
     end
     else if i <= 8 then failures = failures + check(catalog.valuewriter(item.opcode(),1) = 'field' & cleared = 0 & callbacks = 0,'raw field/copy has no invented resource clear or callback ' || i)
     else failures = failures + check(catalog.valuewriter(item.opcode(),1) = 'unknown' & cleared = 0 & callbacks > 0,'alias-conditional string helper retains its unknown operation route without a must clear')
@@ -106,7 +106,7 @@ stemaliaswriter: procedure = .int
   at = draft.synthetic('successful selected-child alias is not an unconditional stem setter'); root = draft.procedure('main',3,at)
   fields = .object[]; fields[1] = root.reg('r',1) as .object; ignored = emit(root,'steminit',fields,at)
   fields[1] = root.reg('r',0) as .object; fields[2] = root.reg('r',1) as .object
-  fields[3] = .lltarget..operand.integer(2) as .object; linked = emit(root,'linkattr',fields,at)
+  fields[3] = .lltarget..operand.integer(3) as .object; linked = emit(root,'attrlink',fields,at)
   call objectarraydrop fields; fields[1] = root.reg('r',2) as .object; fields[2] = .lltarget..operand.string('missing' as .binary) as .object
   ignored = emit(root,'load',fields,at)
   fields[1] = root.reg('r',0) as .object; fields[2] = root.reg('r',1) as .object; fields[3] = root.reg('r',2) as .object
@@ -130,8 +130,7 @@ stemaliaswriter: procedure = .int
   return failures
 
 main: procedure = .int
-  failures = 0; i = .int; captureid = .int; resizeat = .int
-  statusat = .int; swapat = .int; callcaptureat = .int; callat = .int
+  failures = 0; i = .int
   source = .lltarget..module; row = .lltargettransfer..instruction; action = .lltargettransfer..action
   ref = .lltargettransfer..refview
   catalog = .llrxascatalog..catalog(); opcode = .int
@@ -142,8 +141,10 @@ main: procedure = .int
   root = draft.procedure('main',8,at)
   fields = .object[]; fields[1] = root.reg('r',0) as .object; fields[2] = root.reg('r',1) as .object
   copy = emit(root,'copy',fields,at)
-  captured = emit(root,'igetunlink',fields,at)
-  assigned = emit(root,'isetunlink',fields,at)
+  assigned = emit(root,'icopy',fields,at)
+  call objectarraydrop fields; fields[1] = root.reg('r',1) as .object
+  restored = emit(root,'unlink',fields,at)
+  fields[1] = root.reg('r',0) as .object; fields[2] = root.reg('r',1) as .object
   fields[3] = root.reg('r',0) as .object
   arithmetic = emit(root,'iadd',fields,at)
   call objectarraydrop fields; fields[1] = root.reg('r',4) as .object; fields[2] = root.reg('r',5) as .object; fields[3] = .lltarget..operand.integer(-1) as .object
@@ -151,12 +152,8 @@ main: procedure = .int
   call objectarraydrop fields; fields[1] = root.reg('r',4) as .object; fields[2] = .lltarget..operand.integer(0) as .object
   argument = emit(root,'linkarg',fields,at)
   call objectarraydrop fields; fields[1] = root.reg('r',0) as .object; fields[2] = root.reg('r',1) as .object
-  fields[3] = root.reg('r',2) as .object; fields[4] = .lltarget..operand.integer(1) as .object
-  capturedindex = emit(root,'minlinkattr1',fields,at)
-  call objectarraydrop fields; fields[1] = root.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('leaf') as .object
-  fields[3] = root.reg('r',1) as .object; fields[4] = root.reg('r',2) as .object
-  fields[5] = .lltarget..operand.integer(256) as .object; fields[6] = root.reg('r',3) as .object
-  fused = emit(root,'settpswapcall',fields,at)
+  fields[3] = root.reg('r',2) as .object
+  selected = emit(root,'attrlink',fields,at)
   call objectarraydrop fields; fields[1] = root.reg('r',6) as .object; fields[2] = .lltarget..operand.procedure('leaf') as .object
   resetcall = emit(root,'call',fields,at)
   fields[2] = .lltarget..operand.procedure('external_provider') as .object
@@ -171,24 +168,10 @@ main: procedure = .int
   profile = .lltargettransfer..profile(reference source)
   failures = failures + check(profile.status() = 'ok','canonical decoder publishes checked profile')
   if profile.status() <> 'ok' then do; say profile.message(); return 1; end
-  row = profile.instruction(captured)
-  opcode = row.record().opcode()
-  failures = failures + check(catalog.writes(opcode,2) & catalog.writecomplete(opcode,2) & catalog.writecomponents(opcode,2) = 0,'source slot restore has a known empty pointee-write projection')
-  failures = failures + check(catalog.callbackoutputs(opcode,1) = 0 & catalog.callbackoutputs(opcode,2) = 0 & catalog.callbackcapacity(opcode,2) = 0,'captured integer assignment and pointer restore have no generated payload hooks')
-  failures = failures + check(catalog.valuewriter(opcode,1) = 'field' & catalog.valuewriter(opcode,2) = 'field','captured integer put and source restoration are raw field/copy operations')
-  failures = failures + check(row.actions() = 3,'capture/unlink/put has exactly three ordered effects')
-  action = row.action(1); captureid = action.id()
-  failures = failures + check(action.kind() = 'capture' & action.sourcekind() = 'reference' & action.offset() = 0,'integer capture records immutable source before restore')
-  action = row.action(2)
-  failures = failures + check(action.kind() = 'unlink','binding restore occurs after capture')
-  action = row.action(3)
-  failures = failures + check(action.kind() = 'transport' & action.sourcekind() = 'captured' & action.sourceid() = captureid,'put consumes exact earlier capture identity')
-  row = profile.instruction(assigned); action = row.action(1)
-  opcode = row.record().opcode()
-  failures = failures + check(catalog.writecomplete(opcode,1) & catalog.writecomponents(opcode,1) = catalog.componentmask('I') & catalog.opaqueeffects(opcode) = 0 & catalog.callbackoutputs(opcode,1) = 0,'direct integer field copy has a precise nonopaque generated contract')
-  failures = failures + check(row.actions() = 2,'integer field copy and unlink have exactly two ordered effects')
-  failures = failures + check(action.kind() = 'transport' & row.complete('bindings') & row.complete('order'),'direct integer field copy precedes unlink without an unknown fallback')
-  action = row.action(2); failures = failures + check(action.kind() = 'unlink','ISETUNLINK ordered restoration')
+  row = profile.instruction(assigned); opcode = row.record().opcode()
+  failures = failures + check(catalog.writecomplete(opcode,1) & catalog.writecomponents(opcode,1) = catalog.componentmask('I') & catalog.valuewriter(opcode,1) = 'field','integer copy defines exactly its integer field')
+  row = profile.instruction(restored); action = row.action(1)
+  failures = failures + check(row.actions() = 1 & action.kind() = 'unlink' & row.complete('bindings') & row.complete('order'),'UNLINK restores precisely its active slot')
   row = profile.instruction(arithmetic); written = 0; observations = 0
   do i = 1 to row.actions()
     action = row.action(i)
@@ -208,37 +191,14 @@ main: procedure = .int
     end
   end
   failures = failures + check(found,'addressed source remains enumerated')
-  row = profile.instruction(capturedindex); captureid = 0; resizeat = 0
-  do i = 1 to row.actions()
-    action = row.action(i)
-    if action.kind() = 'capture' then do
-      captureid = action.id(); failures = failures + check(action.offset() = 1,'index adjustment belongs to immutable capture')
-    end
-    if action.kind() = 'resize' then do
-      resizeat = i; failures = failures + check(action.sourcekind() = 'captured' & action.sourceid() = captureid & action.detail() = 'min','resize consumes captured adjusted selector')
-    end
-  end
-  found = 0
+  row = profile.instruction(selected); found = 0
   do i = 1 to row.references()
     ref = row.ref(i)
-    if ref.kind() = 'address' then do
-      found = 1; failures = failures + check(ref.addresskind() = 'attribute1' & ref.selectorkind() = 'captured' & ref.selectorid() = captureid,'attribute link uses same captured index after resize')
-    end
+    if ref.kind() <> 'address' then iterate
+    found = 1
+    failures = failures + check(ref.addresskind() = 'attribute1' & ref.selectorkind() = 'reference','attribute link selects a one-based child through its index register')
   end
-  failures = failures + check(found & resizeat > 0,'captured attribute address and resize are explicit')
-  row = profile.instruction(fused); statusat = 0; swapat = 0; callcaptureat = 0; callat = 0
-  do i = 1 to row.actions()
-    action = row.action(i)
-    select action.effectkind()
-      when 'status' then statusat = i
-      when 'flagwrite' then statusat = i
-      when 'swap' then swapat = i
-      when 'callcapture' then callcaptureat = i
-      when 'call' then callat = i
-      otherwise nop
-    end
-  end
-  failures = failures + check(statusat > 0 & statusat < swapat & swapat < callcaptureat & callcaptureat < callat,'fused status/swap precede pointer capture and call')
+  failures = failures + check(found,'ordinary indexed attribute link names its address')
   failures = failures + orderedclear(reference profile,resetcall,0)
   failures = failures + orderedclear(reference profile,foreigncall,1)
   independent = .lltargettransfer..profiledraft(reference source,'ordered-swap-clear-control')

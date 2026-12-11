@@ -1213,7 +1213,7 @@ analysis: class
     exp = e.exposure()
     foreign = exp == 'inherited' | exp == 'inherited-async' | exp == 'handler-call' | exp == 'handler-call-async' | exp == 'event-binding' | exp == 'event-binding-async'
     committed = e.phase() = 'none' | e.role() = 'normal' | e.role() = 'table' | right(exp,6) = '-async'
-    return committed & foreign = 0 & e.coldactions() = 0 & e.regioncomplete()
+    return committed & foreign = 0 & e.regioncomplete()
   nativeedgeguard: method = .int
     arg edgeid = .int
     cfg = dereference _cfg; edge = cfg.edge(edgeid)
@@ -2018,7 +2018,7 @@ analysis: class
       if state = 0 then return 0
       if committed then state = nativesequence(edge.sourceblock(),state,edge.sourceop(),edgeid)
       else state = nativesequence(edge.sourceblock(),state,edge.sourceop(),edgeid,1,edge.phase())
-      if foreign | edge.coldactions() > 0 | edge.regioncomplete() = 0 then do
+      if foreign | edge.regioncomplete() = 0 then do
         versions_ref = reference _versions; versions = dereference versions_ref
         parent = state; state = versions.transfer(parent,edge.sourceblock(),edge.sourceop())
         if nativehavoc(state,parent,edge.function(),0,1) = 0 then return 0
@@ -2099,7 +2099,7 @@ analysis: class
       if first > 0 then do; if _targetrootopaque[first] then return 1; end
       if second > 0 then do; if _targetrootopaque[second] then return 1; end
       /* Descriptor closure excludes unrelated exposure; it does not
-       * exclude ordinary LINK/SWAP aliases within this target component. */
+       * exclude ordinary pointer aliases within this target component. */
       if _closedroots[regid] = 1 then return 0
     end
     if other < 1 then do
@@ -2240,7 +2240,7 @@ analysis: class
   seedcopyobservations: method = .int
     c = .int; i = .int; j = .int; r = .int; actual = .int; guard = .int; child = .int; edgeid = .int; state = .int; other = .int; at = .int; node = .int
     instruction = .lltargettransfer..instruction; edge = .lltargetcfg..edge
-    described = .lltargettransfer..domain; mask = .int; bit = .int; overlap = .int
+    described = .lltargettransfer..domain; mask = .int; bit = .int; overlap = .int; exp = .string
     source = dereference _owner; profile = dereference _profile; cfg = dereference _cfg; catalog = .llrxascatalog..catalog()
     versions_ref = reference _versions; versions = dereference versions_ref
     do c = 1 to _copyoperations[0]
@@ -2302,7 +2302,8 @@ analysis: class
         if charge(1) = 0 then return 0
         edge = cfg.edge(edgeid)
         if edge.function() <> f | edge.targetblock() = 0 | cfg.edgefeasible(edgeid) = 0 then iterate
-        actual = wordpos(edge.exposure(),'inherited inherited-async handler-call handler-call-async event-binding event-binding-async') > 0 | edge.coldactions() > 0 | edge.regioncomplete() = 0
+        exp = edge.exposure()
+        actual = exp == 'inherited' | exp == 'inherited-async' | exp == 'handler-call' | exp == 'handler-call-async' | exp == 'event-binding' | exp == 'event-binding-async' | edge.regioncomplete() = 0
         if actual = 0 then iterate
         state = _beforestates[edge.sourceop()]
         node = versions.component(state,versions.storage(state,_activelocations[r]),nativedomainid(_copydomains[c]))
@@ -2522,7 +2523,7 @@ analysis: class
       if f < 2 | _scope[f] = 0 | edge.targetblock() = 0 then iterate
       exp = edge.exposure()
       foreign = exp == 'inherited' | exp == 'inherited-async' | exp == 'handler-call' | exp == 'handler-call-async' | exp == 'event-binding' | exp == 'event-binding-async'
-      if foreign | edge.coldactions() > 0 | edge.regioncomplete() = 0 then _targettop[f] = 1
+      if foreign | edge.regioncomplete() = 0 then _targettop[f] = 1
     end
     do r = 1 to _regfunction[0]
       if charge(1) = 0 then return
@@ -2922,6 +2923,3 @@ analysis: class
     end
     if charge(states[0] * 3) = 0 then return -1
     return lltargetflow..flagprojection(states,bits,mask,1)
-  coldactionused: method = .int
-    arg operation = .int
-    return -1

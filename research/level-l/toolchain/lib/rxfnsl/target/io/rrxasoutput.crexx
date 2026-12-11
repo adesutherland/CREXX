@@ -178,7 +178,7 @@ formatrecordsbody: procedure = .rrxasoutput..renderreceipt
             text = text || operandtext(op)
           end
         end
-        when kind == '.srcstep' | kind == '.traceevent' | kind == '.inlineframe' then do
+        when kind == '.srcstep' | kind == '.traceevent' then do
           text = kind
           do j = 1 to nops
             op = item.operand(j)
@@ -190,7 +190,6 @@ formatrecordsbody: procedure = .rrxasoutput..renderreceipt
           name = item.operand(1); locals = item.operand(2); exportname = item.operand(3)
           text = name.text() || '() .locals=' || locals.index()
           if exportname.text() <> '' then text = text || ' .expose=' || exportname.text()
-          if nops = 4 then text = text || ' .entry=program-default'
         end
         when kind == '.import' then do
           name = item.operand(1); exportname = item.operand(2)
@@ -207,22 +206,6 @@ formatrecordsbody: procedure = .rrxasoutput..renderreceipt
         when kind == '.const' then do
           name = item.operand(1); type = item.operand(2); op = item.operand(3)
           text = '.const ' || name.text() || ' ' || type.text() || ' ' || operandtext(op)
-        end
-        when kind == '.inlinedprivate' then do
-          op = item.operand(1); op2 = item.operand(2); foreign = item.operand(3)
-          text = kind || ' ' || operandtext(op) || ',' || operandtext(op2) || ',g' || foreign.index()
-        end
-        when kind == '.inlineregion' | kind == '.inlinerange' | kind == '.inlineexit' then do
-          text = kind || ' '
-          do j = 1 to nops
-            if j > 1 then text = text || ','
-            op = item.operand(j)
-            text = text || operandtext(op)
-          end
-        end
-        when kind == '.inlinemap' then do
-          op = item.operand(1); op2 = item.operand(2); foreign = item.operand(3)
-          text = kind || ' ' || operandtext(op) || ',' || operandtext(op2) || ',' || operandtext(foreign)
         end
         otherwise return .renderreceipt('LL_RXAS_PROFILE: unsupported rendered record ' || kind,imax(0,initialwork),imax(0,initialbytes))
       end
@@ -288,18 +271,16 @@ recordbytes: procedure = .int
       size = 7
       if count > 1 then size = size + 1 + imax(0,count - 2)
     end
-    when kind == '.srcstep' | kind == '.traceevent' | kind == '.inlineframe' | kind == '.inlinemap' | kind == '.inlineregion' | kind == '.inlinerange' | kind == '.inlineexit' then size = 1 + <blen>(kind as .binary) + count
+    when kind == '.srcstep' | kind == '.traceevent' then size = 1 + <blen>(kind as .binary) + count
     when kind == 'procedure' then do
       size = 10; exposed = it.operand(3)
       if exposed.text() <> '' then size = size + 9
-      if count = 4 then size = size + 23
     end
     when kind == '.import' then size = 10
     when kind == '.globalexpose' then size = 11
     when kind == '.jtable' then size = 10
     when kind == '.jcase' then size = 9
     when kind == '.const' then size = 10
-    when kind == '.inlinedprivate' then size = 2 + <blen>(kind as .binary) + count
     otherwise assembler signal "ERROR","LL_RXAS_PROFILE: unsupported rendered record"
   end
   if (size < 0 | size > 9223372036854775807 | size > limit) then do

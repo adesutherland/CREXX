@@ -8,7 +8,6 @@ import llir
 import llirgraph
 import llrxas
 import llrxascatalog
-import llrxasinline
 import lltarget
 import lltargettransfer
 import lltargetcfg
@@ -426,7 +425,6 @@ request: class
   _edited = .int[]
   _edits = .edit[]
   _drop = .int[]
-  _regions = .int[]
   _integer = .int
   _changes = .int
   _phase = .string
@@ -448,7 +446,6 @@ request: class
   _localwork = .int
   _discardready = .int[]
   _discardvalue = .int[]
-  _carriers = .int[]
   _values = .int
   _control = .int
   _layout = .int
@@ -881,13 +878,6 @@ request: class
     if _ssaready then do; sp_r = reference _sparse; sp = dereference sp_r; return sp.anyflagsat(operation,bank,number,mask); end
     fl_r = reference _flow; fl = dereference fl_r
     return fl.anyflagsat(operation,bank,number,mask)
-  pointcold: method = .int
-    arg operation = .int
-    /* Optional cold-row retention is a structural owner question. It must
-     * not trigger a scalar, binding or signal-history producer. */
-    if _ssaready then do; sp_r = reference _sparse; sp = dereference sp_r; return sp.coldactionused(operation); end
-    fl_r = reference _flow; fl = dereference fl_r
-    return fl.coldactionused(operation)
   pointreached: method = .int
     arg operation = .int
     if _observing then call observerpoint('reached',operation)
@@ -956,7 +946,7 @@ request: class
     assembler setattrs _frames,0; assembler setattrs _selected,0; assembler setattrs _permutedfunctions,0
     assembler setattrs _edited,0; assembler setattrs _edits,0; assembler setattrs _drop,0
     assembler setattrs _previousview,0; assembler setattrs _viewops,0
-    assembler setattrs _previous,0; assembler setattrs _regions,0
+    assembler setattrs _previous,0
     assembler setattrs _links,0; assembler setattrs _linkactions,0
     assembler setattrs _ordinal,0; assembler setattrs _nextcode,0
     _labels = .stem(); _renderwork = 0; _localwork = 0
@@ -983,7 +973,6 @@ request: class
         do j = 1 to _affected[0]; if bname = _affected[j] then do; _selected[f] = 1; leave; end; end
       end
     end
-    if carrierinventory() = 0 then return 0
     if inventory() = 0 then return 0
     /* Structural layout needs frame observation and checked control. Only
      * value, binding and allocation consumers need windows or return pins. */
@@ -994,56 +983,6 @@ request: class
     prepared = pointfacts(latepoints)
     if _observing then call observerusage('subset.pointfacts',_work - beforepoints,_bytes - beforepointbytes)
     return prepared
-  /** LP1 exports a body for a future physical owner. A proof about retirement
-   * of this current frame cannot delete its promised cold restoration rows.
-   * The shared descriptor reader grants no callable/signature proof. */
-  carrierinventory: method = .int
-    do
-      return carrierinventorybody()
-    on signal as problem
-      return stop(problem.name() || ': ' || problem.message(),'invalid')
-    end
-    return 1
-  carrierinventorybody: method = .int
-    i = .int; j = .int; n = .int; functionid = .int; namesize = .int; name = .string; key = .string
-    item = .lltarget..record; option = .lltarget..operand; payload = .lltarget..operand
-    names = .string[]; lengths = .int[]; functions = .int[]
-    cur_ref = reference _current; cur = dereference cur_ref; nrecs = cur.records()
-    if charge(nrecs * 2,cur.procedures() * 32 + 32) = 0 then return 0
-    assembler setattrs _carriers,0
-    do i = 1 to nrecs
-      item = cur.record(i)
-      if item.kind() <> 'procedure' then iterate
-      option = item.operand(1); namesize = option.length()
-      if charge(namesize * 2 + 1,namesize) = 0 then return 0
-      n = names[0] + 1; names[n] = llrxas..symbolkey(option.text())
-      lengths[n] = namesize; functions[n] = item.procedureid()
-      _carriers[item.procedureid()] = 0
-    end
-    do i = 1 to nrecs
-      item = cur.record(i)
-      if item.kind() <> '.meta' | item.operands() <> 3 then iterate
-      option = item.operand(2)
-      if charge(option.length() + 1) = 0 then return 0
-      if option.text() <> '.inline' then iterate
-      payload = item.operand(3)
-      if charge(payload.length() * 4 + 4,payload.length() * 2 + 64) = 0 then return 0
-      name = llrxasinline..preparedname(payload.text())
-      if name = '' then iterate
-      namesize = <blen>(name as .binary)
-      if charge(namesize * 2 + 1) = 0 then return 0
-      key = llrxas..symbolkey(name); functionid = 0
-      do j = 1 to names[0]
-        if charge((lengths[j] + namesize) * 2 + 3) = 0 then return 0
-        if names[j] == key then do
-          if functionid > 0 then return stop('cleanup.prepared.carrier.ambiguous','invalid')
-          functionid = functions[j]
-        end
-      end
-      if functionid < 2 then return stop('cleanup.prepared.carrier.missing','invalid')
-      _carriers[functionid] = 1
-    end
-    return 1
   /** One independent narrow count producer, shared by both point strategies.
    * Only consumer-admissible counted windows seed integer/binding requests.
    * Root entries are request operands, not unique allocated sparse states.
@@ -1197,12 +1136,6 @@ request: class
         if catalog.contextreadmask(item.opcode()) > 0 then neednumeric = 1
         iterate
       end
-      if item.kind() <> '.inlineexit' then iterate
-      iact = item.action()
-      if iact \== 'digits' & iact \== 'fuzz' & iact \== 'form' & iact \== 'case' & iact \== 'standard' then iterate
-      neednumeric = 1
-      value = item.operand(6)
-      if value.kind() = 'R' then roots[roots[0] + 1] = value as .object
     end
     if roots[0] = 0 then return 1
     if latepoints & consumers[0] = 0 then return 1
@@ -1356,15 +1289,6 @@ request: class
       if f < 2 | _selected[f] = 0 then iterate
       demandframe_ref = reference _frames[f]; demandframe = dereference demandframe_ref
       if demandframe.allowed() = 0 then iterate
-      if item.kind() = '.inlineexit' then do
-        iact = item.action()
-        if iact == 'digits' | iact == 'fuzz' | iact == 'form' | iact == 'case' | iact == 'standard' then do
-          value = item.operand(6); label = item.operand(2); operation = labeloperation(f,label.text())
-          if value.kind() = 'R' & operation > 0 then do
-            if sparse.requestvalue(operation,value.bank(),value.index(),_integer) = 0 then return ssarefused()
-          end
-        end
-      end
       if item.kind() <> 'instruction' then iterate
       if first[f] = 0 then first[f] = item.id()
       instruction = profile.instruction(item.id())
@@ -2555,57 +2479,6 @@ request: class
     value = _labels.get(key)
     if value = '' then return 0
     return value as .int
-  prune: method = .int
-    i = .int; j = .int; k = .int; f = .int; used = .int; changed = .int
-    item = .lltarget..record; value = .lltarget..operand; label = .lltarget..operand
-    cur_ref = reference _current; cur = dereference cur_ref; nrecs = cur.records()
-    if charge(nrecs * 3) = 0 then return 0
-    do i = 1 to nrecs
-      item = cur.record(i); f = item.procedureid()
-      if charge(1) = 0 then return 0
-      if f < 2 | _selected[f] = 0 | item.kind() <> '.inlineexit' then iterate
-      /* This carrier's next owner may be a caller with a surviving handler.
-       * Keep the producer's rows while LP1 still exports the body. */
-      if _carriers[f] then iterate
-      used = pointcold(item.id())
-      if settle() = 0 then return 0
-      if used = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
-      else do
-        pact = item.action()
-        if pact == 'digits' | pact == 'fuzz' | pact == 'form' | pact == 'case' | pact == 'standard' then do
-          value = item.operand(6)
-          if value.kind() <> 'R' then iterate
-          label = item.operand(2); op = labeloperation(f,label.text())
-          if op = 0 then iterate
-          if settle(1) = 0 then return 0
-          fact = pointvalue(op,value.bank(),value.index(),_integer)
-          if fact.known() then do
-            literal = fact.literal()
-            if literal.kind() = 'I' then do; values = fields(item); values[6] = literal as .object; if replace(item,values) = 0 then return 0; end
-          end
-        end
-      end
-    end
-    /* Ancestors remain while any descendant retains a real cold action. */
-    do i = 1 to nrecs
-      item = cur.record(i)
-      if item.kind() = '.inlineexit' then do; if _drop[item.id()] = 0 then _regions[item.regionid()] = 1; end
-    end
-    do i = nrecs to 1 by -1
-      item = cur.record(i)
-      if item.kind() = '.inlineregion' then do
-        if _regions[item.regionid()] & item.parentregion() > 0 then _regions[item.parentregion()] = 1
-      end
-    end
-    do i = 1 to nrecs
-      item = cur.record(i); f = item.procedureid()
-      if f < 2 | _selected[f] = 0 then iterate
-      ikind = item.kind()
-      if ikind == '.inlineregion' | ikind == '.inlinerange' then do
-        if _regions[item.regionid()] = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
-      end
-    end
-    return settle()
   /** Value/status observations are distinct from the native alias/lifetime
    * may-flags envelope. Full transports and invocation/binding surfaces keep
    * that envelope; complete typed observations and pure FIELD transports use
@@ -3112,32 +2985,6 @@ request: class
         if lv.domainafter(op,d) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
       end
     end
-    do i = 1 to nrecs
-      row = cur.record(i)
-      if row.kind() <> '.inlineexit' then iterate
-      if _drop[row.id()] = 0 | row.action() <> 'unlink' then iterate
-      f = row.procedureid(); df3_r = reference _frames[f]; df3 = dereference df3_r
-      if df3.allowed() = 0 then iterate
-      label = row.operand(3); endpoint = labeloperation(f,label.text()); value = row.operand(6)
-      if value.kind() <> 'R' | value.bank() <> 'r' then iterate
-      d = df3.domain(value.index()); if d = 0 then iterate
-      /* Source records have one graph operation each. The normal reset is
-       * immediately before the phase-end label, ignoring diagnostic records. */
-      do j = i - 1 to 1 by -1
-        item = cur.record(j)
-        if charge(1) = 0 then return 0
-        if item.id() >= endpoint then iterate
-        if item.procedureid() <> f then leave
-        if item.kind() <> 'instruction' then iterate
-        op = cfg.projectedop(item.id())
-        if bindingdefinition(item,value) & op > 0 then do
-          instruction = prof.instruction(item.id()); same = 0
-          do k = 1 to instruction.actions(); dak_r = instruction.actionref(k); dak = dereference dak_r; if dak.kind() = 'unlink' then same = 1; end
-          if same & lv.domainafter(op,d) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
-        end
-        leave
-      end
-    end
     return settle()
   /** A pure field transport equalizes exactly its declared components. Extra
    * status, resource, binding or compound outputs are not silently dropped. */
@@ -3529,7 +3376,7 @@ request: class
    * locals without unpinning physical frame-reuse classes:
    * 1. Read-only receiver snapshot and copy+ret forwarding (copy r_tmp,src).
    * 2. Dying-source copy -> move into owned locals or private owned attributes.
-   * 3. Dead-actual settp 256 -> 768 (REGTP_NOTSYM swap handoff). */
+   * Current calls expose actual flags to the callee, even for a dying local. */
   ownedcopies: method = .int
     p = .int; f = .int; i = .int; j = .int; k = .int; u = .int; m = .int; w = .int; s = .int
     b = .int; succ = .int; brecs = .int; nprocs = .int; nblocks = .int; owned = .int; words = .int
@@ -3545,8 +3392,7 @@ request: class
     nonvoid = .int[]; procbyname = .int[]; cur_lb = .int; prev_b = .int; joinok = .int; nb = .int; span = .int; pos = .int; pos_u = .int; vm = .int; viewok = .int; dstok = .int; touched = .int; snapok = .int; activeview = .int; limitj = .int; closedview = .int; sawother = .int; sawret = .int; okret = .int; anyeverview = .int; wc = .int; wtouched = .int
     bgen = .int[]; bkill = .int[]; livein = .int[]; liveout = .int[]; viewmask = .int[]
     mayin = .int[]; mayout = .int[]; maycomp = .int[]; curmay = .int[]; blkmaybefore = .int[]; blkmayafter = .int[]
-    curlive = .int[]; blklive = .int[]; igens = .int[]; ikills = .int[]; actualseen = .int[]
-    swapped_win = .int[]; swapped_orig = .int[]; post_swapped = .int[]
+    curlive = .int[]; blklive = .int[]; igens = .int[]; ikills = .int[]
     cur_ref = reference _current; cur = dereference cur_ref; nprocs = cur.procedures()
     cfg_ref = reference _cfg; cfg = dereference cfg_ref; index = dereference cfg.index()
     nblocks = index.blocks(); catalog = .llrxascatalog..catalog()
@@ -3563,7 +3409,7 @@ request: class
         if _drop[item.id()] | item.kind() <> 'instruction' then iterate
         k_name = item.mnemonic()
         if _edited[item.id()] then do
-          ed_r = reference _edits[item.id()]; ed = dereference ed_r; k_name = ed.name()
+          inventoryedit_ref = reference _edits[item.id()]; inventoryedit = dereference inventoryedit_ref; k_name = inventoryedit.name()
         end
         if k_name == 'ret' then do
           sawret = 1
@@ -3613,7 +3459,7 @@ request: class
             values = fields(item)
             name = item.mnemonic(); code = item.opcode()
             if _edited[item.id()] then do
-              ed_r = reference _edits[item.id()]; ed = dereference ed_r; name = ed.name(); signature = ''
+              bindingedit_ref = reference _edits[item.id()]; bindingedit = dereference bindingedit_ref; name = bindingedit.name(); signature = ''
               do k = 1 to values[0]; val = values[k] as .lltarget..operand; signature = signature || val.kind(); end
               code = catalog.find(name,signature)
               if code < 0 then code = catalog.tablevariant(name,signature)
@@ -3668,7 +3514,7 @@ request: class
           fblocks[cur_lb] = b; lblastb[cur_lb] = b
         end
         allprojb[allprojb[0] + 1] = b; procbyname[b] = cur_lb
-        /* Resolve exact call window count when dominated by immediate load/loadsettp2 */
+        /* A literal count in this straight-line block bounds the implicit call window. */
         if _drop[item.id()] = 0 & k_name == 'instruction' & code >= 0 then do
           wstart = localwindow(code,values)
           if wstart >= 0 then do
@@ -3682,27 +3528,25 @@ request: class
                 if u_kind == '.srcstep' | u_kind == '.traceevent' | u_kind == '.meta' then iterate
                 if u_kind <> 'instruction' | _edited[u_item.id()] then leave
                 u_name = u_item.mnemonic(); u_vals = fields(u_item)
-                if u_name == 'settp' & u_vals[0] = 2 then iterate
-                if u_name == 'swap' & u_vals[0] = 2 then do
+                /* SETFLAGS changes no integer component. LINK rebinds
+                 * only its destination. Cross it only for an isolated count
+                 * untouched by the borrow. Other operations keep the window
+                 * unknown unless its shared producer already proved it. */
+                if u_name == 'setflags' then iterate
+                if u_name == 'link' & wstart < owned then do
+                  if baseelig[wstart + 1] = 0 | everview[wstart + 1] then leave
                   u_dst = u_vals[1] as .lltarget..operand; u_src = u_vals[2] as .lltarget..operand
-                  if (u_dst.kind() = 'R' & u_dst.bank() = 'r' & u_dst.index() = wstart) | (u_src.kind() = 'R' & u_src.bank() = 'r' & u_src.index() = wstart) then leave
+                  if u_dst.bank() = 'r' & u_dst.index() = wstart then leave
+                  if u_src.bank() = 'r' & u_src.index() = wstart then leave
                   iterate
                 end
-                if (u_name == 'load' & u_vals[0] = 2) | (u_name == 'loadsettp' & u_vals[0] = 3) | (u_name == 'loadsettp2' & u_vals[0] = 4) then do
+                if u_name == 'load' & u_vals[0] = 2 then do
                   u_dst = u_vals[1] as .lltarget..operand; u_src = u_vals[2] as .lltarget..operand
-                  if u_name == 'loadsettp2' then do
-                    u_val = u_vals[3] as .lltarget..operand
-                    if u_val.kind() = 'R' & u_val.bank() = 'r' & u_val.index() = wstart & (u_dst.kind() <> 'R' | u_dst.bank() <> 'r' | u_dst.index() <> wstart) then nop
+                  if u_dst.bank() = 'r' & u_dst.index() = wstart & u_src.kind() = 'I' then do
+                    if u_src.length() > 0 then wc = u_src.text() as .int
+                    else wc = u_src.index()
+                    if wc < 0 then wc = -1
                   end
-                  if u_dst.kind() = 'R' & u_dst.bank() = 'r' & u_dst.index() = wstart then do
-                    if u_src.kind() = 'I' then do
-                      if u_src.length() > 0 then wc = u_src.text() as .int
-                      else wc = u_src.index()
-                      if wc < 0 then wc = -1
-                    end
-                    leave
-                  end
-                  iterate
                 end
                 leave
               end
@@ -3756,7 +3600,7 @@ request: class
               if _drop[item.id()] | item.kind() <> 'instruction' then iterate
               values = fields(item); name = item.mnemonic(); code = item.opcode()
               if _edited[item.id()] then do
-                ed_r = reference _edits[item.id()]; ed = dereference ed_r; name = ed.name(); signature = ''
+                entryedit_ref = reference _edits[item.id()]; entryedit = dereference entryedit_ref; name = entryedit.name(); signature = ''
                 do k = 1 to values[0]; val = values[k] as .lltarget..operand; signature = signature || val.kind(); end
                 code = catalog.find(name,signature)
                 if code < 0 then code = catalog.tablevariant(name,signature)
@@ -3794,7 +3638,7 @@ request: class
             if _drop[item.id()] = 0 & item.kind() = 'instruction' then do
               values = fields(item); name = item.mnemonic(); code = item.opcode()
               if _edited[item.id()] then do
-                ed_r = reference _edits[item.id()]; ed = dereference ed_r; name = ed.name(); signature = ''
+                forwardedit_ref = reference _edits[item.id()]; forwardedit = dereference forwardedit_ref; name = forwardedit.name(); signature = ''
                 do k = 1 to values[0]; val = values[k] as .lltarget..operand; signature = signature || val.kind(); end
                 code = catalog.find(name,signature)
                 if code < 0 then code = catalog.tablevariant(name,signature)
@@ -3871,11 +3715,16 @@ request: class
               if k_name <> 'instruction' | _edited[u_item.id()] then do; snapok = 0; leave; end
               u_name = u_item.mnemonic(); u_code = u_item.opcode(); u_vals = fields(u_item)
               if catalog.callinvokes(u_code) | catalog.normalsuccessors(u_code) <> -1 | cfg.outedges(u_item.id()) > 1 then do; snapok = 0; leave; end
-              if u_name == 'swap' | u_name == 'swapn' | u_name == 'settpswap' | u_name == 'swapsettp' | u_name == 'refmake' | u_name == 'mkref' | u_name == 'refexpire' | u_name == 'endlife' then do; snapok = 0; leave; end
+              /* A checked access may resume after a handler changes the
+               * source. Only an unchanged source can replace a snapshot. */
+              if u_name == 'checkinit' | u_name == 'checktype' | u_name == 'refmake' | u_name == 'refexpire' then do; snapok = 0; leave; end
               /* Ensure src is never written, rebound, unlinked or cleared in the slice. */
               do k = 1 to u_vals[0]
                 u_val = u_vals[k] as .lltarget..operand
                 if u_val.kind() = 'R' & u_val.bank() = src.bank() & u_val.index() = src.index() then do
+                  /* A new borrow can mutate the source through a different
+                   * register before the snapshot's last read. */
+                  if k = 2 & (u_name == 'attrlink' | u_name == 'link' | u_name == 'reflink') then snapok = 0
                   if catalog.writes(u_code,k) | (k = 1 & catalog.binding(u_code) <> 0) | u_name == 'null' | u_name == 'nulln' | u_name == 'unlink' | u_name == 'unlinkn' then snapok = 0
                 end
               end
@@ -3899,8 +3748,7 @@ request: class
               do k = 1 to u_vals[0]
                 u_val = u_vals[k] as .lltarget..operand
                 if u_val.kind() <> 'R' | u_val.bank() <> 'r' | u_val.index() <> d_idx then iterate
-                if k = 1 & (u_name == 'checkinit' | u_name == 'checktype' | u_name == 'assertinitialized' | u_name == 'asserttype') then nop
-                else if k = 2 & (u_name == 'isinit' | u_name == 'isinitialized' | u_name == 'istype' | u_name == 'getattrs' | u_name == 'icopy' | u_name == 'scopy' | u_name == 'fcopy' | u_name == 'bcopy' | u_name == 'copy') then do
+                if k = 2 & (u_name == 'isinit' | u_name == 'isinitialized' | u_name == 'istype' | u_name == 'getattrs' | u_name == 'icopy' | u_name == 'scopy' | u_name == 'fcopy' | u_name == 'bcopy' | u_name == 'copy') then do
                   u_dst = u_vals[1] as .lltarget..operand
                   if u_dst.kind() = 'R' & u_dst.bank() = src.bank() & u_dst.index() = src.index() then snapok = 0
                 end
@@ -3956,7 +3804,7 @@ request: class
             if _drop[item.id()] = 0 & item.kind() = 'instruction' then do
               values = fields(item); name = item.mnemonic(); code = item.opcode()
               if _edited[item.id()] then do
-                ed_r = reference _edits[item.id()]; ed = dereference ed_r; name = ed.name(); signature = ''
+                liveedit_ref = reference _edits[item.id()]; liveedit = dereference liveedit_ref; name = liveedit.name(); signature = ''
                 do k = 1 to values[0]; val = values[k] as .lltarget..operand; signature = signature || val.kind(); end
                 code = catalog.find(name,signature)
                 if code < 0 then code = catalog.tablevariant(name,signature)
@@ -4026,7 +3874,7 @@ request: class
         end
       end
       do i = 1 to allprojb[0]; procbyname[allprojb[i]] = 0; end
-      /* Pass C: Backward per-block walk applying copy->move and settp 256->768. */
+      /* Pass C: Backward per-block walk applying copy->move. */
       do i = 1 to nb
         bstart = bfirst[i]; bend = blast[i]; span = bend - bstart + 1
         if charge(span * (words + 2), span * words * 16) = 0 then return 0
@@ -4039,7 +3887,7 @@ request: class
             if _drop[item.id()] = 0 & item.kind() = 'instruction' then do
               values = fields(item); name = item.mnemonic(); code = item.opcode()
               if _edited[item.id()] then do
-                ed_r = reference _edits[item.id()]; ed = dereference ed_r; name = ed.name(); signature = ''
+                backwardedit_ref = reference _edits[item.id()]; backwardedit = dereference backwardedit_ref; name = backwardedit.name(); signature = ''
                 do k = 1 to values[0]; val = values[k] as .lltarget..operand; signature = signature || val.kind(); end
                 code = catalog.find(name,signature)
                 if code < 0 then code = catalog.tablevariant(name,signature)
@@ -4142,11 +3990,6 @@ request: class
                 end
               end
             end
-          end
-          /* Sub-edit 3: Dead owned call actual settp 256 -> 768 */
-          if _edited[item.id()] = 0 & (name == 'call1' | name == 'call2' | name == 'call3' | name == 'call4' | name == 'call' | name == 'settpcall' | name == 'swapcall' | name == 'settpswapcall') & index.successors(index.opblock(op)) <= 1 then do
-            call ownedcallnotsym(f,j,bstart,bend,item,code,name,values,owned,words,callwcnt[j],own_ref,reference baseelig,reference pow2,reference blkmaybefore,reference blkmayafter,reference blklive)
-            if _status <> 'ok' then return 0
           end
           do w = 1 to words
             curmay[w] = blkmaybefore[(pos - 1) * words + w]
@@ -4324,170 +4167,6 @@ request: class
       assembler ior ikills[w],ikills[w],bit
     end
     return
-  ownedcallnotsym: method = .void
-    arg f = .int, callj = .int, bstart = .int, bend = .int, item = .lltarget..record, code = .int, name = .string, values = .object[], owned = .int, words = .int, prewcnt = .int, own_ref = reference .lltargettransfer..ownershipfact, elig_ref = reference .int[], pow2_ref = reference .int[], maybefore_ref = reference .int[], mayafter_ref = reference .int[], blklive_ref = reference .int[]
-    u = .int; k = .int; w = .int; r_idx = .int; w_idx = .int; ret_idx = -1; postend = callj; prestart = callj
-    wstart = .int; wcnt = .int; pos = .int; pos_u = .int; bit = .int; overlap = .int; m2 = .int; anyview = 0
-    k_name = .string; u_name = .string
-    u_item = .lltarget..record; val = .lltarget..operand; op1 = .lltarget..operand; op2 = .lltarget..operand
-    u_vals = .object[]; settp_rec = .int[]; orig_of_win = .int[]; win_of_orig = .int[]; post_restored = .int[]; arg_mult = .int[]
-    cur_ref = reference _current; cur = dereference cur_ref
-    ownership = dereference own_ref
-    baseelig = dereference elig_ref; pow2 = dereference pow2_ref
-    blkmaybefore = dereference maybefore_ref; blkmayafter = dereference mayafter_ref; blklive = dereference blklive_ref
-    if values[0] >= 1 then do
-      val = values[1] as .lltarget..operand
-      if val.kind() = 'R' & val.bank() = 'r' then ret_idx = val.index()
-    end
-    /* Walk contiguous post-call swap restores in the same block */
-    do u = callj + 1 to bend
-      u_item = cur.bodyrecord(f,u)
-      if _drop[u_item.id()] then iterate
-      k_name = u_item.kind()
-      if k_name == '.srcstep' | k_name == '.traceevent' | k_name == '.meta' then iterate
-      if k_name <> 'instruction' | _edited[u_item.id()] then leave
-      if u_item.mnemonic() \== 'swap' then leave
-      u_vals = fields(u_item)
-      if u_vals[0] <> 2 then leave
-      op1 = u_vals[1] as .lltarget..operand; op2 = u_vals[2] as .lltarget..operand
-      if op1.kind() = 'R' & op2.kind() = 'R' & op1.bank() = 'r' & op2.bank() = 'r' then do
-        if op1.index() < owned & op2.index() < owned then post_restored[op2.index() + 1] = op1.index() + 1
-      end
-      postend = u
-    end
-    pos = postend - bstart + 1
-    do w = 1 to words
-      assembler iand overlap,blklive[(pos - 1) * words + w],blkmayafter[(pos - 1) * words + w]
-      if overlap <> 0 then anyview = 1
-    end
-    /* Walk contiguous pre-call load/loadsettp/loadsettp2/settp/swap setup in the same block */
-    do u = callj - 1 to bstart by -1
-      u_item = cur.bodyrecord(f,u)
-      if _drop[u_item.id()] then iterate
-      k_name = u_item.kind()
-      if k_name == '.srcstep' | k_name == '.traceevent' | k_name == '.meta' then iterate
-      if k_name <> 'instruction' | _edited[u_item.id()] then leave
-      u_name = u_item.mnemonic(); u_vals = fields(u_item); pos_u = u - bstart + 1
-      if u_name == 'settp' & u_vals[0] = 2 then do
-        op1 = u_vals[1] as .lltarget..operand; op2 = u_vals[2] as .lltarget..operand
-        if op1.kind() = 'R' & op1.bank() = 'r' & op1.index() < owned & op2.kind() = 'I' & (op2.index() = 256 | op2.text() == '256') then do
-          w = (op1.index() <idiv> 62) + 1; bit = pow2[(op1.index() % 62) + 1]
-          assembler iand overlap,blkmaybefore[(pos_u - 1) * words + w],bit
-          if overlap = 0 & settp_rec[op1.index() + 1] = 0 then settp_rec[op1.index() + 1] = u
-        end
-        prestart = u; iterate
-      end
-      if u_name == 'swap' & u_vals[0] = 2 then do
-        op1 = u_vals[1] as .lltarget..operand; op2 = u_vals[2] as .lltarget..operand
-        if op1.kind() = 'R' & op2.kind() = 'R' & op1.bank() = 'r' & op2.bank() = 'r' then do
-          if op1.index() < owned & op2.index() < owned & orig_of_win[op1.index() + 1] = 0 & win_of_orig[op2.index() + 1] = 0 then do
-            w = (op1.index() <idiv> 62) + 1; bit = pow2[(op1.index() % 62) + 1]
-            assembler iand overlap,blkmaybefore[(pos_u - 1) * words + w],bit
-            w = (op2.index() <idiv> 62) + 1; bit = pow2[(op2.index() % 62) + 1]
-            assembler iand m2,blkmaybefore[(pos_u - 1) * words + w],bit
-            if overlap = 0 & m2 = 0 then do
-              orig_of_win[op1.index() + 1] = op2.index() + 1
-              win_of_orig[op2.index() + 1] = op1.index() + 1
-            end
-          end
-        end
-        prestart = u; iterate
-      end
-      if (u_name == 'load' & u_vals[0] = 2) | (u_name == 'loadsettp' & u_vals[0] = 3) | (u_name == 'loadsettp2' & u_vals[0] = 4) then do
-        prestart = u; iterate
-      end
-      leave
-    end
-    pos_u = callj - bstart + 1
-    /* Case A: Fixed-arity call1..call4 r_ret, fn(), arg1, ... */
-    if name == 'call1' | name == 'call2' | name == 'call3' | name == 'call4' then do
-      do k = 3 to values[0]
-        val = values[k] as .lltarget..operand
-        if val.kind() = 'R' & val.bank() = 'r' & val.index() < owned then arg_mult[val.index() + 1] = arg_mult[val.index() + 1] + 1
-      end
-      do k = 3 to values[0]
-        val = values[k] as .lltarget..operand
-        if val.kind() <> 'R' | val.bank() <> 'r' then iterate
-        r_idx = val.index()
-        if r_idx >= owned | r_idx = ret_idx | arg_mult[r_idx + 1] <> 1 then iterate
-        if baseelig[r_idx + 1] = 0 | settp_rec[r_idx + 1] = 0 | win_of_orig[r_idx + 1] <> 0 | orig_of_win[r_idx + 1] <> 0 then iterate
-        w = (r_idx <idiv> 62) + 1; bit = pow2[(r_idx % 62) + 1]
-        assembler iand overlap,blkmaybefore[(pos_u - 1) * words + w],bit
-        if overlap <> 0 then iterate
-        if anyview & ownership.rootprivate('r',r_idx) = 0 then iterate
-        assembler iand overlap,blklive[(pos - 1) * words + w],bit
-        if overlap <> 0 then iterate
-        u_item = cur.bodyrecord(f,settp_rec[r_idx + 1]); u_vals = fields(u_item)
-        u_vals[2] = .lltarget..operand.integer(768) as .object
-        if replace(u_item,u_vals) = 0 then return
-      end
-      return
-    end
-    /* Case B: Windowed call / settpcall / swapcall / settpswapcall */
-    wstart = localwindow(code,values); wcnt = prewcnt
-    if wstart < 0 | wcnt < 1 | wstart + wcnt >= owned then return
-    if name == 'swapcall' & values[0] = 5 then do
-      op1 = values[4] as .lltarget..operand; op2 = values[5] as .lltarget..operand
-      if op1.kind() = 'R' & op2.kind() = 'R' & op1.bank() = 'r' & op2.bank() = 'r' & op1.index() < owned & op2.index() < owned then do
-        orig_of_win[op2.index() + 1] = op1.index() + 1; win_of_orig[op1.index() + 1] = op2.index() + 1
-      end
-    end
-    if name == 'settpswapcall' & values[0] = 6 then do
-      op1 = values[4] as .lltarget..operand; op2 = values[6] as .lltarget..operand
-      if op1.kind() = 'R' & op2.kind() = 'R' & op1.bank() = 'r' & op2.bank() = 'r' & op1.index() < owned & op2.index() < owned then do
-        orig_of_win[op2.index() + 1] = op1.index() + 1; win_of_orig[op1.index() + 1] = op2.index() + 1
-      end
-    end
-    do w_idx = wstart + 1 to wstart + wcnt
-      r_idx = orig_of_win[w_idx + 1] - 1
-      if r_idx >= 0 then arg_mult[r_idx + 1] = arg_mult[r_idx + 1] + 1
-    end
-    do w_idx = wstart + 1 to wstart + wcnt
-      if w_idx = ret_idx | baseelig[w_idx + 1] = 0 then iterate
-      w = (w_idx <idiv> 62) + 1; bit = pow2[(w_idx % 62) + 1]
-      assembler iand overlap,blkmaybefore[(pos_u - 1) * words + w],bit
-      if overlap <> 0 then iterate
-      assembler iand overlap,blklive[(pos - 1) * words + w],bit
-      if overlap <> 0 then iterate
-      r_idx = orig_of_win[w_idx + 1] - 1
-      if r_idx >= 0 then do
-        if r_idx = ret_idx | arg_mult[r_idx + 1] <> 1 | baseelig[r_idx + 1] = 0 then iterate
-        if post_restored[w_idx + 1] <> r_idx + 1 then iterate
-        if anyview & ownership.rootprivate('r',r_idx) = 0 then iterate
-        w = (r_idx <idiv> 62) + 1; bit = pow2[(r_idx % 62) + 1]
-        assembler iand overlap,blklive[(pos - 1) * words + w],bit
-        if overlap <> 0 then iterate
-        if settp_rec[r_idx + 1] > 0 then do
-          u_item = cur.bodyrecord(f,settp_rec[r_idx + 1]); u_vals = fields(u_item)
-          u_vals[2] = .lltarget..operand.integer(768) as .object
-          if replace(u_item,u_vals) = 0 then return
-        end
-        else if name == 'settpswapcall' & values[0] = 6 then do
-          op1 = values[4] as .lltarget..operand; op2 = values[5] as .lltarget..operand; val = values[6] as .lltarget..operand
-          if op1.kind() = 'R' & op1.bank() = 'r' & op1.index() = r_idx & val.kind() = 'R' & val.bank() = 'r' & val.index() = w_idx & op2.kind() = 'I' & (op2.index() = 256 | op2.text() == '256') then do
-            values[5] = .lltarget..operand.integer(768) as .object
-            if replace(item,values) = 0 then return
-          end
-        end
-      end
-      else do
-        if post_restored[w_idx + 1] <> 0 | win_of_orig[w_idx + 1] <> 0 then iterate
-        if anyview & ownership.rootprivate('r',w_idx) = 0 then iterate
-        if settp_rec[w_idx + 1] > 0 then do
-          u_item = cur.bodyrecord(f,settp_rec[w_idx + 1]); u_vals = fields(u_item)
-          u_vals[2] = .lltarget..operand.integer(768) as .object
-          if replace(u_item,u_vals) = 0 then return
-        end
-        else if name == 'settpcall' & values[0] = 5 then do
-          op1 = values[4] as .lltarget..operand; op2 = values[5] as .lltarget..operand
-          if op1.kind() = 'R' & op1.bank() = 'r' & op1.index() = w_idx & op2.kind() = 'I' & (op2.index() = 256 | op2.text() == '256') then do
-            values[5] = .lltarget..operand.integer(768) as .object
-            if replace(item,values) = 0 then return
-          end
-        end
-      end
-    end
-    return
   /** Only explicit view definitions establish a reset-free binding arrival.
    * Reads of the base after UNLINK cannot borrow another cell's base value. */
   viewdefined: method = .int
@@ -4663,16 +4342,16 @@ request: class
       call asf.resize(allocated.locals())
     end
     return settle()
-  emptymaps: method = .int
+  branchlayout: method = .int
     arg branchcleanup = 1, expose ?quietdrops = .int
-    i = .int; first = .int; last = .int; total = .int; cumulative = .int[]
+    i = .int; first = .int
     item = .lltarget..record
-    value = .lltarget..operand; total = 0; catalog = .llrxascatalog..catalog()
+    value = .lltarget..operand; catalog = .llrxascatalog..catalog()
     values = .object[]; name = .string; signature = .string; code = .int; j = .int
     cur_ref = reference _current; cur = dereference cur_ref; nrecs = cur.records()
-    if charge(nrecs * 3 + _renderwork) = 0 then return 0
+    if charge(nrecs * 2 + _renderwork) = 0 then return 0
     following = .int[]; f = .int
-    assembler setattrs cumulative,0; assembler setattrs following,0
+    assembler setattrs following,0
     do i = nrecs to 1 by -1
       item = cur.record(i); f = item.procedureid()
       if f < 2 then iterate
@@ -4710,20 +4389,6 @@ request: class
           end
         end
       end
-    end
-    do i = 1 to nrecs
-      item = cur.record(i)
-      if charge(1,8) = 0 then return 0
-      if item.kind() = 'instruction' & _drop[item.id()] = 0 then total = total + 1
-      cumulative[item.id()] = total
-    end
-    do i = 1 to nrecs
-      item = cur.record(i)
-      if item.kind() <> '.inlinemap' then iterate
-      value = item.operand(1); first = labeloperation(item.procedureid(),value.text())
-      value = item.operand(2); last = labeloperation(item.procedureid(),value.text())
-      if first = 0 | last = 0 then return stop('cleanup.inline.map.labels')
-      if cumulative[first] = cumulative[last] then do; _drop[item.id()] = 1; _changes = _changes + 1; end
     end
     return 1
   /** Branch removal changes no VALUE/status/context output, even when that
@@ -4778,7 +4443,7 @@ request: class
     destination = .lltarget..operand; values = .object[]; otherfields = .object[]
     path = .int[]; state = .int[]; targets = .lltarget..operand[]; blocked = .int[]; labelled = .int[]
     inverses = .int[]; catalog = .llrxascatalog..catalog(); signature = .string
-    if emptymaps(1) = 0 then return 0
+    if branchlayout(1) = 0 then return 0
     cur_ref = reference _current; cur = dereference cur_ref; nrecs = cur.records()
     graphref = cur.ir(); graph = dereference graphref; extent = graph.operations()
     if charge(nrecs * 2 + extent,extent * 48 + catalog.count() * 8) = 0 then return 0
@@ -4845,7 +4510,7 @@ request: class
         end
       end
     end
-    if emptymaps(1) = 0 then return 0
+    if branchlayout(1) = 0 then return 0
     /* The existing relation contract identifies complementary signed integer
      * predicates. No mnemonic list, literal production or policy inference. */
     do i = 1 to nrecs
@@ -4891,7 +4556,7 @@ request: class
       _drop[next] = 1; _changes = _changes + 1
       if _observing then ignored = observergate('layout',item.id(),'complementary fallthrough','accept')
     end
-    return emptymaps(1)
+    return branchlayout(1)
   render: method = .int
     i = .int; j = .int; k = .int; f = .int; n = .int; ignored = .int; at = .llir..origin; name = .string
     value = .lltarget..operand; tracekind = .lltarget..operand; traceref = .lltarget..operand
@@ -4987,7 +4652,6 @@ request: class
         if facts() = 0 then leave
         if _values + _control + _layout + _deadvalues + _copies + _assign = 0 then do; _status = 'keep'; _reason = 'cleanup.analysis.only'; return; end
         _phase = 'components'; watermark = _changes
-        if _control then do; if prune() = 0 then leave; end
         if _values then do
           if permutations() = 0 then leave
           if forward() = 0 then leave
@@ -5000,11 +4664,11 @@ request: class
         if _deadvalues | _copies then do; if liveness() = 0 then leave; end
         if _deadvalues then do; if dead() = 0 then leave; end
         if _bounded | refine = 0 | _changes <> watermark then do
-          if emptymaps(_control) = 0 then leave
+          if branchlayout(_control) = 0 then leave
         end
         else do
           quietdrops = 0
-          if emptymaps(_control,quietdrops) = 0 then leave
+          if branchlayout(_control,quietdrops) = 0 then leave
           /* The later sweep can recheck plain branches to the same next
            * instruction. Keep the checked rows and facts together when
            * these are the only edits; bounded checkpoints still commit. */
@@ -5037,7 +4701,7 @@ request: class
              * earlier point proofs must not cross that owner revision. */
             if _deadvalues | _copies then do; if liveness() = 0 then leave; end
             if _deadvalues then do; if dead() = 0 then leave; end
-            if emptymaps(_control) = 0 then leave
+            if branchlayout(_control) = 0 then leave
             if render() = 0 then leave
             if facts(0) = 0 then leave
           end
@@ -5048,7 +4712,7 @@ request: class
         end
         if _copies | _assign then do; if assignmentbindings() = 0 then leave; end
         if _copies then do; if coalesce() = 0 then leave; end
-        if emptymaps(_control) = 0 then leave
+        if branchlayout(_control) = 0 then leave
         _phase = 'assignment'
         /* Keep the exact frozen point owner. Only disjoint late COPY reads
          * use it; renamed families proceed through structural rows only. */
@@ -5060,7 +4724,7 @@ request: class
           if _deadvalues then do; if dead() = 0 then leave; end
         end
         if _copies then do; if ownedcopies() = 0 then leave; end
-        if emptymaps(_control) = 0 then leave
+        if branchlayout(_control) = 0 then leave
         if _assign then do; if assignment() = 0 then leave; end
         if _layout then do; if layout() = 0 then leave; end
         if _changes <> _committed then do; if render() = 0 then leave; end

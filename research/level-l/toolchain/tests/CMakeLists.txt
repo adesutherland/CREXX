@@ -5,16 +5,16 @@ endif()
 
 set(_runtime "${CMAKE_BINARY_DIR}/bin/library.rxbin"
   "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
-  "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin"
-  "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
-  "${CMAKE_BINARY_DIR}/bin/rxfnsl-target.rxbin"
-  "${CMAKE_BINARY_DIR}/bin/rxfnsl-target-io.rxbin"
+  "${RRXAS_PACKAGE_DIR}/rxfnsl-research-analysis.rxbin"
+  "${RRXAS_PACKAGE_DIR}/rxfnsl-research-rxas.rxbin"
+  "${RRXAS_PACKAGE_DIR}/rxfnsl-target.rxbin"
+  "${RRXAS_PACKAGE_DIR}/rxfnsl-target-io.rxbin"
   "${CMAKE_BINARY_DIR}/langtools/common/llrxastext.rxbin"
 )
 crexx_add_import_root(levell_rxas_io_test_imports
   DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imports" OUTPUT_VARIABLE _imports
   FILES ${_runtime}
-  DEPENDS library rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_target
+  DEPENDS library rxfnsl rrxas_analysis rrxas_constraints rxfnsl_target
     rxfnsl_target_io llrxastext)
 crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/io-service.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
