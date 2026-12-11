@@ -1,0 +1,7 @@
+diagram 2 coverage-matrix
+view booking-coverage label="Availability test coverage" audience="Booking reviewers" purpose="Review the success-case verification and the remaining criterion gap" question="Which criterion has no declared verification?"
+use "../booking.model"
+show ac-check-slot
+show ac-retry
+show test-free-slot
+links type=verifies

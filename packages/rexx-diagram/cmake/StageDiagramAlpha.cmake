@@ -162,6 +162,11 @@ file(COPY "${ADAPTAGRAMS}/libavoid/LICENSE.LGPL" DESTINATION "${assets}/licenses
 file(COPY "${ADAPTAGRAMS}/libvpsc/COPYING" DESTINATION "${assets}/licenses/Adaptagrams/libvpsc")
 
 file(COPY "${EXAMPLES}/alpha-starter/" DESTINATION "${BUNDLE}/Shop")
+file(COPY "${EXAMPLES}/booking/" DESTINATION "${BUNDLE}/Booking")
+file(COPY "${EXAMPLES}/graph-proofs/" DESTINATION "${BUNDLE}/Graph-proofs")
+foreach(starter Shop Booking Graph-proofs)
+    file(COPY "${REPOSITORY}/.agents/skills/crexx-diagram-proofs" DESTINATION "${BUNDLE}/${starter}/.agents/skills")
+endforeach()
 foreach(shop_file checkout-paths.diagram checkout-paths-revised.diagram checkout-paths.model shop.model)
     file(COPY "${EXAMPLES}/astronomy-shop/shared/${shop_file}" DESTINATION "${BUNDLE}/Shop")
 endforeach()

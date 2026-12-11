@@ -9,10 +9,15 @@ usage() {
 Usage
   crexx-diagram check SOURCE
   crexx-diagram draw SOURCE NEW_DIRECTORY
-  crexx-diagram inspect DRAWING [--edge ID]
+  crexx-diagram guide KIND
+  crexx-diagram model FILE [--projection]
+  crexx-diagram proof FILE impact|reachability|dominance|coverage [OPTIONS]
+  crexx-diagram inspect DRAWING [--edge ID | --mark ID]
   crexx-diagram export DRAWING NEW_FILE [--format png] [--width PIXELS]
 
-SOURCE is a shared diagram 2 graph view. Use a drawing directory for export.
+SOURCE is a diagram 2 graph, screen-flow, wireframe, requirement-trace or
+coverage-matrix view. Use proof --help for scope, selectors and examples.
+Use a drawing directory for export.
 Inspection accepts a drawing directory or its diagram.json and reports the
 rendered endpoints, captions and route measurements in points.
 PNG width is a positive integer in pixels and defaults to 640.
@@ -30,7 +35,7 @@ usage_error() {
 }
 
 if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && { [ "$1" = --help ] || [ "$1" = help ]; }; } ||
-    { [ "$#" -eq 2 ] && [ "$2" = --help ]; }; then
+    { [ "$#" -eq 2 ] && [ "$1" != proof ] && [ "$2" = --help ]; }; then
     usage
     exit 0
 fi
@@ -99,6 +104,28 @@ publish() {
 command=$1
 shift
 case "$command" in
+    proof)
+        [ "$#" -ge 1 ] && [ -n "$1" ] || usage_error
+        if [ "$1" = --help ]; then
+            [ "$#" -eq 1 ] || usage_error
+            exec "$forged" proof --help
+        fi
+        [ "$#" -ge 2 ] || usage_error
+        source=$(absolute_path "$1")
+        shift
+        exec "$forged" proof "$source" "$@"
+        ;;
+    guide)
+        [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
+        exec "$forged" guide "$1"
+        ;;
+    model)
+        [ "$#" -ge 1 ] && [ -n "$1" ] || usage_error
+        source=$(absolute_path "$1")
+        shift
+        [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --projection ]; } || usage_error
+        exec "$forged" model "$source" "$@"
+        ;;
     check)
         [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
         exec "$forged" check "$(absolute_path "$1")"
@@ -127,8 +154,8 @@ case "$command" in
         if [ "$#" -eq 1 ]; then
             exec "$forged" inspect "$drawing"
         fi
-        [ "$#" -eq 3 ] && [ "$2" = --edge ] && [ -n "$3" ] || usage_error
-        exec "$forged" inspect "$drawing" "$3"
+        [ "$#" -eq 3 ] && { [ "$2" = --edge ] || [ "$2" = --mark ]; } && [ -n "$3" ] || usage_error
+        exec "$forged" inspect "$drawing" "$2" "$3"
         ;;
     export)
         [ "$#" -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || usage_error

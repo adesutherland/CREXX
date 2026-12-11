@@ -29,6 +29,11 @@ For two authored versions of the same view, use
 `compare BEFORE/diagram.json AFTER/diagram.json OUT --view-edit` to see
 changed, added and removed marks.
 
+For a question about change impact, unreachable steps, a mandatory checkpoint
+or missing verification, use the [graph proof skill](../crexx-diagram-proofs/SKILL.md)
+with the installed Apple Silicon alpha. It identifies the model facts behind
+the result. Select the witness IDs in a view if the reader also needs a diagram.
+
 For a publication-format comparison, draw once and export each format from
 that directory with `crexx-diagram export DRAWING FILE --format png|pdf|canvas --width 640`.
 Read the SVG and the actual output side by side at the requested CSS width.

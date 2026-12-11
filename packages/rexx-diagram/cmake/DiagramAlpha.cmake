@@ -50,6 +50,17 @@ foreach(_module diagram_grammar diagram_syntax
         diagram_v2_grammar diagram_v2_schema diagram_v2_syntax diagram_model)
     list(APPEND _alpha_modules "${_diagram_imports}/${_module}.rxbin")
 endforeach()
+foreach(_module diagram_proofs diagram_views)
+    set(_image "${_diagram_imports}/${_module}")
+    add_custom_command(OUTPUT "${_image}.rxbin" BYPRODUCTS "${_image}.rxas"
+        COMMAND "${_diagram_rxc}" --no-exe-import -i "${_diagram_imports}" -o "${_image}"
+            "${_alpha_sources}/${_module}.crexx"
+        COMMAND "${_diagram_rxas}" -o "${_image}" "${_image}"
+        DEPENDS "${_alpha_sources}/${_module}.crexx" "${_diagram_rxc}" "${_diagram_rxas}"
+            "${_diagram_imports}/diagram_model.rxbin" rexx_diagram_install_artifacts
+        COMMENT "Building ${_module}" VERBATIM)
+    list(APPEND _alpha_modules "${_image}.rxbin")
+endforeach()
 set(_alpha_stdlib)
 foreach(_module library classlib rxfnsl)
     list(APPEND _alpha_stdlib "${REXX_DIAGRAM_TOOLS_DIR}/${_module}.rxbin")
@@ -89,5 +100,9 @@ add_custom_target(rexx_diagram_alpha
 
 add_custom_target(rexx_diagram_alpha_check
     COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_forge_shop.sh" "${_alpha_bundle}"
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_booking_model.sh" "${_alpha_bundle}"
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_booking_views.sh" "${_alpha_bundle}"
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graph_proofs.sh"
+        "${_alpha_bundle}/bin/crexx-diagram" "${_alpha_bundle}/Graph-proofs" "${_alpha_bundle}/Booking"
     DEPENDS rexx_diagram_alpha
-    COMMENT "Checking the installed diagram alpha with the shared Shop view" VERBATIM)
+    COMMENT "Checking the installed Shop and Booking diagrams and both proof vocabularies" VERBATIM)

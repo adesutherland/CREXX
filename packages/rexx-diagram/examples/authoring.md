@@ -49,6 +49,14 @@ selects two boxes and requests one derived publication arrow. The
 and the real `emit` relationship. Each view can override a description,
 choose ports or set its own pins. An edit to a shared fact reaches both.
 
+A custom relationship or containment type can restrict its endpoints with
+`from-types` and `to-types`. Each field takes one node type ID or a quoted
+list, for example `from-types="screen action"`. The model resolves the
+names in scope of the type declaration and reports a mismatched endpoint at
+its authored value. Omit an endpoint field to accept any node type there.
+See the [library booking vocabulary](booking/README.md#model-vocabulary)
+for typed navigation, dependencies and verification.
+
 From the package directory, use the configured tool and a fresh output directory.
 
 ```sh

@@ -1,0 +1,5 @@
+model 2 library-booking-repaired
+use "booking.model"
+// The inherited confirm route still passes through validate-slot.
+test-case test-retry label="Another slot can be chosen" desc="Cause a conflict and choose another slot. Expect a return to the available times without a new booking."
+verifies retry-flow from=test-retry to=ac-retry

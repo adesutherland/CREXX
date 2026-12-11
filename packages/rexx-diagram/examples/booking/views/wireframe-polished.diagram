@@ -1,0 +1,9 @@
+diagram 2 wireframe
+view confirmation-states label="Confirmation and recovery" audience="Library service designers" purpose="Show the availability check and the next action when the slot has been taken" question="What triggers validation, and how does the reader recover from a conflict?"
+use "../booking.model"
+show review-booking style=muted
+show slot-unavailable style=warning
+show confirm-button style=accent
+show change-slot-button style=accent
+show review-confirm
+show unavailable-retry

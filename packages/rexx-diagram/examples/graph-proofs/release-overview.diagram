@@ -1,0 +1,5 @@
+diagram 2 graph
+view release-overview purpose="Show the preparation and publication boundary" audience="Editors"
+use "release.model"
+show draft
+show release

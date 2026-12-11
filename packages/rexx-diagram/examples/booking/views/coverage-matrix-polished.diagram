@@ -1,0 +1,11 @@
+diagram 2 coverage-matrix
+view booking-coverage label="Booking verification coverage" audience="Booking reviewers" purpose="Locate the requirement that still has no declared verification" question="Which criterion lacks a linked test, and which requirement depends on it?"
+use "../booking.model"
+show req-available
+show req-recovery
+show ac-check-slot
+show ac-retry
+show test-free-slot
+show test-slot-taken
+links type=specifies
+links type=verifies

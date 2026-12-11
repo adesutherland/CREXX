@@ -1,0 +1,10 @@
+diagram 2 graph
+view release-detail purpose="Show the review gate and draft retry" audience="Editors"
+use "release.model"
+show draft label="Working draft"
+show review
+show release
+show a-submit
+show approve
+show amend
+pin review x=225 y=95

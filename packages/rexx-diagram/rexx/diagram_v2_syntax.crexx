@@ -635,7 +635,7 @@ source_document: class
       return
     end
     _route = "notation"
-    if _type == "model" | _name == "graph" then _route = "model"
+    if _type == "model" | _name == "graph" | diagram_v2_schema..booking_view(_name) then _route = "model"
     i = .int
     declaration = .source_declaration
     keyword = .string

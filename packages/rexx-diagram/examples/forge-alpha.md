@@ -38,9 +38,9 @@ cmake --build "$ALPHA_BUILD" --target rexx_diagram_alpha_check
 ```
 
 The build writes `$ALPHA_BUILD/alpha-bundle`. The check target runs the
-public CLI against the starter view with a system-only PATH. Keep the
-bundle directory together when moving it. Open its `Shop` directory as a
-Codex workspace or run `bin/crexx-diagram --help` directly.
+public CLI against Shop, Booking and the graph proof examples with a
+system-only PATH. Keep the bundle directory together when moving it. Open
+`Shop` or `Booking` as a Codex workspace, or run `bin/crexx-diagram --help`.
 
 Before forging, `rxlink -r diagram_alpha` links the application and its
 diagram modules against `library`, `classlib` and `rxfnsl`. RXForge receives
@@ -60,6 +60,9 @@ available for diagnostics.
   the bundled Fontconfig configuration.
 - `Shop` contains the starter instructions, Codex skill, existing
   Checkout views and their shared models.
+- `Booking` contains an editable model and four views of a room booking.
+  `Graph-proofs` uses a document release to illustrate the same graph questions
+  with different types and relationships. Each starter carries the graph proof skill.
 
 The package build rewrites non-system Mach-O references relative to the
 bundle and applies ad-hoc code signatures. This build recipe covers local

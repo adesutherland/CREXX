@@ -3,6 +3,8 @@ options levelb
 namespace diagram_alpha
 import diagram
 import diagram_model
+import diagram_proofs
+import diagram_views
 import rxfnsb
 import rxjson
 
@@ -10,13 +12,26 @@ main: procedure = .int
   arg args = .string[]
   if args[0] < 2 then return 2
   select
+    when args[1] == "proof" then return diagram_proofs..run(args)
+    when args[1] == "guide" & args[0] = 2 then return diagram_views..guide(args[2])
+    when args[1] == "model" & args[0] = 2 then return print_model(args[2], 0)
+    when args[1] == "model" & args[0] = 3 & args[3] == "--projection" then return print_model(args[2], 1)
     when args[1] == "check" & args[0] = 2 then return shared_graph(args[2], "")
     when args[1] == "draw" & args[0] = 3 then return shared_graph(args[2], args[3])
-    when args[1] == "inspect" & args[0] = 2 then return inspect_drawing(args[2], "")
-    when args[1] == "inspect" & args[0] = 3 then return inspect_drawing(args[2], args[3])
+    when args[1] == "inspect" & args[0] = 2 then return inspect_drawing(args[2], "", "")
+    when args[1] == "inspect" & args[0] = 4 then return inspect_drawing(args[2], args[3], args[4])
     otherwise nop
   end
   return 2
+
+print_model: procedure = .int
+  arg source = .string, projected = .int
+  other_views = .string[]
+  model = diagram_model..load(source, other_views)
+  if projected then say model.projection()
+  else say model.facts()
+  if model.diagnostics() == "[]" then return 0
+  return 1
 
 member_value: procedure = .string
   arg data = .rxjson..jsondocument, object = .int, key = .string, fallback = ""
@@ -57,10 +72,27 @@ shared_graph: procedure = .int
     end
     return 1
   end
-  if member_value(data, root, "kind") \== "graph" then
-    return failure(source, "the alpha requires a diagram 2 graph view")
+  kind = member_value(data, root, "kind")
+  if wordpos(kind, "graph screen-flow requirement-trace wireframe coverage-matrix") = 0 then
+    return failure(source, "unsupported diagram kind " || kind)
+  if kind == "screen-flow" | kind == "requirement-trace" then do
+    if diagram_views..validate(data, source) \= 0 then return 1
+  end
+  status = .int
   document = .diagram..document()
-  status = render_graph(document, data, source, output_stem)
+  if kind \== "graph" then do
+    if diagram_views..theme(document) \= 0 then do
+      status = provider_failure(source, document.diagnostic())
+      call document.close()
+      return status
+    end
+  end
+  if kind == "graph" | kind == "screen-flow" | kind == "requirement-trace" then
+    status = render_graph(document, data, source, output_stem)
+  else do
+    facts = .rxjson..jsondocument(model.facts())
+    status = diagram_views..render(document, data, facts, source, output_stem)
+  end
   call document.close()
   return status
 
@@ -206,22 +238,31 @@ pin_axis: procedure = .int
   return 0
 
 inspect_drawing: procedure = .int
-  arg source = .string, edge_id = .string
+  arg source = .string, selector = .string, mark_id = .string
   data = .rxjson..jsondocument((readbinary(source)) as .string)
   if data.valid() = 0 then return failure(source, "expected diagram geometry JSON")
   root = data.root()
   nodes = .int[]
   edges = .int[]
+  boxes = .int[]
   if data.node_type(data.member(root, "nodes")) \== "array" | ,
      data.node_type(data.member(root, "edges")) \== "array" | member_value(data, root, "units") \== "pt" then
     return failure(source, "expected graph nodes and edges measured in points")
   call data.children(data.member(root, "nodes"), nodes)
   call data.children(data.member(root, "edges"), edges)
-  if edge_id \== "" then do
-    edge = find_mark(data, edges, edge_id)
-    if edge = 0 then return failure(source, "no drawn relationship " || edge_id)
+  call data.children(data.member(root, "anchored_boxes"), boxes)
+  if selector == "--mark" then do
+    mark = find_mark(data, nodes, mark_id)
+    if mark = 0 then mark = find_mark(data, boxes, mark_id)
+    if mark = 0 then return failure(source, "no drawn node or box " || mark_id)
+    say data.node_get(mark)
+    return 0
+  end
+  if selector == "--edge" then do
+    edge = find_mark(data, edges, mark_id)
+    if edge = 0 then return failure(source, "no drawn relationship " || mark_id)
     report = edge_report(data, nodes, edges, edge)
-    if report == "" then return failure(source, "incomplete geometry for relationship " || edge_id)
+    if report == "" then return failure(source, "incomplete geometry for relationship " || mark_id)
     say report
     return 0
   end
@@ -230,7 +271,7 @@ inspect_drawing: procedure = .int
     marks[i] = edge_report(data, nodes, edges, edges[i])
     if marks[i] == "" then return failure(source, "incomplete geometry for relationship " || member_value(data, edges[i], "id"))
   end
-  say '{"units":"pt","node_count":' || nodes[0] || ',"edge_count":' || edges[0] || ',"edges":' || jsonarray(marks) || '}'
+  say '{"units":"pt","node_count":' || nodes[0] || ',"box_count":' || boxes[0] || ',"edge_count":' || edges[0] || ',"edges":' || jsonarray(marks) || '}'
   return 0
 
 find_mark: procedure = .int

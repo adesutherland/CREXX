@@ -1,0 +1,42 @@
+model 2 library-booking
+use "booking-vocabulary.model"
+
+screen choose-slot label="Choose a slot" desc="Find an available time for a library study room."
+control slot-picker label="Time slot" desc="Select a time from the available slots."
+control review-button label="Review" desc="Review the selected time before confirming."
+contains choose-picker from=choose-slot to=slot-picker
+contains choose-review from=choose-slot to=review-button
+
+screen review-booking label="Review booking" desc="Check the selected time before reserving the room." detail="We check availability again when you confirm."
+control confirm-button label="Confirm booking" desc="Ask to reserve the selected slot."
+contains review-confirm from=review-booking to=confirm-button
+
+screen slot-unavailable label="Slot unavailable" desc="The selected time was taken while you reviewed it." detail="This time was taken. Choose another slot."
+control change-slot-button label="Choose another slot" desc="Return to the available times."
+contains unavailable-retry from=slot-unavailable to=change-slot-button
+
+screen confirmation label="Booking confirmed" desc="Show the reserved slot and booking reference."
+action validate-slot label="Check availability" desc="Recheck the selected slot when the reader confirms."
+action save-booking label="Save booking" desc="Reserve the selected slot and assign a booking reference."
+
+navigates open-review from=choose-slot to=review-booking label="Review"
+navigates submit-review from=review-booking to=validate-slot label="Confirm"
+navigates slot-free from=validate-slot to=save-booking label="Free"
+navigates slot-taken from=validate-slot to=slot-unavailable label="Taken"
+navigates choose-again from=slot-unavailable to=choose-slot label="Choose another"
+navigates show-confirmation from=save-booking to=confirmation label="Saved"
+depends-on save-needs-check from=save-booking to=validate-slot label="Requires"
+
+requirement req-available label="Reserve only a free slot"
+requirement req-recovery label="Offer another slot"
+criterion ac-check-slot label="Recheck before saving" desc="Confirming a free slot saves it. Confirming a taken slot leaves bookings unchanged."
+criterion ac-retry label="Return to slot selection" desc="After a conflict, choosing another slot reopens the available times."
+specifies check-criterion from=req-available to=ac-check-slot
+specifies retry-criterion from=req-recovery to=ac-retry
+satisfies enforce-check from=validate-slot to=ac-check-slot
+satisfies offer-retry from=change-slot-button to=ac-retry
+
+test-case test-slot-taken label="Taken slot is refused" desc="Make the selected slot unavailable between review and confirm. Expect a conflict and no new booking."
+test-case test-free-slot label="Free slot is saved" desc="Confirm while the selected slot is free. Expect the slot and its booking reference on the confirmation screen."
+verifies reject-taken from=test-slot-taken to=ac-check-slot
+verifies accept-free from=test-free-slot to=ac-check-slot

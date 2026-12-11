@@ -63,12 +63,35 @@ Python migration separately from what a recipient actually needs.
 | --- | --- |
 | 13.1 · AC41 · Integrated, Linux memory gate open | The merged Shop source passes drawing, inspection and export. The installed Linux consumers pass functionally. The original allocator diagnostic is absent. The strict Memcheck replay encounters [SAN-017](../../docs/SANITIZER-WORKLIST.md#san-017--vm-root-dispatch-reads-an-uninitialized-initializer-entry). RXVM owns the repair and the remaining SAN-016 gates. |
 | 13.2 · AC42 · Done on Apple Silicon | Run an RXForge-built entry point, Level L source and the native provider in the installed path. In a fresh Apple Silicon Codex session, discover the local skill, draw an existing Shop view, inspect a relationship and show a 640 px PNG. Repeat after moving the installation. Identify bundled helpers and the supported inspection scope. |
-| 13.3 · AC43 · Model vocabulary | Add screen, control, action, requirement, acceptance criterion and test case roles plus typed navigation, dependency, satisfaction and verification links. One fictional library-booking model serves all views. Preserve older inputs and source-located diagnostics. |
-| 13.4 · AC44 · Views | Deliver a screen flow, low-fidelity wireframe, requirement trace and coverage matrix. Keep initial, preferred and polished versions. A reader traces recovery, validation, implementation and missing verification at 640 px. |
-| 13.5 · AC45 · Graph questions | Give Codex deterministic change impact, reachability, dominance and trace coverage. Show scope, typed witness paths or counterexamples and incomplete evidence. Check good, broken and repaired models and independence from view placement. |
+| 13.3 · AC43 · Done | One fictional library-booking model serves all four views. Screen, control, action, requirement, criterion and test-case roles participate in typed navigation, dependency, satisfaction and verification links. Older inputs retain their meaning and invalid endpoints have source-located diagnostics. |
+| 13.4 · AC44 · Done | The screen flow, low-fidelity wireframe, requirement trace and coverage matrix each have initial, preferred and polished versions. An independent reader can trace recovery, validation, implementation and missing verification at 640 px. |
+| 13.5 · AC45 · Done | Codex can query change impact, reachability, dominance and direct coverage using author-defined relationship types. Results identify scope, typed witnesses, counterexamples and missing evidence. The booking and document-release examples include baseline, broken and repaired models. View selection and placement preserve the results. |
 | 13.6 · AC46 · Handoff | Qualify the exact signed, notarised macOS ARM64 package in an independent Apple Silicon environment with Codex. Include the starter, skill, minimum tested macOS version and quick start. Run the complete booking exercise before recipient handoff. |
 
-Steps 13.3 through 13.6 are pending.
+The next step is 13.6, the signed tester handoff.
+
+For AC42 use ordinary `rxlink` on the application, its diagram modules and
+the required `library`, `classlib` and `rxfnsl` inputs before forging the
+linked image. Keep source and TRACE information for alpha diagnostics.
+For AC43–AC45, diagram types and graph questions share the Level L model's
+stable IDs. Graph questions operate on named relationship types in the
+complete model, independent of view selection, labels and geometry. The
+caller selects traversal direction, starts, goals or a required intermediate
+node as appropriate. Return a reproducible model path or counterexample,
+state the assumptions and diagnose missing inputs. A declared verification
+link records coverage; a test execution has its own evidence. The operating
+guide and Codex skill must show how to choose a question, interpret its result
+and rerun it on a different domain.
+
+**Using the Booking and graph proof starters.** Open the bundled `Booking`
+folder in Codex and ask whether a room can be saved before availability has
+been checked. Have it try the alternative models and show the route it finds.
+In `Graph-proofs`, ask the same question about publishing a document before
+review. The model supplies the meaning of each relationship. The tool returns
+its scope, the outcome and the IDs and source locations behind each path.
+The [Booking guide](examples/booking/README.md) covers the four diagram
+types and their shared vocabulary. The [graph proof guide](examples/graph-proofs/README.md)
+explains the queries, evidence and examples in both domains.
 
 **Using the forged Shop tool.** Open the bundled `Shop` folder in Codex
 and ask it to draw Checkout, trace an order to Kafka and inspect the price

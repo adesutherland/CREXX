@@ -1,0 +1,28 @@
+diagram 2 screen-flow
+view booking-flow label="Booking screen flow" audience="Library service designers" purpose="Distinguish the availability decision, saving and recovery" question="Where does a taken slot send the reader, and which route returns to slot selection?"
+use "../booking.model"
+layout reading style=rounded
+show choose-slot width=142
+show review-booking width=148
+show validate-slot width=148 style=accent
+show save-booking width=152 style=muted
+show slot-unavailable width=142 style=warning
+show confirmation width=152
+show open-review from-port=east to-port=west
+show submit-review from-port=south to-port=north
+show slot-free from-port=east to-port=west
+show slot-taken from-port=west to-port=east
+show choose-again from-port=north to-port=south
+show show-confirmation from-port=south to-port=north
+pin choose-slot x=0 y=0
+pin review-booking x=222 y=0
+pin validate-slot x=222 y=104
+pin save-booking x=442 y=104
+pin slot-unavailable x=0 y=104
+pin confirmation x=442 y=208
+port recovery-target node=choose-slot name=south side=south
+port review-submit node=review-booking name=south side=south
+port validation-entry node=validate-slot name=north side=north
+port save-finish node=save-booking name=south side=south
+port recovery-start node=slot-unavailable name=north side=north
+port confirmation-entry node=confirmation name=north side=north

@@ -1,0 +1,27 @@
+diagram 2 requirement-trace
+view booking-trace label="Booking requirement trace" audience="Booking maintainers" purpose="Identify the criterion and implementing action or control for each requirement" question="Which action enforces availability, and which control implements the recovery requirement?"
+use "../booking.model"
+show req-available width=216 style=muted
+show ac-check-slot width=216 style=accent
+show validate-slot width=216
+show req-recovery width=216 style=muted
+show ac-retry width=216 style=accent
+show change-slot-button width=216
+show check-criterion label="Specifies" from-port=south to-port=north
+show retry-criterion label="Specifies" from-port=south to-port=north
+show enforce-check label="Satisfies" from-port=north to-port=south
+show offer-retry label="Satisfies" from-port=north to-port=south
+pin req-available x=0 y=0
+pin ac-check-slot x=0 y=105
+pin validate-slot x=0 y=210
+pin req-recovery x=261 y=0
+pin ac-retry x=261 y=105
+pin change-slot-button x=261 y=210
+port requirement-check node=req-available name=south side=south
+port criterion-check-in node=ac-check-slot name=north side=north
+port criterion-check-out node=ac-check-slot name=south side=south
+port check-implementation node=validate-slot name=north side=north
+port requirement-retry node=req-recovery name=south side=south
+port criterion-retry-in node=ac-retry name=north side=north
+port criterion-retry-out node=ac-retry name=south side=south
+port retry-implementation node=change-slot-button name=north side=north

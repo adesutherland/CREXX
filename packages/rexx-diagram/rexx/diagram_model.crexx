@@ -37,6 +37,9 @@ shared_model: class
   _type_name = .string[]
   _type_structure = .string[]
   _type_direction = .string[]
+  _type_prefix = .string[]
+  _type_from = .string[]
+  _type_to = .string[]
   _type_row = .diagram_v2_syntax..source_declaration[]
   _ids = .data..StringTreeMap
   _origins = .data..StringTreeMap
@@ -91,6 +94,7 @@ shared_model: class
     source = _docs[1]
     _kind = source.kind()
     if _kind == "model" then _view = source.name()
+    call resolve_type_endpoints()
     call resolve_facts()
     call resolve_containment()
     if _kind \== "model" then call resolve_view()
@@ -228,12 +232,58 @@ shared_model: class
       _type_name[slot] = id
       _type_structure[slot] = structure
       _type_direction[slot] = direction_for(row)
+      _type_prefix[slot] = prefix
       _type_row[slot] = row
       call _type_origins.put(key, slot as .string)
       call _type_order.put(id, slot as .string)
     end
     call _type_ids.put(id, slot as .string)
     return
+
+  /** Resolve accepted endpoint types in the declaration's import scope.
+   * Type identity follows the same canonical IDs as facts and aliases. */
+  resolve_type_endpoints: method
+    type = .int
+    do type = 1 to _type_name[0]
+      _type_from[type] = resolve_type_list(type, "from-types")
+      _type_to[type] = resolve_type_list(type, "to-types")
+    end
+    return
+
+  resolve_type_list: method = .string
+    arg type = .int, field = .string
+    row = _type_row[type]
+    if \row.has(field) then return ""
+    if _type_structure[type] == "node" then do
+      call issue("D10_ENDPOINT_TYPE_CONTEXT", row, field, "relationship or containment type", ,
+        "Declare the endpoint types on the link type", "A node type has no endpoints")
+      return ""
+    end
+    names = row.field(field)
+    if words(names) = 0 then do
+      call issue("D10_EMPTY_ENDPOINT_TYPES", row, field, "at least one node type", ,
+        "Supply a node type or omit the field", "The endpoint type list is empty")
+      return ""
+    end
+    accepted = ""
+    do i = 1 to words(names)
+      name = word(names, i)
+      slot = index_of(_type_ids.get(_type_prefix[type] || name))
+      if slot > 0 then do
+        if _type_structure[slot] == "node" then do
+          accepted = strip(accepted _type_name[slot])
+          iterate
+        end
+      end
+      else if diagram_v2_schema..builtin_structure(name) == "node" then do
+        accepted = strip(accepted name)
+        iterate
+      end
+      call issue("D10_UNKNOWN_ENDPOINT_TYPE", row, field, "built-in or declared node types", ,
+        "Choose a node type in scope of this type declaration", "Unknown or ineligible endpoint type " || name)
+      return ""
+    end
+    return accepted
 
   add_fact: method
     arg row = .diagram_v2_syntax..source_declaration, prefix = .string, inline = .int
@@ -318,6 +368,12 @@ shared_model: class
       sender = _from[slot]
       receiver = _to[slot]
       if sender = 0 | receiver = 0 then iterate
+      type = _type[slot]
+      if type > 0 then do
+        from_ok = check_endpoint_type(row, "from", sender, type, _type_from[type])
+        to_ok = check_endpoint_type(row, "to", receiver, type, _type_to[type])
+        if \from_ok | \to_ok then iterate
+      end
       _next_out[slot] = _first_out[sender]
       _first_out[sender] = slot
       _next_in[slot] = _first_in[receiver]
@@ -384,6 +440,18 @@ shared_model: class
     end
     call issue("D10_UNKNOWN_ENDPOINT", row, field, "declared node ID", "Declare or correct node " || target, ,
       "Endpoint " || target || " does not identify a node")
+    return 0
+
+  check_endpoint_type: method = .int
+    arg row = .diagram_v2_syntax..source_declaration, field = .string, node = .int, ,
+      type = .int, accepted = .string
+    if accepted == "" then return 1
+    actual = type_for(node)
+    if listed(actual, accepted) then return 1
+    related = row_span(_type_row[type], field || "-types")
+    call issue("D10_ENDPOINT_TYPE", row, field, accepted, ,
+      "Use a node of an accepted type for " || field, ,
+      row.keyword() || " " || field || " endpoint " || _id[node] || " has type " || actual, related)
     return 0
 
   structure_for: method = .string
@@ -643,7 +711,7 @@ shared_model: class
 
   check_mapping: method
     arg type = .string, row = .diagram_v2_syntax..source_declaration
-    if _kind == "graph" then return
+    if _kind == "graph" | diagram_v2_schema..booking_view(_kind) then return
     if _mapping.containsKey(type) then return
     if diagram_v2_schema..notation_accepts(_kind, type) then return
     call issue("D10_NOTATION_MAPPING", row, "", "type mapped for " || _kind, ,
@@ -860,9 +928,12 @@ shared_model: class
       do i = 1 to ordered_types[0]
         type = ordered_types[i]
         row = _type_row[type]
-        types[types[0] + 1] = '{"id":' || jq(_type_name[type]) || ',"meta":' || jq(_type_structure[type]) || ,
+        item = '{"id":' || jq(_type_name[type]) || ',"meta":' || jq(_type_structure[type]) || ,
           ',"direction":' || jq(_type_direction[type]) || ',"desc":' || jq(row.field("desc")) || ,
-          ',"detail":' || jq(row.field("detail")) || ',"source":' || row_span(row, "") || '}'
+          ',"detail":' || jq(row.field("detail")) || ',"source":' || row_span(row, "")
+        if _type_from[type] \== "" then item = item || ',"from_types":' || type_list_json(_type_from[type])
+        if _type_to[type] \== "" then item = item || ',"to_types":' || type_list_json(_type_to[type])
+        types[types[0] + 1] = item || "}"
       end
     end
     intent = "[]"
@@ -1436,6 +1507,14 @@ jarray: procedure = .string
     result = result || values[i]
   end
   return result || "]"
+
+type_list_json: procedure = .string
+  arg names = .string
+  quoted = .string[]
+  do i = 1 to words(names)
+    quoted[i] = jq(word(names, i))
+  end
+  return jarray(quoted)
 
 absolute_path: procedure = .string
   arg path = .string
