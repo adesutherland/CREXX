@@ -3211,7 +3211,7 @@ The core `rxfnsl.rxbin` image supplies parsing, trees, `llir` and
 | Index IR control, loops or liveness | `llirgraph` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Describe effects and request checked proofs | `llireffects` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Inline resolved procedural IR calls (including exposed caller slots) | `llirinline` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
-| Inspect RXAS instructions, assign registers or seal/splice RXI1 capsules | `llrxascatalog`, `llrxas`, `llrxi1capsule`, `llrxi1splice` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
+| Inspect RXAS, assign registers, read/write RXBIN 008 or seal/splice RXI1 capsules | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxi1capsule`, `llrxi1splice` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
 | Run admitted IR with host-defined operations | `llirexecute` | `rxfnsl-execute.rxbin` | `rxfnsl_execute` |
 
 Analysis depends on core; execution depends on core and analysis. The RXAS

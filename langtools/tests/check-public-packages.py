@@ -15,6 +15,22 @@ import tempfile
 
 
 GUIDE = Path(__file__).resolve().parents[1] / 'doc/rxas-design.md'
+RECODE = '''options levelb
+import rxfnsb
+import llrxbin
+
+main: procedure = .int
+  img = .llrxbin..image()
+  raw = .binary
+  if \\img.decode(readbinary('public-target-linked.rxbin')) then do
+    say img.error()
+    return 1
+  end
+  raw = img.encode(0)
+  if <blen>(raw) = 0 then do; say img.error(); return 1; end
+  if writebinary('public-target-recoded.rxbin',raw) <> <blen>(raw) then return 1
+  return 0
+'''
 CORE = '''options levelb
 import llir
 
@@ -369,6 +385,17 @@ def main():
         assert {path.name for path in runtime.iterdir()} == {
             vm.name, *dll_names, 'public-target.rxas', 'public-target.rxbin',
             'public-target-linked.rxbin'}, 'exact compiler/SDK-free target root'
+
+        client = compile_source('recode-client', RECODE, rxas)
+        recoder = assemble_link(client, sorted(rxas.glob('*.rxbin')))
+        isolated = runtime / 'recode-client.rxbin'
+        shutil.copy2(recoder, isolated)
+        recoded = runtime / 'public-target-recoded.rxbin'
+        run([vm, '--no-autoload', isolated], cwd=runtime)
+        isolated.unlink()
+        replay = run([vm, '--no-autoload', recoded], cwd=runtime)
+        assert replay.stdout == actual.stdout, ('RXBIN 008 consumer round trip', replay.stdout)
+        recoded.unlink()
 
         # Representative rxfnsl-analysis + rxfnsl-execute llirinline consumer:
         # aliased arg expose caller slots (step(x, x): a += 10; b *= 2; return a + b -> 52, x = 26).

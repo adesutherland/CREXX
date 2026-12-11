@@ -272,7 +272,7 @@ targets merely because they ship with the SDK.
 |---|---|---|
 | `rxfnsl.rxbin` / `rxfnsl` | Core source, AST, IR and transformations | `library.rxbin` |
 | `rxfnsl-analysis.rxbin` / `rxfnsl_analysis` | `llirgraph`, `llireffects`, `llirinline` | Core and `library.rxbin` |
-| `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxi1capsule`, `llrxi1splice` | `library.rxbin` |
+| `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxi1capsule`, `llrxi1splice` | `library.rxbin` |
 | `rxfnsl-execute.rxbin` / `rxfnsl_execute` | `llirexecute` | Core, analysis and `library.rxbin` |
 
 The [RXAS guide](doc/rxas-design.md#construct-one-function) supplies a complete

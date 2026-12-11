@@ -6,7 +6,8 @@ instructions or seal and splice cross-module `RXI1` inline capsules. It supplies
 target records, whole-register assignment and RXAS rendering, `llrxi1capsule`
 for `O(I)` six-duty `RXI1` capsule production, and `llrxi1splice` for `O(1)`
 capsule registry gating, single-pass batch call-site splicing and four-step
-linear post-inline cleanup. A compiler, assembler, linker, code generator or
+linear post-inline cleanup. `llrxbin` reads and writes multi-module RXBIN 008 images,
+including compressed sections, typed pool references and semantic graph indexes. A compiler, assembler, linker, code generator or
 another tooling program can use it independently of the research Classic compiler.
 
 The general IR, graph analysis and semantic proof services have their own
@@ -34,7 +35,21 @@ cmake --build cmake-build-debug --target rxfnsl_rxas
 The result is `cmake-build-debug/bin/rxfnsl-rxas.rxbin`. A Level B consumer
 imports `llrxas` for record selection and register assignment, `llrxascatalog`
 for instruction queries, and `llrxi1capsule` / `llrxi1splice` for `RXI1`
-capsule production and call-site splicing. Its runtime link includes
+capsule production and call-site splicing. For binary I/O, construct
+`.llrxbin..image()`, pass the input bytes to `decode(bytes)`, and check its
+return value. On failure, `error()` gives the diagnosis. On success,
+`encode(0)` writes uncompressed sections and `encode(1)` uses LZSS where it
+reduces section size. `moduledata()`, `pooldata()` and `graphdata()` expose
+the decoded structures. Use `compose(modules,pools,graph,compress)` to
+serialize edited snapshots or freshly built components. It checks module
+heads and instruction operands against the supplied pools and graph.
+Module and record IDs are zero-based. A tag-16 inline record can reference
+a string (kind 0) or a binary payload (kind 1), including NUL and high bytes.
+STEP08 in the [toolchain plan](../../research/level-l/toolchain/PLAN.md)
+tracks native bootstrap support for binary inline payloads. The codec checks
+graph table bounds, references and index rows. Language-level graph policy
+remains with the graph's producer and native loader.
+The package's runtime link includes
 `rxfnsl-rxas.rxbin` and `library.rxbin`. The package does not require a source
 compiler or the general analysis package at runtime.
 It is separate from the core `rxfnsl.rxbin` image and grammar bootstrap. Normal

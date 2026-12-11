@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Extract the owning native metadata once at build time, never in a request.
-set_property(GLOBAL PROPERTY RXFNSL_RXAS_SELECTORS "llrxascatalog;llrxas;llrxi1capsule;llrxi1splice")
+set_property(GLOBAL PROPERTY RXFNSL_RXAS_SELECTORS "llrxascatalog;llrxas;llrxbin;llrxi1capsule;llrxi1splice")
 add_executable(llrxascataloggen EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tools/generate-rxas-catalog.c"
   "${CMAKE_SOURCE_DIR}/binutils/include/opdata.c"
@@ -49,20 +49,24 @@ if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)
 endif()
 set(_bins)
-foreach(_module llrxascatalog llrxas llrxi1capsule llrxi1splice)
+foreach(_module llrxascatalog llrxas llrxbin llrxi1capsule llrxi1splice)
   set(_source "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx")
   set(_deps)
+  set(_include "${_imports};${CMAKE_CURRENT_BINARY_DIR}")
   if(_module STREQUAL "llrxascatalog")
     set(_source "${_catalog}")
   else()
     list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxascatalog.rxbin")
-    if(_module STREQUAL "llrxi1splice")
+    if(_module STREQUAL "llrxbin")
+      # The codec uses VM byte primitives and the generated catalogue.
+      set(_include "${CMAKE_CURRENT_BINARY_DIR}")
+    elseif(_module STREQUAL "llrxi1splice")
       list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxi1capsule.rxbin")
     endif()
   endif()
   crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
     COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
-      -i "${_imports};${CMAKE_CURRENT_BINARY_DIR}" -o "${_module}" "${_source}"
+      -i "${_include}" -o "${_module}" "${_source}"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${_module}"
     DEPENDS rxc rxas rxfnsl_rxas_imports ${_import_files} ${_deps} "${_source}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
@@ -74,7 +78,7 @@ set(_link_image "${_link_root}/rxfnsl-rxas.rxbin")
 set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
 set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-rxas.rxbin.tmp")
 file(GENERATE OUTPUT "${_control}" CONTENT
-  "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxascatalog.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxas.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxi1capsule.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxi1splice.rxbin\nINCLUDE llrxascatalog\nINCLUDE llrxas\nINCLUDE llrxi1capsule\nINCLUDE llrxi1splice\nPRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-rxas\n")
+  "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxascatalog.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxas.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxbin.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxi1capsule.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxi1splice.rxbin\nINCLUDE llrxascatalog\nINCLUDE llrxas\nINCLUDE llrxbin\nINCLUDE llrxi1capsule\nINCLUDE llrxi1splice\nPRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-rxas\n")
 crexx_add_fixture_command(OUTPUT "${_link_image}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_link_root}"
   COMMAND $<TARGET_FILE:rxlink> -c "${_control}"
