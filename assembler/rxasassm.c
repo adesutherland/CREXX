@@ -3083,14 +3083,27 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         rxaserat(context, option, "Expecting .autoload, .inline, .provider[.required|.optional] or .task1/.task2/.task3 metadata option");
         return;
     }
-    if (!payload || payload->token_type != STRING) {
-        rxaserat(context, payload ? payload : option, "Inline metadata requires a string payload");
+    if (!payload || (payload->token_type != STRING && payload->token_type != HEX)) {
+        rxaserat(context, payload ? payload : option, "Inline metadata requires a string or RXI1 hex payload");
         return;
+    }
+    if (payload->token_type == HEX) {
+        const char *hex_text = (const char *)payload->token_value.string;
+        size_t hex_len = hex_text ? strlen(hex_text) : 0u;
+        if (hex_len < 10u || (hex_len & 1u) != 0u ||
+            strncmp(hex_text + 2, "52584931", 8u) != 0) {
+            rxaserat(context, payload, "Binary inline metadata requires an RXI1 hex payload");
+            return;
+        }
     }
 
     entry = add_meta_entry(context, sizeof(meta_inline_constant), META_INLINE);
     s_sym = add_string_to_pool(context, symbol, (char*)symbol->token_value.string);
-    s_payload = add_string_to_pool(context, payload, (char*)payload->token_value.string);
+    if (payload->token_type == HEX) {
+        s_payload = add_binary_to_pool(context, (char*)payload->token_value.string);
+    } else {
+        s_payload = add_string_to_pool(context, payload, (char*)payload->token_value.string);
+    }
 
     mentry = (meta_inline_constant*)(context->binary.const_pool + entry);
     mentry->symbol = s_sym;

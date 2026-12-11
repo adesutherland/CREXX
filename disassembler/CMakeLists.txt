@@ -121,6 +121,21 @@ set_tests_properties(rxdas_inline_quote_roundtrip PROPERTIES
         LABELS "disassembler;inline;roundtrip" TIMEOUT 90)
 crexx_register_test_prep_targets(TESTS rxdas_inline_quote_roundtrip
         TARGETS rxas rxdas rxbvm)
+add_test(NAME rxdas_binary_inline_roundtrip
+        COMMAND ${CMAKE_COMMAND}
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXDAS=$<TARGET_FILE:rxdas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXBVM=$<TARGET_FILE:rxbvm>
+            -DRXTVM=$<$<TARGET_EXISTS:rxtvm>:$<TARGET_FILE:rxtvm>>
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/binary-inline-work
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_binary_inline_roundtrip.cmake)
+set_tests_properties(rxdas_binary_inline_roundtrip PROPERTIES
+        PASS_REGULAR_EXPRESSION "BINARY_INLINE_ROUNDTRIP[|]failures=0"
+        LABELS "disassembler;inline;roundtrip;smoke" TIMEOUT 90)
+crexx_register_test_prep_targets(TESTS rxdas_binary_inline_roundtrip
+        TARGETS rxas rxdas rxlink rxc rxbvm)
 
 add_executable(mutate_graph_rxbin tests/mutate_graph_rxbin.c)
 set_target_properties(mutate_graph_rxbin PROPERTIES

@@ -254,12 +254,28 @@ static char *get_const_string_alloc(bin_space *pgm, size_t ix) {
     return out;
 }
 
+static char *get_const_inline_payload_alloc(bin_space *pgm, size_t ix) {
+    string_constant *sentry;
+    char *out;
+    size_t encoded_len;
+
+    sentry = (string_constant *)(pgm->const_pool + ix);
+    if (sentry->base.type == BINARY_CONST) {
+        encoded_len = encode_binary_to_hex(NULL, 0, sentry->string, sentry->string_len);
+        out = malloc(encoded_len + 1u);
+        if (!out) return NULL;
+        encode_binary_to_hex(out, encoded_len + 1u, sentry->string, sentry->string_len);
+        return out;
+    }
+    return get_const_string_alloc(pgm, ix);
+}
+
 static void output_meta_inline_line(FILE *stream, bin_space *pgm, meta_inline_constant *mentry, const char *indent) {
     char *symbol;
     char *payload;
 
     symbol = get_const_string_alloc(pgm, mentry->symbol);
-    payload = get_const_string_alloc(pgm, mentry->payload);
+    payload = get_const_inline_payload_alloc(pgm, mentry->payload);
     if (symbol && payload) {
         fprintf(stream, "%s.meta %s=\".inline\" %s\n", indent ? indent : "", symbol, payload);
     }
@@ -1926,7 +1942,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                 {
                     meta_inline_constant *mentry = (meta_inline_constant *)entry;
                     char *symbol = get_const_string_alloc(pgm, mentry->symbol);
-                    char *payload = get_const_string_alloc(pgm, mentry->payload);
+                    char *payload = get_const_inline_payload_alloc(pgm, mentry->payload);
                     fprintf(stream, "* 0x%.6zx META-INLINE @0x%.6zx", i, mentry->base.address);
                     if (symbol && payload) fprintf(stream, " %s %s\n", symbol, payload);
                     else fprintf(stream, "\n");

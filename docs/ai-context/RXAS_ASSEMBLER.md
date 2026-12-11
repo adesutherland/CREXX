@@ -328,20 +328,26 @@ inlining. Callable signatures remain in `META_FUNC`. Its separate
 
 ```rxas
 .meta "fully.qualified.callable"=".inline" "I6;c,1,..."
+.meta "fully.qualified.callable"=".inline" 0x52584931...
 ```
 
-The `I6`/`I7` payloads are the compiler-owned inline transport described in
-`compiler/docs/inlining_design.md`. `rxas` stores each as `META_INLINE`, and
-`rxdas` must emit it back to the same logical `.meta ... ".inline" "I6;..."`
-or `"I7;..."` spelling so source, RXAS, and binary import paths do not drift. Linked final
-images normally strip `META_INLINE`; library artifacts preserve it for
-downstream `rxc` optimisation. The leading `c` record is a versioned callable
+The `I6`/`I7` string payloads are the transitional C compiler-owned inline transport
+described in `compiler/docs/inlining_design.md`, while hex `0x52584931...`
+(`BINARY_CONST` starting with the 4-byte `'RXI1'` magic) carries Release 1 binary
+`RXI1` capsules sealed by optimising `rxas` without UTF-8 string restrictions.
+`rxas` stores either payload in `META_INLINE`, and `rxdas` emits string payloads
+back as `"I6;..."` and binary payloads back as `0x52584931...`. Linked final
+images normally strip `META_INLINE` (`rxlink -i` / `PRESERVE INLINE` preserves it).
+Transitional C `rxc` inspects only `STRING_CONST` `META_INLINE` payloads (`I6`/`I7`)
+and ignores `BINARY_CONST` `RXI1` capsules when importing `.rxbin` modules, while
+`METALOADDATA` reflection exposes `BINARY_CONST` payloads through the `.binary`
+facet of `.meta_inline` child `2`. For `I6`/`I7`, the leading `c` record is a versioned callable
 proof summary; `rxc` reconstructs its facts from the transported body and
 requires exact agreement before enabling imported inlining.
 The importing C compiler checks consistency between its annotated IR and the
 declaration. Agreement with the executable body is outside that check. The
-native assembler preserves the opaque string, and the current C RXBIN reader
-requires `STRING_CONST` references for both symbol and payload. Handwritten
+C and pure-Rexx (`llrxbin`) RXBIN 008 readers accept `STRING_CONST` for `symbol`
+and either `STRING_CONST` or `BINARY_CONST` for `payload`. Handwritten
 assembly and other producers can omit this optional extension.
 The [boundary audit](../planning/release-1/optimization-boundary-audit-2026-09-18.md)
 retains a template/body disagreement probe and the published entry-alias

@@ -861,7 +861,16 @@ RXVM_HANDLER(METALOADDATA_REG_REG_REG, VM_ADVANCE(3);
                             x = (rxinteger) ((meta_inline_constant *) (pool + i))->symbol;
                             set_const_string(op1R->attributes[j]->attributes[0], (string_constant *) (pool + x));
                             x = (rxinteger) ((meta_inline_constant *) (pool + i))->payload;
-                            set_const_string(op1R->attributes[j]->attributes[1], (string_constant *) (pool + x));
+                            if (((chameleon_constant *) (pool + x))->type == BINARY_CONST) {
+                                string_constant *bin_entry = (string_constant *) (pool + x);
+                                if (set_binary(op1R->attributes[j]->attributes[1],
+                                               bin_entry->string, bin_entry->string_len) != 0) {
+                                    SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Out of memory");
+                                    DISPATCH;
+                                }
+                            } else {
+                                set_const_string(op1R->attributes[j]->attributes[1], (string_constant *) (pool + x));
+                            }
                             break;
                         case META_TASK_TARGET:
                             /* Compiler/linker relocation metadata is consumed

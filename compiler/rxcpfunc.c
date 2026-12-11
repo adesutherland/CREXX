@@ -2131,7 +2131,9 @@ static char *get_inline_payload_for_symbol(void *constant, int meta_head, const 
             mentry = (meta_inline_constant *) entry;
             inline_symbol = get_const_string(constant, mentry->symbol);
             if (inline_symbol) {
-                if (strcmp(inline_symbol, symbol) == 0) {
+                if (strcmp(inline_symbol, symbol) == 0 &&
+                    mentry->payload != (size_t)-1 &&
+                    ((chameleon_constant *)((unsigned char *)constant + mentry->payload))->type == STRING_CONST) {
                     free(inline_symbol);
                     payload = get_const_string(constant, mentry->payload);
                     return payload;

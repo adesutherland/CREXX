@@ -1444,6 +1444,7 @@ typedef enum rxbin008_ref_kind {
     RXBIN008_REF_ANY,
     RXBIN008_REF_STRING,
     RXBIN008_REF_BINARY,
+    RXBIN008_REF_STRING_OR_BINARY,
     RXBIN008_REF_VALUE,
     RXBIN008_REF_PROCEDURE,
     RXBIN008_REF_EXPOSE,
@@ -1691,6 +1692,8 @@ static int rxbin008_record_matches_ref_kind(const rxbin008_record_view *record,
             return type == STRING_CONST;
         case RXBIN008_REF_BINARY:
             return type == BINARY_CONST;
+        case RXBIN008_REF_STRING_OR_BINARY:
+            return type == STRING_CONST || type == BINARY_CONST;
         case RXBIN008_REF_VALUE:
             return type == STRING_CONST || type == BINARY_CONST ||
                    type == DECIMAL_CONST || type == FLOAT_CONST;
@@ -1988,7 +1991,7 @@ static int rxbin008_fill_record(rxbin008_pool_read *pool, uint32_t id) {
             meta_inline_constant *entry = (meta_inline_constant *)base;
             return rxbin008_reader_ref_kind(&reader, pool, RXBIN008_REF_STRING, 0,
                                             &entry->symbol) &&
-                   rxbin008_reader_ref_kind(&reader, pool, RXBIN008_REF_STRING, 0,
+                   rxbin008_reader_ref_kind(&reader, pool, RXBIN008_REF_STRING_OR_BINARY, 0,
                                             &entry->payload) &&
                    rxbin008_payload_done(&reader);
         }
