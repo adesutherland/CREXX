@@ -1,0 +1,5 @@
+* A user-band update preserves the earlier library-band update.
+setflags r0,0
+setflags r0,65536
+setflags r0,16777216
+ret

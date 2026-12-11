@@ -1,165 +1,125 @@
 # RXAS SMT oracle
 
-`rxas_smt.rexx` is an independent Level B diagnostic program. It emits an
-SMT-LIB2 `QF_UFBV` script to stdout and invokes an external `z3` or `cvc5`
-through `ADDRESS CREXX "run :launch[]"`. It has no Python runtime dependency.
-The solver must already be on `PATH`; `--solver z3|cvc5` selects one, otherwise
-Z3 is tried before cvc5. Each solver process retains its ten-second solver
-limit. The public launcher additionally encloses the complete CLI, including
-all safety, equality, model and concrete-value requests, in a 14-second child
-budget, reserving one second for launch/report/cleanup within the hard
-15-second whole-invocation cap. Timeout returns `UNKNOWN` (exit 2); there is no
-proof from an incomplete request.
+`rxas_smt.rexx` compares two handwritten RXAS fragments in the same procedure.
+It emits SMT-LIB2 and invokes Z3 or cvc5 through `ADDRESS CREXX`. The standalone
+Level B program imports only `rxfnsb`.
 
 ```text
-rxas_smt --before before.rxas --after after.rxas [--live-out r0,r1] [--solver z3|cvc5] [--smt2 FILE]
+rxas_smt --before before.rxas --after after.rxas --live-out r0.int,r1.flags --solver z3
 ```
-
-Use the repository's ordinary Level B compile/assemble/link launcher. The only
-import is `rxfnsb`. The oracle does not run an optimizer or change its behavior.
-`--smt2 FILE` additionally writes both queries to a chosen artifact before
-solver execution. It exclusively creates a sibling temporary file, checks
-flush/error/close, then renames it into place. Refused parsing leaves an existing
-artifact unchanged; failed publication removes the owned temporary file and
-returns `UNKNOWN`. Solver I/O stays in memory and creates no temporary files.
-Verdicts are SMT comments, so captured stdout remains an executable SMT2 script:
 
 | Exit | Verdict | Meaning |
 | --- | --- | --- |
-| 0 | `PROVED EQUIVALENT` | Safety and equivalence queries are both `unsat` within the admission contract below. |
-| 1 | `COUNTEREXAMPLE` | A scalar-only miter is `sat`, with concrete 64-bit input register values. |
-| 2 | `UNKNOWN` | Unsupported/invalid fragment, possible signal or undefined behavior, abstract opaque difference, missing/failed/timed-out solver, or unusable model. |
+| 0 | `PROVED EQUIVALENT` | Every admitted entry state is safe from the unmodelled hazards below and both fragments have the same observed outcomes. |
+| 1 | `COUNTEREXAMPLE` | The verifier found a concrete input that distinguishes the outcomes. |
+| 2 | `UNKNOWN` | The verifier refused the fragment, found a possible unmodelled hazard, could only distinguish abstract states, or could not obtain a decisive solver result. |
 
-The default observations are the union of referenced local integer registers;
-`--live-out` supplies an explicit nonempty projection. Unobserved scalar writes
-may differ. Explicit return and normal boundary fallthrough are also observed
-as separate guarded exit predicates. For an equivalence `sat`, the oracle explicitly requests `(get-model)` and
-requires a complete model response. Scalar cases then separately request
-`(get-value ...)` for concrete extraction. The diagnostic model is printed as
-SMT comments; each request solves the same miter independently. A counterexample
-lists every declared input as an exact SMT bit
-pattern (`#x...`, `#b...`, or `(_ bvN 64)`), including old destination values.
-These are concrete signed-64 representations; they can be used to initialize a
-separate handwritten RXAS replay. `sat` from an uninterpreted opaque abstraction
-is **not** labelled a concrete counterexample.
+A bare `rN` selects its integer component, as in earlier versions.
+`rN.int`, `rN.flags`, `rN.float` and `rN.string` select an integer, the
+32-bit status word, the exact binary64 bits and the string respectively. Omit
+`--live-out` to select the integer components of the referenced registers.
+A proof always distinguishes an explicit operand-free `ret`, fallthrough and
+a named terminal exit. Active bindings matter because a later write through
+one register can change the value seen through another.
 
-## Admission contract
+The solver must be on `PATH`. Without `--solver`, the oracle tries Z3 then
+cvc5. Each solver process has ten seconds. The public launcher gives the
+whole CLI fourteen seconds inside a fifteen-second invocation budget.
+`--smt2 FILE` saves the safety and equivalence queries for replay. The CLI
+separately asks for concrete inputs when the equivalence query finds a
+difference. A parse refusal preserves an existing file.
 
-Inputs are instruction fragments from the same ambient procedure, with matching
-register storage and external bindings. They are not complete modules. Remove
-procedure headers, directives and metadata only when a separate review has
-established the fragment boundary. This oracle does not validate those removed
-parts or prove their irrelevance.
+## Entry and instruction contracts
 
-At entry, every scalar register read has a valid 64-bit integer component. Local
-registers name distinct storage, without reference aliases, native owners or
-retirement duties. The scalar proof observes the integer projection. Direct
-component writes preserve hidden state, while LOAD and REG_RETURN_INT-based setters can
-have reference/native retirement effects outside that projection. The entry
-exclusions keep those duties absent during a scalar-only fragment; opaque
-suffixes retain the distinct setter effects through semantic State. The result
-therefore proves the specified integer projection, **not whole VALUE
-equivalence**, status-bit equality, alias safety, or destination retirement. In particular, register `load`, `swap`, `endlife`,
-reference operations, flags, numeric settings, signals, TRACE and frame operations
-are refused. Valid storage/register bounds belong to the caller's boundary
-review; register IDs remain sparse and do not determine array allocation size.
+Supply instruction bodies with matching local storage and external bindings.
+Locals initially have distinct base cells. The caller establishes register
+bounds, valid UTF-8 string components on a UTF-8 VM, sufficient memory, and
+the absence of external aliases, native owners, reference descriptors and
+observable retirement. The boundary excludes local signal handlers,
+asynchronous observations, executable
+TRACE/debug hooks and physical layout or instruction counting. Remove directives,
+metadata and procedure headers only after checking their duties separately.
 
-No asynchronous handler, local branch handler, executable TRACE/debug hook,
-physical-layout/PC observation, instruction-accounting observation or externally
-timed interruption may observe the fragment. A plain operand-free `ret` ends a
-path at the boundary with an explicit return exit, distinguished from normal
-fallthrough. This does not model returning a VALUE or destroying a frame.
-Same-line labels, loops/backedges, multiple procedures and unknown instructions
-are refused. Labels must occupy their own line. Nested block comments and
-RXAS `*` line comments are accepted; `//` is not RXAS comment syntax. Decimal
-integer literals are checked lexically against the signed 64-bit range before SMT emission.
+String literals use double quotes and unescaped Unicode scalar values through
+U+2FFFF, the SMT string alphabet. Float literals accept a signed or unsigned
+decimal significand with a point and up to 32 digits. Other literal forms
+return `UNKNOWN`. Entry float components may have any binary64 bit pattern.
 
-Supported scalar instructions are:
+| Operation | Admitted observation |
+| --- | --- |
+| Integer operations | Integer-literal `load`, `icopy`, `inc`, `dec`, `inot`, `itob`, `btoi`, arithmetic, bitwise operations, shifts, integer comparisons and Boolean operations. The formulas distinguish signed and unsigned operations and preserve zero/nonzero branch behaviour. |
+| Status | `setflags rN,mask` follows `rxflags_public_write`. Each requested nonempty compiler-ABI, language, library or user band replaces that band. An empty band retains its old bits when another public band is requested. With no public bits requested, only VM-private and language bits survive. `brflags` tests whether any selected readable bit is set. |
+| Strings and floats | `scopy` copies a string, `concat` joins its operands directly, and `sconcat` inserts one ASCII space. In the UTF-8 profile `strlen` counts code points. Float transport observes bit patterns, including signed zero. |
+| Bindings and attributes | `link dst,src` selects the source's current cell. `unlink dst` restores the destination's base cell. `getattrs dst,obj` reads the logical child count. `attrlink dst,obj,index` binds the destination to a child. `attrgeti/f/s dst,index,obj` reads the indicated component into the destination. |
+| Whole value | `copy` transfers the source value, including its status and logical attributes. `null` resets the integer, float, string and child count. The UTF-8 VM marks the empty string with its four normalization certificates. |
+| Control | Forward `br`, `brt`, `brf`, `igtbr`, `iltbr`, `brflags`, `nop` and operand-free `ret`. Labels occupy their own line. Nested block comments and RXAS `*` comments are accepted. |
 
-- Integer-literal `load`, register `icopy`, `inc`, `dec`, `inot`, `itob`, `btoi`.
-- `iadd`, `isub`, `imult`, `idiv`, `imod`, `iand`, `ior`, `ixor`, `ishl`, `ishr`.
-- `ieq`, `ine`, `igt`, `igte`, `ilt`, `ilte`, integer Boolean `and`, `or`, `not`.
-- Forward `br`, `brt`, `brf`, `igtbr`, `iltbr`, `nop`, operand-free `ret`.
+The two flags operands in `setflags r2,65536` followed by `setflags r2,16777216`
+select different bands. Both bits survive. A later integer load cannot justify
+folding a flag branch on the assumption that the entire status word became
+zero. For component writers, the verifier preserves unaffected bits and can
+represent an unspecified transfer with a shared uninterpreted function.
+For example, integer setters on owner-free cells preserve the public bands.
+String-component transport can copy UTF-8 and normalization status. A
+`strlen` that validates its input can refresh the source's cached status.
+The native flag partition and instruction contracts are maintained in
+[rxflags.h](../../../../../binutils/include/rxflags.h) and the
+[RXAS data-movement reference](../../../../../docs/reference/rxas/instructions/02-data-movement-and-conversion.md).
 
-Operand forms are checked against the admitted catalogue forms; the tool does
-not treat register LOAD as a copy. Boolean branches test zero versus every
-nonzero integer. Comparisons are signed and return exactly zero or one.
-Divisions truncate toward zero; remainders follow the dividend's sign.
+Register-to-register `load`, `move`, attribute setters, reference creation,
+reference links and expiry, float/decimal arithmetic, local `sigbr`/`sigcatch`,
+loops and backedges are outside the component model. A register number names
+a binding; reads and writes follow its current cell, including through a
+forward branch join.
 
-Each instruction gets a reach predicate. A single topological sweep creates
-fresh SSA values, with `(ite reachable new old)` at assignments. Sparse incoming
-edge lists model local diamonds and joins without copying register maps or
-constructing a register-by-instruction table. Formula definitions refer to
-previous symbols rather than recursively expanding expression strings.
+## Terminal exits and safety
 
-## Safety precedes equality
+Attribute indices are **one-based**. When the index is below one or above the
+object's logical child count, both `attrlink` and `attrget*` terminate with
+`OUT_OF_RANGE` before rebinding or writing. Equality compares the predicate
+for reaching that named exit. A terminal path has no live-out component or
+binding observations, and no later instruction executes.
+This permits proving two equally checked accesses and can expose a rewrite
+that drops the check or changes its index. See the
+[attribute instruction contract](../../../../../docs/reference/rxas/instructions/08-arrays-attributes-references-and-objects.md).
 
-There are no asserted input restrictions or assumed no-overflow conditions.
-The first query asks whether *any* input can reach a hazardous operation in
-either fragment. Signed add/subtract/multiply compare their exact sign-extended
-128-bit result with the sign-extension of the 64-bit result. Division/modulo
-check zero and `MIN_INT64 / -1`. Increment/decrement check their signed bounds.
-A satisfiable or undecided safety query returns `UNKNOWN` even for an identical
-before/after pair. Failing operations are never replaced with wrapped values
-and then claimed equivalent.
+The verifier first asks whether either fragment can reach an unmodelled
+hazard. A reachable signed overflow, division by zero,
+`MIN_INT64 / -1`, out-of-range shift or host-dependent signed shift yields
+`UNKNOWN`, even for an identical pair. The verifier compares live components,
+bindings and exits only after this safety query is unsatisfiable. A reach
+predicate guards each instruction and write across the forward control flow.
+For `concat` and `sconcat` the verifier bounds the UTF-8 byte length using
+four bytes per code point. If the combined length could exceed the VM's
+32-bit string metric under that bound, the result is `UNKNOWN`.
 
-Shift counts must universally lie in `0..63`. Left shift additionally requires
-a nonnegative source and a representable signed result. Right shift additionally
-requires a nonnegative source: the owning VM contract leaves negative fill
-behavior to the host compiler, so the oracle does not invent a portable result.
-Out-of-domain and host-dependent inputs are refused rather than constrained
-away. Unreachable hazardous instructions contribute false guarded predicates.
+A register binds to a base cell or a one-based child path. A child write
+updates the value at its ancestors. Whole-value `copy` gives the destination
+its own children when either copy is later mutated. The oracle admits paths
+up to eight attribute links deep and refuses a possible whole-value overwrite
+that would invalidate a surviving child binding.
 
-Only after the safety query is `unsat` does a second query ask whether observed
-outputs differ. No entry assertions can make this proof vacuous: free initial
-registers and all uninterpreted functions remain unconstrained.
+An abstract difference alone can arise from an unspecified flag transfer.
+For a component counterexample the solver must also find concrete entry
+values using the UTF-8 VM transfers. This second query uses roots with at
+most two leaf children and valid cached strings drawn from `""`, `"a"`
+and `"ab"`. The witness includes the integer, flags, float bits, string and
+child count. A difference outside that family can yield `UNKNOWN`. The
+universal proof uses the full admitted entry domain.
 
-## Conservative opaque suffixes
+## Opaque suffixes
 
-Conversions and calls cannot soundly be functions of integer operands alone:
-VALUE carries other payloads and ownership, conversions can partially write
-before signalling, and calls can change state and fail. The oracle therefore
-transports a complete **uninterpreted semantic State**, not a truncated 64-bit
-state ID. The initial State is shared between both fragments. Each scalar write
-updates it through shared `store_component_int(State,register,value)` for
-ICOPY, checked add/subtract/multiply, increment/decrement and Boolean
-canonicalization, or through distinct `store_set_int` for LOAD and
-REG_RETURN_INT-based setters; opaque operations
-use shared opcode/operand-specific `opaque_next(State)` and
-`opaque_continues(State)` functions. These functions include hidden components,
-attributes, ownership, binding, ambient code resolution, numeric context,
-ordered external effects, failure state and the environment's input/random
-stream. No totality, purity, successful return or absence of cleanup is assumed.
-The split follows the owning VM handlers and `set_int` helper: the latter
-may retire reference/native payloads, while direct component writes preserve
-them. No axiom equates those State stores even when their integer result is
-equal. No axioms equate different opcodes, pre-states, calls or conversions.
-
-A normal continuation may execute the next suffix operation; a noncontinuing
-outcome preserves its terminal State and suppresses later operations. There
-must be no handler that transfers control to another point in the fragment.
-Opaque callees must use the same ambient program/environment and must have
-defined VM behavior under their actual input contracts; unchecked host UB is
-outside admission. Operational caller-PC/layout access is excluded by the
-fragment boundary above. A callback, ownership cleanup or propagated signal is
-included in the State transition rather than silently discarded.
-
-The admitted opaque operations are register `fcopy`, `scopy`, two-register
-`bcopy`, `dcopy`, `copy`, `acopy`; `itof`, `itos`, `stoi`, `dtoi`, `dtof`, `dtos`,
-`ftod`; and uncounted `call procedure()` / `call rResult,procedure()`.
-`ftoi` is explicitly refused because its finite/in-range precondition is not
-established by this abstraction. Counted calls are refused because their
-unchecked register window cannot be admitted for every unconstrained count.
-
-Once an opaque instruction appears, the remaining fragment may contain only
-opaque instructions, `nop` and operand-free `ret`. Scalar operations or branches
-after it are refused: hidden alias/type/control effects cannot invalidate a
-cached scalar map. Suffix register observations use `read_int(finalState,reg)`.
-The miter also compares complete final State, so congruence can establish an
-unchanged conversion/call suffix after identical scalar state construction.
-Differences in dead scalar writes before a call may therefore cause `UNKNOWN`;
-this conservatism does not create a whole VALUE preservation claim.
-An opaque `sat` is an abstract distinction and always returns `UNKNOWN`.
+The existing conservative mode transports a complete uninterpreted `State`
+for conversions and ordinary, uncounted calls. Congruent operations on equal
+incoming states have equal results, continuation decisions and effects.
+Distinct integer-component writes and full setters retain separate state
+transfers. With a component prefix, identical guarded instruction transitions
+can be carried through an opaque suffix. A difference that the full-state
+model cannot resolve yields `UNKNOWN`. A counted call, an unsafe
+float-to-integer conversion, or a scalar instruction that would depend on
+unmodelled effects after an opaque operation is refused. Register
+`scopy`, `fcopy` and `copy` following an opaque call continue on its
+success path through the same full-state model.
 
 ## Calibration C
 
@@ -175,6 +135,18 @@ The valid target replaces addition of zero with NOP and must return
 `PROVED EQUIVALENT` (0). The deliberately invalid target complements the copied
 integer and must return `COUNTEREXAMPLE` (1) with concrete inputs. Each invocation
 has the same whole-process cap. This does not run the larger admission panel.
+
+## Component controls
+
+Run the [component panel](run_smt_components.cmake) with the existing Release
+tools and a private scratch directory. An optional `-DSMT_IMAGE=<path>` reuses
+an already compiled verifier. The [PoC-3 runner](../rxi1_poc/run_poc3.cmake)
+accepts `-DPOC3_SMT_ONLY=ON` for the handwritten splice witnesses.
+Both runners check the verdict and exit code for each comparison.
+
+```sh
+cmake -DBUILD_DIR=/path/to/cmake-build-release -DSCRATCH_DIR=/path/to/private-scratch -P run_smt_components.cmake
+```
 
 ## Maintained independent controls
 
@@ -208,10 +180,3 @@ The owning semantics are the repository's RXAS instruction reference, especially
 [integer operations](../../../../../docs/reference/rxas/instructions/03-integer-logical-and-boolean.md),
 [data movement](../../../../../docs/reference/rxas/instructions/02-data-movement-and-conversion.md)
 and [program control](../../../../../docs/reference/rxas/instructions/01-program-control.md).
-The solver encoding follows the official
-[SMT-LIB bitvector theory](https://smt-lib.org/theories-FixedSizeBitVectors.shtml)
-and [QF_UFBV logic](https://smt-lib.org/logics-all.shtml#QF_UFBV).
-
-The [Z3 bitvector guide](https://microsoft.github.io/z3guide/docs/theories/Bitvectors/)
-explains why signedness belongs to the selected operation rather than the
-bitvector sort. The oracle selects signed comparisons/division explicitly.

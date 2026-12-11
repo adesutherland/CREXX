@@ -1,0 +1,7 @@
+* Read all three scalar components of the first child, then restore r3.
+attrlink r3,r1,1
+icopy r0,r3
+fcopy r0,r3
+scopy r0,r3
+unlink r3
+ret

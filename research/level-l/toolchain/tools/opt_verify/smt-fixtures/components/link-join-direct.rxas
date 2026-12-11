@@ -1,0 +1,9 @@
+* Write to the selected cell directly, then read base r3 on both paths.
+brf base,r4
+icopy r2,r1
+br done
+base:
+icopy r3,r1
+done:
+icopy r0,r3
+ret

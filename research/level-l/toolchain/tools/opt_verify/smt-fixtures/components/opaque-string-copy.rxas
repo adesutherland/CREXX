@@ -1,0 +1,4 @@
+* The ambient call may change either register or stop before the copy.
+call ambient_worker()
+scopy r0,r1
+ret

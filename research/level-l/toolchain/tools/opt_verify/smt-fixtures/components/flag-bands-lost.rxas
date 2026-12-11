@@ -1,0 +1,4 @@
+* Fault: discarding the library write leaves its bit clear.
+setflags r0,0
+setflags r0,16777216
+ret

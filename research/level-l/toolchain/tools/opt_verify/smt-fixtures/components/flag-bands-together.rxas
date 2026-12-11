@@ -1,0 +1,4 @@
+* The union selects one bit in each band.
+setflags r0,0
+setflags r0,16842752
+ret

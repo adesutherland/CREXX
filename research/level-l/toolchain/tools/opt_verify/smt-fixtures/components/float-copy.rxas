@@ -1,0 +1,5 @@
+* Transport the binary64 representation of negative zero unchanged.
+load r1,-0.0
+fcopy r2,r1
+fcopy r0,r2
+ret

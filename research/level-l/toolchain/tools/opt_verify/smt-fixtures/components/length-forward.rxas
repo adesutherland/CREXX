@@ -1,0 +1,6 @@
+* The integer length is three. Direct STRLEN leaves the destination's library band alone.
+setflags r0,131072
+setflags r3,65536
+load r1,"abc"
+strlen r0,r1
+ret

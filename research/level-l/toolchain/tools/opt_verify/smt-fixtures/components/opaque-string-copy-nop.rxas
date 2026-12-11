@@ -1,0 +1,5 @@
+* NOP leaves the call's continuation and the complete state seen by SCOPY unchanged.
+call ambient_worker()
+nop
+scopy r0,r1
+ret

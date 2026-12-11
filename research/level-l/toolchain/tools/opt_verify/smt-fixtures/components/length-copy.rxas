@@ -1,0 +1,7 @@
+* Whole COPY carries r3's library flags into r0 along with the length.
+setflags r0,131072
+setflags r3,65536
+load r1,"abc"
+strlen r3,r1
+copy r0,r3
+ret

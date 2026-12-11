@@ -1,0 +1,7 @@
+* Borrow r1 through its reference, restore the local binding, then expire r1.
+refmake r2,r1
+reflink r3,r2
+icopy r0,r3
+unlink r3
+refexpire r1
+ret

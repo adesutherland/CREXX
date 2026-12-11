@@ -1,21 +1,21 @@
-/* cREXX License (MIT). Independent bounded RXAS scalar/opaque SMT oracle. */
+/* cREXX License (MIT). Independent bounded RXAS fragment equivalence oracle. */
 options levelb
 import rxfnsb
 
 /* This is an admitted-fragment oracle, not an RXAS validator or VALUE proof.
  * See SMT.md for entry conditions and the conservative opaque-suffix contract.
  * No optimizer implementation or captured optimized output supplies the oracle. */
-main: procedure = .int expose smt inputs input_seen opaque_ids opaque_count solver_output solver_used
+main: procedure = .int expose smt inputs input_seen opaque_ids opaque_count solver_output solver_used components depthmax witness_names
   arg argv = .string[]
   smt = .string[]; inputs = .string[]; input_seen = .stem()
-  opaque_ids = .stem(); opaque_count = 0
+  opaque_ids = .stem(); opaque_count = 0; components = 0; depthmax = 0; witness_names = .string[]
   beforefile = ''; afterfile = ''; live = ''; selected = 'auto'; smtfile = ''; seen = .stem()
   i = 1; j = .int
   do while i <= argv[0]
     option = argv[i]
     if option == '--help' | option == '-h' then do
-      say 'rxas_smt --before before.rxas --after after.rxas [--live-out r0,r1] [--solver z3|cvc5] [--smt2 FILE]'
-      say 'Integer-component fragments, forward branches, and conservative opaque suffixes; see tools/opt_verify/SMT.md.'
+      say 'rxas_smt --before before.rxas --after after.rxas [--live-out r0,r1.flags,r2.float,r3.string] [--solver z3|cvc5] [--smt2 FILE]'
+      say 'Component projections, forward branches, terminal bounds checks and conservative opaque suffixes; see SMT.md.'
       return 0
     end
     if option \== '--before' & option \== '--after' & option \== '--live-out' & option \== '--solver' & option \== '--smt2' then return unknown('unknown option: ' || option)
@@ -39,9 +39,9 @@ main: procedure = .int expose smt inputs input_seen opaque_ids opaque_count solv
   if selected \== 'auto' & selected \== 'z3' & selected \== 'cvc5' then return unknown('--solver must be z3 or cvc5')
   if seen.get('--live-out') \== '' & live == '' then return unknown('empty --live-out')
   do
-    call emit '; RXAS admitted fragment: integer components; no entry alias/reference/native-owner state.'
+    call emit '; RXAS admitted fragment: component projections; initially unaliased owner-free base locals.'
     call emit '; Opaque suffixes use complete semantic State and shared congruent transitions.'
-    call emit '(set-logic QF_UFBV)'
+    call emit '(set-logic ALL)'
     call emit '(set-option :produce-models true)'
     call emit '(declare-sort State 0)'
     call emit '(declare-fun initial_state () State)'
@@ -51,6 +51,8 @@ main: procedure = .int expose smt inputs input_seen opaque_ids opaque_count solv
     before = .fragment('before'); after = .fragment('after')
     if \before.load(beforefile) then return unknown('before: ' || before.reason())
     if \after.load(afterfile) then return unknown('after: ' || after.reason())
+    components = pos('.flags',live) > 0 | pos('.float',live) > 0 | pos('.string',live) > 0 | before.extended() | after.extended()
+    if components then call componenttheory()
     if \before.evaluate() then return unknown('before: ' || before.reason())
     if \after.evaluate() then return unknown('after: ' || after.reason())
     outs = .string[]
@@ -61,18 +63,26 @@ main: procedure = .int expose smt inputs input_seen opaque_ids opaque_count solv
       outs = arguments(live); outset = .stem()
       if outs[0] == 0 then return unknown('empty --live-out')
       do j = 1 to outs[0]
-        name = localreg(outs[j])
+        name = projection(outs[j])
         if name == '' then return unknown('invalid --live-out register: ' || outs[j])
         if outset.get(name) \== '' then return unknown('duplicate --live-out register: ' || name)
         call outset.set(name,'1'); outs[j] = name
-        call input(name)
+        call input(word(translate(name,' ','.'),1))
       end
     end
     if outs[0] == 0 then return unknown('no observed registers; specify --live-out')
     differences = .string[]; hazards = .string[]
     hazards[1] = before.hazard(); hazards[2] = after.hazard()
     do j = 1 to outs[0]
-      differences[j] = '(distinct ' || before.value(outs[j]) || ' ' || after.value(outs[j]) || ')'
+      unequal = '(distinct ' || before.value(outs[j]) || ' ' || after.value(outs[j]) || ')'
+      differences[j] = '(and (or ' || before.returning() || ' ' || before.fallthrough() || ') ' || unequal || ')'
+    end
+    if components then do
+      differences[differences[0]+1] = '(distinct ' || before.terminal() || ' ' || after.terminal() || ')'
+      do j = 1 to inputs[0]
+        bindingdiff = '(distinct ' || before.binding(inputs[j]) || ' ' || after.binding(inputs[j]) || ')'
+        differences[differences[0]+1] = '(and (or ' || before.returning() || ' ' || before.fallthrough() || ') ' || bindingdiff || ')'
+      end
     end
     differences[differences[0] + 1] = '(distinct ' || before.returning() || ' ' || after.returning() || ')'
     differences[differences[0] + 1] = '(distinct ' || before.fallthrough() || ' ' || after.fallthrough() || ')'
@@ -87,15 +97,28 @@ main: procedure = .int expose smt inputs input_seen opaque_ids opaque_count solv
     say '; Safety query: satisfiable means possible failure/undefined behavior, not a value counterexample.'
     say '(push 1)'; say '(assert ' || safety || ')'; say '(check-sat)'; say '(pop 1)'
     status = solve(safety,selected,0)
-    if status \== 'unsat' then return unknown('safety not established (' || status || '); possible arithmetic signal or undefined/host-dependent shift')
-    say '; Equivalence query: scalar live-outs; opaque fragments additionally compare complete semantic State.'
+    if status \== 'unsat' then return unknown('safety not established (' || status || '); possible operation hazard or unsupported borrow lifetime')
+    say '; Equivalence query: projected live-outs, bindings and exits; opaque fragments also compare complete State.'
     say '(assert ' || difference || ')'; say '(check-sat)'
     status = solve(difference,solver_used,0)
     if status == 'unsat' then do
-      say '; PROVED EQUIVALENT (admitted fragment; integer live-outs and conservative opaque State)'
+      say '; PROVED EQUIVALENT (admitted fragment, selected live-outs and exits)'
       return 0
     end
     if status \== 'sat' then return unknown('solver did not decide equivalence: ' || status)
+    if components & \hasopaque then do
+      /* Abstract flag transfers may differ spuriously. Confirm SAT in a
+       * realizable UTF-8 input family using exact VM transfers. */
+      start = smt[0]+1
+      do j = 1 to inputs[0]
+        call entrywitness(inputs[j],'(select entry_heap ' || regnum(inputs[j]) || ')',1)
+      end
+      do j = start to smt[0]; say smt[j]; end
+      difference = '(and concrete ' || difference || ')'
+      status = solve(difference,solver_used,0)
+      if status \== 'sat' then return unknown('abstract difference without a concrete component witness')
+      say '(assert concrete)'; say '(check-sat)'
+    end
     say '(get-model)'
     status = solve(difference,solver_used,2)
     if status \== 'sat' | \validmodel() then return unknown('solver model missing or malformed: ' || status)
@@ -105,6 +128,13 @@ main: procedure = .int expose smt inputs input_seen opaque_ids opaque_count solv
     if hasopaque then return unknown('abstract opaque-state difference; no concrete machine counterexample is claimed')
     status = solve(difference,solver_used,1)
     if status \== 'sat' then return unknown('counterexample model unavailable: ' || status)
+    if components then do
+      if \validwitness() then return unknown('incomplete or malformed component witness')
+      say '(get-value (' || inputlist() || '))'
+      say '; COUNTEREXAMPLE'
+      do j = 2 to solver_output[0]; say '; ' || solver_output[j]; end
+      return 1
+    end
     concrete = modelvalues()
     if concrete[0] \== inputs[0] then return unknown('solver returned an incomplete or nonconcrete input model')
     say '(get-value (' || inputlist() || '))'
@@ -126,16 +156,17 @@ unknown: procedure = .int
   return 2
 
 /* Symbols use validated decimal register spellings, never source text quoting. */
-input: procedure = .string expose inputs input_seen
+input: procedure = .string expose inputs input_seen components witness_names
   arg name = .string
   if input_seen.get(name) == '' then do
     if inputs[0] >= 2048 then call raise 'FAILURE','SMT input-register limit',''
     inputs[inputs[0] + 1] = name
     call input_seen.set(name,'1')
-    call emit '(declare-fun input_' || name || ' () (_ BitVec 64))'
+    if \components then call emit '(declare-fun input_' || name || ' () (_ BitVec 64))'
   end
   return 'input_' || name
-inputlist: procedure = .string expose inputs
+inputlist: procedure = .string expose inputs components witness_names
+  if components then return arrayjoin(witness_names,' ')
   names = .string[]
   do i = 1 to inputs[0]; names[i] = 'input_' || inputs[i]; end
   return arrayjoin(names,' ')
@@ -184,16 +215,74 @@ validmodel: procedure = .int expose solver_output
   chunks = .string[]
   do i = 2 to solver_output[0]; chunks[chunks[0] + 1] = solver_output[i]; end
   text = strip(arrayjoin(chunks,' '))
-  if left(text,1) \== '(' | right(text,1) \== ')' | pos('(error',text) > 0 then return 0
-  depth = 0
-  do at = 1 to length(text)
-    ch = substr(text,at,1)
-    if ch == '(' then depth = depth + 1
-    if ch == ')' then depth = depth - 1
-    if depth < 0 then return 0
-    if depth == 0 & at < length(text) then return 0
+  if left(text,1) \== '(' | right(text,1) \== ')' | left(text,6) == '(error' then return 0
+  depth = 0; quoted = 0; bars = 0
+  do line = 2 to solver_output[0]
+    row = solver_output[line]
+    do at = 1 to length(row)
+      ch = substr(row,at,1)
+      if quoted then do
+        if ch == '"' then do
+          if substr(row,at+1,1) == '"' then at = at+1
+          else quoted = 0
+        end
+        iterate
+      end
+      if bars then do; if ch == '|' then bars = 0; iterate; end
+      if ch == ';' then leave
+      if ch == '"' then quoted = 1
+      else if ch == '|' then bars = 1
+      else if ch == '(' then depth = depth+1
+      else if ch == ')' then do
+        depth = depth-1
+        if depth < 0 then return 0
+        if depth == 0 & (line < solver_output[0] | strip(substr(row,at+1)) \== '') then return 0
+      end
+    end
   end
-  return depth == 0
+  return depth == 0 & \quoted & \bars
+
+/* Validate every requested model field, including its sort and width. The
+ * witness entry string family contains no whitespace or escaped text. */
+validwitness: procedure = .int expose solver_output witness_names
+  if \validmodel() then return 0
+  expected = .stem(); tokens = .string[]; j = .int; k = .int
+  do j = 1 to witness_names[0]; call expected.set(witness_names[j],'1'); end
+  do j = 2 to solver_output[0]
+    row = changestr('(',solver_output[j],' ( '); row = changestr(')',row,' ) ')
+    do k = 1 to words(row); tokens[tokens[0]+1] = word(row,k); end
+  end
+  if tokens[1] \== '(' then return 0
+  at = 2; count = 0
+  do while at < tokens[0]
+    if tokens[at] \== '(' then return 0
+    name = tokens[at+1]; token = tokens[at+2]; at = at+3
+    if expected.get(name) \== '1' then return 0
+    call expected.set(name,'0'); count = count+1
+    if right(name,3) == '_vs' then do
+      if token \== '""' & token \== '"a"' & token \== '"ab"' then return 0
+    end
+    else do
+      width = 64; hexsize = 18; maximum = '18446744073709551615'
+      if right(name,3) == '_vf' then do; width = 32; hexsize = 10; maximum = '4294967295'; end
+      select left(token,2)
+        when '#x' then do
+          if length(token) \== hexsize | \hasdigits(substr(token,3),'0123456789abcdefABCDEF') then return 0
+        end
+        when '#b' then do
+          if length(token) \== 2+width | \hasdigits(substr(token,3),'01') then return 0
+        end
+        otherwise do
+          if token \== '(' | tokens[at] \== '_' | left(tokens[at+1],2) \== 'bv' then return 0
+          if \decimalok(substr(tokens[at+1],3),maximum) | tokens[at+2] \== width as .string | tokens[at+3] \== ')' then return 0
+          at = at+4
+        end
+      end
+    end
+    if tokens[at] \== ')' then return 0
+    at = at+1
+  end
+  return at == tokens[0] & tokens[at] == ')' & count == witness_names[0]
 
 /* Require one concrete fixed-width value for every input before reporting SAT.
  * Accept the standard hexadecimal, binary, and (_ bvN 64) value spellings. */
@@ -283,14 +372,144 @@ arguments: procedure = .string[]
   arg text = .string
   result = .string[]
   if strip(text) == '' then return result
-  start = 1
+  start = 1; quoted = 0
   do at = 1 to length(text) + 1
-    if at > length(text) | substr(text,at,1) == ',' then do
+    ch = substr(text,at,1)
+    if quoted & ch == '\' then do; at = at+1; iterate; end
+    if ch == '"' then quoted = \quoted
+    if at > length(text) | (ch == ',' & \quoted) then do
       result[result[0] + 1] = strip(substr(text,start,at - start))
       start = at + 1
     end
   end
   return result
+
+/* The unqualified register projects its integer, preserving old clients. */
+projection: procedure = .string
+  arg token = .string
+  at = pos('.',token)
+  if at == 0 then return localreg(token)
+  name = localreg(left(token,at-1)); field = substr(token,at+1)
+  if name == '' then return ''
+  if field == 'int' then return name
+  if field == 'flags' | field == 'float' | field == 'string' then return name || '.' || field
+  return ''
+modern: procedure = .int expose components
+  return components
+fieldname: procedure = .string
+  arg field = .string
+  select field
+    when 'int' then return 'vi'
+    when 'flags' then return 'vf'
+    when 'float' then return 'vd'
+    otherwise return 'vs'
+  end
+  return ''
+regnum: procedure = .string
+  arg reg = .string
+  return '(_ bv' || substr(reg,2) || ' 64)'
+componentop: procedure = .int
+  arg op = .string
+  return op == 'link' | op == 'unlink' | op == 'attrlink' | op == 'attrgeti' | op == 'attrgetf' | op == 'attrgets' | op == 'getattrs' | op == 'copy' | op == 'null' | op == 'setflags' | op == 'brflags' | op == 'fcopy' | op == 'scopy' | op == 'concat' | op == 'sconcat' | op == 'strlen'
+
+/* A location is a bounded path into base locals. Attributes are immutable
+ * subtrees of a VALUE; a write reconstructs ancestors and a deep COPY shares
+ * mathematical content, never a mutable destination child. */
+componenttheory: procedure = .void
+  call emit '(define-sort B64 () (_ BitVec 64))'
+  call emit '(define-sort B32 () (_ BitVec 32))'
+  call emit '(declare-sort Tree 0)'
+  call emit '(declare-datatype Val ((val (vi B64) (vf B32) (vd B64) (vs String) (count_of B64) (tree Tree))))'
+  call emit '(declare-const empty_tree Tree)'
+  call emit '(declare-fun entries (Tree) (Array B64 Val))'
+  call emit '(declare-fun tree_for ((Array B64 Val)) Tree)'
+  call emit '(define-fun children ((v Val)) (Array B64 Val) (entries (tree v)))'
+  call emit '(declare-datatype Loc ((root (register B64)) (child (parent Loc) (index B64))))'
+  call emit '(define-sort Heap () (Array B64 Val))'
+  call emit '(declare-const entry_heap Heap)'
+  call emit '(declare-const concrete Bool)'
+  call emit '(define-fun changed_flags ((v Val) (f B32)) Val (val (vi v) f (vd v) (vs v) (count_of v) (tree v)))'
+  call emit '(define-fun with_int ((v Val) (i B64) (f B32)) Val (val i f (vd v) (vs v) (count_of v) (tree v)))'
+  call emit '(define-fun with_float ((v Val) (d B64) (f B32)) Val (val (vi v) f d (vs v) (count_of v) (tree v)))'
+  call emit '(define-fun with_string ((v Val) (s String) (f B32)) Val (val (vi v) f (vd v) s (count_of v) (tree v)))'
+  call emit '(define-fun with_child ((v Val) (k B64) (x Val)) Val (val (vi v) (vf v) (vd v) (vs v) (count_of v) (tree_for (store (children v) k x))))'
+  call emit '(define-fun null_value () Val (val #x0000000000000000 #x00003c00 #x0000000000000000 "" #x0000000000000000 empty_tree))'
+  call emit '(define-fun cell0 ((h Heap) (p Loc)) Val (select h (register p)))'
+  call emit '(define-fun write0 ((h Heap) (p Loc) (v Val)) Heap (store h (register p) v))'
+  call emit '(define-fun stored0 ((h Heap) (p Loc) (v Val)) Bool true)'
+  call emit '(define-fun within0 ((p Loc) (q Loc)) Bool (= p q))'
+  call emit '(define-fun band ((old B32) (new B32) (mask B32)) B32 (ite (= (bvand new mask) #x00000000) (bvand old mask) (bvand new mask)))'
+  call emit '(define-fun set_flags ((old B32) (new B32)) B32 (ite (= (bvand new #x7fffff00) #x00000000) (bvand old #x0000fcff) (bvor (bvand old #x000000ff) (band old new #x00000300) (band old new #x0000fc00) (band old new #x00ff0000) (band old new #x7f000000))))'
+  call emit '(define-fun replace_bits ((old B32) (new B32) (mask B32)) B32 (bvor (bvand old (bvnot mask)) (bvand new mask)))'
+  call emit '(declare-fun op_flags (Int Val Val Val) B32)'
+  call emit '(define-fun ascii ((s String)) Bool (str.in_re s (re.* (re.range "\u{0}" "\u{7f}"))))'
+  call emit '(define-fun cached ((s String) (old B32)) B32 (bvor (bvand old #xfffffffc) (ite (ascii s) #x00003c03 #x00000003)))'
+  call emit '(define-fun readable_input ((v Val)) Bool (and ((_ is val) v) (or (= (vs v) "") (= (vs v) "a") (= (vs v) "ab")) (= (bvand (vf v) #x8000fcff) #x00003c03)))'
+  call emit '(declare-fun read_float (State B64) B64)'
+  call emit '(declare-fun read_flags (State B64) B32)'
+  call emit '(declare-fun read_string (State B64) String)'
+  return
+locationdepth: procedure = .void expose depthmax
+  arg level = .int
+  do while depthmax < level
+    prev = depthmax; depthmax = depthmax+1; n = depthmax
+    call emit '(define-fun cell' || n || ' ((h Heap) (p Loc)) Val (ite ((_ is root) p) (cell0 h p) (select (children (cell' || prev || ' h (parent p))) (index p))))'
+    call emit '(define-fun write' || n || ' ((h Heap) (p Loc) (v Val)) Heap (ite ((_ is root) p) (write0 h p v) (write' || prev || ' h (parent p) (with_child (cell' || prev || ' h (parent p)) (index p) v))))'
+    /* Instantiate read-over-write only for the child arrays this update
+     * actually constructs. No universal axiom or recursive value sort. */
+    call emit '(define-fun stored' || n || ' ((h Heap) (p Loc) (v Val)) Bool (or ((_ is root) p) (let ((pv (cell' || prev || ' h (parent p)))) (let ((nv (with_child pv (index p) v))) (and (= (children nv) (store (children pv) (index p) v)) (stored' || prev || ' h (parent p) nv))))))'
+    call emit '(define-fun within' || n || ' ((p Loc) (q Loc)) Bool (or (= p q) (and ((_ is child) p) (within' || prev || ' (parent p) q))))'
+  end
+  return
+entrywitness: procedure = .void expose witness_names
+  arg name = .string, raw = .string, isroot = .int
+  v = 'entry_' || name
+  call emit '(define-fun ' || v || ' () Val ' || raw || ')'
+  parts = 'vi vf vd vs count_of'; sorts = 'B64 B32 B64 String B64'
+  do j = 1 to 5
+    label = name || '_' || word(parts,j)
+    if j == 1 & isroot then label = 'input_' || name
+    witness_names[witness_names[0]+1] = label
+    call emit '(define-fun ' || label || ' () ' || word(sorts,j) || ' (' || word(parts,j) || ' ' || v || '))'
+  end
+  if isroot then do
+    call emit '(assert (=> concrete (and (readable_input ' || v || ') (bvule (count_of ' || v || ') (_ bv2 64)))))'
+    do i = 1 to 2
+      call entrywitness(name || '_child' || i,'(select (children ' || v || ') (_ bv' || i || ' 64))',0)
+    end
+  end
+  else call emit '(assert (=> concrete (and (readable_input ' || v || ') (= (count_of ' || v || ') (_ bv0 64)))))'
+  return
+
+/* RXAS uses double-quoted strings. Encode each code point numerically to
+ * prevent input text or solver escaping from altering the SMT program. */
+stringliteral: procedure = .string
+  arg text = .string
+  if length(text) < 2 | left(text,1) \== '"' | right(text,1) \== '"' then return ''
+  result = '"'
+  do i = 2 to length(text)-1
+    ch = substr(text,i,1)
+    if ch == '"' | ch == '\' then return ''
+    cp = c2d(ch)
+    if cp < 0 | cp > 196607 | (cp >= 55296 & cp <= 57343) then return ''
+    result = result || '\u{' || d2x(cp) || '}'
+  end
+  return result || '"'
+floatliteral: procedure = .string
+  arg text = .string
+  /* Native RXAS floating tokens require a decimal point or an exponent.
+   * Keep the supported literal form small; never coerce an arbitrary token. */
+  number = text
+  if left(number,1) == '-' | left(number,1) == '+' then number = substr(number,2)
+  point = pos('.',number)
+  if point == 0 then return ''
+  digits = left(number,point-1) || substr(number,point+1)
+  if \hasdigits(digits,'0123456789') | length(digits) > 32 then return ''
+  bits = .binary; call binresize bits,8
+  <at..f64>(0) bits = text as .float
+  hex = bin2x(bits); big = ''
+  do i = 15 to 1 by -2; big = big || substr(hex,i,2); end
+  return '#x' || big
 
 /* One forward topological sweep. Each assignment is guarded with its reach
  * predicate and merges old/new SSA values with ite. Sparse incoming edge lists
@@ -302,12 +521,20 @@ fragment: class
   _edgehead = .int[]; _edgenext = .int[]; _edgeexpr = .string[]
   _hazards = .string[]; _returns = .string[]; _returning = .string; _fallthrough = .string
   _state = .string; _suffix = .int
+  _heap = .string; _bindings = .stem; _depths = .stem; _borrowed = .string[]
+  _terminal = .string[]; _extended = .int
   _line = .int; _guard = .string; _serial = .int
   *: factory
     arg tag = .string
     _tag = tag; _reason = ''; _comment = 0; _bytes = 0
     _labels = .stem(); _values = .stem(); _state = 'initial_state'; _suffix = 0; _serial = 0
+    _heap = 'entry_heap'; _bindings = .stem(); _depths = .stem()
     return
+  extended: method = .int
+    return _extended
+  terminal: method = .string
+    if _terminal[0] == 0 then return 'false'
+    return '(or ' || arrayjoin(_terminal,' ') || ')'
   reason: method = .string
     return _reason
   opaque: method = .int
@@ -348,6 +575,13 @@ fragment: class
       opcode = word(text,1)
       _ops[count] = lower(opcode); _args[count] = strip(substr(text,length(opcode) + 1))
       _lines[count] = _line; _edgehead[count] = 0
+      if componentop(_ops[count]) then _extended = 1
+      if _ops[count] == 'load' then do
+        parts = arguments(_args[count])
+        if parts[0] == 2 then do
+          if literal(parts[2]) == '' & localreg(parts[2]) == '' then _extended = 1
+        end
+      end
     end
     call closefile(path)
     if _comment then return fail('unterminated block comment')
@@ -398,11 +632,18 @@ fragment: class
     return '(or ' || arrayjoin(parts,' ') || ')'
   read: method = .string
     arg name = .string
+    if modern() then return '(vi ' || cellvalue(name) || ')'
     value = _values.get(name)
     if value == '' then do; value = input(name); call _values.set(name,value); end
     return value
   value: method = .string
     arg name = .string
+    if modern() then do
+      parts = translate(name,' ','.'); reg = word(parts,1); field = word(parts,2)
+      if field == '' then field = 'int'
+      if _suffix then return '(read_' || field || ' ' || _state || ' ' || regnum(reg) || ')'
+      return '(' || fieldname(field) || ' ' || cellvalue(reg) || ')'
+    end
     if _suffix then return '(read_int ' || _state || ' (_ bv' || substr(name,2) || ' 64))'
     return read(name)
   operand: method = .string
@@ -412,6 +653,17 @@ fragment: class
     return literal(text)
   put: method = .void
     arg name = .string, expression = .string, store = .string
+    if modern() then do
+      /* REG_RETURN_INT uses set_int, which preserves flags in the admitted
+       * owner-free domain. Use the same setter transfer for literal loads,
+       * integer comparisons and bitwise setters; direct component writers
+       * leave flags alone. The witness uses the precise VM behaviour. */
+      current = cellvalue(name)
+      flags = '(vf ' || current || ')'
+      if store == 'store_set_int' then flags = componentflags(8,current,'(with_int null_value ' || expression || ' #x00003c00)','null_value','#x000000ff',flags)
+      call writecell(name,'(with_int ' || current || ' ' || expression || ' ' || flags || ')')
+      return
+    end
     old = read(name); _serial = _serial + 1
     value = 'v_' || _tag || '_' || _serial
     call emit '(define-fun ' || value || ' () (_ BitVec 64) (ite ' || _guard || ' ' || expression || ' ' || old || '))'
@@ -449,12 +701,25 @@ fragment: class
         else _returns[_returns[0] + 1] = _guard
         iterate
       end
-      if isopaque(op) then do
+      if isopaque(op) & (_suffix | \modern() | \componentop(op)) then do
         if \transport(op,args) then return 0
         call edge(row + 1,'(and ' || _guard || ' ' || 'continue_' || _tag || '_' || row || ')')
         iterate
       end
       if _suffix then return fail('scalar/control instructions after an opaque operation are unsupported')
+      if modern() & (componentop(op) | op == 'load') then do
+        if op == 'load' & n == 2 then do
+          if literal(args[2]) \== '' then nop
+          else do
+            if \componentstep(op,args,row) then return 0
+            iterate
+          end
+        end
+        else do
+          if \componentstep(op,args,row) then return 0
+          iterate
+        end
+      end
       if op == 'br' | op == 'brt' | op == 'brf' | op == 'igtbr' | op == 'iltbr' then do
         needed = 1
         if op == 'brt' | op == 'brf' then needed = 2
@@ -479,6 +744,7 @@ fragment: class
         call edge(row + 1,'(and ' || _guard || ' (not ' || choice || '))')
         iterate
       end
+      if op == 'sigbr' | op == 'sigcatch' then return fail('unsupported local signal handler: ' || op)
       if n == 0 then return fail('unsupported instruction: ' || op)
       dest = localreg(args[1])
       if dest == '' then return fail('destination must be a local register')
@@ -562,6 +828,7 @@ fragment: class
       if hazard \== '' then call danger(hazard)
       store = 'store_set_int'
       if op == 'icopy' | op == 'iadd' | op == 'isub' | op == 'imult' | op == 'inc' | op == 'dec' | op == 'itob' | op == 'btoi' then store = 'store_component_int'
+      if modern() then call trackstate(op,args)
       call put(dest,expression,store)
       call edge(row + 1,_guard)
     end
@@ -571,6 +838,211 @@ fragment: class
     call emit '(define-fun ' || _returning || ' () Bool ' || returned || ')'
     call emit '(define-fun ' || _fallthrough || ' () Bool ' || reach(_ops[0] + 1) || ')'
     return 1
+
+  binding: method = .string
+    arg reg = .string
+    loc = _bindings.get(reg)
+    if loc == '' then return '(root ' || regnum(reg) || ')'
+    return loc
+  depth: method = .int
+    arg reg = .string
+    d = _depths.get(reg)
+    if d == '' then return 0
+    return d as .int
+  cellvalue: method = .string
+    arg reg = .string
+    call input(reg)
+    return '(cell' || depth(reg) || ' ' || _heap || ' ' || binding(reg) || ')'
+  writecell: method = .void
+    arg reg = .string, v = .string
+    call input(reg)
+    _serial = _serial+1; out = 'heap_' || _tag || '_' || _serial
+    call emit '(define-fun ' || out || ' () Heap (ite ' || _guard || ' (write' || depth(reg) || ' ' || _heap || ' ' || binding(reg) || ' ' || v || ') ' || _heap || '))'
+    if depth(reg) > 0 then call emit '(assert (=> ' || _guard || ' (stored' || depth(reg) || ' ' || _heap || ' ' || binding(reg) || ' ' || v || ')))'
+    _heap = out
+    return
+  bind: method = .int
+    arg reg = .string, loc = .string, newdepth = .int
+    call input(reg)
+    /* Structured literal paths, with separate alternatives at CFG joins.
+     * Refuse excessive nesting rather than truncate an address. */
+    if newdepth > 8 then return fail('attribute binding nesting exceeds eight')
+    d = max(depth(reg),newdepth)
+    call locationdepth(d)
+    _serial = _serial+1; out = 'loc_' || _tag || '_' || _serial
+    call emit '(define-fun ' || out || ' () Loc (ite ' || _guard || ' ' || loc || ' ' || binding(reg) || '))'
+    if depth(reg) == 0 & d > 0 then _borrowed[_borrowed[0]+1] = reg
+    call _bindings.set(reg,out); call _depths.set(reg,d as .string)
+    return 1
+  checkoverwrite: method = .void
+    arg dest = .string, source = .string
+    p = binding(dest); enabled = 'true'
+    if source \== '' then do
+      q = binding(source); enabled = '(distinct ' || p || ' ' || q || ')'
+      if depth(source) > 0 | depth(dest) > 0 then call danger('(and ' || enabled || ' (or (within' || depth(source) || ' ' || q || ' ' || p || ') (within' || depth(dest) || ' ' || p || ' ' || q || ')))')
+    end
+    do j = 1 to _borrowed[0]
+      reg = _borrowed[j]; loc = binding(reg)
+      call danger('(and ' || enabled || ' (distinct ' || loc || ' ' || p || ') (within' || depth(reg) || ' ' || loc || ' ' || p || '))')
+    end
+    return
+  trackstate: method = .void
+    arg op = .string, args = .string[]
+    /* Preserve the different full-state effects of a component prefix if
+     * an opaque suffix might inspect other VALUE components or bindings. */
+    id = opaqueid(op || ' ' || arrayjoin(args,','))
+    _serial = _serial+1; out = 'trace_' || _tag || '_' || _serial
+    call emit '(define-fun ' || out || ' () State (ite ' || _guard || ' (opaque_next_' || id || ' ' || _state || ') ' || _state || '))'
+    _state = out
+    return
+  terminalbounds: method = .void
+    arg object = .string, idx = .string
+    _serial = _serial+1; check = 'bounds_' || _tag || '_' || _serial
+    call emit '(define-fun ' || check || ' () Bool (and (bvsgt ' || idx || ' (_ bv0 64)) (bvule ' || idx || ' (count_of ' || object || '))))'
+    _terminal[_terminal[0]+1] = '(and ' || _guard || ' (not ' || check || '))'
+    _guard = '(and ' || _guard || ' ' || check || ')'
+    return
+
+  /* Use a catalogue/owner-bounded transfer in the universal check. The
+   * concrete query substitutes the known UTF-8 operation on owner-free cells.
+   * Each UF receives actual VALUE operands including old flags. */
+  componentflags: method = .string
+    arg code = .int, old = .string, a = .string, b = .string, mask = .string, exact = .string
+    f = '(vf ' || old || ')'
+    abstract = '(replace_bits ' || f || ' (op_flags ' || code || ' ' || old || ' ' || a || ' ' || b || ') ' || mask || ')'
+    return '(ite concrete ' || exact || ' ' || abstract || ')'
+  textsource: method = .string
+    arg text = .string
+    reg = localreg(text)
+    if reg \== '' then return cellvalue(reg)
+    quoted = stringliteral(text)
+    if quoted == '' then return ''
+    return '(with_string null_value ' || quoted || ' (cached ' || quoted || ' #x00000000))'
+
+  componentstep: method = .int
+    arg op = .string, args = .string[], row = .int
+    mask = .string; lit = .string; obj = .string; idx = .string
+    n = args[0]
+    if op == 'brflags' then do
+      if n \== 3 then return fail('brflags requires a label, local and mask')
+      where = target(args[1],row); reg = localreg(args[2]); mask = literal(args[3])
+      if where == 0 then return 0
+      if reg == '' | mask == '' then return fail('brflags requires local and literal mask')
+      test = '(distinct (bvand (vf ' || cellvalue(reg) || ') #x7fffffff ((_ extract 31 0) ' || mask || ')) #x00000000)'
+      call edge(where,'(and ' || _guard || ' ' || test || ')')
+      call edge(row+1,'(and ' || _guard || ' (not ' || test || '))')
+      return 1
+    end
+    if n == 0 then return fail('component instruction requires a destination')
+    dest = localreg(args[1])
+    if dest == '' then return fail('component destination requires a local')
+    old = cellvalue(dest); flags = '(vf ' || old || ')'
+    a = ''; b = ''; src = ''; expr = ''; nextval = ''; exact = ''
+    if n >= 2 then src = localreg(args[2])
+    if src \== '' then a = cellvalue(src)
+    select
+      when op == 'setflags' then do
+        if n \== 2 then return fail('setflags requires a local and literal mask')
+        mask = literal(args[2]); if mask == '' then return fail('setflags requires a literal mask')
+        nextval = '(changed_flags ' || old || ' (set_flags ' || flags || ' ((_ extract 31 0) ' || mask || ')))'
+      end
+      when op == 'link' then do
+        if n \== 2 | src == '' then return fail('link requires two locals')
+        if \bind(dest,binding(src),depth(src)) then return 0
+      end
+      when op == 'unlink' then do
+        if n \== 1 then return fail('unlink requires one local')
+        if \bind(dest,'(root ' || regnum(dest) || ')',0) then return 0
+      end
+      when op == 'null' then do
+        if n \== 1 then return fail('null requires one local')
+        call checkoverwrite(dest,''); nextval = 'null_value'
+      end
+      when op == 'copy' then do
+        if n \== 2 | src == '' then return fail('copy requires two locals')
+        call checkoverwrite(dest,src); nextval = a
+      end
+      when op == 'load' then do
+        if n \== 2 | src \== '' then return fail('register LOAD aliases storage and is unsupported')
+        quoted = stringliteral(args[2])
+        if quoted \== '' then do
+          lit = textsource(args[2]); exact = '(cached ' || quoted || ' (bvand ' || flags || ' #xffffc3ff))'
+          flags = componentflags(1,old,lit,'null_value','#x00003cff',exact)
+          nextval = '(with_string ' || old || ' ' || quoted || ' ' || flags || ')'
+        end
+        else do
+          bits = floatliteral(args[2]); if bits == '' then return fail('unsupported LOAD literal')
+          lit = '(with_float null_value ' || bits || ' #x00003c00)'
+          flags = componentflags(2,old,lit,'null_value','#x000000ff',flags)
+          nextval = '(with_float ' || old || ' ' || bits || ' ' || flags || ')'
+        end
+      end
+      when op == 'attrlink' | op == 'attrgeti' | op == 'attrgetf' | op == 'attrgets' then do
+        if n \== 3 then return fail('attribute read requires three operands')
+        if op == 'attrlink' then do; obj = src; idx = operand(args[3]); end
+        else do; obj = localreg(args[3]); idx = operand(args[2]); end
+        if obj == '' | idx == '' then return fail('invalid attribute index or object')
+        object = cellvalue(obj); call terminalbounds(object,idx)
+        if op == 'attrlink' then do
+          if \bind(dest,'(child ' || binding(obj) || ' ' || idx || ')',depth(obj)+1) then return 0
+        end
+        else do
+          a = '(select (children ' || object || ') ' || idx || ')'
+          if op == 'attrgeti' then nextval = '(with_int ' || old || ' (vi ' || a || ') ' || flags || ')'
+          else if op == 'attrgetf' then nextval = '(with_float ' || old || ' (vd ' || a || ') ' || flags || ')'
+          else nextval = stringcopy(old,a)
+        end
+      end
+      when op == 'getattrs' then do
+        if n \== 2 | src == '' then return fail('getattrs requires two locals')
+        nextval = '(with_int ' || old || ' (count_of ' || a || ') ' || flags || ')'
+      end
+      when op == 'fcopy' | op == 'scopy' then do
+        if n \== 2 | src == '' then return fail('typed copy requires two locals')
+        if op == 'fcopy' then nextval = '(with_float ' || old || ' (vd ' || a || ') ' || flags || ')'
+        else nextval = stringcopy(old,a)
+      end
+      when op == 'strlen' then do
+        if n \== 2 | src == '' then return fail('strlen requires two locals')
+        s = '(vs ' || a || ')'; sf = '(vf ' || a || ')'
+        needed = '(and (distinct ' || s || ' "") (distinct (bvand ' || sf || ' #x00000003) #x00000003))'
+        updated = componentflags(3,a,'null_value','null_value','#x00003cff','(cached ' || s || ' ' || sf || ')')
+        call writecell(src,'(changed_flags ' || a || ' (ite ' || needed || ' ' || updated || ' ' || sf || '))')
+        old = cellvalue(dest); flags = '(vf ' || old || ')'
+        flags = componentflags(4,old,a,'null_value','#x000000ff',flags)
+        nextval = '(with_int ' || old || ' ((_ int2bv 64) (str.len ' || s || ')) ' || flags || ')'
+      end
+      when op == 'concat' | op == 'sconcat' then do
+        if n \== 3 then return fail('concatenation requires three operands')
+        a = textsource(args[2]); b = textsource(args[3])
+        if a == '' | b == '' | (src == '' & localreg(args[3]) == '') then return fail('unsupported concatenation operands')
+        space = ''; code = 5
+        if op == 'sconcat' then do; space = ' " "'; code = 6; end
+        expr = '(str.++ (vs ' || a || ')' || space || ' (vs ' || b || '))'
+        /* Concrete witnesses start with valid metrics. If a source has lost
+         * its cached count, the VM leaves the result's UTF flags unasserted. */
+        /* A Unicode scalar occupies at most four UTF-8 bytes. Discharge
+         * the VM's uint32 byte-metric bound before claiming equality. */
+        call danger('(> (str.len ' || expr || ') 1073741823)')
+        known = '(and (or (= (vs ' || a || ') "") (= (bvand (vf ' || a || ') #x00000003) #x00000003)) (or (= (vs ' || b || ') "") (= (bvand (vf ' || b || ') #x00000003) #x00000003)))'
+
+        exact = '(ite ' || known || ' (cached ' || expr || ' (bvand ' || flags || ' #xffffc3ff)) (bvand ' || flags || ' #xffffc300))'
+        flags = componentflags(code,old,a,b,'#x00003cff',exact)
+        nextval = '(with_string ' || old || ' ' || expr || ' ' || flags || ')'
+      end
+      otherwise return fail('unsupported component instruction: ' || op)
+    end
+    call trackstate(op,args)
+    if nextval \== '' then call writecell(dest,nextval)
+    call edge(row+1,_guard)
+    return 1
+  stringcopy: method = .string
+    arg old = .string, source = .string
+    exact = '(replace_bits (vf ' || old || ') (vf ' || source || ') #x00003c03)'
+    /* Both forms use copy_string_component. Equal VALUEs include equal flags,
+     * hence the helper's same-cell early return leaves the same projection. */
+    f = componentflags(7,old,source,'null_value','#x00003c03',exact)
+    return '(ite (= ' || old || ' ' || source || ') ' || old || ' (with_string ' || old || ' (vs ' || source || ') ' || f || '))'
 
   /* Full-state UFs deliberately retain failure/continuation and all hidden
    * payload, ownership, environment and callback state. No relation is invented

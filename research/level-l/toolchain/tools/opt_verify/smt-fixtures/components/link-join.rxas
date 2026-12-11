@@ -1,0 +1,8 @@
+* Writes through r3 reach r2 only on the linked arm. UNLINK restores base r3.
+brf join,r4
+link r3,r2
+join:
+icopy r3,r1
+unlink r3
+icopy r0,r3
+ret

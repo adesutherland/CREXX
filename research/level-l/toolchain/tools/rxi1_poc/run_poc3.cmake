@@ -4,6 +4,7 @@
 # Usage:
 #   cmake -P research/level-l/toolchain/tools/rxi1_poc/run_poc3.cmake
 #   cmake -DPOC3_CD_AIRCRAFT=100 -P research/level-l/toolchain/tools/rxi1_poc/run_poc3.cmake
+#   cmake -DPOC3_SMT_ONLY=ON -DSCRATCH_DIR=/path/to/scratch -P research/level-l/toolchain/tools/rxi1_poc/run_poc3.cmake
 #   (Optional: -DBUILD_DIR=/path/to/cmake-build-release -DPOC3_RICHARDS_REPS=20)
 
 cmake_minimum_required(VERSION 3.24)
@@ -33,6 +34,36 @@ set(LIBRARY_RXBIN "${BIN_DIR}/library.rxbin")
 set(CLASSLIB_RXBIN "${BIN_DIR}/classlib.rxbin")
 set(RXFNSL_RXAS_RXBIN "${BIN_DIR}/rxfnsl-rxas.rxbin")
 
+if(NOT DEFINED SCRATCH_DIR)
+  set(SCRATCH_DIR "${BUILD_DIR}/scratch/rxi1_poc3")
+endif()
+file(MAKE_DIRECTORY "${SCRATCH_DIR}")
+
+set(OPT_VERIFY_DIR "${POC_DIR}/../opt_verify")
+include("${OPT_VERIFY_DIR}/run_smt_components.cmake")
+
+function(run_poc3_smt)
+  set(cal "${OPT_VERIFY_DIR}/smt-fixtures")
+  set(poc "${POC_DIR}/smt_poc3")
+  smt_prepare()
+  smt_check("Calibration C valid" "${cal}/calibration-before.rxas" "${cal}/calibration-valid.rxas" r0.int 0)
+  smt_check("Calibration C fault" "${cal}/calibration-before.rxas" "${cal}/calibration-invalid.rxas" r0.int 1)
+  foreach(name smt1_const_branch smt2_seam_forward smt3_reg_compact)
+    smt_check("${name}" "${poc}/${name}_before.rxas" "${poc}/${name}_after.rxas" r0.int 0)
+  endforeach()
+  smt_check("smt4 overlapping live ranges" "${poc}/smt3_reg_compact_before.rxas"
+    "${poc}/smt4_bad_compact_fault.rxas" r0.int 1)
+  smt_check("smt5 supplied argument splice" "${poc}/smt5_splice_before.rxas"
+    "${poc}/smt5_splice_after.rxas" r0.int,r0.flags 0)
+  smt_check("smt6 reference lifetime" "${poc}/smt6_borrow_ref_unknown.rxas"
+    "${poc}/smt6_borrow_ref_unknown.rxas" r0.int 2 "refmake")
+endfunction()
+
+if(POC3_SMT_ONLY)
+  run_poc3_smt()
+  return()
+endif()
+
 foreach(_req "${RXC}" "${RXAS}" "${RXLINK}" "${RXVM}" "${RXBVM}" "${RXFORGE}" "${LIBRARY_RXBIN}" "${CLASSLIB_RXBIN}" "${RXFNSL_RXAS_RXBIN}")
   if(NOT EXISTS "${_req}")
     message(FATAL_ERROR "Missing required prebuilt Release artifact: ${_req}")
@@ -45,9 +76,6 @@ set(POC3_SRC "${POC_DIR}/rxi1_poc3.crexx")
 set(FIXTURES3_DIR "${POC_DIR}/fixtures_poc3")
 set(RICHARDS_SRC "${REPO_ROOT}/tests/benchmarks/awfy_richards.crexx")
 set(CD_SRC "${REPO_ROOT}/tests/benchmarks/awfy_cd.crexx")
-set(SCRATCH_DIR "${BUILD_DIR}/scratch/rxi1_poc3")
-
-file(MAKE_DIRECTORY "${SCRATCH_DIR}")
 
 function(run_checked label)
   execute_process(
@@ -66,20 +94,6 @@ function(run_checked label)
   if(_err)
     message(FATAL_ERROR "[${label}] unexpected warning/diagnostic on stderr:\n${_err}")
   endif()
-endfunction()
-
-function(run_expect_rc label expected_rc)
-  execute_process(
-    COMMAND ${ARGN}
-    WORKING_DIRECTORY "${SCRATCH_DIR}"
-    RESULT_VARIABLE _rc
-    OUTPUT_VARIABLE _out
-    ERROR_VARIABLE _err
-  )
-  if(NOT _rc EQUAL expected_rc)
-    message(FATAL_ERROR "[${label}] expected exit code ${expected_rc}, got ${_rc}:\n${_err}\n${_out}")
-  endif()
-  message(STATUS "[SMT PASS: ${label}] rc=${_rc} (expected ${expected_rc})")
 endfunction()
 
 # 0. Build deterministic manifest of all 144 rxfnsb + 53 classlib single-module .rxbin files.
@@ -272,65 +286,10 @@ run_checked("PoC-3 Supplementary Forged Native Splicer Datapoint"
   "${SCRATCH_DIR}/rxi1_poc3_forge"
   --run-scale "${BUILD_DIR}" "${SCRATCH_DIR}" --kernel-only)
 
-# 7. Optional `rxas_smt` Bounded Scalar Equivalence Verification Hook (if peer smt_poc3 fixtures & z3 exist).
-set(SMT_POC3_DIR "${POC_DIR}/smt_poc3")
-set(OPT_VERIFY_DIR "${REPO_ROOT}/research/level-l/toolchain/tools/opt_verify")
-find_program(Z3_EXE NAMES z3 PATHS /opt/homebrew/bin /usr/local/bin)
-
-if(EXISTS "${SMT_POC3_DIR}/smt1_const_branch_before.rxas" AND Z3_EXE)
-  get_filename_component(_z3_dir "${Z3_EXE}" DIRECTORY)
-  set(ENV{PATH} "${_z3_dir}:$ENV{PATH}")
-  message(STATUS "[rxas_smt] Found peer SMT fixtures and Z3 (${Z3_EXE}); running Calibration C + smt1..smt5 ...")
-
-  if(NOT EXISTS "${SCRATCH_DIR}/rxas_smt.rxbin"
-     OR "${OPT_VERIFY_DIR}/rxas_smt.rexx" IS_NEWER_THAN "${SCRATCH_DIR}/rxas_smt.rxbin")
-    run_checked("rxc rxas_smt"
-      "${RXC}" --no-exe-import -i "${BIN_DIR}" -o "${SCRATCH_DIR}/rxas_smt" "${OPT_VERIFY_DIR}/rxas_smt.rexx")
-    run_checked("rxas rxas_smt"
-      "${RXAS}" -o "${SCRATCH_DIR}/rxas_smt" "${SCRATCH_DIR}/rxas_smt.rxas")
-  endif()
-
-  run_expect_rc("Calibration C (valid -> 0)" 0
-    "${RXVM}" "${SCRATCH_DIR}/rxas_smt.rxbin" "${LIBRARY_RXBIN}" -a
-    --before "${OPT_VERIFY_DIR}/smt-fixtures/calibration-before.rxas"
-    --after  "${OPT_VERIFY_DIR}/smt-fixtures/calibration-valid.rxas"
-    --live-out r0 --solver z3)
-
-  run_expect_rc("Calibration C (invalid -> 1)" 1
-    "${RXVM}" "${SCRATCH_DIR}/rxas_smt.rxbin" "${LIBRARY_RXBIN}" -a
-    --before "${OPT_VERIFY_DIR}/smt-fixtures/calibration-before.rxas"
-    --after  "${OPT_VERIFY_DIR}/smt-fixtures/calibration-invalid.rxas"
-    --live-out r0 --solver z3)
-
-  run_expect_rc("smt1_const_branch (0 PROVED EQUIVALENT)" 0
-    "${RXVM}" "${SCRATCH_DIR}/rxas_smt.rxbin" "${LIBRARY_RXBIN}" -a
-    --before "${SMT_POC3_DIR}/smt1_const_branch_before.rxas"
-    --after  "${SMT_POC3_DIR}/smt1_const_branch_after.rxas"
-    --live-out r0 --solver z3)
-
-  run_expect_rc("smt2_seam_forward (0 PROVED EQUIVALENT)" 0
-    "${RXVM}" "${SCRATCH_DIR}/rxas_smt.rxbin" "${LIBRARY_RXBIN}" -a
-    --before "${SMT_POC3_DIR}/smt2_seam_forward_before.rxas"
-    --after  "${SMT_POC3_DIR}/smt2_seam_forward_after.rxas"
-    --live-out r0 --solver z3)
-
-  run_expect_rc("smt3_reg_compact (0 PROVED EQUIVALENT)" 0
-    "${RXVM}" "${SCRATCH_DIR}/rxas_smt.rxbin" "${LIBRARY_RXBIN}" -a
-    --before "${SMT_POC3_DIR}/smt3_reg_compact_before.rxas"
-    --after  "${SMT_POC3_DIR}/smt3_reg_compact_after.rxas"
-    --live-out r0 --solver z3)
-
-  run_expect_rc("smt4_bad_compact_fault (1 COUNTEREXAMPLE)" 1
-    "${RXVM}" "${SCRATCH_DIR}/rxas_smt.rxbin" "${LIBRARY_RXBIN}" -a
-    --before "${SMT_POC3_DIR}/smt3_reg_compact_before.rxas"
-    --after  "${SMT_POC3_DIR}/smt4_bad_compact_fault.rxas"
-    --live-out r0 --solver z3)
-
-  run_expect_rc("smt5_nonscalar_unknown (2 UNKNOWN)" 2
-    "${RXVM}" "${SCRATCH_DIR}/rxas_smt.rxbin" "${LIBRARY_RXBIN}" -a
-    --before "${SMT_POC3_DIR}/smt5_nonscalar_unknown.rxas"
-    --after  "${SMT_POC3_DIR}/smt5_nonscalar_unknown.rxas"
-    --live-out r0 --solver z3)
+# 7. Include the maintained SMT panel when Z3 is installed.
+find_program(Z3_EXE NAMES z3 HINTS /opt/homebrew/bin /usr/local/bin)
+if(Z3_EXE)
+  run_poc3_smt()
 endif()
 
 message(STATUS "=== ALL PoC-3 (RXI1-STEP03 / RXI1-AC04 / RXI1-AC05 / POSTPERF-05) GATES PASSED ===")
