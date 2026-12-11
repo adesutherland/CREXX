@@ -272,8 +272,12 @@ targets merely because they ship with the SDK.
 |---|---|---|
 | `rxfnsl.rxbin` / `rxfnsl` | Core source, AST, IR and transformations | `library.rxbin` |
 | `rxfnsl-analysis.rxbin` / `rxfnsl_analysis` | `llirgraph`, `llireffects`, `llirinline` | Core and `library.rxbin` |
-| `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxi1capsule`, `llrxi1splice` | `library.rxbin` |
+| `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxi1capsule`, `llrxi1splice` | `library.rxbin` |
 | `rxfnsl-execute.rxbin` / `rxfnsl_execute` | `llirexecute` | Core, analysis and `library.rxbin` |
+
+The RXAS package also supplies the pure Rexx semantic graph builder, RXTB task
+binding and bounded single-module encoder for assembler and linker consumers.
+See the [semantic graph API](doc/rxas-design.md#semantic-graphs-and-task-bindings).
 
 The [RXAS guide](doc/rxas-design.md#construct-one-function) supplies a complete
 independent producer. Its emitted program runs without these SDK images. The

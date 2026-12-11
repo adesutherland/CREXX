@@ -6,12 +6,16 @@ import llrxascatalog
 /* The owning objects have admitted their cross-references before layout.
  * Assemble the six wire sections using byte offsets relative to byte zero. */
 encode_image: procedure = .binary
-  arg expose m = .modules, expose p = .pools, expose g = .graph, compress = .int, expose diagnostic = .string
+  arg expose m = .modules, expose p = .pools, expose g = .graph, compress = .int, expose diagnostic = .string, limit = 9223372036854775807
   parts = .binary[]; stored = .binary[]; sizes = .int[]; offsets = .int[]
   zip = .compression(); empty = .binary; out = .binary; block = .binary
-  size = .int; total = .int; k = .int; at = .int; flags = .int
+  size = .int; total = .int; k = .int; at = .int; flags = .int; padding = .int
   if compress <> 0 & compress <> 1 then do
     diagnostic = 'Expected compress=0 or 1'
+    return empty
+  end
+  if limit < 304 then do
+    diagnostic = 'RXBIN_LIMIT: encoded output exceeds the explicit byte limit'
     return empty
   end
   parts[2] = m.code(); parts[1] = m.table()
@@ -29,8 +33,12 @@ encode_image: procedure = .binary
       block = zip.pack(block)
       if <blen>(block) < size then stored[k] = block
     end
-    total = (total + 7) <and> -8
-    offsets[k] = total; block = stored[k]; total = total + <blen>(block)
+    padding = (0-total) <and> 7; block = stored[k]; size = <blen>(block)
+    if padding > limit-total | size > limit-total-padding then do
+      diagnostic = 'RXBIN_LIMIT: encoded output exceeds the explicit byte limit'
+      return empty
+    end
+    offsets[k] = total+padding; total = offsets[k]+size
   end
   assembler bresize out,total
   block = 'cReXx008' as .binary
@@ -327,12 +335,21 @@ image: class
    */
   compose: method = .binary
     arg m = .modules, p = .pools, g = .graph, compress = 1
+    return compose_bounded(m,p,g,compress,9223372036854775807)
+
+  /** Compose a validated image and check its final wire size before allocating
+   * the output. The component and compression arguments match compose().
+   * @param limit maximum number of output bytes, including header and padding
+   * @return complete RXBIN or empty with error() on refusal
+   */
+  compose_bounded: method = .binary
+    arg m = .modules, p = .pools, g = .graph, compress = .int, limit = .int
     empty = .binary
     if compress <> 0 & compress <> 1 then do; _message = 'Expected compress=0 or 1'; return empty; end
     if \p.validate() then do; _message = 'Pool:' p.error(); return empty; end
     if \g.validate() then do; _message = 'Graph:' g.error(); return empty; end
     if \m.rebind(p,g) then do; _message = 'Module:' m.error(); return empty; end
-    return encode_image(m,p,g,compress,_message)
+    return encode_image(m,p,g,compress,_message,limit)
 
   /** Encode all six sections from their decoded representations.
    * @param compress one selects LZSS independently on each section if smaller;
@@ -453,7 +470,7 @@ pool_valid_payload: procedure = .int
  * dense pool slots. This accepts unordered records without allocating based
  * on a potentially sparse ID. A zero tag slot means unoccupied. */
 pool_scan: procedure = .int
-  arg expose bytes = .binary, metadata = .int, pools_count = .int, load_rows = .int, expose counts = .int[], expose starts = .binary, expose tags = .binary, expose values = .binary[], expose visits = .int
+  arg expose bytes = .binary, metadata = .int, pools_count = .int, load_rows = .int, expose counts = .int[], expose starts = .binary, expose tags = .binary, expose values = .binary[], expose visits = .int, sparse_limit = 0
   n = .int; rows = .int; pos = .int; row = .int; pool = .int; id = .int
   tag = .int; size = .int; endpos = .int; slot = .int; chunk = .binary
   n = <blen>(bytes)
@@ -466,6 +483,7 @@ pool_scan: procedure = .int
     pool = <at..u32>(pos) bytes
     id = <at..u32>(pos + 4) bytes
     tag = <at..u32>(pos + 8) bytes
+    if sparse_limit > 0 & id >= sparse_limit then return 0
     if pool >= pools_count | tag > 22 | (tag >= 7) <> metadata then return 0
     if <at..u32>(pos + 12) bytes <> 0 then return 0
     size = <at..i64>(pos + 16) bytes
@@ -479,6 +497,9 @@ pool_scan: procedure = .int
       visits = visits + size
       assembler bslice chunk,bytes,pos,size
       values[slot + 1] = chunk
+    end
+    else if sparse_limit > 0 then do
+      if id >= counts[pool + 1] then counts[pool + 1] = id+1
     end
     else counts[pool + 1] = counts[pool + 1] + 1
     pos = pos + size
@@ -549,6 +570,30 @@ pools: class
    */
   decode: method = .int
     arg constants = .binary, metadata = .binary, modules = .int
+    if \load_sections(constants,metadata,modules,0) then return 0
+    if \validate() then do; _pool_count = 0; return 0; end
+    return 1
+
+  /** Load the envelopes of a single resolved assembler pool for admission.
+   * Inspect the record widths, then call validate() before using any record
+   * references. Missing IDs remain visible as kind -1, so native allocation
+   * failures and malformed records are observed in native encounter order.
+   * @param constants expanded RXC8 section
+   * @param metadata expanded RXD8 section
+   * @return 1 if envelopes, per-section tags and unique IDs are structurally valid
+   */
+  load_resolved: method = .int
+    arg constants = .binary, metadata = .binary
+    limit = .int; csize = .int; msize = .int
+    csize = <blen>(constants); msize = <blen>(metadata)
+    limit = (csize <idiv> 24) + (msize <idiv> 24) + (((csize <mod> 24)+(msize <mod> 24)) <idiv> 24)
+    if limit > 4294967295 then do
+      _pool_count = 0; _error = 'resolved record space exceeds 32-bit IDs'; return 0
+    end
+    return load_sections(constants,metadata,1,limit)
+
+  load_sections: method = .int
+    arg constants = .binary, metadata = .binary, modules = .int, sparse_limit = .int
     sizes = .int[]; n = .int; i = .int
     _pool_count = 0; _checked = 0; _visits = 0; _error = 'invalid RXC8/RXD8 header'
     if <blen>(constants) < 16 | <blen>(metadata) < 16 then return 0
@@ -557,14 +602,13 @@ pools: class
     n = <at..u32>(8) constants
     if n < 1 | n > modules | n <> <at..u32>(8) metadata then return 0
     do i = 1 to n; sizes[i] = 0; end
-    if \pool_scan(constants,0,n,0,sizes,_first,_tags,_values,_visits) | \pool_scan(metadata,1,n,0,sizes,_first,_tags,_values,_visits) then do
+    if \pool_scan(constants,0,n,0,sizes,_first,_tags,_values,_visits,sparse_limit) | \pool_scan(metadata,1,n,0,sizes,_first,_tags,_values,_visits,sparse_limit) then do
       _error = 'invalid pool record header, length or padding'; return 0
     end
     if \reset(sizes) then return 0
-    if \pool_scan(constants,0,n,1,sizes,_first,_tags,_values,_visits) | \pool_scan(metadata,1,n,1,sizes,_first,_tags,_values,_visits) then do
+    if \pool_scan(constants,0,n,1,sizes,_first,_tags,_values,_visits,sparse_limit) | \pool_scan(metadata,1,n,1,sizes,_first,_tags,_values,_visits,sparse_limit) then do
       _error = 'duplicate or non-contiguous pool record ID'; _pool_count = 0; return 0
     end
-    if \validate() then do; _pool_count = 0; return 0; end
     return 1
 
   /** Return pool row visits, padding inspections and payload bytes sliced by
@@ -594,6 +638,19 @@ pools: class
     arg pool = .int, id = .int
     if id < 0 | id >= records(pool) then return -1
     return <at..u8>(<packed..int>(pool) _first + id) _tags - 1
+
+  /** Check a procedure (0), exposure (1) or metadata (2) module head.
+   * The wire NONE sentinel is valid for each of the three head fields.
+   */
+  admits_head: method = .int
+    arg pool = .int, id = .int, field = .int
+    k = .int
+    if field < 0 | field > 2 then return 0
+    if id = 4294967295 then return 1
+    k = kind(pool,id)
+    if field = 0 then return k = 4
+    if field = 1 then return k = 5 | k = 6
+    return k >= 7 & k <= 22
 
   /** Copy a record's encoded payload.
    * @param pool zero-based wire pool number
@@ -1277,6 +1334,39 @@ modules: class
     <packed..int>(_opcount) _arity_start = used
     return
 
+  /** Return the catalogue operand count, or -1 for an unknown opcode. */
+  arity: method = .int
+    arg opcode = .int
+    if opcode < 0 | opcode >= _opcount then return -1
+    return (<packed..int>(opcode + 1) _arity_start) - (<packed..int>(opcode) _arity_start)
+
+  /** Classify a zero-based operand before or after graph binding.
+   * @return 1 for a type, 2 for a member, 3 for a factory, otherwise zero.
+   */
+  graph_operand: method = .int
+    arg opcode = .int, operand = .int
+    first = .int; kind = .int
+    if operand < 0 | operand >= arity(opcode) then return 0
+    first = <packed..int>(opcode) _arity_start
+    kind = <at..u8>(first + operand) _types
+    if kind < 8 then return 0
+    return kind - 7
+
+  /** Check a physical assembler operand, where graph references still name
+   * strings in the selected pool. Opcode and position use catalogue numbering.
+   * @return one for an admitted physical cell, zero for a bad value or slot.
+   */
+  admits_unresolved: method = .int
+    arg opcode = .int, operand = .int, value = .int, expose p = .pools, pool = .int
+    first = .int; kind = .int
+    if operand < 0 | operand >= arity(opcode) then return 0
+    first = <packed..int>(opcode) _arity_start
+    kind = <at..u8>(first + operand) _types
+    if kind <= 1 then return 1
+    if kind = 2 then return value >= 0 & value <= 255
+    if kind >= 8 then kind = 3
+    return p.kind(pool,value) = kind - 3
+
   /** Start a new table with n slots. Define each slot, then use rebind()
    * or image.compose() to validate references in the selected owners.
    * @return 1 on success or 0 for an unrepresentable module count
@@ -1451,14 +1541,14 @@ modules: class
 
   mod_heads: method = .int
     arg pool = .int, row = .int
-    step = .int; head = .int; k = .int
+    step = .int; head = .int
     do step = 0 to 2
       head = <at..u32>(row + 68 + step * 4) _headers
-      if head = 4294967295 then iterate
-      k = _pools.kind(pool,head)
-      if step = 0 & k <> 4 then return mod_fail('invalid procedure head')
-      if step = 1 & k <> 5 & k <> 6 then return mod_fail('invalid expose head')
-      if step = 2 & (k < 7 | k > 22) then return mod_fail('invalid metadata head')
+      if \_pools.admits_head(pool,head,step) then do
+        if step = 0 then return mod_fail('invalid procedure head')
+        if step = 1 then return mod_fail('invalid expose head')
+        return mod_fail('invalid metadata head')
+      end
     end
     return 1
 

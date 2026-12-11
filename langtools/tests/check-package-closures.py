@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Independent package contract: do not derive expected membership from the
 # producer being checked, or an accidental selector change would bless itself.
 ANALYSIS = {'llirgraph', 'llireffects', 'llirinline'}
-OPTIONAL = ANALYSIS | {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxi1capsule', 'llrxi1splice', 'llirexecute'}
+OPTIONAL = ANALYSIS | {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice', 'llirexecute'}
 
 
 def digest(path):
@@ -123,8 +123,8 @@ def main():
         ('analysis', 'analysis.ctl', 'rxfnsl-analysis', ANALYSIS,
          core | ANALYSIS | {'rxfnsb'}, [base, core_image]),
         ('rxas', 'rxas.ctl', 'rxfnsl-rxas',
-         {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxi1capsule', 'llrxi1splice'},
-         {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxi1capsule', 'llrxi1splice', 'lllimits', 'rxfnsb'},
+         {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice'},
+         {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice', 'lllimits', 'rxfnsb'},
          [base, sdk / 'rexx/lllimits.rxbin']),
         ('execute', 'execute.ctl', 'rxfnsl-execute', {'llirexecute'},
          core | {'llirgraph', 'llireffects', 'llirexecute', 'rxfnsb'},
@@ -160,6 +160,8 @@ def main():
     fingerprint = hashlib.sha256(''.join(digest(ROOT / name) for name in catalog_inputs).encode()).hexdigest()
     assert fingerprint in (sdk / 'rxas/llrxascatalog.crexx').read_text(), 'stale canonical RXAS view'
 
+    source_imports([ROOT / 'lib/rxfnsl/rxas/llrxgraph.crexx'], {'llrxbin', 'llrxascatalog'})
+
     imports(build / 'langtools/bootstrap/imports', [base, core_image])
     tools = list((ROOT / 'langtools/rexx').glob('*.crexx'))
     tools += list((ROOT / 'langtools/common').glob('*.crexx')) + [ROOT / 'langtools/rxlang.crexx']
@@ -176,7 +178,7 @@ def main():
         inputs, selectors, output = control(compilers / owner / 'opt/service.ctl')
         assert output == compilers / 'products' / f'll{language}compiler'
         required = {'llirgraph', 'llireffects', 'llirinline',
-                    'llrxascatalog', 'llrxas', 'llrxbin', 'llrxi1capsule', 'llrxi1splice'}
+                    'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice'}
         assert required <= selectors and 'llirexecute' not in selectors
         assert {analysis_image, build / 'bin/rxfnsl-rxas.rxbin'} <= set(inputs)
         assert build / 'bin/rxfnsl-execute.rxbin' not in inputs

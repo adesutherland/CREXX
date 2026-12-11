@@ -7,7 +7,9 @@ target records, whole-register assignment and RXAS rendering, `llrxi1capsule`
 for `O(I)` six-duty `RXI1` capsule production, and `llrxi1splice` for `O(1)`
 capsule registry gating, single-pass batch call-site splicing and four-step
 linear post-inline cleanup. `llrxbin` reads and writes multi-module RXBIN 008 images,
-including compressed sections, typed pool references and semantic graph indexes. A compiler, assembler, linker, code generator or
+including compressed sections, typed pool references and semantic graph indexes.
+`llrxgraph` builds those facts and binds instructions and task targets to them.
+A compiler, assembler, linker, code generator or
 another tooling program can use it independently of the research Classic compiler.
 
 The general IR, graph analysis and semantic proof services have their own
@@ -65,6 +67,40 @@ and signal algorithms. The fingerprint input list in
 entry/signal/value contracts used by the view. Changing an owner regenerates
 the view. Compile requests
 read this prepared image; they do not invoke native source-compiler services.
+
+## Semantic graphs and task bindings
+
+For assembly input, pass one NUL-terminated binary module name, its global
+count, procedure/exposure/metadata heads, physical instruction cells, expanded
+RXC8 and RXD8 sections, and the byte cap in that order. An absent head accepts
+`-1` or the wire sentinel `4294967295`. Each instruction starts with a
+little-endian u32 opcode and u32 operand count. Each operand occupies one
+eight-byte cell. A graph operand names a STRING record in the module pool.
+
+`llrxgraph..validate_resolved(...,cap,error,reservedbytes)` admits the physical
+records before optimization. `llrxgraph..encode_resolved(...,cap,image,error,reservedbytes)`
+also resolves metadata, emits the graph and produces a complete RXBIN 008 image.
+Both return 0 on success, 1 for invalid input and 2 for an exhausted byte cap.
+The portable reservation uses the 64-bit UTF-8 record layout with eight-byte
+alignment, plus the instruction cells. Encoding also charges the final image.
+The encoder clears the output on failure.
+
+For multiple modules, create a `.llrxgraph..binding()` and call
+`bind_modules(modules,pools,sourcegraphs,origins)`. Give each module a zero
+origin when its graph operands still name pool strings. A positive origin
+selects a one-based source graph from which the service recovers the names
+of already resolved operands. On success the service returns 1, rewrites
+instruction cells, seals matching task binding slots across pools, and
+exposes the merged graph through `graphdata()`. Pass it to
+`image.compose(modules,pools,graph,compress)`. On rejection, inspect
+`error()`. The input cells and pools retain their original values.
+
+`f64(text,bits,error)` accepts a complete numeric byte span and returns 0
+with eight little-endian bytes rounded to nearest, ties to even. It preserves
+signed zero and rounds underflow and overflow at the binary64 boundaries.
+`sha256(bytes)` returns 32 digest bytes. `graph_digest(graph)` hashes the
+canonical facts and indexes. `task_placeholder(symbol)` creates an 80-byte
+relocation value consumable by `materialize_task_bindings(pools,graph,error)`.
 
 ## Construct one function
 

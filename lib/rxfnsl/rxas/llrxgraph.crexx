@@ -1,0 +1,2134 @@
+/* cREXX License (MIT). Semantic graphs and resolved RXBIN module admission. */
+options levelb
+namespace llrxgraph expose builder binding f64 sha256 task_placeholder graph_digest materialize_task_bindings validate_resolved encode_resolved
+import llrxbin
+import llrxascatalog
+
+/* The C metadata strings are UTF-8 byte sequences. All lexical punctuation
+ * and whitespace recognized by rxsignature is single-byte ASCII. */
+sig_slice: procedure = .string
+  arg bytes = .binary, first = .int, limit = .int
+  if first >= limit then return ''
+  return (<at..binary>(first,limit-first) bytes) as .string
+
+sig_space: procedure = .int
+  arg c = .int
+  return c=32 | (c>=9 & c<=13)
+
+sig_trim: procedure = .string
+  arg bytes = .binary, first = .int, limit = .int
+  do while first<limit
+    if \sig_space(<at..u8>(first) bytes) then leave
+    first=first+1
+  end
+  do while first<limit
+    if \sig_space(<at..u8>(limit-1) bytes) then leave
+    limit=limit-1
+  end
+  return sig_slice(bytes,first,limit)
+
+/** Construct the wire descriptor, preserving the supplied signature spelling.
+ * @param name callable or member symbol
+ * @param result return type (empty denotes .void)
+ * @param args argument declarations
+ * @return rxsig1 descriptor
+ */
+signature_parts: procedure = .string
+  arg name=.string, result=.string, args=.string
+  if result=='' then result='.void'
+  return 'rxsig1|' || name || '|' || result || '|' || args
+
+/* Parse one top-level argument after balanced bracket splitting. */
+sig_arg: procedure = .int
+  arg raw=.binary, start=.int, limit=.int, expose typ=.string, expose flags=.int
+  at=.int; eq=.int; argname=.string
+  at=start; flags=0
+  do while at<limit
+    if \sig_space(<at..u8>(at) raw) then leave
+    at=at+1
+  end
+  if limit-at>6 then do
+    if sig_slice(raw,at,at+6)=='expose' & sig_space(<at..u8>(at+6) raw) then do
+      flags=1; at=at+6
+      do while at<limit
+        if \sig_space(<at..u8>(at) raw) then leave
+        at=at+1
+      end
+    end
+  end
+  if at<limit then do
+    if <at..u8>(at) raw=63 then do
+      flags=flags+2; at=at+1
+    end
+  end
+  do eq=at to limit-1
+    if <at..u8>(eq) raw=61 then leave
+  end
+  if eq>=limit then return 0
+  argname=sig_trim(raw,at,eq)
+  if argname=='...' then flags=flags+4
+  typ=sig_trim(raw,eq+1,limit)
+  return typ\==''
+
+/** Parse an RXG8 callable descriptor, ignoring parameter names for matching.
+ * @param descriptor complete rxsig1 spelling
+ * @param name trimmed symbol on success
+ * @param result trimmed return type on success
+ * @param args original argument substring on success
+ * @param types parameter type spellings in declaration order
+ * @param flags corresponding REF, OPTIONAL and VARARG bits
+ * @return 1 on success, 0 on malformed prefix, brackets or declarations
+ */
+parse_signature: procedure = .int
+  arg descriptor=.string, expose name=.string, expose result=.string, expose args=.string, expose types=.string[], expose flags=.int[]
+  raw=.binary; n=.int; start=.int; eq=.int; at=.int; c=.int; depth=.int; argc=.int; typ=.string; mode=.int
+  emptyt=.string[]; emptyf=.int[]
+  types=emptyt; flags=emptyf; raw=descriptor as .binary; n=<blen>(raw)
+  if n<9 then return 0
+  if sig_slice(raw,0,7)\=='rxsig1|' then return 0
+  do eq=7 to n-1
+    if <at..u8>(eq) raw=124 then leave
+  end
+  if eq>=n then return 0
+  name=sig_trim(raw,7,eq); start=eq+1
+  do eq=start to n-1
+    if <at..u8>(eq) raw=124 then leave
+  end
+  if eq>=n then return 0
+  result=sig_trim(raw,start,eq)
+  if start=eq then result='.void'
+  start=eq+1; args=sig_slice(raw,start,n)
+  if start=n then return 1
+  depth=0; argc=0
+  do at=start to n
+    c=44
+    if at<n then c=<at..u8>(at) raw
+    select c
+      when 91 then depth=depth+1
+      when 93 then do
+        if depth=0 then return 0
+        depth=depth-1
+      end
+      when 44 then do
+        if depth=0 then do
+          if \sig_arg(raw,start,at,typ,mode) then return 0
+          argc=argc+1; types[argc]=typ; flags[argc]=mode; start=at+1
+        end
+      end
+      otherwise nop
+    end
+  end
+  return depth=0
+
+/** Compare the parameter contracts of two parsed descriptors.
+ * @param lt left type spellings
+ * @param lf left parameter flags
+ * @param rt right type spellings
+ * @param rf right parameter flags
+ * @return 1 for exact arity, flags and types
+ */
+args_equal: procedure = .int
+  arg lt=.string[], lf=.int[], rt=.string[], rf=.int[]
+  i=.int
+  if lt[0]\=rt[0] then return 0
+  do i=1 to lt[0]
+    if lf[i]\=rf[i] | lt[i]\==rt[i] then return 0
+  end
+  return 1
+
+/** Compute the native graph's 64-bit FNV-1a identity hash.
+ * @param text exact UTF-8 bytes of the canonical type, descriptor or symbol
+ * @return all 64 hash bits in a signed integer
+ * Multiplication by 2^40+435 is split at bit 32 to avoid signed overflow.
+ */
+graph_hash: procedure = .int
+  arg text=.string
+  raw=.binary; lo=.int; hi=.int; lifted=.int; i=.int
+  raw=text as .binary; lo=1939669891; hi=342167472
+  do i=0 to <blen>(raw)-1
+    lo=lo <xor> (<at..u8>(i) raw)
+    lifted=lo*435
+    hi=(hi*435+lo*256+(lifted <shr> 32)) <and> 4294967295
+    lo=lifted <and> 4294967295
+  end
+  return (hi <shl> 32) <or> lo
+
+/** Normalize a source or metadata type name to its RXG8 identity.
+ * @param name original bytes with optional leading dot and scope separators
+ * @return canonical name preserving builtin leading dots and ordinary bytes
+ */
+normalize_type: procedure = .string
+  arg name=.string
+  raw=.binary; out=.binary; n=.int; i=.int; j=.int; c=.int; start=.int
+  raw=name as .binary; n=<blen>(raw)
+  if n=0 then return ''
+  start=0
+  if <at..u8>(0) raw=46 then do
+    do i=1 to n-1
+      c=<at..u8>(i) raw
+      if c=46 | c=58 then leave
+    end
+    if i=n then return name
+    start=1
+  end
+  assembler bresize out,n
+  i=start; j=0
+  do while i<n
+    c=<at..u8>(i) raw; i=i+1
+    if (c=46 | c=58) & i<n then do
+      if <at..u8>(i) raw=c then do
+        c=46; i=i+1
+      end
+    end
+    <at..u8>(j) out=c; j=j+1
+  end
+  return sig_slice(out,0,j)
+
+/* A counted length prefix preserves all characters in type/name spellings. */
+sig_component: procedure = .string
+  arg value=.string
+  raw=.binary
+  raw=value as .binary
+  return <blen>(raw) || ':' || value
+
+sig_shape: procedure = .string
+  arg result=.string, types=.string[], flags=.int[]
+  parts=.binary[]; part=.binary; out=.binary; mode=.string; suffix=.string; at=.int; n=.int; i=.int; size=.int
+  parts[1]=sig_component(result) as .binary
+  part=parts[1]; size=<blen>(part)
+  do i=1 to types[0]
+    mode=flags[i] as .string; suffix=sig_component(types[i])
+    part=(mode || suffix) as .binary; parts[i+1]=part
+    size=size+<blen>(part)
+  end
+  assembler bresize out,size
+  at=0
+  do i=1 to parts[0]
+    part=parts[i]; n=<blen>(part)
+    assembler bupdate out,at,part
+    at=at+n
+  end
+  return out as .string
+
+/* A definition can replace .unknown in an import. Concrete definitions must
+ * agree on every component. The caller already compared symbols. */
+sig_compatible: procedure = .int
+  arg existing=.string, incoming=.string, old_import=.int, new_import=.int
+  at=.string[]; af=.int[]; bt=.string[]; bf=.int[]; an=.string; bn=.string
+  ar=.string; br=.string; args=.string; i=.int
+  if existing==incoming then return 1
+  if \parse_signature(existing,an,ar,args,at,af) then return 0
+  if \parse_signature(incoming,bn,br,args,bt,bf) then return 0
+  if an\==bn & an\=='' & bn\=='' then return 0
+  if ar\==br then do
+    if old_import=new_import then return 0
+    if (old_import & ar\=='.unknown') | (new_import & br\=='.unknown') then return 0
+  end
+  if at[0]\=bt[0] then return 0
+  do i=1 to at[0]
+    if af[i]\=bf[i] then return 0
+    if at[i]\==bt[i] then do
+      if old_import=new_import then return 0
+      if (old_import & at[i]\=='.unknown') | (new_import & bt[i]\=='.unknown') then return 0
+    end
+  end
+  return 1
+
+
+/** Resolve an identity against the indexes of a completed RXG8/RXI8 graph.
+ * @param graph validated graph
+ * @param table fact selector 1 (type), 2 (member), or 6 (callable)
+ * @param text source type spelling, member descriptor, or exact callable symbol
+ * @return zero-based ID, or -1 when absent. Member contracts ignore arg names.
+ */
+wire_find: procedure = .int
+  arg expose graph=.llrxbin..graph, table=.int, text=.string
+  key=.string; candidate=.string; h=.int; v=.int; index=.int; column=.int; n=.int
+  lo=.int; hi=.int; mid=.int; id=.int; offset=.int; sign=.int
+  key=text; column=1; sign=1 <shl> 63
+  select table
+    when 1 then do
+      index=10; key=normalize_type(text)
+    end
+    when 2 then do
+      index=11; column=2
+    end
+    when 6 then index=12
+    otherwise return -1
+  end
+  h=graph_hash(key); lo=0; n=graph.count(table); hi=n
+  do while lo<hi
+    mid=(lo+hi) <shr> 1; v=graph.field(index,mid,1)
+    if (v <xor> sign)<(h <xor> sign) then lo=mid+1
+    else hi=mid
+  end
+  do while lo<n
+    if graph.field(index,lo,1)\=h then leave
+    id=graph.field(index,lo,2); offset=graph.field(table,id,column)
+    candidate=graph.string_bytes(offset) as .string
+    if candidate==key then return id
+    lo=lo+1
+  end
+  if table=2 then do id=0 to n-1
+    offset=graph.field(table,id,2); candidate=graph.string_bytes(offset) as .string
+    if sig_compatible(candidate,key,0,0) then return id
+  end
+  return -1
+
+/* A separate-chaining exact-key index. Nodes keep precomputed hashes across
+ * geometric growth. The head and link slots hold one-based node numbers. */
+graphmap: class
+  _heads=.int[]; _links=.int[]; _keys=.string[]; _values=.int[]; _hashes=.int[]
+  _capacity=.int; _n=.int; _visits=.int
+
+  *: factory
+    _capacity=16; _heads[16]=0
+    return
+
+  work: method = .int
+    return _visits
+
+  get: method = .int
+    arg key=.string
+    h=.int; node=.int; raw=.binary
+    h=graph_hash(key); raw=key as .binary; _visits=_visits+1+<blen>(raw)
+    node=_heads[(h <and> (_capacity-1))+1]
+    do while node>0
+      _visits=_visits+1
+      if _hashes[node]=h then do
+        if _keys[node]==key then return _values[node]
+      end
+      node=_links[node]
+    end
+    return -1
+
+  set: method = .void
+    arg key=.string, id=.int
+    h=.int; node=.int; slot=.int; i=.int; raw=.binary
+    h=graph_hash(key); raw=key as .binary; _visits=_visits+1+<blen>(raw)
+    slot=(h <and> (_capacity-1))+1; node=_heads[slot]
+    do while node>0
+      _visits=_visits+1
+      if _hashes[node]=h then do
+        if _keys[node]==key then do
+          _values[node]=id
+          return
+        end
+      end
+      node=_links[node]
+    end
+    if _n>=_capacity then do
+      _capacity=_capacity*2
+      assembler setattrs _heads,0
+      _heads[_capacity]=0
+      do i=1 to _n
+        slot=(_hashes[i] <and> (_capacity-1))+1
+        _links[i]=_heads[slot]; _heads[slot]=i
+      end
+      _visits=_visits+_n+_capacity
+      slot=(h <and> (_capacity-1))+1
+    end
+    _n=_n+1; _keys[_n]=key; _values[_n]=id; _hashes[_n]=h
+    _links[_n]=_heads[slot]; _heads[slot]=_n
+    return
+
+/** Incremental owner of RXG8 facts and sorted RXI8 identities. Initialize
+ * with start(), submit facts in native visitation order, then call finish().
+ * IDs are zero-based. Text lookups compare exact bytes after the owning
+ * normalization. First failure is retained for diagnostics until start().
+ */
+builder: class
+  _lookup=.graphmap
+  _num=.int[]; _cols=.int[]; _bases=.int[]; _cells=.int[]
+  _types=.string[]; _names=.string[]; _descs=.string[]; _calls=.string[]
+  _pool=.binary; _used=.int; _factsize=.int; _indexsize=.int; _visits=.int; _message=.string; _started=.int
+
+  /** Construct a builder. Call start() on the received instance. */
+  *: factory
+    _cols[1]=5; _cols[2]=7; _cols[3]=2; _cols[4]=5; _cols[5]=5
+    _cols[6]=8; _cols[7]=3; _cols[8]=4; _cols[9]=7
+    _message='graph builder has not been started'
+    return
+
+  /** Discard prior facts and seed the native builtin IDs 0..8.
+   * @return 1 when the builtin types are available
+   */
+  start: method = .int
+    _lookup=.graphmap(); _started=1; _visits=0; _used=0; _factsize=48; _indexsize=40; _message=''
+    assembler setattrs _num,0
+    _num[9]=0
+    assembler setattrs _bases,0
+    assembler setattrs _cells,0
+    assembler setattrs _types,0
+    assembler setattrs _names,0
+    assembler setattrs _descs,0
+    assembler setattrs _calls,0
+    assembler bresize _pool,_used
+    call add_type('.void',1,0)
+    call add_type('.object',1,0)
+    call add_type('.boolean',1,0)
+    call add_type('.int',1,0)
+    call add_type('.float',1,0)
+    call add_type('.decimal',1,0)
+    call add_type('.string',1,0)
+    call add_type('.binary',1,0)
+    return add_type('.unknown',1,0)=8
+
+  /** Return the first construction or validation failure, empty on success. */
+  error: method = .string
+    return _message
+
+  /** Return cumulative construction visits, including keyed lookups and final validation. */
+  work: method = .int
+    if \_started then return 0
+    return _visits+_lookup.work()
+
+  fail: method = .int
+    arg message=.string
+    if _message=='' then _message=message
+    return -1
+
+  /** Return the current fact count; unknown table selectors give zero.
+   * @param tab fact selector 1..9 in llrxbin.graph order
+   */
+  count: method = .int
+    arg tab=.int
+    if \_started | tab<1 | tab>9 then return 0
+    return _num[tab]
+
+  /** Read a field of the in-progress facts using llrxbin.graph coordinates.
+   * @param tab fact selector 1..9
+   * @param row zero-based row
+   * @param column one-based wire field
+   * @return wire value, or zero for an invalid coordinate
+   */
+  field: method = .int
+    arg tab=.int, row=.int, column=.int
+    if \_started | tab<1 | tab>9 then return 0
+    if row<0 | row>=_num[tab] | column<1 | column>_cols[tab] then return 0
+    return _cells[_bases[row*9+tab]+column]
+
+  newrow: method = .int
+    arg tab=.int
+    base=.int; id=.int; facts=.int; indexes=.int
+    /* Ordinary columns are u32. Each hash/procedure offset contributes one
+     * additional u32. Edges have two indexes and parameters have none. */
+    facts=4*_cols[tab]; indexes=12
+    if tab=1 | tab=2 then facts=facts+4
+    if tab=6 then facts=facts+8
+    if tab=3 then indexes=0
+    if tab=4 then indexes=32
+    if _factsize+_used+facts>4294967295 | _indexsize+indexes>4294967295 then return fail('semantic graph exceeds 32-bit section size')
+    _factsize=_factsize+facts; _indexsize=_indexsize+indexes
+    base=_cells[0]; id=_num[tab]; _bases[id*9+tab]=base
+    _cells[base+_cols[tab]]=0; _num[tab]=id+1; _visits=_visits+1
+    return base
+
+  /* The append-only string pool retains the replaced import descriptor,
+   * exactly like native RXG8. Geometric allocation bounds prefix copies. */
+  store_string: method = .int
+    arg text=.string
+    raw=.binary; n=.int; at=.int; cap=.int
+    raw=text as .binary; n=<blen>(raw); at=_used
+    if n>=4294967295-_factsize-at then return fail('RXG8 string pool exceeds 32-bit offsets')
+    _used=at+n+1; cap=<blen>(_pool)
+    if cap<_used then do
+      if cap<64 then cap=64
+      do while cap<_used
+        cap=cap*2
+        if cap>4294967295 then cap=4294967295
+      end
+      _visits=_visits+at
+      assembler bresize _pool,cap
+    end
+    if n>0 then assembler bupdate _pool,at,raw
+    <at..u8>(at+n) _pool=0; _visits=_visits+n+1
+    return at
+
+  /** Return canonical type text, or empty for an unknown zero-based ID. */
+  type_name: method = .string
+    arg id=.int
+    if id<0 | id>=_types[0] then return ''
+    return _types[id+1]
+
+  /** Return the trimmed member name, or empty for an unknown zero-based ID. */
+  member_name: method = .string
+    arg id=.int
+    if id<0 | id>=_names[0] then return ''
+    return _names[id+1]
+
+  /** Return the original member descriptor, or empty for an unknown zero-based ID. */
+  member_descriptor: method = .string
+    arg id=.int
+    if id<0 | id>=_descs[0] then return ''
+    return _descs[id+1]
+
+  /** Return the current callable descriptor, or empty for an unknown zero-based ID. */
+  callable_descriptor: method = .string
+    arg id=.int
+    if id<0 | id>=_calls[0] then return ''
+    return _calls[id+1]
+
+  /** Find a normalized type by source or metadata spelling, returning its ID or -1. */
+  find_type: method = .int
+    arg name=.string
+    if \_started then return -1
+    return _lookup.get('t' || normalize_type(name))
+
+  /** Intern a type in encounter order and refine a prior opaque declaration.
+   * @param name source or canonical spelling
+   * @param kind opaque, builtin, class, interface, or expression (0..4)
+   * @param flags additional wire bits
+   * @return stable ID, or -1 for a conflict
+   */
+  add_type: method = .int
+    arg name=.string, kind=.int, flags=.int
+    key=.string; canonical=.string; raw=.binary; id=.int; base=.int; old=.int; at=.int
+    if _message\=='' then return -1
+    canonical=normalize_type(name); raw=canonical as .binary
+    key='t' || canonical; id=_lookup.get(key)
+    if id>=0 then do
+      base=_bases[id*9+1]; old=_cells[base+3]
+      if old=0 then _cells[base+3]=kind
+      else if kind\=0 & kind\=old then return fail('conflicting kind for type ' || canonical)
+      _cells[base+4]=_cells[base+4] <or> flags
+      return id
+    end
+    at=store_string(canonical)
+    if at<0 then return -1
+    id=_num[1]; base=newrow(1)
+    if base<0 then return -1
+    _cells[base+1]=at; _cells[base+2]=<blen>(raw); _cells[base+3]=kind
+    _cells[base+4]=flags; _cells[base+5]=graph_hash(canonical); _types[id+1]=canonical
+    call _lookup.set(key,id)
+    return id
+
+
+  /* Named contracts match an unnamed wildcard of the same shape. An
+   * unnamed query selects the first encountered member of that shape. */
+  member_id: method = .int
+    arg name=.string, shape=.string
+    id=.int
+    if name=='' then return _lookup.get('a' || shape)
+    id=_lookup.get('m' || sig_component(name) || shape)
+    if id<0 then return _lookup.get('w' || shape)
+    return id
+
+  /** Find the first member with an equivalent rxsig1 contract, or -1.
+   * @param descriptor raw descriptor, whose parameter names are descriptive
+   */
+  find_member: method = .int
+    arg descriptor=.string
+    name=.string; result=.string; args=.string; types=.string[]; modes=.int[]
+    if \_started then return -1
+    if \parse_signature(descriptor,name,result,args,types,modes) then return -1
+    return member_id(name,sig_shape(result,types,modes))
+
+  /** Intern a member, adding its formal parameter rows only on first use.
+   * @param name member name
+   * @param result declared return type
+   * @param args raw parameter declarations
+   * @param flags METHOD, FINAL or FACTORY bits
+   * @return stable member ID or -1 on invalid signature
+   */
+  add_member: method = .int
+    arg name=.string, result=.string, args=.string, flags=.int
+    desc=.string; sym=.string; ret=.string; tail=.string; types=.string[]; modes=.int[]
+    shape=.string; id=.int; base=.int; first=.int; tid=.int; rt=.int; i=.int; noff=.int; doff=.int
+    if _message\=='' then return -1
+    desc=signature_parts(name,result,args)
+    if \parse_signature(desc,sym,ret,tail,types,modes) then return fail('invalid member signature ' || desc)
+    shape=sig_shape(ret,types,modes); id=member_id(sym,shape)
+    if id>=0 then do
+      base=_bases[id*9+2]; _cells[base+6]=_cells[base+6] <or> flags
+      return id
+    end
+    rt=add_type(ret,0,0); first=_num[3]
+    if rt<0 then return -1
+    do i=1 to types[0]
+      tid=add_type(types[i],0,0)
+      if tid<0 then return -1
+      base=newrow(3)
+      if base<0 then return -1
+      _cells[base+1]=tid; _cells[base+2]=modes[i]
+    end
+    noff=store_string(sym); doff=store_string(desc)
+    if noff<0 | doff<0 then return -1
+    id=_num[2]; base=newrow(2)
+    if base<0 then return -1
+    _cells[base+1]=noff; _cells[base+2]=doff
+    _cells[base+3]=rt; _cells[base+4]=first; _cells[base+5]=types[0]
+    _cells[base+6]=flags; _cells[base+7]=graph_hash(desc); _names[id+1]=sym; _descs[id+1]=desc
+    if _lookup.get('a' || shape)<0 then call _lookup.set('a' || shape,id)
+    if sym=='' then call _lookup.set('w' || shape,id)
+    else call _lookup.set('m' || sig_component(sym) || shape,id)
+    return id
+
+  /** Find a callable by exact symbol bytes, returning its ID or -1. */
+  find_callable: method = .int
+    arg symbol=.string
+    if \_started then return -1
+    return _lookup.get('c' || symbol)
+
+  /** Intern callable identity and replace an earlier compatible import.
+   * @param symbol exact callable symbol
+   * @param result return type
+   * @param args raw parameter declarations
+   * @param module zero-based native module
+   * @param proc native procedure offset in code cells
+   * @param flags callable flags (IMPORTED = 1)
+   * @return ID, or -1 on incompatible signatures, flags or definitions
+   */
+  add_callable: method = .int
+    arg symbol=.string, result=.string, args=.string, module=.int, proc=.int, flags=.int
+    desc=.string; name=.string; ret=.string; tail=.string; types=.string[]; modes=.int[]
+    id=.int; base=.int; i=.int; old=.int; incoming=.int; noff=.int; doff=.int
+    if _message\=='' then return -1
+    desc=signature_parts(symbol,result,args)
+    if \parse_signature(desc,name,ret,tail,types,modes) then return fail('invalid callable signature ' || desc)
+    if add_type(ret,0,0)<0 then return -1
+    do i=1 to types[0]
+      if add_type(types[i],0,0)<0 then return -1
+    end
+    id=find_callable(symbol)
+    if id>=0 then do
+      base=_bases[id*9+6]; old=_cells[base+6] <and> 1; incoming=flags <and> 1
+      if (_cells[base+6] <and> -2)\=(flags <and> -2) then return fail('conflicting callable flags for ' || symbol)
+      if \sig_compatible(_calls[id+1],desc,old,incoming) then return fail('conflicting callable signature for ' || symbol)
+      if \old & \incoming then do
+        if _cells[base+5]\=module | _cells[base+7]\=proc then return fail('conflicting callable definition for ' || symbol)
+      end
+      if old & \incoming then do
+        doff=store_string(desc)
+        if doff<0 then return -1
+        _cells[base+2]=doff; _cells[base+5]=module; _cells[base+6]=flags; _cells[base+7]=proc; _calls[id+1]=desc
+      end
+      return id
+    end
+    noff=store_string(symbol); doff=store_string(desc)
+    if noff<0 | doff<0 then return -1
+    id=_num[6]; base=newrow(6)
+    if base<0 then return -1
+    _cells[base+1]=noff; _cells[base+2]=doff; _cells[base+3]=4294967295; _cells[base+4]=4294967295
+    _cells[base+5]=module; _cells[base+6]=flags; _cells[base+7]=proc; _cells[base+8]=graph_hash(symbol)
+    _calls[id+1]=desc; call _lookup.set('c' || symbol,id)
+    return id
+
+  /** Add an edge once; the first origin and ordinal win.
+   * @param source source type ID
+   * @param target target type ID
+   * @param relation implements, inherits class, extends interface, or alias
+   * @param module zero-based origin module
+   * @param ordinal metadata encounter ordinal
+   * @return 1 for a valid new or repeated edge, 0 for invalid references
+   */
+  add_edge: method = .int
+    arg source=.int, target=.int, relation=.int, module=.int, ordinal=.int
+    key=.string; id=.int; base=.int
+    if _message\=='' then return 0
+    if source<0 | source>=_num[1] | target<0 | target>=_num[1] then return 0
+    key='e' || source || ':' || target || ':' || relation
+    if _lookup.get(key)>=0 then return 1
+    id=_num[4]; base=newrow(4)
+    if base<0 then return 0
+    _cells[base+1]=source; _cells[base+2]=target; _cells[base+3]=relation
+    _cells[base+4]=module; _cells[base+5]=ordinal; call _lookup.set(key,id)
+    return 1
+
+  /** Find an existing interface factory bucket, or -1.
+   * @param owner interface type ID
+   * @param member factory member ID
+   */
+  find_factory: method = .int
+    arg owner=.int, member=.int
+    if \_started then return -1
+    return _lookup.get('f' || owner || ':' || member)
+
+  /** Ensure a unique factory bucket, retaining flags from its first origin.
+   * @param owner interface or opaque type ID
+   * @param member factory member ID
+   * @param flags member flags including FACTORY
+   * @return 1 for an existing or new bucket, 0 for invalid references
+   */
+  ensure_factory: method = .int
+    arg owner=.int, member=.int, flags=.int
+    key=.string; id=.int; base=.int
+    if _message\=='' then return 0
+    if owner<0 | owner>=_num[1] | member<0 | member>=_num[2] then return 0
+    key='f' || owner || ':' || member
+    if _lookup.get(key)>=0 then return 1
+    id=_num[8]; base=newrow(8)
+    if base<0 then return 0
+    _cells[base+1]=owner; _cells[base+2]=member; _cells[base+3]=flags
+    call _lookup.set(key,id)
+    return 1
+
+  /** Add a member declaration and its interface factory bucket if required.
+   * @param owner declaring type ID
+   * @param member declared member ID
+   * @param flags declaration flags
+   * @param module zero-based origin module
+   * @param ordinal metadata encounter ordinal
+   * @return 1 on success, 0 for an invalid reference
+   */
+  add_declaration: method = .int
+    arg owner=.int, member=.int, flags=.int, module=.int, ordinal=.int
+    key=.string; id=.int; base=.int
+    if _message\=='' then return 0
+    if owner<0 | owner>=_num[1] | member<0 | member>=_num[2] then return 0
+    key='d' || owner || ':' || member || ':' || flags
+    if _lookup.get(key)>=0 then return 1
+    id=_num[5]; base=newrow(5)
+    if base<0 then return 0
+    _cells[base+1]=owner; _cells[base+2]=member
+    _cells[base+3]=flags; _cells[base+4]=module; _cells[base+5]=ordinal; call _lookup.set(key,id)
+    base=_bases[member*9+2]; _cells[base+6]=_cells[base+6] <or> flags
+    if (flags <and> 4)\=0 & field(1,owner,3)\=2 then return ensure_factory(owner,member,flags)
+    return 1
+
+  /** Find the callable bound to the owner and member, or -1. */
+  find_dispatch: method = .int
+    arg owner=.int, member=.int
+    if \_started then return -1
+    return _lookup.get('b' || owner || ':' || member)
+
+  /** Bind a dispatch tuple and update its callable's owner and member.
+   * @param owner concrete or interface type ID
+   * @param member dispatch member ID
+   * @param callable target callable ID
+   * @return 1 on success, 0 on invalid references or an inconsistent rebind
+   */
+  add_dispatch: method = .int
+    arg owner=.int, member=.int, callable=.int
+    key=.string; old=.int; base=.int
+    if _message\=='' then return 0
+    if owner<0 | owner>=_num[1] | member<0 | member>=_num[2] | callable<0 | callable>=_num[6] then return 0
+    key='b' || owner || ':' || member; old=_lookup.get(key)
+    if old>=0 then return old=callable
+    base=newrow(7)
+    if base<0 then return 0
+    _cells[base+1]=owner; _cells[base+2]=member; _cells[base+3]=callable
+    base=_bases[callable*9+6]; _cells[base+3]=owner; _cells[base+4]=member
+    call _lookup.set(key,callable)
+    return 1
+
+  /** Add a provider once for its interface, factory member and class.
+   * @param owner interface type ID
+   * @param member factory member ID
+   * @param concrete implementing class ID
+   * @param factory_id factory callable ID
+   * @param matcher optional match callable ID, or -1
+   * @param module zero-based origin module
+   * @param ordinal origin metadata ordinal
+   * @return provider ID, or -1 on invalid references
+   */
+  add_provider: method = .int
+    arg owner=.int, member=.int, concrete=.int, factory_id=.int, matcher=.int, module=.int, ordinal=.int
+    key=.string; id=.int; base=.int
+    if _message\=='' then return -1
+    if owner<0 | owner>=_num[1] | concrete<0 | concrete>=_num[1] | member<0 | member>=_num[2] then return -1
+    if factory_id<0 | factory_id>=_num[6] then return -1
+    if matcher=4294967295 then matcher=-1
+    if matcher< -1 | matcher>=_num[6] then return -1
+    key='p' || owner || ':' || member || ':' || concrete; id=_lookup.get(key)
+    if id>=0 then return id
+    if matcher<0 then matcher=4294967295
+    id=_num[9]; base=newrow(9)
+    if base<0 then return -1
+    _cells[base+1]=owner; _cells[base+2]=member; _cells[base+3]=concrete
+    _cells[base+4]=factory_id; _cells[base+5]=matcher; _cells[base+6]=module; _cells[base+7]=ordinal
+    call _lookup.set(key,id)
+    return id
+
+
+  /* Bounds were checked at insertion. Kinds can be refined by later input,
+   * so enforce relationship and factory semantics only on the completed set. */
+  semantic_checks: method = .int
+    i=.int; base=.int; source=.int; target=.int; a=.int; b=.int; rel=.int; bits=.int
+    do i=0 to _num[4]-1
+      base=_bases[i*9+4]; source=_cells[base+1]; target=_cells[base+2]; rel=_cells[base+3]
+      a=field(1,source,3); b=field(1,target,3)
+      if source=target | rel<1 | rel>4 then return fail('invalid relationship edge')
+      if (rel=1 & (a\=2 | b\=3)) | (rel=2 & (a\=2 | b\=2)) | (rel=3 & (a\=3 | b\=3)) then return fail('inconsistent relationship kinds')
+    end
+    do i=0 to _num[5]-1
+      base=_bases[i*9+5]; a=field(1,_cells[base+1],3); bits=_cells[base+3]
+      if (a\=2 & a\=3) | bits<0 | bits>7 | (bits <and> 5)=0 then return fail('invalid member declaration')
+    end
+    do i=0 to _num[6]-1
+      bits=field(6,i,6)
+      if bits<0 | bits>1 then return fail('invalid callable flags')
+    end
+    do i=0 to _num[8]-1
+      base=_bases[i*9+8]; a=field(1,_cells[base+1],3); bits=field(2,_cells[base+2],6)
+      if (a\=0 & a\=3) | (_cells[base+3] <and> 4)=0 | (bits <and> 4)=0 then return fail('invalid factory bucket')
+    end
+    do i=0 to _num[9]-1
+      base=_bases[i*9+9]; source=_cells[base+1]; target=_cells[base+2]
+      a=field(1,source,3); b=field(1,_cells[base+3],3); bits=field(2,target,6)
+      if a\=3 | b\=2 | (bits <and> 4)=0 then return fail('invalid factory provider')
+      if find_factory(source,target)<0 then return fail('provider has no factory bucket')
+    end
+    _visits=_visits+_num[4]+_num[5]+_num[6]+_num[8]+_num[9]
+    if _num[4]>0 then do
+      if \acyclic(2) | \acyclic(3) then return fail('inheritance contains a cycle')
+    end
+    return 1
+
+  /* Kahn traversal over only inheritance edges of the selected relation. */
+  acyclic: method = .int
+    arg relation=.int
+    heads=.int[]; links=.int[]; degrees=.int[]; pending=.int[]
+    i=.int; base=.int; source=.int; target=.int; tail=.int; front=.int; edge=.int; n=.int; edges=.int
+    n=_num[1]; heads[n]=0; degrees[n]=0; edges=0
+    do i=0 to _num[4]-1
+      base=_bases[i*9+4]
+      if _cells[base+3]\=relation then iterate
+      source=_cells[base+1]+1; target=_cells[base+2]+1
+      degrees[target]=degrees[target]+1; links[i+1]=heads[source]; heads[source]=i+1; edges=edges+1
+    end
+    _visits=_visits+_num[4]
+    if edges=0 then return 1
+    tail=0
+    do i=1 to n
+      if degrees[i]=0 then do
+        tail=tail+1; pending[tail]=i
+      end
+    end
+    front=1
+    do while front<=tail
+      edge=heads[pending[front]]; front=front+1
+      do while edge>0
+        base=_bases[(edge-1)*9+4]; target=_cells[base+2]+1
+        degrees[target]=degrees[target]-1
+        if degrees[target]=0 then do
+          tail=tail+1; pending[tail]=target
+        end
+        edge=links[edge]
+        _visits=_visits+1
+      end
+    end
+    _visits=_visits+n+tail
+    return tail=n
+
+  /* The composite keys below encode the native unsigned comparator fields
+   * in big-endian order. Stable radix order supplies the final insertion-ID
+   * tie break. A provider's final component is raw class name bytes. */
+  emit_index: method = .int
+    arg expose graph=.llrxbin..graph, tab=.int, src=.int
+    keys=.binary[]; ids=.int[]; key=.binary; suffix=.binary; empty=.binary
+    n=.int; i=.int; id=.int; base=.int; a=.int; b=.int; c=.int; len=.int; offset=.int; pos=.int
+    n=_num[src]
+    if n=0 then return 1
+    do i=1 to n
+      base=_bases[(i-1)*9+src]; key=empty; suffix=empty
+      if tab<=12 then do
+        len=8
+        assembler bresize key,len
+        a=_cells[base+_cols[src]]
+        call radix_number key,0,8,a
+      end
+      else do
+        a=_cells[base+1]; b=_cells[base+2]; c=0; len=8
+        select tab
+          when 13 then do
+            c=b; b=_cells[base+3]; len=12
+          end
+          when 14 then do
+            c=a; a=b; b=_cells[base+3]; len=12
+          end
+          when 18 then do
+            c=_cells[base+3]; suffix=_types[c+1] as .binary
+            len=8+<blen>(suffix)
+          end
+          otherwise nop
+        end
+        assembler bresize key,len
+        call radix_number key,0,4,a
+        call radix_number key,4,4,b
+        if tab=13 | tab=14 then call radix_number key,8,4,c
+        if tab=18 & len>8 then do
+          offset=8; assembler bupdate key,offset,suffix
+        end
+      end
+      keys[i]=key; ids[i]=i; _visits=_visits+len
+    end
+    call radix_order keys,ids,_visits
+    do pos=1 to n
+      id=ids[pos]-1; base=_bases[id*9+src]; i=pos-1
+      if tab<=12 then do
+        if \graph.put_field(tab,i,1,_cells[base+_cols[src]]) then return 0
+        if \graph.put_field(tab,i,2,id) then return 0
+      end
+      else do
+        a=_cells[base+1]; b=_cells[base+2]; c=id
+        if tab=13 | tab=14 then do
+          if tab=13 then c=b
+          else do
+            c=a; a=b
+          end
+          b=_cells[base+3]
+          if \graph.put_field(tab,i,4,id) then return 0
+        end
+        if tab=16 then c=_cells[base+3]
+        if \graph.put_field(tab,i,1,a) then return 0
+        if \graph.put_field(tab,i,2,b) then return 0
+        if \graph.put_field(tab,i,3,c) then return 0
+      end
+    end
+    _visits=_visits+2*n
+    return 1
+
+  /** Build both portable sections and validate the completed graph.
+   * @param graph receives the graph only after successful validation
+   * @return 1 on success, 0 on failure; error() describes the cause
+   */
+  finish: method = .int
+    arg expose graph=.llrxbin..graph
+    candidate=.llrxbin..graph(); pool=.binary; src=.int[]; t=.int; i=.int; j=.int; base=.int; ok=.int
+    if _message\=='' then return 0
+    if semantic_checks()<0 then return 0
+    pool=<at..binary>(0,_used) _pool
+    if \candidate.prepare(pool,_num) then do
+      call fail(candidate.error())
+      return 0
+    end
+    do t=1 to 9
+      do i=0 to _num[t]-1
+        base=_bases[i*9+t]
+        do j=1 to _cols[t]
+          if \candidate.put_field(t,i,j,_cells[base+j]) then do
+            call fail('field outside RXG8 wire range')
+            return 0
+          end
+        end
+      end
+      _visits=_visits+_num[t]*_cols[t]
+    end
+    src[1]=1; src[2]=2; src[3]=6; src[4]=4; src[5]=4; src[6]=5; src[7]=7; src[8]=8; src[9]=9
+    do t=10 to 18
+      if \emit_index(candidate,t,src[t-9]) then do
+        call fail('field outside RXI8 wire range')
+        return 0
+      end
+    end
+    ok=candidate.validate(); _visits=_visits+candidate.work()
+    if \ok then do
+      call fail(candidate.error())
+      return 0
+    end
+    graph=candidate
+    return 1
+
+radix_number: procedure
+  arg expose key=.binary, start=.int, width=.int, value=.int
+  i=.int
+  do i=start+width-1 to start by -1
+    <at..u8>(i) key=value <and> 255
+    value=value <shr> 8
+  end
+  return
+
+/* Stable, iterative most-significant-digit radix sort. Bucket zero sorts a
+ * shorter prefix before its extensions. Only intervals containing at least
+ * two keys enter the stack. Equal-digit runs need no scatter or bucket scan. */
+radix_order: procedure
+  arg expose keys=.binary[], expose ids=.int[], expose visits=.int
+  low=.int[]; high=.int[]; depth=.int[]; count=.int[]; nextslot=.int[]; digits=.int[]; temp=.int[]
+  top=.int; lo=.int; hi=.int; d=.int; i=.int; col=.int; small=.int; large=.int; at=.int; n=.int; id=.int; key=.binary
+  n=ids[0]
+  if n<2 then return
+  top=1; low[1]=1; high[1]=n; depth[1]=0; count[257]=0
+  do while top>0
+    lo=low[top]; hi=high[top]; d=depth[top]; top=top-1
+    do forever
+      small=258; large=0
+      do i=lo to hi
+        id=ids[i]; key=keys[id]; col=1
+        if d < (<blen>(key)) then col=2+<at..u8>(d) key
+        count[col]=count[col]+1; digits[i]=col
+        if col<small then small=col
+        if col>large then large=col
+      end
+      visits=visits+hi-lo+1
+      if small=large then do
+        count[small]=0
+        if small=1 then leave
+        d=d+1
+        iterate
+      end
+      at=lo
+      do col=small to large
+        nextslot[col]=at
+        if count[col]>1 & col>1 then do
+          top=top+1; low[top]=at; high[top]=at+count[col]-1; depth[top]=d+1
+        end
+        at=at+count[col]; count[col]=0
+      end
+      do i=lo to hi
+        col=digits[i]; temp[nextslot[col]]=ids[i]; nextslot[col]=nextslot[col]+1
+      end
+      do i=lo to hi
+        ids[i]=temp[i]
+      end
+      visits=visits+2*(hi-lo+1)+large-small+1
+      leave
+    end
+  end
+  return
+
+/* A semantic field is a C string within a validated RXC8 STRING payload.
+ * Its first embedded NUL terminates the graph spelling, even when the value
+ * retains subsequent bytes for other consumers. */
+semantic_string: procedure = .string
+  arg expose pools = .llrxbin..pools, pool = .int, id = .int
+  payload = .binary; bytes = .binary; pos = .int; n = .int
+  payload = pools.payload(pool,id)
+  n = <blen>(payload)
+  do pos = 16 to n - 1
+    if <at..u8>(pos) payload = 0 then leave
+  end
+  if pos = 16 then return ''
+  bytes = <at..binary>(16,pos-16) payload
+  return bytes as .string
+
+semantic_member_flags: procedure = .int
+  arg text = .string
+  bytes = .binary; n = .int; pos = .int
+  bytes = text as .binary; n = <blen>(bytes)
+  if text == 'factory' then return 4
+  if text == 'final method' then return 3
+  if n < 6 then return 0
+  if (<at..binary>(0,6) bytes) <> ('method' as .binary) then return 0
+  do pos = 6 to n - 5
+    if (<at..binary>(pos,5) bytes) = ('final' as .binary) then return 3
+  end
+  return 1
+
+/* Match a factory return spelling against the normalized type or its leaf.
+ * Namespaces may be explicit on either side of the comparison. */
+semantic_spelling: procedure = .int
+  arg spelling = .string, canonical = .string
+  normalized = .string; raw = .binary; leaf = .binary; pos = .int; size = .int
+  normalized = normalize_type(spelling)
+  if normalized == canonical then return 1
+  raw = canonical as .binary; size = <blen>(raw)
+  do pos = size - 1 to 0 by -1
+    if <at..u8>(pos) raw = 46 then leave
+  end
+  if pos + 1 = size then return 0
+  leaf = <at..binary>(pos+1,size-pos-1) raw
+  raw = normalized as .binary; size = <blen>(raw)
+  do pos = size - 1 to 0 by -1
+    if <at..u8>(pos) raw = 46 then leave
+  end
+  if pos + 1 = size then return 0
+  return leaf = (<at..binary>(pos+1,size-pos-1) raw)
+
+/* The selector separator is the first pair of dots in the parsed name. */
+semantic_selector: procedure = .int
+  arg name = .string, expose contract = .string, expose member = .string
+  raw = .binary; size = .int; pos = .int
+  raw = name as .binary; size = <blen>(raw)
+  do pos = 0 to size - 2
+    if <at..u16>(pos) raw = 11822 then do
+      if pos + 2 = size then return 0
+      contract = ''
+      if pos > 0 then contract = (<at..binary>(0,pos) raw) as .string
+      member = (<at..binary>(pos+2,size-pos-2) raw) as .string
+      return 1
+    end
+  end
+  contract = name; member = '*'
+  return size > 0
+
+/** Construct and validate one merged cREXX graph from module metadata and
+ * graph-bearing instructions. The returned module operands name the new
+ * graph even when the inputs use separate graphs or pool-string operands.
+ */
+binding: class
+  _graph = .llrxbin..graph
+  _message = .string
+  _visits = .int
+
+  /** Create an independent semantic binding service. */
+  *: factory
+    _graph = .llrxbin..graph()
+    return
+
+  /** Build a graph, check all input graph operands, and replace those cells
+   * in the caller's module table. No cell is published until all IDs resolve.
+   * @param modules modules in destination order, modified on success
+   * @param pools destination pool records, including shared pools. Task binding
+   * placeholders are materialized on success.
+   * @param sourcegraphs graphs of input images with resolved operands
+   * @param origins one entry per module: zero for pool STRING IDs, otherwise
+   * the one-based index in sourcegraphs supplying that module's graph IDs
+   * @return 1 on success, 0 on malformed metadata, conflicting declarations,
+   * malformed code or unresolved operands. See error() for the failing stage.
+   */
+  bind_modules: method = .int
+    arg expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, sourcegraphs = .llrxbin..graph[], origins = .int[]
+    worker = .semantic_build; ok = .int
+    worker = .semantic_build()
+    _graph = .llrxbin..graph()
+    ok = worker.build(modules,pools,sourcegraphs,origins,_graph)
+    _message = worker.diagnostic(); _visits = worker.visits()
+    return ok
+
+  /** @return the validated result of the last successful bind, or an empty
+   * unprepared graph after construction or a failed bind. */
+  graphdata: method = .llrxbin..graph
+    return _graph
+
+  /** @return a diagnostic for the last failed bind, or empty on success. */
+  error: method = .string
+    return _message
+
+  /** @return structural and lookup work from the last binding operation. */
+  work: method = .int
+    return _visits
+
+/* A worker owns the temporary joins, source-domain caches and pending cell
+ * updates for exactly one build. Rows in linked lists are biased by one so
+ * that zero is the empty list. */
+semantic_build: class
+  _b = .builder
+  _groups = .graphmap
+  _p = .llrxbin..pools
+  _error = .string
+  _work = .int
+  _record = .int[]; _module = .int[]; _ordinal = .int[]; _tag = .int[]
+  _records = .int
+  _pool = .int[]; _seen = .graphmap
+  _factory_head = .int[]; _factory_tail = .int[]; _factory_next = .int[]
+  _factories = .int; _provided = .int[]
+  _site_module = .int[]; _site_word = .int[]; _site_key = .int[]; _sites = .int
+  _ids = .int[]; _queries = .string[]; _entries = .int
+
+  *: factory
+    _b = .builder(); _groups = .graphmap(); _seen = .graphmap()
+    return
+
+  diagnostic: method = .string
+    return _error
+
+  visits: method = .int
+    return _work + _b.work() + _groups.work() + _seen.work()
+
+  failed: method = .int
+    arg reason = .string
+    _error = reason
+    return 0
+
+  build: method = .int
+    arg expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, expose graphs = .llrxbin..graph[], expose origins = .int[], expose result = .llrxbin..graph
+    m = .int; i = .int; n = .int; g = .llrxbin..graph
+    text = .string; id = .int; row = .int; pool = .int; owner = .int; kind = .int
+    payload = .binary; prepared = .llrxbin..graph; previous = .int; ord = .int
+    n = modules.count()
+    if n < 1 | origins[0] <> n then return failed('expected one operand origin per module')
+    if \pools.validate() then return failed(pools.error())
+    _p = pools
+    do i = 1 to graphs[0]
+      /* A sparse slot can hold a scalar default. A typed default graph
+       * satisfies IS but has no constructed receiver. Check both here. */
+      if \(graphs[i] is .llrxbin..graph) | \initialized(graphs[i]) then return failed('uninitialized source graph' i)
+      g = graphs[i]
+      if \g.validate() then return failed(g.error())
+    end
+    if \_b.start() then return failed(_b.error())
+    /* Traverse each module's own metadata list, even when two modules use
+     * the same pool. Keep the ordinal of every entry, including ignored
+     * categories. The pool-wide bound and previous link reject cycles. */
+    do m = 0 to n - 1
+      if origins[m+1] < 0 | origins[m+1] > graphs[0] then return failed('invalid source graph at module' m)
+      pool = modules.poolindex(m)
+      if pool < 0 | pool >= pools.count() then return failed('invalid pool at module' m)
+      _pool[m+1] = pool; id = modules.headerfield(m,4); previous = 4294967295; ord = 0
+      do while id <> 4294967295
+        _work = _work + 1; kind = pools.kind(pool,id)
+        if kind < 7 | kind > 22 | ord >= pools.records(pool) then return failed('invalid metadata chain at module' m 'record' id)
+        payload = pools.payload(pool,id)
+        if <at..u32>(0) payload <> previous then return failed('invalid metadata previous link at module' m 'record' id)
+        if kind = 11 | kind = 13 then do
+          text = semantic_string(_p,pool,<at..u32>(16) payload)
+          owner = _b.add_type(text,2+(kind=13),0)
+          if owner < 0 then return failed('conflicting type at module' m 'record' id)
+        end
+        else if kind = 7 | kind = 14 | kind = 15 then do
+          _records = _records + 1
+          _module[_records] = m; _record[_records] = id
+          _ordinal[_records] = ord; _tag[_records] = kind
+        end
+        previous = id; id = <at..u32>(4) payload; ord = ord + 1
+      end
+    end
+    do row = 1 to _records
+      _work = _work + 1
+      if _tag[row] = 14 then do
+        if \relationship(row) then return failed('invalid implements relationship at module' _module[row] 'record' _record[row])
+      end
+    end
+    do row = 1 to _records
+      _work = _work + 1
+      if _tag[row] = 15 then do
+        if \member_row(row) then return failed('invalid member at module' _module[row] 'record' _record[row] _b.error())
+      end
+      else if _tag[row] = 7 then do
+        if \callable_row(row) then return failed('invalid callable at module' _module[row] 'record' _record[row] _b.error())
+      end
+    end
+    if \instructions(modules,graphs,origins) then return 0
+    if \complete_views() then return failed('cannot complete dispatch or provider views')
+    /* Prefer a bucket with a provider when several compatible factory
+     * signatures survive. Only factories need this post-completion lookup. */
+    do i = 1 to _entries
+      _work = _work + 1
+      if _queries[i] \== '' then do
+        id = bind_operand(3,_queries[i],1)
+        if id < 0 then return failed('factory operand does not resolve')
+        _ids[i] = id
+      end
+    end
+    prepared = .llrxbin..graph()
+    if \_b.finish(prepared) then return failed(_b.error())
+    if \materialize_task_bindings(pools,prepared,text,_work) then return failed(text)
+    do i = 1 to _sites
+      _work = _work + 1
+      call modules.setcell(_site_module[i],_site_word[i],_ids[_site_key[i]])
+    end
+    result = prepared
+    return 1
+
+  relationship: method = .int
+    arg row = .int
+    pool = .int; payload = .binary; source = .int; target = .int
+    pool = _pool[_module[row]+1]; payload = _p.payload(pool,_record[row])
+    source = _b.add_type(semantic_string(_p,pool,<at..u32>(16) payload),2,0)
+    target = _b.add_type(semantic_string(_p,pool,<at..u32>(20) payload),3,0)
+    if source < 0 | target < 0 then return 0
+    return _b.add_edge(source,target,1,_module[row],_ordinal[row])
+
+  member_row: method = .int
+    arg row = .int
+    pool = .int; payload = .binary; owner = .int; member = .int; flags = .int
+    name = .string; result = .string; args = .string
+    pool = _pool[_module[row]+1]; payload = _p.payload(pool,_record[row])
+    flags = semantic_member_flags(semantic_string(_p,pool,<at..u32>(20) payload))
+    if flags = 0 then return 0
+    owner = _b.add_type(semantic_string(_p,pool,<at..u32>(16) payload),0,0)
+    name = semantic_string(_p,pool,<at..u32>(24) payload)
+    result = semantic_string(_p,pool,<at..u32>(28) payload)
+    args = semantic_string(_p,pool,<at..u32>(32) payload)
+    member = _b.add_member(name,result,args,flags)
+    if owner < 0 | member < 0 then return 0
+    return _b.add_declaration(owner,member,flags,_module[row],_ordinal[row])
+
+  callable_row: method = .int
+    arg row = .int
+    module = .int; pool = .int; payload = .binary; proc = .binary; imported = .int
+    exposed = .int; start = .int; symbol = .string; result = .string; args = .string
+    target = .int; member = .int; owner = .int; raw = .binary; pos = .int; size = .int
+    prefix = .string; suffix = .string; suffixbytes = .binary; kind = .int
+    module = _module[row]; pool = _pool[module+1]; payload = _p.payload(pool,_record[row])
+    symbol = semantic_string(_p,pool,<at..u32>(16) payload)
+    result = semantic_string(_p,pool,<at..u32>(24) payload)
+    args = semantic_string(_p,pool,<at..u32>(32) payload)
+    proc = _p.payload(pool,<at..u32>(28) payload)
+    start = <at..i64>(8) proc
+    if start = 4294967295 & (<at..i32>(4) proc) = -1 then start = -1
+    exposed = <at..u32>(16) proc
+    if exposed <> 4294967295 then do
+      if _p.kind(pool,exposed) <> 6 then return 0
+      proc = _p.payload(pool,exposed); imported = <at..u32>(8) proc
+    end
+    target = _b.add_callable(symbol,result,args,module,start,imported)
+    if target < 0 then return 0
+    /* The longest exact canonical owner followed by '.' owns the method.
+     * Probe symbol prefixes from right to left instead of scanning all types. */
+    raw = symbol as .binary; size = <blen>(raw)
+    do pos = size - 2 to 1 by -1
+      _work = _work + 1
+      if <at..u8>(pos) raw <> 46 then iterate
+      prefix = (<at..binary>(0,pos) raw) as .string
+      owner = _b.find_type(prefix)
+      if owner < 0 then iterate
+      kind = _b.field(1,owner,3)
+      if kind <> 2 & kind <> 3 then iterate
+      if _b.type_name(owner) \== prefix then iterate
+      suffixbytes = <at..binary>(pos+1,size-pos-1) raw
+      if <blen>(suffixbytes) >= 9 then do
+        if (<at..binary>(0,9) suffixbytes) = ('§factory' as .binary) then return 1
+      end
+      if <blen>(suffixbytes) >= 7 then do
+        if (<at..binary>(0,7) suffixbytes) = ('§match' as .binary) then return 1
+      end
+      suffix = suffixbytes as .string; member = _b.add_member(suffix,result,args,1)
+      if member < 0 then return 0
+      return _b.add_dispatch(owner,member,target)
+    end
+    return 1
+
+  /* Cache by the actual ID owner. Shared-pool strings and each source graph's
+   * three row spaces remain distinct even when their numeric IDs coincide. */
+  instructions: method = .int
+    arg expose mods = .llrxbin..modules, expose graphs = .llrxbin..graph[], expose origins = .int[]
+    catalog = .llrxascatalog..catalog; op = .int; arity = .int[]; slot = .int[]; role = .int[]
+    j = .int; k = .int; idx = .int; m = .int; origin = .int; pool = .int; n = .int
+    cells = .binary; words = .int; pc = .int; id = .int; key = .string; domain = .int; entry = .int
+    text = .string; g = .llrxbin..graph; table = .int; count = .int; new_id = .int
+    catalog = .llrxascatalog..catalog(); count = catalog.count()
+    do op = 0 to count - 1
+      idx = op + 1; arity[idx] = mods.arity(op); slot[idx] = 0
+      do j = 0 to arity[idx] - 1
+        k = mods.graph_operand(op,j)
+        if k <> 0 then do
+          slot[idx] = j + 1; role[idx] = k
+        end
+      end
+    end
+    do m = 0 to mods.count() - 1
+      origin = origins[m+1]; pool = _pool[m+1]
+      if origin > 0 then g = graphs[origin]
+      cells = mods.cellbytes(m); words = <blen>(cells) <idiv> 8; pc = 0
+      do while pc < words
+        op = <packed..int>(pc) cells; _work = _work + 1
+        if op < 0 | op >= count then return failed('invalid opcode at module' m 'word' pc)
+        idx = op + 1; n = arity[idx]
+        if n >= words - pc then return failed('truncated instruction at module' m 'word' pc)
+        if slot[idx] > 0 then do
+          j = pc + slot[idx]; id = <packed..int>(j) cells; k = role[idx]
+          if origin = 0 then do
+            if _p.kind(pool,id) <> 0 then return failed('expected graph operand STRING at module' m 'word' j)
+            domain = pool
+          end
+          else do
+            table = k
+            if k = 3 then table = 8
+            if id < 0 | id >= g.count(table) then return failed('invalid source graph ID at module' m 'word' j)
+            domain = -origin
+          end
+          key = domain || ':' || k || ':' || id
+          entry = _seen.get(key)
+          if entry < 0 then do
+            if origin = 0 then text = semantic_string(_p,pool,id)
+            else if \source_text(g,k,id,text) then return failed('invalid source graph descriptor at module' m 'word' j)
+            new_id = bind_operand(k,text,0)
+            if new_id < 0 then return failed('invalid graph operand at module' m 'word' j)
+            _entries = _entries + 1; entry = _entries
+            call _seen.set(key,entry)
+            _ids[entry] = new_id; _queries[entry] = ''
+            if k = 3 then _queries[entry] = text
+          end
+          _sites = _sites + 1; _site_module[_sites] = m; _site_word[_sites] = j; _site_key[_sites] = entry
+        end
+        pc = pc + n + 1
+      end
+    end
+    return 1
+
+  /* Recover the source spelling from the module's graph. A factory stores
+   * a member descriptor plus a separate interface type; reconstruct the
+   * selector spelling before looking it up in the destination. */
+  source_text: method = .int
+    arg expose graph = .llrxbin..graph, kind = .int, id = .int, expose text = .string
+    owner = .int; member = .int; name = .string; result = .string; args = .string
+    contract = .string; selector = .string; types = .string[]; flags = .int[]
+    if kind = 1 then do
+      text = graph.string_bytes(graph.field(1,id,1)) as .string
+      return 1
+    end
+    if kind = 2 then do
+      text = graph.string_bytes(graph.field(2,id,2)) as .string
+      return 1
+    end
+    owner = graph.field(8,id,1); member = graph.field(8,id,2)
+    contract = graph.string_bytes(graph.field(1,owner,1)) as .string
+    selector = graph.string_bytes(graph.field(2,member,1)) as .string
+    text = graph.string_bytes(graph.field(2,member,2)) as .string
+    if \parse_signature(text,name,result,args,types,flags) then return 0
+    if selector \== '*' then contract = contract || '..' || selector
+    text = signature_parts(contract,result,args)
+    return 1
+
+  bind_operand: method = .int
+    arg kind = .int, text = .string, resolved = .int
+    name = .string; result = .string; args = .string; types = .string[]; flags = .int[]
+    contract = .string; selector = .string; owner = .int; member = .int; bucket = .int
+    if kind = 1 then return _b.add_type(text,0,0)
+    if \parse_signature(text,name,result,args,types,flags) then return -1
+    if kind = 2 then return _b.add_member(name,result,args,1)
+    if \semantic_selector(name,contract,selector) then return -1
+    owner = _b.add_type(contract,0,0)
+    if owner < 0 then return -1
+    call index_factories()
+    bucket = select_factory(owner,selector,result,types,flags,resolved)
+    if bucket >= 0 | resolved then return bucket
+    member = _b.add_member(selector,result,args,4)
+    if member < 0 then return -1
+    if \_b.ensure_factory(owner,member,4) then return -1
+    return _b.find_factory(owner,member)
+
+  /* Append only newly introduced buckets, keeping first-declared order
+   * within each (interface, selector) overload group. */
+  index_factories: method
+    id = .int; owner = .int; member = .int; key = .string; group = .int
+    do id = _factories to _b.count(8) - 1
+      _work = _work + 1; owner = _b.field(8,id,1); member = _b.field(8,id,2)
+      key = owner || '|' || _b.member_name(member)
+      group = _groups.get(key)
+      if group < 0 then do
+        group = id; call _groups.set(key,group)
+        _factory_head[group+1] = id + 1
+      end
+      else _factory_next[_factory_tail[group+1]] = id + 1
+      _factory_tail[group+1] = id + 1; _factory_next[id+1] = 0; _provided[id+1] = 0
+      _factories = _factories + 1
+    end
+    return
+
+  select_factory: method = .int
+    arg owner = .int, selector = .string, result = .string, types = .string[], flags = .int[], prefer_provider = .int
+    group = .int; current = .int; member = .int; first = .int; name = .string
+    candidate = .string; args = .string; candidate_types = .string[]; candidate_flags = .int[]
+    group = _groups.get(owner || '|' || selector)
+    if group < 0 then return -1
+    current = _factory_head[group+1]; first = -1
+    do while current > 0
+      _work = _work + 1; member = _b.field(8,current-1,2)
+      if parse_signature(_b.member_descriptor(member),name,candidate,args,candidate_types,candidate_flags) then do
+        if args_equal(types,flags,candidate_types,candidate_flags) then do
+          if candidate == result | semantic_spelling(result,_b.type_name(owner)) | ,
+            semantic_spelling(result,_b.type_name(_b.field(2,member,3))) then do
+            if \prefer_provider | _provided[current] then return current - 1
+            if first < 0 then first = current - 1
+          end
+        end
+      end
+      current = _factory_next[current]
+    end
+    return first
+
+  complete_views: method = .int
+    first = .int[]; nextrow = .int[]; t = .int; decl = .int; edge = .int
+    owner = .int; contract = .int; member = .int; flags = .int; callable = .int
+    /* Reverse insertion gives forward declaration order with a direct
+     * interface bucket: each implements edge visits only its declarations. */
+    do t = 1 to _b.count(1)
+      first[t] = 0
+    end
+    do decl = _b.count(5) - 1 to 0 by -1
+      t = _b.field(5,decl,1) + 1; nextrow[decl+1] = first[t]; first[t] = decl + 1
+      _work = _work + 1
+    end
+    call index_factories()
+    do edge = 0 to _b.count(4) - 1
+      _work = _work + 1
+      if _b.field(4,edge,3) <> 1 then iterate
+      owner = _b.field(4,edge,1); contract = _b.field(4,edge,2)
+      decl = first[contract+1]
+      do while decl > 0
+        _work = _work + 1
+        member = _b.field(5,decl-1,2); flags = _b.field(5,decl-1,3)
+        if (flags <and> 1) <> 0 then do
+          if (flags <and> 2) <> 0 & _b.find_dispatch(owner,member) < 0 then do
+            callable = _b.find_dispatch(contract,member)
+            if callable >= 0 then do
+              if \_b.add_dispatch(owner,member,callable) then return 0
+            end
+          end
+        end
+        else if (flags <and> 4) <> 0 then do
+          if \provider(edge,owner,contract,member) then return 0
+        end
+        decl = nextrow[decl]
+      end
+    end
+    return 1
+
+  provider: method = .int
+    arg edge = .int, owner = .int, contract = .int, member = .int
+    class_name = .string; suffix = .string; name = .string; factory_id = .int; match_id = .int
+    expected = .string; actual = .string; args = .string; types = .string[]; flags = .int[]
+    actual_types = .string[]; actual_flags = .int[]; id = .int; bucket = .int
+    class_name = _b.type_name(owner); name = _b.member_name(member)
+    if name \== '*' then suffix = '.' || name
+    factory_id = _b.find_callable(class_name || '.§factory' || suffix)
+    if factory_id < 0 then return 1
+    match_id = _b.find_callable(class_name || '.§match' || suffix)
+    if \parse_signature(_b.member_descriptor(member),name,expected,args,types,flags) then return 0
+    if \parse_signature(_b.callable_descriptor(factory_id),name,actual,args,actual_types,actual_flags) then return 0
+    if \args_equal(types,flags,actual_types,actual_flags) then return 1
+    if expected \== actual & \semantic_spelling(actual,_b.type_name(contract)) & ,
+      \semantic_spelling(actual,class_name) then return 1
+    if match_id >= 0 then do
+      if \parse_signature(_b.callable_descriptor(match_id),name,actual,args,actual_types,actual_flags) then return 0
+      if actual \== '.int' | \args_equal(types,flags,actual_types,actual_flags) then return 1
+    end
+    id = _b.add_provider(contract,member,owner,factory_id,match_id,_b.field(4,edge,4),_b.field(4,edge,5))
+    if id < 0 then return 0
+    bucket = _b.find_factory(contract,member)
+    if bucket < 0 then return 0
+    _provided[bucket+1] = 1
+    return 1
+
+/** Compute the SHA-256 digest of an arbitrary byte span.
+ * @param bytes input bytes, including any embedded zero bytes
+ * @return 32 digest bytes in SHA-256 network order
+ */
+sha256: procedure = .binary
+  arg bytes = .binary
+  constant mask32 = 4294967295
+  k = .binary; w = .binary; state = .binary; digest = .binary
+  a = .int; b = .int; c = .int; d = .int; e = .int; f = .int; g = .int; h = .int
+  block = .int; round = .int; j = .int; at = .int; value = .int; byte = .int
+  n = .int; padded = .int; x = .int; y = .int; s0 = .int; s1 = .int
+  choose = .int; majority = .int; t1 = .int; t2 = .int
+  /* Round constants and state are little-endian u32 arrays. The message
+   * words, length field and published digest are all big-endian. */
+  k = '982f8a42 91443771 cffbc0b5 a5dbb5e9 5bc25639 f111f159 a4823f92 d55e1cab 98aa07d8 015b8312 be853124 c37d0c55 745dbe72 feb1de80 a706dc9b 74f19bc1 c1699be4 8647beef c69dc10f cca10c24 6f2ce92d aa84744a dca9b05c da88f976 52513e98 6dc631a8 c82703b0 c77f59bf f30be0c6 4791a7d5 5163ca06 67292914 850ab727 38211b2e fc6d2c4d 130d3853 54730a65 bb0a6a76 2ec9c281 852c7292 a1e8bfa2 4b661aa8 708b4bc2 a3516cc7 19e892d1 240699d6 85350ef4 70a06a10 16c1a419 086c371e 4c774827 b5bcb034 b30c1c39 4aaad84e 4fca9c5b f36f2e68 ee828f74 6f63a578 1478c884 0802c78c faffbe90 eb6c50a4 f7a3f9be f27871c6'x as .binary
+  state = '67e6096a 85ae67bb 72f36e3c 3af54fa5 7f520e51 8c68059b abd9831f 19cde05b'x as .binary
+  at = 256; assembler bresize w,at
+  n = <blen>(bytes); padded = (n + 72) <and> -64
+  do block = 0 to padded - 1 by 64
+    do round = 0 to 60 by 4
+      value = 0
+      do j = 0 to 3
+        at = block + round + j
+        select
+          when at < n then byte = <at..u8>(at) bytes
+          when at = n then byte = 128
+          when at >= padded - 8 then byte = ((n * 8) <shr> ((padded - 1 - at)*8)) <and> 255
+          otherwise byte = 0
+        end
+        value = (value <shl> 8) <or> byte
+      end
+      <at..u32>(round) w = value
+    end
+    do round = 64 to 252 by 4
+      x = <at..u32>(round - 60) w; y = <at..u32>(round - 8) w
+      /* Bits rotated above bit 31 vanish in the final word mask. */
+      s0 = ((x <shr> 7) <or> (x <shl> 25)) <xor> ((x <shr> 18) <or> (x <shl> 14)) <xor> (x <shr> 3)
+      s1 = ((y <shr> 17) <or> (y <shl> 15)) <xor> ((y <shr> 19) <or> (y <shl> 13)) <xor> (y <shr> 10)
+      <at..u32>(round) w = (<at..u32>(round - 64) w + (s0 <and> mask32) + <at..u32>(round - 28) w + (s1 <and> mask32)) <and> mask32
+    end
+    a = <at..u32>(0) state; b = <at..u32>(4) state; c = <at..u32>(8) state; d = <at..u32>(12) state
+    e = <at..u32>(16) state; f = <at..u32>(20) state; g = <at..u32>(24) state; h = <at..u32>(28) state
+    do round = 0 to 252 by 4
+      s1 = ((e <shr> 6) <or> (e <shl> 26)) <xor> ((e <shr> 11) <or> (e <shl> 21)) <xor> ((e <shr> 25) <or> (e <shl> 7))
+      choose = g <xor> (e <and> (f <xor> g))
+      t1 = (h + (s1 <and> mask32) + choose + <at..u32>(round) k + <at..u32>(round) w) <and> mask32
+      s0 = ((a <shr> 2) <or> (a <shl> 30)) <xor> ((a <shr> 13) <or> (a <shl> 19)) <xor> ((a <shr> 22) <or> (a <shl> 10))
+      majority = (a <and> b) <or> (c <and> (a <or> b))
+      t2 = ((s0 <and> mask32) + majority) <and> mask32
+      h = g; g = f; f = e; e = (d + t1) <and> mask32
+      d = c; c = b; b = a; a = (t1 + t2) <and> mask32
+    end
+    <at..u32>(0) state = (a + <at..u32>(0) state) <and> mask32
+    <at..u32>(4) state = (b + <at..u32>(4) state) <and> mask32
+    <at..u32>(8) state = (c + <at..u32>(8) state) <and> mask32
+    <at..u32>(12) state = (d + <at..u32>(12) state) <and> mask32
+    <at..u32>(16) state = (e + <at..u32>(16) state) <and> mask32
+    <at..u32>(20) state = (f + <at..u32>(20) state) <and> mask32
+    <at..u32>(24) state = (g + <at..u32>(24) state) <and> mask32
+    <at..u32>(28) state = (h + <at..u32>(28) state) <and> mask32
+  end
+  at = 32; assembler bresize digest,at
+  do j = 0 to 31
+    <at..u8>(j) digest = <at..u8>(j <xor> 3) state
+  end
+  return digest
+
+/** Compute the task relocation mask for one procedure symbol.
+ * @param symbol exact encoded symbol bytes
+ * @return 80 bytes used at task-target use sites before final binding
+ */
+task_placeholder: procedure = .binary
+  arg symbol = .binary
+  digest = .binary; out = .binary; i = .int
+  digest = sha256(symbol); i = 80; assembler bresize out,i
+  do i = 0 to 79
+    <at..u8>(i) out = <at..u8>(i <and> 31) digest <xor> ((i*91 + 49) <and> 255)
+  end
+  return out
+
+/** Hash the portable semantic graph with the RXGRD1 domain separator.
+ * @param graph validated RXBIN 008 semantic graph
+ * @return 32 digest bytes or empty if graph serialization fails
+ */
+graph_digest: procedure = .binary
+  arg graph = .llrxbin..graph
+  visits = .int
+  return task_graph_digest(graph,visits)
+
+task_graph_digest: procedure = .binary
+  arg expose graph = .llrxbin..graph, expose visits = .int
+  facts = .binary; indexes = .binary; document = .binary; size = .int; at = .int
+  facts = graph.facts(); indexes = graph.indexes()
+  if <blen>(facts) = 0 | <blen>(indexes) = 0 then return document
+  document = '5258475244310000'x as .binary
+  size = 8 + <blen>(facts) + <blen>(indexes); assembler bresize document,size
+  visits = visits + size
+  at = 8; assembler bupdate document,at,facts
+  at = at + <blen>(facts); assembler bupdate document,at,indexes
+  return sha256(document)
+
+/* Unsigned magnitudes, least significant limb first, in radix 2^28.
+ * Scaling by up to 10^8 fits comfortably in an RXVM signed integer. */
+scalar_scale: procedure = .void
+  arg expose limbs = .int[], expose used = .int, factor = .int, carry = .int
+  i = .int; value = .int
+  do i = 1 to used
+    value = limbs[i]*factor + carry
+    limbs[i] = value <and> 268435455; carry = value <shr> 28
+  end
+  if carry <> 0 then do; used = used + 1; limbs[used] = carry; end
+  return
+
+scalar_bit_length: procedure = .int
+  arg expose limbs = .int[], used = .int
+  value = .int; bits = .int
+  value = limbs[used]; bits = 28*(used - 1)
+  do while value <> 0; bits = bits + 1; value = value <shr> 1; end
+  return bits
+
+scalar_lshift: procedure = .void
+  arg expose limbs = .int[], expose used = .int, shift = .int
+  words = .int; i = .int
+  words = shift <idiv> 28
+  if words > 0 then do
+    do i = used to 1 by -1; limbs[i + words] = limbs[i]; end
+    do i = 1 to words; limbs[i] = 0; end
+    used = used + words
+  end
+  shift = shift <mod> 28
+  if shift > 0 then call scalar_scale limbs,used,1 <shl> shift,0
+  return
+
+scalar_compare: procedure = .int
+  arg expose a = .int[], na = .int, expose b = .int[], nb = .int
+  i = .int
+  if na <> nb then return na - nb
+  do i = na to 1 by -1
+    if a[i] <> b[i] then return a[i] - b[i]
+  end
+  return 0
+
+/* Extract the leading bit and at most 52 more. The final comparison uses
+ * the exact doubled remainder to distinguish below, at and above halfway. */
+scalar_ratio: procedure = .int
+  arg expose a = .int[], na = .int, expose b = .int[], nb = .int, binary_scale = .int, sticky = .int
+  exponent = .int; places = .int; result = .int; bit = .int; cmp = .int
+  i = .int; borrow = .int; value = .int
+  exponent = scalar_bit_length(a,na) - scalar_bit_length(b,nb)
+  if exponent > 0 then call scalar_lshift b,nb,exponent
+  if exponent < 0 then call scalar_lshift a,na,0-exponent
+  if scalar_compare(a,na,b,nb) < 0 then do
+    call scalar_scale a,na,2,0; exponent = exponent - 1
+  end
+  exponent = exponent + binary_scale
+  if exponent > 1023 then return 9218868437227405312
+  if exponent < -1075 then return 0
+  if exponent < -1022 then places = exponent + 1075
+  else places = 53
+  do bit = 1 to places
+    result = result*2
+    if scalar_compare(a,na,b,nb) >= 0 then do
+      result = result + 1; borrow = 0
+      do i = 1 to nb
+        value = a[i] - b[i] - borrow; borrow = value < 0
+        a[i] = value <and> 268435455
+      end
+      i = nb
+      do while borrow
+        i = i + 1; value = a[i] - 1; borrow = value < 0; a[i] = value <and> 268435455
+      end
+      do while na > 1
+        if a[na] <> 0 then leave
+        na = na - 1
+      end
+    end
+    call scalar_scale a,na,2,0
+  end
+  cmp = scalar_compare(a,na,b,nb)
+  if cmp > 0 | (cmp = 0 & (sticky | (result <and> 1))) then result = result + 1
+  if exponent >= -1022 then result = result + ((exponent + 1022) <shl> 52)
+  return result
+
+/* The caller has already admitted a nonempty input and consumed whitespace
+ * and sign. Return nonnegative magnitude bits or -1 for malformed syntax. */
+scalar_magnitude: procedure = .int
+  arg expose text = .binary, at = .int, n = .int
+  a = .int[]; b = .int[]; na = .int; nb = .int; radix = .int; c = .int; digit = .int
+  marker = .int; point = .int; digits = .int; fraction = .int; significant = .int; kept = .int; sticky = .int
+  chunk = .int; factor = .int; exp = .int; negative = .int; start = .int; guard = .int
+  place = .int; power = .int; binary_scale = .int; i = .int; lower = .binary
+  radix = 10; marker = 101; na = 1; a[1] = 0; nb = 1; b[1] = 1; factor = 1
+  c = <at..u8>(at) text <or> 32
+  if c = 105 | c = 110 then do
+    /* The assembler parses explicit NaN bit patterns at the literal layer. */
+    if n - at <> 3 & n - at <> 8 then return -1
+    lower = <at..binary>(at,n - at) text
+    do i = 0 to <blen>(lower) - 1; <at..u8>(i) lower = <at..u8>(i) lower <or> 32; end
+    if lower = ('inf' as .binary) | lower = ('infinity' as .binary) then return 9218868437227405312
+    if lower = ('nan' as .binary) then return 9221120237041090560
+    return -1
+  end
+  if n - at >= 2 then do
+    if <at..u8>(at) text = 48 & (<at..u8>(at + 1) text <or> 32) = 120 then do
+      radix = 16; marker = 112; at = at + 2
+    end
+  end
+  do while at < n
+    c = <at..u8>(at) text
+    if (c <or> 32) = marker then leave
+    if c = 46 then do
+      if point then return -1
+      point = 1; at = at + 1; iterate
+    end
+    digit = c - 48
+    if digit < 0 | digit > 9 then do
+      digit = (c <or> 32) - 87
+      if radix <> 16 | digit < 10 | digit > 15 then return -1
+    end
+    at = at + 1; digits = digits + 1; fraction = fraction + point
+    if digit = 0 & significant = 0 then iterate
+    significant = significant + 1
+    /* A binary64 rounding midpoint has at most 768 significant decimal
+     * digits: its odd coefficient is < 2^54 and it needs at most 5^1075.
+     * Digits beyond this prefix can only move an exact tie upwards. */
+    if kept = 800 then do
+      if digit <> 0 then sticky = 1
+      iterate
+    end
+    kept = kept + 1; chunk = chunk*radix + digit; factor = factor*radix
+    if factor >= 10000000 then do
+      call scalar_scale a,na,factor,chunk; chunk = 0; factor = 1
+    end
+  end
+  if digits = 0 then return -1
+  if factor <> 1 then call scalar_scale a,na,factor,chunk
+  if at < n then do
+    at = at + 1
+    if at < n then do
+      c = <at..u8>(at) text
+      if c = 43 | c = 45 then do; negative = c = 45; at = at + 1; end
+    end
+    start = at; guard = n*4 + 2048
+    do while at < n
+      c = <at..u8>(at) text - 48
+      if c < 0 | c > 9 then return -1
+      if exp < guard then exp = exp*10 + c
+      at = at + 1
+    end
+    if start = at then return -1
+    if negative then exp = 0-exp
+  end
+  if significant = 0 then return 0
+  if radix = 16 then binary_scale = exp + 4*(significant - kept - fraction)
+  else do
+    place = exp + significant - fraction - 1
+    if place > 308 then return 9218868437227405312
+    if place < -324 then return 0
+    power = place - kept + 1
+    do while power >= 8
+      call scalar_scale a,na,100000000,0; power = power - 8
+    end
+    do while power <= -8
+      call scalar_scale b,nb,100000000,0; power = power + 8
+    end
+    do while power > 0; call scalar_scale a,na,10,0; power = power - 1; end
+    do while power < 0; call scalar_scale b,nb,10,0; power = power + 1; end
+  end
+  return scalar_ratio(a,na,b,nb,binary_scale,sticky)
+
+/** Encode a complete decimal or hexadecimal numeric span as little-endian
+ * IEEE 754 binary64. Rounding is nearest with ties to even, including at
+ * gradual underflow and overflow. Leading ASCII whitespace is accepted.
+ * @param text source bytes, optionally signed; inf, infinity and nan are case-insensitive
+ * @param bits receives eight result bytes on success, empty on failure
+ * @param error receives a diagnostic on failure, empty on success
+ * @return 0 on success or 1 for malformed input
+ */
+f64: procedure = .int
+  arg text = .binary, expose bits = .binary, expose error = .string
+  at = .int; n = .int; c = .int; negative = .int; value = .int; empty = .binary
+  bits = empty; error = 'RXBIN scalar codec expects a complete numeric byte span'
+  n = <blen>(text)
+  do while at < n
+    c = <at..u8>(at) text
+    if c <> 32 & (c < 9 | c > 13) then leave
+    at = at + 1
+  end
+  if at < n then do
+    if c = 43 | c = 45 then do; negative = c = 45; at = at + 1; end
+  end
+  if at = n then return 1
+  value = scalar_magnitude(text,at,n)
+  if value < 0 then return 1
+  n = 8; assembler bresize bits,n
+  <at..i64>(0) bits = value
+  if negative then <at..u8>(7) bits = <at..u8>(7) bits <or> 128
+  error = ''
+  return 0
+
+/* A receiver needs its class's channel factory. A taskwork factory needs
+ * the run adapter of the class it returns. RXTB stores (adapter ID + 1). */
+task_auxiliary: procedure = .int
+  arg expose graph = .llrxbin..graph, target = .int, kind = .int, descriptor = .string
+  owner = .int; auxiliary = .int; actual = .int; i = .int
+  class_name = .string; symbol = .string; name = .string; result = .string; args = .string
+  types = .string[]; flags = .int[]; canonical = .string
+  if kind = 1 then return 0
+  owner = graph.field(6,target,3)
+  if kind = 2 then do
+    if owner = 4294967295 then return 0
+    class_name = graph.string_bytes(graph.field(1,owner,1)) as .string
+    symbol = class_name || '.§factory.from_channel'
+  end
+  else do
+    if \parse_signature(descriptor,name,result,args,types,flags) then return -1
+    class_name = normalize_type(result); symbol = class_name || '.run'
+  end
+  auxiliary = wire_find(graph,6,symbol)
+  if auxiliary < 0 then return -1
+  descriptor = graph.string_bytes(graph.field(6,auxiliary,2)) as .string
+  if \parse_signature(descriptor,name,result,args,types,flags) then return -1
+  do i = 1 to types[0]
+    if (flags[i] <and> 5) <> 0 then return -1
+  end
+  if kind = 2 then do
+    if types[0] <> 1 then return -1
+    if wire_find(graph,1,result) <> owner then return -1
+  end
+  else do
+    if types[0] <> 2 then return -1
+    actual = graph.field(6,auxiliary,3)
+    if actual <> 4294967295 then do
+      if (graph.string_bytes(graph.field(1,actual,1)) as .string) \== class_name then return -1
+    end
+    canonical = normalize_type(result)
+    if canonical \== '.channelvalue' & canonical \== 'concurrency.channelvalue' then return -1
+    canonical = normalize_type(types[2])
+    if canonical \== '.taskcontext' & canonical \== 'concurrency.taskcontext' then return -1
+  end
+  canonical = normalize_type(types[1])
+  if canonical \== '.channelvalue' & canonical \== 'concurrency.channelvalue' then return -1
+  return auxiliary + 1
+
+/* Remember a requested final value for a concrete pool slot. Two metadata
+ * records may refer to the same binding only if they specify identical bytes. */
+task_patch: procedure = .int
+  arg expose slots = .int[], slot = .int, target = .int, expose bindings = .binary[]
+  prior = .int
+  prior = slots[slot]
+  if prior > 0 then return bindings[prior] = bindings[target]
+  slots[slot] = target
+  return 1
+
+task_materialize: procedure = .int
+  arg expose pools = .llrxbin..pools, expose graph = .llrxbin..graph, expose error = .string, expose work = .int
+  starts = .int[]; target_pools = .int[]; target_ids = .int[]; bindings = .binary[]; masks = .binary[]
+  slots = .int[]; heads = .int[]; links = .int[]; demands = .int[]
+  digest = .binary; body = .binary; raw = .binary; symbol = .binary; placeholder = .binary
+  expected = .binary; descriptor = .binary; signature = .binary
+  pool = .int; id = .int; i = .int; total = .int; targets = .int; entries = .int; count = .int
+  capacity = .int; bucket = .int; node = .int; target = .int; kind = .int; symid = .int; binding = .int
+  callee = .int; auxiliary = .int; slot = .int; at = .int; size = .int; j = .int
+  error = ''; count = pools.count()
+  do pool = 0 to count - 1
+    starts[pool + 1] = total; entries = pools.records(pool); total = total + entries; work = work + entries
+    do id = 0 to entries - 1
+      if pools.kind(pool,id) <> 19 then iterate
+      targets = targets + 1; target_pools[targets] = pool; target_ids[targets] = id
+    end
+  end
+  if targets = 0 then return 1
+  digest = task_graph_digest(graph,work)
+  if <blen>(digest) <> 32 then do; error = 'RXBIN 008 cannot digest task-target graph'; return 0; end
+  capacity = 2
+  do while capacity < 2*targets; capacity = capacity*2; end
+  heads[capacity] = 0; slots[total] = 0
+  do i = 1 to targets
+    pool = target_pools[i]; id = target_ids[i]; work = work + 1
+    error = 'RXBIN 008 has an invalid task-target relocation in pool' pool 'record' id
+    body = pools.payload(pool,id)
+    if <blen>(body) <> 28 then return 0
+    symid = <at..u32>(16) body; binding = <at..u32>(20) body; kind = <at..u32>(24) body
+    if kind < 1 | kind > 3 | pools.kind(pool,symid) <> 0 | pools.kind(pool,binding) <> 1 then return 0
+    body = pools.payload(pool,binding)
+    if <blen>(body) <> 96 then return 0
+    if <at..i64>(0) body <> 80 then return 0
+    error = 'RXBIN 008 cannot resolve task target in pool' pool 'record' id
+    body = pools.payload(pool,symid)
+    if <blen>(body) <= 16 then return 0
+    size = <blen>(body) - 16
+    if <at..i64>(0) body <> size then return 0
+    symbol = <at..binary>(16,size) body
+    do j = 0 to size - 1
+      if <at..u8>(j) symbol = 0 then return 0
+    end
+    callee = wire_find(graph,6,symbol as .string)
+    if callee < 0 then return 0
+    descriptor = graph.string_bytes(graph.field(6,callee,2))
+    auxiliary = task_auxiliary(graph,callee,kind,descriptor as .string)
+    if auxiliary < 0 then return 0
+    work = work + <blen>(descriptor) + <blen>(symbol)
+    signature = sha256(descriptor); placeholder = task_placeholder(symbol)
+    expected = 'RXTB' as .binary; size = 80; assembler bresize expected,size
+    <at..u8>(4) expected = 1; <at..u8>(5) expected = kind; <at..u32>(8) expected = callee
+    at = 12; assembler bupdate expected,at,digest
+    at = 44; assembler bupdate expected,at,signature
+    <at..u32>(76) expected = auxiliary; bindings[i] = expected
+    error = 'RXBIN 008 task relocations alias incompatible targets'
+    slot = starts[pool + 1] + binding + 1
+    if \task_patch(slots,slot,i,bindings) then return 0
+    /* One index entry per distinct mask. If two target kinds share a
+     * symbol, an imported use of the shared mask would be ambiguous. */
+    bucket = (<at..u32>(0) placeholder <and> (capacity - 1)) + 1; node = heads[bucket]
+    do while node <> 0
+      work = work + 1
+      if masks[node] = placeholder then leave
+      node = links[node]
+    end
+    if node = 0 then do
+      masks[i] = placeholder; demands[i] = i; links[i] = heads[bucket]; heads[bucket] = i
+    end
+    else if bindings[node] <> expected then demands[node] = -1
+  end
+  do pool = 0 to count - 1
+    entries = pools.records(pool); work = work + entries
+    do id = 0 to entries - 1
+      if pools.kind(pool,id) <> 1 then iterate
+      body = pools.payload(pool,id)
+      if <blen>(body) <> 96 then iterate
+      if <at..i64>(0) body <> 80 then iterate
+      bucket = (<at..u32>(16) body <and> (capacity - 1)) + 1; node = heads[bucket]
+      if node = 0 then iterate
+      raw = <at..binary>(16,80) body
+      do while node <> 0
+        work = work + 1
+        if masks[node] = raw then do
+          target = demands[node]; slot = starts[pool + 1] + id + 1
+          if target < 0 then return 0
+          if \task_patch(slots,slot,target,bindings) then return 0
+          leave
+        end
+        node = links[node]
+      end
+    end
+  end
+  /* Every slot and replacement passed validation. Preserve the original
+   * string/character length fields, replacing just the 80 bytes of RXTB. */
+  do pool = 0 to count - 1
+    entries = pools.records(pool); work = work + entries
+    do id = 0 to entries - 1
+      target = slots[starts[pool + 1] + id + 1]
+      if target = 0 then iterate
+      body = pools.payload(pool,id); expected = bindings[target]; at = 16
+      assembler bupdate body,at,expected
+      call pools.setrecord(pool,id,1,body)
+    end
+  end
+  error = ''
+  return 1
+
+/** Seal every task metadata binding and matching use-site placeholder in
+ * all pools. Conflicting aliases or unresolvable targets leave pools intact.
+ * @param pools complete set of image constant and metadata pools
+ * @param graph current semantic graph supplying callable IDs and descriptors
+ * @param error receives a diagnostic on failure and empty text on success
+ * @param visits optional additive count of pool rows, mask probes and bytes hashed
+ * @return 1 after all binding updates or 0 on a malformed or unresolved target
+ */
+materialize_task_bindings: procedure = .int
+  arg expose pools = .llrxbin..pools, graph = .llrxbin..graph, expose error = .string, expose ?visits = .int
+  work = .int; result = .int
+  result = task_materialize(pools,graph,error,work)
+  if ?visits then visits = visits + work
+  return result
+
+/* Charge the canonical 64-bit UTF-8 materialization ledger used by the
+ * resolved record API. Variable records include a trailing NUL in that
+ * layout. RXBIN payload lengths exclude it. Every record is aligned to 8.
+ */
+record_reservation: procedure = .int
+  arg expose p = .llrxbin..pools, id = .int
+  tag = .int; n = .int; payload = .binary
+  tag = p.kind(0,id)
+  if tag < 0 then return 0
+  select
+    when tag <= 6 then do
+      payload = p.payload(0,id); n = <blen>(payload)
+      select
+        when tag <= 2 then do
+          if n < 16 then return 0
+          if <at..i64>(0) payload <> n-16 then return 0
+          n = 32+n-16+1
+        end
+        when tag = 3 then do
+          if n <> 8 then return 0
+          n = 24
+        end
+        when tag = 4 then do
+          if n < 24 then return 0
+          if <at..u32>(20) payload <> n-24 then return 0
+          n = 40+n-24+1
+        end
+        when tag = 5 then do
+          if n < 12 then return 0
+          if <at..u32>(8) payload <> n-12 then return 0
+          n = 24+n-12+1
+        end
+        otherwise do
+          if n < 16 then return 0
+          if <at..u32>(12) payload <> n-16 then return 0
+          n = 33+n-16+1
+        end
+      end
+    end
+    when tag = 7 | tag = 15 | tag = 17 then n = 72
+    when tag = 8 | tag = 9 | tag = 12 then n = 64
+    when tag = 10 then n = 40
+    when tag = 11 | tag = 13 | tag = 19 | tag = 20 then n = 56
+    when tag = 18 then n = 80
+    otherwise n = 48   /* implements, inline, initializer, autoload */
+  end
+  return (n + 7) <and> -8
+
+/* The physical records number graph operands in the string constant pool.
+ * Check the catalogue arity in each opcode word before reducing it to the
+ * plain opcode used by llrxbin.modules. validate_resolved stops here.
+ */
+admit_records: procedure = .int
+  arg name = .binary, globals = .int, procedures = .int, exposures = .int, metahead = .int, cells = .binary, constants = .binary, metadata = .binary, cap = .int, prepare_module = .int, expose mods = .llrxbin..modules, expose p = .llrxbin..pools, expose error = .string, expose reserved = .int
+  count = .int; n = .int; id = .int; width = .int; code = .binary; op = .int
+  at = .int; j = .int; arity = .int; words = .int; size = .int
+  module_name = .binary; value = .int; native_size = .int; signed_ids = .int; tag = .int; payload = .binary
+  error = 'RXBIN resolved module has invalid records, IDs or physical cells'; reserved = 0
+  n = <blen>(name)
+  if n = 0 then return 1
+  if cap < 1 then do; error = 'RXBIN_LIMIT: byte cap is unavailable'; return 2; end
+  if procedures < -1 | procedures > 4294967295 | exposures < -1 | exposures > 4294967295 | metahead < -1 | metahead > 4294967295 then return 1
+  size = <blen>(cells)
+  if n > 16777217 | (size <mod> 8) <> 0 then return 1
+  if <at..u8>(n-1) name <> 0 | globals < 0 | globals > 2147483647 then return 1
+  do j=0 to n-2
+    if <at..u8>(j) name = 0 then return 1
+  end
+  if <blen>(constants) < 16 | <blen>(metadata) < 16 then return 1
+  if size > cap | (<blen>(constants)) > cap | (<blen>(metadata)) > cap - (<blen>(constants)) then do
+    error = 'RXBIN_LIMIT: resolved materialization exceeds the explicit byte limit'; reserved = cap; return 2
+  end
+  if \p.load_resolved(constants,metadata) then do; error = p.error(); return 1; end
+  /* First walk in ID order to size native rows. Their internal references
+   * are checked only after publishing the complete reservation. */
+  count = p.records(0); native_size = 0; signed_ids = count
+  do id=0 to count-1
+    if native_size > 2147483647 & signed_ids = count then signed_ids = id
+    width = record_reservation(p,id)
+    if width = 0 then return 1
+    if width > cap-native_size then do
+      error = 'RXBIN_LIMIT: resolved materialization exceeds the explicit byte limit'; reserved = cap; return 2
+    end
+    native_size = native_size+width
+  end
+  if size > cap-native_size then do
+    error = 'RXBIN_LIMIT: resolved materialization exceeds the explicit byte limit'; reserved = cap; return 2
+  end
+  reserved = native_size+size
+  if \p.validate() then do; error=p.error(); return 1; end
+  /* Native list links and module heads have signed 32-bit byte offsets.
+   * Every ID before signed_ids has a representable aligned native offset. */
+  if signed_ids < count then do
+    do id=0 to count-1
+      tag = p.kind(0,id)
+      if tag < 4 then iterate
+      payload = p.payload(0,id)
+      value = <at..u32>(0) payload
+      if value <> 4294967295 & value >= signed_ids then return 1
+      if tag >= 7 then do
+        value = <at..u32>(4) payload
+        if value <> 4294967295 & value >= signed_ids then return 1
+      end
+    end
+  end
+  if procedures = -1 then procedures = 4294967295
+  if exposures = -1 then exposures = 4294967295
+  if metahead = -1 then metahead = 4294967295
+  if (procedures <> 4294967295 & procedures >= signed_ids) | (exposures <> 4294967295 & exposures >= signed_ids) | (metahead <> 4294967295 & metahead >= signed_ids) then return 1
+  if \p.admits_head(0,procedures,0) | \p.admits_head(0,exposures,1) | \p.admits_head(0,metahead,2) then return 1
+  code = cells; at = 0; words = size <idiv> 8
+  do while at < words
+    op = <at..u32>(8*at) code; arity = mods.arity(op)
+    if arity < 0 | arity >= words-at | arity <> <at..u32>(8*at+4) code then return 1
+    do j=0 to arity-1
+      value = <packed..int>(at+j+1) code
+      if \mods.admits_unresolved(op,j,value,p,0) then return 1
+    end
+    if prepare_module then <packed..int>(at) code=op
+    at = at+arity+1
+  end
+  if \prepare_module then do; error=''; return 0; end
+  if n > 1 then module_name = <at..binary>(0,n-1) name
+  if \mods.reset(1) then do; error=mods.error(); return 1; end
+  if \mods.define(0,module_name,module_name,0,0,globals,procedures,exposures,metahead,code) then do
+    error=mods.error(); return 1
+  end
+  error=''
+  return 0
+
+/** Admit one assembler module's physical records before optimization.
+ * @param name module name including its final NUL
+ * @param globals number of module globals
+ * @param procedures procedure record head, -1 or the wire NONE sentinel
+ * @param exposures exposure record head or NONE
+ * @param metadatahead metadata record head or NONE
+ * @param cells eight-byte physical cells, with u32 opcode and arity in each instruction header
+ * @param constants expanded RXC8 section
+ * @param metadata expanded RXD8 section
+ * @param bytes explicit byte cap
+ * @param error receives the diagnostic, empty on success
+ * @param reservedbytes receives the canonical materialization charge, or the cap on exhaustion
+ * @return 0 for admission, 1 for malformed input, 2 for insufficient budget
+ */
+validate_resolved: procedure = .int
+  arg name = .binary, globals = .int, procedures = .int, exposures = .int, metadatahead = .int, cells = .binary, constants = .binary, metadata = .binary, bytes = .int, expose error = .string, expose reservedbytes = .int
+  mods = .llrxbin..modules(); p = .llrxbin..pools()
+  return admit_records(name,globals,procedures,exposures,metadatahead,cells,constants,metadata,bytes,0,mods,p,error,reservedbytes)
+
+/** Build the semantic graph, bind graph operands and task targets, then emit RXBIN 008.
+ * @param name module name including its final NUL
+ * @param globals number of module globals
+ * @param procedures procedure record head, -1 or the wire NONE sentinel
+ * @param exposures exposure record head or NONE
+ * @param metadatahead metadata record head or NONE
+ * @param cells physical instruction cells with opcode/arity headers and unresolved pool operands
+ * @param constants expanded RXC8 section
+ * @param metadata expanded RXD8 section
+ * @param bytes cap on canonical materialization plus final image size
+ * @param image receives a complete compressed image on success and an empty binary on failure
+ * @param error receives the diagnostic, empty on success
+ * @param reservedbytes receives the bounded reservation
+ * @return 0 on success, 1 for invalid input, 2 for insufficient budget
+ */
+encode_resolved: procedure = .int
+  arg name = .binary, globals = .int, procedures = .int, exposures = .int, metadatahead = .int, cells = .binary, constants = .binary, metadata = .binary, bytes = .int, expose image = .binary, expose error = .string, expose reservedbytes = .int
+  mods = .llrxbin..modules(); p = .llrxbin..pools(); owner = .binding()
+  sources = .llrxbin..graph[]; origins = .int[]; writer = .llrxbin..image()
+  encoded = .binary; empty = .binary; status = .int; n = .int
+  status = admit_records(name,globals,procedures,exposures,metadatahead,cells,constants,metadata,bytes,1,mods,p,error,reservedbytes)
+  image = empty
+  if status <> 0 then return status
+  origins[1]=0
+  if \owner.bind_modules(mods,p,sources,origins) then do; error=owner.error(); return 1; end
+  encoded=writer.compose_bounded(mods,p,owner.graphdata(),1,bytes-reservedbytes)
+  n=<blen>(encoded)
+  if n = 0 then do
+    error=writer.error()
+    if error == 'RXBIN_LIMIT: encoded output exceeds the explicit byte limit' then do; reservedbytes=bytes; return 2; end
+    return 1
+  end
+  reservedbytes=reservedbytes+n; image=encoded; error=''
+  return 0

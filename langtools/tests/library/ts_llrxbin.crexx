@@ -189,6 +189,7 @@ structured_checks: procedure = .int
   mods = .llrxbin..modules; pp = .llrxbin..pools; graph = .llrxbin..graph
   plain = .binary; compressed = .binary; body = .binary; text = .binary; temp = .binary
   failures = .int; at = .int; changed = .int
+  cell_changed = .int; record_changed = .int; flags_changed = .int
   if \image.decode(original) then return check(0,'handwritten image: ' || image.error())
   mods = image.moduledata(); pp = image.pooldata(); graph = image.graphdata()
   failures = check(mods.count() = 2 & pp.count() = 2 & mods.poolindex(1) = 1,'two independent modules and pools')
@@ -212,10 +213,14 @@ structured_checks: procedure = .int
   temp = original; at = <at..i64>(200) temp
   <at..u32>(at + 60) temp = 0
   failures = failures + check(reread.decode(temp),'META_INLINE legacy string')
-  changed = mods.setcell(0,2,13)
+  cell_changed = mods.setcell(0,2,13)
   body = pp.payload(0,1); <at..u8>(21) body = 128
-  changed = changed & pp.setrecord(0,1,1,body)
-  changed = changed & graph.put_field(1,0,4,1)
+  record_changed = pp.setrecord(0,1,1,body)
+  flags_changed = graph.put_field(1,0,4,1)
+  failures = failures + check(cell_changed,'signed operand edit succeeds')
+  failures = failures + check(record_changed,'binary pool record edit succeeds')
+  failures = failures + check(flags_changed,'graph flag edit succeeds')
+  changed = cell_changed & record_changed & flags_changed
   failures = failures + check(changed,'edit signed operand, binary record and graph flags')
   temp = assembled.compose(mods,pp,graph,0)
   if \reread.decode(temp) then return failures + check(0,'structured edits serialize: ' || assembled.error() || ' ' || reread.error())

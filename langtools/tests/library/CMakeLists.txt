@@ -151,7 +151,7 @@ crexx_register_test_prep_targets(TESTS levell_borrowed_rxas TARGETS rxfnsl)
 
 # Optional IR analyses, execution and RXAS constraints use one focused normal lane. These
 # packages are deliberately absent from the generic AST/bootstrap import root.
-foreach(_test llirgraph llirinline llrxas llrxbin llrxi1 llirexecute llirexecute_dynamic)
+foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llirexecute llirexecute_dynamic)
   set(_name "ts_${_test}_opt")
   set(_images "${CMAKE_BINARY_DIR}/bin/library.rxbin")
   set(_producers library)
@@ -184,10 +184,20 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxi1 llirexecute llirexecute
   add_custom_target(${_name} DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin")
   add_dependencies(testrxfnsl ${_name})
   if(TARGET rxbvm)
-    add_test(NAME ${_name}_rxbvm
-      COMMAND $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin")
-    set_tests_properties(${_name}_rxbvm PROPERTIES
-      PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 300 LABELS "library;level-l")
+    if(_test STREQUAL "llrxgraph")
+      add_test(NAME ${_name}_rxbvm COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/check-llrxgraph.py"
+        $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
+        "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin"
+        "${CMAKE_CURRENT_SOURCE_DIR}/semantic_graph.rxas"
+        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
+    else()
+      add_test(NAME ${_name}_rxbvm
+        COMMAND $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin")
+      set_tests_properties(${_name}_rxbvm PROPERTIES PASS_REGULAR_EXPRESSION "failures=0")
+    endif()
+    set_tests_properties(${_name}_rxbvm PROPERTIES TIMEOUT 300 LABELS "library;level-l")
     crexx_register_test_prep_targets(TESTS ${_name}_rxbvm TARGETS ${_name} rxbvm)
   endif()
 endforeach()

@@ -44,7 +44,7 @@ make it a runtime dependency of every Level L program.
 |---|---|---|
 | `rxfnsl.rxbin` | `rxfnsl` | Core SDK; depends on `library.rxbin`. |
 | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` | `llirgraph`, `llireffects` and `llirinline`; depends on core and `library.rxbin`. |
-| `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxi1capsule` and `llrxi1splice`; depends on `library.rxbin`. |
+| `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxi1capsule` and `llrxi1splice`; depends on `library.rxbin`. |
 | `rxfnsl-execute.rxbin` | `rxfnsl_execute` | `llirexecute`; depends on core, analysis and `library.rxbin`. |
 | `rxlanglib.rxbin` | `rxlanglib` | Specification frontend `llfront` and generation service `llgenerate`; depends on core and the B runtime. |
 | `llrxastext.rxbin`, `llbinmeta.rxbin`, `llfileoutput.rxbin` | Corresponding module name | Separate tool helpers for records, binary metadata and publication; the file publisher also uses the filesystem provider. |
@@ -301,6 +301,13 @@ addressed, observable and complex-control lifetimes retain conservative
 constraints. This is neither source-language instruction selection nor a new
 assembler. The emitted static application needs only its emitted runtime
 dependencies, not the producer's allocator.
+
+`llrxbin` owns the physical RXBIN 008 layout, pool records, graph sections
+and instruction cells. `llrxgraph` owns their cREXX semantic interpretation.
+It builds type, member, callable, dispatch and provider facts from linked
+metadata, resolves graph operands, and seals task targets with the graph
+digest. Both assembler input and previously linked modules use this owner.
+The instruction catalogue supplies operand roles to the physical codec.
 
 `llrxi1capsule` extracts procedures from `RXBIN008` images, demotes eligible
 read-only scalar `attrlink` spans, verifies the six RXAS 1.0 summary duties in

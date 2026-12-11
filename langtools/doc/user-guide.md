@@ -3211,7 +3211,7 @@ The core `rxfnsl.rxbin` image supplies parsing, trees, `llir` and
 | Index IR control, loops or liveness | `llirgraph` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Describe effects and request checked proofs | `llireffects` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Inline resolved procedural IR calls (including exposed caller slots) | `llirinline` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
-| Inspect RXAS, assign registers, read/write RXBIN 008 or seal/splice RXI1 capsules | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxi1capsule`, `llrxi1splice` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
+| Inspect RXAS, assign registers, read/write RXBIN 008, bind its semantic graph or seal/splice RXI1 capsules | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxi1capsule`, `llrxi1splice` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
 | Run admitted IR with host-defined operations | `llirexecute` | `rxfnsl-execute.rxbin` | `rxfnsl_execute` |
 
 Analysis depends on core; execution depends on core and analysis. The RXAS
@@ -3220,6 +3220,12 @@ package needs the B runtime but does not require core or analysis. All use
 the modules your application uses when importing and linking. The
 [architecture package table](architecture.md#delivered-packages) also covers
 the generator and separately installed tool helpers.
+
+An assembler can call `llrxgraph..validate_resolved` before optimization and
+`llrxgraph..encode_resolved` when emitting its single-module image. A linker
+can use `.llrxgraph..binding()` with one source graph selection per module
+to relocate type, method and factory operands into a shared graph. See the
+[argument and status contracts](rxas-design.md#semantic-graphs-and-task-bindings).
 
 Experimental SSA, passive observation, typed-target cleanup
 and Level L assembly are retained under
