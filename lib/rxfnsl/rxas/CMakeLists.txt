@@ -60,8 +60,11 @@ foreach(_module llrxascatalog llrxas llrxbin llrxi1capsule llrxi1splice)
     if(_module STREQUAL "llrxbin")
       # The codec uses VM byte primitives and the generated catalogue.
       set(_include "${CMAKE_CURRENT_BINARY_DIR}")
-    elseif(_module STREQUAL "llrxi1splice")
-      list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxi1capsule.rxbin")
+    elseif(_module MATCHES "^llrxi1(capsule|splice)$")
+      list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxbin.rxbin")
+      if(_module STREQUAL "llrxi1splice")
+        list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxi1capsule.rxbin")
+      endif()
     endif()
   endif()
   crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"

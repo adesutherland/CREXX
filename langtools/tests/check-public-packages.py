@@ -207,15 +207,7 @@ main: procedure = .int
   say 'PUBLIC_INLINE|' || exp_out
   return 0
 '''
-RXI1_CALLEE_RXAS = r'''.globals=0
-
-mathlib.triple_plus() .locals=1 .expose=mathlib.triple_plus
-   numsci 18,1,1
-   imult r0,a1,3
-   iadd r0,r0,a2
-   ret r0
-'''
-RXI1_CALLER_RXAS = r'''.globals=0
+RXI1_MAIN_RXAS = r'''.globals=0
 
 main() .locals=4
    numsci 18,1,1
@@ -226,7 +218,15 @@ main() .locals=4
    say r3
    ret 0
 
-mathlib.triple_plus() .expose=mathlib.triple_plus
+'''
+RXI1_CALLER_RXAS = RXI1_MAIN_RXAS + 'mathlib.triple_plus() .expose=mathlib.triple_plus\n'
+RXI1_CALLEE_RXAS = RXI1_MAIN_RXAS + r'''mathlib.triple_plus() .locals=1 .expose=mathlib.triple_plus
+   numsci 18,1,1
+   imult r0,a1,3
+   iadd r0,r0,a2
+   ret r0
+   .meta "legacy"=".inline" "I6;historical"
+   .meta "short"=".inline" 0x52584931
 '''
 RXI1_DRIVER = r'''options levelb
 import rxfnsb
@@ -235,16 +235,31 @@ import llrxi1splice
 
 main: procedure = .int
   arg argv = .string[]
-  mres = .llrxi1capsule..module_result
   if argv[0] < 3 then return 2
-  sp = .llrxi1splice..service()
-  svc = sp.capsule_service()
-  mres = svc.analyze_rxbin(readbinary(argv[1]))
-  if mres.error() \== '' | mres.eligible_count() <> 1 then return 3
-  call sp.register_module_result(mres)
-  sres = sp.splice_rxbin(readbinary(argv[2]))
-  if sres.error() \== '' | sres.total_accepted_sites() <> 1 then return 4
-  call writebinary(argv[3], sres.rxas_text() as .binary)
+  input = readbinary(argv[2])
+  if argv[1] == 'seal' then do
+    producer = .llrxi1capsule..service()
+    sealed = producer.seal_rxbin(input)
+    if producer.seal_error() \== '' | <blen>(sealed) = 0 then do
+      say producer.seal_error()
+      return 3
+    end
+    call writebinary(argv[3],sealed)
+    return 0
+  end
+  if argv[1] \== 'splice' | argv[0] <> 5 then return 2
+  consumer = .llrxi1splice..service()
+  registered = consumer.register_sealed_rxbin(input)
+  if consumer.last_error() \== '' | registered <> (argv[5] as .int) then do
+    say 'registered' registered consumer.last_error()
+    return 4
+  end
+  sres = consumer.splice_rxbin(readbinary(argv[3]))
+  if sres.error() \== '' | sres.total_accepted_sites() <> 1 then do
+    say 'splice' sres.total_accepted_sites() sres.error()
+    return 5
+  end
+  call writebinary(argv[4],sres.rxas_text() as .binary)
   return 0
 '''
 
@@ -409,39 +424,46 @@ def main():
             'aliased arg expose inline consumer', actual.stdout)
         isolated.unlink()
 
-        # Representative rxfnsl-rxas RXI1 end-to-end consumer:
-        # seal callee RXI1 capsule, batch-splice + 4-step clean caller, verify 0 calls remain, assemble & run.
-        rxi1_dir = work / 'rxi1-work'; rxi1_dir.mkdir()
-        callee_base = rxi1_dir / 'callee'
-        caller_base = rxi1_dir / 'caller'
-        callee_base.with_suffix('.rxas').write_text(RXI1_CALLEE_RXAS, encoding='utf-8')
-        caller_base.with_suffix('.rxas').write_text(RXI1_CALLER_RXAS, encoding='utf-8')
-        run([tools / ('rxas' + suffix), callee_base])
-        run([tools / ('rxas' + suffix), caller_base])
-
+        # The producer exits before a fresh consumer sees either persisted image.
         output = compile_source('rxi1-driver', RXI1_DRIVER, rxas)
         driver_image = assemble_link(output, sorted(rxas.glob('*.rxbin')))
-        isolated_driver = runtime / 'rxi1-driver.rxbin'; shutil.copy2(driver_image, isolated_driver)
-        iso_callee = runtime / 'callee.rxbin'; shutil.copy2(callee_base.with_suffix('.rxbin'), iso_callee)
-        iso_caller = runtime / 'caller.rxbin'; shutil.copy2(caller_base.with_suffix('.rxbin'), iso_caller)
-        iso_spliced_rxas = runtime / 'spliced.rxas'
-        run([vm, '--no-autoload', isolated_driver, '-a', iso_callee, iso_caller, iso_spliced_rxas],
-            cwd=runtime)
-        spliced_text = iso_spliced_rxas.read_text(encoding='utf-8')
-        assert not any(line.strip().startswith('call') for line in spliced_text.splitlines()), (
-            'zero call instructions remain after RXI1 splice', spliced_text)
-        assert 'imult ' in spliced_text and 'iadd ' in spliced_text, (
-            'callee arithmetic spliced into caller', spliced_text)
-        isolated_driver.unlink()
-        iso_callee.unlink()
-        iso_caller.unlink()
+        with tempfile.TemporaryDirectory(dir=runtime) as fixture:
+            root = Path(fixture)
+            driver = root / 'driver.rxbin'; shutil.copy2(driver_image, driver)
+            raw = {}
+            sealed = {}
+            for name, source in (('callee', RXI1_CALLEE_RXAS), ('caller', RXI1_CALLER_RXAS)):
+                base = root / name
+                base.with_suffix('.rxas').write_text(source, encoding='utf-8')
+                run([tools / ('rxas' + suffix), base])
+                raw[name] = base.with_suffix('.rxbin')
+                sealed[name] = root / (name + '-sealed.rxbin')
+                run([vm, '--no-autoload', driver, '-a', 'seal', raw[name], sealed[name]], cwd=root)
 
-        spliced_base = runtime / 'spliced'
-        spliced_image = assemble_link(spliced_base, ())
-        actual = run([vm, '--no-autoload', spliced_image], cwd=runtime)
-        assert actual.stdout == b'42' + newline, ('RXI1 spliced target result', actual.stdout)
-        for p in (iso_spliced_rxas, spliced_base.with_suffix('.rxbin'), spliced_image):
-            p.unlink()
+            emitted = run([tools / ('rxdas' + suffix), sealed['callee']]).stdout
+            for metadata in (b'.meta "legacy"=".inline" "I6;historical"',
+                             b'.meta "short"=".inline" 0x52584931'):
+                assert emitted.count(metadata) == 1, ('existing inline metadata preserved', metadata)
+
+            # Native linking must retain the capsules from both input modules.
+            linked = root / 'combined.rxbin'
+            run([tools / ('rxlink' + suffix), '-i', '-o', linked, sealed['caller'], sealed['callee']])
+            for image, modules, capsules in ((sealed['callee'], 1, 2), (linked, 2, 3)):
+                assert int.from_bytes(image.read_bytes()[28:32], 'little') == modules
+                actual = run([vm, '--no-autoload', image], cwd=root)
+                assert actual.stdout == b'42' + newline, ('native sealed program', image, actual.stdout)
+                target = root / 'spliced'
+                run([vm, '--no-autoload', driver, '-a', 'splice', image, raw['caller'],
+                     target.with_suffix('.rxas'), capsules], cwd=root)
+                text = target.with_suffix('.rxas').read_text(encoding='utf-8')
+                # (12 * 3) + 6, then convert and print. The return value may
+                # be copied into the caller's result cell before conversion.
+                ops = [line.split()[0] for line in text.splitlines() if line.startswith('   ')]
+                target_ops = ['numsci', 'load', 'load', 'imult', 'iadd', 'itos', 'say', 'ret']
+                assert ops in (target_ops, target_ops[:5] + ['copy'] + target_ops[5:]), (
+                    'handwritten call-free arithmetic target', text)
+                actual = run([vm, '--no-autoload', assemble_link(target, ())], cwd=root)
+                assert actual.stdout == b'42' + newline, ('native spliced caller', image, actual.stdout)
         assert {path.name for path in runtime.iterdir()} == {
             vm.name, *dll_names, 'public-target.rxas', 'public-target.rxbin',
             'public-target-linked.rxbin'}, 'exact compiler/SDK-free target root preserved'

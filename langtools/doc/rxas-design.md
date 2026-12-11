@@ -264,12 +264,40 @@ producer, verifier, batch splicer and post-inline caller cleanup:
 import llrxi1capsule
 import llrxi1splice
 
-sp = .llrxi1splice..service()
-svc = sp.capsule_service()
-callee_res = svc.analyze_rxbin(callee_rxbin) /* default max_insns = 40 */
-call sp.register_module_result(callee_res)
-splice_res = sp.splice_rxbin(caller_rxbin)   /* default max_growth = 160 */
+producer = .llrxi1capsule..service()
+sealed = producer.seal_rxbin(callee_rxbin)
+if <blen>(sealed) = 0 then do; say producer.seal_error(); return 1; end
+
+sp = .llrxi1splice..service()                /* independent consumer */
+registered = sp.register_sealed_rxbin(sealed)
+if registered < 0 then do; say sp.last_error(); return 1; end
+splice_res = sp.splice_rxbin(caller_rxbin)
 ```
+
+`seal_rxbin(image, compress = 1)` accepts one RXBIN 008 module. It appends
+one binary constant containing the `RXI1` capsule for each eligible local
+procedure and identifies it through a tag-16 `META_INLINE` record in the
+module's metadata chain. The symbol is the exposed name, or
+`module#procedure` for a private procedure. Sealing again reuses identical
+seals and refreshes changed capsules. An existing compatible seal whose
+procedure has become ineligible causes an error. The result remains executable
+on the native VM. Use
+`compress = 0` to write an uncompressed image. On failure the method returns
+an empty binary and `seal_error()` gives the reason.
+
+`register_sealed_rxbin(image)` accepts either that image or a linked image
+with multiple modules. After decoding the container through `llrxbin`, it
+walks each module's metadata chain and checks the referenced constant's kind,
+`RXI1` header and ISA digest. A matching seal goes directly into the registry
+in amortized constant time. The consumer needs no callee instruction analysis.
+The return value counts accepted seals. Zero is valid for an image with no
+matching seals. A malformed image or metadata chain returns a negative result
+with a diagnostic in `last_error()` and preserves the previous registry.
+
+For in-memory analysis, `sp.register_module_result(svc.analyze_rxbin(image))`
+continues to accept the producer's analysis result directly. For malformed
+section contents, the analysis and splice results report the shared reader's
+diagnostic under `LL_RXI1_IMPORT` and `LL_RXI1_SPLICE`, respectively.
 
 `svc.analyze_rxbin(image, max_insns = 40)` inspects each local procedure in a
 single-module `RXBIN008` image in `O(I)` time, demotes eligible balanced

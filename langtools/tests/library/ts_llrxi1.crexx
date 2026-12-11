@@ -2,6 +2,7 @@
 options levelb
 import rxfnsb
 import llrxascatalog
+import llrxbin
 import llrxi1capsule
 import llrxi1splice
 
@@ -84,9 +85,11 @@ rxbin_mod: class
   _c8 = .binary
   _c8_len = .int
   _c8_cnt = .int
+  _proc_head = .int; _exp_head = .int
 
   *: factory
     arg mod_name = .string
+    _proc_head = 4294967295; _exp_head = 4294967295
     _mod_name = mod_name
     _q8_len = 0
     _q8_len = buf_bytes(_q8, _q8_len, 'RXQ8' as .binary)
@@ -150,7 +153,7 @@ rxbin_mod: class
     end
     p_raw = pname as .binary
     plen = <blen>(p_raw)
-    rec_sz = 25 + plen
+    rec_sz = 24 + plen
     at = _c8_len
     call buf_ensure _c8, at + 24 + rec_sz + 8
     <at..u32>(at) _c8 = 0
@@ -158,22 +161,20 @@ rxbin_mod: class
     <at..u32>(at + 8) _c8 = 4
     <at..u32>(at + 12) _c8 = 0
     <at..i64>(at + 16) _c8 = rec_sz
-    <at..u32>(at + 24) _c8 = RXBIN_NONE
+    <at..u32>(at + 24) _c8 = _proc_head
+    _proc_head = proc_id
     <at..i32>(at + 28) _c8 = locals
     <at..i64>(at + 32) _c8 = start_w
     <at..u32>(at + 40) _c8 = exp_id
     <at..u32>(at + 44) _c8 = plen
     _c8_len = at + 48
     _c8_len = buf_bytes(_c8, _c8_len, p_raw)
-    call buf_ensure _c8, _c8_len + 1
-    <at..u8>(_c8_len) _c8 = 0
-    _c8_len = _c8_len + 1
     call pad_c8()
 
     if exp_name \== '' then do
       e_raw = exp_name as .binary
       elen = <blen>(e_raw)
-      rec_sz = 17 + elen
+      rec_sz = 16 + elen
       at = _c8_len
       call buf_ensure _c8, at + 24 + rec_sz + 8
       <at..u32>(at) _c8 = 0
@@ -181,15 +182,13 @@ rxbin_mod: class
       <at..u32>(at + 8) _c8 = 6
       <at..u32>(at + 12) _c8 = 0
       <at..i64>(at + 16) _c8 = rec_sz
-      <at..u32>(at + 24) _c8 = RXBIN_NONE
+      <at..u32>(at + 24) _c8 = _exp_head
+      _exp_head = exp_id
       <at..u32>(at + 28) _c8 = proc_id
       <at..u32>(at + 32) _c8 = is_imp
       <at..u32>(at + 36) _c8 = elen
       _c8_len = at + 40
       _c8_len = buf_bytes(_c8, _c8_len, e_raw)
-      call buf_ensure _c8, _c8_len + 1
-      <at..u8>(_c8_len) _c8 = 0
-      _c8_len = _c8_len + 1
       call pad_c8()
     end
     return proc_id
@@ -246,7 +245,7 @@ rxbin_mod: class
 
     m_raw = _mod_name as .binary
     m_nlen = <blen>(m_raw)
-    rxm8_len = 105 + m_nlen
+    rxm8_len = (106 + m_nlen + 7) <and> -8
     assembler bresize rxm8,rxm8_len
     do k = 0 to rxm8_len - 1
       <at..u8>(k) rxm8 = 0
@@ -260,11 +259,16 @@ rxbin_mod: class
     <at..u32>(12) rxm8 = 1
     <at..i64>(16) rxm8 = 104
     <at..i64>(24) rxm8 = m_nlen + 1
+    <at..i64>(32) rxm8 = 105 + m_nlen
+    <at..i64>(40) rxm8 = 1
     <at..i64>(48) rxm8 = 8
     <at..i64>(56) rxm8 = _q8_len - 8
     <at..i64>(64) rxm8 = _q8_words
     <at..u32>(72) rxm8 = 0
     <at..i32>(80) rxm8 = 0
+    <at..u32>(84) rxm8 = _proc_head
+    <at..u32>(88) rxm8 = _exp_head
+    <at..u32>(92) rxm8 = 4294967295
     cur = 104
     if m_nlen > 0 then assembler bupdate rxm8,cur,m_raw
 
@@ -276,14 +280,21 @@ rxbin_mod: class
     <at..u32>(8) rxd8 = 1
     <at..u32>(12) rxd8 = 0
 
+    facts = 'RXG8' as .binary; indexes = 'RXI8' as .binary
+    k = 49; assembler bresize facts,k
+    k = 40; assembler bresize indexes,k
+    <at..u32>(4) facts = 1; <at..u32>(8) facts = 1
+    <at..u32>(4) indexes = 1
+
     sec_lens[1] = rxm8_len
     sec_lens[2] = _q8_len
     sec_lens[3] = _c8_len
     sec_lens[4] = 16
-    sec_lens[5] = 0
-    sec_lens[6] = 0
+    sec_lens[5] = <blen>(facts)
+    sec_lens[6] = <blen>(indexes)
     cur = 304
     do k = 1 to 6
+      cur = (cur + 7) <and> -8
       sec_offs[k] = cur
       cur = cur + sec_lens[k]
     end
@@ -304,6 +315,7 @@ rxbin_mod: class
       row = 64 + (k - 1) * 40
       <at..u32>(row) img = k
       <at..u32>(row + 4) img = 0
+      <at..u32>(row + 8) img = 8
       <at..i64>(row + 16) img = sec_offs[k]
       <at..i64>(row + 24) img = sec_lens[k]
       <at..i64>(row + 32) img = sec_lens[k]
@@ -312,6 +324,8 @@ rxbin_mod: class
     cur = sec_offs[2]; assembler bupdate img,cur,_q8
     cur = sec_offs[3]; assembler bupdate img,cur,_c8
     cur = sec_offs[4]; assembler bupdate img,cur,rxd8
+    cur = sec_offs[5]; assembler bupdate img,cur,facts
+    cur = sec_offs[6]; assembler bupdate img,cur,indexes
     return img
 
 /** Build a single-procedure integer-chain callee with exact norm_target normalized ops:
@@ -331,6 +345,115 @@ make_chain_callee: procedure = .binary
   end
   call b.emit1(op_ret, 0)
   return b.finish()
+
+/* A raw RXG8 section with one type, Foo, and no companion RXI8 index. */
+raw_graph_checks: procedure = .int
+  svc = .llrxi1capsule..service(); view = .llrxbin..graph()
+  facts = .binary; size = 48 + 4 + 24
+  assembler bresize facts,size
+  offset = 0; bytes = 'RXG8' as .binary; assembler bupdate facts,offset,bytes
+  <at..u32>(4) facts = 1; <at..u32>(8) facts = 4; <at..u32>(12) facts = 1
+  offset = 48; bytes = 'Foo' as .binary; assembler bupdate facts,offset,bytes
+  <at..u32>(56) facts = 3
+  got = svc.rxg8_string(reference facts,4,0)
+  failures = check(got = bytes,'raw RXG8 string helper')
+  got = svc.rxg8_operand_bytes(reference facts,10,0)
+  failures = failures + check(got = bytes,'raw RXG8 type operand')
+  if \view.readfacts(facts) then return failures + check(0,view.error())
+  failures = failures + check(view.count(1) = 1 & view.count(10) = 0,'standalone facts expose only RXG8 rows')
+  indexes = view.indexes()
+  return failures + check(<blen>(indexes) = 0 & \view.put_field(1,0,1,0),'read-only facts cannot publish missing indexes')
+
+/* Published metadata is the authority for a newly opened consumer. Private
+ * procedures use a module-qualified key; an exported procedure uses its alias. */
+sealed_checks: procedure = .int
+  arg cat = .llrxascatalog..catalog, caller = .binary, expected = .string
+  b = .rxbin_mod('wiremod'); op = cat.find('strlen','RR'); ret = cat.find('ret','R')
+  id = b.add_local_proc('local_length','demo.slen',1)
+  call b.emit2(op,0,2); call b.emit1(ret,0)
+  private_id = b.add_local_proc('private_length','',1)
+  call b.emit2(op,0,2); call b.emit1(ret,0)
+  raw = b.finish()
+  producer = .llrxi1capsule..service(); fresh = .llrxi1splice..service()
+  invalid = 'invalid' as .binary
+  failed = producer.seal_rxbin(invalid)
+  failures = check(<blen>(failed) = 0 & producer.seal_error() <> '', 'malformed seal input is diagnosed')
+  failures = failures + check(fresh.register_sealed_rxbin(invalid) = -1 & fresh.last_error() <> '', 'malformed registration is diagnosed')
+  failures = failures + check(fresh.register_sealed_rxbin(raw) = 0 & fresh.last_error() == '', 'unsealed eligible procedures are skipped')
+  sealed = producer.seal_rxbin(raw,0)
+  if <blen>(sealed) = 0 then return failures + check(0,'cannot seal module:' producer.seal_error())
+  failures = failures + check(producer.seal_error() == '', 'successful seal clears prior error')
+  resealed = producer.seal_rxbin(sealed,0)
+  failures = failures + check(bincompare(sealed,resealed) = 0, 'unchanged input reseals without growing the pool')
+  original = .llrxbin..image(); reread = .llrxbin..image()
+  if \original.decode(raw) then return failures + check(0,original.error())
+  if \reread.decode(resealed) then return failures + check(0,'cannot reread resealed image:' reread.error())
+  pools = reread.pooldata(); mods = reread.moduledata()
+  failures = failures + check(bincompare(original.moduledata().cellbytes(0),mods.cellbytes(0)) = 0, 'sealing preserves all original instruction cells')
+  blob_id = -1; seals = 0; entry = .binary; name_at = 16; name_size = .int
+  do id = 0 to pools.records(0) - 1
+    if pools.kind(0,id) <> 16 then iterate
+    seals = seals + 1; entry = pools.payload(0,id)
+    sid = <at..u32>(16) entry; bid = <at..u32>(20) entry
+    name = pools.payload(0,sid)
+    name_size = <at..i64>(0) name
+    key = <at..binary>(name_at,name_size) name
+    if key as .string == 'demo.slen' then blob_id = bid
+    failures = failures + check(pools.kind(0,sid) = 0 & pools.kind(0,bid) = 1, 'META_INLINE refers to string symbol and binary body')
+  end
+  if seals <> 2 | blob_id < 0 then return failures + check(0,'reseal must preserve exactly two correctly named seals')
+
+  /* Change valid CODE to ICOPY after sealing. Only persisted capsule discovery
+   * can yield the original handwritten STRLEN target in a fresh service. */
+  changed = mods.setcell(0,0,cat.find('icopy','RR'))
+  wire = reread.compose(mods,pools,reread.graphdata(),0)
+  if \changed | <blen>(wire) = 0 then return failures + check(0,'edited-code fixture:' reread.error())
+  count = fresh.register_sealed_rxbin(wire)
+  failures = failures + check(count = 2 & fresh.last_error() == '', 'fresh reader registers both sealed procedures')
+  failures = failures + check(fresh.lookup_capsule_entry('demo.slen') > 0 & fresh.lookup_capsule_entry('wiremod#private_length') > 0 & fresh.lookup_capsule_entry('private_length') = 0, 'exported and module-private symbol scope')
+  replay = fresh.splice_rxbin(caller)
+  failures = failures + check(replay.total_accepted_sites() = 1 & replay.rxas_text() == expected,'fresh sealed-only splice matches handwritten STRLEN target')
+
+  refreshed = producer.seal_rxbin(wire)
+  if <blen>(refreshed) = 0 then return failures + check(0,'cannot refresh changed callee:' producer.seal_error())
+  renewed = .llrxi1splice..service()
+  count = renewed.register_sealed_rxbin(refreshed)
+  replay = renewed.splice_rxbin(caller)
+  failures = failures + check(count = 2 & replay.total_accepted_sites() = 1 & pos('strlen ',replay.rxas_text()) = 0, 'resealing changed code replaces the old capsule')
+
+  /* A mismatched digest rejects only its own binary in an otherwise valid chain. */
+  payload = pools.payload(0,blob_id)
+  <at..u32>(20) payload = (<at..u32>(20) payload) <xor> 1
+  changed = pools.setrecord(0,blob_id,1,payload)
+  wire = reread.compose(mods,pools,reread.graphdata(),0)
+  if \changed | <blen>(wire) = 0 then return failures + check(0,'digest fixture:' reread.error())
+  fresh = .llrxi1splice..service()
+  failures = failures + check(fresh.register_sealed_rxbin(wire) = 1 & fresh.last_error() == '', 'bad digest skipped alongside valid private seal')
+  failures = failures + check(fresh.lookup_capsule_entry('demo.slen') = 0 & fresh.lookup_capsule_entry('wiremod#private_length') > 0, 'bad digest leaves no exported entry')
+  /* A chain that fails after a valid header must leave prior registrations intact. */
+  <at..u32>(20) payload = (<at..u32>(20) payload) <xor> 1
+  changed = pools.setrecord(0,blob_id,1,payload)
+  head = mods.headerfield(0,4); entry = pools.payload(0,head)
+  tail = <at..u32>(4) entry; entry = pools.payload(0,tail)
+  <at..u32>(4) entry = head
+  changed = pools.setrecord(0,tail,16,entry)
+  wire = reread.compose(mods,pools,reread.graphdata(),0)
+  if \changed | <blen>(wire) = 0 then return failures + check(0,'cyclic metadata fixture:' reread.error())
+  count = fresh.register_sealed_rxbin(wire)
+  failures = failures + check(count = -1 & fresh.last_error() <> '', 'cyclic chain is diagnosed')
+  failures = failures + check(fresh.lookup_capsule_entry('demo.slen') = 0 & fresh.lookup_capsule_entry('wiremod#private_length') > 0, 'malformed registration is atomic')
+  failed = producer.seal_rxbin(wire)
+  failures = failures + check(<blen>(failed) = 0 & producer.seal_error() <> '', 'refuse to seal cyclic metadata')
+  /* Renaming a private procedure leaves its former sealed symbol orphaned. */
+  if \reread.decode(sealed) then return failures + check(0,reread.error())
+  pools = reread.pooldata(); proc = pools.payload(0,private_id)
+  <at..u8>(24) proc = 80
+  changed = pools.setrecord(0,private_id,4,proc)
+  wire = reread.compose(reread.moduledata(),pools,reread.graphdata(),0)
+  if \changed | <blen>(wire) = 0 then return failures + check(0,'rename fixture:' reread.error())
+  failed = producer.seal_rxbin(wire)
+  failures = failures + check(<blen>(failed) = 0 & producer.seal_error() <> '', 'refuse to emit an orphaned authoritative seal')
+  return failures
 
 main: procedure = .int
   failures = 0
@@ -406,6 +529,8 @@ main: procedure = .int
     say sres_w.rxas_text()
   end
   failures = failures + check(sres_w.rxas_text() == expected_rxas, 'spliced and cleaned RXAS matches independent handwritten witness')
+
+  failures = failures + raw_graph_checks() + sealed_checks(cat,b_wcall.finish(),expected_rxas)
 
   /* 3. Default max_insns = 40 boundary checks (39 & 40 admitted at default, 39 rejected at 28, 41 rejected at default). */
   med39_bin = make_chain_callee(cat, 'med39mod', 'demo.med39', 39)

@@ -3,6 +3,7 @@ options levelb
 namespace llrxi1capsule expose service module_result proc_summary decoded_capsule signal_code signal_name reason_name
 import rxfnsb
 import llrxascatalog
+import llrxbin
 
 /** Map an exact RXVM signal name string to its canonical RXSIGNAL_* code (1..31).
  * Code 1 is unmaskable KILL (must be rejected by signal policy duties); codes
@@ -668,6 +669,7 @@ service: class
   _var_have_q = .int
   _var_q = .int
   _var_ok = .int
+  _seal_error = .string
 
   *: factory
     cat = .llrxascatalog..catalog
@@ -857,52 +859,13 @@ service: class
     if op < 0 | op >= 530 then return ''
     return _mnemonics[op + 1]
 
-  /** Decompress an RXBIN008 LZSS section using bulk 8-byte copies where aligned. */
+  /** Expand a compressed RXBIN008 section through its wire-format owner. */
   lzss_expand: method = .binary
     arg input_ref = reference .binary, size = .int
-    input = .binary; result = .binary; extent = .int; at = .int; written = .int
-    control = .int; mask = .int; bit = .int; first = .int; second = .int
-    count = .int; distance = .int; copied = .int; empty = .binary
-    input = dereference input_ref
-    extent = <blen>(input)
-    if size < 1 | extent >= size | size > extent * 18 then return empty
-    assembler bresize result,size
-    at = 0; written = 0
-    do while written < size
-      if at >= extent then return empty
-      control = <at..u8>(at) input; at = at + 1
-      if control = 0 & at + 8 <= extent & written + 8 <= size then do
-        <at..i64>(written) result = <at..i64>(at) input
-        written = written + 8; at = at + 8; iterate
-      end
-      mask = 1
-      do bit = 0 to 7 while written < size
-        if (control <and> mask) <> 0 then do
-          if at + 2 > extent then return empty
-          first = <at..u8>(at) input; second = <at..u8>(at + 1) input; at = at + 2
-          count = (first <shr> 4) + 3; distance = (first <and> 15) * 256 + second + 1
-          if distance > written | count > size - written then return empty
-          if distance >= 8 then do
-            do while count >= 8
-              <at..i64>(written) result = <at..i64>(written - distance) result
-              written = written + 8; count = count - 8
-            end
-          end
-          do copied = 1 to count
-            <at..u8>(written) result = <at..u8>(written - distance) result
-            written = written + 1
-          end
-        end
-        else do
-          if at >= extent then return empty
-          <at..u8>(written) result = <at..u8>(at) input
-          written = written + 1; at = at + 1
-        end
-        mask = mask <shl> 1
-      end
-    end
-    if at <> extent then return empty
-    return result
+    input = dereference input_ref; empty = .binary
+    if size < 1 | <blen>(input) >= size then return empty
+    codec = .llrxbin..compression()
+    return codec.expand(input,size)
 
   /** Initialize varuint + paired-tiny cursor over a binary section. */
   var_init: method = .void
@@ -989,7 +952,7 @@ service: class
     arg rxg8_ref = reference .binary, str_size = .int, str_off = .int
     rxg8 = .binary; p = .int; limit = .int; empty = .binary
     rxg8 = dereference rxg8_ref
-    if str_off < 0 | str_off >= str_size then return empty
+    if str_off < 0 | str_off >= str_size | str_size > (<blen>(rxg8)) - 48 then return empty
     limit = 48 + str_size
     p = 48 + str_off
     do while p < limit
@@ -999,50 +962,30 @@ service: class
     if p <= 48 + str_off then return empty
     return <at..binary>(48 + str_off, p - (48 + str_off)) rxg8
 
-  /** Resolve an RXG8 graph operand (10=TYPE, 11=MEMBER, 12=FACTORY) in O(1). */
+  /** Resolve a graph operand for clients which only have the raw RXG8 section.
+   * Image consumers reuse graph_operand_bytes() on their decoded graph.
+   */
   rxg8_operand_bytes: method = .binary
     arg rxg8_ref = reference .binary, gkind = .int, gid = .int
-    rxg8 = .binary; ext = .int; str_sz = .int; type_cnt = .int; mem_cnt = .int
-    param_cnt = .int; edge_cnt = .int; decl_cnt = .int; call_cnt = .int; disp_cnt = .int; fact_cnt = .int
-    types_off = .int; mems_off = .int; facts_off = .int; noff = .int; nlen = .int; doff = .int
+    graph = .llrxbin..graph(); empty = .binary; facts = .binary
+    facts = dereference rxg8_ref
+    if \graph.readfacts(facts) then return empty
+    return graph_operand_bytes(graph,gkind,gid)
+
+  /** Resolve an RXAS graph operand to canonical capsule bytes using decoded facts. */
+  graph_operand_bytes: method = .binary
+    arg expose graph = .llrxbin..graph, gkind = .int, gid = .int
     iface_id = .int; mem_id = .int; iface_b = .binary; mname_b = .binary; mdesc_b = .binary
     md_len = .int; bar1 = .int; bar2 = .int; rest_b = .binary; target_s = .string; empty = .binary
-    rxg8 = dereference rxg8_ref
-    ext = <blen>(rxg8)
-    if ext < 48 | (<at..binary>(0, 4) rxg8) <> ('RXG8' as .binary) then return empty
-    str_sz = <at..u32>(8) rxg8
-    type_cnt = <at..u32>(12) rxg8
-    mem_cnt = <at..u32>(16) rxg8
-    types_off = 48 + str_sz
-    mems_off = types_off + type_cnt * 24
-    if gkind = 10 then do
-      if gid < 0 | gid >= type_cnt | types_off + (gid + 1) * 24 > ext then return empty
-      noff = <at..u32>(types_off + gid * 24) rxg8
-      nlen = <at..u32>(types_off + gid * 24 + 4) rxg8
-      if nlen <= 0 | noff + nlen > str_sz then return empty
-      return <at..binary>(48 + noff, nlen) rxg8
-    end
-    if gkind = 11 then do
-      if gid < 0 | gid >= mem_cnt | mems_off + (gid + 1) * 32 > ext then return empty
-      doff = <at..u32>(mems_off + gid * 32 + 4) rxg8
-      return rxg8_string(reference rxg8, str_sz, doff)
-    end
-    if gkind = 12 then do
-      param_cnt = <at..u32>(20) rxg8
-      edge_cnt = <at..u32>(24) rxg8
-      decl_cnt = <at..u32>(28) rxg8
-      call_cnt = <at..u32>(32) rxg8
-      disp_cnt = <at..u32>(36) rxg8
-      fact_cnt = <at..u32>(40) rxg8
-      facts_off = mems_off + mem_cnt * 32 + param_cnt * 8 + edge_cnt * 20 + decl_cnt * 20 + call_cnt * 40 + disp_cnt * 12
-      if gid < 0 | gid >= fact_cnt | facts_off + (gid + 1) * 16 > ext then return empty
-      iface_id = <at..u32>(facts_off + gid * 16) rxg8
-      mem_id = <at..u32>(facts_off + gid * 16 + 4) rxg8
-      if iface_id < 0 | iface_id >= type_cnt | types_off + (iface_id + 1) * 24 > ext then return empty
-      if mem_id < 0 | mem_id >= mem_cnt | mems_off + (mem_id + 1) * 32 > ext then return empty
-      iface_b = rxg8_string(reference rxg8, str_sz, <at..u32>(types_off + iface_id * 24) rxg8)
-      mname_b = rxg8_string(reference rxg8, str_sz, <at..u32>(mems_off + mem_id * 32) rxg8)
-      mdesc_b = rxg8_string(reference rxg8, str_sz, <at..u32>(mems_off + mem_id * 32 + 4) rxg8)
+    if gid < 0 then return empty
+    if gkind = 10 & gid < graph.count(1) then return graph.string_bytes(graph.field(1,gid,1))
+    if gkind = 11 & gid < graph.count(2) then return graph.string_bytes(graph.field(2,gid,2))
+    if gkind = 12 & gid < graph.count(8) then do
+      iface_id = graph.field(8,gid,1); mem_id = graph.field(8,gid,2)
+      if iface_id >= graph.count(1) | mem_id >= graph.count(2) then return empty
+      iface_b = graph.string_bytes(graph.field(1,iface_id,1))
+      mname_b = graph.string_bytes(graph.field(2,mem_id,1))
+      mdesc_b = graph.string_bytes(graph.field(2,mem_id,2))
       md_len = <blen>(mdesc_b)
       if <blen>(iface_b) <= 0 | <blen>(mname_b) <= 0 | md_len < 8 then return empty
       if (<at..binary>(0, 7) mdesc_b) <> ('rxsig1|' as .binary) then return empty
@@ -2211,6 +2154,180 @@ service: class
    */
   analyze_rxbin: method = .module_result
     arg image = .binary, max_insns = 40
+    img = .llrxbin..image()
+    if \img.decode(image) then do
+      message = img.error()
+      if message == 'Invalid RXBIN 008 header' then do
+        if <blen>(image) < 304 then return .module_result('LL_RXI1_IMPORT: expected RXBIN008 image')
+        if (<at..binary>(0,8) image) <> ('cReXx008' as .binary) then return .module_result('LL_RXI1_IMPORT: expected RXBIN008 image')
+        return .module_result('LL_RXI1_IMPORT: invalid RXBIN008 header')
+      end
+      if left(message,12) == 'Invalid LZSS' then message = 'LZSS decompression failed'
+      return .module_result('LL_RXI1_IMPORT:' message)
+    end
+    return analyze_image(img,max_insns)
+
+  /** Return reachable metadata IDs in native list order. An empty list is valid.
+   * A bad back link or a cycle returns the single ID -1 without a partial list.
+   */
+  metadata_chain: method = .int[]
+    arg expose pools = .llrxbin..pools, pool = .int, head = .int
+    constant NONE = 4294967295
+    ids = .int[]; bad = .int[]; bad[1] = -1
+    previous = NONE; id = head; n = 0; limit = pools.records(pool)
+    do while id <> NONE
+      tag = pools.kind(pool,id)
+      if n >= limit | tag < 7 | tag > 22 then return bad
+      row = pools.payload(pool,id)
+      if <at..u32>(0) row <> previous then return bad
+      n = n + 1; ids[n] = id
+      previous = id; id = <at..u32>(4) row
+    end
+    return ids
+
+  /** Return the latest seal_rxbin failure, or the empty string after success. */
+  seal_error: method = .string
+    return _seal_error
+
+  /** Seal every eligible procedure of one RXBIN008 module into the existing
+   * META_INLINE chain. Public symbols use their exposed spelling. Private
+   * symbols are scoped by module and procedure. Existing RXI1 entries are
+   * refreshed in place. A former seal lacking an eligible owner fails closed.
+   * Legacy inline strings retain their separate records.
+   * @param image complete standalone module to seal
+   * @param compress one permits per-section compression, zero disables it
+   * @return the complete sealed image, or empty with seal_error() on failure
+   */
+  seal_rxbin: method = .binary
+    arg image = .binary, compress = 1
+    constant NONE = 4294967295
+    i = .int; j = .int; id = .int; key = .string; row = .binary; value_id = .int
+    blob = .binary; raw = .binary; result = .binary
+    empty = .binary; _seal_error = ''
+    img = .llrxbin..image()
+    if compress <> 0 & compress <> 1 then do; _seal_error = 'Expected compress=0 or 1'; return empty; end
+    if \img.decode(image) then do; _seal_error = img.error(); return empty; end
+    mods = img.moduledata(); pools = img.pooldata(); graph = img.graphdata()
+    if mods.count() <> 1 then do; _seal_error = 'Sealing requires a single module'; return empty; end
+    pool = mods.poolindex(0); head = mods.headerfield(0,4)
+    chain = metadata_chain(pools,pool,head)
+    if chain[0] > 0 then do
+      if chain[1] = -1 then do; _seal_error = 'Invalid module metadata chain'; return empty; end
+    end
+    tail = NONE; existing = .stem()
+    do i = 1 to chain[0]
+      tail = chain[i]
+      if pools.kind(pool,tail) <> 16 then iterate
+      row = pools.payload(pool,tail); value_id = <at..u32>(20) row
+      if pools.kind(pool,value_id) <> 1 then iterate
+      raw = pool_value_bytes(pools,pool,value_id)
+      header = decode_header(raw)
+      if header.error() \== '' then iterate
+      key = pool_value_bytes(pools,pool,<at..u32>(16) row) as .string
+      if existing.get(key) \== '' then do; _seal_error = 'Duplicate RXI1 inline symbol' key; return empty; end
+      call existing.set(key,tail as .string)
+    end
+    summary = analyze_image(img,40)
+    if summary.error() \== '' then do; _seal_error = summary.error(); return empty; end
+    /* Reserve the exact growth before copying any pool. Each old record is
+     * copied once. Refreshing a seal allocates a new binary because native
+     * assemblers can share the old constant with another metadata consumer.
+     */
+    keys = .string[]; seals = .binary[]; rows = .int[]; planned = .stem()
+    count = 0; growth = 0; matched = 0
+    do i = 1 to summary.proc_count()
+      ps = summary.proc(i)
+      if \ps.eligible() then iterate
+      key = summary.module_name() || '#' || ps.name()
+      if ps.is_exposed() & ps.export_name() \== '' then key = ps.export_name()
+      if planned.get(key) \== '' then do; _seal_error = 'Ambiguous RXI1 procedure symbol' key; return empty; end
+      call planned.set(key,'1')
+      found = existing.get(key); id = NONE
+      blob = ps.capsule()
+      if found \== '' then do
+        matched = matched + 1; id = found as .int; row = pools.payload(pool,id)
+        if pool_value_bytes(pools,pool,<at..u32>(20) row) = blob then iterate
+        growth = growth + 1
+      end
+      else growth = growth + 3
+      count = count + 1; keys[count] = key; seals[count] = blob; rows[count] = id
+    end
+    if matched <> existing.size() then do; _seal_error = 'Existing RXI1 seal has no eligible procedure'; return empty; end
+    if growth = 0 then do
+      result = img.encode(compress); _seal_error = img.error(); return result
+    end
+    dest = .llrxbin..pools(); sizes = .int[]
+    do j = 0 to pools.count() - 1; sizes[j + 1] = pools.records(j); end
+    sizes[pool + 1] = sizes[pool + 1] + growth
+    if \dest.reset(sizes) then do; _seal_error = dest.error(); return empty; end
+    do j = 0 to pools.count() - 1
+      do id = 0 to pools.records(j) - 1
+        call dest.setrecord(j,id,pools.kind(j,id),pools.payload(j,id))
+      end
+    end
+    next_id = pools.records(pool)
+    do i = 1 to count
+      value_id = next_id; next_id = next_id + 1
+      blob = seals[i]; raw = value_record(blob,<blen>(blob))
+      call dest.setrecord(pool,value_id,1,raw)
+      id = rows[i]
+      if id = NONE then do
+        key = keys[i]; symbol = next_id; next_id = next_id + 1
+        call dest.setrecord(pool,symbol,0,value_record(key as .binary,length(key)))
+        id = next_id; next_id = next_id + 1
+        if tail = NONE then head = id
+        else do
+          old = dest.payload(pool,tail); <at..u32>(4) old = id
+          call dest.setrecord(pool,tail,dest.kind(pool,tail),old)
+        end
+        bytes = 24; assembler bresize row,bytes
+        <at..u32>(0) row = tail; <at..u32>(4) row = NONE
+        <at..i64>(8) row = mods.wordcount(0); <at..u32>(16) row = symbol
+        tail = id
+      end
+      else row = dest.payload(pool,id)
+      <at..u32>(20) row = value_id
+      call dest.setrecord(pool,id,16,row)
+    end
+    if \mods.define(0,mods.namebytes(0),mods.descriptionbytes(0),pool,mods.headerfield(0,0),mods.headerfield(0,1),mods.headerfield(0,2),mods.headerfield(0,3),head,mods.cellbytes(0)) then do
+      _seal_error = mods.error(); return empty
+    end
+    result = img.compose(mods,dest,graph,compress); _seal_error = img.error()
+    return result
+
+  /** Construct a native string/binary constant payload from its raw bytes. */
+  value_record: method = .binary
+    arg value = .binary, chars = .int
+    n = <blen>(value); size = 16 + n; row = .binary
+    assembler bresize row,size
+    <at..i64>(0) row = n; <at..i64>(8) row = chars
+    offset = 16
+    assembler bupdate row,offset,value
+    return row
+
+  /** Return native value bytes for STRING/BINARY/DECIMAL records and the complete eight bytes for FLOAT. */
+  pool_value_bytes: method = .binary
+    arg expose pools = .llrxbin..pools, pool = .int, id = .int
+    raw = pools.payload(pool,id); empty = .binary
+    if <blen>(raw) = 8 then return raw
+    if <blen>(raw) <= 16 then return empty
+    return <at..binary>(16,<blen>(raw) - 16) raw
+
+  /** Annotate a local copy of decoded instruction cells with RXAS arities. */
+  analysis_cells: method = .binary
+    arg expose mods = .llrxbin..modules, m = .int
+    cells = mods.cellbytes(m); words = mods.wordcount(m); w = 0
+    do while w < words
+      op = <at..u32>(w * 8) cells
+      ar = <packed..int>(op * 20) _opfacts
+      <at..u32>(w * 8 + 4) cells = ar
+      w = w + ar + 1
+    end
+    return cells
+
+  /** Analyze the primary module after llrxbin has validated the image. */
+  analyze_image: method = .module_result
+    arg img = .llrxbin..image, max_insns = .int
     constant RXBIN_NONE = 4294967295
     constant FLAG_USES_A0 = 1
     constant FLAG_USES_GLOBALS = 2
@@ -2219,23 +2336,20 @@ service: class
     constant FLAG_MAY_SIGNAL = 16
     constant FLAG_NUMSCI_STRIPPED = 32
     constant FLAG_HAS_STAGED_RET = 64
-    size = .int; mod_count = .int; prev_off = .int; sec = .int; row = .int
-    s_flags = .int; s_off = .int; s_stored = .int; s_exp = .int; slice = .binary
-    rxm8 = .binary; rxq8 = .binary; rxc8 = .binary; rxd8 = .binary; rxg8 = .binary
-    m_schema = .int; m_mods = .int; m_pools = .int
-    name_off = .int; name_sz = .int; mod_name = .string
-    inst_off = .int; inst_sz = .int; inst_words = .int; pool_idx = .int
-    globals = .int; c_count = .int; d_count = .int; max_id = .int
-    at = .int; ext = .int; i = .int; rec_pool = .int; rec_id = .int; rec_kind = .int; rec_sz = .int
-    rec_meta = .binary; proc_meta = .binary; proc_names = .string[]; proc_exports = .string[]
+    mods = img.moduledata(); pools = img.pooldata(); graph = img.graphdata()
+    mod_name = mods.namebytes(0) as .string
+    inst_words = mods.wordcount(0); pool_idx = mods.poolindex(0)
+    globals = mods.headerfield(0,1); max_id = pools.records(pool_idx) - 1
+    raw = .binary; i = .int; rec_id = .int; rec_kind = .int; rec_sz = .int
+    proc_meta = .binary; proc_names = .string[]; proc_exports = .string[]
     local_order = .binary; sort_tmp = .binary; start_arr = .binary; end_arr = .binary
     local_count = .int; p_locals = .int; p_start = .int; p_exp = .int; p_nlen = .int
-    p_name = .string; exp_proc = .int; exp_imp = .int; exp_nlen = .int; exp_name = .string
+    p_name = .string; exp_proc = .int; exp_nlen = .int; exp_name = .string
     has_initializer = .int; sym_id = .int; type_id = .int; func_id = .int; args_id = .int
-    pay_id = .int; i6_syms = .string[]; i6_lens = .binary; i6_count = .int
-    s_off_rec = .int; s_len_rec = .int; sym_str = .string; type_str = .string; args_raw = .binary
+    pay_id = .int; i6_by_name = .stem(); i6_rows = .int[]; legacy_export = .int; legacy_name = .int
+    sym_str = .string; type_str = .string; args_raw = .binary
     cells = .binary; w = .int; op = .int; fbase = .int; ar = .int; spack = .int
-    j = .int; tok = .int; otype = .int; ticks = .int
+    j = .int; otype = .int; ticks = .int
     nxt_start = .int; k = .int; p_idx = .int; sw = .int; ew = .int; wspan = .int
     word_to_insn = .binary; insn_words = .binary; raw_insns = .int
     tombstone = .binary; is_leader = .binary
@@ -2271,155 +2385,31 @@ service: class
     exp_op = .int; imp_reg = .int; mapped_r = .int; ul_mask = .int; dr_cnt = .int
     br_old_w = .int; br_old_i = .int; br_new_i = .int; op_val = .int
     cap_blob = .binary; cap_pos = .int; c_kind = .int; c_off = .int; c_len = .int
-    p_flags = .int; decl_arity = .int; decl_ret = .int; leg_i6 = .int; i6_k = .int
+    p_flags = .int; decl_arity = .int; decl_ret = .int; leg_i6 = .int
     ps = .proc_summary; res = .module_result; empty_bin = .binary
 
-    size = <blen>(image)
-    if size < 304 | (<at..binary>(0, 8) image) <> ('cReXx008' as .binary) then do
-      return .module_result('LL_RXI1_IMPORT: expected RXBIN008 image')
-    end
-    if (<at..u32>(8) image) <> 64 | (<at..u32>(12) image) <> 0 | (<at..i64>(16) image) <> size | (<at..u32>(24) image) <> 6 | (<at..u32>(28) image) = 0 | (<at..i64>(32) image) <> 64 then do
-      return .module_result('LL_RXI1_IMPORT: invalid RXBIN008 header')
-    end
-    mod_count = <at..u32>(28) image
-    prev_off = 304
-    do sec = 1 to 6
-      row = 64 + (sec - 1) * 40
-      s_flags = <at..u32>(row + 4) image
-      s_off = <at..i64>(row + 16) image
-      s_stored = <at..i64>(row + 24) image
-      s_exp = <at..i64>(row + 32) image
-      if (<at..u32>(row) image) <> sec | s_flags > 1 | s_off < prev_off | s_stored < 0 | s_off + s_stored > size | s_exp < 0 then do
-        return .module_result('LL_RXI1_IMPORT: invalid RXBIN008 directory section')
-      end
-      if s_flags = 0 & s_stored <> s_exp then do
-        return .module_result('LL_RXI1_IMPORT: uncompressed section size mismatch')
-      end
-      prev_off = s_off + s_stored
-      if sec <= 5 then do
-        slice = empty_bin
-        if s_stored > 0 then slice = <at..binary>(s_off, s_stored) image
-        if s_flags = 1 then do
-          slice = lzss_expand(reference slice, s_exp)
-          if <blen>(slice) <> s_exp then return .module_result('LL_RXI1_IMPORT: LZSS decompression failed')
-        end
-        if sec = 1 then rxm8 = slice
-        else if sec = 2 then rxq8 = slice
-        else if sec = 3 then rxc8 = slice
-        else if sec = 4 then rxd8 = slice
-        else if sec = 5 then rxg8 = slice
-      end
-    end
-
-    if <blen>(rxm8) < 104 | (<at..binary>(0, 4) rxm8) <> ('RXM8' as .binary) then do
-      return .module_result('LL_RXI1_IMPORT: invalid RXM8 section')
-    end
-    m_schema = <at..u32>(4) rxm8
-    m_mods = <at..u32>(8) rxm8
-    m_pools = <at..u32>(12) rxm8
-    if m_schema <> 1 | m_mods <> mod_count | m_mods < 1 | <blen>(rxm8) < 16 + m_mods * 88 then do
-      return .module_result('LL_RXI1_IMPORT: malformed RXM8 header')
-    end
-    /* Extract primary module 0 in RXM8. */
-    name_off = <at..i64>(16) rxm8
-    name_sz = <at..i64>(24) rxm8
-    inst_off = <at..i64>(48) rxm8
-    inst_sz = <at..i64>(56) rxm8
-    inst_words = <at..i64>(64) rxm8
-    pool_idx = <at..u32>(72) rxm8
-    globals = <at..i32>(80) rxm8
-    if name_sz < 1 | name_off < 0 | name_off + name_sz > (<blen>(rxm8)) then do
-      return .module_result('LL_RXI1_IMPORT: invalid module name range')
-    end
-    mod_name = ''
-    if name_sz > 1 then mod_name = (<at..binary>(name_off, name_sz - 1) rxm8) as .string
-
-    if (<blen>(rxq8)) < 8 | (<at..binary>(0, 4) rxq8) <> ('RXQ8' as .binary) | (<at..u32>(4) rxq8) <> 1 | inst_off < 8 | inst_off + inst_sz > (<blen>(rxq8)) then do
-      return .module_result('LL_RXI1_IMPORT: invalid RXQ8 section')
-    end
-    if <blen>(rxc8) < 16 | (<at..binary>(0, 4) rxc8) <> ('RXC8' as .binary) | (<at..u32>(8) rxc8) <> m_pools then do
-      return .module_result('LL_RXI1_IMPORT: invalid RXC8 section')
-    end
-    if <blen>(rxd8) < 16 | (<at..binary>(0, 4) rxd8) <> ('RXD8' as .binary) | (<at..u32>(8) rxd8) <> m_pools then do
-      return .module_result('LL_RXI1_IMPORT: invalid RXD8 section')
-    end
-
-    /* Pass 0: Scan RXC8 & RXD8 once to find max pool ID for O(1) dense indexing. */
-    c_count = <at..u32>(12) rxc8
-    d_count = <at..u32>(12) rxd8
-    max_id = -1
-    at = 16; ext = <blen>(rxc8)
-    do i = 1 to c_count
-      if at + 24 > ext then return .module_result('LL_RXI1_IMPORT: truncated RXC8 record')
-      rec_pool = <at..u32>(at) rxc8; rec_id = <at..u32>(at + 4) rxc8; rec_sz = <at..i64>(at + 16) rxc8
-      if rec_sz < 0 | at + 24 + rec_sz > ext then return .module_result('LL_RXI1_IMPORT: bad RXC8 payload')
-      if rec_pool = pool_idx & rec_id > max_id then max_id = rec_id
-      at = at + 24 + rec_sz
-      at = at + ((8 - (at <mod> 8)) <mod> 8)
-    end
-    at = 16; ext = <blen>(rxd8)
-    do i = 1 to d_count
-      if at + 24 > ext then return .module_result('LL_RXI1_IMPORT: truncated RXD8 record')
-      rec_pool = <at..u32>(at) rxd8; rec_id = <at..u32>(at + 4) rxd8; rec_sz = <at..i64>(at + 16) rxd8
-      if rec_sz < 0 | at + 24 + rec_sz > ext then return .module_result('LL_RXI1_IMPORT: bad RXD8 payload')
-      if rec_pool = pool_idx & rec_id > max_id then max_id = rec_id
-      at = at + 24 + rec_sz
-      at = at + ((8 - (at <mod> 8)) <mod> 8)
-    end
-
-    /* rec_meta: 4 ints per ID [kind+1 (0=absent), sec (0=RXC8,1=RXD8), payload_off, payload_len]
-     * proc_meta: 6 ints per ID [locals, start, exposed_id, decl_arity (-1=unset), decl_has_ret (-1=unset), legacy_i6]
-     */
-    call buf_ensure_cap rec_meta, (max_id + 2) * 4 * 8
+    /* Per-procedure facts indexed by the wire pool ID. */
     call buf_ensure_cap proc_meta, (max_id + 2) * 6 * 8
-    at = 16; ext = <blen>(rxc8)
-    do i = 1 to c_count
-      rec_pool = <at..u32>(at) rxc8; rec_id = <at..u32>(at + 4) rxc8
-      rec_kind = <at..u32>(at + 8) rxc8; rec_sz = <at..i64>(at + 16) rxc8
-      if rec_pool = pool_idx then do
-        <packed..int>(rec_id * 4) rec_meta = rec_kind + 1
-        <packed..int>(rec_id * 4 + 1) rec_meta = 0
-        <packed..int>(rec_id * 4 + 2) rec_meta = at + 24
-        <packed..int>(rec_id * 4 + 3) rec_meta = rec_sz
-      end
-      at = at + 24 + rec_sz
-      at = at + ((8 - (at <mod> 8)) <mod> 8)
-    end
-    at = 16; ext = <blen>(rxd8)
-    do i = 1 to d_count
-      rec_pool = <at..u32>(at) rxd8; rec_id = <at..u32>(at + 4) rxd8
-      rec_kind = <at..u32>(at + 8) rxd8; rec_sz = <at..i64>(at + 16) rxd8
-      if rec_pool = pool_idx then do
-        <packed..int>(rec_id * 4) rec_meta = rec_kind + 1
-        <packed..int>(rec_id * 4 + 1) rec_meta = 1
-        <packed..int>(rec_id * 4 + 2) rec_meta = at + 24
-        <packed..int>(rec_id * 4 + 3) rec_meta = rec_sz
-      end
-      at = at + 24 + rec_sz
-      at = at + ((8 - (at <mod> 8)) <mod> 8)
-    end
-
     /* Extract PROC_CONST, EXPOSE_PROC_CONST, META_FUNC, META_INLINE, META_INITIALIZER. */
     call buf_ensure_cap local_order, (max_id + 2) * 8
     call buf_ensure_cap sort_tmp, (max_id + 2) * 8
     call buf_ensure_cap start_arr, (max_id + 2) * 8
     call buf_ensure_cap end_arr, (max_id + 2) * 8
-    call buf_ensure_cap i6_lens, (d_count + 2) * 8
-    local_count = 0; has_initializer = 0; i6_count = 0
+    local_count = 0; has_initializer = 0
 
     do rec_id = 0 to max_id
-      rec_kind = (<packed..int>(rec_id * 4) rec_meta) - 1
+      rec_kind = pools.kind(pool_idx,rec_id)
       if rec_kind = 4 then do
         /* PROC_CONST: u32 next(0), i32 locals(4), i64 start(8), u32 exposed(16), u32 nlen(20), name(24..) */
-        at = <packed..int>(rec_id * 4 + 2) rec_meta
-        rec_sz = <packed..int>(rec_id * 4 + 3) rec_meta
+        raw = pools.payload(pool_idx,rec_id)
+        rec_sz = <blen>(raw)
         if rec_sz < 24 then return .module_result('LL_RXI1_IMPORT: short PROC_CONST')
-        p_locals = <at..i32>(at + 4) rxc8
-        p_start = <at..i64>(at + 8) rxc8
-        p_exp = <at..u32>(at + 16) rxc8
-        p_nlen = <at..u32>(at + 20) rxc8
+        p_locals = <at..i32>(4) raw
+        p_start = <at..i64>(8) raw
+        p_exp = <at..u32>(16) raw
+        p_nlen = <at..u32>(20) raw
         p_name = ''
-        if p_nlen > 0 & 24 + p_nlen <= rec_sz then p_name = (<at..binary>(at + 24, p_nlen) rxc8) as .string
+        if p_nlen > 0 & 24 + p_nlen <= rec_sz then p_name = (<at..binary>(24, p_nlen) raw) as .string
         proc_names[rec_id + 1] = p_name
         proc_exports[rec_id + 1] = ''
         if p_locals = -1 & p_start = RXBIN_NONE then p_start = -1
@@ -2438,17 +2428,17 @@ service: class
     end
 
     do rec_id = 0 to max_id
-      rec_kind = (<packed..int>(rec_id * 4) rec_meta) - 1
+      rec_kind = pools.kind(pool_idx,rec_id)
       if rec_kind = 6 then do
         /* EXPOSE_PROC_CONST: u32 next(0), u32 proc(4), u32 imported(8), u32 nlen(12), index(16..) */
-        at = <packed..int>(rec_id * 4 + 2) rec_meta
-        rec_sz = <packed..int>(rec_id * 4 + 3) rec_meta
+        raw = pools.payload(pool_idx,rec_id)
+        rec_sz = <blen>(raw)
         if rec_sz >= 16 then do
-          exp_proc = <at..u32>(at + 4) rxc8
-          exp_imp = <at..u32>(at + 8) rxc8
-          exp_nlen = <at..u32>(at + 12) rxc8
+          exp_proc = <at..u32>(4) raw
+
+          exp_nlen = <at..u32>(12) raw
           exp_name = ''
-          if exp_nlen > 0 & 16 + exp_nlen <= rec_sz then exp_name = (<at..binary>(at + 16, exp_nlen) rxc8) as .string
+          if exp_nlen > 0 & 16 + exp_nlen <= rec_sz then exp_name = (<at..binary>(16, exp_nlen) raw) as .string
           if exp_proc >= 0 & exp_proc <= max_id then proc_exports[exp_proc + 1] = exp_name
         end
       end
@@ -2458,34 +2448,25 @@ service: class
       end
       else if rec_kind = 7 then do
         /* META_FUNC: base(16B: prev u32, next u32, addr i64) + sym(16), opt(20), type(24), func(28), args(32) */
-        at = <packed..int>(rec_id * 4 + 2) rec_meta
-        rec_sz = <packed..int>(rec_id * 4 + 3) rec_meta
+        raw = pools.payload(pool_idx,rec_id)
+        rec_sz = <blen>(raw)
         if rec_sz >= 36 then do
-          sym_id = <at..u32>(at + 16) rxd8
-          type_id = <at..u32>(at + 24) rxd8
-          func_id = <at..u32>(at + 28) rxd8
-          args_id = <at..u32>(at + 32) rxd8
+          sym_id = <at..u32>(16) raw
+          type_id = <at..u32>(24) raw
+          func_id = <at..u32>(28) raw
+          args_id = <at..u32>(32) raw
           if func_id >= 0 & func_id <= max_id then do
-            if sym_id <= max_id & (<packed..int>(sym_id * 4) rec_meta) = 1 then do
-              s_off_rec = <packed..int>(sym_id * 4 + 2) rec_meta
-              s_len_rec = <at..i64>(s_off_rec) rxc8
-              sym_str = ''
-              if s_len_rec > 0 then sym_str = (<at..binary>(s_off_rec + 16, s_len_rec) rxc8) as .string
+            if sym_id <= max_id & pools.kind(pool_idx,sym_id) = 0 then do
+              sym_str = pool_value_bytes(pools,pool_idx,sym_id) as .string
               if proc_exports[func_id + 1] == '' then proc_exports[func_id + 1] = sym_str
             end
-            if type_id <= max_id & (<packed..int>(type_id * 4) rec_meta) = 1 then do
-              s_off_rec = <packed..int>(type_id * 4 + 2) rec_meta
-              s_len_rec = <at..i64>(s_off_rec) rxc8
-              type_str = ''
-              if s_len_rec > 0 then type_str = (<at..binary>(s_off_rec + 16, s_len_rec) rxc8) as .string
+            if type_id <= max_id & pools.kind(pool_idx,type_id) = 0 then do
+              type_str = pool_value_bytes(pools,pool_idx,type_id) as .string
               if type_str == '.void' | type_str == '' then <packed..int>(func_id * 6 + 4) proc_meta = 0
               else <packed..int>(func_id * 6 + 4) proc_meta = 1
             end
-            if args_id <= max_id & (<packed..int>(args_id * 4) rec_meta) = 1 then do
-              s_off_rec = <packed..int>(args_id * 4 + 2) rec_meta
-              s_len_rec = <at..i64>(s_off_rec) rxc8
-              args_raw = empty_bin
-              if s_len_rec > 0 then args_raw = <at..binary>(s_off_rec + 16, s_len_rec) rxc8
+            if args_id <= max_id & pools.kind(pool_idx,args_id) = 0 then do
+              args_raw = pool_value_bytes(pools,pool_idx,args_id)
               <packed..int>(func_id * 6 + 3) proc_meta = count_sig_arity(args_raw)
             end
           end
@@ -2493,68 +2474,34 @@ service: class
       end
       else if rec_kind = 16 then do
         /* META_INLINE (tag 16): base(16B) + sym_id(16), payload_id(20) */
-        at = <packed..int>(rec_id * 4 + 2) rec_meta
-        rec_sz = <packed..int>(rec_id * 4 + 3) rec_meta
+        raw = pools.payload(pool_idx,rec_id)
+        rec_sz = <blen>(raw)
         if rec_sz >= 24 then do
-          sym_id = <at..u32>(at + 16) rxd8
-          pay_id = <at..u32>(at + 20) rxd8
-          if sym_id <= max_id & pay_id <= max_id & (<packed..int>(sym_id * 4) rec_meta) = 1 & (<packed..int>(pay_id * 4) rec_meta) = 1 then do
-            s_off_rec = <packed..int>(sym_id * 4 + 2) rec_meta
-            s_len_rec = <at..i64>(s_off_rec) rxc8
-            sym_str = ''
-            if s_len_rec > 0 then sym_str = (<at..binary>(s_off_rec + 16, s_len_rec) rxc8) as .string
-            s_off_rec = <packed..int>(pay_id * 4 + 2) rec_meta
-            s_len_rec = <at..i64>(s_off_rec) rxc8
-            i6_count = i6_count + 1
-            i6_syms[i6_count] = sym_str
-            <packed..int>(i6_count - 1) i6_lens = s_len_rec
+          sym_id = <at..u32>(16) raw
+          pay_id = <at..u32>(20) raw
+          if sym_id <= max_id & pay_id <= max_id & pools.kind(pool_idx,sym_id) = 0 & pools.kind(pool_idx,pay_id) = 0 then do
+            sym_str = pool_value_bytes(pools,pool_idx,sym_id) as .string
+            raw = pools.payload(pool_idx,pay_id)
+            call i6_by_name.set(sym_str,(rec_id + 1) as .string)
+            i6_rows[rec_id + 1] = <blen>(raw) - 16
           end
         end
       end
     end
 
-    /* Attach legacy I6 byte lengths to matching local procedures. */
-    if i6_count > 0 then do
-      do k = 0 to local_count - 1
-        p_idx = <packed..int>(k) local_order
-        do i6_k = 1 to i6_count
-          if proc_exports[p_idx + 1] == i6_syms[i6_k] | proc_names[p_idx + 1] == i6_syms[i6_k] then do
-            <packed..int>(p_idx * 6 + 5) proc_meta = <packed..int>(i6_k - 1) i6_lens
-          end
-        end
-      end
+    /* Last matching legacy record in wire order wins, under either spelling. */
+    if i6_by_name.size() > 0 then do k = 0 to local_count - 1
+      p_idx = <packed..int>(k) local_order
+      legacy_export = 0; legacy_name = 0
+      legacy_row = i6_by_name.get(proc_exports[p_idx + 1])
+      if legacy_row \== '' then legacy_export = legacy_row as .int
+      legacy_row = i6_by_name.get(proc_names[p_idx + 1])
+      if legacy_row \== '' then legacy_name = legacy_row as .int
+      if max(legacy_export,legacy_name) > 0 then <packed..int>(p_idx * 6 + 5) proc_meta = i6_rows[max(legacy_export,legacy_name)]
     end
 
-    /* Decode RXQ8 varuint+paired-tiny+ZigZag stream into 8-byte expanded cells in O(W). */
-    call buf_ensure_cap cells, (inst_words + 1) * 8
-    call var_init(inst_off, inst_off + inst_sz)
-    w = 0; ticks = 0
-    do while w < inst_words
-      op = var_read(reference rxq8, 1)
-      if _var_ok = 0 | op < 0 | op >= 530 then do
-        return .module_result('LL_RXI1_IMPORT: invalid opcode in RXQ8 stream')
-      end
-      fbase = op * 20
-      ar = <packed..int>(fbase) _opfacts
-      spack = <packed..int>(fbase + 15) _opfacts
-      if w + ar >= inst_words then do
-        return .module_result('LL_RXI1_IMPORT: truncated operands in RXQ8 stream')
-      end
-      <at..u32>(w * 8) cells = op
-      <at..u32>(w * 8 + 4) cells = ar
-      ticks = ticks + 1
-      do j = 0 to ar - 1
-        tok = var_read(reference rxq8, 1)
-        if _var_ok = 0 then return .module_result('LL_RXI1_IMPORT: truncated operand token in RXQ8')
-        otype = (spack <shr> (j * 4)) <and> 15
-        if otype = 4 then tok = zigzag_decode(tok)
-        <at..i64>((w + j + 1) * 8) cells = tok
-      end
-      w = w + ar + 1
-    end
-    if _var_pos <> _var_end | _var_have_q <> 0 then do
-      return .module_result('LL_RXI1_IMPORT: trailing tokens in RXQ8 stream')
-    end
+    cells = analysis_cells(mods,0)
+    ticks = inst_words
 
     /* Partition local procedures in O(P log P) by sorted distinct start offsets. */
     ticks = ticks + sort_procs_by_start(local_order, sort_tmp, start_arr, local_count)
@@ -2806,12 +2753,10 @@ service: class
             else do
               if pop_idx >= ar then do; rej = 5; leave; end
               sym_id = <at..i64>((w + pop_idx + 1) * 8) cells
-              if sym_id < 0 | sym_id > max_id | (<packed..int>(sym_id * 4) rec_meta) <> 1 then do
+              if sym_id < 0 | sym_id > max_id | pools.kind(pool_idx,sym_id) <> 0 then do
                 rej = 5; leave
               end
-              s_off_rec = <packed..int>(sym_id * 4 + 2) rec_meta
-              s_len_rec = <at..i64>(s_off_rec) rxc8
-              if s_len_rec > 0 then sig_str = (<at..binary>(s_off_rec + 16, s_len_rec) rxc8) as .string
+              sig_str = pool_value_bytes(pools,pool_idx,sym_id) as .string
             end
             scode = signal_code(sig_str)
             if scode <= 1 | scode > 31 then do; rej = 5; leave; end
@@ -3187,10 +3132,7 @@ service: class
                 if pop_idx < 0 then sig_str = 'BREAKPOINT'
                 else do
                   sym_id = <at..i64>((w + pop_idx + 1) * 8) cells
-                  s_off_rec = <packed..int>(sym_id * 4 + 2) rec_meta
-                  s_len_rec = <at..i64>(s_off_rec) rxc8
-                  sig_str = ''
-                  if s_len_rec > 0 then sig_str = (<at..binary>(s_off_rec + 16, s_len_rec) rxc8) as .string
+                  sig_str = pool_value_bytes(pools,pool_idx,sym_id) as .string
                 end
                 scode = signal_code(sig_str)
                 if peff = 12 then do
@@ -3487,15 +3429,12 @@ service: class
                 <packed..int>(sym_id) pool_stamp = cur_stamp
                 <packed..int>(sym_id) pool_map = c_idx
                 call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
-                s_off_rec = <packed..int>(sym_id * 4 + 2) rec_meta
                 if rkind = 4 then do
-                  c_bytes = <at..binary>(s_off_rec, 8) rxc8
+                  c_bytes = pools.payload(pool_idx,sym_id)
                   <packed..int>(c_idx * 4) cap_cmeta = 3
                 end
                 else do
-                  s_len_rec = <at..i64>(s_off_rec) rxc8
-                  c_bytes = empty_bin
-                  if s_len_rec > 0 then c_bytes = <at..binary>(s_off_rec + 16, s_len_rec) rxc8
+                  c_bytes = pool_value_bytes(pools,pool_idx,sym_id)
                   <packed..int>(c_idx * 4) cap_cmeta = 0
                 end
                 <packed..int>(c_idx * 4 + 1) cap_cmeta = 0
@@ -3589,8 +3528,7 @@ service: class
                   <packed..int>(op_val) pool_stamp = cur_stamp
                   <packed..int>(op_val) pool_map = c_idx
                   call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
-                  c_kind = (<packed..int>(op_val * 4) rec_meta) - 1
-                  s_off_rec = <packed..int>(op_val * 4 + 2) rec_meta
+                  c_kind = pools.kind(pool_idx,op_val)
                   c_flags = 0
                   if c_kind = 4 then do
                     t_cname = proc_exports[op_val + 1]
@@ -3600,12 +3538,10 @@ service: class
                     c_bytes = t_cname as .binary
                   end
                   else if c_kind = 3 then do
-                    c_bytes = <at..binary>(s_off_rec, 8) rxc8
+                    c_bytes = pools.payload(pool_idx,op_val)
                   end
                   else do
-                    s_len_rec = <at..i64>(s_off_rec) rxc8
-                    c_bytes = empty_bin
-                    if s_len_rec > 0 then c_bytes = <at..binary>(s_off_rec + 16, s_len_rec) rxc8
+                    c_bytes = pool_value_bytes(pools,pool_idx,op_val)
                   end
                   <packed..int>(c_idx * 4) cap_cmeta = c_kind
                   <packed..int>(c_idx * 4 + 1) cap_cmeta = c_flags
@@ -3617,7 +3553,7 @@ service: class
               end
               else if otype >= 10 & otype <= 12 then do
                 /* RXG8 graph operand: store canonical string bytes with kind 10..12. */
-                c_bytes = rxg8_operand_bytes(reference rxg8, otype, op_val)
+                c_bytes = graph_operand_bytes(graph,otype,op_val)
                 c_idx = cap_ccount; cap_ccount = cap_ccount + 1
                 call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
                 <packed..int>(c_idx * 4) cap_cmeta = otype

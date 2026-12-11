@@ -911,7 +911,7 @@ graph: class
   put_field: method = .int
     arg tab = .int, row = .int, column = .int, value = .int
     at = .int; wide = .int; empty = .binary
-    if _state < 0 | tab < 1 | tab > 18 then return 0
+    if _state = 2 | _state < 0 | tab < 1 | tab > 18 then return 0
     if row < 0 | row >= _count[tab] | column < 1 | column > _fields[tab] then return 0
     at = _start[tab] + row*_width[tab] + graph_column(tab,column,wide)
     if \wide & (value<0 | value>4294967295) then return 0
@@ -948,6 +948,31 @@ graph: class
     _state=0; _error=''
     return 1
 
+  /** Open a read-only view of an expanded RXG8 section supplied without
+   * RXI8. This checks table extents. Foreign IDs still need bounds checks by
+   * the caller. Only fact counts, fields and strings are available until a
+   * full decode or prepare. A facts-only view cannot validate or serialize.
+   */
+  readfacts: method = .int
+    arg facts_in = .binary
+    n = .int; t = .int; sizes = .int[]; tag = .binary; empty = .binary
+    _factory_status=empty; _irows=empty; _work=0; _state=-1; _error='truncated semantic graph header'
+    if <blen>(facts_in)<48 then return 0
+    tag='RXG8' as .binary
+    _error='invalid RXG8 graph header'
+    if <at..i32>(0) facts_in \= <at..i32>(0) tag | <at..u32>(4) facts_in \= 1 then return 0
+    n=<at..u32>(8) facts_in
+    do t=1 to 9; sizes[t]=<at..u32>(8+t*4) facts_in; end
+    _error='invalid semantic graph section length'
+    if \graph_layout(sizes,_width,_source,_count,_start,_fsize,_isize) then return 0
+    if n=0 | 48+n+_fsize\=<blen>(facts_in) then return 0
+    _strings=<at..binary>(48,n) facts_in
+    _frows=<at..binary>(48+n,_fsize) facts_in
+    /* Index tables become visible only after decode supplies RXI8. */
+    do t=10 to 18; _count[t]=0; end
+    _state=2; _error=''
+    return 1
+
   /** Decode and structurally validate the sections, including every table's
    * cardinality, foreign row IDs and NUL-terminated string references.
    * @param facts_in expanded RXG8 section
@@ -956,22 +981,18 @@ graph: class
    */
   decode: method = .int
     arg facts_in = .binary, indexes_in = .binary
-    n = .int; t = .int; at = .int; sizes = .int[]; tag = .binary; empty = .binary
-    _factory_status=empty; _work=0; _state=-1; _error='truncated semantic graph header'
-    if <blen>(facts_in)<48 | <blen>(indexes_in)<40 then return 0
-    tag='RXG8' as .binary
-    _error='invalid RXG8 graph header'
-    if <at..i32>(0) facts_in \= <at..i32>(0) tag | <at..u32>(4) facts_in \= 1 then return 0
+    at = .int; t = .int; tag = .binary
+    if \readfacts(facts_in) then return 0
+    _state=-1; _error='truncated semantic graph header'
+    if <blen>(indexes_in)<40 then return 0
     tag='RXI8' as .binary
     _error='invalid RXI8 graph header'
     if <at..i32>(0) indexes_in \= <at..i32>(0) tag | <at..u32>(4) indexes_in \= 1 then return 0
-    n=<at..u32>(8) facts_in
-    do t=1 to 9; sizes[t]=<at..u32>(8+t*4) facts_in; end
     _error='invalid semantic graph section length'
-    if \graph_layout(sizes,_width,_source,_count,_start,_fsize,_isize) then return 0
-    if n=0 | 48+n+_fsize\=<blen>(facts_in) | 40+_isize\=<blen>(indexes_in) then return 0
+    if 40+_isize\=<blen>(indexes_in) then return 0
     at=8
     do t=10 to 18
+      _count[t]=_count[_source[t]]
       if t\=14 then do
         if <at..u32>(at) indexes_in \= _count[t] then do
           _error='RXG8 and RXI8 table counts differ'; return 0
@@ -979,8 +1000,6 @@ graph: class
         at=at+4
       end
     end
-    _strings=<at..binary>(48,n) facts_in
-    _frows=<at..binary>(48+n,_fsize) facts_in
     _irows=<at..binary>(40,_isize) indexes_in
     _state=0
     if \validate() then do; _state=-1; return 0; end
@@ -1029,7 +1048,7 @@ graph: class
     blocks = .binary; bytes = .int; v = .int; w = .int; h = .int
     prev_id = .int; left_name = .int; right_name = .int; cmp = .int
     if _state = 1 then return 1
-    if _state < 0 then return 0
+    if _state <> 0 then return 0
     _work=0
     /* One successor per 16 bytes bounds a type-name length lookup to a
      * partial block. Repeated or overlapping wire string references cost O(1).
