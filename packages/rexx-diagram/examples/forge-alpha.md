@@ -1,13 +1,13 @@
 # Build the diagram alpha on Apple Silicon
 
 Start with a prepared ARM64 cREXX Debug SDK from the same revision. Its
-`bin` directory must provide `rxc`, `rxas`, `rxlang`, `rxforge`, the
+`bin` directory must provide `rxc`, `rxas`, `rxlink`, `rxlang`, `rxforge`, the
 RXForge backend, static runtime and provider archives, and the standard
 RXBIN libraries. If you already configured a core build with
 `CREXX_ENABLE_JIT=ON` and LLVM, the following targets prepare these inputs.
 
 ```sh
-cmake --build "$CORE_BUILD" --target rxc rxas rxlang compiler_exit_bin rxvml rxstdlib_forge
+cmake --build "$CORE_BUILD" --target rxc rxas rxlink rxlang compiler_exit_bin rxvml rxstdlib_forge
 export CREXX_TOOLS="$CORE_BUILD/bin"
 ```
 
@@ -41,6 +41,11 @@ The build writes `$ALPHA_BUILD/alpha-bundle`. The check target runs the
 public CLI against the starter view with a system-only PATH. Keep the
 bundle directory together when moving it. Open its `Shop` directory as a
 Codex workspace or run `bin/crexx-diagram --help` directly.
+
+Before forging, `rxlink -r diagram_alpha` links the application and its
+diagram modules against `library`, `classlib` and `rxfnsl`. RXForge receives
+that single linked image. This keeps the Rexx source and TRACE information
+available for diagnostics.
 
 ## Bundle contents
 

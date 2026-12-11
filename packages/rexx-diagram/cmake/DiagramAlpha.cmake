@@ -21,15 +21,19 @@ set(_alpha_sources "${CMAKE_CURRENT_SOURCE_DIR}/alpha")
 set(_alpha_work "${CMAKE_CURRENT_BINARY_DIR}/alpha-work")
 set(_alpha_bundle "${CMAKE_CURRENT_BINARY_DIR}/alpha-bundle")
 set(_alpha_stem "${_alpha_work}/diagram_alpha")
+set(_alpha_linked "${_alpha_work}/diagram_alpha-linked.rxbin")
 set(_alpha_forged "${_alpha_work}/crexx-diagram-forged")
 set(_alpha_link "${CMAKE_CURRENT_BINARY_DIR}/alpha-forge-link")
 configure_file("${_alpha_cmake}/diagram-forge-link.sh.in" "${_alpha_link}" COPYONLY
     FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
 set(_alpha_forge "${REXX_DIAGRAM_TOOLS_DIR}/rxforge")
+set(_alpha_rxlink "${REXX_DIAGRAM_TOOLS_DIR}/rxlink")
 set(_alpha_forge_deps "${_alpha_forge}"
     "${REXX_DIAGRAM_TOOLS_DIR}/librxstdlib_forge.a" "${REXX_DIAGRAM_TOOLS_DIR}/librxvml.a")
 if(_diagram_core_targets)
+    set(_alpha_rxlink "$<TARGET_FILE:rxlink>")
+    list(APPEND _alpha_forge_deps rxlink)
     if(NOT TARGET rxstdlib_forge)
         message(FATAL_ERROR "The diagram alpha requires the RXForge backend (CREXX_ENABLE_JIT=ON)")
     endif()
@@ -47,7 +51,7 @@ foreach(_module diagram_grammar diagram_syntax
     list(APPEND _alpha_modules "${_diagram_imports}/${_module}.rxbin")
 endforeach()
 set(_alpha_stdlib)
-foreach(_module library classlib rxfnsg rxfnsl)
+foreach(_module library classlib rxfnsl)
     list(APPEND _alpha_stdlib "${REXX_DIAGRAM_TOOLS_DIR}/${_module}.rxbin")
 endforeach()
 
@@ -55,17 +59,18 @@ endforeach()
 # supplies the provider's C++ driver and external link inputs.
 set(_alpha_link_inputs "${REXX_DIAGRAM_AVOID_LIBRARY}" "${REXX_DIAGRAM_VPSC_LIBRARY}" ${GVC_LINK_LIBRARIES})
 add_custom_command(OUTPUT "${_alpha_forged}"
-    BYPRODUCTS "${_alpha_stem}.rxas" "${_alpha_stem}.rxbin"
+    BYPRODUCTS "${_alpha_stem}.rxas" "${_alpha_stem}.rxbin" "${_alpha_linked}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_alpha_work}"
     COMMAND "${_diagram_rxc}" --no-exe-import -i "${_diagram_imports}" -o "${_alpha_stem}"
         "${_alpha_sources}/diagram_alpha.crexx"
     COMMAND "${_diagram_rxas}" -o "${_alpha_stem}" "${_alpha_stem}"
+    COMMAND "${_alpha_rxlink}" -r diagram_alpha -o "${_alpha_linked}"
+        "${_alpha_stem}.rxbin" ${_alpha_modules} ${_alpha_stdlib}
     COMMAND ${CMAKE_COMMAND} -E env --unset=CREXX_PROVIDER_PATH
         "REXX_DIAGRAM_FORGE_CXX=${CMAKE_CXX_COMPILER}" "REXX_DIAGRAM_FORGE_LIBRARIES=${_alpha_link_inputs}"
         "${_alpha_forge}" -O1 --cc "${_alpha_link}" --provider-path "${CMAKE_CURRENT_BINARY_DIR}/providers"
-        -l "${_diagram_imports}" -o "${_alpha_forged}" "${_alpha_stem}.rxbin"
-        ${_alpha_modules} ${_alpha_stdlib}
-    DEPENDS "${_alpha_sources}/diagram_alpha.crexx" "${_alpha_link}" "${_diagram_rxc}" "${_diagram_rxas}"
+        -l "${_diagram_imports}" -o "${_alpha_forged}" "${_alpha_linked}"
+    DEPENDS "${_alpha_sources}/diagram_alpha.crexx" "${_alpha_link}" "${_diagram_rxc}" "${_diagram_rxas}" "${_alpha_rxlink}"
         ${_alpha_forge_deps} ${_alpha_modules} ${_alpha_stdlib} ${_alpha_link_inputs}
         diagram_provider diagram_provider_static rexx_diagram_install_artifacts
     COMMENT "Forging the diagram CLI and Level L model for macOS ARM64" VERBATIM)
