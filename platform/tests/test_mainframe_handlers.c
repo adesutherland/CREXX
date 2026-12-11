@@ -33,7 +33,10 @@ static int observed_signal;
 #define RXVM_BYTE_ONLY(...)
 #endif
 #define string_cache_reset(value) ((void)0)
+/* The fixture checks decoded text and counts. RXVM tests own value flags. */
 #define clear_vm_private_flags(value) ((void)0)
+#define clear_string_normalization_certificates(value) ((void)0)
+#define clear_utf8_flags(value) ((void)0)
 #define mark_ascii_string_valid_count(value) ((void)0)
 #define mark_utf8_valid_count(value) ((void)0)
 static void rxvm_value_set_string_length_known(fixture_value *value, size_t length) {
