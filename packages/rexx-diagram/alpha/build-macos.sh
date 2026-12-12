@@ -26,7 +26,7 @@ cmake --build "$work/routing" -j 3
 cmake -S "$root" -B "$work/core" "${common[@]}" -DCMAKE_BUILD_TYPE=Debug \
     -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON \
     -DENABLE_LLAMA=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="$(brew --prefix llvm)/lib/cmake/llvm"
-cmake --build "$work/core" -j 3 --target rxc rxas rxlink rxlang compiler_exit_bin rxvml rxstdlib_forge rxvm_jit_orc
+cmake --build "$work/core" -j 3 --target rxc rxas rxlink rxlang compiler_exit_bin rxvml rxstdlib_forge rxvm_jit_orc fs_static
 cmake -S "$pkg" -B "$work/diagram" "${common[@]}" -DCMAKE_BUILD_TYPE=Debug \
     -DBUILD_TESTING=OFF -DREXX_DIAGRAM_BUILD_ALPHA=ON -DREXX_DIAGRAM_PYTHON_TOOLS=OFF \
     -DREXX_DIAGRAM_TOOLS_DIR="$work/core/bin" -DREXX_DIAGRAM_AVOID_INCLUDE_DIR="$src/cola" \

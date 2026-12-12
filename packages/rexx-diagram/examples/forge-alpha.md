@@ -64,7 +64,7 @@ RXBIN libraries. If you already configured a core build with
 `CREXX_ENABLE_JIT=ON` and LLVM, the following targets prepare these inputs.
 
 ```sh
-cmake --build "$CORE_BUILD" --target rxc rxas rxlink rxlang compiler_exit_bin rxvml rxstdlib_forge
+cmake --build "$CORE_BUILD" --target rxc rxas rxlink rxlang compiler_exit_bin rxvml rxstdlib_forge rxvm_jit_orc fs_static
 export CREXX_TOOLS="$CORE_BUILD/bin"
 ```
 

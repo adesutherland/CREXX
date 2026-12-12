@@ -37,8 +37,11 @@ if(_diagram_core_targets)
     if(NOT TARGET rxstdlib_forge)
         message(FATAL_ERROR "The diagram alpha requires the RXForge backend (CREXX_ENABLE_JIT=ON)")
     endif()
-    list(APPEND _alpha_forge_deps rxforge rxvm_jit_orc rxstdlib_forge rxvml)
+    list(APPEND _alpha_forge_deps rxforge rxvm_jit_orc rxstdlib_forge rxvml fs_static)
 else()
+    # The linked Level L application declares rxfs as a required provider.
+    # A dynamic plugin cannot satisfy the final native link on a clean SDK.
+    list(APPEND _alpha_forge_deps "${REXX_DIAGRAM_TOOLS_DIR}/rxfs_static.a")
     foreach(_input IN LISTS _alpha_forge_deps)
         if(NOT EXISTS "${_input}")
             message(FATAL_ERROR "Missing RXForge SDK input ${_input}")
