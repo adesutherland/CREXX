@@ -1,0 +1,232 @@
+/* cREXX License (MIT). Linker tests use authored inputs and decoded cells. */
+options levelb
+import rxfnsb
+import llrxascatalog
+import llrxbin
+import llrxgraph
+import llrxlink
+import llrxi1capsule
+
+check: procedure = .int
+  arg ok = .int, reason = .string
+  if ok then return 0
+  say 'FAIL:' reason
+  return 1
+
+/* Give the provider's .int procedure an initializer record with a valid
+ * PROC_CONST reference. The wire shape is legal. The contract must fail
+ * even when the module would have been omitted. */
+bad_initializer: procedure = .int
+  arg raw = .binary
+  reader = .llrxbin..image()
+  if \reader.decode(raw) then return check(0,reader.error())
+  modules = reader.moduledata(); pools = reader.pooldata(); graph = reader.graphdata()
+  entry = -1; proc = -1
+  do i = 0 to pools.records(0)-1
+    if pools.kind(0,i) = 16 then entry = i
+    if pools.kind(0,i) = 7 then do
+      func = pools.payload(0,i)
+      proc = <at..u32>(28) func
+    end
+  end
+  if entry < 0 | proc < 0 then return check(0,'initializer fixture needs a function and an inline record')
+  body = pools.payload(0,entry)
+  <at..u32>(20) body = proc
+  call pools.setrecord(0,entry,21,body)
+  bad = reader.compose(modules,pools,graph,0)
+  if <blen>(bad) = 0 then return check(0,reader.error())
+  link = .llrxlink..job()
+  call link.omit('tests_link_provider_a')
+  if link.input('omitted',bad) then return check(0,'accepted non-void initializer')
+  return check(pos('invalid initializer metadata for linktest.helper',link.error()) > 0,'validate initializer before selection')
+
+selection_checks: procedure = .int
+  path = '../../../linker/tests_link_'
+  root = readbinary(path || 'root.rxbin')
+  a = readbinary(path || 'provider_a.rxbin')
+  b = readbinary(path || 'provider_b.rxbin')
+  stream = a
+  assembler bappend stream,b
+  link = .llrxlink..job()
+  reader = .llrxbin..image()
+  failures = .int; i = .int; body = .binary
+  call link.input('root',root)
+  call link.input('bundle',stream)
+  call link.omit('bundle::tests_link_provider_b')
+  if \link.link() then return check(0,link.error())
+  if \reader.decode(link.image()) then return check(0,reader.error())
+  modules = reader.moduledata(); pools = reader.pooldata()
+  graph = reader.graphdata()
+  digest = llrxgraph..graph_digest(graph)
+  failures = check(modules.count() = 2 & pools.count() = 1,'root and only non-omitted dependency in one pool')
+  failures = failures+check(pos('tests_link_provider_a',link.map_text()) > 0,'provider A selected')
+  task = 0
+  do i = 0 to pools.records(0)-1
+    if pools.kind(0,i) = 19 then do
+      body = pools.payload(0,i)
+      body = pools.payload(0,<at..u32>(20) body)
+      if <blen>(body) = 96 then do
+        task = (<at..binary>(16,8) body) = ('5258544201010000'x as .binary)
+        task = task & (<at..binary>(28,32) body) = digest
+      end
+    end
+    failures = failures+check(pools.kind(0,i) <> 16,'default strip removes legacy inline record')
+  end
+  failures = failures+check(task,'task kind 1 binding names the linked graph')
+  link = .llrxlink..job()
+  call link.input('root',root)
+  if \link.link() then return failures+check(0,link.error())
+  failures = failures+check(pos('unresolved:',link.map_text()) > 0 & pos('linktest.helper',link.map_text()) > 0,'allow and report an unresolved import')
+  link = .llrxlink..job()
+  call link.input('root',root)
+  call link.input('bundle',stream)
+  failures = failures+check(\link.link(),'ambiguous providers must fail')
+  failures = failures+check(pos('Duplicate providers',link.error()) > 0 & <blen>(link.image()) = 0,'refusal is atomic')
+  link = .llrxlink..job()
+  call link.input('root',root)
+  call link.include('tests_link_root')
+  call link.omit('tests_link_root')
+  failures = failures+check(\link.link(),'include and omit conflict')
+  link = .llrxlink..job()
+  call link.input('bad',readbinary(path || 'signature_bad_impl.rxbin'))
+  failures = failures+check(\link.link(),'incompatible implementation')
+  failures = failures+check(pos('link_sig.shape.describe',link.error()) > 0,'named missing method')
+  link = .llrxlink..job()
+  call link.input('native',readbinary('link-native.rxbin'))
+  if \link.link() then return failures+check(0,link.error())
+  failures = failures+check(pos('rxparse.cursor.next',link.map_text()) > 0,'core in map')
+  projection = link.providers_text()
+  failures = failures+check(pos('rxparse',projection) = 0 & pos('required' || '09'x || 'other',projection) > 0 & pos('optional',projection) = 0,'external archive and required dominance')
+  link = .llrxlink..job()
+  n = <blen>(stream)-1
+  broken = <at..binary>(0,n) stream
+  failures = failures+check(\link.input('truncated',broken),'reject partial second container')
+  failures = failures+check(\link.link() & <blen>(link.image()) = 0 & link.map_text() == '','no successful prefix leaks')
+  link = .llrxlink..job()
+  <at..u8>(7) root = 55
+  failures = failures+check(\link.input('v7',root),'reject an earlier RXBIN header')
+  return failures+bad_initializer(a)
+
+/* Hand target: load 12 and 6, multiply by 3, add, print, return zero.
+ * The ordinary path uses CALL2. A result copy is allowed for a private temp. */
+splice_checks: procedure = .int
+  producer = .llrxi1capsule..service()
+  caller = readbinary('link-consumer.rxbin')
+  raw = readbinary('link-math.rxbin')
+  sealed = producer.seal_rxbin(raw)
+  if <blen>(sealed) = 0 then return check(0,producer.seal_error())
+  package = .llrxlink..job()
+  call package.input('math',sealed)
+  if \package.link(0,1,1) then return check(0,package.error())
+  failures = .int; pc = .int; code = .int; mode = .int; i = .int
+  cat = .llrxascatalog..catalog()
+  /* A well-formed package for another ISA has no usable seal. Change
+   * just the digest word and regenerate the physical container. */
+  codec = .llrxbin..image()
+  if \codec.decode(package.image()) then return check(0,codec.error())
+  pools = codec.pooldata(); members = codec.moduledata(); facts = codec.graphdata()
+  altered = 0
+  do i = 0 to pools.records(0)-1
+    if pools.kind(0,i) <> 16 then iterate
+    meta = pools.payload(0,i); id = <at..u32>(20) meta
+    if pools.kind(0,id) <> 1 then iterate
+    payload = pools.payload(0,id)
+    <at..u32>(20) payload = (<at..u32>(20) payload) <xor> 1
+    call pools.setrecord(0,id,1,payload)
+    altered = altered+1
+  end
+  stale = codec.compose(members,pools,facts,0)
+  failures = failures+check(altered = 1 & <blen>(stale) > 0,'one portable seal in the preserved package')
+  do mode = 0 to 3
+    link = .llrxlink..job()
+    call link.input('consumer',caller)
+    if mode = 3 then call link.input('stale',stale)
+    else if mode = 2 then call link.input('math',raw)
+    else call link.input('package',package.image())
+    if \link.link(0,0,mode <> 0) then return failures+check(0,link.error())
+    reader = .llrxbin..image()
+    if \reader.decode(link.image()) then return failures+check(0,reader.error())
+    modules = reader.moduledata(); graph = reader.graphdata()
+    found = 0
+    do i = 0 to graph.count(6)-1
+      if graph.string_bytes(graph.field(6,i,2)) as .string == 'rxsig1|math.triple|.int|x=.int,y=.int' then found = 1
+    end
+    failures = failures+check(found,'definition refines unknown result and parameter')
+    expected = mode = 1
+    failures = failures+check(link.accepted_sites() = expected & link.modified_callers() = expected,'one admitted call only for enabled seal' mode)
+    failures = failures+check(link.unmodified_cleanup_ticks() = 0 & modules.count() = 2,'retain provider without cleanup')
+    ops = ''; pc = 0
+    do while pc < modules.wordcount(0)
+      code = modules.cell(0,pc); ops = ops || cat.mnemonic(code) || ' '
+      pc = pc+modules.arity(code)+1
+    end
+    if expected then ok = ops == 'numsci load load imult iadd itos say ret ' | ops == 'numsci load load imult iadd copy itos say ret '
+    else ok = ops == 'numsci load load call2 itos say ret '
+    failures = failures+check(ok,'cell sequence mode' mode ops)
+  end
+  return failures
+
+/* N local procedures each print "A" and a distinct four-digit string,
+ * then return their index. Force hash growth while repeatedly finding
+ * the same leaf. The image must have N procedures and N+1 literals. */
+scaling: procedure = .int
+  cat = .llrxascatalog..catalog()
+  modules = .llrxbin..modules(); pools = .llrxbin..pools(); graph = .llrxbin..graph()
+  codec = .llrxbin..image(); reader = .llrxbin..image()
+  sizes = .int[]; fields = .int[]; proc = .binary; cells = .binary; literal = .binary
+  name = .binary; image = .binary; n = .int; i = .int; previous = .int; failures = .int
+  none = 4294967295
+  do i = 1 to 9; fields[i] = 0; end
+  if \graph.prepare(x2bin('00'),fields) then return check(0,graph.error())
+  call binresize cells,48
+  <packed..int>(0) cells = cat.find('say','S'); <packed..int>(1) cells = 0
+  <packed..int>(2) cells = cat.find('say','S'); <packed..int>(3) cells = 2
+  <packed..int>(4) cells = cat.find('ret','I')
+  call binresize literal,17
+  <at..i64>(0) literal = 1; <at..i64>(8) literal = 1; <at..u8>(16) literal = 65
+  unique = .binary; call binresize unique,20
+  <at..i64>(0) unique = 4; <at..i64>(8) unique = 4
+  call binresize proc,25
+  <at..u32>(0) proc = none; <at..u32>(16) proc = none
+  <at..u32>(20) proc = 1; <at..u8>(24) proc = 102
+  n = 32
+  do while n <= 256
+    do i = 1 to n; sizes[i] = 3; end
+    call modules.reset(n); call pools.reset(sizes)
+    do i = 0 to n-1
+      call pools.setrecord(i,0,0,literal)
+      call pools.setrecord(i,1,4,proc)
+      digits = ('' || (1000+i)) as .binary
+      offset = 16; assembler bupdate unique,offset,digits
+      call pools.setrecord(i,2,0,unique)
+      name = ('bench' || (1000+i) || '.rxas') as .binary
+      <packed..int>(5) cells = i
+      call modules.define(i,name,''x as .binary,i,0,0,1,none,none,cells)
+    end
+    image = codec.compose(modules,pools,graph,0)
+    if <blen>(image) = 0 then return failures+check(0,codec.error())
+    link = .llrxlink..job()
+    call link.input('library',image)
+    if \link.link() then return failures+check(0,link.error())
+    if \reader.decode(link.image()) then return failures+check(0,reader.error())
+    result = reader.moduledata(); shared = reader.pooldata()
+    failures = failures+check(result.count() = n & shared.records(0) = 2*n+1,'deduplicated leaf count' n)
+    do i = 0 to n-1
+      value = shared.payload(0,result.cell(i,3))
+      failures = failures+check((<at..binary>(16,4) value) as .string == ('' || (1000+i)),'distinct relocated literal' i)
+      failures = failures+check(result.cell(i,1) = result.cell(0,1) & result.cell(i,5) = i,'shared literal and original immediate' i)
+    end
+    visits = link.work()
+    say 'LLRXLINK modules=' || n 'work=' || visits
+    failures = failures+check(visits > previous,'completed increasing work' n)
+    if previous > 0 then failures = failures+check(visits*1000 <= previous*2219,'adjacent work exponent <= 1.15' n)
+    previous = visits; n = n*2
+  end
+  return failures
+
+main: procedure = .int
+  failures = selection_checks()
+  failures = failures+splice_checks()
+  failures = failures+scaling()
+  say 'failures=' || failures
+  return failures

@@ -1,0 +1,210 @@
+/* cREXX License (MIT). Command and file I/O for the pure-Rexx RXBIN linker. */
+options levelb
+import llrxlink
+import rxfnsb
+
+main: procedure = .int
+  arg argv = .string[]
+  command = .command()
+  return command.run(argv)
+
+help: procedure = .void
+  say 'Usage: llrxlink [options] input_file [input_file ...]'
+  say '  -o stem       Linked output stem or .rxbin file'
+  say '  -c file       Read linker controls'
+  say '  -r selector   Root module (repeatable)'
+  say '  -m file       Write a link map'
+  say '  -p file       Write native-provider requirements'
+  say '  -l dirs       Semicolon-separated locations for input and output'
+  say '  -E encoding   Control, map and requirements text encoding (UTF-8)'
+  say '  -s            Strip source and TRACE metadata'
+  say '  -i            Preserve inline metadata in the output'
+  say '  --no-inline   Keep calls even when an eligible RXI1 seal exists'
+  say '  -d            Accept debug mode'
+  say '  -h, -?        Show this help'
+  return
+
+fail: procedure = .int
+  arg message = .string
+  say 'ERROR:' message
+  return 0
+
+/* Match the native suffix rule. Module selectors retain the original spelling. */
+rxbin_path: procedure = .string
+  arg name = .string
+  if right(name,6) == '.rxbin' then return name
+  return name || '.rxbin'
+
+command: class
+  _job = .llrxlink..job
+  _dirs = .string
+  _output = .string
+  _map = .string
+  _providers = .string
+  _strip = .int
+  _preserve = .int
+  _inline = .int
+  _inputs = .int
+
+  *: factory
+    _job = .llrxlink..job()
+    _inline = 1
+    return
+
+  run: method = .int
+    arg argv = .string[]
+    control = ''; i = 1
+    do while i <= argv[0]
+      option = upper(argv[i])
+      if left(option,1) \== '-' then leave
+      select
+        when option == '-H' | option == '-?' then do; call help; return 0; end
+        when option == '-S' then _strip = 1
+        when option == '-I' then _preserve = 1
+        when option == '--NO-INLINE' then _inline = 0
+        when option == '-D' then nop
+        when option == '-O' | option == '-R' | option == '-M' | option == '-P' | option == '-L' | option == '-C' | option == '-E' then do
+          i = i + 1
+          if i > argv[0] then do; call fail 'missing value for' option; return 1; end
+          value = argv[i]
+          select
+            when option == '-O' then _output = value
+            when option == '-R' then do
+              if \_job.root(value) then do; call fail _job.error(); return 1; end
+            end
+            when option == '-M' then _map = value
+            when option == '-P' then _providers = value
+            when option == '-L' then _dirs = value
+            when option == '-C' then control = value
+            otherwise do
+              encoding = upper(value)
+              if encoding \== 'UTF-8' & encoding \== 'UTF8' then do
+                call fail 'unsupported text encoding' value
+                return 1
+              end
+            end
+          end
+        end
+        otherwise do; call fail 'invalid option' argv[i]; return 1; end
+      end
+      i = i + 1
+    end
+    if control \== '' then if \read_control(control) then return 1
+    do i = i to argv[0]
+      if \add_input(argv[i]) then return 1
+    end
+    if _inputs = 0 then do; call fail 'no input files'; return 1; end
+    if _output == '' then do; call fail 'no output file specified'; return 1; end
+    if \_job.link(_strip,_preserve,_inline) then do; call fail _job.error(); return 1; end
+    if \write_result(rxbin_path(_output),_job.image(),'','wb') then return 1
+    if _map \== '' then if \write_result(_map,''x as .binary,_job.map_text(),'w') then return 1
+    if _providers \== '' then if \write_result(_providers,''x as .binary,_job.providers_text(),'w') then return 1
+    return 0
+
+  read_control: method = .int
+    arg path = .string
+    mode = 'r'; fileid = .int; line_no = 0; ok = 1; eof = .int; status = .int
+    assembler fopen fileid,path,mode
+    if fileid = 0 then return fail('opening control file' path)
+    do forever
+      line = ''
+      assembler freadline line,fileid
+      assembler ferror status,fileid
+      if status <> 0 then do; ok = fail('reading control file' path); leave; end
+      assembler feof eof,fileid
+      if eof & line == '' then leave
+      line_no = line_no + 1
+      if \directive(strip(line),path,line_no) then do; ok = 0; leave; end
+    end
+    assembler fclose status,fileid
+    if status <> 0 then return fail('closing control file' path)
+    return ok
+
+  directive: method = .int
+    arg line = .string, path = .string, line_no = .int
+    if line == '' | left(line,1) == '#' | left(line,1) == '*' then return 1
+    key = upper(word(line,1))
+    value = strip(substr(line,length(key)+1))
+    if length(value) >= 2 then do
+      quote = left(value,1)
+      if (quote == '"' | quote == "'") & right(value,1) == quote then value = substr(value,2,length(value)-2)
+    end
+    if key == 'NOINLINE' & value == '' then do; _inline = 0; return 1; end
+    if value == '' then return fail(path 'line' line_no 'missing value for' key)
+    select
+      when key == 'INPUT' then return add_input(value)
+      when key == 'ROOT' then ok = _job.root(value)
+      when key == 'INCLUDE' then ok = _job.include(value)
+      when key == 'OMIT' then ok = _job.omit(value)
+      when key == 'OUTPUT' then do; _output = value; return 1; end
+      when key == 'MAP' then do; _map = value; return 1; end
+      when key == 'PROVIDERS' then do; _providers = value; return 1; end
+      when key == 'STRIP' & upper(value) == 'SOURCE' then do; _strip = 1; return 1; end
+      when key == 'STRIP' & upper(value) == 'INLINE' then do; _preserve = 0; return 1; end
+      when key == 'PRESERVE' & upper(value) == 'INLINE' then do; _preserve = 1; return 1; end
+      otherwise return fail(path 'line' line_no 'invalid control directive' line)
+    end
+    if \ok then return fail(_job.error())
+    return 1
+
+  /* A name containing a separator bypasses -l. For simple names, open
+   * the first usable candidate as the native openfile routine does. */
+  locations: method = .string
+    arg name = .string
+    if pos('/',name) > 0 | pos('\',name) > 0 | _dirs == '' then return '.;'
+    return _dirs || ';'
+
+  add_input: method = .int
+    arg name = .string
+    base = rxbin_path(name)
+    dirs = locations(base); start = 1; raw = .binary
+    do while start <= length(dirs)
+      stop = pos(';',dirs,start)
+      dir = substr(dirs,start,stop-start); start = stop+1
+      if dir == '' then iterate
+      candidate = base
+      if dir \== '.' then candidate = dir || '/' || base
+      /* Only a search list needs an existence probe. READBINARY owns the
+       * complete transfer, including read and close failure reporting. */
+      if dirs \== '.;' then do
+        mode = 'rb'; probe = .int; closed = .int
+        assembler fopen probe,candidate,mode
+        if probe = 0 then iterate
+        assembler fclose closed,probe
+        if closed <> 0 then return fail('closing input' candidate)
+      end
+      do
+        raw = readbinary(candidate)
+      on signal
+        return fail('reading input' candidate)
+      end
+      if \_job.input(name,raw) then return fail(_job.error())
+      _inputs = _inputs + 1
+      return 1
+    end
+    return fail('opening input' name)
+
+  write_result: method = .int
+    arg name = .string, data = .binary, report = .string, mode = .string
+    dirs = locations(name); start = 1; fileid = .int
+    do while start <= length(dirs)
+      stop = pos(';',dirs,start)
+      dir = substr(dirs,start,stop-start); start = stop+1
+      if dir == '' then iterate
+      candidate = name
+      if dir \== '.' then candidate = dir || '/' || name
+      assembler fopen fileid,candidate,mode
+      if fileid = 0 then iterate
+      if mode == 'wb' then do
+        assembler fwriteb fileid,data
+      end
+      else do
+        assembler fwrite fileid,report
+      end
+      written = .int; closed = .int
+      assembler ferror written,fileid
+      assembler fclose closed,fileid
+      if written <> 0 | closed <> 0 then return fail('writing output' candidate)
+      return 1
+    end
+    return fail('opening output' name)

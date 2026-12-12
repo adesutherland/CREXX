@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Independent package contract: do not derive expected membership from the
 # producer being checked, or an accidental selector change would bless itself.
 ANALYSIS = {'llirgraph', 'llireffects', 'llirinline'}
-OPTIONAL = ANALYSIS | {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice', 'llirexecute'}
+OPTIONAL = ANALYSIS | {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice', 'llrxlink', 'llirexecute'}
 
 
 def digest(path):
@@ -123,8 +123,8 @@ def main():
         ('analysis', 'analysis.ctl', 'rxfnsl-analysis', ANALYSIS,
          core | ANALYSIS | {'rxfnsb'}, [base, core_image]),
         ('rxas', 'rxas.ctl', 'rxfnsl-rxas',
-         {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice'},
-         {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice', 'lllimits', 'rxfnsb'},
+         {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice', 'llrxlink'},
+         {'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice', 'llrxlink', 'lllimits', 'rxfnsb'},
          [base, sdk / 'rexx/lllimits.rxbin']),
         ('execute', 'execute.ctl', 'rxfnsl-execute', {'llirexecute'},
          core | {'llirgraph', 'llireffects', 'llirexecute', 'rxfnsb'},
@@ -161,6 +161,12 @@ def main():
     assert fingerprint in (sdk / 'rxas/llrxascatalog.crexx').read_text(), 'stale canonical RXAS view'
 
     source_imports([ROOT / 'lib/rxfnsl/rxas/llrxgraph.crexx'], {'llrxbin', 'llrxascatalog'})
+    # The Stage 0 link job must compile before a grammar, language compiler
+    # or host plugin is available. Keep its source dependencies explicit.
+    source_imports([ROOT / 'lib/rxfnsl/rxas/llrxlink.crexx'],
+                   {'rxfnsb', 'lllimits', 'llrxascatalog', 'llrxbin', 'llrxgraph',
+                    'llrxi1capsule', 'llrxi1splice'})
+    source_imports([ROOT / 'langtools/rxlink/llrxlink-cli.crexx'], {'rxfnsb', 'llrxlink'})
 
     imports(build / 'langtools/bootstrap/imports', [base, core_image])
     tools = list((ROOT / 'langtools/rexx').glob('*.crexx'))
@@ -178,7 +184,7 @@ def main():
         inputs, selectors, output = control(compilers / owner / 'opt/service.ctl')
         assert output == compilers / 'products' / f'll{language}compiler'
         required = {'llirgraph', 'llireffects', 'llirinline',
-                    'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice'}
+                    'llrxascatalog', 'llrxas', 'llrxbin', 'llrxgraph', 'llrxi1capsule', 'llrxi1splice', 'llrxlink'}
         assert required <= selectors and 'llirexecute' not in selectors
         assert {analysis_image, build / 'bin/rxfnsl-rxas.rxbin'} <= set(inputs)
         assert build / 'bin/rxfnsl-execute.rxbin' not in inputs

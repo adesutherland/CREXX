@@ -78,30 +78,28 @@ l33:
    iadd r5,r3,1
    checkinit r0
    bge l74,r5,1
-   load r6,"0"
+   load r4,"0"
    br l85
 l74:
-   attrgeti r7,1,r0
-   igt r8,r5,r7
-   brf l79,r8
-   load r6,"0"
+   attrgeti r6,1,r0
+   igt r7,r5,r6
+   brf l79,r7
+   load r4,"0"
    br l85
 l79:
-   attrlink r8,r0,2
-   minattrs r8,r5
-   attrlink r7,r8,r5
-   copy r6,r7
-   unlink r7
-   unlink r8
-l85:
+   attrlink r7,r0,2
+   minattrs r7,r5
+   attrlink r6,r7,r5
    copy r4,r6
+   unlink r6
+   unlink r7
+l85:
    strlen r4,r4
    iadd r2,r2,r4
    checkinit r0
    attrlink r6,r0,1
-   copy r7,r6
+   copy r3,r6
    unlink r6
-   copy r3,r7
    iadd r2,r2,r3
    ret r2
 

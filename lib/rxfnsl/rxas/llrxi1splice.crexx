@@ -366,6 +366,41 @@ service: class
   _flag_public = .int
   _flag_pubtest = .int
   _last_error = .string
+  /* Per-link indexes are owned by the private worker constructed by splice_cells. */
+  _definitions = .binary
+  _seal_for = .int[]
+  _def_module = .int[]
+  _symbol = .string[]
+  _export = .string[]
+  _cell_index = .int[]
+  _cell_keys = .int[]
+  _cell_entries = .int
+  _bound_constants = .binary[]
+  _expose_head = .int[]
+  _new_cells = .binary[]
+  _changed = .int[]
+  _record_data = .binary[]
+  _record_kind = .int[]
+  _next_record = .int
+  _cleanup_map = .binary
+  _unreachable = .binary
+  _meta_head = .int[]
+  _return_store = .binary
+  _table_op = .binary
+  _attrlink_imm = .int
+  _attrlink_reg = .int
+  _cell_mode = .int
+  _table_fields = .binary[]
+  _have_table = .int[]
+  _binary_indexed = .int
+  _case_word = .binary
+  _case_edges = .binary[]
+  _edge_count = .int
+  _observed_head = .int[]
+  _observed_reg = .int[]
+  _observed_next = .int[]
+  _observations = .int
+  _observed = .binary
 
   *: factory
     sz = .int
@@ -379,6 +414,29 @@ service: class
     _flag_lang = <packed..int>(1) _flag_bands
     _flag_public = <packed..int>(5) _flag_bands
     _flag_pubtest = <packed..int>(6) _flag_bands
+    /* Use the capsule owner's cached ISA facts. Counted and fixed-argument
+     * calls leave any components not assigned by RET in the result object. */
+    sz = (<blen>(_opfacts)) <idiv> 160
+    assembler bresize _table_op,sz
+    assembler bresize _return_store,sz
+    do op = 0 to sz-1
+      base = op * 20
+      sig = <packed..int>(base + 15) _opfacts
+      <at..u8>(op) _table_op = ((sig <and> (1 <shl> 28)) <> 0 & (<packed..int>(base) _opfacts) < 8)
+      name = _svc.opcode_mnemonic(op)
+      if name == 'attrlink' then do
+        if ((sig <shr> 8) <and> 15) = 2 then _attrlink_reg = op
+        else _attrlink_imm = op
+      end
+      /* Producer RET R/I/F/S lowers to COPY RR or LOAD RI/RF/RS. */
+      second = (sig <shr> 4) <and> 15
+      <at..u8>(op) _return_store = ((name == 'copy' & second = 2) | (name == 'load' & (second = 4 | second = 5 | second = 7)))
+      if ((<packed..int>(base + 4) _opfacts) <and> 2) <> 0 & (<packed..int>(base) _opfacts) >= 3 then do
+        <packed..int>(base + 12) _opfacts = (<packed..int>(base + 12) _opfacts) <or> 1
+        <packed..int>(op * 6) _comp_fx = 0
+        <packed..int>(op * 6 + 2) _comp_fx = 2047
+      end
+    end
     _reg_cap = 256
     _reg_count = 0
     sz = _reg_cap * 8
@@ -861,12 +919,22 @@ service: class
     <packed..int>(entry_i) is_leader = 1
 
     has_jtable = 0
+    edge = .int; at = .int; extra = .binary
     do i = 0 to s_insns - 1
       if (<packed..int>(i) tombstone) <> 0 then iterate
       ticks_acc = ticks_acc + 1
       w = <packed..int>(i) s_iwords
       op = <at..u32>(w * 8) s_cells
-      if op >= 389 & op <= 394 then has_jtable = 1
+      if <at..u8>(op) _table_op <> 0 then do
+        has_jtable = 1
+        if _edge_count > 0 then do
+          extra = _case_edges[i+1]
+          do edge = 0 to <blen>(extra) <idiv> 8-1
+            at = <packed..int>(edge) extra; at = <packed..int>(at) next_live
+            if at < s_insns then <packed..int>(at) is_leader = 1
+          end
+        end
+      end
       fbase = op * 20
       ar = <packed..int>(fbase) _opfacts
       flw = <packed..int>(fbase + 1) _opfacts
@@ -900,7 +968,9 @@ service: class
 
     call buf_ensure_cap b_vis, (num_blocks + 4) * 8
     call buf_ensure_cap b_q, (num_blocks + 8) * 8
-    if has_jtable then do
+    /* Standalone RXAS projection has opaque table payloads. The linked-cell
+     * caller supplies every case destination to the reachability walk. */
+    if has_jtable & _edge_count = 0 then do
       do b = 0 to num_blocks - 1
         <packed..int>(b) b_vis = 1
       end
@@ -926,6 +996,19 @@ service: class
         fbase = op * 20
         ar = <packed..int>(fbase) _opfacts
         spack = <packed..int>(fbase + 15) _opfacts
+        if _edge_count > 0 & <at..u8>(op) _table_op <> 0 then do
+          extra = _case_edges[i+1]
+          do edge = 0 to <blen>(extra) <idiv> 8-1
+            at = <packed..int>(edge) extra; at = <packed..int>(at) next_live
+            if at < s_insns then do
+              succ_b = <packed..int>(at) insn_to_blk
+              if (<packed..int>(succ_b) b_vis) = 0 then do
+                <packed..int>(succ_b) b_vis = 1
+                <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail+1
+              end
+            end
+          end
+        end
         do j = 0 to ar - 1
           if ((spack <shr> (j * 4)) <and> 15) = 1 then do
             t_val = <at..i64>((w + j + 1) * 8) s_cells
@@ -994,6 +1077,9 @@ service: class
     fl_fo = .int; fl_fz = .int; fl_mw = .int; fl_fixed = .int
     kill_m = .int; eff_m = .int; rm_m = .int; arm_kill = .int; p_kill = .int; prior_dirty = .int
 
+    observed_size = <blen>(_observed)
+    if _cell_mode then do; empty_size = 0; assembler bresize _unreachable,empty_size; assembler bresize _unreachable,s_insns; end
+    edges = .binary; edge = .int; target = .int
     s_iwords = dereference s_iwords_ref
     sz_tmp = (s_insns + 4) * 8
     assembler bresize tombstone,sz_tmp
@@ -1006,6 +1092,7 @@ service: class
      * ========================================================================= */
     num_blocks = build_cfg_and_reach(reference s_cells, s_insns, reference s_iwords, reference tombstone, is_leader, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, cl_ticks)
     if num_blocks <= 0 then do
+      if _cell_mode then out_cells = '' as .binary
       out_insns = 0
       return orig_locals
     end
@@ -1013,7 +1100,14 @@ service: class
     has_attrlink = 0
     do i = 0 to s_insns - 1
       op = <at..u32>((<packed..int>(i) s_iwords) * 8) s_cells
-      if op = 152 | op = 153 then do; has_attrlink = 1; leave; end
+      if op = _attrlink_imm | op = _attrlink_reg then do
+        has_attrlink = 1
+        if <blen>(_observed) = 0 then leave
+        tok = <at..i64>(((<packed..int>(i) s_iwords)+1)*8) s_cells
+        if tok >= 0 & tok < observed_size then do
+          if <at..u8>(tok) _observed then do; has_attrlink = 0; leave; end
+        end
+      end
     end
     if has_attrlink then do
       /* Temporarily map tagged global/formal tokens to physical indices for demote_attrlinks. */
@@ -1055,6 +1149,7 @@ service: class
     state_cap = cur_locals + 68
     sz_tmp = state_cap * 8
     assembler bresize is_pinned,sz_tmp
+    do t = 0 to <blen>(_observed)-1; <packed..int>(t) is_pinned = <at..u8>(t) _observed; end
     assembler bresize k_fzero,sz_tmp
     assembler bresize k_fone,sz_tmp
     assembler bresize k_has_int,sz_tmp
@@ -1101,7 +1196,7 @@ service: class
       entry_i_fp = <packed..int>(0) next_live
       if entry_i_fp >= s_insns then leave
       entry_b_fp = <packed..int>(entry_i_fp) insn_to_blk
-      entry_has_back = 0; entry_has_loc_h = 0; entry_saw_sig = 0
+      entry_has_back = (_edge_count > 0); entry_has_loc_h = 0; entry_saw_sig = 0
       do t = 0 to cur_locals - 1
         <packed..int>(t) non_entry_w = 0
       end
@@ -1142,6 +1237,7 @@ service: class
         if (<packed..int>(b) b_vis) = 0 then do
           do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
             <packed..int>(i) tombstone = 1
+            if _cell_mode then <at..u8>(i) _unreachable = 1
           end
           iterate
         end
@@ -1181,6 +1277,7 @@ service: class
                 st_folded = st_folded + 1; pass_changes = pass_changes + 1
                 do t = i + 1 to (<packed..int>(b) blk_end)
                   <packed..int>(t) tombstone = 1
+                  if _cell_mode then <at..u8>(t) _unreachable = 1
                 end
                 leave
               end
@@ -1208,6 +1305,7 @@ service: class
                   st_folded = st_folded + 1; pass_changes = pass_changes + 1
                   do t = i + 1 to (<packed..int>(b) blk_end)
                     <packed..int>(t) tombstone = 1
+                    if _cell_mode then <at..u8>(t) _unreachable = 1
                   end
                   leave
                 end
@@ -1233,6 +1331,7 @@ service: class
                 st_folded = st_folded + 1; pass_changes = pass_changes + 1
                 do t = i + 1 to (<packed..int>(b) blk_end)
                   <packed..int>(t) tombstone = 1
+                  if _cell_mode then <at..u8>(t) _unreachable = 1
                 end
                 leave
               end
@@ -1279,6 +1378,7 @@ service: class
                 st_folded = st_folded + 1; pass_changes = pass_changes + 1
                 do t = i + 1 to (<packed..int>(b) blk_end)
                   <packed..int>(t) tombstone = 1
+                  if _cell_mode then <at..u8>(t) _unreachable = 1
                 end
                 leave
               end
@@ -1586,6 +1686,7 @@ service: class
       assembler bresize active_alias_ref,sz_tmp
       assembler bresize src_to_ref,sz_tmp
       do t = 0 to cur_locals
+        if t < observed_size then <packed..int>(t) ref_bad = <at..u8>(t) _observed
         <packed..int>(t) ref_def_i = -1
         <packed..int>(t) ref_src_of = -1
         <packed..int>(t) active_alias_ref = -1
@@ -1814,6 +1915,7 @@ service: class
       /* Recompute exact pin/read/write/block summary over surviving instructions in O(|F'|). */
       do t = 0 to cur_locals - 1
         <packed..int>(t) is_pinned = 0
+        if t < observed_size then <packed..int>(t) is_pinned = <at..u8>(t) _observed
         <packed..int>(t) read_cnt = 0
         <packed..int>(t) write_cnt = 0
         <packed..int>(t) obs_comp = 0
@@ -2000,6 +2102,17 @@ service: class
                 end
               end
             end
+            if _edge_count > 0 & <at..u8>(op) _table_op <> 0 then do
+              edges = _case_edges[i+1]
+              do edge = 0 to <blen>(edges) <idiv> 8-1
+                target = <packed..int>(edge) edges; target = <packed..int>(target) next_live
+                if target < s_insns then do
+                  succ_b = <packed..int>(target) insn_to_blk
+                  <packed..int>(succ_b) pred_cnt = (<packed..int>(succ_b) pred_cnt) + 1
+                  total_edges = total_edges + 1
+                end
+              end
+            end
           end
           if last_i >= 0 then flw = <packed..int>((<at..u32>((<packed..int>(last_i) s_iwords) * 8) s_cells) * 20 + 1) _opfacts
           else flw = 0
@@ -2076,6 +2189,18 @@ service: class
                 end
               end
             end
+            if _edge_count > 0 & <at..u8>(op) _table_op <> 0 then do
+              edges = _case_edges[i+1]
+              do edge = 0 to <blen>(edges) <idiv> 8-1
+                target = <packed..int>(edge) edges; target = <packed..int>(target) next_live
+                if target < s_insns then do
+                  succ_b = <packed..int>(target) insn_to_blk
+                  p_idx = (<packed..int>(succ_b) pred_off) + (<packed..int>(succ_b) pred_cnt)
+                  <packed..int>(p_idx) pred_list = b
+                  <packed..int>(succ_b) pred_cnt = (<packed..int>(succ_b) pred_cnt) + 1
+                end
+              end
+            end
           end
           if last_i >= 0 then flw = <packed..int>((<at..u32>((<packed..int>(last_i) s_iwords) * 8) s_cells) * 20 + 1) _opfacts
           else flw = 0
@@ -2135,6 +2260,16 @@ service: class
                 t_val = <at..i64>((w + j + 1) * 8) s_cells
                 if t_val >= 0 & t_val < s_insns then do
                   succ_b = <packed..int>(t_val) insn_to_blk
+                  out_w = out_w <or> (<packed..int>(succ_b) blk_in)
+                end
+              end
+            end
+            if _edge_count > 0 & <at..u8>(op) _table_op <> 0 then do
+              edges = _case_edges[i+1]
+              do edge = 0 to <blen>(edges) <idiv> 8-1
+                target = <packed..int>(edge) edges; target = <packed..int>(target) next_live
+                if target < s_insns then do
+                  succ_b = <packed..int>(target) insn_to_blk
                   out_w = out_w <or> (<packed..int>(succ_b) blk_in)
                 end
               end
@@ -2526,7 +2661,8 @@ service: class
       if (<packed..int>(i) tombstone) = 0 then out_insns = out_insns + 1
     end
     <packed..int>(s_insns) spliced_to_final = out_insns
-    if out_insns = 0 then return orig_locals
+    if _cell_mode then _cleanup_map = spliced_to_final
+    if out_insns = 0 then do; out_cells = '' as .binary; return orig_locals; end
 
     call buf_ensure_cap out_iwords, (out_insns + 4) * 8
     call buf_ensure_cap out_cells, (s_insns * 5 + 32) * 8
@@ -2710,6 +2846,530 @@ service: class
 
     return orig_locals + peak_temps
 
+  /** Batch-splice the selected cross-module procedures of a linked image.
+   * @param pools one shared pool, with all input inline records still reachable
+   * @param modules selected modules, with pool and graph operands already bound
+   * @param graph the common graph used by those operands
+   * @param providers packed native integers indexed by zero-based PROC_CONST ID,
+   * containing the selected zero-based definition ID plus one, or zero if unresolved
+   * @return aggregate counters (empty when there are no current seals), or
+   * an error before publishing any planned edits.
+   * A successful edit may replace the exposed pool to append immutable values.
+   */
+  splice_cells: method = .splice_result
+    arg expose pools = .llrxbin..pools, expose modules = .llrxbin..modules, expose graph = .llrxbin..graph, providers = .binary
+    worker = .service()
+    return worker.linked_batch(pools,modules,graph,providers)
+
+  edit_record: method = .void
+    arg id = .int, kind = .int, bytes = .binary
+    _record_kind[id+1] = kind + 1; _record_data[id+1] = bytes
+    return
+
+  append_record: method = .int
+    arg kind = .int, bytes = .binary
+    id = _next_record; _next_record = id + 1
+    _record_kind[id+1] = 0
+    call edit_record(id,kind,bytes)
+    return id
+
+  /* Procedure constants consumed by copied CALLs must belong to their new
+   * caller, including on a subsequent link or an unresolved native import. */
+  caller_import: method = .int
+    arg m = .int, symbol = .string
+    key = 'p' || m || ':' || symbol; entry = registry_key(key)
+    if _cell_index[entry] > 0 then return _cell_index[entry]-1
+    name = symbol as .binary; n = <blen>(name); size = 24+n
+    proc = .binary; exp = .binary; assembler bresize proc,size
+    <at..u32>(0) proc = 4294967295; <at..i32>(4) proc = -1
+    <at..i64>(8) proc = -1; <at..u32>(16) proc = _next_record+1; <at..u32>(20) proc = n
+    off = 24; assembler bupdate proc,off,name
+    id = append_record(4,proc)
+    size = 16+n; assembler bresize exp,size
+    <at..u32>(0) exp = _expose_head[m+1]; <at..u32>(4) exp = id
+    <at..u32>(8) exp = 1; <at..u32>(12) exp = n
+    off = 16; assembler bupdate exp,off,name
+    _expose_head[m+1] = append_record(6,exp)
+    _cell_index[entry] = id+1
+    return id
+
+  /* Inspect the offset fields only in BINARY_CONSTs used as jump tables.
+   * Immutable records can also be ordinary literals, or shared by modules
+   * with different PC maps. The caller interns a changed copy per module.
+   * ACPH uses a bounded node stack; offset checks precede every payload read. */
+  table_fields: method = .binary
+    arg row = .binary, words = .int
+    slots = .int; i = .int; pos = .int; offset = .int; target = .int
+    empty = .binary; n = <blen>(row)
+    if n < 28 then return empty
+    alg = <at..u8>(16) row; cases = <at..u32>(24) row
+    header = <at..u16>(18) row; base = 16; size = n-base
+    if cases = 0 then return empty
+    if cases > size <idiv> 12 then return empty
+    fields = .binary; allocation = cases*8; assembler bresize fields,allocation
+    found = 0
+    if alg = 1 | alg = 2 then do
+      width = 12; slots = cases
+      if alg = 1 & header <> 12 then return empty
+      if alg = 2 then do
+        if header <> 16 | n < 32 then return empty
+        width = 16; slots = <at..u32>(28) row
+      end
+      if slots > (size-header) <idiv> width then return empty
+      do i = 0 to slots-1
+        pos = base+header+i*width
+        if alg = 2 then do
+          if <at..u32>(pos+4) row = 4294967295 then iterate
+        end
+        offset = pos+width-4; target = <at..u32>(offset) row
+        if target >= words then return empty
+        if found >= cases then return empty
+        <packed..int>(found) fields = offset; found = found+1
+      end
+    end
+    else if alg = 3 then do
+      if header <> 16 | size < 16 | cases > size <idiv> 12 then return empty
+      seen = .binary; assembler bresize seen,size
+      stack = .int[]; stack[1] = <at..u32>(28) row; top = 1; found = 0
+      do while top > 0
+        node = stack[top]; top = top-1
+        if node < 16 | node > size-8 then return empty
+        if <at..u8>(node) seen <> 0 then return empty
+        <at..u8>(node) seen = 1
+        slots = <at..u16>(base+node+4) row
+        if slots < 1 | slots > 257 | slots > (size-node-8) <idiv> 8 then return empty
+        do i = 0 to slots-1
+          pos = base+node+8+i*8; kind = <at..u8>(pos+2) row
+          if kind = 0 then iterate
+          off = <at..u32>(pos+4) row
+          if kind = 2 then do
+            if top > cases then return empty
+            top = top+1; stack[top] = off
+          end
+          else do
+            if kind <> 1 | off < 16 | off > size-12 then return empty
+            if <at..u8>(off) seen <> 0 then return empty
+            <at..u8>(off) seen = 1; offset = base+off+8; target = <at..u32>(offset) row
+            if target >= words then return empty
+            if found >= cases then return empty
+            <packed..int>(found) fields = offset; found = found+1
+          end
+        end
+      end
+    end
+    else return empty
+    if found <> cases then return empty
+    return fields
+
+  /* Relocated table records use the shared pool's full wire-value identity,
+   * including the binary lengths. Build the index only for a changed table. */
+  table_value: method = .int
+    arg expose pools = .llrxbin..pools, bytes = .binary
+    id = .int; key = .int
+    if \_binary_indexed then do
+      do id = 0 to pools.records(0)-1
+        if pools.kind(0,id) = 1 then do
+          key = registry_key('b' || bin2x(pools.payload(0,id)))
+          _cell_index[key] = id+1
+        end
+      end
+      _binary_indexed = 1
+    end
+    key = registry_key('b' || bin2x(bytes)); id = _cell_index[key]
+    if id > 0 then return id-1
+    id = append_record(1,bytes); _cell_index[key] = id+1
+    return id
+
+  /* Relocate the unedited spans after the complete module PC map is known.
+   * An original local retains its index; the physical globals and formals
+   * follow the caller's final local frame. Metadata remains in chain order. */
+  relocate_module: method = .int
+    arg m = .int, expose pools = .llrxbin..pools, expose mods = .llrxbin..modules, expose source = .binary, expose body = .binary, expose pcs = .binary, expose locals = .binary, expose deltas = .binary, expose dead_pc = .binary, expose res = .splice_result, expose order = .binary, count = .int
+    constant NONE = 4294967295
+    id = .int; row = .binary; pc = .int; mapped = .int; kind = .int; old = .int
+    words = mods.wordcount(m); w = 0; next_proc = 0; changed = 0
+    do while w < words
+      if next_proc < count then do
+        id = <packed..int>(next_proc) order; row = pools.payload(0,id)
+        if <at..i64>(8) row = w then do
+          next_proc = next_proc+1; ps = res.proc(next_proc); changed = ps.accepted_sites() > 0
+        end
+      end
+      op = <packed..int>(w) source; ar = <packed..int>(op*20) _opfacts
+      if \changed then do
+        pc = <packed..int>(w) pcs; sig = <packed..int>(op*20+15) _opfacts
+        do j = 0 to ar-1
+          old = <packed..int>(w+j+1) source; kind = (sig <shr> (j*4)) <and> 15
+          if kind = 1 then do
+            if old < 0 | old > words then do; _last_error = 'Invalid retained branch address'; return 0; end
+            <packed..int>(pc+j+1) body = <packed..int>(old) pcs
+          end
+        end
+      end
+      if <at..u8>(op) _table_op <> 0 & <at..u8>(w) dead_pc = 0 then do
+        old = <packed..int>(w+ar) source; key = registry_key('j' || m || ':' || old)
+        mapped = _cell_index[key]
+        if mapped = 0 then do
+          prior = pools.payload(0,old); patched = prior; fields = _table_fields[old+1]
+          do k = 0 to <blen>(fields) <idiv> 8 - 1
+            off = <packed..int>(k) fields; target = <at..u32>(off) prior
+            <at..u32>(off) patched = <packed..int>(target) pcs
+          end
+          mapped = old+1
+          if patched <> prior then mapped = table_value(pools,patched)+1
+          _cell_index[key] = mapped
+        end
+        pc = <packed..int>(w) pcs; <packed..int>(pc+ar) body = mapped-1
+      end
+      w = w+ar+1
+    end
+    id = mods.headerfield(m,2)
+    do while id <> NONE
+      if _record_kind[id+1] > 0 then row = _record_data[id+1]
+      else row = pools.payload(0,id)
+      if <at..i32>(4) row >= 0 then do
+        pc = <at..i64>(8) row; mapped = <packed..int>(pc) pcs
+        if pc <> mapped then do; <at..i64>(8) row = mapped; call edit_record(id,4,row); end
+      end
+      id = <at..u32>(0) row
+    end
+    id = mods.headerfield(m,4); previous = NONE; _meta_head[m+1] = NONE
+    do while id <> NONE
+      kind = pools.kind(0,id); row = pools.payload(0,id); pc = <at..i64>(8) row
+      next_id = <at..u32>(4) row; keep = 1
+      if pc >= 0 & pc <= words then do
+        if <at..u8>(pc) dead_pc <> 0 then do
+          if kind = 8 | kind = 9 | kind = 10 | kind = 17 | kind = 18 then keep = 0
+        end
+        <at..i64>(8) row = <packed..int>(pc) pcs
+        reg_record = (kind = 8)
+        if kind = 18 then reg_record = (<at..u8>(17) row = 82)
+        if reg_record then do
+          reg = <at..i64>(28) row
+          if reg >= <packed..int>(pc) locals then <at..i64>(28) row = reg+(<packed..int>(pc) deltas)
+        end
+      end
+      if keep then do
+        <at..u32>(0) row = previous
+        if previous = NONE then _meta_head[m+1] = id
+        else do
+          oldrow = _record_data[previous+1]; <at..u32>(4) oldrow = id
+          call edit_record(previous,pools.kind(0,previous),oldrow)
+        end
+        <at..u32>(4) row = NONE
+        call edit_record(id,kind,row); previous = id
+      end
+      id = next_id
+    end
+    return 1
+
+  /* The shared cleanup consumes procedure-local basic blocks. Preserve a
+   * region with a cross-procedure edge. Record the case destinations and
+   * metadata-only register reads that its instruction catalogue omits. */
+  pinned_callers: method = .binary
+    arg expose pools = .llrxbin..pools, expose mods = .llrxbin..modules, m = .int, expose starts = .binary, expose cells = .binary
+    fields = .binary; op = .int; w = .int; j = .int; id = .int; row = .binary; dest = .int; target = .int
+    words = mods.wordcount(m); size = (words+1)*8; owners = .binary; pins = .binary
+    assembler bresize owners,size
+    size = words+1; assembler bresize pins,size
+    start = 0
+    do w = 0 to words-1
+      if <packed..int>(w) starts > 0 then start = w
+      <packed..int>(w) owners = start
+    end
+    width = words+1; zero = 0; assembler bresize _case_word,zero; assembler bresize _case_word,width
+    boundary = .binary; assembler bresize boundary,width
+    w = 0
+    do while w < words
+      <at..u8>(w) boundary = 1; op = <packed..int>(w) cells; w = w+1+(<packed..int>(op*20) _opfacts)
+    end
+    w = 0
+    do while w < words
+      start = <packed..int>(w) owners; op = <packed..int>(w) cells
+      ar = <packed..int>(op*20) _opfacts; sig = <packed..int>(op*20+15) _opfacts
+      if <at..u8>(op) _table_op <> 0 then do
+        id = <packed..int>(w+ar) cells; row = pools.payload(0,id)
+        if _have_table[id+1] = 0 then do
+          fields = table_fields(row,words); _table_fields[id+1] = fields; _have_table[id+1] = 1
+        end
+        else fields = _table_fields[id+1]
+        if <blen>(fields) = 0 then do
+          do j = 0 to words-1; <at..u8>(j) pins = 1; end
+          return pins
+        end
+        do j = 0 to <blen>(fields) <idiv> 8 - 1
+          off = <packed..int>(j) fields; target = <at..u32>(off) row
+          if target >= words | <at..u8>(target) boundary = 0 then do
+            do k = 0 to words-1; <at..u8>(k) pins = 1; end
+            return pins
+          end
+          dest = <packed..int>(target) owners; <at..u8>(target) _case_word = 1
+          if start <> dest then do; <at..u8>(start) pins = 1; <at..u8>(dest) pins = 1; end
+        end
+      end
+      do j = 0 to ar-1
+        if ((sig <shr> (j*4)) <and> 15) = 1 then do
+          target = <packed..int>(w+j+1) cells
+          if target >= 0 & target < words then do
+            dest = <packed..int>(target) owners
+            if dest <> start then do; <at..u8>(start) pins = 1; <at..u8>(dest) pins = 1; end
+          end
+          else <at..u8>(start) pins = 1
+        end
+      end
+      w = w+ar+1
+    end
+    id = mods.headerfield(m,4)
+    do while id <> 4294967295
+      row = pools.payload(0,id)
+      tag = pools.kind(0,id)
+      observed = (tag = 8)
+      if tag = 18 then observed = (<at..u8>(17) row = 82)
+      if observed then do
+        pc = <at..i64>(8) row
+        if pc >= 0 & pc < words then do
+          start = <packed..int>(pc) owners; pid = <packed..int>(start) starts
+          if pid > 0 then do
+            _observations = _observations+1
+            _observed_reg[_observations] = <at..i64>(28) row
+            _observed_next[_observations] = _observed_head[pid]; _observed_head[pid] = _observations
+          end
+        end
+      end
+      id = <at..u32>(4) row
+    end
+    return pins
+
+  /* RXI1's constants are embedded values, symbolic procedures, and canonical
+   * graph spellings. Its labels are capsule-relative instruction indexes.
+   * Rebinding only the enclosing metadata leaves the seal portable. */
+  linked_batch: method = .splice_result
+    arg expose pools = .llrxbin..pools, expose modules = .llrxbin..modules, expose graph = .llrxbin..graph, providers = .binary
+    constant NONE = 4294967295
+    m = .int; i = .int; id = .int; e = .int; body = .binary
+    pid = .int; n = .int
+    _cell_mode = 1; _definitions = providers
+    total = .splice_result(''); count = pools.records(0); _next_record = count
+    if pools.count() <> 1 | <blen>(providers) <> 8*count then return .splice_result('Expected a selected shared pool and a provider map')
+    size = count + 1
+    _seal_for[size] = 0; _def_module[size] = 0; _symbol[size] = ''; _export[size] = ''
+    _record_kind[size] = 0; _have_table[size] = 0; _observed_head[size] = 0
+    row = .binary; name = .binary; value = .binary; key = .string
+    ownership = .binary; assembler bresize ownership,count
+    do m = 0 to modules.count()-1
+      if modules.poolindex(m) <> 0 then return .splice_result('Module outside shared pool')
+      id = modules.headerfield(m,2)
+      _meta_head[m+1] = modules.headerfield(m,4)
+      _expose_head[m+1] = modules.headerfield(m,3); _changed[m+1] = 0
+      do while id <> NONE
+        if pools.kind(0,id) <> 4 then return .splice_result('Invalid procedure chain')
+        if <at..u8>(id) ownership <> 0 then return .splice_result('Repeated procedure owner')
+        <at..u8>(id) ownership = 1
+        row = pools.payload(0,id); n = <at..u32>(20) row
+        if n > 0 then _symbol[id+1] = (<at..binary>(24,n) row) as .string
+        exp = <at..u32>(16) row; defined = (<at..i32>(4) row) >= 0
+        if defined then _def_module[id+1] = m+1
+        if exp <> NONE then do
+          if pools.kind(0,exp) <> 6 then return .splice_result('Invalid procedure exposure')
+          ref = pools.payload(0,exp); n = <at..u32>(12) ref
+          if n > 0 then do
+            key = (<at..binary>(16,n) ref) as .string; _export[id+1] = key
+            e = registry_key('p' || m || ':' || key); _cell_index[e] = id+1
+          end
+        end
+        id = <at..u32>(0) row
+      end
+      id = _expose_head[m+1]; n = 0
+      do while id <> NONE
+        n = n+1
+        if n > count then return .splice_result('Repeated procedure exposure')
+        tag = pools.kind(0,id); row = pools.payload(0,id)
+        if tag <> 5 & tag <> 6 then return .splice_result('Invalid exposed record')
+        if tag = 6 then do
+          pid = <at..u32>(4) row; length = <at..u32>(12) row
+          if length > 0 then do
+            key = (<at..binary>(16,length) row) as .string; _export[pid+1] = key
+            e = registry_key('p' || m || ':' || key); _cell_index[e] = pid+1
+          end
+        end
+        id = <at..u32>(0) row
+      end
+      chain = _svc.metadata_chain(pools,0,modules.headerfield(m,4))
+      if chain[0] > 0 then do
+        if chain[1] < 0 then return .splice_result('Invalid inline metadata chain')
+      end
+      do i = 1 to chain[0]
+        id = chain[i]; if pools.kind(0,id) <> 16 then iterate
+        row = pools.payload(0,id); blobid = <at..u32>(20) row
+        if pools.kind(0,blobid) <> 1 then iterate
+        raw = _svc.pool_value_bytes(pools,0,blobid)
+        if <blen>(raw) < 40 then iterate
+        if <at..u32>(4) raw <> _isa_digest | (<at..binary>(0,4) raw) <> ('RXI1' as .binary) then iterate
+        if <at..u16>(14) raw > 40 then iterate
+        key = _svc.pool_value_bytes(pools,0,<at..u32>(16) row) as .string
+        e = lookup_capsule_entry('p' || m || ':' || key); if e = 0 then iterate
+        pid = _cell_index[e]; if _def_module[pid] <> m+1 then iterate
+        /* A second current seal for this definition is ambiguous. */
+        if _seal_for[pid] <> 0 then do; _seal_for[pid] = -1; iterate; end
+        dec = _svc.decode_capsule(raw)
+        if dec.error() \== '' then iterate
+        if \valid_cell_capsule(dec) then iterate
+        e = registry_key('s' || pid)
+        call store_capsule(e,modules.namebytes(m) as .string,raw)
+        _reg_dec[e] = dec; <packed..int>(e) _reg_dec_state = 1
+        _seal_for[pid] = e; _cell_entries = _cell_entries + 1; _cell_keys[_cell_entries] = e
+      end
+    end
+    do id = 0 to count-1
+      selected = <packed..int>(id) providers
+      if selected < 0 | selected > count then return .splice_result('Provider outside selected pool')
+      if selected > 0 then do
+        if _def_module[selected] = 0 then return .splice_result('Provider has no selected procedure body')
+      end
+    end
+    if _cell_entries = 0 then return total
+    call bind_constants(pools,graph)
+    ticks = 0
+    do m = 0 to modules.count()-1
+      summary = splice_module(modules,pools,graph,m,160)
+      if summary.error() \== '' then return summary
+      do i = 1 to summary.proc_count(); call total.add_proc(summary.proc(i)); end
+      ticks = ticks + summary.gate_ticks()
+    end
+    if total.modified_procs() > 0 then do
+      /* Publish the new pool and module table together after revalidation.
+       * Unchanged bodies and records are shared byte values. */
+      dest = .llrxbin..pools()
+      sizes = .int[]; sizes[1] = _next_record
+      if \dest.reset(sizes) then return .splice_result(dest.error())
+      do id = 0 to _next_record-1
+        if _record_kind[id+1] > 0 then call dest.setrecord(0,id,_record_kind[id+1]-1,_record_data[id+1])
+        else call dest.setrecord(0,id,pools.kind(0,id),pools.payload(0,id))
+      end
+      if \dest.validate() then return .splice_result(dest.error())
+      destmods = .llrxbin..modules(); call destmods.reset(modules.count())
+      do m = 0 to modules.count()-1
+        if _changed[m+1] then body = _new_cells[m+1]
+        else body = modules.cellbytes(m)
+        if \destmods.define(m,modules.namebytes(m),modules.descriptionbytes(m),0,modules.headerfield(m,0),modules.headerfield(m,1),modules.headerfield(m,2),_expose_head[m+1],_meta_head[m+1],body) then return .splice_result(destmods.error())
+      end
+      if \destmods.rebind(dest,graph) then return .splice_result(destmods.error())
+      pools = dest; modules = destmods
+    end
+    call total.finish(ticks,'')
+    return total
+
+  /* A capsule's reserved result slot names the caller destination only at
+   * the producer's return assignments. Reject a seal that reads that slot
+   * as scratch or writes it with an unrelated operation. */
+  valid_return_slot: method = .int
+    arg expose dec = .llrxi1capsule..decoded_capsule
+    if dec.has_result() = 0 then return 1
+    slot = dec.temp_locals()-1
+    if slot < 0 then return 0
+    words = dec.cells(); w = 0
+    do while w < dec.cell_words()
+      op = <at..u32>(w*8) words; ar = <at..u32>(w*8+4) words
+      sig = <packed..int>(op*20+15) _opfacts
+      do j = 0 to ar-1
+        if ((sig <shr> (4*j)) <and> 15) = 2 & <packed..int>(w+j+1) words = slot then do
+          if j <> 0 | <at..u8>(op) _return_store = 0 then return 0
+        end
+      end
+      w = w+ar+1
+    end
+    return 1
+
+  /* Check the capsule-local references once. The six-duty call gate can
+   * subsequently use cached fixed-size facts without inspecting the body. */
+  valid_cell_capsule: method = .int
+    arg expose dec = .llrxi1capsule..decoded_capsule
+    if dec.ctx_mode() > 2 | dec.max_formal() > 8 | dec.has_result() > 1 then return 0
+    if \valid_return_slot(dec) then return 0
+    if (dec.flags() <and> 14) <> 0 then return 0
+    words = dec.cells(); w = 0
+    do while w < dec.cell_words()
+      op = <at..u32>(w*8) words; ar = <at..u32>(w*8+4) words
+      sig = <packed..int>(op*20+15) _opfacts
+      do j = 0 to ar-1
+        kind = (sig <shr> (4*j)) <and> 15; x = <packed..int>(w+j+1) words
+        select
+          when kind = 1 then do; if x < 0 | x > dec.insn_count() then return 0; end
+          when kind = 2 then do
+            bank = x <shr> 28; reg = x <and> 268435455
+            if bank < 0 | bank > 1 then return 0
+            if bank = 0 & reg >= dec.temp_locals() then return 0
+            if bank = 1 then do
+              if reg > dec.max_formal() then return 0
+              if reg = 0 & (dec.flags() <and> 1) = 0 then return 0
+            end
+          end
+          when kind = 3 | kind = 5 | kind >= 7 then do
+            select kind
+              when 3 then expected = 4
+              when 5 then expected = 3
+              when 7 then expected = 0
+              when 8 then expected = 2
+              when 9 then expected = 1
+              otherwise expected = kind
+            end
+            if dec.const_kind(x) <> expected then return 0
+          end
+          otherwise nop
+        end
+      end
+      w = w+ar+1
+    end
+    return 1
+
+  /* The selected provider still owns the literals used to produce its seal.
+   * Index only requested values. A missing value or graph spelling retains
+   * the CALL, without adding a speculative pool or graph identity. */
+  bind_constants: method = .void
+    arg expose pools = .llrxbin..pools, expose graph = .llrxbin..graph
+    i = .int; j = .int; kind = .int; e = .int; id = .int; dec = .llrxi1capsule..decoded_capsule
+    wanted = .binary; size = 13; assembler bresize wanted,size
+    do i = 1 to _cell_entries
+      e = _cell_keys[i]; dec = _reg_dec[e]
+      do j = 0 to dec.const_count()-1
+        kind = dec.const_kind(j)
+        if kind = 4 then iterate
+        if kind < 0 | kind > 12 then iterate
+        <at..u8>(kind) wanted = 1
+        id = registry_key('v' || kind || ':' || bin2x(dec.const_bytes(j))); _cell_index[id] = 0
+      end
+    end
+    do id = 0 to pools.records(0)-1
+      kind = pools.kind(0,id); if kind > 3 then iterate
+      if <at..u8>(kind) wanted = 0 then iterate
+      e = lookup_capsule_entry('v' || kind || ':' || bin2x(_svc.pool_value_bytes(pools,0,id)))
+      if e > 0 then _cell_index[e] = id+1
+    end
+    do kind = 10 to 12
+      if <at..u8>(kind) wanted = 0 then iterate
+      section = kind-9; if kind = 12 then section = 8
+      do id = 0 to graph.count(section)-1
+        raw = _svc.graph_operand_bytes(graph,kind,id)
+        e = lookup_capsule_entry('v' || kind || ':' || bin2x(raw))
+        if e > 0 then _cell_index[e] = id+1
+      end
+    end
+    do i = 1 to _cell_entries
+      e = _cell_keys[i]; dec = _reg_dec[e]; size = dec.const_count()*8
+      map = .binary; assembler bresize map,size
+      do j = 0 to dec.const_count()-1
+        kind = dec.const_kind(j)
+        if kind = 4 then iterate
+        slot = lookup_capsule_entry('v' || kind || ':' || bin2x(dec.const_bytes(j)))
+        if slot = 0 then do; <packed..int>(e) _reg_dec_state = -1; leave; end
+        id = _cell_index[slot]-1
+        if id < 0 then do; <packed..int>(e) _reg_dec_state = -1; leave; end
+        <packed..int>(j) map = id
+      end
+      _bound_constants[e] = map
+    end
+    return
+
   /** Batch-splice registered RXI1 capsules into an RXBIN008 caller module, run the 4-step
    * O(|F'|) linear post-inline cleanup & local register compaction on modified procedures
    * (with strictly 0 splice ticks and 0 cleanup ticks on unmodified procedures!), and emit
@@ -2720,9 +3380,29 @@ service: class
    */
   splice_rxbin: method = .splice_result
     arg image = .binary, max_growth = 160
-    constant RXBIN_NONE = 4294967295
     decoded_image = .llrxbin..image(); module_table = .llrxbin..modules
     pools = .llrxbin..pools; graph = .llrxbin..graph
+    if \decoded_image.decode(image) then do
+      /* Preserve the public distinction between short files, bad magic and
+       * unsupported layouts when the codec rejects the outer header. */
+      if decoded_image.error() == 'Invalid RXBIN 008 header' then do
+        if <blen>(image) < 304 then return .splice_result('LL_RXI1_SPLICE: truncated RXBIN008 header')
+        if (<at..binary>(0,8) image) <> ('cReXx008' as .binary) then return .splice_result('LL_RXI1_SPLICE: invalid RXBIN008 magic')
+        return .splice_result('LL_RXI1_SPLICE: unsupported RXBIN008 container layout')
+      end
+      return .splice_result('LL_RXI1_SPLICE:' decoded_image.error())
+    end
+    module_table = decoded_image.moduledata()
+    if module_table.count() <> 1 then return .splice_result('LL_RXI1_SPLICE: single-module RXBIN008 required')
+    pools = decoded_image.pooldata()
+    graph = decoded_image.graphdata()
+    return splice_module(module_table,pools,graph,0,max_growth)
+
+  /* Both the standalone RXAS witness and linked-cell emitter consume this
+   * one site gate, expansion and four-pass cleanup implementation. */
+  splice_module: method = .splice_result
+    arg expose module_table = .llrxbin..modules, expose pools = .llrxbin..pools, expose graph = .llrxbin..graph, module = .int, max_growth = .int
+    constant RXBIN_NONE = 4294967295
     mod_name = .string; pool_idx = .int; globals = .int; inst_words = .int
     rec_id = .int; rec_kind = .int; record = .binary
     c_count = .int; c_kind_buf = .binary; c_off_buf = .binary; c_len_buf = .binary
@@ -2767,26 +3447,50 @@ service: class
     emitted_any_lbls = .int; proc_has_lbl = .int; lbl_pfx = .string
     res = .splice_result; ps_stat = .proc_splice_stats
 
+    id = .int; pins = .binary; n = .int; dead_pc = .binary; aliases = .binary; zero = .int
+    pc_map = .binary; frame_sizes = .binary; frame_delta = .binary
+    by_start = .binary; linked_cells = .binary; linked_words = .int
+    source_words = .binary; pc = .int; linked_base = .int; shift = .int
     nl = d2c(10)
-    if \decoded_image.decode(image) then do
-      /* Preserve the public distinction between short files, bad magic and
-       * unsupported layouts when the codec rejects the outer header. */
-      if decoded_image.error() == 'Invalid RXBIN 008 header' then do
-        if <blen>(image) < 304 then return .splice_result('LL_RXI1_SPLICE: truncated RXBIN008 header')
-        if (<at..binary>(0,8) image) <> ('cReXx008' as .binary) then return .splice_result('LL_RXI1_SPLICE: invalid RXBIN008 magic')
-        return .splice_result('LL_RXI1_SPLICE: unsupported RXBIN008 container layout')
-      end
-      return .splice_result('LL_RXI1_SPLICE:' decoded_image.error())
-    end
-    module_table = decoded_image.moduledata()
-    if module_table.count() <> 1 then return .splice_result('LL_RXI1_SPLICE: single-module RXBIN008 required')
-    pools = decoded_image.pooldata()
-    graph = decoded_image.graphdata()
-    mod_name = module_table.namebytes(0) as .string
-    inst_words = module_table.wordcount(0)
-    pool_idx = module_table.poolindex(0)
-    globals = module_table.headerfield(0,1)
+    mod_name = module_table.namebytes(module) as .string
+    inst_words = module_table.wordcount(module)
+    pool_idx = module_table.poolindex(module)
+    globals = module_table.headerfield(module,1)
     c_count = pools.records(pool_idx)
+    if _cell_mode then do
+      source_words = module_table.cellbytes(module)
+      id = module_table.headerfield(module,2); local_count = 0
+      n = (inst_words + 1) * 8; assembler bresize by_start,n
+      extent = inst_words+1; assembler bresize dead_pc,extent; assembler bresize aliases,extent
+      assembler bresize pc_map,n; assembler bresize frame_sizes,n; assembler bresize frame_delta,n
+      do while id <> RXBIN_NONE
+        record = pools.payload(0,id); sw = <at..i64>(8) record
+        if <at..i32>(4) record >= 0 then do
+          if sw < 0 | sw > inst_words then return .splice_result('Procedure starts outside module')
+          if sw < inst_words then do
+            if <packed..int>(sw) by_start <> 0 then <at..u8>(sw) aliases = 1
+            <packed..int>(sw) by_start = id + 1
+          end
+        end
+        id = <at..u32>(0) record
+      end
+      do sw = 0 to inst_words - 1
+        id = <packed..int>(sw) by_start
+        if id > 0 then do
+          call buf_ensure_cap local_order,(local_count+1)*8
+          <packed..int>(local_count) local_order = id - 1
+          local_count = local_count + 1
+        end
+      end
+      pins = pinned_callers(pools,module_table,module,by_start,source_words)
+      do i = 0 to inst_words; <packed..int>(i) pc_map = i; end
+      if local_count > 0 then do
+        id = <packed..int>(0) local_order; record = pools.payload(0,id)
+        linked_words = <at..i64>(8) record
+        if linked_words > 0 then linked_cells = <at..binary>(0,linked_words*8) source_words
+      end
+    end
+    else do
     call buf_ensure_cap c_kind_buf, (c_count + 16) * 8
     call buf_ensure_cap c_off_buf, (c_count + 16) * 8
     call buf_ensure_cap c_len_buf, (c_count + 16) * 8
@@ -2957,9 +3661,6 @@ service: class
       end
     end
 
-    cells = _svc.analysis_cells(module_table,0)
-    gate_ticks = 0
-
     /* Sort local procedures by start word in O(P log P) to establish [sw, ew) spans. */
     call buf_ensure_cap start_arr, (c_count + 4) * 8
     call buf_ensure_cap end_arr, (c_count + 4) * 8
@@ -2984,10 +3685,14 @@ service: class
       <packed..int>(p_idx) end_arr = nxt_start
     end
 
+    end /* standalone projection */
+    cells = _svc.analysis_cells(module_table,module)
+    gate_ticks = 0
     res = .splice_result('')
     call res.init_module(mod_name)
 
     /* Begin assembling RXAS 1.0 module text. */
+    if \_cell_mode then do
     rxas_len = 0
     if mod_hdr_len > 0 then do
       assembler bresize mod_hdr_buf,mod_hdr_len
@@ -2999,16 +3704,27 @@ service: class
     end
     rxas_len = buf_append_str(rxas_out, rxas_len, nl)
 
+    end
     /* Process each local procedure: O(|F|) gate -> bypass OR (1-pass splice + 4-step cleanup). */
     emitted_any_lbls = 0
     do k = 0 to local_count - 1
       p_idx = <packed..int>(k) local_order
-      p_locals = <packed..int>(p_idx) proc_locals
-      p_exp = <packed..int>(p_idx) proc_exps
-      p_name = proc_names[p_idx + 1]
-      exp_name = proc_exports[p_idx + 1]
-      sw = <packed..int>(p_idx) start_arr
-      ew = <packed..int>(p_idx) end_arr
+      if _cell_mode then do
+        record = pools.payload(0,p_idx)
+        p_locals = <at..i32>(4) record; sw = <at..i64>(8) record; ew = inst_words
+        p_name = _symbol[p_idx+1]; exp_name = _export[p_idx+1]
+        if k+1 < local_count then do
+          record = pools.payload(0,<packed..int>(k+1) local_order); ew = <at..i64>(8) record
+        end
+      end
+      else do
+        p_locals = <packed..int>(p_idx) proc_locals
+        p_exp = <packed..int>(p_idx) proc_exps
+        p_name = proc_names[p_idx + 1]
+        exp_name = proc_exports[p_idx + 1]
+        sw = <packed..int>(p_idx) start_arr
+        ew = <packed..int>(p_idx) end_arr
+      end
       wspan = ew - sw
 
       call buf_ensure_cap word_to_insn, (wspan + 4) * 8
@@ -3031,6 +3747,10 @@ service: class
         w = w + ar + 1
       end
       if raw_insns > 0 then <packed..int>(0) is_leader = 1
+      if _cell_mode then do i = 0 to raw_insns-1
+        w = <packed..int>(i) insn_words
+        if <at..u8>(w) _case_word <> 0 then <packed..int>(i) is_leader = 1
+      end
 
       /* Pass G1 (O(|F|)): Check caller DUTY-REFLECT, DUTY-NUMERIC invariant, and block leaders. */
       caller_reflect = 0; entry_can_scan = 1; entry_is_def18 = 0; other_ctx_w = 0
@@ -3077,8 +3797,14 @@ service: class
           end
           else if otype = 3 then do
             if tok >= 0 & tok < c_count then do
-              c_sym = proc_exports[tok + 1]
-              if c_sym == '' then c_sym = proc_names[tok + 1]
+              if _cell_mode then do
+                c_sym = _export[tok+1]
+                if c_sym == '' then c_sym = _symbol[tok+1]
+              end
+              else do
+                c_sym = proc_exports[tok + 1]
+                if c_sym == '' then c_sym = proc_names[tok + 1]
+              end
               if c_sym == 'rxfnsb.value' | c_sym == 'rxfnsb.symbol' | c_sym == 'rxfnsb.sourceinfo' then caller_reflect = 1
             end
           end
@@ -3094,6 +3820,9 @@ service: class
       sp_ticks = 0; cl_ticks = 0
       st_demoted = 0; st_folded = 0; st_forwarded = 0; st_dead = 0; st_borrow = 0
 
+      if _cell_mode then do
+        if <at..u8>(sw) pins <> 0 | <at..u8>(sw) aliases <> 0 then caller_reflect = 1
+      end
       if caller_reflect = 0 & _reg_count > 0 & raw_insns > 0 then do
         call buf_ensure_cap site_cap_idx, (raw_insns + 4) * 8
         call buf_ensure_cap site_flags_buf, (raw_insns + 4) * 8
@@ -3167,8 +3896,16 @@ service: class
               if callee_pid = p_idx then rej_duty = rej_duty + 1
               else do
                 e_idx = 0
-                if proc_exports[callee_pid + 1] \== '' then do
-                  e_idx = lookup_capsule_entry(proc_exports[callee_pid + 1])
+                if _cell_mode then do
+                  provider = <packed..int>(callee_pid) _definitions
+                  if provider > 0 then do
+                    if _def_module[provider] <> module+1 then e_idx = _seal_for[provider]
+                  end
+                  if e_idx = 0 then rej_seal = rej_seal + 1
+                end
+                else do
+                  if proc_exports[callee_pid + 1] \== '' then do
+                    e_idx = lookup_capsule_entry(proc_exports[callee_pid + 1])
                 end
                 if e_idx = 0 & (<packed..int>(callee_pid) proc_locals) >= 0 & mod_name \== '' then do
                   e_idx = lookup_capsule_entry(mod_name || '#' || proc_names[callee_pid + 1])
@@ -3177,6 +3914,7 @@ service: class
                   e_idx = lookup_capsule_entry(proc_names[callee_pid + 1])
                 end
 
+                end
                 if e_idx > 0 then do
                   /* O(1) header magic & ISA digest seal check directly on raw capsule bytes! */
                   raw_cap = _reg_blobs[e_idx]
@@ -3187,7 +3925,7 @@ service: class
                     dec_st = <packed..int>(e_idx) _reg_dec_state
                     if dec_st = 0 then do
                       dec = _svc.decode_capsule(raw_cap)
-                      if dec.error() == '' then do
+                      if dec.error() == '' & valid_return_slot(dec) then do
                         _reg_dec[e_idx] = dec
                         <packed..int>(e_idx) _reg_dec_state = 1
                         dec_st = 1
@@ -3201,7 +3939,7 @@ service: class
                     else do
                       dec = _reg_dec[e_idx]
                       is_cross = (_reg_mods[e_idx] \== mod_name | _reg_mods[e_idx] == '')
-                      if is_cross & (dec.flags() <and> 14) <> 0 then rej_duty = rej_duty + 1
+                      if (_cell_mode | is_cross) & (dec.flags() <and> 14) <> 0 then rej_duty = rej_duty + 1
                       else if act_arity < dec.max_formal() then rej_duty = rej_duty + 1
                       else do
                         /* Check DUTY-NUMERIC compatibility & bracket mode! */
@@ -3307,6 +4045,14 @@ service: class
         ps_stat = .proc_splice_stats(p_name, exp_name, raw_insns, raw_insns, p_locals, p_locals, sites_seen, 0, rej_seal, rej_duty, rej_budg, 0, 0, 0, 0, 0, 0, 0)
         call res.add_proc(ps_stat)
 
+        if _cell_mode then do
+          shift = linked_words - sw
+          do i = sw to ew - 1
+            <packed..int>(i) pc_map = i + shift
+          end
+          linked_words = buf_append_bytes(linked_cells,linked_words*8,<at..binary>(sw*8,(ew-sw)*8) source_words) <idiv> 8
+          iterate
+        end
         /* Render unmodified procedure directly from original cells! */
         call buf_ensure_cap has_lbl, (raw_insns + 4) * 8
         do i = 0 to raw_insns
@@ -3410,7 +4156,7 @@ service: class
               else if tok >= p_locals then tok = (2 <shl> 28) <or> (tok - p_locals)
               <at..i64>((s_wpos + j + 1) * 8) s_cells = tok
             end
-            else if otype >= 10 & otype <= 12 then do
+            else if \_cell_mode & otype >= 10 & otype <= 12 then do
               cb = _svc.graph_operand_bytes(graph, otype, tok)
               tok = intern_const(0, cb, c_count, c_kind_buf, c_off_buf, c_len_buf, c_data, c_data_len, ch_cap, ch_used, ch_slots)
               <at..i64>((s_wpos + j + 1) * 8) s_cells = tok
@@ -3443,6 +4189,7 @@ service: class
 
           site_tbase = cur_locals
           cur_locals = cur_locals + dec.temp_locals()
+          if has_dst & dec.has_result() then cur_locals = cur_locals - 1
           site_a0 = -1
           if (dec.flags() <and> 1) <> 0 then do
             site_a0 = cur_locals; cur_locals = cur_locals + 1
@@ -3453,19 +4200,30 @@ service: class
           /* Remap capsule constants into caller constant/import table in O(1) per constant. */
           cap_ccnt = dec.const_count()
           call buf_ensure_cap cap_cmap, (cap_ccnt + 4) * 8
-          do cc_i = 0 to cap_ccnt - 1
-            ck = dec.const_kind(cc_i)
-            cb = dec.const_bytes(cc_i)
-            if ck = 4 then do
-              <packed..int>(cc_i) cap_cmap = intern_proc(cb as .string, c_count, c_kind_buf, c_off_buf, c_len_buf, proc_locals, proc_names, proc_exports, imp_list, imp_count, ph_cap, ph_used, ph_slots)
-            end
-            else do
-              <packed..int>(cc_i) cap_cmap = intern_const(ck, cb, c_count, c_kind_buf, c_off_buf, c_len_buf, c_data, c_data_len, ch_cap, ch_used, ch_slots)
+          if _cell_mode then do
+            cap_cmap = _bound_constants[e_idx]
+            do cc_i = 0 to cap_ccnt-1
+              if dec.const_kind(cc_i) = 4 then do
+                cb = dec.const_bytes(cc_i)
+                <packed..int>(cc_i) cap_cmap = caller_import(module,cb as .string)
+              end
             end
           end
+          else do
+            do cc_i = 0 to cap_ccnt - 1
+              ck = dec.const_kind(cc_i)
+              cb = dec.const_bytes(cc_i)
+              if ck = 4 then do
+                <packed..int>(cc_i) cap_cmap = intern_proc(cb as .string, c_count, c_kind_buf, c_off_buf, c_len_buf, proc_locals, proc_names, proc_exports, imp_list, imp_count, ph_cap, ph_used, ph_slots)
+              end
+              else do
+                <packed..int>(cc_i) cap_cmap = intern_const(ck, cb, c_count, c_kind_buf, c_off_buf, c_len_buf, c_data, c_data_len, ch_cap, ch_used, ch_slots)
+              end
+            end
 
-          /* Optional 0-arg `CALL R, P` pre-clear when callee may signal! */
-          if ((cap_flag_bits <shr> 3) <and> 1) <> 0 & has_dst & (dec.flags() <and> 16) <> 0 then do
+          end
+          /* Zero-argument CALL clears its captured destination before dispatch. */
+          if ((cap_flag_bits <shr> 3) <and> 1) <> 0 & has_dst then do
             call buf_ensure_cap s_iwords, (s_insns + 8) * 8
             call buf_ensure_cap s_cells, (s_wpos + 8) * 8
             <packed..int>(s_insns) s_iwords = s_wpos
@@ -3536,7 +4294,11 @@ service: class
               if otype = 2 then do
                 part = tok <shr> 28
                 ord = tok <and> 268435455
-                if part = 0 then mapped_tok = site_tbase + ord
+                /* The reserved last temp is written only by normalized RET.
+                 * Use the actual result at each return, retaining full COPY,
+                 * typed literal LOAD and bare RET behavior on individual exits. */
+                if part = 0 & has_dst & dec.has_result() & ord = dec.temp_locals() - 1 then mapped_tok = dst_tok
+                else if part = 0 then mapped_tok = site_tbase + ord
                 else if part = 1 then do
                   if ord = 0 then mapped_tok = site_a0
                   else mapped_tok = <packed..int>(i * 8 + ord - 1) site_actuals
@@ -3596,17 +4358,6 @@ service: class
             end
           end
 
-          /* Exit seam result copy `copy rDst, rRetTmp` when has_result == 1 and call has destination! */
-          if has_dst & dec.has_result() then do
-            call buf_ensure_cap s_iwords, (s_insns + 8) * 8
-            call buf_ensure_cap s_cells, (s_wpos + 8) * 8
-            <packed..int>(s_insns) s_iwords = s_wpos
-            <at..u32>(s_wpos * 8) s_cells = 5
-            <at..u32>(s_wpos * 8 + 4) s_cells = 2
-            <at..i64>((s_wpos + 1) * 8) s_cells = dst_tok
-            <at..i64>((s_wpos + 2) * 8) s_cells = site_tbase + dec.temp_locals() - 1
-            s_wpos = s_wpos + 3; s_insns = s_insns + 1
-          end
         end
       end
       <packed..int>(raw_insns) orig_to_sp = s_insns
@@ -3633,11 +4384,69 @@ service: class
       /* =======================================================================
        * 4-STEP O(|F'|) LINEAR POST-INLINE CLEANUP & REGISTER COMPACTION!
        * ======================================================================= */
+      if _cell_mode then do
+        _edge_count = 0
+        do i = 0 to raw_insns-1
+          w = <packed..int>(i) insn_words; op = <at..u32>(w*8) cells
+          if <at..u8>(op) _table_op = 0 then iterate
+          ar = <at..u32>(w*8+4) cells; id = <packed..int>(w+ar) cells
+          fields = _table_fields[id+1]; record = pools.payload(0,id)
+          n = <blen>(fields); edges = .binary; assembler bresize edges,n
+          do j = 0 to n <idiv> 8-1
+            off = <packed..int>(j) fields; tok = <at..u32>(off) record
+            ci = <packed..int>(tok-sw) word_to_insn; <packed..int>(j) edges = <packed..int>(ci) orig_to_sp
+          end
+          _case_edges[(<packed..int>(i) orig_to_sp)+1] = edges; _edge_count = _edge_count+1
+        end
+        zero = 0; assembler bresize _observed,zero
+        obs = _observed_head[p_idx+1]
+        if obs > 0 then do
+          n = p_locals; assembler bresize _observed,n
+          do while obs > 0
+            tok = _observed_reg[obs]
+            if tok >= 0 & tok < p_locals then <at..u8>(tok) _observed = 1
+            obs = _observed_next[obs]
+          end
+        end
+      end
+
       final_locals = cleanup_and_compact(s_cells, s_insns, reference s_iwords, p_locals, cur_locals, globals, out_cells, out_iwords, out_insns, cl_ticks, st_demoted, st_folded, st_forwarded, st_dead, st_borrow)
 
       ps_stat = .proc_splice_stats(p_name, exp_name, raw_insns, out_insns, p_locals, final_locals, sites_seen, acc_sites, rej_seal, rej_duty, rej_budg, sp_ticks, cl_ticks, st_demoted, st_folded, st_forwarded, st_dead, st_borrow)
       call res.add_proc(ps_stat)
 
+      if _cell_mode then do
+        /* Boundary composition: original word -> emitted instruction -> final word. */
+        linked_base = linked_words; size = <blen>(out_cells) <idiv> 8
+        call buf_ensure_cap out_iwords,(out_insns+1)*8
+        <packed..int>(out_insns) out_iwords = size
+        do i = 0 to raw_insns - 1
+          w = <packed..int>(i) insn_words; pc = <packed..int>(i) orig_to_sp
+          if pc < s_insns then <at..u8>(w) dead_pc = <at..u8>(pc) _unreachable
+          if s_insns > 0 then pc = <packed..int>(pc) _cleanup_map
+          <packed..int>(w) pc_map = linked_base + (<packed..int>(pc) out_iwords)
+          <packed..int>(w) frame_sizes = p_locals
+          <packed..int>(w) frame_delta = final_locals-p_locals
+        end
+        do i = 0 to out_insns - 1
+          w = <packed..int>(i) out_iwords; op = <at..u32>(w*8) out_cells
+          ar = <at..u32>(w*8+4) out_cells; spack = <packed..int>(op*20+15) _opfacts
+          <packed..int>(w) out_cells = op
+          do j = 0 to ar-1
+            otype = (spack <shr> (4*j)) <and> 15; tok = <packed..int>(w+j+1) out_cells
+            if otype = 1 then <packed..int>(w+j+1) out_cells = linked_base + (<packed..int>(tok) out_iwords)
+            else if otype = 2 then do
+              part = tok <shr> 28; ord = tok <and> 268435455
+              if part = 1 then <packed..int>(w+j+1) out_cells = final_locals+globals+ord
+              if part = 2 then <packed..int>(w+j+1) out_cells = final_locals+ord
+            end
+          end
+        end
+        record = pools.payload(0,p_idx); <at..i32>(4) record = final_locals
+        call edit_record(p_idx,4,record)
+        linked_words = buf_append_bytes(linked_cells,linked_words*8,out_cells) <idiv> 8
+        iterate
+      end
       /* Render spliced + cleaned + register-compacted procedure into RXAS 1.0 text! */
       call buf_ensure_cap has_lbl, (out_insns + 4) * 8
       do i = 0 to out_insns
@@ -3691,6 +4500,16 @@ service: class
       rxas_len = buf_append_str(rxas_out, rxas_len, nl)
     end
 
+    if _cell_mode then do
+      if res.modified_procs() > 0 then do
+        <packed..int>(inst_words) pc_map = linked_words
+        n = linked_words*8; assembler bresize linked_cells,n
+        if \relocate_module(module,pools,module_table,source_words,linked_cells,pc_map,frame_sizes,frame_delta,dead_pc,res,local_order,local_count) then return .splice_result(_last_error)
+        _new_cells[module+1] = linked_cells; _changed[module+1] = 1
+      end
+      call res.finish(gate_ticks,'')
+      return res
+    end
     /* Emit imported procedure declarations (original + newly referenced cross-module callees). */
     do k = 0 to imp_count - 1
       p_idx = <packed..int>(k) imp_list

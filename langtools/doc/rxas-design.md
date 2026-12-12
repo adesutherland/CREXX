@@ -9,6 +9,7 @@ capsule registry gating, single-pass batch call-site splicing and four-step
 linear post-inline cleanup. `llrxbin` reads and writes multi-module RXBIN 008 images,
 including compressed sections, typed pool references and semantic graph indexes.
 `llrxgraph` builds those facts and binds instructions and task targets to them.
+`llrxlink` selects modules and links them into a single shared-pool image.
 A compiler, assembler, linker, code generator or
 another tooling program can use it independently of the research Classic compiler.
 
@@ -21,10 +22,9 @@ interpreter, source-language feature or assembler replacement.
 The separate frozen research reference under
 `research/level-l/toolchain/langtools/doc/rxas-design.md` (when `research/` is
 present) retains typed-target analysis, SSA cleanup, text assembly, prepared
-`LP1` inlining and structural advisories. These are outside the production
-package; the historical `CREXX_BUILD_TARGET_IO=ON` selection reports that the
-integration is unavailable. Use ordinary `rxas`, `rxlink` and `rxvm` for the
-production assembly pipeline.
+`LP1` inlining and structural advisories. The production link job and
+`llrxlink` command require no research targets. The build uses ordinary
+`rxas`, `rxlink` and `rxvm` for its assembly pipeline.
 
 ## Build, import and link
 
@@ -288,6 +288,51 @@ kind 2 is SET, and zero is outside this strict, no-growth family. Operand
 selectors are one-based. Root attribute-count and register-index integer
 dependencies remain separate from the selected child's component/flag access.
 
+## Linking RXBIN images
+
+Import `llrxlink` from `rxfnsl-rxas.rxbin` with `library.rxbin`. Create a
+fresh `.llrxlink..job()` per output. Add each file with `input(path, bytes)`.
+The path identifies the original file for selectors and diagnostics. The
+bytes can hold several complete containers. Use `root(selector)`,
+`include(selector)` and `omit(selector)` as needed. Each operation returns
+1 on success. A failed input or link leaves the outputs empty and `error()`
+reports the first failure. A link closes the job.
+
+```rexx
+options levelb
+import rxfnsb
+import llrxlink
+
+main: procedure = .int
+  job = .llrxlink..job()
+  ok = job.input('main.rxbin',readbinary('main.rxbin'))
+  if ok then ok = job.input('lib.rxbin',readbinary('lib.rxbin'))
+  if ok then ok = job.link()
+  if \ok then do
+    say job.error()
+    return 1
+  end
+  image = job.image()
+  if writebinary('app.rxbin',image) <> <blen>(image) then return 1
+  return 0
+```
+
+`link(strip_source, preserve_inline, enable_inline)` defaults to `(0,0,1)`.
+Use `(0,1,1)` for a reusable library or `(0,0,0)` for an ordinary-call
+comparison. `image()` returns one RXBIN 008 container. `map_text()` lists
+the selected members, unresolved names and providers. `providers_text()`
+projects external archive requirements. Mandatory core declarations in
+`llrxascatalog` come from the build's `rxparse` and `rxinvoke` tables.
+
+Selection and validation follow the [linker contract](../../docs/ai-context/RXLINK_LINKER.md).
+Each source pool has a distinct relocation range. The job interns leaves by
+kind and exact payload, then binds graph operands from their original graphs.
+After a splice or removal of consumed seals it rebuilds the final graph and
+RXTB task bindings. `accepted_sites()`, `modified_callers()` and
+`unmodified_cleanup_ticks()` describe the edit. `work()` counts structural
+visits through decoding, selection, relocation, graph binding and splicing.
+Compression and final serialization are outside that counter.
+
 ## Cross-module RXI1 inline capsules and batch splicing
 
 In-module procedural call expansion belongs to
@@ -339,7 +384,8 @@ diagnostic under `LL_RXI1_IMPORT` and `LL_RXI1_SPLICE`, respectively.
 single-module `RXBIN008` image in `O(I)` time, demotes eligible balanced
 read-only scalar `attrlink` spans to typed `attrget{i,f,s}` loads, expands
 implicit-register forms (`inc0`..`dec2`) to explicit register operands, strips
-dead numeric prologues, normalizes returns to a single staged exit seam, and
+dead numeric prologues, normalizes returns to per-exit assignments followed
+by a shared continuation, and
 seals eligible procedures of at most `max_insns` normalized instructions
 (**default `40` inclusive**) into a compact binary `RXI1` capsule. The 36-byte
 little-endian `RXI1` header carries `'RXI1'` magic, the 32-bit `isa_digest` of
@@ -347,9 +393,21 @@ the build's `llrxascatalog` fingerprint, arity, `max_formal`, `has_result`,
 `ctx_mode`, `temp_locals`, `insn_count`, flags and bitmasks for numeric writes,
 signal policy protection, formal mutations and local `refexpire` obligations.
 
-`sp.splice_rxbin(image, max_growth = 160)` indexes registered capsules in an
-`O(1)` hash table, verifies `'RXI1'` magic and `isa_digest` directly on the
-36-byte capsule header, and evaluates structural, module-scope and six-duty
+The link job calls `sp.splice_cells(pools, modules, graph, providers)` on
+decoded modules with one shared pool. The provider vector uses packed native
+integers indexed by imported procedure ID. Zero means unresolved. Otherwise
+the value is the selected definition ID plus one. The method stages cell,
+frame, jump-table and metadata changes together, validates the result, and
+replaces the exposed objects on success. The caller must rebind the graph
+after edits. Capsule constants are stored in the seal's own namespace.
+Preserving a seal relocates the metadata's symbol and binary references.
+Expansion resolves the local tokens against the new caller. No text
+disassembly or reassembly is involved.
+
+The standalone `sp.splice_rxbin(image, max_growth = 160)` finds registered
+capsules by name in a hash table. Both paths verify `'RXI1'` magic and
+`isa_digest` directly on the 36-byte capsule header, validate the reserved
+return slot once per decoded seal and evaluate structural, module-scope and six-duty
 compatibility across every direct call site (`call`, `call1..call4` and
 constant-loaded counted `call`) in one linear pass. To prevent medium setup
 calls at the top of a procedure from exhausting the growth budget and starving
@@ -370,8 +428,9 @@ in one pass and execute the four linear/bitset post-inline cleanup steps:
 1. Read-only scalar `attrlink -> attrget{i,f,s}` demotion, constant `brflags`
    and integer-guard branch folding, bounded jump threading, forward CFG
    reachability pruning and fallthrough `br` elision.
-2. Chained single-use and multi-arm staged-return copy forwarding plus backward
-   dead-`null` and dead-write elimination.
+2. Clobber-checked copy forwarding and backward elimination of dead `null`
+   and other dead writes using component and flag liveness. Retained counted
+   and fixed-argument calls can read the old result components.
 3. Single-block local borrow-ref elision (`refmake + reflink + unlink + refexpire -> link + unlink`).
 4. Loop-cluster-extended `O(|F'| + R_temp)` bucket linear-scan local register
    compaction keeping original caller locals pinned and `.locals` bounded by
@@ -410,10 +469,17 @@ in one pass and execute the four linear/bitset post-inline cleanup steps:
    potentially signalling callees with local reference creation.
 5. **DUTY-ALIAS**: Binds borrowed formals `a1..aN` directly to caller actuals
    (preserving `arg expose` and recording direct/attribute mutations in
-   `formal_write_mask`), stages return values through `rRetTmp` so aliased
-   `call1 r0,f(),r0` sites remain sound, preserves zero-argument `CALL`
-   destination pre-clear when a signal may precede result assignment, and
-   enforces **zero active Tier-1 links** (`link`, `attrlink`, `linkarg`,
+   `formal_write_mask`). An aliased destination such as `call1 r0,f(),r0`
+   must preserve actual reads before the result write. A register return
+   transfers the value, a literal updates its component, and a void return
+   writes no result. At each normalised return the splicer maps the reserved
+   result slot to the caller's destination. This keeps a whole-register
+   `COPY` or typed `LOAD` on the exit that performs it. A shared exit copy
+   would overwrite untouched components. Two-operand `CALL` clears the
+   destination before entry.
+   That clear can remain observable on a void return, through an untouched
+   component, or when a signal precedes a result write. The producer requires
+   **zero active Tier-1 links** (`link`, `attrlink`, `linkarg`,
    `reflink`) across any catchable instruction (`(executioncontinuations(op) & 14) != 0`).
 6. **DUTY-MODULE-SCOPE**: Rejects cross-module expansion when the capsule uses
    module globals, belongs to a module with an initializer, or calls a
@@ -430,6 +496,11 @@ handwritten RXAS splice witnesses, the default `max_insns = 40` boundary (`39`
 and `40` admitted, `39` rejected at explicit `28`, `41` rejected at default
 `40`), two-tier `max_growth = 160` small-leaf-first budget admission, zero-tick
 unmodified-caller bypass and `O(1)` tampered-digest seal rejection.
+[`ts_llrxlink`](../tests/library/ts_llrxlink.crexx) checks the public link
+job, projection failures, shared leaves, task binding, two-hop splicing
+and structural work growth. The [CLI parity suite](../rxlink/tests/check_llrxlink_parity.py)
+compares native and Rexx links and runs off/on witnesses on the available
+VMs, including three packed jump-table layouts and relocated TRACE operands.
 The native `tests/test_rxop_metadata.c` remains the owner of metadata alignment,
 component and signal checks. The maintained native flow fixtures, including
 `storage_identity_flow.rxas`, `signal_contract_runtime.rxas`,

@@ -16,5 +16,6 @@ static FILE *forbidden_tmpfile(void) {
 int main(int argc, char **argv) {
     /* Keep the denial control live even after the generator stops using it. */
     if (forbidden_tmpfile() != NULL || errno != EACCES) return 2;
+    if (!rxvm_parse_cursor_binding_count || !rxvm_invoke_binding_count) return 2;
     return catalog_generator_main(argc, argv);
 }

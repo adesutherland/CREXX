@@ -364,12 +364,75 @@ raw_graph_checks: procedure = .int
   indexes = view.indexes()
   return failures + check(<blen>(indexes) = 0 & \view.put_field(1,0,1,0),'read-only facts cannot publish missing indexes')
 
+/* Hand-built linked cells. The provider's STRLEN body remains callable.
+ * The caller begins as CALL1 r1,provider(),r0; RET r1. Only a selected
+ * cross-module definition with a current binary seal may replace CALL1. */
+cell_gate_checks: procedure = .int
+  arg expose cat = .llrxascatalog..catalog, image = .binary, provider = .int, seal = .int
+  constant NONE = 4294967295
+  source = .llrxbin..image()
+  if \source.decode(image) then return check(0,source.error())
+  original = source.pooldata(); inputmods = source.moduledata(); graph = source.graphdata()
+  count = original.records(0); main = count
+  pools = .llrxbin..pools(); sizes = .int[]; sizes[1] = count+1
+  if \pools.reset(sizes) then return check(0,pools.error())
+  do id = 0 to count-1
+    call pools.setrecord(0,id,original.kind(0,id),original.payload(0,id))
+  end
+  row = .binary; size = 28; assembler bresize row,size
+  <at..u32>(0) row = NONE; <at..i32>(4) row = 2; <at..u32>(16) row = NONE
+  <at..u32>(20) row = 4; at = 24; name = 'main' as .binary; assembler bupdate row,at,name
+  call pools.setrecord(0,main,4,row)
+  code = .binary; size = 48; assembler bresize code,size
+  <packed..int>(0) code = cat.find('call1','RPR'); <packed..int>(1) code = 1
+  <packed..int>(2) code = provider; <packed..int>(3) code = 0
+  <packed..int>(4) code = cat.find('ret','R'); <packed..int>(5) code = 1
+  mods = .llrxbin..modules(); call mods.reset(2); name = 'caller' as .binary
+  call mods.define(0,name,name,0,0,0,main,NONE,NONE,code)
+  call mods.define(1,inputmods.namebytes(0),inputmods.descriptionbytes(0),0,0,0,inputmods.headerfield(0,2),inputmods.headerfield(0,3),inputmods.headerfield(0,4),inputmods.cellbytes(0))
+  if \mods.rebind(pools,graph) then return check(0,mods.error())
+  svc = .llrxi1splice..service(); selected = .binary; empty = .binary
+  size = 8*(count+1); assembler bresize selected,size
+  result = .llrxi1splice..splice_result
+  failed = svc.splice_cells(pools,mods,graph,empty)
+  failures = check(failed.error() \== '' & mods.cellbytes(0) = code,'wrong provider map is atomic')
+  do mode = 0 to 4
+    select mode
+      when 0 then <packed..int>(provider) selected = 0
+      when 1 then <packed..int>(provider) selected = main+1
+      when 2 then do
+        <packed..int>(provider) selected = provider+1
+        row = original.payload(0,seal); <at..u32>(20) row = (<at..u32>(20) row) <xor> 1
+        call pools.setrecord(0,seal,1,row)
+      end
+      when 3 then do
+        row = original.payload(0,seal); pos = 16; text = 'I6;historical' as .binary
+        n = <blen>(text); size = pos+n; assembler bresize row,size
+        <at..i64>(0) row = n; <at..i64>(8) row = n; assembler bupdate row,pos,text
+        call pools.setrecord(0,seal,0,row)
+      end
+      otherwise do
+        /* The final COPY rRetTmp,r0 must not read the reserved result slot. */
+        row = original.payload(0,seal); last = 15 + (<at..i64>(0) row)
+        <at..u8>(last) row = 1
+        call pools.setrecord(0,seal,1,row)
+      end
+    end
+    result = svc.splice_cells(pools,mods,graph,selected)
+    failures = failures + check(result.error() == '' & result.total_accepted_sites() = 0 & result.total_cleanup_ticks() = 0 & mods.cellbytes(0) = code,'cell fallback preserves CALL1 exactly, case' mode)
+  end
+  call pools.setrecord(0,seal,1,original.payload(0,seal))
+  result = svc.splice_cells(pools,mods,graph,selected)
+  failures = failures + check(result.error() == '' & result.total_accepted_sites() = 1 & result.unmodified_cleanup_ticks() = 0,'current selected seal admits one caller')
+  failures = failures + check(mods.cell(0,0) = cat.find('strlen','RR') & mods.cell(0,2) = 0 & mods.cellbytes(1) = inputmods.cellbytes(0),'normal expansion starts with STRLEN of caller r0 and retains provider')
+  return failures
+
 /* Published metadata is the authority for a newly opened consumer. Private
  * procedures use a module-qualified key; an exported procedure uses its alias. */
 sealed_checks: procedure = .int
   arg cat = .llrxascatalog..catalog, caller = .binary, expected = .string
   b = .rxbin_mod('wiremod'); op = cat.find('strlen','RR'); ret = cat.find('ret','R')
-  id = b.add_local_proc('local_length','demo.slen',1)
+  id_exported = b.add_local_proc('local_length','demo.slen',1)
   call b.emit2(op,0,2); call b.emit1(ret,0)
   private_id = b.add_local_proc('private_length','',1)
   call b.emit2(op,0,2); call b.emit1(ret,0)
@@ -402,6 +465,8 @@ sealed_checks: procedure = .int
     failures = failures + check(pools.kind(0,sid) = 0 & pools.kind(0,bid) = 1, 'META_INLINE refers to string symbol and binary body')
   end
   if seals <> 2 | blob_id < 0 then return failures + check(0,'reseal must preserve exactly two correctly named seals')
+
+  failures = failures + cell_gate_checks(cat,resealed,id_exported,blob_id)
 
   /* Change valid CODE to ICOPY after sealing. Only persisted capsule discovery
    * can yield the original handwritten STRLEN target in a fresh service. */

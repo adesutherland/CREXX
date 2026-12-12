@@ -219,6 +219,7 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
   add_subdirectory(common)
   add_subdirectory(examples)
   add_subdirectory(tests)
+  add_subdirectory(rxlink)
 endif()
 
 # The standalone graph produces bytecode without native product installation.

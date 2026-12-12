@@ -1,0 +1,1158 @@
+/* cREXX License (MIT). RXBIN 008 shared-pool linker. */
+options levelb
+namespace llrxlink expose job
+import rxfnsb
+import llrxascatalog
+import llrxbin
+import llrxgraph
+import llrxi1splice
+
+/** One link transaction. Input files may contain multiple complete RXBIN
+ * containers, sharing the file ordinal for first-file root selection.
+ * Supply all selectors and inputs before link(). Failures leave image()
+ * and both text projections empty. Start a fresh job for another link. */
+job: class
+  _selection = .selection
+  _modules = .llrxbin..modules[]
+  _pools = .llrxbin..pools[]
+  _graphs = .llrxbin..graph[]
+  _files = .int
+  _images = .int
+  _records = .int
+  _error = .string
+  _closed = .int
+  _image = .binary
+  _work = .int
+  _sites = .int
+  _changed = .int
+  _bypass = .int
+
+  *: factory
+    _selection = .selection()
+    return
+
+  fail: method = .int
+    arg text = .string
+    if _error == '' then _error = text
+    return 0
+
+  /** Diagnostic for the first failed operation, empty on success. */
+  error: method = .string
+    return _error
+
+  /** Plan a named root, include or omission. Selectors resolve at link time. */
+  root: method = .int
+    arg name = .string
+    return selector('ROOT',name)
+
+  include: method = .int
+    arg name = .string
+    return selector('INCLUDE',name)
+
+  omit: method = .int
+    arg name = .string
+    return selector('OMIT',name)
+
+  selector: method = .int
+    arg directive = .string, name = .string
+    if _closed | _error \== '' then return 0
+    if \_selection.configure(directive,name) then return fail(_selection.error())
+    return 1
+
+  /** @param path the input spelling used by path::member selectors
+   * @param raw the complete file as raw bytes
+   * @return 1 after validation of every container and its initializers */
+  input: method = .int
+    arg path = .string, raw = .binary
+    start = .int; n = .int; extent = .int; expected = .binary; i = .int
+    reader = .llrxbin..image(); m = .llrxbin..modules; p = .llrxbin..pools; g = .llrxbin..graph
+    if _closed | _error \== '' then return 0
+    n = <blen>(raw); expected = 'cReXx008' as .binary
+    if n = 0 then return fail('Empty RXBIN input' path)
+    _files = _files+1
+    do while start < n
+      if n-start < 304 then return fail('Truncated RXBIN 008 header in' path)
+      if <at..i64>(start) raw <> <at..i64>(0) expected then return fail('Invalid RXBIN 008 header in' path)
+      extent = <at..i64>(start+16) raw
+      if extent < 304 | extent > n-start then return fail('Invalid RXBIN 008 extent in' path)
+      if \reader.decode(<at..binary>(start,extent) raw) then return fail(path || ': ' || reader.error())
+      m = reader.moduledata(); p = reader.pooldata(); g = reader.graphdata()
+      if \_selection.add(path,_files,m,p,g) then return fail(_selection.error())
+      _images = _images+1
+      _modules[_images] = m; _pools[_images] = p; _graphs[_images] = g
+      do i = 0 to p.count()-1
+        _records = _records+p.records(i)
+      end
+      _work = _work+reader.work(); start = start+extent
+    end
+    return 1
+
+  /** Link in input order. Source records survive by default. Inline records
+   * are consumed before the independent output preservation decision.
+   * @return 1 after the entire image passes graph and RXBIN validation */
+  link: method = .int
+    arg strip_source = 0, preserve_inline = 0, enable_inline = 1
+    i = .int; n = .int; j = .int; ordinal = .int; members = .int; index = .int
+    origins = .int[]; bases = .int[]; targets = .binary
+    pools = .llrxbin..pools(); modules = .llrxbin..modules; graph = .llrxbin..graph
+    merged = .relocation; binding = .llrxgraph..binding(); writer = .llrxbin..image()
+    splicer = .llrxi1splice..service; stats = .llrxi1splice..splice_result
+    if _closed | _error \== '' then return 0
+    _closed = 1
+    if _images = 0 then return fail('No RXBIN input')
+    if \_selection.resolve() then return fail(_selection.error())
+    n = _selection.count()
+    do i = 1 to n
+      members = members+_selection.chosen(i)
+    end
+    if members = 0 then return fail('No modules selected')
+    merged = .relocation(_records,members,strip_source,preserve_inline,enable_inline)
+    if merged.error() \== '' then return fail(merged.error())
+    do i = 1 to _images
+      bases = merged.begin_image(_pools[i])
+      do j = 0 to _modules[i].count()-1
+        ordinal = ordinal+1
+        if \_selection.chosen(ordinal) then iterate
+        index = index+1; origins[index] = i
+        if \merged.append(_modules[i],_pools[i],j,ordinal,bases[_modules[i].poolindex(j)+1]) then return fail(merged.error())
+      end
+    end
+    if \merged.finish(pools) then return fail(merged.error())
+    modules = merged.modules()
+    if \binding.bind_modules(modules,pools,_graphs,origins) then return fail(binding.error())
+    graph = binding.graphdata()
+    _work = _work+binding.work()
+    if merged.capsules() > 0 then do
+      targets = merged.providers(_selection)
+      splicer = .llrxi1splice..service()
+      stats = splicer.splice_cells(pools,modules,graph,targets)
+      if stats.error() \== '' then return fail(stats.error())
+      _sites = stats.total_accepted_sites(); _changed = stats.modified_procs()
+      _bypass = stats.unmodified_cleanup_ticks()
+      _work = _work+stats.total_ticks()
+      if \preserve_inline then do
+        if \strip_capsules(modules,pools) then return 0
+      end
+      /* New PCs change the graph's procedure locations. Stripping also
+       * changes declaration ordinals, so rebuild from the edited owners. */
+      if _changed > 0 | \preserve_inline then do
+        if \rebind(modules,pools,graph) then return 0
+      end
+    end
+    _work = _work+merged.work()+_selection.work()
+    _image = writer.compose(modules,pools,graph,1)
+    if <blen>(_image) = 0 then return fail(writer.error())
+    return 1
+
+  /* Reuse the same reachability traversal for the final projection. This
+   * removes private capsule bytes too, unless another live record uses them. */
+  strip_capsules: method = .int
+    arg expose modules = .llrxbin..modules, expose pools = .llrxbin..pools
+    bases = .int[]; i = .int
+    clean = .relocation(pools.records(0),modules.count(),0,0,0)
+    bases = clean.begin_image(pools)
+    do i = 0 to modules.count()-1
+      if \clean.append(modules,pools,i,i+1,bases[1]) then return fail(clean.error())
+    end
+    if \clean.finish(pools) then return fail(clean.error())
+    modules = clean.modules(); _work = _work+clean.work()
+    return 1
+
+  rebind: method = .int
+    arg expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, expose graph = .llrxbin..graph
+    sources = .llrxbin..graph[]; origins = .int[]; i = .int
+    binding = .llrxgraph..binding(); sources[1] = graph
+    do i = 1 to modules.count(); origins[i] = 1; end
+    if \binding.bind_modules(modules,pools,sources,origins) then return fail(binding.error())
+    graph = binding.graphdata(); _work = _work+binding.work()
+    return 1
+
+  /** Complete six-section image, empty until a successful link. */
+  image: method = .binary
+    return _image
+
+  /** The selected module list, unresolved imports and provider claims. */
+  map_text: method = .string
+    if <blen>(_image) = 0 then return ''
+    return _selection.map_text()
+
+  /** External archive requirements. Mandatory VM-core providers stay in
+   * the map and image but require no separate archive. */
+  providers_text: method = .string
+    if <blen>(_image) = 0 then return ''
+    return _selection.requirements_text()
+
+  /** Structural decoding, selection, relocation, binding and splice visits.
+   * This counter excludes compression and final serialization. */
+  work: method = .int
+    return _work
+  accepted_sites: method = .int
+    return _sites
+  modified_callers: method = .int
+    return _changed
+  unmodified_cleanup_ticks: method = .int
+    return _bypass
+
+/* The source identity of a record is (container, pool, id). Each source pool
+ * has a disjoint range in _moved, even when several modules share that pool.
+ * Slots store output ID + 1. Reserve structured records before traversing
+ * their successors so the reciprocal PROC/EXPOSE edges never recurse. */
+relocation: class
+  _moved = .binary
+  _base = .int
+  _extent = .int
+  _modulebase = .int[]
+  _pool = .int
+  _count = .int
+  _kind = .int[]
+  _value = .binary[]
+  _pending = .int[]
+  _source = .int[]
+  _tail = .int
+  _capacity = .int
+  _leaves = .int
+  _slots = .binary
+  _hashes = .int[]
+  _arity = .int[]
+  _operands = .int[]
+  _positions = .int[]
+  _strip = .int
+  _preserve = .int
+  _inline = .int
+  _capsules = .int
+  _error = .string
+  _work = .int
+  _output = .llrxbin..modules
+  _size = .int
+
+  *: factory
+    arg records = .int, members = .int, strip_source = .int, preserve_inline = .int, enable_inline = .int
+    cat = .llrxascatalog..catalog()
+    bytes = .int; op = .int; i = .int; pos = .int
+    _strip = strip_source; _preserve = preserve_inline; _inline = enable_inline
+    _output = .llrxbin..modules()
+    if \_output.reset(members) then do; _error = _output.error(); return; end
+    bytes = records * 8
+    assembler bresize _moved,bytes
+    do op = 0 to cat.count() - 1
+      _arity[op+1] = _output.arity(op)
+      _operands[op+1] = pos
+      do i = 0 to _arity[op+1] - 1
+        if _output.pool_operand(op,i) < 0 then iterate
+        pos = pos+1; _positions[pos] = i+1
+      end
+    end
+    _operands[cat.count()+1] = pos
+    return
+
+  error: method = .string
+    return _error
+  work: method = .int
+    return _work
+  capsules: method = .int
+    return _capsules
+  modules: method = .llrxbin..modules
+    return _output
+
+  /* The hash is over the complete wire payload including byte and character
+   * counts. Collisions always require equal kind, length and exact bytes. */
+  grow: method = .void
+    i = .int; pos = .int; slot = .int; bytes = .int; fresh = .binary
+    old = _capacity; _capacity = 2 * old
+    if old = 0 then _capacity = 32
+    bytes = _capacity*8
+    assembler bresize fresh,bytes
+    do i = 0 to old-1
+      slot = <packed..int>(i) _slots
+      if slot = 0 then iterate
+      pos = _hashes[slot] <and> (_capacity-1)
+      do while (<packed..int>(pos) fresh) <> 0
+        _work = _work+1; pos = (pos+1) <and> (_capacity-1)
+      end
+      <packed..int>(pos) fresh = slot
+    end
+    _work = _work+old; _slots = fresh
+    return
+
+  leaf: method = .int
+    arg tag = .int, expose data = .binary
+    hash = .int; pos = .int; slot = .int; n = .int; i = .int
+    if _leaves*2 >= _capacity then call grow
+    hash = 2166136261 <xor> tag; n = <blen>(data)
+    do i = 0 to n-1
+      hash = ((hash <xor> (<at..u8>(i) data))*16777619) <and> 4294967295
+    end
+    _work = _work+n
+    pos = hash <and> (_capacity-1)
+    do forever
+      slot = <packed..int>(pos) _slots
+      if slot = 0 then leave
+      _work = _work+1
+      if _hashes[slot] = hash & _kind[slot] = tag then do
+        if <blen>(_value[slot]) = n then do
+          _work = _work+n
+          if _value[slot] = data then return slot
+        end
+      end
+      pos = (pos+1) <and> (_capacity-1)
+    end
+    _count = _count+1; _leaves = _leaves+1
+    _kind[_count] = tag; _value[_count] = data; _hashes[_count] = hash
+    <packed..int>(pos) _slots = _count
+    return _count
+
+  relocate: method = .int
+    arg expose p = .llrxbin..pools, id = .int
+    slot = .int; tag = .int; data = .binary
+    if id = 4294967295 then return id
+    _work = _work+1
+    slot = <packed..int>(_base+id) _moved
+    if slot <> 0 then return slot-1
+    tag = p.kind(_pool,id)
+    if tag <= 3 then do
+      data = p.payload(_pool,id)
+      slot = leaf(tag,data)
+    end
+    else do
+      _count = _count+1; slot = _count; _kind[slot] = tag
+      _tail = _tail+1; _pending[_tail] = slot; _source[_tail] = id
+    end
+    <packed..int>(_base+id) _moved = slot
+    return slot-1
+
+  /* Only reachable PROC_CONST and EXPOSE_* records enter this queue.
+   * Name data, addresses, register numbers and import flags are scalars. */
+  drain: method = .void
+    arg expose p = .llrxbin..pools
+    first = .int; slot = .int; body = .binary; tag = .int
+    first = 1
+    do while first <= _tail
+      slot = _pending[first]; tag = _kind[slot]
+      body = p.payload(_pool,_source[first])
+      <at..u32>(0) body = relocate(p,<at..u32>(0) body)
+      if tag = 4 then <at..u32>(16) body = relocate(p,<at..u32>(16) body)
+      if tag = 6 then <at..u32>(4) body = relocate(p,<at..u32>(4) body)
+      _value[slot] = body; first = first+1
+    end
+    _work = _work+_tail; _tail = 0
+    return
+
+  /* Metadata references follow the common RXD8 header. A TRACE constant
+   * occupies a signed 64-bit value slot, unlike the optional string IDs. */
+  metadata: method = .int
+    arg expose p = .llrxbin..pools, id = .int
+    body = .binary; data = .binary; tag = .int; slot = .int; i = .int
+    fields = .int; last = .int; nextid = .int; value = .int; keep = .int
+    head = 4294967295; previous = 4294967295
+    do while id <> 4294967295
+      _work = _work+1; tag = p.kind(_pool,id); body = p.payload(_pool,id)
+      if tag < 7 | tag > 22 then do; _error = 'Invalid metadata chain'; return head; end
+      if <at..u32>(0) body <> previous then do; _error = 'Invalid previous metadata link'; return head; end
+      previous = id; nextid = <at..u32>(4) body
+      keep = 1
+      if (tag = 17 | tag = 18) & _strip then keep = 0
+      if tag = 16 then do
+        keep = _preserve; value = <at..u32>(20) body
+        if _inline & p.kind(_pool,value) = 1 then do
+          data = p.payload(_pool,value)
+          if <blen>(data) >= 24 then do
+            if (<at..binary>(16,4) data) = ('RXI1' as .binary) then do
+              keep = 1; _capsules = _capsules+1
+            end
+          end
+        end
+      end
+      id = nextid
+      if \keep then iterate
+      _count = _count+1; slot = _count; _kind[slot] = tag
+      <at..u32>(0) body = 4294967295; <at..u32>(4) body = 4294967295
+      if last = 0 then head = slot-1
+      else do
+        <at..u32>(4) _value[last] = slot-1
+        <at..u32>(0) body = last-1
+      end
+      last = slot
+      select
+        when tag = 7 | tag = 15 then fields = 5
+        when tag = 9 then fields = 4
+        when tag = 8 | tag = 11 | tag = 12 | tag = 13 then fields = 3
+        when tag = 10 then fields = 1
+        when tag = 18 then fields = 0
+        otherwise fields = 2
+      end
+      do i = 16 to 12 + fields*4 by 4
+        <at..u32>(i) body = relocate(p,<at..u32>(i) body)
+      end
+      if tag = 18 then do
+        <at..u32>(36) body = relocate(p,<at..u32>(36) body)
+        <at..u32>(40) body = relocate(p,<at..u32>(40) body)
+        value = <at..i64>(28) body
+        if <at..u8>(17) body = 75 & value <> -1 then <at..i64>(28) body = relocate(p,value)
+      end
+      _value[slot] = body
+    end
+    return head
+
+  /* Reserve a dense ID domain once per input container, never once per
+   * selected member of a shared library. */
+  begin_image: method = .int[]
+    arg expose p = .llrxbin..pools
+    bases = .int[]; i = .int
+    do i = 0 to p.count()-1
+      bases[i+1] = _extent; _extent = _extent + p.records(i)
+    end
+    return bases
+
+  append: method = .int
+    arg expose m = .llrxbin..modules, expose p = .llrxbin..pools, member = .int, ordinal = .int, base = .int
+    cells = .binary; pc = .int; op = .int; j = .int; pos = .int; words = .int
+    procedures = .int; exposures = .int; meta = .int
+    _base = base; _modulebase[ordinal] = base; _pool = m.poolindex(member)
+    procedures = relocate(p,m.headerfield(member,2))
+    exposures = relocate(p,m.headerfield(member,3))
+    meta = metadata(p,m.headerfield(member,4))
+    if _error \== '' then return 0
+    cells = m.cellbytes(member); words = m.wordcount(member)
+    do while pc < words
+      op = (<packed..int>(pc) cells) + 1
+      do j = _operands[op]+1 to _operands[op+1]
+        pos = pc + _positions[j]
+        <packed..int>(pos) cells = relocate(p,<packed..int>(pos) cells)
+      end
+      pc = pc + _arity[op]+1
+    end
+    call drain p
+    _work = _work+words+1
+    if \_output.define(_size,m.namebytes(member),m.descriptionbytes(member),0,m.headerfield(member,0),m.headerfield(member,1),procedures,exposures,meta,cells) then do
+      _error = _output.error(); return 0
+    end
+    _size = _size+1
+    return 1
+
+  finish: method = .int
+    arg expose destination = .llrxbin..pools
+    sizes = .int[]; i = .int
+    sizes[1] = _count
+    if \destination.reset(sizes) then do; _error = destination.error(); return 0; end
+    do i = 1 to _count
+      if \destination.setrecord(0,i-1,_kind[i],_value[i]) then do; _error = destination.error(); return 0; end
+    end
+    _work = _work+_count
+    return 1
+
+  /* Exposure names belong to the input module. Resolve only imported
+   * procedures to the selected definition, never a local name match. */
+  providers: method = .binary
+    arg expose selected = .selection
+    targets = .binary; data = .binary; symbol = .string
+    i = .int; n = .int; proc = .int; owner = .int; definition = .int
+    n = _count*8; assembler bresize targets,n
+    do i = 1 to _count
+      if _kind[i] <> 6 then iterate
+      data = _value[i]
+      if <at..u32>(8) data = 0 then iterate
+      proc = <at..u32>(4) data
+      n = <at..u32>(12) data
+      symbol = (<at..binary>(16,n) data) as .string
+      owner = selected.export_module(symbol)
+      if owner < 1 then iterate
+      definition = selected.export_proc(symbol)
+      if definition < 0 then iterate
+      <packed..int>(proc) targets = <packed..int>(_modulebase[owner]+definition) _moved
+    end
+    _work = _work+_count
+    return targets
+
+/* Module selection and contract checks. */
+
+/* Exact text keys have stable positive IDs. Each key can carry one integer
+ * and an insertion-ordered list. Growing the slot table never moves an ID.
+ * All lists use zero as their end, so absent lookups can be read directly. */
+selectindex: class
+  _slots=.int[]; _keys=.string[]; _hash=.int[]; _value=.int[]
+  _first=.int[]; _last=.int[]; _next=.int[]; _item=.int[]
+  _cap=.int; _size=.int; _nodes=.int; _visits=.int
+
+  *: factory
+    _cap=32; _slots[_cap]=0
+    return
+
+  visits: method = .int
+    return _visits
+
+  slot: method = .int
+    arg h=.int, key=.string
+    at=.int; id=.int
+    at=(h <and> (_cap-1))+1
+    do forever
+      _visits=_visits+1; id=_slots[at]
+      if id=0 then return at
+      if _hash[id]=h then do
+        if _keys[id]==key then return at
+      end
+      at=(at <and> (_cap-1))+1
+    end
+    return 0
+
+  locate: method = .int
+    arg key=.string, insert=.int
+    raw=.binary; h=.int; at=.int; i=.int; id=.int
+    raw=key as .binary; h=18652613
+    do i=0 to <blen>(raw)-1
+      h=((h <xor> (<at..u8>(i) raw))*16777619) <and> 2147483647
+    end
+    _visits=_visits+<blen>(raw)
+    at=slot(h,key); id=_slots[at]
+    if id>0 | \insert then return id
+    if (_size+1)*2>_cap then do
+      _cap=_cap*2; assembler setattrs _slots,0
+      _slots[_cap]=0
+      do i=1 to _size
+        at=slot(_hash[i],_keys[i]); _slots[at]=i
+      end
+      at=slot(h,key)
+    end
+    _size=_size+1; id=_size
+    _slots[at]=id; _keys[id]=key; _hash[id]=h
+    _value[id]=0; _first[id]=0; _last[id]=0
+    return id
+
+  value: method = .int
+    arg id=.int
+    if id=0 then return 0
+    return _value[id]
+
+  store: method = .void
+    arg id=.int, number=.int
+    _value[id]=number
+    return
+
+  first: method = .int
+    arg id=.int
+    if id=0 then return 0
+    return _first[id]
+
+  following: method = .int
+    arg node=.int
+    return _next[node]
+
+  item: method = .int
+    arg node=.int
+    return _item[node]
+
+  append: method = .void
+    arg id=.int, number=.int
+    prev=.int
+    prev=_last[id]
+    if prev>0 then do
+      if _item[prev]=number then return
+    end
+    _nodes=_nodes+1; _item[_nodes]=number; _next[_nodes]=0
+    if prev=0 then _first[id]=_nodes
+    else _next[prev]=_nodes
+    _last[id]=_nodes
+    return
+
+/* The native linker folds ASCII letters only when looking up META_FUNC or
+ * comparing the callable of two provider requirements. Exports stay exact. */
+select_symbol: procedure = .string
+  arg symbol=.string
+  raw=.binary; i=.int; c=.int
+  raw=symbol as .binary
+  do i=0 to <blen>(raw)-1
+    c=<at..u8>(i) raw
+    if c>=65 & c<=90 then <at..u8>(i) raw=c+32
+  end
+  return raw as .string
+
+select_cstring: procedure = .string
+  arg raw=.binary, first=.int
+  endpos=.int
+  do endpos=first to <blen>(raw)-1
+    if <at..u8>(endpos) raw=0 then leave
+  end
+  if first=endpos then return ''
+  return (<at..binary>(first,endpos-first) raw) as .string
+
+select_provider_id: procedure = .int
+  arg name=.string
+  raw=.binary; i=.int; c=.int
+  raw=name as .binary
+  if <blen>(raw)=0 then return 0
+  do i=0 to <blen>(raw)-1
+    c=<at..u8>(i) raw
+    if (c>=65 & c<=90) | (c>=97 & c<=122) | (c>=48 & c<=57) then iterate
+    if i=0 | (c<>46 & c<>95 & c<>45) then return 0
+  end
+  return 1
+
+/* Allocate the text projection once, including its final line terminator. */
+select_lines: procedure = .string
+  arg expose lines=.string[]
+  i=.int; n=.int; at=.int; raw=.binary; out=.binary
+  do i=1 to lines[0]
+    raw=lines[i] as .binary; n=n+<blen>(raw)+1
+  end
+  assembler bresize out,n
+  do i=1 to lines[0]
+    raw=lines[i] as .binary
+    assembler bupdate out,at,raw
+    at=at+<blen>(raw); <at..u8>(at) out=10; at=at+1
+  end
+  return out as .string
+
+/** Index every decoded member of the input streams, then apply the linker
+ * root, reachability, selected-contract and packaging rules. Member IDs are
+ * one-based in load order. Decoded pool and graph IDs remain zero-based.
+ * Configure selectors and add complete containers before resolving once.
+ */
+selection: class
+  _index=.selectindex; _cat=.llrxascatalog..catalog
+  _resolve_method=.int; _resolve_factory=.int
+  _count=.int; _rows=.int; _visits=.int; _resolved=.int; _error=.string
+  _name=.string[]; _path=.string[]; _file=.int[]; _main=.int[]
+  _omit=.int[]; _chosen=.int[]; _begin=.int[]; _end=.int[]
+  _depfirst=.int[]; _deptail=.int[]; _depnext=.int[]
+  _methodrow=.int[]; _factoryrow=.int[]
+  _kind=.int[]; _owner=.int[]; _symbol=.string[]; _detail=.string[]
+  _result=.string[]; _args=.string[]; _member=.string[]; _number=.int[]
+  _unresolved=.int[]; _controls=.string[]; _selectors=.string[]
+  _queue=.int[]; _requirements=.int[]; _required=.int[]; _core=.int[]
+
+  *: factory
+    _index=.selectindex(); _cat=.llrxascatalog..catalog()
+    _resolve_method=_cat.find('resolvemethod','RRS')
+    _resolve_factory=_cat.find('resolvefactory','RSR')
+    return
+
+  error: method = .string
+    return _error
+
+  work: method = .int
+    return _visits+_index.visits()
+
+  count: method = .int
+    return _count
+
+  chosen: method = .int
+    arg m=.int
+    if \_resolved | m<1 | m>_count then return 0
+    return _chosen[m]
+
+  fail: method = .int
+    arg message=.string
+    _error=message
+    return 0
+
+  configure: method = .int
+    arg directive=.string, selector=.string
+    at=.int
+    if _error\=='' then return 0
+    if _resolved then return fail('module selection already resolved')
+    if directive\=='OMIT' & directive\=='INCLUDE' & directive\=='ROOT' then return fail('unknown selection directive' directive)
+    at=_controls[0]+1; _controls[at]=directive; _selectors[at]=selector
+    return 1
+
+  fact: method = .int
+    arg kind=.int, m=.int, symbol=.string
+    phase=.int; group=.int; previous=.int
+    _rows=_rows+1; _kind[_rows]=kind; _owner[_rows]=m; _symbol[_rows]=symbol
+    /* Keep first-visit order within the native linker's five dependency
+     * groups. Non-dependency metadata never enters the reachability walk. */
+    select kind
+      when -1 then phase=1  /* ordinary procedure import */
+      when 14 then phase=2  /* implemented interface's defining module */
+      when -4 then phase=3  /* factory's interface and its implementors */
+      when 13 then phase=4  /* defined interface's implementors */
+      when -3 then phase=5  /* dynamic method's potential providers */
+      otherwise return _rows
+    end
+    group=(m-1)*5+phase; previous=_deptail[group]
+    if previous=0 then _depfirst[group]=_rows
+    else _depnext[previous]=_rows
+    _deptail[group]=_rows; _depnext[_rows]=0
+    return _rows
+
+  group: method = .void
+    arg key=.string, value=.int
+    id=.int
+    id=_index.locate(key,1)
+    call _index.append(id,value)
+    return
+
+  property: method = .int
+    arg key=.string
+    id=.int
+    id=_index.locate(key,0)
+    return _index.value(id)
+
+  remember: method = .int
+    arg key=.string, value=.int
+    id=.int; old=.int
+    id=_index.locate(key,1); old=_index.value(id)
+    if old=0 then call _index.store(id,value)
+    return old
+
+  alias: method = .void
+    arg m=.int, name=.string
+    call group('S0:' || name,m)
+    call group('S' || length(_path[m]) || ':' || _path[m] || name,m)
+    return
+
+  method_provider: method = .void
+    arg m=.int, symbol=.string
+    at=.int; name=.string
+    at=lastpos('.',symbol)
+    if at=0 | at=length(symbol) then return
+    name=substr(symbol,at+1)
+    if name\=='§factory' then call group('M' || name,m)
+    return
+
+  /** Index one already-decoded container. Concatenated containers belonging
+   * to the same input must receive the same one-based file ordinal.
+   */
+  add: method = .int
+    arg path=.string, fileordinal=.int, expose mods=.llrxbin..modules, expose pools=.llrxbin..pools, expose graph=.llrxbin..graph
+    i=.int; m=.int; name=.string; base=.string; stem=.string; at=.int
+    if _error\=='' then return 0
+    if _resolved then return fail('module selection already resolved')
+    /* A source row names one descriptor within this graph only. Repeated
+     * dispatch sites share its first parse and one reachability fact/module. */
+    assembler setattrs _methodrow,0
+    assembler setattrs _factoryrow,0
+    if graph.count(2)>0 then _methodrow[graph.count(2)]=0
+    if graph.count(8)>0 then _factoryrow[graph.count(8)]=0
+    do i=0 to mods.count()-1
+      _count=_count+1; m=_count; _file[m]=fileordinal; _path[m]=path
+      _main[m]=0; _omit[m]=0; _chosen[m]=0; _begin[m]=_rows+1
+      _depfirst[m*5]=0; _deptail[m*5]=0
+      name=mods.namebytes(i) as .string
+      at=lastpos('/',name)
+      if lastpos('\',name)>at then at=lastpos('\',name)
+      base=substr(name,at+1)
+      stem=base
+      if right(base,5)=='.rxas' then stem=left(base,length(base)-5)
+      _name[m]=stem
+      call alias(m,name)
+      if base\==name then call alias(m,base)
+      if stem\==base then call alias(m,stem)
+      if \read_module(m,i,mods,pools,graph) then return 0
+      _end[m]=_rows
+    end
+    return 1
+
+  read_module: method = .int
+    arg m=.int, i=.int, expose mods=.llrxbin..modules, expose pools=.llrxbin..pools, expose graph=.llrxbin..graph
+    pool=.int; role=.int; id=.int; limit=.int; steps=.int; previous=.int; kind=.int
+    symbol=.string; data=.binary; row=.int; func=.int; fullname=.string
+    pool=mods.poolindex(i); limit=pools.records(pool)
+    do role=2 to 4
+      id=mods.headerfield(i,role); steps=0; previous=4294967295
+      do while id<>4294967295
+        _visits=_visits+1; steps=steps+1
+        if steps>limit then return fail('cyclic input chain in module' _name[m])
+        kind=pools.kind(pool,id); data=pools.payload(pool,id)
+        if role=2 then do
+          if kind<>4 then return fail('invalid procedure in module' _name[m])
+          if select_cstring(data,24)=='main' then _main[m]=1
+        end
+        else if role=3 then do
+          if kind<>5 & kind<>6 then return fail('invalid exposure in module' _name[m])
+          if kind=6 then do
+            symbol=select_cstring(data,16)
+            if (<at..u32>(8) data)=1 then do
+              if remember('import' || m || ':' || symbol,1)=0 then do
+                row=fact(-1,m,symbol); _unresolved[row]=0
+              end
+            end
+            else if remember('export' || m || ':' || symbol,1)=0 then do
+              row=fact(-2,m,symbol); _number[row]=<at..u32>(4) data
+              call group('E' || symbol,row)
+              call method_provider(m,symbol)
+            end
+          end
+        end
+        else do
+          if kind<7 | kind>22 then return fail('invalid metadata in module' _name[m])
+          if (<at..u32>(0) data)<>previous then return fail('invalid metadata previous link in module' _name[m])
+          call read_meta(m,kind,pools,pool,data)
+          previous=id
+          id=<at..u32>(4) data
+          iterate
+        end
+        id=<at..u32>(0) data
+      end
+    end
+    /* Initializer validation precedes selection, including for omitted modules.
+     * Local META_FUNC can follow its initializer in the same metadata chain. */
+    do row=_begin[m] to _rows
+      _visits=_visits+1
+      if _kind[row]<>21 then iterate
+      symbol=_symbol[row]; func=property('L' || m || ':' || select_symbol(symbol))
+      if func>0 then do
+        if _number[func]=_number[row] & _result[func]=='.void' & _args[func]=='' then iterate
+      end
+      fullname=mods.namebytes(i) as .string
+      return fail('module' fullname 'has invalid initializer metadata for' symbol)
+    end
+    return read_references(m,i,mods,graph)
+
+  read_meta: method = .void
+    arg m=.int, kind=.int, expose pools=.llrxbin..pools, pool=.int, data=.binary
+    row=.int; symbol=.string
+    if kind<>7 & kind<>13 & kind<>14 & kind<>15 & kind<>20 & kind<>21 then return
+    symbol=llrxgraph..semantic_string(pools,pool,<at..u32>(16) data)
+    row=fact(kind,m,symbol)
+    select kind
+      when 7 then do
+        _detail[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(20) data)
+        _result[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(24) data)
+        _number[row]=<at..u32>(28) data
+        _args[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(32) data)
+        call remember('L' || m || ':' || select_symbol(symbol),row)
+        call method_provider(m,symbol)
+      end
+      when 13 then do
+        call group('D' || symbol,m); call group('C' || symbol,m)
+      end
+      when 14 then do
+        _detail[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(20) data)
+        call group('I' || _detail[row],m)
+        call group('C' || _detail[row],m)
+      end
+      when 15 then do
+        _detail[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(20) data)
+        _member[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(24) data)
+        _result[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(28) data)
+        _args[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(32) data)
+        if _member[row]\=='*' then call group('M' || _member[row],m)
+      end
+      when 20 then do
+        _detail[row]=llrxgraph..semantic_string(pools,pool,<at..u32>(20) data)
+        _number[row]=<at..u32>(24) data
+      end
+      when 21 then _number[row]=<at..u32>(20) data
+      otherwise nop
+    end
+    return
+
+  read_references: method = .int
+    arg m=.int, i=.int, expose mods=.llrxbin..modules, expose graph=.llrxbin..graph
+    cells=.binary; pc=.int; op=.int; row=.int; member=.int; cached=.int; at=.int
+    descriptor=.string; name=.string; result=.string; args=.string; types=.string[]; flags=.int[]
+    cells=mods.cellbytes(i)
+    do while pc < (<blen>(cells) <idiv> 8)
+      _visits=_visits+1; op=<packed..int>(pc) cells
+      if op=_resolve_method then do
+        member=<packed..int>(pc+3) cells
+        cached=_methodrow[member+1]
+        if cached=0 then do
+          if \llrxgraph..source_text(graph,2,member,descriptor) then return fail('invalid resolvemethod operand in' _name[m])
+          if \llrxgraph..parse_signature(descriptor,name,result,args,types,flags) then return fail('invalid resolvemethod descriptor in' _name[m])
+          _methodrow[member+1]=fact(-3,m,name)
+        end
+        else if _owner[cached]<>m then _methodrow[member+1]=fact(-3,m,_symbol[cached])
+      end
+      else if op=_resolve_factory then do
+        row=<packed..int>(pc+2) cells; cached=_factoryrow[row+1]
+        if cached=0 then do
+          if \llrxgraph..source_text(graph,3,row,descriptor) then return fail('invalid resolvefactory operand in' _name[m])
+          if \llrxgraph..parse_signature(descriptor,name,result,args,types,flags) then return fail('invalid resolvefactory selector in' _name[m])
+          at=pos('..',name)
+          if at>0 then name=left(name,at-1)
+          _factoryrow[row+1]=-1
+          if name\=='' then _factoryrow[row+1]=fact(-4,m,name)
+        end
+        else if cached>0 then do
+          if _owner[cached]<>m then _factoryrow[row+1]=fact(-4,m,_symbol[cached])
+        end
+      end
+      pc=pc+mods.arity(op)+1
+    end
+    return 1
+
+  enqueue: method = .void
+    arg m=.int
+    if _chosen[m] | _omit[m] then return
+    _chosen[m]=1; _queue[_queue[0]+1]=m
+    return
+
+  roots: method = .int
+    arg directive=.string
+    i=.int; at=.int; path=.string; name=.string; id=.int; node=.int; m=.int
+    do i=1 to _controls[0]
+      if _controls[i]\==directive then iterate
+      path=''; name=_selectors[i]; at=pos('::',name)
+      if at>0 then do
+        path=left(name,at-1); name=substr(name,at+2)
+        if path=='' | name=='' then return fail(directive 'selector' _selectors[i] 'matched no modules')
+      end
+      id=_index.locate('S' || length(path) || ':' || path || name,0)
+      node=_index.first(id)
+      if node=0 then return fail(directive 'selector' _selectors[i] 'matched no modules')
+      /* A repeated selector in the same phase cannot change the result. */
+      if remember('seen' || directive || ':' || id,1)>0 then iterate
+      do while node>0
+        _visits=_visits+1; m=_index.item(node)
+        if directive=='OMIT' then _omit[m]=1
+        else do
+          if _omit[m] then do
+            if directive=='ROOT' then return fail('root module' _selectors[i] 'is omitted')
+            return fail('module' _selectors[i] 'is both included and omitted')
+          end
+          call enqueue(m)
+        end
+        node=_index.following(node)
+      end
+    end
+    return 1
+
+  /* Visit each name's candidate list only on first reach, irrespective of how
+   * many modules resolve the same dynamic method or interface. */
+  pull: method = .void
+    arg key=.string
+    id=.int; node=.int; m=.int
+    id=_index.locate(key,0)
+    if id=0 then return
+    if _index.value(id)>0 then return
+    call _index.store(id,1)
+    node=_index.first(id)
+    do while node>0
+      _visits=_visits+1; m=_index.item(node); call enqueue(m)
+      node=_index.following(node)
+    end
+    return
+
+  /* The export group caches the eligible export row after OMIT. Negative
+   * values distinguish missing providers (-1) from ambiguous providers (-2).
+   */
+  provider: method = .int
+    arg symbol=.string
+    id=.int; node=.int; found=.int; row=.int; m=.int
+    id=_index.locate('E' || symbol,0)
+    if id=0 then return -1
+    found=_index.value(id)
+    if found<>0 then return found
+    found=-1; node=_index.first(id)
+    do while node>0
+      _visits=_visits+1; row=_index.item(node); m=_owner[row]
+      if \_omit[m] then do
+        if found>0 then do; found=-2; leave; end
+        found=row
+      end
+      node=_index.following(node)
+    end
+    call _index.store(id,found)
+    return found
+
+  /** Apply OMIT, INCLUDE, ROOT, implicit roots, reachability, duplicate
+   * export checks and selected signature/provider validation, in that order.
+   */
+  resolve: method = .int
+    m=.int; row=.int; q=.int; target=.int; symbol=.string; phase=.int
+    if _error\=='' then return 0
+    if _resolved then return 1
+    if \roots('OMIT') then return 0
+    if \roots('INCLUDE') then return 0
+    if \roots('ROOT') then return 0
+    if _queue[0]=0 then do m=1 to _count
+      if _main[m] then call enqueue(m)
+    end
+    if _queue[0]=0 then do m=1 to _count
+      if _file[m]=1 then call enqueue(m)
+    end
+    if _queue[0]=0 then return fail('no root modules selected')
+    q=1
+    do while q<=_queue[0]
+      m=_queue[q]; q=q+1
+      do phase=1 to 5
+        row=_depfirst[(m-1)*5+phase]
+        do while row>0
+          _visits=_visits+1; symbol=_symbol[row]
+          select phase
+            when 1 then do
+              target=provider(symbol)
+              if target=-2 then return fail('Duplicate providers for import' symbol)
+              if target=-1 then _unresolved[row]=1
+              else call enqueue(_owner[target])
+            end
+            when 2 then call pull('D' || _detail[row])
+            when 3 then call pull('C' || symbol)
+            when 4 then call pull('I' || symbol)
+            otherwise call pull('M' || symbol)
+          end
+          row=_depnext[row]
+        end
+      end
+    end
+    if \selected_facts() then return 0
+    do m=1 to _count
+      if \_chosen[m] then iterate
+      do row=_begin[m] to _end[m]
+        _visits=_visits+1
+        if _kind[row]=14 then do
+          if \implements_contract(_symbol[row],_detail[row]) then return 0
+        end
+      end
+    end
+    do m=1 to _count
+      if \_chosen[m] then iterate
+      do row=_begin[m] to _end[m]
+        _visits=_visits+1
+        if _kind[row]=20 then do
+          if \requirement(row,m) then return 0
+        end
+      end
+    end
+    _resolved=1
+    return 1
+
+  selected_facts: method = .int
+    m=.int; row=.int; symbol=.string; old=.int
+    do m=1 to _count
+      if \_chosen[m] then iterate
+      do row=_begin[m] to _end[m]
+        _visits=_visits+1; symbol=_symbol[row]
+        select _kind[row]
+          when -2 then do
+            old=remember('X' || symbol,row)
+            if old>0 then return fail('Duplicate exported symbol' symbol 'in' _name[_owner[old]] 'and' _name[m])
+          end
+          when 7 then call remember('F' || select_symbol(symbol),row)
+          when 14 then call remember('A' || length(symbol) || ':' || symbol || _detail[row],1)
+          when 15 then call group('B' || symbol,row)
+          otherwise nop
+        end
+      end
+    end
+    return 1
+
+  /** Return the selected module defining the exact ordinary exposure, or -1. */
+  export_module: method = .int
+    arg symbol=.string
+    row=.int
+    if \_resolved then return -1
+    row=property('X' || symbol)
+    if row=0 then return -1
+    return _owner[row]
+
+  /** Return the definition's PROC_CONST ID within its source pool, or -1. */
+  export_proc: method = .int
+    arg symbol=.string
+    row=.int
+    if \_resolved then return -1
+    row=property('X' || symbol)
+    if row=0 then return -1
+    return _number[row]
+
+  /* For implements obligations the native contract admits covariant returns
+   * through an exact class/interface pair. Parameter flags and types are exact.
+   * Both the expected and actual procedures use the same synthetic name.
+   */
+  matches: method = .int
+    arg func=.int, result=.string, args=.string
+    name=.string; ar=.string; br=.string; parsed=.string; at=.string[]; af=.int[]; bt=.string[]; bf=.int[]
+    if func=0 then return 0
+    if \llrxgraph..parse_signature('rxsig1||' || result || '|' || args,name,ar,parsed,at,af) then return 0
+    if \llrxgraph..parse_signature('rxsig1||' || _result[func] || '|' || _args[func],name,br,parsed,bt,bf) then return 0
+    if \llrxgraph..args_equal(at,af,bt,bf) then return 0
+    if ar==br then return 1
+    if left(ar,1)\=='.' | left(br,1)\=='.' then return 0
+    ar=changestr('..',substr(ar,2),'.'); br=changestr('..',substr(br,2),'.')
+    if ar==br then return 1
+    return property('A' || length(br) || ':' || br || ar)>0
+
+  implements_contract: method = .int
+    arg owner=.string, iface=.string
+    id=.int; node=.int; row=.int; func=.int; matcher=.int; suffix=.string
+    member=.string; kind=.string; ok=.int
+    if remember('V' || length(owner) || ':' || owner || iface,1)>0 then return 1
+    id=_index.locate('B' || iface,0); node=_index.first(id)
+    do while node>0
+      _visits=_visits+1; row=_index.item(node); node=_index.following(node)
+      member=_member[row]; kind=_detail[row]
+      if left(kind,6)=='method' then do
+        func=property('F' || select_symbol(owner || '.' || member))
+        if func=0 & pos('final',kind)>0 then func=property('F' || select_symbol(iface || '.' || member))
+        if \matches(func,_result[row],_args[row]) then return fail('class' owner 'does not satisfy interface member' iface || '.' || member 'signature')
+      end
+      else if kind=='factory' then do
+        suffix=''
+        if member\=='*' then suffix='.' || member
+        func=property('F' || select_symbol(owner || '.§factory' || suffix))
+        ok=matches(func,_result[row],_args[row])
+        if ok then do
+          matcher=property('F' || select_symbol(owner || '.§match' || suffix))
+          if matcher>0 then ok=matches(matcher,'.int',_args[row])
+        end
+        if \ok then return fail('class' owner 'does not satisfy interface factory' iface || '.' || member 'signature')
+      end
+    end
+    return 1
+
+  requirement: method = .int
+    arg row=.int, m=.int
+    symbol=.string; folded=.string; provider=.string; func=.int; prior=.int; core=.int
+    symbol=_symbol[row]; folded=select_symbol(symbol); provider=_detail[row]
+    func=property('L' || m || ':' || folded)
+    if symbol=='' | \select_provider_id(provider) | func=0 then return fail('module' _name[m] 'has provider metadata without matching callable signature')
+    _result[row]=_result[func]; _args[row]=_args[func]
+    core=_cat.core_binding(provider,symbol,_detail[func],_result[row],_args[row])
+    if core<0 then return fail('module' _name[m] 'has conflicting mandatory core provider contract:' provider symbol)
+    prior=remember('P' || folded,row)
+    if prior>0 then do
+      if _detail[prior]\==provider | _result[prior]\==_result[row] | _args[prior]\==_args[row] then return fail('native callable' symbol 'has incompatible provider requirements:' _detail[prior] 'in' _name[_owner[prior]] 'versus' provider 'in' _name[m])
+    end
+    /* Native projections coalesce repeated declarations under the selector
+     * name (including identical stems from separate inputs). Required wins. */
+    prior=remember('Q' || length(_name[m]) || ':' || _name[m] || folded,row)
+    if prior>0 then do
+      _required[prior]=_required[prior] <or> _number[row]
+      return 1
+    end
+    _requirements[_requirements[0]+1]=row
+    _required[row]=_number[row]; _core[row]=core
+    return 1
+
+  status_text: method = .string
+    arg row=.int
+    if _required[row] then return 'required'
+    return 'optional'
+
+  /** UTF-8 native-linker map, including unresolved imports and core providers. */
+  map_text: method = .string
+    lines=.string[]; n=.int; m=.int; i=.int; row=.int; first=.int
+    if \_resolved then return ''
+    lines[1]='cREXX Link Map'; lines[2]='Selected Modules:'; n=2
+    do m=1 to _count
+      if \_chosen[m] then iterate
+      n=n+1; lines[n]='  ' || _name[m] || ' from ' || _path[m]; first=1
+      do row=_begin[m] to _end[m]
+        if _kind[row]<>-1 then iterate
+        if \_unresolved[row] then iterate
+        if first then do; n=n+1; lines[n]='    unresolved:'; first=0; end
+        n=n+1; lines[n]='      ' || _symbol[row]
+      end
+    end
+    if _requirements[0]>0 then do
+      n=n+1; lines[n]='Native Providers:'
+      do i=1 to _requirements[0]
+        row=_requirements[i]; n=n+1
+        lines[n]='  ' || status_text(row) || ' ' || _detail[row] || ' ' || _symbol[row] || ' from ' || _name[_owner[row]]
+      end
+    end
+    return select_lines(lines)
+
+  /** Packaging projection of separate native archives. Mandatory VM core
+   * declarations remain in the map and selected metadata. */
+  requirements_text: method = .string
+    lines=.string[]; tab=.string; n=.int; i=.int; row=.int
+    if \_resolved then return ''
+    lines[1]='CREXX-RXPA-REQUIREMENTS 1'; n=1; tab='09'x
+    do i=1 to _requirements[0]
+      row=_requirements[i]
+      if _core[row] then iterate
+      n=n+1
+      lines[n]=status_text(row) || tab || _detail[row] || tab || _symbol[row] || tab || _result[row] || tab || _args[row] || tab || _name[_owner[row]]
+    end
+    return select_lines(lines)

@@ -1,6 +1,8 @@
 /* cREXX License (MIT). Build-time SDK view of the owning native metadata. */
 #include "rxdefs.h"
 #include "rxvmentry.h"
+#include "rxvmparse_bindings.h"
+#include "rxvminvoke.h"
 #include "rxas-catalog-liveness.h"
 #include <errno.h>
 #include "../assembler/rxas_local_rules.h"
@@ -27,6 +29,64 @@ static void quoted(FILE *out, const char *text) {
         if (*text == '\'') fputc('\'', out);
     }
     fputc('\'', out);
+}
+
+/* Generate from the same DECL_ONLY objects that rx_core_binding_classify
+ * reads. A core callable claimed by another provider is also a conflict. */
+static void core_row(FILE *out, const char *provider, const char *symbol,
+                     const char *type, const char *args) {
+    fputs("    if symbol == ", out);
+    quoted(out, symbol);
+    fputs(" then do\n      if provider \\== ", out);
+    quoted(out, provider);
+    fputs(" then return -1\n      if core_text(options_text) \\== 'b' then return -1\n"
+          "      if core_text(result_type) \\== core_text(", out);
+    quoted(out, type);
+    fputs(") then return -1\n      if core_text(arguments) \\== core_text(", out);
+    quoted(out, args);
+    fputs(") then return -1\n      return 1\n    end\n", out);
+}
+
+static void core_methods(FILE *out) {
+    size_t i;
+    /* Match rx_sig_provider_text_equal. Only whitespace around punctuation,
+     * runs of whitespace and the unbounded array shorthand are trivia. */
+    fputs("  core_text: method = .string\n"
+          "    arg text = .string\n"
+          "    raw = text as .binary; buf = .binary; previous = .int; c = .int\n"
+          "    n = <blen>(raw); len = 2*n; used = 0; pending = 0; punct = 0\n"
+          "    assembler bresize buf,len\n"
+          "    do i = 0 to n-1\n"
+          "      c = <at..u8>(i) raw\n"
+          "      if c = 32 | (c >= 9 & c <= 13) then do; pending = 1; iterate; end\n"
+          "      next_punct = c = 61 | c = 44 | c = 91 | c = 93 | c = 42\n"
+          "      if pending & used > 0 & \\punct & \\next_punct then do\n"
+          "        <at..u8>(used) buf = 32; used = used + 1\n"
+          "      end\n"
+          "      if previous = 91 & c = 93 then do; <at..u8>(used) buf = 42; used = used+1; end\n"
+          "      <at..u8>(used) buf = c; used = used+1\n"
+          "      previous = c; pending = 0; punct = next_punct\n"
+          "    end\n"
+          "    assembler bresize buf,used\n"
+          "    return buf as .string\n"
+          "  /** 1 mandatory, 0 external, -1 conflicting mandatory claim. */\n"
+          "  core_binding: method = .int\n"
+          "    arg provider = .string, symbol = .string, options_text = .string, result_type = .string, arguments = .string\n", out);
+    for (i = 0; i < rxvm_parse_cursor_binding_count; ++i) {
+        const rxvm_parse_binding *row = &rxvm_parse_cursor_bindings[i];
+        if (row->kind == RXVM_PARSE_BIND_FUNCTION)
+            core_row(out, rxvm_parse_cursor_provider_id, row->symbol, row->type, row->args);
+    }
+    for (i = 0; i < rxvm_invoke_binding_count; ++i) {
+        const rxvm_invoke_binding *row = &rxvm_invoke_bindings[i];
+        if (row->kind == RXVM_INVOKE_BIND_FUNCTION)
+            core_row(out, rxvm_invoke_provider_id, row->symbol, row->type, row->args);
+    }
+    fputs("    if provider == ", out);
+    quoted(out, rxvm_parse_cursor_provider_id);
+    fputs(" | provider == ", out);
+    quoted(out, rxvm_invoke_provider_id);
+    fputs(" then return -1\n    return 0\n", out);
 }
 
 /* The native table is declarative input, not an optimizer service. Resolve
@@ -850,6 +910,7 @@ int main(int argc, char **argv) {
     fputs("'x as .binary\n",out);
     if (typed && !typed_blob(out,rows,row_start,row_size)) goto cleanup;
     fputs("  return\n\ncatalog: class\n  *: factory\n    return\n",out);
+    core_methods(out);
     if (typed) typed_methods(out);
     fprintf(out, "  count: method = .int\n    return %d\n", OP_MAX_INSTRUCTIONS);
     fputs("  fingerprint: method = .string\n    return ", out); quoted(out, LL_RXAS_CATALOG_FINGERPRINT);

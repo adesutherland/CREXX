@@ -21,4 +21,9 @@ foreach(_crexx_catalog_input IN LISTS _crexx_catalog_inputs)
 endforeach()
 string(SHA256 _crexx_catalog_fingerprint "${_crexx_catalog_parts}")
 set_property(GLOBAL PROPERTY CREXX_RXAS_CATALOG_FINGERPRINT "${_crexx_catalog_fingerprint}")
+# Provider declarations affect the generated lookup independently of the
+# instruction schema digest carried by RXI1 capsules.
+list(APPEND _crexx_catalog_inputs
+  "${CMAKE_SOURCE_DIR}/binutils/rxcore_parse_decl.c"
+  "${CMAKE_SOURCE_DIR}/binutils/rxcore_invoke_decl.c")
 set_property(GLOBAL PROPERTY CREXX_RXAS_CATALOG_INPUTS "${_crexx_catalog_inputs}")

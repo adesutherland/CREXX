@@ -1,0 +1,11 @@
+.globals=0
+triple() .expose=math.triple
+   .meta "math.triple"="b" ".unknown" triple() "x=.unknown,y=.int"
+main() .locals=4
+   numsci 18,1,1
+   load r1,12
+   load r2,6
+   call2 r3,triple(),r1,r2
+   itos r3
+   say r3
+   ret 0

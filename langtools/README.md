@@ -22,7 +22,7 @@ on generator implementation and qualification details.
 | [Bootstrap](doc/bootstrap.md) | Native seed, L0/L1/L2, build dependencies and fixed-point publication. |
 | [Generation](doc/generation-design.md) | Pure generation, optional lexical capsules and atomic cache/output publication. |
 | [IR and analysis](doc/ir-design.md) | Checked IR, semantic services, facts, transformations, resolved procedural inlining and graph/effect proofs. |
-| [RXAS target](doc/rxas-design.md) | Canonical instruction metadata, selected records, register assignment, RXI1 inline capsules and batch splicing. |
+| [RXAS target](doc/rxas-design.md) | Canonical instruction metadata, selected records, register assignment, RXI1 capsules and RXBIN linking. |
 | [IR execution](doc/execute-design.md) | Trusted runtime handlers, manifests, leases, frame lifetime and suspension. |
 | [Performance toolkit](perf/README.md) | `rxbvm_audit` VM sampler/census and `llperf` static Level L scanner, profiler and scaling probe. |
 
@@ -261,7 +261,7 @@ stage and install component; neither SDK nor Level L imports them.
 
 Optional IR packages have separate targets and images:
 `rxfnsl_analysis` supplies [graphs, proofs and resolved IR inlining](doc/ir-design.md),
-`rxfnsl_rxas` supplies [RXAS records, register assignment and RXI1 capsule splicing](doc/rxas-design.md),
+`rxfnsl_rxas` supplies [RXAS records, register assignment, RXI1 splicing and linking](doc/rxas-design.md),
 and `rxfnsl_execute` supplies [bounded IR execution](doc/execute-design.md).
 Select them through imports and linking; normal SDK installation delivers all
 four images. Building the individual `rxfnsl` target prepares only the core and
@@ -272,12 +272,18 @@ targets merely because they ship with the SDK.
 |---|---|---|
 | `rxfnsl.rxbin` / `rxfnsl` | Core source, AST, IR and transformations | `library.rxbin` |
 | `rxfnsl-analysis.rxbin` / `rxfnsl_analysis` | `llirgraph`, `llireffects`, `llirinline` | Core and `library.rxbin` |
-| `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxi1capsule`, `llrxi1splice` | `library.rxbin` |
+| `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxi1capsule`, `llrxi1splice`, `llrxlink` | `library.rxbin` |
 | `rxfnsl-execute.rxbin` / `rxfnsl_execute` | `llirexecute` | Core, analysis and `library.rxbin` |
 
 The RXAS package also supplies the pure Rexx semantic graph builder, RXTB task
 binding and bounded single-module encoder for assembler and linker consumers.
 See the [semantic graph API](doc/rxas-design.md#semantic-graphs-and-task-bindings).
+
+Build the pure-Rexx linker with `cmake --build cmake-build-debug --target llrxlink`.
+Run `cmake-build-debug/bin/llrxlink -o app main.rxbin helpers.rxbin` or use
+the [link job API](doc/rxas-design.md#linking-rxbin-images) in a Level B program.
+The build still uses native `rxlink`. Use `--no-inline` with `llrxlink` to
+compare ordinary calls with eligible cross-module expansions.
 
 The [RXAS guide](doc/rxas-design.md#construct-one-function) supplies a complete
 independent producer. Its emitted program runs without these SDK images. The
@@ -330,8 +336,8 @@ The frozen toolchain reference under `research/level-l/toolchain/langtools/doc/R
 (when `research/` is present) retains experimental SSA/observation, typed RXAS optimization,
 assembler and native inline-adapter designs. Their source is retained under
 `research/level-l/toolchain/`; ordinary build, QA and installation do not use it.
-The historical `CREXX_BUILD_TARGET_IO` integration is unavailable. Research
-compiler selection remains separate from production SDK delivery.
+The SDK and linker build with `CREXX_BUILD_TARGET_IO=OFF`. Research compiler
+selection remains separate from production SDK delivery.
 
 The compiler-host contract projection under `research/level-l/toolchain/langtools/doc/compiler-host-contract.md`
 documents the separately selected research compiler provider. It is outside

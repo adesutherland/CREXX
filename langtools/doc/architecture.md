@@ -23,7 +23,8 @@ VM toolchain. The Level L specification language remains `options levell`.
 | `langtools/` | `rxlang`, callable generation, bootstrap, tool helpers, general examples, documentation and independent tests. |
 | `lib/rxfnsl/rexx/` | Core reusable source, lexer/parser, semantic records, tree, AST, flow, IR and transformation implementation. |
 | `lib/rxfnsl/analysis/` | Graph indexing, liveness, structured effect proofs and resolved procedural IR inlining. |
-| `lib/rxfnsl/rxas/` | Optional RXAS instruction catalogue, checked records, register assignment, RXI1 inline capsules and batch call-site splicing. |
+| `lib/rxfnsl/rxas/` | RXAS catalogue, checked records, register assignment, RXI1 capsules, batch splicing and the RXBIN link job. |
+| `langtools/rxlink/` | `llrxlink` command, control files and file I/O. |
 | `lib/rxfnsl/execute/` | Optional neutral IR execution with trusted host handlers. |
 | `lib/rxfnsl/unicode/` | Pinned Unicode property data and its build inputs. |
 | `research/level-l/compilers/` | Source-language grammars, semantic families, frontends, selectors, compiler services and language runtime adapters. |
@@ -44,7 +45,7 @@ make it a runtime dependency of every Level L program.
 |---|---|---|
 | `rxfnsl.rxbin` | `rxfnsl` | Core SDK; depends on `library.rxbin`. |
 | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` | `llirgraph`, `llireffects` and `llirinline`; depends on core and `library.rxbin`. |
-| `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxi1capsule` and `llrxi1splice`; depends on `library.rxbin`. |
+| `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxi1capsule`, `llrxi1splice`. The `llrxlink` job ships in this image too. It depends on `library.rxbin`. |
 | `rxfnsl-execute.rxbin` | `rxfnsl_execute` | `llirexecute`; depends on core, analysis and `library.rxbin`. |
 | `rxlanglib.rxbin` | `rxlanglib` | Specification frontend `llfront` and generation service `llgenerate`; depends on core and the B runtime. |
 | `llrxastext.rxbin`, `llbinmeta.rxbin`, `llfileoutput.rxbin` | Corresponding module name | Separate tool helpers for records, binary metadata and publication; the file publisher also uses the filesystem provider. |
@@ -308,6 +309,14 @@ It builds type, member, callable, dispatch and provider facts from linked
 metadata, resolves graph operands, and seals task targets with the graph
 digest. Both assembler input and previously linked modules use this owner.
 The instruction catalogue supplies operand roles to the physical codec.
+
+The [link job](rxas-design.md#linking-rxbin-images) owns selection, provider
+contracts and shared-pool relocation. The CLI supplies selectors and file
+contents. Only the selected definition can supply an inline body. The
+splicer edits decoded cells and the graph builder binds the resulting image.
+The build-time catalogue generator reads mandatory provider signatures from
+the same declarations as native linking. There is no runtime native linker
+dependency in the Rexx passes.
 
 `llrxi1capsule` extracts procedures from `RXBIN008` images, demotes eligible
 read-only scalar `attrlink` spans, verifies the six RXAS 1.0 summary duties in

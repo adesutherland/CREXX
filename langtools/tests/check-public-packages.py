@@ -18,11 +18,21 @@ GUIDE = Path(__file__).resolve().parents[1] / 'doc/rxas-design.md'
 RECODE = '''options levelb
 import rxfnsb
 import llrxbin
+import llrxlink
 
 main: procedure = .int
   img = .llrxbin..image()
+  linker = .llrxlink..job()
   raw = .binary
-  if \\img.decode(readbinary('public-target-linked.rxbin')) then do
+  if \\linker.input('public-target',readbinary('public-target.rxbin')) then do
+    say linker.error()
+    return 1
+  end
+  if \\linker.link() then do
+    say linker.error()
+    return 1
+  end
+  if \\img.decode(linker.image()) then do
     say img.error()
     return 1
   end
@@ -371,6 +381,7 @@ def main():
         for module, constructor in (
                 ('llirgraph', '.llirgraph..index(reference graph)'),
                 ('llrxas', '.llrxas..program(1,1)'),
+                ('llrxlink', '.llrxlink..job()'),
                 ('llirexecute', '.llirexecute..registry(contract)')):
             directory = work / ('missing-' + module); directory.mkdir()
             source = CORE.replace('import llir\n', 'import llir\nimport ' + module + '\n')

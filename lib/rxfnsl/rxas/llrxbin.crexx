@@ -1352,6 +1352,17 @@ modules: class
     if kind < 8 then return 0
     return kind - 7
 
+  /** Return the wire pool kind for a resolved operand or -1 for an
+   * immediate, register, branch address or graph ID. Both indices start
+   * at zero, as in graph_operand(). */
+  pool_operand: method = .int
+    arg opcode = .int, operand = .int
+    kind = .int
+    if operand < 0 | operand >= arity(opcode) then return -1
+    kind = <at..u8>((<packed..int>(opcode) _arity_start) + operand) _types
+    if kind < 3 | kind > 7 then return -1
+    return kind - 3
+
   /** Check a physical assembler operand, where graph references still name
    * strings in the selected pool. Opcode and position use catalogue numbering.
    * @return one for an admitted physical cell, zero for a bad value or slot.

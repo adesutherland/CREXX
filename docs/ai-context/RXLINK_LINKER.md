@@ -2,12 +2,13 @@
 
 The `rxlink` tool combines one or more assembled `.rxbin` modules into a linked image that keeps module boundaries while deduplicating compatible constant-pool leaves into one shared pool.
 
-The installed linker is the native C implementation in `linker/rxlinkmain.c`.
-Release 1 plans to ship `rxlink` in pure Rexx alongside the optimising `rxas`,
-`rxdas` and `crexx-contract` outside `research/`. The C implementations are
-the current behavioural references. The Rexx linker must preserve the CLI,
-selection and validation rules, binary format and packaging projections below.
-Its passes run without C/RXPA or LLVM/RXIR helpers. See the
+The build uses native `rxlink` in `linker/rxlinkmain.c`. The alternate
+command [`llrxlink`](../../langtools/rxlink/llrxlink-cli.crexx) calls the
+[pure-Rexx link job](../../langtools/doc/rxas-design.md#linking-rxbin-images)
+in `rxfnsl-rxas.rxbin`. It runs selection, relocation, graph binding and
+inlining without native pass helpers. The command can also run directly
+on the VM from its unlinked CLI, constituent modules and `library.rxbin`.
+Replacement of the build linker remains a separate gate in the
 [Release 1 plan](../release-1-plan.md#expanded-release-1-product-target).
 
 ## Purpose
@@ -80,6 +81,13 @@ before any positional input files:
 - `-i`: preserve `META_INLINE` inline-body metadata (stripped by default)
 - `-d`: accepted for CLI compatibility (`debug_mode` is currently parsed and unused)
 - `-h` / `-?`: print help and exit
+
+`llrxlink` additionally accepts `--no-inline` or a standalone `NOINLINE`
+control directive to disable cross-module expansion. This switch is independent
+of output stripping. Its packed CLI supports `-E UTF8` and `-E UTF-8` for
+UTF-8 hosts. For other platform codecs, set the VM's `-E` option when
+running the bytecode directly. The [command guide](../../langtools/doc/user-guide.md)
+describes the bootstrap invocation.
 
 ## Native-provider requirements
 
@@ -284,9 +292,9 @@ falling back to procedure-name dispatch.
 In the [Release 1 plan](../release-1-plan.md#expanded-release-1-product-target),
 source compilers handle in-module calls through the shared LLIR v2
 [`llirinline` pass](../../langtools/doc/ir-design.md#inline-resolved-procedural-ir).
-The optimising pure-Rexx `rxas` (`llrxi1capsule`) seals eligible
-callees (up to 40 normalized instructions by default) after optimisation. The
-pure-Rexx `rxlink` (`llrxi1splice`) consumes only those capsules
+The optimising pure-Rexx assembler uses `llrxi1capsule` to seal eligible
+callees (up to 40 normalized instructions by default) after optimisation.
+`llrxlink` passes selected procedure IDs to `llrxi1splice.splice_cells`
 for cross-module inlining. The selected provider's ordinary callable remains
 available.
 
@@ -351,18 +359,17 @@ deployable stripped image, and they may still expose variable names, compound
 names, constants, or live values. Keep the linked image unstripped when TRACE,
 RXDB source stepping, or source-level diagnostics are needed.
 
-`META_INLINE` carries optional build-time information. The installed C linker
-strips it by default (`STRIP INLINE`). Pass `-i` or `PRESERVE INLINE` to keep
-opaque `I6`/`I7` template strings for downstream C compiler imports or for
-tools that inspect the linked metadata. The current C RXBIN reader requires
-string references for the callable name and template payload.
+`META_INLINE` carries optional build-time information. Both linkers strip it
+by default (`STRIP INLINE`). Pass `-i` or `PRESERVE INLINE` to keep legacy
+template strings or binary RXI1 seals. The callable name is a string.
 
 The Release 1 pure-Rexx linker applies the same output policy **after** it
 uses eligible capsules. Final images strip `META_INLINE` by default. With
 `-i` or `PRESERVE INLINE`, linked libraries retain the assembler's compact
 binary `RXI1` capsules under `META_INLINE` (tag 16) for downstream links.
-Each retained capsule and its pool references must still describe the selected
-procedure after rewriting and relocation.
+The output metadata refers to the relocated symbol and binary constant.
+Capsule operands reference the seal's own constants and symbolic names.
+Only a later expansion resolves them to the consuming image's pool IDs.
 
 It intentionally does not remove runtime contract metadata such as:
 
@@ -398,8 +405,16 @@ Supported directives are:
 - `STRIP SOURCE`
 - `STRIP INLINE`
 - `PRESERVE INLINE`
+- `NOINLINE` (`llrxlink` only)
 
 ## Testing Guidance
+
+For the Rexx linker, run `ts_llrxlink_opt_rxbvm` for the public job,
+cell witnesses, task binding and module work ladder. Run
+`llrxlink_parity_rxbvm` for unlinked bootstrap, the packed command,
+native fixture comparisons and real SDK link recipes. The latter exercises
+both VM implementations when available. It redirects each recipe's output
+to a private directory, then runs consumers against those new libraries.
 
 When changing `rxlink`, keep three layers of coverage in mind:
 

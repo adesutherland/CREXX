@@ -1,0 +1,10 @@
+.globals=0
+cursor() .expose=rxparse.cursor.next
+   .meta "rxparse.cursor.next"="b" ".int" cursor() ""
+   .meta "rxparse.cursor.next"=".provider" "rxparse"
+custom() .expose=other.call
+   .meta "other.call"="b" ".int" custom() ""
+   .meta "other.call"=".provider.optional" "other"
+   .meta "other.call"=".provider" "other"
+main() .locals=1
+   ret 0

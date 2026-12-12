@@ -1,13 +1,14 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Extract the owning native metadata once at build time, never in a request.
-set_property(GLOBAL PROPERTY RXFNSL_RXAS_SELECTORS "llrxascatalog;llrxas;llrxbin;llrxgraph;llrxi1capsule;llrxi1splice")
+set_property(GLOBAL PROPERTY RXFNSL_RXAS_SELECTORS "llrxascatalog;llrxas;llrxbin;llrxgraph;llrxi1capsule;llrxi1splice;llrxlink")
 add_executable(llrxascataloggen EXCLUDE_FROM_ALL
   "${CMAKE_SOURCE_DIR}/tools/generate-rxas-catalog.c"
   "${CMAKE_SOURCE_DIR}/binutils/include/opdata.c"
   "${CMAKE_SOURCE_DIR}/binutils/rxopmeta.c")
 target_include_directories(llrxascataloggen PRIVATE
   "${CMAKE_SOURCE_DIR}/binutils/include" "${CMAKE_SOURCE_DIR}/interpreter")
+target_link_libraries(llrxascataloggen PRIVATE rxbin)
 include("${CMAKE_SOURCE_DIR}/cmake/CrexxRxasCatalog.cmake")
 get_property(_catalog_inputs GLOBAL PROPERTY CREXX_RXAS_CATALOG_INPUTS)
 get_property(_fingerprint GLOBAL PROPERTY CREXX_RXAS_CATALOG_FINGERPRINT)
@@ -20,6 +21,7 @@ if(BUILD_TESTING)
     "${CMAKE_SOURCE_DIR}/binutils/rxopmeta.c")
   target_include_directories(test_llrxascataloggen_no_tmpfile PRIVATE
     "${CMAKE_SOURCE_DIR}/binutils/include" "${CMAKE_SOURCE_DIR}/interpreter")
+  target_link_libraries(test_llrxascataloggen_no_tmpfile PRIVATE rxbin)
   target_compile_definitions(test_llrxascataloggen_no_tmpfile PRIVATE
     LL_RXAS_CATALOG_FINGERPRINT="${_fingerprint}")
   add_test(NAME llrxascataloggen_scratch
@@ -49,7 +51,8 @@ if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)
 endif()
 set(_bins)
-foreach(_module llrxascatalog llrxas llrxbin llrxgraph llrxi1capsule llrxi1splice)
+get_property(_modules GLOBAL PROPERTY RXFNSL_RXAS_SELECTORS)
+foreach(_module IN LISTS _modules)
   set(_source "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx")
   set(_deps)
   set(_include "${_imports};${CMAKE_CURRENT_BINARY_DIR}")
@@ -63,6 +66,10 @@ foreach(_module llrxascatalog llrxas llrxbin llrxgraph llrxi1capsule llrxi1splic
     elseif(_module STREQUAL "llrxgraph")
       set(_include "${CMAKE_CURRENT_BINARY_DIR}")
       list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxbin.rxbin")
+    elseif(_module STREQUAL "llrxlink")
+      list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxbin.rxbin"
+        "${CMAKE_CURRENT_BINARY_DIR}/llrxgraph.rxbin"
+        "${CMAKE_CURRENT_BINARY_DIR}/llrxi1splice.rxbin")
     elseif(_module MATCHES "^llrxi1(capsule|splice)$")
       list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxbin.rxbin")
       if(_module STREQUAL "llrxi1splice")
@@ -83,8 +90,14 @@ set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_link_image "${_link_root}/rxfnsl-rxas.rxbin")
 set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
 set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-rxas.rxbin.tmp")
+set(_inputs "")
+set(_includes "")
+foreach(_module IN LISTS _modules)
+  string(APPEND _inputs "INPUT ${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin\n")
+  string(APPEND _includes "INCLUDE ${_module}\n")
+endforeach()
 file(GENERATE OUTPUT "${_control}" CONTENT
-  "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxascatalog.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxas.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxbin.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxgraph.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxi1capsule.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxi1splice.rxbin\nINCLUDE llrxascatalog\nINCLUDE llrxas\nINCLUDE llrxbin\nINCLUDE llrxgraph\nINCLUDE llrxi1capsule\nINCLUDE llrxi1splice\nPRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-rxas\n")
+  "${_inputs}${_includes}PRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-rxas\n")
 crexx_add_fixture_command(OUTPUT "${_link_image}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_link_root}"
   COMMAND $<TARGET_FILE:rxlink> -c "${_control}"

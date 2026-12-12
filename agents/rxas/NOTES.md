@@ -25,4 +25,6 @@ When delegating to `crexx-development` (`development` or `quality-review`):
 2. Keep tasks single-purpose and bounded (specific files, explicit read-only vs
    edit authority, and concrete pass checks).
 3. Require an explicit per-item completion checklist in the deliverable and
-   verify every item on return to catch early GPT-6.2 turn exits.
+   verify every item on return (`crexx-development` runs on OpenAI Astra 6.3
+   `xhigh` as of 12 December 2026; monitor turn completion, thoroughness and
+   adherence to `AGENTS.md` / `OPTIMIZER_RULES.md`).

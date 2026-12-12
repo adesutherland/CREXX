@@ -3211,7 +3211,7 @@ The core `rxfnsl.rxbin` image supplies parsing, trees, `llir` and
 | Index IR control, loops or liveness | `llirgraph` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Describe effects and request checked proofs | `llireffects` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Inline resolved procedural IR calls (including exposed caller slots) | `llirinline` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
-| Inspect RXAS, assign registers, read/write RXBIN 008, bind its semantic graph or seal/splice RXI1 capsules | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxi1capsule`, `llrxi1splice` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
+| Inspect RXAS, assign registers, read/write or link RXBIN 008, bind its semantic graph or seal/splice RXI1 capsules | `llrxascatalog`, `llrxas`, `llrxbin`, `llrxgraph`, `llrxlink`, `llrxi1capsule`, `llrxi1splice` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
 | Run admitted IR with host-defined operations | `llirexecute` | `rxfnsl-execute.rxbin` | `rxfnsl_execute` |
 
 Analysis depends on core; execution depends on core and analysis. The RXAS
@@ -3593,6 +3593,57 @@ batch call-site splicing and four-step post-inline cleanup). The
 [RXAS reference](rxas-design.md) covers candidate restrictions, windows, budgets,
 the catalogue query surface and the
 [RXI1 capsule and splicing contract](rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing).
+
+### Link RXBIN modules with llrxlink
+
+The installed `llrxlink` command links RXBIN 008 modules in pure Rexx.
+The build continues to invoke the native `rxlink` command by default.
+
+```sh
+llrxlink -o application main.rxbin utilities.rxbin library.rxbin
+llrxlink -r utilities -i -o utilities-package utilities.rxbin
+llrxlink -c application.ctl
+```
+
+The linker selects the roots and their providers, remaps the shared pool
+and semantic graph, and writes one linked image. Selected cross-module
+calls with eligible RXI1 seals can be inlined. Use `--no-inline` to retain
+calls or `-i` to preserve inline metadata for a subsequent link. These
+controls are independent. `-s` strips source and TRACE metadata.
+
+Use repeated `-r selector` options to select explicit roots, `-m path` to
+write a link map and `-p path` for native-provider packaging requirements.
+A control file supports `INPUT`, `ROOT`, `INCLUDE`, `OMIT`, `OUTPUT`,
+`MAP`, `PROVIDERS`, `STRIP SOURCE`, `STRIP INLINE`, `PRESERVE INLINE`
+and the standalone `NOINLINE` directive. Control values run to the end of
+the line and may be enclosed in single or double quotes. The linker reads
+control directives after options and before positional inputs. The
+`-l 'dir1;dir2'` option searches for bare input and output names.
+Supply the control file's own path directly with `-c`.
+
+The packed command accepts `-E UTF8` and `-E UTF-8`, case-insensitively,
+for the host's UTF-8 control and report files. Other encoding names produce
+an error. When invoking the bytecode directly, the VM's own `-E encoding`
+option precedes the modules and selects its platform text codec. RXBIN
+inputs and outputs always use binary I/O.
+
+For a link-free Stage 0 invocation, load the standalone CLI at
+`<build>/langtools/rxlink/llrxlink-cli.rxbin`, each standalone module
+listed by `INPUT` in `<build>/lib/rxfnsl/rxas/rxas.ctl` in file order,
+and `<build>/bin/library.rxbin`. The current recipe can be run from the
+repository root with this shell command. `-a` introduces linker arguments.
+
+```sh
+build=cmake-build-debug
+set -- "$build/langtools/rxlink/llrxlink-cli.rxbin"
+while IFS= read -r line; do
+    case "$line" in
+        "INPUT "*) set -- "$@" "${line#INPUT }" ;;
+    esac
+done < "$build/lib/rxfnsl/rxas/rxas.ctl"
+"$build/bin/rxbvm" --no-autoload "$@" "$build/bin/library.rxbin" \
+    -a -o application main.rxbin utilities.rxbin
+```
 
 ### Execute IR through trusted handlers
 

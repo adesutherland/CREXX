@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Semantic graphs and resolved RXBIN module admission. */
 options levelb
-namespace llrxgraph expose builder binding f64 sha256 task_placeholder graph_digest materialize_task_bindings validate_resolved encode_resolved
+namespace llrxgraph expose builder binding f64 sha256 task_placeholder graph_digest materialize_task_bindings validate_resolved encode_resolved parse_signature args_equal semantic_string source_text
 import llrxbin
 import llrxascatalog
 
@@ -977,9 +977,13 @@ radix_order: procedure
   end
   return
 
-/* A semantic field is a C string within a validated RXC8 STRING payload.
- * Its first embedded NUL terminates the graph spelling, even when the value
- * retains subsequent bytes for other consumers. */
+/** Read a validated RXC8 STRING record from the given pool.
+ * @param pools decoded source pools
+ * @param pool zero-based pool index
+ * @param id zero-based record index
+ * @return the graph spelling up to the first NUL, preserving the source
+ * record's remaining bytes for other consumers
+ */
 semantic_string: procedure = .string
   arg expose pools = .llrxbin..pools, pool = .int, id = .int
   payload = .binary; bytes = .binary; pos = .int; n = .int
@@ -991,6 +995,35 @@ semantic_string: procedure = .string
   if pos = 16 then return ''
   bytes = <at..binary>(16,pos-16) payload
   return bytes as .string
+
+/** Recover the source spelling before looking it up in the destination.
+ * A factory stores a member descriptor and a separate interface type.
+ * @param graph validated source graph
+ * @param kind operand kind returned by graph_operand()
+ * @param id zero-based graph index for that kind
+ * @param text reconstructed type, member descriptor or factory selector
+ * @return 1 on success, 0 for a malformed factory signature
+ */
+source_text: procedure = .int
+  arg expose graph = .llrxbin..graph, kind = .int, id = .int, expose text = .string
+  owner = .int; member = .int; name = .string; result = .string; args = .string
+  contract = .string; selector = .string; types = .string[]; flags = .int[]
+  if kind = 1 then do
+    text = graph.string_bytes(graph.field(1,id,1)) as .string
+    return 1
+  end
+  if kind = 2 then do
+    text = graph.string_bytes(graph.field(2,id,2)) as .string
+    return 1
+  end
+  owner = graph.field(8,id,1); member = graph.field(8,id,2)
+  contract = graph.string_bytes(graph.field(1,owner,1)) as .string
+  selector = graph.string_bytes(graph.field(2,member,1)) as .string
+  text = graph.string_bytes(graph.field(2,member,2)) as .string
+  if \parse_signature(text,name,result,args,types,flags) then return 0
+  if selector \== '*' then contract = contract || '..' || selector
+  text = signature_parts(contract,result,args)
+  return 1
 
 semantic_member_flags: procedure = .int
   arg text = .string
@@ -1326,30 +1359,6 @@ semantic_build: class
         pc = pc + n + 1
       end
     end
-    return 1
-
-  /* Recover the source spelling from the module's graph. A factory stores
-   * a member descriptor plus a separate interface type; reconstruct the
-   * selector spelling before looking it up in the destination. */
-  source_text: method = .int
-    arg expose graph = .llrxbin..graph, kind = .int, id = .int, expose text = .string
-    owner = .int; member = .int; name = .string; result = .string; args = .string
-    contract = .string; selector = .string; types = .string[]; flags = .int[]
-    if kind = 1 then do
-      text = graph.string_bytes(graph.field(1,id,1)) as .string
-      return 1
-    end
-    if kind = 2 then do
-      text = graph.string_bytes(graph.field(2,id,2)) as .string
-      return 1
-    end
-    owner = graph.field(8,id,1); member = graph.field(8,id,2)
-    contract = graph.string_bytes(graph.field(1,owner,1)) as .string
-    selector = graph.string_bytes(graph.field(2,member,1)) as .string
-    text = graph.string_bytes(graph.field(2,member,2)) as .string
-    if \parse_signature(text,name,result,args,types,flags) then return 0
-    if selector \== '*' then contract = contract || '..' || selector
-    text = signature_parts(contract,result,args)
     return 1
 
   bind_operand: method = .int
