@@ -21,6 +21,21 @@ typedef struct lineage_probe {
     int writes;
 } lineage_probe;
 
+static void check_initial_lineage(void) {
+    /* The CLI supplies its own storage. rxvm_create's calloc would hide
+     * an omitted field in the common context initializer. */
+    rxvm_context context = {0};
+    proc_runtime previous = {0};
+    context.initializer_entry_procedure = &previous;
+    context.initializer_entry_depth = 7u;
+    rxinimod(&context);
+    CHECK(context.initializer_entry_procedure == NULL,
+          "context starts without an initializer procedure");
+    CHECK(context.initializer_entry_depth == 0u,
+          "context starts without an initializer depth");
+    rxfremod(&context);
+}
+
 static int probe_writer(int stream, const char *bytes, size_t length,
                         void *userdata) {
     lineage_probe *probe = userdata;
@@ -33,6 +48,9 @@ static int probe_writer(int stream, const char *bytes, size_t length,
     CHECK(probe->writes++ == 0, "initializer checkpoint runs exactly once");
     CHECK(probe->owner->initializer_state == RXVM_INIT_INITIALIZING,
           "module is still initializing at callback");
+    CHECK(probe->context->initializer_entry_procedure == saved_proc &&
+          saved_proc != NULL && probe->context->initializer_entry_depth > 0u,
+          "initializer has an active procedure and depth during execution");
     CHECK(probe->owner->globals[0]->int_value == 1,
           "internal helper ran before public reentry");
     CHECK(rxvm_call(probe->context, "lineage.helper", 0, NULL) != 0,
@@ -50,6 +68,7 @@ int main(int argc, char **argv) {
     lineage_probe probe;
 
     if (argc != 2) return 2;
+    check_initial_lineage();
     context = rxvm_create();
     CHECK(context != NULL, "create VM context");
     if (!context) return 1;
@@ -67,6 +86,9 @@ int main(int argc, char **argv) {
     CHECK(rxvm_initialize(context) == 0,
           "initializer continues after rejected public reentry");
     CHECK(probe.writes == 1, "callback ran once");
+    CHECK(context->initializer_entry_procedure == NULL &&
+          context->initializer_entry_depth == 0u,
+          "initializer restores inactive procedure and depth");
     CHECK(probe.owner->initializer_state == RXVM_INIT_READY,
           "initializer publishes READY after successful completion");
     CHECK(probe.owner->globals[0]->int_value == 2,

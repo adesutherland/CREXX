@@ -54,7 +54,8 @@ class Strategy(unittest.TestCase):
             self.assertTrue(set(names) <= P.MEMORY_TESTS)
         known=set(re.findall(r'^#{2,3} (SAN-[0-9]+)\b',
                             (ROOT/'docs/SANITIZER-WORKLIST.md').read_text(encoding='utf-8'),re.MULTILINE))-{'SAN-009'}
-        self.assertTrue(known <= P.MEMORY_REGRESSIONS.keys())
+        self.assertEqual(known - P.MEMORY_REGRESSIONS.keys(), set(),
+                         'sanitizer findings without a mapped regression')
         invalid={'schema':1,'panels':{'one':{'boundary':'owned','tests':['duplicate','duplicate']}},'regressions':{}}
         with patch.object(Path, 'read_text', return_value=json.dumps(invalid)):
             with self.assertRaisesRegex(ValueError, 'duplicate'):

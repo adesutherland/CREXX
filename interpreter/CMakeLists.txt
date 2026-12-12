@@ -2942,7 +2942,7 @@ crexx_configure_module_initializer_test(module_initializers-rxbvml)
 
 # An initializer may call its own helpers, while a host callback cannot borrow
 # that call lineage to enter the still-initializing module.
-add_custom_command(
+crexx_add_fixture_command(
         OUTPUT test_initializer_lineage.rxbin
         COMMAND $<TARGET_FILE:rxas> -o test_initializer_lineage
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_initializer_lineage
