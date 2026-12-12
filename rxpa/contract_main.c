@@ -5,7 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#include <fcntl.h>
 #include <io.h>
+#include <share.h>
+#include <sys/stat.h>
 #include <windows.h>
 #else
 #include <dlfcn.h>
@@ -81,17 +84,49 @@ static int valid_id(const char *id) {
     return 1;
 }
 
+#ifdef _WIN32
+/* The legacy MinGW CRT rejects fopen's "x" mode. Reserve the sibling
+ * exclusively before attaching a stream, including after PID reuse. */
+static FILE *open_sibling(const char *output, char *temp, size_t size) {
+    unsigned int attempt;
+    for (attempt = 0; attempt < 100; ++attempt) {
+        FILE *stream;
+        int fd = -1, error;
+        snprintf(temp, size, "%s.%lu.%u", output, (unsigned long)GetCurrentProcessId(), attempt);
+        error = _sopen_s(&fd, temp, _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY | _O_NOINHERIT,
+                         _SH_DENYNO, _S_IREAD | _S_IWRITE);
+        if (error == EEXIST) continue;
+        if (error) { errno = error; return NULL; }
+        stream = _fdopen(fd, "wb");
+        if (!stream) {
+            error = errno;
+            _close(fd);
+            remove(temp);
+            errno = error;
+        }
+        return stream;
+    }
+    errno = EEXIST;
+    return NULL;
+}
+#endif
+
 static int emit(int binary, const char *provider, const char *output) {
     FILE *out = stdout;
     char *temp = NULL;
     int ok;
     if (output) {
-        temp = malloc(strlen(output) + sizeof(".XXXXXX"));
-        if (!temp) { fputs("rxpa-contract: out of memory\n", stderr); return 0; }
-        snprintf(temp, strlen(output) + sizeof(".XXXXXX"), "%s.XXXXXX", output);
 #ifdef _WIN32
-        out = _mktemp_s(temp, strlen(temp) + 1) ? NULL : fopen(temp, "wbx");
+        size_t size = strlen(output) + sizeof(".4294967295.99");
 #else
+        size_t size = strlen(output) + sizeof(".XXXXXX");
+#endif
+        temp = malloc(size);
+        if (!temp) { fputs("rxpa-contract: out of memory\n", stderr); return 0; }
+#ifdef _WIN32
+        out = open_sibling(output, temp, size);
+#else
+        snprintf(temp, size, "%s.XXXXXX", output);
         {
             int fd = mkstemp(temp);
             out = fd < 0 ? NULL : fdopen(fd, "wb");

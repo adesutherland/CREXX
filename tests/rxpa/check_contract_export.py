@@ -40,10 +40,12 @@ def check_pair(plugin, table, expected_count, name, result, args, headers):
     assert data.startswith(b"cReXx008")
     assert data == (table.parent / "contracts" / sidecar.name).read_bytes()
     image = work / sidecar.name
+    image.write_bytes(b"previous contract")
     run(tool, "--rxbin", plugin, "-o", image)
     assert data == image.read_bytes()
     run(check_image, image, str(expected_count))
-    dump = run(das, "-p", image).decode()
+    # Windows text streams emit CRLF. Keep the RXBIN comparison above byte-exact.
+    dump = run(das, "-p", image).decode().replace("\r\n", "\n")
     assert f"* MODULE - {provider}\n" in dump
     assert "* CODE SEGMENT - Size 0x0\n" in dump
     assert ".globals=0\n" in dump
@@ -107,3 +109,10 @@ with tempfile.TemporaryDirectory(prefix="rxpa-contract-") as scratch:
     run(tool, "--rxas", no_init, error="no _initfuncs")
     run(tool, "--rxas", work / "missing.rxplugin", error="cannot load")
     run(tool, "--rxbin", fs, "-o", work / "missing" / "file", error="rxpa-contract:")
+
+    # Force replacement to fail after writing the sibling file.
+    occupied = work / "occupied"
+    occupied.mkdir()
+    before = set(work.iterdir())
+    run(tool, "--rxbin", fs, "-o", occupied, error="cannot write")
+    assert occupied.is_dir() and set(work.iterdir()) == before
