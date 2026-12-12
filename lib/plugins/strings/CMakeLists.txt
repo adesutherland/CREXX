@@ -11,6 +11,7 @@ include(${CMAKE_SOURCE_DIR}/rxpa/RXPluginFunction.cmake)
 
 # Create dynamic plugin module
 add_dynamic_plugin_target(_strings strings.c)
+target_link_libraries(_strings PRIVATE ${CREXX_MATH_LIBRARY})
 
 add_custom_target(strings_test ALL)
 crexx_add_rexx_opt_matrix(
