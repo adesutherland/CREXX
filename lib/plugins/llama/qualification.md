@@ -87,6 +87,11 @@ configuration; MinGW now has a mandatory core-only QA gate and no binary deliver
 Use `rxvm` as the public entry point: archive inspection verifies its relative
 selected-VM symlink on Unix/macOS and identical executable copy on Windows.
 
+The Windows build stages the bridge and its linked DLLs beside the public
+plugin before `rxpa-contract` loads it. GPU backends stay in `bin/providers`.
+Release smoke uses the packaged exporter and plugin in the consumer
+environment and compares the RXBIN 008 declarations with the build output.
+
 ## Trained-model platform and delivery matrix
 
 | Target / backend | BGE embeddings and Smol generation | Installed VM / relocated native | Remaining proof |
