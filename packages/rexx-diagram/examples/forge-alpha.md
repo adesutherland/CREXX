@@ -1,5 +1,62 @@
 # Build the diagram alpha on Apple Silicon
 
+For the installed tool, see the [five-minute start](alpha-quickstart.md).
+
+## Build a standalone download
+
+The [diagram installer workflow](../../../.github/workflows/diagram-installer.yml)
+builds on macOS 26 arm64. It uses this checkout's compiler and RXForge,
+the pinned Adaptagrams routing sources, and Homebrew's LLVM, CMake, Ninja,
+pkgconf, Graphviz and librsvg. These are builder dependencies. The installed
+runtime and the project skills work independently of RAG.
+
+To repeat the build from the repository root with these tools installed,
+start with a new directory. The driver fetches the pinned routing sources.
+
+```sh
+work=$(mktemp -d)
+bash packages/rexx-diagram/alpha/build-macos.sh "$work"
+bash packages/rexx-diagram/tests/check_alpha_bundle.sh "$work/diagram/alpha-bundle"
+```
+
+The three test groups use independent home directories. Any failing group
+stops delivery. A push changing the diagram package or this workflow on
+`temp/diagram-generator` starts the candidate build. Once the workflow is on
+the default branch, maintainers can also run it manually from that branch,
+`develop` or the dedicated branch. Pull requests cannot start the signing job.
+
+The job uses the existing [repository signing secrets](../../../docs/packaging/macos-signing-notarization.md).
+It imports both Developer ID identities into a temporary keychain and checks
+that each matches the selected team. It removes the keychain after signing.
+Only the submission step receives the Apple ID and app-specific password.
+The job has read-only repository access. It checks the signed installer,
+requires Apple's Accepted result, staples and validates the ticket, checks
+Gatekeeper and runs the package test again.
+
+### Publish a checked candidate
+
+Use the successful run for the exact reviewed revision. Require the usual
+CREXX hosted checks and publication approval. Download the
+`crexx-diagram-arm64-<full commit>` artifact and verify its installer digest
+against the run. Check the signature, ticket and Gatekeeper on the downloaded
+package. Create a separate **prerelease** tagged `diagram-v<version>` at that
+revision. Attach the unchanged `.pkg`, `Start-here.md` and the routing sources.
+Keep the core version, latest release and development snapshot unchanged.
+Never replace a published version. Download the public package without
+credentials, compare the bytes with the checked package and repeat the
+[second Mac exercise](alpha-mac-check.md) before recipient handoff.
+
+The release's source tree contains the diagram application and build scripts.
+`Adaptagrams-source.tar.gz` contains the matching libavoid and libvpsc sources
+and licences. To relink with changes, complete the local build above, edit
+the copy under `$work/adaptagrams/cola`, then run
+`cmake --build "$work/routing"` and
+`cmake --build "$work/diagram" --target rexx_diagram_alpha_check`.
+Use these CMake commands directly for modified routing inputs. The clean
+release driver deliberately refuses a modified dependency.
+
+## Use a prepared SDK
+
 Start with a prepared ARM64 cREXX Debug SDK from the same revision. Its
 `bin` directory must provide `rxc`, `rxas`, `rxlink`, `rxlang`, `rxforge`, the
 RXForge backend, static runtime and provider archives, and the standard

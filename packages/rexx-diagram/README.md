@@ -73,6 +73,7 @@ and signed installation by limiting new notation work first.
 | 15.9 · AC60 | Done locally | Provide a five-minute start and a fictional healthcare case with source evidence, model, multiple views, a challenge and same-width iterations. |
 | 15.10 · AC61 | Done locally | Rehearse in a fresh agent context using unfamiliar material, test the primary and competing readings and repair misleading results before freeze. |
 | 15.11 · AC62 | Open | Meet AC46 on the exact signed, notarised and stapled package. Verify launcher and skill discovery, dependencies, minimum OS, clean installation, preserved user work, upgrade and removal. |
+| 15.12 · AC63 | In progress | Build the standalone macOS ARM64 installer in a dedicated GitHub Actions workflow. Use the matching CREXX source, pinned routing sources and existing Apple secrets. Check the bundle, Developer ID signatures, Apple acceptance, stapling, Gatekeeper and the expanded product. Stop on missing credentials or a failed gate. Check the downloadable bytes against the qualified package. |
 
 AC52 anchors the command contract for the later steps. AC53 precedes
 AC54. AC55 and AC56 feed AC57. Rehearse the supported palette and examples
@@ -104,6 +105,16 @@ deployment targets at packaging time. Use the [packaging procedure](examples/for
 for a local smoke test on the expanded signed product. Adrian will run the
 independent installation in Codex on another Mac. AC46 and AC62 stay open
 until notarisation, stapling and the external installation checks pass.
+
+AC63 automates the build and Apple checks for AC62. Keep the diagram
+version independent of the core and RAG versions. A build must be usable
+without a RAG installation, repository checkout or Python on the recipient's
+Mac. Separate the read-only build and signing work from publication.
+Publishing a versioned download requires a release decision and must preserve
+the existing core releases, snapshots and previously published versions.
+Verify the workflow locally with a clean build, negative checks and a
+package rehearsal. Only hosted execution can establish acceptance by Apple
+and a working download. Keep the second Mac exercise independent.
 
 ### STEP14 · Choose a strategy suite for a decision
 
