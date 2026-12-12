@@ -1,0 +1,11 @@
+options levelb
+main: procedure = .int
+  say sum(1)
+  say sum(1,2,3,4,5)
+  return 0
+sum: procedure = .int
+  arg first = .int, ... = .int
+  do i = 1 to arg[0]
+    first = first + arg[i]
+  end
+  return first

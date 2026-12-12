@@ -1,0 +1,36 @@
+/* Preserve the same receiver across two statically resolved methods.
+ * The public shape and callable bodies remain independently available. */
+.meta "local.point"="b" ".unknown" .class
+.meta "local.point._x"="b" ".int" .attr 1
+.globals=0
+main() .locals=2
+   setattrs r0,1
+   objtype r0,"local.point"
+   load r1,40
+   attrseti r0,1,r1
+   checkinit r0
+   attrgeti r1,1,r0
+   iadd r1,r1,2
+   attrseti r0,1,r1
+   itos r1
+   say r1
+   checkinit r0
+   attrgeti r1,1,r0
+   iadd r1,r1,1
+   attrseti r0,1,r1
+   itos r1
+   say r1
+   ret 0
+make() .locals=1
+   .meta "local.point.§factory"="b" ".point" make() "seed=.int"
+   setattrs r0,1
+   objtype r0,"local.point"
+   attrseti r0,1,a1
+   ret r0
+step() .locals=1
+   .meta "local.point.step"="b" ".int" step() "amount=.int"
+   checkinit a1
+   attrgeti r0,1,a1
+   iadd r0,r0,a2
+   attrseti a1,1,r0
+   ret r0

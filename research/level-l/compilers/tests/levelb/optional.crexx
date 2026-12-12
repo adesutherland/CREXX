@@ -1,0 +1,10 @@
+options levelb
+main: procedure = .int
+  say probe(3)
+  say probe(3,4)
+  say probe(3,4,5)
+  return 0
+probe: procedure = .int
+  arg x = .int, ?y = .int, z = 9
+  if ?y then return x + y + z
+  return x + z

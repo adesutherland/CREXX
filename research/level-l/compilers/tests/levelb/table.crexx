@@ -1,0 +1,17 @@
+options levelb
+namespace table
+tables: procedure expose bytes width
+  constant width = 2
+  constant bytes = '0034'
+                   'ABFE'x as .binary
+  return
+main: procedure = .int
+  slice = .binary
+  n = width
+  assembler bresize slice,n
+  index = 1
+  assembler bcopy slice,bytes,index
+  say <compare..binary>(bytes,index,slice)
+  say index
+  say <at..u8>(index) slice
+  return 0

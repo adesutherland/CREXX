@@ -1,4 +1,24 @@
-# C/G IR to RXAS
+# Compiler IR to RXAS
+
+## Level B
+
+The [B backend](../levelb/README.md) records typed values and mutable
+locations separately. It freezes operation signatures before creating a
+checked LLIR v2 module. Argument slots for eligible exposed formals map to
+caller slots through `llirinline`. Value arguments are independent inputs.
+`llirservices` owns semantic simplification. The selector verifies each
+instruction with `llrxas` and the generated catalogue, then returns the
+writer's complete chunks. Physical optimisation, RXI1 sealing and cross-module
+expansion belong to the assembler and linker.
+
+The numeric prologue sets the procedure defaults or constants before the
+first body operation. An inherited setting keeps its caller value, so the
+selector uses individual setters for the remaining components. Calls that
+need their own context retain their frame. Counted calls own a disjoint
+range containing the count followed by the argument cells. A value tail
+can update these private cells. An exposed tail links them to the caller.
+
+## C and G
 
 The backend emits RXAS for the current [Classic C profile](levelc-conformance.md)
 and the admitted typed G profile. `llrxc-c` and `llrxc-g` are separately selected
@@ -50,7 +70,7 @@ the optional `META_INLINE` envelope, separate from native RXC's I4–I7 AST form
 The linker validates and remaps the declared splice ABI; it does not discover
 source-language semantics or re-prove instruction bodies. Native B stays the
 build seed, and Classic C activation/pool/dynamic calls stay on their present
-ordinary-call path. No new G language coverage or B compiler is selected.
+ordinary-call path. The G profile selects its own compiler independently.
 
 The G service runs ordinary semantic optimization before selecting one original
 generation of exact local static calls through shared `llirinline`; direct

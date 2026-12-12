@@ -1,0 +1,18 @@
+options levelb
+namespace shapes
+main: procedure = .int
+  box = .counter.start(40)
+  say box.next()
+  say box.next()
+  return 0
+sequence: interface
+  next: method = .int
+counter: class implements .sequence
+  _count = .int
+  start: factory
+    arg seed = .int
+    _count = seed
+    return
+  next: method = .int
+    _count = _count + 1
+    return _count

@@ -1,0 +1,6 @@
+/* The assembler owns the seal. This file contains only a public callable. */
+.globals=0
+increase() .locals=1 .expose=arithmetic.increase
+   .meta "arithmetic.increase"="b" ".int" increase() "x=.int"
+   iadd r0,a1,2
+   ret r0

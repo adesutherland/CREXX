@@ -2,7 +2,7 @@
 
 These independent compiler services are written in Level B using Level L for
 recognition, trees, IR, analysis and output. Native `rxc` builds the tools and
-libraries; new C/G source compilation requests use their own frontends and
+libraries. B, C and G source compilation requests use their own frontends and
 selectors. Existing RXAS, RXLINK and VM tools assemble, link and execute their
 ahead-of-time output.
 
@@ -10,18 +10,13 @@ The Classic C research profile uses its
 existing instruction/BIF panel and compact interaction checks, with known defects
 and limitations recorded explicitly. [PLAN.md](PLAN.md) owns this bounded local
 acceptance; it commissions no release, platform, installation, sanitizer or
-performance campaign and no publication. New B/G work, self-hosting and default
-compiler replacement are outside scope; existing shared/G specifications remain.
+performance campaign and no publication. The [Level B research compiler](levelb/README.md)
+has a separate source-to-VM panel. Self-hosting and default compiler replacement
+retain their own acceptance criteria.
 
-The [toolchain plan](../toolchain/PLAN.md#active-strategy) owns the separate
-LLVM/RXIR strategy and open optional RXPA provider outcome with statically linked
-LLVM/MLIR. Its rrxas comparative/self-build stream is paused; that status does
-not close this compiler plan's acceptance criteria.
-The [current prototype](../rxir/README.md) connects these frontends and selectors
-through a separate native MLIR executable; it does not implement that provider.
-Basic Level B capabilities remain available without LLVM. Native acceleration
-and additional native-only capabilities are optional, with no parity requirement.
-The compiler delivery criteria above remain separate.
+The [toolchain plan](../toolchain/PLAN.md#active-strategy) defines the pure
+Rexx compiler and assembly pipeline. The separate [RXIR experiment](../rxir/README.md)
+has no role in the Level B compiler, its optimisation passes or its bootstrap.
 
 ## Start here
 
@@ -56,16 +51,18 @@ cmake --install cmake-build-debug --prefix '/tmp/crexx review'
 cmake --install cmake-build-debug --prefix '/tmp/crexx review' --component ResearchCompilers
 ```
 
-Select `G` for the separate G research product; the default is `C;G`. There is
-no research B product. Build-tree products are under
+Select `B` for the Level B compiler or `"B;C;G"` for all three products.
+The default selection remains `C;G`. Build-tree products are under
 `cmake-build-debug/research/level-l/compilers/products/`. The base stage and
 installation supply the SDK/tools and ordinary runtime; the research stage and
 component add the selected compiler products. Installation copies prepared
-outputs and does not build missing products. The research stage includes the
-selected C dynamic-runtime image and contract-provider package.
+outputs and does not build missing products. Selecting Classic C adds the
+dynamic-runtime image and contract-provider package. A B-only installation
+adds just the packed command and the compiler service.
 
 | Product | Purpose |
 |---|---|
+| `llrxc-b`, `llbcompiler.rxbin` | [Level B command and reusable compile service](levelb/README.md) over the Level L SDK. |
 | `llrxc-c`, `llccompiler.rxbin` | Classic C command and reusable compile service; `llrxc-c --run` shares the interpreter. |
 | `llrexx`, `llrexx.rxbin` | File-only Classic COMMAND interpreter using the full-program C frontend/IR runtime. |
 | `llcbrowser.rxbin` | Bounded embedded source entry over the same COMMAND runtime, with external source lookup disabled and a separate structured result. |
@@ -89,6 +86,10 @@ for their distinct interfaces.
 
 ## Research checks
 
+The `^llcompiler_b_` tests exercise the service, language, diagnostics,
+handwritten targets and scaling ladders. Enabling target I/O adds the
+provider, consumer and production-module pipeline through `rrxas` and `llrxlink`.
+
 The existing `^llcompiler_c_` CTest selector identifies the Classic panel; the
 four supplemental C-only cells carry `levelc-interaction`. They vary compiler
 build, semantic IR, assembler and application VM independently over maintained
@@ -111,9 +112,9 @@ C completion neither qualifies G nor switches the ordinary compiler.
 | `levelc/` | Classic grammar, token policy, frontend, semantic family, selector, service and CLI. |
 | `levelc/runtime/` | Classic target adapter, independent of the compiler host. |
 | `levelc/dynamic/` | Optional C IR execution adapter, source resolver, observations and aggregate budget ownership. |
-| `typed/` | Shared typed B/G parsing, binding, types, IR and RXAS selection; currently qualified for its G profile. |
+| `typed/` | Typed parsing, binding, IR and RXAS selection for the G profile. |
 | `levelg/` | G service and CLI over the typed core. |
-| `levelb/` | Explicit future B profile; not implemented or claimed self-hosted. |
+| `levelb/` | B grammar, declarations, imports, typed bodies, checked IR, selector, service and CLI. |
 | `common/` | Shared scalar codecs and compiler ABI/metadata interpretation. |
 | `tests/` | Maintained component/consumer regressions; mixed-language adapters exist only here. |
 

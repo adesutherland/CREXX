@@ -1,0 +1,55 @@
+/* Non-inlined target. Five arguments need a separate counted window. */
+.globals=0
+main() .locals=7
+   call r0,zero()
+   itos r0
+   say r0
+   load r2,1
+   setflags r2,256
+   call1 r0,one(),r2
+   itos r0
+   say r0
+   load r3,2
+   setflags r2,256
+   setflags r3,256
+   call2 r0,two(),r2,r3
+   itos r0
+   say r0
+   load r4,3
+   setflags r2,256
+   setflags r3,256
+   setflags r4,256
+   call3 r0,three(),r2,r3,r4
+   itos r0
+   say r0
+   load r5,4
+   setflags r2,256
+   setflags r3,256
+   setflags r4,256
+   setflags r5,256
+   call4 r0,four(),r2,r3,r4,r5
+   itos r0
+   say r0
+   load r1,5
+   load r6,5
+   setflags r2,768
+   setflags r3,768
+   setflags r4,768
+   setflags r5,768
+   setflags r6,768
+   call r0,five(),r1
+   itos r0
+   say r0
+   ret 0
+zero() .locals=1
+   ret 0
+one() .locals=1
+   ret a1
+two() .locals=1
+   ret a2
+three() .locals=1
+   ret a3
+four() .locals=1
+   ret a4
+five() .locals=1
+   ret a5

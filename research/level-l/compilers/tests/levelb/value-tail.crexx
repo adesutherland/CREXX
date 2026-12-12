@@ -1,0 +1,14 @@
+options levelb
+main: procedure = .int
+  x = 3
+  y = 4
+  call edit x, ,
+            y
+  say x y
+  return 0
+edit: procedure = .void
+  arg ... = .int
+  arg[1] = arg[1] + ,
+           5
+  say arg[1] arg[2]
+  return

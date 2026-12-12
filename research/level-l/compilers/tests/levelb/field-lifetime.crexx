@@ -1,0 +1,28 @@
+options levelb
+namespace fieldlifetime
+main: procedure = .int
+  page = .page()
+  say page.read()
+  say page.read()
+  return 0
+page: class
+  _bytes = .binary
+  *: factory
+    _bytes = '0000'x as .binary
+    return
+  refill: method = .int
+    _bytes = 'AA3412BB'x as .binary
+    return 1
+  read: method = .int
+    start = <at..u16>(refill()) _bytes
+    _bytes = <at..binary>(1,2) _bytes
+    do
+      /* The two surviving bytes contain no NUL terminator. BGETS
+       * reports a maskable range error for the unterminated field. */
+      bad = <at..string>(0) _bytes
+      return -1
+    on signal out_of_range
+      last = <at..u8>(1) _bytes
+      return start + last + <blen>(_bytes)
+    end
+    return -2

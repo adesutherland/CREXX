@@ -1,0 +1,15 @@
+options levelb
+namespace optionalexpose
+main: procedure = .int
+  n = 11
+  say bump(n)
+  say n
+  say bump()
+  return 0
+bump: procedure = .int
+  arg expose ?x = .int
+  if ?x then do
+    x = x + 1
+    return x
+  end
+  return 42

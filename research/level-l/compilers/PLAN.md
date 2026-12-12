@@ -1,4 +1,107 @@
-# Classic C research closure
+# Research compilers
+
+## LLCOMP-STEP07C — Native provider contracts
+
+This follow-on to STEP07B supports [GEN-01](../toolchain/PLAN.md#gen-01--level-b-generation-set).
+The native SDK produces declarations at plugin build time. The pure Level B
+compiler reads RXBIN through the shared Rexx decoder and never loads a native
+plugin to discover declarations. Keep exits disabled and PARSE excluded.
+
+| Criterion | Acceptance and verification |
+|---|---|
+| BC-AC01 | Accept an owned procedure definition, or an imported exposure with matching callable ID and provider metadata in a zero-instruction module named for that provider. Reject accidental re-exports through consumers. Test mismatched names, code-bearing modules and ordinary packages. |
+| BC-AC02 | Preserve the native identity on resolution and emit the provider declaration directly after the callable signature. Check tag 20 through rrxas, llrxlink and runtime autoload for filesystem procedures and a native class on both VMs. |
+| BC-AC03 | Rebuild the Level B generation set from source with the contract directory separate from executable inputs. Require exact artifact convergence and a G2 consumer under both VMs. Keep the normal compiler suite and ordinary production builds independent of the generation check. |
+
+1. **BC-01** (AC01–02, done). Establish independent provider and ownership
+   expectations, implement import and emission, then verify both SDK formats.
+   An interface-only factory call requires all visible native candidates for
+   its interface and selector. Verify autoload without a direct concrete call.
+2. **BC-02** (AC03, done). After BC-01, run the explicit generation test.
+   Repair compiler defects with focused witnesses before requalifying the affected inputs.
+   * **BC-02a**. Check class-side match selection, paired factory signatures
+     and dynamic dispatch with independent winners, ties, chained temporary
+     receivers and rejection cases.
+   * **BC-02b**. Check source-derived global and constant types, indexed
+     places, and private cells for temporary actuals of fixed exposed formals.
+     Resolve local and qualified names to the same class for arrays and
+     references. Test sliced binary comparison with a preserved offset.
+     Preserve existing named aliases and reject invalid variadic tail arguments.
+   * **BC-02c**. Reconcile the SDK's explicitly imported names and declarations
+     against their owning interfaces. Validate the current BIF and SDK
+     selectors through the generation harness and small independent consumers.
+   * **BC-02d**. In the generated catalogue, each shared binary must have
+     one immutable definition. Emit a named RXAS binary constant and teach
+     the shared record validator its operand kind. Validate load and slice
+     reads against handwritten RXAS, including an index reused after BCMPB.
+     Check the binary width aliases and SIZEOF against the language table.
+   * **BC-02e**. Preserve imported array wire signatures and use established
+     open-bound spellings on local declarations. Verify native and pure
+     consumers. Check explicit slot mappings, SYNTAX handler selection and
+     fresh local array cardinality across repeated calls.
+   * **BC-02f**. Check the first self-compiled command before a full rebuild.
+     Parenthesised operands, reference expressions and all SELECT arms must
+     write the same expression result in the enclosing scope. Compare G0
+     and G1 on nested arithmetic by executing independently expected outcomes.
+   * **BC-02g**. BLEN and fixed binary reads consume the current field
+     without mutating it. For indexed storage, borrow only across the
+     immediate catalogue instruction, then unlink. Keep explicit value
+     transport across calls and observations. No alias analysis is needed.
+     Compare with the handwritten binary-field target and repeat the same
+     G1 compiler input, checking exact output and time in the LR parse.
+
+The [generation check](tests/levelb/generation.md) qualifies the selected
+Level B toolchain on the local host. It checks nested arithmetic with G1,
+compares complete G1 and G2 outputs and runs the G2 SDK consumer on both
+concrete VMs. The [compiler guide](levelb/README.md) describes the native
+declaration and autoload boundaries. Production promotion remains open.
+
+## LLCOMP-STEP07B — Level B compiler and pure-Rexx pipeline
+
+Adrian's Level B assignment extends the earlier C-only scope below. Deliver a
+separate research service and command on the current host. The native build
+seed may translate the implementation. Compiling a user's program runs only
+Level B and shared Level L services, with ordinary file I/O. No C source
+compiler, exit, native contract reader, LLVM or RXIR pass participates. Keep
+the C and G products independent and the production default unchanged.
+The Level B bootstrap runs with compiler exits disabled (`-x`). Adrian
+excluded a full `PARSE` instruction from this profile. Diagnose it at the
+source clause. The Level L grammar recogniser and the existing Classic C
+`PARSE` tests have separate responsibilities.
+Full B1/B2/B3 self-hosting, replacement, publication and wider platform
+qualification remain separate milestones.
+
+| Criterion | Observable acceptance |
+|---|---|
+| B-AC01 | A compiled Level L grammar builds a clause tree with original byte spans. A reusable request returns located syntax, type and import errors for bad inputs, including C/G-only syntax, PARSE, task, exits and untyped stored fields. Check malformed, empty and nested sources and the line and byte anchors. |
+| B-AC02 | Compile and execute typed scalars, arrays and bounds, global and local storage, arithmetic, logical and string expressions, casts, block expressions, selection, loops and transfers, numeric settings, ADDRESS and structured signals. Check both sides of branches, error paths and cleanup. |
+| B-AC03 | Procedures, initializers, references, exposed, optional, default and variadic arguments, interfaces, implements, factories, attributes and methods retain their contracts through imports from standalone and linked RXBIN 008 images across ordered roots. Test omitted/present, aliased/isolated and stale or invalid contracts. Explicit typed fields receive one-based slots. |
+| B-AC04 | Validate assembly and binary, packed, bit and reference intrinsics using the generated catalogue. Assemble every witness via both assemblers. Reject invalid operand shapes and all retired metadata, carriers, opcodes and entry forms. Verify source anchors, callable and class metadata. |
+| B-AC05 | Checked LLIR v2 retains traps and effects. Use shared exact folding, branch pruning, forwarding and unread private-store omission. One generation of resolved non-recursive local calls uses llirinline with exposed caller slots and isolated value inputs. Compare handwritten off/on targets and runtime state, including aliasing and arithmetic failures. |
+| B-AC06 | Check typed transports, immediate and compare/branch selection, register reuse, disjoint call windows, value flags and link lifetime against handwritten RXAS. The catalogue spells the fixed zero-argument form `call R,P` and the next four `call1` through `call4`. Use counted calls for higher or variadic arity. |
+| B-AC07 | The request bounds work, depth, bytes and registers. Failure publishes no partial output and preserves a prior CLI destination. Measure complete work and serial elapsed time separately on 16, 32, 64 and 128 equivalent procedures. Every adjacent log2 growth exponent must be at most 1.15. Use indexed lookup, geometric growth and chunked output. |
+| B-AC08 | With B, C, G and target I/O selected, compile provider and OOP/intrinsic consumer with llrxc-b, assemble via rrxas at level 1, inspect binary RXI1 tag 16, compare llrxlink off/on call shapes and run on rxbvm and rxtvm. Run two unchanged repository modules through the Rexx path with independent expected behaviour. |
+| B-AC09 | Check the optional service image and packed CLI, frontend isolation, inventories, closures, all registered C/G compiler tests and a separate production-only isolation configure. Require warning-free builds, no WORDPOS calls in changed B files, clean whitespace and an unstaged handoff. |
+
+The reviewed interface gives the frontend ownership of the grammar, clause
+projection, declarations, source spans and RXBIN imports. The body builder
+resolves statements, expressions, types and control into the B IR adapter.
+It declares functions before bodies and attaches used import metadata after
+resolution. The adapter owns the checked module, shared semantic edits and
+catalogue-checked selection via llrxas. The assembler owns physical cleanup
+and sealing. The linker owns cross-module expansion. The CLI alone publishes
+through llfileoutput. A request never starts a child compiler.
+
+| Step | Dependencies and status |
+|---|---|
+| B-01 | Scope and review the contracts above, reserve the checkout and isolate the build. Done. |
+| B-02 | After B-01, author independent assembly targets before examining emitted RXAS. Implement frontend, imports, body and request. B-AC01–04, B-AC07. Done. |
+| B-03 | Integrate checked IR, aliasing and selector with B-02. Inspect the smallest witness first and verify off/on and failure cases. B-AC04–07. Done. |
+| B-03a | B-AC03–04. Resolve unqualified types in a provider's metadata against its own namespace before looking up short names in the caller. Use the existing indexed-place and statement cleanup paths for inline assembly operands. Check a consumer importing both SDK `rules` classes and array source and destination operands against exact values on both VMs. Compile and assemble `lllanguage` and `llir` unchanged. Done. |
+| B-04 | After B-03, exercise both assemblers, sealed packages and real consumers. B-AC08. Done, including [RXI1-STEP09A](../toolchain/PLAN.md) and the numeric consumer in both linker modes. |
+| B-05 | Freeze inputs, run the scaling ladders and regression/isolation panels, reconcile documentation and report remaining gaps. B-AC07–09. Done for the local research profile. Run the Release timing ladder in isolation from other builds and test runs. |
+
+## Classic C research closure
 
 ## Cross-component baseline review
 
@@ -408,8 +511,9 @@ installed and declared-platform outcomes remain future/unqualified. Production
 budgets, default switching, retirement/rollback, full reference conformance and
 release approval are not established by this local closure.
 
-Unverified wider **LLCOMP-AC01–16** outcomes remain: **LLCOMP-STEP07B** proper B and B1/B2/B3
-self-hosting from the retained seed, with deterministic closure/mode/semantic/dependency
+The separate **LLCOMP-STEP07B** increment above owns the B research compiler.
+Unverified wider **LLCOMP-AC01–16** outcomes include B1/B2/B3 self-hosting
+from the retained seed, with deterministic closure/mode/semantic/dependency
 comparisons; complete typed B/G frontends, metadata
 conformance and replacement coverage; common graph/codec/transform/emission
 quality and bounded reusable services; full C/G/platform/installed/constrained

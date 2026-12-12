@@ -1,5 +1,37 @@
 # Level L comparative performance research and delivery
 
+## GEN-01 — Level B generation set
+
+Adrian approved Option 3 on 12 December 2026. Preserve the current seed,
+the previous unstaged handoff and the production/research boundary. This
+local milestone covers the Level B generation set. Release 1 promotion,
+other source languages, bootstrap retirement and publication stay open.
+
+| Criterion | Acceptance and verification |
+|---|---|
+| GEN-AC01 | The native RXPA SDK tool captures declarations from a built plugin or a host-built declaration-only registration unit. Link only the existing binutils contract and image library plus the host loader. Use the five registration callbacks, validate metadata and refuse invalid input without publishing a partial output. No VM, procedure body or compiler pass participates. Check malformed declarations and deterministic RXAS stdout/file and RXBIN outputs for functions and objects. |
+| GEN-AC02 | Native plugin builds emit declaration-only RXBIN 008 in `bin/contracts` with the provider ID as module name. Keep installed contracts out of executable search paths. Check the package, native and declaration-only parity, and [B provider import](../compilers/PLAN.md#llcomp-step07c--native-provider-contracts). |
+| GEN-AC03 | In an isolated temporary directory use only the preceding generation's Rexx tools to compile, assemble and link the B library, Level L SDK, analysis and RXAS libraries, rxlang, llrxc-b, rrxas and llrxlink. Generate grammars using that generation's rxlang. Inventory all input sources against the owning package selectors, accounting explicitly for fixtures and duplicate exports. No native source compiler, assembler or linker participates after G0. |
+| GEN-AC04 | Rebuild the same inputs using G1 under rxbvm. Refuse any missing, additional or byte-different RXAS or RXBIN artifact. Execute an independent G2 consumer under rxbvm and rxtvm, report compile, assembly and link times by stage, then remove task scratch. Keep this expensive CTest explicitly selectable. |
+| GEN-AC05 | Run the affected B, assembler, linker and optimiser checks and review warnings, independent expectations and working-tree isolation. Keep each discovered defect with a focused regression at its owner. |
+
+1. **GEN-01a** (AC01–02, done). Review the SDK boundary and ownership,
+   implement and verify the emitter and installation without a circular dependency.
+2. **GEN-01b** (AC02–03, done). After provider admission, freeze the G0
+   inputs, establish source dependencies and exercise the generation harness.
+   Set explicit bounded `--limit name=count` allowances for generated RXAS
+   grammars above the default source or parser budget. Check positive,
+   malformed and insufficient limits while retaining all other defaults.
+3. **GEN-01c** (AC03–05, done). Resolve owner failures, then run both full
+   generations, compare exact bytes and run the consumer and regression gates.
+   A failed generation leaves convergence open.
+
+The [SDK exporter](../../../rxpa/README.md) provides the native declarations.
+The [generation check](../compilers/tests/levelb/generation.md) owns the
+source inventory, isolation and byte comparisons. This local proof uses
+ordinary Level B compilation, RXAS level 0 and linking without inlining.
+The optimising assembly and RXI1 splicing witnesses remain separate checks.
+
 <a id="active-strategy"></a>
 
 ## Retained strategy and stream status
@@ -111,6 +143,7 @@ across the assembler, linker and execution checks.
 | **RXI1-STEP07A — shared graph and resolved-image services** | **Done.** [`llrxgraph`](../../../lib/rxfnsl/rxas/llrxgraph.crexx) owns cREXX graph construction, RXTB task binding, binary64 conversion and bounded assembler records. Assembly supplies pool strings, and linking supplies each module’s source graph. Physical admission charges the portable 64-bit UTF-8 record layout and cells. Encoding also charges the final image. The [maintained suite](../../../langtools/tests/library/ts_llrxgraph.crexx) checks native graph sections and digests, runnable output, scalar and task values, failure and reservation boundaries, and work growth over 32–256 entries. STEP07B and STEP09 own assembler and linker adoption. |
 | **RXI1-STEP07B — assembler integration** | **Done.** The opt-in `rrxas` assembles current Classic `rxc` output through `llrxgraph` and `llrxbin`. It binds task targets and source lines, rejects retired metadata kinds 23–29, and seals eligible procedures in tag-16 RXI1 binary records. The [compiler integration test](langtools/rxas/tests/check-classic-rxi1.py) covers sealing defaults and overrides, native linking, pure-Rexx splicing and VM execution. The assembler, bounded-effort, target, SDK, install and default production-isolation checks passed. |
 | **RXI1-STEP09 — pure-Rexx `rxlink` with link-time splice** | **Done for the alternate command.** The production [link job](../../../lib/rxfnsl/rxas/llrxlink.crexx) and [alternate command](../../../langtools/rxlink/) use the generated core contracts, STEP05 codec, STEP07A graph and STEP04 cleanup. [Library checks](../../../langtools/tests/library/ts_llrxlink.crexx) cover selection, errors, shared leaves, RXTB bindings, a preserved package and 32–256 module work growth. [CLI parity](../../../langtools/rxlink/tests/check_llrxlink_parity.py) checks link-free bootstrap, native fixtures, both VMs, real package recipes and handwritten off/on witnesses including jump tables, TRACE registers and return components. Keep C `rxlink` as the build default until all build commands and replacement gates qualify. |
+| **RXI1-STEP09A — retained windows (AC02, AC03)** | **Done.** Protect count cells, argument values, flags and aliases consumed implicitly after an unrelated splice. Compute the minimum local base from catalogue window operands once per caller. Bound that range by the original locals so cleanup can still remove private splice temporaries. The handwritten [counted arguments](../../../langtools/rxlink/tests/link-counted.rxas) and CLI parity checks cover retention and cleanup. The Level B numeric library consumer checks both linker modes on both VMs. |
 | **RXI1-STEP10 — corpus measurements** | **Deferred until STEP07 assembles `rxc` output.** Compile/assemble/link cost and runtime with RXI1 on/off over the Level B library corpus at the production defaults (`40` / `160`). |
 
 **Decisions (11 December 2026).** Adrian confirmed that C bootstrap tools,

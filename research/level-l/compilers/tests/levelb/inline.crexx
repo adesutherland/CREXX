@@ -1,0 +1,17 @@
+options levelb
+namespace measure expose bump value
+main: procedure = .int
+  n = 10
+  say value(n)
+  say n
+  say bump(n)
+  say n
+  return 0
+bump: procedure = .int
+  arg expose x = .int
+  x = x + 2
+  return x
+value: procedure = .int
+  arg x = .int
+  x = x + 5
+  return x

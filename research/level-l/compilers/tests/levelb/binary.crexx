@@ -1,0 +1,22 @@
+options levelb
+main: procedure = .int
+  data = .binary
+  size = 24
+  assembler bresize data,size
+  <at..u8>(0) data = 255
+  <at..u16>(1) data = 513
+  <at..u32>(3) data = 65537
+  <at..i32>(7) data = -99
+  <at..i64>(11) data = 123456789
+  say <at..u8>(0) data
+  say <at..u16>(1) data
+  say <at..u32>(3) data
+  say <at..i32>(7) data
+  say <at..i64>(11) data
+  <packed..int>(1) data = 42
+  say <packed..int>(1) data
+  fragment = <at..binary>(0,3) data
+  say <blen>(fragment)
+  say ((3 <shl> 5) <shr> 2) <mod> 10
+  say ((7 <and> 3) <or> 4) <xor> 2
+  return 0

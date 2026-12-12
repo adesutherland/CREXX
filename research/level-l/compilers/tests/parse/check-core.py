@@ -125,8 +125,13 @@ def main():
         finite = {'CLASSIC_SYNTAX', 'DIVISION_BY_ZERO', 'CONVERSION_ERROR',
                   'INVALID_ARGUMENTS', 'OBJECT_NOT_INITIALIZED', 'REFERENCE_INVALID',
                   'UNICODE_ERROR', 'OUT_OF_RANGE', 'FAILURE'}
-        assert set(re.findall(r'\bsigbrv\s+[^\n]*,"([A-Z_]+)"', source)) == finite
-        assert set(re.findall(r'\bsignalorigin\s+"([A-Z_]+)"', source)) == finite
+        # The caught event supplies the original source location. RXAS 1.0
+        # carries the payload and that event separately on the cold relay.
+        caught = re.findall(r'^\s*sigcatch\s+[^,\n]+,(r\d+),"([A-Z_]+)"', source, re.M)
+        raised = re.findall(r'^\s*sigraiseat\s+"([A-Z_]+)",(r\d+),(r\d+)', source, re.M)
+        assert {tag for _, tag in caught} == {tag for tag, _, _ in raised} == finite
+        assert {(event, tag) for event, tag in caught} == {(origin, tag) for tag, _, origin in raised}
+        assert all(payload != origin for _, payload, origin in raised)
         assert str(base) not in source, "temporary host identity leaked into RXAS"
         run([tool("rxas"), "-n", str(base)])
         run([tool("rxlink"), "-o", str(base.with_name("linked")),

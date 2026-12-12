@@ -5,8 +5,10 @@ set_property(CACHE CREXX_LEVEL_L_LEXER_WORKERS PROPERTY STRINGS 0 1 2 4 8)
 if(NOT CREXX_LEVEL_L_LEXER_WORKERS MATCHES "^(0|1|2|4|8)$")
   message(FATAL_ERROR "CREXX_LEVEL_L_LEXER_WORKERS must be 0, 1, 2, 4 or 8")
 endif()
-if(CREXX_BUILD_RESEARCH_COMPILERS)
-  # Selected compiler-host service only: no SDK/bootstrap/runtime dependency.
+string(TOLOWER "${CREXX_RESEARCH_LANGUAGES}" _ll_research_languages)
+if(CREXX_BUILD_RESEARCH_COMPILERS AND "c" IN_LIST _ll_research_languages)
+  # Only Classic C imports this native provider. Keep it out of B-only
+  # bootstrap builds and of their ResearchCompilers install component.
   include(${CMAKE_SOURCE_DIR}/rxpa/RXPluginFunction.cmake)
   add_dynamic_plugin_target(llcontract native/rxcontract.c PROVIDER_ID rxcontract)
   add_static_plugin_target(llcontract native/rxcontract.c PROVIDER_ID rxcontract)

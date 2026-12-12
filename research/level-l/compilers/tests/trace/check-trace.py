@@ -131,7 +131,7 @@ def shapes(text, source, disabled, target, lean_query):
     assert all(len(items) == 1 for items in gates), 'one existing ordered mode/module/context gate chain'
     mode, breakpoints, module, raw, procedure, full = [items[0] for items in gates]
     assert [item.start() for item in (mode, breakpoints, module, raw, procedure, full)] == sorted(item.start() for item in (mode, breakpoints, module, raw, procedure, full)), 'ignored helpers are rejected before full context preparation'
-    receiver = re.search(r'^link (r\d+),' + re.escape(raw[1].strip()) + r'\nsettp \1,256\nload r\d+,1\n$', handler[raw.end():procedure.start()], re.M)
+    receiver = re.search(r'^link (r\d+),' + re.escape(raw[1].strip()) + r'\nsetflags \1,256\nload r\d+,1\n$', handler[raw.end():procedure.start()], re.M)
     assert receiver, 'lazy procedure lookup mutates the same linked context'
     procedure_end = handler.index('\n', procedure.end()) + 1
     guard = handler[procedure_end:full.start()]
@@ -142,13 +142,15 @@ def shapes(text, source, disabled, target, lean_query):
         r'req (?P<decision>r\d+),(?P=prefix),"llctarget\."\n'
         r'brt __rxt_done,(?P=decision)\n', guard, re.M)
     assert prefix, 'same case-sensitive ten-character helper set exits before source/content work'
-    assert re.fullmatch(r'copy (?P<argument>r\d+),' + re.escape(raw[1].strip()) + r'\nsettp (?P=argument),768\nload r\d+,1\n', guard[prefix.end():]), 'nonhelpers retain the same full controller check'
+    assert re.fullmatch(r'copy (?P<argument>r\d+),' + re.escape(raw[1].strip()) + r'\nsetflags (?P=argument),768\nload r\d+,1\n', guard[prefix.end():]), 'nonhelpers retain the same full controller check'
     assert handler.rstrip().endswith('__rxt_done:\nret 0'), 'both rejection paths retain ordinary frame cleanup'
     assert '.traceevent ' in text and re.search(r'^\s*\.srcstep\s+\d+\s+[1-9]\d*\s', body, re.M), 'authored nonzero clause identities and retained semantic events'
     assert not re.search(r'^\s*(?:setflags)?(?:swap)?call[1-4]?\s+[^\n]*llc(?:trace|clause|procedure|do)protocol', text, re.M | re.I), 'compiler proofs do not execute in the target'
     begins = called(body, 'rexxactivation.rexxactivationarguments.beginclausetime')
     assert len(begins) == 1, 'only the authored TIME operand requests its clause clock'
     assert not re.search(r'^\s*(?:bpon|bpoff|linkparent|sigcall|sigsave|sigrestore)\b', quiet, re.M), 'plain constant source has no trace-only VM operations'
+    # Ordinary fatal-condition policies still use sigpush and sigpop.
+    assert not re.search(r'^\s*(?:sigpush|sigpop)\s+"BREAKPOINT"', quiet, re.M), 'plain source never saves or restores a TRACE breakpoint policy'
     assert not re.search(r'(?:_trace_|tracecontroller|tracecontext|settraceoption|tracesetting)', disabled, re.I), 'plain source has no trace-only imports/setup/value conversions'
     definitions = re.findall(r'^\S+\([^\n]*\s\.locals=\d+[^\n]*\.expose=(llctarget\.[^\s]+)\s*$', target, re.M)
     assert len(definitions) == len(set(definitions)) == 39, 'target API including clausepending'

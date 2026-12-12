@@ -1,0 +1,19 @@
+options levelb
+namespace wirecase expose update source concrete
+
+update: procedure = .int[]
+  arg expose data = .int[]
+  data[1] = data[1] + 2
+  return data
+
+source: interface
+  *: factory
+  items: method = .int[]
+
+concrete: class implements .source
+  *: factory
+    return
+  items: method = .int[]
+    data = .int[]
+    data[1] = 7
+    return data

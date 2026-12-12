@@ -1,0 +1,7 @@
+options levelb comments_dash comments_slash numeric_common
+/* Preserve Å and 猫, /* including nested comments. */ */
+main: procedure = .int
+  i = 0x28 -- ignore
+  // comment
+  say i + 2
+  return 0

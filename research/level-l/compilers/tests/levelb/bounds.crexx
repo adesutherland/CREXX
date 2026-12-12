@@ -1,0 +1,26 @@
+options levelb
+main: procedure = .int
+  fixed = .int[0 to 2]
+  grow = .int[-2 to *]
+  fixed[0] = 10
+  fixed[2] = 12
+  grow[-2] = 20
+  grow[0] = 22
+  names = .string[]
+  names.1 = "first"
+  names.2 = "second"
+  say fixed[0] fixed[2] grow[-2] grow[0]
+  say names[0] names.1 names[2]
+  do
+    fixed[3] = 99
+    say "missed upper bound"
+  on signal out_of_range
+    say "upper"
+  end
+  do
+    say fixed[-1]
+  on signal out_of_range
+    say "lower"
+  end
+  say fixed[0] fixed[2]
+  return 0

@@ -1,0 +1,6 @@
+options levelb
+namespace geometry
+main: procedure = .int
+  p = .point(3,4)
+  say p.norm2()
+  return 0

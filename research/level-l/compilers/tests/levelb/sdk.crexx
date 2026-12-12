@@ -1,0 +1,6 @@
+options levelb
+import llrxi1capsule
+main: procedure = .int
+  say signal_code("ERROR")
+  say llrxi1capsule..signal_name(2)
+  return 0

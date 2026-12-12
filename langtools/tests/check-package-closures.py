@@ -90,7 +90,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, required=True)
     parser.add_argument('--config', required=True)
-    parser.add_argument('--language', choices=('c', 'g'), action='append', default=[])
+    parser.add_argument('--language', choices=('b', 'c', 'g'), action='append', default=[])
+    parser.add_argument('--target-io', action='store_true')
     args = parser.parse_args()
     build = args.build.resolve()
     sdk = build / 'lib/rxfnsl'
@@ -170,17 +171,40 @@ def main():
 
     imports(build / 'langtools/bootstrap/imports', [base, core_image])
     tools = list((ROOT / 'langtools/rexx').glob('*.crexx'))
-    tools += list((ROOT / 'langtools/common').glob('*.crexx')) + [ROOT / 'langtools/rxlang.crexx']
+    tools += list((ROOT / 'langtools/common').glob('*.crexx'))
     source_imports(tools, core | {'rxfnsb', 'rxfs', 'llfront', 'llsyntax', 'llgenerate'})
+    # The command reports file failures through _rxsysb.raise in library.rxbin.
+    # Keep this dependency confined to the command's I/O boundary.
+    source_imports([ROOT / 'langtools/rxlang.crexx'],
+                   {'rxfnsb', '_rxsysb', 'lllimits', 'llir', 'llgenerate'})
     for helper in ('llrxastext', 'llbinmeta', 'llfileoutput'):
         dependencies = [base, core_image]
         if helper == 'llfileoutput':
             dependencies.append(build / 'bin/rxfs.rxplugin')
         imports(build / 'langtools/common' / (helper + '-imports'), dependencies)
 
+    if args.target_io:
+        # The optional assembler has a separate physical target closure.
+        # These images must never displace the SDK imports in a compiler.
+        toolchain = build / 'research/level-l/toolchain'
+        target = toolchain / 'lib/rxfnsl/target'
+        for directory, name, members in (
+                (target, 'rxfnsl-target', {
+                    'lltarget', 'lltargettransfer', 'lltargetcfg', 'lltargetremap', 'lltargetflow',
+                    'rrxasssa', 'lltargetbodyview', 'lltargetsummary', 'lltargetnormalize', 'lltargetcleanup'}),
+                (target / 'io', 'rxfnsl-target-io', {
+                    'rrxasgrammar', 'rrxasrecords', 'rrxasprojection', 'rrxasinput',
+                    'rrxasoutput', 'rrxasopt', 'rrxaspost'}),
+                (target / 'io', 'rxfnsl-rxas-assemble', {
+                    'rrxasmachine', 'rrxaslegacyproof', 'rrxaslegacy', 'rrxasassemble'})):
+            inputs, selectors, output = control(directory / (name + '.ctl'))
+            assert output == toolchain / 'packages' / name
+            assert selectors == members == {p.stem for p in inputs}, (name, selectors)
+            assert all(p.parent == directory for p in inputs)
+
     compilers = build / 'research/level-l/compilers'
     for language in args.language:
-        owner = 'levelc' if language == 'c' else 'typed'
+        owner = {'b': 'levelb', 'c': 'levelc', 'g': 'typed'}[language]
         inputs, selectors, output = control(compilers / owner / 'opt/service.ctl')
         assert output == compilers / 'products' / f'll{language}compiler'
         required = {'llirgraph', 'llireffects', 'llirinline',
@@ -188,11 +212,16 @@ def main():
         assert required <= selectors and 'llirexecute' not in selectors
         assert {analysis_image, build / 'bin/rxfnsl-rxas.rxbin'} <= set(inputs)
         assert build / 'bin/rxfnsl-execute.rxbin' not in inputs
+        assert not any(path.is_relative_to(compilers.parent / 'toolchain') for path in inputs)
         assert not selectors & {'rxfnsl-analysis', 'rxfnsl-rxas', 'rxfnsl-execute'}
-        foreign = {'typed', 'levelg'} if language == 'c' else {'levelc'}
+        foreign = {'typed', 'levelg', 'levelb', 'levelc'} - {owner, 'level' + language}
         assert all(not foreign.intersection(path.relative_to(compilers).parts)
                    for path in inputs if path.is_relative_to(compilers)), (language, 'foreign frontend')
-        assert f'll{"g" if language == "c" else "c"}grammar' not in selectors
+        assert {f'll{x}grammar' for x in 'bcg'} & selectors == {f'll{language}grammar'}
+        if language == 'b':
+            assert {'llbcompiler', 'llbfront', 'llbsymbols', 'llbir', 'llbemit', 'llbbody'} <= selectors
+            assert not {'rxcontract', 'llcontract', 'rxcexits', 'llcompilercontracts'} & selectors
+            assert all(path.suffix == '.rxbin' for path in inputs)
     if 'c' in args.language:
         imports(compilers / 'backend/opt/imports-llctarget', [base, build / 'bin/rxfnsc.rxbin'])
         runtime_sources = list((ROOT / 'lib/rxfnsc').rglob('*.crexx'))

@@ -1,0 +1,1357 @@
+/* cREXX License (MIT). Standalone Level B grammar and declaration binder. */
+options levelb
+namespace llbfront expose unit
+import rxfnsb
+import llcore
+import llcomments
+import llsource
+import lllanguage
+import llast
+import lllimits
+import llbgrammar
+import llbsymbols
+import llrxgraph
+import llbinmeta
+import llrxastext
+
+/** Immutable source layout and request-owned declaration index. Token IDs
+ * and procedure IDs start at one. Every byte range is zero-based, half-open.
+ * An empty error admits the unit. A later ambiguous lookup can also fail,
+ * so callers check error() again before publishing output. */
+unit: class
+  _source = .binary
+  _artifacts = .string
+  _nesting = .int
+  _ready = .int
+  _error = .string
+  _offset = .int
+  _work = .int
+  _cap = .int
+  _bytes = .int
+  _length = .int
+  _ns = .string
+  _module = .string
+  _index = .llbsymbols..names
+  _n = .int
+  _kind = .string[]
+  _text = .string[]
+  _raw = .string[]
+  _first = .int[]
+  _last = .int[]
+  _paired = .int[]
+  _end = .int[]
+  _clause = .int[]
+  _node = .string[]
+  _header = .int[]
+  _script = .int
+  _scope = .string[]
+  _next = .int[]
+  _classes = .string[]
+  _ifaces = .int[]
+  _maxslot = .int[]
+  _attributes = .string[]
+  _atypes = .string[]
+  _aslot = .int[]
+  _provider = .string[]
+  _contract = .string[]
+  _decl = .int[]
+  _candidateclass = .string[]
+  _nextcandidate = .int[]
+  _bodies = .int
+  _procs = .int
+  _name = .string[]
+  _role = .string[]
+  _symbol = .string[]
+  _identity = .string[]
+  _export = .string[]
+  _owner = .string[]
+  _abstract = .int[]
+  _external = .int[]
+  _native = .string[]
+  _required = .int[]
+  _body = .int[]
+  _stop = .int[]
+  _result = .string[]
+  _wireresult = .string[]
+  _args = .string[]
+  _base = .int[]
+  _argc = .int[]
+  _vararg = .int[]
+  _param = .string[]
+  _ptype = .string[]
+  _optional = .int[]
+  _exposed = .int[]
+  _dstart = .int[]
+  _dend = .int[]
+  _gname = .string[]
+  _gtype = .string[]
+  _globalwire = .string[]
+  _sharedconstants = .int
+  _metadata = .binary
+  _registermeta = .string
+  _used = .int
+  _public = .string[]
+  _classic = .int
+  _links = .int[]
+
+  *: factory
+    arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864
+    _index = .llbsymbols..names()
+    _module = lower(substr(filename,max(lastpos('/',filename),lastpos('\',filename))+1))
+    ext = lastpos('.',_module)
+    if ext > 1 then _module = left(_module,ext-1)
+    if \llbinmeta..validname(_module) then _module = 'program'
+    _cap = budget; _bytes = bytes; _length = <blen>(source)
+    _source = source; _artifacts = artifacts; _nesting = nesting
+    return
+  run: method = .void
+    if _ready then return
+    _ready = 1
+    if _cap < 1 | _nesting < 1 | _bytes < 1 | _length > _bytes | _length > _cap then do
+      call fail(0,'LIMIT: source or request budget exceeded')
+      return
+    end
+    call parse_source(_source,_nesting)
+    if _error == '' then call inventory(_artifacts)
+    return
+
+  status: method = .int
+    call run()
+    return _error \== ''
+  error: method = .string
+    call run()
+    return _error
+  offset: method = .int
+    call run()
+    return _offset
+  work: method = .int
+    call run()
+    return _work+_index.work()
+  fail: method = .void
+    arg token = .int, detail = .string
+    if _error \== '' then return
+    _error = 'LL_COMPILER_' || detail
+    if token > 0 then _offset = start(token)
+    return
+
+  /** Keep original spelling even for case-folded names and cooked separators. */
+  count: method = .int
+    return _n
+  text: method = .string
+    arg i = .int
+    if i < 1 | i > _n then return ''
+    return _text[i]
+  raw: method = .string
+    arg i = .int
+    if i < 1 | i > _n then return ''
+    return _raw[i]
+  kind: method = .string
+    arg i = .int
+    if i < 1 | i > _n then return ''
+    return _kind[i]
+  start: method = .int
+    arg i = .int
+    if i < 1 then return 0
+    if i > _n then return _length
+    return _first[i]
+  finish: method = .int
+    arg i = .int
+    if i < 1 then return 0
+    if i > _n then return _length
+    return _last[i]
+  match: method = .int
+    arg i = .int
+    if i < 1 | i > _n then return 0
+    return _paired[i]
+  endclause: method = .int
+    arg i = .int
+    if i < 1 | i > _n then return _n+1
+    return _end[i]
+  nextclause: method = .int
+    arg i = .int
+    return endclause(i)+1
+  numericclassic: method = .int
+    return _classic
+
+  /* Look at the first clause in the quote-shielded scanning copy. The
+   * optional line comment mode cannot be selected by a literal or a note. */
+  comments: method = .llcomments..rules
+    arg expose source = .binary, expose language = .lllanguage..definition
+    rules = .llcomments..rules()
+    ok = rules.add('block','nested','/*','*/')
+    ok = rules.add('hash','line','#','')
+    prepared = .llsource..prepared(source,language.encoding(),'','',_cap,0,rules,_cap)
+    if prepared.status() <> 0 then return rules
+    data = prepared.bytes(); byte = .int
+    first = 0
+    do while first < _length
+      byte = <at..u8>(first) data
+      if byte > 32 & byte <> 59 then leave
+      first = first+1
+    end
+    last = first
+    do while last < _length
+      byte = <at..u8>(last) data
+      if byte = 10 | byte = 13 | byte = 59 then leave
+      last = last+1
+    end
+    size = last-first
+    if size = 0 then return rules
+    initial = lower((<at..binary>(first,size) data) as .string)
+    if word(initial,1) \== 'options' then return rules
+    hash = 1; slash = 0; dash = 0
+    do i = 2 to words(initial)
+      option = word(initial,i)
+      if left(option,1) == '#' | left(option,2) == '--' | left(option,2) == '//' then leave
+      select option
+        when 'comments_dash' then dash = 1
+        when 'comments_nodash' then dash = 0
+        when 'comments_slash' then slash = 1
+        when 'comments_noslash' then slash = 0
+        when 'comments_hash' then hash = 1
+        when 'comments_nohash' then hash = 0
+        otherwise nop
+      end
+    end
+    rules = .llcomments..rules()
+    ok = rules.add('block','nested','/*','*/')
+    if hash then ok = rules.add('hash','line','#','')
+    if dash then ok = rules.add('dash','line','--','')
+    if slash then ok = rules.add('slash','line','//','')
+    return rules
+
+  parse_source: method = .void
+    arg expose source = .binary, nesting = .int
+    language = llbgrammar..language()
+    limits = .lllimits..policy()
+    do i = 1 to 4
+      key = word('source.bytes scan.work parse.work tree.entries',i)
+      if \limits.set(key,_cap) then do; call fail(0,'LIMIT: ' || limits.error()); return; end
+    end
+    rules = comments(source,language)
+    parser = .lllanguage..request.borrowed(reference language,source,limits,rules)
+    if parser.lex(0) <> 0 then do; _error = parser.error(); _offset = parser.offset(); return; end
+    tokens = parser.tokens()
+    _work = _length+tokens.size()
+    if tokens.size() > _cap | tokens.size() > _bytes <idiv> 80 then do
+      call fail(0,'LIMIT: token budget exceeded'); return
+    end
+    call layout(source,tokens,nesting)
+    if _error \== '' then return
+    if _n = 0 then do; call fail(0,'SYNTAX: empty Level B source'); return; end
+    classified = .llcore..stream.tokens(source)
+    call classify(classified,language)
+    if _error \== '' then return
+    if parser.parse_tokens(classified) <> 0 then do
+      _offset = parser.offset(); _error = 'LL_COMPILER_SYNTAX: ' || parser.error()
+      if left(parser.error(),18) == 'LL_RESOURCE_LIMIT:' then _error = parser.error()
+      return
+    end
+    ast = parser.ast()
+    if ast.status() <> 0 then do; _error = ast.error(); return; end
+    root = ast.root(); items = root.each('clauses')
+    clause = 0
+    do while items.next()
+      clause = clause+1; item = items.node()
+      _node[clause] = lower(item.kind())
+      if item.start() <> start(_clause[clause]) then do
+        call fail(_clause[clause],'INVALID: clause lost its source anchor'); return
+      end
+    end
+    _work = _work+ast.entries()+clause
+    if clause <> _clause[0] then call fail(0,'INVALID: incomplete clause projection')
+    return
+
+  layout: method = .void
+    arg expose source = .binary, expose tokens = .llcore..stream, nesting = .int
+    stack = .int[]; depth = 0; head = 1
+    first = .int; last = .int; value = .string; id = .int
+    do i = 0 to tokens.size()
+      if i = tokens.size() then do; id = 4; first = _length; last = first; value = ''; end
+      else do
+        id = tokens.symbol(i); first = tokens.start(i); last = tokens.finish(i+1)
+        size = last-first; value = (<at..binary>(first,size) source) as .string
+      end
+      if id = 4 then do
+        if _n < head then iterate
+        if value \== ';' & i < tokens.size() then do
+          /* The final comma continues a clause. A preceding comma still
+           * separates arguments, as in the B library's multiline ARG. */
+          if _text[_n] == ',' then do; _n = _n-1; iterate; end
+          /* Multi-line literal tables place the radix suffix on the
+           * final fragment. Keep the slices for one bounded join. */
+          if _text[head] == 'constant' & _kind[_n] == 'string' & i+1 < tokens.size() then do
+            if tokens.symbol(i+1) = 3 then iterate
+          end
+          if depth > 0 then iterate
+        end
+      end
+      _n = _n+1; _first[_n] = first; _last[_n] = last; _raw[_n] = value
+      _text[_n] = lower(value); _paired[_n] = 0
+      select id
+        when 1 then do; _kind[_n] = 'id'; _text[_n] = changestr('::',_text[_n],'..'); end
+        when 2 then _kind[_n] = 'number'
+        when 3 then do; _kind[_n] = 'string'; _text[_n] = value; end
+        when 4 then do
+          _kind[_n] = 'sep'; _text[_n] = ';'
+          _clause[_clause[0]+1] = head
+          do j = head to _n; _end[j] = _n; end
+          head = _n+1
+        end
+        when 5 then do; _kind[_n] = 'type'; _text[_n] = changestr('::',_text[_n],'..'); end
+        when 6 then _kind[_n] = 'presence'
+        otherwise _kind[_n] = 'op'
+      end
+      if id = 8 | id = 10 then do
+        depth = depth+1
+        if depth > nesting then do; call fail(_n,'LIMIT: expression nesting exceeded'); return; end
+        stack[depth] = _n
+      end
+      if id = 9 | id = 11 then do
+        if depth = 0 then do; call fail(_n,'SYNTAX: unmatched ' || value); return; end
+        open = stack[depth]; depth = depth-1
+        _paired[_n] = open; _paired[open] = _n
+      end
+    end
+    if depth > 0 then call fail(stack[depth],'SYNTAX: unclosed delimiter')
+    _work = _work+_n
+    return
+
+  /* Contextual keywords do not reserve ordinary variable names. Preserve
+   * punctuation and source anchors in the stream accepted by the LR parser. */
+  classify: method = .void
+    arg expose stream = .llcore..stream, expose language = .lllanguage..definition
+    label = .int; role = .string; head = .string
+    do c = 1 to _clause[0]
+      first = _clause[c]; last = _end[first]; head = _text[first]
+      label = text(first+1) == ':'; role = text(first+2)
+      do i = first to last
+        value = _text[i]
+        select
+          when i = last then id = 4
+          when i = first & label then id = 15
+          when i = first+2 & label then do
+            select value
+              when 'class' then id = 17
+              when 'interface' then id = 18
+              when 'procedure' then id = 19
+              when 'method' then id = 20
+              when 'factory' then id = 21
+              when 'match' then id = 28
+              when 'initialiser' then id = 22
+              when 'initializer' then do; id = 22; _text[i] = 'initialiser'; end
+              otherwise do; call fail(i,'PROFILE: unsupported Level B declaration ' || value); return; end
+            end
+          end
+          when i = first & text(first+1) \== '=' & head == 'options' then id = 12
+          when i = first & text(first+1) \== '=' & head == 'namespace' then id = 13
+          when i = first & text(first+1) \== '=' & head == 'import' then id = 14
+          /* ARG[index] is a variadic place, even at a clause boundary. */
+          when i = first & head == 'arg' & text(first+1) \== '=' & text(first+1) \== '[' then id = 23
+          when value == 'expose' & i > first & (head == 'namespace' | label) then id = 24
+          when value == 'implements' & label & role == 'class' then id = 25
+          when _kind[i] == 'id' then id = 1
+          when _kind[i] == 'number' then id = 2
+          when _kind[i] == 'string' then id = 3
+          when _kind[i] == 'type' then id = 5
+          when _kind[i] == 'presence' then id = 6
+          when value == '(' then id = 8
+          when value == ')' then id = 9
+          when value == '[' then id = 10
+          when value == ']' then id = 11
+          when value == ':' then id = 16
+          when value == '=' then id = 26
+          when value == ',' then id = 27
+          otherwise id = 7
+        end
+        if _first[i] = _last[i] then ok = stream.synthetic(id,_first[i])
+        else ok = stream.append(id,_first[i],_last[i])
+        if \ok then do; call fail(i,'INVALID: ' || stream.error()); return; end
+      end
+    end
+    _work = _work+_n
+    return
+
+  /** Only local bodies occupy IDs 1..procedures(). Imports and abstract
+   * interface declarations have higher IDs and no executable body. */
+  procedures: method = .int
+    call run()
+    return _bodies
+  body: method = .int
+    arg p = .int
+    return _body[p]
+  stop: method = .int
+    arg p = .int
+    return _stop[p]
+  name: method = .string
+    arg p = .int
+    return _name[p]
+  symbol: method = .string
+    arg p = .int
+    return _symbol[p]
+  identity: method = .string
+    arg p = .int
+    return _identity[p]
+  exported: method = .string
+    arg p = .int
+    return _export[p]
+  result: method = .string
+    arg p = .int
+    return _result[p]
+  /** RXG8 uses the callable's declared spelling. Semantic typing resolves
+   * short class names and uses [] internally for an open array. */
+  wireresult: method = .string
+    arg p = .int
+    return _wireresult[p]
+  owner: method = .string
+    arg p = .int
+    return _owner[p]
+  role: method = .string
+    arg p = .int
+    return _role[p]
+  imported: method = .int
+    arg p = .int
+    return _external[p]
+  abstract: method = .int
+    arg p = .int
+    return _abstract[p]
+
+  /** Metadata omits the implicit receiver. Explicit formal IDs begin at
+   * one. A variadic tail has ID argc()+1, outside the fixed positions. */
+  arguments: method = .string
+    arg p = .int
+    return _args[p]
+  argc: method = .int
+    arg p = .int
+    return _argc[p]
+  vararg: method = .int
+    arg p = .int
+    return _vararg[p]
+  param: method = .string
+    arg p = .int, j = .int
+    return _param[_base[p]+j]
+  ptype: method = .string
+    arg p = .int, j = .int
+    return _ptype[_base[p]+j]
+  optional: method = .int
+    arg p = .int, j = .int
+    return _optional[_base[p]+j]
+  exposed: method = .int
+    arg p = .int, j = .int
+    return _exposed[_base[p]+j]
+  defaultstart: method = .int
+    arg p = .int, j = .int
+    return _dstart[_base[p]+j]
+  defaultend: method = .int
+    arg p = .int, j = .int
+    return _dend[_base[p]+j]
+
+  /** A module-global ID is zero-based gN. Non-exposed names are local. */
+  globals: method = .int
+    return _gname[0]
+  globalid: method = .int
+    arg p = .int, name = .string
+    id = _index.get('g:' || name)
+    if id <= 0 then return -1
+    if _index.get('public:' || name) > 0 | _index.get('visible:' || p || ':' || name) > 0 then return id-1
+    return -1
+  globaltype: method = .string
+    arg p = .int, name = .string
+    id = globalid(p,name)
+    if id < 0 then return ''
+    return _gtype[id+1]
+
+  /** The token index of a shared compile-time literal, or zero. */
+  sharedconstant: method = .int
+    arg name = .string
+    if _sharedconstants = 0 then return 0
+    return _index.get('literal:' || name)
+
+  registerglobal: method = .void
+    arg name = .string, type = '', external = '', declared = ''
+    key = 'g:' || name
+    id = _index.get(key)
+    if id = 0 then do
+      id = _gname[0]+1; _gname[id] = _module || '.' || name; _gtype[id] = ''
+      _globalwire[id] = declared
+      if external \== '' then _gname[id] = external
+      call _index.put(key,id)
+    end
+    if _gtype[id] == '' then _gtype[id] = type
+    return
+
+  /** Canonical B spelling uses .. for qualification. Only metadata symbols
+   * and runtime class identities use a single period as the separator. */
+  actualtype: method = .string
+    arg name = .string, provider = ''
+    name = changestr('[*]',lower(name),'[]')
+    prefix = ''; suffix = ''
+    if left(name,10) == 'reference ' then do; prefix = 'reference '; name = substr(name,11); end
+    at = pos('[',name)
+    if at > 0 then do; suffix = substr(name,at); name = left(name,at-1); end
+    /* A short type in RXBIN belongs to the declaring namespace. Two
+     * providers can both publish .rules, even when neither short name
+     * is usable in the importing source. Preserve explicit qualifiers. */
+    id = 0
+    if provider \== '' & left(name,1) == '.' & pos('..',name) = 0 then do
+      id = _index.get('type:.' || provider || '.' || name)
+    end
+    if id = 0 then id = _index.get('type:' || name)
+    if id > 0 then name = _classes[id]
+    return prefix || name || suffix
+  classid: method = .string
+    arg name = .string
+    t = substr(actualtype(name),2)
+    if pos('..',t) = 0 then return _module || '.' || t
+    return changestr('..',t,'.')
+  classref: method = .string
+    arg identity = .string
+    ns = left(identity,pos('.',identity)-1)
+    short = substr(identity,length(ns)+2)
+    if ns == _module & _ns == '' then return '.' || short
+    return '.' || ns || '..' || short
+  isinterface: method = .int
+    arg name = .string
+    id = _index.get('type:' || name)
+    if id <= 0 then return 0
+    return _ifaces[id]
+  known: method = .int
+    arg name = .string
+    if left(name,10) == 'reference ' then do
+      name = substr(name,11)
+      if name == '.void' then return 0
+    end
+    if left(name,6) == '.void[' then return 0
+    at = pos('[',name)
+    if at > 0 then name = left(name,at-1)
+    select name
+      when '.int' then return 1
+      when '.string' then return 1
+      when '.float' then return 1
+      when '.decimal' then return 1
+      when '.binary' then return 1
+      when '.boolean' then return 1
+      when '.object' then return 1
+      when '.void' then return 1
+      when '.signal' then return 1
+      when '.runtime_signal' then return 1
+      otherwise nop
+    end
+    return _index.get('type:' || name) > 0
+  attrs: method = .int
+    arg owner = .string
+    id = _index.get('type:' || owner)
+    if id <= 0 then return 0
+    return _maxslot[id]
+  slot: method = .int
+    arg owner = .string, name = .string
+    key = _index.get('a:' || actualtype(owner) || ':' || name)
+    if key = 0 then return 0
+    return _aslot[key]
+  attrtype: method = .string
+    arg owner = .string, name = .string
+    key = _index.get('a:' || actualtype(owner) || ':' || name)
+    if key = 0 then return ''
+    return _atypes[key]
+  attribute: method = .string
+    arg owner = .string, slot = .int
+    key = _index.get('slot:' || actualtype(owner) || ':' || slot)
+    if key = 0 then return ''
+    return _attributes[key]
+  implements: method = .int
+    arg owner = .string, contract = .string
+    return _index.get('impl:' || actualtype(owner) || ':' || actualtype(contract)) > 0
+
+  registerclass: method = .void
+    arg owner = .string, iface = .int, at = .int
+    id = _index.get('type:' || owner)
+    if id > 0 then do
+      if at > 0 then call fail(at,'BIND: duplicate type ' || owner)
+      return
+    end
+    id = _classes[0]+1; _classes[id] = owner; _ifaces[id] = iface; _maxslot[id] = 0
+    call _index.put('type:' || owner,id)
+    sep = lastpos('..',owner)
+    if sep > 0 then do
+      key = 'type:' || substr(owner,sep+1)
+      prior = _index.get(key)
+      if prior = 0 | at > 0 then call _index.put(key,id)
+      else if prior > 0 then if _index.get('local:' || _classes[prior]) = 0 then call _index.put(key,-1)
+    end
+    if at > 0 then call _index.put('local:' || owner,at)
+    return
+
+  registerfield: method = .void
+    arg owner = .string, name = .string, type = .string, slot = .int, at = .int
+    id = _index.get('type:' || owner)
+    if id <= 0 then do; call fail(at,'BIND: missing attribute owner ' || owner); return; end
+    if slot <= 0 | slot > 2147483647 then do; call fail(at,'TYPE: invalid stored slot ' || name); return; end
+    key = 'a:' || owner || ':' || name
+    if _index.get(key) <> 0 then do
+      if at > 0 then call fail(at,'BIND: duplicate attribute ' || name)
+      return
+    end
+    j = _attributes[0]+1; _attributes[j] = name; _aslot[j] = slot; _atypes[j] = type
+    call _index.put(key,j)
+    call _index.put('slot:' || owner || ':' || slot,j)
+    if _maxslot[id] < slot then _maxslot[id] = slot
+    return
+
+  registerimpl: method = .void
+    arg owner = .string, contract = .string, at = .int
+    key = 'impl:' || owner || ':' || contract
+    if _index.get(key) > 0 then return
+    call _index.put(key,1)
+    if at > 0 then do
+      i = _provider[0]+1; _provider[i] = owner; _contract[i] = contract; _decl[i] = at
+    end
+    else do
+      key = 'candidates:' || contract
+      edge = _candidateclass[0]+1; _candidateclass[edge] = owner
+      _nextcandidate[edge] = _index.get(key); call _index.put(key,edge)
+    end
+    return
+
+  /* Append metadata geometrically. Bind imports only on successful use. */
+  line: method = .void
+    arg text = .string
+    bytes = (text || '0a'x) as .binary
+    size = _used+<blen>(bytes)
+    if size > _bytes then do; call fail(0,'LIMIT: metadata byte budget exceeded'); return; end
+    capacity = <blen>(_metadata)
+    if size > capacity then do
+      capacity = capacity*2
+      if capacity < 256 then capacity = 256
+      if capacity < size then capacity = size
+      if capacity > _bytes then capacity = _bytes
+      assembler bresize _metadata,capacity
+    end
+    assembler bupdate _metadata,_used,bytes
+    _used = size
+    return
+  meta: method = .string
+    if _used = 0 then return ''
+    return (<at..binary>(0,_used) _metadata) as .string
+  quoted: method = .string
+    arg text = .string
+    bytes = text as .binary
+    return llrxastext..quote(bytes)
+
+  /* One pass records header ranges before binding any formal or result.
+   * The second pass can therefore use classes declared later in the file. */
+  inventory: method = .void
+    arg roots = .string
+    imports = .llbsymbols..imports(_bytes,lllimits..remaining(_cap,_work))
+    needs = .int[]; matches = .int[]; implicit = 0; owner = ''; previous = 0; own = 0
+    n = _node[0]; c = .int; i = .int; first = .int; role = .string
+    if _node[1] \== 'options' | text(2) \== 'levelb' then do
+      call fail(1,'PROFILE: expected OPTIONS LEVELB')
+      return
+    end
+    do c = 1 to n
+      first = _clause[c]; last = _end[first]; head = _text[first]
+      select
+        when _node[c] == 'options' then do
+          if c <> 1 then do; call fail(first,'PROFILE: OPTIONS must be first'); return; end
+          do i = first+1 to last-1
+            select _text[i]
+              when 'levelb' then nop
+              when 'comments_dash' then nop
+              when 'comments_nodash' then nop
+              when 'comments_slash' then nop
+              when 'comments_noslash' then nop
+              when 'comments_hash' then nop
+              when 'comments_nohash' then nop
+              when 'floats_binary' then nop
+              when 'floats_decimal' then nop
+              when 'numeric_common' then _classic = 0
+              when 'numeric_classic' then _classic = 1
+              otherwise do; call fail(i,'PROFILE: unsupported Level B option ' || _text[i]); return; end
+            end
+          end
+          iterate
+        end
+        when _node[c] == 'namespace' then do
+          if previous > 0 | _ns \== '' then do; call fail(first,'BIND: misplaced NAMESPACE'); return; end
+          _ns = _text[first+1]; _module = _ns
+          if roots \== '' then own = first+1
+          do i = first+3 to last-1
+            call _index.put('public:' || _text[i],i)
+            _public[_public[0]+1] = _text[i]
+          end
+          iterate
+        end
+        when _node[c] == 'import' then do
+          if previous > 0 then do; call fail(first,'BIND: misplaced IMPORT'); return; end
+          needs[needs[0]+1] = first+1
+          call _index.put('import:' || _text[first+1],first+1)
+          call imports.want(_text[first+1])
+          iterate
+        end
+        when _node[c] == 'class' | _node[c] == 'interface' then do
+          owner = classref(_module || '.' || head)
+          call registerclass(owner,_node[c] == 'interface',first)
+        end
+        when _node[c] == 'routine' then do
+          role = _text[first+2]
+          if role == 'procedure' | role == 'initialiser' then owner = ''
+          else if owner == '' then do; call fail(first,'BIND: missing class for ' || role); return; end
+          if role == 'match' then do
+            if isinterface(owner) then do; call fail(first,'TYPE: match requires a concrete class'); return; end
+            matches[matches[0]+1] = c
+          end
+          if head == '*' & role \== 'factory' & role \== 'match' then do; call fail(first,'BIND: invalid routine name'); return; end
+        end
+        otherwise do
+          if text(first+1) \== '=' then do
+            if head == 'task' | head == 'interpret' | head == 'exitcompiler' then do
+              call fail(first,'PROFILE: ' || head || ' is outside Level B')
+              return
+            end
+            if head == 'address' then do
+              if implicit = 0 then do
+                implicit = first
+                call _index.put('import:_rxsysb',first)
+                call imports.want('_rxsysb')
+              end
+            end
+          end
+          if previous > 0 then iterate
+          /* The first executable clause opens the implicit main procedure.
+           * Keep its grammar kind so a leading ARG still declares formals. */
+          _script = c
+        end
+      end
+      if _error \== '' then return
+      if previous > 0 then _next[previous] = c
+      previous = c; _scope[c] = owner; _header[_header[0]+1] = c
+    end
+    if previous = 0 then do; call fail(_n,'SYNTAX: no Level B declarations or statements'); return; end
+    _next[previous] = n+1; _clause[n+1] = _n+1
+    /* A namespace can be assembled from several files. Its other members
+     * are visible through the import roots without an explicit self-import.
+     * The first translation unit need not have a pre-existing package. */
+    if own > 0 then do
+      call _index.put('import:' || _ns,own)
+      call imports.want(_ns)
+    end
+    if needs[0] > 0 | implicit > 0 | own > 0 then do
+      at = implicit
+      if at = 0 then at = own
+      if needs[0] > 0 then at = needs[1]
+      call imports.read(roots)
+      _work = _work+imports.work()
+      if imports.error() \== '' then do; call fail(at,imports.error()); return; end
+      if _work > _cap then do; call fail(at,'LIMIT: import work budget exceeded'); return; end
+      do i = 1 to needs[0]
+        first = needs[i]
+        if \imports.found(_text[first]) then do; call fail(first,'IMPORT: missing namespace ' || _text[first]); return; end
+      end
+      if implicit > 0 then if \imports.found('_rxsysb') then do
+        call fail(implicit,'IMPORT: ADDRESS requires _rxsysb'); return
+      end
+      do i = 1 to imports.count()
+        tag = imports.kind(i)
+        if tag = 11 | tag = 13 then call registerclass(classref(lower(imports.name(i))),tag = 13,0)
+      end
+    end
+    /* Preserve dense body IDs. Abstract interface signatures and imported
+     * definitions follow the last executable procedure. */
+    do abstract = 0 to 1
+      do i = 1 to _header[0]
+        c = _header[i]
+        if _node[c] == 'class' | _node[c] == 'interface' then do
+          if \abstract then call class_header(c)
+        end
+        else call routine_header(c,abstract)
+        if _error \== '' then return
+      end
+      if \abstract then _bodies = _procs
+    end
+    do i = 1 to matches[0]
+      c = matches[i]; first = _clause[c]; name = _text[first]
+      p = _index.get('match:' || _scope[c] || ':' || name)
+      q = _index.get('p:' || _scope[c] || ':' || name)
+      if q <= 0 then do; call fail(first,'TYPE: match requires a paired factory ' || name); return; end
+      if _role[q] \== 'factory' then do; call fail(first,'TYPE: match requires a paired factory ' || name); return; end
+      if \sameformals(p,q) then do; call fail(first,'TYPE: match arguments differ from paired factory ' || name); return; end
+    end
+    call import_rows(imports)
+    if _error \== '' then return
+    call check_interfaces()
+    if _error \== '' then return
+    call global_bindings()
+    if _work+_index.work() > _cap then call fail(0,'LIMIT: declaration work budget exceeded')
+    return
+
+  /* Read a complete type or return the empty spelling. The caller decides
+   * whether an expression may be accepted instead, as in a default argument. */
+  readtype: method = .string
+    arg first = .int, last = .int
+    ref = ''
+    if text(first) == 'reference' then do; ref = 'reference '; first = first+1; end
+    if kind(first) \== 'type' then return ''
+    t = actualtype(_text[first]); first = first+1
+    if first+2 = last & text(first) == '[' & text(first+1) == ']' then return ref || t || '[]'
+    if first+3 = last & text(first) == '[' & text(first+1) == '*' & text(first+2) == ']' then return ref || t || '[]'
+    if first <> last then return ''
+    return ref || t
+
+  infer: method = .string
+    arg first = .int, last = .int
+    if first+1 < last & text(last-2) == 'as' then return actualtype(text(last-1))
+    if text(first) == '-' | text(first) == '+' then first = first+1
+    if kind(first) == 'type' then do
+      declared = readtype(first,last)
+      if declared \== '' then return declared
+      return actualtype(text(first))
+    end
+    if kind(first) == 'number' then do
+      val = text(first)
+      if left(val,2) == '0x' then return '.int'
+      if right(val,1) == 'd' then return '.decimal'
+      if pos('.',val) <> 0 | pos('e',val) <> 0 then return '.float'
+      return '.int'
+    end
+    return '.string'
+
+  class_header: method = .void
+    arg c = .int
+    owner = _scope[c]; first = _clause[c]; last = _end[first]
+    lhs = quoted(classid(owner))
+    call line('.meta ' || lhs || '="b" ".unknown" .' || _node[c])
+    do i = first+4 to last-1
+      contract = actualtype(_text[i])
+      if \isinterface(contract) then do; call fail(i,'TYPE: expected an interface ' || contract); return; end
+      call registerimpl(owner,contract,i)
+      call line('.meta ' || lhs || '=' || quoted(classid(contract)) || ' .implements')
+    end
+    do k = c+1 to _next[c]-1
+      first = _clause[k]; last = _end[first]; name = _text[first]
+      if _kind[first] \== 'id' | text(first+1) \== '=' | isinterface(owner) then do
+        call fail(first,'TYPE: expected explicitly typed stored Level B attribute'); return
+      end
+      j = first+2
+      do while j < last
+        if _text[j] == 'with' then leave
+        j = j+1
+      end
+      type = readtype(first+2,j)
+      if type == '' | type == '.void' | \known(type) then do
+        call fail(first,'TYPE: stored Level B attribute requires an explicit type for ' || name)
+        return
+      end
+      slot = attrs(owner)+1
+      if j < last then do
+        if (j+3 <> last & j+4 <> last) | text(j+1) \== 'register' | kind(j+2) \== 'number' | left(text(j+2),1) \== '.' then do
+          call fail(j,'TYPE: invalid register attribute mapping'); return
+        end
+        if j+4 = last then if kind(j+3) \== 'type' then do
+          call fail(j+3,'TYPE: invalid register view'); return
+        end
+        num = substr(text(j+2),2)
+        if \datatype(num,'W') then do; call fail(j,'TYPE: invalid register index'); return; end
+        slot = num as .int
+      end
+      call registerfield(owner,name,type,slot,first)
+      if _error \== '' then return
+      call line('.meta ' || quoted(classid(owner) || '.' || name) || '="b" ' || quoted(changestr('[]',type,'[*]')) || ' .attr ' || slot)
+    end
+    return
+
+  /* Factory entry identities follow the same qualified naming convention
+   * as linked class metadata. A method's receiver is not an explicit arg. */
+  newproc: method = .int
+    arg name = .string, role = .string, owner = .string, type = .string, abstract = .int, at = .int, wire = '', declared = ''
+    key = 'p:' || owner || ':' || name
+    if role == 'match' then key = 'match:' || owner || ':' || name
+    prior = _index.get(key)
+    external = wire \== ''
+    if prior <> 0 & \external then do; call fail(at,'BIND: duplicate routine ' || name); return 0; end
+    _procs = _procs+1; p = _procs
+    _name[p] = name; _role[p] = role; _owner[p] = owner; _result[p] = type
+    if external then _wireresult[p] = declared
+    else _wireresult[p] = changestr('[]',type,'[*]')
+    _abstract[p] = abstract; _external[p] = external
+    _base[p] = _param[0]; _argc[p] = 0; _vararg[p] = 0; _args[p] = ''
+    _body[p] = 0; _stop[p] = 0; _export[p] = ''; public = .string
+    if owner == '' then do
+      public = name
+      _symbol[p] = name; _identity[p] = _module || '.' || name
+    end
+    else do
+      public = substr(owner,lastpos('.',owner)+1)
+      member = name
+      if role == 'factory' | role == 'match' then do
+        member = '§' || role
+        if name \== '*' then member = member || '.' || name
+      end
+      _identity[p] = classid(owner) || '.' || member
+      _symbol[p] = '§' || _identity[p]
+    end
+    if external then do
+      _identity[p] = wire; _symbol[p] = '§' || wire
+    end
+    else if _index.get('public:' || public) > 0 & role \== 'initialiser' then _export[p] = _identity[p]
+    if prior = 0 then call _index.put(key,p)
+    else if prior > 0 then if _external[prior] then call _index.put(key,-1)
+    if owner == '' then call _index.put('p::' || changestr('.',lower(_identity[p]),'..'),p)
+    if isinterface(owner) then do
+      key = 'members:' || owner
+      _links[p] = _index.get(key)
+      call _index.put(key,p)
+    end
+    return p
+
+  /** Select one visible callable. A foreign exposure is emitted once on
+   * first use, so unrelated declarations never acquire link dependencies. */
+  resolve: method = .int
+    arg name = .string, owner = ''
+    p = _index.get('p:' || actualtype(owner) || ':' || name)
+    if p < 0 then do; call fail(0,'BIND: ambiguous callable ' || name); return 0; end
+    if p = 0 then return 0
+    if _abstract[p] & _role[p] == 'factory' then do
+      key = 'used:' || p
+      if _index.get(key) = 0 then do
+        call _index.put(key,1)
+        /* Interface selection happens in the VM. Retain every visible native
+         * factory for this selector so its provider is loaded before scoring. */
+        edge = _index.get('candidates:' || _owner[p])
+        do while edge > 0
+          q = _index.get('p:' || _candidateclass[edge] || ':' || name)
+          if q > 0 then if _external[q] & _role[q] == 'factory' then do
+            if _native[q] \== '' then call import_dependency(q)
+          end
+          _work = _work+1; edge = _nextcandidate[edge]
+        end
+      end
+    end
+    else if _external[p] & \_abstract[p] then call import_dependency(p)
+    if _error \== '' then return 0
+    return p
+
+  import_dependency: method = .void
+    arg p = .int
+    key = 'used:' || p
+    if _index.get(key) > 0 then return
+    at = _index.get('task:' || _identity[p])
+    if at > 0 then do; call fail(at,'PROFILE: task target is outside Level B'); return; end
+    call _index.put(key,1)
+    call line(_symbol[p] || '() .expose=' || _identity[p])
+    call line('.meta ' || quoted(_identity[p]) || '="b" ' || quoted(_wireresult[p]) || ' ' || _symbol[p] || '() ' || quoted(_args[p]))
+    if _native[p] \== '' then do
+      option = '.provider'
+      if \_required[p] then option = '.provider.optional'
+      call line('.meta ' || quoted(_identity[p]) || '=' || quoted(option) || ' ' || quoted(_native[p]))
+    end
+    return
+
+  routine_header: method = .void
+    arg c = .int, phase = .int
+    j = .int
+    owner = _scope[c]; at = _clause[c]; head = at; last = _end[at]
+    first = c+1; limit = _next[c]
+    name = _text[at]; role = text(at+2); type = '.void'
+    if c = _script then do
+      first = c; name = 'main'; role = 'procedure'; type = '.int'
+    end
+    k = first
+    do while k < limit
+      if _text[_clause[k]] \== 'numeric' then leave
+      k = k+1
+    end
+    args = 0
+    if k < limit then do
+      if _node[k] == 'arguments' then do; args = _clause[k]; k = k+1; end
+    end
+    abstract = isinterface(owner) & k = limit
+    if phase <> abstract then return
+    do j = k to limit-1
+      if _node[j] == 'arguments' then do; call fail(_clause[j],'ARG: misplaced or duplicate declaration'); return; end
+    end
+    if role == 'factory' then do
+      if isinterface(owner) & \abstract then do
+        call fail(at,'TYPE: interface factory cannot have a body')
+        return
+      end
+      type = owner
+    end
+    if role == 'match' then type = '.int'
+    split = last
+    if c <> _script then do
+      do split = at+3 to last-1
+        if _text[split] == 'expose' then leave
+      end
+      if split > at+3 then do
+        type = readtype(at+4,split)
+        if \known(type) | role == 'factory' | role == 'match' then do
+          call fail(at+4,'TYPE: invalid result declaration for ' || name); return
+        end
+      end
+    end
+    if role == 'initialiser' then do
+      if type \== '.void' | args > 0 | _index.get('public:' || name) > 0 then do
+        call fail(at,'TYPE: initialiser must be private and take no arguments'); return
+      end
+    end
+    p = newproc(name,role,owner,type,abstract,at)
+    if p = 0 then return
+    /* EXPOSE makes constants available without a call to their declaring
+     * procedure. A shared literal never occupies writable global storage. */
+    if split < last then do
+      do j = k to limit-1
+        item = _clause[j]
+        if _text[item] == 'constant' & text(item+2) == '=' then do
+          call _index.put('literal:' || p || ':' || text(item+1),item+3)
+        end
+      end
+    end
+    do i = split+1 to last-1
+      variable = _text[i]
+      literal = _index.get('literal:' || p || ':' || variable)
+      if literal > 0 then do
+        if sharedconstant(variable) > 0 then do; call fail(i,'BIND: duplicate constant ' || variable); return; end
+        call _index.put('literal:' || variable,literal)
+        _sharedconstants = _sharedconstants+1
+        iterate
+      end
+      call registerglobal(variable)
+      call _index.put('visible:' || p || ':' || variable,1)
+    end
+    if args > 0 then do
+      call formals(p,args)
+      if _error \== '' then return
+      if args = _clause[first] then first = first+1
+    end
+    _body[p] = _clause[first]; _stop[p] = _clause[limit]
+    if isinterface(owner) then do
+      member = role
+      if \abstract then member = 'method final'
+      call line('.meta ' || quoted(classid(owner)) || '=' || quoted(member) || ' ' || quoted(name) || ' ' || quoted(_wireresult[p]) || ' ' || quoted(_args[p]) || ' .member')
+    end
+    return
+
+  addformal: method = .void
+    arg p = .int, name = .string, type = .string, ref = .int, optional = .int, first = 0, last = 0
+    j = _param[0]+1; _param[j] = name; _ptype[j] = type
+    _optional[j] = optional; _exposed[j] = ref
+    _dstart[j] = first; _dend[j] = last
+    if name == '...' then _vararg[p] = 1
+    else _argc[p] = _argc[p]+1
+    return
+
+  /* Commas inside nested calls and subscripts cannot separate formals. A
+   * default stores its expression span for lowering in the callee body. */
+  formals: method = .void
+    arg p = .int, at = .int
+    endat = _end[at]; i = at+1; parts = .string[]
+    first = .int; last = .int; j = .int; type = .string
+    do while i < endat
+      start = i
+      ref = _text[i] == 'expose'
+      if ref then i = i+1
+      optional = kind(i) == 'presence'; name = text(i)
+      if optional then name = substr(name,2)
+      else if kind(i) \== 'id' & name \== '...' then do
+        call fail(i,'ARG: expected a formal name'); return
+      end
+      key = 'arg:' || p || ':' || name
+      if _index.get(key) > 0 then do; call fail(i,'ARG: duplicate formal ' || name); return; end
+      call _index.put(key,i)
+      i = i+1; first = 0; last = 0; type = '.string'
+      if i < endat & text(i) == '=' then do
+        i = i+1; j = i
+        do while j < endat
+          if _text[j] == ',' then leave
+          if _paired[j] > j then j = _paired[j]
+          j = j+1
+        end
+        if i = j then do; call fail(i,'ARG: missing argument type or default'); return; end
+        type = readtype(i,j)
+        if type == '' then do
+          first = i; last = j; optional = 1; type = infer(i,j)
+        end
+        if \known(type) | type == '.void' then do; call fail(i,'TYPE: invalid formal type ' || type); return; end
+        i = j
+      end
+      if name == '...' & (i < endat | optional) then do
+        call fail(start,'ARG: variadic tail must be last and cannot be optional'); return
+      end
+      call addformal(p,name,type,ref,optional,first,last)
+      part = name || '=' || changestr('[]',type,'[*]')
+      if optional then part = '?' || part
+      if ref then part = 'expose ' || part
+      if parts[0] > 0 then part = ',' || part
+      parts[parts[0]+1] = part
+      if i < endat then do
+        if _text[i] \== ',' | i+1 = endat then do; call fail(i,'ARG: expected comma and formal'); return; end
+        i = i+1
+      end
+    end
+    _args[p] = joined(parts,at)
+    return
+
+  /* The total size is known before joining, even for a wide declaration. */
+  joined: method = .string
+    arg expose parts = .string[], at = .int
+    j = .int
+    total = 0; fragment = .binary; result = .binary
+    do j = 1 to parts[0]
+      fragment = parts[j] as .binary; total = total+<blen>(fragment)
+    end
+    if total > _bytes then do; call fail(at,'LIMIT: metadata byte budget exceeded'); return ''; end
+    assembler bresize result,total
+    offset = 0
+    do j = 1 to parts[0]
+      fragment = parts[j] as .binary
+      assembler bupdate result,offset,fragment
+      offset = offset+<blen>(fragment)
+    end
+    return result as .string
+
+  /* The first class pass has already interned imported type names. Read
+   * stored fields, implementations and real exported entries before
+   * adding any bodyless interface signatures. */
+  import_rows: method = .void
+    arg expose table = .llbsymbols..imports
+    name = .string; wire = .string; owner = .string; role = .string; p = .int; ns = .string
+    i = .int; t = .string; declared = .string; globalkeys = 0
+    do i = 1 to table.count()
+      tag = table.kind(i)
+      wire = table.name(i); name = lower(wire); sep = pos('.',name)
+      ns = left(name,sep-1); at = _index.get('import:' || ns)
+      if \llbinmeta..validname(wire) then do; call fail(at,'IMPORT: invalid metadata identity'); return; end
+      /* Recompiling against an earlier package must not merge an old
+       * class layout or callable signature into the source definition. */
+      if ns == _ns then do
+        leaf = substr(name,sep+1)
+        dot = pos('.',leaf)
+        if dot > 0 then leaf = left(leaf,dot-1)
+        if _index.get('local:' || classref(ns || '.' || leaf)) > 0 then iterate
+        local = _index.get('p::' || ns || '..' || leaf)
+        if local > 0 then if \_external[local] then iterate
+        if _index.get('g:' || leaf) > 0 then iterate
+      end
+      select tag
+        when 7 then do
+          if table.second(i) \== 'b' then iterate
+          owner = ''; role = 'procedure'
+          name = substr(name,sep+1)
+          sep = pos('.',name)
+          if sep > 0 then do
+            owner = classref(ns || '.' || left(name,sep-1)); name = substr(name,sep+1)
+            role = 'method'
+            if name == '§factory' | left(name,9) == '§factory.' then do
+              role = 'factory'
+              if name == '§factory' then name = '*'
+              else name = substr(name,10)
+            end
+            else if name == '§match' | left(name,7) == '§match.' then do
+              role = 'match'
+              if name == '§match' then name = '*'
+              else name = substr(name,8)
+            end
+          end
+          if _index.get('wire:' || wire) > 0 then iterate
+          call _index.put('wire:' || wire,1)
+          declared = table.third(i)
+          t = actualtype(declared,ns)
+          p = newproc(name,role,owner,t,0,0,wire,declared)
+          _native[p] = table.fourth(i); _required[p] = table.slot(i)
+          call signature(p,table.fifth(i),at)
+        end
+        when 8 then do
+          if \globalkeys then do
+            do token = 1 to _n
+              if _kind[token] == 'id' then call _index.put('token:' || _text[token],1)
+            end
+            globalkeys = 1
+          end
+          name = substr(name,sep+1)
+          if _index.get('token:' || name) = 0 & _index.get('token:' || ns || '..' || name) = 0 then iterate
+          call registerglobal(ns || '..' || name,actualtype(table.third(i),ns),wire,table.third(i))
+          j = _index.get('g:' || ns || '..' || name)
+          call _index.put('public:' || ns || '..' || name,1)
+          if _index.get('g:' || name) = 0 then do
+            call _index.put('g:' || name,j)
+            call _index.put('public:' || name,1)
+          end
+        end
+        when 12 then do
+          dot = lastpos('.',name); owner = classref(left(name,dot-1))
+          if \known(owner) then iterate
+          call registerfield(owner,substr(name,dot+1),actualtype(table.third(i),ns),table.slot(i),0)
+        end
+        when 14 then do
+          link = lower(table.second(i))
+          if pos('.',link) <= 1 | \llbinmeta..validname(link) then do
+            call fail(at,'IMPORT: invalid interface identity for ' || wire); return
+          end
+          call registerimpl(classref(name),classref(link),0)
+        end
+        when 19 then call _index.put('task:' || wire,at)
+        otherwise nop
+      end
+      if _error \== '' then return
+    end
+    do i = 1 to table.count()
+      if table.kind(i) <> 15 then iterate
+      owner = classref(lower(table.name(i)))
+      if _index.get('local:' || owner) > 0 then iterate
+      name = lower(table.third(i))
+      if _index.get('p:' || owner || ':' || name) > 0 then iterate
+      role = table.second(i)
+      if role \== 'method' & role \== 'factory' then iterate
+      wire = table.name(i) || '.' || name
+      ns = lower(left(wire,pos('.',wire)-1))
+      declared = table.fourth(i)
+      p = newproc(name,role,owner,actualtype(declared,ns),1,0,wire,declared)
+      call signature(p,table.fifth(i),_index.get('import:' || ns))
+      if _error \== '' then return
+    end
+    return
+
+  /* Imported class types may belong to a provider's private dependencies.
+   * Check their complete spelling here, without admitting extra namespaces. */
+  wiretype: method = .int
+    arg t = .string
+    if left(t,10) == 'reference ' then t = strip(substr(t,11))
+    if right(t,2) == '[]' then t = strip(left(t,length(t)-2))
+    if t == '.void' | left(t,1) \== '.' then return 0
+    t = substr(t,2)
+    if \llbinmeta..validname(t) | left(t,1) == '.' | right(t,1) == '.' then return 0
+    if pos('...',t) > 0 | pos('.',changestr('..',t,'')) > 0 then return 0
+    return 1
+
+  signature: method = .void
+    arg p = .int, args = .string, at = .int
+    name = .string; result = .string; params = .string; types = .string[]; flags = .int[]
+    if _result[p] \== '.void' & \wiretype(_result[p]) then do
+      call fail(at,'IMPORT: invalid result type for ' || _identity[p]); return
+    end
+    descriptor = 'rxsig1|' || _identity[p] || '|' || _result[p] || '|' || args
+    if \llrxgraph..parse_signature(descriptor,name,result,params,types,flags) then do
+      call fail(at,'IMPORT: invalid callable contract ' || _identity[p]); return
+    end
+    _args[p] = args; first = 1
+    ns = lower(left(_identity[p],pos('.',_identity[p])-1))
+    do i = 1 to types[0]
+      type = actualtype(types[i],ns)
+      optional = (flags[i] <and> 2) <> 0; ref = flags[i] <and> 1
+      eq = pos('=',args,first)
+      if eq <= first then do; call fail(at,'IMPORT: missing argument name for ' || _identity[p]); return; end
+      formal = lower(strip(substr(args,first,eq-first)))
+      if ref then formal = strip(substr(formal,7))
+      if optional then formal = strip(substr(formal,2))
+      first = pos(',',args,eq+1)+1
+      if (flags[i] <and> 4) <> 0 then do
+        if i < types[0] | optional then do
+          call fail(at,'IMPORT: invalid variadic contract ' || _identity[p]); return
+        end
+      end
+      else do
+        key = 'arg:' || p || ':' || formal
+        if \llbinmeta..validname(formal) | pos('.',formal) > 0 | _index.get(key) > 0 then do
+          call fail(at,'IMPORT: invalid or duplicate argument name for ' || _identity[p]); return
+        end
+        call _index.put(key,i)
+      end
+      /* Older RXAS providers use literal defaults. The provider evaluates
+       * the default and the client needs only its solved optional type. */
+      if left(type,1) \== '.' & left(type,10) \== 'reference ' then do
+        optional = 1
+        select
+          when datatype(type,'W') & pos('.',type) = 0 & pos('e',type) = 0 then type = '.int'
+          when datatype(type,'N') then type = '.float'
+          when (left(type,1) == '"' | left(type,1) == "'") & right(type,1) == left(type,1) & length(type) >= 2 then type = '.string'
+          otherwise do; call fail(at,'IMPORT: invalid argument type for ' || _identity[p]); return; end
+        end
+      end
+      if \wiretype(type) then do; call fail(at,'IMPORT: invalid argument type for ' || _identity[p]); return; end
+      call addformal(p,formal,type,ref,optional)
+    end
+    return
+
+  /* Parameter names are local. Arity, variadic shape, type and passing
+   * flags must agree for interface implementations and factory matches. */
+  sameformals: method = .int
+    arg p = .int, q = .int
+    if _argc[p] <> _argc[q] | _vararg[p] <> _vararg[q] then return 0
+    do j = 1 to _argc[p]+_vararg[p]
+      if ptype(p,j) \== ptype(q,j) | optional(p,j) <> optional(q,j) | exposed(p,j) <> exposed(q,j) then return 0
+    end
+    return 1
+
+  check_interfaces: method = .void
+    do i = 1 to _provider[0]
+      owner = _provider[i]; contract = _contract[i]; at = _decl[i]
+      p = _index.get('members:' || contract)
+      do while p > 0
+        key = 'p:' || owner || ':' || _name[p]
+        q = _index.get(key)
+        if \_abstract[p] then do
+          if q > 0 then do; call fail(at,'TYPE: cannot override final method ' || _name[p]); return; end
+          call _index.put(key,p)
+        end
+        else do
+          if q <= 0 then do; call fail(at,'TYPE: missing implementation ' || _name[p]); return; end
+          bad = _role[p] \== _role[q] | \sameformals(p,q)
+          if _role[p] \== 'factory' & _result[p] \== _result[q] then bad = 1
+          if bad then do; call fail(at,'TYPE: incompatible implementation ' || _name[p]); return; end
+        end
+        p = _links[p]
+      end
+    end
+    return
+
+  /* Namespace exports not bound to a routine or class are globals. A
+   * routine-level EXPOSE alone never publishes a private global. */
+  global_bindings: method = .void
+    i = .int; name = .string
+    do i = 1 to _public[0]
+      name = _public[i]
+      if _index.get('p::' || name) > 0 | _index.get('type:.' || name) > 0 then iterate
+      call registerglobal(name)
+    end
+    if _gname[0] = 0 then return
+    /* Type the initializer before its consumers regardless of textual
+     * order. A global initialized from an indexed array has element type. */
+    do phase = 1 to 2
+      do p = 1 to _bodies
+        if (_role[p] == 'initialiser') <> (phase = 1) then iterate
+        i = _body[p]
+        do while i < _stop[p]
+          name = _text[i]
+          if text(i+1) == '=' then do
+            slot = globalid(p,name)+1
+            if slot > 0 then if _gtype[slot] == '' then do
+              value = infer(i+2,_end[i])
+              if kind(i+2) == 'id' & text(i+3) == '[' then do
+                arraytype = globaltype(p,text(i+2))
+                if right(arraytype,2) == '[]' then value = left(arraytype,length(arraytype)-2)
+              end
+              _gtype[slot] = value
+            end
+          end
+          i = _end[i]+1
+        end
+      end
+    end
+    records = .string[]
+    do i = 1 to _gname[0]
+      name = _gname[i]; short = substr(name,pos('.',name)+1)
+      if _gtype[i] == '' then _gtype[i] = '.string'
+      reg = 'g' || (i-1)
+      if _index.get('public:' || short) > 0 | name \== _module || '.' || short then call line(reg || ' .expose=' || name)
+      if _globalwire[i] == '' then _globalwire[i] = changestr('[]',_gtype[i],'[*]')
+      row = '.meta ' || quoted(name) || '="b" ' || quoted(_globalwire[i]) || ' ' || reg
+      if i > 1 then row = '0a'x || row
+      records[i] = row
+    end
+    _registermeta = joined(records,0)
+    return
+
+  /** Register records require a procedure scope in both assemblers.
+   * Emit this group once inside the first local procedure. */
+  registermeta: method = .string
+    return _registermeta

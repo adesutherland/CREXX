@@ -1,0 +1,24 @@
+options levelb numeric_classic
+namespace modes
+main: procedure = .int
+  numeric digits 12 fuzz 2 form engineering
+  numeric case upper standard classic
+  say readsettings()
+  fuzz = .int
+  assembler getnumfuz fuzz
+  say fuzz
+  return 0
+readsettings: procedure = .int
+  numeric digits inherited case inherited
+  digits = .int
+  fuzz = .int
+  form = .int
+  casing = .int
+  standard = .int
+  assembler getnumdgts digits
+  assembler getnumfuz fuzz
+  assembler getnumfrm form
+  assembler getnumcas casing
+  assembler getnumstd standard
+  say digits fuzz form casing
+  return standard

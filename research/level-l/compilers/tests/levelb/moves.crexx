@@ -1,0 +1,12 @@
+options levelb
+namespace transport expose choose
+main: procedure = .int
+  say choose(5)
+  return 0
+choose: procedure = .int
+  arg n = .int
+  vals = .int[]
+  vals[1] = n
+  x = vals[1]
+  if x > 3 then return x + 7
+  return 0

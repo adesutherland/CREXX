@@ -1,0 +1,26 @@
+/* -n retains the two calls. The preserved value is marked for copy.
+ * The exposed actual carries no value flag and remains live. */
+.globals=0
+main() .locals=2
+   load r0,10
+   setflags r0,256
+   call1 r1,value(),r0
+   itos r1
+   say r1
+   itos r0
+   say r0
+   setflags r0,0
+   call1 r1,bump(),r0
+   itos r1
+   say r1
+   itos r0
+   say r0
+   ret 0
+bump() .locals=1
+   .meta "measure.bump"="b" ".int" bump() "expose x=.int"
+   iadd a1,a1,2
+   ret a1
+value() .locals=1
+   .meta "measure.value"="b" ".int" value() "x=.int"
+   iadd r0,a1,5
+   ret r0

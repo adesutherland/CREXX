@@ -1,0 +1,14 @@
+options levelb
+main: procedure = .int
+  keys = .string[2]
+  keys[1] = 'a'
+  keys[2] = 'b'
+  order = .int[2]
+  first = 1
+  second = 2
+  assembler slte order[first],keys[first],keys[second]
+  assembler slte order[second],keys[second],keys[first]
+  say order[1] order[2]
+  order[1] = 7
+  say keys[1] keys[2] order[1] order[2]
+  return 0
