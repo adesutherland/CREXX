@@ -1,0 +1,22 @@
+/* Fold 7*6 and choose the live arm. The discarded stores do not
+ * discharge the two arithmetic signal obligations. */
+.globals=0
+main() .locals=2
+   load r0,42
+   itos r0
+   say r0
+   sigbr zero,"DIVISION_BY_ZERO"
+   load r0,1
+   idiv r1,r0,0
+   ret 1
+zero:
+   load r0,"division"
+   say r0
+   sigbr overflow,"OVERFLOW_UNDERFLOW"
+   load r0,9223372036854775807
+   iadd r1,r0,1
+   ret 2
+overflow:
+   load r0,"overflow"
+   say r0
+   ret 0

@@ -2,6 +2,7 @@
 options levelb
 namespace rrxaslegacy expose optimise
 import rxfnsb
+import llirgraph
 import llrxascatalog
 import rrxasmachine
 import rrxaslegacyproof

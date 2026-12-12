@@ -102,6 +102,7 @@ instruction: class
     end
     signature = ''
     do i = 1 to _parts[0]
+      if _kinds[i] == 'L' then if opcache.get('binary:' || _parts[i]) == 'B' then _kinds[i] = 'B'
       signature = signature || _kinds[i]
     end
     sigkey = mnemonic || '/' || signature
@@ -400,6 +401,20 @@ program: class
     at = pos(' ',text)
     if at = 0 then call record(text,'',origin)
     else call record(left(text,at - 1),substr(text,at + 1),origin)
+    return
+  /** Bind an immutable binary symbol emitted in the enclosing module's
+   * .const declarations. Undeclared identifiers retain label semantics.
+   * The colon separates symbols from cached mnemonic/signature keys. */
+  binaryconstant: method = .void
+    arg name = .string
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if name == '' | verify(name,'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789') <> 0 then do
+      _error = 'LL_RXAS_RECORD: invalid binary constant name'
+      return
+    end
+    if _work <= length(name) then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return; end
+    _work = _work-length(name)-1
+    call _opcodes.set('binary:' || name,'B')
     return
   record: method = .void
     arg mnemonic = .string, operands = '', origin = 0

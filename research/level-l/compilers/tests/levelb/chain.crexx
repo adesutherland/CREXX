@@ -1,0 +1,10 @@
+options levelb
+main: procedure = .int
+  say outer(4)
+  return 0
+outer: procedure = .int
+  arg n = .int
+  return inner(n) + 1
+inner: procedure = .int
+  arg n = .int
+  return n + 5

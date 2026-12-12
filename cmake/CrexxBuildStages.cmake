@@ -83,7 +83,7 @@ crexx_add_build_stage(stage-l-tools
 if(CREXX_BUILD_RESEARCH_COMPILERS)
     crexx_add_build_stage(stage-research-compilers
         DESCRIPTION "Explicitly selected experimental compilers"
-        OPTIONAL_TARGETS llccompiler llgcompiler llctarget llcdynamic llrxc-c llrexx llrxc-g
+        OPTIONAL_TARGETS llbcompiler llccompiler llgcompiler llctarget llcdynamic llrxc-b llrxc-c llrexx llrxc-g
             llcompiler_llcbrowser_opt llcontract_runtime_package)
 endif()
 

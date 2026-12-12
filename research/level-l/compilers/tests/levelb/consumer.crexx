@@ -1,0 +1,17 @@
+options levelb
+namespace sample
+import arithmetic
+main: procedure = .int
+  bytes = '28'x as .binary
+  first = <at..u8>(0) bytes
+  object = .box(first)
+  say arithmetic..increase(object.read())
+  return 0
+box: class
+  _number = .int
+  *: factory
+    arg number = .int
+    _number = number
+    return
+  read: method = .int
+    return _number

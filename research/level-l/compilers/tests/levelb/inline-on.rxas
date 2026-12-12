@@ -1,0 +1,23 @@
+/* 15, 10, 12, 12. The first sum belongs to a private value. The
+ * second replaces the live caller slot. Retain both public entries. */
+.globals=0
+main() .locals=2
+   load r0,10
+   iadd r1,r0,5
+   itos r1
+   say r1
+   itos r0
+   say r0
+   iadd r0,r0,2
+   itos r0
+   say r0
+   say r0
+   ret 0
+bump() .locals=1
+   .meta "measure.bump"="b" ".int" bump() "expose x=.int"
+   iadd a1,a1,2
+   ret a1
+value() .locals=1
+   .meta "measure.value"="b" ".int" value() "x=.int"
+   iadd r0,a1,5
+   ret r0

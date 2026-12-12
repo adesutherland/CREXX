@@ -1,0 +1,139 @@
+/* cREXX License (MIT). Level B research compiler request. */
+options levelb
+namespace llbcompiler expose request
+import rxfnsb
+import lllimits
+import llsource
+import llir
+import llbfront
+import llbir
+import llbbody
+
+/** One independent compilation. Import roots are explicit and ordered.
+ * The service holds no file destination. It publishes one complete RXAS
+ * result or a failed output with zero chunks. Repeated queries reuse it.
+ * @param source original source bytes
+ * @param artifacts semicolon-separated RXBIN roots
+ * @param filename logical name for diagnostics and emitted source records
+ * @param budget work limit shared across the phases
+ * @param nesting maximum source nesting depth
+ * @param bytes source and output size bound
+ * @param registers maximum local frame size
+ * @param optimise 1 for semantic cleanup and inlining, 0 to retain calls
+ */
+request: class
+  _source = .binary
+  _filename = .string
+  _output = .llir..output
+  _error = .string
+  _offset = .int
+  _work = .int
+  _limit = .int
+  _artifacts = .string
+  _nesting = .int
+  _bytes = .int
+  _registers = .int
+  _optimise = .int
+  _ready = .int
+  *: factory
+    arg source = .binary, artifacts = '', filename = '<source>', budget = 268435456, nesting = 512, bytes = 67108864, registers = 65536, optimise = 1
+    _source = source; _filename = filename; _limit = budget
+    _artifacts = artifacts; _nesting = nesting; _bytes = bytes
+    _registers = registers; _optimise = optimise
+    if budget < 1 | nesting < 1 | bytes < 1 | registers < 1 then do
+      _error = 'LL_B_LIMIT: limits must be positive'; return
+    end
+    if optimise <> 0 & optimise <> 1 then do
+      _error = 'LL_B_OPTIONS: optimise must be zero or one'; return
+    end
+    return
+
+  run: method = .void
+    if _ready | _error \== '' then return
+    _ready = 1
+    /* A strict request restores its caller's resource policy even if a
+     * library signals while decoding an input or validating a graph. */
+    policy = lllimits..beginpolicy(0)
+    do
+      call compile _artifacts,_nesting,_bytes,_registers,_optimise
+    on signal as problem
+      _error = 'LL_B_FAILURE: ' || problem.name() || ' ' || problem.message()
+    end
+    call lllimits..endpolicy policy
+    return
+
+  debit: method = .int
+    arg visits = .int
+    if \lllimits..admit('levelb.work',_limit,_work,visits) then do
+      _error = 'LL_B_LIMIT: exhausted compiler work'; return 0
+    end
+    _work = _work + visits
+    return 1
+
+  compile: method = .void
+    arg artifacts = .string, nesting = .int, bytes = .int, registers = .int, optimise = .int
+    if \lllimits..admit('source.bytes',bytes,0,<blen>(_source)) then do
+      _error = 'LL_B_LIMIT: source byte limit exceeded'; return
+    end
+    front = .llbfront..unit(_source,artifacts,_filename,_limit,nesting,bytes)
+    if front.status() <> 0 then do
+      _error = front.error(); _offset = front.offset(); return
+    end
+    frontwork = front.work()
+    if \debit(frontwork) then return
+    balance = lllimits..remaining(_limit,_work)
+    ir = .llbir..unit(_filename,_source,optimise,balance,bytes,registers)
+    call ir.declare(front)
+    if ir.error() \== '' then do; _error = ir.error(); _offset = ir.offset(); return; end
+    body = .llbbody..builder(front,ir,balance,nesting)
+    call body.run()
+    if ir.error() \== '' then do; _error = ir.error(); _offset = ir.offset(); return; end
+    if body.error() \== '' then do; _error = body.error(); _offset = body.offset(); return; end
+    if front.error() \== '' then do; _error = front.error(); _offset = front.offset(); return; end
+    if \debit(body.work()) then return
+    call ir.meta(front.meta())
+    if front.error() \== '' then do; _error = front.error(); _offset = front.offset(); return; end
+    if \debit(front.work() - frontwork) then return
+    call ir.setbudget(lllimits..remaining(_limit,_work))
+    image = ir.output()
+    if ir.error() \== '' then do; _error = ir.error(); _offset = ir.offset(); return; end
+    if \debit(ir.work()) then return
+    if image.error() \== '' then do; _error = image.error(); return; end
+    total = image.bytes()
+    if total = 0 then do; _error = 'LL_B_OUTPUT: empty module'; return; end
+    if \lllimits..admit('levelb.output',bytes,0,total) then do
+      _error = 'LL_B_LIMIT: output byte limit exceeded'; return
+    end
+    _output = image
+    return
+
+  /** Zero on success. No result query reruns a failed phase. */
+  status: method = .int
+    call run()
+    return _error \== ''
+  error: method = .string
+    call run()
+    return _error
+  /** Zero-based byte offset into the original source. */
+  offset: method = .int
+    call run()
+    return _offset
+  /** Cumulative charged visits for the completed phases. */
+  work: method = .int
+    call run()
+    return _work
+  diagnostic: method = .string
+    call run()
+    if _error == '' then return ''
+    split = pos(':',_error)
+    code = 'LL_B'; message = _error
+    if split > 1 then do
+      code = left(_error,split-1); message = strip(substr(_error,split+1))
+    end
+    return _filename || ': ' || llsource..diagnostic(_source,_offset,code,message)
+  /** Only accepted output can be streamed to a publication sink. */
+  output: method = .llir..output
+    call run()
+    if _error == '' then return _output
+    chunks = .binary[]; origins = .int[]
+    return .llir..output(chunks,origins,0,_error)

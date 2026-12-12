@@ -5,6 +5,10 @@
  * execution-local capabilities. The controller owns release and close.
  */
 .globals=0
+/* RXAS allocates the task relocation slot; RXBIN reseals its matching use after linking. */
+.task "lllextransport.worker"
+.const worker_binding task "lllextransport.worker"
+
 worker() .expose=llregular.worker
 .meta "lllextransport.open"="b" ".int" lexopen() ""
 .meta "lllextransport.start"="b" ".int" lexstart() "channel=.int,request=.binary"
@@ -14,9 +18,6 @@ worker() .expose=llregular.worker
 .meta "lllextransport.close"="b" ".void" lexclose() "channel=.int,cancel=.int"
 .meta "llregular.worker"="b" ".binary" worker() "request=.binary"
 .meta "lllextransport.worker"="b" ".binary" lexworker() "request=.binary"
-/* RXAS allocates the task relocation slot; RXBIN reseals its matching use after linking. */
-.task "lllextransport.worker"
-.const worker_binding task "lllextransport.worker"
 
 lexworker() .locals=1 .expose=lllextransport.worker
     call1 r0,worker(),a1

@@ -12,7 +12,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from receiver_checks import check_receivers
 
 
 def calls(text, symbol):
@@ -48,13 +53,9 @@ def check_consume_origin(text, source):
 
 def check_fatal_cleanup(text):
     """Cleanup restores bindings and preserves the raw event, tag and payload."""
-    receivers = set(re.findall(r'^\s*link(?:ref)?\s+([^,\n]+),', unit_body(text), re.M))
     start = text.index('llerror1:')
     suffix = text[start:]
-    first_clear = re.search(r'^\s*null\s+', suffix, re.M)
-    assert first_clear and len(receivers) == 2, ('two borrowed receiver locals', receivers)
-    detached = set(re.findall(r'^\s*unlink\s+([^\s]+)\s*$', suffix[:first_clear.start()], re.M))
-    assert receivers <= detached, ('detach borrowed receivers before clearing fatal temporaries', receivers, detached)
+    before_clear = check_receivers(unit_body(text), suffix)
     restored = calls(suffix, 'rexxclassiccontext.rexxclassiccontext.bindpool')
     assert not calls(suffix, 'llctarget.failuremessage'), 'relay the original payload without message formatting'
     relays = re.findall(r'^\s*sigraiseat\s+"([A-Z_]+)",([^,\n]+),([^\n]+)', suffix, re.M)
@@ -84,7 +85,6 @@ def check_fatal_cleanup(text):
             continue
         operands = re.findall(r'\br\d+\b', row.split('"', 1)[0])
         assert payload not in operands, ('cold payload is first defined by the original event, without eager location state', row)
-    before_clear = suffix[:first_clear.start()]
     saved_events = re.findall(r'^\s*copy\s+([^,\n]+),' + re.escape(event) + r'\s*$', before_clear, re.M)
     saved_tags = re.findall(r'^\s*copy\s+([^,\n]+),' + re.escape(tag) + r'\s*$', before_clear, re.M)
     assert len(saved_events) == len(saved_tags) == 1, 'save the original event and discriminator before cleanup'
@@ -271,9 +271,19 @@ def main():
             requests = calls(body, 'rexxactivation.rexxactivationarguments.requestprogramexit')
             assert len(requests) == 1, 'private EXIT records one shared program-root request'
             request = requests[0]
-            links = re.findall(r'^\s*link\s+[^,\n]+,([^\n]+)$', body[:request.start()], re.M)
-            assert links, 'EXIT reads its owned result packet before recording the root'
-            packet = links[-1].strip()
+            # The final LINK before the request installs the activation
+            # receiver. Follow the packet's two getters to their shared owner.
+            get_value = 'rexxactivation.rexxactivationarguments.returnvalue'
+            get_presence = 'rexxactivation.rexxactivationarguments.hasreturnvalue'
+            prefix = body[:request.start()]
+            value = calls(prefix, get_value)[-1]
+            presence = calls(prefix, get_presence)[-1]
+            assert value.end() < presence.start(), 'read value and presence before EXIT'
+            links = re.findall(r'^\s*link\s+(r\d+),(r\d+)$', prefix[:value.start()], re.M)
+            (borrow, packet), (window, receiver) = links[-2:]
+            assert receiver == borrow and len({window, borrow, packet}) == 3
+            assert f'link {window},{borrow}\n' in prefix[value.end():presence.start()]
+            assert f'unlink {borrow}\n' in prefix[presence.end():]
             tail = body[request.end():]
             terminal = re.search(r'^\s*ret\s+([^\s]+)\s*$', tail, re.M)
             assert terminal and terminal.group(1) == packet, 'private EXIT returns the same owned result packet'

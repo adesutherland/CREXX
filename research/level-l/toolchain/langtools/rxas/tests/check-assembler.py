@@ -414,6 +414,22 @@ def main():
                 require_resource_warning(report.stderr)
                 execute('advisory-' + metric, [advised], b'42\n')
                 assert lastgood.read_bytes() == sentinel
+            extent = source.stat().st_size
+            exact = work / 'input-bytes-exact.rxbin'
+            low = work / 'input-bytes-low.rxbin'
+            report = run([command, '--limit', 'parse.work=1000000', '--limit', 'source.bytes=1',
+                          '--limit', f'source.bytes={extent}', '-o', exact, source])
+            assert not report.stderr, report.stderr
+            report = run([command, '--limit', f'source.bytes={extent - 1}', '-o', low, source])
+            require_resource_warning(report.stderr)
+            assert f'phase_metric=source.bytes|threshold={extent - 1}|'.encode() in report.stderr
+            assert exact.read_bytes() == low.read_bytes()
+            execute('input-bytes-exact', [exact], b'42\n')
+            for setting in ('source.bytes', 'source.bytes=0', 'source.bytes=-1', 'parse.work=1x',
+                            'source.bytes=2147483648', 'lr.states=8'):
+                report = run([command, '--limit', setting, '-o', lastgood, source], False)
+                assert report.returncode == 2 and b'LL_RXAS_OPTIONS:' in report.stdout, report
+                assert lastgood.read_bytes() == sentinel
             for options in (['--work', '0'],
                             ['--bytes', '0'], ['--work', '9223372036854775808'], ['--engine', 'none']):
                 run([command, *options, '-o', lastgood, source], False)

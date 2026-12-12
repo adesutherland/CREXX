@@ -1,0 +1,11 @@
+options levelb
+import rxfs
+import rxpa_objects
+
+main: procedure = .int
+  say rxfs..isfile('present') rxfs..isfile('absent')
+  box = .rxpa_objects..box(40)
+  value = 42
+  call box.exchange(value)
+  say value box.read()
+  return 0

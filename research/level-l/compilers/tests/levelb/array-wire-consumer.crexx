@@ -1,0 +1,11 @@
+options levelb
+import wirecase
+
+main: procedure = .int
+  data = .int[]
+  data[1] = 40
+  updated = wirecase..update(data)
+  source = .wirecase..source()
+  values = source.items()
+  say data[1] updated[1] values[1]
+  return 0

@@ -1,4 +1,14 @@
-# Independent C and typed frontends
+# Independent B, C and G frontends
+
+The [Level B service](../levelb/README.md) owns a distinct `levelb.rxl`.
+Its compiled grammar recognises clauses and balanced expressions. The
+frontend projects the tree onto original byte spans and indexes declarations
+before the body parser resolves calls. Contextual keywords keep their normal
+identifier meaning outside their clause positions. Only explicit typed stored
+fields allocate slots. Import lookup decodes RXBIN 008 with the Rexx SDK.
+The B request never loads the C or G frontend.
+
+## C and G requests
 
 C uses `llcfrontend..request(source,...)`; G uses
 `lltfrontend..request(source,...)`. The former combined `request(level,...)`

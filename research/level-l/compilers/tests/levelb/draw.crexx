@@ -1,0 +1,12 @@
+options levelb
+import geometry
+
+main: procedure = .int
+  say geometry..step
+  p = .geometry..point(3,4)
+  say p.norm2()
+  call p.shift(geometry..step)
+  shape = .geometry..metric
+  shape = p
+  say shape.norm2()
+  return 0

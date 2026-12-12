@@ -15,6 +15,7 @@
         "gate_f_channel_local_rxtvm",
         "gate_f_channel_process_rxbvm",
         "gate_f_channel_process_rxtvm",
+        "initializer_lineage-rxbvml",
         "module_initializers-rxbvml",
         "module_initializers-rxtvml",
         "module_initializers-rxvml",
@@ -510,6 +511,9 @@
     ],
     "SAN-016": [
       "rxvmmemory_allocator"
+    ],
+    "SAN-017": [
+      "initializer_lineage-rxbvml"
     ],
     "legacy-keyaccess": [
       "keyaccess_test_noopt",

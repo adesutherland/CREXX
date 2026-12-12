@@ -1,0 +1,35 @@
+/* The field stays attached to its owner. Each read borrows only the
+ * required cell and leaves no live link at the second call or return. */
+.globals=0
+.meta "fieldtest.packet"="b" ".unknown" .class
+.meta "fieldtest.packet._data"="b" ".binary" .attr 1
+main() .locals=2
+   call r0,newpacket()
+   call1 r1,readpacket(),r0
+   itos r1
+   say r1
+   call1 r1,readpacket(),r0
+   itos r1
+   say r1
+   ret 0
+newpacket() .locals=2
+   .meta "fieldtest.packet.§factory"="b" ".packet" newpacket() ""
+   null r0
+   setattrs r0,1
+   objtype r0,"fieldtest.packet"
+   attrlink r1,r0,1
+   load r1,0x00002800
+   unlink r1
+   ret r0
+readpacket() .locals=4
+   .meta "fieldtest.packet.read"="b" ".int" readpacket() ""
+   checkinit a1
+   attrlink r0,a1,1
+   blen r1,r0
+   unlink r0
+   load r2,2
+   attrlink r0,a1,1
+   bgetu8 r3,r0,r2
+   unlink r0
+   iadd r1,r1,r3
+   ret r1

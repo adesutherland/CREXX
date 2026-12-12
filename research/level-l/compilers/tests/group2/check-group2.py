@@ -57,7 +57,8 @@ def typed_shapes(text):
         calls.setdefault(match[1], []).append(int(counts[-1]))
         if match[1] == 'g2scalar.mutate':
             formal = 'r' + str(int(window[1:]) + 1)
-            assert re.search(r'\bsettp\s+' + formal + r',256\s*$', before, re.M), 'exposed scalar has its own ordinary writable cell'
+            assert re.search(r'\bsetflags\s+' + formal + r',256\s*$', before, re.M), 'exposed scalar has its own ordinary writable cell'
+    assert calls.get('g2scalar.mutate') == [1], calls
     assert calls.get('g2scalar.twice') == [1, 1], calls
     assert calls.get('g2scalar.optional') == [2, 2, 2], 'omitted optional fixed slots retain the ordinary ABI'
     assert calls.get('g2scalar.tail') == [1, 3], 'scalar varargs use actual repeated cells without a synthetic array'

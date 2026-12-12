@@ -24,11 +24,19 @@ for owner in ['lib/rxfnsl/rexx','langtools/common','langtools/rexx']:
         assert not any(re.match(r'll(?:ccompiler|gcompiler|cfrontend|tfrontend|cparse|tparse|test)',x) for x in imports),str(p)
 compiler=root/'research/level-l/compilers'
 if args.research_compilers:
-    for owner,forbidden in [('levelc',r'll(?:tparse|tfrontend|tir|trxas|gcompiler|ggrammar|test)'),('typed',r'll(?:cparse|cfrontend|cir|crxas|ccompiler|cgrammar|ctarget|test)'),('levelg',r'll(?:cparse|cfrontend|cir|crxas|ccompiler|cgrammar|test)')]:
+    # llcore and llcomments are shared Level L SDK namespaces. Neither
+    # depends on a language compiler, even though their names start with llc.
+    for owner,forbidden in [
+            ('levelb', r'll(?:c(?!ore$|omments$).*|g.*|tparse|tfrontend|tir|trxas|test.*)|rxcontract|rxcexits'),
+            ('levelc',r'll(?:bcompiler|bfront|bgrammar|tparse|tfrontend|tir|trxas|gcompiler|ggrammar|test)'),
+            ('typed',r'll(?:bcompiler|bfront|bgrammar|cparse|cfrontend|cir|crxas|ccompiler|cgrammar|ctarget|test)'),
+            ('levelg',r'll(?:bcompiler|bfront|bgrammar|cparse|cfrontend|cir|crxas|ccompiler|cgrammar|test)')]:
         for p in (compiler/owner).glob('*.crexx'):
-            imports=re.findall(r'^import\s+(\w+)',p.read_text(),re.M)
+            imports=re.findall(r'^\s*import\s+(\w+)',p.read_text().lower(),re.M)
             assert not any(re.fullmatch(forbidden,x) for x in imports),(str(p),imports)
             assert 'options levelb' in p.read_text(),str(p)
+            if owner == 'levelb':
+                assert not re.search(r'(?i)\bwordpos\s*\(', p.read_text()), str(p)
 owners = ['langtools', 'lib/rxfnsl']
 if args.research_compilers:
     owners.append('research/level-l')

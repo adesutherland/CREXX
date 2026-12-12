@@ -1,0 +1,10 @@
+options levelb
+main: procedure = .int
+  n = 8
+  handle = reference n
+  alias = dereference handle
+  alias = alias + 2
+  say n
+  other = reference n
+  if <refvalid>(handle) & (handle <refsame> other) then say "same"
+  return 0

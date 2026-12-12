@@ -1,0 +1,15 @@
+options levelb
+namespace fieldtest
+main: procedure = .int
+  value = .packet()
+  say value.read()
+  say value.read()
+  return 0
+packet: class
+  _data = .binary
+  *: factory
+    _data = '00002800'x as .binary
+    return
+  read: method = .int
+    size = <blen>(_data)
+    return size + <at..u8>(2) _data

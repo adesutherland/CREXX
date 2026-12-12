@@ -43,6 +43,7 @@
 options levelb
 namespace llrxi1splice expose service splice_result proc_splice_stats
 import rxfnsb
+import llrxascatalog
 import llrxi1capsule
 import llrxbin
 
@@ -387,6 +388,7 @@ service: class
   _meta_head = .int[]
   _return_store = .binary
   _table_op = .binary
+  _window_operand = .binary
   _attrlink_imm = .int
   _attrlink_reg = .int
   _cell_mode = .int
@@ -417,10 +419,15 @@ service: class
     /* Use the capsule owner's cached ISA facts. Counted and fixed-argument
      * calls leave any components not assigned by RET in the result object. */
     sz = (<blen>(_opfacts)) <idiv> 160
+    catalog = .llrxascatalog..catalog()
+    assembler bresize _window_operand,sz
     assembler bresize _table_op,sz
     assembler bresize _return_store,sz
     do op = 0 to sz-1
       base = op * 20
+      ordinal = catalog.callwindow(op)
+      if ordinal <= 0 then ordinal = catalog.selectionwindow(op)
+      if ordinal > 0 then <at..u8>(op) _window_operand = ordinal
       sig = <packed..int>(base + 15) _opfacts
       <at..u8>(op) _table_op = ((sig <and> (1 <shl> 28)) <> 0 & (<packed..int>(base) _opfacts) < 8)
       name = _svc.opcode_mnemonic(op)
@@ -1060,7 +1067,7 @@ service: class
     free_stack = .binary; phys_reg = .binary
     num_blocks = .int; has_attrlink = .int; has_refmake = .int
     i = .int; j = .int; b = .int; t = .int; w = .int; op = .int; fbase = .int; ar = .int
-    flw = .int; imp = .int; sem = .int; bmask = .int; rmask = .int; wmask = .int; maysig = .int
+    flw = .int; sem = .int; bmask = .int; rmask = .int; wmask = .int; maysig = .int
     spack = .int; kmask = .int; otype = .int; tok = .int; part = .int; ord = .int
     state_cap = .int; sz_tmp = .int; dirty_cnt = .int; sx = .int; sy = .int; sz = .int
     mask_imm = .int; iv = .int; lv = .int; rv = .int; l_ok = .int; r_ok = .int; taken = .int; cmp_v = .int
@@ -1160,12 +1167,18 @@ service: class
     assembler bresize dom_vals,sz_tmp
     call buf_ensure_cap dirty_st, (s_insns * 2 + state_cap + 64) * 8
 
+    /* Retained calls and selections implicitly consume the cells following
+     * their count. Without a proven extent, the union of their possible
+     * local windows is one suffix. Compute it once for all cleanup sweeps.
+     * Only the original caller's locals can belong to these windows.
+     * Splice temporaries are private and may still be folded or removed.
+     * Tagged globals and arguments cannot reach back into local slots. */
+    window_base = orig_locals
     do i = 0 to s_insns - 1
       if (<packed..int>(i) tombstone) <> 0 then iterate
       w = <packed..int>(i) s_iwords
       op = <at..u32>(w * 8) s_cells
       fbase = op * 20
-      imp = <packed..int>(fbase + 2) _opfacts
       sem = <packed..int>(fbase + 4) _opfacts
       if (sem <and> 48) <> 0 then do
         tok = <at..i64>((w + 1) * 8) s_cells
@@ -1181,14 +1194,14 @@ service: class
         if tok >= 0 & tok < cur_locals then <packed..int>(tok) is_pinned = 1
         else if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then <packed..int>(cur_locals + (tok <and> 268435455)) is_pinned = 1
       end
-      if imp = 5 then do
-        rcnt_v = <at..i64>((w + 3) * 8) s_cells
-        if rcnt_v >= 0 & rcnt_v < cur_locals then do
-          do t = rcnt_v to cur_locals - 1
-            <packed..int>(t) is_pinned = 1
-          end
-        end
+      ordinal = <at..u8>(op) _window_operand
+      if ordinal > 0 then do
+        rcnt_v = <at..i64>((w + ordinal) * 8) s_cells
+        if rcnt_v >= 0 & rcnt_v < window_base then window_base = rcnt_v
       end
+    end
+    do t = window_base to orig_locals - 1
+      <packed..int>(t) is_pinned = 1
     end
 
     do fold_pass = 1 to 3
@@ -1687,6 +1700,7 @@ service: class
       assembler bresize src_to_ref,sz_tmp
       do t = 0 to cur_locals
         if t < observed_size then <packed..int>(t) ref_bad = <at..u8>(t) _observed
+        if t >= window_base & t < orig_locals then <packed..int>(t) ref_bad = 1
         <packed..int>(t) ref_def_i = -1
         <packed..int>(t) ref_src_of = -1
         <packed..int>(t) active_alias_ref = -1
@@ -1703,7 +1717,6 @@ service: class
           op = <at..u32>(w * 8) s_cells
           fbase = op * 20
           ar = <packed..int>(fbase) _opfacts
-          imp = <packed..int>(fbase + 2) _opfacts
           sem = <packed..int>(fbase + 4) _opfacts
           spack = <packed..int>(fbase + 15) _opfacts
 
@@ -1779,14 +1792,6 @@ service: class
                   if (<packed..int>(tok) ref_def_i) <> -1 | op = 149 | op = 151 then do
                     <packed..int>(tok) ref_bad = 1
                   end
-                end
-              end
-            end
-            if imp = 5 then do
-              rcnt_v = <at..i64>((w + 3) * 8) s_cells
-              if rcnt_v >= 0 & rcnt_v < cur_locals then do
-                do t = rcnt_v to cur_locals - 1
-                  <packed..int>(t) ref_bad = 1
                 end
               end
             end
@@ -1916,6 +1921,7 @@ service: class
       do t = 0 to cur_locals - 1
         <packed..int>(t) is_pinned = 0
         if t < observed_size then <packed..int>(t) is_pinned = <at..u8>(t) _observed
+        if t >= window_base & t < orig_locals then <packed..int>(t) is_pinned = 1
         <packed..int>(t) read_cnt = 0
         <packed..int>(t) write_cnt = 0
         <packed..int>(t) obs_comp = 0
@@ -1989,7 +1995,6 @@ service: class
           op = <at..u32>(w * 8) s_cells
           fbase = op * 20
           ar = <packed..int>(fbase) _opfacts
-          imp = <packed..int>(fbase + 2) _opfacts
           sem = <packed..int>(fbase + 4) _opfacts
           rmask = <packed..int>(fbase + 12) _opfacts
           wmask = <packed..int>(fbase + 13) _opfacts
@@ -2015,14 +2020,6 @@ service: class
           if (sem <and> 64) <> 0 then do
             r_v = <at..i64>((w + 2) * 8) s_cells
             if r_v >= 0 & r_v < cur_locals then <packed..int>(r_v) is_pinned = 1
-          end
-          if imp = 5 then do
-            rcnt_v = <at..i64>((w + 3) * 8) s_cells
-            if rcnt_v >= 0 & rcnt_v < cur_locals then do
-              do t = rcnt_v to cur_locals - 1
-                <packed..int>(t) is_pinned = 1
-              end
-            end
           end
 
           do j = 0 to ar - 1

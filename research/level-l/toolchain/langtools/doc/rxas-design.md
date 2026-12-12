@@ -737,6 +737,13 @@ proof or partially transformed result follows from a warning. Invalid input,
 unsupported profiles, ownership errors, arithmetic/representation limits and
 actual operation failures still prevent successful publication.
 
+`rrxas --limit name=count` sets an input threshold for `source.bytes`,
+`scan.work`, `parse.work` or `tree.entries`. Each setting uses the shared Level L
+policy's positive integer and representation checks. Repeat the option for
+several settings. The last setting for a name applies. Physical `--work` and
+`--bytes` and optimizer `--opt-work` and `--opt-bytes` retain their separate
+accounting.
+
 Warnings use stderr, keeping source/binary output and stdout receipts separate:
 
 ```text

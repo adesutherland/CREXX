@@ -6,8 +6,8 @@ file(MAKE_DIRECTORY "${_products}")
 set(_languages)
 foreach(_language IN LISTS CREXX_RESEARCH_LANGUAGES)
   string(TOLOWER "${_language}" _language)
-  if(NOT _language MATCHES "^[cg]$")
-    message(FATAL_ERROR "Research compiler profile must be C or G; Level B remains unimplemented")
+  if(NOT _language MATCHES "^[bcg]$")
+    message(FATAL_ERROR "Research compiler profile must be B, C or G")
   endif()
   list(APPEND _languages "${_language}")
 endforeach()
@@ -58,12 +58,16 @@ function(ll_compile NAME SOURCE DIRECTORY)
       list(APPEND _producers fs)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/providers/rxcontract.rxplugin")
       list(APPEND _producers llcontract)
+    elseif(_file STREQUAL "${_front}/llbgrammar.rxbin")
+      list(APPEND _producers llcompiler_b_grammar)
     elseif(_file STREQUAL "${_front}/llcgrammar.rxbin")
       list(APPEND _producers llcompiler_c_grammar)
     elseif(_file STREQUAL "${_front}/llggrammar.rxbin")
       list(APPEND _producers llcompiler_g_grammar)
     elseif(_file STREQUAL "${_products}/llcbrowser.rxbin")
       list(APPEND _producers llcompiler_llcbrowser_opt)
+    elseif(_file STREQUAL "${_products}/llbcompiler.rxbin")
+      list(APPEND _producers llbcompiler)
     endif()
   endforeach()
   list(REMOVE_DUPLICATES _producers)
@@ -71,8 +75,15 @@ function(ll_compile NAME SOURCE DIRECTORY)
   string(MAKE_C_IDENTIFIER "${DIRECTORY}_${NAME}" _key)
   crexx_add_import_root(${_key}_imports DIRECTORY "${DIRECTORY}/imports-${NAME}"
     OUTPUT_VARIABLE _imports FILES ${_files} DEPENDS ${_files} ${_producers})
+  set(_seed_flags ${_flags})
+  # Inlining accessors on exposed aggregates in the native seed copies the
+  # whole token stream or declaration table per lookup. Keep these calls
+  # intact. The research command selects its own optimisations at run time.
+  if(NAME STREQUAL "llbfront" OR NAME STREQUAL "llbir")
+    set(_seed_flags -n)
+  endif()
   add_custom_command(OUTPUT "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas"
-    COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import -i "${DIRECTORY}/imports-${NAME}"
+    COMMAND $<TARGET_FILE:rxc> ${_seed_flags} -x --no-exe-import -i "${DIRECTORY}/imports-${NAME}"
       -o "${DIRECTORY}/${NAME}" "${SOURCE}"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${DIRECTORY}/${NAME}"
     DEPENDS rxc rxas ${_key}_imports ${_imports} "${SOURCE}" VERBATIM)
@@ -100,7 +111,7 @@ function(ll_command _language _mode _dir)
       "${_dir}/${_cli}" ${_link_inputs}
     DEPENDS rxlink ${_ll_compiled_target} "${_dir}/${_cli}.rxbin" ${_link_inputs} VERBATIM)
   add_custom_target(llcompiler_${_cli}_${_mode} ALL DEPENDS "${_dir}/${_cli}-linked.rxbin")
-  if(_mode STREQUAL "opt" AND _language STREQUAL "g")
+  if(_mode STREQUAL "opt" AND _language MATCHES "^[bg]$")
     add_custom_command(OUTPUT "${_dir}/${_cli}-launcher.c"
       COMMAND $<TARGET_FILE:rxcpack> -o "${_dir}/${_cli}-launcher" "${_dir}/${_cli}-linked"
       DEPENDS rxcpack "${_dir}/${_cli}-linked.rxbin" VERBATIM)
@@ -108,10 +119,6 @@ function(ll_command _language _mode _dir)
     add_dependencies(${_cli} llcompiler_${_cli}_${_mode})
     set_target_properties(${_cli} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_products}")
     configure_linker_for_static_lib(${_cli} fs)
-    if(_language STREQUAL "c")
-      configure_linker_for_static_lib(${_cli} llcontract PROVIDER_ID rxcontract)
-      configure_linker_for_static_lib(${_cli} cstream)
-    endif()
     target_link_libraries(${_cli} rxvml rxpashim)
     install(TARGETS ${_cli} RUNTIME DESTINATION bin COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
   endif()
@@ -127,7 +134,9 @@ file(MAKE_DIRECTORY "${_front}")
 foreach(_language IN LISTS _languages)
   set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/levelc/levelc.rxl")
   set(_grammar_limits)
-  if(_language STREQUAL "g")
+  if(_language STREQUAL "b")
+    set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/levelb/levelb.rxl")
+  elseif(_language STREQUAL "g")
     set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/typed/typed.rxl")
   else()
     # This declared Unicode/Classic grammar exceeds generic build defaults.
@@ -165,16 +174,26 @@ foreach(_mode opt noopt)
   set(_allhosts)
   set(_dir "${CMAKE_CURRENT_BINARY_DIR}/backend/${_mode}")
   foreach(_language IN LISTS _languages)
+    # B offers -n as a request option on a single compiler product.
+    if(_language STREQUAL "b" AND _mode STREQUAL "noopt")
+      continue()
+    endif()
     set(_owner levelc)
     set(_prefix llc)
-    if(_language STREQUAL "g")
+    if(_language STREQUAL "b")
+      set(_owner levelb)
+      set(_prefix llb)
+    elseif(_language STREQUAL "g")
       set(_owner typed)
       set(_prefix llt)
     endif()
     set(_langdir "${CMAKE_CURRENT_BINARY_DIR}/${_owner}/${_mode}")
     set(_host ${_shared} "${_front}/ll${_language}grammar.rxbin")
     set(_parts ir parse frontend rxas)
-    if(_language STREQUAL "c")
+    if(_language STREQUAL "b")
+      set(_host "${_common}/llscalar.rxbin" ${_text} ${_infrastructure} "${_front}/llbgrammar.rxbin")
+      set(_parts symbols front emit ir body)
+    elseif(_language STREQUAL "c")
       list(APPEND _host "${_classic_names}")
       set(_parts ir language symbols bifs bindings srcmap diagnostics parseprogram procedureprotocol signalprotocol doprotocol clauseprotocol commandprotocol parse frontend graph traceemit callemit effects rxas)
     endif()
@@ -190,7 +209,9 @@ foreach(_mode opt noopt)
       endif()
       set(_module "${_prefix}${_part}")
       set(_native_imports)
-      if(_language STREQUAL "c" AND (_part STREQUAL "bindings" OR _part STREQUAL "rxas"))
+      if(_language STREQUAL "b" AND _part MATCHES "^(symbols|front)$")
+        set(_native_imports "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
+      elseif(_language STREQUAL "c" AND (_part STREQUAL "bindings" OR _part STREQUAL "rxas"))
         # Compiler-host metadata only: never a bootstrap or application input.
         set(_native_imports "${CMAKE_BINARY_DIR}/bin/providers/rxcontract.rxplugin")
       endif()
@@ -206,7 +227,9 @@ foreach(_mode opt noopt)
     ll_compile(${_service} "${CMAKE_CURRENT_SOURCE_DIR}/level${_language}/${_service}.crexx" "${_langdir}" ${_base} ${_host})
     set(_service_target ${_ll_compiled_target})
     list(APPEND _host "${_langdir}/${_service}.rxbin")
-    list(APPEND _allhosts ${_host})
+    if(NOT _language STREQUAL "b")
+      list(APPEND _allhosts ${_host})
+    endif()
     set(_cli "llrxc-${_language}")
     if(_language STREQUAL "c")
       ll_compile(llccompilecli "${CMAKE_CURRENT_SOURCE_DIR}/levelc/llccompilecli.crexx"
@@ -1644,6 +1667,88 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
   crexx_register_test_prep_targets(TESTS llcompiler_c_infrastructure_opt_rxbvm
     TARGETS llcompiler_conditions_observations_opt llcompiler_target_opt rxbvm)
 endif()
+if("b" IN_LIST _languages AND TARGET rxbvm)
+  # The client imports the published service rather than its private modules.
+  set(_flags)
+  set(_client_dir "${CMAKE_CURRENT_BINARY_DIR}/tests/levelb")
+  ll_compile(llbclient "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/service.crexx"
+    "${_client_dir}" ${_base} "${_products}/llbcompiler.rxbin")
+  add_custom_target(llbclient DEPENDS "${_client_dir}/llbclient.rxbin")
+  add_dependencies(llbclient ${_ll_compiled_target})
+  set(_b_tests service language diagnostics witnesses scaling)
+  set(_b_options --build "${CMAKE_BINARY_DIR}" --compiler $<TARGET_FILE:llrxc-b>
+    --rxas $<TARGET_FILE:rxas> --vm $<TARGET_FILE:rxbvm> --config "$<CONFIG>")
+  set(_b_prep llbclient llrxc-b llbcompiler library rxfnsl fs rxas rxbvm)
+  if(TARGET rxtvm)
+    list(APPEND _b_options --vm $<TARGET_FILE:rxtvm>)
+    list(APPEND _b_prep rxtvm)
+  endif()
+  if(TARGET rrxas)
+    list(APPEND _b_tests pipeline)
+    list(APPEND _b_options --rrxas $<TARGET_FILE:rrxas> --link $<TARGET_FILE:llrxlink>
+      --das $<TARGET_FILE:rxdas>)
+    list(APPEND _b_prep rrxas llrxlink rxdas)
+  endif()
+  foreach(_case IN LISTS _b_tests)
+    set(_test "llcompiler_b_${_case}")
+    add_test(NAME ${_test} COMMAND ${Python3_EXECUTABLE}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/check.py" ${_case} ${_b_options})
+    set_tests_properties(${_test} PROPERTIES LABELS "level-l;compiler;levelb"
+      TIMEOUT 1200 PASS_REGULAR_EXPRESSION "LLB[|]${_case}[|]PASS")
+    crexx_register_test_prep_targets(TESTS ${_test} TARGETS ${_b_prep})
+  endforeach()
+  set_tests_properties(llcompiler_b_scaling PROPERTIES RUN_SERIAL TRUE)
+  if(TARGET rrxas AND TARGET rxpa-contract AND NOT CMAKE_CROSSCOMPILING)
+    set(_b_vms --vm $<TARGET_FILE:rxbvm>)
+    if(TARGET rxtvm)
+      list(APPEND _b_vms --vm $<TARGET_FILE:rxtvm>)
+    endif()
+    add_test(NAME llcompiler_b_provider_contract COMMAND ${Python3_EXECUTABLE}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/provider-contract.py"
+      --build "${CMAKE_BINARY_DIR}" --compiler $<TARGET_FILE:llrxc-b>
+      --contract $<TARGET_FILE:rxpa-contract> --rrxas $<TARGET_FILE:rrxas>
+      --link $<TARGET_FILE:llrxlink> --das $<TARGET_FILE:rxdas> ${_b_vms})
+    set_tests_properties(llcompiler_b_provider_contract PROPERTIES
+      LABELS "level-l;compiler;levelb;rxpa" TIMEOUT 1200
+      PASS_REGULAR_EXPRESSION "LLB[|]provider-contract[|]PASS")
+    crexx_register_test_prep_targets(TESTS llcompiler_b_provider_contract
+      TARGETS ${_b_prep} rxpa-contract _rxpa_objects)
+    add_test(NAME llcompiler_b_factory_match COMMAND ${Python3_EXECUTABLE}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/match-check.py"
+      --compiler $<TARGET_FILE:llrxc-b> --rrxas $<TARGET_FILE:rrxas>
+      --link $<TARGET_FILE:llrxlink> ${_b_vms})
+    set_tests_properties(llcompiler_b_factory_match PROPERTIES
+      LABELS "level-l;compiler;levelb" TIMEOUT 1200
+      PASS_REGULAR_EXPRESSION "LLB[|]factory-match[|]PASS")
+    crexx_register_test_prep_targets(TESTS llcompiler_b_factory_match TARGETS ${_b_prep})
+    add_test(NAME llcompiler_b_array_wire COMMAND ${Python3_EXECUTABLE}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/array-wire.py"
+      --compiler $<TARGET_FILE:llrxc-b> --native-compiler $<TARGET_FILE:rxc>
+      --rxas $<TARGET_FILE:rxas> --rrxas $<TARGET_FILE:rrxas>
+      --link $<TARGET_FILE:llrxlink> ${_b_vms})
+    set_tests_properties(llcompiler_b_array_wire PROPERTIES
+      LABELS "level-l;compiler;levelb" TIMEOUT 1200
+      PASS_REGULAR_EXPRESSION "LLB[|]array-wire[|]PASS")
+    crexx_register_test_prep_targets(TESTS llcompiler_b_array_wire TARGETS ${_b_prep} rxc)
+
+    # Two complete generations are opt-in even in a combined research build.
+    option(CREXX_TEST_LEVELB_GENERATIONS "Register the full pure-Rexx Level B generation test" OFF)
+    if(CREXX_TEST_LEVELB_GENERATIONS)
+      if(NOT TARGET rxtvm)
+        message(FATAL_ERROR "Level B generation qualification requires both concrete VMs")
+      endif()
+      add_test(NAME llcompiler_b_generations COMMAND ${Python3_EXECUTABLE} -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/generation.py"
+        --build "${CMAKE_BINARY_DIR}" ${_b_vms})
+      set_tests_properties(llcompiler_b_generations PROPERTIES
+        LABELS "level-l;compiler;levelb;qualification" TIMEOUT 86400 RUN_SERIAL TRUE
+        PASS_REGULAR_EXPRESSION "LEVEL_B_GENERATION[|]PASS")
+      crexx_register_test_prep_targets(TESTS llcompiler_b_generations
+        TARGETS ${_b_prep} rxpa-contract rxlang_bootstrap llcompiler_llrxc-b_opt rrxas_bytecode)
+    endif()
+  endif()
+endif()
+
 if("g" IN_LIST _languages AND TARGET rxbvm)
   add_test(NAME llcompiler_g_infrastructure_opt_rxbvm COMMAND ${Python3_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-backend.py"

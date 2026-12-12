@@ -14,7 +14,12 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from receiver_checks import check_receivers
 
 
 def calls(text, symbol):
@@ -99,13 +104,8 @@ def shapes(instruction, text, source):
     assert re.search(r'^\s*\.srcstep\s+\d+\s+\d+\s+(?:17|65)\s+"source-c\.crexx"\s+' +
                      rf'{line}\s+{column}\s+{ending}\s+"', body, re.M), 'queue instruction retains original byte/scalar source mapping'
     assert not re.search(r'^\s*exit\s', body, re.M), 'queue insertion returns through the existing frame protocol'
-    receivers = set(re.findall(r'^\s*link(?:ref)?\s+([^,\n]+),', body, re.M))
-    assert receivers, 'config and current pool use checked scoped borrows'
     fatal = text[text.index('llerror1:'):]
-    first_clear = re.search(r'^\s*null\s+', fatal, re.M)
-    assert first_clear, 'finite fatal cleanup'
-    detached = set(re.findall(r'^\s*unlink\s+(\S+)\s*$', fatal[:first_clear.start()], re.M))
-    assert receivers <= detached, ('detach actual receiver locals before fatal NULL', receivers, detached)
+    check_receivers(body, fatal)
     owners = {match[1].strip() for match in calls(body, 'llctarget.poolnew')}
     normal_restores = calls(body, 'rexxclassiccontext.rexxclassiccontext.bindpool')
     assert owners and len(normal_restores) >= 2, 'private entries install and restore the current binding'

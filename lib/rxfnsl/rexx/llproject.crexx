@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Declarative source-tree to semantic-tree projection. */
 options levelb
 namespace llproject expose schema projection
+import rxfnsb
 import llcore
 import lllimits
 import llprepared

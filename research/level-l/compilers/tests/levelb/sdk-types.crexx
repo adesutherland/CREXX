@@ -1,0 +1,11 @@
+options levelb
+import llcomments
+import llstage
+import llcore
+
+main: procedure = .int
+  rules = .llstage..rules()
+  source = .llcore..stream.tokens('' as .binary)
+  stage = .llstage..transducer(rules,source)
+  say stage.run() stage.output().size()
+  return 0

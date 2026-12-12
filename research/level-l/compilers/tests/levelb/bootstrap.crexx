@@ -1,0 +1,55 @@
+options levelb
+namespace bootfixture
+main: procedure = .int expose pool active
+  say active.value()
+  say observe(reference active)
+  first = items(4)
+  second = items(2)
+  third = items(1)
+  say first[0] second[0] third[0]
+  index = 1
+  second.index = 40
+  assembler iadd second.index,second.index,1
+  say edit(second.index)
+  say edit(second.index+1)
+  say second.index
+  data = '41C3A900000000000000000000'x as .binary
+  say <at..string>(1,2) data
+  <at..int>(4) data = -97
+  say <at..i64>(4) data
+  say <sizeof..int> <sizeof..u32> <sizeof..u16> <sizeof..u8>
+  do
+    signal syntax "test"
+  on signal syntax, error
+    say 'caught'
+  end
+  return 0
+init: initialiser expose pool active
+  pool = .entry[]
+  pool[1] = .entry()
+  active = pool[1]
+  return
+observe: procedure = .int
+  arg r = reference .entry
+  e = .entry
+  e = dereference r
+  return e.value()
+items: procedure = .int[]
+  arg n = .int
+  result = .int[]
+  do i = 1 to n
+    result[i] = i
+  end
+  return result
+edit: procedure = .int
+  arg expose x = .int
+  x = x+1
+  return x
+entry: class
+  _id = .int with register.2
+  _label = .string with register.1.string
+  *: factory
+    _id = 12
+    return
+  value: method = .int
+    return _id

@@ -1,0 +1,10 @@
+options levelb
+main: procedure = .int
+  say admit(8,2,1)
+  say admit(6,2,2)
+  say admit(1,2,2)
+  return 0
+admit: procedure = .int
+  arg used = .int, count = .int, width = .int
+  if count > (9 - used) <idiv> width then return 0
+  return 1

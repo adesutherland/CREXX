@@ -1,0 +1,19 @@
+/* The outer call is expanded once. Do not recursively revisit inner. */
+.globals=0
+main() .locals=2
+  load r0,4
+  setflags r0,768
+  call1 r1,inner(),r0
+  iadd r1,r1,1
+  itos r1
+  say r1
+  ret 0
+outer() .locals=1
+  .meta "chain.outer"="b" ".int" outer() "n=.int"
+  iadd r0,a1,5
+  iadd r0,r0,1
+  ret r0
+inner() .locals=1
+  .meta "chain.inner"="b" ".int" inner() "n=.int"
+  iadd r0,a1,5
+  ret r0

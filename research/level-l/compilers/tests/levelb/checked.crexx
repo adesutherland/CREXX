@@ -1,0 +1,18 @@
+options levelb
+main: procedure = .int
+  unused = 98765
+  if 2 + 2 == 4 then say 7 * 6
+  else say "wrong"
+  do
+    x = 1 <idiv> 0
+    say "missed division"
+  on signal
+    say "division"
+  end
+  do
+    y = 9223372036854775807 + 1
+    say "missed overflow"
+  on signal overflow_underflow
+    say "overflow"
+  end
+  return 0

@@ -95,7 +95,7 @@ def optional_windows(text):
         base = int(match[2]); physical = 2 if match[1] == 'scope.close' else 3
         setup = '\n'.join(lines[max(0, index - physical - 3):index])
         assert f'load r{base},{physical}' in setup, ('complete optional window', row, setup)
-        assert re.search(rf'\bsettp r{base + physical},(?:512|768)\b', setup), ('optional presence flag', row, setup)
+        assert re.search(rf'\bsetflags r{base + physical},(?:512|768)\b', setup), ('optional presence flag', row, setup)
 
 
 def catalogue_shape(text):

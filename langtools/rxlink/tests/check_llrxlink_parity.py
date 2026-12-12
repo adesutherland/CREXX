@@ -240,6 +240,24 @@ triple() .expose=math.triple
 '''
 
 
+def check_counted_splice(tools, work):
+    """The unsealed local callee consumes cells beyond its explicit count."""
+    fixture = tools.source / 'langtools/rxlink/tests/link-counted.rxas'
+    run(tools.rxas, '-n', '-o', 'counted', fixture, cwd=work)
+    for mode, flags in (('off', ['--no-inline']), ('on', [])):
+        result = 'counted-' + mode
+        run(tools.candidate, *flags, '-o', result, 'counted', 'package', cwd=work)
+        text = '\n'.join(assembly(tools, result, work)).split('* MODULE - ', 2)[1]
+        assert ('call2 ' in text) == (mode == 'off'), text
+        assert ('imult ' in text and 'iadd ' in text) == (mode == 'on'), text
+        window = re.search(r'load r(\d+),2\ndcopy (r\d+),r\d+\nsetflags \2,256\n'
+                           r'dcopy (r\d+),r\d+\nsetflags \3,768\ncall r\d+,total\(\),r\1\b', text)
+        assert window, text
+        base = int(window[1])
+        assert window.group(2, 3) == (f'r{base+1}', f'r{base+2}'), text
+        execute(tools, result, '50\n', work)
+
+
 def check_table_splices(tools, work):
     for kind in ('linear', 'openhash', 'acph'):
         (work / 'table.rxas').write_text(TABLE_CALLER.replace('TABLE_KIND', kind), encoding='utf-8')
@@ -392,6 +410,7 @@ def main():
         check_fixtures(tools, work, stage0)
         check_providers(tools, work)
         check_splice(tools, work)
+        check_counted_splice(tools, work)
         check_table_splices(tools, work)
         check_returns(tools, work)
         check_recipes(tools, work)

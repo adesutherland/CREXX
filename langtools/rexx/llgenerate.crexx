@@ -22,6 +22,7 @@ import llast
 import llannotation
 import llflow
 import llir
+import llproject
 import lllanguage
 
 /** Compile one specification without file I/O or output side effects. The

@@ -1,0 +1,23 @@
+/* Supplied exposed n is an addressable symbol. The absent parameter is a temporary and not a value. */
+.globals=0
+main() .locals=3
+  load r0,11
+  setflags r0,0
+  call1 r1,bump(),r0
+  itos r1
+  say r1
+  itos r0
+  say r0
+  null r2
+  setflags r2,512
+  call1 r1,bump(),r2
+  itos r1
+  say r1
+  ret 0
+bump() .locals=1
+  .meta "optionalexpose.bump"="b" ".int" bump() "expose ?x=.int"
+  brflags absent,a1,512
+  iadd a1,a1,1
+  ret a1
+absent:
+  ret 42

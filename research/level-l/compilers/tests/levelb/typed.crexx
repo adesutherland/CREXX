@@ -1,0 +1,15 @@
+options levelb
+main: procedure = .int
+  a = 1
+  b = "two"
+  c = 3 as .float
+  d = 4 as .decimal
+  aa = a
+  bb = b
+  cc = c
+  dd = d
+  say aa
+  say bb
+  say cc
+  say dd
+  return 0

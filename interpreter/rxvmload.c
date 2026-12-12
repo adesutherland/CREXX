@@ -468,6 +468,9 @@ static int rxinimod_common(rxvm_context *context,
     context->interface_factory_registry_dirty = 0;
     context->initializer_depth = 0u;
     context->current_initializer_module = 0;
+    /* Root dispatch reads the entry even when no module has an initializer. */
+    context->initializer_entry_procedure = NULL;
+    context->initializer_entry_depth = 0u;
     context->initialized_module_count = 0u;
     context->active.rxvml_context = 0;
     context->active.rxpa_context = 0;

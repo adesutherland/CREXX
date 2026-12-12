@@ -1,0 +1,26 @@
+options levelb
+main: procedure = .int
+  say zero()
+  say one(1)
+  say two(1,2)
+  say three(1,2,3)
+  say four(1,2,3,4)
+  say five(1,2,3,4,5)
+  return 0
+zero: procedure = .int
+  return 0
+one: procedure = .int
+  arg a = .int
+  return a
+two: procedure = .int
+  arg a = .int, b = .int
+  return b
+three: procedure = .int
+  arg a = .int, b = .int, c = .int
+  return c
+four: procedure = .int
+  arg a = .int, b = .int, c = .int, d = .int
+  return d
+five: procedure = .int
+  arg a = .int, b = .int, c = .int, d = .int, e = .int
+  return e

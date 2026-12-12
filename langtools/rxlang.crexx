@@ -1,7 +1,9 @@
 /* cREXX License (MIT). Level L command options, input and reporting. */
 options levelb
 import rxfnsb
+import _rxsysb
 import lllimits
+import llir
 import llgenerate
 main: procedure = .int
   arg argv = .string[]
