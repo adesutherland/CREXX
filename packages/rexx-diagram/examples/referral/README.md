@@ -11,6 +11,23 @@ Keep this starter beside the package’s `bin` directory.
 The five lines in [first.diagram](first.diagram) define the view, two
 participants and a handoff. The tool chooses the positions.
 
+## Explain the proposed service
+
+> Draw strategy.diagram at 640 px. How would patients check progress?
+> Could they still book by phone? Show me the row that answers this.
+
+The [strategic comparison](strategy.diagram) is a standalone proposal.
+It describes changes that go beyond the booking steps in the process model.
+Use `../bin/crexx-diagram guide strategy-comparison` for a short example.
+Use `inspect DRAWING --mark contact` to find the appointment row.
+
+> Draw roadmap.diagram beside strategy.diagram. What would the clinic
+> try first for online booking? Where is no later activity listed?
+
+The [roadmap](roadmap.diagram) reuses the three topic IDs. It shows one
+possible order for the work. No dates have been agreed. Use
+`../bin/crexx-diagram guide strategy-roadmap` to change the plan.
+
 ## Follow the same referral through two views
 
 > Draw overview.diagram and corrections.diagram side by side. Which facts

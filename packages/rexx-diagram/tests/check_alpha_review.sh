@@ -7,14 +7,14 @@ export PATH=/usr/bin:/bin
 unset CREXX_PROVIDER_PATH DIAGRAM_RXVM DIAGRAM_REPLAY_IMAGE DIAGRAM_UML_IMAGE_DIR
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/diagram-alpha-review.XXXXXX")
 cleanup() {
-    for dir in first overview corrections square rounded flowing row separate; do
+    for dir in first overview corrections square rounded flowing row separate strategy roadmap invalid; do
         for name in diagram.svg diagram.json diagram.projection.json; do
             file="$scratch/$dir/$name"
             if [ -f "$file" ]; then rm -- "$file"; fi
         done
         if [ -d "$scratch/$dir" ]; then rmdir -- "$scratch/$dir"; fi
     done
-    for name in report.json trial.diagram referral.model; do
+    for name in report.json trial.diagram referral.model strategy.png; do
         if [ -f "$scratch/$name" ]; then rm -- "$scratch/$name"; fi
     done
     rmdir -- "$scratch"
@@ -26,7 +26,7 @@ for starter in Referral Shop Booking Graph-proofs; do
 done
 labels=$("$tool" guide labels)
 printf '%s\n' "$labels" | grep -q 'every title, label, message and caption'
-for kind in graph screen-flow wireframe requirement-trace coverage-matrix; do
+for kind in graph screen-flow wireframe requirement-trace coverage-matrix strategy strategy-comparison strategy-roadmap roadmap; do
     guide=$("$tool" guide "$kind")
     case "$guide" in *"$labels") ;; *) exit 1 ;; esac
 done
@@ -36,6 +36,36 @@ report="$scratch/report.json"
 field() {
     plutil -extract "$1" raw -o - "$report"
 }
+"$tool" check strategy.diagram
+"$tool" draw strategy.diagram "$scratch/strategy"
+"$tool" inspect "$scratch/strategy" > "$report"
+test "$(field comparison_rows)" -eq 3
+test "$(field comparison_rows.0.id)" = status
+test "$(field comparison_rows.2.topic)" = Appointments
+test "$(field comparison_rows.2.proposed_lines)" -eq 3
+"$tool" inspect "$scratch/strategy" --mark contact > "$report"
+test "$(field texts.0.text)" = Appointments
+test "$(plutil -extract rows.1.id raw -o - "$scratch/strategy/diagram.projection.json")" = missing
+"$tool" export "$scratch/strategy" "$scratch/strategy.png" --width 640
+sips -g pixelWidth "$scratch/strategy.png" | grep -Eq 'pixelWidth: 640$'
+sed '/^item status slot=proposed/d' strategy.diagram > "$scratch/trial.diagram"
+if "$tool" draw "$scratch/trial.diagram" "$scratch/invalid" > "$report" 2>&1; then exit 1; fi
+grep -q "row 'status' is missing proposed" "$report"
+test ! -e "$scratch/invalid"
+"$tool" check roadmap.diagram
+"$tool" draw roadmap.diagram "$scratch/roadmap"
+"$tool" inspect "$scratch/roadmap" > "$report"
+test "$(field roadmap_rows)" -eq 3
+test "$(field roadmap_rows.0.workstream)" = Progress
+test "$(field roadmap_rows.1.later_lines)" -eq 0
+test "$(field roadmap_rows.2.now_lines)" -eq 0
+test "$(field roadmap_rows.2.next_lines)" -gt 0
+test "$(plutil -extract rows.0.next raw -o - "$scratch/roadmap/diagram.projection.json")" = 'Show progress online'
+if plutil -extract rows.1.later raw -o - "$scratch/roadmap/diagram.projection.json" >/dev/null 2>&1; then exit 1; fi
+sed '/^item missing slot=now/d; /^item missing slot=next/d' roadmap.diagram > "$scratch/trial.diagram"
+if "$tool" draw "$scratch/trial.diagram" "$scratch/invalid" > "$report" 2>&1; then exit 1; fi
+grep -q "row 'missing' is missing a now, next or later item" "$report"
+test ! -e "$scratch/invalid"
 for name in first overview corrections; do
     "$tool" draw "$name.diagram" "$scratch/$name"
     "$tool" inspect "$scratch/$name" > "$report"

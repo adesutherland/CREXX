@@ -62,6 +62,8 @@ def generate(tool, examples, target):
         cards = []
         navigation = ['<a href="#checkout">Checkout</a>']
         titles = {"org-chart": "Library organisation", "gantt": "Catalogue migration",
+                  "strategy-comparison": "Strategic comparison",
+                  "strategy-roadmap": "Strategic roadmap",
                   "strategy-swot": "SWOT", "strategy-five-forces": "Five Forces",
                   "strategy-pestle": "PESTLE", "strategy-ansoff": "Ansoff matrix",
                   "strategy-bcg": "BCG growth-share matrix"}

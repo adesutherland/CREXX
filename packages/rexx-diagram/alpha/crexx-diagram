@@ -15,8 +15,10 @@ Usage
   crexx-diagram inspect DRAWING [--edge ID | --mark ID]
   crexx-diagram export DRAWING NEW_FILE [--format png] [--width PIXELS]
 
-SOURCE is a diagram 2 graph, screen-flow, wireframe, requirement-trace or
-coverage-matrix view. Use proof --help for scope, selectors and examples.
+SOURCE is a diagram 2 graph, screen-flow, wireframe, requirement-trace,
+coverage-matrix or strategy (template comparison or roadmap). Use guide
+strategy-comparison or guide strategy-roadmap for examples and proof --help
+for graph questions.
 Use a drawing directory for export.
 Inspection accepts a drawing directory or its diagram.json and reports the
 rendered endpoints, captions and route measurements in points.

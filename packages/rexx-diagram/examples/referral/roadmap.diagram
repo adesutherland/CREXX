@@ -1,0 +1,16 @@
+diagram 2 strategy
+template roadmap
+title label="A possible rollout for the referral service"
+
+item status slot=workstream label="Progress"
+item status slot=now label="Define each status"
+item status slot=next label="Show progress online"
+item status slot=later label="Send updates by text"
+
+item missing slot=workstream label="Missing details"
+item missing slot=now label="List the details each clinic needs"
+item missing slot=next label="Flag gaps before the clinic sends a referral"
+
+item contact slot=workstream label="Appointments"
+item contact slot=next label="Test online booking with one clinic"
+item contact slot=later label="Offer online and phone booking at every clinic"

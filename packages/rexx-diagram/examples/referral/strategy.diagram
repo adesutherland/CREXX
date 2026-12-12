@@ -1,0 +1,15 @@
+diagram 2 strategy
+template comparison
+title label="How patients would follow a referral"
+
+item status slot=topic label="Progress"
+item status slot=current label="Patients phone the clinic for an update."
+item status slot=proposed label="Patients could check progress online."
+
+item missing slot=topic label="Missing details"
+item missing slot=current label="The booking team asks the clinic for missing details."
+item missing slot=proposed label="The clinic would see which details to add before sending a referral."
+
+item contact slot=topic label="Appointments"
+item contact slot=current label="Staff phone patients to offer an appointment."
+item contact slot=proposed label="Patients could choose a time online or ask staff to book by phone."

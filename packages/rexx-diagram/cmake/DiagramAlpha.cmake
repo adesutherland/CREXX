@@ -46,7 +46,7 @@ else()
     endforeach()
 endif()
 set(_alpha_modules)
-foreach(_module diagram_grammar diagram_syntax
+foreach(_module diagram_grammar diagram_syntax diagram_strategy
         diagram_v2_grammar diagram_v2_schema diagram_v2_syntax diagram_model)
     list(APPEND _alpha_modules "${_diagram_imports}/${_module}.rxbin")
 endforeach()

@@ -15,9 +15,19 @@
     "preserve": "Keep the Gregorian start and finish dates, milestone dates, uniform time scale and finish-to-start dependencies intact."
   },
   "strategy": {
-    "composition": "Choose SWOT to compare internal capability with outside opportunity or threat, Five Forces to examine industry pressure, and PESTLE to survey the external environment. Choose Ansoff for product and market growth options or BCG to compare a measured portfolio.",
+    "composition": "Choose a strategic comparison for current practice and proposed changes, a roadmap for relative order across workstreams, SWOT for internal capabilities and external pressures, Five Forces for industry pressure, and PESTLE for external factors. Choose Ansoff for growth options or BCG for a measured portfolio.",
     "polish": "Check the category or axis labels that justify the chosen framework. Reorder findings within a category or shorten captions if a paired proof makes the evidence easier to find.",
     "preserve": "Keep every finding's category, every option's product and market status, and every plotted value and threshold that the chosen framework uses."
+  },
+  "strategy-roadmap": {
+    "composition": "Give each workstream a row. Put activities under Now, Next or Later. Leave a horizon blank where no work is listed. Use Gantt for calendar dates and dependencies.",
+    "polish": "Read down Now to identify the first actions and across each row for the proposed order. Compare shorter wording at publication width. Keep the condition that makes each activity useful.",
+    "preserve": "Keep workstream IDs, the assigned horizons and blank cells. A proposal does not establish a delivery date or a dependency."
+  },
+  "strategy-comparison": {
+    "composition": "Lead with the change that matters to the reader. Pair one current practice with its proposal under the same topic ID. Keep the actor and scope clear on each side.",
+    "polish": "At publication width read each row across, then scan down the proposed changes. Compare shorter captions if a tall row hides the next topic. Follow the arrows to check that every proposal answers the practice beside it.",
+    "preserve": "Keep row IDs and the direction from current to proposed. Preserve conditions, exceptions and uncertainty. Check the proposal against the evidence before describing a benefit."
   },
   "strategy-swot": {
     "composition": "Read the internal and external rows against the helpful and harmful columns. Put the weakness and opportunity relevant to the decision first within their respective panels.",

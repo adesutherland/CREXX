@@ -100,6 +100,11 @@ shared_model: class
     if _kind \== "model" then call resolve_view()
     return
 
+  /** Return the already parsed root for a caller that also renders standalone
+   * notation. Treat it as read-only. Parse errors belong to this document. */
+  root_document: method = .diagram_v2_syntax..source_document
+    return _docs[1]
+
   /** Load each physical source once and expose each of its qualified names. */
   read_file: method
     arg path = .string, prefix = .string, depth = .int, include_row = .diagram_v2_syntax..source_declaration

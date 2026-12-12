@@ -15,6 +15,13 @@ SWIMLANE = View("Swimlane activity", "Behavior", "Follow the work and see who ow
                 "Does the reader need to know when responsibility changes?",
                 ("Who owns the action?", "Where does work change hands?", "What outcome follows each guard?"))
 TEMPLATES = {
+    "roadmap": View("Strategic roadmap", "Strategy", "Show the order of proposed work across workstreams without dates.",
+                   "Does the reader need to see what comes first without agreeing a schedule?",
+                   ("What can start now?", "Which workstreams start later?", "Where is no activity listed?")),
+    "comparison": View("Strategic comparison", "Strategy", "Compare current practice with a proposal, one topic at a time.",
+                       "Do readers need to see what would change, for whom and under what conditions?",
+                       ("How does the service work today?", "What would change for the same reader?",
+                        "Which cases or exceptions does the proposal cover?")),
     "swot": View("SWOT", "Strategy", "Distinguish internal strengths and weaknesses from external opportunities and threats.",
                  "Does it matter whether the organisation controls a factor?",
                  ("Which internal strength supports the plan?", "What external threat puts it at risk?", "Which category owns each item?")),

@@ -3,6 +3,8 @@ options levelb
 namespace diagram_alpha
 import diagram
 import diagram_model
+import diagram_strategy
+import diagram_v2_syntax
 import diagram_proofs
 import diagram_views
 import rxfnsb
@@ -58,6 +60,9 @@ shared_graph: procedure = .int
   arg source = .string, output_stem = .string
   other_views = .string[]
   model = diagram_model..load(source, other_views)
+  parsed = model.root_document()
+  if parsed.kind() == "strategy" & parsed.route() == "notation" then
+    return strategy_view(parsed, output_stem)
   projection = model.projection()
   data = .rxjson..jsondocument(projection)
   if data.valid() = 0 then return failure(source, "could not read the model projection")
@@ -95,6 +100,65 @@ shared_graph: procedure = .int
   end
   call document.close()
   return status
+
+/* Standalone strategy items are paired by the strategy library. A repeated
+ * row name in different slots does not define duplicate domain objects. */
+strategy_view: procedure = .int
+  arg parsed = .diagram_v2_syntax..source_document, output_stem = .string
+  source = parsed.path()
+  if parsed.diagnostic_count() > 0 then do
+    problem = parsed.diagnostic(1)
+    say problem.display()
+    return 1
+  end
+  template = ""
+  title = ""
+  i = .int
+  do i = 1 to parsed.count()
+    row = parsed.row(i)
+    at = source || ":" || row.line() || ":" || row.column()
+    select row.keyword()
+      when "template" then do
+        if template \== "" then return failure(at, "duplicate template")
+        template = row.id()
+        if template \== "comparison" & template \== "roadmap" then return failure(at, "expected template comparison or roadmap")
+      end
+      when "title" then do
+        if title \== "" then return failure(at, "duplicate title")
+        title = row.field("label")
+        if strip(title) == "" | length(title) > 100 then return failure(at, "expected a strategy title of 1 to 100 characters")
+      end
+      when "item" then nop
+      otherwise return failure(at, "expected a title, template or item declaration")
+    end
+  end
+  if template == "" then return failure(source, "expected template comparison or roadmap")
+  entries = .diagram_strategy..strategy_rows(template)
+  do i = 1 to parsed.count()
+    item = parsed.row(i)
+    if item.keyword() \== "item" then iterate
+    message = entries.add(item.id(), item.field("slot"), item.field("label"), item.line(), item.field_column("slot"))
+    if message \== "" then do
+      say source || ":" || message
+      return 1
+    end
+  end
+  document = .diagram..document()
+  error = entries.draw(document, title)
+  if error \== "" then do
+    call document.close()
+    say source || ":" || error
+    return 1
+  end
+  result = document.last_result()
+  call document.close()
+  if output_stem == "" then do
+    say "Valid strategy" template
+    return 0
+  end
+  if save(output_stem || ".svg", result.svg()) \= 0 then return 1
+  if save(output_stem || ".json", result.geometry()) \= 0 then return 1
+  return save(output_stem || ".projection.json", entries.projection(title))
 
 /* The default sizes, paint, ports and layout agree with shared graph reflow.
  * A single RXPA document supplies the SVG and the matching measured geometry. */
@@ -251,6 +315,7 @@ inspect_drawing: procedure = .int
   call data.children(data.member(root, "nodes"), nodes)
   call data.children(data.member(root, "edges"), edges)
   call data.children(data.member(root, "anchored_boxes"), boxes)
+  report = .string
   if selector == "--mark" then do
     mark = find_mark(data, nodes, mark_id)
     if mark = 0 then mark = find_mark(data, boxes, mark_id)
@@ -271,8 +336,40 @@ inspect_drawing: procedure = .int
     marks[i] = edge_report(data, nodes, edges, edges[i])
     if marks[i] == "" then return failure(source, "incomplete geometry for relationship " || member_value(data, edges[i], "id"))
   end
-  say '{"units":"pt","node_count":' || nodes[0] || ',"box_count":' || boxes[0] || ',"edge_count":' || edges[0] || ',"edges":' || jsonarray(marks) || '}'
+  report = '{"units":"pt","node_count":' || nodes[0] || ',"box_count":' || boxes[0] || ',"edge_count":' || edges[0] || ',"edges":' || jsonarray(marks)
+  algorithm = member_value(data, data.member(root, "layout"), "algorithm")
+  if algorithm == "rexx-strategy-comparison" then
+    report = report || ',"comparison_rows":' || strategy_report(data, nodes, "comparison", "topic current proposed")
+  if algorithm == "rexx-strategy-roadmap" then
+    report = report || ',"roadmap_rows":' || strategy_report(data, nodes, "roadmap", "workstream now next later")
+  say report || '}'
   return 0
+
+/* Count visible lines, including continuations of an unbroken word. Use
+ * the IDs and measurements in the rendered drawing, never a second layout. */
+strategy_report: procedure = .string
+  arg data = .rxjson..jsondocument, nodes = .int[], template = .string, slots = .string
+  rows = .string[]
+  runs = .int[]
+  do i = 1 to nodes[0]
+    node = nodes[i]
+    if member_value(data, node, "shape") \== template || "-row" then iterate
+    count = data.children(data.member(node, "texts"), runs)
+    entry = '{"id":' || jsonquote(member_value(data, node, "id")) || ',' || jsonquote(word(slots, 1)) || ':' || jsonquote(member_value(data, node, "label"))
+    tallest = 0
+    do k = 2 to words(slots)
+      part = word(slots, k)
+      lines = 0
+      do j = 1 to count
+        if left(member_value(data, runs[j], "id"), length(part)+1) == part || "-" then lines = lines + 1
+      end
+      entry = entry || ',' || jsonquote(part || "_lines") || ':' || lines
+      tallest = intmax(tallest, lines)
+    end
+    if tallest > 4 then entry = entry || ',"suggestion":"Try shorter captions. Preserve scope and exceptions."'
+    rows[rows[0]+1] = entry || '}'
+  end
+  return jsonarray(rows)
 
 find_mark: procedure = .int
   arg data = .rxjson..jsondocument, rows = .int[], id = .string

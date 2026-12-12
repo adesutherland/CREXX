@@ -117,6 +117,51 @@
     }
   },
   {
+    "selector": "strategy-roadmap",
+    "purpose": "Show a library manager what to check before the first locker trial and which work follows.",
+    "alternative": "gantt",
+    "why_kind": "Managers need to see relative order across workstreams while the dates are still open.",
+    "edits": [
+      {"old": "Check that readers can reach the locker entrance after the desk closes", "new": "Check access after the desk closes"}
+    ],
+    "selected": "original",
+    "reason": "Keep the physical access check explicit, even though the extra lines make the first row taller.",
+    "witness": "collection",
+    "answer": "Check that readers can reach the locker entrance after the desk closes before the trial in Next.",
+    "expect": {"collection": "nodes", "id": "collection", "field": ["height"], "change": "decreases"},
+    "purpose_choice": {"selector": "strategy-roadmap", "why": "The relative horizons show when readers would first try a locker without inventing dates."},
+    "visual_read": {
+      "selected": "original",
+      "question": "What should the manager check before the trial, when is it and which workstream lists nothing for Later?",
+      "answer": "Check that readers can reach the entrance after the desk closes and test the code by text. The trial is in Next. Text alerts lists nothing for Later.",
+      "reason": "A specifies physical access. The shorter wording in B leaves access ambiguous. A blank means no work is shown in that phase.",
+      "proof_a": "original"
+    }
+  },
+  {
+    "selector": "strategy-comparison",
+    "purpose": "Explain how a collection locker would change library visits, including collection after the desk closes.",
+    "alternative": "strategy-swot",
+    "why_kind": "Managers need to compare what readers do today with the proposed service under the same conditions.",
+    "edits": [
+      {"old": "Readers collect reserved books at the desk during opening hours.", "new": "Readers collect books while the desk is open."},
+      {"old": "Readers could open a locker with a code, even after the desk closes.", "new": "A code would open a locker after hours."}
+    ],
+    "selected": "original",
+    "reason": "The extra line makes the extended opening hours explicit and retains the distinction between reserved books and other items.",
+    "witness": "collection",
+    "answer": "A reader could collect a reserved book using a code even after the desk closes.",
+    "expect": {"collection": "nodes", "id": "collection", "field": ["height"], "change": "decreases"},
+    "purpose_choice": {"selector": "strategy-comparison", "why": "A paired row explains the change in access more directly than a list of strengths."},
+    "visual_read": {
+      "selected": "original",
+      "question": "How would readers collect after the desk closes and what happens if they lose the code?",
+      "answer": "The library texts a code to open the locker. A reader who loses it can show a card at the desk. Neither diagram promises code recovery while the desk is closed.",
+      "reason": "A mentions reserved books and makes clear the locker is available even after the desk closes. B scans faster but could imply the locker only works after hours.",
+      "proof_a": "original"
+    }
+  },
+  {
     "selector": "strategy-swot",
     "purpose": "Help the pilot manager connect the kiosk accessibility limitation with an opportunity to address it.",
     "alternative": "strategy-pestle",

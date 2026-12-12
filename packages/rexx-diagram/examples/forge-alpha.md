@@ -58,7 +58,9 @@ available for diagnostics.
   and Graphviz layout. `lib/graphviz` includes the core, dot and neato
   plugins and the matching registry. The launcher uses system fonts through
   the bundled Fontconfig configuration.
-- `Referral` starts with [one arrow](referral/first.diagram). A fictional
+- `Referral` starts with [one arrow](referral/first.diagram) and includes
+  an editable [strategic comparison](referral/strategy.diagram) and a
+  [roadmap](referral/roadmap.diagram) for the same workstreams. A fictional
   service then demonstrates two views, an alignment exercise and a proposed
   shortcut that changes a graph proof.
 - `Shop` contains the starter instructions, Codex skill, existing

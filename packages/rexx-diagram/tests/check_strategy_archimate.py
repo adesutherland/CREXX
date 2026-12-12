@@ -39,6 +39,74 @@ def render(tool, source, output, view=None):
 
 
 def check_strategy(tool, sources, scratch):
+    source = sources / "strategy-comparison.diagram"
+    rows, arrows, cells = render(tool, source, scratch / "comparison")
+    assert set(rows) == {"@title", "@columns", "collection", "notice", "help"}
+    assert [t["text"] for t in rows["@columns"]["texts"]] == ["Topic", "Current practice", "Proposed change"]
+    assert rows["collection"]["y"] < rows["notice"]["y"] < rows["help"]["y"]
+    assert rows["collection"]["height"] > rows["notice"]["height"]
+    assert len(arrows) == 3 and len(cells) == 6
+    for key in ("collection", "notice", "help"):
+        before, after = cells["@current:" + key], cells["@proposed:" + key]
+        assert before["owner"] == after["owner"] == key
+        assert before["y"] == after["y"] == rows[key]["y"]
+        assert before["height"] == after["height"] == rows[key]["height"]
+        arrow = arrows["@change:" + key]
+        start, end = arrow["points"]
+        assert arrow["head"] == "filled" and start[1] == end[1] == before["y"] + before["height"] / 2
+        assert before["x"] + before["width"] < start[0] < end[0] < after["x"]
+    # Pair by identity even when the proposals are in reverse order.
+    lines = source.read_text().splitlines()
+    proposals = [line for line in lines if " proposed " in line and line.startswith("item ")]
+    interleaved = scratch / "interleaved.diagram"
+    interleaved.write_text("\n".join([line for line in lines if line not in proposals] + proposals[::-1]) + "\n")
+    assert render(tool, interleaved, scratch / "interleaved") == (rows, arrows, cells)
+    # A single verbose row prompts an editorial comparison, without changing
+    # strict readability thresholds or flagging the following shorter row.
+    verbose = scratch / "verbose.diagram"
+    verbose.write_text(source.read_text().replace(proposals[0], "item collection proposed " +
+                                                 "Readers can open a locker with their code. " * 4))
+    folder = scratch / "verbose"
+    render(tool, verbose, folder)
+    hints = json.loads(subprocess.check_output([tool, "assess", folder / "reading-profile.json",
+        folder / "diagram.svg", folder / "diagram.json", "--width", "640", "--hints"], text=True))
+    prompt, = [p for p in hints["review_prompts"] if p["kind"] == "comparison-row-density"]
+    assert prompt["id"] == "collection" and prompt["lines"]["proposed"] > 4
+    for name, extra, message in (("duplicate", proposals[0], "duplicate proposed"),
+                                 ("unknown", "item collection later Unclear", "expected comparison slot"),
+                                 ("incomplete", "item fees topic Fees", "missing current")):
+        invalid = scratch / f"{name}.diagram"
+        invalid.write_text("\n".join([*lines, extra]) + "\n")
+        failure = draw(tool, invalid, scratch / name)
+        assert failure.returncode and message in failure.stderr and f":{len(lines)+1}:" in failure.stderr, failure
+        assert not (scratch / name).exists()
+
+    source = sources / "strategy-roadmap.diagram"
+    rows, arrows, cells = render(tool, source, scratch / "roadmap")
+    assert [t["text"] for t in rows["@columns"]["texts"]] == ["Workstream", "Now", "Next", "Later"]
+    assert not arrows and len(cells) == 7
+    assert "@later:notice" not in cells and "@now:help" not in cells
+    assert rows["collection"]["height"] > rows["notice"]["height"]
+    for key in ("collection", "notice", "help"):
+        assert cells["@next:" + key]["x"] == cells["@next:collection"]["x"]
+        assert cells["@next:" + key]["y"] == rows[key]["y"]
+        assert cells["@next:" + key]["owner"] == key
+    assert cells["@now:collection"]["x"] < cells["@next:notice"]["x"] < cells["@later:help"]["x"]
+    folder = scratch / "roadmap"
+    hints = json.loads(subprocess.check_output([tool, "assess", folder / "reading-profile.json",
+        folder / "diagram.svg", folder / "diagram.json", "--width", "640", "--hints"], text=True))
+    prompt, = [p for p in hints["review_prompts"] if p["kind"] == "roadmap-row-density"]
+    assert prompt["id"] == "collection" and prompt["lines"]["now"] > 4
+    for name, extra, message in (("repeat", "item help next Duplicate", "duplicate next"),
+                                 ("wrong", "item help current Old", "expected roadmap slot"),
+                                 ("unnamed", "item spare later Decide", "missing workstream"),
+                                 ("empty", "item spare workstream Spare", "missing a now, next or later item")):
+        invalid = scratch / f"{name}.diagram"
+        invalid.write_text(source.read_text().rstrip() + "\n" + extra + "\n")
+        failure = draw(tool, invalid, scratch / name)
+        assert failure.returncode and message in failure.stderr, failure
+        assert not (scratch / name).exists()
+
     swot, _, _ = render(tool, sources / "strategy-swot.diagram", scratch / "swot")
     strength = swot["@slot-strength"]
     weakness = swot["@slot-weakness"]

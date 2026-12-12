@@ -1,6 +1,6 @@
 ---
 name: crexx-diagram-alpha
-description: Draw and inspect cREXX diagrams in the Apple Silicon starters. Use for a referral, checkout, screen flow, wireframe, requirements view, connector review or PNG export.
+description: Draw and inspect cREXX diagrams in the Apple Silicon starters. Use for strategic comparisons, roadmaps, referrals, checkout, screen flows, wireframes, requirements, connector review or PNG export.
 ---
 
 Work in the starter project. Its sibling `../bin/crexx-diagram` is the
@@ -11,6 +11,18 @@ Read `../bin/crexx-diagram guide KIND` using the kind in the diagram header.
 Apply its wording check to every title, caption and label. Use `guide labels`
 to repeat just that check offline. For a first drawing, try `first.diagram`
 in Referral. For another view substitute its filename in the Shop example below.
+
+To compare current practice with a proposal, use `guide strategy-comparison`
+and the Referral starter’s `strategy.diagram`. Give every topic, current
+practice and proposal in a row the same ID. Lead with the decision that
+matters to the reader. Check qualifiers against the source. Use
+`inspect DRAWING --mark ID` to check the row and read it across at 640 px.
+
+To explore order across workstreams, use `guide strategy-roadmap` and
+the Referral starter’s `roadmap.diagram`. Reuse the comparison IDs where
+they apply. Check what starts now and what follows. A blank horizon means
+no work is listed. The order alone cannot establish dates, dependencies
+or commitments.
 
 1. Run `../bin/crexx-diagram check checkout-paths.diagram`. The view selects
    facts from the adjoining model files. A source diagnostic gives the

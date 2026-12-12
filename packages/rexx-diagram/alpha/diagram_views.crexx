@@ -12,8 +12,36 @@ theme: procedure = .int
   return document.set_theme("#FFFFFF", "#F3F6FA", "#557085", "#42566D", "#17263B")
 
 guide: procedure = .int
-  arg kind = .string
+  arg requested = .string
+  kind = requested
+  if kind == "strategy" then do
+    say "Use guide strategy-comparison to explain a change or guide strategy-roadmap to explore its rollout."
+    return 0
+  end
+  if kind == "roadmap" then kind = "strategy-roadmap"
   select kind
+    when "strategy-roadmap" then do
+      say "Group activities by workstream and relative order. Each ID needs a workstream and at least one horizon."
+      say 'diagram 2 strategy'
+      say 'template roadmap'
+      say 'title label="A possible rollout for the referral service"'
+      say 'item progress slot=workstream label="Progress"'
+      say 'item progress slot=now label="Define each status"'
+      say 'item progress slot=next label="Show progress online"'
+      say "Omit a horizon to leave it blank. Use inspect DRAWING --mark progress to check the row."
+      say "At 640 px, what comes first? Which workstreams start later? Keep dates and dependencies out of this view."
+    end
+    when "strategy-comparison" then do
+      say "Compare current practice and a proposal for the same topic. Put the decision that matters first."
+      say 'diagram 2 strategy'
+      say 'template comparison'
+      say 'title label="How patients would check a referral"'
+      say 'item progress slot=topic label="Progress"'
+      say 'item progress slot=current label="Patients phone the clinic."'
+      say 'item progress slot=proposed label="Patients could check progress online."'
+      say "Each ID needs all three slots. First appearance sets row order. Use inspect DRAWING --mark progress."
+      say "At 640 px, read across each row. Who acts today? What would change? Which conditions still apply?"
+    end
     when "graph" then do
       say "Follow the main route and an alternative from their sources to their arrowheads."
       say "For a possible dogleg, compare aligned port centres with the same connector style. Respect pins and port roles."

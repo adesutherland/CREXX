@@ -78,11 +78,70 @@ evidence in each caption.
 
 | Template and example | Declarations |
 | --- | --- |
+| [Strategic comparison](business/strategy-comparison.diagram) | Use the same row ID for three `item ID SLOT LABEL` declarations. The slots are `topic`, `current` and `proposed`. |
+| [Strategic roadmap](business/strategy-roadmap.diagram) | Give each ID one `workstream` and at least one of `now`, `next` and `later`. |
 | [SWOT](business/strategy-swot.diagram) | `item ID SLOT LABEL`, with slots `strength weakness opportunity threat`. |
 | [Five Forces](business/strategy-five-forces.diagram) | `item ID SLOT LABEL`, with `rivalry` in the centre and `entrant supplier buyer substitute` around it. |
 | [PESTLE](business/strategy-pestle.diagram) | `item ID SLOT LABEL`, with slots `political economic social technological legal environmental`. |
 | [Ansoff](business/strategy-ansoff.diagram) | `option ID PRODUCT MARKET LABEL`. Use `existing` or `new` independently for each axis. |
 | [BCG growth-share](business/strategy-bcg.diagram) | `plot ID RELATIVE_SHARE GROWTH_PERCENT LABEL`, with optional `threshold GROWTH_PERCENT`. |
+
+### Compare current practice with a proposal
+
+Use `crexx-diagram guide review strategy-comparison` to plan the rows.
+For an editable example with named fields run
+`crexx-diagram guide syntax strategy-comparison --version 2 --example`.
+
+```text
+diagram 2 strategy
+template comparison
+title label="How readers would collect reserved books"
+item pickup slot=topic label="Collection"
+item pickup slot=current label="Readers visit the desk during opening hours."
+item pickup slot=proposed label="Readers could open a locker with a code, even after the desk closes."
+```
+
+Each ID needs exactly one of each slot, in any order. The first appearance
+of each ID determines row order. Give the proposal the same scope as the
+current practice. Keep evidence references in `//` comments. This is a
+standalone view of authored statements. It does not import model facts.
+Titles can contain up to 100 characters and each caption up to 240.
+
+The Rexx layout wraps both sides independently, sizes the row to the
+taller side and draws one horizontal arrow. Inspect a row by its ID.
+At 640 px check that readers can identify the change and its conditions.
+If either side takes more than four lines, the inspector suggests comparing
+a shorter version. Preserve important qualifications even if it takes more room.
+
+### Show a possible sequence of work
+
+Choose `strategy-roadmap` when people need to agree what comes first.
+Use [Gantt](business/gantt.diagram) for start dates, durations, milestones
+and scheduling dependencies. A roadmap shows relative order only.
+
+```text
+diagram 2 strategy
+template roadmap
+title label="A possible rollout for the library locker"
+item collection slot=workstream label="Collection"
+item collection slot=now label="Check access to the locker entrance"
+item collection slot=next label="Trial one locker"
+item collection slot=later label="Extend to other branches"
+item help slot=workstream label="Lost codes"
+item help slot=next label="Offer help at the desk"
+```
+
+Use a stable row ID in both views if a topic becomes a workstream.
+The first appearance of each ID sets row order. Supply each slot at most
+once. Omit an unassigned horizon to leave the cell blank. A blank means
+the author listed no activity there. It makes no claim about completion.
+The title and caption limits match the comparison template.
+
+Read down Now for the first actions, then across one row to see what
+would follow. Check the result at 640 px. Both templates flag cells
+over four lines for review. A more precise caption can earn the space.
+
+### Read a growth-share plot
 
 A plot value of `1.6 19` means 1.6× relative share and 19% growth. Relative
 share increases to the left and growth increases upwards. The vertical

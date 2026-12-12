@@ -25,7 +25,7 @@ def check(tool, scratch):
     assert skill == guide["skill"]["markdown"] and "name: crexx-diagram-review" in skill
     assert "crexx-diagram brief" in skill and "intended size" in skill
     assert skill in invoke("guide")
-    templates = {"swot", "five-forces", "pestle", "ansoff", "bcg"}
+    templates = {"swot", "five-forces", "pestle", "ansoff", "bcg", "comparison", "roadmap"}
     assert discovery["c4_kinds"] == ["c4-context", "c4-container", "c4-component", "c4-code",
                                       "c4-landscape", "c4-dynamic", "c4-deployment"]
     assert discovery["chart_kinds"] == ["chart-pie", "chart-bar", "chart-line"]

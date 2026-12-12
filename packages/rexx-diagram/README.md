@@ -77,6 +77,25 @@ agent one offline wording check across the guides. The skills distinguish
 the diagram the tool inspected from separate presentation work.
 The signed handoff in 13.6 remains open.
 
+**AC18 and AC42 · Strategic comparison.** Use `template comparison` in the
+strategy family using the existing Level L `item` declarations. Match topic,
+current practice and proposal by row ID. Show rows in first appearance
+order with clear column headings. Wrap text without moving a neighbouring
+column. Reject incomplete rows, duplicates and unknown slots at source.
+Use one Rexx layout and the RXPA document for both the development tool
+and the named Apple Silicon starter. Check both DSL versions, selection,
+wording guidance, row inspection, a 640 px read and installed PNG export.
+Keep evidence references in the example source. A comparison summarises
+the author's interpretation of the evidence. It does not infer changes
+automatically from a process model.
+
+**AC18 and AC42 · Strategic roadmap.** Reuse the row layout for
+`template roadmap`. Present workstreams against Now, Next and Later.
+Each workstream needs a name and at least one planned activity. Leave
+unassigned horizons blank. Check slot errors, row identity, sparse rows,
+inspection and readable 640 px output through both readers. Horizons show
+relative order only. Keep dates and scheduling dependencies with Gantt.
+
 For AC42 use ordinary `rxlink` on the application, its diagram modules and
 the required `library`, `classlib` and `rxfnsl` inputs before forging the
 linked image. Keep source and TRACE information for alpha diagnostics.
@@ -2405,7 +2424,7 @@ contracts and macOS ARM64 normal Debug checks. **Open** requires stated verifica
 | AC15 | Done (local slice) | The plain and partitioned library checkout have the same activity and flow identities, guards and outcomes. Check membership, rejected assignments, handoff routes and a side-by-side reading at the same scale. |
 | AC16 | Done (local slice) | An org chart places primary reports under their managers and distinguishes advisory connections. Check multiple levels, parent uniqueness and reporting cycles. |
 | AC17 | Done (local slice) | A Gantt chart draws date-scaled tasks, milestones and finish-to-start dependencies. Check intervals, calendar dates, inconsistent dependencies and row-order independence. |
-| AC18 | Done (local slice) | Rexx strategy templates interpret typed slots and values. Verify Five Forces, SWOT, PESTLE, Ansoff and the growth-share matrix, including invalid slots and meaningful positions. A Rexx caller can supply a new template using the same Level L syntax and layout. |
+| AC18 | Done (local slice) | Rexx strategy templates interpret typed slots and values. Verify Five Forces, SWOT, PESTLE, Ansoff, the growth-share matrix, strategic comparison and roadmap, including invalid slots and meaningful positions. A Rexx caller can supply a new template using the same Level L syntax and layout. |
 | AC19 | Done (local slice) | Two named ArchiMate views share one typed enterprise model. Check stable identities, selected membership, relationship direction and rejection of unsupported triples. |
 | AC20 | Done (local slice) | Recognise intended reporting trunks and compound ArchiMate endpoints in the reading scorecard. Diagnose split reporting bars and avoidable jogs below a manager, check symbol integrity and contrast, and retain findings for unrelated strokes. Compare the original and revised library examples at equal scale. |
 | AC21 | Done (local slice) | At a 640 CSS pixel documentation width the scorecard detects undersized legacy assignment dots. Both revised Service delivery dots meet the existing 4-pixel minimum, retain their source attachment and contrast, and preserve the other relationships. Compare both enterprise views at equal width and identify remaining reading issues. |

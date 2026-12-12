@@ -1,9 +1,10 @@
 /** Strategy templates for categorical findings, growth options, and portfolio values. */
 options levelb
-namespace diagram_strategy expose build build_category_template
+namespace diagram_strategy expose build build_category_template strategy_rows
 import diagram
 import diagram_syntax
 import rxfnsb
+import rxjson
 
 /** Build the selected strategy template from shared v1 declarations. */
 build: procedure = .string
@@ -30,7 +31,7 @@ build_category_template: procedure = .string
 
 built_in: procedure = .boolean
   arg name = .string
-  return wordpos(name, "swot five-forces pestle ansoff bcg") > 0
+  return wordpos(name, "swot five-forces pestle ansoff bcg comparison roadmap") > 0
 
 validate_categories: procedure = .string
   arg name = .string, arrangement = .string, slots = .string, headings = .string[]
@@ -66,6 +67,8 @@ build_from_declarations: procedure = .string
   threshold_row = 0
   row = .int
   caption_field = .int
+  command = .string
+  message = .string
   do row = 2 to data.count()
     select data.field(row, 1)
       when "template" then do
@@ -75,7 +78,7 @@ build_from_declarations: procedure = .string
           if template \== custom_name then return located(data, row, 2, "expected category template '" || custom_name || "'")
         end
         else if \built_in(template) then
-          return located(data, row, 2, "expected swot, five-forces, pestle, ansoff or bcg")
+          return located(data, row, 2, "expected swot, five-forces, pestle, ansoff, bcg, comparison or roadmap")
       end
       when "title" then do
         if title \== "" then return located(data, row, 1, "duplicate title")
@@ -96,6 +99,18 @@ build_from_declarations: procedure = .string
   if title == "" then return located(data, 1, 1, "expected a strategy title")
   if threshold_row \= 0 & template \== "bcg" then
     return located(data, threshold_row, 1, "threshold belongs to the bcg template")
+  if template == "comparison" | template == "roadmap" then do
+    entries = .strategy_rows(template)
+    do row = 2 to data.count()
+      command = data.field(row, 1)
+      if command == "template" | command == "title" then iterate
+      if command \== "item" then return located(data, row, 1, template || " expects item declarations")
+      message = entries.add(data.field(row, 2), data.field(row, 3), data.caption(row, 4), ,
+        data.line(row), data.column(row, 3))
+      if message \== "" then return message
+    end
+    return entries.draw(document, title)
+  end
 
   slots = ""
   headings = .string[]
@@ -498,3 +513,246 @@ position_document: procedure = .string
 measured_width: procedure = .float
   arg label = .string
   return 38.0 + 8.2 * binlength(label as .binary)
+
+/** Group items by row ID. Both the positional reader and the named Mac
+ * reader supply parsed declarations. The first occurrence sets row order,
+ * even if authors group items by column. Each slot occurs at most once.
+ */
+strategy_rows: class
+  _template = .string
+  _slots = .string
+  _keys = .string[]
+  _at = .string[]
+  _labels = .string[]
+  _first = .string[]
+  _second = .string[]
+  _third = .string[]
+
+  *: factory
+    arg template = .string
+    _template = template
+    if template == "comparison" then _slots = "topic current proposed"
+    if template == "roadmap" then _slots = "workstream now next later"
+    return
+
+  /** Add one caption. Return a source-located diagnostic on failure,
+   * leaving all previously accepted rows intact. */
+  add: method = .string
+    arg id = .string, part = .string, label = .string, line = .int, column = .int
+    at = line || ":" || column || ": "
+    if \valid_id(id) | length(id) > 240 then return at || "expected a " || _template || " row ID of at most 240 characters"
+    slot = wordpos(part, _slots)
+    if slot = 0 | words(part) \= 1 | strip(part) \== part then
+      return at || "expected " || _template || " slot from " || _slots || " for row '" || id || "'"
+    if strip(label) == "" | length(label) > 240 then return at || "expected 1 to 240 characters for " || id part
+    index = 1
+    do while index <= _keys[0]
+      if _keys[index] == id then leave
+      index = index + 1
+    end
+    if index > _keys[0] then do
+      _keys[index] = id
+      _labels[index] = ""
+      _first[index] = ""
+      _second[index] = ""
+      _third[index] = ""
+      _at[index] = at
+    end
+    duplicate = at || "duplicate " || part || " for " || _template || " row '" || id || "'"
+    select slot
+      when 1 then do
+        if _labels[index] \== "" then return duplicate
+        _labels[index] = label
+      end
+      when 2 then do
+        if _first[index] \== "" then return duplicate
+        _first[index] = label
+      end
+      when 3 then do
+        if _second[index] \== "" then return duplicate
+        _second[index] = label
+      end
+      otherwise do
+        if _third[index] \== "" then return duplicate
+        _third[index] = label
+      end
+    end
+    return ""
+
+  /** Report authored rows independent of visual line breaks. Omit unplanned horizons. */
+  projection: method = .string
+    arg title = .string
+    rows = .string[]
+    do i = 1 to _keys[0]
+      entry = '{"id":' || jsonquote(_keys[i]) || ',' || jsonquote(word(_slots, 1)) || ':' || jsonquote(_labels[i])
+      if _first[i] \== "" then entry = entry || ',' || jsonquote(word(_slots, 2)) || ':' || jsonquote(_first[i])
+      if _second[i] \== "" then entry = entry || ',' || jsonquote(word(_slots, 3)) || ':' || jsonquote(_second[i])
+      if _third[i] \== "" then entry = entry || ',"later":' || jsonquote(_third[i])
+      rows[i] = entry || '}'
+    end
+    return '{"kind":"strategy","template":' || jsonquote(_template) || ',"title":' || jsonquote(title) || ',"rows":' || jsonarray(rows) || '}'
+
+  /** Validate every row before touching the document. Each row is one
+   * inspectable node. Its cells share its local coordinates. */
+  draw: method = .string
+    arg document = .diagram..document, title = .string
+    if strip(title) == "" | length(title) > 100 then return "1:1: expected a strategy title of 1 to 100 characters"
+    if _keys[0] = 0 then return "1:1: expected at least one " || _template || " row"
+    do i = 1 to _keys[0]
+      missing = _at[i] || _template || " row '" || _keys[i] || "' is missing "
+      if _labels[i] == "" then return missing || word(_slots, 1)
+      if _template == "comparison" then do
+        if _first[i] == "" then return missing || "current"
+        if _second[i] == "" then return missing || "proposed"
+      end
+      else if _first[i] == "" & _second[i] == "" & _third[i] == "" then return missing || "a now, next or later item"
+    end
+    return draw_rows(document, title, _template, _slots, _keys, _labels, _first, _second, _third)
+
+/* Use a fixed reading width. A long caption grows its row, never the
+ * adjacent column. Split an unbroken token at a Unicode character boundary. */
+row_lines: procedure = .string[]
+  arg text = .string, capacity = .float
+  result = .string[]
+  line = ""
+  used = 0.0
+  j = .int
+  do i = 1 to words(text)
+    token = word(text, i)
+    token_width = 0.0
+    do j = 1 to length(token)
+      token_width = token_width + glyph_units(substr(token, j, 1))
+    end
+    if line \== "" & used + 0.33 + token_width > capacity then do
+      result[result[0] + 1] = line
+      line = ""
+      used = 0.0
+    end
+    if line \== "" then do
+      line = line || " "
+      used = used + 0.33
+    end
+    if token_width <= capacity then do
+      line = line || token
+      used = used + token_width
+    end
+    else do j = 1 to length(token)
+      ch = substr(token, j, 1)
+      size = glyph_units(ch)
+      if used + size > capacity then do
+        result[result[0] + 1] = line
+        line = ""
+        used = 0.0
+      end
+      line = line || ch
+      used = used + size
+    end
+  end
+  if line \== "" then result[result[0] + 1] = line
+  return result
+
+glyph_units: procedure = .float
+  arg ch = .string
+  if pos(ch, "ilI.,:;!'|") > 0 then return 0.34
+  if pos(ch, "tfjr") > 0 then return 0.45
+  if pos(ch, "mwMW@%&") > 0 | binlength(ch as .binary) > 1 then return 1.05
+  if pos(ch, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") > 0 then return 0.80
+  return 0.63
+
+row_text: procedure = .int
+  arg doc = .diagram..document, owner = .string, part = .string, lines = .string[], ,
+    x = .float, height = .float, style = .string
+  y = (height - 18.0 * (lines[0] - 1)) / 2.0
+  do i = 1 to lines[0]
+    if doc.add_node_text(owner, part || "-" || i, lines[i], x / 608.0, y / height, "start", style) \= 0 then return 1
+    y = y + 18.0
+  end
+  return 0
+
+draw_rows: procedure = .string
+  arg doc = .diagram..document, title = .string, template = .string, slots = .string, ids = .string[], topics = .string[], ,
+    first = .string[], second = .string[], third = .string[]
+  constant BLANK = "M 0 0 L 0 0"
+  if doc.set_theme("#FFFFFF", "#F7F9FB", "#CBD7E0", "#127368", "#163448") \= 0 then return doc.diagnostic().message()
+  names = .string[]
+  x = .float[]
+  y = .float[]
+  lines = row_lines(title, 38.0)
+  h = 18.0 * lines[0] + 14.0
+  names[1] = "@title"
+  x[1] = 0.0
+  y[1] = 0.0
+  if doc.add_node("@title", title, 608.0, h) \= 0 then return doc.diagnostic().message()
+  if doc.set_node_drawing("@title", "strategy-caption", BLANK, "", "#FFFFFF", "#FFFFFF") \= 0 then return doc.diagnostic().message()
+  if row_text(doc, "@title", "title", lines, 2.0, h, "heading") \= 0 then return doc.diagnostic().message()
+  names[2] = "@columns"
+  x[2] = 0.0
+  y[2] = h + 6.0
+  headings = .string[]
+  lefts = .float[]
+  colours = .string[]
+  width = .float
+  capacity = .float
+  if template == "comparison" then do
+    headings[1] = "Topic"
+    headings[2] = "Current practice"
+    headings[3] = "Proposed change"
+    lefts[2] = 124.0
+    lefts[3] = 384.0
+    width = 224.0
+    capacity = 15.6
+    colours[2] = "#F0F4F8"
+    colours[3] = "#E3F5EF"
+  end
+  else do
+    headings[1] = "Workstream"
+    headings[2] = "Now"
+    headings[3] = "Next"
+    headings[4] = "Later"
+    lefts[2] = 124.0
+    lefts[3] = 288.0
+    lefts[4] = 452.0
+    width = 156.0
+    capacity = 10.4
+    colours[2] = "#E3F5EF"
+    colours[3] = "#EAF2FA"
+    colours[4] = "#F0F4F8"
+  end
+  if doc.add_node("@columns", template, 608.0, 36.0) \= 0 then return doc.diagnostic().message()
+  if doc.set_node_drawing("@columns", template || "-headings", BLANK, "", "#FFFFFF", "#FFFFFF") \= 0 then return doc.diagnostic().message()
+  j = .int
+  do j = 1 to headings[0]
+    offset = 2.0
+    if j > 1 then offset = lefts[j]+12.0
+    if doc.add_node_text("@columns", word(slots, j), headings[j], offset / 608.0, 0.5, "start", "heading") \= 0 then
+      return doc.diagnostic().message()
+  end
+  top = y[2] + 36.0
+  do i = 1 to ids[0]
+    id = ids[i]
+    names[i+2] = id
+    x[i+2] = 0.0
+    y[i+2] = top
+    topic = row_lines(topics[i], 7.7)
+    a = row_lines(first[i], capacity)
+    b = row_lines(second[i], capacity)
+    c = row_lines(third[i], capacity)
+    h = 22.0 + 18.0 * intmax(2, intmax(topic[0], intmax(a[0], intmax(b[0], c[0]))))
+    if doc.add_node(id, topics[i], 608.0, h) \= 0 then return doc.diagnostic().message()
+    if doc.set_node_drawing(id, template || "-row", BLANK, "", "#FFFFFF", "#FFFFFF") \= 0 then return doc.diagnostic().message()
+    do j = 2 to headings[0]
+      if (j = 2 & a[0] = 0) | (j = 3 & b[0] = 0) | (j = 4 & c[0] = 0) then iterate
+      cell = "@" || word(slots, j) || ":" || id
+      if doc.add_anchored_box(cell, id, lefts[j], 0.0, width, h, colours[j], colours[j]) \= 0 then return doc.diagnostic().message()
+    end
+    if row_text(doc, id, word(slots, 1), topic, 2.0, h, "heading") \= 0 then return doc.diagnostic().message()
+    if row_text(doc, id, word(slots, 2), a, lefts[2]+12.0, h, "normal") \= 0 then return doc.diagnostic().message()
+    if row_text(doc, id, word(slots, 3), b, lefts[3]+12.0, h, "normal") \= 0 then return doc.diagnostic().message()
+    if template == "roadmap" then do
+      if row_text(doc, id, "later", c, lefts[4]+12.0, h, "normal") \= 0 then return doc.diagnostic().message()
+    end
+    else if doc.add_span("@change:" || id, id, 355.0, h/2.0, id, 377.0, h/2.0, "", "solid", "filled") \= 0 then
+      return doc.diagnostic().message()
+    top = top + h + 9.0
+  end
+  return position_document(doc, "rexx-strategy-" || template, names, x, y)

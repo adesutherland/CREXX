@@ -618,6 +618,17 @@ def composition_review(drawing, profile, browser):
     if alignment_review["status"] == "notation-constrained":
         box_prompts = []
     prompts = inferred + box_prompts
+    if selector in ("strategy-comparison", "strategy-roadmap"):
+        template = selector.removeprefix("strategy-")
+        parts = ("now", "next", "later") if template == "roadmap" else ("current", "proposed")
+        for row in drawing.model["nodes"]:
+            if row.get("shape") != template + "-row":
+                continue
+            counts = {part: sum(text["id"].startswith(part + "-") for text in row["texts"])
+                      for part in parts}
+            if max(counts.values()) > 4:
+                prompts.append({"kind": template + "-row-density", "id": row["id"], "lines": counts,
+                                "suggestion": "Read across the row. Try shorter captions while preserving scope and exceptions."})
     if drawing.graph_connectors:
         for group in drawing.graph_connectors["groups"]:
             prompts.append({"kind": "connector-corridor", "id": group["id"], "edge_ids": group["edge_ids"],
