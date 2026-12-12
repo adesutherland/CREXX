@@ -193,7 +193,8 @@ if(WIN32)
     # remain in the complete provider package, loaded by verified absolute path.
     set(_bootstrap_input "${CMAKE_CURRENT_BINARY_DIR}/rxllama-bootstrap-$<CONFIG>.cmake")
     set(_bootstrap_content "include(\"${CMAKE_CURRENT_BINARY_DIR}/rxllama-package-$<CONFIG>.cmake\")\n")
-    foreach(target crexx_llama_bridge llama ggml ggml-base)
+    set(_bootstrap_roots crexx_llama_bridge llama ggml ggml-base)
+    foreach(target IN LISTS _bootstrap_roots)
         string(APPEND _bootstrap_content "list(APPEND bootstrap_roots \"$<TARGET_FILE:${target}>\")\n")
     endforeach()
     foreach(runtime IN LISTS CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
@@ -201,9 +202,14 @@ if(WIN32)
     endforeach()
     string(APPEND _bootstrap_content "set(inventory \"${CMAKE_CURRENT_BINARY_DIR}/tests/release-smoke-bootstrap-files.txt\")\n")
     file(GENERATE OUTPUT "${_bootstrap_input}" CONTENT "${_bootstrap_content}")
-    add_custom_command(TARGET llama_provider_runtime_package POST_BUILD
+    # The plugin's POST_BUILD declaration export loads it before the runtime
+    # package exists. Stage the linked DLLs first, including on a direct build
+    # of llama_provider. Recheck missing bootstrap files on incremental builds.
+    add_custom_target(llama_provider_bootstrap
         COMMAND ${CMAKE_COMMAND} "-DINPUT=${_bootstrap_input}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/WindowsBootstrap.cmake" VERBATIM)
+    add_dependencies(llama_provider_bootstrap ${_bootstrap_roots})
+    add_dependencies(llama_provider llama_provider_bootstrap)
 endif()
 # crexx-provider-package is owned by core RXPA. The loader and that generic
 # helper continue to share package.hpp validation/fingerprint semantics.

@@ -141,6 +141,14 @@ def main():
             assert bootstrap, 'missing executable-adjacent bootstrap inventory'
             for name in bootstrap:
                 assert Path(name).name == name and (prefix / 'bin' / name).is_file(), name
+        # Load the shipped plugin with only the consumer's runtime search paths.
+        # Its declarations must match the RXBIN exported at plugin link time.
+        contract = work / 'rebuilt-contract.rxbin'
+        run('provider-contract', [prefix / 'bin' / ('rxpa-contract' + suffix), '--rxbin',
+                                  prefix / 'bin/rxllama.rxplugin', '-o', contract], consumer=True)
+        image = contract.read_bytes()
+        assert image.startswith(b'cReXx008') and image == (build / 'bin/contracts/rxllama.rxbin').read_bytes()
+        contract.unlink(missing_ok=True)
         entry = prefix / ('bin/rxvm' + suffix)
         selected = prefix / 'bin' / (preferred_vm + suffix)
         if os.name == 'nt':
