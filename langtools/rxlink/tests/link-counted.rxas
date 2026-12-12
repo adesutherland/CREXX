@@ -1,0 +1,27 @@
+/* The imported triple is the only sealed callee. Off calls triple(12,6).
+ * On computes 12*3+6. In both cases keep the subsequent local counted
+ * call with two live decimal arguments and their distinct handoff flags. */
+.globals=0
+triple() .expose=math.triple
+   .meta "math.triple"="b" ".unknown" triple() "x=.unknown,y=.int"
+main() .locals=8
+   numsci 18,1,1
+   load r1,12
+   load r2,6
+   call2 r3,triple(),r1,r2
+   itod r3
+   load r4,8
+   itod r4
+   load r5,2
+   dcopy r6,r3
+   setflags r6,256
+   dcopy r7,r4
+   setflags r7,768
+   call r0,total(),r5
+   dtos r0
+   say r0
+   ret 0
+total() .locals=1
+   .meta "local.total"="b" ".decimal" total() "first=.decimal,second=.decimal"
+   dadd r0,a1,a2
+   ret r0
