@@ -60,8 +60,13 @@ available for diagnostics.
   the bundled Fontconfig configuration.
 - `Referral` starts with [one arrow](referral/first.diagram) and includes
   an editable [strategic comparison](referral/strategy.diagram) and a
-  [roadmap](referral/roadmap.diagram) for the same workstreams. A fictional
-  service then demonstrates two views, an alignment exercise and a proposed
+  [roadmap](referral/roadmap.diagram) for the same workstreams. The
+  [transformation map](referral/transformation.diagram) draws the same
+  proposed work as paths to a goal. Try `guide suite` to choose among
+  these views, the [matrix](referral/matrix.diagram) and the
+  [outside-in assessment](referral/outside-in.diagram). The
+  [strategy proof](referral/traceability.md) checks declared links.
+  The fictional service also demonstrates two views, an alignment exercise and a proposed
   shortcut that changes a graph proof.
 - `Shop` contains the starter instructions, Codex skill, existing
   Checkout views and their shared models.

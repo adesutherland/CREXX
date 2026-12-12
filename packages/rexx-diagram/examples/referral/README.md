@@ -11,6 +11,20 @@ Keep this starter beside the package’s `bin` directory.
 The five lines in [first.diagram](first.diagram) define the view, two
 participants and a handoff. The tool chooses the positions.
 
+## Choose a small set of views
+
+> The service lead needs to decide which change to trial. Which
+> explanations need checking? Which diagrams would you use and which
+> could you leave out?
+
+Run `../bin/crexx-diagram guide suite` for the selection questions and
+`../bin/crexx-diagram guide suite diligence` to focus on the evidence.
+Compare candidate trials in [the matrix](matrix.diagram). Use the
+[outside-in assessment](outside-in.diagram) when the reader needs to
+challenge a proposed cause. Its checks describe research to consider.
+The separate [traceability exercise](traceability.md) shows how to
+check the declared links in a fictional draft and a revised model.
+
 ## Explain the proposed service
 
 > Draw strategy.diagram at 640 px. How would patients check progress?
@@ -23,6 +37,15 @@ Use `inspect DRAWING --mark contact` to find the appointment row.
 
 > Draw roadmap.diagram beside strategy.diagram. What would the clinic
 > try first for online booking? Where is no later activity listed?
+
+> Try transformation.diagram instead of the roadmap. Follow the Missing
+> details path to the destination. Where is the last actual milestone?
+
+The [transformation map](transformation.diagram) carries the same workstream
+IDs and milestones as the table. Each dot marks a proposed activity. A
+line continuing across a blank phase contributes no additional activity.
+The clinic that sends the referral is the referrer. The specialist
+clinic receives it and would host the booking trial.
 
 The [roadmap](roadmap.diagram) reuses the three topic IDs. It shows one
 possible order for the work. No dates have been agreed. Use

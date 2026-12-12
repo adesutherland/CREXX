@@ -10,15 +10,17 @@ Usage
   crexx-diagram check SOURCE
   crexx-diagram draw SOURCE NEW_DIRECTORY
   crexx-diagram guide KIND|labels
+  crexx-diagram guide suite [CASE]
   crexx-diagram model FILE [--projection]
   crexx-diagram proof FILE impact|reachability|dominance|coverage [OPTIONS]
+  crexx-diagram proof FILE strategy
   crexx-diagram inspect DRAWING [--edge ID | --mark ID]
   crexx-diagram export DRAWING NEW_FILE [--format png] [--width PIXELS]
 
 SOURCE is a diagram 2 graph, screen-flow, wireframe, requirement-trace,
-coverage-matrix or strategy (template comparison or roadmap). Use guide
-strategy-comparison or guide strategy-roadmap for examples and proof --help
-for graph questions.
+coverage-matrix or strategy (template matrix, comparison, roadmap,
+transformation or outside-in). Use guide strategy to find template help,
+guide suite for case selection and proof --help for graph questions.
 Use a drawing directory for export.
 Inspection accepts a drawing directory or its diagram.json and reports the
 rendered endpoints, captions and route measurements in points.
@@ -48,6 +50,29 @@ forged="$bundle/libexec/crexx-diagram-forged"
 renderer="$bundle/libexec/rsvg-convert"
 export GVBINDIR="$bundle/lib/graphviz"
 export FONTCONFIG_FILE="$bundle/share/crexx-diagram/fonts.conf"
+
+guide_suite() {
+    [ "$#" -le 1 ] || usage_error
+    if [ "$#" -eq 1 ]; then
+        case "$1" in
+            --help) shift ;;
+            ''|*[!abcdefghijklmnopqrstuvwxyz]*) fail "unknown strategy case: $1. Run crexx-diagram guide suite for cases." ;;
+        esac
+    fi
+    suite="$bundle/share/crexx-diagram/strategy-suite.md"
+    [ -r "$suite" ] || fail "missing strategy suite guide: $suite"
+    # The development CLI reads the same overview and level-two case headings.
+    awk -v topic="${1-}" '
+        BEGIN { selected = (topic == "") }
+        /^## [a-z]+$/ { selected = (substr($0, 4) == topic) }
+        selected { section = section $0 "\n" }
+        END {
+            if (section == "") exit 1
+            sub(/\n+$/, "", section)
+            print section
+        }
+    ' "$suite" || fail "unknown strategy case: ${1-}. Run crexx-diagram guide suite for cases."
+}
 
 absolute_path() {
     case "$1" in
@@ -118,6 +143,11 @@ case "$command" in
         exec "$forged" proof "$source" "$@"
         ;;
     guide)
+        if [ "${1-}" = suite ]; then
+            shift
+            guide_suite "$@"
+            exit 0
+        fi
         [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
         if [ "$1" != labels ]; then
             "$forged" guide "$1"

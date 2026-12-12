@@ -177,6 +177,108 @@ def check_strategy(tool, sources, scratch):
         assert key[f"@values-{index}"].endswith(quadrant)
 
 
+def check_strategy_suite(tool, sources, scratch):
+    matrix = sources / "strategy-matrix.diagram"
+    rows, arrows, cells = render(tool, matrix, scratch / "matrix")
+    assert not arrows and len(cells) == 8
+    assert [t["text"] for t in rows["@columns"]["texts"]] == [
+        "Option", "Reader access", "What it needs", "Open question"]
+    assert cells["@access:locker"]["x"] == cells["@access:desk"]["x"]
+    assert rows["locker"]["height"] > rows["desk"]["height"]
+    # Slot names can be prefixes of each other. Textual zero and an
+    # unreported cost mean different things. Do not slide later values left.
+    custom = scratch / "custom.diagram"
+    custom.write_text("""diagram 2 strategy
+template matrix
+title label="Choose a trial"
+item columns slot=id label="Option"
+item columns slot=cost label="Cost"
+item columns slot=cost-1 label="First year cost"
+item columns slot=owner label="Owner"
+item columns slot=test label="Test"
+item a slot=cost-1 label="0"
+item b slot=id label="Trial B"
+item b slot=cost label="Unknown"
+item a slot=id label="Trial A"
+item a slot=owner label="Library"
+""")
+    rows, _, cells = render(tool, custom, scratch / "custom")
+    assert rows["a"]["y"] < rows["b"]["y"] and "@cost:a" not in cells
+    assert cells["@cost:b"]["x"] < cells["@cost-1:a"]["x"] < cells["@owner:a"]["x"]
+    assert any(t["text"] == "0" for t in rows["a"]["texts"])
+    # A 256-byte rendered cell ID has room for the two separators.
+    long_id = "a" * 240
+    boundary = scratch / "boundary.diagram"
+    boundary.write_text(custom.read_text().replace("item a ", f"item {long_id} ")
+                        .replace("slot=cost-1", "slot=firstyearcoins"))
+    _, _, cells = render(tool, boundary, scratch / "boundary")
+    assert f"@firstyearcoins:{long_id}" in cells
+    boundary.write_text(boundary.read_text().replace("slot=firstyearcoins", "slot=firstyearcoins2"))
+    rejected = scratch / "overflow"
+    failure = draw(tool, boundary, rejected)
+    assert failure.returncode and "254 characters combined" in failure.stderr and not rejected.exists(), failure
+    case = sources / "strategy-outside-in.diagram"
+    hypothesis = scratch / "hypothesis.diagram"
+    hypothesis.write_text("\n".join(line for line in case.read_text().splitlines()
+                                    if not line.startswith("item hours action ")) + "\n")
+    rows, arrows, cells = render(tool, hypothesis, scratch / "hypothesis")
+    assert not arrows and "@action:hours" not in cells and "@action:notices" in cells
+    assert cells["@observation:hours"]["x"] < cells["@hypothesis:hours"]["x"] < cells["@test:hours"]["x"]
+
+    journey = sources / "strategy-transformation.diagram"
+    rows, arrows, cells = render(tool, journey, scratch / "transformation")
+    assert not arrows and not cells
+    assert rows["@destination"]["x"] > rows["@today"]["x"]
+    assert rows["@destination"]["y"] < rows["@today"]["y"]
+    assert rows["@destination"]["label"] == "Collect books after closing"
+    assert {name for name, row in rows.items() if row["shape"] == "transformation-milestone"} == {
+        "@now:collection", "@next:collection", "@later:collection", "@now:notice",
+        "@next:notice", "@next:help", "@later:help"}
+    assert len({rows[key]["drawing"]["stroke"] for key in ("collection", "notice", "help")}) == 3
+    # Reconstruct the actual marker and connection coordinates from normalised
+    # curves. Each segment starts on the previous one, even without a dot.
+    arrival = rows["@arrival"]
+    curves = arrival["drawing"]["detail"]
+    ends = [p[1]*arrival["width"] for p in curves if p[0] == "L"]
+    assert len(ends) == 3 and min(b-a for a, b in zip(ends, ends[1:])) > 10
+    for i, stream in enumerate(("collection", "notice", "help")):
+        previous = rows[stream]
+        for phase in ("now", "next", "later"):
+            key = phase + ":" + stream
+            node = rows.get("@" + key) or rows["@guide-" + key]
+            path = node["drawing"]["detail"]
+            assert node["x"] == previous["x"] + previous["width"]
+            prior = previous["drawing"]["detail"][-1]
+            assert prior[0] == "C" and path[0][0] == "M"
+            assert math.isclose(previous["y"] + prior[-1]*previous["height"],
+                                node["y"] + path[0][-1]*node["height"], abs_tol=1e-5)
+            if node["shape"] == "transformation-milestone":
+                dot = node["drawing"]["outline"]
+                assert sum(p[0] == "C" for p in dot) == 4
+                assert dot[0][2]*node["height"] + node["y"] - node["texts"][-1]["point"][1] > 13
+            else:
+                assert node["label"] == "" and not node.get("texts")
+            previous = node
+        assert math.isclose(arrival["y"] + curves[3*i][2]*arrival["height"],
+                            previous["y"] + path[-1][-1]*previous["height"], abs_tol=1e-5)
+
+    for num, (base, extra, error) in enumerate((
+            ("template matrix", "item a value X", "at least two matrix columns"),
+            ("template matrix\nitem columns id Option", "item columns id Title", "duplicate matrix column"),
+            ("template matrix\nitem columns id Option\nitem columns qty Qty", "item a price Extra", "expected matrix slot"),
+            ("template matrix\nitem columns id Option\nitem columns qty Qty\nitem a id New", "item columns b Late", "before the first row"),
+            ("template outside-in\nitem a observation Symptom", "item a hypothesis Maybe", "missing test"),
+            ("template transformation\nitem a workstream Trial", "item a now Start", "slot destination"),
+            ("template transformation\nitem goal destination Goal", "item goal destination Again", "duplicate destination"),
+            ("template transformation\nitem goal destination Goal\n" + "\n".join(
+                f"item {s} workstream {s}\nitem {s} now Start" for s in "abcd"), "item e workstream Fifth", "up to four"))):
+        source = scratch / f"wrong-{num}.diagram"
+        source.write_text(f"diagram 1 strategy\ntitle Trial\n{base}\n{extra}\n")
+        target = source.with_suffix("")
+        failure = draw(tool, source, target)
+        assert failure.returncode and error in failure.stderr and not target.exists(), failure
+
+
 def check_archimate(tool, sources, scratch):
     model = sources / "archimate-library.diagram"
     default, default_spans, _ = render(tool, model, scratch / "service-delivery")
@@ -279,6 +381,7 @@ def main():
     with TemporaryDirectory(dir=scratch) as temporary:
         sources = package / "examples" / "business"
         check_strategy(tool, sources, Path(temporary))
+        check_strategy_suite(tool, sources, Path(temporary))
         check_archimate(tool, sources, Path(temporary))
         check_errors(tool, sources, Path(temporary))
     print("RXDIAGRAM_STRATEGY_ARCHIMATE_OK")

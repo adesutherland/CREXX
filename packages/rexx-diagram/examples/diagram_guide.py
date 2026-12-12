@@ -1,4 +1,4 @@
-"""Expose the diagram review skill, view catalogue and source references."""
+"""Expose the review skill, strategy suite guide, view catalogue and source references."""
 
 from argparse import SUPPRESS
 from pathlib import Path
@@ -12,6 +12,7 @@ EXAMPLES = Path(__file__).resolve().parent
 SKILL = Path(".agents/skills/crexx-diagram-review/SKILL.md")
 COMMON = "authoring.md"
 BUSINESS = "business.md"
+SUITE = "kind-review/strategy-suite.md"
 
 SOURCES = {
     "graph": ("service.diagram", COMMON, "Routed graphs and object snapshots"),
@@ -31,6 +32,7 @@ SOURCES = {
 GUIDE_COMMANDS = (
     "crexx-diagram guide skill",
     "crexx-diagram guide kinds",
+    "crexx-diagram guide suite [CASE]",
     "crexx-diagram guide review KIND",
     "crexx-diagram guide syntax KIND --version 2",
 )
@@ -83,6 +85,20 @@ def overview(args):
     commands = "\n".join(GUIDE_COMMANDS)
     return (f"# Author and review a cREXX diagram\n\n```sh\n{commands}\n```\n\n"
             f"{kinds_text(entries)}\n# Review skill\n\n{review['markdown']}")
+
+
+def suite_guide(args):
+    # The alpha launcher reads the same overview and level-two case headings.
+    overview, *sections = (EXAMPLES / SUITE).read_text(encoding="utf-8").split("\n## ")
+    cases = {section.partition("\n")[0]: section.rstrip() for section in sections}
+    markdown = overview.rstrip() + "\n"
+    if args.case is not None:
+        if args.case not in cases:
+            raise ValueError(f"Unknown strategy case {args.case!r}. Run crexx-diagram guide suite for cases.")
+        markdown = f"## {cases[args.case]}\n"
+    if args.json:
+        return {"case": args.case, "cases": list(cases), "path": f"examples/{SUITE}", "markdown": markdown}
+    return markdown
 
 
 def syntax(args):
@@ -203,7 +219,7 @@ def named_syntax(args, kind, view, sample):
 
 
 def bind(commands):
-    parser = commands.add_parser("guide", help="Choose a diagram kind, read the review skill or get source syntax.")
+    parser = commands.add_parser("guide", help="Choose a strategy suite or diagram kind and get authoring guidance.")
     parser.add_argument("--json", action="store_true", help="Write structured JSON")
     parser.set_defaults(handler=overview)
     topics = parser.add_subparsers()
@@ -226,6 +242,12 @@ def bind(commands):
         return {"selection_questions": SELECTION, "kinds": entries} if args.json else kinds_text(entries)
 
     kinds.set_defaults(handler=read_kinds)
+    suite = topics.add_parser("suite", help="Choose views and proofs for a strategy decision.")
+    suite.add_argument("case", nargs="?", metavar="CASE", help="A case from guide suite")
+    suite.add_argument("--json", action="store_true", default=SUPPRESS,
+                       help="Write the case list and selected guidance as JSON")
+    suite.set_defaults(handler=suite_guide)
+
     review_kind = topics.add_parser("review", help="Get composition and polish instructions for one catalogue choice.")
     review_kind.add_argument("selector", metavar="KIND")
     review_kind.add_argument("--json", action="store_true", default=SUPPRESS)

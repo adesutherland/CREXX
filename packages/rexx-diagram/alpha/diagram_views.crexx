@@ -15,11 +15,50 @@ guide: procedure = .int
   arg requested = .string
   kind = requested
   if kind == "strategy" then do
-    say "Use guide strategy-comparison to explain a change or guide strategy-roadmap to explore its rollout."
+    say "Start with guide suite to choose views for the reader's decision. Then run guide strategy-NAME."
+    say "Use comparison for a proposed change, matrix for decision criteria, outside-in to test a possible explanation,"
+    say "roadmap for the relative order of work or transformation for paths to a common goal."
+    say "Use proof FILE strategy to check the evidence behind actions, outcomes and measures in a strategy model."
     return 0
   end
   if kind == "roadmap" then kind = "strategy-roadmap"
   select kind
+    when "strategy-matrix" then do
+      say "Compare the options against the same criteria. See guide suite investment and Referral/matrix.diagram."
+      say 'diagram 2 strategy'
+      say 'template matrix'
+      say 'title label="How to compare referral options"'
+      say 'item columns slot=option label="Option"'
+      say 'item columns slot=measure label="Measure"'
+      say 'item status slot=option label="Online updates"'
+      say 'item status slot=measure label="Update calls per 100 referrals"'
+      say "Declare two or more columns first. Every row needs the first slot and at least one other value."
+      say "Check the units and missing entries. Omit a value to leave its cell blank. Keep a true zero explicit."
+    end
+    when "strategy-outside-in" then do
+      say "Use guide suite diligence for the evidence questions. Distinguish a proposed check from its result."
+      say 'diagram 2 strategy'
+      say 'template outside-in'
+      say 'title label="Why do patients call?"'
+      say 'item status slot=observation label="Patients phone for updates"'
+      say 'item status slot=hypothesis label="They may not know the referral arrived"'
+      say 'item status slot=test label="Ask what callers wanted to confirm"'
+      say 'item status slot=action label="Show progress online"'
+      say "Each row needs observation, hypothesis and test. Omit action while it remains open."
+      say "What would disprove the explanation? Check competing causes and cite the model IDs behind the claim."
+    end
+    when "strategy-transformation" then do
+      say "Use guide suite rollout. Keep roadmap IDs and horizons, switch the template and add one destination."
+      say 'diagram 2 strategy'
+      say 'template transformation'
+      say 'title label="Referral service"'
+      say 'item goal slot=destination label="Patients know what happens next"'
+      say 'item status slot=workstream label="Progress"'
+      say 'item status slot=now label="Define each status"'
+      say 'item status slot=next label="Show progress online"'
+      say "Use one to four paths. Trace each to its destination at 640 px. A blank phase has no milestone."
+      say "Run inspect DRAWING --mark @next:status to check a milestone. Use a roadmap table to compare stages."
+    end
     when "strategy-roadmap" then do
       say "Group activities by workstream and relative order. Each ID needs a workstream and at least one horizon."
       say 'diagram 2 strategy'

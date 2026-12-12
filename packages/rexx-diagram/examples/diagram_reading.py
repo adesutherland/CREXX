@@ -618,17 +618,35 @@ def composition_review(drawing, profile, browser):
     if alignment_review["status"] == "notation-constrained":
         box_prompts = []
     prompts = inferred + box_prompts
-    if selector in ("strategy-comparison", "strategy-roadmap"):
+    if selector in ("strategy-comparison", "strategy-roadmap", "strategy-matrix", "strategy-outside-in"):
         template = selector.removeprefix("strategy-")
-        parts = ("now", "next", "later") if template == "roadmap" else ("current", "proposed")
+        headers = next(n for n in drawing.model["nodes"] if n["id"] == "@columns")
+        parts = [text["id"].removesuffix("-1") for text in headers["texts"]
+                 if template in ("roadmap", "comparison") or text["id"].endswith("-1")]
+        if template in ("roadmap", "comparison"):
+            parts = parts[1:]
         for row in drawing.model["nodes"]:
             if row.get("shape") != template + "-row":
                 continue
-            counts = {part: sum(text["id"].startswith(part + "-") for text in row["texts"])
-                      for part in parts}
+            counts = dict.fromkeys(parts, 0)
+            for text in row["texts"]:
+                part = text["id"].rsplit("-", 1)[0]
+                if part in counts:
+                    counts[part] += 1
             if max(counts.values()) > 4:
                 prompts.append({"kind": template + "-row-density", "id": row["id"], "lines": counts,
                                 "suggestion": "Read across the row. Try shorter captions while preserving scope and exceptions."})
+    if selector == "strategy-transformation":
+        for node in drawing.model["nodes"]:
+            if node.get("shape") != "transformation-milestone":
+                continue
+            # The first point lies at the left of the circular marker. This
+            # gap measures anchor positions, not the visible glyph outline.
+            gap = (node["drawing"]["outline"][0][2] - node["texts"][-1]["anchor"][1]) * node["height"]
+            if gap < 13 or len(node["texts"]) > 4:
+                prompts.append({"kind": "milestone-caption", "id": node["id"], "anchor_to_dot_pt": gap,
+                                "lines": len(node["texts"]),
+                                "suggestion": "Check the caption against the dot. Try a shorter milestone or the roadmap table."})
     if drawing.graph_connectors:
         for group in drawing.graph_connectors["groups"]:
             prompts.append({"kind": "connector-corridor", "id": group["id"], "edge_ids": group["edge_ids"],

@@ -8,9 +8,9 @@ item status slot=next label="Show progress online"
 item status slot=later label="Send updates by text"
 
 item missing slot=workstream label="Missing details"
-item missing slot=now label="List the details each clinic needs"
-item missing slot=next label="Flag gaps before the clinic sends a referral"
+item missing slot=now label="List the details referrers must send"
+item missing slot=next label="Flag gaps before referrers send the form"
 
 item contact slot=workstream label="Appointments"
-item contact slot=next label="Test online booking with one clinic"
-item contact slot=later label="Offer online and phone booking at every clinic"
+item contact slot=next label="Test online booking at one specialist clinic"
+item contact slot=later label="Expand if the trial works. Keep phone booking"

@@ -1,0 +1,22 @@
+diagram 1 strategy
+// Purpose: Decide which collection option to trial at the library.
+// Audience: Library branch managers
+// Question: Which option lets readers collect books when the desk is closed?
+// Question: What would the branch have to provide?
+// Question: What remains uncertain?
+template matrix
+title Which collection option should the library trial?
+item columns option Option
+item columns access Reader access
+item columns needs What it needs
+item columns risk Open question
+
+item desk option Keep the desk
+item desk access Only when staff are present
+item desk needs Staff at the desk
+item desk risk Who misses out?
+
+item locker option Add lockers
+item locker access Readers could collect reserved books from a locker even after the desk closes
+item locker needs A secure entrance
+item locker risk Can readers replace lost codes?

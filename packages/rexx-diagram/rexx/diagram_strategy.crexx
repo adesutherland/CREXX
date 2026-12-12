@@ -31,7 +31,7 @@ build_category_template: procedure = .string
 
 built_in: procedure = .boolean
   arg name = .string
-  return wordpos(name, "swot five-forces pestle ansoff bcg comparison roadmap") > 0
+  return wordpos(name, "swot five-forces pestle ansoff bcg comparison roadmap matrix transformation outside-in") > 0
 
 validate_categories: procedure = .string
   arg name = .string, arrangement = .string, slots = .string, headings = .string[]
@@ -78,7 +78,7 @@ build_from_declarations: procedure = .string
           if template \== custom_name then return located(data, row, 2, "expected category template '" || custom_name || "'")
         end
         else if \built_in(template) then
-          return located(data, row, 2, "expected swot, five-forces, pestle, ansoff, bcg, comparison or roadmap")
+          return located(data, row, 2, "expected swot, five-forces, pestle, ansoff, bcg, comparison, roadmap, matrix, transformation or outside-in")
       end
       when "title" then do
         if title \== "" then return located(data, row, 1, "duplicate title")
@@ -99,7 +99,7 @@ build_from_declarations: procedure = .string
   if title == "" then return located(data, 1, 1, "expected a strategy title")
   if threshold_row \= 0 & template \== "bcg" then
     return located(data, threshold_row, 1, "threshold belongs to the bcg template")
-  if template == "comparison" | template == "roadmap" then do
+  if wordpos(template, "comparison roadmap matrix transformation outside-in") > 0 then do
     entries = .strategy_rows(template)
     do row = 2 to data.count()
       command = data.field(row, 1)
@@ -514,100 +514,162 @@ measured_width: procedure = .float
   arg label = .string
   return 38.0 + 8.2 * binlength(label as .binary)
 
-/** Group items by row ID. Both the positional reader and the named Mac
- * reader supply parsed declarations. The first occurrence sets row order,
- * even if authors group items by column. Each slot occurs at most once.
+/** Group items by row ID. Both readers use the same ordered slot list.
+ * A matrix declares its columns before its rows. Once the first data row
+ * exists the stride is fixed, so a missing value cannot move a later cell.
  */
 strategy_rows: class
   _template = .string
   _slots = .string
+  _headings = .string[]
   _keys = .string[]
   _at = .string[]
-  _labels = .string[]
-  _first = .string[]
-  _second = .string[]
-  _third = .string[]
+  _cells = .string[]
+  _destination = .string
 
   *: factory
     arg template = .string
     _template = template
-    if template == "comparison" then _slots = "topic current proposed"
-    if template == "roadmap" then _slots = "workstream now next later"
+    _slots = ""
+    _destination = ""
+    select
+      when template == "comparison" then do
+        _slots = "topic current proposed"
+        _headings[1] = "Topic"
+        _headings[2] = "Current practice"
+        _headings[3] = "Proposed change"
+      end
+      when template == "outside-in" then do
+        _slots = "observation hypothesis test action"
+        _headings[1] = "Observation"
+        _headings[2] = "Possible cause"
+        _headings[3] = "How to check"
+        _headings[4] = "Possible action"
+      end
+      when template == "roadmap" | template == "transformation" then do
+        _slots = "workstream now next later"
+        _headings[1] = "Workstream"
+        _headings[2] = "Now"
+        _headings[3] = "Next"
+        _headings[4] = "Later"
+      end
+      otherwise nop
+    end
     return
 
-  /** Add one caption. Return a source-located diagnostic on failure,
-   * leaving all previously accepted rows intact. */
+  /** Add a heading, destination or cell. A diagnostic leaves prior entries intact. */
   add: method = .string
     arg id = .string, part = .string, label = .string, line = .int, column = .int
     at = line || ":" || column || ": "
     if \valid_id(id) | length(id) > 240 then return at || "expected a " || _template || " row ID of at most 240 characters"
-    slot = wordpos(part, _slots)
-    if slot = 0 | words(part) \= 1 | strip(part) \== part then
-      return at || "expected " || _template || " slot from " || _slots || " for row '" || id || "'"
     if strip(label) == "" | length(label) > 240 then return at || "expected 1 to 240 characters for " || id part
+    if _template == "transformation" & part == "destination" then do
+      if id \== "goal" then return at || "use item goal for the destination"
+      if _destination \== "" then return at || "duplicate destination"
+      _destination = label
+      return ""
+    end
+    if _template == "matrix" then do
+      if id == "columns" then do
+        if _keys[0] > 0 then return at || "declare matrix columns before the first row"
+        if \valid_id(part) | length(part) > 64 then return at || "expected a column ID of at most 64 characters"
+        if wordpos(part, _slots) > 0 then return at || "duplicate matrix column '" || part || "'"
+        _slots = strip(_slots part)
+        _headings[_headings[0]+1] = label
+        return ""
+      end
+      if _headings[0] < 2 then return at || "declare at least two matrix columns with item columns before the first row"
+    end
+    slot = wordpos(part, _slots)
+    if slot = 0 | \valid_id(part) then
+      return at || "expected " || _template || " slot from " || _slots || " for row '" || id || "'"
+    /* The renderer reserves 256 bytes for @slot:row. Check the combined
+     * matrix ID here so a long pair points back to the authored cell. */
+    if _template == "matrix" & length(id) + length(part) > 254 then
+      return at || "shorten the matrix row or column ID to at most 254 characters combined"
     index = 1
     do while index <= _keys[0]
       if _keys[index] == id then leave
       index = index + 1
     end
+    base = (index - 1) * _headings[0]
     if index > _keys[0] then do
+      if _template == "transformation" & index > 4 then return at || "show up to four workstreams per transformation map or use template roadmap"
       _keys[index] = id
-      _labels[index] = ""
-      _first[index] = ""
-      _second[index] = ""
-      _third[index] = ""
       _at[index] = at
-    end
-    duplicate = at || "duplicate " || part || " for " || _template || " row '" || id || "'"
-    select slot
-      when 1 then do
-        if _labels[index] \== "" then return duplicate
-        _labels[index] = label
-      end
-      when 2 then do
-        if _first[index] \== "" then return duplicate
-        _first[index] = label
-      end
-      when 3 then do
-        if _second[index] \== "" then return duplicate
-        _second[index] = label
-      end
-      otherwise do
-        if _third[index] \== "" then return duplicate
-        _third[index] = label
+      do j = 1 to _headings[0]
+        _cells[base+j] = ""
       end
     end
+    if _cells[base+slot] \== "" then return at || "duplicate " || part || " for " || _template || " row '" || id || "'"
+    _cells[base+slot] = label
     return ""
 
-  /** Report authored rows independent of visual line breaks. Omit unplanned horizons. */
+  /** Report authored rows and column order independent of line breaks.
+   * Missing cells stay absent. Arbitrary matrix keys are scoped to cells. */
   projection: method = .string
     arg title = .string
     rows = .string[]
-    do i = 1 to _keys[0]
-      entry = '{"id":' || jsonquote(_keys[i]) || ',' || jsonquote(word(_slots, 1)) || ':' || jsonquote(_labels[i])
-      if _first[i] \== "" then entry = entry || ',' || jsonquote(word(_slots, 2)) || ':' || jsonquote(_first[i])
-      if _second[i] \== "" then entry = entry || ',' || jsonquote(word(_slots, 3)) || ':' || jsonquote(_second[i])
-      if _third[i] \== "" then entry = entry || ',"later":' || jsonquote(_third[i])
-      rows[i] = entry || '}'
+    columns = .string[]
+    result = '{"kind":"strategy","template":' || jsonquote(_template) || ',"title":' || jsonquote(title)
+    if _destination \== "" then result = result || ',"destination":' || jsonquote(_destination)
+    j = .int
+    if _template == "matrix" then do
+      do j = 1 to _headings[0]
+        columns[j] = '{"slot":' || jsonquote(word(_slots, j)) || ',"label":' || jsonquote(_headings[j]) || '}'
+      end
+      result = result || ',"columns":' || jsonarray(columns)
     end
-    return '{"kind":"strategy","template":' || jsonquote(_template) || ',"title":' || jsonquote(title) || ',"rows":' || jsonarray(rows) || '}'
+    do i = 1 to _keys[0]
+      values = ""
+      do j = 1 to _headings[0]
+        label = _cells[(i-1)*_headings[0]+j]
+        if label == "" then iterate
+        if values \== "" then values = values || ','
+        values = values || jsonquote(word(_slots, j)) || ':' || jsonquote(label)
+      end
+      if _template == "matrix" then values = '"cells":{' || values || '}'
+      rows[i] = '{"id":' || jsonquote(_keys[i]) || ',' || values || '}'
+    end
+    return result || ',"rows":' || jsonarray(rows) || '}'
 
-  /** Validate every row before touching the document. Each row is one
-   * inspectable node. Its cells share its local coordinates. */
+  /** Validate the full view before touching the fresh document. */
   draw: method = .string
     arg document = .diagram..document, title = .string
     if strip(title) == "" | length(title) > 100 then return "1:1: expected a strategy title of 1 to 100 characters"
     if _keys[0] = 0 then return "1:1: expected at least one " || _template || " row"
+    if _template == "transformation" & _destination == "" then return "1:1: add item goal with slot destination"
+    labels = .string[]
+    now = .string[]
+    following = .string[]
+    later = .string[]
     do i = 1 to _keys[0]
       missing = _at[i] || _template || " row '" || _keys[i] || "' is missing "
-      if _labels[i] == "" then return missing || word(_slots, 1)
-      if _template == "comparison" then do
-        if _first[i] == "" then return missing || "current"
-        if _second[i] == "" then return missing || "proposed"
+      base = (i-1) * _headings[0]
+      if _cells[base+1] == "" then return missing || word(_slots, 1)
+      if _template == "matrix" then do
+        filled = 0
+        do j = 2 to _headings[0]
+          if _cells[base+j] \== "" then filled = 1
+        end
+        if \filled then return missing || "a value after the row heading"
       end
-      else if _first[i] == "" & _second[i] == "" & _third[i] == "" then return missing || "a now, next or later item"
+      else if _template == "comparison" | _template == "outside-in" then do
+        if _cells[base+2] == "" then return missing || word(_slots, 2)
+        if _cells[base+3] == "" then return missing || word(_slots, 3)
+      end
+      else do
+        if _cells[base+2] == "" & _cells[base+3] == "" & _cells[base+4] == "" then return missing || "a now, next or later item"
+        if _template == "transformation" then do
+          labels[i] = _cells[base+1]
+          now[i] = _cells[base+2]
+          following[i] = _cells[base+3]
+          later[i] = _cells[base+4]
+        end
+      end
     end
-    return draw_rows(document, title, _template, _slots, _keys, _labels, _first, _second, _third)
+    if _template == "transformation" then return draw_transformation(document, title, _destination, _keys, labels, now, following, later)
+    return draw_rows(document, title, _template, _slots, _headings, _keys, _cells)
 
 /* Use a fixed reading width. A long caption grows its row, never the
  * adjacent column. Split an unbroken token at a Unicode character boundary. */
@@ -661,98 +723,335 @@ glyph_units: procedure = .float
 
 row_text: procedure = .int
   arg doc = .diagram..document, owner = .string, part = .string, lines = .string[], ,
-    x = .float, height = .float, style = .string
+    x = .float, height = .float, style = .string, canvas = 608.0
   y = (height - 18.0 * (lines[0] - 1)) / 2.0
   do i = 1 to lines[0]
-    if doc.add_node_text(owner, part || "-" || i, lines[i], x / 608.0, y / height, "start", style) \= 0 then return 1
+    if doc.add_node_text(owner, part || "-" || i, lines[i], x / canvas, y / height, "start", style) \= 0 then return 1
     y = y + 18.0
   end
   return 0
 
+/* The comparison leaves a gutter for its arrow. The roadmap reserves a
+ * narrow heading column. Wider custom matrices grow beyond 608 points to
+ * preserve useful text widths; review them at the intended publication size. */
 draw_rows: procedure = .string
-  arg doc = .diagram..document, title = .string, template = .string, slots = .string, ids = .string[], topics = .string[], ,
-    first = .string[], second = .string[], third = .string[]
+  arg doc = .diagram..document, title = .string, template = .string, slots = .string, headings = .string[], ,
+    ids = .string[], cells = .string[]
   constant BLANK = "M 0 0 L 0 0"
   if doc.set_theme("#FFFFFF", "#F7F9FB", "#CBD7E0", "#127368", "#163448") \= 0 then return doc.diagnostic().message()
   names = .string[]
   x = .float[]
   y = .float[]
+  lefts = .float[]
+  widths = .float[]
+  insets = .float[]
+  capacities = .float[]
+  colours = .string[]
+  count = headings[0]
+  wide = template == "matrix" | template == "outside-in"
+  canvas = 608.0
+  j = .int
+  if wide then do
+    canvas = floatmax(canvas, count * 122.0 - 8.0)
+    width = (canvas + 8.0) / count - 8.0
+    do j = 1 to count
+      lefts[j] = (j-1) * (width + 8.0)
+      widths[j] = width
+      insets[j] = 10.0
+      capacities[j] = (width - 20.0) / 12.5
+      colours[j] = "#F0F4F8"
+      if j <mod> 2 = 0 then colours[j] = "#EAF2FA"
+    end
+    colours[1] = "#E0EDF7"
+    if template == "outside-in" then do
+      colours[2] = "#FFF2DE"
+      colours[4] = "#E3F5EF"
+    end
+  end
+  else do
+    lefts[1] = 0.0
+    insets[1] = 2.0
+    capacities[1] = 7.7
+    do j = 2 to count
+      insets[j] = 12.0
+      if template == "comparison" then do
+        lefts[j] = 124.0 + (j-2) * 260.0
+        widths[j] = 224.0
+        capacities[j] = 15.6
+        colours[j] = word("#F0F4F8 #E3F5EF", j-1)
+      end
+      else do
+        lefts[j] = 124.0 + (j-2) * 164.0
+        widths[j] = 156.0
+        capacities[j] = 10.4
+        colours[j] = word("#E3F5EF #EAF2FA #F0F4F8", j-1)
+      end
+    end
+  end
   lines = row_lines(title, 38.0)
   h = 18.0 * lines[0] + 14.0
   names[1] = "@title"
   x[1] = 0.0
   y[1] = 0.0
-  if doc.add_node("@title", title, 608.0, h) \= 0 then return doc.diagnostic().message()
+  if doc.add_node("@title", title, canvas, h) \= 0 then return doc.diagnostic().message()
   if doc.set_node_drawing("@title", "strategy-caption", BLANK, "", "#FFFFFF", "#FFFFFF") \= 0 then return doc.diagnostic().message()
-  if row_text(doc, "@title", "title", lines, 2.0, h, "heading") \= 0 then return doc.diagnostic().message()
+  if row_text(doc, "@title", "title", lines, 2.0, h, "heading", canvas) \= 0 then return doc.diagnostic().message()
   names[2] = "@columns"
   x[2] = 0.0
   y[2] = h + 6.0
-  headings = .string[]
-  lefts = .float[]
-  colours = .string[]
-  width = .float
-  capacity = .float
-  if template == "comparison" then do
-    headings[1] = "Topic"
-    headings[2] = "Current practice"
-    headings[3] = "Proposed change"
-    lefts[2] = 124.0
-    lefts[3] = 384.0
-    width = 224.0
-    capacity = 15.6
-    colours[2] = "#F0F4F8"
-    colours[3] = "#E3F5EF"
+  height = 36.0
+  if wide then do j = 1 to count
+    header = row_lines(headings[j], capacities[j] * 0.90)
+    height = floatmax(height, 18.0 * (1 + header[0]))
   end
-  else do
-    headings[1] = "Workstream"
-    headings[2] = "Now"
-    headings[3] = "Next"
-    headings[4] = "Later"
-    lefts[2] = 124.0
-    lefts[3] = 288.0
-    lefts[4] = 452.0
-    width = 156.0
-    capacity = 10.4
-    colours[2] = "#E3F5EF"
-    colours[3] = "#EAF2FA"
-    colours[4] = "#F0F4F8"
-  end
-  if doc.add_node("@columns", template, 608.0, 36.0) \= 0 then return doc.diagnostic().message()
+  if doc.add_node("@columns", template, canvas, height) \= 0 then return doc.diagnostic().message()
   if doc.set_node_drawing("@columns", template || "-headings", BLANK, "", "#FFFFFF", "#FFFFFF") \= 0 then return doc.diagnostic().message()
-  j = .int
-  do j = 1 to headings[0]
-    offset = 2.0
-    if j > 1 then offset = lefts[j]+12.0
-    if doc.add_node_text("@columns", word(slots, j), headings[j], offset / 608.0, 0.5, "start", "heading") \= 0 then
+  offset = .float
+  do j = 1 to count
+    offset = lefts[j] + insets[j]
+    if wide then do
+      heading = row_lines(headings[j], capacities[j] * 0.90)
+      if row_text(doc, "@columns", word(slots, j), heading, offset, height, "heading", canvas) \= 0 then return doc.diagnostic().message()
+    end
+    else if doc.add_node_text("@columns", word(slots, j), headings[j], offset / canvas, 0.5, "start", "heading") \= 0 then
       return doc.diagnostic().message()
   end
-  top = y[2] + 36.0
+  top = y[2] + height
   do i = 1 to ids[0]
     id = ids[i]
     names[i+2] = id
     x[i+2] = 0.0
     y[i+2] = top
-    topic = row_lines(topics[i], 7.7)
-    a = row_lines(first[i], capacity)
-    b = row_lines(second[i], capacity)
-    c = row_lines(third[i], capacity)
-    h = 22.0 + 18.0 * intmax(2, intmax(topic[0], intmax(a[0], intmax(b[0], c[0]))))
-    if doc.add_node(id, topics[i], 608.0, h) \= 0 then return doc.diagnostic().message()
+    base = (i-1)*count
+    tallest = 2
+    do j = 1 to count
+      trial = row_lines(cells[base+j], capacities[j])
+      tallest = intmax(tallest, trial[0])
+    end
+    h = 22.0 + 18.0 * tallest
+    if doc.add_node(id, cells[base+1], canvas, h) \= 0 then return doc.diagnostic().message()
     if doc.set_node_drawing(id, template || "-row", BLANK, "", "#FFFFFF", "#FFFFFF") \= 0 then return doc.diagnostic().message()
-    do j = 2 to headings[0]
-      if (j = 2 & a[0] = 0) | (j = 3 & b[0] = 0) | (j = 4 & c[0] = 0) then iterate
-      cell = "@" || word(slots, j) || ":" || id
-      if doc.add_anchored_box(cell, id, lefts[j], 0.0, width, h, colours[j], colours[j]) \= 0 then return doc.diagnostic().message()
+    do j = 1 to count
+      if cells[base+j] == "" then iterate
+      part = word(slots, j)
+      if j > 1 | wide then do
+        cell = "@" || part || ":" || id
+        if doc.add_anchored_box(cell, id, lefts[j], 0.0, widths[j], h, colours[j], colours[j]) \= 0 then return doc.diagnostic().message()
+      end
+      style = "normal"
+      if j = 1 & \wide then style = "heading"
+      wrapped = row_lines(cells[base+j], capacities[j])
+      if row_text(doc, id, part, wrapped, lefts[j]+insets[j], h, style, canvas) \= 0 then return doc.diagnostic().message()
     end
-    if row_text(doc, id, word(slots, 1), topic, 2.0, h, "heading") \= 0 then return doc.diagnostic().message()
-    if row_text(doc, id, word(slots, 2), a, lefts[2]+12.0, h, "normal") \= 0 then return doc.diagnostic().message()
-    if row_text(doc, id, word(slots, 3), b, lefts[3]+12.0, h, "normal") \= 0 then return doc.diagnostic().message()
-    if template == "roadmap" then do
-      if row_text(doc, id, "later", c, lefts[4]+12.0, h, "normal") \= 0 then return doc.diagnostic().message()
+    if template == "comparison" then do
+      if doc.add_span("@change:" || id, id, 355.0, h/2.0, id, 377.0, h/2.0, "", "solid", "filled") \= 0 then
+        return doc.diagnostic().message()
     end
-    else if doc.add_span("@change:" || id, id, 355.0, h/2.0, id, 377.0, h/2.0, "", "solid", "filled") \= 0 then
-      return doc.diagnostic().message()
     top = top + h + 9.0
   end
   return position_document(doc, "rexx-strategy-" || template, names, x, y)
+
+/** Position an authored journey on three relative horizons. Adjacent nodes
+ * share a guide endpoint while their boxes stay disjoint for RXPA reflow. */
+draw_transformation: procedure = .string
+  arg doc = .diagram..document, title = .string, destination = .string, ids = .string[], headings = .string[], ,
+    now = .string[], next = .string[], later = .string[]
+  constant BLANK = "M 0 0 L 0 0"
+  constant INK = "#18364A"
+  constant GUIDE = "#577C91"
+  constant GOAL = "#F8E4BA"
+  constant WORKSTREAM_WIDTH = 120.0
+  constant PHASE_WIDTH = 134.0
+  constant STEP_RISE = 21.0
+  if doc.set_theme("#FFFFFF", "#F6F9FA", "#CADAE0", GUIDE, INK) \= 0 then return doc.diagnostic().message()
+  names = .string[]
+  x = .float[]
+  y = .float[]
+
+  goal_lines = row_lines(destination, 10.3)
+  goal_height = 62.0 + 16.0 * goal_lines[0]
+  goal_curve = transformation_coord(floatmax(0.0, goal_height - 112.0), goal_height)
+  goal_shape = "M 0 0 L 1 0 L 1 1 L 0.64 1 C 0.27 1 0" ,
+    transformation_coord(goal_height - 46.0, goal_height) "0" goal_curve "L 0 0 Z"
+  if doc.add_node("@destination", destination, 193.0, goal_height) \= 0 then return doc.diagnostic().message()
+  if doc.set_node_drawing("@destination", "transformation-destination", goal_shape, "", GOAL, GOAL) \= 0 then
+    return doc.diagnostic().message()
+  if doc.add_node_text("@destination", "@heading", "Destination", 44.0 / 193.0, 20.0 / goal_height, "start", "normal") \= 0 then
+    return doc.diagnostic().message()
+  if transformation_text(doc, "@destination", goal_lines, 44.0 / 193.0, 42.0, goal_height, "heading") \= 0 then
+    return doc.diagnostic().message()
+  names[1] = "@destination"
+  x[1] = 415.0
+  y[1] = 0.0
+
+  title_lines = row_lines(title, 25.0)
+  title_height = 22.0 + 16.0 * title_lines[0]
+  if doc.add_node("@title", title, 386.0, title_height) \= 0 then return doc.diagnostic().message()
+  if doc.set_node_drawing("@title", "strategy-caption", BLANK, "", "#FFFFFF", "#FFFFFF") \= 0 then
+    return doc.diagnostic().message()
+  if transformation_text(doc, "@title", title_lines, 0.0, 12.0, title_height, "heading") \= 0 then return doc.diagnostic().message()
+  names[2] = "@title"
+  x[2] = 14.0
+  y[2] = 7.0
+  phase_top = floatmax(goal_height, title_height + 7.0) + 9.0
+  phase_names = .string[]
+  phase_names[1] = "Now"
+  phase_names[2] = "Next"
+  phase_names[3] = "Later"
+  phase = .int
+  do phase = 1 to 3
+    caption = "@phase-" || lower(phase_names[phase])
+    if add_caption(doc, caption, phase_names[phase], PHASE_WIDTH, 25.0, "start", "heading") \= 0 then
+      return doc.diagnostic().message()
+    names[phase + 2] = caption
+    x[phase + 2] = 14.0 + WORKSTREAM_WIDTH + PHASE_WIDTH * (phase - 1)
+    y[phase + 2] = phase_top + STEP_RISE * (3 - phase)
+  end
+
+  starts = .float[]
+  ends = .float[]
+  track_top = phase_top + 2.0 * STEP_RISE + 30.0
+  colours = .string[]
+  colours[1] = "#397D7C"
+  colours[2] = "#5D6DA4"
+  colours[3] = "#A15E79"
+  colours[4] = "#926C30"
+  phase_labels = .string[]
+  phase_lines = .string[]
+  phase_label = .string
+  phase_x = .float
+  phase_y = .float
+  row = .int
+  k = .int
+  do row = 1 to ids[0]
+    stream_lines = row_lines(headings[row], 8.0)
+    now_lines = row_lines(now[row], 10.5)
+    next_lines = row_lines(next[row], 10.5)
+    later_lines = row_lines(later[row], 10.5)
+    track_height = 43.0 + 16.0 * intmax(stream_lines[0], intmax(now_lines[0], intmax(next_lines[0], later_lines[0])))
+    stream = ids[row]
+    start = track_top + track_height + 10.0
+    starts[row] = start
+    ends[row] = track_top + track_height - 14.0 - 3.0 * STEP_RISE
+    if doc.add_node(stream, headings[row], WORKSTREAM_WIDTH, track_height) \= 0 then return doc.diagnostic().message()
+    stream_path = "M 0" transformation_coord(track_height - 5.0, track_height) || " C 0.48" ,
+       transformation_coord(track_height - 5.0, track_height) "0.51" transformation_coord(track_height - 29.0, track_height) ,
+       "1" transformation_coord(track_height - 29.0, track_height)
+    paint = colours[row]
+    if doc.set_node_drawing(stream, "transformation-workstream", BLANK, stream_path, paint, paint) \= 0 then
+      return doc.diagnostic().message()
+    text_y = track_height - 42.0 - 16.0 * (stream_lines[0] - 1)
+    if transformation_text(doc, stream, stream_lines, 6.0 / WORKSTREAM_WIDTH, text_y, track_height, "heading") \= 0 then
+      return doc.diagnostic().message()
+    k = names[0] + 1
+    names[k] = stream
+    x[k] = 14.0
+    y[k] = track_top + 15.0
+
+    phase_labels[1] = now[row]
+    phase_labels[2] = next[row]
+    phase_labels[3] = later[row]
+    do phase = 1 to 3
+      phase_label = phase_labels[phase]
+      select phase
+        when 1 then phase_lines = now_lines
+        when 2 then phase_lines = next_lines
+        otherwise phase_lines = later_lines
+      end
+      phase_x = 14.0 + WORKSTREAM_WIDTH + PHASE_WIDTH * (phase - 1)
+      phase_y = track_top - STEP_RISE * (phase - 1)
+      part = lower(phase_names[phase]) || ":" || stream
+      node = "@" || part
+      shape = "transformation-milestone"
+      outline = BLANK
+      if phase_label == "" then do
+        node = "@guide-" || part
+        shape = "transformation-guide"
+      end
+      else outline = transformation_dot(9.0, track_height - 14.0, 4.5, PHASE_WIDTH, track_height)
+      entry = transformation_coord(track_height - 14.0, track_height)
+      exit_y = transformation_coord(track_height - 14.0 - STEP_RISE, track_height)
+      segment = "M 0" entry "L" transformation_coord(9.0, PHASE_WIDTH) entry ,
+        "C 0.43" entry "0.58" exit_y "1" exit_y
+      if doc.add_node(node, phase_label, PHASE_WIDTH, track_height) \= 0 then return doc.diagnostic().message()
+      if doc.set_node_drawing(node, shape, outline, segment, paint, paint) \= 0 then return doc.diagnostic().message()
+      text_y = track_height - 45.0 - 16.0 * (phase_lines[0] - 1)
+      if transformation_text(doc, node, phase_lines, 6.0 / PHASE_WIDTH, text_y, track_height, "normal") \= 0 then
+        return doc.diagnostic().message()
+      k = names[0] + 1
+      names[k] = node
+      x[k] = phase_x
+      y[k] = phase_y
+    end
+    track_top = start + 26.0
+  end
+
+  /* Bend each track into its own channel along the destination's lower edge.
+   * Inner paths turn earlier so the channels remain ordered and disjoint. */
+  today_y = track_top - 8.0
+  arrival_height = today_y - goal_height
+  departure_height = today_y - starts[1]
+  spine = "M 0.857142857 0 L 0.857142857 1"
+  arrival = ""
+  gutter = 14.0 + WORKSTREAM_WIDTH + 3.0 * PHASE_WIDTH
+  gutter_width = 608.0 - gutter
+  do row = 1 to ids[0]
+    branch_y = transformation_coord(starts[row] - starts[1], departure_height)
+    spine = spine "M 0.857142857" branch_y "L 1" branch_y
+    approach_x = 0.28 + 0.21 * (row - 1)
+    approach = transformation_coord(approach_x, 1.0)
+    raise = floatmin(73.0, ends[row] - goal_height)
+    from_y = transformation_coord(ends[row] - goal_height, arrival_height)
+    turn_y = transformation_coord(ends[row] - goal_height - raise, arrival_height)
+    elbow_y = transformation_coord(ends[row] - goal_height - raise * 0.47, arrival_height)
+    arrival = space(arrival "M 0" from_y "C" transformation_coord(approach_x * 0.48, 1.0) from_y ,
+      approach elbow_y approach turn_y "L" approach "0")
+  end
+  if doc.add_node("@departure", "", 14.0, departure_height) \= 0 then return doc.diagnostic().message()
+  if doc.set_node_drawing("@departure", "transformation-guide", BLANK, spine, GUIDE, GUIDE) \= 0 then return doc.diagnostic().message()
+  if doc.add_node("@arrival", "", gutter_width, arrival_height) \= 0 then return doc.diagnostic().message()
+  if doc.set_node_drawing("@arrival", "transformation-guide", BLANK, arrival, GUIDE, GUIDE) \= 0 then return doc.diagnostic().message()
+  if doc.add_node("@today", "Today", 96.0, 28.0) \= 0 then return doc.diagnostic().message()
+  today_dot = transformation_dot(12.0, 11.0, 5.0, 96.0, 28.0)
+  today_stem = "M 0.125 0 L 0.125" transformation_coord(11.0, 28.0)
+  if doc.set_node_drawing("@today", "transformation-today", today_dot, today_stem, GUIDE, GUIDE) \= 0 then return doc.diagnostic().message()
+  if doc.add_node_text("@today", "@heading", "Today", 27.0 / 96.0, 11.0 / 28.0, "start", "heading") \= 0 then
+    return doc.diagnostic().message()
+  k = names[0] + 1
+  names[k] = "@departure"
+  x[k] = 0.0
+  y[k] = starts[1]
+  names[k + 1] = "@arrival"
+  x[k + 1] = gutter
+  y[k + 1] = goal_height
+  names[k + 2] = "@today"
+  x[k + 2] = 0.0
+  y[k + 2] = today_y
+  return position_document(doc, "rexx-strategy-transformation", names, x, y)
+
+transformation_coord: procedure = .string
+  arg value = .float, extent = .float
+  return floatformat(value / extent, 1, 9)
+
+transformation_text: procedure = .int
+  arg doc = .diagram..document, owner = .string, lines = .string[], x = .float, y = .float, height = .float, style = .string
+  do line = 1 to lines[0]
+    if doc.add_node_text(owner, "@line-" || line, lines[line], x, y / height, "start", style) \= 0 then return 1
+    y = y + 16.0
+  end
+  return 0
+
+transformation_dot: procedure = .string
+  arg x = .float, y = .float, radius = .float, width = .float, height = .float
+  control = radius * 0.55228475
+  l = transformation_coord(x - radius, width)
+  r = transformation_coord(x + radius, width)
+  t = transformation_coord(y - radius, height)
+  b = transformation_coord(y + radius, height)
+  mx = transformation_coord(x, width)
+  my = transformation_coord(y, height)
+  xl = transformation_coord(x - control, width)
+  xr = transformation_coord(x + control, width)
+  yt = transformation_coord(y - control, height)
+  yb = transformation_coord(y + control, height)
+  return "M" l my "C" l yt xl t mx t "C" xr t r yt r my "C" r yb xr b mx b "C" xl b l yb l my "Z"

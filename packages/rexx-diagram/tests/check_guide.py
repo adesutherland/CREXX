@@ -14,7 +14,7 @@ def check(tool, scratch):
     assert "guide" in invoke("--help")
     discovery = json.loads(invoke("discover"))
     assert discovery["version"] == 1 and "edit_fields" in discovery
-    assert all(topic in discovery["commands"]["guide"] for topic in ("skill", "kinds", "review", "syntax"))
+    assert all(topic in discovery["commands"]["guide"] for topic in ("skill", "kinds", "suite", "review", "syntax"))
 
     guide = json.loads(invoke("guide", "--json"))
     entries = guide["kinds"]
@@ -25,7 +25,22 @@ def check(tool, scratch):
     assert skill == guide["skill"]["markdown"] and "name: crexx-diagram-review" in skill
     assert "crexx-diagram brief" in skill and "intended size" in skill
     assert skill in invoke("guide")
-    templates = {"swot", "five-forces", "pestle", "ansoff", "bcg", "comparison", "roadmap"}
+    assert "crexx-diagram guide suite [CASE]" in guide["commands"]
+    suite = json.loads(invoke("guide", "suite", "--json"))
+    assert suite["case"] is None and suite["markdown"] == invoke("guide", "suite")
+    assert suite["cases"] == ["current", "diligence", "investment", "rollout", "delivery", "external", "alternatives"]
+    assert "## diligence" not in suite["markdown"] and "`diligence`" in suite["markdown"]
+    assert "shared destination" in suite["markdown"]
+    assert "Combine cases" in suite["markdown"]
+    assert "relative share" in invoke("guide", "suite", "alternatives")
+    assert "Five Forces" in invoke("guide", "suite", "external")
+    diligence = json.loads(invoke("guide", "--json", "suite", "diligence"))
+    assert diligence["case"] == "diligence" and diligence["markdown"] == invoke("guide", "suite", "diligence")
+    assert diligence["markdown"].startswith("## diligence\n")
+    assert "### Cases" not in diligence["markdown"] and "## alternatives" not in diligence["markdown"]
+    assert "Referral/strategy-gaps.model" in diligence["markdown"]
+    templates = {"swot", "five-forces", "pestle", "ansoff", "bcg", "comparison", "roadmap",
+                 "matrix", "transformation", "outside-in"}
     assert discovery["c4_kinds"] == ["c4-context", "c4-container", "c4-component", "c4-code",
                                       "c4-landscape", "c4-dynamic", "c4-deployment"]
     assert discovery["chart_kinds"] == ["chart-pie", "chart-bar", "chart-line"]
@@ -73,7 +88,8 @@ def check(tool, scratch):
     for args, message in (((), "required"), (("unsupported",), "Unknown diagram kind")):
         result = subprocess.run([tool, "guide", "syntax", *args], cwd=scratch, capture_output=True, text=True, timeout=20)
         assert result.returncode and message in result.stderr and not result.stdout
-    for args in (("guide", "review", "unsupported"), ("brief", "--kind", "strategy-ansoff", "--source", source_path)):
+    for args in (("guide", "review", "unsupported"), ("guide", "suite", "unsupported"),
+                 ("brief", "--kind", "strategy-ansoff", "--source", source_path)):
         result = subprocess.run([tool, *args], cwd=scratch, capture_output=True, text=True, timeout=20)
         assert result.returncode and "error" in json.loads(result.stderr) and not result.stdout
 

@@ -80,11 +80,30 @@ evidence in each caption.
 | --- | --- |
 | [Strategic comparison](business/strategy-comparison.diagram) | Use the same row ID for three `item ID SLOT LABEL` declarations. The slots are `topic`, `current` and `proposed`. |
 | [Strategic roadmap](business/strategy-roadmap.diagram) | Give each ID one `workstream` and at least one of `now`, `next` and `later`. |
+| [Matrix](business/strategy-matrix.diagram) | Declare the columns in order, then add rows by ID. |
+| [Transformation map](business/strategy-transformation.diagram) | Give the roadmap one destination and one to four workstreams. |
+| [Outside-in assessment](business/strategy-outside-in.diagram) | Each ID needs `observation`, `hypothesis` and `test`. Add `action` when there is an option to discuss. |
 | [SWOT](business/strategy-swot.diagram) | `item ID SLOT LABEL`, with slots `strength weakness opportunity threat`. |
 | [Five Forces](business/strategy-five-forces.diagram) | `item ID SLOT LABEL`, with `rivalry` in the centre and `entrant supplier buyer substitute` around it. |
 | [PESTLE](business/strategy-pestle.diagram) | `item ID SLOT LABEL`, with slots `political economic social technological legal environmental`. |
 | [Ansoff](business/strategy-ansoff.diagram) | `option ID PRODUCT MARKET LABEL`. Use `existing` or `new` independently for each axis. |
 | [BCG growth-share](business/strategy-bcg.diagram) | `plot ID RELATIVE_SHARE GROWTH_PERCENT LABEL`, with optional `threshold GROWTH_PERCENT`. |
+
+### Choose views for a decision
+
+Run `crexx-diagram guide suite` to see the available cases. For example,
+`guide suite diligence` asks how to test an explanation.
+`guide suite rollout` asks what changes first and when to expand.
+An agent can combine cases if a second view answers a different question.
+Use the [fictional referral exercise](referral/README.md) for a worked
+example and the [model guide](referral/traceability.md) to check evidence.
+
+The development CLI supports both versions of the strategy DSL.
+Run `guide syntax strategy-matrix --version 2 --example` to print named
+source. In the Mac alpha use the named syntax below and `guide strategy`.
+The alpha includes the matrix, comparison, roadmap, transformation and
+outside-in views. The other strategy templates and Gantt are available in
+the development CLI.
 
 ### Compare current practice with a proposal
 
@@ -140,6 +159,76 @@ The title and caption limits match the comparison template.
 Read down Now for the first actions, then across one row to see what
 would follow. Check the result at 640 px. Both templates flag cells
 over four lines for review. A more precise caption can earn the space.
+
+### Compare options using your own columns
+
+```text
+diagram 2 strategy
+template matrix
+title label="How could readers collect reserved books?"
+item columns slot=option label="Option"
+item columns slot=access label="Access"
+item columns slot=cost label="Annual cost"
+item desk slot=option label="Staffed desk"
+item desk slot=access label="During opening hours"
+item locker slot=option label="Locker"
+item locker slot=access label="Even after the desk closes"
+```
+
+The reserved row ID `columns` declares two or more named slots before
+the data. Use distinct slot IDs of up to 64 characters and row IDs of up
+to 240 characters. Each pair can use 254 characters in total. Every data row
+needs the first slot and at least one more. The example omits both costs
+because they are unknown. Keep measured zeroes explicit. Compare units,
+assumptions and evidence before ranking options. Wider matrices expand to
+fit their columns. Split them if the text shrinks too far at publication
+width. In the alpha the projection preserves the column order separately
+from each row's `cells`. The inspector counts lines by slot, including zero
+for an omitted cell.
+
+### Trace workstreams to one destination
+
+Copy the editable roadmap. Change the template declaration to
+`template transformation` and give the workstreams a shared destination.
+
+```text
+item goal slot=destination label="Collect books after closing"
+```
+
+Version 1 uses `item goal destination Collect books after closing`.
+Preserve the workstream IDs and populated horizons. The transformation
+map follows the sunshine chart convention, with Today at lower left and
+the destination at upper right. Give each of up to four workstreams one
+to three milestones. A coloured path crosses blank horizons without
+drawing dots. A path joining the destination states an intended
+contribution. Use explicit relationships for prerequisites.
+
+Read the diagram at 640 px and follow each dot along its own path. The
+milestone ID is `@HORIZON:ROW`, for example `@now:collection`. The alpha
+reports the vertical distance from the last caption anchor to the dot
+centre in points. A gap under 13 points or more than four lines calls for a
+closer look. The gap describes anchors, not the ink boundary of each glyph.
+
+### Test an outside-in explanation
+
+```text
+diagram 2 strategy
+template outside-in
+title label="Why might readers miss collection?"
+item hours slot=observation label="Readers arrive after closing"
+item hours slot=hypothesis label="Desk hours may clash with work"
+item hours slot=test label="Compare work hours with desk hours"
+item hours slot=action label="Trial evening collection"
+```
+
+Give alternative explanations separate rows even when they start from
+the same observation. Each test should describe something that could
+change the decision. Leave the action blank if the remedy is unclear.
+The [strategy model](referral/strategy.model) records declared evidence
+separately. In the Mac alpha run `proof FILE strategy` for source-located
+links and gaps. Neither the proof nor the drawing establishes a cause.
+These are editorial views. They share IDs by convention and do not
+automatically synchronise changes with a model.
 
 ### Read a growth-share plot
 

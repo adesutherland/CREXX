@@ -100,6 +100,7 @@ add_custom_target(rexx_diagram_alpha
 
 add_custom_target(rexx_diagram_alpha_check
     COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_review.sh" "${_alpha_bundle}"
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_strategy_proof.sh" "${_alpha_bundle}"
     COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_forge_shop.sh" "${_alpha_bundle}"
     COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_booking_model.sh" "${_alpha_bundle}"
     COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_booking_views.sh" "${_alpha_bundle}"

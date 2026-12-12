@@ -1,0 +1,22 @@
+diagram 2 strategy
+template matrix
+title label="Which change should the referral service try first?"
+item columns slot=option label="Option"
+item columns slot=aim label="Aim"
+item columns slot=measure label="Measure"
+item columns slot=question label="Open question"
+
+item status slot=option label="Online updates"
+item status slot=aim label="Fewer calls for updates"
+item status slot=measure label="Update calls per 100 referrals"
+item status slot=question label="Which stages matter to patients?"
+
+item missing slot=option label="Check details before sending"
+item missing slot=aim label="Fewer returned referrals"
+item missing slot=measure label="Returns per 100 referrals"
+item missing slot=question label="Which fields do clinics miss?"
+
+item contact slot=option label="Online booking"
+item contact slot=aim label="Faster booking"
+item contact slot=measure label="Days from referral to booking"
+item contact slot=question label="Who needs help by phone?"

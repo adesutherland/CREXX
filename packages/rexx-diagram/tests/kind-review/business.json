@@ -117,6 +117,115 @@
     }
   },
   {
+    "selector": "strategy-matrix",
+    "purpose": "Compare how and when readers can collect a reserved book.",
+    "alternative": "strategy-comparison",
+    "why_kind": "The manager must compare access, staffing and uncertainty under common headings.",
+    "edits": [
+      {
+        "old": "Readers could collect reserved books from a locker even after the desk closes",
+        "new": "Access after hours"
+      }
+    ],
+    "selected": "original",
+    "reason": "Preserve the description of what the locker gives access to.",
+    "witness": "locker",
+    "answer": "The locker option lets readers collect reserved books even after the desk closes.",
+    "expect": {
+      "collection": "nodes",
+      "id": "locker",
+      "field": [
+        "height"
+      ],
+      "change": "decreases"
+    },
+    "purpose_choice": {
+      "selector": "strategy-matrix",
+      "why": "Compare the same criteria across options."
+    },
+    "visual_read": {
+      "selected": "original",
+      "proof_a": "original",
+      "question": "Which books could readers collect and what remains to be checked?",
+      "answer": "Readers could collect reserved books. Check secure entry and how to replace a lost code.",
+      "reason": "A states the type of access and which books. B omits both. Neither states the precise locker hours."
+    }
+  },
+  {
+    "selector": "strategy-outside-in",
+    "purpose": "Choose a useful check on the explanation for uncollected reservations.",
+    "alternative": "strategy-matrix",
+    "why_kind": "The manager needs a way to test a suspected cause before trying a remedy.",
+    "edits": [
+      {
+        "old": "Desk hours may rule out collection for people who work full time",
+        "new": "Hours may rule out collection"
+      },
+      {
+        "old": "Compare work hours and desk hours in a reader survey",
+        "new": "Survey readers"
+      }
+    ],
+    "selected": "original",
+    "reason": "The longer statement identifies the population and the two schedules to compare.",
+    "witness": "hours",
+    "answer": "Compare readers' work hours to the hours the desk is open.",
+    "expect": {
+      "collection": "nodes",
+      "id": "hours",
+      "field": [
+        "height"
+      ],
+      "change": "decreases"
+    },
+    "purpose_choice": {
+      "selector": "strategy-outside-in",
+      "why": "Keep the observation separate from the possible cause."
+    },
+    "visual_read": {
+      "selected": "original",
+      "proof_a": "original",
+      "question": "What could weaken the hours hypothesis?",
+      "answer": "Readers with missed collections may have had time to visit during desk hours.",
+      "reason": "A explains what to compare. B says only to survey readers. Travel can still affect access."
+    }
+  },
+  {
+    "selector": "strategy-transformation",
+    "purpose": "Trace how a library locker trial could enable collection after closing.",
+    "alternative": "strategy-roadmap",
+    "why_kind": "A shared destination connects the preparation, trial and expansion.",
+    "edits": [
+      {
+        "old": "Check that readers can reach the locker entrance after the desk closes",
+        "new": "Check access"
+      }
+    ],
+    "selected": "original",
+    "reason": "Retain the longer caption so staff know to check physical access after closing.",
+    "witness": "@now:collection",
+    "answer": "Check whether readers can reach the locker entrance and test the text code before the trial.",
+    "expect": {
+      "collection": "nodes",
+      "id": "@now:collection",
+      "field": [
+        "height"
+      ],
+      "change": "decreases"
+    },
+    "purpose_choice": {
+      "selector": "strategy-transformation",
+      "why": "The reader needs to see how the three paths contribute to one result."
+    },
+    "visual_read": {
+      "selected": "original",
+      "proof_a": "original",
+      "question": "What needs checking and which phases are blank?",
+      "answer": "Verify access after closing and test the code. Text alerts has no Later item. Lost codes has no Now item.",
+      "reason": "A identifies the readers, physical entrance and time. B leaves all three unclear."
+    }
+  },
+  {
     "selector": "strategy-roadmap",
     "purpose": "Show a library manager what to check before the first locker trial and which work follows.",
     "alternative": "gantt",

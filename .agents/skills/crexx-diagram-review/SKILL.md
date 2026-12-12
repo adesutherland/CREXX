@@ -5,6 +5,8 @@ description: Choose a cREXX diagram for a reader’s purpose, inspect the render
 
 Start with the decision the reader needs to make. Recover the audience, purpose and any requested notation from the commission or source. For an open choice run `crexx-diagram brief --purpose "…"` or `crexx-diagram guide kinds`. Compare plausible views by asking which marks will carry the answer. Ask the user only when the available evidence leaves a consequential choice unresolved.
 
+For a strategy decision, run `crexx-diagram guide suite` and then `crexx-diagram guide suite CASE` for the closest case. Use its questions to choose the smallest set of supported views and proofs. Explain which decision each choice serves, which source facts and IDs it preserves and why other candidates can be omitted.
+
 For an existing source run `crexx-diagram brief --source FILE`. Follow its `review_command`. For a new drawing, use `crexx-diagram guide review KIND` for the selected view’s composition, polish and preservation rules, and `crexx-diagram guide syntax KIND` for the language and a runnable example. Check the source with `crexx-diagram check FILE`, then render with `crexx-diagram draw FILE OUT`. The output includes the editable source, brief, reading profile, SVG and matching geometry.
 
 For a v2 shared-model view, run `crexx-diagram model FILE --projection` to see

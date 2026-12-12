@@ -19,6 +19,16 @@ clarification if the declarations leave two materially different readings.
 | What is unreachable or can get stuck? | `reachability` | For each node, check whether at least one supplied entry can reach it and whether it can reach at least one supplied goal. A reachable node with no route to any goal is stranded. Use `--node-type` to narrow the report. |
 | Must every route pass a checkpoint? | `dominance` | Supply all relevant entry IDs and a target. Every path from those entries to the target must visit the gate. A bypass returns a path that avoids it. An unreachable target leaves the question open. |
 | Which items have declared evidence? | `coverage` | Set `--source-type` to the population under review and `--target-type` to the evidence type. If the model points from evidence to subject, use `--direction reverse`. Only direct links count. |
+| Which assumptions underpin a proposed outcome? | `strategy` | Use the six directed relationships described in the Referral starter. Follow the outcome to its intervention, the hypothesis it addresses and the evidence on both sides. |
+
+For a strategic decision, first run `guide suite diligence` or
+`guide suite investment` in the alpha. From Referral, compare
+`../bin/crexx-diagram proof strategy-gaps.model strategy` and
+`../bin/crexx-diagram proof strategy.model strategy`. This question uses
+the fixed role names in `Referral/traceability.md` without additional flags.
+Explain what the links claim and which observations might change the
+decision. A structurally complete argument can still be wrong. Use the
+general graph questions for other vocabularies.
 
 For example, from the Booking starter:
 

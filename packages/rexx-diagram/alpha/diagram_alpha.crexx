@@ -121,7 +121,8 @@ strategy_view: procedure = .int
       when "template" then do
         if template \== "" then return failure(at, "duplicate template")
         template = row.id()
-        if template \== "comparison" & template \== "roadmap" then return failure(at, "expected template comparison or roadmap")
+        if wordpos(template, "comparison roadmap matrix outside-in transformation") = 0 then
+          return failure(at, "expected template comparison, roadmap, matrix, outside-in or transformation")
       end
       when "title" then do
         if title \== "" then return failure(at, "duplicate title")
@@ -132,7 +133,7 @@ strategy_view: procedure = .int
       otherwise return failure(at, "expected a title, template or item declaration")
     end
   end
-  if template == "" then return failure(source, "expected template comparison or roadmap")
+  if template == "" then return failure(source, "expected a strategy template. Run guide strategy")
   entries = .diagram_strategy..strategy_rows(template)
   do i = 1 to parsed.count()
     item = parsed.row(i)
@@ -342,8 +343,59 @@ inspect_drawing: procedure = .int
     report = report || ',"comparison_rows":' || strategy_report(data, nodes, "comparison", "topic current proposed")
   if algorithm == "rexx-strategy-roadmap" then
     report = report || ',"roadmap_rows":' || strategy_report(data, nodes, "roadmap", "workstream now next later")
+  if algorithm == "rexx-strategy-matrix" then
+    report = report || ',"matrix_rows":' || strategy_report(data, nodes, "matrix", matrix_columns(data, nodes))
+  if algorithm == "rexx-strategy-outside-in" then
+    report = report || ',"outside_in_rows":' || strategy_report(data, nodes, "outside-in", "observation hypothesis test action")
+  if algorithm == "rexx-strategy-transformation" then
+    report = report || ',"milestones":' || milestone_report(data, nodes)
   say report || '}'
   return 0
+
+/* Read the first run of each wrapped heading. IDs may contain hyphens,
+ * including a numeric ending, so remove only the final line suffix. */
+matrix_columns: procedure = .string
+  arg data = .rxjson..jsondocument, nodes = .int[]
+  node = find_mark(data, nodes, "@columns")
+  runs = .int[]
+  count = data.children(data.member(node, "texts"), runs)
+  columns = ""
+  do i = 1 to count
+    id = member_value(data, runs[i], "id")
+    if right(id, 2) == "-1" then columns = strip(columns left(id, length(id)-2))
+  end
+  return columns
+
+/* The marker path starts at the leftmost point of the circle. Measure
+ * its centreline relative to the lowest text anchor, in document points.
+ * Blank horizons are guides and must never become planned milestones. */
+milestone_report: procedure = .string
+  arg data = .rxjson..jsondocument, nodes = .int[]
+  result = .string[]
+  runs = .int[]
+  dot = .float
+  anchor = .float
+  h = .float
+  do i = 1 to nodes[0]
+    node = nodes[i]
+    if member_value(data, node, "shape") \== "transformation-milestone" then iterate
+    count = data.children(data.member(node, "texts"), runs)
+    entry = '{"id":' || jsonquote(member_value(data, node, "id")) || ',"lines":' || count
+    outline = data.member(data.member(node, "drawing"), "outline")
+    marker = data.element(outline, 1)
+    if count > 0 then do
+      last = data.member(runs[count], "anchor")
+      if data.node_float(data.element(marker, 3), dot) = 0 & data.node_float(data.element(last, 2), anchor) = 0 & ,
+        data.node_float(data.member(node, "height"), h) = 0 then do
+        gap = (dot-anchor)*h
+        entry = entry || ',"anchor_to_dot_pt":' || gap
+        if gap < 13.0 then entry = entry || ',"clearance_hint":"Check for a caption touching a milestone."'
+      end
+    end
+    if count > 4 then entry = entry || ',"suggestion":"Shorten this milestone or use the roadmap table."'
+    result[result[0]+1] = entry || '}'
+  end
+  return jsonarray(result)
 
 /* Count visible lines, including continuations of an unbroken word. Use
  * the IDs and measurements in the rendered drawing, never a second layout. */
@@ -355,13 +407,21 @@ strategy_report: procedure = .string
     node = nodes[i]
     if member_value(data, node, "shape") \== template || "-row" then iterate
     count = data.children(data.member(node, "texts"), runs)
-    entry = '{"id":' || jsonquote(member_value(data, node, "id")) || ',' || jsonquote(word(slots, 1)) || ':' || jsonquote(member_value(data, node, "label"))
+    entry = '{"id":' || jsonquote(member_value(data, node, "id"))
+    first = 1
+    if template == "comparison" | template == "roadmap" then do
+      entry = entry || ',' || jsonquote(word(slots, 1)) || ':' || jsonquote(member_value(data, node, "label"))
+      first = 2
+    end
     tallest = 0
-    do k = 2 to words(slots)
+    do k = first to words(slots)
       part = word(slots, k)
       lines = 0
       do j = 1 to count
-        if left(member_value(data, runs[j], "id"), length(part)+1) == part || "-" then lines = lines + 1
+        run = member_value(data, runs[j], "id")
+        if left(run, length(part)+1) == part || "-" then do
+          if verify(substr(run, length(part)+2), "0123456789") = 0 then lines = lines + 1
+        end
       end
       entry = entry || ',' || jsonquote(part || "_lines") || ':' || lines
       tallest = intmax(tallest, lines)

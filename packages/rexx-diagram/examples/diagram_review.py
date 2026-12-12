@@ -15,6 +15,15 @@ SWIMLANE = View("Swimlane activity", "Behavior", "Follow the work and see who ow
                 "Does the reader need to know when responsibility changes?",
                 ("Who owns the action?", "Where does work change hands?", "What outcome follows each guard?"))
 TEMPLATES = {
+    "matrix": View("Strategy matrix", "Strategy", "Compare options or summarise decisions under named columns.",
+                   "Which facts should the reader compare under the same criteria?",
+                   ("What is the decision?", "Which criteria distinguish the options?", "What information is missing?")),
+    "transformation": View("Transformation map", "Strategy", "Follow workstreams towards one stated outcome.",
+                           "Do readers need to see how several paths lead to a common destination?",
+                           ("What would change for the reader?", "Which milestones lead there?", "Which phases have no milestone?")),
+    "outside-in": View("Outside-in assessment", "Strategy", "Distinguish external observations from possible causes and tests.",
+                       "What could explain the observed problem and what would discriminate between explanations?",
+                       ("What was observed?", "Which evidence would challenge the explanation?", "What action could a team try?")),
     "roadmap": View("Strategic roadmap", "Strategy", "Show the order of proposed work across workstreams without dates.",
                    "Does the reader need to see what comes first without agreeing a schedule?",
                    ("What can start now?", "Which workstreams start later?", "Where is no activity listed?")),

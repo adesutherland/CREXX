@@ -1,11 +1,19 @@
 ---
 name: crexx-diagram-alpha
-description: Draw and inspect cREXX diagrams in the Apple Silicon starters. Use for strategic comparisons, roadmaps, referrals, checkout, screen flows, wireframes, requirements, connector review or PNG export.
+description: Select strategy views and proofs, draw and inspect cREXX diagrams in the Apple Silicon starters, and export them offline.
 ---
 
 Work in the starter project. Its sibling `../bin/crexx-diagram` is the
 installed tool. Use the bundled command even when another copy is on PATH.
 Run its help to discover the commands supported by this build.
+
+For a strategy decision run `../bin/crexx-diagram guide suite`, then
+`../bin/crexx-diagram guide suite CASE` for the closest case. Use its
+questions and the fictional Referral examples to choose the smallest
+suite supported by this build. Say which source facts and IDs the views
+must preserve, which alternatives add little to the decision and which
+missing facts could change it. Use `guide strategy` for template names and
+`proof FILE strategy` to inspect the authored links and gaps in a full model.
 
 Read `../bin/crexx-diagram guide KIND` using the kind in the diagram header.
 Apply its wording check to every title, caption and label. Use `guide labels`
