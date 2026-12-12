@@ -1,6 +1,6 @@
 /** Validate the common v1 grammar and project accepted declarations for Rexx. */
 options levelb
-namespace diagram_syntax expose validate parse_file read_records source_records declarations
+namespace diagram_syntax expose validate parse_file parse_records read_records source_records declarations
 import diagram_grammar
 import lllanguage
 import lllimits
@@ -19,10 +19,19 @@ validate: procedure = .string
   unused = parse_records(records, path, 0, error)
   return error
 
+/** @param records physical UTF-8 records without line endings
+ * @param path source path used in diagnostics
+ * @param project 1 returns the declarations, 0 validates grammar only
+ * @param error receives the first diagnostic, or an empty string on success
+ * @return projected declarations, when requested and valid */
 parse_records: procedure = .declarations
   arg records = .string[], path = .string, project = .int, expose error = .string
   failure = .declarations
   error = ""
+  if records[0] > 1024 then do
+    error = path || ":1025:1: diagram source exceeds 1024 lines"
+    return failure
+  end
   source = ""x as .binary
   newline = "0a"x as .binary
   do line = 1 to records[0]
@@ -124,10 +133,6 @@ parse_file: procedure = .declarations
     records = read_records(path, line_number)
   on signal notready, unicode_error as problem
     error = path || ":" || line_number || ": " || problem.message()
-    return failure
-  end
-  if records[0] > 1024 then do
-    error = path || ":1025:1: diagram source exceeds 1024 lines"
     return failure
   end
   return parse_records(records, path, 1, error)

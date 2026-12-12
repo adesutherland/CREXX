@@ -12,6 +12,14 @@ from tempfile import TemporaryDirectory
 from diagram_edits import read_json, runtime_path, stage_output, write_json
 
 
+DESIGN_VIEWS = {"screen-flow", "wireframe", "requirement-trace", "coverage-matrix",
+                "entity-relationship", "data-lineage"}
+PROOF_COMMANDS = {
+    "proof": "Ask a graph question about a complete model. Run proof --help for options.",
+    "proof-compare": "Compare complete-model answers across two revisions.",
+}
+
+
 class ModelError(ValueError):
     def __init__(self, diagnostics):
         self.diagnostics = diagnostics
@@ -45,6 +53,24 @@ def model_response(source, *arguments):
     if run.returncode:
         raise ValueError(run.stderr.strip() or f"Shared-model reader exited with status {run.returncode}")
     return response
+
+
+def portable_command(*arguments):
+    vm = runtime_path(None, "DIAGRAM_RXVM")
+    image = runtime_path(None, "DIAGRAM_UML_IMAGE_DIR") / "diagram_alpha-linked.rxbin"
+    if not image.is_file():
+        raise ValueError(f"Missing {image.name}; build rexx_diagram_tools in the configured component")
+    return [vm, image, "-a", *arguments]
+
+
+def run_portable(action, source, *arguments):
+    try:
+        result = subprocess.run(portable_command(action, source, *arguments),
+                                capture_output=True, encoding="utf-8", timeout=45)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(f"{action} timed out while reading {source}") from error
+    if result.returncode:
+        raise ValueError((result.stdout + result.stderr).strip() or f"{action} failed with status {result.returncode}")
 
 
 def projection(source):
@@ -138,6 +164,8 @@ def check(source):
         model = projection(source)
         if model["kind"] == "graph":
             validate(model)
+        elif model["kind"] in DESIGN_VIEWS:
+            run_portable("check", source)
         elif model["kind"] != "model":
             return {"source": str(source), "syntax": "valid", "version": 2, "scope": "model-projection"}
     return {"source": str(source), "syntax": "valid", "version": 2}
@@ -198,28 +226,50 @@ def draw(source, output, *, purpose=None, audience=None, view=None, mode="reflow
                 raise ValueError("Choose the shared view by its diagram file")
             model = projection(source)
             authored = model
-            result = diagram_placement.draw(model, dest, mode=mode, placed=placed)
             references = model["dependencies"]
-            geometry = read_json(dest / "diagram.json")
-            context = shared_brief(source, model, purpose=purpose, audience=audience, geometry=geometry)
-            write_json(dest / "brief.json", context)
-            profile = read_json(runtime_path(None, "DIAGRAM_UML_IMAGE_DIR") / "profiles/reading-graph.json")
-            profile.update(id="shared-graph", notation="graph",
-                           task=" ".join(filter(None, [context["purpose"], *context["reading_questions"]])))
-            write_json(dest / "reading-profile.json", profile)
-            result.update(kind=model["kind"], brief=str(dest / "brief.json"),
-                          profile=str(dest / "reading-profile.json"))
+            if model["kind"] in DESIGN_VIEWS:
+                if mode != "reflow" or placed:
+                    raise ValueError("Placed-graph edits require a shared-model graph view")
+                result = draw_design_view(source, model, dest, purpose, audience)
+            else:
+                result = diagram_placement.draw(model, dest, mode=mode, placed=placed)
+                geometry = read_json(dest / "diagram.json")
+                context = shared_brief(source, model, purpose=purpose, audience=audience, geometry=geometry)
+                write_json(dest / "brief.json", context)
+                profile = read_json(runtime_path(None, "DIAGRAM_UML_IMAGE_DIR") / "profiles/reading-graph.json")
+                profile.update(id="shared-graph", notation="graph",
+                               task=" ".join(filter(None, [context["purpose"], *context["reading_questions"]])))
+                write_json(dest / "reading-profile.json", profile)
+                result.update(kind=model["kind"], brief=str(dest / "brief.json"),
+                              profile=str(dest / "reading-profile.json"))
         bundled = copy_inputs(source, references, dest / "inputs")
         result["source"] = str(bundled)
         if diagram_placement.source_revision(authored) != result["source_revision"]:
             raise ValueError("The view or model changed during rendering. Render again.")
-        for key in ("source", "svg", "geometry", "brief", "profile", "placed"):
+        for key in ("source", "svg", "geometry", "projection", "brief", "profile", "placed"):
             if key in result:
                 result[key] = str(output / Path(result[key]).relative_to(dest))
     return result
 
 
+def draw_design_view(source, model, dest, purpose, audience):
+    run_portable("draw", source, dest / "diagram")
+    projected = dest / "diagram.projection.json"
+    revision = model["source_revision"]
+    if read_json(projected) != {key: value for key, value in model.items() if key != "source_revision"}:
+        raise ValueError("The view or model changed during rendering. Render again.")
+    metadata = model["metadata"]
+    brief = dest / "brief.json"
+    write_json(brief, {"kind": model["kind"], "purpose": purpose or metadata.get("purpose"),
+                       "audience": audience or metadata.get("audience"),
+                       "reading_questions": [metadata["question"]] if metadata.get("question") else []})
+    return {"kind": model["kind"], "svg": str(dest / "diagram.svg"), "geometry": str(dest / "diagram.json"),
+            "projection": str(projected), "brief": str(brief), "source_revision": revision}
+
+
 def bind(commands):
+    for command, description in PROOF_COMMANDS.items():
+        commands.add_parser(command, description=description, help=description)
     facts = commands.add_parser("model", help="Read typed facts and source identities from a v2 view or model.")
     facts.add_argument("source", type=Path)
     facts.add_argument("--projection", action="store_true", help="Show the selected view and its local overrides")

@@ -49,6 +49,62 @@ for tracing and documentation appearance in both blind comparisons.
 
 ## Roadmap for the diagram palette and shared models
 
+### STEP15 · External Apple Silicon alpha
+
+Nick should be able to open a writable project in Codex, ask a question
+about supplied material, challenge the model and compare readable drawings
+without a checkout, developer tools, Python, a hosted broker or another
+LLM. Use the linked RXForge application and the existing Level L reader,
+Rexx projection and native provider. Keep installed guidance tied to actual
+capabilities. Reuse the development command as an oracle where it overlaps.
+The first handoff targets Monday 14 December 2026. Protect the rehearsal
+and signed installation by limiting new notation work first.
+
+| Step | Status | Observable acceptance |
+|---|---|---|
+| 15.1 · AC52 | Done locally | Report build, capabilities and resource health. Check supported and unsupported inputs, relocated paths and the starter matrix through the applicable commands. Resolve Booking dispatch. |
+| 15.2 · AC53 | Done locally | Resolve personal, project and explicit settings predictably. Explain origins, handle missing and invalid settings and keep local prose separate from executable instructions. |
+| 15.3 · AC54 | Done locally | Select named themes, fonts, semantic colours and connector defaults. Check actual output, fallback, readability, explicit styles and reproducibility. |
+| 15.4 · AC55 | Done locally | Compare full-model questions across revisions, locate evidence in views and expose a hidden bypass. Preserve source IDs, assumptions, summary membership and missing evidence. |
+| 15.5 · AC56 | Done locally | Inspect at delivery width. Distinguish a caption on a competing branch from the revised Shop route. Keep actionable geometry, visibility and polish guidance. |
+| 15.6 · AC57 | Done locally | Discover a portable skill and apply evidence extraction, challenge, selection, composition, polish, independent reading where available and explicit self-review otherwise. |
+| 15.7 · AC58 | Done locally | Expose working notation families with matching examples and checks. Prioritise swimlane, sequence, state machine, C4 and strategy. Reject unsupported cases explicitly. |
+| 15.8 · AC59 | Done locally | Extend to service blueprint, decision tables, entity relationships and lineage as time allows. For each delivered type require semantics, a valid source, a counterexample and a reading check. |
+| 15.9 · AC60 | Done locally | Provide a five-minute start and a fictional healthcare case with source evidence, model, multiple views, a challenge and same-width iterations. |
+| 15.10 · AC61 | Done locally | Rehearse in a fresh agent context using unfamiliar material, test the primary and competing readings and repair misleading results before freeze. |
+| 15.11 · AC62 | Open | Meet AC46 on the exact signed, notarised and stapled package. Verify launcher and skill discovery, dependencies, minimum OS, clean installation, preserved user work, upgrade and removal. |
+
+AC52 anchors the command contract for the later steps. AC53 precedes
+AC54. AC55 and AC56 feed AC57. Rehearse the supported palette and examples
+before signing. Miro MCP feasibility is independent of delivery. Publication,
+external distribution and RXVM memory qualification are separate decisions.
+
+**Using the external alpha.** Follow the [five-minute start](examples/alpha-quickstart.md).
+Open a writable project created with `init`. Each project includes the diagram
+and proof skills. Read the [workflow](examples/alpha-starter/workflow.md),
+[preferences](examples/alpha-starter/settings.md), [model comparison](examples/alpha-evidence.md)
+and [delivery-width checks](examples/alpha-assess.md). The [Clinic exercise](examples/clinic/README.md)
+shows what a reader can miss when a view hides a proposed change. Compare
+the evidence behind the overview with the exception view before drawing a conclusion.
+
+**Scope.** The [installed manifest](alpha/capabilities.json) identifies
+supported views, templates, style controls and exports. The [standalone
+palette](examples/alpha-palette/README.md) uses the same Rexx notation
+renderers as the development tools. Standalone notation records the author's
+claims. Only a shared model supplies graph evidence. The installed command
+produces SVG, geometry, projection data and PNG. Keep the richer inspector,
+ArchiMate, object diagrams, embedded charts, additional export formats and
+board experiments in the development checkout. A second reader is optional.
+Codex project discovery and the optional personal skill have separate checks.
+The Antigravity copy command tests file placement only.
+
+**Handoff.** The first package targets Apple Silicon with macOS 26.0 or
+later, as required by the bundled native dependencies. Check all Mach-O
+deployment targets at packaging time. Use the [packaging procedure](examples/forge-alpha.md)
+for a local smoke test on the expanded signed product. Adrian will run the
+independent installation in Codex on another Mac. AC46 and AC62 stay open
+until notarisation, stapling and the external installation checks pass.
+
 ### STEP14 · Choose a strategy suite for a decision
 
 An agent should decide which questions matter to the reader, choose the
@@ -156,10 +212,10 @@ The [Booking guide](examples/booking/README.md) covers the four diagram
 types and their shared vocabulary. The [graph proof guide](examples/graph-proofs/README.md)
 explains the queries, evidence and examples in both domains.
 
-**Using the forged Shop tool.** Open the bundled `Shop` folder in Codex
+**Using the forged Shop tool.** Open a `Shop` project in Codex
 and ask it to draw Checkout, trace an order to Kafka and inspect the price
 branch. The [starter skill](examples/alpha-starter/.agents/skills/crexx-diagram-alpha/SKILL.md)
-uses the sibling `bin/crexx-diagram` command. The forged Rexx program
+uses the installed command or the sibling `bin/crexx-diagram` in a portable bundle. The forged Rexx program
 reads the editable Level L shared graph, resolves model imports, calls the
 statically linked RXPA provider and measures the resulting geometry. SVG
 and geometry come from the same layout. PNG export uses the included native
@@ -171,7 +227,8 @@ bends on an orthogonal routing skeleton, shared ports and clearance to
 unrelated node boxes. An edge's optional `dogleg` object suggests comparing
 port centres and reports the axis, offset, style and one trial centre in points.
 It looks for at least 2 pt of offset and 2 pt of clearance to other node
-boxes. Use the rendering to check nearby edges and caption associations.
+boxes. Use `assess DRAWING --width 640` for competing branch captions and
+shared departures. Check unmeasured curves and confirm the reading in the PNG.
 The full development inspector also measures rendered ink, proximity between
 connectors, typography and palette. That inspector, the multi-format command,
 and much of the gallery and regression harness still use Python. Configure
@@ -1472,6 +1529,11 @@ same registry and document methods.
 - `document.set_theme(canvas,frame_fill,frame_stroke,connector,text)` applies
   diagram paint on the next render. Captured positions and published snapshots
   remain valid. The ordinary document starts with its original appearance.
+- `document.set_typeface(family)` chooses Helvetica, Times or Menlo with
+  a generic SVG fallback. Pass `system` to restore default text. Other
+  family names produce a provider diagnostic. Theme changes preserve the
+  typeface. The drawing geometry records an explicit family. Changing fonts
+  leaves measured box dimensions alone, so review long labels at delivery size.
 
 ### UML objects and sequences (STEP05.1–STEP05.2)
 

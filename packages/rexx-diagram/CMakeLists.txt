@@ -223,6 +223,12 @@ if(REXX_DIAGRAM_PYTHON_TOOLS AND Python3_Interpreter_FOUND AND (_diagram_core_ta
     add_custom_target(rexx_diagram_tools
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=tools -P "${_diagram_driver}"
         DEPENDS ${_diagram_consumer_dependencies} VERBATIM)
+    if(APPLE)
+        add_custom_target(rexx_diagram_booking_dev
+            COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_booking_development.sh"
+                "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram" "${CMAKE_CURRENT_SOURCE_DIR}/examples/booking"
+            DEPENDS rexx_diagram_tools VERBATIM)
+    endif()
     if(REXX_DIAGRAM_DSLSH_MODULE_DIR)
         include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DiagramHighlight.cmake")
     endif()

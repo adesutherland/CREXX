@@ -1,0 +1,284 @@
+/** Draw standalone notation with the same Rexx renderers as the development CLI. */
+options levelb
+namespace diagram_palette expose render guide
+import diagram
+import diagram_strategy
+import diagram_syntax
+import diagram_text
+import diagram_sequence
+import diagram_uml_behavior
+import diagram_uml_structure
+import diagram_c4
+import diagram_chart
+import diagram_org
+import diagram_gantt
+import diagram_v2_grammar
+import diagram_v2_conversion
+import diagram_v2_syntax
+import llcore
+import rxfnsb
+import rxjson
+
+/** @param source editable v1 or v2 source path
+ * @param output_stem output prefix, or empty for validation
+ * @return -1 for shared CLI dispatch, 75 for the launcher's interpreter retry, otherwise command status */
+render: procedure = .int
+  arg source = .string, output_stem = .string
+  line = 1
+  starts = .int[]
+  bytes = .binary
+  records = .string[]
+  do
+    bytes = readbinary(source)
+    records = diagram_syntax..source_records(bytes, line, starts)
+  on signal notready, unicode_error as problem
+    say source || ":" || line || ":1: " || problem.message()
+    return 1
+  end
+  header = ""
+  header_line = .int
+  do header_line = 1 to records[0]
+    first = word(records[header_line], 1)
+    if first == "" | left(first, 2) == "//" then iterate
+    header = records[header_line]
+    leave
+  end
+
+  family = word(header, 1)
+  version = word(header, 2)
+  kind = word(header, 3)
+  if family == "sequence" & version == "1" then kind = "sequence"
+  else if family \== "diagram" & family \== "uml" then return -1
+  if kind == "" then return -1
+  if \supported(kind) then do
+    if version \== "1" then return -1
+    say source || ":" || header_line || ":1: unsupported alpha notation " || kind
+    return 1
+  end
+  if version \== "1" & version \== "2" then return -1
+
+  positional = records
+  spans = .string[]
+  if version == "2" then do
+    tokens = .llcore..stream
+    parsed = diagram_v2_syntax..parse_v2_buffer(source, bytes, diagram_v2_grammar..language(), tokens, starts)
+    if parsed.diagnostic_count() > 0 then do
+      say parsed.diagnostic(1).display()
+      return 1
+    end
+    if parsed.route() \== "notation" then do
+      say source || ":" || header_line || ":1: " || kind || " requires standalone notation in the alpha"
+      return 1
+    end
+    if kind == "strategy" & row_strategy(parsed) then return -1
+    lowering_problem = .diagram_v2_syntax..source_diagnostic
+    lowered = diagram_v2_conversion..lower_with_spans(parsed, lowering_problem, spans)
+    if lowering_problem.code() \== "" then do
+      say lowering_problem.display()
+      return 1
+    end
+    lowered_line = 1
+    positional = diagram_syntax..source_records(lowered as .binary, lowered_line, starts)
+  end
+
+  message = ""
+  retry_interpreted = 0
+  document = draw(kind, source, positional, message, retry_interpreted)
+  if retry_interpreted then return 75
+  if message \== "" then do
+    say source_message(source, message, spans)
+    return 1
+  end
+  result = document.last_result()
+  call document.close()
+  if output_stem == "" then do
+    say "Valid" kind
+    return 0
+  end
+  if save(output_stem || ".svg", result.svg()) \= 0 then return 1
+  if save(output_stem || ".json", result.geometry()) \= 0 then return 1
+  return save(output_stem || ".projection.json", projection(kind, source, header_line, records))
+
+supported: procedure = .boolean
+  arg kind = .string
+  return kind == "sequence" | kind == "strategy" | kind == "org-chart" | kind == "gantt" | kind == "chart" | ,
+    behavior(kind) | structure(kind) | c4(kind)
+
+behavior: procedure = .boolean
+  arg kind = .string
+  return kind == "activity" | kind == "state-machine" | kind == "use-case" | kind == "communication" | ,
+    kind == "interaction-overview" | kind == "timing"
+
+structure: procedure = .boolean
+  arg kind = .string
+  return kind == "class" | kind == "component" | kind == "composite-structure" | kind == "deployment" | ,
+    kind == "package" | kind == "profile"
+
+/* Preserve the row-based v2 templates' published structured projection. */
+row_strategy: procedure = .boolean
+  arg parsed = .diagram_v2_syntax..source_document
+  do i = 1 to parsed.count()
+    row = parsed.row(i)
+    if row.keyword() \== "template" then iterate
+    template = row.id()
+    return template == "comparison" | template == "roadmap" | template == "matrix" | template == "outside-in" | ,
+      template == "decision-table" | template == "service-blueprint"
+  end
+  return 0
+
+c4: procedure = .boolean
+  arg kind = .string
+  return kind == "c4-context" | kind == "c4-container" | kind == "c4-component" | kind == "c4-code" | ,
+    kind == "c4-landscape" | kind == "c4-dynamic" | kind == "c4-deployment"
+
+draw: procedure = .diagram..document
+  arg kind = .string, source = .string, records = .string[], expose message = .string, expose retry_interpreted = .int
+  failure = .diagram..document
+  if kind == "sequence" | structure(kind) then do
+    adapted = diagram_text..adapt_v1_records(records, source, message)
+    if message \== "" then return failure
+    if kind == "sequence" then return diagram_sequence..draw_sequence(adapted, source, message)
+    return diagram_uml_structure..draw_structure(adapted, source, message)
+  end
+  data = diagram_syntax..parse_records(records, source, 1, message)
+  if message \== "" then return failure
+  if c4(kind) then return diagram_c4..draw_c4(data, source, message)
+  if behavior(kind) then return diagram_uml_behavior..draw_uml_behavior(data, source, message)
+  if kind == "chart" then do
+    /* The installed launcher can safely retry pie in the interpreter before
+     * this path has constructed a document or written any output. */
+    if data.field(2, 3) == "pie" & rxfnsb..getenv("CREXX_DIAGRAM_FORGED") == "1" & ,
+       rxfnsb..getenv("CREXX_RXVM_JIT") \== "0" then do
+      retry_interpreted = 1
+      return failure
+    end
+    return diagram_chart..draw_chart(data, source, message)
+  end
+
+  document = .diagram..document()
+  do
+    select kind
+      when "org-chart" then message = diagram_org..build(data, document)
+      when "gantt" then message = diagram_gantt..build(data, document)
+      otherwise message = diagram_strategy..build(data, document)
+    end
+  on signal as problem
+    call document.close()
+    call signalrelay problem
+    return failure
+  end
+  if message == "" then return document
+  message = source || ":" || message
+  call document.close()
+  return failure
+
+/* The positional compiler and renderers report lowered line/column locations.
+ * Lowering retains original record and field spans, including separate pins. */
+source_message: procedure = .string
+  arg source = .string, message = .string, spans = .string[]
+  if spans[0] = 0 then return message
+  prefix = source || ":"
+  if left(message, length(prefix)) \== prefix then return message
+  tail = substr(message, length(prefix) + 1)
+  boundary = pos(":", tail)
+  if boundary < 2 then return message
+  line_text = left(tail, boundary - 1)
+  if verify(line_text, "0123456789") \= 0 then return message
+  line = line_text as .int
+  if line < 1 | line > spans[0] then return message
+  span = .rxjson..jsondocument(spans[line])
+  root = span.root()
+  original_line = span.member(root, "line")
+  if original_line = 0 then return message
+  line_text = span.node_get(original_line)
+  tail = substr(tail, boundary + 1)
+  boundary = pos(":", tail)
+  if boundary < 2 then return prefix || line_text || ":" || tail
+  column_text = left(tail, boundary - 1)
+  if verify(column_text, "0123456789") \= 0 then return prefix || line_text || ":" || tail
+  column = column_text as .int
+  fields = .int[]
+  call span.children(span.member(root, "fields"), fields)
+  do i = 1 to fields[0]
+    field = fields[i]
+    start_column = span.node_get(span.member(field, "column")) as .int
+    end_column = span.node_get(span.member(field, "end_column")) as .int
+    if column < start_column | column >= end_column then iterate
+    origin = span.member(field, "origin")
+    line_text = span.node_get(span.member(origin, "line"))
+    column_text = span.node_get(span.member(origin, "column"))
+    return prefix || line_text || ":" || column_text || substr(tail, boundary)
+  end
+  return prefix || line_text || ":1" || substr(tail, boundary)
+
+/* A standalone drawing's manifest points to the original authored records. */
+projection: procedure = .string
+  arg kind = .string, source = .string, header_line = .int, records = .string[]
+  declarations = .string[]
+  do line = header_line + 1 to records[0]
+    first = word(records[line], 1)
+    if first == "" | left(first, 2) == "//" then iterate
+    declarations[declarations[0] + 1] = '{"line":' || line || ',"text":' || jsonquote(records[line]) || '}'
+  end
+  return '{"kind":' || jsonquote(kind) || ',"route":"notation","source":' || jsonquote(source) || ,
+    ',"header_line":' || header_line || ',"declarations":' || jsonarray(declarations) || '}'
+
+save: procedure = .int
+  arg path = .string, content = .string
+  bytes = content as .binary
+  if writebinary(path, bytes) = binlength(bytes) then return 0
+  say path || ": could not write drawing output"
+  return 1
+
+/** @return -1 for topics that belong to the shared CLI guide */
+guide: procedure = .int
+  arg topic = .string
+  select
+    when topic == "palette" then do
+      say "Standalone notation in the Palette starter"
+      say "Sequence, activity (including swimlanes), state-machine, C4 and strategy."
+      say "Run guide sequence, guide swimlane, guide state-machine, guide c4 or guide strategy."
+      say "For further examples run guide uml, guide chart, guide org-chart or guide gantt."
+      say "The Palette README gives a source file and reading question for each family."
+    end
+    when topic == "sequence" then do
+      say "Sequence. Read messages in source order, using lifelines and call/reply arrows."
+      say "Use sequence 1, diagram 1 sequence or diagram 2 sequence. Start with Palette/cache-miss.diagram."
+    end
+    when topic == "activity" | topic == "swimlane" then do
+      say "Activity and swimlanes. Place each action in the lane responsible for it. Read guards on branches."
+      say "Use diagram 1 activity or diagram 2 activity. Start with Palette/checkout-lanes.diagram."
+    end
+    when topic == "state-machine" then do
+      say "State machine. Follow the trigger, guard and effect on each transition between named states."
+      say "Use diagram 1 state-machine or diagram 2 state-machine. Start with Palette/copy-states.diagram."
+    end
+    when topic == "c4" | c4(topic) then do
+      say "C4. Use diagram 1 or 2 with c4-context, c4-container, c4-component, c4-code,"
+      say "c4-landscape, c4-dynamic or c4-deployment. Start with Palette/shop-order.diagram."
+      say "The order example numbers the selected interactions and names the receiver of each call."
+    end
+    when topic == "uml" then do
+      say "UML structure. Class, component, composite-structure, deployment, package and profile."
+      say "UML behavior. Sequence, use-case, activity, state-machine, communication, interaction-overview and timing."
+      say "See Palette/UML for source examples and reading questions."
+    end
+    when structure(topic) | behavior(topic) then do
+      say "Use diagram 1" topic "or diagram 2" topic || "."
+      say "See Palette/UML/" || topic || ".uml for a worked example and reading questions."
+    end
+    when topic == "chart" then do
+      say "Chart. Select line for change over an ordered series, bar for comparisons, or pie for shares of a total."
+      say "Use diagram 1 chart or diagram 2 chart. See Palette/Charts/line.diagram and the bar and pie examples beside it."
+    end
+    when topic == "org-chart" then do
+      say "Organisation chart. Follow formal reporting separately from advisory links."
+      say "Use diagram 1 org-chart or diagram 2 org-chart. See Palette/Planning/org-chart.diagram."
+    end
+    when topic == "gantt" then do
+      say "Gantt. Read dated tasks, milestones and finish-to-start dependencies."
+      say "Use diagram 1 gantt or diagram 2 gantt. See Palette/Planning/gantt.diagram."
+    end
+    otherwise return -1
+  end
+  return 0

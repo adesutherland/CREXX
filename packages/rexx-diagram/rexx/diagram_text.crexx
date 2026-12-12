@@ -4,7 +4,7 @@
  * @docType library
  */
 options levelb
-namespace diagram_text expose read_diagram read_source read_v1_source
+namespace diagram_text expose read_diagram read_source read_v1_source adapt_v1_records
 import diagram
 import diagram_shapes
 import diagram_syntax
@@ -65,10 +65,14 @@ read_v1_source: procedure = .string[]
     error = path || ":" || line_number || ": " || problem.message()
     return records
   end
-  if records[0] > 1024 then do
-    error = path || ":1025:1: diagram source exceeds 1024 lines"
-    return records
-  end
+  return adapt_v1_records(records, path, error)
+
+/** @param records physical UTF-8 records without line endings
+ * @param path source path used in diagnostics
+ * @param error receives the first diagnostic, or an empty string on success
+ * @return grammar-checked records with the header adapted to the reader */
+adapt_v1_records: procedure = .string[]
+  arg records = .string[], path = .string, expose error = .string
   error = diagram_syntax..validate(records, path)
   if error \== "" then return records
   do line_number = 1 to records[0]

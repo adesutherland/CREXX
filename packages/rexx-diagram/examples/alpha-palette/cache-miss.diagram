@@ -1,0 +1,12 @@
+diagram 2 sequence
+// Which API call fills the cache before the reader gets the catalogue entry?
+activations mode=on
+participant reader label="Reader"
+participant api label="Catalogue API"
+participant cache label="Cache"
+call request from=reader to=api order=1 label="Find a title"
+call lookup from=api to=cache order=2 label="Look up title"
+reply miss from=cache to=api order=3 label="Cache miss"
+call fill from=api to=cache order=4 label="Save the title"
+reply cached from=cache to=api order=5 label="Saved"
+reply response from=api to=reader order=6 label="Catalogue entry"

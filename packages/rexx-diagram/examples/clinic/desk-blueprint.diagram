@@ -1,0 +1,15 @@
+diagram 2 strategy
+template service-blueprint
+title label="How the desk handles a ride request"
+item request slot=stage label="Request"
+item request slot=requester label="Asks for a ride"
+item request slot=frontstage label="Acknowledges the request"
+item request slot=backstage label="Logs the request"
+item check slot=stage label="Check details"
+item check slot=requester label="Confirms the pickup point and contact number"
+item check slot=frontstage label="Asks for anything missing"
+item check slot=backstage label="Records confirmed details"
+item assign slot=stage label="Assign ride"
+item assign slot=requester label="Receives the pickup details"
+item assign slot=frontstage label="Sends the pickup details"
+item assign slot=backstage label="Assigns a ride after the check"

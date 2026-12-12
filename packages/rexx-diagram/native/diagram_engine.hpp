@@ -195,6 +195,7 @@ struct Snapshot {
 struct Theme {
     std::string canvas, frame_fill = "#f1f5f9", frame_stroke = "#64748b",
         connector = "#475569", text = "#0f172a";
+    std::string typeface = "";
 };
 struct Document {
     Document();
@@ -251,6 +252,7 @@ struct Document {
     ConnectorStyle connector_style() const noexcept { return connector_style_; }
     void set_connector_spacing(std::string_view mode);
     void set_theme(Theme value);
+    void set_typeface(std::string_view family);
     const Theme &theme() const noexcept { return theme_; }
     ConnectorSpacing connector_spacing() const noexcept { return connector_spacing_; }
     std::shared_ptr<const LayoutInput> capture(Settings settings) const;

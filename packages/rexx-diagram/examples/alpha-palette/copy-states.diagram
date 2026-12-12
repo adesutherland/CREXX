@@ -1,0 +1,10 @@
+diagram 2 state-machine
+// What changes when a copy is checked in with a hold waiting?
+initial start column=0 row=0
+state available column=0 row=1 label="Available"
+state borrowed column=1 row=1 label="On loan"
+state awaiting column=0 row=2 label="Awaiting pickup"
+transition catalogued from=start to=available
+transition checkout from=available to=borrowed label="Check out"
+transition returned from=borrowed to=awaiting label="Check in [hold exists] / notify reader"
+route returned style=elbow axis=vertical

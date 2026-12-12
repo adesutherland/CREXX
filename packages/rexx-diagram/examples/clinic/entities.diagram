@@ -1,0 +1,11 @@
+diagram 2 entity-relationship
+view records audience="Service designer" purpose="Test a proposed booking data rule" question="Can one request have multiple assignments?"
+use "records.model"
+show requester width=116
+show request width=124 style=accent
+show assignment width=116
+show raises
+show receives
+pin requester x=0 y=0
+pin request x=258 y=0
+pin assignment x=529 y=0

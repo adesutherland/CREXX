@@ -1,0 +1,58 @@
+/** Locate canonical model declarations in candidate shared graph views. */
+options levelb
+namespace diagram_evidence expose run
+import diagram_model
+import rxfnsb
+import rxjson
+
+/** Read the same origin-aware evidence as the development command. */
+run: procedure = .int
+  arg args = .string[]
+  if args[0] = 2 & args[2] == "--help" then do
+    say "crexx-diagram view-evidence FILE ID [ID ...] [--view-file FILE ...] [--question TEXT]"
+    say "Read IDs from a model or shared graph view. A model needs at least one candidate view."
+    say "Find visible and summarized marks, or confirm a declaration is absent from a view."
+    return 0
+  end
+  if args[0] < 3 then return usage_error("Specify a source file and at least one model ID")
+
+  ids = .string[]
+  views = .string[]
+  question = ""
+  i = 3
+  do while i <= args[0]
+    token = args[i]
+    if left(token, 2) \== "--" then ids[ids[0] + 1] = token
+    else do
+      if token \== "--view-file" & token \== "--question" then return usage_error("Unknown option " || token)
+      if i = args[0] then return usage_error("Missing value for " || token)
+      i = i + 1
+      value = args[i]
+      if strip(value) == "" | left(value, 2) == "--" then return usage_error("Missing value for " || token)
+      if token == "--view-file" then views[views[0] + 1] = value
+      else do
+        if question \== "" then return usage_error("Specify --question once")
+        question = value
+      end
+    end
+    i = i + 1
+  end
+  if ids[0] = 0 then return usage_error("Specify at least one model ID")
+
+  model = diagram_model..load(args[2], views)
+  report = model.view_evidence(ids)
+  parsed = .rxjson..jsondocument(report)
+  if parsed.valid() = 0 then do
+    say '{"diagnostics":[{"code":"VIEW_EVIDENCE_REPORT","message":"Could not read the evidence report"}]}'
+    return 1
+  end
+  problems = parsed.member(parsed.root(), "diagnostics")
+  if question \== "" then report = left(report, length(report) - 1) || ',"question":' || jsonquote(question) || '}'
+  say report
+  if parsed.node_count(problems) \= 0 then return 1
+  return 0
+
+usage_error: procedure = .int
+  arg message = .string
+  say '{"diagnostics":[{"code":"VIEW_EVIDENCE_ARGUMENT","message":' || jsonquote(message) || '}]}'
+  return 2

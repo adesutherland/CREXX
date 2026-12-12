@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "version": "0.15.0",
+  "edition": "Apple Silicon alpha",
+  "platform": {"arch":"arm64","minMacOS":"26.0","pythonRequired":false},
+  "commands": ["doctor","capabilities","init","skills","config","guide","model","proof","proof-compare","view-evidence","check","draw","inspect","assess","export"],
+  "sharedModelViews": ["graph","screen-flow","requirement-trace","wireframe","coverage-matrix","entity-relationship","data-lineage"],
+  "standalone": ["strategy","activity","sequence","state-machine","c4-context","c4-container","c4-component","c4-code","c4-deployment","c4-landscape","c4-dynamic","class","component","composite-structure","deployment","package","profile","use-case","communication","interaction-overview","timing","org-chart","gantt","chart"],
+  "charts":["line","pie","bar"],
+  "strategyTemplates": ["comparison","roadmap","matrix","outside-in","swot","pestle","ansoff","bcg","five-forces","decision-table","service-blueprint"],
+  "proofs": ["impact","reachability","dominance","coverage","strategy"],
+  "drawing": ["diagram.svg","diagram.json","diagram.projection.json"],
+  "export": ["png"],
+  "styles": {"views":["graph","screen-flow","requirement-trace","entity-relationship","data-lineage"],"theme":["original","daylight","lagoon","midnight"],"font":["system","Helvetica","Times","Menlo"],"connectorStyle":["square","rounded","flowing"]},
+  "starters": ["Referral","Booking","Graph-proofs","Shop","Palette","Clinic"]
+}

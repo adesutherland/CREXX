@@ -1,6 +1,6 @@
 /** Vocabulary for named source, versioned help and positional conversion. */
 options levelb
-namespace diagram_v2_schema expose kinds notation_fields source_fields builtin_structure model_fields spec_name spec_type spec_default spec_required spec_role schema_json notation_accepts protected_axis booking_view
+namespace diagram_v2_schema expose kinds notation_fields source_fields builtin_structure model_fields spec_name spec_type spec_default spec_required spec_role schema_json notation_accepts protected_axis booking_view typed_view
 import rxfnsb
 import rxjson
 
@@ -8,7 +8,12 @@ kinds: procedure = .string
   return "graph object sequence class component composite-structure deployment package profile use-case activity" ,
     "state-machine communication interaction-overview timing org-chart gantt strategy archimate chart" ,
     "c4-context c4-container c4-component c4-code c4-landscape c4-dynamic c4-deployment" ,
-    "screen-flow wireframe requirement-trace coverage-matrix"
+    "screen-flow wireframe requirement-trace coverage-matrix entity-relationship data-lineage"
+
+/** Typed selections use shared model identities and view-only presentation fields. */
+typed_view: procedure = .int
+  arg kind = .string
+  return booking_view(kind) | kind == "entity-relationship" | kind == "data-lineage"
 
 /** Typed interface/design views whose declarations select facts from a shared model. */
 booking_view: procedure = .int
@@ -71,7 +76,7 @@ source_fields: procedure = .string
   arg kind = .string, keyword = .string, automatic = 0
   fields = .string
   model = kind == "model"
-  if model | kind == "graph" | booking_view(kind) then do
+  if model | kind == "graph" | typed_view(kind) then do
     select
       when keyword == "type" then
         return "@id:id meta:node|relationship|containment ?desc:text ?detail:text ?directed:boolean ?symmetric:boolean" ,
@@ -319,7 +324,7 @@ graph_fields: procedure = .string
 
 notation_accepts: procedure = .int
   arg kind = .string, keyword = .string
-  if booking_view(kind) then return builtin_structure(keyword) \== ""
+  if typed_view(kind) then return builtin_structure(keyword) \== ""
   return notation_fields(kind, keyword) \== "" | notation_fields(kind, keyword, 1) \== ""
 
 schema_json: procedure = .string

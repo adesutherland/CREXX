@@ -1,0 +1,121 @@
+/** Resolve data-only defaults for the local drawing command.
+ * Prose is returned as quoted data for the host. It cannot alter the command,
+ * permissions, validation, proof scope or file paths. */
+options levelb
+namespace diagram_settings expose explain paint
+import rxjson
+import rxfnsb
+
+/** @param args command, personal settings, project settings, optional flag/value pairs.
+ * A dash denotes an absent file. Reject malformed layers before drawing. */
+explain: procedure = .int
+  arg args = .string[]
+  keys = "theme font connectorStyle publicationWidthPx language writing"
+  values = .string[]
+  origins = .string[]
+  i = .int
+  index = .int
+  key = .string
+  value = .string
+  do i = 1 to words(keys)
+    values[i] = word("original system square 640 en-GB", i)
+    origins[i] = "built-in"
+  end
+  do layer = 2 to 3
+    path = args[layer]
+    if path == "-" then iterate
+    data = .rxjson..jsondocument((readbinary(path)) as .string)
+    if data.valid() = 0 then return problem(path, data.error())
+    root = data.root()
+    if data.node_type(root) \== "object" then return problem(path, "expected a settings object")
+    members = .int[]
+    call data.children(root, members)
+    seen = ""
+    do j = 1 to members[0]
+      item = members[j]
+      key = data.node_name(item)
+      if wordpos(key, seen) > 0 then return problem(path, "duplicate setting" key)
+      seen = seen key
+      if key == "version" then do
+        if data.node_type(item) \== "number" | data.node_get(item) \== "1" then return problem(path, "expected version 1")
+        iterate
+      end
+      index = wordpos(key, keys)
+      if index = 0 then return problem(path, "unknown setting" key || ". Choose from" keys)
+      if key \== word(keys, index) then return problem(path, "invalid setting name" key)
+      kind = "string"
+      if key == "publicationWidthPx" then kind = "number"
+      if data.node_type(item) \== kind then return problem(path, key "must be a" kind)
+      value = data.node_get(item)
+      if validate(key, value, path) \= 0 then return 1
+      values[index] = value
+      origins[index] = word("personal project", layer - 1)
+    end
+    if wordpos("version", seen) = 0 then return problem(path, "include version 1")
+  end
+  do k = 4 to args[0] by 2
+    flags = "--theme --font --connectors --width"
+    index = wordpos(args[k], flags)
+    if index = 0 | k = args[0] then return problem("options", "expected a value for" flags)
+    if word(flags, index) \== args[k] then return problem("options", "invalid option" args[k])
+    if origins[index] == "command" then return problem("options", "duplicate option" args[k])
+    if validate(word(keys, index), args[k+1], "options") \= 0 then return 1
+    origins[index] = "command"
+    values[index] = args[k+1]
+  end
+  result = '{"version":1'
+  sources = '{'
+  do i = 1 to words(keys)
+    key = rxjson..jsonquote(word(keys, i)) || ":"
+    if i > 1 then sources = sources || ","
+    sources = sources || key || rxjson..jsonquote(origins[i])
+    value = rxjson..jsonquote(values[i])
+    if word(keys, i) == "publicationWidthPx" then value = values[i]
+    result = result || "," || key || value
+  end
+  say result || ',"origins":' || sources || '}}'
+  return 0
+
+problem: procedure = .int
+  arg path = .string, message = .string
+  say path || ": " || message
+  return 1
+
+validate: procedure = .int
+  arg key = .string, value = .string, source = .string
+  choices = ""
+  select key
+    when "theme" then choices = "original daylight midnight lagoon"
+    when "font" then choices = "system Helvetica Times Menlo"
+    when "connectorStyle" then choices = "square rounded flowing"
+    when "publicationWidthPx" then do
+      if length(value) > 5 | value == "" | left(value, 1) == "0" | verify(value, "0123456789") > 0 then
+        return problem(source, "publicationWidthPx needs a positive integer up to 16384")
+      if value as .int > 16384 then return problem(source, "publicationWidthPx exceeds 16384")
+      return 0
+    end
+    when "language" then do
+      if value == "" | length(value) > 35 | verify(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") > 0 then
+        return problem(source, "use a language tag such as en-GB")
+      return 0
+    end
+    when "writing" then do
+      if length(value) > 4096 then return problem(source, "writing exceeds 4096 characters")
+      return 0
+    end
+    otherwise return problem(source, "unknown setting" key)
+  end
+  if value == "" | words(value) \= 1 | wordpos(value, choices) = 0 then return problem(source, key "needs one of" choices)
+  if word(choices, wordpos(value, choices)) \== value then return problem(source, key "needs one of" choices)
+  return 0
+
+/** Colours for canvas, frames, borders, arrows, text, accent, muted and warning nodes. */
+paint: procedure = .string
+  arg theme = .string
+  select theme
+    when "midnight" then return "#101C30 #162941 #91ABC6 #A3C9EB #F1F6FF #163F61 #77CCF5 #253349 #859FBC #542F1B #F2BC68"
+    when "lagoon" then return "#F6FCFA #DDEFEA #377C73 #286661 #0A3032 #CDF4E7 #107464 #E7F0EF #607B79 #FCE6C4 #95611D"
+    when "daylight" then return "#FFFFFF #F3F6FA #557085 #42566D #17263B #DBEAFE #1D4ED8 #F1F5F9 #64748B #FEF3C7 #92400E"
+    otherwise nop
+  end
+  return ""

@@ -1,0 +1,225 @@
+/* cREXX License (MIT). Publication-width checks on an existing drawing. */
+options levelb
+namespace diagram_assess expose run
+import rxfnsb
+import rxjson
+
+/** Read native diagram geometry and write a JSON review. Findings are advisory. */
+run: procedure = .int
+  arg source = .string, width = .int
+  if width < 1 then return failure(source, "expected a positive pixel width")
+  data = .rxjson..jsondocument((readbinary(source)) as .string)
+  if data.valid() = 0 then return failure(source, "expected diagram geometry JSON")
+  root = data.root()
+  edges_node = data.member(root, "edges")
+  if data.node_get(data.member(root, "version")) \== "1" | ,
+     data.node_get(data.member(root, "units")) \== "pt" | ,
+     data.node_get(data.member(root, "orientation")) \== "x-right-y-down" | ,
+     data.node_type(data.member(root, "nodes")) \== "array" | data.node_type(edges_node) \== "array" then
+    return failure(source, "expected version 1 diagram geometry in points")
+  frame = rectangle(data, data.member(root, "bounds"))
+  if frame[0] = 0 then return failure(source, "expected positive drawing bounds")
+  /* Native drawing geometry includes a 16 pt margin on both sides. */
+  if frame[3] - frame[1] < 1.0 | frame[4] - frame[2] < 1.0 then
+    return failure(source, "expected drawing bounds of at least 1 pt on both axes")
+  scale = (width as .float) / (frame[3] - frame[1])
+
+  edges = .int[]
+  call data.children(edges_node, edges)
+  routes = .route[]
+  unmeasured = .string[]
+  findings = .string[]
+  caption_count = 0
+  i = .int
+  current = .route
+  box = .float[]
+  do i = 1 to edges[0]
+    edge = edges[i]
+    current = .route(data, edge)
+    if current.id() == "" | current.source() == "" | current.target() == "" then
+      return failure(source, "expected relationship IDs and endpoints")
+    routes[i] = current
+    if current.size() = 0 then unmeasured[unmeasured[0] + 1] = jsonquote(current.id())
+    if data.node_get(data.member(edge, "label")) == "" then iterate
+    box = rectangle(data, data.member(edge, "label_bounds"))
+    if box[0] = 0 then return failure(source, "missing caption bounds for relationship " || current.id())
+    caption_count = caption_count + 1
+    report = caption_finding(current.id(), box, frame, scale)
+    if report \== "" then findings[findings[0] + 1] = report
+  end
+
+  do i = 1 to routes[0]
+    current = routes[i]
+    if current.size() = 0 then iterate
+    box = rectangle(data, data.member(edges[i], "label_bounds"))
+    check_caption = box[0] > 0
+    if check_caption then check_caption = current.crosses(box) = 0
+    do j = 1 to routes[0]
+      peer = routes[j]
+      if i = j | peer.size() = 0 | peer.source() \== current.source() | peer.target() == current.target() then iterate
+      if j > i then do
+        shared = current.shared_departure(peer)
+        if shared > 0.0 then do
+          findings[findings[0] + 1] = '{"kind":"shared-departure","relationship":' || jsonquote(current.id()) || ,
+            ',"competing_relationship":' || jsonquote(peer.id()) || ',"source":' || jsonquote(current.source()) || ,
+            ',"shared_length_px":' || (shared * scale) || ,
+            ',"suggestion":"Try separate departure ports and trace both paths from the fork to their targets."}'
+        end
+      end
+      if check_caption = 0 then iterate
+      segment = peer.crosses(box)
+      if segment = 0 then iterate
+      findings[findings[0] + 1] = '{"kind":"caption-crosses-branch","relationship":' || jsonquote(current.id()) || ,
+        ',"competing_relationship":' || jsonquote(peer.id()) || ',"source":' || jsonquote(current.source()) || ,
+        ',"target":' || jsonquote(current.target()) || ',"competing_target":' || jsonquote(peer.target()) || ,
+        ',"caption_bounds_px":' || fitted_box(box, frame, scale) || ,
+        ',"competing_segment_px":[' || fitted_point(peer.x(segment - 1), peer.y(segment - 1), frame, scale) || ',' || ,
+        fitted_point(peer.x(segment), peer.y(segment), frame, scale) || ']' || ,
+        ',"suggestion":"Separate the two routes or move the caption with its own route. Redraw and read both branches at this width."}'
+    end
+  end
+  say '{"width_px":' || width || ',"scale_px_per_pt":' || scale || ,
+    ',"measurement":"edge caption rectangles and linear route centrelines","caption_count":' || caption_count || ,
+    ',"linear_route_count":' || (edges[0] - unmeasured[0]) || ',"unmeasured_routes":' || jsonarray(unmeasured) || ,
+    ',"findings":' || jsonarray(findings) || '}'
+  return 0
+
+failure: procedure = .int
+  arg source = .string, message = .string
+  say source || ": " || message
+  return 1
+
+/* Normalize the provider's x, y, width, height to two corners. */
+rectangle: procedure = .float[]
+  arg data = .rxjson..jsondocument, node = .int
+  values = .float[]
+  invalid = .float[]
+  value = .float
+  if data.node_type(node) \== "array" | data.element(node, 5) > 0 then return invalid
+  do i = 1 to 4
+    if data.node_float(data.element(node, i), value) \= 0 then return invalid
+    if floatabs(value) > 1000000000.0 then return invalid
+    values[i] = value
+  end
+  if values[3] <= 0.0 | values[4] <= 0.0 then return invalid
+  values[3] = values[1] + values[3]
+  values[4] = values[2] + values[4]
+  if values[3] <= values[1] | values[4] <= values[2] then return invalid
+  return values
+
+fitted_point: procedure = .string
+  arg x = .float, y = .float, frame = .float[], scale = .float
+  return '[' || ((x - frame[1]) * scale) || ',' || ((y - frame[2]) * scale) || ']'
+
+fitted_box: procedure = .string
+  arg box = .float[], frame = .float[], scale = .float
+  return '[' || ((box[1] - frame[1]) * scale) || ',' || ((box[2] - frame[2]) * scale) || ',' || ,
+    ((box[3] - box[1]) * scale) || ',' || ((box[4] - box[2]) * scale) || ']'
+
+caption_finding: procedure = .string
+  arg id = .string, box = .float[], frame = .float[], scale = .float
+  kind = .string
+  suggestion = .string
+  if box[1] < frame[1] | box[2] < frame[2] | box[3] > frame[3] | box[4] > frame[4] then do
+    kind = "caption-outside-frame"
+    suggestion = "Check the exported caption for clipping. Review layout margins or place the caption farther inside the view."
+  end
+  else if (box[4] - box[2]) * scale < 12.0 then do
+    kind = "small-caption-bounds"
+    suggestion = "Read the caption in the exported image. Try a more focused view or a larger delivery width."
+  end
+  else return ""
+  return '{"kind":' || jsonquote(kind) || ',"relationship":' || jsonquote(id) || ,
+    ',"caption_bounds_px":' || fitted_box(box, frame, scale) || ',"suggestion":' || jsonquote(suggestion) || '}'
+
+/* Use the rendered M/L path. Treat cubic paths as unmeasured instead of
+ * substituting the orthogonal skeleton for their visible centrelines. */
+route: class
+  _id = .string
+  _source = .string
+  _target = .string
+  _xs = .float[]
+  _ys = .float[]
+  _size = .int
+
+  *: factory
+    arg data = .rxjson..jsondocument, edge = .int
+    call data.node_string(data.member(edge, "id"), _id)
+    call data.node_string(data.member(edge, "source"), _source)
+    call data.node_string(data.member(edge, "target"), _target)
+    commands = .int[]
+    _size = 0
+    path = data.member(edge, "path")
+    if data.node_type(path) \== "array" then return
+    count = data.children(path, commands)
+    if count < 2 then return
+    px = .float
+    py = .float
+    expected = "M"
+    do i = 1 to count
+      cmd = commands[i]
+      if data.node_get(data.element(cmd, 1)) \== expected | data.element(cmd, 4) > 0 then return
+      if data.node_float(data.element(cmd, 2), px) \= 0 then return
+      if data.node_float(data.element(cmd, 3), py) \= 0 then return
+      if floatabs(px) > 1000000000.0 | floatabs(py) > 1000000000.0 then return
+      _xs[i] = px
+      _ys[i] = py
+      expected = "L"
+    end
+    _size = count
+
+  id: method = .string
+    return _id
+  source: method = .string
+    return _source
+  target: method = .string
+    return _target
+  size: method = .int
+    return _size
+  x: method = .float
+    arg index = .int
+    return _xs[index]
+  y: method = .float
+    arg index = .int
+    return _ys[index]
+
+  /* Measure the common portion of the first orthogonal strokes only. */
+  shared_departure: method = .float
+    arg peer = .route
+    if _xs[1] \= peer.x(1) | _ys[1] \= peer.y(1) then return 0.0
+    a = .float
+    b = .float
+    if _xs[1] = _xs[2] & _xs[1] = peer.x(2) then do
+      a = _ys[2] - _ys[1]
+      b = peer.y(2) - _ys[1]
+    end
+    else if _ys[1] = _ys[2] & _ys[1] = peer.y(2) then do
+      a = _xs[2] - _xs[1]
+      b = peer.x(2) - _xs[1]
+    end
+    else return 0.0
+    if a * b <= 0.0 then return 0.0
+    return floatmin(floatabs(a), floatabs(b))
+
+  /* Return the first segment whose nonzero length enters the open box.
+   * Restrict its x interval, then test the resulting y interval. */
+  crosses: method = .int
+    arg box = .float[]
+    do i = 2 to _size
+      ax = _xs[i - 1]
+      ay = _ys[i - 1]
+      bx = _xs[i]
+      end_y = _ys[i]
+      if ax = bx & ay = end_y then iterate
+      if floatmax(ax, bx) <= box[1] | floatmin(ax, bx) >= box[3] then iterate
+      if floatmax(ay, end_y) <= box[2] | floatmin(ay, end_y) >= box[4] then iterate
+      if ax = bx | ay = end_y then return i
+      /* Bounding intervals already overlap. Interpolate only where a
+       * vertical box side is between endpoints to keep the ratio bounded. */
+      lo = floatmax(floatmin(ax, bx), box[1])
+      hi = floatmin(floatmax(ax, bx), box[3])
+      first = ay + (end_y - ay) * ((lo - ax) / (bx - ax))
+      last = ay + (end_y - ay) * ((hi - ax) / (bx - ax))
+      if floatmax(first, last) > box[2] & floatmin(first, last) < box[4] then return i
+    end
+    return 0

@@ -1,0 +1,8 @@
+diagram 2 strategy
+// Which issue could stop a reader from accessing the proposed locker?
+template swot
+title label="After-hours library pickup"
+item space slot=strength label="Use the existing lobby"
+item access slot=weakness label="The lobby has a heavy door"
+item hours slot=opportunity label="Offer later pickup"
+item outage slot=threat label="A failed code can block access"

@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import subprocess
 import sys
 
 import diagram_edits
@@ -19,6 +20,14 @@ from uml_views import CHART_VIEWS
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in diagram_shared.PROOF_COMMANDS:
+        try:
+            return subprocess.run(diagram_shared.portable_command(*argv)).returncode
+        except (OSError, ValueError) as error:
+            print(json.dumps({"error": str(error)}, ensure_ascii=False), file=sys.stderr)
+            return 1
+
     parser = argparse.ArgumentParser(description=__doc__, prog="crexx-diagram",
                                      epilog="Use crexx-diagram --syntaxhighlight for the optional v2 DSLSH parser.")
     commands = parser.add_subparsers(dest="command", required=True)

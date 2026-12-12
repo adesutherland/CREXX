@@ -1,7 +1,7 @@
 # Can a referral skip the details check?
 
 Open this folder in Codex. The clinic and booking process are fictional.
-Keep this starter beside the package’s `bin` directory.
+For a writable project, run `crexx-diagram init MyReferral` after installation.
 
 ## Start with one arrow
 

@@ -7,19 +7,25 @@ export PATH
 usage() {
     cat <<'EOF'
 Usage
+  crexx-diagram --version | capabilities [--json] | doctor
+  crexx-diagram init NEW_DIRECTORY [--example Referral|Booking|Graph-proofs|Shop|Palette|Clinic]
+  crexx-diagram skills install --host codex|antigravity
+  crexx-diagram config explain
   crexx-diagram check SOURCE
-  crexx-diagram draw SOURCE NEW_DIRECTORY
-  crexx-diagram guide KIND|labels
+  crexx-diagram draw SOURCE NEW_DIRECTORY [--theme NAME] [--font NAME] [--connectors STYLE]
+  crexx-diagram guide KIND|labels|workflow|settings|palette
   crexx-diagram guide suite [CASE]
   crexx-diagram model FILE [--projection]
   crexx-diagram proof FILE impact|reachability|dominance|coverage [OPTIONS]
   crexx-diagram proof FILE strategy
-  crexx-diagram inspect DRAWING [--edge ID | --mark ID]
+  crexx-diagram proof-compare BASELINE REVISION QUESTION [OPTIONS]
+  crexx-diagram view-evidence FILE ID... [--view-file FILE] [--question TEXT]
+  crexx-diagram inspect DRAWING [--edge ID | --span ID | --mark ID]
+  crexx-diagram assess DRAWING [--width PIXELS]
   crexx-diagram export DRAWING NEW_FILE [--format png] [--width PIXELS]
 
-SOURCE is a diagram 2 graph, screen-flow, wireframe, requirement-trace,
-coverage-matrix or strategy (template matrix, comparison, roadmap or
-outside-in). Use guide strategy to find template help,
+See capabilities for the supported views and guide palette for notation.
+Use guide strategy to find template help,
 guide suite for case selection and proof --help for graph questions.
 Use a drawing directory for export.
 Inspection accepts a drawing directory or its diagram.json and reports the
@@ -39,17 +45,34 @@ usage_error() {
 }
 
 if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && { [ "$1" = --help ] || [ "$1" = help ]; }; } ||
-    { [ "$#" -eq 2 ] && [ "$1" != proof ] && [ "$2" = --help ]; }; then
+    { [ "$#" -eq 2 ] && [ "$1" != proof ] && [ "$1" != proof-compare ] && [ "$1" != view-evidence ] && [ "$2" = --help ]; }; then
     usage
     exit 0
 fi
 
-launcher_dir=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd -P)
+launcher=$0
+depth=0
+while [ -L "$launcher" ]; do
+    depth=$((depth + 1))
+    [ "$depth" -le 32 ] || fail "too many symlinks to executable"
+    target=$(readlink "$launcher") || fail "cannot read launcher symlink"
+    case "$target" in /*) launcher=$target ;; *) launcher=$(dirname "$launcher")/$target ;; esac
+done
+launcher_dir=$(CDPATH='' cd -P -- "$(dirname -- "$launcher")" && pwd -P)
 bundle=$(CDPATH='' cd -P -- "$launcher_dir/.." && pwd -P)
+assets=$bundle/share/crexx-diagram
 forged="$bundle/libexec/crexx-diagram-forged"
 renderer="$bundle/libexec/rsvg-convert"
 export GVBINDIR="$bundle/lib/graphviz"
 export FONTCONFIG_FILE="$bundle/share/crexx-diagram/fonts.conf"
+
+# RXForge's current AOT path fails on the pie renderer. Only an explicit
+# pre-render request from the Level L dispatch can select interpreter mode.
+run_drawing() {
+    if CREXX_DIAGRAM_FORGED=1 "$forged" "$@"; then return 0; else status=$?; fi
+    [ "$status" -eq 75 ] || return "$status"
+    CREXX_RXVM_JIT=0 "$forged" "$@"
+}
 
 guide_suite() {
     [ "$#" -le 1 ] || usage_error
@@ -128,9 +151,76 @@ publish() {
     [ ! -e "$payload" ] || fail "output already exists: $destination"
 }
 
+settings() {
+    personal="${HOME:-}/Library/Application Support/cREXX Diagram/config.json"
+    project="$PWD/.crexx-diagram/project.json"
+    [ -e "$personal" ] || personal=-
+    [ -e "$project" ] || project=-
+    if [ "$personal" = - ] && [ "$project" = - ] && [ "$#" = 0 ]; then
+        preferences=''
+        return
+    fi
+    for file in "$personal" "$project"; do
+        [ "$file" = - ] && continue
+        [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -f %z "$file")" -le 65536 ] || fail "expected a regular settings file up to 64 KiB: $file"
+    done
+    preferences=$("$forged" config "$personal" "$project" "$@") || fail "$preferences"
+}
+
+preference() {
+    if [ -n "$preferences" ]; then
+        printf '%s\n' "$preferences" | plutil -extract "$1" raw -o - -
+    else
+        printf '%s\n' "$2"
+    fi
+}
+
 command=$1
 shift
 case "$command" in
+    --version|version)
+        [ "$#" -eq 0 ] || usage_error
+        plutil -extract version raw -o - "$assets/capabilities.json"
+        ;;
+    capabilities)
+        [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --json ]; } || usage_error
+        cat "$assets/capabilities.json"
+        ;;
+    doctor)
+        [ "$#" -eq 0 ] || usage_error
+        [ -x "$forged" ] && [ -x "$renderer" ] || fail "missing runtime or renderer in $bundle/libexec"
+        for resource in capabilities.json fonts.conf labels.md strategy-suite.md workflow.md settings.md; do
+            [ -s "$assets/$resource" ] || fail "missing $resource in $assets"
+        done
+        for plugin in core dot_layout neato_layout; do
+            [ -n "$(find "$GVBINDIR" -name "libgvplugin_$plugin.*" -print -quit)" ] || fail "missing Graphviz plugin $plugin"
+        done
+        "$forged" check "$bundle/Referral/first.diagram" >/dev/null
+        "$renderer" --version
+        settings
+        printf 'Ready: cREXX Diagram %s (%s), runtime and layout verified\n' "$(plutil -extract version raw -o - "$assets/capabilities.json")" "$(uname -m)"
+        ;;
+    config)
+        [ "$#" -eq 1 ] && [ "$1" = explain ] || usage_error
+        settings
+        if [ -n "$preferences" ]; then printf '%s\n' "$preferences"; else exec "$forged" config - -; fi
+        ;;
+    init|skills)
+        . "$assets/projects.sh"
+        ;;
+    proof-compare|view-evidence)
+        [ "$#" -gt 0 ] || usage_error
+        exec "$forged" "$command" "$@"
+        ;;
+    assess)
+        [ "$#" -gt 0 ] || usage_error
+        drawing=$(absolute_path "$1")
+        if [ -d "$drawing" ]; then drawing=$drawing/diagram.json; fi
+        shift
+        [ "$#" -eq 0 ] || { [ "$#" -eq 2 ] && [ "$1" = --width ]; } || usage_error
+        settings "$@"
+        exec "$forged" assess "$drawing" "$(preference publicationWidthPx 640)"
+        ;;
     proof)
         [ "$#" -ge 1 ] && [ -n "$1" ] || usage_error
         if [ "$1" = --help ]; then
@@ -149,8 +239,15 @@ case "$command" in
             exit 0
         fi
         [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
-        if [ "$1" != labels ]; then
+        if [ "$1" = settings ] || [ "$1" = workflow ]; then
+            cat "$assets/$1.md"
+            exit 0
+        elif [ "$1" != labels ]; then
             "$forged" guide "$1"
+            if [ "$1" = strategy ]; then
+                printf '%s\n' 'For a two-condition rule use guide decision-table. For visible and internal work use guide service-blueprint.' \
+                    'SWOT, PESTLE, Five Forces, Ansoff and BCG use the standalone strategy format. See Palette/locker-swot.diagram.'
+            fi
             printf '\n'
         fi
         cat "$bundle/share/crexx-diagram/labels.md"
@@ -164,20 +261,29 @@ case "$command" in
         ;;
     check)
         [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
-        exec "$forged" check "$(absolute_path "$1")"
+        run_drawing check "$(absolute_path "$1")"
         ;;
     draw)
-        [ "$#" -eq 2 ] && [ -n "$1" ] && [ -n "$2" ] || usage_error
+        [ "$#" -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || usage_error
         source=$(absolute_path "$1")
         output=$(absolute_path "$2")
+        shift 2
+        for flag in "$@"; do [ "$flag" != --width ] || usage_error; done
+        settings "$@"
         while [ "$output" != / ] && [ "${output%/}" != "$output" ]; do
             output=${output%/}
         done
         stage_next_to "$output"
-        "$forged" draw "$source" "$stage/diagram"
+        run_drawing draw "$source" "$stage/diagram" "$(preference theme original)" "$(preference font system)" "$(preference connectorStyle square)"
         for item in diagram.svg diagram.json diagram.projection.json; do
             [ -s "$stage/$item" ] || fail "drawing did not produce $item"
         done
+        if [ "$#" -gt 0 ]; then
+            case "$(plutil -extract kind raw -o - "$stage/diagram.projection.json")" in
+                graph|screen-flow|requirement-trace|entity-relationship|data-lineage) ;;
+                *) fail 'style overrides require a shared graph route. See guide settings' ;;
+            esac
+        fi
         publish "$stage" "$output"
         printf 'Drawing written to %s\n' "$output"
         ;;
@@ -190,14 +296,15 @@ case "$command" in
         if [ "$#" -eq 1 ]; then
             exec "$forged" inspect "$drawing"
         fi
-        [ "$#" -eq 3 ] && { [ "$2" = --edge ] || [ "$2" = --mark ]; } && [ -n "$3" ] || usage_error
+        [ "$#" -eq 3 ] && { [ "$2" = --edge ] || [ "$2" = --mark ] || [ "$2" = --span ]; } && [ -n "$3" ] || usage_error
         exec "$forged" inspect "$drawing" "$2" "$3"
         ;;
     export)
         [ "$#" -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || usage_error
         drawing=$(absolute_path "$1")
         output=$(absolute_path "$2")
-        width=640
+        settings
+        width=$(preference publicationWidthPx 640)
         shift 2
         while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || usage_error
@@ -210,6 +317,7 @@ case "$command" in
                     esac
                     width=${width#"${width%%[!0]*}"}
                     [ -n "$width" ] || fail "PNG width must be a positive integer in pixels"
+                    [ "${#width}" -le 5 ] && [ "$width" -le 16384 ] || fail "PNG width exceeds 16384 pixels"
                     ;;
                 *) usage_error ;;
             esac

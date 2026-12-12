@@ -43,7 +43,7 @@ the location of its type constraint. `model` exposes these constraints as
 
 ## Try the model and its variants
 
-From the installed `Booking` directory, use the sibling executable.
+Run the following from the Booking project root.
 
 ```sh
 tool=../bin/crexx-diagram

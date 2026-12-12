@@ -1,0 +1,12 @@
+diagram 2 graph
+view transport-initial audience="Transport desk lead" purpose="Review the pickup check and the two next actions" question="Where does each branch go after the desk checks pickup details?"
+use "repeat-riders.model"
+show receive width=108
+show confirm width=128
+show assign width=124
+show ask width=124
+show notify width=108
+show review
+show confirmed
+show incomplete
+show send

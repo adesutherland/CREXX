@@ -1,0 +1,24 @@
+diagram 2 activity
+// Who explains borrowing limits after the catalogue service checks eligibility?
+layout mode=auto
+lane desk label="Library desk"
+lane service label="Lending service"
+inside start parent=desk
+inside scan parent=desk
+inside eligibility parent=service
+inside explain parent=desk
+inside issue parent=service
+inside finish parent=service
+initial start
+action scan label="Scan card"
+decision eligibility
+action explain label="Explain limits"
+action issue label="Issue the copy"
+final finish
+flow begin from=start to=scan
+flow check from=scan to=eligibility
+flow allowed from=eligibility to=issue label="[eligible]"
+flow restricted from=eligibility to=explain label="[restricted]"
+flow issued from=issue to=finish
+flow explained from=explain to=finish
+route explained style=elbow axis=vertical

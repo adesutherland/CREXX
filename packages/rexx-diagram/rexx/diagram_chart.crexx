@@ -1,6 +1,6 @@
 /** Measured chart definitions for standalone diagrams and graph nodes. */
 options levelb
-namespace diagram_chart expose chart_definition read_definition read_chart
+namespace diagram_chart expose chart_definition read_definition read_chart draw_chart
 import diagram
 import diagram_syntax
 import rxdecimal
@@ -12,6 +12,12 @@ read_definition: procedure = .chart_definition
   failed = .chart_definition
   data = diagram_syntax..parse_file(path, error)
   if error \== "" then return failed
+  return definition_from_data(data, path, error)
+
+definition_from_data: procedure = .chart_definition
+  arg data = .diagram_syntax..declarations, path = .string, expose error = .string
+  failed = .chart_definition
+  error = ""
   definition = .chart_definition(data)
   where = definition.error()
   if where \== "" then do
@@ -24,7 +30,18 @@ read_definition: procedure = .chart_definition
 read_chart: procedure = .diagram..document
   arg path = .string, expose error = .string
   failed = .diagram..document
-  definition = read_definition(path, error)
+  data = diagram_syntax..parse_file(path, error)
+  if error \== "" then return failed
+  return draw_chart(data, path, error)
+
+/** @param data grammar-checked v1 chart declarations
+ * @param path source path used in diagnostics
+ * @param error receives the first diagnostic, or an empty string on success
+ * @return laid-out document containing the chart, or an uninitialized document */
+draw_chart: procedure = .diagram..document
+  arg data = .diagram_syntax..declarations, path = .string, expose error = .string
+  failed = .diagram..document
+  definition = definition_from_data(data, path, error)
   if error \== "" then return failed
 
   document = .diagram..document()

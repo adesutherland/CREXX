@@ -716,7 +716,7 @@ shared_model: class
 
   check_mapping: method
     arg type = .string, row = .diagram_v2_syntax..source_declaration
-    if _kind == "graph" | diagram_v2_schema..booking_view(_kind) then return
+    if _kind == "graph" | diagram_v2_schema..typed_view(_kind) then return
     if _mapping.containsKey(type) then return
     if diagram_v2_schema..notation_accepts(_kind, type) then return
     call issue("D10_NOTATION_MAPPING", row, "", "type mapped for " || _kind, ,

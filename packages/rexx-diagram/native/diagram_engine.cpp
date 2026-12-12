@@ -1348,7 +1348,8 @@ void write_node_texts(std::ostream &geometry, std::ostream &svg, const Node &nod
     svg << "<clipPath id=\"text-clip-" << index << "\"><rect x=\"" << node.position.x
         << "\" y=\"" << node.position.y << "\" width=\"" << node.width << "\" height=\"" << node.height
         << "\"/></clipPath><g clip-path=\"url(#text-clip-" << index
-        << ")\" font-family=\"system-ui,sans-serif\" fill=\"" << theme.text << "\">";
+        << ")\" font-family=\"" << (theme.typeface.empty() ? "system-ui,sans-serif" : theme.typeface)
+        << "\" fill=\"" << theme.text << "\">";
     for (std::size_t i = 0; i < node.texts.size(); ++i) {
         const auto &run = node.texts[i];
         const Point point{node.position.x + run.anchor.x * node.width, node.position.y + run.anchor.y * node.height};
@@ -1419,7 +1420,8 @@ void draw_frame(std::ostream &svg, const Container &frame, std::size_t index, co
         << "<text x=\"" << (theme.canvas.empty() ? frame.width / 2 : frame.padding)
         << "\" y=\"" << container_title_height / 2 << "\" "
         << (theme.canvas.empty() ? "text-anchor=\"middle\"" : "text-anchor=\"start\" font-weight=\"600\"")
-        << " dominant-baseline=\"middle\" font-family=\"" << (theme.canvas.empty() ? "sans-serif" : "system-ui,sans-serif") << "\""
+        << " dominant-baseline=\"middle\" font-family=\"" << (!theme.typeface.empty() ? theme.typeface :
+            (theme.canvas.empty() ? "sans-serif" : "system-ui,sans-serif")) << "\""
         << " font-size=\"12\" fill=\"" << theme.text << "\">" << label << "</text></svg></g>\n";
 }
 void serialize_frame_ports(std::ostream &geometry, const Container &frame) {
@@ -1476,7 +1478,8 @@ double default_span_stroke_width(SpanLine line) {
 }
 void draw_connector_label(std::ostream &svg, std::string_view text, Point label, const Theme &theme) {
     svg << "<text x=\"" << label.x << "\" y=\"" << label.y << "\" text-anchor=\"middle\" font-family=\""
-        << (theme.canvas.empty() ? "sans-serif" : "system-ui,sans-serif") << "\" font-size=\"" << span_label_size
+        << (!theme.typeface.empty() ? theme.typeface : (theme.canvas.empty() ? "sans-serif" : "system-ui,sans-serif"))
+        << "\" font-size=\"" << span_label_size
         << "\" fill=\"" << theme.text << "\" stroke=\"" << (theme.canvas.empty() ? "#ffffff" : theme.canvas)
         << "\" stroke-width=\"" << span_label_halo << "\" stroke-linejoin=\"round\" paint-order=\"stroke\">"
         << xml(text) << "</text>";
@@ -1693,6 +1696,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
              << connector_style_name(style) << "\",\"connector_spacing\":\"" << spacing << "\",\"bounds\":["
              << left << ',' << top << ',' << right - left << ',' << bottom - top << ']';
     const bool has_containers = !snapshot.containers.empty();
+    if (!theme.typeface.empty()) geometry << ",\"typeface\":" << json(theme.typeface);
     if (!theme.canvas.empty()) {
         svg << "<rect data-part=\"canvas\" x=\"" << left << "\" y=\"" << top << "\" width=\""
             << right - left << "\" height=\"" << bottom - top << "\" fill=\"" << theme.canvas << "\"/>\n";
@@ -1818,8 +1822,9 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         if (node.texts.empty()) {
             svg << "<text x=\"" << node.position.x + node.width / 2 << "\" y=\""
                 << node.position.y + node.height / 2 << "\" text-anchor=\"middle\" dominant-baseline=\"middle\" "
-                << (theme.canvas.empty() ? "font-family=\"sans-serif\" font-size=\"12\"" :
-                    "font-family=\"system-ui,sans-serif\" font-size=\"13\" font-weight=\"500\"")
+                << "font-family=\"" << (!theme.typeface.empty() ? theme.typeface :
+                    (theme.canvas.empty() ? "sans-serif" : "system-ui,sans-serif"))
+                << (theme.canvas.empty() ? "\" font-size=\"12\"" : "\" font-size=\"13\" font-weight=\"500\"")
                 << " fill=\"" << theme.text << "\">" << xml(node.label) << "</text>";
         } else {
             write_node_texts(geometry, svg, node, i, theme);
@@ -2563,7 +2568,17 @@ void Document::set_theme(Theme value) {
     if (!valid_paint(value.canvas) || !valid_paint(value.frame_fill) || !valid_paint(value.frame_stroke) ||
         !valid_paint(value.connector) || !valid_paint(value.text))
         fail(-1, operation, "", "each theme colour must be #RRGGBB");
+    value.typeface = theme_.typeface;
     theme_ = std::move(value);
+}
+void Document::set_typeface(std::string_view family) {
+    require_open(*this, "set_typeface");
+    // Use only installed families with a portable generic fallback in exported SVG.
+    if (family == "Helvetica") theme_.typeface = "Helvetica,sans-serif";
+    else if (family == "Times") theme_.typeface = "Times,serif";
+    else if (family == "Menlo") theme_.typeface = "Menlo,monospace";
+    else if (family == "system") theme_.typeface.clear();
+    else fail(-1, "set_typeface", "", "use system, Helvetica, Times or Menlo");
 }
 void Document::set_connector_spacing(std::string_view mode) {
     constexpr auto operation = "set_connector_spacing";

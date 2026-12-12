@@ -50,7 +50,7 @@ foreach(_module diagram_grammar diagram_syntax diagram_strategy
         diagram_v2_grammar diagram_v2_schema diagram_v2_syntax diagram_model)
     list(APPEND _alpha_modules "${_diagram_imports}/${_module}.rxbin")
 endforeach()
-foreach(_module diagram_proofs diagram_views)
+foreach(_module diagram_proofs diagram_views diagram_settings diagram_evidence diagram_assess)
     set(_image "${_diagram_imports}/${_module}")
     add_custom_command(OUTPUT "${_image}.rxbin" BYPRODUCTS "${_image}.rxas"
         COMMAND "${_diagram_rxc}" --no-exe-import -i "${_diagram_imports}" -o "${_image}"
@@ -61,6 +61,7 @@ foreach(_module diagram_proofs diagram_views)
         COMMENT "Building ${_module}" VERBATIM)
     list(APPEND _alpha_modules "${_image}.rxbin")
 endforeach()
+include("${_alpha_cmake}/DiagramPalette.cmake")
 set(_alpha_stdlib)
 foreach(_module library classlib rxfnsl)
     list(APPEND _alpha_stdlib "${REXX_DIAGRAM_TOOLS_DIR}/${_module}.rxbin")
@@ -99,6 +100,13 @@ add_custom_target(rexx_diagram_alpha
     COMMENT "Staging the relocatable diagram alpha in ${_alpha_bundle}" VERBATIM)
 
 add_custom_target(rexx_diagram_alpha_check
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_runtime.sh" "${_alpha_bundle}"
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_evidence.sh" "${_alpha_bundle}"
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_assess.sh" "${_alpha_bundle}"
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_clinic.sh" "${_alpha_bundle}"
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_tables.sh" "${_alpha_bundle}"
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_data.sh" "${_alpha_bundle}"
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_palette.sh" "${_alpha_bundle}"
     COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_review.sh" "${_alpha_bundle}"
     COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_strategy_proof.sh" "${_alpha_bundle}"
     COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_forge_shop.sh" "${_alpha_bundle}"
