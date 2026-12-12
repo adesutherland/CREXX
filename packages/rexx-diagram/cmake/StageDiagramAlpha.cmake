@@ -45,7 +45,8 @@ function(stage_macho image relative_file)
     endif()
     set_property(GLOBAL PROPERTY "diagram_macho_${relative_file}" "${original}")
 
-    execute_process(COMMAND /usr/bin/lipo -verify_arch arm64 "${original}" COMMAND_ERROR_IS_FATAL ANY)
+    # Xcode 26 consumes every argument after -verify_arch as an architecture.
+    execute_process(COMMAND /usr/bin/lipo "${original}" -verify_arch arm64 COMMAND_ERROR_IS_FATAL ANY)
     set(output "${BUNDLE}/${relative_file}")
     file(COPY_FILE "${original}" "${output}")
     file(CHMOD "${output}" PERMISSIONS

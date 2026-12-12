@@ -36,7 +36,7 @@ chmod 755 "$localroot/bin/crexx-diagram"
 xattr -cr "$payload"
 while IFS= read -r -d '' binary; do
     if ! file -b "$binary" | grep -q 'Mach-O'; then continue; fi
-    lipo -verify_arch arm64 "$binary"
+    lipo "$binary" -verify_arch arm64
     otool -l "$binary" | awk -v min="$minimum" '
         $1=="minos" {seen=1; if ($2+0 > min+0) exit 1}
         END {if (!seen) exit 1}' || die "Check the deployment target for $binary"
