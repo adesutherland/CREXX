@@ -1,5 +1,14 @@
 # cREXX diagram generator
 
+**Try the standalone alpha on Apple Silicon.** The
+[0.15.0 prerelease](https://github.com/adesutherland/CREXX/releases/tag/diagram-v0.15.0)
+is for macOS 26 or later. Once the checks pass and the prerelease is public,
+[download the installer](https://github.com/adesutherland/CREXX/releases/download/diagram-v0.15.0/cREXX-Diagram-0.15.0-arm64.pkg)
+and follow the [five-minute start](examples/alpha-quickstart.md). Draw a
+referral, then use the Clinic example in Codex to find a route that skips
+pickup confirmation. The package includes the runtime, examples and project
+skills. It runs independently of cREXX-RAG and the cREXX SDK.
+
 The [business gallery and language guide](examples/business.md) cover checkout
 swimlanes, org charts, Gantt schedules, strategy templates and named ArchiMate
 views. The UML gallery contains fourteen editable library-lending views. Each view
@@ -73,7 +82,7 @@ and signed installation by limiting new notation work first.
 | 15.9 · AC60 | Done locally | Provide a five-minute start and a fictional healthcare case with source evidence, model, multiple views, a challenge and same-width iterations. |
 | 15.10 · AC61 | Done locally | Rehearse in a fresh agent context using unfamiliar material, test the primary and competing readings and repair misleading results before freeze. |
 | 15.11 · AC62 | Open | Meet AC46 on the exact signed, notarised and stapled package. Verify launcher and skill discovery, dependencies, minimum OS, clean installation, preserved user work, upgrade and removal. |
-| 15.12 · AC63 | In progress | Build the standalone macOS ARM64 installer in a dedicated GitHub Actions workflow. Use the matching CREXX source, pinned routing sources and existing Apple secrets. Check the bundle, Developer ID signatures, Apple acceptance, stapling, Gatekeeper and the expanded product. Stop on missing credentials or a failed gate. Check the downloadable bytes against the qualified package. |
+| 15.12 · AC63 | Hosted installer verified | Build the standalone macOS ARM64 installer in a dedicated GitHub Actions workflow. Use the matching CREXX source, pinned routing sources and existing Apple secrets. Check the bundle, Developer ID signatures, Apple acceptance, stapling, Gatekeeper and the expanded product. Stop on missing credentials or a failed gate. Check the downloadable bytes against the qualified package. |
 
 AC52 anchors the command contract for the later steps. AC53 precedes
 AC54. AC55 and AC56 feed AC57. Rehearse the supported palette and examples
@@ -110,8 +119,12 @@ AC63 automates the build and Apple checks for AC62. Keep the diagram
 version independent of the core and RAG versions. A build must be usable
 without a RAG installation, repository checkout or Python on the recipient's
 Mac. Separate the read-only build and signing work from publication.
-Publishing a versioned download requires a release decision and must preserve
-the existing core releases, snapshots and previously published versions.
+Publish approved previews as separate CREXX prereleases tagged
+`diagram-v<version>` at the tested commit. Keep the latest core release,
+snapshots and previously published versions intact. Include the quick start
+and matching routing sources. Download the public package without credentials,
+compare it byte for byte with the qualified installer and repeat the ticket,
+Gatekeeper and expanded-product checks.
 Verify the workflow locally with a clean build, negative checks and a
 package rehearsal. Only hosted execution can establish acceptance by Apple
 and a working download. Keep the second Mac exercise independent.
