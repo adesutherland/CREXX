@@ -18,8 +18,8 @@ Usage
   crexx-diagram export DRAWING NEW_FILE [--format png] [--width PIXELS]
 
 SOURCE is a diagram 2 graph, screen-flow, wireframe, requirement-trace,
-coverage-matrix or strategy (template matrix, comparison, roadmap,
-transformation or outside-in). Use guide strategy to find template help,
+coverage-matrix or strategy (template matrix, comparison, roadmap or
+outside-in). Use guide strategy to find template help,
 guide suite for case selection and proof --help for graph questions.
 Use a drawing directory for export.
 Inspection accepts a drawing directory or its diagram.json and reports the

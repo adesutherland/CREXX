@@ -38,12 +38,6 @@ Use `inspect DRAWING --mark contact` to find the appointment row.
 > Draw roadmap.diagram beside strategy.diagram. What would the clinic
 > try first for online booking? Where is no later activity listed?
 
-> Try transformation.diagram instead of the roadmap. Follow the Missing
-> details path to the destination. Where is the last actual milestone?
-
-The [transformation map](transformation.diagram) carries the same workstream
-IDs and milestones as the table. Each dot marks a proposed activity. A
-line continuing across a blank phase contributes no additional activity.
 The clinic that sends the referral is the referrer. The specialist
 clinic receives it and would host the booking trial.
 

@@ -30,7 +30,9 @@ def check(tool, scratch):
     assert suite["case"] is None and suite["markdown"] == invoke("guide", "suite")
     assert suite["cases"] == ["current", "diligence", "investment", "rollout", "delivery", "external", "alternatives"]
     assert "## diligence" not in suite["markdown"] and "`diligence`" in suite["markdown"]
-    assert "shared destination" in suite["markdown"]
+    rollout = invoke("guide", "suite", "rollout")
+    assert "Now, Next and Later" in suite["markdown"]
+    assert "Referral/roadmap.diagram" in rollout and "blank phases" in rollout
     assert "Combine cases" in suite["markdown"]
     assert "relative share" in invoke("guide", "suite", "alternatives")
     assert "Five Forces" in invoke("guide", "suite", "external")
@@ -40,7 +42,7 @@ def check(tool, scratch):
     assert "### Cases" not in diligence["markdown"] and "## alternatives" not in diligence["markdown"]
     assert "Referral/strategy-gaps.model" in diligence["markdown"]
     templates = {"swot", "five-forces", "pestle", "ansoff", "bcg", "comparison", "roadmap",
-                 "matrix", "transformation", "outside-in"}
+                 "matrix", "outside-in"}
     assert discovery["c4_kinds"] == ["c4-context", "c4-container", "c4-component", "c4-code",
                                       "c4-landscape", "c4-dynamic", "c4-deployment"]
     assert discovery["chart_kinds"] == ["chart-pie", "chart-bar", "chart-line"]

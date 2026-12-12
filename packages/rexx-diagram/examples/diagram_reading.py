@@ -636,17 +636,6 @@ def composition_review(drawing, profile, browser):
             if max(counts.values()) > 4:
                 prompts.append({"kind": template + "-row-density", "id": row["id"], "lines": counts,
                                 "suggestion": "Read across the row. Try shorter captions while preserving scope and exceptions."})
-    if selector == "strategy-transformation":
-        for node in drawing.model["nodes"]:
-            if node.get("shape") != "transformation-milestone":
-                continue
-            # The first point lies at the left of the circular marker. This
-            # gap measures anchor positions, not the visible glyph outline.
-            gap = (node["drawing"]["outline"][0][2] - node["texts"][-1]["anchor"][1]) * node["height"]
-            if gap < 13 or len(node["texts"]) > 4:
-                prompts.append({"kind": "milestone-caption", "id": node["id"], "anchor_to_dot_pt": gap,
-                                "lines": len(node["texts"]),
-                                "suggestion": "Check the caption against the dot. Try a shorter milestone or the roadmap table."})
     if drawing.graph_connectors:
         for group in drawing.graph_connectors["groups"]:
             prompts.append({"kind": "connector-corridor", "id": group["id"], "edge_ids": group["edge_ids"],

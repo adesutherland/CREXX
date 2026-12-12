@@ -225,53 +225,12 @@ item a slot=owner label="Library"
     assert not arrows and "@action:hours" not in cells and "@action:notices" in cells
     assert cells["@observation:hours"]["x"] < cells["@hypothesis:hours"]["x"] < cells["@test:hours"]["x"]
 
-    journey = sources / "strategy-transformation.diagram"
-    rows, arrows, cells = render(tool, journey, scratch / "transformation")
-    assert not arrows and not cells
-    assert rows["@destination"]["x"] > rows["@today"]["x"]
-    assert rows["@destination"]["y"] < rows["@today"]["y"]
-    assert rows["@destination"]["label"] == "Collect books after closing"
-    assert {name for name, row in rows.items() if row["shape"] == "transformation-milestone"} == {
-        "@now:collection", "@next:collection", "@later:collection", "@now:notice",
-        "@next:notice", "@next:help", "@later:help"}
-    assert len({rows[key]["drawing"]["stroke"] for key in ("collection", "notice", "help")}) == 3
-    # Reconstruct the actual marker and connection coordinates from normalised
-    # curves. Each segment starts on the previous one, even without a dot.
-    arrival = rows["@arrival"]
-    curves = arrival["drawing"]["detail"]
-    ends = [p[1]*arrival["width"] for p in curves if p[0] == "L"]
-    assert len(ends) == 3 and min(b-a for a, b in zip(ends, ends[1:])) > 10
-    for i, stream in enumerate(("collection", "notice", "help")):
-        previous = rows[stream]
-        for phase in ("now", "next", "later"):
-            key = phase + ":" + stream
-            node = rows.get("@" + key) or rows["@guide-" + key]
-            path = node["drawing"]["detail"]
-            assert node["x"] == previous["x"] + previous["width"]
-            prior = previous["drawing"]["detail"][-1]
-            assert prior[0] == "C" and path[0][0] == "M"
-            assert math.isclose(previous["y"] + prior[-1]*previous["height"],
-                                node["y"] + path[0][-1]*node["height"], abs_tol=1e-5)
-            if node["shape"] == "transformation-milestone":
-                dot = node["drawing"]["outline"]
-                assert sum(p[0] == "C" for p in dot) == 4
-                assert dot[0][2]*node["height"] + node["y"] - node["texts"][-1]["point"][1] > 13
-            else:
-                assert node["label"] == "" and not node.get("texts")
-            previous = node
-        assert math.isclose(arrival["y"] + curves[3*i][2]*arrival["height"],
-                            previous["y"] + path[-1][-1]*previous["height"], abs_tol=1e-5)
-
     for num, (base, extra, error) in enumerate((
             ("template matrix", "item a value X", "at least two matrix columns"),
             ("template matrix\nitem columns id Option", "item columns id Title", "duplicate matrix column"),
             ("template matrix\nitem columns id Option\nitem columns qty Qty", "item a price Extra", "expected matrix slot"),
             ("template matrix\nitem columns id Option\nitem columns qty Qty\nitem a id New", "item columns b Late", "before the first row"),
-            ("template outside-in\nitem a observation Symptom", "item a hypothesis Maybe", "missing test"),
-            ("template transformation\nitem a workstream Trial", "item a now Start", "slot destination"),
-            ("template transformation\nitem goal destination Goal", "item goal destination Again", "duplicate destination"),
-            ("template transformation\nitem goal destination Goal\n" + "\n".join(
-                f"item {s} workstream {s}\nitem {s} now Start" for s in "abcd"), "item e workstream Fifth", "up to four"))):
+            ("template outside-in\nitem a observation Symptom", "item a hypothesis Maybe", "missing test"))):
         source = scratch / f"wrong-{num}.diagram"
         source.write_text(f"diagram 1 strategy\ntitle Trial\n{base}\n{extra}\n")
         target = source.with_suffix("")

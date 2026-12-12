@@ -16,7 +16,7 @@ Run `crexx-diagram guide suite CASE` with the closest case.
 - `current` — Understand current practice and proposed change.
 - `diligence` — Test an explanation or inspect the evidence behind a proposal.
 - `investment` — Decide what to fund and under what conditions.
-- `rollout` — Agree what comes first or follow paths to a shared destination.
+- `rollout` — Compare workstreams across Now, Next and Later.
 - `delivery` — Check dates, dependencies and delivery risk.
 - `external` — Understand competitive forces or changes outside the organisation.
 - `alternatives` — Compare options against agreed criteria.
@@ -82,11 +82,11 @@ Leave out a roadmap unless sequencing changes the funding choice.
 ## rollout
 
 Which capability should come first, and how will the team decide to expand?
-Use `Referral/roadmap.diagram` for relative horizons across workstreams.
-Try `Referral/transformation.diagram` with the same topics when the reader
-needs to follow milestones toward a shared destination. Show one of these
-views when it answers the whole question. Preserve workstream IDs and empty
-horizons. Choose the delivery case if calendar dates govern the decision.
+Use `Referral/roadmap.diagram` to compare workstreams. Read down Now to
+find the first actions and across each row to see what follows. Keep
+workstream IDs, blank phases and any conditions for expansion. Leave out
+the comparison if the reader already understands the proposed change.
+Choose the delivery case if calendar dates govern the decision.
 
 ## delivery
 

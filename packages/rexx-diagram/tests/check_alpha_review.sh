@@ -7,14 +7,14 @@ export PATH=/usr/bin:/bin
 unset CREXX_PROVIDER_PATH DIAGRAM_RXVM DIAGRAM_REPLAY_IMAGE DIAGRAM_UML_IMAGE_DIR
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/diagram-alpha-review.XXXXXX")
 cleanup() {
-    for dir in first overview corrections square rounded flowing row separate strategy roadmap matrix sparse outside-in transformation invalid; do
+    for dir in first overview corrections square rounded flowing row separate strategy roadmap matrix sparse outside-in invalid; do
         for name in diagram.svg diagram.json diagram.projection.json; do
             file="$scratch/$dir/$name"
             if [ -f "$file" ]; then rm -- "$file"; fi
         done
         if [ -d "$scratch/$dir" ]; then rmdir -- "$scratch/$dir"; fi
     done
-    for name in report.json trial.diagram referral.model strategy.png transformation.png; do
+    for name in report.json trial.diagram referral.model strategy.png roadmap.png; do
         if [ -f "$scratch/$name" ]; then rm -- "$scratch/$name"; fi
     done
     rmdir -- "$scratch"
@@ -27,12 +27,12 @@ done
 labels=$("$tool" guide labels)
 printf '%s\n' "$labels" | grep -q 'every title, label, message and caption'
 for kind in graph screen-flow wireframe requirement-trace coverage-matrix strategy strategy-comparison strategy-roadmap roadmap \
-    strategy-matrix strategy-transformation strategy-outside-in; do
+    strategy-matrix strategy-outside-in; do
     guide=$("$tool" guide "$kind")
     case "$guide" in *"$labels") ;; *) exit 1 ;; esac
 done
 if "$tool" guide unknown; then exit 1; fi
-"$tool" guide suite | grep -q 'shared destination'
+"$tool" guide suite rollout | grep -q 'Referral/roadmap.diagram'
 for selection in current diligence investment rollout delivery external alternatives; do
     suite=$("$tool" guide suite "$selection")
     test "$(printf '%s\n' "$suite" | head -n 1)" = "## $selection"
@@ -62,6 +62,8 @@ grep -q "row 'status' is missing proposed" "$report"
 test ! -e "$scratch/invalid"
 "$tool" check roadmap.diagram
 "$tool" draw roadmap.diagram "$scratch/roadmap"
+"$tool" export "$scratch/roadmap" "$scratch/roadmap.png" --width 640
+sips -g pixelWidth "$scratch/roadmap.png" | grep -Eq 'pixelWidth: 640$'
 "$tool" inspect "$scratch/roadmap" > "$report"
 test "$(field roadmap_rows)" -eq 3
 test "$(field roadmap_rows.0.workstream)" = Progress
@@ -74,7 +76,7 @@ sed '/^item missing slot=now/d; /^item missing slot=next/d' roadmap.diagram > "$
 if "$tool" draw "$scratch/trial.diagram" "$scratch/invalid" > "$report" 2>&1; then exit 1; fi
 grep -q "row 'missing' is missing a now, next or later item" "$report"
 test ! -e "$scratch/invalid"
-for kind in matrix outside-in transformation; do
+for kind in matrix outside-in; do
     "$tool" draw "$kind.diagram" "$scratch/$kind"
     "$tool" inspect "$scratch/$kind" > "$report"
     case "$kind" in
@@ -87,22 +89,8 @@ for kind in matrix outside-in transformation; do
             test "$(field outside_in_rows)" -eq 3
             test "$(field outside_in_rows.0.test_lines)" -gt 0
             test "$(field outside_in_rows.1.id)" = missing ;;
-        transformation)
-            test "$(field milestones)" -eq 7
-            test "$(field milestones.0.id)" = '@now:status'
-            test "$(field milestones.6.id)" = '@later:contact'
-            field milestones.0.anchor_to_dot_pt | awk '$1 > 13 {ok=1} END {exit !ok}'
-            "$tool" inspect "$scratch/transformation" --mark '@next:status' > "$report"
-            test "$(field label)" = 'Show progress online'
-            "$tool" export "$scratch/transformation" "$scratch/transformation.png" --width 640
-            sips -g pixelWidth "$scratch/transformation.png" | grep -Eq 'pixelWidth: 640$' ;;
     esac
 done
-# The roadmap and the alternative view must carry exactly the same work.
-planned_rows() {
-    plutil -extract rows xml1 -o - "$scratch/$1/diagram.projection.json"
-}
-test "$(planned_rows roadmap)" = "$(planned_rows transformation)"
 # Distinguish a zero from an omitted value even with overlapping slot names.
 cat > "$scratch/trial.diagram" <<'MATRIX'
 diagram 2 strategy

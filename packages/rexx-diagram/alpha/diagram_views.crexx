@@ -17,7 +17,7 @@ guide: procedure = .int
   if kind == "strategy" then do
     say "Start with guide suite to choose views for the reader's decision. Then run guide strategy-NAME."
     say "Use comparison for a proposed change, matrix for decision criteria, outside-in to test a possible explanation,"
-    say "roadmap for the relative order of work or transformation for paths to a common goal."
+    say "or roadmap for the relative order of work across Now, Next and Later."
     say "Use proof FILE strategy to check the evidence behind actions, outcomes and measures in a strategy model."
     return 0
   end
@@ -46,18 +46,6 @@ guide: procedure = .int
       say 'item status slot=action label="Show progress online"'
       say "Each row needs observation, hypothesis and test. Omit action while it remains open."
       say "What would disprove the explanation? Check competing causes and cite the model IDs behind the claim."
-    end
-    when "strategy-transformation" then do
-      say "Use guide suite rollout. Keep roadmap IDs and horizons, switch the template and add one destination."
-      say 'diagram 2 strategy'
-      say 'template transformation'
-      say 'title label="Referral service"'
-      say 'item goal slot=destination label="Patients know what happens next"'
-      say 'item status slot=workstream label="Progress"'
-      say 'item status slot=now label="Define each status"'
-      say 'item status slot=next label="Show progress online"'
-      say "Use one to four paths. Trace each to its destination at 640 px. A blank phase has no milestone."
-      say "Run inspect DRAWING --mark @next:status to check a milestone. Use a roadmap table to compare stages."
     end
     when "strategy-roadmap" then do
       say "Group activities by workstream and relative order. Each ID needs a workstream and at least one horizon."

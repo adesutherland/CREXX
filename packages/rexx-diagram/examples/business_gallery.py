@@ -64,7 +64,6 @@ def generate(tool, examples, target):
         titles = {"org-chart": "Library organisation", "gantt": "Catalogue migration",
                   "strategy-comparison": "Strategic comparison",
                   "strategy-roadmap": "Strategic roadmap",
-                  "strategy-transformation": "Transformation map",
                   "strategy-outside-in": "Outside-in assessment",
                   "strategy-matrix": "Strategy matrix",
                   "strategy-swot": "SWOT", "strategy-five-forces": "Five Forces",

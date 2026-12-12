@@ -191,41 +191,6 @@
     }
   },
   {
-    "selector": "strategy-transformation",
-    "purpose": "Trace how a library locker trial could enable collection after closing.",
-    "alternative": "strategy-roadmap",
-    "why_kind": "A shared destination connects the preparation, trial and expansion.",
-    "edits": [
-      {
-        "old": "Check that readers can reach the locker entrance after the desk closes",
-        "new": "Check access"
-      }
-    ],
-    "selected": "original",
-    "reason": "Retain the longer caption so staff know to check physical access after closing.",
-    "witness": "@now:collection",
-    "answer": "Check whether readers can reach the locker entrance and test the text code before the trial.",
-    "expect": {
-      "collection": "nodes",
-      "id": "@now:collection",
-      "field": [
-        "height"
-      ],
-      "change": "decreases"
-    },
-    "purpose_choice": {
-      "selector": "strategy-transformation",
-      "why": "The reader needs to see how the three paths contribute to one result."
-    },
-    "visual_read": {
-      "selected": "original",
-      "proof_a": "original",
-      "question": "What needs checking and which phases are blank?",
-      "answer": "Verify access after closing and test the code. Text alerts has no Later item. Lost codes has no Now item.",
-      "reason": "A identifies the readers, physical entrance and time. B leaves all three unclear."
-    }
-  },
-  {
     "selector": "strategy-roadmap",
     "purpose": "Show a library manager what to check before the first locker trial and which work follows.",
     "alternative": "gantt",

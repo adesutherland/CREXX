@@ -121,8 +121,8 @@ strategy_view: procedure = .int
       when "template" then do
         if template \== "" then return failure(at, "duplicate template")
         template = row.id()
-        if wordpos(template, "comparison roadmap matrix outside-in transformation") = 0 then
-          return failure(at, "expected template comparison, roadmap, matrix, outside-in or transformation")
+        if wordpos(template, "comparison roadmap matrix outside-in") = 0 then
+          return failure(at, "expected template comparison, roadmap, matrix or outside-in")
       end
       when "title" then do
         if title \== "" then return failure(at, "duplicate title")
@@ -347,8 +347,6 @@ inspect_drawing: procedure = .int
     report = report || ',"matrix_rows":' || strategy_report(data, nodes, "matrix", matrix_columns(data, nodes))
   if algorithm == "rexx-strategy-outside-in" then
     report = report || ',"outside_in_rows":' || strategy_report(data, nodes, "outside-in", "observation hypothesis test action")
-  if algorithm == "rexx-strategy-transformation" then
-    report = report || ',"milestones":' || milestone_report(data, nodes)
   say report || '}'
   return 0
 
@@ -365,37 +363,6 @@ matrix_columns: procedure = .string
     if right(id, 2) == "-1" then columns = strip(columns left(id, length(id)-2))
   end
   return columns
-
-/* The marker path starts at the leftmost point of the circle. Measure
- * its centreline relative to the lowest text anchor, in document points.
- * Blank horizons are guides and must never become planned milestones. */
-milestone_report: procedure = .string
-  arg data = .rxjson..jsondocument, nodes = .int[]
-  result = .string[]
-  runs = .int[]
-  dot = .float
-  anchor = .float
-  h = .float
-  do i = 1 to nodes[0]
-    node = nodes[i]
-    if member_value(data, node, "shape") \== "transformation-milestone" then iterate
-    count = data.children(data.member(node, "texts"), runs)
-    entry = '{"id":' || jsonquote(member_value(data, node, "id")) || ',"lines":' || count
-    outline = data.member(data.member(node, "drawing"), "outline")
-    marker = data.element(outline, 1)
-    if count > 0 then do
-      last = data.member(runs[count], "anchor")
-      if data.node_float(data.element(marker, 3), dot) = 0 & data.node_float(data.element(last, 2), anchor) = 0 & ,
-        data.node_float(data.member(node, "height"), h) = 0 then do
-        gap = (dot-anchor)*h
-        entry = entry || ',"anchor_to_dot_pt":' || gap
-        if gap < 13.0 then entry = entry || ',"clearance_hint":"Check for a caption touching a milestone."'
-      end
-    end
-    if count > 4 then entry = entry || ',"suggestion":"Shorten this milestone or use the roadmap table."'
-    result[result[0]+1] = entry || '}'
-  end
-  return jsonarray(result)
 
 /* Count visible lines, including continuations of an unbroken word. Use
  * the IDs and measurements in the rendered drawing, never a second layout. */

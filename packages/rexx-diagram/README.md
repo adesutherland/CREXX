@@ -58,8 +58,8 @@ development CLI and the offline Apple Silicon alpha. Keep the existing
 roadmap and comparison syntax and rendering. Retain the STEP13.6 release gate.
 
 Use `crexx-diagram guide suite` to find the [selection questions](examples/kind-review/strategy-suite.md).
-Try `guide suite rollout` to choose between the roadmap and the transformation
-map. The [Referral starter](examples/referral/README.md) includes both views
+Try `guide suite rollout` to plan the Now, Next and Later columns.
+The [Referral starter](examples/referral/README.md) includes a roadmap
 and a [worked example of evidence checks](examples/referral/traceability.md).
 Strategy views are editable summaries. Matching topic IDs help readers trace
 the source across files. Editing one summary leaves the others unchanged.
@@ -67,12 +67,12 @@ the source across files. Editing one summary leaves the others unchanged.
 | Step | Observable acceptance |
 | --- | --- |
 | 14.1 · AC47 · Done locally | A generic matrix accepts ordered, author-named columns and sparse rows by ID. Test wrapping, omitted cells, duplicate and unknown slots, source diagnostics, inspection and unchanged earlier templates. |
-| 14.2 · AC48 · Done locally | Draw an alternative transformation map from the same workstreams and horizons, with an explicit destination, curved guides and labelled milestones. Inspect at 640 px for legible paths, distinct phases and label clearance. Preserve blanks. Dates and dependencies belong to Gantt. |
+| 14.2 · AC48 · Withdrawn | The Now, Next and Later table is the only strategic roadmap. |
 | 14.3 · AC49 · Done locally | Use a four-column outside-in assessment to distinguish observation, hypothesis, test and possible action. Demonstrate a fictional referral case with explicit model types for evidence, actions, outcomes and measures. Treat explanations as hypotheses even when an evidence link exists. |
 | 14.4 · AC50 · Done locally | Extend graph proofs with strategy traceability. Report named witnesses, conflicting or missing evidence, unsupported interventions, uncovered outcomes and missing measures. Verify a broken case and repair on the complete model. No inference of real-world truth, causality or investment returns. |
 | 14.5 · AC51 · Done locally | Give agents case-specific selection questions, example suites, alternatives and reasons to omit views through CLI guidance and the starter skill. Exercise selection with different audiences, named source examples, editable output, inspection and offline PNG export. |
 
-AC48–49 build on AC47. AC50 uses the AC49 relationship vocabulary.
+AC49 builds on AC47. AC50 uses the AC49 relationship vocabulary.
 AC51 brings those choices together. Compare the original, preferred and
 polished permit views at the same width. Keep private examples separate
 from the redistributable fictional examples.

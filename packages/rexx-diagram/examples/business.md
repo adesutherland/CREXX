@@ -81,7 +81,6 @@ evidence in each caption.
 | [Strategic comparison](business/strategy-comparison.diagram) | Use the same row ID for three `item ID SLOT LABEL` declarations. The slots are `topic`, `current` and `proposed`. |
 | [Strategic roadmap](business/strategy-roadmap.diagram) | Give each ID one `workstream` and at least one of `now`, `next` and `later`. |
 | [Matrix](business/strategy-matrix.diagram) | Declare the columns in order, then add rows by ID. |
-| [Transformation map](business/strategy-transformation.diagram) | Give the roadmap one destination and one to four workstreams. |
 | [Outside-in assessment](business/strategy-outside-in.diagram) | Each ID needs `observation`, `hypothesis` and `test`. Add `action` when there is an option to discuss. |
 | [SWOT](business/strategy-swot.diagram) | `item ID SLOT LABEL`, with slots `strength weakness opportunity threat`. |
 | [Five Forces](business/strategy-five-forces.diagram) | `item ID SLOT LABEL`, with `rivalry` in the centre and `entrant supplier buyer substitute` around it. |
@@ -101,7 +100,7 @@ example and the [model guide](referral/traceability.md) to check evidence.
 The development CLI supports both versions of the strategy DSL.
 Run `guide syntax strategy-matrix --version 2 --example` to print named
 source. In the Mac alpha use the named syntax below and `guide strategy`.
-The alpha includes the matrix, comparison, roadmap, transformation and
+The alpha includes the matrix, comparison, roadmap and
 outside-in views. The other strategy templates and Gantt are available in
 the development CLI.
 
@@ -185,29 +184,6 @@ fit their columns. Split them if the text shrinks too far at publication
 width. In the alpha the projection preserves the column order separately
 from each row's `cells`. The inspector counts lines by slot, including zero
 for an omitted cell.
-
-### Trace workstreams to one destination
-
-Copy the editable roadmap. Change the template declaration to
-`template transformation` and give the workstreams a shared destination.
-
-```text
-item goal slot=destination label="Collect books after closing"
-```
-
-Version 1 uses `item goal destination Collect books after closing`.
-Preserve the workstream IDs and populated horizons. The transformation
-map follows the sunshine chart convention, with Today at lower left and
-the destination at upper right. Give each of up to four workstreams one
-to three milestones. A coloured path crosses blank horizons without
-drawing dots. A path joining the destination states an intended
-contribution. Use explicit relationships for prerequisites.
-
-Read the diagram at 640 px and follow each dot along its own path. The
-milestone ID is `@HORIZON:ROW`, for example `@now:collection`. The alpha
-reports the vertical distance from the last caption anchor to the dot
-centre in points. A gap under 13 points or more than four lines calls for a
-closer look. The gap describes anchors, not the ink boundary of each glyph.
 
 ### Test an outside-in explanation
 

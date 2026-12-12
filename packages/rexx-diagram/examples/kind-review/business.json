@@ -15,7 +15,7 @@
     "preserve": "Keep the Gregorian start and finish dates, milestone dates, uniform time scale and finish-to-start dependencies intact."
   },
   "strategy": {
-    "composition": "Run guide suite to identify the decision. Choose comparison for a proposal, a matrix for options, or outside-in to test explanations. Choose a roadmap for relative order or transformation for paths to a shared destination. Use SWOT for capabilities and pressures, Five Forces for industry structure, PESTLE for external factors, Ansoff for growth or BCG for a measured portfolio.",
+    "composition": "Run guide suite to identify the decision. Choose comparison for a proposal, a matrix for options, or outside-in to test explanations. Choose a roadmap to compare the order of work across teams. Use SWOT for capabilities and pressures, Five Forces for industry structure, PESTLE for external factors, Ansoff for growth or BCG for a measured portfolio.",
     "polish": "Check the category or axis labels that justify the chosen framework. Reorder findings within a category or shorten captions if a paired proof makes the evidence easier to find.",
     "preserve": "Keep every finding's category, every option's product and market status, and every plotted value and threshold that the chosen framework uses."
   },
@@ -28,11 +28,6 @@
     "composition": "Begin with an observable symptom. Write the cause as a hypothesis and name a check that could overturn it. Use more than one row for competing explanations. See guide suite diligence.",
     "polish": "Read each check against the hypothesis. Replace general requests for more data with the record or comparison that would settle the question.",
     "preserve": "Preserve source references, contradictory evidence and qualifications. An action remains conditional. A proposed check supplies no evidence until it is run."
-  },
-  "strategy-transformation": {
-    "composition": "Name a concrete destination. Reuse the roadmap workstream IDs and horizons. Choose this view for convergence, or the roadmap table to compare work by phase. See guide suite rollout.",
-    "polish": "Trace one path from Today to the destination, then its closest neighbour. Check the dot under each caption. Try shorter milestones or fewer workstreams if two paths become hard to distinguish.",
-    "preserve": "Keep the destination, milestone order and empty horizons. A curve across a blank phase adds no milestone, dependency or delivery date."
   },
   "strategy-roadmap": {
     "composition": "Give each workstream a row. Put activities under Now, Next or Later. Leave a horizon blank where no work is listed. Use Gantt for calendar dates and dependencies.",

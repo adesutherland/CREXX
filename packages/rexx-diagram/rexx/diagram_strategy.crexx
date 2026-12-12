@@ -31,7 +31,7 @@ build_category_template: procedure = .string
 
 built_in: procedure = .boolean
   arg name = .string
-  return wordpos(name, "swot five-forces pestle ansoff bcg comparison roadmap matrix transformation outside-in") > 0
+  return wordpos(name, "swot five-forces pestle ansoff bcg comparison roadmap matrix outside-in") > 0
 
 validate_categories: procedure = .string
   arg name = .string, arrangement = .string, slots = .string, headings = .string[]
@@ -78,7 +78,7 @@ build_from_declarations: procedure = .string
           if template \== custom_name then return located(data, row, 2, "expected category template '" || custom_name || "'")
         end
         else if \built_in(template) then
-          return located(data, row, 2, "expected swot, five-forces, pestle, ansoff, bcg, comparison, roadmap, matrix, transformation or outside-in")
+          return located(data, row, 2, "expected swot, five-forces, pestle, ansoff, bcg, comparison, roadmap, matrix or outside-in")
       end
       when "title" then do
         if title \== "" then return located(data, row, 1, "duplicate title")
@@ -99,7 +99,7 @@ build_from_declarations: procedure = .string
   if title == "" then return located(data, 1, 1, "expected a strategy title")
   if threshold_row \= 0 & template \== "bcg" then
     return located(data, threshold_row, 1, "threshold belongs to the bcg template")
-  if wordpos(template, "comparison roadmap matrix transformation outside-in") > 0 then do
+  if wordpos(template, "comparison roadmap matrix outside-in") > 0 then do
     entries = .strategy_rows(template)
     do row = 2 to data.count()
       command = data.field(row, 1)
@@ -525,13 +525,11 @@ strategy_rows: class
   _keys = .string[]
   _at = .string[]
   _cells = .string[]
-  _destination = .string
 
   *: factory
     arg template = .string
     _template = template
     _slots = ""
-    _destination = ""
     select
       when template == "comparison" then do
         _slots = "topic current proposed"
@@ -546,7 +544,7 @@ strategy_rows: class
         _headings[3] = "How to check"
         _headings[4] = "Possible action"
       end
-      when template == "roadmap" | template == "transformation" then do
+      when template == "roadmap" then do
         _slots = "workstream now next later"
         _headings[1] = "Workstream"
         _headings[2] = "Now"
@@ -563,12 +561,6 @@ strategy_rows: class
     at = line || ":" || column || ": "
     if \valid_id(id) | length(id) > 240 then return at || "expected a " || _template || " row ID of at most 240 characters"
     if strip(label) == "" | length(label) > 240 then return at || "expected 1 to 240 characters for " || id part
-    if _template == "transformation" & part == "destination" then do
-      if id \== "goal" then return at || "use item goal for the destination"
-      if _destination \== "" then return at || "duplicate destination"
-      _destination = label
-      return ""
-    end
     if _template == "matrix" then do
       if id == "columns" then do
         if _keys[0] > 0 then return at || "declare matrix columns before the first row"
@@ -594,7 +586,6 @@ strategy_rows: class
     end
     base = (index - 1) * _headings[0]
     if index > _keys[0] then do
-      if _template == "transformation" & index > 4 then return at || "show up to four workstreams per transformation map or use template roadmap"
       _keys[index] = id
       _at[index] = at
       do j = 1 to _headings[0]
@@ -612,7 +603,6 @@ strategy_rows: class
     rows = .string[]
     columns = .string[]
     result = '{"kind":"strategy","template":' || jsonquote(_template) || ',"title":' || jsonquote(title)
-    if _destination \== "" then result = result || ',"destination":' || jsonquote(_destination)
     j = .int
     if _template == "matrix" then do
       do j = 1 to _headings[0]
@@ -638,11 +628,6 @@ strategy_rows: class
     arg document = .diagram..document, title = .string
     if strip(title) == "" | length(title) > 100 then return "1:1: expected a strategy title of 1 to 100 characters"
     if _keys[0] = 0 then return "1:1: expected at least one " || _template || " row"
-    if _template == "transformation" & _destination == "" then return "1:1: add item goal with slot destination"
-    labels = .string[]
-    now = .string[]
-    following = .string[]
-    later = .string[]
     do i = 1 to _keys[0]
       missing = _at[i] || _template || " row '" || _keys[i] || "' is missing "
       base = (i-1) * _headings[0]
@@ -660,15 +645,8 @@ strategy_rows: class
       end
       else do
         if _cells[base+2] == "" & _cells[base+3] == "" & _cells[base+4] == "" then return missing || "a now, next or later item"
-        if _template == "transformation" then do
-          labels[i] = _cells[base+1]
-          now[i] = _cells[base+2]
-          following[i] = _cells[base+3]
-          later[i] = _cells[base+4]
-        end
       end
     end
-    if _template == "transformation" then return draw_transformation(document, title, _destination, _keys, labels, now, following, later)
     return draw_rows(document, title, _template, _slots, _headings, _keys, _cells)
 
 /* Use a fixed reading width. A long caption grows its row, never the
@@ -850,208 +828,3 @@ draw_rows: procedure = .string
     top = top + h + 9.0
   end
   return position_document(doc, "rexx-strategy-" || template, names, x, y)
-
-/** Position an authored journey on three relative horizons. Adjacent nodes
- * share a guide endpoint while their boxes stay disjoint for RXPA reflow. */
-draw_transformation: procedure = .string
-  arg doc = .diagram..document, title = .string, destination = .string, ids = .string[], headings = .string[], ,
-    now = .string[], next = .string[], later = .string[]
-  constant BLANK = "M 0 0 L 0 0"
-  constant INK = "#18364A"
-  constant GUIDE = "#577C91"
-  constant GOAL = "#F8E4BA"
-  constant WORKSTREAM_WIDTH = 120.0
-  constant PHASE_WIDTH = 134.0
-  constant STEP_RISE = 21.0
-  if doc.set_theme("#FFFFFF", "#F6F9FA", "#CADAE0", GUIDE, INK) \= 0 then return doc.diagnostic().message()
-  names = .string[]
-  x = .float[]
-  y = .float[]
-
-  goal_lines = row_lines(destination, 10.3)
-  goal_height = 62.0 + 16.0 * goal_lines[0]
-  goal_curve = transformation_coord(floatmax(0.0, goal_height - 112.0), goal_height)
-  goal_shape = "M 0 0 L 1 0 L 1 1 L 0.64 1 C 0.27 1 0" ,
-    transformation_coord(goal_height - 46.0, goal_height) "0" goal_curve "L 0 0 Z"
-  if doc.add_node("@destination", destination, 193.0, goal_height) \= 0 then return doc.diagnostic().message()
-  if doc.set_node_drawing("@destination", "transformation-destination", goal_shape, "", GOAL, GOAL) \= 0 then
-    return doc.diagnostic().message()
-  if doc.add_node_text("@destination", "@heading", "Destination", 44.0 / 193.0, 20.0 / goal_height, "start", "normal") \= 0 then
-    return doc.diagnostic().message()
-  if transformation_text(doc, "@destination", goal_lines, 44.0 / 193.0, 42.0, goal_height, "heading") \= 0 then
-    return doc.diagnostic().message()
-  names[1] = "@destination"
-  x[1] = 415.0
-  y[1] = 0.0
-
-  title_lines = row_lines(title, 25.0)
-  title_height = 22.0 + 16.0 * title_lines[0]
-  if doc.add_node("@title", title, 386.0, title_height) \= 0 then return doc.diagnostic().message()
-  if doc.set_node_drawing("@title", "strategy-caption", BLANK, "", "#FFFFFF", "#FFFFFF") \= 0 then
-    return doc.diagnostic().message()
-  if transformation_text(doc, "@title", title_lines, 0.0, 12.0, title_height, "heading") \= 0 then return doc.diagnostic().message()
-  names[2] = "@title"
-  x[2] = 14.0
-  y[2] = 7.0
-  phase_top = floatmax(goal_height, title_height + 7.0) + 9.0
-  phase_names = .string[]
-  phase_names[1] = "Now"
-  phase_names[2] = "Next"
-  phase_names[3] = "Later"
-  phase = .int
-  do phase = 1 to 3
-    caption = "@phase-" || lower(phase_names[phase])
-    if add_caption(doc, caption, phase_names[phase], PHASE_WIDTH, 25.0, "start", "heading") \= 0 then
-      return doc.diagnostic().message()
-    names[phase + 2] = caption
-    x[phase + 2] = 14.0 + WORKSTREAM_WIDTH + PHASE_WIDTH * (phase - 1)
-    y[phase + 2] = phase_top + STEP_RISE * (3 - phase)
-  end
-
-  starts = .float[]
-  ends = .float[]
-  track_top = phase_top + 2.0 * STEP_RISE + 30.0
-  colours = .string[]
-  colours[1] = "#397D7C"
-  colours[2] = "#5D6DA4"
-  colours[3] = "#A15E79"
-  colours[4] = "#926C30"
-  phase_labels = .string[]
-  phase_lines = .string[]
-  phase_label = .string
-  phase_x = .float
-  phase_y = .float
-  row = .int
-  k = .int
-  do row = 1 to ids[0]
-    stream_lines = row_lines(headings[row], 8.0)
-    now_lines = row_lines(now[row], 10.5)
-    next_lines = row_lines(next[row], 10.5)
-    later_lines = row_lines(later[row], 10.5)
-    track_height = 43.0 + 16.0 * intmax(stream_lines[0], intmax(now_lines[0], intmax(next_lines[0], later_lines[0])))
-    stream = ids[row]
-    start = track_top + track_height + 10.0
-    starts[row] = start
-    ends[row] = track_top + track_height - 14.0 - 3.0 * STEP_RISE
-    if doc.add_node(stream, headings[row], WORKSTREAM_WIDTH, track_height) \= 0 then return doc.diagnostic().message()
-    stream_path = "M 0" transformation_coord(track_height - 5.0, track_height) || " C 0.48" ,
-       transformation_coord(track_height - 5.0, track_height) "0.51" transformation_coord(track_height - 29.0, track_height) ,
-       "1" transformation_coord(track_height - 29.0, track_height)
-    paint = colours[row]
-    if doc.set_node_drawing(stream, "transformation-workstream", BLANK, stream_path, paint, paint) \= 0 then
-      return doc.diagnostic().message()
-    text_y = track_height - 42.0 - 16.0 * (stream_lines[0] - 1)
-    if transformation_text(doc, stream, stream_lines, 6.0 / WORKSTREAM_WIDTH, text_y, track_height, "heading") \= 0 then
-      return doc.diagnostic().message()
-    k = names[0] + 1
-    names[k] = stream
-    x[k] = 14.0
-    y[k] = track_top + 15.0
-
-    phase_labels[1] = now[row]
-    phase_labels[2] = next[row]
-    phase_labels[3] = later[row]
-    do phase = 1 to 3
-      phase_label = phase_labels[phase]
-      select phase
-        when 1 then phase_lines = now_lines
-        when 2 then phase_lines = next_lines
-        otherwise phase_lines = later_lines
-      end
-      phase_x = 14.0 + WORKSTREAM_WIDTH + PHASE_WIDTH * (phase - 1)
-      phase_y = track_top - STEP_RISE * (phase - 1)
-      part = lower(phase_names[phase]) || ":" || stream
-      node = "@" || part
-      shape = "transformation-milestone"
-      outline = BLANK
-      if phase_label == "" then do
-        node = "@guide-" || part
-        shape = "transformation-guide"
-      end
-      else outline = transformation_dot(9.0, track_height - 14.0, 4.5, PHASE_WIDTH, track_height)
-      entry = transformation_coord(track_height - 14.0, track_height)
-      exit_y = transformation_coord(track_height - 14.0 - STEP_RISE, track_height)
-      segment = "M 0" entry "L" transformation_coord(9.0, PHASE_WIDTH) entry ,
-        "C 0.43" entry "0.58" exit_y "1" exit_y
-      if doc.add_node(node, phase_label, PHASE_WIDTH, track_height) \= 0 then return doc.diagnostic().message()
-      if doc.set_node_drawing(node, shape, outline, segment, paint, paint) \= 0 then return doc.diagnostic().message()
-      text_y = track_height - 45.0 - 16.0 * (phase_lines[0] - 1)
-      if transformation_text(doc, node, phase_lines, 6.0 / PHASE_WIDTH, text_y, track_height, "normal") \= 0 then
-        return doc.diagnostic().message()
-      k = names[0] + 1
-      names[k] = node
-      x[k] = phase_x
-      y[k] = phase_y
-    end
-    track_top = start + 26.0
-  end
-
-  /* Bend each track into its own channel along the destination's lower edge.
-   * Inner paths turn earlier so the channels remain ordered and disjoint. */
-  today_y = track_top - 8.0
-  arrival_height = today_y - goal_height
-  departure_height = today_y - starts[1]
-  spine = "M 0.857142857 0 L 0.857142857 1"
-  arrival = ""
-  gutter = 14.0 + WORKSTREAM_WIDTH + 3.0 * PHASE_WIDTH
-  gutter_width = 608.0 - gutter
-  do row = 1 to ids[0]
-    branch_y = transformation_coord(starts[row] - starts[1], departure_height)
-    spine = spine "M 0.857142857" branch_y "L 1" branch_y
-    approach_x = 0.28 + 0.21 * (row - 1)
-    approach = transformation_coord(approach_x, 1.0)
-    raise = floatmin(73.0, ends[row] - goal_height)
-    from_y = transformation_coord(ends[row] - goal_height, arrival_height)
-    turn_y = transformation_coord(ends[row] - goal_height - raise, arrival_height)
-    elbow_y = transformation_coord(ends[row] - goal_height - raise * 0.47, arrival_height)
-    arrival = space(arrival "M 0" from_y "C" transformation_coord(approach_x * 0.48, 1.0) from_y ,
-      approach elbow_y approach turn_y "L" approach "0")
-  end
-  if doc.add_node("@departure", "", 14.0, departure_height) \= 0 then return doc.diagnostic().message()
-  if doc.set_node_drawing("@departure", "transformation-guide", BLANK, spine, GUIDE, GUIDE) \= 0 then return doc.diagnostic().message()
-  if doc.add_node("@arrival", "", gutter_width, arrival_height) \= 0 then return doc.diagnostic().message()
-  if doc.set_node_drawing("@arrival", "transformation-guide", BLANK, arrival, GUIDE, GUIDE) \= 0 then return doc.diagnostic().message()
-  if doc.add_node("@today", "Today", 96.0, 28.0) \= 0 then return doc.diagnostic().message()
-  today_dot = transformation_dot(12.0, 11.0, 5.0, 96.0, 28.0)
-  today_stem = "M 0.125 0 L 0.125" transformation_coord(11.0, 28.0)
-  if doc.set_node_drawing("@today", "transformation-today", today_dot, today_stem, GUIDE, GUIDE) \= 0 then return doc.diagnostic().message()
-  if doc.add_node_text("@today", "@heading", "Today", 27.0 / 96.0, 11.0 / 28.0, "start", "heading") \= 0 then
-    return doc.diagnostic().message()
-  k = names[0] + 1
-  names[k] = "@departure"
-  x[k] = 0.0
-  y[k] = starts[1]
-  names[k + 1] = "@arrival"
-  x[k + 1] = gutter
-  y[k + 1] = goal_height
-  names[k + 2] = "@today"
-  x[k + 2] = 0.0
-  y[k + 2] = today_y
-  return position_document(doc, "rexx-strategy-transformation", names, x, y)
-
-transformation_coord: procedure = .string
-  arg value = .float, extent = .float
-  return floatformat(value / extent, 1, 9)
-
-transformation_text: procedure = .int
-  arg doc = .diagram..document, owner = .string, lines = .string[], x = .float, y = .float, height = .float, style = .string
-  do line = 1 to lines[0]
-    if doc.add_node_text(owner, "@line-" || line, lines[line], x, y / height, "start", style) \= 0 then return 1
-    y = y + 16.0
-  end
-  return 0
-
-transformation_dot: procedure = .string
-  arg x = .float, y = .float, radius = .float, width = .float, height = .float
-  control = radius * 0.55228475
-  l = transformation_coord(x - radius, width)
-  r = transformation_coord(x + radius, width)
-  t = transformation_coord(y - radius, height)
-  b = transformation_coord(y + radius, height)
-  mx = transformation_coord(x, width)
-  my = transformation_coord(y, height)
-  xl = transformation_coord(x - control, width)
-  xr = transformation_coord(x + control, width)
-  yt = transformation_coord(y - control, height)
-  yb = transformation_coord(y + control, height)
-  return "M" l my "C" l yt xl t mx t "C" xr t r yt r my "C" r yb xr b mx b "C" xl b l yb l my "Z"
