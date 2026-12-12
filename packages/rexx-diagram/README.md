@@ -68,7 +68,14 @@ Python migration separately from what a recipient actually needs.
 | 13.5 · AC45 · Done | Codex can query change impact, reachability, dominance and direct coverage using author-defined relationship types. Results identify scope, typed witnesses, counterexamples and missing evidence. The booking and document-release examples include baseline, broken and repaired models. View selection and placement preserve the results. |
 | 13.6 · AC46 · Handoff | Qualify the exact signed, notarised macOS ARM64 package in an independent Apple Silicon environment with Codex. Include the starter, skill, minimum tested macOS version and quick start. Run the complete booking exercise before recipient handoff. |
 
-The next step is 13.6, the signed tester handoff.
+**AC28 and AC42, pre-handoff review.** Check for a short sideways step
+between facing centre ports, including pinned boxes. The graph reviewer
+and the installed inspector should suggest the same comparison for a
+visible step in square, rounded and flowing routes. Exercise both axes,
+clear straight routes and intentional off-centre ports. Give the reviewing
+agent one offline wording check across the guides. The skills distinguish
+the diagram the tool inspected from separate presentation work.
+The signed handoff in 13.6 remains open.
 
 For AC42 use ordinary `rxlink` on the application, its diagram modules and
 the required `library`, `classlib` and `rxfnsl` inputs before forging the
@@ -82,6 +89,15 @@ state the assumptions and diagnose missing inputs. A declared verification
 link records coverage; a test execution has its own evidence. The operating
 guide and Codex skill must show how to choose a question, interpret its result
 and rerun it on a different domain.
+
+**Starting with one arrow.** In the [Referral starter](examples/referral/README.md),
+draw `first.diagram` and read its five lines of source. The overview and
+correction loop use one fictional model. Compare them at 640 px, then
+test whether the proposed shortcut bypasses the check. Use
+`crexx-diagram guide graph` for a route and wording review, or
+`crexx-diagram guide labels` for the short wording check alone.
+The agent applies these instructions offline. Text review still requires
+the source and the intended reader's context.
 
 **Using the Booking and graph proof starters.** Open the bundled `Booking`
 folder in Codex and ask whether a room can be saved before availability has
@@ -105,7 +121,10 @@ to stage and relocate the tool on an Apple Silicon Mac.
 
 The alpha inspector reports endpoint IDs, labels, ports, route lengths and
 bends on an orthogonal routing skeleton, shared ports and clearance to
-unrelated node boxes. Use the rendering to judge caption associations.
+unrelated node boxes. An edge's optional `dogleg` object suggests comparing
+port centres and reports the axis, offset, style and one trial centre in points.
+It looks for at least 2 pt of offset and 2 pt of clearance to other node
+boxes. Use the rendering to check nearby edges and caption associations.
 The full development inspector also measures rendered ink, proximity between
 connectors, typography and palette. That inspector, the multi-format command,
 and much of the gallery and regression harness still use Python. Configure
@@ -1773,6 +1792,27 @@ of three or more tracks the spread between adjacent ink gaps is compared
 with 1.5 CSS pixels. These are publication-scale design thresholds. Rounded
 corners use their rendered geometry. Curved portions do not contribute to
 the sustained straight-run length.
+
+**Possible unnecessary doglegs.** Read `review_prompts` in `assess --hints`
+even when every check passes. The development inspector includes the count
+under `review_prompt_count`. Look for `connector-dogleg` or
+`graph_connector_review.doglegs` when a two-turn route joins the midpoints
+of facing sides. A stepped route can be shortest for the current ports.
+Equal left edges still leave a 12 pt offset between boxes 104 and 128 pt wide.
+
+The step must span at least 2 CSS pixels at the requested width and at most
+a quarter of both the forward distance and the smaller box dimension across
+the route. At least one centre line must clear other boxes and rendered
+connectors. The test uses the routing points to recognise a step under
+square, rounded or flowing ink. It skips off-centre ports, cross-frame
+routes and declared trunks. The report gives candidate centres for comparison.
+It cannot guarantee that resizing a box will preserve the rest of the layout.
+
+Keep the connector style fixed while comparing aligned centres or equal
+widths in a column (heights in a row). Retain pins and meaningful ports.
+Redraw, inspect the neighbours and read the labels again. Apply the style
+guide separately. Where the author has a choice, compare which route is
+easiest to follow at the publication width. A curve alone incurs no penalty.
 
 An explicit directed trunk suits a family whose source, direction and meaning
 are shared in the overview. Use separate ports and tracks when tracing individual

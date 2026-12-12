@@ -51,8 +51,12 @@ crexx-diagram assess OUT/reading-profile.json OUT/diagram.svg OUT/diagram.json -
 
 Use the actual publication width in place of 640. The report returns the relevant review rules together with design suggestions, appearance observations and any failed or unmeasured checks. Inspect the named marks and the evidence behind each finding. A contrast minimum locates the weakest sampled ink. The count below threshold helps distinguish a single joint from a faint stretch of line. With an empty profile path, the assessment includes all eligible relationships.
 
+Read every `review_prompts` entry even when all checks pass. For a `connector-dogleg`, compare the centres of the ports. If the pins permit it, try matching box widths for a column or heights for a row. Keep the style constant for this trial. Judge curves separately against the style guide, traceability and label clearance. Explain any step kept for spacing or meaning.
+
 Try a source edit that preserves the facts and respects the view’s positioning rules. Where geometry is editable, `alignment_review.edit_trials` gives the order of proposed moves and competing alignments. Use `--guides FILE` to track an intentional reference. For routed-graph optimisation, give `improve` the purpose, priority edge IDs and a rationale, and protect other important routes. Use `inspect --edge ID` for a routed edge or `inspect --span ID` for an authored relationship. Use the full assessment or `--aesthetics` for detailed evidence.
 
 Compare the unannotated control and trial at the same width and thresholds. Give a fresh reader the primary purpose before the secondary question, without scores or version labels. If those tasks favour different drawings, record the trade-off and choose for the intended audience. Recheck any new findings and explain deliberate exceptions or disagreement. The [package guide](../../../packages/rexx-diagram/README.md) documents the commands and the replayable examples.
+
+Apply the wording review in `guide review KIND` to all visible copy. Regenerate the final diagram from its editable source and link it. Identify any separate slide composition or external drawing and state which rendering the inspector actually checked.
 
 When the graph inspector flags a crowded connector group, follow its notation-specific comparison guidance and ask the reader to trace the two closest routes independently.

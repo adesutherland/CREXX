@@ -1,7 +1,7 @@
 {
   "graph": {
     "composition": "Trace the entry and a competing route. Where the connector review flags a crowded group on the reader’s path, compare an explicit trunk for equivalent relationships with individually spaced ports. Keep different meanings and directions identifiable.",
-    "polish": "Compare both drawings at the publication width. Follow the closest pair from origin to arrowheads. Inspect the clear ink gap and its run length, the spacing of neighbouring tracks and any clear facing-port alternative. Record which treatment you kept and why.",
+    "polish": "Compare both drawings at publication width. Follow the closest pair from origin to arrowheads. Inspect the ink gap, run length, track spacing and facing-port alternatives. For a possible dogleg, compare aligned port centres with the same connector style. Then apply the style guide or compare square, rounded and flowing routes for legibility. Record which treatment you kept and why.",
     "preserve": "Keep directed endpoints, meaningful named ports, containment and any pinned positions or spacing constraints."
   },
   "class": {

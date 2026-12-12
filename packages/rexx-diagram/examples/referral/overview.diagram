@@ -1,0 +1,11 @@
+diagram 2 graph
+view complete purpose="Follow a complete referral." audience="Booking team" question="What happens before the team offers a slot?"
+use "referral.model"
+show receive width=136
+show check-details width=144 style=accent
+show offer width=136
+show review
+show ready
+pin receive x=0 y=0
+pin check-details x=232 y=0
+pin offer x=472 y=0

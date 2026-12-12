@@ -1,7 +1,7 @@
 """Measured connector corridors and declared directed trunks in dependency graphs.
 
-The review consumes matched rendered paths. Router waypoints are deliberately
-not used for length or clearance: a rounded-away corner is not visible ink.
+Length and clearance use matched rendered paths. The routing skeleton identifies
+two-turn steps even when the visible connector rounds or joins the turns.
 """
 
 from collections import defaultdict
@@ -20,6 +20,7 @@ MIN_SUSTAINED_LENGTH_PX = 18.0
 MIN_ENDPOINT_LENGTH_PX = 10.0
 MAX_GAP_SPREAD_PX = 1.5
 MIN_DETOUR_SAVING_PX = 4.0
+MIN_DOGLEG_PX = 2.0
 OBSTACLE_CLEARANCE_PX = 2.0
 SIDES = {"west": (0, -1), "east": (0, 1), "north": (1, -1), "south": (1, 1)}
 
@@ -534,20 +535,21 @@ def candidate_clear(points, id_, edge, owners, routes, widths, bounds, scale, co
     return True
 
 
+def ancestors(owner_id, owners, containers):
+    result = set()
+    parent = owners[owner_id].get("parent")
+    while parent is not None:
+        if not isinstance(parent, str) or parent not in containers or parent in result:
+            raise ValueError(f"Graph owner {owner_id!r} has invalid container ancestry")
+        result.add(parent)
+        parent = containers[parent].get("parent")
+    return result
+
+
 def detour_review(model, routes, widths, trunks, scale, bounds):
     edges = collection(model, "edges", required=True)
-    owners = collection(model, "nodes", required=True) | collection(model, "containers")
     containers = collection(model, "containers")
-
-    def ancestors(owner_id):
-        result = set()
-        parent = owners[owner_id].get("parent")
-        while parent is not None:
-            if not isinstance(parent, str) or parent not in containers or parent in result:
-                raise ValueError(f"Graph owner {owner_id!r} has invalid container ancestry")
-            result.add(parent)
-            parent = containers[parent].get("parent")
-        return result
+    owners = collection(model, "nodes", required=True) | containers
     detours = []
     for id_, route in sorted(routes.items()):
         edge = edges[id_]
@@ -556,7 +558,7 @@ def detour_review(model, routes, widths, trunks, scale, bounds):
         start, end = route.parts[0][0], route.parts[-1][-1]
         current_sides = [port_sides(owners[edge[which]], edge.get(which + "_port"), p)
                          for which, p in (("source", start), ("target", end))]
-        common_frames = ancestors(edge["source"]) & ancestors(edge["target"])
+        common_frames = ancestors(route.source, owners, containers) & ancestors(route.target, owners, containers)
         options = []
         for source_side, target_side in (("east", "west"), ("west", "east"), ("south", "north"), ("north", "south")):
             axis, direction = SIDES[source_side]
@@ -622,6 +624,68 @@ def detour_review(model, routes, widths, trunks, scale, bounds):
     return detours
 
 
+def dogleg_review(model, routes, widths, scale, bounds):
+    """Suggest a source comparison when a short step joins two centred ports.
+
+    Moving a centre can change the layout even if the routing is already
+    shortest for the given ports. Never emit an automatic move or rebind.
+    """
+    nodes = collection(model, "nodes", required=True)
+    containers = collection(model, "containers")
+    owners = nodes | containers
+    findings = []
+    for edge in model["edges"]:
+        id_ = edge["id"]
+        route = routes[id_]
+        if (route.dashed or route.source == route.target or edge.get("routing_group")
+                or edge.get("reporting_group") or route.source not in nodes or route.target not in nodes):
+            continue
+        source, target = nodes[route.source], nodes[route.target]
+        if source.get("parent") != target.get("parent"):
+            continue
+        points = edge.get("points")
+        if not isinstance(points, list) or len(points) != 4:
+            continue
+        a, b, c, d = (point(p, id_) for p in points)
+        if not matches_point(a, route.parts[0][0]) or not matches_point(d, route.parts[-1][-1]):
+            continue
+        axis = int(near(a[0], b[0]))
+        cross = 1 - axis
+        if (not near(a[cross], b[cross]) or not near(b[axis], c[axis]) or not near(c[cross], d[cross])
+                or (b[axis] - a[axis]) * (d[axis] - c[axis]) <= 0):
+            continue
+        first, last = box(source), box(target)
+        direction = 1 if d[axis] > a[axis] else -1
+        if (not any(SIDES[side] == (axis, direction) for side in port_sides(source, edge.get("source_port"), a))
+                or not any(SIDES[side] == (axis, -direction) for side in port_sides(target, edge.get("target_port"), d))):
+            continue
+        offset = abs(a[cross] - d[cross])
+        run = abs(a[axis] - d[axis])
+        if offset * scale < MIN_DOGLEG_PX or offset * 4 > min(run, first[cross + 2], last[cross + 2]):
+            continue
+        if (not near(a[cross], first[cross] + first[cross + 2] / 2)
+                or not near(d[cross], last[cross] + last[cross + 2] / 2)):
+            continue
+        common_frames = ancestors(route.source, owners, containers)
+        trials = []
+        for centre in (a[cross], d[cross]):
+            line = [list(a), list(d)]
+            line[0][cross] = line[1][cross] = centre
+            if candidate_clear(line, id_, edge, owners, routes, widths, bounds, scale, common_frames):
+                trials.append(centre)
+        if trials:
+            findings.append({
+                "kind": "connector-dogleg", "id": id_, "status": "compare",
+                "nodes": [route.source, route.target], "axis": "xy"[cross],
+                "offset_pt": offset, "offset_px": offset * scale, "trial_centres_pt": trials,
+                "style": model.get("connector_style", "square"),
+                "curved_ink": any(len(part) > 2 for part in route.parts),
+                "suggestion": "Compare aligned centres or matching box sizes. Preserve pins and meaningful ports. "
+                              "Redraw with the same style and recheck captions and surrounding routes.",
+            })
+    return findings
+
+
 def graph_connector_review(model, routes, paths, widths, scale, bounds):
     reviews, trunks = declared_trunks(model, routes, paths, widths, scale)
     groups = corridor_review(model, routes, widths, trunks, scale)
@@ -635,10 +699,12 @@ def graph_connector_review(model, routes, paths, widths, scale, bounds):
             "thresholds": {"min_clear_gap_px": MIN_CLEAR_GAP_PX, "near_clear_gap_px": NEAR_CLEAR_GAP_PX,
                            "min_sustained_length_px": MIN_SUSTAINED_LENGTH_PX,
                            "min_endpoint_length_px": MIN_ENDPOINT_LENGTH_PX,
-                           "max_gap_spread_px": MAX_GAP_SPREAD_PX, "min_detour_saving_px": MIN_DETOUR_SAVING_PX},
+                           "max_gap_spread_px": MAX_GAP_SPREAD_PX, "min_detour_saving_px": MIN_DETOUR_SAVING_PX,
+                           "min_dogleg_px": MIN_DOGLEG_PX},
             "groups": groups,
             "ports": port_review(model, routes, trunks, groups, witnesses, scale),
             "detours": detour_review(model, routes, widths, trunks, scale, bounds),
+            "doglegs": dogleg_review(model, routes, widths, scale, bounds),
             "shared_trunks": reviews,
             "limits": "Corridors cover visible orthogonal straight runs, with bounded local bend clearance when present. "
                       "Curve contacts, crossings, shared ink, contrast and arrow visibility keep their own checks. "

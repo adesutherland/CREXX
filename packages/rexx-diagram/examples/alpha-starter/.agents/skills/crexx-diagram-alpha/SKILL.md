@@ -1,13 +1,16 @@
 ---
 name: crexx-diagram-alpha
-description: Draw and inspect shared cREXX diagrams in the Apple Silicon starter. Use when someone asks to see the Shop checkout, follow a connector, or export a diagram as a PNG.
+description: Draw and inspect cREXX diagrams in the Apple Silicon starters. Use for a referral, checkout, screen flow, wireframe, requirements view, connector review or PNG export.
 ---
 
 Work in the starter project. Its sibling `../bin/crexx-diagram` is the
 installed tool. Use the bundled command even when another copy is on PATH.
 Run its help to discover the commands supported by this build.
 
-For the Shop example, follow these steps from this folder.
+Read `../bin/crexx-diagram guide KIND` using the kind in the diagram header.
+Apply its wording check to every title, caption and label. Use `guide labels`
+to repeat just that check offline. For a first drawing, try `first.diagram`
+in Referral. For another view substitute its filename in the Shop example below.
 
 1. Run `../bin/crexx-diagram check checkout-paths.diagram`. The view selects
    facts from the adjoining model files. A source diagnostic gives the
@@ -24,3 +27,9 @@ For the Shop example, follow these steps from this folder.
 
 To try an edit, copy the source files together to preserve relative imports.
 Edit the copy, run the checks again, and compare the same route at 640 px.
+Read each edge's `dogleg` advice even if there is no collision warning.
+For a column try equal widths, for a row equal heights. Preserve pins and
+meaningful ports. Compare the same style first, then judge the curves.
+Explain any deliberate exception. Regenerate the final image with the tool
+and link the editable view. Identify any separate slide or external artwork
+and say which rendering you inspected.

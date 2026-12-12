@@ -48,9 +48,13 @@ def catalogue():
     return entries
 
 
+RULES = Path(__file__).with_name("kind-review")
+LABEL_REVIEW = (RULES / "labels.md").read_text(encoding="utf-8").strip()
+
+
 @cache
 def _family_rules(family):
-    path = Path(__file__).with_name("kind-review") / f"{family}.json"
+    path = RULES / f"{family}.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -69,7 +73,8 @@ def review_for(selector):
         family = "structure"
     else:
         family = "behavior"
-    return {"selector": selector, **_family_rules(family)[selector]}
+    rules = _family_rules(family)[selector]
+    return {"selector": selector, **rules, "polish": rules["polish"] + "\n\n" + LABEL_REVIEW}
 
 
 def source_selector(kind, source):

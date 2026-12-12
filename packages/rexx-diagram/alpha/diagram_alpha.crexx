@@ -318,11 +318,17 @@ edge_report: procedure = .string
   y = .float
   next_x = .float
   next_y = .float
+  route_x = .float[]
+  route_y = .float[]
   closest = ""
   minimum = 0.0
   do point = 1 to points[0]
     if data.node_float(data.element(points[point], 1), next_x) \= 0 then return ""
     if data.node_float(data.element(points[point], 2), next_y) \= 0 then return ""
+    if points[0] = 4 then do
+      route_x[point] = next_x
+      route_y[point] = next_y
+    end
     if point > 1 then do
       /* The routing skeleton uses orthogonal segments. A styled SVG path
        * can deviate from these segments between its recorded points. */
@@ -344,11 +350,58 @@ edge_report: procedure = .string
   end
   report = report || ',"routing_skeleton_length_pt":' || (length_pt as .string) || ,
     ',"routing_skeleton_bends":' || ((points[0] - 2) as .string)
+  if points[0] = 4 & source \= target & data.member(edge, "routing_group") <= 0 & ,
+      data.member(edge, "reporting_group") <= 0 & ,
+      member_value(data, source, "parent") == member_value(data, target, "parent") then do
+    if route_x[1] = route_x[2] then
+      report = report || dogleg(data, nodes, source, target, route_y, route_x, "x", "width")
+    else report = report || dogleg(data, nodes, source, target, route_x, route_y, "y", "height")
+  end
   if closest == "" then return report || ',"nearest_unrelated_node":null}'
   report = report || ',"nearest_unrelated_node":{"id":' || jsonquote(closest) || ,
     ',"box_clearance_linf_pt":' || (minimum as .string) || '}'
   if minimum = 0.0 then return report || ',"warning":"Routing skeleton touches an unrelated node box"}'
   return report || '}'
+
+/* The route skeleton survives changes to the corner style. A short step
+ * between facing centre ports warrants a comparison even with fixed pins.
+ * A clear box corridor is only a trial: recheck other ink after redraw. */
+dogleg: procedure = .string
+  arg data = .rxjson..jsondocument, nodes = .int[], source = .int, target = .int, ,
+    along = .float[], across = .float[], axis = .string, extent = .string
+  if along[2] \= along[3] | across[3] \= across[4] then return ""
+  if (along[2] - along[1]) * (along[4] - along[3]) <= 0.0 then return ""
+  a = .float
+  b = .float
+  first = .float
+  last = .float
+  if data.node_float(data.member(source, extent), a) \= 0 then return ""
+  if data.node_float(data.member(target, extent), b) \= 0 then return ""
+  offset = floatabs(across[1] - across[4])
+  run = floatabs(along[1] - along[4])
+  if offset < 2.0 | offset * 4.0 > floatmin(run, floatmin(a, b)) then return ""
+  if data.node_float(data.member(source, axis), first) \= 0 then return ""
+  if data.node_float(data.member(target, axis), last) \= 0 then return ""
+  if floatabs(first + a / 2.0 - across[1]) > 0.0001 | floatabs(last + b / 2.0 - across[4]) > 0.0001 then return ""
+  do end_index = 1 to 4 by 3
+    line = across[end_index]
+    clear = 1
+    do i = 1 to nodes[0]
+      node = nodes[i]
+      if node = source | node = target then iterate
+      if axis == "x" then gap = segment_box_gap(data, node, line, along[1], line, along[4])
+      else gap = segment_box_gap(data, node, along[1], line, along[4], line)
+      if gap < 2.0 then do
+        clear = 0
+        leave
+      end
+    end
+    if clear then return ',"dogleg":{"status":"compare","axis":' || jsonquote(axis) || ,
+      ',"style":' || jsonquote(member_value(data, data.root(), "connector_style", "unknown")) || ,
+      ',"offset_pt":' || (offset as .string) || ',"trial_centre_pt":' || (line as .string) || ,
+      ',"suggestion":"Compare aligned centres or equal box sizes. Respect pins and port roles. Redraw and check labels and other routes."}'
+  end
+  return ""
 
 /* For an orthogonal segment this is the exact minimum L-infinity distance
  * between the segment and the rectangle, including corner separations. */

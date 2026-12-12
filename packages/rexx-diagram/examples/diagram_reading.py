@@ -627,6 +627,7 @@ def composition_review(drawing, profile, browser):
                             "trials": group["trials"], "applicability": group["applicability"], "limits": group["limits"]})
         for detour in drawing.graph_connectors["detours"]:
             prompts.append({"kind": "connector-detour", **detour})
+        prompts.extend(drawing.graph_connectors["doglegs"])
     layout["alignment"]["automatic_review"] = alignment_review
     if profile["notation"] == "component":
         prompts.extend(arrival_review(drawing.model, scale))
@@ -903,6 +904,7 @@ def reading_hints(result):
              "counts": result["counts"], "requested_path": result["profile"]["path"],
              "alignment_review": aesthetics["layout"]["alignment"]["automatic_review"],
              "appearance_advice": result["appearance_advice"],
+             "review_prompt_count": len(aesthetics["review_prompts"]),
              "review_prompts": aesthetics["review_prompts"], "reading_findings": reading_findings(result)}
     if "polish_guides" in aesthetics:
         hints["polish_guides"] = aesthetics["polish_guides"]

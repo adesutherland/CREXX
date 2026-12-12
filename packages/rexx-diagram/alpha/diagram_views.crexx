@@ -14,6 +14,12 @@ theme: procedure = .int
 guide: procedure = .int
   arg kind = .string
   select kind
+    when "graph" then do
+      say "Follow the main route and an alternative from their sources to their arrowheads."
+      say "For a possible dogleg, compare aligned port centres with the same connector style. Respect pins and port roles."
+      say "Then follow the style guide or compare square, rounded and flowing routes for legibility."
+      say "At 640 px, can you tell which arrow each caption belongs to? Check crossings and gaps after each edit."
+    end
     when "screen-flow" then do
       say "Choose a screen flow to follow decisions and where they send the user."
       say "Show screens, any application actions that choose a route, and navigates links."

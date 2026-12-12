@@ -229,6 +229,60 @@ def check_directed_trunks():
         assert any(c["status"] == "fail" for c in checks(changed, "path-shared-stroke").values()), corruption
 
 
+def check_doglegs():
+    # A pin on each top-left corner can still leave centre ports misaligned.
+    def horizontal(step, **attributes):
+        return geometry([node("a", 20, 100, height=40), node("b", 400, 100 + step, height=40)],
+                        [edge("ab", "a", "b", [(60, 100), (230, 100), (230, 100 + step),
+                                                (400, 100 + step)], **attributes)])
+
+    for style, curve in [
+        ("square", None),
+        ("rounded", [["L", 226, 100], ["C", 228, 100, 230, 102, 230, 104],
+                     ["C", 230, 106, 232, 108, 234, 108]]),
+        ("flowing", [["L", 222, 100], ["C", 229, 100, 231, 108, 238, 108]]),
+    ]:
+        model = horizontal(8)
+        model["connector_style"] = style
+        if curve:
+            model["edges"][0]["path"][1:-1] = curve
+        hints = diagram_reading.reading_hints(assessment(model))
+        finding, = hints["graph_connector_review"]["doglegs"]
+        assert finding in hints["review_prompts"] and finding["kind"] == "connector-dogleg"
+        assert hints["review_prompt_count"] == len(hints["review_prompts"])
+        assert finding["style"] == style and finding["curved_ink"] == bool(curve)
+        assert finding["axis"] == "y" and finding["trial_centres_pt"] == [100, 108]
+        assert finding["offset_px"] == 8 and finding["status"] == "compare"
+    stacked = geometry([node("a", 40, 40, 104), node("b", 40, 200, 128)],
+                       [edge("ab", "a", "b", [(92, 50), (92, 120), (104, 120), (104, 190)],
+                             source_port="south", target_port="north")])
+    finding, = assessment(stacked, scale=0.5)["graph_connector_review"]["doglegs"]
+    assert finding["axis"] == "x" and finding["offset_pt"] == 12 and finding["offset_px"] == 6
+    assert not assessment(stacked, scale=0.125)["graph_connector_review"]["doglegs"]
+    assert not assessment(horizontal(11))["graph_connector_review"]["doglegs"]
+    off_centre = horizontal(8)
+    off_centre["nodes"][0]["y"] -= 5
+    assert not assessment(off_centre)["graph_connector_review"]["doglegs"]
+    blocked = horizontal(8)
+    blocked["nodes"].append(node("c", 100, 108, height=4))
+    one, = assessment(blocked)["graph_connector_review"]["doglegs"]
+    assert one["trial_centres_pt"] == [100]
+    blocked["nodes"].append(node("d", 320, 100, height=4))
+    assert not assessment(blocked)["graph_connector_review"]["doglegs"]
+    crossing = horizontal(8)
+    crossing["nodes"].extend([node("c", 180, 40), node("d", 180, 220)])
+    crossing["edges"].append(edge("cd", "c", "d", [(200, 50), (200, 210)],
+                                  source_port="south", target_port="north"))
+    assert not assessment(crossing)["graph_connector_review"]["doglegs"]
+    reverse = horizontal(8)
+    reverse["edges"] = [edge("ba", "b", "a", [(400, 108), (230, 108), (230, 100), (60, 100)],
+                             source_port="west", target_port="east")]
+    back, = assessment(reverse)["graph_connector_review"]["doglegs"]
+    assert back["nodes"] == ["b", "a"] and back["trial_centres_pt"] == [108, 100]
+    assert not assessment(tracks())["graph_connector_review"]["doglegs"]
+    assert not assessment(trunk())["graph_connector_review"]["doglegs"]
+
+
 def check_detours_and_scope():
     simple = geometry([node("from", 20, 160), node("to", 400, 160)], [
         edge("handoff", "from", "to", [(60, 160), (100, 160), (100, 100), (360, 100), (360, 160), (400, 160)]),
@@ -285,5 +339,6 @@ if __name__ == "__main__":
     check_grouping()
     check_short_contacts()
     check_directed_trunks()
+    check_doglegs()
     check_detours_and_scope()
     print("RXDIAGRAM_GRAPH_CONNECTORS_OK")

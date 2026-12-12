@@ -38,6 +38,11 @@ def check(tool, scratch):
     assert known_review["selector"] == "strategy" and known_review["preserve"]
     catalogue_text = invoke("guide", "kinds")
     for selector, entry in entries.items():
+        review = json.loads(invoke("guide", "review", selector, "--json"))
+        assert "every title, label, message and caption" in review["polish"]
+        assert "conditions, exceptions, quantities and outcomes" in review["polish"]
+        if selector == "graph":
+            assert "dogleg" in review["polish"] and "same connector style" in review["polish"]
         assert f"`{selector}`" in catalogue_text and entry["choose_when"] in catalogue_text
         guide_for_kind = json.loads(invoke("guide", "syntax", selector, "--json"))
         source = guide_for_kind["example"]["source"]

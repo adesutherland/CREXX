@@ -9,7 +9,7 @@ usage() {
 Usage
   crexx-diagram check SOURCE
   crexx-diagram draw SOURCE NEW_DIRECTORY
-  crexx-diagram guide KIND
+  crexx-diagram guide KIND|labels
   crexx-diagram model FILE [--projection]
   crexx-diagram proof FILE impact|reachability|dominance|coverage [OPTIONS]
   crexx-diagram inspect DRAWING [--edge ID | --mark ID]
@@ -117,7 +117,11 @@ case "$command" in
         ;;
     guide)
         [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
-        exec "$forged" guide "$1"
+        if [ "$1" != labels ]; then
+            "$forged" guide "$1"
+            printf '\n'
+        fi
+        cat "$bundle/share/crexx-diagram/labels.md"
         ;;
     model)
         [ "$#" -ge 1 ] && [ -n "$1" ] || usage_error
