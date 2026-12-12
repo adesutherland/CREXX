@@ -6,6 +6,15 @@ project(CREXX_PLUGIN_ARCHITECTURE)
 
 find_package(Threads REQUIRED)
 
+# The bootstrap declaration exporter consumes the registration ABI and the
+# binutils field parser/writer directly. It runs before any Rexx tool exists.
+add_executable(rxpa-contract contract_main.c contract_capture.c contract_rxas.c contract_rxbin.c)
+target_compile_features(rxpa-contract PRIVATE c_std_99)
+target_link_libraries(rxpa-contract PRIVATE rxbin ${CMAKE_DL_LIBS})
+set_target_properties(rxpa-contract PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+install(TARGETS rxpa-contract EXPORT CREXXTargets RUNTIME DESTINATION bin)
+set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS rxpa-contract)
+
 # The native driver consumes generic .native.json packages even without llama.
 # Reuse the existing shared validator/copier unchanged; its JSON header is the
 # pinned MIT-licensed single-header dependency retained in this core source.
@@ -76,6 +85,7 @@ target_include_directories(crexx_rxpa_sdk INTERFACE
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/rxpa>)
 
 install(TARGETS crexx_rxpa_sdk EXPORT CREXXTargets)
+install(FILES contract_table_adapter.c DESTINATION "${CREXX_CMAKE_PACKAGE_INSTALL_DIR}")
 install(FILES crexxpa.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/rxpa")
 install(FILES "${CMAKE_SOURCE_DIR}/platform/rxinteger.h"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/platform")

@@ -369,8 +369,13 @@ struct RXPA_INITCTX_TAG {
 // Global context variable declaration
 static rxpa_initctx _rxpa_initctx;
 static rxpa_initctxptr _rxpa_context = &_rxpa_initctx;
-// Macro is used to register a procedure - dynamic linkage
+// A host-compiled DECL_ONLY table captures signatures without referring to
+// the provider's runtime functions, which may only exist on the target.
+#ifdef DECL_ONLY
+#define ADDPROC(func, name, option, type, args) _rxpa_context->addfunc(0,(name),(option),(type),(args))
+#else
 #define ADDPROC(func, name, option, type, args) _rxpa_context->addfunc((func),(name),(option),(type),(args))
+#endif
 #define ADDCLASS(name) _rxpa_context->addclass((name),"b",".unknown")
 #define ADDCLASSX(name, option, type) _rxpa_context->addclass((name),(option),(type))
 #define ADDINTERFACE(name) _rxpa_context->addinterface((name),"b",".unknown")
@@ -448,6 +453,7 @@ static rxpa_initctxptr _rxpa_context = &_rxpa_initctx;
     RXPA_EXTERN_C EXPORT void f(rxpa_initctxptr context); \
     RXPA_EXTERN_C EXPORT void f(rxpa_initctxptr context) { memcpy(&_rxpa_initctx, context, sizeof(_rxpa_initctx));
 #define RXPA_PLUGIN_MANIFEST_NAME(plugin_id) EXPAND_AND_CONCATENATE(plugin_id, _manifest_v1)
+#ifndef DECL_ONLY
 #define RXPA_PLUGIN_PROCESS_REENTRANT \
     static const rxpa_plugin_manifest_v1 RXPA_PLUGIN_MANIFEST_NAME(PLUGIN_ID) = { \
         sizeof(rxpa_plugin_manifest_v1), RXPA_PLUGIN_MANIFEST_ABI_V1, \
@@ -482,7 +488,17 @@ static rxpa_initctxptr _rxpa_context = &_rxpa_initctx;
     RXPA_EXTERN_C EXPORT const rxpa_plugin_manifest_v2 *_rxpa_query_v2(void) { \
         return &RXPA_PLUGIN_MANIFEST_V2_NAME(PLUGIN_ID); \
     }
+#else
+#define RXPA_PLUGIN_PROCESS_REENTRANT
+#define RXPA_PLUGIN_PROCEDURE_CAPABILITIES(query_function)
+#define RXPA_PLUGIN_SESSION_AWARE(create_function, destroy_function, enter_function, leave_function, query_function)
+#define RXPA_PLUGIN_SESSION_WITH_HOST(create_function, destroy_function, enter_function, leave_function, query_function, host_create_function)
+#endif
+#ifdef RXPA_CONTRACT_TABLE
+#define LOADFUNCS INITIALIZER(rxpa_contract_table_init)
+#else
 #define LOADFUNCS INITIALIZER(_initfuncs)
+#endif
 #if defined(_MSC_VER)
 #pragma section(".CRT$XTU",read)
 #define RXPA_C_FINALIZER2_(f,p) \

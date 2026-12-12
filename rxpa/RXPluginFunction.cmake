@@ -25,11 +25,87 @@ function(_crexx_set_dynamic_plugin_output target)
             RUNTIME_OUTPUT_DIRECTORY "${_crexx_plugin_output}")
 endfunction()
 
+# Attach a native-host export after the effective plugin output path is known.
+# Alternate providers may publish the same identity into isolated directories.
+function(_crexx_export_rxpa_contract target provider_id)
+    if(CMAKE_CROSSCOMPILING)
+        return()
+    elseif(TARGET CREXX::rxpa-contract)
+        set(tool CREXX::rxpa-contract)
+    elseif(TARGET rxpa-contract OR CMAKE_SOURCE_DIR STREQUAL CREXX_SOURCE_DIR)
+        set(tool rxpa-contract)
+    else()
+        # Standalone projects may include the legacy helper without the SDK.
+        return()
+    endif()
+    set(directory "$<TARGET_FILE_DIR:${target}>/contracts")
+    set(output "${directory}/${provider_id}.rxbin")
+    set_property(TARGET ${target} PROPERTY CREXX_RXPA_CONTRACT "${output}")
+    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:${tool}>")
+    # Callers can relocate the plugin after this helper returns. Defer the
+    # BYPRODUCTS declaration until those final target properties are visible.
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER CALL _crexx_attach_rxpa_export [[${target}]] [[${provider_id}]] [[${tool}]])")
+endfunction()
+
+function(_crexx_attach_rxpa_export target provider_id tool)
+    if(WIN32)
+        set(kind RUNTIME)
+    else()
+        set(kind LIBRARY)
+    endif()
+    get_target_property(base ${target} ${kind}_OUTPUT_DIRECTORY)
+    set(byproducts)
+    if(CMAKE_CONFIGURATION_TYPES)
+        foreach(cfg IN LISTS CMAKE_CONFIGURATION_TYPES)
+            string(TOUPPER "${cfg}" upper)
+            get_target_property(dir ${target} ${kind}_OUTPUT_DIRECTORY_${upper})
+            if(NOT dir)
+                set(dir "${base}")
+                if(NOT base MATCHES "[$]<")
+                    string(APPEND dir "/${cfg}")
+                endif()
+            endif()
+            list(APPEND byproducts "$<$<CONFIG:${cfg}>:${dir}/contracts/${provider_id}.rxbin>")
+        endforeach()
+    else()
+        set(byproducts "${base}/contracts/${provider_id}.rxbin")
+    endif()
+    set(directory "$<TARGET_FILE_DIR:${target}>/contracts")
+    set(output "${directory}/${provider_id}.rxbin")
+    add_custom_command(TARGET ${target} POST_BUILD BYPRODUCTS ${byproducts}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${directory}"
+        COMMAND "$<TARGET_FILE:${tool}>" --rxbin --provider "${provider_id}"
+                "$<TARGET_FILE:${target}>" -o "${output}"
+        VERBATIM COMMENT "Exporting RXPA declarations for ${provider_id}")
+endfunction()
+
+# Build a provider's registration table with the host toolchain for a static
+# or foreign target. The adapter references the table in the static archive.
+# The exporter loads this host adapter only, never the target's runtime image.
+function(add_rxpa_decl_contract_target target provider_id)
+    if(CMAKE_CROSSCOMPILING)
+        message(FATAL_ERROR "Configure the RXPA declaration-table project with a host C toolchain")
+    endif()
+    add_library(${target}_table STATIC ${ARGN})
+    _crexx_configure_rxpa_plugin_target(${target}_table)
+    target_compile_definitions(${target}_table PRIVATE BUILD_DLL DECL_ONLY RXPA_CONTRACT_TABLE "PLUGIN_ID=${provider_id}")
+    set_target_properties(${target}_table PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    add_library(${target} MODULE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/contract_table_adapter.c")
+    _crexx_configure_rxpa_plugin_target(${target})
+    target_compile_definitions(${target} PRIVATE BUILD_DLL)
+    target_link_libraries(${target} PRIVATE ${target}_table)
+    set_target_properties(${target} PROPERTIES PREFIX "" OUTPUT_NAME "${provider_id}" SUFFIX ".rxplugin"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${target}"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${target}")
+    _crexx_export_rxpa_contract(${target} "${provider_id}")
+endfunction()
+
 # Create a dynamic link module
 function(add_dynamic_plugin_target plugin_name)
     # A test or alternate implementation may deliberately publish the stable
     # identity of another provider while retaining a distinct CMake target.
-    cmake_parse_arguments(RXPA_PLUGIN "" "PROVIDER_ID" "" ${ARGN})
+    cmake_parse_arguments(RXPA_PLUGIN "NO_CONTRACT" "PROVIDER_ID" "" ${ARGN})
     set(sources ${RXPA_PLUGIN_UNPARSED_ARGUMENTS})
     if(RXPA_PLUGIN_PROVIDER_ID)
         set(_crexx_plugin_id "${RXPA_PLUGIN_PROVIDER_ID}")
@@ -55,8 +131,9 @@ function(add_dynamic_plugin_target plugin_name)
     set_target_properties(${plugin_name} PROPERTIES SUFFIX ".rxplugin")
     _crexx_set_dynamic_plugin_output(${plugin_name})
 
-    # Virtual target rx{plugin_name} to rx{plugin_name}.rxplugin
-    # add_custom_target(rx${plugin_name} ALL DEPENDS ${plugin_name})
+    if(NOT RXPA_PLUGIN_NO_CONTRACT)
+        _crexx_export_rxpa_contract(${plugin_name} "${_crexx_plugin_id}")
+    endif()
 endfunction()
 
 # Create a static link module - declaration only
@@ -210,6 +287,10 @@ function(add_rxpa_provider_package plugin_name)
         add_custom_target(${plugin_name}_runtime_package ALL DEPENDS ${_package_outputs})
     endif()
     if(RXPA_PROVIDER_INSTALL)
+        get_target_property(contract "${_crexx_dynamic_target}" CREXX_RXPA_CONTRACT)
+        if(contract)
+            install(FILES "${contract}" DESTINATION bin/contracts)
+        endif()
         # Install the declared pair directly from targets, so missing stale
         # POST_BUILD copies cannot change a package's identity.
         install(FILES "$<TARGET_FILE:${_crexx_dynamic_target}>"

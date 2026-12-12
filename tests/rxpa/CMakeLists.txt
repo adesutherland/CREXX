@@ -131,7 +131,7 @@ set_tests_properties(rxparse_cursor_byte_units PROPERTIES
 crexx_register_test_prep_targets(TESTS rxparse_cursor_byte_units TARGETS test_parse_cursor_bytes)
 
 add_custom_target(cri07_rxpa_sdk_consumer_prereqs
-        DEPENDS rxc rxas rxvm rxbvm crexx library rxfnsg
+        DEPENDS rxc rxas rxvm rxbvm crexx rxpa-contract library rxfnsg
                 _hash _hash_static
                 stats stats_static
                 vector vector_static
@@ -623,7 +623,7 @@ endforeach()
 # Compiler-facing signature validation fixture. The deliberately malformed
 # declarations are never invoked; they exercise import diagnostics alongside
 # three valid declarations that compile and run through both VM engines.
-add_dynamic_plugin_target(_rxpa_bad_signatures rxpa_bad_signatures.c)
+add_dynamic_plugin_target(_rxpa_bad_signatures NO_CONTRACT rxpa_bad_signatures.c)
 localize_test_plugin_output(_rxpa_bad_signatures)
 add_dependencies(_rxpa_bad_signatures rxpa library rxvm rxbvm rxc rxas)
 
@@ -972,5 +972,35 @@ foreach(_qa_mode noopt opt)
     crexx_register_test_prep_targets(TESTS rxpa_staticlink_compile_${_qa_mode} TARGETS rxc_staticlink library rxpa_base_fixture_imports)
     crexx_register_test_prep_targets(TESTS rxpa_classdecl_static_compile_${_qa_mode} TARGETS rxc_classdecl_static library rxpa_base_fixture_imports)
 endforeach()
+
+# Read-only registration capture and native RXBIN delivery, including the
+# actual static DECL_ONLY tables used by a host exporting for a foreign target.
+if(NOT CMAKE_CROSSCOMPILING)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(check_rxpa_contract_image check_contract_image.c)
+    target_link_libraries(check_rxpa_contract_image PRIVATE rxbin)
+    add_library(rxpa_contract_no_init MODULE provider-package-copy/dependency.c)
+    set_target_properties(rxpa_contract_no_init PROPERTIES PREFIX "" SUFFIX ".rxplugin")
+    add_rxpa_decl_contract_target(rxpa_contract_fs_table_host rxfs
+        "${CMAKE_SOURCE_DIR}/lib/plugins/fs/rxfs.c")
+    add_rxpa_decl_contract_target(rxpa_contract_objects_table_host rx_rxpa_objects rxpa_objects.c)
+    add_dynamic_plugin_target(rxpa_contract_probe contract_probe.c)
+    localize_test_plugin_output(rxpa_contract_probe)
+    set_target_properties(check_rxpa_contract_image rxpa_contract_no_init rxpa_contract_probe
+        rxpa_contract_fs_table_host rxpa_contract_fs_table_host_table
+        rxpa_contract_objects_table_host rxpa_contract_objects_table_host_table
+        PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    add_test(NAME rxpa_contract_export
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_contract_export.py"
+            "$<TARGET_FILE:rxpa-contract>" "$<TARGET_FILE:rxdas>" "$<TARGET_FILE:check_rxpa_contract_image>"
+            "$<TARGET_FILE:fs>" "$<TARGET_FILE:rxpa_contract_fs_table_host>"
+            "$<TARGET_FILE:_rxpa_objects>" "$<TARGET_FILE:rxpa_contract_objects_table_host>"
+            "$<TARGET_FILE:rxpa_contract_probe>" "$<TARGET_FILE:rxpa_contract_no_init>")
+    set_tests_properties(rxpa_contract_export PROPERTIES TIMEOUT 60
+        LABELS "rxpa;provider;binutils;metadata;regression")
+    crexx_register_test_prep_targets(TESTS rxpa_contract_export TARGETS
+        rxpa-contract rxdas check_rxpa_contract_image fs _rxpa_objects rxpa_contract_fs_table_host
+        rxpa_contract_objects_table_host rxpa_contract_probe rxpa_contract_no_init)
+endif()
 
 crexx_finalize_directory_qa_tiers()
