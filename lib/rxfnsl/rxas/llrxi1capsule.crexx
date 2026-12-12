@@ -659,7 +659,6 @@ module_result: class
 service: class
   _opfacts = .binary
   _mnemonics = .string[]
-  _opfacts = .binary
   _flag_fx = .binary
   _comp_fx = .binary
   _flag_bands = .binary

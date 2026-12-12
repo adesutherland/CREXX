@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Pure CFG lowering shared by LR and Earley controls. */
 options levelb
 namespace llcfg expose productions
+import rxfnsb
 import llcore
 import llcheck
 import lllimits

@@ -140,7 +140,7 @@ document: class
     return 0
   wordat: method = .string
     arg at = .int
-    return lower(_text[at])
+    return rxfnsb..lower(_text[at])
   expect: method = .int
     arg word = .string
     if wordat(_at) <> word then do
@@ -160,7 +160,7 @@ document: class
     if _kind[token] <> 'symbol' then do
       call fail('capture requires a field name after as',token); return node
     end
-    label = '@field.' || lower(_text[token])
+    label = '@field.' || rxfnsb..lower(_text[token])
     /* Identical capture wrappers denote the same labelled reduction. Separate
      * copies would introduce artificial LR reduce/reduce conflicts in shared
      * prefixes (for example the condition of open/closed IF statements). */
@@ -421,11 +421,11 @@ document: class
     do d = 1 to _decls while _status = 0
       type = _type[d]; _at = _first[d] + 3; _end = _last[d]
       if type = 'properties' | type = 'flow' then do
-        if pos('.',_name[d]) > 0 | lower(_name[d]) = 'language' then do
+        if pos('.',_name[d]) > 0 | rxfnsb..lower(_name[d]) = 'language' then do
           call fail('LL_AST_SERVICE: group name must be a simple name other than language',_first[d]); leave
         end
         do other = 1 to _decls
-          if _type[other] = 'properties' & lower(_name[d]) = lower(_name[other]) || '_entry' then call fail('LL_AST_SERVICE: name conflicts with generated property view ' || _name[d],_first[d])
+          if _type[other] = 'properties' & rxfnsb..lower(_name[d]) = rxfnsb..lower(_name[other]) || '_entry' then call fail('LL_AST_SERVICE: name conflicts with generated property view ' || _name[d],_first[d])
         end
       end
       if type = 'properties' then do
@@ -1502,7 +1502,7 @@ document: class
           call result.add(0,55295); call result.add(57344,1114111)
         end
         when 'set.reference' then do
-          if left(lower(_text[at]),8) = 'unicode.' & index(_text[at]) = 0 then result = property(_text[at],at)
+          if left(rxfnsb..lower(_text[at]),8) = 'unicode.' & index(_text[at]) = 0 then result = property(_text[at],at)
           else do
           named = index(_text[at])
           if named = 0 then call fail('unknown charset',at)

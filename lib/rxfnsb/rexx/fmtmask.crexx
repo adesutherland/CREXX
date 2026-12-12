@@ -295,6 +295,7 @@ fmtmask: procedure=.string
      * during mask processing.
      * ------------------------------------------------------------------
      */
+    vals = .string[]
     vals.1  = a1
     vals.2  = a2
     vals.3  = a3
@@ -478,7 +479,7 @@ fmtNumMask: procedure=.string
    ipi=pos('.',txt)
    fracpart=''
    intpart=''
-   if ip>0 then do
+   if ipi>0 then do
       intpart=strip(substr(txt,1,ipi-1))
       fracpart=strip(substr(txt,ipi+1))
    end

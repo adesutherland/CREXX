@@ -31,7 +31,7 @@ namespace rxfnsb expose regexmatch REGEXFIND REGEXSPLIT REGEXTEST REGEXFINDALL R
  * ----------------------------------------------------------------------------
  */
 REGEXMATCH: PROCEDURE=.int
-  arg s=string, p=.string
+  arg s=.string, p=.string
   rxc=__regexmatch(s,p)
 return rxc
 /* ----------------------------------------------------------------------------
@@ -39,7 +39,7 @@ return rxc
  * ----------------------------------------------------------------------------
  */
 __REGEXMATCH: PROCEDURE=.int
-  arg s=string, p=.string
+  arg s=.string, p=.string
   i = 0
   a = 0
   q = ""
@@ -95,7 +95,7 @@ return 0
  * ----------------------------------------------------------------------------
  */
 REGEXFIND: PROCEDURE=.int
-  arg s=string, p=.string, fromPos=.int
+  arg s=.string, p=.string, fromPos=.int
   i = 0
   a = 0
   q = ""
@@ -160,6 +160,8 @@ REGEXFIND: PROCEDURE=.int
   if left(p,1)=='[' & right(p,1)==']' then do
   /* ensure it’s exactly one class atom (no trailing tokens) */
   /* PARSE value __readClass(p,1) with spec type plen */
+     _pass_variable = .string[]
+     _pass_variable_content = .string[]
      _pass_variable.1='' ; _pass_variable_content.1='' /* init array for PARSE function */
         _string2Parse=__readClass(p,1)
         _parsetemplate='spec type plen'
@@ -485,6 +487,8 @@ __matchHere: PROCEDURE=.int
   c = substr(p, j, 1)
   if c == '\' then do
 /* PARSE value __readEscape(p,j) with atom type atomLen */
+   _pass_variable = .string[]
+   _pass_variable_content = .string[]
    _pass_variable.1='' ; _pass_variable_content.1='' /* init array for PARSE function */
    _string2Parse=__readEscape(p,j)
    _parsetemplate='atom type atomLen'
@@ -560,6 +564,8 @@ __matchStar: PROCEDURE=.int
   c = substr(p, j, 1)
   if c == '\' then do
 /* PARSE value __readEscape(p,j) with atom type . */
+_pass_variable = .string[]
+_pass_variable_content = .string[]
 _pass_variable.1='' ; _pass_variable_content.1='' /* init array for PARSE function */
    _string2Parse=__readEscape(p,j)
 _parsetemplate='atom type .'
@@ -719,6 +725,8 @@ return e
 __classHas: PROCEDURE=.int
   arg spec=.string, ch=.string
   /* PARSE var spec neg '|' pairs */
+  _pass_variable = .string[]
+  _pass_variable_content = .string[]
   _pass_variable.1='' ; _pass_variable_content.1='' /* init array for PARSE function */
      _string2Parse=spec
      _parsetemplate="neg'|'pairs"
@@ -763,6 +771,8 @@ __matchStarLazy: PROCEDURE=.int
   c = substr(p, j, 1)
   if c == '\' then do
 /* PARSE value __readEscape(p,j) with atom type . */
+_pass_variable = .string[]
+_pass_variable_content = .string[]
 _pass_variable.1='' ; _pass_variable_content.1='' /* init array for PARSE function */
    _string2Parse=__readEscape(p,j)
 _parsetemplate='atom type .'

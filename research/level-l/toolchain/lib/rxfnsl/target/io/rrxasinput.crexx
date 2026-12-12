@@ -2,6 +2,7 @@
 options levelb
 namespace rrxasinput expose reader parsed
 import rxfnsb
+import llcore
 import llast
 import lllanguage
 import lllimits
