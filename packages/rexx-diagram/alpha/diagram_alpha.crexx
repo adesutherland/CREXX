@@ -22,7 +22,7 @@ main: procedure = .int
     when args[1] == "proof-compare" then return diagram_proofs..compare(args)
     when args[1] == "view-evidence" then return diagram_evidence..run(args)
     when args[1] == "config" & args[0] >= 3 then return diagram_settings..explain(args)
-    when args[1] == "assess" & args[0] = 3 then return diagram_assess..run(args[2], args[3] as .int)
+    when args[1] == "assess" & args[0] = 4 then return diagram_assess..run(args[2], args[3] as .int, args[4] as .int)
     when args[1] == "guide" & args[0] = 2 then do
       if args[2] == "entity-relationship" then do
         say "Choose entity nodes and relates links. Give both ends from-role and to-role multiplicities."
@@ -347,6 +347,10 @@ render_graph: procedure = .int
     if edge_style \== "default" then do
       if document.set_edge_style(id, edge_style) \= 0 then return provider_failure(source, document.diagnostic())
     end
+    clearance = member_value(data, fields, "clearance")
+    if clearance \== "" then do
+      if document.set_edge_clearance(id, clearance as .float) \= 0 then return provider_failure(source, document.diagnostic())
+    end
     label = member_value(data, item, "label")
     if kind == "entity-relationship" then label = member_value(data,item,"from_role") label member_value(data,item,"to_role")
     if label \== "" then do
@@ -358,7 +362,16 @@ render_graph: procedure = .int
     end
   end
   drawing = document.layout_view(engine, seed)
-  if drawing.status() \= 0 then return provider_failure(source, drawing.diagnostic())
+  if drawing.status() \= 0 then do
+    diagnostic = drawing.diagnostic()
+    if diagnostic.operation() == "route" then do
+      link = find_mark(data, edges, diagnostic.object_id())
+      origin = data.member(data.member(link, "field_sources"), "clearance")
+      if origin > 0 then source = member_value(data, origin, "path", source) || ":" || ,
+        member_value(data, origin, "line", "1") || ":" || member_value(data, origin, "column", "1")
+    end
+    return provider_failure(source, diagnostic)
+  end
   if layout_only then return 0
   if output_stem == "" then do
     say "Valid shared graph" member_value(data, root, "view")
@@ -598,6 +611,8 @@ edge_report: procedure = .string
   if data.member(edge, "style") > 0 then report = report || ',"style":' || jsonquote(member_value(data, edge, "style")) || ,
     ',"stroke":' || jsonquote(member_value(data, edge, "stroke"))
   if data.member(edge, "change") > 0 then report = report || ',"change":' || jsonquote(member_value(data, edge, "change"))
+  if data.member(edge, "clearance") > 0 then report = report || ',"clearance_pt":' || member_value(data, edge, "clearance")
+  if data.member(edge, "stroke_width") > 0 then report = report || ',"stroke_width_pt":' || member_value(data, edge, "stroke_width")
   length_pt = 0.0
   x = .float
   y = .float

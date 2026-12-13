@@ -337,6 +337,20 @@ valid_value: procedure = .int
       return verify(left(value, 4) || substr(value, 6, 2) || right(value, 2), "0123456789") = 0
     end
     when kind == "point" | kind == "number" then return valid_decimal(value)
+    when kind == "8..512" then do
+      if valid_decimal(value) = 0 | left(value, 1) == "-" then return 0
+      separator = pos(".", value)
+      if separator = 0 then separator = length(value) + 1
+      whole = left(value, separator - 1)
+      whole = strip(strip(whole, "L", "+"), "L", "0")
+      if length(whole) < 1 | length(whole) > 3 then return 0
+      points = whole as .int
+      if points = 512 then do
+        if separator >= length(value) then return 1
+        return verify(substr(value, separator + 1), "0") = 0
+      end
+      return points >= 8 & points < 512
+    end
     when kind == "integer-point" then do
       if left(value, 1) == "-" then value = substr(value, 2)
       return length(value) >= 1 & length(value) <= 4 & verify(value, "0123456789") = 0

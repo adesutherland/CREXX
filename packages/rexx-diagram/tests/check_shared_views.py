@@ -51,6 +51,89 @@ def check_source(span, path, keyword, id_):
     assert line[span["column"] - 1:span["end_column"] - 1] == id_, (span, line)
 
 
+def check_clearance_span(span, path, line, token):
+    assert Path(span["path"]).resolve() == path.resolve() and span["line"] == line, span
+    source = path.read_text().splitlines()[line - 1]
+    assert source[span["column"] - 1:span["end_column"] - 1] == token, span
+
+
+def check_clearance(tool, root):
+    source = root / "clearance.diagram"
+    base = '''diagram 2 graph
+view clearance
+component first width=60 height=40
+component last width=60 height=40
+component obstacle width=60 height=40
+component lower-first width=60 height=40
+component lower-last width=60 height=40
+pin first x=0 y=0
+pin last x=350 y=0
+pin obstacle x=170 y=30
+pin lower-first x=0 y=200
+pin lower-last x=350 y=200
+edge tested from=first to=last
+edge ordinary from=lower-first to=lower-last
+'''
+    line = base.count("\n") + 1
+    source.write_text(base)
+    baseline = command(tool, "draw", source, root / "clearance-default")
+    before = geometry(baseline)
+    before_edges = by_id(before["edges"])
+    assert "clearance" not in before_edges["tested"]
+    assert before_edges["tested"]["points"] == [[60, 20], [350, 20]]
+
+    for value in ("8", "512", "512.0", "+022.5"):
+        source.write_text(base + f"show tested clearance={value}\n")
+        projected = command(tool, "model", source, "--projection")
+        edge = by_id(projected["relationships"])["tested"]
+        assert edge["fields"]["clearance"] == value
+        check_clearance_span(edge["field_sources"]["clearance"], source, line, value)
+    source.write_text(base + "summary collective from=first to=last type=edge clearance=22.5\n")
+    summary = by_id(command(tool, "model", source, "--projection")["relationships"])["collective"]
+    assert summary["derived"] and summary["members"] == ["tested"] and summary["fields"]["clearance"] == "22.5"
+    check_clearance_span(summary["field_sources"]["clearance"], source, line, "22.5")
+
+    for target, value, code in (("tested", "NaN", "INVALID_FIELD_VALUE"),
+                                ("tested", "7.99999999999999999", "INVALID_FIELD_VALUE"),
+                                ("tested", "512.00000000000000001", "INVALID_FIELD_VALUE"),
+                                ("first", "22.5", "D10_CLEARANCE_CONTEXT")):
+        source.write_text(base + f"show {target} clearance={value}\n")
+        issue, = command(tool, "check", source, error=True)["diagnostics"]
+        assert issue["code"] == code and issue["token"] == value, issue
+        check_clearance_span(issue, source, line, value)
+
+    source.write_text(base + "show tested clearance=22.5\n")
+    drawn = command(tool, "draw", source, root / "clearance-adjusted")
+    after = geometry(drawn)
+    after_edges = by_id(after["edges"])
+    assert before["nodes"] == after["nodes"] and before_edges["ordinary"] == after_edges["ordinary"]
+    assert after["edge_label_size"] == 12
+    edge = after_edges["tested"]
+    assert edge["clearance"] == 22.5 and edge["stroke_width"] == 1.5
+    assert edge["points"][0] == [60, 20] and edge["points"][-1] == [350, 20]
+    assert min(y for _, y in edge["points"]) <= 7.5
+    replayed = command(tool, "placed-replay", drawn["placed"], root / "clearance-replayed")
+    assert geometry(replayed) == after and Path(replayed["svg"]).read_bytes() == Path(drawn["svg"]).read_bytes()
+    rendered = command(tool, "render", drawn["geometry"], root / "clearance-editable")
+    editable = json.loads(Path(rendered["editable"]).read_text())
+    assert by_id(editable["edges"])["tested"]["clearance"] == 22.5
+    manifest = command(tool, "replay", rendered["manifest"], root / "clearance-editable-replayed")
+    assert Path(manifest["svg"]).read_bytes() == Path(rendered["svg"]).read_bytes()
+    compared = command(tool, "compare", baseline["geometry"], drawn["geometry"], root / "clearance-compared")
+    edges = by_id(json.loads(Path(compared["comparison"]).read_text())["edges"])
+    assert edges["tested"]["after"]["clearance"] == 22.5 and edges["tested"]["path_changed"]
+    assert not edges["tested"]["binding_changed"] and not edges["ordinary"]["changed"]
+    inspected = command(tool, "inspect", drawn["svg"], "--edge", "tested", "--output", root / "clearance-inspected.svg")
+    assert inspected["routes"][0]["clearance"] == 22.5
+
+    source.write_text(base + "show tested clearance=200\n")
+    attempted = root / "clearance-blocked"
+    issue, = command(tool, "draw", source, attempted, error=True)["diagnostics"]
+    assert issue["code"] == "D10_LAYOUT" and issue["token"] == "tested" and "clearance" in issue["message"], issue
+    check_clearance_span(issue, source, line, "200")
+    assert not attempted.exists()
+
+
 def check_evidence_view(view, path, expected):
     assert Path(view["path"]).resolve() == path.resolve(), view
     items = by_id(view["items"])
@@ -269,9 +352,11 @@ def graph(tool, root):
     assert original["edges"] == reproduced["edges"]
     identity, settings, preferences, legacy = read_placed(drawing["placed"])
     legacy.pop("edge_palette")
+    legacy.pop("edge_label_size")
     for edge in legacy["edges"]:
         edge.pop("style")
         edge.pop("stroke")
+        edge.pop("stroke_width")
     identity["revision"] = drawing_revision(identity, settings, preferences, legacy)
     legacy_placed = root / "legacy.placed"
     write_placed(legacy_placed, identity, settings, preferences, legacy)
@@ -326,7 +411,8 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory() as temp:
         graph(args.tool.resolve(), Path(temp))
-    print("Shared Shop views, query, view evidence, placement, replay and guarded view edits passed")
+        check_clearance(args.tool.resolve(), Path(temp))
+    print("Shared views, query, view evidence, clearance, placement, replay and guarded view edits passed")
 
 
 if __name__ == "__main__":

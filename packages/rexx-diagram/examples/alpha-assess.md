@@ -27,6 +27,50 @@ you change the view source, draw to a new directory and repeat the comparison
 at the intended width. You can also assess the `diagram.json` directly. Width
 defaults to 640 px, and a successful report can contain findings.
 
+## Short reports for agents
+
+Start with `crexx-diagram assess DRAWING --width 640 --compact`. It runs
+the same deterministic checks as the full report. It keeps every finding,
+including the kind, IDs, measurements and trial values. It omits explanatory
+sentences, routine observations and empty lists when coverage is complete.
+If `coverage_complete` is false, read the lists of unresolved IDs before
+drawing conclusions. Use the full report to investigate a finding or
+compare the measured gaps on two drawings.
+
+The command builds JSON locally. The `kind` field is the stable issue code.
+Suggestions are fixed Rexx messages with values from the measurement.
+An agent can choose an edit from the evidence without parsing that prose.
+
+## Space beside a box
+
+`edge-near-node` identifies a sustained pass along a side of a box that
+the connector bypasses. Look for `relationship`, `node`, `side`, `gap_px`
+and `parallel_px`. At the selected width, trace the named edge and judge
+whether the spacing makes it look attached to the box.
+
+* The check uses the rendered path, including rounded and flowing sections.
+  It joins consecutive chords in one direction with a slope of at most
+  1 in 10 relative to the side. The overlap must span at least three times
+  the connector label size. Terminal boxes, shared trunks and reporting
+  groups are excluded. It uses box bounds for custom shapes.
+* `gap_pt` subtracts half of each stroke from the centreline distance.
+  The native label size is 12 pt. A gap under 0.75 times the label size
+  gives a warning. A gap from 0.75 to below 1.25 times merits review.
+  These are design heuristics. The full `parallel_clearances` list shows
+  nearby runs within three label sizes, including passes that look clear.
+* `trial_clearance_pt` aims for 1.5 label sizes of visible space, rounded
+  up after allowing for the strokes. If another box restricts the channel,
+  `blocking_node` identifies it instead. This local estimate does not
+  guarantee that the router can meet a request or that a caption will fit.
+
+In a shared graph view, edit the existing `show` or `summary` for the
+relationship. For example, append `clearance=20` to the `show reuse-details`
+line in a copy of Clinic's `desk-proposal.diagram`. Keep the existing
+ports and label. This setting specifies a minimum centreline distance
+from unrelated node boxes in logical points, from 8 to 512 inclusive.
+For a comparison edit the underlying view using the original relationship
+ID. Check the new route and neighbouring arrows in the exported PNG.
+
 ## How to read the report
 
 The fitted coordinates start at the upper-left of the drawing. Caption boxes

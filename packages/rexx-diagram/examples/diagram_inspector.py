@@ -531,6 +531,8 @@ def inspect_diagram(svg_path, geometry_path, target_id, *, frame_targets=()):
             "target": attachment(edge, "target", commands[-1][-2:], owners, groups, frame_ports),
             "stroke_width": width,
         }
+        if "clearance" in edge:
+            attachments[edge_id]["clearance"] = edge["clearance"]
         segments[edge_id], routes[edge_id], unsupported = orthogonal_route(commands)
         if unsupported:
             unsupported_routes[edge_id] = unsupported

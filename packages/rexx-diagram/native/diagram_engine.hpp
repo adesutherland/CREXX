@@ -109,7 +109,12 @@ struct Edge {
     std::string routing_group{};
     std::string label{};
     EdgeStyle style = EdgeStyle::Default;
+    // Optional centreline clearance from unrelated node bounds, in world points.
+    std::optional<double> requested_clearance{};
     bool node_only() const noexcept { return !source_frame && !target_frame; }
+    bool has_node_endpoint(std::size_t node) const noexcept {
+        return (!source_frame && source == node) || (!target_frame && target == node);
+    }
 };
 struct Span {
     std::string id, label;
@@ -241,6 +246,7 @@ struct Document {
     void set_edge_label(const std::string &id, std::string label);
     // Reject unknown edges or styles before advancing the document revision.
     void set_edge_style(const std::string &id, std::string_view style);
+    void set_edge_clearance(const std::string &id, double points);
     void add_span(std::string id, const std::string &source, Point source_offset,
         const std::string &target, Point target_offset, std::string label,
         std::string_view line, std::string_view head);

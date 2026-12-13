@@ -260,6 +260,8 @@ def model_from_geometry(geometry, template=None):
             item["label"] = edge["label"]
         if "reporting_group" in edge:
             item["reporting_group"] = edge["reporting_group"]
+        if "clearance" in edge:
+            item["clearance"] = edge["clearance"]
         result["edges"].append(item)
     if geometry.get("routing_groups"):
         result["routing_groups"] = [select(group, ("id", "kind", "edges"))
@@ -300,7 +302,8 @@ def load_source(source):
     try:
         fields(source, ("version", "units", "orientation", "connector_style", "connector_spacing",
                        "bounds", "nodes", "edges", "constraints", "layout"),
-               ("theme", "edge_palette", "containers", "spans", "anchored_boxes", "routing_groups"), "native geometry")
+               ("theme", "edge_palette", "containers", "spans", "anchored_boxes", "routing_groups", "edge_label_size"),
+               "native geometry")
         if source["layout"].get("preference"):
             raise ValueError("native preferred-positioner goals require explicit editable source")
         return model_from_geometry(source), source
@@ -375,7 +378,7 @@ def source_records(source):
             if side not in PORT_SIDES or not 0 <= fraction <= 1:
                 raise ValueError(f"{owner['id']}.{name} needs a standard side and a fraction in 0..1")
             yield record("port", owner["id"], text(name, "port name"), side, fraction)
-    for edge in objects(source, "edges", EDGE, ("head", "reporting_group", "label", "style")):
+    for edge in objects(source, "edges", EDGE, ("head", "reporting_group", "label", "style", "clearance")):
         values = tuple(text(edge[name], name) for name in EDGE)
         if "reporting_group" in edge:
             identifier, source_id, source_port, target_id, target_port = values
@@ -391,6 +394,11 @@ def source_records(source):
             yield record("edge-label", edge["id"], text(edge["label"], "edge label", empty=True))
         if "style" in edge:
             yield record("edge-style", edge["id"], text(edge["style"], "edge style"))
+        if "clearance" in edge:
+            clearance = number(edge["clearance"], "edge clearance")
+            if not 8 <= clearance <= 512:
+                raise ValueError(f"{edge['id']}: edge clearance must be in 8..512 points")
+            yield record("edge-clearance", edge["id"], clearance)
     for group in objects(source, "routing_groups", ("id", "kind", "edges")):
         if group["kind"] != "trunk":
             raise ValueError(f"Unknown routing group kind {group['kind']!r}")
@@ -457,8 +465,8 @@ def inventory(geometry):
             raise ValueError(f"duplicate connector ID {edge['id']!r}")
         state = {**select(edge, ("source", "source_port", "target", "target_port", "path")),
                  "head": edge.get("head", "filled"), "style": edge.get("style", "default"),
-                 "stroke": edge.get("stroke", default_stroke)}
-        for key in ("label", "label_position"):
+                 "stroke": edge.get("stroke", default_stroke), "stroke_width": edge.get("stroke_width", 1.5)}
+        for key in ("label", "label_position", "clearance"):
             if key in edge:
                 state[key] = edge[key]
         if "reporting_group" in edge:

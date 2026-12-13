@@ -72,6 +72,14 @@ shop=examples/astronomy-shop/shared
 "$tool" placed-replay detail/diagram.placed detail-replayed
 ```
 
+In a shared graph view, `show emit clearance=22.5` requests more routing space
+around unrelated boxes for the `emit` relationship. A `summary` can set the
+same field. Use decimal logical points from 8 to 512 inclusive. The normal
+clearance is 8 points. Pins and ports stay fixed. An infeasible request reports
+the relationship and its field location so you can lower the clearance or move
+the blocking box. Drawings keep the requested clearance for inspection and
+placed replay.
+
 Rexx consumers can keep a loaded model and reuse its indexes across queries.
 The methods return JSON objects with the same fields as the CLI. Inspect the
 `diagnostics` array before using the result.

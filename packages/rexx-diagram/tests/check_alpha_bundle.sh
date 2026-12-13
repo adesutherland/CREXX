@@ -21,7 +21,7 @@ run_checks() {
         fi
     done
 }
-run_checks alpha_palette alpha_tables alpha_runtime &
+run_checks alpha_palette alpha_tables alpha_runtime alpha_clearance &
 palette=$!
 run_checks alpha_review alpha_clinic alpha_assess alpha_data alpha_evidence &
 review=$!

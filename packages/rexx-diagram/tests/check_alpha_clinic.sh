@@ -56,6 +56,11 @@ for edition in initial preferred polished exception; do
             test "$(field findings.1.competing_relationship)" = incomplete
             test "$(field findings.2.relationship)" = incomplete
             test "$(field findings.2.competing_relationship)" = confirmed ;;
+        exception)
+            test "$(field findings)" -eq 1
+            test "$(field findings.0.kind)" = edge-near-node
+            test "$(field findings.0.relationship)" = reuse-details
+            test "$(field findings.0.node)" = confirm ;;
         *) test "$(field findings)" -eq 0 ;;
     esac
 done
@@ -66,10 +71,18 @@ done
 test "$(field measured_route_count)" -eq 9
 test "$(field linear_route_count)" -eq 6
 test "$(field coverage_complete)" = true
-test "$(field findings)" -eq 0
+test "$(field findings)" -eq 1
+test "$(field findings.0.kind)" = edge-near-node
+test "$(field findings.0.relationship)" = after.reuse-details
+test "$(field findings.0.node)" = after.confirm
+test "$(field findings.0.side)" = top
+# The comparison uses a heavier 2.5 pt stroke. The outline is 1 pt.
+awk -v gap="$(field findings.0.gap_pt)" 'BEGIN { exit (gap != 6.25) }'
+test "$(field findings.0.trial_clearance_pt)" -eq 20
 "$tool" assess "$scratch/desk" --width 640 > "$report"
 test "$(field caption_count)" -eq 7
-test "$(field findings)" -eq 7
+test "$(field findings)" -eq 8
+test "$(field findings.7.kind)" = edge-near-node
 for i in 0 1 2 3 4 5 6; do
     test "$(field "findings.$i.kind")" = small-caption-bounds
 done

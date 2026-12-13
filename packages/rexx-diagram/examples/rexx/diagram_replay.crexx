@@ -46,6 +46,8 @@ apply_record: procedure = .int
       return document.set_edge_label(id, field(record, 3))
     when command == "edge-style" then
       return document.set_edge_style(id, field(record, 3))
+    when command == "edge-clearance" then
+      return document.set_edge_clearance(id, number(record, 3))
     when command == "edge-palette" then
       return document.set_edge_palette(id, field(record, 3), field(record, 4))
     when command == "drawing" then

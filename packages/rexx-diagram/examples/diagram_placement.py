@@ -249,6 +249,8 @@ def render_plan(projection):
             edge["label"] = item["label"]
         if fields.get("style", "default") != "default":
             edge["style"] = fields["style"]
+        if "clearance" in fields:
+            edge["clearance"] = numeric(fields["clearance"], "clearance", projection, item, 8, 512)
         if item.get("members"):
             summaries[identifier] = item["members"]
         if item.get("direction") in ("undirected", "symmetric") or item.get("symmetric") is True:
@@ -289,9 +291,14 @@ def solve(plan, projection, mode, destination, scratch, rxvm, replay_image, posi
         if line.startswith("RXDIAGRAM_LAYOUT_ERROR ") and index + 2 < len(lines):
             _, _record, status, operation = line.split(maxsplit=3)
             identifier, message = lines[index + 1:index + 3]
+            item = plan.objects.get(identifier, {"id": identifier})
+            if ("clearance" in item.get("fields", {})
+                    and (operation == "set_edge_clearance" or message.startswith("cannot meet requested clearance "))):
+                raise layout_error(projection, item, f"{message} ({operation})",
+                                   "Lower clearance or move the blocking box.", field="clearance")
             related = [item for item in plan.authored if item["id"] == identifier
                        or f"'{item['id']}'" in message or message.endswith("node " + item["id"])]
-            item = related[0] if related else plan.objects.get(identifier, {"id": identifier})
+            item = related[0] if related else item
             raise layout_error(projection, item, f"{message} ({operation})",
                                "Review the named placement requests and connector ports.",
                                related=[location(other, projection) for other in related[1:]],
@@ -514,8 +521,12 @@ def replay(placed, output, *, rxvm=None, replay_image=None):
             for edge in regenerated["edges"]:
                 edge.pop("style", None)
                 edge.pop("stroke", None)
+        if "edge_label_size" not in geometry:
+            regenerated.pop("edge_label_size", None)
+            for edge in regenerated["edges"]:
+                edge.pop("stroke_width", None)
         for key in (*MEASURED_RECORDS, "bounds", "constraints", "routing_groups", "theme", "edge_palette", "connector_style",
-                    "connector_spacing"):
+                    "connector_spacing", "edge_label_size"):
             expected = geometry.get(key)
             if key == "edges":
                 expected = [{name: value for name, value in edge.items() if name != "members"} for edge in expected]

@@ -29,6 +29,7 @@ constexpr double span_label_lift = 6;
 constexpr double span_label_halo = 3;
 constexpr double dot_rank_separation = 54;
 constexpr double span_stroke_width_limit = 1000;
+constexpr double edge_clearance_limit = 512;
 constexpr double box_stroke_width = 1;
 constexpr std::size_t span_limit = 256;
 constexpr std::size_t anchored_box_limit = 256;
@@ -1003,11 +1004,11 @@ Attachment attachment(const Snapshot &snapshot, const Endpoint &end,
             static_cast<unsigned>(canonical_port_index(ports, index) + 1)};
 }
 template<typename Rectangle>
-bool segment_hits(Point a, Point b, const Rectangle &box) {
-    const double left = box.position.x - clearance;
-    const double right = box.position.x + box.width + clearance;
-    const double top = box.position.y - clearance;
-    const double bottom = box.position.y + box.height + clearance;
+bool segment_hits(Point a, Point b, const Rectangle &box, double buffer = clearance) {
+    const double left = box.position.x - buffer;
+    const double right = box.position.x + box.width + buffer;
+    const double top = box.position.y - buffer;
+    const double bottom = box.position.y + box.height + buffer;
     if (near(a.y, b.y))
         return a.y > top + geometry_epsilon && a.y < bottom - geometry_epsilon &&
                std::max(a.x, b.x) > left + geometry_epsilon && std::min(a.x, b.x) < right - geometry_epsilon;
@@ -1070,7 +1071,7 @@ void validate_route(const Snapshot &snapshot, const Edge &edge,
 }
 void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
                  const std::vector<std::size_t> &edges, std::optional<std::size_t> interior,
-                 double ideal_distance) {
+                 double ideal_distance, const Edge *wider_edge = nullptr) {
     constexpr unsigned first_frame_id = 129;
     Avoid::Router router(Avoid::OrthogonalRouting);
     router.setRoutingParameter(Avoid::shapeBufferDistance, clearance);
@@ -1094,11 +1095,16 @@ void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
     std::vector<Avoid::ShapeRef *> nodes(snapshot.nodes.size());
     for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
         const auto &node = snapshot.nodes[i];
-        if (std::any_of(blocked.begin(), blocked.end(), [&](std::size_t frame) {
+        const double extra = wider_edge && !wider_edge->has_node_endpoint(i)
+            ? *wider_edge->requested_clearance - clearance : 0;
+        // A frame hides its children at default clearance. A larger node buffer
+        // can extend past the frame, so register these wider obstacles as well.
+        if (extra == 0 && std::any_of(blocked.begin(), blocked.end(), [&](std::size_t frame) {
             return is_ancestor(snapshot.containers, frame, node.parent);
         })) continue;
-        nodes[i] = add_shape(node.position, node.width, node.height, static_cast<unsigned>(i + 1));
-        add_pins(nodes[i], node.ports);
+        nodes[i] = add_shape({node.position.x - extra, node.position.y - extra},
+                             node.width + 2 * extra, node.height + 2 * extra, static_cast<unsigned>(i + 1));
+        if (extra == 0) add_pins(nodes[i], node.ports);
     }
     std::vector<Avoid::ShapeRef *> frames(snapshot.containers.size());
     for (const std::size_t frame : blocked) {
@@ -1157,6 +1163,43 @@ void route_group(Snapshot &snapshot, const std::vector<std::size_t> &blocked,
         if (inside(target)) append(attachment(snapshot, target, interior).point);
         validate_route(snapshot, edge, blocked, interior);
     }
+}
+void enforce_edge_clearance(Snapshot &snapshot, std::size_t index, const std::vector<std::size_t> &blocked,
+                            double ideal_distance) {
+    auto &edge = snapshot.edges[index];
+    const double buffer = edge.requested_clearance.value_or(clearance);
+    if (buffer == clearance) return;
+    const auto obstruction = [&]() -> const Node * {
+        for (std::size_t n = 0; n < snapshot.nodes.size(); ++n) {
+            if (edge.has_node_endpoint(n)) continue;
+            const auto &node = snapshot.nodes[n];
+            for (std::size_t p = 1; p < edge.points.size(); ++p)
+                if (segment_hits(edge.points[p - 1], edge.points[p], node, buffer)) return &node;
+        }
+        return nullptr;
+    };
+    const auto *blocker = obstruction();
+    if (!blocker) return;
+    const auto reject = [&](const std::string &reason) {
+        fail(-3, "route", edge.id, "cannot meet requested clearance " + number(buffer) + " pt: " + reason);
+    };
+    for (std::size_t n = 0; n < snapshot.nodes.size(); ++n) {
+        if (edge.has_node_endpoint(n)) continue;
+        const auto &node = snapshot.nodes[n];
+        for (Point terminal : {edge.points.front(), edge.points.back()})
+            if (segment_hits(terminal, terminal, node, buffer))
+                reject("named port is within clearance of node " + node.id);
+    }
+
+    // Keep the jointly routed siblings and the named terminal shapes.
+    // Clearance requests have node endpoints, so there is no interior frame.
+    edge.points.clear();
+    try {
+        route_group(snapshot, blocked, {index}, std::nullopt, ideal_distance, &edge);
+    } catch (const Error &error) {
+        reject("near node " + blocker->id + ": " + error.diagnostic.message);
+    }
+    if (const auto *remaining = obstruction()) reject("route is too close to node " + remaining->id);
 }
 void route_reporting_group(Snapshot &snapshot, std::size_t manager, const std::vector<std::size_t> &edges) {
     const auto stem = attachment(snapshot, endpoints(snapshot.edges[edges.front()])[1], std::nullopt).point;
@@ -1238,8 +1281,10 @@ void route(Snapshot &snapshot, double ideal_distance) {
     }
     for (const auto &[manager, edges] : reporting_groups) route_reporting_group(snapshot, manager, edges);
     for (const auto &[id, edges] : trunk_groups) route_trunk_group(snapshot, id, edges);
-    for (const auto &[scope, edges] : groups)
+    for (const auto &[scope, edges] : groups) {
         route_group(snapshot, scope.first, edges, scope.second, ideal_distance);
+        for (const auto index : edges) enforce_edge_clearance(snapshot, index, scope.first, ideal_distance);
+    }
 }
 std::string xml(std::string_view text) {
     std::string result;
@@ -1645,6 +1690,7 @@ struct Comparison {
     std::string title, first, second, note;
     double panel_width, panel_height;
     std::vector<std::string> changes;
+    std::vector<std::vector<PathCommand>> clearance_paths;
     double width() const { return 2 * panel_width + 24; }
     double unit() const { return panel_width / 480; }
     double header() const { return (title.empty() ? 61 : 103) * unit(); }
@@ -1732,12 +1778,18 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     }
     std::vector<std::vector<PathCommand>> paths;
     paths.reserve(snapshot.edges.size());
-    for (const auto &edge : snapshot.edges) {
+    for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
+        const auto &edge = snapshot.edges[i];
         for (Point p : edge.points) bounds(p);
         const auto edge_style = edge.reporting || !edge.routing_group.empty() ? ConnectorStyle::Square : style;
-        const auto &path = paths.emplace_back(connector_path(snapshot, edge, edge_style, blocked_frames(snapshot, edge)));
+        const auto &path = pair && !pair->clearance_paths[i].empty()
+            ? paths.emplace_back(pair->clearance_paths[i])
+            : paths.emplace_back(connector_path(snapshot, edge, edge_style, blocked_frames(snapshot, edge)));
         path_bounds(path, 0);
     }
+    const auto edge_stroke_width = [&](std::size_t index) {
+        return pair && !pair->changes[index].empty() ? 2.5 : connector_stroke_width;
+    };
     const auto &spans = snapshot.input->spans;
     const auto &boxes = snapshot.input->anchored_boxes;
     for (std::size_t i = 0; i < boxes.size(); ++i) {
@@ -1799,7 +1851,8 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     draw_arrow_markers(svg, theme, snapshot.edges, spans);
     geometry << "{\"version\":1,\"units\":\"pt\",\"orientation\":\"x-right-y-down\",\"connector_style\":\""
              << connector_style_name(style) << "\",\"connector_spacing\":\"" << spacing << "\",\"bounds\":["
-             << left << ',' << top << ',' << right - left << ',' << bottom - top << ']';
+             << left << ',' << top << ',' << right - left << ',' << bottom - top << ']'
+             << ",\"edge_label_size\":" << span_label_size;
     const bool has_containers = !snapshot.containers.empty();
     if (!theme.typeface.empty()) geometry << ",\"typeface\":" << json(theme.typeface);
     if (!theme.canvas.empty()) {
@@ -1856,7 +1909,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         const auto &edge = snapshot.edges[i];
         svg << "<path id=\"e" << i << "\" data-id=\"" << xml(edge.id)
             << "\" fill=\"none\" stroke=\"" << edge_stroke(theme, edge.style)
-            << "\" stroke-width=\"" << (pair && !pair->changes[i].empty() ? 2.5 : connector_stroke_width) << '"';
+            << "\" stroke-width=\"" << edge_stroke_width(i) << '"';
         if (pair && !pair->changes[i].empty()) svg << " data-change=\"" << pair->changes[i] << '"';
         if (edge.reporting) svg << " data-reporting-group=\"" << xml(snapshot.nodes[edge.target].id) << '"';
         if (!edge.routing_group.empty()) svg << " data-routing-group=\"" << xml(edge.routing_group)
@@ -1963,7 +2016,9 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         geometry << "],\"path\":";
         serialize_path(geometry, paths[i]);
         geometry << ",\"style\":\"" << edge_style_name(edge.style)
-                 << "\",\"stroke\":" << json(edge_stroke(theme, edge.style));
+                 << "\",\"stroke\":" << json(edge_stroke(theme, edge.style))
+                 << ",\"stroke_width\":" << edge_stroke_width(i);
+        if (edge.requested_clearance) geometry << ",\"clearance\":" << *edge.requested_clearance;
         if (captions[i]) {
             const auto [label, ink] = *captions[i];
             geometry << ",\"label\":" << json(edge.label) << ",\"label_position\":[" << label.x << ',' << label.y << ']'
@@ -2112,7 +2167,7 @@ std::shared_ptr<const Snapshot> compare_graphs(const Snapshot &before, const Sna
     const double width = std::max(before.maximum.x, after.maximum.x + delta->x) - left;
     const double height = std::max(before.maximum.y, after.maximum.y + delta->y) - top;
     Comparison pair{std::move(title), std::move(first), std::move(second), std::move(note),
-                    std::max(260.0, width), height, {}};
+                    std::max(260.0, width), height, {}, {}};
     auto result = std::make_shared<Snapshot>();
     result->algorithm = "comparison";
     result->profile = "shared-positions";
@@ -2138,6 +2193,19 @@ std::shared_ptr<const Snapshot> compare_graphs(const Snapshot &before, const Sna
                      source.nodes[edge.target].id != peer.nodes[match->second->target].id ||
                      edge.head != match->second->head) change = "changed";
             pair.changes.push_back(std::move(change));
+            auto &path = pair.clearance_paths.emplace_back();
+            if (edge.requested_clearance) {
+                // Clearance is local to this view. Other comparison panels
+                // must not affect which curves are safe inside this panel.
+                path = connector_path(source, edge, source.style, {});
+                for (auto &command : path) {
+                    command.end = translate(command.end);
+                    if (command.op == 'C') {
+                        command.control1 = translate(command.control1);
+                        command.control2 = translate(command.control2);
+                    }
+                }
+            }
             edge.id = prefix + edge.id;
             if (!edge.routing_group.empty()) edge.routing_group = prefix + edge.routing_group;
             edge.source += base;
@@ -2340,6 +2408,8 @@ void Document::add_trunk(std::string id, const std::vector<std::string> &members
         const auto &edge = edges[*index];
         if (edge.reporting || !edge.routing_group.empty())
             fail(-1, operation, id, "edge '" + member + "' already belongs to a routing group");
+        if (edge.requested_clearance)
+            fail(-1, operation, id, "edge '" + member + "' has a clearance request");
         if (!indices.empty()) {
             const auto &first = edges[indices.front()];
             if (edge.source != first.source || edge.source_frame != first.source_frame ||
@@ -2462,6 +2532,20 @@ void Document::set_edge_style(const std::string &id, std::string_view style) {
     if (edge.style == value) return;
     advance_revision(*this);
     edge.style = value;
+}
+void Document::set_edge_clearance(const std::string &id, double points) {
+    constexpr auto operation = "set_edge_clearance";
+    require_open(*this, operation);
+    const auto index = object_index(edges, id);
+    if (!index) fail(-1, operation, id, "unknown edge ID");
+    if (!std::isfinite(points) || points < clearance || points > edge_clearance_limit)
+        fail(-1, operation, id, "edge clearance must be between 8 and 512 points");
+    auto &edge = edges[*index];
+    if (!edge.node_only() || edge.reporting || !edge.routing_group.empty())
+        fail(-1, operation, id, "clearance requires an ordinary edge between nodes");
+    if (edge.requested_clearance == points) return;
+    advance_revision(*this);
+    edge.requested_clearance = points;
 }
 void Document::add_span(std::string id, const std::string &source, Point source_offset,
     const std::string &target, Point target_offset, std::string label,

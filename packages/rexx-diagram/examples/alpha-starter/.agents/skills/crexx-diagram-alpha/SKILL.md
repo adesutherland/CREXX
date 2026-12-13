@@ -32,7 +32,11 @@ native result. Never substitute an independently drawn SVG or an edited PNG.
 4. Run `check FILE`, then `draw FILE NEW_DIRECTORY`. Use `inspect DRAWING`
    and inspect a named `--edge`, `--span` or `--mark`. Report actual IDs.
    Use `assess DRAWING --width 640` for route findings, substituting the
-   requested width. Report measured and total routes, omitted IDs and
+   requested width. Add `--compact` for issue codes, IDs and trial values.
+   For `edge-near-node`, read `guide graph`. Try the suggested clearance on
+   that relationship in a copy of the view. Use the full assessment to
+   check measured gaps, other routes and any constraints after the edit.
+   Report measured and total routes, omitted IDs and
    unmeasured paths. Match each arrow's ID, direction and endpoints to
    the full model or its declared summary. Inspect the exported pixels
    even when there are no reported problems.

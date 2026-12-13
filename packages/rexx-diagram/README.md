@@ -133,7 +133,7 @@ and a working download. Keep the second Mac exercise independent.
 
 Build on the 0.15.0 Clinic trial. A short question about a change should
 produce a traceable answer and editable native artwork without a special
-prompt. Deliver steps 1–5 locally on Apple Silicon. Package signing,
+prompt. Deliver steps 1–8 locally on Apple Silicon. Package signing,
 notarisation, publication and independent installation are a later decision.
 
 | Step | State | Acceptance |
@@ -143,6 +143,14 @@ notarisation, publication and independent installation are a later decision.
 | 3 · AC66 | Done locally | Measure rendered curved routes in the installed assessment. Report route coverage and unresolved IDs, caption conflicts, colour and hierarchy observations, including silent style loss. Test ordinary, curved and unsupported paths and distinguish missing coverage from a clean result. |
 | 4 · AC67 | Done locally | Generate one native comparison from two editable shared graph views with headings, explanatory copy, change emphasis and common bounds. Check delivered scale, retained IDs, matched positions, visible omissions, isolated colours and faithful export. Fail clearly on incompatible inputs. |
 | 5 · AC68 | Done locally | Give a fresh agent the original short Clinic questions. Verify current and draft answers from the full models, trace the ordinary route, return loop and new shortcut, and inspect the actual exported images. Retain editable initial, preferred and polished choices. |
+| 6 · AC69 | Done locally | Let an author set a per-relationship `clearance` in logical points in a shared graph view. Keep the ordinary 8 pt floor, pins and ports. Validate the value, diagnose infeasible requests, preserve untreated routes and carry the request through model projection, RXPA, rendering, comparison, inspection and replay. Test default, feasible and blocked routes. |
+| 7 · AC70 | Done locally | At publication width, flag a sustained parallel run near an unrelated box using the visible stroke gap, label scale and run length. Distinguish terminal connections, short passes and deliberate structure. Provide evidence and a clearance trial, with compact machine-readable findings available alongside the full report. Verify curves, coverage, threshold boundaries and competing obstacles. |
+| 8 · AC71 | Done locally | Give a fresh agent the original repeat-rider view and the installed CLI. Have it inspect, edit and choose. Compare native before and after PNGs at 640 px, check the model, ordinary routes, endpoints and box positions, and retain editable sources. |
+
+AC69 and AC70 feed AC71. Use the existing Level L reader, Rexx assessor
+and native graph router. Qualify this extension in the local Apple Silicon
+alpha without introducing a Python runtime dependency. Keep the published
+package, signing and the external installation test separate.
 
 **Using the local build.** Follow the [comparison guide](examples/alpha-starter/compare.md)
 or run `crexx-diagram guide compare`. The [Clinic example](examples/clinic/README.md#compare-the-two-workflows)
@@ -151,6 +159,13 @@ the added route with `inspect pair --edge after.reuse-details` and use
 `assess pair --width 1280` to check coverage and contrast. A difference
 between two views can come from their selection. Use `proof-compare` to
 check what actually changed in the full models.
+
+In a review loop, `assess DRAWING --width 640 --compact` returns issue
+codes, IDs, trial values and coverage. The [assessment guide](examples/alpha-assess.md#space-beside-a-box)
+explains `edge-near-node`. The `clearance` field sets the minimum distance
+from a route centreline to unrelated node boxes. It belongs on the view's
+`show` or `summary` for the relationship. Use the full assessment after
+an edit to compare the visible gaps at the same width.
 
 ### STEP14 · Choose a strategy suite for a decision
 
@@ -1027,6 +1042,7 @@ or numeric pointer API. The proposed initial signatures are:
 | `document.add_node` | `id=.string,label=.string,width=.float,height=.float` | `.int` status; add a measured rectangular node with standard `west`/`east` ports. |
 | `document.add_edge` | `id=.string,source=.string,source_port=.string,target=.string,target_port=.string` | `.int` status; add an edge using existing node IDs and declared port names. |
 | `document.set_edge_style` | `id=.string,style=.string` | Returns status. Sets the line and any arrowhead to `default`, `accent`, `muted` or `warning`. |
+| `document.set_edge_clearance` | `id=.string,points=.float` | Requests 8 to 512 pt from the centreline to unrelated node boxes for an ordinary node-to-node edge. Returns status. A blocked request produces a routing diagnostic at layout or reroute. |
 | `document.set_edge_palette` | `accent=.string,muted=.string,warning=.string` | Returns status. Sets three `#RRGGBB` strokes for future drawings. `set_theme` controls the default stroke. |
 | `document.layout` | none | `.diagram..result`; success or an initialized failed result with diagnostics. |
 | `document.last_result` | none | `.diagram..result`; last successfully published snapshot, or `no_result`. |
@@ -1098,7 +1114,13 @@ ports; reject self-edges and unknown ports. `west` and `east` are the middle of
 the corresponding box sides. Route endpoints match those positions; the source's
 next-minus-first vector and target's penultimate-minus-last vector point outward
 from their selected sides. The routing waypoints form a finite orthogonal path
-that avoids unrelated node rectangles with eight-point clearance.
+that avoids unrelated node rectangles with eight-point clearance by default.
+With `set_edge_clearance`, the provider checks the jointly routed path
+first. Only a deficient path is rerouted with wider obstacles. The other
+paths retain their coordinates. The requested margin also constrains curve
+smoothing. It applies to ordinary edges between nodes and does not change
+connector spacing, reporting groups or shared trunks. A rerouted path may
+approach another connector, so inspect the other paths after an edit.
 Terminal escape/entry segments may cross their own node's clearance region.
 Validate these postconditions independently with a 1e-6-point geometry tolerance;
 report the failing edge/node ID rather than publishing an invalid route.

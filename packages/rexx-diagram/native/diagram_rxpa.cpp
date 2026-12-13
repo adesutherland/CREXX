@@ -147,7 +147,7 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
 }
 
 enum class Operation { create, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head,
-                       set_edge_label, set_edge_style, add_span,
+                       set_edge_label, set_edge_style, set_edge_clearance, add_span,
                        add_loop_span, set_span_style, set_span_caption_offset, set_span_stroke_width,
                        add_anchored_box, layout, layout_view, last_result, doc_diagnostic, close,
                        status, svg, geometry, compare_graphs, result_diagnostic, code, operation, object_id, message,
@@ -207,6 +207,10 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
     case Operation::set_edge_style:
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
         doc.set_edge_style(id(1), id(2));
+        break;
+    case Operation::set_edge_clearance:
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        doc.set_edge_clearance(id(1), GETFLOAT(args[2]));
         break;
     case Operation::add_span:
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
@@ -310,6 +314,7 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::set_edge_head:
         case Operation::set_edge_label:
         case Operation::set_edge_style:
+        case Operation::set_edge_clearance:
         case Operation::add_span:
         case Operation::add_loop_span:
         case Operation::set_span_style:
@@ -622,6 +627,7 @@ DIAGRAM_METHOD(rebind_edge, rebind_edge)
 DIAGRAM_METHOD(set_edge_head, set_edge_head)
 DIAGRAM_METHOD(set_edge_label, set_edge_label)
 DIAGRAM_METHOD(set_edge_style, set_edge_style)
+DIAGRAM_METHOD(set_edge_clearance, set_edge_clearance)
 DIAGRAM_METHOD(add_span, add_span)
 DIAGRAM_METHOD(add_loop_span, add_loop_span)
 DIAGRAM_METHOD(set_span_style, set_span_style)
@@ -789,6 +795,7 @@ ADDMETHODPROC(rebind_edge, "diagram.document", "rebind_edge", ".int", "id=.strin
 ADDMETHODPROC(set_edge_head, "diagram.document", "set_edge_head", ".int", "id=.string,head=.string");
 ADDMETHODPROC(set_edge_label, "diagram.document", "set_edge_label", ".int", "id=.string,label=.string");
 ADDMETHODPROC(set_edge_style, "diagram.document", "set_edge_style", ".int", "id=.string,style=.string");
+ADDMETHODPROC(set_edge_clearance, "diagram.document", "set_edge_clearance", ".int", "id=.string,points=.float");
 ADDMETHODPROC(add_span, "diagram.document", "add_span", ".int",
     "id=.string,source=.string,sx=.float,sy=.float,target=.string,tx=.float,ty=.float,label=.string,line=.string,head=.string");
 ADDMETHODPROC(add_loop_span, "diagram.document", "add_loop_span", ".int",

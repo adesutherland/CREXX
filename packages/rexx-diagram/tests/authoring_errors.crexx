@@ -54,9 +54,89 @@ check_edge_paint: procedure = .void
   call require doc.set_edge_palette("#00587F", "#626B78", "#992212") = -2, "closed edge palette"
   return
 
+edge_record: procedure = .string
+  arg geometry = .string, id = .string
+  first = pos('{"id":"' || id || '","source":', geometry)
+  call require first > 0, "find edge " || id
+  return substr(geometry, first, pos('}', geometry, first) - first + 1)
+
+check_edge_clearance: procedure = .void
+  doc = .diagram..document()
+  call require doc.add_node("a", "Source", 80.0, 40.0) = 0, "add clearance source"
+  call require doc.add_node("b", "Target", 80.0, 40.0) = 0, "add clearance target"
+  call require doc.add_node("box", "Unrelated", 40.0, 40.0) = 0, "add unrelated box"
+  call require doc.add_node("d", "Other target", 80.0, 40.0) = 0, "add other target"
+  call require doc.add_edge("shortcut", "a", "east", "b", "west") = 0, "add checked shortcut"
+  call require doc.add_edge("sibling", "box", "east", "d", "west") = 0, "add untreated sibling"
+  call require doc.pin("a", 0.0, 0.0) = 0, "pin clearance source"
+  call require doc.pin("b", 280.0, 0.0) = 0, "pin clearance target"
+  call require doc.pin("box", 150.0, 32.0) = 0, "pin obstacle twelve points below route"
+  call require doc.pin("d", 280.0, 100.0) = 0, "pin sibling target"
+  before = doc.layout_view("dot", 1)
+  call require before.status() = 0, "lay out pinned clearance fixture"
+  control = edge_record(before.geometry(), "shortcut")
+  call require pos('"points":[[80,20],[280,20]]', control) > 0, "original straight route passes twelve points from box"
+  call require pos('"clearance":', control) = 0, "unrequested route omits clearance"
+  call require pos('"stroke_width":1.5', control) > 0, "edge stroke width describes rendering"
+  call require pos('"edge_label_size":12', before.geometry()) > 0, "edge label size describes rendering"
+  settings = .diagram..layout_settings(1, 1)
+  revision = doc.capture(settings).revision()
+  call require doc.set_edge_clearance("shortcut", 7.9) = -1, "reject below minimum clearance"
+  call require doc.diagnostic().object_id() == "shortcut", "invalid value names edge"
+  call require doc.set_edge_clearance("shortcut", 512.1) = -1, "reject excessive clearance"
+  call require doc.set_edge_clearance("missing", 20.0) = -1, "reject unknown edge clearance"
+  call require doc.capture(settings).revision() = revision, "invalid clearance leaves revision unchanged"
+  call require doc.set_edge_clearance("shortcut", 8.0) = 0, "accept explicit default clearance"
+  call require doc.reroute().svg() == before.svg(), "explicit default preserves drawing"
+  call require doc.set_edge_clearance("shortcut", 10.0) = 0, "accept already-clear request"
+  call require doc.reroute().svg() == before.svg(), "preserve existing route that already meets clearance"
+  call require doc.set_edge_clearance("shortcut", 20.0) = 0, "request a wider route"
+  call require doc.capture(settings).revision() = revision + 3, "effective clearance updates revision"
+  call require doc.set_edge_clearance("shortcut", 20.0) = 0, "repeat clearance"
+  call require doc.capture(settings).revision() = revision + 3, "repeated clearance leaves revision unchanged"
+  after = doc.reroute()
+  call require after.status() = 0, "reroute with feasible clearance: " || after.diagnostic().message()
+  actual = edge_record(after.geometry(), "shortcut")
+  call require pos('"points":[[80,20],', actual) > 0 & pos(',[280,20]]', actual) > 0, "named ports remain fixed"
+  call require pos(',12],[', actual) > 0 & pos('"clearance":20', actual) > 0, "new route passes above top at twenty points"
+  call require edge_record(after.geometry(), "sibling") == edge_record(before.geometry(), "sibling"), "leave unrelated edge unchanged"
+  styles = .string[]
+  styles[1] = "rounded"
+  styles[2] = "flowing"
+  curved = .diagram..result
+  do index = 1 to styles[0]
+    connector = styles[index]
+    call require doc.set_connector_style(connector) = 0, "set requested route style " || connector
+    curved = doc.reroute()
+    call require curved.status() = 0, curved.diagnostic().message()
+    path = edge_record(curved.geometry(), "shortcut")
+    call require pos('["C",', path) > 0 & pos('"clearance":20', path) > 0, "render widened route in " || connector || " style"
+  end
+  call require doc.set_edge_clearance("shortcut", 512.0) = 0, "accept greatest request for routing"
+  blocked = doc.reroute()
+  call require blocked.status() = -3, "reject geometrically blocked request"
+  call require blocked.diagnostic().object_id() == "shortcut", "blocked request identifies edge"
+  call require pos("cannot meet requested clearance 512 pt", blocked.diagnostic().message()) > 0 & ,
+    pos("node box", blocked.diagnostic().message()) > 0, "blocked request identifies clearance and obstacle"
+  call require doc.last_result().geometry() == curved.geometry(), "failed route preserves last drawing"
+  call require doc.add_container("frame", "Frame", 16.0) = 0, "add a frame endpoint"
+  call require doc.add_port("frame", "east", "east", 0.5) = 0, "add a frame port"
+  call require doc.add_edge("frame-edge", "frame", "east", "a", "west") = 0, "add frame edge"
+  call require doc.set_edge_clearance("frame-edge", 20.0) = -1, "reject frame endpoint clearance"
+  call require doc.add_edge("branch", "box", "east", "b", "west") = 0, "add second trunk leg"
+  members = .string[]
+  members[1] = "sibling"
+  members[2] = "branch"
+  call require doc.add_trunk("shared", members) = 0, "declare explicit trunk"
+  call require doc.set_edge_clearance("sibling", 20.0) = -1, "reject trunk leg clearance"
+  call require doc.close() = 0, "close clearance test document"
+  call require doc.set_edge_clearance("shortcut", 20.0) = -2, "reject clearance edit after close"
+  return
+
 main: procedure = .int
   arg args = .string[]
   call check_edge_paint
+  call check_edge_clearance
   registry = .diagram_shapes..shape_registry()
   box = .diagram_shapes..rectangle(88.0, 40.0) as .diagram_shapes..shape
   call require registry.add(box) = 0, "register rectangle"

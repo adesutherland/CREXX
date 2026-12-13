@@ -90,16 +90,18 @@ source_fields: procedure = .string
       if structure \== "" then return model_fields(structure)
       return ""
     end
+    clearance = ""
+    if kind == "graph" then clearance = "?clearance:8..512=8"
     select
       when keyword == "view" then return "@id:id ?label:text ?purpose:text ?audience:text ?question:text ?focus:reference"
       when keyword == "show" then
         return "@id:reference ?label:text ?desc:text ?detail:text ?style:default|accent|muted|warning=default ?from-port:id ?to-port:id" ,
-          "?x:point ?y:point ?weight:positive=1 ?width:positive ?height:positive ?frame:id"
+          "?x:point ?y:point ?weight:positive=1 ?width:positive ?height:positive ?frame:id" clearance
       when keyword == "omit" then return "@id:reference"
       when keyword == "expand" then return "@id:reference ?depth:depth=descendants"
       when keyword == "links" then return "?type:reference"
       when keyword == "summary" then
-        return "@id:id from:reference to:reference type:reference ?label:text ?desc:text ?from-port:id ?to-port:id"
+        return "@id:id from:reference to:reference type:reference ?label:text ?desc:text ?from-port:id ?to-port:id" clearance
       when keyword == "pin" then return "@id:reference ?x:point ?y:point"
       when keyword == "prefer" then return "@id:reference ?x:point ?y:point ?weight:positive=1"
       when keyword == "gap" then return "@id:id from:reference to:reference axis:x|y gap:nonnegative"

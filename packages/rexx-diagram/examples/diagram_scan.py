@@ -352,6 +352,8 @@ class Drawing:
             if [command[-2:] for command in commands] != deduped:
                 raise InspectionError(f"{context}: SVG line path differs from routing spine")
         self.routes[id_] = route_reading(edge, points, ends)
+        if "clearance" in edge:
+            self.routes[id_]["clearance"] = edge["clearance"]
         self.commands[id_] = commands
         self.attachments[id_] = {**ends, "stroke_width": width}
         self.segments[id_], self.primitives[id_], reason = straight_runs(commands)

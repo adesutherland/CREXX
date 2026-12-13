@@ -587,6 +587,11 @@ shared_model: class
             iterate
           end
           if keyword == "show" then do
+            if row.has("clearance") & (_kind \== "graph" | structure_for(slot) \== "relationship") then do
+              call issue("D10_CLEARANCE_CONTEXT", row, "clearance", "a relationship shown in a graph view", ,
+                "Set clearance on a relationship show or summary in a graph view", ,
+                "Clearance is a routing control for graph relationships")
+            end
             if _shown[slot] = 2 then do
               prior = _selection[slot]
               call issue("D10_DUPLICATE_SHOW", row, "", "one show per model ID", ,
@@ -756,6 +761,9 @@ shared_model: class
     prior = .diagram_v2_syntax..source_declaration
     do i = 1 to summary_rows[0]
       row = _view_rows[summary_rows[i]]
+      if row.has("clearance") & _kind \== "graph" then
+        call issue("D10_CLEARANCE_CONTEXT", row, "clearance", "a relationship summary in a graph view", ,
+          "Set clearance on a summary in a graph view", "Clearance is a routing control for graph relationships")
       id = row.id()
       prior_slot = index_of(_ids.get(id))
       prior_summary = index_of(index.get(id))
@@ -1478,7 +1486,7 @@ projected_label: procedure = .string
 
 presentation_fields: procedure = .string
   arg inline = .diagram_v2_syntax..source_declaration, selected = .diagram_v2_syntax..source_declaration, spans = .int
-  allowed = "label desc detail x y width height weight style shape role frame padding from-port to-port alternate-port from-side to-side"
+  allowed = "label desc detail x y width height weight style shape role frame padding from-port to-port alternate-port from-side to-side clearance"
   if \initialized(inline) then do
     if \initialized(selected) then return "{}"
     return row_fields(selected, allowed, spans)

@@ -8,7 +8,7 @@ import rxjson
 /** Review native graph geometry and its sibling projection, if available.
  * Findings are advisory and incomplete measurements are reported separately. */
 run: procedure = .int
-  arg source = .string, width = .int
+  arg source = .string, width = .int, compact = 0
   if width < 1 then return failure(source, "expected a positive pixel width")
   data = .rxjson..jsondocument((readbinary(source)) as .string)
   if data.valid() = 0 then return failure(source, "expected diagram geometry JSON")
@@ -60,12 +60,12 @@ run: procedure = .int
     linear_count = linear_count + current.linear()
     request = requests.get(current.id())
     call assess_style data, edge, current.id(), request, palette, canvas, background, default_stroke, default_light, ,
-      observations, findings, unmeasured_styles
+      observations, findings, unmeasured_styles, compact
     if data.node_get(data.member(edge, "label")) == "" then iterate
     box = rectangle(data, data.member(edge, "label_bounds"))
     if box[0] = 0 then return failure(source, "missing caption bounds for relationship " || current.id())
     caption_count = caption_count + 1
-    report = caption_finding(current.id(), box, frame, scale)
+    report = caption_finding(current.id(), box, frame, scale, compact)
     if report \== "" then findings[findings[0] + 1] = report
   end
 
@@ -89,7 +89,7 @@ run: procedure = .int
           findings[findings[0] + 1] = '{"kind":"shared-departure","relationship":' || jsonquote(current.id()) || ,
             ',"competing_relationship":' || jsonquote(peer.id()) || ',"source":' || jsonquote(current.source()) || ,
             ',"shared_length_px":' || (shared * scale) || ,
-            ',"suggestion":"Try separate departure ports and trace both paths from the fork to their targets."}'
+            advice(compact, "Try separate departure ports and trace both paths from the fork to their targets.")
         end
       end
       if check_caption = 0 then iterate
@@ -109,26 +109,44 @@ run: procedure = .int
         ',"caption_bounds_px":' || fitted_box(box, frame, scale) || ,
         ',"competing_segment_px":[' || fitted_point(peer.x(segment - 1), peer.y(segment - 1), frame, scale) || ',' || ,
         fitted_point(peer.x(segment), peer.y(segment), frame, scale) || ']' || ,
-        ',"suggestion":"Separate the two routes or move the caption with its own route. Redraw and read both branches at this width."}'
+        advice(compact, "Separate the two routes or move the caption with its own route. Redraw and read both branches at this width.")
     end
     if unresolved then unresolved_captions[unresolved_captions[0] + 1] = jsonquote(current.id())
   end
-  say '{"width_px":' || width || ',"scale_px_per_pt":' || scale || ,
-    ',"measurement":"edge caption rectangles and rendered route centrelines","caption_count":' || caption_count || ,
-    ',"curve_tolerance_px":' || tolerance_px || ',"route_count":' || edges[0] || ,
-    ',"measured_route_count":' || (edges[0] - unmeasured[0]) || ',"linear_route_count":' || linear_count || ,
-    ',"route_measurement_complete":' || boolean_json(unmeasured[0] = 0) || ,
-    ',"unmeasured_routes":' || jsonarray(unmeasured) || ,
-    ',"caption_measurement_complete":' || boolean_json(unresolved_captions[0] = 0) || ,
+  clearances = .string[]
+  gaps = .string[]
+  call assess_clearance data, root, edges, routes, scale, compact, clearances, gaps, findings
+  complete = unmeasured[0] = 0 & unresolved_captions[0] = 0 & unmeasured_styles[0] = 0 & gaps[0] = 0
+  counts = '"width_px":' || width || ',"route_count":' || edges[0] || ,
+    ',"measured_route_count":' || (edges[0] - unmeasured[0]) || ',"coverage_complete":' || boolean_json(complete)
+  omissions = ',"unmeasured_routes":' || jsonarray(unmeasured) || ,
     ',"unresolved_caption_relationships":' || jsonarray(unresolved_captions) || ,
+    ',"unmeasured_style_edges":' || jsonarray(unmeasured_styles) || ',"unmeasured_clearance":' || jsonarray(gaps)
+  if compact then do
+    if complete then omissions = ""
+    say '{' || counts || omissions || ',"findings":' || jsonarray(findings) || '}'
+    return 0
+  end
+  say '{' || counts || omissions || ',"scale_px_per_pt":' || scale || ,
+    ',"measurement":"edge caption rectangles and rendered route centrelines","caption_count":' || caption_count || ,
+    ',"curve_tolerance_px":' || tolerance_px || ',"linear_route_count":' || linear_count || ,
+    ',"route_measurement_complete":' || boolean_json(unmeasured[0] = 0) || ,
+    ',"caption_measurement_complete":' || boolean_json(unresolved_captions[0] = 0) || ,
     ',"projection_status":' || jsonquote(projection_status) || ,
     ',"style_measurement_complete":' || boolean_json(unmeasured_styles[0] = 0) || ,
-    ',"unmeasured_style_edges":' || jsonarray(unmeasured_styles) || ,
+    ',"clearance_measurement_complete":' || boolean_json(gaps[0] = 0) || ,
+    ',"parallel_clearances":' || jsonarray(clearances) || ,
     ',"contrast_background":' || jsonquote(canvas) || ',"contrast_background_assumed":' || boolean_json(assumed_canvas) || ,
     ',"edge_style_observations":' || jsonarray(observations) || ,
-    ',"coverage_complete":' || boolean_json(unmeasured[0] = 0 & unresolved_captions[0] = 0 & unmeasured_styles[0] = 0) || ,
     ',"findings":' || jsonarray(findings) || '}'
   return 0
+
+/* One set of checks serves both formats. Short reports omit descriptive
+ * copy, never issue IDs, measurements, suggested values or gaps in coverage. */
+advice: procedure = .string
+  arg compact = .int, text = .string
+  if compact then return "}"
+  return ',"suggestion":' || jsonquote(text) || "}"
 
 boolean_json: procedure = .string
   arg state = .int
@@ -179,7 +197,7 @@ valid_role: procedure = .int
 assess_style: procedure
   arg data = .rxjson..jsondocument, edge = .int, id = .string, request = .string, palette = .int, ,
     canvas = .string, background = .float, default_stroke = .string, default_light = .float, ,
-    expose observations = .string[], expose findings = .string[], expose unmeasured = .string[]
+    expose observations = .string[], expose findings = .string[], expose unmeasured = .string[], compact = .int
   role = data.node_get(data.member(edge, "style"))
   stroke = translate(data.node_get(data.member(edge, "stroke")))
   expected = ""
@@ -198,12 +216,12 @@ assess_style: procedure
     ',"expected_stroke":' || text_or_null(expected)
   if (has_request & role \== "" & request \== role) | (expected_known & stroke_light >= 0.0 & expected \== stroke) then
     findings[findings[0] + 1] = '{"kind":"edge-style-mismatch"' || detail || ,
-      ',"suggestion":"Check the requested role and its resolved connector colour in the exported drawing."}'
+      advice(compact, "Check the requested role and its resolved connector colour in the exported drawing.")
   if has_colour then do
     ratio = contrast(stroke_light, background)
     detail = detail || ',"contrast_against_canvas":' || ratio
     if ratio < 3.0 then findings[findings[0] + 1] = '{"kind":"low-edge-contrast"' || detail || ,
-      ',"canvas":' || jsonquote(canvas) || ',"minimum_ratio":3,"suggestion":"Try a higher-contrast theme and check the export."}'
+      ',"canvas":' || jsonquote(canvas) || ',"minimum_ratio":3' || advice(compact, "Try a higher-contrast theme and check the export.")
   end
   else detail = detail || ',"contrast_against_canvas":null'
   if has_comparison then do
@@ -213,9 +231,9 @@ assess_style: procedure
       ',"same_colour_as_default":' || boolean_json(default_stroke == stroke)
     if has_request & request \== "default" & default_stroke == stroke then
       findings[findings[0] + 1] = '{"kind":"edge-hierarchy-collapsed"' || detail || ,
-        ',"suggestion":"Use a role colour distinct from ordinary connectors so readers can distinguish this relationship."}'
+        advice(compact, "Use a role colour distinct from ordinary connectors so readers can distinguish this relationship.")
   end
-  observations[observations[0] + 1] = '{' || substr(detail, 2) || '}'
+  if \compact then observations[observations[0] + 1] = '{' || substr(detail, 2) || '}'
 
 text_or_null: procedure = .string
   arg value = .string
@@ -276,7 +294,7 @@ fitted_box: procedure = .string
     ((box[3] - box[1]) * scale) || ',' || ((box[4] - box[2]) * scale) || ']'
 
 caption_finding: procedure = .string
-  arg id = .string, box = .float[], frame = .float[], scale = .float
+  arg id = .string, box = .float[], frame = .float[], scale = .float, compact = .int
   kind = .string
   suggestion = .string
   if box[1] < frame[1] | box[2] < frame[2] | box[3] > frame[3] | box[4] > frame[4] then do
@@ -289,7 +307,134 @@ caption_finding: procedure = .string
   end
   else return ""
   return '{"kind":' || jsonquote(kind) || ',"relationship":' || jsonquote(id) || ,
-    ',"caption_bounds_px":' || fitted_box(box, frame, scale) || ',"suggestion":' || jsonquote(suggestion) || '}'
+    ',"caption_bounds_px":' || fitted_box(box, frame, scale) || advice(compact, suggestion)
+
+/* Evaluate the visible space between an ordinary connector and an unrelated
+ * box. Node outlines have a 1 pt stroke. Older native exports predate the
+ * stroke and type-size fields, but use the same 1.5/2.5 pt strokes and 12 pt
+ * labels. Keep delivery pixels separate from the router's centreline units. */
+assess_clearance: procedure
+  arg data = .rxjson..jsondocument, root = .int, edges = .int[], routes = .route[], scale = .float, compact = .int, ,
+    expose observations = .string[], expose unknown = .string[], expose findings = .string[]
+  if edges[0] = 0 then return
+  nodes = .int[]
+  call data.children(data.member(root, "nodes"), nodes)
+  if nodes[0] = 0 then return
+  em = 12.0
+  slot = data.member(root, "edge_label_size")
+  if slot > 0 then do
+    if data.node_float(slot, em) \= 0 | em <= 0.0 then do
+      unknown[1] = '"edge_label_size"'
+      return
+    end
+  end
+  ids = .string[]
+  rects = .float[]
+  coordinate = .float
+  i = .int
+  j = .int
+  offset = .int
+  paired = data.member(root, "comparison") > 0
+  do i = 1 to nodes[0]
+    node = nodes[i]
+    id = data.node_get(data.member(node, "id"))
+    valid = id \== ""
+    offset = rects[0]
+    do j = 1 to 4
+      slot = data.member(node, word("x y width height", j))
+      if data.node_float(slot, coordinate) \= 0 | floatabs(coordinate) > 1000000000.0 then valid = 0
+      if j > 2 then do
+        if coordinate <= 0.0 then valid = 0
+        coordinate = coordinate + rects[offset+j-2]
+      end
+      rects[offset+j] = coordinate
+    end
+    if \valid then do
+      unknown[unknown[0]+1] = jsonquote(id)
+      id = ""
+    end
+    ids[i] = id
+  end
+  current = .route
+  stroke = .float
+  action = .string
+  suggestion = .string
+  do i = 1 to edges[0]
+    edge = edges[i]
+    if data.member(edge, "reporting_group") > 0 | data.member(edge, "routing_group") > 0 then iterate
+    current = routes[i]
+    stroke = 1.5
+    if data.member(edge, "change") > 0 then stroke = 2.5
+    slot = data.member(edge, "stroke_width")
+    if slot > 0 then do
+      if data.node_float(slot, stroke) \= 0 | stroke <= 0.0 then stroke = 0.0
+    end
+    if current.size() = 0 | stroke <= 0.0 then do
+      unknown[unknown[0]+1] = jsonquote(current.id())
+      iterate
+    end
+    ink = (stroke + 1.0) / 2.0
+    /* At least 1.5 em of whitespace after subtracting both half strokes. */
+    target = 1.5 * em + ink
+    trial = intmax(8, floattrunc(target) as .int)
+    if trial < target then trial = trial + 1
+    do j = 1 to ids[0]
+      if ids[j] == "" | ids[j] == current.source() | ids[j] == current.target() then iterate
+      if paired & left(ids[j], 6) \== left(current.id(), 6) then iterate
+      offset = (j - 1) * 4
+      do axis = 1 to 2
+        across = 3 - axis
+        low = rects[offset+axis]
+        high = rects[offset+axis+2]
+        if high - low < 3.0 * em then iterate
+        do face = 0 to 1
+          boundary = rects[offset+across+2*face]
+          sign = 2 * face - 1
+          run = current.parallel(axis, low, high, boundary, sign, em)
+          if run[0] = 0 then iterate
+          gap = run[1] - ink
+          if gap > 3.0 * em then iterate
+          length_pt = run[3] - run[2]
+          side = word("top bottom left right", 2 * axis + face - 1)
+          detail = ',"relationship":' || jsonquote(current.id()) || ',"node":' || jsonquote(ids[j]) || ,
+            ',"side":' || jsonquote(side) || ',"gap_pt":' || gap || ',"gap_px":' || (gap * scale) || ,
+            ',"parallel_px":' || (length_pt * scale)
+          if \compact then observations[observations[0]+1] = '{' || substr(detail, 2) || ,
+            ',"centreline_pt":' || run[1] || ',"parallel_pt":' || length_pt || ',"label_size_pt":' || em || ,
+            ',"max_gap_pt":' || (run[4] - ink) || '}'
+          if gap >= 1.25 * em then iterate
+          severity = "review"
+          if gap < 0.75 * em then severity = "warning"
+          /* A second box on the far side can constrain both clearances.
+           * This is a local test. Rerouting still has to prove feasibility. */
+          blocker = ""
+          do k = 1 to ids[0]
+            if k = j | ids[k] == "" then iterate
+            if paired & left(ids[k], 6) \== left(current.id(), 6) then iterate
+            base = (k - 1) * 4
+            if rects[base+axis] >= run[3] | rects[base+axis+2] <= run[2] then iterate
+            space = sign * (rects[base+across+2*(1-face)] - boundary)
+            if space < run[1] then iterate
+            needed = 2 * trial
+            if ids[k] == current.source() | ids[k] == current.target() then needed = trial + 8
+            if space >= needed then iterate
+            blocker = ids[k]
+            leave
+          end
+          if blocker \== "" then do
+            action = ',"blocking_node":' || jsonquote(blocker)
+            suggestion = "The opposite box limits the gap. Compare another route or open up the space between boxes."
+          end
+          else do
+            action = ',"trial_clearance_pt":' || trial
+            suggestion = "Try clearance=" || trial || " on this relationship. Redraw and check the route, labels and adjacent boxes."
+          end
+          findings[findings[0]+1] = '{"kind":"edge-near-node","severity":' || jsonquote(severity) || ,
+            detail || action || advice(compact, suggestion)
+        end
+      end
+    end
+  end
 
 /* Use the rendered path, including its cubic controls. A route is measured
  * only after the whole path passes parsing and subdivision. */
@@ -376,6 +521,75 @@ route: class
   curve: method = .string
     arg index = .int
     return _curves[index]
+
+  /* Find the closest sustained run projected onto a box side. Clip the
+   * rendered chords to the face, joining consecutive pieces only while
+   * they travel in one direction with slope at most 1 in 10. A corner or
+   * disconnected short pass cannot supply the required three em of run. */
+  parallel: method = .float[]
+    arg axis = .int, low = .float, high = .float, boundary = .float, sign = .int, em = .float
+    best = .float[]
+    direction = 0
+    a = .float
+    b = .float
+    u = .float
+    v = .float
+    first = .float
+    last = .float
+    nearest = .float
+    farthest = .float
+    do i = 2 to _size
+      if axis = 1 then do
+        a = _xs[i-1]
+        b = _xs[i]
+        u = _ys[i-1]
+        v = _ys[i]
+      end
+      else do
+        a = _ys[i-1]
+        b = _ys[i]
+        u = _xs[i-1]
+        v = _xs[i]
+      end
+      start = floatmax(low, floatmin(a, b))
+      finish = floatmin(high, floatmax(a, b))
+      if finish <= start | floatabs(v - u) * 10.0 > floatabs(b - a) then do
+        direction = 0
+        iterate
+      end
+      slope = (v - u) / (b - a)
+      d1 = (u - boundary + slope * (start - a)) * sign
+      d2 = (u - boundary + slope * (finish - a)) * sign
+      if floatmin(d1,d2) < 0.0 then do
+        direction = 0
+        iterate
+      end
+      step = 1
+      if b < a then step = -1
+      if step \= direction then do
+        first = start
+        last = finish
+        nearest = floatmin(d1, d2)
+        farthest = floatmax(d1, d2)
+      end
+      else do
+        first = floatmin(first, start)
+        last = floatmax(last, finish)
+        nearest = floatmin(nearest, floatmin(d1, d2))
+        farthest = floatmax(farthest, floatmax(d1, d2))
+      end
+      direction = step
+      if last - first < 3.0 * em then iterate
+      if best[0] > 0 then do
+        if nearest > best[1] then iterate
+        if nearest = best[1] & last - first <= best[3] - best[2] then iterate
+      end
+      best[1] = nearest
+      best[2] = first
+      best[3] = last
+      best[4] = farthest
+    end
+    return best
 
   /* Walk the common departure through consecutive collinear lines or equal
    * cubic commands. Matching chords alone do not establish a shared curve. */

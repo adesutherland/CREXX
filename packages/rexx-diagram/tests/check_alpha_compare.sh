@@ -49,6 +49,19 @@ for i in 0 1 2 3; do
     awk -v x="$(f "$a.x")" -v y="$(f "$b.x")" -v dx="$dx" 'BEGIN { exit (y - x != dx) }'
 done
 if grep -q '"after.notify"' Pair/diagram.json; then exit 1; fi
+# Clearances belong to their own panel. Preserve a decimal request as well
+# as its rounded route. Both panels register on the same four node IDs.
+sed '/^show reuse-details /s/$/ clearance=22.5/' desk-proposal.diagram > wider.diagram
+"$tool" compare desk-current.diagram wider.diagram cleared --theme lagoon --font Helvetica
+"$tool" inspect cleared --edge after.reuse-details > cleared.json
+awk -v gap="$(field cleared.json clearance_pt)" -v stroke="$(field cleared.json stroke_width_pt)" \
+    -v actual="$(field cleared.json nearest_unrelated_node.box_clearance_linf_pt)" \
+    'BEGIN { exit (gap != 22.5 || stroke != 2.5 || actual != 22.5) }'
+"$tool" assess cleared --width 1280 > reviewed.json
+test "$(field reviewed.json findings)" = 0
+test "$(field reviewed.json measured_route_count)" = 9
+test "$(field reviewed.json linear_route_count)" = 6
+awk -v gap="$(field reviewed.json parallel_clearances.0.gap_pt)" 'BEGIN { exit (gap != 20.75) }'
 "$tool" compare proposal.diagram current.diagram reverse
 "$tool" inspect reverse --edge before.reuse-details > removed.json
 test "$(field removed.json change)" = removed

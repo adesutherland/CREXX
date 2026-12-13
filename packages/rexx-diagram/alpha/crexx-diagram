@@ -22,7 +22,7 @@ Usage
   crexx-diagram proof-compare BASELINE REVISION QUESTION [OPTIONS]
   crexx-diagram view-evidence FILE ID... [--view-file FILE] [--question TEXT]
   crexx-diagram inspect DRAWING [--edge ID | --span ID | --mark ID]
-  crexx-diagram assess DRAWING [--width PIXELS]
+  crexx-diagram assess DRAWING [--width PIXELS] [--compact]
   crexx-diagram export DRAWING NEW_FILE [--format png] [--width PIXELS]
 
 See capabilities for the supported views and guide palette for notation.
@@ -31,6 +31,7 @@ guide suite for case selection and proof --help for graph questions.
 Use a drawing directory for export.
 Inspection accepts a drawing directory or its diagram.json and reports the
 rendered endpoints, captions and route measurements in points.
+Use assess --compact for findings, IDs, trial values and coverage.
 PNG width is a positive integer in pixels and defaults to 640.
 EOF
 }
@@ -218,9 +219,20 @@ case "$command" in
         drawing=$(absolute_path "$1")
         if [ -d "$drawing" ]; then drawing=$drawing/diagram.json; fi
         shift
-        [ "$#" -eq 0 ] || { [ "$#" -eq 2 ] && [ "$1" = --width ]; } || usage_error
-        settings "$@"
-        exec "$forged" assess "$drawing" "$(preference publicationWidthPx 640)"
+        compact=0 width=''
+        while [ "$#" -gt 0 ]; do
+            case "$1" in
+                --compact) [ "$compact" -eq 0 ] || usage_error; compact=1 ;;
+                --width)
+                    [ "$#" -ge 2 ] && [ -z "$width" ] && [ -n "$2" ] || usage_error
+                    width=$2
+                    shift ;;
+                *) usage_error ;;
+            esac
+            shift
+        done
+        if [ -n "$width" ]; then settings --width "$width"; else settings; fi
+        exec "$forged" assess "$drawing" "$(preference publicationWidthPx 640)" "$compact"
         ;;
     proof)
         [ "$#" -ge 1 ] && [ -n "$1" ] || usage_error
