@@ -146,14 +146,15 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
         throw std::runtime_error("cannot publish complete diagram array text");
 }
 
-enum class Operation { create, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head, set_edge_label, add_span,
+enum class Operation { create, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head,
+                       set_edge_label, set_edge_style, add_span,
                        add_loop_span, set_span_style, set_span_caption_offset, set_span_stroke_width,
                        add_anchored_box, layout, layout_view, last_result, doc_diagnostic, close,
-                       status, svg, geometry, result_diagnostic, code, operation, object_id, message,
+                       status, svg, geometry, compare_graphs, result_diagnostic, code, operation, object_id, message,
                        create_settings, create_dot, create_neato, create_preferred, create_positions,
                        capture, reflow, reroute, refine, add_node_text, add_node_mark,
                        move, pin, unpin, add_above, remove_constraint, add_container, set_container_extent, set_parent,
-                       set_connector_style, set_connector_spacing, set_theme, set_typeface,
+                       set_connector_style, set_connector_spacing, set_theme, set_edge_palette, set_typeface,
                        add_port, pin_axis, unpin_axis, add_alignment, add_separation, add_edge_length, set_movement_weight, prefer_axis,
                        positioner_name, positioner_capabilities, position,
                        set_position, position_point, reject_positions, positions_status, positions_diagnostic,
@@ -202,6 +203,10 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
     case Operation::set_edge_head:
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
         doc.set_edge_head(id(1), id(2));
+        break;
+    case Operation::set_edge_style:
+        if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
+        doc.set_edge_style(id(1), id(2));
         break;
     case Operation::add_span:
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
@@ -304,6 +309,7 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::rebind_edge:
         case Operation::set_edge_head:
         case Operation::set_edge_label:
+        case Operation::set_edge_style:
         case Operation::add_span:
         case Operation::add_loop_span:
         case Operation::set_span_style:
@@ -338,17 +344,17 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             document.diagnostic = std::move(diagnostic);
             break;
         }
-        case Operation::set_theme: {
+        case Operation::set_theme:
+        case Operation::set_edge_palette: {
             auto &document = *resource(args[0], Kind::document).document;
             diagram::Diagnostic diagnostic{0, method, "", ""};
             try {
-                diagram::Theme theme;
-                if (!document.closed) {
-                    const auto colour = [&](std::size_t i) { return input(args[i], method, 7); };
-                    theme = {colour(1), colour(2), colour(3), colour(4), colour(5)};
-                }
+                if (document.closed) throw diagram::Error({-2, method, "", "document is closed"});
+                const auto colour = [&](std::size_t i) { return input(args[i], method, 7); };
                 integer(result, 0);
-                document.set_theme(std::move(theme));
+                if (operation == Operation::set_theme)
+                    document.set_theme({colour(1), colour(2), colour(3), colour(4), colour(5)});
+                else document.set_edge_palette({colour(1), colour(2), colour(3)});
             } catch (const diagram::Error &error) {
                 diagnostic = error.diagnostic;
                 integer(result, diagnostic.code);
@@ -557,6 +563,21 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             integer(result, 0); document.close(); document.diagnostic = std::move(diagnostic);
             break;
         }
+        case Operation::compare_graphs: {
+            std::shared_ptr<const diagram::Snapshot> comparison;
+            try {
+                if (!ISINITIALIZED(args[1]))
+                    throw diagram::Error({-1, "compare", "", "expected a second result"});
+                const auto &first = *resource(args[0], Kind::result).result;
+                const auto &second = *resource(args[1], Kind::result).result;
+                comparison = diagram::compare_graphs(first, second, input(args[2], "compare", 4096),
+                    input(args[3], "compare", 4096), input(args[4], "compare", 4096), input(args[5], "compare", 4096));
+            } catch (const diagram::Error &error) {
+                comparison = diagram::failed_result(error.diagnostic);
+            }
+            publish_result(result, std::move(comparison));
+            break;
+        }
         case Operation::status: integer(result, resource(args[0], Kind::result).result->diagnostic.code); break;
         case Operation::svg: text(result, resource(args[0], Kind::result).result->svg); break;
         case Operation::geometry: text(result, resource(args[0], Kind::result).result->geometry); break;
@@ -600,6 +621,7 @@ DIAGRAM_METHOD(add_trunk, add_trunk)
 DIAGRAM_METHOD(rebind_edge, rebind_edge)
 DIAGRAM_METHOD(set_edge_head, set_edge_head)
 DIAGRAM_METHOD(set_edge_label, set_edge_label)
+DIAGRAM_METHOD(set_edge_style, set_edge_style)
 DIAGRAM_METHOD(add_span, add_span)
 DIAGRAM_METHOD(add_loop_span, add_loop_span)
 DIAGRAM_METHOD(set_span_style, set_span_style)
@@ -629,6 +651,7 @@ DIAGRAM_METHOD(last_result, last_result)
 DIAGRAM_METHOD(document_diagnostic, doc_diagnostic)
 DIAGRAM_METHOD(close_document, close)
 DIAGRAM_METHOD(result_status, status)
+DIAGRAM_METHOD(compare_graphs, compare_graphs)
 DIAGRAM_METHOD(result_svg, svg)
 DIAGRAM_METHOD(result_geometry, geometry)
 DIAGRAM_METHOD(result_diagnostic, result_diagnostic)
@@ -648,6 +671,7 @@ DIAGRAM_METHOD(remove_constraint, remove_constraint)
 DIAGRAM_METHOD(set_connector_style, set_connector_style)
 DIAGRAM_METHOD(set_connector_spacing, set_connector_spacing)
 DIAGRAM_METHOD(set_theme, set_theme)
+DIAGRAM_METHOD(set_edge_palette, set_edge_palette)
 DIAGRAM_METHOD(set_typeface, set_typeface)
 DIAGRAM_METHOD(positioner_name, positioner_name)
 DIAGRAM_METHOD(positioner_capabilities, positioner_capabilities)
@@ -764,6 +788,7 @@ ADDMETHODPROC(add_reporting_edge, "diagram.document", "add_reporting_edge", ".in
 ADDMETHODPROC(rebind_edge, "diagram.document", "rebind_edge", ".int", "id=.string,source_port=.string,target_port=.string");
 ADDMETHODPROC(set_edge_head, "diagram.document", "set_edge_head", ".int", "id=.string,head=.string");
 ADDMETHODPROC(set_edge_label, "diagram.document", "set_edge_label", ".int", "id=.string,label=.string");
+ADDMETHODPROC(set_edge_style, "diagram.document", "set_edge_style", ".int", "id=.string,style=.string");
 ADDMETHODPROC(add_span, "diagram.document", "add_span", ".int",
     "id=.string,source=.string,sx=.float,sy=.float,target=.string,tx=.float,ty=.float,label=.string,line=.string,head=.string");
 ADDMETHODPROC(add_loop_span, "diagram.document", "add_loop_span", ".int",
@@ -790,6 +815,7 @@ ADDMETHODPROC(remove_constraint, "diagram.document", "remove_constraint", ".int"
 ADDMETHODPROC(set_connector_style, "diagram.document", "set_connector_style", ".int", "style=.string");
 ADDMETHODPROC(set_connector_spacing, "diagram.document", "set_connector_spacing", ".int", "mode=.string");
 ADDMETHODPROC(set_theme, "diagram.document", "set_theme", ".int", "canvas=.string,frame_fill=.string,frame_stroke=.string,connector=.string,text=.string");
+ADDMETHODPROC(set_edge_palette, "diagram.document", "set_edge_palette", ".int", "accent=.string,muted=.string,warning=.string");
 ADDMETHODPROC(set_typeface, "diagram.document", "set_typeface", ".int", "family=.string");
 ADDMETHODPROC(set_position, "diagram.positions", "set", ".int", "id=.string,x=.float,y=.float");
 ADDMETHODPROC(position_point, "diagram.positions", "point", ".float[*]", "id=.string");
@@ -823,6 +849,8 @@ ADDMETHODPROC(input_use_previous, "diagram.layout_input", "use_previous", ".bool
 ADDMETHODPROC(input_has_previous, "diagram.layout_input", "has_previous", ".boolean", "");
 ADDMETHODPROC(input_has_cycles, "diagram.layout_input", "has_cycles", ".boolean", "");
 ADDMETHODPROC(result_status, "diagram.result", "status", ".int", "");
+ADDMETHODPROC(compare_graphs, "diagram.result", "compare_graphs", ".diagram..result",
+    "other=.diagram..result,title=.string,first=.string,second=.string,note=.string");
 ADDMETHODPROC(result_svg, "diagram.result", "svg", ".string", "");
 ADDMETHODPROC(result_geometry, "diagram.result", "geometry", ".string", "");
 ADDMETHODPROC(result_diagnostic, "diagram.result", "diagnostic", ".diagram..diagnostic", "");

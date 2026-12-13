@@ -247,6 +247,8 @@ def render_plan(projection):
                 "source_port": fields.get("from-port", "east"), "target_port": fields.get("to-port", "west")}
         if item.get("label"):
             edge["label"] = item["label"]
+        if fields.get("style", "default") != "default":
+            edge["style"] = fields["style"]
         if item.get("members"):
             summaries[identifier] = item["members"]
         if item.get("direction") in ("undirected", "symmetric") or item.get("symmetric") is True:
@@ -506,7 +508,13 @@ def replay(placed, output, *, rxvm=None, replay_image=None):
     plan = RenderPlan(model, settings, [], {}, [], {})
     with stage_output(output) as (destination, scratch):
         regenerated = solve(plan, {"source": placed}, "replay", destination, scratch, rxvm, replay_image, positions)
-        for key in (*MEASURED_RECORDS, "bounds", "constraints", "routing_groups", "theme", "connector_style",
+        # Older placed drawings carry only the default SVG paint.
+        if "edge_palette" not in geometry:
+            regenerated.pop("edge_palette", None)
+            for edge in regenerated["edges"]:
+                edge.pop("style", None)
+                edge.pop("stroke", None)
+        for key in (*MEASURED_RECORDS, "bounds", "constraints", "routing_groups", "theme", "edge_palette", "connector_style",
                     "connector_spacing"):
             expected = geometry.get(key)
             if key == "edges":

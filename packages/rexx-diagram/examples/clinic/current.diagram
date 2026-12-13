@@ -1,0 +1,21 @@
+diagram 2 graph
+view current label="The desk checks both details for every ride" audience="Transport desk lead" purpose="Show the current pickup rule"
+use "transport.model"
+layout reading style=rounded spacing=adaptive
+show receive width=106
+show confirm label="Check pickup point and contact number" width=252 style=accent
+show assign width=106
+show ask label="Ask for missing details" width=158 style=muted
+show review label="All riders" from-port=normal
+show confirmed label="Both confirmed" to-port=assigned
+show incomplete label="Details missing" from-port=missing to-port=enter
+show update label="Log reply" from-port=west to-port=return
+pin receive x=0 y=0
+pin confirm x=160 y=84
+pin assign x=466 y=0
+pin ask x=207 y=175
+port normal node=receive side=south percent=68
+port return node=receive side=south percent=20
+port missing node=confirm side=south
+port enter node=ask side=north
+port assigned node=assign side=south

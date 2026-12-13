@@ -14,6 +14,7 @@ EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 sys.path.insert(0, str(EXAMPLES))
 from diagram_edits import SVG
+from diagram_placement import drawing_revision, read_placed, write_placed
 from diagram_reading import Drawing, validate_profile
 
 
@@ -266,6 +267,31 @@ def graph(tool, root):
     reproduced = geometry(replay)
     assert original["nodes"] == reproduced["nodes"]
     assert original["edges"] == reproduced["edges"]
+    identity, settings, preferences, legacy = read_placed(drawing["placed"])
+    legacy.pop("edge_palette")
+    for edge in legacy["edges"]:
+        edge.pop("style")
+        edge.pop("stroke")
+    identity["revision"] = drawing_revision(identity, settings, preferences, legacy)
+    legacy_placed = root / "legacy.placed"
+    write_placed(legacy_placed, identity, settings, preferences, legacy)
+    legacy_replay = command(tool, "placed-replay", legacy_placed, root / "legacy-replay")
+    assert Path(drawing["svg"]).read_bytes() == Path(legacy_replay["svg"]).read_bytes()
+
+    warning_source = directory / "warning.diagram"
+    warning_source.write_text(detail.read_text().replace("show emit\n", "show emit style=warning\n"))
+    warning = command(tool, "draw", warning_source, root / "warning")
+    ordinary, highlighted = sorted(geometry(warning)["edges"], key=lambda edge: edge["id"])
+    assert (ordinary["id"], ordinary["style"], ordinary["stroke"]) == ("dispatch", "default", "#475569")
+    assert (highlighted["id"], highlighted["style"], highlighted["stroke"]) == ("emit", "warning", "#92400e")
+    pictured = ET.parse(warning["svg"]).find(f"{SVG}path[@data-id='emit']")
+    assert (pictured.get("stroke"), pictured.get("marker-end")) == ("#92400e", "url(#arrow-warning)")
+    warning_replay = command(tool, "placed-replay", warning["placed"], root / "warning-replay")
+    assert Path(warning["svg"]).read_bytes() == Path(warning_replay["svg"]).read_bytes()
+    paint_change = command(tool, "compare", drawing["geometry"], warning["geometry"], root / "paint-change")
+    paint_delta = by_id(json.loads(Path(paint_change["comparison"]).read_text())["edges"])
+    assert paint_delta["emit"]["changed"] and not paint_delta["emit"]["path_changed"]
+    assert not paint_delta["emit"]["binding_changed"] and not paint_delta["dispatch"]["changed"]
     fixed = command(tool, "draw", detail, root / "rerouted", "--layout", "reroute", "--placed", drawing["placed"])
     assert geometry(fixed)["nodes"] == original["nodes"]
 

@@ -40,6 +40,7 @@ EDIT_FIELDS = {
     "spacing": ("mode",),
 }
 THEME = ("canvas", "frame_fill", "frame_stroke", "connector", "text")
+EDGE_COLOURS = ("accent", "muted", "warning")
 PORT_SIDES = ("west", "east", "north", "south")
 RECT = ("x", "y", "width", "height")
 EDGE = ("id", "source", "source_port", "target", "target_port")
@@ -216,6 +217,8 @@ def model_from_geometry(geometry, template=None):
     result = {"format": SOURCE_FORMAT, **select(geometry, ("connector_style", "connector_spacing"))}
     if "theme" in geometry:
         result["theme"] = select(geometry["theme"], THEME)
+    if "edge_palette" in geometry:
+        result["edge_palette"] = select(geometry["edge_palette"], EDGE_COLOURS)
     result["seed"] = geometry["layout"]["seed"]
     supplied_ports = {node["id"]: node.get("ports", {}) for node in template["nodes"]} if template else {}
     result["nodes"] = []
@@ -251,6 +254,8 @@ def model_from_geometry(geometry, template=None):
     result["edges"] = []
     for edge in geometry["edges"]:
         item = {**select(edge, EDGE), "head": edge.get("head", "filled")}
+        if edge.get("style", "default") != "default":
+            item["style"] = edge["style"]
         if "label" in edge:
             item["label"] = edge["label"]
         if "reporting_group" in edge:
@@ -295,7 +300,7 @@ def load_source(source):
     try:
         fields(source, ("version", "units", "orientation", "connector_style", "connector_spacing",
                        "bounds", "nodes", "edges", "constraints", "layout"),
-               ("theme", "containers", "spans", "anchored_boxes", "routing_groups"), "native geometry")
+               ("theme", "edge_palette", "containers", "spans", "anchored_boxes", "routing_groups"), "native geometry")
         if source["layout"].get("preference"):
             raise ValueError("native preferred-positioner goals require explicit editable source")
         return model_from_geometry(source), source
@@ -310,7 +315,7 @@ def objects(source, key, required, optional=()):
 
 def source_records(source):
     fields(source, ("format", "nodes", "edges"),
-           ("connector_style", "connector_spacing", "theme", "seed", "containers", "constraints",
+           ("connector_style", "connector_spacing", "theme", "edge_palette", "seed", "containers", "constraints",
             "spans", "anchored_boxes", "routing_groups"), "editable diagram")
     nodes = list(objects(source, "nodes", NODE,
                          ("x", "y", "parent", "shape", "drawing", "ports", "texts", "marks", "pin", "movement_weight")))
@@ -327,6 +332,9 @@ def source_records(source):
     if "theme" in source:
         theme = fields(source["theme"], THEME, name="theme")
         yield record("theme", *(text(theme[name], name) for name in THEME))
+    if "edge_palette" in source:
+        palette = fields(source["edge_palette"], EDGE_COLOURS, name="edge palette")
+        yield record("edge-palette", *(text(palette[role], "edge colour") for role in EDGE_COLOURS))
     yield record("style", text(source.get("connector_style", "square"), "connector_style"))
     yield record("spacing", text(source.get("connector_spacing", "compact"), "connector_spacing"))
 
@@ -367,7 +375,7 @@ def source_records(source):
             if side not in PORT_SIDES or not 0 <= fraction <= 1:
                 raise ValueError(f"{owner['id']}.{name} needs a standard side and a fraction in 0..1")
             yield record("port", owner["id"], text(name, "port name"), side, fraction)
-    for edge in objects(source, "edges", EDGE, ("head", "reporting_group", "label")):
+    for edge in objects(source, "edges", EDGE, ("head", "reporting_group", "label", "style")):
         values = tuple(text(edge[name], name) for name in EDGE)
         if "reporting_group" in edge:
             identifier, source_id, source_port, target_id, target_port = values
@@ -381,6 +389,8 @@ def source_records(source):
                 yield record("head", edge["id"], text(edge["head"], "head"))
         if "label" in edge:
             yield record("edge-label", edge["id"], text(edge["label"], "edge label", empty=True))
+        if "style" in edge:
+            yield record("edge-style", edge["id"], text(edge["style"], "edge style"))
     for group in objects(source, "routing_groups", ("id", "kind", "edges")):
         if group["kind"] != "trunk":
             raise ValueError(f"Unknown routing group kind {group['kind']!r}")
@@ -441,11 +451,13 @@ def inventory(geometry):
     ports = {}
     attached = defaultdict(list)
     edges = {}
+    default_stroke = geometry.get("theme", {}).get("connector", "#475569")
     for edge in geometry["edges"]:
         if edge["id"] in edges:
             raise ValueError(f"duplicate connector ID {edge['id']!r}")
         state = {**select(edge, ("source", "source_port", "target", "target_port", "path")),
-                 "head": edge.get("head", "filled")}
+                 "head": edge.get("head", "filled"), "style": edge.get("style", "default"),
+                 "stroke": edge.get("stroke", default_stroke)}
         for key in ("label", "label_position"):
             if key in edge:
                 state[key] = edge[key]

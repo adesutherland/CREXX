@@ -38,6 +38,16 @@ constexpr std::pair<std::string_view, ConnectorStyle> connector_styles[] = {
     {"rounded", ConnectorStyle::Rounded},
     {"flowing", ConnectorStyle::Flowing},
 };
+constexpr std::array<std::string_view, 4> edge_style_names{"default", "accent", "muted", "warning"};
+constexpr std::size_t edge_style_index(EdgeStyle style) noexcept {
+    return static_cast<std::size_t>(style);
+}
+std::string_view edge_style_name(EdgeStyle style) {
+    return edge_style_names[edge_style_index(style)];
+}
+const std::string &edge_stroke(const Theme &theme, EdgeStyle style) {
+    return style == EdgeStyle::Default ? theme.connector : theme.edge_colours[edge_style_index(style) - 1];
+}
 constexpr std::pair<std::string_view, SpanStyle> span_styles[] = {
     {"straight", SpanStyle::Straight},
     {"elbow", SpanStyle::Elbow},
@@ -1446,23 +1456,48 @@ void draw_frame_ports(std::ostream &svg, const Container &frame, const Theme &th
             << "\" r=\"3\" fill=\"" << theme.connector << "\"><title>" << id << "</title></circle>\n";
     }
 }
-void draw_arrow_markers(std::ostream &svg, const Theme &theme, bool has_open_head) {
-    svg << "<defs><marker id=\"" << arrow_marker(ArrowHead::Filled).id
-        << "\" viewBox=\"0 0 8 8\" refX=\"8\" refY=\"4\" "
-        << "markerWidth=\"8\" markerHeight=\"8\" markerUnits=\"userSpaceOnUse\" orient=\"auto\">"
-        << "<path d=\"M0 0 L8 4 L0 8 Z\" fill=\"" << theme.connector << "\"/></marker>";
-    if (has_open_head)
-        svg << "<marker id=\"" << arrow_marker(ArrowHead::Open).id
-            << "\" viewBox=\"-1 -1 10 10\" refX=\"8\" refY=\"4\" "
-            << "markerWidth=\"10\" markerHeight=\"10\" markerUnits=\"userSpaceOnUse\" orient=\"auto\">"
-            << "<path d=\"M0 0 L8 4 L0 8\" fill=\"none\" stroke=\"" << theme.connector
-            << "\" stroke-width=\"" << connector_stroke_width
-            << "\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/></marker>";
+void draw_arrow_id(std::ostream &svg, ArrowHead head, EdgeStyle style) {
+    svg << arrow_marker(head).id;
+    if (style != EdgeStyle::Default) svg << '-' << edge_style_name(style);
+}
+void draw_arrow_markers(std::ostream &svg, const Theme &theme, const std::vector<Edge> &edges,
+                        const std::vector<Span> &spans) {
+    std::array<bool, edge_style_names.size()> filled{}, open{};
+    filled[0] = true;
+    open[0] = std::any_of(spans.begin(), spans.end(), [](const Span &span) { return span.head == ArrowHead::Open; });
+    for (const auto &edge : edges) {
+        if (edge.head == ArrowHead::Filled) filled[edge_style_index(edge.style)] = true;
+        if (edge.head == ArrowHead::Open) open[edge_style_index(edge.style)] = true;
+    }
+    // Explicit marker paint keeps SVG and raster backends in agreement.
+    svg << "<defs>";
+    for (std::size_t index = 0; index < edge_style_names.size(); ++index) {
+        const auto style = static_cast<EdgeStyle>(index);
+        const auto &stroke = edge_stroke(theme, style);
+        if (filled[index]) {
+            svg << "<marker id=\"";
+            draw_arrow_id(svg, ArrowHead::Filled, style);
+            svg << "\" viewBox=\"0 0 8 8\" refX=\"8\" refY=\"4\" "
+                << "markerWidth=\"8\" markerHeight=\"8\" markerUnits=\"userSpaceOnUse\" orient=\"auto\">"
+                << "<path d=\"M0 0 L8 4 L0 8 Z\" fill=\"" << stroke << "\"/></marker>";
+        }
+        if (open[index]) {
+            svg << "<marker id=\"";
+            draw_arrow_id(svg, ArrowHead::Open, style);
+            svg << "\" viewBox=\"-1 -1 10 10\" refX=\"8\" refY=\"4\" "
+                << "markerWidth=\"10\" markerHeight=\"10\" markerUnits=\"userSpaceOnUse\" orient=\"auto\">"
+                << "<path d=\"M0 0 L8 4 L0 8\" fill=\"none\" stroke=\"" << stroke
+                << "\" stroke-width=\"" << connector_stroke_width
+                << "\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/></marker>";
+        }
+    }
     svg << "</defs>\n";
 }
-void draw_arrow_end(std::ostream &svg, ArrowHead head) {
-    const auto id = arrow_marker(head).id;
-    if (!id.empty()) svg << " marker-end=\"url(#" << id << ")\"";
+void draw_arrow_end(std::ostream &svg, ArrowHead head, EdgeStyle style = EdgeStyle::Default) {
+    if (head == ArrowHead::None) return;
+    svg << " marker-end=\"url(#";
+    draw_arrow_id(svg, head, style);
+    svg << ")\"";
 }
 double span_label_width(std::string_view label) {
     // Reserve one em per ASCII character and two for each other UTF-8 scalar.
@@ -1602,9 +1637,70 @@ void write_anchored_box(std::ostream &svg, std::ostream &geometry, const Anchore
              << ",\"y\":" << origin.y << ",\"width\":" << box.width << ",\"height\":" << box.height
              << ",\"fill\":" << json(box.fill) << ",\"stroke\":" << json(box.stroke) << '}';
 }
+constexpr double graph_margin = 16;
+
+// Both panels share a scale and a fitted frame. Header copy lives outside
+// the graph, so it cannot be mistaken for evidence in a model or a proof.
+struct Comparison {
+    std::string title, first, second, note;
+    double panel_width, panel_height;
+    std::vector<std::string> changes;
+    double width() const { return 2 * panel_width + 24; }
+    double unit() const { return panel_width / 480; }
+    double header() const { return (title.empty() ? 61 : 103) * unit(); }
+    double height() const { return header() + panel_height + (note.empty() ? 8 : 51) * unit(); }
+};
+
+void draw_comparison(std::ostream &svg, std::ostream &geometry, const Comparison &pair, const Theme &theme) {
+    const auto unit = pair.unit();
+    const auto body = pair.header();
+    const auto font = theme.typeface.empty() ? "system-ui,sans-serif" : theme.typeface;
+    const auto &accent = edge_stroke(theme, EdgeStyle::Accent);
+    const auto &change = edge_stroke(theme, EdgeStyle::Warning);
+    auto text = [&](std::string_view role, const std::string &value, double x, double y,
+                    double width, double size, const std::string &colour) {
+        if (value.empty()) return;
+        // Reserve room for bold text and the fallback font. Don't keep
+        // shrinking a long sentence into an illegible single line.
+        const double estimate = edge_label_width(value) * 1.12 / span_label_size;
+        const double fitted = std::min(size * unit, width / std::max(estimate, 1.0));
+        if (fitted < 12 * unit)
+            fail(-1, "compare", std::string(role), "shorten the text to fit the comparison");
+        svg << "<text data-part=\"" << role << "\" x=\"" << x << "\" y=\"" << y
+            << "\" fill=\"" << colour << "\" font-family=\"" << font
+            << "\" font-weight=\"600\" font-size=\"" << fitted << "\">" << xml(value) << "</text>\n";
+    };
+    const double inset = graph_margin;
+    const double full = pair.width() - 2 * inset;
+    text("title", pair.title, inset, 31 * unit, full, 26, theme.text);
+    for (int side = 0; side != 2; ++side) {
+        const double x = inset + side * (pair.panel_width + 24);
+        const double width = pair.panel_width - 2 * inset;
+        const auto &ink = side ? change : accent;
+        svg << "<rect x=\"" << x << "\" y=\"" << body - 53 * unit << "\" width=\"" << width
+            << "\" height=\"" << 2.5 * unit << "\" fill=\"" << ink << "\"/>\n";
+        text("panel", side ? "AFTER" : "BEFORE", x, body - 31 * unit, width, 12, ink);
+        text(side ? "after" : "before", side ? pair.second : pair.first,
+            x, body - 7 * unit, width, 19, theme.text);
+    }
+    svg << "<path d=\"M" << pair.width() / 2 << ' ' << body - 53 * unit << " v"
+        << pair.panel_height + 53 * unit << "\" stroke=\"" << theme.frame_stroke << "\" opacity=\"0.35\"/>\n";
+    if (!pair.note.empty()) {
+        svg << "<rect x=\"" << inset << "\" y=\"" << body + pair.panel_height << "\" width=\"" << full
+            << "\" height=\"" << 36 * unit << "\" rx=\"" << 5 * unit << "\" fill=\"" << change
+            << "\" fill-opacity=\"0.09\"/>\n";
+        text("note", pair.note, inset * 2, body + pair.panel_height + 23 * unit, full - 2 * inset, 15, theme.text);
+    }
+    geometry << ",\"comparison\":{\"title\":" << json(pair.title)
+             << ",\"before\":" << json(pair.first) << ",\"after\":" << json(pair.second)
+             << ",\"note\":" << json(pair.note) << ",\"panel_width\":" << pair.panel_width
+             << ",\"panel_height\":" << pair.panel_height << ",\"offset_x\":" << pair.panel_width + 24
+             << ",\"offset_y\":" << body << '}';
+}
+
 void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacing, const Theme &theme,
                const std::optional<Preference> &preference, const std::vector<ResolvedSpan> &resolved_spans,
-               const std::vector<Point> &box_origins) {
+               const std::vector<Point> &box_origins, const Comparison *pair = nullptr) {
     double left = std::numeric_limits<double>::infinity(), top = left;
     double right = -left, bottom = -left;
     auto bounds = [&](Point p, double extent = 0) {
@@ -1682,16 +1778,25 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
             bounds(ink.bottom_right);
         }
     }
-    left -= 16; top -= 16; right += 16; bottom += 16;
+    left -= graph_margin; top -= graph_margin;
+    right += graph_margin; bottom += graph_margin;
+    if (pair) {
+        left = top = 0;
+        right = pair->width();
+        bottom = pair->height();
+    }
+    snapshot.minimum = {left, top};
+    snapshot.maximum = {right, bottom};
+    snapshot.theme = theme;
+    snapshot.style = style;
+    snapshot.spacing = spacing;
     std::ostringstream svg, geometry;
     svg.imbue(std::locale::classic()); geometry.imbue(std::locale::classic());
     svg << std::setprecision(17); geometry << std::setprecision(17);
     svg << "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"" << left << ' ' << top
         << ' ' << right - left << ' ' << bottom - top << "\" width=\"" << right - left
         << "pt\" height=\"" << bottom - top << "pt\">\n";
-    const auto needs_open_head = [](const auto &connector) { return connector.head == ArrowHead::Open; };
-    draw_arrow_markers(svg, theme, std::any_of(snapshot.edges.begin(), snapshot.edges.end(), needs_open_head) ||
-        std::any_of(spans.begin(), spans.end(), needs_open_head));
+    draw_arrow_markers(svg, theme, snapshot.edges, spans);
     geometry << "{\"version\":1,\"units\":\"pt\",\"orientation\":\"x-right-y-down\",\"connector_style\":\""
              << connector_style_name(style) << "\",\"connector_spacing\":\"" << spacing << "\",\"bounds\":["
              << left << ',' << top << ',' << right - left << ',' << bottom - top << ']';
@@ -1703,6 +1808,16 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         geometry << ",\"theme\":{\"canvas\":" << json(theme.canvas) << ",\"frame_fill\":" << json(theme.frame_fill)
                  << ",\"frame_stroke\":" << json(theme.frame_stroke) << ",\"connector\":" << json(theme.connector)
                  << ",\"text\":" << json(theme.text) << '}';
+    }
+    if (pair) draw_comparison(svg, geometry, *pair, theme);
+    if (!snapshot.edges.empty()) {
+        geometry << ",\"edge_palette\":{";
+        for (std::size_t index = 0; index < edge_style_names.size(); ++index) {
+            const auto role = static_cast<EdgeStyle>(index);
+            if (index) geometry << ',';
+            geometry << '"' << edge_style_name(role) << "\":" << json(edge_stroke(theme, role));
+        }
+        geometry << '}';
     }
     if (has_containers) {
         std::vector<bool> drawn(snapshot.containers.size(), false);
@@ -1740,12 +1855,13 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
         svg << "<path id=\"e" << i << "\" data-id=\"" << xml(edge.id)
-            << "\" fill=\"none\" stroke=\"" << theme.connector
-            << "\" stroke-width=\"" << connector_stroke_width << '"';
+            << "\" fill=\"none\" stroke=\"" << edge_stroke(theme, edge.style)
+            << "\" stroke-width=\"" << (pair && !pair->changes[i].empty() ? 2.5 : connector_stroke_width) << '"';
+        if (pair && !pair->changes[i].empty()) svg << " data-change=\"" << pair->changes[i] << '"';
         if (edge.reporting) svg << " data-reporting-group=\"" << xml(snapshot.nodes[edge.target].id) << '"';
         if (!edge.routing_group.empty()) svg << " data-routing-group=\"" << xml(edge.routing_group)
             << "\" data-routing-kind=\"trunk\"";
-        draw_arrow_end(svg, edge.head);
+        draw_arrow_end(svg, edge.head, edge.style);
         draw_world_path(svg, paths[i]);
         svg << "/>\n";
         if (captions[i]) {
@@ -1846,6 +1962,8 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         }
         geometry << "],\"path\":";
         serialize_path(geometry, paths[i]);
+        geometry << ",\"style\":\"" << edge_style_name(edge.style)
+                 << "\",\"stroke\":" << json(edge_stroke(theme, edge.style));
         if (captions[i]) {
             const auto [label, ink] = *captions[i];
             geometry << ",\"label\":" << json(edge.label) << ",\"label_position\":[" << label.x << ',' << label.y << ']'
@@ -1853,6 +1971,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
                      << ink.bottom_right.x - ink.top_left.x << ',' << ink.bottom_right.y - ink.top_left.y << ']';
         }
         if (edge.head != ArrowHead::Filled) geometry << ",\"head\":\"" << arrow_marker(edge.head).name << '"';
+        if (pair && !pair->changes[i].empty()) geometry << ",\"change\":" << json(pair->changes[i]);
         if (edge.reporting) geometry << ",\"reporting_group\":" << json(snapshot.nodes[edge.target].id);
         if (!edge.routing_group.empty()) geometry << ",\"routing_group\":" << json(edge.routing_group)
             << ",\"routing_kind\":\"trunk\"";
@@ -1953,6 +2072,87 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     snapshot.geometry = geometry.str(); snapshot.svg = svg.str();
 }
 } // namespace
+
+std::shared_ptr<const Snapshot> compare_graphs(const Snapshot &before, const Snapshot &after,
+        std::string title, std::string first, std::string second, std::string note) {
+    for (const auto *source : {&before, &after}) {
+        if (source->diagnostic.code || !source->input || source->nodes.empty() ||
+            !source->containers.empty() || !source->input->anchored_boxes.empty() ||
+            !source->input->spans.empty() || source->algorithm == "comparison")
+            fail(-1, "compare", "", "expected two completed flat graph views");
+    }
+    for (const auto *copy : {&title, &first, &second, &note})
+        if (!valid_text(*copy, 4096, true)) fail(-1, "compare", "", "expected single-line UTF-8 copy");
+    const auto &ink = before.theme;
+    const auto &other = after.theme;
+    if (before.style != after.style || before.spacing != after.spacing ||
+        ink.canvas != other.canvas || ink.typeface != other.typeface || ink.text != other.text ||
+        ink.frame_fill != other.frame_fill || ink.frame_stroke != other.frame_stroke ||
+        ink.connector != other.connector || ink.edge_colours != other.edge_colours)
+        fail(-1, "compare", "", "use the same theme, font, connector style and spacing in both panels");
+
+    // Register on the first common ID, then verify the rest. A single
+    // translation is safe for both ports and bends. Moving individual nodes
+    // here would invalidate the routes that the author actually approved.
+    std::map<std::string, const Node *> originals;
+    for (const auto &node : before.nodes) originals.emplace(node.id, &node);
+    std::optional<Point> delta;
+    for (const auto &node : after.nodes) {
+        const auto match = originals.find(node.id);
+        if (match == originals.end()) continue;
+        const Node &reference = *match->second;
+        const Point offset{reference.position.x - node.position.x, reference.position.y - node.position.y};
+        if ((delta && !near(*delta, offset)) || !near(reference.width, node.width) || !near(reference.height, node.height))
+            fail(-1, "compare", node.id, "shared boxes differ. Match widths, heights and relative pins in both views");
+        delta = offset;
+    }
+    if (!delta) fail(-1, "compare", "", "the views need a shared node ID for alignment");
+    const double left = std::min(before.minimum.x, after.minimum.x + delta->x);
+    const double top = std::min(before.minimum.y, after.minimum.y + delta->y);
+    const double width = std::max(before.maximum.x, after.maximum.x + delta->x) - left;
+    const double height = std::max(before.maximum.y, after.maximum.y + delta->y) - top;
+    Comparison pair{std::move(title), std::move(first), std::move(second), std::move(note),
+                    std::max(260.0, width), height, {}};
+    auto result = std::make_shared<Snapshot>();
+    result->algorithm = "comparison";
+    result->profile = "shared-positions";
+    auto input = std::make_shared<LayoutInput>();
+    input->identity = std::make_shared<Identity>(Identity{next_identity.fetch_add(1)});
+    result->input = input;
+    auto append = [&](const Snapshot &source, const Snapshot &peer, std::string prefix, Point shift, bool proposed) {
+        const auto base = result->nodes.size();
+        const auto translate = [&](Point p) { return Point{p.x + shift.x, p.y + shift.y}; };
+        for (auto node : source.nodes) {
+            node.id = prefix + node.id;
+            node.position = translate(node.position);
+            node.anchor = translate(node.anchor);
+            result->nodes.push_back(std::move(node));
+        }
+        std::map<std::string, const Edge *> peers;
+        for (const auto &edge : peer.edges) peers.emplace(edge.id, &edge);
+        for (auto edge : source.edges) {
+            const auto match = peers.find(edge.id);
+            std::string change;
+            if (match == peers.end()) change = proposed ? "added" : "removed";
+            else if (source.nodes[edge.source].id != peer.nodes[match->second->source].id ||
+                     source.nodes[edge.target].id != peer.nodes[match->second->target].id ||
+                     edge.head != match->second->head) change = "changed";
+            pair.changes.push_back(std::move(change));
+            edge.id = prefix + edge.id;
+            if (!edge.routing_group.empty()) edge.routing_group = prefix + edge.routing_group;
+            edge.source += base;
+            edge.target += base;
+            for (auto &point : edge.points) point = translate(point);
+            result->edges.push_back(std::move(edge));
+        }
+    };
+    const Point origin{(pair.panel_width - width) / 2 - left, pair.header() - top};
+    append(before, after, "before.", origin, false);
+    append(after, before, "after.", {origin.x + pair.panel_width + 24 + delta->x, origin.y + delta->y}, true);
+    serialize(*result, before.style, before.spacing, ink, {}, {}, {}, &pair);
+    result->diagnostic.operation = "compare";
+    return result;
+}
 
 Error::Error(Diagnostic value) : std::runtime_error(value.message), diagnostic(std::move(value)) {}
 Document::Document() : identity(std::make_shared<Identity>(Identity{next_identity.fetch_add(1)})) {}
@@ -2247,6 +2447,21 @@ void Document::set_edge_label(const std::string &id, std::string label) {
     if (edge.label == label) return;
     advance_revision(*this);
     edge.label.swap(label);
+}
+void Document::set_edge_style(const std::string &id, std::string_view style) {
+    constexpr auto operation = "set_edge_style";
+    require_open(*this, operation);
+    if (id.empty() || !valid_text(id, 256, false)) fail(-1, operation, "", "invalid edge ID");
+    const auto index = object_index(edges, id);
+    if (!index) fail(-1, operation, id, "unknown edge ID");
+    const auto match = std::find(edge_style_names.begin(), edge_style_names.end(), style);
+    if (match == edge_style_names.end())
+        fail(-1, operation, id, "unknown edge style (use default, accent, muted or warning)");
+    const auto value = static_cast<EdgeStyle>(match - edge_style_names.begin());
+    auto &edge = edges[*index];
+    if (edge.style == value) return;
+    advance_revision(*this);
+    edge.style = value;
 }
 void Document::add_span(std::string id, const std::string &source, Point source_offset,
     const std::string &target, Point target_offset, std::string label,
@@ -2569,7 +2784,15 @@ void Document::set_theme(Theme value) {
         !valid_paint(value.connector) || !valid_paint(value.text))
         fail(-1, operation, "", "each theme colour must be #RRGGBB");
     value.typeface = theme_.typeface;
+    value.edge_colours = theme_.edge_colours;
     theme_ = std::move(value);
+}
+void Document::set_edge_palette(std::array<std::string, 3> colours) {
+    constexpr auto operation = "set_edge_palette";
+    require_open(*this, operation);
+    if (!std::all_of(colours.begin(), colours.end(), valid_paint))
+        fail(-1, operation, "", "each edge palette colour must be #RRGGBB");
+    theme_.edge_colours = std::move(colours);
 }
 void Document::set_typeface(std::string_view family) {
     require_open(*this, "set_typeface");

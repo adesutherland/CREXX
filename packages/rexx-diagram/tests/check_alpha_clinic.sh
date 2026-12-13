@@ -7,7 +7,7 @@ export PATH=/usr/bin:/bin
 unset CREXX_PROVIDER_PATH DIAGRAM_RXVM DIAGRAM_REPLAY_IMAGE DIAGRAM_UML_IMAGE_DIR
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/diagram-alpha-clinic.XXXXXX")
 cleanup() {
-    for edition in initial preferred polished exception; do
+    for edition in initial preferred polished exception desk; do
         for file in diagram.svg diagram.json diagram.projection.json; do
             if [ -f "$scratch/$edition/$file" ]; then rm -- "$scratch/$edition/$file"; fi
         done
@@ -58,5 +58,19 @@ for edition in initial preferred polished exception; do
             test "$(field findings.2.competing_relationship)" = confirmed ;;
         *) test "$(field findings)" -eq 0 ;;
     esac
+done
+"$tool" compare desk-current.diagram desk-proposal.diagram "$scratch/desk" --theme lagoon --font Helvetica \
+    --title 'Could the desk skip confirmation for repeat riders?' \
+    --note 'How would staff spot a changed pickup point or contact number before assigning the ride?'
+"$tool" assess "$scratch/desk" --width 1280 > "$report"
+test "$(field measured_route_count)" -eq 9
+test "$(field linear_route_count)" -eq 6
+test "$(field coverage_complete)" = true
+test "$(field findings)" -eq 0
+"$tool" assess "$scratch/desk" --width 640 > "$report"
+test "$(field caption_count)" -eq 7
+test "$(field findings)" -eq 7
+for i in 0 1 2 3 4 5 6; do
+    test "$(field "findings.$i.kind")" = small-caption-bounds
 done
 echo RXDIAGRAM_ALPHA_CLINIC_OK

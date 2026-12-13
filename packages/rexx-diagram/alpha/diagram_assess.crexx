@@ -1,10 +1,12 @@
 /* cREXX License (MIT). Publication-width checks on an existing drawing. */
 options levelb
 namespace diagram_assess expose run
+import data
 import rxfnsb
 import rxjson
 
-/** Read native diagram geometry and write a JSON review. Findings are advisory. */
+/** Review native graph geometry and its sibling projection, if available.
+ * Findings are advisory and incomplete measurements are reported separately. */
 run: procedure = .int
   arg source = .string, width = .int
   if width < 1 then return failure(source, "expected a positive pixel width")
@@ -23,23 +25,42 @@ run: procedure = .int
   if frame[3] - frame[1] < 1.0 | frame[4] - frame[2] < 1.0 then
     return failure(source, "expected drawing bounds of at least 1 pt on both axes")
   scale = (width as .float) / (frame[3] - frame[1])
+  tolerance_px = 0.125
+  tolerance = tolerance_px / scale
 
   edges = .int[]
   call data.children(edges_node, edges)
+  requests = .data..StringTreeMap()
+  projection_status = read_projection(source, requests)
+  canvas = data.node_get(data.member(data.member(root, "theme"), "canvas"))
+  assumed_canvas = canvas == ""
+  if assumed_canvas then canvas = "#FFFFFF"
+  background = luminance(canvas)
+  palette = data.member(root, "edge_palette")
+  default_stroke = translate(data.node_get(data.member(palette, "default")))
+  default_light = luminance(default_stroke)
   routes = .route[]
   unmeasured = .string[]
+  unresolved_captions = .string[]
+  unmeasured_styles = .string[]
+  observations = .string[]
   findings = .string[]
   caption_count = 0
+  linear_count = 0
   i = .int
   current = .route
   box = .float[]
   do i = 1 to edges[0]
     edge = edges[i]
-    current = .route(data, edge)
+    current = .route(data, edge, tolerance)
     if current.id() == "" | current.source() == "" | current.target() == "" then
       return failure(source, "expected relationship IDs and endpoints")
     routes[i] = current
     if current.size() = 0 then unmeasured[unmeasured[0] + 1] = jsonquote(current.id())
+    linear_count = linear_count + current.linear()
+    request = requests.get(current.id())
+    call assess_style data, edge, current.id(), request, palette, canvas, background, default_stroke, default_light, ,
+      observations, findings, unmeasured_styles
     if data.node_get(data.member(edge, "label")) == "" then iterate
     box = rectangle(data, data.member(edge, "label_bounds"))
     if box[0] = 0 then return failure(source, "missing caption bounds for relationship " || current.id())
@@ -50,14 +71,19 @@ run: procedure = .int
 
   do i = 1 to routes[0]
     current = routes[i]
-    if current.size() = 0 then iterate
     box = rectangle(data, data.member(edges[i], "label_bounds"))
-    check_caption = box[0] > 0
-    if check_caption then check_caption = current.crosses(box) = 0
+    if current.size() = 0 & box[0] = 0 then iterate
+    own_contact = 0
+    if box[0] > 0 then do
+      if current.size() = 0 then own_contact = -1
+      else own_contact = current.crosses(box)
+    end
+    unresolved = own_contact < 0
+    check_caption = box[0] > 0 & own_contact = 0
     do j = 1 to routes[0]
       peer = routes[j]
-      if i = j | peer.size() = 0 | peer.source() \== current.source() | peer.target() == current.target() then iterate
-      if j > i then do
+      if i = j | peer.source() \== current.source() | peer.target() == current.target() then iterate
+      if j > i & current.size() > 0 & peer.size() > 0 then do
         shared = current.shared_departure(peer)
         if shared > 0.0 then do
           findings[findings[0] + 1] = '{"kind":"shared-departure","relationship":' || jsonquote(current.id()) || ,
@@ -67,7 +93,15 @@ run: procedure = .int
         end
       end
       if check_caption = 0 then iterate
+      if peer.size() = 0 then do
+        unresolved = 1
+        iterate
+      end
       segment = peer.crosses(box)
+      if segment < 0 then do
+        unresolved = 1
+        iterate
+      end
       if segment = 0 then iterate
       findings[findings[0] + 1] = '{"kind":"caption-crosses-branch","relationship":' || jsonquote(current.id()) || ,
         ',"competing_relationship":' || jsonquote(peer.id()) || ',"source":' || jsonquote(current.source()) || ,
@@ -77,12 +111,137 @@ run: procedure = .int
         fitted_point(peer.x(segment), peer.y(segment), frame, scale) || ']' || ,
         ',"suggestion":"Separate the two routes or move the caption with its own route. Redraw and read both branches at this width."}'
     end
+    if unresolved then unresolved_captions[unresolved_captions[0] + 1] = jsonquote(current.id())
   end
   say '{"width_px":' || width || ',"scale_px_per_pt":' || scale || ,
-    ',"measurement":"edge caption rectangles and linear route centrelines","caption_count":' || caption_count || ,
-    ',"linear_route_count":' || (edges[0] - unmeasured[0]) || ',"unmeasured_routes":' || jsonarray(unmeasured) || ,
+    ',"measurement":"edge caption rectangles and rendered route centrelines","caption_count":' || caption_count || ,
+    ',"curve_tolerance_px":' || tolerance_px || ',"route_count":' || edges[0] || ,
+    ',"measured_route_count":' || (edges[0] - unmeasured[0]) || ',"linear_route_count":' || linear_count || ,
+    ',"route_measurement_complete":' || boolean_json(unmeasured[0] = 0) || ,
+    ',"unmeasured_routes":' || jsonarray(unmeasured) || ,
+    ',"caption_measurement_complete":' || boolean_json(unresolved_captions[0] = 0) || ,
+    ',"unresolved_caption_relationships":' || jsonarray(unresolved_captions) || ,
+    ',"projection_status":' || jsonquote(projection_status) || ,
+    ',"style_measurement_complete":' || boolean_json(unmeasured_styles[0] = 0) || ,
+    ',"unmeasured_style_edges":' || jsonarray(unmeasured_styles) || ,
+    ',"contrast_background":' || jsonquote(canvas) || ',"contrast_background_assumed":' || boolean_json(assumed_canvas) || ,
+    ',"edge_style_observations":' || jsonarray(observations) || ,
+    ',"coverage_complete":' || boolean_json(unmeasured[0] = 0 & unresolved_captions[0] = 0 & unmeasured_styles[0] = 0) || ,
     ',"findings":' || jsonarray(findings) || '}'
   return 0
+
+boolean_json: procedure = .string
+  arg state = .int
+  if state then return "true"
+  return "false"
+
+read_projection: procedure = .string
+  arg source = .string, expose requests = .data..StringTreeMap
+  if right(source, 5) \== ".json" then return "absent"
+  path = left(source, length(source) - 5) || ".projection.json"
+  lines = .string[]
+  errors = .string[]
+  address crexx "exists :path" output lines error errors
+  if rc = 4 then return "absent"
+  if rc \= 0 then return "invalid"
+  projection = .rxjson..jsondocument
+  do
+    projection = .rxjson..jsondocument((readbinary(path)) as .string)
+  on signal notready
+    return "invalid"
+  end
+  if projection.valid() = 0 then return "invalid"
+  relationships = projection.member(projection.root(), "relationships")
+  if projection.node_type(relationships) \== "array" then return "invalid"
+  items = .int[]
+  call projection.children(relationships, items)
+  parsed = .data..StringTreeMap()
+  id = .string
+  role = .string
+  do i = 1 to items[0]
+    item = items[i]
+    if projection.node_string(projection.member(item, "id"), id) \= 0 | id == "" then return "invalid"
+    if parsed.get(id) \== "" then return "invalid"
+    key = projection.member(projection.member(item, "fields"), "style")
+    role = "default"
+    if key > 0 then do
+      if projection.node_string(key, role) \= 0 | \valid_role(role) then return "invalid"
+    end
+    call parsed.put(id, role)
+  end
+  requests = parsed
+  return "available"
+
+valid_role: procedure = .int
+  arg role = .string
+  return role == "default" | role == "accent" | role == "muted" | role == "warning"
+
+assess_style: procedure
+  arg data = .rxjson..jsondocument, edge = .int, id = .string, request = .string, palette = .int, ,
+    canvas = .string, background = .float, default_stroke = .string, default_light = .float, ,
+    expose observations = .string[], expose findings = .string[], expose unmeasured = .string[]
+  role = data.node_get(data.member(edge, "style"))
+  stroke = translate(data.node_get(data.member(edge, "stroke")))
+  expected = ""
+  if request \== "" then expected = translate(data.node_get(data.member(palette, request)))
+  stroke_light = luminance(stroke)
+  has_colour = stroke_light >= 0.0 & background >= 0.0
+  role_known = valid_role(role)
+  has_request = request \== ""
+  expected_known = luminance(expected) >= 0.0
+  has_comparison = has_colour & default_light >= 0.0
+  if \(role_known & has_request & expected_known & has_comparison) then
+    unmeasured[unmeasured[0] + 1] = jsonquote(id)
+  if role == "" & stroke == "" & request == "" then return
+  detail = ',"relationship":' || jsonquote(id) || ',"requested_style":' || text_or_null(request) || ,
+    ',"resolved_style":' || text_or_null(role) || ',"stroke":' || text_or_null(stroke) || ,
+    ',"expected_stroke":' || text_or_null(expected)
+  if (has_request & role \== "" & request \== role) | (expected_known & stroke_light >= 0.0 & expected \== stroke) then
+    findings[findings[0] + 1] = '{"kind":"edge-style-mismatch"' || detail || ,
+      ',"suggestion":"Check the requested role and its resolved connector colour in the exported drawing."}'
+  if has_colour then do
+    ratio = contrast(stroke_light, background)
+    detail = detail || ',"contrast_against_canvas":' || ratio
+    if ratio < 3.0 then findings[findings[0] + 1] = '{"kind":"low-edge-contrast"' || detail || ,
+      ',"canvas":' || jsonquote(canvas) || ',"minimum_ratio":3,"suggestion":"Try a higher-contrast theme and check the export."}'
+  end
+  else detail = detail || ',"contrast_against_canvas":null'
+  if has_comparison then do
+    detail = detail || ',"default_stroke":' || jsonquote(default_stroke) || ,
+      ',"default_contrast_against_canvas":' || contrast(default_light, background) || ,
+      ',"contrast_against_default_stroke":' || contrast(stroke_light, default_light) || ,
+      ',"same_colour_as_default":' || boolean_json(default_stroke == stroke)
+    if has_request & request \== "default" & default_stroke == stroke then
+      findings[findings[0] + 1] = '{"kind":"edge-hierarchy-collapsed"' || detail || ,
+        ',"suggestion":"Use a role colour distinct from ordinary connectors so readers can distinguish this relationship."}'
+  end
+  observations[observations[0] + 1] = '{' || substr(detail, 2) || '}'
+
+text_or_null: procedure = .string
+  arg value = .string
+  if value == "" then return "null"
+  return jsonquote(value)
+
+/* Relative luminance for opaque sRGB hex colours. */
+luminance: procedure = .float
+  arg colour = .string
+  if length(colour) \= 7 | left(colour, 1) \== "#" then return -1.0
+  digits = "0123456789ABCDEF"
+  channels = .float[]
+  hex = translate(colour)
+  do i = 1 to 3
+    first = pos(substr(hex, 2 * i, 1), digits)
+    last = pos(substr(hex, 2 * i + 1, 1), digits)
+    if first = 0 | last = 0 then return -1.0
+    value = ((16 * (first - 1) + last - 1) as .float) / 255.0
+    if value <= 0.04045 then channels[i] = value / 12.92
+    else channels[i] = ((value + 0.055) / 1.055) ** 2.4
+  end
+  return 0.2126 * channels[1] + 0.7152 * channels[2] + 0.0722 * channels[3]
+
+contrast: procedure = .float
+  arg first = .float, second = .float
+  return (floatmax(first, second) + 0.05) / (floatmin(first, second) + 0.05)
 
 failure: procedure = .int
   arg source = .string, message = .string
@@ -132,41 +291,71 @@ caption_finding: procedure = .string
   return '{"kind":' || jsonquote(kind) || ',"relationship":' || jsonquote(id) || ,
     ',"caption_bounds_px":' || fitted_box(box, frame, scale) || ',"suggestion":' || jsonquote(suggestion) || '}'
 
-/* Use the rendered M/L path. Treat cubic paths as unmeasured instead of
- * substituting the orthogonal skeleton for their visible centrelines. */
+/* Use the rendered path, including its cubic controls. A route is measured
+ * only after the whole path passes parsing and subdivision. */
 route: class
   _id = .string
   _source = .string
   _target = .string
   _xs = .float[]
   _ys = .float[]
+  _deviations = .float[]
+  _curves = .string[]
   _size = .int
+  _linear = .int
 
   *: factory
-    arg data = .rxjson..jsondocument, edge = .int
+    arg data = .rxjson..jsondocument, edge = .int, tolerance = .float
     call data.node_string(data.member(edge, "id"), _id)
     call data.node_string(data.member(edge, "source"), _source)
     call data.node_string(data.member(edge, "target"), _target)
     commands = .int[]
     _size = 0
+    _linear = 0
     path = data.member(edge, "path")
     if data.node_type(path) \== "array" then return
     count = data.children(path, commands)
     if count < 2 then return
-    px = .float
-    py = .float
-    expected = "M"
+    values = .float[]
+    value = .float
+    curved = 0
     do i = 1 to count
       cmd = commands[i]
-      if data.node_get(data.element(cmd, 1)) \== expected | data.element(cmd, 4) > 0 then return
-      if data.node_float(data.element(cmd, 2), px) \= 0 then return
-      if data.node_float(data.element(cmd, 3), py) \= 0 then return
-      if floatabs(px) > 1000000000.0 | floatabs(py) > 1000000000.0 then return
-      _xs[i] = px
-      _ys[i] = py
-      expected = "L"
+      op = data.node_get(data.element(cmd, 1))
+      if i = 1 then do
+        if op \== "M" then return
+      end
+      else if op \== "L" & op \== "C" then return
+      coords = 2
+      if op == "C" then coords = 6
+      if data.element(cmd, coords + 2) > 0 then return
+      signature = ""
+      do j = 1 to coords
+        item = data.element(cmd, j + 1)
+        if data.node_float(item, value) \= 0 then return
+        if floatabs(value) > 1000000000.0 then return
+        values[j] = value
+        if op == "C" then signature = signature || "," || data.node_get(item)
+      end
+      if op == "C" then do
+        curved = 1
+        last = _xs[0]
+        ax = _xs[last]
+        ay = _ys[last]
+        if flatten_cubic(ax, ay, values[1], values[2], values[3], values[4], values[5], values[6], ,
+          tolerance, 14, signature, _xs, _ys, _deviations, _curves) = 0 then return
+      end
+      else do
+        index = _xs[0] + 1
+        if index > 4097 then return
+        _xs[index] = values[1]
+        _ys[index] = values[2]
+        _deviations[index] = 0.0
+        _curves[index] = ""
+      end
     end
-    _size = count
+    _size = _xs[0]
+    _linear = \curved
 
   id: method = .string
     return _id
@@ -176,50 +365,133 @@ route: class
     return _target
   size: method = .int
     return _size
+  linear: method = .int
+    return _linear
   x: method = .float
     arg index = .int
     return _xs[index]
   y: method = .float
     arg index = .int
     return _ys[index]
+  curve: method = .string
+    arg index = .int
+    return _curves[index]
 
-  /* Measure the common portion of the first orthogonal strokes only. */
+  /* Walk the common departure through consecutive collinear lines or equal
+   * cubic commands. Matching chords alone do not establish a shared curve. */
   shared_departure: method = .float
     arg peer = .route
     if _xs[1] \= peer.x(1) | _ys[1] \= peer.y(1) then return 0.0
-    a = .float
-    b = .float
-    if _xs[1] = _xs[2] & _xs[1] = peer.x(2) then do
-      a = _ys[2] - _ys[1]
-      b = peer.y(2) - _ys[1]
+    px = _xs[1]
+    py = _ys[1]
+    shared = 0.0
+    i = 2
+    j = 2
+    other_size = peer.size()
+    do while i <= _size & j <= other_size
+      bx = peer.x(j)
+      b_y = peer.y(j)
+      dx = _xs[i] - px
+      dy = _ys[i] - py
+      ex = bx - px
+      ey = b_y - py
+      a = dx * dx + dy * dy
+      b = ex * ex + ey * ey
+      if a = 0.0 then i = i + 1
+      if b = 0.0 then j = j + 1
+      if a = 0.0 | b = 0.0 then iterate
+      shape = _curves[i]
+      if shape \== peer.curve(j) then leave
+      if shape \== "" then do
+        /* The same authored cubic at the same origin flattens identically. */
+        if _xs[i] \= bx | _ys[i] \= b_y then leave
+      end
+      else if dx * ey \= dy * ex | dx * ex + dy * ey <= 0.0 then leave
+      shared = shared + floatmin(a, b) ** 0.5
+      if a <= b then do
+        px = _xs[i]
+        py = _ys[i]
+        i = i + 1
+      end
+      if b <= a then do
+        px = bx
+        py = b_y
+        j = j + 1
+      end
     end
-    else if _ys[1] = _ys[2] & _ys[1] = peer.y(2) then do
-      a = _xs[2] - _xs[1]
-      b = peer.x(2) - _xs[1]
-    end
-    else return 0.0
-    if a * b <= 0.0 then return 0.0
-    return floatmin(floatabs(a), floatabs(b))
+    return shared
 
-  /* Return the first segment whose nonzero length enters the open box.
-   * Restrict its x interval, then test the resulting y interval. */
+  /* Return a definite interior contact, zero for clear, or a negative
+   * segment index for a contact within the certified deviation band. */
   crosses: method = .int
     arg box = .float[]
+    possible = 0
     do i = 2 to _size
       ax = _xs[i - 1]
       ay = _ys[i - 1]
       bx = _xs[i]
-      end_y = _ys[i]
-      if ax = bx & ay = end_y then iterate
-      if floatmax(ax, bx) <= box[1] | floatmin(ax, bx) >= box[3] then iterate
-      if floatmax(ay, end_y) <= box[2] | floatmin(ay, end_y) >= box[4] then iterate
-      if ax = bx | ay = end_y then return i
-      /* Bounding intervals already overlap. Interpolate only where a
-       * vertical box side is between endpoints to keep the ratio bounded. */
-      lo = floatmax(floatmin(ax, bx), box[1])
-      hi = floatmin(floatmax(ax, bx), box[3])
-      first = ay + (end_y - ay) * ((lo - ax) / (bx - ax))
-      last = ay + (end_y - ay) * ((hi - ax) / (bx - ax))
-      if floatmax(first, last) > box[2] & floatmin(first, last) < box[4] then return i
+      b_y = _ys[i]
+      margin = _deviations[i]
+      if segment_crosses(ax, ay, bx, b_y, box, margin) then return i
+      if margin > 0.0 & possible = 0 then do
+        if segment_crosses(ax, ay, bx, b_y, box, -margin) then possible = -i
+      end
     end
-    return 0
+    return possible
+
+/* Compare the cubic to the same line expressed as a cubic. The convex hull
+ * of the difference controls bounds pointwise error against its chord.
+ * An L-infinity bound lets the caption test use inset and outset boxes. */
+flatten_cubic: procedure = .int
+  arg ax = .float, ay = .float, bx = .float, b_y = .float, cx = .float, cy = .float, dx = .float, dy = .float, ,
+    tolerance = .float, remaining = .int, signature = .string, ,
+    expose xs = .float[], expose ys = .float[], expose errors = .float[], expose curves = .string[]
+  if xs[0] >= 4097 then return 0
+  error_x = floatmax(floatabs(bx - ax - (dx - ax) / 3.0), floatabs(cx - dx + (dx - ax) / 3.0))
+  error_y = floatmax(floatabs(b_y - ay - (dy - ay) / 3.0), floatabs(cy - dy + (dy - ay) / 3.0))
+  deviation = floatmax(error_x, error_y)
+  if deviation <= tolerance then do
+    index = xs[0] + 1
+    xs[index] = dx
+    ys[index] = dy
+    errors[index] = deviation
+    curves[index] = signature
+    return 1
+  end
+  if remaining = 0 then return 0
+  ab_x = (ax + bx) * 0.5
+  ab_y = (ay + b_y) * 0.5
+  bc_x = (bx + cx) * 0.5
+  bc_y = (b_y + cy) * 0.5
+  cd_x = (cx + dx) * 0.5
+  cd_y = (cy + dy) * 0.5
+  left_x = (ab_x + bc_x) * 0.5
+  left_y = (ab_y + bc_y) * 0.5
+  right_x = (bc_x + cd_x) * 0.5
+  right_y = (bc_y + cd_y) * 0.5
+  mid_x = (left_x + right_x) * 0.5
+  mid_y = (left_y + right_y) * 0.5
+  if flatten_cubic(ax, ay, ab_x, ab_y, left_x, left_y, mid_x, mid_y, tolerance, remaining - 1, signature, ,
+    xs, ys, errors, curves) = 0 then return 0
+  return flatten_cubic(mid_x, mid_y, right_x, right_y, cd_x, cd_y, dx, dy, tolerance, remaining - 1, signature, ,
+    xs, ys, errors, curves)
+
+/* Test an open box clipped by a segment. A zero-length chord can only be
+ * relevant for a cubic with nonzero deviation. */
+segment_crosses: procedure = .int
+  arg ax = .float, ay = .float, bx = .float, b_y = .float, box = .float[], inset = .float
+  left = box[1] + inset
+  top = box[2] + inset
+  right = box[3] - inset
+  bottom = box[4] - inset
+  if left >= right | top >= bottom then return 0
+  if ax = bx & ay = b_y & inset = 0.0 then return 0
+  if floatmax(ax, bx) <= left | floatmin(ax, bx) >= right then return 0
+  if floatmax(ay, b_y) <= top | floatmin(ay, b_y) >= bottom then return 0
+  if ax = bx | ay = b_y then return 1
+  /* The intervals overlap. Interpolate only on the segment. */
+  lo = floatmax(floatmin(ax, bx), left)
+  hi = floatmin(floatmax(ax, bx), right)
+  first = ay + (b_y - ay) * ((lo - ax) / (bx - ax))
+  last = ay + (b_y - ay) * ((hi - ax) / (bx - ax))
+  return floatmax(first, last) > top & floatmin(first, last) < bottom

@@ -44,6 +44,7 @@ main: procedure = .int
     when args[1] == "draw" & args[0] = 3 then return shared_graph(args[2], args[3])
     when args[1] == "draw" & args[0] = 6 then return shared_graph(args[2], args[3], args[4], args[5], args[6])
     when args[1] == "inspect" & args[0] = 2 then return inspect_drawing(args[2], "", "")
+    when args[1] == "compare" & args[0] = 9 then return compare_views(args)
     when args[1] == "inspect" & args[0] = 4 then return inspect_drawing(args[2], args[3], args[4])
     otherwise nop
   end
@@ -186,14 +187,72 @@ strategy_view: procedure = .int
   if save(output_stem || ".json", result.geometry()) \= 0 then return 1
   return save(output_stem || ".projection.json", entries.projection(title))
 
+/* Keep each Level L projection intact. The flat relationship index maps
+ * the inspector's panel-qualified IDs to the original role requests. */
+compare_views: procedure = .int
+  arg args = .string[]
+  panels = .diagram..result[]
+  projections = .string[]
+  labels = .string[]
+  relationships = .string[]
+  links = .int[]
+  views = .string[]
+  title = args[8]
+  note = args[9]
+  i = .int
+  j = .int
+  do i = 1 to 2
+    source = args[i+1]
+    model = diagram_model..load(source, views)
+    if model.diagnostics() \== "[]" then do
+      diagnostics = .rxjson..jsondocument(model.diagnostics())
+      problem = diagnostics.element(diagnostics.root(), 1)
+      return failure(member_value(diagnostics, problem, "path", source) || ":" || ,
+        member_value(diagnostics, problem, "line", "1") || ":" || member_value(diagnostics, problem, "column", "1"), ,
+        member_value(diagnostics, problem, "message"))
+    end
+    projection = model.projection()
+    data = .rxjson..jsondocument(projection)
+    if data.valid() = 0 then return failure(source, "could not read the view projection")
+    root = data.root()
+    if member_value(data, root, "kind") \== "graph" then return failure(source, "compare needs two diagram 2 graph views")
+    document = .diagram..document()
+    status = render_graph(document, data, source, "", args[5], args[6], args[7], 1)
+    if status = 0 then panels[i] = document.last_result()
+    call document.close()
+    if status \= 0 then return status
+    side = word("before after", i)
+    metadata = data.member(root, "metadata")
+    labels[i] = member_value(data, metadata, "label", member_value(data, root, "view"))
+    projections[i] = jsonquote(side) || ":" || projection
+    call data.children(data.member(root, "relationships"), links)
+    do j = 1 to links[0]
+      link = links[j]
+      id = member_value(data, link, "id")
+      fields = member_value(data, link, "fields", "{}")
+      relationships[relationships[0]+1] = '{"id":' || jsonquote(side || "." || id) || ,
+        ',"model_id":' || jsonquote(id) || ',"fields":' || fields || "}"
+    end
+  end
+  drawing = panels[1].compare_graphs(panels[2], title, labels[1], labels[2], note)
+  if drawing.status() \= 0 then return provider_failure("comparison", drawing.diagnostic())
+  output = args[4]
+  if save(output || ".svg", drawing.svg()) \= 0 then return 1
+  if save(output || ".json", drawing.geometry()) \= 0 then return 1
+  return save(output || ".projection.json", '{"kind":"comparison","title":' || jsonquote(title) || ,
+    ',"note":' || jsonquote(note) || ',"relationships":' || jsonarray(relationships) || ,
+    ',"panels":{' || projections[1] || "," || projections[2] || "}}")
+
 /* The default sizes, paint, ports and layout agree with shared graph reflow.
  * A single RXPA document supplies the SVG and the matching measured geometry. */
 render_graph: procedure = .int
   arg document = .diagram..document, data = .rxjson..jsondocument, source = .string, output_stem = .string, ,
-    theme = .string, font = .string, connectors = .string
+    theme = .string, font = .string, connectors = .string, layout_only = 0
   colours = diagram_settings..paint(theme)
   if colours \== "" then do
     if document.set_theme(word(colours,1), word(colours,2), word(colours,3), word(colours,4), word(colours,5)) \= 0 then
+      return provider_failure(source, document.diagnostic())
+    if document.set_edge_palette(word(colours,7), word(colours,9), word(colours,11)) \= 0 then
       return provider_failure(source, document.diagnostic())
   end
   if font \== "system" then do
@@ -284,6 +343,10 @@ render_graph: procedure = .int
     if document.add_edge(id, member_value(data, item, "from"), member_value(data, fields, "from-port", "east"), ,
       member_value(data, item, "to"), member_value(data, fields, "to-port", "west")) \= 0 then
       return provider_failure(source, document.diagnostic())
+    edge_style = member_value(data, fields, "style", "default")
+    if edge_style \== "default" then do
+      if document.set_edge_style(id, edge_style) \= 0 then return provider_failure(source, document.diagnostic())
+    end
     label = member_value(data, item, "label")
     if kind == "entity-relationship" then label = member_value(data,item,"from_role") label member_value(data,item,"to_role")
     if label \== "" then do
@@ -296,6 +359,7 @@ render_graph: procedure = .int
   end
   drawing = document.layout_view(engine, seed)
   if drawing.status() \= 0 then return provider_failure(source, drawing.diagnostic())
+  if layout_only then return 0
   if output_stem == "" then do
     say "Valid shared graph" member_value(data, root, "view")
     return 0
@@ -428,6 +492,7 @@ inspect_drawing: procedure = .int
   report = '{"units":"pt","node_count":' || nodes[0] || ',"box_count":' || boxes[0] || ',"edge_count":' || edges[0] || ',"edges":' || jsonarray(marks)
   report = report || ',"span_count":' || spans[0]
   algorithm = member_value(data, data.member(root, "layout"), "algorithm")
+  if algorithm == "comparison" then report = report || ',"comparison":' || member_value(data, root, "comparison")
   if algorithm == "rexx-strategy-comparison" then
     report = report || ',"comparison_rows":' || strategy_report(data, nodes, "comparison", "topic current proposed")
   if algorithm == "rexx-strategy-roadmap" then
@@ -530,6 +595,9 @@ edge_report: procedure = .string
     ',"source":' || source_end || ',"target":' || target_end || ',"path":' || path || ,
     ',"shared_departure_with":' || jsonarray(shared_departures) || ',"shared_arrival_with":' || jsonarray(shared_arrivals) || ,
     ',"label_bounds_pt":' || member_value(data, edge, "label_bounds", "null")
+  if data.member(edge, "style") > 0 then report = report || ',"style":' || jsonquote(member_value(data, edge, "style")) || ,
+    ',"stroke":' || jsonquote(member_value(data, edge, "stroke"))
+  if data.member(edge, "change") > 0 then report = report || ',"change":' || jsonquote(member_value(data, edge, "change"))
   length_pt = 0.0
   x = .float
   y = .float

@@ -59,6 +59,6 @@ Try a source edit that preserves the facts and respects the view’s positioning
 
 Compare the unannotated control and trial at the same width and thresholds. Give a fresh reader the primary purpose before the secondary question, without scores or version labels. If those tasks favour different drawings, record the trade-off and choose for the intended audience. Recheck any new findings and explain deliberate exceptions or disagreement. The [package guide](../../../packages/rexx-diagram/README.md) documents the commands and the replayable examples.
 
-Apply the wording review in `guide review KIND` to all visible copy. Regenerate the final diagram from its editable source and link it. Identify any separate slide composition or external drawing and state which rendering the inspector actually checked.
+Apply the wording review in `guide review KIND` to all visible copy. Make all layout and styling changes in the editable source. Regenerate and deliver its unaltered native export with the source. For an unsupported effect, describe the limit and show the closest native result. After the user accepts the base you may offer a wider composition or artistic redraw. Wait for their explicit request, keep the native original and review and label any derivative separately.
 
 When the graph inspector flags a crowded connector group, follow its notation-specific comparison guidance and ask the reader to trace the two closest routes independently.

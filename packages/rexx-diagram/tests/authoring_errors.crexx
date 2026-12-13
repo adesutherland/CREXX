@@ -17,8 +17,46 @@ write_source: procedure = .void
   call require writebinary(path, data) = binlength(data), "write source"
   return
 
+check_edge_paint: procedure = .void
+  doc = .diagram..document()
+  call require doc.add_node("a", "Source", 80.0, 40.0) = 0, "add source"
+  call require doc.add_node("b", "Open head", 80.0, 40.0) = 0, "add target b"
+  call require doc.add_node("c", "No head", 80.0, 40.0) = 0, "add target c"
+  call require doc.add_edge("open", "a", "east", "b", "west") = 0, "add open edge"
+  call require doc.add_edge("plain", "a", "east", "c", "west") = 0, "add unheaded edge"
+  call require doc.set_edge_head("open", "open") = 0, "select open head"
+  call require doc.set_edge_head("plain", "none") = 0, "remove head"
+  call require doc.set_edge_palette("#00587F", "#626B78", "#992212") = 0, "apply edge palette"
+  call require doc.set_edge_style("open", "accent") = 0, "set open edge style"
+  call require doc.set_edge_style("plain", "muted") = 0, "set unheaded edge style"
+  settings = .diagram..layout_settings(1, 1)
+  before = doc.capture(settings)
+  result = doc.layout_view("dot", 1)
+  call require result.status() = 0, "lay out styled edges"
+  svg = result.svg()
+  call require pos('data-id="open" fill="none" stroke="#00587F" stroke-width="1.5" marker-end="url(#arrow-open-accent)"', svg) > 0, ,
+    "open edge uses its own path and marker paint"
+  call require pos('d="M0 0 L8 4 L0 8" fill="none" stroke="#00587F"', svg) > 0, "open head stays open and inherits role"
+  call require pos('data-id="plain" fill="none" stroke="#626B78" stroke-width="1.5" d=', svg) > 0, "unheaded edge stays unheaded"
+  call require doc.set_edge_style("open", "accent") = 0, "repeat style"
+  call require doc.set_edge_style("open", "alert") = -1, "reject unknown style"
+  call require doc.diagnostic().object_id() == "open", "style diagnostic identifies edge"
+  call require doc.set_edge_style("missing", "warning") = -1, "reject unknown edge"
+  call require doc.set_edge_palette("#114422", "grey", "#221144") = -1, "reject invalid palette"
+  call require doc.capture(settings).revision() = before.revision(), "failed and unchanged paint preserve revision"
+  call require doc.reroute().svg() == svg, "failed paint preserves strokes and positions"
+  call require doc.set_edge_style("open", "default") = 0, "reset semantic style"
+  call require doc.capture(settings).revision() = before.revision() + 1, "effective style advances revision"
+  call require pos('data-id="open" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-open)"', doc.reroute().svg()) > 0, ,
+    "reset restores ordinary marker"
+  call require doc.close() = 0 & result.svg() == svg, "styled snapshot survives close"
+  call require doc.set_edge_style("open", "accent") = -2, "closed edge style"
+  call require doc.set_edge_palette("#00587F", "#626B78", "#992212") = -2, "closed edge palette"
+  return
+
 main: procedure = .int
   arg args = .string[]
+  call check_edge_paint
   registry = .diagram_shapes..shape_registry()
   box = .diagram_shapes..rectangle(88.0, 40.0) as .diagram_shapes..shape
   call require registry.add(box) = 0, "register rectangle"

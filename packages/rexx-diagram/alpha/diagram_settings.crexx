@@ -109,7 +109,9 @@ validate: procedure = .int
   if word(choices, wordpos(value, choices)) \== value then return problem(source, key "needs one of" choices)
   return 0
 
-/** Colours for canvas, frames, borders, arrows, text, accent, muted and warning nodes. */
+/** Paint for canvas, frames, borders, ordinary connectors and text, followed
+ * by the fill and stroke for accent, muted and warning marks. Connectors use
+ * the stroke colour of each role. */
 paint: procedure = .string
   arg theme = .string
   select theme

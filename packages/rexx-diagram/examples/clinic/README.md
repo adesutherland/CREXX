@@ -50,6 +50,42 @@ would consider using the shortcut. The graph establishes the declared path.
 Ask the desk lead how they would detect changed pickup details before an
 assignment, and what evidence would let them evaluate a trial.
 
+## Compare the two workflows
+
+[Current practice](current.diagram) and [the proposal](proposal.diagram)
+show the same four steps. They stop at assignment. Both full models also
+include sending the details to the requester. The draft adds one labelled
+route that skips the check. The amber line and arrowhead reinforce the
+label. A heavier stroke signals a difference between these two selections.
+
+Run `crexx-diagram guide compare` for the full example. Read both panels
+at 1280 pixels, or export the individual views at 640 pixels each.
+
+```sh
+crexx-diagram compare current.diagram proposal.diagram pair --theme lagoon --font Helvetica --title "Can a repeat rider skip pickup confirmation?" --note "How would the desk spot a changed pickup point before assigning a ride?"
+crexx-diagram inspect pair --edge after.reuse-details
+crexx-diagram assess pair --width 1280
+crexx-diagram export pair pair.png --width 1280
+```
+
+### Make the ordinary route easier to trace
+
+In the [desk view](desk-current.diagram) and [draft desk view](desk-proposal.diagram)
+the ordinary steps share a horizontal centre line. A reply loops back
+underneath. The taller confirmation box emphasises the check and gives the
+shortcut more room to turn above the two end boxes. Compare the exports
+at the same width. Trace a booking with missing details in each panel.
+
+```sh
+crexx-diagram compare desk-current.diagram desk-proposal.diagram desk --theme lagoon --font Helvetica --title "Could the desk skip confirmation for repeat riders?" --note "How would staff spot a changed pickup point or contact number before assigning the ride?"
+crexx-diagram assess desk --width 1280
+crexx-diagram export desk desk.png --width 1280
+```
+
+Try `crexx-diagram assess desk --width 640` to see which captions become
+too small when both panels have to fit in one narrow column. For that
+width, draw and export each view separately.
+
 ## Compare the same drawing at the same width
 
 [The preferred view](preferred.diagram) gives the two branches different

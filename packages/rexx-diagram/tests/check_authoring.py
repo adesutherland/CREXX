@@ -83,6 +83,7 @@ def check_case(directory, stem, split):
                 (source, source_port, target, target_port), f"{name}: declared endpoints")
         path = svg.find(f"{SVG_NS}path[@data-id='{name}']")
         require(path.get("marker-end") == "url(#arrow)" and path.get("stroke") == theme["connector"], "visible arrow")
+        require(edge["style"] == "default" and edge["stroke"] == theme["connector"], "resolved arrow paint")
         commands = parse_svg_path(path, name)
         require([list(c) for c in commands] == edge["path"], f"{name}: drawn and reported paths agree")
         equal_point(list(commands[0][1:]), nodes[source]["ports"][source_port], "source attachment")
@@ -106,7 +107,10 @@ def main(directory):
     day = check_case(directory, "service-daylight", True)
     night = check_case(directory, "service-midnight", True)
     require(shared["nodes"] == day["nodes"] and shared["containers"] == day["containers"], "fixed port comparison")
-    require(day["edges"] == night["edges"] and day["containers"] == night["containers"], "palette preserves routes and frame")
+    for edge, other in zip(day["edges"], night["edges"]):
+        require({key: value for key, value in edge.items() if key != "stroke"} ==
+                {key: value for key, value in other.items() if key != "stroke"}, "palette preserves routes")
+    require(day["containers"] == night["containers"], "palette preserves frames")
     require(day["theme"] != night["theme"], "distinct canvas, frame and connector palettes")
     for node, other in zip(day["nodes"], night["nodes"]):
         require({k: v for k, v in node.items() if k != "drawing"} ==

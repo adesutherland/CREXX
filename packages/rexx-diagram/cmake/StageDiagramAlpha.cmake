@@ -160,6 +160,7 @@ file(WRITE "${BUNDLE}/lib/graphviz/${registry_name}" "${staged_registry}")
 file(COPY_FILE "${FONTS}" "${assets}/fonts.conf")
 get_filename_component(alpha_sources "${CLI}" DIRECTORY)
 file(COPY "${alpha_sources}/capabilities.json" "${alpha_sources}/projects.sh"
+    "${EXAMPLES}/alpha-starter/compare.md"
     "${EXAMPLES}/alpha-starter/workflow.md" "${EXAMPLES}/alpha-starter/settings.md" DESTINATION "${assets}")
 file(COPY "${EXAMPLES}/kind-review/labels.md"
     "${EXAMPLES}/kind-review/strategy-suite.md" DESTINATION "${assets}")

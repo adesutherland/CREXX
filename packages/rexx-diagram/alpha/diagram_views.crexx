@@ -96,6 +96,8 @@ guide: procedure = .int
     end
     when "graph" then do
       say "Follow the main route and an alternative from their sources to their arrowheads."
+      say "For before and after workflows, use matching pins and sizes in two shared views. Run guide compare."
+      say "Use show ID style=warning for an exceptional route. Name the condition in its label as well."
       say "For a possible dogleg, compare aligned port centres with the same connector style. Respect pins and port roles."
       say "Then follow the style guide or compare square, rounded and flowing routes for legibility."
       say "At 640 px, can you tell which arrow each caption belongs to? Check crossings and gaps after each edit."

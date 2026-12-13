@@ -2,8 +2,8 @@
 
 **Try the standalone alpha on Apple Silicon.** The
 [0.15.0 prerelease](https://github.com/adesutherland/CREXX/releases/tag/diagram-v0.15.0)
-is for macOS 26 or later. Once the checks pass and the prerelease is public,
-[download the installer](https://github.com/adesutherland/CREXX/releases/download/diagram-v0.15.0/cREXX-Diagram-0.15.0-arm64.pkg)
+is for macOS 26 or later.
+[Download the installer](https://github.com/adesutherland/CREXX/releases/download/diagram-v0.15.0/cREXX-Diagram-0.15.0-arm64.pkg)
 and follow the [five-minute start](examples/alpha-quickstart.md). Draw a
 referral, then use the Clinic example in Codex to find a route that skips
 pickup confirmation. The package includes the runtime, examples and project
@@ -128,6 +128,29 @@ Gatekeeper and expanded-product checks.
 Verify the workflow locally with a clean build, negative checks and a
 package rehearsal. Only hosted execution can establish acceptance by Apple
 and a working download. Keep the second Mac exercise independent.
+
+#### 0.15.1 · Native comparisons and review
+
+Build on the 0.15.0 Clinic trial. A short question about a change should
+produce a traceable answer and editable native artwork without a special
+prompt. Deliver steps 1–5 locally on Apple Silicon. Package signing,
+notarisation, publication and independent installation are a later decision.
+
+| Step | State | Acceptance |
+|---|---|---|
+| 1 · AC64 | Done locally | Deliver direct exports with editable sources by default. Only offer a wider graphic or artistic reproduction after the user accepts the native base. Require an explicit request for either, preserve the original and identify the separately checked material. Verify the installed skill and workflow. |
+| 2 · AC65 | Done locally | Apply the selected semantic role to each graph connector and its arrowhead. Check the projected request, actual SVG and PNG, themes, ordinary neighbours, direction and unsupported requests against a control. |
+| 3 · AC66 | Done locally | Measure rendered curved routes in the installed assessment. Report route coverage and unresolved IDs, caption conflicts, colour and hierarchy observations, including silent style loss. Test ordinary, curved and unsupported paths and distinguish missing coverage from a clean result. |
+| 4 · AC67 | Done locally | Generate one native comparison from two editable shared graph views with headings, explanatory copy, change emphasis and common bounds. Check delivered scale, retained IDs, matched positions, visible omissions, isolated colours and faithful export. Fail clearly on incompatible inputs. |
+| 5 · AC68 | Done locally | Give a fresh agent the original short Clinic questions. Verify current and draft answers from the full models, trace the ordinary route, return loop and new shortcut, and inspect the actual exported images. Retain editable initial, preferred and polished choices. |
+
+**Using the local build.** Follow the [comparison guide](examples/alpha-starter/compare.md)
+or run `crexx-diagram guide compare`. The [Clinic example](examples/clinic/README.md#compare-the-two-workflows)
+shows the current workflow and the proposal in one native export. Inspect
+the added route with `inspect pair --edge after.reuse-details` and use
+`assess pair --width 1280` to check coverage and contrast. A difference
+between two views can come from their selection. Use `proof-compare` to
+check what actually changed in the full models.
 
 ### STEP14 · Choose a strategy suite for a decision
 
@@ -1003,12 +1026,15 @@ or numeric pointer API. The proposed initial signatures are:
 | `.diagram..document()` | none | New mutable document, initially empty. |
 | `document.add_node` | `id=.string,label=.string,width=.float,height=.float` | `.int` status; add a measured rectangular node with standard `west`/`east` ports. |
 | `document.add_edge` | `id=.string,source=.string,source_port=.string,target=.string,target_port=.string` | `.int` status; add an edge using existing node IDs and declared port names. |
+| `document.set_edge_style` | `id=.string,style=.string` | Returns status. Sets the line and any arrowhead to `default`, `accent`, `muted` or `warning`. |
+| `document.set_edge_palette` | `accent=.string,muted=.string,warning=.string` | Returns status. Sets three `#RRGGBB` strokes for future drawings. `set_theme` controls the default stroke. |
 | `document.layout` | none | `.diagram..result`; success or an initialized failed result with diagnostics. |
 | `document.last_result` | none | `.diagram..result`; last successfully published snapshot, or `no_result`. |
 | `document.diagnostic` | none | `.diagram..diagnostic`; snapshot of the latest document operation. |
 | `document.close` | none | `.int`; idempotent close shared by all aliases. |
 | `result.status`, `result.svg`, `result.geometry` | none | `.int`, counted UTF-8 SVG `.string`, versioned JSON `.string`, respectively. |
 | `result.diagnostic` | none | `.diagram..diagnostic`; immutable operation diagnostic. |
+| `result.compare_graphs` | `other=.diagram..result,title=.string,first=.string,second=.string,note=.string` | Returns a new immutable `.diagram..result` with paired views. Supply an empty title or note to omit it. |
 | `diagnostic.code`, `diagnostic.operation`, `diagnostic.object_id`, `diagnostic.message` | none | `.int` code and three counted UTF-8 `.string` fields. |
 
 Codes are `0` success, `-1` invalid input, `-2` closed document, `-3` backend or
@@ -1033,6 +1059,15 @@ last successful result intact. Compute layout, routing, serialization and RXPA
 publication into temporary owners; replace `last_result` only after successful
 publication. Layout/publication failure preserves that snapshot. Close releases
 mutable model data; existing snapshots and `last_result` remain readable.
+
+Compare two completed flat graph snapshots, even after closing their source
+documents. Use the same theme, font, connector style and spacing. At least
+one node ID must match. All shared boxes must have the same sizes and
+relative positions. The provider translates the two layouts as a whole
+and prefixes IDs with `before.` and `after.`. A heavier line marks a visible
+relationship that was added, removed or changed endpoints or arrowhead.
+Incompatible inputs and copy that cannot fit return a failed result with
+a diagnostic. Both original snapshots remain readable.
 
 ### Geometry, text and routing contract
 

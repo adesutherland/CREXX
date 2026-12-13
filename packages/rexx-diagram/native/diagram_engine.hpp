@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Native diagram model and owned snapshots. */
 #pragma once
 
+#include <array>
 #include <memory>
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,7 @@ inline double &coordinate(Point &point, Axis axis) { return axis == Axis::X ? po
 inline double coordinate(const Point &point, Axis axis) { return axis == Axis::X ? point.x : point.y; }
 enum class ConnectorStyle { Square, Rounded, Flowing };
 enum class ConnectorSpacing { Compact, Adaptive };
+enum class EdgeStyle { Default, Accent, Muted, Warning };
 enum class ArrowHead { None, Filled, Open };
 enum class SpanLine { Solid, Dashed, Guide };
 enum class SpanStyle { Straight, Elbow, Curved };
@@ -106,6 +108,7 @@ struct Edge {
     // Explicit directed fan-out membership; coincident strokes alone never create a trunk.
     std::string routing_group{};
     std::string label{};
+    EdgeStyle style = EdgeStyle::Default;
     bool node_only() const noexcept { return !source_frame && !target_frame; }
 };
 struct Span {
@@ -181,6 +184,13 @@ private:
     friend std::shared_ptr<Positions> preferred_position(std::shared_ptr<const LayoutInput> input,
         const Preference &preference);
 };
+struct Theme {
+    std::string canvas, frame_fill = "#f1f5f9", frame_stroke = "#64748b",
+        connector = "#475569", text = "#0f172a";
+    std::string typeface = "";
+    // Colours for accent, muted and warning edges. Default edges use connector.
+    std::array<std::string, 3> edge_colours{"#1d4ed8", "#64748b", "#92400e"};
+};
 struct Snapshot {
     Diagnostic diagnostic;
     std::vector<Node> nodes;
@@ -191,12 +201,17 @@ struct Snapshot {
     std::string algorithm;
     std::string profile;
     int capabilities = 0;
+    // Composition uses the same margins, routes and colours as the owned result.
+    Point minimum, maximum;
+    Theme theme;
+    ConnectorStyle style = ConnectorStyle::Square;
+    std::string spacing;
 };
-struct Theme {
-    std::string canvas, frame_fill = "#f1f5f9", frame_stroke = "#64748b",
-        connector = "#475569", text = "#0f172a";
-    std::string typeface = "";
-};
+/** Place two completed, flat graph snapshots in a common coordinate system.
+ * Shared node positions must agree up to translation. Neither input is mutated.
+ * Returned IDs use before. and after. prefixes, including edge endpoints. */
+std::shared_ptr<const Snapshot> compare_graphs(const Snapshot &before, const Snapshot &after,
+    std::string title, std::string first, std::string second, std::string note);
 struct Document {
     Document();
     bool closed = false;
@@ -224,6 +239,8 @@ struct Document {
     void rebind_edge(const std::string &id, std::string source_port, std::string target_port);
     void set_edge_head(const std::string &id, std::string_view head);
     void set_edge_label(const std::string &id, std::string label);
+    // Reject unknown edges or styles before advancing the document revision.
+    void set_edge_style(const std::string &id, std::string_view style);
     void add_span(std::string id, const std::string &source, Point source_offset,
         const std::string &target, Point target_offset, std::string label,
         std::string_view line, std::string_view head);
@@ -252,6 +269,7 @@ struct Document {
     ConnectorStyle connector_style() const noexcept { return connector_style_; }
     void set_connector_spacing(std::string_view mode);
     void set_theme(Theme value);
+    void set_edge_palette(std::array<std::string, 3> colours);
     void set_typeface(std::string_view family);
     const Theme &theme() const noexcept { return theme_; }
     ConnectorSpacing connector_spacing() const noexcept { return connector_spacing_; }

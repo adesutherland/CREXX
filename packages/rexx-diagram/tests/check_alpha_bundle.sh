@@ -25,7 +25,7 @@ run_checks alpha_palette alpha_tables alpha_runtime &
 palette=$!
 run_checks alpha_review alpha_clinic alpha_assess alpha_data alpha_evidence &
 review=$!
-run_checks booking_views booking_model forge_shop strategy_proof graph_proofs &
+run_checks booking_views booking_model forge_shop strategy_proof graph_proofs alpha_edges alpha_compare &
 booking=$!
 result=0
 for job in "$palette" "$review" "$booking"; do

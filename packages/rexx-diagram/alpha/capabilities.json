@@ -1,9 +1,10 @@
 {
   "schema": 1,
-  "version": "0.15.0",
+  "version": "0.15.1",
   "edition": "Apple Silicon alpha",
   "platform": {"arch":"arm64","minMacOS":"26.0","pythonRequired":false},
-  "commands": ["doctor","capabilities","init","skills","config","guide","model","proof","proof-compare","view-evidence","check","draw","inspect","assess","export"],
+  "commands": ["doctor","capabilities","init","skills","config","guide","model","proof","proof-compare","view-evidence","check","draw","compare","inspect","assess","export"],
+  "comparison": {"kind":"graph","panels":["before","after"],"sharedPositions":true},
   "sharedModelViews": ["graph","screen-flow","requirement-trace","wireframe","coverage-matrix","entity-relationship","data-lineage"],
   "standalone": ["strategy","activity","sequence","state-machine","c4-context","c4-container","c4-component","c4-code","c4-deployment","c4-landscape","c4-dynamic","class","component","composite-structure","deployment","package","profile","use-case","communication","interaction-overview","timing","org-chart","gantt","chart"],
   "charts":["line","pie","bar"],

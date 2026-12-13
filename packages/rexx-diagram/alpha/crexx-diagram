@@ -13,7 +13,8 @@ Usage
   crexx-diagram config explain
   crexx-diagram check SOURCE
   crexx-diagram draw SOURCE NEW_DIRECTORY [--theme NAME] [--font NAME] [--connectors STYLE]
-  crexx-diagram guide KIND|labels|workflow|settings|palette
+  crexx-diagram compare BEFORE.diagram AFTER.diagram NEW_DIRECTORY [--title TEXT] [--note TEXT] [drawing options]
+  crexx-diagram guide KIND|labels|workflow|settings|palette|compare
   crexx-diagram guide suite [CASE]
   crexx-diagram model FILE [--projection]
   crexx-diagram proof FILE impact|reachability|dominance|coverage [OPTIONS]
@@ -189,7 +190,7 @@ case "$command" in
     doctor)
         [ "$#" -eq 0 ] || usage_error
         [ -x "$forged" ] && [ -x "$renderer" ] || fail "missing runtime or renderer in $bundle/libexec"
-        for resource in capabilities.json fonts.conf labels.md strategy-suite.md workflow.md settings.md; do
+        for resource in capabilities.json fonts.conf labels.md strategy-suite.md workflow.md settings.md compare.md; do
             [ -s "$assets/$resource" ] || fail "missing $resource in $assets"
         done
         for plugin in core dot_layout neato_layout; do
@@ -239,7 +240,7 @@ case "$command" in
             exit 0
         fi
         [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
-        if [ "$1" = settings ] || [ "$1" = workflow ]; then
+        if [ "$1" = settings ] || [ "$1" = workflow ] || [ "$1" = compare ]; then
             cat "$assets/$1.md"
             exit 0
         elif [ "$1" != labels ]; then
@@ -263,24 +264,52 @@ case "$command" in
         [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
         run_drawing check "$(absolute_path "$1")"
         ;;
-    draw)
+    draw|compare)
         [ "$#" -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || usage_error
         source=$(absolute_path "$1")
-        output=$(absolute_path "$2")
-        shift 2
+        shift
+        if [ "$command" = compare ]; then
+            [ "$#" -ge 2 ] && [ -n "$2" ] || usage_error
+            other=$(absolute_path "$1")
+            shift
+        fi
+        output=$(absolute_path "$1")
+        shift
+        if [ "$command" = compare ]; then
+            # Keep copy as data, even when it contains spaces or shell syntax.
+            # Pass the remaining options to the same validator used by draw.
+            title='' note=''
+            remaining=$#
+            while [ "$remaining" -gt 0 ]; do
+                [ "$remaining" -ge 2 ] || usage_error
+                flag=$1 value=$2
+                shift 2
+                remaining=$((remaining - 2))
+                case "$flag" in
+                    --title) [ -z "$title" ] && [ -n "$value" ] || usage_error; title=$value ;;
+                    --note) [ -z "$note" ] && [ -n "$value" ] || usage_error; note=$value ;;
+                    *) set -- "$@" "$flag" "$value" ;;
+                esac
+            done
+        fi
         for flag in "$@"; do [ "$flag" != --width ] || usage_error; done
         settings "$@"
         while [ "$output" != / ] && [ "${output%/}" != "$output" ]; do
             output=${output%/}
         done
         stage_next_to "$output"
-        run_drawing draw "$source" "$stage/diagram" "$(preference theme original)" "$(preference font system)" "$(preference connectorStyle square)"
+        if [ "$command" = compare ]; then
+            run_drawing compare "$source" "$other" "$stage/diagram" "$(preference theme original)" \
+                "$(preference font system)" "$(preference connectorStyle square)" "$title" "$note"
+        else
+            run_drawing draw "$source" "$stage/diagram" "$(preference theme original)" "$(preference font system)" "$(preference connectorStyle square)"
+        fi
         for item in diagram.svg diagram.json diagram.projection.json; do
             [ -s "$stage/$item" ] || fail "drawing did not produce $item"
         done
         if [ "$#" -gt 0 ]; then
             case "$(plutil -extract kind raw -o - "$stage/diagram.projection.json")" in
-                graph|screen-flow|requirement-trace|entity-relationship|data-lineage) ;;
+                graph|screen-flow|requirement-trace|entity-relationship|data-lineage|comparison) ;;
                 *) fail 'style overrides require a shared graph route. See guide settings' ;;
             esac
         fi

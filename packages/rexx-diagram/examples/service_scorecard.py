@@ -42,8 +42,11 @@ def check_pair(drawings, models, *, routing):
         if (first["nodes"] != second["nodes"] or first["connector_style"] != second["connector_style"]
                 or [m["connector_spacing"] for m in models] != ["compact", "adaptive"]):
             raise ValueError("Expected compact/adaptive routing with fixed nodes")
-    elif first["edges"] != second["edges"] or first.get("theme") == second.get("theme"):
-        raise ValueError("Expected two different palettes on identical routes")
+    else:
+        routes = [[{key: value for key, value in edge.items() if key != "stroke"}
+                   for edge in model["edges"]] for model in models]
+        if routes[0] != routes[1] or first.get("theme") == second.get("theme"):
+            raise ValueError("Expected two different palettes on identical routes")
     if render_signature(drawings[0], routing=routing) != render_signature(drawings[1], routing=routing):
         raise ValueError("Rendered drawings also differ outside the intended comparison")
 
