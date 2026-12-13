@@ -2,7 +2,7 @@
  * @docType library
  */
 options levelb
-namespace diagram_drawing expose drawing from_result label_fit automatic_width
+namespace diagram_drawing expose drawing from_result label_fit automatic_width automatic_height wrap_label
 import diagram
 import rxjson
 import data
@@ -17,6 +17,88 @@ automatic_width: procedure = .int
   whole = floattrunc(measured) as .int
   if whole < measured then whole = whole + 1
   return intmax(104, 24 + whole)
+
+/** @param measured block height including leading and overhangs
+ * @return whole points with six points of padding above and below
+ */
+automatic_height: procedure = .int
+  arg measured = .float
+  whole = floattrunc(measured) as .int
+  if whole < measured then whole = whole + 1
+  return intmax(44, 12 + whole)
+
+/** Choose line breaks in the graph's actual typeface before positioning.
+ * Only replace ordinary inter-word spaces. Never split a long word or
+ * discard punctuation, extra spaces or a non-breaking space.
+ * @param document styled graph used to measure complete shaped strings
+ * @param label original single-line label
+ * @param width outer node width in points
+ * @param policy none, word (greedy) or balanced
+ * @return label with selected spaces changed to LF, empty on limit or invalid policy
+ */
+wrap_label: procedure = .string
+  arg document = .diagram..document, label = .string, width = .float, policy = .string
+  if policy == "none" | label == "" then return label
+  if policy \== "word" & policy \== "balanced" then return ""
+  available = floatmax(0.0, width - 24.0)
+  if document.label_width(label) <= available then return label
+  /* Keep the original offsets. The first pass takes the longest fitting
+   * prefix. A single over-wide word stays visible to the fit inspector. */
+  starts = .int[]
+  starts[1] = 1
+  count = 1
+  cursor = 1
+  size = length(label)
+  do forever
+    gap = pos(" ", label, cursor)
+    if gap = 0 then leave
+    cursor = gap + 1
+    if gap = 1 | gap = size then iterate
+    if substr(label, gap - 1, 1) == " " | substr(label, gap + 1, 1) == " " then iterate
+    count = count + 1
+    starts[count] = cursor
+  end
+  starts[count + 1] = size + 2
+  first = .int[]
+  start = .int
+  n = .int
+  line = 1
+  first[1] = 1
+  do i = 2 to count
+    start = starts[first[line]]
+    candidate = substr(label, start, starts[i + 1] - start - 1)
+    if document.label_width(candidate) > available then do
+      if line = 128 then return ""
+      line = line + 1
+      first[line] = i
+    end
+  end
+  first[line + 1] = count + 1
+  /* Work up from the last line so that a short tail can take words from
+   * its predecessor. Keep the line count, preserve ties and bound work. */
+  if policy == "balanced" then do n = line to 2 by -1
+    start = starts[first[n - 1]]
+    finish = starts[first[n + 1]] - 1
+    split = starts[first[n]]
+    best = floatmax(document.label_width(substr(label, start, split - start - 1)), ,
+      document.label_width(substr(label, split, finish - split)))
+    do j = first[n] - 1 to first[n - 1] + 1 by -1
+      split = starts[j]
+      lower = document.label_width(substr(label, split, finish - split))
+      if lower > available | lower >= best then leave
+      upper = document.label_width(substr(label, start, split - start - 1))
+      if upper > available | upper >= best then leave
+      best = floatmax(upper, lower)
+      first[n] = j
+    end
+  end
+  result = ""
+  do n = 1 to line
+    start = starts[first[n]]
+    if n > 1 then result = result || "0a"x
+    result = result || substr(label, start, starts[first[n + 1]] - start - 1)
+  end
+  return result
 
 /** @param result owned RXPA result. No SVG is requested.
  * @return the same immutable reading as reopening result.geometry().
@@ -79,7 +161,7 @@ drawing: class
     return _data.node_get(_data.member(slot as .int, "path"))
 
   /** @param id node ID
-   * @return the shaped fit for a centred, single-line node label */
+   * @return the shaped fit for the entire centred label, including wrapped lines */
   text_fit: method = .label_fit
     arg id = .string
     if \_valid then return .label_fit(_data, 0, 0)
@@ -125,6 +207,22 @@ label_fit: class
     _reason = "invalid-label-run"
     if doc.node_get(doc.member(style, "engine")) \== "Pango" then return
     if doc.node_get(doc.member(run, "text")) \== doc.node_get(doc.member(node, "label")) then return
+    lines = doc.member(run, "lines")
+    wrapped = doc.member(node, "wrapped_label")
+    if lines > 0 | wrapped > 0 then do
+      if doc.node_type(lines) \== "array" | doc.node_type(wrapped) \== "string" then return
+      count = doc.node_count(lines)
+      if count < 2 | count > 128 then return
+      restored = ""
+      do k = 1 to count
+        part = doc.element(lines, k)
+        if doc.node_type(doc.member(part, "text")) \== "string" then return
+        if k > 1 then restored = restored || "0a"x
+        restored = restored || doc.node_get(doc.member(part, "text"))
+      end
+      if restored \== doc.node_get(wrapped) then return
+      if changestr("0a"x, restored, " ") \== doc.node_get(doc.member(node, "label")) then return
+    end
     family = doc.node_get(doc.member(style, "family"))
     if family == "" then return
     faces = doc.member(run, "faces")

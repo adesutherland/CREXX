@@ -103,21 +103,36 @@ measurements are unavailable and which edits preserve explicit constraints.
 |---|---|---|
 | 16.3a · AC74 | Done locally on Apple Silicon | Retain the Referral and Service drawing. Use one Pango/Cairo text service before routing and expose label fit, resolved faces, geometry and ports through Rexx. Detect the fixed Menlo overflow before SVG, clear Helvetica and automatic sizing, preserve fixed dimensions and pins. Check live, closed and reopened JSON results, failures and distinct cylinder ports. Exercise the common command under RXVM and RXForge on Apple Silicon. |
 | 16.3b · AC74 | Planned after 16.3a review | Record compound decorations and shared reporting bars with explicit owners. Check the ArchiMate, organisation and Shop examples with missing, detached and foreign contacts. |
+| 16.3b.1 · AC74 | Done locally on Apple Silicon | Font management and wrapping. Depends on 16.3a and precedes 16.3c. Exercise the same Referral sources at 640 px on the Apple Silicon RXVM and RXForge applications. |
 | 16.3c · AC74 | Planned | Extend measured text across the palette. Resolve visible ink, clipping, occlusion and effective contrast with bounded evidence for a named target. Check unsupported fonts, backgrounds and incomplete evidence. |
 | 16.3d · AC74 | Planned | Recover grouped routing, composition and alignment on Kubernetes, Shop, Service and repeat riders. Protect positions that carry meaning. |
 
 AC75 uses those measurements to compare protected routes, preserve ties
 and recover rejected edits. AC77 retains reference cases until independent
 positive, negative and incomplete checks cover each duty. Keep the current
-export engines, selectable PDF text and interactive UI contract. Font
-redistribution and a change of default exporter require separate decisions.
+export engines, selectable PDF text and interactive UI contract.
+
+**16.3b.1 acceptance.** Bundle the regular and semibold IBM Plex Sans,
+Sans Condensed, Serif and Mono files and their licence for offline use.
+Prefer Plex Sans for shared graphs. Resolve the seven common Mac and
+Windows choices from installed fonts and retain system, Helvetica, Times
+and Menlo. Check resolved faces and missing-font behaviour. Use one local
+font map for layout and native export. Keep system fonts private to the host.
+
+Give graph nodes and view overrides an explicit word wrapping policy.
+Rexx chooses breaks using shaped widths before routing. Keep wording,
+IDs, fixed sizes and pins. Grow an automatic height when needed. Measure
+each line and the complete block. Test single-line overflow, a balanced
+fit, an unbreakable word, a short box, saved evidence, replay and invalid
+input. Check the actual exports and equivalent development and standalone
+results. Viewer-specific substitution, font embedding in SVG, outlined
+text, other notation families and final pixel inspection are separate work.
 
 For 16.3c, compare the resolved family, face and advances used by layout
 and publication. Exercise substitution, a missing glyph and a different
 font environment. Keep fit in logical points independent of rasterisation.
-Record any uncertainty about a viewer's font choice. A portable font set
-would need pinned versions, redistribution and embedding rights, a fallback
-policy and a package size review before adoption.
+Record any uncertainty about a viewer's font choice. Preserve the font
+licence, pinned versions and fallback policy when updating the package.
 
 **Proposed publication check for 16.3c and AC75.** Keep the useful feedback
 loop from the reference reader. First fit labels and route in world points.
@@ -1682,12 +1697,37 @@ same registry and document methods.
 - `document.set_theme(canvas,frame_fill,frame_stroke,connector,text)` applies
   diagram paint on the next render. Captured positions and published snapshots
   remain valid. The ordinary document starts with its original appearance.
-- `document.set_typeface(family)` chooses Helvetica, Times or Menlo with
-  a generic SVG fallback. Pass `system` to restore default text. Other
-  family names produce a provider diagnostic. Theme changes preserve the
-  typeface. The drawing geometry records an explicit family. Changing the
-  font preserves fixed dimensions. A new layout of a shared graph sizes
-  omitted widths using the selected font before positioning and routing.
+- `document.set_typeface(family)` selects an available family from
+  `document.fonts()`. Pass `system` to restore the provider's system stack.
+  Theme changes preserve the family. A fresh layout sizes omitted graph
+  widths using the selected font and preserves explicit dimensions.
+
+### Choose fonts and wrap graph labels (STEP16.3b.1)
+
+Run `crexx-diagram fonts` for the default and the list of families. Each
+entry reports its name, source (bundle or host), resolved family and
+availability. The application defaults to IBM Plex Sans for shared graphs.
+The [private font set](fonts/README.md) also includes IBM Plex Sans Condensed,
+Serif and Mono. Use `--font 'Times New Roman'` to request an installed face.
+An unavailable or unknown family produces an error. Individual characters
+can still need fallback. Check `label_run.faces` on the actual node.
+
+In [Referral](examples/referral/wrapping.diagram), `width=124 wrap=balanced`
+holds the width and lets the height grow. See the [authoring guide](examples/authoring.md#wrap-a-graph-label)
+for the three policies. In a library client, style the document first.
+`diagram_drawing..wrap_label(document,label,width,policy)` uses
+`document.label_width(text)` for the shaped run and returns the label with
+selected spaces replaced by line feeds. An empty result on a nonempty
+label signals an invalid policy or too many lines. Measure the block with
+`document.label_height(lines)` and use `diagram_drawing..automatic_height`
+if the height is free. Add the node with its original wording and apply
+`document.set_label_lines(id,lines)` before layout. The provider checks
+that replacing line feeds with spaces recovers the original label.
+
+Wrapped nodes keep `label`, `wrapped_label` and the measured lines in
+`label_run.lines`. Review `label_fit.wrapped` and the overflow findings in
+`preflight` before drawing. SVG and Canvas retain the chosen lines, but
+the viewer can substitute fonts. Check the target export at delivery size.
 
 ### Inspect a retained drawing (STEP16.3a)
 
@@ -1822,9 +1862,11 @@ Set `CREXX_TOOLS` to their `bin` directory, `AVOID_COLA` to the pinned Adaptagra
 `cola` include root, and `AVOID_LIBRARY`/`VPSC_LIBRARY` to prepared archives.
 Install the development files for Graphviz and PangoCairo. Both `libgvc`
 and `pangocairo` (1.44 or newer) must be discoverable through pkg-config.
-Install the fonts you intend to measure on the layout host. The component uses
-15.0.0 on macOS ARM64 and has also been built with Ubuntu 26.04's 14.1.2
-packages on Linux ARM64. Supply the graph layout plugins at runtime.
+Both app launchers configure the bundled fonts. Direct library clients
+can use the [installed font map](fonts/README.md) before initialising Pango.
+Install any additional host fonts you intend to measure. The component
+has been built with Graphviz 15.0.0 on macOS ARM64 and Ubuntu 26.04's
+14.1.2 packages on Linux ARM64. Supply the graph layout plugins at runtime.
 
 ```sh
 cmake -S packages/rexx-diagram -B packages/rexx-diagram/cmake-build-debug \

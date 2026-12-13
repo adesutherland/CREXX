@@ -14,12 +14,58 @@ TextStyle caption_style(const Theme &theme) {
 }
 TextStyle label_style(const Theme &theme) {
     auto style = caption_style(theme);
-    if (!theme.canvas.empty()) { style.size = 13; style.weight = 500; }
+    if (!theme.canvas.empty()) {
+        style.size = 13;
+        style.weight = style.family.rfind("IBM Plex ", 0) == 0 ? 600 : 500;
+    }
     return style;
 }
 double TextMetrics::centred_width() const {
     const double centre = logical.x + logical.width / 2;
     return std::max({logical.width, 2 * (centre - ink.x), 2 * (ink.x + ink.width - centre)});
+}
+double TextMetrics::centred_height() const {
+    const double centre = logical.y + logical.height / 2;
+    return std::max({logical.height, 2 * (centre - ink.y), 2 * (ink.y + ink.height - centre)});
+}
+LabelBlock measure_block(const TextStyle &style, const std::string &text) {
+    if (text.find('\n') == std::string::npos) return {measure_text(style, text), {}};
+    LabelBlock result{};
+    auto &m = result.metrics;
+    constexpr double leading = 2;
+    std::size_t start = 0;
+    for (;;) {
+        const auto end = text.find('\n', start);
+        const auto line = text.substr(start, end - start);
+        if (line.empty() || result.lines.size() == 128)
+            throw Error({-1, "measure_block", "", "expected 1..128 non-empty lines"});
+        auto run = measure_text(style, line);
+        if (!result.lines.empty()) m.logical.height += leading;
+        m.logical.width = std::max(m.logical.width, run.logical.width);
+        const auto y = m.logical.height + run.logical.height / 2;
+        m.logical.height += run.logical.height;
+        m.missing += run.missing;
+        for (const auto &face : run.faces)
+            if (std::find(m.faces.begin(), m.faces.end(), face) == m.faces.end()) m.faces.push_back(face);
+        result.lines.push_back({line, y, std::move(run)});
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    const auto &first = result.lines.front().metrics;
+    m.baseline = first.baseline - first.logical.y;
+    double left = m.logical.width, top = m.logical.height, right = 0, bottom = 0;
+    for (auto &line : result.lines) {
+        const auto &r = line.metrics;
+        const double x = (m.logical.width - r.logical.width) / 2 + r.ink.x - r.logical.x;
+        const double y = line.offset_y - r.logical.height / 2 + r.ink.y - r.logical.y;
+        left = std::min(left, x);
+        right = std::max(right, x + r.ink.width);
+        top = std::min(top, y);
+        bottom = std::max(bottom, y + r.ink.height);
+        line.offset_y -= m.logical.height / 2;
+    }
+    m.ink = {left, top, right - left, bottom - top};
+    return result;
 }
 TextMetrics measure_text(const TextStyle &style, const std::string &text) {
     // The default map is borrowed and thread-local. No Pango object escapes this call.

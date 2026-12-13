@@ -58,5 +58,25 @@ main: procedure = .int
   call require stale.text_fit("tiny").status() == "unmeasured", "stale text evidence"
   call require diagram_drawing..automatic_width(144.5) = 169, "round up a fractional reservation"
   call require diagram_drawing..automatic_width(144.0) = 168, "exact reservation"
+
+  doc = .diagram..document()
+  label = "Clinic team"
+  lines = "Clinic" || "0a"x || "team"
+  call require diagram_drawing..wrap_label(doc, label, 15.0, "word") == lines, "preserve entire words"
+  call require doc.label_height(lines) > doc.label_height(label), "measured line block"
+  call require doc.add_node("clinic", label, 180.0, 64.0) = 0, "wrapped node"
+  call require doc.set_label_lines("clinic", lines) = 0, "accept exact breaks"
+  result = doc.layout_view("dot", 17)
+  call require result.status() = 0, "wrapped layout"
+  call require doc.set_label_lines("clinic", "Clinic" || "0a"x || "visit") \= 0, "reject changed text"
+  call require doc.last_result().geometry() == result.geometry(), "rejected breaks preserve snapshot"
+  call require doc.add_node_text("clinic","custom","Overlaid",0.5,0.5,"middle","normal") \= 0, "reject mixed ownership"
+  call doc.close()
+  scene = diagram_drawing..from_result(result)
+  call require scene.text_fit("clinic").status() == "pass", "closed block fits"
+  call require pos(">Clinic</text>", result.svg()) > 0 & pos(">team</text>", result.svg()) > 0, "paint saved lines"
+  saved = changestr('"text":"team"', result.geometry(), '"text":"visit"')
+  stale = .diagram_drawing..drawing(.rxjson..jsondocument(saved))
+  call require stale.text_fit("clinic").status() == "unmeasured", "stale line evidence"
   say "RXDIAGRAM_RETAINED_DRAWING_OK"
   return 0

@@ -146,7 +146,7 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
         throw std::runtime_error("cannot publish complete diagram array text");
 }
 
-enum class Operation { create, label_width, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head,
+enum class Operation { create, fonts, label_width, label_height, set_label_lines, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head,
                        set_edge_label, set_edge_style, set_edge_clearance, add_span,
                        add_loop_span, set_span_style, set_span_caption_offset, set_span_stroke_width,
                        add_anchored_box, layout, layout_view, last_result, doc_diagnostic, close,
@@ -166,6 +166,7 @@ void apply_edit(diagram::Document &doc, const char *name, Operation operation, r
     const auto id = [&](std::size_t index) { return input(args[index], name, 256); };
     switch (operation) {
     case Operation::add_node: doc.add_node(id(1), input(args[2], name, 4096), GETFLOAT(args[3]), GETFLOAT(args[4])); break;
+    case Operation::set_label_lines: doc.set_label_lines(id(1), input(args[2], name, 4096)); break;
     case Operation::add_node_text:
         if (doc.closed) throw diagram::Error({-2, name, "", "document is closed"});
         doc.add_node_text(id(1), {id(2), input(args[3], name, 4096), input(args[6], name, 6),
@@ -304,6 +305,7 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             break;
         }
         case Operation::add_node:
+        case Operation::set_label_lines:
         case Operation::add_node_text:
         case Operation::add_node_mark:
         case Operation::set_node_drawing:
@@ -374,7 +376,7 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             const bool spacing = operation == Operation::set_connector_spacing;
             diagram::Diagnostic diagnostic{0, method, "", ""};
             try {
-                const auto value = document.closed ? std::string{} : input(args[1], method, operation == Operation::set_typeface ? 9 : (spacing ? 8 : 7));
+                const auto value = document.closed ? std::string{} : input(args[1], method, operation == Operation::set_typeface ? 64 : (spacing ? 8 : 7));
                 integer(result, 0); // Publish before changing the document preference.
                 if (operation == Operation::set_typeface) document.set_typeface(value);
                 else if (spacing) document.set_connector_spacing(value);
@@ -584,6 +586,12 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             break;
         }
         case Operation::status: integer(result, resource(args[0], Kind::result).result->diagnostic.code); break;
+        case Operation::fonts: text(result, resource(args[0], Kind::document).document->fonts()); break;
+        case Operation::label_height: {
+            const auto height = resource(args[0], Kind::document).document->label_height(input(args[1], method, 4096));
+            SETFLOAT(result, height);
+            break;
+        }
         case Operation::label_width: {
             const auto width = resource(args[0], Kind::document).document->label_width(input(args[1], method, 4096));
             SETFLOAT(result, width);
@@ -623,6 +631,9 @@ DIAGRAM_FACTORY(make_positions, create_positions)
     METHODPROCEDURE(name) { (void)_numargs; dispatch(Operation::op, _arg, _return, _signal, #op); }
 DIAGRAM_METHOD(add_node, add_node)
 DIAGRAM_METHOD(label_width, label_width)
+DIAGRAM_METHOD(label_height, label_height)
+DIAGRAM_METHOD(set_label_lines, set_label_lines)
+DIAGRAM_METHOD(fonts, fonts)
 DIAGRAM_METHOD(set_node_drawing, set_node_drawing)
 DIAGRAM_METHOD(add_node_text, add_node_text)
 DIAGRAM_METHOD(add_node_mark, add_node_mark)
@@ -776,6 +787,9 @@ ADDMETHODPROC(positioner_capabilities, "diagram.preferred_positioner", "capabili
 ADDMETHODPROC(native_position, "diagram.preferred_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
 ADDMETHODPROC(add_node, "diagram.document", "add_node", ".int", "id=.string,label=.string,width=.float,height=.float");
 ADDMETHODPROC(label_width, "diagram.document", "label_width", ".float", "text=.string");
+ADDMETHODPROC(label_height, "diagram.document", "label_height", ".float", "lines=.string");
+ADDMETHODPROC(set_label_lines, "diagram.document", "set_label_lines", ".int", "id=.string,lines=.string");
+ADDMETHODPROC(fonts, "diagram.document", "fonts", ".string", "");
 ADDMETHODPROC(add_node_text, "diagram.document", "add_node_text", ".int",
     "node=.string,id=.string,text=.string,x=.float,y=.float,align=.string,style=.string");
 ADDMETHODPROC(add_node_mark, "diagram.document", "add_node_mark", ".int",

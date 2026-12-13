@@ -10,7 +10,7 @@ Usage
   crexx-diagram --version | capabilities [--json] | discover | doctor
   crexx-diagram init NEW_DIRECTORY [--example Referral|Booking|Graph-proofs|Shop|Palette|Clinic]
   crexx-diagram skills install --host codex|antigravity
-  crexx-diagram config explain
+  crexx-diagram config explain | fonts
   crexx-diagram check SOURCE [--view ID]
   crexx-diagram preflight GRAPH [--width PIXELS] [--theme NAME] [--font NAME] [--connectors STYLE]
   crexx-diagram draw SOURCE NEW_DIRECTORY [--placed] [--view ID] [--theme NAME] [--font NAME] [--connectors STYLE]
@@ -97,7 +97,8 @@ else
     program="$bundle/libexec/crexx-diagram-forged"
     export GVBINDIR="$bundle/lib/graphviz"
 fi
-if [ "$(uname -s)" = Darwin ]; then export FONTCONFIG_FILE="$assets/fonts.conf"; fi
+# The same private font directories must reach the provider and rsvg-convert.
+export FONTCONFIG_FILE="$assets/fonts.conf" PANGOCAIRO_BACKEND=fontconfig
 
 # RXForge's current AOT path fails on the pie renderer. Only an explicit
 # pre-render request from the Level L dispatch can select interpreter mode.
@@ -210,12 +211,12 @@ settings() {
 
 preference() {
     if [ -n "$preferences" ]; then
-        read -r theme font style pixels <<EOF
+        IFS='|' read -r theme font style pixels <<EOF
 $preferences
 EOF
         case "$1" in
             theme) echo "$theme" ;;
-            font) echo "$font" ;;
+            font) if [ "$font" = default ]; then echo "$2"; else echo "$font"; fi ;;
             connectorStyle) echo "$style" ;;
             publicationWidthPx) echo "$pixels" ;;
             *) fail "unknown setting $1" ;;
@@ -252,10 +253,20 @@ case "$command" in
         [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --json ]; } || usage_error
         cat "$assets/capabilities.json"
         ;;
+    fonts)
+        [ "$#" -eq 0 ] || usage_error
+        exec "$program" fonts
+        ;;
     doctor)
         [ "$#" -eq 0 ] || usage_error
         [ -x "$program" ] && [ -x "$renderer" ] || fail "missing runtime or renderer in $bundle/libexec"
-        for resource in capabilities.json fonts.conf labels.md strategy-suite.md workflow.md settings.md compare.md; do
+        for face in Sans SansCondensed Serif Mono; do
+            for weight in Regular SemiBold; do
+                file="$assets/fonts/IBMPlex$face-$weight.ttf"
+                [ -s "$file" ] || fail "missing font $file"
+            done
+        done
+        for resource in capabilities.json fonts.conf fonts/LICENSE.txt labels.md strategy-suite.md workflow.md settings.md compare.md; do
             [ -s "$assets/$resource" ] || fail "missing $resource in $assets"
         done
         if [ -n "${GVBINDIR-}" ]; then
@@ -292,7 +303,7 @@ case "$command" in
         source=$(absolute_path "$1")
         shift
         settings "$@"
-        exec "$program" preflight "$source" "$(preference theme original)" "$(preference font system)" \
+        exec "$program" preflight "$source" "$(preference theme original)" "$(preference font default)" \
             "$(preference connectorStyle square)" "$(preference publicationWidthPx 640)"
         ;;
     assess|scan)
@@ -360,7 +371,7 @@ case "$command" in
         stage_next_to "$output"
         width=$(preference publicationWidthPx 640)
         "$program" improve "$source" "$stage" "$program" "$width" "${limit:-4}" \
-            "$(preference theme original)" "$(preference font system)" "$(preference connectorStyle square)" "$clearance" >&2
+            "$(preference theme original)" "$(preference font 'IBM Plex Sans')" "$(preference connectorStyle square)" "$clearance" >&2
         if [ -x "$renderer" ]; then
             for name in baseline selected; do
                 "$program" export-prepare "$stage/$name" "$stage/diagram.svg" png "$width" "$assets/canvas.html" "$(uname -s)" >&2
@@ -548,14 +559,14 @@ case "$command" in
         stage_next_to "$output"
         if [ "$command" = compare ]; then
             run_drawing compare "$source" "$other" "$stage/diagram" "$(preference theme original)" \
-                "$(preference font system)" "$(preference connectorStyle square)" "$title" "$note"
+                "$(preference font 'IBM Plex Sans')" "$(preference connectorStyle square)" "$title" "$note"
         else
             action=draw
             if [ "$placed" -eq 1 ]; then
                 source=$(view_path "$source")
                 action=draw-placed
             fi
-            run_drawing "$action" "$source" "$stage/diagram" "$(preference theme original)" "$(preference font system)" "$(preference connectorStyle square)" "$view"
+            run_drawing "$action" "$source" "$stage/diagram" "$(preference theme original)" "$(preference font 'IBM Plex Sans')" "$(preference connectorStyle square)" "$view"
         fi
         for item in diagram.svg diagram.json diagram.projection.json; do
             [ -s "$stage/$item" ] || fail "drawing did not produce $item"
@@ -695,7 +706,6 @@ case "$command" in
         case "$format" in
             png) "$renderer" --format=png --output="$target" < "$prepared" ;;
             pdf)
-                if [ "$host" = Darwin ]; then PANGOCAIRO_BACKEND=fontconfig; export PANGOCAIRO_BACKEND; fi
                 "$renderer" --format=pdf --output="$target" < "$prepared"
                 [ "$(dd if="$target" bs=5 count=1 2>/dev/null)" = %PDF- ] || fail "the PDF renderer produced an invalid file"
                 ;;

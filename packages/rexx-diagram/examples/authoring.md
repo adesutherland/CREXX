@@ -72,6 +72,27 @@ shop=examples/astronomy-shop/shared
 "$tool" placed-replay detail/diagram.placed detail-replayed
 ```
 
+### Wrap a graph label
+
+Keep a node narrow with `component booking label="Clinical intake team" width=124 wrap=balanced`.
+Use `show receive width=112 wrap=word` to change a node in one graph view.
+The model keeps the original label.
+
+| Policy | How the tool chooses lines |
+|---|---|
+| `wrap=none` (default) | Keep one line. Omit width to size the box to the label. |
+| `wrap=word` | Put as many words as fit on each line. |
+| `wrap=balanced` | Start with word wrapping, then move words down when that shortens the wider of two adjacent lines. |
+
+The last two policies need a width in points. Allow 12 points on either
+side. Only a single ordinary space between words can become a break.
+Repeated spaces and non-breaking spaces stay together. The limit is 128
+lines. Leave height automatic to accommodate the measured lines with two
+points between them. A fixed height stays fixed. Check `preflight` for
+`node-label-overflow` if a word is too wide or a block is too tall.
+
+### Set connector clearance
+
 In a shared graph view, `show emit clearance=22.5` requests more routing space
 around unrelated boxes for the `emit` relationship. A `summary` can set the
 same field. Use decimal logical points from 8 to 512 inclusive. The normal

@@ -193,6 +193,10 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         RUNTIME DESTINATION bin/providers COMPONENT rexx-diagram)
     install(FILES ${_diagram_grammar_images} ${_diagram_module_images} DESTINATION bin COMPONENT rexx-diagram)
     install(FILES ${_diagram_specs} DESTINATION share/crexx/diagram/grammar COMPONENT rexx-diagram)
+    install(FILES cmake/diagram-alpha-fonts.conf DESTINATION share/crexx/diagram
+        RENAME fonts.conf COMPONENT rexx-diagram)
+    install(DIRECTORY fonts/plex/ DESTINATION share/crexx/diagram/fonts COMPONENT rexx-diagram
+        FILES_MATCHING PATTERN "*.ttf" PATTERN "LICENSE.txt")
     install(FILES examples/rexx/service_authoring.crexx examples/rexx/service_shapes.crexx examples/rexx/diagram_check.crexx
         examples/service.diagram examples/authoring.md examples/business.md examples/run_installed_service.cmake
         DESTINATION share/crexx/diagram/examples COMPONENT rexx-diagram)

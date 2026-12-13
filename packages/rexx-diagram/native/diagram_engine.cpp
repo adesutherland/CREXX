@@ -1784,22 +1784,22 @@ struct Drawing {
     std::vector<MarkPaths> marks;
     std::optional<Comparison> comparison;
     TextStyle style;
-    struct Label { Point centre; TextMetrics metrics; };
+    struct Label { Point centre; LabelBlock block; };
     std::vector<std::optional<Label>> labels;
 };
 
 namespace {
-void write_label(std::ostream &geometry, const Drawing::Label &label, const std::string &text) {
-    const auto &m = label.metrics;
+void write_run(std::ostream &geometry, Point centre, const TextMetrics &m, const std::string &text,
+               const std::vector<LabelLine> *lines = nullptr) {
     // Keep bearings relative to the layout origin. Both centres refer to the
     // logical rectangle, including for scripts with a non-zero origin.
-    const double x = label.centre.x - m.logical.x - m.logical.width / 2;
-    const double y = label.centre.y - m.logical.y - m.logical.height / 2;
+    const double x = centre.x - m.logical.x - m.logical.width / 2;
+    const double y = centre.y - m.logical.y - m.logical.height / 2;
     auto rect = [&](TextRect r) {
         geometry << '[' << x + r.x << ',' << y + r.y << ',' << r.width << ',' << r.height << ']';
     };
-    geometry << ",\"label_run\":{\"text\":" << json(text)
-             << ",\"centre\":[" << label.centre.x << ',' << label.centre.y << "],\"logical\":";
+    geometry << "{\"text\":" << json(text)
+             << ",\"centre\":[" << centre.x << ',' << centre.y << "],\"logical\":";
     rect(m.logical);
     geometry << ",\"ink\":";
     rect(m.ink);
@@ -1807,6 +1807,13 @@ void write_label(std::ostream &geometry, const Drawing::Label &label, const std:
     for (std::size_t i = 0; i < m.faces.size(); ++i) {
         if (i) geometry << ',';
         geometry << json(m.faces[i]);
+    }
+    if (lines && !lines->empty()) {
+        geometry << "],\"lines\":[";
+        for (const auto &line : *lines) {
+            if (&line != &lines->front()) geometry << ',';
+            write_run(geometry, {centre.x, centre.y + line.offset_y}, line.metrics, line.text);
+        }
     }
     geometry << "]}";
 }
@@ -1824,7 +1831,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         const auto &node = snapshot.nodes[i];
         if (node.texts.empty())
             drawing->labels[i] = Drawing::Label{{node.position.x + node.width / 2, node.position.y + node.height / 2},
-                                                measure_text(drawing->style, node.label)};
+                measure_block(drawing->style, node.wrapped_label.empty() ? node.label : node.wrapped_label)};
     }
     double left = std::numeric_limits<double>::infinity(), top = left;
     double right = -left, bottom = -left;
@@ -2032,7 +2039,12 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         if (node.drawing) serialize_node_drawing(geometry, *node.drawing);
         if (!node.marks.empty()) write_node_marks(geometry, node, drawing->marks[i]);
         if (!node.texts.empty()) write_node_texts(geometry, node);
-        if (drawing->labels[i] && !node.label.empty()) write_label(geometry, *drawing->labels[i], node.label);
+        if (drawing->labels[i] && !node.label.empty()) {
+            const auto &label = *drawing->labels[i];
+            if (!node.wrapped_label.empty()) geometry << ",\"wrapped_label\":" << json(node.wrapped_label);
+            geometry << ",\"label_run\":";
+            write_run(geometry, label.centre, label.block.metrics, node.label, &label.block.lines);
+        }
         geometry << '}';
     }
     geometry << "],\"drawing\":{\"version\":1,\"engine\":\"Pango\",\"engine_version\":" << json(text_engine_version())
@@ -2238,11 +2250,16 @@ std::string Snapshot::svg() const {
         if (drawing->labels[i]) {
             const auto point = drawing->labels[i]->centre;
             const auto &font = drawing->style;
-            svg << "<text x=\"" << point.x << "\" y=\"" << point.y
-                << "\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-family=\"" << font.family
-                << "\" font-size=\"" << font.size << '"';
-            if (font.weight != 400) svg << " font-weight=\"" << font.weight << '"';
-            svg << " fill=\"" << theme.text << "\">" << xml(node.label) << "</text>";
+            const auto emit = [&](const std::string &text, double y) {
+                svg << "<text x=\"" << point.x << "\" y=\"" << y
+                    << "\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-family=\"" << font.family
+                    << "\" font-size=\"" << font.size << '"';
+                if (font.weight != 400) svg << " font-weight=\"" << font.weight << '"';
+                svg << " fill=\"" << theme.text << "\">" << xml(text) << "</text>";
+            };
+            const auto &lines = drawing->labels[i]->block.lines;
+            if (lines.empty()) emit(node.label, point.y);
+            for (const auto &line : lines) emit(line.text, point.y + line.offset_y);
         } else {
             draw_node_texts(svg, node, i, theme);
         }
@@ -2390,10 +2407,25 @@ void Document::add_node(std::string id, std::string label, double width, double 
     nodes.push_back({std::move(id), std::move(label), width, height, {}, false, {}, {}});
     has_positions = false;
 }
+void Document::set_label_lines(const std::string &id, std::string lines) {
+    constexpr auto op = "set_label_lines";
+    require_open(*this, op);
+    auto &node = nodes[find_node(nodes, id, op)];
+    auto original = lines;
+    std::replace(original.begin(), original.end(), '\n', ' ');
+    if (!node.texts.empty() || original != node.label || lines.empty() ||
+        lines.front() == '\n' || lines.back() == '\n' || lines.find("\n\n") != std::string::npos ||
+        std::count(lines.begin(), lines.end(), '\n') >= 128)
+        fail(-1, op, id, "replace spaces in the original label with at most 127 line breaks");
+    advance_revision(*this);
+    node.wrapped_label = lines == original ? std::string{} : std::move(lines);
+}
 void Document::add_node_text(const std::string &owner, NodeText run) {
     constexpr auto op = "add_node_text";
     require_open(*this, op);
-    auto &texts = nodes[find_node(nodes, owner, op)].texts;
+    auto &node = nodes[find_node(nodes, owner, op)];
+    if (!node.wrapped_label.empty()) fail(-1, op, owner, "wrapped labels cannot have custom text runs");
+    auto &texts = node.texts;
     if (run.id.empty() || !valid_text(run.id, 256, true) || object_index(texts, run.id))
         fail(-1, op, owner, "invalid or duplicate node text ID");
     if (run.text.empty() || !valid_text(run.text, 4096, true)) fail(-1, op, owner, "invalid single-line text");
@@ -3007,14 +3039,50 @@ double Document::label_width(const std::string &label) const {
     if (!valid_text(label, 4096, true)) fail(-1, "label_width", "", "invalid node label");
     return measure_text(label_style(theme_), label).centred_width();
 }
+double Document::label_height(const std::string &lines) const {
+    require_open(*this, "label_height");
+    if (!valid_text(lines, 4096, false)) fail(-1, "label_height", "", "invalid UTF-8 label");
+    return measure_block(label_style(theme_), lines).metrics.centred_height();
+}
+namespace {
+struct Typeface { const char *family, *fallback; bool bundled; };
+constexpr Typeface typefaces[] = {
+    {"IBM Plex Sans","sans-serif",true}, {"IBM Plex Sans Condensed","sans-serif",true},
+    {"IBM Plex Serif","serif",true}, {"IBM Plex Mono","monospace",true},
+    {"Arial","sans-serif",false}, {"Verdana","sans-serif",false}, {"Tahoma","sans-serif",false},
+    {"Trebuchet MS","sans-serif",false}, {"Georgia","serif",false},
+    {"Times New Roman","serif",false}, {"Courier New","monospace",false},
+    {"Helvetica","sans-serif",false}, {"Times","serif",false}, {"Menlo","monospace",false}
+};
+std::string resolve_face(const Typeface &face) {
+    auto probe = measure_text({face.family, 12, 400}, "Aa09");
+    return probe.faces.empty() ? std::string{} : probe.faces.front();
+}
+}
+std::string Document::fonts() const {
+    require_open(*this, "fonts");
+    std::ostringstream out;
+    out << R"({"default":"IBM Plex Sans","system":true,"families":[)";
+    for (const auto &face : typefaces) {
+        if (&face != typefaces) out << ',';
+        const auto resolved = resolve_face(face);
+        out << "{\"name\":" << json(face.family) << ",\"source\":\"" << (face.bundled ? "bundle" : "host")
+            << "\",\"resolved\":" << json(resolved) << ",\"available\":" << (resolved == face.family ? "true" : "false") << '}';
+    }
+    out << "]}";
+    return out.str();
+}
 void Document::set_typeface(std::string_view family) {
     require_open(*this, "set_typeface");
-    // Use only installed families with a portable generic fallback in exported SVG.
-    if (family == "Helvetica") theme_.typeface = "Helvetica,sans-serif";
-    else if (family == "Times") theme_.typeface = "Times,serif";
-    else if (family == "Menlo") theme_.typeface = "Menlo,monospace";
-    else if (family == "system") theme_.typeface.clear();
-    else fail(-1, "set_typeface", "", "use system, Helvetica, Times or Menlo");
+    if (family == "system") { theme_.typeface.clear(); return; }
+    for (const auto &face : typefaces) {
+        if (family != face.family) continue;
+        if (resolve_face(face) != family)
+            fail(-1, "set_typeface", std::string(family), "font unavailable, choose an available family with crexx-diagram fonts");
+        theme_.typeface = std::string(face.family) + "," + face.fallback;
+        return;
+    }
+    fail(-1, "set_typeface", "", "use system or a family listed by crexx-diagram fonts");
 }
 void Document::set_connector_spacing(std::string_view mode) {
     constexpr auto operation = "set_connector_spacing";

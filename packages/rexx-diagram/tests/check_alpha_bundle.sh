@@ -38,6 +38,8 @@ run_checks alpha_preflight alpha_assess alpha_data alpha_evidence alpha_placemen
 jobs+=("$!")
 run_checks graph_proofs alpha_edges alpha_compare alpha_exports &
 jobs+=("$!")
+run_checks alpha_fonts &
+jobs+=("$!")
 result=0
 for job in "${jobs[@]}"; do
     wait "$job" || result=1

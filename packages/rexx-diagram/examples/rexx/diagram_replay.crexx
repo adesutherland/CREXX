@@ -21,6 +21,8 @@ apply_record: procedure = .int
   select
     when command == "node" then
       return document.add_node(id, field(record, 3), number(record, 4), number(record, 5))
+    when command == "label-lines" then
+      return document.set_label_lines(id, field(record, 3))
     when command == "frame" then
       return document.add_container(id, field(record, 3), number(record, 4))
     when command == "frame-extent" then

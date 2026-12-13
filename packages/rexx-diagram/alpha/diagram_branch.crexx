@@ -102,8 +102,12 @@ geometry_records: procedure = .boolean
     if i = 2 then keys = "accent:s muted:s warning:s"
     if \append_record(records, translate(name, "-", "_"), data, slot, keys) then return 0
   end
-  if data.member(root, "typeface") > 0 then
-    if \append_record(records, "typeface", data, root, "typeface:s") then return 0
+  if data.member(root, "typeface") > 0 then do
+    family = field(data, root, "typeface")
+    comma = pos(",", family)
+    if comma > 1 then family = left(family, comma - 1)
+    records[records[0] + 1] = "typeface" encode(family)
+  end
   if \append_record(records, "style", data, root, "connector_style:s") then return 0
   if \append_record(records, "spacing", data, root, "connector_spacing:s") then return 0
 
@@ -188,6 +192,8 @@ geometry_records: procedure = .boolean
 node_records: procedure = .boolean
   arg data = .rxjson..jsondocument, item = .int, expose records = .string[]
   if \append_record(records, "node", data, item, "id:s label:s width:n height:n") then return 0
+  if data.member(item, "wrapped_label") > 0 then
+    if \append_record(records, "label-lines", data, item, "id:s wrapped_label:s") then return 0
   id = encode(field(data, item, "id"))
   drawing = data.member(item, "drawing")
   if drawing > 0 then do

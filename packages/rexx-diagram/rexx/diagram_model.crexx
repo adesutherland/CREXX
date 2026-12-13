@@ -407,7 +407,7 @@ shared_model: class
       if diagnostic.code() \== "" then call report_unique(diagnostic.json())
       if _inline[slot] = 0 then do i = 1 to row.field_count()
         field = row.field_name(i)
-        if listed(field, "x y width height weight frame style port from-port to-port pin-x pin-y") then
+        if listed(field, "x y width height wrap weight frame style port from-port to-port pin-x pin-y") then
           call issue("D10_VIEW_IN_MODEL", row, field, "model fields", ,
             "Set " || field || " on show " || _id[slot], "A shared model cannot own " || field)
       end
@@ -631,6 +631,9 @@ shared_model: class
             iterate
           end
           if keyword == "show" then do
+            if row.has("wrap") & (structure_for(slot) \== "node" | _kind \== "graph" | type_for(slot) == "container") then
+              call issue("D10_WRAP_CONTEXT", row, "wrap", "a graph node", ,
+                "Set wrap on a node with a width", "Only graph node labels support wrapping")
             if row.has("clearance") & (_kind \== "graph" | structure_for(slot) \== "relationship") then do
               call issue("D10_CLEARANCE_CONTEXT", row, "clearance", "a relationship shown in a graph view", ,
                 "Set clearance on a relationship show or summary in a graph view", ,
@@ -1530,7 +1533,7 @@ projected_label: procedure = .string
 
 presentation_fields: procedure = .string
   arg inline = .diagram_v2_syntax..source_declaration, selected = .diagram_v2_syntax..source_declaration, spans = .int
-  allowed = "label desc detail x y width height weight style shape role frame padding from-port to-port alternate-port from-side to-side clearance"
+  allowed = "label desc detail x y width height wrap weight style shape role frame padding from-port to-port alternate-port from-side to-side clearance"
   if \initialized(inline) then do
     if \initialized(selected) then return "{}"
     return row_fields(selected, allowed, spans)

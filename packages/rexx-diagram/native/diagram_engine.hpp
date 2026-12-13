@@ -81,6 +81,7 @@ struct Node {
     std::vector<Port> ports{{"west", PortSide::West, 0.5}, {"east", PortSide::East, 0.5}};
     std::vector<NodeText> texts{};
     std::vector<NodeMark> marks{};
+    std::string wrapped_label{};
     unsigned pin_mask() const noexcept { return pinned ? 3u : axis_pins; }
 };
 struct Container {
@@ -234,6 +235,8 @@ struct Document {
     Diagnostic diagnostic;
     std::shared_ptr<const Snapshot> last_result;
     void add_node(std::string id, std::string label, double width, double height);
+    /** Replace selected spaces with line breaks. The node label remains authoritative. */
+    void set_label_lines(const std::string &id, std::string lines);
     void set_node_drawing(const std::string &id, std::string shape, std::string_view outline,
         std::string_view detail, std::string fill, std::string stroke);
     void add_node_text(const std::string &owner, NodeText run);
@@ -285,6 +288,10 @@ struct Document {
     const Theme &theme() const noexcept { return theme_; }
     /** Centred label reservation in world points for the current graph style. */
     double label_width(const std::string &label) const;
+    /** Height of measured lines including leading and any overhangs, in points. */
+    double label_height(const std::string &lines) const;
+    /** Supported font names and host availability as JSON, without changing the theme. */
+    std::string fonts() const;
     ConnectorSpacing connector_spacing() const noexcept { return connector_spacing_; }
     std::shared_ptr<const LayoutInput> capture(Settings settings) const;
     void commit_edit(Document &candidate) noexcept;

@@ -53,8 +53,23 @@ control fits the fixed box. Automatic sizing reserves at least 12 points
 on either side and uses a 104-point minimum. Explicit sizes and pins stay
 in force. A wider box can move other objects during layout.
 
+To keep the original 124-point box, use the supplied `wrapping.diagram`.
+It adds `wrap=balanced` to the booking declaration. Run
+
+```sh
+../bin/crexx-diagram fonts
+../bin/crexx-diagram preflight wrapping.diagram --font Menlo --width 640
+../bin/crexx-diagram draw wrapping.diagram wrapped --font Menlo
+../bin/crexx-diagram export wrapped wrapped.png --width 640
+```
+
+Check `label_fit.wrapped` for “Clinical” above “intake team”. Try the
+same commands without the font override to compare IBM Plex Sans.
+The output width scales the diagram after layout. Changing it alone
+does not change the line breaks.
+
 Read `label_fit.unmeasured` and `custom_text_nodes` before drawing conclusions.
-Fit covers centred single-line node labels. A viewer can substitute a font.
+Fit covers centred node labels, including wrapped blocks. A viewer can substitute a font.
 Check the final export at the requested width. Standalone Service graphs
 use their own appearance and reject preflight style overrides.
 

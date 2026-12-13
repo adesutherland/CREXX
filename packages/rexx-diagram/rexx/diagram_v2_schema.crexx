@@ -91,12 +91,14 @@ source_fields: procedure = .string
       return ""
     end
     clearance = ""
+    wrapping = ""
+    if kind == "graph" then wrapping = "?wrap:none|word|balanced=none"
     if kind == "graph" then clearance = "?clearance:8..512=8"
     select
       when keyword == "view" then return "@id:id ?label:text ?purpose:text ?audience:text ?question:text ?focus:reference"
       when keyword == "show" then
         return "@id:reference ?label:text ?desc:text ?detail:text ?style:default|accent|muted|warning=default ?from-port:id ?to-port:id" ,
-          "?x:point ?y:point ?weight:positive=1 ?width:positive ?height:positive ?frame:id" clearance
+          "?x:point ?y:point ?weight:positive=1 ?width:positive ?height:positive ?frame:id" clearance wrapping
       when keyword == "omit" then return "@id:reference"
       when keyword == "expand" then return "@id:reference ?depth:depth=descendants"
       when keyword == "links" then return "?type:reference"
@@ -114,6 +116,7 @@ source_fields: procedure = .string
     end
     if structure == "node" then do
       fields = model_fields(structure) "?x:point ?y:point ?weight:positive=1 ?width:positive ?height:positive ?style:default|accent|muted|warning=default ?frame:id"
+      if wrapping \== "" & keyword \== "container" then fields = fields wrapping
       if keyword == "node" then return fields "?shape:id ?role:id"
       if keyword == "container" then return fields "?padding:nonnegative"
       return fields

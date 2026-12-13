@@ -1,5 +1,12 @@
 # Assets and public launcher for both execution paths.
 file(COPY_FILE "${FONTS}" "${assets}/fonts.conf")
+set(plex "${EXAMPLES}/../fonts/plex")
+foreach(family Sans SansCondensed Serif Mono)
+    foreach(weight Regular SemiBold)
+        file(COPY "${plex}/IBMPlex${family}-${weight}.ttf" DESTINATION "${assets}/fonts")
+    endforeach()
+endforeach()
+file(COPY "${plex}/LICENSE.txt" DESTINATION "${assets}/fonts")
 get_filename_component(alpha_sources "${CLI}" DIRECTORY)
 file(COPY "${EXAMPLES}/kind-review/" DESTINATION "${assets}/kind-review" FILES_MATCHING PATTERN "*.json")
 # Only the maintained gallery inputs and guide examples belong in the bundle.

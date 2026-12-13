@@ -39,7 +39,11 @@ is unavailable, describe the limit and show the closest native result.
 Check the source with `check FILE`. When `assessment.graphPreflight` is
 available, use `preflight FILE --width 640` on graphs with the intended
 font and width. Check `node-label-overflow` and `label_fit.unmeasured`.
-Preserve explicit constraints. Try automatic width in a copy if allowed.
+If the command offers `fonts`, check availability before selecting a host
+family. Preserve explicit constraints. Try automatic width in a copy if
+allowed. For a fixed graph width, check `syntax graph --version 2` for
+`wrap=balanced` or `wrap=word`. Inspect `label_fit.wrapped` and the final
+image for orphan words, a clipped last line or shifts from a taller box.
 Run `draw FILE NEW_DIRECTORY` with the same style choices.
 For an editable shared graph add `--placed` to capture the original view,
 imported model text and geometry. Keep that snapshot private unless the

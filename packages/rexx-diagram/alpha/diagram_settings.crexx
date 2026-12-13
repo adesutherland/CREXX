@@ -4,6 +4,7 @@
 options levelb
 namespace diagram_settings expose explain paint
 import rxjson
+import diagram
 import rxfnsb
 
 /** @param args command, personal settings, project settings, optional flag/value pairs.
@@ -21,6 +22,7 @@ explain: procedure = .int
     values[i] = word("original system square 640 en-GB", i)
     origins[i] = "built-in"
   end
+  values[2] = "IBM Plex Sans"
   do layer = 2 to 3
     path = args[layer]
     if path == "-" then iterate
@@ -66,7 +68,8 @@ explain: procedure = .int
   /* Only closed vocabulary and the validated width cross this interface.
    * Narrative preferences are data for config explain, never launcher input. */
   if args[1] == "config-fields" then do
-    say values[1] values[2] values[3] values[4]
+    if origins[2] == "built-in" then values[2] = "default"
+    say values[1] || "|" || values[2] || "|" || values[3] || "|" || values[4]
     return 0
   end
   result = '{"version":1'
@@ -92,7 +95,13 @@ validate: procedure = .int
   choices = ""
   select key
     when "theme" then choices = "original daylight midnight lagoon"
-    when "font" then choices = "system Helvetica Times Menlo"
+    when "font" then do
+      probe = .diagram..document()
+      status = probe.set_typeface(value)
+      call probe.close()
+      if status \= 0 then return problem(source, "unknown or unavailable font. Run crexx-diagram fonts for available names")
+      return 0
+    end
     when "connectorStyle" then choices = "square rounded flowing"
     when "publicationWidthPx" then do
       if length(value) > 5 | value == "" | left(value, 1) == "0" | verify(value, "0123456789") > 0 then

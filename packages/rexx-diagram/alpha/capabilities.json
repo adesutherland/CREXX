@@ -3,7 +3,7 @@
   "version": "0.15.1",
   "edition": "Apple Silicon alpha",
   "platform": {"arch":"arm64","minMacOS":"26.0","pythonRequired":false},
-  "commands": ["doctor","capabilities","discover","init","skills","config","guide","brief","gallery","improve","model","query","convert","proof","proof-compare","view-evidence","check","preflight","draw","compare","inspect","assess","scorecard","scan","place-edit","view-edit","placed-replay","branch","replay","export","miro-export","miro-propose","miro-file"],
+  "commands": ["doctor","fonts","capabilities","discover","init","skills","config","guide","brief","gallery","improve","model","query","convert","proof","proof-compare","view-evidence","check","preflight","draw","compare","inspect","assess","scorecard","scan","place-edit","view-edit","placed-replay","branch","replay","export","miro-export","miro-propose","miro-file"],
   "comparison": {"kind":"graph","panels":["before","after"],"sharedPositions":true},
   "assessment": {"compact":true,"parallelBoxClearance":true,"aesthetics":true,"graphPreflight":true,"labelFit":"centred-node-labels"},
   "edgeClearance": {"field":"clearance","unit":"pt","min":8,"max":512,"default":8},
@@ -15,6 +15,6 @@
   "proofs": ["impact","reachability","dominance","coverage","strategy"],
   "drawing": ["diagram.svg","diagram.json","diagram.projection.json"],
   "export": ["png","pdf","canvas"],
-  "styles": {"views":["graph","screen-flow","requirement-trace","entity-relationship","data-lineage"],"theme":["original","daylight","lagoon","midnight"],"font":["system","Helvetica","Times","Menlo"],"connectorStyle":["square","rounded","flowing"]},
+  "styles": {"views":["graph","screen-flow","requirement-trace","entity-relationship","data-lineage"],"theme":["original","daylight","lagoon","midnight"],"font":["system","IBM Plex Sans","IBM Plex Sans Condensed","IBM Plex Serif","IBM Plex Mono","Arial","Verdana","Tahoma","Trebuchet MS","Georgia","Times New Roman","Courier New","Helvetica","Times","Menlo"],"defaultFont":"IBM Plex Sans","graphLabelWrap":["none","word","balanced"],"connectorStyle":["square","rounded","flowing"]},
   "starters": ["Referral","Booking","Graph-proofs","Shop","Palette","Clinic"]
 }

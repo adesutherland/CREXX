@@ -29,6 +29,12 @@ import rxjson
 
 main: procedure = .int
   arg args = .string[]
+  if args[0] = 1 & args[1] == "fonts" then do
+    probe = .diagram..document()
+    say probe.fonts()
+    call probe.close()
+    return 0
+  end
   if args[0] < 2 then return 2
   select
     when args[1] == "proof" then return diagram_proofs..run(args)
@@ -170,12 +176,13 @@ save: procedure = .int
   return failure(path, "could not write drawing output")
 
 shared_graph: procedure = .int
-  arg source = .string, output_stem = .string, theme = "original", font = "system", connectors = "square", view = "", ,
+  arg source = .string, output_stem = .string, theme = "original", font = "default", connectors = "square", view = "", ,
     placed = 0, preflight_width = 0
   if \placed then do
     palette_status = diagram_palette..render(source, output_stem, view, preflight_width, theme, font, connectors)
     if palette_status >= 0 then return palette_status
   end
+  if font == "default" then font = "IBM Plex Sans"
   if view \== "" then return failure(source, "--view requires a named ArchiMate view")
   other_views = .string[]
   model = .diagram_model..shared_model()
@@ -561,10 +568,21 @@ add_node: procedure = .int
   label = member_value(data, item, "label")
   fields = data.member(item, "fields")
   width = member_value(data, fields, "width")
+  height = member_value(data, fields, "height")
+  policy = member_value(data, fields, "wrap", "none")
+  if policy \== "none" & width == "" then return failure(source, id || " needs width=POINTS when wrap=" || policy)
   if width == "" then width = diagram_drawing..automatic_width(document.label_width(label)) as .string
-  if document.add_node(id, label, width as .float, ,
-      member_value(data, fields, "height", "44") as .float) \= 0 then
+  lines = diagram_drawing..wrap_label(document, label, width as .float, policy)
+  if label \== "" & lines == "" then return failure(source, id || " exceeds the 128-line limit. Increase width or shorten the label")
+  if height == "" then do
+    height = "44"
+    if lines \== label then height = diagram_drawing..automatic_height(document.label_height(lines)) as .string
+  end
+  if document.add_node(id, label, width as .float, height as .float) \= 0 then
     return provider_failure(source, document.diagnostic())
+  if lines \== label then do
+    if document.set_label_lines(id, lines) \= 0 then return provider_failure(source, document.diagnostic())
+  end
   owner = member_value(data, fields, "frame")
   if owner \== "" then do
     if document.set_parent(id, owner) \= 0 then return provider_failure(source, document.diagnostic())

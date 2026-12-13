@@ -17,7 +17,20 @@ struct TextMetrics {
     std::vector<std::string> faces;
     // Centring on the advance must leave room for both overhangs.
     double centred_width() const;
+    double centred_height() const;
 };
+struct LabelLine {
+    std::string text;
+    double offset_y;
+    TextMetrics metrics;
+};
+struct LabelBlock {
+    TextMetrics metrics;
+    std::vector<LabelLine> lines;
+};
+// The caller supplies the breaks. Keep logical line centres and bearings
+// together so that the SVG encoder never has to perform layout.
+LabelBlock measure_block(const TextStyle &style, const std::string &text);
 TextStyle label_style(const Theme &theme);
 TextStyle caption_style(const Theme &theme);
 TextMetrics measure_text(const TextStyle &style, const std::string &text);

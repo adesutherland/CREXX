@@ -1,0 +1,5 @@
+diagram 2 graph
+view referral purpose="Show where the clinic sends a referral." audience="New staff" question="Who receives the referral?"
+component clinic label="Clinic"
+component booking label="Clinical intake team" width=124 wrap=balanced
+relationship refers from=clinic to=booking label="sends a referral to"

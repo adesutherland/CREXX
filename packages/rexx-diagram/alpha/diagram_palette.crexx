@@ -29,7 +29,7 @@ import rxjson
  * @param view optional ArchiMate view ID
  * @param preflight_width positive publication width in pixels to assess a graph before SVG
  * @param theme requested palette, standalone graphs require original during preflight
- * @param font requested family, standalone graphs require system during preflight
+ * @param font requested family, standalone graphs retain their own settings
  * @param connectors requested line style, standalone graphs require square during preflight
  * @return -1 for shared CLI dispatch, 75 for the launcher's interpreter retry, otherwise command status */
 render: procedure = .int
@@ -99,7 +99,7 @@ render: procedure = .int
       say source || ": preflight requires a graph view"
       return 1
     end
-    if theme \== "original" | font \== "system" | connectors \== "square" then do
+    if theme \== "original" | font \== "default" | connectors \== "square" then do
       say source || ": style overrides require a shared graph route"
       return 1
     end

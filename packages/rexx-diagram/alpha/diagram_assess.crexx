@@ -175,6 +175,7 @@ run: procedure = .int
 assess_labels: procedure = .string
   arg data = .rxjson..jsondocument, scale = .float, compact = .int, expose findings = .string[], expose complete = .int
   scene = .diagram_drawing..drawing(data)
+  wrapped = .string[]
   nodes = .int[]
   call data.children(data.member(data.root(), "nodes"), nodes)
   unknown = .string[]
@@ -198,14 +199,22 @@ assess_labels: procedure = .string
       iterate
     end
     measured = measured + 1
+    block = data.member(node, "label_run")
+    parts = data.member(block, "lines")
+    if parts > 0 then do
+      detail = '{"node":' || jsonquote(id) || ',"line_count":' || data.node_count(parts)
+      if \compact then detail = detail || ',"text":' || jsonquote(data.node_get(data.member(node, "wrapped_label"))) || ,
+        ',"fit":' || fit.evidence()
+      wrapped[wrapped[0] + 1] = detail || '}'
+    end
     if fit.status() == "pass" then iterate
     failures = failures + 1
     findings[findings[0] + 1] = '{"kind":"node-label-overflow","node":' || jsonquote(id) || ,
       ',"part":"label","max_overflow_px":' || (fit.overflow() * scale) || ',"fit":' || fit.evidence() || ,
-      advice(compact, "Check the fixed dimensions. Try automatic sizing if allowed, or shorten the label. Preserve pins.")
+      advice(compact, "Try wrap=balanced for a fixed width, allow automatic height, or shorten the label. Preserve pins.")
   end
   return '{"scope":"centred-node-labels","measured":' || measured || ',"failed":' || failures || ,
-    ',"custom_text_nodes":' || custom || ',"unmeasured":' || jsonarray(unknown) || '}'
+    ',"custom_text_nodes":' || custom || ',"wrapped":' || jsonarray(wrapped) || ',"unmeasured":' || jsonarray(unknown) || '}'
 
 /** Inspect native centrelines and selected reading routes. */
 scan: procedure = .int
@@ -1381,6 +1390,13 @@ mark_style: procedure
     end
   end
   if runs[0] = 0 then do
+    if data.member(mark, "label_run") > 0 then do
+      style_record = data.member(data.root(), "drawing")
+      if style_record > 0 then do
+        call data.node_int(data.member(style_record, "weight"), weight)
+        call data.node_float(data.member(style_record, "size"), size)
+      end
+    end
     if face == "" then do
       face = "sans-serif"
       if themed then face = "system-ui,sans-serif"
