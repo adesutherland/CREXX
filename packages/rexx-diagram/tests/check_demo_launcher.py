@@ -16,8 +16,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from check_checkout_broker import check_redraw, editor_move
-from check_miro import read_json, snapshot
+from check_checkout_broker import check_redraw, editor_move, read_json, snapshot
 
 
 PACKAGE = Path(__file__).resolve().parents[1]

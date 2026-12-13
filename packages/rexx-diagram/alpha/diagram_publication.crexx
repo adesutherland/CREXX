@@ -1,0 +1,295 @@
+/** Publication evidence for the same viewport and native renderer as PNG export.
+ * @docType library
+ */
+options levelb
+namespace diagram_publication expose review
+import diagram
+import diagram_export
+import data
+import rxjson
+import rxfnsb
+
+/** Measure exported lines, captions, custom runs and frame headings. Bounds
+ * and extents are in delivery pixels. Mask areas are alpha-weighted pixels.
+ * Empty output means the export validator has already emitted a diagnostic.
+ * @param thresholds profile slots 3..6 override default reading limits
+ * @param checks independent measurements, suitable for scan profiles
+ */
+review: procedure = .string
+  arg data = .rxjson..jsondocument, source = .string, width = .float, compact = .int, ,
+    expose findings = .string[], thresholds = .float[], expose checks = .string[]
+  svg = diagram_export..publication_svg(data, source, width)
+  if svg == "" then return ""
+  if left(svg,1) \== "<" then return unavailable(svg, checks)
+  probe = .diagram..document()
+  output = probe.sample_ink(svg)
+  call probe.close()
+  samples = .rxjson..jsondocument(output)
+  if \samples.valid() then return unavailable("invalid-samples", checks)
+  root = samples.root()
+  reason = member(samples,root,"reason")
+  if reason \== "" then return unavailable(reason, checks)
+  marks = .int[]
+  call samples.children(samples.member(root,"marks"), marks)
+  if marks[0] = 0 then return unavailable("no-sampled-marks", checks)
+  bounds = data.member(data.root(),"bounds")
+  scale = width / (data.node_get(data.element(bounds,3)) as .float)
+  origin_x = data.node_get(data.element(bounds,1)) as .float
+  origin_y = data.node_get(data.element(bounds,2)) as .float
+  boxes = .data..StringTreeMap()
+  nodes = .int[]
+  call data.children(data.member(data.root(),"nodes"), nodes)
+  i = .int
+  j = .int
+  id = .string
+  line_index = .data..StringTreeMap()
+  do i = 1 to nodes[0]
+    call boxes.put(member(data,nodes[i],"id"), nodes[i] as .string)
+  end
+  spans = .int[]
+  call data.children(data.member(data.root(),"spans"), spans)
+  captions = .data..StringTreeMap()
+  do i = 1 to spans[0]
+    if member(data,spans[i],"label") \== "" then call captions.put(member(data,spans[i],"id"), spans[i] as .string)
+  end
+  minimum = .float[]
+  limits = .float[]
+  counts = .int[]
+  skipped = .int[]
+  failed = .int[]
+  limits[1] = 8.0
+  limits[2] = 6.0
+  limits[3] = 4.5
+  limits[4] = 3.0
+  do i = 1 to 4
+    if thresholds[0] >= i + 2 then limits[i] = thresholds[i + 2]
+    minimum[i] = 1.0e9
+    counts[i] = 0
+    skipped[i] = 0
+    failed[i] = 0
+  end
+  unknown = .string[]
+  do i = 1 to marks[0]
+    mark = marks[i]
+    kind = member(samples,mark,"kind")
+    id = member(samples,mark,"id")
+    part = member(samples,mark,"part")
+    key = ',"id":' || jsonquote(id) || ',"mark":' || jsonquote(kind) || ',"part":' || jsonquote(part) || ',"sample":' || i
+    extent = 2
+    paint = 4
+    if kind == "text" then do
+      extent = 1
+      paint = 3
+    end
+    reason = member(samples,mark,"reason")
+    box = samples.member(mark,"bounds_px")
+    if kind == "text" then do
+      key = key || ',"text":' || jsonquote(member(samples,mark,"text"))
+      face = member(samples,mark,"family")
+      family = face
+      if pos(",",face) > 0 then family = left(face,pos(",",face)-1)
+      faces = samples.member(mark,"faces")
+      resolved = samples.node_get(samples.element(faces,1))
+      if member(samples,mark,"missing") \== "0" then reason = "missing-glyphs"
+      else if family \== "system-ui" & family \== "sans-serif" & family \== "serif" & family \== "monospace" then
+        if family \== resolved | samples.node_count(faces) > 1 then reason = "font-substitution"
+      if part == "" & boxes.get(id) \== "" then do
+        node = boxes.get(id) as .int
+        saved = data.member(node,"label_run")
+        if saved > 0 then do
+          n = 1
+          if line_index.get(id) \== "" then n = 1 + (line_index.get(id) as .int)
+          call line_index.put(id, n as .string)
+          lines = data.member(saved,"lines")
+          if lines > 0 then saved = data.element(lines,n)
+          logical = data.member(saved,"logical")
+          if member(data,saved,"text") \== member(samples,mark,"text") then reason = "stale-label"
+          else if reason == "" & logical > 0 then do
+            expected = data.node_get(data.element(logical,3)) as .float
+            saved_faces = data.member(saved,"faces")
+            changed_face = data.node_count(saved_faces) \= samples.node_count(faces)
+            do face_index = 1 to samples.node_count(faces)
+              if data.node_get(data.element(saved_faces,face_index)) \== samples.node_get(samples.element(faces,face_index)) then changed_face = 1
+            end
+            if changed_face | ,
+              floatabs(expected - (member(samples,mark,"advance_pt") as .float)) > 0.01 then reason = "font-mismatch"
+          end
+        end
+        if box > 0 & reason == "" then do
+          left = ((member(data,node,"x") as .float) - origin_x) * scale
+          top = ((member(data,node,"y") as .float) - origin_y) * scale
+          x = samples.node_get(samples.element(box,1)) as .float
+          y = samples.node_get(samples.element(box,2)) as .float
+          right = x + (samples.node_get(samples.element(box,3)) as .float)
+          bottom = y + (samples.node_get(samples.element(box,4)) as .float)
+          if x < left - 1 | y < top - 1 | right > left + (member(data,node,"width") as .float) * scale + 1 | ,
+            bottom > top + (member(data,node,"height") as .float) * scale + 1 then
+            findings[findings[0]+1] = '{"kind":"ink-outside-node"' || key || ',"bounds_px":' || samples.node_get(box) || '}'
+        end
+      end
+    end
+    if reason \== "" then do
+      unknown[unknown[0]+1] = '{"reason":' || jsonquote(reason) || key || '}'
+      if kind \== "stroke" then skipped[extent] = skipped[extent] + 1
+      skipped[paint] = skipped[paint] + 1
+      if reason \== "sample-limit" then findings[findings[0]+1] = '{"kind":' || jsonquote(reason) || key || '}'
+      iterate
+    end
+    isolated = member(samples,mark,"isolated_px") as .float
+    clipped = member(samples,mark,"clipped_px") as .float
+    visible = member(samples,mark,"visible_px") as .float
+    if kind \== "stroke" then do
+      height = samples.node_get(samples.element(box,4)) as .float
+      if kind == "arrow" then height = floatmax(height,samples.node_get(samples.element(box,3)) as .float)
+      counts[extent] = counts[extent] + 1
+      minimum[extent] = floatmin(minimum[extent], height)
+      if height < limits[extent] then do
+        failed[extent] = 1
+        findings[findings[0]+1] = '{"kind":"small-' || kind || '-ink"' || key || ',"extent_px":' || height || ,
+          ',"minimum_px":' || limits[extent] || '}'
+      end
+      /* Distinguish clipping from later overpaint. Ignore subpixel changes
+       * along antialiased edges on the shared sampling grid. */
+      if isolated - clipped > floatmax(0.5, isolated * 0.01) then do
+        failed[extent] = 1
+        findings[findings[0]+1] = '{"kind":"clipped-' || kind || '"' || key || ',"lost_px":' || (isolated-clipped) || '}'
+      end
+      /* A normal arrow tip meets the outline of its destination. Allow the
+       * outline to cover the tip, but report a missing wing. Retain raw areas. */
+      overlap_limit = 0.03
+      if kind == "arrow" then overlap_limit = 0.15
+      if clipped - visible > floatmax(0.75, clipped * overlap_limit) then do
+        failed[extent] = 1
+        findings[findings[0]+1] = '{"kind":"covered-' || kind || '"' || key || ',"lost_px":' || (clipped-visible) || '}'
+      end
+      if kind == "text" & part == "" & captions.get(id) \== "" & isolated = clipped & clipped = visible then
+        call association data, nodes, boxes, captions.get(id) as .int, samples, box, origin_x, origin_y, scale, findings
+    end
+    ratio = .float
+    if samples.node_float(samples.member(mark,"contrast"),ratio) \= 0 then do
+      skipped[paint] = skipped[paint] + 1
+      unknown[unknown[0]+1] = '{"reason":"no-visible-core"' || key || '}'
+      iterate
+    end
+    counts[paint] = counts[paint] + 1
+    minimum[paint] = floatmin(minimum[paint], ratio)
+    if ratio < limits[paint] then do
+      failed[paint] = 1
+      findings[findings[0]+1] = '{"kind":"low-rendered-contrast"' || key || ',"ratio":' || ratio || ,
+        ',"minimum_ratio":' || limits[paint] || '}'
+    end
+  end
+  do j = 1 to 4
+    state = "pass"
+    if skipped[j] > 0 | counts[j] = 0 then state = "unmeasured"
+    if failed[j] then state = "fail"
+    value = "null"
+    if counts[j] > 0 then value = minimum[j] as .string
+    checks[j] = '{"metric":' || jsonquote(metric(j)) || ',"status":' || jsonquote(state) || ,
+      ',"count":' || counts[j] || ',"unmeasured":' || skipped[j] || ',"minimum":' || value || ',"limit":' || limits[j] || '}'
+  end
+  status = "measured"
+  if unknown[0] > 0 then status = "partial"
+  evidence = ""
+  if \compact then evidence = ',"marks":' || member(samples,root,"marks")
+  return '{"target":"png","renderer":"librsvg","transparent_page":"white","status":' || jsonquote(status) || ,
+    ',"width_px":' || width || ',"sample_count":' || marks[0] || ',"checks":' || jsonarray(checks) || ,
+    ',"unmeasured":' || jsonarray(unknown) || evidence || '}'
+
+unavailable: procedure = .string
+  arg reason = .string, expose checks = .string[]
+  do i = 1 to 4
+    checks[i] = '{"metric":' || jsonquote(metric(i)) || ',"status":"unmeasured"}'
+  end
+  return '{"target":"png","status":"unmeasured","reason":' || jsonquote(reason) || ',"checks":' || jsonarray(checks) || '}'
+
+metric: procedure = .string
+  arg i = .int
+  return word("glyph-ink arrow-ink rendered-text-contrast rendered-graphic-contrast",i)
+
+/* A use caption can be perfectly legible but appear to name another box.
+ * Compare the sampled ink rectangle with its own straight centreline and
+ * neighbouring components. These are lower bounds on glyph clearance. */
+association: procedure
+  arg data = .rxjson..jsondocument, nodes = .int[], boxes = .data..StringTreeMap, span = .int, ,
+    samples = .rxjson..jsondocument, box = .int, ox = .float, oy = .float, scale = .float, expose findings = .string[]
+  source = member(data,span,"source")
+  target = member(data,span,"target")
+  if source == target | boxes.get(source) == "" | boxes.get(target) == "" then return
+  if \component(data,boxes.get(source) as .int) | \component(data,boxes.get(target) as .int) then return
+  points = data.member(span,"points")
+  if data.node_count(points) \= 2 then return
+  first = data.element(points,1)
+  last = data.element(points,2)
+  ax = .float
+  ay = .float
+  bx = .float
+  by_coord = .float
+  if data.node_float(data.element(first,1),ax) \= 0 | data.node_float(data.element(first,2),ay) \= 0 | ,
+     data.node_float(data.element(last,1),bx) \= 0 | data.node_float(data.element(last,2),by_coord) \= 0 then return
+  x = samples.node_get(samples.element(box,1)) as .float
+  y = samples.node_get(samples.element(box,2)) as .float
+  height = samples.node_get(samples.element(box,4)) as .float
+  right = x + (samples.node_get(samples.element(box,3)) as .float)
+  bottom = y + height
+  own = segment_gap(x,y,right,bottom,(ax-ox)*scale,(ay-oy)*scale,(bx-ox)*scale,(by_coord-oy)*scale)
+  if own <= 0.0 then return
+  nearest = 1.0e12
+  neighbour = ""
+  do j = 1 to nodes[0]
+    node = nodes[j]
+    id = member(data,node,"id")
+    if id == source | id == target | \component(data,node) then iterate
+    u = ((member(data,node,"x") as .float)-ox)*scale
+    v = ((member(data,node,"y") as .float)-oy)*scale
+    dx = floatmax(0.0,floatmax(u-right,x-u-(member(data,node,"width") as .float)*scale))
+    dy = floatmax(0.0,floatmax(v-bottom,y-v-(member(data,node,"height") as .float)*scale))
+    distance = (dx*dx+dy*dy)**0.5
+    if distance < nearest then do
+      nearest = distance
+      neighbour = id
+    end
+  end
+  reasons = .string[]
+  if own > 2.0*height then reasons[reasons[0]+1] = '"far-from-own-segment"'
+  if nearest < own & nearest < height/3.0 then reasons[reasons[0]+1] = '"near-unrelated-box"'
+  if reasons[0] = 0 then return
+  detail = ""
+  if neighbour \== "" then detail = ',"nearest_node":' || jsonquote(neighbour) || ',"gap_px":' || nearest
+  findings[findings[0]+1] = '{"kind":"caption-association","span":' || jsonquote(member(data,span,"id")) || ,
+    ',"reasons":' || jsonarray(reasons) || ',"own_gap_px":' || own || ',"height_px":' || height || detail || '}'
+
+component: procedure = .int
+  arg data = .rxjson..jsondocument, node = .int
+  shape = member(data,node,"shape")
+  return shape == "uml-component" | shape == "uml-interface"
+
+/* Test intersection using the rectangle axes and the segment normal. If
+ * disjoint, the closest pair includes a segment endpoint or a box corner. */
+segment_gap: procedure = .float
+  arg l = .float, t = .float, r = .float, b = .float, ax = .float, ay = .float, bx = .float, end_y = .float
+  u = bx-ax
+  v = end_y-ay
+  length2 = u*u+v*v
+  if length2 <= 0.0 then return 0.0
+  if floatmax(ax,bx) >= l & floatmin(ax,bx) <= r & floatmax(ay,end_y) >= t & floatmin(ay,end_y) <= b then
+    if floatabs((l+r-2.0*ax)*v-(t+b-2.0*ay)*u) <= (r-l)*floatabs(v)+(b-t)*floatabs(u) then return 0.0
+  best = 1.0e30
+  do i = 0 to 1
+    x = ax+u*i
+    y = ay+v*i
+    dx = floatmax(0.0,floatmax(l-x,x-r))
+    dy = floatmax(0.0,floatmax(t-y,y-b))
+    best = floatmin(best,dx*dx+dy*dy)
+    do j = 0 to 1
+      x = l+(r-l)*i-ax
+      y = t+(b-t)*j-ay
+      a = floatmax(0.0,floatmin(1.0,(x*u+y*v)/length2))
+      best = floatmin(best,(x-a*u)*(x-a*u)+(y-a*v)*(y-a*v))
+    end
+  end
+  return best**0.5
+
+member: procedure = .string
+  arg doc = .rxjson..jsondocument, item = .int, key = .string
+  return doc.node_get(doc.member(item,key))

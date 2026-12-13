@@ -64,4 +64,4 @@ spans, chart marks, reporting groups, comparison drawings and geometry
 with transient preferred-positioner goals. Older geometries with named
 ports need explicit port definitions. To change what a shared view
 shows or to publish view-local pins to an editable diagram, use the
-revision-bound [placement workflow](../README.md).
+revision-bound placement workflow described in `guide workflow`.

@@ -1,4 +1,4 @@
-/** Trial view-local clearance edits for near-box connector findings. */
+/** Compare bounded clearance and reading-task edits against one drawing. */
 options levelb
 namespace diagram_improve expose run project
 import data
@@ -40,7 +40,7 @@ project: procedure = .string
 
 run: procedure = .int
   arg args = .string[]
-  if args[0] \= 10 then return fail("expected source, stage, runner, width, limit and drawing settings")
+  if args[0] \= 10 & args[0] \= 13 then return fail("expected source, stage, runner, width, limit and drawing settings")
   source = args[2]
   stage = args[3]
   runner = args[4]
@@ -50,6 +50,13 @@ run: procedure = .int
   if max_trials < 1.0 | max_trials > 16.0 | max_trials \= floattrunc(max_trials) then
     return fail("limit must be an integer from 1 to 16")
   limit = max_trials as .int
+  if args[0] = 13 then do
+    do
+      return task_trials(args, limit)
+    on signal notready, unicode_error as problem
+      return fail(problem.message())
+    end
+  end
   clearance = args[10]
   if clearance \== "" then do
     if \diagram_v2_syntax..valid_decimal(clearance) then return fail("clearance must be from 8 to 512 pt")
@@ -153,8 +160,285 @@ run: procedure = .int
   say report
   return 0
 
+/** Geometry trials delegate state reconstruction and ordered edits to branch. */
+task_trials: procedure = .int
+  arg args = .string[], limit = .int
+  i = .int
+  reason = .string
+  source = args[2]
+  stage = args[3]
+  runner = args[4]
+  width = args[5]
+  paths = .string[]
+  texts = .string[]
+  captured_profile = args[12]
+  profile = ""
+  task = .rxjson..jsondocument(readbinary(args[11]) as .string)
+  root = task.root()
+  description = member(task, root, "task")
+  objective = task.member(root, "objective")
+  metric = member(task, objective, "metric")
+  id = member(task, objective, "id")
+  supplied = task.member(root, "candidates")
+  protection = task.member(root, "protect_routes")
+  intent = task.member(root, "intent")
+  count = 3 + (supplied > 0) + (protection > 0) + (intent > 0)
+  if task.node_type(root) \== "object" | task.node_count(root) \= count | ,
+    task.node_type(task.member(root, "version")) \== "number" | member(task, root, "version") \== "1" | ,
+    task.node_type(task.member(root, "task")) \== "string" | strip(description) == "" then
+    return fail("expected a version 1 task with a description, objective and optional candidates, intent and protect_routes")
+  if task.node_type(objective) \== "object" | task.node_count(objective) \= 2 | ,
+    task.node_type(task.member(objective, "id")) \== "string" | id == "" | ,
+    (metric \== "route_length" & metric \== "routing_detour" & metric \== "arrival_separation") then
+    return fail("objective needs an ID and metric route_length, routing_detour or arrival_separation")
+  requests = .string[]
+  rows = .int[]
+  if supplied > 0 then do
+    if task.node_type(supplied) \== "array" | task.children(supplied, rows) > 16 then
+      return fail("candidates must be an array of at most 16 branch requests")
+    do i = 1 to rows[0]
+      if task.node_type(rows[i]) \== "object" then return fail("each candidate must be a branch request object")
+      requests[i] = task.node_get(rows[i])
+    end
+  end
+  protected = .string[]
+  allowances = .float[]
+  if protection > 0 then do
+    if task.node_type(protection) \== "object" then return fail("protect_routes maps route IDs to permitted growth in points")
+    protection_rows = .int[]
+    call task.children(protection, protection_rows)
+    do i = 1 to protection_rows[0]
+      protected[i] = task.node_name(protection_rows[i])
+      allowance = .float
+      if task.node_float(protection_rows[i], allowance) \= 0 | allowance < 0.0 then
+        return fail("invalid protected growth allowance for " || protected[i])
+      allowances[i] = allowance
+    end
+  end
+
+  input = stage || "/input"
+  if \make_dir(input) then return fail("could not stage baseline inputs")
+  geometry = input || "/diagram.json"
+  if args[13] == "geometry" then do
+    paths[1] = source
+    texts[1] = readbinary(source) as .string
+    if \write_text(geometry, texts[1]) then return fail("could not capture baseline geometry")
+  end
+  else do
+    model = .diagram_model..shared_model()
+    views = .string[]
+    call model.remember()
+    call model.read(source, views)
+    if model.diagnostics() \== "[]" then return fail(model.diagnostics())
+    projection = .rxjson..jsondocument(model.projection())
+    if member(projection, projection.root(), "kind") \== "graph" then return fail("expected a shared graph view")
+    source = member(projection, projection.root(), "source")
+    formats = .string[]
+    formats[1] = args[7]
+    formats[2] = args[8]
+    formats[3] = args[9]
+    captured = model.captured()
+    if \freeze_inputs(captured, paths, texts) then return fail("could not capture the exact source and model inputs")
+    reason = render(runner, source, input, formats, captured)
+    if reason \== "" then return fail(reason)
+  end
+  if captured_profile \== "" then do
+    profile = input || "/profile.json"
+    paths[paths[0] + 1] = captured_profile
+    texts[texts[0] + 1] = readbinary(captured_profile) as .string
+    if \write_text(profile, texts[texts[0]]) then return fail("could not capture the reading profile")
+  end
+
+  baseline = stage || "/baseline"
+  reason = branch(runner, geometry, baseline, '{"edits":[]}')
+  if reason \== "" then return fail(reason)
+  reason = measure(runner, baseline, width, profile, "0")
+  if reason \== "" then return fail(reason)
+  before = .drawing(baseline)
+  purpose = ""
+  if intent > 0 then do
+    reason = check_intent(task, intent, before.geometry(), metric, id)
+    if reason \== "" then return fail(reason)
+    purpose = ',"intent":' || task.node_get(intent)
+  end
+  if \before.task_usable() then return fail("baseline assessment or route-contact evidence is incomplete; inspect and scan before improving")
+  first = before.objective(metric, id)
+  if first[0] = 0 then return fail(id || ": objective unmeasured; check the route ID or at least two incoming connectors")
+  first_protected = before.protected_lengths(protected)
+  if first_protected[0] \= protected[0] * 2 then return fail("unknown or unmeasured protected route")
+  if supplied = 0 then requests = suggest(before.geometry(), metric, id)
+
+  maximize = metric == "arrival_separation"
+  direction = "minimise"
+  if maximize then direction = "maximise"
+  selected = baseline
+  selected_index = 0
+  best = first
+  attempted = .string[]
+  do i = 1 to intmin(limit, requests[0])
+    directory = stage || "/candidate-" || i
+    status = "rejected"
+    value = "null"
+    bounds = "null"
+    lengths = "{}"
+    reason = branch(runner, geometry, directory, requests[i])
+    if reason == "" then reason = measure(runner, directory, width, profile, "0")
+    if reason == "" then do
+      trial = .drawing(directory)
+      measured = trial.objective(metric, id)
+      next_protected = trial.protected_lengths(protected)
+      if measured[0] > 0 then do
+        value = measured[1] as .string
+        bounds = interval_json(measured, 1)
+      end
+      if next_protected[0] = protected[0] * 2 then lengths = protected_json(protected, next_protected, 1)
+      select
+        when \trial.task_usable() | measured[0] = 0 | next_protected[0] \= protected[0] * 2 | ,
+          changed_unknown_contacts(before, trial) then do
+          status = "incomplete"
+          reason = "trial lost measurement coverage"
+        end
+        otherwise do
+          reason = task_regression(before, trial)
+          if reason == "" then reason = protected_growth(protected, allowances, first_protected, next_protected, ,
+            before.geometry(), trial.geometry())
+          if reason == "" then do
+            if (maximize & measured[1] - best[2] > 0.00001) | (\maximize & best[1] - measured[2] > 0.00001) then do
+              status = "improved"
+              best = measured
+              selected = directory
+              selected_index = i
+            end
+            else if best[1] <= measured[1] + 0.00001 & measured[1] <= best[1] + 0.00001 & ,
+              best[2] <= measured[2] + 0.00001 & measured[2] <= best[2] + 0.00001 then do
+              status = "tie"
+              reason = "kept the earlier drawing"
+            end
+            else reason = "the objective bounds do not establish an improvement"
+          end
+        end
+      end
+    end
+    attempted[i] = '{"index":' || i || ',"request":' || requests[i] || ',"decision":' || jsonquote(status) || ,
+      ',"reason":' || jsonquote(reason) || ',"value_pt":' || value || ',"bounds_pt":' || bounds || ,
+      ',"protected_bounds_pt":' || lengths || '}'
+  end
+  final_dir = stage || "/selected"
+  if \make_dir(final_dir) then return fail("could not stage selected drawing")
+  do i = 1 to 6
+    name = word("diagram.svg diagram.json assessment.json scan.json edits.json replay.json", i)
+    if \copy_file(selected || "/" || name, final_dir || "/" || name) then return fail("could not save selected drawing")
+  end
+  chosen = .drawing(final_dir)
+  if \inputs_match(paths, texts) then return fail("stale drawing, source, imported model or profile. Start a new trial.")
+  comparison = route_overlay(before.geometry(), chosen.geometry(), metric, id, width)
+  if comparison == "" | \write_text(stage || "/comparison.svg", comparison) then
+    return fail("could not save the route comparison")
+  report = '{"version":1,"task":' || jsonquote(description) || purpose || ',"objective":' || task.node_get(objective) || ,
+    ',"units":"pt","width_px":' || width || ',"direction":' || jsonquote(direction) || ,
+    ',"baseline_value_pt":' || first[1] || ',"selected_value_pt":' || best[1] || ,
+    ',"baseline_bounds_pt":' || interval_json(first, 1) || ',"selected_bounds_pt":' || interval_json(best, 1) || ,
+    ',"baseline_protected_bounds_pt":' || protected_json(protected, first_protected, 1) || ,
+    ',"baseline_protected_lengths_pt":' || protected_json(protected, first_protected, 0) || ,
+    ',"baseline_contact_coverage_complete":' || before.contact_coverage() || ,
+    ',"selected_contact_coverage_complete":' || chosen.contact_coverage() || ,
+    ',"selected_index":' || selected_index || ',"candidate_limit":' || limit || ',"available_candidates":' || requests[0] || ,
+    ',"selected":"selected/diagram.svg","editable":"selected/edits.json","replay":"selected/replay.json"' || ,
+    ',"comparison":"comparison.svg","candidates":' || jsonarray(attempted) || '}'
+  if \write_text(stage || "/decision.json", report) then return fail("could not save the improvement decision")
+  say report
+  return 0
+
+branch: procedure = .string
+  arg runner = .string, geometry = .string, directory = .string, request = .string
+  if \make_dir(directory) then return "could not stage branch"
+  edits = directory || "/edits.json"
+  if \write_text(edits, request) then return "could not save branch request"
+  invoke = .string[]
+  invoke[1] = runner
+  invoke[2] = "branch"
+  invoke[3] = geometry
+  invoke[4] = edits
+  invoke[5] = directory || "/diagram"
+  report = .string
+  errors = .string
+  address crexx "run :invoke[]" output report error errors
+  if rc \= 0 then return diagnostic("branch failed", report, errors)
+  return ""
+
+interval_json: procedure = .string
+  arg values = .float[], slot = .int
+  return '[' || values[slot] || ',' || values[slot + 1] || ']'
+
+/* The reader chooses the priority path. Check that the requested measure
+ * answers that question before comparing any candidate. */
+check_intent: procedure = .string
+  arg task = .rxjson..jsondocument, intent = .int, geometry = .rxjson..jsondocument, metric = .string, objective = .string
+  fields = 1
+  i = .int
+  do i = 1 to 4
+    key = word("purpose rationale audience kind",i)
+    entry = task.member(intent,key)
+    if entry <= 0 & i > 2 then iterate
+    if task.node_type(entry) \== "string" | strip(task.node_get(entry)) == "" then return "intent requires nonempty " || key
+    if key == "kind" & task.node_get(entry) \== "graph" then return "intent.kind must be graph for route trials"
+    fields = fields + 1
+  end
+  path = task.member(intent,"priority_path")
+  if task.node_count(intent) \= fields | task.node_type(path) \== "array" | task.node_count(path) = 0 then
+    return "intent needs a priority_path of ordered relationship IDs. Optional fields are audience and kind"
+  index = .data..StringTreeMap()
+  edges = .int[]
+  call geometry.children(geometry.member(geometry.root(),"edges"),edges)
+  do i = 1 to edges[0]
+    call index.put(member(geometry,edges[i],"id"),edges[i] as .string)
+  end
+  aligned = 0
+  last = ""
+  do i = 1 to task.node_count(path)
+    item = task.element(path,i)
+    id = task.node_get(item)
+    if task.node_type(item) \== "string" | index.get(id) == "" then return "unknown relationship in intent.priority_path at step " || i
+    edge = index.get(id) as .int
+    if i > 1 & last \== member(geometry,edge,"source") then return "intent.priority_path is disconnected at " || id
+    last = member(geometry,edge,"target")
+    if metric == "arrival_separation" then aligned = aligned | last == objective
+    else aligned = aligned | id == objective
+  end
+  if \aligned then return "objective must measure a route or arrival on intent.priority_path"
+  return ""
+
+protected_json: procedure = .string
+  arg names = .string[], values = .float[], bounds = .int
+  result = '{'
+  do i = 1 to names[0]
+    if i > 1 then result = result || ','
+    result = result || jsonquote(names[i]) || ':'
+    if bounds then result = result || interval_json(values, 2 * i - 1)
+    else result = result || values[2 * i - 1]
+  end
+  return result || '}'
+
+protected_growth: procedure = .string
+  arg names = .string[], allowance = .float[], before = .float[], after = .float[], ,
+    old = .rxjson..jsondocument, new = .rxjson..jsondocument
+  do i = 1 to names[0]
+    prior = by_id(old, old.root(), "edges", names[i])
+    next_route = by_id(new, new.root(), "edges", names[i])
+    if member(old, prior, "path") == member(new, next_route, "path") then iterate
+    if after[2 * i] - before[2 * i - 1] - allowance[i] > 0.00001 then
+      return names[i] || ": cannot verify protected route growth within " || allowance[i] || " pt"
+  end
+  return ""
+
 evaluate: procedure = .string
   arg runner = .string, source = .string, directory = .string, width = .string, formats = .string[], captured = .string
+  reason = render(runner, source, directory, formats, captured)
+  if reason \== "" then return reason
+  return measure(runner, directory, width, "")
+
+render: procedure = .string
+  arg runner = .string, source = .string, directory = .string, formats = .string[], captured = .string
   stem = directory || "/diagram"
   candidate = directory || "/inputs.json"
   if \write_text(candidate, captured) then return "could not stage the captured trial inputs"
@@ -176,14 +460,19 @@ evaluate: procedure = .string
   address crexx "rm :candidate" output cleanup error fault
   if rc \= 0 then return "could not clear the private trial buffers"
   if render_status \= 0 then return diagnostic("render failed", report, errors)
+  return ""
+
+measure: procedure = .string
+  arg runner = .string, directory = .string, width = .string, profile = .string, compact = "1"
+  stem = directory || "/diagram"
   review = .string[]
   review[1] = runner
   review[2] = "assess"
   review[3] = stem || ".json"
   review[4] = width
-  review[5] = "1"
+  review[5] = compact
   review[6] = "0"
-  review[7] = ""
+  review[7] = profile
   report = ""
   errors = ""
   address crexx "run :review[]" output report error errors
@@ -348,6 +637,64 @@ drawing: class
   route_scan: method = .rxjson..jsondocument
     return _scan
 
+  task_usable: method = .int
+    root = _assessment.root()
+    label_fit = _assessment.member(root, "label_fit")
+    return _geometry.valid() & _assessment.valid() & _scan.valid() & ,
+      member(_assessment, root, "route_measurement_complete") == "true" & ,
+      member(_assessment, root, "caption_measurement_complete") == "true" & ,
+      member(_assessment, root, "clearance_measurement_complete") == "true" & ,
+      _assessment.node_count(_assessment.member(label_fit, "unmeasured")) = 0 & ,
+      member(_scan, _scan.root(), "contact_budget_exhausted") == "false"
+
+  contact_coverage: method = .string
+    return member(_scan, _scan.root(), "contact_coverage_complete")
+
+  objective: method = .float[]
+    arg metric = .string, id = .string
+    i = .int
+    if metric == "route_length" | metric == "routing_detour" then do
+      values = route_bounds(_scan, id)
+      if values[0] > 0 & metric == "routing_detour" then do
+        route = by_id(_scan, _scan.root(), "routes", id)
+        distance = number(_scan, route, "endpoint_distance_pt")
+        values[1] = floatmax(0.0, values[1] - distance)
+        values[2] = floatmax(0.0, values[2] - distance)
+      end
+      return values
+    end
+    tips_x = .float[]
+    tips_y = .float[]
+    values = .float[]
+    do i = 1 to _edges[0]
+      if member(_geometry, _edges[i], "target") \== id then iterate
+      point = edge_tip(_geometry, _edges[i], 0)
+      if point[0] \= 2 then return values
+      tips_x[tips_x[0] + 1] = point[1]
+      tips_y[tips_y[0] + 1] = point[2]
+    end
+    if tips_x[0] < 2 then return values
+    nearest = point_distance(tips_x[1], tips_y[1], tips_x[2], tips_y[2])
+    do i = 3 to tips_x[0]
+      do j = 1 to i - 1
+        nearest = floatmin(nearest, point_distance(tips_x[i], tips_y[i], tips_x[j], tips_y[j]))
+      end
+    end
+    values[1] = nearest
+    values[2] = nearest
+    return values
+
+  protected_lengths: method = .float[]
+    arg names = .string[]
+    result = .float[]
+    do i = 1 to names[0]
+      bounds = route_bounds(_scan, names[i])
+      if bounds[0] \= 2 then return result
+      result[2 * i - 1] = bounds[1]
+      result[2 * i] = bounds[2]
+    end
+    return result
+
   suggestions: method = .string[]
     arg override = .string
     result = .string[]
@@ -411,6 +758,385 @@ drawing: class
     if reason \== "" then return reason
     return new_contacts(_scan, trial.route_scan())
 
+/** An invalid or missing number never becomes a length estimate. */
+route_bounds: procedure = .float[]
+  arg scan = .rxjson..jsondocument, id = .string
+  result = .float[]
+  row = by_id(scan, scan.root(), "routes", id)
+  bounds = scan.member(row, "arc_length_bounds_pt")
+  lower = .float
+  upper = .float
+  if scan.node_count(bounds) = 2 & scan.node_float(scan.element(bounds, 1), lower) = 0 & ,
+    scan.node_float(scan.element(bounds, 2), upper) = 0 then do
+    result[1] = lower
+    result[2] = upper
+  end
+  return result
+
+by_id: procedure = .int
+  arg data = .rxjson..jsondocument, root = .int, list = .string, id = .string
+  rows = .int[]
+  call data.children(data.member(root, list), rows)
+  do i = 1 to rows[0]
+    if member(data, rows[i], "id") == id then return rows[i]
+  end
+  return 0
+
+edge_tip: procedure = .float[]
+  arg data = .rxjson..jsondocument, edge = .int, start = .int
+  points = data.member(edge, "points")
+  slot = data.node_count(points)
+  if start then slot = 1
+  return pair_values(data, data.element(points, slot))
+
+pair_values: procedure = .float[]
+  arg data = .rxjson..jsondocument, pair = .int
+  result = .float[]
+  x = .float
+  y = .float
+  if data.node_count(pair) = 2 & data.node_float(data.element(pair, 1), x) = 0 & ,
+    data.node_float(data.element(pair, 2), y) = 0 then do
+    result[1] = x
+    result[2] = y
+  end
+  return result
+
+number: procedure = .float
+  arg data = .rxjson..jsondocument, row = .int, name = .string
+  value = .float
+  call data.node_float(data.member(row, name), value)
+  return value
+
+point_distance: procedure = .float
+  arg x = .float, y = .float, u = .float, v = .float
+  dx = x - u
+  dy = y - v
+  return (dx * dx + dy * dy) ** 0.5
+
+/** Try independent target moves and nearest alternate ports. Arrival trials
+ * keep the incoming branches ordered along each available side. */
+suggest: procedure = .string[]
+  arg data = .rxjson..jsondocument, metric = .string, id = .string
+  i = .int
+  root = data.root()
+  result = .string[]
+  owner_id = id
+  edge = 0
+  if metric \== "arrival_separation" then do
+    edge = by_id(data, root, "edges", id)
+    owner_id = member(data, edge, "target")
+  end
+  owner = by_id(data, root, "nodes", owner_id)
+  if owner <= 0 then owner = by_id(data, root, "containers", owner_id)
+  ports = .int[]
+  call data.children(data.member(owner, "ports"), ports)
+  if edge = 0 then return arrival_trials(data, owner, owner_id, ports)
+  start = edge_tip(data, edge, 1)
+  finish = edge_tip(data, edge, 0)
+  if start[0] \= 2 | finish[0] \= 2 then return result
+  axes = pin_mask(data, owner)
+  dx = (start[1] - finish[1]) / 2.0
+  dy = (start[2] - finish[2]) / 2.0
+  if (axes = 0 | axes = 2) & floatabs(dx) > 0.00001 then result[result[0]+1] = move_request(owner_id, dx, 0.0)
+  if axes < 2 & floatabs(dy) > 0.00001 then result[result[0]+1] = move_request(owner_id, 0.0, dy)
+  candidates = .string[]
+  distances = .float[]
+  do i = 1 to ports[0]
+    name = data.node_name(ports[i])
+    if name == member(data, edge, "target_port") then iterate
+    point = port_point(data, ports[i])
+    if point[0] \= 2 then iterate
+    distance = point_distance(start[1], start[2], point[1], point[2])
+    call insert_ordered candidates, distances, name, distance
+  end
+  do i = 1 to candidates[0]
+    result[result[0]+1] = '{"edits":[' || rebind_request(id, candidates[i]) || ']}'
+  end
+  return result
+
+arrival_trials: procedure = .string[]
+  arg data = .rxjson..jsondocument, owner = .int, owner_id = .string, ports = .int[]
+  i = .int
+  point = .float[]
+  choices = .string[]
+  edges = .int[]
+  call data.children(data.member(data.root(), "edges"), edges)
+  do side = 1 to 4
+    axis = 1
+    border = number(data, owner, "x")
+    if side = 2 then border = border + number(data, owner, "width")
+    if side >= 3 then do
+      axis = 2
+      border = number(data, owner, "y")
+      if side = 4 then border = border + number(data, owner, "height")
+    end
+    along = 3 - axis
+    names = .string[]
+    positions = .float[]
+    do i = 1 to ports[0]
+      point = port_point(data, ports[i])
+      if point[0] \= 2 then iterate
+      if floatabs(point[axis] - border) > 0.00001 then iterate
+      duplicate = 0
+      do j = 1 to positions[0]
+        if floatabs(positions[j] - point[along]) <= 0.00001 then duplicate = 1
+      end
+      if \duplicate then call insert_ordered names, positions, data.node_name(ports[i]), point[along]
+    end
+    incoming = .string[]
+    approaches = .float[]
+    do i = 1 to edges[0]
+      if member(data, edges[i], "target") \== owner_id then iterate
+      point = edge_tip(data, edges[i], 1)
+      if point[0] = 2 then call insert_ordered incoming, approaches, member(data, edges[i], "id"), point[along]
+    end
+    if incoming[0] < 2 | names[0] < incoming[0] then iterate
+    edits = .string[]
+    do i = 1 to incoming[0]
+      slot = 1 + (floattrunc(((i - 1) as .float) * (names[0] - 1) / (incoming[0] - 1) + 0.5) as .int)
+      edge = by_id(data, data.root(), "edges", incoming[i])
+      if names[slot] \== member(data, edge, "target_port") then
+        edits[edits[0] + 1] = rebind_request(incoming[i], names[slot])
+    end
+    if edits[0] > 0 then choices[choices[0] + 1] = '{"edits":' || jsonarray(edits) || '}'
+  end
+  return choices
+
+port_point: procedure = .float[]
+  arg data = .rxjson..jsondocument, slot = .int
+  if data.node_type(slot) == "object" then slot = data.member(slot, "point")
+  return pair_values(data, slot)
+
+insert_ordered: procedure
+  arg expose names = .string[], expose numbers = .float[], name = .string, value = .float
+  slot = names[0] + 1
+  do while slot > 1
+    if numbers[slot - 1] < value then leave
+    if numbers[slot - 1] = value & names[slot - 1] <<= name then leave
+    names[slot] = names[slot - 1]
+    numbers[slot] = numbers[slot - 1]
+    slot = slot - 1
+  end
+  names[slot] = name
+  numbers[slot] = value
+
+move_request: procedure = .string
+  arg id = .string, dx = .float, dy = .float
+  return '{"edits":[{"op":"move","id":' || jsonquote(id) || ',"dx":' || dx || ',"dy":' || dy || '}]}'
+
+rebind_request: procedure = .string
+  arg id = .string, port = .string
+  return '{"op":"rebind","id":' || jsonquote(id) || ',"target_port":' || jsonquote(port) || '}'
+
+pin_mask: procedure = .int
+  arg data = .rxjson..jsondocument, row = .int
+  axes = .int
+  if data.node_int(data.member(row, "pin_axes"), axes) = 0 then return axes
+  if member(data, row, "pinned") == "true" then return 3
+  return 0
+
+task_regression: procedure = .string
+  arg before = .drawing, after = .drawing
+  old = before.geometry()
+  new = after.geometry()
+  reason = graph_regression(old, new)
+  if reason \== "" then return reason
+  reason = new_findings(before.assessment(), after.assessment())
+  if reason \== "" then return reason
+  reason = new_contacts(before.route_scan(), after.route_scan())
+  if reason \== "" then return reason
+  reason = shared_endpoint_regression(old, new)
+  if reason \== "" then return reason
+  return profile_regression(before.assessment(), after.assessment())
+
+/** Unresolved contact can remain on an untouched pair. A changed pair must
+ * become measurable before this tool can assert no new route interference. */
+changed_unknown_contacts: procedure = .int
+  arg before = .drawing, after = .drawing
+  scan = after.route_scan()
+  rows = .int[]
+  call scan.children(scan.member(scan.root(), "unmeasured_contact_pairs"), rows)
+  if rows[0] = 0 then return 0
+  a = before.geometry()
+  b = after.geometry()
+  do i = 1 to rows[0]
+    routes = scan.member(rows[i], "routes")
+    do j = 1 to scan.node_count(routes)
+      id = scan.node_get(scan.element(routes, j))
+      former = by_id(a, a.root(), "edges", id)
+      present = by_id(b, b.root(), "edges", id)
+      if member(a, former, "path") \== member(b, present, "path") then return 1
+    end
+  end
+  return 0
+
+graph_regression: procedure = .string
+  arg old = .rxjson..jsondocument, new = .rxjson..jsondocument
+  i = .int
+  key = .string
+  do i = 1 to 8
+    key = word("theme typeface edge_palette connector_style connector_spacing spans anchored_boxes comparison", i)
+    if member(old, old.root(), key) \== member(new, new.root(), key) then return "protected " || key || " changed"
+  end
+  do kind = 1 to 4
+    left_rows = .int[]
+    right_rows = .int[]
+    list = word("nodes containers edges constraints", kind)
+    call old.children(old.member(old.root(), list), left_rows)
+    call new.children(new.member(new.root(), list), right_rows)
+    if kind < 4 & left_rows[0] \= right_rows[0] then return "protected " || list || " count changed"
+    do i = 1 to left_rows[0]
+      item = left_rows[i]
+      id = member(old, item, "id")
+      trial = by_id(new, new.root(), list, id)
+      if trial <= 0 then return "protected " || list || " identity " || id || " was removed"
+      if kind = 4 then do
+        if old.node_get(item) \== new.node_get(trial) then return "protected constraint " || id || " changed"
+        iterate
+      end
+      fields = "label parent width height shape drawing style fill stroke text port_definitions"
+      if kind = 2 then fields = "label parent padding port_definitions"
+      if kind = 3 then fields = "source target head label style stroke stroke_width routing_group routing_kind reporting_group change"
+      do j = 1 to words(fields)
+        key = word(fields, j)
+        if member(old, item, key) \== member(new, trial, key) then return "protected " || key || " changed on " || id
+      end
+      if kind > 2 then iterate
+      previous = pin_mask(old, item)
+      current = pin_mask(new, trial)
+      if (previous = 1 | previous = 3) & ((current = 0 | current = 2) | member(old, item, "x") \== member(new, trial, "x")) then
+        return id || ": baseline x pin changed"
+      if previous >= 2 & (current < 2 | member(old, item, "y") \== member(new, trial, "y")) then
+        return id || ": baseline y pin changed"
+    end
+  end
+  return ""
+
+shared_endpoint_regression: procedure = .string
+  arg old = .rxjson..jsondocument, new = .rxjson..jsondocument
+  edges = .int[]
+  call new.children(new.member(new.root(), "edges"), edges)
+  do role = 1 to 2
+    field = word("source target", role)
+    do i = 1 to edges[0]
+      lhs = edges[i]
+      first = edge_tip(new, lhs, role = 1)
+      owner = member(new, lhs, field)
+      do j = 1 to i - 1
+        rhs = edges[j]
+        if member(new, rhs, field) \== owner then iterate
+        second = edge_tip(new, rhs, role = 1)
+        if point_distance(first[1], first[2], second[1], second[2]) > 0.00001 then iterate
+        old_lhs = by_id(old, old.root(), "edges", member(new, lhs, "id"))
+        old_rhs = by_id(old, old.root(), "edges", member(new, rhs, "id"))
+        first_old = edge_tip(old, old_lhs, role = 1)
+        second_old = edge_tip(old, old_rhs, role = 1)
+        if point_distance(first_old[1], first_old[2], second_old[1], second_old[2]) > 0.00001 then
+          return owner || ": two routes now share a " || field || " attachment"
+      end
+    end
+  end
+  return ""
+
+profile_regression: procedure = .string
+  arg old = .rxjson..jsondocument, new = .rxjson..jsondocument
+  i = .int
+  key = .string
+  old_rows = .int[]
+  new_rows = .int[]
+  old_scan = old.member(old.root(), "scan")
+  new_scan = new.member(new.root(), "scan")
+  call old.children(old.member(old_scan, "checks"), old_rows)
+  call new.children(new.member(new_scan, "checks"), new_rows)
+  previous = .data..StringTreeMap()
+  current = .data..StringTreeMap()
+  do i = 1 to old_rows[0]
+    key = check_key(old, old_rows[i])
+    call previous.put(key, member(old, old_rows[i], "status"))
+  end
+  do i = 1 to new_rows[0]
+    key = check_key(new, new_rows[i])
+    status = member(new, new_rows[i], "status")
+    if status == "fail" & previous.get(key) == "" then return "new failing profile check " || key
+    call current.put(key, status)
+  end
+  do i = 1 to old_rows[0]
+    key = check_key(old, old_rows[i])
+    before = previous.get(key)
+    after = current.get(key)
+    if (before == "pass" & after \== "pass") | (before == "fail" & (after == "unmeasured" | after == "")) then
+      return "profile check regressed on " || key
+  end
+  return ""
+
+check_key: procedure = .string
+  arg data = .rxjson..jsondocument, row = .int
+  return jsonquote(member(data, row, "metric")) || jsonquote(member(data, row, "id"))
+
+/** Trace the same measured route or arrivals in a shared world viewport. */
+route_overlay: procedure = .string
+  arg before = .rxjson..jsondocument, after = .rxjson..jsondocument, metric = .string, id = .string, width = .string
+  a = before.member(before.root(), "bounds")
+  b = after.member(after.root(), "bounds")
+  av = .float[]
+  bv = .float[]
+  do i = 1 to 4
+    value = .float
+    if before.node_float(before.element(a, i), value) \= 0 then return ""
+    av[i] = value
+    if after.node_float(after.element(b, i), value) \= 0 then return ""
+    bv[i] = value
+  end
+  left = floatmin(av[1], bv[1])
+  top = floatmin(av[2], bv[2])
+  w = floatmax(av[1] + av[3], bv[1] + bv[3]) - left
+  h = floatmax(av[2] + av[4], bv[2] + bv[4]) - top
+  if w <= 0.0 | h <= 0.0 then return ""
+  header = 32.0 * w / (width as .float)
+  svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' || width || '" viewBox="' || ,
+    left || ' ' || (top - header) || ' ' || w || ' ' || (h + header) || '" role="img">' || ,
+    '<title>Route comparison for ' || xml_text(id) || '</title>' || ,
+    '<rect x="' || left || '" y="' || (top - header) || '" width="' || w || '" height="' || (h + header) || '" fill="#ffffff"/>' || ,
+    '<text x="' || (left + header / 4.0) || '" y="' || (top - header / 3.0) || '" font-family="sans-serif" font-size="' || ,
+    (header / 2.4) || '"><tspan fill="#315994">Baseline (dashed)</tspan><tspan dx="1em" fill="#a24722">Selected (solid)</tspan></text>'
+  return svg || overlay_paths(after, metric, id, "selected", "#a24722", "") || ,
+    overlay_paths(before, metric, id, "baseline", "#315994", ' stroke-dasharray="7 4"') || '</svg>'
+
+overlay_paths: procedure = .string
+  arg data = .rxjson..jsondocument, metric = .string, id = .string, stage = .string, colour = .string, dash = .string
+  rows = .int[]
+  call data.children(data.member(data.root(), "edges"), rows)
+  result = '<g data-stage="' || stage || '" fill="none" stroke="' || colour || '" stroke-width="3"' || dash || '>'
+  field = "id"
+  if metric == "arrival_separation" then field = "target"
+  do i = 1 to rows[0]
+    row = rows[i]
+    if member(data, row, field) \== id then iterate
+    commands = .int[]
+    call data.children(data.member(row, "path"), commands)
+    path = ""
+    do j = 1 to commands[0]
+      segment = commands[j]
+      op = data.node_get(data.element(segment, 1))
+      if op \== "M" & op \== "L" & op \== "C" then iterate
+      path = strip(path op)
+      do k = 2 to data.node_count(segment)
+        path = path data.node_get(data.element(segment, k))
+      end
+    end
+    if path \== "" then result = result || '<path data-route="' || xml_text(member(data, row, "id")) || '" d="' || path || '"/>'
+    tip = edge_tip(data, row, 0)
+    if tip[0] = 2 then result = result || '<circle cx="' || tip[1] || '" cy="' || tip[2] || '" r="4" fill="' || colour || '"/>'
+  end
+  return result || '</g>'
+
+xml_text: procedure = .string
+  arg content = .string
+  content = changestr("&", content, "&amp;")
+  content = changestr("<", content, "&lt;")
+  content = changestr(">", content, "&gt;")
+  return changestr('"', content, "&quot;")
+
 finding_key: procedure = .string
   arg data = .rxjson..jsondocument, row = .int
   return jsonquote(member(data, row, "kind")) || jsonquote(member(data, row, "relationship")) || ,
@@ -439,6 +1165,8 @@ new_findings: procedure = .string
 
 new_contacts: procedure = .string
   arg before = .rxjson..jsondocument, after = .rxjson..jsondocument
+  old_scale = number(before, before.root(), "scale_px_per_pt")
+  new_scale = number(after, after.root(), "scale_px_per_pt")
   do kind = 1 to 3
     field = word("crossings shared_runs unmeasured_contact_pairs", kind)
     old = .int[]
@@ -452,13 +1180,13 @@ new_contacts: procedure = .string
     do i = 1 to old[0]
       key = member(before, old[i], "routes") || member(before, old[i], "reason")
       value = 1.0
-      if kind = 2 then call before.node_float(before.member(old[i], "length_px"), value)
+      if kind = 2 then value = number(before, old[i], "length_px") / old_scale
       call add_metric seen, key, value
     end
     do i = 1 to new[0]
       key = member(after, new[i], "routes") || member(after, new[i], "reason")
       value = 1.0
-      if kind = 2 then call after.node_float(after.member(new[i], "length_px"), value)
+      if kind = 2 then value = number(after, new[i], "length_px") / new_scale
       existing = seen.get(key)
       if existing == "" then return "added " || field || " for " || key
       if value - (existing as .float) > 0.000001 then return "increased " || field || " for " || key

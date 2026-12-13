@@ -2,6 +2,9 @@
 options levelb
 namespace diagram_assess expose run scan
 import diagram_drawing
+import diagram_ownership
+import diagram_composition
+import diagram_publication
 import data
 import rxfnsb
 import rxjson
@@ -13,7 +16,7 @@ import rxjson
  * @return command status, independent of the number of findings */
 run: procedure = .int
   arg source = .string, width = .int, compact = 0, aesthetics = 0, profile = "", ,
-    scan_only = 0, source_owner = "", target_owner = "", near_pt = 12.0, live_geometry = "", live_projection = ""
+    scan_only = 0, source_owner = "", target_owner = "", near_pt = 12.0, live_geometry = "", live_projection = "", guide_file = ""
   if width < 1 then return failure(source, "expected a positive pixel width")
   data = .rxjson..jsondocument
   if live_geometry == "" then data = .rxjson..jsondocument((readbinary(source)) as .string)
@@ -79,12 +82,18 @@ run: procedure = .int
     report = caption_finding(current.id(), box, frame, scale, compact)
     if report \== "" then findings[findings[0] + 1] = report
   end
+  projection_text = live_projection
+  if live_geometry == "" & projection_status \== "absent" then projection_text = diagram_ownership..projection_text(source)
+  ownership = diagram_ownership..review(data,root,scale,compact,findings,projection_text)
+  contacts = diagram_ownership..contact_index(ownership)
+  publication = ""
   scanned = ""
   if scan_only | profile \== "" then do
-    scanned = scan_report(data, root, edges, routes, frame, width, tolerance, profile, source_owner, target_owner, near_pt)
+    scanned = scan_report(data, root, edges, routes, frame, width, tolerance, profile, source_owner, target_owner, near_pt, ,
+      contacts, source, compact, findings, publication)
     if left(scanned, 1) \== "{" then return failure(source, scanned)
     if scan_only then do
-      say scanned
+      say left(scanned,length(scanned)-1) || ',"ownership":' || ownership || '}'
       return 0
     end
     scanned = ',"scan":' || scanned
@@ -100,13 +109,19 @@ run: procedure = .int
       else own_contact = current.crosses(box)
     end
     unresolved = own_contact < 0
-    check_caption = box[0] > 0 & own_contact = 0
+    /* A halo can interrupt a caption's own line by design. It cannot make
+     * a different line safe to read through that caption. In particular,
+     * the two directions of a retry loop have different source nodes. */
+    check_caption = box[0] > 0 & (own_contact = 0 | aesthetics)
     do j = 1 to routes[0]
       peer = routes[j]
-      if i = j | peer.source() \== current.source() | peer.target() == current.target() then iterate
-      if j > i & current.size() > 0 & peer.size() > 0 then do
+      if i = j then iterate
+      sibling = peer.source() == current.source() & peer.target() \== current.target()
+      if \sibling & \aesthetics then iterate
+      if sibling & j > i & current.size() > 0 & peer.size() > 0 then do
         shared = current.shared_departure(peer)
-        if shared > 0.0 then do
+        if shared > 0.0 & diagram_ownership..intended_contact(contacts,current.id(),peer.id(), ,
+          current.x(1),current.y(1),current.x(1),current.y(1)) == "" then do
           findings[findings[0] + 1] = '{"kind":"shared-departure","relationship":' || jsonquote(current.id()) || ,
             ',"competing_relationship":' || jsonquote(peer.id()) || ',"source":' || jsonquote(current.source()) || ,
             ',"shared_length_px":' || (shared * scale) || ,
@@ -114,6 +129,10 @@ run: procedure = .int
         end
       end
       if check_caption = 0 then iterate
+      if aesthetics & own_contact > 0 & current.source() == peer.target() & current.target() == peer.source() then
+        findings[findings[0]+1] = '{"kind":"loop-caption-on-line","severity":"review","relationship":' || jsonquote(current.id()) || ,
+          ',"return_relationship":' || jsonquote(peer.id()) || ',"caption_bounds_px":' || fitted_box(box,frame,scale) || ,
+          advice(compact, "Trace the outward and return arrows. Try separate horizontal tracks with each caption beside its own line.")
       if peer.size() = 0 then do
         unresolved = 1
         iterate
@@ -124,7 +143,9 @@ run: procedure = .int
         iterate
       end
       if segment = 0 then iterate
-      findings[findings[0] + 1] = '{"kind":"caption-crosses-branch","relationship":' || jsonquote(current.id()) || ,
+      contact_kind = "caption-crosses-route"
+      if sibling then contact_kind = "caption-crosses-branch"
+      findings[findings[0] + 1] = '{"kind":' || jsonquote(contact_kind) || ',"relationship":' || jsonquote(current.id()) || ,
         ',"competing_relationship":' || jsonquote(peer.id()) || ',"source":' || jsonquote(current.source()) || ,
         ',"target":' || jsonquote(current.target()) || ',"competing_target":' || jsonquote(peer.target()) || ,
         ',"caption_bounds_px":' || fitted_box(box, frame, scale) || ,
@@ -139,9 +160,41 @@ run: procedure = .int
   call assess_clearance data, root, edges, routes, scale, compact, clearances, gaps, findings
   complete = .int
   complete = unmeasured[0] = 0 & unresolved_captions[0] = 0 & unmeasured_styles[0] = 0 & gaps[0] = 0
-  polish = ""
-  if aesthetics then
-    polish = ',"aesthetics":' || visual_review(data, root, edges, routes, frame, scale, compact, findings, complete)
+  audit = .rxjson..jsondocument(ownership)
+  if audit.node_get(audit.member(audit.root(),"coverage_complete")) == "false" then complete = 0
+  polish = ',"ownership":' || ownership
+  publication_status = "unmeasured"
+  if aesthetics & publication == "" then do
+    limits = .float[]
+    sampled = .string[]
+    publication = diagram_publication..review(data,source,width as .float,compact,findings,limits,sampled)
+    if publication == "" then return 1
+  end
+  if publication \== "" then do
+    ink = .rxjson..jsondocument(publication)
+    publication_status = ink.node_get(ink.member(ink.root(),"status"))
+    if publication_status \== "measured" then complete = 0
+    polish = polish || ',"publication":' || publication
+  end
+  if aesthetics then do
+    kind = ""
+    if projection_text \== "" then do
+      view = .rxjson..jsondocument(projection_text)
+      if view.valid() then kind = view.node_get(view.member(view.root(),"kind"))
+    end
+    suggestions = .string[]
+    composition = diagram_composition..review(data, root, scale, compact, suggestions, guide_file, kind)
+    if left(composition,1) \== "{" then return failure(source, composition)
+    observed = .rxjson..jsondocument(composition)
+    placement = observed.node_get(observed.member(observed.root(),"status"))
+    if placement == "unmeasured" then complete = 0
+    polish = polish || ',"aesthetics":' || visual_review(data, root, edges, routes, frame, scale, compact, findings, complete, ,
+      contacts, publication_status, placement)
+    do i = 1 to suggestions[0]
+      findings[findings[0]+1] = suggestions[i]
+    end
+    polish = polish || ',"composition":' || composition
+  end
   labels = assess_labels(data, scale, compact, findings, complete)
   phase = ""
   if live_geometry \== "" then phase = '"phase":"before-svg",'
@@ -526,13 +579,13 @@ assess_clearance: procedure
  * within the numeric tolerances reported by this review. */
 scan_report: procedure = .string
   arg data = .rxjson..jsondocument, root = .int, edges = .int[], graph = .route[], frame = .float[], ,
-    width = .int, tolerance = .float, profile_file = .string, source_owner = .string, target_owner = .string, near_pt = .float
+    width = .int, tolerance = .float, profile_file = .string, source_owner = .string, target_owner = .string, near_pt = .float, ,
+    contacts = .data..StringTreeMap, source = .string, compact = .int, expose findings = .string[], expose publication = .string
   span_nodes = .int[]
   call data.children(data.member(root, "spans"), span_nodes)
   all_routes = .route[]
   ids = .data..StringTreeMap()
   dashed = .int[]
-  groups = .string[]
   suppressed = .string[]
   current = .route
   id = .string
@@ -566,10 +619,7 @@ scan_report: procedure = .string
     call ids.put(id, slot as .string)
     all_routes[slot] = current
     dashed[slot] = data.node_get(data.member(entry, "line")) == "dashed"
-    group = ""
-    if data.node_get(data.member(entry, "routing_kind")) == "trunk" then
-      group = data.node_get(data.member(entry, "routing_group"))
-    groups[slot] = group
+
   end
 
   selected = .int[]
@@ -621,16 +671,18 @@ scan_report: procedure = .string
   near_runs = .string[]
   curve_gaps = .string[]
   unknown = .string[]
-  totals = scan_contacts(all_routes, chosen, dashed, groups, frame, scale, near_pt, crossings, shared, near_runs, curve_gaps, unknown)
+  totals = scan_contacts(all_routes, chosen, dashed, contacts, frame, scale, near_pt, crossings, shared, near_runs, curve_gaps, unknown)
   complete = totals[1] = 0 & unknown[0] = 0 & unmeasured[0] = 0
   checks = .string[]
   if profile_id \== "" then do
     checks[1] = maximum_check("path-crossings", crossings[0] as .float, thresholds[1], complete)
     checks[2] = maximum_check("path-shared-stroke", totals[2], thresholds[2], complete & totals[3] = 0.0)
-    checks[3] = '{"metric":"glyph-ink","status":"unmeasured"}'
-    checks[4] = '{"metric":"arrow-ink","status":"unmeasured"}'
-    checks[5] = '{"metric":"rendered-text-contrast","status":"unmeasured"}'
-    checks[6] = '{"metric":"rendered-graphic-contrast","status":"unmeasured"}'
+    sampled = .string[]
+    publication = diagram_publication..review(data,source,scale*(frame[3]-frame[1]),compact,findings,thresholds,sampled)
+    if publication == "" then return "invalid publication"
+    do i = 1 to 4
+      checks[i+2] = sampled[i]
+    end
   end
   return '{"width_px":' || width || ',"scale_px_per_pt":' || scale || ',"units":"pt","profile":' || text_or_null(profile_id) || ,
     ',"selected_routes":' || jsonarray(path_ids) || ',"route_count":' || graph[0] || ',"span_count":' || span_nodes[0] || ,
@@ -664,6 +716,16 @@ scan_profile: procedure = .string
     return "expected profile max_shared_stroke_px from 0 to 100000"
   thresholds[1] = count as .float
   thresholds[2] = length
+  keys = "min_glyph_height_px min_arrow_extent_px min_text_contrast min_graphic_contrast"
+  defaults = "8 6 4.5 3"
+  limit = .float
+  do k = 1 to 4
+    limit_slot = profile.member(limits,word(keys,k))
+    limit = word(defaults,k) as .float
+    if limit_slot > 0 then
+      if profile.node_float(limit_slot,limit) \= 0 | limit < 0.0 then return "invalid " || word(keys,k)
+    thresholds[2+k] = limit
+  end
   height = .int
   viewport = profile.member(root, "viewport")
   if viewport > 0 then do
@@ -763,7 +825,7 @@ distance_pt: procedure = .float
   return (dx * dx + dy * dy) ** 0.5
 
 scan_contacts: procedure = .float[]
-  arg routes = .route[], chosen = .data..StringTreeMap, dashed = .int[], groups = .string[], frame = .float[], ,
+  arg routes = .route[], chosen = .data..StringTreeMap, dashed = .int[], contacts = .data..StringTreeMap, frame = .float[], ,
     scale = .float, near_pt = .float, expose crossings = .string[], expose shared = .string[], ,
     expose near_runs = .string[], expose curve_gaps = .string[], expose unknown = .string[]
   first = .route
@@ -800,7 +862,7 @@ scan_contacts: procedure = .float[]
       unresolved = 0
       longest_shared = 0.0
       shared_count = 0
-      same_trunk = groups[i] \== "" & groups[i] == groups[j] & first.source() == second.source()
+
       observed = .data..StringTreeMap()
       do a = 2 to first.size()
         ax = first.x(a - 1)
@@ -829,12 +891,16 @@ scan_contacts: procedure = .float[]
           touch = line_contact(ax, ay, bx, b_y, cx, cy, dx, dy)
           if touch[0] = 0 then iterate
           if touch[1] = 1.0 then do
+            if diagram_ownership..intended_contact(contacts,first.id(),second.id(),touch[2],touch[3],touch[2],touch[3]) \== "" then iterate
             point = fitted_point(touch[2], touch[3], frame, scale)
             if observed.get(point) \== "" then iterate
             call observed.put(point, "yes")
             crossings[crossings[0] + 1] = '{' || detail || ',"point_px":' || point || '}'
           end
           else if touch[1] = 2.0 then do
+            intended = diagram_ownership..intended_contact(contacts,first.id(),second.id(),touch[2],touch[3],touch[4],touch[5])
+            if intended == "symbol" | intended == "reporting" then iterate
+            same_trunk = intended == "trunk"
             length_px = touch[6] * scale
             shared[shared[0] + 1] = '{' || detail || ',"start_px":' || fitted_point(touch[2], touch[3], frame, scale) || ,
               ',"end_px":' || fitted_point(touch[4], touch[5], frame, scale) || ',"length_px":' || length_px || ,
@@ -848,7 +914,11 @@ scan_contacts: procedure = .float[]
             end
           end
           else if (touch[2] = 0.0 & a > 2) | (touch[2] = 1.0 & a < first.size()) | ,
-            (touch[3] = 0.0 & b > 2) | (touch[3] = 1.0 & b < second.size()) then unresolved = 1
+            (touch[3] = 0.0 & b > 2) | (touch[3] = 1.0 & b < second.size()) then do
+            join_x = ax + touch[2] * (bx-ax)
+            join_y = ay + touch[2] * (b_y-ay)
+            if diagram_ownership..intended_contact(contacts,first.id(),second.id(),join_x,join_y,join_x,join_y) == "" then unresolved = 1
+          end
           if crossings[0] + shared[0] + near_runs[0] + curve_gaps[0] + unknown[0] >= 2048 then do
             totals[1] = 1.0
             totals[2] = totals[2] + longest_shared
@@ -869,7 +939,7 @@ scan_contacts: procedure = .float[]
         curve_gaps[curve_gaps[0] + 1] = '{' || detail || ',"distance_bounds_pt":[' || curve_low || ',' || curve_high || ']' || ,
           ',"distance_bounds_px":[' || (curve_low * scale) || ',' || (curve_high * scale) || '],"status":' || jsonquote(status) || '}'
       end
-      run = first.near_track(second, near_pt)
+      run = first.near_track(second, near_pt, contacts)
       if run[0] > 0 then
         near_runs[near_runs[0] + 1] = '{' || detail || ',"centreline_gap_pt":' || run[1] || ',"parallel_pt":' || run[2] || '}'
     end
@@ -972,12 +1042,13 @@ line_contact: procedure = .float[]
  * resolved opaque paint. Comparisons are advisory and use one fitted width. */
 visual_review: procedure = .string
   arg data = .rxjson..jsondocument, root = .int, edges = .int[], routes = .route[], frame = .float[], ,
-    scale = .float, compact = .int, expose findings = .string[], expose complete = .int
+    scale = .float, compact = .int, expose findings = .string[], expose complete = .int, ,
+    contacts = .data..StringTreeMap, ink_status = .string, placement = .string
   nodes = .int[]
   call data.children(data.member(root, "nodes"), nodes)
   frames = .int[]
   call data.children(data.member(root, "containers"), frames)
-  boxes = .visual_box[]
+  boxes = .diagram_composition..visual_box[]
   invalid_boxes = .string[]
   ignored = .string[]
   alignments = .string[]
@@ -997,13 +1068,13 @@ visual_review: procedure = .string
   if theme < 1 then text = "#0F172A"
   family = data.node_get(data.member(root, "typeface"))
   pair = data.member(root, "comparison") > 0
-  item = .visual_box
+  item = .diagram_composition..visual_box
   i = .int
   do i = 1 to nodes[0] + frames[0]
     is_frame = i > nodes[0]
     if is_frame then mark = frames[i - nodes[0]]
     else mark = nodes[i]
-    item = .visual_box(data, mark, is_frame, pair)
+    item = .diagram_composition..visual_box(data, mark, is_frame, pair)
     boxes[i] = item
     if \item.valid() then invalid_boxes[invalid_boxes[0] + 1] = jsonquote(item.id())
     else if \item.eligible() then ignored[ignored[0] + 1] = jsonquote(item.id())
@@ -1031,14 +1102,14 @@ visual_review: procedure = .string
     else unknown_marks[unknown_marks[0] + 1] = '{' || substr(detail, 2) || '}'
     call paint_sample detail, canvas, "none", canvas, text, 1, compact, colours, unknown_styles, findings
   end
-  call box_review boxes, frame, scale, compact, alignments, spacing, sizes, findings
-  call track_review data, root, edges, routes, frame, scale, compact, crowded, unknown_tracks, findings
+  if placement == "observed" then call box_review boxes, frame, scale, compact, alignments, spacing, sizes, findings
+  call track_review data, root, edges, routes, frame, scale, compact, crowded, unknown_tracks, findings, contacts
 
   supported = invalid_boxes[0] = 0 & unknown_styles[0] = 0 & unknown_tracks[0] = 0 & unknown_marks[0] = 0
   complete = complete & supported
   result = '{"coverage_complete":' || boolean_json(supported) || ',"unmeasured_boxes":' || jsonarray(invalid_boxes) || ,
     ',"unmeasured_paint":' || jsonarray(unknown_styles) || ',"unmeasured_connector_tracks":' || jsonarray(unknown_tracks) || ,
-    ',"unmeasured_marks":' || jsonarray(unknown_marks) || ',"glyph_ink_status":"unmeasured"'
+    ',"unmeasured_marks":' || jsonarray(unknown_marks) || ',"glyph_ink_status":' || jsonquote(ink_status)
   if \compact then result = result || ',"basis":"native rendered geometry and nominal renderer styles"' || ,
     ',"excluded_layout_marks":' || jsonarray(ignored) || ,
     ',"alignment":' || jsonarray(alignments) || ',"spacing":' || jsonarray(spacing) || ',"box_sizes":' || jsonarray(sizes) || ,
@@ -1057,88 +1128,15 @@ visual_omissions: procedure
       ',"owner":' || text_or_null(owner_id) || '}'
   end
 
-visual_box: class
-  _id = .string
-  _parent = .string
-  _panel = .string
-  _shape = .string
-  _rect = .float[]
-  _valid = .int
-  _eligible = .int
-  _pins = .int
-
-  *: factory
-    arg data = .rxjson..jsondocument, node = .int, is_frame = .int, pair = .int
-    _valid = 0
-    _eligible = 0
-    if data.node_string(data.member(node, "id"), _id) \= 0 | _id == "" then return
-    slot = data.member(node, "parent")
-    if slot > 0 & data.node_type(slot) \== "null" then
-      if data.node_string(slot, _parent) \= 0 then return
-    if pair then _panel = left(_id, 6)
-    call data.node_int(data.member(node, "pin_axes"), _pins)
-    if data.node_get(data.member(node, "pinned")) == "true" then _pins = 3
-    _shape = data.node_get(data.member(node, "shape"))
-    if _shape == "" then _shape = "rectangle"
-    value = .float
-    do i = 1 to 4
-      if data.node_float(data.member(node, word("x y width height", i)), value) \= 0 then return
-      if floatabs(value) > 1000000000.0 then return
-      if i > 2 then do
-        if value <= 0.0 then return
-        value = _rect[i - 2] + value
-      end
-      _rect[i] = value
-    end
-    _valid = 1
-    _eligible = \(is_frame | _shape == "initial" | _shape == "final" | _shape == "decision" | ,
-      _shape == "merge" | _shape == "fork" | _shape == "join" | _shape == "archimate-view" | ,
-      left(_shape, 7) == "timing-" | left(_shape, 6) == "gantt-" | left(_shape, 9) == "strategy-")
-
-  id: method = .string
-    return _id
-  shape: method = .string
-    return _shape
-  valid: method = .int
-    return _valid
-  eligible: method = .int
-    return _eligible
-  parent: method = .string
-    return _parent
-  panel: method = .string
-    return _panel
-  sibling: method = .int
-    arg other = .visual_box
-    return _parent == other.parent() & _panel == other.panel()
-  rect: method = .float[]
-    return _rect
-  lo: method = .float
-    arg axis = .int
-    return _rect[axis]
-  hi: method = .float
-    arg axis = .int
-    return _rect[axis + 2]
-  extent: method = .float
-    arg axis = .int
-    return _rect[axis + 2] - _rect[axis]
-  pinned: method = .int
-    arg axis = .int
-    if axis = 1 then return _pins = 1 | _pins = 3
-    return _pins >= 2
-  anchor: method = .float
-    arg axis = .int, kind = .int
-    if kind = 1 then return (_rect[axis] + _rect[axis+2]) / 2.0
-    return _rect[axis + (kind - 2) * 2]
-
 /* Neighbour search uses a real common strip and refuses to jump over
  * intervening marks. A third box supplies a reference for a stagger. */
 box_review: procedure
-  arg boxes = .visual_box[], frame = .float[], scale = .float, compact = .int, ,
+  arg boxes = .diagram_composition..visual_box[], frame = .float[], scale = .float, compact = .int, ,
     expose alignment = .string[], expose spacing = .string[], expose sizes = .string[], expose findings = .string[]
-  first = .visual_box
-  second = .visual_box
-  third = .visual_box
-  blocker = .visual_box
+  first = .diagram_composition..visual_box
+  second = .diagram_composition..visual_box
+  third = .diagram_composition..visual_box
+  blocker = .diagram_composition..visual_box
   neighbour = .int[]
   i = .int
   j = .int
@@ -1213,11 +1211,11 @@ guide_anchor: procedure = .string
   return word("centre left right middle top bottom", 3 * (axis - 1) + anchor)
 
 compare_triple: procedure
-  arg first = .visual_box, second = .visual_box, third = .visual_box, ids = .string, axis = .int, frame = .float[], ,
+  arg first = .diagram_composition..visual_box, second = .diagram_composition..visual_box, third = .diagram_composition..visual_box, ids = .string, axis = .int, frame = .float[], ,
     scale = .float, minimum = .float, compact = .int, expose spacing = .string[], expose findings = .string[]
   stable = 0
   offset = .float
-  moved = .visual_box
+  moved = .diagram_composition..visual_box
   best = floatmin(24.0, minimum * 0.15)
   selected = ""
   do anchor = 1 to 3
@@ -1270,10 +1268,10 @@ compare_triple: procedure
       advice(compact, "Compare evening the two edge gaps, respecting positions that encode meaning.")
 
 size_review: procedure
-  arg boxes = .visual_box[], scale = .float, compact = .int, expose sizes = .string[], expose findings = .string[]
+  arg boxes = .diagram_composition..visual_box[], scale = .float, compact = .int, expose sizes = .string[], expose findings = .string[]
   grouped = .int[]
-  first = .visual_box
-  peer = .visual_box
+  first = .diagram_composition..visual_box
+  peer = .diagram_composition..visual_box
   j = .int
   do i = 1 to boxes[0]
     first = boxes[i]
@@ -1454,19 +1452,17 @@ paint_sample: procedure
 
 track_review: procedure
   arg data = .rxjson..jsondocument, root = .int, edges = .int[], routes = .route[], frame = .float[], ,
-    scale = .float, compact = .int, expose crowded = .string[], expose unknown = .string[], expose findings = .string[]
+    scale = .float, compact = .int, expose crowded = .string[], expose unknown = .string[], expose findings = .string[], ,
+    contacts = .data..StringTreeMap
   first = .route
   second = .route
   strokes = .float[]
-  groups = .string[]
   pair = data.member(root, "comparison") > 0
   i = .int
   do i = 1 to routes[0]
     first = routes[i]
     edge = edges[i]
-    group = data.node_get(data.member(edge, "routing_group"))
-    if data.node_get(data.member(edge, "routing_kind")) \== "trunk" then group = ""
-    groups[i] = group
+
     stroke = 1.5
     if data.member(edge, "change") > 0 then stroke = 2.5
     slot = data.member(edge, "stroke_width")
@@ -1483,11 +1479,11 @@ track_review: procedure
       second = routes[j]
       if second.size() = 0 | strokes[j] <= 0.0 then iterate
       if pair & left(first.id(), 6) \== left(second.id(), 6) then iterate
-      if groups[i] \== "" & groups[i] == groups[j] & first.source() == second.source() then iterate
+
       detail = ',"relationship":' || jsonquote(first.id()) || ',"competing_relationship":' || jsonquote(second.id())
-      call port_review first, second, detail, frame, scale, compact, crowded, findings
+      call port_review first, second, detail, frame, scale, compact, crowded, findings, contacts
       ink = (strokes[i] + strokes[j]) / 2.0
-      track = first.near_track(second, ink + 8.0 / scale)
+      track = first.near_track(second, ink + 8.0 / scale, contacts)
       if track[0] = 0 then iterate
       evidence = detail || ',"gap_px":' || ((track[1] - ink) * scale) || ',"parallel_px":' || (track[2] * scale) || ,
         ',"segment_start_px":' || fitted_point(track[3], track[4], frame, scale) || ,
@@ -1502,7 +1498,7 @@ track_review: procedure
 
 port_review: procedure
   arg first = .route, second = .route, detail = .string, frame = .float[], scale = .float, compact = .int, ,
-    expose crowded = .string[], expose findings = .string[]
+    expose crowded = .string[], expose findings = .string[], contacts = .data..StringTreeMap
   a = .int
   b = .int
   owner = .string
@@ -1522,6 +1518,7 @@ port_review: procedure
       b = second.size()
       role = "arrival"
     end
+    if diagram_ownership..intended_contact(contacts,first.id(),second.id(),first.x(a),first.y(a),second.x(b),second.y(b)) \== "" then iterate
     dx = first.x(a) - second.x(b)
     dy = first.y(a) - second.y(b)
     distance = (dx * dx + dy * dy) ** 0.5 * scale
@@ -1721,7 +1718,7 @@ route: class
     return _tracks
 
   near_track: method = .float[]
-    arg peer = .route, max_distance = .float
+    arg peer = .route, max_distance = .float, contacts = .data..StringTreeMap
     other = peer.tracks()
     best = .float[]
     nearest = max_distance
@@ -1739,6 +1736,11 @@ route: class
         finish = floatmin(high, floatmax(other[j + 2], other[j + 3]))
         overlap = finish - start
         if overlap < 36.0 then iterate
+        if distance = 0.0 then do
+          if axis = 1.0 then intended = diagram_ownership..intended_contact(contacts,_id,peer.id(),start,across,finish,across)
+          else intended = diagram_ownership..intended_contact(contacts,_id,peer.id(),across,start,across,finish)
+          if intended \== "" then iterate
+        end
         if best[0] > 0 then
           if distance = nearest & overlap <= best[2] then iterate
         nearest = distance

@@ -146,7 +146,7 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
         throw std::runtime_error("cannot publish complete diagram array text");
 }
 
-enum class Operation { create, fonts, label_width, label_height, set_label_lines, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head,
+enum class Operation { create, fonts, sample_ink, label_width, label_height, set_label_lines, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head,
                        set_edge_label, set_edge_style, set_edge_clearance, add_span,
                        add_loop_span, set_span_style, set_span_caption_offset, set_span_stroke_width,
                        add_anchored_box, layout, layout_view, last_result, doc_diagnostic, close,
@@ -587,6 +587,9 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         }
         case Operation::status: integer(result, resource(args[0], Kind::result).result->diagnostic.code); break;
         case Operation::fonts: text(result, resource(args[0], Kind::document).document->fonts()); break;
+        case Operation::sample_ink:
+            text(result, resource(args[0], Kind::document).document->sample_ink(input(args[1], method, 2097152)));
+            break;
         case Operation::label_height: {
             const auto height = resource(args[0], Kind::document).document->label_height(input(args[1], method, 4096));
             SETFLOAT(result, height);
@@ -634,6 +637,7 @@ DIAGRAM_METHOD(label_width, label_width)
 DIAGRAM_METHOD(label_height, label_height)
 DIAGRAM_METHOD(set_label_lines, set_label_lines)
 DIAGRAM_METHOD(fonts, fonts)
+DIAGRAM_METHOD(sample_ink, sample_ink)
 DIAGRAM_METHOD(set_node_drawing, set_node_drawing)
 DIAGRAM_METHOD(add_node_text, add_node_text)
 DIAGRAM_METHOD(add_node_mark, add_node_mark)
@@ -790,6 +794,7 @@ ADDMETHODPROC(label_width, "diagram.document", "label_width", ".float", "text=.s
 ADDMETHODPROC(label_height, "diagram.document", "label_height", ".float", "lines=.string");
 ADDMETHODPROC(set_label_lines, "diagram.document", "set_label_lines", ".int", "id=.string,lines=.string");
 ADDMETHODPROC(fonts, "diagram.document", "fonts", ".string", "");
+ADDMETHODPROC(sample_ink, "diagram.document", "sample_ink", ".string", "svg=.string");
 ADDMETHODPROC(add_node_text, "diagram.document", "add_node_text", ".int",
     "node=.string,id=.string,text=.string,x=.float,y=.float,align=.string,style=.string");
 ADDMETHODPROC(add_node_mark, "diagram.document", "add_node_mark", ".int",

@@ -25,10 +25,10 @@ links to alternate route styles and editable variants.
 
 The command checks and draws each source through the regular CLI. It
 checks C4 relationship IDs, endpoints, arrow directions and visible
-captions against the corpus. The diagrams and assessment files record
-what the current renderer produces. The earlier visual review corpus has
-additional checks for C4 focus and containment, purpose-led edits and
-profile-specific readability.
+captions against the corpus. Each assessment uses the same 640 px width
+and includes [publication evidence](alpha-assess.md), [ownership](alpha-ownership.md)
+and [composition](alpha-composition.md). Read the coverage fields before
+comparing findings, especially on thin strokes in a wide view.
 
 The driver writes the index only after checking every case. If a case fails,
 the output directory contains the files produced up to that point for

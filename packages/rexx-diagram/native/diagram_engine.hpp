@@ -292,6 +292,10 @@ struct Document {
     double label_height(const std::string &lines) const;
     /** Supported font names and host availability as JSON, without changing the theme. */
     std::string fonts() const;
+    /** Sample a validated native SVG at its PNG delivery size without changing
+     * the document. JSON carries mark areas, bounds and contrast, or an
+     * explicit reason when the renderer, scene or sampling budget precludes it. */
+    std::string sample_ink(const std::string &svg) const;
     ConnectorSpacing connector_spacing() const noexcept { return connector_spacing_; }
     std::shared_ptr<const LayoutInput> capture(Settings settings) const;
     void commit_edit(Document &candidate) noexcept;

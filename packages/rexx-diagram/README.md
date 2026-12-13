@@ -70,18 +70,18 @@ The user and the agent should be able to use the same project, commands,
 skills and inspector in a checkout and in the installed product. Compile and
 link one Level B application with the Level L readers, model and RXPA
 provider. Run the linked image with RXVM and feed the same image to RXForge.
-Use cREXX for the migration. Keep platform integration thin. Preserve the
-existing development checks as a separate reference until each replacement
-has an independent test. Never dispatch an unsupported operation to Python.
+Use cREXX for application logic and keep platform integration thin.
+Verify the public command, its maintained examples and independent negative
+cases together. No diagram command dispatches to Python.
 
 | Step | State | Acceptance |
 |---|---|---|
 | 16.1 · AC72 | Done locally | One public command, command help, assets and capability manifest. Build the RXVM command with Python disabled and without requiring RXForge. Run the common acceptance suite and compare actual outputs, errors and source preservation across RXVM and RXForge on Apple Silicon. |
 | 16.2 · AC73 | Done locally | Port notation entry points including ArchiMate, objects and embedded charts. Retain model queries, placement edits and replay with checked identities and diagnostics. |
-| 16.3 · AC74 | In progress | Port rendered measurements, profiles, connector and aesthetic checks, including typography, colour, alignments and spacing. Compare positive, negative and incomplete cases at the same width. Expose evidence through the common inspector. |
-| 16.4 · AC75 | In progress | Migrate scan, crop, edit, branch, compare, replay and bounded improvement. Check trial selection, ties, failed edits, recovery and the same-width reading examples. |
+| 16.3 · AC74 | Done locally on Apple Silicon | Port rendered measurements, profiles, connector and aesthetic checks, including typography, colour, alignments and spacing. Compare positive, negative and incomplete cases at the same width. Expose evidence through the common inspector. |
+| 16.4 · AC75 | Done locally on Apple Silicon | Migrate scan, crop, edit, branch, compare, replay and bounded improvement. Check trial selection, ties, failed edits, recovery and the same-width reading examples. |
 | 16.5 · AC76 | Done locally | Export the same scene to PNG, selectable vector PDF and interactive Canvas. Check bounds, text and picking. Preserve Miro file and revision-bound board exchange including reconnect, stale sources and rejected edits. |
-| 16.6 · AC77 | In progress | Replace Python galleries, development commands and acceptance harnesses with equivalent maintained checks. Remove the reference implementation after comparing the corpus, negative cases and public workflows. Verify a Python-free build, test and install. |
+| 16.6 · AC77 | Done locally on Apple Silicon | Replace Python galleries, development commands and acceptance harnesses with equivalent maintained checks. Remove the reference implementation after comparing the corpus, negative cases and public workflows. Verify a Python-free build, test and install. |
 
 AC72 supplies the common runner for AC73–76. AC77 depends on every port.
 Keep the Linux source-consumer contract and Apple Silicon distribution
@@ -102,14 +102,14 @@ measurements are unavailable and which edits preserve explicit constraints.
 | Increment | State | Acceptance |
 |---|---|---|
 | 16.3a · AC74 | Done locally on Apple Silicon | Retain the Referral and Service drawing. Use one Pango/Cairo text service before routing and expose label fit, resolved faces, geometry and ports through Rexx. Detect the fixed Menlo overflow before SVG, clear Helvetica and automatic sizing, preserve fixed dimensions and pins. Check live, closed and reopened JSON results, failures and distinct cylinder ports. Exercise the common command under RXVM and RXForge on Apple Silicon. |
-| 16.3b · AC74 | Planned after 16.3a review | Record compound decorations and shared reporting bars with explicit owners. Check the ArchiMate, organisation and Shop examples with missing, detached and foreign contacts. |
+| 16.3b · AC74 | Done locally on Apple Silicon | Record compound decorations and shared reporting bars with explicit owners. Check the ArchiMate, organisation and Shop examples with missing, detached and foreign contacts. |
 | 16.3b.1 · AC74 | Done locally on Apple Silicon | Font management and wrapping. Depends on 16.3a and precedes 16.3c. Exercise the same Referral sources at 640 px on the Apple Silicon RXVM and RXForge applications. |
-| 16.3c · AC74 | Planned | Extend measured text across the palette. Resolve visible ink, clipping, occlusion and effective contrast with bounded evidence for a named target. Check unsupported fonts, backgrounds and incomplete evidence. |
-| 16.3d · AC74 | Planned | Recover grouped routing, composition and alignment on Kubernetes, Shop, Service and repeat riders. Protect positions that carry meaning. |
+| 16.3c · AC74 | Done locally on Apple Silicon | Extend measured text across the palette. Resolve visible ink, clipping, occlusion and effective contrast with bounded evidence for a named target. Check unsupported fonts, backgrounds and incomplete evidence. |
+| 16.3d · AC74 | Done locally on Apple Silicon | Recover grouped routing, composition and alignment on Kubernetes, Shop, Service and repeat riders. Protect positions that carry meaning. |
 
 AC75 uses those measurements to compare protected routes, preserve ties
-and recover rejected edits. AC77 retains reference cases until independent
-positive, negative and incomplete checks cover each duty. Keep the current
+and recover rejected edits. AC77 covers independent positive, negative
+and incomplete cases through the common application. Keep the current
 export engines, selectable PDF text and interactive UI contract.
 
 **16.3b.1 acceptance.** Bundle the regular and semibold IBM Plex Sans,
@@ -134,7 +134,15 @@ font environment. Keep fit in logical points independent of rasterisation.
 Record any uncertainty about a viewer's font choice. Preserve the font
 licence, pinned versions and fallback policy when updating the package.
 
-**Proposed publication check for 16.3c and AC75.** Keep the useful feedback
+**Delivery boundary.** The five approved increments cover mark ownership,
+native publication evidence, composition, bounded editing and retirement
+of the earlier implementation. Exercise a fresh designer at 640 px, the
+linked and forged applications, the gallery, failure paths and a temporary
+source installation on Apple Silicon. Keep the separate broker, Linux
+consumer and release checks independent. Signing and publication are outside
+this increment.
+
+**Publication check for 16.3c and AC75.** Keep the useful feedback
 loop from the reference reader. First fit labels and route in world points.
 Then use the publication renderer at the requested width to measure only
 the marks at risk. Compare the isolated label, its clipped version and the
@@ -155,24 +163,24 @@ runtime and providers. DSLSH editor hosting is a separate build target.
 For editable views, `draw --placed` captures a self-contained snapshot.
 Regenerate earlier development snapshots before editing.
 
-**What remains before retiring the reference tests.**
+**Where to verify the common command.**
 
-- AC74 measures routed geometry, centred node label fit, nominal type and paint, profile paths,
-  connector clearance and [scorecard rules](examples/alpha-scorecard.md).
-  Retain the older checks for browser-measured glyphs, arrow ink, explicit
-  guide trials and notation-specific symbols until matching independent
-  fixtures pass. Report missing measurements to the reader.
+- AC74 uses [mark ownership](examples/alpha-ownership.md),
+  [publication evidence](examples/alpha-assess.md),
+  [composition trials](examples/alpha-composition.md) and the
+  [scorecard](examples/alpha-scorecard.md). Inspect the named target at
+  delivery width. Missing measurements and failed checks are separate.
 - AC75 includes crops, ordered [branches](examples/alpha-branch.md), replay,
-  revision checks and bounded clearance trials. The earlier task files for
-  automatic length, detour and arrival-separation trials with protected
-  routes, and the overlay comparisons, still need equivalent coverage.
-- AC77 includes a [catalogue check](tests/check_catalogue.sh), the
-  [offline gallery](examples/gallery.md) and one [command suite](tests/check_alpha_bundle.sh).
-  The optional [reference targets](tests/ReferenceTools.cmake) retain the
-  earlier regression cases. Retire those targets when AC74 and AC75 cover
-  their remaining checks. The separate session broker and its transport
-  client have their own runtime. The application and file exchange work
-  offline without that service.
+  revision checks, bounded clearance edits and [protected route
+  comparisons](examples/alpha-trials.md). Select the priority path from
+  the purpose of the view. Keep the editable starting point.
+- AC77 uses the [public command suite](tests/check_alpha_bundle.sh),
+  [catalogue](tests/check_catalogue.sh), [gallery](examples/gallery.md),
+  [geometry checks](tests/check_layout_examples.cmake), [Parcel replay](tests/check_parcel_trials.sh)
+  and [command parity](tests/check_command_parity.sh). These checks require
+  no Python. Optional interactive Canvas QA uses a browser as a consumer.
+  The separately hosted session broker, its transport client and their tests
+  have their own runtime. They are outside the application and installation.
 
 ### STEP15 · External Apple Silicon alpha
 
@@ -317,8 +325,7 @@ a shared view, trace the impact of a changed requirement, find a path that
 bypasses a required check, and demonstrate the repair. Use the common Level L
 DSL, the Rexx model and the RXPA provider. The installed tool must work from a
 relocated directory without Python, a checkout, compiler or developer PATH.
-Prefer Rexx and native dependencies for project tooling too. Track remaining
-Python migration separately from what a recipient actually needs.
+Use Rexx and native dependencies for project tooling as well.
 
 | Step and criterion | Acceptance |
 | --- | --- |
@@ -1364,8 +1371,8 @@ first representative RXAS early; execution remains owned by the Sol 6 worker.
 This is component QA on the existing local configuration, not milestone QA.
 
 Native owner: this README, engine/provider, package CMake and driver. Rexx owner:
-`rexx/diagram_positioners.crexx`, comparison/edit examples, fixtures and independent
-Python oracle. The selected component checks cover this contract, including
+`rexx/diagram_positioners.crexx`, comparison and edit examples, fixtures and
+independent geometry checks. The selected component checks cover this contract, including
 fractional two-anchor reflow. Stable AC01–AC09 and STEP01–STEP06 remain; completion
 of STEP04.1 does not close the wider STEP04/AC04/AC05 outcomes.
 
@@ -1611,7 +1618,7 @@ as a separate pair. Show actual node and route changes, crossings, bends
 and route length. Verify repeatable geometry and ID mapping. STEP05 authoring
 extensions and STEP06 Mermaid and delivery qualification retain their own gates.
 
-The comparison target writes `slice/compare/visual-edit-comparison.html`.
+See the `edits-human`, `edits-llm` and `frame-port` SVG/JSON pairs in `slice/compare/`.
 Its two editing cases start at the moved Service layout. The human request
 opens space to the right of Service by moving `db` right. The LLM request
 aligns `db` and `audit` with the child rows by moving them down. The third
@@ -1757,8 +1764,17 @@ The geometry's `drawing` object records the text engine, family, size and
 weight. Each centred node's `label_run` includes the resolved families,
 baseline, logical bounds and ink bounds in world points. Fit checks both
 bounds against the box. The same service measures connector captions for
-placement. This stage excludes custom text runs, clipping, occlusion and
-final pixel contrast. Redraw old geometry to obtain missing measurements.
+placement. Preflight checks centred node text before export. Redraw old
+geometry to obtain missing measurements.
+
+For the subsequent publication check, `assess DRAWING --aesthetics`
+pairs geometry with its sibling SVG. The Level B exporter validates the
+native scene and fits the viewport. The RXPA method
+`document.sample_ink(svg)` samples those layers in memory through
+librsvg and Cairo. It leaves the drawing intact. The Level B reader
+compares bounds, visibility and contrast with the profile and emits
+findings by owner. See [publication evidence](examples/alpha-assess.md#what-survives-at-the-delivery-width)
+for sampling limits, incomplete checks and the meaning of each ratio.
 
 ### UML objects and sequences (STEP05.1–STEP05.2)
 
@@ -1856,6 +1872,9 @@ Use CMake 3.24 or later, the owning cREXX tools and the selected external
 dependencies. Use a matching SDK with `rxc`, `rxas`, `rxlink`, `rxvm`,
 `rxfnsg`, the standard libraries, `rxfs` and the `_hash` provider and its
 `contracts/rx_hash.rxbin`. Install `rsvg-convert` to export PNG and PDF.
+The PNG inspector uses the development files for librsvg 2.52 or later.
+They are required for the standalone application. A source-only provider
+without them returns an explicit unmeasured result for publication ink.
 The source readers also require `rxlang` to generate the grammar
 and the matching `rxfnsl.rxbin` Level L runtime in the tools directory.
 Set `CREXX_TOOLS` to their `bin` directory, `AVOID_COLA` to the pinned Adaptagrams
@@ -1888,12 +1907,9 @@ macOS use `rexx_diagram_vm_check` to exercise the actual command, and
 `rexx_diagram_review` for the offline gallery. The [packaging recipe](examples/forge-alpha.md)
 adds the RXForge build and the direct comparison between both commands.
 
-The historical gallery pages, browser measurements and regression oracles
-below belong to a separate test build. Only that build needs
-`-DREXX_DIAGRAM_PYTHON_TOOLS=ON`. Its targets are `rexx_diagram_reference`,
-`rexx_diagram_reference_check` and `rexx_diagram_reference_review`. Its
-private entry point is `bin/diagram-reference`. It never supplies a fallback
-to either public command. Never distribute its test outputs as product files.
+Use `rexx_diagram_dslsh_check` with the optional editor host to exercise
+highlighting and matching source diagnostics. The optional hosted board
+transport has its own [test instructions](#editable-miro-boards).
 
 The example target compiles, assembles, links and runs the Rexx consumer and
 writes `slice/example/diagram.svg` and `diagram.json` below that build directory.
@@ -1902,21 +1918,13 @@ three same-input diagrams plus move/reroute/reflow outputs in `slice/compare/`.
 Open `slice/compare/connector-styles.html` to compare the six dot SVGs. Each
 `connectors-STYLE-before.svg` and `connectors-STYLE-after.svg` has a matching
 JSON snapshot with the actual path commands.
-Open `slice/compare/refine-comparison.html` to see Cache before and after
-correcting a deliberate nudge, with per-node movement and changed connector
-paths. Expand the original dot comparison to inspect the already-satisfied
-constraint. Both comparisons use the corresponding SVG and JSON snapshots.
-Open `slice/compare/preference-comparison.html` for the original, weak and
-strong positioning preferences. The same directory contains its SVG overview
-and the three SVG/JSON pairs generated by the Rexx example.
-Open `slice/compare/container-comparison.html` to compare the Service move,
-inspect parent-relative positions and see which child ports and paths moved.
-Its before and after SVG/JSON pairs use the same object IDs.
-Open `slice/compare/connector-spacing.svg` for a close-up of the Service
-outputs in compact and adaptive modes. Both columns use the same coordinates
-and scale. The second row moves Audit right by 48 points to widen the channel.
-Open `slice/authoring/service-authoring.svg` for the two-input cylinder
-comparison. Individual SVGs and matching JSON are in the same directory.
+Compare the `refine-nudged-before` and `refine-nudged-after` pairs,
+then the `preference-original`, `preference-weak` and `preference-strong`
+drawings. The `container-before` and `container-after` drawings show the
+children moving with Service. The `spacing-db` and `spacing-open` pairs
+compare compact and adaptive routing before and after opening the channel.
+For the cylinder, see the shared and separate ports on `service-shared.svg`
+and `service-daylight.svg` in `slice/authoring/`.
 To render another file using the shapes registered by the example, run the
 following from the package directory with an existing output directory.
 
@@ -2043,132 +2051,15 @@ Use `assess DRAWING --width 640 --aesthetics --compact` in the current
 command. See [assessment](examples/alpha-assess.md) for the checks and
 measurement limits and [exports](examples/alpha-exports.md) for detail views.
 
-<details>
-<summary>Earlier browser measurements and connector comparison fixtures</summary>
-
-The following checks use the optional reference build. Its compact JSON
-comes from `assess --hints`. It gives the
-reading task, requested path, display size, suggested edits with stable IDs,
-appearance advice, totals and every failed or unmeasured reading check. An
-empty requested path assesses the whole diagram. Use `--aesthetics` for the underlying observations, or omit
-both switches for the full reading report. Editable coordinates use points.
-Projected gaps, deviations, type sizes and visible ink use fitted CSS pixels.
-
-```sh
-view=cmake-build-debug/slice/kubernetes/overview-before
-cmake-build-debug/bin/diagram-reference assess "$view/reading-profile.json" \
-    "$view/diagram.svg" "$view/diagram.json" --width 640 --hints
-```
-
-After choosing a composition, keep its source and start the polish pass with
-ordinary `assess --hints`. Its `alignment_review` gives the number of inferred
-warnings. The first `inferred-alignment` prompts name the offending box, a
-reference, the evidence and a possible edit. A connected continuation can
-reveal a drifting centre past a hub. Neighbouring branches with corresponding
-shapes and relationships can suggest common rows or columns. If two branches
-end in comparable boxes and both ends show nearly the same displacement, the
-inspector can also flag a stagger wider than its ordinary near-alignment
-tolerance. It reports the terminal edges, their signed offset and a trial that
-moves the boxes together. This requires a shared neighbourhood, similar
-branch spacing and a unique match. A repeated
-exposed edge can reveal a small step in an outer margin. The signed deviations
-are in points and fitted pixels. In `alignment_review.edit_trials`, each distinct
-move sequence appears once in execution order. The trial identifies the guides
-it serves and any competing suggestion with a different offset on the same box
-coordinate. An ordinary near-guide suggestion also
-identifies exact alignments it would break. Interpret the candidates against
-the reader’s task. The proposed box motion checks pins, surrounding boxes and
-frame boundaries. Render a trial to check how its connectors and captions land.
-Ambiguous branch matches can remain for visual review. Sequence, timing, Gantt and strategy positions carry
-ordering or data meaning and skip these structural inferences.
-
-To follow an inferred guide across future edits, save its `suggested_guide`
-in the `guides` array. Add other guides that follow from the reading task.
-Assess both proofs at the same display width. For example:
-
-```json
-{"guides":[{"id":"client-worker-column","anchor":"centre","reference":"kubernetes-api","members":["kubectl","kubelet"]}]}
-```
-
-```sh
-view=cmake-build-debug/slice/kubernetes/publication/balanced-capacity
-cmake-build-debug/bin/diagram-reference assess "$view/reading-profile.json" \
-    "$view/diagram.svg" "$view/diagram.json" --width 640 \
-    --guides examples/kubernetes/polish-guides.json --hints
-```
-
-Each guide names a reference box and sibling members. Choose `left`, `centre` or
-`right` for a column and `top`, `middle` or `bottom` for a row. The `polish_guides`
-report gives each member’s signed displacement from the reference, its projected
-distance in pixels and the source move that would put it on the guide. This
-also measures pairs and boxes outside the automatic near-guide window. Choose
-which adjustments to try. Rerender and check captions, symbols and secondary
-paths at publication size before accepting a local improvement.
-
-- `review_prompts` gives the marks and evidence for a possible edit. An
-  alignment hint supplies signed offsets to a shared guide. A spacing hint
-  gives candidate moves to equalise edge gaps while holding the outer boxes
-  fixed. An inferred column can be a coincidence. Check it against the purpose
-  in the profile.
-- For a straight UML usage arriving alone at the midpoint of an interface
-  side, the inspector tests a shorter, less oblique attachment on the same
-  side. The candidate keeps the source fixed and clears other box bounds and
-  connector centrelines. Its suggested Level L token, drawing coordinates
-  and projected saving let an LLM try that edit directly. Rerender to measure
-  the actual caption and arrowhead. Independent hints may interact.
-- For a visible component caption, `caption-association` checks its fitted glyph
-  bounding rectangle against its own segment and unrelated boxes. A caption
-  more than two glyph heights from the segment, or closer to an unrelated box
-  within a third of a glyph height, deserves a visual check. These clearances
-  are lower bounds on the distance to actual ink. The test complements the
-  raster checks for glyphs covered by boxes or touching connector strokes.
-- `layout` gives horizontal and vertical guides, signed deviations, same-shape
-  peer dimensions, adjacent gaps in continuous rows and columns, frame
-  proportions and area-weighted box balance. The report includes the geometric
-  tolerances, exclusions and unavailable comparisons. Box coverage uses the
-  union of the eligible bounding rectangles and excludes label and connector ink.
-- `typography` describes font family, fitted size and weight by role, differences
-  among peers, heading/body ratios and observed glyph height. The rendered
-  measurements depend on the local fonts, browser and publication width.
-- `palette` lists the swatches drawn in each role, deviations from the peer
-  majority, and perceptual distances (ΔEOK) between solid role fills. Compare
-  a subtle colour drift with a deliberate accent. Text contrast uses the
-  rendered backdrop. [CSS Color 4 colour difference](https://www.w3.org/TR/css-color-4/#color-difference-OK)
-- A reading profile can optionally set `"preferred_canvas_ratio": [4, 3]`
-  for an actual documentation slot. The composition section reports the signed
-  difference between the drawing’s width/height and that target. Visual
-  preferences do not contribute to the reading profile's pass/fail counts.
-
 ### Connector review for routed graphs
 
-At the intended publication width, run the ordinary graph `assess --hints`
-command. Its `graph_connector_review` identifies the owners and member edges
-of shared ports, sustained parallel runs in the rendered paths, and shorter
-unobstructed routes between facing attachments. Follow two neighbouring
-lines from their origin to their arrowheads. The group evidence gives their
-IDs, the clear distance between the strokes and the length of the measured run.
-
-The current defaults flag an ink gap below 6 CSS pixels over 18 CSS pixels
-of parallel track, or 10 CSS pixels at an endpoint. Within a nearby group
-of three or more tracks the spread between adjacent ink gaps is compared
-with 1.5 CSS pixels. These are publication-scale design thresholds. Rounded
-corners use their rendered geometry. Curved portions do not contribute to
-the sustained straight-run length.
-
-**Possible unnecessary doglegs.** Read `review_prompts` in `assess --hints`
-even when every check passes. The development inspector includes the count
-under `review_prompt_count`. Look for `connector-dogleg` or
-`graph_connector_review.doglegs` when a two-turn route joins the midpoints
-of facing sides. A stepped route can be shortest for the current ports.
-Equal left edges still leave a 12 pt offset between boxes 104 and 128 pt wide.
-
-The step must span at least 2 CSS pixels at the requested width and at most
-a quarter of both the forward distance and the smaller box dimension across
-the route. At least one centre line must clear other boxes and rendered
-connectors. The test uses the routing points to recognise a step under
-square, rounded or flowing ink. It skips off-centre ports, cross-frame
-routes and declared trunks. The report gives candidate centres for comparison.
-It cannot guarantee that resizing a box will preserve the rest of the layout.
+At the publication width, use `assess DRAWING --aesthetics`. Trace the
+lines from port to arrowhead. Check `ownership` for exact shared intervals
+and `composition.routing` for centred doglegs, clear alternatives and
+uneven groups. The [composition guide](examples/alpha-composition.md)
+describes the checks and their limits. Curves are a style choice. A short
+two-turn step may be caused by centred ports on boxes of unequal widths.
+Try aligning the centres in a copy and check for a new obstruction.
 
 Keep the connector style fixed while comparing aligned centres or equal
 widths in a column (heights in a row). Retain pins and meaningful ports.
@@ -2181,8 +2072,7 @@ are shared in the overview. Use separate ports and tracks when tracing individua
 relationships matters or their roles differ. The inspector verifies trunk
 membership, attachments, stem, bus and branches against the visible paths.
 Only verified common ink receives group treatment. Each arrow and contact
-with unrelated ink remains eligible for inspection. A facing-port suggestion
-identifies any ports to add and checks the proposed corridor for obstacles.
+with unrelated ink remains eligible for inspection.
 In the [original Shop overview](examples/astronomy-shop/overview.diagram),
 Checkout publishes orders and calls six services from the same port. The
 [trunk alternative](examples/astronomy-shop/trunk.diagram) groups those six
@@ -2207,8 +2097,6 @@ for variant in overview trunk spaced; do
 done
 ```
 
-</details>
-
 ### Inspecting the Service routes into Database
 
 Use `scan` for the routed paths in a pair of drawings. Use
@@ -2222,46 +2110,11 @@ for variant in compact adaptive; do
 done
 ```
 
-<details>
-<summary>Earlier Database overlays from the optional reference build</summary>
-
-The comparison target writes `slice/compare/database-inspection.svg`. Each
-panel uses the original SVG. The outlined region in the overview is enlarged
-below it, at an identical scale for both versions. From the package directory:
-
-```sh
-plots=cmake-build-debug/slice/compare
-python3 examples/diagram_inspector.py "$plots/spacing-db-compact.svg" \
-  "$plots/spacing-db-compact.json" db
-python3 examples/inspect_comparison.py \
-  "$plots/spacing-db-compact.svg" "$plots/spacing-db-adaptive.svg" \
-  --target db --labels Compact Adaptive --output "$plots/database-inspection.svg"
-```
-
-The first command reports incoming edge IDs, attachments, stroke widths and
-projected parallel runs in world points. Each run identifies its segments,
-direction, interval and bounds. Centreline distance measures the two track
-positions. Subtracting half of each stroke width gives signed clearance between
-the two strokes. Other marks, including a container border between the routes,
-can occupy this space. For each incoming route the inspector also reports
-parallel borders of its enclosing frames within 12 pt, including the length
-beside the border and the signed stroke clearance. A negative value means
-the two strokes overlap. Shared terminal runs have their own classification.
-The comparison defaults to the longest matching separated run for the two
-incoming routes. Supply `--edges ID ID` to choose a pair or add
-`--segments N N` to zoom to specific zero-based segments in that order.
-The inspector reads matching SVG and JSON path commands, retaining their
-indices. It measures the straight portions of both square paths and the
-native rounded elbows after the corner cutbacks. For each rounded bend it
-also reports its local closest approach to the other incoming paths and to
-each visible side of an enclosing frame. Each reading includes the two
-world-coordinate witnesses, their path parameters, centreline distance and
-signed stroke clearance. Adaptive cubic subdivision bounds the closest
-distance error to 0.02 pt. Free-form and flowing cubics outside the supported
-elbow geometry carry an explicit reason and retain their endpoints.
-Counts distinguish graph edges, guide spans and anchored
-boxes. A generic authored span requires format information to identify it as
-a sequence message.
+To inspect Database itself, use the public command on each geometry file
+with `inspect FILE.json --node db --crop detail.png --width 640`. Give the
+two crops distinct names. Check both arrowheads, their attachment points
+and the gap to the enclosing border. Straight track clearances are distinct
+from the bounded curved-route contact measurements in `scan`.
 
 For a blind reading, rasterize the two full `spacing-db-*.svg` diagrams at
 the same 920 px width. Give separate readers one anonymously named image
@@ -2272,8 +2125,6 @@ before showing the other image. Collect preferences for tracing and overall
 appearance separately. Then reveal the inputs and inspect the routes.
 In these fixtures Cache and Worker both feed `db.west` and Worker also feeds
 Audit. The later Service cylinder example has separate named inputs.
-
-</details>
 
 ### Running the deterministic Service scorecard
 
@@ -2413,9 +2264,8 @@ A weighted target can move a free group while preserving these constraints.
 Neato's KK profile also supports pins during placement. Moving a frame
 translates its descendants. Named frame ports, compound dot placement, axis
 pins, alignment, separation and weighted edge lengths are described above.
-Rendering uses ordinary host
-fonts; no cross-platform font or identical-pixel guarantee has been qualified.
-Unverified acceptance criteria below remain open.
+The application provides private IBM Plex fonts and can use installed
+families. Cross-platform pixel identity remains unverified.
 
 ### Iterating on a parcel dispatch diagram
 
@@ -2442,14 +2292,20 @@ From this directory, using the configured component build, run
 cmake --build cmake-build-debug --target rexx_diagram_parcel
 ```
 
-Open `cmake-build-debug/slice/parcel/parcel-iterations.html` to switch
-between layouts at a common scale. Select **Fit each layout to width** to
-compare how the drawings read on the same page. The adjacent
-`parcel-iterations.svg` shows all three at a common scale and magnifies the
-intake and release junctions. Each tab links to its native SVG and geometry
-JSON. Crossings and bends describe the orthogonal routes before corner
-rounding. The attachment counts use endpoints from the rendered paths, so
-three routes sharing an arrow tip count as one arrival point.
+Inspect `automatic.svg`, `lanes.svg` and `ports.svg` in
+`cmake-build-debug/slice/parcel/`. The independent geometry check compares
+all twelve steps and fifteen transfers. Use the final drawing for an
+[improvement task](examples/parcel-ledger-task.json).
+
+```sh
+tool=cmake-build-debug/bin/crexx-diagram
+"$tool" improve cmake-build-debug/slice/parcel/ports.json ledger-trial \
+  --task examples/parcel-ledger-task.json --width 640
+```
+
+Read the protected bounds and rejection reasons in `decision.json`.
+Open `comparison.svg` to compare the routes, then read the entire
+`selected/diagram.svg` before accepting the change.
 
 ### Inspect and improve a drawing
 
@@ -2486,163 +2342,31 @@ For independent geometry trials, see [branch and replay](examples/alpha-branch.m
 A placed drawing includes its source and imported model text. Use
 `--placed` only when the recipient may see that information.
 
-#### Historical reviews and comparison fixtures
-
-The following experiments describe the original reference measurements.
-Their `$tool` is `cmake-build-debug/bin/diagram-reference` in an opt-in
-reference build. For the public interfaces, use the commands above.
-
-The original inspector reports editable alignment trials for positioned boxes.
-For layouts governed by a hierarchy, projection, event order, time or strategy
-data it keeps the descriptive geometry in `--aesthetics`. Explicit guides on
-eligible boxes can still measure deviations. The view guidance describes what
-the author can change in the source. On a grid-based UML view, use point offsets
-to choose a legal cell and measure the new rendering. For low contrast the hints
-give the weakest sampled position and the number of samples below threshold.
-For a state transition or activity flow, a caption that touches another
-connector identifies both the affected text and the competing route.
-Verified joins of timing steps and ticks, class generalization triangles and
-component realization triangles are measured with their attached stroke accounted for.
-
-Build `rexx_diagram_kind_reviews` and open
-`cmake-build-debug/slice/kind-reviews/index.html` for the catalogue-wide visual
-tests. Each pair starts from a runnable syntax example, shows both editable
-drawings at 640 CSS pixels and links to its actual findings. The gallery records
-why the designer chose the notation and a drawing, how a fresh reader chose
-from the purpose alone, and what another reader could trace in the anonymous
-proofs. Where these judgments differed the designer reconsidered the choice.
-To replay a single pair, run
-`python3 tests/check_kind_reviews.py "$tool" --case state-machine` from the
-package directory. Use `--case archimate` for both example projections or
-`--case archimate-service-delivery` for one.
-
-**Finding a problem.** The scan ranks edges by detour and reports their
-orthogonal spine length, Manhattan distance between ports, shared endpoints,
-nearby tracks and crossings. Use `inspect` with a node, frame, named port,
-edge, UML span, directed route between owners, or world rectangle. The returned JSON
-locates the evidence in points. The accompanying SVG crops the original
-artwork and fades surrounding marks. Reports describe which parts of a
-curved route each measure covers.
-
-**Trying one edit.** Start with an editable JSON file like the
-[print-proof graph](examples/print-proof.json), or a native geometry snapshot
-whose model and paths the command can reconstruct. An editable source
-can omit all node positions to start with dot. Named node and frame ports
-declare a side and a fraction. A branch always starts from the supplied
-source, which makes alternatives independent. This request separates the
-two arrows entering Release proof.
-
-```json
-{"layout":"reroute","edits":[
-  {"op":"rebind","id":"copy-release","target_port":"copy-in"},
-  {"op":"rebind","id":"art-release","target_port":"art-in"}
-]}
-```
-
-Save the request as `ports.json` and run
-`"$tool" branch proof-original/editable.json ports.json proof-ports`.
-The branch writes the original and revised renderings, a common-coordinate
-overlay, a JSON difference, the editable result and a portable replay
-manifest. To compare two existing iterations, run
-`"$tool" compare proof-original/diagram.json proof-ports/diagram.json proof-diff`.
-Moves use point offsets. Pins use absolute positions. `reroute` keeps the
-working positions, `refine` applies the active constraints, and `reflow`
-runs a fresh dot placement. The native method
-`document.rebind_edge(id,source_port,target_port)` changes the bindings of
-an existing edge. An empty string keeps that endpoint. Invalid operations
-return a diagnostic and leave the input and previously published outputs intact.
-Current geometry records the side and fraction of a named corner port.
-For older geometry that supplies only the point, replay needs the editable
-source to recover which side the author chose.
-Transient preferred-positioner goals also require an explicitly authored
-source to describe the intended constraints.
-
-**Reading at the intended size.** The [Rexx profiles](examples/rexx/reading_profiles.crexx)
-set a reading question, graph or sequence notation, a viewport in CSS
-pixels, and thresholds. Use `CHROME` to select the local Chrome/Chromium
-executable if discovery needs help. The browser fits the SVG into the
-viewport, measures glyphs, arrows and strokes on their painted backgrounds,
-and distinguishes label clipping from occlusion. The graph profile accepts
-an ordered edge path. The sequence profile accepts messages in chronological
-order and reports nested activations and labels obscured by them. An empty
-path covers all graph edges or sequence messages. Read each finding by
-its metric, object ID, value, units and status. Unresolved curve contacts
-and coincident dashed runs carry an explicit reason when they prevent a verdict.
-
-**Choosing an iteration.** A task names one measurable objective. Use
-`arrival_separation` at a node or frame, or `route_length` or
-`routing_detour` on an edge. `protect_routes` sets per-edge growth
-allowances in points. Supply exact candidate edit lists, or let the
-command try port and placement alternatives for that objective. It tries
-up to six candidates by default. It keeps the original on a tie or if all
-alternatives fail. A candidate must preserve graph meaning, existing pins
-and constraints. The comparison also checks for new shared endpoints,
-crossings and regressions against the supplied display profile.
-
-Open `proof-review/comparison.svg` for the same-scale before and after.
-`decision.json` records the objective, each attempted edit, its consequences
-for protected routes, and the reason for a rejection. The `selected`
-directory can be replayed, shared with its adjacent baseline source, or
-used as the starting point for another round. For an independent visual
-read, show the original and selected SVGs at the same width under anonymous
-names and withhold the decision until the reader has answered the task.
-
-The [parcel ledger task](examples/parcel-ledger-task.json) tries moving
-Ledger and changing its ports independently. Run it on `$slice/parcel/ports.json`
-after building `rexx_diagram_parcel`. The target `rexx_diagram_reference_review`
-exercises inspection, edit failure and replay, display profiles and the
-held-out graph through the configured local command.
-
 ### Following a workload through Kubernetes
 
-Open `cmake-build-debug/slice/kubernetes/index.html` after running this command
-from the configured package directory. The target uses local Chrome or Chromium
-to check both figures at a 640 CSS pixel documentation width.
+Use the [original overview](examples/kubernetes/overview-before.diagram),
+[edited overview](examples/kubernetes/overview.diagram) and
+[placement activity](examples/kubernetes/scheduler.diagram) to separate
+two questions. Where does an assignment go, and when can a Pod stay
+unbound? Start with a neutral reading. Compare the fitted outputs and
+inspect the changes in ownership, whitespace and caption placement.
 
 ```sh
-cmake --build cmake-build-debug --target rexx_diagram_kubernetes
+tool=cmake-build-debug/bin/crexx-diagram
+for view in overview-before overview scheduler; do
+  "$tool" draw "examples/kubernetes/$view.diagram" "$view"
+  "$tool" export "$view" "$view.png" --width 640
+  "$tool" assess "$view" --width 640 --aesthetics
+done
+"$tool" assess overview --width 640 --guides examples/kubernetes/polish-guides.json
 ```
 
-The client overview follows a Deployment from the API client to a representative
-worker. The gallery builds its editable source from the [original diagram](examples/kubernetes/overview-before.diagram)
-and the [designer's selected edits](examples/kubernetes/publication-edits.json). Select **kube-scheduler** in
-the figure to open the [placement activity](examples/kubernetes/scheduler.diagram).
-It shows where a Pod can stay unbound, when a reservation must be released,
-and when the API records the selected node. The return link lands on the same
-component. Both pages include editable source, native SVG, geometry, reading
-questions, LLM review hints and a scorecard. Select **See the design iterations**
-for the original, competing whole-page layouts, reader feedback and the
-selected figure. Each trial identifies its parent, displays the drawing at
-640 CSS pixels and links to all findings. The original and final findings
-have a design decision beside each one. The earlier alignment and
-caption studies remain available from that page. The proof at the top compares
-the selected composition with the polished version. Toggle the guides to see
-the references the designer chose, or expand the table for the measured
-displacements. Both figures also open as an unannotated side-by-side SVG.
+The [guide file](examples/kubernetes/polish-guides.json) names rows and
+columns you want to test. Also check the unaided suggestions. Two providers
+can sit on a common baseline, yet the staggered alternative may separate
+the storage and worker paths more clearly. Review the arrowhead and
+caption on the watch route after each move.
 
-Open `cmake-build-debug/slice/kubernetes/journey.html` for a fresh designer’s
-independent run through both stages. Its starting materials were the original
-component source, figure, geometry, audience and reading questions, with the
-public inspector. The designer froze a composition before beginning polish.
-Each 640-pixel figure links to its editable source and measurements. Open its
-warning decisions to see which suggestions it used, tested, left in place, or
-superseded by choosing a different layout. A separate reader’s blind comparison
-appears alongside the designer’s choice. The gallery rebuilds each figure from
-the [recorded journey](examples/kubernetes/journey.json) and its named parent.
-The **Revisiting the provider baselines** section shows what the same designer
-did when the ordinary inspector first flagged the stagger between etcd and
-Container runtime. Open `journey-stagger.svg` beside the gallery for the two
-drawings at 640 CSS pixels each. The [follow-up record](examples/kubernetes/stagger.json)
-replays those edits and distinguishes newly surfaced warnings from the
-designer’s original decisions. The designer chose a shared baseline for the
-two providers. The blind reader preferred the stagger because it separated
-the storage path from the worker path and gave two captions more room.
-
-Component realization checks verify that the three hollow-triangle strokes
-form the expected mark at the interface. The contrast measurement removes
-the verified adjoining strokes of that same mark from its backdrop. Other
-objects and strokes remain in the sample. A displaced, faint or hidden stroke
-retains its own reading check.
 Networking, volumes and cluster provisioning are
 outside this workload trace. The upstream references describe the
 [Kubernetes components](https://kubernetes.io/docs/concepts/overview/components/)
@@ -2725,33 +2449,20 @@ sample at a deliberate join, such as a waveform step or a hollow arrowhead,
 can report low contrast. Check that location in the drawing before deciding
 to change its colour.
 
-The business reading profiles recognise shared primary reporting lines and
-compound ArchiMate relationship ends. The scorecard measures the reporting
-bar and central drop, verifies symbol ownership and construction, and checks
-relationship captions against the rendered strokes. The
-[business guide](examples/business.md) explains the evidence and the
-display-size tolerance.
+Use [ownership evidence](examples/alpha-ownership.md) for shared reporting
+lines and compound ArchiMate relationship ends. Check the displayed marks
+and the reporting bar at the intended width. The [business guide](examples/business.md)
+explains the authored relationships.
 
-The activity and state-machine gallery entries let you switch a single
-relationship between straight, elbow and curved on the same node positions.
-The SVG, editable source and geometry links follow the selection. For a
-style preference, add e.g. `"connector_preferences": {"cancelled": "curved"}`
-to the state-machine reading profile. `assess` reports the match in
-`appearance_advice` and can flag a straight diagonal for visual comparison.
-Readability checks such as crossings and shared strokes still use the actual
-path. In a communication view, the advisory identifies each numbered
-arrow's underlying link and measures the perpendicular distances of its
-midpoint and caption baseline anchor from the link line, in world points.
+For activity and state-machine views the gallery offers alternate editable
+routes with the same node positions. Choose straight, elbow or curved only
+after reading the alternatives. For a communication view trace each
+numbered arrow to its link and check the caption against the nearby lines.
 
-**Measuring flowing connectors.** `scan` and `assess` examine the rendered
-line and cubic Bézier paths. They count transverse crossings once at a join,
-distinguish touches from crossings and report lengths of coincident runs,
-including reversed and subdivided curves. `scan` reports shared centreline
-lengths in points, numerical tolerances and any unresolved pairs.
-The search uses a 0.001 pt root box and targets 0.001 pt error in shared
-curve length. The reading profile leaves coincident dashed ink unresolved
-when dash phase matters. The improvement loop checks candidate routes for
-new crossings, additional shared length and newly unresolved contacts.
+**Measuring flowing connectors.** `scan` and `assess` use the rendered line
+and cubic Bézier paths. Inspect [measurement limits](examples/alpha-assess.md)
+and unresolved contacts alongside lengths and crossings. A bounded trial
+retains its baseline when improvement cannot be established.
 
 ## Acceptance criteria
 

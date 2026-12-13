@@ -12,7 +12,6 @@ set(REXX_DIAGRAM_TOOLS_DIR "${CMAKE_BINARY_DIR}/bin" CACHE PATH "Prepared owning
 set(REXX_DIAGRAM_DSLSH_MODULE_DIR "" CACHE PATH "Optional DSLSH cREXX core modules built with the diagram SDK")
 set(REXX_DIAGRAM_DSLSH_PARSER_TESTER "" CACHE FILEPATH "Optional DSLSH parser_tester executable for the live edit check")
 option(REXX_DIAGRAM_BUILD_ALPHA "Enable the private macOS ARM64 alpha bundle target" OFF)
-option(REXX_DIAGRAM_PYTHON_TOOLS "Enable the isolated Python reference fixtures for migration comparisons" OFF)
 get_filename_component(_diagram_tool_build "${REXX_DIAGRAM_TOOLS_DIR}/.." ABSOLUTE)
 set(REXX_DIAGRAM_VERSION_HEADER "${_diagram_tool_build}/generated/crexx_version.h"
     CACHE FILEPATH "Generated version header matching the prepared tools")
@@ -27,6 +26,12 @@ endif()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GVC REQUIRED IMPORTED_TARGET libgvc)
 pkg_check_modules(PANGOCAIRO REQUIRED IMPORTED_TARGET pangocairo>=1.44)
+# Native PNG evidence is optional for the source-only provider. The packaged
+# app always ships librsvg alongside rsvg-convert and must include the probe.
+pkg_check_modules(RSVG QUIET IMPORTED_TARGET librsvg-2.0>=2.52)
+if(REXX_DIAGRAM_BUILD_ALPHA AND NOT RSVG_FOUND)
+    message(FATAL_ERROR "The diagram application requires librsvg development files (2.52+)")
+endif()
 
 # A generated directory can contain a plain-text 'version' file, which shadows
 # libc++ <version>. Keep this correction local; do not change the shared SDK.
@@ -43,7 +48,11 @@ if(NOT COMMAND add_dynamic_plugin_target)
 endif()
 
 add_library(diagram_engine OBJECT native/diagram_engine.cpp native/diagram_refinement.cpp native/connector_path.cpp
-    native/diagram_text_metrics.cpp)
+    native/diagram_text_metrics.cpp native/diagram_publication.cpp)
+if(RSVG_FOUND)
+    target_compile_definitions(diagram_engine PRIVATE DIAGRAM_HAS_RSVG)
+    target_link_libraries(diagram_engine PRIVATE PkgConfig::RSVG)
+endif()
 set_target_properties(diagram_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(diagram_engine PRIVATE cxx_std_17)
 target_include_directories(diagram_engine SYSTEM PRIVATE "${REXX_DIAGRAM_AVOID_INCLUDE_DIR}")
@@ -63,6 +72,9 @@ foreach(_target diagram_provider diagram_provider_static)
         set_property(TARGET ${_target} PROPERTY LINK_LIBRARIES "")
     endif()
     target_compile_features(${_target} PRIVATE cxx_std_17)
+    if(RSVG_FOUND)
+        target_link_libraries(${_target} PRIVATE PkgConfig::RSVG)
+    endif()
     target_link_libraries(${_target} PRIVATE diagram_rxpa_headers PkgConfig::GVC PkgConfig::PANGOCAIRO
         "${REXX_DIAGRAM_AVOID_LIBRARY}" "${REXX_DIAGRAM_VPSC_LIBRARY}")
 endforeach()
@@ -73,7 +85,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 add_rxpa_provider_package(diagram_provider PROVIDER_ID rxdiagram
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/providers"
-    LINK_FILES ${GVC_LINK_LIBRARIES} ${PANGOCAIRO_LINK_LIBRARIES} "${REXX_DIAGRAM_AVOID_LIBRARY}" "${REXX_DIAGRAM_VPSC_LIBRARY}")
+    LINK_FILES ${GVC_LINK_LIBRARIES} ${PANGOCAIRO_LINK_LIBRARIES} ${RSVG_LINK_LIBRARIES} "${REXX_DIAGRAM_AVOID_LIBRARY}" "${REXX_DIAGRAM_VPSC_LIBRARY}")
 
 set(_diagram_rxc "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
 set(_diagram_rxas "${REXX_DIAGRAM_TOOLS_DIR}/rxas${CMAKE_EXECUTABLE_SUFFIX}")
@@ -221,7 +233,6 @@ endif()
 if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     set(_diagram_driver "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_slice.cmake")
     set(_diagram_arguments
-        "-DAPP_IMAGE=${_alpha_linked}"
         "-DTOOLS=${REXX_DIAGRAM_TOOLS_DIR}"
         "-DPROVIDER=$<TARGET_FILE:diagram_provider>"
         "-DMODULE_DIR=${_diagram_imports}"
@@ -258,8 +269,4 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
     endif()
 elseif(NOT _diagram_core_targets AND NOT EXISTS "${_diagram_rxc}")
     message(STATUS "Set REXX_DIAGRAM_TOOLS_DIR to prepared tools to enable diagram example, check and install targets")
-endif()
-
-if(REXX_DIAGRAM_PYTHON_TOOLS AND TARGET rexx_diagram_tools)
-    include(tests/ReferenceTools.cmake)
 endif()

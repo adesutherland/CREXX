@@ -28,7 +28,7 @@ cmake -S "$root" -B "$work/core" "${common[@]}" -DCMAKE_BUILD_TYPE=Debug \
     -DENABLE_LLAMA=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="$(brew --prefix llvm)/lib/cmake/llvm"
 cmake --build "$work/core" -j 3 --target rxc rxas rxlink rxlang rxvm rxfnsg compiler_exit_bin rxvml rxstdlib_forge rxvm_jit_orc fs_static _hash _hash_static
 cmake -S "$pkg" -B "$work/diagram" "${common[@]}" -DCMAKE_BUILD_TYPE=Debug \
-    -DBUILD_TESTING=OFF -DREXX_DIAGRAM_BUILD_ALPHA=ON -DREXX_DIAGRAM_PYTHON_TOOLS=OFF \
+    -DBUILD_TESTING=OFF -DREXX_DIAGRAM_BUILD_ALPHA=ON \
     -DREXX_DIAGRAM_TOOLS_DIR="$work/core/bin" -DREXX_DIAGRAM_AVOID_INCLUDE_DIR="$src/cola" \
     -DREXX_DIAGRAM_AVOID_LIBRARY="$work/routing/libdiagram_avoid.a" \
     -DREXX_DIAGRAM_VPSC_LIBRARY="$work/routing/libdiagram_vpsc.a"

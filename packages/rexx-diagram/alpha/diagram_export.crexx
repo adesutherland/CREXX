@@ -1,9 +1,32 @@
 /* cREXX License (MIT). Prepare portable exports from the resolved scene. */
 options levelb
-namespace diagram_export expose prepare_export prepare_crop
+namespace diagram_export expose prepare_export prepare_crop publication_svg
 import rxfnsb
 import rxjson
 import data
+
+/** Prepare the same native SVG and fractional viewport as PNG export.
+ * @return markup, an absence marker, or empty after an export diagnostic */
+publication_svg: procedure = .string
+  arg geometry = .rxjson..jsondocument, source = .string, width = .float
+  if right(source, 5) \== ".json" then return "missing-svg"
+  path = left(source, length(source) - 5) || ".svg"
+  rows = .string[]
+  errors = .string[]
+  address crexx "exists :path" output rows error errors
+  if rc \= 0 then return "missing-svg"
+  svg = ""
+  do
+    svg = readbinary(path) as .string
+  on signal notready
+    return "unreadable-svg"
+  end
+  if length(svg) > 2097000 | width > 16384 then return "sample-limit"
+  expected = .string[]
+  view_box = ""
+  if prepare_scene(geometry, svg, expected, view_box, 0, .data..StringTreeMap()) then return ""
+  if resize_svg(svg, view_box, expected[3] as .float, expected[4] as .float, width, "") then return ""
+  return svg
 
 /**
  * Check the native SVG vocabulary, viewport and stable IDs against diagram.json.
@@ -236,7 +259,7 @@ prepare_scene: procedure = .int
   return 0
 
 resize_svg: procedure = .int
-  arg expose svg = .string, view_box = .string, world_width = .float, world_height = .float, width = .int, overlay = .string
+  arg expose svg = .string, view_box = .string, world_width = .float, world_height = .float, width = .float, overlay = .string
   height = width * (world_height / world_width)
   if height <= 0 | height > ("1.7976931348623157e308" as .float) then return failure("invalid publication height")
 

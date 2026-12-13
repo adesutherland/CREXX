@@ -110,8 +110,8 @@ crexx-diagram assess revised --width 640 --aesthetics --compact
   same node within 8 px, with both endpoint coordinates. For straight
   orthogonal tracks that overlap over at least 36 pt, `close-connector-tracks`
   and `shared-connector-track` report the gap after subtracting half of both
-  strokes and the fitted extent of the overlap. The review leaves declared
-  same-source trunks out of this spacing check.
+  strokes and the fitted extent of the overlap. The review recognises
+  [verified shared segments](alpha-ownership.md) within the common interval.
 - `aesthetics.typography` gives nominal rendered family, weight and fitted
   font size for node labels, text runs, frame titles and connector captions.
   `small-nominal-type` flags sizes below 12 px. `aesthetics.paint` gives body
@@ -124,6 +124,42 @@ measurements. Nonorthogonal and curved pieces can leave the straight-track
 review incomplete even when the caption review measures their routes. Use
 the PNG at the same width to check actual glyph ink, clipping, arrowheads
 and the effects of overlapping or transparent marks.
+
+## What survives at the delivery width
+
+Use `assess DRAWING --aesthetics --width 640` on an exported drawing with
+its original SVG. The common [composition review](alpha-composition.md)
+reports possible edits. The separate `publication` result samples the same
+librsvg/Cairo rendering used for PNG delivery. Its transparent areas are
+read against white. It cannot certify how an external SVG viewer,
+PDF reader or browser will resolve the same fonts.
+
+Read `publication.checks` for glyph height, maximum arrow dimension,
+text contrast and graphic contrast. Defaults are 8 px, 6 px, 4.5 and 3.
+Each mark has its own measurement. The minimum of the measured marks is
+reported for each check. Full reports include alpha-weighted pixel areas
+for isolated, clipped and visible ink. Compare them to distinguish
+clipping from overpainting and from text protruding beyond a box.
+The review tolerates subpixel variation and normal arrow-tip contact
+with an outline. Overpainting above 0.75 pixel and 15% of an arrow's
+clipped area, or 3% for text, produces a covered-mark finding.
+
+Contrast compares the final image with the same mark hidden. It uses
+the 90th percentile ratio among pixels with at least half coverage
+to reduce the influence of antialiasing. This is a reading aid.
+Inspect weak patches, patterns and transparent backgrounds directly.
+Small strokes can have no such pixels. Check `publication.unmeasured`
+for these cases, missing glyphs, substitutions and mismatched text.
+Incomplete evidence stays explicit even when a different mark fails.
+Oversized or unsupported input, absent SVG and unavailable renderer
+produce an unmeasured result. The sampler accepts the native export
+dialect up to 2 MiB, 256 marks and 4 megapixels with additional work
+limits for isolated crops. A mismatched drawing can fail export validation.
+
+For a UML component diagram, `caption-association` reports a visible
+caption more than two glyph heights from its own straight span, or
+closer to an unrelated component within a third of a glyph height.
+Distances to the glyph rectangle give lower bounds on clearance.
 
 ## Scan routes and a reading path
 
@@ -156,10 +192,10 @@ A profile compares selected routes with competing routes. Its
 `max_crossings` and `max_shared_stroke_px` thresholds can fail on
 definite measured contacts. Incomplete evidence below the threshold
 yields `unmeasured`. Shared dashed centrelines are reported without
-claiming shared ink, and declared shared trunks are excluded from the
+claiming shared ink. Verified trunk contacts are excluded from the
 shared-ink threshold. The profile's optional viewport height further
-constrains scale. The glyph, arrow and rendered contrast checks remain
-unmeasured in this geometry-based review. `contact_budget_exhausted`
+constrains scale. Supply the matching SVG for glyph, arrow and rendered
+contrast measurements. `contact_budget_exhausted`
 indicates that the scan stopped collecting contacts at its bounded
 comparison or evidence limit.
 
@@ -203,9 +239,11 @@ that uses only lines.
 
 - `caption-crosses-branch` gives the caption box and the first segment of a
   competing route that enters its interior. The two routes start on the same
-  object and serve different targets, and the caption box clears its own
-  route. Check the branches and consider separate ports or another caption
-  placement.
+  object and serve different targets. With `--aesthetics` the check also
+  tests other routes (`caption-crosses-route`), even when the label masks
+  its own line. On a two-way loop, `loop-caption-on-line` asks you to
+  check that both captions still read with the intended arrows. Try two
+  parallel horizontal tracks. Recheck each arrow and the return path.
 - `shared-departure` estimates how much of their initial path two branches
   share. It follows coincident straight segments and identical emitted cubic
   commands until the routes split. Compare the two branches after the split.

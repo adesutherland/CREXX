@@ -2,6 +2,7 @@
 options levelb
 namespace diagram_scorecard expose run
 import data
+import diagram_ownership
 import rxfnsb
 import rxjson
 
@@ -34,6 +35,7 @@ run: procedure = .int
   if \scene.valid() then return fail("native geometry has invalid bounds, records or duplicate IDs")
   groups = .string[]
   used = .data..StringTreeMap()
+  ownership_reports = .data..StringTreeMap()
   results = .string[]
   tally = .int[]
   do i = 1 to 12
@@ -70,7 +72,8 @@ run: procedure = .int
     strings = .string[]
     numbers = .float[]
     if \read_arguments(profile, roles, kind, arguments, argc, strings, numbers) then return fail("invalid arguments in " || rule_id)
-    result = measure(scene, profile, roles, kind, strings, numbers)
+    if kind <= 10 then result = measure(scene, profile, roles, kind, strings, numbers)
+    else result = ownership_rule(geometry, geometry_path, kind, strings[1], numbers, ownership_reports)
     status = "unmeasured"
     code = 3
     value = "null"
@@ -127,6 +130,12 @@ metric_kind: procedure = .int
     when "min_label_contrast" then return 8
     when "role_paint_variants" then return 9
     when "role_fill_difference" then return 10
+    when "symbol_structure" then return 11
+    when "assignment_dot_extent" then return 12
+    when "reporting_branch_shape" then return 13
+    when "reporting_bar_split" then return 14
+    when "reporting_central_jog" then return 15
+    when "shared_trunk_structure" then return 16
     otherwise return 0
   end
   return 0
@@ -158,7 +167,7 @@ validate_roles: procedure = .string
 read_arguments: procedure = .int
   arg profile = .rxjson..jsondocument, roles = .int, kind = .int, arguments = .int[], argc = .int, ,
     expose strings = .string[], expose numbers = .float[]
-  signature = word("snn ss ss ssn sssn sssn sss r r rr", kind)
+  signature = word("snn ss ss ssn sssn sssn sss r r rr s sn s sn sn s", kind)
   if argc \= length(signature) then return 0
   text = .string
   number = .float
@@ -168,6 +177,7 @@ read_arguments: procedure = .int
     if expected == "n" then do
       if profile.node_float(slot, number) \= 0 then return 0
       if (kind = 5 | kind = 6) & number < 0.0 then return 0
+      if kind >= 11 & (number < 1.0 | number > 10000.0) then return 0
       numbers[i] = number
     end
     else do
@@ -187,6 +197,45 @@ measure: procedure = .reading
   if kind <= 4 then return layout_rule(scene, kind, first, second, numbers)
   if kind <= 7 then return connector_rule(scene, kind, strings, numbers)
   return palette_rule(scene, profile, roles, kind, first, second)
+
+/* Ownership supplies verified observations. The profile supplies thresholds,
+ * while the optional delivery width converts point measurements into CSS px. */
+ownership_rule: procedure = .reading
+  arg data = .rxjson..jsondocument, path = .string, kind = .int, id = .string, numbers = .float[], cache = .data..StringTreeMap
+  width = 0.0
+  scale = 1.0
+  unit = "count"
+  if kind = 12 | kind = 14 | kind = 15 then do
+    width = numbers[2]
+    unit = "css-px"
+    world = .float
+    call data.node_float(data.element(data.member(data.root(), "bounds"), 3), world)
+    scale = width / world
+  end
+  key = width as .string
+  text = cache.get(key)
+  if text == "" then do
+    findings = .string[]
+    text = diagram_ownership..review(data, data.root(), scale, 1, findings, diagram_ownership..projection_text(path))
+    call cache.put(key, text)
+  end
+  report = .rxjson..jsondocument(text)
+  checks = .int[]
+  call report.children(report.member(report.root(), "checks"), checks)
+  metric = word("symbol-structure assignment-dot-extent reporting-branch-shape reporting-bar-split reporting-central-jog shared-trunk-structure", kind - 10)
+  value = .float
+  do i = 1 to checks[0]
+    check = checks[i]
+    if member(report, check, "metric") \== metric | member(report, check, "id") \== id then iterate
+    evidence = report.node_get(report.member(check, "evidence"))
+    if member(report, check, "status") == "unmeasured" | report.node_float(report.member(check, "value"), value) \= 0 then do
+      reason = member(report, check, "reason")
+      if reason == "" then reason = "Incomplete ownership evidence"
+      return .reading(-1, 0.0, unit, evidence, reason)
+    end
+    return .reading(0, value, unit, evidence, "")
+  end
+  return .reading(-1, 0.0, unit, "{}", "No ownership evidence for " || id)
 
 layout_rule: procedure = .reading
   arg scene = .score_scene, kind = .int, first = .string, second = .string, numbers = .float[]

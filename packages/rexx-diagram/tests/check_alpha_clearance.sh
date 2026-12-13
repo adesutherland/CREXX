@@ -104,6 +104,12 @@ review
 test "$(field report.json findings)" = 0
 plutil -replace nodes.0.id -string near -- gap.json
 plutil -insert edges.0.routing_group -string shared -- gap.json
-review
-test "$(field report.json findings)" = 0
+"$tool" assess gap.json --width 400 > report.json
+# Clearance cannot be edited independently on a grouped edge. A lone group
+# name also cannot stand in for a verified shared stem and bus.
+test "$(field report.json parallel_clearances)" = 0
+test "$(field report.json findings)" = 1
+test "$(field report.json findings.0.kind)" = shared-trunk-structure
+test "$(field report.json findings.0.group)" = shared
+test "$(field report.json findings.0.status)" = fail
 echo RXDIAGRAM_ALPHA_CLEARANCE_OK

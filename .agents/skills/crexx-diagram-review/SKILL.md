@@ -41,7 +41,7 @@ available, use `preflight FILE --width 640` on graphs with the intended
 font and width. Check `node-label-overflow` and `label_fit.unmeasured`.
 If the command offers `fonts`, check availability before selecting a host
 family. Preserve explicit constraints. Try automatic width in a copy if
-allowed. For a fixed graph width, check `syntax graph --version 2` for
+allowed. For a fixed graph width, check `guide syntax graph --version 2` for
 `wrap=balanced` or `wrap=word`. Inspect `label_fit.wrapped` and the final
 image for orphan words, a clipped last line or shifts from a taller box.
 Run `draw FILE NEW_DIRECTORY` with the same style choices.
@@ -64,6 +64,18 @@ Keep editable initial, preferred and polished versions.
   `--mark ID`. For a local reading use `--edge ID`, `--node ID` or
   `--span ID` with `--crop detail.png --width 640`. Given a scorecard
   profile, run `scorecard PROFILE DRAWING` and report unmeasured rules.
+- Read `ownership` before accepting a shared line. Trace each return arrow
+  separately. In `publication` check whether text, strokes and heads have
+  measured PNG ink. Review covered or clipped marks and poor contrast at
+  the intended width. Check other delivery formats in their own viewer.
+- Use `composition.edit_trials` to test an alignment or gap in a copy.
+  Supply `--guides FILE` for deliberate rows or columns. Keep positions
+  that encode time, sequence, ownership or a meaningful grouping.
+- For a specific route use `improve DRAWING NEW_DIRECTORY --task TASK.json`
+  with the delivery width and any `--profile FILE`. Select the objective
+  from the reader's task and set permitted growth for other important routes.
+  Read the decisions. Compare both exports and the overlay, including the
+  labels and arrowheads. Keep the original if the gain is unclear.
 - For an accidental dogleg, try matching port centres or box dimensions
   before changing style. Preserve deliberate ports and pins. For
   `edge-near-node`, read `guide graph` and try the suggested clearance

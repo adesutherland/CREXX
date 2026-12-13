@@ -114,6 +114,14 @@ expect spans.1.source checkout
 expect spans.1.target payment
 data="$output/c4/c4-dynamic/assessment-640.json"
 expect width_px 640
+expect publication.target png
+for data in "$output"/*/*/assessment-640.json; do
+    case "$(plutil -extract publication.status raw -o - "$data")" in
+        measured|partial) ;;
+        *) fail "Missing paint evidence in $data" ;;
+    esac
+done
+data="$output/c4/c4-dynamic/assessment-640.json"
 
 data="$output/palette/chart-embedded/diagram.json"
 expect nodes.1.marks.0.value 72

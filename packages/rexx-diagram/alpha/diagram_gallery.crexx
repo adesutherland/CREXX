@@ -130,7 +130,7 @@ draw_case: procedure = .string
   links = field(manifest, row, "links")
   if links \== "" & \check_links(geometry, links, target) then return ""
 
-  if \invoke(result, tool, "assess", target, "--width", "640") then return ""
+  if \invoke(result, tool, "assess", target, "--width", "640", "--aesthetics") then return ""
   if \save(target || "/assessment-640.json", result) then return ""
 
   if wordpos(kind, "screen-flow wireframe requirement-trace coverage-matrix") > 0 then do

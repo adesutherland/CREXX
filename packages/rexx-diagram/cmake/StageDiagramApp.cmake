@@ -63,7 +63,9 @@ foreach(chart line pie bar embedded)
 endforeach()
 file(COPY "${EXAMPLES}/business/org-chart.diagram" "${EXAMPLES}/business/gantt.diagram"
     "${EXAMPLES}/business/archimate-library.diagram" DESTINATION "${BUNDLE}/Palette/Planning")
-file(COPY "${EXAMPLES}/alpha-assess.md" DESTINATION "${BUNDLE}/Shop")
+file(COPY "${EXAMPLES}/alpha-assess.md" "${EXAMPLES}/alpha-ownership.md"
+    "${EXAMPLES}/alpha-branch.md" "${EXAMPLES}/alpha-scorecard.md"
+    "${EXAMPLES}/alpha-composition.md" "${EXAMPLES}/alpha-trials.md" DESTINATION "${BUNDLE}/Shop")
 file(COPY "${EXAMPLES}/alpha-evidence.md" DESTINATION "${BUNDLE}/Referral")
 file(COPY "${EXAMPLES}/clinic/" DESTINATION "${BUNDLE}/Clinic")
 foreach(starter Shop Booking Graph-proofs Referral Palette Clinic)

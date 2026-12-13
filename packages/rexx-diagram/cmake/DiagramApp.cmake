@@ -24,13 +24,19 @@ add_custom_command(OUTPUT "${_diagram_imports}/rx_hash.rxbin" "${_diagram_import
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_diagram_imports}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_diagram_hash}" "${_diagram_hash_plugin}" "${_diagram_imports}"
     DEPENDS ${_hash_inputs} VERBATIM)
-foreach(_module diagram_proofs diagram_views diagram_settings diagram_evidence diagram_assess diagram_export
+foreach(_module diagram_proofs diagram_views diagram_settings diagram_evidence diagram_export
+        diagram_ownership diagram_composition diagram_publication diagram_assess
         diagram_guide diagram_snapshot diagram_board diagram_exchange diagram_gallery diagram_improve diagram_vsdx
         diagram_branch diagram_scorecard)
     set(_image "${_diagram_imports}/${_module}")
     set(_module_dependencies)
     if(_module STREQUAL diagram_assess)
-        list(APPEND _module_dependencies "${_drawing_stem}.rxbin")
+        list(APPEND _module_dependencies "${_drawing_stem}.rxbin" "${_diagram_imports}/diagram_ownership.rxbin"
+            "${_diagram_imports}/diagram_composition.rxbin" "${_diagram_imports}/diagram_publication.rxbin")
+    elseif(_module STREQUAL diagram_publication)
+        list(APPEND _module_dependencies "${_diagram_imports}/diagram_export.rxbin")
+    elseif(_module STREQUAL diagram_scorecard)
+        list(APPEND _module_dependencies "${_diagram_imports}/diagram_ownership.rxbin")
     elseif(_module STREQUAL diagram_board)
         list(APPEND _module_dependencies "${_diagram_imports}/rx_hash.rxbin" "${_diagram_imports}/rx_hash.rxplugin")
     elseif(_module STREQUAL diagram_exchange)
@@ -93,9 +99,12 @@ add_custom_target(rexx_diagram_tools
 if(APPLE)
     add_custom_target(rexx_diagram_review
         COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_catalogue.sh" "${_vm_bundle}"
+        COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_parcel_trials.sh"
+            "${_vm_bundle}/bin/crexx-diagram" "${CMAKE_CURRENT_BINARY_DIR}/slice/parcel/ports.json"
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples/parcel-ledger-task.json"
         COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gallery.sh"
             "${_vm_bundle}/bin/crexx-diagram" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
-        DEPENDS rexx_diagram_tools VERBATIM)
+        DEPENDS rexx_diagram_tools rexx_diagram_parcel VERBATIM)
     add_custom_target(rexx_diagram_vm_check
         COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_bundle.sh" "${_vm_bundle}"
         DEPENDS rexx_diagram_tools VERBATIM)

@@ -1305,6 +1305,7 @@ std::string xml(std::string_view text) {
     }
     return result;
 }
+} // namespace
 std::string json(const std::string &text) {
     const char hex[] = "0123456789abcdef";
     std::string result = "\"";
@@ -1315,6 +1316,7 @@ std::string json(const std::string &text) {
     }
     return result + '"';
 }
+namespace {
 std::string_view connector_style_name(ConnectorStyle style) {
     for (const auto &[name, value] : connector_styles)
         if (value == style) return name;
@@ -3071,6 +3073,10 @@ std::string Document::fonts() const {
     }
     out << "]}";
     return out.str();
+}
+std::string Document::sample_ink(const std::string &svg) const {
+    require_open(*this, "sample_ink");
+    return sample_publication(svg);
 }
 void Document::set_typeface(std::string_view family) {
     require_open(*this, "set_typeface");

@@ -7,7 +7,8 @@ namespace diagram {
 struct Theme;
 struct TextStyle {
     std::string family;
-    int size, weight;
+    double size;
+    int weight;
 };
 struct TextRect { double x, y, width, height; };
 struct TextMetrics {
@@ -35,4 +36,8 @@ TextStyle label_style(const Theme &theme);
 TextStyle caption_style(const Theme &theme);
 TextMetrics measure_text(const TextStyle &style, const std::string &text);
 const char *text_engine_version();
+// Sample native export layers on a common pixel grid. An unsupported target
+// returns an explicit reason. The calling Rexx policy owns readability limits.
+std::string sample_publication(const std::string &svg);
+std::string json(const std::string &text);
 }

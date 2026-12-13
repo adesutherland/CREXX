@@ -82,6 +82,8 @@ main: procedure = .int
       say diagram_v2_schema..schema_json(args[2])
       return 0
     end
+    when args[1] == "assess" & args[0] = 7 then ,
+      return diagram_assess..run(args[2], args[3] as .int, args[4] as .int, args[5] as .int, args[6], 0, "", "", 12.0, "", "", args[7])
     when args[1] == "assess" & args[0] = 6 then ,
       return diagram_assess..run(args[2], args[3] as .int, args[4] as .int, args[5] as .int, args[6])
     when args[1] == "scan" & args[0] = 7 then do

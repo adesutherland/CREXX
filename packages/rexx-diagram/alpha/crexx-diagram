@@ -23,6 +23,7 @@ Usage
   crexx-diagram brief --purpose TEXT [--audience TEXT] [--kind KIND]
   crexx-diagram gallery [EXAMPLES_DIRECTORY] NEW_DIRECTORY [--section uml|business|c4|palette|shared]
   crexx-diagram improve SOURCE NEW_DIRECTORY [--width PIXELS] [--limit 1..16] [--clearance PT] [drawing options]
+  crexx-diagram improve SOURCE_OR_DRAWING NEW_DIRECTORY --task TASK.json [--profile FILE] [--width PIXELS] [--limit 1..16]
   crexx-diagram model FILE [--projection]
   crexx-diagram query FILE OPERATION [ID [OTHER]] [--depth children|descendants] [--view-file VIEW ...]
   crexx-diagram convert SOURCE
@@ -32,7 +33,7 @@ Usage
   crexx-diagram view-evidence FILE ID... [--view-file FILE] [--question TEXT]
   crexx-diagram inspect DRAWING [--edge ID | --span ID | --mark ID]
   crexx-diagram inspect DRAWING --node|--edge|--span ID --crop FILE.png|FILE.svg [--width PIXELS]
-  crexx-diagram assess DRAWING [--width PIXELS] [--compact] [--aesthetics] [--profile FILE]
+  crexx-diagram assess DRAWING [--width PIXELS] [--compact] [--aesthetics] [--guides FILE] [--profile FILE]
   crexx-diagram scorecard PROFILE DRAWING
   crexx-diagram scan DRAWING [--width PIXELS] [--near-pt POINTS] [--profile FILE | --path START END]
   crexx-diagram placed-replay DRAWING/diagram.placed NEW_DIRECTORY
@@ -311,7 +312,7 @@ case "$command" in
         drawing=$(absolute_path "$1")
         if [ -d "$drawing" ]; then drawing=$drawing/diagram.json; fi
         shift
-        compact=0 aesthetics=0 width='' profile='' start='' end='' near=''
+        compact=0 aesthetics=0 width='' profile='' start='' end='' near='' guides=''
         while [ "$#" -gt 0 ]; do
             case "$1" in
                 --profile)
@@ -326,6 +327,10 @@ case "$command" in
                     [ "$command" = scan ] && [ "$#" -ge 3 ] && [ -z "$profile$start" ] && [ -n "$2" ] && [ -n "$3" ] || usage_error
                     start=$2 end=$3
                     shift 2 ;;
+                --guides)
+                    [ "$command" = assess ] && [ "$#" -ge 2 ] && [ -z "$guides" ] && [ -f "$2" ] || usage_error
+                    guides=$(absolute_path "$2")
+                    shift ;;
                 --compact) [ "$command" = assess ] && [ "$compact" -eq 0 ] || usage_error; compact=1 ;;
                 --aesthetics) [ "$command" = assess ] && [ "$aesthetics" -eq 0 ] || usage_error; aesthetics=1 ;;
                 --width)
@@ -340,7 +345,8 @@ case "$command" in
         if [ "$command" = scan ]; then
             exec "$program" scan "$drawing" "$(preference publicationWidthPx 640)" "$profile" "$start" "$end" "${near:-12}"
         fi
-        exec "$program" assess "$drawing" "$(preference publicationWidthPx 640)" "$compact" "$aesthetics" "$profile"
+        if [ -n "$guides" ]; then aesthetics=1; fi
+        exec "$program" assess "$drawing" "$(preference publicationWidthPx 640)" "$compact" "$aesthetics" "$profile" "$guides"
         ;;
     gallery)
         if [ "$#" -eq 1 ] || [ "$#" -eq 3 ]; then set -- "$assets/examples" "$@"; fi
@@ -351,11 +357,11 @@ case "$command" in
         exec "$program" gallery "$bundle/bin/crexx-diagram" "$(absolute_path "$1")" "$output" "${4-}"
         ;;
     improve)
-        [ "$#" -ge 2 ] && [ -f "$1" ] && [ -n "$2" ] || usage_error
+        [ "$#" -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || usage_error
         source=$(view_path "$1")
         output=$(absolute_path "$2")
         shift 2
-        remaining=$# limit='' clearance=''
+        remaining=$# limit='' clearance='' task='' profile=''
         while [ "$remaining" -gt 0 ]; do
             [ "$remaining" -ge 2 ] && [ -n "$2" ] || usage_error
             flag=$1 value=$2
@@ -364,14 +370,40 @@ case "$command" in
             case "$flag" in
                 --limit) [ -z "$limit" ] || usage_error; limit=$value ;;
                 --clearance) [ -z "$clearance" ] || usage_error; clearance=$value ;;
+                --task) [ -z "$task" ] && [ -f "$value" ] || usage_error; task=$(absolute_path "$value") ;;
+                --profile) [ -z "$profile" ] && [ -f "$value" ] || usage_error; profile=$(absolute_path "$value") ;;
                 *) set -- "$@" "$flag" "$value" ;;
             esac
         done
+        input_kind=source
+        if [ -n "$task" ]; then
+            [ -z "$clearance" ] || usage_error
+            if [ -d "$source" ]; then source=${source%/}/diagram.json; fi
+            case "$source" in *.json) input_kind=geometry ;; esac
+            if [ "$input_kind" = geometry ]; then
+                for flag in "$@"; do
+                    case "$flag" in --theme|--font|--connectors) fail 'draw with appearance options before improving a measured drawing' ;; esac
+                done
+            fi
+        else
+            [ -z "$profile" ] || usage_error
+        fi
+        [ -f "$source" ] || usage_error
         settings "$@"
         stage_next_to "$output"
         width=$(preference publicationWidthPx 640)
-        "$program" improve "$source" "$stage" "$program" "$width" "${limit:-4}" \
-            "$(preference theme original)" "$(preference font 'IBM Plex Sans')" "$(preference connectorStyle square)" "$clearance" >&2
+        if [ -n "$task" ]; then
+            "$program" improve "$source" "$stage" "$program" "$width" "${limit:-6}" \
+                "$(preference theme original)" "$(preference font 'IBM Plex Sans')" "$(preference connectorStyle square)" \
+                '' "$task" "$profile" "$input_kind" >&2
+            for name in diagram.json diagram.svg diagram.projection.json profile.json; do
+                if [ -f "$stage/input/$name" ]; then unlink "$stage/input/$name"; fi
+            done
+            rmdir "$stage/input"
+        else
+            "$program" improve "$source" "$stage" "$program" "$width" "${limit:-4}" \
+                "$(preference theme original)" "$(preference font 'IBM Plex Sans')" "$(preference connectorStyle square)" "$clearance" >&2
+        fi
         if [ -x "$renderer" ]; then
             for name in baseline selected; do
                 "$program" export-prepare "$stage/$name" "$stage/diagram.svg" png "$width" "$assets/canvas.html" "$(uname -s)" >&2

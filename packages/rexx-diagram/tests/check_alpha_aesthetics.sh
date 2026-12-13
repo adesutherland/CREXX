@@ -11,6 +11,20 @@ cd "$work"
 export HOME="$work"
 
 field() { plutil -extract "$2" raw -o - "$1"; }
+# A retry loop has no common departure. The outward caption straddles its
+# own vertical and the return caption straddles that same competing route.
+cat > retry.json <<'JSON'
+{"version":1,"units":"pt","orientation":"x-right-y-down","bounds":[0,0,200,200],
+"nodes":[],"edges":[
+{"id":"wait","source":"stock","target":"list","path":[["M",80,30],["L",80,170]],"label":"Wait","label_bounds":[60,55,40,16]},
+{"id":"retry","source":"list","target":"stock","path":[["M",120,170],["L",120,30]],"label":"Back","label_bounds":[70,95,40,16]}]}
+JSON
+"$tool" assess retry.json --width 640 --aesthetics --compact > retry-report.json
+grep -Fq '"kind":"loop-caption-on-line","severity":"review","relationship":"wait"' retry-report.json
+grep -Fq '"kind":"caption-crosses-route","relationship":"retry","competing_relationship":"wait"' retry-report.json
+sed 's/60,55,40/30,55,40/;s/70,95,40/130,95,40/' retry.json > clear.json
+"$tool" assess clear.json --width 640 --aesthetics > clear-report.json
+if grep -Eq 'loop-caption-on-line|caption-crosses-route' clear-report.json; then exit 1; fi
 cat > crowded.json <<'JSON'
 {"version":1,"units":"pt","orientation":"x-right-y-down","bounds":[0,0,320,200],
 "edge_label_size":12,"typeface":"Helvetica",

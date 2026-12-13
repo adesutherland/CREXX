@@ -266,25 +266,21 @@ triples above refer to the ArchiMate 4 specification, Appendix B.5.
 [Shared library model](business/archimate-library.diagram) ·
 [The Open Group specification](https://publications.opengroup.org/c260)
 
-The Rexx renderer includes each selected relationship's kind and endpoints
-in the reading profile. `assess` checks that an assignment dot is attached
-to its source and that a hollow realization triangle meets its target. It
-measures the painted symbol's size and contrast as a whole, and checks
-that its component strokes remain visible. Missing, malformed or detached
-pieces produce a structural finding. Crossings with unrelated marks and
-captions that cut a shaft or a symbol remain eligible. Older profiles use
-the typed endpoints and strokes present in their native geometry.
+The Rexx renderer includes each selected relationship’s kind and endpoints
+in the projection. `assess` checks that an assignment dot is attached
+to its source and that a hollow realization triangle meets its target.
+Missing, malformed or detached pieces produce a structural finding. Check
+[ownership](alpha-ownership.md) for the measured members, unintended
+contacts and exact shared intervals.
 
 The assignment dot uses five strokes across a filled decagon measuring
 9.5 pt between opposite sides. Its centre follows the shaft as it leaves
-the source. The inspector also recognises the earlier five parallel strokes,
-so old drawings can be rescored at the same width.
-
-For a documentation column, pass its width in CSS pixels to `assess`. The
-scorecard fits the original SVG within that width and the profile's height
-limit. Read `symbol-ink-extent` for the smaller visible dimension of each
-dot or triangle, and `glyph-extent` for the actual height of the lettering.
-The supplied profile asks for at least 4 px and 7 px respectively.
+the source. At a documentation width, use the `assignment_dot_extent`
+scorecard rule to set a minimum footprint in pixels. Use
+`assess DRAWING --aesthetics --width 640` to check sampled text and
+graphic contrast. Some very fine strokes can have insufficient visible
+pixels for a contrast measurement. Read the coverage report and check
+the complete symbol on the exported page.
 
 ## Gallery and commands
 
