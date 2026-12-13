@@ -106,9 +106,10 @@ def trial(tool, work, output):
     source = inputs / "checkout-paths-revised.diagram"
     authored = snapshot(inputs)
     before_dir, after_dir = work / "before", work / "after"
-    before = command(tool, "draw", source, before_dir)
-    command(tool, "miro-export", before_dir, work / "app")
+    subprocess.run([tool, "draw", source, before_dir, "--placed"], check=True, timeout=60)
+    before = command(tool, "miro-export", before_dir, work / "app")
     scene = read_json(work / "app/scene.json")
+    before.update(geometry=before_dir / "diagram.json", source_revision=scene["sourceRevision"])
     check_geometry(before, scene)
     expected = authored[source].replace(b"pin publisher x=288 y=0", b"pin publisher x=288 y=101")
     assert expected != authored[source]
@@ -144,7 +145,7 @@ def trial(tool, work, output):
         assert dropped and dropped[0]["id"] == request, (first.stderr, dropped)
         assert first.returncode != 0, "The client should report the lost ACK"
         applied = receive_kind(editor, session, "diagram.result.v1")
-        assert applied["request"] == request and applied["status"] == "applied", applied
+        assert applied["request"] == request and applied["status"] == "applied", (applied, first.stderr)
         assert snapshot(inputs) == {**authored, source: expected}
         stale_scene = command(*worker, "--publish", reject=True)
         assert "current view" in stale_scene["error"] and editor.receive(session)["message"] is None
@@ -179,13 +180,15 @@ def trial(tool, work, output):
         assert (written.st_ino, written.st_mtime_ns) == (final.st_ino, final.st_mtime_ns)
         assert snapshot(inputs) == {**authored, source: expected}
 
-    after = command(tool, "draw", source, after_dir)
-    assert after["source_revision"] == applied["sourceRevision"] != before["source_revision"]
+    subprocess.run([tool, "draw", source, after_dir, "--placed"], check=True, timeout=60)
+    after = command(tool, "miro-export", after_dir, work / "edited")
+    after.update(geometry=after_dir / "diagram.json")
+    assert read_json(work / "edited/scene.json")["sourceRevision"] == applied["sourceRevision"] != before["source_revision"]
     check_redraw(before, after)
     if output:
         output.mkdir(parents=True, exist_ok=True)
         for name, drawing in (("before", before_dir), ("after", after_dir)):
-            command(tool, "export", drawing, output / f"{name}-640.png", "--format", "png", "--width", "640")
+            subprocess.run([tool, "export", drawing, output / f"{name}-640.png", "--width", "640"], check=True, timeout=60)
         diff = unified_diff(authored[source].decode().splitlines(True), expected.decode().splitlines(True),
                             fromfile="a/" + source.name, tofile="b/" + source.name)
         (output / "publisher.diff").write_text("".join(diff), encoding="utf-8")

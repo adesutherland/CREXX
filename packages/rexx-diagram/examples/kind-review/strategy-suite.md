@@ -32,7 +32,7 @@ the same question.
 
 ### Work with the available views
 
-In the Apple Silicon alpha, `guide strategy` lists the strategy templates.
+`guide strategy` lists the strategy templates.
 `guide KIND` also covers graph, screen flow, wireframe, requirement trace
 and coverage matrix. Try the fictional `Referral/` starter with its
 `../bin/crexx-diagram`. Use `proof FILE strategy` on the complete model and
@@ -40,12 +40,11 @@ compare its witnesses with the underlying observations and results.
 The proof checks declared links. It cannot establish causation, the truth
 of a claim or the return on an investment.
 
-Development adds `guide kinds`, `guide review KIND` and
-`guide syntax KIND --version 2` for the wider catalogue. Check and draw the
-source. Inspect rows with `inspect DRAWING --mark ID` in the alpha or
-`inspect DRAWING/diagram.svg DRAWING/diagram.json --node ID --output crop.svg`
-in development. Use `export DRAWING FILE --format png --width 640` to review
-at reading size.
+Use `guide kinds` to select a view, `guide review KIND` to find the reading
+questions and `guide syntax KIND --version 2 --example` for a working source.
+Check and draw it. Inspect rows with `inspect DRAWING --mark ID`. For a
+node detail use `inspect DRAWING --node ID --crop crop.svg --width 640`.
+Review the whole drawing with `export DRAWING FILE.png --width 640`.
 
 ## current
 

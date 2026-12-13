@@ -1,0 +1,203 @@
+/** View-local, revision-bound placement edits. The source, its transitive
+ * inputs and the measured positions travel together only on explicit request.
+ * Replay resolves imports exclusively from the captured source buffers. */
+options levelb
+namespace diagram_snapshot expose capture restore revise
+import diagram_model
+import diagram_v2_syntax
+import rxjson
+import rxfnsb
+
+/** Collect the files in the resolved projection. Never accept an arbitrary
+ * file list from a placed drawing when checking a write to disk. */
+inputs: procedure = .string
+  arg projection = .rxjson..jsondocument
+  sources = .int[]
+  records = .string[]
+  call projection.children(projection.member(projection.root(), "sources"), sources)
+  do i = 1 to sources[0]
+    path = projection.node_get(sources[i])
+    text = readbinary(path) as .string
+    records[i] = '{"path":' || jsonquote(path) || ',"text":' || jsonquote(text) || '}'
+  end
+  return jsonarray(records)
+
+/** Write an opt-in editable snapshot beside the original rendered files. */
+capture: procedure = .int
+  arg stem = .string, theme = .string, font = .string, connectors = .string, files = .string
+  data = .rxjson..jsondocument(readbinary(stem || ".projection.json") as .string)
+  root = data.root()
+  if entry_text(data, root, "kind") \== "graph" | data.member(root, "sources") = 0 then ,
+    return fail("--placed requires a shared graph view")
+  if files == "[]" then return fail("no source captured")
+  source = entry_text(data, root, "source")
+  geometry = readbinary(stem || ".json") as .string
+  result = '{"format":"crexx-placed-2","source":' || jsonquote(source) || ',"view":' || jsonquote(entry_text(data, root, "view")) || ,
+    ',"theme":' || jsonquote(theme) || ',"font":' || jsonquote(font) || ',"connectors":' || jsonquote(connectors) || ,
+    ',"files":' || files || ',"geometry":' || geometry || '}'
+  bytes = result as .binary
+  if writebinary(stem || ".placed", bytes) \= binlength(bytes) then return fail("cannot write placed drawing")
+  return 0
+
+/** Prepare a replay in memory. Missing input files must never fall through
+ * to a similarly named file on the recipient's machine. */
+restore: procedure = .int
+  arg data = .rxjson..jsondocument, model = .diagram_model..shared_model
+  root = data.root()
+  if data.valid() = 0 | entry_text(data, root, "format") \== "crexx-placed-2" then return fail("invalid placed drawing")
+  paths = .int[]
+  views = .string[]
+  call data.children(data.member(root, "files"), paths)
+  if paths[0] = 0 then return fail("no source captured")
+  call model.freeze()
+  do i = 1 to paths[0]
+    call model.supply(entry_text(data, paths[i], "path"), entry_text(data, paths[i], "text"))
+  end
+  call model.read(entry_text(data, root, "source"), views)
+  if model.diagnostics() \== "[]" then return fail(model.diagnostics())
+  return 0
+
+/** Write a proposed edit into a private file supplied by the launcher. The
+ * caller validates the candidate and checks the original again before rename.
+ * Never use the snapshot's paths as destinations. */
+revise: procedure = .int
+  arg args = .string[]
+  path = args[2]
+  data = .rxjson..jsondocument(readbinary(args[3]) as .string)
+  root = data.root()
+  if data.valid() = 0 | entry_text(data, root, "format") \== "crexx-placed-2" then return fail("invalid placed drawing")
+  views = .string[]
+  model = diagram_model..load(path, views)
+  if model.diagnostics() \== "[]" then return fail(model.diagnostics())
+  current = .rxjson..jsondocument(model.projection())
+  source = entry_text(current, current.root(), "source")
+  if source \== entry_text(data, root, "source") | entry_text(current, current.root(), "kind") \== "graph" then ,
+    return fail("placed drawing belongs to another source")
+  if inputs(current) \== data.node_get(data.member(root, "files")) then return fail("stale view or imported model. Redraw before editing.")
+  if args[1] == "validate-edit" then do
+    next_model = .diagram_model..shared_model()
+    call next_model.supply(source, readbinary(args[4]) as .string)
+    call next_model.read(source, views)
+    if next_model.diagnostics() \== "[]" then return fail(next_model.diagnostics())
+    next = .rxjson..jsondocument(next_model.projection())
+    if entry_text(next, next.root(), "kind") \== "graph" | entry_text(next, next.root(), "view") \== entry_text(data, root, "view") then ,
+      return fail("keep the graph view identity")
+    if next.node_get(next.member(next.root(), "sources")) \== current.node_get(current.member(current.root(), "sources")) then ,
+      return fail("a view edit must preserve model imports")
+    return 0
+  end
+  op = args[5]
+  id = args[6]
+  if op \== "adopt" & op \== "nudge" then return fail("use adopt or nudge")
+  pin = 0
+  axis = ""
+  dx = ""
+  dy = ""
+  i = 7
+  do while i <= args[0]
+    key = args[i]
+    if key == "--pin" & pin = 0 then pin = 1
+    else do
+      i = i + 1
+      if i > args[0] then return fail("missing value for " || key)
+      v = args[i]
+      select
+        when op == "adopt" & key == "--axis" & axis == "" & (v == "x" | v == "y" | v == "both") then axis = v
+        when op == "nudge" & key == "--dx" & dx == "" & diagram_v2_syntax..valid_decimal(v) then dx = v
+        when op == "nudge" & key == "--dy" & dy == "" & diagram_v2_syntax..valid_decimal(v) then dy = v
+        otherwise return fail("invalid or duplicate option " || key)
+      end
+    end
+    i = i + 1
+  end
+  if op == "adopt" then do
+    if axis \== "y" then dx = "0"
+    if axis \== "x" then dy = "0"
+  end
+  if dx == "" & dy == "" then return fail("nudge requires --dx or --dy")
+  nodes = .int[]
+  call data.children(data.member(data.member(root, "geometry"), "nodes"), nodes)
+  node = 0
+  do i = 1 to nodes[0]
+    if entry_text(data, nodes[i], "id") == id then node = nodes[i]
+  end
+  if node = 0 then return fail("unknown measured node " || id)
+  text = readbinary(source) as .string
+  if dx \== "" then do
+    text = rewrite(source, text, id, pin, "x", (entry_text(data, node, "x") as .float) + (dx as .float))
+    if text == "" then return 1
+  end
+  if dy \== "" then do
+    text = rewrite(source, text, id, pin, "y", (entry_text(data, node, "y") as .float) + (dy as .float))
+    if text == "" then return 1
+  end
+  bytes = text as .binary
+  if writebinary(args[4], bytes) \= binlength(bytes) then return fail("could not stage candidate")
+  return 0
+
+/* Only write the field's Level L value span. Appending after the identifier
+ * also preserves trailing comments, Unicode and the original line endings. */
+rewrite: procedure = .string
+  arg path = .string, text = .string, id = .string, pin = .int, axis = .string, position = .float
+  document = diagram_v2_syntax..parse_text(path, text)
+  if document.diagnostic_count() > 0 then do
+    call fail document.diagnostic(1).message()
+    return ""
+  end
+  keyword = "show"
+  if pin then keyword = "pin"
+  selected = 0
+  row = .diagram_v2_syntax..source_declaration
+  i = .int
+  matches = 0
+  number = position as .string
+  if \diagram_v2_syntax..valid_decimal(number) then do
+    call fail "position is outside the supported decimal range"
+    return ""
+  end
+  do i = 1 to document.count()
+    row = document.row(i)
+    if row.id() \== id then iterate
+    if row.keyword() == "pin" & row.has(axis) & pin = 0 then do
+      call fail "axis already pinned. Use --pin to update it."
+      return ""
+    end
+    if row.keyword() \== keyword then iterate
+    if selected = 0 then selected = i
+    if row.has(axis) then do
+      selected = i
+      matches = matches + 1
+    end
+  end
+  if matches > 1 then do
+    call fail "consolidate repeated pins before editing"
+    return ""
+  end
+  if selected = 0 then do
+    newline = "0a"x
+    if pos("0d0a"x, text) > 0 then newline = "0d0a"x
+    if right(text, 1) \== "0a"x then text = text || newline
+    if pin = 0 then keyword = "prefer"
+    return text || keyword || " " || id || " " || axis || "=" || number || newline
+  end
+  row = document.row(selected)
+  start = 1
+  do i = 2 to row.line()
+    start = pos("0a"x, text, start) + 1
+  end
+  if row.has(axis) then do
+    first = start + row.field_column(axis) - 1
+    last = start + row.field_end(axis) - 1
+    return left(text, first - 1) || number || substr(text, last)
+  end
+  at = start + row.id_end() - 1
+  return left(text, at - 1) || " " || axis || "=" || number || substr(text, at)
+
+entry_text: procedure = .string
+  arg data = .rxjson..jsondocument, node = .int, key = .string
+  return data.node_get(data.member(node, key))
+
+fail: procedure = .int
+  arg message = .string
+  say "diagram edit:" message
+  return 1

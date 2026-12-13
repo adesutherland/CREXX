@@ -1,5 +1,5 @@
 #!/bin/sh
-# cREXX License (MIT). Launcher for the relocatable macOS shared-graph alpha.
+# cREXX License (MIT). Public launcher for both the linked and forged program.
 set -eu
 PATH=/usr/bin:/bin
 export PATH
@@ -7,23 +7,43 @@ export PATH
 usage() {
     cat <<'EOF'
 Usage
-  crexx-diagram --version | capabilities [--json] | doctor
+  crexx-diagram --version | capabilities [--json] | discover | doctor
   crexx-diagram init NEW_DIRECTORY [--example Referral|Booking|Graph-proofs|Shop|Palette|Clinic]
   crexx-diagram skills install --host codex|antigravity
   crexx-diagram config explain
-  crexx-diagram check SOURCE
-  crexx-diagram draw SOURCE NEW_DIRECTORY [--theme NAME] [--font NAME] [--connectors STYLE]
+  crexx-diagram check SOURCE [--view ID]
+  crexx-diagram draw SOURCE NEW_DIRECTORY [--placed] [--view ID] [--theme NAME] [--font NAME] [--connectors STYLE]
   crexx-diagram compare BEFORE.diagram AFTER.diagram NEW_DIRECTORY [--title TEXT] [--note TEXT] [drawing options]
   crexx-diagram guide KIND|labels|workflow|settings|palette|compare
   crexx-diagram guide suite [CASE]
+  crexx-diagram guide kinds | review KIND | syntax KIND [--version 2] [--example|--json]
+  crexx-diagram guide skill
+  crexx-diagram brief --source FILE [--view ID]
+  crexx-diagram brief --purpose TEXT [--audience TEXT] [--kind KIND]
+  crexx-diagram gallery [EXAMPLES_DIRECTORY] NEW_DIRECTORY [--section uml|business|c4|palette|shared]
+  crexx-diagram improve SOURCE NEW_DIRECTORY [--width PIXELS] [--limit 1..16] [--clearance PT] [drawing options]
   crexx-diagram model FILE [--projection]
+  crexx-diagram query FILE OPERATION [ID [OTHER]] [--depth children|descendants] [--view-file VIEW ...]
+  crexx-diagram convert SOURCE
   crexx-diagram proof FILE impact|reachability|dominance|coverage [OPTIONS]
   crexx-diagram proof FILE strategy
   crexx-diagram proof-compare BASELINE REVISION QUESTION [OPTIONS]
   crexx-diagram view-evidence FILE ID... [--view-file FILE] [--question TEXT]
   crexx-diagram inspect DRAWING [--edge ID | --span ID | --mark ID]
-  crexx-diagram assess DRAWING [--width PIXELS] [--compact]
-  crexx-diagram export DRAWING NEW_FILE [--format png] [--width PIXELS]
+  crexx-diagram inspect DRAWING --node|--edge|--span ID --crop FILE.png|FILE.svg [--width PIXELS]
+  crexx-diagram assess DRAWING [--width PIXELS] [--compact] [--aesthetics] [--profile FILE]
+  crexx-diagram scorecard PROFILE DRAWING
+  crexx-diagram scan DRAWING [--width PIXELS] [--near-pt POINTS] [--profile FILE | --path START END]
+  crexx-diagram placed-replay DRAWING/diagram.placed NEW_DIRECTORY
+  crexx-diagram branch DRAWING EDITS.json NEW_DIRECTORY
+  crexx-diagram replay REPLAY.json NEW_DIRECTORY
+  crexx-diagram place-edit SOURCE DRAWING/diagram.placed nudge ID [--dx X] [--dy Y] [--pin]
+  crexx-diagram place-edit SOURCE DRAWING/diagram.placed adopt ID [--axis x|y|both] [--pin]
+  crexx-diagram view-edit SOURCE DRAWING/diagram.placed CANDIDATE
+  crexx-diagram miro-export DRAWING NEW_DIRECTORY
+  crexx-diagram miro-file DRAWING NEW.vsdx
+  crexx-diagram miro-propose SOURCE DRAWING/diagram.placed REVIEW.json NEW_CANDIDATE
+  crexx-diagram export DRAWING NEW_FILE [--format png|pdf|canvas] [--width PIXELS]
 
 See capabilities for the supported views and guide palette for notation.
 Use guide strategy to find template help,
@@ -32,7 +52,7 @@ Use a drawing directory for export.
 Inspection accepts a drawing directory or its diagram.json and reports the
 rendered endpoints, captions and route measurements in points.
 Use assess --compact for findings, IDs, trial values and coverage.
-PNG width is a positive integer in pixels and defaults to 640.
+Publication width is a positive integer in CSS pixels and defaults to 640.
 EOF
 }
 
@@ -47,7 +67,7 @@ usage_error() {
 }
 
 if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && { [ "$1" = --help ] || [ "$1" = help ]; }; } ||
-    { [ "$#" -eq 2 ] && [ "$1" != proof ] && [ "$1" != proof-compare ] && [ "$1" != view-evidence ] && [ "$2" = --help ]; }; then
+    { [ "$#" -eq 2 ] && [ "$1" != proof ] && [ "$1" != proof-compare ] && [ "$1" != view-evidence ] && [ "$1" != query ] && [ "$2" = --help ]; }; then
     usage
     exit 0
 fi
@@ -63,17 +83,27 @@ done
 launcher_dir=$(CDPATH='' cd -P -- "$(dirname -- "$launcher")" && pwd -P)
 bundle=$(CDPATH='' cd -P -- "$launcher_dir/.." && pwd -P)
 assets=$bundle/share/crexx-diagram
-forged="$bundle/libexec/crexx-diagram-forged"
 renderer="$bundle/libexec/rsvg-convert"
-export GVBINDIR="$bundle/lib/graphviz"
-export FONTCONFIG_FILE="$bundle/share/crexx-diagram/fonts.conf"
+if [ -f "$assets/.rxvm-bundle" ]; then
+    program="$bundle/libexec/crexx-diagram-vm"
+    unset GVBINDIR CREXX_DIAGRAM_FORGED
+    if [ "${1-}" = --syntaxhighlight ] || [ "${2-}" = --syntaxhighlight ]; then
+        highlight="$bundle/../highlight/diagram_highlight.rxbin"
+        [ -s "$highlight" ] || fail "Build rexx_diagram_highlight with the DSLSH modules first"
+        exec "$bundle/libexec/rxvm" --no-autoload "$highlight" -a "$@"
+    fi
+else
+    program="$bundle/libexec/crexx-diagram-forged"
+    export GVBINDIR="$bundle/lib/graphviz"
+fi
+if [ "$(uname -s)" = Darwin ]; then export FONTCONFIG_FILE="$assets/fonts.conf"; fi
 
 # RXForge's current AOT path fails on the pie renderer. Only an explicit
 # pre-render request from the Level L dispatch can select interpreter mode.
 run_drawing() {
-    if CREXX_DIAGRAM_FORGED=1 "$forged" "$@"; then return 0; else status=$?; fi
+    if CREXX_DIAGRAM_FORGED=1 "$program" "$@"; then return 0; else status=$?; fi
     [ "$status" -eq 75 ] || return "$status"
-    CREXX_RXVM_JIT=0 "$forged" "$@"
+    CREXX_RXVM_JIT=0 "$program" "$@"
 }
 
 guide_suite() {
@@ -106,6 +136,15 @@ absolute_path() {
     esac
 }
 
+# A board client can resolve a directory alias before returning a proposal
+# (macOS /var and /private/var). Bind both operations to the same directory.
+# Keep the last component intact so edits still reject a symlinked view.
+view_path() {
+    input_path=$(absolute_path "$1")
+    parent_dir=$(CDPATH='' cd -P -- "$(dirname -- "$input_path")" && pwd -P) || return 1
+    printf '%s/%s\n' "${parent_dir%/}" "${input_path##*/}"
+}
+
 require_new_path() {
     if [ -e "$1" ] || [ -L "$1" ]; then
         fail "output already exists: $1"
@@ -116,14 +155,9 @@ clean_stage() {
     if [ -n "$publication_lock" ]; then
         rmdir -- "$publication_lock"
     fi
-    for item in diagram.svg diagram.json diagram.projection.json diagram.png; do
-        if [ -f "$stage/$item" ]; then
-            rm -- "$stage/$item"
-        fi
-    done
-    if [ -d "$stage" ]; then
-        rmdir -- "$stage"
-    fi
+    # Only the directory created by stage_next_to is ours. Never follow
+    # symlinks and never touch a directory after successful publication.
+    if [ -n "$stage" ] && [ -d "$stage" ]; then find "$stage" -depth -delete; fi
 }
 
 stage_next_to() {
@@ -149,8 +183,10 @@ publish() {
         fail "could not reserve output: $destination"
     fi
     require_new_path "$destination"
-    mv -hn -- "$payload" "$destination"
+    if [ "$(uname -s)" = Darwin ]; then mv -hn -- "$payload" "$destination"
+    else mv -Tn -- "$payload" "$destination"; fi
     [ ! -e "$payload" ] || fail "output already exists: $destination"
+    if [ "$payload" = "$stage" ]; then stage=''; fi
 }
 
 settings() {
@@ -164,17 +200,44 @@ settings() {
     fi
     for file in "$personal" "$project"; do
         [ "$file" = - ] && continue
-        [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -f %z "$file")" -le 65536 ] || fail "expected a regular settings file up to 64 KiB: $file"
+        [ -f "$file" ] && [ ! -L "$file" ] && [ "$(wc -c < "$file")" -le 65536 ] || fail "expected a regular settings file up to 64 KiB: $file"
     done
-    preferences=$("$forged" config "$personal" "$project" "$@") || fail "$preferences"
+    request=config-fields
+    if [ "$command" = config ]; then request=config; fi
+    preferences=$("$program" "$request" "$personal" "$project" "$@") || fail "$preferences"
 }
 
 preference() {
     if [ -n "$preferences" ]; then
-        printf '%s\n' "$preferences" | plutil -extract "$1" raw -o - -
+        read -r theme font style pixels <<EOF
+$preferences
+EOF
+        case "$1" in
+            theme) echo "$theme" ;;
+            font) echo "$font" ;;
+            connectorStyle) echo "$style" ;;
+            publicationWidthPx) echo "$pixels" ;;
+            *) fail "unknown setting $1" ;;
+        esac
     else
         printf '%s\n' "$2"
     fi
+}
+
+json_field() {
+    if [ "$(uname -s)" = Darwin ]; then plutil -extract "$2" raw -o - "$1"
+    else "$program" read-field "$1" "$2"; fi
+}
+
+publication_width() {
+    width=${1#+}
+    case "$width" in
+        ''|*[!0123456789]*) fail "publication width must be a positive integer in pixels" ;;
+    esac
+    width=${width#"${width%%[!0]*}"}
+    [ -n "$width" ] || fail "publication width must be a positive integer in pixels"
+    [ "${#width}" -le 5 ] && [ "$width" -le 16384 ] || fail "publication width exceeds 16384 pixels"
+    printf '%s\n' "$width"
 }
 
 command=$1
@@ -182,47 +245,69 @@ shift
 case "$command" in
     --version|version)
         [ "$#" -eq 0 ] || usage_error
-        plutil -extract version raw -o - "$assets/capabilities.json"
+        json_field "$assets/capabilities.json" version
         ;;
-    capabilities)
+    capabilities|discover)
         [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --json ]; } || usage_error
         cat "$assets/capabilities.json"
         ;;
     doctor)
         [ "$#" -eq 0 ] || usage_error
-        [ -x "$forged" ] && [ -x "$renderer" ] || fail "missing runtime or renderer in $bundle/libexec"
+        [ -x "$program" ] && [ -x "$renderer" ] || fail "missing runtime or renderer in $bundle/libexec"
         for resource in capabilities.json fonts.conf labels.md strategy-suite.md workflow.md settings.md compare.md; do
             [ -s "$assets/$resource" ] || fail "missing $resource in $assets"
         done
-        for plugin in core dot_layout neato_layout; do
-            [ -n "$(find "$GVBINDIR" -name "libgvplugin_$plugin.*" -print -quit)" ] || fail "missing Graphviz plugin $plugin"
-        done
-        "$forged" check "$bundle/Referral/first.diagram" >/dev/null
+        if [ -n "${GVBINDIR-}" ]; then
+            for plugin in core dot_layout neato_layout; do
+                [ -n "$(find "$GVBINDIR" -name "libgvplugin_$plugin.*" -print -quit)" ] || fail "missing Graphviz plugin $plugin"
+            done
+        fi
+        "$program" check "$bundle/Referral/first.diagram" >/dev/null
         "$renderer" --version
         settings
-        printf 'Ready: cREXX Diagram %s (%s), runtime and layout verified\n' "$(plutil -extract version raw -o - "$assets/capabilities.json")" "$(uname -m)"
+        printf 'Ready: cREXX Diagram %s (%s), runtime and layout verified\n' "$(json_field "$assets/capabilities.json" version)" "$(uname -m)"
         ;;
     config)
         [ "$#" -eq 1 ] && [ "$1" = explain ] || usage_error
         settings
-        if [ -n "$preferences" ]; then printf '%s\n' "$preferences"; else exec "$forged" config - -; fi
+        if [ -n "$preferences" ]; then printf '%s\n' "$preferences"; else exec "$program" config - -; fi
         ;;
     init|skills)
         . "$assets/projects.sh"
         ;;
-    proof-compare|view-evidence)
+    proof-compare|view-evidence|query)
         [ "$#" -gt 0 ] || usage_error
-        exec "$forged" "$command" "$@"
+        exec "$program" "$command" "$@"
         ;;
-    assess)
+    scorecard)
+        [ "$#" -eq 2 ] && [ -f "$1" ] && [ -n "$2" ] || usage_error
+        drawing=$(absolute_path "$2")
+        if [ -d "$drawing" ]; then drawing=$drawing/diagram.json; fi
+        [ -f "$drawing" ] || fail "expected drawing geometry"
+        exec "$program" scorecard "$(absolute_path "$1")" "$drawing"
+        ;;
+    assess|scan)
         [ "$#" -gt 0 ] || usage_error
         drawing=$(absolute_path "$1")
         if [ -d "$drawing" ]; then drawing=$drawing/diagram.json; fi
         shift
-        compact=0 width=''
+        compact=0 aesthetics=0 width='' profile='' start='' end='' near=''
         while [ "$#" -gt 0 ]; do
             case "$1" in
-                --compact) [ "$compact" -eq 0 ] || usage_error; compact=1 ;;
+                --profile)
+                    [ "$#" -ge 2 ] && [ -z "$profile$start" ] && [ -f "$2" ] || usage_error
+                    profile=$(absolute_path "$2")
+                    shift ;;
+                --near-pt)
+                    [ "$command" = scan ] && [ "$#" -ge 2 ] && [ -z "$near" ] && [ -n "$2" ] || usage_error
+                    near=$2
+                    shift ;;
+                --path)
+                    [ "$command" = scan ] && [ "$#" -ge 3 ] && [ -z "$profile$start" ] && [ -n "$2" ] && [ -n "$3" ] || usage_error
+                    start=$2 end=$3
+                    shift 2 ;;
+                --compact) [ "$command" = assess ] && [ "$compact" -eq 0 ] || usage_error; compact=1 ;;
+                --aesthetics) [ "$command" = assess ] && [ "$aesthetics" -eq 0 ] || usage_error; aesthetics=1 ;;
                 --width)
                     [ "$#" -ge 2 ] && [ -z "$width" ] && [ -n "$2" ] || usage_error
                     width=$2
@@ -232,20 +317,67 @@ case "$command" in
             shift
         done
         if [ -n "$width" ]; then settings --width "$width"; else settings; fi
-        exec "$forged" assess "$drawing" "$(preference publicationWidthPx 640)" "$compact"
+        if [ "$command" = scan ]; then
+            exec "$program" scan "$drawing" "$(preference publicationWidthPx 640)" "$profile" "$start" "$end" "${near:-12}"
+        fi
+        exec "$program" assess "$drawing" "$(preference publicationWidthPx 640)" "$compact" "$aesthetics" "$profile"
+        ;;
+    gallery)
+        if [ "$#" -eq 1 ] || [ "$#" -eq 3 ]; then set -- "$assets/examples" "$@"; fi
+        [ "$#" -eq 2 ] || { [ "$#" -eq 4 ] && [ "$3" = --section ] && [ -n "$4" ]; } || usage_error
+        [ -d "$1" ] && [ -n "$2" ] || usage_error
+        output=$(absolute_path "$2")
+        require_new_path "$output"
+        exec "$program" gallery "$bundle/bin/crexx-diagram" "$(absolute_path "$1")" "$output" "${4-}"
+        ;;
+    improve)
+        [ "$#" -ge 2 ] && [ -f "$1" ] && [ -n "$2" ] || usage_error
+        source=$(view_path "$1")
+        output=$(absolute_path "$2")
+        shift 2
+        remaining=$# limit='' clearance=''
+        while [ "$remaining" -gt 0 ]; do
+            [ "$remaining" -ge 2 ] && [ -n "$2" ] || usage_error
+            flag=$1 value=$2
+            shift 2
+            remaining=$((remaining - 2))
+            case "$flag" in
+                --limit) [ -z "$limit" ] || usage_error; limit=$value ;;
+                --clearance) [ -z "$clearance" ] || usage_error; clearance=$value ;;
+                *) set -- "$@" "$flag" "$value" ;;
+            esac
+        done
+        settings "$@"
+        stage_next_to "$output"
+        width=$(preference publicationWidthPx 640)
+        "$program" improve "$source" "$stage" "$program" "$width" "${limit:-4}" \
+            "$(preference theme original)" "$(preference font system)" "$(preference connectorStyle square)" "$clearance" >&2
+        if [ -x "$renderer" ]; then
+            for name in baseline selected; do
+                "$program" export-prepare "$stage/$name" "$stage/diagram.svg" png "$width" "$assets/canvas.html" "$(uname -s)" >&2
+                "$renderer" --format=png --output="$stage/$name/diagram.png" < "$stage/diagram.svg"
+                unlink "$stage/diagram.svg"
+            done
+        fi
+        publish "$stage" "$output"
+        cat "$output/decision.json"
         ;;
     proof)
         [ "$#" -ge 1 ] && [ -n "$1" ] || usage_error
         if [ "$1" = --help ]; then
             [ "$#" -eq 1 ] || usage_error
-            exec "$forged" proof --help
+            exec "$program" proof --help
         fi
         [ "$#" -ge 2 ] || usage_error
         source=$(absolute_path "$1")
         shift
-        exec "$forged" proof "$source" "$@"
+        exec "$program" proof "$source" "$@"
         ;;
     guide)
+        case "${1-}" in
+            kinds|review|syntax) exec "$program" guide-meta "$assets" "$@" ;;
+            skill) [ "$#" -eq 1 ] || usage_error; cat "$assets/review-skill.md"; exit 0 ;;
+        esac
         if [ "${1-}" = suite ]; then
             shift
             guide_suite "$@"
@@ -256,7 +388,7 @@ case "$command" in
             cat "$assets/$1.md"
             exit 0
         elif [ "$1" != labels ]; then
-            "$forged" guide "$1"
+            "$program" guide "$1"
             if [ "$1" = strategy ]; then
                 printf '%s\n' 'For a two-condition rule use guide decision-table. For visible and internal work use guide service-blueprint.' \
                     'SWOT, PESTLE, Five Forces, Ansoff and BCG use the standalone strategy format. See Palette/locker-swot.diagram.'
@@ -265,16 +397,92 @@ case "$command" in
         fi
         cat "$bundle/share/crexx-diagram/labels.md"
         ;;
+    brief)
+        exec "$program" brief "$assets" "$@"
+        ;;
     model)
         [ "$#" -ge 1 ] && [ -n "$1" ] || usage_error
         source=$(absolute_path "$1")
         shift
         [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --projection ]; } || usage_error
-        exec "$forged" model "$source" "$@"
+        exec "$program" model "$source" "$@"
+        ;;
+    convert)
+        [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
+        exec "$program" convert "$(absolute_path "$1")"
         ;;
     check)
-        [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
-        run_drawing check "$(absolute_path "$1")"
+        [ "$#" -eq 1 ] || { [ "$#" -eq 3 ] && [ "$2" = --view ] && [ -n "$3" ]; } || usage_error
+        [ -n "$1" ] || usage_error
+        run_drawing check "$(absolute_path "$1")" "${3-}"
+        ;;
+    branch|replay)
+        if [ "$command" = branch ]; then
+            [ "$#" -eq 3 ] && [ -f "$2" ] && [ -n "$3" ] || usage_error
+            input=$(absolute_path "$1")
+            if [ -d "$input" ]; then input=$input/diagram.json; fi
+            [ -f "$input" ] || fail "expected drawing geometry"
+            output=$(absolute_path "$3")
+            set -- "$input" "$(absolute_path "$2")"
+        else
+            [ "$#" -eq 2 ] && [ -f "$1" ] && [ -n "$2" ] || usage_error
+            output=$(absolute_path "$2")
+            set -- "$(absolute_path "$1")"
+        fi
+        stage_next_to "$output"
+        "$program" "$command" "$@" "$stage/diagram"
+        for item in diagram.svg diagram.json diagram-baseline.svg diagram-baseline.json replay.json comparison.json; do
+            [ -s "$stage/$item" ] || fail "missing branch output $item"
+        done
+        publish "$stage" "$output"
+        cat "$output/comparison.json"
+        ;;
+    placed-replay)
+        [ "$#" -eq 2 ] && [ -f "$1" ] && [ -n "$2" ] || usage_error
+        snapshot=$(absolute_path "$1")
+        output=$(absolute_path "$2")
+        stage_next_to "$output"
+        "$program" placed-replay "$snapshot" "$stage/diagram"
+        publish "$stage" "$output"
+        ;;
+    place-edit|view-edit)
+        [ "$#" -ge 3 ] && [ -f "$1" ] && [ ! -L "$1" ] && [ -f "$2" ] || usage_error
+        source=$(view_path "$1")
+        snapshot=$(absolute_path "$2")
+        shift 2
+        # Serialize cooperative writers. Stage beside SOURCE so the final
+        # rename is atomic and Level L resolves imports at their normal base.
+        lock="$source.crexx-edit-lock"
+        mkdir -m 700 -- "$lock" || fail "another edit holds $lock"
+        candidate='' original=''
+        finish_edit() {
+            if [ -n "$candidate" ] && [ -f "$candidate" ]; then unlink "$candidate"; fi
+            if [ -n "$original" ] && [ -f "$original" ]; then unlink "$original"; fi
+            for suffix in json svg projection.json; do
+                if [ -f "$lock/validated.$suffix" ]; then unlink "$lock/validated.$suffix"; fi
+            done
+            rmdir -- "$lock"
+        }
+        trap finish_edit EXIT
+        trap 'exit 1' HUP INT TERM
+        original=$(mktemp "$lock/original.XXXXXXXX")
+        candidate=$(mktemp "$(dirname "$source")/.crexx-candidate.XXXXXXXX")
+        "$program" placed-replay "$snapshot" "$lock/validated"
+        cp -p "$source" "$original"
+        cp -p "$source" "$candidate"
+        if [ "$command" = place-edit ]; then
+            [ "$#" -ge 2 ] || usage_error
+            "$program" place-edit "$source" "$snapshot" "$candidate" "$@"
+        else
+            [ "$#" -eq 1 ] && [ -f "$1" ] || usage_error
+            cat < "$1" > "$candidate"
+        fi
+        "$program" validate-edit "$source" "$snapshot" "$candidate"
+        cmp -s "$source" "$original" && [ ! -L "$source" ] || fail 'source changed during edit'
+        if ! cmp -s "$source" "$candidate"; then
+            diff -u "$source" "$candidate" || [ "$?" = 1 ]
+            mv -f -- "$candidate" "$source"
+        fi
         ;;
     draw|compare)
         [ "$#" -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || usage_error
@@ -287,6 +495,7 @@ case "$command" in
         fi
         output=$(absolute_path "$1")
         shift
+        view='' placed=0
         if [ "$command" = compare ]; then
             # Keep copy as data, even when it contains spaces or shell syntax.
             # Pass the remaining options to the same validator used by draw.
@@ -303,6 +512,24 @@ case "$command" in
                     *) set -- "$@" "$flag" "$value" ;;
                 esac
             done
+        else
+            remaining=$#
+            while [ "$remaining" -gt 0 ]; do
+                if [ "$1" = --placed ] && [ "$placed" = 0 ]; then
+                    placed=1
+                    shift
+                    remaining=$((remaining - 1))
+                    continue
+                fi
+                [ "$remaining" -ge 2 ] || usage_error
+                flag=$1 value=$2
+                shift 2
+                remaining=$((remaining - 2))
+                case "$flag" in
+                    --view) [ -z "$view" ] && [ -n "$value" ] || usage_error; view=$value ;;
+                    *) set -- "$@" "$flag" "$value" ;;
+                esac
+            done
         fi
         for flag in "$@"; do [ "$flag" != --width ] || usage_error; done
         settings "$@"
@@ -314,17 +541,26 @@ case "$command" in
             run_drawing compare "$source" "$other" "$stage/diagram" "$(preference theme original)" \
                 "$(preference font system)" "$(preference connectorStyle square)" "$title" "$note"
         else
-            run_drawing draw "$source" "$stage/diagram" "$(preference theme original)" "$(preference font system)" "$(preference connectorStyle square)"
+            action=draw
+            if [ "$placed" -eq 1 ]; then
+                source=$(view_path "$source")
+                action=draw-placed
+            fi
+            run_drawing "$action" "$source" "$stage/diagram" "$(preference theme original)" "$(preference font system)" "$(preference connectorStyle square)" "$view"
         fi
         for item in diagram.svg diagram.json diagram.projection.json; do
             [ -s "$stage/$item" ] || fail "drawing did not produce $item"
         done
         if [ "$#" -gt 0 ]; then
-            case "$(plutil -extract kind raw -o - "$stage/diagram.projection.json")" in
+            if [ "$(json_field "$stage/diagram.projection.json" route 2>/dev/null || :)" = notation ]; then
+                fail 'style overrides require a shared graph route. See guide settings'
+            fi
+            case "$(json_field "$stage/diagram.projection.json" kind)" in
                 graph|screen-flow|requirement-trace|entity-relationship|data-lineage|comparison) ;;
                 *) fail 'style overrides require a shared graph route. See guide settings' ;;
             esac
         fi
+        if [ "$placed" -eq 1 ]; then [ -s "$stage/diagram.placed" ] || fail 'missing editable snapshot'; fi
         publish "$stage" "$output"
         printf 'Drawing written to %s\n' "$output"
         ;;
@@ -334,11 +570,88 @@ case "$command" in
         if [ -d "$drawing" ]; then
             drawing="$drawing/diagram.json"
         fi
+        if [ "$#" -ge 5 ] && [ "$4" = --crop ]; then
+            case "$2" in --node|--edge|--span) selector=${2#--} ;; *) usage_error ;; esac
+            [ -n "$3" ] && [ -n "$5" ] || usage_error
+            id=$3
+            output=$(absolute_path "$5")
+            case "$output" in
+                *.svg) extension=svg ;;
+                *.png) extension=png ;;
+                *) fail "crop output needs a .svg or .png suffix" ;;
+            esac
+            shift 5
+            settings
+            width=$(preference publicationWidthPx 640)
+            if [ "$#" -gt 0 ]; then
+                [ "$#" -eq 2 ] && [ "$1" = --width ] || usage_error
+                width=$(publication_width "$2")
+            fi
+            [ "${drawing##*/}" = diagram.json ] || fail "use a drawing directory or its diagram.json for a crop"
+            drawing=${drawing%/*}
+            for artifact in diagram.svg diagram.json; do
+                [ -f "$drawing/$artifact" ] && [ -s "$drawing/$artifact" ] || fail "missing drawing artifact: $drawing/$artifact"
+            done
+            stage_next_to "$output"
+            if ! report=$("$program" inspect-crop "$drawing" "$stage/diagram.svg" "$output" "$selector" "$id" "$width"); then
+                printf '%s\n' "$report" >&2
+                exit 1
+            fi
+            target="$stage/diagram.$extension"
+            if [ "$extension" = png ]; then
+                "$renderer" --format=png --output="$target" < "$stage/diagram.svg"
+            fi
+            [ -s "$target" ] || fail "the crop produced no output"
+            publish "$target" "$output"
+            printf '%s\n' "$report"
+            exit 0
+        fi
         if [ "$#" -eq 1 ]; then
-            exec "$forged" inspect "$drawing"
+            exec "$program" inspect "$drawing"
         fi
         [ "$#" -eq 3 ] && { [ "$2" = --edge ] || [ "$2" = --mark ] || [ "$2" = --span ]; } && [ -n "$3" ] || usage_error
-        exec "$forged" inspect "$drawing" "$2" "$3"
+        exec "$program" inspect "$drawing" "$2" "$3"
+        ;;
+    miro-propose)
+        [ "$#" -eq 4 ] && [ -f "$1" ] && [ -f "$2" ] && [ -f "$3" ] && [ -n "$4" ] || usage_error
+        source=$(view_path "$1")
+        snapshot=$(absolute_path "$2")
+        output=$(absolute_path "$4")
+        stage_next_to "$output"
+        cp "$(absolute_path "$3")" "$stage/review.json"
+        candidate=$stage/candidate.diagram
+        "$program" miro-proposal "$source" "$snapshot" "$stage/review.json" "$candidate"
+        diff -u -L "a/${source##*/}" -L "b/${source##*/}" "$source" "$candidate" > "$stage/changes.diff" || [ "$?" = 1 ]
+        report=$("$program" miro-proposal-report "$stage/review.json" "$output" "$stage/changes.diff")
+        publish "$candidate" "$output"
+        printf '%s\n' "$report"
+        ;;
+    miro-export|miro-file)
+        [ "$#" -eq 2 ] && [ -d "$1" ] && [ -n "$2" ] || usage_error
+        drawing=$(absolute_path "$1")
+        output=$(absolute_path "$2")
+        if [ "$command" = miro-file ]; then
+            case "$output" in *.vsdx) ;; *) fail "expected a .vsdx output" ;; esac
+        fi
+        stage_next_to "$output"
+        "$program" miro-scene "$drawing" "$stage/scene.json"
+        report=$("$program" miro-scene-report "$stage/scene.json" "$command" "$output")
+        "$program" export-prepare "$drawing" "$stage/diagram.svg" png 640 "$assets/canvas.html" "$(uname -s)" >&2
+        unlink "$stage/diagram.svg"
+        if [ "$command" = miro-file ]; then
+            mkdir -p "$stage/vsdx/_rels" "$stage/vsdx/docProps" "$stage/vsdx/visio/_rels" \
+                "$stage/vsdx/visio/pages/_rels" "$stage/vsdx/visio/masters/_rels"
+            "$program" miro-vsdx "$stage/scene.json" "$stage/vsdx"
+            (cd "$stage/vsdx" && zip -q -r -X -D "$stage/diagram.vsdx" .)
+            publish "$stage/diagram.vsdx" "$output"
+            printf '%s\n' "$report"
+            exit 0
+        fi
+        for item in index.html panel.html board.mjs app-manifest.yaml; do
+            cp "$assets/miro/$item" "$stage/$item"
+        done
+        publish "$stage" "$output"
+        printf '%s\n' "$report"
         ;;
     export)
         [ "$#" -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || usage_error
@@ -346,34 +659,45 @@ case "$command" in
         output=$(absolute_path "$2")
         settings
         width=$(preference publicationWidthPx 640)
+        format=png
         shift 2
         while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || usage_error
             case "$1" in
-                --format) [ "$2" = png ] || fail "the alpha exports PNG" ;;
-                --width)
-                    width=${2#+}
-                    case "$width" in
-                        ''|*[!0123456789]*) fail "PNG width must be a positive integer in pixels" ;;
-                    esac
-                    width=${width#"${width%%[!0]*}"}
-                    [ -n "$width" ] || fail "PNG width must be a positive integer in pixels"
-                    [ "${#width}" -le 5 ] && [ "$width" -le 16384 ] || fail "PNG width exceeds 16384 pixels"
-                    ;;
+                --format)
+                    case "$2" in png|pdf|canvas) format=$2 ;; *) fail "export format must be png, pdf or canvas" ;; esac ;;
+                --width) width=$(publication_width "$2") ;;
                 *) usage_error ;;
             esac
             shift 2
         done
-        [ -s "$drawing/diagram.svg" ] || fail "missing drawing SVG: $drawing/diagram.svg"
-        case "$output" in
-            *.png) ;;
-            *) fail "PNG output needs a .png suffix" ;;
-        esac
+        for artifact in diagram.svg diagram.json; do
+            [ -f "$drawing/$artifact" ] && [ -s "$drawing/$artifact" ] || fail "missing drawing artifact: $drawing/$artifact"
+        done
+        extension=$format
+        if [ "$format" = canvas ]; then extension=html; fi
+        case "$output" in *."$extension") ;; *) fail "$format output needs a .$extension suffix" ;; esac
         stage_next_to "$output"
-        "$renderer" --format=png --width="${width}px" --output="$stage/diagram.png" < "$drawing/diagram.svg"
-        [ -s "$stage/diagram.png" ] || fail "the PNG renderer produced no output"
-        publish "$stage/diagram.png" "$output"
-        printf '%s px PNG written to %s\n' "$width" "$output"
+        target="$stage/diagram.$extension"
+        prepared="$stage/diagram.svg"
+        if [ "$format" = canvas ]; then prepared=$target; fi
+        host=$(uname -s)
+        "$program" export-prepare "$drawing" "$prepared" "$format" "$width" "$assets/canvas.html" "$host" >&2
+        case "$format" in
+            png) "$renderer" --format=png --output="$target" < "$prepared" ;;
+            pdf)
+                if [ "$host" = Darwin ]; then PANGOCAIRO_BACKEND=fontconfig; export PANGOCAIRO_BACKEND; fi
+                "$renderer" --format=pdf --output="$target" < "$prepared"
+                [ "$(dd if="$target" bs=5 count=1 2>/dev/null)" = %PDF- ] || fail "the PDF renderer produced an invalid file"
+                ;;
+        esac
+        [ -s "$target" ] || fail "the export produced no output"
+        publish "$target" "$output"
+        case "$format" in
+            png) printf '%s px PNG written to %s\n' "$width" "$output" ;;
+            pdf) printf '%s px PDF written to %s\n' "$width" "$output" ;;
+            canvas) printf '%s px Canvas written to %s\n' "$width" "$output" ;;
+        esac
         ;;
     *)
         usage_error

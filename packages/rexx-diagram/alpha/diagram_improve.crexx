@@ -1,0 +1,474 @@
+/** Trial view-local clearance edits for near-box connector findings. */
+options levelb
+namespace diagram_improve expose run project
+import data
+import diagram_model
+import diagram_snapshot
+import diagram_v2_syntax
+import rxfnsb
+import rxjson
+
+/** Resolve a private candidate over the authoritative source and imports. */
+project: procedure = .string
+  arg source = .string, candidate = .string
+  model = .diagram_model..shared_model()
+  views = .string[]
+  if candidate \== "" then do
+    files = .rxjson..jsondocument(readbinary(candidate) as .string)
+    records = .int[]
+    if files.valid() = 0 | files.children(files.root(), records) <= 0 then do
+      say "improve: missing captured trial sources"
+      return ""
+    end
+    call model.freeze()
+    do i = 1 to records[0]
+      call model.supply(member(files, records[i], "path"), member(files, records[i], "text"))
+    end
+  end
+  call model.read(source, views)
+  if model.diagnostics() \== "[]" then do
+    say model.diagnostics()
+    return ""
+  end
+  value = model.projection()
+  projection = .rxjson..jsondocument(value)
+  if member(projection, projection.root(), "kind") \== "graph" then do
+    say "improve requires a shared graph view"
+    return ""
+  end
+  return value
+
+run: procedure = .int
+  arg args = .string[]
+  if args[0] \= 10 then return fail("expected source, stage, runner, width, limit and drawing settings")
+  source = args[2]
+  stage = args[3]
+  runner = args[4]
+  width = args[5]
+  if \diagram_v2_syntax..valid_decimal(args[6]) then return fail("limit must be an integer from 1 to 16")
+  max_trials = args[6] as .float
+  if max_trials < 1.0 | max_trials > 16.0 | max_trials \= floattrunc(max_trials) then
+    return fail("limit must be an integer from 1 to 16")
+  limit = max_trials as .int
+  clearance = args[10]
+  if clearance \== "" then do
+    if \diagram_v2_syntax..valid_decimal(clearance) then return fail("clearance must be from 8 to 512 pt")
+    requested = clearance as .float
+    if requested < 8.0 | requested > 512.0 then return fail("clearance must be from 8 to 512 pt")
+  end
+
+  model = .diagram_model..shared_model()
+  views = .string[]
+  call model.remember()
+  call model.read(source, views)
+  if model.diagnostics() \== "[]" then return fail(model.diagnostics())
+  projection = .rxjson..jsondocument(model.projection())
+  if member(projection, projection.root(), "kind") \== "graph" then return fail("expected a shared graph view")
+  source = member(projection, projection.root(), "source")
+  formats = .string[]
+  formats[1] = args[7]
+  formats[2] = args[8]
+  formats[3] = args[9]
+  paths = .string[]
+  texts = .string[]
+  if \freeze_inputs(model.captured(), paths, texts) then return fail("could not capture the exact source and model inputs")
+  original = input_text(paths, texts, source)
+  if original == "" then return fail("resolved view source was absent")
+  baseline = stage || "/baseline"
+  if \make_dir(baseline) then return fail("could not stage baseline")
+  if \write_text(baseline || "/view.diagram", original) then return fail("could not save baseline source")
+  baseline_error = evaluate(runner, source, baseline, width, formats, model.captured())
+  if baseline_error \== "" then return fail(baseline_error)
+  before = .drawing(baseline)
+  if \before.usable() then return fail("baseline geometry or assessment is incomplete")
+  if \inputs_match(paths, texts) then return fail("stale view or imported model. Redraw before improving.")
+
+  suggestions = before.suggestions(clearance)
+  attempted = .string[]
+  selected = baseline
+  selected_text = original
+  selected_index = 0
+  score = before.score()
+  trial = .drawing
+  index = .int
+  do index = 1 to intmin(limit, suggestions[0] / 2)
+    if \inputs_match(paths, texts) then return fail("stale view or imported model. Redraw before improving.")
+    id = suggestions[index * 2 - 1]
+    points = suggestions[index * 2]
+    trial_dir = stage || "/candidate-" || index
+    if \make_dir(trial_dir) then return fail("could not stage trial")
+    candidate = trial_dir || "/view.diagram"
+    proposed = rewrite(source, original, id, points)
+    decision = "rejected"
+    trial_score = "null"
+    if proposed == "" then reason = "could not resolve one editable clearance field"
+    else do
+      if \write_text(candidate, proposed) then return fail("could not save trial source")
+      reason = evaluate(runner, source, trial_dir, width, formats, input_records(paths, texts, source, proposed))
+      if reason == "" then do
+        trial = .drawing(trial_dir)
+        if \trial.usable() then reason = "trial lost measurement coverage"
+        else do
+          measured = trial.score()
+          trial_score = measured as .string
+          reason = before.regression(trial, id)
+          if reason == "" then do
+            select
+              when measured < score then do
+                decision = "improved"
+                score = measured
+                selected = trial_dir
+                selected_text = proposed
+                selected_index = index
+              end
+              when measured = score then do
+                decision = "tie"
+                reason = "kept the earlier drawing"
+              end
+              otherwise reason = "the candidate did not improve the near-box finding count"
+            end
+          end
+        end
+      end
+    end
+    attempted[index] = '{"index":' || index || ',"relationship":' || jsonquote(id) || ',"trial_clearance_pt":' || points || ,
+      ',"decision":' || jsonquote(decision) || ',"reason":' || jsonquote(reason) || ',"score":' || trial_score || '}'
+  end
+
+  final_dir = stage || "/selected"
+  if \make_dir(final_dir) then return fail("could not stage selected drawing")
+  do index = 1 to 6
+    name = word("diagram.svg diagram.json diagram.projection.json assessment.json scan.json view.diagram", index)
+    if \copy_file(selected || "/" || name, final_dir || "/" || name) then return fail("could not save selected drawing")
+  end
+  if diagram_snapshot..capture(final_dir || "/diagram", formats[1], formats[2], formats[3], ,
+    input_records(paths, texts, source, selected_text)) \= 0 then return fail("could not save selected replay")
+  if \inputs_match(paths, texts) then return fail("stale view or imported model. Redraw before improving.")
+  report = '{"version":1,"objective":"reduce sustained connector-near-box findings","width_px":' || width || ,
+    ',"baseline_score":' || before.score() || ',"selected_score":' || score || ',"selected_index":' || selected_index || ,
+    ',"candidate_limit":' || limit || ',"available_candidates":' || (suggestions[0] / 2) || ,
+    ',"source":' || jsonquote(source) || ',"selected":"selected/diagram.svg","editable":"selected/view.diagram"' || ,
+    ',"replay":"selected/diagram.placed","candidates":' || jsonarray(attempted) || '}'
+  if \write_text(stage || "/decision.json", report) then return fail("could not save the improvement decision")
+  say report
+  return 0
+
+evaluate: procedure = .string
+  arg runner = .string, source = .string, directory = .string, width = .string, formats = .string[], captured = .string
+  stem = directory || "/diagram"
+  candidate = directory || "/inputs.json"
+  if \write_text(candidate, captured) then return "could not stage the captured trial inputs"
+  invoke = .string[]
+  invoke[1] = runner
+  invoke[2] = "improve-render"
+  invoke[3] = source
+  invoke[4] = candidate
+  invoke[5] = stem
+  invoke[6] = formats[1]
+  invoke[7] = formats[2]
+  invoke[8] = formats[3]
+  report = .string
+  errors = .string
+  address crexx "run :invoke[]" output report error errors
+  render_status = rc
+  fault = .string[]
+  cleanup = .string[]
+  address crexx "rm :candidate" output cleanup error fault
+  if rc \= 0 then return "could not clear the private trial buffers"
+  if render_status \= 0 then return diagnostic("render failed", report, errors)
+  review = .string[]
+  review[1] = runner
+  review[2] = "assess"
+  review[3] = stem || ".json"
+  review[4] = width
+  review[5] = "1"
+  review[6] = "0"
+  review[7] = ""
+  report = ""
+  errors = ""
+  address crexx "run :review[]" output report error errors
+  if rc \= 0 then return diagnostic("assessment failed", report, errors)
+  if \save_report(directory || "/assessment.json", report) then return "could not save assessment evidence"
+  scan = .string[]
+  scan[1] = runner
+  scan[2] = "scan"
+  scan[3] = stem || ".json"
+  scan[4] = width
+  scan[5] = ""
+  scan[6] = ""
+  scan[7] = ""
+  scan[8] = "12"
+  report = ""
+  errors = ""
+  address crexx "run :scan[]" output report error errors
+  if rc \= 0 then return diagnostic("scan failed", report, errors)
+  if \save_report(directory || "/scan.json", report) then return "could not save scan evidence"
+  return ""
+
+diagnostic: procedure = .string
+  arg description = .string, message = .string, errors = .string
+  if strip(message) \== "" then return description || ": " || strip(message)
+  if strip(errors) \== "" then return description || ": " || strip(errors)
+  return description
+
+save_report: procedure = .int
+  arg path = .string, report = .string
+  data = .rxjson..jsondocument(report)
+  if data.valid() = 0 then return 0
+  return write_text(path, strip(report))
+
+make_dir: procedure = .int
+  arg directory = .string
+  lines = .string[]
+  errors = .string[]
+  address crexx "mkdir :directory" output lines error errors
+  return rc = 0
+
+freeze_inputs: procedure = .int
+  arg captured = .string, expose paths = .string[], expose texts = .string[]
+  files = .rxjson..jsondocument(captured)
+  slots = .int[]
+  if files.valid() = 0 | files.children(files.root(), slots) <= 0 then return 0
+  do i = 1 to slots[0]
+    paths[i] = member(files, slots[i], "path")
+    texts[i] = member(files, slots[i], "text")
+    if paths[i] == "" then return 0
+  end
+  return paths[0] > 0
+
+input_text: procedure = .string
+  arg paths = .string[], texts = .string[], source = .string
+  do i = 1 to paths[0]
+    if paths[i] == source then return texts[i]
+  end
+  return ""
+
+inputs_match: procedure = .int
+  arg paths = .string[], texts = .string[]
+  do i = 1 to paths[0]
+    do
+      if (readbinary(paths[i]) as .string) \== texts[i] then return 0
+    on signal notready
+      return 0
+    end
+  end
+  return 1
+
+input_records: procedure = .string
+  arg paths = .string[], texts = .string[], source = .string, candidate = .string
+  parts = .string[]
+  do i = 1 to paths[0]
+    text = texts[i]
+    if paths[i] == source then text = candidate
+    parts[i] = '{"path":' || jsonquote(paths[i]) || ',"text":' || jsonquote(text) || '}'
+  end
+  return jsonarray(parts)
+
+rewrite: procedure = .string
+  arg source = .string, text = .string, id = .string, points = .string
+  document = diagram_v2_syntax..parse_text(source, text)
+  if document.diagnostic_count() > 0 then return ""
+  row = .diagram_v2_syntax..source_declaration
+  selected = 0
+  i = .int
+  do i = 1 to document.count()
+    row = document.row(i)
+    if row.id() \== id then iterate
+    if row.keyword() \== "show" & row.keyword() \== "summary" then iterate
+    if selected > 0 then return ""
+    selected = i
+  end
+  if selected = 0 then return ""
+  row = document.row(selected)
+  start = 1
+  do i = 2 to row.line()
+    start = pos("0a"x, text, start) + 1
+  end
+  if row.has("clearance") then do
+    first = start + row.field_column("clearance") - 1
+    last = start + row.field_end("clearance") - 1
+    return left(text, first - 1) || points || substr(text, last)
+  end
+  at = start + row.id_end() - 1
+  return left(text, at - 1) || " clearance=" || points || substr(text, at)
+
+member: procedure = .string
+  arg data = .rxjson..jsondocument, node = .int, name = .string
+  return data.node_get(data.member(node, name))
+
+write_text: procedure = .int
+  arg path = .string, content = .string
+  bytes = content as .binary
+  return writebinary(path, bytes) = binlength(bytes)
+
+copy_file: procedure = .int
+  arg source = .string, destination = .string
+  bytes = readbinary(source)
+  return writebinary(destination, bytes) = binlength(bytes)
+
+fail: procedure = .int
+  arg message = .string
+  say "improve: " || message
+  return 1
+
+drawing: class
+  _geometry = .rxjson..jsondocument
+  _assessment = .rxjson..jsondocument
+  _scan = .rxjson..jsondocument
+  _findings = .int[]
+  _edges = .int[]
+  _score = .int
+
+  *: factory
+    arg directory = .string
+    _geometry = .rxjson..jsondocument(readbinary(directory || "/diagram.json") as .string)
+    _assessment = .rxjson..jsondocument(readbinary(directory || "/assessment.json") as .string)
+    _scan = .rxjson..jsondocument(readbinary(directory || "/scan.json") as .string)
+    call _assessment.children(_assessment.member(_assessment.root(), "findings"), _findings)
+    call _geometry.children(_geometry.member(_geometry.root(), "edges"), _edges)
+    _score = 0
+    do i = 1 to _findings[0]
+      if member(_assessment, _findings[i], "kind") == "edge-near-node" then _score = _score + 1
+    end
+
+  usable: method = .int
+    return _geometry.valid() & _assessment.valid() & _scan.valid() & ,
+      member(_assessment, _assessment.root(), "coverage_complete") == "true" & ,
+      member(_scan, _scan.root(), "contact_budget_exhausted") == "false"
+
+  score: method = .int
+    return _score
+
+  geometry: method = .rxjson..jsondocument
+    return _geometry
+
+  assessment: method = .rxjson..jsondocument
+    return _assessment
+
+  route_scan: method = .rxjson..jsondocument
+    return _scan
+
+  suggestions: method = .string[]
+    arg override = .string
+    result = .string[]
+    seen = .data..StringTreeMap()
+    do i = 1 to _findings[0]
+      finding = _findings[i]
+      if member(_assessment, finding, "kind") \== "edge-near-node" then iterate
+      id = member(_assessment, finding, "relationship")
+      if seen.get(id) \== "" then iterate
+      points = member(_assessment, finding, "trial_clearance_pt")
+      if override \== "" then points = override
+      if points == "" then iterate
+      call seen.put(id, "yes")
+      result[result[0] + 1] = id
+      result[result[0] + 1] = points
+      if override \== "" then iterate
+      larger = (points as .float) + 4.0
+      if larger <= 512.0 then do
+        result[result[0] + 1] = id
+        result[result[0] + 1] = larger as .string
+      end
+    end
+    return result
+
+  regression: method = .string
+    arg trial = .drawing, edited = .string
+    next_geometry = trial.geometry()
+    old_root = _geometry.root()
+    new_root = next_geometry.root()
+    i = .int
+    field = .string
+    do i = 1 to 11
+      field = word("nodes containers spans anchored_boxes theme typeface edge_palette connector_style connector_spacing comparison constraints", i)
+      if member(_geometry, old_root, field) \== member(next_geometry, new_root, field) then
+        return "protected " || field || " changed"
+    end
+    next_edges = .int[]
+    call next_geometry.children(next_geometry.member(new_root, "edges"), next_edges)
+    if _edges[0] \= next_edges[0] then return "relationship count changed"
+    do i = 1 to _edges[0]
+      before = _edges[i]
+      after = next_edges[i]
+      id = member(_geometry, before, "id")
+      if id \== edited then do
+        if _geometry.node_get(before) \== next_geometry.node_get(after) then return "protected route " || id || " changed"
+        iterate
+      end
+      do j = 1 to 15
+        field = word("id source target source_port target_port label style stroke stroke_width head change reporting_group routing_group routing_kind clip", j)
+        if member(_geometry, before, field) \== member(next_geometry, after, field) then return "edited relationship " || field || " changed"
+      end
+      old_points = _geometry.member(before, "points")
+      new_points = next_geometry.member(after, "points")
+      if old_points < 1 | new_points < 1 | _geometry.node_count(old_points) < 2 | next_geometry.node_count(new_points) < 2 then
+        return "route spines could not be compared"
+      if _geometry.node_get(_geometry.element(old_points, 1)) \== next_geometry.node_get(next_geometry.element(new_points, 1)) | ,
+         _geometry.node_get(_geometry.element(old_points, _geometry.node_count(old_points))) \== ,
+         next_geometry.node_get(next_geometry.element(new_points, next_geometry.node_count(new_points))) then return "edited route attachment moved"
+    end
+    reason = new_findings(_assessment, trial.assessment())
+    if reason \== "" then return reason
+    return new_contacts(_scan, trial.route_scan())
+
+finding_key: procedure = .string
+  arg data = .rxjson..jsondocument, row = .int
+  return jsonquote(member(data, row, "kind")) || jsonquote(member(data, row, "relationship")) || ,
+    jsonquote(member(data, row, "competing_relationship")) || jsonquote(member(data, row, "node")) || ,
+    jsonquote(member(data, row, "side")) || jsonquote(member(data, row, "severity"))
+
+new_findings: procedure = .string
+  arg before = .rxjson..jsondocument, after = .rxjson..jsondocument
+  old = .int[]
+  new = .int[]
+  call before.children(before.member(before.root(), "findings"), old)
+  call after.children(after.member(after.root(), "findings"), new)
+  seen = .data..StringTreeMap()
+  i = .int
+  do i = 1 to old[0]
+    call add_metric seen, finding_key(before, old[i]), 1.0
+  end
+  do i = 1 to new[0]
+    key = finding_key(after, new[i])
+    existing = seen.get(key)
+    if existing == "" then return "new finding " || member(after, new[i], "kind")
+    if (existing as .float) < 1.0 then return "more findings of kind " || member(after, new[i], "kind")
+    call add_metric seen, key, -1.0
+  end
+  return ""
+
+new_contacts: procedure = .string
+  arg before = .rxjson..jsondocument, after = .rxjson..jsondocument
+  do kind = 1 to 3
+    field = word("crossings shared_runs unmeasured_contact_pairs", kind)
+    old = .int[]
+    new = .int[]
+    call before.children(before.member(before.root(), field), old)
+    call after.children(after.member(after.root(), field), new)
+    seen = .data..StringTreeMap()
+    i = .int
+    value = .float
+    key = .string
+    do i = 1 to old[0]
+      key = member(before, old[i], "routes") || member(before, old[i], "reason")
+      value = 1.0
+      if kind = 2 then call before.node_float(before.member(old[i], "length_px"), value)
+      call add_metric seen, key, value
+    end
+    do i = 1 to new[0]
+      key = member(after, new[i], "routes") || member(after, new[i], "reason")
+      value = 1.0
+      if kind = 2 then call after.node_float(after.member(new[i], "length_px"), value)
+      existing = seen.get(key)
+      if existing == "" then return "added " || field || " for " || key
+      if value - (existing as .float) > 0.000001 then return "increased " || field || " for " || key
+      call add_metric seen, key, -value
+    end
+  end
+  return ""
+
+add_metric: procedure
+  arg seen = .data..StringTreeMap, key = .string, increment = .float
+  existing = seen.get(key)
+  if existing \== "" then increment = increment + (existing as .float)
+  call seen.put(key, increment as .string)

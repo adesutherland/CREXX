@@ -41,6 +41,82 @@ The command builds JSON locally. The `kind` field is the stable issue code.
 Suggestions are fixed Rexx messages with values from the measurement.
 An agent can choose an edit from the evidence without parsing that prose.
 
+## Alignment, spacing, type and colour
+
+Run the extended review on the same drawing and width as the export.
+
+```sh
+crexx-diagram assess original --width 640 --aesthetics
+crexx-diagram assess revised --width 640 --aesthetics --compact
+```
+
+- `box-guide-drift` identifies three neighbouring boxes with a common strip
+  and two matching centre or edge coordinates. The signed offset says how
+  far the third box is from the guide. Check `pinned_axis` before considering
+  a move. `aesthetics.alignment` also lists exact guide pairs.
+- `uneven-box-spacing` gives consecutive edge gaps along a row or column of
+  three boxes. `aesthetics.spacing` adds their fitted bounds. Other sibling
+  marks and frames can interrupt a run. `box-size-outlier` compares width or
+  height with the median of same-shape siblings, using three or more peers
+  and allowing for variation in the group. The layout review excludes
+  notation markers and scaffolding such as dated Gantt marks.
+- `crowded-connector-ports` lists competing arrivals or departures from the
+  same node within 8 px, with both endpoint coordinates. For straight
+  orthogonal tracks that overlap over at least 36 pt, `close-connector-tracks`
+  and `shared-connector-track` report the gap after subtracting half of both
+  strokes and the fitted extent of the overlap. The review leaves declared
+  same-source trunks out of this spacing check.
+- `aesthetics.typography` gives nominal rendered family, weight and fitted
+  font size for node labels, text runs, frame titles and connector captions.
+  `small-nominal-type` flags sizes below 12 px. `aesthetics.paint` gives body
+  fill, outline, text paint and contrast ratios. `low-text-contrast` flags
+  a nominal ratio below 4.5:1 against the label's background. Caption
+  contrast uses the renderer's halo colour.
+
+The optional `aesthetics` object names incomplete track, box, mark and paint
+measurements. Nonorthogonal and curved pieces can leave the straight-track
+review incomplete even when the caption review measures their routes. Use
+the PNG at the same width to check actual glyph ink, clipping, arrowheads
+and the effects of overlapping or transparent marks.
+
+## Scan routes and a reading path
+
+```sh
+crexx-diagram scan revised --width 640
+crexx-diagram scan revised --path handler publisher --width 640
+crexx-diagram assess revised --profile reading-profile.json --width 640
+```
+
+`scan` reports routed edges and visible notation spans. Each selected
+route has its endpoints, rendered length and excess over direct distance.
+Cubic lengths use the subdivided chord sum. `arc_length_bounds_pt` gives
+the chord sum and the total length of the corresponding control polygons,
+which enclose the arc length. Use
+`--path SOURCE TARGET` to select a directed path with the fewest
+relationships. A version 1 reading profile can name a specific ordered
+path by relationship IDs. An empty profile path selects the whole drawing.
+
+Crossings and shared centrelines retain the two route IDs and fitted
+coordinates. The scan bounds the separation of the cubic pieces from
+their chords. `curve_gaps` gives a near miss when the whole distance
+interval lies within the requested range and above zero. It names
+intervals that straddle the range threshold or include possible contact.
+Possible curve contacts, internal joins and missing paths remain
+unmeasured. Nearby
+orthogonal tracks require at least 36 pt of common run. Use `--near-pt`
+to change the centreline distance from its default of 12 pt.
+
+A profile compares selected routes with competing routes. Its
+`max_crossings` and `max_shared_stroke_px` thresholds can fail on
+definite measured contacts. Incomplete evidence below the threshold
+yields `unmeasured`. Shared dashed centrelines are reported without
+claiming shared ink, and declared shared trunks are excluded from the
+shared-ink threshold. The profile's optional viewport height further
+constrains scale. The glyph, arrow and rendered contrast checks remain
+unmeasured in this geometry-based review. `contact_budget_exhausted`
+indicates that the scan stopped collecting contacts at its bounded
+comparison or evidence limit.
+
 ## Space beside a box
 
 `edge-near-node` identifies a sustained pass along a side of a box that

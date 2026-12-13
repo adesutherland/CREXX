@@ -1,0 +1,73 @@
+# Assets and public launcher for both execution paths.
+file(COPY_FILE "${FONTS}" "${assets}/fonts.conf")
+get_filename_component(alpha_sources "${CLI}" DIRECTORY)
+file(COPY "${EXAMPLES}/kind-review/" DESTINATION "${assets}/kind-review" FILES_MATCHING PATTERN "*.json")
+# Only the maintained gallery inputs and guide examples belong in the bundle.
+# In particular, never stage a script, a local rendering or a developer's files.
+set(corpus "${assets}/examples")
+file(COPY "${EXAMPLES}/gallery-corpus.json" DESTINATION "${corpus}")
+file(READ "${EXAMPLES}/gallery-corpus.json" cases)
+string(JSON last LENGTH "${cases}")
+math(EXPR last "${last}-1")
+set(inputs referral/first.diagram clinic/records.model clinic/entities.diagram clinic/lineage.diagram
+    clinic/pickup-rules.diagram clinic/desk-blueprint.diagram)
+foreach(i RANGE 0 ${last})
+    string(JSON source GET "${cases}" ${i} source)
+    list(APPEND inputs "${source}")
+    string(JSON count ERROR_VARIABLE no_list LENGTH "${cases}" ${i} dependencies)
+    if(NOT no_list AND count GREATER 0)
+        math(EXPR count "${count}-1")
+        foreach(j RANGE 0 ${count})
+            string(JSON dependency GET "${cases}" ${i} dependencies ${j})
+            list(APPEND inputs "${dependency}")
+        endforeach()
+    endif()
+endforeach()
+list(REMOVE_DUPLICATES inputs)
+foreach(source IN LISTS inputs)
+    if(NOT source MATCHES "^[a-z0-9/-]+[.](diagram|model|uml|sequence|objects)$" OR IS_ABSOLUTE "${source}")
+        message(FATAL_ERROR "Invalid gallery input ${source}")
+    endif()
+    get_filename_component(folder "${source}" DIRECTORY)
+    file(COPY "${EXAMPLES}/${source}" DESTINATION "${corpus}/${folder}")
+endforeach()
+file(COPY "${EXAMPLES}/miro/index.html" "${EXAMPLES}/miro/panel.html" "${EXAMPLES}/miro/board.mjs"
+    "${EXAMPLES}/miro/app-manifest.yaml" DESTINATION "${assets}/miro")
+# One authored skill. Keep the existing installation ID so personal and
+# starter discovery continue to agree with the installation command.
+file(READ "${REPOSITORY}/.agents/skills/crexx-diagram-review/SKILL.md" review_skill)
+string(REPLACE "name: crexx-diagram-review" "name: crexx-diagram-alpha" review_skill "${review_skill}")
+file(WRITE "${assets}/review-skill.md" "${review_skill}")
+file(COPY "${alpha_sources}/capabilities.json" "${alpha_sources}/projects.sh" "${alpha_sources}/canvas.html"
+    "${EXAMPLES}/alpha-starter/compare.md"
+    "${EXAMPLES}/alpha-starter/workflow.md" "${EXAMPLES}/alpha-starter/settings.md" DESTINATION "${assets}")
+file(COPY "${EXAMPLES}/kind-review/labels.md"
+    "${EXAMPLES}/kind-review/strategy-suite.md" DESTINATION "${assets}")
+file(COPY "${REPOSITORY}/LICENSE" DESTINATION "${assets}/licenses/cREXX")
+
+file(COPY "${EXAMPLES}/alpha-starter/" DESTINATION "${BUNDLE}/Shop")
+file(COPY "${EXAMPLES}/booking/" DESTINATION "${BUNDLE}/Booking")
+file(COPY "${EXAMPLES}/graph-proofs/" DESTINATION "${BUNDLE}/Graph-proofs")
+file(COPY "${EXAMPLES}/referral/" DESTINATION "${BUNDLE}/Referral")
+file(COPY "${EXAMPLES}/alpha-palette/" DESTINATION "${BUNDLE}/Palette")
+file(COPY "${EXAMPLES}/uml/" DESTINATION "${BUNDLE}/Palette/UML" FILES_MATCHING PATTERN "*.uml" PATTERN "object.objects")
+foreach(chart line pie bar embedded)
+    file(COPY "${EXAMPLES}/astronomy-shop/charts/${chart}.diagram" DESTINATION "${BUNDLE}/Palette/Charts")
+endforeach()
+file(COPY "${EXAMPLES}/business/org-chart.diagram" "${EXAMPLES}/business/gantt.diagram"
+    "${EXAMPLES}/business/archimate-library.diagram" DESTINATION "${BUNDLE}/Palette/Planning")
+file(COPY "${EXAMPLES}/alpha-assess.md" DESTINATION "${BUNDLE}/Shop")
+file(COPY "${EXAMPLES}/alpha-evidence.md" DESTINATION "${BUNDLE}/Referral")
+file(COPY "${EXAMPLES}/clinic/" DESTINATION "${BUNDLE}/Clinic")
+foreach(starter Shop Booking Graph-proofs Referral Palette Clinic)
+    set(skill_dir "${BUNDLE}/${starter}/.agents/skills/crexx-diagram-alpha")
+    file(MAKE_DIRECTORY "${skill_dir}")
+    file(COPY_FILE "${assets}/review-skill.md" "${skill_dir}/SKILL.md")
+    file(COPY "${REPOSITORY}/.agents/skills/crexx-diagram-proofs" DESTINATION "${BUNDLE}/${starter}/.agents/skills")
+endforeach()
+foreach(shop_file checkout-paths.diagram checkout-paths-revised.diagram checkout-paths.model shop.model)
+    file(COPY "${EXAMPLES}/astronomy-shop/shared/${shop_file}" DESTINATION "${BUNDLE}/Shop")
+endforeach()
+file(COPY_FILE "${CLI}" "${BUNDLE}/bin/crexx-diagram")
+file(CHMOD "${BUNDLE}/bin/crexx-diagram" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)

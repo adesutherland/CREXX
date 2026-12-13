@@ -41,12 +41,29 @@ The `UML/` folder includes worked examples for class, component,
 composite structure, deployment, package, profile, use case, activity,
 state machine, communication, interaction overview and timing diagrams.
 Each source gives reading questions. In `class.uml`, Loan holds the due
-date and StudentMember specialises Member.
+date and StudentMember specialises Member. In `object.objects`, `loan42`
+is active and belongs to `ada`. A plain association links it to `copy7`,
+whose barcode is B7. Use `guide object` for the instance notation.
 
 The `Charts/` folder has a line, bar and pie chart. In `line.diagram`,
 Thursday has the peak of 23 runs. The count falls from 19 to 15 on
-Wednesday. In `pie.diagram`, 72 of the 100 attempts were confirmed. The
-alpha launcher runs pie geometry through its bundled interpreter.
+Wednesday. In `pie.diagram`, 72 of the 100 attempts were confirmed.
+`embedded.diagram` puts all three chart definitions in the Example test data
+container. The Fixture runner and Report reader connect to Outcomes. Embedded
+definitions can use positional or named chart syntax and are resolved relative
+to the source diagram.
+
+In `Planning/archimate-library.diagram`, the Service delivery view shows the
+circulation assistant performing checkout. Checkout realizes library lending.
+Use `guide archimate` or select the Application support view with
+`draw Planning/archimate-library.diagram application-review --view application-support`.
+It shows Eligibility check serving both checkout and the circulation application.
+
+Run `guide kinds` to choose a notation or `guide review archimate` for reading
+and polish checks. Use `brief --source Planning/archimate-library.diagram
+--view application-support` to get the authored questions and source locations
+as JSON. Add `--geometry application-review/diagram.json` to include drawing
+owners and relationships alongside that source evidence.
 
 In `Planning/org-chart.diagram`, Collections services manages
 Digitisation. In `Planning/gantt.diagram`, Copy catalogue records and Map

@@ -1,5 +1,5 @@
 #!@Python3_EXECUTABLE@
-"""Run the diagram tools with this build's Rexx provider and replay program."""
+"""Opt-in historical test oracle. Never installed or used by crexx-diagram."""
 import os
 import sys
 

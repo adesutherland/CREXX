@@ -217,8 +217,8 @@ reject "unknown role 'missing'"
 sed 's/2028-03-10 Open public catalogue/2028-03-01 Open public catalogue/' "$palette/Planning/gantt.diagram" > "$scratch/invalid.diagram"
 reject "finish-to-start dependency requires 'handover' to finish by the start of 'go-live'"
 
-printf '%s\n' 'diagram 1 object' > "$scratch/invalid.diagram"
-reject 'unsupported alpha notation object'
+sed 's/from=borrowed to=awaiting/from=borrowed to=awaiting unknown=value/' "$palette/copy-states.diagram" > "$scratch/invalid.diagram"
+reject 'unknown'
 
 assert_text "$("$tool" guide palette)" 'state-machine'
 assert_text "$("$tool" guide swimlane)" 'checkout-lanes.diagram'

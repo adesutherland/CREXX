@@ -1,4 +1,44 @@
 {
+  "screen-flow": {
+    "composition": "Trace one user task and its recovery route. Place the main action in a consistent reading direction.",
+    "polish": "Check that button names and transition captions match. Give recovery arrows room to return.",
+    "preserve": "Keep screen IDs, decisions, reachability and recovery actions."
+  },
+  "wireframe": {
+    "composition": "Group controls by task. Show success and recovery where the user looks for feedback.",
+    "polish": "Check focus order, button wording, empty states and the longest visible message.",
+    "preserve": "Keep the screen, control and containment IDs and the available actions."
+  },
+  "requirement-trace": {
+    "composition": "Follow one requirement to the concrete behaviour and a check. Keep the causal order visible.",
+    "polish": "Check that every line reaches the stated criterion. Explain missing or indirect evidence.",
+    "preserve": "Preserve the declared requirement, criterion, implementation and verification links."
+  },
+  "coverage-matrix": {
+    "composition": "Choose the set of criteria and tests before interpreting blank cells.",
+    "polish": "Check the legend and the longest labels. Verify apparent gaps against the full model.",
+    "preserve": "Preserve each direct verification and distinguish absent evidence from a failed test."
+  },
+  "entity-relationship": {
+    "composition": "Trace one example in both directions. Read each end count in the context of the opposite record.",
+    "polish": "Check that endpoint roles and multiplicities sit next to the correct record.",
+    "preserve": "Keep both declared roles, allowed counts and direction."
+  },
+  "data-lineage": {
+    "composition": "Place inputs, transformation and outputs in reading order. Trace one output back to its sources.",
+    "polish": "Check that the direction and labels of each data transfer are unambiguous.",
+    "preserve": "Preserve dataset identities and input and output directions."
+  },
+  "decision-table": {
+    "composition": "Name the inputs, then compare one differing condition at a time.",
+    "polish": "Scan for overlaps and gaps. Check that the outcome remains visible beside the conditions.",
+    "preserve": "Keep the distinction between unknown, negative and unrestricted conditions."
+  },
+  "service-blueprint": {
+    "composition": "Read the user's journey across the stages, then trace the work down one column.",
+    "polish": "Check that handoffs line up with the right stage. Investigate unexplained empty cells.",
+    "preserve": "Keep stage order and the boundary between visible and internal work."
+  },
   "swimlane": {
     "composition": "Put the lane where work starts first in the reading direction, then trace each handoff across a lane boundary. Try a different lane order when another owner is the entry point for the reader.",
     "polish": "Check that each guard reads with its outgoing arrow and that the return handoff reaches the merge without visually joining the other branch early. Try another supported route treatment for a crowded handoff and compare at publication width.",

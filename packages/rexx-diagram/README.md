@@ -1,6 +1,12 @@
 # cREXX diagram generator
 
-**Try the standalone alpha on Apple Silicon.** The
+**Working from source.** Use the [common cREXX command](#inspect-and-improve-a-drawing)
+for both RXVM and RXForge. The same program, examples, inspector and project
+skill are staged for both. Use `capabilities --json` to check an existing
+installation before following this branch's examples. The
+[offline gallery](examples/gallery.md) includes 51 cases.
+
+**Previously published alpha on Apple Silicon.** The
 [0.15.0 prerelease](https://github.com/adesutherland/CREXX/releases/tag/diagram-v0.15.0)
 is for macOS 26 or later.
 [Download the installer](https://github.com/adesutherland/CREXX/releases/download/diagram-v0.15.0/cREXX-Diagram-0.15.0-arm64.pkg)
@@ -58,6 +64,58 @@ for tracing and documentation appearance in both blind comparisons.
 
 ## Roadmap for the diagram palette and shared models
 
+### STEP16 · One cREXX application for development and distribution
+
+The user and the agent should be able to use the same project, commands,
+skills and inspector in a checkout and in the installed product. Compile and
+link one Level B application with the Level L readers, model and RXPA
+provider. Run the linked image with RXVM and feed the same image to RXForge.
+Use cREXX for the migration. Keep platform integration thin. Preserve the
+existing development checks as a separate reference until each replacement
+has an independent test. Never dispatch an unsupported operation to Python.
+
+| Step | State | Acceptance |
+|---|---|---|
+| 16.1 · AC72 | Done locally | One public command, command help, assets and capability manifest. Build the RXVM command with Python disabled and without requiring RXForge. Run the common acceptance suite and compare actual outputs, errors and source preservation across RXVM and RXForge on Apple Silicon. |
+| 16.2 · AC73 | Done locally | Port notation entry points including ArchiMate, objects and embedded charts. Retain model queries, placement edits and replay with checked identities and diagnostics. |
+| 16.3 · AC74 | In progress | Port rendered measurements, profiles, connector and aesthetic checks, including typography, colour, alignments and spacing. Compare positive, negative and incomplete cases at the same width. Expose evidence through the common inspector. |
+| 16.4 · AC75 | In progress | Migrate scan, crop, edit, branch, compare, replay and bounded improvement. Check trial selection, ties, failed edits, recovery and the same-width reading examples. |
+| 16.5 · AC76 | Done locally | Export the same scene to PNG, selectable vector PDF and interactive Canvas. Check bounds, text and picking. Preserve Miro file and revision-bound board exchange including reconnect, stale sources and rejected edits. |
+| 16.6 · AC77 | In progress | Replace Python galleries, development commands and acceptance harnesses with equivalent maintained checks. Remove the reference implementation after comparing the corpus, negative cases and public workflows. Verify a Python-free build, test and install. |
+
+AC72 supplies the common runner for AC73–76. AC77 depends on every port.
+Keep the Linux source-consumer contract and Apple Silicon distribution
+checks separate. A new signed package, external installation, a live board
+session and any change to the hosted service require their own verification.
+
+**What the common application covers.** The public launcher, [review
+skill](../../.agents/skills/crexx-diagram-review/SKILL.md), example sources
+and command tests have one owner. The [build](cmake/DiagramApp.cmake)
+links the model, notation readers, inspector and exporters once. RXVM
+loads the linked program. RXForge packages the same program with its
+runtime and providers. DSLSH editor hosting is a separate build target.
+For editable views, `draw --placed` captures a self-contained snapshot.
+Regenerate earlier development snapshots before editing.
+
+**What remains before retiring the reference tests.**
+
+- AC74 measures routed geometry, nominal type and paint, profile paths,
+  connector clearance and [scorecard rules](examples/alpha-scorecard.md).
+  Retain the older checks for browser-measured glyphs, arrow ink, explicit
+  guide trials and notation-specific symbols until matching independent
+  fixtures pass. Report missing measurements to the reader.
+- AC75 includes crops, ordered [branches](examples/alpha-branch.md), replay,
+  revision checks and bounded clearance trials. The earlier task files for
+  automatic length, detour and arrival-separation trials with protected
+  routes, and the overlay comparisons, still need equivalent coverage.
+- AC77 includes a [catalogue check](tests/check_catalogue.sh), the
+  [offline gallery](examples/gallery.md) and one [command suite](tests/check_alpha_bundle.sh).
+  The optional [reference targets](tests/ReferenceTools.cmake) retain the
+  earlier regression cases. Retire those targets when AC74 and AC75 cover
+  their remaining checks. The separate session broker and its transport
+  client have their own runtime. The application and file exchange work
+  offline without that service.
+
 ### STEP15 · External Apple Silicon alpha
 
 Nick should be able to open a writable project in Codex, ask a question
@@ -65,7 +123,7 @@ about supplied material, challenge the model and compare readable drawings
 without a checkout, developer tools, Python, a hosted broker or another
 LLM. Use the linked RXForge application and the existing Level L reader,
 Rexx projection and native provider. Keep installed guidance tied to actual
-capabilities. Reuse the development command as an oracle where it overlaps.
+capabilities. Check the same application with both execution engines.
 The first handoff targets Monday 14 December 2026. Protect the rehearsal
 and signed installation by limiting new notation work first.
 
@@ -101,10 +159,9 @@ the evidence behind the overview with the exception view before drawing a conclu
 supported views, templates, style controls and exports. The [standalone
 palette](examples/alpha-palette/README.md) uses the same Rexx notation
 renderers as the development tools. Standalone notation records the author's
-claims. Only a shared model supplies graph evidence. The installed command
-produces SVG, geometry, projection data and PNG. Keep the richer inspector,
-ArchiMate, object diagrams, embedded charts, additional export formats and
-board experiments in the development checkout. A second reader is optional.
+claims. Only a shared model supplies graph evidence. The common command produces SVG, geometry, projection data, PNG, vector PDF
+and Canvas. It also supports independent review of proposed Miro edits.
+Board access and the separate demo broker are optional. A second reader is optional.
 Codex project discovery and the optional personal skill have separate checks.
 The Antigravity copy command tests file placement only.
 
@@ -276,7 +333,7 @@ explains the queries, evidence and examples in both domains.
 
 **Using the forged Shop tool.** Open a `Shop` project in Codex
 and ask it to draw Checkout, trace an order to Kafka and inspect the price
-branch. The [starter skill](examples/alpha-starter/.agents/skills/crexx-diagram-alpha/SKILL.md)
+branch. The [review skill](../../.agents/skills/crexx-diagram-review/SKILL.md)
 uses the installed command or the sibling `bin/crexx-diagram` in a portable bundle. The forged Rexx program
 reads the editable Level L shared graph, resolves model imports, calls the
 statically linked RXPA provider and measures the resulting geometry. SVG
@@ -284,19 +341,17 @@ and geometry come from the same layout. PNG export uses the included native
 librsvg converter. The [build recipe](examples/forge-alpha.md) explains how
 to stage and relocate the tool on an Apple Silicon Mac.
 
-The alpha inspector reports endpoint IDs, labels, ports, route lengths and
+The common inspector reports endpoint IDs, labels, ports, route lengths and
 bends on an orthogonal routing skeleton, shared ports and clearance to
 unrelated node boxes. An edge's optional `dogleg` object suggests comparing
 port centres and reports the axis, offset, style and one trial centre in points.
 It looks for at least 2 pt of offset and 2 pt of clearance to other node
 boxes. Use `assess DRAWING --width 640` for competing branch captions and
 shared departures. Check unmeasured curves and confirm the reading in the PNG.
-The full development inspector also measures rendered ink, proximity between
-connectors, typography and palette. That inspector, the multi-format command,
-and much of the gallery and regression harness still use Python. Configure
-the component with `-DREXX_DIAGRAM_PYTHON_TOOLS=OFF` to exclude those tools.
-Port the remaining features as they enter the recipient command's scope,
-using their current fixtures for behavioural comparison.
+Use `assess DRAWING --aesthetics` for alignment, spacing, type and colour,
+and `scan DRAWING` for relationships and contact evidence. Read
+[the measurement limits](examples/alpha-assess.md). Geometry checks do
+not establish that a particular browser rendered every glyph legibly.
 
 **Approved roadmap.** Complete the palette first, then revisit the authoring
 language, the inspector and LLM editing loop, and output targets. STEP09
@@ -453,33 +508,18 @@ chosen edit improved the answer to the original question.
 
 #### How an agent reviews a drawing today
 
-1. **Choose the view and its depth.** Start with the reader's question.
-   `brief --source FILE` reads the authored purpose and audience and points to
-   the review guide for that notation. On a shared model, `model FILE --projection`
-   lists the visible objects, relationships, source locations and overrides.
-   `query FILE between A B` identifies the relationships represented by a
-   summary arrow, including their direction and endpoints. Choose the facts
-   the reader needs, then use `view-evidence` to compare their marks across
-   the supplied shared graph views.
-2. **Read the composition, then inspect the details.** `check` validates the
-   source. `draw` writes the SVG, matching geometry, brief, reading profile
-   and, for a v2 view, the placed DSL. Read the unannotated figure at its
-   intended width first. Then run `assess` at that width with `--hints`.
-   It reports failed and unmeasured checks alongside advice on alignment,
-   typography and connector spacing. Use `inspect` to examine the named
-   edge or span. The full assessment includes the individual passing checks;
-   `--hints` condenses the evidence for a review. The agent decides whether
-   a finding affects the primary reading path, a competing path, or neither.
-3. **Try one edit and compare.** On a shared graph, `place-edit` can nudge a
-   measured node or adopt an axis into the authored view. It checks the
-   revision and solves the candidate before writing. Redraw, compare the
-   unannotated alternatives at the same width. For a change to the view
-   source, `view-edit` checks the candidate against the prior drawing and
-   `compare --view-edit` shows which boxes, ports and routes changed.
-   `placed-replay` recovers the
-   earlier geometry. The drawing's `inputs/` directory holds the authored
-   sources if the earlier wording or selections are needed. An independent
-   reader judges whether the change helped answer the question.
+1. Read the evidence, model facts and question. Use `guide skill`,
+   `brief --source FILE` and the chosen view's `guide review KIND`.
+2. Draw and export at the publication width. Trace the main route and
+   an alternative before reading the assessment. Identify facts hidden by
+   summaries with `query` and `view-evidence`.
+3. Choose a composition. Inspect the chosen drawing with `assess`,
+   `scan` and targeted crops. Compare a trial with the same facts and scale.
+   Use `improve` for near-box clearance trials and `branch` for ordered
+   geometry changes. A tie keeps the earlier choice.
+4. Review the source diff. Redraw and polish. Keep the initial, preferred
+   and final sources. Report unmeasured marks and ask a reader the original
+   question when an independent reading is available.
 
 #### Where the loop still needs work
 
@@ -513,11 +553,11 @@ chosen edit improved the answer to the original question.
   or change a summary, edit a copy of the view and submit it with
   `view-edit SOURCE PLACED CANDIDATE`, then redraw. Strict
   notations protect axes with semantic meaning, such as dates in a Gantt
-  chart. The bounded `improve` command compares candidates for route
-  length, detour or arrival separation on editable JSON or supported native
-  geometry. Its selected candidate has no automatic write-back to a named
-  v2 view. [Authoring and replay](examples/authoring.md#named-fields-and-shared-models) ·
-  [Inspector and edit commands](#inspecting-and-improving-a-new-drawing)
+  chart. The bounded `improve` command tries clearance edits and gives you
+  an editable candidate. Use `branch` and `scan` for other routing trials.
+  Choose between them at the same width before writing the result back.
+  [Authoring and replay](examples/authoring.md#named-fields-and-shared-models) ·
+  [Inspector and edit commands](#inspect-and-improve-a-drawing)
 
 #### Following the Checkout publication and pricing paths
 
@@ -547,7 +587,7 @@ system. Run these commands from the package directory.
 ```sh
 tool=cmake-build-debug/bin/crexx-diagram
 work=$(mktemp -d)
-"$tool" draw examples/astronomy-shop/shared/checkout-paths-revised.diagram "$work/checkout"
+"$tool" draw examples/astronomy-shop/shared/checkout-paths-revised.diagram "$work/checkout" --placed
 "$tool" export "$work/checkout" "$work/checkout.png" --format png --width 640
 "$tool" export "$work/checkout" "$work/checkout.pdf" --format pdf --width 640
 "$tool" export "$work/checkout" "$work/checkout.html" --format canvas --width 640
@@ -569,23 +609,10 @@ identify a clicked box, route, caption or chart mark. The selector also works
 from the keyboard. This is an inspection view. The [UI scene contract](#ui-and-inspection-boundary)
 owns future editing gestures.
 
-The comparison uses the revised Checkout and the [fixture graph](examples/astronomy-shop/charts/embedded.diagram)
-with its pie, bar and line charts. To generate the gallery, use Poppler, Node
-and Playwright with Chromium available. Set `CHROME` to a local Chromium
-executable when using an existing browser installation.
-
-```sh
-gallery="$work/exports"
-python3 tests/check_exports.py "$tool" --browser --output "$gallery"
-for view in checkout charts; do
-    pdftoppm -r 96 -singlefile -png "$gallery/$view/diagram.pdf" "$gallery/$view/pdf-640"
-done
-cp examples/astronomy-shop/export-comparison.html "$gallery/index.html"
-```
-
-Open `index.html` to compare the SVG with each export and open the original
-files. The browser check picks Checkout arrows and chart data points at two
-widths and two device pixel ratios and compares their IDs with the inspector.
+See [export and inspection checks](examples/alpha-exports.md). The optional
+browser test requires Chromium, Node and Poppler on the test machine. Run
+`bash tests/check_alpha_exports.sh cmake-build-debug/rxvm-bundle --browser`
+to check text, clipping and Canvas selection at two widths and device scales.
 
 #### Editable Miro boards
 
@@ -594,7 +621,7 @@ example reads the shared Shop model and draws Order publisher, Kafka and the
 relationship between them.
 
 ```sh
-"$tool" draw examples/astronomy-shop/shared/publish-event.diagram "$work/publish-event"
+"$tool" draw examples/astronomy-shop/shared/publish-event.diagram "$work/publish-event" --placed
 "$tool" miro-file "$work/publish-event" "$work/publish-event.vsdx"
 ```
 
@@ -638,7 +665,7 @@ Then move a shape or edit the caption of an attached arrow.
 
 ```sh
 "$tool" miro-export "$work/checkout" "$work/miro-app"
-python3 -m http.server 4173 --bind localhost --directory "$work/miro-app"
+# Serve only $work/miro-app on the registered origin for a live trial.
 ```
 
 If the installed app is missing from **Tools**, check the app frame on the
@@ -675,18 +702,21 @@ Miro's metadata API has no atomic multi-client reservation. An interrupted
 insertion reports partial state and blocks another insert on the same board.
 The first mapping covers movements and plain captions on original items.
 Changing a relationship endpoint, editing chart data or promoting a local
-rename into the shared model requires a separate decision. The local
-`rexx_diagram_miro` target exercises the CLI, an SDK stand-in and a real DSL
-redraw. On a live developer-team board, moving Order publisher to the Money
+rename into the shared model requires a separate decision. Run
+`bash tests/check_alpha_board.sh cmake-build-debug/rxvm-bundle` with Node
+on the path to exercise the CLI and an SDK stand-in. The separate broker
+check also redraws the changed DSL. On a live developer-team board, moving Order publisher to the Money
 arithmetic row produces the [same one-field view edit](examples/astronomy-shop/shared/checkout-paths-miro.diagram).
 The SDK reports the displacement in points. Miro's straight connectors turn
 diagonal as the publisher moves. The DSL redraw uses the view's square routing
 and keeps the pricing arrow and caption in place.
 
-##### Local two-client Checkout trial
+##### Separate broker test environment
 
 From this package directory, run the example with the built diagram command.
-The broker uses Python's standard library. The local editor uses Node and the
+The optional broker, transport client and fault-injection tests still use
+Python's standard library. The client asks the common cREXX command for
+the scene, edit proposal, source update and redraw. The local editor uses Node and the
 same insertion and review functions as the board app, with an in-memory board.
 The source client applies edits to a temporary copy of the Checkout DSL.
 
@@ -762,20 +792,20 @@ Shop alongside its test and observability systems. The [dynamic view](examples/a
 orders selected calls on a successful checkout. The [deployment view](examples/astronomy-shop/c4-deployment.diagram)
 shows which Docker container hosts each process in the [upstream Compose configuration](https://github.com/open-telemetry/opentelemetry-demo/blob/449b6a4a4761e71848a6e70230a30022c48c7d09/compose.yaml).
 
-The inspector identifies the focus of each drill-down, ordered interactions
-and physical-to-logical mappings. Its C4 route check names any unrelated card
-that hides part of an arrow so the author can try another attachment.
+Check the focus of each drill-down, ordered interactions and physical-to-logical
+mappings. Read the exported image at the intended width and check for cards
+that hide part of an arrow. The gallery checks the expected C4 endpoints
+and visible relationship labels.
 The [chart examples](examples/authoring.md#reusable-charts) use fictional
 checkout test data. Each datum has a stable ID and can be inspected after the
 chart is embedded in a larger graph or moved with a parent frame.
 
-From the package directory, build the palette and open
-`cmake-build-debug/slice/astronomy-shop-c4/palette.html`. The C4-only target
-`rexx_diagram_c4` produces `index.html` in the same folder. Each figure is
-shown at 640 CSS pixels with links to source and assessment.
+From the package directory, build the command and open `shop-c4/index.html`.
+Each figure has links to the source and 640 px assessment.
 
 ```sh
-cmake --build cmake-build-debug --target rexx_diagram_palette
+cmake --build cmake-build-debug --target rexx_diagram_tools
+cmake-build-debug/bin/crexx-diagram gallery shop-c4 --section c4
 cmake-build-debug/bin/crexx-diagram guide syntax c4-deployment
 cmake-build-debug/bin/crexx-diagram guide review chart-pie
 ```
@@ -1538,7 +1568,6 @@ build="$PWD/cmake-build-debug"
 mkdir -p "$build/slice/custom"
 CREXX_PROVIDER_PATH="$build/bin" "$CREXX_TOOLS/rxvm" "$build/slice/compare_positioners-linked" \
   -a "$build/slice/custom" db 36 0
-python3 examples/visual_edit_gallery.py "$build/slice/custom" --custom
 ```
 
 ## STEP04.9 contract — gap-aware connector spacing
@@ -1709,7 +1738,10 @@ packages/rexx-diagram/
 ## Local component build and run
 
 Use CMake 3.24 or later, the owning cREXX tools and the selected external
-dependencies. The source readers also require `rxlang` to generate the grammar
+dependencies. Use a matching SDK with `rxc`, `rxas`, `rxlink`, `rxvm`,
+`rxfnsg`, the standard libraries, `rxfs` and the `_hash` provider and its
+`contracts/rx_hash.rxbin`. Install `rsvg-convert` to export PNG and PDF.
+The source readers also require `rxlang` to generate the grammar
 and the matching `rxfnsl.rxbin` Level L runtime in the tools directory.
 Set `CREXX_TOOLS` to their `bin` directory, `AVOID_COLA` to the pinned Adaptagrams
 `cola` include root, and `AVOID_LIBRARY`/`VPSC_LIBRARY` to prepared archives.
@@ -1724,12 +1756,25 @@ cmake -S packages/rexx-diagram -B packages/rexx-diagram/cmake-build-debug \
   -DREXX_DIAGRAM_AVOID_INCLUDE_DIR="$AVOID_COLA" \
   -DREXX_DIAGRAM_AVOID_LIBRARY="$AVOID_LIBRARY" \
   -DREXX_DIAGRAM_VPSC_LIBRARY="$VPSC_LIBRARY"
+cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_tools
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_example
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_compare
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_authoring
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_uml
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_check
 ```
+
+The `rexx_diagram_check` target exercises the native Rexx consumers. On
+macOS use `rexx_diagram_vm_check` to exercise the actual command, and
+`rexx_diagram_review` for the offline gallery. The [packaging recipe](examples/forge-alpha.md)
+adds the RXForge build and the direct comparison between both commands.
+
+The historical gallery pages, browser measurements and regression oracles
+below belong to a separate test build. Only that build needs
+`-DREXX_DIAGRAM_PYTHON_TOOLS=ON`. Its targets are `rexx_diagram_reference`,
+`rexx_diagram_reference_check` and `rexx_diagram_reference_review`. Its
+private entry point is `bin/diagram-reference`. It never supplies a fallback
+to either public command. Never distribute its test outputs as product files.
 
 The example target compiles, assembles, links and runs the Rexx consumer and
 writes `slice/example/diagram.svg` and `diagram.json` below that build directory.
@@ -1875,7 +1920,15 @@ two boxes nearly aligned is an engineering choice for this inspector.
 | Can readers distinguish names, types and captions at final size? | The US Web Design System uses a type scale and normalises sizes for the typeface. [USWDS font sizes](https://designsystem.digital.gov/design-tokens/typesetting/font-size/) | Compare fitted font sizes and weights among peers, heading-to-body ratios, visible glyph height and actual contrast. Different strings at the same size can have different ink heights. |
 | Does colour consistently encode a role? | ColorBrewer distinguishes palettes for categories, ordered values and divergence. WCAG treats contrast and reliance on colour as distinct accessibility questions. [ColorBrewer schemes](https://colorbrewer2.org/learnmore/schemes_full.html) · [WCAG text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [Use of colour](https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html) | Inspect variations within a role, reused swatches and the weakest text or graphic against its actual backdrop. Check that a name, shape or stroke also identifies an important distinction. |
 
-Start an LLM review with the compact JSON from `assess --hints`. It gives the
+Use `assess DRAWING --width 640 --aesthetics --compact` in the current
+command. See [assessment](examples/alpha-assess.md) for the checks and
+measurement limits and [exports](examples/alpha-exports.md) for detail views.
+
+<details>
+<summary>Earlier browser measurements and connector comparison fixtures</summary>
+
+The following checks use the optional reference build. Its compact JSON
+comes from `assess --hints`. It gives the
 reading task, requested path, display size, suggested edits with stable IDs,
 appearance advice, totals and every failed or unmeasured reading check. An
 empty requested path assesses the whole diagram. Use `--aesthetics` for the underlying observations, or omit
@@ -1884,7 +1937,7 @@ Projected gaps, deviations, type sizes and visible ink use fitted CSS pixels.
 
 ```sh
 view=cmake-build-debug/slice/kubernetes/overview-before
-cmake-build-debug/bin/crexx-diagram assess "$view/reading-profile.json" \
+cmake-build-debug/bin/diagram-reference assess "$view/reading-profile.json" \
     "$view/diagram.svg" "$view/diagram.json" --width 640 --hints
 ```
 
@@ -1920,7 +1973,7 @@ Assess both proofs at the same display width. For example:
 
 ```sh
 view=cmake-build-debug/slice/kubernetes/publication/balanced-capacity
-cmake-build-debug/bin/crexx-diagram assess "$view/reading-profile.json" \
+cmake-build-debug/bin/diagram-reference assess "$view/reading-profile.json" \
     "$view/diagram.svg" "$view/diagram.json" --width 640 \
     --guides examples/kubernetes/polish-guides.json --hints
 ```
@@ -2031,11 +2084,27 @@ tool=cmake-build-debug/bin/crexx-diagram
 for variant in overview trunk spaced; do
   out="cmake-build-debug/slice/shop-connectors/$variant"
   "$tool" draw "examples/astronomy-shop/$variant.diagram" "$out"
-  "$tool" assess "$out/reading-profile.json" "$out/diagram.svg" "$out/diagram.json" --width 640 --hints
+  "$tool" assess "$out" --width 640 --aesthetics
 done
 ```
 
+</details>
+
 ### Inspecting the Service routes into Database
+
+Use `scan` for the routed paths in a pair of drawings. Use
+[`scorecard`](examples/alpha-scorecard.md) for clearance against the
+container and other connectors at Database.
+
+```sh
+tool=cmake-build-debug/bin/crexx-diagram
+for variant in compact adaptive; do
+  "$tool" scan "cmake-build-debug/slice/compare/spacing-db-$variant.json" --width 640
+done
+```
+
+<details>
+<summary>Earlier Database overlays from the optional reference build</summary>
 
 The comparison target writes `slice/compare/database-inspection.svg`. Each
 panel uses the original SVG. The outlined region in the overview is enlarged
@@ -2085,26 +2154,20 @@ appearance separately. Then reveal the inputs and inspect the routes.
 In these fixtures Cache and Worker both feed `db.west` and Worker also feeds
 Audit. The later Service cylinder example has separate named inputs.
 
+</details>
+
 ### Running the deterministic Service scorecard
 
-`rexx_diagram_compare` builds and runs the [Rexx profile](examples/rexx/service_score_profile.crexx)
-and writes `slice/scorecard/service-profile.json`. The public measurement
-tool accepts this profile and one native SVG/geometry pair. The comparison
-target also produces `service-scorecard.svg` and the full rule evidence in
-`service-scorecard.json` in the same directory. Open
-`database-rounded-clearance.svg` for the Daylight and Midnight Database
-close-ups. A marks the gap between the two incoming connectors. B marks
-the gap from Cache's connector to the east side of Service. Each arrow
-touches the two stroke faces and the shading spans their common parallel
-run. To inspect another render
-with the compiled Service profile, run from this package:
+`rexx_diagram_compare` runs the [Rexx profile](examples/rexx/service_score_profile.crexx)
+and writes `slice/scorecard/service-profile.json`. Use the same profile on
+all four drawings. The sibling SVG supplies paint evidence where available.
 
 ```sh
 slice=cmake-build-debug/slice
-python3 examples/diagram_scorecard.py "$slice/scorecard/service-profile.json" \
-  "$slice/authoring/service-midnight.svg" "$slice/authoring/service-midnight.json"
-python3 examples/diagram_inspector.py "$slice/authoring/service-midnight.svg" \
-  "$slice/authoring/service-midnight.json" db --frame cache-db service
+tool=cmake-build-debug/bin/crexx-diagram
+for view in compare/spacing-db-compact compare/spacing-db-adaptive authoring/service-daylight authoring/service-midnight; do
+  "$tool" scorecard "$slice/scorecard/service-profile.json" "$slice/$view.json"
+done
 ```
 
 The Rexx profile owns the object selection, paint roles, comparison operators
@@ -2269,46 +2332,48 @@ JSON. Crossings and bends describe the orthogonal routes before corner
 rounding. The attachment counts use endpoints from the rendered paths, so
 three routes sharing an arrow tip count as one arrival point.
 
-### Inspecting and improving a new drawing
+### Inspect and improve a drawing
 
-From the package directory, build the local command with the configured
-Debug toolchain. It uses the same Rexx/RXPA document and router as the
-examples. `discover` lists arguments, edit fields, layout modes and objectives
-as JSON. `guide kinds` lists the available views by reader purpose.
-`guide skill` gives the common composition and polish workflow.
-Use `guide review KIND` for one view’s reading questions, composition, polish
-and preservation rules. Use `guide syntax KIND` to read the source reference with a working
-example, or add `--example` to copy only the source. Guide commands accept
-`--json` for structured output.
+Use this sequence from the package directory after building
+`rexx_diagram_tools`. The portable bundle uses the same commands.
+Choose fresh output directories. The commands use the working copy in
+`Case` so the original examples stay untouched.
 
 ```sh
-cmake --build cmake-build-debug --target rexx_diagram_tools
 tool=./cmake-build-debug/bin/crexx-diagram
-slice=cmake-build-debug/slice
-"$tool" discover
-"$tool" guide kinds
+"$tool" capabilities --json
 "$tool" guide skill
+"$tool" guide kinds
 "$tool" guide review swimlane
-"$tool" guide syntax swimlane
 "$tool" guide syntax swimlane --example > checkout.diagram
 "$tool" check checkout.diagram
-"$tool" render examples/print-proof.json proof-original
-"$tool" scan proof-original/diagram.svg
-"$tool" inspect proof-original/diagram.svg --path copy press --output copy-to-press.svg
-"$tool" assess "$slice/profiles/reading-graph.json" proof-original/diagram.svg proof-original/diagram.json
-"$tool" improve examples/print-proof.json examples/print-proof-task.json proof-review \
-  --profile "$slice/profiles/reading-graph.json"
-"$tool" replay proof-review/selected/replay.json proof-replayed
+"$tool" init Case --example Clinic
+"$tool" brief --source Case/desk-proposal.diagram
+"$tool" draw Case/desk-proposal.diagram original --placed --theme lagoon --font Helvetica
+"$tool" export original original.png --width 640
+"$tool" assess original --width 640 --aesthetics
+"$tool" scan original --width 640
+"$tool" inspect original --edge reuse-details --crop route.png --width 640
+"$tool" improve Case/desk-proposal.diagram trials --width 640 --theme lagoon --font Helvetica
+"$tool" placed-replay trials/selected/diagram.placed reproduced
 ```
 
-With a source, `brief` reports its `review_selector` and the command for that
-view. For example, an activity with lanes selects `swimlane` and a BCG template
-selects `strategy-bcg`. `draw` puts the reader’s purpose ahead of secondary
-questions in the reading profile. `assess --hints` returns the same selected
-rules beside the measured findings. Older profiles remain usable. A strategy
-profile without a template selector gets the general framework guidance.
+The [assessment guide](examples/alpha-assess.md) explains the thresholds
+and coverage. The improvement command tries a bounded set of routing
+clearances. Retain the result only after checking the other routes and
+reading the exported image. For changes to a view, see
+[placement and source edits](examples/authoring.md#trying-a-shared-view-source-edit).
+For independent geometry trials, see [branch and replay](examples/alpha-branch.md).
+A placed drawing includes its source and imported model text. Use
+`--placed` only when the recipient may see that information.
 
-The ordinary inspector reports editable alignment trials for positioned boxes.
+#### Historical reviews and comparison fixtures
+
+The following experiments describe the original reference measurements.
+Their `$tool` is `cmake-build-debug/bin/diagram-reference` in an opt-in
+reference build. For the public interfaces, use the commands above.
+
+The original inspector reports editable alignment trials for positioned boxes.
 For layouts governed by a hierarchy, projection, event order, time or strategy
 data it keeps the descriptive geometry in `--aesthetics`. Explicit guides on
 eligible boxes can still measure deviations. The view guidance describes what
@@ -2405,7 +2470,7 @@ names and withhold the decision until the reader has answered the task.
 
 The [parcel ledger task](examples/parcel-ledger-task.json) tries moving
 Ledger and changing its ports independently. Run it on `$slice/parcel/ports.json`
-after building `rexx_diagram_parcel`. The target `rexx_diagram_review`
+after building `rexx_diagram_parcel`. The target `rexx_diagram_reference_review`
 exercises inspection, edit failure and replay, display profiles and the
 held-out graph through the configured local command.
 
@@ -2479,19 +2544,17 @@ audience and three questions specific to its drawing.
 | Behavior | Use case, activity and state machine |
 | Interaction | Sequence, communication, interaction overview and timing |
 
-Build the gallery from the configured package directory and open
-`cmake-build-debug/slice/uml-suite/index.html`. Each view links to its
-editable source, full-size SVG, native geometry, reading brief and display
-profile. To render an edit, choose a fresh output directory.
+Build a gallery from the package directory. Open `lending/index.html`
+for the editable examples and their questions.
 
 ```sh
-cmake --build cmake-build-debug --target rexx_diagram_uml_suite
 tool=./cmake-build-debug/bin/crexx-diagram
+"$tool" gallery lending --section uml
 "$tool" brief --purpose "How long does a reminder wait before dispatch?" --audience "Circulation manager"
-"$tool" uml examples/uml/timing.uml lending-time
-"$tool" assess lending-time/reading-profile.json lending-time/diagram.svg lending-time/diagram.json
-"$tool" uml examples/uml/state-machine.uml copy-states
-"$tool" inspect copy-states/diagram.svg --span withdraw --output withdrawal.svg
+"$tool" draw examples/uml/timing.uml lending-time
+"$tool" assess lending-time --width 640
+"$tool" draw examples/uml/state-machine.uml copy-states
+"$tool" inspect copy-states --span withdraw --crop withdrawal.svg
 ```
 
 The [diagram source reference](examples/authoring.md) links all fourteen

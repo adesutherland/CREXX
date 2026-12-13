@@ -5,9 +5,12 @@ import diagram
 import diagram_syntax
 import rxfnsb
 
-/** Resolve the complete model before selecting its view. */
+/** Resolve the complete model before selecting its view.
+ * @param selected_view receives the rendered view ID, including the default selection */
 build: procedure = .string
-  arg data = .diagram_syntax..declarations, document = .diagram..document, view = .string, expose relationships = ""
+  arg data = .diagram_syntax..declarations, document = .diagram..document, view = .string, ,
+      expose relationships = "", expose selected_view = ""
+  selected_view = ""
   row = .int
   index = .int
   kind = .string
@@ -148,6 +151,7 @@ build: procedure = .string
     entries = entries || '"' || data.field(row, 2) || '":{"kind":"' || data.field(row, 3) || '","source":"' || data.field(row, 4) || '","target":"' || data.field(row, 5) || '"}'
   end
   relationships = "{" || entries || "}"
+  selected_view = selected_id
   return ""
 
 /** Direct triples from ArchiMate 4, Appendix B.5, used by these views.

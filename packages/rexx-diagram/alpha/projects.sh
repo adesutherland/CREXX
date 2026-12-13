@@ -44,7 +44,11 @@ if [ "$command" = init ]; then
     printf '%s\n' '{"version":1}' >"$stage/.crexx-diagram/project.json"
     # The installation starters can use their sibling runtime. Project copies
     # use the published command and move freely with their model imports.
-    find "$stage" -type f -name '*.md' -exec sed -i '' 's@\.\./bin/crexx-diagram@crexx-diagram@g' {} +
+    if [ "$(uname -s)" = Darwin ]; then
+        find "$stage" -type f -name '*.md' -exec sed -i '' 's@\.\./bin/crexx-diagram@crexx-diagram@g' {} +
+    else
+        find "$stage" -type f -name '*.md' -exec sed -i 's@\.\./bin/crexx-diagram@crexx-diagram@g' {} +
+    fi
 fi
 publish "$stage" "$destination"
 printf 'Created %s\n' "$destination"

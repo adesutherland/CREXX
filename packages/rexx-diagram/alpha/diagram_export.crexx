@@ -1,0 +1,514 @@
+/* cREXX License (MIT). Prepare portable exports from the resolved scene. */
+options levelb
+namespace diagram_export expose prepare_export prepare_crop
+import rxfnsb
+import rxjson
+import data
+
+/**
+ * Check the native SVG vocabulary, viewport and stable IDs against diagram.json.
+ * The caller owns publication. Write only the staged SVG or offline HTML.
+ */
+prepare_export: procedure = .int
+  arg drawing = .string, target = .string, format = .string, width = .int, viewer = .string, host = .string
+  if width < 1 | width > 16384 then return failure("publication width must be between 1 and 16384 pixels")
+  if format \== "png" & format \== "pdf" & format \== "canvas" then return failure("unknown export format")
+  geometry = .rxjson..jsondocument(readbinary(drawing || "/diagram.json") as .string)
+  expected = .string[]
+  emphasis = .data..StringTreeMap()
+  svg = readbinary(drawing || "/diagram.svg") as .string
+  view_box = ""
+  if prepare_scene(geometry, svg, expected, view_box, host == "Darwin" & format == "pdf", emphasis) then return 1
+  if resize_svg(svg, view_box, expected[3] as .float, expected[4] as .float, width, "") then return 1
+  if format == "canvas" then do
+    html = readbinary(viewer) as .string
+    if pos("@@DIAGRAM_SVG@@", html) = 0 then return failure("missing Canvas viewer template")
+    svg = changestr("@@DIAGRAM_SVG@@", html, changestr("<", jsonquote(svg), '\u003c'))
+  end
+  return save_svg(target, svg)
+
+/** Prepare a highlighted crop with the original scene's coordinates and emit its evidence. */
+prepare_crop: procedure = .int
+  arg drawing = .string, target = .string, published = .string, selector = .string, id = .string, width = .int
+  if width < 1 | width > 16384 then return failure("publication width must be between 1 and 16384 pixels")
+  geometry = .rxjson..jsondocument(readbinary(drawing || "/diagram.json") as .string)
+  root = geometry.root()
+  if geometry.valid() = 0 then return failure("expected drawing geometry JSON")
+  owners = .data..StringTreeMap()
+  call index_owners(geometry, root, "nodes", owners)
+  call index_owners(geometry, root, "containers", owners)
+  select
+    when selector == "node" then selection = find_item(geometry, root, "nodes", id)
+    when selector == "edge" then selection = find_item(geometry, root, "edges", id)
+    when selector == "span" then selection = find_item(geometry, root, "spans", id)
+    otherwise return failure("unknown crop selector " || selector)
+  end
+  if selection = 0 then return failure("unknown " || selector || " ID " || id)
+
+  emphasis = .data..StringTreeMap()
+  selection_bounds = .float[]
+  owner_ids = .string[]
+  routes = "[]"
+  spans = "[]"
+  edge_ids = "[]"
+  span_ids = "[]"
+  if selector == "node" then owner_ids[1] = id
+  else do
+    owner_ids[1] = geometry.node_get(geometry.member(selection, "source"))
+    other = geometry.node_get(geometry.member(selection, "target"))
+    if other \== owner_ids[1] then owner_ids[2] = other
+    if include_route(geometry, selection, selection_bounds) then return failure("invalid crop route geometry")
+    if selector == "edge" then do
+      call emphasis.put("path data-id " || xml_escape(id), "selected")
+      routes = "[" || geometry.node_get(selection) || "]"
+      edge_ids = "[" || jsonquote(id) || "]"
+    end
+    else do
+      call emphasis.put("g data-span-id " || xml_escape(id), "selected")
+      spans = "[" || geometry.node_get(selection) || "]"
+      span_ids = "[" || jsonquote(id) || "]"
+    end
+  end
+  owner_json = .string[]
+  owner_evidence = .string[]
+  do index = 1 to owner_ids[0]
+    owner = owner_ids[index]
+    node_id = owners.get(owner)
+    if node_id == "" then return failure("unknown crop endpoint owner " || owner)
+    item = node_id as .int
+    bounds = .float[]
+    if include_owner(geometry, item, bounds) then return failure("invalid crop owner bounds")
+    call cover(selection_bounds, bounds[1], bounds[2])
+    call cover(selection_bounds, bounds[3], bounds[4])
+    call emphasis.put("g data-id " || xml_escape(owner), "selected")
+    owner_json[index] = jsonquote(owner)
+    ports = geometry.node_get(geometry.member(item, "ports"))
+    if ports == "" then ports = "{}"
+    owner_evidence[index] = '{"id":' || owner_json[index] || ',"label":' || ,
+      jsonquote(geometry.node_get(geometry.member(item, "label"))) || ',"bounds":' || bounds_json(bounds) || ,
+      ',"ports":' || ports || '}'
+  end
+
+  expected = .string[]
+  svg = readbinary(drawing || "/diagram.svg") as .string
+  view_box = ""
+  if prepare_scene(geometry, svg, expected, view_box, 0, emphasis) then return 1
+  constant padding = 16.0
+  left = max((expected[1] as .float), selection_bounds[1] - padding)
+  top = max((expected[2] as .float), selection_bounds[2] - padding)
+  right = min((expected[1] as .float) + (expected[3] as .float), selection_bounds[3] + padding)
+  bottom = min((expected[2] as .float) + (expected[4] as .float), selection_bounds[4] + padding)
+  crop_width = right - left
+  crop_height = bottom - top
+  if crop_width <= 0 | crop_height <= 0 then return failure("crop must have positive bounds inside the original drawing")
+  caption = geometry.node_get(geometry.member(selection, "label"))
+  if caption == "" then caption = id
+  overlay = '<title>' || xml_escape(caption) || '</title><rect x="' || left || '" y="' || top || ,
+    '" width="' || crop_width || '" height="' || crop_height || '" fill="#ffffff"/>'
+  if resize_svg(svg, left top crop_width crop_height, crop_width, crop_height, width, overlay) then return 1
+  if save_svg(target, svg) then return 1
+  say '{"units":"pt","orientation":"x-right-y-down","crop_bounds":[' || left || ',' || top || ',' || crop_width || ',' || ,
+    crop_height || '],"output":' || jsonquote(published) || ',"selection":{"kind":' || jsonquote(selector) || ',"id":' || ,
+    jsonquote(id) || ',"title":' || jsonquote(caption) || ',"owners":' || jsonarray(owner_json) || ',"edge_ids":' || ,
+    edge_ids || ',"span_ids":' || span_ids || ',"bounds":' || bounds_json(selection_bounds) || '},"owners":' || ,
+    jsonarray(owner_evidence) || ',"routes":' || routes || ',"spans":' || spans || '}'
+  return 0
+
+index_owners: procedure
+  arg geometry = .rxjson..jsondocument, root = .int, collection = .string, owners = .data..StringTreeMap
+  items = .int[]
+  count = geometry.children(geometry.member(root, collection), items)
+  do index = 1 to count
+    id = geometry.node_get(geometry.member(items[index], "id"))
+    call owners.put(id, items[index] as .string)
+  end
+  return
+
+find_item: procedure = .int
+  arg geometry = .rxjson..jsondocument, root = .int, collection = .string, id = .string
+  items = .int[]
+  count = geometry.children(geometry.member(root, collection), items)
+  do index = 1 to count
+    if geometry.node_get(geometry.member(items[index], "id")) == id then return items[index]
+  end
+  return 0
+
+include_owner: procedure = .int
+  arg geometry = .rxjson..jsondocument, item = .int, expose bounds = .float[]
+  keys = "x y width height"
+  box = .float[]
+  part = .float
+  do index = 1 to 4
+    if geometry.node_float(geometry.member(item, word(keys, index)), part) \= 0 then return 1
+    box[index] = part
+  end
+  if box[3] <= 0 | box[4] <= 0 then return 1
+  call cover(bounds, box[1], box[2])
+  call cover(bounds, box[1] + box[3], box[2] + box[4])
+  return 0
+
+include_route: procedure = .int
+  arg geometry = .rxjson..jsondocument, item = .int, expose bounds = .float[]
+  path = geometry.member(item, "path")
+  first = 2
+  if path = 0 then do
+    path = geometry.member(item, "points")
+    first = 1
+  end
+  commands = .int[]
+  count = geometry.children(path, commands)
+  if count < 2 then return 1
+  x = .float
+  y = .float
+  do index = 1 to count
+    coords = .int[]
+    last = geometry.children(commands[index], coords)
+    coordinates = last - first + 1
+    if coordinates < 2 | coordinates % 2 \= 0 then return 1
+    do axis = first to last by 2
+      if geometry.node_float(coords[axis], x) \= 0 | geometry.node_float(coords[axis + 1], y) \= 0 then return 1
+      call cover(bounds, x, y)
+    end
+  end
+  ink = geometry.member(item, "label_bounds")
+  caption = .string[]
+  if ink > 0 then do
+    if read_bounds(geometry, ink, caption) then return 1
+    x = caption[1] as .float
+    y = caption[2] as .float
+    call cover(bounds, x, y)
+    call cover(bounds, x + (caption[3] as .float), y + (caption[4] as .float))
+  end
+  else do
+    anchor = geometry.member(item, "label_position")
+    if anchor = 0 then return 0
+    if geometry.node_float(geometry.element(anchor, 1), x) \= 0 | ,
+       geometry.node_float(geometry.element(anchor, 2), y) \= 0 then return 1
+    label = geometry.node_get(geometry.member(item, "label"))
+    half_width = 6 * length(label)
+    call cover(bounds, x - half_width, y - 12)
+    call cover(bounds, x + half_width, y + 4)
+  end
+  return 0
+
+cover: procedure
+  arg expose box = .float[], x = .float, y = .float
+  if box[0] = 0 then do
+    box[1] = x
+    box[2] = y
+    box[3] = x
+    box[4] = y
+  end
+  else do
+    box[1] = min(box[1], x)
+    box[2] = min(box[2], y)
+    box[3] = max(box[3], x)
+    box[4] = max(box[4], y)
+  end
+  return
+
+bounds_json: procedure = .string
+  arg bounds = .float[]
+  return "[" || bounds[1] || "," || bounds[2] || "," || (bounds[3] - bounds[1]) || "," || (bounds[4] - bounds[2]) || "]"
+
+prepare_scene: procedure = .int
+  arg geometry = .rxjson..jsondocument, expose svg = .string, expose expected = .string[], ,
+    expose view_box = .string, pdf_fonts = .int, emphasis = .data..StringTreeMap
+  root = geometry.root()
+  if geometry.valid() = 0 | geometry.node_get(geometry.member(root, "version")) \== "1" | ,
+     geometry.node_get(geometry.member(root, "units")) \== "pt" | ,
+     geometry.node_get(geometry.member(root, "orientation")) \== "x-right-y-down" then ,
+    return failure("expected version 1 cREXX drawing geometry in points")
+  geometry_bounds = geometry.member(root, "bounds")
+  if read_bounds(geometry, geometry_bounds, expected) then return failure("invalid geometry bounds")
+
+  marks = .data..StringTreeMap()
+  if register_marks(geometry, root, marks) then return failure("missing or invalid geometry IDs")
+  if validate_svg(svg, marks, view_box, pdf_fonts, emphasis) then return 1
+  bounds_json = .rxjson..jsondocument("[" || space(view_box, 1, ",") || "]")
+  observed = .string[]
+  if read_bounds(bounds_json, bounds_json.root(), observed) then return failure("invalid SVG viewBox")
+  do axis = 1 to 4
+    if (observed[axis] as .float) \= (expected[axis] as .float) then ,
+      return failure("SVG viewBox and geometry bounds differ")
+  end
+  if (expected[3] as .float) <= 0 | (expected[4] as .float) <= 0 then return failure("empty drawing bounds")
+  return 0
+
+resize_svg: procedure = .int
+  arg expose svg = .string, view_box = .string, world_width = .float, world_height = .float, width = .int, overlay = .string
+  height = width * (world_height / world_width)
+  if height <= 0 | height > ("1.7976931348623157e308" as .float) then return failure("invalid publication height")
+
+  /* Resize the viewport. The original origin and all world coordinates stay fixed. */
+  root_end = pos(">", svg)
+  svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' || view_box || '" width="' || width || ,
+    'px" height="' || height || 'px">' || overlay || substr(svg, root_end + 1)
+  return 0
+
+save_svg: procedure = .int
+  arg target = .string, svg = .string
+  bytes = svg as .binary
+  if writebinary(target, bytes) \= binlength(bytes) then return failure("could not write staged export")
+  return 0
+
+read_bounds: procedure = .int
+  arg document = .rxjson..jsondocument, array = .int, expose bounds = .string[]
+  if document.node_type(array) \== "array" then return 1
+  nodes = .int[]
+  if document.children(array, nodes) \= 4 then return 1
+  coordinate = .float
+  do axis = 1 to 4
+    if document.node_float(nodes[axis], coordinate) \= 0 then return 1
+    bounds[axis] = document.node_get(nodes[axis])
+  end
+  return 0
+
+register_marks: procedure = .int
+  arg document = .rxjson..jsondocument, root = .int, marks = .data..StringTreeMap
+  collections = "nodes containers edges spans anchored_boxes"
+  attributes = "data-id data-id data-id data-span-id data-box-id"
+  tags = "g g path g rect"
+  do category = 1 to words(collections)
+    collection = document.member(root, word(collections, category))
+    if collection = 0 & category \= 1 & category \= 3 then iterate
+    if document.node_type(collection) \== "array" then return 1
+    nodes = .int[]
+    count = document.children(collection, nodes)
+    do index = 1 to count
+      item = nodes[index]
+      id = document.node_get(document.member(item, "id"))
+      if add_mark(marks, word(tags, category), word(attributes, category), id) then return 1
+      if category = 1 then do
+        chart = document.member(item, "marks")
+        if chart = 0 then iterate
+        if document.node_type(chart) \== "array" then return 1
+        series = .int[]
+        entries = document.children(chart, series)
+        do mark = 1 to entries
+          if add_mark(marks, "path", "data-mark", document.node_get(document.member(series[mark], "id"))) then return 1
+        end
+      end
+    end
+  end
+  return 0
+
+add_mark: procedure = .int
+  arg marks = .data..StringTreeMap, tag = .string, attribute = .string, id = .string
+  if id == "" then return 1
+  return marks.put(tag || " " || attribute || " " || xml_escape(id), "expected")
+
+xml_escape: procedure = .string
+  arg value = .string
+  escaped = changestr("&", value, "&amp;")
+  escaped = changestr("<", escaped, "&lt;")
+  escaped = changestr(">", escaped, "&gt;")
+  escaped = changestr('"', escaped, "&quot;")
+  escaped = changestr("'", escaped, "&apos;")
+  escaped = changestr("0a"x, escaped, "&#10;")
+  escaped = changestr("0d"x, escaped, "&#13;")
+  escaped = changestr("09"x, escaped, "&#9;")
+  return escaped
+
+/**
+ * The native serializer emits a closed XML vocabulary with quoted attributes.
+ * Reject directives, links, active content and external paint references before
+ * handing the string to either librsvg or the browser's SVG DOM.
+ */
+validate_svg: procedure = .int
+  arg expose markup = .string, marks = .data..StringTreeMap, expose view_box = .string, pdf_fonts = .int, ,
+    emphasis = .data..StringTreeMap
+  whitespace = " " || "090a0d"x
+  names = "svg defs g rect path line text title circle clipPath marker"
+  attributes = "id viewBox x y width height x1 y1 x2 y2 cx cy r rx ry overflow d" ,
+    "fill fill-opacity stroke stroke-width stroke-dasharray stroke-linecap stroke-linejoin paint-order opacity" ,
+    "clip-path marker-end markerWidth markerHeight markerUnits refX refY orient" ,
+    "text-anchor dominant-baseline font-family font-size font-weight text-decoration" ,
+    "data-id data-part data-shape data-mark data-mark-kind data-text-id data-frame data-port" ,
+    "data-span-id data-box-id data-edge-label data-reporting-group data-routing-group data-routing-kind data-change"
+  ids = .data..StringTreeMap()
+  refs = .string[]
+  stack = .string[]
+  font_sites = .int[]
+  font_values = .string[]
+  crop_sites = .int[]
+  crop_fragments = .string[]
+  highlighting = emphasis.size() > 0
+  dimmed_group = 0
+  depth = 0
+  seen_root = 0
+  seen_marks = 0
+  cursor = 1
+  index = .int
+  p = .int
+  do while cursor <= length(markup)
+    start = pos("<", markup, cursor)
+    if start = 0 then start = length(markup) + 1
+    between = substr(markup, cursor, start - cursor)
+    if depth = 0 & verify(between, whitespace) \= 0 then return failure("expected a single SVG root")
+    if verify_text(between) then return failure("invalid SVG text")
+    if start > length(markup) then leave
+    finish = pos(">", markup, start + 1)
+    if finish = 0 then return failure("unterminated SVG tag")
+    contents = substr(markup, start + 1, finish - start - 1)
+    cursor = finish + 1
+    if left(contents, 1) == "/" then do
+      if depth = 0 then return failure("unexpected SVG closing tag")
+      if substr(contents, 2) \== stack[depth] then return failure("mismatched SVG closing tag")
+      if depth = 2 & dimmed_group then do
+        crop_fragments[crop_sites[0] + 1] = "</g>"
+        crop_sites[crop_sites[0] + 1] = cursor
+        dimmed_group = 0
+      end
+      depth = depth - 1
+      iterate
+    end
+
+    closing = right(contents, 1) == "/"
+    if closing then contents = left(contents, length(contents) - 1)
+    separator = pos(" ", contents)
+    if separator = 0 then separator = length(contents) + 1
+    tag = left(contents, separator - 1)
+    if wordpos(tag, names) = 0 | tag == "" then return failure("unsupported SVG element " || tag)
+    root = depth = 0
+    scene_element = highlighting & depth = 1
+    if root then do
+      if seen_root | tag \== "svg" | start \= 1 | closing then return failure("expected a single SVG root")
+      seen_root = 1
+    end
+    if \closing then do
+      depth = depth + 1
+      stack[depth] = tag
+    end
+    used = ""
+    featured = 0
+    featured_path = ""
+    p = separator
+    do while p <= length(contents)
+      if substr(contents, p, 1) \== " " then return failure("invalid spacing in SVG tag")
+      p = p + 1
+      if p > length(contents) then leave
+      eq = pos('="', contents, p)
+      if eq = 0 then return failure("expected a quoted SVG attribute")
+      attribute = substr(contents, p, eq - p)
+      if attribute == "" | verify(attribute, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") \= 0 then ,
+        return failure("invalid SVG attribute name")
+      final_quote = pos('"', contents, eq + 2)
+      if final_quote = 0 then return failure("unterminated SVG attribute")
+      value = substr(contents, eq + 2, final_quote - eq - 2)
+      if pos("<", value) \= 0 | verify_text(value) then return failure("invalid SVG attribute value")
+      p = final_quote + 1
+      if wordpos(attribute, used) \= 0 then return failure("duplicate SVG attribute " || attribute)
+      used = used || " " || attribute
+      select
+        when root & attribute == "xmlns" then do
+          if value \== "http://www.w3.org/2000/svg" then return failure("expected the SVG namespace")
+        end
+        when wordpos(attribute, attributes) = 0 then return failure("unsupported SVG attribute " || attribute)
+        when root & attribute == "viewBox" then view_box = value
+        when root & attribute \== "width" & attribute \== "height" then return failure("unsupported SVG root attribute")
+        when attribute == "id" then do
+          if \xml_id(value) then return failure("invalid SVG element ID")
+          if ids.containsKey(value) then return failure("duplicate SVG element ID")
+          call ids.put(value, tag)
+        end
+        when attribute == "fill" | attribute == "stroke" then do
+          if value \== "none" & (length(value) \= 7 | left(value, 1) \== "#" | ,
+             verify(substr(value, 2), "0123456789abcdefABCDEF") \= 0) then return failure("unsupported SVG paint")
+        end
+        when attribute == "clip-path" | attribute == "marker-end" then do
+          ref_id = substr(value, 6, max(0, length(value) - 6))
+          if left(value, 5) \== "url(#" | right(value, 1) \== ")" | \xml_id(ref_id) then ,
+            return failure("SVG paint reference must be local")
+          ref_tag = "marker"
+          if attribute == "clip-path" then ref_tag = "clipPath"
+          refs[refs[0] + 1] = ref_tag || " " || ref_id
+        end
+        when attribute == "data-id" | attribute == "data-mark" | attribute == "data-span-id" | attribute == "data-box-id" then do
+          key = tag || " " || attribute || " " || value
+          if marks.get(key) \== "expected" then return failure("SVG mark disagrees with geometry ID " || value)
+          call marks.put(key, "seen")
+          seen_marks = seen_marks + 1
+          if scene_element then featured = emphasis.containsKey(key)
+        end
+        when attribute == "data-edge-label" then do
+          if tag \== "g" | \marks.containsKey("path data-id " || value) then return failure("unknown SVG edge caption ID")
+          if scene_element then featured = emphasis.containsKey("path data-id " || value)
+        end
+        when scene_element & attribute == "data-part" & value == "canvas" then featured = 1
+        when scene_element & attribute == "d" then featured_path = value
+        when pdf_fonts & attribute == "font-family" then do
+          mapped = pdf_family(value)
+          if mapped \== value then do
+            index = font_sites[0] + 1
+            font_sites[index] = start + eq + 2
+            font_values[index] = value || '"' || mapped
+          end
+        end
+        otherwise nop
+      end
+    end
+    if root & (wordpos("xmlns", used) = 0 | view_box == "") then return failure("missing SVG namespace or viewBox")
+    if scene_element & tag \== "defs" & tag \== "title" then do
+      if \featured then do
+        crop_fragments[crop_sites[0] + 1] = '<g opacity="0.22">'
+        crop_sites[crop_sites[0] + 1] = start
+        if closing then do
+          crop_fragments[crop_sites[0] + 1] = "</g>"
+          crop_sites[crop_sites[0] + 1] = cursor
+        end
+        else dimmed_group = 1
+      end
+      else if featured_path \== "" then do
+        crop_fragments[crop_sites[0] + 1] = '<path d="' || featured_path || '" fill="none" stroke="#d77e20"' || ,
+          ' stroke-opacity="0.65" stroke-width="4.5" stroke-linejoin="round"/>'
+        crop_sites[crop_sites[0] + 1] = start
+      end
+    end
+  end
+  if depth \= 0 | \seen_root then return failure("incomplete SVG document")
+  if seen_marks \= marks.size() then return failure("SVG does not contain all geometry IDs")
+  do index = 1 to refs[0]
+    if ids.get(word(refs[index], 2)) \== word(refs[index], 1) then return failure("unresolved SVG paint reference")
+  end
+  do index = font_sites[0] to 1 by -1
+    p = font_sites[index]
+    boundary = pos('"', font_values[index])
+    markup = left(markup, p - 1) || substr(font_values[index], boundary + 1) || substr(markup, p + boundary - 1)
+  end
+  do index = crop_sites[0] to 1 by -1
+    p = crop_sites[index]
+    markup = left(markup, p - 1) || crop_fragments[index] || substr(markup, p)
+  end
+  return 0
+
+xml_id: procedure = .int
+  arg value = .string
+  letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  if value == "" then return 0
+  return verify(left(value, 1), letters) = 0 & verify(value, letters || "0123456789_-") = 0
+
+verify_text: procedure = .int
+  arg value = .string
+  if pos("]]>", value) \= 0 then return 1
+  cursor = pos("&", value)
+  do while cursor \= 0
+    finish = pos(";", value, cursor + 1)
+    if finish = 0 then return 1
+    entity = substr(value, cursor + 1, finish - cursor - 1)
+    if entity == "" | pos(" ", entity) \= 0 | wordpos(entity, "amp lt gt quot apos #9 #10 #13") = 0 then return 1
+    cursor = pos("&", value, finish + 1)
+  end
+  return 0
+
+pdf_family: procedure = .string
+  arg value = .string
+  /* Bind the macOS system face to the embeddable FreeType instance. */
+  if value == "system-ui,sans-serif" | value == "system-ui, sans-serif" then return "System Font,Helvetica,sans-serif"
+  if value == "system-ui" then return "System Font"
+  return value
+
+failure: procedure = .int
+  arg message = .string
+  say "crexx-diagram:" message
+  return 1

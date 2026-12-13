@@ -53,8 +53,13 @@ jobs:
       - name: Build the matching SDK, routing libraries and RXForge application
         run: bash "$PACKAGE/alpha/build-macos.sh" "$BUILD"
 
-      - name: Exercise all six offline starters
-        run: bash "$PACKAGE/tests/check_alpha_bundle.sh" "$BUILD/diagram/alpha-bundle"
+      - name: Exercise the same projects and commands under RXVM and RXForge
+        run: |
+          bash "$PACKAGE/tests/check_alpha_bundle.sh" "$BUILD/diagram/rxvm-bundle"
+          bash "$PACKAGE/tests/check_alpha_bundle.sh" "$BUILD/diagram/alpha-bundle"
+
+      - name: Check the advertised syntax examples and offline gallery
+        run: cmake --build "$BUILD/diagram" --target rexx_diagram_review
 
       - name: Sign the native files and the versioned installer
         env:

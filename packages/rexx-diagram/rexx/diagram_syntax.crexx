@@ -1,12 +1,21 @@
 /** Validate the common v1 grammar and project accepted declarations for Rexx. */
 options levelb
-namespace diagram_syntax expose validate parse_file parse_records read_records source_records declarations
+namespace diagram_syntax expose validate parse_file parse_records read_records source_records header_line declarations
 import diagram_grammar
 import lllanguage
 import lllimits
 import lltree
 import llsource
 import rxfnsb
+
+/** @return First physical declaration line, or zero for an empty source. */
+header_line: procedure = .int
+  arg records = .string[]
+  do line = 1 to records[0]
+    first = word(records[line], 1)
+    if first \== "" & left(first, 2) \== "//" then return line
+  end
+  return 0
 
 /**
  * @param records Physical source records, already decoded as UTF-8

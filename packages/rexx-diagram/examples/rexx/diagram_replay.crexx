@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Replay measured graph edits through the RXPA document. */
 options levelb
-namespace diagram_replay
+namespace diagram_replay expose run
 import diagram
 import rxfnsb
 
@@ -62,6 +62,8 @@ apply_record: procedure = .int
           field(record, 11), field(record, 12), field(record, 13))
     when command == "theme" then
       return document.set_theme(id, field(record, 3), field(record, 4), field(record, 5), field(record, 6))
+    when command == "typeface" then
+      return document.set_typeface(id)
     when command == "style" then
       return document.set_connector_style(id)
     when command == "spacing" then
@@ -162,8 +164,11 @@ run_view: procedure = .int
   if result.status() \= 0 then return view_failure(result.diagnostic(), 0)
   return write_result(result, stem)
 
+/** Apply a trusted encoded replay sequence to an open, fresh document. The
+ * caller owns the document and stages the output stem before publication.
+ * @param view_layout use the document's pin-aware layout for branch reflow */
 run: procedure = .int
-  arg document = .diagram..document, records = .string[], stem = .string
+  arg document = .diagram..document, records = .string[], stem = .string, view_layout = 0
   if records[0] = 0 then return 2
   header = records[1]
   if word(header, 1) == "RXDIAGRAM2" then return run_view(document, records, stem)
@@ -226,11 +231,14 @@ run: procedure = .int
     when mode == "reroute" then result = document.reroute()
     when mode == "refine" then result = document.refine()
     when mode == "reflow" then do
-      settings = .diagram..layout_settings(word(header, 3) as .int, 0)
-      flow_input = document.capture(settings)
-      positioner = .diagram..dot_positioner() as .diagram..positioner
-      flow_candidate = positioner.position(flow_input)
-      result = document.reflow(flow_input, flow_candidate)
+      if view_layout then result = document.layout_view("dot", word(header, 3) as .int)
+      else do
+        settings = .diagram..layout_settings(word(header, 3) as .int, 0)
+        flow_input = document.capture(settings)
+        positioner = .diagram..dot_positioner() as .diagram..positioner
+        flow_candidate = positioner.position(flow_input)
+        result = document.reflow(flow_input, flow_candidate)
+      end
     end
     otherwise return 2
   end

@@ -63,6 +63,12 @@ explain: procedure = .int
     origins[index] = "command"
     values[index] = args[k+1]
   end
+  /* Only closed vocabulary and the validated width cross this interface.
+   * Narrative preferences are data for config explain, never launcher input. */
+  if args[1] == "config-fields" then do
+    say values[1] values[2] values[3] values[4]
+    return 0
+  end
   result = '{"version":1'
   sources = '{'
   do i = 1 to words(keys)

@@ -16,11 +16,16 @@ start with a new directory. The driver fetches the pinned routing sources.
 ```sh
 work=$(mktemp -d)
 bash packages/rexx-diagram/alpha/build-macos.sh "$work"
+bash packages/rexx-diagram/tests/check_alpha_bundle.sh "$work/diagram/rxvm-bundle"
 bash packages/rexx-diagram/tests/check_alpha_bundle.sh "$work/diagram/alpha-bundle"
+cmake --build "$work/diagram" --target rexx_diagram_review
 ```
 
-The three test groups use independent home directories. Any failing group
-stops delivery. A push changing the diagram package or this workflow on
+The driver builds one linked program, then runs a Shop comparison on the
+RXVM and RXForge commands. Both distributions run the same test groups in
+independent home directories. The review checks every guide example and
+the offline gallery under RXVM. A failure stops delivery. A push changing
+the diagram package or this workflow on
 `temp/diagram-generator` starts the candidate build. Once the workflow is on
 the default branch, maintainers can also run it manually from that branch,
 `develop` or the dedicated branch. Pull requests cannot start the signing job.
@@ -58,13 +63,13 @@ release driver deliberately refuses a modified dependency.
 ## Use a prepared SDK
 
 Start with a prepared ARM64 cREXX Debug SDK from the same revision. Its
-`bin` directory must provide `rxc`, `rxas`, `rxlink`, `rxlang`, `rxforge`, the
+`bin` directory must provide `rxc`, `rxas`, `rxlink`, `rxlang`, `rxvm`, `rxfnsg`, `rxforge`, the
 RXForge backend, static runtime and provider archives, and the standard
 RXBIN libraries. If you already configured a core build with
 `CREXX_ENABLE_JIT=ON` and LLVM, the following targets prepare these inputs.
 
 ```sh
-cmake --build "$CORE_BUILD" --target rxc rxas rxlink rxlang compiler_exit_bin rxvml rxstdlib_forge rxvm_jit_orc fs_static
+cmake --build "$CORE_BUILD" --target rxc rxas rxlink rxlang rxvm rxfnsg compiler_exit_bin rxvml rxstdlib_forge rxvm_jit_orc fs_static _hash _hash_static
 export CREXX_TOOLS="$CORE_BUILD/bin"
 ```
 
@@ -91,7 +96,8 @@ cmake -S packages/rexx-diagram -B "$ALPHA_BUILD" -G Ninja \
   -DREXX_DIAGRAM_AVOID_INCLUDE_DIR="$AVOID_COLA" \
   -DREXX_DIAGRAM_AVOID_LIBRARY="$AVOID_LIBRARY" \
   -DREXX_DIAGRAM_VPSC_LIBRARY="$VPSC_LIBRARY"
-cmake --build "$ALPHA_BUILD" --target rexx_diagram_alpha_check
+cmake --build "$ALPHA_BUILD" --target rexx_diagram_parity
+cmake --build "$ALPHA_BUILD" --target rexx_diagram_vm_check rexx_diagram_alpha_check
 ```
 
 The build writes `$ALPHA_BUILD/alpha-bundle`. The check target runs the

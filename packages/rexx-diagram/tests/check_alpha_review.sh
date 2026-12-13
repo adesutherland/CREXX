@@ -22,6 +22,7 @@ cleanup() {
 trap cleanup EXIT
 cd "$bundle/Referral"
 for starter in Referral Shop Booking Graph-proofs Clinic Palette; do
+    "$tool" guide skill | cmp - "$bundle/$starter/.agents/skills/crexx-diagram-alpha/SKILL.md"
     grep -q 'guide KIND' "$bundle/$starter/.agents/skills/crexx-diagram-alpha/SKILL.md"
     grep -q 'unaltered PNG' "$bundle/$starter/.agents/skills/crexx-diagram-alpha/SKILL.md"
     grep -q 'Once the user accepts the native base' "$bundle/$starter/.agents/skills/crexx-diagram-alpha/SKILL.md"

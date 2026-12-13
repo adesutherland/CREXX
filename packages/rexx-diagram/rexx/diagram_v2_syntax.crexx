@@ -1,6 +1,6 @@
 /** Parse named records with Level L and validate their vocabulary in Rexx. */
 options levelb
-namespace diagram_v2_syntax expose parse_v2 parse_v2_buffer source_document source_declaration source_diagnostic validate_declaration valid_decimal
+namespace diagram_v2_syntax expose parse_v2 parse_v2_buffer parse_text source_document source_declaration source_diagnostic validate_declaration valid_decimal
 import diagram_v2_grammar
 import diagram_v2_schema
 import diagram_syntax
@@ -35,6 +35,13 @@ parse_v2: procedure = .source_document
   grammar = diagram_v2_grammar..language()
   call parse_source document, records, source, grammar, tokens
   return document
+
+/** Parse an in-memory candidate using the file's logical path for diagnostics. */
+parse_text: procedure = .source_document
+  arg path = .string, text = .string
+  tokens = .llcore..stream
+  starts = .int[]
+  return parse_v2_buffer(path, text as .binary, diagram_v2_grammar..language(), tokens, starts)
 
 /** Parse a UTF-8 editor buffer with the diagram v2 definition. Tokens and
  * line starts use original byte offsets. A buffer without a final LF has

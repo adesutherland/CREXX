@@ -1,0 +1,241 @@
+/* cREXX License (MIT). Propose a view-local change from a tracked Miro review. */
+options levelb
+namespace diagram_exchange expose prepare_proposal proposal_report
+import diagram_board
+import diagram_model
+import diagram_v2_syntax
+import rxfnsb
+import rxjson
+import data
+
+/**
+ * Verify both board revisions and current source/import bytes, then prepare a
+ * candidate. The source and its imports are read only. The caller owns stage
+ * publication and an explicit view-edit is required to apply the proposal.
+ */
+prepare_proposal: procedure = .int
+  arg source_path = .string, placed_path = .string, review_path = .string, target = .string
+  review = .rxjson..jsondocument(readbinary(review_path) as .string)
+  report = review.root()
+  if review.valid() = 0 | review.node_type(report) \== "object" | ,
+     review.node_type(review.member(report, "changes")) \== "array" then return failure("expected a Miro review")
+  issues = review.member(report, "issues")
+  outstanding = .int[]
+  if review.node_type(issues) \== "array" | review.children(issues, outstanding) \= 0 then ,
+    return failure("resolve all board review issues before proposing an edit")
+  if review.node_type(review.member(report, "view")) \== "string" | ,
+     review.node_type(review.member(report, "revision")) \== "string" | ,
+     review.node_type(review.member(report, "sourceRevision")) \== "string" then ,
+    return failure("a Miro review needs the view and both base revisions")
+  placed_data = .rxjson..jsondocument(readbinary(placed_path) as .string)
+  placed = placed_data.root()
+  if placed_data.valid() = 0 | member(placed_data, placed, "format") \== "crexx-placed-2" then ,
+    return failure("Miro review requires the original placed graph")
+  if member(review, report, "revision") \== diagram_board..digest(placed_data.source()) then ,
+    return failure("the board review belongs to a different drawing revision")
+  revision = diagram_board..source_revision(placed_data, placed)
+  if revision == "" | member(review, report, "sourceRevision") \== revision then ,
+    return failure("the board review belongs to a stale source revision")
+
+  no_views = .string[]
+  model = diagram_model..load(source_path, no_views)
+  if model.diagnostics() \== "[]" then return failure(model.diagnostics())
+  projection = .rxjson..jsondocument(model.projection())
+  root = projection.root()
+  source = member(projection, root, "source")
+  view = member(projection, root, "view")
+  if source \== member(placed_data, placed, "source") | member(projection, root, "kind") \== "graph" | ,
+     view \== member(placed_data, placed, "view") | view \== member(review, report, "view") then ,
+    return failure("the board review belongs to a different graph view")
+  sources = .data..StringTreeMap()
+  files = .int[]
+  count = placed_data.children(placed_data.member(placed, "files"), files)
+  index = .int
+  do index = 1 to count
+    item = files[index]
+    call sources.put(member(placed_data, item, "path"), member(placed_data, item, "text"))
+  end
+  if \current_inputs(projection, sources) then return failure("stale source or imported model revision")
+
+  marks = .data..StringTreeMap()
+  call add_marks(projection, root, "nodes", marks)
+  call add_marks(projection, root, "relationships", marks)
+  node_geometry = .data..StringTreeMap()
+  call add_marks(placed_data, placed_data.member(placed, "geometry"), "nodes", node_geometry)
+  seen = .data..StringTreeMap()
+  updates = .int[]
+  count = review.children(review.member(report, "changes"), updates)
+  text = sources.get(source)
+  do index = 1 to count
+    update = updates[index]
+    fields = .int[]
+    field_count = review.children(update, fields)
+    id_field = review.member(update, "id")
+    op_field = review.member(update, "op")
+    if review.node_type(id_field) \== "string" | review.node_type(op_field) \== "string" then ,
+      return failure("a board change needs an operation and visible item ID")
+    id = review.node_get(id_field)
+    op = review.node_get(op_field)
+    mark = marks.get(id)
+    if mark == "" then return failure("unknown board item " || id)
+    if member(projection, mark as .int, "derived") == "true" then return failure("cannot edit derived board item " || id)
+    if seen.put(op || " " || id, "seen") \= 0 then return failure("duplicate " || op || " change for " || id)
+    select
+      when op == "move" then do
+        node = node_geometry.get(id)
+        if field_count \= 4 | node == "" then return failure("a move needs a visible node and numeric dx and dy")
+        text = apply_move(source, text, id, placed_data, node as .int, review, update)
+      end
+      when op == "caption" then do
+        caption = review.member(update, "label")
+        if field_count \= 3 | review.node_type(caption) \== "string" then ,
+          return failure("a caption needs single-line plain text")
+        label = review.node_get(caption)
+        if \plain_caption(label) then return failure("a caption needs single-line plain text")
+        text = rewrite_field(source, text, id, "show", "label", jsonquote(label))
+      end
+      otherwise return failure("unsupported board operation " || op)
+    end
+    if text == "" then return 1
+  end
+  candidate = .diagram_model..shared_model()
+  call candidate.freeze()
+  paths = .string[]
+  paths = sources.keyArray()
+  do index = 1 to paths[0]
+    path = paths[index]
+    content = sources.get(path)
+    if path == source then content = text
+    call candidate.supply(path, content)
+  end
+  call candidate.read(source, no_views)
+  if candidate.diagnostics() \== "[]" then return failure(candidate.diagnostics())
+  result = .rxjson..jsondocument(candidate.projection())
+  if member(result, result.root(), "view") \== view | member(result, result.root(), "kind") \== "graph" | ,
+     member(result, result.root(), "sources") \== member(projection, root, "sources") then ,
+    return failure("a proposal must preserve the graph view and its imports")
+  if \current_inputs(projection, sources) then return failure("source or model revision changed during proposal preparation")
+  bytes = text as .binary
+  if writebinary(target, bytes) \= binlength(bytes) then return failure("could not write staged Miro proposal")
+  return 0
+
+apply_move: procedure = .string
+  numeric digits 17
+  arg source = .string, text = .string, id = .string, placed_data = .rxjson..jsondocument, node = .int, ,
+    review = .rxjson..jsondocument, update = .int
+  constant world_limit = 100000000.0
+  delta = .float
+  old_value = .float
+  do axis = 1 to 2
+    key = substr("xy", axis, 1)
+    if review.node_float(review.member(update, "d" || key), delta) \= 0 | abs(delta) > world_limit then do
+      call failure "a move needs a visible node and numeric dx and dy in the world range"
+      return ""
+    end
+    if delta = 0 then iterate
+    if placed_data.node_float(placed_data.member(node, key), old_value) \= 0 then do
+      call failure "missing measured node position for " || id
+      return ""
+    end
+    position = old_value + delta
+    value = position as .string
+    if pos("E", upper(value)) > 0 then value = format(value as .decimal, , , 0)
+    if abs(position) > world_limit | \diagram_v2_syntax..valid_decimal(value) then do
+      call failure "the new position is outside the supported decimal world range"
+      return ""
+    end
+    text = rewrite_field(source, text, id, "pin", key, value)
+    if text == "" then return ""
+  end
+  return text
+
+/* Use the Level L source span for both moves and captions. A new pin is
+ * appended only for a visible measured node with no existing pin line. */
+rewrite_field: procedure = .string
+  arg source = .string, text = .string, id = .string, keyword = .string, field = .string, replacement = .string
+  document = diagram_v2_syntax..parse_text(source, text)
+  if document.diagnostic_count() > 0 then do
+    call failure document.diagnostic(1).message()
+    return ""
+  end
+  row = .diagram_v2_syntax..source_declaration
+  selection = 0
+  index = .int
+  do index = 1 to document.count()
+    row = document.row(index)
+    if row.id() \== id | row.keyword() \== keyword then iterate
+    if selection > 0 then do
+      call failure "consolidate repeated " || keyword || " declarations for " || id || " before proposing an edit"
+      return ""
+    end
+    selection = index
+  end
+  if selection = 0 then do
+    if keyword == "show" then do
+      call failure "caption edits require an explicit 'show " || id || "' in this view"
+      return ""
+    end
+    newline = "0a"x
+    if pos("0d0a"x, text) > 0 then newline = "0d0a"x
+    if right(text, 1) \== "0a"x then text = text || newline
+    return text || "pin " || id || " " || field || "=" || replacement || newline
+  end
+  row = document.row(selection)
+  line_start = 1
+  do index = 2 to row.line()
+    line_start = pos("0a"x, text, line_start) + 1
+  end
+  if row.has(field) then do
+    first = line_start + row.field_column(field) - 1
+    after = line_start + row.field_end(field) - 1
+    return left(text, first - 1) || replacement || substr(text, after)
+  end
+  insertion = line_start + row.id_end() - 1
+  return left(text, insertion - 1) || " " || field || "=" || replacement || substr(text, insertion)
+
+plain_caption: procedure = .int
+  arg label = .string
+  do index = 1 to length(label)
+    if c2d(substr(label, index, 1)) < 32 then return 0
+  end
+  return 1
+
+add_marks: procedure
+  arg document = .rxjson..jsondocument, object = .int, key = .string, marks = .data..StringTreeMap
+  items = .int[]
+  count = document.children(document.member(object, key), items)
+  do index = 1 to count
+    call marks.put(member(document, items[index], "id"), items[index] as .string)
+  end
+  return
+
+current_inputs: procedure = .int
+  arg projection = .rxjson..jsondocument, sources = .data..StringTreeMap
+  paths = .int[]
+  count = projection.children(projection.member(projection.root(), "sources"), paths)
+  if count \= sources.size() then return 0
+  do index = 1 to count
+    path = projection.node_get(paths[index])
+    if \sources.containsKey(path) then return 0
+    if (readbinary(path) as .string) \== sources.get(path) then return 0
+  end
+  return 1
+
+/** Encode the metadata and diff for the proposal already approved for publication. */
+proposal_report: procedure = .int
+  arg review_path = .string, candidate = .string, diff_path = .string
+  review = .rxjson..jsondocument(readbinary(review_path) as .string)
+  report = review.root()
+  say '{"view":' || jsonquote(member(review, report, "view")) || ',"revision":' || jsonquote(member(review, report, "revision")) || ,
+    ',"source_revision":' || jsonquote(member(review, report, "sourceRevision")) || ',"candidate":' || jsonquote(candidate) || ,
+    ',"diff":' || jsonquote(readbinary(diff_path) as .string) || '}'
+  return 0
+
+member: procedure = .string
+  arg document = .rxjson..jsondocument, object = .int, key = .string
+  return document.node_get(document.member(object, key))
+
+failure: procedure = .int
+  arg message = .string
+  say "crexx-diagram:" message
+  return 1

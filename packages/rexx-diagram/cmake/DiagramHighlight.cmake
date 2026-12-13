@@ -37,13 +37,14 @@ add_custom_command(OUTPUT "${_highlight_image}"
 add_custom_target(rexx_diagram_highlight DEPENDS "${_highlight_image}")
 
 if(REXX_DIAGRAM_DSLSH_PARSER_TESTER OR TARGET parser_tester)
+    find_program(_highlight_bash NAMES bash REQUIRED)
     if(REXX_DIAGRAM_DSLSH_PARSER_TESTER)
         set(_highlight_tester "${REXX_DIAGRAM_DSLSH_PARSER_TESTER}")
     else()
         set(_highlight_tester "$<TARGET_FILE:parser_tester>")
     endif()
     add_custom_target(rexx_diagram_dslsh_check
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_dslsh.py"
+        COMMAND "${_highlight_bash}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_dslsh.sh"
             "${_highlight_tester}" "${CMAKE_CURRENT_BINARY_DIR}/bin/crexx-diagram"
         DEPENDS rexx_diagram_highlight rexx_diagram_tools "${_highlight_tester}" VERBATIM)
     if(BUILD_TESTING)

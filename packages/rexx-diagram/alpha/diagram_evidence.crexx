@@ -1,6 +1,6 @@
 /** Locate canonical model declarations in candidate shared graph views. */
 options levelb
-namespace diagram_evidence expose run
+namespace diagram_evidence expose run query_model
 import diagram_model
 import rxfnsb
 import rxjson
@@ -51,6 +51,57 @@ run: procedure = .int
   say report
   if parsed.node_count(problems) \= 0 then return 1
   return 0
+
+/** Query the full model, retaining the reader's diagnostic envelope.
+ * @param args query FILE OPERATION [ID [OTHER]] [--depth DEPTH] [--view-file FILE ...]
+ * @return 0 for a result, 1 for a model error or 2 for invalid arguments. */
+query_model: procedure = .int
+  arg args = .string[]
+  if args[0] = 2 & args[2] == "--help" then do
+    say "crexx-diagram query FILE parent|children|ancestors|descendants|incoming|outgoing|views ID [--view-file FILE ...]"
+    say "crexx-diagram query FILE between ID OTHER [--depth children|descendants]"
+    say "crexx-diagram query FILE analysis"
+    return 0
+  end
+  if args[0] < 3 then return usage_error("Expected FILE OPERATION. Run query --help.")
+  operation = args[3]
+  views = .string[]
+  id = "-"
+  other = "-"
+  depth = ""
+  count = 0
+  i = 4
+  do while i <= args[0]
+    token = args[i]
+    if left(token, 2) == "--" then do
+      i = i + 1
+      if i > args[0] then return usage_error("Missing value for " || token)
+      value = args[i]
+      if value == "" | left(value, 2) == "--" then return usage_error("Missing value for " || token)
+      select
+        when token == "--view-file" then views[views[0] + 1] = value
+        when token == "--depth" & depth == "" & operation == "between" then depth = value
+        otherwise return usage_error("Unexpected query option " || token)
+      end
+    end
+    else do
+      count = count + 1
+      if count = 1 then id = token
+      else other = token
+    end
+    i = i + 1
+  end
+  expected = 1
+  if operation == "analysis" then expected = 0
+  if operation == "between" then expected = 2
+  if expected \= count then return usage_error("Expected " || expected || " ID(s) for " || operation)
+  if depth == "" then depth = "descendants"
+  model = diagram_model..load(args[2], views)
+  report = model.query(operation, id, other, depth)
+  data = .rxjson..jsondocument(report)
+  if data.valid() = 0 then return usage_error("Invalid model response")
+  say report
+  return data.node_count(data.member(data.root(), "diagnostics")) > 0
 
 usage_error: procedure = .int
   arg message = .string

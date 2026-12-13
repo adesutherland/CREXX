@@ -2,6 +2,8 @@
 options levelb
 namespace diagram_palette expose render guide
 import diagram
+import diagram_archimate
+import diagram_shapes
 import diagram_strategy
 import diagram_syntax
 import diagram_text
@@ -15,15 +17,18 @@ import diagram_gantt
 import diagram_v2_grammar
 import diagram_v2_conversion
 import diagram_v2_syntax
+import service_shapes
+import uml_objects
 import llcore
 import rxfnsb
 import rxjson
 
 /** @param source editable v1 or v2 source path
  * @param output_stem output prefix, or empty for validation
+ * @param view optional ArchiMate view ID
  * @return -1 for shared CLI dispatch, 75 for the launcher's interpreter retry, otherwise command status */
 render: procedure = .int
-  arg source = .string, output_stem = .string
+  arg source = .string, output_stem = .string, view = ""
   line = 1
   starts = .int[]
   bytes = .binary
@@ -35,20 +40,18 @@ render: procedure = .int
     say source || ":" || line || ":1: " || problem.message()
     return 1
   end
-  header = ""
-  header_line = .int
-  do header_line = 1 to records[0]
-    first = word(records[header_line], 1)
-    if first == "" | left(first, 2) == "//" then iterate
-    header = records[header_line]
-    leave
-  end
-
+  header_line = diagram_syntax..header_line(records)
+  if header_line = 0 then return -1
+  header = records[header_line]
   family = word(header, 1)
   version = word(header, 2)
   kind = word(header, 3)
   if family == "sequence" & version == "1" then kind = "sequence"
   else if family \== "diagram" & family \== "uml" then return -1
+  if family == "diagram" & version == "1" & kind == "" then do
+    kind = "graph"
+    if right(source, 8) == ".objects" then kind = "object"
+  end
   if kind == "" then return -1
   if \supported(kind) then do
     if version \== "1" then return -1
@@ -62,6 +65,7 @@ render: procedure = .int
   if version == "2" then do
     tokens = .llcore..stream
     parsed = diagram_v2_syntax..parse_v2_buffer(source, bytes, diagram_v2_grammar..language(), tokens, starts)
+    if kind == "graph" & parsed.route() == "model" then return -1
     if parsed.diagnostic_count() > 0 then do
       say parsed.diagnostic(1).display()
       return 1
@@ -81,12 +85,18 @@ render: procedure = .int
     positional = diagram_syntax..source_records(lowered as .binary, lowered_line, starts)
   end
 
+  if view \== "" & kind \== "archimate" then do
+    say source || ":" || header_line || ":1: --view selects a named ArchiMate view"
+    return 1
+  end
   message = ""
   retry_interpreted = 0
-  document = draw(kind, source, positional, message, retry_interpreted)
+  selected_view = ""
+  relationships = ""
+  document = draw(kind, source, positional, view, message, retry_interpreted, selected_view, relationships)
   if retry_interpreted then return 75
   if message \== "" then do
-    say source_message(source, message, spans)
+    say diagram_v2_conversion..source_message(source, message, spans)
     return 1
   end
   result = document.last_result()
@@ -97,12 +107,12 @@ render: procedure = .int
   end
   if save(output_stem || ".svg", result.svg()) \= 0 then return 1
   if save(output_stem || ".json", result.geometry()) \= 0 then return 1
-  return save(output_stem || ".projection.json", projection(kind, source, header_line, records))
+  return save(output_stem || ".projection.json", projection(kind, source, header_line, records, selected_view, relationships))
 
 supported: procedure = .boolean
   arg kind = .string
   return kind == "sequence" | kind == "strategy" | kind == "org-chart" | kind == "gantt" | kind == "chart" | ,
-    behavior(kind) | structure(kind) | c4(kind)
+    kind == "archimate" | kind == "object" | kind == "graph" | behavior(kind) | structure(kind) | c4(kind)
 
 behavior: procedure = .boolean
   arg kind = .string
@@ -132,8 +142,18 @@ c4: procedure = .boolean
     kind == "c4-landscape" | kind == "c4-dynamic" | kind == "c4-deployment"
 
 draw: procedure = .diagram..document
-  arg kind = .string, source = .string, records = .string[], expose message = .string, expose retry_interpreted = .int
+  arg kind = .string, source = .string, records = .string[], view = .string, expose message = .string, ,
+    expose retry_interpreted = .int, expose selected_view = .string, expose relationships = .string
   failure = .diagram..document
+  if kind == "graph" | kind == "object" then do
+    /* A referenced chart can use the same pie path as a standalone chart. */
+    if forged_jit() then do line = 1 to records[0]
+      if word(records[line], 1) \== "chart" then iterate
+      retry_interpreted = 1
+      return failure
+    end
+    return draw_graph(kind, source, records, message)
+  end
   if kind == "sequence" | structure(kind) then do
     adapted = diagram_text..adapt_v1_records(records, source, message)
     if message \== "" then return failure
@@ -147,8 +167,7 @@ draw: procedure = .diagram..document
   if kind == "chart" then do
     /* The installed launcher can safely retry pie in the interpreter before
      * this path has constructed a document or written any output. */
-    if data.field(2, 3) == "pie" & rxfnsb..getenv("CREXX_DIAGRAM_FORGED") == "1" & ,
-       rxfnsb..getenv("CREXX_RXVM_JIT") \== "0" then do
+    if data.field(2, 3) == "pie" & forged_jit() then do
       retry_interpreted = 1
       return failure
     end
@@ -160,6 +179,7 @@ draw: procedure = .diagram..document
     select kind
       when "org-chart" then message = diagram_org..build(data, document)
       when "gantt" then message = diagram_gantt..build(data, document)
+      when "archimate" then message = diagram_archimate..build(data, document, view, relationships, selected_view)
       otherwise message = diagram_strategy..build(data, document)
     end
   on signal as problem
@@ -172,56 +192,34 @@ draw: procedure = .diagram..document
   call document.close()
   return failure
 
-/* The positional compiler and renderers report lowered line/column locations.
- * Lowering retains original record and field spans, including separate pins. */
-source_message: procedure = .string
-  arg source = .string, message = .string, spans = .string[]
-  if spans[0] = 0 then return message
-  prefix = source || ":"
-  if left(message, length(prefix)) \== prefix then return message
-  tail = substr(message, length(prefix) + 1)
-  boundary = pos(":", tail)
-  if boundary < 2 then return message
-  line_text = left(tail, boundary - 1)
-  if verify(line_text, "0123456789") \= 0 then return message
-  line = line_text as .int
-  if line < 1 | line > spans[0] then return message
-  span = .rxjson..jsondocument(spans[line])
-  root = span.root()
-  original_line = span.member(root, "line")
-  if original_line = 0 then return message
-  line_text = span.node_get(original_line)
-  tail = substr(tail, boundary + 1)
-  boundary = pos(":", tail)
-  if boundary < 2 then return prefix || line_text || ":" || tail
-  column_text = left(tail, boundary - 1)
-  if verify(column_text, "0123456789") \= 0 then return prefix || line_text || ":" || tail
-  column = column_text as .int
-  fields = .int[]
-  call span.children(span.member(root, "fields"), fields)
-  do i = 1 to fields[0]
-    field = fields[i]
-    start_column = span.node_get(span.member(field, "column")) as .int
-    end_column = span.node_get(span.member(field, "end_column")) as .int
-    if column < start_column | column >= end_column then iterate
-    origin = span.member(field, "origin")
-    line_text = span.node_get(span.member(origin, "line"))
-    column_text = span.node_get(span.member(origin, "column"))
-    return prefix || line_text || ":" || column_text || substr(tail, boundary)
+forged_jit: procedure = .boolean
+  return rxfnsb..getenv("CREXX_DIAGRAM_FORGED") == "1" & rxfnsb..getenv("CREXX_RXVM_JIT") \== "0"
+
+draw_graph: procedure = .diagram..document
+  arg kind = .string, source = .string, records = .string[], expose message = .string
+  shapes = .diagram_shapes..shape_registry()
+  if kind == "object" then call shapes.add(.uml_objects..object_card() as .diagram_shapes..shape)
+  else do
+    call shapes.add(.diagram_shapes..rectangle(112.0, 48.0) as .diagram_shapes..shape)
+    call shapes.add(.service_shapes..cylinder(112.0, 48.0) as .diagram_shapes..shape)
   end
-  return prefix || line_text || ":1" || substr(tail, boundary)
+  return diagram_text..draw_records(source, records, shapes, "daylight", kind == "graph", message)
 
 /* A standalone drawing's manifest points to the original authored records. */
 projection: procedure = .string
-  arg kind = .string, source = .string, header_line = .int, records = .string[]
+  arg kind = .string, source = .string, header_line = .int, records = .string[], ,
+    selected_view = .string, relationships = .string
   declarations = .string[]
   do line = header_line + 1 to records[0]
     first = word(records[line], 1)
     if first == "" | left(first, 2) == "//" then iterate
     declarations[declarations[0] + 1] = '{"line":' || line || ',"text":' || jsonquote(records[line]) || '}'
   end
-  return '{"kind":' || jsonquote(kind) || ',"route":"notation","source":' || jsonquote(source) || ,
-    ',"header_line":' || header_line || ',"declarations":' || jsonarray(declarations) || '}'
+  result = '{"kind":' || jsonquote(kind) || ',"route":"notation","source":' || jsonquote(source) || ,
+    ',"header_line":' || header_line || ',"declarations":' || jsonarray(declarations)
+  if selected_view \== "" then result = result || ',"selected_view":' || jsonquote(selected_view) || ,
+    ',"archimate_relationships":' || relationships
+  return result || '}'
 
 save: procedure = .int
   arg path = .string, content = .string
@@ -259,9 +257,18 @@ guide: procedure = .int
       say "The order example numbers the selected interactions and names the receiver of each call."
     end
     when topic == "uml" then do
-      say "UML structure. Class, component, composite-structure, deployment, package and profile."
+      say "UML structure. Class, object, component, composite-structure, deployment, package and profile."
       say "UML behavior. Sequence, use-case, activity, state-machine, communication, interaction-overview and timing."
       say "See Palette/UML for source examples and reading questions."
+    end
+    when topic == "object" then do
+      say "UML objects. Read instance names and classes in the heading, then slot values beneath it."
+      say "Use diagram 1 object or diagram 2 object. See Palette/UML/object.objects."
+    end
+    when topic == "archimate" then do
+      say "ArchiMate. Follow typed relationships in a named view of the complete source."
+      say "Use diagram 1 archimate or diagram 2 archimate. See Palette/Planning/archimate-library.diagram."
+      say "Use --view application-support to select the other view."
     end
     when structure(topic) | behavior(topic) then do
       say "Use diagram 1" topic "or diagram 2" topic || "."
@@ -270,6 +277,7 @@ guide: procedure = .int
     when topic == "chart" then do
       say "Chart. Select line for change over an ordered series, bar for comparisons, or pie for shares of a total."
       say "Use diagram 1 chart or diagram 2 chart. See Palette/Charts/line.diagram and the bar and pie examples beside it."
+      say "Palette/Charts/embedded.diagram uses the same chart definitions as measured nodes in a graph."
     end
     when topic == "org-chart" then do
       say "Organisation chart. Follow formal reporting separately from advisory links."

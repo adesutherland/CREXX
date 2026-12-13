@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Publication-width checks on an existing drawing. */
 options levelb
-namespace diagram_assess expose run
+namespace diagram_assess expose run scan
 import data
 import rxfnsb
 import rxjson
@@ -8,7 +8,8 @@ import rxjson
 /** Review native graph geometry and its sibling projection, if available.
  * Findings are advisory and incomplete measurements are reported separately. */
 run: procedure = .int
-  arg source = .string, width = .int, compact = 0
+  arg source = .string, width = .int, compact = 0, aesthetics = 0, profile = "", ,
+    scan_only = 0, source_owner = "", target_owner = "", near_pt = 12.0
   if width < 1 then return failure(source, "expected a positive pixel width")
   data = .rxjson..jsondocument((readbinary(source)) as .string)
   if data.valid() = 0 then return failure(source, "expected diagram geometry JSON")
@@ -52,10 +53,12 @@ run: procedure = .int
   box = .float[]
   do i = 1 to edges[0]
     edge = edges[i]
-    current = .route(data, edge, tolerance)
+    current = .route(data, edge, tolerance, 0, scan_only | profile \== "")
     if current.id() == "" | current.source() == "" | current.target() == "" then
       return failure(source, "expected relationship IDs and endpoints")
+    if aesthetics then call current.prepare_tracks()
     routes[i] = current
+    if scan_only then iterate
     if current.size() = 0 then unmeasured[unmeasured[0] + 1] = jsonquote(current.id())
     linear_count = linear_count + current.linear()
     request = requests.get(current.id())
@@ -67,6 +70,16 @@ run: procedure = .int
     caption_count = caption_count + 1
     report = caption_finding(current.id(), box, frame, scale, compact)
     if report \== "" then findings[findings[0] + 1] = report
+  end
+  scanned = ""
+  if scan_only | profile \== "" then do
+    scanned = scan_report(data, root, edges, routes, frame, width, tolerance, profile, source_owner, target_owner, near_pt)
+    if left(scanned, 1) \== "{" then return failure(source, scanned)
+    if scan_only then do
+      say scanned
+      return 0
+    end
+    scanned = ',"scan":' || scanned
   end
 
   do i = 1 to routes[0]
@@ -116,7 +129,11 @@ run: procedure = .int
   clearances = .string[]
   gaps = .string[]
   call assess_clearance data, root, edges, routes, scale, compact, clearances, gaps, findings
+  complete = .int
   complete = unmeasured[0] = 0 & unresolved_captions[0] = 0 & unmeasured_styles[0] = 0 & gaps[0] = 0
+  polish = ""
+  if aesthetics then
+    polish = ',"aesthetics":' || visual_review(data, root, edges, routes, frame, scale, compact, findings, complete)
   counts = '"width_px":' || width || ',"route_count":' || edges[0] || ,
     ',"measured_route_count":' || (edges[0] - unmeasured[0]) || ',"coverage_complete":' || boolean_json(complete)
   omissions = ',"unmeasured_routes":' || jsonarray(unmeasured) || ,
@@ -124,7 +141,7 @@ run: procedure = .int
     ',"unmeasured_style_edges":' || jsonarray(unmeasured_styles) || ',"unmeasured_clearance":' || jsonarray(gaps)
   if compact then do
     if complete then omissions = ""
-    say '{' || counts || omissions || ',"findings":' || jsonarray(findings) || '}'
+    say '{' || counts || omissions || polish || scanned || ',"findings":' || jsonarray(findings) || '}'
     return 0
   end
   say '{' || counts || omissions || ',"scale_px_per_pt":' || scale || ,
@@ -137,9 +154,15 @@ run: procedure = .int
     ',"clearance_measurement_complete":' || boolean_json(gaps[0] = 0) || ,
     ',"parallel_clearances":' || jsonarray(clearances) || ,
     ',"contrast_background":' || jsonquote(canvas) || ',"contrast_background_assumed":' || boolean_json(assumed_canvas) || ,
-    ',"edge_style_observations":' || jsonarray(observations) || ,
+    ',"edge_style_observations":' || jsonarray(observations) || polish || scanned || ,
     ',"findings":' || jsonarray(findings) || '}'
   return 0
+
+/** Inspect native centrelines and selected reading routes. */
+scan: procedure = .int
+  arg source = .string, width = .int, profile = "", source_owner = "", target_owner = "", near_pt = 12.0
+  if near_pt < 0.0 | near_pt > 1000000000.0 then return failure(source, "expected a nonnegative near-track distance in points")
+  return run(source, width, 0, 0, profile, 1, source_owner, target_owner, near_pt)
 
 /* One set of checks serves both formats. Short reports omit descriptive
  * copy, never issue IDs, measurements, suggested values or gaps in coverage. */
@@ -436,6 +459,1012 @@ assess_clearance: procedure
     end
   end
 
+/* Scan uses the already parsed graph paths plus the provider's span geometry.
+ * Curved lengths are chord estimates. Straight contact evidence is exact
+ * within the numeric tolerances reported by this review. */
+scan_report: procedure = .string
+  arg data = .rxjson..jsondocument, root = .int, edges = .int[], graph = .route[], frame = .float[], ,
+    width = .int, tolerance = .float, profile_file = .string, source_owner = .string, target_owner = .string, near_pt = .float
+  span_nodes = .int[]
+  call data.children(data.member(root, "spans"), span_nodes)
+  all_routes = .route[]
+  ids = .data..StringTreeMap()
+  dashed = .int[]
+  groups = .string[]
+  suppressed = .string[]
+  current = .route
+  id = .string
+  i = .int
+  entry = .int
+  slot = .int
+  shown = .int
+  scale = (width as .float) / (frame[3] - frame[1])
+  anchored_slot = data.member(root, "anchored_boxes")
+  anchored = anchored_slot > 0 & data.node_count(anchored_slot) > 0
+  do i = 1 to graph[0] + span_nodes[0]
+    if i <= graph[0] then do
+      current = graph[i]
+      entry = edges[i]
+      shown = 1
+    end
+    else do
+      entry = span_nodes[i - graph[0]]
+      current = .route(data, entry, tolerance, 1, 1)
+      shown = \anchored | data.node_get(data.member(entry, "line")) == "guide"
+    end
+    id = current.id()
+    if id == "" | current.source() == "" | current.target() == "" then return "expected route IDs and endpoints"
+    if ids.get(id) \== "" then return "duplicate route ID " || id
+    if \shown | data.node_get(data.member(entry, "line")) == "guide" then do
+      suppressed[suppressed[0] + 1] = jsonquote(id)
+      iterate
+    end
+    call current.prepare_tracks()
+    slot = all_routes[0] + 1
+    call ids.put(id, slot as .string)
+    all_routes[slot] = current
+    dashed[slot] = data.node_get(data.member(entry, "line")) == "dashed"
+    group = ""
+    if data.node_get(data.member(entry, "routing_kind")) == "trunk" then
+      group = data.node_get(data.member(entry, "routing_group"))
+    groups[slot] = group
+  end
+
+  selected = .int[]
+  profile_id = ""
+  thresholds = .float[]
+  if profile_file \== "" then do
+    if source_owner \== "" | target_owner \== "" then return "select either a reading profile or source and target owners"
+    error = scan_profile(profile_file, all_routes, ids, selected, profile_id, thresholds, frame, scale)
+    if error \== "" then return error
+  end
+  else if source_owner \== "" | target_owner \== "" then do
+    if source_owner == "" | target_owner == "" | source_owner == target_owner then return "expected distinct source and target owners"
+    call shortest_path all_routes, source_owner, target_owner, selected
+    if selected[0] = 0 then return "no directed route from " || source_owner || " to " || target_owner
+  end
+  if selected[0] = 0 then
+    do i = 1 to all_routes[0]
+      selected[i] = i
+    end
+
+  chosen = .data..StringTreeMap()
+  path_ids = .string[]
+  summaries = .string[]
+  unmeasured = .string[]
+  do i = 1 to selected[0]
+    current = all_routes[selected[i]]
+    id = current.id()
+    call chosen.put(id, "yes")
+    path_ids[i] = jsonquote(id)
+    detail = '{"id":' || path_ids[i] || ',"source":' || jsonquote(current.source()) || ',"target":' || jsonquote(current.target())
+    if current.size() = 0 then do
+      summaries[i] = detail || ',"status":"unmeasured"}'
+      unmeasured[unmeasured[0] + 1] = path_ids[i]
+      iterate
+    end
+    length_pt = current.length()
+    distance = distance_pt(current.x(1), current.y(1), current.x(current.size()), current.y(current.size()))
+    status = "exact-straight"
+    if \current.linear() then status = "cubic-chords"
+    summaries[i] = detail || ',"status":' || jsonquote(status) || ',"rendered_length_pt":' || length_pt || ,
+      ',"arc_length_bounds_pt":[' || length_pt || ',' || (length_pt + current.arc_excess()) || ']' || ,
+      ',"rendered_length_px":' || (length_pt * scale) || ',"endpoint_distance_pt":' || distance || ,
+      ',"detour_pt":' || floatmax(0.0, length_pt - distance) || ',"start_px":' || fitted_point(current.x(1), current.y(1), frame, scale) || ,
+      ',"end_px":' || fitted_point(current.x(current.size()), current.y(current.size()), frame, scale) || '}'
+  end
+
+  crossings = .string[]
+  shared = .string[]
+  near_runs = .string[]
+  curve_gaps = .string[]
+  unknown = .string[]
+  totals = scan_contacts(all_routes, chosen, dashed, groups, frame, scale, near_pt, crossings, shared, near_runs, curve_gaps, unknown)
+  complete = totals[1] = 0 & unknown[0] = 0 & unmeasured[0] = 0
+  checks = .string[]
+  if profile_id \== "" then do
+    checks[1] = maximum_check("path-crossings", crossings[0] as .float, thresholds[1], complete)
+    checks[2] = maximum_check("path-shared-stroke", totals[2], thresholds[2], complete & totals[3] = 0.0)
+    checks[3] = '{"metric":"glyph-ink","status":"unmeasured"}'
+    checks[4] = '{"metric":"arrow-ink","status":"unmeasured"}'
+    checks[5] = '{"metric":"rendered-text-contrast","status":"unmeasured"}'
+    checks[6] = '{"metric":"rendered-graphic-contrast","status":"unmeasured"}'
+  end
+  return '{"width_px":' || width || ',"scale_px_per_pt":' || scale || ',"units":"pt","profile":' || text_or_null(profile_id) || ,
+    ',"selected_routes":' || jsonarray(path_ids) || ',"route_count":' || graph[0] || ',"span_count":' || span_nodes[0] || ,
+    ',"routes":' || jsonarray(summaries) || ',"unmeasured_routes":' || jsonarray(unmeasured) || ,
+    ',"unmeasured_contact_pairs":' || jsonarray(unknown) || ',"contact_budget_exhausted":' || boolean_json(totals[1] > 0.0) || ,
+    ',"excluded_spans":' || jsonarray(suppressed) || ',"contact_coverage_complete":' || boolean_json(complete) || ,
+    ',"contact_basis":"strict interiors of straight segments; cubic deviation bounds establish separation; unresolved contacts are listed"' || ,
+    ',"near_pt":' || near_pt || ',"crossings":' || jsonarray(crossings) || ',"shared_runs":' || jsonarray(shared) || ,
+    ',"near_runs":' || jsonarray(near_runs) || ',"curve_gaps":' || jsonarray(curve_gaps) || ',"checks":' || jsonarray(checks) || '}'
+
+scan_profile: procedure = .string
+  arg file = .string, routes = .route[], index = .data..StringTreeMap, expose selected = .int[], ,
+    expose id = .string, expose thresholds = .float[], frame = .float[], expose scale = .float
+  profile = .rxjson..jsondocument
+  do
+    profile = .rxjson..jsondocument((readbinary(file)) as .string)
+  on signal notready
+    return "could not read profile " || file
+  end
+  if \profile.valid() then return "expected reading profile JSON in " || file
+  root = profile.root()
+  version = .int
+  if profile.node_int(profile.member(root, "version"), version) \= 0 | version \= 1 then return "expected a version 1 reading profile"
+  if profile.node_string(profile.member(root, "id"), id) \= 0 | strip(id) == "" then return "reading profile needs an ID"
+  limits = profile.member(root, "thresholds")
+  count = .int
+  length = .float
+  if profile.node_int(profile.member(limits, "max_crossings"), count) \= 0 | count < 0 | count > 100000 then
+    return "expected profile max_crossings from 0 to 100000"
+  if profile.node_float(profile.member(limits, "max_shared_stroke_px"), length) \= 0 | length < 0.0 | length > 100000.0 then
+    return "expected profile max_shared_stroke_px from 0 to 100000"
+  thresholds[1] = count as .float
+  thresholds[2] = length
+  height = .int
+  viewport = profile.member(root, "viewport")
+  if viewport > 0 then do
+    if profile.node_int(profile.member(viewport, "height_px"), height) \= 0 | height < 1 | height > 4096 then
+      return "expected profile viewport height_px from 1 to 4096"
+    scale = floatmin(scale, (height as .float) / (frame[4] - frame[2]))
+  end
+  path = profile.member(root, "path")
+  if profile.node_type(path) \== "array" then return "reading profile needs a path array"
+  items = .int[]
+  call profile.children(path, items)
+  used = .data..StringTreeMap()
+  key = .string
+  previous = .route
+  current = .route
+  sequence = profile.node_get(profile.member(root, "notation")) == "sequence"
+  do i = 1 to items[0]
+    if profile.node_string(items[i], key) \= 0 | key == "" then return "expected nonempty route IDs in the reading path"
+    slot = index.get(key)
+    if slot == "" then return "unknown reading route " || key
+    if used.get(key) \== "" then return "duplicate reading route " || key
+    current = routes[slot as .int]
+    if i > 1 then do
+      if sequence then do
+        if (slot as .int) <= selected[i - 1] then return "sequence reading routes must follow message order"
+      end
+      else if previous.target() \== current.source() then return "reading routes must follow a contiguous directed walk"
+    end
+    selected[i] = slot as .int
+    call used.put(key, "yes")
+    previous = current
+  end
+  return ""
+
+/* Breadth-first traversal in the drawing's stable route order. */
+shortest_path: procedure
+  arg routes = .route[], start = .string, finish = .string, expose path = .int[]
+  outgoing = .data..StringTreeMap()
+  predecessor = .data..StringTreeMap()
+  next_route = .int[]
+  pending = .string[]
+  current = .route
+  i = .int
+  head = .string
+  owner = .string
+  do i = routes[0] to 1 by -1
+    current = routes[i]
+    owner = current.source()
+    head = outgoing.get(owner)
+    next_route[i] = 0
+    if head \== "" then next_route[i] = head as .int
+    call outgoing.put(owner, i as .string)
+  end
+  pending[1] = start
+  call predecessor.put(start, "0")
+  index = 1
+  do while index <= pending[0] & predecessor.get(finish) == ""
+    head = outgoing.get(pending[index])
+    index = index + 1
+    if head == "" then iterate
+    i = head as .int
+    do while i > 0
+      current = routes[i]
+      owner = current.target()
+      if predecessor.get(owner) == "" then do
+        call predecessor.put(owner, i as .string)
+        pending[pending[0] + 1] = owner
+        if owner == finish then leave
+      end
+      i = next_route[i]
+    end
+  end
+  if predecessor.get(finish) == "" then return
+  reverse = .int[]
+  owner = finish
+  do while owner \== start
+    i = predecessor.get(owner) as .int
+    reverse[reverse[0] + 1] = i
+    current = routes[i]
+    owner = current.source()
+  end
+  do i = reverse[0] to 1 by -1
+    path[path[0] + 1] = reverse[i]
+  end
+
+maximum_check: procedure = .string
+  arg metric = .string, observed = .float, limit = .float, complete = .int
+  status = "unmeasured"
+  if observed > limit then status = "fail"
+  else if complete then status = "pass"
+  return '{"metric":' || jsonquote(metric) || ',"status":' || jsonquote(status) || ',"value":' || observed || ',"limit":' || limit || '}'
+
+distance_pt: procedure = .float
+  arg ax = .float, ay = .float, bx = .float, b_y = .float
+  dx = bx - ax
+  dy = b_y - ay
+  return (dx * dx + dy * dy) ** 0.5
+
+scan_contacts: procedure = .float[]
+  arg routes = .route[], chosen = .data..StringTreeMap, dashed = .int[], groups = .string[], frame = .float[], ,
+    scale = .float, near_pt = .float, expose crossings = .string[], expose shared = .string[], ,
+    expose near_runs = .string[], expose curve_gaps = .string[], expose unknown = .string[]
+  first = .route
+  second = .route
+  totals = .float[]
+  totals[1] = 0.0
+  totals[2] = 0.0
+  totals[3] = 0.0
+  budget = 100000
+  do i = 1 to routes[0]
+    first = routes[i]
+    selected = chosen.get(first.id()) \== ""
+    do j = i + 1 to routes[0]
+      budget = budget - 1
+      if budget < 0 | crossings[0] + shared[0] + near_runs[0] + curve_gaps[0] + unknown[0] >= 2048 then do
+        totals[1] = 1.0
+        return totals
+      end
+      second = routes[j]
+      if \selected & chosen.get(second.id()) == "" then iterate
+      budget = budget - intmax(0, first.size() - 1) * intmax(0, second.size() - 1)
+      if budget < 0 then do
+        totals[1] = 1.0
+        return totals
+      end
+      detail = '"routes":[' || jsonquote(first.id()) || ',' || jsonquote(second.id()) || ']'
+      if first.size() = 0 | second.size() = 0 then do
+        unknown[unknown[0] + 1] = '{' || detail || ',"reason":"missing path geometry"}'
+        iterate
+      end
+      curve_low = near_pt + 1.0
+      curve_high = near_pt + 1.0
+      curve_checked = 0
+      unresolved = 0
+      longest_shared = 0.0
+      shared_count = 0
+      same_trunk = groups[i] \== "" & groups[i] == groups[j] & first.source() == second.source()
+      observed = .data..StringTreeMap()
+      do a = 2 to first.size()
+        ax = first.x(a - 1)
+        ay = first.y(a - 1)
+        bx = first.x(a)
+        b_y = first.y(a)
+        deviation = first.deviation(a)
+        if ax = bx & ay = b_y & deviation = 0.0 then iterate
+        do b = 2 to second.size()
+          cx = second.x(b - 1)
+          cy = second.y(b - 1)
+          dx = second.x(b)
+          dy = second.y(b)
+          bound = deviation + second.deviation(b)
+          if bound > 0.0 then do
+            interval = curve_gap(ax, ay, bx, b_y, cx, cy, dx, dy, bound, near_pt)
+            if interval[0] > 0 then do
+              if \curve_checked then curve_high = interval[2]
+              else curve_high = floatmin(curve_high, interval[2])
+              curve_low = floatmin(curve_low, interval[1])
+              curve_checked = 1
+            end
+            iterate
+          end
+          if cx = dx & cy = dy then iterate
+          touch = line_contact(ax, ay, bx, b_y, cx, cy, dx, dy)
+          if touch[0] = 0 then iterate
+          if touch[1] = 1.0 then do
+            point = fitted_point(touch[2], touch[3], frame, scale)
+            if observed.get(point) \== "" then iterate
+            call observed.put(point, "yes")
+            crossings[crossings[0] + 1] = '{' || detail || ',"point_px":' || point || '}'
+          end
+          else if touch[1] = 2.0 then do
+            length_px = touch[6] * scale
+            shared[shared[0] + 1] = '{' || detail || ',"start_px":' || fitted_point(touch[2], touch[3], frame, scale) || ,
+              ',"end_px":' || fitted_point(touch[4], touch[5], frame, scale) || ',"length_px":' || length_px || ,
+              ',"dashed":' || boolean_json(dashed[i] | dashed[j]) || ',"declared_trunk":' || boolean_json(same_trunk) || '}'
+            if \same_trunk then do
+              if dashed[i] | dashed[j] then totals[3] = 1.0
+              else do
+                longest_shared = floatmax(longest_shared, length_px)
+                shared_count = shared_count + 1
+              end
+            end
+          end
+          else if (touch[2] = 0.0 & a > 2) | (touch[2] = 1.0 & a < first.size()) | ,
+            (touch[3] = 0.0 & b > 2) | (touch[3] = 1.0 & b < second.size()) then unresolved = 1
+          if crossings[0] + shared[0] + near_runs[0] + curve_gaps[0] + unknown[0] >= 2048 then do
+            totals[1] = 1.0
+            totals[2] = totals[2] + longest_shared
+            return totals
+          end
+        end
+      end
+      totals[2] = totals[2] + longest_shared
+      if shared_count > 1 then totals[3] = 1.0
+      if curve_checked & curve_low = 0.0 then reason = "possible contact within the cubic deviation bound"
+      else if unresolved then reason = "contact at an internal line join"
+      else reason = ""
+      if reason \== "" then unknown[unknown[0] + 1] = '{' || detail || ',"reason":' || jsonquote(reason) || '}'
+      if curve_checked & curve_low <= near_pt then do
+        status = "near-miss"
+        if curve_low = 0.0 then status = "possible-contact"
+        else if curve_high > near_pt then status = "threshold-straddled"
+        curve_gaps[curve_gaps[0] + 1] = '{' || detail || ',"distance_bounds_pt":[' || curve_low || ',' || curve_high || ']' || ,
+          ',"distance_bounds_px":[' || (curve_low * scale) || ',' || (curve_high * scale) || '],"status":' || jsonquote(status) || '}'
+      end
+      run = first.near_track(second, near_pt)
+      if run[0] > 0 then
+        near_runs[near_runs[0] + 1] = '{' || detail || ',"centreline_gap_pt":' || run[1] || ',"parallel_pt":' || run[2] || '}'
+    end
+  end
+  return totals
+
+/* Each cubic piece and its chord are within the saved coordinate error
+ * at equal parameters. Triangle inequality bounds the minimum distance
+ * between the actual pieces by the chord distance plus or minus both
+ * errors in Euclidean units. Bounding boxes reject obviously far pieces
+ * before the segment projection. */
+curve_gap: procedure = .float[]
+  arg ax = .float, ay = .float, bx = .float, b_y = .float, cx = .float, cy = .float, dx = .float, dy = .float, ,
+    deviation = .float, near_pt = .float
+  result = .float[]
+  world = floatmax(floatmax(floatabs(ax), floatabs(ay)), floatmax(floatabs(bx), floatabs(b_y)))
+  world = floatmax(world, floatmax(floatmax(floatabs(cx), floatabs(cy)), floatmax(floatabs(dx), floatabs(dy))))
+  margin = deviation * 1.414213562373096 + floatmax(1.0e-9, world * 1.0e-14)
+  limit = near_pt + margin
+  if floatmax(ax, bx) + limit < floatmin(cx, dx) | floatmax(cx, dx) + limit < floatmin(ax, bx) | ,
+    floatmax(ay, b_y) + limit < floatmin(cy, dy) | floatmax(cy, dy) + limit < floatmin(ay, b_y) then return result
+  touch = line_contact(ax, ay, bx, b_y, cx, cy, dx, dy)
+  distance = 0.0
+  if touch[0] = 0 then do
+    first = floatmin(segment_distance_squared(ax, ay, cx, cy, dx, dy), segment_distance_squared(bx, b_y, cx, cy, dx, dy))
+    second = floatmin(segment_distance_squared(cx, cy, ax, ay, bx, b_y), segment_distance_squared(dx, dy, ax, ay, bx, b_y))
+    distance = floatmin(first, second) ** 0.5
+  end
+  if distance > limit then return result
+  result[1] = floatmax(0.0, distance - margin)
+  result[2] = distance + margin
+  return result
+
+segment_distance_squared: procedure = .float
+  arg px = .float, py = .float, ax = .float, ay = .float, bx = .float, b_y = .float
+  dx = bx - ax
+  dy = b_y - ay
+  norm = dx * dx + dy * dy
+  offset_x = px - ax
+  offset_y = py - ay
+  if norm > 0.0 then do
+    fraction = floatmax(0.0, floatmin(1.0, (offset_x * dx + offset_y * dy) / norm))
+    offset_x = offset_x - fraction * dx
+    offset_y = offset_y - fraction * dy
+  end
+  return offset_x * offset_x + offset_y * offset_y
+
+/* Return a transverse intersection, a positive collinear overlap, or the
+ * segment fractions for endpoint contact. Callers decide whether a joint
+ * belongs to the interior of the whole path. */
+line_contact: procedure = .float[]
+  arg ax = .float, ay = .float, bx = .float, b_y = .float, cx = .float, cy = .float, dx = .float, dy = .float
+  result = .float[]
+  if floatmax(ax, bx) < floatmin(cx, dx) | floatmax(cx, dx) < floatmin(ax, bx) | ,
+    floatmax(ay, b_y) < floatmin(cy, dy) | floatmax(cy, dy) < floatmin(ay, b_y) then return result
+  rx = bx - ax
+  ry = b_y - ay
+  sx = dx - cx
+  sy = dy - cy
+  qx = cx - ax
+  qy = cy - ay
+  cross = rx * sy - ry * sx
+  epsilon = 1.0e-9
+  if cross \= 0.0 then do
+    t = (qx * sy - qy * sx) / cross
+    u = (qx * ry - qy * rx) / cross
+    if t < -epsilon | t > 1.0 + epsilon | u < -epsilon | u > 1.0 + epsilon then return result
+    if t <= epsilon | t >= 1.0 - epsilon | u <= epsilon | u >= 1.0 - epsilon then do
+      if t <= epsilon then t = 0.0
+      if t >= 1.0 - epsilon then t = 1.0
+      if u <= epsilon then u = 0.0
+      if u >= 1.0 - epsilon then u = 1.0
+      result[1] = 3.0
+      result[2] = t
+      result[3] = u
+      return result
+    end
+    result[1] = 1.0
+    result[2] = ax + t * rx
+    result[3] = ay + t * ry
+    return result
+  end
+  if qx * ry \= qy * rx then return result
+  norm = rx * rx + ry * ry
+  if norm = 0.0 then return result
+  begin = (qx * rx + qy * ry) / norm
+  finish = ((dx - ax) * rx + (dy - ay) * ry) / norm
+  low = floatmax(0.0, floatmin(begin, finish))
+  high = floatmin(1.0, floatmax(begin, finish))
+  if high - low <= epsilon then return result
+  result[1] = 2.0
+  result[2] = ax + low * rx
+  result[3] = ay + low * ry
+  result[4] = ax + high * rx
+  result[5] = ay + high * ry
+  result[6] = (high - low) * norm ** 0.5
+  return result
+
+/* Native marks have point geometry, nominal renderer typography, and
+ * resolved opaque paint. Comparisons are advisory and use one fitted width. */
+visual_review: procedure = .string
+  arg data = .rxjson..jsondocument, root = .int, edges = .int[], routes = .route[], frame = .float[], ,
+    scale = .float, compact = .int, expose findings = .string[], expose complete = .int
+  nodes = .int[]
+  call data.children(data.member(root, "nodes"), nodes)
+  frames = .int[]
+  call data.children(data.member(root, "containers"), frames)
+  boxes = .visual_box[]
+  invalid_boxes = .string[]
+  ignored = .string[]
+  alignments = .string[]
+  spacing = .string[]
+  sizes = .string[]
+  typography = .string[]
+  colours = .string[]
+  unknown_styles = .string[]
+  unknown_tracks = .string[]
+  unknown_marks = .string[]
+  crowded = .string[]
+  theme = data.member(root, "theme")
+  canvas = data.node_get(data.member(theme, "canvas"))
+  themed = canvas \== ""
+  if \themed then canvas = "#FFFFFF"
+  text = data.node_get(data.member(theme, "text"))
+  if theme < 1 then text = "#0F172A"
+  family = data.node_get(data.member(root, "typeface"))
+  pair = data.member(root, "comparison") > 0
+  item = .visual_box
+  i = .int
+  do i = 1 to nodes[0] + frames[0]
+    is_frame = i > nodes[0]
+    if is_frame then mark = frames[i - nodes[0]]
+    else mark = nodes[i]
+    item = .visual_box(data, mark, is_frame, pair)
+    boxes[i] = item
+    if \item.valid() then invalid_boxes[invalid_boxes[0] + 1] = jsonquote(item.id())
+    else if \item.eligible() then ignored[ignored[0] + 1] = jsonquote(item.id())
+    call mark_style data, mark, item.id(), is_frame, theme, themed, canvas, text, family, scale, compact, ,
+      typography, colours, unknown_styles, findings
+    call visual_omissions data, mark, "marks", item.id(), unknown_marks
+  end
+  call visual_omissions data, root, "spans", "", unknown_marks
+  call visual_omissions data, root, "anchored_boxes", "", unknown_marks
+  caption_size = 12.0
+  slot = data.member(root, "edge_label_size")
+  if slot > 0 then
+    if data.node_float(slot, caption_size) \= 0 | caption_size <= 0.0 then caption_size = 0.0
+  face = family
+  if face == "" then do
+    face = "sans-serif"
+    if themed then face = "system-ui,sans-serif"
+  end
+  do i = 1 to edges[0]
+    edge = edges[i]
+    if data.node_get(data.member(edge, "label")) == "" then iterate
+    item_id = data.node_get(data.member(edge, "id"))
+    detail = ',"id":' || jsonquote(item_id) || ',"role":"connector-caption"'
+    if caption_size > 0.0 then call font_sample detail, face, caption_size, 400, scale, compact, typography, findings
+    else unknown_marks[unknown_marks[0] + 1] = '{' || substr(detail, 2) || '}'
+    call paint_sample detail, canvas, "none", canvas, text, 1, compact, colours, unknown_styles, findings
+  end
+  call box_review boxes, frame, scale, compact, alignments, spacing, sizes, findings
+  call track_review data, root, edges, routes, frame, scale, compact, crowded, unknown_tracks, findings
+
+  supported = invalid_boxes[0] = 0 & unknown_styles[0] = 0 & unknown_tracks[0] = 0 & unknown_marks[0] = 0
+  complete = complete & supported
+  result = '{"coverage_complete":' || boolean_json(supported) || ',"unmeasured_boxes":' || jsonarray(invalid_boxes) || ,
+    ',"unmeasured_paint":' || jsonarray(unknown_styles) || ',"unmeasured_connector_tracks":' || jsonarray(unknown_tracks) || ,
+    ',"unmeasured_marks":' || jsonarray(unknown_marks) || ',"glyph_ink_status":"unmeasured"'
+  if \compact then result = result || ',"basis":"native rendered geometry and nominal renderer styles"' || ,
+    ',"excluded_layout_marks":' || jsonarray(ignored) || ,
+    ',"alignment":' || jsonarray(alignments) || ',"spacing":' || jsonarray(spacing) || ',"box_sizes":' || jsonarray(sizes) || ,
+    ',"typography":' || jsonarray(typography) || ',"paint":' || jsonarray(colours) || ',"connector_crowding":' || jsonarray(crowded)
+  return result || '}'
+
+visual_omissions: procedure
+  arg data = .rxjson..jsondocument, owner = .int, role = .string, owner_id = .string, expose omissions = .string[]
+  records = .int[]
+  slot = data.member(owner, role)
+  if slot < 1 then return
+  call data.children(slot, records)
+  do i = 1 to records[0]
+    id = data.node_get(data.member(records[i], "id"))
+    omissions[omissions[0] + 1] = '{"id":' || jsonquote(id) || ',"role":' || jsonquote(role) || ,
+      ',"owner":' || text_or_null(owner_id) || '}'
+  end
+
+visual_box: class
+  _id = .string
+  _parent = .string
+  _panel = .string
+  _shape = .string
+  _rect = .float[]
+  _valid = .int
+  _eligible = .int
+  _pins = .int
+
+  *: factory
+    arg data = .rxjson..jsondocument, node = .int, is_frame = .int, pair = .int
+    _valid = 0
+    _eligible = 0
+    if data.node_string(data.member(node, "id"), _id) \= 0 | _id == "" then return
+    slot = data.member(node, "parent")
+    if slot > 0 & data.node_type(slot) \== "null" then
+      if data.node_string(slot, _parent) \= 0 then return
+    if pair then _panel = left(_id, 6)
+    call data.node_int(data.member(node, "pin_axes"), _pins)
+    if data.node_get(data.member(node, "pinned")) == "true" then _pins = 3
+    _shape = data.node_get(data.member(node, "shape"))
+    if _shape == "" then _shape = "rectangle"
+    value = .float
+    do i = 1 to 4
+      if data.node_float(data.member(node, word("x y width height", i)), value) \= 0 then return
+      if floatabs(value) > 1000000000.0 then return
+      if i > 2 then do
+        if value <= 0.0 then return
+        value = _rect[i - 2] + value
+      end
+      _rect[i] = value
+    end
+    _valid = 1
+    _eligible = \(is_frame | _shape == "initial" | _shape == "final" | _shape == "decision" | ,
+      _shape == "merge" | _shape == "fork" | _shape == "join" | _shape == "archimate-view" | ,
+      left(_shape, 7) == "timing-" | left(_shape, 6) == "gantt-" | left(_shape, 9) == "strategy-")
+
+  id: method = .string
+    return _id
+  shape: method = .string
+    return _shape
+  valid: method = .int
+    return _valid
+  eligible: method = .int
+    return _eligible
+  parent: method = .string
+    return _parent
+  panel: method = .string
+    return _panel
+  sibling: method = .int
+    arg other = .visual_box
+    return _parent == other.parent() & _panel == other.panel()
+  rect: method = .float[]
+    return _rect
+  lo: method = .float
+    arg axis = .int
+    return _rect[axis]
+  hi: method = .float
+    arg axis = .int
+    return _rect[axis + 2]
+  extent: method = .float
+    arg axis = .int
+    return _rect[axis + 2] - _rect[axis]
+  pinned: method = .int
+    arg axis = .int
+    if axis = 1 then return _pins = 1 | _pins = 3
+    return _pins >= 2
+  anchor: method = .float
+    arg axis = .int, kind = .int
+    if kind = 1 then return (_rect[axis] + _rect[axis+2]) / 2.0
+    return _rect[axis + (kind - 2) * 2]
+
+/* Neighbour search uses a real common strip and refuses to jump over
+ * intervening marks. A third box supplies a reference for a stagger. */
+box_review: procedure
+  arg boxes = .visual_box[], frame = .float[], scale = .float, compact = .int, ,
+    expose alignment = .string[], expose spacing = .string[], expose sizes = .string[], expose findings = .string[]
+  first = .visual_box
+  second = .visual_box
+  third = .visual_box
+  blocker = .visual_box
+  neighbour = .int[]
+  i = .int
+  j = .int
+  strip = .float
+  do axis = 1 to 2
+    walk = 3 - axis
+    do i = 1 to boxes[0]
+      first = boxes[i]
+      next_box = 0
+      nearest = 2.0e9
+      if first.eligible() then do j = 1 to boxes[0]
+        second = boxes[j]
+        if i = j | \second.valid() | \first.sibling(second) then iterate
+        if second.lo(walk) < first.hi(walk) then iterate
+        strip = floatmin(first.hi(axis), second.hi(axis)) - floatmax(first.lo(axis), second.lo(axis))
+        if strip <= 0.0 then iterate
+        gap = second.lo(walk) - first.hi(walk)
+        if gap < nearest then do
+          nearest = gap
+          next_box = j
+        end
+      end
+      /* A close frame or a mark intersecting only a sliver of the strip can
+       * interrupt a run but cannot serve as an alignment witness. */
+      neighbour[i] = 0
+      if next_box = 0 then iterate
+      second = boxes[next_box]
+      if \second.eligible() then iterate
+      low = floatmax(first.lo(axis), second.lo(axis))
+      high = floatmin(first.hi(axis), second.hi(axis))
+      if (high - low) * 2.0 < floatmin(first.extent(axis), second.extent(axis)) then iterate
+      neighbour[i] = next_box
+      do j = 1 to boxes[0]
+        if j = i | j = next_box then iterate
+        blocker = boxes[j]
+        if \blocker.valid() | \first.sibling(blocker) then iterate
+        if blocker.lo(walk) >= second.lo(walk) | blocker.hi(walk) <= first.hi(walk) then iterate
+        if blocker.lo(axis) >= high | blocker.hi(axis) <= low then iterate
+        neighbour[i] = 0
+        leave
+      end
+    end
+    do i = 1 to boxes[0]
+      j = neighbour[i]
+      if j = 0 then iterate
+      first = boxes[i]
+      second = boxes[j]
+      ids = '[' || jsonquote(first.id()) || ',' || jsonquote(second.id())
+      axis_name = substr("xy", axis, 1)
+      do anchor = 1 to 3
+        base_coordinate = first.anchor(axis, anchor)
+        difference = floatabs(second.anchor(axis, anchor) - base_coordinate)
+        if difference <= 0.002 & \compact then
+          alignment[alignment[0] + 1] = '{"axis":' || jsonquote(axis_name) || ,
+            ',"anchor":' || jsonquote(guide_anchor(axis, anchor)) || ',"nodes":' || ids || '],"coordinate_pt":' || base_coordinate || '}'
+      end
+      k = neighbour[j]
+      if k = 0 then iterate
+      third = boxes[k]
+      strip = floatmin(first.hi(axis), floatmin(second.hi(axis), third.hi(axis))) - ,
+        floatmax(first.lo(axis), floatmax(second.lo(axis), third.lo(axis)))
+      minimum = floatmin(first.extent(axis), floatmin(second.extent(axis), third.extent(axis)))
+      if strip * 2.0 < minimum then iterate
+      ids = ids || ',' || jsonquote(third.id()) || ']'
+      call compare_triple first, second, third, ids, axis, frame, scale, minimum, compact, spacing, findings
+    end
+  end
+  call size_review boxes, scale, compact, sizes, findings
+
+guide_anchor: procedure = .string
+  arg axis = .int, anchor = .int
+  return word("centre left right middle top bottom", 3 * (axis - 1) + anchor)
+
+compare_triple: procedure
+  arg first = .visual_box, second = .visual_box, third = .visual_box, ids = .string, axis = .int, frame = .float[], ,
+    scale = .float, minimum = .float, compact = .int, expose spacing = .string[], expose findings = .string[]
+  stable = 0
+  offset = .float
+  moved = .visual_box
+  best = floatmin(24.0, minimum * 0.15)
+  selected = ""
+  do anchor = 1 to 3
+    a = first.anchor(axis, anchor)
+    b = second.anchor(axis, anchor)
+    c = third.anchor(axis, anchor)
+    spread = floatmax(a, floatmax(b,c)) - floatmin(a, floatmin(b,c))
+    if spread <= 0.002 then do
+      stable = 1
+      leave
+    end
+    if spread > best | spread * scale < 1.0 then iterate
+    if floatabs(a - b) <= 0.002 then do
+      moved = third
+      offset = (a + b) / 2.0 - c
+    end
+    else if floatabs(b - c) <= 0.002 then do
+      moved = first
+      offset = (b + c) / 2.0 - a
+    end
+    else if floatabs(a - c) <= 0.002 then do
+      moved = second
+      offset = (a + c) / 2.0 - b
+    end
+    else iterate
+    if selected \== "" & spread >= best then iterate
+    best = spread
+    name = guide_anchor(axis, anchor)
+    pinned = moved.pinned(axis)
+    suggestion = "Two neighbours share this guide. Compare nudging the third, then redraw and check routing and constraints."
+    if pinned then suggestion = "This box is pinned on the measured axis. Check whether the stagger is intentional."
+    selected = '{"kind":"box-guide-drift","node":' || jsonquote(moved.id()) || ',"nodes":' || ids || ,
+      ',"anchor":' || jsonquote(name) || ',"axis":' || jsonquote(substr("xy", axis, 1)) || ,
+      ',"offset_pt":' || offset || ',"offset_px":' || (offset * scale) || ,
+      ',"pinned_axis":' || boolean_json(pinned) || advice(compact, suggestion)
+  end
+  if \stable & selected == "" then return
+  if \stable then findings[findings[0] + 1] = selected
+  walk = 3 - axis
+  gap1 = second.lo(walk) - first.hi(walk)
+  gap2 = third.lo(walk) - second.hi(walk)
+  variation = floatabs(gap1 - gap2)
+  detail = ',"nodes":' || ids || ',"direction":' || jsonquote(word("column row", axis)) || ,
+    ',"gaps_pt":[' || gap1 || ',' || gap2 || '],"gaps_px":[' || (gap1 * scale) || ',' || (gap2 * scale) || ']' || ,
+    ',"spread_px":' || (variation * scale)
+  if \compact then spacing[spacing[0] + 1] = '{"bounds_px":[' || fitted_box(first.rect(), frame, scale) || ',' || ,
+    fitted_box(second.rect(), frame, scale) || ',' || fitted_box(third.rect(), frame, scale) || ']' || detail || '}'
+  if variation > floatmax(2.0, 0.1 * (gap1 + gap2)) & variation * scale >= 1.0 then
+    findings[findings[0] + 1] = '{"kind":"uneven-box-spacing"' || detail || ,
+      advice(compact, "Compare evening the two edge gaps, respecting positions that encode meaning.")
+
+size_review: procedure
+  arg boxes = .visual_box[], scale = .float, compact = .int, expose sizes = .string[], expose findings = .string[]
+  grouped = .int[]
+  first = .visual_box
+  peer = .visual_box
+  j = .int
+  do i = 1 to boxes[0]
+    first = boxes[i]
+    if \first.eligible() then iterate
+    if i <= grouped[0] then
+      if grouped[i] = 1 then iterate
+    members = .int[]
+    ids = .string[]
+    do j = i to boxes[0]
+      peer = boxes[j]
+      if \peer.eligible() | \first.sibling(peer) | first.shape() \== peer.shape() then iterate
+      members[members[0] + 1] = j
+      ids[ids[0] + 1] = jsonquote(peer.id())
+      grouped[j] = 1
+    end
+    if members[0] < 2 then iterate
+    do axis = 1 to 2
+      values = .float[]
+      samples = .string[]
+      dimension = word("width height", axis)
+      do j = 1 to members[0]
+        peer = boxes[members[j]]
+        value = peer.extent(axis)
+        call insert_size values, value
+        samples[j] = value as .string
+      end
+      middle = median_size(values)
+      detail = ',"dimension":' || jsonquote(dimension) || ',"shape":' || jsonquote(first.shape()) || ,
+        ',"nodes":' || jsonarray(ids) || ',"values_pt":' || jsonarray(samples) || ',"median_pt":' || middle
+      if \compact then sizes[sizes[0] + 1] = '{"min_pt":' || values[1] || ',"max_pt":' || values[values[0]] || detail || '}'
+      if members[0] < 3 then iterate
+      deviations = .float[]
+      do j = 1 to values[0]
+        call insert_size deviations, floatabs(values[j] - middle)
+      end
+      limit = floatmax(2.0, floatmax(0.15 * middle, 2.5 * median_size(deviations)))
+      do j = 1 to members[0]
+        peer = boxes[members[j]]
+        offset = peer.extent(axis) - middle
+        if floatabs(offset) <= limit | floatabs(offset) * scale < 1.0 then iterate
+        findings[findings[0] + 1] = '{"kind":"box-size-outlier","node":' || jsonquote(peer.id()) || ,
+          ',"offset_px":' || (offset * scale) || ',"threshold_pt":' || limit || detail || ,
+          advice(compact, "Check whether this same-shape sibling needs the extra room for its content or role.")
+      end
+    end
+  end
+
+insert_size: procedure
+  arg expose values = .float[], value = .float
+  i = values[0] + 1
+  do while i > 1
+    previous = values[i - 1]
+    if previous <= value then leave
+    values[i] = previous
+    i = i - 1
+  end
+  values[i] = value
+
+median_size: procedure = .float
+  arg values = .float[]
+  lower = (values[0] + 1) / 2
+  upper = 1 + values[0] / 2
+  return (values[lower] + values[upper]) / 2.0
+
+/* Style values here follow the native renderer. Text bounds and font sizes
+ * are separate evidence from the actual glyph ink on a raster device. */
+mark_style: procedure
+  arg data = .rxjson..jsondocument, mark = .int, id = .string, is_frame = .int, theme = .int, themed = .int, ,
+    canvas = .string, text = .string, family = .string, scale = .float, compact = .int, ,
+    expose typography = .string[], expose colours = .string[], expose unknown = .string[], expose findings = .string[]
+  role = .string
+  fill = .string
+  stroke = .string
+  if is_frame then do
+    role = "frame"
+    fill = data.node_get(data.member(theme, "frame_fill"))
+    stroke = data.node_get(data.member(theme, "frame_stroke"))
+    if theme < 1 then do
+      fill = "#F1F5F9"
+      stroke = "#64748B"
+    end
+  end
+  else do
+    role = "node"
+    drawing = data.member(mark, "drawing")
+    if drawing > 0 then do
+      fill = data.node_get(data.member(drawing, "fill"))
+      stroke = data.node_get(data.member(drawing, "stroke"))
+    end
+    else if themed then do
+      fill = canvas
+      stroke = data.node_get(data.member(theme, "frame_stroke"))
+    end
+    else do
+      fill = "#EFF6FF"
+      stroke = "#2563EB"
+    end
+  end
+  runs = .int[]
+  slot = data.member(mark, "texts")
+  if slot > 0 then call data.children(slot, runs)
+  has_text = runs[0] > 0 | data.node_get(data.member(mark, "label")) \== ""
+  detail = ',"id":' || jsonquote(id) || ',"role":' || jsonquote(role)
+  call paint_sample detail, fill, stroke, canvas, text, has_text, compact, colours, unknown, findings
+  if \has_text then return
+  face = family
+  size = 12.0
+  weight = 400
+  if themed then do
+    if is_frame then weight = 600
+    else do
+      size = 13.0
+      weight = 500
+    end
+  end
+  if runs[0] = 0 then do
+    if face == "" then do
+      face = "sans-serif"
+      if themed then face = "system-ui,sans-serif"
+    end
+    call font_sample detail, face, size, weight, scale, compact, typography, findings
+    return
+  end
+  if face == "" then face = "system-ui,sans-serif"
+  do i = 1 to runs[0]
+    run = runs[i]
+    if data.node_get(data.member(run, "text")) == "" then iterate
+    style = data.node_get(data.member(run, "style"))
+    size = 12.0
+    weight = 400
+    if style \== "normal" then do
+      size = 14.0
+      weight = 600
+    end
+    call font_sample detail || ',"run":' || jsonquote(data.node_get(data.member(run,"id"))) || ,
+      ',"text_style":' || jsonquote(style), face, size, weight, scale, compact, typography, findings
+  end
+
+font_sample: procedure
+  arg detail = .string, family = .string, size = .float, weight = .int, scale = .float, compact = .int, ,
+    expose typography = .string[], expose findings = .string[]
+  fitted = size * scale
+  metrics = detail || ',"font_family":' || jsonquote(family) || ',"font_size_pt":' || size || ,
+    ',"font_size_px":' || fitted || ',"font_weight":' || weight
+  if \compact then typography[typography[0] + 1] = '{' || substr(metrics, 2) || '}'
+  if fitted < 12.0 then
+    findings[findings[0] + 1] = '{"kind":"small-nominal-type"' || metrics || ',"minimum_px":12' || ,
+      advice(compact, "Read the actual export. Compare a narrower subject or a larger delivery width.")
+
+paint_sample: procedure
+  arg detail = .string, fill = .string, stroke = .string, canvas = .string, text = .string, has_text = .int, ,
+    compact = .int, expose colours = .string[], expose unknown = .string[], expose findings = .string[]
+  background = luminance(canvas)
+  surface = luminance(fill)
+  outline = luminance(stroke)
+  ink = luminance(text)
+  if fill == "none" then surface = background
+  text_ratio = "null"
+  outline_ratio = "null"
+  if background < 0.0 | surface < 0.0 | (stroke \== "none" & outline < 0.0) | (has_text & ink < 0.0) then
+    unknown[unknown[0] + 1] = '{' || substr(detail, 2) || '}'
+  if background >= 0.0 & outline >= 0.0 then outline_ratio = contrast(outline, background) as .string
+  if has_text & surface >= 0.0 & ink >= 0.0 then text_ratio = contrast(ink, surface) as .string
+  values = detail || ',"fill":' || text_or_null(fill) || ',"stroke":' || text_or_null(stroke) || ,
+    ',"text_colour":' || text_or_null(text) || ',"text_contrast":' || text_ratio || ',"outline_canvas_contrast":' || outline_ratio
+  if \compact then colours[colours[0] + 1] = '{' || substr(values, 2) || '}'
+  if text_ratio \== "null" then
+    if (text_ratio as .float) < 4.5 then
+      findings[findings[0] + 1] = '{"kind":"low-text-contrast"' || values || ',"minimum_ratio":4.5' || ,
+        advice(compact, "Try a higher-contrast text or background and read the export at this width.")
+
+track_review: procedure
+  arg data = .rxjson..jsondocument, root = .int, edges = .int[], routes = .route[], frame = .float[], ,
+    scale = .float, compact = .int, expose crowded = .string[], expose unknown = .string[], expose findings = .string[]
+  first = .route
+  second = .route
+  strokes = .float[]
+  groups = .string[]
+  pair = data.member(root, "comparison") > 0
+  i = .int
+  do i = 1 to routes[0]
+    first = routes[i]
+    edge = edges[i]
+    group = data.node_get(data.member(edge, "routing_group"))
+    if data.node_get(data.member(edge, "routing_kind")) \== "trunk" then group = ""
+    groups[i] = group
+    stroke = 1.5
+    if data.member(edge, "change") > 0 then stroke = 2.5
+    slot = data.member(edge, "stroke_width")
+    if slot > 0 then do
+      if data.node_float(slot, stroke) \= 0 | stroke <= 0.0 then stroke = 0.0
+    end
+    strokes[i] = stroke
+    if stroke = 0.0 | \first.track_complete() then unknown[unknown[0] + 1] = jsonquote(first.id())
+  end
+  do i = 1 to routes[0]
+    first = routes[i]
+    if first.size() = 0 | strokes[i] <= 0.0 then iterate
+    do j = i + 1 to routes[0]
+      second = routes[j]
+      if second.size() = 0 | strokes[j] <= 0.0 then iterate
+      if pair & left(first.id(), 6) \== left(second.id(), 6) then iterate
+      if groups[i] \== "" & groups[i] == groups[j] & first.source() == second.source() then iterate
+      detail = ',"relationship":' || jsonquote(first.id()) || ',"competing_relationship":' || jsonquote(second.id())
+      call port_review first, second, detail, frame, scale, compact, crowded, findings
+      ink = (strokes[i] + strokes[j]) / 2.0
+      track = first.near_track(second, ink + 8.0 / scale)
+      if track[0] = 0 then iterate
+      evidence = detail || ',"gap_px":' || ((track[1] - ink) * scale) || ',"parallel_px":' || (track[2] * scale) || ,
+        ',"segment_start_px":' || fitted_point(track[3], track[4], frame, scale) || ,
+        ',"segment_end_px":' || fitted_point(track[5], track[6], frame, scale)
+      if track[1] = 0.0 then kind = "shared-connector-track"
+      else kind = "close-connector-tracks"
+      if \compact then crowded[crowded[0] + 1] = '{"kind":' || jsonquote(kind) || evidence || '}'
+      findings[findings[0] + 1] = '{"kind":' || jsonquote(kind) || evidence || ,
+        advice(compact, "Trace both routes at this width. Separate the tracks or explain their intentional shared path.")
+    end
+  end
+
+port_review: procedure
+  arg first = .route, second = .route, detail = .string, frame = .float[], scale = .float, compact = .int, ,
+    expose crowded = .string[], expose findings = .string[]
+  a = .int
+  b = .int
+  owner = .string
+  role = .string
+  do terminal = 0 to 1
+    if terminal = 0 then do
+      owner = first.source()
+      if owner \== second.source() | first.target() == second.target() then iterate
+      a = 1
+      b = 1
+      role = "departure"
+    end
+    else do
+      owner = first.target()
+      if owner \== second.target() | first.source() == second.source() then iterate
+      a = first.size()
+      b = second.size()
+      role = "arrival"
+    end
+    dx = first.x(a) - second.x(b)
+    dy = first.y(a) - second.y(b)
+    distance = (dx * dx + dy * dy) ** 0.5 * scale
+    if distance >= 8.0 then iterate
+    evidence = detail || ',"node":' || jsonquote(owner) || ',"role":' || jsonquote(role) || ,
+      ',"distance_px":' || distance || ',"first_px":' || fitted_point(first.x(a), first.y(a), frame, scale) || ,
+      ',"second_px":' || fitted_point(second.x(b), second.y(b), frame, scale)
+    if \compact then crowded[crowded[0] + 1] = '{"kind":"crowded-connector-ports"' || evidence || '}'
+    findings[findings[0] + 1] = '{"kind":"crowded-connector-ports"' || evidence || ,
+      advice(compact, "Compare distinct attachment locations and trace each relationship at the intended width.")
+  end
+
 /* Use the rendered path, including its cubic controls. A route is measured
  * only after the whole path passes parsing and subdivision. */
 route: class
@@ -446,18 +1475,46 @@ route: class
   _ys = .float[]
   _deviations = .float[]
   _curves = .string[]
+  _tracks = .float[]
+  _track_complete = .int
+  _arc_excess = .float
   _size = .int
   _linear = .int
 
   *: factory
-    arg data = .rxjson..jsondocument, edge = .int, tolerance = .float
+    arg data = .rxjson..jsondocument, edge = .int, tolerance = .float, is_span = 0, measure_length = 0
     call data.node_string(data.member(edge, "id"), _id)
     call data.node_string(data.member(edge, "source"), _source)
     call data.node_string(data.member(edge, "target"), _target)
     commands = .int[]
     _size = 0
     _linear = 0
+    _arc_excess = 0.0
     path = data.member(edge, "path")
+    count = .int
+    i = .int
+    if is_span & path < 1 then do
+      if data.member(edge, "style") > 0 | data.member(edge, "axis") > 0 then return
+      path = data.member(edge, "points")
+      if data.node_type(path) \== "array" then return
+      count = data.children(path, commands)
+      if count < 2 | count > 4097 then return
+      x = .float
+      y = .float
+      do i = 1 to count
+        point = commands[i]
+        if data.element(point, 3) > 0 then return
+        if data.node_float(data.element(point, 1), x) \= 0 | data.node_float(data.element(point, 2), y) \= 0 then return
+        if floatabs(x) > 1000000000.0 | floatabs(y) > 1000000000.0 then return
+        _xs[i] = x
+        _ys[i] = y
+        _deviations[i] = 0.0
+        _curves[i] = ""
+      end
+      _size = count
+      _linear = 1
+      return
+    end
     if data.node_type(path) \== "array" then return
     count = data.children(path, commands)
     if count < 2 then return
@@ -488,7 +1545,7 @@ route: class
         ax = _xs[last]
         ay = _ys[last]
         if flatten_cubic(ax, ay, values[1], values[2], values[3], values[4], values[5], values[6], ,
-          tolerance, 14, signature, _xs, _ys, _deviations, _curves) = 0 then return
+          tolerance, 14, signature, _xs, _ys, _deviations, _curves, measure_length, _arc_excess) = 0 then return
       end
       else do
         index = _xs[0] + 1
@@ -521,6 +1578,118 @@ route: class
   curve: method = .string
     arg index = .int
     return _curves[index]
+
+  deviation: method = .float
+    arg index = .int
+    return _deviations[index]
+
+  length: method = .float
+    total = 0.0
+    do i = 2 to _size
+      total = total + distance_pt(_xs[i - 1], _ys[i - 1], _xs[i], _ys[i])
+    end
+    return total
+
+  arc_excess: method = .float
+    return _arc_excess
+
+  /* Coalesce consecutive orthogonal pieces. Nonorthogonal or curved
+   * portions are recorded as uncovered by this straight-track check. */
+  prepare_tracks: method
+    _track_complete = _size > 0
+    empty = .float[]
+    _tracks = empty
+    previous_axis = 0
+    previous_step = 0
+    axis = .int
+    first = .float
+    last = .float
+    across = .float
+    do i = 2 to _size
+      dx = _xs[i] - _xs[i - 1]
+      dy = _ys[i] - _ys[i - 1]
+      if dx = 0.0 & dy = 0.0 & _deviations[i] = 0.0 then iterate
+      if _deviations[i] > 0.0 | (dx \= 0.0 & dy \= 0.0) then do
+        previous_axis = 0
+        _track_complete = 0
+        iterate
+      end
+      if dy = 0.0 then do
+        axis = 1
+        first = _xs[i - 1]
+        last = _xs[i]
+        across = _ys[i]
+      end
+      else do
+        axis = 2
+        first = _ys[i - 1]
+        last = _ys[i]
+        across = _xs[i]
+      end
+      step = 1
+      if last < first then step = -1
+      if axis = previous_axis & step = previous_step then do
+        _tracks[_tracks[0]] = last
+        iterate
+      end
+      index = _tracks[0]
+      if index >= 1024 then do
+        _tracks = empty
+        _track_complete = 0
+        return
+      end
+      _tracks[index + 1] = axis as .float
+      _tracks[index + 2] = across
+      _tracks[index + 3] = first
+      _tracks[index + 4] = last
+      previous_axis = axis
+      previous_step = step
+    end
+
+  track_complete: method = .int
+    return _track_complete
+  tracks: method = .float[]
+    return _tracks
+
+  near_track: method = .float[]
+    arg peer = .route, max_distance = .float
+    other = peer.tracks()
+    best = .float[]
+    nearest = max_distance
+    do i = 1 to _tracks[0] by 4
+      axis = _tracks[i]
+      across = _tracks[i + 1]
+      low = floatmin(_tracks[i + 2], _tracks[i + 3])
+      high = floatmax(_tracks[i + 2], _tracks[i + 3])
+      if high - low < 36.0 then iterate
+      do j = 1 to other[0] by 4
+        if axis \= other[j] then iterate
+        distance = floatabs(across - other[j + 1])
+        if distance > nearest then iterate
+        start = floatmax(low, floatmin(other[j + 2], other[j + 3]))
+        finish = floatmin(high, floatmax(other[j + 2], other[j + 3]))
+        overlap = finish - start
+        if overlap < 36.0 then iterate
+        if best[0] > 0 then
+          if distance = nearest & overlap <= best[2] then iterate
+        nearest = distance
+        best[1] = distance
+        best[2] = overlap
+        if axis = 1.0 then do
+          best[3] = start
+          best[4] = across
+          best[5] = finish
+          best[6] = across
+        end
+        else do
+          best[3] = across
+          best[4] = start
+          best[5] = across
+          best[6] = finish
+        end
+      end
+    end
+    return best
 
   /* Find the closest sustained run projected onto a box side. Clip the
    * rendered chords to the face, joining consecutive pieces only while
@@ -659,7 +1828,8 @@ route: class
 flatten_cubic: procedure = .int
   arg ax = .float, ay = .float, bx = .float, b_y = .float, cx = .float, cy = .float, dx = .float, dy = .float, ,
     tolerance = .float, remaining = .int, signature = .string, ,
-    expose xs = .float[], expose ys = .float[], expose errors = .float[], expose curves = .string[]
+    expose xs = .float[], expose ys = .float[], expose errors = .float[], expose curves = .string[], ,
+    measure_length = .int, expose arc_excess = .float
   if xs[0] >= 4097 then return 0
   error_x = floatmax(floatabs(bx - ax - (dx - ax) / 3.0), floatabs(cx - dx + (dx - ax) / 3.0))
   error_y = floatmax(floatabs(b_y - ay - (dy - ay) / 3.0), floatabs(cy - dy + (dy - ay) / 3.0))
@@ -670,6 +1840,12 @@ flatten_cubic: procedure = .int
     ys[index] = dy
     errors[index] = deviation
     curves[index] = signature
+    /* Bézier length is between the chord and control-polygon lengths.
+     * Summing per piece tightens both bounds after subdivision. */
+    if measure_length then do
+      polygon = distance_pt(ax, ay, bx, b_y) + distance_pt(bx, b_y, cx, cy) + distance_pt(cx, cy, dx, dy)
+      arc_excess = arc_excess + floatmax(0.0, polygon - distance_pt(ax, ay, dx, dy))
+    end
     return 1
   end
   if remaining = 0 then return 0
@@ -686,9 +1862,9 @@ flatten_cubic: procedure = .int
   mid_x = (left_x + right_x) * 0.5
   mid_y = (left_y + right_y) * 0.5
   if flatten_cubic(ax, ay, ab_x, ab_y, left_x, left_y, mid_x, mid_y, tolerance, remaining - 1, signature, ,
-    xs, ys, errors, curves) = 0 then return 0
+    xs, ys, errors, curves, measure_length, arc_excess) = 0 then return 0
   return flatten_cubic(mid_x, mid_y, right_x, right_y, cd_x, cd_y, dx, dy, tolerance, remaining - 1, signature, ,
-    xs, ys, errors, curves)
+    xs, ys, errors, curves, measure_length, arc_excess)
 
 /* Test an open box clipped by a segment. A zero-length chord can only be
  * relevant for a cubic with nonzero deviation. */

@@ -291,16 +291,17 @@ The supplied profile asks for at least 4 px and 7 px respectively.
 From the configured package directory:
 
 ```sh
-cmake --build cmake-build-debug --target rexx_diagram_business_suite
+cmake --build cmake-build-debug --target rexx_diagram_tools
 tool=./cmake-build-debug/bin/crexx-diagram
+"$tool" gallery business-gallery --section business
 "$tool" draw examples/business/checkout-lanes.diagram checkout-lanes
 "$tool" draw examples/business/archimate-library.diagram application --view application-support
-"$tool" assess application/reading-profile.json application/diagram.svg application/diagram.json --width 640
+"$tool" assess application --width 640 --aesthetics
 "$tool" draw examples/business/archimate-library.diagram delivery --view service-delivery
-"$tool" assess delivery/reading-profile.json delivery/diagram.svg delivery/diagram.json --width 640
+"$tool" assess delivery --width 640 --aesthetics
 ```
 
-Open `cmake-build-debug/slice/business/index.html` for the common-scale
+Open `business-gallery/index.html` for the common-scale
 checkout comparison, the family examples, editable sources and geometry.
 From Rexx, use `diagram_uml_behavior..read_uml_behavior(path, error)` for
 either activity and `diagram_business..read_business(path, error, view)` for
