@@ -2,6 +2,7 @@
 options levelb
 namespace diagram_alpha
 import diagram
+import diagram_drawing
 import diagram_model
 import diagram_strategy
 import diagram_v2_syntax
@@ -106,6 +107,8 @@ main: procedure = .int
     when args[1] == "model" & args[0] = 2 then return print_model(args[2], 0)
     when args[1] == "model" & args[0] = 3 & args[3] == "--projection" then return print_model(args[2], 1)
     when args[1] == "check" & args[0] = 2 then return shared_graph(args[2], "")
+    when args[1] == "preflight" & args[0] = 6 then ,
+      return shared_graph(args[2], "", args[3], args[4], args[5], "", 0, args[6] as .int)
     when args[1] == "check" & args[0] = 3 then return shared_graph(args[2], "", "original", "system", "square", args[3])
     when args[1] == "draw" & args[0] = 3 then return shared_graph(args[2], args[3])
     when args[1] == "draw" & args[0] = 6 then return shared_graph(args[2], args[3], args[4], args[5], args[6])
@@ -167,9 +170,10 @@ save: procedure = .int
   return failure(path, "could not write drawing output")
 
 shared_graph: procedure = .int
-  arg source = .string, output_stem = .string, theme = "original", font = "system", connectors = "square", view = "", placed = 0
+  arg source = .string, output_stem = .string, theme = "original", font = "system", connectors = "square", view = "", ,
+    placed = 0, preflight_width = 0
   if \placed then do
-    palette_status = diagram_palette..render(source, output_stem, view)
+    palette_status = diagram_palette..render(source, output_stem, view, preflight_width, theme, font, connectors)
     if palette_status >= 0 then return palette_status
   end
   if view \== "" then return failure(source, "--view requires a named ArchiMate view")
@@ -178,6 +182,7 @@ shared_graph: procedure = .int
   if placed then call model.remember()
   call model.read(source, other_views)
   parsed = model.root_document()
+  if preflight_width > 0 & parsed.kind() \== "graph" then return failure(source, "preflight requires a graph view")
   if placed & (parsed.kind() \== "graph" | parsed.route() == "notation") then return failure(source, "--placed requires a shared graph view")
   if parsed.kind() == "strategy" & parsed.route() == "notation" then
     return strategy_view(parsed, output_stem)
@@ -211,7 +216,7 @@ shared_graph: procedure = .int
     end
   end
   if kind \== "wireframe" & kind \== "coverage-matrix" then
-    status = render_graph(document, data, source, output_stem, theme, font, connectors)
+    status = render_graph(document, data, source, output_stem, theme, font, connectors, 0, preflight_width)
   else do
     facts = .rxjson..jsondocument(model.facts())
     status = diagram_views..render(document, data, facts, source, output_stem)
@@ -340,7 +345,7 @@ compare_views: procedure = .int
  * A single RXPA document supplies the SVG and the matching measured geometry. */
 render_graph: procedure = .int
   arg document = .diagram..document, data = .rxjson..jsondocument, source = .string, output_stem = .string, ,
-    theme = .string, font = .string, connectors = .string, layout_only = 0
+    theme = .string, font = .string, connectors = .string, layout_only = 0, preflight_width = 0
   colours = diagram_settings..paint(theme)
   if colours \== "" then do
     if document.set_theme(word(colours,1), word(colours,2), word(colours,3), word(colours,4), word(colours,5)) \= 0 then
@@ -484,6 +489,8 @@ render_graph: procedure = .int
     return provider_failure(source, diagnostic)
   end
   if layout_only then return 0
+  if preflight_width > 0 then ,
+    return diagram_assess..run(source, preflight_width, 0, 0, "", 0, "", "", 12.0, drawing.geometry(), data.source())
   if output_stem == "" then do
     say "Valid shared graph" member_value(data, root, "view")
     return 0
@@ -553,8 +560,9 @@ add_node: procedure = .int
   id = member_value(data, item, "id")
   label = member_value(data, item, "label")
   fields = data.member(item, "fields")
-  width = intmax(104, 24 + 8 * length(label))
-  if document.add_node(id, label, member_value(data, fields, "width", width as .string) as .float, ,
+  width = member_value(data, fields, "width")
+  if width == "" then width = diagram_drawing..automatic_width(document.label_width(label)) as .string
+  if document.add_node(id, label, width as .float, ,
       member_value(data, fields, "height", "44") as .float) \= 0 then
     return provider_failure(source, document.diagnostic())
   owner = member_value(data, fields, "frame")

@@ -20,7 +20,7 @@ if(NOT MODE STREQUAL "example")
     if(NOT DEFINED MODULE_DIR)
         message(FATAL_ERROR "Set MODULE_DIR to the prepared diagram import directory")
     endif()
-    foreach(module rxfnsl diagram_shapes diagram_grammar diagram_syntax diagram_chart diagram_text diagram_sequence
+    foreach(module rxfnsl diagram_shapes diagram_drawing diagram_grammar diagram_syntax diagram_chart diagram_text diagram_sequence
             diagram_positioners diagram_behavior_shapes diagram_lanes diagram_uml_structure diagram_uml_behavior
             diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business diagram_c4
             diagram_v2_grammar diagram_v2_schema diagram_v2_syntax diagram_v2_conversion diagram_model)
@@ -90,6 +90,8 @@ if(MODE STREQUAL "all" OR MODE STREQUAL "compare" OR MODE STREQUAL "authoring")
     set(authoring_modules ${diagram_source_libraries} "${service_shapes}")
     consumer(service_authoring "${SOURCE_ROOT}/examples/rexx/service_authoring.crexx"
         "${authoring_dir}" RXDIAGRAM_AUTHORING_OK ${authoring_modules})
+    consumer(retained_drawing "${SOURCE_ROOT}/tests/retained_drawing.crexx"
+        "${authoring_dir}" RXDIAGRAM_RETAINED_DRAWING_OK ${authoring_modules} "${diagram_drawing}")
 endif()
 if(MODE STREQUAL "all" OR MODE STREQUAL "uml")
     set(uml_dir "${OUTPUT_ROOT}/uml")

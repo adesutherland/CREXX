@@ -1,17 +1,23 @@
 /* cREXX License (MIT). Publication-width checks on an existing drawing. */
 options levelb
 namespace diagram_assess expose run scan
+import diagram_drawing
 import data
 import rxfnsb
 import rxjson
 
 /** Review native graph geometry and its sibling projection, if available.
- * Findings are advisory and incomplete measurements are reported separately. */
+ * Findings are advisory and incomplete measurements are reported separately.
+ * @param live_geometry frozen geometry JSON for preflight, or empty to read source
+ * @param live_projection the same layout's projection JSON for preflight
+ * @return command status, independent of the number of findings */
 run: procedure = .int
   arg source = .string, width = .int, compact = 0, aesthetics = 0, profile = "", ,
-    scan_only = 0, source_owner = "", target_owner = "", near_pt = 12.0
+    scan_only = 0, source_owner = "", target_owner = "", near_pt = 12.0, live_geometry = "", live_projection = ""
   if width < 1 then return failure(source, "expected a positive pixel width")
-  data = .rxjson..jsondocument((readbinary(source)) as .string)
+  data = .rxjson..jsondocument
+  if live_geometry == "" then data = .rxjson..jsondocument((readbinary(source)) as .string)
+  else data = .rxjson..jsondocument(live_geometry)
   if data.valid() = 0 then return failure(source, "expected diagram geometry JSON")
   root = data.root()
   edges_node = data.member(root, "edges")
@@ -32,7 +38,9 @@ run: procedure = .int
   edges = .int[]
   call data.children(edges_node, edges)
   requests = .data..StringTreeMap()
-  projection_status = read_projection(source, requests)
+  projection_status = "absent"
+  if live_geometry == "" then projection_status = read_projection(source, requests)
+  else if live_projection \== "" then projection_status = projection_roles(.rxjson..jsondocument(live_projection), requests)
   canvas = data.node_get(data.member(data.member(root, "theme"), "canvas"))
   assumed_canvas = canvas == ""
   if assumed_canvas then canvas = "#FFFFFF"
@@ -134,7 +142,11 @@ run: procedure = .int
   polish = ""
   if aesthetics then
     polish = ',"aesthetics":' || visual_review(data, root, edges, routes, frame, scale, compact, findings, complete)
-  counts = '"width_px":' || width || ',"route_count":' || edges[0] || ,
+  labels = assess_labels(data, scale, compact, findings, complete)
+  phase = ""
+  if live_geometry \== "" then phase = '"phase":"before-svg",'
+  counts = phase || '"width_px":' || width || ',"route_count":' || edges[0] || ,
+    ',"label_fit":' || labels || ,
     ',"measured_route_count":' || (edges[0] - unmeasured[0]) || ',"coverage_complete":' || boolean_json(complete)
   omissions = ',"unmeasured_routes":' || jsonarray(unmeasured) || ,
     ',"unresolved_caption_relationships":' || jsonarray(unresolved_captions) || ,
@@ -157,6 +169,43 @@ run: procedure = .int
     ',"edge_style_observations":' || jsonarray(observations) || polish || scanned || ,
     ',"findings":' || jsonarray(findings) || '}'
   return 0
+
+/* Fitting a centred run uses its uncut world bounds at any display width.
+ * Custom runs, clipped visibility and painted contrast have separate duties. */
+assess_labels: procedure = .string
+  arg data = .rxjson..jsondocument, scale = .float, compact = .int, expose findings = .string[], expose complete = .int
+  scene = .diagram_drawing..drawing(data)
+  nodes = .int[]
+  call data.children(data.member(data.root(), "nodes"), nodes)
+  unknown = .string[]
+  measured = 0
+  failures = 0
+  custom = 0
+  id = .string
+  fit = .diagram_drawing..label_fit
+  do i = 1 to nodes[0]
+    node = nodes[i]
+    if data.member(node, "texts") > 0 then do
+      custom = custom + 1
+      iterate
+    end
+    if data.node_get(data.member(node, "label")) == "" then iterate
+    id = data.node_get(data.member(node, "id"))
+    fit = scene.text_fit(id)
+    if fit.status() == "unmeasured" then do
+      unknown[unknown[0] + 1] = '{"node":' || jsonquote(id) || ',"reason":' || jsonquote(fit.reason()) || '}'
+      complete = 0
+      iterate
+    end
+    measured = measured + 1
+    if fit.status() == "pass" then iterate
+    failures = failures + 1
+    findings[findings[0] + 1] = '{"kind":"node-label-overflow","node":' || jsonquote(id) || ,
+      ',"part":"label","max_overflow_px":' || (fit.overflow() * scale) || ',"fit":' || fit.evidence() || ,
+      advice(compact, "Check the fixed dimensions. Try automatic sizing if allowed, or shorten the label. Preserve pins.")
+  end
+  return '{"scope":"centred-node-labels","measured":' || measured || ',"failed":' || failures || ,
+    ',"custom_text_nodes":' || custom || ',"unmeasured":' || jsonarray(unknown) || '}'
 
 /** Inspect native centrelines and selected reading routes. */
 scan: procedure = .int
@@ -191,6 +240,10 @@ read_projection: procedure = .string
   on signal notready
     return "invalid"
   end
+  return projection_roles(projection, requests)
+
+projection_roles: procedure = .string
+  arg projection = .rxjson..jsondocument, expose requests = .data..StringTreeMap
   if projection.valid() = 0 then return "invalid"
   relationships = projection.member(projection.root(), "relationships")
   if projection.node_type(relationships) \== "array" then return "invalid"

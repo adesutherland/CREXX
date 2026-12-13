@@ -1,10 +1,10 @@
 diagram 2 graph
 view checkout-paths purpose="Trace the order handoff and distinguish it from the price calculation" audience="Checkout maintainers" question="Which component publishes the completed order to Kafka?"
 use "checkout-paths.model"
-show handler
-show money
-show publisher desc="Encodes the completed order"
-show kafka
+show handler width=128
+show money width=152
+show publisher desc="Encodes the completed order" width=144
+show kafka width=104
 show price from-port=handler to-port=money
 show dispatch label="Passes completed order"
 show emit label="Publishes event"

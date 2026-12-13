@@ -146,7 +146,7 @@ void array_text(rxpa_attribute_value result, const std::string &value) {
         throw std::runtime_error("cannot publish complete diagram array text");
 }
 
-enum class Operation { create, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head,
+enum class Operation { create, label_width, add_node, set_node_drawing, add_edge, add_reporting_edge, add_trunk, rebind_edge, set_edge_head,
                        set_edge_label, set_edge_style, set_edge_clearance, add_span,
                        add_loop_span, set_span_style, set_span_caption_offset, set_span_stroke_width,
                        add_anchored_box, layout, layout_view, last_result, doc_diagnostic, close,
@@ -584,7 +584,12 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             break;
         }
         case Operation::status: integer(result, resource(args[0], Kind::result).result->diagnostic.code); break;
-        case Operation::svg: text(result, resource(args[0], Kind::result).result->svg); break;
+        case Operation::label_width: {
+            const auto width = resource(args[0], Kind::document).document->label_width(input(args[1], method, 4096));
+            SETFLOAT(result, width);
+            break;
+        }
+        case Operation::svg: text(result, resource(args[0], Kind::result).result->svg()); break;
         case Operation::geometry: text(result, resource(args[0], Kind::result).result->geometry); break;
         case Operation::result_diagnostic: publish_diagnostic(result, resource(args[0], Kind::result).result->diagnostic); break;
         case Operation::code: integer(result, resource(args[0], Kind::diagnostic).diagnostic.code); break;
@@ -617,6 +622,7 @@ DIAGRAM_FACTORY(make_positions, create_positions)
 #define DIAGRAM_METHOD(name, op) \
     METHODPROCEDURE(name) { (void)_numargs; dispatch(Operation::op, _arg, _return, _signal, #op); }
 DIAGRAM_METHOD(add_node, add_node)
+DIAGRAM_METHOD(label_width, label_width)
 DIAGRAM_METHOD(set_node_drawing, set_node_drawing)
 DIAGRAM_METHOD(add_node_text, add_node_text)
 DIAGRAM_METHOD(add_node_mark, add_node_mark)
@@ -769,6 +775,7 @@ ADDMETHODPROC(positioner_name, "diagram.preferred_positioner", "name", ".string"
 ADDMETHODPROC(positioner_capabilities, "diagram.preferred_positioner", "capabilities", ".int", "");
 ADDMETHODPROC(native_position, "diagram.preferred_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
 ADDMETHODPROC(add_node, "diagram.document", "add_node", ".int", "id=.string,label=.string,width=.float,height=.float");
+ADDMETHODPROC(label_width, "diagram.document", "label_width", ".float", "text=.string");
 ADDMETHODPROC(add_node_text, "diagram.document", "add_node_text", ".int",
     "node=.string,id=.string,text=.string,x=.float,y=.float,align=.string,style=.string");
 ADDMETHODPROC(add_node_mark, "diagram.document", "add_node_mark", ".int",

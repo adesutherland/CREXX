@@ -48,9 +48,10 @@ test "$(field unmeasured_routes)" -eq 0
 test "$(field findings)" -eq 3
 test "$(field findings.0.kind)" = shared-departure
 test "$(field findings.0.source)" = handler
-# The east port is at x=128 pt. The shorter first segment ends at x=182.5 pt.
-# The 634 pt viewBox scales that shared run to just over 55 px.
-awk -v measured="$(field findings.0.shared_length_px)" 'BEGIN { expected = 54.5 * 640 / 634; exit !(measured > expected - .01 && measured < expected + .01) }'
+# The shared run is half the 109 pt rank gap. The viewBox also includes
+# automatically sized labels and varies with the resolved font.
+view_width=$(plutil -extract bounds.2 raw -o - "$scratch/original/diagram.json")
+awk -v measured="$(field findings.0.shared_length_px)" -v w="$view_width" 'BEGIN { expected = 54.5 * 640 / w; exit !(measured > expected - .01 && measured < expected + .01) }'
 test "$(field findings.1.kind)" = caption-crosses-branch
 test "$(field findings.1.relationship)" = dispatch
 test "$(field findings.1.target)" = publisher
@@ -69,7 +70,7 @@ cmp "$scratch/original.json" "$report"
 test "$(field width_px)" -eq 320
 test "$(count_kind small-caption-bounds)" -eq 3
 test "$(count_kind caption-crosses-branch)" -eq 2
-awk -v height="$(field findings.0.caption_bounds_px.3)" 'BEGIN { expected = 19 * 320 / 634; exit !(height > expected - .01 && height < expected + .01) }'
+awk -v height="$(field findings.0.caption_bounds_px.3)" -v w="$view_width" 'BEGIN { expected = 19 * 320 / w; exit !(height > expected - .01 && height < expected + .01) }'
 
 "$tool" draw checkout-paths-revised.diagram "$scratch/revised"
 "$tool" assess "$scratch/revised" --width 640 > "$report"

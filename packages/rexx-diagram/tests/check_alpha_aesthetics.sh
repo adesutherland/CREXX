@@ -75,7 +75,12 @@ plutil -replace edges.1.path -json '[["M",20,120],["L",95,120]]' -- clear.json
 plutil -replace theme.text -string '#000000' -- clear.json
 "$tool" assess clear.json --width 640 --aesthetics > report.json
 test "$(field report.json findings)" = 0
-test "$(field report.json coverage_complete)" = true
+# Spacing and nominal sizes are known. This handwritten fixture has no
+# shaped text, so it cannot establish whether the labels fit.
+test "$(field report.json aesthetics.coverage_complete)" = true
+test "$(field report.json coverage_complete)" = false
+test "$(field report.json label_fit.unmeasured)" = 3
+test "$(field report.json label_fit.unmeasured.0.reason)" = missing-label-run
 test "$(field report.json aesthetics.spacing.0.spread_px)" = 0
 "$tool" assess clear.json --width 160 --aesthetics > narrow.json
 test "$(field narrow.json findings.0.kind)" = small-nominal-type

@@ -16,9 +16,11 @@ Follow Order handler to Order publisher and then Kafka. Separately, follow
 Order handler to Money arithmetic. In `original`, the report identifies both
 captions by relationship ID. The `dispatch` caption crosses the `price`
 route, and the `price` caption crosses the `dispatch` route. The two routes
-also share about 55 px of departure from `handler`. The `revised` view sends
-pricing out of the south port while the publication path goes east. At the
-same width, the report clears those findings. Read both exported images at
+also share the first 54.5 points from `handler`. The fitted pixel length
+depends on the font and the resulting view width. The `revised` view sends
+pricing out of the south port while the publication path goes east. Its
+fixed widths put both pricing ports at x=64 pt, even if the font changes.
+At the same width, the report clears those findings. Read both exported images at
 640 px and check that each arrow and caption answers the intended question.
 
 Use `inspect DRAWING --edge ID` to look up ports, labels and alignment advice
@@ -26,6 +28,35 @@ for a reported relationship. Use `guide labels` when reviewing wording. If
 you change the view source, draw to a new directory and repeat the comparison
 at the intended width. You can also assess the `diagram.json` directly. Width
 defaults to 640 px, and a successful report can contain findings.
+
+## Check labels before drawing
+
+In a copy of `Referral/first.diagram`, replace the booking declaration with
+`component booking label="Clinical intake team" width=124`. Save the copy
+as `fixed.diagram`. Save a second copy as `automatic.diagram` with only
+`width=124` removed. From the Referral directory run
+
+```sh
+../bin/crexx-diagram preflight fixed.diagram --font Menlo --width 640
+../bin/crexx-diagram preflight fixed.diagram --font Helvetica --width 640
+../bin/crexx-diagram preflight automatic.diagram --font Menlo --width 640
+../bin/crexx-diagram draw automatic.diagram corrected --font Menlo
+../bin/crexx-diagram assess corrected/diagram.json --width 640
+../bin/crexx-diagram export corrected corrected.png --width 640
+```
+
+`preflight` lays out a graph and reports `phase=before-svg`. It writes no
+drawing files. With the named Mac fonts available, the first report flags
+`node-label-overflow` on `booking`. Look at the resolved family, required
+width, overflow on each side and suggested trial width. The Helvetica
+control fits the fixed box. Automatic sizing reserves at least 12 points
+on either side and uses a 104-point minimum. Explicit sizes and pins stay
+in force. A wider box can move other objects during layout.
+
+Read `label_fit.unmeasured` and `custom_text_nodes` before drawing conclusions.
+Fit covers centred single-line node labels. A viewer can substitute a font.
+Check the final export at the requested width. Standalone Service graphs
+use their own appearance and reject preflight style overrides.
 
 ## Short reports for agents
 
@@ -185,7 +216,8 @@ against the canvas and the default connector colour. An opaque stroke below
 the report identifies its assumed white background.
 
 Read `coverage_complete` alongside `findings`. The individual completeness
-flags identify gaps in route, caption or style evidence. Older or standalone
+flags identify gaps in route, caption or style evidence. Check
+`label_fit.unmeasured` for missing text runs or glyphs. Older or standalone
 geometry can still yield measurements, with missing authored or resolved
 colour evidence named in `unmeasured_style_edges`. Inspect glyphs, arrowheads,
 stroke visibility over other fills, and the overall reading in the export.

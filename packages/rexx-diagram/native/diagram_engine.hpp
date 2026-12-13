@@ -157,6 +157,7 @@ struct AxisPreference {
 struct Settings { std::int64_t seed = 1; bool use_previous = false; };
 struct Identity { std::uint64_t number; };
 struct LayoutInput {
+    std::string caption_family;
     std::shared_ptr<const Identity> identity;
     std::int64_t revision = 0;
     Settings settings;
@@ -196,12 +197,16 @@ struct Theme {
     // Colours for accent, muted and warning edges. Default edges use connector.
     std::array<std::string, 3> edge_colours{"#1d4ed8", "#64748b", "#92400e"};
 };
+struct Drawing;
 struct Snapshot {
     Diagnostic diagnostic;
     std::vector<Node> nodes;
     std::vector<Container> containers;
     std::vector<Edge> edges;
-    std::string svg, geometry;
+    std::shared_ptr<const Drawing> drawing;
+    std::string geometry;
+    /** Encode the frozen drawing on request. Layout and inspection never emit SVG. */
+    std::string svg() const;
     std::shared_ptr<const LayoutInput> input;
     std::string algorithm;
     std::string profile;
@@ -278,6 +283,8 @@ struct Document {
     void set_edge_palette(std::array<std::string, 3> colours);
     void set_typeface(std::string_view family);
     const Theme &theme() const noexcept { return theme_; }
+    /** Centred label reservation in world points for the current graph style. */
+    double label_width(const std::string &label) const;
     ConnectorSpacing connector_spacing() const noexcept { return connector_spacing_; }
     std::shared_ptr<const LayoutInput> capture(Settings settings) const;
     void commit_edit(Document &candidate) noexcept;

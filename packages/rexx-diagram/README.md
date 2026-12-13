@@ -88,6 +88,49 @@ Keep the Linux source-consumer contract and Apple Silicon distribution
 checks separate. A new signed package, external installation, a live board
 session and any change to the hosted service require their own verification.
 
+#### STEP16.3 · Retained drawings and text (approved 13 December 2026)
+
+The reusable Level B drawing owns inspection and sizing policy. The native
+result holds the frozen geometry, resolved paint and measured text. Expose
+them before SVG generation and in the versioned drawing section of the
+geometry file. Keep the existing document, diagnostic, result and placed
+source contracts. A failed operation must leave the last good result intact.
+Keep world points separate from publication pixels. Neither a browser nor a
+Python runtime participates in measurement. An agent should know which
+measurements are unavailable and which edits preserve explicit constraints.
+
+| Increment | State | Acceptance |
+|---|---|---|
+| 16.3a · AC74 | Done locally on Apple Silicon | Retain the Referral and Service drawing. Use one Pango/Cairo text service before routing and expose label fit, resolved faces, geometry and ports through Rexx. Detect the fixed Menlo overflow before SVG, clear Helvetica and automatic sizing, preserve fixed dimensions and pins. Check live, closed and reopened JSON results, failures and distinct cylinder ports. Exercise the common command under RXVM and RXForge on Apple Silicon. |
+| 16.3b · AC74 | Planned after 16.3a review | Record compound decorations and shared reporting bars with explicit owners. Check the ArchiMate, organisation and Shop examples with missing, detached and foreign contacts. |
+| 16.3c · AC74 | Planned | Extend measured text across the palette. Resolve visible ink, clipping, occlusion and effective contrast with bounded evidence for a named target. Check unsupported fonts, backgrounds and incomplete evidence. |
+| 16.3d · AC74 | Planned | Recover grouped routing, composition and alignment on Kubernetes, Shop, Service and repeat riders. Protect positions that carry meaning. |
+
+AC75 uses those measurements to compare protected routes, preserve ties
+and recover rejected edits. AC77 retains reference cases until independent
+positive, negative and incomplete checks cover each duty. Keep the current
+export engines, selectable PDF text and interactive UI contract. Font
+redistribution and a change of default exporter require separate decisions.
+
+For 16.3c, compare the resolved family, face and advances used by layout
+and publication. Exercise substitution, a missing glyph and a different
+font environment. Keep fit in logical points independent of rasterisation.
+Record any uncertainty about a viewer's font choice. A portable font set
+would need pinned versions, redistribution and embedding rights, a fallback
+policy and a package size review before adoption.
+
+**Proposed publication check for 16.3c and AC75.** Keep the useful feedback
+loop from the reference reader. First fit labels and route in world points.
+Then use the publication renderer at the requested width to measure only
+the marks at risk. Compare the isolated label, its clipped version and the
+final composition with the label's owning box. Preserve the same font map,
+viewport, transform and sampling grid for each comparison. A fully visible
+label can still protrude into an arrow. Report that separately from clipping.
+Use the fixed and automatic Referral pair as a boundary check. Also test
+covered text and a missing face. Reject regressions in protected checks
+when comparing candidates. Do not resize a fixed box or infer that a PNG
+check certifies another SVG viewer. Leave unmatched evidence unmeasured.
+
 **What the common application covers.** The public launcher, [review
 skill](../../.agents/skills/crexx-diagram-review/SKILL.md), example sources
 and command tests have one owner. The [build](cmake/DiagramApp.cmake)
@@ -99,7 +142,7 @@ Regenerate earlier development snapshots before editing.
 
 **What remains before retiring the reference tests.**
 
-- AC74 measures routed geometry, nominal type and paint, profile paths,
+- AC74 measures routed geometry, centred node label fit, nominal type and paint, profile paths,
   connector clearance and [scorecard rules](examples/alpha-scorecard.md).
   Retain the older checks for browser-measured glyphs, arrow ink, explicit
   guide trials and notation-specific symbols until matching independent
@@ -1642,8 +1685,40 @@ same registry and document methods.
 - `document.set_typeface(family)` chooses Helvetica, Times or Menlo with
   a generic SVG fallback. Pass `system` to restore default text. Other
   family names produce a provider diagnostic. Theme changes preserve the
-  typeface. The drawing geometry records an explicit family. Changing fonts
-  leaves measured box dimensions alone, so review long labels at delivery size.
+  typeface. The drawing geometry records an explicit family. Changing the
+  font preserves fixed dimensions. A new layout of a shared graph sizes
+  omitted widths using the selected font before positioning and routing.
+
+### Inspect a retained drawing (STEP16.3a)
+
+Run `crexx-diagram preflight GRAPH --width 640` to inspect the layout before
+the first SVG request. See the [Referral example](examples/alpha-assess.md#check-labels-before-drawing).
+The same cREXX queries work with an RXPA result and with saved geometry.
+
+```rexx
+/* Import diagram, diagram_drawing and rxjson. result is a successful layout. */
+scene = diagram_drawing..from_result(result)
+say scene.node("db")
+say scene.port("db", "from-cache")
+say scene.path("worker-db")
+say scene.text_fit("db").evidence()
+saved = result.geometry()
+reopened = .diagram_drawing..drawing(.rxjson..jsondocument(saved))
+say reopened.text_fit("db").status()
+```
+
+The result owns the frozen draw order, routes and text. It survives
+document edits and close. `result.svg()` paints that snapshot on request.
+The Rexx reader indexes nodes and edges by ID. Check `scene.valid()` first.
+Unknown geometry queries return an empty string. A text query returns
+`pass`, `fail` or `unmeasured` with a reason for unavailable evidence.
+
+The geometry's `drawing` object records the text engine, family, size and
+weight. Each centred node's `label_run` includes the resolved families,
+baseline, logical bounds and ink bounds in world points. Fit checks both
+bounds against the box. The same service measures connector captions for
+placement. This stage excludes custom text runs, clipping, occlusion and
+final pixel contrast. Redraw old geometry to obtain missing measurements.
 
 ### UML objects and sequences (STEP05.1–STEP05.2)
 
@@ -1745,7 +1820,9 @@ The source readers also require `rxlang` to generate the grammar
 and the matching `rxfnsl.rxbin` Level L runtime in the tools directory.
 Set `CREXX_TOOLS` to their `bin` directory, `AVOID_COLA` to the pinned Adaptagrams
 `cola` include root, and `AVOID_LIBRARY`/`VPSC_LIBRARY` to prepared archives.
-Graphviz must be discoverable through `libgvc` pkg-config. The component uses
+Install the development files for Graphviz and PangoCairo. Both `libgvc`
+and `pangocairo` (1.44 or newer) must be discoverable through pkg-config.
+Install the fonts you intend to measure on the layout host. The component uses
 15.0.0 on macOS ARM64 and has also been built with Ubuntu 26.04's 14.1.2
 packages on Linux ARM64. Supply the graph layout plugins at runtime.
 

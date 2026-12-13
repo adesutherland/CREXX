@@ -43,7 +43,7 @@ endif()
 
 # RXForge selects and force-loads the static RXPA archives. The linker adapter
 # supplies the provider's C++ driver and external link inputs.
-set(_alpha_link_inputs "${REXX_DIAGRAM_AVOID_LIBRARY}" "${REXX_DIAGRAM_VPSC_LIBRARY}" ${GVC_LINK_LIBRARIES})
+set(_alpha_link_inputs "${REXX_DIAGRAM_AVOID_LIBRARY}" "${REXX_DIAGRAM_VPSC_LIBRARY}" ${GVC_LINK_LIBRARIES} ${PANGOCAIRO_LINK_LIBRARIES})
 add_custom_command(OUTPUT "${_alpha_forged}"
     COMMAND ${CMAKE_COMMAND} -E env --unset=CREXX_PROVIDER_PATH
         "REXX_DIAGRAM_FORGE_CXX=${CMAKE_CXX_COMPILER}" "REXX_DIAGRAM_FORGE_LIBRARIES=${_alpha_link_inputs}"

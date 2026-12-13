@@ -26,6 +26,7 @@ if(NOT EXISTS "${REXX_DIAGRAM_AVOID_INCLUDE_DIR}/libavoid/libavoid.h")
 endif()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GVC REQUIRED IMPORTED_TARGET libgvc)
+pkg_check_modules(PANGOCAIRO REQUIRED IMPORTED_TARGET pangocairo>=1.44)
 
 # A generated directory can contain a plain-text 'version' file, which shadows
 # libc++ <version>. Keep this correction local; do not change the shared SDK.
@@ -41,11 +42,12 @@ if(NOT COMMAND add_dynamic_plugin_target)
     include("${_diagram_repository}/rxpa/RXPluginFunction.cmake")
 endif()
 
-add_library(diagram_engine OBJECT native/diagram_engine.cpp native/diagram_refinement.cpp native/connector_path.cpp)
+add_library(diagram_engine OBJECT native/diagram_engine.cpp native/diagram_refinement.cpp native/connector_path.cpp
+    native/diagram_text_metrics.cpp)
 set_target_properties(diagram_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(diagram_engine PRIVATE cxx_std_17)
 target_include_directories(diagram_engine SYSTEM PRIVATE "${REXX_DIAGRAM_AVOID_INCLUDE_DIR}")
-target_link_libraries(diagram_engine PRIVATE PkgConfig::GVC)
+target_link_libraries(diagram_engine PRIVATE PkgConfig::GVC PkgConfig::PANGOCAIRO)
 add_dynamic_plugin_target(diagram_provider PROVIDER_ID rxdiagram
     native/diagram_rxpa.cpp $<TARGET_OBJECTS:diagram_engine>)
 add_static_plugin_target(diagram_provider PROVIDER_ID rxdiagram
@@ -61,7 +63,7 @@ foreach(_target diagram_provider diagram_provider_static)
         set_property(TARGET ${_target} PROPERTY LINK_LIBRARIES "")
     endif()
     target_compile_features(${_target} PRIVATE cxx_std_17)
-    target_link_libraries(${_target} PRIVATE diagram_rxpa_headers PkgConfig::GVC
+    target_link_libraries(${_target} PRIVATE diagram_rxpa_headers PkgConfig::GVC PkgConfig::PANGOCAIRO
         "${REXX_DIAGRAM_AVOID_LIBRARY}" "${REXX_DIAGRAM_VPSC_LIBRARY}")
 endforeach()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
@@ -71,7 +73,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 add_rxpa_provider_package(diagram_provider PROVIDER_ID rxdiagram
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/providers"
-    LINK_FILES ${GVC_LINK_LIBRARIES} "${REXX_DIAGRAM_AVOID_LIBRARY}" "${REXX_DIAGRAM_VPSC_LIBRARY}")
+    LINK_FILES ${GVC_LINK_LIBRARIES} ${PANGOCAIRO_LINK_LIBRARIES} "${REXX_DIAGRAM_AVOID_LIBRARY}" "${REXX_DIAGRAM_VPSC_LIBRARY}")
 
 set(_diagram_rxc "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
 set(_diagram_rxas "${REXX_DIAGRAM_TOOLS_DIR}/rxas${CMAKE_EXECUTABLE_SUFFIX}")
@@ -165,6 +167,14 @@ if(_diagram_core_targets OR EXISTS "${_diagram_rxc}")
         DEPENDS "${_model_source}" "${_diagram_imports}/diagram_v2_syntax.rxbin" "${_diagram_rxc}" "${_diagram_rxas}"
         COMMENT "Building diagram_model" VERBATIM)
     list(APPEND _diagram_module_images "${_model_stem}.rxbin")
+    set(_drawing_stem "${_diagram_imports}/diagram_drawing")
+    set(_drawing_source "${CMAKE_CURRENT_SOURCE_DIR}/rexx/diagram_drawing.crexx")
+    add_custom_command(OUTPUT "${_drawing_stem}.rxbin" BYPRODUCTS "${_drawing_stem}.rxas"
+        COMMAND "${_diagram_rxc}" --no-exe-import -i "${_diagram_imports}" -o "${_drawing_stem}" "${_drawing_source}"
+        COMMAND "${_diagram_rxas}" -o "${_drawing_stem}" "${_drawing_stem}"
+        DEPENDS "${_drawing_source}" "${_model_stem}.rxbin" "${_diagram_rxc}" "${_diagram_rxas}"
+        COMMENT "Building the retained diagram drawing" VERBATIM)
+    list(APPEND _diagram_module_images "${_drawing_stem}.rxbin")
     add_custom_target(rexx_diagram_install_artifacts ALL DEPENDS ${_diagram_module_images})
     set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS rexx_diagram_install_artifacts)
 

@@ -34,7 +34,7 @@ run_checks booking_views booking_model forge_shop strategy_proof &
 jobs+=("$!")
 run_checks alpha_runtime alpha_clearance alpha_notations alpha_aesthetics &
 jobs+=("$!")
-run_checks alpha_assess alpha_data alpha_evidence alpha_placement alpha_improve &
+run_checks alpha_preflight alpha_assess alpha_data alpha_evidence alpha_placement alpha_improve &
 jobs+=("$!")
 run_checks graph_proofs alpha_edges alpha_compare alpha_exports &
 jobs+=("$!")

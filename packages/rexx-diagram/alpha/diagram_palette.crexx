@@ -2,6 +2,7 @@
 options levelb
 namespace diagram_palette expose render guide
 import diagram
+import diagram_assess
 import diagram_archimate
 import diagram_shapes
 import diagram_strategy
@@ -26,9 +27,13 @@ import rxjson
 /** @param source editable v1 or v2 source path
  * @param output_stem output prefix, or empty for validation
  * @param view optional ArchiMate view ID
+ * @param preflight_width positive publication width in pixels to assess a graph before SVG
+ * @param theme requested palette, standalone graphs require original during preflight
+ * @param font requested family, standalone graphs require system during preflight
+ * @param connectors requested line style, standalone graphs require square during preflight
  * @return -1 for shared CLI dispatch, 75 for the launcher's interpreter retry, otherwise command status */
 render: procedure = .int
-  arg source = .string, output_stem = .string, view = ""
+  arg source = .string, output_stem = .string, view = "", preflight_width = 0, theme = "original", font = "system", connectors = "square"
   line = 1
   starts = .int[]
   bytes = .binary
@@ -89,6 +94,16 @@ render: procedure = .int
     say source || ":" || header_line || ":1: --view selects a named ArchiMate view"
     return 1
   end
+  if preflight_width > 0 then do
+    if kind \== "graph" then do
+      say source || ": preflight requires a graph view"
+      return 1
+    end
+    if theme \== "original" | font \== "system" | connectors \== "square" then do
+      say source || ": style overrides require a shared graph route"
+      return 1
+    end
+  end
   message = ""
   retry_interpreted = 0
   selected_view = ""
@@ -101,6 +116,9 @@ render: procedure = .int
   end
   result = document.last_result()
   call document.close()
+  if preflight_width > 0 then ,
+    return diagram_assess..run(source, preflight_width, 0, 0, "", 0, "", "", 12.0, result.geometry(), ,
+      projection(kind, source, header_line, records, selected_view, relationships))
   if output_stem == "" then do
     say "Valid" kind
     return 0

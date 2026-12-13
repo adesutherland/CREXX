@@ -1,5 +1,6 @@
 /* cREXX License (MIT). Graphviz placement and libavoid routing adapters. */
 #include "diagram_engine.hpp"
+#include "diagram_text_metrics.hpp"
 #include "diagram_refinement.hpp"
 #include "connector_path.hpp"
 #include <cgraph.h>
@@ -921,7 +922,8 @@ void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algo
         auto *native_edge = agedge(call.graph, nodes[source], nodes[target], id.data(), 1);
         if (!native_edge)
             fail(-4, "layout", edge.id, "cannot create layout edge");
-        const double caption_room = edge.label.empty() ? 0 : edge_label_width(edge.label) + 2 * clearance;
+        const double caption_room = edge.label.empty() ? 0 :
+            measure_text({input.caption_family, 12, 400}, edge.label).centred_width() + 2 * clearance;
         if (neato) {
             const auto &a = input.nodes[edge.source], &b = input.nodes[edge.target];
             const auto minimum = std::max(a.width, b.width) + std::max(a.height, b.height) + 96;
@@ -1397,14 +1399,8 @@ void draw_node_path(std::ostream &svg, const Node &node, const std::vector<PathC
     }
     svg << "\" fill=\"" << fill << "\" stroke=\"" << stroke << "\"/>";
 }
-void write_node_texts(std::ostream &geometry, std::ostream &svg, const Node &node,
-                      std::size_t index, const Theme &theme) {
+void write_node_texts(std::ostream &geometry, const Node &node) {
     geometry << ",\"texts\":[";
-    svg << "<clipPath id=\"text-clip-" << index << "\"><rect x=\"" << node.position.x
-        << "\" y=\"" << node.position.y << "\" width=\"" << node.width << "\" height=\"" << node.height
-        << "\"/></clipPath><g clip-path=\"url(#text-clip-" << index
-        << ")\" font-family=\"" << (theme.typeface.empty() ? "system-ui,sans-serif" : theme.typeface)
-        << "\" fill=\"" << theme.text << "\">";
     for (std::size_t i = 0; i < node.texts.size(); ++i) {
         const auto &run = node.texts[i];
         const Point point{node.position.x + run.anchor.x * node.width, node.position.y + run.anchor.y * node.height};
@@ -1413,6 +1409,18 @@ void write_node_texts(std::ostream &geometry, std::ostream &svg, const Node &nod
                  << ",\"align\":" << json(run.align) << ",\"style\":" << json(run.style)
                  << ",\"anchor\":[" << run.anchor.x << ',' << run.anchor.y
                  << "],\"point\":[" << point.x << ',' << point.y << "]}";
+    }
+    geometry << ']';
+}
+void draw_node_texts(std::ostream &svg, const Node &node, std::size_t index, const Theme &theme) {
+    svg << "<clipPath id=\"text-clip-" << index << "\"><rect x=\"" << node.position.x
+        << "\" y=\"" << node.position.y << "\" width=\"" << node.width << "\" height=\"" << node.height
+        << "\"/></clipPath><g clip-path=\"url(#text-clip-" << index
+        << ")\" font-family=\"" << (theme.typeface.empty() ? "system-ui,sans-serif" : theme.typeface)
+        << "\" fill=\"" << theme.text << "\">";
+    for (std::size_t i = 0; i < node.texts.size(); ++i) {
+        const auto &run = node.texts[i];
+        const Point point{node.position.x + run.anchor.x * node.width, node.position.y + run.anchor.y * node.height};
         svg << "<text data-text-id=\"" << xml(run.id) << "\" x=\"" << point.x << "\" y=\"" << point.y
             << "\" dominant-baseline=\"middle\" text-anchor=\"" << run.align << '"';
         if (run.style == "normal") svg << " font-size=\"12\"";
@@ -1420,10 +1428,10 @@ void write_node_texts(std::ostream &geometry, std::ostream &svg, const Node &nod
         if (run.style == "underline") svg << " text-decoration=\"underline\"";
         svg << '>' << xml(run.text) << "</text>";
     }
-    geometry << ']';
     svg << "</g>";
 }
-void write_node_marks(std::ostream &geometry, std::ostream &svg, const Node &node) {
+using MarkPaths = std::vector<std::vector<PathCommand>>;
+void write_node_marks(std::ostream &geometry, const Node &node, MarkPaths &marks) {
     const auto locate = [&node](Point unit) {
         return Point{node.position.x + unit.x * node.width, node.position.y + unit.y * node.height};
     };
@@ -1452,12 +1460,19 @@ void write_node_marks(std::ostream &geometry, std::ostream &svg, const Node &nod
         geometry << ",\"path\":";
         serialize_path(geometry, path);
         geometry << '}';
+        marks.push_back(std::move(path));
+    }
+    geometry << ']';
+}
+void draw_node_marks(std::ostream &svg, const Node &node, const MarkPaths &marks) {
+    for (std::size_t i = 0; i < node.marks.size(); ++i) {
+        const auto &mark = node.marks[i];
+        const auto id = node.id + ':' + mark.id;
         svg << "<path data-mark=\"" << xml(id) << "\" data-mark-kind=\"" << xml(mark.kind) << '"';
-        draw_world_path(svg, path);
+        draw_world_path(svg, marks[i]);
         svg << " fill=\"" << mark.fill << "\" stroke=\"" << mark.stroke << "\"><title>"
             << xml(mark.label) << "</title></path>";
     }
-    geometry << ']';
 }
 void draw_frame(std::ostream &svg, const Container &frame, std::size_t index, const Theme &theme) {
     const auto label = xml(frame.label);
@@ -1577,8 +1592,7 @@ bool intersects(Bounds a, Bounds b) {
     return a.top_left.x < b.bottom_right.x && b.top_left.x < a.bottom_right.x &&
            a.top_left.y < b.bottom_right.y && b.top_left.y < a.bottom_right.y;
 }
-ConnectorCaption place_caption(const Edge &edge, const std::vector<Bounds> &occupied) {
-    const double width = edge_label_width(edge.label);
+ConnectorCaption place_caption(const Edge &edge, const std::vector<Bounds> &occupied, double width) {
     const auto clear = [&](Point point) {
         const auto ink = caption_ink(point, width);
         return std::none_of(occupied.begin(), occupied.end(), [&](Bounds box) { return intersects(ink, box); });
@@ -1672,11 +1686,12 @@ void serialize_span(std::ostream &geometry, const std::vector<Node> &nodes,
         geometry << ",\"label_position\":[" << resolved.label_position.x << ',' << resolved.label_position.y << ']';
     geometry << '}';
 }
-void write_anchored_box(std::ostream &svg, std::ostream &geometry, const AnchoredBox &box,
-    const Node &owner, Point origin) {
+void draw_anchored_box(std::ostream &svg, const AnchoredBox &box, Point origin) {
     svg << "<rect data-box-id=\"" << xml(box.id) << "\" x=\"" << origin.x << "\" y=\"" << origin.y
         << "\" width=\"" << box.width << "\" height=\"" << box.height << "\" fill=\"" << box.fill
         << "\" stroke=\"" << box.stroke << "\" stroke-width=\"" << box_stroke_width << "\"/>\n";
+}
+void write_anchored_box(std::ostream &geometry, const AnchoredBox &box, const Node &owner, Point origin) {
     geometry << "{\"id\":" << json(box.id) << ",\"owner\":" << json(owner.id)
              << ",\"offset\":[" << box.offset.x << ',' << box.offset.y << "],\"x\":" << origin.x
              << ",\"y\":" << origin.y << ",\"width\":" << box.width << ",\"height\":" << box.height
@@ -1691,43 +1706,39 @@ struct Comparison {
     double panel_width, panel_height;
     std::vector<std::string> changes;
     std::vector<std::vector<PathCommand>> clearance_paths;
+    std::vector<double> sizes{};
     double width() const { return 2 * panel_width + 24; }
     double unit() const { return panel_width / 480; }
     double header() const { return (title.empty() ? 61 : 103) * unit(); }
     double height() const { return header() + panel_height + (note.empty() ? 8 : 51) * unit(); }
 };
 
-void draw_comparison(std::ostream &svg, std::ostream &geometry, const Comparison &pair, const Theme &theme) {
+void draw_comparison(std::ostream &svg, const Comparison &pair, const Theme &theme) {
     const auto unit = pair.unit();
     const auto body = pair.header();
     const auto font = theme.typeface.empty() ? "system-ui,sans-serif" : theme.typeface;
     const auto &accent = edge_stroke(theme, EdgeStyle::Accent);
     const auto &change = edge_stroke(theme, EdgeStyle::Warning);
-    auto text = [&](std::string_view role, const std::string &value, double x, double y,
-                    double width, double size, const std::string &colour) {
+    std::size_t heading = 0;
+    auto text = [&](std::string_view role, const std::string &value, double x, double y, const std::string &colour) {
         if (value.empty()) return;
-        // Reserve room for bold text and the fallback font. Don't keep
-        // shrinking a long sentence into an illegible single line.
-        const double estimate = edge_label_width(value) * 1.12 / span_label_size;
-        const double fitted = std::min(size * unit, width / std::max(estimate, 1.0));
-        if (fitted < 12 * unit)
-            fail(-1, "compare", std::string(role), "shorten the text to fit the comparison");
+        const double fitted = pair.sizes.at(heading++);
         svg << "<text data-part=\"" << role << "\" x=\"" << x << "\" y=\"" << y
             << "\" fill=\"" << colour << "\" font-family=\"" << font
             << "\" font-weight=\"600\" font-size=\"" << fitted << "\">" << xml(value) << "</text>\n";
     };
     const double inset = graph_margin;
     const double full = pair.width() - 2 * inset;
-    text("title", pair.title, inset, 31 * unit, full, 26, theme.text);
+    text("title", pair.title, inset, 31 * unit, theme.text);
     for (int side = 0; side != 2; ++side) {
         const double x = inset + side * (pair.panel_width + 24);
         const double width = pair.panel_width - 2 * inset;
         const auto &ink = side ? change : accent;
         svg << "<rect x=\"" << x << "\" y=\"" << body - 53 * unit << "\" width=\"" << width
             << "\" height=\"" << 2.5 * unit << "\" fill=\"" << ink << "\"/>\n";
-        text("panel", side ? "AFTER" : "BEFORE", x, body - 31 * unit, width, 12, ink);
+        text("panel", side ? "AFTER" : "BEFORE", x, body - 31 * unit, ink);
         text(side ? "after" : "before", side ? pair.second : pair.first,
-            x, body - 7 * unit, width, 19, theme.text);
+            x, body - 7 * unit, theme.text);
     }
     svg << "<path d=\"M" << pair.width() / 2 << ' ' << body - 53 * unit << " v"
         << pair.panel_height + 53 * unit << "\" stroke=\"" << theme.frame_stroke << "\" opacity=\"0.35\"/>\n";
@@ -1735,18 +1746,86 @@ void draw_comparison(std::ostream &svg, std::ostream &geometry, const Comparison
         svg << "<rect x=\"" << inset << "\" y=\"" << body + pair.panel_height << "\" width=\"" << full
             << "\" height=\"" << 36 * unit << "\" rx=\"" << 5 * unit << "\" fill=\"" << change
             << "\" fill-opacity=\"0.09\"/>\n";
-        text("note", pair.note, inset * 2, body + pair.panel_height + 23 * unit, full - 2 * inset, 15, theme.text);
+        text("note", pair.note, inset * 2, body + pair.panel_height + 23 * unit, theme.text);
     }
+}
+void write_comparison(std::ostream &geometry, Comparison &pair) {
+    const auto body = pair.header();
+    const auto unit = pair.unit();
+    const auto fit = [&](const char *role, const std::string &text, double width, double size) {
+        if (text.empty()) return;
+        const double fitted = std::min(size * unit, width / std::max(edge_label_width(text) * 1.12 / span_label_size, 1.0));
+        if (fitted < 12 * unit) fail(-1, "compare", role, "shorten the text to fit the comparison");
+        pair.sizes.push_back(fitted);
+    };
+    fit("title", pair.title, pair.width() - 2 * graph_margin, 26);
+    for (int side = 0; side != 2; ++side) {
+        fit("panel", side ? "AFTER" : "BEFORE", pair.panel_width - 2 * graph_margin, 12);
+        fit(side ? "after" : "before", side ? pair.second : pair.first, pair.panel_width - 2 * graph_margin, 19);
+    }
+    fit("note", pair.note, pair.width() - 4 * graph_margin, 15);
     geometry << ",\"comparison\":{\"title\":" << json(pair.title)
              << ",\"before\":" << json(pair.first) << ",\"after\":" << json(pair.second)
              << ",\"note\":" << json(pair.note) << ",\"panel_width\":" << pair.panel_width
              << ",\"panel_height\":" << pair.panel_height << ",\"offset_x\":" << pair.panel_width + 24
              << ",\"offset_y\":" << body << '}';
 }
+} // namespace
+
+// All data needed to paint after document close belongs to the snapshot.
+// The JSON and SVG encoders share paths, label anchors and shape transforms.
+struct Drawing {
+    std::vector<std::vector<PathCommand>> paths;
+    std::vector<double> widths;
+    std::vector<std::optional<ConnectorCaption>> captions;
+    std::vector<ResolvedSpan> spans;
+    std::vector<Point> boxes;
+    std::vector<std::size_t> frame_order;
+    std::vector<MarkPaths> marks;
+    std::optional<Comparison> comparison;
+    TextStyle style;
+    struct Label { Point centre; TextMetrics metrics; };
+    std::vector<std::optional<Label>> labels;
+};
+
+namespace {
+void write_label(std::ostream &geometry, const Drawing::Label &label, const std::string &text) {
+    const auto &m = label.metrics;
+    // Keep bearings relative to the layout origin. Both centres refer to the
+    // logical rectangle, including for scripts with a non-zero origin.
+    const double x = label.centre.x - m.logical.x - m.logical.width / 2;
+    const double y = label.centre.y - m.logical.y - m.logical.height / 2;
+    auto rect = [&](TextRect r) {
+        geometry << '[' << x + r.x << ',' << y + r.y << ',' << r.width << ',' << r.height << ']';
+    };
+    geometry << ",\"label_run\":{\"text\":" << json(text)
+             << ",\"centre\":[" << label.centre.x << ',' << label.centre.y << "],\"logical\":";
+    rect(m.logical);
+    geometry << ",\"ink\":";
+    rect(m.ink);
+    geometry << ",\"baseline\":" << y + m.baseline << ",\"missing\":" << m.missing << ",\"faces\":[";
+    for (std::size_t i = 0; i < m.faces.size(); ++i) {
+        if (i) geometry << ',';
+        geometry << json(m.faces[i]);
+    }
+    geometry << "]}";
+}
 
 void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacing, const Theme &theme,
                const std::optional<Preference> &preference, const std::vector<ResolvedSpan> &resolved_spans,
                const std::vector<Point> &box_origins, const Comparison *pair = nullptr) {
+    auto drawing = std::make_shared<Drawing>();
+    drawing->style = label_style(theme);
+    drawing->spans = resolved_spans;
+    drawing->boxes = box_origins;
+    drawing->marks.resize(snapshot.nodes.size());
+    drawing->labels.resize(snapshot.nodes.size());
+    for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
+        const auto &node = snapshot.nodes[i];
+        if (node.texts.empty())
+            drawing->labels[i] = Drawing::Label{{node.position.x + node.width / 2, node.position.y + node.height / 2},
+                                                measure_text(drawing->style, node.label)};
+    }
     double left = std::numeric_limits<double>::infinity(), top = left;
     double right = -left, bottom = -left;
     auto bounds = [&](Point p, double extent = 0) {
@@ -1776,7 +1855,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         bounds(node.position);
         bounds({node.position.x + node.width, node.position.y + node.height});
     }
-    std::vector<std::vector<PathCommand>> paths;
+    auto &paths = drawing->paths;
     paths.reserve(snapshot.edges.size());
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
@@ -1807,7 +1886,8 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         if (span.head != ArrowHead::None) bounds(resolved.path.back().end, arrow_extent);
         if (!span.label.empty()) label_bounds(span.label, resolved.label_position);
     }
-    std::vector<std::optional<ConnectorCaption>> captions(snapshot.edges.size());
+    auto &captions = drawing->captions;
+    captions.resize(snapshot.edges.size());
     if (std::any_of(snapshot.edges.begin(), snapshot.edges.end(), [](const Edge &edge) { return !edge.label.empty(); })) {
         std::vector<Bounds> occupied;
         const auto occupy = [&](Point at, double width, double height) {
@@ -1823,7 +1903,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
             const auto &edge = snapshot.edges[i];
             if (edge.label.empty()) continue;
-            captions[i] = place_caption(edge, occupied);
+            captions[i] = place_caption(edge, occupied, measure_text(caption_style(theme), edge.label).centred_width());
             const auto ink = captions[i]->ink;
             occupied.push_back(ink);
             bounds(ink.top_left);
@@ -1842,13 +1922,9 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     snapshot.theme = theme;
     snapshot.style = style;
     snapshot.spacing = spacing;
-    std::ostringstream svg, geometry;
-    svg.imbue(std::locale::classic()); geometry.imbue(std::locale::classic());
-    svg << std::setprecision(17); geometry << std::setprecision(17);
-    svg << "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"" << left << ' ' << top
-        << ' ' << right - left << ' ' << bottom - top << "\" width=\"" << right - left
-        << "pt\" height=\"" << bottom - top << "pt\">\n";
-    draw_arrow_markers(svg, theme, snapshot.edges, spans);
+    std::ostringstream geometry;
+    geometry.imbue(std::locale::classic());
+    geometry << std::setprecision(17);
     geometry << "{\"version\":1,\"units\":\"pt\",\"orientation\":\"x-right-y-down\",\"connector_style\":\""
              << connector_style_name(style) << "\",\"connector_spacing\":\"" << spacing << "\",\"bounds\":["
              << left << ',' << top << ',' << right - left << ',' << bottom - top << ']'
@@ -1856,13 +1932,14 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
     const bool has_containers = !snapshot.containers.empty();
     if (!theme.typeface.empty()) geometry << ",\"typeface\":" << json(theme.typeface);
     if (!theme.canvas.empty()) {
-        svg << "<rect data-part=\"canvas\" x=\"" << left << "\" y=\"" << top << "\" width=\""
-            << right - left << "\" height=\"" << bottom - top << "\" fill=\"" << theme.canvas << "\"/>\n";
         geometry << ",\"theme\":{\"canvas\":" << json(theme.canvas) << ",\"frame_fill\":" << json(theme.frame_fill)
                  << ",\"frame_stroke\":" << json(theme.frame_stroke) << ",\"connector\":" << json(theme.connector)
                  << ",\"text\":" << json(theme.text) << '}';
     }
-    if (pair) draw_comparison(svg, geometry, *pair, theme);
+    if (pair) {
+        drawing->comparison = *pair;
+        write_comparison(geometry, *drawing->comparison);
+    }
     if (!snapshot.edges.empty()) {
         geometry << ",\"edge_palette\":{";
         for (std::size_t index = 0; index < edge_style_names.size(); ++index) {
@@ -1899,37 +1976,16 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
             while (!ancestors.empty()) {
                 const auto index = ancestors.back();
                 ancestors.pop_back();
-                draw_frame(svg, snapshot.containers[index], index, theme);
+                drawing->frame_order.push_back(index);
             }
         }
         geometry << ']';
-        for (const auto &frame : snapshot.containers) draw_frame_ports(svg, frame, theme);
-    }
-    for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
-        const auto &edge = snapshot.edges[i];
-        svg << "<path id=\"e" << i << "\" data-id=\"" << xml(edge.id)
-            << "\" fill=\"none\" stroke=\"" << edge_stroke(theme, edge.style)
-            << "\" stroke-width=\"" << edge_stroke_width(i) << '"';
-        if (pair && !pair->changes[i].empty()) svg << " data-change=\"" << pair->changes[i] << '"';
-        if (edge.reporting) svg << " data-reporting-group=\"" << xml(snapshot.nodes[edge.target].id) << '"';
-        if (!edge.routing_group.empty()) svg << " data-routing-group=\"" << xml(edge.routing_group)
-            << "\" data-routing-kind=\"trunk\"";
-        draw_arrow_end(svg, edge.head, edge.style);
-        draw_world_path(svg, paths[i]);
-        svg << "/>\n";
-        if (captions[i]) {
-            svg << "<g data-edge-label=\"" << xml(edge.id) << "\">";
-            draw_connector_label(svg, edge.label, captions[i]->anchor, theme);
-            svg << "</g>\n";
-        }
     }
     if (!spans.empty()) {
         geometry << ",\"spans\":[";
         for (std::size_t i = 0; i < spans.size(); ++i) {
             if (i) geometry << ',';
             serialize_span(geometry, snapshot.nodes, spans[i], resolved_spans[i]);
-            if (boxes.empty() || spans[i].line == SpanLine::Guide)
-                draw_span(svg, spans[i], resolved_spans[i], i, theme);
         }
         geometry << ']';
     }
@@ -1938,11 +1994,9 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         for (std::size_t i = 0; i < boxes.size(); ++i) {
             if (i) geometry << ',';
             const auto &box = boxes[i];
-            write_anchored_box(svg, geometry, box, snapshot.nodes[box.owner], box_origins[i]);
+            write_anchored_box(geometry, box, snapshot.nodes[box.owner], box_origins[i]);
         }
         geometry << ']';
-        for (std::size_t i = 0; i < spans.size(); ++i)
-            if (spans[i].line != SpanLine::Guide) draw_span(svg, spans[i], resolved_spans[i], i, theme);
     }
     geometry << ",\"nodes\":[";
     for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
@@ -1976,34 +2030,23 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         }
         if (has_containers) serialize_membership(geometry, snapshot.containers, node.parent, node.position);
         if (node.drawing) serialize_node_drawing(geometry, *node.drawing);
-        svg << "<g id=\"n" << i << "\" data-id=\"" << xml(node.id) << '"';
-        if (const auto &drawing = node.drawing) {
-            svg << " data-shape=\"" << xml(drawing->shape) << "\">";
-            draw_node_path(svg, node, drawing->outline, "outline", drawing->fill, drawing->stroke);
-            if (!drawing->detail.empty()) draw_node_path(svg, node, drawing->detail, "detail", "none", drawing->stroke);
-        } else {
-            svg << "><rect x=\"" << node.position.x << "\" y=\"" << node.position.y << "\" width=\""
-                << node.width << "\" height=\"" << node.height << "\" fill=\""
-                << (theme.canvas.empty() ? "#eff6ff" : theme.canvas) << "\" stroke=\""
-                << (theme.canvas.empty() ? "#2563eb" : theme.frame_stroke) << "\"/>";
-        }
-        if (!node.marks.empty()) write_node_marks(geometry, svg, node);
-        if (node.texts.empty()) {
-            svg << "<text x=\"" << node.position.x + node.width / 2 << "\" y=\""
-                << node.position.y + node.height / 2 << "\" text-anchor=\"middle\" dominant-baseline=\"middle\" "
-                << "font-family=\"" << (!theme.typeface.empty() ? theme.typeface :
-                    (theme.canvas.empty() ? "sans-serif" : "system-ui,sans-serif"))
-                << (theme.canvas.empty() ? "\" font-size=\"12\"" : "\" font-size=\"13\" font-weight=\"500\"")
-                << " fill=\"" << theme.text << "\">" << xml(node.label) << "</text>";
-        } else {
-            write_node_texts(geometry, svg, node, i, theme);
-        }
+        if (!node.marks.empty()) write_node_marks(geometry, node, drawing->marks[i]);
+        if (!node.texts.empty()) write_node_texts(geometry, node);
+        if (drawing->labels[i] && !node.label.empty()) write_label(geometry, *drawing->labels[i], node.label);
         geometry << '}';
-        svg << "</g>\n";
     }
-    geometry << "],\"edges\":[";
+    geometry << "],\"drawing\":{\"version\":1,\"engine\":\"Pango\",\"engine_version\":" << json(text_engine_version())
+             << ",\"family\":" << json(drawing->style.family) << ",\"size\":" << drawing->style.size
+             << ",\"weight\":" << drawing->style.weight << ",\"frame_order\":[";
+    for (std::size_t i = 0; i < drawing->frame_order.size(); ++i) {
+        if (i) geometry << ',';
+        geometry << json(snapshot.containers[drawing->frame_order[i]].id);
+    }
+    geometry << "]},\"edges\":[";
+    drawing->widths.reserve(snapshot.edges.size());
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
+        drawing->widths.push_back(edge_stroke_width(i));
         const auto [source, target] = endpoints(edge);
         if (i) geometry << ',';
         geometry << "{\"id\":" << json(edge.id) << ",\"source\":" << json(endpoint_id(snapshot, source))
@@ -2017,7 +2060,7 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
         serialize_path(geometry, paths[i]);
         geometry << ",\"style\":\"" << edge_style_name(edge.style)
                  << "\",\"stroke\":" << json(edge_stroke(theme, edge.style))
-                 << ",\"stroke_width\":" << edge_stroke_width(i);
+                 << ",\"stroke_width\":" << drawing->widths.back();
         if (edge.requested_clearance) geometry << ",\"clearance\":" << *edge.requested_clearance;
         if (captions[i]) {
             const auto [label, ink] = *captions[i];
@@ -2123,10 +2166,91 @@ void serialize(Snapshot &snapshot, ConnectorStyle style, std::string_view spacin
              << ",\"route_length\":" << route_length << ",\"bend_count\":" << bends
              << ",\"movement_available\":" << (input.has_previous ? "true" : "false")
              << ",\"movement_sum\":" << movement << "}}}";
-    svg << "</svg>\n";
-    snapshot.geometry = geometry.str(); snapshot.svg = svg.str();
+    snapshot.geometry = geometry.str();
+    snapshot.drawing = std::move(drawing);
 }
 } // namespace
+
+std::string Snapshot::svg() const {
+    if (!drawing) return {};
+    const auto &snapshot = *this;
+    const auto &paths = drawing->paths;
+    const auto &captions = drawing->captions;
+    const auto &resolved_spans = drawing->spans;
+    const auto &spans = input->spans;
+    const auto &boxes = input->anchored_boxes;
+    const auto &pair = drawing->comparison;
+    const auto left = minimum.x, top = minimum.y, right = maximum.x, bottom = maximum.y;
+    std::ostringstream svg;
+    svg.imbue(std::locale::classic());
+    svg << std::setprecision(17);
+    svg << "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"" << left << ' ' << top
+        << ' ' << right - left << ' ' << bottom - top << "\" width=\"" << right - left
+        << "pt\" height=\"" << bottom - top << "pt\">\n";
+    draw_arrow_markers(svg, theme, snapshot.edges, spans);
+    if (!theme.canvas.empty()) {
+        svg << "<rect data-part=\"canvas\" x=\"" << left << "\" y=\"" << top << "\" width=\""
+            << right - left << "\" height=\"" << bottom - top << "\" fill=\"" << theme.canvas << "\"/>\n";
+    }
+    if (pair) draw_comparison(svg, *pair, theme);
+    for (auto index : drawing->frame_order) draw_frame(svg, containers[index], index, theme);
+    for (const auto &frame : containers) draw_frame_ports(svg, frame, theme);
+    for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
+        const auto &edge = snapshot.edges[i];
+        svg << "<path id=\"e" << i << "\" data-id=\"" << xml(edge.id)
+            << "\" fill=\"none\" stroke=\"" << edge_stroke(theme, edge.style)
+            << "\" stroke-width=\"" << drawing->widths[i] << '"';
+        if (pair && !pair->changes[i].empty()) svg << " data-change=\"" << pair->changes[i] << '"';
+        if (edge.reporting) svg << " data-reporting-group=\"" << xml(snapshot.nodes[edge.target].id) << '"';
+        if (!edge.routing_group.empty()) svg << " data-routing-group=\"" << xml(edge.routing_group)
+            << "\" data-routing-kind=\"trunk\"";
+        draw_arrow_end(svg, edge.head, edge.style);
+        draw_world_path(svg, paths[i]);
+        svg << "/>\n";
+        if (captions[i]) {
+            svg << "<g data-edge-label=\"" << xml(edge.id) << "\">";
+            draw_connector_label(svg, edge.label, captions[i]->anchor, theme);
+            svg << "</g>\n";
+        }
+    }
+    for (std::size_t i = 0; i < spans.size(); ++i)
+        if (boxes.empty() || spans[i].line == SpanLine::Guide)
+            draw_span(svg, spans[i], resolved_spans[i], i, theme);
+    if (!boxes.empty()) {
+        for (std::size_t i = 0; i < boxes.size(); ++i) draw_anchored_box(svg, boxes[i], drawing->boxes[i]);
+        for (std::size_t i = 0; i < spans.size(); ++i)
+            if (spans[i].line != SpanLine::Guide) draw_span(svg, spans[i], resolved_spans[i], i, theme);
+    }
+    for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
+        const auto &node = snapshot.nodes[i];
+        svg << "<g id=\"n" << i << "\" data-id=\"" << xml(node.id) << '"';
+        if (const auto &drawing = node.drawing) {
+            svg << " data-shape=\"" << xml(drawing->shape) << "\">";
+            draw_node_path(svg, node, drawing->outline, "outline", drawing->fill, drawing->stroke);
+            if (!drawing->detail.empty()) draw_node_path(svg, node, drawing->detail, "detail", "none", drawing->stroke);
+        } else {
+            svg << "><rect x=\"" << node.position.x << "\" y=\"" << node.position.y << "\" width=\""
+                << node.width << "\" height=\"" << node.height << "\" fill=\""
+                << (theme.canvas.empty() ? "#eff6ff" : theme.canvas) << "\" stroke=\""
+                << (theme.canvas.empty() ? "#2563eb" : theme.frame_stroke) << "\"/>";
+        }
+        if (!node.marks.empty()) draw_node_marks(svg, node, drawing->marks[i]);
+        if (drawing->labels[i]) {
+            const auto point = drawing->labels[i]->centre;
+            const auto &font = drawing->style;
+            svg << "<text x=\"" << point.x << "\" y=\"" << point.y
+                << "\" text-anchor=\"middle\" dominant-baseline=\"middle\" font-family=\"" << font.family
+                << "\" font-size=\"" << font.size << '"';
+            if (font.weight != 400) svg << " font-weight=\"" << font.weight << '"';
+            svg << " fill=\"" << theme.text << "\">" << xml(node.label) << "</text>";
+        } else {
+            draw_node_texts(svg, node, i, theme);
+        }
+        svg << "</g>\n";
+    }
+    svg << "</svg>\n";
+    return svg.str();
+}
 
 std::shared_ptr<const Snapshot> compare_graphs(const Snapshot &before, const Snapshot &after,
         std::string title, std::string first, std::string second, std::string note) {
@@ -2878,6 +3002,11 @@ void Document::set_edge_palette(std::array<std::string, 3> colours) {
         fail(-1, operation, "", "each edge palette colour must be #RRGGBB");
     theme_.edge_colours = std::move(colours);
 }
+double Document::label_width(const std::string &label) const {
+    require_open(*this, "label_width");
+    if (!valid_text(label, 4096, true)) fail(-1, "label_width", "", "invalid node label");
+    return measure_text(label_style(theme_), label).centred_width();
+}
 void Document::set_typeface(std::string_view family) {
     require_open(*this, "set_typeface");
     // Use only installed families with a portable generic fallback in exported SVG.
@@ -2902,6 +3031,7 @@ std::shared_ptr<const LayoutInput> Document::capture(Settings settings) const {
     require_open(*this, "capture");
     if (settings.seed < 1 || settings.seed > 2147483647) fail(-1, "capture", "", "seed is outside 1..2147483647");
     auto input = std::make_shared<LayoutInput>();
+    input->caption_family = caption_style(theme_).family;
     input->identity = identity; input->revision = revision; input->settings = settings;
     input->has_previous = has_positions; input->nodes = nodes; input->edges = edges;
     input->spans = spans_;

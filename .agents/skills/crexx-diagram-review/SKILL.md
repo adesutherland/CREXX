@@ -36,7 +36,11 @@ is unavailable, describe the limit and show the closest native result.
 
 ## Choose the composition
 
-Check the source with `check FILE`, then `draw FILE NEW_DIRECTORY`.
+Check the source with `check FILE`. When `assessment.graphPreflight` is
+available, use `preflight FILE --width 640` on graphs with the intended
+font and width. Check `node-label-overflow` and `label_fit.unmeasured`.
+Preserve explicit constraints. Try automatic width in a copy if allowed.
+Run `draw FILE NEW_DIRECTORY` with the same style choices.
 For an editable shared graph add `--placed` to capture the original view,
 imported model text and geometry. Keep that snapshot private unless the
 recipient should have all of those sources.

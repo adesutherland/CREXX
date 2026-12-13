@@ -21,7 +21,7 @@ for asset in index.html panel.html board.mjs app-manifest.yaml scene.json; do
 done
 scene="$work/app/scene.json"
 # Independent source revision from the original relative-path SHA-256 contract.
-grep -Fq '"sourceRevision":"3f4bea7b84f580d8e43a431720a7836daf09ea1df9f601e148ed84d8aab6485c"' "$scene"
+grep -Fq '"sourceRevision":"3d4ba297472843e3887ecc0070cac277b0931b375d021da8b951edd0870f0ff5"' "$scene"
 grep -Fq '"start":{"x":1,"y":0.5},"end":{"x":0,"y":0.5},"shape":"straight"' "$scene"
 grep -Fq '"start":{"x":0.5,"y":1},"end":{"x":0.5,"y":0},"shape":"straight"' "$scene"
 
@@ -59,7 +59,7 @@ if command -v node >/dev/null; then
     node "$checks/check_miro_board.mjs" "$work/app" >"$work/review.json"
 else
     revision=$(sed -n 's/.*"revision":"\([0-9a-f][0-9a-f]*\)".*/\1/p' "$scene")
-    printf '%s\n' '{"view":"checkout-paths","revision":"'"$revision"'","sourceRevision":"3f4bea7b84f580d8e43a431720a7836daf09ea1df9f601e148ed84d8aab6485c","changes":[{"op":"move","id":"publisher","dx":36,"dy":0},{"op":"caption","id":"emit","label":"Publishes order event"}],"issues":[]}' >"$work/review.json"
+    printf '%s\n' '{"view":"checkout-paths","revision":"'"$revision"'","sourceRevision":"3d4ba297472843e3887ecc0070cac277b0931b375d021da8b951edd0870f0ff5","changes":[{"op":"move","id":"publisher","dx":36,"dy":0},{"op":"caption","id":"emit","label":"Publishes order event"}],"issues":[]}' >"$work/review.json"
 fi
 
 cp -- "$source" "$work/original.diagram"
@@ -87,7 +87,7 @@ grep -Fq 'source or imported model revision' "$work/failed"
 cmp -- "$scene" "$work/previous/scene.json"
 "$tool" draw "$source" "$work/updated" --placed
 "$tool" miro-export "$work/updated" "$work/changed"
-if grep -Fq '"sourceRevision":"3f4bea7b84f580d8e43a431720a7836daf09ea1df9f601e148ed84d8aab6485c"' "$work/changed/scene.json"; then
+if grep -Fq '"sourceRevision":"3d4ba297472843e3887ecc0070cac277b0931b375d021da8b951edd0870f0ff5"' "$work/changed/scene.json"; then
     exit 1
 fi
 

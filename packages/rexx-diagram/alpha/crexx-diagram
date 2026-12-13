@@ -12,6 +12,7 @@ Usage
   crexx-diagram skills install --host codex|antigravity
   crexx-diagram config explain
   crexx-diagram check SOURCE [--view ID]
+  crexx-diagram preflight GRAPH [--width PIXELS] [--theme NAME] [--font NAME] [--connectors STYLE]
   crexx-diagram draw SOURCE NEW_DIRECTORY [--placed] [--view ID] [--theme NAME] [--font NAME] [--connectors STYLE]
   crexx-diagram compare BEFORE.diagram AFTER.diagram NEW_DIRECTORY [--title TEXT] [--note TEXT] [drawing options]
   crexx-diagram guide KIND|labels|workflow|settings|palette|compare
@@ -285,6 +286,14 @@ case "$command" in
         if [ -d "$drawing" ]; then drawing=$drawing/diagram.json; fi
         [ -f "$drawing" ] || fail "expected drawing geometry"
         exec "$program" scorecard "$(absolute_path "$1")" "$drawing"
+        ;;
+    preflight)
+        [ "$#" -gt 0 ] && [ -f "$1" ] || usage_error
+        source=$(absolute_path "$1")
+        shift
+        settings "$@"
+        exec "$program" preflight "$source" "$(preference theme original)" "$(preference font system)" \
+            "$(preference connectorStyle square)" "$(preference publicationWidthPx 640)"
         ;;
     assess|scan)
         [ "$#" -gt 0 ] || usage_error
