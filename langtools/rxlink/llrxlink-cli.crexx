@@ -20,6 +20,8 @@ help: procedure = .void
   say '  -s            Strip source and TRACE metadata'
   say '  -i            Preserve inline metadata in the output'
   say '  --no-inline   Keep calls even when an eligible RXI1 seal exists'
+  say '  --gc-procs    Prune unreachable procedures and unused import stubs'
+  say '  --no-gc-procs Keep all procedures and import stubs (default)'
   say '  -d            Accept debug mode'
   say '  -h, -?        Show this help'
   return
@@ -44,6 +46,7 @@ command: class
   _strip = .int
   _preserve = .int
   _inline = .int
+  _gc_procs = .int
   _inputs = .int
 
   *: factory
@@ -62,6 +65,8 @@ command: class
         when option == '-S' then _strip = 1
         when option == '-I' then _preserve = 1
         when option == '--NO-INLINE' then _inline = 0
+        when option == '--GC-PROCS' then _gc_procs = 1
+        when option == '--NO-GC-PROCS' then _gc_procs = 0
         when option == '-D' then nop
         when option == '-O' | option == '-R' | option == '-M' | option == '-P' | option == '-L' | option == '-C' | option == '-E' then do
           i = i + 1
@@ -95,7 +100,7 @@ command: class
     end
     if _inputs = 0 then do; call fail 'no input files'; return 1; end
     if _output == '' then do; call fail 'no output file specified'; return 1; end
-    if \_job.link(_strip,_preserve,_inline) then do; call fail _job.error(); return 1; end
+    if \_job.link(_strip,_preserve,_inline,_gc_procs) then do; call fail _job.error(); return 1; end
     if \write_result(rxbin_path(_output),_job.image(),'','wb') then return 1
     if _map \== '' then if \write_result(_map,''x as .binary,_job.map_text(),'w') then return 1
     if _providers \== '' then if \write_result(_providers,''x as .binary,_job.providers_text(),'w') then return 1
@@ -122,6 +127,7 @@ command: class
 
   directive: method = .int
     arg line = .string, path = .string, line_no = .int
+    sym = .string; subkey = .string; sq = .string
     if line == '' | left(line,1) == '#' | left(line,1) == '*' then return 1
     key = upper(word(line,1))
     value = strip(substr(line,length(key)+1))
@@ -130,6 +136,7 @@ command: class
       if (quote == '"' | quote == "'") & right(value,1) == quote then value = substr(value,2,length(value)-2)
     end
     if key == 'NOINLINE' & value == '' then do; _inline = 0; return 1; end
+    if key == 'NOGCPROCS' & value == '' then do; _gc_procs = 0; return 1; end
     if value == '' then return fail(path 'line' line_no 'missing value for' key)
     select
       when key == 'INPUT' then return add_input(value)
@@ -142,6 +149,18 @@ command: class
       when key == 'STRIP' & upper(value) == 'SOURCE' then do; _strip = 1; return 1; end
       when key == 'STRIP' & upper(value) == 'INLINE' then do; _preserve = 0; return 1; end
       when key == 'PRESERVE' & upper(value) == 'INLINE' then do; _preserve = 1; return 1; end
+      when key == 'GC' & upper(value) == 'PROCS' then do; _gc_procs = 1; return 1; end
+      when key == 'NOGC' & upper(value) == 'PROCS' then do; _gc_procs = 0; return 1; end
+      when key == 'KEEP' & upper(word(value,1)) == 'EXPORT' then do
+        subkey = word(value,1)
+        sym = strip(substr(value,length(subkey)+1))
+        if length(sym) >= 2 then do
+          sq = left(sym,1)
+          if (sq == '"' | sq == "'") & right(sym,1) == sq then sym = substr(sym,2,length(sym)-2)
+        end
+        if sym == '' then return fail(path 'line' line_no 'missing value for KEEP EXPORT')
+        ok = _job.keep_export(sym)
+      end
       otherwise return fail(path 'line' line_no 'invalid control directive' line)
     end
     if \ok then return fail(_job.error())

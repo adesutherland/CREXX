@@ -62,6 +62,16 @@ plugin to discover declarations. Keep exits disabled and PARSE excluded.
      + `llrxas` `.jtable auto`) under
      [`R1OPT-PHASE3`](../toolchain/PLAN.md#approved-release-1-toolchain--shared-level-l-optimisation-plan-r1opt-phase14-13-december-2026)
      in `lib/rxfnsl/` for reuse across Levels B, G, C, N and O (`llcompiler_b_phase3_lowering`).
+   * **BC-02i** (`R1OPT-AC05` / `4F`, done; Release verdict approved
+     14 December 2026). Refine inline `assembler` operand pinning and `raw` IR
+     effect summaries in [`llbbody.crexx`](levelb/llbbody.crexx),
+     [`llbir.crexx`](levelb/llbir.crexx) and [`llbemit.crexx`](levelb/llbemit.crexx)
+     so read-only non-link/non-ref inline assembly operands remain eligible for
+     shared `formalborrow` zero-copy entry elision (`length`, `pos`, `substr`,
+     `strip`), lower constant-default optional arguments (`?arg` + default) in a
+     single `readarg` pass without duplicate flag tests, and fold constant
+     counted-loop `BY` steps with `advance`-local `+1` increments enabling
+     downstream RXAS `bctp` fusion (`llcompiler_b_phase3_lowering`).
 
 The [generation check](tests/levelb/generation.md) qualifies the selected
 Level B toolchain on the local host. It checks nested arithmetic with G1,

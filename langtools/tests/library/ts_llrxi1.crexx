@@ -3,6 +3,7 @@ options levelb
 import rxfnsb
 import llrxascatalog
 import llrxbin
+import llrxgraph
 import llrxi1capsule
 import llrxi1splice
 
@@ -414,7 +415,7 @@ cell_gate_checks: procedure = .int
   svc = .llrxi1splice..service(); selected = .binary; empty = .binary
   size = 8*(count+1); assembler bresize selected,size
   result = .llrxi1splice..splice_result
-  failed = svc.splice_cells(pools,mods,graph,empty)
+  failed = svc.splice_cells(mods,pools,empty,graph)
   failures = check(failed.error() \== '' & mods.cellbytes(0) = code,'wrong provider map is atomic')
   do mode = 0 to 4
     select mode
@@ -438,11 +439,11 @@ cell_gate_checks: procedure = .int
         call pools.setrecord(0,seal,1,row)
       end
     end
-    result = svc.splice_cells(pools,mods,graph,selected)
+    result = svc.splice_cells(mods,pools,selected,graph)
     failures = failures + check(result.error() == '' & result.total_accepted_sites() = 0 & result.total_cleanup_ticks() = 0 & mods.cellbytes(0) = code,'cell fallback preserves CALL1 exactly, case' mode)
   end
   call pools.setrecord(0,seal,1,original.payload(0,seal))
-  result = svc.splice_cells(pools,mods,graph,selected)
+  result = svc.splice_cells(mods,pools,selected,graph)
   failures = failures + check(result.error() == '' & result.total_accepted_sites() = 1 & result.unmodified_cleanup_ticks() = 0,'current selected seal admits one caller')
   failures = failures + check(mods.cell(0,0) = cat.find('strlen','RR') & mods.cell(0,2) = 0 & mods.cellbytes(1) = inputmods.cellbytes(0),'normal expansion starts with STRLEN of caller r0 and retains provider')
   return failures
@@ -936,6 +937,9 @@ main: procedure = .int
   failures = failures + check(fresh_cg.lookup_capsule_entry('demo.big70k') = 0 & fresh_cg.lookup_capsule_entry('demo.cap4097') = 0 & fresh_cg.lookup_capsule_entry('demo.cap4096') > 0 & fresh_cg.lookup_capsule_entry('demo.smallbin') > 0, 'registered seals include normal siblings and omit oversized-constant procedures')
 
   failures = failures + optimize_rxbin_checks(cat)
+  failures = failures + phase4_4f_checks(cat)
+  failures = failures + phase4_4a_checks(cat)
+  failures = failures + phase4_4c_checks(cat)
 
   say 'failures=' || failures
   return failures
@@ -1090,19 +1094,18 @@ optimize_rxbin_checks: procedure = .int
   opt_w2 = sp.optimize_rxbin(b_w2.finish(), 1, 1, 1000000, 1000000, 0)
   txt_w2 = render_plain_rxas(opt_w2.rxbin())
   exp_w2 = '.globals=0' || nl || nl
-  exp_w2 = exp_w2 || 'getter_branch() .locals=3 .expose=demo.getter' || nl
+  exp_w2 = exp_w2 || 'getter_branch() .locals=2 .expose=demo.getter' || nl
   exp_w2 = exp_w2 || '   attrgeti r0,1,a1' || nl
-  exp_w2 = exp_w2 || '   icopy r1,r0' || nl
-  exp_w2 = exp_w2 || '   bne l4,r1,0' || nl
+  exp_w2 = exp_w2 || '   bne l3,r0,0' || nl
   exp_w2 = exp_w2 || '   ret 0' || nl
-  exp_w2 = exp_w2 || 'l4:' || nl
-  exp_w2 = exp_w2 || '   iadd r2,r1,1' || nl
-  exp_w2 = exp_w2 || '   ret r2' || nl || nl
+  exp_w2 = exp_w2 || 'l3:' || nl
+  exp_w2 = exp_w2 || '   iadd r1,r0,1' || nl
+  exp_w2 = exp_w2 || '   ret r1' || nl || nl
   if txt_w2 \== exp_w2 then do
     say '--- EXPECTED W2 ---'; say exp_w2
     say '--- ACTUAL W2 ---'; say txt_w2
   end
-  failures = failures + check(txt_w2 == exp_w2, 'W2 forwards copy r0,a1 into attrlink, demotes to attrgeti, fuses ieq+brf to bne, and coalesces iadd+copy')
+  failures = failures + check(txt_w2 == exp_w2, 'W2 forwards copy r0,a1 into attrlink, demotes to attrgeti, elides boundary icopy via move-biased coalescing, fuses ieq+brf to bne, and coalesces iadd+copy')
 
   /* W3: Pass 2 arbitrary-R (R=80 > 64) packed liveness DCE, dead itos strip, and sigbr handler liveness preservation. */
   b_w3 = .rxbin_mod('optw3')
@@ -1232,17 +1235,14 @@ optimize_rxbin_checks: procedure = .int
   call b_w5a.emit1(op_retr, 3)
   opt_w5a = sp.optimize_rxbin(b_w5a.finish(), 1, 1, 1000000, 1000000, 0)
   txt_w5a = render_plain_rxas(opt_w5a.rxbin())
-  /* Pass 3 expires live intervals at end_head[pos] after start_head[pos] so multi-operand
-   * instructions never alias a dying read with their destination; the post-mutation attrgeti
-   * reuses r1 freed after iadd, yielding .locals=4 (down from 6). */
   exp_w5a = '.globals=0' || nl || nl
-  exp_w5a = exp_w5a || 'mut_copy_dst() .locals=4 .expose=demo.mutdst' || nl
+  exp_w5a = exp_w5a || 'mut_copy_dst() .locals=3 .expose=demo.mutdst' || nl
   exp_w5a = exp_w5a || '   copy r0,a1' || nl
-  exp_w5a = exp_w5a || '   attrgeti r2,1,a1' || nl
-  exp_w5a = exp_w5a || '   iadd r3,r2,2' || nl
-  exp_w5a = exp_w5a || '   attrseti r0,1,r3' || nl
-  exp_w5a = exp_w5a || '   attrgeti r1,1,r0' || nl
-  exp_w5a = exp_w5a || '   ret r1' || nl || nl
+  exp_w5a = exp_w5a || '   attrgeti r1,1,a1' || nl
+  exp_w5a = exp_w5a || '   iadd r2,r1,2' || nl
+  exp_w5a = exp_w5a || '   attrseti r0,1,r2' || nl
+  exp_w5a = exp_w5a || '   attrgeti r2,1,r0' || nl
+  exp_w5a = exp_w5a || '   ret r2' || nl || nl
   if txt_w5a \== exp_w5a then do
     say '--- EXPECTED W5a ---'; say exp_w5a
     say '--- ACTUAL W5a ---'; say txt_w5a
@@ -1271,4 +1271,734 @@ optimize_rxbin_checks: procedure = .int
     say '--- ACTUAL W5b ---'; say txt_w5b
   end
   failures = failures + check(txt_w5b == exp_w5b, 'W5b attrseti on copy source increments write_ver so post-mutation attrgeti reads snapshot r0')
+  return failures
+
+/** Merge 3 single-module RXBIN008 images into one shared-pool multi-module container
+ * and compute the 1-based cross-module provider map for imported PROC_CONSTs.
+ */
+merge_three_modules: procedure = .int
+  arg cat = .llrxascatalog..catalog, img0 = .binary, img1 = .binary, img2 = .binary, ,
+      expose out_mods = .llrxbin..modules, expose out_pools = .llrxbin..pools, ,
+      expose out_graph = .llrxbin..graph, expose out_selected = .binary
+  constant NONE = 4294967295
+  d0 = .llrxbin..image; d1 = .llrxbin..image; d2 = .llrxbin..image
+  cur_img = .llrxbin..image; cur_p = .llrxbin..pools; cur_m = .llrxbin..modules
+  imgs = .llrxbin..image[]; src_p = .llrxbin..pools[]; src_m = .llrxbin..modules[]; src_g = .llrxbin..graph[]
+  binder = .llrxgraph..binding; origs = .int[]
+  bases = .int[]; counts = .int[]; sizes = .int[]
+  def_sym = .string[]; def_pid1 = .int[]; def_cnt = .int
+  total_recs = .int; m = .int; id = .int; dst_id = .int; base = .int; kind = .int
+  row = .binary; u = .int; exp_id = .int; exp_row = .binary; nlen = .int; sym = .string
+  cells = .binary; words = .int; w = .int; op = .int; ar = .int; j = .int; p_op = .int
+  p_head = .int; e_head = .int; m_head = .int; k = .int
+
+  d0 = .llrxbin..image(); d1 = .llrxbin..image(); d2 = .llrxbin..image()
+  if \d0.decode(img0) | \d1.decode(img1) | \d2.decode(img2) then return 0
+  imgs[1] = d0; imgs[2] = d1; imgs[3] = d2
+  total_recs = 0
+  do m = 1 to 3
+    cur_img = imgs[m]
+    cur_p = cur_img.pooldata()
+    cur_m = cur_img.moduledata()
+    src_p[m] = cur_p
+    src_m[m] = cur_m
+    bases[m] = total_recs
+    counts[m] = cur_p.records(0)
+    total_recs = total_recs + counts[m]
+  end
+  out_pools = .llrxbin..pools()
+  sizes[1] = total_recs
+  if \out_pools.reset(sizes) then return 0
+  out_mods = .llrxbin..modules()
+  call out_mods.reset(3)
+
+  def_cnt = 0
+  do m = 1 to 3
+    base = bases[m]
+    cur_p = src_p[m]
+    cur_m = src_m[m]
+    do id = 0 to counts[m] - 1
+      dst_id = base + id
+      kind = cur_p.kind(0, id)
+      row = cur_p.payload(0, id)
+      if kind = 4 then do
+        u = <at..u32>(0) row
+        if u <> NONE then <at..u32>(0) row = u + base
+        u = <at..u32>(16) row
+        if u <> NONE then <at..u32>(16) row = u + base
+        if (<at..i32>(4) row) >= 0 & (<at..u32>(16) row) <> NONE then do
+          exp_id = (<at..u32>(16) row) - base
+          exp_row = cur_p.payload(0, exp_id)
+          nlen = <at..u32>(12) exp_row
+          if nlen > 0 then do
+            sym = (<at..binary>(16, nlen) exp_row) as .string
+            def_cnt = def_cnt + 1
+            def_sym[def_cnt] = sym
+            def_pid1[def_cnt] = dst_id + 1
+          end
+        end
+      end
+      else if kind = 6 then do
+        u = <at..u32>(0) row
+        if u <> NONE then <at..u32>(0) row = u + base
+        <at..u32>(4) row = (<at..u32>(4) row) + base
+      end
+      else if kind = 16 then do
+        u = <at..u32>(0) row
+        if u <> NONE then <at..u32>(0) row = u + base
+        u = <at..u32>(4) row
+        if u <> NONE then <at..u32>(4) row = u + base
+        <at..u32>(16) row = (<at..u32>(16) row) + base
+        <at..u32>(20) row = (<at..u32>(20) row) + base
+      end
+      call out_pools.setrecord(0, dst_id, kind, row)
+    end
+
+    cells = cur_m.cellbytes(0)
+    words = cur_m.wordcount(0)
+    w = 0
+    do while w < words
+      op = <packed..int>(w) cells
+      ar = out_mods.arity(op)
+      do j = 0 to ar - 1
+        p_op = out_mods.pool_operand(op, j)
+        if p_op >= 0 then <packed..int>(w + j + 1) cells = (<packed..int>(w + j + 1) cells) + base
+      end
+      w = w + ar + 1
+    end
+    p_head = cur_m.headerfield(0, 2); if p_head <> NONE then p_head = p_head + base
+    e_head = cur_m.headerfield(0, 3); if e_head <> NONE then e_head = e_head + base
+    m_head = cur_m.headerfield(0, 4); if m_head <> NONE then m_head = m_head + base
+    if \out_mods.define(m - 1, cur_m.namebytes(0), cur_m.descriptionbytes(0), 0, cur_m.headerfield(0, 0), cur_m.headerfield(0, 1), p_head, e_head, m_head, cells) then return 0
+  end
+
+  src_g[1] = d0.graphdata(); src_g[2] = d1.graphdata(); src_g[3] = d2.graphdata()
+  origs[1] = 1; origs[2] = 2; origs[3] = 3
+  binder = .llrxgraph..binding()
+  if \binder.bind_modules(out_mods, out_pools, src_g, origs) then return 0
+  out_graph = binder.graphdata()
+
+  w = total_recs * 8
+  out_selected = '' as .binary; assembler bresize out_selected, w
+  do id = 0 to total_recs - 1
+    if out_pools.kind(0, id) = 4 then do
+      row = out_pools.payload(0, id)
+      if (<at..i32>(4) row) < 0 & (<at..u32>(16) row) <> NONE then do
+        exp_row = out_pools.payload(0, <at..u32>(16) row)
+        nlen = <at..u32>(12) exp_row
+        if nlen > 0 then do
+          sym = (<at..binary>(16, nlen) exp_row) as .string
+          do k = 1 to def_cnt
+            if def_sym[k] == sym then do
+              <packed..int>(id) out_selected = def_pid1[k]
+              leave
+            end
+          end
+        end
+      end
+    end
+  end
+  return 1
+
+/** Handwritten witnesses for Phase 4F-1 (SSA partitioning, move-biased coalescing, typed copy
+ * propagation, concat->append) and Phase 4F-2 (inc rX; br L -> bctp L, rX backedge fusion).
+ */
+phase4_4f_checks: procedure = .int
+  arg cat = .llrxascatalog..catalog
+  failures = .int; nl = .string; sp = .llrxi1splice..service
+  op_loadi = .int; op_scopy = .int; op_icopy = .int; op_strlen = .int
+  op_iadd_rrr = .int; op_iadd_rri = .int; op_igt_rrr = .int; op_brt = .int; op_br = .int
+  op_concat_rrr = .int; op_retr = .int; pid = .int
+  b_w6a = .rxbin_mod; opt_w6a = .llrxi1splice..opt_result; txt_w6a = .string; exp_w6a = .string
+  b_w6b = .rxbin_mod; opt_w6b = .llrxi1splice..opt_result; txt_w6b = .string; exp_w6b = .string
+
+  failures = 0
+  nl = d2c(10)
+  sp = .llrxi1splice..service()
+
+  op_loadi = cat.find('load', 'RI')
+  op_scopy = cat.find('scopy', 'RR')
+  op_icopy = cat.find('icopy', 'RR')
+  op_strlen = cat.find('strlen', 'RR')
+  op_iadd_rrr = cat.find('iadd', 'RRR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_igt_rrr = cat.find('igt', 'RRR')
+  op_brt = cat.find('brt', 'LR')
+  op_br = cat.find('br', 'L')
+  op_concat_rrr = cat.find('concat', 'RRR')
+  op_retr = cat.find('ret', 'R')
+
+  /* W6a: Typed scopy propagation + iadd r_next,r_j,1; icopy r_j,r_next; br L_head -> bctp L_head,r_j! */
+  b_w6a = .rxbin_mod('optw6a')
+  pid = b_w6a.add_local_proc('sum_loop', 'demo.loop', 5)
+  /* locals=5 (r0..r4 = 0..4), a0=5, a1=6, a2=7 */
+  call b_w6a.emit2(op_scopy, 3, 7)
+  call b_w6a.emit2(op_strlen, 0, 3)
+  call b_w6a.emit2(op_loadi, 1, zigzag(1))
+  /* L_head is at cur_word() = 9; igt(4)+brt(3)+iadd(4)+iadd(4)+icopy(3)+br(2) = +20 -> L_exit = 29 */
+  call b_w6a.emit3(op_igt_rrr, 4, 1, 6)
+  call b_w6a.emit2(op_brt, 29, 4)
+  call b_w6a.emit3(op_iadd_rrr, 0, 0, 1)
+  call b_w6a.emit3(op_iadd_rri, 2, 1, zigzag(1))
+  call b_w6a.emit2(op_icopy, 1, 2)
+  call b_w6a.emit1(op_br, 9)
+  call b_w6a.emit1(op_retr, 0)
+
+  opt_w6a = sp.optimize_rxbin(b_w6a.finish(), 1, 1, 1000000, 1000000, 0)
+  txt_w6a = render_plain_rxas(opt_w6a.rxbin())
+  exp_w6a = '.globals=0' || nl || nl
+  exp_w6a = exp_w6a || 'sum_loop() .locals=2 .expose=demo.loop' || nl
+  exp_w6a = exp_w6a || '   strlen r0,a2' || nl
+  exp_w6a = exp_w6a || '   load r1,1' || nl
+  exp_w6a = exp_w6a || 'l2:' || nl
+  exp_w6a = exp_w6a || '   bgt l5,r1,a1' || nl
+  exp_w6a = exp_w6a || '   iadd r0,r0,r1' || nl
+  exp_w6a = exp_w6a || '   bctp l2,r1' || nl
+  exp_w6a = exp_w6a || 'l5:' || nl
+  exp_w6a = exp_w6a || '   ret r0' || nl || nl
+  if txt_w6a \== exp_w6a then do
+    say '--- EXPECTED W6a ---'; say exp_w6a
+    say '--- ACTUAL W6a ---'; say txt_w6a
+  end
+  failures = failures + check(txt_w6a == exp_w6a, 'W6a collapses iadd+icopy+br to 1-insn bctp loop backedge and elides boundary scopy')
+
+  /* W6b: concat+scopy -> append + disjoint PART_STR/PART_INT_SSA + exit scopy move-biased coalescing! */
+  b_w6b = .rxbin_mod('optw6b')
+  pid = b_w6b.add_local_proc('repeat_append', 'demo.repapp', 6)
+  /* locals=6 (r0..r5 = 0..5), a0=6, a1=7, a2=8, a3=9 */
+  call b_w6b.emit2(op_scopy, 0, 7)
+  call b_w6b.emit2(op_loadi, 1, zigzag(1))
+  /* L_loop is at cur_word() = 6; igt(4)+brt(3)+concat(4)+scopy(3)+iadd(4)+icopy(3)+br(2) = +23 -> L_exit = 29 */
+  call b_w6b.emit3(op_igt_rrr, 4, 1, 9)
+  call b_w6b.emit2(op_brt, 29, 4)
+  call b_w6b.emit3(op_concat_rrr, 2, 0, 8)
+  call b_w6b.emit2(op_scopy, 0, 2)
+  call b_w6b.emit3(op_iadd_rri, 3, 1, zigzag(1))
+  call b_w6b.emit2(op_icopy, 1, 3)
+  call b_w6b.emit1(op_br, 6)
+  call b_w6b.emit2(op_scopy, 5, 0)
+  call b_w6b.emit1(op_retr, 5)
+
+  opt_w6b = sp.optimize_rxbin(b_w6b.finish(), 1, 1, 1000000, 1000000, 0)
+  txt_w6b = render_plain_rxas(opt_w6b.rxbin())
+  exp_w6b = '.globals=0' || nl || nl
+  exp_w6b = exp_w6b || 'repeat_append() .locals=2 .expose=demo.repapp' || nl
+  exp_w6b = exp_w6b || '   scopy r0,a1' || nl
+  exp_w6b = exp_w6b || '   load r1,1' || nl
+  exp_w6b = exp_w6b || 'l2:' || nl
+  exp_w6b = exp_w6b || '   bgt l5,r1,a3' || nl
+  exp_w6b = exp_w6b || '   append r0,a2' || nl
+  exp_w6b = exp_w6b || '   bctp l2,r1' || nl
+  exp_w6b = exp_w6b || 'l5:' || nl
+  exp_w6b = exp_w6b || '   ret r0' || nl || nl
+  if txt_w6b \== exp_w6b then do
+    say '--- EXPECTED W6b ---'; say exp_w6b
+    say '--- ACTUAL W6b ---'; say txt_w6b
+  end
+  failures = failures + check(txt_w6b == exp_w6b, 'W6b rewrites concat+scopy to append, fuses bctp, separates PART_STR/PART_INT_SSA, and coalesces exit scopy')
+  return failures
+
+/** Handwritten witnesses for Phase 4A O(V + E) bottom-up Tarjan SCC call-DAG splicing & re-sealing:
+ *   - W7: Intra-module `mid -> private_leaf` splicing + re-sealing inside `optimize_components(..., seal_inline=1)`
+ *         producing a cross-module-eligible tag-16 RXI1 seal on `mid` with `(flags & 14) = 0`.
+ *   - W8a: 3-module multi-hop cross-module chain (`main -> mid -> leaf`, with `main` at module 0 before `mid` and `leaf`)
+ *          collapsing `call1` count in `main` to 0 and folding constant `strlen("hello") + 1 = 6` in one `splice_cells` call.
+ *   - W8b: Mutual recursion (`ping <-> pong` + `acyclic_leaf`) refusing cyclic expansion while splicing `acyclic_leaf` into `ping`.
+ */
+phase4_4a_checks: procedure = .int
+  arg cat = .llrxascatalog..catalog
+  failures = .int; nl = .string
+  sp = .llrxi1splice..service; sp2 = .llrxi1splice..service; svc = .llrxi1capsule..service
+  op_loads = .int; op_loadi = .int; op_strlen = .int; op_iadd_rri = .int
+  op_call1 = .int; op_ble_lri = .int; op_retr = .int; op_reti = .int
+  b_intra = .rxbin_mod; p_priv = .int; p_mid = .int; raw_intra = .binary
+  img_in = .llrxbin..image; mods = .llrxbin..modules; pools = .llrxbin..pools; graph = .llrxbin..graph
+  opt_intra = .llrxi1splice..opt_result; sealed_intra = .binary; txt_intra = .string
+  empty_prov = .binary; sz_prov = .int; sres_intra = .llrxi1splice..splice_result
+  id = .int; row = .binary; sid = .int; bid = .int; sym = .string; raw_cap = .binary
+  dec = .llrxi1capsule..decoded_capsule; found_mid_seal = .int
+  b_main = .rxbin_mod; b_mid = .rxbin_mod; b_leaf = .rxbin_mod; sid_h = .int; imp_m = .int; imp_l = .int
+  s_mid = .binary; s_leaf = .binary; selected = .binary; sres_3 = .llrxi1splice..splice_result
+  main_cells = .binary; n_calls = .int; w = .int; op = .int; ar = .int; words = .int
+  b_ping = .rxbin_mod; b_pong = .rxbin_mod; b_aleaf = .rxbin_mod
+  imp_pong = .int; imp_aleaf = .int; imp_ping = .int
+  s_ping = .binary; s_pong = .binary; s_aleaf = .binary
+  mods_c = .llrxbin..modules; pools_c = .llrxbin..pools; graph_c = .llrxbin..graph; sel_c = .binary
+  sres_c = .llrxi1splice..splice_result; ping_calls = .int; pong_calls = .int; seals_left = .int
+  m_i = .int; m_chain = .int[]; c_i = .int
+
+  failures = 0
+  nl = d2c(10)
+  sp = .llrxi1splice..service()
+  svc = sp.capsule_service()
+
+  op_loads = cat.find('load', 'RS')
+  op_loadi = cat.find('load', 'RI')
+  op_strlen = cat.find('strlen', 'RR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_call1 = cat.find('call1', 'RPR')
+  op_ble_lri = cat.find('ble', 'LRI')
+  op_retr = cat.find('ret', 'R')
+  op_reti = cat.find('ret', 'I')
+
+  /* W7: Intra-module mid -> private_leaf splicing + seal_inline=1 inside optimize_components!
+   * Emit caller mid at word 0 BEFORE private_leaf (p_mid=0, exp_mid=1, p_priv=2) to verify
+   * bottom-up Tarjan topological evaluation followed by sw-ordered Phase B packing! */
+  b_intra = .rxbin_mod('intramod')
+  p_mid = b_intra.add_local_proc('mid', 'demo.mid', 2)
+  /* locals=2 (r0=0, r1=1), a0=2, a1=3; p_priv will be pool record 2 */
+  call b_intra.emit3(op_call1, 0, 2, 3)
+  call b_intra.emit3(op_iadd_rri, 1, 0, zigzag(5))
+  call b_intra.emit1(op_retr, 1)
+  p_priv = b_intra.add_local_proc('private_leaf', '', 1)
+  failures = failures + check(p_mid = 0 & p_priv = 2, 'W7 lexical order fixture places mid before private_leaf')
+  /* locals=1 (r0=0), a0=1, a1=2 */
+  call b_intra.emit3(op_iadd_rri, 0, 2, zigzag(10))
+  call b_intra.emit1(op_retr, 0)
+  raw_intra = b_intra.finish()
+
+  img_in = .llrxbin..image()
+  if \img_in.decode(raw_intra) then return check(0, img_in.error())
+  mods = img_in.moduledata(); pools = img_in.pooldata(); graph = img_in.graphdata()
+  opt_intra = sp.optimize_components(mods, pools, graph, 1, 1, 1, 40, 160)
+  failures = failures + check(opt_intra.error() == '', 'W7 optimize_components(..., seal_inline=1) succeeds and preserves intra-module call at rrxas stage')
+  sz_prov = pools.records(0) * 8; empty_prov = '' as .binary; assembler bresize empty_prov,sz_prov
+  sres_intra = sp.splice_cells(mods, pools, empty_prov, graph, 160, 1, 40)
+  failures = failures + check(sres_intra.error() == '' & sres_intra.total_accepted_sites() = 1, 'W7 link-time splice_cells splices intra-module mid->private_leaf bottom-up')
+  sealed_intra = img_in.compose(mods, pools, graph, 0)
+  txt_intra = render_plain_rxas(sealed_intra)
+  if count_sub('call1 ', txt_intra) <> 0 | count_sub('iadd r0,a1,10', txt_intra) <> 2 | count_sub('iadd r1,r0,5', txt_intra) <> 1 then do
+    say '--- ACTUAL W7 ---'; say txt_intra
+  end
+  failures = failures + check(count_sub('call1 ', txt_intra) = 0 & count_sub('iadd r0,a1,10', txt_intra) = 2 & count_sub('iadd r1,r0,5', txt_intra) = 1, 'W7 intra-module mid splices private_leaf to 0 calls (iadd r0,a1,10; iadd r1,r0,5)')
+
+  found_mid_seal = 0
+  do id = 0 to pools.records(0) - 1
+    if pools.kind(0, id) = 16 then do
+      row = pools.payload(0, id)
+      sid = <at..u32>(16) row; bid = <at..u32>(20) row
+      sym = svc.pool_value_bytes(pools, 0, sid) as .string
+      if sym == 'demo.mid' then do
+        raw_cap = svc.pool_value_bytes(pools, 0, bid)
+        dec = svc.decode_capsule(raw_cap)
+        if dec.error() == '' & (dec.flags() <and> 14) = 0 then found_mid_seal = 1
+      end
+    end
+  end
+  failures = failures + check(found_mid_seal = 1, 'W7 re-sealed demo.mid tag-16 RXI1 capsule has (flags & 14) = 0 (cross-module eligible)')
+  sp2 = .llrxi1splice..service()
+  failures = failures + check(sp2.register_sealed_rxbin(sealed_intra) = 2, 'W7 both demo.mid and intramod#private_leaf seals register cleanly')
+
+  /* W8a: 3-module multi-hop chain (module 0 main -> module 1 demo.mid -> module 2 demo.leaf)! */
+  b_main = .rxbin_mod('mainmod')
+  sid_h = b_main.add_string('hello')
+  imp_m = b_main.add_import_proc('demo.mid', 'demo.mid')
+  call b_main.add_local_proc('main', 'demo.main', 2)
+  call b_main.emit2(op_loads, 0, sid_h)
+  call b_main.emit3(op_call1, 1, imp_m, 0)
+  call b_main.emit1(op_retr, 1)
+
+  b_mid = .rxbin_mod('midmod')
+  imp_l = b_mid.add_import_proc('demo.leaf', 'demo.leaf')
+  call b_mid.add_local_proc('mid', 'demo.mid', 2)
+  /* locals=2 (r0=0, r1=1), a0=2, a1=3 */
+  call b_mid.emit3(op_call1, 0, imp_l, 3)
+  call b_mid.emit3(op_iadd_rri, 1, 0, zigzag(1))
+  call b_mid.emit1(op_retr, 1)
+
+  b_leaf = .rxbin_mod('leafmod')
+  call b_leaf.add_local_proc('leaf', 'demo.leaf', 1)
+  /* locals=1 (r0=0), a0=1, a1=2 */
+  call b_leaf.emit2(op_strlen, 0, 2)
+  call b_leaf.emit1(op_retr, 0)
+
+  s_mid = svc.seal_rxbin(b_mid.finish(), 0)
+  s_leaf = svc.seal_rxbin(b_leaf.finish(), 0)
+  if \merge_three_modules(cat, b_main.finish(), s_mid, s_leaf, mods, pools, graph, selected) then do
+    return failures + check(0, 'W8a merge_three_modules fixture')
+  end
+  sres_3 = sp.splice_cells(mods, pools, selected, graph, 160, 1, 40)
+  failures = failures + check(sres_3.error() == '' & sres_3.total_accepted_sites() = 2 & sres_3.unmodified_cleanup_ticks() = 0, 'W8a 3-module main->mid->leaf chain splices both hops in one splice_cells call with 0 leaf ticks')
+
+  main_cells = mods.cellbytes(0); words = mods.wordcount(0)
+  n_calls = 0; w = 0
+  do while w < words
+    op = <packed..int>(w) main_cells; ar = mods.arity(op)
+    if op = op_call1 then n_calls = n_calls + 1
+    w = w + ar + 1
+  end
+  failures = failures + check(n_calls = 0 & words = 9 & mods.cell(0, 0) = op_loadi & mods.cell(0, 2) = 5 & mods.cell(0, 3) = op_iadd_rri & mods.cell(0, 6) = 1, 'W8a main collapses to 0 calls and post-splice constant-folds strlen("hello") to load r0,5; iadd r1,r0,1')
+
+  found_mid_seal = 0
+  do id = 0 to pools.records(0) - 1
+    if pools.kind(0, id) = 16 then do
+      row = pools.payload(0, id)
+      sym = svc.pool_value_bytes(pools, 0, <at..u32>(16) row) as .string
+      if sym == 'demo.mid' then do
+        raw_cap = svc.pool_value_bytes(pools, 0, <at..u32>(20) row)
+        dec = svc.decode_capsule(raw_cap)
+        if dec.error() == '' & dec.insn_count() = 3 & dec.const_count() = 0 then found_mid_seal = 1
+      end
+    end
+  end
+  failures = failures + check(found_mid_seal = 1, 'W8a preserve_inline=1 refreshes demo.mid META_INLINE seal to call-free 3-insn inlined body')
+
+  /* W8b: Mutual recursion (ping <-> pong) + acyclic_leaf cycle guard! */
+  b_ping = .rxbin_mod('pingmod')
+  imp_aleaf = b_ping.add_import_proc('demo.aleaf', 'demo.aleaf')
+  imp_pong = b_ping.add_import_proc('demo.pong', 'demo.pong')
+  call b_ping.add_local_proc('ping', 'demo.ping', 2)
+  /* locals=2 (r0=0, r1=1), a0=2, a1=3; ble(4)+call1(4)+call1(4)+ret(2) = 14 -> l_done = 14 */
+  call b_ping.emit3(op_ble_lri, 14, 3, zigzag(0))
+  call b_ping.emit3(op_call1, 0, imp_aleaf, 3)
+  call b_ping.emit3(op_call1, 1, imp_pong, 0)
+  call b_ping.emit1(op_retr, 1)
+  call b_ping.emit1(op_reti, zigzag(0))
+
+  b_pong = .rxbin_mod('pongmod')
+  imp_ping = b_pong.add_import_proc('demo.ping', 'demo.ping')
+  call b_pong.add_local_proc('pong', 'demo.pong', 2)
+  /* ble(4)+iadd(4)+call1(4)+ret(2) = 14 -> l_done = 14 */
+  call b_pong.emit3(op_ble_lri, 14, 3, zigzag(0))
+  call b_pong.emit3(op_iadd_rri, 0, 3, zigzag(-1))
+  call b_pong.emit3(op_call1, 1, imp_ping, 0)
+  call b_pong.emit1(op_retr, 1)
+  call b_pong.emit1(op_reti, zigzag(0))
+
+  b_aleaf = .rxbin_mod('aleafmod')
+  call b_aleaf.add_local_proc('aleaf', 'demo.aleaf', 1)
+  call b_aleaf.emit3(op_iadd_rri, 0, 2, zigzag(-1))
+  call b_aleaf.emit1(op_retr, 0)
+
+  s_ping = svc.seal_rxbin(b_ping.finish(), 0)
+  s_pong = svc.seal_rxbin(b_pong.finish(), 0)
+  s_aleaf = svc.seal_rxbin(b_aleaf.finish(), 0)
+  if \merge_three_modules(cat, s_ping, s_pong, s_aleaf, mods_c, pools_c, graph_c, sel_c) then do
+    return failures + check(0, 'W8b merge_three_modules fixture')
+  end
+  sres_c = sp.splice_cells(mods_c, pools_c, sel_c, graph_c, 160, 1, 40)
+  failures = failures + check(sres_c.error() == '' & sres_c.total_accepted_sites() = 1, 'W8b Tarjan SCC blocks mutual recursion ping<->pong while splicing acyclic_leaf into ping')
+
+  main_cells = mods_c.cellbytes(0); words = mods_c.wordcount(0)
+  ping_calls = 0; w = 0
+  do while w < words
+    op = <packed..int>(w) main_cells; ar = mods_c.arity(op)
+    if op = op_call1 then ping_calls = ping_calls + 1
+    w = w + ar + 1
+  end
+  main_cells = mods_c.cellbytes(1); words = mods_c.wordcount(1)
+  pong_calls = 0; w = 0
+  do while w < words
+    op = <packed..int>(w) main_cells; ar = mods_c.arity(op)
+    if op = op_call1 then pong_calls = pong_calls + 1
+    w = w + ar + 1
+  end
+  seals_left = 0
+  do m_i = 0 to 2
+    m_chain = svc.metadata_chain(pools_c, 0, mods_c.headerfield(m_i, 4))
+    do c_i = 1 to m_chain[0]
+      if pools_c.kind(0, m_chain[c_i]) = 16 then seals_left = seals_left + 1
+    end
+  end
+  failures = failures + check(ping_calls = 1 & pong_calls = 1 & seals_left = 1, 'W8b ping retains 1 call to pong, pong retains 1 call to ping, and preserve_inline=1 unlinks cyclic seals leaving only demo.aleaf')
+  return failures
+
+/** Invoke a 0-argument procedure by name inside a module loaded via loadmodule(). */
+exec_loaded_proc0: procedure = .int
+  arg mod_num = .int, target_name = .string
+  procs_obj = .binary; entry_obj = .binary; name_reg = .string
+  cnt = .int; idx = .int; ptr_reg = .int; fn_ptr = .int; zero = .int; res = .int
+  if mod_num <= 0 then return -999999
+  cnt = 0; ptr_reg = 0; fn_ptr = 0; zero = 0; res = -999998
+  assembler metaloadedprocs procs_obj,mod_num
+  assembler getattrs cnt,procs_obj
+  do idx = 1 to cnt
+    assembler attrlink entry_obj,procs_obj,idx
+    assembler attrlink name_reg,entry_obj,1
+    if name_reg == target_name then do
+      assembler attrlink ptr_reg,entry_obj,2
+      fn_ptr = ptr_reg
+      assembler unlink ptr_reg
+    end
+    assembler unlink name_reg
+    assembler unlink entry_obj
+    if fn_ptr <> 0 then leave
+  end
+  if fn_ptr = 0 then return -999997
+  assembler dcall res,fn_ptr,zero
+  return res
+
+/** Independent handwritten RXAS witnesses for Phase 4C:
+ *   - W9a (4C-1): Intra-block attrlink window coalescing (3 -> 1 attrlink, 3 -> 1 unlink).
+ *   - W9b (4C-2): Header-dominated natural-loop read-only attrlink + blen hoisting (multi-packet + 0-trip).
+ *   - W9c (4C-2): Negative mutation guard (bappend inside loop prevents blen hoisting).
+ */
+phase4_4c_checks: procedure = .int
+  arg cat = .llrxascatalog..catalog
+  failures = .int; nl = .string; sp = .llrxi1splice..service
+  op_loadi = .int; op_loadb = .int; op_iadd_rrr = .int; op_iadd_rri = .int; op_imul_rri = .int
+  op_attrlink = .int; op_unlink = .int; op_setattrs = .int
+  op_blen = .int; op_bresize = .int; op_bappend = .int; op_bgetu8 = .int; op_bsetu8 = .int
+  op_bgt_lrr = .int; op_bge_lri = .int; op_br = .int; op_call1 = .int; op_retr = .int
+  b_w9a = .rxbin_mod; opt_w9a = .llrxi1splice..opt_result; txt_w9a = .string; exp_w9a = .string
+  b_w9b = .rxbin_mod; opt_w9b = .llrxi1splice..opt_result; txt_w9b = .string; exp_w9b = .string
+  b_w9c = .rxbin_mod; opt_w9c = .llrxi1splice..opt_result; txt_w9c = .string
+  b_drv = .rxbin_mod; chunk_3 = .binary; init_a = .binary; init_b = .binary; init_e = .binary; init_c = .binary
+  sz_b = .int; bid_c3 = .int; bid_ia = .int; bid_ib = .int; bid_ie = .int; bid_ic = .int
+  imp_a = .int; imp_b = .int; imp_c = .int; pid = .int
+  p_lbl = .int; p_blen = .int; p_br = .int
+  tmp_dir = .string; last_ch = .string; p_w9a = .string; p_w9b = .string; p_w9c = .string; p_drv = .string
+  wb_ok = .int; m_a = .int; m_b = .int; m_c = .int; m_d = .int
+  res_a = .int; res_bm = .int; res_be = .int; res_c = .int
+
+  failures = 0
+  nl = d2c(10)
+  sp = .llrxi1splice..service()
+
+  op_loadi = cat.find('load', 'RI')
+  op_loadb = cat.find('load', 'RB')
+  op_iadd_rrr = cat.find('iadd', 'RRR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_imul_rri = cat.find('imult', 'RRI')
+  op_attrlink = cat.find('attrlink', 'RRI')
+  op_unlink = cat.find('unlink', 'R')
+  op_setattrs = cat.find('setattrs', 'RI')
+  op_blen = cat.find('blen', 'RR')
+  op_bresize = cat.find('bresize', 'RR')
+  op_bappend = cat.find('bappend', 'RR')
+  op_bgetu8 = cat.find('bgetu8', 'RRR')
+  op_bsetu8 = cat.find('bsetu8', 'RRR')
+  op_bgt_lrr = cat.find('bgt', 'LRR')
+  op_bge_lri = cat.find('bge', 'LRI')
+  op_br = cat.find('br', 'L')
+  op_call1 = cat.find('call1', 'RPR')
+  op_retr = cat.find('ret', 'R')
+  failures = failures + check(op_loadi >= 0 & op_loadb >= 0 & op_attrlink >= 0 & op_unlink >= 0 & op_setattrs >= 0 & op_blen >= 0 & op_bresize >= 0 & op_bappend >= 0 & op_bgetu8 >= 0 & op_bsetu8 >= 0 & op_bgt_lrr >= 0 & op_bge_lri >= 0 & op_call1 >= 0, 'W9 catalog opcodes resolved')
+
+  /* W9a: Straight-line block with 3 consecutive [attrlink rL, a1, 1 .. unlink rL] windows on .binary attr 1. */
+  b_w9a = .rxbin_mod('optw9a')
+  pid = b_w9a.add_local_proc('w9a_coalesce', 'demo.w9a', 6)
+  /* locals=6 (r0..r5 = 0..5), a0=6, a1=7 */
+  call b_w9a.emit2(op_loadi, 0, zigzag(0))
+  call b_w9a.emit3(op_attrlink, 3, 7, zigzag(1))
+  call b_w9a.emit3(op_bgetu8, 1, 3, 0)
+  call b_w9a.emit1(op_unlink, 3)
+  call b_w9a.emit2(op_loadi, 0, zigzag(1))
+  call b_w9a.emit3(op_iadd_rri, 2, 1, zigzag(5))
+  call b_w9a.emit3(op_attrlink, 4, 7, zigzag(1))
+  call b_w9a.emit3(op_bgetu8, 1, 4, 0)
+  call b_w9a.emit1(op_unlink, 4)
+  call b_w9a.emit3(op_iadd_rrr, 2, 2, 1)
+  call b_w9a.emit2(op_loadi, 0, zigzag(2))
+  call b_w9a.emit3(op_attrlink, 5, 7, zigzag(1))
+  call b_w9a.emit3(op_bsetu8, 5, 0, 2)
+  call b_w9a.emit3(op_bgetu8, 1, 5, 0)
+  call b_w9a.emit1(op_unlink, 5)
+  call b_w9a.emit3(op_iadd_rri, 1, 1, zigzag(7))
+  call b_w9a.emit1(op_retr, 1)
+
+  opt_w9a = sp.optimize_rxbin(b_w9a.finish(), 1, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w9a.error() == '', 'W9a optimize_rxbin succeeds cleanly')
+  txt_w9a = render_plain_rxas(opt_w9a.rxbin())
+  exp_w9a = '.globals=0' || nl || nl
+  exp_w9a = exp_w9a || 'w9a_coalesce() .locals=4 .expose=demo.w9a' || nl
+  exp_w9a = exp_w9a || '   load r0,0' || nl
+  exp_w9a = exp_w9a || '   attrlink r2,a1,1' || nl
+  exp_w9a = exp_w9a || '   bgetu8 r3,r2,r0' || nl
+  exp_w9a = exp_w9a || '   load r0,1' || nl
+  exp_w9a = exp_w9a || '   iadd r1,r3,5' || nl
+  exp_w9a = exp_w9a || '   bgetu8 r3,r2,r0' || nl
+  exp_w9a = exp_w9a || '   iadd r1,r1,r3' || nl
+  exp_w9a = exp_w9a || '   load r0,2' || nl
+  exp_w9a = exp_w9a || '   bsetu8 r2,r0,r1' || nl
+  exp_w9a = exp_w9a || '   bgetu8 r3,r2,r0' || nl
+  exp_w9a = exp_w9a || '   unlink r2' || nl
+  exp_w9a = exp_w9a || '   iadd r3,r3,7' || nl
+  exp_w9a = exp_w9a || '   ret r3' || nl || nl
+  if txt_w9a \== exp_w9a then do
+    say '--- ACTUAL W9a ---'; say txt_w9a
+    say '--- EXPECT W9a ---'; say exp_w9a
+  end
+  failures = failures + check(count_sub('attrlink ', txt_w9a) = 1 & count_sub('unlink ', txt_w9a) = 1, 'W9a 4C-1 coalesces 3 intra-block attrlink/unlink windows to 1 attrlink and 1 unlink')
+  failures = failures + check(txt_w9a == exp_w9a, 'W9a matches independent handwritten coalesced RXAS witness')
+
+  /* W9b: Natural loop `do while at + 4 <= blen(_buf)` with header attrlink+blen+unlink and 2 body attrlink+bgetu8+unlink. */
+  b_w9b = .rxbin_mod('optw9b')
+  pid = b_w9b.add_local_proc('w9b_pkt_sum', 'demo.w9b', 8)
+  /* locals=8 (r0..r7 = 0..7), a0=8, a1=9 */
+  call b_w9b.emit2(op_loadi, 0, zigzag(0))            /* 0..2: at = 0 */
+  call b_w9b.emit2(op_loadi, 1, zigzag(0))            /* 3..5: sum = 0 */
+  /* l_hdr = word 6; exit = word 61 */
+  call b_w9b.emit3(op_iadd_rri, 2, 0, zigzag(4))      /* 6..9: r2 = at + 4 */
+  call b_w9b.emit3(op_attrlink, 5, 9, zigzag(1))      /* 10..13 */
+  call b_w9b.emit2(op_blen, 3, 5)                     /* 14..16 */
+  call b_w9b.emit1(op_unlink, 5)                      /* 17..18 */
+  call b_w9b.emit3(op_bgt_lrr, 61, 2, 3)              /* 19..22: if at + 4 > blen goto 61 */
+  call b_w9b.emit3(op_attrlink, 6, 9, zigzag(1))      /* 23..26 */
+  call b_w9b.emit3(op_bgetu8, 4, 6, 0)                /* 27..30 */
+  call b_w9b.emit1(op_unlink, 6)                      /* 31..32 */
+  call b_w9b.emit3(op_iadd_rrr, 1, 1, 4)              /* 33..36 */
+  call b_w9b.emit3(op_iadd_rri, 2, 0, zigzag(3))      /* 37..40 */
+  call b_w9b.emit3(op_attrlink, 7, 9, zigzag(1))      /* 41..44 */
+  call b_w9b.emit3(op_bgetu8, 4, 7, 2)                /* 45..48 */
+  call b_w9b.emit1(op_unlink, 7)                      /* 49..50 */
+  call b_w9b.emit3(op_iadd_rrr, 1, 1, 4)              /* 51..54 */
+  call b_w9b.emit3(op_iadd_rri, 0, 0, zigzag(4))      /* 55..58 */
+  call b_w9b.emit1(op_br, 6)                          /* 59..60 */
+  call b_w9b.emit1(op_retr, 1)                        /* 61..62 */
+
+  opt_w9b = sp.optimize_rxbin(b_w9b.finish(), 1, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w9b.error() == '', 'W9b optimize_rxbin succeeds cleanly')
+  txt_w9b = render_plain_rxas(opt_w9b.rxbin())
+  exp_w9b = '.globals=0' || nl || nl
+  exp_w9b = exp_w9b || 'w9b_pkt_sum() .locals=6 .expose=demo.w9b' || nl
+  exp_w9b = exp_w9b || '   load r0,0' || nl
+  exp_w9b = exp_w9b || '   load r1,0' || nl
+  exp_w9b = exp_w9b || '   attrlink r2,a1,1' || nl
+  exp_w9b = exp_w9b || '   blen r3,r2' || nl
+  exp_w9b = exp_w9b || 'l4:' || nl
+  exp_w9b = exp_w9b || '   iadd r4,r0,4' || nl
+  exp_w9b = exp_w9b || '   bgt l13,r4,r3' || nl
+  exp_w9b = exp_w9b || '   bgetu8 r5,r2,r0' || nl
+  exp_w9b = exp_w9b || '   iadd r1,r1,r5' || nl
+  exp_w9b = exp_w9b || '   iadd r4,r0,3' || nl
+  exp_w9b = exp_w9b || '   bgetu8 r5,r2,r4' || nl
+  exp_w9b = exp_w9b || '   iadd r1,r1,r5' || nl
+  exp_w9b = exp_w9b || '   iadd r0,r0,4' || nl
+  exp_w9b = exp_w9b || '   br l4' || nl
+  exp_w9b = exp_w9b || 'l13:' || nl
+  exp_w9b = exp_w9b || '   unlink r2' || nl
+  exp_w9b = exp_w9b || '   ret r1' || nl || nl
+  if txt_w9b \== exp_w9b then do
+    say '--- ACTUAL W9b ---'; say txt_w9b
+    say '--- EXPECT W9b ---'; say exp_w9b
+  end
+  failures = failures + check(count_sub('attrlink ', txt_w9b) = 1 & count_sub('blen ', txt_w9b) = 1 & count_sub('unlink ', txt_w9b) = 1, 'W9b 4C-2 hoists to 1 attrlink, 1 blen, 1 unlink total (0 inside loop)')
+  failures = failures + check(txt_w9b == exp_w9b, 'W9b matches independent handwritten LICM RXAS witness')
+
+  /* W9c: Negative mutation guard — natural loop mutating linked .binary via bappend inside body! */
+  sz_b = 3; chunk_3 = '' as .binary; assembler bresize chunk_3,sz_b
+  <at..u8>(0) chunk_3 = 3; <at..u8>(1) chunk_3 = 4; <at..u8>(2) chunk_3 = 5
+  b_w9c = .rxbin_mod('optw9c')
+  bid_c3 = b_w9c.add_binary(chunk_3)
+  pid = b_w9c.add_local_proc('w9c_mut_loop', 'demo.w9c', 5)
+  /* locals=5 (r0..r4 = 0..4), a0=5, a1=6 */
+  call b_w9c.emit2(op_loadb, 0, bid_c3)               /* 0..2: r0 = [3,4,5] */
+  call b_w9c.emit2(op_loadi, 1, zigzag(0))            /* 3..5: iters = 0 */
+  /* l_hdr = word 6; l_exit = word 34 */
+  call b_w9c.emit3(op_attrlink, 3, 6, zigzag(1))      /* 6..9 */
+  call b_w9c.emit2(op_blen, 2, 3)                     /* 10..12 */
+  call b_w9c.emit1(op_unlink, 3)                      /* 13..14 */
+  call b_w9c.emit3(op_bge_lri, 34, 2, zigzag(7))      /* 15..18 */
+  call b_w9c.emit3(op_attrlink, 4, 6, zigzag(1))      /* 19..22 */
+  call b_w9c.emit2(op_bappend, 4, 0)                  /* 23..25: mutates linked .binary! */
+  call b_w9c.emit1(op_unlink, 4)                      /* 26..27 */
+  call b_w9c.emit3(op_iadd_rri, 1, 1, zigzag(1))      /* 28..31 */
+  call b_w9c.emit1(op_br, 6)                          /* 32..33 */
+  call b_w9c.emit3(op_iadd_rrr, 2, 2, 1)              /* 34..37 */
+  call b_w9c.emit1(op_retr, 2)                        /* 38..39 */
+
+  opt_w9c = sp.optimize_rxbin(b_w9c.finish(), 1, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w9c.error() == '', 'W9c optimize_rxbin succeeds cleanly')
+  txt_w9c = render_plain_rxas(opt_w9c.rxbin())
+  p_lbl = pos('l2:' || nl, txt_w9c)
+  p_blen = pos('blen ', txt_w9c)
+  p_br = pos('bctp l2,', txt_w9c)
+  if p_br = 0 then p_br = pos('br l2', txt_w9c)
+  if \(count_sub('attrlink ', txt_w9c) = 2 & count_sub('unlink ', txt_w9c) = 2 & p_lbl > 0 & p_blen > p_lbl & p_br > p_blen) then do
+    say '--- ACTUAL W9c ---'; say txt_w9c
+  end
+  failures = failures + check(count_sub('attrlink ', txt_w9c) = 2 & count_sub('unlink ', txt_w9c) = 2 & p_lbl > 0 & p_blen > p_lbl & p_br > p_blen, 'W9c negative mutation guard keeps blen and both attrlink windows inside bappend loop')
+
+  /* Execute optimized W9a, W9b (multi-packet AND 0-byte empty 0-trip!), and W9c in live rxbvm! */
+  sz_b = 3; init_a = '' as .binary; assembler bresize init_a,sz_b
+  <at..u8>(0) init_a = 10; <at..u8>(1) init_a = 20; <at..u8>(2) init_a = 30
+  sz_b = 10; init_b = '' as .binary; assembler bresize init_b,sz_b
+  <at..u8>(0) init_b = 10; <at..u8>(1) init_b = 99; <at..u8>(2) init_b = 99; <at..u8>(3) init_b = 4
+  <at..u8>(4) init_b = 20; <at..u8>(5) init_b = 88; <at..u8>(6) init_b = 88; <at..u8>(7) init_b = 7
+  <at..u8>(8) init_b = 55; <at..u8>(9) init_b = 66
+  init_e = '' as .binary
+  sz_b = 2; init_c = '' as .binary; assembler bresize init_c,sz_b
+  <at..u8>(0) init_c = 1; <at..u8>(1) init_c = 2
+
+  b_drv = .rxbin_mod('w9drvmod')
+  bid_ia = b_drv.add_binary(init_a)
+  bid_ib = b_drv.add_binary(init_b)
+  bid_ie = b_drv.add_binary(init_e)
+  bid_ic = b_drv.add_binary(init_c)
+  imp_a = b_drv.add_import_proc('demo.w9a', 'demo.w9a')
+  imp_b = b_drv.add_import_proc('demo.w9b', 'demo.w9b')
+  imp_c = b_drv.add_import_proc('demo.w9c', 'demo.w9c')
+
+  /* drv_w9a(): obj.attr1 = [10,20,30]; r2 = demo.w9a(obj) (=42); r3 = obj.attr1[2] (=35); ret 42*100+35 = 4235 */
+  pid = b_drv.add_local_proc('drv_w9a', '', 5)
+  call b_drv.emit2(op_setattrs, 0, zigzag(1))
+  call b_drv.emit3(op_attrlink, 1, 0, zigzag(1))
+  call b_drv.emit2(op_loadb, 1, bid_ia)
+  call b_drv.emit1(op_unlink, 1)
+  call b_drv.emit3(op_call1, 2, imp_a, 0)
+  call b_drv.emit2(op_loadi, 4, zigzag(2))
+  call b_drv.emit3(op_attrlink, 1, 0, zigzag(1))
+  call b_drv.emit3(op_bgetu8, 3, 1, 4)
+  call b_drv.emit1(op_unlink, 1)
+  call b_drv.emit3(op_imul_rri, 2, 2, zigzag(100))
+  call b_drv.emit3(op_iadd_rrr, 2, 2, 3)
+  call b_drv.emit1(op_retr, 2)
+
+  /* drv_w9b_multi(): obj.attr1 = 10-byte 2-packet buffer; ret demo.w9b(obj) (= (10+4)+(20+7) = 41) */
+  pid = b_drv.add_local_proc('drv_w9b_multi', '', 3)
+  call b_drv.emit2(op_setattrs, 0, zigzag(1))
+  call b_drv.emit3(op_attrlink, 1, 0, zigzag(1))
+  call b_drv.emit2(op_loadb, 1, bid_ib)
+  call b_drv.emit1(op_unlink, 1)
+  call b_drv.emit3(op_call1, 2, imp_b, 0)
+  call b_drv.emit1(op_retr, 2)
+
+  /* drv_w9b_empty(): obj.attr1 = 0-byte empty buffer (0-trip loop!); ret demo.w9b(obj) (= 0) */
+  pid = b_drv.add_local_proc('drv_w9b_empty', '', 3)
+  call b_drv.emit2(op_setattrs, 0, zigzag(1))
+  call b_drv.emit3(op_attrlink, 1, 0, zigzag(1))
+  call b_drv.emit2(op_loadb, 1, bid_ie)
+  call b_drv.emit1(op_unlink, 1)
+  call b_drv.emit3(op_call1, 2, imp_b, 0)
+  call b_drv.emit1(op_retr, 2)
+
+  /* drv_w9c(): obj.attr1 = [1,2]; ret demo.w9c(obj) (= final_blen(8) + iters(2) = 10) */
+  pid = b_drv.add_local_proc('drv_w9c', '', 3)
+  call b_drv.emit2(op_setattrs, 0, zigzag(1))
+  call b_drv.emit3(op_attrlink, 1, 0, zigzag(1))
+  call b_drv.emit2(op_loadb, 1, bid_ic)
+  call b_drv.emit1(op_unlink, 1)
+  call b_drv.emit3(op_call1, 2, imp_c, 0)
+  call b_drv.emit1(op_retr, 2)
+
+  tmp_dir = getenv('TMPDIR')
+  if tmp_dir == '' then tmp_dir = getenv('TEMP')
+  if tmp_dir == '' then tmp_dir = getenv('TMP')
+  if tmp_dir \== '' then do
+    last_ch = right(tmp_dir, 1)
+    if last_ch \== '/' & last_ch \== '\' then tmp_dir = tmp_dir || '/'
+  end
+  p_w9a = tmp_dir || 'crexx_ts_llrxi1_w9a.rxbin'
+  p_w9b = tmp_dir || 'crexx_ts_llrxi1_w9b.rxbin'
+  p_w9c = tmp_dir || 'crexx_ts_llrxi1_w9c.rxbin'
+  p_drv = tmp_dir || 'crexx_ts_llrxi1_w9drv.rxbin'
+
+  wb_ok = (writebinary(p_w9a, opt_w9a.rxbin()) > 0 & writebinary(p_w9b, opt_w9b.rxbin()) > 0 & writebinary(p_w9c, opt_w9c.rxbin()) > 0 & writebinary(p_drv, b_drv.finish()) > 0)
+  failures = failures + check(wb_ok, 'W9 write temporary optimized RXBIN008 modules for live VM execution')
+  m_a = loadmodule(p_w9a)
+  m_b = loadmodule(p_w9b)
+  m_c = loadmodule(p_w9c)
+  m_d = loadmodule(p_drv)
+  failures = failures + check(m_a > 0 & m_b > 0 & m_c > 0 & m_d > 0, 'W9 loadmodule links optimized W9a, W9b, W9c and driver into live rxbvm')
+
+  res_a = exec_loaded_proc0(m_d, 'drv_w9a')
+  res_bm = exec_loaded_proc0(m_d, 'drv_w9b_multi')
+  res_be = exec_loaded_proc0(m_d, 'drv_w9b_empty')
+  res_c = exec_loaded_proc0(m_d, 'drv_w9c')
+  failures = failures + check(res_a = 4235, 'W9a coalesced binary attrlink window executes accurately (4235, got ' || res_a || ')')
+  failures = failures + check(res_bm = 41, 'W9b hoisted loop attrlink+blen executes accurately on multi-packet buffer (41, got ' || res_bm || ')')
+  failures = failures + check(res_be = 0, 'W9b hoisted loop attrlink+blen executes accurately on 0-byte empty buffer / 0-trip loop (0, got ' || res_be || ')')
+  failures = failures + check(res_c = 10, 'W9c unhoisted mutating bappend loop executes accurately (10, got ' || res_c || ')')
+
   return failures

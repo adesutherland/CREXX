@@ -26,6 +26,15 @@ job: class
   _sites = .int
   _changed = .int
   _bypass = .int
+  _keep_exports = .string[]
+  _gc_ran = .int
+  _gc_bailout = .int
+  _gc_kept_procs = .int
+  _gc_pruned_procs = .int
+  _gc_pruned_imports = .int
+  _gc_pruned_modules = .int
+  _gc_map = .string
+  _gc_providers = .string
 
   *: factory
     _selection = .selection()
@@ -52,6 +61,14 @@ job: class
   omit: method = .int
     arg name = .string
     return selector('OMIT',name)
+
+  /** Preserve a named exported callable as an explicit root under gc_procs. */
+  keep_export: method = .int
+    arg symbol = .string
+    if _closed | _error \== '' then return 0
+    if symbol == '' then return fail('empty KEEP EXPORT symbol')
+    _keep_exports[_keep_exports[0]+1] = symbol
+    return 1
 
   selector: method = .int
     arg directive = .string, name = .string
@@ -91,12 +108,14 @@ job: class
    * are consumed before the independent output preservation decision.
    * @return 1 after the entire image passes graph and RXBIN validation */
   link: method = .int
-    arg strip_source = 0, preserve_inline = 0, enable_inline = 1
+    arg strip_source = 0, preserve_inline = 0, enable_inline = 1, gc_procs = 0
     i = .int; n = .int; j = .int; ordinal = .int; members = .int; index = .int
-    origins = .int[]; bases = .int[]; targets = .binary
+    need_strip = .int; need_rebind = .int; gc_rc = .int
+    origins = .int[]; sel_ordinals = .int[]; bases = .int[]; targets = .binary
     pools = .llrxbin..pools(); modules = .llrxbin..modules; graph = .llrxbin..graph
     merged = .relocation; binding = .llrxgraph..binding(); writer = .llrxbin..image()
     splicer = .llrxi1splice..service; stats = .llrxi1splice..splice_result
+    gc = .proc_gc
     if _closed | _error \== '' then return 0
     _closed = 1
     if _images = 0 then return fail('No RXBIN input')
@@ -113,7 +132,7 @@ job: class
       do j = 0 to _modules[i].count()-1
         ordinal = ordinal+1
         if \_selection.chosen(ordinal) then iterate
-        index = index+1; origins[index] = i
+        index = index+1; origins[index] = i; sel_ordinals[index] = ordinal
         if \merged.append(_modules[i],_pools[i],j,ordinal,bases[_modules[i].poolindex(j)+1]) then return fail(merged.error())
       end
     end
@@ -125,19 +144,43 @@ job: class
     if merged.capsules() > 0 then do
       targets = merged.providers(_selection)
       splicer = .llrxi1splice..service()
-      stats = splicer.splice_cells(pools,modules,graph,targets)
+      stats = splicer.splice_cells(modules,pools,targets,graph,160,preserve_inline,40)
       if stats.error() \== '' then return fail(stats.error())
       _sites = stats.total_accepted_sites(); _changed = stats.modified_procs()
       _bypass = stats.unmodified_cleanup_ticks()
       _work = _work+stats.total_ticks()
-      if \preserve_inline then do
-        if \strip_capsules(modules,pools) then return 0
-      end
-      /* New PCs change the graph's procedure locations. Stripping also
-       * changes declaration ordinals, so rebuild from the edited owners. */
-      if _changed > 0 | \preserve_inline then do
+      if \preserve_inline then need_strip = 1
+      /* New PCs or refreshed inline seals change graph locations/ordinals,
+       * so rebuild the final graph from the edited owners. */
+      need_rebind = 1
+    end
+    if gc_procs <> 0 then do
+      if need_rebind then do
         if \rebind(modules,pools,graph) then return 0
+        need_rebind = 0
       end
+      gc = .proc_gc()
+      gc_rc = gc.collect(modules,pools,graph,_selection,sel_ordinals,_keep_exports,preserve_inline)
+      if gc.error() \== '' then return fail(gc.error())
+      _work = _work+gc.work()
+      _gc_bailout = gc.bailout()
+      if gc_rc > 0 then do
+        _gc_ran = 1
+        _gc_kept_procs = gc.kept_procs()
+        _gc_pruned_procs = gc.pruned_procs()
+        _gc_pruned_imports = gc.pruned_imports()
+        _gc_pruned_modules = gc.pruned_modules()
+        _gc_map = gc.map_text()
+        _gc_providers = gc.providers_text()
+        need_strip = 0
+        need_rebind = 1
+      end
+    end
+    if need_strip then do
+      if \strip_capsules(modules,pools) then return 0
+    end
+    if need_rebind then do
+      if \rebind(modules,pools,graph) then return 0
     end
     _work = _work+merged.work()+_selection.work()
     _image = writer.compose(modules,pools,graph,1)
@@ -174,12 +217,14 @@ job: class
   /** The selected module list, unresolved imports and provider claims. */
   map_text: method = .string
     if <blen>(_image) = 0 then return ''
+    if _gc_ran then return _gc_map
     return _selection.map_text()
 
   /** External archive requirements. Mandatory VM-core providers stay in
    * the map and image but require no separate archive. */
   providers_text: method = .string
     if <blen>(_image) = 0 then return ''
+    if _gc_ran then return _gc_providers
     return _selection.requirements_text()
 
   /** Structural decoding, selection, relocation, binding and splice visits.
@@ -192,6 +237,16 @@ job: class
     return _changed
   unmodified_cleanup_ticks: method = .int
     return _bypass
+  gc_bailout: method = .int
+    return _gc_bailout
+  gc_kept_procs: method = .int
+    return _gc_kept_procs
+  gc_pruned_procs: method = .int
+    return _gc_pruned_procs
+  gc_pruned_imports: method = .int
+    return _gc_pruned_imports
+  gc_pruned_modules: method = .int
+    return _gc_pruned_modules
 
 /* The source identity of a record is (container, pool, id). Each source pool
  * has a disjoint range in _moved, even when several modules share that pool.
@@ -611,7 +666,7 @@ selection: class
   _resolve_method=.int; _resolve_factory=.int
   _count=.int; _rows=.int; _visits=.int; _resolved=.int; _error=.string
   _name=.string[]; _path=.string[]; _file=.int[]; _main=.int[]
-  _omit=.int[]; _chosen=.int[]; _begin=.int[]; _end=.int[]
+  _omit=.int[]; _chosen=.int[]; _is_root=.int[]; _explicit_root=.int[]; _begin=.int[]; _end=.int[]
   _depfirst=.int[]; _deptail=.int[]; _depnext=.int[]
   _methodrow=.int[]; _factoryrow=.int[]
   _kind=.int[]; _owner=.int[]; _symbol=.string[]; _detail=.string[]
@@ -638,6 +693,26 @@ selection: class
     arg m=.int
     if \_resolved | m<1 | m>_count then return 0
     return _chosen[m]
+
+  is_root: method = .int
+    arg m=.int
+    if \_resolved | m<1 | m>_count then return 0
+    return _is_root[m]
+
+  is_explicit_root: method = .int
+    arg m=.int
+    if \_resolved | m<1 | m>_count then return 0
+    return _explicit_root[m]
+
+  member_name: method = .string
+    arg m=.int
+    if m<1 | m>_count then return ''
+    return _name[m]
+
+  member_path: method = .string
+    arg m=.int
+    if m<1 | m>_count then return ''
+    return _path[m]
 
   fail: method = .int
     arg message=.string
@@ -724,7 +799,7 @@ selection: class
     if graph.count(8)>0 then _factoryrow[graph.count(8)]=0
     do i=0 to mods.count()-1
       _count=_count+1; m=_count; _file[m]=fileordinal; _path[m]=path
-      _main[m]=0; _omit[m]=0; _chosen[m]=0; _begin[m]=_rows+1
+      _main[m]=0; _omit[m]=0; _chosen[m]=0; _is_root[m]=0; _explicit_root[m]=0; _begin[m]=_rows+1
       _depfirst[m*5]=0; _deptail[m*5]=0
       name=mods.namebytes(i) as .string
       at=lastpos('/',name)
@@ -900,6 +975,7 @@ selection: class
             if directive=='ROOT' then return fail('root module' _selectors[i] 'is omitted')
             return fail('module' _selectors[i] 'is both included and omitted')
           end
+          _explicit_root[m]=1
           call enqueue(m)
         end
         node=_index.following(node)
@@ -962,6 +1038,9 @@ selection: class
       if _file[m]=1 then call enqueue(m)
     end
     if _queue[0]=0 then return fail('no root modules selected')
+    do q=1 to _queue[0]
+      _is_root[_queue[q]]=1
+    end
     q=1
     do while q<=_queue[0]
       m=_queue[q]; q=q+1
@@ -1156,3 +1235,1515 @@ selection: class
       lines[n]=status_text(row) || tab || _detail[row] || tab || _symbol[row] || tab || _result[row] || tab || _args[row] || tab || _name[_owner[row]]
     end
     return select_lines(lines)
+
+/* Normalize a type spelling to RXG8 canonical form (preserving builtin leading
+ * dots while stripping leading class/interface dot and collapsing :: / ..). */
+gc_normalize_type: procedure = .string
+  arg name = .string
+  raw = .binary; out = .binary; n = .int; i = .int; j = .int; c = .int; start = .int
+  raw = name as .binary; n = <blen>(raw)
+  if n = 0 then return ''
+  start = 0
+  if <at..u8>(0) raw = 46 then do
+    do i = 1 to n - 1
+      c = <at..u8>(i) raw
+      if c = 46 | c = 58 then leave
+    end
+    if i = n then return name
+    start = 1
+  end
+  assembler bresize out,n
+  i = start; j = 0
+  do while i < n
+    c = <at..u8>(i) raw; i = i + 1
+    if (c = 46 | c = 58) & i < n then do
+      if <at..u8>(i) raw = c then do
+        c = 46; i = i + 1
+      end
+    end
+    <at..u8>(j) out = c; j = j + 1
+  end
+  if j = 0 then return ''
+  return (<at..binary>(0,j) out) as .string
+
+/* O(n log n) in-place heapsort by (starts[i], ords[i]) ascending. */
+gc_sort_procs: procedure = .void
+  arg expose starts = .int[], expose pids = .int[], expose ords = .int[], n = .int
+  i = .int; end_idx = .int; root = .int; child = .int; swap_idx = .int
+  ts = .int; tp = .int; to_val = .int
+  if n <= 1 then return
+  do i = n <idiv> 2 to 1 by -1
+    root = i
+    do forever
+      child = root * 2
+      if child > n then leave
+      swap_idx = root
+      if starts[swap_idx] < starts[child] | (starts[swap_idx] = starts[child] & ords[swap_idx] < ords[child]) then swap_idx = child
+      if child + 1 <= n then do
+        if starts[swap_idx] < starts[child+1] | (starts[swap_idx] = starts[child+1] & ords[swap_idx] < ords[child+1]) then swap_idx = child + 1
+      end
+      if swap_idx = root then leave
+      ts = starts[root]; starts[root] = starts[swap_idx]; starts[swap_idx] = ts
+      tp = pids[root]; pids[root] = pids[swap_idx]; pids[swap_idx] = tp
+      to_val = ords[root]; ords[root] = ords[swap_idx]; ords[swap_idx] = to_val
+      root = swap_idx
+    end
+  end
+  do end_idx = n to 2 by -1
+    ts = starts[1]; starts[1] = starts[end_idx]; starts[end_idx] = ts
+    tp = pids[1]; pids[1] = pids[end_idx]; pids[end_idx] = tp
+    to_val = ords[1]; ords[1] = ords[end_idx]; ords[end_idx] = to_val
+    root = 1
+    do forever
+      child = root * 2
+      if child >= end_idx then leave
+      swap_idx = root
+      if starts[swap_idx] < starts[child] | (starts[swap_idx] = starts[child] & ords[swap_idx] < ords[child]) then swap_idx = child
+      if child + 1 < end_idx then do
+        if starts[swap_idx] < starts[child+1] | (starts[swap_idx] = starts[child+1] & ords[swap_idx] < ords[child+1]) then swap_idx = child + 1
+      end
+      if swap_idx = root then leave
+      ts = starts[root]; starts[root] = starts[swap_idx]; starts[swap_idx] = ts
+      tp = pids[root]; pids[root] = pids[swap_idx]; pids[swap_idx] = tp
+      to_val = ords[root]; ords[root] = ords[swap_idx]; ords[swap_idx] = to_val
+      root = swap_idx
+    end
+  end
+  return
+
+/* Closed-world O(P + I) Rapid Type Analysis (RTA) dead-procedure and
+ * dead-import-stub garbage collector over post-splice shared-pool images. */
+proc_gc: class
+  _cat = .llrxascatalog..catalog
+  _idx = .selectindex
+  _pools = .llrxbin..pools
+  _graph = .llrxbin..graph
+  _error = .string
+  _work = .int
+  _bailout = .int
+  _kept_procs = .int
+  _pruned_procs = .int
+  _pruned_imports = .int
+  _pruned_modules = .int
+  _map_text = .string
+  _providers_text = .string
+
+  _op_count = .int
+  _op_arity = .int[]
+  _op_roles = .int[]
+  _op_reflect = .int[]
+  _op_jtable = .int[]
+  _op_no_fall = .int[]
+
+  _mod_count = .int
+  _pool_count = .int
+  _next_record = .int
+  _edit_kind = .int[]
+  _edit_data = .binary[]
+
+  _proc_mod = .binary
+  _proc_kind = .binary
+  _proc_span = .binary
+  _proc_provider = .binary
+  _proc_func_meta = .binary
+  _proc_exp_rec = .binary
+  _proc_live = .binary
+
+  _mod_active = .int[]
+  _mod_has_globals = .int[]
+  _mod_has_provider = .int[]
+  _mod_has_init = .int[]
+  _mod_prologue_span = .int[]
+  _mod_span_first = .int[]
+  _mod_span_last = .int[]
+
+  _mod_init_head = .int[]; _init_pid = .int[]; _init_next = .int[]; _init_nodes = .int
+  _mod_main_head = .int[]; _main_pid = .int[]; _main_next = .int[]; _main_nodes = .int
+  _mod_glob_head = .int[]; _glob_sym = .string[]; _glob_next = .int[]; _glob_nodes = .int
+  _mod_type_head = .int[]; _mtype_tid = .int[]; _mtype_is_cls = .int[]; _mtype_next = .int[]; _mtype_nodes = .int
+
+  _total_spans = .int
+  _span_mod = .int[]
+  _span_sw = .int[]
+  _span_ew = .int[]
+  _span_live = .int[]
+  _span_proc_head = .int[]; _span_proc_tail = .int[]
+  _sproc_pid = .int[]; _sproc_next = .int[]; _sproc_nodes = .int
+  _span_queue = .int[]; _q_head = .int; _q_tail = .int
+
+  _has_any_main = .int
+  _first_main_mod = .int
+  _last_main_mod = .int
+  _total_local_procs = .int
+  _total_import_procs = .int
+
+  _type_count = .int
+  _member_count = .int
+  _callable_count = .int
+  _factory_count = .int
+  _type_needed = .int[]
+  _type_inst = .int[]
+  _type_sub_inst = .int[]
+  _type_super_head = .int[]; _super_tid = .int[]; _super_next = .int[]; _super_nodes = .int
+
+  _mgroups = .int
+  _member_group = .int[]
+  _mgroup_queried = .int[]
+  _disp_owner_head = .int[]; _disp_owner_next = .int[]
+  _disp_mgroup_head = .int[]; _disp_mgroup_next = .int[]
+  _callable_pid = .int[]
+  _factory_queried = .int[]
+
+  _bin_task_idx = .binary
+  _bin_is_task_meta = .binary
+  _task_bin_used = .binary
+  _task_count = .int
+  _task_callee_cid = .int[]
+  _task_aux_cid = .int[]
+  _task_kind = .int[]
+  _task_sym = .string[]
+
+  *: factory
+    _cat = .llrxascatalog..catalog()
+    _idx = .selectindex()
+    _first_main_mod = -1
+    _last_main_mod = -1
+    return
+
+  error: method = .string
+    return _error
+  work: method = .int
+    return _work + _idx.visits()
+  bailout: method = .int
+    return _bailout
+  kept_procs: method = .int
+    return _kept_procs
+  pruned_procs: method = .int
+    return _pruned_procs
+  pruned_imports: method = .int
+    return _pruned_imports
+  pruned_modules: method = .int
+    return _pruned_modules
+  map_text: method = .string
+    return _map_text
+  providers_text: method = .string
+    return _providers_text
+
+  fail: method = .int
+    arg text = .string
+    if _error == '' then _error = text
+    return 0
+
+  lookup: method = .int
+    arg key = .string
+    id = .int
+    id = _idx.locate(key,0)
+    return _idx.value(id)
+
+  store_key: method = .void
+    arg key = .string, val = .int
+    id = .int
+    id = _idx.locate(key,1)
+    call _idx.store(id,val)
+    return
+
+  append_key: method = .void
+    arg key = .string, val = .int
+    id = .int
+    id = _idx.locate(key,1)
+    call _idx.append(id,val)
+    return
+
+  pool_kind: method = .int
+    arg id = .int
+    if id < 0 | id >= _next_record then return -1
+    if _edit_kind[id+1] > 0 then return _edit_kind[id+1] - 1
+    return _pools.kind(0,id)
+
+  pool_payload: method = .binary
+    arg id = .int
+    empty = .binary
+    if id < 0 | id >= _next_record then return empty
+    if _edit_kind[id+1] > 0 then return _edit_data[id+1]
+    return _pools.payload(0,id)
+
+  edit_record: method = .void
+    arg id = .int, tag = .int, bytes = .binary
+    _edit_kind[id+1] = tag + 1
+    _edit_data[id+1] = bytes
+    return
+
+  append_record: method = .int
+    arg tag = .int, bytes = .binary
+    id = .int
+    id = _next_record; _next_record = id + 1
+    _edit_kind[id+1] = tag + 1
+    _edit_data[id+1] = bytes
+    return id
+
+  init_catalog: method = .void
+     arg expose mods = .llrxbin..modules
+    op = .int; ar = .int; j = .int; c = .int; roles = .int; role = .int; gkind = .int
+    mnem = .string; sig = .binary
+    _op_count = _cat.count()
+    do op = 0 to _op_count - 1
+      ar = mods.arity(op)
+      _op_arity[op+1] = ar
+      mnem = _cat.mnemonic(op)
+      _op_reflect[op+1] = (mnem == 'metaloadedprocs' | mnem == 'metaloadpoperand' | mnem == 'metaloaddata')
+      _op_jtable[op+1] = _cat.tableoperand(op)
+      _op_no_fall[op+1] = (mnem == 'ret' | mnem == 'br' | mnem == 'exit' | mnem == 'abort')
+      sig = _cat.signature(op) as .binary
+      roles = 0
+      do j = 0 to ar - 1
+        role = 0
+        gkind = mods.graph_operand(op,j)
+        if gkind = 1 then do
+          if mnem == 'objtype' | mnem == 'objuninit' then role = 4
+          else role = 5
+        end
+        else if gkind = 2 then role = 6
+        else if gkind = 3 then role = 7
+        else do
+          c = <at..u8>(j) sig
+          if c = 76 then role = 1      /* L */
+          else if c = 80 then role = 2 /* P */
+          else if c = 66 then role = 3 /* B */
+        end
+        if role > 0 then roles = roles <or> (role <shl> (4 * j))
+      end
+      _op_roles[op+1] = roles
+    end
+    return
+
+  find_span_at: method = .int
+    arg m = .int, target_pc = .int
+    lo = .int; hi = .int; mid = .int
+    lo = _mod_span_first[m+1]; hi = _mod_span_last[m+1]
+    if lo > hi then return 0
+    do while lo <= hi
+      mid = (lo + hi) <idiv> 2
+      if target_pc < _span_sw[mid] then hi = mid - 1
+      else if target_pc >= _span_ew[mid] then lo = mid + 1
+      else return mid
+    end
+    return 0
+
+  /* Locate the span containing old_pc, or the last span of m when old_pc = old_words. */
+  find_meta_span: method = .int
+    arg m = .int, old_pc = .int, old_words = .int
+    first_s = .int; last_s = .int
+    first_s = _mod_span_first[m+1]; last_s = _mod_span_last[m+1]
+    if first_s > last_s then return 0
+    if old_pc <= 0 then return first_s
+    if old_pc >= old_words then return last_s
+    return find_span_at(m,old_pc)
+
+  /* Extract u32 target byte offsets within a jump-table BINARY_CONST payload. */
+  jtable_fields: method = .binary
+    arg row = .binary, words = .int
+    slots = .int; i = .int; pos = .int; offset = .int; target = .int
+    n = .int; alg = .int; cases = .int; header = .int; base = .int; size = .int
+    allocation = .int; found = .int; width = .int; top = .int; node = .int
+    kind = .int; off = .int
+    empty = .binary; fields = .binary; seen = .binary; stack = .int[]
+    n = <blen>(row)
+    if n < 28 then return empty
+    alg = <at..u8>(16) row; cases = <at..u32>(24) row
+    header = <at..u16>(18) row; base = 16; size = n - base
+    if cases = 0 then return empty
+    if cases > size <idiv> 12 then return empty
+    allocation = cases * 8; assembler bresize fields,allocation
+    found = 0
+    if alg = 1 | alg = 2 then do
+      width = 12; slots = cases
+      if alg = 1 & header <> 12 then return empty
+      if alg = 2 then do
+        if header <> 16 | n < 32 then return empty
+        width = 16; slots = <at..u32>(28) row
+      end
+      if slots > (size - header) <idiv> width then return empty
+      do i = 0 to slots - 1
+        pos = base + header + i * width
+        if alg = 2 then do
+          if <at..u32>(pos+4) row = 4294967295 then iterate
+        end
+        offset = pos + width - 4; target = <at..u32>(offset) row
+        if target < 0 | target >= words then return empty
+        if found >= cases then return empty
+        <packed..int>(found) fields = offset; found = found + 1
+      end
+    end
+    else if alg = 3 then do
+      if header <> 16 | size < 16 | cases > size <idiv> 12 then return empty
+      assembler bresize seen,size
+      stack[1] = <at..u32>(28) row; top = 1; found = 0
+      do while top > 0
+        node = stack[top]; top = top - 1
+        if node < 16 | node > size - 8 then return empty
+        if <at..u8>(node) seen <> 0 then return empty
+        <at..u8>(node) seen = 1
+        slots = <at..u16>(base+node+4) row
+        if slots < 1 | slots > 257 | slots > (size - node - 8) <idiv> 8 then return empty
+        do i = 0 to slots - 1
+          pos = base + node + 8 + i * 8; kind = <at..u8>(pos+2) row
+          if kind = 0 then iterate
+          off = <at..u32>(pos+4) row
+          if kind = 2 then do
+            if top > cases then return empty
+            top = top + 1; stack[top] = off
+          end
+          else do
+            if kind <> 1 | off < 16 | off > size - 12 then return empty
+            if <at..u8>(off) seen <> 0 then return empty
+            <at..u8>(off) seen = 1; offset = base + off + 8; target = <at..u32>(offset) row
+            if target < 0 | target >= words then return empty
+            if found >= cases then return empty
+            <packed..int>(found) fields = offset; found = found + 1
+          end
+        end
+      end
+    end
+    else return empty
+    if found <> cases then return empty
+    return fields
+
+  index_image: method = .int
+    arg expose mods = .llrxbin..modules
+    constant NONE = 4294967295
+    i = .int; m = .int; id = .int; pid = .int; tag = .int; n = .int; sw = .int
+    words = .int; locals = .int; imp = .int; k = .int; g = .int; node = .int
+    tid = .int; mid = .int; cid = .int; fid = .int; d = .int; p = .int; e = .int
+    mgid = .int; pcnt = .int; bid = .int; tkind = .int; aux = .int
+    bytes = .int; sym = .string; pname = .string; tname = .string; mname = .string
+    key = .string; row = .binary; prow = .binary
+    p_starts = .int[]; p_pids = .int[]; p_ords = .int[]; import_pids = .int[]; import_syms = .string[]
+
+    _mod_count = mods.count()
+    _pool_count = _pools.records(0)
+    _next_record = _pool_count
+    if _pool_count < 0 then return fail('missing shared constant pool')
+
+    bytes = (_pool_count + 1) * 8
+    assembler bresize _proc_mod,bytes
+    assembler bresize _proc_span,bytes
+    assembler bresize _proc_provider,bytes
+    assembler bresize _proc_func_meta,bytes
+    assembler bresize _proc_exp_rec,bytes
+    assembler bresize _bin_task_idx,bytes
+    bytes = _pool_count + 1
+    assembler bresize _proc_kind,bytes
+    assembler bresize _proc_live,bytes
+    assembler bresize _bin_is_task_meta,bytes
+    assembler bresize _task_bin_used,bytes
+    _edit_kind[_pool_count+1] = 0
+
+    _type_count = _graph.count(1)
+    _member_count = _graph.count(2)
+    _callable_count = _graph.count(6)
+    _factory_count = _graph.count(8)
+    if _type_count > 0 then do
+      _type_needed[_type_count] = 0; _type_inst[_type_count] = 0
+      _type_sub_inst[_type_count] = 0; _type_super_head[_type_count] = 0
+      _disp_owner_head[_type_count] = 0
+    end
+    if _member_count > 0 then _member_group[_member_count] = 0
+    if _callable_count > 0 then _callable_pid[_callable_count] = 0
+    if _factory_count > 0 then _factory_queried[_factory_count] = 0
+    if _graph.count(7) > 0 then do
+      _disp_owner_next[_graph.count(7)] = 0
+      _disp_mgroup_next[_graph.count(7)] = 0
+    end
+
+    do tid = 0 to _type_count - 1
+      _work = _work + 1
+      tname = _graph.string_bytes(_graph.field(1,tid,1)) as .string
+      call store_key('TY:' || tname,tid + 1)
+    end
+
+    do e = 0 to _graph.count(4) - 1
+      _work = _work + 1
+      i = _graph.field(4,e,1); tid = _graph.field(4,e,2)
+      if i >= 0 & i < _type_count & tid >= 0 & tid < _type_count then do
+        _super_nodes = _super_nodes + 1
+        _super_tid[_super_nodes] = tid
+        _super_next[_super_nodes] = _type_super_head[i+1]
+        _type_super_head[i+1] = _super_nodes
+      end
+    end
+
+    do m = 0 to _mod_count - 1
+      _mod_active[m+1] = 0; _mod_has_globals[m+1] = 0; _mod_has_provider[m+1] = 0
+      _mod_has_init[m+1] = 0; _mod_prologue_span[m+1] = 0
+      _mod_init_head[m+1] = 0; _mod_main_head[m+1] = 0
+      _mod_glob_head[m+1] = 0; _mod_type_head[m+1] = 0
+      assembler setattrs p_starts,0
+      assembler setattrs p_pids,0
+      assembler setattrs p_ords,0
+      k = 0; words = mods.wordcount(m)
+
+      id = mods.headerfield(m,2)
+      do while id <> NONE
+        _work = _work + 1
+        row = _pools.payload(0,id)
+        <packed..int>(id) _proc_mod = m + 1
+        locals = <at..i32>(4) row
+        n = <at..u32>(20) row; pname = ''
+        if n > 0 then pname = (<at..binary>(24,n) row) as .string
+        if locals >= 0 then do
+          <at..u8>(id) _proc_kind = 1
+          _total_local_procs = _total_local_procs + 1
+          sw = <at..i64>(8) row
+          if sw < 0 | sw > words then return fail('procedure start out of bounds in module' m)
+          k = k + 1; p_starts[k] = sw; p_pids[k] = id; p_ords[k] = k
+          if select_symbol(pname) == 'main' then do
+            _main_nodes = _main_nodes + 1
+            _main_pid[_main_nodes] = id
+            _main_next[_main_nodes] = _mod_main_head[m+1]
+            _mod_main_head[m+1] = _main_nodes
+            _has_any_main = 1
+            if _first_main_mod < 0 then _first_main_mod = m
+            _last_main_mod = m
+          end
+        end
+        else do
+          <at..u8>(id) _proc_kind = 2
+          _total_import_procs = _total_import_procs + 1
+        end
+        id = <at..u32>(0) row
+      end
+
+      id = mods.headerfield(m,3)
+      do while id <> NONE
+        _work = _work + 1
+        tag = _pools.kind(0,id); row = _pools.payload(0,id)
+        if tag = 5 then do
+          _mod_has_globals[m+1] = 1
+          n = <at..u32>(8) row; sym = ''
+          if n > 0 then sym = (<at..binary>(12,n) row) as .string
+          _glob_nodes = _glob_nodes + 1
+          _glob_sym[_glob_nodes] = sym
+          _glob_next[_glob_nodes] = _mod_glob_head[m+1]
+          _mod_glob_head[m+1] = _glob_nodes
+          call append_key('GL:' || sym,m + 1)
+        end
+        else if tag = 6 then do
+          pid = <at..u32>(4) row; imp = <at..u32>(8) row
+          n = <at..u32>(12) row; sym = ''
+          if n > 0 then sym = (<at..binary>(16,n) row) as .string
+          <packed..int>(pid) _proc_exp_rec = id + 1
+          if (<packed..int>(pid) _proc_mod) = 0 then do
+            <packed..int>(pid) _proc_mod = m + 1
+            prow = _pools.payload(0,pid)
+            if (<at..i32>(4) prow) < 0 then do
+              <at..u8>(pid) _proc_kind = 2
+              _total_import_procs = _total_import_procs + 1
+            end
+            else do
+              <at..u8>(pid) _proc_kind = 1
+              _total_local_procs = _total_local_procs + 1
+              sw = <at..i64>(8) prow
+              if sw < 0 | sw > words then return fail('exposed procedure start out of bounds in module' m)
+              k = k + 1; p_starts[k] = sw; p_pids[k] = pid; p_ords[k] = k
+            end
+          end
+          if imp = 0 then call store_key('EX:' || sym,pid + 1)
+          else do
+            i = import_pids[0] + 1
+            import_pids[i] = pid; import_syms[i] = sym
+          end
+        end
+        id = <at..u32>(0) row
+      end
+
+      call gc_sort_procs p_starts,p_pids,p_ords,k
+      _mod_span_first[m+1] = _total_spans + 1
+      if k = 0 then do
+        if words > 0 then do
+          _total_spans = _total_spans + 1; g = _total_spans
+          _span_mod[g] = m; _span_sw[g] = 0; _span_ew[g] = words
+          _span_live[g] = 0; _span_proc_head[g] = 0; _span_proc_tail[g] = 0
+          _mod_prologue_span[m+1] = g
+        end
+      end
+      else do
+        if p_starts[1] > 0 then do
+          _total_spans = _total_spans + 1; g = _total_spans
+          _span_mod[g] = m; _span_sw[g] = 0; _span_ew[g] = p_starts[1]
+          _span_live[g] = 0; _span_proc_head[g] = 0; _span_proc_tail[g] = 0
+          _mod_prologue_span[m+1] = g
+        end
+        do i = 1 to k
+          if i = 1 | p_starts[i] > p_starts[i-1] then do
+            if i > 1 then _span_ew[_total_spans] = p_starts[i]
+            _total_spans = _total_spans + 1; g = _total_spans
+            _span_mod[g] = m; _span_sw[g] = p_starts[i]; _span_ew[g] = words
+            _span_live[g] = 0; _span_proc_head[g] = 0; _span_proc_tail[g] = 0
+          end
+          pid = p_pids[i]
+          <packed..int>(pid) _proc_span = g
+          _sproc_nodes = _sproc_nodes + 1
+          _sproc_pid[_sproc_nodes] = pid; _sproc_next[_sproc_nodes] = 0
+          if _span_proc_tail[g] = 0 then _span_proc_head[g] = _sproc_nodes
+          else _sproc_next[_span_proc_tail[g]] = _sproc_nodes
+          _span_proc_tail[g] = _sproc_nodes
+        end
+        _span_ew[_total_spans] = words
+      end
+      _mod_span_last[m+1] = _total_spans
+
+      id = mods.headerfield(m,4)
+      do while id <> NONE
+        _work = _work + 1
+        tag = _pools.kind(0,id); row = _pools.payload(0,id)
+        if tag = 7 then do
+          sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+          pid = <at..u32>(28) row
+          <packed..int>(pid) _proc_func_meta = id + 1
+          call store_key('MF:' || m || ':' || sym,pid + 1)
+          call store_key('MFF:' || m || ':' || select_symbol(sym),pid + 1)
+          if (<at..u8>(pid) _proc_kind) = 1 then call append_key('FN:' || select_symbol(sym),pid + 1)
+        end
+        else if tag = 11 | tag = 13 then do
+          sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+          tid = lookup('TY:' || gc_normalize_type(sym)) - 1
+          if tid >= 0 then do
+            call append_key('TD:' || tid,m + 1)
+            _mtype_nodes = _mtype_nodes + 1
+            _mtype_tid[_mtype_nodes] = tid
+            _mtype_is_cls[_mtype_nodes] = (tag = 11)
+            _mtype_next[_mtype_nodes] = _mod_type_head[m+1]
+            _mod_type_head[m+1] = _mtype_nodes
+          end
+        end
+        else if tag = 19 then do
+          sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+          bid = <at..u32>(20) row
+          if bid >= 0 & bid < _pool_count then <at..u8>(bid) _bin_is_task_meta = 1
+          call append_key('TM:' || sym,m + 1)
+        end
+        else if tag = 20 then do
+          _mod_has_provider[m+1] = 1
+        end
+        else if tag = 21 then do
+          pid = <at..u32>(20) row
+          _mod_has_init[m+1] = 1
+          _init_nodes = _init_nodes + 1
+          _init_pid[_init_nodes] = pid
+          _init_next[_init_nodes] = _mod_init_head[m+1]
+          _mod_init_head[m+1] = _init_nodes
+        end
+        id = <at..u32>(4) row
+      end
+    end
+
+    do i = 1 to import_pids[0]
+      pid = import_pids[i]
+      <packed..int>(pid) _proc_provider = lookup('EX:' || import_syms[i])
+    end
+
+    /* Index sealed RXTB task BINARY_CONST records (local and imported use-sites). */
+    do id = 0 to _pool_count - 1
+      if _pools.kind(0,id) <> 1 then iterate
+      row = _pools.payload(0,id)
+      if <blen>(row) <> 96 then iterate
+      if (<at..i64>(0) row) <> 80 then iterate
+      if (<at..binary>(16,4) row) <> ('RXTB' as .binary) then iterate
+      if (<at..u8>(20) row) <> 1 then iterate
+      tkind = <at..u8>(21) row; cid = <at..u32>(24) row; aux = <at..u32>(92) row
+      if cid < 0 | cid >= _callable_count then iterate
+      _task_count = _task_count + 1
+      <packed..int>(id) _bin_task_idx = _task_count
+      _task_kind[_task_count] = tkind
+      _task_callee_cid[_task_count] = cid
+      _task_aux_cid[_task_count] = aux
+      _task_sym[_task_count] = _graph.string_bytes(_graph.field(6,cid,1)) as .string
+    end
+
+    /* Map RXG8 Table 6 callables to PROC_CONST IDs via (module, symbol). */
+    do cid = 0 to _callable_count - 1
+      _work = _work + 1
+      sym = _graph.string_bytes(_graph.field(6,cid,1)) as .string
+      m = _graph.field(6,cid,5)
+      pid = lookup('MF:' || m || ':' || sym)
+      if pid = 0 then pid = lookup('EX:' || sym)
+      if pid = 0 then pid = lookup('MFF:' || m || ':' || select_symbol(sym))
+      _callable_pid[cid+1] = pid
+    end
+
+    /* Group Table 2 members by (name, param_count) for covariant-safe RTA dispatch. */
+    do mid = 0 to _member_count - 1
+      _work = _work + 1
+      mname = _graph.string_bytes(_graph.field(2,mid,1)) as .string
+      pcnt = _graph.field(2,mid,5)
+      key = 'MN:' || length(mname) || ':' || mname || ':' || pcnt
+      mgid = lookup(key)
+      if mgid = 0 then do
+        _mgroups = _mgroups + 1; mgid = _mgroups
+        _mgroup_queried[mgid] = 0; _disp_mgroup_head[mgid] = 0
+        call store_key(key,mgid)
+      end
+      _member_group[mid+1] = mgid
+    end
+
+    /* Two-way RTA index over Table 7 (dispatch): by owner_type and by member_group. */
+    do d = 0 to _graph.count(7) - 1
+      _work = _work + 1
+      tid = _graph.field(7,d,1); mid = _graph.field(7,d,2)
+      if tid < 0 | tid >= _type_count | mid < 0 | mid >= _member_count then iterate
+      mgid = _member_group[mid+1]; node = d + 1
+      _disp_owner_next[node] = _disp_owner_head[tid+1]
+      _disp_owner_head[tid+1] = node
+      _disp_mgroup_next[node] = _disp_mgroup_head[mgid]
+      _disp_mgroup_head[mgid] = node
+    end
+
+    /* Index Table 9 (provider) by (interface_type, factory_member) and (interface_type, name). */
+    do p = 0 to _graph.count(9) - 1
+      _work = _work + 1
+      tid = _graph.field(9,p,1); mid = _graph.field(9,p,2)
+      if tid < 0 | tid >= _type_count | mid < 0 | mid >= _member_count then iterate
+      call append_key('FP:' || tid || ':' || mid,p + 1)
+      mname = _graph.string_bytes(_graph.field(2,mid,1)) as .string
+      call append_key('FPN:' || tid || ':' || mname,p + 1)
+    end
+    return 1
+
+  activate_module: method = .void
+    arg m = .int
+    node = .int; id = .int; peer = .int
+    if m < 0 | m >= _mod_count then return
+    if _mod_active[m+1] then return
+    _mod_active[m+1] = 1
+    if _mod_prologue_span[m+1] > 0 then call mark_span_live(_mod_prologue_span[m+1])
+    node = _mod_init_head[m+1]
+    do while node > 0
+      call mark_proc_live(_init_pid[node])
+      node = _init_next[node]
+    end
+    /* If m uses an exposed global shared with an initializer-bearing peer module,
+     * activate that peer so its global-initializing routine runs. */
+    node = _mod_glob_head[m+1]
+    do while node > 0
+      id = _idx.locate('GL:' || _glob_sym[node],0)
+      id = _idx.first(id)
+      do while id > 0
+        peer = _idx.item(id) - 1
+        if peer >= 0 & peer < _mod_count then do
+          if _mod_has_init[peer+1] then call activate_module(peer)
+        end
+        id = _idx.following(id)
+      end
+      node = _glob_next[node]
+    end
+    return
+
+  mark_span_live: method = .void
+    arg g = .int
+    node = .int; pid = .int
+    if g < 1 | g > _total_spans then return
+    if _span_live[g] then return
+    _span_live[g] = 1
+    _q_tail = _q_tail + 1; _span_queue[_q_tail] = g
+    call activate_module(_span_mod[g])
+    node = _span_proc_head[g]
+    do while node > 0
+      pid = _sproc_pid[node]
+      <at..u8>(pid) _proc_live = 1
+      node = _sproc_next[node]
+    end
+    return
+
+  mark_owner_prefix_instantiated: method = .void
+    arg sym = .string
+    raw = .binary; n = .int; pos = .int; prefix = .string; tid = .int
+    raw = sym as .binary; n = <blen>(raw)
+    do pos = n - 2 to 1 by -1
+      if (<at..u8>(pos) raw) <> 46 then iterate
+      prefix = (<at..binary>(0,pos) raw) as .string
+      tid = lookup('TY:' || prefix) - 1
+      if tid >= 0 then do
+        call mark_type_instantiated(tid)
+        return
+      end
+    end
+    return
+
+  mark_native_import_types: method = .void
+    arg m = .int, pid = .int
+    node = .int; mfid = .int; row = .binary; ret_s = .string; sym_s = .string; rtid = .int
+    if m >= 0 & m < _mod_count then do
+      if _mod_has_provider[m+1] & _mod_span_first[m+1] > _mod_span_last[m+1] then do
+        node = _mod_type_head[m+1]
+        do while node > 0
+          if _mtype_is_cls[node] then call mark_type_instantiated(_mtype_tid[node])
+          else call mark_type_needed(_mtype_tid[node])
+          node = _mtype_next[node]
+        end
+      end
+    end
+    mfid = (<packed..int>(pid) _proc_func_meta) - 1
+    if mfid >= 0 then do
+      row = _pools.payload(0,mfid)
+      ret_s = llrxgraph..semantic_string(_pools,0,<at..u32>(24) row)
+      rtid = lookup('TY:' || gc_normalize_type(ret_s)) - 1
+      if rtid >= 0 then call mark_type_instantiated(rtid)
+      sym_s = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+      call mark_owner_prefix_instantiated(sym_s)
+    end
+    return
+
+  mark_proc_live: method = .void
+    arg pid = .int
+    m = .int; pkind = .int; g = .int; prov = .int
+    if pid < 0 | pid >= _pool_count then return
+    if (<at..u8>(pid) _proc_live) <> 0 then return
+    <at..u8>(pid) _proc_live = 1
+    m = (<packed..int>(pid) _proc_mod) - 1
+    if m >= 0 then call activate_module(m)
+    pkind = <at..u8>(pid) _proc_kind
+    if pkind = 1 then do
+      g = <packed..int>(pid) _proc_span
+      if g > 0 then call mark_span_live(g)
+    end
+    else if pkind = 2 then do
+      prov = <packed..int>(pid) _proc_provider
+      if prov > 0 then call mark_proc_live(prov - 1)
+      else call mark_native_import_types(m,pid)
+    end
+    return
+
+  mark_callable_live: method = .void
+    arg cid = .int
+    pid_plus_1 = .int
+    if cid < 0 | cid >= _callable_count then return
+    pid_plus_1 = _callable_pid[cid+1]
+    if pid_plus_1 > 0 then call mark_proc_live(pid_plus_1 - 1)
+    return
+
+  mark_type_needed: method = .void
+    arg tid = .int
+    id = .int; node = .int
+    if tid < 0 | tid >= _type_count then return
+    if _type_needed[tid+1] then return
+    _type_needed[tid+1] = 1
+    id = _idx.locate('TD:' || tid,0)
+    node = _idx.first(id)
+    do while node > 0
+      call activate_module(_idx.item(node) - 1)
+      node = _idx.following(node)
+    end
+    node = _type_super_head[tid+1]
+    do while node > 0
+      call mark_type_needed(_super_tid[node])
+      node = _super_next[node]
+    end
+    return
+
+  mark_type_sub_dispatch: method = .void
+    arg tid = .int
+    node = .int; d = .int; mgid = .int
+    if tid < 0 | tid >= _type_count then return
+    if _type_sub_inst[tid+1] then return
+    _type_sub_inst[tid+1] = 1
+    node = _disp_owner_head[tid+1]
+    do while node > 0
+      d = node - 1
+      mgid = _member_group[_graph.field(7,d,2)+1]
+      if _mgroup_queried[mgid] then call mark_callable_live(_graph.field(7,d,3))
+      node = _disp_owner_next[node]
+    end
+    node = _type_super_head[tid+1]
+    do while node > 0
+      call mark_type_sub_dispatch(_super_tid[node])
+      node = _super_next[node]
+    end
+    return
+
+  mark_type_instantiated: method = .void
+    arg tid = .int
+    node = .int; d = .int; mgid = .int
+    if tid < 0 | tid >= _type_count then return
+    if _type_inst[tid+1] then return
+    _type_inst[tid+1] = 1
+    call mark_type_needed(tid)
+    node = _disp_owner_head[tid+1]
+    do while node > 0
+      d = node - 1
+      mgid = _member_group[_graph.field(7,d,2)+1]
+      if _mgroup_queried[mgid] then call mark_callable_live(_graph.field(7,d,3))
+      node = _disp_owner_next[node]
+    end
+    node = _type_super_head[tid+1]
+    do while node > 0
+      call mark_type_sub_dispatch(_super_tid[node])
+      node = _super_next[node]
+    end
+    return
+
+  mark_member_queried: method = .void
+    arg mid = .int
+    mgid = .int; node = .int; d = .int; owner = .int
+    if mid < 0 | mid >= _member_count then return
+    mgid = _member_group[mid+1]
+    if _mgroup_queried[mgid] then return
+    _mgroup_queried[mgid] = 1
+    node = _disp_mgroup_head[mgid]
+    do while node > 0
+      d = node - 1; owner = _graph.field(7,d,1)
+      if _type_inst[owner+1] | _type_sub_inst[owner+1] then call mark_callable_live(_graph.field(7,d,3))
+      node = _disp_mgroup_next[node]
+    end
+    return
+
+  mark_factory_queried: method = .void
+    arg fid = .int
+    constant NONE = 4294967295
+    iface = .int; mid = .int; id = .int; node = .int; p = .int; mname = .string; mcall = .int
+    if fid < 0 | fid >= _factory_count then return
+    if _factory_queried[fid+1] then return
+    _factory_queried[fid+1] = 1
+    iface = _graph.field(8,fid,1); mid = _graph.field(8,fid,2)
+    call mark_type_needed(iface)
+    id = _idx.locate('FP:' || iface || ':' || mid,0)
+    node = _idx.first(id)
+    if node = 0 & mid >= 0 & mid < _member_count then do
+      mname = _graph.string_bytes(_graph.field(2,mid,1)) as .string
+      id = _idx.locate('FPN:' || iface || ':' || mname,0)
+      node = _idx.first(id)
+    end
+    do while node > 0
+      p = _idx.item(node) - 1
+      call mark_type_instantiated(_graph.field(9,p,3))
+      call mark_callable_live(_graph.field(9,p,4))
+      mcall = _graph.field(9,p,5)
+      if mcall <> NONE then call mark_callable_live(mcall)
+      node = _idx.following(node)
+    end
+    return
+
+  mark_binary_used: method = .void
+    arg bid = .int
+    t_idx = .int; sym = .string; aux_cid = .int; aux_sym = .string; id = .int; node = .int
+    if bid < 0 | bid >= _pool_count then return
+    t_idx = <packed..int>(bid) _bin_task_idx
+    if t_idx = 0 then return
+    if (<at..u8>(bid) _task_bin_used) <> 0 then return
+    <at..u8>(bid) _task_bin_used = 1
+    sym = _task_sym[t_idx]
+    call store_key('TK:' || sym,1)
+    id = _idx.locate('TM:' || sym,0); node = _idx.first(id)
+    do while node > 0
+      call activate_module(_idx.item(node) - 1)
+      node = _idx.following(node)
+    end
+    call mark_callable_live(_task_callee_cid[t_idx])
+    if _task_aux_cid[t_idx] > 0 then do
+      aux_cid = _task_aux_cid[t_idx] - 1
+      call mark_callable_live(aux_cid)
+      aux_sym = _graph.string_bytes(_graph.field(6,aux_cid,1)) as .string
+      call mark_owner_prefix_instantiated(aux_sym)
+    end
+    return
+
+  seed_roots: method = .int
+    arg expose mods = .llrxbin..modules, expose selected = .selection, expose sel_ordinals = .int[], expose keep_exports = .string[]
+    constant NONE = 4294967295
+    m = .int; ord = .int; is_r = .int; node = .int; id = .int; pid = .int
+    i = .int; sym = .string; tag = .int; row = .binary
+    if _has_any_main then do
+      do m = 0 to _mod_count - 1
+        ord = sel_ordinals[m+1]; is_r = selected.is_root(ord)
+        if is_r then call activate_module(m)
+        if is_r | m = _first_main_mod | m = _last_main_mod then do
+          node = _mod_main_head[m+1]
+          do while node > 0
+            call mark_proc_live(_main_pid[node])
+            node = _main_next[node]
+          end
+        end
+      end
+    end
+    else do
+      /* Package / library mode without main(): preserve public exports, types
+       * and initializers of root modules while pruning dead private helpers
+       * and unused archive dependencies. */
+      do m = 0 to _mod_count - 1
+        ord = sel_ordinals[m+1]
+        if \selected.is_root(ord) then iterate
+        call activate_module(m)
+        id = mods.headerfield(m,3)
+        do while id <> NONE
+          tag = _pools.kind(0,id); row = _pools.payload(0,id)
+          if tag = 6 then do
+            if (<at..u32>(8) row) = 0 then call mark_proc_live(<at..u32>(4) row)
+          end
+          id = <at..u32>(0) row
+        end
+        node = _mod_type_head[m+1]
+        do while node > 0
+          if _mtype_is_cls[node] then call mark_type_instantiated(_mtype_tid[node])
+          else call mark_type_needed(_mtype_tid[node])
+          node = _mtype_next[node]
+        end
+      end
+    end
+
+    do i = 1 to keep_exports[0]
+      sym = keep_exports[i]
+      pid = lookup('EX:' || sym)
+      if pid > 0 then call mark_proc_live(pid - 1)
+      else do
+        id = _idx.locate('FN:' || select_symbol(sym),0)
+        node = _idx.first(id)
+        if node = 0 then return fail('KEEP EXPORT symbol not found: ' || sym)
+        do while node > 0
+          call mark_proc_live(_idx.item(node) - 1)
+          node = _idx.following(node)
+        end
+      end
+    end
+    return 1
+
+  scan_jtable_targets: method = .void
+    arg m = .int, g = .int, bid = .int, old_words = .int
+    row = .binary; fields = .binary; count = .int; k = .int; off = .int; target = .int; tg = .int
+    if bid < 0 | bid >= _pool_count then return
+    if _pools.kind(0,bid) <> 1 then return
+    row = _pools.payload(0,bid)
+    fields = jtable_fields(row,old_words)
+    count = <blen>(fields) <idiv> 8
+    do k = 0 to count - 1
+      off = <packed..int>(k) fields
+      target = <at..u32>(off) row
+      if target < _span_sw[g] | target >= _span_ew[g] then do
+        tg = find_span_at(m,target)
+        if tg > 0 then call mark_span_live(tg)
+      end
+    end
+    return
+
+  drain_worklist: method = .int
+    arg expose mods = .llrxbin..modules
+    g = .int; m = .int; old_words = .int; pc = .int; ew = .int; op = .int
+    ar = .int; roles = .int; j = .int; role = .int; val = .int; tg = .int
+    t_op = .int; last_op = .int; cells = .binary
+    _q_head = 1
+    do while _q_head <= _q_tail
+      g = _span_queue[_q_head]; _q_head = _q_head + 1
+      m = _span_mod[g]; cells = mods.cellbytes(m); old_words = mods.wordcount(m)
+      pc = _span_sw[g]; ew = _span_ew[g]; last_op = -1
+      do while pc < ew
+        _work = _work + 1
+        op = <packed..int>(pc) cells
+        if op < 0 | op >= _op_count then return fail('invalid opcode in module' m)
+        if _op_reflect[op+1] then do
+          _bailout = 1
+          return 1
+        end
+        ar = _op_arity[op+1]; last_op = op
+        roles = _op_roles[op+1]
+        if roles <> 0 then do
+          do j = 0 to ar - 1
+            role = (roles <shr> (4 * j)) <and> 15
+            if role = 0 then iterate
+            val = <packed..int>(pc + 1 + j) cells
+            select role
+              when 1 then do
+                if val >= 0 & val < old_words then do
+                  if val < _span_sw[g] | val >= ew then do
+                    tg = find_span_at(m,val)
+                    if tg > 0 then call mark_span_live(tg)
+                  end
+                end
+              end
+              when 2 then call mark_proc_live(val)
+              when 3 then call mark_binary_used(val)
+              when 4 then call mark_type_instantiated(val)
+              when 5 then call mark_type_needed(val)
+              when 6 then call mark_member_queried(val)
+              when 7 then call mark_factory_queried(val)
+              otherwise nop
+            end
+          end
+        end
+        t_op = _op_jtable[op+1]
+        if t_op > 0 then call scan_jtable_targets(m,g,<packed..int>(pc + t_op) cells,old_words)
+        pc = pc + ar + 1
+      end
+      if last_op >= 0 & g < _mod_span_last[m+1] then do
+        if \_op_no_fall[last_op+1] then call mark_span_live(g + 1)
+      end
+    end
+    return 1
+
+  module_has_live_content: method = .int
+    arg m = .int, expose mods = .llrxbin..modules, expose selected = .selection, ord = .int
+    constant NONE = 4294967295
+    g = .int; node = .int; id = .int; tag = .int; row = .binary; sym = .string
+    if selected.is_explicit_root(ord) then return 1
+    do g = _mod_span_first[m+1] to _mod_span_last[m+1]
+      if _span_live[g] then return 1
+    end
+    if _mod_active[m+1] & _mod_has_globals[m+1] then return 1
+    node = _mod_type_head[m+1]
+    do while node > 0
+      if _type_needed[_mtype_tid[node]+1] then return 1
+      node = _mtype_next[node]
+    end
+    id = mods.headerfield(m,4)
+    do while id <> NONE
+      tag = _pools.kind(0,id)
+      if tag = 19 then do
+        row = _pools.payload(0,id)
+        sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+        if lookup('TK:' || sym) > 0 then return 1
+      end
+      else do
+        row = _pools.payload(0,id)
+      end
+      id = <at..u32>(4) row
+    end
+    return 0
+
+  compact_module: method = .int
+    arg m = .int, expose mods = .llrxbin..modules, preserve_inline = .int, ,
+        expose out_phead = .int, expose out_ehead = .int, expose out_mhead = .int, expose out_cells = .binary
+    constant NONE = 4294967295
+    old_cells = .binary; new_cells = .binary; pc_map = .binary
+    row = .binary; prev_row = .binary; prior = .binary; patched = .binary; fields = .binary; slice = .binary
+    old_words = .int; new_words = .int; first_s = .int; last_s = .int; g = .int
+    next_live_pc = .int; base_new = .int; base_old = .int; w = .int; bytes = .int
+    dest_byte = .int; span_bytes = .int; new_pc = .int; last_insn_pc = .int
+    op = .int; ar = .int; roles = .int; j = .int; old_t = .int; t_op = .int
+    old_bid = .int; new_bid = .int; k = .int; off = .int; jkey = .string
+    id = .int; next_id = .int; prev_id = .int; tag = .int; pid = .int; keep = .int
+    old_pc = .int; mapped_pc = .int; max_valid_pc = .int; n = .int; sym = .string; folded = .string
+    span_new_sw = .int[]
+
+    old_cells = mods.cellbytes(m); old_words = mods.wordcount(m)
+    first_s = _mod_span_first[m+1]; last_s = _mod_span_last[m+1]
+    if last_s >= first_s then span_new_sw[last_s] = 0
+    new_words = 0
+    do g = first_s to last_s
+      if _span_live[g] then do
+        span_new_sw[g] = new_words
+        new_words = new_words + (_span_ew[g] - _span_sw[g])
+      end
+    end
+
+    bytes = (old_words + 1) * 8
+    assembler bresize pc_map,bytes
+    <packed..int>(old_words) pc_map = new_words
+    next_live_pc = new_words
+    do g = last_s to first_s by -1
+      if _span_live[g] then do
+        base_new = span_new_sw[g]; base_old = _span_sw[g]
+        do w = base_old to _span_ew[g] - 1
+          <packed..int>(w) pc_map = base_new + (w - base_old)
+        end
+        next_live_pc = base_new
+      end
+      else do
+        do w = _span_sw[g] to _span_ew[g] - 1
+          <packed..int>(w) pc_map = next_live_pc
+        end
+      end
+    end
+
+    bytes = new_words * 8
+    assembler bresize new_cells,bytes
+    do g = first_s to last_s
+      if \_span_live[g] then iterate
+      span_bytes = (_span_ew[g] - _span_sw[g]) * 8
+      if span_bytes > 0 then do
+        slice = <at..binary>(_span_sw[g]*8,span_bytes) old_cells
+        dest_byte = span_new_sw[g] * 8
+        assembler bupdate new_cells,dest_byte,slice
+      end
+    end
+
+    /* Rebase surviving 'L' branch targets and jump-table BINARY_CONST targets. */
+    new_pc = 0; last_insn_pc = 0
+    do while new_pc < new_words
+      _work = _work + 1
+      last_insn_pc = new_pc
+      op = <packed..int>(new_pc) new_cells
+      ar = _op_arity[op+1]; roles = _op_roles[op+1]
+      if roles <> 0 then do
+        do j = 0 to ar - 1
+          if ((roles <shr> (4 * j)) <and> 15) = 1 then do
+            old_t = <packed..int>(new_pc + 1 + j) new_cells
+            if old_t < 0 | old_t > old_words then return fail('invalid branch address during GC relocation in module' m)
+            <packed..int>(new_pc + 1 + j) new_cells = <packed..int>(old_t) pc_map
+          end
+        end
+      end
+      t_op = _op_jtable[op+1]
+      if t_op > 0 then do
+        old_bid = <packed..int>(new_pc + t_op) new_cells
+        jkey = 'JT:' || m || ':' || old_bid
+        new_bid = lookup(jkey)
+        if new_bid = 0 then do
+          prior = pool_payload(old_bid)
+          fields = jtable_fields(prior,old_words)
+          patched = prior
+          do k = 0 to (<blen>(fields) <idiv> 8) - 1
+            off = <packed..int>(k) fields
+            old_t = <at..u32>(off) prior
+            <at..u32>(off) patched = <packed..int>(old_t) pc_map
+          end
+          if patched = prior then new_bid = old_bid + 1
+          else new_bid = append_record(1,patched) + 1
+          call store_key(jkey,new_bid)
+        end
+        <packed..int>(new_pc + t_op) new_cells = new_bid - 1
+      end
+      new_pc = new_pc + ar + 1
+    end
+
+    /* Rebuild proc_head preserving encounter order and updating local start PCs. */
+    out_phead = NONE; prev_id = NONE
+    id = mods.headerfield(m,2)
+    do while id <> NONE
+      row = pool_payload(id); next_id = <at..u32>(0) row
+      if (<at..u8>(id) _proc_live) <> 0 then do
+        if (<at..i32>(4) row) >= 0 then do
+          old_pc = <at..i64>(8) row
+          <at..i64>(8) row = <packed..int>(old_pc) pc_map
+        end
+        <at..u32>(0) row = NONE
+        call edit_record(id,4,row)
+        if prev_id = NONE then out_phead = id
+        else do
+          prev_row = pool_payload(prev_id)
+          <at..u32>(0) prev_row = id
+          call edit_record(prev_id,4,prev_row)
+        end
+        prev_id = id
+        n = <at..u32>(20) row
+        if n > 0 then do
+          sym = (<at..binary>(24,n) row) as .string
+          if (<at..i32>(4) row) >= 0 then call store_key('MLL:' || m || ':' || select_symbol(sym),1)
+          call store_key('MLA:' || m || ':' || select_symbol(sym),1)
+        end
+      end
+      id = next_id
+    end
+
+    /* Rebuild expose_head keeping globals and live local/imported EXPOSE_PROC_CONSTs. */
+    out_ehead = NONE; prev_id = NONE
+    id = mods.headerfield(m,3)
+    do while id <> NONE
+      tag = pool_kind(id); row = pool_payload(id); next_id = <at..u32>(0) row
+      keep = 0
+      if tag = 5 then keep = 1
+      else if tag = 6 then do
+        pid = <at..u32>(4) row
+        keep = (<at..u8>(pid) _proc_live) <> 0
+        if keep then do
+          n = <at..u32>(12) row
+          if n > 0 then do
+            sym = (<at..binary>(16,n) row) as .string
+            folded = select_symbol(sym)
+            if (<at..u32>(8) row) = 0 then call store_key('MLL:' || m || ':' || folded,1)
+            call store_key('MLA:' || m || ':' || folded,1)
+          end
+        end
+      end
+      if keep then do
+        <at..u32>(0) row = NONE
+        call edit_record(id,tag,row)
+        if prev_id = NONE then out_ehead = id
+        else do
+          prev_row = pool_payload(prev_id)
+          <at..u32>(0) prev_row = id
+          call edit_record(prev_id,pool_kind(prev_id),prev_row)
+        end
+        prev_id = id
+      end
+      id = next_id
+    end
+
+    /* Also record live META_FUNC symbols in m for META_INLINE/PROVIDER/AUTOLOAD checks. */
+    id = mods.headerfield(m,4)
+    do while id <> NONE
+      tag = pool_kind(id); row = pool_payload(id); next_id = <at..u32>(4) row
+      if tag = 7 then do
+        pid = <at..u32>(28) row
+        if (<at..u8>(pid) _proc_live) <> 0 then do
+          sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+          folded = select_symbol(sym)
+          if (<at..u8>(pid) _proc_kind) = 1 then call store_key('MLL:' || m || ':' || folded,1)
+          call store_key('MLA:' || m || ':' || folded,1)
+        end
+      end
+      id = next_id
+    end
+
+    /* Rebuild meta_head co-pruning dead symbols/spans and rebasing addresses monotonically. */
+    max_valid_pc = 0
+    if new_words > 0 then max_valid_pc = last_insn_pc
+    out_mhead = NONE; prev_id = NONE
+    id = mods.headerfield(m,4)
+    do while id <> NONE
+      tag = pool_kind(id); row = pool_payload(id); next_id = <at..u32>(4) row
+      old_pc = <at..i64>(8) row
+      keep = 1
+      select
+        when tag = 7 then do
+          pid = <at..u32>(28) row
+          keep = (<at..u8>(pid) _proc_live) <> 0
+        end
+        when tag = 8 | tag = 9 then do
+          g = find_meta_span(m,old_pc,old_words)
+          if g > 0 then keep = _span_live[g]
+          else keep = (new_words > 0)
+          sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+          if keep then call store_key('MKR:' || m || ':' || sym,1)
+          else call store_key('MDP:' || m || ':' || sym,1)
+        end
+        when tag = 10 then do
+          sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+          if lookup('MKR:' || m || ':' || sym) > 0 then keep = 1
+          else if lookup('MDP:' || m || ':' || sym) > 0 then keep = 0
+          else do
+            g = find_meta_span(m,old_pc,old_words)
+            if g > 0 then keep = _span_live[g]
+            else keep = (new_words > 0)
+          end
+        end
+        when tag = 17 | tag = 18 then do
+          g = find_meta_span(m,old_pc,old_words)
+          if g > 0 then keep = _span_live[g]
+          else keep = (new_words > 0)
+        end
+        when tag = 16 then do
+          if \preserve_inline then keep = 0
+          else do
+            sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+            keep = lookup('MLL:' || m || ':' || select_symbol(sym)) > 0
+          end
+        end
+        when tag = 19 then do
+          sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+          keep = lookup('TK:' || sym) > 0
+        end
+        when tag = 20 | tag = 22 then do
+          sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+          keep = lookup('MLA:' || m || ':' || select_symbol(sym)) > 0
+        end
+        when tag = 21 then do
+          pid = <at..u32>(20) row
+          keep = (<at..u8>(pid) _proc_live) <> 0
+        end
+        otherwise keep = 1
+      end
+      if keep then do
+        if new_words = 0 then mapped_pc = 0
+        else if old_pc <= 0 then mapped_pc = <packed..int>(0) pc_map
+        else if old_pc >= old_words then mapped_pc = max_valid_pc
+        else mapped_pc = <packed..int>(old_pc) pc_map
+        if mapped_pc > max_valid_pc then mapped_pc = max_valid_pc
+        <at..i64>(8) row = mapped_pc
+        <at..u32>(0) row = prev_id
+        <at..u32>(4) row = NONE
+        call edit_record(id,tag,row)
+        if prev_id = NONE then out_mhead = id
+        else do
+          prev_row = pool_payload(prev_id)
+          <at..u32>(4) prev_row = id
+          call edit_record(prev_id,pool_kind(prev_id),prev_row)
+        end
+        prev_id = id
+      end
+      id = next_id
+    end
+    out_cells = new_cells
+    return 1
+
+  build_projections: method = .void
+    arg expose kept_mods = .int[], expose sel_ordinals = .int[], expose selected = .selection, ,
+        expose new_eheads = .int[], expose new_mheads = .int[]
+    constant NONE = 4294967295
+    map_lines = .string[]; req_lines = .string[]
+    req_prov = .string[]; req_sym = .string[]; req_res = .string[]; req_args = .string[]
+    req_mod = .string[]; req_flag = .int[]; req_core = .int[]
+    req_count = .int; nm = .int; nq = .int; i = .int; m = .int; ord = .int
+    stem = .string; path = .string; id = .int; tag = .int; row = .binary
+    first = .int; pid = .int; n = .int; sym = .string; folded = .string
+    prov = .string; flags = .int; mfid = .int; mf_row = .binary
+    opt_s = .string; res_s = .string; args_s = .string; core = .int
+    prior = .int; qkey = .string; st = .string; tab = .string
+
+    map_lines[1] = 'cREXX Link Map'; map_lines[2] = 'Selected Modules:'; nm = 2
+    do i = 1 to kept_mods[0]
+      m = kept_mods[i]; ord = sel_ordinals[m+1]
+      stem = selected.member_name(ord); path = selected.member_path(ord)
+      nm = nm + 1; map_lines[nm] = '  ' || stem || ' from ' || path; first = 1
+      id = new_eheads[i]
+      do while id <> NONE
+        tag = pool_kind(id); row = pool_payload(id)
+        if tag = 6 then do
+          if (<at..u32>(8) row) = 1 then do
+            pid = <at..u32>(4) row
+            if (<packed..int>(pid) _proc_provider) = 0 then do
+              n = <at..u32>(12) row; sym = ''
+              if n > 0 then sym = (<at..binary>(16,n) row) as .string
+              if lookup('UMI:' || m || ':' || sym) = 0 then do
+                call store_key('UMI:' || m || ':' || sym,1)
+                if first then do; nm = nm + 1; map_lines[nm] = '    unresolved:'; first = 0; end
+                nm = nm + 1; map_lines[nm] = '      ' || sym
+              end
+            end
+          end
+        end
+        id = <at..u32>(0) row
+      end
+
+      id = new_mheads[i]
+      do while id <> NONE
+        tag = pool_kind(id); row = pool_payload(id)
+        if tag = 20 then do
+          sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+          prov = llrxgraph..semantic_string(_pools,0,<at..u32>(20) row)
+          flags = <at..u32>(24) row
+          folded = select_symbol(sym)
+          pid = lookup('MFF:' || m || ':' || folded) - 1
+          opt_s = ''; res_s = '.unknown'; args_s = ''
+          if pid >= 0 then do
+            mfid = (<packed..int>(pid) _proc_func_meta) - 1
+            if mfid >= 0 then do
+              mf_row = _pools.payload(0,mfid)
+              opt_s = llrxgraph..semantic_string(_pools,0,<at..u32>(20) mf_row)
+              res_s = llrxgraph..semantic_string(_pools,0,<at..u32>(24) mf_row)
+              args_s = llrxgraph..semantic_string(_pools,0,<at..u32>(32) mf_row)
+            end
+          end
+          core = _cat.core_binding(prov,sym,opt_s,res_s,args_s)
+          if core < 0 then core = 0
+          qkey = 'PRQ:' || length(stem) || ':' || stem || folded
+          prior = lookup(qkey)
+          if prior > 0 then req_flag[prior] = req_flag[prior] <or> flags
+          else do
+            req_count = req_count + 1
+            call store_key(qkey,req_count)
+            req_prov[req_count] = prov; req_sym[req_count] = sym
+            req_res[req_count] = res_s; req_args[req_count] = args_s
+            req_mod[req_count] = stem; req_flag[req_count] = flags; req_core[req_count] = core
+          end
+        end
+        id = <at..u32>(4) row
+      end
+    end
+
+    if req_count > 0 then do
+      nm = nm + 1; map_lines[nm] = 'Native Providers:'
+      do i = 1 to req_count
+        st = 'optional'
+        if req_flag[i] <> 0 then st = 'required'
+        nm = nm + 1
+        map_lines[nm] = '  ' || st || ' ' || req_prov[i] || ' ' || req_sym[i] || ' from ' || req_mod[i]
+      end
+    end
+    _map_text = select_lines(map_lines)
+
+    req_lines[1] = 'CREXX-RXPA-REQUIREMENTS 1'; nq = 1; tab = '09'x
+    do i = 1 to req_count
+      if req_core[i] <> 0 then iterate
+      st = 'optional'
+      if req_flag[i] <> 0 then st = 'required'
+      nq = nq + 1
+      req_lines[nq] = st || tab || req_prov[i] || tab || req_sym[i] || tab || req_res[i] || tab || req_args[i] || tab || req_mod[i]
+    end
+    _providers_text = select_lines(req_lines)
+    return
+
+  collect: method = .int
+    arg expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, expose graph = .llrxbin..graph, ,
+        expose selected = .selection, expose sel_ordinals = .int[], expose keep_exports = .string[], preserve_inline = .int
+    id = .int; pkind = .int; t_idx = .int; at = .int; i = .int; m = .int
+    phead = .int; ehead = .int; mhead = .int
+    row = .binary; mask = .binary; cells = .binary
+    kept_mods = .int[]; new_pheads = .int[]; new_eheads = .int[]; new_mheads = .int[]
+    sizes = .int[]; bases = .int[]
+    work_pools = .llrxbin..pools; work_mods = .llrxbin..modules; clean = .relocation
+
+    _pools = pools; _graph = graph
+    call init_catalog(modules)
+    if \index_image(modules) then return 0
+    if \seed_roots(modules,selected,sel_ordinals,keep_exports) then return 0
+    if _q_tail = 0 then do
+      _bailout = 1
+      return 0
+    end
+    if \drain_worklist(modules) then return 0
+    if _bailout then return 0
+
+    do id = 0 to _pool_count - 1
+      pkind = <at..u8>(id) _proc_kind
+      if pkind = 1 then do
+        if (<at..u8>(id) _proc_live) <> 0 then _kept_procs = _kept_procs + 1
+        else _pruned_procs = _pruned_procs + 1
+      end
+      else if pkind = 2 then do
+        if (<at..u8>(id) _proc_live) = 0 then _pruned_imports = _pruned_imports + 1
+      end
+    end
+
+    do m = 0 to _mod_count - 1
+      if module_has_live_content(m,modules,selected,sel_ordinals[m+1]) then do
+        kept_mods[kept_mods[0]+1] = m
+      end
+      else _pruned_modules = _pruned_modules + 1
+    end
+    if kept_mods[0] = 0 then do
+      kept_mods[1] = 0
+      if _pruned_modules > 0 then _pruned_modules = _pruned_modules - 1
+    end
+
+    /* Restore task placeholder masks on surviving RXTB BINARY_CONSTs so the
+     * post-GC rebind reseals both defining and imported task use-sites. */
+    do id = 0 to _pool_count - 1
+      if (<at..u8>(id) _task_bin_used) = 0 then iterate
+      t_idx = <packed..int>(id) _bin_task_idx
+      if t_idx = 0 then iterate
+      row = pool_payload(id)
+      mask = llrxgraph..task_placeholder(_task_sym[t_idx] as .binary)
+      at = 16; assembler bupdate row,at,mask
+      call edit_record(id,1,row)
+    end
+
+    work_mods = .llrxbin..modules()
+    if \work_mods.reset(kept_mods[0]) then return fail(work_mods.error())
+    do i = 1 to kept_mods[0]
+      m = kept_mods[i]
+      if \compact_module(m,modules,preserve_inline,phead,ehead,mhead,cells) then return 0
+      new_pheads[i] = phead; new_eheads[i] = ehead; new_mheads[i] = mhead
+      if \work_mods.define(i-1,modules.namebytes(m),modules.descriptionbytes(m),0,modules.headerfield(m,0),modules.headerfield(m,1),phead,ehead,mhead,cells) then return fail(work_mods.error())
+    end
+
+    call build_projections(kept_mods,sel_ordinals,selected,new_eheads,new_mheads)
+
+    work_pools = .llrxbin..pools()
+    sizes[1] = _next_record
+    if \work_pools.reset(sizes) then return fail(work_pools.error())
+    do id = 0 to _next_record - 1
+      if _edit_kind[id+1] > 0 then do
+        if \work_pools.setrecord(0,id,_edit_kind[id+1]-1,_edit_data[id+1]) then return fail(work_pools.error())
+      end
+      else do
+        if \work_pools.setrecord(0,id,_pools.kind(0,id),_pools.payload(0,id)) then return fail(work_pools.error())
+      end
+    end
+
+    clean = .relocation(_next_record,kept_mods[0],0,preserve_inline,0)
+    if clean.error() \== '' then return fail(clean.error())
+    bases = clean.begin_image(work_pools)
+    do i = 0 to kept_mods[0] - 1
+      if \clean.append(work_mods,work_pools,i,i+1,bases[1]) then return fail(clean.error())
+    end
+    if \clean.finish(pools) then return fail(clean.error())
+    modules = clean.modules()
+    _work = _work + clean.work()
+    return 1

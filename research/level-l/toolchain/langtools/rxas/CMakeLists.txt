@@ -204,14 +204,47 @@ if(BUILD_TESTING AND TARGET rxbvm)
   crexx_register_test_prep_targets(TESTS rrxasopt_installed_rxbvm
     TARGETS rrxasopt library rxas rxlink rxbvm)
 
-  add_test(NAME rrxas_classic_rxi1_rxbvm COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-rxi1.py"
-    "$<TARGET_FILE:rrxas>" "$<TARGET_FILE:rxc>" "$<TARGET_FILE:rxas>"
-    "$<TARGET_FILE:rxlink>" "$<TARGET_FILE:rxdas>" "$<TARGET_FILE:rxbvm>" "${CMAKE_BINARY_DIR}")
+  set(_classic_rxi1_stem "${CMAKE_CURRENT_BINARY_DIR}/check_classic_rxi1")
+  crexx_add_import_root(rrxas_classic_rxi1_imports
+    DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/classic-rxi1-imports"
+    OUTPUT_VARIABLE _classic_rxi1_imports
+    FILES
+      "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+    DEPENDS library compiler_exit_bin fs)
+  crexx_add_fixture_command(
+    OUTPUT "${_classic_rxi1_stem}.rxbin"
+    BYPRODUCTS "${_classic_rxi1_stem}.rxas"
+    COMMAND $<TARGET_FILE:rxc> --no-exe-import
+      -i "${CMAKE_CURRENT_BINARY_DIR}/classic-rxi1-imports"
+      -o "${_classic_rxi1_stem}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_classic_rxi1.crexx"
+    COMMAND $<TARGET_FILE:rxas> -o "${_classic_rxi1_stem}"
+      "${_classic_rxi1_stem}"
+    DEPENDS rxc rxas rrxas_classic_rxi1_imports ${_classic_rxi1_imports}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_classic_rxi1.crexx"
+    VERBATIM)
+  add_custom_target(rrxas_classic_rxi1_driver DEPENDS "${_classic_rxi1_stem}.rxbin")
+  add_test(NAME rrxas_classic_rxi1_rxbvm
+    COMMAND $<TARGET_FILE:rxbvm>
+      "${_classic_rxi1_stem}.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+      $<TARGET_FILE:fs>
+      -a
+      --rrxas "$<TARGET_FILE:rrxas>"
+      --rxc "$<TARGET_FILE:rxc>"
+      --rxas "$<TARGET_FILE:rxas>"
+      --rxlink "$<TARGET_FILE:rxlink>"
+      --rxdas "$<TARGET_FILE:rxdas>"
+      --vm "$<TARGET_FILE:rxbvm>"
+      --root "${CMAKE_SOURCE_DIR}"
+      --build "${CMAKE_BINARY_DIR}")
   set_tests_properties(rrxas_classic_rxi1_rxbvm PROPERTIES
+    PASS_REGULAR_EXPRESSION "RRXAS_CLASSIC_RXI1[|]PASS"
     TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component")
   crexx_register_test_prep_targets(TESTS rrxas_classic_rxi1_rxbvm
-    TARGETS rrxas rxc rxas rxlink rxdas rxbvm library)
+    TARGETS rrxas_classic_rxi1_driver rrxas rxc rxas rxlink rxdas rxbvm library rxfnsl_rxas fs)
 
   set(_assembler_panel_args)
   set(_assembler_has_g FALSE)

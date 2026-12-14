@@ -56,6 +56,7 @@ main: procedure = .int
     call check_table_splices tools, work
     call check_returns tools, work
     call check_recipes tools, work
+    call check_gc_procs tools, work
   on signal failure as problem
     say 'LLRXLINK_PARITY|FAILURE|' || problem.message()
     failed = 1
@@ -1177,6 +1178,22 @@ check_providers: procedure = .void
 verify_inline_caller_ops: procedure = .void
   arg ops = .string[]
   c1 = .int; c2 = .int; r1 = .string; r2 = .string; r3 = .string; r4 = .string; r5 = .string
+  if ops[0] = 7 then do
+    /* Post-splice constant/immediate folding: 12 * 3 folds to 36 (load r1,12 DCE'd), leaving load 6 + load 36 + iadd + itos + say + ret 0. */
+    call assert_true(ops[1] == 'numsci 18,1,1', 'inline 7-op 1: ' || ops[1])
+    call assert_true(left(ops[2], 5) == 'load ' & right(ops[2], 2) == ',6', 'inline 7-op 2: ' || ops[2])
+    r2 = substr(ops[2], 6, length(ops[2]) - 7)
+    call assert_true(is_local_reg(r2), 'inline 7-op r2: ' || r2)
+    call assert_true(left(ops[3], 5) == 'load ' & right(ops[3], 3) == ',36', 'inline 7-op 3: ' || ops[3])
+    r3 = substr(ops[3], 6, length(ops[3]) - 8)
+    call assert_true(is_local_reg(r3), 'inline 7-op r3: ' || r3)
+    c2 = pos(',', ops[4])
+    call assert_true(left(ops[4], 5) == 'iadd ' & c2 > 5, 'inline 7-op 4: ' || ops[4])
+    r4 = substr(ops[4], 6, c2 - 6)
+    call assert_true(is_local_reg(r4) & (ops[4] == ('iadd ' || r4 || ',' || r3 || ',' || r2) | ops[4] == ('iadd ' || r4 || ',' || r3 || ',6')), 'inline 7-op iadd: ' || ops[4])
+    call assert_true(ops[5] == ('itos ' || r4) & ops[6] == ('say ' || r4) & ops[7] == 'ret 0', 'inline 7-op ending mismatch')
+    return
+  end
   if ops[0] <> 8 & ops[0] <> 9 then call fail_now 'unexpected inline caller op count ' || ops[0]
   call assert_true(ops[1] == 'numsci 18,1,1', 'inline op 1: ' || ops[1])
   call assert_true(left(ops[2], 5) == 'load ' & right(ops[2], 3) == ',12', 'inline op 2: ' || ops[2])
@@ -1740,4 +1757,290 @@ check_recipes: procedure = .void
       end
     end
   end
+  return
+
+/* Section 8: Opt-in --gc-procs / GC PROCS closed-world RTA procedure and stub GC. */
+count_image_stats: procedure = .void
+  arg raw = .binary, expose mod_cnt = .int, expose local_procs = .int, expose total_words = .int
+  img = .llrxbin..image(); mods = .llrxbin..modules; pools = .llrxbin..pools
+  m = .int; i = .int; row = .binary
+  call assert_true(img.decode(raw), 'decode image for GC stats: ' || img.error())
+  mods = img.moduledata(); pools = img.pooldata()
+  mod_cnt = mods.count(); local_procs = 0; total_words = 0
+  do m = 0 to mod_cnt - 1
+    total_words = total_words + mods.wordcount(m)
+  end
+  do i = 0 to pools.records(0) - 1
+    if pools.kind(0, i) = 4 then do
+      row = pools.payload(0, i)
+      if (<at..i32>(4) row) >= 0 then local_procs = local_procs + 1
+    end
+  end
+  return
+
+gc_inl_rexx_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return 'options levelb' || nl || ,
+    'namespace gc_inl expose fast_add' || nl || ,
+    'fast_add: procedure = .int' || nl || ,
+    '  arg a = .int, b = .int' || nl || ,
+    '  return a * 3 + b' || nl
+
+gc_jtbl_stub_rexx_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return 'options levelb' || nl || ,
+    'namespace gc_jtbl expose lookup' || nl || ,
+    'lookup: procedure = .int' || nl || ,
+    '  arg k = .int, tag = .string' || nl || ,
+    '  return k' || nl
+
+gc_jtbl_rxas_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return '.globals=1' || nl || ,
+    'g0 .expose=gc_jtbl.bias' || nl || ,
+    'jtbl_dead_first() .locals=2 .expose=gc_jtbl.dead_first' || nl || ,
+    '    .meta "gc_jtbl.dead_first"="b" ".int" jtbl_dead_first() ""' || nl || ,
+    '    load r0,999' || nl || ,
+    '    ret r0' || nl || ,
+    'jtbl_init() .locals=1' || nl || ,
+    '    .meta "gc_jtbl.init"="b" ".void" jtbl_init() ""' || nl || ,
+    '    .meta "gc_jtbl.init"=".initializer" ".void" jtbl_init() ""' || nl || ,
+    '    load g0,4' || nl || ,
+    '    ret' || nl || ,
+    'jtbl_lookup() .locals=3 .expose=gc_jtbl.lookup' || nl || ,
+    '    .meta "gc_jtbl.lookup"="b" ".int" jtbl_lookup() "k=.int,tag=.string"' || nl || ,
+    '    .jtable IntTbl openhash' || nl || ,
+    '    .jtable StrTbl acph' || nl || ,
+    '    jumpi a1,IntTbl' || nl || ,
+    '    ret -1' || nl || ,
+    'icase_bad: .jcase IntTbl 17' || nl || ,
+    '    ret -2' || nl || ,
+    'icase_ok: .jcase IntTbl 42' || nl || ,
+    '    jumps a2,StrTbl' || nl || ,
+    '    ret -3' || nl || ,
+    'scase_bad: .jcase StrTbl "no"' || nl || ,
+    '    ret -4' || nl || ,
+    'scase_ok: .jcase StrTbl "go"' || nl || ,
+    '    iadd r0,a1,g0' || nl || ,
+    '    ret r0' || nl
+
+gc_types_rexx_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return 'options levelb' || nl || ,
+    'namespace gc_types expose maker_iface alpha_maker beta_maker worker_iface live_worker dead_worker trim_upper_len dead_api_proc kept_api_proc' || nl || ,
+    'import rxfnsb' || nl || ,
+    'maker_iface: interface' || nl || ,
+    '  pick: factory' || nl || ,
+    '    arg kind = .string' || nl || ,
+    '  label: method = .string' || nl || ,
+    '  banner: method = .string' || nl || ,
+    '    return "MK:" || label()' || nl || ,
+    'alpha_maker: class implements .maker_iface' || nl || ,
+    '  pick: match' || nl || ,
+    '    arg kind = .string' || nl || ,
+    '    return kind == "alpha"' || nl || ,
+    '  pick: factory' || nl || ,
+    '    arg kind = .string' || nl || ,
+    '    return' || nl || ,
+    '  label: method = .string' || nl || ,
+    '    return "alpha"' || nl || ,
+    'beta_maker: class implements .maker_iface' || nl || ,
+    '  pick: match' || nl || ,
+    '    arg kind = .string' || nl || ,
+    '    return kind == "beta"' || nl || ,
+    '  pick: factory' || nl || ,
+    '    arg kind = .string' || nl || ,
+    '    return' || nl || ,
+    '  label: method = .string' || nl || ,
+    '    return "beta"' || nl || ,
+    'worker_iface: interface' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg k = .int' || nl || ,
+    '  eval: method = .int' || nl || ,
+    '    arg x = .int' || nl || ,
+    'live_worker: class implements .worker_iface' || nl || ,
+    '  _k = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg k = .int' || nl || ,
+    '    _k = k' || nl || ,
+    '    return' || nl || ,
+    '  eval: method = .int' || nl || ,
+    '    arg x = .int' || nl || ,
+    '    return _k + x' || nl || ,
+    'dead_worker: class implements .worker_iface' || nl || ,
+    '  _k = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg k = .int' || nl || ,
+    '    _k = k' || nl || ,
+    '    return' || nl || ,
+    '  eval: method = .int' || nl || ,
+    '    arg x = .int' || nl || ,
+    '    return 9000 + _k + x' || nl || ,
+    'trim_upper_len: procedure = .int' || nl || ,
+    '  arg s = .string' || nl || ,
+    '  return length(upper(strip(s)))' || nl || ,
+    'dead_api_proc: procedure = .int' || nl || ,
+    '  return 8080' || nl || ,
+    'kept_api_proc: procedure = .int' || nl || ,
+    '  return 2026' || nl
+
+gc_app_rexx_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return 'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import gc_inl' || nl || ,
+    'import gc_jtbl' || nl || ,
+    'import gc_types' || nl || ,
+    'dead_local_front: procedure = .int' || nl || ,
+    '  return gc_types..dead_api_proc()' || nl || ,
+    'compute_inlined: procedure = .int' || nl || ,
+    '  return gc_inl..fast_add(10, 12)' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  v = .int; jt = .int; n = .int; res = .int' || nl || ,
+    '  mk = .gc_types..maker_iface; lw = .gc_types..live_worker; wi = .gc_types..worker_iface' || nl || ,
+    '  v = compute_inlined()' || nl || ,
+    '  jt = gc_jtbl..lookup(v, "go")' || nl || ,
+    '  mk = .gc_types..maker_iface.pick("alpha")' || nl || ,
+    '  lw = .gc_types..live_worker(8)' || nl || ,
+    '  wi = lw' || nl || ,
+    '  res = wi.eval(v)' || nl || ,
+    '  n = gc_types..trim_upper_len("  hello world  ")' || nl || ,
+    '  say "GC_OK|" || jt || "|" || mk.banner() || "|" || res || "|" || n' || nl || ,
+    '  return 0' || nl
+
+compile_gc_module: procedure = .void
+  arg tools = .toolset, gc_dir = .string, stem = .string, rxas_noopt = .int
+  argv = .string[]; ignored = .string
+  call arraydrop argv
+  call arrayappend argv, tools.rxc()
+  if rxas_noopt then call arrayappend argv, '-n'
+  call arrayappend argv, '-x'
+  call arrayappend argv, '--no-exe-import'
+  call arrayappend argv, '-i'; call arrayappend argv, '.'
+  call arrayappend argv, '-o'; call arrayappend argv, stem
+  call arrayappend argv, (stem || '.crexx')
+  ignored = run_cmd(argv, gc_dir)
+
+  call arraydrop argv
+  call arrayappend argv, tools.rxas()
+  if rxas_noopt then call arrayappend argv, '-n'
+  call arrayappend argv, stem
+  ignored = run_cmd(argv, gc_dir)
+  return
+
+check_gc_procs: procedure = .void
+  arg tools = .toolset, work = .string
+  producer = .llrxi1capsule..service()
+  gc_dir = .string; lib_bytes = .binary; nl = .string; expected_out = .string
+  argv = .string[]; ignored = .string; ctl_text = .string
+  base_raw = .binary; opt_raw = .binary; nogc_raw = .binary
+  base_mods = .int; base_procs = .int; base_words = .int
+  opt_mods = .int; opt_procs = .int; opt_words = .int
+  nogc_mods = .int; nogc_procs = .int; nogc_words = .int
+  base_bytes = .int; opt_bytes = .int
+  opt_lines = .string[]; opt_text = .string
+  ctl_lines = .string[]; ctl_disasm = .string; map_text = .string
+
+  nl = '0a'x
+  gc_dir = work || '/gc_procs'
+  call assert_true(rxfs..mkdir(gc_dir) = 0, 'mkdir gc_procs')
+  lib_bytes = readbinary(work || '/bin/library.rxbin')
+  call assert_true(writebinary(gc_dir || '/library.rxbin', lib_bytes) = <blen>(lib_bytes), 'copy library.rxbin for gc_procs')
+
+  /* 1. Compile & RXI1-seal gc_inl so its sole call site is spliced inline and its module can be GC-omitted. */
+  call write_text gc_dir || '/gc_inl.crexx', gc_inl_rexx_source()
+  call compile_gc_module tools, gc_dir, 'gc_inl', 1
+  call seal_rxbin_file producer, gc_dir || '/gc_inl.rxbin', gc_dir || '/gc_inl_sealed.rxbin', 1
+  call arraydrop argv
+  call arrayappend argv, tools.candidate(); call arrayappend argv, '-i'; call arrayappend argv, '-o'; call arrayappend argv, 'gc_inl_pkg'; call arrayappend argv, 'gc_inl_sealed'
+  ignored = run_cmd(argv, gc_dir)
+
+  /* 2. Compile stub gc_jtbl for rxc import typing, then overwrite gc_jtbl.rxbin with openhash+acph .jtable + initializer + leading dead proc RXAS. */
+  call write_text gc_dir || '/gc_jtbl.crexx', gc_jtbl_stub_rexx_source()
+  call compile_gc_module tools, gc_dir, 'gc_jtbl', 1
+  call write_text gc_dir || '/gc_jtbl.rxas', gc_jtbl_rxas_source()
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'gc_jtbl'; call arrayappend argv, 'gc_jtbl.rxas'
+  ignored = run_cmd(argv, gc_dir)
+
+  /* 3. Compile interface/factory/RTA implementor module and multi-module consumer calling library.rxbin. */
+  call write_text gc_dir || '/gc_types.crexx', gc_types_rexx_source()
+  call compile_gc_module tools, gc_dir, 'gc_types', 0
+  call write_text gc_dir || '/gc_app.crexx', gc_app_rexx_source()
+  /* Pass -n so C rxc leaves cross-module gc_inl..fast_add for link-time RXI1 splicing + empty-module GC. */
+  call compile_gc_module tools, gc_dir, 'gc_app', 1
+
+  expected_out = 'GC_OK|46|MK:alpha|50|11' || nl
+
+  /* Link baseline without --gc-procs. */
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  call arrayappend argv, '-o'; call arrayappend argv, 'gc_base'
+  call arrayappend argv, 'gc_app'; call arrayappend argv, 'gc_types'; call arrayappend argv, 'gc_jtbl'; call arrayappend argv, 'gc_inl_pkg'; call arrayappend argv, 'library'
+  ignored = run_cmd(argv, gc_dir)
+  call execute_vms tools, 'gc_base', expected_out, gc_dir
+
+  /* Link with CLI --gc-procs and map emission. */
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  call arrayappend argv, '--gc-procs'
+  call arrayappend argv, '-m'; call arrayappend argv, 'gc_opt.map'
+  call arrayappend argv, '-o'; call arrayappend argv, 'gc_opt'
+  call arrayappend argv, 'gc_app'; call arrayappend argv, 'gc_types'; call arrayappend argv, 'gc_jtbl'; call arrayappend argv, 'gc_inl_pkg'; call arrayappend argv, 'library'
+  ignored = run_cmd(argv, gc_dir)
+  call execute_vms tools, 'gc_opt', expected_out, gc_dir
+
+  /* Verify --no-gc-procs overrides an earlier --gc-procs flag cleanly. */
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  call arrayappend argv, '--gc-procs'; call arrayappend argv, '--no-gc-procs'
+  call arrayappend argv, '-o'; call arrayappend argv, 'gc_nogc'
+  call arrayappend argv, 'gc_app'; call arrayappend argv, 'gc_types'; call arrayappend argv, 'gc_jtbl'; call arrayappend argv, 'gc_inl_pkg'; call arrayappend argv, 'library'
+  ignored = run_cmd(argv, gc_dir)
+
+  base_raw = readbinary(gc_dir || '/gc_base.rxbin')
+  opt_raw = readbinary(gc_dir || '/gc_opt.rxbin')
+  nogc_raw = readbinary(gc_dir || '/gc_nogc.rxbin')
+  call count_image_stats base_raw, base_mods, base_procs, base_words
+  call count_image_stats opt_raw, opt_mods, opt_procs, opt_words
+  call count_image_stats nogc_raw, nogc_mods, nogc_procs, nogc_words
+
+  call assert_true(nogc_mods = base_mods & nogc_procs = base_procs & nogc_words = base_words, '--no-gc-procs must match baseline counts')
+  call assert_true(opt_mods < base_mods & opt_procs <= base_procs - 6 & opt_words < base_words, 'expected module/procedure/instruction reduction under --gc-procs: mods ' || opt_mods || '/' || base_mods || ' procs ' || opt_procs || '/' || base_procs || ' words ' || opt_words || '/' || base_words)
+  base_bytes = <blen>(base_raw); opt_bytes = <blen>(opt_raw)
+  call assert_true(opt_bytes < base_bytes, 'expected RXBIN byte reduction under --gc-procs: ' || opt_bytes || '/' || base_bytes)
+
+  /* Verify rxdas disassembles gc_opt cleanly (rc = 0) with relocated openhash/acph jump tables and pruned dead callables. */
+  opt_lines = assembly_lines(tools, 'gc_opt', gc_dir)
+  opt_text = join_lines(opt_lines)
+  map_text = read_text(gc_dir || '/gc_opt.map')
+  call assert_true(pos('openhash', opt_text) > 0 & pos('acph', opt_text) > 0 & pos('.initializer', opt_text) > 0, 'gc_opt missing relocated openhash/acph .jtable or .initializer in rxdas output')
+  call assert_true(pos('gc_jtbl.dead_first', opt_text) = 0 & pos('gc_types.dead_api_proc', opt_text) = 0 & pos('gc_types.kept_api_proc', opt_text) = 0, 'gc_opt retained unreachable procedures')
+  call assert_true(pos('dead_worker.eval', opt_text) = 0 & pos('live_worker.eval', opt_text) > 0, 'RTA must prune uninstantiated dead_worker.eval while retaining live_worker.eval')
+  call assert_true(pos('alpha_maker.label', opt_text) > 0 & pos('beta_maker.label', opt_text) > 0 & pos('maker_iface.banner', opt_text) > 0, 'RESOLVEFACTORY providers and inherited FINAL interface default method must survive')
+  call assert_true(pos('gc_inl', map_text) = 0, 'fully-inlined gc_inl module must be omitted from link map')
+
+  /* Verify control-file GC PROCS + KEEP EXPORT preserves the requested export and executes on both VMs. */
+  ctl_text = 'GC PROCS' || nl || ,
+    'KEEP EXPORT "gc_types.kept_api_proc"' || nl || ,
+    'INPUT gc_app' || nl || ,
+    'INPUT gc_types' || nl || ,
+    'INPUT gc_jtbl' || nl || ,
+    'INPUT gc_inl_pkg' || nl || ,
+    'INPUT library' || nl || ,
+    'OUTPUT gc_ctl' || nl
+  call write_text gc_dir || '/gc_keep.ctl', ctl_text
+  call arraydrop argv
+  call arrayappend argv, tools.candidate(); call arrayappend argv, '-c'; call arrayappend argv, 'gc_keep.ctl'
+  ignored = run_cmd(argv, gc_dir)
+  call execute_vms tools, 'gc_ctl', expected_out, gc_dir
+  ctl_lines = assembly_lines(tools, 'gc_ctl', gc_dir)
+  ctl_disasm = join_lines(ctl_lines)
+  call assert_true(pos('gc_types.kept_api_proc', ctl_disasm) > 0 & pos('gc_types.dead_api_proc', ctl_disasm) = 0 & pos('dead_worker.eval', ctl_disasm) = 0, 'control-file GC PROCS + KEEP EXPORT must retain only requested export')
+  say 'LLRXLINK_GC_PROCS|mods=' || opt_mods || '/' || base_mods || '|procs=' || opt_procs || '/' || base_procs || '|words=' || opt_words || '/' || base_words
   return

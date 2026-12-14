@@ -9,6 +9,7 @@ import rrxasrecords
 import llrxascatalog
 import llrxas
 import llrxi1splice
+import llrxbin
 import llrxgraph
 import llrxi1capsule
 import llgraphobserve
@@ -661,18 +662,22 @@ binding: class
     end
     return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
   /** Encode one admitted image and settle the physical reservation once.
-   * Advisory thresholds observe the completed debit. Sealing uses the same
-   * compressed image contract and charges any increase in output bytes. */
+   * Advisory thresholds observe the completed debit. Sealing runs directly on
+   * bound in-memory components before the single RXBIN008 serialization. */
   encode: method = .binary
     arg expose cells = .binary, expose constants = .binary, expose metadata = .binary, sealinline = .int
-    image = .binary; empty = .binary; error = .string; reserved = .int
+    writer = .llrxgraph..writer; modules = .llrxbin..modules; pools = .llrxbin..pools; graph = .llrxbin..graph
+    producer = .llrxi1capsule..service
+    image = .binary; empty = .binary; name = .binary; error = .string
+    reserved = .int; enc_bytes = .int; cap = .int; status = .int; state = .string
     fuel_ref = reference _fuel; fuel = dereference fuel_ref
     if fuel.take(1) = 0 then return empty
     source_ref = reference _source; source = dereference source_ref
     name = (source.name() as .binary) || '00'x
     cap = fuel.remainingbytes()
     if lllimits..advisory() then cap = 9223372036854775807
-    status = llrxgraph..encode_resolved(name,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadata,cap,image,error,reserved)
+    writer = .llrxgraph..writer()
+    status = writer.bind_components(name,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadata,cap,modules,pools,graph,error,reserved)
     if fuel.take(0,reserved) = 0 then return empty
     if status <> 0 then do
       state = 'invalid'; if status = 2 then state = 'limit'
@@ -680,18 +685,34 @@ binding: class
     end
     if sealinline then do
       producer = .llrxi1capsule..service()
-      return sealimage(image,producer)
+      if \producer.seal_components(modules,pools,graph,40) then do
+        call fuel.fail(producer.seal_error()); return empty
+      end
+      if fuel.take(1) = 0 then return empty
+    end
+    cap = fuel.remainingbytes()
+    if lllimits..advisory() then cap = 9223372036854775807
+    status = writer.compose_bounded(modules,pools,graph,cap,image,error,enc_bytes)
+    if fuel.take(0,enc_bytes) = 0 then return empty
+    if status <> 0 then do
+      state = 'invalid'; if status = 2 then state = 'limit'
+      call fuel.fail(error,state); return empty
     end
     return image
-  sealimage: method = .binary
-    arg expose image = .binary, expose producer = .llrxi1capsule..service
-    empty = .binary; sealed = .binary; delta = .int
+
+  compose_checked: method = .int
+    arg expose writer = .llrxgraph..writer, expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, expose graph = .llrxbin..graph, expose image = .binary
+    error = .string; state = .string; cap = .int; status = .int; enc_bytes = .int
     fuel_ref = reference _fuel; fuel = dereference fuel_ref
-    sealed = producer.seal_rxbin(image,1)
-    if <blen>(sealed) = 0 then do; call fuel.fail(producer.seal_error()); return empty; end
-    delta = <blen>(sealed) - <blen>(image)
-    if fuel.take(1,imax(0,delta)) = 0 then return empty
-    return sealed
+    cap = fuel.remainingbytes()
+    if lllimits..advisory() then cap = 9223372036854775807
+    status = writer.compose_bounded(modules,pools,graph,cap,image,error,enc_bytes)
+    if fuel.take(0,enc_bytes) = 0 then return 0
+    if status <> 0 then do
+      state = 'invalid'; if status = 2 then state = 'limit'
+      call fuel.fail(error,state); return 0
+    end
+    return 1
   instructions: method = .void
     arg emit = 1
     item = .rrxasrecords..record; field = .rrxasrecords..operand; table = .jumptable
@@ -837,12 +858,16 @@ binding: class
 
   fastassemble: method = .rrxasassemble..result
     arg expose opt_svc = .llrxi1splice..service, expose cap_svc = .llrxi1capsule..service
-    constants = .binary; metadatasection = .binary; cells = .binary
+    constants = .binary; metadatasection = .binary; cells = .binary; mod_name = .binary
     base_image = .binary; opt_image = .binary; final_image = .binary; empty = .binary
+    writer = .llrxgraph..writer
+    modules = .llrxbin..modules; pools = .llrxbin..pools; graph = .llrxbin..graph
+    base_mods = .llrxbin..modules; base_pools = .llrxbin..pools; base_graph = .llrxbin..graph
     opt_fuel = .allowance; queue_fuel = .allowance
     opt_res = .llrxi1splice..opt_result
     prep_work = .int; prep_bytes = .int; body_work = .int; body_bytes = .int
-    changes = .int; sealinline = .int
+    changes = .int; sealinline = .int; cap = .int; status = .int; reserved = .int; dummy_res = .int
+    bind_err = .string; state = .string
     fuel_ref = reference _fuel; fuel = dereference fuel_ref
     source_ref = reference _source; source = dereference source_ref
     do
@@ -852,8 +877,19 @@ binding: class
       if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
       constants = section(0); metadatasection = section(1); cells = _cells.bytes()
       if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
-      base_image = encode(cells,constants,metadatasection,0)
-      if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
+
+      if fuel.take(1) = 0 then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
+      mod_name = (source.name() as .binary) || '00'x
+      cap = fuel.remainingbytes()
+      if lllimits..advisory() then cap = 9223372036854775807
+      writer = .llrxgraph..writer()
+      status = writer.bind_components(mod_name,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,cap,modules,pools,graph,bind_err,reserved)
+      if fuel.take(0,reserved) = 0 then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
+      if status <> 0 then do
+        state = 'invalid'; if status = 2 then state = 'limit'
+        call fuel.fail(bind_err,state)
+        return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
+      end
 
       prep_work = source.records() + 2
       prep_bytes = (source.records() + 2) * 32
@@ -862,46 +898,67 @@ binding: class
         queue_fuel = .allowance(_optworklimit,_optbytelimit,0,0,'rrxasoptimize.work','rrxasoptimize.bytes')
         if queue_fuel.status() <> 'ok' | queue_fuel.take(prep_work,prep_bytes) = 0 then
           return boundedreply(queue_fuel.status(),queue_fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
-        if _workeffortwork <= 0 then
+        if _workeffortwork <= 0 then do
+          if \compose_checked(writer,modules,pools,graph,base_image) then
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
           return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),base_image,0,0,'partial-work',0)
-        if _workeffortbytes <= 0 then
+        end
+        if _workeffortbytes <= 0 then do
+          if \compose_checked(writer,modules,pools,graph,base_image) then
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
           return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),base_image,0,0,'partial-bytes',0)
-        opt_res = opt_svc.optimize_rxbin(base_image,_level,1)
+        end
+        opt_res = opt_svc.optimize_components(modules,pools,graph,_level,1,0,40,160)
         if opt_res.error() \== '' then
           return boundedreply('invalid',opt_res.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
-        body_work = opt_res.work(); body_bytes = opt_res.bytes()
-        if _workeffortwork < body_work then
-          return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),base_image,0,0,'partial-work',0)
-        if _workeffortbytes < body_bytes then
+        body_work = opt_res.work(); body_bytes = opt_res.bytes() + reserved; changes = opt_res.changes()
+        if _workeffortwork < body_work | _workeffortbytes < body_bytes then do
+          status = writer.bind_components(mod_name,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,9223372036854775807,base_mods,base_pools,base_graph,bind_err,dummy_res)
+          if status <> 0 then do
+            state = 'invalid'; if status = 2 then state = 'limit'
+            call fuel.fail(bind_err,state)
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
+          end
+          if \compose_checked(writer,base_mods,base_pools,base_graph,base_image) then
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
+          if _workeffortwork < body_work then
+            return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),base_image,0,0,'partial-work',0)
           return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),base_image,0,0,'partial-bytes',0)
-        opt_image = opt_res.rxbin(); changes = opt_res.changes()
-        if _workeffortwork < body_work + 1 then
+        end
+        if _workeffortwork < body_work + 1 then do
+          if \compose_checked(writer,modules,pools,graph,opt_image) then
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,body_work,body_bytes,'',0)
           return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),opt_image,body_work,body_bytes,'partial-work',changes)
-        final_image = opt_image
+        end
         sealinline = _sealinline & _workeffortwork > 0 & _workeffortbytes > 0
         if sealinline then do
-          final_image = sealimage(opt_image,cap_svc)
-          if fuel.status() <> 'ok' then
+          if \cap_svc.seal_components(modules,pools,graph,40) then do
+            call fuel.fail(cap_svc.seal_error())
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,body_work + 1,body_bytes,'',0)
+          end
+          if fuel.take(1) = 0 then
             return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,body_work + 1,body_bytes,'',0)
         end
+        if \compose_checked(writer,modules,pools,graph,final_image) then
+          return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,body_work + 1,body_bytes,'',0)
         return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),final_image,body_work + 1,body_bytes,'complete',changes)
       end
 
       opt_fuel = .allowance(_optworklimit,_optbytelimit,0,0,'rrxasoptimize.work','rrxasoptimize.bytes')
       if opt_fuel.status() <> 'ok' | opt_fuel.take(prep_work,prep_bytes) = 0 then
         return .result(opt_fuel.status(),opt_fuel.error(),0,fuel.usedwork(),fuel.usedbytes(),,opt_fuel.usedwork(),opt_fuel.usedbytes())
-      opt_res = opt_svc.optimize_rxbin(base_image,_level,1)
+      opt_res = opt_svc.optimize_components(modules,pools,graph,_level,1,_sealinline,40,160)
       if opt_res.error() \== '' then
         return .result('invalid',opt_res.error(),0,fuel.usedwork(),fuel.usedbytes(),,opt_fuel.usedwork(),opt_fuel.usedbytes())
-      body_work = opt_res.work(); body_bytes = opt_res.bytes()
+      body_work = opt_res.work(); body_bytes = opt_res.bytes() + reserved
       if opt_fuel.take(body_work + 1,body_bytes) = 0 then
         return .result(opt_fuel.status(),opt_fuel.error(),0,fuel.usedwork(),fuel.usedbytes(),,opt_fuel.usedwork(),opt_fuel.usedbytes())
-      final_image = opt_res.rxbin()
       if _sealinline then do
-        final_image = sealimage(final_image,cap_svc)
-        if fuel.status() <> 'ok' then
+        if fuel.take(1) = 0 then
           return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,opt_fuel.usedwork(),opt_fuel.usedbytes())
       end
+      if \compose_checked(writer,modules,pools,graph,final_image) then
+        return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,opt_fuel.usedwork(),opt_fuel.usedbytes())
       return .result('ok','',0,fuel.usedwork(),fuel.usedbytes(),final_image,opt_fuel.usedwork(),opt_fuel.usedbytes())
     on signal as problem
       if _workbounded then call rxfnsb..signalrelay(problem)

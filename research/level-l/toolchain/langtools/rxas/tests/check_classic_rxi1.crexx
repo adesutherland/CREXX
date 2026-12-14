@@ -1,0 +1,781 @@
+/* cREXX License (MIT). Exercise Classic rxc output, rrxas RXI1 sealing, and splice folding. */
+options levelb
+import rxfnsb
+import rxfs
+
+normalize_slashes: procedure = .string
+  arg path = .string
+  res = .string
+  res = changestr('\', path, '/')
+  do while length(res) > 1 & right(res, 1) == '/'
+    if length(res) = 3 & substr(res, 2, 1) == ':' then leave
+    res = left(res, length(res) - 1)
+  end
+  return res
+
+parent_dir: procedure = .string
+  arg path = .string
+  norm = .string
+  slash = .int
+  norm = normalize_slashes(path)
+  slash = lastpos('/', norm)
+  if slash <= 0 then return ''
+  if slash = 1 then return '/'
+  if slash = 3 & substr(norm, 2, 1) == ':' then return left(norm, 3)
+  return left(norm, slash - 1)
+
+ensure_dir: procedure = .int
+  arg path = .string
+  norm = .string
+  par = .string
+  rc_mk = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return 0
+  if length(norm) = 3 & substr(norm, 2, 2) == ':/' then return 0
+  if rxfs..isdir(norm) then return 0
+  par = parent_dir(norm)
+  if par \== '' & par \== norm then do
+    if ensure_dir(par) <> 0 then return -1
+  end
+  rc_mk = rxfs..mkdir(norm)
+  if rc_mk = 0 | rxfs..isdir(norm) then return 0
+  return -1
+
+remove_tree: procedure = .int
+  arg path = .string
+  norm = .string
+  entries = .string[]
+  count = .int
+  i = .int
+  child = .string
+  kind = .int
+  ignored = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return -1
+  kind = rxfs..pathkind(norm)
+  if kind = 0 then return 0
+  if kind <> 2 then return rxfs..delete(norm)
+  count = rxfs..listdir(norm, entries)
+  if count < 0 then return -1
+  do i = 1 to entries[0]
+    child = norm || '/' || entries[i]
+    if rxfs..pathkind(child) = 2 then ignored = remove_tree(child)
+    else ignored = rxfs..delete(child)
+  end
+  return rxfs..rmdir(norm)
+
+create_scratch_dir: procedure = .string
+  arg expose err = .string
+  base = .string
+  env_key = .string
+  pid_lines = .string[]
+  pid_err = .string[]
+  pid_text = .string
+  stamp = .int
+  attempt = .int
+  candidate = .string
+
+  base = ''
+  env_key = 'TMPDIR'; assembler getenv base,env_key
+  if base == '' then do; env_key = 'TEMP'; assembler getenv base,env_key; end
+  if base == '' then do; env_key = 'TMP'; assembler getenv base,env_key; end
+  if base == '' then do
+    if rxfs..isdir('/tmp') then base = '/tmp'
+    else base = rxfs..cwd()
+  end
+  base = normalize_slashes(rxfs..abspath(base))
+
+  pid_text = '0'
+  address crexx 'pid' output pid_lines error pid_err
+  if rc = 0 & pid_lines[0] >= 1 then pid_text = strip(pid_lines[1])
+
+  stamp = 0
+  assembler mtime stamp
+  if stamp < 0 then stamp = -stamp
+
+  do attempt = 0 to 63
+    candidate = base || '/rrxas-classic-' || pid_text || '-' || (stamp + attempt)
+    if rxfs..mkdir(candidate) = 0 then return candidate
+  end
+  err = 'cannot create temporary scratch directory under ' || base
+  return ''
+
+write_text_file: procedure = .void
+  arg path = .string, text = .string, expose err = .string
+  raw = .binary
+  wrote = .int
+  raw = text as .binary
+  do
+    wrote = writebinary(path, raw)
+  on signal
+    err = 'cannot write ' || path
+    return
+  end
+  if wrote < 0 then err = 'cannot write ' || path
+  return
+
+read_text_file: procedure = .string
+  arg path = .string, expose err = .string
+  raw = .binary
+  n = .int
+  if rxfs..isfile(path) = 0 then do
+    err = 'missing file ' || path
+    return ''
+  end
+  do
+    raw = readbinary(path)
+  on signal
+    err = 'cannot read ' || path
+    return ''
+  end
+  n = 0
+  assembler blen n,raw
+  if n <= 0 then do
+    err = 'empty file ' || path
+    return ''
+  end
+  return changestr('0d0a'x, raw as .string, '0a'x)
+
+copy_binary_file: procedure = .void
+  arg src_path = .string, dst_path = .string, expose err = .string
+  raw = .binary
+  wrote = .int
+  if rxfs..isfile(src_path) = 0 then do
+    err = 'missing source file ' || src_path
+    return
+  end
+  do
+    raw = readbinary(src_path)
+    wrote = writebinary(dst_path, raw)
+  on signal
+    err = 'cannot copy ' || src_path || ' to ' || dst_path
+    return
+  end
+  if wrote < 0 then err = 'cannot copy ' || src_path || ' to ' || dst_path
+  return
+
+clear_strings: procedure = .void
+  arg expose arr = .string[]
+  assembler setattrs arr,0
+  return
+
+format_argv: procedure = .string
+  arg argv = .string[]
+  res = .string
+  i = .int
+  res = '['
+  do i = 1 to argv[0]
+    if i > 1 then res = res || ', '
+    res = res || "'" || argv[i] || "'"
+  end
+  return res || ']'
+
+exec_argv: procedure = .string
+  arg cwd_dir = .string, argv = .string[], expose err = .string
+  a1 = .string; a2 = .string; a3 = .string; a4 = .string
+  a5 = .string; a6 = .string; a7 = .string; a8 = .string
+  a9 = .string; a10 = .string; a11 = .string; a12 = .string
+  out_str = .string
+  err_str = .string
+  push_out = .string
+  push_err = .string
+  cmd_rc = .int
+  pop_rc = .int
+  n = .int
+
+  n = argv[0]
+  if n < 1 | n > 12 then do
+    err = 'unsupported argv count ' || n || ' for ' || format_argv(argv)
+    return ''
+  end
+  if n >= 1 then a1 = argv[1]
+  if n >= 2 then a2 = argv[2]
+  if n >= 3 then a3 = argv[3]
+  if n >= 4 then a4 = argv[4]
+  if n >= 5 then a5 = argv[5]
+  if n >= 6 then a6 = argv[6]
+  if n >= 7 then a7 = argv[7]
+  if n >= 8 then a8 = argv[8]
+  if n >= 9 then a9 = argv[9]
+  if n >= 10 then a10 = argv[10]
+  if n >= 11 then a11 = argv[11]
+  if n >= 12 then a12 = argv[12]
+
+  out_str = ''; err_str = ''; push_out = ''; push_err = ''
+  rc = 0
+  address crexx 'pushd :cwd_dir' output push_out error push_err
+  if rc <> 0 then do
+    err = 'cannot enter scratch directory ' || cwd_dir
+    return ''
+  end
+  select
+    when n = 1 then address crexx 'run :a1' output out_str error err_str
+    when n = 2 then address crexx 'run :a1 :a2' output out_str error err_str
+    when n = 3 then address crexx 'run :a1 :a2 :a3' output out_str error err_str
+    when n = 4 then address crexx 'run :a1 :a2 :a3 :a4' output out_str error err_str
+    when n = 5 then address crexx 'run :a1 :a2 :a3 :a4 :a5' output out_str error err_str
+    when n = 6 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6' output out_str error err_str
+    when n = 7 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7' output out_str error err_str
+    when n = 8 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8' output out_str error err_str
+    when n = 9 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9' output out_str error err_str
+    when n = 10 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10' output out_str error err_str
+    when n = 11 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10 :a11' output out_str error err_str
+    otherwise address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10 :a11 :a12' output out_str error err_str
+  end
+  cmd_rc = rc
+  push_out = ''; push_err = ''
+  address crexx 'popd' output push_out error push_err
+  pop_rc = rc
+  if pop_rc <> 0 then do
+    err = 'cannot restore working directory from ' || cwd_dir
+    return ''
+  end
+  if cmd_rc <> 0 then do
+    err = 'command exited ' || cmd_rc || ': ' || format_argv(argv) || '0a'x || out_str || err_str
+    return ''
+  end
+  return changestr('0d0a'x, out_str, '0a'x)
+
+is_hex_char: procedure = .int
+  arg ch = .string
+  if ch >= '0' & ch <= '9' then return 1
+  if ch >= 'a' & ch <= 'f' then return 1
+  if ch >= 'A' & ch <= 'F' then return 1
+  return 0
+
+/** Collect symbol names from `.meta "<sym>"=".inline" 0x52584931<hex+>` lines. */
+collect_rxi1_symbols: procedure = .void
+  arg text = .string, expose syms = .string[]
+  nl = .string; pos_at = .int; next_nl = .int; total = .int
+  line = .string; q1 = .int; q2 = .int; sym = .string; rest = .string
+  mpos = .int; after_magic = .int; ch = .string
+  nl = '0a'x
+  total = length(text); pos_at = 1
+  do while pos_at <= total
+    next_nl = pos(nl, text, pos_at)
+    if next_nl = 0 then do
+      line = substr(text, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      line = substr(text, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    line = strip(line)
+    if left(line, 5) \== '.meta' then iterate
+    if pos('".inline"', line) = 0 then iterate
+    mpos = pos('0x52584931', lower(line))
+    if mpos = 0 then iterate
+    after_magic = mpos + 10
+    if after_magic > length(line) then iterate
+    ch = substr(line, after_magic, 1)
+    if is_hex_char(ch) = 0 then iterate
+    q1 = pos('"', line)
+    if q1 = 0 then iterate
+    q2 = pos('"', line, q1 + 1)
+    if q2 <= q1 then iterate
+    sym = substr(line, q1 + 1, q2 - q1 - 1)
+    call arrayappend syms, sym
+  end
+  return
+
+array_has_exact: procedure = .int
+  arg arr = .string[], needle = .string
+  i = .int
+  do i = 1 to arr[0]
+    if arr[i] == needle then return 1
+  end
+  return 0
+
+array_has_suffix: procedure = .int
+  arg arr = .string[], suffix = .string
+  i = .int; slen = .int
+  slen = length(suffix)
+  do i = 1 to arr[0]
+    if length(arr[i]) >= slen & right(arr[i], slen) == suffix then return 1
+  end
+  return 0
+
+check_srcstep_line: procedure = .int
+  arg text = .string, ordinal = .string, src_line = .string
+  nl = .string; pos_at = .int; next_nl = .int; total = .int
+  line = .string; clean = .string
+  nl = '0a'x
+  total = length(text); pos_at = 1
+  do while pos_at <= total
+    next_nl = pos(nl, text, pos_at)
+    if next_nl = 0 then do
+      line = substr(text, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      line = substr(text, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    clean = changestr(',', strip(line), ' ')
+    if word(clean, 1) == '.srcstep' & word(clean, 2) == ordinal & ,
+       word(clean, 3) == ordinal & word(clean, 4) == '3' & ,
+       word(clean, 5) == '"sample.rexx"' & word(clean, 6) == src_line then return 1
+  end
+  return 0
+
+extract_indented_ops: procedure = .string
+  arg rxas_text = .string
+  nl = .string; pos_at = .int; next_nl = .int; total = .int
+  line = .string; op = .string; res = .string
+  nl = '0a'x; res = ''
+  total = length(rxas_text); pos_at = 1
+  do while pos_at <= total
+    next_nl = pos(nl, rxas_text, pos_at)
+    if next_nl = 0 then do
+      line = substr(rxas_text, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      line = substr(rxas_text, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    if left(line, 3) == '   ' then do
+      op = word(strip(line), 1)
+      if op \== '' then do
+        if res == '' then res = op
+        else res = res || ' ' || op
+      end
+    end
+  end
+  return res
+
+compile_classic: procedure = .string
+  arg work = .string, rxc = .string, imports = .string, stem = .string, src_or_path = .string, is_file = .int, expose err = .string
+  src_path = .string
+  argv = .string[]
+  ignored = .string
+  if is_file then src_path = src_or_path
+  else do
+    src_path = work || '/' || stem || '.crexx'
+    call write_text_file src_path, src_or_path, err
+    if err \== '' then return ''
+  end
+  call arrayappend argv, rxc
+  call arrayappend argv, '-x'
+  call arrayappend argv, '--no-exe-import'
+  call arrayappend argv, '-i'
+  call arrayappend argv, imports
+  call arrayappend argv, '-o'
+  call arrayappend argv, stem
+  call arrayappend argv, src_path
+  ignored = exec_argv(work, argv, err)
+  if err \== '' then return ''
+  return read_text_file(work || '/' || stem || '.rxas', err)
+
+run_suite: procedure = .void
+  arg work = .string, rrxas = .string, rxc = .string, rxas = .string, ,
+      rxlink = .string, rxdas = .string, vm = .string, root = .string, ,
+      build = .string, expose err = .string
+  imports = .string; nl = .string
+  prog_src = .string; math_src = .string; task_src = .string; lines_rxas = .string
+  main_rxas = .string; caller_rxas = .string; callee_rxas = .string; driver_src = .string
+  task_rxas = .string; ignored = .string
+  stems = .string[]; modes = .string[]
+  m = .int; s = .int; mode = .string; stem = .string; out_img = .string
+  argv = .string[]; das_text = .string; syms = .string[]
+  linked = .string; vm_out = .string
+  ov = .int; exp_seal = .int; explicit_out = .string; explicit_chk = .string; has_intabs = .int
+  p = .int; provider = .string; exp_cnt = .string; spliced_text = .string; ops = .string
+
+  nl = '0a'x
+  imports = work || '/imports'
+  if ensure_dir(imports) <> 0 then do
+    err = 'cannot create imports directory'
+    return
+  end
+  call copy_binary_file build || '/bin/library.rxbin', imports || '/library.rxbin', err
+  if err \== '' then return
+  call copy_binary_file build || '/bin/rxfnsl-rxas.rxbin', imports || '/rxfnsl-rxas.rxbin', err
+  if err \== '' then return
+
+  prog_src = 'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'box = .Counter(5)' || nl || ,
+    'say box.plus(intabs(-7))' || nl || ,
+    'exit 0' || nl || nl || ,
+    'Counter: class' || nl || ,
+    '  value = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg initial = .int' || nl || ,
+    '    value = initial' || nl || ,
+    '    return' || nl || ,
+    '  plus: method = .int' || nl || ,
+    '    arg increment = .int' || nl || ,
+    '    return value + increment' || nl
+
+  math_src = 'options levelb' || nl || ,
+    'namespace mathlib expose triple_plus' || nl || ,
+    'triple_plus: procedure = .int' || nl || ,
+    '  arg x = .int, y = .int' || nl || ,
+    '  return x * 3 + y' || nl
+
+  task_src = 'options levelg' || nl || ,
+    'namespace taskunit expose worker' || nl || ,
+    'worker: task = .int' || nl || ,
+    '  return 42' || nl
+
+  lines_rxas = 'main() .locals=0' || nl || ,
+    '  .line 7, "sample.rexx"' || nl || ,
+    '  .line 8' || nl || ,
+    '  ret 0' || nl
+
+  main_rxas = '.globals=0' || nl || nl || ,
+    'main() .locals=4' || nl || ,
+    '   numsci 18,1,1' || nl || ,
+    '   load r1,12' || nl || ,
+    '   load r2,6' || nl || ,
+    '   call2 r3,mathlib.triple_plus(),r1,r2' || nl || ,
+    '   itos r3' || nl || ,
+    '   say r3' || nl || ,
+    '   ret 0' || nl || nl
+
+  caller_rxas = main_rxas || 'mathlib.triple_plus() .expose=mathlib.triple_plus' || nl
+  callee_rxas = main_rxas || ,
+    'mathlib.triple_plus() .locals=1 .expose=mathlib.triple_plus' || nl || ,
+    '   numsci 18,1,1' || nl || ,
+    '   imult r0,a1,3' || nl || ,
+    '   iadd r0,r0,a2' || nl || ,
+    '   ret r0' || nl || ,
+    '   .meta "legacy"=".inline" "I6;historical"' || nl || ,
+    '   .meta "short"=".inline" 0x52584931' || nl
+
+  driver_src = 'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import llrxi1capsule' || nl || ,
+    'import llrxi1splice' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  arg argv = .string[]' || nl || ,
+    '  if argv[0] < 3 then return 2' || nl || ,
+    '  input = readbinary(argv[2])' || nl || ,
+    "  if argv[1] == 'seal' then do" || nl || ,
+    '    producer = .llrxi1capsule..service()' || nl || ,
+    '    sealed = producer.seal_rxbin(input)' || nl || ,
+    "    if producer.seal_error() \== '' | <blen>(sealed) = 0 then do" || nl || ,
+    '      say producer.seal_error()' || nl || ,
+    '      return 3' || nl || ,
+    '    end' || nl || ,
+    '    call writebinary(argv[3],sealed)' || nl || ,
+    '    return 0' || nl || ,
+    '  end' || nl || ,
+    "  if argv[1] \== 'splice' | argv[0] <> 5 then return 2" || nl || ,
+    '  consumer = .llrxi1splice..service()' || nl || ,
+    '  registered = consumer.register_sealed_rxbin(input)' || nl || ,
+    "  if consumer.last_error() \== '' | registered <> (argv[5] as .int) then do" || nl || ,
+    "    say 'registered' registered consumer.last_error()" || nl || ,
+    '    return 4' || nl || ,
+    '  end' || nl || ,
+    '  sres = consumer.splice_rxbin(readbinary(argv[3]))' || nl || ,
+    "  if sres.error() \== '' | sres.total_accepted_sites() <> 1 then do" || nl || ,
+    "    say 'splice' sres.total_accepted_sites() sres.error()" || nl || ,
+    '    return 5' || nl || ,
+    '  end' || nl || ,
+    '  call writebinary(argv[4],sres.rxas_text() as .binary)' || nl || ,
+    '  return 0' || nl
+
+  ignored = compile_classic(work, rxc, imports, 'intabs', root || '/lib/rxfnsb/rexx/intabs.crexx', 1, err)
+  if err \== '' then return
+  ignored = compile_classic(work, rxc, imports, 'main', prog_src, 0, err)
+  if err \== '' then return
+  ignored = compile_classic(work, rxc, imports, 'mathlib', math_src, 0, err)
+  if err \== '' then return
+  task_rxas = compile_classic(work, rxc, imports, 'taskunit', task_src, 0, err)
+  if err \== '' then return
+  if pos('.task "taskunit.worker" procedure', task_rxas) = 0 then do
+    err = 'missing .task "taskunit.worker" procedure in taskunit.rxas'
+    return
+  end
+  call write_text_file work || '/lines.rxas', lines_rxas, err
+  if err \== '' then return
+  call write_text_file work || '/caller.rxas', caller_rxas, err
+  if err \== '' then return
+  call write_text_file work || '/callee.rxas', callee_rxas, err
+  if err \== '' then return
+
+  stems[1] = 'main'; stems[2] = 'intabs'; stems[3] = 'mathlib'; stems[4] = 'taskunit'
+  stems[5] = 'lines'; stems[6] = 'callee'; stems[7] = 'caller'
+  modes[1] = 'off'; modes[2] = 'on'
+
+  do m = 1 to 2
+    mode = modes[m]
+    do s = 1 to 7
+      stem = stems[s]
+      out_img = stem || '-' || mode || '.rxbin'
+      call clear_strings argv
+      call arrayappend argv, rrxas
+      if mode == 'off' then call arrayappend argv, '-n'
+      else do
+        call arrayappend argv, '--opt-level'
+        call arrayappend argv, '1'
+      end
+      call arrayappend argv, '-o'
+      call arrayappend argv, out_img
+      call arrayappend argv, stem
+      ignored = exec_argv(work, argv, err)
+      if err \== '' then return
+
+      call clear_strings argv
+      call arrayappend argv, rxdas
+      call arrayappend argv, '-p'
+      call arrayappend argv, out_img
+      das_text = exec_argv(work, argv, err)
+      if err \== '' then return
+
+      call clear_strings syms
+      call collect_rxi1_symbols das_text, syms
+      if mode == 'off' then do
+        if syms[0] <> 0 then do
+          err = 'unexpected RXI1 symbols in off mode for ' || stem
+          return
+        end
+      end
+      else if stem == 'intabs' then do
+        if array_has_exact(syms, 'rxfnsb.intabs') = 0 then do
+          err = 'missing rxfnsb.intabs RXI1 seal'
+          return
+        end
+      end
+      else if stem == 'taskunit' then do
+        if array_has_exact(syms, 'taskunit.worker') = 0 then do
+          err = 'missing taskunit.worker RXI1 seal'
+          return
+        end
+      end
+      else if stem == 'main' then do
+        if array_has_suffix(syms, 'counter.plus') = 0 then do
+          err = 'missing counter.plus RXI1 seal in main'
+          return
+        end
+      end
+
+      if stem == 'callee' then do
+        if pos('.meta "short"=".inline" 0x52584931', das_text) = 0 then do
+          err = 'missing opaque short inline constant in callee'
+          return
+        end
+        if mode == 'on' & syms[0] <> 2 then do
+          err = 'expected 2 sealed procedures in callee-on, got ' || syms[0]
+          return
+        end
+      end
+      if stem == 'lines' then do
+        if check_srcstep_line(das_text, '1', '7') = 0 | check_srcstep_line(das_text, '2', '8') = 0 then do
+          err = 'missing expected .srcstep lines 7/8 in lines-' || mode
+          return
+        end
+      end
+      if stem == 'taskunit' then do
+        if pos('".task1"', das_text) = 0 & pos('.task "taskunit.worker"', das_text) = 0 then do
+          err = 'missing task metadata in taskunit-' || mode
+          return
+        end
+      end
+    end
+
+    linked = 'joined-' || mode || '.rxbin'
+    call clear_strings argv
+    call arrayappend argv, rxlink
+    call arrayappend argv, '-s'
+    call arrayappend argv, '-o'
+    call arrayappend argv, linked
+    call arrayappend argv, 'main-' || mode || '.rxbin'
+    call arrayappend argv, 'intabs-' || mode || '.rxbin'
+    ignored = exec_argv(work, argv, err)
+    if err \== '' then return
+
+    call clear_strings argv
+    call arrayappend argv, vm
+    call arrayappend argv, '--no-autoload'
+    call arrayappend argv, linked
+    vm_out = exec_argv(work, argv, err)
+    if err \== '' then return
+    if vm_out \== ('12' || nl) then do
+      err = 'expected 12 from joined-' || mode || ', got: ' || vm_out
+      return
+    end
+  end
+
+  /* Explicit sealing overrides level default; suffixless -o writes exact path. */
+  do ov = 1 to 2
+    explicit_out = work || '/explicit-output'
+    if rxfs..isfile(explicit_out) then ignored = rxfs..delete(explicit_out) as .string
+    call clear_strings argv
+    call arrayappend argv, rrxas
+    if ov = 1 then do
+      exp_seal = 1
+      call arrayappend argv, '-n'
+      call arrayappend argv, '--seal-inline'
+    end
+    else do
+      exp_seal = 0
+      call arrayappend argv, '--opt-level'
+      call arrayappend argv, '1'
+      call arrayappend argv, '--no-seal-inline'
+    end
+    call arrayappend argv, '-o'
+    call arrayappend argv, explicit_out
+    call arrayappend argv, 'intabs'
+    ignored = exec_argv(work, argv, err)
+    if err \== '' then return
+    if rxfs..isfile(explicit_out) = 0 | rxfs..isfile(explicit_out || '.rxbin') <> 0 then do
+      err = 'suffixless -o explicit-output path contract violated'
+      return
+    end
+    explicit_chk = work || '/explicit-check.rxbin'
+    call copy_binary_file explicit_out, explicit_chk, err
+    if err \== '' then return
+    call clear_strings argv
+    call arrayappend argv, rxdas
+    call arrayappend argv, '-p'
+    call arrayappend argv, explicit_chk
+    das_text = exec_argv(work, argv, err)
+    if err \== '' then return
+    call clear_strings syms
+    call collect_rxi1_symbols das_text, syms
+    has_intabs = array_has_exact(syms, 'rxfnsb.intabs')
+    if has_intabs <> exp_seal then do
+      err = 'explicit seal override mismatch for ov=' || ov
+      return
+    end
+  end
+
+  ignored = compile_classic(work, rxc, imports, 'driver', driver_src, 0, err)
+  if err \== '' then return
+  call clear_strings argv
+  call arrayappend argv, rxas
+  call arrayappend argv, '-n'
+  call arrayappend argv, 'driver'
+  ignored = exec_argv(work, argv, err)
+  if err \== '' then return
+
+  call clear_strings argv
+  call arrayappend argv, rxlink
+  call arrayappend argv, '-s'
+  call arrayappend argv, '-o'
+  call arrayappend argv, 'driver-linked'
+  call arrayappend argv, 'driver.rxbin'
+  call arrayappend argv, imports || '/library.rxbin'
+  call arrayappend argv, imports || '/rxfnsl-rxas.rxbin'
+  ignored = exec_argv(work, argv, err)
+  if err \== '' then return
+
+  /* Both providers implement x * 3 + y on constant caller inputs (12, 6).
+   * Post-splice cell-mode constant folding (4F) folds 12 * 3 -> 36 (eliminating
+   * imult) and, when the sum immediately sees 36 + 6, folds to load 42. */
+  do p = 1 to 2
+    if p = 1 then do; provider = 'mathlib'; exp_cnt = '1'; end
+    else do; provider = 'callee'; exp_cnt = '2'; end
+
+    call clear_strings argv
+    call arrayappend argv, vm
+    call arrayappend argv, '--no-autoload'
+    call arrayappend argv, 'driver-linked.rxbin'
+    call arrayappend argv, '-a'
+    call arrayappend argv, 'splice'
+    call arrayappend argv, provider || '-on.rxbin'
+    call arrayappend argv, 'caller-off.rxbin'
+    call arrayappend argv, 'spliced.rxas'
+    call arrayappend argv, exp_cnt
+    ignored = exec_argv(work, argv, err)
+    if err \== '' then return
+
+    spliced_text = read_text_file(work || '/spliced.rxas', err)
+    if err \== '' then return
+    ops = extract_indented_ops(spliced_text)
+    if pos('call', ops) > 0 | pos('imult', ops) > 0 then do
+      err = 'expected spliced and constant-folded main() without call/imult for ' || provider || ': ' || nl || spliced_text
+      return
+    end
+    if ops == 'numsci load load iadd itos say ret' | ,
+       ops == 'numsci load load iadd copy itos say ret' | ,
+       ops == 'numsci load load iadd icopy itos say ret' then do
+      if pos(',36', spliced_text) = 0 | pos(',6', spliced_text) = 0 then do
+        err = 'expected folded constants 36 and 6 in spliced.rxas for ' || provider || ': ' || nl || spliced_text
+        return
+      end
+    end
+    else if ops == 'numsci load itos say ret' | ,
+            ops == 'numsci load copy itos say ret' | ,
+            ops == 'numsci load icopy itos say ret' then do
+      if pos(',42', spliced_text) = 0 then do
+        err = 'expected folded constant 42 in spliced.rxas for ' || provider || ': ' || nl || spliced_text
+        return
+      end
+    end
+    else do
+      err = 'unexpected post-splice opcode shape (' || ops || ') for ' || provider || ': ' || nl || spliced_text
+      return
+    end
+
+    call clear_strings argv
+    call arrayappend argv, rrxas
+    call arrayappend argv, '-n'
+    call arrayappend argv, 'spliced.rxas'
+    ignored = exec_argv(work, argv, err)
+    if err \== '' then return
+
+    call clear_strings argv
+    call arrayappend argv, vm
+    call arrayappend argv, '--no-autoload'
+    call arrayappend argv, 'spliced.rxbin'
+    vm_out = exec_argv(work, argv, err)
+    if err \== '' then return
+    if vm_out \== ('42' || nl) then do
+      err = 'expected 42 from spliced.rxbin (' || provider || '), got: ' || vm_out
+      return
+    end
+  end
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  rrxas = .string; rxc = .string; rxas = .string; rxlink = .string
+  rxdas = .string; vm = .string; root = .string; build = .string
+  work = .string; err = .string; i = .int; flag = .string; ignored = .int
+
+  rrxas = ''; rxc = ''; rxas = ''; rxlink = ''; rxdas = ''; vm = ''; root = ''; build = ''
+  i = 1
+  do while i <= argv[0]
+    flag = argv[i]
+    if i + 1 <= argv[0] then do
+      select
+        when flag == '--rrxas' then do; rrxas = argv[i + 1]; i = i + 2; iterate; end
+        when flag == '--rxc' then do; rxc = argv[i + 1]; i = i + 2; iterate; end
+        when flag == '--rxas' then do; rxas = argv[i + 1]; i = i + 2; iterate; end
+        when flag == '--rxlink' then do; rxlink = argv[i + 1]; i = i + 2; iterate; end
+        when flag == '--rxdas' then do; rxdas = argv[i + 1]; i = i + 2; iterate; end
+        when flag == '--vm' then do; vm = argv[i + 1]; i = i + 2; iterate; end
+        when flag == '--root' then do; root = normalize_slashes(argv[i + 1]); i = i + 2; iterate; end
+        when flag == '--build' then do; build = normalize_slashes(argv[i + 1]); i = i + 2; iterate; end
+        otherwise nop
+      end
+    end
+    say 'RRXAS_CLASSIC_RXI1|FAIL|unknown option ' || flag
+    return 2
+  end
+
+  if rrxas == '' | rxc == '' | rxas == '' | rxlink == '' | rxdas == '' | vm == '' | root == '' | build == '' then do
+    say 'RRXAS_CLASSIC_RXI1|FAIL|missing required CLI paths'
+    return 2
+  end
+
+  err = ''
+  work = create_scratch_dir(err)
+  if err \== '' then do
+    say 'RRXAS_CLASSIC_RXI1|FAIL|' || err
+    return 1
+  end
+
+  call run_suite work, rrxas, rxc, rxas, rxlink, rxdas, vm, root, build, err
+  ignored = remove_tree(work)
+  if err \== '' then do
+    say 'RRXAS_CLASSIC_RXI1|FAIL|' || err
+    return 1
+  end
+  say 'RRXAS_CLASSIC_RXI1|PASS'
+  return 0

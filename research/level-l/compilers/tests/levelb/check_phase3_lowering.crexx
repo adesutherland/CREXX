@@ -395,6 +395,29 @@ count_jcase_lines: procedure = .int
   end
   return hits
 
+has_op_suffix: procedure = .int
+  arg body_text = .string, target_mnem = .string, wanted_suffix = .string
+  nl = .string; line = .string; w1 = .string
+  pos_at = .int; next_nl = .int; total = .int; slen = .int
+  nl = '0a'x
+  total = length(body_text); pos_at = 1; slen = length(wanted_suffix)
+  do while pos_at <= total
+    next_nl = pos(nl, body_text, pos_at)
+    if next_nl = 0 then do
+      line = substr(body_text, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      line = substr(body_text, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    line = strip(line)
+    if line == '' then iterate
+    w1 = lower(word(line, 1))
+    if w1 == lower(target_mnem) & right(line, slen) == wanted_suffix then return 1
+  end
+  return 0
+
 require_cond: procedure = .void
   arg cond = .int, msg = .string, context = .string, expose err = .string
   if err \== '' | cond then return
@@ -402,7 +425,9 @@ require_cond: procedure = .void
   return
 
 /** Independent handwritten RXAS witness covering .jtable auto (jumpi + jumps),
- * zero-copy borrowed formals a1..a3, zero-setflags direct calls, and link+unlink
+ * zero-copy borrowed formals a1..a3 (including read-only inline assembly strlen +
+ * strpos vs scopy-retaining append), single-brflags constant-default optional args,
+ * direct-branch counted DO loops, zero-setflags direct calls, and link+unlink
  * >4-argument call windows. */
 build_handwritten_rxas: procedure = .string
   nl = .string; s = .string
@@ -442,6 +467,46 @@ build_handwritten_rxas: procedure = .string
   s = s || '  ret 3' || nl
   s = s || 'cs_beta: .jcase jt_s "beta"' || nl
   s = s || '  ret 4' || nl
+  s = s || 'hand_asm_ro() .locals=2' || nl
+  s = s || '  load r0,0' || nl
+  s = s || '  strlen r0,a1' || nl
+  s = s || '  load r1,1' || nl
+  s = s || '  strpos r1,a2,a1' || nl
+  s = s || '  imult r0,r0,100' || nl
+  s = s || '  iadd r0,r0,r1' || nl
+  s = s || '  ret r0' || nl
+  s = s || 'hand_asm_mut() .locals=1' || nl
+  s = s || '  scopy r0,a1' || nl
+  s = s || '  append r0,a2' || nl
+  s = s || '  ret r0' || nl
+  s = s || 'hand_opt_def() .locals=2' || nl
+  s = s || '  brflags ho_p1,a1,256' || nl
+  s = s || '  load r0,1' || nl
+  s = s || '  br ho_d1' || nl
+  s = s || 'ho_p1:' || nl
+  s = s || '  icopy r0,a1' || nl
+  s = s || 'ho_d1:' || nl
+  s = s || '  brflags ho_p2,a2,256' || nl
+  s = s || '  load r1,"*"' || nl
+  s = s || '  br ho_d2' || nl
+  s = s || 'ho_p2:' || nl
+  s = s || '  scopy r1,a2' || nl
+  s = s || 'ho_d2:' || nl
+  s = s || '  itos r0' || nl
+  s = s || '  concat r0,r0,r1' || nl
+  s = s || '  ret r0' || nl
+  s = s || 'hand_loop_down() .locals=2' || nl
+  s = s || '  load r0,0' || nl
+  s = s || '  icopy r1,a1' || nl
+  s = s || 'hl_head:' || nl
+  s = s || '  blt hl_done,r1,a2' || nl
+  s = s || '  iadd r0,r0,r1' || nl
+  s = s || '  iadd r1,r1,-1' || nl
+  s = s || '  br hl_head' || nl
+  s = s || 'hl_done:' || nl
+  s = s || '  imult r0,r0,10' || nl
+  s = s || '  iadd r0,r0,r1' || nl
+  s = s || '  ret r0' || nl
   s = s || 'main() .locals=15' || nl
   s = s || '  load r1,-7' || nl
   s = s || '  call1 r2,hand_int_route(),r1' || nl
@@ -477,6 +542,28 @@ build_handwritten_rxas: procedure = .string
   s = s || '  unlink r12' || nl
   s = s || '  unlink r13' || nl
   s = s || '  unlink r14' || nl
+  s = s || '  itos r2' || nl
+  s = s || '  say r2' || nl
+  s = s || '  load r3,"abcdef"' || nl
+  s = s || '  load r4,"cd"' || nl
+  s = s || '  call2 r2,hand_asm_ro(),r3,r4' || nl
+  s = s || '  itos r2' || nl
+  s = s || '  say r2' || nl
+  s = s || '  load r3,"base"' || nl
+  s = s || '  load r4,"+ext"' || nl
+  s = s || '  call2 r2,hand_asm_mut(),r3,r4' || nl
+  s = s || '  say r2' || nl
+  s = s || '  say r3' || nl
+  s = s || '  load r8,2' || nl
+  s = s || '  null r9' || nl
+  s = s || '  setflags r9,512' || nl
+  s = s || '  null r10' || nl
+  s = s || '  setflags r10,512' || nl
+  s = s || '  call r2,hand_opt_def(),r8' || nl
+  s = s || '  say r2' || nl
+  s = s || '  load r1,4' || nl
+  s = s || '  load r4,2' || nl
+  s = s || '  call2 r2,hand_loop_down(),r1,r4' || nl
   s = s || '  itos r2' || nl
   s = s || '  say r2' || nl
   s = s || '  ret 0' || nl
@@ -682,6 +769,90 @@ build_consumer_source: procedure = .string
   s = s || '  d2 = sc.eval(7, 2)' || nl
   s = s || '  return o1 || "," || o2 || "," || e1 || "," || cell || "," || e2 || "," || d1 || "," || d2' || nl
   s = s || nl
+  s = s || '/* 4. Read-only inline assembler borrows vs mutating inline assembler */' || nl
+  s = s || 'asm_ro_scan: procedure = .int' || nl
+  s = s || '  arg hay = .string, needle = .string' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  len = 0' || nl
+  s = s || '  assembler strlen len, hay' || nl
+  s = s || '  found = 1' || nl
+  s = s || '  assembler strpos found, needle, hay' || nl
+  s = s || '  return len * 100 + found' || nl
+  s = s || nl
+  s = s || 'asm_mut_append: procedure = .string' || nl
+  s = s || '  arg buf = .string, tail = .string' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  assembler append buf, tail' || nl
+  s = s || '  return buf' || nl
+  s = s || nl
+  s = s || '/* 5. Single-pass constant-default optional arguments vs expression fallback */' || nl
+  s = s || 'opt_const_defaults: procedure = .string' || nl
+  s = s || '  arg start = 1, pad = " ", count = 0' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  return start || "|[" || pad || "]|" || count' || nl
+  s = s || nl
+  s = s || 'opt_signed_float: procedure = .string' || nl
+  s = s || '  arg step = -2, bias = +10, scale = 1.5' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  scaled = (scale * 10) as .int' || nl
+  s = s || '  if ?step then return "S:" || (step + bias) || ":" || scaled' || nl
+  s = s || '  return "O:" || (step + bias) || ":" || scaled' || nl
+  s = s || nl
+  s = s || 'opt_expr_fallback: procedure = .int' || nl
+  s = s || '  arg base = .int, lim = base + 5' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  return lim' || nl
+  s = s || nl
+  s = s || '/* 6. Counted DO-loop constant BY folding & advance-local immediate step */' || nl
+  s = s || 'loop_up_implicit: procedure = .string' || nl
+  s = s || '  arg start = .int, limit = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  acc = 0' || nl
+  s = s || '  do i = start to limit' || nl
+  s = s || '    acc = acc + i' || nl
+  s = s || '  end' || nl
+  s = s || '  return acc || ":" || i' || nl
+  s = s || nl
+  s = s || 'loop_up_by1: procedure = .string' || nl
+  s = s || '  arg start = .int, limit = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  acc = 0' || nl
+  s = s || '  do i = start to limit by 1' || nl
+  s = s || '    if i = 2 then iterate' || nl
+  s = s || '    if i = 5 then leave' || nl
+  s = s || '    acc = acc + i' || nl
+  s = s || '  end' || nl
+  s = s || '  return acc || ":" || i' || nl
+  s = s || nl
+  s = s || 'loop_down_neg1: procedure = .string' || nl
+  s = s || '  arg start = .int, limit = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  acc = 0' || nl
+  s = s || '  do i = start to limit by -1' || nl
+  s = s || '    if i = 4 then iterate' || nl
+  s = s || '    if i = 1 then leave' || nl
+  s = s || '    acc = acc + i' || nl
+  s = s || '  end' || nl
+  s = s || '  return acc || ":" || i' || nl
+  s = s || nl
+  s = s || 'loop_by_zero_and_dyn: procedure = .string' || nl
+  s = s || '  arg step = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  z = 0' || nl
+  s = s || '  do i = 5 to 1 by 0' || nl
+  s = s || '    z = z + 1' || nl
+  s = s || '  end' || nl
+  s = s || '  z2 = 0' || nl
+  s = s || '  do j = 2 to 5 by 0' || nl
+  s = s || '    z2 = z2 + 1' || nl
+  s = s || '    if z2 = 3 then leave' || nl
+  s = s || '  end' || nl
+  s = s || '  acc = 0' || nl
+  s = s || '  do k = 3 to 1 by step' || nl
+  s = s || '    acc = acc + k' || nl
+  s = s || '  end' || nl
+  s = s || '  return z || ":" || i || ":" || z2 || ":" || j || ":" || acc || ":" || k' || nl
+  s = s || nl
   s = s || 'main: procedure = .int' || nl
   s = s || '  say int_valued(-7) int_valued(10) int_valued(11) int_valued(20) int_valued(99)' || nl
   s = s || '  say int_unvalued(1) int_unvalued(2) int_unvalued(4) int_unvalued(-99) int_unvalued(8)' || nl
@@ -704,6 +875,12 @@ build_consumer_source: procedure = .string
   s = s || '  say caller_dup_and_mix()' || nl
   s = s || '  say caller_protected(4) caller_protected(-1)' || nl
   s = s || '  say caller_optional_and_dcall()' || nl
+  s = s || '  orig_buf = "base"; orig_tail = "+ext"' || nl
+  s = s || '  say asm_ro_scan("abcdef", "cd") asm_mut_append(orig_buf, orig_tail) orig_buf orig_tail' || nl
+  s = s || '  say opt_const_defaults() opt_const_defaults(0, , 0) opt_const_defaults(, "") opt_const_defaults(4, "*", 9)' || nl
+  s = s || '  say opt_signed_float() opt_signed_float(0, 0, 2.5) opt_expr_fallback(10) opt_expr_fallback(10, 3)' || nl
+  s = s || '  say loop_up_implicit(1, 4) loop_up_implicit(7, 4) loop_up_by1(1, 4) loop_up_by1(1, 6) loop_up_by1(9, 4)' || nl
+  s = s || '  say loop_down_neg1(5, 0) loop_down_neg1(3, 2) loop_down_neg1(2, 5) loop_by_zero_and_dyn(-1)' || nl
   s = s || '  return 0' || nl
   return s
 
@@ -810,6 +987,57 @@ verify_optimised_shapes: procedure = .void
   if err \== '' then return
   call require_cond count_mnemonic_lines(b, 'setflags') >= 5, 'caller_optional_and_dcall must retain setflags for ?opt, omitted -, ?expose, and dcall', b, err
   call require_cond count_mnemonic_lines(b, 'dcall') = 2, 'caller_optional_and_dcall expected 2 dcall instructions', b, err
+  if err \== '' then return
+
+  /* 4. Read-only inline assembler borrows vs mutating inline assembler. */
+  b = extract_proc_body(cons_rxas, 'asm_ro_scan', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'scopy') = 0, 'asm_ro_scan expected 0 scopy on read-only strlen/strpos formals', b, err
+  call require_cond pos(',a1', b) > 0 & pos(',a2,a1', b) > 0, 'asm_ro_scan expected strlen/strpos directly reading borrowed a1 and a2', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'asm_mut_append', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'scopy') = 1, 'asm_mut_append must retain 1 entry scopy for mutated buf while borrowing tail', b, err
+  call require_cond pos(',a2', b) > 0, 'asm_mut_append expected append to read borrowed tail a2 directly', b, err
+  if err \== '' then return
+
+  /* 5. Single-pass constant-default optional argument lowering. */
+  b = extract_proc_body(cons_rxas, 'opt_const_defaults', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'brflags') = 3, 'opt_const_defaults expected 3 brflags checks', b, err
+  call require_cond count_mnemonic_lines(b, 'getflags') = 0 & count_mnemonic_lines(b, 'ine') = 0, 'opt_const_defaults expected 0 getflags/ine instructions', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'opt_signed_float', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'brflags') = 3, 'opt_signed_float expected 3 brflags checks', b, err
+  call require_cond count_mnemonic_lines(b, 'getflags') = 1, 'opt_signed_float expected exactly 1 getflags (solely for explicit ?step)', b, err
+  if err \== '' then return
+
+  /* 6. Counted DO-loop constant BY folding & advance-local immediate step. */
+  b = extract_proc_body(cons_rxas, 'loop_up_implicit', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'ilt') = 0 & count_mnemonic_lines(b, 'and') = 0 & count_mnemonic_lines(b, 'or') = 0 & count_mnemonic_lines(b, 'not') = 0, 'loop_up_implicit must not emit varying sign-test diamond', b, err
+  call require_cond count_mnemonic_lines(b, 'bgt') + count_mnemonic_lines(b, 'ble') + count_mnemonic_lines(b, 'ilte') >= 1, 'loop_up_implicit missing direct upward bound check', b, err
+  call require_cond count_mnemonic_lines(b, 'igte') = 0 & count_mnemonic_lines(b, 'blt') = 0 & count_mnemonic_lines(b, 'bge') = 0, 'loop_up_implicit emitted downward bound check', b, err
+  call require_cond has_op_suffix(b, 'iadd', ',1') & \has_op_suffix(b, 'load', ',1'), 'loop_up_implicit must use immediate iadd +1 without preheader step spill', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'loop_up_by1', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'ilt') = 0 & count_mnemonic_lines(b, 'and') = 0 & count_mnemonic_lines(b, 'or') = 0 & count_mnemonic_lines(b, 'not') = 0, 'loop_up_by1 must fold constant BY 1 without varying diamond', b, err
+  call require_cond count_mnemonic_lines(b, 'bgt') + count_mnemonic_lines(b, 'ble') + count_mnemonic_lines(b, 'ilte') >= 1, 'loop_up_by1 missing direct upward bound check', b, err
+  call require_cond count_mnemonic_lines(b, 'igte') = 0 & count_mnemonic_lines(b, 'blt') = 0 & count_mnemonic_lines(b, 'bge') = 0, 'loop_up_by1 emitted downward bound check', b, err
+  call require_cond has_op_suffix(b, 'iadd', ',1') & \has_op_suffix(b, 'load', ',1'), 'loop_up_by1 must use immediate iadd +1 without preheader step spill', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'loop_down_neg1', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'ilt') = 0 & count_mnemonic_lines(b, 'and') = 0 & count_mnemonic_lines(b, 'or') = 0 & count_mnemonic_lines(b, 'not') = 0, 'loop_down_neg1 must fold constant BY -1 without varying diamond', b, err
+  call require_cond count_mnemonic_lines(b, 'blt') + count_mnemonic_lines(b, 'bge') + count_mnemonic_lines(b, 'igte') >= 1, 'loop_down_neg1 missing direct downward bound check', b, err
+  call require_cond count_mnemonic_lines(b, 'ilte') = 0 & count_mnemonic_lines(b, 'bgt') = 0 & count_mnemonic_lines(b, 'ble') = 0, 'loop_down_neg1 emitted upward bound check', b, err
+  call require_cond has_op_suffix(b, 'iadd', ',-1') & \has_op_suffix(b, 'load', ',-1') & count_mnemonic_lines(b, 'isub') = 0, 'loop_down_neg1 must use immediate iadd -1 without preheader step spill', b, err
   return
 
 assemble_both_and_run: procedure = .void
@@ -908,6 +1136,7 @@ run_check: procedure = .void
   call write_text_file hand_rxas, build_handwritten_rxas(), err
   if err \== '' then return
   hand_expected = '70' || nl || '110' || nl || '3' || nl || '60' || nl || '65' || nl
+  hand_expected = hand_expected || '603' || nl || 'base+ext' || nl || 'base' || nl || '1*' || nl || '91' || nl
   call assemble_both_and_run work, 'p3hand', hand_rxas, empty_bins, hand_expected, rxas_bin, rrxas_bin, llrxlink_bin, vms, 0, err
   if err \== '' then return
 
@@ -992,6 +1221,11 @@ run_check: procedure = .void
   cons_expected = cons_expected || 'dup|dup|end|6/before/mutated-10' || nl
   cons_expected = cons_expected || 'ok:64:keepA trapped:keepA:keepB' || nl
   cons_expected = cons_expected || '15,1107,1,55,0,47,44' || nl
+  cons_expected = cons_expected || '603 base+ext base +ext' || nl
+  cons_expected = cons_expected || '1|[ ]|0 0|[ ]|0 1|[]|0 4|[*]|9' || nl
+  cons_expected = cons_expected || 'O:8:15 S:0:25 15 3' || nl
+  cons_expected = cons_expected || '10:5 0:7 8:5 8:5 0:9' || nl
+  cons_expected = cons_expected || '10:1 5:1 0:2 0:5:3:2:6:0' || nl
 
   call arraydrop extra
   call arrayappend extra, prov_bin

@@ -172,6 +172,51 @@ selector: class
     _ieqop = ieqop; _seqop = seqop; _truthop = truthop
     return
 
+  operandkind: method = .string
+    arg term = .string
+    first = .string; rest = .string; pre = .string
+    if term == '' then return '?'
+    if term == '%out' | term == '%v' | term == '%o' then return 'R'
+    pre = left(term,2)
+    if pre == '%s' | pre == '%e' then return 'R'
+    if pre == '%c' | pre == '0x' | pre == '0X' then return 'B'
+    if pre == '%b' then return 'L'
+    first = left(term,1); rest = substr(term,2)
+    if (first == 'r' | first == 'a' | first == 'g') & datatype(rest,'W') then do
+      if (rest as .int) >= 0 then return 'R'
+    end
+    if first == '"' then return 'S'
+    if first == "'" then return 'C'
+    if right(term,2) == '()' then return 'P'
+    if right(lower(term),1) == 'd' & length(term) > 1 then do
+      if datatype(left(term,length(term)-1),'N') then return 'D'
+    end
+    if datatype(term,'N') & (pos('.',term) > 0 | pos('E',upper(term)) > 0) then return 'F'
+    if datatype(term,'W') then return 'I'
+    if datatype(term,'N') then return 'F'
+    return 'L'
+
+  rawopcode: method = .int
+    arg site = .int
+    sig = .string; part = .int
+    if _form[site] \== 'raw' then return -1
+    sig = ''
+    do part = _first[site] to _first[site]+_count[site]-1
+      sig = sig || operandkind(_part[part])
+    end
+    return _catalog.find(_mnemonic[site],sig)
+
+  rawuseslot: method = .int
+    arg id = .int, site = .int, slot = .int
+    part = .int; pre = .string
+    do part = _first[site] to _first[site]+_count[site]-1
+      pre = left(_part[part],2)
+      if pre == '%s' | pre == '%e' then do
+        if slotof(id,_part[part]) = slot then return 1
+      end
+    end
+    return 0
+
   error: method = .string
     return _error
   offset: method = .int
@@ -235,8 +280,9 @@ selector: class
     contract = dereference store.contract(); schema = dereference contract.data()
     op = .llir..opview; data = .binary; rec = .llireffects..summary
     cache = .stem(); key = .string; state = .string; prefix = .string
-    id = .int; opcode = .int; site = .int; part = .int; s = .int; i = .int
+    id = .int; opcode = .int; site = .int; part = .int; s = .int; i = .int; j = .int
     sw = .int; nin = .int; nout = .int; hasslot = .int; cidx = .int
+    rawop = .int; sem = .int; extwrite = .int; slotwritten = .int
     cached = .object[]; found = .string; ok = .int
     do id = 1 to graph.operations()
       if \charge(1) then return
@@ -269,8 +315,27 @@ selector: class
         prefix = left(_part[part],2)
         if prefix == '%s' | prefix == '%e' then do; hasslot = 1; leave; end
       end
+      rawop = -1; extwrite = (state == 'storage')
+      if _form[site] == 'raw' then do
+        rawop = rawopcode(site)
+        if rawop >= 0 then do
+          sem = _catalog.semantics(rawop)
+          if _catalog.classification(rawop) = 0 & _catalog.implicit(rawop) = 0 & (sem <and> 8182) = 0 & _catalog.policyeffect(rawop) = 0 & _catalog.contextwritemask(rawop) = 0 then do
+            extwrite = 0
+            do part = _first[site] to _first[site]+_count[site]-1
+              j = part - _first[site] + 1
+              if _catalog.writes(rawop,j) | _catalog.failurewrites(rawop,j) then do
+                prefix = left(_part[part],2)
+                if _part[part] \== '%out' & prefix \== '%s' & prefix \== '%e' then do
+                  extwrite = 1; leave
+                end
+              end
+            end
+          end
+        end
+      end
       if \hasslot then do
-        key = state || ':' || nin || ':' || nout
+        key = state || ':' || extwrite || ':' || nin || ':' || nout
         found = cache.get(key)
         if found \== '' then do
           cidx = found as .int
@@ -283,7 +348,7 @@ selector: class
       do i = 1 to nout; call rec.result(i,'normal'); end
       if state == 'none' then call rec.control('none','none','none')
       else call rec.control('possible','none','none')
-      if state == 'storage' then call rec.write('storage')
+      if extwrite then call rec.write('storage')
       else if state == 'call' then do
         call rec.write('call')
         if globals > 0 then call rec.write('storage')
@@ -292,7 +357,14 @@ selector: class
         prefix = left(_part[part],2)
         if prefix == '%s' | prefix == '%e' then do
           s = slotof(id,_part[part])
-          if s > 0 then call rec.write('core.slot.' || s)
+          if s > 0 then do
+            j = part - _first[site] + 1; slotwritten = 1
+            if _form[site] == 'raw' & \extwrite then do
+              if \_catalog.writes(rawop,j) & \_catalog.failurewrites(rawop,j) then slotwritten = 0
+            end
+            if slotwritten then call rec.write('core.slot.' || s)
+            else call rec.read('core.slot.' || s)
+          end
         end
       end
       ok = rec.seal()
@@ -382,6 +454,14 @@ selector: class
             if _catalog.find('ret','I') >= 0 then do
               _skip[producer] = 1; _loc[k] = literal(graph.operation(producer).result())
             end
+          end
+        end
+      end
+      if _index.opcode(id) = 9 & _optimise then do
+        if arena.get(3,id,5) = 1 then do
+          k = arena.operand(id,1); producer = _index.definition(k)
+          if \_keepvalue[k] & _index.opcode(producer) = 1 & _index.uses(k) = 1 then do
+            _skip[producer] = 1; _loc[k] = '=' || literal(graph.operation(producer).result())
           end
         end
       end
@@ -477,7 +557,7 @@ selector: class
   adjacent: method = .void
     arg fn = .int
     arena = dereference _arena
-    slot = .int; opcode = .int; scan = .int; lastop = .int; clean = .int; steps = .int; sform = .string
+    slot = .int; opcode = .int; scan = .int; lastop = .int; clean = .int; steps = .int; slotok = .int; sform = .string
     do i = 1 to _index.functionoperations(fn)
       id = _index.functionoperation(fn,i); code = _index.opcode(id)
       if _skip[id] | arena.get(3,id,7) = 0 then iterate
@@ -504,18 +584,26 @@ selector: class
         iterate
       end
       if consumer <= 0 then do
-        if consumer = 0 & (code = 1 | code = 3) then _skip[id] = 1
+        if consumer = 0 & (code = 1 | code = 3 | code = 9) then _skip[id] = 1
         iterate
       end
       if _skip[consumer] then iterate
       site = _site[consumer]; form = ''
       if site > 0 then form = _form[site]
-      if code = 3 & (form == 'direct' | form == 'counted' | form == 'indirect' | form == 'factory') then do
-        slot = arena.get(3,id,12)
-        if _storage[slot] \== '' & _pinned[slot] = 0 & _borrow[slot] = 0 & _index.opblock(id) = _index.opblock(consumer) then do
+      if code = 3 & (form == 'direct' | form == 'counted' | form == 'indirect' | form == 'factory' | form == 'raw') then do
+        slot = arena.get(3,id,12); slotok = 0
+        if form == 'raw' then slotok = \rawuseslot(consumer,site,slot)
+        else slotok = (_pinned[slot] = 0)
+        if _storage[slot] \== '' & _borrow[slot] = 0 & slotok & _index.opblock(id) = _index.opblock(consumer) then do
           scan = next; steps = 0; clean = 1
           do while scan > 0 & scan <> consumer & steps < 16
-            if \_skip[scan] & _index.opcode(scan) = 4 & arena.get(3,scan,12) = slot then do; clean = 0; leave; end
+            if \_skip[scan] then do
+              if _index.opcode(scan) = 4 & arena.get(3,scan,12) = slot then do; clean = 0; leave; end
+              if form == 'raw' & _index.opcode(scan) > 16 then do
+                sform = _form[_site[scan]]
+                if sform \== 'op' & sform \== 'truth' & sform \== 'fromtruth' then do; clean = 0; leave; end
+              end
+            end
             scan = arena.get(3,scan,3); steps = steps+1
           end
           if clean & scan = consumer then do; _skip[id] = 1; _loc[v] = _storage[slot]; end
@@ -536,6 +624,13 @@ selector: class
           slot = arena.get(3,id,12)
           _skip[id] = 1; _loc[v] = _storage[slot]
           if form == 'op' then call formatprivate(slot,v,consumer)
+        end
+        iterate
+      end
+      if code = 9 & _index.opcode(consumer) = 4 then do
+        slot = arena.get(3,consumer,12)
+        if _storage[slot] \== '' & _borrow[slot] = 0 & _roborrow[slot] = 0 then do
+          _direct[v] = slot; _skip[consumer] = 1
         end
         iterate
       end
@@ -942,7 +1037,8 @@ selector: class
         label = 'llarg' || id; ordinal = arena.get(3,id,12)
         move = transport(op.result().type().id())
         call record('brflags',label || '_present,a' || ordinal || ',256')
-        call record(move,dest || ',' || input(op))
+        if left(input(op),1) == '=' then call record('load',dest || ',' || substr(input(op),2))
+        else call record(move,dest || ',' || input(op))
         call record('br',label || '_done')
         call record(label || '_present:'); call record(move,dest || ',a' || ordinal)
         call record(label || '_done:')

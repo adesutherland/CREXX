@@ -153,9 +153,9 @@ builder: class
     return -_places
 
   localcell: method = .int
-    arg name = .string, t = .string, formal = 0
+    arg name = .string, t = .string, formal = 0, defaultval = 0
     ir = dereference _draft
-    x = place(t,ir.slot(name,t,formal))
+    x = place(t,ir.slot(name,t,formal,defaultval))
     call _locals.set(name,x as .string)
     if formal <> 0 then call _formal.set(name,formal as .string)
     _numvars = _numvars+1
@@ -1010,7 +1010,11 @@ builder: class
              * Statement cleanup retires every borrowed operand together. */
             if token() == '[' | left(token(),1) == '.' then x = postfix(x)
             if _error \== '' then return
-            part = operand(x)
+            if x < 0 then do
+              if _cell[-x] > 0 then part = '%r' || _cell[-x]
+              else part = operand(x)
+            end
+            else part = operand(x)
           end
         end
         otherwise do; call fail('ASSEMBLER: invalid operand'); return; end
@@ -1252,13 +1256,45 @@ builder: class
     call exitscope()
     return value
 
+  constintstep: method = .int
+    arg expose steptext = .string
+    u = dereference _unit
+    sign = .string; next = .string; raw = .string; digits = .string; limit = .string
+    tok = .int
+    sign = ''; tok = _pos
+    if token() == '+' | token() == '-' then do
+      sign = token(); tok = _pos+1
+    end
+    if tok >= _stop then return 0
+    if u.kind(tok) \== 'number' then return 0
+    next = token(tok+1-_pos)
+    if next \== ';' & next \== '' & next \== 'else' & next \== 'while' & next \== 'until' then return 0
+    raw = u.text(tok)
+    if right(raw,1) == 'd' | pos('.',raw) > 0 | pos('e',raw) > 0 then return 0
+    if left(raw,2) == '0x' then do
+      if sign \== '' then return 0
+      raw = substr(raw,3)
+      if length(raw) > 16 | raw == '' then return fail('TYPE: invalid hexadecimal integer',tok)
+      if length(raw) = 16 then raw = x2d(raw,16)
+      else raw = x2d(raw)
+    end
+    digits = strip(raw,'L','0')
+    if digits == '' then digits = '0'
+    limit = '9223372036854775807'
+    if sign == '-' then limit = '9223372036854775808'
+    if length(digits) > 19 | (length(digits) = 19 & digits >> limit) then return fail('TYPE: integer outside signed 64-bit range',tok)
+    if sign == '-' & digits \== '0' then digits = '-' || digits
+    steptext = digits
+    _pos = tok+1
+    return 1
+
   /* Count and step are evaluated once at entry. ITERATE reaches the
    * increment or UNTIL test, while LEAVE bypasses both. */
   repetition: method = .void
     arg start = .int, command = .string
     ir = dereference _draft
     if boundary() & command == 'do' then do; call group(start); return; end
-    name = ''; control = 0; bound = 0; step = 0; varying = 0; test = .int
+    name = ''; control = 0; bound = 0; step = 0; varying = 0; down = 0; steptext = '1'; test = .int
     if token(1) == '=' then do
       name = token(); _pos = _pos+2
       control = lookup(name)
@@ -1266,16 +1302,17 @@ builder: class
       call assign(control,expression())
       if take('to') then bound = convert(expression(),'.int')
       if take('by') then do
-        step = convert(expression(),'.int')
-        varying = 1
+        if constintstep(steptext) then down = (left(steptext,1) == '-')
+        else if _error == '' then do
+          step = convert(expression(),'.int')
+          varying = 1
+        end
       end
-      else step = ir.literal('.int','1')
     end
     else if token() \== 'while' & token() \== 'until' & token() \== 'forever' then do
       bound = convert(expression(),'.int')
       control = place('.int',temp('.int'))
       call assign(control,ir.literal('.int','1'))
-      step = ir.literal('.int','1')
     end
     else call take('forever')
     if _error \== '' then return
@@ -1289,6 +1326,7 @@ builder: class
         descending = ir.op('igte','.boolean',current,bound)
         test = ir.op('or','.boolean',ir.op('and','.boolean',sign,descending),ir.op('and','.boolean',ir.op('not','.boolean',sign),ascending))
       end
+      else if down then test = ir.op('igte','.boolean',current,bound)
       else test = ir.op('ilte','.boolean',current,bound)
       if token() == 'while' then do
         more = ir.label(); call ir.branch(test,more,done); call ir.mark(more)
@@ -1324,7 +1362,10 @@ builder: class
       if _error \== '' then return
       incblock = ir.label(); call ir.branch(test,done,incblock); call ir.mark(incblock)
     end
-    if control <> 0 then call assign(control,ir.op('iadd','.int',readvalue(control),step))
+    if control <> 0 then do
+      if step = 0 then step = ir.literal('.int',steptext)
+      call assign(control,ir.op('iadd','.int',readvalue(control),step))
+    end
     call ir.jump(first); call ir.mark(done)
     call exitscope()
     return
@@ -1645,8 +1686,48 @@ builder: class
     end
     return
 
+  constdefault: method = .int
+    arg first = .int, last = .int, t = .string
+    u = dereference _unit; ir = dereference _draft
+    sign = .string; raw = .string
+    save = .int; v = .int; tok = .int
+    save = _pos; v = 0
+    if t == '.string' & last = first+1 then do
+      if u.kind(first) == 'string' then do
+        _pos = last
+        v = stringvalue(u.raw(first),t)
+        _pos = save
+        return v
+      end
+    end
+    sign = ''; tok = first
+    if last = first+2 & (u.text(first) == '+' | u.text(first) == '-') then do
+      sign = u.text(first); tok = first+1
+    end
+    else if last <> first+1 then return 0
+    if u.kind(tok) \== 'number' then return 0
+    raw = u.text(tok)
+    if right(raw,1) == 'd' then return 0
+    if t == '.int' & pos('.',raw) = 0 & pos('e',raw) = 0 then do
+      if sign \== '' & left(raw,2) == '0x' then return 0
+      if sign == '-' then raw = '-' || raw
+      _pos = last
+      v = numbervalue(raw,t)
+      _pos = save
+      return v
+    end
+    if t == '.float' & \_decimals & left(raw,2) \== '0x' & (pos('.',raw) > 0 | pos('e',raw) > 0) then do
+      if sign == '-' then do
+        if verify(raw,'0.e+-') = 0 then return 0
+        raw = '-' || raw
+      end
+      return ir.literal('.float',raw)
+    end
+    return 0
+
   routine: method = .void
     u = dereference _unit; ir = dereference _draft
+    last = .int; defval = .int
     _locals = .stem(); _formal = .stem(); _named = .stem()
     _receiver = 0; _role = u.role(_proc); _owner = u.owner(_proc)
     _result = u.result(_proc); _pos = u.body(_proc); _stop = u.stop(_proc)
@@ -1675,9 +1756,15 @@ builder: class
     end
     do i = 1 to u.argc(_proc)
       t = u.ptype(_proc,i)
-      x = localcell(u.param(_proc,i),t,i+shift)
-      first = u.defaultstart(_proc,i)
-      if first > 0 then do
+      first = u.defaultstart(_proc,i); defval = 0
+      if first > 0 & \u.exposed(_proc,i) then do
+        last = u.defaultend(_proc,i)
+        call ir.at(u.start(first),u.finish(last-1))
+        defval = constdefault(first,last,t)
+        if _error \== '' | ir.error() \== '' then return
+      end
+      x = localcell(u.param(_proc,i),t,i+shift,defval)
+      if first > 0 & defval = 0 then do
         resume = _pos; _pos = first
         yes = ir.label(); no = ir.label()
         call ir.branch(ir.present(i+shift),yes,no)
@@ -1689,6 +1776,7 @@ builder: class
         _pos = resume
       end
     end
+    if _pos <= u.count() then call ir.at(u.start(_pos),u.finish(_pos))
     call statements()
     if _error \== '' then return
     if _pos < _stop then do; call fail('SYNTAX: unexpected' token()); return; end

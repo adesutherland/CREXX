@@ -1702,7 +1702,6 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     list(APPEND _b_prep rxtvm)
   endif()
   if(TARGET rrxas)
-    list(APPEND _b_tests pipeline)
     list(APPEND _b_options --rrxas $<TARGET_FILE:rrxas> --link $<TARGET_FILE:llrxlink>
       --das $<TARGET_FILE:rxdas>)
     list(APPEND _b_prep rrxas llrxlink rxdas)
@@ -1716,6 +1715,54 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS ${_b_prep})
   endforeach()
   set_tests_properties(llcompiler_b_scaling PROPERTIES RUN_SERIAL TRUE)
+  if(TARGET rrxas AND NOT CMAKE_CROSSCOMPILING)
+    set(_b_pipeline_vms --vm $<TARGET_FILE:rxbvm>)
+    if(TARGET rxtvm)
+      list(APPEND _b_pipeline_vms --vm $<TARGET_FILE:rxtvm>)
+    endif()
+    set(_b_pipeline_stem "${CMAKE_CURRENT_BINARY_DIR}/check_pipeline")
+    crexx_add_import_root(llcompiler_b_pipeline_imports
+      DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imports-llb-pipeline"
+      OUTPUT_VARIABLE _b_pipeline_imports
+      FILES
+        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+      DEPENDS library compiler_exit_bin fs)
+    add_custom_command(
+      OUTPUT "${_b_pipeline_stem}.rxbin" "${_b_pipeline_stem}.rxas"
+      COMMAND $<TARGET_FILE:rxc> --no-exe-import
+        -i "${CMAKE_CURRENT_BINARY_DIR}/imports-llb-pipeline"
+        -o "${_b_pipeline_stem}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/check_pipeline.crexx"
+      COMMAND $<TARGET_FILE:rxas> -o "${_b_pipeline_stem}"
+        "${_b_pipeline_stem}"
+      DEPENDS rxc rxas llcompiler_b_pipeline_imports ${_b_pipeline_imports}
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/check_pipeline.crexx"
+      VERBATIM)
+    add_custom_target(llcompiler_b_pipeline_bin
+      DEPENDS "${_b_pipeline_stem}.rxbin")
+    add_test(NAME llcompiler_b_pipeline
+      COMMAND $<TARGET_FILE:rxbvm>
+        "${_b_pipeline_stem}.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        $<TARGET_FILE:fs>
+        -a
+        --root "${CMAKE_SOURCE_DIR}"
+        --build "${CMAKE_BINARY_DIR}"
+        --here "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb"
+        --compiler $<TARGET_FILE:llrxc-b>
+        --rxas $<TARGET_FILE:rxas>
+        --rrxas $<TARGET_FILE:rrxas>
+        --link $<TARGET_FILE:llrxlink>
+        --das $<TARGET_FILE:rxdas>
+        ${_b_pipeline_vms})
+    set_tests_properties(llcompiler_b_pipeline PROPERTIES
+      LABELS "level-l;compiler;levelb" TIMEOUT 1200
+      PASS_REGULAR_EXPRESSION "LLB[|]pipeline[|]PASS")
+    crexx_register_test_prep_targets(TESTS llcompiler_b_pipeline
+      TARGETS ${_b_prep} fs llcompiler_b_pipeline_bin)
+  endif()
   if(TARGET rrxas AND TARGET rxpa-contract AND NOT CMAKE_CROSSCOMPILING)
     set(_b_vms --vm $<TARGET_FILE:rxbvm>)
     if(TARGET rxtvm)

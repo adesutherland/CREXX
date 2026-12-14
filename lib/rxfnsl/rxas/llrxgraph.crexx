@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Semantic graphs and resolved RXBIN module admission. */
 options levelb
-namespace llrxgraph expose builder binding f64 sha256 task_placeholder graph_digest materialize_task_bindings validate_resolved encode_resolved parse_signature args_equal semantic_string source_text
+namespace llrxgraph expose builder binding writer f64 sha256 task_placeholder graph_digest materialize_task_bindings validate_resolved encode_resolved parse_signature args_equal semantic_string source_text
 import llrxbin
 import llrxascatalog
 
@@ -2107,6 +2107,87 @@ validate_resolved: procedure = .int
   mods = .llrxbin..modules(); p = .llrxbin..pools()
   return admit_records(name,globals,procedures,exposures,metadatahead,cells,constants,metadata,bytes,0,mods,p,error,reservedbytes)
 
+/** Component-level resolved module binder and bounded image composer.
+ * Separates physical admission and semantic graph binding from final RXBIN 008
+ * serialization so callers can optimize or seal components in memory with zero
+ * intermediate binary encode/decode round-trips.
+ */
+writer: class
+  *: factory
+    return
+
+  /** Admit physical records, populate modules and pools, and bind the semantic
+   * graph and RXTB task targets without serializing RXBIN 008 bytes yet.
+   * @param name module name including its final NUL
+   * @param globals number of module globals
+   * @param procedures procedure record head, -1 or the wire NONE sentinel
+   * @param exposures exposure record head or NONE
+   * @param metadatahead metadata record head or NONE
+   * @param cells physical instruction cells with opcode/arity headers and unresolved pool operands
+   * @param constants expanded RXC8 section
+   * @param metadata expanded RXD8 section
+   * @param bytes explicit byte cap on canonical materialization
+   * @param modules receives the admitted single-module cell table
+   * @param pools receives the admitted and bound pool records
+   * @param out_graph receives the bound semantic graph
+   * @param error receives the diagnostic, empty on success
+   * @param reservedbytes receives the canonical materialization charge, or the cap on exhaustion
+   * @return 0 on success, 1 for invalid input, 2 for insufficient budget
+   */
+  bind_components: method = .int
+    arg name = .binary, globals = .int, procedures = .int, exposures = .int, ,
+        metadatahead = .int, cells = .binary, constants = .binary, metadata = .binary, ,
+        bytes = .int, expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, ,
+        expose out_graph = .llrxbin..graph, expose error = .string, expose reservedbytes = .int
+    owner = .binding(); sources = .llrxbin..graph[]; origins = .int[]
+    empty_g = .llrxbin..graph; status = .int
+    modules = .llrxbin..modules(); pools = .llrxbin..pools(); out_graph = empty_g
+    status = admit_records(name,globals,procedures,exposures,metadatahead,cells,constants,metadata,bytes,1,modules,pools,error,reservedbytes)
+    if status <> 0 then return status
+    origins[1] = 0
+    if \owner.bind_modules(modules,pools,sources,origins) then do
+      error = owner.error()
+      return 1
+    end
+    out_graph = owner.graphdata()
+    error = ''
+    return 0
+
+  /** Serialize bound (modules, pools, graph) components into a compressed RXBIN 008
+   * image under an explicit byte allowance, matching encode_resolved budget charging.
+   * @param modules bound module table
+   * @param pools bound pool records
+   * @param graph bound semantic graph
+   * @param bytes remaining byte cap available for the encoded image
+   * @param image receives the compressed RXBIN 008 image on success, empty on failure
+   * @param error receives the diagnostic, empty on success
+   * @param encodedbytes receives the serialized image byte charge, or bytes on cap exhaustion
+   * @return 0 on success, 1 for invalid input, 2 for insufficient budget
+   */
+  compose_bounded: method = .int
+    arg expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, ,
+        expose graph = .llrxbin..graph, bytes = .int, expose image = .binary, ,
+        expose error = .string, expose encodedbytes = .int
+    img = .llrxbin..image(); encoded = .binary; empty = .binary; n = .int
+    image = empty; encodedbytes = 0
+    if bytes < 0 then do
+      error = 'RXBIN_LIMIT: encoded output exceeds the explicit byte limit'
+      encodedbytes = 0
+      return 2
+    end
+    encoded = img.compose_bounded(modules,pools,graph,1,bytes)
+    n = <blen>(encoded)
+    if n = 0 then do
+      error = img.error()
+      if error == 'RXBIN_LIMIT: encoded output exceeds the explicit byte limit' then do
+        encodedbytes = bytes
+        return 2
+      end
+      return 1
+    end
+    encodedbytes = n; image = encoded; error = ''
+    return 0
+
 /** Build the semantic graph, bind graph operands and task targets, then emit RXBIN 008.
  * @param name module name including its final NUL
  * @param globals number of module globals
@@ -2124,20 +2205,15 @@ validate_resolved: procedure = .int
  */
 encode_resolved: procedure = .int
   arg name = .binary, globals = .int, procedures = .int, exposures = .int, metadatahead = .int, cells = .binary, constants = .binary, metadata = .binary, bytes = .int, expose image = .binary, expose error = .string, expose reservedbytes = .int
-  mods = .llrxbin..modules(); p = .llrxbin..pools(); owner = .binding()
-  sources = .llrxbin..graph[]; origins = .int[]; writer = .llrxbin..image()
-  encoded = .binary; empty = .binary; status = .int; n = .int
-  status = admit_records(name,globals,procedures,exposures,metadatahead,cells,constants,metadata,bytes,1,mods,p,error,reservedbytes)
+  mods = .llrxbin..modules; p = .llrxbin..pools; g = .llrxbin..graph
+  w = .writer(); empty = .binary; status = .int; enc_bytes = .int
   image = empty
+  status = w.bind_components(name,globals,procedures,exposures,metadatahead,cells,constants,metadata,bytes,mods,p,g,error,reservedbytes)
   if status <> 0 then return status
-  origins[1]=0
-  if \owner.bind_modules(mods,p,sources,origins) then do; error=owner.error(); return 1; end
-  encoded=writer.compose_bounded(mods,p,owner.graphdata(),1,bytes-reservedbytes)
-  n=<blen>(encoded)
-  if n = 0 then do
-    error=writer.error()
-    if error == 'RXBIN_LIMIT: encoded output exceeds the explicit byte limit' then do; reservedbytes=bytes; return 2; end
-    return 1
+  status = w.compose_bounded(mods,p,g,bytes-reservedbytes,image,error,enc_bytes)
+  if status <> 0 then do
+    if status = 2 then reservedbytes = bytes
+    return status
   end
-  reservedbytes=reservedbytes+n; image=encoded; error=''
+  reservedbytes = reservedbytes + enc_bytes
   return 0
