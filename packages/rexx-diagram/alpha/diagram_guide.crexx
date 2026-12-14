@@ -1,0 +1,437 @@
+/** Read the authored notation catalogue and prepare a source-based reading brief. */
+options levelb
+namespace diagram_guide expose guide brief
+import diagram_model
+import diagram_syntax
+import diagram_v2_grammar
+import diagram_v2_syntax
+import diagram_v2_schema
+import diagram_v2_conversion
+import llcore
+import rxfnsb
+import rxjson
+
+guide: procedure = .int
+  arg args = .string[]
+  status = .int
+  do
+    status = guide_topic(args)
+  on signal notready, unicode_error as problem
+    return failure(problem.message())
+  end
+  return status
+
+guide_topic: procedure = .int
+  arg args = .string[]
+  assets = args[2]
+  topic = args[3]
+  count = args[0]
+  json_output = args[count] == "--json"
+  if json_output then count = count - 1
+  if (topic == "kinds" & count \= 3) | (topic == "review" & count \= 4) then
+    return failure("Use guide kinds [--json] or guide review KIND [--json]")
+  catalogue = .rxjson..jsondocument(readbinary(assets || "/kind-review/catalogue.json") as .string)
+  kinds = catalogue.member(catalogue.root(), "kinds")
+  if catalogue.node_type(kinds) \== "object" then return failure("Invalid diagram catalogue")
+  if topic == "syntax" then return syntax_help(args, catalogue, kinds)
+  entry = .int
+  i = .int
+  if topic == "kinds" then do
+    if json_output then say catalogue.source()
+    else do
+      entries = .int[]
+      call catalogue.children(kinds, entries)
+      say "# Supported diagram kinds"
+      say ""
+      do i = 1 to entries[0]
+        entry = entries[i]
+        say "- `" || catalogue.node_name(entry) || "`." field(catalogue, entry, "choose_when")
+      end
+    end
+    return 0
+  end
+
+  selector = args[4]
+  entry = catalogue.member(kinds, selector)
+  if entry <= 0 then return failure("Unknown diagram kind '" || selector || "'. Run guide kinds.")
+  family = review_family(catalogue, entry, selector)
+  rules = .rxjson..jsondocument(readbinary(assets || "/kind-review/" || family || ".json") as .string)
+  rule = rules.member(rules.root(), selector)
+  if rule <= 0 then return failure("Missing review guidance for '" || selector || "'")
+  linefeed = "0a"x as .string
+  composition = field(rules, rule, "composition")
+  polish = field(rules, rule, "polish") || linefeed || linefeed || strip(readbinary(assets || "/labels.md") as .string, "T", linefeed)
+  preserve = field(rules, rule, "preserve")
+  if json_output then do
+    item = catalogue.node_get(entry)
+    say left(item, length(item) - 1) || ',"selector":' || jsonquote(selector) || ,
+      ',"composition":' || jsonquote(composition) || ',"polish":' || jsonquote(polish) || ,
+      ',"preserve":' || jsonquote(preserve) || "}"
+    return 0
+  end
+  say "# Reviewing a" field(catalogue, entry, "title") "diagram"
+  say ""
+  say field(catalogue, entry, "choose_when") field(catalogue, entry, "distinguish")
+  say ""
+  questions = .int[]
+  call catalogue.children(catalogue.member(entry, "questions"), questions)
+  do i = 1 to questions[0]
+    say "-" catalogue.node_get(questions[i])
+  end
+  say linefeed || "## Composition" || linefeed || linefeed || composition
+  say linefeed || "## Polish" || linefeed || linefeed || polish
+  say linefeed || "## Preserve" || linefeed || linefeed || preserve
+  return 0
+
+/** Resolve a selector to the same named-field vocabulary used by Level L.
+ * Paths come only from the shipped catalogue. Never use the selector as a path. */
+syntax_help: procedure = .int
+  arg args = .string[], catalogue = .rxjson..jsondocument, kinds = .int
+  if args[0] < 4 then return failure("Use guide syntax KIND [--version 2] [--example|--json]")
+  selector = args[4]
+  if selector == "chart" then selector = "chart-pie"
+  version = ""
+  output = ""
+  i = 5
+  do while i <= args[0]
+    select
+      when args[i] == "--version" & version == "" & i < args[0] then do
+        i = i + 1
+        version = args[i]
+        if version \== "2" & version \== "1" then return failure("expected source version 1 or 2")
+      end
+      when (args[i] == "--example" | args[i] == "--json") & output == "" then output = args[i]
+      otherwise return failure("Use guide syntax KIND [--version 2] [--example|--json]")
+    end
+    i = i + 1
+  end
+  kind = .string
+  relative = .string
+  if selector == "model" then do
+    kind = "model"
+    relative = "clinic/records.model"
+  end
+  else do
+    entry = catalogue.member(kinds, selector)
+    if entry = 0 then return failure("Unknown diagram kind '" || selector || "'. Run guide kinds.")
+    kind = field(catalogue, entry, "source_kind")
+    relative = field(catalogue, entry, "sample")
+  end
+  if version == "1" & output \== "--example" then return failure("Use --version 1 --example for positional syntax")
+  if output \== "--example" then do
+    say diagram_v2_schema..schema_json(kind)
+    return 0
+  end
+  path = args[2] || "/examples/" || relative
+  source = readbinary(path) as .string
+  if left(source, 10) == "diagram 1 " then do
+    if version \== "1" then do
+      message = ""
+      source = diagram_v2_conversion..convert_v1(path, message)
+      if message \== "" then return failure(message)
+    end
+  end
+  else if version == "1" then return failure("This sample uses named fields. Use --version 2.")
+  say strip(source, "T", "0a"x)
+  return 0
+
+review_family: procedure = .string
+  arg catalogue = .rxjson..jsondocument, entry = .int, selector = .string
+  if field(catalogue, entry, "family") == "Business" then return "business"
+  kind = field(catalogue, entry, "source_kind")
+  if kind == "chart" then return "chart"
+  if left(kind, 3) == "c4-" then return "c4"
+  if kind == "org-chart" | kind == "gantt" | kind == "strategy" | kind == "archimate" | selector == "swimlane" then return "business"
+  if kind == "graph" | field(catalogue, entry, "family") == "Structure" then return "structure"
+  return "behavior"
+
+brief: procedure = .int
+  arg args = .string[]
+  status = .int
+  do
+    status = build_brief(args)
+  on signal notready, unicode_error as problem
+    return failure(problem.message())
+  end
+  return status
+
+build_brief: procedure = .int
+  arg args = .string[]
+  flags = "--source --kind --purpose --audience --view --geometry"
+  values = .string[]
+  i = .int
+  do i = 1 to words(flags)
+    values[i] = ""
+  end
+  do i = 3 to args[0] by 2
+    if i = args[0] then return failure("Each brief option needs a value")
+    index = wordpos(args[i], flags)
+    if index = 0 | args[i + 1] == "" then return failure("Invalid brief option '" || args[i] || "'")
+    if values[index] \== "" then return failure("Repeated brief option '" || args[i] || "'")
+    values[index] = args[i + 1]
+  end
+  catalogue = .rxjson..jsondocument(readbinary(args[2] || "/kind-review/catalogue.json") as .string)
+  kinds = catalogue.member(catalogue.root(), "kinds")
+  if catalogue.node_type(kinds) \== "object" then return failure("Invalid diagram catalogue")
+
+  path = values[1]
+  requested = values[2]
+  purpose = values[3]
+  audience = values[4]
+  view = values[5]
+  selector = requested
+  authored = .rxjson..jsondocument("{}")
+  if path \== "" then do
+    error = ""
+    evidence = source_context(path, view, error)
+    if error \== "" then return failure(error)
+    authored = .rxjson..jsondocument(evidence)
+    selector = authored.get("selector")
+    if requested \== "" & requested \== selector & requested \== authored.get("kind") then
+      return failure("The requested kind disagrees with the diagram source")
+    if purpose == "" then purpose = authored.get("purpose")
+    if audience == "" then audience = authored.get("audience")
+  end
+  else if view \== "" then return failure("--view requires an ArchiMate source")
+
+  entry = catalogue.member(kinds, selector)
+  kind = ""
+  if selector \== "" then do
+    if entry <= 0 then return failure("Unknown diagram kind '" || selector || "'. Run guide kinds.")
+    kind = field(catalogue, entry, "source_kind")
+  end
+  selection = catalogue.get("selection_questions")
+  routes = '["Which relationship or chain must the reader follow to answer the purpose?",' || ,
+    '"Which visible mark makes that chain difficult to follow at the intended size?",' || ,
+    '"Which other relationship would become misleading or harder to trace after this edit?"]'
+  details = .string
+  if entry <= 0 then details = ',"available_views":' || catalogue.node_get(kinds)
+  else do
+    selection = "[" || jsonquote(field(catalogue, entry, "distinguish")) || "]"
+    if kind == "strategy" | kind == "timing" | kind == "chart" then routes = "[]"
+    questions = authored.get("questions")
+    if questions == "" | questions == "[]" then questions = field(catalogue, entry, "questions")
+    details = ',"view":' || catalogue.node_get(entry) || ',"review_selector":' || jsonquote(selector) || ,
+      ',"review_command":' || jsonquote("crexx-diagram guide review " || selector) || ',"reading_questions":' || questions
+  end
+  if path \== "" then do
+    details = details || ',"source_evidence":' || authored.get("declarations")
+    if kind == "archimate" then details = details || ',"selected_view":' || jsonquote(authored.get("selected_view"))
+    if authored.get("route") == "model" & kind == "graph" then
+      details = details || ',"evidence_command":"crexx-diagram view-evidence --help"'
+  end
+  if values[6] \== "" then do
+    geometry_error = ""
+    inventory = geometry_inventory(values[6], geometry_error)
+    if geometry_error \== "" then return failure(geometry_error)
+    details = details || ',"model":' || inventory
+  end
+  say '{"purpose":' || optional_text(purpose) || ',"audience":' || optional_text(audience) || ,
+    ',"kind":' || optional_text(kind) || ',"selection_questions":' || selection || ',"route_questions":' || routes || details || "}"
+  return 0
+
+source_context: procedure = .string
+  arg path = .string, view = .string, expose error = .string
+  line = 1
+  starts = .int[]
+  bytes = readbinary(path)
+  records = diagram_syntax..source_records(bytes, line, starts)
+  header = diagram_syntax..header_line(records)
+  if header = 0 then do
+    error = path || ":1:1: expected a diagram header"
+    return ""
+  end
+  kind = word(records[header], 3)
+  selector = kind
+  purpose = ""
+  audience = ""
+  primary = ""
+  views = .string[]
+  route = "notation"
+  i = .int
+  if word(records[header], 2) == "2" then do
+    tokens = .llcore..stream
+    parsed = diagram_v2_syntax..parse_v2_buffer(path, bytes, diagram_v2_grammar..language(), tokens, starts)
+    if parsed.diagnostic_count() > 0 then do
+      error = parsed.diagnostic(1).display()
+      return ""
+    end
+    kind = parsed.kind()
+    selector = kind
+    route = parsed.route()
+    if route == "model" then do
+      other_views = .string[]
+      model = .diagram_model..shared_model()
+      call model.supply(path, bytes as .string)
+      call model.read(path, other_views)
+      diagnostics = .rxjson..jsondocument(model.diagnostics())
+      problem = diagnostics.element(diagnostics.root(), 1)
+      if problem > 0 then do
+        error = field(diagnostics, problem, "path") || ":" || field(diagnostics, problem, "line") || ":" || ,
+          field(diagnostics, problem, "column") || ": " || field(diagnostics, problem, "message")
+        return ""
+      end
+    end
+    do i = 1 to parsed.count()
+      row = parsed.row(i)
+      if (kind == "graph" | diagram_v2_schema..typed_view(kind)) & row.keyword() == "view" then do
+        purpose = row.field("purpose")
+        audience = row.field("audience")
+        primary = row.field("question")
+      end
+      if kind == "archimate" & row.keyword() == "view" then views[views[0] + 1] = row.id()
+      if kind == "activity" & row.keyword() == "lane" then selector = "swimlane"
+      if kind == "chart" & row.keyword() == "chart" then selector = "chart-" || row.field("type")
+      if kind == "strategy" & row.keyword() == "template" then selector = strategy_selector(row.id())
+    end
+  end
+  else do
+    data = diagram_syntax..parse_records(records, path, 1, error)
+    if error \== "" then return ""
+    if data.field(1, 1) == "sequence" then kind = "sequence"
+    if kind == "" then do
+      kind = "graph"
+      if right(path, 8) == ".objects" then kind = "object"
+    end
+    selector = kind
+    do i = 2 to data.count()
+      keyword = data.field(i, 1)
+      if kind == "archimate" & keyword == "view" then views[views[0] + 1] = data.field(i, 2)
+      if kind == "activity" & keyword == "lane" then selector = "swimlane"
+      if kind == "chart" & keyword == "chart" then selector = "chart-" || data.field(i, 3)
+      if kind == "strategy" & keyword == "template" then selector = strategy_selector(data.field(i, 2))
+    end
+  end
+  if kind == "archimate" then do
+    if view == "" & views[0] > 0 then view = views[1]
+    if \contains(views, view) then do
+      error = path || ": unknown ArchiMate view '" || view || "'"
+      return ""
+    end
+  end
+  else if view \== "" then do
+    error = "--view requires an ArchiMate source"
+    return ""
+  end
+
+  comments = .string[]
+  view_comments = .string[]
+  declarations = .string[]
+  if primary \== "" then comments[1] = jsonquote(primary)
+  do line = 1 to records[0]
+    text = strip(records[line])
+    if text == "" | line = header then iterate
+    if left(text, 2) \== "//" then do
+      declarations[declarations[0] + 1] = '{"line":' || line || ',"declaration":' || jsonquote(text) || "}"
+      iterate
+    end
+    marker = pos(":", text)
+    if marker = 0 then iterate
+    tag = strip(substr(text, 3, marker - 3))
+    value = strip(substr(text, marker + 1))
+    if value == "" then iterate
+    select
+      when lower(tag) == "purpose" & purpose == "" then purpose = value
+      when lower(tag) == "audience" & audience == "" then audience = value
+      when lower(tag) == "question" & value \== primary then comments[comments[0] + 1] = jsonquote(value)
+      when view \== "" & lower(left(tag, 9)) == "question[" & substr(tag, 10) == (view || "]") then
+        view_comments[view_comments[0] + 1] = jsonquote(value)
+      otherwise nop
+    end
+  end
+  do i = 1 to view_comments[0]
+    comments[comments[0] + 1] = view_comments[i]
+  end
+  return '{"kind":' || jsonquote(kind) || ',"selector":' || jsonquote(selector) || ',"route":' || jsonquote(route) || ,
+    ',"purpose":' || jsonquote(purpose) || ',"audience":' || jsonquote(audience) || ',"questions":' || jsonarray(comments) || ,
+    ',"selected_view":' || jsonquote(view) || ',"declarations":' || jsonarray(declarations) || "}"
+
+strategy_selector: procedure = .string
+  arg template = .string
+  if template == "decision-table" | template == "service-blueprint" then return template
+  if wordpos(template, "matrix outside-in roadmap comparison swot five-forces pestle ansoff bcg") > 0 then return "strategy-" || template
+  return "strategy"
+
+geometry_inventory: procedure = .string
+  arg path = .string, expose error = .string
+  geometry = .rxjson..jsondocument(readbinary(path) as .string)
+  if geometry.type("version") \== "number" | geometry.get("version") \== "1" | geometry.get("units") \== "pt" | ,
+    geometry.type("nodes") \== "array" | geometry.type("edges") \== "array" then do
+    error = path || ": expected native diagram geometry in world points"
+    return ""
+  end
+  ids = .string[]
+  owners = .string[]
+  items = .int[]
+  list = .int
+  section = .string
+  i = .int
+  item = .int
+  id = .string
+  slot = .int
+  count = .int
+  do list = 1 to 2
+    section = word("nodes containers", list)
+    slot = geometry.member(geometry.root(), section)
+    if slot <= 0 then iterate
+    count = geometry.children(slot, items)
+    do i = 1 to count
+      item = items[i]
+      id = field(geometry, item, "id")
+      if id == "" | contains(ids, id) then do
+        error = path || ": missing or duplicate owner ID '" || id || "'"
+        return ""
+      end
+      ids[ids[0] + 1] = id
+      owners[owners[0] + 1] = jsonquote(field(geometry, item, "label"))
+    end
+  end
+  relations = .string[]
+  do list = 1 to 2
+    section = word("edges spans", list)
+    representation = word("routed-edge span", list)
+    slot = geometry.member(geometry.root(), section)
+    if slot <= 0 then iterate
+    count = geometry.children(slot, items)
+    relation_ids = .string[]
+    do i = 1 to count
+      item = items[i]
+      id = field(geometry, item, "id")
+      if id == "" | contains(relation_ids, id) then do
+        error = path || ": missing or duplicate relation ID '" || id || "'"
+        return ""
+      end
+      relation_ids[relation_ids[0] + 1] = id
+      if field(geometry, item, "line") == "guide" then iterate
+      from_id = field(geometry, item, "source")
+      to_id = field(geometry, item, "target")
+      if \contains(ids, from_id) | \contains(ids, to_id) then do
+        error = path || ": missing owner of relation '" || id || "'"
+        return ""
+      end
+      relations[relations[0] + 1] = '{"id":' || jsonquote(id) || ',"representation":' || jsonquote(representation) || ,
+        ',"from":' || jsonquote(from_id) || ',"to":' || jsonquote(to_id) || ',"label":' || jsonquote(field(geometry, item, "label")) || "}"
+    end
+  end
+  return '{"owners":' || jsonobject(ids, owners) || ',"relations":' || jsonarray(relations) || "}"
+
+contains: procedure = .boolean
+  arg values = .string[], target = .string
+  do i = 1 to values[0]
+    if values[i] == target then return 1
+  end
+  return 0
+
+optional_text: procedure = .string
+  arg value = .string
+  if value == "" then return "null"
+  return jsonquote(value)
+
+field: procedure = .string
+  arg data = .rxjson..jsondocument, item = .int, name = .string
+  return data.node_get(data.member(item, name))
+
+failure: procedure = .int
+  arg message = .string
+  say message
+  return 1

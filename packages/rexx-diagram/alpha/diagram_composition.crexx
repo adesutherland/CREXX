@@ -1,0 +1,1386 @@
+/* cREXX License (MIT). Publication-width composition and edit evidence. */
+options levelb
+namespace diagram_composition expose review visual_box
+import data
+import rxjson
+import rxfnsb
+
+/** Measure a frozen view and describe reversible source trials.
+ * Coordinates and candidate moves are in drawing points. Coverage concerns
+ * composition inputs. It is independent of glyph and connector-ink evidence.
+ * A guide file is validated separately from the drawing; return a diagnostic
+ * instead of JSON if that specification is malformed.
+ */
+review: procedure = .string
+  arg data = .rxjson..jsondocument, root = .int, scale = .float, compact = .int, ,
+    expose findings = .string[], guide_file = "", position_kind = ""
+  boxes = .visual_box[]
+  unmeasured = .string[]
+  ids = .data..StringTreeMap()
+  frame = .float[]
+  value = .float
+  i = .int
+  bounds = data.member(root, "bounds")
+  do i = 1 to 4
+    if data.node_float(data.element(bounds, i), value) \= 0 then return "expected measured composition bounds"
+    frame[i] = value
+  end
+  pair = data.member(root, "comparison") > 0
+  call load_boxes data, root, "nodes", 0, pair, ids, boxes, unmeasured
+  call load_boxes data, root, "containers", 1, pair, ids, boxes, unmeasured
+  call load_boxes data, root, "anchored_boxes", 1, pair, ids, boxes, unmeasured
+  records = .int[]
+  call data.children(data.member(root, "constraints"), records)
+  protected = .data..StringTreeMap()
+  do i = 1 to records[0]
+    record = records[i]
+    kind = member(data, record, "kind")
+    select
+      when kind == "above" then do
+        /* A native above relation fixes both its gap and the centre line. */
+        call protect protected, member(data, record, "upper"), "xy"
+        call protect protected, member(data, record, "lower"), "xy"
+      end
+      when kind == "alignment" | kind == "separation" then do
+        axis = member(data, record, "axis")
+        call protect protected, member(data, record, "first"), axis
+        call protect protected, member(data, record, "second"), axis
+      end
+      otherwise nop
+    end
+  end
+
+  semantic = protected_positions(data, root, position_kind)
+  shape = .visual_box
+  do i = 1 to boxes[0]
+    shape = boxes[i]
+    name = shape.shape()
+    if name == "participant" | left(name, 7) == "timing-" | left(name, 6) == "gantt-" | left(name, 9) == "strategy-" | ,
+      name == "wireframe-screen" | name == "coverage-column" | name == "coverage-row" then semantic = 1
+  end
+  if boxes[0] > 256 then unmeasured[unmeasured[0] + 1] = '"box-review-budget"'
+  complete = unmeasured[0] = 0
+  guides = "[]"
+  if guide_file \== "" then do
+    specification = .rxjson..jsondocument(readbinary(guide_file) as .string)
+    guides = guide_review(specification, ids, boxes, frame, protected, scale, semantic | pair, complete, compact, findings)
+    if left(guides, 1) \== "[" then return guides
+  end
+  structure = .composition_link[]
+  link_gaps = .string[]
+  call collect_links data, root, ids, "edges", structure, link_gaps
+  call collect_links data, root, ids, "spans", structure, link_gaps
+  aesthetic_trials = .string[]
+  placement = "observed"
+  if semantic | pair then placement = "protected"
+  else if \complete then placement = "unmeasured"
+  else do
+    call margins boxes, frame, ids, protected, scale, compact, aesthetic_trials, findings
+    if link_gaps[0] = 0 then
+      call relationship_alignment boxes, structure, frame, ids, protected, scale, compact, aesthetic_trials, findings
+    call spacing_trials boxes, frame, ids, protected, scale, compact, aesthetic_trials
+  end
+  routing = routing_review(data, root, boxes, ids, frame, protected, scale, semantic | pair, complete, compact, findings)
+  footprint = footprint_review(boxes, frame, scale, semantic | pair, complete)
+  return '{"status":' || jsonquote(placement) || ',"unmeasured_boxes":' || jsonarray(unmeasured) || ,
+    ',"unmeasured_links":' || jsonarray(link_gaps) || ',"footprint":' || footprint || ,
+    ',"polish_guides":' || guides || ',"edit_trials":' || jsonarray(aesthetic_trials) || ',"routing":' || routing || '}'
+
+/* Source kind or retained layout can identify a semantic positioner. Activity
+ * uses the same kind with and without lanes, so require actual lane frames. */
+protected_positions: procedure = .int
+  arg data = .rxjson..jsondocument, root = .int, kind = .string
+  algorithm = member(data, data.member(root, "layout"), "algorithm")
+  if kind == "activity" | algorithm == "rexx-activity-auto" then do
+    frames = data.member(root, "containers")
+    if data.node_type(frames) == "array" & data.element(frames, 1) > 0 then return 1
+  end
+  if algorithm == "rexx-sequence" | algorithm == "rexx-uml-timing" | algorithm == "rexx-gantt" | ,
+    left(algorithm, 14) == "rexx-strategy-" then return 1
+  return kind == "wireframe" | kind == "coverage-matrix" | kind == "sequence" | kind == "timing" | kind == "gantt" | ,
+    kind == "swimlane" | kind == "timeline" | ,
+    kind == "state-orthogonal" | kind == "strategy" | kind == "chart" | kind == "chart-bar" | kind == "chart-line" | ,
+    kind == "chart-pie" | kind == "chart-embedded" | left(kind, 9) == "strategy-" | data.member(root, "data_marks") > 0
+
+load_boxes: procedure
+  arg data = .rxjson..jsondocument, root = .int, role = .string, is_frame = .int, pair = .int, ,
+    expose ids = .data..StringTreeMap, expose boxes = .visual_box[], expose unmeasured = .string[]
+  records = .int[]
+  slot = data.member(root, role)
+  if slot < 1 then return
+  if data.node_type(slot) \== "array" then do
+    unmeasured[unmeasured[0] + 1] = jsonquote(role)
+    return
+  end
+  call data.children(slot, records)
+  item = .visual_box
+  owner = .visual_box
+  do i = 1 to records[0]
+    record = records[i]
+    parent = ""
+    if role == "anchored_boxes" then do
+      owner_index = index_of(ids, member(data, record, "owner"))
+      if owner_index = 0 then do
+        unmeasured[unmeasured[0] + 1] = jsonquote(member(data, record, "id"))
+        iterate
+      end
+      owner = boxes[owner_index]
+      parent = owner.parent()
+    end
+    item = .visual_box(data, record, is_frame, pair, parent)
+    id = item.id()
+    if \item.valid() | ids.get(id) \== "" then
+      unmeasured[unmeasured[0] + 1] = jsonquote(id)
+    else do
+      position = boxes[0] + 1
+      boxes[position] = item
+      call ids.put(id, position as .string)
+    end
+  end
+
+index_of: procedure = .int
+  arg ids = .data..StringTreeMap, id = .string
+  value = ids.get(id)
+  if value == "" then return 0
+  return value as .int
+
+member: procedure = .string
+  arg data = .rxjson..jsondocument, node = .int, name = .string
+  value = .string
+  if data.node_string(data.member(node, name), value) \= 0 then return ""
+  return value
+
+protect: procedure
+  arg expose protected = .data..StringTreeMap, id = .string, axes = .string
+  if id \== "" then call protected.put(id, protected.get(id) || axes)
+
+/* Require the swept box to clear all known siblings, and the final box to
+ * remain in its frame. Preserving a hard relation is the caller's responsibility. */
+move_status: procedure = .string
+  arg item = .visual_box, axis = .int, offset = .float, boxes = .visual_box[], ,
+    frame = .float[], ids = .data..StringTreeMap, protected = .data..StringTreeMap, moved_peer = "", peer_delta = 0.0
+  if floatabs(offset) <= 0.002 then return "aligned"
+  if item.pinned(axis) then return "pinned"
+  if pos(substr("xy", axis, 1), protected.get(item.id())) > 0 then return "constrained"
+  lower = item.lo(axis) + offset
+  upper = item.hi(axis) + offset
+  parent = item.parent()
+  if parent == "" then do
+    if lower < frame[axis] - 0.002 | upper > frame[axis] + frame[axis + 2] + 0.002 then return "outside-drawing"
+  end
+  else do
+    index = index_of(ids, parent)
+    if index = 0 then return "unmeasured"
+    container = boxes[index]
+    if lower < container.lo(axis) - 0.002 | upper > container.hi(axis) + 0.002 then return "outside-parent"
+  end
+  lower = floatmin(lower, item.lo(axis))
+  upper = floatmax(upper, item.hi(axis))
+  cross = 3 - axis
+  do i = 1 to boxes[0]
+    peer = boxes[i]
+    if item.id() == peer.id() | \item.sibling(peer) then iterate
+    peer_shift = (peer.id() == moved_peer) * peer_delta
+    if floatmin(upper, peer.hi(axis) + peer_shift) - floatmax(lower, peer.lo(axis) + peer_shift) <= 0.002 then iterate
+    if overlap(item, peer, cross) > 0.002 then return "obstructed"
+  end
+  return "candidate"
+
+guide_review: procedure = .string
+  arg spec = .rxjson..jsondocument, ids = .data..StringTreeMap, boxes = .visual_box[], frame = .float[], ,
+    protected = .data..StringTreeMap, scale = .float, semantic = .int, complete = .int, compact = .int, ,
+    expose findings = .string[]
+  slot = spec.member(spec.root(), "guides")
+  if spec.valid() = 0 | spec.node_type(slot) \== "array" then return "expected a JSON object with an explicit guides array"
+  entries = .int[]
+  call spec.children(slot, entries)
+  if entries[0] > 256 then return "expected at most 256 explicit guides"
+  guides = .string[]
+  seen = .data..StringTreeMap()
+  guide_box = .visual_box
+  item = .visual_box
+  do i = 1 to entries[0]
+    entry = entries[i]
+    id = member(spec, entry, "id")
+    anchor = member(spec, entry, "anchor")
+    anchor_code = wordpos(anchor, "centre left right middle top bottom")
+    if id == "" | seen.get(id) \== "" | anchor_code = 0 then return "each guide needs a unique ID and a supported anchor"
+    if anchor \== word("centre left right middle top bottom", anchor_code) then return "expected one guide anchor for " || id
+    call seen.put(id, "seen")
+    axis = 1 + (anchor_code > 3)
+    kind = anchor_code - (axis - 1) * 3
+    reference_id = member(spec, entry, "reference")
+    index = index_of(ids, reference_id)
+    if index = 0 then return "unknown guide reference " || reference_id
+    guide_box = boxes[index]
+    if \guide_box.eligible() then return "ineligible guide reference " || reference_id
+    members = .int[]
+    slot = spec.member(entry, "members")
+    if spec.node_type(slot) \== "array" then return "expected guide members array for " || id
+    call spec.children(slot, members)
+    if members[0] < 1 | members[0] > 256 then return "expected between one and 256 guide members for " || id
+    member_ids = .data..StringTreeMap()
+    call member_ids.put(reference_id, "seen")
+    witnesses = .string[]
+    coordinate = guide_box.anchor(axis, kind)
+    do j = 1 to members[0]
+      member_id = .string
+      call spec.node_string(members[j], member_id)
+      index = index_of(ids, member_id)
+      if index = 0 | member_ids.get(member_id) \== "" then return "each guide member must name a distinct known box in " || id
+      call member_ids.put(member_id, "seen")
+      item = boxes[index]
+      if \item.eligible() | \item.sibling(guide_box) then return "guide members must be eligible siblings in " || id
+      delta = item.anchor(axis, kind) - coordinate
+      status = "protected"
+      if floatabs(delta) <= 0.002 then status = "aligned"
+      else if \semantic then do
+        status = "unmeasured"
+        if complete then status = move_status(item, axis, -delta, boxes, frame, ids, protected)
+      end
+      detail = ',"id":' || jsonquote(member_id) || ',"status":' || jsonquote(status) || ,
+        ',"deviation_pt":' || delta || ',"deviation_px":' || (delta * scale)
+      if status == "candidate" then detail = detail || ',"candidate_moves_pt":[' || move_json(member_id, axis, -delta) || ']'
+      witnesses[j] = '{' || substr(detail, 2) || '}'
+      if status == "candidate" then
+        findings[findings[0] + 1] = '{"kind":"explicit-guide-drift","guide":' || jsonquote(id) || detail || ,
+          advice(compact, "Compare the measured move and redraw the adjoining relationships.")
+    end
+    guides[i] = '{"id":' || jsonquote(id) || ',"anchor":' || jsonquote(anchor) || ',"reference":' || jsonquote(reference_id) || ,
+      ',"coordinate_pt":' || coordinate || ',"members":' || jsonarray(witnesses) || '}'
+  end
+  return jsonarray(guides)
+
+move_json: procedure = .string
+  arg id = .string, axis = .int, delta = .float
+  return '{"id":' || jsonquote(id) || ',"dx":' || ((axis = 1) * delta) || ',"dy":' || ((axis = 2) * delta) || '}'
+
+overlap: procedure = .float
+  arg first = .visual_box, second = .visual_box, axis = .int
+  return floatmin(first.hi(axis), second.hi(axis)) - floatmax(first.lo(axis), second.lo(axis))
+
+advice: procedure = .string
+  arg compact = .int, suggestion = .string
+  if compact then return '}'
+  return ',"suggestion":' || jsonquote(suggestion) || '}'
+
+/* Sweep rectangle starts and ends in x. Inside each slab, merge y intervals
+ * before accumulating area and first moments so overlapping boxes count once. */
+footprint_review: procedure = .string
+  arg boxes = .visual_box[], frame = .float[], scale = .float, semantic = .int, complete = .int
+  width = frame[3]
+  height = frame[4]
+  canvas = ',"canvas":{"bounds_pt":' || points_json(frame) || ',"width_px":' || (width * scale) || ,
+    ',"height_px":' || (height * scale) || ',"aspect_ratio":' || (width / height) || '}'
+  if semantic then return '{"status":"protected"' || canvas || '}'
+  if \complete then return '{"status":"unmeasured"' || canvas || '}'
+  xs = .float[]
+  nodes = .string[]
+  by_y = .int[]
+  item = .visual_box
+  prior = .visual_box
+  i = .int
+  j = .int
+  low = .float
+  high = .float
+  top = 1.0e10
+  bottom = -1.0e10
+  do i = 1 to boxes[0]
+    item = boxes[i]
+    if \item.eligible() then iterate
+    nodes[nodes[0] + 1] = jsonquote(item.id())
+    call insert_coordinate xs, item.lo(1)
+    call insert_coordinate xs, item.hi(1)
+    top = floatmin(top, item.lo(2))
+    bottom = floatmax(bottom, item.hi(2))
+    j = by_y[0] + 1
+    do while j > 1
+      prior = boxes[by_y[j - 1]]
+      if prior.lo(2) <= item.lo(2) then leave
+      by_y[j] = by_y[j - 1]
+      j = j - 1
+    end
+    by_y[j] = i
+  end
+  if nodes[0] = 0 then return '{"status":"unmeasured"' || canvas || '}'
+  area = 0.0
+  moment_x = 0.0
+  moment_y = 0.0
+  do i = 2 to xs[0]
+    start = xs[i - 1]
+    finish = xs[i]
+    if start = finish then iterate
+    open_interval = 0
+    do j = 1 to by_y[0]
+      item = boxes[by_y[j]]
+      if item.lo(1) >= finish | item.hi(1) <= start then iterate
+      if open_interval & item.lo(2) <= high then high = floatmax(high, item.hi(2))
+      else do
+        if open_interval then call integrate start, finish, low, high, area, moment_x, moment_y
+        low = item.lo(2)
+        high = item.hi(2)
+        open_interval = 1
+      end
+    end
+    if open_interval then call integrate start, finish, low, high, area, moment_x, moment_y
+  end
+  left_edge = xs[1]
+  right_edge = xs[xs[0]]
+  balance = ',"balance":{"status":"unmeasured"}'
+  if nodes[0] > 1 then do
+    cx = moment_x / area
+    cy = moment_y / area
+    balance = ',"balance":{"status":"observed","centroid_pt":[' || cx || ',' || cy || '],"offset_fraction_of_canvas":[' || ,
+      ((cx - frame[1]) / width - 0.5) || ',' || ((cy - frame[2]) / height - 0.5) || ']}'
+  end
+  return '{"status":"observed","nodes":' || jsonarray(nodes) || canvas || ,
+    ',"box_bounds_pt":[' || left_edge || ',' || top || ',' || (right_edge - left_edge) || ',' || (bottom - top) || ']' || ,
+    ',"box_aspect_ratio":' || ((right_edge - left_edge) / (bottom - top)) || ',"box_area_pt2":' || area || ,
+    ',"box_coverage_fraction_of_canvas":' || (area / (width * height)) || ,
+    ',"box_coverage_fraction_of_box_bounds":' || (area / ((right_edge - left_edge) * (bottom - top))) || ,
+    ',"box_margins_pt":[' || (left_edge - frame[1]) || ',' || (top - frame[2]) || ',' || ,
+    (frame[1] + width - right_edge) || ',' || (frame[2] + height - bottom) || ']' || balance || '}'
+
+insert_coordinate: procedure
+  arg expose values = .float[], value = .float
+  i = values[0] + 1
+  do while i > 1
+    previous = values[i - 1]
+    if previous <= value then leave
+    values[i] = previous
+    i = i - 1
+  end
+  values[i] = value
+
+integrate: procedure
+  arg left_edge = .float, right_edge = .float, top = .float, bottom = .float, ,
+    expose area = .float, expose moment_x = .float, expose moment_y = .float
+  piece = (right_edge - left_edge) * (bottom - top)
+  area = area + piece
+  moment_x = moment_x + piece * (left_edge + right_edge) / 2.0
+  moment_y = moment_y + piece * (top + bottom) / 2.0
+
+points_json: procedure = .string
+  arg values = .float[]
+  samples = .string[]
+  do i = 1 to values[0]
+    samples[i] = values[i] as .string
+  end
+  return jsonarray(samples)
+visual_box: class
+  _id = .string
+  _parent = .string
+  _panel = .string
+  _shape = .string
+  _rect = .float[]
+  _valid = .int
+  _eligible = .int
+  _pins = .int
+
+  *: factory
+    arg data = .rxjson..jsondocument, node = .int, is_frame = .int, pair = .int, inherited_parent = ""
+    _valid = 0
+    _eligible = 0
+    if data.node_string(data.member(node, "id"), _id) \= 0 | _id == "" then return
+    slot = data.member(node, "parent")
+    if slot > 0 & data.node_type(slot) \== "null" then
+      if data.node_string(slot, _parent) \= 0 then return
+    if inherited_parent \== "" then _parent = inherited_parent
+    if pair then _panel = left(_id, 6)
+    call data.node_int(data.member(node, "pin_axes"), _pins)
+    if data.node_get(data.member(node, "pinned")) == "true" then _pins = 3
+    _shape = data.node_get(data.member(node, "shape"))
+    if _shape == "" then _shape = "rectangle"
+    value = .float
+    do i = 1 to 4
+      if data.node_float(data.member(node, word("x y width height", i)), value) \= 0 then return
+      if floatabs(value) > 1000000000.0 then return
+      if i > 2 then do
+        if value <= 0.0 then return
+        value = _rect[i - 2] + value
+      end
+      _rect[i] = value
+    end
+    _valid = 1
+    _eligible = \(is_frame | _shape == "initial" | _shape == "final" | _shape == "decision" | ,
+      _shape == "merge" | _shape == "fork" | _shape == "join" | _shape == "archimate-view" | ,
+      left(_shape, 7) == "timing-" | left(_shape, 6) == "gantt-" | left(_shape, 9) == "strategy-")
+
+  id: method = .string
+    return _id
+  shape: method = .string
+    return _shape
+  valid: method = .int
+    return _valid
+  eligible: method = .int
+    return _eligible
+  parent: method = .string
+    return _parent
+  panel: method = .string
+    return _panel
+  sibling: method = .int
+    arg other = .visual_box
+    return _parent == other.parent() & _panel == other.panel()
+  rect: method = .float[]
+    return _rect
+  lo: method = .float
+    arg axis = .int
+    return _rect[axis]
+  hi: method = .float
+    arg axis = .int
+    return _rect[axis + 2]
+  extent: method = .float
+    arg axis = .int
+    return _rect[axis + 2] - _rect[axis]
+  pinned: method = .int
+    arg axis = .int
+    if axis = 1 then return _pins = 1 | _pins = 3
+    return _pins >= 2
+  anchor: method = .float
+    arg axis = .int, kind = .int
+    if kind = 1 then return (_rect[axis] + _rect[axis+2]) / 2.0
+    return _rect[axis + (kind - 2) * 2]
+
+
+composition_link: class
+  _id = .string
+  _role = .string
+  _source = .int
+  _target = .int
+
+  *: factory
+    arg id = .string, role = .string, source = .int, target = .int
+    _id = id
+    _role = role
+    _source = source
+    _target = target
+  id: method = .string
+    return _id
+  role: method = .string
+    return _role
+  source: method = .int
+    return _source
+  target: method = .int
+    return _target
+  peer: method = .int
+    arg index = .int
+    if _source = index then return _target
+    if _target = index then return _source
+    return 0
+
+collect_links: procedure
+  arg data = .rxjson..jsondocument, root = .int, ids = .data..StringTreeMap, table = .string, ,
+    expose links = .composition_link[], expose gaps = .string[]
+  records = .int[]
+  slot = data.member(root, table)
+  if slot < 1 then return
+  if data.node_type(slot) \== "array" then do
+    gaps[gaps[0] + 1] = jsonquote(table)
+    return
+  end
+  call data.children(slot, records)
+  if records[0] > 768 then do
+    gaps[gaps[0] + 1] = jsonquote(table || "-review-budget")
+    return
+  end
+  do i = 1 to records[0]
+    record = records[i]
+    line = member(data, record, "line")
+    if line == "guide" then iterate
+    from_id = member(data, record, "source")
+    to_id = member(data, record, "target")
+    /* Owner-local decoration and absolute spans are outside the relationship graph. */
+    if table == "spans" & from_id == to_id then iterate
+    id = member(data, record, "id")
+    source = index_of(ids, from_id)
+    target = index_of(ids, to_id)
+    if id == "" | source = 0 | target = 0 then do
+      gaps[gaps[0] + 1] = jsonquote(id)
+      iterate
+    end
+    if source = target then iterate
+    role = table || '/' || line || '/' || member(data, record, "style") || '/' || member(data, record, "head")
+    links[links[0] + 1] = .composition_link(id, role, source, target)
+  end
+
+/* A strict intersection with a box interior. Endpoints lie in different
+ * owners so a witnessed sibling that only touches a ray at its border is safe. */
+hits_box: procedure = .int
+  arg ax = .float, ay = .float, bx = .float, b_y = .float, box = .visual_box, margin = 0.0
+  start = .float[]
+  finish = .float[]
+  start[1] = ax
+  start[2] = ay
+  finish[1] = bx
+  finish[2] = b_y
+  low = 0.0
+  high = 1.0
+  do axis = 1 to 2
+    origin = start[axis]
+    direction = finish[axis] - origin
+    edge_low = box.lo(axis) + 0.002 - margin
+    edge_high = box.hi(axis) - 0.002 + margin
+    if floatabs(direction) <= 0.000001 then do
+      if origin <= edge_low | origin >= edge_high then return 0
+      iterate
+    end
+    first = (edge_low - origin) / direction
+    second = (edge_high - origin) / direction
+    low = floatmax(low, floatmin(first, second))
+    high = floatmin(high, floatmax(first, second))
+    if low >= high then return 0
+  end
+  return 1
+
+clear_link: procedure = .int
+  arg a = .visual_box, b = .visual_box, boxes = .visual_box[], axis = 0, da = 0.0, db = 0.0
+  ax = a.anchor(1, 1) + (axis = 1) * da
+  ay = a.anchor(2, 1) + (axis = 2) * da
+  bx = b.anchor(1, 1) + (axis = 1) * db
+  b_y = b.anchor(2, 1) + (axis = 2) * db
+  do i = 1 to boxes[0]
+    item = boxes[i]
+    if item.id() == a.id() | item.id() == b.id() | \a.sibling(item) then iterate
+    if hits_box(ax, ay, bx, b_y, item) then return 0
+  end
+  return 1
+
+gap: procedure = .float
+  arg first = .visual_box, second = .visual_box, axis = .int
+  return floatmax(first.lo(axis) - second.hi(axis), second.lo(axis) - first.hi(axis))
+
+guide_name: procedure = .string
+  arg axis = .int, anchor = .int
+  return word("centre left right middle top bottom", 3 * (axis - 1) + anchor)
+
+notable: procedure = .int
+  arg offset = .float, extent = .float, scale = .float
+  return floatabs(offset) >= floatmax(2.0, 0.04 * extent) & floatabs(offset) * scale >= 4.0
+
+edge_band: procedure = .int
+  arg a = .visual_box, b = .visual_box, boxes = .visual_box[], axis = .int
+  if \a.sibling(b) then return 0
+  walk = 3 - axis
+  band_gap = gap(a, b, walk)
+  if band_gap < -0.002 | band_gap > 5.0 * floatmin(a.extent(walk), b.extent(walk)) then return 0
+  lo = floatmax(a.lo(axis), b.lo(axis))
+  hi = floatmin(a.hi(axis), b.hi(axis))
+  if 2.0 * (hi - lo) < floatmin(a.extent(axis), b.extent(axis)) then return 0
+  before = floatmin(a.hi(walk), b.hi(walk))
+  after = floatmax(a.lo(walk), b.lo(walk))
+  do i = 1 to boxes[0]
+    item = boxes[i]
+    if item.id() == a.id() | item.id() == b.id() | \a.sibling(item) then iterate
+    if item.lo(walk) >= after | item.hi(walk) <= before then iterate
+    if item.lo(axis) < hi & item.hi(axis) > lo then return 0
+  end
+  return 1
+
+edge_exposed: procedure = .int
+  arg item = .visual_box, boxes = .visual_box[], axis = .int, anchor = .int
+  direction = 2 * anchor - 5
+  coordinate = item.anchor(axis, anchor)
+  do i = 1 to boxes[0]
+    peer = boxes[i]
+    if peer.id() == item.id() | \item.sibling(peer) then iterate
+    if overlap(item, peer, 3 - axis) <= 0.002 then iterate
+    if direction * (peer.anchor(axis, anchor) - coordinate) > 0.002 then return 0
+  end
+  return 1
+
+margins: procedure
+  arg boxes = .visual_box[], frame = .float[], ids = .data..StringTreeMap, protected = .data..StringTreeMap, ,
+    scale = .float, compact = .int, expose trials = .string[], expose findings = .string[]
+  i = .int
+  j = .int
+  anchor = .int
+  do axis = 1 to 2
+    exact = .int[]
+    do i = 1 to boxes[0]
+      exact[i] = 0
+    end
+    do i = 1 to boxes[0]
+      a = boxes[i]
+      if \a.eligible() then iterate
+      do j = i + 1 to boxes[0]
+        b = boxes[j]
+        if \b.eligible() | \a.sibling(b) then iterate
+        if 2.0 * overlap(a, b, axis) < floatmin(a.extent(axis), b.extent(axis)) then iterate
+        if gap(a, b, 3 - axis) < -0.002 then iterate
+        do anchor = 1 to 3
+          if floatabs(a.anchor(axis, anchor) - b.anchor(axis, anchor)) > 0.002 then iterate
+          exact[i] = 1
+          exact[j] = 1
+          leave
+        end
+      end
+    end
+    do i = 1 to boxes[0]
+      item = boxes[i]
+      if exact[i] | \item.eligible() then iterate
+      found = ""
+      previous = 0.0
+      conflict = 0
+      do anchor = 2 to 3
+        if \edge_exposed(item, boxes, axis, anchor) then iterate
+        do j = 1 to boxes[0]
+          ref = boxes[j]
+          if \exact[j] | \item.sibling(ref) then iterate
+          delta = item.anchor(axis, anchor) - ref.anchor(axis, anchor)
+          if floatabs(delta) * scale < 2.0 then iterate
+          if floatabs(delta) > floatmin(16.0, 0.10 * floatmin(item.extent(axis), ref.extent(axis))) then iterate
+          if \edge_band(item, ref, boxes, axis) | \edge_exposed(ref, boxes, axis, anchor) then iterate
+          do k = 1 to boxes[0]
+            if k = j | \exact[k] then iterate
+            witness = boxes[k]
+            if floatabs(witness.anchor(axis, anchor) - ref.anchor(axis, anchor)) > 0.002 then iterate
+            if \edge_band(ref, witness, boxes, axis) | \edge_exposed(witness, boxes, axis, anchor) then iterate
+            if move_status(item, axis, -delta, boxes, frame, ids, protected) \== "candidate" then iterate
+            if found \== "" & floatabs(delta - previous) > 0.002 then conflict = 1
+            if found == "" then do
+              refs = '[' || jsonquote(ref.id()) || ',' || jsonquote(witness.id()) || ']'
+              found = inferred("outer-edge", axis, anchor, ref.anchor(axis, anchor), item.id(), refs, "[]", delta, scale, ,
+                '[' || move_json(item.id(), axis, -delta) || ']', compact, "Compare the step against the two exposed edges.")
+              previous = delta
+            end
+            leave
+          end
+        end
+      end
+      if found == "" | conflict then iterate
+      trials[trials[0] + 1] = found
+      findings[findings[0] + 1] = found
+    end
+  end
+
+spacing_trials: procedure
+  arg boxes = .visual_box[], frame = .float[], ids = .data..StringTreeMap, protected = .data..StringTreeMap, ,
+    scale = .float, compact = .int, expose trials = .string[]
+  do axis = 1 to 2
+    walk = 3 - axis
+    do i = 1 to boxes[0]
+      middle = boxes[i]
+      if \middle.eligible() then iterate
+      do anchor = 1 to 3
+        coordinate = middle.anchor(axis, anchor)
+        before = 0
+        after = 0
+        first_gap = 2.0e9
+        second_gap = 2.0e9
+        do j = 1 to boxes[0]
+          item = boxes[j]
+          if i = j | \item.eligible() | \item.sibling(middle) then iterate
+          if floatabs(item.anchor(axis, anchor) - coordinate) > 0.002 then iterate
+          if 2.0 * overlap(item, middle, axis) < floatmin(item.extent(axis), middle.extent(axis)) then iterate
+          from_first = middle.lo(walk) - item.hi(walk)
+          if from_first >= 0.0 & from_first < first_gap then do
+            before = j
+            first_gap = from_first
+          end
+          from_second = item.lo(walk) - middle.hi(walk)
+          if from_second >= 0.0 & from_second < second_gap then do
+            after = j
+            second_gap = from_second
+          end
+        end
+        if before = 0 | after = 0 then iterate
+        first = boxes[before]
+        last = boxes[after]
+        if \edge_band(first, middle, boxes, axis) | \edge_band(middle, last, boxes, axis) then iterate
+        offset = (second_gap - first_gap) / 2.0
+        if floatabs(offset) * 2.0 <= floatmax(2.0, 0.1 * (first_gap + second_gap)) | floatabs(offset) * scale < 1.0 then iterate
+        if move_status(middle, walk, offset, boxes, frame, ids, protected) \== "candidate" then iterate
+        trials[trials[0] + 1] = '{"kind":"equal-gap","nodes":[' || jsonquote(first.id()) || ',' || ,
+          jsonquote(middle.id()) || ',' || jsonquote(last.id()) || '],"gap_pt":' || ((first_gap + second_gap) / 2.0) || ,
+          ',"candidate_moves_pt":[' || move_json(middle.id(), walk, offset) || ']' || ,
+          advice(compact, "Compare equal edge gaps with the two outer boxes held fixed.")
+        leave
+      end
+    end
+  end
+
+inferred: procedure = .string
+  arg reason = .string, axis = .int, anchor = .int, coordinate = .float, id = .string, refs = .string, links = .string, ,
+    delta = .float, scale = .float, moves = .string, compact = .int, suggestion = .string
+  return '{"kind":"inferred-alignment","evidence":' || jsonquote(reason) || ',"axis":' || jsonquote(substr("xy", axis, 1)) || ,
+    ',"anchor":' || jsonquote(guide_name(axis, anchor)) || ',"coordinate_pt":' || coordinate || ',"nodes":[' || jsonquote(id) || ,
+    '],"reference_nodes":' || refs || ',"relationships":' || links || ',"deviations":[{"node":' || jsonquote(id) || ,
+    ',"deviation_pt":' || delta || ',"deviation_px":' || (delta * scale) || '}],"candidate_moves_pt":' || moves || advice(compact, suggestion)
+
+relationship_alignment: procedure
+  arg boxes = .visual_box[], links = .composition_link[], frame = .float[], ids = .data..StringTreeMap, ,
+    protected = .data..StringTreeMap, scale = .float, compact = .int, expose trials = .string[], expose findings = .string[]
+  do i = 1 to boxes[0]
+    hub = boxes[i]
+    if \hub.eligible() then iterate
+    do axis = 1 to 2
+      walk = 3 - axis
+      a_index = 0
+      b_index = 0
+      ambiguous = 0
+      do j = 1 to links[0]
+        link = links[j]
+        index = link.peer(i)
+        if index = 0 then iterate
+        if index = a_index | index = b_index then iterate
+        item = boxes[index]
+        if \item.eligible() | \item.sibling(hub) then iterate
+        step = item.anchor(walk, 1) - hub.anchor(walk, 1)
+        drift = floatabs(item.anchor(axis, 1) - hub.anchor(axis, 1))
+        if gap(item, hub, walk) <= 0.002 then iterate
+        if drift > floatmin(0.55 * floatmin(item.extent(axis), hub.extent(axis)), 0.35 * floatabs(step)) then iterate
+        if \clear_link(item, hub, boxes) then iterate
+        if step < 0.0 then do
+          if a_index \= 0 then ambiguous = 1
+          a_index = index
+        end
+        else do
+          if b_index \= 0 then ambiguous = 1
+          b_index = index
+        end
+      end
+      if ambiguous | a_index = 0 | b_index = 0 then iterate
+      coordinate = hub.anchor(axis, 1)
+      fixed = boxes[a_index]
+      moving = boxes[b_index]
+      if floatabs(moving.anchor(axis, 1) - coordinate) <= 0.002 then do
+        fixed = boxes[b_index]
+        moving = boxes[a_index]
+      end
+      if floatabs(fixed.anchor(axis, 1) - coordinate) > 0.002 | fixed.shape() \== moving.shape() then iterate
+      delta = moving.anchor(axis, 1) - coordinate
+      if \notable(delta, floatmin(moving.extent(axis), hub.extent(axis)), scale) then iterate
+      if move_status(moving, axis, -delta, boxes, frame, ids, protected) \== "candidate" then iterate
+      if \clear_link(hub, moving, boxes, axis, 0.0, -delta) then iterate
+      refs = '[' || jsonquote(hub.id()) || ',' || jsonquote(fixed.id()) || ']'
+      from_ids = link_ids(links, i, a_index, b_index)
+      if from_ids == "" then iterate
+      trial = inferred("connected-continuation", axis, 1, coordinate, moving.id(), refs, from_ids, delta, scale, ,
+        '[' || move_json(moving.id(), axis, -delta) || ']', compact, "Compare a common centre line through the linked boxes.")
+      trials[trials[0] + 1] = trial
+      findings[findings[0] + 1] = trial
+    end
+  end
+  call matching_branches boxes, links, frame, ids, protected, scale, compact, trials, findings
+
+link_ids: procedure = .string
+  arg links = .composition_link[], hub = .int, a = .int, b = .int
+  found = .string[]
+  role = ""
+  incoming = 0
+  do i = 1 to links[0]
+    link = links[i]
+    index = link.peer(hub)
+    if index \= a & index \= b then iterate
+    if role == "" then role = link.role()
+    if role \== link.role() then return ""
+    incoming = incoming | link.target() = hub
+    found[found[0] + 1] = jsonquote(link.id())
+  end
+  if \incoming then return ""
+  return jsonarray(found)
+
+matching_branches: procedure
+  arg boxes = .visual_box[], links = .composition_link[], frame = .float[], ids = .data..StringTreeMap, ,
+    protected = .data..StringTreeMap, scale = .float, compact = .int, expose trials = .string[], expose findings = .string[]
+  /* Branch inference is bounded by the relationship inventory. Geometry and
+   * explicit guide readings remain useful when a dense graph is out of scope. */
+  if links[0] > 96 then return
+  i = .int
+  j = .int
+  first = .composition_link
+  second = .composition_link
+  do axis = 1 to 2
+    branches = .int[]
+    mates = .int[]
+    counts = .int[]
+    do i = 1 to links[0]
+      link = links[i]
+      a = boxes[link.source()]
+      b = boxes[link.target()]
+      if \a.eligible() | \b.eligible() | \a.sibling(b) then iterate
+      if gap(a, b, axis) <= 0.002 then iterate
+      cross = 3 - axis
+      pitch = floatabs(a.anchor(axis, 1) - b.anchor(axis, 1))
+      if floatabs(a.anchor(cross, 1) - b.anchor(cross, 1)) > floatmin(0.12 * floatmin(a.extent(cross), b.extent(cross)), 0.10 * pitch) then iterate
+      if \clear_link(a, b, boxes) then iterate
+      branches[branches[0] + 1] = i
+    end
+    do i = 1 to branches[0]
+      counts[i] = 0
+      mates[i] = 0
+    end
+    terminals = .int[]
+    do i = 1 to branches[0]
+      first = links[branches[i]]
+      do j = i + 1 to branches[0]
+        second = links[branches[j]]
+        if first.role() \== second.role() then iterate
+        terminal = branch_match(first, second, links, boxes, axis, scale)
+        if terminal = 0 then iterate
+        counts[i] = counts[i] + 1
+        counts[j] = counts[j] + 1
+        mates[i] = j
+        mates[j] = i
+        terminals[i] = terminal
+        terminals[j] = terminal
+      end
+    end
+    do i = 1 to branches[0]
+      j = mates[i]
+      if j <= i then iterate
+      if counts[i] \= 1 | counts[j] \= 1 then iterate
+      first = links[branches[i]]
+      second = links[branches[j]]
+      call branch_trial first, second, terminals[i], axis, boxes, links, frame, ids, protected, scale, compact, trials, findings
+    end
+  end
+
+/* Branch endpoints are compared in source/target order. A unique pair with
+ * shared context may suggest either two peer levels or one terminal edge. */
+branch_match: procedure = .int
+  arg first = .composition_link, second = .composition_link, links = .composition_link[], boxes = .visual_box[], ,
+    axis = .int, scale = .float
+  a = boxes[first.source()]
+  b = boxes[first.target()]
+  c = boxes[second.source()]
+  d = boxes[second.target()]
+  if \a.sibling(c) | a.shape() \== c.shape() | b.shape() \== d.shape() then return 0
+  if a.id() == c.id() | a.id() == d.id() | b.id() == c.id() | b.id() == d.id() then return 0
+  cross = 3 - axis
+  if gap(a, c, cross) <= 0.002 | gap(a, d, cross) <= 0.002 | gap(b, c, cross) <= 0.002 | gap(b, d, cross) <= 0.002 then return 0
+  do dimension = 1 to 2
+    if floatmin(a.extent(dimension), c.extent(dimension)) < 0.70 * floatmax(a.extent(dimension), c.extent(dimension)) then return 0
+    if floatmin(b.extent(dimension), d.extent(dimension)) < 0.70 * floatmax(b.extent(dimension), d.extent(dimension)) then return 0
+  end
+  step1 = b.anchor(axis, 1) - a.anchor(axis, 1)
+  step2 = d.anchor(axis, 1) - c.anchor(axis, 1)
+  pitch = floatmin(floatabs(step1), floatabs(step2))
+  if step1 * step2 <= 0.0 | floatabs(step1 - step2) > 0.25 * pitch then return 0
+  first_only = terminal(first.source(), first.target(), links) & terminal(second.source(), second.target(), links)
+  last_only = terminal(first.target(), first.source(), links) & terminal(second.target(), second.source(), links)
+  context_a = first.source()
+  context_b = second.source()
+  if first_only then do
+    context_a = first.target()
+    context_b = second.target()
+  end
+  if \shared_context(context_a, context_b, first, second, links) then return 0
+  delta_a = a.anchor(axis, 1) - c.anchor(axis, 1)
+  delta_b = b.anchor(axis, 1) - d.anchor(axis, 1)
+  extent_a = floatmin(a.extent(axis), c.extent(axis))
+  extent_b = floatmin(b.extent(axis), d.extent(axis))
+  if floatabs(delta_a) <= floatmin(0.86 * extent_a, 0.60 * pitch) & ,
+     floatabs(delta_b) <= floatmin(0.86 * extent_b, 0.60 * pitch) then return 1
+  if first_only = last_only | floatabs(step1 - step2) > 0.12 * pitch then return 0
+  anchor = .int
+  if first_only then do
+    anchor = 2 + (step1 < 0.0)
+    delta_a = a.anchor(axis, anchor) - c.anchor(axis, anchor)
+  end
+  else do
+    anchor = 2 + (step1 > 0.0)
+    delta_b = b.anchor(axis, anchor) - d.anchor(axis, anchor)
+  end
+  if delta_a * delta_b <= 0.0 | floatabs(delta_a - delta_b) > floatmin(0.12 * pitch, 0.15 * floatmin(extent_a, extent_b)) then return 0
+  if floatabs(delta_a) > floatmin(1.20 * extent_a, 0.60 * pitch) | floatabs(delta_b) > floatmin(1.20 * extent_b, 0.60 * pitch) then return 0
+  if \notable(delta_a, extent_a, scale) | \notable(delta_b, extent_b, scale) then return 0
+  if first_only then return anchor
+  return anchor + 2
+
+terminal: procedure = .int
+  arg index = .int, other = .int, links = .composition_link[]
+  do i = 1 to links[0]
+    link = links[i]
+    peer = link.peer(index)
+    if peer \= 0 & peer \= other then return 0
+  end
+  return 1
+
+shared_context: procedure = .int
+  arg a = .int, b = .int, first = .composition_link, second = .composition_link, links = .composition_link[]
+  /* Compare the neighbourhood at the same end of each branch. Associations
+   * between the branch endpoints themselves cannot serve as independent context. */
+  do i = 1 to links[0]
+    link = links[i]
+    peer = link.peer(a)
+    if peer = 0 | peer = first.source() | peer = first.target() | peer = second.source() | peer = second.target() then iterate
+    do j = 1 to links[0]
+      other = links[j]
+      if other.peer(b) = peer then return 1
+    end
+  end
+  return 0
+
+branch_trial: procedure
+  arg first = .composition_link, second = .composition_link, terminal = .int, axis = .int, boxes = .visual_box[], ,
+    links = .composition_link[], frame = .float[], ids = .data..StringTreeMap, protected = .data..StringTreeMap, ,
+    scale = .float, compact = .int, expose trials = .string[], expose findings = .string[]
+  a = boxes[first.source()]
+  b = boxes[first.target()]
+  c = boxes[second.source()]
+  d = boxes[second.target()]
+  sa = branch_support(first, second, boxes, links, axis)
+  sb = branch_support(second, first, boxes, links, axis)
+  if sb > sa | (sa = sb & c.anchor(3 - axis, 1) < a.anchor(3 - axis, 1)) then do
+    a = boxes[second.source()]
+    b = boxes[second.target()]
+    c = boxes[first.source()]
+    d = boxes[first.target()]
+  end
+  anchor_c = 1
+  anchor_d = 1
+  evidence = "parallel-branches"
+  if terminal > 1 then do
+    evidence = "parallel-terminal-branches"
+    if terminal <= 3 then anchor_c = terminal
+    else anchor_d = terminal - 2
+  end
+  da = a.anchor(axis, anchor_c) - c.anchor(axis, anchor_c)
+  db = b.anchor(axis, anchor_d) - d.anchor(axis, anchor_d)
+  if \notable(da, floatmin(a.extent(axis), c.extent(axis)), scale) then da = 0.0
+  if \notable(db, floatmin(b.extent(axis), d.extent(axis)), scale) then db = 0.0
+  if da = 0.0 & db = 0.0 then return
+  moves = .string[]
+  call ordered_moves c, da, d, db, axis, boxes, frame, ids, protected, moves
+  if moves[0] = 0 then call ordered_moves d, db, c, da, axis, boxes, frame, ids, protected, moves
+  if moves[0] = 0 | \clear_link(c, d, boxes, axis, da, db) then return
+  links_json = '[' || jsonquote(first.id()) || ',' || jsonquote(second.id()) || ']'
+  trial = .string
+  if da \= 0.0 & (terminal = 1 | terminal <= 3) then do
+    trial = inferred(evidence, axis, anchor_c, a.anchor(axis, anchor_c), c.id(), '[' || jsonquote(a.id()) || ']', ,
+      links_json, -da, scale, jsonarray(moves), compact, "Compare the shown moves together, then trace both branches.")
+    trials[trials[0] + 1] = trial
+    findings[findings[0] + 1] = trial
+  end
+  if db \= 0.0 & (terminal = 1 | terminal >= 4) then do
+    trial = inferred(evidence, axis, anchor_d, b.anchor(axis, anchor_d), d.id(), '[' || jsonquote(b.id()) || ']', ,
+      links_json, -db, scale, jsonarray(moves), compact, "Compare the shown moves together, then trace both branches.")
+    trials[trials[0] + 1] = trial
+    findings[findings[0] + 1] = trial
+  end
+
+branch_support: procedure = .int
+  arg a = .composition_link, b = .composition_link, boxes = .visual_box[], links = .composition_link[], axis = .int
+  supports = 0
+  do i = 1 to links[0]
+    link = links[i]
+    do side = 1 to 2
+      index = a.source()
+      if side = 2 then index = a.target()
+      peer = link.peer(index)
+      if peer = 0 | peer = a.source() | peer = a.target() | peer = b.source() | peer = b.target() then iterate
+      one = boxes[index]
+      two = boxes[peer]
+      if \one.sibling(two) | \two.eligible() | gap(one, two, 3 - axis) <= 0.002 then iterate
+      if floatabs(one.anchor(axis, 1) - two.anchor(axis, 1)) <= 0.002 & clear_link(one, two, boxes) then supports = supports + 1
+    end
+  end
+  return supports
+
+ordered_moves: procedure
+  arg a = .visual_box, da = .float, b = .visual_box, db = .float, axis = .int, boxes = .visual_box[], ,
+    frame = .float[], ids = .data..StringTreeMap, protected = .data..StringTreeMap, expose moves = .string[]
+  if da \= 0.0 then
+    if move_status(a, axis, da, boxes, frame, ids, protected) \== "candidate" then return
+  if db \= 0.0 then
+    if move_status(b, axis, db, boxes, frame, ids, protected, a.id(), da) \== "candidate" then return
+  if da \= 0.0 then moves[moves[0] + 1] = move_json(a.id(), axis, da)
+  if db \= 0.0 then moves[moves[0] + 1] = move_json(b.id(), axis, db)
+
+routing_review: procedure = .string
+  arg data = .rxjson..jsondocument, root = .int, boxes = .visual_box[], ids = .data..StringTreeMap, ,
+    frame = .float[], protected = .data..StringTreeMap, scale = .float, semantic = .int, complete = .int, compact = .int, ,
+    expose findings = .string[]
+  trials = .string[]
+  gaps = .string[]
+  if semantic then return '{"status":"protected","trials":[],"corridors":[],"unmeasured":[]}'
+  if \complete then return '{"status":"unmeasured","trials":[],"corridors":[],"unmeasured":["owner geometry"]}'
+  edges = .int[]
+  spans = .int[]
+  call data.children(data.member(root, "edges"), edges)
+  call data.children(data.member(root, "spans"), spans)
+  if edges[0] + spans[0] > 256 then return '{"status":"unmeasured","trials":[],"unmeasured":["route review budget"]}'
+  geometry = .int[]
+  i = .int
+  trial = .string
+  do i = 1 to edges[0]
+    geometry[i] = edges[i]
+  end
+  do i = 1 to spans[0]
+    geometry[geometry[0] + 1] = spans[i]
+  end
+  corridors = corridor_review(data, edges, scale, compact, findings)
+  do i = 1 to geometry[0]
+    edge = geometry[i]
+    id = member(data, edge, "id")
+    source = index_of(ids, member(data, edge, "source"))
+    target = index_of(ids, member(data, edge, "target"))
+    if member(data, edge, "line") == "guide" | source = target then iterate
+    if source = 0 | target = 0 then iterate
+    a = boxes[source]
+    b = boxes[target]
+    if \a.eligible() | \b.eligible() | \a.sibling(b) then iterate
+    if data.member(edge, "routing_group") > 0 | data.member(edge, "reporting_group") > 0 then iterate
+    path = .float[]
+    if i <= edges[0] then do
+      points = data.member(edge, "points")
+      if points = 0 then do
+        gaps[gaps[0] + 1] = jsonquote(id)
+        iterate
+      end
+      path = read_points(data, points)
+      if path[0] = 0 then do
+        gaps[gaps[0] + 1] = jsonquote(id)
+        iterate
+      end
+      if path[0] < 6 then iterate
+      trial = graph_trial(data, geometry, edge, a, b, path, boxes, frame, ids, protected, scale, compact)
+    end
+    else do
+      if a.shape() \== "uml-component" | b.shape() \== "uml-interface" then iterate
+      if member(data, edge, "line") \== "dashed" | member(data, edge, "head") \== "open" then iterate
+      if word(member(data, edge, "label"), 1) \== "«use»" then iterate
+      path = read_points(data, data.member(edge, "points"))
+      if path[0] \= 4 then do
+        gaps[gaps[0] + 1] = jsonquote(id)
+        iterate
+      end
+      trial = arrival_trial(data, geometry, edge, a, b, path, boxes, scale, compact)
+    end
+    if trial == "" then iterate
+    trials[trials[0] + 1] = trial
+    findings[findings[0] + 1] = trial
+  end
+  status = "observed"
+  if gaps[0] > 0 then status = "incomplete"
+  return '{"status":' || jsonquote(status) || ',"trials":' || jsonarray(trials) || ',"corridors":' || corridors || ,
+    ',"unmeasured":' || jsonarray(gaps) || '}'
+
+read_points: procedure = .float[]
+  arg data = .rxjson..jsondocument, points = .int
+  values = .float[]
+  empty = .float[]
+  terms = .int[]
+  if data.node_type(points) \== "array" then return empty
+  call data.children(points, terms)
+  if terms[0] < 2 | terms[0] > 1024 then return empty
+  value = .float
+  do i = 1 to terms[0]
+    if data.node_type(terms[i]) \== "array" | data.element(terms[i], 3) > 0 then return empty
+    do coordinate = 1 to 2
+      if data.node_float(data.element(terms[i], coordinate), value) \= 0 then return empty
+      if floatabs(value) > 1.0e9 then return empty
+      values[values[0] + 1] = value
+    end
+  end
+  return values
+
+graph_trial: procedure = .string
+  arg data = .rxjson..jsondocument, peers = .int[], edge = .int, a = .visual_box, b = .visual_box, path = .float[], ,
+    boxes = .visual_box[], frame = .float[], ids = .data..StringTreeMap, protected = .data..StringTreeMap, scale = .float, compact = .int
+  if member(data, edge, "head") == "none" & data.member(edge, "change") > 0 then return ""
+  last = path[0] - 1
+  start_side = at_box_side(a, path[1], path[2])
+  finish_side = at_box_side(b, path[last], path[last + 1])
+  if start_side = 0 | start_side + finish_side \= 0 then return ""
+  if \closed_path_endpoints(data, edge, path) then return ""
+  axis = intabs(start_side)
+  cross = 3 - axis
+  old_cross = path[cross]
+  new_cross = path[last - 1 + cross]
+  run = floatabs(path[last - 1 + axis] - path[axis])
+  offset = new_cross - old_cross
+  id = member(data, edge, "id")
+  detail = ',"relationship":' || jsonquote(id) || ',"nodes":[' || jsonquote(a.id()) || ',' || jsonquote(b.id()) || ']'
+  if floatabs(offset) <= 0.002 then do
+    length = 0.0
+    do i = 3 to last by 2
+      dx = path[i] - path[i - 2]
+      dy = path[i + 1] - path[i - 1]
+      length = length + (dx * dx + dy * dy) ** 0.5
+    end
+    if (length - run) * scale < 4.0 then return ""
+    if \clear_route(data, peers, edge, a, b, boxes, path[1], path[2], path[last], path[last + 1]) then return ""
+    return '{"kind":"connector-detour"' || detail || ',"length_saving_px":' || ((length - run) * scale) || ,
+      ',"trial_path_pt":[[' || path[1] || ',' || path[2] || '],[' || path[last] || ',' || path[last + 1] || ']]' || ,
+      advice(compact, "Compare the direct route with both named port attachments held fixed.")
+  end
+  if path[0] \= 8 then return ""
+  if floatabs(path[cross] - path[cross + 2]) > 0.002 | floatabs(path[cross + 4] - path[cross + 6]) > 0.002 | ,
+     floatabs(path[axis + 2] - path[axis + 4]) > 0.002 then return ""
+  if (path[axis + 2] - path[axis]) * (path[axis + 6] - path[axis + 4]) <= 0.0 then return ""
+  if floatabs(offset) * scale < 2.0 | 4.0 * floatabs(offset) > floatmin(run, floatmin(a.extent(cross), b.extent(cross))) then return ""
+  if floatabs(old_cross - a.anchor(cross, 1)) > 0.002 | floatabs(new_cross - b.anchor(cross, 1)) > 0.002 then return ""
+  moves = .string[]
+  if move_status(a, cross, offset, boxes, frame, ids, protected) == "candidate" then do
+    sx = path[1] + (cross = 1) * offset
+    sy = path[2] + (cross = 2) * offset
+    if clear_route(data, peers, edge, a, b, boxes, sx, sy, path[7], path[8]) then moves[moves[0] + 1] = move_json(a.id(), cross, offset)
+  end
+  if move_status(b, cross, -offset, boxes, frame, ids, protected) == "candidate" then do
+    tx = path[7] - (cross = 1) * offset
+    ty = path[8] - (cross = 2) * offset
+    if clear_route(data, peers, edge, a, b, boxes, path[1], path[2], tx, ty) then moves[moves[0] + 1] = move_json(b.id(), cross, -offset)
+  end
+  if moves[0] = 0 then return ""
+  return '{"kind":"connector-dogleg"' || detail || ',"axis":' || jsonquote(substr("xy", cross, 1)) || ,
+    ',"offset_pt":' || offset || ',"offset_px":' || (offset * scale) || ',"alternative_moves_pt":' || jsonarray(moves) || ,
+    advice(compact, "Try one centre alignment with the same routing style, then inspect both attachments and captions.")
+
+at_box_side: procedure = .int
+  arg item = .visual_box, x = .float, y = .float
+  on_x = x > item.lo(1) + 0.002 & x < item.hi(1) - 0.002
+  on_y = y > item.lo(2) + 0.002 & y < item.hi(2) - 0.002
+  if on_y & floatabs(x - item.lo(1)) <= 0.002 then return -1
+  if on_y & floatabs(x - item.hi(1)) <= 0.002 then return 1
+  if on_x & floatabs(y - item.lo(2)) <= 0.002 then return -2
+  if on_x & floatabs(y - item.hi(2)) <= 0.002 then return 2
+  return 0
+
+/* The retained rendered path must independently corroborate the original
+ * endpoint coordinates. Rounded ink still uses the original routing points. */
+closed_path_endpoints: procedure = .int
+  arg data = .rxjson..jsondocument, edge = .int, points = .float[]
+  commands = .int[]
+  call data.children(data.member(edge, "path"), commands)
+  if commands[0] < 2 then return 0
+  first = commands[1]
+  last = commands[commands[0]]
+  command = data.node_get(data.element(last, 1))
+  coordinate = 2
+  if command == "C" then coordinate = 6
+  else if command \== "L" then return 0
+  x = .float
+  y = .float
+  if data.node_get(data.element(first, 1)) \== "M" then return 0
+  if data.node_float(data.element(first, 2), x) \= 0 | data.node_float(data.element(first, 3), y) \= 0 then return 0
+  if floatabs(x - points[1]) > 0.002 | floatabs(y - points[2]) > 0.002 then return 0
+  if data.node_float(data.element(last, coordinate), x) \= 0 | data.node_float(data.element(last, coordinate + 1), y) \= 0 then return 0
+  return floatabs(x - points[points[0] - 1]) <= 0.002 & floatabs(y - points[points[0]]) <= 0.002
+
+arrival_trial: procedure = .string
+  arg data = .rxjson..jsondocument, peers = .int[], edge = .int, a = .visual_box, b = .visual_box, path = .float[], ,
+    boxes = .visual_box[], scale = .float, compact = .int
+  source_side = at_box_side(a, path[1], path[2])
+  target_side = at_box_side(b, path[3], path[4])
+  if source_side = 0 | target_side = 0 then return ""
+  normal = intabs(target_side)
+  tangent = 3 - normal
+  if floatabs(path[2 + tangent] - b.anchor(tangent, 1)) > 0.002 then return ""
+  do i = 1 to peers[0]
+    peer = peers[i]
+    if peer = edge | member(data, peer, "target") \== b.id() then iterate
+    other = read_points(data, data.member(peer, "points"))
+    if other[0] = 0 then return ""
+    if at_box_side(b, other[other[0] - 1], other[other[0]]) = target_side then return ""
+  end
+  size = b.extent(tangent)
+  fraction = (path[tangent] - b.lo(tangent)) / size
+  percent = floattrunc(floatmax(0.2, floatmin(0.8, fraction)) * 100.0 + 0.5) as .int
+  tc = b.lo(tangent) + (percent as .float) * size / 100.0
+  step = tc - path[2 + tangent]
+  fitted = floatabs(step) * scale
+  if fitted < 4.0 then return ""
+  tx = path[3] + (tangent = 1) * step
+  ty = path[4] + (tangent = 2) * step
+  dx = tx - path[1]
+  dy = ty - path[2]
+  if source_side = 1 & dx <= 0.0 | source_side = -1 & dx >= 0.0 | source_side = 2 & dy <= 0.0 | source_side = -2 & dy >= 0.0 then return ""
+  if target_side = 1 & dx >= 0.0 | target_side = -1 & dx <= 0.0 | target_side = 2 & dy >= 0.0 | target_side = -2 & dy <= 0.0 then return ""
+  old_x = path[3] - path[1]
+  old_y = path[4] - path[2]
+  savings = ((old_x * old_x + old_y * old_y) ** 0.5 - (dx * dx + dy * dy) ** 0.5) * scale
+  if savings < 1.0 then return ""
+  if \clear_route(data, peers, edge, a, b, boxes, path[1], path[2], tx, ty) then return ""
+  side = word("north west east south", target_side + 2 + (target_side < 0))
+  return '{"kind":"interface-arrival","relationship":' || jsonquote(member(data, edge, "id")) || ,
+    ',"source":' || jsonquote(a.id()) || ',"target":' || jsonquote(b.id()) || ,
+    ',"candidate_side":' || jsonquote(side || '@' || percent) || ',"candidate_point_pt":[' || tx || ',' || ty || ,
+    '],"displacement_px":' || fitted || ',"savings_px":' || savings || ,
+    advice(compact, "Compare the same-side attachment with the source fixed. Inspect the redrawn caption and arrowhead.")
+
+clear_route: procedure = .int
+  arg data = .rxjson..jsondocument, peers = .int[], edge = .int, a = .visual_box, b = .visual_box, boxes = .visual_box[], ,
+    ax = .float, ay = .float, bx = .float, b_y = .float
+  i = .int
+  do i = 1 to boxes[0]
+    item = boxes[i]
+    if a.id() == item.id() | b.id() == item.id() | \a.sibling(item) then iterate
+    if hits_box(ax, ay, bx, b_y, item, 0.75) then return 0
+  end
+  do i = 1 to peers[0]
+    peer = peers[i]
+    if peer = edge | member(data, peer, "line") == "guide" then iterate
+    if \clear_peer(data, peer, ax, ay, bx, b_y) then return 0
+  end
+  return 1
+
+clear_peer: procedure = .int
+  arg data = .rxjson..jsondocument, peer = .int, ax = .float, ay = .float, bx = .float, b_y = .float
+  j = .int
+  slot = data.member(peer, "path")
+  if slot = 0 then do
+    points = read_points(data, data.member(peer, "points"))
+    if points[0] = 0 then return 0
+    do j = 3 to points[0] - 1 by 2
+      if segment_contact(ax, ay, bx, b_y, points[j - 2], points[j - 1], points[j], points[j + 1]) then return 0
+    end
+    return 1
+  end
+  commands = .int[]
+  call data.children(slot, commands)
+  if commands[0] < 2 | commands[0] > 1024 then return 0
+  cx = .float
+  cy = .float
+  dx = .float
+  dy = .float
+  if data.node_get(data.element(commands[1], 1)) \== "M" | ,
+    data.node_float(data.element(commands[1], 2), cx) \= 0 | data.node_float(data.element(commands[1], 3), cy) \= 0 then return 0
+  do j = 2 to commands[0]
+    cmd = commands[j]
+    kind = data.node_get(data.element(cmd, 1))
+    select
+      when kind == "L" then do
+        if data.node_float(data.element(cmd, 2), dx) \= 0 | data.node_float(data.element(cmd, 3), dy) \= 0 then return 0
+        if segment_contact(ax, ay, bx, b_y, cx, cy, dx, dy) then return 0
+      end
+      when kind == "C" then do
+        /* Disjoint control bounds prove clearance. Overlap is uncertain. */
+        low_x = cx
+        high_x = cx
+        low_y = cy
+        high_y = cy
+        do coordinate = 2 to 6 by 2
+          if data.node_float(data.element(cmd, coordinate), dx) \= 0 | data.node_float(data.element(cmd, coordinate + 1), dy) \= 0 then return 0
+          low_x = floatmin(low_x, dx)
+          high_x = floatmax(high_x, dx)
+          low_y = floatmin(low_y, dy)
+          high_y = floatmax(high_y, dy)
+        end
+        if floatmin(ax, bx) <= high_x & floatmax(ax, bx) >= low_x & floatmin(ay, b_y) <= high_y & floatmax(ay, b_y) >= low_y then return 0
+      end
+      otherwise return 0
+    end
+    cx = dx
+    cy = dy
+  end
+  return 1
+
+segment_contact: procedure = .int
+  arg ax = .float, ay = .float, bx = .float, b_y = .float, cx = .float, cy = .float, dx = .float, dy = .float
+  if floatmax(ax, bx) < floatmin(cx, dx) | floatmax(cx, dx) < floatmin(ax, bx) | ,
+    floatmax(ay, b_y) < floatmin(cy, dy) | floatmax(cy, dy) < floatmin(ay, b_y) then return 0
+  left_edge = (bx - ax) * (cy - ay) - (b_y - ay) * (cx - ax)
+  right_edge = (bx - ax) * (dy - ay) - (b_y - ay) * (dx - ax)
+  if left_edge * right_edge > 0.0 then return 0
+  left_edge = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx)
+  right_edge = (dx - cx) * (b_y - cy) - (dy - cy) * (bx - cx)
+  return left_edge * right_edge <= 0.0
+
+/* Compare neighbouring tracks with a common straight ink span. A middle
+ * track is measured against its closest visible neighbour on each side.
+ * Declared bus/stem ownership is assessed separately by the ownership module. */
+corridor_review: procedure = .string
+  arg data = .rxjson..jsondocument, edges = .int[], scale = .float, compact = .int, expose findings = .string[]
+  corridors = .string[]
+  do axis = 1 to 2
+    ids = .string[]
+    runs = .float[]
+    do i = 1 to edges[0]
+      edge = edges[i]
+      if data.member(edge, "routing_group") > 0 | data.member(edge, "reporting_group") > 0 then iterate
+      path = .int[]
+      call data.children(data.member(edge, "path"), path)
+      if path[0] < 2 | path[0] > 256 then iterate
+      before_x = .float
+      before_y = .float
+      next_x = .float
+      next_y = .float
+      stroke = 1.5
+      field = data.member(edge, "stroke_width")
+      if field > 0 then
+        if data.node_float(field, stroke) \= 0 | stroke <= 0.0 then iterate
+      previous = path[1]
+      if data.node_get(data.element(previous, 1)) \== "M" then iterate
+      if data.node_float(data.element(previous, 2), before_x) \= 0 | data.node_float(data.element(previous, 3), before_y) \= 0 then iterate
+      do j = 2 to path[0]
+        node = path[j]
+        kind = data.node_get(data.element(node, 1))
+        coordinate = 2
+        if kind == "C" then coordinate = 6
+        else if kind \== "L" then leave
+        if data.node_float(data.element(node, coordinate), next_x) \= 0 | data.node_float(data.element(node, coordinate + 1), next_y) \= 0 then leave
+        if kind == "L" then do
+          across = before_y
+          separation = floatabs(before_y - next_y)
+          low = floatmin(before_x, next_x)
+          high = floatmax(before_x, next_x)
+          if axis = 2 then do
+            across = before_x
+            separation = floatabs(before_x - next_x)
+            low = floatmin(before_y, next_y)
+            high = floatmax(before_y, next_y)
+          end
+          if separation <= 0.002 & (high - low) * scale >= 18.0 then do
+            if ids[0] >= 384 then return jsonarray(corridors)
+            base = runs[0]
+            runs[base + 1] = across
+            runs[base + 2] = low
+            runs[base + 3] = high
+            runs[base + 4] = stroke
+            ids[ids[0] + 1] = jsonquote(member(data, edge, "id"))
+          end
+        end
+        before_x = next_x
+        before_y = next_y
+      end
+    end
+    call compare_corridors ids, runs, axis, scale, compact, corridors, findings
+  end
+  return jsonarray(corridors)
+
+compare_corridors: procedure
+  arg ids = .string[], runs = .float[], axis = .int, scale = .float, compact = .int, ,
+    expose corridors = .string[], expose findings = .string[]
+  do i = 1 to ids[0]
+    j = neighbour_track(ids, runs, i, scale, -1)
+    k = neighbour_track(ids, runs, i, scale, 1)
+    if j = 0 | k = 0 then iterate
+    if ids[j] == ids[k] then iterate
+    a = 4 * (j - 1)
+    b = 4 * (i - 1)
+    c = 4 * (k - 1)
+    start = floatmax(runs[b + 2], floatmax(runs[a + 2], runs[c + 2]))
+    finish = floatmin(runs[b + 3], floatmin(runs[a + 3], runs[c + 3]))
+    span = (finish - start) * scale
+    if span < 18.0 then iterate
+    gap_a = (runs[b + 1] - runs[a + 1] - (runs[a + 4] + runs[b + 4]) / 2.0) * scale
+    gap_b = (runs[c + 1] - runs[b + 1] - (runs[b + 4] + runs[c + 4]) / 2.0) * scale
+    detail = ',"relationships":[' || ids[j] || ',' || ids[i] || ',' || ids[k] || '],"direction":' || jsonquote(word("horizontal vertical", axis)) || ,
+      ',"parallel_px":' || span || ',"ink_gaps_px":[' || gap_a || ',' || gap_b || '],"span_pt":[' || start || ',' || finish || ']'
+    corridors[corridors[0] + 1] = '{' || substr(detail, 2) || '}'
+    if floatmin(gap_a, gap_b) < 6.0 | floatabs(gap_a - gap_b) > 1.5 then
+      findings[findings[0] + 1] = '{"kind":"connector-corridor-spacing"' || detail || ,
+        advice(compact, "Trace the three neighbouring links across this span and compare the gaps between their strokes.")
+  end
+
+neighbour_track: procedure = .int
+  arg ids = .string[], runs = .float[], index = .int, scale = .float, direction = .int
+  base = (index - 1) * 4
+  closest = 0
+  limit = 10.0 / scale
+  do i = 1 to ids[0]
+    if ids[i] == ids[index] then iterate
+    peer = (i - 1) * 4
+    distance = (runs[peer + 1] - runs[base + 1]) * direction
+    if distance <= 0.002 then iterate
+    ink = distance - (runs[peer + 4] + runs[base + 4]) / 2.0
+    if ink > limit then iterate
+    low = floatmax(runs[peer + 2], runs[base + 2])
+    high = floatmin(runs[peer + 3], runs[base + 3])
+    if (high - low) * scale < 18.0 then iterate
+    limit = ink
+    closest = i
+  end
+  return closest

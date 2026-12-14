@@ -6,6 +6,15 @@ contract, guide and maintained tests for a change.
 
 ## Priorities and acceptance
 
+**Use cREXX first.** This applies to applications, project tools, automation,
+examples, tests, analysis and generators. Avoid Python. Implement new behaviour
+in cREXX and use the project's existing build or platform tools for thin
+integration. Keep native work at its owning boundary. If a dependency makes
+cREXX impractical, explain the gap and the alternative before introducing a
+Python dependency. Keep existing reference checks until their replacements
+cover the same behaviour. Exercise the same application in development and
+distribution, with shared tests for each supported execution path.
+
 Protect observable behaviour and published contracts first. Within those
 constraints, choose the simplest design the owning component can maintain.
 Before closing the work, review the implementation, its documentation and
@@ -131,9 +140,12 @@ receipts or hash bundles in Git or elsewhere. Preserve maintained fixtures,
 oracles, referenced examples, licensed data and build inputs. Check references
 before deleting assets. Capture verbose builds, `rxc -d*` and traces in
 `mktemp` files, inspect diagnostics and delete scratch after diagnosis.
-For shell cleanup, use `Path(path).unlink(missing_ok=True)` for exact task-created
-files and `shutil.rmtree` only on a verified task-created directory. Avoid
-`rm -f`, `rm -rf`, globs and suppression of other errors.
+For shell cleanup, use `unlink` on exact task-created files. Use
+`cmake -E remove_directory` only on an exact, verified task-created directory.
+Check ownership and reject symlinks before recursive cleanup. Existing Python
+tools may use `Path(path).unlink(missing_ok=True)` and `shutil.rmtree` under
+the same constraints. Avoid `rm -f`, `rm -rf`, globs and suppression of
+other errors.
 
 Preserve RexxDoc `/** ... */` blocks, parameters, returns, authors, examples
 and notes for surviving APIs. Update changed signatures and behaviour in the

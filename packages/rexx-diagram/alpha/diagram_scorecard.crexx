@@ -1,0 +1,1098 @@
+/** Evaluate version 1 diagram scorecard rules with native point geometry. */
+options levelb
+namespace diagram_scorecard expose run
+import data
+import diagram_style
+import diagram_ownership
+import rxfnsb
+import rxjson
+
+/** A failed measurement appears in the report. Invalid inputs return nonzero. */
+run: procedure = .int
+  arg profile_path = .string, geometry_path = .string
+  profile = read_json(profile_path)
+  geometry = read_json(geometry_path)
+  if profile.valid() = 0 then return fail("expected scorecard profile JSON")
+  if geometry.valid() = 0 then return fail("expected native diagram geometry JSON")
+  root = profile.root()
+  model = geometry.root()
+  version = .int
+  if profile.node_count(root) \= 4 | profile.node_int(profile.member(root, "version"), version) \= 0 | version \= 1 then ,
+    return fail("expected a version 1 profile with version, id, roles and rules")
+  if geometry.node_int(geometry.member(model, "version"), version) \= 0 | version \= 1 | ,
+    member(geometry, model, "units") \== "pt" | member(geometry, model, "orientation") \== "x-right-y-down" then ,
+    return fail("expected version 1 native diagram geometry in points")
+  id = .string
+  if profile.node_string(profile.member(root, "id"), id) \= 0 | strip(id) == "" then return fail("profile needs an ID")
+  roles = profile.member(root, "roles")
+  rules_node = profile.member(root, "rules")
+  if profile.node_type(roles) \== "object" | profile.node_type(rules_node) \== "array" then return fail("expected roles and rules")
+  rules = .int[]
+  if profile.children(rules_node, rules) <= 0 | rules[0] > 1024 then return fail("expected 1 to 1024 scorecard rules")
+  invalid = validate_roles(profile, roles)
+  if invalid \== "" then return fail(invalid)
+
+  scene = .score_scene(geometry, geometry_path)
+  if \scene.valid() then return fail("native geometry has invalid bounds, records or duplicate IDs")
+  groups = .string[]
+  used = .data..StringTreeMap()
+  ownership_reports = .data..StringTreeMap()
+  results = .string[]
+  tally = .int[]
+  do i = 1 to 12
+    tally[i] = 0
+  end
+  i = .int
+  rule_id = .string
+  rule_group = .string
+  metric = .string
+  op = .string
+  threshold = .float
+  result = .reading
+  do i = 1 to rules[0]
+    rule = rules[i]
+    if profile.node_type(rule) \== "object" | profile.node_count(rule) \= 6 then return fail("expected six version 1 rule fields")
+    rule_slot = profile.member(rule, "id")
+    rule_id = profile.node_get(rule_slot)
+    if profile.node_type(rule_slot) \== "string" | strip(rule_id) == "" then return fail("rule needs an ID")
+    if used.get(rule_id) \== "" then return fail("duplicate rule ID " || rule_id)
+    call used.put(rule_id, "yes")
+    if profile.node_string(profile.member(rule, "group"), rule_group) \= 0 then return fail("rule " || rule_id || " needs a group")
+    group = wordpos(rule_group, "required composition traceability palette")
+    if group = 0 | words(rule_group) \= 1 then return fail("unknown group for " || rule_id)
+    if profile.node_string(profile.member(rule, "metric"), metric) \= 0 then return fail("rule " || rule_id || " needs a metric")
+    kind = metric_kind(metric)
+    if kind = 0 then return fail("unknown metric " || metric)
+    if profile.node_string(profile.member(rule, "op"), op) \= 0 | (op \== "eq" & op \== "ge" & op \== "le") then ,
+      return fail("expected eq, ge or le in " || rule_id)
+    if profile.node_float(profile.member(rule, "threshold"), threshold) \= 0 then return fail("invalid threshold in " || rule_id)
+    arguments = .int[]
+    arg_node = profile.member(rule, "args")
+    if profile.node_type(arg_node) \== "array" then return fail("expected args array in " || rule_id)
+    argc = profile.children(arg_node, arguments)
+    strings = .string[]
+    numbers = .float[]
+    if \read_arguments(profile, roles, kind, arguments, argc, strings, numbers) then return fail("invalid arguments in " || rule_id)
+    if kind <= 10 then result = measure(scene, profile, roles, kind, strings, numbers)
+    else result = ownership_rule(geometry, geometry_path, kind, strings[1], numbers, ownership_reports)
+    status = "unmeasured"
+    code = 3
+    value = "null"
+    if result.state() >= 0 then do
+      measured = result.value()
+      value = measured as .string
+      passed = result.state() = 0 & ((op == "le" & measured <= threshold) | (op == "ge" & measured >= threshold) | ,
+        (op == "eq" & measured = threshold))
+      code = 2
+      status = "fail"
+      if passed then do
+        code = 1
+        status = "pass"
+      end
+    end
+    slot = (group - 1) * 3 + code
+    tally[slot] = tally[slot] + 1
+    rule_json = profile.node_get(rule)
+    details = left(rule_json, length(rule_json)-1) || ',"status":' || jsonquote(status) || ',"value":' || value || ,
+      ',"unit":' || jsonquote(result.unit()) || ',"evidence":' || result.evidence()
+    if result.reason() \== "" then details = details || ',"reason":' || jsonquote(result.reason())
+    results[i] = details || '}'
+  end
+  do i = 1 to 4
+    base = (i - 1) * 3
+    groups[i] = jsonquote(word("required composition traceability palette", i)) || ':{"passed":' || tally[base + 1] || ,
+      ',"failed":' || tally[base + 2] || ',"unmeasured":' || tally[base + 3] || ,
+      ',"total":' || (tally[base + 1] + tally[base + 2] + tally[base + 3]) || '}'
+  end
+  say '{"profile":' || jsonquote(id) || ',"complexity":' || scene.complexity() || ,
+    ',"groups":{' || groups[1] || ',' || groups[2] || ',' || groups[3] || ',' || groups[4] || '},"rules":' || jsonarray(results) || '}'
+  return 0
+
+read_json: procedure = .rxjson..jsondocument
+  arg path = .string
+  parsed = .rxjson..jsondocument
+  do
+    parsed = .rxjson..jsondocument(readbinary(path) as .string)
+  on signal notready
+    parsed = .rxjson..jsondocument("")
+  end
+  return parsed
+
+metric_kind: procedure = .int
+  arg metric = .string
+  select metric
+    when "pin_error" then return 1
+    when "parent_matches" then return 2
+    when "centre_x_difference" then return 3
+    when "vertical_gap_error" then return 4
+    when "route_ink_gap" then return 5
+    when "frame_ink_gap" then return 6
+    when "arrival_distance" then return 7
+    when "min_label_contrast" then return 8
+    when "role_paint_variants" then return 9
+    when "role_fill_difference" then return 10
+    when "symbol_structure" then return 11
+    when "assignment_dot_extent" then return 12
+    when "reporting_branch_shape" then return 13
+    when "reporting_bar_split" then return 14
+    when "reporting_central_jog" then return 15
+    when "shared_trunk_structure" then return 16
+    otherwise return 0
+  end
+  return 0
+
+validate_roles: procedure = .string
+  arg profile = .rxjson..jsondocument, roles = .int
+  role_nodes = .int[]
+  entries = .int[]
+  assigned = .data..StringTreeMap()
+  names = .data..StringTreeMap()
+  id = .string
+  call profile.children(roles, role_nodes)
+  do i = 1 to role_nodes[0]
+    entry = role_nodes[i]
+    role = profile.node_name(entry)
+    if strip(role) == "" | role == "*" | names.get(role) \== "" then return "invalid or duplicate role " || role
+    call names.put(role, "yes")
+    count = profile.children(entry, entries)
+    if profile.node_type(entry) \== "array" | count <= 0 then return "role needs node IDs: " || role
+    do j = 1 to count
+      id = profile.node_get(entries[j])
+      if profile.node_type(entries[j]) \== "string" | strip(id) == "" then return "invalid node ID in role " || role
+      if assigned.get(id) \== "" then return "node repeated in scorecard roles: " || id
+      call assigned.put(id, role)
+    end
+  end
+  return ""
+
+read_arguments: procedure = .int
+  arg profile = .rxjson..jsondocument, roles = .int, kind = .int, arguments = .int[], argc = .int, ,
+    expose strings = .string[], expose numbers = .float[]
+  signature = word("snn ss ss ssn sssn sssn sss r r rr s sn s sn sn s", kind)
+  if argc \= length(signature) then return 0
+  text = .string
+  number = .float
+  do i = 1 to argc
+    slot = arguments[i]
+    expected = substr(signature, i, 1)
+    if expected == "n" then do
+      if profile.node_float(slot, number) \= 0 then return 0
+      if (kind = 5 | kind = 6) & number < 0.0 then return 0
+      if kind >= 11 & (number < 1.0 | number > 10000.0) then return 0
+      numbers[i] = number
+    end
+    else do
+      if profile.node_string(slot, text) \= 0 | strip(text) == "" then return 0
+      if expected == "r" & profile.member(roles, text) = 0 & \(kind = 8 & text == "*") then return 0
+      strings[i] = text
+    end
+  end
+  if kind = 5 | kind = 7 then return strings[2] \== strings[3]
+  return 1
+
+measure: procedure = .reading
+  arg scene = .score_scene, profile = .rxjson..jsondocument, roles = .int, kind = .int, strings = .string[], numbers = .float[]
+  first = strings[1]
+  second = .string
+  if strings[0] >= 2 then second = strings[2]
+  if kind <= 4 then return layout_rule(scene, kind, first, second, numbers)
+  if kind <= 7 then return connector_rule(scene, kind, strings, numbers)
+  return palette_rule(scene, profile, roles, kind, first, second)
+
+/* Ownership supplies verified observations. The profile supplies thresholds,
+ * while the optional delivery width converts point measurements into CSS px. */
+ownership_rule: procedure = .reading
+  arg data = .rxjson..jsondocument, path = .string, kind = .int, id = .string, numbers = .float[], cache = .data..StringTreeMap
+  width = 0.0
+  scale = 1.0
+  unit = "count"
+  if kind = 12 | kind = 14 | kind = 15 then do
+    width = numbers[2]
+    unit = "css-px"
+    world = .float
+    call data.node_float(data.element(data.member(data.root(), "bounds"), 3), world)
+    scale = width / world
+  end
+  key = width as .string
+  text = cache.get(key)
+  if text == "" then do
+    findings = .string[]
+    text = diagram_ownership..review(data, data.root(), scale, 1, findings, diagram_ownership..projection_text(path))
+    call cache.put(key, text)
+  end
+  report = .rxjson..jsondocument(text)
+  checks = .int[]
+  call report.children(report.member(report.root(), "checks"), checks)
+  metric = word("symbol-structure assignment-dot-extent reporting-branch-shape reporting-bar-split reporting-central-jog shared-trunk-structure", kind - 10)
+  value = .float
+  do i = 1 to checks[0]
+    check = checks[i]
+    if member(report, check, "metric") \== metric | member(report, check, "id") \== id then iterate
+    evidence = report.node_get(report.member(check, "evidence"))
+    if member(report, check, "status") == "unmeasured" | report.node_float(report.member(check, "value"), value) \= 0 then do
+      reason = member(report, check, "reason")
+      if reason == "" then reason = "Incomplete ownership evidence"
+      return .reading(-1, 0.0, unit, evidence, reason)
+    end
+    return .reading(0, value, unit, evidence, "")
+  end
+  return .reading(-1, 0.0, unit, "{}", "No ownership evidence for " || id)
+
+layout_rule: procedure = .reading
+  arg scene = .score_scene, kind = .int, first = .string, second = .string, numbers = .float[]
+  data = scene.geometry()
+  a = scene.owner(first)
+  unit = "pt"
+  evidence = .string
+  if kind = 2 then unit = "boolean"
+  if a = 0 then return .reading(-1, 0.0, unit, '{}', "unknown owner " || first)
+  if kind = 1 then do
+    if scene.node(first) = 0 then return .reading(-1, 0.0, unit, '{}', "pin owner is not a node")
+    box = owner_box(data, a)
+    if box[0] = 0 then return .reading(-1, 0.0, unit, '{}', "missing node bounds")
+    pinned = data.member(a, "pinned")
+    if data.node_type(pinned) \== "boolean" then return .reading(-1, 0.0, unit, '{}', "missing explicit pin state")
+    hard = data.node_get(pinned) == "true"
+    axes = 3 * hard
+    slot = data.member(a, "pin_axes")
+    if slot > 0 then
+      if data.node_int(slot, axes) \= 0 | axes < 0 | axes > 3 then return .reading(-1, 0.0, unit, '{}', "invalid pin axes")
+    pin = data.member(a, "pin")
+    x = .float
+    y = .float
+    if hard | pin > 0 then do
+      if data.node_float(data.element(pin, 1), x) \= 0 | data.node_float(data.element(pin, 2), y) \= 0 | ,
+        data.element(pin, 3) > 0 then return .reading(-1, 0.0, unit, '{}', "missing pin anchor")
+    end
+    meets = hard & axes = 3 & x = numbers[2] & y = numbers[3]
+    distance = floatmax(floatabs(box[1] - numbers[2]), floatabs(box[2] - numbers[3]))
+    evidence = '{"node_id":' || jsonquote(first) || ',"position":[' || box[1] || ',' || box[2] || '],"pin":' || ,
+      nullable(data.node_get(pin)) || ',"expected_pin":[' || numbers[2] || ',' || numbers[3] || '],"pinned":' || data.node_get(pinned) || ,
+      ',"pin_axes":' || axes || '}'
+    if meets then return .reading(0, distance, unit, evidence, "")
+    return .reading(1, distance, unit, evidence, "Node lacks the specified two-axis pin")
+  end
+  b = scene.owner(second)
+  if b = 0 then return .reading(-1, 0.0, unit, '{}', "unknown owner " || second)
+  if kind = 2 then do
+    if scene.frame(second) = 0 then return .reading(-1, 0.0, unit, '{}', "expected parent is not a frame")
+    parent = member(data, a, "parent")
+    evidence = '{"child_id":' || jsonquote(first) || ',"expected_parent_id":' || jsonquote(second) || ,
+      ',"parent_id":' || quoted_or_null(parent) || '}'
+    return .reading(0, (parent == second) as .float, unit, evidence, "")
+  end
+  left_box = owner_box(data, a)
+  right_box = owner_box(data, b)
+  if left_box[0] = 0 | right_box[0] = 0 then return .reading(-1, 0.0, unit, '{}', "missing owner bounds")
+  boxes = ',"bounds":[' || bounds_json(left_box) || ',' || bounds_json(right_box) || ']'
+  if kind = 3 then do
+    centre1 = left_box[1] + left_box[3] / 2.0
+    centre2 = right_box[1] + right_box[3] / 2.0
+    evidence = '{"owner_ids":[' || jsonquote(first) || ',' || jsonquote(second) || ']' || boxes || ,
+      ',"centre_x":[' || centre1 || ',' || centre2 || ']}'
+    return .reading(0, floatabs(centre1 - centre2), unit, evidence, "")
+  end
+  gap = right_box[2] - left_box[2] - left_box[4]
+  evidence = '{"upper_id":' || jsonquote(first) || ',"lower_id":' || jsonquote(second) || boxes || ,
+    ',"gap":' || gap || ',"ideal_gap":' || numbers[3] || '}'
+  return .reading(0, floatabs(gap - numbers[3]), unit, evidence, "")
+
+member: procedure = .string
+  arg data = .rxjson..jsondocument, node = .int, key = .string
+  return data.node_get(data.member(node, key))
+
+nullable: procedure = .string
+  arg value = .string
+  if value == "" then return "null"
+  return value
+
+quoted_or_null: procedure = .string
+  arg value = .string
+  if value == "" | value == "null" then return "null"
+  return jsonquote(value)
+
+owner_box: procedure = .float[]
+  arg data = .rxjson..jsondocument, node = .int
+  values = .float[]
+  missing = .float[]
+  value = .float
+  do i = 1 to 4
+    if data.node_float(data.member(node, word("x y width height", i)), value) \= 0 | floatabs(value) > 1000000000.0 then return missing
+    if i > 2 & value <= 0.0 then return missing
+    values[i] = value
+  end
+  return values
+
+bounds_json: procedure = .string
+  arg box = .float[]
+  return '[' || box[1] || ',' || box[2] || ',' || box[3] || ',' || box[4] || ']'
+
+fail: procedure = .int
+  arg error = .string
+  say "scorecard: " || error
+  return 1
+
+reading: class
+  _state = .int
+  _value = .float
+  _unit = .string
+  _evidence = .string
+  _reason = .string
+  *: factory
+    arg state = .int, value = .float, unit = .string, evidence = .string, reason = .string
+    _state = state
+    _value = value
+    _unit = unit
+    _evidence = evidence
+    _reason = reason
+  state: method = .int
+    return _state
+  value: method = .float
+    return _value
+  unit: method = .string
+    return _unit
+  evidence: method = .string
+    return _evidence
+  reason: method = .string
+    return _reason
+
+score_scene: class
+  _geometry = .rxjson..jsondocument
+  _nodes = .data..StringTreeMap
+  _frames = .data..StringTreeMap
+  _edges = .data..StringTreeMap
+  _all_nodes = .int[]
+  _all_frames = .int[]
+  _all_edges = .int[]
+  _svg = .string
+  _valid = .int
+
+  *: factory
+    arg data = .rxjson..jsondocument, path = .string
+    _geometry = data
+    _nodes = .data..StringTreeMap()
+    _frames = .data..StringTreeMap()
+    _edges = .data..StringTreeMap()
+    root = data.root()
+    _valid = 0
+    bounds = data.member(root, "bounds")
+    if data.node_type(bounds) \== "array" | data.node_count(bounds) \= 4 then return
+    number = .float
+    i = .int
+    do i = 1 to 4
+      if data.node_float(data.element(bounds, i), number) \= 0 then return
+      if i > 2 & number <= 0.0 then return
+    end
+    if data.node_type(data.member(root,"nodes")) \== "array" | data.node_type(data.member(root,"edges")) \== "array" then return
+    call data.children(data.member(root, "nodes"), _all_nodes)
+    call data.children(data.member(root, "containers"), _all_frames)
+    call data.children(data.member(root, "edges"), _all_edges)
+    if \index_records(data, _all_nodes, _nodes) | \index_records(data, _all_frames, _frames) | ,
+      \index_records(data, _all_edges, _edges) then return
+    do i = 1 to _all_nodes[0]
+      if _frames.get(member(data, _all_nodes[i], "id")) \== "" then return
+    end
+    _valid = 1
+    if right(path, 5) == ".json" then do
+      svg_path = left(path, length(path) - 5) || ".svg"
+      svg_text = .string
+      do
+        svg_text = readbinary(svg_path) as .string
+      on signal notready
+        return
+      end
+      if svg_usable(svg_text, data, bounds) then _svg = svg_text
+    end
+
+  valid: method = .int
+    return _valid
+  geometry: method = .rxjson..jsondocument
+    return _geometry
+  node: method = .int
+    arg id = .string
+    return index_value(_nodes, id)
+  frame: method = .int
+    arg id = .string
+    return index_value(_frames, id)
+  edge: method = .int
+    arg id = .string
+    return index_value(_edges, id)
+  owner: method = .int
+    arg id = .string
+    hit = index_value(_nodes, id)
+    if hit = 0 then return index_value(_frames, id)
+    return hit
+  svg: method = .string
+    return _svg
+  node_ids: method = .string[]
+    names = .string[]
+    do i = 1 to _all_nodes[0]
+      names[i] = member(_geometry, _all_nodes[i], "id")
+    end
+    return names
+
+  frame_depth: method = .int
+    arg id = .string, sought = .string
+    seen = .data..StringTreeMap()
+    depth = 0
+    record = owner(id)
+    if record = 0 then return -1
+    do forever
+      name = member(_geometry, record, "parent")
+      if name == "" | name == "null" then leave
+      if seen.get(name) \== "" then return -1
+      record = frame(name)
+      if record = 0 then return -1
+      depth = depth + 1
+      if name == sought then return depth
+      call seen.put(name, "seen")
+    end
+    if sought \== "" then return -1
+    return depth
+
+  complexity: method = .string
+    fan = .data..StringTreeMap()
+    fan_out = 0
+    depth = 0
+    i = .int
+    do i = 1 to _all_edges[0]
+      source = member(_geometry, _all_edges[i], "source")
+      count = fan.get(source)
+      if count == "" then count = "0"
+      value = (count as .int) + 1
+      call fan.put(source, value as .string)
+      fan_out = intmax(fan_out, value)
+    end
+    do i = 1 to _all_nodes[0]
+      depth = intmax(depth, frame_depth(member(_geometry, _all_nodes[i], "id"), ""))
+    end
+    do i = 1 to _all_frames[0]
+      depth = intmax(depth, 1 + frame_depth(member(_geometry, _all_frames[i], "id"), ""))
+    end
+    return '{"nodes":' || _all_nodes[0] || ',"edges":' || _all_edges[0] || ',"containers":' || _all_frames[0] || ,
+      ',"max_fan_out":' || fan_out || ',"max_nesting_depth":' || depth || '}'
+
+index_records: procedure = .int
+  arg data = .rxjson..jsondocument, records = .int[], map = .data..StringTreeMap
+  id = .string
+  do i = 1 to records[0]
+    slot = data.member(records[i], "id")
+    id = data.node_get(slot)
+    if data.node_type(slot) \== "string" | id == "" then return 0
+    if map.get(id) \== "" then return 0
+    call map.put(id, records[i] as .string)
+  end
+  return 1
+
+index_value: procedure = .int
+  arg map = .data..StringTreeMap, id = .string
+  slot = map.get(id)
+  if slot == "" then return 0
+  return slot as .int
+
+connector_rule: procedure = .reading
+  arg scene = .score_scene, kind = .int, strings = .string[], numbers = .float[]
+  data = scene.geometry()
+  target = strings[1]
+  first = strings[2]
+  second = strings[3]
+  evidence = '"target_id":' || jsonquote(target) || ',"edge_id":' || jsonquote(first)
+  if scene.owner(target) = 0 then return .reading(-1, 0.0, "pt", '{' || evidence || '}', "unknown arrival owner")
+  a = .score_route(data, scene.edge(first))
+  b = .score_route
+  if \named_arrival(scene, a, target) then return .reading(-1, 0.0, "pt", '{' || evidence || '}', "route lacks a matching arrival port")
+  if kind = 6 then do
+    evidence = evidence || ',"frame_id":' || jsonquote(second)
+    frame = scene.frame(second)
+    if frame = 0 | (scene.frame_depth(a.source(), second) < 0 & scene.frame_depth(target, second) < 0) then
+      return .reading(-1, 0.0, "pt", '{' || evidence || '}', "frame does not enclose a route endpoint")
+    box = owner_box(data, frame)
+    if box[0] = 0 then return .reading(-1, 0.0, "pt", '{' || evidence || '}', "missing enclosing frame bounds")
+    return clear_run(a, b, box, evidence, numbers[4], kind)
+  end
+  evidence = '"target_id":' || jsonquote(target) || ',"edge_ids":[' || jsonquote(first) || ',' || jsonquote(second) || ']'
+  b = .score_route(data, scene.edge(second))
+  if \named_arrival(scene, b, target) then return .reading(-1, 0.0, "pt", '{' || evidence || '}', "competing route lacks a matching arrival port")
+  if kind = 7 then do
+    dx = a.end_x() - b.end_x()
+    dy = a.end_y() - b.end_y()
+    length = (dx * dx + dy * dy) ** 0.5
+    evidence = evidence || ',"arrivals":[{"edge_id":' || jsonquote(first) || ',"port_id":' || jsonquote(a.target_port()) || ,
+      ',"point":[' || a.end_x() || ',' || a.end_y() || ']},{"edge_id":' || jsonquote(second) || ,
+      ',"port_id":' || jsonquote(b.target_port()) || ',"point":[' || b.end_x() || ',' || b.end_y() || ']}]'
+    return .reading(0, length, "pt", '{' || evidence || '}', "")
+  end
+  unused = .float[]
+  return clear_run(a, b, unused, evidence, numbers[4], kind)
+
+named_arrival: procedure = .int
+  arg scene = .score_scene, route = .score_route, target = .string
+  if \route.valid() | route.target() \== target | route.target_port() == "" then return 0
+  data = scene.geometry()
+  owner = scene.owner(target)
+  point = data.member(data.member(owner, "ports"), route.target_port())
+  x = .float
+  y = .float
+  if data.node_float(data.element(point, 1), x) \= 0 | data.node_float(data.element(point, 2), y) \= 0 then return 0
+  return floatabs(route.end_x() - x) <= 1.0e-6 & floatabs(route.end_y() - y) <= 1.0e-6
+
+clear_run: procedure = .reading
+  arg first = .score_route, second = .score_route, frame = .float[], detail = .string, minimum = .float, kind = .int
+  evidence = detail || ',"min_projected_length":' || minimum
+  if \first.parallel_supported() then
+    return .reading(-1, 0.0, "pt", '{' || evidence || '}', "route lacks supported orthogonal or rounded runs")
+  a = first.runs()
+  b = .float[]
+  qualifying = 0
+  best = 0.0
+  witness = ""
+  ink = .float
+  side = .string
+  start = .float
+  finish = .float
+  other = .float
+  cross_low = .float
+  cross_high = .float
+  overlap = .float
+  gap = .float
+  if kind = 5 then do
+    if \second.parallel_supported() then
+      return .reading(-1, 0.0, "pt", '{' || evidence || '}', "competing route lacks supported orthogonal or rounded runs")
+    b = second.runs()
+    ink = (first.width() + second.width()) / 2.0
+  end
+  else ink = (first.width() + 1.0) / 2.0
+  do i = 1 to a[0] by 5
+    axis = a[i]
+    track = a[i + 1]
+    low = a[i + 2]
+    high = a[i + 3]
+    command_index = a[i+4]
+    if kind = 6 then do
+      if axis = 1.0 then do
+        start = floatmax(low, frame[1])
+        finish = floatmin(high, frame[1] + frame[3])
+        cross_low = frame[2]
+        cross_high = frame[2] + frame[4]
+        side = "north"
+      end
+      else do
+        start = floatmax(low, frame[2])
+        finish = floatmin(high, frame[2] + frame[4])
+        cross_low = frame[1]
+        cross_high = frame[1] + frame[3]
+        side = "west"
+      end
+      overlap = finish - start
+      if overlap <= 0.0 | overlap < minimum then iterate
+      other = cross_low
+      if floatabs(cross_high - track) < floatabs(cross_low - track) then do
+        other = cross_high
+        side = "south"
+        if axis = 2.0 then side = "east"
+      end
+      gap = floatabs(track - other) - ink
+      qualifying = qualifying + 1
+      if qualifying = 1 | gap < best then do
+        best = gap
+        witness = run_witness(track, other, start, finish, gap) || ',"side":' || jsonquote(side) || ,
+          ',"edge_id":' || jsonquote(first.id()) || ',"command_index":' || command_index || '}'
+      end
+      iterate
+    end
+    do j = 1 to b[0] by 5
+      if b[j] \= axis then iterate
+      other = b[j + 1]
+      start = floatmax(low, b[j + 2])
+      finish = floatmin(high, b[j + 3])
+      overlap = finish - start
+      if overlap <= 0.0 | overlap < minimum then iterate
+      if track = other then do
+        if command_index = 1.0 & b[j+4] = 1.0 & first.source() == second.source() & ,
+          first.source_port() == second.source_port() & first.start_x() = second.start_x() & first.start_y() = second.start_y() then iterate
+        if command_index = first.last_command() & b[j+4] = second.last_command() & first.target_port() == second.target_port() & ,
+          first.end_x() = second.end_x() & first.end_y() = second.end_y() then iterate
+      end
+      gap = floatabs(track - other) - ink
+      qualifying = qualifying + 1
+      if qualifying = 1 | gap < best then do
+        best = gap
+        witness = run_witness(track, other, start, finish, gap) || ',"command_indices":[' || command_index || ',' || b[j+4] || ']}'
+      end
+    end
+  end
+  evidence = evidence || ',"qualifying_runs":' || qualifying
+  if qualifying = 0 then return .reading(-1, 0.0, "pt", '{' || evidence || '}', "No supported run meets the minimum projected length")
+  return .reading(0, best, "pt", '{' || evidence || ',"limiting_run":' || witness || '}', "")
+
+run_witness: procedure = .string
+  arg a = .float, b = .float, low = .float, high = .float, gap = .float
+  return '{"track_coordinates":[' || a || ',' || b || '],"interval":[' || low || ',' || high || '],"projected_length":' || ,
+    (high - low) || ',"centreline_distance":' || floatabs(a-b) || ',"ink_gap":' || gap
+
+score_route: class
+  _id = .string
+  _source = .string
+  _target = .string
+  _source_port = .string
+  _target_port = .string
+  _start_x = .float
+  _start_y = .float
+  _end_x = .float
+  _end_y = .float
+  _width = .float
+  _runs = .float[]
+  _size = .int
+  _parallel = .int
+  _valid = .int
+
+  *: factory
+    arg data = .rxjson..jsondocument, edge = .int
+    _valid = 0
+    _parallel = 0
+    if edge = 0 then return
+    _id = member(data, edge, "id")
+    _source = member(data, edge, "source")
+    _target = member(data, edge, "target")
+    _source_port = member(data, edge, "source_port")
+    _target_port = member(data, edge, "target_port")
+    stroke = data.member(edge, "stroke_width")
+    _width = 1.5
+    if stroke > 0 then
+      if data.node_float(stroke, _width) \= 0 | _width <= 0.0 then _width = 0.0
+    commands = .int[]
+    _size = data.children(data.member(edge, "path"), commands)
+    if _size < 2 | _size > 257 then return
+    _parallel = _width > 0.0
+    x = .float
+    y = .float
+    value = .float
+    values = .float[]
+    axis = .float
+    across = .float
+    low = .float
+    high = .float
+    do i = 1 to _size
+      cmd = commands[i]
+      op = data.node_get(data.element(cmd, 1))
+      if i = 1 then do
+        if op \== "M" then return
+      end
+      else if op \== "L" & op \== "C" then return
+      count = 2
+      if op == "C" then count = 6
+      if data.element(cmd, count + 2) > 0 then return
+      do j = 1 to count
+        if data.node_float(data.element(cmd, j + 1), value) \= 0 | floatabs(value) > 1000000000.0 then return
+        values[j] = value
+      end
+      x = values[count-1]
+      y = values[count]
+      if i = 1 then do
+        _start_x = x
+        _start_y = y
+      end
+      else if op == "C" then do
+        if \rounded_elbow(_end_x, _end_y, values) then _parallel = 0
+      end
+      else if (_end_x \= x | _end_y \= y) & _parallel then do
+        if _end_y = y then do
+          axis = 1.0
+          across = y
+          low = floatmin(_end_x, x)
+          high = floatmax(_end_x, x)
+        end
+        else if _end_x = x then do
+          axis = 2.0
+          across = x
+          low = floatmin(_end_y, y)
+          high = floatmax(_end_y, y)
+        end
+        else _parallel = 0
+        if _parallel then do
+          index = _runs[0]
+          _runs[index + 1] = axis
+          _runs[index + 2] = across
+          _runs[index + 3] = low
+          _runs[index + 4] = high
+          _runs[index + 5] = (i - 1) as .float
+        end
+      end
+      _end_x = x
+      _end_y = y
+    end
+    _valid = 1
+
+  valid: method = .int
+    return _valid
+  id: method = .string
+    return _id
+  source: method = .string
+    return _source
+  target: method = .string
+    return _target
+  source_port: method = .string
+    return _source_port
+  target_port: method = .string
+    return _target_port
+  start_x: method = .float
+    return _start_x
+  start_y: method = .float
+    return _start_y
+  end_x: method = .float
+    return _end_x
+  end_y: method = .float
+    return _end_y
+  width: method = .float
+    return _width
+  parallel_supported: method = .int
+    return _parallel
+  runs: method = .float[]
+    return _runs
+  last_command: method = .float
+    return (_size - 1) as .float
+
+rounded_elbow: procedure = .int
+  arg x = .float, y = .float, values = .float[]
+  a = .float
+  b = .float
+  c = .float
+  d = .float
+  if y = values[2] & values[3] = values[5] then do
+    a = values[5] - x
+    b = values[6] - y
+    c = values[1] - x
+    d = values[6] - values[4]
+  end
+  else if x = values[1] & values[4] = values[6] then do
+    a = values[6] - y
+    b = values[5] - x
+    c = values[2] - y
+    d = values[5] - values[3]
+  end
+  else return 0
+  tolerance = 1.0e-6
+  handle = 0.5522847498307934
+  return floatabs(a) > tolerance & floatabs(b) > tolerance & floatabs(a) <= 12.0 + tolerance & ,
+    floatabs(floatabs(a) - floatabs(b)) <= tolerance & c*a > 0.0 & d*b > 0.0 & ,
+    floatabs(c - handle*a) <= tolerance & floatabs(d - handle*b) <= tolerance
+
+palette_rule: procedure = .reading
+  arg scene = .score_scene, profile = .rxjson..jsondocument, roles = .int, kind = .int, first = .string, second = .string
+  unit = word("ratio count boolean", kind - 7)
+  if scene.svg() == "" then return .reading(-1, 0.0, unit, '{}', "missing or unsupported matching SVG paint")
+  left_ids = role_ids(scene, profile, roles, first)
+  left = role_paint(scene, left_ids, kind)
+  if left.valid() = 0 then return .reading(-1, 0.0, unit, left.evidence(first), "could not measure every selected node")
+  if kind = 8 then return .reading(0, left.minimum(), unit, left.evidence(first), "")
+  if kind = 9 then return .reading(0, left.variants() as .float, unit, left.evidence(first), "")
+  right_ids = role_ids(scene, profile, roles, second)
+  right = role_paint(scene, right_ids, kind)
+  evidence = '{"roles":[' || left.evidence(first) || ',' || right.evidence(second) || ']}'
+  if right.valid() = 0 then return .reading(-1, 0.0, unit, evidence, "could not measure every selected node fill")
+  fills = right.fills()
+  do i = 1 to fills[0]
+    if left.has_fill(fills[i]) then return .reading(0, 0.0, unit, evidence, "")
+  end
+  return .reading(0, 1.0, unit, evidence, "")
+
+role_ids: procedure = .string[]
+  arg scene = .score_scene, profile = .rxjson..jsondocument, roles = .int, role = .string
+  if role == "*" then return scene.node_ids()
+  slots = .int[]
+  ids = .string[]
+  call profile.children(profile.member(roles, role), slots)
+  do i = 1 to slots[0]
+    ids[i] = profile.node_get(slots[i])
+  end
+  return ids
+
+role_paint: procedure = .paint_report
+  arg scene = .score_scene, ids = .string[], kind = .int
+  report = .paint_report()
+  svg = scene.svg()
+  paint = .string[]
+  do i = 1 to ids[0]
+    id = ids[i]
+    call report.choose(id)
+    if scene.node(id) = 0 then do
+      call report.unavailable(id)
+      iterate
+    end
+    paint = svg_node_paint(svg, id)
+    if paint[0] = 0 then do
+      call report.unavailable(id)
+      iterate
+    end
+    fill = paint[1]
+    stroke = paint[2]
+    if \opaque_colour(fill) | (kind = 9 & \opaque_colour(stroke)) then do
+      call report.unavailable(id)
+      iterate
+    end
+    if kind = 8 then do
+      background = diagram_style..luminance(fill)
+      ratio = 22.0
+      text = .string
+      do j = 3 to paint[0]
+        if \opaque_colour(paint[j]) then do
+          ratio = 22.0
+          leave
+        end
+        light = diagram_style..luminance(paint[j])
+        contrast = (floatmax(light, background) + 0.05) / (floatmin(light, background) + 0.05)
+        if contrast < ratio then do
+          ratio = contrast
+          text = paint[j]
+        end
+      end
+      if ratio > 21.0 then call report.unavailable(id)
+      else call report.label(id, fill, text, ratio)
+    end
+    else call report.body(id, fill, stroke, kind)
+  end
+  return report
+
+paint_report: class
+  _ids = .string[]
+  _unavailable = .string[]
+  _readings = .string[]
+  _variants = .string[]
+  _fills = .string[]
+  _pairs = .data..StringTreeMap
+  _unique_fills = .data..StringTreeMap
+  _minimum = .float
+  _limiting = .string
+  *: factory
+    _minimum = 22.0
+    _pairs = .data..StringTreeMap()
+    _unique_fills = .data..StringTreeMap()
+
+  choose: method
+    arg id = .string
+    _ids[_ids[0] + 1] = jsonquote(id)
+  unavailable: method
+    arg id = .string
+    _unavailable[_unavailable[0] + 1] = jsonquote(id)
+  label: method
+    arg id = .string, fill = .string, ink = .string, ratio = .float
+    if ratio < _minimum then do
+      _minimum = ratio
+      _limiting = id
+    end
+    _readings[_readings[0] + 1] = '{"node_id":' || jsonquote(id) || ',"label_fill":' || jsonquote(ink) || ,
+      ',"body_fill":' || jsonquote(fill) || ',"contrast":' || ratio || '}'
+  body: method
+    arg id = .string, fill = .string, stroke = .string, kind = .int
+    if _unique_fills.get(fill) == "" then do
+      _fills[_fills[0] + 1] = fill
+      call _unique_fills.put(fill, "yes")
+    end
+    colours = ',"fill":' || jsonquote(fill)
+    if kind = 9 then do
+      colours = colours || ',"stroke":' || jsonquote(stroke)
+      key = fill || stroke
+      if _pairs.get(key) == "" then do
+        call _pairs.put(key, "yes")
+        _variants[_variants[0] + 1] = '{' || substr(colours, 2) || '}'
+      end
+    end
+    _readings[_readings[0] + 1] = '{"node_id":' || jsonquote(id) || colours || '}'
+  valid: method = .int
+    return _unavailable[0] = 0 & _readings[0] > 0
+  minimum: method = .float
+    return _minimum
+  variants: method = .int
+    return _variants[0]
+  fills: method = .string[]
+    return _fills
+  has_fill: method = .int
+    arg fill = .string
+    return _unique_fills.get(fill) \== ""
+  evidence: method = .string
+    arg role = .string
+    report = '{"role":' || jsonquote(role) || ',"node_ids":' || jsonarray(_ids) || ',"readings":' || jsonarray(_readings) || ,
+      ',"unavailable_nodes":' || jsonarray(_unavailable)
+    if _variants[0] > 0 then report = report || ',"variants":' || jsonarray(_variants)
+    if _limiting \== "" then report = report || ',"limiting_node_id":' || jsonquote(_limiting)
+    return report || '}'
+
+/* Read opaque paint from the native SVG subset. Geometry controls the
+ * layout rules independently; edited/unsupported SVG paint is never
+ * replaced by presumed theme defaults. */
+svg_usable: procedure = .int
+  arg svg = .string, geometry = .rxjson..jsondocument, bounds = .int
+  if length(svg) > 2000000 | pos("<!", svg) > 0 | pos("<style", svg) > 0 | pos(":style", svg) > 0 | ,
+    pos("<?xml-stylesheet", svg) > 0 then return 0
+  begin = pos("<", svg)
+  if begin = 0 then return 0
+  if substr(svg, begin, 5) == "<?xml" then begin = pos("<", svg, pos("?>", svg, begin) + 2)
+  if begin = 0 then return 0
+  finish = pos(">", svg, begin)
+  if finish = 0 then return 0
+  tag = substr(svg, begin + 1, finish - begin - 1)
+  name = word(tag, 1)
+  if local_name(name) \== "svg" | unsupported_paint(tag) then return 0
+  colon = pos(":", name)
+  xmlns = "xmlns"
+  if colon > 0 then xmlns = xmlns || ":" || left(name, colon - 1)
+  if attribute(tag, xmlns) \== "http://www.w3.org/2000/svg" then return 0
+  view = .rxjson..jsondocument("[" || space(attribute(tag, "viewBox"), 1, ",") || "]")
+  if view.valid() = 0 | view.node_count(view.root()) \= 4 then return 0
+  first = .float
+  second = .float
+  do i = 1 to 4
+    if view.node_float(view.element(view.root(), i), first) \= 0 | ,
+      geometry.node_float(geometry.element(bounds, i), second) \= 0 | first \= second then return 0
+  end
+  return 1
+
+svg_node_paint: procedure = .string[]
+  arg svg = .string, id = .string
+  missing = .string[]
+  result = .string[]
+  expected = ' data-id="' || xml_id(id) || '"'
+  cursor = 1
+  owner = 0
+  begin = .int
+  finish = .int
+  tag = .string
+  do forever
+    hit = pos(expected, svg, cursor)
+    if hit = 0 then leave
+    begin = lastpos("<", svg, hit)
+    finish = pos(">", svg, hit)
+    if begin = 0 | finish = 0 then return missing
+    tag = substr(svg, begin + 1, finish - begin - 1)
+    if local_name(word(tag, 1)) == "g" then do
+      if owner > 0 then return missing
+      owner = begin
+    end
+    cursor = finish + 1
+  end
+  if owner = 0 then return missing
+
+  depth = 0
+  cursor = owner
+  fills = .string[]
+  strokes = .string[]
+  names = .string[]
+  labels = .string[]
+  body = .string
+  border = .string
+  do forever
+    begin = pos("<", svg, cursor)
+    if begin = 0 then return missing
+    finish = pos(">", svg, begin)
+    if finish = 0 then return missing
+    tag = substr(svg, begin + 1, finish - begin - 1)
+    cursor = finish + 1
+    if left(tag, 1) == "/" then do
+      if depth = 0 then return missing
+      if strip(substr(tag, 2)) \== names[depth] then return missing
+      depth = depth - 1
+      if depth = 0 then leave
+      iterate
+    end
+    if unsupported_paint(tag) then return missing
+    closing = right(tag, 1) == "/"
+    stem = tag
+    if closing then stem = left(tag, length(tag) - 1)
+    raw = word(stem, 1)
+    name = local_name(raw)
+    fill = attribute(tag, "fill")
+    stroke = attribute(tag, "stroke")
+    if depth > 0 then do
+      if fill == "" then fill = fills[depth]
+      if stroke == "" then stroke = strokes[depth]
+    end
+    if depth = 1 & (name == "rect" | (name == "path" & attribute(tag, "data-part") == "outline")) then do
+      if body \== "" then return missing
+      body = translate(fill)
+      border = translate(stroke)
+    end
+    if name == "text" then do
+      if stroke \== "" & stroke \== "none" then return missing
+      stop = pos("<", svg, cursor)
+      if stop = 0 | strip(substr(svg, cursor, stop - cursor)) == "" then return missing
+      if substr(svg, stop, length(raw) + 3) \== "</" || raw || ">" then return missing
+      labels[labels[0] + 1] = translate(fill)
+    end
+    if \closing then do
+      depth = depth + 1
+      if depth > 32 then return missing
+      fills[depth] = fill
+      strokes[depth] = stroke
+      names[depth] = raw
+    end
+  end
+  if body == "" then return missing
+  result[1] = body
+  result[2] = border
+  do i = 1 to labels[0]
+    result[i+2] = labels[i]
+  end
+  return result
+
+unsupported_paint: procedure = .int
+  arg tag = .string
+  if \native_attributes(tag) then return 1
+  do i = 1 to 14
+    name = word("style class transform opacity fill-opacity stroke-opacity visibility display mask filter color-interpolation mix-blend-mode isolation paint-order", i)
+    if attribute(tag, name) \== "" then return 1
+  end
+  return 0
+
+/* An unfamiliar spelling must not conceal a visual override from the
+ * simple quoted-attribute reader. This mirrors the native serializer. */
+native_attributes: procedure = .int
+  arg tag = .string
+  cursor = pos(" ", tag)
+  if cursor = 0 then return verify(tag, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/") = 0
+  seen = " "
+  do while cursor <= length(tag)
+    token = substr(tag, cursor, 1)
+    if token == " " then do
+      cursor = cursor + 1
+      iterate
+    end
+    if token == "/" then return cursor = length(tag)
+    equal = pos('="', tag, cursor)
+    if equal = 0 then return 0
+    name = substr(tag, cursor, equal - cursor)
+    if name == "" | verify(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:-") \= 0 then return 0
+    if pos(" " || name || " ", seen) > 0 then return 0
+    seen = seen || name || " "
+    finish = pos('"', tag, equal + 2)
+    if finish = 0 then return 0
+    cursor = finish + 1
+    if cursor <= length(tag) then
+      if substr(tag, cursor, 1) \== " " & substr(tag, cursor, 1) \== "/" then return 0
+  end
+  return 1
+
+attribute: procedure = .string
+  arg tag = .string, name = .string
+  key = " " || name || '="'
+  start = pos(key, tag)
+  if start = 0 then return ""
+  start = start + length(key)
+  finish = pos('"', tag, start)
+  if finish < start then return ""
+  return substr(tag, start, finish - start)
+
+local_name: procedure = .string
+  arg name = .string
+  return substr(name, pos(":", name) + 1)
+
+xml_id: procedure = .string
+  arg id = .string
+  id = changestr("&", id, "&amp;")
+  id = changestr('"', id, "&quot;")
+  id = changestr("<", id, "&lt;")
+  id = changestr(">", id, "&gt;")
+  return changestr("'", id, "&apos;")
+
+opaque_colour: procedure = .int
+  arg colour = .string
+  return length(colour) = 7 & left(colour, 1) == "#" & verify(substr(colour, 2), "0123456789ABCDEF") = 0

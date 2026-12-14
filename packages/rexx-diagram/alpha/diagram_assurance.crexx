@@ -1,0 +1,327 @@
+/* cREXX License (MIT). Inspection obligations for one frozen drawing.
+ * The catalogue declares the questions. Geometry supplies the population,
+ * independently of the measurement adapters and their emitted findings. */
+options levelb
+namespace diagram_assurance expose catalogue reconcile
+import data
+import rxfnsb
+import rxjson
+
+/** Return the same rule IDs used by the assessment ledger. */
+catalogue: procedure = .string
+  book = registry()
+  return book.catalogue()
+
+registry: procedure = .ledger
+  book = .ledger()
+  call book.register("H01.meaning", "Selected facts and direction", "brief and model", "view-evidence / proof", "evidence")
+  call book.register("H02.ownership", "Attachment and sharing", "symbols, reporting groups and trunks", "ownership.checks", "ownership")
+  call book.register("H03.association", "Caption association", "labelled edge or span", "publication.associations", "publication")
+  call book.register("H04.geometry", "Graph route, caption and style", "graph edges", "findings and omissions", "assess")
+  call book.register("H04.path", "Route measurement", "edge or span", "scan.routes", "assess")
+  call book.register("H04.contacts", "Path contacts", "selected paths against peers", "scan", "aesthetics")
+  call book.register("H05.composition", "Placement and routing", "movable layout", "composition", "composition")
+  call book.register("H06.fit", "Label fit", "centred node text", "label_fit", "preflight")
+  call book.register("H06.ink", "Text and arrow visibility", "PNG samples", "publication.checks", "publication")
+  call book.register("H07.style", "Nominal style and visual rhythm", "boxes, text and tracks", "aesthetics", "aesthetics")
+  call book.register("H07.peers", "Peer variants and closest fills", "same-role marks", "aesthetics.paint_peers / type_peers", "assurance")
+  call book.register("H07.contrast", "Local contrast", "PNG text and graphic samples", "publication.checks", "publication")
+  call book.register("H08.positions", "Position policy", "semantic layout or free placement", "composition.status", "composition")
+  call book.register("H09.edits", "Preservation under edit", "baseline, trial and constraints", "branch / replay / improve", "trials")
+  call book.register("H10.reading", "Purpose and comprehension", "independent image reading", "guide review", "review")
+  return book
+
+ledger: class
+  _rules = .string[]
+  _ids = .string[]
+  _seen = .data..StringTreeMap
+  _rows = .string[]
+  _counts = .int[]
+  _states = .string
+  *: factory
+    _seen = .data..StringTreeMap()
+    _states = "pass finding inapplicable unmeasured not-implemented excluded"
+    do i = 1 to words(_states)
+      _counts[i] = 0
+    end
+
+  register: method
+    arg id = .string, title = .string, scope = .string, evidence = .string, suite = .string
+    i = _ids[0]+1
+    _ids[i] = id
+    _rules[i] = '{"id":' || jsonquote(id) || ',"hazard":' || jsonquote(left(id,3)) || ',"title":' || jsonquote(title) || ,
+      ',"applies_to":' || jsonquote(scope) || ',"evidence":' || jsonquote(evidence) || ',"suite":' || jsonquote(suite) || '}'
+
+  catalogue: method = .string
+    return '{"schema":1,"rules":' || jsonarray(_rules) || '}'
+
+  row: method
+    arg rule = .string, target = .string, state = .string, reason = ""
+    slot = wordpos(state,_states)
+    if slot = 0 then do
+      slot = 4
+      reason = "unknown-status"
+    end
+    _counts[slot] = _counts[slot]+1
+    call _seen.put(rule,"yes")
+    item = '{"rule":' || jsonquote(rule) || ',"target":' || jsonquote(target) || ',"status":' || jsonquote(word(_states,slot))
+    if reason \== "" then item = item || ',"reason":' || jsonquote(reason)
+    _rows[_rows[0]+1] = item || '}'
+
+  finish: method = .string
+    arg mode = .string, expose complete = .int
+    /* A registered rule with no decision is an implementation hole, even
+     * when its absent evaluator would have found no applicable objects. */
+    i = .int
+    do i = 1 to _ids[0]
+      if _seen.get(_ids[i]) == "" then call row _ids[i], "drawing", "not-implemented", "no-evaluator"
+    end
+    totals = ""
+    do i = 1 to words(_states)
+      if i > 1 then totals = totals || ","
+      totals = totals || jsonquote(word(_states,i)) || ':' || _counts[i]
+    end
+    measured = _counts[1]+_counts[2]
+    expected = measured+_counts[4]+_counts[5]
+    if measured = 0 | measured < expected then complete = 0
+    return '{"schema":1,"scope":' || jsonquote(mode) || ',"measured":' || measured || ',"required":' || expected || ,
+      ',"counts":{' || totals || '},"rows":' || jsonarray(_rows) || '}'
+
+field: procedure = .string
+  arg doc = .rxjson..jsondocument, node = .int, key = .string
+  return doc.node_get(doc.member(node,key))
+
+size_of: procedure = .int
+  arg doc = .rxjson..jsondocument, key = .string
+  slot = doc.member(doc.root(),key)
+  if slot < 1 then return 0
+  return doc.node_count(slot)
+
+/* Index by stable ID. A duplicate is ambiguous and cannot stand in for a
+ * missing observation. No inference from an empty list of findings. */
+index_rows: procedure = .data..StringTreeMap
+  arg doc = .rxjson..jsondocument, key = .string, identifier = "id"
+  result = .data..StringTreeMap()
+  rows = .int[]
+  call doc.children(doc.member(doc.root(),key),rows)
+  do i = 1 to rows[0]
+    id = field(doc,rows[i],identifier)
+    if result.get(id) == "" then call result.put(id, rows[i] as .string)
+    else call result.put(id,"0")
+  end
+  return result
+
+lookup: procedure = .int
+  arg entries = .data..StringTreeMap, id = .string
+  value = entries.get(id)
+  if value == "" then return 0
+  return value as .int
+
+/** Reconcile requested stages with independently enumerated visual objects.
+ * @param complete existing scoped completeness, which can only be reduced
+ * @return stable rule decisions shared by compact and detailed output */
+reconcile: procedure = .string
+  arg scene = .rxjson..jsondocument, audit = .rxjson..jsondocument, labels = .string, publication = .string, ,
+    scan = .string, composition = .string, profile = .string, mode = .string, expose complete = .int, ,
+    geometry_complete = .int, geometry_issues = .int, visual = .string, polish_issues = .int, trials = .int
+  book = registry()
+  call book.row("H01.meaning","model","excluded","requires-declared-facts")
+  if size_of(scene,"nodes")+size_of(scene,"containers")+size_of(scene,"edges")+size_of(scene,"spans") = 0 then ,
+    call book.row("H02.ownership","scene","unmeasured","empty-selection")
+  checks = .int[]
+  call audit.children(audit.member(audit.root(),"checks"),checks)
+  if checks[0] = 0 then do
+    if field(audit,audit.root(),"coverage_complete") == "true" then ,
+      call book.row("H02.ownership","drawing","inapplicable","no-ownership-checks")
+    else call book.row("H02.ownership","drawing","unmeasured","incomplete-ownership")
+  end
+  i = .int
+  state = .string
+  do i = 1 to checks[0]
+    entry = checks[i]
+    state = field(audit,entry,"status")
+    if state == "fail" then state = "finding"
+    call book.row("H02.ownership",field(audit,entry,"id"),state,field(audit,entry,"metric"))
+  end
+
+  ink_enabled = publication \== ""
+  if \ink_enabled then publication = "{}"
+  ink = .rxjson..jsondocument(publication)
+  scan_enabled = scan \== ""
+  if \scan_enabled then scan = "{}"
+  paths = .rxjson..jsondocument(scan)
+  call route_rows book,scene,ink,ink_enabled,paths,scan_enabled,profile
+  select
+    when size_of(scene,"edges") = 0 then call book.row("H04.geometry","drawing","inapplicable","no-graph-edges")
+    when \geometry_complete then call book.row("H04.geometry","drawing","unmeasured","see-geometry-omissions")
+    when geometry_issues > 0 then call book.row("H04.geometry","drawing","finding","see-graph-findings")
+    otherwise call book.row("H04.geometry","drawing","pass")
+  end
+  call nominal_rows book,visual,polish_issues
+  if composition == "" then do
+    call book.row("H05.composition","drawing","excluded","request-aesthetics")
+    call book.row("H08.positions","drawing","excluded","request-aesthetics")
+  end
+  else do
+    layout = .rxjson..jsondocument(composition)
+    placement = field(layout,layout.root(),"status")
+    select
+      when placement == "protected" then do
+        call book.row("H08.positions","drawing","pass","semantic-positions-protected")
+        call book.row("H05.composition","drawing","inapplicable","protected-positions")
+      end
+      when placement == "observed" then do
+        call book.row("H08.positions","drawing","pass","free-placement")
+        if size_of(layout,"unmeasured_links") > 0 then call book.row("H05.composition","drawing","unmeasured","missing-links")
+        else if trials > 0 then call book.row("H05.composition","drawing","finding","review-trials")
+        else call book.row("H05.composition","drawing","pass","layout-measured")
+      end
+      otherwise do
+        call book.row("H08.positions","drawing","unmeasured","unknown-position-policy")
+        call book.row("H05.composition","drawing","unmeasured","missing-layout")
+      end
+    end
+  end
+  fit = .rxjson..jsondocument(labels)
+  nodes = .int[]
+  call scene.children(scene.member(scene.root(),"nodes"),nodes)
+  expected = 0
+  do i = 1 to nodes[0]
+    if scene.member(nodes[i],"texts") = 0 & field(scene,nodes[i],"label") \== "" then expected = expected+1
+  end
+  select
+    when expected = 0 then call book.row("H06.fit","drawing","inapplicable","no-centred-labels")
+    when field(fit,fit.root(),"measured") \== (expected as .string) then call book.row("H06.fit","drawing","unmeasured","label-count-mismatch")
+    when field(fit,fit.root(),"failed") \== "0" then call book.row("H06.fit","drawing","finding","overflow")
+    otherwise call book.row("H06.fit","drawing","pass")
+  end
+  rule = .string
+  metrics = index_rows(ink,"checks","metric")
+  do i = 1 to 4
+    metric = word("glyph-ink arrow-ink rendered-text-contrast rendered-graphic-contrast",i)
+    rule = "H06.ink"
+    if i > 2 then rule = "H07.contrast"
+    record = lookup(metrics,metric)
+    state = field(ink,record,"status")
+    select
+      when \ink_enabled then call book.row(rule,metric,"excluded","request-aesthetics")
+      when record = 0 then call book.row(rule,metric,"unmeasured","missing-metric")
+      when field(ink,record,"count") == "0" & field(ink,record,"unmeasured") == "0" then ,
+        call book.row(rule,metric,"inapplicable","no-such-mark")
+      when state == "fail" then call book.row(rule,metric,"finding","below-limit-or-obscured")
+      when state == "pass" then call book.row(rule,metric,"pass")
+      otherwise call book.row(rule,metric,"unmeasured","incomplete-samples")
+    end
+  end
+  /* A failed mark and an unsampled one can coexist in the same metric.
+   * Keep both facts, even though the summary gives failure precedence. */
+  missing = .int[]
+  call ink.children(ink.member(ink.root(),"unmeasured"),missing)
+  do i = 1 to missing[0]
+    reason = field(ink,missing[i],"reason")
+    if reason == "no-visible-core" then rule = "H07.contrast"
+    else rule = "H06.ink"
+    call book.row(rule,field(ink,missing[i],"id"),"unmeasured",reason)
+  end
+  call book.row("H09.edits","trial","excluded","requires-baseline-and-trial")
+  call book.row("H10.reading","reader","excluded","requires-independent-reader")
+  return book.finish(mode,complete)
+
+/* A sampled span may have a legible caption even though it has no nominal
+ * box-style adapter. Preserve that distinction at the level of each mark. */
+nominal_rows: procedure
+  arg book = .ledger, visual = .string, issues = .int
+  if visual == "" then do
+    call book.row("H07.style","drawing","excluded","request-aesthetics")
+    call book.row("H07.peers","drawing","excluded","request-aesthetics")
+    return
+  end
+  doc = .rxjson..jsondocument(visual)
+  paint = doc.member(doc.root(),"paint_peers")
+  fonts = doc.member(doc.root(),"type_peers")
+  select
+    when paint = 0 | fonts = 0 then call book.row("H07.peers","drawing","unmeasured","missing-peer-review")
+    when field(doc,paint,"nearest_status") == "unmeasured" then call book.row("H07.peers","drawing","unmeasured","swatch-limit")
+    when doc.node_count(doc.member(paint,"deviations")) + doc.node_count(doc.member(fonts,"deviations")) > 0 then ,
+      call book.row("H07.peers","drawing","finding","review-minority-styles")
+    when field(doc,paint,"sample_count") == "0" & field(doc,fonts,"sample_count") == "0" then ,
+      call book.row("H07.peers","drawing","inapplicable","no-styles")
+    otherwise call book.row("H07.peers","drawing","pass")
+  end
+  omissions = .int[]
+  count = doc.children(doc.member(doc.root(),"unmeasured_marks"),omissions)
+  do i = 1 to count
+    id = field(doc,omissions[i],"id")
+    role = field(doc,omissions[i],"role")
+    call book.row("H07.style",id,"not-implemented","nominal-" || role)
+  end
+  if size_of(doc,"unmeasured_boxes")+size_of(doc,"unmeasured_paint")+size_of(doc,"unmeasured_connector_tracks") > 0 then ,
+    call book.row("H07.style","drawing","unmeasured","see-visual-omissions")
+  else if issues > 0 then call book.row("H07.style","drawing","finding","see-visual-findings")
+  else if count = 0 then call book.row("H07.style","drawing","pass")
+
+route_rows: procedure
+  arg book = .ledger, scene = .rxjson..jsondocument, ink = .rxjson..jsondocument, ink_enabled = .int, ,
+    paths = .rxjson..jsondocument, scan_enabled = .int, profile = .string
+  captions = index_rows(ink,"associations")
+  routes = index_rows(paths,"routes")
+  skipped = index_rows(paths,"contact_exclusions")
+  expected = .data..StringTreeMap()
+  chosen = .int[]
+  call paths.children(paths.member(paths.root(),"selected_routes"),chosen)
+  do k = 1 to chosen[0]
+    call expected.put(paths.node_get(chosen[k]),"yes")
+  end
+  labelled = 0
+  selected = 0
+  links = .int[]
+  link_count = 0
+  do family = 1 to 2
+    role = word("edge span",family)
+    count = scene.children(scene.member(scene.root(),role || "s"),links)
+    /* An absent optional spans array returns -1. Its scratch array can
+     * still contain graph edges, so only visit the current count. */
+    if count < 0 then count = 0
+    link_count = link_count+count
+    do i = 1 to count
+      id = field(scene,links[i],"id")
+      if field(scene,links[i],"label") \== "" then do
+        labelled = labelled+1
+        caption = lookup(captions,id)
+        select
+          when \ink_enabled then call book.row("H03.association",id,"excluded","request-aesthetics")
+          when caption = 0 | field(ink,caption,"owner_kind") \== role then ,
+            call book.row("H03.association",id,"unmeasured","missing-or-ambiguous-owner")
+          otherwise call book.row("H03.association",id,field(ink,caption,"status"),field(ink,caption,"reason"))
+        end
+      end
+      entry = lookup(routes,id)
+      omit = lookup(skipped,id)
+      select
+        when \scan_enabled then call book.row("H04.path",id,"excluded","request-scan")
+        when omit > 0 & entry = 0 then call book.row("H04.path",id,"inapplicable",field(paths,omit,"reason"))
+        when entry = 0 & profile \== "" & expected.get(id) == "" then call book.row("H04.path",id,"excluded","outside-profile")
+        when entry = 0 | omit > 0 then call book.row("H04.path",id,"unmeasured","missing-or-ambiguous-route")
+        otherwise do
+          selected = selected+1
+          basis = field(paths,entry,"status")
+          if basis == "exact-straight" | basis == "cubic-chords" then call book.row("H04.path",id,"pass",basis)
+          else call book.row("H04.path",id,"unmeasured","unknown-route")
+        end
+      end
+    end
+  end
+  if labelled = 0 then call book.row("H03.association","drawing","inapplicable","no-captions")
+  inventory_gap = scan_enabled & field(paths,paths.root(),"span_inventory_complete") \== "true"
+  if inventory_gap then call book.row("H04.path","drawing","unmeasured","invalid-span-inventory")
+  else if link_count = 0 then call book.row("H04.path","drawing","inapplicable","no-paths")
+  select
+    when \scan_enabled then call book.row("H04.contacts","drawing","excluded","request-scan")
+    when inventory_gap then call book.row("H04.contacts","drawing","unmeasured","invalid-span-inventory")
+    when selected = 0 then call book.row("H04.contacts","drawing","inapplicable","no-routable-paths")
+    when field(paths,paths.root(),"contact_coverage_complete") \== "true" then ,
+      call book.row("H04.contacts","drawing","unmeasured","unresolved-pairs")
+    when size_of(paths,"crossings")+size_of(paths,"shared_runs")+size_of(paths,"near_runs") > 0 then ,
+      call book.row("H04.contacts","drawing","finding","review-contacts")
+    otherwise call book.row("H04.contacts","drawing","pass")
+  end

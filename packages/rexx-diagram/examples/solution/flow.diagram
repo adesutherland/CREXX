@@ -1,0 +1,43 @@
+diagram 2 graph
+view flow label="How do you get from a question to a diagram?" purpose="Follow a shared graph from the first question to delivery, including rework." audience="A diagram author" question="After changing a confusing diagram, what must the author check again?"
+use "solution.model"
+layout reading style=square spacing=adaptive
+frame panel label="How do you get from a question to a diagram?" padding=16
+
+show frame-task width=185 height=68 wrap=balanced frame=panel
+show select-view label="Choose which model facts to show" width=185 height=68 wrap=balanced frame=panel
+show validate width=185 height=68 wrap=balanced style=accent frame=panel
+show render label="Draw and export at 640 px" width=185 height=68 wrap=balanced frame=panel
+show review label="Read the image, then assess it" width=185 height=68 wrap=balanced style=accent frame=panel
+show deliver width=185 height=68 wrap=balanced frame=panel
+show revise width=185 height=68 wrap=balanced style=warning frame=panel
+
+pin frame-task x=0 y=0
+pin select-view x=310 y=0
+pin validate x=310 y=122
+pin render x=310 y=244
+pin review x=0 y=244
+pin deliver x=0 y=366
+pin revise x=0 y=122
+
+port validate-view-out node=select-view side=south
+port validate-view-in node=validate side=north
+port preview-out node=validate side=south
+port preview-in node=render side=north
+port accept-out node=review side=south
+port accept-in node=deliver side=north
+port repair-out node=validate side=west percent=79
+port repair-in node=revise side=east percent=79
+port recheck-out node=revise side=east percent=25
+port recheck-in node=validate side=west percent=25
+port retry-out node=review side=north
+port retry-in node=revise side=south
+
+show scope
+show validate-view from-port=validate-view-out to-port=validate-view-in
+show preview label="Ready" from-port=preview-out to-port=preview-in
+show read-image from-port=west to-port=east
+show accept label="Clear" from-port=accept-out to-port=accept-in style=accent
+show repair label="Fix needed" from-port=repair-out to-port=repair-in style=warning
+show recheck label="After editing" from-port=recheck-out to-port=recheck-in style=accent
+show retry from-port=retry-out to-port=retry-in style=warning

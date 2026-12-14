@@ -1,0 +1,1187 @@
+/** Verify relationship marks against native version 1 geometry. */
+options levelb
+namespace diagram_ownership expose review contact_index intended_contact projection_text
+import data
+import rxfnsb
+import rxjson
+
+/** Review ownership in logical points. Use the optional projection to retain
+ * declarations even when all of their strokes are missing. */
+review: procedure = .string
+  arg data = .rxjson..jsondocument, root = .int, scale = .float, compact = .int, ,
+    expose findings = .string[], projection = ""
+  audit = .ownership_audit(data, root)
+  call audit.symbols(projection, scale)
+  call audit.reporting(scale)
+  call audit.trunks(scale)
+  do i = 1 to audit.finding_count()
+    findings[findings[0] + 1] = audit.finding(i)
+  end
+  return audit.report()
+
+projection_text: procedure = .string
+  arg path = .string
+  if right(path, 5) \== ".json" then return ""
+  sibling = left(path, length(path) - 5) || ".projection.json"
+  do
+    return readbinary(sibling) as .string
+  on signal notready
+    return ""
+  end
+  return ""
+
+/** The index holds only verified contact pairs. Axis intervals constrain the
+ * exception to the shared ink even if a caller measures a longer run. */
+contact_index: procedure = .data..StringTreeMap
+  arg report = .string
+  index = .data..StringTreeMap()
+  data = .rxjson..jsondocument(report)
+  entries = .int[]
+  call data.children(data.member(data.root(), "intended_contacts"), entries)
+  do i = 1 to entries[0]
+    entry = entries[i]
+    ids = data.member(entry, "routes")
+    a = data.node_get(data.element(ids, 1))
+    b = data.node_get(data.element(ids, 2))
+    key = pair_key(a, b)
+    kind = member(data, entry, "kind")
+    if kind == "symbol" then call index.put(key, kind)
+    else do
+      ends = point_list(data, data.member(entry, "segment_pt"))
+      value = kind ends[1] ends[2] ends[3] ends[4]
+      prior = index.get(key)
+      if prior \== "" then value = prior value
+      call index.put(key, value)
+    end
+  end
+  return index
+
+/** Return the owner kind of a proven point or straight interval. */
+intended_contact: procedure = .string
+  arg index = .data..StringTreeMap, first = .string, second = .string, ,
+    ax = .float, ay = .float, bx = .float, b_y = .float
+  if first == second then return ""
+  witness = index.get(pair_key(first, second))
+  if witness == "symbol" then return witness
+  do i = 1 to words(witness) by 5
+    x1 = word(witness, i + 1) as .float
+    y1 = word(witness, i + 2) as .float
+    x2 = word(witness, i + 3) as .float
+    y2 = word(witness, i + 4) as .float
+    if near(x1, x2) then do
+      if near(ax, x1) & near(bx, x1) & within(ay, y1, y2) & within(b_y, y1, y2) then return word(witness, i)
+    end
+    else if near(ay, y1) & near(b_y, y1) & within(ax, x1, x2) & within(bx, x1, x2) then return word(witness, i)
+  end
+  return ""
+
+pair_key: procedure = .string
+  arg a = .string, b = .string
+  if a << b then return length(a) || ":" || a || b
+  return length(b) || ":" || b || a
+
+member: procedure = .string
+  arg data = .rxjson..jsondocument, slot = .int, key = .string
+  value = .string
+  if data.node_string(data.member(slot, key), value) \= 0 then return ""
+  return value
+
+slot_for: procedure = .int
+  arg index = .data..StringTreeMap, id = .string
+  slot = index.get(id)
+  if slot == "" then return 0
+  return slot as .int
+
+index_records: procedure
+  arg data = .rxjson..jsondocument, entries = .int[], index = .data..StringTreeMap
+  do i = 1 to entries[0]
+    id = member(data, entries[i], "id")
+    if id == "" then iterate
+    if index.get(id) \== "" then call index.put(id, "0")
+    else call index.put(id, entries[i] as .string)
+  end
+
+near: procedure = .int
+  arg first = .float, second = .float
+  return floatabs(first - second) <= 0.000001
+
+within: procedure = .int
+  arg value = .float, first = .float, second = .float
+  return value >= floatmin(first, second) - 0.000001 & value <= floatmax(first, second) + 0.000001
+
+close: procedure = .int
+  arg ax = .float, ay = .float, bx = .float, b_y = .float
+  dx = ax - bx
+  dy = ay - b_y
+  return dx * dx + dy * dy <= 0.000000000001
+
+point: procedure = .float[]
+  arg data = .rxjson..jsondocument, slot = .int, offset = 0
+  values = .float[]
+  x = .float
+  y = .float
+  if data.node_type(slot) \== "array" | data.node_count(slot) \= offset + 2 then return values
+  if data.node_float(data.element(slot, offset + 1), x) \= 0 | data.node_float(data.element(slot, offset + 2), y) \= 0 then return values
+  if floatabs(x) > 1000000000.0 | floatabs(y) > 1000000000.0 then return values
+  values[1] = x
+  values[2] = y
+  return values
+
+point_list: procedure = .float[]
+  arg data = .rxjson..jsondocument, slot = .int
+  values = .float[]
+  missing = .float[]
+  if data.node_type(slot) \== "array" then return missing
+  count = data.node_count(slot)
+  if count < 2 | count > 1024 then return missing
+  do i = 1 to count
+    item = point(data, data.element(slot, i))
+    if item[0] = 0 then return missing
+    values[2*i-1] = item[1]
+    values[2*i] = item[2]
+  end
+  return values
+
+/* Path commands carry rendered geometry. Treat the skeleton as a compatibility
+ * input only when the record has no separate rendered path. */
+line_points: procedure = .float[]
+  arg data = .rxjson..jsondocument, record = .int
+  path = data.member(record, "path")
+  if path = 0 then return point_list(data, data.member(record, "points"))
+  values = .float[]
+  missing = .float[]
+  if data.node_type(path) \== "array" then return missing
+  count = data.node_count(path)
+  if count < 2 | count > 1024 then return missing
+  do i = 1 to count
+    command = data.element(path, i)
+    op = data.node_get(data.element(command, 1))
+    if (i = 1 & op \== "M") | (i > 1 & op \== "L") then return missing
+    xy = point(data, command, 1)
+    if xy[0] = 0 then return missing
+    values[2*i-1] = xy[1]
+    values[2*i] = xy[2]
+  end
+  return values
+
+box: procedure = .float[]
+  arg data = .rxjson..jsondocument, slot = .int
+  result = .float[]
+  missing = .float[]
+  value = .float
+  do i = 1 to 4
+    if data.node_float(data.member(slot, word("x y width height", i)), value) \= 0 | floatabs(value) > 1000000000.0 then return missing
+    if i > 2 & value <= 0.0 then return missing
+    result[i] = value
+  end
+  return result
+
+point_json: procedure = .string
+  arg x = .float, y = .float
+  return '[' || x || ',' || y || ']'
+
+segment_json: procedure = .string
+  arg x1 = .float, y1 = .float, x2 = .float, y2 = .float
+  return '[' || point_json(x1, y1) || ',' || point_json(x2, y2) || ']'
+
+boolean_json: procedure = .string
+  arg value = .int
+  if value then return "true"
+  return "false"
+
+nullable: procedure = .string
+  arg value = .string
+  if value == "" then return "null"
+  return jsonquote(value)
+
+/* Distinct triples already guaranteed by the ArchiMate reader. The same
+ * triples let earlier geometry-only files identify entirely missing marks. */
+archimate_kind: procedure = .string
+  arg origin = .string, target = .string
+  if (target == "role" & (origin == "business-actor" | origin == "application-component" | origin == "node")) | ,
+    (origin == "role" & target == "process") then return "dot"
+  if (origin == "process" & target == "service") | (origin == "artifact" & target == "application-component") then return "triangle"
+  return ""
+
+member_suffixes: procedure = .string
+  arg prefix = .string
+  select prefix
+    when "dot" then return "1 2 3 4 5"
+    when "triangle" then return "a b c"
+    otherwise return "tip-left tip-base tip-right"
+  end
+  return ""
+
+fragment_name: procedure = .string
+  arg prefix = .string, parent = .string, suffix = .string
+  if prefix == "uml" then return parent || "/" || suffix
+  return "@" || prefix || "-" || parent || "-" || suffix
+
+fragment_parent: procedure = .string
+  arg body = .string, prefix = .string, relationships = .data..StringTreeMap
+  dash = lastpos("-", body)
+  if dash = 0 then return body
+  before = left(body, dash - 1)
+  suffix = substr(body, dash + 1)
+  if words(suffix) = 1 & wordpos(suffix, member_suffixes(prefix)) > 0 & relationships.get(before) \== "" then return before
+  candidate = body
+  do while candidate \== ""
+    if relationships.get(candidate) \== "" then return candidate
+    dash = lastpos("-", candidate)
+    if dash = 0 then leave
+    candidate = left(candidate, dash - 1)
+  end
+  return before
+
+offset_match: procedure = .int
+  arg data = .rxjson..jsondocument, span = .int, bounds = .float[], role = .string, x = .float, y = .float
+  offset = point(data, data.member(span, role || "_offset"))
+  if offset[0] = 0 | bounds[0] = 0 then return 0
+  return close(x, y, bounds[1] + offset[1], bounds[2] + offset[2])
+
+/* A visible contact must approach a straight part of the declared outline
+ * from outside. A rounded corner cannot certify a straight-side anchor. */
+approached_axis: procedure = .int
+  arg data = .rxjson..jsondocument, owner = .int, bounds = .float[], x = .float, y = .float, dx = .float, dy = .float
+  if bounds[0] = 0 then return 0
+  outline = data.member(data.member(owner, "drawing"), "outline")
+  count = data.node_count(outline)
+  if count < 2 | count > 1024 then return 0
+  first = point(data, data.element(outline, 1), 1)
+  if first[0] = 0 then return 0
+  previous = first
+  end_x = .float
+  end_y = .float
+  do i = 2 to count
+    entry = data.element(outline, i)
+    op = data.node_get(data.element(entry, 1))
+    if op == "Z" then finish = first
+    else finish = point(data, entry, data.node_count(entry) - 2)
+    if finish[0] = 0 then return 0
+    end_x = finish[1]
+    end_y = finish[2]
+    if op == "L" | op == "Z" then do
+      if near(previous[1], end_x) & ((near(end_x, 0.0) & dx > 0.000001) | (near(end_x, 1.0) & dx < -0.000001)) then
+        if near(x, bounds[1] + bounds[3] * end_x) & ,
+          within(y, bounds[2] + bounds[4] * previous[2], bounds[2] + bounds[4] * end_y) then return 1
+      if near(previous[2], end_y) & ((near(end_y, 0.0) & dy > 0.000001) | (near(end_y, 1.0) & dy < -0.000001)) then
+        if near(y, bounds[2] + bounds[4] * end_y) & ,
+          within(x, bounds[1] + bounds[3] * previous[1], bounds[1] + bounds[3] * end_x) then return 2
+    end
+    previous = finish
+  end
+  return 0
+
+symbol_label: procedure = .string
+  arg prefix = .string
+  select prefix
+    when "dot" then return "assignment-dot"
+    when "triangle" then return "realization-triangle"
+    otherwise return "uml-triangle"
+  end
+  return ""
+
+ownership_audit: class
+  _data = .rxjson..jsondocument
+  _root = .int
+  _nodes = .data..StringTreeMap
+  _edges = .data..StringTreeMap
+  _spans = .data..StringTreeMap
+  _edge_rows = .int[]
+  _span_rows = .int[]
+  _symbols = .string[]
+  _reports = .string[]
+  _trunks = .string[]
+  _checks = .string[]
+  _findings = .string[]
+  _contacts = .string[]
+  _limited = .int
+  _incomplete = .int
+
+  *: factory
+    arg data = .rxjson..jsondocument, root = .int
+    _data = data
+    _root = root
+    _nodes = .data..StringTreeMap()
+    _edges = .data..StringTreeMap()
+    _spans = .data..StringTreeMap()
+    nodes = .int[]
+    frames = .int[]
+    call data.children(data.member(root, "nodes"), nodes)
+    call index_records data, nodes, _nodes
+    call data.children(data.member(root, "containers"), frames)
+    call index_records data, frames, _nodes
+    call data.children(data.member(root, "edges"), _edge_rows)
+    call index_records data, _edge_rows, _edges
+    call data.children(data.member(root, "spans"), _span_rows)
+    call index_records data, _span_rows, _spans
+    _limited = 0
+    _incomplete = 0
+
+  finding_count: method = .int
+    return _findings[0]
+
+  finding: method = .string
+    arg i = .int
+    return _findings[i]
+
+  record_check: method
+    arg metric = .string, entity = .string, id = .string, value = .string, limit = .float, ,
+      units = .string, status = .string, evidence = .string, reason = ""
+    if status == "unmeasured" then _incomplete = 1
+    entry = '{"metric":' || jsonquote(metric) || ',"entity":' || jsonquote(entity) || ',"id":' || jsonquote(id) || ,
+      ',"value":' || value || ',"limit":' || limit || ',"units":' || jsonquote(units) || ',"status":' || jsonquote(status) || ,
+      ',"evidence":' || evidence
+    if reason \== "" then entry = entry || ',"reason":' || jsonquote(reason)
+    entry = entry || '}'
+    _checks[_checks[0] + 1] = entry
+    if status \== "pass" then
+      _findings[_findings[0] + 1] = '{"kind":' || jsonquote(metric) || ',' || jsonquote(entity) || ':' || jsonquote(id) || ,
+        ',"status":' || jsonquote(status) || ',"ownership_check":' || entry || '}'
+
+  contact: method
+    arg a = .string, b = .string, kind = .string, owner = .string, segment = "null"
+    if _contacts[0] >= 2048 then do
+      _limited = 1
+      return
+    end
+    _contacts[_contacts[0] + 1] = '{"routes":[' || jsonquote(a) || ',' || jsonquote(b) || '],"kind":' || jsonquote(kind) || ,
+      ',"owner":' || jsonquote(owner) || ',"segment_pt":' || segment || '}'
+
+  report: method = .string
+    return '{"symbols":' || jsonarray(_symbols) || ',"reporting_groups":' || jsonarray(_reports) || ,
+      ',"trunks":' || jsonarray(_trunks) || ',"checks":' || jsonarray(_checks) || ',"intended_contacts":' || jsonarray(_contacts) || ,
+      ',"coverage_complete":' || boolean_json(\_incomplete & \_limited) || ',"contact_limit_reached":' || boolean_json(_limited) || '}'
+
+  symbols: method
+    arg projection = .string, scale = .float
+    data = _data
+    known = .data..StringTreeMap()
+    expected = .data..StringTreeMap()
+    sources = .data..StringTreeMap()
+    targets = .data..StringTreeMap()
+    discovered = .data..StringTreeMap()
+    parents = .string[]
+    kinds = .string[]
+    fragment_ids = .string[]
+    fragment_parents = .string[]
+    fragment_kinds = .string[]
+    declarations = .rxjson..jsondocument(projection)
+    rows = .int[]
+    i = .int
+    id = .string
+    source = .string
+    target = .string
+    prefix = .string
+    declared = declarations.member(declarations.root(), "archimate_relationships")
+    if projection \== "" & (declarations.valid() = 0 | (declared > 0 & declarations.node_type(declared) \== "object")) then
+      call record_check("symbol-declarations", "drawing", "Archimate", "null", 0.0, "count", "unmeasured", "{}", "Could not read relationship declarations")
+    call declarations.children(declared, rows)
+    do i = 1 to rows[0]
+      item = rows[i]
+      id = declarations.node_name(item)
+      kind = member(declarations, item, "kind")
+      source = member(declarations, item, "source")
+      target = member(declarations, item, "target")
+      if id == "" | source == "" | target == "" | source == target | known.get(id) \== "" | ,
+        (kind \== "assignment" & kind \== "realization" & kind \== "serving" & kind \== "triggering") then do
+        call record_check("symbol-declarations", "relationship", id, "null", 0.0, "count", "unmeasured", "{}", "Invalid relationship declaration")
+        iterate
+      end
+      call known.put(id, "yes")
+      call sources.put(id, source)
+      call targets.put(id, target)
+      if kind == "assignment" then call expected.put(id, "dot")
+      if kind == "realization" then call expected.put(id, "triangle")
+      prefix = expected.get(id)
+      if prefix \== "" then do
+        call discovered.put(fragment_name(prefix, id, ""), "yes")
+        parents[parents[0] + 1] = id
+        kinds[kinds[0] + 1] = prefix
+      end
+    end
+    do i = 1 to _span_rows[0]
+      span = _span_rows[i]
+      id = member(data, span, "id")
+      if left(id, 5) == "@dot-" | left(id, 10) == "@triangle-" then iterate
+      source = member(data, span, "source")
+      target = member(data, span, "target")
+      if source == target | id == "" | known.get(id) \== "" then iterate
+      call known.put(id, "yes")
+      call sources.put(id, source)
+      call targets.put(id, target)
+      origin = member(data, slot_for(_nodes, source), "shape")
+      destination = member(data, slot_for(_nodes, target), "shape")
+      prefix = archimate_kind(origin, destination)
+      if origin == "uml-component" & destination == "uml-interface" & member(data, span, "line") == "dashed" & ,
+        member(data, span, "head") == "none" then prefix = "uml"
+      if prefix == "" then iterate
+      call expected.put(id, prefix)
+      call discovered.put(fragment_name(prefix, id, ""), "yes")
+      parents[parents[0] + 1] = id
+      kinds[kinds[0] + 1] = prefix
+    end
+    do i = 1 to _span_rows[0]
+      id = member(data, _span_rows[i], "id")
+      select
+        when left(id, 5) == "@dot-" then do
+          prefix = "dot"
+          parent = fragment_parent(substr(id, 6), prefix, known)
+        end
+        when left(id, 10) == "@triangle-" then do
+          prefix = "triangle"
+          parent = fragment_parent(substr(id, 11), prefix, known)
+        end
+        otherwise do
+          slash = lastpos("/", id)
+          if slash = 0 then iterate
+          suffix = substr(id, slash + 1)
+          if words(suffix) \= 1 | wordpos(suffix, member_suffixes("uml")) = 0 then iterate
+          prefix = "uml"
+          parent = left(id, slash - 1)
+          if expected.get(parent) == "" & known.get(parent) \== "" then
+            call expected.put(parent, prefix)
+        end
+      end
+      key = fragment_name(prefix, parent, "")
+      if discovered.get(key) == "" then do
+        call discovered.put(key, "yes")
+        parents[parents[0] + 1] = parent
+        kinds[kinds[0] + 1] = prefix
+      end
+      fragment_ids[fragment_ids[0] + 1] = id
+      fragment_parents[fragment_parents[0] + 1] = parent
+      fragment_kinds[fragment_kinds[0] + 1] = prefix
+    end
+    do i = 1 to parents[0]
+      id = parents[i]
+      prefix = kinds[i]
+      members = .string[]
+      do j = 1 to fragment_ids[0]
+        if fragment_parents[j] == id & fragment_kinds[j] == prefix then members[members[0] + 1] = fragment_ids[j]
+      end
+      call symbol(prefix, id, sources.get(id), targets.get(id), expected.get(id), members, scale)
+    end
+
+  symbol: method
+    arg prefix = .string, id = .string, source = .string, target = .string, expected_kind = .string, members = .string[], scale = .float
+    data = _data
+    owner = target
+    if prefix == "dot" then owner = source
+    group_id = id
+    if prefix \== "uml" then group_id = "@" || prefix || "-" || id
+    issues = .string[]
+    expected = .string[]
+    quoted_members = .string[]
+    names = .string[]
+    valid_members = .string[]
+    i = .int
+    j = .int
+    name = .string
+    declarations = member_suffixes(prefix)
+    do i = 1 to words(declarations)
+      name = fragment_name(prefix, id, word(declarations, i))
+      names[i] = name
+      expected[i] = jsonquote(name)
+      if _spans.get(name) == "" then issues[issues[0] + 1] = jsonquote("Missing symbol member " || name)
+    end
+    do i = 1 to members[0]
+      name = members[i]
+      quoted_members[i] = jsonquote(name)
+      found = 0
+      do j = 1 to names[0]
+        if names[j] == name then found = 1
+      end
+      if \found | _spans.get(name) == "0" then issues[issues[0] + 1] = jsonquote("Unexpected or duplicate symbol member " || name)
+    end
+    shape_data = .float[]
+    bounds = box(data, slot_for(_nodes, owner))
+    if expected_kind \== prefix then issues[issues[0] + 1] = jsonquote("Foreign symbol has no matching relationship")
+    else if slot_for(_spans, id) = 0 then issues[issues[0] + 1] = jsonquote("Relationship shaft is missing or duplicated")
+    else shape_data = symbol_geometry(data, _nodes, _spans, prefix, id, source, target, names, issues)
+    do i = 1 to names[0]
+      name = names[i]
+      span = slot_for(_spans, name)
+      if span = 0 then iterate
+      points = line_points(data, span)
+      if owner == "" | member(data, span, "source") \== owner | member(data, span, "target") \== owner then
+        issues[issues[0] + 1] = jsonquote(name || ": foreign stroke must be owned by " || owner)
+      else if points[0] \= 4 | member(data, span, "line") \== "solid" | member(data, span, "head") \== "none" | ,
+        member(data, span, "label") \== "" then
+        issues[issues[0] + 1] = jsonquote(name || ": expected a solid, straight, unmarked stroke without a caption")
+      else if \offset_match(data, span, bounds, "source", points[1], points[2]) | ,
+        \offset_match(data, span, bounds, "target", points[3], points[4]) then
+        issues[issues[0] + 1] = jsonquote(name || ": detached stroke does not match its owner offsets")
+      else if shape_data[0] > 0 then do
+        base = 5 + 4 * (i - 1)
+        if \close(points[1], points[2], shape_data[base + 1], shape_data[base + 2]) | ,
+          \close(points[3], points[4], shape_data[base + 3], shape_data[base + 4]) then
+          issues[issues[0] + 1] = jsonquote(name || ": stroke is detached or distorted relative to the relationship shaft")
+      end
+    end
+    valid = issues[0] = 0 & shape_data[0] > 0
+    anchor = "null"
+    where = "null"
+    if shape_data[0] > 0 then do
+      anchor = point_json(shape_data[1], shape_data[2])
+      where = point_json(shape_data[3], shape_data[4])
+    end
+    if valid then do
+      do i = 1 to names[0]
+        do j = i + 1 to names[0] while \_limited
+          call contact(names[i], names[j], "symbol", group_id)
+        end
+        joined = i = 3 | (prefix == "dot" & shape_data[5] > 6.0)
+        if prefix == "uml" then joined = i = 2
+        if joined then do
+          valid_members[valid_members[0] + 1] = jsonquote(names[i])
+          call contact(id, names[i], "symbol", group_id)
+        end
+      end
+    end
+    report = '{"id":' || jsonquote(group_id) || ',"kind":' || jsonquote(symbol_label(prefix)) || ',"relationship":' || jsonquote(id) || ,
+      ',"owner":' || nullable(owner) || ',"member_ids":' || jsonarray(quoted_members) || ',"expected_member_ids":' || jsonarray(expected) || ,
+      ',"issues":' || jsonarray(issues) || ',"anchor_pt":' || anchor || ',"shaft_contact_pt":' || where || ,
+      ',"shaft_member_ids":' || jsonarray(valid_members) || ',"valid":' || boolean_json(valid) || '}'
+    _symbols[_symbols[0] + 1] = report
+    status = "fail"
+    if valid then status = "pass"
+    call record_check("symbol-structure", "symbol", group_id, issues[0] as .string, 0.0, "count", status, report)
+    if prefix == "dot" then do
+      if valid then do
+        pixels = shape_data[5] * scale
+        status = "fail"
+        if pixels >= 4.0 then status = "pass"
+        call record_check("assignment-dot-extent", "symbol", group_id, pixels as .string, 4.0, "css-px", status, report)
+      end
+      else call record_check "assignment-dot-extent", "symbol", group_id, "null", 4.0, "css-px", "unmeasured", report, "A complete assignment dot is required"
+    end
+
+  reporting: method
+    arg scale = .float
+    data = _data
+    managers = .string[]
+    seen = .data..StringTreeMap()
+    groups = .string[]
+    i = .int
+    manager = .string
+    do i = 1 to _edge_rows[0]
+      edge = _edge_rows[i]
+      manager = member(data, edge, "reporting_group")
+      if manager == "" then do
+        if \reporting_ports(data, edge) | member(data, edge, "head") \== "none" | member(data, edge, "line") == "dashed" then iterate
+        manager = member(data, edge, "target")
+        if member(data, slot_for(_nodes, manager), "shape") \== "org-role" | ,
+          member(data, slot_for(_nodes, member(data, edge, "source")), "shape") \== "org-role" then iterate
+      end
+      if member(data, edge, "source") == manager | manager == "" then iterate
+      groups[i] = manager
+      if seen.get(manager) == "" then do
+        call seen.put(manager, "yes")
+        managers[managers[0] + 1] = manager
+      end
+    end
+    do g = 1 to managers[0]
+      manager = managers[g]
+      rows = .int[]
+      do i = 1 to _edge_rows[0]
+        if i <= groups[0] then
+          if groups[i] == manager then rows[rows[0] + 1] = _edge_rows[i]
+      end
+      if rows[0] >= 2 then call reporting_group manager, rows, scale
+    end
+
+  reporting_group: method
+    arg manager = .string, rows = .int[], scale = .float
+    data = _data
+    manager_slot = slot_for(_nodes, manager)
+    bounds = box(data, manager_slot)
+    manager_valid = bounds[0] = 4 & member(data, manager_slot, "shape") == "org-role"
+    mx = .float
+    my = .float
+    if manager_valid then do
+      mx = bounds[1] + bounds[3] / 2.0
+      my = bounds[2] + bounds[4]
+    end
+    ids = .string[]
+    names = .string[]
+    invalid = .string[]
+    unavailable = .string[]
+    bars = .string[]
+    branches = .float[]
+    report_x = .float[]
+    sorted = .int[]
+    known_bar = 0
+    low = .float
+    high = .float
+    branch = .float[]
+    i = .int
+    j = .int
+    base = .int
+    do i = 1 to rows[0]
+      edge = rows[i]
+      id = member(data, edge, "id")
+      names[i] = id
+      ids[i] = jsonquote(id)
+      report = slot_for(_nodes, member(data, edge, "source"))
+      child = box(data, report)
+      base = (i - 1) * 3
+      branches[base + 1] = 0.0
+      branches[base + 2] = 0.0
+      branches[base + 3] = 0.0
+      report_x[i] = 0.0
+      if \manager_valid | child[0] = 0 then do
+        unavailable[unavailable[0] + 1] = ids[i]
+        iterate
+      end
+      report_x[i] = child[1] + child[3] / 2.0
+      j = sorted[0] + 1
+      do while j > 1
+        k = sorted[j - 1]
+        if report_x[k] < report_x[i] | (report_x[k] = report_x[i] & names[k] << id) then leave
+        sorted[j] = k
+        j = j - 1
+      end
+      sorted[j] = i
+      if data.member(edge, "points") = 0 & data.member(edge, "path") = 0 then do
+        unavailable[unavailable[0] + 1] = ids[i]
+        iterate
+      end
+      branch = reporting_branch(data, edge, manager, member(data, report, "shape"), report_x[i], child[2], mx, my)
+      if branch[0] = 0 then do
+        invalid[invalid[0] + 1] = ids[i]
+        iterate
+      end
+      branches[base + 1] = 1.0
+      branches[base + 2] = branch[1]
+      branches[base + 3] = branch[2]
+      if branch[1] > 0.0 then do
+        bars[bars[0] + 1] = jsonquote(id) || ':' || branch[2]
+        if known_bar then do
+          low = floatmin(low, branch[2])
+          high = floatmax(high, branch[2])
+        end
+        else do
+          low = branch[2]
+          high = branch[2]
+          known_bar = 1
+        end
+      end
+    end
+    ordered = .string[]
+    if sorted[0] = ids[0] then do i = 1 to sorted[0]
+      ordered[i] = ids[sorted[i]]
+    end
+    else ordered = ids
+    same_bar = known_bar & invalid[0] = 0 & unavailable[0] = 0 & near(low, high)
+    attachment = "null"
+    if manager_valid then attachment = point_json(mx, my)
+    separation = "null"
+    if known_bar then separation = (high - low) as .string
+    evidence = '{"manager":' || jsonquote(manager) || ',"routes":' || jsonarray(ordered) || ',"manager_attachment_pt":' || ,
+      attachment || ',"invalid_routes":' || jsonarray(invalid) || ',"unmeasured_routes":' || jsonarray(unavailable) || ,
+      ',"bar_y_pt":{' || list_join(bars) || '},"separation_pt":' || separation || ',"common_bar":' || boolean_json(same_bar) || '}'
+    _reports[_reports[0] + 1] = evidence
+    status = "pass"
+    value = invalid[0] as .string
+    if invalid[0] > 0 then status = "fail"
+    else if unavailable[0] > 0 then do
+      status = "unmeasured"
+      value = "null"
+    end
+    call record_check("reporting-branch-shape", "manager", manager, value, 0.0, "count", status, evidence)
+    if \known_bar | ((invalid[0] > 0 | unavailable[0] > 0) & (high - low) * scale <= 1.0) then
+      call record_check("reporting-bar-split", "manager", manager, "null", 1.0, "css-px", "unmeasured", evidence, "A complete reporting bar could not be measured")
+    else do
+      split = (high - low) * scale
+      status = "pass"
+      if split > 1.0 then status = "fail"
+      call record_check("reporting-bar-split", "manager", manager, split as .string, 1.0, "css-px", status, evidence)
+    end
+    if rows[0] % 2 = 1 & sorted[0] = rows[0] then do
+      middle = (rows[0] + 1) / 2
+      i = sorted[middle]
+      x = report_x[i]
+      if \near(x, report_x[sorted[middle - 1]]) & \near(x, report_x[sorted[middle + 1]]) then do
+        base = 3 * (i - 1)
+        status = "unmeasured"
+        jog = "null"
+        pixels = "null"
+        if branches[base + 1] > 0.0 then do
+          distance = floatabs(x - mx)
+          jog = distance as .string
+          pixels = (distance * scale) as .string
+          status = "pass"
+          if distance * scale > 1.0 then status = "fail"
+        end
+        details = left(evidence, length(evidence) - 1) || ',"report":' || jsonquote(member(data, rows[i], "source")) || ,
+          ',"report_x_pt":' || x || ',"jog_width_pt":' || jog || '}'
+        call record_check("reporting-central-jog", "relationship", names[i], pixels, 1.0, "css-px", status, details)
+      end
+    end
+    do i = 1 to rows[0] while \_limited
+      a = 3 * (i - 1)
+      if branches[a + 1] = 0.0 then iterate
+      do j = i + 1 to rows[0] while \_limited
+        b = 3 * (j - 1)
+        if branches[b + 1] = 0.0 | near(report_x[i], report_x[j]) then iterate
+        top = floatmin(branches[a + 3], branches[b + 3])
+        call contact(names[i], names[j], "reporting", manager, segment_json(mx, my, mx, top))
+        if same_bar & branches[a + 2] > 0.0 & branches[b + 2] > 0.0 then do
+          leftmost = floatmax(floatmin(mx, report_x[i]), floatmin(mx, report_x[j]))
+          rightmost = floatmin(floatmax(mx, report_x[i]), floatmax(mx, report_x[j]))
+          if rightmost > leftmost then
+            call contact(names[i], names[j], "reporting", manager, segment_json(leftmost, low, rightmost, low))
+        end
+      end
+    end
+
+  trunks: method
+    arg scale = .float
+    data = _data
+    declarations = .int[]
+    slot = data.member(_root, "routing_groups")
+    if slot > 0 & data.node_type(slot) \== "array" then
+      call record_check("shared-trunk-structure", "group", "routing_groups", "null", 0.0, "count", "unmeasured", "{}", "Expected routing group records")
+    call data.children(slot, declarations)
+    membership = .data..StringTreeMap()
+    listed = .data..StringTreeMap()
+    group_ids = .string[]
+    records = .data..StringTreeMap()
+    i = .int
+    id = .string
+    name = .string
+    do i = 1 to declarations[0]
+      record = declarations[i]
+      id = member(data, record, "id")
+      if id == "" then do
+        call record_check("shared-trunk-structure", "group", "routing_groups", "1", 0.0, "count", "fail", "{}", "Routing group lacks an ID")
+        iterate
+      end
+      if records.get(id) == "" then do
+        call records.put(id, record as .string)
+        group_ids[group_ids[0] + 1] = id
+      end
+      else call records.put(id, "0")
+      members = .int[]
+      call data.children(data.member(record, "edges"), members)
+      do j = 1 to members[0]
+        name = data.node_get(members[j])
+        if membership.get(name) == "" then call membership.put(name, id)
+        else call membership.put(name, "duplicate")
+      end
+    end
+    do i = 1 to _edge_rows[0]
+      edge = _edge_rows[i]
+      id = member(data, edge, "routing_group")
+      name = member(data, edge, "id")
+      if id == "" then do
+        if data.member(edge, "routing_kind") > 0 | data.member(edge, "routing_group") > 0 then
+          call record_check("shared-trunk-structure", "relationship", name, "1", 0.0, "count", "fail", "{}", "A trunk member needs a group ID")
+        iterate
+      end
+      if records.get(id) == "" then do
+        call records.put(id, "0")
+        group_ids[group_ids[0] + 1] = id
+      end
+      tally = slot_for(listed, id) + 1
+      call listed.put(id, tally as .string)
+    end
+    do i = 1 to group_ids[0]
+      id = group_ids[i]
+      call trunk(id, slot_for(records, id), slot_for(listed, id), membership, scale)
+    end
+
+  trunk: method
+    arg id = .string, record = .int, marked = .int, membership = .data..StringTreeMap, scale = .float
+    data = _data
+    issues = .string[]
+    ids = .string[]
+    names = .string[]
+    member_nodes = .int[]
+    row = data.member(record, "edges")
+    call data.children(row, member_nodes)
+    if member_nodes[0] < 2 | data.node_type(row) \== "array" then
+      issues[issues[0] + 1] = jsonquote("A directed trunk needs at least two distinct member edges")
+    if record = 0 then issues[issues[0] + 1] = jsonquote("Routing group declaration is missing or duplicated")
+    else if member(data, record, "kind") \== "trunk" then issues[issues[0] + 1] = jsonquote("Expected a directed trunk declaration")
+    if marked \= member_nodes[0] then issues[issues[0] + 1] = jsonquote("Declared members and edge routing_group metadata differ")
+    stem = point_list(data, data.member(record, "stem"))
+    bus = point_list(data, data.member(record, "bus"))
+    frame_valid = stem[0] = 4 & bus[0] = 4
+    if frame_valid then frame_valid = near(stem[2], stem[4]) & \near(stem[1], stem[3]) & ,
+      near(stem[3], bus[1]) & near(bus[1], bus[3]) & bus[2] < bus[4] & within(stem[2], bus[2], bus[4])
+    if \frame_valid then issues[issues[0] + 1] = jsonquote("Declared stem and bus need connected horizontal and vertical intervals")
+    source = .string
+    source_port = .string
+    stroke = .string
+    width = .float
+    actual_width = .float
+    minimum = .float
+    maximum = .float
+    target_x = .float
+    heights = .float[]
+    targets = .data..StringTreeMap()
+    low = .float
+    high = .float
+    i = .int
+    j = .int
+    stem_json = .string
+    if frame_valid then do
+      minimum = stem[2]
+      maximum = stem[2]
+    end
+    do i = 1 to member_nodes[0]
+      name = data.node_get(member_nodes[i])
+      names[i] = name
+      ids[i] = jsonquote(name)
+      edge = slot_for(_edges, name)
+      if edge = 0 | data.node_type(member_nodes[i]) \== "string" | membership.get(name) \== id | ,
+        member(data, edge, "routing_group") \== id | member(data, edge, "routing_kind") \== "trunk" then do
+        issues[issues[0] + 1] = jsonquote(name || ": foreign, missing or multiply declared trunk member")
+        iterate
+      end
+      a = member(data, edge, "source")
+      b = member(data, edge, "target")
+      port = member(data, edge, "source_port")
+      actual_stroke = member(data, edge, "stroke")
+      if data.node_float(data.member(edge, "stroke_width"), actual_width) \= 0 then actual_width = 0.0
+      if i = 1 then do
+        source = a
+        source_port = port
+        stroke = actual_stroke
+        width = actual_width
+      end
+      if a == "" | source \== a | port == "" | port \== source_port then
+        issues[issues[0] + 1] = jsonquote(name || ": trunk members need one common source and named port")
+      if b == "" | b == a | targets.get(b) \== "" then
+        issues[issues[0] + 1] = jsonquote(name || ": trunk members need distinct target owners")
+      call targets.put(b, "yes")
+      if actual_stroke == "" | actual_stroke \== stroke | actual_width <= 0.0 | \near(width, actual_width) then
+        issues[issues[0] + 1] = jsonquote(name || ": trunk members must use the same stroke paint and width")
+      if \frame_valid then iterate
+      coordinates = line_points(data, edge)
+      if coordinates[0] = 0 | member(data, edge, "line") == "dashed" then do
+        issues[issues[0] + 1] = jsonquote(name || ": trunk needs a solid straight-segment path")
+        iterate
+      end
+      finish = coordinates[0]
+      x = coordinates[finish - 1]
+      y = coordinates[finish]
+      if i = 1 then target_x = x
+      minimum = floatmin(minimum, y)
+      maximum = floatmax(maximum, y)
+      do j = 1 to heights[0]
+        if near(heights[j], y) then
+          issues[issues[0] + 1] = jsonquote(name || ": target attachment repeats another trunk branch")
+      end
+      heights[heights[0] + 1] = y
+      direction = 1
+      if x < stem[1] then direction = -1
+      if \near(x, target_x) | \within(stem[3], stem[1], x) | near(stem[3], x) | ,
+        \trunk_path(coordinates, stem, x, y) then
+        issues[issues[0] + 1] = jsonquote(name || ": detached route must follow the stem, bus and one target branch")
+      if \facing_port(data, slot_for(_nodes, a), port, stem[1], stem[2], direction) | ,
+        \facing_port(data, slot_for(_nodes, b), member(data, edge, "target_port"), x, y, -direction) then
+        issues[issues[0] + 1] = jsonquote(name || ": trunk must meet its named, opposite-facing horizontal ports")
+    end
+    if frame_valid then
+      if \near(minimum, bus[2]) | \near(maximum, bus[4]) then
+        issues[issues[0] + 1] = jsonquote("Declared bus does not cover exactly the member attachments")
+    verified = issues[0] = 0
+    segments = "[]"
+    pixels = "null"
+    if frame_valid then do
+      stem_json = segment_json(stem[1], stem[2], stem[3], stem[4])
+      segments = '[' || stem_json || ',' || segment_json(bus[1], bus[2], bus[3], bus[4]) || ']'
+      pixels = (floatabs(stem[3] - stem[1]) * scale) as .string
+    end
+    if verified then do i = 1 to names[0] while \_limited
+      do j = i + 1 to names[0] while \_limited
+        call contact(names[i], names[j], "trunk", id, stem_json)
+        low = floatmax(floatmin(stem[2], heights[i]), floatmin(stem[2], heights[j]))
+        high = floatmin(floatmax(stem[2], heights[i]), floatmax(stem[2], heights[j]))
+        if high > low then call contact(names[i], names[j], "trunk", id, segment_json(stem[3], low, stem[3], high))
+      end
+    end
+    report = '{"id":' || jsonquote(id) || ',"kind":"trunk","source":' || nullable(source) || ',"source_port":' || nullable(source_port) || ,
+      ',"edge_ids":' || jsonarray(ids) || ',"verified":' || boolean_json(verified) || ',"issues":' || jsonarray(issues) || ,
+      ',"shared_segments_pt":' || segments || ',"shared_prefix_length_px":' || pixels || '}'
+    _trunks[_trunks[0] + 1] = report
+    status = "fail"
+    if verified then status = "pass"
+    call record_check("shared-trunk-structure", "group", id, issues[0] as .string, 0.0, "count", status, report)
+
+list_join: procedure = .string
+  arg items = .string[]
+  result = ""
+  do i = 1 to items[0]
+    if i > 1 then result = result || ","
+    result = result || items[i]
+  end
+  return result
+
+reporting_ports: procedure = .int
+  arg data = .rxjson..jsondocument, edge = .int
+  return member(data, edge, "source_port") == "manager" & member(data, edge, "target_port") == "reports"
+
+reporting_branch: procedure = .float[]
+  arg data = .rxjson..jsondocument, edge = .int, manager = .string, role = .string, x = .float, y = .float, mx = .float, my = .float
+  result = .float[]
+  path = line_points(data, edge)
+  count = path[0]
+  if count < 4 | role \== "org-role" | \reporting_ports(data, edge) | member(data, edge, "head") \== "none" | ,
+    member(data, edge, "line") == "dashed" | member(data, edge, "target") \== manager then return result
+  if \close(path[1], path[2], x, y) | \close(path[count - 1], path[count], mx, my) then return result
+  child = 0
+  bar = 0
+  stem = 0
+  bar_y = .float
+  do i = 3 to count by 2
+    ax = path[i - 2]
+    ay = path[i - 1]
+    bx = path[i]
+    b_y = path[i + 1]
+    if near(ax, bx) then do
+      axis = x
+      if bar then axis = mx
+      if \near(ax, axis) | \near(bx, axis) | b_y > ay + 0.000001 then return result
+      if b_y < ay - 0.000001 then do
+        if bar then stem = 1
+        else child = 1
+      end
+    end
+    else do
+      if \near(ay, b_y) | \child | stem | (bx - ax) * (mx - x) <= 0.0 then return result
+      if \bar then bar_y = ay
+      if \near(ay, bar_y) | \near(b_y, bar_y) then return result
+      bar = 1
+    end
+  end
+  if \child | (bar & \stem) then return result
+  result[1] = bar as .float
+  result[2] = y
+  if bar then result[2] = bar_y
+  return result
+
+facing_port: procedure = .int
+  arg data = .rxjson..jsondocument, owner = .int, port = .string, x = .float, y = .float, direction = .int
+  bounds = box(data, owner)
+  if bounds[0] = 0 | port == "" then return 0
+  declared = point(data, data.member(data.member(owner, "ports"), port))
+  if declared[0] = 0 then return 0
+  boundary = bounds[1]
+  side = "west"
+  if direction > 0 then do
+    boundary = boundary + bounds[3]
+    side = "east"
+  end
+  definition = data.member(data.member(owner, "port_definitions"), port)
+  fraction = .float
+  if definition > 0 then do
+    if member(data, definition, "side") \== side | data.node_float(data.member(definition, "fraction"), fraction) \= 0 then return 0
+    if fraction < 0.0 | fraction > 1.0 | \near(y, bounds[2] + fraction * bounds[4]) then return 0
+  end
+  return close(declared[1], declared[2], x, y) & near(x, boundary) & within(y, bounds[2], bounds[2] + bounds[4])
+
+/* Traverse the expected polyline in order. Straight subdivisions and zero
+ * pieces are immaterial. A reversal, foreign branch or bypass fails. */
+trunk_path: procedure = .int
+  arg path = .float[], stem = .float[], x = .float, y = .float
+  if \close(path[1], path[2], stem[1], stem[2]) then return 0
+  waypoints = stem
+  if \near(stem[4], y) then do
+    waypoints[5] = stem[3]
+    waypoints[6] = y
+  end
+  waypoints[waypoints[0] + 1] = x
+  waypoints[waypoints[0] + 1] = y
+  step = 3
+  do i = 3 to path[0] by 2
+    ax = path[i - 2]
+    ay = path[i - 1]
+    bx = path[i]
+    b_y = path[i + 1]
+    if close(ax, ay, bx, b_y) then iterate
+    if step > waypoints[0] then return 0
+    tx = waypoints[step]
+    ty = waypoints[step + 1]
+    if near(ax, tx) then do
+      if \near(bx, tx) | \within(b_y, ay, ty) then return 0
+    end
+    else if \near(b_y, ty) | \near(ay, ty) | \within(bx, ax, tx) then return 0
+    if close(bx, b_y, tx, ty) then step = step + 2
+  end
+  return step > waypoints[0]
+
+symbol_geometry: procedure = .float[]
+  arg data = .rxjson..jsondocument, nodes = .data..StringTreeMap, spans = .data..StringTreeMap, ,
+    prefix = .string, id = .string, source = .string, target = .string, names = .string[], expose issues = .string[]
+  result = .float[]
+  shaft = slot_for(spans, id)
+  start_slot = slot_for(nodes, source)
+  end_slot = slot_for(nodes, target)
+  origin = member(data, start_slot, "shape")
+  destination = member(data, end_slot, "shape")
+  compatible = archimate_kind(origin, destination) == prefix
+  if prefix == "uml" then compatible = (origin == "uml-component" & destination == "uml-interface") | ,
+    (origin == "uml-class" & destination == "uml-class")
+  if source == target | \compatible | member(data, shaft, "source") \== source | member(data, shaft, "target") \== target then do
+    issues[issues[0] + 1] = jsonquote("Relationship shaft has foreign endpoints or incompatible direction")
+    return result
+  end
+  required_line = "solid"
+  required_head = "none"
+  if prefix == "dot" then required_head = "filled"
+  if prefix == "triangle" | (prefix == "uml" & origin == "uml-component") then required_line = "dashed"
+  if member(data, shaft, "line") \== required_line | member(data, shaft, "head") \== required_head then
+    issues[issues[0] + 1] = jsonquote("Relationship shaft must use " || required_line || " line and " || required_head || " head")
+  points = line_points(data, shaft)
+  if points[0] \= 4 then do
+    issues[issues[0] + 1] = jsonquote("Relationship shaft needs one nonzero straight segment")
+    return result
+  end
+  sx = points[1]
+  sy = points[2]
+  ex = points[3]
+  ey = points[4]
+  if close(sx, sy, ex, ey) then do
+    issues[issues[0] + 1] = jsonquote("Relationship shaft needs one nonzero straight segment")
+    return result
+  end
+  start_box = box(data, start_slot)
+  target_box = box(data, end_slot)
+  if \offset_match(data, shaft, start_box, "source", sx, sy) | \offset_match(data, shaft, target_box, "target", ex, ey) then
+    issues[issues[0] + 1] = jsonquote("Relationship shaft does not match its owner offsets")
+  dx = ex - sx
+  dy = ey - sy
+  extent = (dx * dx + dy * dy) ** 0.5
+  norm = floatmax(floatabs(dx), floatabs(dy))
+  if prefix == "uml" then norm = extent
+  vx = dx / norm
+  vy = dy / norm
+  axis = approached_axis(data, start_slot, start_box, sx, sy, -vx, -vy)
+  if axis = 0 & prefix \== "uml" then issues[issues[0] + 1] = jsonquote("Relationship shaft does not leave the source boundary")
+  if prefix == "dot" then do
+    modern = 0
+    legacy = 0
+    width = .float
+    do i = 1 to names[0]
+      span = slot_for(spans, names[i])
+      if span = 0 then iterate
+      width_slot = data.member(span, "stroke_width")
+      width = 1.5
+      if width_slot > 0 then
+        if data.node_float(width_slot, width) \= 0 then width = 0.0
+      if near(width, 1.5) then legacy = legacy + 1
+      else if near(width, 3.08673711421261) then modern = modern + 1
+      else do
+        legacy = legacy + 1
+        modern = modern + 1
+      end
+    end
+    if legacy > 0 & modern > 0 then
+      issues[issues[0] + 1] = jsonquote("Assignment dot strokes need the width of one supported construction")
+    if approached_axis(data, end_slot, target_box, ex, ey, vx, vy) = 0 then
+      issues[issues[0] + 1] = jsonquote("Relationship does not meet the target boundary")
+    if axis = 0 | (legacy = 0 & modern = 0) | (legacy > 0 & modern > 0) then return result
+    result = dot_geometry(sx, sy, vx, vy, axis, modern > 0)
+    longitudinal = ((result[16] - sx) * (result[16] - sx) + (result[17] - sy) * (result[17] - sy)) ** 0.5
+    if extent < longitudinal - 0.000001 then issues[issues[0] + 1] = jsonquote("Assignment dot extends past the relationship shaft")
+    return result
+  end
+  gap = 10.0
+  radius = 4.5
+  if prefix == "uml" then do
+    gap = 13.0
+    radius = 6.0
+  end
+  tip_x = ex + gap * vx
+  tip_y = ey + gap * vy
+  cross_x = -radius * vy
+  cross_y = radius * vx
+  if approached_axis(data, end_slot, target_box, tip_x, tip_y, vx, vy) = 0 then
+    issues[issues[0] + 1] = jsonquote("Triangle tip is detached from the target boundary")
+  result[1] = tip_x
+  result[2] = tip_y
+  result[3] = ex
+  result[4] = ey
+  result[5] = 2.0 * radius
+  if prefix == "triangle" then do
+    result[6] = ex + cross_x
+    result[7] = ey + cross_y
+    result[8] = tip_x
+    result[9] = tip_y
+    result[10] = tip_x
+    result[11] = tip_y
+    result[12] = ex - cross_x
+    result[13] = ey - cross_y
+    result[14] = ex - cross_x
+    result[15] = ey - cross_y
+    result[16] = ex + cross_x
+    result[17] = ey + cross_y
+  end
+  else do
+    result[6] = tip_x
+    result[7] = tip_y
+    result[8] = ex - cross_x
+    result[9] = ey - cross_y
+    result[10] = ex - cross_x
+    result[11] = ey - cross_y
+    result[12] = ex + cross_x
+    result[13] = ey + cross_y
+    result[14] = ex + cross_x
+    result[15] = ey + cross_y
+    result[16] = tip_x
+    result[17] = tip_y
+  end
+  return result
+
+dot_geometry: procedure = .float[]
+  arg sx = .float, sy = .float, vx = .float, vy = .float, axis = .int, modern = .int
+  result = .float[]
+  forward = 3.0
+  ux = vx
+  uy = vy
+  ax = vx
+  ay = vy
+  radius = 4.75
+  width = 5.5
+  if modern then do
+    norm = (vx * vx + vy * vy) ** 0.5
+    ux = vx / norm
+    uy = vy / norm
+    component = ux
+    if axis = 2 then component = uy
+    forward = 6.0 / floatabs(component)
+    ax = ux * 0.30901699437494745 + uy * 0.9510565162951535
+    ay = uy * 0.30901699437494745 - ux * 0.9510565162951535
+    width = 9.5
+  end
+  cx = sx + ux * forward
+  cy = sy + uy * forward
+  result[1] = sx
+  result[2] = sy
+  result[3] = cx
+  result[4] = cy
+  result[5] = width
+  do i = 1 to 5
+    x = cx
+    y = cy
+    if \modern then do
+      radius = 2.5 - floatabs((i - 3) as .float) / 2.0
+      x = cx - (i - 3) * uy
+      y = cy + (i - 3) * ux
+    end
+    base = 5 + (i - 1) * 4
+    result[base + 1] = x - radius * ax
+    result[base + 2] = y - radius * ay
+    result[base + 3] = x + radius * ax
+    result[base + 4] = y + radius * ay
+    if modern then do
+      next_x = ax * 0.80901699437494745 - ay * 0.5877852522924731
+      ay = ax * 0.5877852522924731 + ay * 0.80901699437494745
+      ax = next_x
+    end
+  end
+  return result

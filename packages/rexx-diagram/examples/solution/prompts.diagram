@@ -1,0 +1,46 @@
+diagram 2 graph
+view prompts label="How should an LLM review the diagram?" purpose="Show how an external agent uses guidance, evidence and an independent reading." audience="An agent author" question="What should the agent read before the inspector findings and how should it choose an edit?"
+use "solution.model"
+layout reading style=square spacing=adaptive
+frame panel label="How should an LLM review the diagram?" padding=16
+
+show guide label="Brief and diagram guide" width=162 height=70 wrap=balanced frame=panel
+show output label="Preview at 640 px" width=162 height=70 wrap=balanced frame=panel
+show report label="Inspector findings and limits" width=162 height=70 wrap=balanced frame=panel
+show alternatives label="Two drafts at the same width" width=162 height=70 wrap=balanced frame=panel
+show fresh label="Independent reader with no hints" width=162 height=70 wrap=balanced frame=panel
+show purpose label="What does the reader need to decide?" width=222 height=70 wrap=balanced style=accent frame=panel
+show trace label="Can I trace the main path and the exception?" width=222 height=70 wrap=balanced style=accent frame=panel
+show interpret width=222 height=70 wrap=balanced style=accent frame=panel
+show compare label="Which version is easier to follow and still correct?" width=222 height=70 wrap=balanced style=accent frame=panel
+show readback label="What happens if the preview is unclear?" width=222 height=70 wrap=balanced style=warning frame=panel
+
+pin guide x=0 y=0
+pin output x=0 y=101
+pin report x=0 y=202
+pin alternatives x=0 y=303
+pin fresh x=0 y=404
+pin purpose x=272 y=0
+pin trace x=272 y=101
+pin interpret x=272 y=202
+pin compare x=272 y=303
+pin readback x=272 y=404
+
+port inspect-answer-out node=purpose side=south
+port inspect-answer-in node=trace side=north
+port weigh-out node=trace side=south
+port weigh-in node=interpret side=north
+port try-edit-out node=interpret side=south
+port try-edit-in node=compare side=north
+port test-reading-out node=compare side=south
+port test-reading-in node=readback side=north
+
+show ask-purpose label="Plan"
+show ask-trace
+show ask-interpret
+show ask-compare
+show ask-reader label="Ask"
+show inspect-answer from-port=inspect-answer-out to-port=inspect-answer-in
+show weigh from-port=weigh-out to-port=weigh-in
+show try-edit from-port=try-edit-out to-port=try-edit-in
+show test-reading from-port=test-reading-out to-port=test-reading-in

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+here=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd -P)
+export CREXX_PROVIDER_PATH="$here/providers"
+unset CREXX_DIAGRAM_FORGED
+# RXForge has these decimal routines in its standard library. Load the
+# matching module explicitly so a project's working directory cannot supply it.
+exec "$here/rxvm" --no-autoload "$here/diagram.rxbin" "$here/rxfnsg.rxbin" -a "$@"

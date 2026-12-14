@@ -1,0 +1,154 @@
+/* cREXX License (MIT). Nominal style evidence for the public inspector. */
+options levelb
+namespace diagram_style expose luminance peers
+import data
+import rxfnsb
+import rxjson
+
+/* Opaque retained sRGB only. Compositing and local contrast belong to the
+ * native publication sampler. Never substitute black for a missing swatch. */
+linear_rgb: procedure = .float[]
+  arg colour = .string
+  channels = .float[]
+  if length(colour) \= 7 | left(colour, 1) \== "#" then return channels
+  digits = "0123456789ABCDEF"
+  hex = translate(colour)
+  if verify(substr(hex,2),digits) \= 0 then return channels
+  do i = 1 to 3
+    first = pos(substr(hex, 2 * i, 1), digits)
+    last = pos(substr(hex, 2 * i + 1, 1), digits)
+    value = ((16 * (first - 1) + last - 1) as .float) / 255.0
+    if value <= 0.04045 then channels[i] = value / 12.92
+    else channels[i] = ((value + 0.055) / 1.055) ** 2.4
+  end
+  return channels
+
+/** Relative luminance in [0,1], or -1 for unsupported paint. */
+luminance: procedure = .float
+  arg colour = .string
+  channels = linear_rgb(colour)
+  if channels[0] \= 3 then return -1.0
+  return 0.2126 * channels[1] + 0.7152 * channels[2] + 0.0722 * channels[3]
+
+/* CSS Color 4 conversion matrices, as in the original palette review.
+ * Compute each swatch once. Distances use native Oklab lightness 0..1. */
+swatch: class
+  _hex = .string
+  _l = .float
+  _a = .float
+  _b = .float
+  *: factory
+    arg hex = .string, rgb = .float[]
+    _hex = hex
+    r = rgb[1]
+    g = rgb[2]
+    b = rgb[3]
+    exponent = 1.0 / 3.0
+    l = (0.4122214694707631*r + 0.5363325372617348*g + 0.0514459932675022*b) ** exponent
+    m = (0.2119034958178252*r + 0.6806995506452344*g + 0.1073969535369406*b) ** exponent
+    s = (0.0883024591900564*r + 0.2817188391361215*g + 0.6299787016738222*b) ** exponent
+    _l = 0.2104542683093140*l + 0.7936177747023054*m - 0.0040720430116193*s
+    _a = 1.9779985324311684*l - 2.4285922420485799*m + 0.4505937096174110*s
+    _b = 0.0259040424655478*l + 0.7827717124575296*m - 0.8086757549230774*s
+  colour: method = .string
+    return _hex
+  light: method = .float
+    return _l
+  axis_a: method = .float
+    return _a
+  axis_b: method = .float
+    return _b
+  distance: method = .float
+    arg other = .swatch
+    dl = _l-other.light()
+    da = _a-other.axis_a()
+    db = _b-other.axis_b()
+    return (dl*dl+da*da+db*db) ** 0.5
+
+increment: procedure = .int
+  arg counts = .data..StringTreeMap, key = .string
+  value = counts.get(key)
+  n = 1
+  if value \== "" then n = 1+(value as .int)
+  call counts.put(key,n as .string)
+  return n
+
+/** Return review evidence, without turning a rare colour into a defect.
+ * @param samples retained paint or type observations in renderer order
+ * @param paint 1 selects fill/stroke, 0 selects face, size and weight */
+peers: procedure = .string
+  arg samples = .string[], paint = .int
+  doc = .rxjson..jsondocument(jsonarray(samples))
+  records = .int[]
+  call doc.children(doc.root(),records)
+  counts = .data..StringTreeMap()
+  leaders = .data..StringTreeMap()
+  variants = .data..StringTreeMap()
+  seen = .data..StringTreeMap()
+  colours = .swatch[]
+  groups = .string[]
+  keys = .string[]
+  i = .int
+  key = .string
+  group = .string
+  best = .string
+  distinct = 0
+  do i = 1 to records[0]
+    record = records[i]
+    group = doc.node_get(doc.member(record,"role")) || "/" || doc.node_get(doc.member(record,"text_style"))
+    groups[i] = group
+    call increment counts,group
+    if paint then do
+      fill = translate(doc.node_get(doc.member(record,"fill")))
+      stroke = translate(doc.node_get(doc.member(record,"stroke")))
+      key = fill || "/" || stroke
+      rgb = linear_rgb(fill)
+      if rgb[0] = 3 & seen.get(fill) == "" then do
+        call seen.put(fill,"yes")
+        distinct = distinct+1
+        if distinct <= 128 then colours[distinct] = .swatch(fill,rgb)
+      end
+      if (rgb[0] = 0 & fill \== "NONE") | (luminance(stroke) < 0.0 & stroke \== "NONE") then key = ""
+    end
+    else key = doc.node_get(doc.member(record,"font_family")) || "/" || doc.node_get(doc.member(record,"font_size_pt")) || ,
+      "/" || doc.node_get(doc.member(record,"font_weight"))
+    keys[i] = key
+    if key == "" then iterate
+    n = increment(variants,group || "/" || key)
+    best = leaders.get(group)
+    if best == "" then call leaders.put(group,key)
+    else if n > (variants.get(group || "/" || best) as .int) then call leaders.put(group,key)
+  end
+  deviations = .string[]
+  do i = 1 to records[0]
+    group = groups[i]
+    best = leaders.get(group)
+    if best == "" | keys[i] == "" | best == keys[i] then iterate
+    if 2*(variants.get(group || "/" || best) as .int) <= (counts.get(group) as .int) then iterate
+    id = doc.node_get(doc.member(records[i],"id"))
+    run = doc.node_get(doc.member(records[i],"run"))
+    detail = '{"id":' || jsonquote(id) || ',"role":' || jsonquote(doc.node_get(doc.member(records[i],"role")))
+    if run \== "" then detail = detail || ',"run":' || jsonquote(run)
+    deviations[deviations[0]+1] = detail || ',"style":' || jsonquote(keys[i]) || ',"majority":' || jsonquote(best) || '}'
+  end
+  report = '{"sample_count":' || records[0] || ',"deviations":' || jsonarray(deviations)
+  if \paint then return report || '}'
+  report = report || ',"distinct_fills":' || distinct
+  if distinct > 128 then return report || ',"nearest_status":"unmeasured","reason":"swatch-limit"}'
+  if distinct < 2 then return report || ',"nearest_status":"inapplicable"}'
+  closest = .string[]
+  do i = 1 to distinct
+    gap = 10.0
+    neighbour = 0
+    do j = 1 to distinct
+      if i = j then iterate
+      distance = colours[i].distance(colours[j])
+      if distance < gap then do
+        gap = distance
+        neighbour = j
+      end
+    end
+    closest[i] = '{"fill":' || jsonquote(colours[i].colour()) || ',"nearest":' || jsonquote(colours[neighbour].colour()) || ,
+      ',"delta_e_ok":' || gap || '}'
+  end
+  return report || ',"nearest_status":"measured","nearest":' || jsonarray(closest) || '}'

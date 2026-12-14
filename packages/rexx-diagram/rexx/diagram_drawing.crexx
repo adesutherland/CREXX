@@ -1,0 +1,296 @@
+/** Read-only world geometry and shaped text for a completed diagram.
+ * @docType library
+ */
+options levelb
+namespace diagram_drawing expose drawing from_result label_fit automatic_width automatic_height wrap_label
+import diagram
+import rxjson
+import data
+import rxfnsb
+
+/** Reserve twelve points on either side of the centred run.
+ * @param measured width including any glyph overhang
+ * @return whole points, at least the standard graph width
+ */
+automatic_width: procedure = .int
+  arg measured = .float
+  whole = floattrunc(measured) as .int
+  if whole < measured then whole = whole + 1
+  return intmax(104, 24 + whole)
+
+/** @param measured block height including leading and overhangs
+ * @return whole points with six points of padding above and below
+ */
+automatic_height: procedure = .int
+  arg measured = .float
+  whole = floattrunc(measured) as .int
+  if whole < measured then whole = whole + 1
+  return intmax(44, 12 + whole)
+
+/** Choose line breaks in the graph's actual typeface before positioning.
+ * Only replace ordinary inter-word spaces. Never split a long word or
+ * discard punctuation, extra spaces or a non-breaking space.
+ * @param document styled graph used to measure complete shaped strings
+ * @param label original single-line label
+ * @param width outer node width in points
+ * @param policy none, word (greedy) or balanced
+ * @return label with selected spaces changed to LF, empty on limit or invalid policy
+ */
+wrap_label: procedure = .string
+  arg document = .diagram..document, label = .string, width = .float, policy = .string
+  if policy == "none" | label == "" then return label
+  if policy \== "word" & policy \== "balanced" then return ""
+  available = floatmax(0.0, width - 24.0)
+  if document.label_width(label) <= available then return label
+  /* Keep the original offsets. The first pass takes the longest fitting
+   * prefix. A single over-wide word stays visible to the fit inspector. */
+  starts = .int[]
+  starts[1] = 1
+  count = 1
+  cursor = 1
+  size = length(label)
+  do forever
+    gap = pos(" ", label, cursor)
+    if gap = 0 then leave
+    cursor = gap + 1
+    if gap = 1 | gap = size then iterate
+    if substr(label, gap - 1, 1) == " " | substr(label, gap + 1, 1) == " " then iterate
+    count = count + 1
+    starts[count] = cursor
+  end
+  starts[count + 1] = size + 2
+  first = .int[]
+  start = .int
+  n = .int
+  line = 1
+  first[1] = 1
+  do i = 2 to count
+    start = starts[first[line]]
+    candidate = substr(label, start, starts[i + 1] - start - 1)
+    if document.label_width(candidate) > available then do
+      if line = 128 then return ""
+      line = line + 1
+      first[line] = i
+    end
+  end
+  first[line + 1] = count + 1
+  /* Work up from the last line so that a short tail can take words from
+   * its predecessor. Keep the line count, preserve ties and bound work. */
+  if policy == "balanced" then do n = line to 2 by -1
+    start = starts[first[n - 1]]
+    finish = starts[first[n + 1]] - 1
+    split = starts[first[n]]
+    best = floatmax(document.label_width(substr(label, start, split - start - 1)), ,
+      document.label_width(substr(label, split, finish - split)))
+    do j = first[n] - 1 to first[n - 1] + 1 by -1
+      split = starts[j]
+      lower = document.label_width(substr(label, split, finish - split))
+      if lower > available | lower >= best then leave
+      upper = document.label_width(substr(label, start, split - start - 1))
+      if upper > available | upper >= best then leave
+      best = floatmax(upper, lower)
+      first[n] = j
+    end
+  end
+  result = ""
+  do n = 1 to line
+    start = starts[first[n]]
+    if n > 1 then result = result || "0a"x
+    result = result || substr(label, start, starts[first[n + 1]] - start - 1)
+  end
+  return result
+
+/** @param result owned RXPA result. No SVG is requested.
+ * @return the same immutable reading as reopening result.geometry().
+ */
+from_result: procedure = .drawing
+  arg result = .diagram..result
+  return .drawing(.rxjson..jsondocument(result.geometry()))
+
+/** Index a frozen drawing once. Keys are scoped by object kind. */
+drawing: class
+  _data = .rxjson..jsondocument
+  _nodes = .data..StringTreeMap
+  _edges = .data..StringTreeMap
+  _valid = .int
+  _style = .int
+
+  /** @param document geometry JSON, including any persisted drawing evidence */
+  *: factory
+    arg document = .rxjson..jsondocument
+    _data = document
+    _valid = 0
+    if \_data.valid() then return
+    root = _data.root()
+    if _data.node_get(_data.member(root, "version")) \== "1" | _data.node_get(_data.member(root, "units")) \== "pt" | ,
+      _data.node_get(_data.member(root, "orientation")) \== "x-right-y-down" then return
+    _style = _data.member(root, "drawing")
+    _nodes = .data..StringTreeMap()
+    _edges = .data..StringTreeMap()
+    if \index_items(_data, root, "nodes", _nodes) then return
+    if \index_items(_data, root, "edges", _edges) then return
+    _valid = 1
+    return
+
+  /** @return false on a failed result, malformed index or unsupported geometry */
+  valid: method = .int
+    return _valid
+
+  /** @return the node record with shape, local paths, layout box and any run, or empty */
+  node: method = .string
+    arg id = .string
+    if \_valid then return ""
+    slot = _nodes.get(id)
+    if slot == "" then return ""
+    return _data.node_get(slot as .int)
+
+  /** @return the named attachment [x,y] in world points or empty */
+  port: method = .string
+    arg owner = .string, name = .string
+    if \_valid then return ""
+    slot = _nodes.get(owner)
+    if slot == "" then return ""
+    return _data.node_get(_data.member(_data.member(slot as .int, "ports"), name))
+
+  /** @return the actual connector path including cubic controls or empty */
+  path: method = .string
+    arg edge = .string
+    if \_valid then return ""
+    slot = _edges.get(edge)
+    if slot == "" then return ""
+    return _data.node_get(_data.member(slot as .int, "path"))
+
+  /** @param id node ID
+   * @return the shaped fit for the entire centred label, including wrapped lines */
+  text_fit: method = .label_fit
+    arg id = .string
+    if \_valid then return .label_fit(_data, 0, 0)
+    slot = _nodes.get(id)
+    if slot == "" then return .label_fit(_data, 0, 0)
+    return .label_fit(_data, slot as .int, _style)
+
+index_items: procedure = .int
+  arg doc = .rxjson..jsondocument, root = .int, name = .string, index = .data..StringTreeMap
+  array = doc.member(root, name)
+  if doc.node_type(array) \== "array" then return 0
+  items = .int[]
+  call doc.children(array, items)
+  id = .string
+  do i = 1 to items[0]
+    if doc.node_string(doc.member(items[i], "id"), id) \= 0 | id == "" then return 0
+    if index.get(id) \== "" then return 0
+    call index.put(id, items[i] as .string)
+  end
+  return 1
+
+/** Fit measures reserved layout and ink in points before clipping or coverage.
+ * The logical box includes spaces. Bearings may put ink outside that box.
+ */
+label_fit: class
+  _state = .string
+  _reason = .string
+  _detail = .string
+  _trial = .int
+  _overflow = .float
+
+  *: factory
+    arg doc = .rxjson..jsondocument, node = .int, style = .int
+    _state = "unmeasured"
+    _reason = "unknown-node"
+    _detail = ""
+    _trial = 0
+    _overflow = 0.0
+    if node = 0 then return
+    _reason = "missing-label-run"
+    run = doc.member(node, "label_run")
+    if run = 0 | doc.node_get(doc.member(style, "version")) \== "1" then return
+    _reason = "invalid-label-run"
+    if doc.node_get(doc.member(style, "engine")) \== "Pango" then return
+    if doc.node_get(doc.member(run, "text")) \== doc.node_get(doc.member(node, "label")) then return
+    lines = doc.member(run, "lines")
+    wrapped = doc.member(node, "wrapped_label")
+    if lines > 0 | wrapped > 0 then do
+      if doc.node_type(lines) \== "array" | doc.node_type(wrapped) \== "string" then return
+      count = doc.node_count(lines)
+      if count < 2 | count > 128 then return
+      restored = ""
+      do k = 1 to count
+        part = doc.element(lines, k)
+        if doc.node_type(doc.member(part, "text")) \== "string" then return
+        if k > 1 then restored = restored || "0a"x
+        restored = restored || doc.node_get(doc.member(part, "text"))
+      end
+      if restored \== doc.node_get(wrapped) then return
+      if changestr("0a"x, restored, " ") \== doc.node_get(doc.member(node, "label")) then return
+    end
+    family = doc.node_get(doc.member(style, "family"))
+    if family == "" then return
+    faces = doc.member(run, "faces")
+    if doc.node_type(faces) \== "array" | doc.node_count(faces) = 0 then return
+    missing = .int
+    if doc.node_int(doc.member(run, "missing"), missing) \= 0 | missing < 0 then return
+    if missing > 0 then do
+      _reason = "missing-glyphs"
+      return
+    end
+    box = .float[]
+    logical = .float[]
+    ink = .float[]
+    centre = .float[]
+    value = .float
+    do i = 1 to 4
+      if doc.node_float(doc.member(node, word("x y width height", i)), value) \= 0 then return
+      box[i] = value
+    end
+    if box[3] <= 0.0 | box[4] <= 0.0 then return
+    if \read_vector(doc, run, "logical", 4, logical) then return
+    if \read_vector(doc, run, "ink", 4, ink) then return
+    if \read_vector(doc, run, "centre", 2, centre) then return
+    spill = .float[]
+    need = .float[]
+    do axis = 1 to 2
+      extent = axis + 2
+      if logical[extent] <= 0.0 | ink[extent] < 0.0 then return
+      if floatabs(centre[axis] - box[axis] - box[extent] / 2.0) > 0.00001 then return
+      if floatabs(centre[axis] - logical[axis] - logical[extent] / 2.0) > 0.00001 then return
+      low = floatmin(logical[axis], ink[axis])
+      high = floatmax(logical[axis] + logical[extent], ink[axis] + ink[extent])
+      need[axis] = 2.0 * floatmax(centre[axis] - low, high - centre[axis])
+      spill[axis] = floatmax(0.0, box[axis] - low)
+      spill[extent] = floatmax(0.0, high - box[axis] - box[extent])
+      _overflow = floatmax(_overflow, floatmax(spill[axis], spill[extent]))
+    end
+    _trial = automatic_width(need[1])
+    _state = "pass"
+    if _overflow > 0.00001 then _state = "fail"
+    _reason = ""
+    _detail = ',"requested_family":' || jsonquote(family) || ',"resolved_faces":' || doc.node_get(faces) || ,
+      ',"box_width_pt":' || box[3] || ',"required_width_pt":' || need[1] || ',"box_height_pt":' || box[4] || ,
+      ',"required_height_pt":' || need[2] || ',"overflow_pt":{"left":' || spill[1] || ',"top":' || spill[2] || ,
+      ',"right":' || spill[3] || ',"bottom":' || spill[4] || '}'
+    if need[1] > box[3] + 0.00001 then _detail = _detail || ',"trial_width_pt":' || _trial
+    return
+
+  /** @return pass, fail or unmeasured */
+  status: method = .string
+    return _state
+  /** @return reason for unavailable evidence or empty */
+  reason: method = .string
+    return _reason
+  /** @return maximum protrusion on any side in world points, if measured */
+  overflow: method = .float
+    return _overflow
+  /** @return geometry evidence as a JSON object */
+  evidence: method = .string
+    return '{"status":' || jsonquote(_state) || _detail || '}'
+
+read_vector: procedure = .int
+  arg doc = .rxjson..jsondocument, run = .int, key = .string, size = .int, expose values = .float[]
+  vector = doc.member(run, key)
+  if doc.node_type(vector) \== "array" | doc.node_count(vector) \= size then return 0
+  value = .float
+  do i = 1 to size
+    if doc.node_float(doc.element(vector, i), value) \= 0 | floatabs(value) > 1000000000.0 then return 0
+    values[i] = value
+  end
+  return 1

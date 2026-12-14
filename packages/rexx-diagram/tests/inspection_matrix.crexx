@@ -1,0 +1,160 @@
+/* cREXX License (MIT). Independent inspector fixtures in logical points. */
+options levelb
+namespace inspection_matrix
+
+main: procedure = .int
+  arg args = .string[]
+  if args[0] >= 2 & args[1] == "diagram" then do
+    call emit_diagram args[2]
+    return 0
+  end
+  if args[0] \= 1 then return 2
+  select
+    when args[1] == "smoke" | args[1] == "deep" then do
+      call fixture "intrusion", 1, 1, 1, 640, 0, 0
+      call fixture "boundary", 2, 2, 2, 640, 0, 0
+      call fixture "unsupported", 3, 4, 1, 640, 0, 0
+      if args[1] == "smoke" then return 0
+    end
+    otherwise return 2
+  end
+
+  /* For each direction use each shape once. This covers all shape/contact
+     pairs. The fourth row supplies the missing direction/contact pair. */
+  direction = .int
+  do direction = 1 to 4
+    do shape = 1 to 3
+      contact = (direction + shape - 2) % 4 + 1
+      call fixture "pair-" || direction || "-" || shape, direction, shape, contact, 640, 0, 0
+    end
+    missing_contact = (direction + 2) % 4 + 1
+    call fixture "pair-" || direction || "-extra", direction, 3, missing_contact, 640, 0, 0
+  end
+
+  /* Same intrusion with the same IDs in every orientation and after a
+     translation. A square view keeps the point-to-pixel scale unchanged. */
+  do direction = 1 to 4
+    call fixture "translate-" || direction, direction, 1, 1, 640, -43, 69
+  end
+
+  /* The horizontal caption is 10 pt high in a 180 pt view. 216 px is
+     exactly the published 12 px threshold. The intrusion is unchanged. */
+  call fixture "below-size", 1, 1, 1, 215, 0, 0
+  call fixture "at-size", 1, 1, 1, 216, 0, 0
+  call fixture "above-size", 1, 1, 1, 217, 0, 0
+  return 0
+
+/* Canonical forward coordinate is x. The transverse coordinate is y.
+   Translate both the geometry and its viewBox; measured pixels must agree. */
+world_x: procedure = .int
+  arg x = .int, y = .int, direction = .int
+  if direction = 1 then return x
+  if direction = 2 then return 180 - x
+  return y
+
+world_y: procedure = .int
+  arg x = .int, y = .int, direction = .int
+  if direction = 3 then return x
+  if direction = 4 then return 180 - x
+  return y
+
+point: procedure = .string
+  arg x = .int, y = .int, direction = .int, tx = .int, ty = .int
+  return (tx + world_x(x, y, direction)) || ',' || (ty + world_y(x, y, direction))
+
+fixture: procedure
+  arg name = .string, direction = .int, shape = .int, contact = .int, width = .int, tx = .int, ty = .int
+  /* Contacts with the open caption rectangle x=[75,95], y=[40,50].
+     The cubic has endpoint height y-3 and two controls at y+1. Its
+     midpoint is (85,y) and its maximum transverse height is exactly y. */
+  case_height = .int[]
+  case_height[1] = 46
+  case_height[2] = 40
+  case_height[3] = 34
+  case_height[4] = 41
+  y = case_height[contact]
+  select
+    when shape = 1 then branch = '["M",' || point(20, y, direction, tx, ty) || '],["L",' || point(150, y, direction, tx, ty) || ']'
+    when shape = 2 then branch = '["M",' || point(20, y - 12, direction, tx, ty) || '],["L",' || point(65, y - 12, direction, tx, ty) || ,
+      '],["L",' || point(65, y, direction, tx, ty) || '],["L",' || point(150, y, direction, tx, ty) || ']'
+    when shape = 3 then branch = '["M",' || point(20, y - 3, direction, tx, ty) || '],["C",' || ,
+      point(50, y + 1, direction, tx, ty) || ',' || point(120, y + 1, direction, tx, ty) || ',' || ,
+      point(150, y - 3, direction, tx, ty) || ']'
+    otherwise branch = '["M",' || point(20, y, direction, tx, ty) || '],["Q",' || ,
+      point(85, y, direction, tx, ty) || ',' || point(150, y, direction, tx, ty) || ']'
+  end
+  left = world_x(75, 40, direction)
+  top = world_y(75, 40, direction)
+  caption_width = 20
+  caption_height = 10
+  if direction = 2 then left = left - 20
+  if direction >= 3 then do
+    caption_width = 10
+    caption_height = 20
+    if direction = 4 then top = top - 20
+  end
+  label_bounds = (left + tx) || ',' || (top + ty) || ',' || caption_width || ',' || caption_height
+  shape_fields = ',"style":"default","stroke":"#555555","stroke_width":1'
+  geometry = '{"version":1,"units":"pt","orientation":"x-right-y-down","bounds":[' || tx || ',' || ty || ,
+    ',180,180],"nodes":[],"edge_palette":{"default":"#555555"},"edges":[' || ,
+    '{"id":"caption","source":"fork","target":"receipt","label":"Receipt","label_bounds":[' || label_bounds || '],"path":[["M",' || ,
+    point(20, 20, direction, tx, ty) || '],["L",' || point(150, 20, direction, tx, ty) || ']]' || shape_fields || '},' || ,
+    '{"id":"branch","source":"fork","target":"rejection","path":[' || branch || ']' || shape_fields || '}]}'
+  expected = "clear"
+  if contact = 1 | contact = 4 then expected = "finding"
+  if shape = 3 & contact = 2 then expected = "uncertain"
+  if shape = 4 then expected = "unsupported"
+  say name direction width expected geometry
+  return
+
+/* Two 104 pt boxes leave 66 pt between their facing ports at a pin
+   separation of 170 pt. The wide control adds 84 pt without changing text.
+   The four-direction panel keeps the endpoint IDs and ports fixed. */
+emit_diagram: procedure
+  arg name = .string
+  ax = 0
+  ay = 0
+  bx = 0
+  target_y = 0
+  select
+    when name == "left" then do
+      ax = 170
+      out_side = "west"
+      in_side = "east"
+    end
+    when name == "down" then do
+      target_y = 170
+      out_side = "south"
+      in_side = "north"
+    end
+    when name == "up" then do
+      ay = 170
+      out_side = "north"
+      in_side = "south"
+    end
+    otherwise do
+      bx = 170
+      if name == "wide" then bx = 254
+      if name == "offset" then do
+        bx = 254
+        target_y = 102
+      end
+      if name == "obstructed" then bx = 362
+      out_side = "east"
+      in_side = "west"
+    end
+  end
+  say "diagram 2 graph"
+  say 'view test purpose="Trace the request" audience="Engineers" question="Where is the request sent?"'
+  say 'component a label="Intake" width=104 height=104'
+  caption = "Check availability"
+  say 'component b label="Ledger" width=104 height=104'
+  if name == "short" then caption = "Check"
+  if name == "obstructed" then say 'component queue label="Queue" width=80 height=70'
+  say 'relationship check from=a to=b label="' || caption || '" from-port=out to-port=in'
+  say "pin a x=" || ax || " y=" || ay
+  say "pin b x=" || bx || " y=" || target_y
+  if name == "obstructed" then say "pin queue x=180 y=38"
+  say "port out node=a side=" || out_side
+  say "port in node=b side=" || in_side
+  return

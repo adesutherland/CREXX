@@ -1,6 +1,6 @@
 /** Parse named records with Level L and validate their vocabulary in Rexx. */
 options levelb
-namespace diagram_v2_syntax expose parse_v2 parse_v2_buffer source_document source_declaration source_diagnostic validate_declaration valid_decimal
+namespace diagram_v2_syntax expose parse_v2 parse_v2_buffer parse_text source_document source_declaration source_diagnostic validate_declaration valid_decimal
 import diagram_v2_grammar
 import diagram_v2_schema
 import diagram_syntax
@@ -35,6 +35,13 @@ parse_v2: procedure = .source_document
   grammar = diagram_v2_grammar..language()
   call parse_source document, records, source, grammar, tokens
   return document
+
+/** Parse an in-memory candidate using the file's logical path for diagnostics. */
+parse_text: procedure = .source_document
+  arg path = .string, text = .string
+  tokens = .llcore..stream
+  starts = .int[]
+  return parse_v2_buffer(path, text as .binary, diagram_v2_grammar..language(), tokens, starts)
 
 /** Parse a UTF-8 editor buffer with the diagram v2 definition. Tokens and
  * line starts use original byte offsets. A buffer without a final LF has
@@ -337,6 +344,20 @@ valid_value: procedure = .int
       return verify(left(value, 4) || substr(value, 6, 2) || right(value, 2), "0123456789") = 0
     end
     when kind == "point" | kind == "number" then return valid_decimal(value)
+    when kind == "8..512" then do
+      if valid_decimal(value) = 0 | left(value, 1) == "-" then return 0
+      separator = pos(".", value)
+      if separator = 0 then separator = length(value) + 1
+      whole = left(value, separator - 1)
+      whole = strip(strip(whole, "L", "+"), "L", "0")
+      if length(whole) < 1 | length(whole) > 3 then return 0
+      points = whole as .int
+      if points = 512 then do
+        if separator >= length(value) then return 1
+        return verify(substr(value, separator + 1), "0") = 0
+      end
+      return points >= 8 & points < 512
+    end
     when kind == "integer-point" then do
       if left(value, 1) == "-" then value = substr(value, 2)
       return length(value) >= 1 & length(value) <= 4 & verify(value, "0123456789") = 0
@@ -635,7 +656,7 @@ source_document: class
       return
     end
     _route = "notation"
-    if _type == "model" | _name == "graph" | diagram_v2_schema..booking_view(_name) then _route = "model"
+    if _type == "model" | _name == "graph" | diagram_v2_schema..typed_view(_name) then _route = "model"
     i = .int
     declaration = .source_declaration
     keyword = .string

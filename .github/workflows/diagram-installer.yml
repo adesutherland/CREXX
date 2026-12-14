@@ -1,0 +1,107 @@
+name: Diagram Apple Silicon installer
+
+# Keep Apple credentials away from pull requests, tags and arbitrary refs.
+# A push on the dedicated branch bootstraps this workflow before it reaches
+# the default branch. A candidate never publishes itself.
+on:
+  push:
+    branches: [temp/diagram-generator]
+    paths:
+      - packages/rexx-diagram/**
+      - .github/workflows/diagram-installer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagram-apple-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    if: >-
+      github.repository == 'adesutherland/CREXX' &&
+      (github.ref == 'refs/heads/temp/diagram-generator' ||
+       github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master')
+    runs-on: macos-26
+    timeout-minutes: 110
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE: packages/rexx-diagram
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Prepare the Apple Silicon builder
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          brew install cmake ninja pkgconf llvm graphviz librsvg
+          brew list --versions cmake ninja pkgconf llvm graphviz librsvg
+          version=$(plutil -extract version raw -o - "$PACKAGE/alpha/capabilities.json")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir "$RUNNER_TEMP/delivery" "$RUNNER_TEMP/build-diagram"
+          echo "BUILD=$RUNNER_TEMP/build-diagram" >> "$GITHUB_ENV"
+          echo "INSTALLER=$RUNNER_TEMP/delivery/cREXX-Diagram-$version-arm64.pkg" >> "$GITHUB_ENV"
+
+      - name: Build the matching SDK, routing libraries and RXForge application
+        run: bash "$PACKAGE/alpha/build-macos.sh" "$BUILD"
+
+      - name: Exercise the same projects and commands under RXVM and RXForge
+        run: |
+          bash "$PACKAGE/tests/check_alpha_bundle.sh" "$BUILD/diagram/rxvm-bundle"
+          bash "$PACKAGE/tests/check_alpha_bundle.sh" "$BUILD/diagram/alpha-bundle"
+
+      - name: Check the advertised syntax examples and offline gallery
+        run: cmake --build "$BUILD/diagram" --target rexx_diagram_review
+
+      - name: Sign the native files and the versioned installer
+        env:
+          APPLE_DEVELOPER_ID_CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_BASE64 }}
+          APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash "$PACKAGE/alpha/sign-hosted.sh" "$BUILD/diagram/alpha-bundle" "$INSTALLER"
+
+      - name: Verify the signed product before submission
+        run: bash "$PACKAGE/tests/check_alpha_package.sh" "$INSTALLER"
+
+      - name: Require Apple notarisation
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          result="$RUNNER_TEMP/notarisation.json"
+          xcrun notarytool submit "$INSTALLER" --apple-id "${APPLE_ID:?}" \
+            --team-id "${APPLE_TEAM_ID:?}" --password "${APPLE_APP_SPECIFIC_PASSWORD:?}" \
+            --wait --timeout 30m --output-format json > "$result"
+          plutil -extract status raw -o - "$result"
+          test "$(plutil -extract status raw -o - "$result")" = Accepted
+
+      - name: Attach the ticket and test the exact download
+        run: |
+          bash scripts/staple-macos-installer.sh "$INSTALLER"
+          spctl --assess --type install --verbose=2 "$INSTALLER"
+          bash "$PACKAGE/tests/check_alpha_package.sh" "$INSTALLER"
+          cp "$PACKAGE/examples/alpha-quickstart.md" "$RUNNER_TEMP/delivery/Start-here.md"
+          git -C "$BUILD/adaptagrams" archive --format=tar.gz --prefix=adaptagrams/ \
+            -o "$RUNNER_TEMP/delivery/Adaptagrams-source.tar.gz" HEAD -- cola/libavoid cola/libvpsc
+          cd "$RUNNER_TEMP/delivery"
+          shasum -a 256 ./*.pkg
+
+      - name: Keep the verified installer for the release decision
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: crexx-diagram-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/delivery/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

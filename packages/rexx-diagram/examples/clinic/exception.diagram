@@ -1,0 +1,21 @@
+diagram 2 graph
+view transport-exception audience="Transport desk lead" purpose="Review the proposed shortcut and the return path for corrected details" question="Which path lets a ride be assigned before pickup details are confirmed?"
+use "repeat-riders.model"
+show receive width=108
+show confirm width=128 style=accent
+show assign width=116
+show ask width=128 style=muted
+show review
+show confirmed
+show incomplete from-port=missing to-port=enter
+show update from-port=west to-port=return
+show reuse-details label="Reuse repeat riders’ pickup details (draft)" from-port=fast-out to-port=fast-in
+pin receive x=0 y=0
+pin confirm x=162 y=0
+pin assign x=390 y=0
+pin ask x=162 y=125
+port missing node=confirm side=south
+port enter node=ask side=north
+port return node=receive side=south
+port fast-out node=receive side=north
+port fast-in node=assign side=north

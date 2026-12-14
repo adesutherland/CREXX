@@ -1,0 +1,19 @@
+model 2 records
+// Fictional design exercise. These are proposed record rules, not observed facts.
+type entity meta=node desc="A business record"
+type relates meta=relationship from-types=entity to-types=entity desc="Each endpoint states its allowed count for one record at the other end"
+entity requester label="Requester"
+entity request label="Ride request"
+entity assignment label="Assignment"
+relates raises from=requester to=request label="raises" from-role="1" to-role="0..*"
+relates receives from=request to=assignment label="receives" from-role="1" to-role="0..1"
+
+type dataset meta=node desc="A collection read or written by an operation"
+type transform meta=node desc="An operation that derives records"
+type input meta=relationship directed=true from-types=dataset to-types=transform
+type output meta=relationship directed=true from-types=transform to-types=dataset
+dataset confirmed label="Confirmed requests"
+transform group label="Group by route"
+dataset list label="Dispatch list"
+input read from=confirmed to=group label="Read pickups"
+output write from=group to=list label="Write stops"

@@ -3,7 +3,7 @@
  * @docType library
  */
 options levelb
-namespace diagram_uml_structure expose read_structure
+namespace diagram_uml_structure expose read_structure draw_structure
 import diagram
 import diagram_text
 import rxfnsb
@@ -16,12 +16,19 @@ import rxfnsb
 read_structure: procedure = .diagram..document
   arg path = .string, expose error = .string
   failure = .diagram..document
-  error = ""
-  line_number = 1
   source = .string[]
   source = diagram_text..read_v1_source(path, error)
   if error \== "" then return failure
+  return draw_structure(source, path, error)
 
+/** @param source grammar-checked records with the UML header adapted
+ * @param path source path used in diagnostics
+ * @param error receives the first diagnostic, or an empty string on success
+ * @return laid-out document or an uninitialized document on failure */
+draw_structure: procedure = .diagram..document
+  arg source = .string[], path = .string, expose error = .string
+  failure = .diagram..document
+  line_number = 1
   document = .diagram..document()
   do
     error = build_structure(source, document, line_number)

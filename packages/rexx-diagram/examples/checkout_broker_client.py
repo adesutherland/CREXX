@@ -32,8 +32,6 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "session-broker"))
 from broker_client import BrokerClient
-from diagram_miro import scene_from_drawing
-from diagram_placement import source_revision
 
 
 def canonical(value):
@@ -42,6 +40,15 @@ def canonical(value):
 
 def digest(value):
     return sha256(canonical(value).encode("utf-8")).hexdigest()
+
+
+def source_revision(projection, updated_source=None):
+    """Check the broker receipt independently against the exact local files."""
+    view = Path(projection["source"]).resolve()
+    paths = {view, *(Path(path).resolve() for path in projection["sources"])}
+    hashes = {path: sha256(updated_source if path == view and updated_source is not None
+                           else path.read_bytes()).hexdigest() for path in paths}
+    return digest(sorted((os.path.relpath(path, view.parent), checksum) for path, checksum in hashes.items()))
 
 
 def read_json(path):
@@ -94,6 +101,8 @@ def command(tool, *arguments):
         except (json.JSONDecodeError, AttributeError):
             reason = run.stderr.strip() or run.stdout.strip()
         raise ValueError(reason or f"{arguments[0]} exited with status {run.returncode}")
+    if arguments[0] == "view-edit":
+        return  # The command prints a diff. Reconcile against the durable receipt below.
     result = json.loads(run.stdout)
     if not isinstance(result, dict):
         raise ValueError(f"{arguments[0]} did not return a JSON object")
@@ -192,7 +201,10 @@ def exchange_one(args):
         session = connection["session"]
         client = BrokerClient(connection["url"], connection["token"])
         if args.publish:
-            scene = scene_from_drawing(args.drawing)
+            with TemporaryDirectory(prefix=".publish-", dir=args.state) as directory:
+                app = Path(directory) / "app"
+                command(args.tool, "miro-export", args.drawing, app)
+                scene = read_json(app / "scene.json")
             projection, revision = current_state(args.tool, args.source)
             if scene["sourceRevision"] != revision or scene["view"] != projection["view"]:
                 raise ValueError("Draw the current view before publishing its scene")

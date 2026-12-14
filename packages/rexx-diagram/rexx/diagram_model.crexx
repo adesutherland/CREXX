@@ -24,6 +24,10 @@ shared_model: class
   _views = .string[]
   _metadata = .string
   _docs = .diagram_v2_syntax..source_document[]
+  _buffers = .data..StringTreeMap
+  _frozen = .int
+  _remember = .int
+  _captured = .string[]
   _sources = .string[]
   _model_names = .string[]
   _diagnostics = .string[]
@@ -69,6 +73,9 @@ shared_model: class
   _summary_marks = .data..StringTreeMap
 
   *: factory
+    _frozen = 0
+    _remember = 0
+    _buffers = .data..StringTreeMap()
     _file_slots = .data..StringTreeMap()
     _seen = .data..StringTreeMap()
     _active = .data..StringTreeMap()
@@ -82,6 +89,24 @@ shared_model: class
     _summary_marks = .data..StringTreeMap()
     _metadata = "{}"
     return
+
+  /** Supply UTF-8 source before read. Imports keep their normal relative base. */
+  supply: method
+    arg path = .string, text = .string
+    call _buffers.put(absolute_path(path), text)
+
+  /** A replay may resolve only files captured by the originating draw. */
+  freeze: method
+    _frozen = 1
+
+  /** Opt in before read to retain exactly the UTF-8 inputs that produced
+   * this projection. Ordinary drawings never expose their source buffers. */
+  remember: method
+    _remember = 1
+
+  /** @return JSON source closure in first-visit order, for editable drawings. */
+  captured: method = .string
+    return jarray(_captured)
 
   read: method
     arg path = .string, views = .string[]
@@ -125,7 +150,26 @@ shared_model: class
     slot = index_of(_file_slots.get(path))
     document = .diagram_v2_syntax..source_document
     if slot = 0 then do
-      document = diagram_v2_syntax..parse_v2(path)
+      supplied = _buffers.containsKey(path)
+      select
+        when supplied then document = diagram_v2_syntax..parse_text(path, _buffers.get(path))
+        when _frozen then do
+          document = .diagram_v2_syntax..source_document(path)
+          call document.report(.diagram_v2_syntax..source_diagnostic("SOURCE_READ", path, 1, 1, 1, "", "captured input", "", ,
+            "Missing source in placed drawing"))
+        end
+        when _remember then do
+          do
+            content = readbinary(path) as .string
+            document = diagram_v2_syntax..parse_text(path, content)
+            _captured[_captured[0]+1] = '{"path":' || jq(path) || ',"text":' || jq(content) || '}'
+          on signal notready, unicode_error as problem
+            document = .diagram_v2_syntax..source_document(path)
+            call document.report(.diagram_v2_syntax..source_diagnostic("SOURCE_READ", path, 1, 1, 1, "", "UTF-8 source", "", problem.message()))
+          end
+        end
+        otherwise document = diagram_v2_syntax..parse_v2(path)
+      end
       slot = _docs[0] + 1
       _docs[slot] = document
       _sources[slot] = jq(path)
@@ -363,7 +407,7 @@ shared_model: class
       if diagnostic.code() \== "" then call report_unique(diagnostic.json())
       if _inline[slot] = 0 then do i = 1 to row.field_count()
         field = row.field_name(i)
-        if listed(field, "x y width height weight frame style port from-port to-port pin-x pin-y") then
+        if listed(field, "x y width height wrap weight frame style port from-port to-port pin-x pin-y") then
           call issue("D10_VIEW_IN_MODEL", row, field, "model fields", ,
             "Set " || field || " on show " || _id[slot], "A shared model cannot own " || field)
       end
@@ -587,6 +631,14 @@ shared_model: class
             iterate
           end
           if keyword == "show" then do
+            if row.has("wrap") & (structure_for(slot) \== "node" | _kind \== "graph" | type_for(slot) == "container") then
+              call issue("D10_WRAP_CONTEXT", row, "wrap", "a graph node", ,
+                "Set wrap on a node with a width", "Only graph node labels support wrapping")
+            if row.has("clearance") & (_kind \== "graph" | structure_for(slot) \== "relationship") then do
+              call issue("D10_CLEARANCE_CONTEXT", row, "clearance", "a relationship shown in a graph view", ,
+                "Set clearance on a relationship show or summary in a graph view", ,
+                "Clearance is a routing control for graph relationships")
+            end
             if _shown[slot] = 2 then do
               prior = _selection[slot]
               call issue("D10_DUPLICATE_SHOW", row, "", "one show per model ID", ,
@@ -716,7 +768,7 @@ shared_model: class
 
   check_mapping: method
     arg type = .string, row = .diagram_v2_syntax..source_declaration
-    if _kind == "graph" | diagram_v2_schema..booking_view(_kind) then return
+    if _kind == "graph" | diagram_v2_schema..typed_view(_kind) then return
     if _mapping.containsKey(type) then return
     if diagram_v2_schema..notation_accepts(_kind, type) then return
     call issue("D10_NOTATION_MAPPING", row, "", "type mapped for " || _kind, ,
@@ -756,6 +808,9 @@ shared_model: class
     prior = .diagram_v2_syntax..source_declaration
     do i = 1 to summary_rows[0]
       row = _view_rows[summary_rows[i]]
+      if row.has("clearance") & _kind \== "graph" then
+        call issue("D10_CLEARANCE_CONTEXT", row, "clearance", "a relationship summary in a graph view", ,
+          "Set clearance on a summary in a graph view", "Clearance is a routing control for graph relationships")
       id = row.id()
       prior_slot = index_of(_ids.get(id))
       prior_summary = index_of(index.get(id))
@@ -1478,7 +1533,7 @@ projected_label: procedure = .string
 
 presentation_fields: procedure = .string
   arg inline = .diagram_v2_syntax..source_declaration, selected = .diagram_v2_syntax..source_declaration, spans = .int
-  allowed = "label desc detail x y width height weight style shape role frame padding from-port to-port alternate-port from-side to-side"
+  allowed = "label desc detail x y width height wrap weight style shape role frame padding from-port to-port alternate-port from-side to-side clearance"
   if \initialized(inline) then do
     if \initialized(selected) then return "{}"
     return row_fields(selected, allowed, spans)

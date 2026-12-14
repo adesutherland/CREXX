@@ -21,9 +21,15 @@ cleanup() {
 }
 trap cleanup EXIT
 cd "$bundle/Referral"
-for starter in Referral Shop Booking Graph-proofs; do
+for starter in Referral Shop Booking Graph-proofs Clinic Palette; do
+    "$tool" guide skill | cmp - "$bundle/$starter/.agents/skills/crexx-diagram-alpha/SKILL.md"
     grep -q 'guide KIND' "$bundle/$starter/.agents/skills/crexx-diagram-alpha/SKILL.md"
+    grep -q 'unaltered PNG' "$bundle/$starter/.agents/skills/crexx-diagram-alpha/SKILL.md"
+    grep -q 'Once the user accepts the native base' "$bundle/$starter/.agents/skills/crexx-diagram-alpha/SKILL.md"
+    grep -q 'Wait for an explicit' "$bundle/$starter/.agents/skills/crexx-diagram-alpha/SKILL.md"
 done
+"$tool" guide workflow | grep -q 'After the user accepts that base'
+"$tool" guide compare | grep -q 'crexx-diagram compare current.diagram proposal.diagram'
 labels=$("$tool" guide labels)
 printf '%s\n' "$labels" | grep -q 'every title, label, message and caption'
 for kind in graph screen-flow wireframe requirement-trace coverage-matrix strategy strategy-comparison strategy-roadmap roadmap \

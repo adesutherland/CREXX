@@ -6,6 +6,7 @@ from difflib import unified_diff
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -16,13 +17,65 @@ from threading import Thread
 import time
 from urllib.parse import urlsplit
 
-from check_miro import SHOP, check_geometry, command, read_json, snapshot
-
 PACKAGE = Path(__file__).resolve().parents[1]
 BROKER = PACKAGE.parent / "session-broker"
 sys.path.insert(0, str(BROKER))
 from broker_client import BrokerClient, BrokerError
 from test_broker import running_broker
+
+
+SHOP = Path(__file__).resolve().parents[1] / "examples" / "astronomy-shop"
+NODES = {"handler": "Order handler", "money": "Money arithmetic",
+         "publisher": "Order publisher", "kafka": "Kafka"}
+EDGES = {
+    "dispatch": ("handler", "publisher", "Passes completed order", (1, 0.5), (0, 0.5)),
+    "emit": ("publisher", "kafka", "Publishes event", (1, 0.5), (0, 0.5)),
+    "price": ("handler", "money", "Totals prices", (0.5, 1), (0.5, 0)),
+}
+POINTS_TO_DP = 4 / 3
+
+
+def command(tool, *args, reject=False):
+    result = subprocess.run([tool, *args], capture_output=True, encoding="utf-8", timeout=60)
+    assert (result.returncode != 0) == reject, (args, result.stdout, result.stderr)
+    return json.loads(result.stderr if reject else result.stdout)
+
+
+def snapshot(directory):
+    return {path: path.read_bytes() for path in directory.rglob("*") if path.is_file()}
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def check_geometry(drawing, scene):
+    assert scene["version"] == 1 and scene["view"] == "checkout-paths", scene
+    assert scene["revision"] == drawing["revision"], scene
+    assert scene["sourceRevision"] == drawing["source_revision"], scene
+    assert scene["pointsToDp"] == POINTS_TO_DP, scene
+    geometry = read_json(drawing["geometry"])
+    measured_nodes = {node["id"]: node for node in geometry["nodes"]}
+    measured_edges = {edge["id"]: edge for edge in geometry["edges"]}
+    assert len(scene["nodes"]) == len(NODES) and {node["id"] for node in scene["nodes"]} == NODES.keys(), scene
+    assert len(scene["edges"]) == len(EDGES) and {edge["id"] for edge in scene["edges"]} == EDGES.keys(), scene
+    for node in scene["nodes"]:
+        mark = measured_nodes[node["id"]]
+        assert node["label"] == NODES[node["id"]], node
+        size = (mark["width"], mark["height"])
+        center = (mark["x"] + size[0] / 2, mark["y"] + size[1] / 2)
+        actual = (node["x"], node["y"], node["width"], node["height"])
+        assert all(math.isclose(dp, points * POINTS_TO_DP) for dp, points in zip(actual, (*center, *size))), node
+    for edge in scene["edges"]:
+        source, target, label, start, end = EDGES[edge["id"]]
+        assert (edge["source"], edge["target"], edge["label"], edge["shape"]) == (source, target, label, "straight"), edge
+        measured = measured_edges[edge["id"]]["points"]
+        for anchor, fraction, node_id, point in (("start", start, source, measured[0]),
+                                                ("end", end, target, measured[-1])):
+            assert edge[anchor] == dict(zip(("x", "y"), fraction)), edge
+            node = measured_nodes[node_id]
+            expected = (node["x"] + node["width"] * fraction[0], node["y"] + node["height"] * fraction[1])
+            assert all(math.isclose(x, y, abs_tol=1e-5) for x, y in zip(point, expected)), (edge, point)
 
 
 @contextmanager
@@ -106,9 +159,10 @@ def trial(tool, work, output):
     source = inputs / "checkout-paths-revised.diagram"
     authored = snapshot(inputs)
     before_dir, after_dir = work / "before", work / "after"
-    before = command(tool, "draw", source, before_dir)
-    command(tool, "miro-export", before_dir, work / "app")
+    subprocess.run([tool, "draw", source, before_dir, "--placed"], check=True, timeout=60)
+    before = command(tool, "miro-export", before_dir, work / "app")
     scene = read_json(work / "app/scene.json")
+    before.update(geometry=before_dir / "diagram.json", source_revision=scene["sourceRevision"])
     check_geometry(before, scene)
     expected = authored[source].replace(b"pin publisher x=288 y=0", b"pin publisher x=288 y=101")
     assert expected != authored[source]
@@ -144,7 +198,7 @@ def trial(tool, work, output):
         assert dropped and dropped[0]["id"] == request, (first.stderr, dropped)
         assert first.returncode != 0, "The client should report the lost ACK"
         applied = receive_kind(editor, session, "diagram.result.v1")
-        assert applied["request"] == request and applied["status"] == "applied", applied
+        assert applied["request"] == request and applied["status"] == "applied", (applied, first.stderr)
         assert snapshot(inputs) == {**authored, source: expected}
         stale_scene = command(*worker, "--publish", reject=True)
         assert "current view" in stale_scene["error"] and editor.receive(session)["message"] is None
@@ -179,13 +233,15 @@ def trial(tool, work, output):
         assert (written.st_ino, written.st_mtime_ns) == (final.st_ino, final.st_mtime_ns)
         assert snapshot(inputs) == {**authored, source: expected}
 
-    after = command(tool, "draw", source, after_dir)
-    assert after["source_revision"] == applied["sourceRevision"] != before["source_revision"]
+    subprocess.run([tool, "draw", source, after_dir, "--placed"], check=True, timeout=60)
+    after = command(tool, "miro-export", after_dir, work / "edited")
+    after.update(geometry=after_dir / "diagram.json")
+    assert read_json(work / "edited/scene.json")["sourceRevision"] == applied["sourceRevision"] != before["source_revision"]
     check_redraw(before, after)
     if output:
         output.mkdir(parents=True, exist_ok=True)
         for name, drawing in (("before", before_dir), ("after", after_dir)):
-            command(tool, "export", drawing, output / f"{name}-640.png", "--format", "png", "--width", "640")
+            subprocess.run([tool, "export", drawing, output / f"{name}-640.png", "--width", "640"], check=True, timeout=60)
         diff = unified_diff(authored[source].decode().splitlines(True), expected.decode().splitlines(True),
                             fromfile="a/" + source.name, tofile="b/" + source.name)
         (output / "publisher.diff").write_text("".join(diff), encoding="utf-8")

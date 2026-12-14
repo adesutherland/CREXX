@@ -1,0 +1,371 @@
+/** Build the offline review corpus through the ordinary drawing command. */
+options levelb
+namespace diagram_gallery expose run
+import rxfnsb
+import rxjson
+
+/** @param args command, launcher, examples root, fresh output, optional section */
+run: procedure = .int
+  arg args = .string[]
+  status = .int
+  do
+    status = generate(args)
+  on signal notready, unicode_error as problem
+    return fail(problem.message())
+  end
+  return status
+
+generate: procedure = .int
+  arg args = .string[]
+  if args[0] < 4 | args[0] > 5 then return fail("Expected launcher, examples directory and new gallery directory")
+  tool = args[2]
+  examples = args[3]
+  output = args[4]
+  section = ""
+  if args[0] = 5 then section = args[5]
+  sections = "uml business c4 palette shared"
+  if section \== "" & wordpos(section, sections) = 0 then return fail("Unknown gallery section '" || section || "'")
+  if left(tool, 1) \== "/" | left(examples, 1) \== "/" | left(output, 1) \== "/" then
+    return fail("Gallery requires absolute launcher, examples and output paths")
+
+  manifest = examples || "/gallery-corpus.json"
+  text = readbinary(manifest) as .string
+  data = .rxjson..jsondocument(text)
+  cases = .int[]
+  if data.node_type(data.root()) \== "array" then return fail(manifest || ": expected a list of cases")
+  if data.children(data.root(), cases) < 1 | cases[0] > 128 then return fail(manifest || ": expected 1 to 128 cases")
+  keys = ""
+  group = .string
+  record = .int
+  id = .string
+  path = .string
+  i = .int
+  do i = 1 to cases[0]
+    record = cases[i]
+    group = field(data, record, "section")
+    id = field(data, record, "id")
+    path = field(data, record, "source")
+    if wordpos(group, sections) = 0 | \safe_id(id) | \safe_path(path) | field(data, record, "title") == "" then
+      return fail(manifest || ": invalid section, ID, source or title at case" i)
+    key = group || "/" || id
+    if wordpos(key, keys) > 0 then return fail(manifest || ": duplicate case " || key)
+    keys = keys key
+    deps = .int[]
+    count = data.children(data.member(record, "dependencies"), deps)
+    do d = 1 to count
+      if \safe_path(data.node_get(deps[d])) then return fail(manifest || ": invalid dependency for " || key)
+    end
+    view = field(data, record, "view")
+    route = field(data, record, "route")
+    if view \== "" & \safe_id(view) then return fail(manifest || ": invalid named view for " || key)
+    if route \== "" & (group \== "uml" | \safe_id(route)) then return fail(manifest || ": invalid route for " || key)
+    kind = field(data, record, "kind")
+    if kind == "" then return fail(manifest || ": missing expected diagram kind for " || key)
+  end
+
+  dirs = .string[]
+  address crexx "mkdir :output" error dirs
+  if rc \= 0 then return fail("Could not create new gallery directory " || output)
+  page = gallery_header()
+  selected = 0
+  do group_index = 1 to words(sections)
+    group = word(sections, group_index)
+    if section \== "" & group \== section then iterate
+    page = page || '<section id="' || group || '"><h2>' || heading(group) || '</h2>'
+    do i = 1 to cases[0]
+      record = cases[i]
+      if field(data, record, "section") \== group then iterate
+      card = draw_case(data, record, tool, examples, output)
+      if card == "" then return 1
+      page = page || card
+      selected = selected + 1
+    end
+    if group == "business" & wordpos("business/checkout-plain", keys) > 0 & wordpos("business/checkout-lanes", keys) > 0 then
+      page = page || checkout_pair(output)
+    page = page || '</section>'
+  end
+  if selected = 0 then return fail("No gallery cases matched " || section)
+  if \save(output || "/index.html", page || "</main></body></html>") then return 1
+  say "Gallery written to" output || "/index.html" || " (" || selected || " cases)"
+  return 0
+
+draw_case: procedure = .string
+  arg manifest = .rxjson..jsondocument, row = .int, tool = .string, examples = .string, output = .string
+  group = field(manifest, row, "section")
+  id = field(manifest, row, "id")
+  key = group || "/" || id
+  relative = field(manifest, row, "source")
+  source = output || "/sources/" || relative
+  kind = field(manifest, row, "kind")
+  view = field(manifest, row, "view")
+  route = field(manifest, row, "route")
+  title = field(manifest, row, "title")
+  target = output || "/" || key
+  i = .int
+  purpose = .string
+  question = .string
+  if \copy_source(examples, output, relative) then return ""
+  deps = .int[]
+  count = manifest.children(manifest.member(row, "dependencies"), deps)
+  do i = 1 to count
+    if \copy_source(examples, output, manifest.node_get(deps[i])) then return ""
+  end
+  if \make_parents(target) then return ""
+
+  result = ""
+  if view == "" then do
+    if \invoke(result, tool, "check", source) then return ""
+    if \invoke(result, tool, "draw", source, target) then return ""
+  end
+  else do
+    if \invoke(result, tool, "check", source, "--view", view) then return ""
+    if \invoke(result, tool, "draw", source, target, "--view", view) then return ""
+  end
+  projection = .rxjson..jsondocument(readbinary(target || "/diagram.projection.json") as .string)
+  if projection.get("kind") \== kind | (view \== "" & projection.get("selected_view") \== view) then do
+    call fail("Unexpected drawing identity for " || key)
+    return ""
+  end
+  geometry = .rxjson..jsondocument(readbinary(target || "/diagram.json") as .string)
+  links = field(manifest, row, "links")
+  if links \== "" & \check_links(geometry, links, target) then return ""
+
+  if \invoke(result, tool, "assess", target, "--width", "640", "--aesthetics") then return ""
+  if \save(target || "/assessment-640.json", result) then return ""
+
+  if wordpos(kind, "screen-flow wireframe requirement-trace coverage-matrix") > 0 then do
+    /* These design views publish their authored purpose and question in the
+     * model projection. Other kinds use the public brief command. */
+    purpose = projection.get("metadata.purpose")
+    question = projection.get("metadata.question")
+    result = '{"purpose":' || jsonquote(purpose) || ',"reading_questions":[' || jsonquote(question) || ']}'
+  end
+  else if view == "" then do
+    if \invoke(result, tool, "brief", "--source", source) then return ""
+  end
+  else do
+    if \invoke(result, tool, "brief", "--source", source, "--view", view) then return ""
+  end
+  brief = .rxjson..jsondocument(result)
+  if brief.node_type(brief.root()) \== "object" then do
+    call fail("Invalid reading brief for " || key)
+    return ""
+  end
+  if \save(target || "/brief.json", result) then return ""
+
+  questions = .int[]
+  count = brief.children(brief.member(brief.root(), "reading_questions"), questions)
+  if count < 1 then do
+    call fail("No reading questions for " || key)
+    return ""
+  end
+  list = ""
+  do i = 1 to count
+    question = strip(brief.node_get(questions[i]))
+    if question == "" then do
+      call fail("Empty reading question for " || key)
+      return ""
+    end
+    list = list || '<li>' || escaped(question) || '</li>'
+  end
+  variants = ""
+  if route \== "" then do
+    variants = route_variants(tool, source, output, key, route)
+    if variants == "" then return ""
+  end
+  purpose = brief.get("purpose")
+  article = '<article id="' || group || '-' || id || '"><h3>' || escaped(title) || '</h3>'
+  if purpose \== "" & purpose \== "null" then article = article || '<p>' || escaped(purpose) || '</p>'
+  return article || '<a href="' || key || '/diagram.svg"><img loading="lazy" width="640" src="' || key || ,
+    '/diagram.svg" alt="' || escaped(title) || '"></a><h4>Read the drawing</h4><ul>' || list || '</ul><p class="links">' || ,
+    link("sources/" || relative, "Editable source") || link(key || "/diagram.json", "Geometry") || ,
+    link(key || "/brief.json", "Reading brief") || link(key || "/assessment-640.json", "640 px assessment") || variants || '</p></article>'
+
+check_links: procedure = .boolean
+  arg geometry = .rxjson..jsondocument, expected = .string, target = .string
+  spans = .int[]
+  count = geometry.children(geometry.member(geometry.root(), "spans"), spans)
+  if count \= words(expected) then do
+    call fail(target || ": unexpected C4 relationship count")
+    return 0
+  end
+  actual = ""
+  svg = readbinary(target || "/diagram.svg") as .string
+  i = .int
+  do i = 1 to count
+    span = spans[i]
+    actual = actual field(geometry, span, "id") || ":" || field(geometry, span, "source") || ":" || field(geometry, span, "target")
+    head = field(geometry, span, "head")
+    label = escaped(field(geometry, span, "label"))
+    if (head \== "open" & head \== "filled") | label == "" | pos(label, svg) = 0 then do
+      call fail(target || ": a C4 relationship lacks its visible caption or direction")
+      return 0
+    end
+  end
+  do i = 1 to words(expected)
+    if wordpos(word(expected, i), actual) = 0 then do
+      call fail(target || ": missing C4 relationship " || word(expected, i))
+      return 0
+    end
+  end
+  return 1
+
+route_variants: procedure = .string
+  arg tool = .string, source = .string, output = .string, key = .string, route = .string
+  linefeed = "0a"x as .string
+  lines = readlines(source, 1, 0, "return")
+  route_line = 0
+  i = .int
+  do i = 1 to lines[0]
+    line = lines[i]
+    if word(line, 1) == "route" & word(line, 2) == route then do
+      if route_line > 0 then return ""
+      route_line = i
+    end
+  end
+  if route_line = 0 then do
+    call fail(source || ": missing authored route " || route)
+    return ""
+  end
+  declaration = lines[route_line]
+  generated = ""
+  do i = 1 to 3
+    style = word("straight elbow curved", i)
+    if style == word(declaration, 3) then iterate
+    folder = "variants/" || key || "-" || style
+    variant = output || "/" || folder || "/source.uml"
+    if \make_parents(variant) then return ""
+    lines[route_line] = "route" route style subword(declaration, 4)
+    text = ""
+    do j = 1 to lines[0]
+      text = text || lines[j] || linefeed
+    end
+    if \save(variant, text) then return ""
+    target = output || "/" || folder || "/drawing"
+    result = ""
+    if \invoke(result, tool, "draw", variant, target) then return ""
+    generated = generated || link(folder || "/drawing/diagram.svg", style || " route") || link(folder || "/source.uml", "Source")
+  end
+  return generated
+
+checkout_pair: procedure = .string
+  arg output = .string
+  plain = .rxjson..jsondocument(readbinary(output || "/business/checkout-plain/diagram.json") as .string)
+  lanes = .rxjson..jsondocument(readbinary(output || "/business/checkout-lanes/diagram.json") as .string)
+  plain_width = plain.node_get(plain.element(plain.member(plain.root(), "bounds"), 3)) as .float
+  lanes_width = lanes.node_get(lanes.element(lanes.member(lanes.root(), "bounds"), 3)) as .float
+  return '<h3>Checkout at the same scale</h3><div class="pair"><figure><img src="business/checkout-plain/diagram.svg" style="width:' || ,
+    plain_width || 'px" alt="Checkout without lanes"><figcaption>Plain activity</figcaption></figure><figure>' || ,
+    '<img src="business/checkout-lanes/diagram.svg" style="width:' || lanes_width || ,
+    'px" alt="Checkout with lanes"><figcaption>Responsibility lanes</figcaption></figure></div>'
+
+copy_source: procedure = .boolean
+  arg examples = .string, output = .string, relative = .string
+  source = examples || "/" || relative
+  destination = output || "/sources/" || relative
+  if \make_parents(destination) then return 0
+  response = .string[]
+  errors = .string[]
+  address crexx "exists :destination" output response error errors
+  if rc = 0 then return 1
+  address crexx "copy :source :destination" error errors
+  if rc = 0 then return 1
+  call fail("Could not copy gallery input " || relative)
+  return 0
+
+make_parents: procedure = .boolean
+  arg path = .string
+  parent = left(path, lastpos("/", path) - 1)
+  errors = .string[]
+  address crexx "mkdir -p :parent" error errors
+  if rc = 0 then return 1
+  call fail("Could not prepare gallery directory " || parent)
+  return 0
+
+invoke: procedure = .boolean
+  arg expose result = .string, tool = .string, action = .string, first = .string, second = "", third = "", fourth = "", fifth = ""
+  argv = .string[]
+  argv[1] = tool
+  argv[2] = action
+  argv[3] = first
+  if second \== "" then argv[4] = second
+  if third \== "" then argv[5] = third
+  if fourth \== "" then argv[6] = fourth
+  if fifth \== "" then argv[7] = fifth
+  lines = .string[]
+  errors = .string[]
+  i = .int
+  address crexx "run :argv[]" output lines error errors
+  if rc \= 0 then do
+    call fail(action || " failed for " || first)
+    do i = 1 to lines[0]
+      say lines[i]
+    end
+    do i = 1 to errors[0]
+      say errors[i]
+    end
+    return 0
+  end
+  result = ""
+  do i = 1 to lines[0]
+    result = result || lines[i] || "0a"x
+  end
+  return 1
+
+safe_id: procedure = .boolean
+  arg id = .string
+  return id \== "" & verify(id, "abcdefghijklmnopqrstuvwxyz0123456789-_") = 0
+
+safe_path: procedure = .boolean
+  arg path = .string
+  if path == "" | left(path, 1) == "/" | right(path, 1) == "/" | pos("//", path) > 0 then return 0
+  if verify(path, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./") \= 0 then return 0
+  pieces = translate(path, " ", "/")
+  return wordpos(".", pieces) = 0 & wordpos("..", pieces) = 0
+
+field: procedure = .string
+  arg data = .rxjson..jsondocument, record = .int, name = .string
+  return data.node_get(data.member(record, name))
+
+save: procedure = .boolean
+  arg path = .string, text = .string
+  bytes = text as .binary
+  if writebinary(path, bytes) = binlength(bytes) then return 1
+  call fail("Could not write " || path)
+  return 0
+
+escaped: procedure = .string
+  arg text = .string
+  text = changestr("&", text, "&amp;")
+  text = changestr("<", text, "&lt;")
+  text = changestr(">", text, "&gt;")
+  return changestr('"', text, "&quot;")
+
+link: procedure = .string
+  arg path = .string, caption = .string
+  return '<a href="' || path || '">' || caption || '</a> '
+
+heading: procedure = .string
+  arg section = .string
+  select section
+    when "uml" then return "Library lending UML"
+    when "business" then return "Business views"
+    when "c4" then return "Astronomy Shop C4"
+    when "palette" then return "Notation palette"
+    otherwise nop
+  end
+  return "Shared models"
+
+gallery_header: procedure = .string
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">' || ,
+    '<title>cREXX diagram gallery</title><style>body{background:#edf2f4;color:#1e3342;font:16px/1.5 system-ui,sans-serif}' || ,
+    'main{max-width:880px;margin:auto;padding:1rem}h1,h2,h3{line-height:1.15}section{margin:2.5rem 0}' || ,
+    'article{background:#fff;border:1px solid #cdd9e0;padding:1.1rem;margin-bottom:1rem;border-radius:.6rem}' || ,
+    'img{display:block;max-width:100%;height:auto}a{color:#255c70}.links a{display:inline-block;margin-right:1rem}' || ,
+    '.pair{display:flex;align-items:flex-start;overflow-x:auto;gap:1rem}.pair figure{margin:0;flex:none}' || ,
+    '.pair img{max-width:none}.pair figcaption{margin-top:.4rem}</style></head><body><main><h1>cREXX diagram gallery</h1>'
+
+fail: procedure = .int
+  arg message = .string
+  say message
+  return 1

@@ -23,6 +23,31 @@ guide: procedure = .int
   end
   if kind == "roadmap" then kind = "strategy-roadmap"
   select kind
+    when "decision-table" then do
+      say "Use a decision table to check which action follows from two yes-or-no conditions. See Clinic/pickup-rules.diagram."
+      say 'diagram 2 strategy'
+      say 'template decision-table'
+      say 'title label="When can the desk assign a ride?"'
+      say 'item columns slot=first label="Pickup point confirmed?"'
+      say 'item columns slot=second label="Contact number confirmed?"'
+      say 'item complete slot=first label="Yes"'
+      say 'item complete slot=second label="Yes"'
+      say 'item complete slot=action label="Assign a ride"'
+      say "Add one rule for each of the four condition pairs. Every rule needs both answers and an action."
+      say "At 640 px, find the action when only the pickup point is confirmed. What if both details are missing?"
+    end
+    when "service-blueprint" then do
+      say "Use a service blueprint to show which actions a requester sees and which work happens behind the scenes. See Clinic/desk-blueprint.diagram."
+      say 'diagram 2 strategy'
+      say 'template service-blueprint'
+      say 'title label="How the desk handles a ride request"'
+      say 'item receipt slot=stage label="Request"'
+      say 'item receipt slot=requester label="Asks for a ride"'
+      say 'item receipt slot=frontstage label="Acknowledges the request"'
+      say 'item receipt slot=backstage label="Logs the request"'
+      say "Each stage needs an entry in all four slots. Supply stages in reading order."
+      say "At 640 px, which step can the requester see? What internal work supports it?"
+    end
     when "strategy-matrix" then do
       say "Compare the options against the same criteria. See guide suite investment and Referral/matrix.diagram."
       say 'diagram 2 strategy'
@@ -71,6 +96,12 @@ guide: procedure = .int
     end
     when "graph" then do
       say "Follow the main route and an alternative from their sources to their arrowheads."
+      say "For before and after workflows, use matching pins and sizes in two shared views. Run guide compare."
+      say "Use show ID style=warning for an exceptional route. Name the condition in its label as well."
+      say "Use assess DRAWING --width 640 --compact for codes and edit values. Omit --compact for measurements and guidance."
+      say "For edge-near-node try clearance=20 on the existing show or summary for the relationship (8 to 512 pt)."
+      say "Use trial_clearance_pt as a starting point. If blocked, try different ports or more space. Keep the model intact."
+      say "Check parallel_clearances in the full assessment and compare direct exports at the same width."
       say "For a possible dogleg, compare aligned port centres with the same connector style. Respect pins and port roles."
       say "Then follow the style guide or compare square, rounded and flowing routes for legibility."
       say "At 640 px, can you tell which arrow each caption belongs to? Check crossings and gaps after each edit."

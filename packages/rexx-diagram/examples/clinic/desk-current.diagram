@@ -1,0 +1,19 @@
+diagram 2 graph
+view desk-current label="The desk checks both details for every ride" audience="Transport desk lead" purpose="Compare the current rule with the draft exception for repeat riders"
+use "transport.model"
+layout reading style=rounded spacing=adaptive
+show receive width=96
+show confirm label="Check pickup point and contact number" width=240 height=68 style=accent
+show assign width=96
+show ask label="Ask for missing details" width=162 style=muted
+show review
+show confirmed label="Both confirmed"
+show incomplete label="Details missing" from-port=missing to-port=enter
+show update label="Log reply" from-port=west to-port=return
+pin receive x=0 y=12
+pin confirm x=128 y=0
+pin assign x=477 y=12
+pin ask x=167 y=120
+port missing node=confirm side=south
+port enter node=ask side=north
+port return node=receive side=south

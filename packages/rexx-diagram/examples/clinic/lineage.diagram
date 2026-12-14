@@ -1,0 +1,11 @@
+diagram 2 data-lineage
+view dispatch audience="Data steward" purpose="Trace the dispatch list to its inputs" question="Which operation builds the list?"
+use "records.model"
+show confirmed width=164
+show group width=136 style=accent
+show list width=125
+show read
+show write
+pin confirmed x=0 y=0
+pin group x=284 y=0
+pin list x=532 y=0

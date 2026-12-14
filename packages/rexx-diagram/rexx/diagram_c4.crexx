@@ -1,6 +1,6 @@
 /** Build C4 views from the common Level L declarations. */
 options levelb
-namespace diagram_c4 expose read_c4
+namespace diagram_c4 expose read_c4 draw_c4
 import diagram
 import diagram_syntax
 import rxfnsb
@@ -15,6 +15,16 @@ read_c4: procedure = .diagram..document
   failed = .diagram..document
   data = diagram_syntax..parse_file(path, error)
   if error \== "" then return failed
+  return draw_c4(data, path, error)
+
+/** @param data grammar-checked v1 C4 declarations
+ * @param path source path used in diagnostics
+ * @param error receives the first diagnostic, or an empty string on success
+ * @return laid-out document or an uninitialized document on failure */
+draw_c4: procedure = .diagram..document
+  arg data = .diagram_syntax..declarations, path = .string, expose error = .string
+  failed = .diagram..document
+  error = ""
   kind = data.field(1, 3)
   if wordpos(kind, "c4-context c4-container c4-component c4-code c4-landscape c4-dynamic c4-deployment") = 0 then do
     error = path || ":" || located(data, 1, 3) || "expected a C4 view"

@@ -1,0 +1,4 @@
+model 2 repeat-riders
+use "transport.model"
+// Draft change in service-notes.md, Repeat riders.
+next-step reuse-details from=receive to=assign label="Use previous details" desc="Assign a ride to a repeat rider using the previous pickup details."

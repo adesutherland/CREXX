@@ -195,12 +195,14 @@ def draw(generation, metadata, name):
     # publication was interrupted. Keep that result and use a fresh directory.
     if drawing.exists() or drawing.is_symlink():
         drawing = drawing.with_name(name + "-" + uuid.uuid4().hex[:8])
-    result = run_json([metadata["tool"], "draw", generation / "inputs" / SOURCE, drawing], "Checkout drawing")
+    run([metadata["tool"], "draw", generation / "inputs" / SOURCE, drawing, "--placed"], "Checkout drawing")
+    run([metadata["tool"], "miro-export", drawing, drawing / "app"], "Checkout scene")
+    result = json.loads((drawing / "app/scene.json").read_text(encoding="utf-8"))
     preview = drawing / "checkout-640.png"
-    run_json([metadata["tool"], "export", drawing, preview, "--format", "png", "--width", "640"],
+    run([metadata["tool"], "export", drawing, preview, "--format", "png", "--width", "640"],
              "640 px preview")
     return {"directory": str(drawing), "preview": str(preview),
-            "source_revision": result["source_revision"], "revision": result["revision"]}
+            "source_revision": result["sourceRevision"], "revision": result["revision"]}
 
 
 def client(generation, metadata, *, publish=False):
