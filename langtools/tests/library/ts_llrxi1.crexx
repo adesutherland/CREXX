@@ -141,6 +141,26 @@ rxbin_mod: class
     call pad_c8()
     return rec_id
 
+  add_binary: method = .int
+    arg raw = .binary
+    rec_id = .int; slen = .int; rec_sz = .int; at = .int
+    rec_id = _c8_cnt; _c8_cnt = _c8_cnt + 1
+    slen = <blen>(raw)
+    rec_sz = 16 + slen
+    at = _c8_len
+    call buf_ensure _c8, at + 24 + rec_sz + 8
+    <at..u32>(at) _c8 = 0
+    <at..u32>(at + 4) _c8 = rec_id
+    <at..u32>(at + 8) _c8 = 1
+    <at..u32>(at + 12) _c8 = 0
+    <at..i64>(at + 16) _c8 = rec_sz
+    <at..i64>(at + 24) _c8 = slen
+    <at..i64>(at + 32) _c8 = slen
+    _c8_len = at + 40
+    _c8_len = buf_bytes(_c8, _c8_len, raw)
+    call pad_c8()
+    return rec_id
+
   write_proc_records: method = .int
     arg pname = .string, exp_name = .string, locals = .int, start_w = .int, is_imp = .int
     constant RXBIN_NONE = 4294967295
@@ -529,6 +549,7 @@ main: procedure = .int
 
   op_numsci = cat.find('numsci', 'III')
   op_loads = cat.find('load', 'RS')
+  op_loadb = cat.find('load', 'RB')
   op_loadi = cat.find('load', 'RI')
   op_strlen = cat.find('strlen', 'RR')
   op_strpos = cat.find('strpos', 'RRR')
@@ -543,7 +564,7 @@ main: procedure = .int
   op_ieq = cat.find('ieq', 'RRI')
   op_says = cat.find('say', 'S')
 
-  failures = failures + check(op_numsci >= 0 & op_strlen >= 0 & op_strpos >= 0 & op_call1 >= 0, 'canonical RXI1 test opcodes exist')
+  failures = failures + check(op_numsci >= 0 & op_loadb >= 0 & op_strlen >= 0 & op_strpos >= 0 & op_call1 >= 0, 'canonical RXI1 test opcodes exist')
 
   /* 1. Verify STRPOS numeric-context-independent catalog contract and ctx_mode=0 / numsci_stripped=1 upgrade. */
   failures = failures + check(cat.contextreadmask(op_strpos) = 0 & cat.contextwritemask(op_strpos) = 0, 'strpos has zero numeric context read/write dependency')
@@ -856,5 +877,398 @@ main: procedure = .int
   sres_d6 = sp.splice_rxbin(b_d6.finish())
   failures = failures + check(count_sub('null r2', sres_d6.rxas_text()) = 1 & count_sub('brflags ', sres_d6.rxas_text()) = 1, 'd6: null r2 does not falsely fold language-band 1024 brflags to not-taken')
 
+  /* 7. R1OPT-AC01: oversized constant (> MAX_CAPSULE_CONST_BYTES = 4096 and > u16 65535) refuses deterministically
+   * with REJECT_CONST_SIZE_CAP (code 11) instead of raising OUT_OF_RANGE, while still sealing normal siblings. */
+  failures = failures + check(reason_name(11) == 'REJECT_CONST_SIZE_CAP', 'reason_name(11) maps to REJECT_CONST_SIZE_CAP')
+  big_70k = .binary; bin_4097 = .binary; bin_4096 = .binary; bin_small = .binary
+  sz_70k = 70000; sz_4097 = 4097; sz_4096 = 4096; sz_small = 16
+  assembler bresize big_70k,sz_70k
+  <at..u8>(0) big_70k = 171; <at..u8>(69999) big_70k = 205
+  assembler bresize bin_4097,sz_4097
+  <at..u8>(0) bin_4097 = 1; <at..u8>(4096) bin_4097 = 2
+  assembler bresize bin_4096,sz_4096
+  <at..u8>(0) bin_4096 = 3; <at..u8>(4095) bin_4096 = 4
+  assembler bresize bin_small,sz_small
+  <at..u8>(0) bin_small = 5; <at..u8>(15) bin_small = 6
+
+  b_cg = .rxbin_mod('cguardmod')
+  bid_70k = b_cg.add_binary(big_70k)
+  bid_4097 = b_cg.add_binary(bin_4097)
+  bid_4096 = b_cg.add_binary(bin_4096)
+  bid_small = b_cg.add_binary(bin_small)
+
+  pid_70k = b_cg.add_local_proc('demo.big70k', 'demo.big70k', 1)
+  call b_cg.emit3(op_numsci, zigzag(18), zigzag(1), zigzag(1))
+  call b_cg.emit2(op_loadb, 0, bid_70k)
+  call b_cg.emit1(op_retr, 0)
+
+  pid_4097 = b_cg.add_local_proc('demo.cap4097', 'demo.cap4097', 1)
+  call b_cg.emit3(op_numsci, zigzag(18), zigzag(1), zigzag(1))
+  call b_cg.emit2(op_loadb, 0, bid_4097)
+  call b_cg.emit1(op_retr, 0)
+
+  pid_4096 = b_cg.add_local_proc('demo.cap4096', 'demo.cap4096', 1)
+  call b_cg.emit3(op_numsci, zigzag(18), zigzag(1), zigzag(1))
+  call b_cg.emit2(op_loadb, 0, bid_4096)
+  call b_cg.emit1(op_retr, 0)
+
+  pid_sbin = b_cg.add_local_proc('demo.smallbin', 'demo.smallbin', 1)
+  call b_cg.emit3(op_numsci, zigzag(18), zigzag(1), zigzag(1))
+  call b_cg.emit2(op_loadb, 0, bid_small)
+  call b_cg.emit1(op_retr, 0)
+
+  raw_cg = b_cg.finish()
+  mres_cg = svc.analyze_rxbin(raw_cg)
+  failures = failures + check(mres_cg.error() == '', 'oversized-constant module analyzed without OUT_OF_RANGE')
+  ps_70k = mres_cg.find_proc('demo.big70k')
+  ps_4097 = mres_cg.find_proc('demo.cap4097')
+  ps_4096 = mres_cg.find_proc('demo.cap4096')
+  ps_sbin = mres_cg.find_proc('demo.smallbin')
+  failures = failures + check(ps_70k.eligible() = 0 & ps_70k.reject_code() = 11 & ps_70k.reject_reason() == 'REJECT_CONST_SIZE_CAP', '70000-byte binary constant (> u16 65535) rejected with code 11 REJECT_CONST_SIZE_CAP')
+  failures = failures + check(ps_4097.eligible() = 0 & ps_4097.reject_code() = 11 & ps_4097.reject_reason() == 'REJECT_CONST_SIZE_CAP', '4097-byte binary constant (> MAX_CAPSULE_CONST_BYTES) rejected with code 11 REJECT_CONST_SIZE_CAP')
+  failures = failures + check(ps_4096.eligible() = 1 & ps_4096.reject_code() = 0 & ps_4096.reject_reason() == 'ELIGIBLE', '4096-byte binary constant admitted at inclusive MAX_CAPSULE_CONST_BYTES ceiling')
+  failures = failures + check(ps_sbin.eligible() = 1 & ps_sbin.reject_code() = 0 & ps_sbin.reject_reason() == 'ELIGIBLE', 'small-constant sibling procedure remains eligible alongside oversized-constant procedure')
+
+  sealed_cg = svc.seal_rxbin(raw_cg)
+  failures = failures + check(<blen>(sealed_cg) > 0 & svc.seal_error() == '', 'seal_rxbin succeeds on module with >65535-byte binary constant without OUT_OF_RANGE')
+  fresh_cg = .llrxi1splice..service()
+  failures = failures + check(fresh_cg.register_sealed_rxbin(sealed_cg) = 2 & fresh_cg.last_error() == '', 'seal_rxbin seals only the two <=4096-byte sibling procedures')
+  failures = failures + check(fresh_cg.lookup_capsule_entry('demo.big70k') = 0 & fresh_cg.lookup_capsule_entry('demo.cap4097') = 0 & fresh_cg.lookup_capsule_entry('demo.cap4096') > 0 & fresh_cg.lookup_capsule_entry('demo.smallbin') > 0, 'registered seals include normal siblings and omit oversized-constant procedures')
+
+  failures = failures + optimize_rxbin_checks(cat)
+
   say 'failures=' || failures
+  return failures
+
+/** Render a single-module RXBIN008 image to canonical RXAS 1.0 text without splicing or mutating cells. */
+render_plain_rxas: procedure = .string
+  arg raw_rxbin = .binary
+  plain = .llrxi1splice..service; sres = .llrxi1splice..splice_result
+  plain = .llrxi1splice..service()
+  sres = plain.splice_rxbin(raw_rxbin)
+  if sres.error() \== '' then return '/* ' || sres.error() || ' */'
+  return sres.rxas_text()
+
+/** Independent handwritten witnesses for the 3-pass O(I) physical RXAS optimiser (optimize_rxbin). */
+optimize_rxbin_checks: procedure = .int
+  arg cat = .llrxascatalog..catalog
+  failures = .int; nl = .string; sp = .llrxi1splice..service
+  op_numsci = .int; op_chkinit = .int; op_loadi = .int; op_iadd_rrr = .int; op_iadd_rri = .int
+  op_idiv_rrr = .int; op_null = .int; op_setflags = .int; op_getflags = .int
+  op_copy = .int; op_icopy = .int; op_retr = .int; op_reti = .int
+  op_attrlink_rri = .int; op_unlink = .int; op_ieq_rri = .int; op_brf = .int
+  op_sigbr = .int; op_strlen = .int; op_itos = .int; op_scopy = .int; op_stoi = .int
+  op_dec = .int; op_fcopy = .int; op_fadd_rrr = .int; op_fgt_rrr = .int
+  op_refmake = .int; op_call1 = .int; op_attrgeti_rir = .int; op_attrseti_rir = .int
+  b_w5a = .rxbin_mod; opt_w5a = .llrxi1splice..opt_result; txt_w5a = .string; exp_w5a = .string
+  b_w5b = .rxbin_mod; opt_w5b = .llrxi1splice..opt_result; txt_w5b = .string; exp_w5b = .string
+  b_w1 = .rxbin_mod; raw_w1 = .binary; opt1 = .llrxi1splice..opt_result; opt2 = .llrxi1splice..opt_result
+  opt_pw = .llrxi1splice..opt_result; opt_pb = .llrxi1splice..opt_result; opt_ok = .llrxi1splice..opt_result
+  exp_w1 = .string; txt_w1 = .string
+  b_div = .rxbin_mod; opt_div = .llrxi1splice..opt_result; txt_div = .string
+  b_w2 = .rxbin_mod; opt_w2 = .llrxi1splice..opt_result; exp_w2 = .string; txt_w2 = .string
+  b_w3 = .rxbin_mod; sid_conv = .int; opt_w3 = .llrxi1splice..opt_result; txt_w3 = .string
+  b_w4 = .rxbin_mod; imp_ext = .int; opt_w4 = .llrxi1splice..opt_result; txt_w4 = .string
+  img_w4 = .llrxbin..image; mods_w4 = .llrxbin..modules; cells_w4 = .binary; nw_w4 = .int; w = .int
+  op = .int; ar = .int; mnem = .string
+  r_int_acc = .int; r_int_t1 = .int; r_int_t2 = .int; strlen_seen = .int
+  r_flt_1 = .int; fcopy_seen = .int
+  r_lnk_b0_a = .int; r_lnk_b1 = .int; r_lnk_b0_b = .int; attrlink_seen = .int
+  r_ref_1 = .int; r_ref_2 = .int; refmake_seen = .int
+  r_box_1 = .int; call_seen = .int; pid = .int
+
+  failures = 0
+  nl = d2c(10)
+  sp = .llrxi1splice..service()
+
+  op_numsci = cat.find('numsci', 'III')
+  op_chkinit = cat.find('checkinit', 'R')
+  op_loadi = cat.find('load', 'RI')
+  op_iadd_rrr = cat.find('iadd', 'RRR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_idiv_rrr = cat.find('idiv', 'RRR')
+  op_null = cat.find('null', 'R')
+  op_setflags = cat.find('setflags', 'RI')
+  op_getflags = cat.find('getflags', 'RRI')
+  op_copy = cat.find('copy', 'RR')
+  op_icopy = cat.find('icopy', 'RR')
+  op_retr = cat.find('ret', 'R')
+  op_reti = cat.find('ret', 'I')
+  op_attrlink_rri = cat.find('attrlink', 'RRI')
+  op_unlink = cat.find('unlink', 'R')
+  op_ieq_rri = cat.find('ieq', 'RRI')
+  op_brf = cat.find('brf', 'LR')
+  op_sigbr = cat.find('sigbr', 'LS')
+  op_strlen = cat.find('strlen', 'RR')
+  op_itos = cat.find('itos', 'R')
+  op_scopy = cat.find('scopy', 'RR')
+  op_stoi = cat.find('stoi', 'R')
+  op_dec = cat.find('dec', 'R')
+  op_fcopy = cat.find('fcopy', 'RR')
+  op_fadd_rrr = cat.find('fadd', 'RRR')
+  op_fgt_rrr = cat.find('fgt', 'RRR')
+  op_refmake = cat.find('refmake', 'RR')
+  op_call1 = cat.find('call1', 'RPR')
+  op_attrgeti_rir = cat.find('attrgeti', 'RIR')
+  op_attrseti_rir = cat.find('attrseti', 'RIR')
+
+  failures = failures + check(op_chkinit >= 0 & op_iadd_rrr >= 0 & op_idiv_rrr >= 0 & op_attrlink_rri >= 0 & op_unlink >= 0 & op_brf >= 0 & op_sigbr >= 0 & op_scopy >= 0 & op_stoi >= 0 & op_dec >= 0 & op_fcopy >= 0 & op_fadd_rrr >= 0 & op_fgt_rrr >= 0 & op_refmake >= 0 & op_attrgeti_rir >= 0 & op_attrseti_rir >= 0, 'optimize_rxbin test opcodes exist in catalog')
+
+  /* W1: Pass 1 constant/immediate folding, iadd r,r,1 -> inc -> inc0, setflags/getflags folding,
+   * dominated checkinit elision, dead numsci strip, copy propagation, and bounded budget modes. */
+  b_w1 = .rxbin_mod('optw1')
+  pid = b_w1.add_local_proc('fold_demo', 'demo.fold', 10)
+  /* locals=10 (r0..r9 = 0..9), globals=0 -> a0=10, a1=11 */
+  call b_w1.emit3(op_numsci, zigzag(18), zigzag(1), zigzag(1))
+  call b_w1.emit1(op_chkinit, 11)
+  call b_w1.emit1(op_chkinit, 11)
+  call b_w1.emit2(op_loadi, 0, zigzag(10))
+  call b_w1.emit2(op_loadi, 1, zigzag(20))
+  call b_w1.emit3(op_iadd_rrr, 2, 0, 1)
+  call b_w1.emit3(op_iadd_rrr, 3, 11, 2)
+  call b_w1.emit3(op_iadd_rri, 3, 3, zigzag(1))
+  call b_w1.emit1(op_null, 4)
+  call b_w1.emit2(op_setflags, 4, zigzag(512))
+  call b_w1.emit3(op_getflags, 5, 4, zigzag(768))
+  call b_w1.emit3(op_iadd_rrr, 3, 3, 5)
+  call b_w1.emit2(op_copy, 6, 3)
+  call b_w1.emit1(op_retr, 6)
+  raw_w1 = b_w1.finish()
+
+  opt_pw = sp.optimize_rxbin(raw_w1, 1, 1, 0, 1000000, 1)
+  failures = failures + check(opt_pw.error() == '' & opt_pw.status() == 'partial-work' & <blen>(opt_pw.rxbin()) = <blen>(raw_w1), 'W1 bounded work_limit=0 returns partial-work and unoptimized image')
+  opt_pb = sp.optimize_rxbin(raw_w1, 1, 1, 1000000, 0, 1)
+  failures = failures + check(opt_pb.error() == '' & opt_pb.status() == 'partial-bytes' & <blen>(opt_pb.rxbin()) = <blen>(raw_w1), 'W1 bounded byte_limit=0 returns partial-bytes and unoptimized image')
+  opt_ok = sp.optimize_rxbin(raw_w1, 1, 1, 1000000, 1000000, 1)
+  failures = failures + check(opt_ok.error() == '' & opt_ok.status() == 'ok' & opt_ok.changes() >= 5, 'W1 bounded generous budget completes with changes')
+
+  opt1 = sp.optimize_rxbin(raw_w1, 1, 1, 1000000, 1000000, 0)
+  opt2 = sp.optimize_rxbin(raw_w1, 2, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt1.error() == '' & opt2.error() == '' & opt2.work() >= opt1.work(), 'W1 level=2 optimizationwork >= level=1 optimizationwork')
+  txt_w1 = render_plain_rxas(opt2.rxbin())
+  exp_w1 = '.globals=0' || nl || nl
+  exp_w1 = exp_w1 || 'fold_demo() .locals=1 .expose=demo.fold' || nl
+  exp_w1 = exp_w1 || '   checkinit a1' || nl
+  exp_w1 = exp_w1 || '   iadd r0,a1,30' || nl
+  exp_w1 = exp_w1 || '   inc0' || nl
+  exp_w1 = exp_w1 || '   iadd r0,r0,512' || nl
+  exp_w1 = exp_w1 || '   ret r0' || nl || nl
+  if txt_w1 \== exp_w1 then do
+    say '--- EXPECTED W1 ---'; say exp_w1
+    say '--- ACTUAL W1 ---'; say txt_w1
+  end
+  failures = failures + check(txt_w1 == exp_w1, 'W1 optimized RXAS matches independent handwritten target (constants, immediates, checkinit, setflags/getflags, numsci, inc0)')
+
+  /* W1b: Signaling 0-divisor idiv must never be folded away. */
+  b_div = .rxbin_mod('optdiv')
+  pid = b_div.add_local_proc('div_zero', 'demo.div0', 3)
+  call b_div.emit2(op_loadi, 0, zigzag(7))
+  call b_div.emit2(op_loadi, 1, zigzag(0))
+  call b_div.emit3(op_idiv_rrr, 2, 0, 1)
+  call b_div.emit1(op_retr, 2)
+  opt_div = sp.optimize_rxbin(b_div.finish(), 2, 1, 1000000, 1000000, 0)
+  txt_div = render_plain_rxas(opt_div.rxbin())
+  failures = failures + check(opt_div.error() == '' & count_sub('idiv ', txt_div) = 1, 'W1b zero-divisor idiv is preserved and never constant-folded')
+
+  /* W2: Pass 1 copy r0,a1 EBB forwarding into attrlink + demote_attrlinks (attrgeti) + comparebranch (ieq+brf -> bne)
+   * + Pass 2 dead numsci/copy/ieq DCE + single-use producer->copy coalescing. */
+  b_w2 = .rxbin_mod('optw2')
+  pid = b_w2.add_local_proc('getter_branch', 'demo.getter', 6)
+  /* locals=6 (r0..r5 = 0..5), a0=6, a1=7 */
+  call b_w2.emit3(op_numsci, zigzag(18), zigzag(1), zigzag(1))
+  call b_w2.emit2(op_copy, 0, 7)
+  call b_w2.emit3(op_attrlink_rri, 1, 0, zigzag(1))
+  call b_w2.emit2(op_icopy, 2, 1)
+  call b_w2.emit1(op_unlink, 1)
+  call b_w2.emit3(op_ieq_rri, 3, 2, zigzag(0))
+  /* brf(3) + ret 0(2) = +5 words to nonzero block */
+  call b_w2.emit2(op_brf, b_w2.cur_word() + 5, 3)
+  call b_w2.emit1(op_reti, zigzag(0))
+  call b_w2.emit3(op_iadd_rri, 4, 2, zigzag(1))
+  call b_w2.emit2(op_copy, 5, 4)
+  call b_w2.emit1(op_retr, 5)
+  opt_w2 = sp.optimize_rxbin(b_w2.finish(), 1, 1, 1000000, 1000000, 0)
+  txt_w2 = render_plain_rxas(opt_w2.rxbin())
+  exp_w2 = '.globals=0' || nl || nl
+  exp_w2 = exp_w2 || 'getter_branch() .locals=3 .expose=demo.getter' || nl
+  exp_w2 = exp_w2 || '   attrgeti r0,1,a1' || nl
+  exp_w2 = exp_w2 || '   icopy r1,r0' || nl
+  exp_w2 = exp_w2 || '   bne l4,r1,0' || nl
+  exp_w2 = exp_w2 || '   ret 0' || nl
+  exp_w2 = exp_w2 || 'l4:' || nl
+  exp_w2 = exp_w2 || '   iadd r2,r1,1' || nl
+  exp_w2 = exp_w2 || '   ret r2' || nl || nl
+  if txt_w2 \== exp_w2 then do
+    say '--- EXPECTED W2 ---'; say exp_w2
+    say '--- ACTUAL W2 ---'; say txt_w2
+  end
+  failures = failures + check(txt_w2 == exp_w2, 'W2 forwards copy r0,a1 into attrlink, demotes to attrgeti, fuses ieq+brf to bne, and coalesces iadd+copy')
+
+  /* W3: Pass 2 arbitrary-R (R=80 > 64) packed liveness DCE, dead itos strip, and sigbr handler liveness preservation. */
+  b_w3 = .rxbin_mod('optw3')
+  sid_conv = b_w3.add_string('CONVERSION')
+  pid = b_w3.add_local_proc('wide_sig_dce', 'demo.widesig', 80)
+  /* locals=80 (r0..r79 = 0..79), a0=80, a1=81
+   * sigbr(3) + load r75(3) + load r70(3) + strlen(3) + itos(2) + scopy(3) + stoi(2) + iadd(4) + ret(2) = 25 words */
+  call b_w3.emit2(op_sigbr, b_w3.cur_word() + 25, sid_conv)
+  call b_w3.emit2(op_loadi, 75, zigzag(777))
+  call b_w3.emit2(op_loadi, 70, zigzag(555))
+  call b_w3.emit2(op_strlen, 10, 81)
+  call b_w3.emit1(op_itos, 10)
+  call b_w3.emit2(op_scopy, 12, 81)
+  call b_w3.emit1(op_stoi, 12)
+  call b_w3.emit3(op_iadd_rrr, 11, 10, 12)
+  call b_w3.emit1(op_retr, 11)
+  /* handler entry at +25 words: */
+  call b_w3.emit1(op_retr, 75)
+  opt_w3 = sp.optimize_rxbin(b_w3.finish(), 1, 1, 1000000, 1000000, 0)
+  txt_w3 = render_plain_rxas(opt_w3.rxbin())
+  failures = failures + check(opt_w3.error() == '' & opt_w3.final_locals() <= 5, 'W3 compacts R=80 locals down to <=5 across multi-word packed liveness')
+  failures = failures + check(count_sub('555', txt_w3) = 0 & count_sub('777', txt_w3) = 1 & count_sub('itos', txt_w3) = 0 & count_sub('strlen ', txt_w3) = 1 & count_sub('stoi ', txt_w3) = 1, 'W3 deletes dead r70=555 and dead itos while preserving sigbr-live r75=777 across stoi')
+
+  /* W4: Pass 3 5-partition rxforge-SSA-preserving .locals compaction (P_INT, P_FLT, P_LINK[0..7], P_REF_ELIDE, P_BOXED disjoint + dec0..dec2). */
+  b_w4 = .rxbin_mod('optw4')
+  imp_ext = b_w4.add_import_proc('ext.use', 'ext.use')
+  pid = b_w4.add_local_proc('partition_disjoint', 'demo.part', 20)
+  /* locals=20 (r0..r19 = 0..19), a0=20, a1=21, a2=22, a3=23, a4=24 */
+  /* Phase 1 (P_INT): r4 accumulator (dec -> dec0..dec2), r5 & r6 non-overlapping P_INT temporaries */
+  call b_w4.emit2(op_strlen, 4, 21)
+  call b_w4.emit1(op_dec, 4)
+  call b_w4.emit2(op_strlen, 5, 22)
+  call b_w4.emit3(op_iadd_rrr, 4, 4, 5)
+  call b_w4.emit2(op_strlen, 6, 21)
+  call b_w4.emit3(op_iadd_rrr, 4, 4, 6)
+  /* Phase 2 (P_FLT): r7, r8, r9 strictly RXOP_COMPONENT_FLOAT; r10 is P_INT */
+  call b_w4.emit2(op_fcopy, 7, 23)
+  call b_w4.emit2(op_fcopy, 8, 24)
+  call b_w4.emit3(op_fadd_rrr, 9, 7, 8)
+  call b_w4.emit3(op_fgt_rrr, 10, 9, 7)
+  call b_w4.emit3(op_iadd_rrr, 4, 4, 10)
+  /* Phase 3 (P_LINK): r11 bucket 0, r12 bucket 1, r13 bucket 0 (mutating writeback -> retained attrlink, non-overlapping) */
+  call b_w4.emit3(op_attrlink_rri, 11, 21, zigzag(1))
+  call b_w4.emit2(op_loadi, 11, zigzag(101))
+  call b_w4.emit1(op_unlink, 11)
+  call b_w4.emit3(op_attrlink_rri, 12, 21, zigzag(2))
+  call b_w4.emit2(op_loadi, 12, zigzag(102))
+  call b_w4.emit1(op_unlink, 12)
+  call b_w4.emit3(op_attrlink_rri, 13, 22, zigzag(1))
+  call b_w4.emit2(op_loadi, 13, zigzag(103))
+  call b_w4.emit1(op_unlink, 13)
+  /* Phase 4 (P_REF_ELIDE + P_BOXED): r15 & r18 refmake targets (never shared); r16 & r19 P_BOXED */
+  call b_w4.emit1(op_null, 14)
+  call b_w4.emit2(op_refmake, 15, 14)
+  call b_w4.emit3(op_call1, 16, imp_ext, 15)
+  call b_w4.emit1(op_null, 17)
+  call b_w4.emit2(op_refmake, 18, 17)
+  call b_w4.emit3(op_call1, 19, imp_ext, 18)
+  call b_w4.emit2(op_icopy, 19, 4)
+  call b_w4.emit1(op_retr, 19)
+
+  opt_w4 = sp.optimize_rxbin(b_w4.finish(), 1, 1, 1000000, 1000000, 0)
+  txt_w4 = render_plain_rxas(opt_w4.rxbin())
+  failures = failures + check(opt_w4.error() == '' & opt_w4.final_locals() < 20, 'W4 5-partition compactor succeeds and compacts .locals')
+  failures = failures + check(count_sub('dec0', txt_w4) + count_sub('dec1', txt_w4) + count_sub('dec2', txt_w4) = 1, 'W4 rewrites dec r0..r2 to implicit dec0..dec2')
+
+  img_w4 = .llrxbin..image()
+  failures = failures + check(img_w4.decode(opt_w4.rxbin()) = 1, 'W4 optimized RXBIN008 decodes cleanly')
+  mods_w4 = img_w4.moduledata()
+  cells_w4 = mods_w4.cellbytes(0)
+  nw_w4 = mods_w4.wordcount(0)
+  r_int_acc = -1; r_int_t1 = -1; r_int_t2 = -1; strlen_seen = 0
+  r_flt_1 = -1; fcopy_seen = 0
+  r_lnk_b0_a = -1; r_lnk_b1 = -1; r_lnk_b0_b = -1; attrlink_seen = 0
+  r_ref_1 = -1; r_ref_2 = -1; refmake_seen = 0
+  r_box_1 = -1; call_seen = 0
+  w = 0
+  do while w < nw_w4
+    op = <at..u32>(w * 8) cells_w4
+    ar = <at..u32>(w * 8 + 4) cells_w4
+    mnem = cat.mnemonic(op)
+    if mnem == 'strlen' then do
+      strlen_seen = strlen_seen + 1
+      if strlen_seen = 1 then r_int_acc = <at..i64>((w + 1) * 8) cells_w4
+      else if strlen_seen = 2 then r_int_t1 = <at..i64>((w + 1) * 8) cells_w4
+      else if strlen_seen = 3 then r_int_t2 = <at..i64>((w + 1) * 8) cells_w4
+    end
+    else if mnem == 'fcopy' then do
+      fcopy_seen = fcopy_seen + 1
+      if fcopy_seen = 1 then r_flt_1 = <at..i64>((w + 1) * 8) cells_w4
+    end
+    else if mnem == 'attrlink' then do
+      attrlink_seen = attrlink_seen + 1
+      if attrlink_seen = 1 then r_lnk_b0_a = <at..i64>((w + 1) * 8) cells_w4
+      else if attrlink_seen = 2 then r_lnk_b1 = <at..i64>((w + 1) * 8) cells_w4
+      else if attrlink_seen = 3 then r_lnk_b0_b = <at..i64>((w + 1) * 8) cells_w4
+    end
+    else if mnem == 'refmake' then do
+      refmake_seen = refmake_seen + 1
+      if refmake_seen = 1 then r_ref_1 = <at..i64>((w + 1) * 8) cells_w4
+      else if refmake_seen = 2 then r_ref_2 = <at..i64>((w + 1) * 8) cells_w4
+    end
+    else if mnem == 'call1' then do
+      call_seen = call_seen + 1
+      if call_seen = 1 then r_box_1 = <at..i64>((w + 1) * 8) cells_w4
+    end
+    w = w + ar + 1
+  end
+  failures = failures + check(r_int_t1 >= 0 & r_int_t1 = r_int_t2, 'W4 P_INT reuses expired P_INT physical register')
+  failures = failures + check(r_lnk_b0_a >= 0 & r_lnk_b0_a = r_lnk_b0_b & r_lnk_b0_a <> r_lnk_b1, 'W4 P_LINK reuses same-bucket register and separates distinct attrlink buckets')
+  failures = failures + check(r_ref_1 >= 0 & r_ref_2 >= 0 & r_ref_1 <> r_ref_2, 'W4 P_REF_ELIDE never shares refmake destination registers')
+  failures = failures + check(r_lnk_b0_a <> r_int_acc & r_lnk_b0_a <> r_int_t1 & r_lnk_b0_a <> r_flt_1 & r_lnk_b0_a <> r_box_1 & r_lnk_b0_a <> r_ref_1 & r_lnk_b0_a <> r_ref_2, 'W4 P_LINK[0] physical register is strictly disjoint from P_INT, P_FLT, P_BOXED, and P_REF_ELIDE')
+  failures = failures + check(r_lnk_b1 <> r_int_acc & r_lnk_b1 <> r_int_t1 & r_lnk_b1 <> r_flt_1 & r_lnk_b1 <> r_box_1 & r_lnk_b1 <> r_ref_1 & r_lnk_b1 <> r_ref_2, 'W4 P_LINK[1] physical register is strictly disjoint from P_INT, P_FLT, P_BOXED, and P_REF_ELIDE')
+  failures = failures + check(r_flt_1 <> r_int_acc & r_flt_1 <> r_int_t1 & r_flt_1 <> r_box_1 & r_flt_1 <> r_ref_1 & r_flt_1 <> r_ref_2, 'W4 P_FLT physical register is strictly disjoint from P_INT, P_BOXED, and P_REF_ELIDE')
+
+  /* W5: Independent-copy container mutation (RXOP_SEM_INDIRECT_WRITE, wmask=0) must invalidate
+   * copy_src on destination mutation (W5a: attrseti r0) AND increment write_ver on source mutation
+   * (W5b: attrseti a1), preserving independent object value-copy semantics. */
+  b_w5a = .rxbin_mod('optw5a')
+  pid = b_w5a.add_local_proc('mut_copy_dst', 'demo.mutdst', 6)
+  /* locals=6 (r0..r5 = 0..5), a0=6, a1=7 */
+  call b_w5a.emit2(op_copy, 0, 7)
+  call b_w5a.emit3(op_attrgeti_rir, 1, zigzag(1), 0)
+  call b_w5a.emit3(op_iadd_rri, 2, 1, zigzag(2))
+  call b_w5a.emit3(op_attrseti_rir, 0, zigzag(1), 2)
+  call b_w5a.emit3(op_attrgeti_rir, 3, zigzag(1), 0)
+  call b_w5a.emit1(op_retr, 3)
+  opt_w5a = sp.optimize_rxbin(b_w5a.finish(), 1, 1, 1000000, 1000000, 0)
+  txt_w5a = render_plain_rxas(opt_w5a.rxbin())
+  /* Pass 3 expires live intervals at end_head[pos] after start_head[pos] so multi-operand
+   * instructions never alias a dying read with their destination; the post-mutation attrgeti
+   * reuses r1 freed after iadd, yielding .locals=4 (down from 6). */
+  exp_w5a = '.globals=0' || nl || nl
+  exp_w5a = exp_w5a || 'mut_copy_dst() .locals=4 .expose=demo.mutdst' || nl
+  exp_w5a = exp_w5a || '   copy r0,a1' || nl
+  exp_w5a = exp_w5a || '   attrgeti r2,1,a1' || nl
+  exp_w5a = exp_w5a || '   iadd r3,r2,2' || nl
+  exp_w5a = exp_w5a || '   attrseti r0,1,r3' || nl
+  exp_w5a = exp_w5a || '   attrgeti r1,1,r0' || nl
+  exp_w5a = exp_w5a || '   ret r1' || nl || nl
+  if txt_w5a \== exp_w5a then do
+    say '--- EXPECTED W5a ---'; say exp_w5a
+    say '--- ACTUAL W5a ---'; say txt_w5a
+  end
+  failures = failures + check(count_sub('copy r0,a1', txt_w5a) = 1 & count_sub(',1,a1', txt_w5a) = 1 & count_sub('attrseti r0,1,', txt_w5a) = 1 & count_sub(',1,r0', txt_w5a) = 1, 'W5a structural check: post-mutation attrgeti reads mutated r0 rather than copy source a1')
+  failures = failures + check(txt_w5a == exp_w5a, 'W5a attrseti on copy destination invalidates copy_src so post-mutation attrgeti reads mutated r0')
+
+  b_w5b = .rxbin_mod('optw5b')
+  pid = b_w5b.add_local_proc('mut_copy_src', 'demo.mutsrc', 6)
+  /* locals=6 (r0..r5 = 0..5), a0=6, a1=7 */
+  call b_w5b.emit2(op_copy, 0, 7)
+  call b_w5b.emit2(op_loadi, 1, zigzag(99))
+  call b_w5b.emit3(op_attrseti_rir, 7, zigzag(1), 1)
+  call b_w5b.emit3(op_attrgeti_rir, 2, zigzag(1), 0)
+  call b_w5b.emit1(op_retr, 2)
+  opt_w5b = sp.optimize_rxbin(b_w5b.finish(), 1, 1, 1000000, 1000000, 0)
+  txt_w5b = render_plain_rxas(opt_w5b.rxbin())
+  exp_w5b = '.globals=0' || nl || nl
+  exp_w5b = exp_w5b || 'mut_copy_src() .locals=2 .expose=demo.mutsrc' || nl
+  exp_w5b = exp_w5b || '   copy r0,a1' || nl
+  exp_w5b = exp_w5b || '   attrseti a1,1,99' || nl
+  exp_w5b = exp_w5b || '   attrgeti r1,1,r0' || nl
+  exp_w5b = exp_w5b || '   ret r1' || nl || nl
+  if txt_w5b \== exp_w5b then do
+    say '--- EXPECTED W5b ---'; say exp_w5b
+    say '--- ACTUAL W5b ---'; say txt_w5b
+  end
+  failures = failures + check(txt_w5b == exp_w5b, 'W5b attrseti on copy source increments write_ver so post-mutation attrgeti reads snapshot r0')
   return failures

@@ -201,9 +201,129 @@ main: procedure = .int
   target = .llrxas..program(3,3)
   call target.fixed(-1); result = target.finish()
   failures = failures + check(result.valid() = 0 & result.records() = 0,'invalid fixed identity is refused before array mutation')
+  failures = failures + check_jumptables()
   if failures = 0 then say 'RXAS target checks passed'
   say 'failures=' || failures
   return failures
+
+check_jumptables: procedure = .int
+  failures = 0
+  /* 1. jumptable + jumpi + jumpintcase keeps scalar register reuse enabled. */
+  target = .llrxas..program(6,5)
+  call target.recordline('jtable_int_reuse() .locals=6')
+  call target.jumptable('sw_int','auto')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('load r1,10'); call target.recordline('icopy r2,r1')
+  call target.recordline('jumpi r2,sw_int')
+  call target.recordline('br jt_default')
+  call target.jumpintcase('jt_neg','sw_int','-7')
+  call target.recordline('load r3,77'); call target.recordline('icopy r4,r3')
+  call target.recordline('ret r4')
+  call target.jumpintcase('jt_pos','sw_int','42')
+  call target.recordline('ret 42')
+  call target.recordline('jt_default:')
+  call target.recordline('ret 0')
+  result = target.finish()
+  if result.error() \== '' then say result.error()
+  failures = failures + check(result.valid(),'jumpi with declared .jtable auto validates')
+  if result.valid() then do
+    failures = failures + check(result.locals() = 5 & result.assigned(1) = result.assigned(3),'jumpi .jtable preserves scalar register reuse')
+    failures = failures + check(result.text(2) == '.jtable sw_int auto','.jtable header rendered verbatim')
+    failures = failures + check(pos(': .jcase sw_int -7', joined_records(result)) > 0,'same-line negative int .jcase rendered')
+  end
+
+  /* 2. Raw .jtable via recordline + jumps + jumpstrcase with escaping + reuse. */
+  target = .llrxas..program(6,5)
+  call target.recordline('jtable_str_reuse() .locals=6')
+  call target.recordline('.jtable Sw_Str openhash')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('load r1,1'); call target.recordline('icopy r5,r1'); call target.recordline('say r5')
+  call target.recordline('load r2,"A "')
+  call target.recordline('jumps r2,sw_str')
+  call target.recordline('br str_def')
+  call target.jumpstrcase('str_a','Sw_Str','A')
+  call target.recordline('load r3,2'); call target.recordline('icopy r4,r3')
+  call target.recordline('ret r4')
+  call target.jumpstrcase('str_a_sp','Sw_Str','A ')
+  call target.recordline('ret 20')
+  call target.jumpstrcase('str_quote','Sw_Str','a"b')
+  call target.recordline('ret 30')
+  call target.recordline('str_def:')
+  call target.recordline('ret 0')
+  result = target.finish()
+  if result.error() \== '' then say result.error()
+  failures = failures + check(result.valid(),'raw .jtable + case-insensitive jumps + jumpstrcase validates')
+  if result.valid() then do
+    failures = failures + check(result.assigned(1) = result.assigned(3),'raw .jtable + jumps preserves scalar reuse')
+    rendered = joined_records(result)
+    failures = failures + check(pos('str_a: .jcase Sw_Str "A"',rendered) > 0 & pos('str_a_sp: .jcase Sw_Str "A "',rendered) > 0,'exact trailing-space string .jcase keys preserved')
+    failures = failures + check(pos('str_quote: .jcase Sw_Str "a\x22b"',rendered) > 0,'byte-exact quote escaping in jumpstrcase')
+  end
+
+  /* 3. Backward .jcase target pins scalar register live across loop interval. */
+  target = .llrxas..program(4,4)
+  call target.recordline('jtable_backedge() .locals=4')
+  call target.jumptable('sw_loop','linear')
+  call target.candidate(1); call target.candidate(2)
+  call target.jumpintcase('loop_head','sw_loop','1')
+  call target.recordline('load r1,5'); call target.recordline('icopy r2,r1')
+  call target.recordline('jumpi a1,sw_loop')
+  call target.recordline('ret r2')
+  result = target.finish()
+  failures = failures + check(result.valid(),'backward .jcase target validates')
+  if result.valid() then failures = failures + check(result.assigned(1) <> result.assigned(2),'backward .jcase pins live loop storage cells')
+
+  /* 4. Duplicate canonical integer and string keys rejected. */
+  target = .llrxas..program(2,2)
+  call target.recordline('dup_int() .locals=2')
+  call target.jumptable('sw_dup')
+  call target.jumpintcase('c1','sw_dup','+0')
+  call target.jumpintcase('c2','sw_dup','-0')
+  call target.recordline('jumpi a1,sw_dup'); call target.recordline('ret 0')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JCASE_DUPLICATE',result.error()) > 0,'duplicate canonical integer key (+0 vs -0) rejected')
+
+  target = .llrxas..program(2,2)
+  call target.recordline('dup_str() .locals=2')
+  call target.jumptable('sw_dups')
+  call target.jumpstrcase('s1','sw_dups','A')
+  call target.recordline('s2: .jcase sw_dups "\x41"')
+  call target.recordline('jumps a1,sw_dups'); call target.recordline('ret 0')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JCASE_DUPLICATE',result.error()) > 0,'duplicate canonical string key ("A" vs "\x41") rejected')
+
+  /* 5. Key kind mismatch, empty table, and invalid mode rejected. */
+  target = .llrxas..program(2,2)
+  call target.recordline('kind_mismatch() .locals=2')
+  call target.jumptable('sw_kind')
+  call target.jumpintcase('k1','sw_kind','1')
+  call target.recordline('jumps a1,sw_kind'); call target.recordline('ret 0')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JTABLE_KIND',result.error()) > 0,'jumps on integer .jtable rejected')
+
+  target = .llrxas..program(2,2)
+  call target.recordline('empty_jtable() .locals=2')
+  call target.jumptable('sw_empty','acph')
+  call target.recordline('ret 0')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JTABLE_EMPTY',result.error()) > 0,'empty .jtable without .jcase rejected')
+
+  target = .llrxas..program(2,2)
+  call target.recordline('bad_mode() .locals=2')
+  call target.jumptable('sw_bad','fancy')
+  call target.recordline('ret 0')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JTABLE',result.error()) > 0,'unknown .jtable mode rejected')
+  return failures
+
+joined_records: procedure = .string
+  arg alloc = .llrxas..allocation
+  out = ''; i = .int
+  do i = 1 to alloc.records()
+    if i > 1 then out = out || '0a'x
+    out = out || alloc.text(i)
+  end
+  return out
 
 check: procedure = .int
   arg condition = .int, message = .string

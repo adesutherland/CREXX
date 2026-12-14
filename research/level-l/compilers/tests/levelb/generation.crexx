@@ -1,0 +1,2183 @@
+/* Build and compare two pure-Rexx Level B toolchain generations. */
+options levelb
+import rxfnsb
+import rxfs
+import generation_sources
+
+now_epoch_us: procedure = .int
+  s1 = .int
+  s2 = .int
+  u1 = .int
+  sec = .int
+  usec = .int
+  s1 = 0
+  s2 = 0
+  u1 = 0
+  assembler time s1
+  assembler mtime u1
+  assembler time s2
+  usec = u1 - (u1 <idiv> 1000000) * 1000000
+  if usec < 0 then usec = 0
+  sec = s1
+  if s1 <> s2 & usec < 500000 then sec = s2
+  return sec * 1000000 + usec
+
+format_seconds_us: procedure = .string
+  arg elapsed_us = .int
+  clamped = .int
+  ms_total = .int
+  sec_part = .int
+  ms_part = .int
+  clamped = elapsed_us
+  if clamped < 0 then clamped = 0
+  ms_total = (clamped + 500) <idiv> 1000
+  sec_part = ms_total <idiv> 1000
+  ms_part = ms_total - sec_part * 1000
+  return sec_part || '.' || right('000' || ms_part, 3)
+
+/* Pure Level B FIPS 180-4 SHA-256 over arbitrary bytes. */
+sha256_hex: procedure = .string
+  arg data = .binary
+  constant K_BYTES = "428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca63511429296727b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa07019a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2"x as .binary
+  k_raw = .binary
+  k_packed = .binary
+  w_packed = .binary
+  tail = .binary
+  digest = .binary
+  src = .binary
+  mask32 = .int
+  msg_len = .int
+  bit_len = .int
+  full_end = .int
+  rem = .int
+  tail_len = .int
+  total_blocks = .int
+  full_blocks = .int
+  blk = .int
+  block_off = .int
+  t = .int
+  p = .int
+  p1 = .int
+  p2 = .int
+  p3 = .int
+  b0 = .int
+  b1 = .int
+  b2 = .int
+  b3 = .int
+  word_val = .int
+  shift = .int
+  bt = .int
+  h0 = .int
+  h1 = .int
+  h2 = .int
+  h3 = .int
+  h4 = .int
+  h5 = .int
+  h6 = .int
+  h7 = .int
+  a = .int
+  b = .int
+  c = .int
+  d = .int
+  e = .int
+  f = .int
+  g = .int
+  h = .int
+  x = .int
+  y = .int
+  r1 = .int
+  r2 = .int
+  r3 = .int
+  l1 = .int
+  l2 = .int
+  l3 = .int
+  s0 = .int
+  s1 = .int
+  w16 = .int
+  w7 = .int
+  kt = .int
+  wt = .int
+  ch = .int
+  maj = .int
+  not_e = .int
+  ef = .int
+  neg = .int
+  ab = .int
+  ac = .int
+  bc = .int
+  temp1 = .int
+  temp2 = .int
+  hv = .int
+  five12 = .int
+  thirty2 = .int
+  zero_byte = .int
+
+  mask32 = 4294967295
+  five12 = 512
+  thirty2 = 32
+  zero_byte = 0
+  k_raw = K_BYTES
+  assembler bresize k_packed,five12
+  assembler bresize w_packed,five12
+
+  do t = 0 to 63
+    p = t * 4
+    p1 = p + 1
+    p2 = p + 2
+    p3 = p + 3
+    b0 = 0; b1 = 0; b2 = 0; b3 = 0
+    assembler getbyte b0,k_raw,p
+    assembler getbyte b1,k_raw,p1
+    assembler getbyte b2,k_raw,p2
+    assembler getbyte b3,k_raw,p3
+    assembler ishl b0,b0,24
+    assembler ishl b1,b1,16
+    assembler ishl b2,b2,8
+    assembler ior word_val,b0,b1
+    assembler ior word_val,word_val,b2
+    assembler ior word_val,word_val,b3
+    <packed..int>(t) k_packed = word_val
+  end
+
+  msg_len = 0
+  assembler blen msg_len,data
+  bit_len = msg_len * 8
+  full_blocks = msg_len <idiv> 64
+  full_end = full_blocks * 64
+  rem = msg_len - full_end
+  tail_len = 64
+  if rem + 9 > 64 then tail_len = 128
+  assembler bresize tail,tail_len
+  assembler bfill tail,zero_byte
+  do t = 0 to rem - 1
+    p = full_end + t
+    bt = 0
+    assembler getbyte bt,data,p
+    assembler setbyte tail,t,bt
+  end
+  bt = 128
+  assembler setbyte tail,rem,bt
+  do t = 0 to 7
+    shift = (7 - t) * 8
+    bt = 0
+    assembler ishr bt,bit_len,shift
+    assembler iand bt,bt,255
+    p = tail_len - 8 + t
+    assembler setbyte tail,p,bt
+  end
+
+  h0 = 1779033703
+  h1 = 3144134277
+  h2 = 1013904242
+  h3 = 2773480762
+  h4 = 1359893119
+  h5 = 2600822924
+  h6 = 528734635
+  h7 = 1541459225
+
+  total_blocks = full_blocks + (tail_len <idiv> 64)
+  do blk = 0 to total_blocks - 1
+    if blk < full_blocks then do
+      src = data
+      block_off = blk * 64
+    end
+    else do
+      src = tail
+      block_off = (blk - full_blocks) * 64
+    end
+
+    do t = 0 to 15
+      p = block_off + t * 4
+      p1 = p + 1
+      p2 = p + 2
+      p3 = p + 3
+      b0 = 0; b1 = 0; b2 = 0; b3 = 0
+      assembler getbyte b0,src,p
+      assembler getbyte b1,src,p1
+      assembler getbyte b2,src,p2
+      assembler getbyte b3,src,p3
+      assembler ishl b0,b0,24
+      assembler ishl b1,b1,16
+      assembler ishl b2,b2,8
+      assembler ior word_val,b0,b1
+      assembler ior word_val,word_val,b2
+      assembler ior word_val,word_val,b3
+      <packed..int>(t) w_packed = word_val
+    end
+
+    do t = 16 to 63
+      x = <packed..int>(t - 15) w_packed
+      assembler ishr r1,x,7
+      assembler ishl l1,x,25
+      assembler iand l1,l1,mask32
+      assembler ior r1,r1,l1
+      assembler ishr r2,x,18
+      assembler ishl l2,x,14
+      assembler iand l2,l2,mask32
+      assembler ior r2,r2,l2
+      assembler ishr r3,x,3
+      assembler ixor s0,r1,r2
+      assembler ixor s0,s0,r3
+
+      y = <packed..int>(t - 2) w_packed
+      assembler ishr r1,y,17
+      assembler ishl l1,y,15
+      assembler iand l1,l1,mask32
+      assembler ior r1,r1,l1
+      assembler ishr r2,y,19
+      assembler ishl l2,y,13
+      assembler iand l2,l2,mask32
+      assembler ior r2,r2,l2
+      assembler ishr r3,y,10
+      assembler ixor s1,r1,r2
+      assembler ixor s1,s1,r3
+
+      w16 = <packed..int>(t - 16) w_packed
+      w7 = <packed..int>(t - 7) w_packed
+      assembler iadd word_val,w16,s0
+      assembler iadd word_val,word_val,w7
+      assembler iadd word_val,word_val,s1
+      assembler iand word_val,word_val,mask32
+      <packed..int>(t) w_packed = word_val
+    end
+
+    a = h0; b = h1; c = h2; d = h3
+    e = h4; f = h5; g = h6; h = h7
+
+    do t = 0 to 63
+      assembler ishr r1,e,6
+      assembler ishl l1,e,26
+      assembler iand l1,l1,mask32
+      assembler ior r1,r1,l1
+      assembler ishr r2,e,11
+      assembler ishl l2,e,21
+      assembler iand l2,l2,mask32
+      assembler ior r2,r2,l2
+      assembler ishr r3,e,25
+      assembler ishl l3,e,7
+      assembler iand l3,l3,mask32
+      assembler ior r3,r3,l3
+      assembler ixor s1,r1,r2
+      assembler ixor s1,s1,r3
+
+      assembler iand ef,e,f
+      assembler inot not_e,e
+      assembler iand neg,not_e,g
+      assembler ixor ch,ef,neg
+
+      kt = <packed..int>(t) k_packed
+      wt = <packed..int>(t) w_packed
+      assembler iadd temp1,h,s1
+      assembler iadd temp1,temp1,ch
+      assembler iadd temp1,temp1,kt
+      assembler iadd temp1,temp1,wt
+      assembler iand temp1,temp1,mask32
+
+      assembler ishr r1,a,2
+      assembler ishl l1,a,30
+      assembler iand l1,l1,mask32
+      assembler ior r1,r1,l1
+      assembler ishr r2,a,13
+      assembler ishl l2,a,19
+      assembler iand l2,l2,mask32
+      assembler ior r2,r2,l2
+      assembler ishr r3,a,22
+      assembler ishl l3,a,10
+      assembler iand l3,l3,mask32
+      assembler ior r3,r3,l3
+      assembler ixor s0,r1,r2
+      assembler ixor s0,s0,r3
+
+      assembler iand ab,a,b
+      assembler iand ac,a,c
+      assembler iand bc,b,c
+      assembler ixor maj,ab,ac
+      assembler ixor maj,maj,bc
+
+      assembler iadd temp2,s0,maj
+      assembler iand temp2,temp2,mask32
+
+      h = g
+      g = f
+      f = e
+      assembler iadd e,d,temp1
+      assembler iand e,e,mask32
+      d = c
+      c = b
+      b = a
+      assembler iadd a,temp1,temp2
+      assembler iand a,a,mask32
+    end
+
+    assembler iadd h0,h0,a; assembler iand h0,h0,mask32
+    assembler iadd h1,h1,b; assembler iand h1,h1,mask32
+    assembler iadd h2,h2,c; assembler iand h2,h2,mask32
+    assembler iadd h3,h3,d; assembler iand h3,h3,mask32
+    assembler iadd h4,h4,e; assembler iand h4,h4,mask32
+    assembler iadd h5,h5,f; assembler iand h5,h5,mask32
+    assembler iadd h6,h6,g; assembler iand h6,h6,mask32
+    assembler iadd h7,h7,h; assembler iand h7,h7,mask32
+  end
+
+  assembler bresize digest,thirty2
+  do t = 0 to 7
+    if t = 0 then hv = h0
+    else if t = 1 then hv = h1
+    else if t = 2 then hv = h2
+    else if t = 3 then hv = h3
+    else if t = 4 then hv = h4
+    else if t = 5 then hv = h5
+    else if t = 6 then hv = h6
+    else hv = h7
+    p = t * 4
+    p1 = p + 1
+    p2 = p + 2
+    p3 = p + 3
+    assembler ishr b0,hv,24; assembler iand b0,b0,255
+    assembler ishr b1,hv,16; assembler iand b1,b1,255
+    assembler ishr b2,hv,8;  assembler iand b2,b2,255
+    assembler iand b3,hv,255
+    assembler setbyte digest,p,b0
+    assembler setbyte digest,p1,b1
+    assembler setbyte digest,p2,b2
+    assembler setbyte digest,p3,b3
+  end
+  return lower(bin2x(digest))
+
+normalize_slashes: procedure = .string
+  arg path = .string
+  res = .string
+  res = changestr('\', path, '/')
+  do while length(res) > 1 & right(res, 1) == '/'
+    if length(res) = 3 & substr(res, 2, 1) == ':' then leave
+    res = left(res, length(res) - 1)
+  end
+  return res
+
+parent_dir: procedure = .string
+  arg path = .string
+  norm = .string
+  slash = .int
+  norm = normalize_slashes(path)
+  slash = lastpos('/', norm)
+  if slash <= 0 then return ''
+  if slash = 1 then return '/'
+  if slash = 3 & substr(norm, 2, 1) == ':' then return left(norm, 3)
+  return left(norm, slash - 1)
+
+basename_of: procedure = .string
+  arg path = .string
+  norm = .string
+  slash = .int
+  norm = normalize_slashes(path)
+  slash = lastpos('/', norm)
+  if slash <= 0 then return norm
+  return substr(norm, slash + 1)
+
+file_suffix: procedure = .string
+  arg path = .string
+  leaf = .string
+  dot = .int
+  leaf = basename_of(path)
+  dot = lastpos('.', leaf)
+  if dot <= 1 then return ''
+  return substr(leaf, dot)
+
+ensure_dir: procedure = .int
+  arg path = .string
+  norm = .string
+  parent = .string
+  rc_mk = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return 0
+  if length(norm) = 3 & substr(norm, 2, 2) == ':/' then return 0
+  if rxfs..isdir(norm) then return 0
+  parent = parent_dir(norm)
+  if parent <> '' & parent \== norm then do
+    if ensure_dir(parent) <> 0 then return -1
+  end
+  rc_mk = rxfs..mkdir(norm)
+  if rc_mk = 0 | rxfs..isdir(norm) then return 0
+  return -1
+
+remove_tree: procedure = .int
+  arg path = .string
+  norm = .string
+  entries = .string[]
+  count = .int
+  i = .int
+  child = .string
+  kind = .int
+  ignored = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return -1
+  kind = rxfs..pathkind(norm)
+  if kind = 0 then return 0
+  if kind <> 2 then return rxfs..delete(norm)
+  count = rxfs..listdir(norm, entries)
+  do i = 1 to entries[0]
+    child = norm || '/' || entries[i]
+    if rxfs..pathkind(child) = 2 then ignored = remove_tree(child)
+    else ignored = rxfs..delete(child)
+  end
+  return rxfs..rmdir(norm)
+
+array_has: procedure = .int
+  arg items = .string[], needle = .string
+  i = .int
+  do i = 1 to items[0]
+    if items[i] == needle then return 1
+  end
+  return 0
+
+add_unique: procedure = .void
+  arg expose items = .string[], item = .string
+  if array_has(items, item) = 0 then call arrayappend items, item
+  return
+
+map_find: procedure = .int
+  arg keys = .string[], count = .int, key = .string
+  i = .int
+  do i = 1 to count
+    if keys[i] == key then return i
+  end
+  return 0
+
+map_put: procedure = .void
+  arg expose keys = .string[], expose vals = .string[], expose count = .int, key = .string, val = .string
+  idx = .int
+  idx = map_find(keys, count, key)
+  if idx = 0 then do
+    count = count + 1
+    idx = count
+    keys[idx] = key
+  end
+  vals[idx] = val
+  return
+
+read_nonempty_bytes: procedure = .binary
+  arg path = .string, expose err = .string
+  data = .binary
+  n = .int
+  if rxfs..isfile(path) = 0 then do
+    err = 'missing or empty input ' || path
+    return data
+  end
+  do
+    data = readbinary(path)
+  on signal
+    err = 'cannot read input ' || path
+    return data
+  end
+  n = 0
+  assembler blen n,data
+  if n <= 0 then err = 'missing or empty input ' || path
+  return data
+
+verify_rxbin_file: procedure = .void
+  arg path = .string, expose err = .string
+  data = .binary
+  header = .binary
+  n = .int
+  zero = .int
+  eight = .int
+  data = read_nonempty_bytes(path, err)
+  if err <> '' then return
+  n = 0
+  assembler blen n,data
+  if n < 8 then do
+    err = path || ': expected RXBIN 008'
+    return
+  end
+  zero = 0
+  eight = 8
+  assembler bslice header,data,zero,eight
+  if (header as .string) \== 'cReXx008' then do
+    err = path || ': expected RXBIN 008'
+  end
+  return
+
+copy_regular_file: procedure = .binary
+  arg src = .string, dst = .string, expose err = .string
+  data = .binary
+  par = .string
+  wrote = .int
+  data = read_nonempty_bytes(src, err)
+  if err <> '' then return data
+  par = parent_dir(dst)
+  if par <> '' then do
+    if ensure_dir(par) <> 0 then do
+      err = 'cannot create directory ' || par
+      return data
+    end
+  end
+  do
+    wrote = writebinary(dst, data)
+  on signal
+    err = 'cannot write file ' || dst
+    return data
+  end
+  if wrote < 0 then err = 'cannot write file ' || dst
+  return data
+
+copy_rxbin_file: procedure = .void
+  arg src = .string, dst = .string, expose err = .string
+  data = .binary
+  header = .binary
+  n = .int
+  zero = .int
+  eight = .int
+  data = copy_regular_file(src, dst, err)
+  if err <> '' then return
+  n = 0
+  assembler blen n,data
+  if n < 8 then do
+    err = src || ': expected RXBIN 008'
+    return
+  end
+  zero = 0
+  eight = 8
+  assembler bslice header,data,zero,eight
+  if (header as .string) \== 'cReXx008' then err = src || ': expected RXBIN 008'
+  return
+
+link_or_copy_file: procedure = .void
+  arg src = .string, dst = .string, expose err = .string
+  ignored_bytes = .binary
+  if rxfs..hardlink(src, dst) = 0 then return
+  ignored_bytes = copy_regular_file(src, dst, err)
+  return
+
+is_valid_unicode_relpath: procedure = .int
+  arg rel = .string
+  raw = .binary
+  n = .int
+  i = .int
+  seg_start = .int
+  seg_len = .int
+  b = .int
+  seg = .string
+  raw = rel as .binary
+  n = 0
+  assembler blen n,raw
+  if n <= 0 then return 0
+  seg_start = 0
+  do i = 0 to n
+    if i = n then b = 47
+    else do
+      b = 0
+      assembler getbyte b,raw,i
+    end
+    if b = 47 then do
+      seg_len = i - seg_start
+      if seg_len <= 0 then return 0
+      seg = substr(rel, seg_start + 1, seg_len)
+      if seg == '..' then return 0
+      seg_start = i + 1
+    end
+    else do
+      if (b >= 97 & b <= 122) | (b >= 65 & b <= 90) | (b >= 48 & b <= 57) | b = 95 | b = 45 | b = 46 then nop
+      else return 0
+    end
+  end
+  return 1
+
+is_lower_hex64: procedure = .int
+  arg text = .string
+  raw = .binary
+  n = .int
+  i = .int
+  b = .int
+  raw = text as .binary
+  n = 0
+  assembler blen n,raw
+  if n <> 64 then return 0
+  do i = 0 to 63
+    b = 0
+    assembler getbyte b,raw,i
+    if (b >= 48 & b <= 57) | (b >= 97 & b <= 102) then nop
+    else return 0
+  end
+  return 1
+
+split_lines_bytes: procedure = .void
+  arg raw = .binary, expose lines_out = .string[]
+  n = .int
+  line_start = .int
+  i = .int
+  line_end = .int
+  prev = .int
+  b = .int
+  part = .binary
+  len = .int
+  call arraydrop lines_out
+  n = 0
+  assembler blen n,raw
+  line_start = 0
+  i = 0
+  do while i < n
+    b = 0
+    assembler getbyte b,raw,i
+    if b = 10 then do
+      line_end = i
+      if line_end > line_start then do
+        prev = line_end - 1
+        b = 0
+        assembler getbyte b,raw,prev
+        if b = 13 then line_end = line_end - 1
+      end
+      len = line_end - line_start
+      if len <= 0 then call arrayappend lines_out, ''
+      else do
+        part = ''x as .binary
+        assembler bslice part,raw,line_start,len
+        call arrayappend lines_out, (part as .string)
+      end
+      line_start = i + 1
+    end
+    i = i + 1
+  end
+  if line_start < n then do
+    line_end = n
+    prev = line_end - 1
+    b = 0
+    assembler getbyte b,raw,prev
+    if b = 13 then line_end = line_end - 1
+    len = line_end - line_start
+    if len <= 0 then call arrayappend lines_out, ''
+    else do
+      part = ''x as .binary
+      assembler bslice part,raw,line_start,len
+      call arrayappend lines_out, (part as .string)
+    end
+  end
+  return
+
+snapshot_sources: procedure = .string
+  arg root = .string, build = .string, work = .string, inv = .generation_sources..generation_inventory, expose err = .string
+  source_dir = .string
+  catalogue = .string
+  unicode_source = .string
+  compilers = .string
+  level_l = .string
+  unicode_data = .string
+  unicode_dir = .string
+  paths = .string[]
+  hash_keys = .string[]
+  hash_vals = .string[]
+  hash_count = .int
+  sums_raw = .binary
+  records = .string[]
+  record = .string
+  digest = .string
+  rel = .string
+  full_rel = .string
+  src_path = .string
+  dst_path = .string
+  copied = .binary
+  actual_hash = .string
+  i = .int
+  idx = .int
+  ignored = .int
+
+  source_dir = work || '/source'
+  catalogue = 'generated/llrxascatalog.crexx'
+  unicode_source = 'generated/lludata.crexx'
+  compilers = generation_sources..compilers_dir()
+  level_l = generation_sources..level_l_dir()
+  unicode_data = generation_sources..unicode_data_dir()
+
+  do i = 1 to inv.unit_count()
+    rel = inv.unit_source(i)
+    if rel \== catalogue & rel \== unicode_source then call add_unique paths, rel
+  end
+  call add_unique paths, compilers || '/tests/levelb/nested.crexx'
+  call add_unique paths, compilers || '/tests/levelb/sdk.crexx'
+
+  unicode_dir = root || '/' || unicode_data
+  sums_raw = read_nonempty_bytes(unicode_dir || '/SHA256SUMS', err)
+  if err <> '' then return ''
+  call split_lines_bytes sums_raw, records
+  if records[0] = 0 then do
+    err = 'no pinned checksums in ' || unicode_dir
+    return ''
+  end
+
+  hash_count = 0
+  do i = 1 to records[0]
+    record = records[i]
+    if length(record) < 67 | substr(record, 65, 2) \== '  ' then do
+      err = 'malformed Unicode checksum ' || record
+      return ''
+    end
+    digest = left(record, 64)
+    rel = substr(record, 67)
+    if is_lower_hex64(digest) = 0 | is_valid_unicode_relpath(rel) = 0 then do
+      err = 'malformed Unicode checksum ' || record
+      return ''
+    end
+    full_rel = unicode_data || '/' || rel
+    call map_put hash_keys, hash_vals, hash_count, full_rel, digest
+    call add_unique paths, full_rel
+  end
+
+  call add_unique paths, catalogue
+  if paths[0] > 1 then ignored = arraysort(paths)
+
+  do i = 1 to paths[0]
+    rel = paths[i]
+    dst_path = source_dir || '/' || rel
+    src_path = root || '/' || rel
+    if rel == catalogue then src_path = build || '/' || level_l || '/rxas/llrxascatalog.crexx'
+    copied = copy_regular_file(src_path, dst_path, err)
+    if err <> '' then return ''
+    idx = map_find(hash_keys, hash_count, rel)
+    if idx > 0 then do
+      actual_hash = sha256_hex(copied)
+      if actual_hash \== hash_vals[idx] then do
+        err = 'Unicode checksum changed for ' || src_path || ' (expected ' || hash_vals[idx] || ', actual ' || actual_hash || ')'
+        return ''
+      end
+    end
+  end
+  return source_dir
+
+match_ci_at: procedure = .int
+  arg raw = .binary, raw_len = .int, pos = .int, lower_lit = .string
+  lit_bin = .binary
+  lit_len = .int
+  i = .int
+  off = .int
+  b1 = .int
+  b2 = .int
+  lit_bin = lower_lit as .binary
+  lit_len = 0
+  assembler blen lit_len,lit_bin
+  if pos < 0 | pos + lit_len > raw_len then return 0
+  do i = 0 to lit_len - 1
+    b1 = 0
+    b2 = 0
+    off = pos + i
+    assembler getbyte b1,raw,off
+    if b1 >= 65 & b1 <= 90 then b1 = b1 + 32
+    assembler getbyte b2,lit_bin,i
+    if b1 <> b2 then return 0
+  end
+  return 1
+
+has_diagnostic_line: procedure = .int
+  arg text = .string
+  raw = .binary
+  n = .int
+  line_start = .int
+  p = .int
+  b = .int
+  if length(text) = 0 then return 0
+  raw = text as .binary
+  n = 0
+  assembler blen n,raw
+  line_start = 0
+  do while line_start < n
+    p = line_start
+    do while p < n
+      b = 0
+      assembler getbyte b,raw,p
+      if b <> 32 & b <> 9 & b <> 13 then leave
+      p = p + 1
+    end
+    if p < n then do
+      b = 0
+      assembler getbyte b,raw,p
+      if b >= 65 & b <= 90 then b = b + 32
+      if b = 119 then do
+        if match_ci_at(raw, n, p, 'warning:') then return 1
+      end
+      else if b = 101 then do
+        if match_ci_at(raw, n, p, 'error:') then return 1
+        if match_ci_at(raw, n, p, 'error ') then return 1
+      end
+      else if b = 112 then do
+        if match_ci_at(raw, n, p, 'panic:') then return 1
+      end
+      else if b = 108 then do
+        if match_ci_at(raw, n, p, 'll_resource_warning|') then return 1
+      end
+    end
+    do while line_start < n
+      b = 0
+      assembler getbyte b,raw,line_start
+      line_start = line_start + 1
+      if b = 10 then leave
+    end
+  end
+  return 0
+
+right_limit: procedure = .string
+  arg text = .string, max_len = .int
+  if length(text) <= max_len then return text
+  return right(text, max_len)
+
+format_argv: procedure = .string
+  arg argv = .string[]
+  res = .string
+  i = .int
+  res = '['
+  do i = 1 to argv[0]
+    if i > 1 then res = res || ', '
+    res = res || "'" || argv[i] || "'"
+  end
+  return res || ']'
+
+vm_runner: class
+  _vm_paths = .string[]
+  _vm_count = .int
+  _timeout = .int
+  _providers = .string
+
+  *: factory
+    _vm_count = 0
+    _timeout = 1800
+    _providers = ''
+    return
+
+  setup: method = .void
+    arg raw_vms = .string[], build = .string, work = .string, timeout_sec = .int, expose err = .string
+    i = .int
+    j = .int
+    resolved = .string
+    plugin = .string
+    ignored_bytes = .binary
+
+    _timeout = timeout_sec
+    _vm_count = 0
+    do i = 1 to raw_vms[0]
+      resolved = normalize_slashes(rxfs..abspath(raw_vms[i]))
+      ignored_bytes = read_nonempty_bytes(resolved, err)
+      if err <> '' then return
+      do j = 1 to _vm_count
+        if rxfs..locatorequal(_vm_paths[j], resolved) then do
+          err = 'VM paths must identify distinct executables'
+          return
+        end
+      end
+      _vm_count = _vm_count + 1
+      _vm_paths[_vm_count] = resolved
+    end
+
+    _providers = work || '/providers'
+    if ensure_dir(_providers) <> 0 then do
+      err = 'cannot create provider directory ' || _providers
+      return
+    end
+    plugin = build || '/bin/providers/rxfs.rxplugin'
+    if rxfs..isfile(plugin) = 0 then plugin = build || '/bin/rxfs.rxplugin'
+    ignored_bytes = copy_regular_file(plugin, _providers || '/rxfs.rxplugin', err)
+    if err <> '' then return
+
+    address crexx 'unsetenv CREXX_PROVIDER_PATH'
+    return
+
+  vm_count: method = .int
+    return _vm_count
+
+  vm_path: method = .string
+    arg index = .int
+    return _vm_paths[index]
+
+  providers_dir: method = .string
+    return _providers
+
+  run: method = .string
+    arg cwd_dir = .string, image = .string, app_args = .string[], vm_override = .string, libraries = .string[], use_app_args = .int, expose err = .string
+    argv = .string[]
+    chosen_vm = .string
+    out_str = .string
+    err_str = .string
+    started_us = .int
+    elapsed_s = .int
+    cmd_rc = .int
+    pop_rc = .int
+    i = .int
+    tail_out = .string
+
+    push_out = .string
+    push_err = .string
+
+    chosen_vm = vm_override
+    if chosen_vm == '' then chosen_vm = _vm_paths[1]
+    call arrayappend argv, chosen_vm
+    call arrayappend argv, '--no-autoload'
+    call arrayappend argv, '--provider-path'
+    call arrayappend argv, _providers
+    call arrayappend argv, image
+    do i = 1 to libraries[0]
+      call arrayappend argv, libraries[i]
+    end
+    if use_app_args then do
+      call arrayappend argv, '-a'
+      do i = 1 to app_args[0]
+        call arrayappend argv, app_args[i]
+      end
+    end
+
+    out_str = ''
+    err_str = ''
+    push_out = ''
+    push_err = ''
+    started_us = now_epoch_us()
+    address crexx 'pushd :cwd_dir' output push_out error push_err
+    if rc <> 0 then do
+      err = basename_of(cwd_dir) || ': cannot enter working directory ' || cwd_dir
+      return ''
+    end
+    address crexx 'run :argv[]' output out_str error err_str
+    cmd_rc = rc
+    push_out = ''
+    push_err = ''
+    address crexx 'popd' output push_out error push_err
+    pop_rc = rc
+    elapsed_s = (now_epoch_us() - started_us) <idiv> 1000000
+    if elapsed_s > _timeout then do
+      err = basename_of(cwd_dir) || ': timed out after ' || _timeout || 's running ' || format_argv(argv)
+      return ''
+    end
+    if pop_rc <> 0 then do
+      err = basename_of(cwd_dir) || ': failed to restore working directory'
+      return ''
+    end
+    if cmd_rc <> 0 | length(err_str) > 0 | has_diagnostic_line(out_str) then do
+      tail_out = right_limit(out_str, 3200) || right_limit(err_str, 3200)
+      err = basename_of(cwd_dir) || ': command exited ' || cmd_rc || ': ' || format_argv(argv) || '0a'x || tail_out
+      return ''
+    end
+    return out_str
+
+command_unit_key: procedure = .string
+  arg name = .string
+  if name == 'rxlang' then return 'rxlang/rxlang'
+  if name == 'llrxc-b' then return 'llrxc-b/llrxc-b'
+  if name == 'rrxas' then return 'rrxas/rrxas-cli'
+  if name == 'llrxlink' then return 'llrxlink/llrxlink-cli'
+  return ''
+
+generation_builder: class
+  _name = .string
+  _folder = .string
+  _sources = .string
+  _tool_names = .string[]
+  _tool_images = .string[]
+  _tool_count = .int
+  _done_keys = .string[]
+  _done_vals = .string[]
+  _done_count = .int
+  _fail_keys = .string[]
+  _fail_vals = .string[]
+  _fail_count = .int
+  _active = .string[]
+  _active_count = .int
+  _time_keys = .string[]
+  _time_us = .int[]
+  _time_counts = .int[]
+  _time_count = .int
+  _outputs = .string[]
+
+  *: factory
+    _name = ''
+    _folder = ''
+    _sources = ''
+    _tool_count = 0
+    _done_count = 0
+    _fail_count = 0
+    _active_count = 0
+    _time_count = 0
+    return
+
+  setup: method = .void
+    arg gen_name = .string, folder = .string, sources = .string, tool_names = .string[], tool_images = .string[], native_contract = .string, expose err = .string
+    i = .int
+    _name = gen_name
+    _folder = normalize_slashes(folder)
+    _sources = normalize_slashes(sources)
+    if ensure_dir(_folder) <> 0 then do
+      err = 'cannot create generation directory ' || _folder
+      return
+    end
+    _tool_count = tool_names[0]
+    do i = 1 to _tool_count
+      _tool_names[i] = tool_names[i]
+      _tool_images[i] = tool_images[i]
+    end
+    _done_count = 1
+    _done_keys[1] = '@rxfs'
+    _done_vals[1] = native_contract
+    _fail_count = 0
+    _active_count = 0
+    _time_count = 0
+    call arraydrop _outputs
+    return
+
+  folder: method = .string
+    return _folder
+
+  output_count: method = .int
+    return _outputs[0]
+
+  sorted_outputs: method = .void
+    arg expose out = .string[]
+    i = .int
+    ignored = .int
+    call arraydrop out
+    do i = 1 to _outputs[0]
+      call arrayappend out, _outputs[i]
+    end
+    if out[0] > 1 then ignored = arraysort(out)
+    return
+
+  done_image: method = .string
+    arg key = .string
+    idx = .int
+    idx = map_find(_done_keys, _done_count, key)
+    if idx = 0 then return ''
+    return _done_vals[idx]
+
+  tool_image: method = .string
+    arg name = .string
+    idx = .int
+    idx = map_find(_tool_names, _tool_count, name)
+    if idx = 0 then return ''
+    return _tool_images[idx]
+
+  rel_from_folder: method = .string
+    arg full_path = .string
+    norm = .string
+    fprefix = .string
+    sprefix = .string
+    norm = normalize_slashes(full_path)
+    fprefix = _folder || '/'
+    if left(norm, length(fprefix)) == fprefix then return substr(norm, length(fprefix) + 1)
+    sprefix = _sources || '/'
+    if left(norm, length(sprefix)) == sprefix then return '../source/' || substr(norm, length(sprefix) + 1)
+    return norm
+
+  record_phase_start: method = .int
+    arg component = .string, unit_name = .string, phase = .string
+    say 'LEVEL_B_GENERATION|' || _name || '|' || component || '|' || unit_name || '|' || phase || '|start'
+    return now_epoch_us()
+
+  record_phase_end: method = .void
+    arg component = .string, unit_name = .string, phase = .string, started_us = .int, ok = .int
+    elapsed_us = .int
+    tkey = .string
+    idx = .int
+    status = .string
+    elapsed_us = now_epoch_us() - started_us
+    if elapsed_us < 0 then elapsed_us = 0
+    tkey = component || '|' || phase
+    idx = map_find(_time_keys, _time_count, tkey)
+    if idx = 0 then do
+      _time_count = _time_count + 1
+      idx = _time_count
+      _time_keys[idx] = tkey
+      _time_us[idx] = 0
+      _time_counts[idx] = 0
+    end
+    _time_us[idx] = _time_us[idx] + elapsed_us
+    _time_counts[idx] = _time_counts[idx] + 1
+    status = 'failed'
+    if ok then status = 'ok'
+    say 'LEVEL_B_GENERATION|' || _name || '|' || component || '|' || unit_name || '|' || phase || '|' || status || '|seconds=' || format_seconds_us(elapsed_us)
+    return
+
+  register_output: method = .string
+    arg relative = .string, expose err = .string
+    full = .string
+    par = .string
+    full = _folder || '/' || relative
+    par = parent_dir(full)
+    if par <> '' then do
+      if ensure_dir(par) <> 0 then do
+        err = 'cannot create output directory ' || par
+        return ''
+      end
+    end
+    if rxfs..pathkind(full) <> 0 then do
+      err = full || ': output already exists'
+      return ''
+    end
+    call add_unique _outputs, relative
+    return full
+
+  collect_dependencies: method = .void
+    arg unit_idx = .int, inv = .generation_sources..generation_inventory, vm = .vm_runner, expose dep_keys = .string[], expose dep_imgs = .string[], expose dep_count = .int, expose err = .string
+    pending = .string[]
+    head = .int
+    i = .int
+    dcount = .int
+    dkey = .string
+    dimg = .string
+    sub_idx = .int
+    sub_dcount = .int
+
+    dep_count = 0
+    dcount = inv.unit_dep_count(unit_idx)
+    do i = 1 to dcount
+      call arrayappend pending, inv.unit_dep(unit_idx, i)
+    end
+    head = 1
+    do while head <= pending[0]
+      dkey = pending[head]
+      head = head + 1
+      if map_find(dep_keys, dep_count, dkey) = 0 then do
+        dimg = build_target(dkey, inv, vm, err)
+        if err <> '' then return
+        call map_put dep_keys, dep_imgs, dep_count, dkey, dimg
+        sub_idx = inv.find_unit(dkey)
+        if sub_idx > 0 then do
+          sub_dcount = inv.unit_dep_count(sub_idx)
+          do i = 1 to sub_dcount
+            call arrayappend pending, inv.unit_dep(sub_idx, i)
+          end
+        end
+      end
+    end
+    return
+
+  stage_imports: method = .string
+    arg unit_key = .string, dep_imgs = .string[], dep_count = .int, expose err = .string
+    rel_dir = .string
+    full_dir = .string
+    i = .int
+    img = .string
+    leaf = .string
+    dst = .string
+
+    rel_dir = 'imports/' || unit_key
+    full_dir = _folder || '/' || rel_dir
+    if ensure_dir(full_dir) <> 0 then do
+      err = 'cannot create import directory ' || full_dir
+      return ''
+    end
+    do i = 1 to dep_count
+      img = dep_imgs[i]
+      leaf = basename_of(img)
+      dst = full_dir || '/' || leaf
+      if rxfs..pathkind(dst) <> 0 then do
+        err = unit_key || ': conflicting import filename ' || leaf
+        return ''
+      end
+      call link_or_copy_file img, dst, err
+      if err <> '' then return ''
+    end
+    return rel_dir
+
+  generate_unicode: method = .string
+    arg library_img = .string, inv = .generation_sources..generation_inventory, vm = .vm_runner, expose err = .string
+    generator = .string
+    source_full = .string
+    args = .string[]
+    libs = .string[]
+    started = .int
+    ignored_out = .string
+    ignored_bytes = .binary
+
+    generator = build_target('tools/generate-properties', inv, vm, err)
+    if err <> '' then return ''
+    source_full = register_output('generated/lludata.crexx', err)
+    if err <> '' then return ''
+    args[1] = '../source/' || generation_sources..unicode_data_dir()
+    args[2] = 'generated/lludata.crexx'
+    libs[1] = library_img
+    started = record_phase_start('rxfnsl', 'lludata', 'generate')
+    ignored_out = vm.run(_folder, generator, args, '', libs, 1, err)
+    if err <> '' then do
+      call record_phase_end 'rxfnsl', 'lludata', 'generate', started, 0
+      return ''
+    end
+    call record_phase_end 'rxfnsl', 'lludata', 'generate', started, 1
+    ignored_bytes = read_nonempty_bytes(source_full, err)
+    if err <> '' then return ''
+    return source_full
+
+  assemble_unit: method = .string
+    arg unit_idx = .int, inv = .generation_sources..generation_inventory, vm = .vm_runner, expose err = .string
+    unit_key = .string
+    comp = .string
+    uname = .string
+    usrc = .string
+    dep_keys = .string[]
+    dep_imgs = .string[]
+    dep_count = .int
+    lib_idx = .int
+    source_full = .string
+    source_rel = .string
+    asm_rel = .string
+    asm_full = .string
+    img_rel = .string
+    img_full = .string
+    sfx = .string
+    args = .string[]
+    empty_libs = .string[]
+    gcount = .int
+    i = .int
+    started = .int
+    generated = .string
+    wrote = .int
+    imp_rel = .string
+    ignored_out = .string
+    ignored_bytes = .binary
+    asm_out = .string
+
+    unit_key = inv.unit_key(unit_idx)
+    comp = inv.unit_component(unit_idx)
+    uname = inv.unit_name(unit_idx)
+    usrc = inv.unit_source(unit_idx)
+
+    call collect_dependencies unit_idx, inv, vm, dep_keys, dep_imgs, dep_count, err
+    if err <> '' then return ''
+
+    source_full = _sources || '/' || usrc
+    if usrc == 'generated/lludata.crexx' then do
+      lib_idx = map_find(dep_keys, dep_count, '@library')
+      if lib_idx = 0 then do
+        err = unit_key || ': missing @library dependency for Unicode generation'
+        return ''
+      end
+      source_full = generate_unicode(dep_imgs[lib_idx], inv, vm, err)
+      if err <> '' then return ''
+    end
+    source_rel = rel_from_folder(source_full)
+
+    asm_rel = 'modules/' || unit_key || '.rxas'
+    asm_full = register_output(asm_rel, err)
+    if err <> '' then return ''
+
+    sfx = file_suffix(usrc)
+    if sfx == '.rxl' | sfx == '.levell' then do
+      call arraydrop args
+      call arrayappend args, source_rel
+      call arrayappend args, '--rxas'
+      gcount = inv.unit_grammar_count(unit_idx)
+      do i = 1 to gcount
+        call arrayappend args, inv.unit_grammar_arg(unit_idx, i)
+      end
+      started = record_phase_start(comp, uname, 'generate')
+      generated = vm.run(_folder, tool_image('rxlang'), args, '', empty_libs, 1, err)
+      if err <> '' then do
+        call record_phase_end comp, uname, 'generate', started, 0
+        return ''
+      end
+      if left(generated, 25) \== '/* Unicode property data:' then do
+        call record_phase_end comp, uname, 'generate', started, 0
+        err = unit_key || ': unexpected rxlang output ' || left(generated, 300)
+        return ''
+      end
+      do
+        wrote = writebinary(asm_full, generated as .binary)
+      on signal
+        wrote = -1
+      end
+      if wrote < 0 then do
+        call record_phase_end comp, uname, 'generate', started, 0
+        err = unit_key || ': cannot write generated RXAS ' || asm_full
+        return ''
+      end
+      call record_phase_end comp, uname, 'generate', started, 1
+    end
+    else if sfx == '.rxas' then do
+      ignored_bytes = copy_regular_file(source_full, asm_full, err)
+      if err <> '' then return ''
+    end
+    else do
+      call arraydrop args
+      if dep_count > 0 then do
+        imp_rel = stage_imports(unit_key, dep_imgs, dep_count, err)
+        if err <> '' then return ''
+        call arrayappend args, '-i'
+        call arrayappend args, imp_rel
+      end
+      call arrayappend args, '-o'
+      call arrayappend args, asm_rel
+      call arrayappend args, source_rel
+      started = record_phase_start(comp, uname, 'compile')
+      ignored_out = vm.run(_folder, tool_image('llrxc-b'), args, '', empty_libs, 1, err)
+      if err <> '' then do
+        call record_phase_end comp, uname, 'compile', started, 0
+        return ''
+      end
+      call record_phase_end comp, uname, 'compile', started, 1
+    end
+
+    ignored_bytes = read_nonempty_bytes(asm_full, err)
+    if err <> '' then return ''
+
+    img_rel = 'modules/' || unit_key || '.rxbin'
+    img_full = register_output(img_rel, err)
+    if err <> '' then return ''
+
+    call arraydrop args
+    call arrayappend args, '--opt-level'
+    call arrayappend args, '0'
+    call arrayappend args, '--seal-inline'
+    call arrayappend args, '--work'
+    call arrayappend args, '300000000'
+    call arrayappend args, '--bytes'
+    call arrayappend args, '536870912'
+    call arrayappend args, '--limit'
+    call arrayappend args, 'source.bytes=16777216'
+    call arrayappend args, '--limit'
+    call arrayappend args, 'scan.work=200000000'
+    call arrayappend args, '--limit'
+    call arrayappend args, 'parse.work=300000000'
+    call arrayappend args, '--limit'
+    call arrayappend args, 'tree.entries=8000000'
+    call arrayappend args, '-o'
+    call arrayappend args, img_rel
+    call arrayappend args, asm_rel
+
+    started = record_phase_start(comp, uname, 'assemble')
+    asm_out = vm.run(_folder, tool_image('rrxas'), args, '', empty_libs, 1, err)
+    if err <> '' then do
+      call record_phase_end comp, uname, 'assemble', started, 0
+      return ''
+    end
+    if pos(': ok|work=', asm_out) = 0 then do
+      call record_phase_end comp, uname, 'assemble', started, 0
+      err = unit_key || ': missing successful assembly status ' || left(asm_out, 300)
+      return ''
+    end
+    call record_phase_end comp, uname, 'assemble', started, 1
+    call verify_rxbin_file img_full, err
+    if err <> '' then return ''
+    return img_full
+
+  link_image: method = .string
+    arg name = .string, images = .string[], selectors = .string[], is_root = .int, vm = .vm_runner, expose err = .string
+    out_rel = .string
+    out_full = .string
+    ctl_rel = .string
+    ctl_full = .string
+    directive = .string
+    ctl_text = .string
+    nl = .string
+    i = .int
+    wrote = .int
+    args = .string[]
+    empty_libs = .string[]
+    started = .int
+    ignored_out = .string
+
+    out_rel = 'products/' || name || '.rxbin'
+    out_full = register_output(out_rel, err)
+    if err <> '' then return ''
+    ctl_rel = 'products/' || name || '.ctl'
+    ctl_full = _folder || '/' || ctl_rel
+    directive = 'INCLUDE'
+    if is_root then directive = 'ROOT'
+    nl = '0a'x
+    ctl_text = ''
+    do i = 1 to images[0]
+      ctl_text = ctl_text || 'INPUT ' || rel_from_folder(images[i]) || nl
+    end
+    do i = 1 to selectors[0]
+      ctl_text = ctl_text || directive || ' ' || selectors[i] || nl
+    end
+    if is_root then do
+      ctl_text = ctl_text || 'STRIP SOURCE' || nl || 'STRIP INLINE' || nl || 'OUTPUT ' || out_rel || nl
+    end
+    else do
+      ctl_text = ctl_text || 'PRESERVE INLINE' || nl || 'OUTPUT ' || out_rel || nl
+    end
+    do
+      wrote = writebinary(ctl_full, ctl_text as .binary)
+    on signal
+      wrote = -1
+    end
+    if wrote < 0 then do
+      err = 'cannot write linker control file ' || ctl_full
+      return ''
+    end
+
+    args[1] = '-c'
+    args[2] = ctl_rel
+    started = record_phase_start(name, name, 'link')
+    ignored_out = vm.run(_folder, tool_image('llrxlink'), args, '', empty_libs, 1, err)
+    if err <> '' then do
+      call record_phase_end name, name, 'link', started, 0
+      return ''
+    end
+    call record_phase_end name, name, 'link', started, 1
+    call verify_rxbin_file out_full, err
+    if err <> '' then return ''
+    return out_full
+
+  link_package: method = .string
+    arg pkg_idx = .int, inv = .generation_sources..generation_inventory, vm = .vm_runner, expose err = .string
+    pkg_name = .string
+    mcount = .int
+    i = .int
+    mkey = .string
+    u_idx = .int
+    img = .string
+    images = .string[]
+    selectors = .string[]
+
+    pkg_name = inv.package_name(pkg_idx)
+    mcount = inv.package_member_count(pkg_idx)
+    do i = 1 to mcount
+      mkey = inv.package_member(pkg_idx, i)
+      img = build_target(mkey, inv, vm, err)
+      if err <> '' then return ''
+      call arrayappend images, img
+      u_idx = inv.find_unit(mkey)
+      call arrayappend selectors, inv.unit_name(u_idx)
+    end
+    return link_image(pkg_name, images, selectors, 0, vm, err)
+
+  link_command: method = .string
+    arg name = .string, inv = .generation_sources..generation_inventory, vm = .vm_runner, expose err = .string
+    ukey = .string
+    u_idx = .int
+    mod_img = .string
+    dep_keys = .string[]
+    dep_imgs = .string[]
+    dep_count = .int
+    images = .string[]
+    selectors = .string[]
+    i = .int
+
+    ukey = command_unit_key(name)
+    u_idx = inv.find_unit(ukey)
+    mod_img = build_target(ukey, inv, vm, err)
+    if err <> '' then return ''
+    call collect_dependencies u_idx, inv, vm, dep_keys, dep_imgs, dep_count, err
+    if err <> '' then return ''
+    call arrayappend images, mod_img
+    do i = 1 to dep_count
+      if dep_keys[i] \== '@rxfs' then call arrayappend images, dep_imgs[i]
+    end
+    selectors[1] = inv.unit_name(u_idx)
+    return link_image(name, images, selectors, 1, vm, err)
+
+  build_target: method = .string
+    arg key = .string, inv = .generation_sources..generation_inventory, vm = .vm_runner, expose err = .string
+    idx = .int
+    i = .int
+    cycle = .string
+    u_idx = .int
+    pkg_idx = .int
+    sub_name = .string
+    image = .string
+
+    idx = map_find(_done_keys, _done_count, key)
+    if idx > 0 then return _done_vals[idx]
+    idx = map_find(_fail_keys, _fail_count, key)
+    if idx > 0 then do
+      err = _fail_vals[idx]
+      return ''
+    end
+    do i = 1 to _active_count
+      if _active[i] == key then do
+        cycle = ''
+        do idx = 1 to _active_count
+          cycle = cycle || _active[idx] || ' -> '
+        end
+        err = 'generation dependency cycle: ' || cycle || key
+        return ''
+      end
+    end
+
+    _active_count = _active_count + 1
+    _active[_active_count] = key
+
+    image = ''
+    u_idx = inv.find_unit(key)
+    if u_idx > 0 then do
+      image = assemble_unit(u_idx, inv, vm, err)
+    end
+    else if left(key, 1) == '@' then do
+      sub_name = substr(key, 2)
+      pkg_idx = inv.find_package(sub_name)
+      if pkg_idx > 0 then image = link_package(pkg_idx, inv, vm, err)
+      else if command_unit_key(sub_name) <> '' then image = link_command(sub_name, inv, vm, err)
+      else err = 'unknown generation target ' || key
+    end
+    else do
+      err = 'unknown generation target ' || key
+    end
+
+    _active_count = _active_count - 1
+    if err <> '' then do
+      call map_put _fail_keys, _fail_vals, _fail_count, key, err
+      return ''
+    end
+    call map_put _done_keys, _done_vals, _done_count, key, image
+    return image
+
+  build_all: method = .void
+    arg inv = .generation_sources..generation_inventory, vm = .vm_runner, expose cmd_names = .string[], expose cmd_images = .string[], expose err = .string
+    i = .int
+    img = .string
+    cmds = .string[]
+    call arraydrop cmd_names
+    call arraydrop cmd_images
+
+    do i = 1 to inv.package_count()
+      img = build_target('@' || inv.package_name(i), inv, vm, err)
+      if err <> '' then return
+    end
+    do i = 1 to inv.unit_count()
+      img = build_target(inv.unit_key(i), inv, vm, err)
+      if err <> '' then return
+    end
+
+    cmds[1] = 'rxlang'
+    cmds[2] = 'llrxc-b'
+    cmds[3] = 'rrxas'
+    cmds[4] = 'llrxlink'
+    do i = 1 to 4
+      img = build_target('@' || cmds[i], inv, vm, err)
+      if err <> '' then return
+      call arrayappend cmd_names, cmds[i]
+      call arrayappend cmd_images, img
+    end
+    return
+
+  report: method = .void
+    sorted = .string[]
+    i = .int
+    idx = .int
+    tkey = .string
+    bar = .int
+    comp = .string
+    phase = .string
+    ignored = .int
+
+    if _time_count <= 0 then return
+    do i = 1 to _time_count
+      call arrayappend sorted, _time_keys[i]
+    end
+    if sorted[0] > 1 then ignored = arraysort(sorted)
+    do i = 1 to sorted[0]
+      tkey = sorted[i]
+      idx = map_find(_time_keys, _time_count, tkey)
+      bar = pos('|', tkey)
+      comp = left(tkey, bar - 1)
+      phase = substr(tkey, bar + 1)
+      say 'LEVEL_B_GENERATION_SUMMARY|' || _name || '|' || comp || '|' || phase || '|seconds=' || format_seconds_us(_time_us[idx])
+    end
+    return
+
+expand_probe_targets: procedure = .void
+  arg raw_key = .string, inv = .generation_sources..generation_inventory, expose targets = .string[]
+  mapped = .string
+  comp_alias = .string
+  i = .int
+  call arraydrop targets
+
+  if inv.find_unit(raw_key) > 0 then do
+    call arrayappend targets, raw_key
+    return
+  end
+  if left(raw_key, 1) == '@' then do
+    call arrayappend targets, raw_key
+    return
+  end
+  if raw_key == 'unicode' then do
+    call arrayappend targets, 'rxfnsl/lludata'
+    return
+  end
+  if inv.find_package(raw_key) > 0 | command_unit_key(raw_key) <> '' then do
+    mapped = '@' || raw_key
+    call arrayappend targets, mapped
+    return
+  end
+  comp_alias = raw_key
+  if raw_key == 'langtools-common' then comp_alias = 'common'
+  else if raw_key == 'rxfnsl-target' then comp_alias = 'rrxas-target'
+  else if raw_key == 'rxfnsl-target-io' then comp_alias = 'rrxas-io'
+
+  do i = 1 to inv.unit_count()
+    if inv.unit_component(i) == comp_alias then call arrayappend targets, inv.unit_key(i)
+  end
+  if targets[0] = 0 then call arrayappend targets, raw_key
+  return
+
+compare_generations: procedure = .void
+  arg first = .generation_builder, second = .generation_builder, expose total_files = .int, expose rxas_count = .int, expose rxbin_count = .int, expose err = .string
+  out1 = .string[]
+  out2 = .string[]
+  i = .int
+  rel = .string
+  b1 = .binary
+  b2 = .binary
+
+  call first.sorted_outputs(out1)
+  call second.sorted_outputs(out2)
+  if out1[0] <> out2[0] then do
+    err = 'generation output inventories differ'
+    return
+  end
+  do i = 1 to out1[0]
+    if out1[i] \== out2[i] then do
+      err = 'generation output inventories differ'
+      return
+    end
+  end
+
+  total_files = out1[0]
+  rxas_count = 0
+  rxbin_count = 0
+  do i = 1 to out1[0]
+    rel = out1[i]
+    if right(rel, 5) == '.rxas' then rxas_count = rxas_count + 1
+    if right(rel, 6) == '.rxbin' then rxbin_count = rxbin_count + 1
+    b1 = read_nonempty_bytes(first.folder() || '/' || rel, err)
+    if err <> '' then return
+    b2 = read_nonempty_bytes(second.folder() || '/' || rel, err)
+    if err <> '' then return
+    if bincompare(b1, b2) <> 0 then do
+      err = 'G1 and G2 differ in ' || rel
+      return
+    end
+  end
+  if rxas_count < 200 | rxbin_count < 200 then do
+    err = 'unexpectedly small generation inventory: rxas=' || rxas_count || ' rxbin=' || rxbin_count
+    return
+  end
+  say 'LEVEL_B_GENERATION_EQUAL|files=' || total_files || '|rxas=' || rxas_count || '|rxbin=' || rxbin_count
+  return
+
+normalize_lf_text: procedure = .string
+  arg text = .string
+  return changestr('0d0a'x, text, '0a'x)
+
+run_consumer_check: procedure = .void
+  arg work_dir = .string, sources_dir = .string, cmd_names = .string[], cmd_images = .string[], gen = .generation_builder, inv = .generation_sources..generation_inventory, vm = .vm_runner, stem = .string, expected = .string, runner_count = .int, marker = .string, expose err = .string
+  fixture = .string
+  imports_dir = .string
+  libraries = .string[]
+  i = .int
+  pkg_img = .string
+  assembly = .string
+  module = .string
+  linked = .string
+  linked_full = .string
+  args = .string[]
+  empty_libs = .string[]
+  empty_args = .string[]
+  llrxc_img = .string
+  rrxas_img = .string
+  llrxlink_img = .string
+  runner = .string
+  actual = .string
+  ignored_out = .string
+
+  if ensure_dir(work_dir) <> 0 then do
+    err = 'cannot create consumer directory ' || work_dir
+    return
+  end
+  fixture = sources_dir || '/' || generation_sources..compilers_dir() || '/tests/levelb/' || stem || '.crexx'
+  imports_dir = work_dir || '/imports'
+  if ensure_dir(imports_dir) <> 0 then do
+    err = 'cannot create consumer imports directory ' || imports_dir
+    return
+  end
+
+  do i = 1 to inv.package_count()
+    pkg_img = gen.done_image('@' || inv.package_name(i))
+    call arrayappend libraries, pkg_img
+    call link_or_copy_file pkg_img, imports_dir || '/' || basename_of(pkg_img), err
+    if err <> '' then return
+  end
+
+  llrxc_img = cmd_images[map_find(cmd_names, cmd_names[0], 'llrxc-b')]
+  rrxas_img = cmd_images[map_find(cmd_names, cmd_names[0], 'rrxas')]
+  llrxlink_img = cmd_images[map_find(cmd_names, cmd_names[0], 'llrxlink')]
+
+  assembly = stem || '.rxas'
+  module = stem || '.rxbin'
+  linked = stem || '-linked.rxbin'
+
+  call arraydrop args
+  call arrayappend args, '-i'
+  call arrayappend args, imports_dir
+  call arrayappend args, '-o'
+  call arrayappend args, assembly
+  call arrayappend args, fixture
+  ignored_out = vm.run(work_dir, llrxc_img, args, '', empty_libs, 1, err)
+  if err <> '' then return
+
+  call arraydrop args
+  call arrayappend args, '--opt-level'
+  call arrayappend args, '0'
+  call arrayappend args, '--seal-inline'
+  call arrayappend args, '-o'
+  call arrayappend args, module
+  call arrayappend args, assembly
+  ignored_out = vm.run(work_dir, rrxas_img, args, '', empty_libs, 1, err)
+  if err <> '' then return
+
+  call arraydrop args
+  call arrayappend args, '-r'
+  call arrayappend args, stem
+  call arrayappend args, '-o'
+  call arrayappend args, linked
+  call arrayappend args, module
+  do i = 1 to libraries[0]
+    call arrayappend args, libraries[i]
+  end
+  ignored_out = vm.run(work_dir, llrxlink_img, args, '', empty_libs, 1, err)
+  if err <> '' then return
+
+  linked_full = work_dir || '/' || linked
+  call verify_rxbin_file linked_full, err
+  if err <> '' then return
+
+  do i = 1 to runner_count
+    runner = vm.vm_path(i)
+    actual = vm.run(work_dir, linked_full, empty_args, runner, empty_libs, 0, err)
+    if err <> '' then return
+    if actual \== expected & normalize_lf_text(actual) \== expected then do
+      err = basename_of(runner) || ': ' || basename_of(work_dir) || ' output ' || actual || ', expected ' || expected
+      return
+    end
+    say 'LEVEL_B_GENERATION_' || marker || '|' || basename_of(runner) || '|PASS'
+  end
+  return
+
+is_repo_root: procedure = .int
+  arg candidate = .string
+  if candidate == '' then return 0
+  if rxfs..isfile(candidate || '/lib/rxfnsb/rexx/CMakeLists.txt') = 0 then return 0
+  if rxfs..isfile(candidate || '/research/level-l/compilers/tests/levelb/nested.crexx') = 0 then return 0
+  return 1
+
+detect_repo_root: procedure = .string
+  arg root_override = .string, build_dir = .string
+  cand = .string
+  sinfo = .string
+  cmd_pos = .int
+  src_file = .string
+  here = .string
+  i = .int
+  cache_path = .string
+  cache_raw = .binary
+  lines_arr = .string[]
+  line = .string
+  err_ignore = .string
+
+  if root_override <> '' then do
+    cand = normalize_slashes(rxfs..abspath(root_override))
+    if is_repo_root(cand) then return cand
+    return ''
+  end
+
+  sinfo = sourceinfo()
+  cmd_pos = pos(' COMMAND ', sinfo)
+  if cmd_pos > 0 then do
+    src_file = strip(substr(sinfo, cmd_pos + 9))
+    if src_file <> '' then do
+      src_file = normalize_slashes(rxfs..abspath(src_file))
+      here = parent_dir(src_file)
+      cand = here
+      do i = 1 to 4
+        cand = parent_dir(cand)
+      end
+      if is_repo_root(cand) then return cand
+    end
+  end
+
+  cache_path = build_dir || '/CMakeCache.txt'
+  if rxfs..isfile(cache_path) then do
+    err_ignore = ''
+    cache_raw = read_nonempty_bytes(cache_path, err_ignore)
+    if err_ignore == '' then do
+      call split_lines_bytes cache_raw, lines_arr
+      do i = 1 to lines_arr[0]
+        line = lines_arr[i]
+        if left(line, 30) == 'CMAKE_HOME_DIRECTORY:INTERNAL=' then do
+          cand = normalize_slashes(substr(line, 31))
+          if is_repo_root(cand) then return cand
+        end
+      end
+    end
+  end
+
+  cand = normalize_slashes(rxfs..cwd())
+  do i = 1 to 8
+    if is_repo_root(cand) then return cand
+    cand = parent_dir(cand)
+  end
+  return ''
+
+create_temp_workdir: procedure = .string
+  arg expose err = .string
+  base = .string
+  pid_lines = .string[]
+  pid_err = .string[]
+  pid_text = .string
+  stamp = .int
+  attempt = .int
+  candidate = .string
+
+  base = getenv('TMPDIR')
+  if base == '' then base = getenv('TEMP')
+  if base == '' then base = getenv('TMP')
+  if base == '' then do
+    if rxfs..isdir('/tmp') then base = '/tmp'
+    else base = rxfs..cwd()
+  end
+  base = normalize_slashes(rxfs..abspath(base))
+
+  pid_text = '0'
+  address crexx 'pid' output pid_lines error pid_err
+  if rc = 0 & pid_lines[0] >= 1 then pid_text = strip(pid_lines[1])
+
+  stamp = now_epoch_us()
+  do attempt = 0 to 63
+    candidate = base || '/crexx-level-b-generation-' || pid_text || '-' || (stamp + attempt)
+    if rxfs..mkdir(candidate) = 0 then return candidate
+  end
+  err = 'cannot create temporary working directory under ' || base
+  return ''
+
+prepare_rxfs_contract: procedure = .string
+  arg build = .string, work = .string, providers_dir = .string, expose err = .string
+  contract_dst = .string
+  contract_src = .string
+  tool_exe = .string
+  plugin_path = .string
+  argv = .string[]
+  out_str = .string
+  err_str = .string
+
+  contract_dst = work || '/native-contract/rxfs.rxbin'
+  if ensure_dir(parent_dir(contract_dst)) <> 0 then do
+    err = 'cannot create contract directory ' || parent_dir(contract_dst)
+    return ''
+  end
+  contract_src = build || '/bin/contracts/rxfs.rxbin'
+  if rxfs..isfile(contract_src) then do
+    call copy_rxbin_file contract_src, contract_dst, err
+    if err <> '' then return ''
+    return contract_dst
+  end
+
+  tool_exe = build || '/bin/rxpa-contract'
+  if rxfs..isfile(tool_exe) = 0 then tool_exe = build || '/bin/rxpa-contract.exe'
+  if rxfs..isfile(tool_exe) = 0 then do
+    err = 'missing or empty input ' || contract_src
+    return ''
+  end
+  plugin_path = providers_dir || '/rxfs.rxplugin'
+  argv[1] = tool_exe
+  argv[2] = '--rxbin'
+  argv[3] = '-o'
+  argv[4] = contract_dst
+  argv[5] = plugin_path
+  out_str = ''
+  err_str = ''
+  address crexx 'run :argv[]' output out_str error err_str
+  if rc <> 0 | length(err_str) > 0 then do
+    err = 'rxpa-contract failed (' || rc || '): ' || err_str
+    return ''
+  end
+  call verify_rxbin_file contract_dst, err
+  if err <> '' then return ''
+  return contract_dst
+
+run_generation_workflow: procedure = .void
+  arg root_override = .string, build_dir = .string, vm_args = .string[], timeout_sec = .int, probes = .string[], work_dir = .string, expose err = .string
+  root = .string
+  inv = .generation_sources..generation_inventory
+  sources_dir = .string
+  vm = .vm_runner
+  g0_names = .string[]
+  g0_rels = .string[]
+  g0_imgs = .string[]
+  i = .int
+  j = .int
+  seed_dst = .string
+  contract = .string
+  g1 = .generation_builder
+  g2 = .generation_builder
+  failures = .string[]
+  expanded = .string[]
+  probe_key = .string
+  sub_key = .string
+  probe_err = .string
+  probe_start = .int
+  probe_us = .int
+  ignored_img = .string
+  g1_cmd_names = .string[]
+  g1_cmd_imgs = .string[]
+  g2_cmd_names = .string[]
+  g2_cmd_imgs = .string[]
+  nl = .string
+  total_files = .int
+  rxas_count = .int
+  rxbin_count = .int
+
+  root = detect_repo_root(root_override, build_dir)
+  if root == '' then do
+    err = 'cannot locate cREXX repository root'
+    return
+  end
+
+  inv = generation_sources..source_inventory(root)
+  if inv.ok() = 0 then do
+    err = inv.error()
+    return
+  end
+
+  sources_dir = snapshot_sources(root, build_dir, work_dir, inv, err)
+  if err <> '' then return
+
+  vm = .vm_runner()
+  call vm.setup(vm_args, build_dir, work_dir, timeout_sec, err)
+  if err <> '' then return
+
+  g0_names[1] = 'rxlang'
+  g0_rels[1] = 'langtools/bootstrap/L2/rxlang-linked.rxbin'
+  g0_names[2] = 'llrxc-b'
+  g0_rels[2] = 'research/level-l/compilers/backend/opt/llrxc-b-linked.rxbin'
+  g0_names[3] = 'rrxas'
+  g0_rels[3] = 'research/level-l/toolchain/langtools/rxas/rrxas-command-linked.rxbin'
+  g0_names[4] = 'llrxlink'
+  g0_rels[4] = 'langtools/rxlink/llrxlink-linked.rxbin'
+
+  do i = 1 to 4
+    seed_dst = work_dir || '/seed/' || g0_names[i] || '.rxbin'
+    call copy_rxbin_file build_dir || '/' || g0_rels[i], seed_dst, err
+    if err <> '' then return
+    g0_imgs[i] = seed_dst
+  end
+
+  contract = prepare_rxfs_contract(build_dir, work_dir, vm.providers_dir(), err)
+  if err <> '' then return
+
+  g1 = .generation_builder()
+  call g1.setup('G1', work_dir || '/G1', sources_dir, g0_names, g0_imgs, contract, err)
+  if err <> '' then return
+
+  if probes[0] > 0 then do
+    do i = 1 to probes[0]
+      probe_key = probes[i]
+      call expand_probe_targets probe_key, inv, expanded
+      probe_err = ''
+      probe_start = now_epoch_us()
+      do j = 1 to expanded[0]
+        sub_key = expanded[j]
+        probe_err = ''
+        ignored_img = g1.build_target(sub_key, inv, vm, probe_err)
+        if probe_err <> '' then leave
+      end
+      probe_us = now_epoch_us() - probe_start
+      if probe_err <> '' then do
+        call arrayappend failures, probe_key
+        say 'LEVEL_B_GENERATION_PROBE|' || probe_key || '|FAIL|' || probe_err
+      end
+      else do
+        say 'LEVEL_B_GENERATION_PROBE|' || probe_key || '|OK|seconds=' || format_seconds_us(probe_us)
+      end
+    end
+    call g1.report()
+    if failures[0] > 0 then do
+      err = 'failed G1 probes: ' || arrayjoin(failures, ', ')
+      return
+    end
+    say 'LEVEL_B_GENERATION_PROBE|PASS'
+    return
+  end
+
+  call g1.build_all(inv, vm, g1_cmd_names, g1_cmd_imgs, err)
+  call g1.report()
+  if err <> '' then return
+
+  nl = '0a'x
+  call run_consumer_check work_dir || '/g1-smoke', sources_dir, g1_cmd_names, g1_cmd_imgs, g1, inv, vm, 'nested', '0' || nl || '0' || nl || '1' || nl, 1, 'G1_SMOKE', err
+  if err <> '' then return
+
+  g2 = .generation_builder()
+  call g2.setup('G2', work_dir || '/G2', sources_dir, g1_cmd_names, g1_cmd_imgs, contract, err)
+  if err <> '' then return
+
+  call g2.build_all(inv, vm, g2_cmd_names, g2_cmd_imgs, err)
+  call g2.report()
+  if err <> '' then return
+
+  total_files = 0
+  rxas_count = 0
+  rxbin_count = 0
+  call compare_generations g1, g2, total_files, rxas_count, rxbin_count, err
+  if err <> '' then return
+
+  call run_consumer_check work_dir || '/g2-consumer', sources_dir, g2_cmd_names, g2_cmd_imgs, g2, inv, vm, 'sdk', '3' || nl || 'FAILURE' || nl, vm.vm_count(), 'CONSUMER', err
+  if err <> '' then return
+
+  say 'LEVEL_B_GENERATION|PASS|files=' || total_files || '|rxas=' || rxas_count || '|rxbin=' || rxbin_count
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  build_arg = .string
+  work_arg = .string
+  root_arg = .string
+  cmake_arg = .string
+  timeout_sec = .int
+  vm_args = .string[]
+  probes = .string[]
+  i = .int
+  flag = .string
+  val = .string
+  eq_pos = .int
+  build_dir = .string
+  work_dir = .string
+  owns_work = .int
+  err = .string
+  ignored_rm = .int
+
+  build_arg = ''
+  work_arg = ''
+  root_arg = ''
+  cmake_arg = ''
+  timeout_sec = 1800
+
+  i = 1
+  do while i <= argv[0]
+    flag = argv[i]
+    val = ''
+    eq_pos = pos('=', flag)
+    if left(flag, 2) == '--' & eq_pos > 3 then do
+      val = substr(flag, eq_pos + 1)
+      flag = left(flag, eq_pos - 1)
+    end
+    if flag == '--build' then do
+      if eq_pos = 0 then do
+        i = i + 1
+        if i > argv[0] then do
+          say 'LEVEL_B_GENERATION|FAIL|missing path after --build'
+          return 1
+        end
+        val = argv[i]
+      end
+      build_arg = val
+    end
+    else if flag == '--vm' then do
+      if eq_pos = 0 then do
+        i = i + 1
+        if i > argv[0] then do
+          say 'LEVEL_B_GENERATION|FAIL|missing executable path after --vm'
+          return 1
+        end
+        val = argv[i]
+      end
+      call arrayappend vm_args, val
+    end
+    else if flag == '--timeout' then do
+      if eq_pos = 0 then do
+        i = i + 1
+        if i > argv[0] then do
+          say 'LEVEL_B_GENERATION|FAIL|missing seconds after --timeout'
+          return 1
+        end
+        val = argv[i]
+      end
+      do
+        timeout_sec = val as .int
+      on signal
+        say 'LEVEL_B_GENERATION|FAIL|invalid --timeout value: ' || val
+        return 1
+      end
+    end
+    else if flag == '--probe' then do
+      if eq_pos = 0 then do
+        i = i + 1
+        if i > argv[0] then do
+          say 'LEVEL_B_GENERATION|FAIL|missing target after --probe'
+          return 1
+        end
+        val = argv[i]
+      end
+      call arrayappend probes, val
+    end
+    else if flag == '--work' then do
+      if eq_pos = 0 then do
+        i = i + 1
+        if i > argv[0] then do
+          say 'LEVEL_B_GENERATION|FAIL|missing directory after --work'
+          return 1
+        end
+        val = argv[i]
+      end
+      work_arg = val
+    end
+    else if flag == '--root' then do
+      if eq_pos = 0 then do
+        i = i + 1
+        if i > argv[0] then do
+          say 'LEVEL_B_GENERATION|FAIL|missing directory after --root'
+          return 1
+        end
+        val = argv[i]
+      end
+      root_arg = val
+    end
+    else if flag == '--cmake' then do
+      if eq_pos = 0 then do
+        i = i + 1
+        if i > argv[0] then do
+          say 'LEVEL_B_GENERATION|FAIL|missing executable path after --cmake'
+          return 1
+        end
+        val = argv[i]
+      end
+      cmake_arg = val
+    end
+    else do
+      say 'LEVEL_B_GENERATION|FAIL|unknown argument: ' || flag
+      return 1
+    end
+    i = i + 1
+  end
+
+  if build_arg == '' then do
+    say 'LEVEL_B_GENERATION|FAIL|--build is required'
+    return 1
+  end
+  if vm_args[0] < 1 then do
+    say 'LEVEL_B_GENERATION|FAIL|at least one --vm is required'
+    return 1
+  end
+  if timeout_sec <= 0 | (probes[0] = 0 & vm_args[0] < 2) then do
+    say 'LEVEL_B_GENERATION|FAIL|qualification requires rxbvm and rxtvm plus a positive timeout'
+    return 1
+  end
+
+  build_dir = normalize_slashes(rxfs..abspath(build_arg))
+  err = ''
+  owns_work = 0
+  if work_arg <> '' then do
+    work_dir = normalize_slashes(rxfs..abspath(work_arg))
+    if rxfs..isdir(work_dir) then ignored_rm = remove_tree(work_dir)
+    if ensure_dir(work_dir) <> 0 then do
+      say 'LEVEL_B_GENERATION|FAIL|cannot create working directory ' || work_dir
+      return 1
+    end
+  end
+  else do
+    work_dir = create_temp_workdir(err)
+    if err <> '' then do
+      say 'LEVEL_B_GENERATION|FAIL|' || err
+      return 1
+    end
+    owns_work = 1
+  end
+
+  call run_generation_workflow root_arg, build_dir, vm_args, timeout_sec, probes, work_dir, err
+  if owns_work then ignored_rm = remove_tree(work_dir)
+  if err <> '' then do
+    say 'LEVEL_B_GENERATION|FAIL|' || err
+    return 1
+  end
+  return 0

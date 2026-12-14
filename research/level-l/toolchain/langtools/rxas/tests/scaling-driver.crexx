@@ -1,0 +1,172 @@
+/* cREXX License (MIT). Pure Level B linear scaling & llbsymbols <5s gate for rrxas --opt-level 1/2. */
+options levelb
+import rxfnsb
+import lllimits
+import rrxasassemble
+
+ln_pos: procedure = .float
+  arg x = .float
+  constant LN2 = 0.6931471805599453
+  if x <= 0.0 then return 0.0
+  m = x; e = 0
+  do while m >= 2.0
+    m = m * 0.5; e = e + 1
+  end
+  do while m < 1.0
+    m = m * 2.0; e = e - 1
+  end
+  u = (m - 1.0) / (m + 1.0)
+  u2 = u * u
+  term = u
+  acc = term
+  do k = 1 to 14
+    term = term * u2
+    acc = acc + term / (2 * k + 1)
+  end
+  return 2.0 * acc + e * LN2
+
+ols_alpha4: procedure = .float
+  arg y1 = .float, y2 = .float, y3 = .float, y4 = .float
+  constant DENOM_5LN2 = 3.4657359027997265
+  num = 1.5 * (ln_pos(y4) - ln_pos(y1)) + 0.5 * (ln_pos(y3) - ln_pos(y2))
+  return num / DENOM_5LN2
+
+make_synthetic_module: procedure = .binary
+  arg nprocs = .int
+  nl = '0a'x
+  out = '.globals=0' || nl || nl
+  out = out || 'main() .locals=3' || nl
+  out = out || '  null r0' || nl
+  out = out || '  setattrs r0,2' || nl
+  out = out || '  objtype r0,"scale.box"' || nl
+  out = out || '  attrlink r1,r0,1' || nl
+  out = out || '  load r1,19' || nl
+  out = out || '  unlink r1' || nl
+  out = out || '  call1 r2,proc_1(),r0' || nl
+  out = out || '  itos r2' || nl
+  out = out || '  say r2' || nl
+  out = out || '  ret 0' || nl
+  do p = 1 to nprocs
+    lbl_t = 'p' || p || '_then'
+    lbl_e = 'p' || p || '_end'
+    out = out || nl || 'proc_' || p || '() .locals=14' || nl
+    out = out || '  numsci 18,1,1' || nl
+    out = out || '  checkinit a1' || nl
+    out = out || '  checkinit a1' || nl
+    out = out || '  copy r0,a1' || nl
+    out = out || '  attrlink r1,r0,1' || nl
+    out = out || '  icopy r2,r1' || nl
+    out = out || '  unlink r1' || nl
+    out = out || '  load r3,10' || nl
+    out = out || '  load r4,20' || nl
+    out = out || '  iadd r5,r3,r4' || nl
+    out = out || '  load r6,999' || nl
+    out = out || '  itos r6' || nl
+    out = out || '  null r7' || nl
+    out = out || '  setflags r7,256' || nl
+    out = out || '  getflags r8,r7,256' || nl
+    out = out || '  iadd r9,r2,r5' || nl
+    out = out || '  iadd r9,r9,1' || nl
+    out = out || '  igt r10,r9,0' || nl
+    out = out || '  brt ' || lbl_t || ',r10' || nl
+    out = out || '  load r11,0' || nl
+    out = out || '  br ' || lbl_e || nl
+    out = out || lbl_t || ':' || nl
+    out = out || '  icopy r11,r9' || nl
+    out = out || lbl_e || ':' || nl
+    out = out || '  copy r12,r11' || nl
+    out = out || '  ret r12' || nl
+  end
+  return out as .binary
+
+main: procedure = .int
+  arg argv = .string[]
+  counts = .int[]; works1 = .int[]; works2 = .int[]; us1 = .int[]; us2 = .int[]
+  srcs = .binary[]
+  k = .int; n = .int; t0 = .int; dt1 = .int; dt2 = .int; sym_us = .int
+  counts[1] = 32; counts[2] = 64; counts[3] = 128; counts[4] = 256
+
+  limits = .lllimits..policy()
+  if limits.set('source.bytes', 2147483647) = 0 then return 1
+  if limits.set('scan.work', 2147483647) = 0 then return 1
+  if limits.set('parse.work', 2147483647) = 0 then return 1
+  if limits.set('tree.entries', 2147483647) = 0 then return 1
+
+  svc = .rrxasassemble..service()
+  warm_src = make_synthetic_module(8)
+  warm_res = svc.assemble(warm_src, 'warmup.rxas', 'scale:warmup', 200000000, 268435456, limits, 2, 200000000, 268435456)
+  if warm_res.status() \== 'ok' then do
+    say 'FAIL|warmup|' || warm_res.diagnostic()
+    return 1
+  end
+
+  do k = 1 to 4
+    srcs[k] = make_synthetic_module(counts[k])
+  end
+
+  do k = 1 to 4
+    n = counts[k]
+    t0 = time('us')
+    r1 = svc.assemble(srcs[k], 'scale-' || n || '.rxas', 'scale:' || n, 200000000, 268435456, limits, 1, 200000000, 268435456)
+    dt1 = time('us') - t0; if dt1 < 0 then dt1 = dt1 + 86400000000
+    if r1.status() \== 'ok' then do
+      say 'FAIL|level1|' || n || '|' || r1.diagnostic()
+      return 1
+    end
+    works1[k] = r1.optimizationwork()
+    us1[k] = imax(1, dt1)
+
+    t0 = time('us')
+    r2 = svc.assemble(srcs[k], 'scale-' || n || '.rxas', 'scale:' || n, 200000000, 268435456, limits, 2, 200000000, 268435456)
+    dt2 = time('us') - t0; if dt2 < 0 then dt2 = dt2 + 86400000000
+    if r2.status() \== 'ok' then do
+      say 'FAIL|level2|' || n || '|' || r2.diagnostic()
+      return 1
+    end
+    works2[k] = r2.optimizationwork()
+    us2[k] = imax(1, dt2)
+    say 'RXAS_SCALE_POINT|procs=' || n || '|l1_work=' || works1[k] || '|l1_us=' || us1[k] || '|l2_work=' || works2[k] || '|l2_us=' || us2[k]
+  end
+
+  w1_alpha = ols_alpha4(works1[1] * 1.0, works1[2] * 1.0, works1[3] * 1.0, works1[4] * 1.0)
+  w2_alpha = ols_alpha4(works2[1] * 1.0, works2[2] * 1.0, works2[3] * 1.0, works2[4] * 1.0)
+  t1_alpha = ols_alpha4(us1[1] * 1.0, us1[2] * 1.0, us1[3] * 1.0, us1[4] * 1.0)
+  t2_alpha = ols_alpha4(us2[1] * 1.0, us2[2] * 1.0, us2[3] * 1.0, us2[4] * 1.0)
+
+  say 'RXAS_SCALE_ALPHA|l1_work_alpha=' || w1_alpha || '|l1_time_alpha=' || t1_alpha || '|l2_work_alpha=' || w2_alpha || '|l2_time_alpha=' || t2_alpha
+  if w1_alpha > 1.15 | w2_alpha > 1.15 | t1_alpha > 1.15 | t2_alpha > 1.15 then do
+    say 'FAIL|scaling_alpha_exceeded_1.15'
+    return 1
+  end
+
+  if argv[0] >= 1 then do
+    if argv[1] \== '' then do
+      sym_raw = readbinary(argv[1])
+      if <blen>(sym_raw) < 16 then do
+        say 'FAIL|llbsymbols_empty|' || argv[1]
+        return 1
+      end
+      token = lllimits..beginpolicy()
+      t0 = time('us')
+      rsym = svc.assemble(sym_raw, 'llbsymbols.rxas', 'bench:llbsymbols', 9223372036854775807, 9223372036854775807, limits, 1, 9223372036854775807, 9223372036854775807)
+      sym_us = time('us') - t0; if sym_us < 0 then sym_us = sym_us + 86400000000
+      call lllimits..endpolicy(token)
+      if rsym.status() \== 'ok' then do
+        say 'FAIL|llbsymbols|' || rsym.diagnostic()
+        return 1
+      end
+      say 'RXAS_LLBSYMBOLS_BENCH|bytes=' || <blen>(sym_raw) || '|opt_work=' || rsym.optimizationwork() || '|elapsed_us=' || sym_us
+      if sym_us >= 5000000 then do
+        say 'FAIL|llbsymbols_exceeded_5s|elapsed_us=' || sym_us
+        return 1
+      end
+    end
+  end
+
+  say 'RXAS_FAST_SCALING|PASS'
+  return 0
+
+imax: procedure = .int
+  arg a = .int, b = .int
+  if b > a then return b
+  return a

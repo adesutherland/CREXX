@@ -1,6 +1,8 @@
 /* cREXX License (MIT). Structured effect premises and checked proof results. */
 options levelb
-namespace llireffects expose summary model proof
+namespace llireffects expose summary model proof formalborrows switchplan
+import rxfnsb
+import lllimits
 import llir
 import llirgraph
 
@@ -464,3 +466,816 @@ proof: class
     return _result
   usedwork: method = .int
     return _work
+
+/** Certified read-only non-escaping by-value formal parameter borrows.
+ * Certifies (fnid, ordinal) -> slotid (0 when not borrowable) when:
+ * 1. Defined function (entry > 0), 1 <= ordinal <= formals, optional(ordinal) = 0.
+ * 2. slot has exactly 1 write (in entry, storing core.argument(ordinal)) and >= 1
+ *    read, with every read in entry ordered strictly after that write.
+ * 3. Zero pinned/%s uses and zero write/observe/allocate/release effects on
+ *    'core.slot.' || slot.
+ * 4. Caller-alias safety: no core.load(slot) is reachable after an operation in
+ *    fn that mutates an expose formal, writes external/global storage, or
+ *    executes a call when globals > 0 or fn has any expose formal.
+ */
+formalborrows: class
+  _owner = reference .llir..module
+  _index = reference .llirgraph..index
+  _effects = reference .llireffects..model
+  _haseffects = .int
+  _globals = .int
+  _haspinned = .int
+  _pinnedin = .int[]
+  _hasexpose = .int
+  _exposein = .int[]
+  _revision = .int
+  _indexid = .int
+  _modelid = .int
+  _schema = .int
+  _status = .string
+  _message = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _functions = .int
+  _slots = .int
+  _fnbase = .int[]
+  _fnformals = .int[]
+  _fncount = .int[]
+  _formalslot = .int[]
+  _slotordinal = .int[]
+  *: factory
+    arg owner = reference .llir..module, index = reference .llirgraph..index, ?effects = reference .llireffects..model, globals = 0, ?pinnedslots = .int[], ?exposeslots = .int[], work = 1000000, bytes = 67108864
+    _owner = owner; _index = index; _haseffects = 0; _globals = globals
+    _haspinned = 0; _hasexpose = 0
+    if ?effects then do; _effects = effects; _haseffects = 1; end
+    if ?pinnedslots then do; _pinnedin = pinnedslots; _haspinned = 1; end
+    if ?exposeslots then do; _exposein = exposeslots; _hasexpose = 1; end
+    _status = 'building'; _message = ''; _work = 0; _bytes = 0
+    _worklimit = work; _bytelimit = bytes
+    return
+  run: method = .void
+    if _status \== 'building' then return
+    work = _worklimit; bytes = _bytelimit; globals = _globals
+    owner = _owner; index = _index
+    f = .int; i = .int; j = .int; s = .int; r = .int; op = .int; b = .int; k = .int
+    opcode = .int; totalformals = .int; base = .int; entry = .int; wop = .int
+    argval = .int; argop = .int; ord = .int; frow = .int; rop = .int; rb = .int
+    rpos = .int; wpos = .int; eord = .int; ws = .int; ds = .int; oi = .int
+    inval = .int; defop = .int; ob = .int; opos = .int; head = .int; tail = .int
+    u = .int; succ = .int; ishazard = .int; anyhazard = .int; hasprotect = .int
+    fnopaque = .int; ok = .int; state = .string; dk = .string; dd = .string
+    stail = .string; omode = .string
+    slotpinned = .int[]; slotexpose = .int[]; slotbad = .int[]
+    fnexpose = .int[]; fnexposeord = .int[]; ordbad = .int[]
+    firsthazard = .int[]; hazardin = .int[]; bfsqueue = .int[]
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.formalborrows budgets must be positive'); return
+    end
+    if globals < 0 then do
+      call reject('invalid','LL_IR_EFFECT: negative global count'); return
+    end
+    if <refvalid>(owner) = 0 | <refvalid>(index) = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: module or index expired'); return
+    end
+    graph = dereference owner; idx = dereference index
+    if graph.error() \== '' | idx.valid() = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: module or index unavailable'); return
+    end
+    if idx.matches(owner) = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: index belongs to foreign module'); return
+    end
+    if _haseffects then do
+      if <refvalid>(_effects) = 0 then do
+        call reject('invalid','LL_IR_EFFECT_OWNER: effects model expired'); return
+      end
+      eff = dereference _effects
+      if eff.valid() = 0 | eff.matches(owner) = 0 | eff.schemaid() <> idx.schemaid() then do
+        call reject('invalid','LL_IR_EFFECT_OWNER: effects model foreign or unsealed'); return
+      end
+      _modelid = eff.identity()
+    end
+    _revision = graph.identity(); _indexid = idx.identity(); _schema = idx.schemaid()
+    store = dereference graph.storage(); contract = dereference store.contract()
+    schema = dereference contract.data()
+    _functions = idx.functions(); _slots = idx.slots()
+    totalformals = store.count(12)
+    if reserve(_functions,32) = 0 then return
+    if reserve(_slots,40) = 0 then return
+    if reserve(totalformals,24) = 0 then return
+    if reserve(idx.blocks(),24) = 0 then return
+    if spend(_functions + _slots + totalformals + 1) = 0 then return
+    base = 0
+    do f = 1 to _functions
+      _fnbase[f] = base; _fnformals[f] = store.get(1,f,5); _fncount[f] = 0
+      fnexpose[f] = 0
+      base = base + _fnformals[f]
+    end
+    do i = 1 to totalformals
+      _formalslot[i] = 0; fnexposeord[i] = 0; ordbad[i] = 0
+    end
+    do s = 1 to _slots
+      _slotordinal[s] = 0; slotpinned[s] = 0; slotexpose[s] = 0; slotbad[s] = 0
+      f = idx.slotfunction(s)
+      if _haspinned then do
+        if s <= _pinnedin[0] then if _pinnedin[s] <> 0 then slotpinned[s] = 1
+      end
+      if _hasexpose then do
+        if s <= _exposein[0] then if _exposein[s] > 0 then do
+          eord = _exposein[s]
+          slotexpose[s] = eord; fnexpose[f] = 1
+          if eord >= 1 & eord <= _fnformals[f] then fnexposeord[_fnbase[f] + eord] = 1
+        end
+      end
+    end
+    do i = 1 to idx.blocks()
+      firsthazard[i] = 0; hazardin[i] = 0
+    end
+    do f = 1 to _functions
+      if spend(1) = 0 then return
+      entry = idx.functionentry(f)
+      if entry <= 0 | _fnformals[f] <= 0 then iterate
+      anyhazard = 0; hasprotect = 0; fnopaque = 0
+      do i = 1 to idx.functionoperations(f)
+        if spend(1) = 0 then return
+        op = idx.functionoperation(f,i); opcode = idx.opcode(op)
+        ishazard = 0
+        if opcode = 10 then hasprotect = 1
+        else if opcode = 4 then do
+          ws = idx.opslot(op)
+          if ws > 0 then if slotexpose[ws] > 0 then ishazard = 1
+        end
+        else if opcode > 16 then do
+          state = schema.effectvalue(opcode - 16,1)
+          if _haseffects then do
+            eff2 = dereference _effects
+            rec_ref = eff2.atref(op); rec = dereference rec_ref
+            if rec.isopaque() then fnopaque = 1
+            else do
+              if spend(rec.count() + rec.inputs()) = 0 then return
+              do j = 1 to rec.count()
+                dk = rec.kind(j); dd = rec.domain(j)
+                if dk == 'read' then iterate
+                if dd == '*' then fnopaque = 1
+                else if left(dd,10) == 'core.slot.' then do
+                  stail = substr(dd,11)
+                  if datatype(stail,'W') then do
+                    ds = stail as .int
+                    if ds >= 1 & ds <= _slots then do
+                      slotbad[ds] = 1
+                      if slotexpose[ds] > 0 then ishazard = 1
+                    end
+                  end
+                end
+                else if dk == 'write' then do
+                  if dd == 'call' then do
+                    if globals > 0 | fnexpose[f] then ishazard = 1
+                  end
+                  else ishazard = 1
+                end
+              end
+              do oi = 1 to rec.inputs()
+                omode = rec.operandmode(oi)
+                if omode == 'escape' | omode == 'unknown' then do
+                  inval = store.operand(op,oi); defop = idx.definition(inval)
+                  if idx.opcode(defop) = 3 then slotbad[idx.opslot(defop)] = 1
+                  else if idx.opcode(defop) = 2 then do
+                    eord = store.get(3,defop,12)
+                    if eord >= 1 & eord <= _fnformals[f] then ordbad[_fnbase[f] + eord] = 1
+                  end
+                end
+              end
+              if state == 'call' & (globals > 0 | fnexpose[f]) then ishazard = 1
+            end
+          end
+          else do
+            if state == 'storage' then ishazard = 1
+            else if state == 'call' then do
+              if globals > 0 | fnexpose[f] then ishazard = 1
+            end
+            else if state \== 'none' then fnopaque = 1
+          end
+        end
+        if ishazard then do
+          anyhazard = 1; ob = idx.opblock(op); opos = idx.opposition(op)
+          if firsthazard[ob] = 0 | opos < firsthazard[ob] then firsthazard[ob] = opos
+        end
+      end
+      if fnopaque then iterate
+      if anyhazard then do
+        head = 1; tail = 0
+        do i = 1 to idx.functionblocks(f)
+          if spend(1) = 0 then return
+          b = idx.functionblock(f,i)
+          if firsthazard[b] > 0 then do
+            do k = 1 to idx.successors(b)
+              if spend(1) = 0 then return
+              succ = idx.successor(b,k)
+              if hazardin[succ] = 0 then do
+                hazardin[succ] = 1; tail = tail + 1; bfsqueue[tail] = succ
+              end
+            end
+          end
+        end
+        if hasprotect then do
+          do i = 1 to idx.functionoperations(f)
+            if spend(1) = 0 then return
+            op = idx.functionoperation(f,i)
+            if idx.opcode(op) = 10 then do
+              succ = store.successor(op,2)
+              if hazardin[succ] = 0 then do
+                hazardin[succ] = 1; tail = tail + 1; bfsqueue[tail] = succ
+              end
+            end
+          end
+        end
+        do while head <= tail
+          if spend(1) = 0 then return
+          u = bfsqueue[head]; head = head + 1
+          do k = 1 to idx.successors(u)
+            if spend(1) = 0 then return
+            succ = idx.successor(u,k)
+            if hazardin[succ] = 0 then do
+              hazardin[succ] = 1; tail = tail + 1; bfsqueue[tail] = succ
+            end
+          end
+        end
+      end
+      do i = 1 to idx.functionslots(f)
+        if spend(1) = 0 then return
+        s = idx.functionslot(f,i)
+        if slotpinned[s] | slotexpose[s] > 0 | slotbad[s] then iterate
+        if idx.slotwrites(s) <> 1 | idx.slotreads(s) < 1 then iterate
+        wop = idx.slotwrite(s,1)
+        if idx.opcode(wop) <> 4 | idx.opblock(wop) <> entry then iterate
+        argval = store.operand(wop,1); argop = idx.definition(argval)
+        if idx.opcode(argop) <> 2 | idx.opblock(argop) <> entry then iterate
+        ord = store.get(3,argop,12)
+        if ord < 1 | ord > _fnformals[f] then iterate
+        frow = store.get(1,f,4) + ord - 1
+        if store.get(12,frow,3) <> 0 then iterate
+        if fnexposeord[_fnbase[f] + ord] | ordbad[_fnbase[f] + ord] then iterate
+        if _formalslot[_fnbase[f] + ord] <> 0 then do
+          /* Ambiguous duplicate entry copy of same formal; disqualify both. */
+          ds = _formalslot[_fnbase[f] + ord]
+          if ds > 0 then do
+            _slotordinal[ds] = 0; _fncount[f] = _fncount[f] - 1
+          end
+          _formalslot[_fnbase[f] + ord] = -1
+          iterate
+        end
+        wpos = idx.opposition(wop); ok = 1
+        if anyhazard & firsthazard[entry] > 0 then do
+          do r = 1 to idx.uses(argval)
+            if spend(1) = 0 then return
+            rop = idx.use(argval,r)
+            if rop <> wop & idx.opposition(rop) > firsthazard[entry] then do; ok = 0; leave; end
+          end
+        end
+        do r = 1 to idx.slotreads(s) while ok
+          if spend(1) = 0 then return
+          rop = idx.slotread(s,r); rb = idx.opblock(rop); rpos = idx.opposition(rop)
+          if idx.opcode(rop) <> 3 | idx.reachable(rb) = 0 then do; ok = 0; leave; end
+          if rb = entry & rpos <= wpos then do; ok = 0; leave; end
+          if anyhazard then do
+            if hazardin[rb] | (firsthazard[rb] > 0 & rpos > firsthazard[rb]) then do
+              ok = 0; leave
+            end
+          end
+        end
+        if ok then do
+          _formalslot[_fnbase[f] + ord] = s
+          _slotordinal[s] = ord
+          _fncount[f] = _fncount[f] + 1
+        end
+      end
+    end
+    do i = 1 to totalformals
+      if _formalslot[i] < 0 then _formalslot[i] = 0
+    end
+    _status = 'ok'
+    return
+  reject: method = .void
+    arg status = .string, message = .string
+    if _status == 'building' then do; _status = status; _message = message; end
+    return
+  spend: method = .int
+    arg amount = .int
+    if _status \== 'building' then return 0
+    if \lllimits..admit('ir.effects.formalborrows.work',_worklimit,_work,amount) then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.effects.formalborrows.work exhausted'); return 0
+    end
+    _work = _work + amount
+    return 1
+  reserve: method = .int
+    arg count = .int, width = .int
+    if _status \== 'building' then return 0
+    if width = 0 | count = 0 then return 1
+    if \lllimits..admit('ir.effects.formalborrows.bytes',_bytelimit,_bytes,count,width) then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.effects.formalborrows.bytes exhausted'); return 0
+    end
+    _bytes = _bytes + count * width
+    return 1
+  valid: method = .int
+    call run()
+    if _status \== 'ok' then return 0
+    if <refvalid>(_owner) = 0 | <refvalid>(_index) = 0 then return 0
+    graph = dereference _owner; idx = dereference _index
+    if graph.error() \== '' | graph.identity() <> _revision then return 0
+    if idx.valid() = 0 | idx.identity() <> _indexid | idx.schemaid() <> _schema then return 0
+    if _haseffects then do
+      if <refvalid>(_effects) = 0 then return 0
+      eff = dereference _effects
+      if eff.valid() = 0 | eff.identity() <> _modelid | eff.schemaid() <> _schema then return 0
+    end
+    return 1
+  require: method = .void
+    if valid() = 0 then call bad('LL_IR_EFFECT_OWNER: formalborrows unavailable, expired or replaced: ' || _message)
+    return
+  status: method = .string
+    call run()
+    if _status == 'ok' & valid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    call run()
+    if _status == 'ok' & valid() = 0 then return 'LL_IR_EFFECT_OWNER: formalborrows owner expired or replaced'
+    return _message
+  usedwork: method = .int
+    call run(); return _work
+  usedbytes: method = .int
+    call run(); return _bytes
+  count: method = .int
+    arg fn = .int
+    call require()
+    if fn < 1 | fn > _functions then call bad('LL_IR_EFFECT_ID: function outside formalborrows')
+    return _fncount[fn]
+  slot: method = .int
+    arg fn = .int, ordinal = .int
+    call require()
+    if fn < 1 | fn > _functions then call bad('LL_IR_EFFECT_ID: function outside formalborrows')
+    if ordinal < 1 | ordinal > _fnformals[fn] then return 0
+    return _formalslot[_fnbase[fn] + ordinal]
+  ordinal: method = .int
+    arg fn = .int, slotid = .int
+    call require()
+    if fn < 1 | fn > _functions | slotid < 1 | slotid > _slots then return 0
+    idx = dereference _index
+    if idx.slotfunction(slotid) <> fn then return 0
+    return _slotordinal[slotid]
+
+/** Maximal constant-equality branch ladder planner for .jtable lowering.
+ * Recognizes maximal chains b_1 -> b_2 -> ... -> b_m (yes_k <> no_k) testing
+ * the same unmutated selector slot/value against int64 (int_eq_op) or exact
+ * UTF-8 string (str_strict_eq_op) constants, optionally via truth_op, where
+ * each interior b_k (k >= 2) is a single-predecessor pure test block.
+ * Deduplicates canonical keys in first-arm-wins order and accepts iff distinct
+ * case count >= min_cases.
+ */
+switchplan: class
+  _owner = reference .llir..module
+  _index = reference .llirgraph..index
+  _int_eq_op = .int
+  _str_strict_eq_op = .int
+  _truth_op = .int
+  _min_cases = .int
+  _revision = .int
+  _indexid = .int
+  _schema = .int
+  _status = .string
+  _message = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _blocks = .int
+  _operations = .int
+  _switches = .int
+  _blockheader = .int[]
+  _collapsed = .int[]
+  _deadarm = .int[]
+  _deadop = .int[]
+  _swheader = .int[]
+  _swfn = .int[]
+  _swkind = .string[]
+  _swslot = .int[]
+  _swvalue = .int[]
+  _swdefault = .int[]
+  _swcasestart = .int[]
+  _swcasecount = .int[]
+  _casekeys = .string[]
+  _casetargets = .int[]
+  _targetstart = .int[]
+  _targetcount = .int[]
+  _targetsw = .int[]
+  _targetcase = .int[]
+  *: factory
+    arg owner = reference .llir..module, index = reference .llirgraph..index, int_eq_op = .int, str_strict_eq_op = .int, truth_op = 0, min_cases = 4, work = 1000000, bytes = 67108864
+    _owner = owner; _index = index
+    _int_eq_op = int_eq_op; _str_strict_eq_op = str_strict_eq_op
+    _truth_op = truth_op; _min_cases = min_cases
+    _status = 'building'; _message = ''; _work = 0; _bytes = 0; _switches = 0
+    _worklimit = work; _bytelimit = bytes
+    return
+  run: method = .void
+    if _status \== 'building' then return
+    work = _worklimit; bytes = _bytelimit
+    owner = _owner; index = _index
+    int_eq_op = _int_eq_op; str_strict_eq_op = _str_strict_eq_op
+    truth_op = _truth_op; min_cases = _min_cases
+    intop = .int; strop = .int; truthop = .int; ri = .int; b1 = .int; fn = .int
+    entry = .int; m = .int; j = .int; k = .int; bk = .int; op = .int; sw = .int
+    c = .int; totalcases = .int; start = .int; at = .int
+    k1 = .string; key1 = .string; hex1 = .string
+    selval1 = .int; cval1 = .int; cop1 = .int; cmpop1 = .int; top1 = .int; brop1 = .int
+    yes1 = .int; no1 = .int
+    kk = .string; keyk = .string; hexk = .string
+    selvalk = .int; cvalk = .int; copk = .int; cmpopk = .int; topk = .int; bropk = .int
+    yesk = .int; nok = .int; selopk = .int; selslot = .int; opcount = .int
+    anchor = .int; cmppos1 = .int; tailok = .int; opcode = .int; defaultb = .int
+    ok = .int; armb = .int
+    claimed = .int[]; visited = .int[]; inchain = .int[]
+    chainb = .int[]; chainyes = .int[]; chainno = .int[]
+    chainkey = .string[]; chainhex = .string[]
+    uniqkey = .string[]; uniqyes = .int[]
+    emptystr = .string[]; emptyint = .int[]
+    droppedarms = .int[]; droppedcnt = .int[]; winning = .int[]
+    seen = .stem; tc = .int[]
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.switchplan budgets must be positive'); return
+    end
+    if min_cases < 1 then do
+      call reject('invalid','LL_IR_EFFECT: switchplan min_cases must be positive'); return
+    end
+    if <refvalid>(owner) = 0 | <refvalid>(index) = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: module or index expired'); return
+    end
+    graph = dereference owner; idx = dereference index
+    if graph.error() \== '' | idx.valid() = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: module or index unavailable'); return
+    end
+    if idx.matches(owner) = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: index belongs to foreign module'); return
+    end
+    _revision = graph.identity(); _indexid = idx.identity(); _schema = idx.schemaid()
+    store = dereference graph.storage(); contract = dereference store.contract()
+    schema = dereference contract.data()
+    _blocks = idx.blocks(); _operations = idx.operations()
+    if reserve(_blocks,64) = 0 then return
+    if reserve(_operations,8) = 0 then return
+    if spend(_blocks + _operations + 1) = 0 then return
+    do j = 1 to _blocks
+      _blockheader[j] = 0; _collapsed[j] = 0; _deadarm[j] = 0
+      _targetstart[j] = 1; _targetcount[j] = 0
+      claimed[j] = 0; visited[j] = 0; inchain[j] = 0
+      droppedcnt[j] = 0; winning[j] = 0
+    end
+    do j = 1 to _operations
+      _deadop[j] = 0
+    end
+    intop = 0; strop = 0; truthop = 0
+    if int_eq_op > 0 then intop = 16 + int_eq_op
+    if str_strict_eq_op > 0 then strop = 16 + str_strict_eq_op
+    if truth_op > 0 then truthop = 16 + truth_op
+    if intop = 0 & strop = 0 then do
+      _status = 'ok'; return
+    end
+    totalcases = 0
+    do ri = 1 to idx.rposize()
+      if spend(1) = 0 then return
+      b1 = idx.rpo(ri)
+      if claimed[b1] | visited[b1] then iterate
+      k1 = ''; key1 = ''; hex1 = ''
+      selval1 = 0; cval1 = 0; cop1 = 0; cmpop1 = 0; top1 = 0; brop1 = 0; yes1 = 0; no1 = 0
+      if \parsetest(store,idx,b1,intop,strop,truthop,k1,selval1,cval1,cop1,cmpop1,top1,brop1,yes1,no1,key1,hex1) then iterate
+      if _status \== 'building' then return
+      fn = idx.blockfunction(b1); entry = idx.functionentry(fn)
+      /* Determine selector slot from b_2 (or b_1 load when min_cases = 1). */
+      selslot = 0; m = 1
+      chainb[1] = b1; chainyes[1] = yes1; chainno[1] = no1
+      chainkey[1] = key1; chainhex[1] = hex1
+      inchain[b1] = 1
+      bk = no1
+      if bk <> b1 & bk <> entry & claimed[bk] = 0 & idx.predecessors(bk) = 1 then do
+        kk = ''; keyk = ''; hexk = ''
+        selvalk = 0; cvalk = 0; copk = 0; cmpopk = 0; topk = 0; bropk = 0; yesk = 0; nok = 0
+        if parsetest(store,idx,bk,intop,strop,truthop,kk,selvalk,cvalk,copk,cmpopk,topk,bropk,yesk,nok,keyk,hexk) then do
+          selopk = idx.definition(selvalk)
+          opcount = countblockops(idx,bk)
+          if _status \== 'building' then return
+          if kk == k1 & idx.opcode(selopk) = 3 & idx.uses(selvalk) = 1 & idx.uses(cvalk) = 1 & opcount = 4 + (topk > 0) then do
+            selslot = idx.opslot(selopk)
+          end
+        end
+        if _status \== 'building' then return
+      end
+      if selslot = 0 & min_cases = 1 then do
+        selopk = idx.definition(selval1)
+        if idx.opcode(selopk) = 3 then selslot = idx.opslot(selopk)
+      end
+      if selslot = 0 then do
+        inchain[b1] = 0; iterate
+      end
+      /* Verify b_1 establishes selval1 == slot[selslot] cleanly through brop1. */
+      anchor = 0; cmppos1 = idx.opposition(cmpop1); tailok = 1
+      op = idx.firstop(b1)
+      do while op > 0
+        if spend(1) = 0 then return
+        opcode = idx.opcode(op)
+        if op = idx.definition(selval1) & opcode = 3 & idx.opslot(op) = selslot then anchor = op
+        else if opcode = 4 & idx.opslot(op) = selslot then do
+          if store.operand(op,1) = selval1 then anchor = op
+          else anchor = 0
+        end
+        else if anchor > 0 & opcode > 16 then do
+          if schema.effectvalue(opcode - 16,1) \== 'none' then anchor = 0
+        end
+        if idx.opposition(op) > cmppos1 & op <> brop1 & op <> top1 then tailok = 0
+        op = idx.nextop(op)
+      end
+      if anchor = 0 | tailok = 0 then do
+        inchain[b1] = 0; iterate
+      end
+      /* Extend maximal single-predecessor pure interior chain b_2..b_m. */
+      bk = no1
+      do while bk <> b1 & bk <> entry & claimed[bk] = 0 & inchain[bk] = 0 & idx.predecessors(bk) = 1
+        if spend(1) = 0 then return
+        kk = ''; keyk = ''; hexk = ''
+        selvalk = 0; cvalk = 0; copk = 0; cmpopk = 0; topk = 0; bropk = 0; yesk = 0; nok = 0
+        if \parsetest(store,idx,bk,intop,strop,truthop,kk,selvalk,cvalk,copk,cmpopk,topk,bropk,yesk,nok,keyk,hexk) then leave
+        if _status \== 'building' then return
+        selopk = idx.definition(selvalk)
+        opcount = countblockops(idx,bk)
+        if _status \== 'building' then return
+        if kk \== k1 | idx.opcode(selopk) <> 3 | idx.opslot(selopk) <> selslot then leave
+        if idx.uses(selvalk) <> 1 | idx.uses(cvalk) <> 1 | opcount <> 4 + (topk > 0) then leave
+        m = m + 1
+        chainb[m] = bk; chainyes[m] = yesk; chainno[m] = nok
+        chainkey[m] = keyk; chainhex[m] = hexk
+        inchain[bk] = 1
+        bk = nok
+      end
+      do j = 2 to m
+        visited[chainb[j]] = 1
+      end
+      /* Ensure no arm target or default target jumps back into interior b_2..b_m. */
+      defaultb = chainno[m]; ok = 1
+      if defaultb <> b1 & inchain[defaultb] then ok = 0
+      do j = 1 to m while ok
+        if chainyes[j] <> b1 & inchain[chainyes[j]] then ok = 0
+      end
+      do j = 1 to m
+        inchain[chainb[j]] = 0
+      end
+      if \ok then iterate
+      /* First-arm-wins canonical key deduplication. */
+      seen = .stem(); uniqkey = emptystr; uniqyes = emptyint; droppedarms = emptyint
+      do j = 1 to m
+        if spend(1) = 0 then return
+        if seen.get('k:' || chainhex[j]) == '' then do
+          call seen.set('k:' || chainhex[j],'1')
+          c = uniqkey[0] + 1
+          uniqkey[c] = chainkey[j]; uniqyes[c] = chainyes[j]
+        end
+        else do
+          armb = chainyes[j]
+          if droppedcnt[armb] = 0 then droppedarms[droppedarms[0] + 1] = armb
+          droppedcnt[armb] = droppedcnt[armb] + 1
+        end
+      end
+      if uniqkey[0] < min_cases then do
+        do j = 1 to droppedarms[0]
+          droppedcnt[droppedarms[j]] = 0
+        end
+        iterate
+      end
+      if reserve(1,80) = 0 then return
+      if reserve(uniqkey[0],48) = 0 then return
+      sw = _switches + 1; _switches = sw
+      _blockheader[b1] = sw
+      _swheader[sw] = b1; _swfn[sw] = fn; _swkind[sw] = k1
+      _swslot[sw] = selslot; _swvalue[sw] = selval1; _swdefault[sw] = defaultb
+      _swcasestart[sw] = totalcases + 1; _swcasecount[sw] = uniqkey[0]
+      claimed[b1] = 1
+      _deadop[cmpop1] = 1
+      if top1 > 0 then _deadop[top1] = 1
+      if idx.uses(cval1) = 1 then _deadop[cop1] = 1
+      do j = 2 to m
+        bk = chainb[j]
+        claimed[bk] = 1; _collapsed[bk] = 1
+        op = idx.firstop(bk)
+        do while op > 0
+          _deadop[op] = 1; op = idx.nextop(op)
+        end
+      end
+      do c = 1 to uniqkey[0]
+        totalcases = totalcases + 1
+        _casekeys[totalcases] = uniqkey[c]
+        _casetargets[totalcases] = uniqyes[c]
+        _targetcount[uniqyes[c]] = _targetcount[uniqyes[c]] + 1
+        winning[uniqyes[c]] = 1
+      end
+      do j = 1 to droppedarms[0]
+        armb = droppedarms[j]
+        if armb <> defaultb & armb <> entry & winning[armb] = 0 & idx.predecessors(armb) = droppedcnt[armb] then do
+          _deadarm[armb] = 1
+        end
+        droppedcnt[armb] = 0
+      end
+      do c = 1 to uniqkey[0]
+        winning[uniqyes[c]] = 0
+      end
+    end
+    /* Build O(1) CSR target-block -> (sw, case) index for emission. */
+    if reserve(totalcases,16) = 0 then return
+    start = 1
+    do j = 1 to _blocks
+      _targetstart[j] = start; tc[j] = 0
+      start = start + _targetcount[j]
+    end
+    do sw = 1 to _switches
+      do c = 1 to _swcasecount[sw]
+        if spend(1) = 0 then return
+        armb = _casetargets[_swcasestart[sw] + c - 1]
+        at = _targetstart[armb] + tc[armb]
+        _targetsw[at] = sw; _targetcase[at] = c
+        tc[armb] = tc[armb] + 1
+      end
+    end
+    _status = 'ok'
+    return
+  countblockops: method = .int
+    arg expose idx = .llirgraph..index, b = .int
+    n = 0; op = idx.firstop(b)
+    do while op > 0
+      if spend(1) = 0 then return 0
+      n = n + 1; op = idx.nextop(op)
+    end
+    return n
+  parsetest: method = .int
+    arg expose store = .llir..arena, expose idx = .llirgraph..index, b = .int, intop = .int, strop = .int, truthop = .int, expose kind = .string, expose selval = .int, expose cval = .int, expose cop = .int, expose cmpop = .int, expose top = .int, expose brop = .int, expose yes = .int, expose no = .int, expose keystr = .string, expose hexkey = .string
+    condval = .int; condop = .int; cmpval = .int; copcode = .int
+    in1 = .int; in2 = .int; op1 = .int; op2 = .int; cid = .int; pid = .int
+    bits = .binary; utf8ok = .int
+    if spend(1) = 0 then return 0
+    brop = store.get(2,b,3)
+    if brop <= 0 then return 0
+    if idx.opcode(brop) <> 6 then return 0
+    yes = store.successor(brop,1); no = store.successor(brop,2)
+    if yes = no then return 0
+    condval = store.operand(brop,1); condop = idx.definition(condval)
+    top = 0; cmpval = condval; cmpop = condop
+    if truthop > 0 & idx.opcode(condop) = truthop then do
+      if idx.uses(condval) <> 1 | idx.opblock(condop) <> b | store.get(3,condop,5) <> 1 then return 0
+      top = condop
+      cmpval = store.operand(top,1); cmpop = idx.definition(cmpval)
+    end
+    if idx.uses(cmpval) <> 1 | idx.opblock(cmpop) <> b then return 0
+    if store.get(3,cmpop,5) <> 2 | store.get(3,cmpop,7) <> 1 then return 0
+    copcode = idx.opcode(cmpop)
+    if intop > 0 & copcode = intop then kind = 'int'
+    else if strop > 0 & copcode = strop then kind = 'str'
+    else return 0
+    in1 = store.operand(cmpop,1); in2 = store.operand(cmpop,2)
+    op1 = idx.definition(in1); op2 = idx.definition(in2)
+    if idx.opcode(op2) = 1 & idx.opcode(op1) <> 1 then do
+      selval = in1; cval = in2; cop = op2
+    end
+    else if idx.opcode(op1) = 1 & idx.opcode(op2) <> 1 then do
+      selval = in2; cval = in1; cop = op1
+    end
+    else return 0
+    if idx.opblock(cop) <> b | idx.opblock(idx.definition(selval)) <> b then return 0
+    cid = store.get(3,cop,12); pid = store.get(8,cid,2)
+    bits = store.bits(pid)
+    if spend(1 + (<blen>(bits) <idiv> 16)) = 0 then return 0
+    if kind == 'int' then do
+      if <blen>(bits) <> 8 then return 0
+      keystr = '' || (<at..i64>(0) bits)
+      hexkey = bin2x(bits)
+      return 1
+    end
+    utf8ok = 1
+    do
+      keystr = bits as .string
+    on signal unicode_error
+      utf8ok = 0
+    end
+    if \utf8ok then return 0
+    hexkey = bin2x(bits)
+    return 1
+  reject: method = .void
+    arg status = .string, message = .string
+    if _status == 'building' then do; _status = status; _message = message; end
+    return
+  spend: method = .int
+    arg amount = .int
+    if _status \== 'building' then return 0
+    if \lllimits..admit('ir.effects.switchplan.work',_worklimit,_work,amount) then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.effects.switchplan.work exhausted'); return 0
+    end
+    _work = _work + amount
+    return 1
+  reserve: method = .int
+    arg count = .int, width = .int
+    if _status \== 'building' then return 0
+    if width = 0 | count = 0 then return 1
+    if \lllimits..admit('ir.effects.switchplan.bytes',_bytelimit,_bytes,count,width) then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.effects.switchplan.bytes exhausted'); return 0
+    end
+    _bytes = _bytes + count * width
+    return 1
+  valid: method = .int
+    call run()
+    if _status \== 'ok' then return 0
+    if <refvalid>(_owner) = 0 | <refvalid>(_index) = 0 then return 0
+    graph = dereference _owner; idx = dereference _index
+    return graph.error() == '' & graph.identity() = _revision & idx.valid() & idx.identity() = _indexid & idx.schemaid() = _schema
+  require: method = .void
+    if valid() = 0 then call bad('LL_IR_EFFECT_OWNER: switchplan unavailable, expired or replaced: ' || _message)
+    return
+  status: method = .string
+    call run()
+    if _status == 'ok' & valid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    call run()
+    if _status == 'ok' & valid() = 0 then return 'LL_IR_EFFECT_OWNER: switchplan owner expired or replaced'
+    return _message
+  usedwork: method = .int
+    call run(); return _work
+  usedbytes: method = .int
+    call run(); return _bytes
+  count: method = .int
+    call require(); return _switches
+  header: method = .int
+    arg b = .int
+    call require()
+    if b < 1 | b > _blocks then return 0
+    return _blockheader[b]
+  collapsed: method = .int
+    arg b = .int
+    call require()
+    if b < 1 | b > _blocks then return 0
+    return _collapsed[b]
+  deadarm: method = .int
+    arg b = .int
+    call require()
+    if b < 1 | b > _blocks then return 0
+    return _deadarm[b]
+  deadop: method = .int
+    arg op = .int
+    call require()
+    if op < 1 | op > _operations then return 0
+    return _deadop[op]
+  checksw: method = .void
+    arg sw = .int
+    call require()
+    if sw < 1 | sw > _switches then call bad('LL_IR_EFFECT_ID: switch outside switchplan')
+    return
+  headerblock: method = .int
+    arg sw = .int
+    call checksw(sw); return _swheader[sw]
+  function: method = .int
+    arg sw = .int
+    call checksw(sw); return _swfn[sw]
+  kind: method = .string
+    arg sw = .int
+    call checksw(sw); return _swkind[sw]
+  selectorslot: method = .int
+    arg sw = .int
+    call checksw(sw); return _swslot[sw]
+  selectorvalue: method = .int
+    arg sw = .int
+    call checksw(sw); return _swvalue[sw]
+  defaultblock: method = .int
+    arg sw = .int
+    call checksw(sw); return _swdefault[sw]
+  cases: method = .int
+    arg sw = .int
+    call checksw(sw); return _swcasecount[sw]
+  casekey: method = .string
+    arg sw = .int, c = .int
+    call checksw(sw)
+    if c < 1 | c > _swcasecount[sw] then call bad('LL_IR_EFFECT_ID: case outside switch')
+    return _casekeys[_swcasestart[sw] + c - 1]
+  casetarget: method = .int
+    arg sw = .int, c = .int
+    call checksw(sw)
+    if c < 1 | c > _swcasecount[sw] then call bad('LL_IR_EFFECT_ID: case outside switch')
+    return _casetargets[_swcasestart[sw] + c - 1]
+  targetcases: method = .int
+    arg b = .int
+    call require()
+    if b < 1 | b > _blocks then return 0
+    return _targetcount[b]
+  targetswitch: method = .int
+    arg b = .int, k = .int
+    call require()
+    if b < 1 | b > _blocks | k < 1 | k > _targetcount[b] then call bad('LL_IR_EFFECT_ID: target case outside block')
+    return _targetsw[_targetstart[b] + k - 1]
+  targetcase: method = .int
+    arg b = .int, k = .int
+    call require()
+    if b < 1 | b > _blocks | k < 1 | k > _targetcount[b] then call bad('LL_IR_EFFECT_ID: target case outside block')
+    return _targetcase[_targetstart[b] + k - 1]

@@ -99,6 +99,19 @@ unit: class
     return _offset
   work: method = .int
     return _work
+  optimising: method = .int
+    return _optimise
+  opid: method = .int
+    arg which = .string
+    found = ''
+    select which
+      when 'ieq' then found = _signatures.get('op.eq.333')
+      when 'seq' then found = _signatures.get('op.seq.344')
+      when 'truth' then found = _signatures.get('truth.gtruth.23')
+      otherwise nop
+    end
+    if found == '' then return 0
+    return found as .int
   setbudget: method = .void
     arg n = .int
     _maxwork = min(n,_maxwork)
@@ -317,7 +330,9 @@ unit: class
       end
     end
     if form == 'raw' | form == 'barrier' then state = 'storage'
-    key = form || '.' || mode || '.' || category(_type[r])
+    tag = mode
+    if tag == '' & form == 'op' & _verb[r] == 'seq' then tag = 'seq'
+    key = form || '.' || tag || '.' || category(_type[r])
     i = .int
     do i = 1 to _inputs[r]
       key = key || category(_type[_arg[_in[r]+i]])
@@ -407,19 +422,24 @@ unit: class
     return r
 
   invoke: method = .int
-    arg target = .string, t = .string, values = .int[], slots = .int[]
+    arg target = .string, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('direct',target,t,values,slots,0,opts)
     return invocation('direct',target,t,values,slots)
   variadic: method = .int
-    arg target = .string, t = .string, values = .int[], slots = .int[]
+    arg target = .string, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('counted',target,t,values,slots,0,opts)
     return invocation('counted',target,t,values,slots)
   factory: method = .int
-    arg descriptor = .string, t = .string, values = .int[], slots = .int[]
+    arg descriptor = .string, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('factory',descriptor,t,values,slots,0,opts)
     return invocation('factory',descriptor,t,values,slots)
   indirect: method = .int
-    arg target = .int, t = .string, values = .int[], slots = .int[]
+    arg target = .int, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('indirect','',t,values,slots,target,opts)
     return invocation('indirect','',t,values,slots,target)
   invocation: method = .int
-    arg form = .string, target = .string, t = .string, expose values = .int[], expose slots = .int[], resolver = 0
+    arg form = .string, target = .string, t = .string, expose values = .int[], expose slots = .int[], resolver = 0, ?opts = .int[]
+    i = .int; s = .int; v = .int; f = .int; isopt = .int; found = .string
     r = append(form,t,target)
     if r = 0 then return 0
     if form \== 'direct' then _retain[_fn] = 1
@@ -430,6 +450,7 @@ unit: class
       found = _targets.get(target)
       if found \== '' then do
         f = found as .int; _call[r] = f
+        call _emit.localcall(r,f)
         _count[r] = max(_count[r],_arity[f])
         _prior[r] = _incoming[f]; _incoming[f] = r
         _outgoing[_fn] = _outgoing[_fn]+1
@@ -437,12 +458,22 @@ unit: class
     end
     do i = 1 to _count[r]
       s = slots[i]; v = values[i]; _actualslot[_actual[r]+i] = s
+      isopt = 0
+      if ?opts then do
+        if i <= opts[0] then isopt = opts[i]
+      end
+      else if _call[r] > 0 & i <= _arity[_call[r]] then isopt = _optional[_base[_call[r]]+i]
       select
         when s > 0 then do
           if _borrow[s] = 0 then _retain[_fn] = 1
-          call _emit.operand(r,'%s' || s)
+          if isopt then call _emit.operand(r,'%e' || s)
+          else call _emit.operand(r,'%s' || s)
         end
-        when v > 0 then do; call usevalue(r,v); call _emit.operand(r,'%v'); end
+        when v > 0 then do
+          call usevalue(r,v)
+          if isopt then call _emit.operand(r,'%o')
+          else call _emit.operand(r,'%v')
+        end
         otherwise do; _actualslot[_actual[r]+i] = -1; call _emit.operand(r,'-'); end
       end
     end
@@ -677,6 +708,7 @@ unit: class
     do i = 1 to _order[0]
       b = _order[i]; call _emit.label(b,_blockid[b])
     end
+    call _emit.operators(opid('ieq'),opid('seq'),opid('truth'))
     _output = _emit.render(reference _module,_filename,_source,_globals,_meta,_optimise,_maxwork-_work,_maxbytes,_registers)
     if _emit.error() \== '' then do; _start = _emit.offset(); call fail(_emit.error()); return; end
     call charge(_emit.work())

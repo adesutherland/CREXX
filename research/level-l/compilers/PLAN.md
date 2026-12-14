@@ -49,6 +49,19 @@ plugin to discover declarations. Keep exits disabled and PARSE excluded.
      transport across calls and observations. No alias analysis is needed.
      Compare with the handwritten binary-field target and repeat the same
      G1 compiler input, checking exact output and time in the LR parse.
+   * **BC-02h** (`R1OPT-AC01`, `R1OPT-AC02`, `R1OPT-AC04`, done; Release verdict
+     approved 14 December 2026). Qualify local class and interface wire types in emitted
+     `.meta` and `rxsig1` descriptors even when the source file omits an explicit
+     `namespace` clause, so `llrxlink` and `rxlink` validate interface factory
+     and covariant method contracts consistently (`llcompiler_b_implicit_ns_factory`).
+     Enable `RXI1` sealing (`rrxas --opt-level 0 --seal-inline`) and link-time
+     splicing in `generation.crexx`. Adopt shared Level L IR formal-borrow
+     summaries (`llireffects.formalborrow`), lean call-window `setflags`/`link`
+     lowering (`llireffects.callabi`), and pure `.int` `=` / strict `.string`
+     `==` constant-arm `SELECT -> .jtable auto` lowering (`llireffects.switchplan`
+     + `llrxas` `.jtable auto`) under
+     [`R1OPT-PHASE3`](../toolchain/PLAN.md#approved-release-1-toolchain--shared-level-l-optimisation-plan-r1opt-phase14-13-december-2026)
+     in `lib/rxfnsl/` for reuse across Levels B, G, C, N and O (`llcompiler_b_phase3_lowering`).
 
 The [generation check](tests/levelb/generation.md) qualifies the selected
 Level B toolchain on the local host. It checks nested arithmetic with G1,

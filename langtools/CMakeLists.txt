@@ -181,10 +181,11 @@ add_custom_target(rxlanglib ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/rxlanglib.rxbin
 # Keep the bootstrap's single owner before downstream Make consumers.
 add_dependencies(rxlanglib rxlang_bootstrap)
 if(NOT CREXX_LEVEL_L_STANDALONE)
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rxlang.c"
-  COMMAND $<TARGET_FILE:rxcpack> -o "${CMAKE_CURRENT_BINARY_DIR}/rxlang" "${_ll_root}/L2/rxlang-linked"
-  DEPENDS rxcpack "${_ll_root}/verified.stamp" "${_ll_root}/L2/rxlang-linked.rxbin" VERBATIM)
-add_executable(rxlang "${CMAKE_CURRENT_BINARY_DIR}/rxlang.c")
+include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
+crexx_add_packed_executable(rxlang
+  IMAGE_STEM "${_ll_root}/L2/rxlang-linked"
+  STEM "${CMAKE_CURRENT_BINARY_DIR}/rxlang"
+  DEPENDS "${_ll_root}/verified.stamp")
 target_link_libraries(rxlang rxvml rxpashim)
 add_dependencies(rxlang rxlanglib)
 endif()

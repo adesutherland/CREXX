@@ -4,6 +4,7 @@ namespace llbemit expose selector
 import rxfnsb
 import llir
 import llirgraph
+import llireffects
 import llrxas
 import llrxascatalog
 import llrxastext
@@ -35,13 +36,22 @@ selector: class
   _part = .string[]
   _label = .int[]
   _borrow = .int[]
+  _roborrow = .int[]
   _refowner = .int[]
+  _localcall = .int[]
+  _ieqop = .int
+  _seqop = .int
+  _truthop = .int
   _currentfn = .int
   _pinned = .int[]
   _cloned = .int[]
+  _keepvalue = .int[]
   _graph = reference .llir..module
   _arena = reference .llir..arena
   _index = .llirgraph..index
+  _effects = .llireffects..model
+  _borrows = .llireffects..formalborrows
+  _switches = .llireffects..switchplan
   _catalog = .llrxascatalog..catalog
   _target = .llrxas..program
   _check = .llrxas..program
@@ -131,7 +141,7 @@ selector: class
     text = ''
     do i = _first[row] to _first[row]+_count[row]-1
       term = _part[i]
-      if left(term,2) == '%s' | term == '%v' then term = 'r0'
+      if left(term,2) == '%s' | left(term,2) == '%e' | term == '%v' | term == '%o' then term = 'r0'
       if left(term,2) == '%c' then do
         term = substr(term,3)
         call _check.binaryconstant(term)
@@ -152,6 +162,14 @@ selector: class
   clone: method = .void
     arg id = .int, row = .int
     _cloned[id] = row
+    return
+  localcall: method = .void
+    arg row = .int, targetfn = .int
+    _localcall[row] = targetfn
+    return
+  operators: method = .void
+    arg ieqop = .int, seqop = .int, truthop = .int
+    _ieqop = ieqop; _seqop = seqop; _truthop = truthop
     return
 
   error: method = .string
@@ -190,6 +208,10 @@ selector: class
     do i = 1 to schema.types()
       _type[i] = schema.typename(i)
     end
+    if _optimise then do
+      call prepareoptimised(globals)
+      if _error \== '' then return rejected()
+    end
     _out = .llir..writer(maxbytes)
     call _out.line('.globals=' || globals)
     if \charge(length(metadata)+1) then return rejected()
@@ -204,6 +226,89 @@ selector: class
   rejected: method = .llir..output
     chunks = .binary[]; origins = .int[]
     return .llir..output(chunks,origins,0,_error)
+
+  /** Prescan extension sites once per module and build shared switchplan
+   * and formalborrows certificates before per-function code selection. */
+  prepareoptimised: method = .void
+    arg globals = .int
+    graph = dereference _graph; store = dereference _arena
+    contract = dereference store.contract(); schema = dereference contract.data()
+    op = .llir..opview; data = .binary; rec = .llireffects..summary
+    cache = .stem(); key = .string; state = .string; prefix = .string
+    id = .int; opcode = .int; site = .int; part = .int; s = .int; i = .int
+    sw = .int; nin = .int; nout = .int; hasslot = .int; cidx = .int
+    cached = .object[]; found = .string; ok = .int
+    do id = 1 to graph.operations()
+      if \charge(1) then return
+      opcode = _index.opcode(id)
+      if opcode <= 16 then iterate
+      op = graph.operation(id); data = op.attribute('site'); site = <at..i64>(0) data
+      _site[id] = site
+      do part = _first[site] to _first[site]+_count[site]-1
+        prefix = left(_part[part],2)
+        if prefix == '%s' | prefix == '%e' then _pinned[slotof(id,_part[part])] = 1
+      end
+      if _error \== '' then return
+    end
+    _switches = .llireffects..switchplan(_graph,reference _index,_ieqop,_seqop,_truthop,4,_maxwork-_work,_maxbytes)
+    if _switches.status() \== 'ok' then do; call fail(_switches.message()); return; end
+    if \charge(_switches.usedwork()) then return
+    do sw = 1 to _switches.count()
+      _keepvalue[_switches.selectorvalue(sw)] = 1
+    end
+    _effects = .llireffects..model(_graph,'b.selection',1,graph.operations()+16,_maxbytes)
+    if _effects.error() \== '' then do; call fail(_effects.error()); return; end
+    do id = 1 to graph.operations()
+      opcode = _index.opcode(id)
+      if opcode <= 16 then iterate
+      site = _site[id]; op = graph.operation(id)
+      nin = op.inputs(); nout = op.results()
+      state = schema.effectvalue(opcode - 16,1)
+      hasslot = 0
+      do part = _first[site] to _first[site]+_count[site]-1
+        prefix = left(_part[part],2)
+        if prefix == '%s' | prefix == '%e' then do; hasslot = 1; leave; end
+      end
+      if \hasslot then do
+        key = state || ':' || nin || ':' || nout
+        found = cache.get(key)
+        if found \== '' then do
+          cidx = found as .int
+          call _effects.put(id,cached[cidx] as .llireffects..summary)
+          iterate
+        end
+      end
+      rec = .llireffects..summary(nin,nout,1)
+      do i = 1 to nin; call rec.operand(i,'value'); end
+      do i = 1 to nout; call rec.result(i,'normal'); end
+      if state == 'none' then call rec.control('none','none','none')
+      else call rec.control('possible','none','none')
+      if state == 'storage' then call rec.write('storage')
+      else if state == 'call' then do
+        call rec.write('call')
+        if globals > 0 then call rec.write('storage')
+      end
+      if hasslot then do part = _first[site] to _first[site]+_count[site]-1
+        prefix = left(_part[part],2)
+        if prefix == '%s' | prefix == '%e' then do
+          s = slotof(id,_part[part])
+          if s > 0 then call rec.write('core.slot.' || s)
+        end
+      end
+      ok = rec.seal()
+      if \ok then do; call fail(rec.error()); return; end
+      if \hasslot then do
+        cidx = cached[0]+1; cached[cidx] = rec as .object
+        call cache.set(key,cidx as .string)
+      end
+      call _effects.put(id,rec)
+      if _effects.error() \== '' then do; call fail(_effects.error()); return; end
+    end
+    if \_effects.seal() then do; call fail(_effects.error()); return; end
+    _borrows = .llireffects..formalborrows(_graph,reference _index,reference _effects,globals,_pinned,_borrow,_maxwork-_work,_maxbytes)
+    if _borrows.status() \== 'ok' then do; call fail(_borrows.message()); return; end
+    if \charge(_borrows.usedwork()) then return
+    return
 
   record: method = .void
     arg mnemonic = .string, operands = ''
@@ -269,10 +374,11 @@ selector: class
       id = _index.functionoperation(fn,i)
       if \charge(1) then return
       if _index.opcode(id) = 10 then _protection = 1
+      if _skip[id] then iterate
       if _index.opcode(id) = 7 & _optimise then do
         if arena.get(3,id,5) = 1 then do
           k = arena.operand(id,1); producer = _index.definition(k)
-          if _index.opcode(producer) = 1 & _index.uses(k) = 1 & _type[arena.get(4,k,3)] == 'b.integer' then do
+          if \_keepvalue[k] & _index.opcode(producer) = 1 & _index.uses(k) = 1 & _type[arena.get(4,k,3)] == 'b.integer' then do
             if _catalog.find('ret','I') >= 0 then do
               _skip[producer] = 1; _loc[k] = literal(graph.operation(producer).result())
             end
@@ -280,18 +386,22 @@ selector: class
         end
       end
       if _index.opcode(id) <= 16 then iterate
-      op = graph.operation(id); data = op.attribute('site'); site = <at..i64>(0) data
-      _site[id] = site
-      /* Pin only live storage uses. Inlined exposed actuals now use LLIR
-       * loads/stores, while cloned receivers retain a raw binding. */
-      do part = _first[site] to _first[site]+_count[site]-1
-        if left(_part[part],2) == '%s' then _pinned[slotof(id,_part[part])] = 1
+      op = graph.operation(id); site = _site[id]
+      if site = 0 then do
+        data = op.attribute('site'); site = <at..i64>(0) data
+        _site[id] = site
+        /* Pin only live storage uses. Inlined exposed actuals now use LLIR
+         * loads/stores, while cloned receivers retain a raw binding. */
+        do part = _first[site] to _first[site]+_count[site]-1
+          if left(_part[part],2) == '%s' | left(_part[part],2) == '%e' then _pinned[slotof(id,_part[part])] = 1
+        end
       end
       if _form[site] == 'barrier' then _skip[id] = 1
       if _form[site] \== 'op' | _optimise = 0 then iterate
       n = op.inputs(); sig = copies('R',n+op.results())
       do j = n to 1 by -1
         v = op.input(j); k = v.id()
+        if _keepvalue[k] then iterate
         if _type[v.type().id()] \== 'b.integer' | _index.uses(k) <> 1 then iterate
         producer = _index.definition(k)
         if _index.opcode(producer) <> 1 then iterate
@@ -304,6 +414,7 @@ selector: class
     if _optimise = 0 then return
     do i = 1 to _index.functionblocks(fn)
       b = _index.functionblock(fn,i)
+      if _switches.collapsed(b) | _switches.header(b) > 0 then iterate
       id = arena.get(2,b,3)
       if _index.opcode(id) <> 6 then iterate
       cond = arena.operand(id,1); test = _index.definition(cond)
@@ -329,8 +440,9 @@ selector: class
     result = 0
     do j = 1 to _index.uses(v)
       id = _index.use(v,j)
+      if _optimise then if _switches.deadop(id) then iterate
       if _index.opcode(id) = 4 then do
-        if _storage[_index.opslot(id)] == '' then iterate
+        if _storage[_index.opslot(id)] == '' | _skip[id] then iterate
       end
       if result > 0 then return -1
       result = id
@@ -342,7 +454,7 @@ selector: class
    * component before any clobber. The typed slot still owns its integer. */
   formatprivate: method = .void
     arg slot = .int, v = .int, conversion = .int
-    if _pinned[slot] | _borrow[slot] > 0 then return
+    if _pinned[slot] | _borrow[slot] > 0 | _roborrow[slot] > 0 then return
     arena = dereference _arena
     if _type[arena.get(4,v,3)] \== 'b.integer' then return
     if arena.get(3,conversion,5) <> 1 then return
@@ -365,25 +477,60 @@ selector: class
   adjacent: method = .void
     arg fn = .int
     arena = dereference _arena
-    slot = .int; opcode = .int
+    slot = .int; opcode = .int; scan = .int; lastop = .int; clean = .int; steps = .int; sform = .string
     do i = 1 to _index.functionoperations(fn)
       id = _index.functionoperation(fn,i); code = _index.opcode(id)
       if _skip[id] | arena.get(3,id,7) = 0 then iterate
       v = arena.result(id)
       consumer = onlyuse(v); next = arena.get(3,id,3)
+      if _keepvalue[v] then do
+        if consumer = 0 & code = 3 then do
+          slot = arena.get(3,id,12)
+          if _storage[slot] \== '' then do
+            lastop = arena.get(2,_index.opblock(id),3); scan = next; clean = 1
+            do while scan > 0 & scan <> lastop
+              if \_skip[scan] then do
+                if _index.opcode(scan) = 4 & arena.get(3,scan,12) = slot then do; clean = 0; leave; end
+                if _index.opcode(scan) > 16 then do
+                  sform = _form[_site[scan]]
+                  if sform \== 'op' & sform \== 'truth' & sform \== 'fromtruth' then do; clean = 0; leave; end
+                end
+              end
+              scan = arena.get(3,scan,3)
+            end
+            if clean then do; _skip[id] = 1; _loc[v] = _storage[slot]; end
+          end
+        end
+        iterate
+      end
       if consumer <= 0 then do
         if consumer = 0 & (code = 1 | code = 3) then _skip[id] = 1
         iterate
       end
-      if next = 0 then iterate
-      if _index.opcode(next) = 4 then do
-        if _storage[arena.get(3,next,12)] == '' then next = arena.get(3,next,3)
-      end
-      if next = 0 then iterate
-      if _skip[next] & _index.opcode(next) = 1 then next = arena.get(3,next,3)
-      if consumer <> next then iterate
+      if _skip[consumer] then iterate
       site = _site[consumer]; form = ''
       if site > 0 then form = _form[site]
+      if code = 3 & (form == 'direct' | form == 'counted' | form == 'indirect' | form == 'factory') then do
+        slot = arena.get(3,id,12)
+        if _storage[slot] \== '' & _pinned[slot] = 0 & _borrow[slot] = 0 & _index.opblock(id) = _index.opblock(consumer) then do
+          scan = next; steps = 0; clean = 1
+          do while scan > 0 & scan <> consumer & steps < 16
+            if \_skip[scan] & _index.opcode(scan) = 4 & arena.get(3,scan,12) = slot then do; clean = 0; leave; end
+            scan = arena.get(3,scan,3); steps = steps+1
+          end
+          if clean & scan = consumer then do; _skip[id] = 1; _loc[v] = _storage[slot]; end
+        end
+        iterate
+      end
+      if next = 0 then iterate
+      if _index.opcode(next) = 4 then do
+        if _storage[arena.get(3,next,12)] == '' | _skip[next] then next = arena.get(3,next,3)
+      end
+      if next = 0 then iterate
+      do while next > 0 & _skip[next] & (_index.opcode(next) = 1 | _index.opcode(next) = 3)
+        next = arena.get(3,next,3)
+      end
+      if consumer <> next then iterate
       if code = 3 then do
         if _index.opcode(consumer) = 7 | form == 'op' then do
           slot = arena.get(3,id,12)
@@ -394,7 +541,7 @@ selector: class
       end
       if _index.opcode(consumer) = 4 & _type[arena.get(4,v,3)] == 'b.integer' then do
         slot = arena.get(3,consumer,12)
-        if _storage[slot] == '' | _borrow[slot] > 0 | _pinned[slot] then iterate
+        if _storage[slot] == '' | _borrow[slot] > 0 | _roborrow[slot] > 0 | _pinned[slot] then iterate
         if code <> 1 then do
           /* A failure-visible write must not escape into an exposed slot
            * or handler. In a private frame with no local observer the same
@@ -431,23 +578,60 @@ selector: class
     arg fn = .int
     graph = dereference _graph; arena = dereference _arena
     next = 0; largest = -1; needresult = 0; needresolver = 0
-    candidates = .int[]; site = .int; op = .llir..opview
-    i = .int; id = .int; count = .int; slot = .int; v = .int; b = .int
+    candidates = .int[]; emitblocks = .int[]; site = .int; op = .llir..opview
+    i = .int; j = .int; k = .int; id = .int; count = .int; slot = .int; v = .int; b = .int
+    ord = .int; wop = .int; rop = .int; hasread = .int; sw = .int; c = .int
     _protection = 0; _currentfn = fn
+    if _optimise then do
+      do i = 1 to _index.functionoperations(fn)
+        id = _index.functionoperation(fn,i)
+        if _switches.deadop(id) then _skip[id] = 1
+      end
+    end
     call plan(fn)
+    if _optimise then do
+      do i = 1 to _index.functionslots(fn)
+        slot = _index.functionslot(fn,i); _roborrow[slot] = 0
+        if _pinned[slot] = 0 & _borrow[slot] = 0 then do
+          ord = _borrows.ordinal(fn,slot)
+          if ord > 0 then do
+            _roborrow[slot] = ord
+            wop = _index.slotwrite(slot,1)
+            _skip[wop] = 1
+            do j = 1 to _index.slotreads(slot)
+              rop = _index.slotread(slot,j)
+              _skip[rop] = 1
+              _loc[arena.result(rop)] = 'a' || ord
+            end
+          end
+        end
+      end
+    end
     do i = 1 to _index.functionslots(fn)
       slot = _index.functionslot(fn,i)
+      _storage[slot] = ''
       if _borrow[slot] > 0 then do
         _storage[slot] = 'a' || _borrow[slot]
         _refowner[_borrow[slot]] = fn
       end
-      else if _pinned[slot] | _index.slotreads(slot) > 0 | \_optimise then do
-        _storage[slot] = 'r' || next; next = next+1
+      else if _optimise & _roborrow[slot] > 0 then do
+        _storage[slot] = 'a' || _roborrow[slot]
+      end
+      else do
+        hasread = 0
+        do j = 1 to _index.slotreads(slot)
+          if \_skip[_index.slotread(slot,j)] then do; hasread = 1; leave; end
+        end
+        if _pinned[slot] | hasread | \_optimise then do
+          _storage[slot] = 'r' || next; next = next+1
+        end
       end
     end
     if _optimise then call adjacent(fn)
     do i = 1 to _index.functionoperations(fn)
-      id = _index.functionoperation(fn,i); site = _site[id]
+      id = _index.functionoperation(fn,i)
+      if _skip[id] then iterate
+      site = _site[id]
       if site > 0 then do
         form = _form[site]
         if form == 'direct' | form == 'counted' | form == 'indirect' | form == 'factory' then do
@@ -500,11 +684,30 @@ selector: class
       if \charge(length(_registermeta)) then return
     end
     call prologue(fn)
+    if _optimise then do sw = 1 to _switches.count()
+      if _switches.function(sw) = fn then do
+        if \charge(16) then return
+        call _target.jumptable('lljt_' || sw,'auto')
+        if _target.error() \== '' then do; call fail(_target.error()); return; end
+      end
+    end
+    do i = 1 to _index.functionblocks(fn)
+      b = _index.functionblock(fn,i)
+      if _optimise then if _switches.collapsed(b) then iterate
+      emitblocks[emitblocks[0]+1] = b
+    end
     _lastorigin = 0
-    do i = 1 to _index.functionblocks(fn) while _error == ''
-      b = _index.functionblock(fn,i); _next = 0
-      if i < _index.functionblocks(fn) then _next = _index.functionblock(fn,i+1)
+    do i = 1 to emitblocks[0] while _error == ''
+      b = emitblocks[i]; _next = 0
+      if i < emitblocks[0] then _next = emitblocks[i+1]
       _origin = 0
+      if _optimise then do k = 1 to _switches.targetcases(b)
+        sw = _switches.targetswitch(b,k); c = _switches.targetcase(b,k)
+        if \charge(24) then return
+        if _switches.kind(sw) == 'int' then call _target.jumpintcase('lljc_' || sw || '_' || c,'lljt_' || sw,_switches.casekey(sw,c))
+        else call _target.jumpstrcase('lljc_' || sw || '_' || c,'lljt_' || sw,_switches.casekey(sw,c))
+        if _target.error() \== '' then do; call fail(_target.error()); return; end
+      end
       call record('lbl' || b || ':')
       id = arena.get(2,b,2)
       do while id > 0 & _error == ''
@@ -540,7 +743,7 @@ selector: class
     slot = substr(part,3) as .int; caller = _cloned[id]
     if caller > 0 then do
       actual = _part[_first[caller]+_borrow[slot]-1]
-      if left(actual,2) \== '%s' then do; call fail('LL_B_INLINE: missing caller slot'); return 0; end
+      if left(actual,2) \== '%s' & left(actual,2) \== '%e' then do; call fail('LL_B_INLINE: missing caller slot'); return 0; end
       slot = substr(actual,3) as .int
     end
     return slot
@@ -558,8 +761,8 @@ selector: class
           term = substr(term,3)
           call _target.binaryconstant(term)
         end
-        when term == '%v' then do; n = n+1; term = input(op,n); end
-        when left(term,2) == '%s' then term = alias(op.id(),term)
+        when term == '%v' | term == '%o' then do; n = n+1; term = input(op,n); end
+        when left(term,2) == '%s' | left(term,2) == '%e' then term = alias(op.id(),term)
         when left(term,2) == '%b' then term = 'lbl' || _label[substr(term,3) as .int]
         otherwise nop
       end
@@ -580,31 +783,67 @@ selector: class
       target = input(op); n = 1; first = first+1; count = count-1
     end
     window = count > 4 | form \== 'direct'
+    lean = _optimise & form == 'direct'
+    canlinkval = _optimise & window & (_protection = 0)
     base = 'r' || _callbase
     if window then call record('load',base || ',' || count)
-    args = ''; cell = .string; term = .string; reg = .string
-    i = .int; item = .llir..valuehandle
+    args = ''; cell = .string; term = .string; reg = .string; orig = .string
+    i = .int; j = .int; item = .llir..valuehandle
+    linked = .int[]; seenregs = .string[]; dupreg = .int
+    needflags = .int; flags = .int; isopt = .int
+    if canlinkval then do j = 1 to count
+      term = _part[first+j-1]
+      if left(term,2) == '%s' | left(term,2) == '%e' then seenregs[seenregs[0]+1] = alias(op.id(),term)
+    end
     do i = 1 to count
+      linked[i] = 0
       term = _part[first+i-1]; cell = 'r' || (_callbase+i)
       select
         when term == '-' then do
           call record('null',cell); call record('setflags',cell || ',512')
           reg = cell
         end
-        when term == '%v' then do
-          n = n+1; item = op.input(n); reg = _loc[item.id()]
-          flags = 768
+        when term == '%v' | term == '%o' then do
+          isopt = (term == '%o')
+          n = n+1; item = op.input(n); orig = _loc[item.id()]; reg = orig
+          needflags = (\lean) | isopt | (left(orig,1) == 'a' & _localcall[site] = 0)
           if window then do
-            call record(transport(item.type().id()),cell || ',' || reg)
-            reg = cell
+            dupreg = 0
+            if canlinkval then do
+              do j = 1 to seenregs[0]
+                if seenregs[j] == orig then do; dupreg = 1; leave; end
+              end
+            end
+            if canlinkval & \dupreg then do
+              seenregs[seenregs[0]+1] = orig
+              call record('link',cell || ',' || orig)
+              linked[i] = 1; reg = cell
+              if needflags then call record('setflags',reg || ',256')
+            end
+            else do
+              call record(transport(item.type().id()),cell || ',' || orig)
+              reg = cell
+              if needflags then do
+                flags = 768
+                if lean & \isopt then flags = 256
+                call record('setflags',reg || ',' || flags)
+              end
+            end
           end
-          else if _index.uses(item.id()) > 1 | _index.opcode(_index.definition(item.id())) = 3 | left(reg,1) == 'a' then flags = 256
-          call record('setflags',reg || ',' || flags)
+          else if needflags then do
+            flags = 768
+            if _index.uses(item.id()) > 1 | _index.opcode(_index.definition(item.id())) = 3 | left(orig,1) == 'a' then flags = 256
+            call record('setflags',reg || ',' || flags)
+          end
         end
         otherwise do
-          reg = alias(op.id(),term)
-          if window then do; call record('link',cell || ',' || reg); reg = cell; end
-          call record('setflags',reg || ',0')
+          isopt = (left(term,2) == '%e')
+          orig = alias(op.id(),term); reg = orig
+          if window then do
+            call record('link',cell || ',' || orig)
+            linked[i] = 1; reg = cell
+          end
+          if (\lean) | isopt then call record('setflags',reg || ',0')
         end
       end
       if \window then args = args || ',' || reg
@@ -620,12 +859,23 @@ selector: class
       otherwise call record('call' || count,dest || ',' || target || '()' || args)
     end
     if window then do i = 1 to count
-      if left(_part[first+i-1],2) == '%s' then call record('unlink','r' || (_callbase+i))
+      if linked[i] then call record('unlink','r' || (_callbase+i))
     end
     return
 
   branch: method = .void
     arg op = .llir..opview
+    sw = 0
+    if _optimise then sw = _switches.header(op.blockid())
+    if sw > 0 then do
+      selreg = _loc[_switches.selectorvalue(sw)]
+      jmnem = 'jumpi'
+      if _switches.kind(sw) == 'str' then jmnem = 'jumps'
+      call record(jmnem,selreg || ',lljt_' || sw)
+      defb = _switches.defaultblock(sw)
+      if defb <> _next then call record('br','lbl' || defb)
+      return
+    end
     graph = dereference _graph; yes = op.successor(1); no = op.successor(2)
     cmp = _fused[op.id()]; mnemonic = 'brt'; branch = _catalog.find('brt','LR')
     if yes = _next then do

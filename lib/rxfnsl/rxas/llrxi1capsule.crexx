@@ -153,6 +153,7 @@ reason_name: procedure = .string
   if code = 8 then return 'REJECT_LINK_UNWIND'
   if code = 9 then return 'REJECT_LINK_UNBALANCED'
   if code = 10 then return 'REJECT_UNSUPPORTED_FORM'
+  if code = 11 then return 'REJECT_CONST_SIZE_CAP'
   return 'REJECT_UNKNOWN'
 
 /** Append raw bytes to a capacity-managed binary builder with geometric growth. */
@@ -1499,7 +1500,7 @@ service: class
           end
         end
 
-        if imp = 5 then do
+        if imp = 7 then do
           rcnt_reg = <at..i64>((w + 3) * 8) cells
           do t = 0 to cur_acnt - 1
             areg = <packed..int>(t) cur_act_regs
@@ -1536,7 +1537,7 @@ service: class
                 else if s_root < reg_cap & (<packed..int>(s_root) ref_taken) <> 0 then do
                   <packed..int>(asid * 8 + 6) span_meta = 0
                 end
-                else if imp = 5 then do
+                else if imp = 7 then do
                   <packed..int>(asid * 8 + 6) span_meta = 0
                 end
                 else do
@@ -1885,7 +1886,7 @@ service: class
               end
             end
           end
-          if imp = 5 then do
+          if imp = 7 then do
             rcnt_reg = <at..i64>((w + 3) * 8) cells
             do u = 0 to u_cands - 1
               mslot = <packed..int>(u) cand_mslot
@@ -2087,7 +2088,7 @@ service: class
             end
           end
         end
-        if imp = 5 then do
+        if imp = 7 then do
           rcnt_reg = <at..i64>((w + 3) * 8) cells
           do u = 0 to u_cands - 1
             areg = <packed..int>(u) cand_regs
@@ -2335,6 +2336,7 @@ service: class
     constant FLAG_MAY_SIGNAL = 16
     constant FLAG_NUMSCI_STRIPPED = 32
     constant FLAG_HAS_STAGED_RET = 64
+    constant MAX_CAPSULE_CONST_BYTES = 4096
     mods = img.moduledata(); pools = img.pooldata(); graph = img.graphdata()
     mod_name = mods.namebytes(0) as .string
     inst_words = mods.wordcount(0); pool_idx = mods.poolindex(0)
@@ -3424,18 +3426,23 @@ service: class
                 c_idx = <packed..int>(sym_id) pool_map
               end
               else do
+                if rkind = 4 then do
+                  c_bytes = pools.payload(pool_idx,sym_id)
+                  c_kind = 3
+                end
+                else do
+                  c_bytes = pool_value_bytes(pools,pool_idx,sym_id)
+                  c_kind = 0
+                end
+                if <blen>(c_bytes) > MAX_CAPSULE_CONST_BYTES then do
+                  rej = 11
+                  leave
+                end
                 c_idx = cap_ccount; cap_ccount = cap_ccount + 1
                 <packed..int>(sym_id) pool_stamp = cur_stamp
                 <packed..int>(sym_id) pool_map = c_idx
                 call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
-                if rkind = 4 then do
-                  c_bytes = pools.payload(pool_idx,sym_id)
-                  <packed..int>(c_idx * 4) cap_cmeta = 3
-                end
-                else do
-                  c_bytes = pool_value_bytes(pools,pool_idx,sym_id)
-                  <packed..int>(c_idx * 4) cap_cmeta = 0
-                end
+                <packed..int>(c_idx * 4) cap_cmeta = c_kind
                 <packed..int>(c_idx * 4 + 1) cap_cmeta = 0
                 <packed..int>(c_idx * 4 + 2) cap_cmeta = cap_cdata_len
                 <packed..int>(c_idx * 4 + 3) cap_cmeta = <blen>(c_bytes)
@@ -3523,10 +3530,6 @@ service: class
                   c_idx = <packed..int>(op_val) pool_map
                 end
                 else do
-                  c_idx = cap_ccount; cap_ccount = cap_ccount + 1
-                  <packed..int>(op_val) pool_stamp = cur_stamp
-                  <packed..int>(op_val) pool_map = c_idx
-                  call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
                   c_kind = pools.kind(pool_idx,op_val)
                   c_flags = 0
                   if c_kind = 4 then do
@@ -3542,6 +3545,14 @@ service: class
                   else do
                     c_bytes = pool_value_bytes(pools,pool_idx,op_val)
                   end
+                  if <blen>(c_bytes) > MAX_CAPSULE_CONST_BYTES then do
+                    rej = 11
+                    leave
+                  end
+                  c_idx = cap_ccount; cap_ccount = cap_ccount + 1
+                  <packed..int>(op_val) pool_stamp = cur_stamp
+                  <packed..int>(op_val) pool_map = c_idx
+                  call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
                   <packed..int>(c_idx * 4) cap_cmeta = c_kind
                   <packed..int>(c_idx * 4 + 1) cap_cmeta = c_flags
                   <packed..int>(c_idx * 4 + 2) cap_cmeta = cap_cdata_len
@@ -3553,6 +3564,10 @@ service: class
               else if otype >= 10 & otype <= 12 then do
                 /* RXG8 graph operand: store canonical string bytes with kind 10..12. */
                 c_bytes = graph_operand_bytes(graph,otype,op_val)
+                if <blen>(c_bytes) > MAX_CAPSULE_CONST_BYTES then do
+                  rej = 11
+                  leave
+                end
                 c_idx = cap_ccount; cap_ccount = cap_ccount + 1
                 call buf_ensure_cap cap_cmeta, cap_ccount * 4 * 8
                 <packed..int>(c_idx * 4) cap_cmeta = otype
@@ -3566,52 +3581,57 @@ service: class
                 <at..i64>((norm_words + j + 1) * 8) norm_cells = op_val
               end
             end
+            if rej <> 0 then leave
             norm_words = norm_words + ar + 1
             norm_insns = norm_insns + 1
           end
         end
 
-        /* Fix old_to_new for any tombstoned instruction to point to next live insn. */
-        <packed..int>(raw_insns) old_to_new = norm_insns
-        do i = raw_insns - 1 to 0 by -1
-          if (<packed..int>(i) tombstone) <> 0 then do
-            <packed..int>(i) old_to_new = <packed..int>(i + 1) old_to_new
-          end
-        end
-
-        /* 6c. Single exit seam (exit_lbl = exit_idx): emit refexpire & reverse sigpops! */
-        exit_idx = norm_insns
-        if ref_emask <> 0 then do
-          do lreg = 0 to 31
-            if (ref_emask <and> (1 <shl> lreg)) <> 0 then do
-              call buf_ensure_cap norm_cells, (norm_words + 4) * 8
-              <at..u32>(norm_words * 8) norm_cells = 299
-              <at..u32>(norm_words * 8 + 4) norm_cells = 1
-              <at..i64>((norm_words + 1) * 8) norm_cells = lreg
-              norm_words = norm_words + 2
-              norm_insns = norm_insns + 1
+        if rej = 0 then do
+          /* Fix old_to_new for any tombstoned instruction to point to next live insn. */
+          <packed..int>(raw_insns) old_to_new = norm_insns
+          do i = raw_insns - 1 to 0 by -1
+            if (<packed..int>(i) tombstone) <> 0 then do
+              <packed..int>(i) old_to_new = <packed..int>(i + 1) old_to_new
             end
           end
-        end
-        if sig_pmask <> 0 then do
-          do c_sig = 31 to 2 by -1
-            if (sig_pmask <and> (1 <shl> c_sig)) <> 0 then do
-              c_idx = <packed..int>(c_sig) sig_pool_ids
-              call buf_ensure_cap norm_cells, (norm_words + 4) * 8
-              <at..u32>(norm_words * 8) norm_cells = 312
-              <at..u32>(norm_words * 8 + 4) norm_cells = 1
-              <at..i64>((norm_words + 1) * 8) norm_cells = c_idx
-              norm_words = norm_words + 2
-              norm_insns = norm_insns + 1
+
+          /* 6c. Single exit seam (exit_lbl = exit_idx): emit refexpire & reverse sigpops! */
+          exit_idx = norm_insns
+          if ref_emask <> 0 then do
+            do lreg = 0 to 31
+              if (ref_emask <and> (1 <shl> lreg)) <> 0 then do
+                call buf_ensure_cap norm_cells, (norm_words + 4) * 8
+                <at..u32>(norm_words * 8) norm_cells = 299
+                <at..u32>(norm_words * 8 + 4) norm_cells = 1
+                <at..i64>((norm_words + 1) * 8) norm_cells = lreg
+                norm_words = norm_words + 2
+                norm_insns = norm_insns + 1
+              end
             end
           end
-        end
+          if sig_pmask <> 0 then do
+            do c_sig = 31 to 2 by -1
+              if (sig_pmask <and> (1 <shl> c_sig)) <> 0 then do
+                c_idx = <packed..int>(c_sig) sig_pool_ids
+                call buf_ensure_cap norm_cells, (norm_words + 4) * 8
+                <at..u32>(norm_words * 8) norm_cells = 312
+                <at..u32>(norm_words * 8 + 4) norm_cells = 1
+                <at..i64>((norm_words + 1) * 8) norm_cells = c_idx
+                norm_words = norm_words + 2
+                norm_insns = norm_insns + 1
+              end
+            end
+          end
 
-        /* Enforce size cap on final normalized instruction count! */
-        if norm_insns = 0 then rej = 1
-        else if norm_insns > max_insns then rej = 2
+          /* Enforce size cap on final normalized instruction count! */
+          if norm_insns = 0 then rej = 1
+          else if norm_insns > max_insns then rej = 2
+        end
+        else norm_insns = 0
 
         /* 6d. Patch branch targets in O(I) and serialize compact binary RXI1 capsule! */
+        if rej = 0 & (cap_ccount > 65535 | norm_words > 65535) then rej = 11
         if rej = 0 then do
           w = 0
           do while w < norm_words

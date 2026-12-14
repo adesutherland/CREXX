@@ -510,6 +510,14 @@ unit: class
     short = substr(identity,length(ns)+2)
     if ns == _module & _ns == '' then return '.' || short
     return '.' || ns || '..' || short
+  wiretype_of: method = .string
+    arg t = .string
+    prefix = ''; suffix = ''
+    if left(t,10) == 'reference ' then do; prefix = 'reference '; t = substr(t,11); end
+    if right(t,2) == '[]' then do; suffix = '[*]'; t = left(t,length(t)-2); end
+    else if right(t,3) == '[*]' then do; suffix = '[*]'; t = left(t,length(t)-3); end
+    if _index.get('type:' || t) > 0 then t = '.' || changestr('.',classid(t),'..')
+    return prefix || t || suffix
   isinterface: method = .int
     arg name = .string
     id = _index.get('type:' || name)
@@ -855,7 +863,7 @@ unit: class
       end
       call registerfield(owner,name,type,slot,first)
       if _error \== '' then return
-      call line('.meta ' || quoted(classid(owner) || '.' || name) || '="b" ' || quoted(changestr('[]',type,'[*]')) || ' .attr ' || slot)
+      call line('.meta ' || quoted(classid(owner) || '.' || name) || '="b" ' || quoted(wiretype_of(type)) || ' .attr ' || slot)
     end
     return
 
@@ -871,7 +879,7 @@ unit: class
     _procs = _procs+1; p = _procs
     _name[p] = name; _role[p] = role; _owner[p] = owner; _result[p] = type
     if external then _wireresult[p] = declared
-    else _wireresult[p] = changestr('[]',type,'[*]')
+    else _wireresult[p] = wiretype_of(type)
     _abstract[p] = abstract; _external[p] = external
     _base[p] = _param[0]; _argc[p] = 0; _vararg[p] = 0; _args[p] = ''
     _body[p] = 0; _stop[p] = 0; _export[p] = ''; public = .string
@@ -1078,7 +1086,7 @@ unit: class
         call fail(start,'ARG: variadic tail must be last and cannot be optional'); return
       end
       call addformal(p,name,type,ref,optional,first,last)
-      part = name || '=' || changestr('[]',type,'[*]')
+      part = name || '=' || wiretype_of(type)
       if optional then part = '?' || part
       if ref then part = 'expose ' || part
       if parts[0] > 0 then part = ',' || part
@@ -1296,7 +1304,9 @@ unit: class
         else do
           if q <= 0 then do; call fail(at,'TYPE: missing implementation ' || _name[p]); return; end
           bad = _role[p] \== _role[q] | \sameformals(p,q)
-          if _role[p] \== 'factory' & _result[p] \== _result[q] then bad = 1
+          if _role[p] \== 'factory' & _result[p] \== _result[q] then do
+            if _index.get('impl:' || actualtype(_result[q]) || ':' || actualtype(_result[p])) <= 0 then bad = 1
+          end
           if bad then do; call fail(at,'TYPE: incompatible implementation ' || _name[p]); return; end
         end
         p = _links[p]
@@ -1343,7 +1353,7 @@ unit: class
       if _gtype[i] == '' then _gtype[i] = '.string'
       reg = 'g' || (i-1)
       if _index.get('public:' || short) > 0 | name \== _module || '.' || short then call line(reg || ' .expose=' || name)
-      if _globalwire[i] == '' then _globalwire[i] = changestr('[]',_gtype[i],'[*]')
+      if _globalwire[i] == '' then _globalwire[i] = wiretype_of(_gtype[i])
       row = '.meta ' || quoted(name) || '="b" ' || quoted(_globalwire[i]) || ' ' || reg
       if i > 1 then row = '0a'x || row
       records[i] = row

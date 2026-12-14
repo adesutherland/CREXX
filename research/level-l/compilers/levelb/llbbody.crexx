@@ -333,7 +333,7 @@ builder: class
     if id = 0 then return fail('CALL: unknown routine' owner || name)
     if u.role(id) == 'initialiser' then return fail('CALL: initialiser cannot be called')
     if parens then if \expect('(') then return 0
-    values = .int[]; slots = .int[]; shift = 0
+    values = .int[]; slots = .int[]; opts = .int[]; shift = 0
     if receiver <> 0 then do
       s = .int
       shift = 1
@@ -341,7 +341,7 @@ builder: class
         s = temp(owner); call ir.store(s,receiver)
       end
       else s = addressslot(receiver)
-      slots[1] = s; values[1] = 0
+      slots[1] = s; values[1] = 0; opts[1] = 0
     end
     i = 0; n = u.argc(id); variadic = u.vararg(id)
     more = 1
@@ -350,7 +350,8 @@ builder: class
       i = i+1; j = i+shift; formal = i
       if i > n & \variadic then return fail('CALL: too many arguments for' name)
       if i > n then formal = n+1
-      slots[j] = 0; values[j] = 0
+      slots[j] = 0; values[j] = 0; opts[j] = 0
+      if i <= n then opts[j] = u.optional(id,i)
       if token() == ',' | (parens & token() == ')') | (\parens & boundary()) then do
         /* metadata_conformance.md requires a non-optional typed ellipsis.
          * E/O probes count that dense tail, unlike Classic ARG holes. */
@@ -381,7 +382,7 @@ builder: class
       /* A missing named position still occupies an ABI cell. Imported and
        * dynamic targets have no local procedure descriptor in the adapter.
        * The variadic tail starts after the complete named prefix. */
-      slots[k+shift] = 0; values[k+shift] = 0
+      slots[k+shift] = 0; values[k+shift] = 0; opts[k+shift] = 1
     end
     if parens then if \expect(')') then return 0
     if _error \== '' then return 0
@@ -391,16 +392,16 @@ builder: class
       when u.abstract(id) & receiver <> 0 then do
         descriptor = 'rxsig1|' || name || '|' || u.wireresult(id) || '|' || u.arguments(id)
         target = ir.emit('resolvemethod','.int','%out,%s' || slots[1] || ',"' || descriptor || '"')
-        v = ir.indirect(target,t,values,slots)
+        v = ir.indirect(target,t,values,slots,opts)
       end
       when u.abstract(id) then do
         selector = u.classid(owner)
         if name \== '*' then selector = selector || '..' || name
         descriptor = 'rxsig1|' || selector || '|' || u.wireresult(id) || '|' || u.arguments(id)
-        v = ir.factory(descriptor,t,values,slots)
+        v = ir.factory(descriptor,t,values,slots,opts)
       end
-      when variadic then v = ir.variadic(u.symbol(id),t,values,slots)
-      otherwise v = ir.invoke(u.symbol(id),t,values,slots)
+      when variadic then v = ir.variadic(u.symbol(id),t,values,slots,opts)
+      otherwise v = ir.invoke(u.symbol(id),t,values,slots,opts)
     end
     call retire(before)
     return v
@@ -1136,20 +1137,46 @@ builder: class
     end
     return
 
+  whentopxor: method = .int
+    u = dereference _unit
+    k = _pos; pdepth = 0; limit = min(_stop,u.endclause(_pos))
+    tk = .string
+    do while k < limit
+      if \account() then return 1
+      tk = u.text(k)
+      if pdepth = 0 then do
+        if tk == ',' | tk == 'then' | tk == ';' then return 0
+        if tk == '&&' then return 1
+      end
+      if tk == '(' | tk == '[' | tk == 'do' then pdepth = pdepth+1
+      else if (tk == ')' | tk == ']' | tk == 'end') & pdepth > 0 then pdepth = pdepth-1
+      k = k+1
+    end
+    return 0
+
   selection: method = .void
     ir = dereference _draft
-    target = 0; test = .int
+    target = 0; test = .int; splitor = .int; nextitem = .int
     if \boundary() then target = readvalue(expression())
     call separators()
     done = ir.label(); found = 0
     do while take('when') & _error == ''
       found = 1; yes = ir.label(); no = ir.label()
+      splitor = 0
+      if target = 0 & ir.optimising() then splitor = \whentopxor()
       do forever
-        test = readvalue(expression())
+        if splitor then test = readvalue(expression(2))
+        else test = readvalue(expression())
         if target > 0 then test = comparison('=',target,test)
         test = convert(test,'.boolean')
         if _error \== '' then return
-        if \take(',') then leave
+        nextitem = 0
+        if take(',') then do
+          nextitem = 1
+          if target = 0 & ir.optimising() then splitor = \whentopxor()
+        end
+        else if splitor & take('|') then nextitem = 1
+        if \nextitem then leave
         alt = ir.label(); call ir.branch(test,yes,alt); call ir.mark(alt)
       end
       call separators()

@@ -1,0 +1,679 @@
+/* cREXX License (MIT). Implicit-namespace class and interface wire-type qualification check. */
+options levelb
+import rxfnsb
+import rxfs
+
+normalize_slashes: procedure = .string
+  arg path = .string
+  res = .string
+  res = changestr('\', path, '/')
+  do while length(res) > 1 & right(res, 1) == '/'
+    if length(res) = 3 & substr(res, 2, 1) == ':' then leave
+    res = left(res, length(res) - 1)
+  end
+  return res
+
+parent_dir: procedure = .string
+  arg path = .string
+  norm = .string
+  slash = .int
+  norm = normalize_slashes(path)
+  slash = lastpos('/', norm)
+  if slash <= 0 then return ''
+  if slash = 1 then return '/'
+  if slash = 3 & substr(norm, 2, 1) == ':' then return left(norm, 3)
+  return left(norm, slash - 1)
+
+basename_of: procedure = .string
+  arg path = .string
+  norm = .string
+  slash = .int
+  norm = normalize_slashes(path)
+  slash = lastpos('/', norm)
+  if slash <= 0 then return norm
+  return substr(norm, slash + 1)
+
+ensure_dir: procedure = .int
+  arg path = .string
+  norm = .string
+  par = .string
+  rc_mk = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return 0
+  if length(norm) = 3 & substr(norm, 2, 2) == ':/' then return 0
+  if rxfs..isdir(norm) then return 0
+  par = parent_dir(norm)
+  if par \== '' & par \== norm then do
+    if ensure_dir(par) <> 0 then return -1
+  end
+  rc_mk = rxfs..mkdir(norm)
+  if rc_mk = 0 | rxfs..isdir(norm) then return 0
+  return -1
+
+remove_tree: procedure = .int
+  arg path = .string
+  norm = .string
+  entries = .string[]
+  count = .int
+  i = .int
+  child = .string
+  kind = .int
+  ignored = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return -1
+  kind = rxfs..pathkind(norm)
+  if kind = 0 then return 0
+  if kind <> 2 then return rxfs..delete(norm)
+  count = rxfs..listdir(norm, entries)
+  if count < 0 then return -1
+  do i = 1 to entries[0]
+    child = norm || '/' || entries[i]
+    if rxfs..pathkind(child) = 2 then ignored = remove_tree(child)
+    else ignored = rxfs..delete(child)
+  end
+  return rxfs..rmdir(norm)
+
+create_scratch_dir: procedure = .string
+  arg expose err = .string
+  base = .string
+  env_key = .string
+  pid_lines = .string[]
+  pid_err = .string[]
+  pid_text = .string
+  stamp = .int
+  attempt = .int
+  candidate = .string
+
+  base = ''
+  env_key = 'TMPDIR'; assembler getenv base,env_key
+  if base == '' then do; env_key = 'TEMP'; assembler getenv base,env_key; end
+  if base == '' then do; env_key = 'TMP'; assembler getenv base,env_key; end
+  if base == '' then do
+    if rxfs..isdir('/tmp') then base = '/tmp'
+    else base = rxfs..cwd()
+  end
+  base = normalize_slashes(rxfs..abspath(base))
+
+  pid_text = '0'
+  address crexx 'pid' output pid_lines error pid_err
+  if rc = 0 & pid_lines[0] >= 1 then pid_text = strip(pid_lines[1])
+
+  stamp = 0
+  assembler mtime stamp
+  if stamp < 0 then stamp = -stamp
+
+  do attempt = 0 to 63
+    candidate = base || '/llb-implicit-ns-' || pid_text || '-' || (stamp + attempt)
+    if rxfs..mkdir(candidate) = 0 then return candidate
+  end
+  err = 'cannot create temporary scratch directory under ' || base
+  return ''
+
+write_text_file: procedure = .void
+  arg path = .string, text = .string, expose err = .string
+  raw = .binary
+  wrote = .int
+  raw = text as .binary
+  do
+    wrote = writebinary(path, raw)
+  on signal
+    err = 'cannot write ' || path
+    return
+  end
+  if wrote < 0 then err = 'cannot write ' || path
+  return
+
+read_text_file: procedure = .string
+  arg path = .string, expose err = .string
+  raw = .binary
+  n = .int
+  if rxfs..isfile(path) = 0 then do
+    err = 'missing file ' || path
+    return ''
+  end
+  do
+    raw = readbinary(path)
+  on signal
+    err = 'cannot read ' || path
+    return ''
+  end
+  n = 0
+  assembler blen n,raw
+  if n <= 0 then do
+    err = 'empty file ' || path
+    return ''
+  end
+  return raw as .string
+
+verify_rxbin_file: procedure = .void
+  arg path = .string, expose err = .string
+  raw = .binary
+  hdr = .binary
+  n = .int
+  zero = .int
+  eight = .int
+  if rxfs..isfile(path) = 0 then do
+    err = 'missing RXBIN file ' || path
+    return
+  end
+  do
+    raw = readbinary(path)
+  on signal
+    err = 'cannot read RXBIN file ' || path
+    return
+  end
+  n = 0
+  assembler blen n,raw
+  if n < 8 then do
+    err = 'truncated RXBIN file ' || path
+    return
+  end
+  zero = 0
+  eight = 8
+  assembler bslice hdr,raw,zero,eight
+  if (hdr as .string) \== 'cReXx008' then err = 'expected RXBIN 008 header in ' || path
+  return
+
+format_argv: procedure = .string
+  arg argv = .string[]
+  res = .string
+  i = .int
+  res = '['
+  do i = 1 to argv[0]
+    if i > 1 then res = res || ', '
+    res = res || "'" || argv[i] || "'"
+  end
+  return res || ']'
+
+exec_argv: procedure = .string
+  arg cwd_dir = .string, argv = .string[], expose err = .string
+  a1 = .string; a2 = .string; a3 = .string; a4 = .string
+  a5 = .string; a6 = .string; a7 = .string; a8 = .string
+  a9 = .string; a10 = .string; a11 = .string; a12 = .string
+  out_str = .string
+  err_str = .string
+  push_out = .string
+  push_err = .string
+  cmd_rc = .int
+  pop_rc = .int
+  n = .int
+
+  n = argv[0]
+  if n < 1 | n > 12 then do
+    err = 'unsupported argv count ' || n || ' for ' || format_argv(argv)
+    return ''
+  end
+  if n >= 1 then a1 = argv[1]
+  if n >= 2 then a2 = argv[2]
+  if n >= 3 then a3 = argv[3]
+  if n >= 4 then a4 = argv[4]
+  if n >= 5 then a5 = argv[5]
+  if n >= 6 then a6 = argv[6]
+  if n >= 7 then a7 = argv[7]
+  if n >= 8 then a8 = argv[8]
+  if n >= 9 then a9 = argv[9]
+  if n >= 10 then a10 = argv[10]
+  if n >= 11 then a11 = argv[11]
+  if n >= 12 then a12 = argv[12]
+
+  out_str = ''
+  err_str = ''
+  push_out = ''
+  push_err = ''
+  rc = 0
+  address crexx 'pushd :cwd_dir' output push_out error push_err
+  if rc <> 0 then do
+    err = 'cannot enter scratch directory ' || cwd_dir
+    return ''
+  end
+  select
+    when n = 1 then address crexx 'run :a1' output out_str error err_str
+    when n = 2 then address crexx 'run :a1 :a2' output out_str error err_str
+    when n = 3 then address crexx 'run :a1 :a2 :a3' output out_str error err_str
+    when n = 4 then address crexx 'run :a1 :a2 :a3 :a4' output out_str error err_str
+    when n = 5 then address crexx 'run :a1 :a2 :a3 :a4 :a5' output out_str error err_str
+    when n = 6 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6' output out_str error err_str
+    when n = 7 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7' output out_str error err_str
+    when n = 8 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8' output out_str error err_str
+    when n = 9 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9' output out_str error err_str
+    when n = 10 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10' output out_str error err_str
+    when n = 11 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10 :a11' output out_str error err_str
+    otherwise address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10 :a11 :a12' output out_str error err_str
+  end
+  cmd_rc = rc
+  push_out = ''
+  push_err = ''
+  address crexx 'popd' output push_out error push_err
+  pop_rc = rc
+  if pop_rc <> 0 then do
+    err = 'cannot restore working directory from ' || cwd_dir
+    return ''
+  end
+  if cmd_rc <> 0 | length(err_str) > 0 then do
+    err = 'command exited ' || cmd_rc || ': ' || format_argv(argv) || '0a'x || out_str || err_str
+    return ''
+  end
+  return changestr('0d0a'x, out_str, '0a'x)
+
+run_tool: procedure = .string
+  arg cwd_dir = .string, tool_path = .string, tool_args = .string[], default_vm = .string, expose err = .string
+  argv = .string[]
+  i = .int
+  vm_dir = .string
+
+  if lower(right(tool_path, 6)) == '.rxbin' then do
+    call arrayappend argv, default_vm
+    vm_dir = parent_dir(default_vm)
+    if vm_dir \== '' then do
+      call arrayappend argv, '--provider-path'
+      call arrayappend argv, vm_dir
+    end
+    call arrayappend argv, tool_path
+    call arrayappend argv, '-a'
+  end
+  else do
+    call arrayappend argv, tool_path
+  end
+  do i = 1 to tool_args[0]
+    call arrayappend argv, tool_args[i]
+  end
+  return exec_argv(cwd_dir, argv, err)
+
+run_vm_image: procedure = .string
+  arg cwd_dir = .string, vm_path = .string, image_path = .string, expose err = .string
+  argv = .string[]
+  call arrayappend argv, vm_path
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, image_path
+  return exec_argv(cwd_dir, argv, err)
+
+build_fixture_source: procedure = .string
+  nl = .string
+  src = .string
+  nl = '0a'x
+  src = 'options levelb' || nl
+  src = src || nl
+  src = src || 'symbol_index: interface' || nl
+  src = src || '  *: factory' || nl
+  src = src || '  with_cap: factory' || nl
+  src = src || '    arg cap = .int' || nl
+  src = src || '  clone: method = .symbol_index' || nl
+  src = src || '  put: method = .void' || nl
+  src = src || '    arg key = .string, val = .int' || nl
+  src = src || '  get: method = .int' || nl
+  src = src || '    arg key = .string' || nl
+  src = src || nl
+  src = src || 'names: class implements .symbol_index' || nl
+  src = src || '  _cap = .int' || nl
+  src = src || '  _count = .int' || nl
+  src = src || '  _keys = .string[]' || nl
+  src = src || '  _vals = .int[]' || nl
+  src = src || '  *: match' || nl
+  src = src || '    return 10' || nl
+  src = src || '  *: factory' || nl
+  src = src || '    _cap = 16' || nl
+  src = src || '    _count = 0' || nl
+  src = src || '    return' || nl
+  src = src || '  with_cap: match' || nl
+  src = src || '    arg cap = .int' || nl
+  src = src || '    if cap >= 32 then return 20' || nl
+  src = src || '    return 5' || nl
+  src = src || '  with_cap: factory' || nl
+  src = src || '    arg cap = .int' || nl
+  src = src || '    _cap = cap' || nl
+  src = src || '    _count = 0' || nl
+  src = src || '    return' || nl
+  src = src || '  clone: method = .names' || nl
+  src = src || '    copy = .names.with_cap(_cap)' || nl
+  src = src || '    i = .int' || nl
+  src = src || '    do i = 1 to _count' || nl
+  src = src || '      call copy.put(_keys[i], _vals[i])' || nl
+  src = src || '    end' || nl
+  src = src || '    return copy' || nl
+  src = src || '  put: method = .void' || nl
+  src = src || '    arg key = .string, val = .int' || nl
+  src = src || '    i = .int' || nl
+  src = src || '    do i = 1 to _count' || nl
+  src = src || '      if _keys[i] == key then do' || nl
+  src = src || '        _vals[i] = val' || nl
+  src = src || '        return' || nl
+  src = src || '      end' || nl
+  src = src || '    end' || nl
+  src = src || '    _count = _count + 1' || nl
+  src = src || '    _keys[_count] = key' || nl
+  src = src || '    _vals[_count] = val' || nl
+  src = src || '    return' || nl
+  src = src || '  get: method = .int' || nl
+  src = src || '    arg key = .string' || nl
+  src = src || '    i = .int' || nl
+  src = src || '    do i = 1 to _count' || nl
+  src = src || '      if _keys[i] == key then return _vals[i]' || nl
+  src = src || '    end' || nl
+  src = src || '    return -1' || nl
+  src = src || '  capacity: method = .int' || nl
+  src = src || '    return _cap' || nl
+  src = src || nl
+  src = src || 'small_names: class implements .symbol_index' || nl
+  src = src || '  _cap = .int' || nl
+  src = src || '  _count = .int' || nl
+  src = src || '  _keys = .string[]' || nl
+  src = src || '  _vals = .int[]' || nl
+  src = src || '  _fallback = .symbol_index' || nl
+  src = src || '  *: match' || nl
+  src = src || '    return 5' || nl
+  src = src || '  *: factory' || nl
+  src = src || '    _cap = 4' || nl
+  src = src || '    _count = 0' || nl
+  src = src || '    _fallback = .symbol_index' || nl
+  src = src || '    return' || nl
+  src = src || '  with_cap: match' || nl
+  src = src || '    arg cap = .int' || nl
+  src = src || '    if cap > 0 & cap < 32 then return 30' || nl
+  src = src || '    return 0' || nl
+  src = src || '  with_cap: factory' || nl
+  src = src || '    arg cap = .int' || nl
+  src = src || '    _cap = cap' || nl
+  src = src || '    _count = 0' || nl
+  src = src || '    _fallback = .symbol_index' || nl
+  src = src || '    return' || nl
+  src = src || '  clone: method = .symbol_index' || nl
+  src = src || '    copy = .small_names.with_cap(_cap)' || nl
+  src = src || '    i = .int' || nl
+  src = src || '    do i = 1 to _count' || nl
+  src = src || '      call copy.put(_keys[i], _vals[i])' || nl
+  src = src || '    end' || nl
+  src = src || '    return copy' || nl
+  src = src || '  put: method = .void' || nl
+  src = src || '    arg key = .string, val = .int' || nl
+  src = src || '    i = .int' || nl
+  src = src || '    do i = 1 to _count' || nl
+  src = src || '      if _keys[i] == key then do' || nl
+  src = src || '        _vals[i] = val' || nl
+  src = src || '        return' || nl
+  src = src || '      end' || nl
+  src = src || '    end' || nl
+  src = src || '    _count = _count + 1' || nl
+  src = src || '    _keys[_count] = key' || nl
+  src = src || '    _vals[_count] = val' || nl
+  src = src || '    return' || nl
+  src = src || '  get: method = .int' || nl
+  src = src || '    arg key = .string' || nl
+  src = src || '    i = .int' || nl
+  src = src || '    do i = 1 to _count' || nl
+  src = src || '      if _keys[i] == key then return _vals[i]' || nl
+  src = src || '    end' || nl
+  src = src || '    return -1' || nl
+  src = src || nl
+  src = src || 'lookup_sum: procedure = .int expose shared_names' || nl
+  src = src || '  arg idx = .symbol_index, k1 = .string, k2 = .string' || nl
+  src = src || '  return idx.get(k1) + idx.get(k2) + shared_names.capacity()' || nl
+  src = src || nl
+  src = src || 'main: procedure = .int expose shared_names' || nl
+  src = src || '  shared_names = .names.with_cap(128)' || nl
+  src = src || '  a = .symbol_index()' || nl
+  src = src || "  call a.put('alpha', 10)" || nl
+  src = src || "  call a.put('beta', 20)" || nl
+  src = src || '  a_copy = a.clone()' || nl
+  src = src || "  call a.put('alpha', 99)" || nl
+  src = src || "  say a.get('alpha') a_copy.get('alpha') a_copy.get('beta')" || nl
+  src = src || '  b = .symbol_index.with_cap(64)' || nl
+  src = src || "  call b.put('x', 64)" || nl
+  src = src || '  s = .symbol_index.with_cap(8)' || nl
+  src = src || "  call s.put('x', 8)" || nl
+  src = src || '  s_copy = s.clone()' || nl
+  src = src || "  say (b is .names) (s is .small_names) b.get('x') s_copy.get('x')" || nl
+  src = src || '  direct = .names()' || nl
+  src = src || "  call direct.put('k', 5)" || nl
+  src = src || '  direct_copy = direct.clone()' || nl
+  src = src || "  say direct_copy.get('k') direct_copy.capacity()" || nl
+  src = src || "  say lookup_sum(a_copy, 'alpha', 'beta')" || nl
+  src = src || '  return 0' || nl
+  return src
+
+require_substring: procedure = .void
+  arg haystack = .string, needle = .string, label = .string, expose err = .string
+  if err \== '' then return
+  if pos(needle, haystack) = 0 then do
+    err = 'emitted RXAS missing ' || label || ': ' || needle
+  end
+  return
+
+forbid_substring: procedure = .void
+  arg haystack = .string, needle = .string, label = .string, expose err = .string
+  if err \== '' then return
+  if pos(needle, haystack) > 0 then do
+    err = 'emitted RXAS retained unqualified ' || label || ': ' || needle
+  end
+  return
+
+verify_rxas_shapes: procedure = .void
+  arg rxas_raw_text = .string, stem = .string, expose err = .string
+  rxas_text = .string
+  q_iface = .string
+  q_names = .string
+  q_small = .string
+
+  rxas_text = changestr('\xC2\xA7', rxas_raw_text, '§')
+  q_iface = '.' || stem || '..symbol_index'
+  q_names = '.' || stem || '..names'
+  q_small = '.' || stem || '..small_names'
+
+  call require_substring rxas_text, '.meta "' || stem || '.symbol_index"="factory" "*" "' || q_iface || '" "" .member', 'default factory .member', err
+  call require_substring rxas_text, '.meta "' || stem || '.symbol_index"="factory" "with_cap" "' || q_iface || '" "cap=.int" .member', 'named factory .member', err
+  call require_substring rxas_text, '.meta "' || stem || '.symbol_index"="method" "clone" "' || q_iface || '" "" .member', 'interface clone .member', err
+  call require_substring rxas_text, '.meta "' || stem || '.names.§factory"="b" "' || q_names || '"', 'concrete default factory .meta', err
+  call require_substring rxas_text, '.meta "' || stem || '.names.§factory.with_cap"="b" "' || q_names || '"', 'concrete named factory .meta', err
+  call require_substring rxas_text, '.meta "' || stem || '.names.clone"="b" "' || q_names || '"', 'covariant clone .meta', err
+  call require_substring rxas_text, '.meta "' || stem || '.small_names._fallback"="b" "' || q_iface || '" .attr', 'local interface .attr', err
+  call require_substring rxas_text, '.meta "' || stem || '.small_names.§factory"="b" "' || q_small || '"', 'second provider factory .meta', err
+  call require_substring rxas_text, '.meta "' || stem || '.small_names.clone"="b" "' || q_iface || '"', 'exact interface clone .meta', err
+  call require_substring rxas_text, '"idx=' || q_iface || ',k1=.string,k2=.string"', 'procedure formal wire type', err
+  call require_substring rxas_text, '.meta "' || stem || '.shared_names"="b" "' || q_names || '"', 'module global wire type', err
+  call require_substring rxas_text, '"rxsig1|' || stem || '.symbol_index|' || q_iface || '|"', 'default factory selector descriptor', err
+  call require_substring rxas_text, '"rxsig1|' || stem || '.symbol_index..with_cap|' || q_iface || '|cap=.int"', 'named factory selector descriptor', err
+  call require_substring rxas_text, '"rxsig1|clone|' || q_iface || '|"', 'interface method selector descriptor', err
+
+  call forbid_substring rxas_text, '".symbol_index"', 'interface wire type', err
+  call forbid_substring rxas_text, '".names"', 'class wire type', err
+  call forbid_substring rxas_text, '".small_names"', 'second class wire type', err
+  return
+
+run_check: procedure = .void
+  arg work = .string, compiler = .string, rrxas = .string, llrxlink = .string, rxlink = .string, vms = .string[], expose err = .string
+  stem = .string
+  src_file = .string
+  rxas_file = .string
+  rxbin_file = .string
+  ll_linked = .string
+  c_linked = .string
+  args = .string[]
+  ignored_out = .string
+  rxas_text = .string
+  expected = .string
+  actual = .string
+  nl = .string
+  i = .int
+
+  stem = 'bm2_oop'
+  src_file = work || '/' || stem || '.crexx'
+  rxas_file = work || '/' || stem || '.rxas'
+  rxbin_file = work || '/' || stem || '.rxbin'
+  ll_linked = work || '/' || stem || '-llrxlink.rxbin'
+  c_linked = work || '/' || stem || '-rxlink.rxbin'
+
+  call write_text_file src_file, build_fixture_source(), err
+  if err \== '' then return
+
+  call arraydrop args
+  call arrayappend args, '-o'
+  call arrayappend args, rxas_file
+  call arrayappend args, src_file
+  ignored_out = run_tool(work, compiler, args, vms[1], err)
+  if err \== '' then return
+
+  rxas_text = read_text_file(rxas_file, err)
+  if err \== '' then return
+  call verify_rxas_shapes rxas_text, stem, err
+  if err \== '' then return
+
+  call arraydrop args
+  call arrayappend args, '--work'
+  call arrayappend args, '8000000'
+  call arrayappend args, '-o'
+  call arrayappend args, rxbin_file
+  call arrayappend args, rxas_file
+  ignored_out = run_tool(work, rrxas, args, vms[1], err)
+  if err \== '' then return
+  call verify_rxbin_file rxbin_file, err
+  if err \== '' then return
+
+  call arraydrop args
+  call arrayappend args, '-o'
+  call arrayappend args, ll_linked
+  call arrayappend args, rxbin_file
+  ignored_out = run_tool(work, llrxlink, args, vms[1], err)
+  if err \== '' then return
+  call verify_rxbin_file ll_linked, err
+  if err \== '' then return
+
+  call arraydrop args
+  call arrayappend args, '-o'
+  call arrayappend args, c_linked
+  call arrayappend args, rxbin_file
+  ignored_out = run_tool(work, rxlink, args, vms[1], err)
+  if err \== '' then return
+  call verify_rxbin_file c_linked, err
+  if err \== '' then return
+
+  nl = '0a'x
+  expected = '99 10 20' || nl || '1 1 64 8' || nl || '5 16' || nl || '158' || nl
+
+  do i = 1 to vms[0]
+    actual = run_vm_image(work, vms[i], ll_linked, err)
+    if err \== '' then return
+    if actual \== expected then do
+      err = basename_of(vms[i]) || ' llrxlink stdout mismatch: got [' || actual || '], expected [' || expected || ']'
+      return
+    end
+    actual = run_vm_image(work, vms[i], c_linked, err)
+    if err \== '' then return
+    if actual \== expected then do
+      err = basename_of(vms[i]) || ' rxlink stdout mismatch: got [' || actual || '], expected [' || expected || ']'
+      return
+    end
+  end
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  compiler_arg = .string
+  rrxas_arg = .string
+  llrxlink_arg = .string
+  rxlink_arg = .string
+  work_arg = .string
+  vm_args = .string[]
+  vms = .string[]
+  compiler = .string
+  rrxas = .string
+  llrxlink = .string
+  rxlink = .string
+  work = .string
+  i = .int
+  eq_pos = .int
+  flag = .string
+  val = .string
+  err = .string
+  rm_rc = .int
+
+  compiler_arg = ''
+  rrxas_arg = ''
+  llrxlink_arg = ''
+  rxlink_arg = ''
+  work_arg = ''
+
+  i = 1
+  do while i <= argv[0]
+    flag = argv[i]
+    val = ''
+    eq_pos = pos('=', flag)
+    if left(flag, 2) == '--' & eq_pos > 3 then do
+      val = substr(flag, eq_pos + 1)
+      flag = left(flag, eq_pos - 1)
+    end
+    else do
+      i = i + 1
+      if i > argv[0] then do
+        say 'LLB|implicit-ns-factory|FAIL|missing value after ' || flag
+        return 1
+      end
+      val = argv[i]
+    end
+    select
+      when flag == '--compiler' then compiler_arg = val
+      when flag == '--rrxas' then rrxas_arg = val
+      when flag == '--llrxlink' then llrxlink_arg = val
+      when flag == '--link' then if llrxlink_arg == '' then llrxlink_arg = val
+      when flag == '--rxlink' then rxlink_arg = val
+      when flag == '--vm' then call arrayappend vm_args, val
+      when flag == '--work' then work_arg = val
+      otherwise do
+        say 'LLB|implicit-ns-factory|FAIL|unknown option ' || flag
+        return 1
+      end
+    end
+    i = i + 1
+  end
+
+  if compiler_arg == '' | rrxas_arg == '' | llrxlink_arg == '' | rxlink_arg == '' | vm_args[0] = 0 then do
+    say 'LLB|implicit-ns-factory|FAIL|required: --compiler --rrxas --llrxlink --rxlink --vm'
+    return 1
+  end
+
+  compiler = normalize_slashes(rxfs..abspath(compiler_arg))
+  rrxas = normalize_slashes(rxfs..abspath(rrxas_arg))
+  llrxlink = normalize_slashes(rxfs..abspath(llrxlink_arg))
+  rxlink = normalize_slashes(rxfs..abspath(rxlink_arg))
+  if \rxfs..isfile(compiler) then do; say 'LLB|implicit-ns-factory|FAIL|missing --compiler ' || compiler; return 1; end
+  if \rxfs..isfile(rrxas) then do; say 'LLB|implicit-ns-factory|FAIL|missing --rrxas ' || rrxas; return 1; end
+  if \rxfs..isfile(llrxlink) then do; say 'LLB|implicit-ns-factory|FAIL|missing --llrxlink ' || llrxlink; return 1; end
+  if \rxfs..isfile(rxlink) then do; say 'LLB|implicit-ns-factory|FAIL|missing --rxlink ' || rxlink; return 1; end
+
+  do i = 1 to vm_args[0]
+    val = normalize_slashes(rxfs..abspath(vm_args[i]))
+    if \rxfs..isfile(val) then do
+      say 'LLB|implicit-ns-factory|FAIL|missing --vm ' || val
+      return 1
+    end
+    call arrayappend vms, val
+  end
+
+  err = ''
+  if work_arg \== '' then do
+    work = normalize_slashes(rxfs..abspath(work_arg))
+    if rxfs..isdir(work) then rm_rc = remove_tree(work)
+    if ensure_dir(work) <> 0 then do
+      say 'LLB|implicit-ns-factory|FAIL|cannot create --work directory ' || work
+      return 1
+    end
+  end
+  else do
+    work = create_scratch_dir(err)
+    if err \== '' then do
+      say 'LLB|implicit-ns-factory|FAIL|' || err
+      return 1
+    end
+  end
+
+  call run_check work, compiler, rrxas, llrxlink, rxlink, vms, err
+  rm_rc = remove_tree(work)
+  if err \== '' then do
+    say 'LLB|implicit-ns-factory|FAIL|' || err
+    return 1
+  end
+  if rm_rc <> 0 | rxfs..pathkind(work) <> 0 then do
+    say 'LLB|implicit-ns-factory|FAIL|failed to clean scratch directory ' || work
+    return 1
+  end
+
+  say 'LLB|implicit-ns-factory|PASS'
+  return 0

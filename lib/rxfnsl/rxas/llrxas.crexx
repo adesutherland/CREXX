@@ -9,6 +9,112 @@ fail: procedure = .void
   assembler signal "ERROR",message
   return
 
+/** Byte-exact RXAS double-quoted string literal formatter. */
+quote_rxas: procedure = .string
+  arg expose bytes = .binary
+  out = .binary; n = .int; outlen = .int; pos = .int; i = .int; c = .int; nib = .int
+  n = <blen>(bytes)
+  outlen = 2
+  do i = 0 to n - 1
+    c = <at..u8>(i) bytes
+    if c >= 32 & c < 127 & c <> 34 & c <> 92 then outlen = outlen + 1
+    else outlen = outlen + 4
+  end
+  call binresize out,outlen
+  <at..u8>(0) out = 34
+  pos = 1
+  do i = 0 to n - 1
+    c = <at..u8>(i) bytes
+    if c >= 32 & c < 127 & c <> 34 & c <> 92 then do
+      <at..u8>(pos) out = c
+      pos = pos + 1
+    end
+    else do
+      <at..u8>(pos) out = 92
+      <at..u8>(pos + 1) out = 120
+      nib = c <idiv> 16
+      if nib < 10 then <at..u8>(pos + 2) out = 48 + nib
+      else <at..u8>(pos + 2) out = 55 + nib
+      nib = c % 16
+      if nib < 10 then <at..u8>(pos + 3) out = 48 + nib
+      else <at..u8>(pos + 3) out = 55 + nib
+      pos = pos + 4
+    end
+  end
+  <at..u8>(pos) out = 34
+  return out as .string
+
+valid_rxas_id: procedure = .int
+  arg name = .string
+  if name == '' then return 0
+  if pos(left(name,1),'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$') = 0 then return 0
+  return verify(name,'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789$') = 0
+
+valid_jtable_mode: procedure = .int
+  arg mode = .string
+  return mode == 'auto' | mode == 'linear' | mode == 'openhash' | mode == 'acph'
+
+canonical_int64_key: procedure = .int
+  arg raw = .string, expose out = .string
+  text = strip(raw)
+  if text == '' then return 0
+  neg = 0
+  first = left(text,1)
+  if first == '-' then do; neg = 1; text = substr(text,2); end
+  else if first == '+' then text = substr(text,2)
+  if text == '' | verify(text,'0123456789') <> 0 then return 0
+  digits = strip(text,'L','0')
+  if digits == '' then digits = '0'
+  bound = '9223372036854775807'
+  if neg then bound = '9223372036854775808'
+  if length(digits) > 19 | (length(digits) = 19 & digits >> bound) then return 0
+  if neg & digits \== '0' then out = '-' || digits
+  else out = digits
+  return 1
+
+hex_nibble: procedure = .int
+  arg b = .int
+  if b >= 48 & b <= 57 then return b - 48
+  if b >= 65 & b <= 70 then return b - 55
+  if b >= 97 & b <= 102 then return b - 87
+  return -1
+
+unescape_rxas_quoted: procedure = .int
+  arg raw = .string, expose out = .binary
+  src = raw as .binary; n = <blen>(src)
+  if n < 2 then return 0
+  if <at..u8>(0) src <> 34 | <at..u8>(n - 1) src <> 34 then return 0
+  call binresize out,n
+  used = 0; i = 1
+  do while i < n - 1
+    c = <at..u8>(i) src
+    if c <> 92 then do
+      if c = 34 then return 0
+      <at..u8>(used) out = c; used = used + 1; i = i + 1
+      iterate
+    end
+    if i + 1 >= n - 1 then return 0
+    esc = <at..u8>(i + 1) src
+    select
+      when esc = 34 | esc = 92 | esc = 39 then do; <at..u8>(used) out = esc; used = used + 1; i = i + 2; end
+      when esc = 110 then do; <at..u8>(used) out = 10; used = used + 1; i = i + 2; end
+      when esc = 114 then do; <at..u8>(used) out = 13; used = used + 1; i = i + 2; end
+      when esc = 116 then do; <at..u8>(used) out = 9; used = used + 1; i = i + 2; end
+      when esc = 48 then do; <at..u8>(used) out = 0; used = used + 1; i = i + 2; end
+      when esc = 120 | esc = 88 then do
+        if i + 3 >= n - 1 then return 0
+        hi = hex_nibble(<at..u8>(i + 2) src); lo = hex_nibble(<at..u8>(i + 3) src)
+        if hi < 0 | lo < 0 then return 0
+        <at..u8>(used) out = hi * 16 + lo; used = used + 1; i = i + 4
+      end
+      otherwise do
+        <at..u8>(used) out = esc; used = used + 1; i = i + 2
+      end
+    end
+  end
+  call binresize out,used
+  return 1
+
 /** Selected operands are classified before allocation. Original token spans
  * preserve quoted bytes and metadata; rendering substitutes location tokens only. */
 instruction: class
@@ -40,6 +146,23 @@ instruction: class
     end
     if lastb = 58 then do; _kind = 'label'; return; end
     if <at..u8>(0) mbytes = 46 then do
+      lowm = lower(mnemonic)
+      if lowm == '.jtable' then do
+        _kind = 'jtable'
+        wcount = words(operands)
+        if wcount < 1 | wcount > 2 then do; _error = 'LL_RXAS_JTABLE: expected .jtable <name> [mode]'; return; end
+        tname = word(operands,1); tmode = 'auto'
+        if wcount = 2 then tmode = lower(word(operands,2))
+        if \valid_rxas_id(tname) then do; _error = 'LL_RXAS_JTABLE: invalid jump table name'; return; end
+        if \valid_jtable_mode(tmode) then do; _error = 'LL_RXAS_JTABLE: invalid jump table mode'; return; end
+        _parts[1] = tname; _starts[1] = 1; _lengths[1] = length(tname); _locals[1] = -1; _kinds[1] = 'L'
+        _parts[2] = tmode; _starts[2] = 1; _lengths[2] = length(tmode); _locals[2] = -1; _kinds[2] = 'L'
+        return
+      end
+      if lowm == '.jcase' then do
+        _error = 'LL_RXAS_JCASE: .jcase requires a same-line label'
+        return
+      end
       _kind = 'metadata'
       if mnemonic == '.traceevent' then _kind = 'trace'
       else if mnemonic \== '.meta' & mnemonic \== '.srcstep' & mnemonic \== '.srcfile' & mnemonic \== '.srcline' & mnemonic \== '.const' then _kind = 'opaque'
@@ -102,7 +225,9 @@ instruction: class
     end
     signature = ''
     do i = 1 to _parts[0]
-      if _kinds[i] == 'L' then if opcache.get('binary:' || _parts[i]) == 'B' then _kinds[i] = 'B'
+      if _kinds[i] == 'L' then do
+        if opcache.get('binary:' || _parts[i]) == 'B' | opcache.get('jtable:' || lower(_parts[i])) == 'B' then _kinds[i] = 'B'
+      end
       signature = signature || _kinds[i]
     end
     sigkey = mnemonic || '/' || signature
@@ -321,10 +446,22 @@ program: class
   _opbranchmask = .int[]
   _opreadnonint = .int[]
   _opwritenonint = .int[]
+  _labelnames = .string[]
+  _labelpositions = .int[]
+  _jtableindex = .stem
+  _jtablenames = .string[]
+  _jtablemodes = .string[]
+  _jtablekinds = .string[]
+  _jtablecases = .int[]
+  _jtableused = .int[]
+  _jtablekeys = .stem
+  _jcasetables = .int[]
+  _jcaselabels = .string[]
   *: factory
     arg virtualLocals = .int, registerBudget = .int, workBudget = 1000000
     _virtual = virtualLocals; _budget = registerBudget; _work = workBudget
     _suffix = virtualLocals; _catalog = .llrxascatalog..catalog(); _opcodes = .stem()
+    _jtableindex = .stem(); _jtablekeys = .stem()
     if virtualLocals < 1 | registerBudget < 1 | workBudget < 1 then _error = 'LL_RXAS_LIMIT: positive target budgets required'
     if virtualLocals > workBudget then _error = 'LL_RXAS_LIMIT: target cells exceed work budget'
     _fixed[1] = 1
@@ -416,23 +553,159 @@ program: class
     _work = _work-length(name)-1
     call _opcodes.set('binary:' || name,'B')
     return
-  record: method = .void
-    arg mnemonic = .string, operands = '', origin = 0
+  /** Declare a procedure-local jump table (.jtable <name> [mode]) and bind its
+   * symbol as a binary constant operand for jumpi/jumps without disabling
+   * scalar register allocation. */
+  jumptable: method = .void
+    arg name = .string, mode = 'auto', origin = 0
     if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
     if _error \== '' then return
+    tname = strip(name); lowmode = lower(strip(mode))
+    if lowmode == '' then lowmode = 'auto'
+    if \valid_rxas_id(tname) then do; _error = 'LL_RXAS_JTABLE: invalid jump table name'; return; end
+    if \valid_jtable_mode(lowmode) then do; _error = 'LL_RXAS_JTABLE: invalid jump table mode'; return; end
+    call record('.jtable',tname || ' ' || lowmode,origin)
+    return
+  addjcase: method = .void
+    arg labelname = .string, tablename = .string, kind = .string, canonkey = .string, literal = .string, origin = .int
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if _error \== '' then return
+    if \valid_rxas_id(labelname) then do; _error = 'LL_RXAS_JCASE: invalid case label'; return; end
+    tidtext = _jtableindex.get(lower(tablename))
+    if tidtext == '' then do; _error = 'LL_RXAS_JCASE: undeclared jump table ' || tablename; return; end
+    tid = tidtext as .int
+    if _jtablekinds[tid] \== '' & _jtablekinds[tid] \== kind then do
+      _error = 'LL_RXAS_JCASE_KIND: jump table ' || tablename || ' requires ' || _jtablekinds[tid] || ' keys'
+      return
+    end
+    dupkey = tid || ':' || kind || ':' || canonkey
+    if _jtablekeys.get(dupkey) \== '' then do
+      _error = 'LL_RXAS_JCASE_DUPLICATE: duplicate key in jump table ' || tablename
+      return
+    end
+    operands = '.jcase ' || tablename || ' ' || literal
+    cost = length(labelname) + length(operands) + length(dupkey) + 4
+    if charge(cost) = 0 then return
+    call _jtablekeys.set(dupkey,'1')
+    _jtablekinds[tid] = kind
+    _jtablecases[tid] = _jtablecases[tid] + 1
+    item = .instruction(labelname || ':',operands,origin)
+    call item.parse(reference _catalog,reference _opcodes)
+    if item.error() \== '' then do; _error = item.error(); return; end
+    n = _records[0] + 1; _records[n] = item as .object
+    ln = _labelnames[0] + 1; _labelnames[ln] = labelname; _labelpositions[ln] = n
+    cn = _jcasetables[0] + 1; _jcasetables[cn] = tid; _jcaselabels[cn] = labelname
+    return
+  /** Emit a same-line integer jump-table case (<label>: .jcase <table> <int>). */
+  jumpintcase: method = .void
+    arg labelname = .string, tablename = .string, key = .string, origin = 0
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if _error \== '' then return
+    canon = ''
+    if \canonical_int64_key(key,canon) then do
+      _error = 'LL_RXAS_JCASE: invalid integer case key ' || key
+      return
+    end
+    call addjcase(strip(labelname),strip(tablename),'int',canon,canon,origin)
+    return
+  /** Emit a same-line exact-UTF-8 string jump-table case (<label>: .jcase <table> "<str>"). */
+  jumpstrcase: method = .void
+    arg labelname = .string, tablename = .string, value = .string, origin = 0
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if _error \== '' then return
+    vbytes = value as .binary
+    literal = quote_rxas(vbytes)
+    call addjcase(strip(labelname),strip(tablename),'str',bin2x(vbytes),literal,origin)
+    return
+  parse_raw_jcase: method = .void
+    arg labelname = .string, operands = .string, origin = .int
+    rest = strip(operands)
+    if lower(word(rest,1)) \== '.jcase' then do
+      _error = 'LL_RXAS_RECORD: unexpected trailing tokens after label ' || labelname
+      return
+    end
+    tname = word(rest,2)
+    if tname == '' then do; _error = 'LL_RXAS_JCASE: missing jump table or key'; return; end
+    p1 = wordindex(rest,2) + length(tname)
+    lit = strip(substr(rest,p1))
+    if lit == '' then do; _error = 'LL_RXAS_JCASE: missing case literal'; return; end
+    if left(lit,1) == '"' then do
+      rawbytes = .binary
+      if \unescape_rxas_quoted(lit,rawbytes) then do
+        _error = 'LL_RXAS_JCASE: invalid quoted string key'
+        return
+      end
+      call addjcase(labelname,tname,'str',bin2x(rawbytes),lit,origin)
+      return
+    end
+    canon = ''
+    if \canonical_int64_key(lit,canon) then do
+      _error = 'LL_RXAS_JCASE: invalid case literal ' || lit
+      return
+    end
+    call addjcase(labelname,tname,'int',canon,canon,origin)
+    return
+  record: method = .void
+    arg mnemonic = .string, operands = '', origin = 0
+    n = .int; tid = .int; ln = .int; knownjtable = .int
+    tname = .string; tmode = .string; tkey = .string; lowm = .string; tidtext = .string; needkind = .string
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if _error \== '' then return
+    if right(mnemonic,1) == ':' & strip(operands) \== '' then do
+      call parse_raw_jcase(left(mnemonic,length(mnemonic) - 1),operands,origin)
+      return
+    end
     cost = length(mnemonic) + length(operands) + 1
     if cost > _work then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return; end
     _work = _work - cost
     item = .instruction(mnemonic,operands,origin)
     call item.parse(reference _catalog,reference _opcodes)
     if item.error() \== '' then do; _error = item.error(); return; end
-    n = _records[0] + 1; _records[n] = item as .object
     kind = item.kind()
+    if kind == 'jtable' then do
+      tname = item.operand(1); tmode = item.operand(2); tkey = lower(tname)
+      if _jtableindex.get(tkey) \== '' then do
+        _error = 'LL_RXAS_JTABLE: duplicate jump table ' || tname
+        return
+      end
+      if charge(length(tname) + 2) = 0 then return
+      tid = _jtablenames[0] + 1
+      _jtablenames[tid] = tname; _jtablemodes[tid] = tmode
+      _jtablekinds[tid] = ''; _jtablecases[tid] = 0; _jtableused[tid] = 0
+      call _jtableindex.set(tkey,tid as .string)
+      call _opcodes.set('binary:' || tname,'B')
+      call _opcodes.set('jtable:' || tkey,'B')
+      n = _records[0] + 1; _records[n] = item as .object
+      return
+    end
+    n = _records[0] + 1; _records[n] = item as .object
+    if kind == 'label' then do
+      ln = _labelnames[0] + 1
+      _labelnames[ln] = left(mnemonic,length(mnemonic) - 1)
+      _labelpositions[ln] = n
+    end
     if kind == 'opaque' then _identity = 1
     opcode = item.opcode(); op1 = opcode + 1
     if opcode >= 0 then do
       if _opcached[op1] = 0 then call ensureopcode(opcode)
-      if _opidentity[op1] then _identity = 1
+      knownjtable = 0
+      lowm = lower(mnemonic)
+      if (lowm == 'jumpi' | lowm == 'jumps') & item.operands() = 2 then do
+        tidtext = _jtableindex.get(lower(item.operand(2)))
+        if tidtext \== '' then do
+          tid = tidtext as .int
+          needkind = 'int'
+          if lowm == 'jumps' then needkind = 'str'
+          if _jtablekinds[tid] \== '' & _jtablekinds[tid] \== needkind then do
+            _error = 'LL_RXAS_JTABLE_KIND: ' || lowm || ' incompatible with ' || _jtablekinds[tid] || ' jump table ' || item.operand(2)
+            return
+          end
+          _jtablekinds[tid] = needkind
+          _jtableused[tid] = 1
+          knownjtable = 1
+        end
+      end
+      if _opidentity[op1] & knownjtable = 0 then _identity = 1
       implicit = _opimplicit[op1]
       if implicit >= 3 & implicit <= 5 then call fixed(implicit - 3)
       else if implicit = 7 then do
@@ -514,6 +787,7 @@ program: class
     loopstarts = .int[]; loopends = .int[]; members = .int[]; chain = .int[]; fixedat = .int[]
     item = .instruction; other = .instruction; i = .int; j = .int; k = .int; v = .int; w = .int
     n = .int; physical = .int; locals = .int; label = .string
+    tid = .int; target = .int; targettext = .string; lowm = .string; tidtext = .string; needkind = .string
     do i = 1 to _records[0]
       item = _records[i] as .instruction
       if item.kind() <> 'label' then iterate
@@ -525,6 +799,26 @@ program: class
         call labeltargets.set(label,i as .string)
       end
       n = locations[0] + 1; locations[n] = i
+    end
+    tablemintarget = .int[]
+    do i = 1 to _jtablenames[0]
+      if charge(1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+      if _jtablecases[i] < 1 then do
+        _error = 'LL_RXAS_JTABLE_EMPTY: jump table ' || _jtablenames[i] || ' has no cases'
+        return .llrxas..allocation(texts,origins,mapping,0,_error)
+      end
+      tablemintarget[i] = 0
+    end
+    do i = 1 to _jcasetables[0]
+      if charge(1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+      tid = _jcasetables[i]
+      targettext = labeltargets.get(_jcaselabels[i] || ':')
+      if targettext == '' then do
+        _error = 'LL_RXAS_RECORD: unresolved branch target'
+        return .llrxas..allocation(texts,origins,mapping,0,_error)
+      end
+      target = targettext as .int
+      if tablemintarget[tid] = 0 | target < tablemintarget[tid] then tablemintarget[tid] = target
     end
     do i = 1 to _records[0]
       item = _records[i] as .instruction
@@ -547,6 +841,22 @@ program: class
       end
       /* Any backward target closes a conservative protected interval. */
       if opcode < 0 then iterate
+      lowm = lower(item.mnemonic())
+      if (lowm == 'jumpi' | lowm == 'jumps') & item.operands() = 2 then do
+        tidtext = _jtableindex.get(lower(item.operand(2)))
+        if tidtext \== '' then do
+          tid = tidtext as .int
+          needkind = 'int'
+          if lowm == 'jumps' then needkind = 'str'
+          if _jtablecases[tid] < 1 | _jtablekinds[tid] \== needkind then do
+            _error = 'LL_RXAS_JTABLE_KIND: invalid jump table key kind or empty table ' || item.operand(2)
+            return .llrxas..allocation(texts,origins,mapping,0,_error)
+          end
+          if tablemintarget[tid] > 0 & tablemintarget[tid] <= i & _identity = 0 & reuse then do
+            n = loopstarts[0] + 1; loopstarts[n] = tablemintarget[tid]; loopends[n] = i
+          end
+        end
+      end
       bmask = _opbranchmask[op1]
       if bmask = 0 then iterate
       do j = 1 to item.operands()

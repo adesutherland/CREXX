@@ -30,15 +30,11 @@ main() .locals=4
   say r3
   ret 0
 
-/* The required COPY owns the flag-only mutation independently of a1.
- * Both snapshot observations precede the ordinary output callback. */
-flag_snapshot() .locals=4
-  copy r0,a1
-  setflags r0,512
-  attrlink r1,r0,1
-  icopy r2,r1
-  unlink r1
-  getflags r3,r0,768
-  itos r2
-  say r2
-  ret r3
+/* Band-replace flag folding proves getflags r3,r0,768 == 512 and elides dead
+ * setflags r0,512; with no remaining mutation of r0, a1 is read directly. */
+flag_snapshot() .locals=2
+  attrgeti r0,1,a1
+  load r1,512
+  itos r0
+  say r0
+  ret r1

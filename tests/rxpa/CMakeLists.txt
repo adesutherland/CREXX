@@ -976,8 +976,8 @@ endforeach()
 # Read-only registration capture and native RXBIN delivery, including the
 # actual static DECL_ONLY tables used by a host exporting for a foreign target.
 if(NOT CMAKE_CROSSCOMPILING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_executable(check_rxpa_contract_image check_contract_image.c)
+    target_compile_features(check_rxpa_contract_image PRIVATE c_std_11)
     target_link_libraries(check_rxpa_contract_image PRIVATE rxbin)
     add_library(rxpa_contract_no_init MODULE provider-package-copy/dependency.c)
     set_target_properties(rxpa_contract_no_init PROPERTIES PREFIX "" SUFFIX ".rxplugin")
@@ -991,8 +991,8 @@ if(NOT CMAKE_CROSSCOMPILING)
         rxpa_contract_objects_table_host rxpa_contract_objects_table_host_table
         PROPERTIES EXCLUDE_FROM_ALL TRUE)
     add_test(NAME rxpa_contract_export
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_contract_export.py"
-            "$<TARGET_FILE:rxpa-contract>" "$<TARGET_FILE:rxdas>" "$<TARGET_FILE:check_rxpa_contract_image>"
+        COMMAND check_rxpa_contract_image
+            "$<TARGET_FILE:rxpa-contract>" "$<TARGET_FILE:rxdas>"
             "$<TARGET_FILE:fs>" "$<TARGET_FILE:rxpa_contract_fs_table_host>"
             "$<TARGET_FILE:_rxpa_objects>" "$<TARGET_FILE:rxpa_contract_objects_table_host>"
             "$<TARGET_FILE:rxpa_contract_probe>" "$<TARGET_FILE:rxpa_contract_no_init>")

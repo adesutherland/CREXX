@@ -3,7 +3,7 @@
 The Level L toolkit packages two zero-LLVM performance and algorithmic-efficiency tools alongside `rxlang` in `bin/`:
 
 1. **`rxbvm_audit`** — an O(1) switch-VM profiler supporting low-overhead `ITIMER_PROF` statistical CPU call-stack sampling (`CREXX_RXVM_AUDIT_MODE=sample`, ~1% overhead), bounded hang/runaway diagnostics (`CREXX_RXVM_AUDIT_MAX_INSNS=<N>` and `CREXX_RXVM_AUDIT_WALL_SEC=<S>` with active-stack + JSON dump on stop), and deterministic bytecode, call-edge, recursion-depth, value-shape (`COPY_REG_REG` / `RET_REG` / loose `REQ` string shares), reference-retirement scan, and 64-way pure-call memoization-redundancy census (`CREXX_RXVM_AUDIT_MODE=census`), without source overlays or `CREXX_VM_PROFILING` rebuilds.
-2. **`llperf`** (`langtools/perf/llperf.py`) — a unified CLI for static Level L / Level B / RXAS anti-pattern scanning, dynamic profiling, and source-overlay-free asymptotic scaling (`alpha`) measurement.
+2. **`llperf`** (`langtools/perf/llperf.crexx`) — a packed pure Level B cREXX CLI for static Level L / Level B / RXAS anti-pattern scanning, dynamic profiling, and source-overlay-free asymptotic scaling (`alpha`) measurement.
 
 ## Quick usage
 

@@ -22,6 +22,17 @@ The [repository instructions](../../AGENTS.md) govern all work. The
     treat that as exposing an algorithmic/implementation defect in our Rexx code
     or a specific weakness in Rexx, `rxforge` or `rxvm` to fix at its owner
     (`~10x` vs comparable native C is acceptable in the interim).
+  - **No Python policy (especially in the toolchain)**: cREXX is a Rexx project
+    (with native C/C++ for the bootstrap and runtime engines). **Do not use
+    Python** — never add Python tools, build steps, code generators, benchmarks,
+    generation drivers or test harnesses, especially anywhere in the toolchain
+    (`langtools/`, `assembler/`, `linker/`, `disassembler/`, `debugger/`,
+    `contract/`, `lib/rxfnsl/`, `research/level-l/`). Author tools, generation
+    builders, benchmarks and post-bootstrap tests in **cREXX (`.crexx`)** (using
+    `ADDRESS CREXX "run :argv[]"`, `rxfs`, `rxfnsb`, `llrxbin`, etc.), and use C
+    or CMake (`cmake -P` / `cmake -E`) for Stage-0 pre-Rexx native build/test
+    steps. Enforce this constraint explicitly in every subagent and
+    `crexx-development` task brief.
   - **Zero-`lemon` / zero-`re2c` C bootstrap (`rxas-boot`)**: `assembler/`
     simplifies into a bootstrap-only C assembler (`rxas-boot`) with a
     hand-written C lexer/parser, minimal ASCII + permissive UTF-8 high-byte

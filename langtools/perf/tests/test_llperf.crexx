@@ -1,0 +1,511 @@
+/*
+ * cREXX License (MIT)
+ *
+ * Pure Level B cREXX smoke & functional test for the Level L Performance Toolkit
+ * (rxbvm_audit + llperf).
+ */
+
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+
+main: procedure = .int
+  arg argv = .string[]
+  rxc_bin = ''
+  rxas_bin = ''
+  audit_vm = ''
+  llperf_bin = ''
+  library_rxbin = ''
+
+  i = 1
+  do while i <= argv[0]
+    a = argv[i]
+    select
+      when a == '--rxc' then do
+        i = i + 1
+        if i <= argv[0] then rxc_bin = argv[i]
+      end
+      when a == '--rxas' then do
+        i = i + 1
+        if i <= argv[0] then rxas_bin = argv[i]
+      end
+      when a == '--audit-vm' then do
+        i = i + 1
+        if i <= argv[0] then audit_vm = argv[i]
+      end
+      when a == '--llperf' then do
+        i = i + 1
+        if i <= argv[0] then llperf_bin = argv[i]
+      end
+      when a == '--library' then do
+        i = i + 1
+        if i <= argv[0] then library_rxbin = argv[i]
+      end
+      otherwise do
+        say 'FAIL: unknown test_llperf argument:' a
+        return 1
+      end
+    end
+    i = i + 1
+  end
+
+  if rxc_bin == '' | rxas_bin == '' | audit_vm == '' | llperf_bin == '' | library_rxbin == '' then do
+    say 'FAIL: usage: test_llperf --rxc PATH --rxas PATH --audit-vm PATH --llperf PATH --library PATH'
+    return 1
+  end
+
+  lib_abs = replace_str(rxfs..abspath(library_rxbin), '\', '/')
+  last_sep = lastpos('/', lib_abs)
+  lib_dir = .string
+  if last_sep <= 1 then lib_dir = '.'
+  else lib_dir = substr(lib_abs, 1, last_sep - 1)
+
+  scratch = make_scratch_dir('llperf-test-')
+  if scratch == '' then do
+    say 'FAIL: could not create scratch directory'
+    return 1
+  end
+
+  tracked = .string[]
+  status = run_suite(scratch, rxc_bin, rxas_bin, audit_vm, llperf_bin, library_rxbin, lib_dir, tracked)
+  call cleanup_scratch scratch, tracked
+  if status \= 0 then return status
+
+  say 'LLPERF_TOOLKIT|PASS'
+  return 0
+
+run_suite: procedure = .int
+  arg scratch = .string, rxc_bin = .string, rxas_bin = .string, audit_vm = .string, llperf_bin = .string, library_rxbin = .string, lib_dir = .string, expose tracked = .string[]
+  nl = '0a'x
+
+  /* 1. Static .crexx anti-pattern scan check */
+  scan_src = scratch || '/scan_sample.crexx'
+  scan_json = scratch || '/scan.json'
+  call arrayappend tracked, scan_src
+  call arrayappend tracked, scan_json
+
+  sample_crexx = 'options levelb' || nl
+  sample_crexx = sample_crexx || 'namespace perf_sample expose box bump recur' || nl
+  sample_crexx = sample_crexx || 'import rxfnsb' || nl || nl
+  sample_crexx = sample_crexx || 'box: class' || nl
+  sample_crexx = sample_crexx || '  items = .int[]' || nl
+  sample_crexx = sample_crexx || '  *: factory' || nl
+  sample_crexx = sample_crexx || '    items[1] = 10' || nl
+  sample_crexx = sample_crexx || '    items[2] = 20' || nl
+  sample_crexx = sample_crexx || '    return' || nl || nl
+  sample_crexx = sample_crexx || '  sum_ro: method = .int' || nl
+  sample_crexx = sample_crexx || '    arg other = .box, tag = .string, ref_only = reference .box, limit = 0' || nl
+  sample_crexx = sample_crexx || '    if tag = "ok" then do' || nl
+  sample_crexx = sample_crexx || '      acc = ""' || nl
+  sample_crexx = sample_crexx || '      phrase = "alpha beta"' || nl
+  sample_crexx = sample_crexx || '      do i = 1 to words(phrase)' || nl
+  sample_crexx = sample_crexx || '        acc = acc || word(phrase, i)' || nl
+  sample_crexx = sample_crexx || '      end' || nl
+  sample_crexx = sample_crexx || '      k = acc || ":" || limit' || nl
+  sample_crexx = sample_crexx || '      if k == "alphabeta:0" then return other.get(1) + other.get(2)' || nl
+  sample_crexx = sample_crexx || '    end' || nl
+  sample_crexx = sample_crexx || '    return 0' || nl || nl
+  sample_crexx = sample_crexx || '  get: method = .int' || nl
+  sample_crexx = sample_crexx || '    arg idx = .int' || nl
+  sample_crexx = sample_crexx || '    return items[idx]' || nl || nl
+  sample_crexx = sample_crexx || 'bump: procedure = .void' || nl
+  sample_crexx = sample_crexx || '  arg vals = .int[]' || nl
+  sample_crexx = sample_crexx || '  vals[1] = 99' || nl
+  sample_crexx = sample_crexx || '  return' || nl || nl
+  sample_crexx = sample_crexx || 'recur: procedure = .int' || nl
+  sample_crexx = sample_crexx || '  arg n = .int' || nl
+  sample_crexx = sample_crexx || '  if n <= 1 then return 1' || nl
+  sample_crexx = sample_crexx || '  return n + recur(n - 1)' || nl
+
+  ignored = writebinary(scan_src, sample_crexx as .binary)
+
+  cmd = .string[]
+  out = .string[]
+  err = .string[]
+  call arraydrop out
+  call arraydrop err
+  cmd[1] = llperf_bin
+  cmd[2] = 'scan'
+  cmd[3] = scan_src
+  cmd[4] = '--json-out'
+  cmd[5] = scan_json
+  address crexx 'run :cmd[]' output out error err
+  if rc \= 0 then return fail_with_lines('llperf scan .crexx failed rc=' || rc, out, err)
+
+  scan_doc = .rxjson..jsondocument((readbinary(scan_json) as .string))
+  if \scan_doc.valid() then do
+    say 'FAIL: scan.json is not valid strict JSON:' scan_doc.error()
+    return 1
+  end
+  tot_node = scan_doc.member(scan_doc.root(), 'totals')
+  if json_member_int(scan_doc, tot_node, 'safe-expose-arg') \= 1 then do
+    say 'FAIL: expected safe-expose-arg == 1, got' json_member_int(scan_doc, tot_node, 'safe-expose-arg')
+    return 1
+  end
+  if json_member_int(scan_doc, tot_node, 'mutated-val-arg') < 1 then do
+    say 'FAIL: expected mutated-val-arg >= 1'
+    return 1
+  end
+  if json_member_int(scan_doc, tot_node, 'quad-word-loop') < 1 then do
+    say 'FAIL: expected quad-word-loop >= 1'
+    return 1
+  end
+  if json_member_int(scan_doc, tot_node, 'word-bif') < 1 then do
+    say 'FAIL: expected word-bif >= 1'
+    return 1
+  end
+  if json_member_int(scan_doc, tot_node, 'composite-str-key') < 1 then do
+    say 'FAIL: expected composite-str-key >= 1'
+    return 1
+  end
+  if json_member_int(scan_doc, tot_node, 'loose-str-cmp') < 1 then do
+    say 'FAIL: expected loose-str-cmp >= 1'
+    return 1
+  end
+  if json_member_int(scan_doc, tot_node, 'self-recursion') < 1 then do
+    say 'FAIL: expected self-recursion >= 1'
+    return 1
+  end
+
+  /* 2. Static .rxas anti-pattern scan check */
+  rxas_sample = scratch || '/copy_hazard.rxas'
+  rxas_json = scratch || '/rxas_scan.json'
+  call arrayappend tracked, rxas_sample
+  call arrayappend tracked, rxas_json
+
+  rxas_text = '§demo.cls.hot() .locals=4' || nl
+  rxas_text = rxas_text || '   copy r2,a1' || nl
+  rxas_text = rxas_text || '   copy a1,r2' || nl
+  rxas_text = rxas_text || '   attrlink r1,a1,3' || nl
+  rxas_text = rxas_text || '   copy r3,r1' || nl
+  rxas_text = rxas_text || '   ret' || nl
+  ignored = writebinary(rxas_sample, rxas_text as .binary)
+
+  call arraydrop cmd
+  call arraydrop out
+  call arraydrop err
+  cmd[1] = llperf_bin
+  cmd[2] = 'scan'
+  cmd[3] = rxas_sample
+  cmd[4] = '--json-out'
+  cmd[5] = rxas_json
+  address crexx 'run :cmd[]' output out error err
+  if rc \= 0 then return fail_with_lines('llperf scan .rxas failed rc=' || rc, out, err)
+
+  rxas_doc = .rxjson..jsondocument((readbinary(rxas_json) as .string))
+  if \rxas_doc.valid() then do
+    say 'FAIL: rxas_scan.json is not valid strict JSON:' rxas_doc.error()
+    return 1
+  end
+  rtot_node = rxas_doc.member(rxas_doc.root(), 'totals')
+  if json_member_int(rxas_doc, rtot_node, 'inlined-self-copy') < 1 then do
+    say 'FAIL: expected inlined-self-copy >= 1'
+    return 1
+  end
+  if json_member_int(rxas_doc, rtot_node, 'inlined-member-copy') < 1 then do
+    say 'FAIL: expected inlined-member-copy >= 1'
+    return 1
+  end
+
+  /* 3. Compile quadratic probe .crexx and verify llperf profile + llperf scale */
+  probe_src = scratch || '/probe.crexx'
+  probe_stem = scratch || '/probe'
+  probe_rxas = scratch || '/probe.rxas'
+  probe_rxbin = scratch || '/probe.rxbin'
+  call arrayappend tracked, probe_src
+  call arrayappend tracked, probe_rxas
+  call arrayappend tracked, probe_rxbin
+
+  probe_code = 'options levelb' || nl || nl
+  probe_code = probe_code || 'helper: procedure = .int' || nl
+  probe_code = probe_code || '  arg n = .int' || nl
+  probe_code = probe_code || '  total = 0' || nl
+  probe_code = probe_code || '  i = .int' || nl
+  probe_code = probe_code || '  j = .int' || nl
+  probe_code = probe_code || '  k = .int' || nl
+  probe_code = probe_code || '  do i = 1 to n' || nl
+  probe_code = probe_code || '    do j = 1 to n' || nl
+  probe_code = probe_code || '      do k = 1 to 4' || nl
+  probe_code = probe_code || '        total = total + i + j + k' || nl
+  probe_code = probe_code || '      end' || nl
+  probe_code = probe_code || '    end' || nl
+  probe_code = probe_code || '  end' || nl
+  probe_code = probe_code || '  return total' || nl || nl
+  probe_code = probe_code || 'main: procedure = .int' || nl
+  probe_code = probe_code || '  arg argv = .string[]' || nl
+  probe_code = probe_code || '  n = 8' || nl
+  probe_code = probe_code || '  if argv[0] >= 1 then n = argv[1] as .int' || nl
+  probe_code = probe_code || '  r = helper(n)' || nl
+  probe_code = probe_code || '  say "RES=" || r' || nl
+  probe_code = probe_code || '  return 0' || nl
+  ignored = writebinary(probe_src, probe_code as .binary)
+
+  call arraydrop cmd
+  call arraydrop out
+  call arraydrop err
+  cmd[1] = rxc_bin
+  cmd[2] = '-x'
+  cmd[3] = '--no-exe-import'
+  cmd[4] = '-i'
+  cmd[5] = lib_dir
+  cmd[6] = '-o'
+  cmd[7] = probe_stem
+  cmd[8] = probe_src
+  address crexx 'run :cmd[]' output out error err
+  if rc \= 0 then return fail_with_lines('rxc probe compile failed rc=' || rc, out, err)
+
+  call arraydrop cmd
+  call arraydrop out
+  call arraydrop err
+  cmd[1] = rxas_bin
+  cmd[2] = probe_stem
+  address crexx 'run :cmd[]' output out error err
+  if rc \= 0 then return fail_with_lines('rxas probe assemble failed rc=' || rc, out, err)
+
+  /* 4. Run llperf profile */
+  call arraydrop cmd
+  call arraydrop out
+  call arraydrop err
+  cmd[1] = llperf_bin
+  cmd[2] = 'profile'
+  cmd[3] = '--audit-vm'
+  cmd[4] = audit_vm
+  cmd[5] = '--'
+  cmd[6] = probe_rxbin
+  cmd[7] = library_rxbin
+  cmd[8] = '-a'
+  cmd[9] = '16'
+  address crexx 'run :cmd[]' output out error err
+  if rc \= 0 then return fail_with_lines('llperf profile failed rc=' || rc, out, err)
+
+  prof_text = join_lines(out)
+  if pos('WHOLE-COMMAND', prof_text) = 0 then do
+    return fail_with_lines('missing WHOLE-COMMAND in profile output', out, err)
+  end
+  if pos('HOTTEST PROCEDURES', prof_text) = 0 then do
+    return fail_with_lines('missing HOTTEST PROCEDURES in profile output', out, err)
+  end
+  if pos('helper', prof_text) = 0 then do
+    return fail_with_lines('missing helper in profile output', out, err)
+  end
+
+  /* 5. Run llperf scale across sizes 16,32,64 and check quadratic alpha */
+  call arraydrop cmd
+  call arraydrop out
+  call arraydrop err
+  cmd[1] = llperf_bin
+  cmd[2] = 'scale'
+  cmd[3] = '--audit-vm'
+  cmd[4] = audit_vm
+  cmd[5] = '--sizes'
+  cmd[6] = '16,32,64'
+  cmd[7] = '--'
+  cmd[8] = probe_rxbin
+  cmd[9] = library_rxbin
+  cmd[10] = '-a'
+  cmd[11] = '{N}'
+  address crexx 'run :cmd[]' output out error err
+  if rc \= 0 then return fail_with_lines('llperf scale failed rc=' || rc, out, err)
+
+  alpha_found = 0
+  alpha_val = 0.0
+  li = .int
+  ln = .string
+  do li = 1 to out[0]
+    ln = strip(out[li])
+    if left(ln, 16) == 'MAX_INSNS_ALPHA=' then do
+      alpha_found = 1
+      alpha_val = substr(ln, 17) as .float
+    end
+  end
+  if \alpha_found then do
+    return fail_with_lines('missing MAX_INSNS_ALPHA= in scale output', out, err)
+  end
+  if alpha_val < 1.7 | alpha_val > 2.2 then do
+    say 'FAIL: expected quadratic MAX_INSNS_ALPHA in [1.7, 2.2], got' alpha_val
+    return 1
+  end
+
+  /* Also verify --root helper subtree scaling */
+  call arraydrop cmd
+  call arraydrop out
+  call arraydrop err
+  cmd[1] = llperf_bin
+  cmd[2] = 'scale'
+  cmd[3] = '--audit-vm'
+  cmd[4] = audit_vm
+  cmd[5] = '--sizes'
+  cmd[6] = '16,32,64'
+  cmd[7] = '--root'
+  cmd[8] = 'helper'
+  cmd[9] = '--'
+  cmd[10] = probe_rxbin
+  cmd[11] = library_rxbin
+  cmd[12] = '-a'
+  cmd[13] = '{N}'
+  address crexx 'run :cmd[]' output out error err
+  if rc \= 0 then return fail_with_lines('llperf scale --root helper failed rc=' || rc, out, err)
+
+  root_alpha_found = 0
+  root_alpha_val = 0.0
+  do li = 1 to out[0]
+    ln = strip(out[li])
+    if left(ln, 16) == 'MAX_INSNS_ALPHA=' then do
+      root_alpha_found = 1
+      root_alpha_val = substr(ln, 17) as .float
+    end
+  end
+  if \root_alpha_found | root_alpha_val < 1.7 | root_alpha_val > 2.2 then do
+    say 'FAIL: expected --root helper MAX_INSNS_ALPHA in [1.7, 2.2], got' root_alpha_val
+    return 1
+  end
+
+  /* 6. Verify --json-prefix, llperf report --census, and direct file shortcut */
+  prof_prefix = scratch || '/saved'
+  prof_sample_json = prof_prefix || '.sample.json'
+  prof_census_json = prof_prefix || '.census.json'
+  call arrayappend tracked, prof_sample_json
+  call arrayappend tracked, prof_census_json
+
+  call arraydrop cmd
+  call arraydrop out
+  call arraydrop err
+  cmd[1] = llperf_bin
+  cmd[2] = 'profile'
+  cmd[3] = '--audit-vm'
+  cmd[4] = audit_vm
+  cmd[5] = '--json-prefix'
+  cmd[6] = prof_prefix
+  cmd[7] = '--'
+  cmd[8] = probe_rxbin
+  cmd[9] = library_rxbin
+  cmd[10] = '-a'
+  cmd[11] = '8'
+  address crexx 'run :cmd[]' output out error err
+  if rc \= 0 then return fail_with_lines('llperf profile --json-prefix failed rc=' || rc, out, err)
+
+  call arraydrop cmd
+  call arraydrop out
+  call arraydrop err
+  cmd[1] = llperf_bin
+  cmd[2] = 'report'
+  cmd[3] = prof_sample_json
+  cmd[4] = '--census'
+  cmd[5] = prof_census_json
+  address crexx 'run :cmd[]' output out error err
+  if rc \= 0 then return fail_with_lines('llperf report --census failed rc=' || rc, out, err)
+  rep_text = join_lines(out)
+  if pos('ALGORITHMIC REDUNDANCY', rep_text) = 0 then do
+    return fail_with_lines('missing section 8 in report output', out, err)
+  end
+
+  /* Convenience shortcut: llperf <existing_json> -> report */
+  call arraydrop cmd
+  call arraydrop out
+  call arraydrop err
+  cmd[1] = llperf_bin
+  cmd[2] = prof_census_json
+  address crexx 'run :cmd[]' output out error err
+  if rc \= 0 then return fail_with_lines('llperf <json> shortcut failed rc=' || rc, out, err)
+  short_text = join_lines(out)
+  if pos('WHOLE-COMMAND', short_text) = 0 then do
+    return fail_with_lines('missing WHOLE-COMMAND in shortcut report output', out, err)
+  end
+
+  return 0
+
+json_member_int: procedure = .int
+  arg expose doc = .rxjson..jsondocument, parent = .int, key = .string
+  if parent <= 0 then return -1
+  node = doc.member(parent, key)
+  if node <= 0 then return -1
+  val = 0
+  if doc.node_int(node, val) = 0 then return val
+  return -1
+
+join_lines: procedure = .string
+  arg expose lines = .string[]
+  nl = '0a'x
+  acc = ''
+  i = .int
+  do i = 1 to lines[0]
+    acc = acc || lines[i] || nl
+  end
+  return acc
+
+fail_with_lines: procedure = .int
+  arg msg = .string, expose out = .string[], expose err = .string[]
+  say 'FAIL:' msg
+  i = .int
+  do i = 1 to out[0]
+    say '  stdout:' out[i]
+  end
+  do i = 1 to err[0]
+    say '  stderr:' err[i]
+  end
+  return 1
+
+replace_str: procedure = .string
+  arg src = .string, needle = .string, repl = .string
+  nlen = length(needle)
+  if nlen = 0 then return src
+  out = ''
+  cur = 1
+  slen = length(src)
+  do while cur <= slen
+    p = pos(needle, src, cur)
+    if p = 0 then do
+      out = out || substr(src, cur)
+      leave
+    end
+    if p > cur then out = out || substr(src, cur, p - cur)
+    out = out || repl
+    cur = p + nlen
+  end
+  return out
+
+get_env_var: procedure = .string
+  arg key = .string
+  e_out = .string[]
+  e_err = .string[]
+  address crexx 'env :key' output e_out error e_err
+  if rc = 0 & e_out[0] >= 1 then return strip(e_out[1])
+  return ''
+
+make_scratch_dir: procedure = .string
+  arg prefix = .string
+  base = get_env_var('TMPDIR')
+  if base == '' then base = get_env_var('TEMP')
+  if base == '' then base = get_env_var('TMP')
+  if base == '' | rxfs..isdir(base) = 0 then base = rxfs..cwd()
+  base = replace_str(base, '\', '/')
+  if right(base, 1) == '/' & length(base) > 1 then base = substr(base, 1, length(base) - 1)
+
+  p_out = .string[]
+  p_err = .string[]
+  pid_str = '0'
+  address crexx 'pid' output p_out error p_err
+  if rc = 0 & p_out[0] >= 1 & strip(p_out[1]) \== '' then pid_str = strip(p_out[1])
+
+  attempt = .int
+  do attempt = 1 to 200
+    cand = base || '/' || prefix || pid_str || '-' || attempt
+    if rxfs..mkdir(cand) = 0 then return cand
+  end
+  return ''
+
+cleanup_scratch: procedure = .void
+  arg scratch = .string, expose tracked = .string[]
+  i = .int
+  ignored = .int
+  do i = 1 to tracked[0]
+    ignored = rxfs..delete(tracked[i])
+  end
+  entries = .string[]
+  cnt = rxfs..listdir(scratch, entries)
+  do i = 1 to cnt
+    ignored = rxfs..delete(scratch || '/' || entries[i])
+  end
+  ignored = rxfs..rmdir(scratch)
+  return

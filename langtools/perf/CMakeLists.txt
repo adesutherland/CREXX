@@ -25,35 +25,77 @@ crexx_enable_vm_platform(rxbvm_audit)
 set_target_properties(rxbvm_audit PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/stage-llperf.cmake" CONTENT
-"file(COPY_FILE \"${CMAKE_CURRENT_SOURCE_DIR}/llperf.py\" \"${CMAKE_BINARY_DIR}/bin/llperf\" ONLY_IF_DIFFERENT)\nfile(CHMOD \"${CMAKE_BINARY_DIR}/bin/llperf\" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)\n")
+set(_llperf_stem "${CMAKE_CURRENT_BINARY_DIR}/llperf-cli")
+set(_llperf_image "${CMAKE_CURRENT_BINARY_DIR}/llperf-linked.rxbin")
+crexx_add_import_root(llperf_imports
+    DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imports"
+    OUTPUT_VARIABLE _llperf_imports
+    FILES
+        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+    DEPENDS library compiler_exit_bin fs)
 
-add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llperf"
-    COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_BINARY_DIR}/stage-llperf.cmake"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/llperf.py" "${CMAKE_CURRENT_BINARY_DIR}/stage-llperf.cmake"
+crexx_add_fixture_command(OUTPUT "${_llperf_stem}.rxbin"
+    BYPRODUCTS "${_llperf_stem}.rxas"
+    COMMAND $<TARGET_FILE:rxc> ${_ll_flags} --no-exe-import
+        -i "${CMAKE_CURRENT_BINARY_DIR}/imports"
+        -o "${_llperf_stem}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/llperf.crexx"
+    COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${_llperf_stem}"
+    DEPENDS rxc rxas llperf_imports ${_llperf_imports}
+        "${CMAKE_CURRENT_SOURCE_DIR}/llperf.crexx"
     VERBATIM)
-add_custom_target(llperf_cli ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/llperf")
 
-crexx_install_targets(rxbvm_audit)
-install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/llperf.py"
-    DESTINATION bin
-    RENAME llperf)
-set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS llperf_cli)
+crexx_add_fixture_command(OUTPUT "${_llperf_image}"
+    COMMAND $<TARGET_FILE:rxlink> -s -o "${_llperf_image}"
+        "${_llperf_stem}.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+    DEPENDS rxlink "${_llperf_stem}.rxbin" library "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+    VERBATIM)
+
+include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
+crexx_add_packed_executable(llperf
+    IMAGE_STEM "${CMAKE_CURRENT_BINARY_DIR}/llperf-linked"
+    STEM "${CMAKE_CURRENT_BINARY_DIR}/llperf-launcher")
+configure_linker_for_static_lib(llperf fs)
+target_link_libraries(llperf rxvml rxpashim)
+set_target_properties(llperf PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_custom_target(llperf_cli DEPENDS llperf)
+
+crexx_install_targets(rxbvm_audit llperf)
 
 if(BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     include("${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake")
+    set(_test_llperf_stem "${CMAKE_CURRENT_BINARY_DIR}/test_llperf")
+    crexx_add_fixture_command(OUTPUT "${_test_llperf_stem}.rxbin"
+        BYPRODUCTS "${_test_llperf_stem}.rxas"
+        COMMAND $<TARGET_FILE:rxc> ${_ll_flags} --no-exe-import
+            -i "${CMAKE_CURRENT_BINARY_DIR}/imports"
+            -o "${_test_llperf_stem}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_llperf.crexx"
+        COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${_test_llperf_stem}"
+        DEPENDS rxc rxas llperf_imports ${_llperf_imports}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_llperf.crexx"
+        VERBATIM)
+    add_custom_target(test_llperf_bin DEPENDS "${_test_llperf_stem}.rxbin")
+
     add_test(NAME langtools_perf_toolkit
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_llperf.py"
-            --rxc "$<TARGET_FILE:rxc>"
-            --rxas "$<TARGET_FILE:rxas>"
-            --audit-vm "$<TARGET_FILE:rxbvm_audit>"
-            --llperf "${CMAKE_BINARY_DIR}/bin/llperf"
+        COMMAND $<TARGET_FILE:rxbvm>
+            "${CMAKE_CURRENT_BINARY_DIR}/test_llperf.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+            $<TARGET_FILE:fs>
+            -a
+            --rxc $<TARGET_FILE:rxc>
+            --rxas $<TARGET_FILE:rxas>
+            --audit-vm $<TARGET_FILE:rxbvm_audit>
+            --llperf $<TARGET_FILE:llperf>
             --library "${CMAKE_BINARY_DIR}/bin/library.rxbin")
     set_tests_properties(langtools_perf_toolkit PROPERTIES
         PASS_REGULAR_EXPRESSION "LLPERF_TOOLKIT[|]PASS"
+        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
         TIMEOUT 90
         LABELS "level-l;interpreter;smoke")
     crexx_label_smoke_tests(langtools_perf_toolkit
-        PREP_TARGETS rxc rxas library rxbvm_audit llperf_cli)
+        PREP_TARGETS rxc rxas rxbvm library fs rxbvm_audit llperf test_llperf_bin)
 endif()

@@ -1,4 +1,25 @@
 cmake_minimum_required(VERSION 3.24)
+include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake" OPTIONAL)
+if(NOT COMMAND crexx_add_packed_executable)
+  function(crexx_add_packed_executable TARGET_NAME)
+    cmake_parse_arguments(CREXX_PACK "" "IMAGE_STEM;IMAGE;STEM" "DEPENDS" ${ARGN})
+    if(CREXX_PACK_IMAGE_STEM)
+      set(_image_stem "${CREXX_PACK_IMAGE_STEM}")
+      set(_image_rxbin "${CREXX_PACK_IMAGE_STEM}.rxbin")
+    else()
+      set(_image_rxbin "${CREXX_PACK_IMAGE}")
+      string(REGEX REPLACE "\\.rxbin$" "" _image_stem "${_image_rxbin}")
+    endif()
+    set(_launcher_stem "${CREXX_PACK_STEM}")
+    if(NOT _launcher_stem)
+      set(_launcher_stem "${_image_stem}-launcher")
+    endif()
+    add_custom_command(OUTPUT "${_launcher_stem}.c"
+      COMMAND $<TARGET_FILE:rxcpack> -o "${_launcher_stem}" "${_image_stem}"
+      DEPENDS rxcpack "${_image_rxbin}" ${CREXX_PACK_DEPENDS} VERBATIM)
+    add_executable(${TARGET_NAME} "${_launcher_stem}.c")
+  endfunction()
+endif()
 crexx_schedule_directory_qa_tier_finalization()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(_products "${CMAKE_CURRENT_BINARY_DIR}/products")
@@ -112,10 +133,9 @@ function(ll_command _language _mode _dir)
     DEPENDS rxlink ${_ll_compiled_target} "${_dir}/${_cli}.rxbin" ${_link_inputs} VERBATIM)
   add_custom_target(llcompiler_${_cli}_${_mode} ALL DEPENDS "${_dir}/${_cli}-linked.rxbin")
   if(_mode STREQUAL "opt" AND _language MATCHES "^[bg]$")
-    add_custom_command(OUTPUT "${_dir}/${_cli}-launcher.c"
-      COMMAND $<TARGET_FILE:rxcpack> -o "${_dir}/${_cli}-launcher" "${_dir}/${_cli}-linked"
-      DEPENDS rxcpack "${_dir}/${_cli}-linked.rxbin" VERBATIM)
-    add_executable(${_cli} "${_dir}/${_cli}-launcher.c")
+    crexx_add_packed_executable(${_cli}
+      IMAGE_STEM "${_dir}/${_cli}-linked"
+      STEM "${_dir}/${_cli}-launcher")
     add_dependencies(${_cli} llcompiler_${_cli}_${_mode})
     set_target_properties(${_cli} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_products}")
     configure_linker_for_static_lib(${_cli} fs)
@@ -318,10 +338,9 @@ foreach(_mode opt noopt)
         COMMAND $<TARGET_FILE:rxlink> -s -o "${_dir}/llrxc-c-command-linked"
           "${_dir}/llccommand.rxbin" ${_c_command_inputs}
         DEPENDS rxlink ${_ll_compiled_target} "${_dir}/llccommand.rxbin" ${_c_command_inputs} VERBATIM)
-      add_custom_command(OUTPUT "${_dir}/llrxc-c-launcher.c"
-        COMMAND $<TARGET_FILE:rxcpack> -o "${_dir}/llrxc-c-launcher" "${_dir}/llrxc-c-command-linked"
-        DEPENDS rxcpack "${_dir}/llrxc-c-command-linked.rxbin" VERBATIM)
-      add_executable(llrxc-c "${_dir}/llrxc-c-launcher.c")
+      crexx_add_packed_executable(llrxc-c
+        IMAGE_STEM "${_dir}/llrxc-c-command-linked"
+        STEM "${_dir}/llrxc-c-launcher")
       set_target_properties(llrxc-c PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_products}")
       configure_linker_for_static_lib(llrxc-c fs)
       configure_linker_for_static_lib(llrxc-c cstream)
@@ -342,10 +361,9 @@ foreach(_mode opt noopt)
           "${_dynamic_dir}/llcruncli.rxbin" ${_dynamic_runtime}
           "${_dynamic_dir}/interpreter.ctl" VERBATIM)
       add_custom_target(llcompiler_llrexx_opt DEPENDS "${_products}/llrexx.rxbin")
-      add_custom_command(OUTPUT "${_dynamic_dir}/llrexx-launcher.c"
-        COMMAND $<TARGET_FILE:rxcpack> -o "${_dynamic_dir}/llrexx-launcher" "${_products}/llrexx"
-        DEPENDS rxcpack "${_products}/llrexx.rxbin" VERBATIM)
-      add_executable(llrexx "${_dynamic_dir}/llrexx-launcher.c")
+      crexx_add_packed_executable(llrexx
+        IMAGE_STEM "${_products}/llrexx"
+        STEM "${_dynamic_dir}/llrexx-launcher")
       add_dependencies(llrexx llcompiler_llrexx_opt)
       set_target_properties(llrexx PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_products}")
       configure_linker_for_static_lib(llrexx fs)
@@ -1731,20 +1749,144 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       PASS_REGULAR_EXPRESSION "LLB[|]array-wire[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_array_wire TARGETS ${_b_prep} rxc)
 
+    set(_implicit_ns_factory_stem "${CMAKE_CURRENT_BINARY_DIR}/check_implicit_ns_factory")
+    crexx_add_import_root(llcompiler_b_implicit_ns_factory_imports
+      DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imports-implicit-ns-factory"
+      OUTPUT_VARIABLE _implicit_ns_factory_imports
+      FILES
+        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+      DEPENDS library compiler_exit_bin fs)
+    add_custom_command(
+      OUTPUT "${_implicit_ns_factory_stem}.rxbin" "${_implicit_ns_factory_stem}.rxas"
+      COMMAND $<TARGET_FILE:rxc> --no-exe-import
+        -i "${CMAKE_CURRENT_BINARY_DIR}/imports-implicit-ns-factory"
+        -o "${_implicit_ns_factory_stem}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/check_implicit_ns_factory.crexx"
+      COMMAND $<TARGET_FILE:rxas> -o "${_implicit_ns_factory_stem}"
+        "${_implicit_ns_factory_stem}"
+      DEPENDS rxc rxas llcompiler_b_implicit_ns_factory_imports ${_implicit_ns_factory_imports}
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/check_implicit_ns_factory.crexx"
+      VERBATIM)
+    add_custom_target(llcompiler_b_implicit_ns_factory_bin
+      DEPENDS "${_implicit_ns_factory_stem}.rxbin")
+    add_test(NAME llcompiler_b_implicit_ns_factory
+      COMMAND $<TARGET_FILE:rxbvm>
+        "${_implicit_ns_factory_stem}.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        $<TARGET_FILE:fs>
+        -a --compiler $<TARGET_FILE:llrxc-b>
+        --rrxas $<TARGET_FILE:rrxas>
+        --llrxlink $<TARGET_FILE:llrxlink>
+        --rxlink $<TARGET_FILE:rxlink>
+        ${_b_vms})
+    set_tests_properties(llcompiler_b_implicit_ns_factory PROPERTIES
+      LABELS "level-l;compiler;levelb" TIMEOUT 600
+      PASS_REGULAR_EXPRESSION "LLB[|]implicit-ns-factory[|]PASS")
+    crexx_register_test_prep_targets(TESTS llcompiler_b_implicit_ns_factory
+      TARGETS ${_b_prep} rxlink fs llcompiler_b_implicit_ns_factory_bin)
+
+    set(_phase3_lowering_stem "${CMAKE_CURRENT_BINARY_DIR}/check_phase3_lowering")
+    crexx_add_import_root(llcompiler_b_phase3_lowering_imports
+      DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imports-phase3-lowering"
+      OUTPUT_VARIABLE _phase3_lowering_imports
+      FILES
+        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+      DEPENDS library compiler_exit_bin fs)
+    add_custom_command(
+      OUTPUT "${_phase3_lowering_stem}.rxbin" "${_phase3_lowering_stem}.rxas"
+      COMMAND $<TARGET_FILE:rxc> --no-exe-import
+        -i "${CMAKE_CURRENT_BINARY_DIR}/imports-phase3-lowering"
+        -o "${_phase3_lowering_stem}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/check_phase3_lowering.crexx"
+      COMMAND $<TARGET_FILE:rxas> -o "${_phase3_lowering_stem}"
+        "${_phase3_lowering_stem}"
+      DEPENDS rxc rxas llcompiler_b_phase3_lowering_imports ${_phase3_lowering_imports}
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/check_phase3_lowering.crexx"
+      VERBATIM)
+    add_custom_target(llcompiler_b_phase3_lowering_bin
+      DEPENDS "${_phase3_lowering_stem}.rxbin")
+    add_test(NAME llcompiler_b_phase3_lowering
+      COMMAND $<TARGET_FILE:rxbvm>
+        "${_phase3_lowering_stem}.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        $<TARGET_FILE:fs>
+        -a --compiler $<TARGET_FILE:llrxc-b>
+        --rxas $<TARGET_FILE:rxas>
+        --rrxas $<TARGET_FILE:rrxas>
+        --llrxlink $<TARGET_FILE:llrxlink>
+        ${_b_vms})
+    set_tests_properties(llcompiler_b_phase3_lowering PROPERTIES
+      LABELS "level-l;compiler;levelb" TIMEOUT 600
+      PASS_REGULAR_EXPRESSION "LLB[|]phase3-lowering[|]PASS")
+    crexx_register_test_prep_targets(TESTS llcompiler_b_phase3_lowering
+      TARGETS ${_b_prep} fs llcompiler_b_phase3_lowering_bin)
+
     # Two complete generations are opt-in even in a combined research build.
     option(CREXX_TEST_LEVELB_GENERATIONS "Register the full pure-Rexx Level B generation test" OFF)
     if(CREXX_TEST_LEVELB_GENERATIONS)
       if(NOT TARGET rxtvm)
         message(FATAL_ERROR "Level B generation qualification requires both concrete VMs")
       endif()
-      add_test(NAME llcompiler_b_generations COMMAND ${Python3_EXECUTABLE} -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/generation.py"
-        --build "${CMAKE_BINARY_DIR}" ${_b_vms})
+      set(_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/levelb-generation")
+      crexx_add_import_root(llcompiler_b_generations_base_imports
+        DIRECTORY "${_gen_dir}/imports-base"
+        OUTPUT_VARIABLE _gen_base_imports
+        FILES
+          "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+          "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+          "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+        DEPENDS library compiler_exit_bin fs)
+      add_custom_command(
+        OUTPUT
+          "${_gen_dir}/generation_sources.rxbin"
+          "${_gen_dir}/generation_sources.rxas"
+          "${_gen_dir}/imports-driver/generation_sources.rxbin"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_gen_dir}/imports-driver"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+          -i "${_gen_dir}/imports-base"
+          -o "${_gen_dir}/generation_sources"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/generation_sources.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o "${_gen_dir}/generation_sources"
+          "${_gen_dir}/generation_sources"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${_gen_dir}/generation_sources.rxbin"
+          "${_gen_dir}/imports-driver/generation_sources.rxbin"
+        DEPENDS rxc rxas llcompiler_b_generations_base_imports ${_gen_base_imports}
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/generation_sources.crexx"
+        VERBATIM)
+      add_custom_command(
+        OUTPUT "${_gen_dir}/generation.rxbin" "${_gen_dir}/generation.rxas"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+          -i "${_gen_dir}/imports-base"
+          -i "${_gen_dir}/imports-driver"
+          -o "${_gen_dir}/generation"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/generation.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o "${_gen_dir}/generation"
+          "${_gen_dir}/generation"
+        DEPENDS rxc rxas llcompiler_b_generations_base_imports ${_gen_base_imports}
+          "${_gen_dir}/generation_sources.rxbin"
+          "${_gen_dir}/imports-driver/generation_sources.rxbin"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/generation.crexx"
+        VERBATIM)
+      add_custom_target(llcompiler_b_generations_driver
+        DEPENDS "${_gen_dir}/generation.rxbin" "${_gen_dir}/generation_sources.rxbin")
+      add_test(NAME llcompiler_b_generations
+        COMMAND $<TARGET_FILE:rxbvm>
+          "${_gen_dir}/generation.rxbin"
+          "${_gen_dir}/generation_sources.rxbin"
+          "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+          $<TARGET_FILE:fs>
+          -a --build "${CMAKE_BINARY_DIR}" ${_b_vms})
       set_tests_properties(llcompiler_b_generations PROPERTIES
         LABELS "level-l;compiler;levelb;qualification" TIMEOUT 86400 RUN_SERIAL TRUE
         PASS_REGULAR_EXPRESSION "LEVEL_B_GENERATION[|]PASS")
       crexx_register_test_prep_targets(TESTS llcompiler_b_generations
-        TARGETS ${_b_prep} rxpa-contract rxlang_bootstrap llcompiler_llrxc-b_opt rrxas_bytecode)
+        TARGETS ${_b_prep} llcompiler_b_generations_driver fs rxpa-contract
+          rxlang_bootstrap llcompiler_llrxc-b_opt rrxas_bytecode)
     endif()
   endif()
 endif()

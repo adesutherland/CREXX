@@ -1,0 +1,1550 @@
+/* Source and package inventory for the pure-Rexx Level B generation check. */
+options levelb
+namespace generation_sources expose generation_inventory source_inventory compilers_dir level_l_dir unicode_data_dir
+import rxfnsb
+import rxfs
+
+compilers_dir: procedure = .string
+  return 'research/level-l/compilers'
+
+level_l_dir: procedure = .string
+  return 'lib/rxfnsl'
+
+unicode_data_dir: procedure = .string
+  return 'lib/rxfnsb/unicode/data/unicode-17.0.0'
+
+generation_inventory: class
+  _ok = .int
+  _error = .string
+  _unit_count = .int
+  _unit_keys = .string[]
+  _unit_components = .string[]
+  _unit_names = .string[]
+  _unit_sources = .string[]
+  _dep_total = .int
+  _dep_starts = .int[]
+  _dep_counts = .int[]
+  _dep_items = .string[]
+  _gram_total = .int
+  _gram_starts = .int[]
+  _gram_counts = .int[]
+  _gram_items = .string[]
+  _pkg_count = .int
+  _pkg_names = .string[]
+  _pkg_member_total = .int
+  _pkg_starts = .int[]
+  _pkg_counts = .int[]
+  _pkg_items = .string[]
+
+  *: factory
+    _ok = 1
+    _error = ''
+    _unit_count = 0
+    _dep_total = 0
+    _gram_total = 0
+    _pkg_count = 0
+    _pkg_member_total = 0
+    return
+
+  ok: method = .int
+    return _ok
+
+  error: method = .string
+    return _error
+
+  fail: method = .void
+    arg message = .string
+    if _ok = 1 then do
+      _ok = 0
+      _error = message
+    end
+    return
+
+  unit_count: method = .int
+    return _unit_count
+
+  find_unit: method = .int
+    arg key = .string
+    i = .int
+    do i = 1 to _unit_count
+      if _unit_keys[i] == key then return i
+    end
+    return 0
+
+  unit_key: method = .string
+    arg index = .int
+    return _unit_keys[index]
+
+  unit_component: method = .string
+    arg index = .int
+    return _unit_components[index]
+
+  unit_name: method = .string
+    arg index = .int
+    return _unit_names[index]
+
+  unit_source: method = .string
+    arg index = .int
+    return _unit_sources[index]
+
+  unit_dep_count: method = .int
+    arg index = .int
+    return _dep_counts[index]
+
+  unit_dep: method = .string
+    arg index = .int, dep_index = .int
+    slot = .int
+    slot = _dep_starts[index] + dep_index - 1
+    return _dep_items[slot]
+
+  unit_grammar_count: method = .int
+    arg index = .int
+    return _gram_counts[index]
+
+  unit_grammar_arg: method = .string
+    arg index = .int, arg_index = .int
+    slot = .int
+    slot = _gram_starts[index] + arg_index - 1
+    return _gram_items[slot]
+
+  package_count: method = .int
+    return _pkg_count
+
+  find_package: method = .int
+    arg name = .string
+    i = .int
+    do i = 1 to _pkg_count
+      if _pkg_names[i] == name then return i
+    end
+    return 0
+
+  package_name: method = .string
+    arg index = .int
+    return _pkg_names[index]
+
+  package_member_count: method = .int
+    arg index = .int
+    return _pkg_counts[index]
+
+  package_member: method = .string
+    arg index = .int, member_index = .int
+    slot = .int
+    slot = _pkg_starts[index] + member_index - 1
+    return _pkg_items[slot]
+
+  add_unit: method = .int
+    arg component = .string, name = .string, source = .string, deps = .string[], grammar = .string[]
+    idx = .int
+    i = .int
+    dep_n = .int
+    gram_n = .int
+    idx = _unit_count + 1
+    _unit_count = idx
+    _unit_keys[idx] = component || '/' || name
+    _unit_components[idx] = component
+    _unit_names[idx] = name
+    _unit_sources[idx] = source
+
+    dep_n = deps[0]
+    _dep_starts[idx] = _dep_total + 1
+    _dep_counts[idx] = dep_n
+    do i = 1 to dep_n
+      _dep_total = _dep_total + 1
+      _dep_items[_dep_total] = deps[i]
+    end
+
+    gram_n = grammar[0]
+    _gram_starts[idx] = _gram_total + 1
+    _gram_counts[idx] = gram_n
+    do i = 1 to gram_n
+      _gram_total = _gram_total + 1
+      _gram_items[_gram_total] = grammar[i]
+    end
+    return idx
+
+  add_package: method = .int
+    arg name = .string, members = .string[]
+    idx = .int
+    i = .int
+    mem_n = .int
+    idx = _pkg_count + 1
+    _pkg_count = idx
+    _pkg_names[idx] = name
+    mem_n = members[0]
+    _pkg_starts[idx] = _pkg_member_total + 1
+    _pkg_counts[idx] = mem_n
+    do i = 1 to mem_n
+      _pkg_member_total = _pkg_member_total + 1
+      _pkg_items[_pkg_member_total] = members[i]
+    end
+    return idx
+
+is_space_byte: procedure = .int
+  arg b = .int
+  if b = 32 | b = 9 | b = 10 | b = 13 | b = 11 | b = 12 then return 1
+  return 0
+
+is_hspace_byte: procedure = .int
+  arg b = .int
+  if b = 32 | b = 9 | b = 11 | b = 12 then return 1
+  return 0
+
+is_word_byte: procedure = .int
+  arg b = .int
+  if b >= 97 & b <= 122 then return 1
+  if b >= 65 & b <= 90 then return 1
+  if b >= 48 & b <= 57 then return 1
+  if b = 95 then return 1
+  return 0
+
+is_name_byte: procedure = .int
+  arg b = .int
+  if b >= 97 & b <= 122 then return 1
+  if b >= 65 & b <= 90 then return 1
+  if b >= 48 & b <= 57 then return 1
+  if b = 95 | b = 63 then return 1
+  return 0
+
+is_valid_word_text: procedure = .int
+  arg text = .string
+  raw = .binary
+  n = .int
+  i = .int
+  b = .int
+  raw = text as .binary
+  n = 0
+  assembler blen n,raw
+  if n <= 0 then return 0
+  do i = 0 to n - 1
+    b = 0
+    assembler getbyte b,raw,i
+    if is_word_byte(b) = 0 then return 0
+  end
+  return 1
+
+slice_string: procedure = .string
+  arg buf = .binary, start = .int, count = .int
+  part = .binary
+  if count <= 0 then return ''
+  assembler bslice part,buf,start,count
+  return part as .string
+
+array_has: procedure = .int
+  arg items = .string[], needle = .string
+  i = .int
+  do i = 1 to items[0]
+    if items[i] == needle then return 1
+  end
+  return 0
+
+add_unique: procedure = .void
+  arg expose items = .string[], item = .string
+  if array_has(items, item) = 0 then call arrayappend items, item
+  return
+
+map_find: procedure = .int
+  arg keys = .string[], count = .int, key = .string
+  i = .int
+  do i = 1 to count
+    if keys[i] == key then return i
+  end
+  return 0
+
+map_put: procedure = .void
+  arg expose keys = .string[], expose vals = .string[], expose count = .int, key = .string, val = .string
+  idx = .int
+  idx = map_find(keys, count, key)
+  if idx = 0 then do
+    count = count + 1
+    idx = count
+    keys[idx] = key
+  end
+  vals[idx] = val
+  return
+
+remove_suffix: procedure = .string
+  arg text = .string, suffix = .string
+  tlen = .int
+  slen = .int
+  tlen = length(text)
+  slen = length(suffix)
+  if slen > 0 & tlen >= slen then do
+    if right(text, slen) == suffix then return left(text, tlen - slen)
+  end
+  return text
+
+split_whitespace_bytes: procedure = .void
+  arg buf = .binary, start_off = .int, end_off = .int, expose out = .string[]
+  p = .int
+  wstart = .int
+  b = .int
+  call arraydrop out
+  p = start_off
+  do while p < end_off
+    b = 0
+    assembler getbyte b,buf,p
+    if is_space_byte(b) then do
+      p = p + 1
+      iterate
+    end
+    wstart = p
+    p = p + 1
+    do while p < end_off
+      b = 0
+      assembler getbyte b,buf,p
+      if is_space_byte(b) then leave
+      p = p + 1
+    end
+    call arrayappend out, slice_string(buf, wstart, p - wstart)
+  end
+  return
+
+read_checked_bytes: procedure = .binary
+  arg path = .string, expose err = .string
+  result = .binary
+  if rxfs..isfile(path) = 0 then do
+    err = 'missing file ' || path
+    return result
+  end
+  do
+    result = readbinary(path)
+  on signal
+    err = 'cannot read file ' || path
+    return result
+  end
+  return result
+
+/* Mask literals and balanced block comments for inventory hints only. */
+metadata_bytes: procedure = .binary
+  arg raw = .binary, expose err = .string
+  buf = .binary
+  clean = .binary
+  raw_len = .int
+  out_len = .int
+  clean_len = .int
+  i = .int
+  k = .int
+  m = .int
+  b = .int
+  b2 = .int
+  quote_end = .int
+  depth = .int
+  space_byte = .int
+  nl_byte = .int
+
+  space_byte = 32
+  nl_byte = 10
+  raw_len = 0
+  assembler blen raw_len,raw
+  if raw_len = 0 then return clean
+
+  assembler bresize buf,raw_len
+  out_len = 0
+  i = 0
+  do while i < raw_len
+    b = 0
+    assembler getbyte b,raw,i
+    if b = 13 then do
+      if i + 1 < raw_len then do
+        b2 = 0
+        k = i + 1
+        assembler getbyte b2,raw,k
+        if b2 = 10 then i = i + 1
+      end
+      b = 10
+    end
+    else if b >= 65 & b <= 90 then b = b + 32
+    assembler setbyte buf,out_len,b
+    out_len = out_len + 1
+    i = i + 1
+  end
+  if out_len < raw_len then assembler bresize buf,out_len
+
+  i = 0
+  do while i < out_len
+    b = 0
+    assembler getbyte b,buf,i
+    if b = 47 & i + 1 < out_len then do
+      b2 = 0
+      k = i + 1
+      assembler getbyte b2,buf,k
+      if b2 = 42 then do
+        assembler setbyte buf,i,space_byte
+        assembler setbyte buf,k,space_byte
+        i = i + 2
+        depth = 1
+        do while depth > 0
+          if i >= out_len then do
+            err = 'unterminated block comment while reading generation inventory'
+            return clean
+          end
+          b = 0
+          assembler getbyte b,buf,i
+          if b = 47 & i + 1 < out_len then do
+            b2 = 0
+            k = i + 1
+            assembler getbyte b2,buf,k
+            if b2 = 42 then do
+              assembler setbyte buf,i,space_byte
+              assembler setbyte buf,k,space_byte
+              depth = depth + 1
+              i = i + 2
+              iterate
+            end
+          end
+          if b = 42 & i + 1 < out_len then do
+            b2 = 0
+            k = i + 1
+            assembler getbyte b2,buf,k
+            if b2 = 47 then do
+              assembler setbyte buf,i,space_byte
+              assembler setbyte buf,k,space_byte
+              depth = depth - 1
+              i = i + 2
+              iterate
+            end
+          end
+          if b <> nl_byte then assembler setbyte buf,i,space_byte
+          i = i + 1
+        end
+        iterate
+      end
+    end
+    if b = 39 | b = 34 then do
+      quote_end = -1
+      k = i + 1
+      do while k < out_len
+        b2 = 0
+        assembler getbyte b2,buf,k
+        if b2 = b then do
+          if k + 1 < out_len then do
+            m = k + 1
+            b2 = 0
+            assembler getbyte b2,buf,m
+            if b2 = b then do
+              k = k + 2
+              iterate
+            end
+          end
+          quote_end = k
+          leave
+        end
+        k = k + 1
+      end
+      if quote_end >= i then do
+        do m = i to quote_end
+          b2 = 0
+          assembler getbyte b2,buf,m
+          if b2 <> nl_byte then assembler setbyte buf,m,space_byte
+        end
+        i = quote_end + 1
+        iterate
+      end
+    end
+    i = i + 1
+  end
+
+  assembler bresize clean,out_len
+  clean_len = 0
+  i = 0
+  do while i < out_len
+    b = 0
+    assembler getbyte b,buf,i
+    if b = 44 then do
+      k = i + 1
+      do while k < out_len
+        b2 = 0
+        assembler getbyte b2,buf,k
+        if b2 <> 32 & b2 <> 9 then leave
+        k = k + 1
+      end
+      if k < out_len then do
+        b2 = 0
+        assembler getbyte b2,buf,k
+        if b2 = 10 then do
+          k = k + 1
+          do while k < out_len
+            b2 = 0
+            assembler getbyte b2,buf,k
+            if b2 <> 32 & b2 <> 9 then leave
+            k = k + 1
+          end
+          assembler setbyte clean,clean_len,space_byte
+          clean_len = clean_len + 1
+          i = k
+          iterate
+        end
+      end
+    end
+    assembler setbyte clean,clean_len,b
+    clean_len = clean_len + 1
+    i = i + 1
+  end
+  if clean_len < out_len then assembler bresize clean,clean_len
+  return clean
+
+match_literal_at: procedure = .int
+  arg buf = .binary, buf_len = .int, pos = .int, lit = .string
+  lit_bin = .binary
+  lit_len = .int
+  i = .int
+  b1 = .int
+  b2 = .int
+   off = .int
+  lit_bin = lit as .binary
+  lit_len = 0
+  assembler blen lit_len,lit_bin
+  if pos < 0 | pos + lit_len > buf_len then return 0
+  do i = 0 to lit_len - 1
+    b1 = 0
+    b2 = 0
+    off = pos + i
+    assembler getbyte b1,buf,off
+    assembler getbyte b2,lit_bin,i
+    if b1 <> b2 then return 0
+  end
+  return 1
+
+extract_namespace: procedure = .void
+  arg text = .binary, expose ns_name = .string, expose expose_words = .string[]
+  n = .int
+  line_start = .int
+  p = .int
+  q = .int
+  r = .int
+  s = .int
+  t = .int
+  u = .int
+  b = .int
+  ns_name = ''
+  call arraydrop expose_words
+  n = 0
+  assembler blen n,text
+  line_start = 0
+  do while line_start < n
+    p = line_start
+    do while p < n
+      b = 0
+      assembler getbyte b,text,p
+      if b = 10 | is_hspace_byte(b) = 0 then leave
+      p = p + 1
+    end
+    if p + 9 < n & match_literal_at(text, n, p, 'namespace') then do
+      b = 0
+      q = p + 9
+      assembler getbyte b,text,q
+      if is_space_byte(b) then do
+        do while q < n
+          b = 0
+          assembler getbyte b,text,q
+          if is_space_byte(b) = 0 then leave
+          q = q + 1
+        end
+        if q < n then do
+          b = 0
+          assembler getbyte b,text,q
+          if is_name_byte(b) then do
+            r = q + 1
+            do while r < n
+              b = 0
+              assembler getbyte b,text,r
+              if is_name_byte(b) = 0 then leave
+              r = r + 1
+            end
+            ns_name = slice_string(text, q, r - q)
+            s = r
+            do while s < n
+              b = 0
+              assembler getbyte b,text,s
+              if is_space_byte(b) = 0 then leave
+              s = s + 1
+            end
+            if s > r & s + 6 < n & match_literal_at(text, n, s, 'expose') then do
+              t = s + 6
+              b = 0
+              assembler getbyte b,text,t
+              if is_space_byte(b) then do
+                do while t < n
+                  b = 0
+                  assembler getbyte b,text,t
+                  if b = 10 | is_hspace_byte(b) = 0 then leave
+                  t = t + 1
+                end
+                u = t
+                do while u < n
+                  b = 0
+                  assembler getbyte b,text,u
+                  if b = 10 then leave
+                  u = u + 1
+                end
+                if u > t then call split_whitespace_bytes text, t, u, expose_words
+              end
+            end
+            return
+          end
+        end
+      end
+    end
+    do while line_start < n
+      b = 0
+      assembler getbyte b,text,line_start
+      line_start = line_start + 1
+      if b = 10 then leave
+    end
+  end
+  return
+
+extract_imports: procedure = .void
+  arg text = .binary, expose imports = .string[]
+  n = .int
+  line_start = .int
+  p = .int
+  q = .int
+  r = .int
+  b = .int
+  call arraydrop imports
+  n = 0
+  assembler blen n,text
+  line_start = 0
+  do while line_start < n
+    p = line_start
+    do while p < n
+      b = 0
+      assembler getbyte b,text,p
+      if b = 10 | is_hspace_byte(b) = 0 then leave
+      p = p + 1
+    end
+    if p + 6 < n & match_literal_at(text, n, p, 'import') then do
+      q = p + 6
+      b = 0
+      assembler getbyte b,text,q
+      if is_space_byte(b) then do
+        do while q < n
+          b = 0
+          assembler getbyte b,text,q
+          if is_space_byte(b) = 0 then leave
+          q = q + 1
+        end
+        if q < n then do
+          b = 0
+          assembler getbyte b,text,q
+          if is_name_byte(b) then do
+            r = q + 1
+            do while r < n
+              b = 0
+              assembler getbyte b,text,r
+              if is_name_byte(b) = 0 then leave
+              r = r + 1
+            end
+            call arrayappend imports, slice_string(text, q, r - q)
+          end
+        end
+      end
+    end
+    do while line_start < n
+      b = 0
+      assembler getbyte b,text,line_start
+      line_start = line_start + 1
+      if b = 10 then leave
+    end
+  end
+  return
+
+extract_declarations: procedure = .void
+  arg text = .binary, expose decls = .string[]
+  n = .int
+  line_start = .int
+  p = .int
+  q = .int
+  r = .int
+  s = .int
+  b = .int
+  call arraydrop decls
+  n = 0
+  assembler blen n,text
+  line_start = 0
+  do while line_start < n
+    p = line_start
+    do while p < n
+      b = 0
+      assembler getbyte b,text,p
+      if b = 10 | is_hspace_byte(b) = 0 then leave
+      p = p + 1
+    end
+    if p < n then do
+      b = 0
+      assembler getbyte b,text,p
+      if is_name_byte(b) then do
+        q = p + 1
+        do while q < n
+          b = 0
+          assembler getbyte b,text,q
+          if is_name_byte(b) = 0 then leave
+          q = q + 1
+        end
+        r = q
+        do while r < n
+          b = 0
+          assembler getbyte b,text,r
+          if is_space_byte(b) = 0 then leave
+          r = r + 1
+        end
+        if r < n then do
+          b = 0
+          assembler getbyte b,text,r
+          if b = 58 then do
+            s = r + 1
+            do while s < n
+              b = 0
+              assembler getbyte b,text,s
+              if is_space_byte(b) = 0 then leave
+              s = s + 1
+            end
+            if s < n then do
+              b = 0
+              assembler getbyte b,text,s
+              if is_word_byte(b) then call add_unique decls, slice_string(text, p, q - p)
+            end
+          end
+        end
+      end
+    end
+    do while line_start < n
+      b = 0
+      assembler getbyte b,text,line_start
+      line_start = line_start + 1
+      if b = 10 then leave
+    end
+  end
+  return
+
+extract_calls: procedure = .void
+  arg text = .binary, expose calls = .string[]
+  n = .int
+  pos = .int
+  prev_pos = .int
+  prev_b = .int
+  b = .int
+  k = .int
+  m = .int
+  boundary = .int
+  call arraydrop calls
+  n = 0
+  assembler blen n,text
+  pos = 0
+  do while pos < n
+    b = 0
+    assembler getbyte b,text,pos
+    boundary = 1
+    if pos > 0 then do
+      prev_pos = pos - 1
+      prev_b = 0
+      assembler getbyte prev_b,text,prev_pos
+      if is_word_byte(prev_b) then boundary = 0
+    end
+    if boundary & pos + 4 < n & match_literal_at(text, n, pos, 'call') then do
+      k = pos + 4
+      b = 0
+      assembler getbyte b,text,k
+      if is_space_byte(b) then do
+        do while k < n
+          b = 0
+          assembler getbyte b,text,k
+          if is_space_byte(b) = 0 then leave
+          k = k + 1
+        end
+        if k < n then do
+          b = 0
+          assembler getbyte b,text,k
+          if is_name_byte(b) then do
+            m = k + 1
+            do while m < n
+              b = 0
+              assembler getbyte b,text,m
+              if is_name_byte(b) = 0 then leave
+              m = m + 1
+            end
+            call add_unique calls, slice_string(text, k, m - k)
+            pos = m
+            iterate
+          end
+        end
+      end
+    end
+    b = 0
+    assembler getbyte b,text,pos
+    if is_name_byte(b) then do
+      m = pos + 1
+      do while m < n
+        b = 0
+        assembler getbyte b,text,m
+        if is_name_byte(b) = 0 then leave
+        m = m + 1
+      end
+      k = m
+      do while k < n
+        b = 0
+        assembler getbyte b,text,k
+        if is_space_byte(b) = 0 then leave
+        k = k + 1
+      end
+      if k < n then do
+        b = 0
+        assembler getbyte b,text,k
+        if b = 40 then do
+          call add_unique calls, slice_string(text, pos, m - pos)
+          pos = k + 1
+          iterate
+        end
+      end
+      pos = m
+      iterate
+    end
+    pos = pos + 1
+  end
+  return
+
+extract_rxas_meta_exports: procedure = .void
+  arg raw = .binary, provider_name = .string, expose exp_spaces = .string[], expose exp_keys = .string[], expose exp_vals = .string[], expose exp_count = .int
+  n = .int
+  line_start = .int
+  line_end = .int
+  p = .int
+  q = .int
+  dot_pos = .int
+  b = .int
+  quoted = .string
+  ns_part = .string
+  sym_part = .string
+  full_key = .string
+
+  n = 0
+  assembler blen n,raw
+  line_start = 0
+  do while line_start < n
+    line_end = line_start
+    do while line_end < n
+      b = 0
+      assembler getbyte b,raw,line_end
+      if b = 10 then leave
+      line_end = line_end + 1
+    end
+    p = line_start
+    do while p < line_end
+      b = 0
+      assembler getbyte b,raw,p
+      if is_hspace_byte(b) = 0 then leave
+      p = p + 1
+    end
+    if p + 5 < line_end & match_literal_at(raw, line_end, p, '.meta') then do
+      p = p + 5
+      b = 0
+      assembler getbyte b,raw,p
+      if is_hspace_byte(b) then do
+        do while p < line_end
+          b = 0
+          assembler getbyte b,raw,p
+          if is_hspace_byte(b) = 0 then leave
+          p = p + 1
+        end
+        if p < line_end then do
+          b = 0
+          assembler getbyte b,raw,p
+          if b = 34 then do
+            p = p + 1
+            q = p
+            do while q < line_end
+              b = 0
+              assembler getbyte b,raw,q
+              if b = 34 then leave
+              q = q + 1
+            end
+            if q < line_end then do
+              quoted = slice_string(raw, p, q - p)
+              p = q + 1
+              do while p < line_end
+                b = 0
+                assembler getbyte b,raw,p
+                if is_hspace_byte(b) = 0 then leave
+                p = p + 1
+              end
+              if p < line_end then do
+                b = 0
+                assembler getbyte b,raw,p
+                if b = 61 then do
+                  p = p + 1
+                  do while p < line_end
+                    b = 0
+                    assembler getbyte b,raw,p
+                    if is_hspace_byte(b) = 0 then leave
+                    p = p + 1
+                  end
+                  if p + 3 <= line_end & match_literal_at(raw, line_end, p, '"b"') then do
+                    dot_pos = pos('.', quoted)
+                    if dot_pos > 1 & dot_pos < length(quoted) then do
+                      ns_part = lower(left(quoted, dot_pos - 1))
+                      sym_part = lower(substr(quoted, dot_pos + 1))
+                      if is_valid_word_text(ns_part) & is_valid_word_text(sym_part) then do
+                        full_key = ns_part || '.' || sym_part
+                        call record_library_export exp_spaces, exp_keys, exp_vals, exp_count, ns_part, full_key, provider_name
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+    line_start = line_end + 1
+  end
+  return
+
+record_library_export: procedure = .void
+  arg expose exp_spaces = .string[], expose exp_keys = .string[], expose exp_vals = .string[], expose exp_count = .int, space = .string, full_key = .string, provider = .string
+  idx = .int
+  idx = map_find(exp_keys, exp_count, full_key)
+  if idx = 0 then do
+    exp_count = exp_count + 1
+    idx = exp_count
+    exp_keys[idx] = full_key
+    exp_spaces[idx] = space
+  end
+  exp_vals[idx] = provider
+  return
+
+cmake_members: procedure = .void
+  arg root = .string, folder = .string, variable = .string, suffix = .string, expose stems = .string[], expose err = .string
+  raw = .binary
+  stripped = .binary
+  n = .int
+  out_len = .int
+  i = .int
+  b = .int
+  b2 = .int
+  k = .int
+  in_comment = .int
+  line_start = .int
+  prefix = .string
+  plen = .int
+  body_start = .int
+  body_end = .int
+  tokens = .string[]
+  stem = .string
+
+  call arraydrop stems
+  raw = read_checked_bytes(root || '/' || folder || '/CMakeLists.txt', err)
+  if err <> '' then return
+  n = 0
+  assembler blen n,raw
+  assembler bresize stripped,n
+  out_len = 0
+  in_comment = 0
+  i = 0
+  do while i < n
+    b = 0
+    assembler getbyte b,raw,i
+    if b = 13 then do
+      if i + 1 < n then do
+        k = i + 1
+        b2 = 0
+        assembler getbyte b2,raw,k
+        if b2 = 10 then i = i + 1
+      end
+      b = 10
+    end
+    if in_comment then do
+      if b = 10 then do
+        in_comment = 0
+        assembler setbyte stripped,out_len,b
+        out_len = out_len + 1
+      end
+    end
+    else do
+      if b = 35 then in_comment = 1
+      else do
+        assembler setbyte stripped,out_len,b
+        out_len = out_len + 1
+      end
+    end
+    i = i + 1
+  end
+  if out_len < n then assembler bresize stripped,out_len
+
+  prefix = 'set(' || variable
+  plen = length(prefix)
+  body_start = -1
+  body_end = -1
+  line_start = 0
+  do while line_start < out_len
+    if line_start + plen < out_len & match_literal_at(stripped, out_len, line_start, prefix) then do
+      k = line_start + plen
+      b = 0
+      assembler getbyte b,stripped,k
+      if is_space_byte(b) then do
+        do while k < out_len
+          b = 0
+          assembler getbyte b,stripped,k
+          if is_space_byte(b) = 0 then leave
+          k = k + 1
+        end
+        body_start = k
+        do while k < out_len
+          b = 0
+          assembler getbyte b,stripped,k
+          if b = 41 then do
+            body_end = k
+            leave
+          end
+          k = k + 1
+        end
+        leave
+      end
+    end
+    do while line_start < out_len
+      b = 0
+      assembler getbyte b,stripped,line_start
+      line_start = line_start + 1
+      if b = 10 then leave
+    end
+  end
+
+  if body_start < 0 | body_end < 0 then do
+    err = 'missing ' || variable || ' inventory in ' || folder
+    return
+  end
+
+  call split_whitespace_bytes stripped, body_start, body_end, tokens
+  do i = 1 to tokens[0]
+    stem = remove_suffix(tokens[i], suffix)
+    if is_valid_word_text(stem) = 0 | array_has(stems, stem) then do
+      err = 'invalid ' || variable || ' inventory in ' || folder
+      return
+    end
+    call arrayappend stems, stem
+  end
+  return
+
+list_directory_stems: procedure = .void
+  arg dir_path = .string, suffix = .string, expose stems = .string[], expose err = .string
+  entries = .string[]
+  count = .int
+  i = .int
+  entry = .string
+  slen = .int
+  elen = .int
+  ignored = .int
+
+  call arraydrop stems
+  count = rxfs..listdir(dir_path, entries)
+  if count < 0 then do
+    err = 'cannot list directory ' || dir_path
+    return
+  end
+  slen = length(suffix)
+  do i = 1 to entries[0]
+    entry = entries[i]
+    elen = length(entry)
+    if elen > slen & right(entry, slen) == suffix then do
+      if rxfs..isfile(dir_path || '/' || entry) then do
+        call arrayappend stems, left(entry, elen - slen)
+      end
+    end
+  end
+  if stems[0] > 1 then ignored = arraysort(stems)
+  return
+
+check_library_folder_inventory: procedure = .void
+  arg root = .string, folder = .string, names = .string[], inactive = .string[], suffix = .string, expose err = .string
+  expected = .string[]
+  actual = .string[]
+  missing = .string[]
+  extra = .string[]
+  i = .int
+  ignored = .int
+
+  do i = 1 to names[0]
+    if array_has(inactive, names[i]) then do
+      err = folder || ' inventory changed, inactive member ' || names[i] || ' is selected'
+      return
+    end
+    call add_unique expected, names[i]
+  end
+  do i = 1 to inactive[0]
+    call add_unique expected, inactive[i]
+  end
+  if expected[0] > 1 then ignored = arraysort(expected)
+
+  call list_directory_stems root || '/' || folder, suffix, actual, err
+  if err <> '' then return
+
+  do i = 1 to expected[0]
+    if array_has(actual, expected[i]) = 0 then call arrayappend missing, expected[i]
+  end
+  do i = 1 to actual[0]
+    if array_has(expected, actual[i]) = 0 then call arrayappend extra, actual[i]
+  end
+  if missing[0] > 0 | extra[0] > 0 then do
+    err = folder || ' inventory changed, missing [' || arrayjoin(missing, ', ') || '], new [' || arrayjoin(extra, ', ') || ']'
+  end
+  return
+
+populate_library_units: procedure = .void
+  arg root = .string, expose inv = .generation_inventory, expose library_members = .string[], expose err = .string
+  bif_rexx = .string
+  bif_rxas = .string
+  address_name = .string
+  rexx_names = .string[]
+  rxas_names = .string[]
+  inactive_rexx = .string[]
+  inactive_rxas = .string[]
+  rxas_all = .string[]
+  rexx_texts = .binary[]
+  exp_spaces = .string[]
+  exp_keys = .string[]
+  exp_vals = .string[]
+  exp_count = .int
+  empty_arr = .string[]
+  raw = .binary
+  text = .binary
+  ns_name = .string
+  expose_words = .string[]
+  explicit_imports = .string[]
+  namespaces = .string[]
+  local_decls = .string[]
+  raw_calls = .string[]
+  calls = .string[]
+  providers = .string[]
+  deps = .string[]
+  dep_keys = .string[]
+  i = .int
+  j = .int
+  k = .int
+  name = .string
+  sym = .string
+  full_key = .string
+  space = .string
+  first_provider = .string
+  idx = .int
+  ignored = .int
+
+  bif_rexx = 'lib/rxfnsb/rexx'
+  bif_rxas = 'lib/rxfnsb/rxas'
+  address_name = '_rxvml_address_native'
+
+  call cmake_members root, bif_rexx, 'BIFS', '.crexx', rexx_names, err
+  if err <> '' then return
+  call cmake_members root, bif_rxas, 'RXASBINS', '.rxbin', rxas_names, err
+  if err <> '' then return
+
+  inactive_rexx[1] = 'fail'
+  inactive_rexx[2] = 'test'
+  inactive_rxas[1] = address_name
+  inactive_rxas[2] = 'dectest'
+  inactive_rxas[3] = 'testbifs'
+  inactive_rxas[4] = 'pos'
+  inactive_rxas[5] = 'lastpos'
+  inactive_rxas[6] = 'words'
+
+  call check_library_folder_inventory root, bif_rexx, rexx_names, inactive_rexx, '.crexx', err
+  if err <> '' then return
+  call check_library_folder_inventory root, bif_rxas, rxas_names, inactive_rxas, '.rxas', err
+  if err <> '' then return
+
+  exp_count = 0
+  do i = 1 to rexx_names[0]
+    name = rexx_names[i]
+    raw = read_checked_bytes(root || '/' || bif_rexx || '/' || name || '.crexx', err)
+    if err <> '' then return
+    text = metadata_bytes(raw, err)
+    if err <> '' then return
+    rexx_texts[i] = text
+    call extract_namespace text, ns_name, expose_words
+    if ns_name <> '' then do
+      do j = 1 to expose_words[0]
+        sym = expose_words[j]
+        full_key = ns_name || '.' || sym
+        if map_find(exp_keys, exp_count, full_key) > 0 then do
+          err = 'duplicate ' || full_key || ' in library sources'
+          return
+        end
+        call record_library_export exp_spaces, exp_keys, exp_vals, exp_count, ns_name, full_key, name
+      end
+    end
+  end
+
+  do i = 1 to rxas_names[0]
+    call arrayappend rxas_all, rxas_names[i]
+  end
+  call arrayappend rxas_all, address_name
+
+  do i = 1 to rxas_all[0]
+    name = rxas_all[i]
+    raw = read_checked_bytes(root || '/' || bif_rxas || '/' || name || '.rxas', err)
+    if err <> '' then return
+    call extract_rxas_meta_exports raw, name, exp_spaces, exp_keys, exp_vals, exp_count
+    ignored = inv.add_unit('library', name, bif_rxas || '/' || name || '.rxas', empty_arr, empty_arr)
+  end
+
+  do i = 1 to rexx_names[0]
+    name = rexx_names[i]
+    text = rexx_texts[i]
+    call extract_namespace text, ns_name, expose_words
+    call extract_imports text, explicit_imports
+    call arraydrop namespaces
+    do j = 1 to explicit_imports[0]
+      call add_unique namespaces, explicit_imports[j]
+    end
+    if ns_name <> '' then call add_unique namespaces, ns_name
+    if namespaces[0] > 1 then ignored = arraysort(namespaces)
+
+    call extract_declarations text, local_decls
+    call extract_calls text, raw_calls
+    call arraydrop calls
+    do j = 1 to raw_calls[0]
+      if array_has(local_decls, raw_calls[j]) = 0 then call arrayappend calls, raw_calls[j]
+    end
+
+    call arraydrop deps
+    do j = 1 to namespaces[0]
+      space = namespaces[j]
+      call arraydrop providers
+      do k = 1 to calls[0]
+        full_key = space || '.' || calls[k]
+        idx = map_find(exp_keys, exp_count, full_key)
+        if idx > 0 then call add_unique providers, exp_vals[idx]
+      end
+      if providers[0] = 0 & array_has(explicit_imports, space) then do
+        first_provider = ''
+        do k = 1 to exp_count
+          if exp_spaces[k] == space then do
+            first_provider = exp_vals[k]
+            leave
+          end
+        end
+        if first_provider == '' then do
+          err = name || ': unknown imported library namespace ' || space
+          return
+        end
+        call add_unique providers, first_provider
+      end
+      do k = 1 to providers[0]
+        if providers[k] \== name then call add_unique deps, providers[k]
+      end
+    end
+    if deps[0] > 1 then ignored = arraysort(deps)
+    call arraydrop dep_keys
+    do j = 1 to deps[0]
+      call arrayappend dep_keys, 'library/' || deps[j]
+    end
+    ignored = inv.add_unit('library', name, bif_rexx || '/' || name || '.crexx', dep_keys, empty_arr)
+  end
+
+  call arraydrop library_members
+  do i = 1 to rexx_names[0]
+    call arrayappend library_members, 'library/' || rexx_names[i]
+  end
+  do i = 1 to rxas_names[0]
+    call arrayappend library_members, 'library/' || rxas_names[i]
+  end
+  return
+
+queue_rex_sources: procedure = .void
+  arg root = .string, component = .string, folder = .string, names = .string[], variant = .string, expose ns_keys = .string[], expose ns_vals = .string[], expose ns_count = .int, expose rex_comp = .string[], expose rex_name = .string[], expose rex_src = .string[], expose rex_var = .string[], expose rex_imp_starts = .int[], expose rex_imp_counts = .int[], expose rex_imp_items = .string[], expose rex_imp_total = .int, expose rex_count = .int, expose member_keys = .string[], expose err = .string
+  i = .int
+  j = .int
+  name = .string
+  source = .string
+  unit_key = .string
+  raw = .binary
+  text = .binary
+  ns_name = .string
+  expose_words = .string[]
+  imports = .string[]
+
+  call arraydrop member_keys
+  do i = 1 to names[0]
+    name = names[i]
+    source = folder || '/' || name || '.crexx'
+    raw = read_checked_bytes(root || '/' || source, err)
+    if err <> '' then return
+    text = metadata_bytes(raw, err)
+    if err <> '' then return
+    unit_key = component || '/' || name
+    call extract_namespace text, ns_name, expose_words
+    if ns_name <> '' then do
+      if variant == 'ordinary' & map_find(ns_keys, ns_count, ns_name) > 0 then do
+        err = source || ': duplicate namespace ' || ns_name
+        return
+      end
+      call map_put ns_keys, ns_vals, ns_count, ns_name, unit_key
+    end
+    call extract_imports text, imports
+    rex_count = rex_count + 1
+    rex_comp[rex_count] = component
+    rex_name[rex_count] = name
+    rex_src[rex_count] = source
+    rex_var[rex_count] = variant
+    rex_imp_starts[rex_count] = rex_imp_total + 1
+    rex_imp_counts[rex_count] = imports[0]
+    do j = 1 to imports[0]
+      rex_imp_total = rex_imp_total + 1
+      rex_imp_items[rex_imp_total] = imports[j]
+    end
+    call arrayappend member_keys, unit_key
+  end
+  return
+
+queue_rex_directory: procedure = .void
+  arg root = .string, component = .string, folder = .string, variant = .string, expose ns_keys = .string[], expose ns_vals = .string[], expose ns_count = .int, expose rex_comp = .string[], expose rex_name = .string[], expose rex_src = .string[], expose rex_var = .string[], expose rex_imp_starts = .int[], expose rex_imp_counts = .int[], expose rex_imp_items = .string[], expose rex_imp_total = .int, expose rex_count = .int, expose member_keys = .string[], expose err = .string
+  names = .string[]
+  call arraydrop member_keys
+  call list_directory_stems root || '/' || folder, '.crexx', names, err
+  if err <> '' then return
+  if names[0] = 0 then do
+    err = folder || ': empty Level B source directory'
+    return
+  end
+  call queue_rex_sources root, component, folder, names, variant, ns_keys, ns_vals, ns_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, member_keys, err
+  return
+
+add_special_unit: procedure = .string
+  arg expose inv = .generation_inventory, component = .string, name = .string, source = .string, deps = .string[], grammar = .string[], expose ord_keys = .string[], expose ord_vals = .string[], expose ord_count = .int
+  ignored = .int
+  unit_key = .string
+  ignored = inv.add_unit(component, name, source, deps, grammar)
+  unit_key = component || '/' || name
+  call map_put ord_keys, ord_vals, ord_count, name, unit_key
+  return unit_key
+
+source_inventory: procedure = .generation_inventory
+  arg root = .string
+  inv = .generation_inventory
+  err = .string
+  library_members = .string[]
+  ord_keys = .string[]
+  ord_vals = .string[]
+  ord_count = .int
+  res_keys = .string[]
+  res_vals = .string[]
+  res_count = .int
+  rex_comp = .string[]
+  rex_name = .string[]
+  rex_src = .string[]
+  rex_var = .string[]
+  rex_imp_starts = .int[]
+  rex_imp_counts = .int[]
+  rex_imp_items = .string[]
+  rex_imp_total = .int
+  rex_count = .int
+  empty_arr = .string[]
+  lib_dep = .string[]
+  rxas_gram = .string[]
+  names = .string[]
+  members = .string[]
+  pkg_members = .string[]
+  deps = .string[]
+  level_l = .string
+  langtools = .string
+  compilers = .string
+  research = .string
+  research_lib = .string
+  special_key = .string
+  imp_name = .string
+  idx = .int
+  i = .int
+  j = .int
+  slot = .int
+  ignored = .int
+
+  inv = .generation_inventory()
+  err = ''
+  call populate_library_units root, inv, library_members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+  ignored = inv.add_package('library', library_members)
+
+  ord_count = 0
+  call map_put ord_keys, ord_vals, ord_count, 'rxfnsb', '@library'
+  call map_put ord_keys, ord_vals, ord_count, '_rxsysb', '@library'
+  call map_put ord_keys, ord_vals, ord_count, 'rxfs', '@rxfs'
+
+  rex_count = 0
+  rex_imp_total = 0
+  lib_dep[1] = '@library'
+  level_l = level_l_dir()
+  langtools = 'langtools'
+  compilers = compilers_dir()
+  research = 'research/level-l/toolchain'
+  research_lib = research || '/lib/rxfnsl'
+
+  call queue_rex_directory root, 'rxfnsl', level_l || '/rexx', 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+  call arraydrop pkg_members
+  do i = 1 to members[0]
+    call arrayappend pkg_members, members[i]
+  end
+  special_key = add_special_unit(inv, 'rxfnsl', 'lllextransport', level_l || '/rexx/lllextransport.rxas', empty_arr, empty_arr, ord_keys, ord_vals, ord_count)
+  call arrayappend pkg_members, special_key
+  special_key = add_special_unit(inv, 'rxfnsl', 'lludata', 'generated/lludata.crexx', lib_dep, empty_arr, ord_keys, ord_vals, ord_count)
+  call arrayappend pkg_members, special_key
+  ignored = inv.add_package('rxfnsl', pkg_members)
+
+  call arraydrop names
+  names[1] = 'generate-properties'
+  call queue_rex_sources root, 'tools', level_l || '/unicode', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  call arraydrop pkg_members
+  special_key = add_special_unit(inv, 'rxfnsl-rxas', 'llrxascatalog', 'generated/llrxascatalog.crexx', lib_dep, empty_arr, ord_keys, ord_vals, ord_count)
+  call arrayappend pkg_members, special_key
+  call queue_rex_directory root, 'rxfnsl-rxas', level_l || '/rxas', 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+  do i = 1 to members[0]
+    call arrayappend pkg_members, members[i]
+  end
+  ignored = inv.add_package('rxfnsl-rxas', pkg_members)
+
+  call queue_rex_directory root, 'rxfnsl-analysis', level_l || '/analysis', 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+  ignored = inv.add_package('rxfnsl-analysis', members)
+
+  call arraydrop names
+  names[1] = 'llbinmeta'
+  names[2] = 'llfileoutput'
+  names[3] = 'llrxastext'
+  call queue_rex_sources root, 'common', langtools || '/common', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  special_key = add_special_unit(inv, 'rxlang', 'llsyntax', langtools || '/grammar/levell.levell', empty_arr, empty_arr, ord_keys, ord_vals, ord_count)
+
+  call arraydrop names
+  names[1] = 'llfront'
+  names[2] = 'llgenerate'
+  call queue_rex_sources root, 'rxlang', langtools || '/rexx', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  call arraydrop names
+  names[1] = 'rxlang'
+  call queue_rex_sources root, 'rxlang', langtools, names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  special_key = add_special_unit(inv, 'llrxc-b', 'llbgrammar', compilers || '/levelb/levelb.rxl', empty_arr, empty_arr, ord_keys, ord_vals, ord_count)
+
+  call arraydrop names
+  names[1] = 'llscalar'
+  call queue_rex_sources root, 'llrxc-b', compilers || '/common', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  call queue_rex_directory root, 'llrxc-b', compilers || '/levelb', 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  call arraydrop names
+  names[1] = 'llrxlink-cli'
+  call queue_rex_sources root, 'llrxlink', langtools || '/rxlink', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  rxas_gram[1] = '--records'
+  rxas_gram[2] = 'compact'
+  rxas_gram[3] = '--limit'
+  rxas_gram[4] = 'dfa.states=16384'
+  rxas_gram[5] = '--lexer-workers'
+  rxas_gram[6] = '4'
+  special_key = add_special_unit(inv, 'rrxas-io', 'rrxasgrammar', research_lib || '/target/io/rxas.rxl', empty_arr, rxas_gram, ord_keys, ord_vals, ord_count)
+
+  res_count = ord_count
+  do i = 1 to ord_count
+    res_keys[i] = ord_keys[i]
+    res_vals[i] = ord_vals[i]
+  end
+
+  call queue_rex_directory root, 'rrxas-analysis', research_lib || '/analysis', 'research', res_keys, res_vals, res_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  call queue_rex_directory root, 'rrxas-rxas', research_lib || '/rxas', 'research', res_keys, res_vals, res_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  call queue_rex_directory root, 'rrxas-target', research_lib || '/target', 'research', res_keys, res_vals, res_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  call queue_rex_directory root, 'rrxas-io', research_lib || '/target/io', 'research', res_keys, res_vals, res_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  call arraydrop names
+  names[1] = 'rrxas-cli'
+  call queue_rex_sources root, 'rrxas', research || '/langtools/rxas', names, 'research', res_keys, res_vals, res_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  if err <> '' then do
+    call inv.fail(err)
+    return inv
+  end
+
+  do i = 1 to rex_count
+    call arraydrop deps
+    do j = 1 to rex_imp_counts[i]
+      slot = rex_imp_starts[i] + j - 1
+      imp_name = rex_imp_items[slot]
+      if rex_var[i] == 'research' then do
+        idx = map_find(res_keys, res_count, imp_name)
+        if idx = 0 then do
+          call inv.fail(rex_src[i] || ': missing namespace ' || imp_name || ' in research inventory')
+          return inv
+        end
+        call add_unique deps, res_vals[idx]
+      end
+      else do
+        idx = map_find(ord_keys, ord_count, imp_name)
+        if idx = 0 then do
+          call inv.fail(rex_src[i] || ': missing namespace ' || imp_name || ' in ordinary inventory')
+          return inv
+        end
+        call add_unique deps, ord_vals[idx]
+      end
+    end
+    ignored = inv.add_unit(rex_comp[i], rex_name[i], rex_src[i], deps, empty_arr)
+  end
+  return inv

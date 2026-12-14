@@ -498,7 +498,7 @@ and `40` admitted, `39` rejected at explicit `28`, `41` rejected at default
 unmodified-caller bypass and `O(1)` tampered-digest seal rejection.
 [`ts_llrxlink`](../tests/library/ts_llrxlink.crexx) checks the public link
 job, projection failures, shared leaves, task binding, two-hop splicing
-and structural work growth. The [CLI parity suite](../rxlink/tests/check_llrxlink_parity.py)
+and structural work growth. The [CLI parity suite](../rxlink/tests/check_llrxlink_parity.crexx)
 compares native and Rexx links and runs off/on witnesses on the available
 VMs, including three packed jump-table layouts and relocated TRACE operands.
 The native `tests/test_rxop_metadata.c` remains the owner of metadata alignment,

@@ -7,7 +7,7 @@ import llireffects
 import llirservices
 
 main: procedure = .int
-  failures = diamond() + cycles() + protection() + effects() + declaredcontrol()
+  failures = diamond() + cycles() + protection() + effects() + declaredcontrol() + formalborrow_checks() + switchplan_checks()
   say 'failures=' || failures
   return failures
 
@@ -382,6 +382,233 @@ controlbinary: procedure = .binary
     at = at + count * width * 4
   end
   return image
+
+formalborrow_checks: procedure = .int
+  failures = 0; i = .int; op = .int; opcode = .int; ignored = .int
+  schema = .llir..schema(); family = schema.family('borrowtest',1)
+  integer = family.type('integer',.llir..intcodec() as .object)
+  addop = family.operation('iadd'); call addop.input('a',integer); call addop.input('b',integer); call addop.output('v',integer)
+  call addop.state('none'); call addop.failure('none'); call addop.termination('returns')
+  writegop = family.operation('writeg'); call writegop.input('a',integer)
+  call writegop.state('storage'); call writegop.failure('none'); call writegop.termination('returns')
+  callop = family.operation('callfn'); call callop.input('a',integer); call callop.output('v',integer)
+  call callop.state('call'); call callop.failure('none'); call callop.termination('returns')
+  contract = schema.finish()
+
+  draft = .llir..builder(contract); at = draft.synthetic('borrows')
+  /* fn1: pure leaf: arg1 read-only, arg2 read-only, arg3 mutated twice, arg4 optional. */
+  fn1 = draft.function('leaf',integer)
+  ignored = fn1.argument(integer,0); ignored = fn1.argument(integer,0)
+  ignored = fn1.argument(integer,0); ignored = fn1.argument(integer,1)
+  e1 = fn1.block('entry')
+  s1 = fn1.slot('a',integer); s2 = fn1.slot('b',integer); s3 = fn1.slot('c',integer); s4 = fn1.slot('d',integer)
+  a1 = e1.readarg(1,at); call e1.store(s1,a1,at)
+  a2 = e1.readarg(2,at); call e1.store(s2,a2,at)
+  a3 = e1.readarg(3,at); call e1.store(s3,a3,at)
+  zero = e1.constant(integer,'0',at)
+  a4 = e1.readarg(4,at,zero); call e1.store(s4,a4,at)
+  la = e1.load(s1,at); lb = e1.load(s2,at)
+  sum1 = e1.binary(addop,la,lb,at)
+  call e1.store(s3,sum1,at)
+  lc = e1.load(s3,at); ld = e1.load(s4,at)
+  sum2 = e1.binary(addop,lc,ld,at)
+  call e1.returnvalue(sum2,at)
+
+  /* fn2: global write hazard: arg1 read BEFORE writeg (safe!), arg2 read AFTER writeg (unsafe!). */
+  fn2 = draft.function('globhazard',integer)
+  ignored = fn2.argument(integer,0); ignored = fn2.argument(integer,0)
+  e2 = fn2.block('entry')
+  g1 = fn2.slot('before',integer); g2 = fn2.slot('after',integer)
+  ga1 = e2.readarg(1,at); call e2.store(g1,ga1,at)
+  ga2 = e2.readarg(2,at); call e2.store(g2,ga2,at)
+  read_before = e2.load(g1,at)
+  wstmt = e2.operation(writegop,at); call wstmt.input('a',read_before); ignored_view = wstmt.finish()
+  read_after = e2.load(g2,at)
+  sumg = e2.binary(addop,read_before,read_after,at)
+  call e2.returnvalue(sumg,at)
+
+  /* fn3: call hazard with expose formal: arg1 is expose, arg2 read after call -> rejected. */
+  fn3 = draft.function('exphazard',integer)
+  ignored = fn3.argument(integer,0); ignored = fn3.argument(integer,0)
+  e3 = fn3.block('entry')
+  es1 = fn3.slot('exp',integer); es2 = fn3.slot('val',integer)
+  ea2 = e3.readarg(2,at); call e3.store(es2,ea2,at)
+  c3 = e3.constant(integer,'1',at)
+  cstmt = e3.operation(callop,at); call cstmt.input('a',c3); cview = cstmt.finish()
+  call e3.store(es1,cview.result(),at)
+  erv = e3.load(es2,at)
+  call e3.returnvalue(erv,at)
+
+  graph = draft.finish()
+  failures = failures + check(graph.error() == '','formalborrows fixture verifies')
+  if graph.error() \== '' then return failures
+  idx = .llirgraph..index(reference graph)
+  failures = failures + check(idx.status() == 'ok','formalborrows index ok')
+
+  model = .llireffects..model(reference graph,'borrowtest')
+  store = dereference graph.storage()
+  do op = 1 to graph.operations()
+    opcode = store.get(3,op,1)
+    if opcode <= 16 then iterate
+    opv = graph.operation(op)
+    rec = .llireffects..summary(opv.inputs(),opv.results())
+    do i = 1 to opv.inputs(); call rec.operand(i,'value'); end
+    do i = 1 to opv.results(); call rec.result(i,'normal'); end
+    call rec.control('none','none','none')
+    if opcode = 16 + writegop.id() then call rec.write('storage')
+    if opcode = 16 + callop.id() then call rec.write('call')
+    ignored = rec.seal()
+    call model.put(op,rec)
+  end
+  failures = failures + check(model.seal(),'formalborrows effects model seals')
+
+  pinned = .int[]; exposes = .int[]
+  exposes[es1.id()] = 1
+  borrows = .llireffects..formalborrows(reference graph,reference idx,reference model,1,pinned,exposes)
+  failures = failures + check(borrows.status() == 'ok' & borrows.valid(),'formalborrows succeeds')
+  if borrows.valid() then do
+    failures = failures + check(borrows.count(fn1.id()) = 2,'leaf function certifies 2 read-only formals')
+    failures = failures + check(borrows.slot(fn1.id(),1) = s1.id() & borrows.ordinal(fn1.id(),s1.id()) = 1,'formal 1 certified')
+    failures = failures + check(borrows.slot(fn1.id(),2) = s2.id() & borrows.ordinal(fn1.id(),s2.id()) = 2,'formal 2 certified')
+    failures = failures + check(borrows.slot(fn1.id(),3) = 0 & borrows.ordinal(fn1.id(),s3.id()) = 0,'mutated formal rejected')
+    failures = failures + check(borrows.slot(fn1.id(),4) = 0 & borrows.ordinal(fn1.id(),s4.id()) = 0,'optional formal rejected')
+    failures = failures + check(borrows.slot(fn2.id(),1) = g1.id(),'read strictly before global write certified')
+    failures = failures + check(borrows.slot(fn2.id(),2) = 0,'read reachable after global write rejected')
+    failures = failures + check(borrows.slot(fn3.id(),1) = 0 & borrows.slot(fn3.id(),2) = 0,'expose formal and post-call/expose-write read rejected')
+  end
+  pinned[s1.id()] = 1
+  borrows2 = .llireffects..formalborrows(reference graph,reference idx,reference model,0,pinned,exposes)
+  failures = failures + check(borrows2.valid() & borrows2.slot(fn1.id(),1) = 0 & borrows2.slot(fn1.id(),2) = s2.id(),'pinned/%s formal slot rejected')
+  limited = .llireffects..formalborrows(reference graph,reference idx,reference model,0,pinned,exposes,1)
+  failures = failures + check(limited.status() == 'limit' & limited.valid() = 0,'formalborrows respects work budget')
+  saved = graph.binary()
+  graph = llir..loadbinary(contract,saved)
+  failures = failures + check(borrows.valid() = 0 & borrows.status() == 'invalid','replacing owner invalidates formalborrows')
+  return failures
+
+textcodec_stub: class implements .llir..typecodec
+  *: factory
+    return
+  parse: method = .binary
+    arg text = .string
+    return text as .binary
+  check: method = .string
+    arg raw = .binary
+    s = .string
+    do
+      s = raw as .string
+    on signal unicode_error
+      return 'invalid utf8'
+    end
+    return ''
+  format: method = .string
+    arg raw = .binary
+    return raw as .string
+
+switchplan_checks: procedure = .int
+  failures = 0
+  schema = .llir..schema(); family = schema.family('switchtest',1)
+  integer = family.type('integer',.llir..intcodec() as .object)
+  text = family.type('text',.textcodec_stub() as .object)
+  boolt = schema.boolean()
+  ieq = family.operation('ieq'); call ieq.input('a',integer); call ieq.input('b',integer); call ieq.output('v',boolt)
+  call ieq.state('none'); call ieq.failure('none'); call ieq.termination('returns')
+  seq = family.operation('seq'); call seq.input('a',text); call seq.input('b',text); call seq.output('v',boolt)
+  call seq.state('none'); call seq.failure('none'); call seq.termination('returns')
+  req = family.operation('req'); call req.input('a',text); call req.input('b',text); call req.output('v',boolt)
+  call req.state('none'); call req.failure('none'); call req.termination('returns')
+  truth = family.operation('truth'); call truth.input('a',boolt); call truth.output('v',boolt)
+  call truth.state('none'); call truth.failure('none'); call truth.termination('returns')
+  contract = schema.finish()
+
+  draft = .llir..builder(contract); at = draft.synthetic('switches')
+  /* fn1: integer ladder with store(sel, v_init) in b1, negative key -7, duplicate -7 (first-arm-wins), 4 distinct keys. */
+  fn1 = draft.function('int_switch',integer); ignored = fn1.argument(integer,0)
+  b1 = fn1.block('b1'); b2 = fn1.block('b2'); b3 = fn1.block('b3'); b4 = fn1.block('b4'); b5 = fn1.block('b5')
+  a1 = fn1.block('a1'); a2 = fn1.block('a2'); adup = fn1.block('adup'); a3 = fn1.block('a3'); a4 = fn1.block('a4'); def1 = fn1.block('def1')
+  sel = fn1.slot('sel',integer)
+  vinit = b1.readarg(1,at); call b1.store(sel,vinit,at)
+  k1 = b1.constant(integer,'-7',at); c1 = b1.binary(ieq,vinit,k1,at)
+  t1d = b1.operation(truth,at); call t1d.input('a',c1); t1 = t1d.finish().result(); call b1.branch(t1,a1,b2,at)
+  v2 = b2.load(sel,at); k2 = b2.constant(integer,'10',at); c2 = b2.binary(ieq,v2,k2,at)
+  t2d = b2.operation(truth,at); call t2d.input('a',c2); t2 = t2d.finish().result(); call b2.branch(t2,a2,b3,at)
+  v3 = b3.load(sel,at); k3 = b3.constant(integer,'-7',at); c3 = b3.binary(ieq,v3,k3,at)
+  t3d = b3.operation(truth,at); call t3d.input('a',c3); t3 = t3d.finish().result(); call b3.branch(t3,adup,b4,at)
+  v4 = b4.load(sel,at); k4 = b4.constant(integer,'20',at); c4 = b4.binary(ieq,k4,v4,at)
+  t4d = b4.operation(truth,at); call t4d.input('a',c4); t4 = t4d.finish().result(); call b4.branch(t4,a3,b5,at)
+  v5 = b5.load(sel,at); k5 = b5.constant(integer,'30',at); c5 = b5.binary(ieq,v5,k5,at)
+  t5d = b5.operation(truth,at); call t5d.input('a',c5); t5 = t5d.finish().result(); call b5.branch(t5,a4,def1,at)
+  call a1.returnvalue(a1.constant(integer,'100',at),at)
+  call a2.returnvalue(a2.constant(integer,'200',at),at)
+  call adup.returnvalue(adup.constant(integer,'999',at),at)
+  call a3.returnvalue(a3.constant(integer,'300',at),at)
+  call a4.returnvalue(a4.constant(integer,'400',at),at)
+  call def1.returnvalue(def1.constant(integer,'0',at),at)
+
+  /* fn2: strict string == ladder with 4 distinct keys ('', 'A', 'A ', 'B'). */
+  fn2 = draft.function('str_switch',integer); ignored = fn2.argument(text,0)
+  sb1 = fn2.block('sb1'); sb2 = fn2.block('sb2'); sb3 = fn2.block('sb3'); sb4 = fn2.block('sb4')
+  sa1 = fn2.block('sa1'); sa2 = fn2.block('sa2'); sa3 = fn2.block('sa3'); sa4 = fn2.block('sa4'); sdef = fn2.block('sdef')
+  ssel = fn2.slot('ssel',text)
+  sv0 = sb1.readarg(1,at); call sb1.store(ssel,sv0,at)
+  sv1 = sb1.load(ssel,at); sk1 = sb1.constant(text,'',at); sc1 = sb1.binary(seq,sv1,sk1,at); call sb1.branch(sc1,sa1,sb2,at)
+  sv2 = sb2.load(ssel,at); sk2 = sb2.constant(text,'A',at); sc2 = sb2.binary(seq,sv2,sk2,at); call sb2.branch(sc2,sa2,sb3,at)
+  sv3 = sb3.load(ssel,at); sk3 = sb3.constant(text,'A ',at); sc3 = sb3.binary(seq,sk3,sv3,at); call sb3.branch(sc3,sa3,sb4,at)
+  sv4 = sb4.load(ssel,at); sk4 = sb4.constant(text,'B',at); sc4 = sb4.binary(seq,sv4,sk4,at); call sb4.branch(sc4,sa4,sdef,at)
+  call sa1.returnvalue(sa1.constant(integer,'1',at),at)
+  call sa2.returnvalue(sa2.constant(integer,'2',at),at)
+  call sa3.returnvalue(sa3.constant(integer,'3',at),at)
+  call sa4.returnvalue(sa4.constant(integer,'4',at),at)
+  call sdef.returnvalue(sdef.constant(integer,'0',at),at)
+
+  /* fn3: loose req string = ladder with 4 arms MUST NOT match! */
+  fn3 = draft.function('loose_switch',integer); ignored = fn3.argument(text,0)
+  rb1 = fn3.block('rb1'); rb2 = fn3.block('rb2'); rb3 = fn3.block('rb3'); rb4 = fn3.block('rb4')
+  ra1 = fn3.block('ra1'); rdef = fn3.block('rdef')
+  rsel = fn3.slot('rsel',text)
+  rv0 = rb1.readarg(1,at); call rb1.store(rsel,rv0,at)
+  call rb1.branch(rb1.binary(req,rv0,rb1.constant(text,'a',at),at),ra1,rb2,at)
+  call rb2.branch(rb2.binary(req,rb2.load(rsel,at),rb2.constant(text,'b',at),at),ra1,rb3,at)
+  call rb3.branch(rb3.binary(req,rb3.load(rsel,at),rb3.constant(text,'c',at),at),ra1,rb4,at)
+  call rb4.branch(rb4.binary(req,rb4.load(rsel,at),rb4.constant(text,'d',at),at),ra1,rdef,at)
+  call ra1.returnvalue(ra1.constant(integer,'1',at),at)
+  call rdef.returnvalue(rdef.constant(integer,'0',at),at)
+
+  /* fn4: 3-case integer ladder (< min_cases = 4) MUST NOT match! */
+  fn4 = draft.function('short_switch',integer); ignored = fn4.argument(integer,0)
+  tb1 = fn4.block('tb1'); tb2 = fn4.block('tb2'); tb3 = fn4.block('tb3'); ta1 = fn4.block('ta1'); tdef = fn4.block('tdef')
+  tsel = fn4.slot('tsel',integer)
+  tv0 = tb1.readarg(1,at); call tb1.store(tsel,tv0,at)
+  call tb1.branch(tb1.binary(ieq,tv0,tb1.constant(integer,'1',at),at),ta1,tb2,at)
+  call tb2.branch(tb2.binary(ieq,tb2.load(tsel,at),tb2.constant(integer,'2',at),at),ta1,tb3,at)
+  call tb3.branch(tb3.binary(ieq,tb3.load(tsel,at),tb3.constant(integer,'3',at),at),ta1,tdef,at)
+  call ta1.returnvalue(ta1.constant(integer,'1',at),at)
+  call tdef.returnvalue(tdef.constant(integer,'0',at),at)
+
+  graph = draft.finish()
+  failures = failures + check(graph.error() == '','switchplan fixture verifies')
+  if graph.error() \== '' then return failures
+  idx = .llirgraph..index(reference graph)
+  failures = failures + check(idx.status() == 'ok','switchplan index ok')
+
+  plan = .llireffects..switchplan(reference graph,reference idx,ieq.id(),seq.id(),truth.id(),4)
+  failures = failures + check(plan.status() == 'ok' & plan.valid(),'switchplan succeeds')
+  if plan.valid() then do
+    failures = failures + check(plan.count() = 2,'accepts exact int and strict string ladders, rejects loose req and <4 arms')
+    sw1 = plan.header(b1.id()); sw2 = plan.header(sb1.id())
+    failures = failures + check(sw1 > 0 & sw2 > 0 & plan.header(rb1.id()) = 0 & plan.header(tb1.id()) = 0,'header blocks identified')
+    failures = failures + check(plan.kind(sw1) == 'int' & plan.cases(sw1) = 4 & plan.defaultblock(sw1) = def1.id(),'int switch deduplicated to 4 cases')
+    failures = failures + check(plan.selectorvalue(sw1) = vinit.id() & plan.selectorslot(sw1) = sel.id(),'selector value from b1 store recognized')
+    failures = failures + check(plan.casekey(sw1,1) == '-7' & plan.casetarget(sw1,1) = a1.id(),'first-arm-wins on duplicate -7 key')
+    failures = failures + check(plan.casekey(sw1,2) == '10' & plan.casekey(sw1,3) == '20' & plan.casekey(sw1,4) == '30','commutative and ordered int keys preserved')
+    failures = failures + check(plan.collapsed(b1.id()) = 0 & plan.collapsed(b2.id()) & plan.collapsed(b3.id()) & plan.collapsed(b4.id()) & plan.collapsed(b5.id()),'interior blocks b2..b5 marked collapsed')
+    failures = failures + check(plan.deadarm(adup.id()) = 1 & plan.deadarm(a1.id()) = 0,'dropped duplicate arm marked deadarm')
+    failures = failures + check(plan.kind(sw2) == 'str' & plan.cases(sw2) = 4 & plan.defaultblock(sw2) = sdef.id(),'strict string == switch accepted')
+    failures = failures + check(plan.casekey(sw2,1) == '' & plan.casekey(sw2,2) == 'A' & plan.casekey(sw2,3) == 'A ' & plan.casekey(sw2,4) == 'B','trailing-space string keys stay distinct')
+  end
+  limited = .llireffects..switchplan(reference graph,reference idx,ieq.id(),seq.id(),truth.id(),4,1)
+  failures = failures + check(limited.status() == 'limit' & limited.valid() = 0,'switchplan respects work budget')
+  return failures
 
 check: procedure = .int
   arg condition = .int, message = .string
