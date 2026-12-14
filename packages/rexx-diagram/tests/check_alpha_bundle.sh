@@ -40,7 +40,7 @@ run_checks graph_proofs alpha_edges alpha_compare alpha_exports &
 jobs+=("$!")
 run_checks alpha_fonts alpha_publication alpha_ownership &
 jobs+=("$!")
-run_checks alpha_composition alpha_trials &
+run_checks alpha_composition alpha_trials alpha_assurance &
 jobs+=("$!")
 result=0
 for job in "${jobs[@]}"; do

@@ -212,4 +212,19 @@ grep -q '"relationship":"reuse-details"' riders-report.json
 "$tool" assess gantt --width 640 --aesthetics > gantt-report.json
 test "$(field gantt-report.json composition.status)" = protected
 test "$(field gantt-report.json composition.edit_trials)" = 0
+
+# Responsibility and workflow order give each activity box two semantic
+# coordinates. A guide between two actions in the same lane cannot move one.
+cat > checkout-guide.json <<'JSON'
+{"guides":[{"id":"desk-actions","anchor":"middle","reference":"scan","members":["explain"]}]}
+JSON
+"$tool" draw "$examples/business/checkout-lanes.diagram" checkout
+"$tool" assess checkout --width 640 --guides checkout-guide.json > checkout-report.json
+test "$(field checkout-report.json composition.status)" = protected
+test "$(field checkout-report.json composition.edit_trials)" = 0
+test "$(field checkout-report.json composition.polish_guides.0.members.0.status)" = protected
+cp checkout/diagram.json checkout-retained.json
+"$tool" assess checkout-retained.json --width 640 --aesthetics > checkout-retained-report.json
+test "$(field checkout-retained-report.json composition.status)" = protected
+test "$(field checkout-retained-report.json composition.edit_trials)" = 0
 echo RXDIAGRAM_ALPHA_COMPOSITION_OK

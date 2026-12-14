@@ -156,10 +156,19 @@ produce an unmeasured result. The sampler accepts the native export
 dialect up to 2 MiB, 256 marks and 4 megapixels with additional work
 limits for isolated crops. A mismatched drawing can fail export validation.
 
-For a UML component diagram, `caption-association` reports a visible
-caption more than two glyph heights from its own straight span, or
-closer to an unrelated component within a third of a glyph height.
-Distances to the glyph rectangle give lower bounds on clearance.
+For each labelled edge or notation span, `publication.associations`
+compares visible glyph bounds with the actual segments of its route.
+`caption-association` can identify a gap over two glyph heights, a
+competing route or an unrelated box. Read the owner, reason and gap
+bounds before deciding whether to move the label or change the layout.
+Corners, loops and curves use the same test. Review unresolved bounds
+at the export width. Run `guide hazards` for scope and exceptions.
+
+Use `coverage DRAWING --width 640` to combine the extended review and
+route scan. In both full and compact output `assurance.rows` records
+the applicable rule, target and disposition. A path's geometry, caption
+and visible ink have separate results. The original `caption_count` and
+`caption_measurement_complete` fields cover graph rectangles only.
 
 ## Scan routes and a reading path
 

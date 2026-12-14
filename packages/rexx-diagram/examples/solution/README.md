@@ -47,8 +47,7 @@ Read `preview.png` before looking at any scores. Then run the following on
 the **drawing directory**.
 
 ```sh
-crexx-diagram scan preview --width 640
-crexx-diagram assess preview --width 640 --aesthetics
+crexx-diagram coverage preview --width 640
 crexx-diagram inspect preview --edge retry
 ```
 
@@ -114,7 +113,7 @@ not establish that a reviewer actually performed the check.
 | `check` and `preflight` | View validity and shaped label fit before SVG output. Inspect failed and unmeasured labels separately. |
 | `scan` | Crossings, shared runs and nearby routes. Check [ownership](../alpha-ownership.md) before treating a common stroke as an error. |
 | `assess --aesthetics` | Captions, alignment, gaps, box sizes and possible edits. The taller input in the checks view deliberately spans two rows. |
-| `assess --width 640` | [Native PNG sampling](../../native/diagram_publication.cpp) from the saved SVG and geometry reports visible ink, clipping, occlusion and contrast. Unmeasured marks need review. Other viewers can render differently. |
+| `coverage DRAWING --width 640` | Combined scan and visual review. [Native PNG sampling](../../native/diagram_publication.cpp) from the saved SVG and geometry reports visible ink, clipping, occlusion and contrast. [Rule decisions](../alpha-assurance.md) identify gaps. Other viewers can render differently. |
 | `scorecard` and `improve` | A [profile](../alpha-scorecard.md) sets explicit thresholds. [Bounded trials](../alpha-trials.md) compare candidate edits against the supplied objective and protected routes. A tie keeps the baseline. |
 
 Read the command captions as well as the report. A long caption on a short

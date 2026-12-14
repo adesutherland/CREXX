@@ -50,14 +50,13 @@ review: procedure = .string
     end
   end
 
-  semantic = wordpos(position_kind, "sequence timing gantt swimlane timeline state-orthogonal strategy chart-bar chart-line chart-pie chart-embedded") > 0
-  if left(position_kind, 9) == "strategy-" then semantic = 1
-  if data.member(root, "data_marks") > 0 then semantic = 1
+  semantic = protected_positions(data, root, position_kind)
   shape = .visual_box
   do i = 1 to boxes[0]
     shape = boxes[i]
     name = shape.shape()
-    if name == "participant" | left(name, 7) == "timing-" | left(name, 6) == "gantt-" | left(name, 9) == "strategy-" then semantic = 1
+    if name == "participant" | left(name, 7) == "timing-" | left(name, 6) == "gantt-" | left(name, 9) == "strategy-" | ,
+      name == "wireframe-screen" | name == "coverage-column" | name == "coverage-row" then semantic = 1
   end
   if boxes[0] > 256 then unmeasured[unmeasured[0] + 1] = '"box-review-budget"'
   complete = unmeasured[0] = 0
@@ -86,6 +85,22 @@ review: procedure = .string
   return '{"status":' || jsonquote(placement) || ',"unmeasured_boxes":' || jsonarray(unmeasured) || ,
     ',"unmeasured_links":' || jsonarray(link_gaps) || ',"footprint":' || footprint || ,
     ',"polish_guides":' || guides || ',"edit_trials":' || jsonarray(aesthetic_trials) || ',"routing":' || routing || '}'
+
+/* Source kind or retained layout can identify a semantic positioner. Activity
+ * uses the same kind with and without lanes, so require actual lane frames. */
+protected_positions: procedure = .int
+  arg data = .rxjson..jsondocument, root = .int, kind = .string
+  algorithm = member(data, data.member(root, "layout"), "algorithm")
+  if kind == "activity" | algorithm == "rexx-activity-auto" then do
+    frames = data.member(root, "containers")
+    if data.node_type(frames) == "array" & data.element(frames, 1) > 0 then return 1
+  end
+  if algorithm == "rexx-sequence" | algorithm == "rexx-uml-timing" | algorithm == "rexx-gantt" | ,
+    left(algorithm, 14) == "rexx-strategy-" then return 1
+  return kind == "wireframe" | kind == "coverage-matrix" | kind == "sequence" | kind == "timing" | kind == "gantt" | ,
+    kind == "swimlane" | kind == "timeline" | ,
+    kind == "state-orthogonal" | kind == "strategy" | kind == "chart" | kind == "chart-bar" | kind == "chart-line" | ,
+    kind == "chart-pie" | kind == "chart-embedded" | left(kind, 9) == "strategy-" | data.member(root, "data_marks") > 0
 
 load_boxes: procedure
   arg data = .rxjson..jsondocument, root = .int, role = .string, is_frame = .int, pair = .int, ,

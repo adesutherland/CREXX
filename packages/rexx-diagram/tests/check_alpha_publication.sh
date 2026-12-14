@@ -20,11 +20,16 @@ test "$(field full.json publication.checks.0.count)" = 4
 test "$(field full.json publication.checks.1.count)" = 1
 test "$(field full.json publication.checks.3.count)" = 2
 test "$(field full.json findings)" = 0
+test "$(field full.json publication.associations.0.id)" = refers
+test "$(field full.json publication.associations.0.status)" = pass
+test "$(field full.json publication.associations.0.owner_kind)" = edge
 for check in 0 1 2 3; do test "$(field full.json publication.checks.$check.status)" = pass; done
 "$tool" assess base --aesthetics --width 200 --compact > narrow.json
 issue narrow.json small-arrow-ink
 issue narrow.json small-text-ink
 test "$(field narrow.json publication.checks.0.status)" = fail
+test "$(field narrow.json publication.associations.0.id)" = refers
+test "$(field narrow.json publication.associations.0.status)" = pass
 if field narrow.json publication.marks >/dev/null 2>&1; then exit 1; fi
 cat > profile.json <<'PROFILE'
 {"version":1,"id":"booking","notation":"graph","path":["refers"],"thresholds":{"max_crossings":0,"max_shared_stroke_px":0,"min_glyph_height_px":30,"min_arrow_extent_px":4,"min_text_contrast":4.5,"min_graphic_contrast":3}}
@@ -38,6 +43,9 @@ cp base/diagram.json isolated.json
 "$tool" assess isolated.json --aesthetics > alone.json
 test "$(field alone.json publication.reason)" = missing-svg
 test "$(field alone.json coverage_complete)" = false
+test "$(field alone.json publication.associations.0.id)" = refers
+test "$(field alone.json publication.associations.0.status)" = unmeasured
+test "$(field alone.json publication.associations.0.reason)" = missing-svg
 
 variant() {
     mkdir "$1"
@@ -52,6 +60,10 @@ variant covered 's@</svg>@<rect x="281" y="-46" width="100" height="46" fill="#f
 if issue covered.json clipped-text; then exit 1; fi
 test "$(field covered.json publication.status)" = partial
 test "$(field covered.json publication.checks.0.status)" = fail
+variant caption-covered 's@</svg>@<rect x="176" y="-39" width="10" height="12" fill="#ffffff"/></svg>@' covered-text
+test "$(field caption-covered.json publication.associations.0.status)" = unmeasured
+test "$(field caption-covered.json publication.associations.0.reason)" = partial-caption-ink
+if issue caption-covered.json caption-association; then exit 1; fi
 variant low 's/#0f172a/#e9f3ff/g' low-rendered-contrast
 test "$(field low.json publication.checks.2.status)" = fail
 variant mismatch 's/IBM Plex Sans/IBM Plex Mono/g' font-mismatch
@@ -90,6 +102,28 @@ test "$(field limit.json coverage_complete)" = false
 "$tool" assess sequence --aesthetics --width 640 > sequence.json
 test "$(field sequence.json publication.checks.0.count)" -gt 5
 test "$(field sequence.json publication.checks.1.count)" -gt 2
+# A self-call has one participant owner and a multi-segment return path.
+"$tool" draw "$examples/uml/sequence.sequence" calls
+"$tool" assess calls --aesthetics --width 640 --compact > calls.json
+test "$(field calls.json publication.associations.3.id)" = record
+test "$(field calls.json publication.associations.3.source)" = loans
+test "$(field calls.json publication.associations.3.target)" = loans
+test "$(field calls.json publication.associations.3.status)" = pass
+"$tool" draw "$examples/astronomy-shop/c4-landscape.diagram" landscape
+"$tool" assess landscape --aesthetics --width 640 --compact > landscape.json
+test "$(field landscape.json publication.associations.1.id)" = exercise
+test "$(field landscape.json publication.associations.1.status)" = pass
+
+# Move the transition caption onto the cubic's bow. At 640 px the chord
+# clears this ink by more than two glyph heights. The curve meets it.
+"$tool" draw "$examples/uml/state-machine.uml" curve
+mkdir bow
+cp curve/diagram.json bow/
+sed '/data-span-id="cancelled"/s/<text x="101.5" y="285.5"/<text x="73" y="308"/' curve/diagram.svg > bow/diagram.svg
+"$tool" assess bow --aesthetics --width 640 --compact > bow.json
+test "$(field bow.json publication.associations.2.id)" = cancelled
+test "$(field bow.json publication.associations.2.status)" = pass
+awk -v gap="$(field bow.json publication.associations.2.own_gap_bounds_px.1)" 'BEGIN { exit !(gap >= 0 && gap < 1) }'
 # Keep the connector fixed while shifting its caption. The left-hand
 # label normally sits just above its use arrow. Moving it down 72 pt puts
 # it more than two ink heights away. Moving it right crowds the Loan service box.
@@ -109,4 +143,41 @@ for which in far near; do
 done
 grep -Fq '"far-from-own-segment"' far.json
 grep -Fq '"near-unrelated-box"' near.json
+test "$(field far.json publication.associations.0.id)" = kiosk-lending
+test "$(field far.json publication.associations.0.status)" = finding
+test "$(field near.json publication.associations.0.nearest_node)" = service
+
+# Two separately attached horizontal routes. Move only the first caption
+# beside the lower shaft, leaving the lower caption and both routes intact.
+cat > competing.diagram <<'GRAPH'
+diagram 2 graph
+view lanes purpose="Trace both operations" audience="Engineers" question="Which operation reaches each destination?"
+component intake label="Intake"
+component ledger label="Ledger"
+component stock label="Stock"
+component shipping label="Shipping"
+relationship save from=intake to=ledger from-port=out to-port=in label="Save"
+relationship send from=stock to=shipping from-port=dispatch to-port=accept label="Send"
+pin intake x=0 y=0
+pin ledger x=300 y=0
+pin stock x=0 y=150
+pin shipping x=300 y=150
+port out node=intake side=east
+port in node=ledger side=west
+port dispatch node=stock side=east
+port accept node=shipping side=west
+GRAPH
+"$tool" draw competing.diagram tracks
+"$tool" assess tracks --aesthetics --width 640 --compact > tracks.json
+test "$(field tracks.json publication.associations.0.status)" = pass
+test "$(field tracks.json publication.associations.1.status)" = pass
+mkdir competing
+cp tracks/diagram.json competing/
+sed '/data-edge-label="save"/s/x="[^"]*" y="[^"]*"/x="146" y="169"/' tracks/diagram.svg > competing/diagram.svg
+"$tool" assess competing --aesthetics --width 640 --compact > competing.json
+test "$(field competing.json publication.associations.0.id)" = save
+test "$(field competing.json publication.associations.0.status)" = finding
+test "$(field competing.json publication.associations.0.competing_route)" = send
+test "$(field competing.json publication.associations.0.reasons.1)" = near-competing-route
+test "$(field competing.json publication.associations.1.status)" = pass
 echo RXDIAGRAM_PUBLICATION_OK

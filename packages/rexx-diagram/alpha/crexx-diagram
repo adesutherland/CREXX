@@ -15,7 +15,9 @@ Usage
   crexx-diagram preflight GRAPH [--width PIXELS] [--theme NAME] [--font NAME] [--connectors STYLE]
   crexx-diagram draw SOURCE NEW_DIRECTORY [--placed] [--view ID] [--theme NAME] [--font NAME] [--connectors STYLE]
   crexx-diagram compare BEFORE.diagram AFTER.diagram NEW_DIRECTORY [--title TEXT] [--note TEXT] [drawing options]
-  crexx-diagram guide KIND|labels|workflow|settings|palette|compare
+  crexx-diagram guide KIND|labels|workflow|settings|palette|compare|hazards
+  crexx-diagram rules --json
+  crexx-diagram coverage DRAWING [--width PIXELS] [--compact] [--guides FILE] [--profile FILE]
   crexx-diagram guide suite [CASE]
   crexx-diagram guide kinds | review KIND | syntax KIND [--version 2] [--example|--json]
   crexx-diagram guide skill
@@ -53,7 +55,8 @@ guide suite for case selection and proof --help for graph questions.
 Use a drawing directory for export.
 Inspection accepts a drawing directory or its diagram.json and reports the
 rendered endpoints, captions and route measurements in points.
-Use assess --compact for findings, IDs, trial values and coverage.
+Use assess --compact for geometry or coverage --compact for geometry, ink,
+composition and route checks. Read assurance.rows for exclusions and gaps.
 Publication width is a positive integer in CSS pixels and defaults to 640.
 EOF
 }
@@ -307,7 +310,10 @@ case "$command" in
         exec "$program" preflight "$source" "$(preference theme original)" "$(preference font default)" \
             "$(preference connectorStyle square)" "$(preference publicationWidthPx 640)"
         ;;
-    assess|scan)
+    rules)
+        [ "$#" -eq 1 ] && [ "$1" = --json ] || usage_error
+        exec "$program" rules --json ;;
+    assess|scan|coverage)
         [ "$#" -gt 0 ] || usage_error
         drawing=$(absolute_path "$1")
         if [ -d "$drawing" ]; then drawing=$drawing/diagram.json; fi
@@ -328,10 +334,10 @@ case "$command" in
                     start=$2 end=$3
                     shift 2 ;;
                 --guides)
-                    [ "$command" = assess ] && [ "$#" -ge 2 ] && [ -z "$guides" ] && [ -f "$2" ] || usage_error
+                    [ "$command" != scan ] && [ "$#" -ge 2 ] && [ -z "$guides" ] && [ -f "$2" ] || usage_error
                     guides=$(absolute_path "$2")
                     shift ;;
-                --compact) [ "$command" = assess ] && [ "$compact" -eq 0 ] || usage_error; compact=1 ;;
+                --compact) [ "$command" != scan ] && [ "$compact" -eq 0 ] || usage_error; compact=1 ;;
                 --aesthetics) [ "$command" = assess ] && [ "$aesthetics" -eq 0 ] || usage_error; aesthetics=1 ;;
                 --width)
                     [ "$#" -ge 2 ] && [ -z "$width" ] && [ -n "$2" ] || usage_error
@@ -346,7 +352,7 @@ case "$command" in
             exec "$program" scan "$drawing" "$(preference publicationWidthPx 640)" "$profile" "$start" "$end" "${near:-12}"
         fi
         if [ -n "$guides" ]; then aesthetics=1; fi
-        exec "$program" assess "$drawing" "$(preference publicationWidthPx 640)" "$compact" "$aesthetics" "$profile" "$guides"
+        exec "$program" "$command" "$drawing" "$(preference publicationWidthPx 640)" "$compact" "$aesthetics" "$profile" "$guides"
         ;;
     gallery)
         if [ "$#" -eq 1 ] || [ "$#" -eq 3 ]; then set -- "$assets/examples" "$@"; fi
@@ -436,7 +442,7 @@ case "$command" in
             exit 0
         fi
         [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
-        if [ "$1" = settings ] || [ "$1" = workflow ] || [ "$1" = compare ]; then
+        if [ "$1" = settings ] || [ "$1" = workflow ] || [ "$1" = compare ] || [ "$1" = hazards ]; then
             cat "$assets/$1.md"
             exit 0
         elif [ "$1" != labels ]; then

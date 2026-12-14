@@ -12,6 +12,7 @@ import diagram_proofs
 import diagram_views
 import diagram_settings
 import diagram_assess
+import diagram_assurance
 import diagram_evidence
 import diagram_export
 import diagram_guide
@@ -37,6 +38,12 @@ main: procedure = .int
   end
   if args[0] < 2 then return 2
   select
+    when args[1] == "rules" & args[2] == "--json" then do
+      say diagram_assurance..catalogue()
+      return 0
+    end
+    when args[1] == "coverage" & args[0] = 7 then ,
+      return diagram_assess..run(args[2], args[3] as .int, args[4] as .int, 1, args[6], 0, "", "", 12.0, "", "", args[7], 1)
     when args[1] == "proof" then return diagram_proofs..run(args)
     when args[1] == "proof-compare" then return diagram_proofs..compare(args)
     when args[1] == "view-evidence" then return diagram_evidence..run(args)

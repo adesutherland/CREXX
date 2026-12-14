@@ -6,6 +6,11 @@ skill are staged for both. Use `capabilities --json` to check an existing
 installation before following this branch's examples. The
 [offline gallery](examples/gallery.md) includes 51 cases.
 
+The local **0.17.0 feature set** adds [inspection coverage](examples/alpha-assurance.md).
+Run `crexx-diagram coverage DRAWING --width 640 --compact` to combine the
+geometry, visual, route and publication checks. Use `guide hazards` for
+interpretation and `rules --json` for stable rule IDs.
+
 [How the diagram tool works](examples/solution/README.md) uses one model
 and four editable views to explain the architecture, authoring workflow,
 deterministic checks and prompts for a reviewing agent. Run the example
@@ -68,6 +73,42 @@ cache-miss sequence as the first corpus and preferred the cREXX renderings
 for tracing and documentation appearance in both blind comparisons.
 
 ## Roadmap for the diagram palette and shared models
+
+### STEP17 · Inspector assurance and the 0.17.0 feature set
+
+Keep the STEP16 Level B application, native
+measurements and single linked image for RXVM and RXForge. Give agents a
+verifiable account of which checks apply, what ran, what failed and what
+remains unknown. A supported case needs independent expectations. A new
+diagram should exercise the shared rules before acquiring a special one.
+
+| Step | State | Observable acceptance and dependencies |
+| --- | --- | --- |
+| 17.1 · AC78 | Done locally | Inventory the public checks, owners, limits, thresholds and regressions. Identify overlapping checks, omissions and earlier Python capabilities by purpose. |
+| 17.2 · AC79 | Done locally | Use AC78 to publish a machine-readable H01–H10 hazard registry. Classify objects, paths, groups and semantic constraints by evidence and role, including both graph edges and notation spans. |
+| 17.3 · AC80 | Done locally | Reconcile required checks with actual evidence. Distinguish pass, finding, inapplicable, unavailable implementation, missing measurement and profile exclusion. Preserve IDs in full and compact reports. An empty selection cannot establish full coverage. |
+| 17.4 · AC81 | Done locally | Exercise the common command with independent cREXX fixtures, directions, reflections, control cases, defects, boundaries, missing evidence and a deliberately disabled check. Cover valid factor pairs and risky triples without a full Cartesian product. |
+| 17.5 · AC82 | Done locally | Generalise caption association to routed edges and notation spans. Test owner and competing geometry, curves, elbows, loops, readable offsets, directional controls and the original misses. Preserve ports and pins. |
+| 17.6 · AC83 | Done locally | Reconcile the advertised palette against the registry and representative drawings. Protect semantic axes, account for excluded routes and ink uncertainty, preserve legitimate sharing and keep the existing review and edit gates. |
+| 17.7 · AC84 | Done locally on Apple Silicon | Maintain neutral reading questions and independent expectations, run a fresh image-only reading, and exercise the common application through RXVM and a relocated RXForge bundle on Apple Silicon. Verify failure cases and parity on the same sources. |
+
+The [matrix and migration inventory](examples/alpha-matrix.md) maps the
+hazards to their owning modules and counterexamples. The
+[reader protocol](tests/inspector_reading.md) keeps its questions and
+answer key separate from the inspector results.
+
+AC79 precedes AC80. AC81 and AC82 meet at AC83. AC84 qualifies that integrated
+feature set locally. Use existing public examples and native PNG outputs,
+with no Python or browser in the inspection path. Keep functional checks
+separate from judgements of clarity. The independent experimental board
+transport, Linux source requalification, hosted CI, packaging for distribution,
+signing, notarisation, external installation and publication have separate gates.
+
+AC78 and AC83 include the earlier role-based paint and type comparisons,
+including perceptual fill separation. Share linear sRGB conversion with the
+scorecard. Use retained spans, anchored boxes and data marks for nominal
+style observations. Report missing measurements per owner. Keep these
+observations separate from painted contrast and semantic distinctions.
 
 ### STEP16 · One cREXX application for development and distribution
 
@@ -257,7 +298,7 @@ Verify the workflow locally with a clean build, negative checks and a
 package rehearsal. Only hosted execution can establish acceptance by Apple
 and a working download. Keep the second Mac exercise independent.
 
-#### 0.15.1 · Native comparisons and review
+#### Native comparisons and review · 0.15.1 development work included in 0.17.0
 
 Build on the 0.15.0 Clinic trial. A short question about a change should
 produce a traceable answer and editable native artwork without a special
@@ -1909,7 +1950,10 @@ cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_chec
 
 The `rexx_diagram_check` target exercises the native Rexx consumers. On
 macOS use `rexx_diagram_vm_check` to exercise the actual command, and
-`rexx_diagram_review` for the offline gallery. The [packaging recipe](examples/forge-alpha.md)
+`rexx_diagram_review` for the offline gallery and
+[inspector regression matrix](examples/alpha-matrix.md). Run
+`rexx_diagram_matrix` for the generated cases alone or
+`rexx_diagram_inspector_palette` for the palette sweep. The [packaging recipe](examples/forge-alpha.md)
 adds the RXForge build and the direct comparison between both commands.
 
 Use `rexx_diagram_dslsh_check` with the optional editor host to exercise

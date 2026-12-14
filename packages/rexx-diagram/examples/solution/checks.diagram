@@ -36,4 +36,4 @@ show check-selection
 show check-fit
 show check-route from-port=check-route-out to-port=west
 show check-layout from-port=check-layout-out to-port=west
-show check-ink label="assess --width 640"
+show check-ink

@@ -147,6 +147,8 @@ test "$(field profiled.json scan.profile)" = primary
 test "$(field profiled.json scan.checks.0.status)" = fail
 test "$(field profiled.json scan.checks.1.status)" = fail
 test "$(field profiled.json scan.checks.2.status)" = unmeasured
+grep -Fq '"rule":"H04.path","target":"cross","status":"excluded","reason":"outside-profile"' profiled.json
+grep -Fq '"rule":"H04.path","target":"main","status":"pass"' profiled.json
 plutil -replace path -json '["next","main"]' -- reading.json
 if "$tool" scan contacts.json --profile reading.json --width 640 > diagnostic 2>&1; then exit 1; fi
 grep -q 'contiguous directed walk' diagnostic
@@ -219,7 +221,8 @@ test "$(field shop.json aesthetics.typography.0.font_family)" = Helvetica,sans-s
 
 "$tool" draw "$examples/kubernetes/overview.diagram" kubernetes
 "$tool" assess kubernetes --width 640 --aesthetics > kubernetes.json
-test "$(field kubernetes.json aesthetics.unmeasured_marks.0.id)" = submit-deployment
+test "$(field kubernetes.json aesthetics.unmeasured_marks)" = 0
+grep -Fq '"id":"submit-deployment","role":"span","fill":"none","stroke":' kubernetes.json
 if [ "$(field kubernetes.json aesthetics.alignment)" -eq 0 ]; then exit 1; fi
 "$tool" scan kubernetes --width 640 > scan.json
 test "$(field scan.json route_count)" = 0

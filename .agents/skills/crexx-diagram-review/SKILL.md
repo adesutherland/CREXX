@@ -57,15 +57,20 @@ Keep editable initial, preferred and polished versions.
 
 ## Polish the chosen view
 
-- Run `assess DRAWING --width 640 --aesthetics`. Use `--compact` for codes,
-  IDs and trial values. Look at the full evidence, omitted marks and
-  unmeasured checks. Use `scan DRAWING --width 640` for route interactions.
+- Run `coverage DRAWING --width 640 --compact` at the delivery width. This
+  combines `assess DRAWING --width 640 --aesthetics` with route scanning.
+  Read `assurance.rows` alongside findings. Report missing measurements,
+  missing implementations and exclusions that affect the question. Use
+  `guide hazards` for the evidence needed and `rules --json` for stable IDs.
+  Complete coverage can include findings. Keep the separate model, edit
+  and reader checks. Use `scan DRAWING --width 640` to isolate a path.
   Check the named marks with `inspect DRAWING --edge ID`, `--span ID` or
   `--mark ID`. For a local reading use `--edge ID`, `--node ID` or
   `--span ID` with `--crop detail.png --width 640`. Given a scorecard
   profile, run `scorecard PROFILE DRAWING` and report unmeasured rules.
 - Read `ownership` before accepting a shared line. Trace each return arrow
-  separately. In `publication` check whether text, strokes and heads have
+  separately. Check `publication.associations` for captions that appear to
+  belong to a different route. In `publication` check whether text, strokes and heads have
   measured PNG ink. Review covered or clipped marks and poor contrast at
   the intended width. Check other delivery formats in their own viewer.
 - Use `composition.edit_trials` to test an alignment or gap in a copy.

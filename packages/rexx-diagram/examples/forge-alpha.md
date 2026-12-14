@@ -21,10 +21,12 @@ bash packages/rexx-diagram/tests/check_alpha_bundle.sh "$work/diagram/alpha-bund
 cmake --build "$work/diagram" --target rexx_diagram_review
 ```
 
-The driver builds one linked program, then runs a Shop comparison on the
-RXVM and RXForge commands. Both distributions run the same test groups in
-independent home directories. The review checks every guide example and
-the offline gallery under RXVM. A failure stops delivery. A push changing
+The driver builds one linked program, then runs the inspector matrix with
+RXForge and compares the two public commands on Shop. Both distributions
+run the same test groups in independent home directories. The RXVM
+review exercises the [matrix](alpha-matrix.md), every advertised selector,
+the four solution views and the offline gallery. A failure stops delivery.
+A push changing
 the diagram package or this workflow on
 `temp/diagram-generator` starts the candidate build. Once the workflow is on
 the default branch, maintainers can also run it manually from that branch,

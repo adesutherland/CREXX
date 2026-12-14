@@ -5,7 +5,9 @@ import diagram_drawing
 import diagram_ownership
 import diagram_composition
 import diagram_publication
+import diagram_assurance
 import data
+import diagram_style
 import rxfnsb
 import rxjson
 
@@ -16,7 +18,7 @@ import rxjson
  * @return command status, independent of the number of findings */
 run: procedure = .int
   arg source = .string, width = .int, compact = 0, aesthetics = 0, profile = "", ,
-    scan_only = 0, source_owner = "", target_owner = "", near_pt = 12.0, live_geometry = "", live_projection = "", guide_file = ""
+    scan_only = 0, source_owner = "", target_owner = "", near_pt = 12.0, live_geometry = "", live_projection = "", guide_file = "", deep = 0
   if width < 1 then return failure(source, "expected a positive pixel width")
   data = .rxjson..jsondocument
   if live_geometry == "" then data = .rxjson..jsondocument((readbinary(source)) as .string)
@@ -47,10 +49,10 @@ run: procedure = .int
   canvas = data.node_get(data.member(data.member(root, "theme"), "canvas"))
   assumed_canvas = canvas == ""
   if assumed_canvas then canvas = "#FFFFFF"
-  background = luminance(canvas)
+  background = diagram_style..luminance(canvas)
   palette = data.member(root, "edge_palette")
   default_stroke = translate(data.node_get(data.member(palette, "default")))
-  default_light = luminance(default_stroke)
+  default_light = diagram_style..luminance(default_stroke)
   routes = .route[]
   unmeasured = .string[]
   unresolved_captions = .string[]
@@ -64,7 +66,7 @@ run: procedure = .int
   box = .float[]
   do i = 1 to edges[0]
     edge = edges[i]
-    current = .route(data, edge, tolerance, 0, scan_only | profile \== "")
+    current = .route(data, edge, tolerance, 0, scan_only | profile \== "" | deep)
     if current.id() == "" | current.source() == "" | current.target() == "" then
       return failure(source, "expected relationship IDs and endpoints")
     if aesthetics then call current.prepare_tracks()
@@ -74,7 +76,7 @@ run: procedure = .int
     linear_count = linear_count + current.linear()
     request = requests.get(current.id())
     call assess_style data, edge, current.id(), request, palette, canvas, background, default_stroke, default_light, ,
-      observations, findings, unmeasured_styles, compact
+      observations, findings, unmeasured_styles, compact, projection_status == "notation"
     if data.node_get(data.member(edge, "label")) == "" then iterate
     box = rectangle(data, data.member(edge, "label_bounds"))
     if box[0] = 0 then return failure(source, "missing caption bounds for relationship " || current.id())
@@ -84,11 +86,14 @@ run: procedure = .int
   end
   projection_text = live_projection
   if live_geometry == "" & projection_status \== "absent" then projection_text = diagram_ownership..projection_text(source)
+  geometry_issues = findings[0]
   ownership = diagram_ownership..review(data,root,scale,compact,findings,projection_text)
   contacts = diagram_ownership..contact_index(ownership)
   publication = ""
   scanned = ""
-  if scan_only | profile \== "" then do
+  scan_json = ""
+  composition = ""
+  if scan_only | profile \== "" | deep then do
     scanned = scan_report(data, root, edges, routes, frame, width, tolerance, profile, source_owner, target_owner, near_pt, ,
       contacts, source, compact, findings, publication)
     if left(scanned, 1) \== "{" then return failure(source, scanned)
@@ -96,9 +101,11 @@ run: procedure = .int
       say left(scanned,length(scanned)-1) || ',"ownership":' || ownership || '}'
       return 0
     end
+    scan_json = scanned
     scanned = ',"scan":' || scanned
   end
 
+  before_geometry = findings[0]
   do i = 1 to routes[0]
     current = routes[i]
     box = rectangle(data, data.member(edges[i], "label_bounds"))
@@ -160,6 +167,8 @@ run: procedure = .int
   call assess_clearance data, root, edges, routes, scale, compact, clearances, gaps, findings
   complete = .int
   complete = unmeasured[0] = 0 & unresolved_captions[0] = 0 & unmeasured_styles[0] = 0 & gaps[0] = 0
+  geometry_issues = geometry_issues + findings[0] - before_geometry
+  geometry_complete = complete
   audit = .rxjson..jsondocument(ownership)
   if audit.node_get(audit.member(audit.root(),"coverage_complete")) == "false" then complete = 0
   polish = ',"ownership":' || ownership
@@ -176,6 +185,9 @@ run: procedure = .int
     if publication_status \== "measured" then complete = 0
     polish = polish || ',"publication":' || publication
   end
+  visual = ""
+  polish_issues = 0
+  trials = 0
   if aesthetics then do
     kind = ""
     if projection_text \== "" then do
@@ -188,18 +200,29 @@ run: procedure = .int
     observed = .rxjson..jsondocument(composition)
     placement = observed.node_get(observed.member(observed.root(),"status"))
     if placement == "unmeasured" then complete = 0
-    polish = polish || ',"aesthetics":' || visual_review(data, root, edges, routes, frame, scale, compact, findings, complete, ,
+    before_polish = findings[0]
+    visual = visual_review(data, root, edges, routes, frame, scale, compact, findings, complete, ,
       contacts, publication_status, placement)
+    polish_issues = findings[0]-before_polish
+    trials = suggestions[0]
+    polish = polish || ',"aesthetics":' || visual
     do i = 1 to suggestions[0]
       findings[findings[0]+1] = suggestions[i]
     end
     polish = polish || ',"composition":' || composition
   end
   labels = assess_labels(data, scale, compact, findings, complete)
+  mode = "geometry"
+  if live_geometry \== "" then mode = "preflight"
+  if aesthetics then mode = "aesthetics"
+  if deep then mode = "coverage"
+  if profile \== "" then mode = mode || "-profile"
+  ledger = diagram_assurance..reconcile(data,audit,labels,publication,scan_json,composition,profile,mode,complete, ,
+    geometry_complete,geometry_issues,visual,polish_issues,trials)
   phase = ""
   if live_geometry \== "" then phase = '"phase":"before-svg",'
   counts = phase || '"width_px":' || width || ',"route_count":' || edges[0] || ,
-    ',"label_fit":' || labels || ,
+    ',"label_fit":' || labels || ',"assurance":' || ledger || ,
     ',"measured_route_count":' || (edges[0] - unmeasured[0]) || ',"coverage_complete":' || boolean_json(complete)
   omissions = ',"unmeasured_routes":' || jsonarray(unmeasured) || ,
     ',"unresolved_caption_relationships":' || jsonarray(unresolved_captions) || ,
@@ -307,7 +330,9 @@ read_projection: procedure = .string
 projection_roles: procedure = .string
   arg projection = .rxjson..jsondocument, expose requests = .data..StringTreeMap
   if projection.valid() = 0 then return "invalid"
-  relationships = projection.member(projection.root(), "relationships")
+  root = projection.root()
+  relationships = projection.member(root, "relationships")
+  if relationships = 0 then return notation_projection(projection, root)
   if projection.node_type(relationships) \== "array" then return "invalid"
   items = .int[]
   call projection.children(relationships, items)
@@ -328,6 +353,42 @@ projection_roles: procedure = .string
   requests = parsed
   return "available"
 
+/* Standalone manifests identify the authored records or the structured
+ * strategy rows. Neither form supplies shared-model connector style roles. */
+notation_projection: procedure = .string
+  arg projection = .rxjson..jsondocument, root = .int
+  kind = .string
+  if projection.node_string(projection.member(root, "kind"), kind) \= 0 | strip(kind) == "" then return "invalid"
+  route = projection.member(root, "route")
+  if projection.node_get(route) == "notation" then do
+    source = .string
+    previous = .int
+    if projection.node_string(projection.member(root, "source"), source) \= 0 | strip(source) == "" then return "invalid"
+    if projection.node_int(projection.member(root, "header_line"), previous) \= 0 | previous < 1 then return "invalid"
+    declarations = projection.member(root, "declarations")
+    if projection.node_type(declarations) \== "array" then return "invalid"
+    records = .int[]
+    call projection.children(declarations, records)
+    line = .int
+    statement = .string
+    do i = 1 to records[0]
+      item = records[i]
+      if projection.node_int(projection.member(item, "line"), line) \= 0 | line <= previous then return "invalid"
+      if projection.node_string(projection.member(item, "text"), statement) \= 0 | strip(statement) == "" then return "invalid"
+      previous = line
+    end
+    return "notation"
+  end
+  if kind \== "strategy" | route > 0 then return "invalid"
+  template = projection.node_get(projection.member(root, "template"))
+  if template \== "comparison" & template \== "roadmap" & template \== "matrix" & template \== "outside-in" & ,
+    template \== "decision-table" & template \== "service-blueprint" then return "invalid"
+  title = .string
+  if projection.node_string(projection.member(root, "title"), title) \= 0 | strip(title) == "" then return "invalid"
+  rows = projection.member(root, "rows")
+  if projection.node_type(rows) \== "array" | projection.element(rows, 1) = 0 then return "invalid"
+  return "notation"
+
 valid_role: procedure = .int
   arg role = .string
   return role == "default" | role == "accent" | role == "muted" | role == "warning"
@@ -335,18 +396,21 @@ valid_role: procedure = .int
 assess_style: procedure
   arg data = .rxjson..jsondocument, edge = .int, id = .string, request = .string, palette = .int, ,
     canvas = .string, background = .float, default_stroke = .string, default_light = .float, ,
-    expose observations = .string[], expose findings = .string[], expose unmeasured = .string[], compact = .int
+    expose observations = .string[], expose findings = .string[], expose unmeasured = .string[], compact = .int, notation = .int
   role = data.node_get(data.member(edge, "style"))
   stroke = translate(data.node_get(data.member(edge, "stroke")))
   expected = ""
+  /* Standalone notation has a resolved palette but no shared-model style
+   * request. Compare the retained role with its swatch, without inventing one. */
+  if notation & valid_role(role) then expected = translate(data.node_get(data.member(palette, role)))
   if request \== "" then expected = translate(data.node_get(data.member(palette, request)))
-  stroke_light = luminance(stroke)
+  stroke_light = diagram_style..luminance(stroke)
   has_colour = stroke_light >= 0.0 & background >= 0.0
   role_known = valid_role(role)
   has_request = request \== ""
-  expected_known = luminance(expected) >= 0.0
+  expected_known = diagram_style..luminance(expected) >= 0.0
   has_comparison = has_colour & default_light >= 0.0
-  if \(role_known & has_request & expected_known & has_comparison) then
+  if \(role_known & (has_request | notation) & expected_known & has_comparison) then
     unmeasured[unmeasured[0] + 1] = jsonquote(id)
   if role == "" & stroke == "" & request == "" then return
   detail = ',"relationship":' || jsonquote(id) || ',"requested_style":' || text_or_null(request) || ,
@@ -377,23 +441,6 @@ text_or_null: procedure = .string
   arg value = .string
   if value == "" then return "null"
   return jsonquote(value)
-
-/* Relative luminance for opaque sRGB hex colours. */
-luminance: procedure = .float
-  arg colour = .string
-  if length(colour) \= 7 | left(colour, 1) \== "#" then return -1.0
-  digits = "0123456789ABCDEF"
-  channels = .float[]
-  hex = translate(colour)
-  do i = 1 to 3
-    first = pos(substr(hex, 2 * i, 1), digits)
-    last = pos(substr(hex, 2 * i + 1, 1), digits)
-    if first = 0 | last = 0 then return -1.0
-    value = ((16 * (first - 1) + last - 1) as .float) / 255.0
-    if value <= 0.04045 then channels[i] = value / 12.92
-    else channels[i] = ((value + 0.055) / 1.055) ** 2.4
-  end
-  return 0.2126 * channels[1] + 0.7152 * channels[2] + 0.0722 * channels[3]
 
 contrast: procedure = .float
   arg first = .float, second = .float
@@ -574,44 +621,83 @@ assess_clearance: procedure
     end
   end
 
+/* Route-contact scan excludes guides, axis strokes and compound heads.
+ * A self-endpoint alone establishes none of these roles. In particular,
+ * sequence self messages and strategy comparison arrows carry meaning. */
+scan_exclusion: procedure = .string
+  arg data = .rxjson..jsondocument, entry = .int, current = .route, axes = .data..StringTreeMap, algorithm = .string
+  line = data.node_get(data.member(entry, "line"))
+  if line == "guide" then return "guide"
+  if current.source() \== current.target() then return ""
+  if axes.get(current.source()) \== "" then return "axis"
+  if line \== "solid" | data.node_get(data.member(entry, "head")) \== "none" | ,
+    data.node_get(data.member(entry, "label")) \== "" then return ""
+  id = current.id()
+  /* These native renderers reserve the generated prefixes/suffixes outside
+   * their authored ID alphabets. The contacts between members of a symbol
+   * belong to symbol review rather than to route crossing checks. */
+  if algorithm == "rexx-archimate-view" then do
+    if left(id, 10) == "@triangle-" then return "arrowhead-component"
+    if left(id, 5) == "@dot-" then return "assignment-symbol-component"
+  end
+  if left(algorithm, 9) == "rexx-uml-" then
+    if right(id, 9) == "/tip-left" | right(id, 9) == "/tip-base" | right(id, 10) == "/tip-right" then return "arrowhead-component"
+  return ""
+
 /* Scan uses the already parsed graph paths plus the provider's span geometry.
  * Curved lengths are chord estimates. Straight contact evidence is exact
- * within the numeric tolerances reported by this review. */
+ * within the numeric tolerances reported by this review. Contact coverage
+ * concerns pairs with at least one selected route and the other in scope. */
 scan_report: procedure = .string
   arg data = .rxjson..jsondocument, root = .int, edges = .int[], graph = .route[], frame = .float[], ,
     width = .int, tolerance = .float, profile_file = .string, source_owner = .string, target_owner = .string, near_pt = .float, ,
     contacts = .data..StringTreeMap, source = .string, compact = .int, expose findings = .string[], expose publication = .string
   span_nodes = .int[]
-  call data.children(data.member(root, "spans"), span_nodes)
+  span_slot = data.member(root, "spans")
+  span_inventory_complete = span_slot = 0 | data.node_type(span_slot) == "array"
+  if span_inventory_complete then call data.children(span_slot, span_nodes)
+  axes = .data..StringTreeMap()
+  nodes = .int[]
+  i = .int
+  call data.children(data.member(root, "nodes"), nodes)
+  do i = 1 to nodes[0]
+    node = nodes[i]
+    shape = data.node_get(data.member(node, "shape"))
+    if shape == "timing-axis" | shape == "gantt-axis" then
+      call axes.put(data.node_get(data.member(node, "id")), shape)
+  end
+  algorithm = data.node_get(data.member(data.member(root, "layout"), "algorithm"))
   all_routes = .route[]
   ids = .data..StringTreeMap()
+  seen = .data..StringTreeMap()
   dashed = .int[]
   suppressed = .string[]
+  exclusions = .string[]
   current = .route
   id = .string
-  i = .int
   entry = .int
   slot = .int
-  shown = .int
+  reason = .string
   scale = (width as .float) / (frame[3] - frame[1])
-  anchored_slot = data.member(root, "anchored_boxes")
-  anchored = anchored_slot > 0 & data.node_count(anchored_slot) > 0
   do i = 1 to graph[0] + span_nodes[0]
     if i <= graph[0] then do
       current = graph[i]
       entry = edges[i]
-      shown = 1
+      reason = ""
+      if data.node_get(data.member(entry, "line")) == "guide" then reason = "guide"
     end
     else do
       entry = span_nodes[i - graph[0]]
       current = .route(data, entry, tolerance, 1, 1)
-      shown = \anchored | data.node_get(data.member(entry, "line")) == "guide"
+      reason = scan_exclusion(data, entry, current, axes, algorithm)
     end
     id = current.id()
     if id == "" | current.source() == "" | current.target() == "" then return "expected route IDs and endpoints"
-    if ids.get(id) \== "" then return "duplicate route ID " || id
-    if \shown | data.node_get(data.member(entry, "line")) == "guide" then do
-      suppressed[suppressed[0] + 1] = jsonquote(id)
+    if seen.get(id) \== "" then return "duplicate route ID " || id
+    call seen.put(id, "yes")
+    if reason \== "" then do
+      if i > graph[0] then suppressed[suppressed[0] + 1] = jsonquote(id)
+      exclusions[exclusions[0] + 1] = '{"id":' || jsonquote(id) || ',"reason":' || jsonquote(reason) || '}'
       iterate
     end
     call current.prepare_tracks()
@@ -672,7 +758,7 @@ scan_report: procedure = .string
   curve_gaps = .string[]
   unknown = .string[]
   totals = scan_contacts(all_routes, chosen, dashed, contacts, frame, scale, near_pt, crossings, shared, near_runs, curve_gaps, unknown)
-  complete = totals[1] = 0 & unknown[0] = 0 & unmeasured[0] = 0
+  complete = selected[0] > 0 & span_inventory_complete & totals[1] = 0 & unknown[0] = 0 & unmeasured[0] = 0
   checks = .string[]
   if profile_id \== "" then do
     checks[1] = maximum_check("path-crossings", crossings[0] as .float, thresholds[1], complete)
@@ -688,7 +774,8 @@ scan_report: procedure = .string
     ',"selected_routes":' || jsonarray(path_ids) || ',"route_count":' || graph[0] || ',"span_count":' || span_nodes[0] || ,
     ',"routes":' || jsonarray(summaries) || ',"unmeasured_routes":' || jsonarray(unmeasured) || ,
     ',"unmeasured_contact_pairs":' || jsonarray(unknown) || ',"contact_budget_exhausted":' || boolean_json(totals[1] > 0.0) || ,
-    ',"excluded_spans":' || jsonarray(suppressed) || ',"contact_coverage_complete":' || boolean_json(complete) || ,
+    ',"excluded_spans":' || jsonarray(suppressed) || ',"contact_exclusions":' || jsonarray(exclusions) || ,
+    ',"span_inventory_complete":' || boolean_json(span_inventory_complete) || ',"contact_coverage_complete":' || boolean_json(complete) || ,
     ',"contact_basis":"strict interiors of straight segments; cubic deviation bounds establish separation; unresolved contacts are listed"' || ,
     ',"near_pt":' || near_pt || ',"crossings":' || jsonarray(crossings) || ',"shared_runs":' || jsonarray(shared) || ,
     ',"near_runs":' || jsonarray(near_runs) || ',"curve_gaps":' || jsonarray(curve_gaps) || ',"checks":' || jsonarray(checks) || '}'
@@ -1080,10 +1167,9 @@ visual_review: procedure = .string
     else if \item.eligible() then ignored[ignored[0] + 1] = jsonquote(item.id())
     call mark_style data, mark, item.id(), is_frame, theme, themed, canvas, text, family, scale, compact, ,
       typography, colours, unknown_styles, findings
-    call visual_omissions data, mark, "marks", item.id(), unknown_marks
+    call retained_paint data, mark, "marks", item.id(), canvas, text, compact, colours, unknown_styles, unknown_marks, findings
   end
-  call visual_omissions data, root, "spans", "", unknown_marks
-  call visual_omissions data, root, "anchored_boxes", "", unknown_marks
+  call retained_paint data, root, "anchored_boxes", "", canvas, text, compact, colours, unknown_styles, unknown_marks, findings
   caption_size = 12.0
   slot = data.member(root, "edge_label_size")
   if slot > 0 then
@@ -1093,11 +1179,22 @@ visual_review: procedure = .string
     face = "sans-serif"
     if themed then face = "system-ui,sans-serif"
   end
-  do i = 1 to edges[0]
-    edge = edges[i]
-    if data.node_get(data.member(edge, "label")) == "" then iterate
-    item_id = data.node_get(data.member(edge, "id"))
-    detail = ',"id":' || jsonquote(item_id) || ',"role":"connector-caption"'
+  spans = .int[]
+  call data.children(data.member(root,"spans"),spans)
+  connector = data.node_get(data.member(theme,"connector"))
+  if theme < 1 then connector = "#475569"
+  do i = 1 to edges[0]+spans[0]
+    if i <= edges[0] then link = edges[i]
+    else link = spans[i-edges[0]]
+    item_id = data.node_get(data.member(link,"id"))
+    detail = ',"id":' || jsonquote(item_id)
+    if i > edges[0] then do
+      role = "span"
+      if data.node_get(data.member(link,"line")) == "guide" then role = "guide"
+      call paint_sample detail || ',"role":' || jsonquote(role), "none", connector, canvas, text, 0, compact, colours, unknown_styles, findings
+    end
+    if data.node_get(data.member(link, "label")) == "" then iterate
+    detail = detail || ',"role":"connector-caption"'
     if caption_size > 0.0 then call font_sample detail, face, caption_size, 400, scale, compact, typography, findings
     else unknown_marks[unknown_marks[0] + 1] = '{' || substr(detail, 2) || '}'
     call paint_sample detail, canvas, "none", canvas, text, 1, compact, colours, unknown_styles, findings
@@ -1110,22 +1207,38 @@ visual_review: procedure = .string
   result = '{"coverage_complete":' || boolean_json(supported) || ',"unmeasured_boxes":' || jsonarray(invalid_boxes) || ,
     ',"unmeasured_paint":' || jsonarray(unknown_styles) || ',"unmeasured_connector_tracks":' || jsonarray(unknown_tracks) || ,
     ',"unmeasured_marks":' || jsonarray(unknown_marks) || ',"glyph_ink_status":' || jsonquote(ink_status)
+  result = result || ',"type_peers":' || diagram_style..peers(typography,0) || ',"paint_peers":' || diagram_style..peers(colours,1)
   if \compact then result = result || ',"basis":"native rendered geometry and nominal renderer styles"' || ,
     ',"excluded_layout_marks":' || jsonarray(ignored) || ,
     ',"alignment":' || jsonarray(alignments) || ',"spacing":' || jsonarray(spacing) || ',"box_sizes":' || jsonarray(sizes) || ,
     ',"typography":' || jsonarray(typography) || ',"paint":' || jsonarray(colours) || ',"connector_crowding":' || jsonarray(crowded)
   return result || '}'
 
-visual_omissions: procedure
-  arg data = .rxjson..jsondocument, owner = .int, role = .string, owner_id = .string, expose omissions = .string[]
+retained_paint: procedure
+  arg data = .rxjson..jsondocument, owner = .int, role = .string, owner_id = .string, canvas = .string, text = .string, ,
+    compact = .int, expose colours = .string[], expose unknown = .string[], expose omissions = .string[], expose findings = .string[]
   records = .int[]
   slot = data.member(owner, role)
   if slot < 1 then return
+  if data.node_type(slot) \== "array" then do
+    omissions[omissions[0]+1] = '{"id":' || jsonquote(owner_id) || ',"role":' || jsonquote(role) || '}'
+    return
+  end
   call data.children(slot, records)
   do i = 1 to records[0]
-    id = data.node_get(data.member(records[i], "id"))
-    omissions[omissions[0] + 1] = '{"id":' || jsonquote(id) || ',"role":' || jsonquote(role) || ,
-      ',"owner":' || text_or_null(owner_id) || '}'
+    record = records[i]
+    id = data.node_get(data.member(record,"id"))
+    parent = owner_id
+    if parent == "" then parent = data.node_get(data.member(record,"owner"))
+    category = role
+    if role == "marks" then category = data.node_get(data.member(record,"kind"))
+    detail = ',"id":' || jsonquote(id) || ',"role":' || jsonquote(category) || ',"owner":' || text_or_null(parent)
+    if role == "marks" & category \== "slice" & category \== "bar" & category \== "point" then do
+      omissions[omissions[0]+1] = '{' || substr(detail,2) || '}'
+      iterate
+    end
+    call paint_sample detail, data.node_get(data.member(record,"fill")), data.node_get(data.member(record,"stroke")), ,
+      canvas, text, 0, compact, colours, unknown, findings
   end
 
 /* Neighbour search uses a real common strip and refuses to jump over
@@ -1423,7 +1536,7 @@ font_sample: procedure
   fitted = size * scale
   metrics = detail || ',"font_family":' || jsonquote(family) || ',"font_size_pt":' || size || ,
     ',"font_size_px":' || fitted || ',"font_weight":' || weight
-  if \compact then typography[typography[0] + 1] = '{' || substr(metrics, 2) || '}'
+  typography[typography[0] + 1] = '{' || substr(metrics, 2) || '}'
   if fitted < 12.0 then
     findings[findings[0] + 1] = '{"kind":"small-nominal-type"' || metrics || ',"minimum_px":12' || ,
       advice(compact, "Read the actual export. Compare a narrower subject or a larger delivery width.")
@@ -1431,10 +1544,10 @@ font_sample: procedure
 paint_sample: procedure
   arg detail = .string, fill = .string, stroke = .string, canvas = .string, text = .string, has_text = .int, ,
     compact = .int, expose colours = .string[], expose unknown = .string[], expose findings = .string[]
-  background = luminance(canvas)
-  surface = luminance(fill)
-  outline = luminance(stroke)
-  ink = luminance(text)
+  background = diagram_style..luminance(canvas)
+  surface = diagram_style..luminance(fill)
+  outline = diagram_style..luminance(stroke)
+  ink = diagram_style..luminance(text)
   if fill == "none" then surface = background
   text_ratio = "null"
   outline_ratio = "null"
@@ -1444,7 +1557,7 @@ paint_sample: procedure
   if has_text & surface >= 0.0 & ink >= 0.0 then text_ratio = contrast(ink, surface) as .string
   values = detail || ',"fill":' || text_or_null(fill) || ',"stroke":' || text_or_null(stroke) || ,
     ',"text_colour":' || text_or_null(text) || ',"text_contrast":' || text_ratio || ',"outline_canvas_contrast":' || outline_ratio
-  if \compact then colours[colours[0] + 1] = '{' || substr(values, 2) || '}'
+  colours[colours[0] + 1] = '{' || substr(values, 2) || '}'
   if text_ratio \== "null" then
     if (text_ratio as .float) < 4.5 then
       findings[findings[0] + 1] = '{"kind":"low-text-contrast"' || values || ',"minimum_ratio":4.5' || ,

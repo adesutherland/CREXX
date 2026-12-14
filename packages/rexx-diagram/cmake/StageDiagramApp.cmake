@@ -1,5 +1,6 @@
 # Assets and public launcher for both execution paths.
 file(COPY_FILE "${FONTS}" "${assets}/fonts.conf")
+file(COPY_FILE "${EXAMPLES}/alpha-assurance.md" "${assets}/hazards.md")
 set(plex "${EXAMPLES}/../fonts/plex")
 foreach(family Sans SansCondensed Serif Mono)
     foreach(weight Regular SemiBold)

@@ -2,6 +2,7 @@
 options levelb
 namespace diagram_scorecard expose run
 import data
+import diagram_style
 import diagram_ownership
 import rxfnsb
 import rxjson
@@ -830,7 +831,7 @@ role_paint: procedure = .paint_report
       iterate
     end
     if kind = 8 then do
-      background = luminance(fill)
+      background = diagram_style..luminance(fill)
       ratio = 22.0
       text = .string
       do j = 3 to paint[0]
@@ -838,7 +839,7 @@ role_paint: procedure = .paint_report
           ratio = 22.0
           leave
         end
-        light = luminance(paint[j])
+        light = diagram_style..luminance(paint[j])
         contrast = (floatmax(light, background) + 0.05) / (floatmin(light, background) + 0.05)
         if contrast < ratio then do
           ratio = contrast
@@ -1095,16 +1096,3 @@ xml_id: procedure = .string
 opaque_colour: procedure = .int
   arg colour = .string
   return length(colour) = 7 & left(colour, 1) == "#" & verify(substr(colour, 2), "0123456789ABCDEF") = 0
-
-luminance: procedure = .float
-  arg colour = .string
-  digits = "0123456789ABCDEF"
-  channels = .float[]
-  do i = 1 to 3
-    first = pos(substr(colour, 2*i, 1), digits)
-    second = pos(substr(colour, 2*i+1, 1), digits)
-    value = ((16 * (first - 1) + second - 1) as .float) / 255.0
-    if value <= 0.04045 then channels[i] = value / 12.92
-    else channels[i] = ((value + 0.055) / 1.055) ** 2.4
-  end
-  return 0.2126 * channels[1] + 0.7152 * channels[2] + 0.0722 * channels[3]

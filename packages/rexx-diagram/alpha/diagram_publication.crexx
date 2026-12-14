@@ -20,18 +20,18 @@ review: procedure = .string
     expose findings = .string[], thresholds = .float[], expose checks = .string[]
   svg = diagram_export..publication_svg(data, source, width)
   if svg == "" then return ""
-  if left(svg,1) \== "<" then return unavailable(svg, checks)
+  if left(svg,1) \== "<" then return unavailable(data, svg, checks)
   probe = .diagram..document()
   output = probe.sample_ink(svg)
   call probe.close()
   samples = .rxjson..jsondocument(output)
-  if \samples.valid() then return unavailable("invalid-samples", checks)
+  if \samples.valid() then return unavailable(data, "invalid-samples", checks)
   root = samples.root()
   reason = member(samples,root,"reason")
-  if reason \== "" then return unavailable(reason, checks)
+  if reason \== "" then return unavailable(data, reason, checks)
   marks = .int[]
   call samples.children(samples.member(root,"marks"), marks)
-  if marks[0] = 0 then return unavailable("no-sampled-marks", checks)
+  if marks[0] = 0 then return unavailable(data, "no-sampled-marks", checks)
   bounds = data.member(data.root(),"bounds")
   scale = width / (data.node_get(data.element(bounds,3)) as .float)
   origin_x = data.node_get(data.element(bounds,1)) as .float
@@ -46,12 +46,9 @@ review: procedure = .string
   do i = 1 to nodes[0]
     call boxes.put(member(data,nodes[i],"id"), nodes[i] as .string)
   end
-  spans = .int[]
-  call data.children(data.member(data.root(),"spans"), spans)
-  captions = .data..StringTreeMap()
-  do i = 1 to spans[0]
-    if member(data,spans[i],"label") \== "" then call captions.put(member(data,spans[i],"id"), spans[i] as .string)
-  end
+  text_marks = .data..StringTreeMap()
+  text_issues = .data..StringTreeMap()
+  visible_routes = .data..StringTreeMap()
   minimum = .float[]
   limits = .float[]
   counts = .int[]
@@ -84,6 +81,10 @@ review: procedure = .string
     reason = member(samples,mark,"reason")
     box = samples.member(mark,"bounds_px")
     if kind == "text" then do
+      if id \== "" & part == "" & boxes.get(id) == "" then do
+        if text_marks.get(id) \== "" then call text_issues.put(id,"ambiguous-caption-ink")
+        call text_marks.put(id,mark as .string)
+      end
       key = key || ',"text":' || jsonquote(member(samples,mark,"text"))
       face = member(samples,mark,"family")
       family = face
@@ -129,6 +130,7 @@ review: procedure = .string
       end
     end
     if reason \== "" then do
+      if kind == "text" & part == "" & text_issues.get(id) == "" then call text_issues.put(id,reason)
       unknown[unknown[0]+1] = '{"reason":' || jsonquote(reason) || key || '}'
       if kind \== "stroke" then skipped[extent] = skipped[extent] + 1
       skipped[paint] = skipped[paint] + 1
@@ -138,6 +140,9 @@ review: procedure = .string
     isolated = member(samples,mark,"isolated_px") as .float
     clipped = member(samples,mark,"clipped_px") as .float
     visible = member(samples,mark,"visible_px") as .float
+    if kind == "stroke" & visible > 0.0 then call visible_routes.put(id,"visible")
+    if kind == "text" & part == "" & text_issues.get(id) == "" then
+      if isolated \= clipped | clipped \= visible then call text_issues.put(id,"partial-caption-ink")
     if kind \== "stroke" then do
       height = samples.node_get(samples.element(box,4)) as .float
       if kind == "arrow" then height = floatmax(height,samples.node_get(samples.element(box,3)) as .float)
@@ -162,8 +167,6 @@ review: procedure = .string
         failed[extent] = 1
         findings[findings[0]+1] = '{"kind":"covered-' || kind || '"' || key || ',"lost_px":' || (clipped-visible) || '}'
       end
-      if kind == "text" & part == "" & captions.get(id) \== "" & isolated = clipped & clipped = visible then
-        call association data, nodes, boxes, captions.get(id) as .int, samples, box, origin_x, origin_y, scale, findings
     end
     ratio = .float
     if samples.node_float(samples.member(mark,"contrast"),ratio) \= 0 then do
@@ -192,77 +195,296 @@ review: procedure = .string
   if unknown[0] > 0 then status = "partial"
   evidence = ""
   if \compact then evidence = ',"marks":' || member(samples,root,"marks")
+  frame = .float[]
+  frame[1] = origin_x
+  frame[2] = origin_y
+  frame[3] = scale
+  associations = caption_associations(data,samples,text_marks,text_issues,visible_routes,nodes,frame,"",findings)
   return '{"target":"png","renderer":"librsvg","transparent_page":"white","status":' || jsonquote(status) || ,
     ',"width_px":' || width || ',"sample_count":' || marks[0] || ',"checks":' || jsonarray(checks) || ,
-    ',"unmeasured":' || jsonarray(unknown) || evidence || '}'
+    ',"unmeasured":' || jsonarray(unknown) || ',"associations":' || associations || evidence || '}'
 
 unavailable: procedure = .string
-  arg reason = .string, expose checks = .string[]
+  arg data = .rxjson..jsondocument, reason = .string, expose checks = .string[]
   do i = 1 to 4
     checks[i] = '{"metric":' || jsonquote(metric(i)) || ',"status":"unmeasured"}'
   end
-  return '{"target":"png","status":"unmeasured","reason":' || jsonquote(reason) || ',"checks":' || jsonarray(checks) || '}'
+  ignored = .string[]
+  empty_samples = .rxjson..jsondocument("{}")
+  empty_map = .data..StringTreeMap()
+  empty_nodes = .int[]
+  empty_frame = .float[]
+  associations = caption_associations(data,empty_samples,empty_map,empty_map,empty_map,empty_nodes,empty_frame,reason,ignored)
+  return '{"target":"png","status":"unmeasured","reason":' || jsonquote(reason) || ',"checks":' || jsonarray(checks) || ,
+    ',"associations":' || associations || '}'
 
 metric: procedure = .string
   arg i = .int
   return word("glyph-ink arrow-ink rendered-text-contrast rendered-graphic-contrast",i)
 
-/* A use caption can be perfectly legible but appear to name another box.
- * Compare the sampled ink rectangle with its own straight centreline and
- * neighbouring components. These are lower bounds on glyph clearance. */
-association: procedure
-  arg data = .rxjson..jsondocument, nodes = .int[], boxes = .data..StringTreeMap, span = .int, ,
-    samples = .rxjson..jsondocument, box = .int, ox = .float, oy = .float, scale = .float, expose findings = .string[]
-  source = member(data,span,"source")
-  target = member(data,span,"target")
-  if source == target | boxes.get(source) == "" | boxes.get(target) == "" then return
-  if \component(data,boxes.get(source) as .int) | \component(data,boxes.get(target) as .int) then return
-  points = data.member(span,"points")
-  if data.node_count(points) \= 2 then return
-  first = data.element(points,1)
-  last = data.element(points,2)
-  ax = .float
-  ay = .float
-  bx = .float
-  by_coord = .float
-  if data.node_float(data.element(first,1),ax) \= 0 | data.node_float(data.element(first,2),ay) \= 0 | ,
-     data.node_float(data.element(last,1),bx) \= 0 | data.node_float(data.element(last,2),by_coord) \= 0 then return
-  x = samples.node_get(samples.element(box,1)) as .float
-  y = samples.node_get(samples.element(box,2)) as .float
-  height = samples.node_get(samples.element(box,4)) as .float
-  right = x + (samples.node_get(samples.element(box,3)) as .float)
-  bottom = y + height
-  own = segment_gap(x,y,right,bottom,(ax-ox)*scale,(ay-oy)*scale,(bx-ox)*scale,(by_coord-oy)*scale)
-  if own <= 0.0 then return
-  nearest = 1.0e12
+/* Each declared caption has a row even when the matching pixel evidence is
+ * missing. Guides and generated same-owner strokes carry no competing link. */
+caption_associations: procedure = .string
+  arg data = .rxjson..jsondocument, samples = .rxjson..jsondocument, text_marks = .data..StringTreeMap, ,
+    text_issues = .data..StringTreeMap, visible_routes = .data..StringTreeMap, nodes = .int[], frame = .float[], ,
+    unavailable_reason = .string, expose findings = .string[]
+  routes = .int[]
+  spans = .int[]
+  root = data.root()
+  edge_count = data.children(data.member(root,"edges"),routes)
+  call data.children(data.member(root,"spans"),spans)
+  i = .int
+  do i = 1 to spans[0]
+    routes[routes[0]+1] = spans[i]
+  end
+  rows = .string[]
+  do i = 1 to routes[0]
+    link = routes[i]
+    label = member(data,link,"label")
+    if label == "" then iterate
+    id = member(data,link,"id")
+    source = member(data,link,"source")
+    target = member(data,link,"target")
+    role = "edge"
+    owner_key = "relationship"
+    if i > edge_count then do
+      role = "span"
+      owner_key = "span"
+    end
+    owner = ',"id":' || jsonquote(id) || ',"owner_kind":' || jsonquote(role) || ',"' || owner_key || '":' || jsonquote(id) || ,
+      ',"source":' || jsonquote(source) || ',"target":' || jsonquote(target)
+    reason = unavailable_reason
+    detail = ""
+    state = "unmeasured"
+    if role == "span" & member(data,link,"line") == "guide" then do
+      state = "inapplicable"
+      reason = "guide-span"
+    end
+    else if reason == "" then do
+      reason = text_issues.get(id)
+      mark = text_marks.get(id)
+      if reason == "" then do
+        if mark == "" then reason = "missing-caption-ink"
+        else if member(samples,mark as .int,"text") \== label then reason = "stale-caption"
+        else if visible_routes.get(id) == "" then reason = "missing-route-ink"
+      end
+      if reason == "" then do
+        mark_box = samples.member(mark as .int,"bounds_px")
+        ink = ink_rect(samples,mark_box)
+        if ink[0] = 0 then reason = "missing-caption-bounds"
+        else do
+          own = route_gap(data,link,i > edge_count,ink,frame)
+          if own[0] = 0 then reason = "unsupported-route"
+          else do
+            height = ink[4] - ink[2]
+            limit = 2.0*height
+            detail = ',"bounds_px":' || samples.node_get(mark_box) || ',"height_px":' || height || ,
+              ',"limit_px":' || limit || ',"own_gap_px":' || own[1] || ',"own_gap_bounds_px":[' || own[1] || ',' || own[2] || ']'
+            reasons = .string[]
+            if own[1] > limit then do
+              reason = "far-from-own-segment"
+              reasons[1] = jsonquote(reason)
+            end
+            if own[1] > height / 2.0 then do
+              competitor = competing_route(data,routes,edge_count,i,ink,frame,visible_routes,height / 2.0,own[1])
+              if competitor \== "" then do
+                if reason == "" then reason = "near-competing-route"
+                reasons[reasons[0]+1] = jsonquote("near-competing-route")
+                detail = detail || competitor
+              end
+              competitor = competing_box(data,nodes,source,target,ink,frame,height / 3.0)
+              if competitor \== "" then do
+                if reason == "" then reason = "near-unrelated-box"
+                reasons[reasons[0]+1] = jsonquote("near-unrelated-box")
+                detail = detail || competitor
+              end
+            end
+            select
+              when reasons[0] > 0 then do
+                state = "finding"
+                detail = detail || ',"reasons":' || jsonarray(reasons)
+                findings[findings[0]+1] = '{"kind":"caption-association"' || owner || detail || '}'
+              end
+              when own[2] <= limit then do
+                state = "pass"
+                reason = "near-own-route"
+              end
+              otherwise reason = "distance-bound-straddles-limit"
+            end
+          end
+        end
+      end
+    end
+    rows[rows[0]+1] = '{"status":' || jsonquote(state) || ',"reason":' || jsonquote(reason) || owner || detail || '}'
+  end
+  return jsonarray(rows)
+
+ink_rect: procedure = .float[]
+  arg samples = .rxjson..jsondocument, box = .int
+  values = .float[]
+  empty = .float[]
+  value = .float
+  do i = 1 to 4
+    if samples.node_float(samples.element(box,i),value) \= 0 then return empty
+    values[i] = value
+  end
+  if values[3] <= 0.0 | values[4] <= 0.0 then return empty
+  values[3] = values[1] + values[3]
+  values[4] = values[2] + values[4]
+  return values
+
+/* The competitor must be both close and clearly closer than the caption's
+ * owner. The caller only checks when the owner's lower bound exceeds this
+ * near band. An equally close parallel, crossing or shared track is not
+ * evidence that a caption belongs to the other route. */
+competing_route: procedure = .string
+  arg data = .rxjson..jsondocument, routes = .int[], edge_count = .int, own = .int, ink = .float[], frame = .float[], ,
+    visible_routes = .data..StringTreeMap, limit = .float, own_lower = .float
+  competitor = ""
+  nearest = floatmin(limit,own_lower-limit)
+  do i = 1 to routes[0]
+    if i = own then iterate
+    link = routes[i]
+    id = member(data,link,"id")
+    if visible_routes.get(id) == "" then iterate
+    if i > edge_count then do
+      if member(data,link,"line") == "guide" then iterate
+      if member(data,link,"source") == member(data,link,"target") & member(data,link,"style") == "" & ,
+        member(data,link,"label") == "" then iterate
+    end
+    gap = route_gap(data,link,i > edge_count,ink,frame)
+    if gap[0] = 0 then iterate
+    if gap[2] < nearest then do
+      nearest = gap[2]
+      competitor = ',"competing_route":' || jsonquote(id) || ',"competing_gap_bounds_px":[' || gap[1] || ',' || gap[2] || ']'
+    end
+  end
+  return competitor
+
+/* Generic rectangles and component symbols may read as the caption's owner.
+ * Lane bounds, custom shapes and frame interiors are not rectangular ink. */
+competing_box: procedure = .string
+  arg data = .rxjson..jsondocument, nodes = .int[], source = .string, target = .string, ink = .float[], frame = .float[], limit = .float
+  nearest = limit
   neighbour = ""
-  do j = 1 to nodes[0]
-    node = nodes[j]
+  x = .float
+  y = .float
+  width = .float
+  height = .float
+  scale = frame[3]
+  do i = 1 to nodes[0]
+    node = nodes[i]
     id = member(data,node,"id")
-    if id == source | id == target | \component(data,node) then iterate
-    u = ((member(data,node,"x") as .float)-ox)*scale
-    v = ((member(data,node,"y") as .float)-oy)*scale
-    dx = floatmax(0.0,floatmax(u-right,x-u-(member(data,node,"width") as .float)*scale))
-    dy = floatmax(0.0,floatmax(v-bottom,y-v-(member(data,node,"height") as .float)*scale))
+    shape = member(data,node,"shape")
+    if id == source | id == target then iterate
+    if shape \== "" & shape \== "uml-component" & shape \== "uml-interface" then iterate
+    if data.node_float(data.member(node,"x"),x) \= 0 | data.node_float(data.member(node,"y"),y) \= 0 | ,
+      data.node_float(data.member(node,"width"),width) \= 0 | data.node_float(data.member(node,"height"),height) \= 0 then iterate
+    if width <= 0.0 | height <= 0.0 then iterate
+    left = (x-frame[1])*scale
+    top = (y-frame[2])*scale
+    dx = floatmax(0.0,floatmax(left-ink[3],ink[1]-left-width*scale))
+    dy = floatmax(0.0,floatmax(top-ink[4],ink[2]-top-height*scale))
     distance = (dx*dx+dy*dy)**0.5
     if distance < nearest then do
       nearest = distance
       neighbour = id
     end
   end
-  reasons = .string[]
-  if own > 2.0*height then reasons[reasons[0]+1] = '"far-from-own-segment"'
-  if nearest < own & nearest < height/3.0 then reasons[reasons[0]+1] = '"near-unrelated-box"'
-  if reasons[0] = 0 then return
-  detail = ""
-  if neighbour \== "" then detail = ',"nearest_node":' || jsonquote(neighbour) || ',"gap_px":' || nearest
-  findings[findings[0]+1] = '{"kind":"caption-association","span":' || jsonquote(member(data,span,"id")) || ,
-    ',"reasons":' || jsonarray(reasons) || ',"own_gap_px":' || own || ',"height_px":' || height || detail || '}'
+  if neighbour == "" then return ""
+  return ',"nearest_node":' || jsonquote(neighbour) || ',"gap_px":' || nearest
 
-component: procedure = .int
-  arg data = .rxjson..jsondocument, node = .int
-  shape = member(data,node,"shape")
-  return shape == "uml-component" | shape == "uml-interface"
+/* Distances are to the rendered centreline. A notation span without a path
+ * has straight points only when it declares no non-linear rendering style. */
+route_gap: procedure = .float[]
+  arg data = .rxjson..jsondocument, link = .int, span = .int, ink = .float[], frame = .float[]
+  result = .float[]
+  empty = .float[]
+  path = data.member(link,"path")
+  offset = 1
+  if path = 0 then do
+    if \span | data.member(link,"style") > 0 | data.member(link,"axis") > 0 then return empty
+    path = data.member(link,"points")
+    offset = 0
+  end
+  if data.node_type(path) \== "array" then return empty
+  count = data.node_count(path)
+  if count < 2 | count > 1024 then return empty
+  result[1] = 1.0e30
+  result[2] = 1.0e30
+  coords = .float[]
+  value = .float
+  ax = .float
+  ay = .float
+  scale = frame[3]
+  do i = 1 to count
+    cmd = data.element(path,i)
+    op = "L"
+    if offset then do
+      op = data.node_get(data.element(cmd,1))
+      if i = 1 & op \== "M" then return empty
+      if i > 1 & op \== "L" & op \== "C" then return empty
+    end
+    n = 2
+    if op == "C" then n = 6
+    if data.node_type(cmd) \== "array" | data.node_count(cmd) \= n + offset then return empty
+    do j = 1 to n
+      if data.node_float(data.element(cmd,j+offset),value) \= 0 then return empty
+      if floatabs(value) > 1.0e9 then return empty
+      coords[j] = (value-frame[1+(j-1)%2])*scale
+    end
+    if i > 1 then do
+      if op == "C" then do
+        gap = cubic_gap(ink,ax,ay,coords[1],coords[2],coords[3],coords[4],coords[5],coords[6],9)
+        result[1] = floatmin(result[1],gap[1])
+        result[2] = floatmin(result[2],gap[2])
+      end
+      else do
+        gap_px = segment_gap(ink[1],ink[2],ink[3],ink[4],ax,ay,coords[1],coords[2])
+        result[1] = floatmin(result[1],gap_px)
+        result[2] = floatmin(result[2],gap_px)
+      end
+    end
+    ax = coords[n-1]
+    ay = coords[n]
+  end
+  return result
+
+/* Compare the cubic to the degree-elevated chord at the same parameter.
+ * Their difference lies in the convex hull of the control differences.
+ * Subdivision tightens the distance interval, including on closed loops. */
+cubic_gap: procedure = .float[]
+  arg ink = .float[], ax = .float, ay = .float, bx = .float, b_y = .float, cx = .float, cy = .float, ,
+    dx = .float, dy = .float, depth = .int
+  u = (2.0*ax+dx)/3.0-bx
+  v = (2.0*ay+dy)/3.0-b_y
+  w = (ax+2.0*dx)/3.0-cx
+  z = (ay+2.0*dy)/3.0-cy
+  error_px = floatmax(u*u+v*v,w*w+z*z)**0.5
+  gap = .float[]
+  if error_px <= 0.125 | depth = 0 then do
+    chord = segment_gap(ink[1],ink[2],ink[3],ink[4],ax,ay,dx,dy)
+    gap[1] = floatmax(0.0,chord-error_px)
+    gap[2] = chord+error_px
+    return gap
+  end
+  abx = (ax+bx)/2.0
+  aby = (ay+b_y)/2.0
+  bcx = (bx+cx)/2.0
+  bcy = (b_y+cy)/2.0
+  cdx = (cx+dx)/2.0
+  cdy = (cy+dy)/2.0
+  left_x = (abx+bcx)/2.0
+  left_y = (aby+bcy)/2.0
+  right_x = (bcx+cdx)/2.0
+  right_y = (bcy+cdy)/2.0
+  mid_x = (left_x+right_x)/2.0
+  mid_y = (left_y+right_y)/2.0
+  before = cubic_gap(ink,ax,ay,abx,aby,left_x,left_y,mid_x,mid_y,depth-1)
+  after = cubic_gap(ink,mid_x,mid_y,right_x,right_y,cdx,cdy,dx,dy,depth-1)
+  gap[1] = floatmin(before[1],after[1])
+  gap[2] = floatmin(before[2],after[2])
+  return gap
 
 /* Test intersection using the rectangle axes and the segment normal. If
  * disjoint, the closest pair includes a segment endpoint or a box corner. */
@@ -271,7 +493,13 @@ segment_gap: procedure = .float
   u = bx-ax
   v = end_y-ay
   length2 = u*u+v*v
-  if length2 <= 0.0 then return 0.0
+  dx = .float
+  dy = .float
+  if length2 = 0.0 then do
+    dx = floatmax(0.0,floatmax(l-ax,ax-r))
+    dy = floatmax(0.0,floatmax(t-ay,ay-b))
+    return (dx*dx+dy*dy)**0.5
+  end
   if floatmax(ax,bx) >= l & floatmin(ax,bx) <= r & floatmax(ay,end_y) >= t & floatmin(ay,end_y) <= b then
     if floatabs((l+r-2.0*ax)*v-(t+b-2.0*ay)*u) <= (r-l)*floatabs(v)+(b-t)*floatabs(u) then return 0.0
   best = 1.0e30

@@ -26,6 +26,8 @@ for engine in rxvm forge; do
     mkdir "$engine"
     "$tool" --help > "$engine/help"
     "$tool" capabilities --json > "$engine/manifest"
+    "$tool" rules --json > "$engine/rules"
+    "$tool" guide hazards > "$engine/hazards"
     "$tool" query checkout-paths.diagram children checkout > "$engine/children"
     test "$(plutil -extract ids raw -o - "$engine/children")" = 3
     grep -q '"publisher"' "$engine/children"
@@ -44,6 +46,8 @@ for engine in rxvm forge; do
     test "$(plutil -extract source.id raw -o - "$engine/edge")" = publisher
     test "$(plutil -extract target.id raw -o - "$engine/edge")" = kafka
     "$tool" assess "$engine/drawing" --width 640 --aesthetics --compact > "$engine/issues"
+    "$tool" coverage "$engine/drawing" --width 640 --compact > "$engine/coverage"
+    test "$(plutil -extract assurance.scope raw -o - "$engine/coverage")" = coverage
     test "$(plutil -extract measured_route_count raw -o - "$engine/issues")" = 3
     "$tool" export "$engine/drawing" "$engine/checkout.png" --width 640
     sips -g pixelWidth "$engine/checkout.png" | grep -q 'pixelWidth: 640$'

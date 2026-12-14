@@ -2,20 +2,21 @@
 # Review drawings from the offline alpha against independently expected routes.
 set -eu
 bundle=$(cd "${1:?pass the staged alpha bundle directory}" && pwd)
+examples=$(cd "$(dirname "$0")/../examples" && pwd -P)
 tool="$bundle/bin/crexx-diagram"
 export PATH=/usr/bin:/bin
 unset CREXX_PROVIDER_PATH DIAGRAM_RXVM DIAGRAM_REPLAY_IMAGE DIAGRAM_UML_IMAGE_DIR
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/diagram-alpha-assess.XXXXXX")
 cleanup() {
-    for name in original revised rounded; do
+    for name in original revised rounded sequence strategy roadmap; do
         for file in diagram.svg diagram.json diagram.projection.json; do
-            if [ -f "$scratch/$name/$file" ]; then rm -- "$scratch/$name/$file"; fi
+            if [ -f "$scratch/$name/$file" ]; then unlink "$scratch/$name/$file"; fi
         done
         if [ -d "$scratch/$name" ]; then rmdir -- "$scratch/$name"; fi
     done
     for name in checkout-paths.model shop.model rounded.diagram review.json original.json preview.png invalid.json \
-        contact.json curve.json paint.json paint.projection.json; do
-        if [ -f "$scratch/$name" ]; then rm -- "$scratch/$name"; fi
+        contact.json curve.json paint.json paint.projection.json spans.json; do
+        if [ -f "$scratch/$name" ]; then unlink "$scratch/$name"; fi
     done
     rmdir -- "$scratch"
 }
@@ -211,6 +212,78 @@ test "$(field style_measurement_complete)" = false
 test "$(field unmeasured_style_edges)" -eq 3
 test "$(count_kind edge-style-mismatch)" -eq 0
 test "$(count_kind low-edge-contrast)" -eq 1
+printf '%s\n' '{"kind":"graph","route":"model"}' > "$scratch/paint.projection.json"
+"$tool" assess "$scratch/paint.json" > "$report"
+test "$(field projection_status)" = invalid
+
+# A sequence has three lifelines and six visible messages, even when
+# the lifelines carry activation boxes. The guides are outside route contacts.
+"$tool" draw "$bundle/Palette/cache-miss.diagram" "$scratch/sequence"
+"$tool" assess "$scratch/sequence" > "$report"
+test "$(field projection_status)" = notation
+"$tool" scan "$scratch/sequence" > "$report"
+test "$(field selected_routes)" -eq 6
+index=0
+for id in request lookup miss fill cached response; do
+    test "$(field "selected_routes.$index")" = "$id"
+    index=$((index + 1))
+done
+test "$(field contact_coverage_complete)" = true
+test "$(field crossings)" -eq 0
+test "$(field contact_exclusions)" -eq 3
+test "$(field contact_exclusions.0.id)" = lifeline-reader
+test "$(field contact_exclusions.0.reason)" = guide
+plutil -replace declarations.0.line -integer 1 -- "$scratch/sequence/diagram.projection.json"
+"$tool" assess "$scratch/sequence" > "$report"
+test "$(field projection_status)" = invalid
+
+# A strategy comparison arrow is meaningful even though both endpoints
+# belong to the same row and its cells are anchored marks.
+"$tool" draw "$examples/business/strategy-comparison.diagram" "$scratch/strategy"
+"$tool" assess "$scratch/strategy" > "$report"
+test "$(field projection_status)" = notation
+"$tool" scan "$scratch/strategy" > "$report"
+test "$(field selected_routes)" -eq 3
+test "$(field selected_routes.0)" = @change:collection
+test "$(field contact_exclusions)" -eq 0
+test "$(field contact_coverage_complete)" = true
+"$tool" draw "$examples/referral/roadmap.diagram" "$scratch/roadmap"
+"$tool" assess "$scratch/roadmap" > "$report"
+test "$(field projection_status)" = notation
+
+# Two diagonals cross at (50,50). A guide also crosses there but the
+# route-contact report excludes only the guide. The box is unrelated.
+cat > "$scratch/spans.json" <<'GEOMETRY'
+{"version":1,"units":"pt","orientation":"x-right-y-down","bounds":[0,0,100,100],
+"nodes":[],"edges":[],"anchored_boxes":[{"id":"activation","owner":"a","x":9,"y":8,"width":2,"height":4}],"spans":[
+{"id":"guide","source":"a","target":"a","line":"guide","head":"none","points":[[50,0],[50,100]]},
+{"id":"one","source":"a","target":"b","line":"solid","head":"filled","points":[[10,10],[90,90]]},
+{"id":"two","source":"c","target":"d","line":"solid","head":"filled","points":[[10,90],[90,10]]}]}
+GEOMETRY
+"$tool" scan "$scratch/spans.json" --width 1000 > "$report"
+test "$(field contact_coverage_complete)" = true
+test "$(field crossings)" -eq 1
+test "$(field crossings.0.routes.0)" = one
+test "$(field crossings.0.routes.1)" = two
+test "$(field crossings.0.point_px.0)" -eq 500
+test "$(field crossings.0.point_px.1)" -eq 500
+"$tool" scan "$scratch/spans.json" --path a b --width 1000 > "$report"
+test "$(field selected_routes)" -eq 1
+test "$(field selected_routes.0)" = one
+test "$(field crossings.0.routes.1)" = two
+plutil -remove spans.2.points -- "$scratch/spans.json"
+"$tool" scan "$scratch/spans.json" > "$report"
+test "$(field unmeasured_routes.0)" = two
+test "$(field contact_coverage_complete)" = false
+plutil -remove spans.2 -- "$scratch/spans.json"
+plutil -remove spans.1 -- "$scratch/spans.json"
+"$tool" scan "$scratch/spans.json" > "$report"
+test "$(field selected_routes)" -eq 0
+test "$(field contact_coverage_complete)" = false
+plutil -replace spans -bool YES -- "$scratch/spans.json"
+"$tool" scan "$scratch/spans.json" > "$report"
+test "$(field span_inventory_complete)" = false
+test "$(field contact_coverage_complete)" = false
 
 if "$tool" assess "$scratch/revised" --width 0 > "$report" 2>&1; then exit 1; fi
 printf '%s\n' '{"bounds":[1,2,3,4]}' > "$scratch/invalid.json"
