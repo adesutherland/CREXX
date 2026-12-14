@@ -7,7 +7,11 @@ endforeach()
 if(NOT DEFINED MODE)
     set(MODE all)
 endif()
-file(MAKE_DIRECTORY "${OUTPUT_ROOT}/imports")
+# As with the install imports, rxc indexes the whole directory. An older
+# consumer's service_shapes or uml_objects must not poison a different SDK.
+file(READ "${TOOLS}/library.rxbin" image_format LIMIT 8 HEX)
+set(imports "${OUTPUT_ROOT}/imports-${image_format}")
+file(MAKE_DIRECTORY "${imports}")
 # Placed drawings must replay against the same font directories and backend
 # used by the public launcher, including in the independent Parcel consumer.
 configure_file("${SOURCE_ROOT}/cmake/diagram-alpha-fonts.conf" "${OUTPUT_ROOT}/fonts.conf" COPYONLY)
@@ -18,9 +22,9 @@ foreach(library library classlib rxfnsg rxcexits)
     if(NOT EXISTS "${TOOLS}/${library}.rxbin")
         message(FATAL_ERROR "Missing prepared library: ${TOOLS}/${library}.rxbin")
     endif()
-    configure_file("${TOOLS}/${library}.rxbin" "${OUTPUT_ROOT}/imports/${library}.rxbin" COPYONLY)
+    configure_file("${TOOLS}/${library}.rxbin" "${imports}/${library}.rxbin" COPYONLY)
 endforeach()
-configure_file("${PROVIDER}" "${OUTPUT_ROOT}/imports/rxdiagram.rxplugin" COPYONLY)
+configure_file("${PROVIDER}" "${imports}/rxdiagram.rxplugin" COPYONLY)
 get_filename_component(provider_directory "${PROVIDER}" DIRECTORY)
 if(NOT MODE STREQUAL "example")
     if(NOT DEFINED MODULE_DIR)
@@ -30,7 +34,7 @@ if(NOT MODE STREQUAL "example")
             diagram_positioners diagram_behavior_shapes diagram_lanes diagram_uml_structure diagram_uml_behavior
             diagram_org diagram_gantt diagram_strategy diagram_archimate diagram_business diagram_c4
             diagram_v2_grammar diagram_v2_schema diagram_v2_syntax diagram_v2_conversion diagram_model)
-        set(${module} "${OUTPUT_ROOT}/imports/${module}")
+        set(${module} "${imports}/${module}")
         configure_file("${MODULE_DIR}/${module}.rxbin" "${${module}}.rxbin" COPYONLY)
     endforeach()
     set(diagram_source_libraries "${diagram_shapes}" "${diagram_chart}" "${diagram_text}" "${diagram_syntax}"
@@ -52,7 +56,7 @@ endfunction()
 
 function(prepare_program name source)
     set(program "${OUTPUT_ROOT}/${name}")
-    run("${name} compile" "${TOOLS}/rxc" --no-exe-import -i "${OUTPUT_ROOT}/imports"
+    run("${name} compile" "${TOOLS}/rxc" --no-exe-import -i "${imports}"
         -o "${program}" "${source}")
     run("${name} assemble" "${TOOLS}/rxas" -o "${program}" "${program}")
     run("${name} link" "${TOOLS}/rxlink" -o "${program}-linked" "${program}"
@@ -72,8 +76,8 @@ endfunction()
 
 function(compile_module source)
     get_filename_component(module "${source}" NAME)
-    set(target "${OUTPUT_ROOT}/imports/${module}")
-    run("${module} compile" "${TOOLS}/rxc" --no-exe-import -i "${OUTPUT_ROOT}/imports"
+    set(target "${imports}/${module}")
+    run("${module} compile" "${TOOLS}/rxc" --no-exe-import -i "${imports}"
         -o "${target}" "${SOURCE_ROOT}/${source}.crexx")
     run("${module} assemble" "${TOOLS}/rxas" -o "${target}" "${target}")
     set(${module} "${target}" PARENT_SCOPE)
