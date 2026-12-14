@@ -97,6 +97,10 @@ add_custom_target(rexx_diagram_tools
     DEPENDS "${_alpha_linked}" ${_diagram_consumer_targets}
     COMMENT "Preparing the RXVM diagram command" VERBATIM)
 if(APPLE)
+    add_custom_target(rexx_diagram_solution
+        COMMAND ${CMAKE_COMMAND} "-DCLI=${_vm_bundle}/bin/crexx-diagram"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_solution.cmake"
+        DEPENDS rexx_diagram_tools VERBATIM)
     add_custom_target(rexx_diagram_review
         COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_catalogue.sh" "${_vm_bundle}"
         COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_parcel_trials.sh"
@@ -104,7 +108,7 @@ if(APPLE)
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/parcel-ledger-task.json"
         COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gallery.sh"
             "${_vm_bundle}/bin/crexx-diagram" "${CMAKE_CURRENT_SOURCE_DIR}/examples"
-        DEPENDS rexx_diagram_tools rexx_diagram_parcel VERBATIM)
+        DEPENDS rexx_diagram_tools rexx_diagram_parcel rexx_diagram_solution VERBATIM)
     add_custom_target(rexx_diagram_vm_check
         COMMAND /bin/bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_alpha_bundle.sh" "${_vm_bundle}"
         DEPENDS rexx_diagram_tools VERBATIM)

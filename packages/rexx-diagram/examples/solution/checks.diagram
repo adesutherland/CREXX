@@ -1,0 +1,39 @@
+diagram 2 graph
+view checks label="Which checks can cREXX run?" purpose="Choose the right deterministic check for each input." audience="A diagram reviewer" question="Which command detects an omitted link and which checks rendered text?"
+use "solution.model"
+layout reading style=square spacing=adaptive
+frame panel label="Which checks can cREXX run?" padding=16
+
+show facts width=174 height=60 wrap=balanced style=accent frame=panel
+show selection label="View and known IDs" width=174 height=60 wrap=balanced style=accent frame=panel
+show draft width=174 height=60 wrap=balanced style=accent frame=panel
+show drawing label="Saved drawing" width=174 height=150 wrap=balanced style=accent frame=panel
+show pixels label="Saved SVG and JSON" width=174 height=60 wrap=balanced style=accent frame=panel
+show paths label="Can a route bypass a required step?" width=200 height=60 wrap=balanced frame=panel
+show evidence label="Is a link shown, summarised or absent?" width=200 height=60 wrap=balanced frame=panel
+show fit label="Do labels fit inside their boxes?" width=200 height=60 wrap=balanced frame=panel
+show contact label="Which lines cross or run too close?" width=200 height=60 wrap=balanced frame=panel
+show alignment label="Are boxes aligned and gaps even?" width=200 height=60 wrap=balanced frame=panel
+show ink label="Is PNG text clipped, hidden or low in contrast?" width=200 height=60 wrap=balanced frame=panel
+
+pin facts x=0 y=0
+pin selection x=0 y=90
+pin draft x=0 y=180
+pin drawing x=0 y=270
+pin pixels x=0 y=450
+pin paths x=318 y=0
+pin evidence x=318 y=90
+pin fit x=318 y=180
+pin contact x=318 y=270
+pin alignment x=318 y=360
+pin ink x=318 y=450
+
+port check-route-out node=drawing side=east percent=20
+port check-layout-out node=drawing side=east percent=80
+
+show check-path
+show check-selection
+show check-fit
+show check-route from-port=check-route-out to-port=west
+show check-layout from-port=check-layout-out to-port=west
+show check-ink label="assess --width 640"

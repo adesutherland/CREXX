@@ -1,0 +1,111 @@
+model 2 crexx-diagram
+// Shared graphs, as run by crexx-diagram. Implementation anchors are in README.md.
+// Flows of information, recommended work and reviewer prompts have distinct types.
+type reviewer meta=node desc="A person or an agent outside the diagram application."
+type material meta=node desc="Source, retained data or a deliverable."
+type stage meta=node desc="One step in the recommended authoring workflow."
+type test-family meta=node desc="A deterministic question with a defined input and scope."
+type prompt meta=node desc="A question for an external reviewer, not a command run by the tool."
+type exchange meta=relationship desc="A transfer of information or a call. Read the arrow label for the action."
+type next-step meta=relationship from-types=stage to-types=stage desc="A move in the recommended workflow. A label states the condition."
+type examines meta=relationship to-types=test-family desc="The named command can answer this question on the given input."
+type asks meta=relationship to-types=prompt desc="A prompt for the reviewer at this step."
+type consults meta=relationship desc="The step uses this evidence, tool or instruction."
+type follows meta=relationship from-types=prompt to-types=prompt desc="Order in which an agent can ask the questions. Labels distinguish alternate answers."
+
+// The model is the full set of facts. Views can hide facts without deleting them.
+reviewer author label="Author or LLM agent" desc="Chooses the audience, edits files and calls the tool. An agent runs in a host such as Codex."
+material source label="Domain model and view" desc="The .model file holds facts and stable IDs. A .diagram file selects facts and supplies layout intent."
+component app label="crexx-diagram in Level B" desc="One linked cREXX application for RXVM and RXForge. The shell launcher supplies paths, options and defaults."
+component reader label="Level L parser and Rexx resolver" desc="Read declarations, validate references and project the selected nodes and links."
+component native label="C++ layout, routing and text" desc="The RXPA provider places shapes, routes connectors, measures type and supplies geometry and SVG."
+material drawing label="Saved drawing (SVG and JSON)" desc="The application saves SVG, geometry and the view projection. A placed snapshot is optional."
+component inspector label="Drawing inspector" desc="Rexx rules interpret marks, routes and native samples. Inspection leaves the saved drawing unchanged."
+material output label="PNG, PDF or HTML Canvas" desc="Exports reuse the same resolved layout."
+exchange edit-source from=author to=source label="Edits"
+exchange run-tool from=author to=app label="Runs"
+exchange read-source from=source to=reader label="Input"
+exchange project from=reader to=app label="Selected graph"
+exchange request-layout from=app to=native label="Calls via RXPA"
+exchange resolve from=native to=drawing label="Supplies scene" desc="The Level B caller writes the native scene and attaches the selected graph as projection JSON."
+exchange inspect-scene from=drawing to=inspector label="Assess"
+exchange export-scene from=drawing to=output label="Export"
+
+// A recipe for authoring a shared graph. The executable does not enforce this order.
+stage frame-task label="Choose a reader and a question" desc="Start from evidence and name the decision a reader will make."
+stage select-view label="Select model facts for the view" desc="Challenge the claim in the full model and check that the chosen view shows its evidence."
+stage validate label="Check the view and label fit" desc="Run check and preflight with the intended font and width before writing SVG."
+stage render label="Draw and export a preview" desc="Draw to a new directory. Export a PNG at the target width."
+stage review label="Review the image and findings" desc="Read the image unaided first. Then inspect the measurements, omissions and competing routes."
+stage revise label="Edit a copy of the view" desc="Change the layout, labels or selection. Preserve the starting version and the facts. Recheck the edited input."
+stage deliver label="Share the diagram and source" desc="Keep the chosen native export and its editable model and view together."
+next-step scope from=frame-task to=select-view label=""
+next-step validate-view from=select-view to=validate label=""
+next-step preview from=validate to=render label="Checks pass"
+next-step read-image from=render to=review label=""
+next-step repair from=validate to=revise label="Needs a fix"
+next-step retry from=review to=revise label="Unclear"
+next-step recheck from=revise to=validate label="Recheck"
+next-step accept from=review to=deliver label="Clear"
+consults selects from=select-view to=source
+consults draws from=render to=app
+consults reads-image from=review to=output
+consults reads-report from=review to=inspector
+consults changes from=revise to=source
+consults receives from=deliver to=output
+
+// The input and question define the boundary of each result.
+material facts label="Full model" desc="All declared facts, including imports and facts hidden from a particular view."
+material selection label="View and model IDs" desc="Named facts checked against the selection in one or more views."
+material draft label="Graph before SVG" desc="A layout in memory at the requested width. No saved drawing is needed."
+material pixels label="SVG and geometry at 640 px" desc="A paired scene prepared for native PNG sampling. Other viewers may render differently."
+test-family paths label="Can any route skip a required step?" desc="Dominance on the selected relationship types and direction. A bypass has a witness. Unreachable leaves the question open."
+test-family evidence label="Is the link shown, summarised or absent?" desc="Checks source identity and membership in a summary, without judging whether the reader understands it."
+test-family fit label="Do the labels fit their boxes?" desc="Check shaped graph text and resolved fonts before SVG. A fixed width can overflow."
+test-family contact label="Which routes cross or run too close?" desc="Check paths and clearances. Explicit shared geometry can be intentional."
+test-family alignment label="Are boxes aligned and gaps even?" desc="Advisory composition checks suggest edits, respecting pins and meaningful positions."
+test-family ink label="Is text clipped, hidden or low contrast?" desc="Visible ink, occlusion and contrast at the requested PNG size. Insufficient coverage is reported as unmeasured."
+examines check-path from=facts to=paths label="proof"
+examines check-selection from=selection to=evidence label="view-evidence"
+examines check-fit from=draft to=fit label="preflight"
+examines check-route from=drawing to=contact label="scan"
+examines check-layout from=drawing to=alignment label="assess --aesthetics"
+examines check-ink from=pixels to=ink label="assess"
+exchange imports from=source to=facts label="Resolves imports"
+exchange projection from=facts to=selection label="Selects facts"
+exchange prepares from=selection to=draft label="Lays out"
+exchange samples from=drawing to=pixels label="Sets PNG width"
+consults verify-path from=select-view to=paths
+consults verify-selection from=select-view to=evidence
+consults verify-fit from=validate to=fit
+consults verify-routes from=review to=contact
+consults verify-layout from=review to=alignment
+consults verify-ink from=review to=ink
+
+// These are prompts for an agent, not hidden rules, scores or embedded LLM calls.
+material guide label="Brief and review guide" desc="The brief, guide review graph and guide labels commands supply questions and writing guidance."
+material report label="Findings and missing measurements" desc="Read the affected IDs and evidence. A clear result covers only the rules that were measured."
+material alternatives label="Two versions at the same width" desc="Compare a candidate with the original. An improvement to one route may impair another."
+reviewer fresh label="Independent reader" desc="A fresh agent or human sees only the image, audience, width and a neutral question."
+prompt purpose label="Which decision must the diagram support?" desc="Choose the main route and a competing route. Name the audience."
+prompt trace label="Can I follow both routes without the scores?" desc="Trace endpoints, arrowheads and exceptions before reading any inspector feedback."
+prompt interpret label="Which findings matter for this reader?" desc="Match evidence to IDs. Look for missing meaning and explain any warning you keep."
+prompt compare label="Does the edit help without hiding anything?" desc="Compare composition first, then polish wording, spacing and connector labels. Keep the original on a tie."
+prompt readback label="What does a fresh reader understand?" desc="Ask a neutral question without the intended answer. Check their response against the model and revisit it if necessary."
+asks ask-purpose from=guide to=purpose label="Frame"
+asks ask-trace from=output to=trace label="Read first"
+asks ask-interpret from=report to=interpret label="Prioritise"
+asks ask-compare from=alternatives to=compare label="Compare"
+asks ask-reader from=fresh to=readback label="Read back"
+follows inspect-answer from=purpose to=trace label=""
+follows weigh from=trace to=interpret label=""
+follows try-edit from=interpret to=compare label=""
+follows test-reading from=compare to=readback label=""
+exchange guidance from=app to=guide label="Suggests questions"
+exchange results from=inspector to=report label="Reports evidence"
+consults set-goal from=frame-task to=purpose
+consults read-first from=review to=trace
+consults judge from=review to=interpret
+consults choose from=review to=compare
+consults confirm from=review to=readback
+consults compare-copy from=revise to=alternatives

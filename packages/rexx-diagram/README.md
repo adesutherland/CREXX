@@ -6,6 +6,11 @@ skill are staged for both. Use `capabilities --json` to check an existing
 installation before following this branch's examples. The
 [offline gallery](examples/gallery.md) includes 51 cases.
 
+[How the diagram tool works](examples/solution/README.md) uses one model
+and four editable views to explain the architecture, authoring workflow,
+deterministic checks and prompts for a reviewing agent. Run the example
+to see how a missing arrow differs from a route that actually skips review.
+
 **Previously published alpha on Apple Silicon.** The
 [0.15.0 prerelease](https://github.com/adesutherland/CREXX/releases/tag/diagram-v0.15.0)
 is for macOS 26 or later.
