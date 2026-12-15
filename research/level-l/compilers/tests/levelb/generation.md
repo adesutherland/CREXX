@@ -32,7 +32,8 @@ uses its existing Rexx generator and the pinned, checked Unicode data.
 The check uses ordinary Level B compilation, `llrxas` physical RXAS
 optimisation at `--opt-level 1` (which seals eligible `RXI1` inline capsules by
 default) and `llrxlink` link-time call-DAG `RXI1` splicing (`PRESERVE INLINE`
-on library packages, `STRIP SOURCE` and `STRIP INLINE` on root commands). It
+on library packages, `STRIP SOURCE`, `STRIP INLINE` and `GC PROCS` on root
+commands). It
 regenerates the Level L, Level B and promoted RXAS (`lib/rxfnsl/assemble/rxas.rxl`)
 grammar RXAS through the previous generation's `rxlang`. The RXAS grammar uses
 the owning build's four lexer workers and compact records profile. Both

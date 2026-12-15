@@ -440,6 +440,540 @@ static void hex_branch_fusions(FILE *out) {
     }
 }
 
+enum {
+    OPFACTS_OFF_SCALARS      = 0,
+    OPFACTS_OFF_FLAG_BANDS   = 192,
+    OPFACTS_OFF_CAP_OPFACTS  = 248,
+    OPFACTS_OFF_FLAG_FX      = 85048,
+    OPFACTS_OFF_CAP_COMP_FX  = 93528,
+    OPFACTS_OFF_IMM_VAR      = 118968,
+    OPFACTS_OFF_CMP_BR       = 169848,
+    OPFACTS_OFF_ID_RULE      = 195288,
+    OPFACTS_OFF_SAME_NOOP    = 199528,
+    OPFACTS_OFF_DEF_COMP1    = 203768,
+    OPFACTS_OFF_DERIV_MASK   = 208008,
+    OPFACTS_OFF_WIN_OP       = 212248,
+    OPFACTS_OFF_TABLE_OP     = 212784,
+    OPFACTS_OFF_RET_STORE    = 213320,
+    OPFACTS_OFF_FORGE_UNBOX  = 213856,
+    OPFACTS_OFF_OBS_FLAGS    = 214392,
+    OPFACTS_TOTAL_BYTES      = 214928
+};
+
+static int find_sorted_opcode(const Lookup *lookup, size_t lookup_count,
+                              const char *mnemonic, const char *sig) {
+    Lookup target;
+    const Lookup *found;
+    size_t i;
+    memset(&target, 0, sizeof(target));
+    for (i = 0; mnemonic[i] && i + 2 < sizeof(target.key); ++i)
+        target.key[i] = (char)tolower((unsigned char)mnemonic[i]);
+    target.key[i++] = '|';
+    snprintf(target.key + i, sizeof(target.key) - i, "%s", sig);
+    found = (const Lookup *)bsearch(&target, lookup, lookup_count,
+                                    sizeof(*lookup), compare_lookup);
+    return found ? found->opcode : -1;
+}
+
+static unsigned char forge_unboxed_mask(const char *name, const char *sig_s) {
+    if (!strcmp(name, "null") || !strcmp(name, "icopy") || !strcmp(name, "fcopy") ||
+        !strcmp(name, "btoi") || !strcmp(name, "itob") || !strcmp(name, "jumpi"))
+        return 15u;
+    if (!strcmp(name, "load") && (!strcmp(sig_s, "RI") || !strcmp(sig_s, "RF")))
+        return 15u;
+    if (!strcmp(name, "itof") && !strcmp(sig_s, "RR"))
+        return 15u;
+    if (!strcmp(name, "iadd") || !strcmp(name, "isub") || !strcmp(name, "imult") ||
+        !strcmp(name, "idiv") || !strcmp(name, "imod") || !strcmp(name, "inc") ||
+        !strcmp(name, "dec") || !strcmp(name, "inc0") || !strcmp(name, "inc1") ||
+        !strcmp(name, "inc2") || !strcmp(name, "dec0") || !strcmp(name, "dec1") ||
+        !strcmp(name, "dec2"))
+        return 15u;
+    if (!strcmp(name, "ieq") || !strcmp(name, "ine") || !strcmp(name, "igt") ||
+        !strcmp(name, "igte") || !strcmp(name, "ilt") || !strcmp(name, "ilte"))
+        return 15u;
+    if (!strcmp(name, "iand") || !strcmp(name, "ior") || !strcmp(name, "ixor") ||
+        !strcmp(name, "ishl") || !strcmp(name, "ishr") || !strcmp(name, "inot") ||
+        !strcmp(name, "and") || !strcmp(name, "or") || !strcmp(name, "not"))
+        return 15u;
+    if (!strcmp(name, "brt") || !strcmp(name, "brf") || !strcmp(name, "brtf") ||
+        !strcmp(name, "beq") || !strcmp(name, "bne") || !strcmp(name, "bgt") ||
+        !strcmp(name, "bge") || !strcmp(name, "blt") || !strcmp(name, "ble") ||
+        !strcmp(name, "igtbr") || !strcmp(name, "iltbr") || !strcmp(name, "bctp") ||
+        !strcmp(name, "bct") || !strcmp(name, "bcf") || !strcmp(name, "ichkrng"))
+        return 15u;
+    if (!strcmp(name, "fadd") || !strcmp(name, "fsub") || !strcmp(name, "fmult") ||
+        !strcmp(name, "fdiv") || !strcmp(name, "fpow") || !strcmp(name, "feq") ||
+        !strcmp(name, "fne") || !strcmp(name, "fgt") || !strcmp(name, "fgte") ||
+        !strcmp(name, "flt") || !strcmp(name, "flte") || !strcmp(name, "fgtbr") ||
+        !strcmp(name, "fltbr"))
+        return 15u;
+    if (!strcmp(name, "setnumdgts") || !strcmp(name, "setnumfuz") ||
+        !strcmp(name, "setnumfrm") || !strcmp(name, "setnumcas") ||
+        !strcmp(name, "setnumstd") || !strcmp(name, "getnumdgts") ||
+        !strcmp(name, "getnumfuz") || !strcmp(name, "getnumfrm") ||
+        !strcmp(name, "getnumcas") || !strcmp(name, "getnumstd"))
+        return 15u;
+    if (!strcmp(name, "ret") && !strcmp(sig_s, "R"))
+        return 15u;
+    if (!strcmp(name, "call") && !strcmp(sig_s, "RP"))
+        return 1u;
+    if (!strcmp(name, "call") && !strcmp(sig_s, "RPR"))
+        return 5u;
+    if (!strcmp(name, "call1") || !strcmp(name, "call2") ||
+        !strcmp(name, "call3") || !strcmp(name, "call4"))
+        return 1u;
+    if (!strcmp(name, "attrlink") && !strcmp(sig_s, "RRR"))
+        return 4u;
+    if ((!strcmp(name, "setattrs") || !strcmp(name, "minattrs")) &&
+        !strncmp(sig_s, "RR", 2))
+        return 2u;
+    if (!strcmp(name, "attrseti") || !strcmp(name, "attrsetf"))
+        return 6u;
+    if (!strcmp(name, "attrgeti") || !strcmp(name, "attrgetf"))
+        return 3u;
+    if (!strcmp(name, "getattrs") || !strcmp(name, "isinit") ||
+        !strcmp(name, "refvalid") || !strcmp(name, "strlen") ||
+        !strcmp(name, "blen") || !strcmp(name, "istype") ||
+        !strcmp(name, "stemsize") || !strcmp(name, "refsame") ||
+        !strcmp(name, "getflags"))
+        return 1u;
+    if (!strcmp(name, "seq") || !strcmp(name, "rseq") || !strcmp(name, "sne") ||
+        !strcmp(name, "sgt") || !strcmp(name, "sgte") || !strcmp(name, "slt") ||
+        !strcmp(name, "slte") || !strcmp(name, "req") || !strcmp(name, "rrseq") ||
+        !strcmp(name, "rne") || !strcmp(name, "rgt") || !strcmp(name, "rgte") ||
+        !strcmp(name, "rlt") || !strcmp(name, "rlte") || !strcmp(name, "deq") ||
+        !strcmp(name, "dne") || !strcmp(name, "dgt") || !strcmp(name, "dgte") ||
+        !strcmp(name, "dlt") || !strcmp(name, "dlte"))
+        return 1u;
+    if (!strcmp(name, "bgetu8") || !strcmp(name, "bgeti8") ||
+        !strcmp(name, "bgetu16") || !strcmp(name, "bgeti16") ||
+        !strcmp(name, "bgetu32") || !strcmp(name, "bgeti32") ||
+        !strcmp(name, "bgeti64") || !strcmp(name, "pgeti") ||
+        !strcmp(name, "fndblnk") || !strcmp(name, "fndnblnk") ||
+        !strcmp(name, "getbyte") || !strcmp(name, "bgetf32") ||
+        !strcmp(name, "bgetf64") || !strcmp(name, "pgetf"))
+        return 5u;
+    if (!strcmp(name, "bsetu8") || !strcmp(name, "bseti8") ||
+        !strcmp(name, "bsetu16") || !strcmp(name, "bseti16") ||
+        !strcmp(name, "bsetu32") || !strcmp(name, "bseti32") ||
+        !strcmp(name, "bseti64") || !strcmp(name, "pseti") ||
+        !strcmp(name, "bsetf32") || !strcmp(name, "bsetf64") ||
+        !strcmp(name, "psetf"))
+        return 6u;
+    return 0u;
+}
+
+static void put_blob_i64(unsigned char *blob, size_t byte_off, int64_t val) {
+    uint64_t bits = (uint64_t)val;
+    unsigned int k;
+    for (k = 0; k < 8u; ++k)
+        blob[byte_off + k] = (unsigned char)((bits >> (k * 8u)) & 255u);
+}
+
+static int hex_opfacts_blob(FILE *out, const Lookup *lookup, size_t lookup_count) {
+    unsigned char *blob;
+    int64_t dig = 0;
+    int op_inc_reg, op_dec_reg, attrlink_imm = -1, attrlink_reg = -1;
+    int imp_inc[3] = {-1, -1, -1}, imp_dec[3] = {-1, -1, -1};
+    int op;
+    size_t i;
+
+    if (OP_MAX_INSTRUCTIONS != 530) return 0;
+    blob = (unsigned char *)calloc(OPFACTS_TOTAL_BYTES, 1u);
+    if (!blob) return 0;
+
+    for (i = 0; i < 8u && LL_RXAS_CATALOG_FINGERPRINT[i]; ++i) {
+        unsigned char ch = (unsigned char)LL_RXAS_CATALOG_FINGERPRINT[i];
+        int64_t nib = 0;
+        if (ch >= '0' && ch <= '9') nib = (int64_t)(ch - '0');
+        else if (ch >= 'a' && ch <= 'f') nib = (int64_t)(ch - 'a' + 10);
+        else if (ch >= 'A' && ch <= 'F') nib = (int64_t)(ch - 'A' + 10);
+        dig = (dig << 4) | nib;
+    }
+
+    op_inc_reg = find_sorted_opcode(lookup, lookup_count, "inc", "R");
+    op_dec_reg = find_sorted_opcode(lookup, lookup_count, "dec", "R");
+
+    put_blob_i64(blob, OPFACTS_OFF_FLAG_BANDS + 0 * 8, (int64_t)rxop_flag_mask_named("compiler-abi"));
+    put_blob_i64(blob, OPFACTS_OFF_FLAG_BANDS + 1 * 8, (int64_t)rxop_flag_mask_named("language"));
+    put_blob_i64(blob, OPFACTS_OFF_FLAG_BANDS + 2 * 8, (int64_t)rxop_flag_mask_named("library"));
+    put_blob_i64(blob, OPFACTS_OFF_FLAG_BANDS + 3 * 8, (int64_t)rxop_flag_mask_named("user"));
+    put_blob_i64(blob, OPFACTS_OFF_FLAG_BANDS + 4 * 8, (int64_t)rxop_flag_mask_named("private"));
+    put_blob_i64(blob, OPFACTS_OFF_FLAG_BANDS + 5 * 8, (int64_t)rxop_flag_mask_named("public-writable"));
+    put_blob_i64(blob, OPFACTS_OFF_FLAG_BANDS + 6 * 8, (int64_t)rxop_flag_mask_named("public-test"));
+
+    for (i = 0; i < (size_t)OP_MAX_INSTRUCTIONS * 12u; ++i)
+        put_blob_i64(blob, OPFACTS_OFF_IMM_VAR + i * 8u, -1);
+
+    /* First pass: compute capsule opfacts, flag_fx, comp_fx, table_op, and splice basics. */
+    for (op = 0; op < OP_MAX_INSTRUCTIONS; ++op) {
+        const OpInfo *info = &op_table[op];
+        RxOpEffects effect = rxop_effects(op);
+        RxOpFlagContract flag = rxop_flag_contract(op);
+        RxOpSignalContract signal = rxop_signal_contract(op);
+        RxOpSignalContract execution = rxop_execution_signal_contract(op);
+        RxOpCallContract call = rxop_call_contract(op);
+        RxOpSelectionContract selection = rxop_selection_contract(op);
+        RxOpAttributeContract attribute = rxop_attribute_contract(op);
+        RxOpIntegerBranch integer_branch = rxop_integer_branch(op);
+        const char *sig_s = info->format ? info->format : "";
+        size_t ar = strlen(sig_s), j0;
+        char name[128];
+        int64_t spack = 0, bmask = 0, rmask = 0, wmask = 0, kmask = 0, rcpack = 0;
+        int64_t wcomp1 = 0, attrpack, ibrpack, maysig, sem_v, kill_m = 0, eff_m = 0;
+        int64_t fixed, rmask_sp, eff_m_sp, second;
+        int nsucc, exp_v, imp, branch;
+        unsigned int ordinal, obs_fl = 0u;
+
+        for (j0 = 0; info->mnemonic[j0] && info->mnemonic[j0] != '_' && j0 + 1 < sizeof(name); ++j0)
+            name[j0] = (char)tolower((unsigned char)info->mnemonic[j0]);
+        name[j0] = 0;
+
+        for (j0 = 0; j0 < ar; ++j0) {
+            unsigned char c = (unsigned char)sig_s[j0];
+            int64_t otype = 0, rcnib;
+            size_t j = j0 + 1u;
+            if (c == 'L') otype = 1;
+            else if (c == 'R') otype = 2;
+            else if (c == 'P') otype = 3;
+            else if (c == 'I') otype = 4;
+            else if (c == 'F') otype = 5;
+            else if (c == 'C') otype = 6;
+            else if (c == 'S') otype = 7;
+            else if (c == 'D') otype = 8;
+            else if (c == 'B') otype = 9;
+            if (otype == 7) {
+                if ((op == 51 || op == 56 || op == 57) && j == 2u) otype = 10;
+                else if (op == 55 && j == 3u) otype = 10;
+                else if (op == 52 && j == 3u) otype = 11;
+                else if (op == 53 && j == 2u) otype = 12;
+            }
+            spack |= (otype << (j0 * 4u));
+            if (rxop_effect_branch_target_operand(&effect, j0))
+                bmask |= (1LL << j0);
+            if (rxop_effect_reads_operand(&effect, j0)) {
+                unsigned int rcomp = rxop_component_reads(op, j0);
+                rmask |= (1LL << j0);
+                if (rxop_observed_flags(op, j0) != 0u) rcnib = 8;
+                else if (rcomp == 1u) rcnib = 1;
+                else if (rcomp == 2u) rcnib = 2;
+                else if (rcomp == 4u) rcnib = 4;
+                else rcnib = 8;
+                if (j <= 8u) rcpack |= (rcnib << (j0 * 4u));
+            }
+            if (rxop_effect_writes_operand(&effect, j0))
+                wmask |= (1LL << j0);
+            if (rxop_effect_kills_operand(&effect, j0))
+                kmask |= (1LL << j0);
+        }
+        if (ar >= 1u) wcomp1 = (int64_t)(rxop_component_writes(op, 0u) & 1023u);
+        kmask |= (wcomp1 << 16);
+        attrpack = (int64_t)((attribute.kind & 15u) |
+                             ((attribute.object_operand & 15u) << 4) |
+                             ((attribute.index_operand & 15u) << 8));
+        ibrpack = (int64_t)(((unsigned int)integer_branch.relation & 15u) |
+                            ((integer_branch.left_operand & 15u) << 4) |
+                            ((integer_branch.right_operand & 15u) << 8));
+        maysig = (execution.continuations & 14u) != 0u ? 1 : 0;
+        nsucc = rxop_normal_successors(op);
+        if (nsucc == -2) spack |= (1LL << 28);
+
+        imp = (int)effect.implicit;
+        exp_v = rxop_explicit_variant(op);
+        sem_v = (int64_t)effect.semantics;
+
+        {
+            size_t base_b = OPFACTS_OFF_CAP_OPFACTS + (size_t)op * 20u * 8u;
+            put_blob_i64(blob, base_b +  0 * 8, (int64_t)ar);
+            put_blob_i64(blob, base_b +  1 * 8, (int64_t)(int)effect.flow);
+            put_blob_i64(blob, base_b +  2 * 8, (int64_t)imp);
+            put_blob_i64(blob, base_b +  3 * 8, (int64_t)exp_v);
+            put_blob_i64(blob, base_b +  4 * 8, sem_v);
+            put_blob_i64(blob, base_b +  5 * 8, (int64_t)rxop_context_read_mask(op));
+            put_blob_i64(blob, base_b +  6 * 8, (int64_t)rxop_context_write_mask(op));
+            put_blob_i64(blob, base_b +  7 * 8, (int64_t)rxop_observation_mask(op));
+            put_blob_i64(blob, base_b +  8 * 8, (int64_t)(int)signal.policy_effect);
+            put_blob_i64(blob, base_b +  9 * 8, signal.policy_source_operand == SIZE_MAX ? -1LL : (int64_t)signal.policy_source_operand);
+            put_blob_i64(blob, base_b + 10 * 8, (int64_t)rxop_return_kind(op));
+            put_blob_i64(blob, base_b + 11 * 8, bmask);
+            put_blob_i64(blob, base_b + 12 * 8, rmask);
+            put_blob_i64(blob, base_b + 13 * 8, wmask);
+            put_blob_i64(blob, base_b + 14 * 8, maysig);
+            put_blob_i64(blob, base_b + 15 * 8, spack);
+            put_blob_i64(blob, base_b + 16 * 8, rcpack);
+            put_blob_i64(blob, base_b + 17 * 8, kmask);
+            put_blob_i64(blob, base_b + 18 * 8, attrpack);
+            put_blob_i64(blob, base_b + 19 * 8, ibrpack);
+        }
+
+        fixed = ar > 0u ? (int64_t)rxop_flag_may_writes(op, 0u) : 0;
+        put_blob_i64(blob, OPFACTS_OFF_FLAG_FX + (size_t)(op * 2) * 8u, fixed);
+        fixed = 0;
+        if (!strcmp(rxop_flag_rule_name(flag.rule), "band-replace") &&
+            flag.target_operand == 1u && flag.literal_operand == 2u) {
+            fixed = (int64_t)flag.mask;
+        }
+        put_blob_i64(blob, OPFACTS_OFF_FLAG_FX + (size_t)(op * 2 + 1) * 8u, fixed);
+
+        if (ar > 0u && (sem_v & 2102) == 0 && (rmask & 1) == 0) {
+            if ((kmask & 1) != 0) {
+                if (op == 9 || op == 5 || op == 295) kill_m = 2047;
+                else if (wcomp1 == 0 && !rxop_component_write_is_known(op, 0u)) kill_m = 1023;
+                else kill_m = (wcomp1 | (int64_t)rxop_component_clears(op, 0u)) & 1023;
+            } else if ((wmask & 1) != 0 && wcomp1 != 0) {
+                kill_m = (wcomp1 | (int64_t)rxop_component_clears(op, 0u)) & 1023;
+            }
+        }
+        put_blob_i64(blob, OPFACTS_OFF_CAP_COMP_FX + (size_t)(op * 6) * 8u, kill_m);
+
+        if (ar > 0u && (wmask & 1) != 0) {
+            if (op == 9 || op == 5 || op == 295) eff_m = 2047;
+            else if (op == 300 || op == 301) eff_m = 1024;
+            else if (op == 102 || op == 103) eff_m = 1028;
+            else if (wcomp1 != 0) {
+                eff_m = wcomp1;
+                if ((wcomp1 & 4) != 0) eff_m |= 1024;
+            } else if ((rxop_component_clears(op, 0u) & 192u) != 0u) {
+                eff_m = 1023;
+            } else {
+                eff_m = 2047;
+            }
+        }
+        put_blob_i64(blob, OPFACTS_OFF_CAP_COMP_FX + (size_t)(op * 6 + 1) * 8u, eff_m);
+
+        for (j0 = 0; j0 < 4u; ++j0) {
+            int64_t rm_m = 0;
+            if (j0 < ar && (rmask & (1LL << j0)) != 0) {
+                int64_t rc_m = (int64_t)(rxop_component_reads(op, j0) & 1023u);
+                int64_t rf_m = 0;
+                if ((op == 102 || op == 103) && j0 <= 1u) rc_m = 4;
+                if (rxop_flag_may_reads(op, j0) != 0u ||
+                    rxop_observed_flags(op, j0) != 0u || rc_m == 1023) {
+                    rf_m = 1024;
+                }
+                rm_m = rc_m | rf_m;
+                if (rm_m == 0) rm_m = 2047;
+            }
+            put_blob_i64(blob, OPFACTS_OFF_CAP_COMP_FX + (size_t)(op * 6 + 2 + (int)j0) * 8u, rm_m);
+        }
+
+        ordinal = call.window_operand;
+        if (ordinal == 0u) ordinal = selection.window_operand;
+        if (ordinal > 0u) blob[OPFACTS_OFF_WIN_OP + (size_t)op] = (unsigned char)ordinal;
+
+        blob[OPFACTS_OFF_TABLE_OP + (size_t)op] = (unsigned char)(((spack & (1LL << 28)) != 0 && ar < 8u) ? 1u : 0u);
+
+        if (!strcmp(name, "attrlink")) {
+            if (((spack >> 8) & 15) == 2) attrlink_reg = op;
+            else attrlink_imm = op;
+        }
+        second = (spack >> 4) & 15;
+        blob[OPFACTS_OFF_RET_STORE + (size_t)op] = (unsigned char)(
+            ((!strcmp(name, "copy") && second == 2) ||
+             (!strcmp(name, "load") && (second == 4 || second == 5 || second == 7))) ? 1u : 0u);
+
+        rmask_sp = rmask;
+        eff_m_sp = eff_m;
+        if ((sem_v & 2) != 0 && ar >= 3u) rmask_sp |= 1;
+
+        put_blob_i64(blob, OPFACTS_OFF_ID_RULE + (size_t)op * 8u, (int64_t)rxop_integer_identity(op));
+        put_blob_i64(blob, OPFACTS_OFF_SAME_NOOP + (size_t)op * 8u, (int64_t)rxop_same_storage_copy_is_noop(op));
+        put_blob_i64(blob, OPFACTS_OFF_DEF_COMP1 + (size_t)op * 8u,
+                     ar >= 1u ? (int64_t)rxop_definition_components(op, 0u) : 0);
+
+        for (branch = 0; branch < 2; ++branch) {
+            RxOpCompareBranchFusion fusion;
+            int found = rxop_compare_branch_fusion(op, branch ? OP_BRF_ID_REG : OP_BRT_ID_REG, &fusion);
+            size_t fb = OPFACTS_OFF_CMP_BR + (size_t)(op * 6 + branch * 3) * 8u;
+            put_blob_i64(blob, fb + 0 * 8u, found ? (int64_t)fusion.fused_opcode : -1);
+            put_blob_i64(blob, fb + 1 * 8u, found ? (int64_t)fusion.left_source_operand + 1 : 0);
+            put_blob_i64(blob, fb + 2 * 8u, found ? (int64_t)fusion.right_source_operand + 1 : 0);
+        }
+
+        if (exp_v == op_inc_reg && imp >= 3 && imp <= 5) imp_inc[imp - 3] = op;
+        if (exp_v == op_dec_reg && imp >= 3 && imp <= 5) imp_dec[imp - 3] = op;
+
+        for (j0 = 0; j0 < ar && j0 < 4u; ++j0) {
+            if (rxop_observed_flags(op, j0) != 0u) obs_fl |= (1u << j0);
+        }
+        blob[OPFACTS_OFF_OBS_FLAGS + (size_t)op] = (unsigned char)obs_fl;
+        blob[OPFACTS_OFF_FORGE_UNBOX + (size_t)op] = forge_unboxed_mask(name, sig_s);
+
+        if (ar == 1u && wmask == 1 && rmask_sp == 1 && maysig == 0 &&
+            (int)effect.flow == 0 && imp == 0 && sem_v == 0 &&
+            rxop_context_write_mask(op) == 0u && rxop_observation_mask(op) == 0u &&
+            (int)signal.policy_effect == 0 && (int)rxop_value_derivation(op) != 0) {
+            int64_t dm = eff_m_sp | ((int64_t)rxop_component_clears(op, 0u) & 1023);
+            if (dm != 0) put_blob_i64(blob, OPFACTS_OFF_DERIV_MASK + (size_t)op * 8u, dm);
+        }
+    }
+
+    /* Second pass: populate 4-slot _imm_var (k = 0:'I', 1:'F', 2:'S', 3:'B') using complete table_op[]. */
+    for (op = 0; op < OP_MAX_INSTRUCTIONS; ++op) {
+        const OpInfo *info = &op_table[op];
+        RxOpEffects effect = rxop_effects(op);
+        RxOpIntegerBranch integer_branch = rxop_integer_branch(op);
+        const char *sig_s = info->format ? info->format : "";
+        size_t ar = strlen(sig_s), j0;
+        char name[128], mod_sig[16];
+        int64_t rmask = 0, wmask = 0, sem_v = (int64_t)effect.semantics;
+        int is_comm, is_bcomm, rel, rkind;
+
+        if (op == 4 || op == 261 || ar < 1u || ar > 3u || (sem_v & 64) != 0) continue;
+        for (j0 = 0; info->mnemonic[j0] && info->mnemonic[j0] != '_' && j0 + 1 < sizeof(name); ++j0)
+            name[j0] = (char)tolower((unsigned char)info->mnemonic[j0]);
+        name[j0] = 0;
+        for (j0 = 0; j0 < ar; ++j0) {
+            if (rxop_effect_reads_operand(&effect, j0)) rmask |= (1LL << j0);
+            if (rxop_effect_writes_operand(&effect, j0)) wmask |= (1LL << j0);
+        }
+        if ((sem_v & 2) != 0 && ar >= 3u) rmask |= 1;
+
+        is_comm = (!strcmp(name, "iadd") || !strcmp(name, "imult") || !strcmp(name, "ieq") ||
+                   !strcmp(name, "ine") || !strcmp(name, "iand") || !strcmp(name, "ior") ||
+                   !strcmp(name, "ixor") || !strcmp(name, "fadd") || !strcmp(name, "fmult") ||
+                   !strcmp(name, "feq") || !strcmp(name, "fne") || !strcmp(name, "seq") ||
+                   !strcmp(name, "rseq") || !strcmp(name, "sne"));
+        is_bcomm = (!strcmp(name, "bineq") || !strcmp(name, "binne"));
+        rel = (int)((unsigned int)integer_branch.relation & 15u);
+        rkind = rxop_return_kind(op);
+
+        for (j0 = 0; j0 < ar; ++j0) {
+            size_t j = j0 + 1u;
+            unsigned int rcomp;
+            int cand_op, swap_b;
+            size_t slot_base = OPFACTS_OFF_IMM_VAR + (size_t)((op * 3 + (int)j0) * 4) * 8u;
+
+            if (sig_s[j0] != 'R' || (rmask & (1LL << j0)) == 0 ||
+                (wmask & (1LL << j0)) != 0 || (j == 1u && (sem_v & 2064) != 0)) {
+                continue;
+            }
+            rcomp = rxop_component_reads(op, j0);
+
+            /* k = 0: INT ('I') */
+            memcpy(mod_sig, sig_s, ar + 1u);
+            mod_sig[j0] = 'I';
+            cand_op = find_sorted_opcode(lookup, lookup_count, name, mod_sig);
+            swap_b = 0;
+            if (cand_op < 0 && ar == 3u && sig_s[1] == 'R' && sig_s[2] == 'R') {
+                if (j == 2u && is_comm) {
+                    memcpy(mod_sig, sig_s, ar + 1u);
+                    mod_sig[2] = 'I';
+                    cand_op = find_sorted_opcode(lookup, lookup_count, name, mod_sig);
+                    swap_b = 1;
+                } else if (rel > 0 && sig_s[0] == 'L') {
+                    if (j == 2u) {
+                        swap_b = 1;
+                        if (rel == 2) cand_op = find_sorted_opcode(lookup, lookup_count, "beq", "LRI");
+                        else if (rel == 5) cand_op = find_sorted_opcode(lookup, lookup_count, "bne", "LRI");
+                        else if (rel == 4) cand_op = find_sorted_opcode(lookup, lookup_count, "blt", "LRI");
+                        else if (rel == 6) cand_op = find_sorted_opcode(lookup, lookup_count, "ble", "LRI");
+                        else if (rel == 1) cand_op = find_sorted_opcode(lookup, lookup_count, "bgt", "LRI");
+                        else if (rel == 3) cand_op = find_sorted_opcode(lookup, lookup_count, "bge", "LRI");
+                    } else if (j == 3u) {
+                        if (rel == 4) cand_op = find_sorted_opcode(lookup, lookup_count, "bgt", "LRI");
+                        else if (rel == 1) cand_op = find_sorted_opcode(lookup, lookup_count, "blt", "LRI");
+                    }
+                }
+            }
+            if (cand_op >= 0) {
+                if (rcomp == 1u) {
+                    put_blob_i64(blob, slot_base + 0 * 8u, ((int64_t)cand_op << 2) | ((int64_t)swap_b << 1));
+                } else if (rkind == 2 && rxop_return_kind(cand_op) == 3) {
+                    put_blob_i64(blob, slot_base + 0 * 8u, ((int64_t)cand_op << 2) | 1);
+                }
+            }
+
+            /* k = 1: FLOAT ('F') */
+            memcpy(mod_sig, sig_s, ar + 1u);
+            mod_sig[j0] = 'F';
+            cand_op = find_sorted_opcode(lookup, lookup_count, name, mod_sig);
+            swap_b = 0;
+            if (cand_op < 0 && j == 2u && ar == 3u && sig_s[1] == 'R' && sig_s[2] == 'R' && is_comm) {
+                memcpy(mod_sig, sig_s, ar + 1u);
+                mod_sig[2] = 'F';
+                cand_op = find_sorted_opcode(lookup, lookup_count, name, mod_sig);
+                swap_b = 1;
+            }
+            if (cand_op >= 0) {
+                if (rcomp == 2u) {
+                    put_blob_i64(blob, slot_base + 1 * 8u, ((int64_t)cand_op << 2) | ((int64_t)swap_b << 1));
+                } else if (rkind == 2 && rxop_return_kind(cand_op) == 4) {
+                    put_blob_i64(blob, slot_base + 1 * 8u, ((int64_t)cand_op << 2) | 1);
+                }
+            }
+
+            /* k = 2: STRING ('S') */
+            memcpy(mod_sig, sig_s, ar + 1u);
+            mod_sig[j0] = 'S';
+            cand_op = find_sorted_opcode(lookup, lookup_count, name, mod_sig);
+            swap_b = 0;
+            if (cand_op < 0 && j == 2u && ar == 3u && sig_s[1] == 'R' && sig_s[2] == 'R' && is_comm) {
+                memcpy(mod_sig, sig_s, ar + 1u);
+                mod_sig[2] = 'S';
+                cand_op = find_sorted_opcode(lookup, lookup_count, name, mod_sig);
+                swap_b = 1;
+            }
+            if (cand_op >= 0) {
+                if (rcomp == 4u) {
+                    put_blob_i64(blob, slot_base + 2 * 8u, ((int64_t)cand_op << 2) | ((int64_t)swap_b << 1));
+                } else if ((rkind == 2 && rxop_return_kind(cand_op) == 5) || (op >= 322 && op <= 339)) {
+                    put_blob_i64(blob, slot_base + 2 * 8u, ((int64_t)cand_op << 2) | ((int64_t)swap_b << 1) | 1);
+                }
+            }
+
+            /* k = 3: BINARY ('B'), excluding jump-table opcodes. */
+            if (!blob[OPFACTS_OFF_TABLE_OP + (size_t)op]) {
+                memcpy(mod_sig, sig_s, ar + 1u);
+                mod_sig[j0] = 'B';
+                cand_op = find_sorted_opcode(lookup, lookup_count, name, mod_sig);
+                swap_b = 0;
+                if (cand_op < 0 && j == 2u && ar == 3u && sig_s[1] == 'R' && sig_s[2] == 'R' && is_bcomm) {
+                    memcpy(mod_sig, sig_s, ar + 1u);
+                    mod_sig[2] = 'B';
+                    cand_op = find_sorted_opcode(lookup, lookup_count, name, mod_sig);
+                    swap_b = 1;
+                }
+                if (cand_op >= 0 && !blob[OPFACTS_OFF_TABLE_OP + (size_t)cand_op]) {
+                    if (rcomp == 16u) {
+                        put_blob_i64(blob, slot_base + 3 * 8u, ((int64_t)cand_op << 2) | ((int64_t)swap_b << 1));
+                    } else {
+                        put_blob_i64(blob, slot_base + 3 * 8u, ((int64_t)cand_op << 2) | ((int64_t)swap_b << 1) | 1);
+                    }
+                }
+            }
+        }
+    }
+
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS +  0 * 8, dig);
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS +  1 * 8, (int64_t)rxop_flag_mask_named("readable"));
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS +  2 * 8, (int64_t)find_sorted_opcode(lookup, lookup_count, "checkinit", "R"));
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS +  3 * 8, (int64_t)find_sorted_opcode(lookup, lookup_count, "isinit", "RR"));
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS +  4 * 8, (int64_t)find_sorted_opcode(lookup, lookup_count, "objtype", "RS"));
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS +  5 * 8, (int64_t)find_sorted_opcode(lookup, lookup_count, "objuninit", "RS"));
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS +  6 * 8, (int64_t)op_inc_reg);
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS +  7 * 8, (int64_t)op_dec_reg);
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS +  8 * 8, (int64_t)find_sorted_opcode(lookup, lookup_count, "parseplan", "RRS"));
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS +  9 * 8, (int64_t)find_sorted_opcode(lookup, lookup_count, "fextr", "RRR"));
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 10 * 8, (int64_t)find_sorted_opcode(lookup, lookup_count, "dextr", "RRR"));
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 11 * 8, (int64_t)find_sorted_opcode(lookup, lookup_count, "linkparent", "RR"));
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 12 * 8, (int64_t)find_sorted_opcode(lookup, lookup_count, "bctp", "LR"));
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 13 * 8, (int64_t)attrlink_imm);
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 14 * 8, (int64_t)attrlink_reg);
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 15 * 8, (int64_t)imp_inc[0]);
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 16 * 8, (int64_t)imp_inc[1]);
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 17 * 8, (int64_t)imp_inc[2]);
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 18 * 8, (int64_t)imp_dec[0]);
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 19 * 8, (int64_t)imp_dec[1]);
+    put_blob_i64(blob, OPFACTS_OFF_SCALARS + 20 * 8, (int64_t)imp_dec[2]);
+
+    for (i = 0; i < OPFACTS_TOTAL_BYTES; ++i)
+        fprintf(out, "%02X", (unsigned int)blob[i]);
+    free(blob);
+    return !ferror(out);
+}
+
 static int replace_output(const char *temporary, const char *output) {
 #ifdef _WIN32
     if (MoveFileExA(temporary, output, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 0;
@@ -690,7 +1224,7 @@ int main(int argc, char **argv) {
     if (!keys) { perror(keys_path); goto cleanup; }
     fputs("/* cREXX License (MIT). Generated; native rxop metadata is the owner. */\n"
           "options levelb\nnamespace llrxascatalog expose catalog\nimport rxfnsb\n\n"
-          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_FIELDINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION", out);
+          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_FIELDINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION LL_RXAS_OPFACTS", out);
     if (typed) fputs(" LL_RXAS_LIVENESS_TYPED",out);
     fputs("\n  /* Exact binary constants share read-only module-pool operands. */\n",out);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
@@ -907,6 +1441,11 @@ int main(int argc, char **argv) {
     hex_local_program(out);
     fputs("'x as .binary\n  constant LL_RXAS_FUSION = '", out);
     hex_branch_fusions(out);
+    fputs("'x as .binary\n  constant LL_RXAS_OPFACTS = '", out);
+    if (!hex_opfacts_blob(out, lookup, lookup_count)) {
+        fputs("precomputed opfacts catalogue projection failed\n", stderr);
+        goto cleanup;
+    }
     fputs("'x as .binary\n",out);
     if (typed && !typed_blob(out,rows,row_start,row_size)) goto cleanup;
     fputs("  return\n\ncatalog: class\n  *: factory\n    return\n",out);
@@ -1350,6 +1889,15 @@ int main(int argc, char **argv) {
             "  localqueueextra: method = .int\n    return %u\n"
             "  localprogramextent: method = .int\n    return %lu\n"
             "  localprogram: method = .binary\n    return LL_RXAS_LOCAL\n"
+            "  opfactsslice: method = .binary\n"
+            "    arg offset = .int, size = .int\n"
+            "    slice = .binary; totalbytes = .int\n"
+            "    if offset < 0 | size <= 0 then return slice\n"
+            "    totalbytes = <blen>(LL_RXAS_OPFACTS)\n"
+            "    if offset > totalbytes - size then return slice\n"
+            "    assembler bresize slice,size\n"
+            "    assembler bcopy slice,LL_RXAS_OPFACTS,offset\n"
+            "    return slice\n"
             "  /* Fusion operand ordinals are one-based, like other SDK reads. */\n"
             "  comparebranch: method = .int\n"
             "    arg opcode = .int, branch = .int, column = 0\n"

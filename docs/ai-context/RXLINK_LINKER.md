@@ -87,6 +87,9 @@ control directive to disable intra/cross-module `RXI1` call-DAG expansion,
 and `--gc-procs` or `GC PROCS` (with `--keep-export sym` / `KEEP EXPORT sym`)
 to run closed-world Rapid Type Analysis dead-procedure, dead-import-stub,
 dead-provider, and empty-module garbage collection on executable builds.
+`crexx_add_packed_executable` (`cmake/CrexxPackExecutable.cmake`) runs
+`llrxlink -s --no-inline --gc-procs` automatically before both `rxforge` and
+`rxcpack` CLI packaging unless a dynamic source-run host passes `NO_GC_PROCS`.
 These switches are independent of output stripping. Its packed CLI supports `-E UTF8` and `-E UTF-8` for
 UTF-8 hosts. For other platform codecs, set the VM's `-E` option when
 running the bytecode directly. The [command guide](../../langtools/doc/user-guide.md)

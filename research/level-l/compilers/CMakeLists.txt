@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake" OPTIONAL)
 if(NOT COMMAND crexx_add_packed_executable)
   function(crexx_add_packed_executable TARGET_NAME)
-    cmake_parse_arguments(CREXX_PACK "" "IMAGE_STEM;IMAGE;STEM" "DEPENDS" ${ARGN})
+    cmake_parse_arguments(CREXX_PACK "FORGE_BY_DEFAULT;NO_GC_PROCS" "IMAGE_STEM;IMAGE;STEM" "DEPENDS" ${ARGN})
     if(CREXX_PACK_IMAGE_STEM)
       set(_image_stem "${CREXX_PACK_IMAGE_STEM}")
       set(_image_rxbin "${CREXX_PACK_IMAGE_STEM}.rxbin")
@@ -341,6 +341,7 @@ foreach(_mode opt noopt)
           "${_dir}/llccommand.rxbin" ${_c_command_inputs}
         DEPENDS rxlink ${_ll_compiled_target} "${_dir}/llccommand.rxbin" ${_c_command_inputs} VERBATIM)
       crexx_add_packed_executable(llrxc-c
+        NO_GC_PROCS
         IMAGE_STEM "${_dir}/llrxc-c-command-linked"
         STEM "${_dir}/llrxc-c-launcher")
       set_target_properties(llrxc-c PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_products}")
@@ -364,6 +365,7 @@ foreach(_mode opt noopt)
           "${_dynamic_dir}/interpreter.ctl" VERBATIM)
       add_custom_target(llcompiler_llrexx_opt DEPENDS "${_products}/llrexx.rxbin")
       crexx_add_packed_executable(llrexx
+        NO_GC_PROCS
         IMAGE_STEM "${_products}/llrexx"
         STEM "${_dynamic_dir}/llrexx-launcher")
       add_dependencies(llrexx llcompiler_llrexx_opt)

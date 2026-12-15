@@ -38,7 +38,7 @@ check_scratch("${normal}" "")
 # Check the generated view as well as the native metadata unit assertions.
 # Inspect only the serialized opcode row; unrelated columns stay opaque here.
 file(READ "${normal}" catalog)
-set(catalog_constants LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_FIELDINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION)
+set(catalog_constants LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_FIELDINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION LL_RXAS_OPFACTS)
 list(LENGTH catalog_constants constant_count)
 string(JOIN " " exposed_constants ${catalog_constants})
 string(FIND "${catalog}" "rxas_catalog_constants: procedure expose ${exposed_constants}\n" found)

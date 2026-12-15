@@ -604,12 +604,10 @@ service: class
   _mod_meta_dirty = .int[]
 
   *: factory
-    arg init_tables = 1
-    sz = .int; op = .int; base = .int; ordinal = .int; sig = .int; name = .string; second = .int
-    sig_s = .string; ar = .int; j = .int; rmask = .int; wmask = .int; sem = .int; flw = .int
-    ctx_w = .int; obs = .int; peff = .int; maysig = .int; imp = .int; exp_v = .int; rcomp = .int
-    rkind = .int; cand_op = .int; swap_b = .int; pure_b = .int; rel = .int; is_comm = .int
-    eff_m = .int; idx_imm = .int; fub = .int; obs_fl = .int; max_j = .int
+    arg init_tables = 1, ?shared_cap = .llrxi1capsule..service
+    sz = .int; op = .int; base = .int
+    catalog = .llrxascatalog..catalog
+    scalars = .binary
     _reg_cap = 256
     _reg_count = 0
     sz = _reg_cap * 8
@@ -618,7 +616,8 @@ service: class
     assembler bresize _reg_dec_state,sz
     if init_tables = 0 then return
 
-    _svc = .llrxi1capsule..service()
+    if ?shared_cap then _svc = shared_cap
+    else _svc = .llrxi1capsule..service()
     _opfacts = _svc.opfacts_table()
     _isa_digest = _svc.isa_digest()
     _flag_fx = _svc.flag_fx_table()
@@ -629,195 +628,46 @@ service: class
     _flag_public = <packed..int>(5) _flag_bands
     _flag_pubtest = <packed..int>(6) _flag_bands
     _flag_source_w = (<packed..int>(2) _flag_bands) <or> (<packed..int>(3) _flag_bands)
-    /* Use the capsule owner's cached ISA facts. Counted and fixed-argument
-     * calls leave any components not assigned by RET in the result object. */
+
+    /* Unpack precomputed 530-opcode Pass 1/2/3 tables from llrxascatalog in O(1). */
     sz = (<blen>(_opfacts)) <idiv> 160
     catalog = .llrxascatalog..catalog()
-    _flag_readable = catalog.flagmask('readable')
-    _op_checkinit = catalog.find('checkinit', 'R')
-    _op_isinit = catalog.find('isinit', 'RR')
-    _op_objtype = catalog.find('objtype', 'RS')
-    _op_objuninit = catalog.find('objuninit', 'RS')
-    _op_inc_reg = catalog.find('inc', 'R')
-    _op_dec_reg = catalog.find('dec', 'R')
-    _op_parseplan = catalog.find('parseplan', 'RRS')
-    _op_fextr = catalog.find('fextr', 'RRR')
-    _op_dextr = catalog.find('dextr', 'RRR')
-    _op_linkparent = catalog.find('linkparent', 'RR')
-    _op_bctp = catalog.find('bctp', 'LR')
-    assembler bresize _window_operand,sz
-    assembler bresize _table_op,sz
-    assembler bresize _return_store,sz
-    assembler bresize _forge_unboxed_op,sz
-    assembler bresize _op_obs_flags,sz
-    idx_imm = sz * 9 * 8
-    assembler bresize _imm_var,idx_imm
-    idx_imm = sz * 8
-    assembler bresize _id_rule,idx_imm
-    assembler bresize _deriv_mask,idx_imm
-    assembler bresize _def_comp1,idx_imm
-    assembler bresize _same_noop,idx_imm
-    idx_imm = sz * 6 * 8
-    assembler bresize _cmp_br,idx_imm
-    idx_imm = 3 * 8
-    assembler bresize _imp_inc,idx_imm
-    assembler bresize _imp_dec,idx_imm
-    do j = 0 to 2
-      <packed..int>(j) _imp_inc = -1
-      <packed..int>(j) _imp_dec = -1
-    end
-    do op = 0 to sz * 9 - 1
-      <packed..int>(op) _imm_var = -1
-    end
-    do op = 0 to sz-1
+    scalars = catalog.opfactsslice(0, 192)
+    _flag_readable = <packed..int>(1) scalars
+    _op_checkinit = <packed..int>(2) scalars
+    _op_isinit = <packed..int>(3) scalars
+    _op_objtype = <packed..int>(4) scalars
+    _op_objuninit = <packed..int>(5) scalars
+    _op_inc_reg = <packed..int>(6) scalars
+    _op_dec_reg = <packed..int>(7) scalars
+    _op_parseplan = <packed..int>(8) scalars
+    _op_fextr = <packed..int>(9) scalars
+    _op_dextr = <packed..int>(10) scalars
+    _op_linkparent = <packed..int>(11) scalars
+    _op_bctp = <packed..int>(12) scalars
+    _attrlink_imm = <packed..int>(13) scalars
+    _attrlink_reg = <packed..int>(14) scalars
+    _imp_inc = catalog.opfactsslice(120, 24)
+    _imp_dec = catalog.opfactsslice(144, 24)
+    _imm_var = catalog.opfactsslice(118968, sz * 12 * 8)
+    _cmp_br = catalog.opfactsslice(169848, sz * 6 * 8)
+    _id_rule = catalog.opfactsslice(195288, sz * 8)
+    _same_noop = catalog.opfactsslice(199528, sz * 8)
+    _def_comp1 = catalog.opfactsslice(203768, sz * 8)
+    _deriv_mask = catalog.opfactsslice(208008, sz * 8)
+    _window_operand = catalog.opfactsslice(212248, sz)
+    _table_op = catalog.opfactsslice(212784, sz)
+    _return_store = catalog.opfactsslice(213320, sz)
+    _forge_unboxed_op = catalog.opfactsslice(213856, sz)
+    _op_obs_flags = catalog.opfactsslice(214392, sz)
+
+    /* Counted and fixed-argument calls leave any components not assigned by RET in the result object. */
+    do op = 0 to sz - 1
       base = op * 20
-      ordinal = catalog.callwindow(op)
-      if ordinal <= 0 then ordinal = catalog.selectionwindow(op)
-      if ordinal > 0 then <at..u8>(op) _window_operand = ordinal
-      sig = <packed..int>(base + 15) _opfacts
-      <at..u8>(op) _table_op = ((sig <and> (1 <shl> 28)) <> 0 & (<packed..int>(base) _opfacts) < 8)
-      name = _svc.opcode_mnemonic(op)
-      if name == 'attrlink' then do
-        if ((sig <shr> 8) <and> 15) = 2 then _attrlink_reg = op
-        else _attrlink_imm = op
-      end
-      /* Producer RET R/I/F/S lowers to COPY RR or LOAD RI/RF/RS. */
-      second = (sig <shr> 4) <and> 15
-      <at..u8>(op) _return_store = ((name == 'copy' & second = 2) | (name == 'load' & (second = 4 | second = 5 | second = 7)))
       if ((<packed..int>(base + 4) _opfacts) <and> 2) <> 0 & (<packed..int>(base) _opfacts) >= 3 then do
         <packed..int>(base + 12) _opfacts = (<packed..int>(base + 12) _opfacts) <or> 1
         <packed..int>(op * 6) _comp_fx = 0
         <packed..int>(op * 6 + 2) _comp_fx = 2047
-      end
-
-      /* Pre-cache 530-row Pass 1/2/3 optimiser lookup tables from llrxascatalog. */
-      <packed..int>(op) _id_rule = catalog.integeridentity(op)
-      <packed..int>(op) _same_noop = catalog.samecopyisnoop(op)
-      <packed..int>(op * 6) _cmp_br = catalog.comparebranch(op, 32, 0)
-      <packed..int>(op * 6 + 1) _cmp_br = catalog.comparebranch(op, 32, 1)
-      <packed..int>(op * 6 + 2) _cmp_br = catalog.comparebranch(op, 32, 2)
-      <packed..int>(op * 6 + 3) _cmp_br = catalog.comparebranch(op, 33, 0)
-      <packed..int>(op * 6 + 4) _cmp_br = catalog.comparebranch(op, 33, 1)
-      <packed..int>(op * 6 + 5) _cmp_br = catalog.comparebranch(op, 33, 2)
-
-      ar = <packed..int>(base) _opfacts
-      flw = <packed..int>(base + 1) _opfacts
-      imp = <packed..int>(base + 2) _opfacts
-      exp_v = <packed..int>(base + 3) _opfacts
-      sem = <packed..int>(base + 4) _opfacts
-      ctx_w = <packed..int>(base + 6) _opfacts
-      obs = <packed..int>(base + 7) _opfacts
-      peff = <packed..int>(base + 8) _opfacts
-      rkind = <packed..int>(base + 10) _opfacts
-      rmask = <packed..int>(base + 12) _opfacts
-      wmask = <packed..int>(base + 13) _opfacts
-      maysig = <packed..int>(base + 14) _opfacts
-      sig_s = catalog.signature(op)
-      if ar >= 1 then <packed..int>(op) _def_comp1 = catalog.definitioncomponents(op, 1)
-      if exp_v = _op_inc_reg & imp >= 3 & imp <= 5 then <packed..int>(imp - 3) _imp_inc = op
-      if exp_v = _op_dec_reg & imp >= 3 & imp <= 5 then <packed..int>(imp - 3) _imp_dec = op
-
-      /* Pre-cache explicit flag-observer bitmask per operand 0..3. */
-      obs_fl = 0; max_j = ar
-      if max_j > 4 then max_j = 4
-      do j = 1 to max_j
-        if catalog.observedflags(op, j) <> 0 then obs_fl = obs_fl <or> (1 <shl> (j - 1))
-      end
-      <at..u8>(op) _op_obs_flags = obs_fl
-
-      /* Pre-cache rxforge Pass 1 non-MARK_BOXED operand mask (bits 0..3) matching rxvm_jit_auto.c. */
-      fub = 0
-      if name == 'null' | name == 'icopy' | name == 'fcopy' | name == 'btoi' | name == 'itob' | name == 'jumpi' then fub = 15
-      else if name == 'load' & (sig_s == 'RI' | sig_s == 'RF') then fub = 15
-      else if name == 'itof' & sig_s == 'RR' then fub = 15
-      else if name == 'iadd' | name == 'isub' | name == 'imult' | name == 'idiv' | name == 'imod' | name == 'inc' | name == 'dec' | name == 'inc0' | name == 'inc1' | name == 'inc2' | name == 'dec0' | name == 'dec1' | name == 'dec2' then fub = 15
-      else if name == 'ieq' | name == 'ine' | name == 'igt' | name == 'igte' | name == 'ilt' | name == 'ilte' then fub = 15
-      else if name == 'iand' | name == 'ior' | name == 'ixor' | name == 'ishl' | name == 'ishr' | name == 'inot' | name == 'and' | name == 'or' | name == 'not' then fub = 15
-      else if name == 'brt' | name == 'brf' | name == 'brtf' | name == 'beq' | name == 'bne' | name == 'bgt' | name == 'bge' | name == 'blt' | name == 'ble' | name == 'igtbr' | name == 'iltbr' | name == 'bctp' | name == 'bct' | name == 'bcf' | name == 'ichkrng' then fub = 15
-      else if name == 'fadd' | name == 'fsub' | name == 'fmult' | name == 'fdiv' | name == 'fpow' | name == 'feq' | name == 'fne' | name == 'fgt' | name == 'fgte' | name == 'flt' | name == 'flte' | name == 'fgtbr' | name == 'fltbr' then fub = 15
-      else if name == 'setnumdgts' | name == 'setnumfuz' | name == 'setnumfrm' | name == 'setnumcas' | name == 'setnumstd' | name == 'getnumdgts' | name == 'getnumfuz' | name == 'getnumfrm' | name == 'getnumcas' | name == 'getnumstd' then fub = 15
-      else if name == 'ret' & sig_s == 'R' then fub = 15
-      else if name == 'call' & sig_s == 'RP' then fub = 1
-      else if name == 'call' & sig_s == 'RPR' then fub = 5
-      else if name == 'call1' | name == 'call2' | name == 'call3' | name == 'call4' then fub = 1
-      else if name == 'attrlink' & sig_s == 'RRR' then fub = 4
-      else if (name == 'setattrs' | name == 'minattrs') & substr(sig_s, 1, 2) == 'RR' then fub = 2
-      else if name == 'attrseti' | name == 'attrsetf' then fub = 6
-      else if name == 'attrgeti' | name == 'attrgetf' then fub = 3
-      else if name == 'getattrs' | name == 'isinit' | name == 'refvalid' | name == 'strlen' | name == 'blen' | name == 'istype' | name == 'stemsize' | name == 'refsame' | name == 'getflags' then fub = 1
-      else if name == 'seq' | name == 'rseq' | name == 'sne' | name == 'sgt' | name == 'sgte' | name == 'slt' | name == 'slte' | name == 'req' | name == 'rrseq' | name == 'rne' | name == 'rgt' | name == 'rgte' | name == 'rlt' | name == 'rlte' | name == 'deq' | name == 'dne' | name == 'dgt' | name == 'dgte' | name == 'dlt' | name == 'dlte' then fub = 1
-      else if name == 'bgetu8' | name == 'bgeti8' | name == 'bgetu16' | name == 'bgeti16' | name == 'bgetu32' | name == 'bgeti32' | name == 'bgeti64' | name == 'pgeti' | name == 'fndblnk' | name == 'fndnblnk' | name == 'getbyte' | name == 'bgetf32' | name == 'bgetf64' | name == 'pgetf' then fub = 5
-      else if name == 'bsetu8' | name == 'bseti8' | name == 'bsetu16' | name == 'bseti16' | name == 'bsetu32' | name == 'bseti32' | name == 'bseti64' | name == 'pseti' | name == 'bsetf32' | name == 'bsetf64' | name == 'psetf' then fub = 6
-      <at..u8>(op) _forge_unboxed_op = fub
-
-      if ar = 1 & wmask = 1 & rmask = 1 & maysig = 0 & flw = 0 & imp = 0 & sem = 0 & ctx_w = 0 & obs = 0 & peff = 0 then do
-        if catalog.derivation(op) <> 0 then do
-          eff_m = (<packed..int>(op * 6 + 1) _comp_fx) <or> (catalog.clearcomponents(op, 1) <and> 1023)
-          if eff_m <> 0 then <packed..int>(op) _deriv_mask = eff_m
-        end
-      end
-
-      /* Populate _imm_var[(op * 3 + (j - 1)) * 3 + k] for j in 1..min(ar,3), k in 0=I,1=F,2=S.
-       * Exclude LOAD_REG_REG (4) and SAY_REG (261). */
-      if op <> 4 & op <> 261 & ar >= 1 & ar <= 3 & (sem <and> 64) = 0 then do
-        sig_s = catalog.signature(op)
-        is_comm = (name == 'iadd' | name == 'imult' | name == 'ieq' | name == 'ine' | name == 'iand' | name == 'ior' | name == 'ixor' | name == 'fadd' | name == 'fmult' | name == 'feq' | name == 'fne' | name == 'seq' | name == 'rseq' | name == 'sne')
-        rel = (<packed..int>(base + 19) _opfacts) <and> 15
-        do j = 1 to ar
-          if substr(sig_s, j, 1) == 'R' & (rmask <and> (1 <shl> (j - 1))) <> 0 & (wmask <and> (1 <shl> (j - 1))) = 0 & \(j = 1 & (sem <and> 2064) <> 0) then do
-            rcomp = catalog.readcomponents(op, j)
-            /* k = 0: INT immediate ('I') */
-            cand_op = catalog.find(name, overlay('I', sig_s, j)); swap_b = 0; pure_b = 0
-            if cand_op < 0 & ar = 3 & substr(sig_s, 2, 2) == 'RR' then do
-              if j = 2 & is_comm then do
-                cand_op = catalog.find(name, overlay('I', sig_s, 3)); swap_b = 1
-              end
-              else if rel > 0 & substr(sig_s, 1, 1) == 'L' then do
-                if j = 2 then do
-                  swap_b = 1
-                  if rel = 2 then cand_op = catalog.find('beq', 'LRI')
-                  else if rel = 5 then cand_op = catalog.find('bne', 'LRI')
-                  else if rel = 4 then cand_op = catalog.find('blt', 'LRI')
-                  else if rel = 6 then cand_op = catalog.find('ble', 'LRI')
-                  else if rel = 1 then cand_op = catalog.find('bgt', 'LRI')
-                  else if rel = 3 then cand_op = catalog.find('bge', 'LRI')
-                end
-                else if j = 3 then do
-                  if rel = 4 then cand_op = catalog.find('bgt', 'LRI')
-                  else if rel = 1 then cand_op = catalog.find('blt', 'LRI')
-                end
-              end
-            end
-            if cand_op >= 0 then do
-              if rcomp = 1 then <packed..int>((op * 3 + j - 1) * 3) _imm_var = (cand_op <shl> 2) <or> (swap_b <shl> 1)
-              else if rkind = 2 & catalog.returnkind(cand_op) = 3 then do
-                <packed..int>((op * 3 + j - 1) * 3) _imm_var = (cand_op <shl> 2) <or> 1
-              end
-            end
-            /* k = 1: FLOAT immediate ('F') */
-            cand_op = catalog.find(name, overlay('F', sig_s, j)); swap_b = 0
-            if cand_op < 0 & j = 2 & ar = 3 & substr(sig_s, 2, 2) == 'RR' & is_comm then do
-              cand_op = catalog.find(name, overlay('F', sig_s, 3)); swap_b = 1
-            end
-            if cand_op >= 0 then do
-              if rcomp = 2 then <packed..int>((op * 3 + j - 1) * 3 + 1) _imm_var = (cand_op <shl> 2) <or> (swap_b <shl> 1)
-              else if rkind = 2 & catalog.returnkind(cand_op) = 4 then do
-                <packed..int>((op * 3 + j - 1) * 3 + 1) _imm_var = (cand_op <shl> 2) <or> 1
-              end
-            end
-            /* k = 2: STRING immediate ('S') */
-            cand_op = catalog.find(name, overlay('S', sig_s, j)); swap_b = 0
-            if cand_op < 0 & j = 2 & ar = 3 & substr(sig_s, 2, 2) == 'RR' & is_comm then do
-              cand_op = catalog.find(name, overlay('S', sig_s, 3)); swap_b = 1
-            end
-            if cand_op >= 0 then do
-              if rcomp = 4 then <packed..int>((op * 3 + j - 1) * 3 + 2) _imm_var = (cand_op <shl> 2) <or> (swap_b <shl> 1)
-              else if (rkind = 2 & catalog.returnkind(cand_op) = 5) | (op >= 322 & op <= 339) then do
-                <packed..int>((op * 3 + j - 1) * 3 + 2) _imm_var = (cand_op <shl> 2) <or> (swap_b <shl> 1) <or> 1
-              end
-            end
-          end
-        end
       end
     end
     return
@@ -2300,8 +2150,11 @@ service: class
                     else if have_pools & (<packed..int>(sx) k_has_str) <> 0 then do
                       k_kind = 2; imm_val = <packed..int>(sx) k_str_id; want_c = 4
                     end
+                    else if have_pools & (<packed..int>(sx) k_pure_comp) = 16 & (<packed..int>(sx) k_has_int) = 0 then do
+                      k_kind = 3; imm_val = <packed..int>(sx) k_int_val; want_c = 16
+                    end
                     if k_kind >= 0 then do
-                      iv_entry = <packed..int>((op * 3 + j) * 3 + k_kind) _imm_var
+                      iv_entry = <packed..int>((op * 3 + j) * 4 + k_kind) _imm_var
                       if iv_entry >= 0 then do
                         req_pure = iv_entry <and> 1
                         swap_b = (iv_entry <shr> 1) <and> 1
@@ -2953,6 +2806,9 @@ service: class
                 end
                 else if op = 3 then do
                   <packed..int>(sx) k_has_str = 1; <packed..int>(sx) k_str_id = iv; <packed..int>(sx) k_pure_comp = 4
+                end
+                else if op = 139 then do
+                  <packed..int>(sx) k_int_val = iv; <packed..int>(sx) k_pure_comp = 16
                 end
               end
             end

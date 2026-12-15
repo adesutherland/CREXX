@@ -2138,12 +2138,14 @@ call_expose_copy_checks: procedure = .int
   op_setattrs = .int; op_attrlink = .int; op_link = .int; op_unlink = .int
   op_call_rp = .int; op_call_rpr = .int; op_call1 = .int; op_retr = .int; op_br = .int; op_brf = .int
   op_scopy = .int; op_stobin = .int; op_blen = .int; op_iadd_rri = .int; op_blt_lri = .int
-  b_cal = .rxbin_mod; b_w11 = .rxbin_mod; b_w11b = .rxbin_mod; b_w12 = .rxbin_mod; b_w12b = .rxbin_mod; b_w13 = .rxbin_mod; b_w14 = .rxbin_mod
-  opt_w11 = .llrxi1splice..opt_result; opt_w11b = .llrxi1splice..opt_result; opt_w12 = .llrxi1splice..opt_result; opt_w12b = .llrxi1splice..opt_result; opt_w13 = .llrxi1splice..opt_result; opt_w13_l2 = .llrxi1splice..opt_result; opt_w14 = .llrxi1splice..opt_result
-  txt_w11 = .string; exp_w11 = .string; txt_w12 = .string; txt_w13 = .string; txt_w13_l2 = .string; raw_w13 = .binary
-  pid = .int; imp_mk = .int; imp_init = .int; imp_sum = .int; imp_clone = .int; w14_hdr = .int
-  tmp_dir = .string; last_ch = .string; p_cal = .string; p_w11 = .string; p_w11b = .string; p_w12 = .string; p_w12b = .string; p_w14 = .string
-  wb_ok = .int; m_cal = .int; m_w11 = .int; m_w11b = .int; m_w12 = .int; m_w12b = .int; m_w14 = .int; res_w11 = .int; res_w11b = .int; res_w12 = .int; res_w12b = .int; res_w14 = .int
+  op_loadb = .int; op_bgetu8 = .int; op_bgetu16 = .int; op_bgetu32 = .int; op_bineq = .int
+  b_cal = .rxbin_mod; b_w11 = .rxbin_mod; b_w11b = .rxbin_mod; b_w12 = .rxbin_mod; b_w12b = .rxbin_mod; b_w13 = .rxbin_mod; b_w14 = .rxbin_mod; b_w15 = .rxbin_mod
+  opt_w11 = .llrxi1splice..opt_result; opt_w11b = .llrxi1splice..opt_result; opt_w12 = .llrxi1splice..opt_result; opt_w12b = .llrxi1splice..opt_result; opt_w13 = .llrxi1splice..opt_result; opt_w13_l2 = .llrxi1splice..opt_result; opt_w14 = .llrxi1splice..opt_result; opt_w15 = .llrxi1splice..opt_result
+  txt_w11 = .string; exp_w11 = .string; txt_w12 = .string; txt_w13 = .string; txt_w13_l2 = .string; txt_w15 = .string; exp_w15 = .string; raw_w13 = .binary; blob_w15 = .binary
+  pid = .int; imp_mk = .int; imp_init = .int; imp_sum = .int; imp_clone = .int; w14_hdr = .int; cid_b1 = .int; cid_b2 = .int
+  tmp_dir = .string; last_ch = .string; p_cal = .string; p_w11 = .string; p_w11b = .string; p_w12 = .string; p_w12b = .string; p_w14 = .string; p_w15 = .string
+  wb_ok = .int; m_cal = .int; m_w11 = .int; m_w11b = .int; m_w12 = .int; m_w12b = .int; m_w14 = .int; m_w15 = .int; res_w11 = .int; res_w11b = .int; res_w12 = .int; res_w12b = .int; res_w14 = .int; res_w15 = .int
+  cap_w15 = .llrxi1capsule..service
 
   failures = 0
   nl = d2c(10)
@@ -2403,4 +2405,75 @@ call_expose_copy_checks: procedure = .int
   failures = failures + check(m_w14 > 0, 'W14 loadmodule links optimized W14 into live rxbvm')
   res_w14 = exec_loaded_proc0(m_w14, 'drv_w14')
   failures = failures + check(res_w14 = 192, 'W14 multi-superword sparse liveness executes accurately (192, got ' || res_w14 || ')')
+
+  /* W15: Precomputed LL_RXAS_OPFACTS startup tables and binary-immediate ('B') EBB specialization
+   * (`load rBin, c_blob` + `bgetu8/bgetu16/bgetu32/blen/bineq` -> zero-copy `B` immediate opcodes + Pass 2 DCE). */
+  cap_w15 = sp.capsule_service()
+  op_loadb = cat.find('load', 'RB')
+  op_bgetu8 = cat.find('bgetu8', 'RRR')
+  op_bgetu16 = cat.find('bgetu16', 'RRR')
+  op_bgetu32 = cat.find('bgetu32', 'RRR')
+  op_bineq = cat.find('bineq', 'RRR')
+  failures = failures + check(cap_w15.isa_digest() > 0 & cap_w15.opcode_mnemonic(op_bgetu8) == 'bgetu8' & cap_w15.opcode_fact(op_loadb, 0) = 2, 'W15 shared O(1) capsule service preserves ISA digest, opfacts, and lazy mnemonics')
+
+  blob_w15 = '070809000A000000'x as .binary
+  b_w15 = .rxbin_mod('optw15')
+  cid_b1 = b_w15.add_binary(blob_w15)
+  pid = b_w15.add_local_proc('drv_w15', '', 6)
+  call b_w15.emit2(op_loadb, 0, cid_b1)
+  call b_w15.emit2(op_loadi, 1, zigzag(0))
+  call b_w15.emit3(op_bgetu8, 2, 0, 1)
+  call b_w15.emit2(op_loadi, 3, zigzag(2))
+  call b_w15.emit3(op_bgetu16, 4, 0, 3)
+  call b_w15.emit3(op_iadd_rrr, 2, 2, 4)
+  call b_w15.emit2(op_blen, 5, 0)
+  call b_w15.emit3(op_iadd_rrr, 2, 2, 5)
+  call b_w15.emit1(op_retr, 2)
+
+  cid_b2 = b_w15.add_binary('0102'x as .binary)
+  pid = b_w15.add_local_proc('drv_w15b', '', 5)
+  call b_w15.emit2(op_loadb, 0, cid_b1)
+  call b_w15.emit2(op_loadi, 1, zigzag(4))
+  call b_w15.emit3(op_bgetu32, 2, 0, 1)
+  call b_w15.emit2(op_loadb, 3, cid_b2)
+  call b_w15.emit3(op_bineq, 4, 0, 3)
+  call b_w15.emit3(op_iadd_rrr, 2, 2, 4)
+  call b_w15.emit1(op_retr, 2)
+
+  opt_w15 = sp.optimize_rxbin(b_w15.finish(), 1, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w15.error() == '', 'W15 optimize_rxbin succeeds cleanly')
+  txt_w15 = render_plain_rxas(opt_w15.rxbin())
+  /* Pass 3 partitions pure unboxed i64 slots (cls=10: bgetu8 offset/accum) from whole-value slots
+   * (cls=14: bgetu16/bgetu32/blen/bineq), eliminating all 4 dead `load r, 0x070809000a000000` ops. */
+  exp_w15 = '.globals=0' || nl || nl
+  exp_w15 = exp_w15 || 'drv_w15() .locals=4' || nl
+  exp_w15 = exp_w15 || '   load r0,0' || nl
+  exp_w15 = exp_w15 || '   bgetu8 r2,0x070809000a000000,r0' || nl
+  exp_w15 = exp_w15 || '   load r1,2' || nl
+  exp_w15 = exp_w15 || '   bgetu16 r3,0x070809000a000000,r1' || nl
+  exp_w15 = exp_w15 || '   iadd r2,r2,r3' || nl
+  exp_w15 = exp_w15 || '   blen r3,0x070809000a000000' || nl
+  exp_w15 = exp_w15 || '   iadd r2,r2,r3' || nl
+  exp_w15 = exp_w15 || '   ret r2' || nl || nl
+  exp_w15 = exp_w15 || 'drv_w15b() .locals=3' || nl
+  exp_w15 = exp_w15 || '   load r0,4' || nl
+  exp_w15 = exp_w15 || '   bgetu32 r1,0x070809000a000000,r0' || nl
+  exp_w15 = exp_w15 || '   load r0,0x0102' || nl
+  exp_w15 = exp_w15 || '   bineq r2,r0,0x070809000a000000' || nl
+  exp_w15 = exp_w15 || '   iadd r1,r1,r2' || nl
+  exp_w15 = exp_w15 || '   ret r1' || nl || nl
+  if txt_w15 \== exp_w15 then do
+    say '--- ACTUAL W15 ---'; say txt_w15
+    say '--- EXPECT W15 ---'; say exp_w15
+  end
+  failures = failures + check(txt_w15 == exp_w15, 'W15 matches handwritten zero-copy binary-immediate RXAS witness')
+  p_w15 = tmp_dir || 'crexx_ts_llrxi1_w15.rxbin'
+  wb_ok = (writebinary(p_w15, opt_w15.rxbin()) > 0)
+  failures = failures + check(wb_ok, 'W15 write temporary optimized RXBIN008 module')
+  m_w15 = loadmodule(p_w15)
+  failures = failures + check(m_w15 > 0, 'W15 loadmodule links optimized W15 into live rxbvm')
+  res_w15 = exec_loaded_proc0(m_w15, 'drv_w15')
+  failures = failures + check(res_w15 = 24, 'W15 drv_w15 executes accurately (24, got ' || res_w15 || ')')
+  res_w15 = exec_loaded_proc0(m_w15, 'drv_w15b')
+  failures = failures + check(res_w15 = 10, 'W15 drv_w15b commutative bineq executes accurately (10, got ' || res_w15 || ')')
   return failures

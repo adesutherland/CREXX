@@ -306,10 +306,17 @@ service: class
     return
   ensure_optimizer: method = .void
     if _optready = 0 then do
-      _optimizer = .llrxi1splice..service()
+      if _capready then do
+        _optimizer = .llrxi1splice..service(1,_capsule)
+      end
+      else do
+        _optimizer = .llrxi1splice..service()
+        _capsule = _optimizer.capsule_service()
+        _capready = 1
+      end
       _optready = 1
     end
-    call ensure_capsule()
+    else call ensure_capsule()
     return
   assemble: method = .llrxasassemble..result
     arg source = .binary, name = .string, artifact = .string, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy, level = 0, optwork = 1000000, optbytes = 67108864, sealinline = -1
@@ -624,7 +631,7 @@ binding: class
      * owner; copying a factory result must not preserve references to locals. */
     _symbols = .symbols(reference _fuel); _leaves = .symbols(reference _fuel); _cells = .buffer(reference _fuel)
     if _level > 0 then do
-      tmp_opt = .llrxi1splice..service(); tmp_cap = .llrxi1capsule..service()
+      tmp_opt = .llrxi1splice..service(); tmp_cap = tmp_opt.capsule_service()
       return fastassemble(tmp_opt,tmp_cap)
     end
     fuel_ref = reference _fuel; fuel = dereference fuel_ref

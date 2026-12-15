@@ -1451,7 +1451,7 @@ generation_builder: class
       ctl_text = ctl_text || directive || ' ' || selectors[i] || nl
     end
     if is_root then do
-      ctl_text = ctl_text || 'STRIP SOURCE' || nl || 'STRIP INLINE' || nl || 'OUTPUT ' || out_rel || nl
+      ctl_text = ctl_text || 'STRIP SOURCE' || nl || 'STRIP INLINE' || nl || 'GC PROCS' || nl || 'OUTPUT ' || out_rel || nl
     end
     else do
       ctl_text = ctl_text || 'PRESERVE INLINE' || nl || 'OUTPUT ' || out_rel || nl
@@ -1792,6 +1792,7 @@ run_consumer_check: procedure = .void
   if err <> '' then return
 
   call arraydrop args
+  call arrayappend args, '--gc-procs'
   call arrayappend args, '-r'
   call arrayappend args, stem
   call arrayappend args, '-o'
@@ -1970,13 +1971,9 @@ forge_command_images: procedure = .void
   arg gen_label = .string, build_dir = .string, forge_dir = .string, cmd_names = .string[], cmd_rxbin_imgs = .string[], vm = .vm_runner, expose forged_imgs = .string[], expose err = .string
   rxforge_exe = .string
   exe_ext = .string
-  llrxlink_img = .string
   i = .int
-  gc_img = .string
   out_exe = .string
-  gc_args = .string[]
   f_args = .string[]
-  empty_libs = .string[]
   ignored_out = .string
   t_start = .int
   t_el = .int
@@ -1991,14 +1988,6 @@ forge_command_images: procedure = .void
   exe_ext = ''
   if lower(right(rxforge_exe, 4)) == '.exe' then exe_ext = '.exe'
 
-  llrxlink_img = ''
-  do i = 1 to cmd_names[0]
-    if cmd_names[i] == 'llrxlink' then llrxlink_img = cmd_rxbin_imgs[i]
-  end
-  if llrxlink_img == '' then do
-    err = 'llrxlink command image missing for forge_command_images'
-    return
-  end
   if ensure_dir(forge_dir) <> 0 then do
     err = 'cannot create forge staging directory ' || forge_dir
     return
@@ -2007,17 +1996,6 @@ forge_command_images: procedure = .void
   tot_us = 0
   do i = 1 to cmd_names[0]
     t_start = now_epoch_us()
-    gc_img = forge_dir || '/' || cmd_names[i] || '-gc.rxbin'
-    call arraydrop gc_args
-    call arrayappend gc_args, '-s'
-    call arrayappend gc_args, '--no-inline'
-    call arrayappend gc_args, '--gc-procs'
-    call arrayappend gc_args, '-o'
-    call arrayappend gc_args, gc_img
-    call arrayappend gc_args, cmd_rxbin_imgs[i]
-    ignored_out = vm.run(forge_dir, llrxlink_img, gc_args, '', empty_libs, 1, err)
-    if err <> '' then return
-
     out_exe = forge_dir || '/' || cmd_names[i] || exe_ext
     call arraydrop f_args
     call arrayappend f_args, '-O2'
@@ -2030,7 +2008,7 @@ forge_command_images: procedure = .void
     call arrayappend f_args, vm.providers_dir()
     call arrayappend f_args, '-o'
     call arrayappend f_args, out_exe
-    call arrayappend f_args, gc_img
+    call arrayappend f_args, cmd_rxbin_imgs[i]
     ignored_out = vm.run_host(forge_dir, rxforge_exe, f_args, err)
     if err <> '' then return
 

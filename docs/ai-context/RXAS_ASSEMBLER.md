@@ -11,7 +11,12 @@ assembler library (`lib/rxfnsl/assemble/` -> `rxfnsl-rxas-assemble.rxbin`, built
 [`llrxi1capsule`](../../lib/rxfnsl/rxas/llrxi1capsule.crexx)) and its native-forged
 alternate command [`llrxas`](../../langtools/rxas/llrxas-cli.crexx) alongside
 [`llrxlink`](../../langtools/rxlink/llrxlink-cli.crexx) (see the
-[RXAS target and RXI1 guide](../../langtools/doc/rxas-design.md)).
+[RXAS target and RXI1 guide](../../langtools/doc/rxas-design.md)). To keep
+per-invocation CLI startup O(1), `tools/generate-rxas-catalog.c` precomputes
+the 530-opcode `LL_RXAS_OPFACTS` table slice consumed by `llrxi1capsule` and
+`llrxi1splice`, and `llrxi1splice` Pass 1 specializes read-only `LOAD_REG_BINARY`
+constants into zero-copy `B`-immediate operations (`blen`, `bcopy`, `bget*`,
+`bcmp*`, `bineq`/`binne`).
 Remaining experimental typed-target utilities (`rrxasopt`, `rrxaspost`) stay
 under `research/level-l/toolchain/` when the optional `research/` tree is present.
 
