@@ -530,6 +530,90 @@ typedef enum rxvm_forge_target_kind {
     RXVM_FORGE_TARGET_WASM32 = 1
 } rxvm_forge_target_kind;
 
+enum {
+    RXVM_FORGE_PKG_FLAG_HAS_SNAPSHOT = (1u << 8),
+    RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN = (1u << 0),
+    RXVM_FORGE_SNAP_FLAG_HAS_INITIALIZER = (1u << 1),
+    RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ = (1u << 2),
+    RXVM_FORGE_SNAP_MOD_FLAG_HAS_INITIALIZER = (1u << 0),
+    RXVM_FORGE_SNAP_PROC_OWNED_BYTECODE = 0u,
+    RXVM_FORGE_SNAP_PROC_IMPORTED_BYTECODE = 1u,
+    RXVM_FORGE_SNAP_PROC_IMPORTED_NATIVE = 2u,
+    RXVM_FORGE_SNAP_PROC_UNRESOLVED = 3u
+};
+
+typedef struct rxvm_forge_snap_module {
+    uint64_t code_byte_off;
+    uint64_t inst_size;
+    uint32_t name_off;
+    uint32_t desc_off;
+    uint32_t pool_idx;
+    int32_t graph_idx;
+    uint32_t semantic_module_index;
+    uint32_t graph_operands;
+    int32_t globals;
+    int32_t proc_head;
+    int32_t expose_head;
+    int32_t meta_head;
+    uint32_t proc_begin;
+    uint32_t proc_count;
+    uint32_t global_begin;
+    uint32_t flags;
+} rxvm_forge_snap_module;
+
+typedef struct rxvm_forge_snap_proc {
+    uint64_t cpool_offset;
+    uint64_t start;
+    uint64_t end;
+    uint64_t init_num_lo;
+    uint32_t init_num_hi;
+    int32_t locals;
+    int32_t target_mod_idx;
+    int32_t target_proc_idx;
+    uint32_t lookup_proc_idx;
+    uint8_t kind;
+    uint8_t overrides_num_ctx;
+    uint8_t pad[2];
+} rxvm_forge_snap_proc;
+
+typedef struct rxvm_forge_snap_global {
+    uint32_t owner_mod_idx;
+    uint32_t owner_global_idx;
+} rxvm_forge_snap_global;
+
+typedef struct rxvm_forge_snap_callable {
+    int32_t mod_idx;
+    int32_t proc_idx;
+} rxvm_forge_snap_callable;
+
+typedef struct rxvm_forge_snapshot_v1 {
+    uint32_t module_count;
+    uint32_t pool_count;
+    uint32_t graph_count;
+    uint32_t proc_count;
+    uint32_t global_count;
+    uint32_t callable_count;
+    uint32_t native_import_count;
+    uint32_t flags;
+    int32_t main_mod_idx;
+    int32_t main_proc_idx;
+    uint64_t code_blob_size;
+    uint64_t strings_blob_size;
+    const uint8_t *const *pool_ptrs;
+    const uint64_t *pool_sizes;
+    const uint8_t *const *graph_ptrs;
+    const uint64_t *graph_sizes;
+    const uint32_t *graph_callable_begins;
+    const uint32_t *graph_callable_counts;
+    const uint8_t *code_blob;
+    const char *strings_blob;
+    const rxvm_forge_snap_module *modules;
+    const rxvm_forge_snap_proc *procs;
+    const rxvm_forge_snap_global *globals;
+    const rxvm_forge_snap_callable *callables;
+    const uint32_t *native_import_sym_offs;
+} rxvm_forge_snapshot_v1;
+
 typedef struct rxvm_forge_module_meta {
     uint64_t module_hash_lo;
     uint64_t module_hash_hi;
@@ -565,6 +649,8 @@ typedef struct rxvm_forge_package_v1 {
     const rxvm_auto_fn *fns;
     const unsigned char *rxbin_data;
     size_t rxbin_size;
+    /* Present iff (header->flags & RXVM_FORGE_PKG_FLAG_HAS_SNAPSHOT) != 0u */
+    const rxvm_forge_snapshot_v1 *snapshot;
 } rxvm_forge_package_v1;
 
 typedef struct rxvm_forge_object_request {
@@ -580,6 +666,7 @@ typedef struct rxvm_forge_object_request {
     int emit_main_entry;        /* 1 = also emit main / __main_argc_argv calling rxvm_forge_entry_main */
     uint32_t extra_pkg_count;
     const char *const *extra_pkg_symbols;
+    const rxvm_forge_snapshot_v1 *snapshot;
 } rxvm_forge_object_request;
 
 int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
@@ -655,6 +742,7 @@ typedef struct rxvm_auto_vm_hooks {
     int (*run_cold_frame)(void *host_env, struct stack_frame *child_frame,
                           struct stack_frame *sentinel_parent,
                           struct stack_frame **out_bottom, union bin_code **out_pc);
+    int (*ensure_module_prepared)(void *host_env, struct module *mod);
 } rxvm_auto_vm_hooks;
 
 typedef struct rxvm_jit_auto_state rxvm_jit_auto_state;
@@ -662,6 +750,10 @@ typedef struct rxvm_jit_auto_state rxvm_jit_auto_state;
 rxvm_jit_auto_state *rxvm_jit_auto_create(struct rxvm_context *ctx,
                                           volatile sig_atomic_t *pending,
                                           const rxvm_auto_vm_hooks *hooks);
+rxvm_jit_auto_state *rxvm_jit_auto_create_ex(struct rxvm_context *ctx,
+                                             volatile sig_atomic_t *pending,
+                                             const rxvm_auto_vm_hooks *hooks,
+                                             int aot_only);
 void rxvm_jit_auto_set_host_env(rxvm_jit_auto_state *st, void *host_env,
                                 volatile sig_atomic_t *pending);
 void rxvm_jit_auto_set_aot_only(rxvm_jit_auto_state *st, int aot_only);

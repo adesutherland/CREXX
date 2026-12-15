@@ -121,10 +121,13 @@ int rxvm_link(struct rxvm_context* ctx) {
         }
         for (i = 0; i < ctx->num_modules; i++) {
             if (ctx->modules[i]->state < RXVM_MOD_LINKED) {
-                rxvm_link_module(ctx, i);
+                rxvm_link_register_module(ctx, i);
                 ctx->modules[i]->state = RXVM_MOD_LINKED;
                 linked_any = 1;
             }
+        }
+        if (linked_any) {
+            rxvm_link_resolve_unresolved(ctx);
         }
         autoloaded = ctx->autoload_enabled
                 ? rxvm_resolve_autoload_dependencies(ctx) : 0;
@@ -273,8 +276,8 @@ static int rxvm_initialize_module(struct rxvm_context *ctx, module *mod) {
                 mod->name);
         return -1;
     }
-    if (mod->state < RXVM_MOD_THREADED) {
-        fprintf(stderr, "ERROR: module %s is not prepared for initialization\n",
+    if (mod->state < RXVM_MOD_LINKED) {
+        fprintf(stderr, "ERROR: module %s is not linked for initialization\n",
                 mod->name);
         return -1;
     }
@@ -347,7 +350,13 @@ int rxvm_initialize(struct rxvm_context* ctx) {
 
     if (!ctx) return -1;
     if (ctx->initializer_depth != 0u) return 0;
-    if (rxvm_link(ctx) != 0 || rxvm_prepare(ctx) != 0) return -1;
+    if (!ctx->link_dirty &&
+        !ctx->interface_method_registry_dirty &&
+        !ctx->interface_factory_registry_dirty &&
+        ctx->initialized_module_count == ctx->num_modules) {
+        return 0;
+    }
+    if (rxvm_link(ctx) != 0) return -1;
     previous = rxvm_memory_enter(ctx->worker.memory_worker);
     rc = 0;
     for (index = 0u; index < ctx->num_modules; index++) {
@@ -508,7 +517,6 @@ int rxvm_call(struct rxvm_context* ctx, char* proc_name, int argc, char** argv) 
 int rxvm_run(struct rxvm_context* ctx, int argc, char** argv) {
     if (!ctx || ctx->worker.execution_depth != 0u) return -1;
     if (rxvm_link(ctx) != 0) return -1;
-    if (rxvm_prepare(ctx) != 0) return -1;
     if (rxvm_initialize(ctx) != 0) return -1;
     return rxvm_call(ctx, "main", argc, argv);
 }

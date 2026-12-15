@@ -1142,7 +1142,7 @@ int main(int argc, char *argv[]) {
             rxinimod(&context);
             context.location = build_location_search(sdk_bin, cli_loc, first_resolved);
             context.provider_location = xstrdup(provider_search);
-            context.autoload_enabled = 1u;
+            context.autoload_enabled = (emit_obj && no_stdlib) ? 0u : 1u;
 
             #define APPEND_APP_RXBIN(bytes_, len_) do { \
                 if (app_rxbin_len + (len_) > app_rxbin_cap) { \

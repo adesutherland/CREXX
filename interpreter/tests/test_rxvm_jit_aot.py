@@ -661,7 +661,7 @@ def main() -> None:
                 f"rxforge must scan 8-module shared constant pool once (cpool_scans=1):\n{sp_build.stderr}",
             )
 
-            # Standalone forged executable startup: direct [0, 8) binding with 0 cpool scans & 0 modules digested
+            # Standalone forged executable startup: direct [0, 8) snapshot binding with 0 cpool scans & 0 modules digested
             sp_exec = run_cmd([sp_forged], aot_env, cwd=iso)
             require(
                 sp_exec.returncode == 0 and sp_exec.stdout == sp_ref.stdout,
@@ -676,6 +676,85 @@ def main() -> None:
                 and int(sp_exec_stats.get("modules_digested", "99")) == 0,
                 f"forged shared8 startup must do 0 cpool scans and 0 module digests:\n{sp_exec.stderr}",
             )
+
+            # Dynamic --autoload flag exercises fallback from closed-world snapshot to rxldmodm/rxvm_link
+            sp_autoload_exec = run_cmd([sp_forged, "--autoload"], aot_env, cwd=iso)
+            require(
+                sp_autoload_exec.returncode == 0 and sp_autoload_exec.stdout == sp_ref.stdout,
+                f"forged shared8 --autoload fallback failed:\n{sp_autoload_exec.stdout}\n{sp_autoload_exec.stderr}",
+            )
+
+        # 8. Lifted >4500-word AOT span budget & non-LINKARG loop-callee synchronous cold-call retention
+        cliff_src = work / "span_cliff.rxas"
+        big_body = "\n".join("    iadd r1, r1, 3" for _ in range(1300))  # 1300 * 4 = 5200 bytecode words (>4500)
+        cliff_src.write_text(
+            f".globals=0\n\n"
+            f"main() .locals=4\n"
+            f"    load r1, 1\n"
+            f"    load r2, 5\n"
+            f"    call r3, loop_driver(), r1\n"
+            f"    itos r3\n"
+            f"    concat r2, \"CLIFF_OK=\", r3\n"
+            f"    say r2\n"
+            f"    ret 0\n\n"
+            f"cold_io_helper() .locals=3\n"
+            f"    say \"COLD_STEP\"\n"
+            f"    iadd r0, a1, 10\n"
+            f"    ret r0\n\n"
+            f"big_span_worker() .locals=5\n"
+            f"    load r1, 0\n"
+            f"    load r2, 1\n"
+            f"bw_loop:\n"
+            f"    bgt bw_done, r2, 2\n"
+            f"{big_body}\n"
+            f"    inc r2\n"
+            f"    br bw_loop\n"
+            f"bw_done:\n"
+            f"    iadd r0, r1, a1\n"
+            f"    ret r0\n\n"
+            f"loop_driver() .locals=6\n"
+            f"    load r1, 0\n"
+            f"    load r2, 1\n"
+            f"ld_loop:\n"
+            f"    bgt ld_done, r2, a1\n"
+            f"    call1 r3, cold_io_helper(), r2\n"
+            f"    call1 r4, big_span_worker(), r3\n"
+            f"    iadd r1, r1, r4\n"
+            f"    inc r2\n"
+            f"    br ld_loop\n"
+            f"ld_done:\n"
+            f"    ret r1\n",
+            encoding="utf-8",
+        )
+        cliff_stem = work / "span_cliff"
+        cliff_asm = run_cmd([rxas, "-n", "-o", str(cliff_stem), str(cliff_src)], base_env)
+        require(cliff_asm.returncode == 0, f"rxas failed on span_cliff:\n{cliff_asm.stderr}")
+        cliff_rxbin = cliff_stem.with_suffix(".rxbin")
+
+        cliff_ref = run_cmd([vm, "--no-jit", "--no-autoload", str(cliff_rxbin)], base_env)
+        require(
+            cliff_ref.returncode == 0 and "CLIFF_OK=39065" in cliff_ref.stdout,
+            f"span_cliff baseline failed:\n{cliff_ref.stdout}\n{cliff_ref.stderr}",
+        )
+
+        cliff_exe = exe_path(iso / "span_cliff_forged")
+        cliff_build = run_cmd([rxforge, "--no-stdlib", "-o", str(cliff_exe), str(cliff_rxbin)], aot_env)
+        require(
+            cliff_build.returncode == 0 and cliff_exe.is_file(),
+            f"rxforge failed on span_cliff:\n{cliff_build.stdout}\n{cliff_build.stderr}",
+        )
+        cliff_exec = run_cmd([cliff_exe], aot_env, cwd=iso)
+        require(
+            cliff_exec.returncode == 0 and cliff_exec.stdout == cliff_ref.stdout,
+            f"forged span_cliff failed:\n{cliff_exec.stdout}\n{cliff_exec.stderr}",
+        )
+        cliff_stats = parse_stats(cliff_exec.stderr)
+        require(
+            int(cliff_stats.get("aot_procs", "0")) >= 2
+            and int(cliff_stats.get("sync_cold", "0")) == 5
+            and int(cliff_stats.get("deopts", "99")) == 0,
+            f"expected >4500-word big_span_worker and loop_driver retained in AOT with sync_cold=5, deopts=0:\n{cliff_exec.stderr}",
+        )
 
     print(f"RXVM_JIT_AOT_PASS|vm={vm.name}")
 

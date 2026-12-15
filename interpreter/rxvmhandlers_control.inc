@@ -693,7 +693,7 @@ RXVM_HANDLER(METALOADDATA_REG_REG_REG, VM_ADVANCE(3);
                 /* Accelerate only the first-row search. Count/projection keep
                  * canonical same-address order; unavailable indexes fall back. */
                 i = rxvm_meta_index_first(metadata_module,
-                        metadata_module->metadata_index, op3R->int_value);
+                        rxvm_ensure_module_meta_index(metadata_module), op3R->int_value);
                 if (i == -1) {
                     /* No metadata for the address */
                     DISPATCH;

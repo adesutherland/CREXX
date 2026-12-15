@@ -131,6 +131,21 @@ static void test_direct_provenance_zero_scans(const char *decoy_rxbin_path,
     CHECK(rc == 0, "direct provenance run() exited %d", rc);
     CHECK(strstr(out.buf, "SHARED_CPOOL_FORGE_OK:edcba") != NULL,
           "unexpected output: %s", out.buf);
+    {
+        size_t mj, lazy_unthreaded = 0u;
+        for (mj = 0u; mj < ctx.num_modules; ++mj) {
+            const module *m = ctx.modules[mj];
+            if (m && !m->native && m->segment.inst_size > 0u &&
+                m->state == RXVM_MOD_LINKED && m->execution_image == NULL) {
+                lazy_unthreaded++;
+            }
+        }
+        CHECK(ctx.modules[0]->state == RXVM_MOD_THREADED,
+              "executed root module 0 must be lazily threaded on entry");
+        CHECK(lazy_unthreaded > 100u,
+              "expected >100 untouched modules to remain lazily unthreaded (RXVM_MOD_LINKED), got %zu",
+              lazy_unthreaded);
+    }
 
     rxfremod(&ctx);
 }

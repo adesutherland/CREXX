@@ -2030,7 +2030,7 @@ static void resolve_runtime_source_context(module *mod, size_t address,
     if (within) *within = 0;
     if (!mod) return;
 
-    meta_ix = rxvm_meta_index_source(mod, mod->metadata_index, address, lower_bound, within);
+    meta_ix = rxvm_meta_index_source(mod, rxvm_ensure_module_meta_index(mod), address, lower_bound, within);
     if (meta_ix != -1) {
         const meta_source_step_constant *step_meta =
                 (const meta_source_step_constant *)(mod->segment.const_pool + meta_ix);
@@ -2897,13 +2897,13 @@ static int add_runtime_interface_method_entry(rxvm_context *context,
 
 void rxvm_rebuild_interface_method_registry(rxvm_context *context) {
     size_t mod_index;
-    rxvm_link_index *index;
+    rxvm_link_index *index = 0;
+    int index_attempted = 0;
 
     if (!context) return;
 
-    index = rxvm_link_index_build(context);
     clear_runtime_interface_methods(context);
-    /* A missing optional index selects the original metadata walks. */
+    /* Build the link index lazily only when at least one META_IMPLEMENTS exists. */
 
     for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
         module *mod;
@@ -2931,6 +2931,10 @@ void rxvm_rebuild_interface_method_registry(rxvm_context *context) {
                 if (!class_symbol || !interface_symbol) {
                     meta_ix = meta->next;
                     continue;
+                }
+                if (!index_attempted) {
+                    index_attempted = 1;
+                    index = rxvm_link_index_build(context);
                 }
 
                 rxvm_link_member_cursor_init(&members, context, index,
@@ -3211,13 +3215,13 @@ int rxvm_invoke_method_descriptor(rxvm_context *context,
 
 void rxvm_rebuild_interface_factory_registry(rxvm_context *context) {
     size_t mod_index;
-    rxvm_link_index *index;
+    rxvm_link_index *index = 0;
+    int index_attempted = 0;
 
     if (!context) return;
 
-    index = rxvm_link_index_build(context);
     clear_runtime_interface_factories(context);
-    /* A missing optional index selects the original metadata walks. */
+    /* Build the link index lazily only when at least one META_IMPLEMENTS exists. */
 
     for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
         module *mod;
@@ -3245,6 +3249,10 @@ void rxvm_rebuild_interface_factory_registry(rxvm_context *context) {
                 if (!class_symbol || !interface_symbol) {
                     meta_ix = meta->next;
                     continue;
+                }
+                if (!index_attempted) {
+                    index_attempted = 1;
+                    index = rxvm_link_index_build(context);
                 }
 
                 rxvm_link_member_cursor_init(&members, context, index,
@@ -6126,7 +6134,13 @@ static int rxvm_prepare_execution_image(
     size_t vm_i__ = 0;
     (void)context;
 
-    if (!vm_module__->segment.inst_size) return 1;
+    if (!vm_module__) return 0;
+    if (vm_module__->state >= RXVM_MOD_THREADED) return 1;
+    rxvm_ensure_module_dynamic_site_caches(vm_module__);
+    if (!vm_module__->segment.inst_size) {
+        vm_module__->state = RXVM_MOD_THREADED;
+        return 1;
+    }
 #ifdef CREXX_VM_COMPACT
     (void)handler_address_map__;
     while (vm_i__ < vm_module__->segment.inst_size) {
@@ -6150,6 +6164,7 @@ static int rxvm_prepare_execution_image(
             }
         }
     }
+    vm_module__->state = RXVM_MOD_THREADED;
     return 1;
 #else
     {
@@ -6208,6 +6223,7 @@ static int rxvm_prepare_execution_image(
                         : (void *)handler_address_map__[OP_IUNKNOWN];
 #endif
         }
+        vm_module__->state = RXVM_MOD_THREADED;
         return 1;
     invalid_image:
         if (vm_new_image__) {
@@ -6969,9 +6985,13 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
                                      stack_frame *root_caller,
                                      const void *raw_num_ctx,
                                      value *work_scratch) {
-    if (!ctx || !mod || !proc || !VM_MODULE_EXECUTION_BASE(mod) || pc_idx >= mod->segment.inst_size)
+    if (!ctx || !mod || !proc || pc_idx >= mod->segment.inst_size)
         return -1;
-    bin_code *inst = VM_MODULE_EXECUTION_BASE(mod) + pc_idx;
+    bin_code *image = VM_MODULE_EXECUTION_BASE(mod)
+        ? VM_MODULE_EXECUTION_BASE(mod)
+        : mod->segment.binary;
+    if (!image) return -1;
+    bin_code *inst = image + pc_idx;
     if (opcode != OP_BCHECKRANGE_REG_REG_REG && opcode != OP_STRLEN_REG_REG &&
         opcode != OP_STEMSIZE_REG_REG &&
         opcode != OP_CHECKTYPE_REG_STRING && opcode != OP_OBJUNINIT_REG_STRING &&
@@ -7012,7 +7032,6 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
     }
 
     bin_space *space = proc->binarySpace;
-    bin_code *image = VM_MODULE_EXECUTION_BASE(mod);
     bin_code *canonical = space->binary;
     unsigned char *cpool = space->const_pool;
     value **locals_ptr = tmp_locals;
@@ -7202,6 +7221,7 @@ typedef struct rxvm_auto_host_env {
     value *diagnostic_owners;
     unsigned int *initSeed;
     char *hasSeed;
+    const void *const *address_map;
     uint32_t subcall_depth;
     value *scratch_pool[128][6];
 } rxvm_auto_host_env;
@@ -7257,6 +7277,13 @@ static int rxvm_auto_hook_run_cold_frame(void *raw_env, stack_frame *child_frame
     return 0;
 }
 
+static int rxvm_auto_hook_ensure_module_prepared(void *raw_env, module *mod) {
+    rxvm_auto_host_env *env = (rxvm_auto_host_env *)raw_env;
+    if (!env || !env->context || !mod) return 0;
+    if (mod->state >= RXVM_MOD_THREADED) return 1;
+    return rxvm_prepare_execution_image(env->context, mod, env->address_map);
+}
+
 static const rxvm_auto_vm_hooks g_rxvm_auto_vm_hooks = {
     .alloc_frame = rxvm_auto_hook_alloc_frame,
     .free_frame_fn = rxvm_auto_hook_free_frame,
@@ -7267,6 +7294,7 @@ static const rxvm_auto_vm_hooks g_rxvm_auto_vm_hooks = {
     .jtable_lookup = rxvm_jtable_lookup,
     .exec_vm_op = rxvm_auto_hook_exec_vm_op,
     .run_cold_frame = rxvm_auto_hook_run_cold_frame,
+    .ensure_module_prepared = rxvm_auto_hook_ensure_module_prepared,
 };
 #endif
 
@@ -7652,23 +7680,19 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     }
 #endif
 
-    /* Thread code - we need to do it here because address_map is only valid
-     * in this run() function */
-    DEBUG("Threading/Preparing\n");
-    for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
-        /* Idempotent check */
-        if (context->modules[mod_index]->state >= RXVM_MOD_THREADED) continue;
-
-        if (!VM_PREPARE_EXECUTION_IMAGE(context->modules[mod_index])) {
-            fprintf(stderr, "Invalid or unsealed qualified procedure operand in RXBIN image\n");
-            rc = RXSIGNAL_RXBIN_CORRUPTION;
-            goto interprt_finished;
-        }
-        context->modules[mod_index]->state = RXVM_MOD_THREADED;
-    }
-
+    /* Eager full-context threading runs only for explicit public rxvm_prepare()
+     * callers; ordinary execution prepares each module lazily on first frame
+     * activation (or deopt/cold-call return into that module). */
     if (context->prepare_only) {
-        /* We are only here to thread, return success */
+        DEBUG("Threading/Preparing\n");
+        for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
+            if (context->modules[mod_index]->state >= RXVM_MOD_THREADED) continue;
+            if (!VM_PREPARE_EXECUTION_IMAGE(context->modules[mod_index])) {
+                fprintf(stderr, "Invalid or unsealed qualified procedure operand in RXBIN image\n");
+                rc = RXSIGNAL_RXBIN_CORRUPTION;
+                goto interprt_finished;
+            }
+        }
         rc = 0;
         goto interprt_finished;
     }
@@ -7690,10 +7714,8 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                          (enabled && (strcmp(enabled, "auto") == 0 || strcmp(enabled, "on") == 0)));
         int has_forged = !force_off && (context->forge_package_count > 0u);
         if (want_auto || has_forged) {
-            jit_auto = rxvm_jit_auto_create(context, &pending_interrupts, &g_rxvm_auto_vm_hooks);
-            if (jit_auto && !want_auto) {
-                rxvm_jit_auto_set_aot_only(jit_auto, 1);
-            }
+            jit_auto = rxvm_jit_auto_create_ex(
+                context, &pending_interrupts, &g_rxvm_auto_vm_hooks, !want_auto);
             if (jit_auto) {
                 auto_host_env_box = (rxvm_auto_host_env *)calloc(1, sizeof(*auto_host_env_box));
                 if (auto_host_env_box) {
@@ -7707,6 +7729,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                     auto_host_env_box->diagnostic_owners = diagnostic_owners;
                     auto_host_env_box->initSeed = &initSeed;
                     auto_host_env_box->hasSeed = &hasSeed;
+                    auto_host_env_box->address_map = address_map;
                     rxvm_jit_auto_set_host_env(jit_auto, auto_host_env_box, &pending_interrupts);
                 }
             }
@@ -7719,6 +7742,8 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     DEBUG("Find program entry point\n");
     if (context->ext_proc) {
         procedure = context->ext_proc;
+    } else if (context->snapshot_main_proc) {
+        procedure = context->snapshot_main_proc;
     } else {
         for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
             int i = context->modules[mod_index]->proc_head;
@@ -8797,8 +8822,8 @@ int rxvm_forge_compile_context_unit(rxvm_context *context,
                                     const char *const *extra_pkg_symbols) {
     if (!context || !output_object_path || !*output_object_path) return 2;
 #ifdef RXVM_AUTO_JIT
-    if (rxvm_link(context) != 0 || rxvm_prepare(context) != 0) {
-        fprintf(stderr, "ERROR: failed to link and prepare RXBIN image for rxforge\n");
+    if (rxvm_link(context) != 0) {
+        fprintf(stderr, "ERROR: failed to link RXBIN image for rxforge\n");
         return 2;
     }
     rxvm_memory_worker *prev = rxvm_memory_enter(context->worker.memory_worker);

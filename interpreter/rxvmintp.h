@@ -165,6 +165,8 @@ struct module {
     rxvm_dynamic_site_cache *dynamic_site_caches;
     size_t dynamic_site_cache_count;
     struct rxvm_meta_index *metadata_index; /* Optional canonical address -> first row. */
+    unsigned char metadata_index_ready;
+    unsigned char dynamic_site_caches_ready;
 };
 
 static inline proc_runtime *rxvm_bound_graph_callable(
@@ -341,6 +343,13 @@ typedef char rxvm_stack_frame_must_remain_176_bytes[
         current_frame = vm_frame__;                                             \
         current_binary_space = vm_frame__->procedure->binarySpace;              \
         current_module = current_binary_space->module;                          \
+        if (__builtin_expect(current_module->state < RXVM_MOD_THREADED, 0)) {   \
+            if (!VM_PREPARE_EXECUTION_IMAGE(current_module)) {                  \
+                fprintf(stderr, "Invalid or unsealed qualified procedure operand in RXBIN image\n"); \
+                rc = RXSIGNAL_RXBIN_CORRUPTION;                                 \
+                RXVM_HANDLER_FINISH();                                          \
+            }                                                                   \
+        }                                                                       \
         current_execution_base = VM_MODULE_EXECUTION_BASE(current_module);      \
         current_canonical_base = current_binary_space->binary;                  \
         current_const_pool = current_binary_space->const_pool;                  \
@@ -740,6 +749,7 @@ typedef struct rxvm_context {
     const void *forge_packages[16]; /* registered const rxvm_forge_package_v1 * descriptors */
     size_t forge_package_mod_begin[16]; /* direct loaded module range [begin, end), or 0/0 when external */
     size_t forge_package_mod_end[16];
+    proc_runtime *snapshot_main_proc; /* direct main() pointer when loaded from closed-world snapshot */
 #ifdef CREXX_VM_PROFILING
     /* Keep optional build-local fields last so existing field offsets stay stable. */
     char profile_mode;
@@ -812,6 +822,11 @@ int rxvm_reaper_counter_ns(uint64_t ticks, uint64_t frequency, uint64_t *out);
 
 /* Link a loaded module */
 void rxvm_link_module(rxvm_context *context, size_t module_number_to_link);
+void rxvm_link_register_module(rxvm_context *context, size_t module_number_to_link);
+void rxvm_link_resolve_unresolved(rxvm_context *context);
+struct rxvm_meta_index *rxvm_ensure_module_meta_index(module *mod);
+void rxvm_ensure_module_dynamic_site_caches(module *mod);
+int rxvm_load_forge_snapshot(rxvm_context *context, const void *forge_pkg);
 void rxvm_rebuild_interface_factory_registry(rxvm_context *context);
 void rxvm_rebuild_interface_method_registry(rxvm_context *context);
 void rxvm_rebuild_graph_bindings(rxvm_context *context);

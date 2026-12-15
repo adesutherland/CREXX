@@ -43,6 +43,7 @@
 #include "rxvmlinkindex.h"
 #include "rxvmmetaindex.h"
 #include "rxvmchannel.h"
+#include "jit/rxvm_jit_auto.h"
 #include "rxastree.h"
 #include "rxvmvars.h"
 #include "rxvmsock.h"
@@ -502,6 +503,7 @@ static int rxinimod_common(rxvm_context *context,
     memset((void *)context->forge_packages, 0, sizeof(context->forge_packages));
     memset(context->forge_package_mod_begin, 0, sizeof(context->forge_package_mod_begin));
     memset(context->forge_package_mod_end, 0, sizeof(context->forge_package_mod_end));
+    context->snapshot_main_proc = 0;
 
     /* Support 128 modules initially - this grows automatically */
     context->module_buffer_size = 128;
@@ -983,8 +985,23 @@ static void build_module_dynamic_site_caches(module *mod) {
     }
 }
 
-/* Link a loaded module */
-void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
+struct rxvm_meta_index *rxvm_ensure_module_meta_index(module *mod) {
+    if (!mod) return 0;
+    if (!mod->metadata_index_ready) {
+        mod->metadata_index_ready = 1u;
+        mod->metadata_index = rxvm_meta_index_build(mod);
+    }
+    return mod->metadata_index;
+}
+
+void rxvm_ensure_module_dynamic_site_caches(module *mod) {
+    if (!mod || mod->dynamic_site_caches_ready) return;
+    mod->dynamic_site_caches_ready = 1u;
+    build_module_dynamic_site_caches(mod);
+}
+
+/* Register a loaded module's exports and allocate its globals (Pass 1 of link). */
+void rxvm_link_register_module(rxvm_context *context, size_t module_number_to_link) {
     int i;
     size_t mod_index;
     chameleon_constant *c_entry;
@@ -1052,6 +1069,26 @@ void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
         i = ((expose_reg_constant *)c_entry)->next;
     }
 
+    /* Allocate Module Globals that have not already been allocated during linking */
+    DEBUG("Allocate Globals\n");
+    mod_index = module_number_to_link;
+    for (i = 0; i < context->modules[mod_index]->segment.globals; i++) {
+        if (!context->modules[mod_index]->globals[i]) {
+            context->modules[mod_index]->globals[i] =
+                    value_f_in(context->worker.memory_worker);
+        }
+    }
+    (void)p_entry_linked;
+}
+
+/* Resolve all unresolved imported procedure symbols in one O(M) pass (Pass 2 of link). */
+void rxvm_link_resolve_unresolved(rxvm_context *context) {
+    int i;
+    size_t mod_index;
+    chameleon_constant *c_entry;
+    proc_runtime *p_entry, *p_entry_linked;
+
+    if (!context) return;
     DEBUG("Resolve Symbols\n");
     for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
         /* Skip modules without any unresolved symbols */
@@ -1107,17 +1144,11 @@ void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
             i = ((expose_proc_constant *)c_entry)->next;
         }
     }
+}
 
-    /* Allocate Module Globals that have not already been allocated during linking */
-    DEBUG("Allocate Globals\n");
-    mod_index = module_number_to_link;
-    for (i = 0; i < context->modules[mod_index]->segment.globals; i++) {
-        if (!context->modules[mod_index]->globals[i]) {
-            context->modules[mod_index]->globals[i] =
-                    value_f_in(context->worker.memory_worker);
-        }
-    }
-
+void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
+    rxvm_link_register_module(context, module_number_to_link);
+    rxvm_link_resolve_unresolved(context);
 }
 
 /* Common Functionality to prep and link a module */
@@ -1196,9 +1227,9 @@ size_t rxvm_materialize_module_overlay(
     context->modules[n]->dynamic_site_caches = 0;
     context->modules[n]->dynamic_site_cache_count = 0u;
     context->modules[n]->metadata_index = 0;
+    context->modules[n]->metadata_index_ready = 0u;
+    context->modules[n]->dynamic_site_caches_ready = 0u;
     build_module_runtime_procedures(context->modules[n]);
-    context->modules[n]->metadata_index = rxvm_meta_index_build(context->modules[n]);
-    build_module_dynamic_site_caches(context->modules[n]);
     context->link_dirty = 1;
     context->interface_method_registry_dirty = 1;
     context->interface_factory_registry_dirty = 1;
@@ -3221,4 +3252,402 @@ int rxldmodp(rxvm_context *context) {
     rxvm_active_context_leave(previous_active_context);
 
     return (int)(n); /* Module Number */
+}
+
+static proc_runtime *find_static_native_exposed_proc(rxvm_context *context,
+                                                     size_t native_mod_begin,
+                                                     const char *symbol) {
+    size_t mj;
+    if (!context || !symbol) return NULL;
+    for (mj = native_mod_begin; mj < context->num_modules; ++mj) {
+        module *nmod = context->modules[mj];
+        int ix;
+        if (!nmod || !nmod->native) continue;
+        ix = nmod->expose_head;
+        while (ix != -1) {
+            const chameleon_constant *ce =
+                (const chameleon_constant *)(nmod->segment.const_pool + (size_t)ix);
+            if (ce->type == EXPOSE_PROC_CONST) {
+                const expose_proc_constant *ep = (const expose_proc_constant *)ce;
+                if (!ep->imported && strcmp(ep->index, symbol) == 0) {
+                    return rxvm_get_module_runtime_procedure(nmod, ep->procedure);
+                }
+                ix = ep->next;
+            } else if (ce->type == EXPOSE_REG_CONST) {
+                ix = ((const expose_reg_constant *)ce)->next;
+            } else {
+                break;
+            }
+        }
+    }
+    return NULL;
+}
+
+int rxvm_load_forge_snapshot(rxvm_context *context, const void *forge_pkg) {
+    const rxvm_forge_package_v1 *pkg = (const rxvm_forge_package_v1 *)forge_pkg;
+    const rxvm_forge_package_header *hdr;
+    const rxvm_forge_snapshot_v1 *snap;
+    rxvm_memory_worker *worker;
+    RxGraph **graphs = NULL;
+    uint32_t mi, gi, ni;
+    size_t pre_native_mods;
+
+    if (!context || !pkg || !pkg->header || context->num_modules != 0u) return 0;
+    hdr = pkg->header;
+    if (hdr->magic != RXVM_FORGE_PACKAGE_MAGIC ||
+        hdr->abi_version != RXVM_FORGE_ABI_VERSION ||
+        (hdr->flags & RXVM_FORGE_PKG_FLAG_HAS_SNAPSHOT) == 0u ||
+        hdr->layout.ptr_size != (uint32_t)sizeof(void *) ||
+        hdr->layout.string_value_offset != (uint32_t)offsetof(value, string_value) ||
+        hdr->layout.frame_locals_offset != (uint32_t)offsetof(stack_frame, locals)) {
+        return 0;
+    }
+    snap = pkg->snapshot;
+    if (!snap || snap->module_count == 0u || !snap->modules || !snap->strings_blob) {
+        return 0;
+    }
+
+    /* Pre-verify that every required native RXPA symbol is statically linked in
+     * static_linked_functions; if any requires an external .rxplugin on disk,
+     * return 0 before mutating context so rxvmforge_entry falls back cleanly. */
+    if (snap->native_import_count > 0u) {
+        if (!snap->native_import_sym_offs) return 0;
+        RXPA_CATALOGUE_LOCK();
+        for (ni = 0u; ni < snap->native_import_count; ++ni) {
+            const char *sym = snap->strings_blob + snap->native_import_sym_offs[ni];
+            const struct static_linked_function *sf;
+            int found = 0;
+            for (sf = static_linked_functions; sf; sf = sf->next) {
+                if (sf->name && strcmp(sf->name, sym) == 0) {
+                    found = 1;
+                    break;
+                }
+            }
+            if (!found) {
+                RXPA_CATALOGUE_UNLOCK();
+                return 0;
+            }
+        }
+        RXPA_CATALOGUE_UNLOCK();
+    }
+
+    worker = context->worker.memory_worker;
+    if (snap->graph_count > 0u &&
+        (snap->flags & (RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN |
+                        RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ)) != 0u) {
+        graphs = (RxGraph **)calloc(snap->graph_count, sizeof(*graphs));
+        if (!graphs) return 0;
+        for (gi = 0u; gi < snap->graph_count; ++gi) {
+            char *err = NULL;
+            graphs[gi] = rx_graph_deserialize(
+                snap->graph_ptrs[gi], (size_t)snap->graph_sizes[gi], &err);
+            free(err);
+            if (!graphs[gi]) {
+                uint32_t k;
+                for (k = 0u; k < gi; ++k) rx_graph_release(&graphs[k]);
+                free(graphs);
+                return 0;
+            }
+        }
+    }
+
+    while ((size_t)snap->module_count + 2u > context->module_buffer_size) {
+        size_t old_cap = context->module_buffer_size;
+        size_t new_cap = old_cap * 2u;
+        module **nbuf = (module **)rxvm_memory_resize_bytes(
+            worker, context->modules,
+            sizeof(module *) * old_cap, sizeof(module *) * new_cap);
+        if (!nbuf) RX_PANIC_OOM("realloc rxvm snapshot module table", sizeof(module *) * new_cap, 0);
+        context->modules = nbuf;
+        context->module_buffer_size = new_cap;
+    }
+
+    /* Pass 1: materialize module_file and module overlays directly over .rodata
+     * constant pools and bytecode (fromfile = 0: zero LZSS, zero UTF-8 scan, zero qsort). */
+    for (mi = 0u; mi < snap->module_count; ++mi) {
+        const rxvm_forge_snap_module *sm = &snap->modules[mi];
+        const unsigned char *cpool =
+            (sm->pool_idx < snap->pool_count && snap->pool_ptrs)
+                ? snap->pool_ptrs[sm->pool_idx] : NULL;
+        size_t cpool_size =
+            (sm->pool_idx < snap->pool_count && snap->pool_sizes)
+                ? (size_t)snap->pool_sizes[sm->pool_idx] : 0u;
+        const bin_code *bcode = (sm->inst_size > 0u && snap->code_blob)
+            ? (const bin_code *)(snap->code_blob + sm->code_byte_off) : NULL;
+        module_file *mf = (module_file *)calloc(1u, sizeof(*mf));
+        module *mod = (module *)rxvm_memory_calloc_bytes(worker, 1u, sizeof(*mod));
+        uint32_t pi;
+
+        if (!mf || !mod) RX_PANIC_OOM("alloc rxvm snapshot module", sizeof(*mod), 0);
+
+        mf->header.instruction_size = (size_t)sm->inst_size;
+        mf->header.constant_size = cpool_size;
+        mf->header.globals = sm->globals;
+        mf->header.proc_head = sm->proc_head;
+        mf->header.expose_head = sm->expose_head;
+        mf->header.meta_head = sm->meta_head;
+        mf->name = (char *)(snap->strings_blob + sm->name_off);
+        mf->description = (char *)(snap->strings_blob + sm->desc_off);
+        mf->instructions = (void *)bcode;
+        mf->constant = (unsigned char *)cpool;
+        if (sm->graph_idx >= 0 && (uint32_t)sm->graph_idx < snap->graph_count && graphs) {
+            rx_graph_retain(graphs[sm->graph_idx]);
+            mf->semantic_graph = graphs[sm->graph_idx];
+        }
+        mf->semantic_module_index = sm->semantic_module_index;
+        mf->fromfile = 0u;
+        mf->native = 0u;
+        mf->graph_operands = (unsigned char)(sm->graph_operands ? 1u : 0u);
+
+        mod->memory_worker = worker;
+        mod->segment.globals = sm->globals;
+        mod->segment.inst_size = (size_t)sm->inst_size;
+        mod->segment.const_size = cpool_size;
+        mod->segment.binary = (bin_code *)bcode;
+        mod->segment.const_pool = (unsigned char *)cpool;
+        mod->segment.module = mod;
+        mod->name = mf->name;
+        mod->description = mf->description;
+        mod->proc_head = sm->proc_head;
+        mod->expose_head = sm->expose_head;
+        mod->meta_head = sm->meta_head;
+        if (sm->globals > 0) {
+            mod->globals = (value **)rxvm_memory_calloc_bytes(
+                worker, (size_t)sm->globals, sizeof(value *));
+            mod->globals_dont_free = (char *)rxvm_memory_calloc_bytes(
+                worker, (size_t)sm->globals, sizeof(char));
+            if (!mod->globals || !mod->globals_dont_free) {
+                RX_PANIC_OOM("calloc rxvm snapshot globals", (size_t)sm->globals * sizeof(value *), mod->name);
+            }
+        }
+        mod->file = mf;
+        mod->native = 0;
+        mod->state = RXVM_MOD_LINKED;
+        mod->initializer_state = (sm->flags & RXVM_FORGE_SNAP_MOD_FLAG_HAS_INITIALIZER)
+            ? RXVM_INIT_UNINITIALIZED : RXVM_INIT_READY;
+        mod->procedure_count = (size_t)sm->proc_count;
+        mod->proc_runtime_lookup_size = (size_t)sm->proc_count;
+        if (sm->proc_count > 0u) {
+            mod->procedures = (proc_runtime *)rxvm_memory_calloc_bytes(
+                worker, (size_t)sm->proc_count, sizeof(proc_runtime));
+            mod->proc_runtime_lookup = (proc_runtime_lookup_entry *)rxvm_memory_alloc_bytes(
+                worker, (size_t)sm->proc_count * sizeof(proc_runtime_lookup_entry));
+            if (!mod->procedures || !mod->proc_runtime_lookup) {
+                RX_PANIC_OOM("alloc rxvm snapshot procedures",
+                             (size_t)sm->proc_count * sizeof(proc_runtime), mod->name);
+            }
+            for (pi = 0u; pi < sm->proc_count; ++pi) {
+                const rxvm_forge_snap_proc *sp = &snap->procs[sm->proc_begin + pi];
+                proc_runtime *pe = &mod->procedures[pi];
+                proc_constant *def = (proc_constant *)(cpool + (size_t)sp->cpool_offset);
+                pe->definition = def;
+                pe->locals = sp->locals;
+                pe->native_capabilities = 0u;
+                pe->frame_free_list_head = 0;
+                pe->frame_free_list = &pe->frame_free_list_head;
+                pe->name = def->name;
+#ifdef CREXX_VM_PROFILING
+                pe->profile_id = SIZE_MAX;
+#endif
+                pe->native_invoker = NULL;
+                if (sp->kind == RXVM_FORGE_SNAP_PROC_OWNED_BYTECODE) {
+                    pe->binarySpace = &mod->segment;
+                    pe->start = (size_t)sp->start;
+                    pe->end = (size_t)sp->end;
+                } else {
+                    pe->binarySpace = NULL;
+                    pe->start = SIZE_MAX;
+                    pe->end = 0u;
+                }
+            }
+            for (pi = 0u; pi < sm->proc_count; ++pi) {
+                uint32_t lpi = snap->procs[sm->proc_begin + pi].lookup_proc_idx;
+                if (lpi >= sm->proc_count) lpi = pi;
+                mod->proc_runtime_lookup[pi].offset =
+                    (size_t)snap->procs[sm->proc_begin + lpi].cpool_offset;
+                mod->proc_runtime_lookup[pi].runtime = &mod->procedures[lpi];
+            }
+        }
+        mod->module_number = (size_t)mi + 1u;
+        context->modules[mi] = mod;
+    }
+    context->num_modules = (size_t)snap->module_count;
+
+    /* Pass 2: wire cross-module bytecode imports and shared/owned globals in O(M + P). */
+    for (mi = 0u; mi < snap->module_count; ++mi) {
+        const rxvm_forge_snap_module *sm = &snap->modules[mi];
+        module *mod = context->modules[mi];
+        uint32_t pi;
+        int g;
+        for (pi = 0u; pi < sm->proc_count; ++pi) {
+            const rxvm_forge_snap_proc *sp = &snap->procs[sm->proc_begin + pi];
+            if (sp->kind == RXVM_FORGE_SNAP_PROC_IMPORTED_BYTECODE &&
+                sp->target_mod_idx >= 0 && (uint32_t)sp->target_mod_idx < snap->module_count &&
+                sp->target_proc_idx >= 0) {
+                module *tmod = context->modules[sp->target_mod_idx];
+                if ((uint32_t)sp->target_proc_idx < (uint32_t)tmod->procedure_count) {
+                    proc_runtime *pe = &mod->procedures[pi];
+                    proc_runtime *tpe = &tmod->procedures[sp->target_proc_idx];
+                    pe->locals = tpe->locals;
+                    pe->start = tpe->start;
+                    pe->end = tpe->end;
+                    pe->binarySpace = tpe->binarySpace;
+                    pe->frame_free_list = tpe->frame_free_list;
+                }
+            }
+        }
+        for (g = 0; g < sm->globals; ++g) {
+            const rxvm_forge_snap_global *sg = &snap->globals[sm->global_begin + (uint32_t)g];
+            if (sg->owner_mod_idx == mi && sg->owner_global_idx == (uint32_t)g) {
+                mod->globals[g] = value_f_in(worker);
+                mod->globals_dont_free[g] = 0;
+            } else if (sg->owner_mod_idx < snap->module_count) {
+                module *omod = context->modules[sg->owner_mod_idx];
+                if (sg->owner_global_idx < (uint32_t)omod->segment.globals) {
+                    if (!omod->globals[sg->owner_global_idx]) {
+                        omod->globals[sg->owner_global_idx] = value_f_in(worker);
+                    }
+                    mod->globals[g] = omod->globals[sg->owner_global_idx];
+                    mod->globals_dont_free[g] = 1;
+                }
+            }
+        }
+    }
+
+    /* Pass 3: initialize static RXPA providers (if any) and bind native imports directly. */
+    pre_native_mods = context->num_modules;
+    if (rxldmodp(context) == -1) {
+        if (graphs) {
+            for (gi = 0u; gi < snap->graph_count; ++gi) rx_graph_release(&graphs[gi]);
+            free(graphs);
+        }
+        return -1;
+    }
+    if (context->num_modules > pre_native_mods) {
+        size_t nm;
+        for (nm = pre_native_mods; nm < context->num_modules; ++nm) {
+            module *nmod = context->modules[nm];
+            int g;
+            for (g = 0; g < nmod->segment.globals; ++g) {
+                if (!nmod->globals[g]) nmod->globals[g] = value_f_in(worker);
+            }
+            nmod->state = RXVM_MOD_LINKED;
+            nmod->initializer_state = RXVM_INIT_READY;
+        }
+        if (snap->native_import_count > 0u) {
+            for (mi = 0u; mi < snap->module_count; ++mi) {
+                const rxvm_forge_snap_module *sm = &snap->modules[mi];
+                module *mod = context->modules[mi];
+                uint32_t pi;
+                for (pi = 0u; pi < sm->proc_count; ++pi) {
+                    const rxvm_forge_snap_proc *sp = &snap->procs[sm->proc_begin + pi];
+                    if (sp->kind == RXVM_FORGE_SNAP_PROC_IMPORTED_NATIVE &&
+                        sp->target_mod_idx >= 0) {
+                        const char *sym = snap->strings_blob + (uint32_t)sp->target_mod_idx;
+                        proc_runtime *p_linked =
+                            find_static_native_exposed_proc(context, pre_native_mods, sym);
+                        if (p_linked) {
+                            proc_runtime *pe = &mod->procedures[pi];
+                            pe->locals = p_linked->locals;
+                            pe->start = p_linked->start;
+                            pe->end = p_linked->end;
+                            pe->binarySpace = p_linked->binarySpace;
+                            pe->frame_free_list = p_linked->frame_free_list;
+                            if (p_linked->native_invoker) {
+                                if (p_linked->native_invoker == rxvm_callfunc_session) {
+                                    pe->native_capabilities = p_linked->native_capabilities;
+                                    pe->native_invoker = rxvm_callfunc_session;
+                                } else {
+                                    bind_rxpa_runtime_policy(
+                                        context, pe, p_linked->native_capabilities, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /* Pass 4: materialize semantic-graph callable bindings in O(callables) when procedural,
+     * or run full interface/factory compatibility rebuild when OOP metadata is present. */
+    if ((snap->flags & RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN) == 0u) {
+        if (snap->graph_count > 0u) {
+            context->graph_bindings = (rxvm_graph_binding **)rxvm_memory_calloc_bytes(
+                worker, snap->graph_count, sizeof(rxvm_graph_binding *));
+            if (!context->graph_bindings) {
+                RX_PANIC_OOM("calloc rxvm snapshot graph bindings",
+                             snap->graph_count * sizeof(rxvm_graph_binding *), 0);
+            }
+            context->graph_binding_count = snap->graph_count;
+            context->graph_binding_capacity = snap->graph_count;
+            for (gi = 0u; gi < snap->graph_count; ++gi) {
+                rxvm_graph_binding *b = (rxvm_graph_binding *)rxvm_memory_calloc_bytes(
+                    worker, 1u, sizeof(*b));
+                uint32_t c_beg = snap->graph_callable_begins ? snap->graph_callable_begins[gi] : 0u;
+                uint32_t c_cnt = snap->graph_callable_counts ? snap->graph_callable_counts[gi] : 0u;
+                uint32_t ci;
+                if (!b) RX_PANIC_OOM("calloc rxvm snapshot graph binding", sizeof(*b), 0);
+                b->graph = graphs ? graphs[gi] : NULL;
+                b->callable_count = c_cnt;
+                b->factory_count = 0u;
+                if (c_cnt > 0u) {
+                    b->callable_targets = (proc_runtime **)rxvm_memory_calloc_bytes(
+                        worker, c_cnt, sizeof(proc_runtime *));
+                    if (!b->callable_targets) {
+                        RX_PANIC_OOM("calloc rxvm snapshot callable targets",
+                                     c_cnt * sizeof(proc_runtime *), 0);
+                    }
+                    for (ci = 0u; ci < c_cnt && (c_beg + ci) < snap->callable_count; ++ci) {
+                        const rxvm_forge_snap_callable *sc = &snap->callables[c_beg + ci];
+                        if (sc->mod_idx >= 0 && (uint32_t)sc->mod_idx < snap->module_count &&
+                            sc->proc_idx >= 0) {
+                            module *tmod = context->modules[sc->mod_idx];
+                            if ((uint32_t)sc->proc_idx < (uint32_t)tmod->procedure_count) {
+                                b->callable_targets[ci] = &tmod->procedures[sc->proc_idx];
+                            }
+                        } else if (sc->mod_idx == -2 && sc->proc_idx >= 0 &&
+                                   context->num_modules > pre_native_mods) {
+                            const char *sym = snap->strings_blob + (uint32_t)sc->proc_idx;
+                            b->callable_targets[ci] =
+                                find_static_native_exposed_proc(context, pre_native_mods, sym);
+                        }
+                    }
+                }
+                context->graph_bindings[gi] = b;
+            }
+            for (mi = 0u; mi < snap->module_count; ++mi) {
+                int32_t gidx = snap->modules[mi].graph_idx;
+                if (gidx >= 0 && (uint32_t)gidx < snap->graph_count) {
+                    context->modules[mi]->graph_binding = context->graph_bindings[gidx];
+                }
+            }
+        }
+        context->semantic_generation = 1u;
+    } else {
+        rxvm_rebuild_interface_method_registry(context);
+        rxvm_rebuild_interface_factory_registry(context);
+        rxvm_rebuild_graph_bindings(context);
+    }
+
+    if (graphs) {
+        for (gi = 0u; gi < snap->graph_count; ++gi) {
+            rx_graph_release(&graphs[gi]);
+        }
+        free(graphs);
+    }
+
+    context->link_dirty = 0;
+    context->interface_method_registry_dirty = 0;
+    context->interface_factory_registry_dirty = 0;
+    if ((snap->flags & RXVM_FORGE_SNAP_FLAG_HAS_INITIALIZER) == 0u) {
+        context->initialized_module_count = context->num_modules;
+    }
+    if (snap->main_mod_idx >= 0 && (uint32_t)snap->main_mod_idx < snap->module_count &&
+        snap->main_proc_idx >= 0 &&
+        (uint32_t)snap->main_proc_idx < (uint32_t)context->modules[snap->main_mod_idx]->procedure_count) {
+        context->snapshot_main_proc =
+            &context->modules[snap->main_mod_idx]->procedures[snap->main_proc_idx];
+    }
+    return 1;
 }

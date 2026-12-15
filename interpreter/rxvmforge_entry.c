@@ -74,6 +74,7 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
     int i;
     int rc;
     uint32_t pk;
+    int used_dyn_plugin = 0;
 
     platform_install_signal_handlers();
 
@@ -184,11 +185,36 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
                 clear_rxvmplugin_factories();
                 return 2;
             }
+            used_dyn_plugin = 1;
             continue;
         }
 #endif
         /* Unrecognized option belongs to the forged cREXX program itself. */
         break;
+    }
+
+    if (pkg_count == 1u && !context.autoload_enabled && !used_dyn_plugin &&
+        pkgs[0] && pkgs[0]->header &&
+        (pkgs[0]->header->flags & RXVM_FORGE_PKG_FLAG_HAS_SNAPSHOT) != 0u &&
+        pkgs[0]->snapshot != NULL &&
+        rxvm_load_forge_snapshot(&context, pkgs[0]) == 1) {
+        (void)rxvm_register_forge_package_range(
+            &context, pkgs[0], 0u, (size_t)pkgs[0]->snapshot->module_count);
+#ifndef CREXX_VM_SINGLE_THREADED
+        {
+            const rxvm_program_generation *generation = 0;
+            if (rxvm_program_generation_seal(&context, &generation) != RXVM_PROGRAM_OK) {
+                fprintf(stderr, "ERROR: failed sealing forged executable program generation\n");
+                rxfremod(&context);
+                clear_rxvmplugin_factories();
+                return -1;
+            }
+        }
+#endif
+        rc = rxvm_run(&context, argc - i, argv + i);
+        rxfremod(&context);
+        clear_rxvmplugin_factories();
+        return rc;
     }
 
     for (pk = 0u; pk < pkg_count; ++pk) {

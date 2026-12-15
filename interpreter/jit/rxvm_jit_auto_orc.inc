@@ -4377,7 +4377,18 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
         return 0;
     }
     const rxvm_auto_batch &batch = *req->batch;
-    const AutoCgOptLevel cg_opt = auto_select_cg_opt(batch.opt_level <= 0 ? 0 : 2);
+    bool has_huge_proc = false;
+    for (uint32_t i = 0; i < batch.proc_count; ++i) {
+        const auto &d = batch.procs[i];
+        const uint64_t comp = static_cast<uint64_t>(d.inst_count) *
+                              static_cast<uint64_t>(d.owned_locals + 4u);
+        if (d.inst_count > 1200u || comp > 180000u) {
+            has_huge_proc = true;
+            break;
+        }
+    }
+    const AutoCgOptLevel cg_opt = auto_select_cg_opt(
+        batch.opt_level <= 0 ? 0 : (has_huge_proc ? 1 : 2));
 
     std::unique_ptr<llvm::TargetMachine> tm;
     std::string tm_err;
@@ -4431,7 +4442,6 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
     std::vector<rxvm_forge_proc_meta> proc_metas(batch.proc_count ? batch.proc_count : 1u);
     std::vector<llvm::Constant *> fn_ptrs;
     fn_ptrs.reserve(batch.proc_count ? batch.proc_count : 1u);
-    bool has_huge_proc = false;
 
     const bool sanitize_address = forge_host_asan_enabled(req->target_kind);
 
@@ -4494,6 +4504,9 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
     hdr.module_count = req->module_count;
     hdr.compiled_proc_count = batch.proc_count;
     hdr.flags = req->target_kind;
+    if (req->snapshot != nullptr && req->target_kind == RXVM_FORGE_TARGET_NATIVE) {
+        hdr.flags |= RXVM_FORGE_PKG_FLAG_HAS_SNAPSHOT;
+    }
     hdr.layout = *batch.layout;
 
     auto *hdr_init = llvm::ConstantDataArray::get(
@@ -4543,12 +4556,134 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
         rxbin_len = req->rxbin_size;
     }
 
+    static_assert(sizeof(rxvm_forge_snapshot_v1) == 56u + 13u * sizeof(void *),
+                  "packed rxvm_forge_snapshot_v1 native ABI layout");
+    llvm::Constant *snap_ptr_const = llvm::ConstantPointerNull::get(ptr);
+    if (req->snapshot != nullptr && req->target_kind == RXVM_FORGE_TARGET_NATIVE) {
+        const rxvm_forge_snapshot_v1 *snap = req->snapshot;
+        auto *i32 = llvm::Type::getInt32Ty(*ctx);
+        auto *i64 = llvm::Type::getInt64Ty(*ctx);
+        auto emit_snap_bytes_gv = [&](const void *bytes, size_t len,
+                                      const std::string &name) -> llvm::Constant * {
+            if (!bytes || len == 0u) return llvm::ConstantPointerNull::get(ptr);
+            auto *init = llvm::ConstantDataArray::get(
+                *ctx, llvm::ArrayRef<uint8_t>(reinterpret_cast<const uint8_t *>(bytes), len));
+            auto *gv = new llvm::GlobalVariable(
+                *mod, init->getType(), true, llvm::GlobalValue::InternalLinkage, init, name);
+            gv->setAlignment(llvm::Align(8));
+            return gv;
+        };
+        auto emit_snap_ptrs_gv = [&](const std::vector<llvm::Constant *> &elems,
+                                     const std::string &name) -> llvm::Constant * {
+            if (elems.empty()) return llvm::ConstantPointerNull::get(ptr);
+            auto *arr_ty = llvm::ArrayType::get(ptr, elems.size());
+            auto *arr_init = llvm::ConstantArray::get(arr_ty, elems);
+            auto *gv = new llvm::GlobalVariable(
+                *mod, arr_ty, true, llvm::GlobalValue::InternalLinkage, arr_init, name);
+            gv->setAlignment(llvm::Align(8));
+            return gv;
+        };
+
+        std::vector<llvm::Constant *> pool_gvs;
+        pool_gvs.reserve(snap->pool_count);
+        for (uint32_t pi = 0u; pi < snap->pool_count; ++pi) {
+            pool_gvs.push_back(emit_snap_bytes_gv(
+                snap->pool_ptrs ? snap->pool_ptrs[pi] : nullptr,
+                snap->pool_sizes ? static_cast<size_t>(snap->pool_sizes[pi]) : 0u,
+                prefix + "_snap_pool_" + std::to_string(pi)));
+        }
+
+        std::vector<llvm::Constant *> graph_gvs;
+        graph_gvs.reserve(snap->graph_count);
+        for (uint32_t gi = 0u; gi < snap->graph_count; ++gi) {
+            graph_gvs.push_back(emit_snap_bytes_gv(
+                snap->graph_ptrs ? snap->graph_ptrs[gi] : nullptr,
+                snap->graph_sizes ? static_cast<size_t>(snap->graph_sizes[gi]) : 0u,
+                prefix + "_snap_graph_" + std::to_string(gi)));
+        }
+
+        llvm::Constant *pool_ptrs_c = emit_snap_ptrs_gv(pool_gvs, prefix + "_snap_pool_ptrs");
+        llvm::Constant *pool_sizes_c = emit_snap_bytes_gv(
+            snap->pool_sizes, static_cast<size_t>(snap->pool_count) * sizeof(uint64_t),
+            prefix + "_snap_pool_sizes");
+        llvm::Constant *graph_ptrs_c = emit_snap_ptrs_gv(graph_gvs, prefix + "_snap_graph_ptrs");
+        llvm::Constant *graph_sizes_c = emit_snap_bytes_gv(
+            snap->graph_sizes, static_cast<size_t>(snap->graph_count) * sizeof(uint64_t),
+            prefix + "_snap_graph_sizes");
+        llvm::Constant *graph_cbeg_c = emit_snap_bytes_gv(
+            snap->graph_callable_begins, static_cast<size_t>(snap->graph_count) * sizeof(uint32_t),
+            prefix + "_snap_graph_cbeg");
+        llvm::Constant *graph_ccnt_c = emit_snap_bytes_gv(
+            snap->graph_callable_counts, static_cast<size_t>(snap->graph_count) * sizeof(uint32_t),
+            prefix + "_snap_graph_ccnt");
+        llvm::Constant *code_blob_c = emit_snap_bytes_gv(
+            snap->code_blob, static_cast<size_t>(snap->code_blob_size),
+            prefix + "_snap_code");
+        llvm::Constant *strings_blob_c = emit_snap_bytes_gv(
+            snap->strings_blob, static_cast<size_t>(snap->strings_blob_size),
+            prefix + "_snap_strings");
+        llvm::Constant *snap_mods_c = emit_snap_bytes_gv(
+            snap->modules, static_cast<size_t>(snap->module_count) * sizeof(rxvm_forge_snap_module),
+            prefix + "_snap_mods");
+        llvm::Constant *snap_procs_c = emit_snap_bytes_gv(
+            snap->procs, static_cast<size_t>(snap->proc_count) * sizeof(rxvm_forge_snap_proc),
+            prefix + "_snap_procs");
+        llvm::Constant *snap_globs_c = emit_snap_bytes_gv(
+            snap->globals, static_cast<size_t>(snap->global_count) * sizeof(rxvm_forge_snap_global),
+            prefix + "_snap_globals");
+        llvm::Constant *snap_calls_c = emit_snap_bytes_gv(
+            snap->callables, static_cast<size_t>(snap->callable_count) * sizeof(rxvm_forge_snap_callable),
+            prefix + "_snap_callables");
+        llvm::Constant *snap_nats_c = emit_snap_bytes_gv(
+            snap->native_import_sym_offs,
+            static_cast<size_t>(snap->native_import_count) * sizeof(uint32_t),
+            prefix + "_snap_native_syms");
+
+        auto *snap_ty = llvm::StructType::get(
+            *ctx,
+            {i32, i32, i32, i32, i32, i32, i32, i32, i32, i32,
+             i64, i64,
+             ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr});
+        auto *snap_init = llvm::ConstantStruct::get(
+            snap_ty,
+            {llvm::ConstantInt::get(i32, snap->module_count),
+             llvm::ConstantInt::get(i32, snap->pool_count),
+             llvm::ConstantInt::get(i32, snap->graph_count),
+             llvm::ConstantInt::get(i32, snap->proc_count),
+             llvm::ConstantInt::get(i32, snap->global_count),
+             llvm::ConstantInt::get(i32, snap->callable_count),
+             llvm::ConstantInt::get(i32, snap->native_import_count),
+             llvm::ConstantInt::get(i32, snap->flags),
+             llvm::ConstantInt::get(i32, static_cast<uint32_t>(snap->main_mod_idx)),
+             llvm::ConstantInt::get(i32, static_cast<uint32_t>(snap->main_proc_idx)),
+             llvm::ConstantInt::get(i64, snap->code_blob_size),
+             llvm::ConstantInt::get(i64, snap->strings_blob_size),
+             pool_ptrs_c,
+             pool_sizes_c,
+             graph_ptrs_c,
+             graph_sizes_c,
+             graph_cbeg_c,
+             graph_ccnt_c,
+             code_blob_c,
+             strings_blob_c,
+             snap_mods_c,
+             snap_procs_c,
+             snap_globs_c,
+             snap_calls_c,
+             snap_nats_c});
+        auto *snap_gv = new llvm::GlobalVariable(
+            *mod, snap_ty, true, llvm::GlobalValue::InternalLinkage,
+            snap_init, prefix + "_snap");
+        snap_gv->setAlignment(llvm::Align(8));
+        snap_ptr_const = snap_gv;
+    }
+
     const unsigned ptr_bits = (batch.layout->ptr_size ? batch.layout->ptr_size : 8u) * 8u;
     auto *word_ty = llvm::IntegerType::get(*ctx, ptr_bits);
-    auto *pkg_ty = llvm::StructType::get(*ctx, {ptr, ptr, ptr, ptr, ptr, word_ty});
+    auto *pkg_ty = llvm::StructType::get(*ctx, {ptr, ptr, ptr, ptr, ptr, word_ty, ptr});
     auto *pkg_init = llvm::ConstantStruct::get(
         pkg_ty, {hdr_gv, mods_gv, procs_gv, fns_gv, rxbin_ptr_const,
-                 llvm::ConstantInt::get(word_ty, rxbin_len)});
+                 llvm::ConstantInt::get(word_ty, rxbin_len), snap_ptr_const});
     auto *pkg_gv = new llvm::GlobalVariable(
         *mod, pkg_ty, true, llvm::GlobalValue::ExternalLinkage,
         pkg_init, req->package_symbol);
