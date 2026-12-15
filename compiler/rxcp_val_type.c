@@ -1280,6 +1280,9 @@ static int resolve_factory_call_as_qualified_function(Context *context, ASTNode 
     func_sym = sym_rvfc(context->ast, node);
     if (!func_sym || func_sym->symbol_type != FUNCTION_SYMBOL) {
         func_sym = sym_imfn(context, node);
+        if (func_sym && func_sym->symbol_type == FUNCTION_SYMBOL && func_sym->type == TP_UNKNOWN) {
+            validate_imported_callable_symbol(context, func_sym);
+        }
     }
 
     if (!func_sym || func_sym->symbol_type != FUNCTION_SYMBOL) return 0;
@@ -1529,24 +1532,21 @@ walker_result set_node_types_walker(walker_direction direction,
                         dummy.node_string = (char*)cname;
                         dummy.node_string_length = strlen(cname);
                         class_sym = sym_rvfc(context->ast, &dummy);
+                        /* Load an unimported receiver contract as soon as the receiver's class
+                         * name is known; sym_imcls defers local/forward declarations. Gating
+                         * this on !context->changed_flags serialized on-demand class imports to
+                         * one class every two fixpoint passes (#746). */
+                        if (!class_sym || class_sym->symbol_type != CLASS_SYMBOL) {
+                            if (ensure_class_imported(context, cname, strlen(cname))) {
+                                class_sym = sym_rvfc(context->ast, &dummy);
+                            }
+                        }
                         if (class_sym && class_sym->symbol_type == CLASS_SYMBOL) {
                             dispatch_class_sym = class_sym;
                             method_sym = sym_lrsv(dispatch_class_sym->defines_scope, node);
                             if ((!method_sym || method_sym->symbol_type != FUNCTION_SYMBOL) &&
                                 !sym_is_interface_symbol(dispatch_class_sym)) {
                                 method_sym = resolve_class_interface_default_method(context, dispatch_class_sym, node);
-                            }
-                        } else if (!context->changed_flags || context->is_final_pass) {
-                            if (ensure_class_imported(context, cname, strlen(cname))) {
-                                class_sym = sym_rvfc(context->ast, &dummy);
-                                if (class_sym && class_sym->symbol_type == CLASS_SYMBOL) {
-                                    dispatch_class_sym = class_sym;
-                                    method_sym = sym_lrsv(dispatch_class_sym->defines_scope, node);
-                                    if ((!method_sym || method_sym->symbol_type != FUNCTION_SYMBOL) &&
-                                        !sym_is_interface_symbol(dispatch_class_sym)) {
-                                        method_sym = resolve_class_interface_default_method(context, dispatch_class_sym, node);
-                                    }
-                                }
                             }
                         }
 

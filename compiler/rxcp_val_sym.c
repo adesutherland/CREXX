@@ -1738,6 +1738,22 @@ void validate_symbols(Context *context, Scope* scope) {
     }
 }
 
+void validate_imported_callable_symbol(Context *context, Symbol *symbol) {
+    struct val_sym_payload payload;
+    Scope *old_scope;
+
+    if (!context || !symbol || !symbol->scope) return;
+
+    old_scope = context->current_scope;
+    payload.context = context;
+    payload.scope = symbol->scope;
+    validate_symbol_in_scope(symbol, &payload);
+    if (symbol->defines_scope) {
+        validate_symbols(context, symbol->defines_scope);
+    }
+    context->current_scope = old_scope;
+}
+
 /* Hoist a variable definition to a specific scope level.
  * levels: -1 = Procedure/Method level, 1 = Parent level (up 1), 0 = Current level
  * Returns 1 if hoisted/already exists, 0 on failure.

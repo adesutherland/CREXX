@@ -3246,6 +3246,21 @@ set_tests_properties(imported_record_return_contract PROPERTIES
         LABELS "compiler;imports;runtime;optimizer")
 
 add_test(
+        NAME inferred_member_import_chain_contract
+        COMMAND ${CMAKE_COMMAND}
+                -DRXC=$<TARGET_FILE:rxc>
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                -DRXBVM=$<TARGET_FILE:rxbvm>
+                -DLIBRARY=${CMAKE_BINARY_DIR}/bin
+                -DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/inferred_member_import_chain_contract_ws
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/inferred_member_import_chain_contract.cmake
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(inferred_member_import_chain_contract PROPERTIES
+        LABELS "compiler;imports;runtime;optimizer"
+        TIMEOUT 180)
+
+add_test(
         NAME do_forever_return_contract
         COMMAND ${CMAKE_COMMAND}
                 -DRXC=$<TARGET_FILE:rxc>
@@ -10252,6 +10267,10 @@ crexx_register_test_prep_targets(TESTS rxvml_utf_boundaries TARGETS test_rxvml_u
 crexx_register_test_prep_targets(TESTS address_llm_provider TARGETS rxvm address_llm_fixture_bin)
 crexx_register_test_prep_targets(TESTS address_native_kv_demo TARGETS native_kv_address_demo)
 crexx_register_test_prep_targets(TESTS e2_active_context_isolation TARGETS test_e2_active_context)
+
+crexx_register_test_prep_targets(
+    TESTS inferred_member_import_chain_contract
+    TARGETS rxc rxas ${_qa_runtime_vms} library)
 
 crexx_register_test_prep_targets(TESTS syntaxhighlight_root_file syntaxhighlight_syntax_error
         syntaxhighlight_srcmap_generated syntaxhighlight_empty TARGETS rxc parser_tester)

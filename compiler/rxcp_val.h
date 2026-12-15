@@ -75,6 +75,7 @@ walker_result build_symbols_walker(walker_direction direction, ASTNode* node, vo
 walker_result resolve_functions_walker(walker_direction direction, ASTNode* node, void *payload);
 walker_result exposed_symbols_walker(walker_direction direction, ASTNode* node, void *payload);
 void validate_symbols(Context *context, Scope *scope);
+void validate_imported_callable_symbol(Context *context, Symbol *symbol);
 int ast_hoist_var(Context* ctx, ASTNode* current_node, const char* var_name, int levels);
 int ast_hoist_var_typed(Context* ctx, ASTNode* current_node, const char* var_name, int levels, const char* type_name, size_t dims);
 int ast_hoist_internal_var_typed(Context* ctx, ASTNode* current_node, const char* var_name, int levels, const char* type_name, size_t dims);

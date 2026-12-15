@@ -1213,6 +1213,14 @@ static Symbol *load_imported_contract(Context *context, struct imported_class *f
     if (found_symbol) {
         found_symbol->exposed = 1;
         found_symbol->status = SYM_STATUS_RESOLVED_GLOBAL;
+        /* Populate member, factory, and formal parameter types immediately so
+         * same-pass MEMBER_CALL / FACTORY_CALL inference can propagate return
+         * types across chained calls without requiring O(depth) fixpoint passes. */
+        if (found_symbol->defines_scope) {
+            Scope *old_scope = context->current_scope;
+            validate_symbols(context, found_symbol->defines_scope);
+            context->current_scope = old_scope;
+        }
     }
 
     if (!context->defer_imported_inline_attachments) {

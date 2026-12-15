@@ -113,6 +113,7 @@ All walkers within this loop are **Idempotent**. Under debug mode `-d3`, the com
 
 13. **Type Inference (`set_node_types_walker`)**: 
     *   Propagates types through the tree. Handles first-assignment inference.
+    *   **On-Demand Contract Loading**: When a `MEMBER_CALL` receiver already has a resolved `TP_OBJECT` class name (or a `FACTORY_CALL` / `CLASS` references an external contract or qualified callable) that is not yet present in `context->ast`, `ensure_class_imported` / `sym_imfn` loads the contract immediately without waiting for `changed_flags == 0`, and populates the imported contract's member, factory, and formal parameter `Symbol` types in the same pass. Negative `MEMBER_CALL` fallbacks (`DOT-AS-INDEX` and `METHOD_NOT_FOUND`) remain deferred until `!context->changed_flags || context->is_final_pass`.
     *   *Idempotency*: Skips nodes that already have a resolved type. 
 
 13.1 **ToString Rewrite (`tostring_rewrite_walker`)**:

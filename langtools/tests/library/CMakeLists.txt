@@ -220,4 +220,31 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrx
   endif()
 endforeach()
 
+set(_llir_builder_vms rxbvm)
+set(_llir_builder_primary_vm $<TARGET_FILE:rxbvm>)
+if(TARGET rxtvm)
+  list(APPEND _llir_builder_vms rxtvm)
+  set(_llir_builder_primary_vm $<TARGET_FILE:rxtvm>)
+endif()
+add_test(
+  NAME llir_inferred_builder_contract
+  COMMAND ${CMAKE_COMMAND}
+    -DRXC=$<TARGET_FILE:rxc>
+    -DRXAS=$<TARGET_FILE:rxas>
+    -DRXVM=${_llir_builder_primary_vm}
+    -DRXBVM=$<TARGET_FILE:rxbvm>
+    -DIMPORTS_DIR=${CMAKE_CURRENT_BINARY_DIR}/ast-imports
+    -DLIBRARY_RXBIN=${CMAKE_BINARY_DIR}/bin/library.rxbin
+    -DRXFNSL_RXBIN=${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin
+    -DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/llir_inferred_builder_ws
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-llir-inferred-builder.cmake"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+set_tests_properties(llir_inferred_builder_contract PROPERTIES
+  PASS_REGULAR_EXPRESSION "LLIR_INFERRED_BUILDER[|]PASS"
+  TIMEOUT 180
+  LABELS "library;level-l;compiler;optimizer-parity")
+crexx_register_test_prep_targets(
+  TESTS llir_inferred_builder_contract
+  TARGETS rxc rxas ${_llir_builder_vms} library rxfnsl levell_ast_test_imports)
+
 crexx_finalize_directory_qa_tiers()
