@@ -1388,6 +1388,73 @@ static void binary_failure_finalize(void *raw) {
     ++binary_failure_finalizations;
 }
 
+static int binary_transform_finalizations;
+
+static void binary_transform_finalize(void *raw) {
+    value *v = raw;
+    memset(v->binary_value, 0xee, v->binary_length);
+    ++binary_transform_finalizations;
+}
+
+static void test_native_binary_transforms(void) {
+    static const rxvm_native_payload_ops ops = {
+        "binary-transform-test", 0, binary_transform_finalize
+    };
+    static const unsigned char prefix[] = {0xc2, 0xa2, 0, 'Z'};
+    static const unsigned char suffix[] = {'x', 'y'};
+    static const unsigned char appended[] = {0xc2, 0xa2, 0, 'Z', 'x', 'y'};
+    static const unsigned char doubled[] = {0xc2, 0xa2, 0, 'Z', 0xc2, 0xa2, 0, 'Z'};
+    value dest, source;
+    value_init(&dest);
+    value_init(&source);
+    binary_transform_finalizations = 0;
+
+    CHECK_RC_ZERO(set_binary(&dest, prefix, sizeof(prefix)));
+    set_string_from_validated_binary(&dest, 3u);
+    CHECK_BINARY(&dest, prefix, sizeof(prefix));
+    CHECK_SIZE_EQUAL(dest.string_length, sizeof(prefix), "ordinary BINTOS string length");
+    CHECK_INT_EQUAL(memcmp(dest.string_value, prefix, sizeof(prefix)), 0, "ordinary BINTOS bytes");
+
+    set_null_string(&dest, "previous string");
+    CHECK_RC_ZERO(set_native_payload(&dest, prefix, sizeof(prefix), &ops, 0));
+    set_string_from_validated_binary(&dest, 3u);
+    CHECK_SIZE_EQUAL(dest.string_length, sizeof(prefix), "native BINTOS string length");
+    CHECK_SIZE_EQUAL(dest.string_chars, 3u, "native BINTOS characters");
+    CHECK_INT_EQUAL(memcmp(dest.string_value, prefix, sizeof(prefix)), 0, "native BINTOS bytes");
+    CHECK_BINARY(&dest, NULL, 0);
+    CHECK_POINTER_EQUAL(dest.native_payload_ops, NULL, "BINTOS retired provider");
+    CHECK_INT_EQUAL(binary_transform_finalizations, 1, "BINTOS finalizer count");
+
+    CHECK_RC_ZERO(set_native_payload(&dest, prefix, sizeof(prefix), &ops, 0));
+    CHECK_RC_ZERO(set_binary(&source, suffix, sizeof(suffix)));
+    rxvm_reference_cell *ref = rxvm_reference_identity_for(
+            &source, RXVM_REF_LOCAL, NULL, 0u, "append-source");
+    CHECK_POINTER_NOT_NULL(ref, "BAPPEND reference target");
+    rxvm_reference_value_set_payload(&dest, ref);
+    CHECK_RC_ZERO(append_binary_value(&dest, &source));
+    CHECK_BINARY(&dest, appended, sizeof(appended));
+    CHECK_BINARY(&source, suffix, sizeof(suffix));
+    CHECK_POINTER_EQUAL(dest.reference_payload, ref, "BAPPEND preserves destination reference");
+    CHECK_INT_EQUAL(binary_transform_finalizations, 2, "distinct BAPPEND finalizer count");
+
+    CHECK_RC_ZERO(set_native_payload(&dest, prefix, sizeof(prefix), &ops, 0));
+    CHECK_RC_ZERO(append_binary_value(&dest, &dest));
+    CHECK_BINARY(&dest, doubled, sizeof(doubled));
+    CHECK_POINTER_EQUAL(dest.native_payload_ops, NULL, "BAPPEND retired provider");
+    CHECK_INT_EQUAL(binary_transform_finalizations, 3, "self BAPPEND finalizer count");
+
+    CHECK_RC_ZERO(set_native_payload(&dest, prefix, sizeof(prefix), &ops, 0));
+    test_value_alloc_fail_after = 0;
+    int result = append_binary_value(&dest, &source);
+    test_value_alloc_fail_after = SIZE_MAX;
+    CHECK_INT_EQUAL(result, -1, "native BAPPEND allocation failure");
+    CHECK_BINARY(&dest, NULL, 0);
+    CHECK_POINTER_EQUAL(dest.native_payload_ops, NULL, "failed BAPPEND retired provider");
+    clear_value(&dest);
+    clear_value(&source);
+    CHECK_INT_EQUAL(binary_transform_finalizations, 4, "one finalization per provider");
+}
+
 /* Exercise the actual shared allocation boundaries used by LOAD and BRESIZE.
  * Their handlers signal after these helpers return failure; no VM OOM or
  * program-visible finalizer timing is needed to establish the partial state. */
@@ -1568,6 +1635,7 @@ int main() {
     test_oversized_reuse_policy();
     test_value_layout_and_string_sidecar();
     test_typed_string_components();
+    test_native_binary_transforms();
     test_binary_failure_states();
     test_integer_zero_string_storage();
     // Add more tests with other strings (empty, all-ASCII, all-multibyte, etc.)

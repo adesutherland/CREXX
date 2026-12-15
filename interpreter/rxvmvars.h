@@ -1194,17 +1194,6 @@ RX_INLINE int append_binary(value *v, const void *data, size_t length) {
     return 0;
 }
 
-RX_INLINE int append_binary_value(value *dest, value *source) {
-    size_t source_length = source->binary_length;
-    if (dest == source) {
-        if (prep_binary_buffer(dest, source_length * 2) != 0) return -1;
-        if (source_length) memcpy(dest->binary_value + source_length, dest->binary_value, source_length);
-        clear_vm_private_flags(dest);
-        return 0;
-    }
-    return append_binary(dest, source->binary_value, source_length);
-}
-
 RX_INLINE int concat_binary(value *dest, value *left, value *right) {
     size_t left_length = left->binary_length;
     size_t right_length = right->binary_length;
@@ -1229,6 +1218,33 @@ RX_INLINE int concat_binary(value *dest, value *left, value *right) {
     if (right_length) memcpy(dest->binary_value + left_length, right->binary_value, right_length);
     clear_vm_private_flags(dest);
     return 0;
+}
+
+RXVM_VARS_COLD_NOINLINE int rxvm_append_native_binary(value *dest, value *source) {
+    /* Snapshot both inputs before finalizing the provider. BAPPEND retires its
+     * native payload even on allocation failure, and preserves any reference. */
+    value result = {0};
+    int status = concat_binary(&result, dest, source);
+    clear_binary_payload(dest);
+    if (status) return status;
+    dest->binary_value = result.binary_value;
+    dest->binary_buffer_length = result.binary_buffer_length;
+    dest->binary_length = result.binary_length;
+    clear_vm_private_flags(dest);
+    return 0;
+}
+
+RX_INLINE int append_binary_value(value *dest, value *source) {
+    size_t source_length = source->binary_length;
+    if (__builtin_expect(rxvm_value_native_ops(dest) != NULL, 0))
+        return rxvm_append_native_binary(dest, source);
+    if (dest == source) {
+        if (prep_binary_buffer(dest, source_length * 2) != 0) return -1;
+        if (source_length) memcpy(dest->binary_value + source_length, dest->binary_value, source_length);
+        clear_vm_private_flags(dest);
+        return 0;
+    }
+    return append_binary(dest, source->binary_value, source_length);
 }
 
 RX_INLINE int slice_binary(value *dest, value *source, size_t offset, size_t length) {
@@ -1521,6 +1537,15 @@ RX_MOSTLYINLINE void clear_value_contents(value* v) {
     clear_binary_payload(v);
 
     value_zero(v);
+}
+
+/* REFMAKE borrows the identity from its target. Replacing the destination
+ * can retire that target (e.g. one of its own attributes). Transfer an
+ * owned reference across teardown, even if the cell becomes invalid. */
+RX_INLINE void rxvm_bind_reference(value *destination, rxvm_reference_cell *cell) {
+    rxvm_reference_cell_retain(cell);
+    clear_value_contents(destination);
+    destination->reference_payload = cell;
 }
 
 /* Resets a storage location for later reuse without freeing reusable buffers. */
@@ -1819,6 +1844,19 @@ RX_INLINE void set_value_string(value *v, value *from) {
 #else
     clear_vm_private_flags(v);
 #endif
+}
+
+/* BINTOS validates the extent and character count before entering this owner.
+ * A native finalizer may read or overwrite the provider bytes during release. */
+RX_INLINE void set_string_from_validated_binary(value *v, size_t chars) {
+    if (__builtin_expect(rxvm_value_native_ops(v) != NULL && v->binary_length != 0, 0)) {
+        value text = {0};
+        set_known_utf8_string(&text, v->binary_value, v->binary_length, chars);
+        set_value_string(v, &text);
+        clear_value(&text);
+        return;
+    }
+    set_known_utf8_string(v, v->binary_value, v->binary_length, chars);
 }
 
 RX_INLINE void set_buffer_string(

@@ -360,17 +360,69 @@ def check_stripped_pool(rxas, vm, rxforge, rxlink, work, iso, aot_env):
                     f"stripped executable retained duplicated payload: {file_sizes}")
 
 
+def check_vm_helpers(rxas, vm, rxforge, work, iso, jit_env, env):
+    sources = Path(__file__).with_name("rxas")
+    for name, expected, procs in [
+        ("forge_helper_replay", ["42"], 3),
+        ("forge_helper_stem", ["42"], 3),
+        ("forge_helper_values", ["84"], 2),
+        ("forge_helper_tables", ["27", "18", "41", "-1", "23"], 6),
+    ]:
+        rxbin = assemble_witness(rxas, sources / f"{name}.rxas", work, env)
+        for mode, run_env in [("--no-jit", env), ("--jit", jit_env)]:
+            command = [vm, mode, "--no-autoload", rxbin]
+            ref = run_cmd(command, run_env, cwd=iso)
+            require(ref.returncode == 0 and ref.stdout.splitlines() == expected,
+                    f"{name} {mode}: expected {expected}, got {ref.stdout!r}\n{ref.stderr}")
+            if mode == "--jit" and name != "forge_helper_stem":
+                stats = parse_stats(ref.stderr)
+                require(int(stats.get("root_calls", 0)) > 0 and stats.get("deopts") == "0",
+                        f"{name} did not stay in JIT code:\n{ref.stderr}")
+            if name == "forge_helper_values":
+                fault = run_cmd([*command, "-a", "bad"], run_env, cwd=iso)
+                require(fault.returncode == 0 and fault.stdout.splitlines() == ["caught conversion"],
+                        f"{mode} conversion error: {fault.stdout!r}\n{fault.stderr}")
+
+        words = []
+        for flags in ([], ["-s"]):
+            exe, build, run = run_forged_witness(rxforge, rxbin, flags, expected, iso, env)
+            code_words = parse_forge_stats(build.stderr).get("snap_code_words")
+            require(code_words is not None and int(code_words) > 0, build.stderr)
+            words.append(int(code_words))
+            stats = parse_stats(run.stderr)
+            require(stats.get("aot_procs") == str(procs) and int(stats.get("root_calls", 0)) > 0,
+                    f"{name} {flags} native entries:\n{run.stderr}")
+            if name == "forge_helper_stem":
+                require(int(stats.get("deopts", 0)) > 0,
+                        f"STEMINIT did not replay its valid reference destination:\n{run.stderr}")
+            else:
+                require(stats.get("deopts") == "0" and stats.get("sync_cold") == "0",
+                        f"{name} {flags} left native execution:\n{run.stderr}")
+            if name == "forge_helper_values":
+                fault = run_cmd([exe, "--", "bad"], env, cwd=iso)
+                require(fault.returncode == 0 and fault.stdout.splitlines() == ["caught conversion"]
+                        and int(parse_stats(fault.stderr).get("deopts", 0)) > 0,
+                        f"bad STOI did not reach its outer handler: {fault.stdout!r}\n{fault.stderr}")
+
+        if name == "forge_helper_replay":
+            # bridge has 9 words, typed has 37. Keep one anchor per body,
+            # SETATTRS (3), OBJTYPE (3) and both ISTYPE instructions (4 each).
+            require(words[0] - words[1] == 9 + 37 - 2 - 14,
+                    f"populated ISTYPE leaf and bridge did not compact: {words}")
+        elif name == "forge_helper_stem":
+            require(words[0] == words[1], f"stem replay lost its continuation: {words}")
+        elif name == "forge_helper_tables":
+            # Only the leaf following JUMPBS can replace two IADDs and RET by an anchor.
+            require(words[0] - words[1] == 4 + 4 + 2 - 1,
+                    f"absolute table prefix or independent suffix changed: {words}")
+        else:
+            # The leaf has over sixteen four-word integer branches,
+            # all of which can execute without their bytecode.
+            require(words[0] - words[1] >= 64, f"value helper leaf did not compact: {words}")
+
+
 def check_reachable_forged_calls(rxas, vm, rxlink, rxforge, work, iso, env):
     sources = Path(__file__).with_name("rxas")
-    # The real ISTYPE succeeds after a fast-path refusal. Its successor,
-    # the bridge and the loop must finish in the reconstructed call chain.
-    replay = assemble_witness(rxas, sources / "forge_helper_replay.rxas", work, env)
-    ref = run_cmd([vm, "--no-jit", "--no-autoload", replay], env)
-    require(ref.returncode == 0 and ref.stdout.splitlines() == ["42"], ref.stderr)
-    _, _, run = run_forged_witness(rxforge, replay, ["-s"], ["42"], iso, env)
-    stats = parse_stats(run.stderr)
-    require(stats.get("aot_procs") == "3" and stats.get("deopts") == "2", run.stderr)
-
     dispatch = assemble_witness(rxas, sources / "forge_dispatch_reach.rxas", work, env)
     main = assemble_witness(rxas, sources / "forge_fault_signals.rxas", work, env)
     chain = assemble_witness(rxas, sources / "forge_fault_chain.rxas", work, env)
@@ -777,6 +829,8 @@ def main() -> None:
                     v8_chk.returncode == 0,
                     f"Node.js V8 WebAssembly.validate/compile failed:\n{v8_chk.stdout}\n{v8_chk.stderr}",
                 )
+
+        check_vm_helpers(rxas, vm, rxforge, work, iso, jit_env, aot_env)
 
         # 7. Multi-module rxlink shared constant-pool startup & AOT memoization check
         rxlink = (vm.parent / f"rxlink{exe_suf}").resolve()

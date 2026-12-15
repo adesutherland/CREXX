@@ -241,7 +241,7 @@ static std::string compute_proc_cache_file(const AutoJitSession &session,
                                            bool use_fast_cg) {
     if (!batch.cache_dir || !*batch.cache_dir) return {};
     AutoHash128 h;
-    const uint32_t schema_ver = 15u;
+    const uint32_t schema_ver = 16u;
     h.pod(schema_ver);
     h.str(LLVM_VERSION_STRING);
     h.str(session.tm->getTargetTriple().str());
@@ -905,6 +905,20 @@ struct AutoProcLower {
             return;
         }
         ir.CreateStore(val, byte_gep(cell, lay.int_offset));
+    }
+
+    // REFVALID and REFSAME first read their inputs (possibly the result
+    // register itself), then replace the whole value with a boolean.
+    void write_reference_test(uint32_t r, llvm::Value *result, uint32_t pc) {
+        if (is_unboxed(r)) {
+            write_int_raw(r, result, pc, false);
+            return;
+        }
+        emit_slot_write_epoch(r);
+        auto *cell = read_ptr(r, pc);
+        auto *nr_ty = llvm::FunctionType::get(ir.getVoidTy(), {ptr, ptr}, false);
+        ir.CreateCall(ext_cb("rxvm_auto_cb_null_reg", nr_ty), {rt_arg, cell});
+        ir.CreateStore(result, byte_gep(cell, lay.int_offset));
     }
 
     llvm::Value *read_float(uint32_t r, uint32_t pc) {
@@ -2626,7 +2640,7 @@ struct AutoProcLower {
                     auto *res = ir.CreatePHI(i64, 2);
                     res->addIncoming(ir.getInt64(0), cur_bb);
                     res->addIncoming(v_ok, has_c);
-                    write_int_raw(ins.r0, res, ins.pc, true);
+                    write_reference_test(ins.r0, res, ins.pc);
                     break;
                 }
                 case AUTO_OP_REFSAME: {
@@ -2635,7 +2649,7 @@ struct AutoProcLower {
                     auto *c1 = ir.CreateLoad(ptr, byte_gep(lhs, lay.ref_payload_offset));
                     auto *c2 = ir.CreateLoad(ptr, byte_gep(rhs, lay.ref_payload_offset));
                     auto *same = ir.CreateAnd(ir.CreateIsNotNull(c1), ir.CreateICmpEQ(c1, c2));
-                    write_int_raw(ins.r0, ir.CreateZExt(same, i64), ins.pc, true);
+                    write_reference_test(ins.r0, ir.CreateZExt(same, i64), ins.pc);
                     break;
                 }
                 case AUTO_OP_UNLINK:
@@ -2985,15 +2999,15 @@ struct AutoProcLower {
                              src, nullp, nullp, nullp, ir.getInt64(0)});
                         guard_true(ir.CreateICmpSGE(rc, ir.getInt32(0)), ins.pc);
                         auto *slow_end = ir.GetInsertBlock();
-                        auto *chars_s = ir.CreateZExt(rc, i64);
+                        auto *chars_s = ir.CreateZExt(ir.CreateLoad(i32, byte_gep(src, lay.string_chars_offset)), i64);
                         ir.CreateBr(done_bb);
                         ir.SetInsertPoint(done_bb);
                         auto *phi = ir.CreatePHI(i64, 2);
                         phi->addIncoming(chars, fast_bb);
                         phi->addIncoming(chars_s, slow_end);
-                        write_int_raw(ins.r0, phi, ins.pc, true);
+                        write_int_raw(ins.r0, phi, ins.pc, false);
                     } else {
-                        write_int_raw(ins.r0, ir.CreateZExt(bytes, i64), ins.pc, true);
+                        write_int_raw(ins.r0, ir.CreateZExt(bytes, i64), ins.pc, false);
                     }
                     break;
                 }

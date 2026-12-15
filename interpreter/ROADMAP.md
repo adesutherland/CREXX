@@ -77,6 +77,24 @@ failure and arithmetic overflow remain catchable. Do not tag ordinary JIT PCs.
    counts and release the checkout after one local commit. Source outlining,
    publication and additional platforms remain separate.
 
+### RXFORGE synchronous VM helpers
+
+1. **RF-AC8 (done locally)**. Match the interpreter's component writes,
+   replacement and alias order on populated destinations. Use the VM's
+   existing value and instruction owners. Compare handwritten string,
+   binary, decimal, reference and type operations with both interpreters,
+   including real faults. Check native finalization and allocation failure.
+2. **RF-AC9 (done locally)**. After RF-AC8, keep the replay instruction for a
+   synchronous helper. Its successful execution needs no interpreter
+   continuation. Prove compaction and zero exits for populated ISTYPE and
+   preserve a successful STEM fallback. Keep counted calls, absolute table
+   dispatch, unknown helpers and resuming handlers conservative.
+3. **RF-AC10 (done locally)**. In private macOS ARM64 Release, check warnings,
+   both AOT suites, shared pools, assembler and linker parity, fixture
+   integrity and hygiene. Smoke the four forged Level L tools and report
+   stripped counts, code, pool and file sizes. Clean scratch before local
+   integration. Other platforms, publication and release QA remain separate.
+
 ## Pre-Release-1 Clean-Slate Mandate
 
 Until Release 1.0 is tagged, cREXX carries **no external bytecode (`RXBIN`) or

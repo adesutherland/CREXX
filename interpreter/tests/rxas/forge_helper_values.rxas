@@ -1,0 +1,198 @@
+/* Exercise component writes in one native loop. A bad argument reaches the
+ * same STOI site under an outer signal handler. Distinct failure codes
+ * identify which value component or reference identity was lost. */
+.globals=0
+main() .locals=5
+    getattrs r1,a1
+    load r2,"37"
+    beq run,r1,0
+    attrgets r2,1,a1
+run:
+    sigbr caught,"CONVERSION_ERROR"
+    call1 r0,driver(),r2
+    itos r0
+    say r0
+    ret 0
+caught:
+    say "caught conversion"
+    ret 0
+
+driver() .locals=3
+    load r0,0
+    load r1,2
+again:
+    call1 r2,values(),a1
+    iadd r0,r0,r2
+    dec r1
+    bgt again,r1,0
+    ret r0
+
+values() .locals=15
+    /* REFMAKE replaces its destination. SUBSTRING writes its string
+     * component and preserves a live reference and existing attributes. */
+    load r1,"owner"
+    refmake r2,r3
+    setattrs r2,1
+    refmake r2,r1
+    getattrs r9,r2
+    bne failed_make,r9,0
+    refmake r6,r1
+    refsame r9,r2,r6
+    bne failed_make,r9,1
+    setattrs r2,1
+    load r3,"A🔥éZ"
+    load r4,1
+    load r5,2
+    substring r2,r3,r4,r5
+    seq r9,r2,"🔥é"
+    brf failed_slice,r9
+    getattrs r9,r2
+    bne failed_slice,r9,1
+    refvalid r9,r2
+    bne failed_slice,r9,1
+    substring r3,r3,r4,r5
+    seq r9,r3,"🔥é"
+    brf failed_alias,r9
+
+    /* These integer writes preserve the substring, reference and array. */
+    stoi r2,a1
+    bne failed_int,r2,37
+    strlen r2,r3
+    bne failed_int,r2,2
+    seq r9,r2,"🔥é"
+    brf failed_int,r9
+    getattrs r9,r2
+    bne failed_int,r9,1
+    refvalid r9,r2
+    bne failed_int,r9,1
+
+    load r10,"19"
+    setattrs r10,1
+    stoi r10
+    bne failed_int,r10,19
+    seq r9,r10,"19"
+    brf failed_int,r9
+    getattrs r9,r10
+    bne failed_int,r9,1
+
+    /* Binary LOAD clears cached string facts. Counting characters must
+     * refresh them without changing the source integer. The blank search
+     * reads and writes the same scalar index across the handler boundary. */
+    load r10,"A🔥 é"
+    load r10,0x01
+    strlen r9,r10
+    bne failed_int,r9,4
+    bne failed_int,r10,19
+    load r14,0
+    fndblnk r14,r10,r14
+    bne failed_search,r14,2
+    fndnblnk r14,r10,r14
+    bne failed_search,r14,3
+
+    /* Boolean reference queries replace their destination, after reading
+     * their source descriptors, including a source which aliases it. */
+    setattrs r6,1
+    refvalid r6,r2
+    bne failed_valid,r6,1
+    getattrs r9,r6
+    bne failed_valid,r9,0
+    copy r6,r2
+    refsame r6,r6,r2
+    bne failed_same,r6,1
+    getattrs r9,r6
+    bne failed_same,r9,0
+    refvalid r9,r6
+    bne failed_same,r9,0
+
+    /* Binary LOAD releases the reference, preserving other components.
+     * Move overlapping bytes in the copy without changing the original. */
+    load r2,0x0102030405
+    refvalid r9,r2
+    bne failed_binary,r9,0
+    getattrs r9,r2
+    bne failed_binary,r9,1
+    seq r9,r2,"🔥é"
+    brf failed_binary,r9
+    bne failed_binary,r2,2
+    copy r7,r2
+    load r7,0
+    load r8,3
+    bmemmove r7,r5,r8
+    bgetu8 r9,r7,r5
+    bne failed_move,r9,1
+    load r10,4
+    bgetu8 r9,r7,r10
+    bne failed_move,r9,3
+    bgetu8 r9,r2,r10
+    bne failed_move,r9,5
+    bmove r7,r2,r8
+    bgetu8 r9,r7,r4
+    bne failed_move,r9,4
+
+    /* The decimal callbacks also share this compact frame. Comparison
+     * replaces a reference, but formatting and extraction preserve it. */
+    load r7,21d
+    refmake r8,r1
+    deq r8,r7,r7
+    bne failed_decimal,r8,1
+    refvalid r9,r8
+    bne failed_decimal,r9,0
+    refmake r8,r1
+    deq r8,r7,22d
+    bne failed_decimal,r8,0
+    refvalid r9,r8
+    bne failed_decimal,r9,0
+    refmake r8,r1
+    dcopy r8,r7
+    dtos r8
+    seq r9,r8,"21"
+    brf failed_decimal,r9
+    refvalid r9,r8
+    bne failed_decimal,r9,1
+    refmake r6,r1
+    dextr r8,r6,r7
+    refsame r9,r8,r6
+    bne failed_decimal,r9,1
+
+    /* The adjacent pair records attribute ownership. Unlinking the view
+     * leaves the descriptor valid until its owner removes the slot. */
+    setattrs r11,1
+    attrlink r12,r11,1
+    refmake r13,r12
+    unlink r12
+    refvalid r9,r13
+    bne failed_owner,r9,1
+    setattrs r11,0
+    refvalid r9,r13
+    bne failed_owner,r9,0
+
+    /* Replacing the parent during REFMAKE destroys the target slot. */
+    setattrs r11,1
+    attrlink r12,r11,1
+    refmake r11,r12
+    unlink r12
+    refvalid r9,r11
+    bne failed_owner,r9,0
+    ret 42
+failed_decimal:
+    ret -11
+failed_search:
+    ret -10
+failed_owner:
+    ret -9
+failed_make:
+    ret -1
+failed_slice:
+    ret -2
+failed_alias:
+    ret -3
+failed_int:
+    ret -4
+failed_valid:
+    ret -5
+failed_same:
+    ret -6
+failed_binary:
+    ret -7
+failed_move:
+    ret -8

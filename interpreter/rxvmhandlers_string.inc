@@ -2421,18 +2421,12 @@ RXVM_HANDLER(BINTOS_REG, VM_ADVANCE(1);
         if (validate_utf8_bytes(op1R->binary_value, op1R->binary_length, &chars) != 0) {
             SET_SIGNAL_MSG(RXSIGNAL_UNICODE_ERROR, "Invalid UTF-8 in binary-to-string conversion");
         } else {
-            set_string(op1R,
-                       op1R->binary_value ? op1R->binary_value : "",
-                       op1R->binary_length);
-            rxvm_value_set_string_chars_known(op1R, chars);
-            mark_utf8_valid_count(op1R);
+            set_string_from_validated_binary(op1R, chars);
         }
     }
     )
     RXVM_BYTE_ONLY(
-    set_string(op1R,
-               op1R->binary_value ? op1R->binary_value : "",
-               op1R->binary_length);
+    set_string_from_validated_binary(op1R, op1R->binary_length);
     )
     }
     DISPATCH;

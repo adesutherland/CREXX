@@ -1174,8 +1174,7 @@ static void rxvm_release_frame_reference_lifetimes(stack_frame *frame) {
     } else {                                                                  \
         rxvm_mark_reference_lifetime_ancestors(frame_);                         \
     }                                                                         \
-    clear_value_contents(destination_);                                        \
-    rxvm_reference_value_set_payload(destination_, cell_);
+    rxvm_bind_reference(destination_, cell_);
 
 /* This defines the expected max number of args - if a call has more args than
  * this then an oversized block will be malloced
@@ -7023,36 +7022,18 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         : mod->segment.binary;
     if (!image) return -1;
     bin_code *inst = image + pc_idx;
-    /* OBJTYPE only changes the type tag. STOBIN delegates replacement
-     * (including release of the old payload) to the VM's set_binary.
-     * Neither needs to punt valid input to an interpreter continuation. */
-    if (opcode == OP_OBJTYPE_REG_STRING || opcode == OP_STOBIN_REG) {
-        if (!v0) return -1;
-    } else if (opcode != OP_BCHECKRANGE_REG_REG_REG && opcode != OP_STRLEN_REG_REG &&
-        opcode != OP_STEMSIZE_REG_REG &&
-        opcode != OP_CHECKTYPE_REG_STRING && opcode != OP_OBJUNINIT_REG_STRING &&
-        opcode != OP_ATTRINS_REG_REG_REG && opcode != OP_ATTRINS_REG_REG_INT &&
-        opcode != OP_ATTRDEL_REG_REG_REG && opcode != OP_ATTRDEL_REG_REG_INT &&
-        !(opcode >= OP_ATTRGETF_REG_INT_REG && opcode <= OP_ATTRGETS_REG_REG_REG) &&
-        !(opcode >= OP_ATTRSETF_REG_INT_REG && opcode <= OP_ATTRSETS_REG_REG_STRING)) {
-        if (!v0 || !rxvm_auto_can_replace(v0)) return -1;
-    }
-    if (opcode == OP_ISTYPE_REG_REG_STRING) {
-        if (!v0 || !v1 || v0 == v1 || v0->num_attributes) return -1;
-    } else if (opcode == OP_CHECKTYPE_REG_STRING ||
-               opcode == OP_OBJUNINIT_REG_STRING || opcode == OP_ATTRINS_REG_REG_REG ||
-               opcode == OP_ATTRINS_REG_REG_INT || opcode == OP_ATTRDEL_REG_REG_REG ||
-               opcode == OP_ATTRDEL_REG_REG_INT) {
-        if (!v0 || v0->reference_payload || rxvm_value_native_ops(v0)) return -1;
-    } else if (opcode == OP_STEMINIT_REG || opcode == OP_STEMRESET_REG_REG) {
-        if (!v0 || !rxvm_auto_can_recycle(v0)) return -1;
+    /* The handler owns replacement and alias order, including ISTYPE's
+     * reset before reading the receiver. Only stems may still decline a
+     * valid representation and resume in the interpreter. */
+    if (!v0 || opcode >= OP_MAX_INSTRUCTIONS) return -1;
+    if (opcode == OP_STEMINIT_REG || opcode == OP_STEMRESET_REG_REG) {
+        if (!rxvm_auto_can_recycle(v0)) return -1;
     } else if (opcode == OP_STEMSET_REG_REG_REG) {
         if (!v1 || !v2 || !rxvm_auto_can_set_stem(v0, v1)) return -1;
     } else if (opcode == OP_STEMGET_REG_REG_REG || opcode == OP_STEMSIZE_REG_REG) {
-        if (!v1 || !v1->binary_length || (opcode == OP_STEMGET_REG_REG_REG && (!v2 || !rxvm_auto_can_replace(v1))))
+        if (!v1 || !v1->binary_length || (opcode == OP_STEMGET_REG_REG_REG &&
+            (!v2 || !rxvm_auto_can_replace(v0) || !rxvm_auto_can_replace(v1))))
             return -1;
-    } else if (opcode == OP_PADSTR_REG_REG_REG) {
-        if (!v1 || !v2 || v1->int_value < 0 || v1->int_value > 0x10ffff) return -1;
     }
 
     value *tmp_locals[1024];
@@ -7183,6 +7164,8 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         case OP_BCOPY_REG_REG_REG: rxvm_handler_BCOPY_REG_REG_REG(&hs); break;
         case OP_BSLICE_REG_REG_REG_REG: rxvm_handler_BSLICE_REG_REG_REG_REG(&hs); break;
         case OP_BUPDATE_REG_REG_REG: rxvm_handler_BUPDATE_REG_REG_REG(&hs); break;
+        case OP_BMOVE_REG_REG_REG: rxvm_handler_BMOVE_REG_REG_REG(&hs); break;
+        case OP_BMEMMOVE_REG_REG_REG: rxvm_handler_BMEMMOVE_REG_REG_REG(&hs); break;
         case OP_BINTOS_REG: rxvm_handler_BINTOS_REG(&hs); break;
         case OP_STOBIN_REG: rxvm_handler_STOBIN_REG(&hs); break;
         case OP_BCHECKRANGE_REG_REG_REG: rxvm_handler_BCHECKRANGE_REG_REG_REG(&hs); break;

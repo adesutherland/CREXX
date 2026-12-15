@@ -1785,10 +1785,13 @@ public/compiler/library status flags. `GETBYTE` reads zero-based binary
 offsets and returns `-1` for out-of-range reads. `SETBYTE` and `BUPDATE` are
 strict and raise `OUT_OF_RANGE` for invalid byte indexes or fixed-size overlay
 writes past the destination length. `BCONCAT` and `BAPPEND` build ordinary byte
-buffers. `BSLICE_REG_REG_REG_REG` takes explicit destination, source, start,
+buffers. When `BAPPEND` replaces a native payload, it reads the prefix and
+suffix before finalizing the old payload, including for self-append.
+`BSLICE_REG_REG_REG_REG` takes explicit destination, source, start,
 and length registers and clips the requested byte range to the source length.
-These operations do not perform UTF-8 validation and clear VM-private UTF
-cache flags on the destination. `BCHECKRANGE` validates a zero-based byte offset and
+These byte operations clear VM-private UTF cache flags on the destination.
+In a UTF-8 VM, `BINTOS` validates the bytes before conversion and preserves
+them across native finalization. `BCHECKRANGE` validates a zero-based byte offset and
 length without mutating either register; negative values and ranges that do not
 fit inside the current logical binary length raise `OUT_OF_RANGE`.
 
@@ -3302,8 +3305,19 @@ static forged-package binder under `interpreter/jit/`:
     targets across receiver types. A graph's callable table alone does not
     establish reachability. Procedure enumeration and checked invocation by
     name keep all interpreter continuations.
-  - Counted calls and VM helpers that can return to the interpreter on valid
-    input keep their complete continuations. Reachable resuming handlers
+  - The decoder marks VM helpers that finish all valid inputs synchronously.
+    A stripped body retains the instruction and operands for fault replay.
+    A populated destination or a repeated register uses the interpreter's
+    write order. For example, `STOI` and `STRLEN` update the integer component,
+    `ISTYPE` resets its destination before testing the receiver, and
+    `REFVALID` and `REFSAME` read the references before resetting the result.
+    Decimal comparisons replace reference and native payloads through
+    `set_int`. Formatting and extraction write only their result components.
+    A paired `ATTRLINK` stays next to `REFMAKE` for the owner check.
+  - Counted calls, stem helpers and unclassified helpers keep their complete
+    continuations. Table dispatch through absolute bytecode addresses pins
+    the original prefix through the table's procedure. A native integer
+    switch can use relocated targets. Reachable resuming handlers
     preserve the interpreter call chain. Ancestor `SIGCATCH` and `SIGBR`
     unwind to the handler, so native descendants can compact. The VM replays
     retained checks such as `ICHKRNG`. For removed instructions, compact

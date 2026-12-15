@@ -1,5 +1,4 @@
-/* A helper can decline a valid destination with existing attributes.
- * Replay finishes ISTYPE and must continue through both caller returns. */
+/* ISTYPE replaces populated destinations, even when the source aliases it. */
 .meta "witness.box"="b" ".unknown" .class
 .globals=0
 main() .locals=2
@@ -23,9 +22,16 @@ bridge() .locals=2
     iadd r0,r1,10
     ret r0
 
-typed() .locals=3
+typed() .locals=4
     setattrs r1,1
     objtype r2,"witness.box"
     istype r1,r2,"witness.box"
+    istype r2,r2,"witness.box"
+    getattrs r3,r1
+    bne wrong,r1,1
+    bne wrong,r2,0
+    bne wrong,r3,0
     iadd r0,r1,10
     ret r0
+wrong:
+    ret -1
