@@ -665,6 +665,10 @@ rxvm_jit_auto_state *rxvm_jit_auto_create(struct rxvm_context *ctx,
 void rxvm_jit_auto_set_host_env(rxvm_jit_auto_state *st, void *host_env,
                                 volatile sig_atomic_t *pending);
 void rxvm_jit_auto_set_aot_only(rxvm_jit_auto_state *st, int aot_only);
+void rxvm_jit_auto_get_bind_stats(const rxvm_jit_auto_state *st,
+                                  uint64_t *out_aot_procs,
+                                  uint64_t *out_cpool_scans,
+                                  uint64_t *out_modules_digested);
 void rxvm_jit_auto_destroy(rxvm_jit_auto_state *st);
 uint32_t rxvm_forge_canonical_stdlib_base(const char *pkg_stem);
 const char *rxvm_forge_canonical_stdlib_symbol(const char *pkg_stem);

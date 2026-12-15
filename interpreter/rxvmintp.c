@@ -8744,18 +8744,39 @@ int run(rxvm_context *context, int argc, char *argv[]) {
     return run_with_signal(context, argc, argv, NULL, NULL, NULL);
 }
 
-int rxvm_register_forge_package(rxvm_context *context, const void *forge_pkg) {
+int rxvm_register_forge_package_range(rxvm_context *context,
+                                      const void *forge_pkg,
+                                      size_t mod_begin,
+                                      size_t mod_end) {
     unsigned char idx;
     if (!context || !forge_pkg) return -1;
     for (idx = 0u; idx < context->forge_package_count; ++idx) {
-        if (context->forge_packages[idx] == forge_pkg) return 0;
+        if (context->forge_packages[idx] == forge_pkg) {
+            if (mod_end > mod_begin) {
+                context->forge_package_mod_begin[idx] = mod_begin;
+                context->forge_package_mod_end[idx] = mod_end;
+            }
+            return 0;
+        }
     }
     if (context->forge_package_count >=
         (unsigned char)(sizeof(context->forge_packages) / sizeof(context->forge_packages[0]))) {
         return -1;
     }
-    context->forge_packages[context->forge_package_count++] = forge_pkg;
+    idx = context->forge_package_count++;
+    context->forge_packages[idx] = forge_pkg;
+    if (mod_end > mod_begin) {
+        context->forge_package_mod_begin[idx] = mod_begin;
+        context->forge_package_mod_end[idx] = mod_end;
+    } else {
+        context->forge_package_mod_begin[idx] = 0u;
+        context->forge_package_mod_end[idx] = 0u;
+    }
     return 0;
+}
+
+int rxvm_register_forge_package(rxvm_context *context, const void *forge_pkg) {
+    return rxvm_register_forge_package_range(context, forge_pkg, 0u, 0u);
 }
 
 int rxvm_forge_compile_context_unit(rxvm_context *context,

@@ -192,6 +192,9 @@ struct rxvm_jit_auto_state {
 
     /* Diagnostics */
     uint64_t aot_procs_loaded;
+    uint64_t aot_packages_bound;
+    uint64_t cpool_scans;
+    uint64_t modules_digested;
     uint64_t batches_compiled;
     uint64_t batches_failed;
     uint64_t cache_hits_total;
@@ -6310,25 +6313,137 @@ static void aot_hash_const_pool(uint64_t *lo, uint64_t *hi,
     }
 }
 
-static void compute_module_digest(const module *m,
-                                  uint64_t *out_lo,
-                                  uint64_t *out_hi,
-                                  uint32_t *out_owned_procs) {
+static uint32_t count_module_owned_procs(const module *m) {
+    uint32_t owned = 0u;
+    if (!m || m->native || !m->procedures) return 0u;
+    for (size_t pi = 0u; pi < m->procedure_count; ++pi) {
+        const proc_runtime *pe = &m->procedures[pi];
+        if (pe->frame_free_list == &pe->frame_free_list_head &&
+            pe->binarySpace == &m->segment && pe->start != SIZE_MAX) {
+            owned++;
+        }
+    }
+    return owned;
+}
+
+static void bind_module_owned_procs(rxvm_jit_auto_state *st,
+                                    module *m,
+                                    uint32_t base_proc_id) {
+    uint32_t ord = 0u;
+    if (!st || !m || m->native || !m->procedures) return;
+    for (size_t pi = 0u; pi < m->procedure_count; ++pi) {
+        proc_runtime *pe = &m->procedures[pi];
+        if (pe->frame_free_list == &pe->frame_free_list_head &&
+            pe->binarySpace == &m->segment && pe->start != SIZE_MAX) {
+            (void)ensure_proc_id_at(st, pe, base_proc_id + ord);
+            ord++;
+        }
+    }
+}
+
+typedef struct aot_cpool_memo_entry {
+    const void *pool_identity;
+    const unsigned char *pool;
+    size_t pool_size;
+    unsigned char is_native;
+    uint32_t entry_count;
+    size_t *entry_offs;
+    uint64_t pool_hash_lo;
+    uint64_t pool_hash_hi;
+} aot_cpool_memo_entry;
+
+typedef struct aot_cpool_memo_table {
+    aot_cpool_memo_entry *entries;
+    size_t count;
+    size_t capacity;
+    uint64_t cpool_scans;
+    uint64_t modules_digested;
+} aot_cpool_memo_table;
+
+static void aot_cpool_memo_clear(aot_cpool_memo_table *memo) {
+    if (!memo) return;
+    for (size_t i = 0u; i < memo->count; ++i) {
+        free(memo->entries[i].entry_offs);
+    }
+    free(memo->entries);
+    memo->entries = NULL;
+    memo->count = 0u;
+    memo->capacity = 0u;
+}
+
+static const aot_cpool_memo_entry *aot_cpool_memo_get(aot_cpool_memo_table *memo,
+                                                      const module *m) {
+    if (!memo || !m || !m->segment.const_pool || m->segment.const_size == 0u) {
+        return NULL;
+    }
+    const void *pool_identity = (m->file && m->file->shared_constant_pool)
+        ? (const void *)m->file->shared_constant_pool
+        : (const void *)m->segment.const_pool;
+    const unsigned char *pool = m->segment.const_pool;
+    size_t pool_size = m->segment.const_size;
+    unsigned char is_native = m->native ? 1u : 0u;
+
+    for (size_t i = 0u; i < memo->count; ++i) {
+        const aot_cpool_memo_entry *e = &memo->entries[i];
+        if (e->pool_identity == pool_identity &&
+            e->pool == pool &&
+            e->pool_size == pool_size &&
+            e->is_native == is_native) {
+            return e;
+        }
+    }
+
+    if (memo->count == memo->capacity) {
+        size_t ncap = memo->capacity ? (memo->capacity * 2u) : 8u;
+        aot_cpool_memo_entry *nent = (aot_cpool_memo_entry *)realloc(
+            memo->entries, ncap * sizeof(*nent));
+        if (!nent) return NULL;
+        memo->entries = nent;
+        memo->capacity = ncap;
+    }
+
+    uint32_t entry_count = 0u;
+    size_t *entry_offs = collect_cpool_entry_offsets(pool, pool_size, &entry_count);
+    uint64_t plo = UINT64_C(0x9e3779b97f4a7c15);
+    uint64_t phi = UINT64_C(0xbf58476d1ce4e5b9);
+    if (entry_count > 0u && entry_offs) {
+        aot_hash_const_pool(&plo, &phi, pool, pool_size, m->native, entry_offs, entry_count);
+    }
+    memo->cpool_scans++;
+
+    aot_cpool_memo_entry *slot = &memo->entries[memo->count++];
+    slot->pool_identity = pool_identity;
+    slot->pool = pool;
+    slot->pool_size = pool_size;
+    slot->is_native = is_native;
+    slot->entry_count = entry_count;
+    slot->entry_offs = entry_offs;
+    slot->pool_hash_lo = plo;
+    slot->pool_hash_hi = phi;
+    return slot;
+}
+
+static void compute_module_digest_memo(const module *m,
+                                       aot_cpool_memo_table *memo,
+                                       uint64_t *out_lo,
+                                       uint64_t *out_hi,
+                                       uint32_t *out_owned_procs) {
     uint64_t lo = UINT64_C(0xcbf29ce484222325);
     uint64_t hi = UINT64_C(0x84222325cbf29ce4);
     uint32_t owned = 0u;
-    uint32_t entry_count = 0u;
-    size_t *entry_offs = NULL;
+    aot_cpool_memo_table local_memo = {0};
+    aot_cpool_memo_table *active_memo = memo ? memo : &local_memo;
     if (!m) {
         *out_lo = 0u;
         *out_hi = 0u;
         if (out_owned_procs) *out_owned_procs = 0u;
         return;
     }
-    if (m->segment.const_pool && m->segment.const_size > 0u) {
-        entry_offs = collect_cpool_entry_offsets(
-            m->segment.const_pool, m->segment.const_size, &entry_count);
-    }
+    active_memo->modules_digested++;
+    const aot_cpool_memo_entry *ce = aot_cpool_memo_get(active_memo, m);
+    const size_t *entry_offs = ce ? ce->entry_offs : NULL;
+    uint32_t entry_count = ce ? ce->entry_count : 0u;
+
     aot_hash_u64(&lo, &hi, (uint64_t)m->native);
     aot_hash_u64(&lo, &hi, (uint64_t)m->segment.globals);
     aot_hash_u64(&lo, &hi, (uint64_t)m->segment.inst_size);
@@ -6369,11 +6484,10 @@ static void compute_module_digest(const module *m,
             pc += nops + 1u;
         }
     }
-    if (m->segment.const_pool && entry_count > 0u && entry_offs) {
-        aot_hash_const_pool(&lo, &hi, m->segment.const_pool, m->segment.const_size,
-                            m->native, entry_offs, entry_count);
+    if (ce && entry_count > 0u && entry_offs) {
+        aot_hash_u64(&lo, &hi, ce->pool_hash_lo);
+        aot_hash_u64(&lo, &hi, ce->pool_hash_hi);
     }
-    free(entry_offs);
     if (!m->native && m->procedures) {
         for (size_t pi = 0; pi < m->procedure_count; ++pi) {
             const proc_runtime *pe = &m->procedures[pi];
@@ -6388,9 +6502,19 @@ static void compute_module_digest(const module *m,
         }
     }
     aot_hash_u64(&lo, &hi, (uint64_t)owned);
+    if (!memo) {
+        aot_cpool_memo_clear(&local_memo);
+    }
     *out_lo = lo;
     *out_hi = hi;
     if (out_owned_procs) *out_owned_procs = owned;
+}
+
+static void compute_module_digest(const module *m,
+                                  uint64_t *out_lo,
+                                  uint64_t *out_hi,
+                                  uint32_t *out_owned_procs) {
+    compute_module_digest_memo(m, NULL, out_lo, out_hi, out_owned_procs);
 }
 
 static void bind_registered_forge_packages(rxvm_jit_auto_state *st, rxvm_context *ctx);
@@ -6750,6 +6874,15 @@ void rxvm_jit_auto_set_aot_only(rxvm_jit_auto_state *st, int aot_only) {
     st->session_failed = aot_only ? 1 : 0;
 }
 
+void rxvm_jit_auto_get_bind_stats(const rxvm_jit_auto_state *st,
+                                  uint64_t *out_aot_procs,
+                                  uint64_t *out_cpool_scans,
+                                  uint64_t *out_modules_digested) {
+    if (out_aot_procs) *out_aot_procs = st ? st->aot_procs_loaded : 0u;
+    if (out_cpool_scans) *out_cpool_scans = st ? st->cpool_scans : 0u;
+    if (out_modules_digested) *out_modules_digested = st ? st->modules_digested : 0u;
+}
+
 static const char *auto_proc_name_str(const auto_proc_slot *s) {
     if (!s || !s->proc || !s->proc->name) return "<unknown>";
     return s->proc->name;
@@ -6792,20 +6925,23 @@ void rxvm_jit_auto_destroy(rxvm_jit_auto_state *st) {
     }
 
     if (st->stats_enabled >= 1 &&
-        (!st->session_failed || st->aot_procs_loaded || st->batches_compiled || st->root_calls_entered)) {
+        (!st->session_failed || st->aot_procs_loaded || st->aot_packages_bound ||
+         st->batches_compiled || st->root_calls_entered)) {
         fprintf(stderr,
                 "[rxvm_jit_auto] aot_procs=%" PRIu64 " batches=%" PRIu64 " cache_hits=%" PRIu64
                 " failed_batches=%" PRIu64
                 " procs=%" PRIu64 " stall_ms=%.2f bg_compile_ms=%.2f root_calls=%" PRIu64
                 " deopts=%" PRIu64 " cold_calls=%" PRIu64 " sync_cold=%" PRIu64
                 " helpers=%" PRIu64 " memo_procs=%" PRIu64 " memo_hits=%" PRIu64
-                " memo_probes=%" PRIu64 " memo_dis=%" PRIu64 " memo_kb=%.1f\n",
+                " memo_probes=%" PRIu64 " memo_dis=%" PRIu64 " memo_kb=%.1f"
+                " cpool_scans=%" PRIu64 " modules_digested=%" PRIu64 "\n",
                 st->aot_procs_loaded, st->batches_compiled, st->cache_hits_total, st->batches_failed,
                 st->procs_compiled, (double)st->compile_ns / 1e6, (double)st->bg_compile_ns / 1e6,
                 st->root_calls_entered, st->deopts_total, st->cold_calls_total,
                 st->sync_cold_calls_total, st->helper_calls_total,
                 st->memo_procs_compiled, total_memo_hits, total_memo_probes,
-                total_memo_disabled, (double)total_memo_bytes / 1024.0);
+                total_memo_disabled, (double)total_memo_bytes / 1024.0,
+                st->cpool_scans, st->modules_digested);
     }
     if (st->stats_enabled >= 2) {
         static const char *const op_names[OP_MAX_INSTRUCTIONS] = {
@@ -6938,53 +7074,104 @@ static void bind_registered_forge_packages(rxvm_jit_auto_state *st, rxvm_context
     rxvm_auto_layout host_layout;
     fill_auto_layout(&host_layout);
 
-    uint64_t *mod_lo = (uint64_t *)calloc(ctx->num_modules, sizeof(uint64_t));
-    uint64_t *mod_hi = (uint64_t *)calloc(ctx->num_modules, sizeof(uint64_t));
-    uint32_t *mod_owned = (uint32_t *)calloc(ctx->num_modules, sizeof(uint32_t));
+    uint8_t pkg_valid[16] = {0};
+    uint8_t pkg_direct_bound[16] = {0};
+    size_t unbound_pkg_modules = 0u;
     uint8_t *mod_bound = (uint8_t *)calloc(ctx->num_modules, sizeof(uint8_t));
-    if (!mod_lo || !mod_hi || !mod_owned || !mod_bound) {
-        free(mod_lo); free(mod_hi); free(mod_owned); free(mod_bound);
-        return;
-    }
-    for (size_t mj = 0; mj < ctx->num_modules; ++mj) {
-        compute_module_digest(ctx->modules[mj], &mod_lo[mj], &mod_hi[mj], &mod_owned[mj]);
-    }
+    if (!mod_bound) return;
 
-    /* Pass 1: assign fixed proc_ids to every loaded module matching a registered forge package. */
+    /* Pass 1a: direct [mod_begin, mod_end) provenance binding for embedded forged packages
+     * (standalone rxforge executables and rxvme pre-forged stdlib_pkgs). Binds fixed proc_ids
+     * in O(M) without scanning or hashing bytecode or shared constant pools. */
     for (unsigned char pk = 0u; pk < ctx->forge_package_count; ++pk) {
         const rxvm_forge_package_v1 *pkg = (const rxvm_forge_package_v1 *)ctx->forge_packages[pk];
         if (!validate_forge_package_for_host(pkg, &host_layout)) continue;
+        pkg_valid[pk] = 1u;
+        st->aot_packages_bound++;
         const rxvm_forge_package_header *hdr = pkg->header;
-        for (uint32_t mi = 0; mi < hdr->module_count; ++mi) {
-            const rxvm_forge_module_meta *mm = &pkg->modules[mi];
-            for (size_t mj = 0; mj < ctx->num_modules; ++mj) {
-                if (mod_bound[mj]) continue;
-                if (mod_lo[mj] == mm->module_hash_lo &&
-                    mod_hi[mj] == mm->module_hash_hi &&
-                    mod_owned[mj] == mm->owned_proc_count) {
-                    module *m = ctx->modules[mj];
-                    uint32_t ord = 0u;
-                    if (m && !m->native && m->procedures) {
-                        for (size_t pi = 0; pi < m->procedure_count; ++pi) {
-                            proc_runtime *pe = &m->procedures[pi];
-                            if (pe->frame_free_list == &pe->frame_free_list_head &&
-                                pe->binarySpace == &m->segment && pe->start != SIZE_MAX) {
-                                (void)ensure_proc_id_at(st, pe, mm->base_proc_id + ord);
-                                ord++;
-                            }
-                        }
-                    }
-                    mod_bound[mj] = 1u;
+        if (hdr->module_count == 0u) {
+            pkg_direct_bound[pk] = 1u;
+            continue;
+        }
+        size_t mb = ctx->forge_package_mod_begin[pk];
+        size_t me = ctx->forge_package_mod_end[pk];
+        if (me > mb && me <= ctx->num_modules &&
+            (me - mb) == (size_t)hdr->module_count) {
+            int range_ok = 1;
+            for (uint32_t mi = 0u; mi < hdr->module_count; ++mi) {
+                size_t mj = mb + (size_t)mi;
+                if (mod_bound[mj] ||
+                    count_module_owned_procs(ctx->modules[mj]) != pkg->modules[mi].owned_proc_count) {
+                    range_ok = 0;
                     break;
                 }
             }
+            if (range_ok) {
+                for (uint32_t mi = 0u; mi < hdr->module_count; ++mi) {
+                    size_t mj = mb + (size_t)mi;
+                    bind_module_owned_procs(st, ctx->modules[mj], pkg->modules[mi].base_proc_id);
+                    mod_bound[mj] = 1u;
+                }
+                pkg_direct_bound[pk] = 1u;
+                continue;
+            }
         }
+        unbound_pkg_modules += (size_t)hdr->module_count;
     }
+
+    /* Pass 1b: fallback matching for externally registered packages without load-range provenance.
+     * Pre-filters unbound modules by cheap owned_proc_count metadata before lazy digesting and
+     * memoizes shared constant-pool offsets/digests so each shared pool is scanned at most once. */
+    if (unbound_pkg_modules > 0u) {
+        uint64_t *mod_lo = (uint64_t *)calloc(ctx->num_modules, sizeof(uint64_t));
+        uint64_t *mod_hi = (uint64_t *)calloc(ctx->num_modules, sizeof(uint64_t));
+        uint32_t *mod_owned = (uint32_t *)calloc(ctx->num_modules, sizeof(uint32_t));
+        uint8_t *mod_digested = (uint8_t *)calloc(ctx->num_modules, sizeof(uint8_t));
+        if (mod_lo && mod_hi && mod_owned && mod_digested) {
+            aot_cpool_memo_table memo = {0};
+            for (size_t mj = 0u; mj < ctx->num_modules; ++mj) {
+                if (!mod_bound[mj]) {
+                    mod_owned[mj] = count_module_owned_procs(ctx->modules[mj]);
+                }
+            }
+            for (unsigned char pk = 0u; pk < ctx->forge_package_count; ++pk) {
+                if (!pkg_valid[pk] || pkg_direct_bound[pk]) continue;
+                const rxvm_forge_package_v1 *pkg =
+                    (const rxvm_forge_package_v1 *)ctx->forge_packages[pk];
+                const rxvm_forge_package_header *hdr = pkg->header;
+                for (uint32_t mi = 0u; mi < hdr->module_count; ++mi) {
+                    const rxvm_forge_module_meta *mm = &pkg->modules[mi];
+                    for (size_t mj = 0u; mj < ctx->num_modules; ++mj) {
+                        if (mod_bound[mj] || mod_owned[mj] != mm->owned_proc_count) continue;
+                        if (!mod_digested[mj]) {
+                            compute_module_digest_memo(ctx->modules[mj], &memo,
+                                                       &mod_lo[mj], &mod_hi[mj], NULL);
+                            mod_digested[mj] = 1u;
+                        }
+                        if (mod_lo[mj] == mm->module_hash_lo &&
+                            mod_hi[mj] == mm->module_hash_hi) {
+                            bind_module_owned_procs(st, ctx->modules[mj], mm->base_proc_id);
+                            mod_bound[mj] = 1u;
+                            break;
+                        }
+                    }
+                }
+            }
+            st->cpool_scans += memo.cpool_scans;
+            st->modules_digested += memo.modules_digested;
+            aot_cpool_memo_clear(&memo);
+        }
+        free(mod_lo);
+        free(mod_hi);
+        free(mod_owned);
+        free(mod_digested);
+    }
+    free(mod_bound);
 
     /* Pass 2: bind precompiled native procedure entrypoints whose module slots matched cleanly. */
     for (unsigned char pk = 0u; pk < ctx->forge_package_count; ++pk) {
+        if (!pkg_valid[pk]) continue;
         const rxvm_forge_package_v1 *pkg = (const rxvm_forge_package_v1 *)ctx->forge_packages[pk];
-        if (!validate_forge_package_for_host(pkg, &host_layout)) continue;
         const rxvm_forge_package_header *hdr = pkg->header;
         for (uint32_t i = 0; i < hdr->compiled_proc_count; ++i) {
             const rxvm_forge_proc_meta *pm = &pkg->procs[i];
@@ -7024,11 +7211,6 @@ static void bind_registered_forge_packages(rxvm_jit_auto_state *st, rxvm_context
             st->aot_procs_loaded++;
         }
     }
-
-    free(mod_lo);
-    free(mod_hi);
-    free(mod_owned);
-    free(mod_bound);
 }
 
 static int aot_proc_has_loop(const rxvm_auto_proc_desc *d) {
@@ -7354,13 +7536,15 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
         return 2;
     }
 
+    uint64_t t0 = auto_now_ns();
+    aot_cpool_memo_table cpool_memo = {0};
     uint32_t unit_mod_count = 0u;
     for (size_t mj = compile_mod_begin; mj < compile_mod_end; ++mj) {
         module *m = ctx->modules[mj];
         if (!m) continue;
         uint64_t m_lo = 0, m_hi = 0;
         uint32_t owned = 0u;
-        compute_module_digest(m, &m_lo, &m_hi, &owned);
+        compute_module_digest_memo(m, &cpool_memo, &m_lo, &m_hi, &owned);
         uint32_t m_base = (module_base_overrides && module_base_overrides[mj] != UINT32_MAX)
             ? module_base_overrides[mj] : unit_cursor;
         mod_metas[unit_mod_count].module_hash_lo = m_lo;
@@ -7385,6 +7569,9 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
             unit_cursor = m_base + owned;
         }
     }
+    st->cpool_scans += cpool_memo.cpool_scans;
+    st->modules_digested += cpool_memo.modules_digested;
+    aot_cpool_memo_clear(&cpool_memo);
     if (st->next_dyn_proc_id < unit_cursor && unit_cursor < RXVM_FORGE_STDLIB_BASE) {
         st->next_dyn_proc_id = unit_cursor;
     }
@@ -7409,7 +7596,6 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
         }
     }
 
-    uint64_t t0 = auto_now_ns();
     recompute_purity_closure(st);
 
     uint32_t cap = st->proc_count ? st->proc_count : 1u;
@@ -7743,10 +7929,11 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
     if (ok && st->stats_enabled >= 1) {
         fprintf(stderr,
                 "[rxforge] output=%s pkg=%s target=%s compiled=%" PRIu32 " modules=%" PRIu32
-                " opt=%d elapsed_ms=%.2f\n",
+                " opt=%d cpool_scans=%" PRIu64 " modules_digested=%" PRIu64 " elapsed_ms=%.2f\n",
                 output_object_path, package_symbol,
                 target_kind == RXVM_FORGE_TARGET_WASM32 ? "wasm32" : "native",
-                valid_n, unit_mod_count, st->opt_level, (double)elapsed_ns / 1e6);
+                valid_n, unit_mod_count, st->opt_level,
+                st->cpool_scans, st->modules_digested, (double)elapsed_ns / 1e6);
     } else if (!ok) {
         fprintf(stderr, "ERROR: rxforge failed to emit %s\n", output_object_path);
     }

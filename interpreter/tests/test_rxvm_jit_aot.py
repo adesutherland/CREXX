@@ -148,16 +148,24 @@ def require(cond: bool, msg) -> None:
         raise AssertionError(str(msg))
 
 
-def parse_stats(stderr: str) -> dict[str, str]:
+def parse_prefixed_kv(stderr: str, prefix: str) -> dict[str, str]:
     for line in stderr.splitlines():
-        if line.startswith("[rxvm_jit_auto] "):
+        if line.startswith(prefix):
             out: dict[str, str] = {}
-            for tok in line[len("[rxvm_jit_auto] "):].split():
+            for tok in line[len(prefix):].split():
                 if "=" in tok:
                     k, v = tok.split("=", 1)
                     out[k] = v
             return out
     return {}
+
+
+def parse_stats(stderr: str) -> dict[str, str]:
+    return parse_prefixed_kv(stderr, "[rxvm_jit_auto] ")
+
+
+def parse_forge_stats(stderr: str) -> dict[str, str]:
+    return parse_prefixed_kv(stderr, "[rxforge] ")
 
 
 def run_cmd(cmd, env, cwd=None):
@@ -454,8 +462,10 @@ def main() -> None:
             require(
                 int(vme_stats.get("aot_procs", "0")) >= 2000
                 and int(vme_stats.get("batches", "99")) == 0
-                and int(vme_stats.get("root_calls", "0")) >= 250,
-                f"expected rxvme pre-forged stdlib execution from call 1:\n{vme_run.stderr}",
+                and int(vme_stats.get("root_calls", "0")) >= 250
+                and int(vme_stats.get("cpool_scans", "99")) == 0
+                and int(vme_stats.get("modules_digested", "99")) == 0,
+                f"expected rxvme pre-forged stdlib execution with 0 startup cpool scans:\n{vme_run.stderr}",
             )
 
             c_forge = run_cmd([crexx_drv, "--forge", "--nokeep", rexx_src], base_env)
@@ -479,8 +489,10 @@ def main() -> None:
             require(
                 400 <= aot_cnt < 1500
                 and int(c_stats.get("batches", "99")) == 0
-                and int(c_stats.get("root_calls", "0")) >= 250,
-                f"expected dead-stripped librxstdlib_forge.a native execution:\n{c_run.stderr}",
+                and int(c_stats.get("root_calls", "0")) >= 250
+                and int(c_stats.get("cpool_scans", "99")) == 0
+                and int(c_stats.get("modules_digested", "99")) == 0,
+                f"expected dead-stripped librxstdlib_forge.a native execution with 0 startup cpool scans:\n{c_run.stderr}",
             )
 
         # 6. rxforge --target=wasm32 --emit-obj & librxstdlib_forge_wasm.a V8 verification
@@ -533,6 +545,137 @@ def main() -> None:
                     v8_chk.returncode == 0,
                     f"Node.js V8 WebAssembly.validate/compile failed:\n{v8_chk.stdout}\n{v8_chk.stderr}",
                 )
+
+        # 7. Multi-module rxlink shared constant-pool startup & AOT memoization check
+        rxlink = (vm.parent / f"rxlink{exe_suf}").resolve()
+        if rxlink.is_file():
+            shared_dir = work / "shared_pool_8mod"
+            shared_dir.mkdir()
+            member_bins: list[Path] = []
+            for idx in range(1, 8):
+                msrc = shared_dir / f"sp_m{idx}.rxas"
+                msrc.write_text(
+                    f".globals=0\n"
+                    f"sp_fn{idx}() .locals=6 .expose=sp.fn{idx}\n"
+                    f"    load r1, 0\n"
+                    f"    load r2, 1\n"
+                    f"L{idx}:\n"
+                    f"    bgt D{idx}, r2, 4\n"
+                    f"    load r4, \"shared_const_payload_{idx}\"\n"
+                    f"    strlen r3, r4\n"
+                    f"    iadd r1, r1, r3\n"
+                    f"    iadd r1, r1, a1\n"
+                    f"    inc r2\n"
+                    f"    br L{idx}\n"
+                    f"D{idx}:\n"
+                    f"    ret r1\n",
+                    encoding="utf-8",
+                )
+                mstem = shared_dir / f"sp_m{idx}"
+                mres = run_cmd([rxas, "-n", "-o", str(mstem), str(msrc)], base_env)
+                require(mres.returncode == 0, f"rxas failed on sp_m{idx}:\n{mres.stderr}")
+                member_bins.append(mstem.with_suffix(".rxbin"))
+
+            decls = "\n".join(f"sp_fn{idx}() .expose=sp.fn{idx}" for idx in range(1, 8))
+            calls = "\n".join(
+                f"    load r4, 1\n    icopy r5, r2\n    call r3, sp_fn{idx}(), r4\n    iadd r1, r1, r3"
+                for idx in range(1, 8)
+            )
+            root_src = shared_dir / "sp_root.rxas"
+            root_src.write_text(
+                f".globals=0\n{decls}\n\n"
+                f"main() .locals=7\n"
+                f"    load r1, 0\n"
+                f"    load r2, 1\n"
+                f"rloop:\n"
+                f"    bgt rdone, r2, 20\n"
+                f"{calls}\n"
+                f"    inc r2\n"
+                f"    br rloop\n"
+                f"rdone:\n"
+                f"    itos r1\n"
+                f"    concat r6, \"SHARED_8MOD_OK=\", r1\n"
+                f"    say r6\n"
+                f"    ret 0\n",
+                encoding="utf-8",
+            )
+            root_stem = shared_dir / "sp_root"
+            rres = run_cmd([rxas, "-n", "-o", str(root_stem), str(root_src)], base_env)
+            require(rres.returncode == 0, f"rxas failed on sp_root:\n{rres.stderr}")
+
+            linked_shared = shared_dir / "shared8.rxbin"
+            lres = run_cmd(
+                [rxlink, "-o", str(linked_shared), str(root_stem.with_suffix(".rxbin")), *member_bins],
+                base_env,
+            )
+            require(
+                lres.returncode == 0 and linked_shared.is_file(),
+                f"rxlink failed on shared8:\n{lres.stdout}\n{lres.stderr}",
+            )
+
+            sp_ref = run_cmd([vm, "--no-jit", "--no-autoload", str(linked_shared)], base_env)
+            require(
+                sp_ref.returncode == 0 and sp_ref.stdout.startswith("SHARED_8MOD_OK="),
+                f"shared8 baseline failed:\n{sp_ref.stdout}\n{sp_ref.stderr}",
+            )
+
+            # Normal VM (--jit) on un-forged 8-module shared-pool .rxbin: 0 cpool scans at startup
+            sp_jit = run_cmd([vm, "--jit", "--no-autoload", str(linked_shared)], jit_env)
+            require(
+                sp_jit.returncode == 0 and sp_jit.stdout == sp_ref.stdout,
+                f"shared8 --jit failed:\n{sp_jit.stdout}\n{sp_jit.stderr}",
+            )
+            sp_jit_stats = parse_stats(sp_jit.stderr)
+            require(
+                int(sp_jit_stats.get("cpool_scans", "99")) == 0
+                and int(sp_jit_stats.get("modules_digested", "99")) == 0,
+                f"un-forged shared8 --jit must incur 0 startup cpool scans:\n{sp_jit.stderr}",
+            )
+
+            # rxvme (pre-forged stdlib_pkgs registered) on un-forged 8-module shared-pool .rxbin: 0 cpool scans
+            if stdlib_arc.is_file() and rxvme.is_file():
+                sp_vme = run_cmd([rxvme, "--no-autoload", str(linked_shared)], aot_env)
+                require(
+                    sp_vme.returncode == 0 and sp_vme.stdout == sp_ref.stdout,
+                    f"rxvme shared8 failed:\n{sp_vme.stdout}\n{sp_vme.stderr}",
+                )
+                sp_vme_stats = parse_stats(sp_vme.stderr)
+                require(
+                    int(sp_vme_stats.get("cpool_scans", "99")) == 0
+                    and int(sp_vme_stats.get("modules_digested", "99")) == 0,
+                    f"rxvme running un-forged shared8 must incur 0 startup cpool scans:\n{sp_vme.stderr}",
+                )
+
+            # rxforge compile time: 8 modules sharing one pool must scan the shared pool ONCE (cpool_scans=1)
+            sp_forged = exe_path(iso / "shared8_forged")
+            sp_build = run_cmd([rxforge, "--no-stdlib", "-o", str(sp_forged), str(linked_shared)], aot_env)
+            require(
+                sp_build.returncode == 0 and sp_forged.is_file(),
+                f"rxforge shared8 failed:\n{sp_build.stdout}\n{sp_build.stderr}",
+            )
+            sp_forge_stats = parse_forge_stats(sp_build.stderr)
+            require(
+                int(sp_forge_stats.get("modules", "0")) == 8
+                and int(sp_forge_stats.get("modules_digested", "0")) == 8
+                and int(sp_forge_stats.get("cpool_scans", "99")) == 1,
+                f"rxforge must scan 8-module shared constant pool once (cpool_scans=1):\n{sp_build.stderr}",
+            )
+
+            # Standalone forged executable startup: direct [0, 8) binding with 0 cpool scans & 0 modules digested
+            sp_exec = run_cmd([sp_forged], aot_env, cwd=iso)
+            require(
+                sp_exec.returncode == 0 and sp_exec.stdout == sp_ref.stdout,
+                f"forged shared8 execution failed:\n{sp_exec.stdout}\n{sp_exec.stderr}",
+            )
+            sp_exec_stats = parse_stats(sp_exec.stderr)
+            require(
+                int(sp_exec_stats.get("aot_procs", "0")) >= 7
+                and int(sp_exec_stats.get("root_calls", "0")) == 140
+                and int(sp_exec_stats.get("batches", "99")) == 0
+                and int(sp_exec_stats.get("cpool_scans", "99")) == 0
+                and int(sp_exec_stats.get("modules_digested", "99")) == 0,
+                f"forged shared8 startup must do 0 cpool scans and 0 module digests:\n{sp_exec.stderr}",
+            )
 
     print(f"RXVM_JIT_AOT_PASS|vm={vm.name}")
 

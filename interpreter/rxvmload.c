@@ -500,6 +500,8 @@ static int rxinimod_common(rxvm_context *context,
     context->jit_mode = 0u;
     context->forge_package_count = 0u;
     memset((void *)context->forge_packages, 0, sizeof(context->forge_packages));
+    memset(context->forge_package_mod_begin, 0, sizeof(context->forge_package_mod_begin));
+    memset(context->forge_package_mod_end, 0, sizeof(context->forge_package_mod_end));
 
     /* Support 128 modules initially - this grows automatically */
     context->module_buffer_size = 128;

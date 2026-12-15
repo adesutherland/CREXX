@@ -738,6 +738,8 @@ typedef struct rxvm_context {
     size_t *autoloaded_mod_begin;
     size_t *autoloaded_mod_end;
     const void *forge_packages[16]; /* registered const rxvm_forge_package_v1 * descriptors */
+    size_t forge_package_mod_begin[16]; /* direct loaded module range [begin, end), or 0/0 when external */
+    size_t forge_package_mod_end[16];
 #ifdef CREXX_VM_PROFILING
     /* Keep optional build-local fields last so existing field offsets stay stable. */
     char profile_mode;
@@ -759,6 +761,10 @@ int initialz();
 int finalize();
 int run(rxvm_context *context, int argc, char *argv[]);
 int rxvm_register_forge_package(rxvm_context *context, const void *forge_pkg);
+int rxvm_register_forge_package_range(rxvm_context *context,
+                                      const void *forge_pkg,
+                                      size_t mod_begin,
+                                      size_t mod_end);
 int rxvm_forge_compile_context_unit(rxvm_context *context,
                                     size_t compile_mod_begin,
                                     size_t compile_mod_end,

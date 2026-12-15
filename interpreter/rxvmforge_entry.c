@@ -193,19 +193,21 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
 
     for (pk = 0u; pk < pkg_count; ++pk) {
         const rxvm_forge_package_v1 *pkg = pkgs[pk];
+        size_t mod_begin;
         if (!pkg || !pkg->rxbin_data || pkg->rxbin_size == 0u) {
             fprintf(stderr, "ERROR: forged package %u has empty RXBIN image\n", (unsigned)pk);
             rxfremod(&context);
             clear_rxvmplugin_factories();
             return 2;
         }
+        mod_begin = context.num_modules;
         if (rxldmodm(&context, (char *)pkg->rxbin_data, pkg->rxbin_size) == 0) {
             fprintf(stderr, "ERROR: failed reading forged RXBIN package %u\n", (unsigned)pk);
             rxfremod(&context);
             clear_rxvmplugin_factories();
             return 2;
         }
-        (void)rxvm_register_forge_package(&context, pkg);
+        (void)rxvm_register_forge_package_range(&context, pkg, mod_begin, context.num_modules);
     }
 
 #ifndef CREXX_VM_SINGLE_THREADED

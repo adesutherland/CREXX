@@ -850,7 +850,7 @@ if(_crexx_build_jit_orc)
     endif()
     if(BUILD_TESTING)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
-        set(_rxforge_test_prep_targets rxas rxforge rxvm_jit_orc rxstdlib_forge rxvml)
+        set(_rxforge_test_prep_targets rxas rxlink rxforge rxvm_jit_orc rxstdlib_forge rxvml)
         if(TARGET rxlean_forge_lib)
             list(APPEND _rxforge_test_prep_targets rxlean_forge_lib)
         endif()
@@ -867,6 +867,38 @@ if(_crexx_build_jit_orc)
                 LABELS "interpreter;jit;aot;rxforge;regression" TIMEOUT 120)
         crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxbvm
                 TARGETS rxbvm rxvme ${_rxforge_test_prep_targets})
+
+        set(_shared_cpool_decoy_rxbin "${CMAKE_CURRENT_BINARY_DIR}/test_shared_cpool_decoy.rxbin")
+        add_custom_command(
+                OUTPUT "${_shared_cpool_decoy_rxbin}"
+                COMMAND $<TARGET_FILE:rxas> -n
+                        -o "${CMAKE_CURRENT_BINARY_DIR}/test_shared_cpool_decoy"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/rxas/test_shared_cpool_decoy.rxas"
+                DEPENDS rxas "${CMAKE_CURRENT_SOURCE_DIR}/tests/rxas/test_shared_cpool_decoy.rxas"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+                COMMENT "Assembling test_shared_cpool_decoy.rxas ..."
+                VERBATIM)
+        add_custom_target(test_shared_cpool_decoy_bin DEPENDS "${_shared_cpool_decoy_rxbin}")
+        add_executable(test_rxvm_shared_cpool_forge tests/test_rxvm_shared_cpool_forge.c)
+        target_include_directories(test_rxvm_shared_cpool_forge PRIVATE
+                . ./jit ./rxvmplugin ../assembler ../binutils/include
+                ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree
+                ../third_party/utf8 ../interpreter/rxvml)
+        target_link_libraries(test_rxvm_shared_cpool_forge PRIVATE
+                rxvml rxpashim "${_crexx_stdlib_forge_archive}")
+        set_property(TARGET test_rxvm_shared_cpool_forge APPEND PROPERTY
+                LINK_DEPENDS "${_crexx_stdlib_forge_archive}")
+        add_dependencies(test_rxvm_shared_cpool_forge rxstdlib_forge test_shared_cpool_decoy_bin)
+        add_test(NAME rxvm_shared_cpool_forge
+                COMMAND test_rxvm_shared_cpool_forge
+                        "${_shared_cpool_decoy_rxbin}"
+                        "${CMAKE_BINARY_DIR}/bin/providers")
+        set_tests_properties(rxvm_shared_cpool_forge PROPERTIES
+                LABELS "interpreter;jit;aot;rxforge;regression"
+                PASS_REGULAR_EXPRESSION "RXVM_SHARED_CPOOL_FORGE_PASS"
+                TIMEOUT 60)
+        crexx_register_test_prep_targets(TESTS rxvm_shared_cpool_forge
+                TARGETS test_rxvm_shared_cpool_forge test_shared_cpool_decoy_bin rxstdlib_forge)
         add_test(NAME rxvm_decimal_regression_pack_rxbvm
                 COMMAND "${Python3_EXECUTABLE}" -B
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.py"

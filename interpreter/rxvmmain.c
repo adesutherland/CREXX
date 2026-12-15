@@ -511,12 +511,13 @@ int main(int argc, char *argv[]) {
         size_t pk;
         for (pk = 0u; pk < sizeof(stdlib_pkgs) / sizeof(stdlib_pkgs[0]); ++pk) {
             const rxvm_forge_package_v1 *sp = stdlib_pkgs[pk];
+            size_t mod_begin = context.num_modules;
             if (!sp || !sp->rxbin_data || !sp->rxbin_size ||
                 rxldmodm(&context, (char *)sp->rxbin_data, sp->rxbin_size) == 0) {
                 fprintf(stderr, "ERROR reading pre-forged library buffer\n");
                 exit(-1);
             }
-            (void)rxvm_register_forge_package(&context, sp);
+            (void)rxvm_register_forge_package_range(&context, sp, mod_begin, context.num_modules);
         }
     }
 #else
