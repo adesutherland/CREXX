@@ -635,15 +635,67 @@ run_parity_suite: procedure = .void
     call assert_true has_intabs = exp_seal, 'explicit seal override mismatch for ov=' || ov
   end
 
-  /* Bytecode image vs packed/forged executable parity check. */
+  /* Bytecode image vs packed/forged executable parity check, plus coherent -O0/-O1/-O2/--version/--strip CLI checks. */
+  call arraydrop argv
+  call arrayappend argv, tools.llrxas()
+  call arrayappend argv, '--version'
+  das_text = run_cmd(argv, work)
+  call assert_true pos('cREXX llrxas', das_text) > 0, 'missing llrxas --version banner'
+
+  call arraydrop argv
+  call arrayappend argv, tools.llrxlink()
+  call arrayappend argv, '--version'
+  das_text = run_cmd(argv, work)
+  call assert_true pos('cREXX llrxlink', das_text) > 0, 'missing llrxlink --version banner'
+
+  call arraydrop argv
+  call arrayappend argv, tools.llrxlink()
+  call arrayappend argv, '--help'
+  das_text = run_cmd(argv, work)
+  call assert_true pos('--strip', das_text) > 0, 'missing --strip in llrxlink --help'
+
+  call arraydrop argv
+  call arrayappend argv, tools.llrxas()
+  call arrayappend argv, '-O3'
+  call arrayappend argv, 'intabs'
+  fail_out = run_expect_fail(argv, work)
+  call assert_true pos('LL_RXAS_OPTIONS:', fail_out) > 0, 'missing LL_RXAS_OPTIONS diagnostic for -O3'
+
+  call arraydrop argv
+  call arrayappend argv, tools.llrxas()
+  call arrayappend argv, '-O2'
+  call arrayappend argv, '-o'
+  call arrayappend argv, 'intabs-short-o2.rxbin'
+  call arrayappend argv, 'intabs'
+  ignored = run_cmd(argv, work)
+  bytecode_bytes = readbinary(work || '/intabs-short-o2.rxbin')
+  native_bytes = readbinary(work || '/intabs-o2.rxbin')
+  same = 0
+  assembler bineq same,bytecode_bytes,native_bytes
+  call assert_true same, 'llrxas -O2 output differs from --opt-level 2 output'
+
+  call arraydrop argv
+  call arrayappend argv, tools.llrxlink()
+  call arrayappend argv, '--strip'
+  call arrayappend argv, '--gc-procs'
+  call arrayappend argv, '-o'
+  call arrayappend argv, 'math-spliced-longstrip.rxbin'
+  call arrayappend argv, 'caller-off.rxbin'
+  call arrayappend argv, 'mathlib-o1.rxbin'
+  ignored = run_cmd(argv, work)
+  bytecode_bytes = readbinary(work || '/math-spliced-longstrip.rxbin')
+  native_bytes = readbinary(work || '/math-spliced-gc-o1.rxbin')
+  same = 0
+  assembler bineq same,bytecode_bytes,native_bytes
+  call assert_true same, 'llrxlink --strip output differs from -s output'
+
   call arraydrop argv
   call arrayappend argv, tools.vm_at(1)
   call arrayappend argv, '--no-autoload'
   call arrayappend argv, tools.llrxas_image()
   call arrayappend argv, tools.fs()
   call arrayappend argv, '-a'
-  call arrayappend argv, '--opt-level'
-  call arrayappend argv, '1'
+  call arrayappend argv, '-O1'
   call arrayappend argv, '-o'
   call arrayappend argv, 'intabs-bytecode.rxbin'
   call arrayappend argv, 'intabs'

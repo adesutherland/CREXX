@@ -8,27 +8,63 @@ import llsource
 
 main: procedure = .int
   arg argv = .string[]
-  sourcefile = ''; destination = ''; work = 1000000; bytes = 67108864
+  sourcefile = ''; destination = ''; work = 300000000; bytes = 536870912
   workoption = 0; bytesoption = 0; i = 1
-  level = 0; leveloption = 0; optwork = 1000000; optbytes = 67108864
+  level = 0; leveloption = 0; optwork = 300000000; optbytes = 536870912
   optworkoption = 0; optbytesoption = 0; sealinline = -1
   option = .string; setting = .string; name = .string; filename = .string
-  stem = .string; candidate = .string; mode = .string
+  stem = .string; candidate = .string; mode = .string; ver = .string; optval = .string
   split = .int; count = .int; suffix = .int; handle = .int; closed = .int
-  policytoken = .int; outcome = .int
+  policytoken = .int; outcome = .int; ignored_lim = .int
   limits = .lllimits..policy()
+  ignored_lim = limits.set('source.bytes',16777216)
+  ignored_lim = limits.set('scan.work',200000000)
+  ignored_lim = limits.set('parse.work',300000000)
+  ignored_lim = limits.set('tree.entries',8000000)
   do while i <= argv[0]
     option = argv[i]
-    if option = '-h' | option = '--help' then do; call usage(); return 0; end
-    if option = '-n' then do
+    if option == '--' then do
+      i = i + 1
+      do while i <= argv[0]
+        if sourcefile <> '' then do; call usage(); return 2; end
+        sourcefile = argv[i]
+        i = i + 1
+      end
+      leave
+    end
+    if option == '-h' | option == '--help' | option == '-?' then do; call usage(); return 0; end
+    if option == '-v' | option == '--version' then do
+      ver = ''
+      assembler rxvers ver
+      say 'cREXX llrxas ' || ver
+      return 0
+    end
+    if option == '-c' | option == '--license' then do; call license(); return 0; end
+    if option == '-n' | option == '-O0' | option == '-O' | option == '-O1' | option == '-O2' then do
       if leveloption then do; say 'LL_RXAS_OPTIONS: repeated optimization level'; return 2; end
-      leveloption = 1; level = 0
+      leveloption = 1
+      if option == '-n' | option == '-O0' then level = 0
+      else if option == '-O2' then level = 2
+      else level = 1
+    end
+    else if left(option,2) == '-O' then do
+      say 'LL_RXAS_OPTIONS: unsupported optimization option ' || option || ' (expected -O0, -O1 or -O2)'
+      return 2
+    end
+    else if left(option,12) == '--opt-level=' then do
+      if leveloption then do; say 'LL_RXAS_OPTIONS: repeated optimization level'; return 2; end
+      leveloption = 1
+      optval = substr(option,13)
+      if optval == '0' then level = 0
+      else if optval == '1' then level = 1
+      else if optval == '2' then level = 2
+      else do; say 'LL_RXAS_OPTIONS: --opt-level requires 0, 1 or 2'; return 2; end
     end
     else if option == '--seal-inline' | option == '--no-seal-inline' then do
       if sealinline <> -1 then do; say 'LL_RXAS_OPTIONS: repeated inline sealing option'; return 2; end
       sealinline = option == '--seal-inline'
     end
-    else if option = '-o' | option = '--work' | option = '--bytes' | option = '--limit' | option = '--opt-level' | option = '--opt-work' | option = '--opt-bytes' then do
+    else if option == '-o' | option == '--work' | option == '--bytes' | option == '--limit' | option == '--opt-level' | option == '--opt-work' | option == '--opt-bytes' then do
       if i = argv[0] then do; say 'LL_RXAS_OPTIONS: missing value for ' || option; return 2; end
       i = i + 1
       select option
@@ -40,11 +76,13 @@ main: procedure = .int
           if workoption then do; say 'LL_RXAS_OPTIONS: repeated --work'; return 2; end
           workoption = 1; work = positivework(argv[i])
           if work < 1 then do; say 'LL_RXAS_OPTIONS: --work requires a positive decimal integer'; return 2; end
+          if \optworkoption then optwork = work
         end
         when '--bytes' then do
           if bytesoption then do; say 'LL_RXAS_OPTIONS: repeated --bytes'; return 2; end
           bytesoption = 1; bytes = positivework(argv[i])
           if bytes < 1 then do; say 'LL_RXAS_OPTIONS: --bytes requires a positive decimal integer'; return 2; end
+          if \optbytesoption then optbytes = bytes
         end
         when '--limit' then do
           setting = argv[i]; split = pos('=',setting)
@@ -75,7 +113,7 @@ main: procedure = .int
         end
       end
     end
-    else if left(option,1) = '-' | sourcefile <> '' then do; call usage(); return 2; end
+    else if left(option,1) == '-' | sourcefile <> '' then do; call usage(); return 2; end
     else sourcefile = option
     i = i + 1
   end
@@ -123,12 +161,26 @@ process: procedure = .int
   return 0
 
 usage: procedure = .void
-  say 'Usage: llrxas [-n | --opt-level 0|1|2] [--work N] [--bytes N] [--limit name=count] [--opt-work N] [--opt-bytes N] [--seal-inline | --no-seal-inline] [-o output] input[.rxas]'
-  say 'RXAS optimization levels: 0 disables optimization (default), 1 runs physical optimization and inline sealing, 2 runs a second physical refinement round.'
-  say 'Positive levels seal eligible procedures by default. -o selects the exact output path; the default is the input stem plus .rxbin.'
-  say 'Repeat --limit to set source.bytes, scan.work, parse.work or tree.entries input thresholds.'
-  say 'Work/byte options are advisory thresholds: a deduplicated stderr warning continues complete validation and publication.'
-  say 'Invalid input, representation overflow and publication failures still fail; direct library requests remain strict by default.'
+  say 'Usage: llrxas [-O0|-O1|-O2 | -n] [-o output] input[.rxas]'
+  say 'Options:'
+  say '  -O0, -n               Disable optimization (default)'
+  say '  -O1, -O               Physical optimization and RXI1 inline capsule sealing'
+  say '  -O2                   Two-round physical refinement and RXI1 sealing'
+  say '  -o output             Exact output path (default: input stem + .rxbin)'
+  say '  -h, --help, -?        Show this help'
+  say '  -v, --version         Show version'
+  say '  -c, --license         Show copyright and license'
+  say 'Advanced / budget options:'
+  say '  --opt-level 0|1|2     Explicit numeric optimization level'
+  say '  --[no-]seal-inline    Override default RXI1 inline capsule sealing'
+  say '  --limit name=count    Input threshold (source.bytes, scan.work, parse.work, tree.entries)'
+  say '  --work N, --bytes N   Advisory CLI work / byte thresholds (warn and continue)'
+  say '  --opt-work N, --opt-bytes N'
+  say '                        Override optimizer advisory work / byte thresholds'
+  return
+
+license: procedure = .void
+  say 'cREXX License (MIT) - Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, Rene Jansen'
   return
 
 /** Parse a positive decimal cap without a lossy numeric conversion. */

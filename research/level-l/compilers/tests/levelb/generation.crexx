@@ -1381,24 +1381,7 @@ generation_builder: class
     if err <> '' then return ''
 
     call arraydrop args
-    call arrayappend args, '--opt-level'
-    call arrayappend args, _opt_level
-    call arrayappend args, '--work'
-    call arrayappend args, '300000000'
-    call arrayappend args, '--bytes'
-    call arrayappend args, '536870912'
-    call arrayappend args, '--opt-work'
-    call arrayappend args, '300000000'
-    call arrayappend args, '--opt-bytes'
-    call arrayappend args, '536870912'
-    call arrayappend args, '--limit'
-    call arrayappend args, 'source.bytes=16777216'
-    call arrayappend args, '--limit'
-    call arrayappend args, 'scan.work=200000000'
-    call arrayappend args, '--limit'
-    call arrayappend args, 'parse.work=300000000'
-    call arrayappend args, '--limit'
-    call arrayappend args, 'tree.entries=8000000'
+    call arrayappend args, '-O' || _opt_level
     call arrayappend args, '-o'
     call arrayappend args, img_rel
     call arrayappend args, asm_rel
@@ -1775,16 +1758,7 @@ run_consumer_check: procedure = .void
   if err <> '' then return
 
   call arraydrop args
-  call arrayappend args, '--opt-level'
-  call arrayappend args, opt_level
-  call arrayappend args, '--work'
-  call arrayappend args, '300000000'
-  call arrayappend args, '--bytes'
-  call arrayappend args, '536870912'
-  call arrayappend args, '--opt-work'
-  call arrayappend args, '300000000'
-  call arrayappend args, '--opt-bytes'
-  call arrayappend args, '536870912'
+  call arrayappend args, '-O' || opt_level
   call arrayappend args, '-o'
   call arrayappend args, module
   call arrayappend args, assembly
@@ -1999,6 +1973,7 @@ forge_command_images: procedure = .void
     out_exe = forge_dir || '/' || cmd_names[i] || exe_ext
     call arraydrop f_args
     call arrayappend f_args, '-O2'
+    call arrayappend f_args, '-s'
     call arrayappend f_args, '--no-stdlib'
     call arrayappend f_args, '-p'
     call arrayappend f_args, 'rxfs'
@@ -2299,6 +2274,9 @@ main: procedure = .int
         val = argv[i]
       end
       cmake_arg = val
+    end
+    else if flag == '-O0' | flag == '-O1' | flag == '-O2' then do
+      opt_level = substr(flag, 3)
     end
     else if flag == '--opt-level' then do
       if eq_pos = 0 then do

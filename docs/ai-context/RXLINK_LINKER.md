@@ -77,10 +77,10 @@ before any positional input files:
   and provider-requirements files before opening them (the shared platform codec
   supplies the seven beta 3 native selectors; desktop defaults to UTF-8, while
   RXBIN inputs and output remain raw binary bytes)
-- `-s`: strip source/TRACE debug metadata (`META_SOURCE_STEP`, `META_TRACE_EVENT`), retained by default
+- `-s` / `--strip`: strip source/TRACE debug metadata (`META_SOURCE_STEP`, `META_TRACE_EVENT`), retained by default
 - `-i`: preserve `META_INLINE` inline-body metadata (stripped by default)
 - `-d`: accepted for CLI compatibility (`debug_mode` is currently parsed and unused)
-- `-h` / `-?`: print help and exit
+- `-h` / `--help` / `-?`: print help and exit (`llrxlink` also accepts `-v` / `--version` and `--license`)
 
 `llrxlink` additionally accepts `--no-inline` or a standalone `NOINLINE`
 control directive to disable intra/cross-module `RXI1` call-DAG expansion,
@@ -89,7 +89,9 @@ to run closed-world Rapid Type Analysis dead-procedure, dead-import-stub,
 dead-provider, and empty-module garbage collection on executable builds.
 `crexx_add_packed_executable` (`cmake/CrexxPackExecutable.cmake`) runs
 `llrxlink -s --no-inline --gc-procs` automatically before both `rxforge` and
-`rxcpack` CLI packaging unless a dynamic source-run host passes `NO_GC_PROCS`.
+`rxcpack` CLI packaging unless a dynamic source-run host passes `NO_GC_PROCS`,
+and passes `-s` (`--strip`) plus host dead-section GC and symbol stripping to
+Release `rxforge` builds unless `NO_STRIP` is specified.
 These switches are independent of output stripping. Its packed CLI supports `-E UTF8` and `-E UTF-8` for
 UTF-8 hosts. For other platform codecs, set the VM's `-E` option when
 running the bytecode directly. The [command guide](../../langtools/doc/user-guide.md)

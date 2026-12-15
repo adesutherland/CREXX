@@ -10,20 +10,23 @@ main: procedure = .int
 
 help: procedure = .void
   say 'Usage: llrxlink [options] input_file [input_file ...]'
-  say '  -o stem       Linked output stem or .rxbin file'
-  say '  -c file       Read linker controls'
-  say '  -r selector   Root module (repeatable)'
-  say '  -m file       Write a link map'
-  say '  -p file       Write native-provider requirements'
-  say '  -l dirs       Semicolon-separated locations for input and output'
-  say '  -E encoding   Control, map and requirements text encoding (UTF-8)'
-  say '  -s            Strip source and TRACE metadata'
-  say '  -i            Preserve inline metadata in the output'
-  say '  --no-inline   Keep calls even when an eligible RXI1 seal exists'
-  say '  --gc-procs    Prune unreachable procedures and unused import stubs'
-  say '  --no-gc-procs Keep all procedures and import stubs (default)'
-  say '  -d            Accept debug mode'
-  say '  -h, -?        Show this help'
+  say 'Options:'
+  say '  -o stem         Linked output stem or .rxbin file'
+  say '  -s, --strip     Strip source and TRACE debug metadata'
+  say '  --gc-procs      Prune unreachable procedures, unused imports, and dead providers'
+  say '  --no-inline     Keep calls even when an eligible RXI1 inline capsule exists'
+  say '  -i              Preserve RXI1 inline capsules in linked library output'
+  say '  -r selector     Root module selector (repeatable)'
+  say '  -l dirs         Semicolon-separated search locations for input and output'
+  say '  -c file         Read linker control directives from file'
+  say '  -m file         Write a link map'
+  say '  -p file         Write native RXPA provider requirements'
+  say '  -h, --help, -?  Show this help'
+  say '  -v, --version   Show version'
+  return
+
+license: procedure = .void
+  say 'cREXX License (MIT) - Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, Rene Jansen'
   return
 
 fail: procedure = .int
@@ -56,13 +59,24 @@ command: class
 
   run: method = .int
     arg argv = .string[]
-    control = ''; i = 1
+    control = ''; i = 1; ver = .string
     do while i <= argv[0]
+      if argv[i] == '--' then do
+        i = i + 1
+        leave
+      end
       option = upper(argv[i])
       if left(option,1) \== '-' then leave
       select
-        when option == '-H' | option == '-?' then do; call help; return 0; end
-        when option == '-S' then _strip = 1
+        when option == '-H' | option == '--HELP' | option == '-?' then do; call help; return 0; end
+        when option == '-V' | option == '--VERSION' then do
+          ver = ''
+          assembler rxvers ver
+          say 'cREXX llrxlink ' || ver
+          return 0
+        end
+        when option == '--LICENSE' then do; call license; return 0; end
+        when option == '-S' | option == '--STRIP' then _strip = 1
         when option == '-I' then _preserve = 1
         when option == '--NO-INLINE' then _inline = 0
         when option == '--GC-PROCS' then _gc_procs = 1

@@ -10,7 +10,7 @@ option(CREXX_FORGE_PRODUCTION_RXAS
 # Package a linked RXBIN image as a native executable target, either via the
 # default rxcpack C byte-array launcher or rxforge -O2 native AOT.
 function(crexx_add_packed_executable TARGET_NAME)
-    set(options FORGE_BY_DEFAULT NO_GC_PROCS)
+    set(options FORGE_BY_DEFAULT NO_GC_PROCS NO_STRIP)
     set(one_value_args IMAGE_STEM IMAGE STEM)
     set(multi_value_args DEPENDS)
     cmake_parse_arguments(
@@ -125,10 +125,14 @@ int main(int argc, char **argv) {
                 list(APPEND _forge_provider_deps ${_prov_target})
             endif()
         endforeach()
+        set(_forge_strip_args)
+        if(NOT CREXX_PACK_NO_STRIP)
+            list(APPEND _forge_strip_args "$<$<CONFIG:Release,MinSizeRel>:-s>")
+        endif()
         add_custom_command(
                 OUTPUT "${_forge_obj}"
                 COMMAND $<TARGET_FILE:rxforge>
-                        -O2 --no-stdlib --emit-obj
+                        -O2 ${_forge_strip_args} --no-stdlib --emit-obj
                         --package-symbol rxforge_pkg_app
                         -l "${CMAKE_BINARY_DIR}/bin"
                         --provider-path "${CMAKE_BINARY_DIR}/bin/providers;${CMAKE_BINARY_DIR}/bin"
@@ -142,6 +146,21 @@ int main(int argc, char **argv) {
                 EXTERNAL_OBJECT TRUE
                 GENERATED TRUE)
         add_executable(${TARGET_NAME} "${_forge_main_c}" "${_forge_obj}")
+        if(NOT CREXX_PACK_NO_STRIP)
+            if(APPLE)
+                target_link_options(${TARGET_NAME} PRIVATE
+                        -Wl,-dead_strip
+                        "$<$<CONFIG:Release,MinSizeRel>:-Wl,-x>")
+            elseif(MSVC)
+                target_link_options(${TARGET_NAME} PRIVATE
+                        "$<$<CONFIG:Release,MinSizeRel>:/OPT:REF>"
+                        "$<$<CONFIG:Release,MinSizeRel>:/OPT:ICF>")
+            elseif(UNIX OR MINGW)
+                target_link_options(${TARGET_NAME} PRIVATE
+                        -Wl,--gc-sections
+                        "$<$<CONFIG:Release,MinSizeRel>:-Wl,-s>")
+            endif()
+        endif()
     else()
         add_custom_command(
                 OUTPUT "${_launcher_stem}.c"

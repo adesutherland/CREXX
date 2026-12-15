@@ -16,7 +16,10 @@ per-invocation CLI startup O(1), `tools/generate-rxas-catalog.c` precomputes
 the 530-opcode `LL_RXAS_OPFACTS` table slice consumed by `llrxi1capsule` and
 `llrxi1splice`, and `llrxi1splice` Pass 1 specializes read-only `LOAD_REG_BINARY`
 constants into zero-copy `B`-immediate operations (`blen`, `bcopy`, `bget*`,
-`bcmp*`, `bineq`/`binne`).
+`bcmp*`, `bineq`/`binne`). `llrxas` accepts standard `-O0` (`-n`), `-O1` (`-O`),
+and `-O2` optimization selectors (plus `--opt-level 0|1|2`, `-o`, `-h`/`--help`,
+`-v`/`--version`, `-c`/`--license`, and optional advisory `--limit` / `--work` /
+`--bytes` overrides) with production-scale default CLI advisory thresholds.
 Remaining experimental typed-target utilities (`rrxasopt`, `rrxaspost`) stay
 under `research/level-l/toolchain/` when the optional `research/` tree is present.
 

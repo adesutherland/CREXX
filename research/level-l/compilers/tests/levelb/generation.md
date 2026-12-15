@@ -30,18 +30,18 @@ assembly implementations outside that library. The Unicode property source
 uses its existing Rexx generator and the pinned, checked Unicode data.
 
 The check uses ordinary Level B compilation, `llrxas` physical RXAS
-optimisation at `--opt-level 1` (which seals eligible `RXI1` inline capsules by
-default) and `llrxlink` link-time call-DAG `RXI1` splicing (`PRESERVE INLINE`
-on library packages, `STRIP SOURCE`, `STRIP INLINE` and `GC PROCS` on root
-commands). It
+optimisation at `-O1` (or `-O0` / `-O2`; positive levels seal eligible `RXI1`
+inline capsules by default) and `llrxlink` link-time call-DAG `RXI1` splicing
+(`PRESERVE INLINE` on library packages, `STRIP SOURCE`, `STRIP INLINE` and
+`GC PROCS` on root commands). With `--forge-tools`, G1 tools are AOT-forged via
+`rxforge -O2 -s --no-stdlib` before building G2. It
 regenerates the Level L, Level B and promoted RXAS (`lib/rxfnsl/assemble/rxas.rxl`)
 grammar RXAS through the previous generation's `rxlang`. The RXAS grammar uses
 the owning build's four lexer workers and compact records profile. Both
 generations use the same source names and compile, assembly and link settings.
-`llrxas` runs with explicit input, physical and optimisation thresholds
-(`--work 300000000 --bytes 536870912 --opt-work 300000000 --opt-bytes 536870912`)
-for the source corpus so large generated modules never emit advisory resource
-warnings. Any warning fails the check.
+`llrxas` supplies production-scale default CLI advisory thresholds so large
+generated modules assemble cleanly with `-O1` without boilerplate `--limit` or
+`--work` flags; any unexpected warning fails the check.
 
 The G1 tools first compile, assemble and link the maintained nested-arithmetic
 fixture and run it on `rxbvm`. `LEVEL_B_GENERATION|PASS` also requires byte-

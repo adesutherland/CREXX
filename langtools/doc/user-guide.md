@@ -3608,8 +3608,11 @@ llrxlink -c application.ctl
 The linker selects the roots and their providers, remaps the shared pool
 and semantic graph, and writes one linked image. Selected cross-module
 calls with eligible RXI1 seals can be inlined. Use `--no-inline` to retain
-calls or `-i` to preserve inline metadata for a subsequent link. These
-controls are independent. `-s` strips source and TRACE metadata.
+calls, `--gc-procs` to prune unreachable procedures and dead providers on
+closed-world executable links, or `-i` to preserve inline metadata for a
+subsequent link. These controls are independent. `-s` (or `--strip`) strips
+source and TRACE metadata; `-h` / `--help` and `-v` / `--version` print CLI
+help and version information.
 
 Use repeated `-r selector` options to select explicit roots, `-m path` to
 write a link map and `-p path` for native-provider packaging requirements.

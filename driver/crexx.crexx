@@ -60,7 +60,7 @@
 native=0;forge=0;forgeLean=0;forgeTarget='native';version=0;help=0;compile=0;filename='';verbose=0
 execute=1;noRun=0;linking=0;compile=1;optimize=1;nocolor=0;keep=1;decimal=1
 lastfile=0;sourceRoots='';binaryRoots='';importRxas=0;argsStart=0
-linkStripSource=1;linkPreserveInline=0;linkMap='';linkOptionsUsed=0
+linkStripSource=1;linkPreserveInline=0;linkMap='';linkOptionsUsed=0;stripOptionUsed=0
 diagnosticsMode='';diagnosticLocale=''
 projectMode='';projectOutput='';projectJobs='auto';projectRebuild=0
 lockTimeoutSeconds=300;lockTimeoutUsed=0
@@ -329,13 +329,13 @@ if  platformUpper = 'WINDOWS' then dirsep = '\'
 	 end
 	 if fn.i = '-no-localisation' | fn.i = '-no-localization' then diagnosticsMode = 'raw'
 	 if fn.i = '-localisation' | fn.i = '-localization' then diagnosticsMode = 'localized'
-	 if fn.i = '-link-keep-source' then do
+	 if fn.i = '-link-keep-source' | fn.i = '-no-strip' | fn.i = '-nostrip' then do
            linkStripSource = 0
-           linkOptionsUsed = 1
+           stripOptionUsed = 1
 	 end
-	 if fn.i = '-link-strip-source' then do
+	 if fn.i = '-link-strip-source' | fn.i = '-strip' then do
            linkStripSource = 1
-           linkOptionsUsed = 1
+           stripOptionUsed = 1
 	 end
 	 if fn.i = '-link-keep-inline' then do
            linkPreserveInline = 1
@@ -356,7 +356,7 @@ if  platformUpper = 'WINDOWS' then dirsep = '\'
            optarg = fn.i
            sourceRoots = appendSemicolonValue(sourceRoots, optarg)
 	 end
-	 else if left(fn.i,2) = '-s' & fn.i <> '-source' then do
+	 else if left(fn.i,2) = '-s' & fn.i <> '-source' & fn.i <> '-strip' then do
            optarg = substr(fn.i,3)
            if optarg = '' then do
              say 'missing source root after' fn.i
@@ -538,6 +538,11 @@ if linkOptionsUsed & \native then do
   return 2
 end
 
+if stripOptionUsed & \native & \forge then do
+  say 'link options require -native'
+  return 2
+end
+
 /* A grammar is a build input, never a script entry point. */
 implicitProject = 0
 if projectMode = '' & compile then do
@@ -592,6 +597,7 @@ if projectMode <> '' then do
     call appendArrayValue forgeProgArgs, rxpath || 'bin' || dirsep || 'rxforge'
     if forgeTarget = 'wasm32' then call appendArrayValue forgeProgArgs, '--target=wasm32'
     if \optimize then call appendArrayValue forgeProgArgs, '-O0'
+    if linkStripSource then call appendArrayValue forgeProgArgs, '-s'
     if forgeLean then call appendArrayValue forgeProgArgs, '--lean'
     call appendArrayValue forgeProgArgs, '-o'
     call appendArrayValue forgeProgArgs, forgeProgOut
@@ -1110,6 +1116,7 @@ do i=.int(1) to filenames[0]
     call appendArrayValue forgeArgs, rxpath || 'bin' || dirsep || 'rxforge'
     if forgeTarget = 'wasm32' then call appendArrayValue forgeArgs, '--target=wasm32'
     if \optimize then call appendArrayValue forgeArgs, '-O0'
+    if linkStripSource then call appendArrayValue forgeArgs, '-s'
     if forgeLean then call appendArrayValue forgeArgs, '--lean'
     if verbose > 1 then call appendArrayValue forgeArgs, '--verbose'
     call appendArrayValue forgeArgs, '-o'
@@ -2137,8 +2144,9 @@ say '--import-rxas      -- allow the rxc phase to auto-import .rxas from binary 
 say '--diagnostics mode -- rxc diagnostics: localized or raw'
 say '--diagnostic-locale locale -- diagnostic locale such as en_GB or en_US'
 say '--no-localisation  -- use raw diagnostic code/parameter rendering'
+say '--[no-]strip       -- strip debug/fallback data in -native or -forge executables (default: strip)'
 say '--linkmap path     -- write an rxlink map file when using -native'
-say '--link-keep-source -- keep source/TRACE debug metadata in the linked native image'
+say '--link-keep-source -- alias for --no-strip (keep source/TRACE metadata)'
 say '--link-keep-inline -- keep inline-body metadata in the linked native image'
 say
 say 'Source files without OPTIONS use rxc file-type defaults: .rexx is Level C'
