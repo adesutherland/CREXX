@@ -6353,6 +6353,11 @@ typedef struct {
                 }                                                               \
                 if (ares_frame__ && ares_frame__ != current_frame)              \
                     VM_ACTIVATE_FRAME(ares_frame__, RXVM_TRANSITION_CALL);      \
+                if (ataken__ == RXVM_JIT_INSTRUCTION_RANGE_ERROR) {             \
+                    pc = ares_pc__;                                             \
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,        \
+                            "Stripped instruction index out of range");         \
+                }                                                               \
                 if (native_fault_pc__) {                                        \
                     interrupted_pc = native_fault_pc__;                         \
                     interrupt_from_rxpa_signal(signal_value, interrupt_object,  \
@@ -7018,7 +7023,12 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
         : mod->segment.binary;
     if (!image) return -1;
     bin_code *inst = image + pc_idx;
-    if (opcode != OP_BCHECKRANGE_REG_REG_REG && opcode != OP_STRLEN_REG_REG &&
+    /* OBJTYPE only changes the type tag. STOBIN delegates replacement
+     * (including release of the old payload) to the VM's set_binary.
+     * Neither needs to punt valid input to an interpreter continuation. */
+    if (opcode == OP_OBJTYPE_REG_STRING || opcode == OP_STOBIN_REG) {
+        if (!v0) return -1;
+    } else if (opcode != OP_BCHECKRANGE_REG_REG_REG && opcode != OP_STRLEN_REG_REG &&
         opcode != OP_STEMSIZE_REG_REG &&
         opcode != OP_CHECKTYPE_REG_STRING && opcode != OP_OBJUNINIT_REG_STRING &&
         opcode != OP_ATTRINS_REG_REG_REG && opcode != OP_ATTRINS_REG_REG_INT &&
@@ -7029,7 +7039,7 @@ static int rxvm_auto_hook_exec_vm_op(rxvm_context *ctx, module *mod,
     }
     if (opcode == OP_ISTYPE_REG_REG_STRING) {
         if (!v0 || !v1 || v0 == v1 || v0->num_attributes) return -1;
-    } else if (opcode == OP_OBJTYPE_REG_STRING || opcode == OP_CHECKTYPE_REG_STRING ||
+    } else if (opcode == OP_CHECKTYPE_REG_STRING ||
                opcode == OP_OBJUNINIT_REG_STRING || opcode == OP_ATTRINS_REG_REG_REG ||
                opcode == OP_ATTRINS_REG_REG_INT || opcode == OP_ATTRDEL_REG_REG_REG ||
                opcode == OP_ATTRDEL_REG_REG_INT) {

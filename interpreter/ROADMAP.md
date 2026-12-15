@@ -50,6 +50,33 @@ Retain a pool intact when its references cannot be safely classified.
 2. **Step 3** (RF-AC3–4, done locally). With Step 1 in place, remap owned snapshot
    pools, check retained behaviour and report measurements for Stage 2.
 
+### RXFORGE reachable calls and stripped faults
+
+RF-AC5–7 cover the native Release snapshot follow-up. Keep RXBIN 008 and
+the interpreter's signal policy. A graph binding lists more procedures than
+a reachable selector can call. Compute dispatch roots from actual selectors
+and provider bindings. Retain interpreter continuations for counted calls,
+resuming handlers and unsupported instructions. An ancestor SIGBR or
+SIGCATCH unwinds without resuming a stripped leaf. Keep individual instructions
+when replay is necessary and encode simple guard failures at the compact
+anchor. Primitive instruction errors must remain terminal. A checked range
+failure and arithmetic overflow remain catchable. Do not tag ordinary JIT PCs.
+
+1. **RF-AC5 (done locally)**. Share reachable dispatch targets between AOT selection
+   and stripping. Enter a compiled method through DCALL. A handwritten
+   interface program must invoke the right body and shed unrelated bytecode.
+2. **RF-AC6 (done locally)**. With that closure, preserve counted calls and replay
+   sites, and deliver compact faults through the VM. Compare multi-hop
+   overflow and range checks under HALT, SIGCATCH and SIGBR in full and
+   stripped programs. Check caller diagnostics, repeated faults, reachable
+   and unreachable resuming handlers, a successful VM helper fallback and
+   terminal primitive bounds errors separately.
+3. **RF-AC7 (done locally)**. Verify both concrete VM suites, shared pools, assembler
+   and linker parity, fixture integrity and source hygiene. Build and smoke
+   the four forged Level L tools in private Release, report sizes and strip
+   counts and release the checkout after one local commit. Source outlining,
+   publication and additional platforms remain separate.
+
 ## Pre-Release-1 Clean-Slate Mandate
 
 Until Release 1.0 is tagged, cREXX carries **no external bytecode (`RXBIN`) or

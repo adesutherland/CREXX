@@ -26,7 +26,7 @@
 #endif
 #endif
 
-static int backend_compatible(const rxvm_auto_backend_v4 *a) {
+static int backend_compatible(const rxvm_auto_backend_v5 *a) {
     return a &&
            a->layout_size == sizeof(rxvm_auto_layout) &&
            a->batch_size == sizeof(rxvm_auto_batch) &&
@@ -45,7 +45,7 @@ static int backend_compatible(const rxvm_auto_backend_v4 *a) {
 static INIT_ONCE g_auto_backend_once = INIT_ONCE_STATIC_INIT;
 static struct {
     HMODULE handle;
-    const rxvm_auto_backend_v4 *api;
+    const rxvm_auto_backend_v5 *api;
     char load_error[512];
 } g_auto_backend;
 
@@ -96,7 +96,7 @@ static BOOL CALLBACK load_auto_backend_win32(PINIT_ONCE once, PVOID param, PVOID
     FARPROC sym = GetProcAddress(handle, RXVM_JIT_AUTO_BACKEND_SYMBOL);
     if (sym) {
         rxvm_jit_get_auto_backend_fn get_auto = (rxvm_jit_get_auto_backend_fn)(void *)sym;
-        const rxvm_auto_backend_v4 *api = get_auto();
+        const rxvm_auto_backend_v5 *api = get_auto();
         if (backend_compatible(api)) {
             g_auto_backend.handle = handle;
             g_auto_backend.api = api;
@@ -114,7 +114,7 @@ static BOOL CALLBACK load_auto_backend_win32(PINIT_ONCE once, PVOID param, PVOID
     return TRUE;
 }
 
-static const rxvm_auto_backend_v4 *ensure_auto_backend(void) {
+static const rxvm_auto_backend_v5 *ensure_auto_backend(void) {
     const char *prebuilt = getenv("CREXX_RXVM_JIT_PREBUILT_DIR");
     if (prebuilt && *prebuilt) return NULL;
     if (!InitOnceExecuteOnce(&g_auto_backend_once, load_auto_backend_win32, NULL, NULL)) return NULL;
@@ -129,7 +129,7 @@ const char *rxvm_jit_auto_backend_load_error(void) {
 static pthread_once_t g_auto_backend_once = PTHREAD_ONCE_INIT;
 static struct {
     void *handle;
-    const rxvm_auto_backend_v4 *api;
+    const rxvm_auto_backend_v5 *api;
     char load_error[512];
 } g_auto_backend;
 
@@ -189,7 +189,7 @@ static void load_auto_backend_once(void) {
         rxvm_jit_get_auto_backend_fn get_auto;
         _Static_assert(sizeof(get_auto) == sizeof(sym), "POSIX dlsym function pointer size");
         memcpy(&get_auto, &sym, sizeof(get_auto));
-        const rxvm_auto_backend_v4 *api = get_auto();
+        const rxvm_auto_backend_v5 *api = get_auto();
         if (backend_compatible(api)) {
             g_auto_backend.handle = handle;
             g_auto_backend.api = api;
@@ -210,7 +210,7 @@ static void load_auto_backend_once(void) {
     dlclose(handle);
 }
 
-static const rxvm_auto_backend_v4 *ensure_auto_backend(void) {
+static const rxvm_auto_backend_v5 *ensure_auto_backend(void) {
     const char *prebuilt = getenv("CREXX_RXVM_JIT_PREBUILT_DIR");
     if (prebuilt && *prebuilt) return NULL;
     if (pthread_once(&g_auto_backend_once, load_auto_backend_once) != 0) return NULL;
@@ -222,7 +222,7 @@ const char *rxvm_jit_auto_backend_load_error(void) {
     return g_auto_backend.load_error;
 }
 #else
-static const rxvm_auto_backend_v4 *ensure_auto_backend(void) {
+static const rxvm_auto_backend_v5 *ensure_auto_backend(void) {
     return NULL;
 }
 
@@ -236,31 +236,31 @@ int rxvm_jit_auto_backend_available(void) {
 }
 
 int rxvm_jit_auto_wasm32_available(void) {
-    const rxvm_auto_backend_v4 *api = ensure_auto_backend();
+    const rxvm_auto_backend_v5 *api = ensure_auto_backend();
     return (api && api->has_wasm32_target) ? 1 : 0;
 }
 
 void *rxvm_jit_auto_session_create(const rxvm_auto_callbacks *callbacks) {
-    const rxvm_auto_backend_v4 *api = ensure_auto_backend();
+    const rxvm_auto_backend_v5 *api = ensure_auto_backend();
     return api ? api->create_session(callbacks) : NULL;
 }
 
 void rxvm_jit_auto_session_destroy(void *session) {
     if (session) {
-        const rxvm_auto_backend_v4 *api = ensure_auto_backend();
+        const rxvm_auto_backend_v5 *api = ensure_auto_backend();
         if (api) api->destroy_session(session);
     }
 }
 
 int rxvm_jit_auto_compile_batch(void *session, const rxvm_auto_batch *batch,
                                 rxvm_auto_fn *out_entries) {
-    const rxvm_auto_backend_v4 *api = ensure_auto_backend();
+    const rxvm_auto_backend_v5 *api = ensure_auto_backend();
     if (!session || !api) return 0;
     return api->compile_batch(session, batch, out_entries);
 }
 
 int rxvm_jit_auto_emit_forge_object(void *session, const rxvm_forge_object_request *request) {
-    const rxvm_auto_backend_v4 *api = ensure_auto_backend();
+    const rxvm_auto_backend_v5 *api = ensure_auto_backend();
     if (!api || !request) return 0;
     return api->emit_forge_object(session, request);
 }
@@ -269,7 +269,7 @@ int rxvm_jit_auto_write_static_archive(const char *archive_path,
                                        uint32_t member_count,
                                        const char *const *object_paths,
                                        uint32_t target_kind) {
-    const rxvm_auto_backend_v4 *api = ensure_auto_backend();
+    const rxvm_auto_backend_v5 *api = ensure_auto_backend();
     if (!api || !archive_path || !*archive_path) return 0;
     return api->write_static_archive(archive_path, member_count, object_paths, target_kind);
 }

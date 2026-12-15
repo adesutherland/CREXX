@@ -1,0 +1,12 @@
+/* Unlike a branch to an ancestor, IGNORE resumes at the leaf's RET -1.
+ * Only the first iteration contributes to the sum: (3 * 1 + 1) + 1. */
+.globals=0
+driver() .expose=fault.driver
+    .meta "fault.driver"="b" ".int" driver() "kind=.int"
+main() .locals=2
+    sigignore "OUT_OF_RANGE"
+    load r1,1
+    call1 r0,driver(),r1
+    itos r0
+    say r0
+    ret 0

@@ -1,0 +1,31 @@
+/* A helper can decline a valid destination with existing attributes.
+ * Replay finishes ISTYPE and must continue through both caller returns. */
+.meta "witness.box"="b" ".unknown" .class
+.globals=0
+main() .locals=2
+    call r1,sum()
+    itos r1
+    say r1
+    ret 0
+
+sum() .locals=3
+    load r0,0
+    load r1,2
+again:
+    call r2,bridge()
+    iadd r0,r0,r2
+    dec r1
+    bgt again,r1,0
+    ret r0
+
+bridge() .locals=2
+    call r1,typed()
+    iadd r0,r1,10
+    ret r0
+
+typed() .locals=3
+    setattrs r1,1
+    objtype r2,"witness.box"
+    istype r1,r2,"witness.box"
+    iadd r0,r1,10
+    ret r0

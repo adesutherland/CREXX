@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -285,10 +286,10 @@ def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
             _, build, run = run_forged_witness(rxforge, rxbin, flags, expected, iso, aot_env)
             if name == "forge_native_rxpa":
                 stats = parse_stats(run.stderr)
-                # main has SAY, leaving exactly hot_loop and read_entries eligible.
-                require(stats.get("aot_procs") == "2" and int(stats.get("root_calls", 0)) > 0
+                # main has SAY. Both leaves and their separate loops run in AOT.
+                require(stats.get("aot_procs") == "4" and int(stats.get("root_calls", 0)) > 0
                         and stats.get("deopts") == "0" and stats.get("sync_cold") == "0",
-                        f"{name} rxforge {flags} did not use both native bodies:\n{run.stderr}")
+                        f"{name} rxforge {flags} did not use all four native bodies:\n{run.stderr}")
                 words = parse_forge_stats(build.stderr).get("snap_code_words")
                 require(words is not None and int(words) > 0, build.stderr)
                 code_words.append(int(words))
@@ -297,9 +298,9 @@ def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
                         f"native signal never crossed an AOT frame:\n{run.stderr}")
 
         if code_words:
-            # Only the 56-word read_entries body can compact. It needs one
-            # anchor and no retained instructions, including either RXPA call.
-            require(code_words[0] - code_words[1] == 56 - 1,
+            # Only the fixed leaf compacts. Its instruction widths are
+            # 3+2+5+4+4+2+4+2. The counted leaf and its caller remain full.
+            require(code_words[0] - code_words[1] == 26 - 1,
                     f"native caller leaf did not compact: snapshot words {code_words}")
 
 
@@ -357,6 +358,115 @@ def check_stripped_pool(rxas, vm, rxforge, rxlink, work, iso, aot_env):
                     f"stripped snapshot retained a large literal or dead source: {pool_sizes}")
             require(file_sizes[0] - file_sizes[1] >= payload_bytes,
                     f"stripped executable retained duplicated payload: {file_sizes}")
+
+
+def check_reachable_forged_calls(rxas, vm, rxlink, rxforge, work, iso, env):
+    sources = Path(__file__).with_name("rxas")
+    # The real ISTYPE succeeds after a fast-path refusal. Its successor,
+    # the bridge and the loop must finish in the reconstructed call chain.
+    replay = assemble_witness(rxas, sources / "forge_helper_replay.rxas", work, env)
+    ref = run_cmd([vm, "--no-jit", "--no-autoload", replay], env)
+    require(ref.returncode == 0 and ref.stdout.splitlines() == ["42"], ref.stderr)
+    _, _, run = run_forged_witness(rxforge, replay, ["-s"], ["42"], iso, env)
+    stats = parse_stats(run.stderr)
+    require(stats.get("aot_procs") == "3" and stats.get("deopts") == "2", run.stderr)
+
+    dispatch = assemble_witness(rxas, sources / "forge_dispatch_reach.rxas", work, env)
+    main = assemble_witness(rxas, sources / "forge_fault_signals.rxas", work, env)
+    chain = assemble_witness(rxas, sources / "forge_fault_chain.rxas", work, env)
+    resume = assemble_witness(rxas, sources / "forge_fault_resume.rxas", work, env)
+    for stem, modules in [("dispatch_reach", [dispatch]), ("fault_reach", [main, chain]),
+                          ("fault_resume", [resume, chain])]:
+        rxbin = work / (stem + ".rxbin")
+        link = run_cmd([rxlink, "-o", rxbin, *modules], env)
+        require(link.returncode == 0, f"{stem} link failed:\n{link.stderr}")
+        runners = [[vm, "--no-jit", "--no-autoload", rxbin, "-a"]]
+        words = []
+        for flags in ([], ["-s"]):
+            exe = exe_path(iso / (stem + ("_stripped" if flags else "_full")))
+            build = run_cmd([rxforge, "-O2", *flags, "--no-stdlib", "-o", exe, rxbin], env)
+            require(build.returncode == 0, f"{stem} rxforge {flags}:\n{build.stderr}")
+            code_words = parse_forge_stats(build.stderr).get("snap_code_words")
+            require(code_words is not None and int(code_words) > 0, build.stderr)
+            words.append(int(code_words))
+            runners.append([exe, "--"])
+
+        if stem == "fault_resume":
+            # The same checked range now resumes inside the leaf. It and
+            # every caller need a complete interpreter continuation.
+            require(words[0] == words[1], f"resuming chain lost code: {words}")
+            for index, runner in enumerate(runners):
+                run = run_cmd(runner, env, cwd=iso)
+                require(run.returncode == 0 and run.stdout.splitlines() == ["5"],
+                        f"ignored range with {runner}:\n{run.stdout}\n{run.stderr}")
+                if index:
+                    require(parse_stats(run.stderr).get("deopts") == "3", run.stderr)
+            continue
+
+        for index, runner in enumerate(runners):
+            if stem == "dispatch_reach":
+                run = run_cmd(runner, env, cwd=iso)
+                require(run.returncode == 0 and run.stdout.splitlines() == ["538"],
+                        f"dispatch result with {runner}:\n{run.stdout}\n{run.stderr}")
+                if index:
+                    stats = parse_stats(run.stderr)
+                    # Nine method calls (no callees) plus one direct loop entry.
+                    require(stats.get("root_calls") == "10" and stats.get("sync_cold") == "0"
+                            and stats.get("deopts") == "0", run.stderr)
+            else:
+                check_forged_faults(runner, index != 0, index == 2, iso, env)
+
+        if stem == "dispatch_reach":
+            # ordinary_leaf can drop LOAD, BLEN, NULL, three four-word
+            # arithmetic ops and RET. Allow one anchor. The method itself
+            # is only ten words, so removing it cannot satisfy this check.
+            minimum_removed = 3 + 3 + 2 + 12 + 2 - 1
+        else:
+            # The bridge (11 words) and leaf (49) need one anchor each
+            # and only the four-word ICHKRNG for replay.
+            minimum_removed = 11 + 49 - 2 - 4
+        require(words[0] - words[1] >= minimum_removed,
+                f"{stem} removed fewer than {minimum_removed} snapshot words: {words}")
+
+
+def check_forged_faults(runner, forged, stripped, iso, env):
+    safe = run_cmd([*runner, "catch", "safe"], env, cwd=iso)
+    require(safe.returncode == 0 and safe.stdout.splitlines() == ["38"],
+            f"safe chain with {runner}:\n{safe.stdout}\n{safe.stderr}")
+    if forged:
+        stats = parse_stats(safe.stderr)
+        require(stats.get("root_calls") == "1" and stats.get("deopts") == "0"
+                and stats.get("sync_cold") == "0", safe.stderr)
+
+    for kind, signal in [("range", "OUT_OF_RANGE"), ("overflow", "OVERFLOW_UNDERFLOW")]:
+        result = "-29" if kind == "range" else "-9223372036854775808"
+        for mode, expected in [("catch", [signal, result]), ("branch", [kind + " branch"])]:
+            run = run_cmd([*runner, mode, kind], env, cwd=iso)
+            require(run.returncode == 0 and run.stdout.splitlines() == expected,
+                    f"{mode} {kind} with {runner}:\n{run.stdout}\n{run.stderr}")
+            if forged:
+                stats = parse_stats(run.stderr)
+                # CATCH also calls state() to observe the committed value.
+                roots, deopts = ("130", "130") if mode == "branch" else ("2", "1")
+                require(stats.get("root_calls") == roots and stats.get("deopts") == deopts,
+                        run.stderr)
+        halt = run_cmd([*runner, "halt", kind], env, cwd=iso)
+        require(halt.returncode != 0 and not halt.stdout and f"(SIGNAL {signal})" in halt.stderr,
+                f"unhandled {kind} with {runner}:\n{halt.stdout}\n{halt.stderr}")
+        # The VM prints canonical caller coordinates. In module 2 the driver
+        # fills the first 26 words; its CALL2 ends at 13. The bridge's CALL2
+        # ends at 30 before stripping and uses its single anchor at 26 after.
+        # The CALL1 to driver ends at word 81 of the interpreter-owned main.
+        callers = re.findall(r"called from:\n\s+at module (\d+) \([^\n]*\) address (\d+) ",
+                             halt.stderr)
+        expected_callers = [("2", "26" if stripped else "30"), ("2", "13"), ("1", "81")]
+        require(callers == expected_callers,
+                f"expected bridge, driver, main at {expected_callers}:\n{halt.stderr}")
+
+    panic = run_cmd([*runner, "catch", "primitive"], env, cwd=iso)
+    require(panic.returncode != 0 and not panic.stdout and "VM ERROR:" in panic.stderr
+            and "(OUT_OF_RANGE)" in panic.stderr,
+            f"protected primitive bounds check with {runner}:\n{panic.stdout}\n{panic.stderr}")
 
 
 def main() -> None:
@@ -672,6 +782,7 @@ def main() -> None:
         rxlink = (vm.parent / f"rxlink{exe_suf}").resolve()
         if rxlink.is_file():
             check_stripped_pool(rxas, vm, rxforge, rxlink, work, iso, aot_env)
+            check_reachable_forged_calls(rxas, vm, rxlink, rxforge, work, iso, aot_env)
             shared_dir = work / "shared_pool_8mod"
             shared_dir.mkdir()
             member_bins: list[Path] = []

@@ -1,28 +1,40 @@
-/* The interpreter enters hot_loop. Its leaf calls RXFS twice with two
- * distinct output arrays. Only the leaf can shed its full bytecode body. */
+/* Two call chains return independent results from RXFS and inspect different
+ * exposed arrays. The counted leaf must retain its replayable bytecode. */
 .globals=0
 listdir() .expose=rxfs.listdir
     .meta "rxfs.listdir"="b" ".int" listdir() "path=.string,expose entries=.string[*]"
     .meta "rxfs.listdir"=".provider" "rxfs"
 
-main() .locals=2
+main() .locals=5
     load r1,2
-    call1 r0,hot_loop(),r1
+    call r0,hot_loop()
+    call1 r3,counted_loop(),r1
+    iadd r0,r0,r3
     itos r0
     say r0
     ret 0
+
+counted_loop() .locals=4
+    load r0,0
+    load r2,32
+counted_again:
+    call1 r3,read_counted(),a1
+    iadd r0,r0,r3
+    dec r2
+    bgt counted_again,r2,0
+    ret r0
 
 hot_loop() .locals=4
     load r1,0
     load r2,32
 again:
-    call1 r3,read_entries(),a1
+    call r3,read_entries()
     iadd r1,r1,r3
     dec r2
     bgt again,r2,0
     ret r1
 
-read_entries() .locals=10
+read_entries() .locals=6
     load r1,"entries"
     null r2
     call2 r3,listdir(),r1,r2
@@ -30,14 +42,15 @@ read_entries() .locals=10
     seq r5,r4,"only.entry"
     unlink r4
     iadd r0,r3,r5
+    ret r0
 
+read_counted() .locals=10
     icopy r6,a1
-    scopy r7,r1
+    load r7,"entries"
     null r8
     call r9,listdir(),r6
     attrlink r4,r8,1
     seq r5,r4,"only.entry"
     unlink r4
-    iadd r0,r0,r5
-    iadd r0,r0,r9
+    iadd r0,r5,r9
     ret r0

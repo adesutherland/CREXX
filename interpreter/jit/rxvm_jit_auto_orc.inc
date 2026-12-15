@@ -1,5 +1,7 @@
 /* LLVM ORC lowering, relocatable object cache, and batch compiler for CREXX_RXVM_JIT=auto. */
 
+#include "../rxsignal.h"
+
 #if LLVM_VERSION_MAJOR >= 18
 using AutoCgOptLevel = llvm::CodeGenOptLevel;
 #else
@@ -161,6 +163,7 @@ static void hash_proc_desc(AutoHash128 &h,
     h.pod(d.pure_int_return);
     h.pod(d.small_inlineable);
     h.pod(d.has_explicit_deopt);
+    h.pod(d.has_guard_tokens);
     h.pod(d.memo_kind);
     h.pod(d.memo_bucket_mask);
     h.pod(d.overrides_num_ctx);
@@ -597,6 +600,7 @@ struct AutoProcLower {
     std::vector<DeoptEdge> leaf_deopts{};
     std::vector<CallerDeoptEdge> caller_deopts{};
     std::vector<llvm::BasicBlock *> pc_deopt_bbs{};
+    llvm::BasicBlock *sig_deopt_bbs[RXSIGNAL_MAX]{};
 
     AutoProcLower(llvm::Module &m, const rxvm_auto_batch &b, const rxvm_auto_proc_desc &d,
                   llvm::Function *f, llvm::Function *const *fns, const uint8_t *direct_ok,
@@ -737,17 +741,27 @@ struct AutoProcLower {
         }
     }
 
+    unsigned guard_signal(uint32_t pc) const {
+        return desc.has_guard_tokens ? pc >> RXVM_AUTO_FAULT_PC_SHIFT : 0u;
+    }
+
+    uint32_t raw_pc(uint32_t pc) const {
+        return desc.has_guard_tokens ? (pc & RXVM_AUTO_FAULT_PC_MASK) : pc;
+    }
+
     llvm::BasicBlock *deopt_bb_for_pc(uint32_t pc) {
-        if (pc >= desc.start_pc && (pc - desc.start_pc) < pc_deopt_bbs.size()) {
-            auto *&bb = pc_deopt_bbs[pc - desc.start_pc];
-            if (!bb) {
-                bb = add_bb("deopt.pc");
-                leaf_deopts.push_back({bb, pc});
-            }
-            return bb;
+        llvm::BasicBlock **slot = nullptr;
+        if (unsigned sig = guard_signal(pc)) {
+            // Every typed exit belongs to this compact procedure's entry stub.
+            assert(raw_pc(pc) == desc.start_pc);
+            slot = &sig_deopt_bbs[sig];
+        } else if (pc >= desc.start_pc && (pc - desc.start_pc) < pc_deopt_bbs.size()) {
+            slot = &pc_deopt_bbs[pc - desc.start_pc];
         }
+        if (slot && *slot) return *slot;
         auto *bb = add_bb("deopt.pc");
         leaf_deopts.push_back({bb, pc});
+        if (slot) *slot = bb;
         return bb;
     }
 
@@ -764,6 +778,16 @@ struct AutoProcLower {
         open = true;
     }
 
+    // An unretained integer operation owns its wrapped result even on overflow.
+    // A retained operation re-executes in the interpreter and writes it there.
+    template <typename Store>
+    void commit_integer_result(llvm::Value *ok, uint32_t pc, Store store) {
+        bool replay = guard_signal(pc) == 0;
+        if (replay) guard_true(ok, pc);
+        store();
+        if (!replay) guard_true(ok, pc);
+    }
+
     void emit_poll(uint32_t pc) {
         auto *pend_ptr = ir.CreateLoad(ptr, byte_gep(rt_arg, rt_off_pending()));
         const unsigned pbits = lay.sig_atomic_bits
@@ -773,7 +797,7 @@ struct AutoProcLower {
         auto *val = ir.CreateLoad(pend_ty, pend_ptr);
         val->setAlignment(llvm::Align((pbits / 8u) ? (pbits / 8u) : 1u));
         val->setAtomic(llvm::AtomicOrdering::Monotonic);
-        guard_true(ir.CreateICmpEQ(val, llvm::ConstantInt::get(pend_ty, 0)), pc);
+        guard_true(ir.CreateICmpEQ(val, llvm::ConstantInt::get(pend_ty, 0)), raw_pc(pc));
     }
 
     llvm::Value *fixed_slot_ptr_of(uint32_t r) {
@@ -839,7 +863,7 @@ struct AutoProcLower {
             return fixed_slot_ptr_of(r);
         }
         if (r >= slot_ptrs.size() || !slot_ptrs[r]) {
-            guard_true(ir.getFalse(), pc);
+            guard_true(ir.getFalse(), raw_pc(pc));
             return llvm::ConstantPointerNull::get(ptr);
         }
         return ir.CreateLoad(ptr, slot_ptrs[r]);
@@ -1054,21 +1078,17 @@ struct AutoProcLower {
         return llvm::ConstantFP::get(f64, 0.0);
     }
 
-    llvm::Value *eval_alu(uint8_t subop, llvm::Value *lhs, llvm::Value *rhs, uint32_t pc) {
+    llvm::Value *eval_alu(uint8_t subop, llvm::Value *lhs, llvm::Value *rhs, uint32_t pc,
+                          llvm::Value *&overflow_ok) {
         switch (static_cast<rxvm_auto_alu>(subop)) {
-            case AUTO_ALU_ADD: {
-                auto *ov = ir.CreateBinaryIntrinsic(llvm::Intrinsic::sadd_with_overflow, lhs, rhs);
-                guard_true(ir.CreateNot(ir.CreateExtractValue(ov, 1)), pc);
-                return ir.CreateExtractValue(ov, 0);
-            }
-            case AUTO_ALU_SUB: {
-                auto *ov = ir.CreateBinaryIntrinsic(llvm::Intrinsic::ssub_with_overflow, lhs, rhs);
-                guard_true(ir.CreateNot(ir.CreateExtractValue(ov, 1)), pc);
-                return ir.CreateExtractValue(ov, 0);
-            }
+            case AUTO_ALU_ADD:
+            case AUTO_ALU_SUB:
             case AUTO_ALU_MUL: {
-                auto *ov = ir.CreateBinaryIntrinsic(llvm::Intrinsic::smul_with_overflow, lhs, rhs);
-                guard_true(ir.CreateNot(ir.CreateExtractValue(ov, 1)), pc);
+                auto intrinsic = subop == AUTO_ALU_ADD ? llvm::Intrinsic::sadd_with_overflow
+                               : subop == AUTO_ALU_SUB ? llvm::Intrinsic::ssub_with_overflow
+                                                       : llvm::Intrinsic::smul_with_overflow;
+                auto *ov = ir.CreateBinaryIntrinsic(intrinsic, lhs, rhs);
+                overflow_ok = ir.CreateNot(ir.CreateExtractValue(ov, 1));
                 return ir.CreateExtractValue(ov, 0);
             }
             case AUTO_ALU_DIV:
@@ -1153,7 +1173,8 @@ struct AutoProcLower {
         ir.SetInsertPoint(detach_bb);
         auto *fty = llvm::FunctionType::get(i32, {ptr}, false);
         auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_cow_detach_binary", fty), {dst});
-        guard_true(ir.CreateICmpEQ(rc, ir.getInt32(0)), pc);
+        uint32_t failure = guard_signal(pc) ? RXVM_AUTO_FAULT_PC(RXSIGNAL_FAILURE, raw_pc(pc)) : pc;
+        guard_true(ir.CreateICmpEQ(rc, ir.getInt32(0)), failure);
         auto *bp_new = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
         auto *detach_end = ir.GetInsertBlock();
         ir.CreateBr(cont_bb);
@@ -1432,7 +1453,7 @@ struct AutoProcLower {
         }
         for (uint32_t i = 0; i < n_insts; ++i) {
             const auto &ins = desc.insts[i];
-            if (ins.pc > max_pc) max_pc = ins.pc;
+            max_pc = std::max(max_pc, raw_pc(ins.pc));
             if (ins.op == AUTO_OP_DEC_UNARY || ins.op == AUTO_OP_DEC_RRR ||
                 ins.op == AUTO_OP_DEC_LIT || ins.op == AUTO_OP_BR_DEC_RR) {
                 proc_needs_dec = true;
@@ -1761,7 +1782,9 @@ struct AutoProcLower {
             auto *acq_ty = llvm::FunctionType::get(ptr, {ptr, i32, i32}, false);
             auto *fresh_wf = ir.CreateCall(ext_cb("rxvm_auto_cb_acquire_warm_frame", acq_ty),
                 {rt_arg, ir.getInt32(desc.proc_id), d});
-            guard_true(ir.CreateIsNotNull(fresh_wf), desc.start_pc);
+            uint32_t alloc_failure = desc.has_guard_tokens
+                ? RXVM_AUTO_FAULT_PC(RXSIGNAL_FAILURE, desc.start_pc) : desc.start_pc;
+            guard_true(ir.CreateIsNotNull(fresh_wf), alloc_failure);
             auto *alloc_done = ir.GetInsertBlock();
             ir.CreateBr(ready_wf);
 
@@ -1934,8 +1957,9 @@ struct AutoProcLower {
                 case AUTO_OP_BCTP: {
                     auto *v = read_int(ins.r0, ins.pc);
                     auto *ov = ir.CreateBinaryIntrinsic(llvm::Intrinsic::sadd_with_overflow, v, ir.getInt64(1));
-                    guard_true(ir.CreateNot(ir.CreateExtractValue(ov, 1)), ins.pc);
-                    write_int_raw(ins.r0, ir.CreateExtractValue(ov, 0), ins.pc, false);
+                    commit_integer_result(ir.CreateNot(ir.CreateExtractValue(ov, 1)), ins.pc, [&] {
+                        write_int_raw(ins.r0, ir.CreateExtractValue(ov, 0), ins.pc, false);
+                    });
                     jump_to(ins.target0, desc.insts[ins.target0].pc);
                     break;
                 }
@@ -1965,11 +1989,10 @@ struct AutoProcLower {
                         ok = ir.CreateAnd(ok, ir.CreateNot(ir.CreateExtractValue(ov1, 1)));
                         nv1 = ir.CreateExtractValue(ov1, 0);
                     }
-                    guard_true(ok, ins.pc);
-                    write_int_raw(ins.r0, ir.CreateExtractValue(ov0, 0), ins.pc, false);
-                    if (ins.r1 != UINT32_MAX) {
-                        write_int_raw(ins.r1, nv1, ins.pc, false);
-                    }
+                    commit_integer_result(ok, ins.pc, [&] {
+                        write_int_raw(ins.r0, ir.CreateExtractValue(ov0, 0), ins.pc, false);
+                        if (ins.r1 != UINT32_MAX) write_int_raw(ins.r1, nv1, ins.pc, false);
+                    });
                     if (i + 1 < n_insts) {
                         jump_to(i + 1, desc.insts[i + 1].pc);
                     }
@@ -2425,27 +2448,25 @@ struct AutoProcLower {
                     auto *ov = ir.CreateBinaryIntrinsic(
                         ins.imm >= 0 ? llvm::Intrinsic::sadd_with_overflow : llvm::Intrinsic::ssub_with_overflow,
                         v, ir.getInt64(ins.imm >= 0 ? ins.imm : -ins.imm));
-                    guard_true(ir.CreateNot(ir.CreateExtractValue(ov, 1)), ins.pc);
-                    write_int_raw(ins.r0, ir.CreateExtractValue(ov, 0), ins.pc, false);
+                    commit_integer_result(ir.CreateNot(ir.CreateExtractValue(ov, 1)), ins.pc, [&] {
+                        write_int_raw(ins.r0, ir.CreateExtractValue(ov, 0), ins.pc, false);
+                    });
                     break;
                 }
-                case AUTO_OP_ALU_RRR: {
-                    auto *lhs = read_int(ins.r1, ins.pc);
-                    auto *rhs = read_int(ins.r2, ins.pc);
-                    auto *res = eval_alu(ins.subop, lhs, rhs, ins.pc);
-                    write_int_raw(ins.r0, res, ins.pc, true);
-                    break;
-                }
-                case AUTO_OP_ALU_RRI: {
-                    auto *lhs = read_int(ins.r1, ins.pc);
-                    auto *res = eval_alu(ins.subop, lhs, ir.getInt64(ins.imm), ins.pc);
-                    write_int_raw(ins.r0, res, ins.pc, true);
-                    break;
-                }
+                case AUTO_OP_ALU_RRR:
+                case AUTO_OP_ALU_RRI:
                 case AUTO_OP_ALU_RIR: {
-                    auto *rhs = read_int(ins.r2, ins.pc);
-                    auto *res = eval_alu(ins.subop, ir.getInt64(ins.imm), rhs, ins.pc);
-                    write_int_raw(ins.r0, res, ins.pc, true);
+                    llvm::Value *lhs = op == AUTO_OP_ALU_RIR ? ir.getInt64(ins.imm) : read_int(ins.r1, ins.pc);
+                    llvm::Value *rhs = op == AUTO_OP_ALU_RRI ? ir.getInt64(ins.imm) : read_int(ins.r2, ins.pc);
+                    llvm::Value *overflow_ok = nullptr;
+                    auto *res = eval_alu(ins.subop, lhs, rhs, ins.pc, overflow_ok);
+                    if (overflow_ok) {
+                        commit_integer_result(overflow_ok, ins.pc, [&] {
+                            write_int_raw(ins.r0, res, ins.pc, guard_signal(ins.pc) == 0);
+                        });
+                    } else {
+                        write_int_raw(ins.r0, res, ins.pc, true);
+                    }
                     break;
                 }
                 case AUTO_OP_CMP_RRR: {
@@ -2982,19 +3003,21 @@ struct AutoProcLower {
                     write_int_raw(ins.r0, ir.CreateZExtOrTrunc(bl, i64), ins.pc, true);
                     break;
                 }
+                // Like rxvm_binary_range and rxvm_packed_range, use the
+                // logical extent even when a provider owns the payload.
+                // A representation check here would fabricate a range fault.
                 case AUTO_OP_BGET: {
                     auto *src = read_ptr(ins.r1, ins.pc, true);
                     auto *off = read_int(ins.r2, ins.pc);
                     auto *bl_w = ir.CreateLoad(word, byte_gep(src, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
                     auto *bp = ir.CreateLoad(ptr, byte_gep(src, lay.binary_value_offset));
-                    auto *nat = ir.CreateLoad(ptr, byte_gep(src, lay.native_ops_offset));
                     const uint32_t w = ins.subop;
                     auto *in_rng = ir.CreateAnd(
                         ir.CreateICmpSGE(off, ir.getInt64(0)),
                         ir.CreateAnd(ir.CreateICmpUGE(bl, ir.getInt64(w)),
                                      ir.CreateICmpULE(off, ir.CreateSub(bl, ir.getInt64(w)))));
-                    guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    guard_true(ir.CreateAnd(in_rng, ir.CreateIsNotNull(bp)), ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, off);
                     llvm::Value *res = nullptr;
                     if (w == 1) {
@@ -3055,7 +3078,6 @@ struct AutoProcLower {
                     auto *bl_w = ir.CreateLoad(word, byte_gep(dst, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
                     llvm::Value *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
-                    auto *nat = ir.CreateLoad(ptr, byte_gep(dst, lay.native_ops_offset));
                     const uint32_t w = ins.subop;
                     const bool is_signed = (ins.flags & 1u) != 0u;
                     auto *in_rng = ir.CreateAnd(
@@ -3077,7 +3099,7 @@ struct AutoProcLower {
                             : ir.CreateICmpULE(val, ir.getInt64(4294967295ULL));
                     }
                     guard_true(ir.CreateAnd(ir.CreateAnd(in_rng, val_ok),
-                                            ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                                            ir.CreateIsNotNull(bp)), ins.pc);
                     bp = ensure_binary_cow_writable(dst, bp, ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, off);
                     if (w == 1) {
@@ -3105,10 +3127,9 @@ struct AutoProcLower {
                     auto *bl_w = ir.CreateLoad(word, byte_gep(src, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
                     auto *bp = ir.CreateLoad(ptr, byte_gep(src, lay.binary_value_offset));
-                    auto *nat = ir.CreateLoad(ptr, byte_gep(src, lay.native_ops_offset));
                     auto *in_rng = ir.CreateAnd(ir.CreateICmpSGE(idx, ir.getInt64(0)),
                                                 ir.CreateICmpULT(idx, ir.CreateLShr(bl, 3)));
-                    guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    guard_true(ir.CreateAnd(in_rng, ir.CreateIsNotNull(bp)), ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, ir.CreateShl(idx, 3));
                     auto *ld = ir.CreateLoad(i64, addr);
                     ld->setAlignment(llvm::Align(1));
@@ -3123,10 +3144,9 @@ struct AutoProcLower {
                     auto *bl_w = ir.CreateLoad(word, byte_gep(dst, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
                     llvm::Value *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
-                    auto *nat = ir.CreateLoad(ptr, byte_gep(dst, lay.native_ops_offset));
                     auto *in_rng = ir.CreateAnd(ir.CreateICmpSGE(idx, ir.getInt64(0)),
                                                 ir.CreateICmpULT(idx, ir.CreateLShr(bl, 3)));
-                    guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    guard_true(ir.CreateAnd(in_rng, ir.CreateIsNotNull(bp)), ins.pc);
                     bp = ensure_binary_cow_writable(dst, bp, ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, ir.CreateShl(idx, 3));
                     auto *st = ir.CreateStore(val, addr);
@@ -3139,10 +3159,9 @@ struct AutoProcLower {
                     auto *bl_w = ir.CreateLoad(word, byte_gep(src, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
                     auto *bp = ir.CreateLoad(ptr, byte_gep(src, lay.binary_value_offset));
-                    auto *nat = ir.CreateLoad(ptr, byte_gep(src, lay.native_ops_offset));
                     auto *in_rng = ir.CreateAnd(ir.CreateICmpSGE(idx, ir.getInt64(0)),
                                                 ir.CreateICmpULT(idx, ir.CreateLShr(bl, 3)));
-                    guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    guard_true(ir.CreateAnd(in_rng, ir.CreateIsNotNull(bp)), ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, ir.CreateShl(idx, 3));
                     auto *ld = ir.CreateLoad(f64, addr);
                     ld->setAlignment(llvm::Align(1));
@@ -3157,10 +3176,9 @@ struct AutoProcLower {
                     auto *bl_w = ir.CreateLoad(word, byte_gep(dst, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
                     llvm::Value *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
-                    auto *nat = ir.CreateLoad(ptr, byte_gep(dst, lay.native_ops_offset));
                     auto *in_rng = ir.CreateAnd(ir.CreateICmpSGE(idx, ir.getInt64(0)),
                                                 ir.CreateICmpULT(idx, ir.CreateLShr(bl, 3)));
-                    guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    guard_true(ir.CreateAnd(in_rng, ir.CreateIsNotNull(bp)), ins.pc);
                     bp = ensure_binary_cow_writable(dst, bp, ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, ir.CreateShl(idx, 3));
                     auto *st = ir.CreateStore(val, addr);
@@ -3173,13 +3191,12 @@ struct AutoProcLower {
                     auto *bl_w = ir.CreateLoad(word, byte_gep(src, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
                     auto *bp = ir.CreateLoad(ptr, byte_gep(src, lay.binary_value_offset));
-                    auto *nat = ir.CreateLoad(ptr, byte_gep(src, lay.native_ops_offset));
                     const uint32_t w = ins.subop;
                     auto *in_rng = ir.CreateAnd(
                         ir.CreateICmpSGE(off, ir.getInt64(0)),
                         ir.CreateAnd(ir.CreateICmpUGE(bl, ir.getInt64(w)),
                                      ir.CreateICmpULE(off, ir.CreateSub(bl, ir.getInt64(w)))));
-                    guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    guard_true(ir.CreateAnd(in_rng, ir.CreateIsNotNull(bp)), ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, off);
                     llvm::Value *res = nullptr;
                     if (w == 4) {
@@ -3226,13 +3243,12 @@ struct AutoProcLower {
                     auto *bl_w = ir.CreateLoad(word, byte_gep(dst, lay.binary_length_offset));
                     auto *bl = ir.CreateZExtOrTrunc(bl_w, i64);
                     llvm::Value *bp = ir.CreateLoad(ptr, byte_gep(dst, lay.binary_value_offset));
-                    auto *nat = ir.CreateLoad(ptr, byte_gep(dst, lay.native_ops_offset));
                     const uint32_t w = ins.subop;
                     auto *in_rng = ir.CreateAnd(
                         ir.CreateICmpSGE(off, ir.getInt64(0)),
                         ir.CreateAnd(ir.CreateICmpUGE(bl, ir.getInt64(w)),
                                      ir.CreateICmpULE(off, ir.CreateSub(bl, ir.getInt64(w)))));
-                    guard_true(ir.CreateAnd(in_rng, ir.CreateAnd(ir.CreateIsNotNull(bp), ir.CreateIsNull(nat))), ins.pc);
+                    guard_true(ir.CreateAnd(in_rng, ir.CreateIsNotNull(bp)), ins.pc);
                     bp = ensure_binary_cow_writable(dst, bp, ins.pc);
                     auto *addr = ir.CreateGEP(i8, bp, off);
                     if (w == 4) {
@@ -3705,10 +3721,10 @@ struct AutoProcLower {
                     auto *ty = llvm::FunctionType::get(i32,
                         {ptr, i32, i32, i32, i32, ptr, i32, ptr, i32}, false);
                     auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_call_native", ty),
-                        {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc),
+                        {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(raw_pc(ins.pc)),
                          ir.getInt32(ins.target1), ir.getInt32(ins.aux), result, argc, argv,
                          ir.getInt32(fixed && !ins.flags && ins.r0 != UINT32_MAX)});
-                    guard_true(ir.CreateICmpEQ(rc, ir.getInt32(RXVM_AUTO_OK)), ins.pc);
+                    guard_true(ir.CreateICmpEQ(rc, ir.getInt32(RXVM_AUTO_OK)), raw_pc(ins.pc));
                     /* An external interrupt after the provider completed
                      * must resume at NEXT, never execute the call twice. */
                     emit_poll(ins.target1);

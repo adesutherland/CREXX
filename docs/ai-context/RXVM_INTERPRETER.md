@@ -3234,6 +3234,9 @@ static forged-package binder under `interpreter/jit/`:
   call and continues at its successor after delivery. The checked submission
   service `rxinvoke.invoke` enters the interpreter before invoking the provider
   so it can initialize and run a bytecode child exactly once.
+- **Dynamic calls** enter an available compiled body after module initialization.
+  `DCALL` captures the argument count once and uses the same checked argument
+  window as a counted direct call. An unsupported window falls back to the VM.
 - **Optional LLVM ORC backend (`rxvm_jit_orc` / `librxvm_jit_orc`)**: controlled
   by `-DCREXX_ENABLE_JIT=AUTO|ON|OFF` (`AUTO` enables it on Darwin/Linux when
   `LLVM` is installed and sanitizers/profiling/single-thread mode are inactive;
@@ -3293,7 +3296,24 @@ static forged-package binder under `interpreter/jit/`:
     independent of pool offsets. The forge builder owns the relocated copy
     and keeps the original literals alive through object emission. If a pool
     cannot be validated or copied, it remains intact.
+  - AOT selection and stripping share a walk from the program entry,
+    initializers and task targets. Reachable dynamic calls add interface and
+    provider targets. Each reachable RXG8 method selector adds its dispatch
+    targets across receiver types. A graph's callable table alone does not
+    establish reachability. Procedure enumeration and checked invocation by
+    name keep all interpreter continuations.
+  - Counted calls and VM helpers that can return to the interpreter on valid
+    input keep their complete continuations. Reachable resuming handlers
+    preserve the interpreter call chain. Ancestor `SIGCATCH` and `SIGBR`
+    unwind to the handler, so native descendants can compact. The VM replays
+    retained checks such as `ICHKRNG`. For removed instructions, compact
+    native guards identify the signal and the procedure's diagnostic anchor.
+    Integer overflow commits its wrapped result before delivery. Primitive
+    bounds violations remain terminal VM errors. Polls and ordinary JIT
+    execution use plain addresses. The private v5 ORC entry point prevents
+    older backends from reading a guard identifier as a bytecode address.
   - `CREXX_RXVM_JIT_AUTO_STATS=1` reports snapshot code words and pool bytes.
+    The stripped count excludes bodies preserved in a jump-table prefix.
     Level `2` also lists owned procedures exceeding the AOT size limits,
     including cold bodies. A procedure can stay interpreted for other reasons.
 - **Converged WebAssembly Runtime (`ports/ui-web-wasm/`, `RXWASM-01`)**:

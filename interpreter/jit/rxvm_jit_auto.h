@@ -314,6 +314,12 @@ typedef struct rxvm_auto_jump_table {
     const uint32_t *case_target_pcs;
 } rxvm_auto_jump_table;
 
+/* Only compact native snapshot bodies encode a synchronous guard failure in
+ * the high five bits. Ordinary JIT and retained instructions keep raw PCs. */
+#define RXVM_AUTO_FAULT_PC_SHIFT 27u
+#define RXVM_AUTO_FAULT_PC_MASK ((UINT32_C(1) << RXVM_AUTO_FAULT_PC_SHIFT) - 1u)
+#define RXVM_AUTO_FAULT_PC(sig, pc) (((uint32_t)(sig) << RXVM_AUTO_FAULT_PC_SHIFT) | (uint32_t)(pc))
+
 typedef struct rxvm_auto_proc_desc {
     uint32_t proc_id;
     uint32_t start_pc;
@@ -332,6 +338,7 @@ typedef struct rxvm_auto_proc_desc {
     uint8_t memo_bucket_mask; /* 8-bit attribute bucket mask for AUTO_MEMO_PURE_READONLY */
     uint8_t overrides_num_ctx; /* 1 if entry prefix unconditionally executes NUMSCI/NUMENG */
     uint8_t param_kinds[4];   /* AUTO_PARAM_* for formal parameters 0..3 */
+    uint8_t has_guard_tokens; /* only a stripped native snapshot can opt in */
     uint32_t init_num_hi;     /* Static entry num_hi when overrides_num_ctx == 1 */
     uint64_t init_num_lo;     /* Static entry num_lo when overrides_num_ctx == 1 */
     const uint8_t *reg_flags; /* RXVM_AUTO_REG_UNBOXED | RXVM_AUTO_REG_USED | RXVM_AUTO_REG_CONST_PTR */
@@ -581,7 +588,8 @@ typedef struct rxvm_forge_snap_proc {
     uint32_t lookup_proc_idx;
     uint8_t kind;
     uint8_t overrides_num_ctx;
-    uint8_t pad[2];
+    uint8_t has_guard_tokens;
+    uint8_t pad;
 } rxvm_forge_snap_proc;
 
 typedef struct rxvm_forge_snap_global {
@@ -681,7 +689,9 @@ typedef struct rxvm_forge_object_request {
 int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
                           const rxvm_forge_package_v1 *const *pkgs);
 
-typedef struct rxvm_auto_backend_v4 {
+/* v5 understands compact guard PCs. A size check alone cannot reject
+ * the earlier backend because has_guard_tokens occupies former padding. */
+typedef struct rxvm_auto_backend_v5 {
     size_t layout_size;
     size_t batch_size;
     size_t proc_desc_size;
@@ -697,10 +707,10 @@ typedef struct rxvm_auto_backend_v4 {
                                 uint32_t member_count,
                                 const char *const *object_paths,
                                 uint32_t target_kind);
-} rxvm_auto_backend_v4;
+} rxvm_auto_backend_v5;
 
-#define RXVM_JIT_AUTO_BACKEND_SYMBOL "rxvm_jit_get_auto_backend_v4"
-typedef const rxvm_auto_backend_v4 *(*rxvm_jit_get_auto_backend_fn)(void);
+#define RXVM_JIT_AUTO_BACKEND_SYMBOL "rxvm_jit_get_auto_backend_v5"
+typedef const rxvm_auto_backend_v5 *(*rxvm_jit_get_auto_backend_fn)(void);
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
 #ifdef _WIN32
@@ -709,7 +719,7 @@ __declspec(dllexport)
 __attribute__((visibility("default")))
 #endif
 #endif
-const rxvm_auto_backend_v4 *rxvm_jit_get_auto_backend_v4(void);
+const rxvm_auto_backend_v5 *rxvm_jit_get_auto_backend_v5(void);
 int rxvm_jit_auto_backend_available(void);
 const char *rxvm_jit_auto_backend_load_error(void);
 int rxvm_jit_auto_wasm32_available(void);
@@ -793,6 +803,9 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
                                      int strip_mode);
 void rxvm_jit_auto_on_backedge(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
                                struct proc_runtime *proc);
+/* A primitive instruction error terminates the VM even under SIGCATCH.
+ * Distinguish this from a completed call or a deliverable Rexx signal (1). */
+enum { RXVM_JIT_INSTRUCTION_RANGE_ERROR = 2 };
 int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
                            struct stack_frame *caller, struct proc_runtime *callee,
                            union bin_code *call_pc, union bin_code *return_pc,
