@@ -1334,6 +1334,10 @@ proc_gc: class
   _op_reflect = .int[]
   _op_jtable = .int[]
   _op_no_fall = .int[]
+  _op_delivery_type = .string[]
+  _op_delivery_tid = .int[]
+  _native_addr_pid = .int
+  _addr_binding_tid = .int
 
   _mod_count = .int
   _pool_count = .int
@@ -1493,6 +1497,7 @@ proc_gc: class
       _op_reflect[op+1] = (mnem == 'metaloadedprocs' | mnem == 'metaloadpoperand' | mnem == 'metaloaddata')
       _op_jtable[op+1] = _cat.tableoperand(op)
       _op_no_fall[op+1] = (mnem == 'ret' | mnem == 'br' | mnem == 'exit' | mnem == 'abort')
+      _op_delivery_type[op+1] = _cat.deliverytype(op)
       sig = _cat.signature(op) as .binary
       roles = 0
       do j = 0 to ar - 1
@@ -1660,6 +1665,13 @@ proc_gc: class
       tname = _graph.string_bytes(_graph.field(1,tid,1)) as .string
       call store_key('TY:' || tname,tid + 1)
     end
+    do i = 1 to _op_count
+      _op_delivery_tid[i] = 0
+      if _op_delivery_type[i] \== '' then do
+        _op_delivery_tid[i] = lookup('TY:' || gc_normalize_type(_op_delivery_type[i]))
+      end
+    end
+    _addr_binding_tid = lookup('TY:_rxsysb.addressbinding')
 
     do e = 0 to _graph.count(4) - 1
       _work = _work + 1
@@ -1841,6 +1853,7 @@ proc_gc: class
       pid = import_pids[i]
       <packed..int>(pid) _proc_provider = lookup('EX:' || import_syms[i])
     end
+    _native_addr_pid = lookup('EX:_rxsysb._native_address_execute')
 
     /* Index sealed RXTB task BINARY_CONST records (local and imported use-sites). */
     do id = 0 to _pool_count - 1
@@ -2001,6 +2014,11 @@ proc_gc: class
     <at..u8>(pid) _proc_live = 1
     m = (<packed..int>(pid) _proc_mod) - 1
     if m >= 0 then call activate_module(m)
+    if _native_addr_pid > 0 & pid = _native_addr_pid - 1 then do
+      if _addr_binding_tid > 0 then call mark_type_instantiated(_addr_binding_tid - 1)
+      call mark_mgroup_key_queried('MN:11:native_emit:1')
+      call mark_mgroup_key_queried('MN:3:set:2')
+    end
     pkind = <at..u8>(pid) _proc_kind
     if pkind = 1 then do
       g = <packed..int>(pid) _proc_span
@@ -2081,11 +2099,10 @@ proc_gc: class
     end
     return
 
-  mark_member_queried: method = .void
-    arg mid = .int
-    mgid = .int; node = .int; d = .int; owner = .int
-    if mid < 0 | mid >= _member_count then return
-    mgid = _member_group[mid+1]
+  mark_mgroup_id_queried: method = .void
+    arg mgid = .int
+    node = .int; d = .int; owner = .int
+    if mgid <= 0 | mgid > _mgroups then return
     if _mgroup_queried[mgid] then return
     _mgroup_queried[mgid] = 1
     node = _disp_mgroup_head[mgid]
@@ -2094,6 +2111,19 @@ proc_gc: class
       if _type_inst[owner+1] | _type_sub_inst[owner+1] then call mark_callable_live(_graph.field(7,d,3))
       node = _disp_mgroup_next[node]
     end
+    return
+
+  mark_mgroup_key_queried: method = .void
+    arg key = .string
+    mgid = .int
+    mgid = lookup(key)
+    if mgid > 0 then call mark_mgroup_id_queried(mgid)
+    return
+
+  mark_member_queried: method = .void
+    arg mid = .int
+    if mid < 0 | mid >= _member_count then return
+    call mark_mgroup_id_queried(_member_group[mid+1])
     return
 
   mark_factory_queried: method = .void
@@ -2242,6 +2272,7 @@ proc_gc: class
           return 1
         end
         ar = _op_arity[op+1]; last_op = op
+        if _op_delivery_tid[op+1] > 0 then call mark_type_instantiated(_op_delivery_tid[op+1] - 1)
         roles = _op_roles[op+1]
         if roles <> 0 then do
           do j = 0 to ar - 1

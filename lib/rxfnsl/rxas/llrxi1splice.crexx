@@ -558,6 +558,36 @@ service: class
   _op_parseplan = .int
   _op_fextr = .int
   _op_dextr = .int
+  /* Scalar pass-context cache keeping all hot opt_* helper arities <= 30 (RXVM_AUTO_MAX_ARGS = 32). */
+  _oc_s_insns = .int
+  _oc_num_blocks = .int
+  _oc_orig_locals = .int
+  _oc_cur_locals = .int
+  _oc_globals = .int
+  _oc_state_cap = .int
+  _oc_observed_size = .int
+  _oc_first_fold_dst = .int
+  _oc_level = .int
+  _oc_opt_round = .int
+  _oc_full_opt = .int
+  _oc_pin_all_locals = .int
+  _oc_mod_has_lp = .int
+  _oc_mod_has_arg_rm = .int
+  _oc_have_pools = .int
+  _oc_has_local_handler = .int
+  _oc_has_esc_args = .int
+  _oc_window_base = .int
+  _oc_win_pin_hi = .int
+  _oc_words_per_blk = .int
+  _oc_handler_ctx_u = .int
+  _oc_any_hu = .int
+  _oc_hoist_cnt = .int
+  _oc_ebb_i = .int
+  _oc_ebb_end = .int
+  _oc_super_per_blk = .int
+  _oc_sig_blk_cnt = .int
+  _oc_act_w_cnt = .int
+  _oc_fbuf = .binary
   _op_linkparent = .int
   _const_indexed = .int
   _strip_reg_trace = .int
@@ -1509,17 +1539,43 @@ service: class
     n_rounds = 1
     if level >= 2 then n_rounds = 2
 
-    do opt_round = 1 to n_rounds
-      call opt_inventory s_cells, s_insns, s_iwords, tombstone, next_live, insn_to_blk, blk_start, blk_end, b_vis, num_blocks, orig_locals, cur_locals, state_cap, observed_size, full_opt, mod_has_arg_refmake, pin_all_locals, b_unique_pred, is_handler_blk, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, is_pinned_val, is_pinned_slot, reg_comp_mask, pure_comp_mask, has_exp_flag, mention_cnt, has_local_handler, has_refmake, has_esc_args, window_base, win_pin_hi, st_forwarded, total_changes
-      call opt_ebb_walk s_cells, s_insns, s_iwords, s_wpos, tombstone, is_leader, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, num_blocks, cur_locals, globals, state_cap, observed_size, first_fold_dst, full_opt, pin_all_locals, mod_has_linkparent, have_pools, pools, b_unique_pred, is_handler_blk, is_link_target, is_ref_taken, is_pinned_val, reg_comp_mask, pure_comp_mask, has_exp_flag, cl_ticks, st_demoted, st_folded, st_forwarded, total_changes
+    _oc_s_insns = s_insns
+    _oc_orig_locals = orig_locals
+    _oc_cur_locals = cur_locals
+    _oc_globals = globals
+    _oc_state_cap = state_cap
+    _oc_observed_size = observed_size
+    _oc_first_fold_dst = first_fold_dst
+    _oc_level = level
+    _oc_full_opt = full_opt
+    _oc_mod_has_lp = mod_has_linkparent
+    _oc_mod_has_arg_rm = mod_has_arg_refmake
+    _oc_have_pools = have_pools
+
+    opt_round = 1
+    do while opt_round <= n_rounds
+      _oc_opt_round = opt_round
+      _oc_num_blocks = num_blocks
+      call opt_inventory s_cells, s_iwords, tombstone, next_live, insn_to_blk, blk_start, blk_end, b_vis, pin_all_locals, b_unique_pred, is_handler_blk, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, is_pinned_val, is_pinned_slot, reg_comp_mask, pure_comp_mask, has_exp_flag, mention_cnt, has_local_handler, has_refmake, has_esc_args, window_base, win_pin_hi, st_forwarded, total_changes
+      _oc_pin_all_locals = pin_all_locals
+      _oc_has_local_handler = has_local_handler
+      _oc_has_esc_args = has_esc_args
+      _oc_window_base = window_base
+      _oc_win_pin_hi = win_pin_hi
+      call opt_ebb_walk s_cells, s_iwords, s_wpos, tombstone, is_leader, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, num_blocks, pools, b_unique_pred, is_handler_blk, is_link_target, is_ref_taken, is_pinned_val, reg_comp_mask, pure_comp_mask, has_exp_flag, cl_ticks, st_demoted, st_folded, st_forwarded, total_changes
       if num_blocks <= 0 then leave
       if full_opt <> 0 & pin_all_locals = 0 & has_local_handler = 0 then do
         call opt_coalesce_block_attrlinks s_cells, s_insns, s_iwords, tombstone, blk_start, blk_end, b_vis, num_blocks, cur_locals, observed_size, window_base, win_pin_hi, is_link_target, cl_ticks, st_demoted, total_changes
       end
       call opt_borrow_elide s_cells, s_insns, s_iwords, tombstone, insn_to_blk, blk_start, blk_end, b_vis, num_blocks, cur_locals, state_cap, observed_size, window_base, win_pin_hi, pin_all_locals, cl_ticks, st_borrow, total_changes
       call opt_liveness_solve s_cells, s_insns, s_iwords, tombstone, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, num_blocks, cur_locals, win_pin_hi, has_esc_args, is_handler_blk, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, blk_in, blk_out, handler_in_u, ctx_out, words_per_blk, handler_ctx_u, any_hu
-      seam_fired = opt_backward_dce(s_cells, s_insns, s_iwords, s_wpos, tombstone, next_live, blk_start, blk_end, b_vis, num_blocks, cur_locals, first_fold_dst, level, opt_round, full_opt, pin_all_locals, win_pin_hi, has_local_handler, has_esc_args, words_per_blk, handler_ctx_u, any_hu, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, is_pinned_val, pure_comp_mask, has_exp_flag, blk_out, handler_in_u, ctx_out, cl_ticks, st_folded, st_forwarded, st_dead, total_changes)
+      _oc_num_blocks = num_blocks
+      _oc_words_per_blk = words_per_blk
+      _oc_handler_ctx_u = handler_ctx_u
+      _oc_any_hu = any_hu
+      seam_fired = opt_backward_dce(s_cells, s_iwords, s_wpos, tombstone, next_live, blk_start, blk_end, b_vis, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, is_pinned_val, pure_comp_mask, has_exp_flag, blk_out, handler_in_u, ctx_out, cl_ticks, st_folded, st_forwarded, st_dead, total_changes)
       if seam_fired & n_rounds < 2 then n_rounds = 2
+      opt_round = opt_round + 1
     end
 
     hoist_cnt = 0
@@ -1535,11 +1591,16 @@ service: class
       end
     end
 
-    return opt_compact_emit(s_cells, s_insns, s_iwords, s_wpos, tombstone, is_leader, blk_start, blk_end, b_vis, num_blocks, orig_locals, cur_locals, observed_size, full_opt, pin_all_locals, window_base, win_pin_hi, words_per_blk, blk_may_sig, is_pinned_slot, blk_in, blk_out, handler_in_u, hoist_cnt, hoist_exit_i, hoist_reg, hoist_latch_end_i, out_cells, out_iwords, out_insns, cl_ticks, total_changes)
+    _oc_num_blocks = num_blocks
+    _oc_words_per_blk = words_per_blk
+    _oc_hoist_cnt = hoist_cnt
+    return opt_compact_emit(s_cells, s_iwords, s_wpos, tombstone, is_leader, blk_start, blk_end, b_vis, blk_may_sig, is_pinned_slot, blk_in, blk_out, handler_in_u, hoist_exit_i, hoist_reg, hoist_latch_end_i, out_cells, out_iwords, out_insns, cl_ticks, total_changes)
 
   opt_inventory: method = .void
-    arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, expose tombstone = .binary, expose next_live = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, num_blocks = .int, orig_locals = .int, cur_locals = .int, state_cap = .int, observed_size = .int, full_opt = .int, mod_has_arg_refmake = .int, expose pin_all_locals = .int, expose b_unique_pred = .binary, expose is_handler_blk = .binary, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose is_pinned_val = .binary, expose is_pinned_slot = .binary, expose reg_comp_mask = .binary, expose pure_comp_mask = .binary, expose has_exp_flag = .binary, expose mention_cnt = .binary, expose has_local_handler = .int, expose has_refmake = .int, expose has_esc_args = .int, expose window_base = .int, expose win_pin_hi = .int, expose st_forwarded = .int, expose total_changes = .int
+    arg expose s_cells = .binary, expose s_iwords = .binary, expose tombstone = .binary, expose next_live = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose pin_all_locals = .int, expose b_unique_pred = .binary, expose is_handler_blk = .binary, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose is_pinned_val = .binary, expose is_pinned_slot = .binary, expose reg_comp_mask = .binary, expose pure_comp_mask = .binary, expose has_exp_flag = .binary, expose mention_cnt = .binary, expose has_local_handler = .int, expose has_refmake = .int, expose has_esc_args = .int, expose window_base = .int, expose win_pin_hi = .int, expose st_forwarded = .int, expose total_changes = .int
     k_attrs = .binary; edges = .binary
+    s_insns = .int; num_blocks = .int; orig_locals = .int; cur_locals = .int
+    state_cap = .int; observed_size = .int; full_opt = .int; mod_has_arg_refmake = .int
     sz_tmp = .int; b = .int; entry_i = .int; entry_b = .int; sx = .int; t = .int
     max_live_local = .int; last_i = .int; i = .int; w = .int; op = .int; fbase = .int
     ar = .int; imp = .int; sem = .int; obs = .int; peff = .int; rmask = .int; wmask = .int
@@ -1549,6 +1610,8 @@ service: class
     i0 = .int; i1 = .int; i2 = .int; i3 = .int; i4 = .int
     w0 = .int; w1 = .int; w2 = .int; w3 = .int; w4 = .int
     rtmp = .int; rowner = .int; rview = .int; imm_k = .int; op2_i2 = .int; wb_bad = .int
+    s_insns = _oc_s_insns; num_blocks = _oc_num_blocks; orig_locals = _oc_orig_locals; cur_locals = _oc_cur_locals
+    state_cap = _oc_state_cap; observed_size = _oc_observed_size; full_opt = _oc_full_opt; mod_has_arg_refmake = _oc_mod_has_arg_rm
     sz_tmp = state_cap * 8; assembler bresize k_attrs,sz_tmp
     if 1 then do
       /* Recompute block predecessor uniqueness, handler leaders & procedure register inventory in O(I). */
@@ -1858,8 +1921,10 @@ service: class
     return
 
   opt_ebb_fold: method = .int
-    arg i = .int, blk_end_i = .int, cur_locals = .int, first_fold_dst = .int, full_opt = .int, have_pools = .int, expose pools = .llrxbin..pools, expose s_cells = .binary, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose is_pinned_val = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose reg_comp_mask = .binary, expose k_fzero = .binary, expose k_fone = .binary, expose k_has_int = .binary, expose k_int_val = .binary, expose k_has_flt = .binary, expose k_flt_id = .binary, expose k_has_str = .binary, expose k_str_id = .binary, expose k_pure_comp = .binary, expose copy_src = .binary, expose copy_comp = .binary, expose write_ver = .binary, expose in_dirty = .binary, expose dirty_st = .binary, expose dirty_cnt = .int, expose a_global_ver = .int, expose fbuf = .binary, expose w = .int, expose op = .int, expose ar = .int, expose fbase = .int, expose rmask = .int, expose wmask = .int, expose maysig = .int, expose spack = .int, expose st_folded = .int, expose total_changes = .int, expose pass_changes = .int
-    lraw = .binary; rraw = .binary; sframed = .binary
+    arg expose pools = .llrxbin..pools, expose s_cells = .binary, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose is_pinned_val = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose reg_comp_mask = .binary, expose has_exp_flag = .binary, expose k_fzero = .binary, expose k_fone = .binary, expose k_has_int = .binary, expose k_int_val = .binary, expose k_has_flt = .binary, expose k_flt_id = .binary, expose k_has_str = .binary, expose k_str_id = .binary, expose k_pure_comp = .binary, expose copy_src = .binary, expose copy_comp = .binary, expose write_ver = .binary, expose in_dirty = .binary, expose dirty_st = .binary, expose dirty_cnt = .int, expose a_global_ver = .int, expose st_folded = .int, expose total_changes = .int, expose pass_changes = .int
+    lraw = .binary; rraw = .binary; sframed = .binary; fbuf = .binary
+    i = .int; blk_end_i = .int; cur_locals = .int; first_fold_dst = .int; full_opt = .int; have_pools = .int
+    w = .int; op = .int; ar = .int; fbase = .int; rmask = .int; wmask = .int; maysig = .int; spack = .int
     tok = .int; mask_imm = .int; eff_mask = .int; sx = .int; sy = .int; sz = .int; t = .int; j = .int
     r_dst = .int; r_src = .int; fold_ok = .int; res_iv = .int; test_fo = .int; test_fz = .int
     fl_fixed = .int; fl_mw = .int; m_sw = .int; iv = .int; lv = .int; rv = .int
@@ -1869,6 +1934,14 @@ service: class
     lbits = .int; rbits = .int; lf = .float; rf = .float; rf_out = .float; f_ok = .int
     k_kind = .int; imm_val = .int; want_c = .int; iv_entry = .int; req_pure = .int; swap_b = .int; cand_op = .int
     id_v = .int; src_j = .int; lit_j = .int; req_v = .int; imm_v = .int
+
+    i = _oc_ebb_i; blk_end_i = _oc_ebb_end; cur_locals = _oc_cur_locals
+    first_fold_dst = _oc_first_fold_dst; full_opt = _oc_full_opt; have_pools = _oc_have_pools
+    fbuf = _oc_fbuf
+    w = <packed..int>(i) s_iwords; op = <at..u32>(w * 8) s_cells; fbase = op * 20
+    ar = <packed..int>(fbase) _opfacts; rmask = <packed..int>(fbase + 12) _opfacts
+    wmask = <packed..int>(fbase + 13) _opfacts; maysig = <packed..int>(fbase + 14) _opfacts
+    spack = <packed..int>(fbase + 15) _opfacts
 
     /* 3. Flag folding: brflags (303), getflags (302), redundant setflags (301/300). */
           if op = 303 then do
@@ -2026,7 +2099,7 @@ service: class
                 can_ld = 0
                 if r_dst >= first_fold_dst & r_dst < cur_locals then do
                   if (<packed..int>(r_dst) is_pinned_val) = 0 & (<packed..int>(r_dst) is_link_target) = 0 then do
-                    if ((<packed..int>(r_dst) reg_comp_mask) <clear> 1) = 0 | (<packed..int>(r_dst) k_pure_comp) = 1 | (<packed..int>(op * 6) _comp_fx) = (<packed..int>(6) _comp_fx) then can_ld = 1
+                    if ((<packed..int>(r_dst) reg_comp_mask) <clear> 1) = 0 | (((<packed..int>(r_dst) reg_comp_mask) <clear> 1025) = 0 & (<packed..int>(r_dst) has_exp_flag) = 0 & (<packed..int>(r_dst) is_ref_taken) = 0) | (<packed..int>(r_dst) k_pure_comp) = 1 | (<packed..int>(op * 6) _comp_fx) = (<packed..int>(6) _comp_fx) then can_ld = 1
                   end
                 end
                 if can_ld then do
@@ -2183,7 +2256,7 @@ service: class
                       op = 1; ar = 2; fbase = 20; wmask = 1; maysig = 0; spack = <packed..int>(35) _opfacts
                       st_folded = st_folded + 1; total_changes = total_changes + 1; pass_changes = pass_changes + 1
                     end
-                    else if ((<packed..int>(r_dst) reg_comp_mask) <clear> 2) = 0 | (<packed..int>(r_dst) k_pure_comp) = 2 then do
+                    else if ((<packed..int>(r_dst) reg_comp_mask) <clear> 2) = 0 | (((<packed..int>(r_dst) reg_comp_mask) <clear> 1026) = 0 & (<packed..int>(r_dst) has_exp_flag) = 0 & (<packed..int>(r_dst) is_ref_taken) = 0) | (<packed..int>(r_dst) k_pure_comp) = 2 then do
                       f_ok = 1; rf_out = 0.0
                       if op = 198 | op = 199 then rf_out = lf + rf
                       else if op >= 200 & op <= 202 then rf_out = lf - rf
@@ -2298,13 +2371,15 @@ service: class
     return 0
 
   opt_ebb_walk: method = .void
-    arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose is_leader = .binary, expose next_live = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose b_q = .binary, expose num_blocks = .int, cur_locals = .int, globals = .int, state_cap = .int, observed_size = .int, first_fold_dst = .int, full_opt = .int, pin_all_locals = .int, mod_has_linkparent = .int, have_pools = .int, expose pools = .llrxbin..pools, expose b_unique_pred = .binary, expose is_handler_blk = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose is_pinned_val = .binary, expose reg_comp_mask = .binary, expose pure_comp_mask = .binary, expose has_exp_flag = .binary, expose cl_ticks = .int, expose st_demoted = .int, expose st_folded = .int, expose st_forwarded = .int, expose total_changes = .int
+    arg expose s_cells = .binary, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose is_leader = .binary, expose next_live = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose b_q = .binary, expose num_blocks = .int, expose pools = .llrxbin..pools, expose b_unique_pred = .binary, expose is_handler_blk = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose is_pinned_val = .binary, expose reg_comp_mask = .binary, expose pure_comp_mask = .binary, expose has_exp_flag = .binary, expose cl_ticks = .int, expose st_demoted = .int, expose st_folded = .int, expose st_forwarded = .int, expose total_changes = .int
     k_fzero = .binary; k_fone = .binary; k_has_int = .binary; k_int_val = .binary
     k_has_flt = .binary; k_flt_id = .binary; k_has_str = .binary; k_str_id = .binary
     k_pure_comp = .binary; k_init = .binary; copy_src = .binary; copy_comp = .binary; copy_src_ver = .binary
     copy_ag_ver = .binary; write_ver = .binary; in_dirty = .binary; dirty_st = .binary
     active_owner = .binary; link_regs = .binary
     fbuf = .binary; dummy_w2i = .binary
+    s_insns = .int; cur_locals = .int; globals = .int; state_cap = .int; observed_size = .int
+    first_fold_dst = .int; full_opt = .int; pin_all_locals = .int; mod_has_linkparent = .int; have_pools = .int
     sz_tmp = .int; b = .int; t = .int; i = .int; j = .int; w = .int; op = .int; fbase = .int
     ar = .int; imp = .int; sem = .int; rmask = .int; wmask = .int; maysig = .int; spack = .int
     ebb_cont = .int; dirty_cnt = .int; a_global_ver = .int; pass_changes = .int; fold_act = .int
@@ -2318,7 +2393,10 @@ service: class
     fl_mw = .int; fl_fo = .int; fl_fz = .int; fl_fixed = .int; mask_imm = .int; m_sw = .int; def_c1 = .int
     t_val = .int; hops = .int; br_op = .int; t2 = .int; has_attrlink = .int; part = .int; ord = .int; d_cnt = .int
 
-    sz_tmp = 8; assembler bresize fbuf,sz_tmp
+    s_insns = _oc_s_insns; cur_locals = _oc_cur_locals; globals = _oc_globals; state_cap = _oc_state_cap
+    observed_size = _oc_observed_size; first_fold_dst = _oc_first_fold_dst; full_opt = _oc_full_opt
+    pin_all_locals = _oc_pin_all_locals; mod_has_linkparent = _oc_mod_has_lp; have_pools = _oc_have_pools
+    sz_tmp = 8; assembler bresize fbuf,sz_tmp; _oc_fbuf = fbuf
     sz_tmp = state_cap * 8
     assembler bresize k_fzero,sz_tmp; assembler bresize k_fone,sz_tmp
     assembler bresize k_has_int,sz_tmp; assembler bresize k_int_val,sz_tmp
@@ -2463,7 +2541,7 @@ service: class
                 end
               end
             end
-            else if (sem <and> 2160) = 0 & op <> 4 & op <> _op_checkinit then do
+            else if (sem <and> 2166) = 0 & op <> 4 & op <> _op_checkinit then do
               do j = 0 to ar - 1
                 if ((spack <shr> (j * 4)) <and> 15) = 2 & (rmask <and> (1 <shl> j)) <> 0 & (wmask <and> (1 <shl> j)) = 0 then do
                   tok = <at..i64>((w + j + 1) * 8) s_cells
@@ -2539,10 +2617,16 @@ service: class
             end
           end
 
-          fold_act = opt_ebb_fold(i, (<packed..int>(b) blk_end), cur_locals, first_fold_dst, full_opt, have_pools, pools, s_cells, s_iwords, s_wpos, tombstone, is_pinned_val, is_link_target, is_ref_taken, reg_comp_mask, k_fzero, k_fone, k_has_int, k_int_val, k_has_flt, k_flt_id, k_has_str, k_str_id, k_pure_comp, copy_src, copy_comp, write_ver, in_dirty, dirty_st, dirty_cnt, a_global_ver, fbuf, w, op, ar, fbase, rmask, wmask, maysig, spack, st_folded, total_changes, pass_changes)
+          _oc_ebb_i = i
+          _oc_ebb_end = <packed..int>(b) blk_end
+          fold_act = opt_ebb_fold(pools, s_cells, s_iwords, s_wpos, tombstone, is_pinned_val, is_link_target, is_ref_taken, reg_comp_mask, has_exp_flag, k_fzero, k_fone, k_has_int, k_int_val, k_has_flt, k_flt_id, k_has_str, k_str_id, k_pure_comp, copy_src, copy_comp, write_ver, in_dirty, dirty_st, dirty_cnt, a_global_ver, st_folded, total_changes, pass_changes)
           if fold_act = 1 then iterate
           if fold_act = 2 then leave
-          sem = <packed..int>(fbase + 4) _opfacts
+          w = <packed..int>(i) s_iwords; op = <at..u32>(w * 8) s_cells; fbase = op * 20
+          ar = <packed..int>(fbase) _opfacts; imp = <packed..int>(fbase + 2) _opfacts
+          sem = <packed..int>(fbase + 4) _opfacts; rmask = <packed..int>(fbase + 12) _opfacts
+          wmask = <packed..int>(fbase + 13) _opfacts; maysig = <packed..int>(fbase + 14) _opfacts
+          spack = <packed..int>(fbase + 15) _opfacts
 
           /* 7. Conditional & integer-relational branch folding (constants and rX == rX). */
           if op = 32 | op = 33 then do
@@ -2733,7 +2817,35 @@ service: class
               rview = <at..i64>((w + 1) * 8) s_cells
               if rview >= 0 & rview < cur_locals then <packed..int>(rview) active_owner = -1
             end
-            else if wmask <> 0 | (sem <and> 2048) <> 0 | (imp >= 3 & imp <= 5) then do
+            else if wmask <> 0 | (sem <and> 2048) <> 0 | (imp >= 3 & imp <= 5) | ordinal > 0 | (op >= 256 & op <= 259) then do
+              if ordinal > 0 then do
+                rcnt_v = <at..i64>((w + ordinal) * 8) s_cells
+                j = 0
+                if rcnt_v >= 0 & rcnt_v < cur_locals then j = rcnt_v + 1
+                do t = 0 to n_link_regs - 1
+                  tok = <packed..int>(t) link_regs
+                  if tok >= j then do
+                    own_sx = <packed..int>(tok) active_owner
+                    if own_sx >= 0 then do
+                      <packed..int>(own_sx) write_ver = (<packed..int>(own_sx) write_ver) + 1
+                      if own_sx >= cur_locals then a_global_ver = a_global_ver + 1
+                      <packed..int>(own_sx) k_fzero = 0; <packed..int>(own_sx) k_fone = 0
+                      <packed..int>(own_sx) k_has_int = 0; <packed..int>(own_sx) k_has_flt = 0; <packed..int>(own_sx) k_has_str = 0
+                      <packed..int>(own_sx) k_pure_comp = 0; <packed..int>(own_sx) k_init = 0; <packed..int>(own_sx) copy_src = -1
+                    end
+                    else if own_sx = -2 then do
+                      a_global_ver = a_global_ver + 1
+                      do sx = 0 to dirty_cnt - 1
+                        r_dst = <packed..int>(sx) dirty_st
+                        <packed..int>(r_dst) write_ver = (<packed..int>(r_dst) write_ver) + 1
+                        <packed..int>(r_dst) k_fzero = 0; <packed..int>(r_dst) k_fone = 0
+                        <packed..int>(r_dst) k_has_int = 0; <packed..int>(r_dst) k_has_flt = 0; <packed..int>(r_dst) k_has_str = 0
+                        <packed..int>(r_dst) k_pure_comp = 0; <packed..int>(r_dst) k_init = 0; <packed..int>(r_dst) copy_src = -1
+                      end
+                    end
+                  end
+                end
+              end
               if imp >= 3 & imp <= 5 & (imp - 3) < cur_locals then do
                 tok = imp - 3
                 if (<packed..int>(tok) is_link_target) <> 0 then do
@@ -2758,7 +2870,7 @@ service: class
                 end
               end
               do j = 0 to ar - 1
-                if ((wmask <and> (1 <shl> j)) <> 0 | (j = 0 & (sem <and> 2048) <> 0)) & ((spack <shr> (j * 4)) <and> 15) = 2 then do
+                if ((wmask <and> (1 <shl> j)) <> 0 | (j = 0 & (sem <and> 2048) <> 0) | (op >= 256 & op <= 259 & j >= 2)) & ((spack <shr> (j * 4)) <and> 15) = 2 then do
                   tok = <at..i64>((w + j + 1) * 8) s_cells
                   if tok >= 0 & tok < cur_locals & (<packed..int>(tok) is_link_target) <> 0 then do
                     own_sx = <packed..int>(tok) active_owner
@@ -2960,7 +3072,7 @@ service: class
                     <packed..int>(sx) k_fzero = 0; <packed..int>(sx) k_fone = 0
                     folded_tcopy = 0
                     if r_dst >= first_fold_dst & r_dst < cur_locals & (<packed..int>(sy) k_has_int) <> 0 then do
-                      if ((<packed..int>(r_dst) reg_comp_mask) <clear> 1) = 0 | (<packed..int>(r_dst) k_pure_comp) = 1 then do
+                      if ((<packed..int>(r_dst) reg_comp_mask) <clear> 1) = 0 | (((<packed..int>(r_dst) reg_comp_mask) <clear> 1025) = 0 & (<packed..int>(r_dst) has_exp_flag) = 0 & (<packed..int>(r_dst) is_ref_taken) = 0) | (<packed..int>(r_dst) k_pure_comp) = 1 then do
                         <at..u32>(w * 8) s_cells = 1; <at..u32>(w * 8 + 4) s_cells = 2
                         <at..i64>((w + 2) * 8) s_cells = <packed..int>(sy) k_int_val
                         <packed..int>(sx) k_pure_comp = 1; <packed..int>(sx) k_init = 1
@@ -2986,7 +3098,7 @@ service: class
                     <packed..int>(sx) k_fzero = 0; <packed..int>(sx) k_fone = 0
                     folded_tcopy = 0
                     if have_pools & r_dst >= first_fold_dst & r_dst < cur_locals & (<packed..int>(sy) k_has_flt) <> 0 then do
-                      if ((<packed..int>(r_dst) reg_comp_mask) <clear> 2) = 0 | (<packed..int>(r_dst) k_pure_comp) = 2 then do
+                      if ((<packed..int>(r_dst) reg_comp_mask) <clear> 2) = 0 | (((<packed..int>(r_dst) reg_comp_mask) <clear> 1026) = 0 & (<packed..int>(r_dst) has_exp_flag) = 0 & (<packed..int>(r_dst) is_ref_taken) = 0) | (<packed..int>(r_dst) k_pure_comp) = 2 then do
                         <at..u32>(w * 8) s_cells = 2; <at..u32>(w * 8 + 4) s_cells = 2
                         <at..i64>((w + 2) * 8) s_cells = <packed..int>(sy) k_flt_id
                         <packed..int>(sx) k_pure_comp = 2; <packed..int>(sx) k_init = 1
@@ -3012,7 +3124,7 @@ service: class
                     <packed..int>(sx) k_fzero = 0; <packed..int>(sx) k_fone = 0
                     folded_tcopy = 0
                     if have_pools & r_dst >= first_fold_dst & r_dst < cur_locals & (<packed..int>(sy) k_has_str) <> 0 then do
-                      if ((<packed..int>(r_dst) reg_comp_mask) <clear> 4) = 0 | (<packed..int>(r_dst) k_pure_comp) = 4 then do
+                      if ((<packed..int>(r_dst) reg_comp_mask) <clear> 4) = 0 | (((<packed..int>(r_dst) reg_comp_mask) <clear> 1028) = 0 & (<packed..int>(r_dst) has_exp_flag) = 0 & (<packed..int>(r_dst) is_ref_taken) = 0) | (<packed..int>(r_dst) k_pure_comp) = 4 then do
                         <at..u32>(w * 8) s_cells = 3; <at..u32>(w * 8 + 4) s_cells = 2
                         <at..i64>((w + 2) * 8) s_cells = <packed..int>(sy) k_str_id
                         <packed..int>(sx) k_pure_comp = 4; <packed..int>(sx) k_init = 1
@@ -4307,14 +4419,18 @@ service: class
   opt_liveness_solve: method = .void
     arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, expose tombstone = .binary, expose next_live = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose b_q = .binary, num_blocks = .int, cur_locals = .int, win_pin_hi = .int, has_esc_args = .int, expose is_handler_blk = .binary, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose blk_in = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose ctx_out = .binary, expose words_per_blk = .int, expose handler_ctx_u = .int, expose any_hu = .int
     sig_blks = .binary; pred_off = .binary; pred_cnt = .binary; pred_list = .binary; in_q = .binary
+    succ_off = .binary; succ_cnt = .binary; succ_list = .binary
+    u_stamp = .binary; b_dirty_u = .binary; word_has_gen = .binary; act_u = .binary
+    blk_has_in = .binary; blk_in_sup = .binary; handler_sup = .binary
     blk_gen = .binary; blk_kill = .binary; ctx_gen = .binary; ctx_kill = .binary; ctx_in = .binary; edges = .binary
+    esc_regs = .binary
     sz_tmp = .int; t = .int; b = .int; i = .int; j = .int; u = .int; w = .int; op = .int; fbase = .int
     ar = .int; flw = .int; imp = .int; sem = .int; ctx_r = .int; ctx_w = .int; peff = .int
     rmask = .int; spack = .int; kmask = .int; tok = .int; t_val = .int; succ_b = .int; last_i = .int
     sig_blk_cnt = .int; total_edges = .int; edge = .int; target = .int; cgen_b = .int; ckill_b = .int
     kill_m = .int; drv_m = .int; r_v = .int; w_idx = .int; sh = .int; ordinal = .int; rcnt_v = .int; rm_m = .int
-    p_pos = .int; p_idx = .int; q_head = .int; q_tail = .int; in_w = .int; out_w = .int
-    blk_chg = .int; hu_chg = .int; pred_b = .int; sb_b = .int; cout_w = .int; cin_w = .int
+    p_pos = .int; p_idx = .int; s_pos = .int; s_idx = .int; in_w = .int; super_per_blk = .int
+    u_w = .int; b_du_cnt = .int; act_w_cnt = .int; esc_cnt = .int
     imm_num_safe = .int; d1 = .int; d2 = .int; d3 = .int
 
       /* =======================================================================
@@ -4322,31 +4438,34 @@ service: class
        *                Component+Flag Backward Liveness DCE, Dead numsci Strip,
        *                Dead Derivation Strip, comparebranch Fusion & Coalescing
        * ======================================================================= */
+      esc_cnt = 0
+      if has_esc_args <> 0 then do
+        sz_tmp = (cur_locals + 4) * 8
+        assembler bresize esc_regs,sz_tmp
+      end
       do t = 0 to cur_locals - 1
         <packed..int>(t) is_link_target = 0
-        <packed..int>(t) is_ref_taken = <packed..int>(t) call_arg_esc
+        r_v = <packed..int>(t) call_arg_esc
+        <packed..int>(t) is_ref_taken = r_v
+        if r_v <> 0 & has_esc_args <> 0 then do
+          <packed..int>(esc_cnt) esc_regs = t
+          esc_cnt = esc_cnt + 1
+        end
       end
+      is_handler_blk = '' as .binary; blk_may_sig = '' as .binary; ctx_out = '' as .binary
       sz_tmp = (num_blocks + 4) * 8
       assembler bresize is_handler_blk,sz_tmp
       assembler bresize blk_may_sig,sz_tmp
       assembler bresize sig_blks,sz_tmp
       assembler bresize pred_off,sz_tmp
       assembler bresize pred_cnt,sz_tmp
+      assembler bresize succ_off,sz_tmp
+      assembler bresize succ_cnt,sz_tmp
       assembler bresize in_q,sz_tmp
       assembler bresize ctx_gen,sz_tmp
       assembler bresize ctx_kill,sz_tmp
       assembler bresize ctx_in,sz_tmp
       assembler bresize ctx_out,sz_tmp
-      do b = 0 to num_blocks
-        <packed..int>(b) is_handler_blk = 0
-        <packed..int>(b) blk_may_sig = 0
-        <packed..int>(b) pred_cnt = 0
-        <packed..int>(b) in_q = 0
-        <packed..int>(b) ctx_gen = 0
-        <packed..int>(b) ctx_kill = 0
-        <packed..int>(b) ctx_in = 0
-        <packed..int>(b) ctx_out = 0
-      end
 
       do b = 0 to num_blocks - 1
         if (<packed..int>(b) b_vis) = 0 then iterate
@@ -4385,20 +4504,28 @@ service: class
 
       words_per_blk = (cur_locals + 3) <shr> 2
       if words_per_blk < 1 then words_per_blk = 1
+      super_per_blk = (words_per_blk + 31) <shr> 5
+      if super_per_blk < 1 then super_per_blk = 1
+      blk_in = '' as .binary; blk_out = '' as .binary; handler_in_u = '' as .binary
+      blk_has_in = '' as .binary; blk_in_sup = '' as .binary; handler_sup = '' as .binary
+      sz_tmp = (num_blocks + 4) * 8
+      assembler bresize blk_has_in,sz_tmp
+      sz_tmp = (num_blocks + 2) * super_per_blk * 8
+      assembler bresize blk_in_sup,sz_tmp
+      sz_tmp = (super_per_blk + 2) * 8
+      assembler bresize handler_sup,sz_tmp
       sz_tmp = (num_blocks + 2) * words_per_blk * 8
       assembler bresize blk_gen,sz_tmp
       assembler bresize blk_kill,sz_tmp
       assembler bresize blk_in,sz_tmp
       assembler bresize blk_out,sz_tmp
-      do u = 0 to (num_blocks + 1) * words_per_blk - 1
-        <packed..int>(u) blk_gen = 0
-        <packed..int>(u) blk_kill = 0
-        <packed..int>(u) blk_in = 0
-        <packed..int>(u) blk_out = 0
-      end
       sz_tmp = (words_per_blk + 2) * 8
       assembler bresize handler_in_u,sz_tmp
-      do u = 0 to words_per_blk - 1; <packed..int>(u) handler_in_u = 0; end
+      assembler bresize u_stamp,sz_tmp
+      assembler bresize b_dirty_u,sz_tmp
+      assembler bresize word_has_gen,sz_tmp
+      assembler bresize act_u,sz_tmp
+      act_w_cnt = 0
 
       total_edges = 0
       do b = 0 to num_blocks - 1
@@ -4415,6 +4542,7 @@ service: class
               t_val = <at..i64>((w + j + 1) * 8) s_cells
               if t_val >= 0 & t_val < s_insns then do
                 succ_b = <packed..int>(t_val) insn_to_blk
+                <packed..int>(b) succ_cnt = (<packed..int>(b) succ_cnt) + 1
                 <packed..int>(succ_b) pred_cnt = (<packed..int>(succ_b) pred_cnt) + 1
                 total_edges = total_edges + 1
               end
@@ -4426,6 +4554,7 @@ service: class
               target = <packed..int>(edge) edges; target = <packed..int>(target) next_live
               if target < s_insns then do
                 succ_b = <packed..int>(target) insn_to_blk
+                <packed..int>(b) succ_cnt = (<packed..int>(b) succ_cnt) + 1
                 <packed..int>(succ_b) pred_cnt = (<packed..int>(succ_b) pred_cnt) + 1
                 total_edges = total_edges + 1
               end
@@ -4436,13 +4565,14 @@ service: class
         else flw = 0
         if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
           if (<packed..int>(b + 1) b_vis) <> 0 then do
+            <packed..int>(b) succ_cnt = (<packed..int>(b) succ_cnt) + 1
             <packed..int>(b + 1) pred_cnt = (<packed..int>(b + 1) pred_cnt) + 1
             total_edges = total_edges + 1
           end
         end
 
         /* Compute exact 11-bit per-register (blk_gen, blk_kill) and 5-bit (ctx_gen, ctx_kill) for block b! */
-        cgen_b = 0; ckill_b = 0
+        cgen_b = 0; ckill_b = 0; b_du_cnt = 0
         do i = (<packed..int>(b) blk_end) to (<packed..int>(b) blk_start) by -1
           if (<packed..int>(i) tombstone) <> 0 then iterate
           w = <packed..int>(i) s_iwords
@@ -4495,9 +4625,12 @@ service: class
           end
 
           if imp >= 3 & imp <= 5 & (imp - 3) < cur_locals then do
-            r_v = imp - 3
-            w_idx = b * words_per_blk + (r_v <shr> 2); sh = (r_v <and> 3) * 12
+            r_v = imp - 3; u_w = r_v <shr> 2
+            w_idx = b * words_per_blk + u_w; sh = (r_v <and> 3) * 12
             <packed..int>(w_idx) blk_gen = (<packed..int>(w_idx) blk_gen) <or> (1 <shl> sh)
+            if (<packed..int>(u_w) u_stamp) <> b + 1 then do
+              <packed..int>(u_w) u_stamp = b + 1; <packed..int>(b_du_cnt) b_dirty_u = u_w; b_du_cnt = b_du_cnt + 1
+            end
           end
           ordinal = <at..u8>(op) _window_operand
           if ordinal > 0 then do
@@ -4506,16 +4639,23 @@ service: class
             if rcnt_v >= 0 & rcnt_v < cur_locals then t = rcnt_v + 1
             do r_v = t to win_pin_hi
               if r_v >= 0 & r_v < cur_locals then do
-                w_idx = b * words_per_blk + (r_v <shr> 2); sh = (r_v <and> 3) * 12
+                u_w = r_v <shr> 2
+                w_idx = b * words_per_blk + u_w; sh = (r_v <and> 3) * 12
                 <packed..int>(w_idx) blk_gen = (<packed..int>(w_idx) blk_gen) <or> (2047 <shl> sh)
+                if (<packed..int>(u_w) u_stamp) <> b + 1 then do
+                  <packed..int>(u_w) u_stamp = b + 1; <packed..int>(b_du_cnt) b_dirty_u = u_w; b_du_cnt = b_du_cnt + 1
+                end
               end
             end
           end
-          if has_esc_args & (op = 149 | op = 150 | (sem <and> 6) <> 0) then do
-            do r_v = 0 to cur_locals - 1
-              if (<packed..int>(r_v) call_arg_esc) <> 0 then do
-                w_idx = b * words_per_blk + (r_v <shr> 2); sh = (r_v <and> 3) * 12
-                <packed..int>(w_idx) blk_gen = (<packed..int>(w_idx) blk_gen) <or> (2047 <shl> sh)
+          if esc_cnt > 0 & (op = 149 | op = 150 | (sem <and> 6) <> 0) then do
+            do t = 0 to esc_cnt - 1
+              r_v = <packed..int>(t) esc_regs
+              u_w = r_v <shr> 2
+              w_idx = b * words_per_blk + u_w; sh = (r_v <and> 3) * 12
+              <packed..int>(w_idx) blk_gen = (<packed..int>(w_idx) blk_gen) <or> (2047 <shl> sh)
+              if (<packed..int>(u_w) u_stamp) <> b + 1 then do
+                <packed..int>(u_w) u_stamp = b + 1; <packed..int>(b_du_cnt) b_dirty_u = u_w; b_du_cnt = b_du_cnt + 1
               end
             end
           end
@@ -4527,29 +4667,49 @@ service: class
                 if j = 0 & (sem <and> 2048) <> 0 then rm_m = 2047
                 else if j < 4 then rm_m = <packed..int>(op * 6 + 2 + j) _comp_fx
                 else rm_m = 2047
-                w_idx = b * words_per_blk + (r_v <shr> 2); sh = (r_v <and> 3) * 12
+                u_w = r_v <shr> 2
+                w_idx = b * words_per_blk + u_w; sh = (r_v <and> 3) * 12
                 <packed..int>(w_idx) blk_gen = (<packed..int>(w_idx) blk_gen) <or> (rm_m <shl> sh)
+                if (<packed..int>(u_w) u_stamp) <> b + 1 then do
+                  <packed..int>(u_w) u_stamp = b + 1; <packed..int>(b_du_cnt) b_dirty_u = u_w; b_du_cnt = b_du_cnt + 1
+                end
               end
             end
           end
         end
-        do u = 0 to words_per_blk - 1
-          <packed..int>(b * words_per_blk + u) blk_in = <packed..int>(b * words_per_blk + u) blk_gen
+        do t = 0 to b_du_cnt - 1
+          u = <packed..int>(t) b_dirty_u
+          in_w = <packed..int>(b * words_per_blk + u) blk_gen
+          if in_w <> 0 then do
+            <packed..int>(b * words_per_blk + u) blk_in = in_w
+            s_idx = b * super_per_blk + (u <shr> 5)
+            <packed..int>(s_idx) blk_in_sup = (<packed..int>(s_idx) blk_in_sup) <or> (1 <shl> (u <and> 31))
+            <packed..int>(b) blk_has_in = 1
+            if (<packed..int>(u) word_has_gen) = 0 then do
+              <packed..int>(u) word_has_gen = 1
+              <packed..int>(act_w_cnt) act_u = u
+              act_w_cnt = act_w_cnt + 1
+            end
+          end
         end
         <packed..int>(b) ctx_gen = cgen_b
         <packed..int>(b) ctx_kill = ckill_b
         <packed..int>(b) ctx_in = cgen_b
       end
 
-      /* Build CSR predecessor list pred_list in O(B + E). */
-      p_pos = 0
+      /* Build CSR successor & predecessor lists succ_list / pred_list in O(B + E). */
+      p_pos = 0; s_pos = 0
       do b = 0 to num_blocks - 1
         <packed..int>(b) pred_off = p_pos
         p_pos = p_pos + (<packed..int>(b) pred_cnt)
         <packed..int>(b) pred_cnt = 0
+        <packed..int>(b) succ_off = s_pos
+        s_pos = s_pos + (<packed..int>(b) succ_cnt)
+        <packed..int>(b) succ_cnt = 0
       end
       sz_tmp = (total_edges + 4) * 8
       assembler bresize pred_list,sz_tmp
+      assembler bresize succ_list,sz_tmp
       do b = 0 to num_blocks - 1
         if (<packed..int>(b) b_vis) = 0 then iterate
         last_i = -1
@@ -4564,6 +4724,9 @@ service: class
               t_val = <at..i64>((w + j + 1) * 8) s_cells
               if t_val >= 0 & t_val < s_insns then do
                 succ_b = <packed..int>(t_val) insn_to_blk
+                s_idx = (<packed..int>(b) succ_off) + (<packed..int>(b) succ_cnt)
+                <packed..int>(s_idx) succ_list = succ_b
+                <packed..int>(b) succ_cnt = (<packed..int>(b) succ_cnt) + 1
                 p_idx = (<packed..int>(succ_b) pred_off) + (<packed..int>(succ_b) pred_cnt)
                 <packed..int>(p_idx) pred_list = b
                 <packed..int>(succ_b) pred_cnt = (<packed..int>(succ_b) pred_cnt) + 1
@@ -4576,6 +4739,9 @@ service: class
               target = <packed..int>(edge) edges; target = <packed..int>(target) next_live
               if target < s_insns then do
                 succ_b = <packed..int>(target) insn_to_blk
+                s_idx = (<packed..int>(b) succ_off) + (<packed..int>(b) succ_cnt)
+                <packed..int>(s_idx) succ_list = succ_b
+                <packed..int>(b) succ_cnt = (<packed..int>(b) succ_cnt) + 1
                 p_idx = (<packed..int>(succ_b) pred_off) + (<packed..int>(succ_b) pred_cnt)
                 <packed..int>(p_idx) pred_list = b
                 <packed..int>(succ_b) pred_cnt = (<packed..int>(succ_b) pred_cnt) + 1
@@ -4588,6 +4754,9 @@ service: class
         if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
           if (<packed..int>(b + 1) b_vis) <> 0 then do
             succ_b = b + 1
+            s_idx = (<packed..int>(b) succ_off) + (<packed..int>(b) succ_cnt)
+            <packed..int>(s_idx) succ_list = succ_b
+            <packed..int>(b) succ_cnt = (<packed..int>(b) succ_cnt) + 1
             p_idx = (<packed..int>(succ_b) pred_off) + (<packed..int>(succ_b) pred_cnt)
             <packed..int>(p_idx) pred_list = b
             <packed..int>(succ_b) pred_cnt = (<packed..int>(succ_b) pred_cnt) + 1
@@ -4595,157 +4764,174 @@ service: class
         end
       end
 
-      /* Backward worklist fixed-point for arbitrary-R 11-bit liveness & 5-bit ctx_live. */
-      call buf_ensure_cap b_q, (num_blocks * 4 + 16) * 8
-      q_head = 0; q_tail = 0; handler_ctx_u = 0; any_hu = 0
-      do b = 0 to num_blocks - 1
-        if (<packed..int>(b) b_vis) <> 0 & (<packed..int>(b) is_handler_blk) <> 0 then do
-          handler_ctx_u = handler_ctx_u <or> (<packed..int>(b) ctx_in)
-          do u = 0 to words_per_blk - 1
-            in_w = <packed..int>(b * words_per_blk + u) blk_in
-            if in_w <> 0 then do
-              <packed..int>(u) handler_in_u = (<packed..int>(u) handler_in_u) <or> in_w
-              any_hu = 1
-            end
+      _oc_num_blocks = num_blocks
+      _oc_words_per_blk = words_per_blk
+      _oc_super_per_blk = super_per_blk
+      _oc_sig_blk_cnt = sig_blk_cnt
+      _oc_act_w_cnt = act_w_cnt
+      call opt_liveness_fixpoint b_vis, b_q, is_handler_blk, blk_may_sig, sig_blks, pred_off, pred_cnt, pred_list, succ_off, succ_cnt, succ_list, in_q, act_u, blk_has_in, blk_in_sup, handler_sup, blk_gen, blk_kill, blk_in, blk_out, handler_in_u, ctx_gen, ctx_kill, ctx_in, ctx_out, handler_ctx_u, any_hu
+    return
+
+  opt_liveness_fixpoint: method = .void
+    arg expose b_vis = .binary, expose b_q = .binary, expose is_handler_blk = .binary, expose blk_may_sig = .binary, expose sig_blks = .binary, expose pred_off = .binary, expose pred_cnt = .binary, expose pred_list = .binary, expose succ_off = .binary, expose succ_cnt = .binary, expose succ_list = .binary, expose in_q = .binary, expose act_u = .binary, expose blk_has_in = .binary, expose blk_in_sup = .binary, expose handler_sup = .binary, expose blk_gen = .binary, expose blk_kill = .binary, expose blk_in = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose ctx_gen = .binary, expose ctx_kill = .binary, expose ctx_in = .binary, expose ctx_out = .binary, expose handler_ctx_u = .int, expose any_hu = .int
+    num_blocks = .int; words_per_blk = .int; super_per_blk = .int; sig_blk_cnt = .int; act_w_cnt = .int
+    q_head = .int; q_tail = .int; b = .int; k_u = .int; u = .int; in_w = .int; out_w = .int
+    blk_chg = .int; hu_chg = .int; t = .int; pred_b = .int; sb_b = .int; succ_b = .int
+    cout_w = .int; cin_w = .int; s_u = .int; sup_m = .int; u_base = .int
+    b_wbase = .int; b_sbase = .int; may_sig_b = .int; is_h_b = .int; succ_c = .int; succ_o = .int; u_bit = .int
+
+    num_blocks = _oc_num_blocks
+    words_per_blk = _oc_words_per_blk
+    super_per_blk = _oc_super_per_blk
+    sig_blk_cnt = _oc_sig_blk_cnt
+    act_w_cnt = _oc_act_w_cnt
+
+    /* Backward worklist fixed-point using 32-word (128-reg) supermask blk_in_sup & 5-bit ctx_live. */
+    call buf_ensure_cap b_q, (num_blocks * 4 + 16) * 8
+    q_head = 0; q_tail = 0; handler_ctx_u = 0; any_hu = 0
+    do b = 0 to num_blocks - 1
+      if (<packed..int>(b) b_vis) <> 0 & (<packed..int>(b) is_handler_blk) <> 0 then do
+        handler_ctx_u = handler_ctx_u <or> (<packed..int>(b) ctx_in)
+        do k_u = 0 to act_w_cnt - 1
+          u = <packed..int>(k_u) act_u
+          in_w = <packed..int>(b * words_per_blk + u) blk_in
+          if in_w <> 0 then do
+            <packed..int>(u) handler_in_u = (<packed..int>(u) handler_in_u) <or> in_w
+            s_u = u <shr> 5
+            <packed..int>(s_u) handler_sup = (<packed..int>(s_u) handler_sup) <or> (1 <shl> (u <and> 31))
+            any_hu = 1
           end
         end
       end
-      do b = num_blocks - 1 to 0 by -1
-        if (<packed..int>(b) b_vis) = 0 then iterate
-        blk_chg = ((<packed..int>(b) ctx_in) <> 0)
-        if \blk_chg then do
-          do u = 0 to words_per_blk - 1
-            if (<packed..int>(b * words_per_blk + u) blk_in) <> 0 then do; blk_chg = 1; leave; end
-          end
-        end
-        if blk_chg then do
-          do t = 0 to (<packed..int>(b) pred_cnt) - 1
-            pred_b = <packed..int>((<packed..int>(b) pred_off) + t) pred_list
-            if (<packed..int>(pred_b) in_q) = 0 then do
-              <packed..int>(pred_b) in_q = 1
-              <packed..int>(q_tail) b_q = pred_b; q_tail = q_tail + 1
-            end
+    end
+    do b = num_blocks - 1 to 0 by -1
+      if (<packed..int>(b) b_vis) = 0 then iterate
+      if (<packed..int>(b) ctx_in) <> 0 | (<packed..int>(b) blk_has_in) <> 0 then do
+        do t = 0 to (<packed..int>(b) pred_cnt) - 1
+          pred_b = <packed..int>((<packed..int>(b) pred_off) + t) pred_list
+          if (<packed..int>(pred_b) in_q) = 0 then do
+            <packed..int>(pred_b) in_q = 1
+            <packed..int>(q_tail) b_q = pred_b; q_tail = q_tail + 1
           end
         end
       end
-      if any_hu | handler_ctx_u <> 0 then do
-        do t = 0 to sig_blk_cnt - 1
-          sb_b = <packed..int>(t) sig_blks
-          if (<packed..int>(sb_b) in_q) = 0 then do
-            <packed..int>(sb_b) in_q = 1
-            <packed..int>(q_tail) b_q = sb_b; q_tail = q_tail + 1
+    end
+    if any_hu | handler_ctx_u <> 0 then do
+      do t = 0 to sig_blk_cnt - 1
+        sb_b = <packed..int>(t) sig_blks
+        if (<packed..int>(sb_b) in_q) = 0 then do
+          <packed..int>(sb_b) in_q = 1
+          <packed..int>(q_tail) b_q = sb_b; q_tail = q_tail + 1
+        end
+      end
+    end
+
+    do while q_head < q_tail
+      b = <packed..int>(q_head) b_q; q_head = q_head + 1
+      <packed..int>(b) in_q = 0
+      b_wbase = b * words_per_blk
+      b_sbase = b * super_per_blk
+      may_sig_b = <packed..int>(b) blk_may_sig
+      is_h_b = <packed..int>(b) is_handler_blk
+      succ_c = <packed..int>(b) succ_cnt
+      succ_o = <packed..int>(b) succ_off
+
+      cout_w = <packed..int>(b) ctx_out
+      if may_sig_b <> 0 then cout_w = cout_w <or> handler_ctx_u
+      do t = 0 to succ_c - 1
+        succ_b = <packed..int>(succ_o + t) succ_list
+        cout_w = cout_w <or> (<packed..int>(succ_b) ctx_in)
+      end
+
+      blk_chg = 0; hu_chg = 0
+      if cout_w <> (<packed..int>(b) ctx_out) then do
+        <packed..int>(b) ctx_out = cout_w
+        cin_w = (cout_w <clear> (<packed..int>(b) ctx_kill)) <or> (<packed..int>(b) ctx_gen)
+        if cin_w <> (<packed..int>(b) ctx_in) then do
+          <packed..int>(b) ctx_in = cin_w; blk_chg = 1
+          if is_h_b <> 0 & (handler_ctx_u <or> cin_w) <> handler_ctx_u then do
+            handler_ctx_u = handler_ctx_u <or> cin_w; hu_chg = 1
           end
         end
       end
 
-      do while q_head < q_tail
-        b = <packed..int>(q_head) b_q; q_head = q_head + 1
-        <packed..int>(b) in_q = 0
-        cout_w = <packed..int>(b) ctx_out
-        if (<packed..int>(b) blk_may_sig) <> 0 then do
-          cout_w = cout_w <or> handler_ctx_u
-          do u = 0 to words_per_blk - 1
-            <packed..int>(b * words_per_blk + u) blk_out = (<packed..int>(b * words_per_blk + u) blk_out) <or> (<packed..int>(u) handler_in_u)
-          end
+      do s_u = 0 to super_per_blk - 1
+        sup_m = 0
+        if may_sig_b <> 0 then sup_m = <packed..int>(s_u) handler_sup
+        do t = 0 to succ_c - 1
+          succ_b = <packed..int>(succ_o + t) succ_list
+          sup_m = sup_m <or> (<packed..int>(succ_b * super_per_blk + s_u) blk_in_sup)
         end
-        last_i = -1
-        do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
-          if (<packed..int>(i) tombstone) <> 0 then iterate
-          last_i = i
-          w = <packed..int>(i) s_iwords
-          op = <at..u32>(w * 8) s_cells; ar = <at..u32>(w * 8 + 4) s_cells
-          spack = <packed..int>(op * 20 + 15) _opfacts
-          do j = 0 to ar - 1
-            if ((spack <shr> (j * 4)) <and> 15) = 1 then do
-              t_val = <at..i64>((w + j + 1) * 8) s_cells
-              if t_val >= 0 & t_val < s_insns then do
-                succ_b = <packed..int>(t_val) insn_to_blk
-                cout_w = cout_w <or> (<packed..int>(succ_b) ctx_in)
-                do u = 0 to words_per_blk - 1
-                  <packed..int>(b * words_per_blk + u) blk_out = (<packed..int>(b * words_per_blk + u) blk_out) <or> (<packed..int>(succ_b * words_per_blk + u) blk_in)
+        if sup_m = 0 then iterate
+        u_base = s_u <shl> 5
+        do while sup_m <> 0
+          if (sup_m <and> 255) = 0 then do
+            sup_m = sup_m <shr> 8; u_base = u_base + 8; iterate
+          end
+          if (sup_m <and> 1) <> 0 then do
+            u = u_base
+            out_w = <packed..int>(b_wbase + u) blk_out
+            if may_sig_b <> 0 then out_w = out_w <or> (<packed..int>(u) handler_in_u)
+            do t = 0 to succ_c - 1
+              succ_b = <packed..int>(succ_o + t) succ_list
+              out_w = out_w <or> (<packed..int>(succ_b * words_per_blk + u) blk_in)
+            end
+            if out_w <> (<packed..int>(b_wbase + u) blk_out) then do
+              <packed..int>(b_wbase + u) blk_out = out_w
+              in_w = (out_w <clear> (<packed..int>(b_wbase + u) blk_kill)) <or> (<packed..int>(b_wbase + u) blk_gen)
+              if may_sig_b <> 0 then in_w = in_w <or> (<packed..int>(u) handler_in_u)
+              if in_w <> (<packed..int>(b_wbase + u) blk_in) then do
+                <packed..int>(b_wbase + u) blk_in = in_w; blk_chg = 1
+                u_bit = 1 <shl> (u <and> 31)
+                <packed..int>(b_sbase + s_u) blk_in_sup = (<packed..int>(b_sbase + s_u) blk_in_sup) <or> u_bit
+                if is_h_b <> 0 then do
+                  if ((<packed..int>(u) handler_in_u) <or> in_w) <> (<packed..int>(u) handler_in_u) then do
+                    <packed..int>(u) handler_in_u = (<packed..int>(u) handler_in_u) <or> in_w
+                    <packed..int>(s_u) handler_sup = (<packed..int>(s_u) handler_sup) <or> u_bit
+                    any_hu = 1; hu_chg = 1
+                  end
                 end
               end
             end
           end
-          if _edge_count > 0 & (<at..u8>(op) _table_op) <> 0 then do
-            edges = _case_edges[i + 1]
-            do edge = 0 to (<blen>(edges) <idiv> 8) - 1
-              target = <packed..int>(edge) edges; target = <packed..int>(target) next_live
-              if target < s_insns then do
-                succ_b = <packed..int>(target) insn_to_blk
-                cout_w = cout_w <or> (<packed..int>(succ_b) ctx_in)
-                do u = 0 to words_per_blk - 1
-                  <packed..int>(b * words_per_blk + u) blk_out = (<packed..int>(b * words_per_blk + u) blk_out) <or> (<packed..int>(succ_b * words_per_blk + u) blk_in)
-                end
-              end
-            end
-          end
+          sup_m = sup_m <shr> 1; u_base = u_base + 1
         end
-        if last_i >= 0 then flw = <packed..int>((<at..u32>((<packed..int>(last_i) s_iwords) * 8) s_cells) * 20 + 1) _opfacts
-        else flw = 0
-        if flw <> 1 & flw <> 3 & b + 1 < num_blocks then do
-          if (<packed..int>(b + 1) b_vis) <> 0 then do
-            succ_b = b + 1
-            cout_w = cout_w <or> (<packed..int>(succ_b) ctx_in)
-            do u = 0 to words_per_blk - 1
-              <packed..int>(b * words_per_blk + u) blk_out = (<packed..int>(b * words_per_blk + u) blk_out) <or> (<packed..int>(succ_b * words_per_blk + u) blk_in)
-            end
-          end
-        end
+      end
 
-        blk_chg = 0; hu_chg = 0
-        if cout_w <> (<packed..int>(b) ctx_out) then do
-          <packed..int>(b) ctx_out = cout_w
-          cin_w = (cout_w <clear> (<packed..int>(b) ctx_kill)) <or> (<packed..int>(b) ctx_gen)
-          if cin_w <> (<packed..int>(b) ctx_in) then do
-            <packed..int>(b) ctx_in = cin_w; blk_chg = 1
-            if (<packed..int>(b) is_handler_blk) <> 0 & (handler_ctx_u <or> cin_w) <> handler_ctx_u then do
-              handler_ctx_u = handler_ctx_u <or> cin_w; hu_chg = 1
-            end
+      if blk_chg then do
+        call buf_ensure_cap b_q, (q_tail + (<packed..int>(b) pred_cnt) + sig_blk_cnt + 16) * 8
+        do t = 0 to (<packed..int>(b) pred_cnt) - 1
+          pred_b = <packed..int>((<packed..int>(b) pred_off) + t) pred_list
+          if (<packed..int>(pred_b) in_q) = 0 then do
+            <packed..int>(pred_b) in_q = 1
+            <packed..int>(q_tail) b_q = pred_b; q_tail = q_tail + 1
           end
         end
-        do u = 0 to words_per_blk - 1
-          out_w = <packed..int>(b * words_per_blk + u) blk_out
-          in_w = (out_w <clear> (<packed..int>(b * words_per_blk + u) blk_kill)) <or> (<packed..int>(b * words_per_blk + u) blk_gen)
-          if (<packed..int>(b) blk_may_sig) <> 0 then in_w = in_w <or> (<packed..int>(u) handler_in_u)
-          if in_w <> (<packed..int>(b * words_per_blk + u) blk_in) then do
-            <packed..int>(b * words_per_blk + u) blk_in = in_w; blk_chg = 1
-            if (<packed..int>(b) is_handler_blk) <> 0 then do
-              if ((<packed..int>(u) handler_in_u) <or> in_w) <> (<packed..int>(u) handler_in_u) then do
-                <packed..int>(u) handler_in_u = (<packed..int>(u) handler_in_u) <or> in_w
-                any_hu = 1; hu_chg = 1
-              end
-            end
-          end
-        end
-        if blk_chg then do
-          call buf_ensure_cap b_q, (q_tail + (<packed..int>(b) pred_cnt) + sig_blk_cnt + 16) * 8
-          do t = 0 to (<packed..int>(b) pred_cnt) - 1
-            pred_b = <packed..int>((<packed..int>(b) pred_off) + t) pred_list
-            if (<packed..int>(pred_b) in_q) = 0 then do
-              <packed..int>(pred_b) in_q = 1
-              <packed..int>(q_tail) b_q = pred_b; q_tail = q_tail + 1
-            end
-          end
-          if hu_chg then do
-            do t = 0 to sig_blk_cnt - 1
-              sb_b = <packed..int>(t) sig_blks
-              if (<packed..int>(sb_b) in_q) = 0 then do
-                <packed..int>(sb_b) in_q = 1
-                <packed..int>(q_tail) b_q = sb_b; q_tail = q_tail + 1
-              end
+        if hu_chg then do
+          do t = 0 to sig_blk_cnt - 1
+            sb_b = <packed..int>(t) sig_blks
+            if (<packed..int>(sb_b) in_q) = 0 then do
+              <packed..int>(sb_b) in_q = 1
+              <packed..int>(q_tail) b_q = sb_b; q_tail = q_tail + 1
             end
           end
         end
       end
+    end
     return
 
   opt_backward_dce: method = .int
-    arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose next_live = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, num_blocks = .int, cur_locals = .int, first_fold_dst = .int, level = .int, opt_round = .int, full_opt = .int, pin_all_locals = .int, win_pin_hi = .int, has_local_handler = .int, has_esc_args = .int, words_per_blk = .int, handler_ctx_u = .int, any_hu = .int, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose is_pinned_val = .binary, expose pure_comp_mask = .binary, expose has_exp_flag = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose ctx_out = .binary, expose cl_ticks = .int, expose st_folded = .int, expose st_forwarded = .int, expose st_dead = .int, expose total_changes = .int
+    arg expose s_cells = .binary, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose next_live = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose is_pinned_val = .binary, expose pure_comp_mask = .binary, expose has_exp_flag = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose ctx_out = .binary, expose cl_ticks = .int, expose st_folded = .int, expose st_forwarded = .int, expose st_dead = .int, expose total_changes = .int
     live_reg = .binary; blk_end_live = .binary
     read_cnt = .binary; write_cnt = .binary; obs_comp = .binary; non_copy_dirty = .binary
     copy_w_cnt = .binary; def_insns = .binary
+    esc_regs = .binary; hu_regs = .binary; hu_masks = .binary
+    s_insns = .int; num_blocks = .int; cur_locals = .int; first_fold_dst = .int
+    level = .int; opt_round = .int; full_opt = .int; pin_all_locals = .int
+    win_pin_hi = .int; has_local_handler = .int; has_esc_args = .int
+    words_per_blk = .int; handler_ctx_u = .int; any_hu = .int
     sz_tmp = .int; b = .int; i = .int; j = .int; t = .int; u = .int; sub = .int; nib = .int
+    esc_cnt = .int; hu_cnt = .int
     ctx_live = .int; out_w = .int; in_w = .int; r_v = .int; nxt_i = .int; nxt2_i = .int
     copy_dst_after = .int; copy_tmp_dead = .int; w = .int; op = .int; fbase = .int; ar = .int
     flw = .int; imp = .int; sem = .int; ctx_r = .int; ctx_w = .int; peff = .int; bmask = .int
@@ -4759,10 +4945,44 @@ service: class
     pw = .int; pop = .int; pfbase = .int; par = .int; psem = .int; prmask = .int
     pwmask = .int; pmaysig = .int; pspack = .int; pkmask = .int; p2w = .int; p2op = .int
 
+    s_insns = _oc_s_insns; num_blocks = _oc_num_blocks; cur_locals = _oc_cur_locals; first_fold_dst = _oc_first_fold_dst
+    level = _oc_level; opt_round = _oc_opt_round; full_opt = _oc_full_opt; pin_all_locals = _oc_pin_all_locals
+    win_pin_hi = _oc_win_pin_hi; has_local_handler = _oc_has_local_handler; has_esc_args = _oc_has_esc_args
+    words_per_blk = _oc_words_per_blk; handler_ctx_u = _oc_handler_ctx_u; any_hu = _oc_any_hu
+
       /* Intra-block backward sweep: DCE, dead derivations, dead numsci, comparebranch & copy coalescing! */
       sz_tmp = (cur_locals + 4) * 8
       assembler bresize live_reg,sz_tmp
       assembler bresize blk_end_live,sz_tmp
+      esc_cnt = 0
+      if has_esc_args <> 0 then do
+        assembler bresize esc_regs,sz_tmp
+        do t = 0 to cur_locals - 1
+          if (<packed..int>(t) call_arg_esc) <> 0 then do
+            <packed..int>(esc_cnt) esc_regs = t
+            esc_cnt = esc_cnt + 1
+          end
+        end
+      end
+      hu_cnt = 0
+      if any_hu <> 0 then do
+        assembler bresize hu_regs,sz_tmp
+        assembler bresize hu_masks,sz_tmp
+        do u = 0 to words_per_blk - 1
+          in_w = <packed..int>(u) handler_in_u
+          if in_w <> 0 then do
+            do sub = 0 to 3
+              r_v = u * 4 + sub
+              nib = (in_w <shr> (sub * 12)) <and> 2047
+              if r_v < cur_locals & nib <> 0 then do
+                <packed..int>(hu_cnt) hu_regs = r_v
+                <packed..int>(hu_cnt) hu_masks = nib
+                hu_cnt = hu_cnt + 1
+              end
+            end
+          end
+        end
+      end
       do b = num_blocks - 1 to 0 by -1
         if (<packed..int>(b) b_vis) = 0 then iterate
         ctx_live = <packed..int>(b) ctx_out
@@ -4770,12 +4990,21 @@ service: class
         do u = 0 to words_per_blk - 1
           out_w = <packed..int>(b * words_per_blk + u) blk_out
           if (<packed..int>(b) blk_may_sig) <> 0 then out_w = out_w <or> (<packed..int>(u) handler_in_u)
-          do sub = 0 to 3
-            r_v = u * 4 + sub
-            if r_v < cur_locals then do
-              nib = (out_w <shr> (sub * 12)) <and> 2047
-              <packed..int>(r_v) live_reg = nib
-              <packed..int>(r_v) blk_end_live = nib
+          if out_w = 0 then do
+            r_v = u * 4
+            <packed..int>(r_v) live_reg = 0; <packed..int>(r_v) blk_end_live = 0
+            <packed..int>(r_v + 1) live_reg = 0; <packed..int>(r_v + 1) blk_end_live = 0
+            <packed..int>(r_v + 2) live_reg = 0; <packed..int>(r_v + 2) blk_end_live = 0
+            <packed..int>(r_v + 3) live_reg = 0; <packed..int>(r_v + 3) blk_end_live = 0
+          end
+          else do
+            do sub = 0 to 3
+              r_v = u * 4 + sub
+              if r_v < cur_locals then do
+                nib = (out_w <shr> (sub * 12)) <and> 2047
+                <packed..int>(r_v) live_reg = nib
+                <packed..int>(r_v) blk_end_live = nib
+              end
             end
           end
         end
@@ -5017,17 +5246,10 @@ service: class
             end
           end
 
-          if maysig <> 0 & any_hu then do
-            do u = 0 to words_per_blk - 1
-              in_w = <packed..int>(u) handler_in_u
-              if in_w <> 0 then do
-                do sub = 0 to 3
-                  r_v = u * 4 + sub
-                  if r_v < cur_locals then do
-                    <packed..int>(r_v) live_reg = (<packed..int>(r_v) live_reg) <or> ((in_w <shr> (sub * 12)) <and> 2047)
-                  end
-                end
-              end
+          if maysig <> 0 & hu_cnt > 0 then do
+            do t = 0 to hu_cnt - 1
+              r_v = <packed..int>(t) hu_regs
+              <packed..int>(r_v) live_reg = (<packed..int>(r_v) live_reg) <or> (<packed..int>(t) hu_masks)
             end
           end
 
@@ -5044,9 +5266,10 @@ service: class
               if r_v >= 0 & r_v < cur_locals then <packed..int>(r_v) live_reg = 2047
             end
           end
-          if has_esc_args & (op = 149 | op = 150 | (sem <and> 6) <> 0) then do
-            do r_v = 0 to cur_locals - 1
-              if (<packed..int>(r_v) call_arg_esc) <> 0 then <packed..int>(r_v) live_reg = 2047
+          if esc_cnt > 0 & (op = 149 | op = 150 | (sem <and> 6) <> 0) then do
+            do t = 0 to esc_cnt - 1
+              r_v = <packed..int>(t) esc_regs
+              <packed..int>(r_v) live_reg = 2047
             end
           end
 
@@ -5108,7 +5331,7 @@ service: class
                   else rm_m = 2047
                   <packed..int>(r_v) obs_comp = (<packed..int>(r_v) obs_comp) <or> rm_m
                 end
-                if (wmask <and> (1 <shl> j)) <> 0 | (j = 0 & (sem <and> 2096) <> 0) then do
+                if (wmask <and> (1 <shl> j)) <> 0 | (j = 0 & (sem <and> 2096) <> 0) | ((sem <and> 6) <> 0 & j >= 2) | ((sem <and> 16) <> 0 & j = 1) then do
                   w_ord = <packed..int>(r_v) write_cnt
                   if w_ord < 4 then <packed..int>(r_v * 4 + w_ord) def_insns = i
                   <packed..int>(r_v) write_cnt = w_ord + 1
@@ -5319,7 +5542,7 @@ service: class
     return seam_fired
 
   opt_compact_emit: method = .int
-    arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose is_leader = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, num_blocks = .int, orig_locals = .int, cur_locals = .int, observed_size = .int, full_opt = .int, pin_all_locals = .int, window_base = .int, win_pin_hi = .int, words_per_blk = .int, expose blk_may_sig = .binary, expose is_pinned_slot = .binary, expose blk_in = .binary, expose blk_out = .binary, expose handler_in_u = .binary, hoist_cnt = .int, expose hoist_exit_i = .binary, expose hoist_reg = .binary, expose hoist_latch_end_i = .binary, expose out_cells = .binary, expose out_iwords = .binary, expose out_insns = .int, expose cl_ticks = .int, expose total_changes = .int
+    arg expose s_cells = .binary, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose is_leader = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose blk_may_sig = .binary, expose is_pinned_slot = .binary, expose blk_in = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose hoist_exit_i = .binary, expose hoist_reg = .binary, expose hoist_latch_end_i = .binary, expose out_cells = .binary, expose out_iwords = .binary, expose out_insns = .int, expose cl_ticks = .int, expose total_changes = .int
     spliced_to_final = .binary; insn_emit_pos = .binary; hoist_unlink_pos = .binary
     phys_reg = .binary; b_first_pos = .binary; b_last_pos = .binary
     has_back = .binary; reach_right = .binary; loop_id_at = .binary; loop_l = .binary; loop_r = .binary
@@ -5329,7 +5552,10 @@ service: class
     reg_class = .binary; start_next = .binary; end_next = .binary; phys_taken = .binary
     is_link_target = .binary; is_ref_holder = .binary; link_bkt = .binary; pure_comp_mask = .binary
     has_exp_flag = .binary; has_forge_box = .binary; written_by_call = .binary; used_in_ret = .binary
+    has_unlink = .binary; link_edges = .binary
     free_top = .binary; free_stacks = .binary
+    s_insns = .int; num_blocks = .int; orig_locals = .int; cur_locals = .int; observed_size = .int
+    full_opt = .int; pin_all_locals = .int; window_base = .int; win_pin_hi = .int; words_per_blk = .int; hoist_cnt = .int
     sz_tmp = .int; i = .int; j = .int; b = .int; t = .int; u = .int; sub = .int; pos = .int
     final_locals = .int; w = .int; op = .int; fbase = .int; ar = .int; imp = .int; sem = .int
     rmask = .int; wmask = .int; spack = .int; tok = .int; imm_k = .int; bkt = .int; otype = .int
@@ -5340,6 +5566,10 @@ service: class
     pcomp = .int; eflg = .int; fbox = .int; r_dst = .int; r_src = .int; c_cls = .int
     copy_ok = .int; elided_self = .int; p1 = .int; p2 = .int; nib = .int
     h = .int; ex_i = .int; r_h = .int; u_pos = .int; le_i = .int; le_pos = .int
+    link_edge_cnt = .int; chg_lp = .int; iter_lp = .int; c_r = .int; p_r = .int
+    s_insns = _oc_s_insns; num_blocks = _oc_num_blocks; orig_locals = _oc_orig_locals; cur_locals = _oc_cur_locals
+    observed_size = _oc_observed_size; full_opt = _oc_full_opt; pin_all_locals = _oc_pin_all_locals
+    window_base = _oc_window_base; win_pin_hi = _oc_win_pin_hi; words_per_blk = _oc_words_per_blk; hoist_cnt = _oc_hoist_cnt
     sz_tmp = (cur_locals + 4) * 8
     assembler bresize is_link_target,sz_tmp; assembler bresize is_ref_holder,sz_tmp
     assembler bresize link_bkt,sz_tmp; assembler bresize pure_comp_mask,sz_tmp
@@ -5447,6 +5677,7 @@ service: class
       assembler bresize in_blk_boundary,sz_tmp; assembler bresize move_hint_src,sz_tmp; assembler bresize hint_claimed_by,sz_tmp
       assembler bresize reg_class,sz_tmp; assembler bresize start_next,sz_tmp
       assembler bresize end_next,sz_tmp; assembler bresize phys_taken,sz_tmp
+      assembler bresize has_unlink,sz_tmp
       do t = 0 to cur_locals - 1
         <packed..int>(t) first_pos = -1; <packed..int>(t) last_pos = -1
         <packed..int>(t) eff_first_pos = -1; <packed..int>(t) eff_last_pos = -1
@@ -5459,7 +5690,9 @@ service: class
         <packed..int>(t) link_bkt = -1; <packed..int>(t) pure_comp_mask = 0
         <packed..int>(t) has_exp_flag = 0; <packed..int>(t) has_forge_box = 0
         <packed..int>(t) written_by_call = 0; <packed..int>(t) used_in_ret = 0
+        <packed..int>(t) has_unlink = 0
       end
+      link_edge_cnt = 0
 
       do b = 0 to num_blocks - 1
         if (<packed..int>(b) b_vis) = 0 then iterate
@@ -5519,6 +5752,20 @@ service: class
             if tok >= 0 & tok < cur_locals then do
               <packed..int>(tok) is_link_target = 1; <packed..int>(tok) link_bkt = 8
             end
+          end
+          if (sem <and> 16) <> 0 & ar >= 2 & (spack <and> 15) = 2 & ((spack <shr> 4) <and> 15) = 2 then do
+            c_r = <at..i64>((w + 1) * 8) s_cells
+            p_r = <at..i64>((w + 2) * 8) s_cells
+            if c_r >= 0 & c_r < cur_locals & p_r >= 0 & p_r < cur_locals & c_r <> p_r then do
+              call buf_ensure_cap link_edges, (link_edge_cnt * 2 + 4) * 8
+              <packed..int>(link_edge_cnt * 2) link_edges = c_r
+              <packed..int>(link_edge_cnt * 2 + 1) link_edges = p_r
+              link_edge_cnt = link_edge_cnt + 1
+            end
+          end
+          else if (sem <and> 32) <> 0 & ar >= 1 & (spack <and> 15) = 2 then do
+            tok = <at..i64>((w + 1) * 8) s_cells
+            if tok >= 0 & tok < cur_locals then <packed..int>(tok) has_unlink = 1
           end
 
           do j = 0 to ar - 1
@@ -5617,6 +5864,7 @@ service: class
           le_i = <packed..int>(h) hoist_latch_end_i
           if r_h >= 0 & r_h < cur_locals then do
             <packed..int>(r_h) is_link_target = 1
+            <packed..int>(r_h) has_unlink = 1
             <packed..int>(r_h) in_blk_boundary = 1
             if (<packed..int>(r_h) first_pos) < 0 | u_pos < (<packed..int>(r_h) first_pos) then <packed..int>(r_h) first_pos = u_pos
             if u_pos > (<packed..int>(r_h) last_pos) then <packed..int>(r_h) last_pos = u_pos
@@ -5646,22 +5894,15 @@ service: class
         if pos <= active_end then <packed..int>(pos) loop_id_at = c_idx
       end
 
-      /* Classify into 15 disjoint rxforge SSA storage classes (0..14) & bucket-sort by eff_first_pos! */
-      final_locals = 0
-      if full_opt = 0 then final_locals = orig_locals
-      do t = cur_locals - 1 to 0 by -1
-        if (<packed..int>(t) is_pinned_slot) <> 0 then do
-          <packed..int>(t) phys_reg = t
-          <packed..int>(t) phys_taken = 1
-          if (<packed..int>(t) first_pos) >= 0 | t < observed_size | full_opt = 0 | (t >= window_base & t <= win_pin_hi) then do
-            if t + 1 > final_locals then final_locals = t + 1
-          end
-          else <packed..int>(t) phys_taken = 0
-          iterate
-        end
+      /* Compute effective intervals first (including pinned window/arg slots that may link to unpinned owners),
+       * then extend backing link/attrlink owners across active child spans. */
+      do t = 0 to cur_locals - 1
         f_u = <packed..int>(t) first_pos
         if f_u < 0 then iterate
         l_u = <packed..int>(t) last_pos
+        if (<packed..int>(t) is_link_target) <> 0 & (<packed..int>(t) has_unlink) = 0 then do
+          if out_insns - 1 > l_u then l_u = out_insns - 1
+        end
         if (<packed..int>(t) is_link_target) <> 0 | (<packed..int>(t) in_blk_boundary) <> 0 then do
           c1 = <packed..int>(f_u) loop_id_at
           if c1 >= 0 then do
@@ -5676,6 +5917,56 @@ service: class
         end
         <packed..int>(t) eff_first_pos = f_u
         <packed..int>(t) eff_last_pos = l_u
+      end
+
+      if link_edge_cnt > 0 then do
+        chg_lp = 1; iter_lp = 0
+        do while chg_lp <> 0 & iter_lp < cur_locals
+          chg_lp = 0; iter_lp = iter_lp + 1
+          do h = 0 to link_edge_cnt - 1
+            c_r = <packed..int>(h * 2) link_edges
+            p_r = <packed..int>(h * 2 + 1) link_edges
+            if (<packed..int>(c_r) eff_first_pos) >= 0 & (<packed..int>(p_r) eff_first_pos) >= 0 then do
+              f_u = <packed..int>(p_r) eff_first_pos
+              l_u = <packed..int>(p_r) eff_last_pos
+              if (<packed..int>(c_r) eff_first_pos) < f_u then f_u = <packed..int>(c_r) eff_first_pos
+              if (<packed..int>(c_r) eff_last_pos) > l_u then l_u = <packed..int>(c_r) eff_last_pos
+              c1 = <packed..int>(f_u) loop_id_at
+              if c1 >= 0 then do
+                if (<packed..int>(c1) loop_l) < f_u then f_u = <packed..int>(c1) loop_l
+                if (<packed..int>(c1) loop_r) > l_u then l_u = <packed..int>(c1) loop_r
+              end
+              c1 = <packed..int>(l_u) loop_id_at
+              if c1 >= 0 then do
+                if (<packed..int>(c1) loop_l) < f_u then f_u = <packed..int>(c1) loop_l
+                if (<packed..int>(c1) loop_r) > l_u then l_u = <packed..int>(c1) loop_r
+              end
+              if f_u <> (<packed..int>(p_r) eff_first_pos) | l_u <> (<packed..int>(p_r) eff_last_pos) then do
+                <packed..int>(p_r) eff_first_pos = f_u
+                <packed..int>(p_r) eff_last_pos = l_u
+                chg_lp = 1
+              end
+            end
+          end
+        end
+      end
+
+      /* Classify into 15 disjoint rxforge SSA storage classes (0..14) & bucket-sort by eff_first_pos! */
+      final_locals = 0
+      if full_opt = 0 then final_locals = orig_locals
+      do t = cur_locals - 1 to 0 by -1
+        if (<packed..int>(t) is_pinned_slot) <> 0 then do
+          <packed..int>(t) phys_reg = t
+          <packed..int>(t) phys_taken = 1
+          if (<packed..int>(t) first_pos) >= 0 | t < observed_size | full_opt = 0 | (t >= window_base & t <= win_pin_hi) then do
+            if t + 1 > final_locals then final_locals = t + 1
+          end
+          else <packed..int>(t) phys_taken = 0
+          iterate
+        end
+        f_u = <packed..int>(t) eff_first_pos
+        if f_u < 0 then iterate
+        l_u = <packed..int>(t) eff_last_pos
         if (<packed..int>(t) used_in_ret) <> 0 & (<packed..int>(t) written_by_call) <> 0 then do
           <packed..int>(t) has_forge_box = 1
         end
@@ -6675,15 +6966,15 @@ service: class
               <packed..int>(dk_cnt) dirty_kint = tok; dk_cnt = dk_cnt + 1
             end
           end
-          else if wmask <> 0 | (sem <and> 2096) <> 0 | op = 41 then do
-            if op = 41 then do
+          else if wmask <> 0 | (sem <and> 2096) <> 0 | (sem <and> 6) <> 0 then do
+            if op = 41 | op = 42 then do
               rcnt_r = <at..i64>((w + 3) * 8) cells
               if rcnt_r >= 0 & rcnt_r < p_locals then do
                 do j = rcnt_r + 1 to p_locals - 1; <packed..int>(j) has_kint = 0; end
               end
             end
             do j = 0 to ar - 1
-              if ((wmask <and> (1 <shl> j)) <> 0 | ((sem <and> 2096) <> 0 & j = 0)) & ((spack <shr> (j * 4)) <and> 15) = 2 then do
+              if ((wmask <and> (1 <shl> j)) <> 0 | ((sem <and> 2096) <> 0 & j = 0) | ((sem <and> 6) <> 0 & j >= 2)) & ((spack <shr> (j * 4)) <and> 15) = 2 then do
                 tok = <at..i64>((w + j + 1) * 8) cells
                 if tok >= 0 & tok < p_locals then <packed..int>(tok) has_kint = 0
               end
@@ -8396,8 +8687,8 @@ service: class
               <packed..int>(dk_cnt) dirty_kint = tok; dk_cnt = dk_cnt + 1
             end
           end
-          else if wmask <> 0 | (sem <and> 2096) <> 0 | op = 41 then do
-            if op = 41 then do
+          else if wmask <> 0 | (sem <and> 2096) <> 0 | (sem <and> 6) <> 0 then do
+            if op = 41 | op = 42 then do
               rcnt_r = <at..i64>((w + 3) * 8) cells
               if rcnt_r >= 0 & rcnt_r < p_locals then do
                 do j = rcnt_r + 1 to p_locals - 1
@@ -8406,7 +8697,7 @@ service: class
               end
             end
             do j = 0 to ar - 1
-              if ((wmask <and> (1 <shl> j)) <> 0 | ((sem <and> 2096) <> 0 & j = 0)) & ((spack <shr> (j * 4)) <and> 15) = 2 then do
+              if ((wmask <and> (1 <shl> j)) <> 0 | ((sem <and> 2096) <> 0 & j = 0) | ((sem <and> 6) <> 0 & j >= 2)) & ((spack <shr> (j * 4)) <and> 15) = 2 then do
                 tok = <at..i64>((w + j + 1) * 8) cells
                 if tok >= 0 & tok < p_locals then <packed..int>(tok) has_kint = 0
               end

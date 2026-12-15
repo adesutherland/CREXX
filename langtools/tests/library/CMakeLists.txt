@@ -151,7 +151,7 @@ crexx_register_test_prep_targets(TESTS levell_borrowed_rxas TARGETS rxfnsl)
 
 # Optional IR analyses, execution and RXAS constraints use one focused normal lane. These
 # packages are deliberately absent from the generic AST/bootstrap import root.
-foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llirexecute llirexecute_dynamic)
+foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrxasassemble llirexecute llirexecute_dynamic)
   set(_name "ts_${_test}_opt")
   set(_images "${CMAKE_BINARY_DIR}/bin/library.rxbin")
   set(_producers library)
@@ -167,6 +167,10 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llir
     list(APPEND _images "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
       "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
     list(APPEND _producers rxfnsl rxfnsl_rxas)
+    if(_test STREQUAL "llrxasassemble")
+      list(APPEND _images "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin")
+      list(APPEND _producers rxfnsl_rxas_assemble)
+    endif()
   endif()
   crexx_add_import_root(${_name}_imports
     DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${_name}-imports"

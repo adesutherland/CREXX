@@ -1,0 +1,179 @@
+/* cREXX License (MIT). Direct unit tests for production llrxasassemble..service. */
+options levelb
+import rxfnsb
+import llir
+import lllimits
+import llrxascatalog
+import llrxbin
+import llrxi1splice
+import llrxasassemble
+
+check: procedure = .int
+  arg condition = .int, description = .string, expose checks = .int
+  checks = checks + 1
+  if condition then return 0
+  say 'FAIL|' || description
+  return 1
+
+same_bytes: procedure = .int
+  arg left_bin = .binary, right_bin = .binary
+  eq = .int
+  if <blen>(left_bin) <> <blen>(right_bin) then return 0
+  eq = 0
+  assembler bineq eq,left_bin,right_bin
+  return eq
+
+has_opcode: procedure = .int
+  arg cat = .llrxascatalog..catalog, image = .binary, target_op = .int
+  decoded = .llrxbin..image(); mods = .llrxbin..modules
+  cells = .binary; words = .int; w = .int; op = .int; arity = .int
+  if \decoded.decode(image) then return 0
+  mods = decoded.moduledata()
+  cells = mods.cellbytes(0)
+  words = <blen>(cells) <idiv> 8
+  w = 0
+  do while w < words
+    op = <packed..int>(w) cells
+    if op = target_op then return 1
+    arity = length(cat.signature(op))
+    w = w + 1 + arity
+  end
+  return 0
+
+has_immediate: procedure = .int
+  arg cat = .llrxascatalog..catalog, image = .binary, target_imm = .int
+  decoded = .llrxbin..image(); mods = .llrxbin..modules
+  cells = .binary; sig = .string; words = .int; w = .int; op = .int; arity = .int; k = .int
+  if \decoded.decode(image) then return 0
+  mods = decoded.moduledata()
+  cells = mods.cellbytes(0)
+  words = <blen>(cells) <idiv> 8
+  w = 0
+  do while w < words
+    op = <packed..int>(w) cells
+    sig = cat.signature(op)
+    arity = length(sig)
+    do k = 1 to arity
+      if substr(sig, k, 1) == 'I' & w + k < words then do
+        if (<packed..int>(w + k) cells) = target_imm then return 1
+      end
+    end
+    w = w + 1 + arity
+  end
+  return 0
+
+main: procedure = .int
+  checks = 0; failures = 0
+  nl = '0a'x
+  cat = .llrxascatalog..catalog()
+  svc = .llrxasassemble..service()
+  splice_svc = .llrxi1splice..service
+  op_iadd_rrr = cat.find('iadd', 'RRR')
+  op_bctp_lr = cat.find('bctp', 'LR')
+
+  source = '.globals=0' || nl || nl || ,
+    'unit.loop_sum() .locals=4 .expose=unit.loop_sum' || nl || ,
+    '  numsci 18,1,1' || nl || ,
+    '  load r1,20' || nl || ,
+    '  load r2,22' || nl || ,
+    '  iadd r3,r1,r2' || nl || ,
+    '  load r0,0' || nl || ,
+    'loop:' || nl || ,
+    '  bge done,r0,r3' || nl || ,
+    '  inc r0' || nl || ,
+    '  br loop' || nl || ,
+    'done:' || nl || ,
+    '  ret r0' || nl || nl || ,
+    'unit.add_one() .locals=1 .expose=unit.add_one' || nl || ,
+    '  numsci 18,1,1' || nl || ,
+    '  iadd r0,a1,1' || nl || ,
+    '  ret r0' || nl
+
+  /* 1. OFF mode: zero optimizer ledger, original opcodes retained, no RXI1 seals by default. */
+  off_res = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit')
+  failures = failures + check(off_res.status() == 'ok', 'OFF status ok', checks)
+  failures = failures + check(off_res.optimizationwork() = 0 & off_res.optimizationbytes() = 0, 'OFF zero opt ledger', checks)
+  failures = failures + check(off_res.usedwork() = off_res.assemblywork() & off_res.usedbytes() = off_res.assemblybytes(), 'OFF ledger totals', checks)
+  off_out = off_res.output()
+  failures = failures + check(off_out.bytes() > 64 & off_out.chunks() = 1, 'OFF complete RXBIN output', checks)
+  off_img = off_out.chunk(1)
+  failures = failures + check(has_opcode(cat, off_img, op_iadd_rrr), 'OFF retains iadd/RRR', checks)
+  failures = failures + check(\has_opcode(cat, off_img, op_bctp_lr), 'OFF has no bctp fusion', checks)
+  failures = failures + check(\has_immediate(cat, off_img, 42), 'OFF does not fold 20+22', checks)
+  splice_svc = .llrxi1splice..service()
+  failures = failures + check(splice_svc.register_sealed_rxbin(off_img) = 0 & splice_svc.last_error() == '', 'OFF has 0 RXI1 seals', checks)
+
+  /* Explicit sealinline=1 at level 0 seals eligible procedures without running optimizer passes. */
+  off_sealed = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', , , , 0, , , 1)
+  failures = failures + check(off_sealed.status() == 'ok' & off_sealed.optimizationwork() = 0, 'OFF explicit sealinline ok', checks)
+  splice_svc = .llrxi1splice..service()
+  failures = failures + check(splice_svc.register_sealed_rxbin(off_sealed.output().chunk(1)) >= 1 & splice_svc.last_error() == '', 'OFF explicit sealinline produces RXI1 capsule', checks)
+
+  /* 2. -O1 mode: RXI1 sealing + bctp fusion + 20+22 -> 42 constant folding. */
+  o1_res = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', , , , 1)
+  failures = failures + check(o1_res.status() == 'ok', 'O1 status ok', checks)
+  failures = failures + check(o1_res.optimizationwork() > 0 & o1_res.optimizationbytes() > 0, 'O1 positive opt ledger', checks)
+  failures = failures + check(o1_res.usedwork() = o1_res.assemblywork() + o1_res.optimizationwork(), 'O1 combined work ledger', checks)
+  o1_img = o1_res.output().chunk(1)
+  failures = failures + check(\has_opcode(cat, o1_img, op_iadd_rrr), 'O1 constant-folds away iadd/RRR', checks)
+  failures = failures + check(has_immediate(cat, o1_img, 42), 'O1 folds 20+22 to immediate 42', checks)
+  failures = failures + check(has_opcode(cat, o1_img, op_bctp_lr), 'O1 fuses inc+br into bctp', checks)
+  splice_svc = .llrxi1splice..service()
+  failures = failures + check(splice_svc.register_sealed_rxbin(o1_img) >= 1 & splice_svc.last_error() == '', 'O1 seals RXI1 capsule by default', checks)
+
+  /* Explicit sealinline=0 at -O1 keeps optimizations while suppressing RXI1 capsule emission. */
+  o1_noseal = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', , , , 1, , , 0)
+  failures = failures + check(o1_noseal.status() == 'ok', 'O1 sealinline=0 status ok', checks)
+  o1_noseal_img = o1_noseal.output().chunk(1)
+  failures = failures + check(has_opcode(cat, o1_noseal_img, op_bctp_lr) & has_immediate(cat, o1_noseal_img, 42), 'O1 sealinline=0 retains bctp and folding', checks)
+  splice_svc = .llrxi1splice..service()
+  failures = failures + check(splice_svc.register_sealed_rxbin(o1_noseal_img) = 0 & splice_svc.last_error() == '', 'O1 sealinline=0 emits 0 RXI1 capsules', checks)
+
+  /* 3. Strict resource limit refusals (assemble and assemblebounded). */
+  short_work = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', off_res.usedwork() - 1)
+  failures = failures + check(short_work.status() == 'limit' & short_work.output().bytes() = 0, 'one-short assembly work refusal', checks)
+  short_bytes = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', , 1)
+  failures = failures + check(short_bytes.status() == 'limit' & short_bytes.output().bytes() = 0, 'assembly byte limit refusal', checks)
+  short_optwork = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', , , , 1, o1_res.optimizationwork() - 1)
+  failures = failures + check(short_optwork.status() == 'limit' & short_optwork.output().bytes() = 0, 'one-short optwork refusal', checks)
+  short_optbytes = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', , , , 1, , 1)
+  failures = failures + check(short_optbytes.status() == 'limit' & short_optbytes.output().bytes() = 0, 'optbytes limit refusal', checks)
+
+  b_zero_work = svc.assemblebounded(source as .binary, 'unit.rxas', 'ts:unit', 1000000, 67108864, 1000000, 67108864, 0, 67108864)
+  failures = failures + check(b_zero_work.status() == 'ok' & b_zero_work.effort() == 'partial-work' & b_zero_work.optimizationwork() = 0, 'bounded zero optwork falls back cleanly', checks)
+  failures = failures + check(same_bytes(off_img, b_zero_work.output().chunk(1)), 'bounded zero optwork matches OFF image', checks)
+
+  b_zero_bytes = svc.assemblebounded(source as .binary, 'unit.rxas', 'ts:unit', 1000000, 67108864, 1000000, 67108864, 1000000, 0)
+  failures = failures + check(b_zero_bytes.status() == 'ok' & b_zero_bytes.effort() == 'partial-bytes' & b_zero_bytes.optimizationbytes() = 0, 'bounded zero optbytes falls back cleanly', checks)
+  failures = failures + check(same_bytes(off_img, b_zero_bytes.output().chunk(1)), 'bounded zero optbytes matches OFF image', checks)
+
+  o2_res = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', , , , 2)
+  b_full = svc.assemblebounded(source as .binary, 'unit.rxas', 'ts:unit', 1000000, 67108864, 1000000, 67108864, 1000000, 67108864)
+  failures = failures + check(o2_res.status() == 'ok' & b_full.status() == 'ok' & b_full.effort() == 'complete' & b_full.optimizationchanges() > 0, 'bounded complete level-2 run', checks)
+  failures = failures + check(same_bytes(o2_res.output().chunk(1), b_full.output().chunk(1)), 'bounded complete matches O2 image', checks)
+
+  b_queue_limit = svc.assemblebounded(source as .binary, 'unit.rxas', 'ts:unit', 1000000, 67108864, 1, 67108864, 0, 0)
+  failures = failures + check(b_queue_limit.status() == 'limit' & b_queue_limit.output().bytes() = 0, 'bounded mandatory queue work refusal', checks)
+
+  /* 4. Invalid syntax and semantic error diagnostics + service reuse after refusals. */
+  bad_syntax = 'main() .locals=not_an_int' || nl || '  ret 0' || nl
+  bad_syn_res = svc.assemble(bad_syntax as .binary, 'bad-syntax.rxas', 'ts:bad-syntax')
+  failures = failures + check(bad_syn_res.status() == 'invalid' & bad_syn_res.output().bytes() = 0 & bad_syn_res.diagnostic() \== '', 'syntax error diagnostic refusal', checks)
+
+  bad_label = 'main() .locals=1' || nl || '  br missing_label' || nl
+  bad_lbl_res = svc.assemble(bad_label as .binary, 'bad-label.rxas', 'ts:bad-label', , , , 1)
+  failures = failures + check(bad_lbl_res.status() == 'invalid' & bad_lbl_res.output().bytes() = 0 & pos('unresolved assembly symbol', lower(bad_lbl_res.diagnostic())) > 0, 'unresolved label diagnostic refusal', checks)
+
+  bad_trace = 'main() .locals=1' || nl || '  .traceevent "A" 6 "K" "S" "s" 0 0 0 0 "" ""' || nl || '  ret 0' || nl
+  bad_trc_res = svc.assemble(bad_trace as .binary, 'bad-trace.rxas', 'ts:bad-trace', , , , 1)
+  failures = failures + check(bad_trc_res.status() == 'invalid' & bad_trc_res.output().bytes() = 0, 'retired TRACE K source refusal', checks)
+
+  bad_lvl_res = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', , , , 3)
+  failures = failures + check(bad_lvl_res.status() == 'invalid' & bad_lvl_res.output().bytes() = 0, 'invalid optimization level refusal', checks)
+
+  replay_o1 = svc.assemble(source as .binary, 'unit.rxas', 'ts:unit', , , , 1)
+  failures = failures + check(replay_o1.status() == 'ok' & same_bytes(o1_img, replay_o1.output().chunk(1)), 'reusable service deterministic after errors', checks)
+
+  say 'LLRXASASSEMBLE|checks=' || checks || '|failures=' || failures
+  if failures > 0 then return 1
+  return 0

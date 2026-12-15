@@ -2,11 +2,18 @@
 
 The `rxas` assembler is responsible for translating human-readable Intermediate Representation (IR) assembly (`.rxas`) into packed executable bytecode (`.rxbin`) consumed by the `rxvm` interpreter.
 
-The installed `rxas` is the native C assembler in `assembler/`. Its CLI,
-generated frontend and optimiser described below are the current reference.
-The production Level L SDK already provides an [RXAS-generation and RXI1 capsule library](../../langtools/doc/rxas-design.md).
-The experimental Level L assembler `rrxas` and its self-optimisation code currently live
-under `research/level-l/toolchain/` (when the optional `research/` tree is present).
+The installed default `rxas` is the transitional native C assembler in `assembler/`.
+The production Level L SDK and tools also ship the promoted pure-Rexx optimising
+assembler library (`lib/rxfnsl/assemble/` -> `rxfnsl-rxas-assemble.rxbin`, built on
+[`llrxgraph`](../../lib/rxfnsl/rxas/llrxgraph.crexx),
+[`llrxbin`](../../lib/rxfnsl/rxas/llrxbin.crexx),
+[`llrxi1splice`](../../lib/rxfnsl/rxas/llrxi1splice.crexx) and
+[`llrxi1capsule`](../../lib/rxfnsl/rxas/llrxi1capsule.crexx)) and its native-forged
+alternate command [`llrxas`](../../langtools/rxas/llrxas-cli.crexx) alongside
+[`llrxlink`](../../langtools/rxlink/llrxlink-cli.crexx) (see the
+[RXAS target and RXI1 guide](../../langtools/doc/rxas-design.md)).
+Remaining experimental typed-target utilities (`rrxasopt`, `rrxaspost`) stay
+under `research/level-l/toolchain/` when the optional `research/` tree is present.
 
 Release 1 plans to promote the optimising assembler from that work and ship
 `rxas`, `rxlink`, `rxdas` and `crexx-contract` in pure Rexx outside `research/`.

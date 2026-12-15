@@ -1,0 +1,348 @@
+/* cREXX License (MIT). Physical RXAS admission through generated Level L. */
+options levelb
+namespace llrxasinput expose reader
+import rxfnsb
+import llcore
+import lllanguage
+import lllimits
+import llir
+import llrxas
+import llrxasgrammar
+import llrxasrecords
+import llrecords
+import llrxasprojection
+
+/** One prepared grammar with a compact record plan for direct physical RXAS
+ * record admission. Each request owns its source and result. */
+reader: class
+  _language = .lllanguage..definition
+  _recordplan = .llrecords..plan
+  _projection = .llrxasprojection..layout
+  _recordready = .int
+  _canonicalplan = .llrecords..plan
+  *: factory
+    _language = llrxasgrammar..language()
+    _recordready = 0
+    return
+  /** Full physical source admission through direct shared parser records. No
+   * derivation tree, AST, L IR, CFG, solver or optimizer is constructed; the
+   * assembler binder resolves symbols, promotion, ranges and opcodes once. */
+  records: method = .llrxasrecords..module
+    arg source = .binary, logicalModule = .string, artifact = .string, ?limits = .lllimits..policy, entries = 1000000, bytes = 67108864, work = 1000000
+    call preparerecords
+    if ?limits then return physicalparse(reference _language,reference _recordplan,reference _canonicalplan,reference _projection,source,logicalModule,artifact,limits,entries,bytes,work)
+    return physicalparse(reference _language,reference _recordplan,reference _canonicalplan,reference _projection,source,logicalModule,artifact,,entries,bytes,work)
+  /** Prepare only for consumers of compact syntax. A failed plan is cached too;
+   * another request cannot silently retry it with a fresh allowance. */
+  preparerecords: method = .void
+    if _recordready then return
+    _canonicalplan = _language.recordplan()
+    plan_ref = reference _canonicalplan; plan = dereference plan_ref
+    if plan.status() <> 0 then do; _recordplan = _canonicalplan; _recordready = 1; return; end
+    _recordplan = _language.compactrecordplan(1000000 - plan.usedwork(),67108864 - plan.usedbytes())
+    _projection = .llrxasprojection..layout(reference _recordplan)
+    _recordready = 1
+    return
+
+/** The one prepared grammar feeds a physical stream. Source declaration
+ * ordinals never stand in for physical addresses or imply a returning body. */
+physicalparse: procedure = .llrxasrecords..module
+  arg language = reference .lllanguage..definition, planref = reference .llrecords..plan, canonicalref = reference .llrecords..plan, projectionref = reference .llrxasprojection..layout, source = .binary, name = .string, artifact = .string, ?limits = .lllimits..policy, entries = 1000000, bytes = 67108864, work = 1000000
+  builder = .llrxasrecords..builder(name,artifact,source,entries,bytes,work)
+  failureOffset = 0; status = .int
+  do
+    if ?limits = 0 then limits = .lllimits..policy()
+    call physicalparsebody(reference builder,language,planref,canonicalref,projectionref,reference source,limits,name,failureOffset)
+    return builder.finish()
+  on signal as problem
+    status = 1; if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then status = 2
+    call builder.fail(status,'LL_RXAS_SYNTAX: ' || problem.name() || ': ' || problem.message(),failureOffset)
+  end
+  return builder.finish()
+
+physicalparsebody: procedure = .void
+  arg builder_ref = reference .llrxasrecords..builder, language = reference .lllanguage..definition, planref = reference .llrecords..plan, canonicalref = reference .llrecords..plan, projectionref = reference .llrxasprojection..layout, source_ref = reference .binary, limits = .lllimits..policy, logicalModule = .string, expose failureOffset = .int
+  builder = dereference builder_ref
+  source = dereference source_ref
+  definition = dereference language; prepared = dereference planref; projection = dereference projectionref
+  request = .lllanguage..request; tokens = .llcore..stream; syntax = .llrecords..result
+  item = .int; field = .int; root = .int; linenumber = .int
+  value = .llrxasrecords..operand; transportoption = .llrxasrecords..operand; transportvalue = .llrxasrecords..operand
+  fields = .object[]; i = .int; j = .int; bound = .int
+  values = .int; status = .int; ignored = .int; message = .string
+  kindid = .int; fieldkind = .int; recordindex = .int; fieldindex = .int; fieldcount = .int; items = .int
+  procedureid = 0; context = 0; started = 0
+  labelend = -1; labelprocedure = 0; raw = .string; kind = .string; spelling = .string
+  option = .string; exposed = .string
+  types = .string; recordkind = .string
+  linefile = .llrxasrecords..operand('S',,0,logicalModule as .binary); linestep = 0
+  if builder.error() <> '' then return
+  if prepared.status() <> 0 then do
+    status = 1; if prepared.status() = 2 then status = 2
+    call builder.fail(status,prepared.error(),0); return
+  end
+  if projection.error() <> '' then do; call builder.fail(1,projection.error(),0); return; end
+  if limits.error() <> '' then do; call builder.fail(1,limits.error(),0); return; end
+  request = .lllanguage..request.borrowed(language,source,limits)
+  status = request.lex(0)
+  if status <> 0 then do; call builder.fail(status,request.error(),request.offset()); return; end
+  tokens = request.tokens()
+  if builder.preflight(tokens.size(),tokens.size() * 24) = 0 then return
+  ignored = tokens.synthetic(definition.tokenid('newline'),<blen>(source))
+  status = request.parse_compact_records(tokens,planref,canonicalref)
+  if status <> 0 then do
+    if status <> 2 then status = 1
+    call builder.fail(status,request.error(),request.offset()); return
+  end
+  if request.take_records(syntax) = 0 then syntax = request.records()
+  if syntax.status() <> 0 then do; call builder.fail(1,syntax.error(),request.offset()); return; end
+  root = syntax.root(); items = projection.slot(syntax.kind(root),1)
+  do recordindex = 1 to syntax.count(root,items)
+    item = syntax.child(root,items,recordindex); kindid = syntax.kind(item); kind = projection.kind(kindid)
+    failureOffset = syntax.start(item); bound = syntax.finish(item) - syntax.start(item)
+    call builder.position(failureOffset)
+    if builder.preflight(1,0) = 0 then return
+    call objectarraydrop fields
+    recordkind = ''
+    select
+      when kind = 'Blank' then iterate
+      when kind = 'Globals' then do
+        if started | lower(syntax.text(item,projection.slot(kindid,1))) <> '.globals' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected header .globals',syntax.start(item)); return; end
+        value = physicalvalue('Integer',syntax.text(item,projection.slot(kindid,2)),reference builder,bound)
+        fields[1] = value as .object; call builder.globals(value.index()); recordkind = 'globals'
+      end
+      when kind = 'Procedure' | kind = 'ExposedProcedure' then do
+        if lower(syntax.text(item,projection.slot(kindid,2))) <> '.locals' then do; call builder.fail(1,'LL_RXAS_SYNTAX: procedure requires .locals',syntax.start(item)); return; end
+        procedureid = procedureid + 1; started = 1; context = 2; exposed = ''
+        fields[1] = physicalvalue('Function',syntax.text(item,projection.slot(kindid,1)),reference builder,bound) as .object
+        fields[2] = physicalvalue('Integer',syntax.text(item,projection.slot(kindid,3)),reference builder,bound) as .object
+        if kind == 'ExposedProcedure' then do
+          if lower(syntax.text(item,projection.slot(kindid,4))) \== '.expose' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .expose',syntax.start(item)); return; end
+          exposed = fold(syntax.text(item,projection.slot(kindid,5)))
+        end
+        fields[3] = .llrxasrecords..operand('L',,0,exposed as .binary) as .object
+        recordkind = 'procedure'
+      end
+      when kind = 'Import' then do
+        if lower(syntax.text(item,projection.slot(kindid,2))) <> '.expose' then do; call builder.fail(1,'LL_RXAS_SYNTAX: import requires .expose',syntax.start(item)); return; end
+        procedureid = procedureid + 1; started = 1; context = 1
+        fields[1] = physicalvalue('Function',syntax.text(item,projection.slot(kindid,1)),reference builder,bound) as .object
+        fields[2] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,3)),reference builder,bound) as .object
+        recordkind = 'import'
+      end
+      when kind = 'GlobalExpose' then do
+        if started | lower(syntax.text(item,projection.slot(kindid,2))) <> '.expose' | lower(left(syntax.text(item,projection.slot(kindid,1)),1)) <> 'g' then do; call builder.fail(1,'LL_RXAS_SYNTAX: only header globals may be exposed',syntax.start(item)); return; end
+        fields[1] = physicalvalue('Register',syntax.text(item,projection.slot(kindid,1)),reference builder,bound) as .object
+        fields[2] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,3)),reference builder,bound) as .object
+        recordkind = 'globalexpose'
+      end
+      when kind = 'Instruction' then do
+        if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: instruction requires a local procedure',syntax.start(item)); return; end
+        values = projection.slot(kindid,2); fieldcount = syntax.count(item,values); j = 0
+        do fieldindex = 1 to fieldcount
+          field = syntax.child(item,values,fieldindex); fieldkind = syntax.kind(field); j = j + 1
+          fields[j] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
+        end
+        recordkind = 'instruction'
+      end
+      when kind = 'Label' then do
+        if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: label requires a local procedure',syntax.start(item)); return; end
+        raw = syntax.text(item,projection.slot(kindid,1)); raw = left(raw,length(raw) - 1)
+        fields[1] = physicalvalue('Symbol',raw,reference builder,bound) as .object
+        labelend = syntax.finish(item); labelprocedure = procedureid; recordkind = 'label'
+      end
+      when kind == 'Task' then do
+        value = physicalvalue('String',syntax.text(item,projection.slot(kindid,1)),builder_ref,bound)
+        if builder.error() <> '' then return
+        if value.length() = 0 then do; call builder.fail(1,'LL_RXAS_SYNTAX: .task requires a nonempty callable symbol',failureOffset); return; end
+        fields[1] = value as .object; option = '.task1'; values = projection.slot(kindid,2)
+        if syntax.count(item,values) > 0 then do
+          field = syntax.child(item,values,1); fieldkind = syntax.kind(field)
+          raw = syntax.text(field,projection.slot(fieldkind,1))
+          if projection.kind(fieldkind) == 'String' then do
+            value = physicalvalue('String',raw,builder_ref,syntax.finish(field) - syntax.start(field))
+            if builder.error() <> '' then return
+            raw = value.text()
+          end
+          option = taskoption(projection.kind(fieldkind),raw)
+          if option == '' then do; call builder.fail(1,'LL_RXAS_SYNTAX: invalid task target kind',syntax.start(field)); return; end
+        end
+        fields[2] = .llrxasrecords..operand('S',,0,option as .binary) as .object
+        recordkind = '.meta'
+      end
+      when kind == 'Line' then do
+        if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: .line requires a local procedure',failureOffset); return; end
+        linenumber = number(syntax.text(item,projection.slot(kindid,1)))
+        if linenumber < 1 | linenumber > 4294967295 then do; call builder.fail(1,'LL_RXAS_SYNTAX: .line number must be in 1..4294967295',failureOffset); return; end
+        values = projection.slot(kindid,2)
+        if syntax.count(item,values) > 0 then do
+          field = syntax.child(item,values,1); fieldkind = syntax.kind(field)
+          linefile = physicalvalue('String',syntax.text(field,projection.slot(fieldkind,1)),builder_ref,syntax.finish(field) - syntax.start(field))
+          if builder.error() <> '' then return
+        end
+        if linestep < 4294967295 then linestep = linestep + 1
+        fields[1] = .llrxasrecords..operand('I',,linestep) as .object; fields[2] = fields[1]
+        fields[3] = .llrxasrecords..operand('I',,3) as .object; fields[4] = linefile as .object
+        fields[5] = .llrxasrecords..operand('I',,linenumber) as .object
+        fields[6] = .llrxasrecords..operand('I',,0) as .object; fields[7] = fields[6]
+        fields[8] = .llrxasrecords..operand('S',,0,'' as .binary) as .object
+        recordkind = '.srcstep'
+      end
+      when kind = 'Metadata' then do
+        if lower(syntax.text(item,projection.slot(kindid,1))) <> '.meta' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .meta',syntax.start(item)); return; end
+        fields[1] = physicalvalue('String',syntax.text(item,projection.slot(kindid,2)),reference builder,bound) as .object
+        values = projection.slot(kindid,3); fieldcount = syntax.count(item,values); j = 1
+        do fieldindex = 1 to fieldcount
+          field = syntax.child(item,values,fieldindex); fieldkind = syntax.kind(field); j = j + 1
+          fields[j] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
+        end
+        if fields[0] = 3 then do
+          transportoption = fields[2] as .llrxasrecords..operand; transportvalue = fields[3] as .llrxasrecords..operand
+          if left(transportoption.text(),1) = '.' then do
+            if builder.preflight(transportvalue.length() * 2 + transportoption.length() + 1,transportvalue.length()) = 0 then return
+          end
+        end
+        message = physicalmetadata(fields,context)
+        if message <> '' then do; call builder.fail(1,message,syntax.start(item)); return; end
+        recordkind = '.meta'
+      end
+      when kind = 'Constant' then do
+        if started | lower(syntax.text(item,projection.slot(kindid,1))) <> '.const' then do; call builder.fail(1,'LL_RXAS_SYNTAX: .const requires the module header',syntax.start(item)); return; end
+        fields[1] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,2)),reference builder,bound) as .object
+        fields[2] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,3)),reference builder,bound) as .object
+        field = syntax.child(item,projection.slot(kindid,4)); fieldkind = syntax.kind(field)
+        if projection.kind(fieldkind) <> 'String' & projection.kind(fieldkind) <> 'Binary' then do; call builder.fail(1,'LL_RXAS_SYNTAX: .const requires a string or binary literal',syntax.start(item)); return; end
+        fields[3] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
+        recordkind = '.const'
+      end
+      when kind = 'JumpTable' | kind = 'JumpTableMode' then do
+        if context <> 2 | lower(syntax.text(item,projection.slot(kindid,1))) <> '.jtable' then do; call builder.fail(1,'LL_RXAS_SYNTAX: .jtable requires a local procedure',syntax.start(item)); return; end
+        fields[1] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,2)),reference builder,bound) as .object
+        raw = 'auto'; if kind = 'JumpTableMode' then raw = syntax.text(item,projection.slot(kindid,3))
+        fields[2] = physicalvalue('Symbol',raw,reference builder,bound) as .object
+        recordkind = '.jtable'
+      end
+      when kind = 'JumpCase' then do
+        if context <> 2 | lower(syntax.text(item,projection.slot(kindid,1))) <> '.jcase' | labelend < 0 | labelprocedure <> procedureid then do; call builder.fail(1,'LL_RXAS_SYNTAX: .jcase requires a same-line label',syntax.start(item)); return; end
+        if builder.preflight(syntax.start(item) - labelend,0) = 0 then return
+        do i = labelend to syntax.start(item) - 1
+          if <at..u8>(i) source = 10 | <at..u8>(i) source = 13 then do; call builder.fail(1,'LL_RXAS_SYNTAX: .jcase requires a same-line label',syntax.start(item)); return; end
+        end
+        fields[1] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,2)),reference builder,bound) as .object
+        field = syntax.child(item,projection.slot(kindid,3)); fieldkind = syntax.kind(field); fields[2] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
+        recordkind = '.jcase'
+      end
+      otherwise do
+        if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: executable metadata requires a local procedure',syntax.start(item)); return; end
+        select
+          when kind = 'SourceStep' then do; recordkind = '.srcstep'; types = 'IIISIIIS'; end
+          when kind = 'TraceEvent' then do
+            message = tracesourceerror(syntax.text(item,projection.slot(kindid,4)))
+            if message <> '' then do; call builder.fail(1,message,syntax.start(item)); return; end
+            recordkind = '.traceevent'; types = 'SISSSIIIISS'
+          end
+          otherwise do; call builder.fail(1,'LL_RXAS_SYNTAX: unknown physical source record',syntax.start(item)); return; end
+        end
+        if lower(syntax.text(item,projection.slot(kindid,1))) <> recordkind then do; call builder.fail(1,'LL_RXAS_SYNTAX: unexpected metadata directive',syntax.start(item)); return; end
+        do j = 1 to length(types)
+          raw = syntax.text(item,projection.slot(kindid,j + 1)); spelling = substr(types,j,1)
+          select spelling
+            when 'I' then spelling = 'Integer'
+            when 'R' then spelling = 'Register'
+            when 'L' then spelling = 'Symbol'
+            otherwise spelling = 'String'
+          end
+          fields[j] = physicalvalue(spelling,raw,builder_ref,bound,(kind == 'TraceEvent' & (j = 1 | j = 3 | j = 4 | j = 5))) as .object
+        end
+      end
+    end
+    spelling = ''; if kind = 'Instruction' then spelling = fold(syntax.text(item,projection.slot(kindid,1)))
+    call builder.append(recordkind,spelling,procedureid,syntax.start(item),syntax.finish(item),fields)
+    if builder.error() <> '' then return
+  end
+  return
+
+/** Source K depended on native pool allocation offsets. Persisted binary K
+ * remains supported; new source must materialize its value in a register. */
+tracesourceerror: procedure = .string
+  arg token = .string
+  if token = '"K"' then return 'K source retired; materialize register/use R'
+  return ''
+
+physicalvalue: procedure = .llrxasrecords..operand
+  arg kind = .string, raw = .string, owner = reference .llrxasrecords..builder, bound = .int, rawcode = 0
+  builder = dereference owner; bits = .binary; count = .int
+  if bound < 0 | bound > 3074457345618258602 then do; call builder.fail(2,'LL_RESOURCE_LIMIT: physical operand spelling',-1); return .llrxasrecords..operand(''); end
+  if builder.preflight(bound * 3,0) = 0 then return .llrxasrecords..operand('')
+  bits = raw as .binary
+  select
+    when kind = 'Register' then return .llrxasrecords..operand('R',lower(left(raw,1)),number(substr(raw,2)))
+    when kind = 'Integer' then return .llrxasrecords..operand('I',,number(raw))
+    when kind = 'Function' then return .llrxasrecords..operand('P',,0,procname(raw) as .binary)
+    when kind = 'Symbol' then return .llrxasrecords..operand('L',,0,fold(raw) as .binary)
+    when kind = 'Directive' then return .llrxasrecords..operand('K',,0,lower(raw) as .binary)
+    when kind = 'String' then do
+      if <blen>(bits) < 2 | <blen>(bits) > bound then do; call builder.fail(1,'LL_RXAS_LITERAL: token outside parsed byte span',-1); return .llrxasrecords..operand(''); end
+      if rawcode then do
+        count = <blen>(bits) - 2
+        if count > 1 then do; call builder.fail(1,'LL_RXAS_SYNTAX: TRACE code must be empty or one raw byte',-1); return .llrxasrecords..operand(''); end
+        if builder.preflight(0,count) = 0 then return .llrxasrecords..operand('')
+        return .llrxasrecords..operand('S',,0,binsubstr(bits,2,count))
+      end
+      count = llrxasrecords..stringlength(bits)
+      if builder.preflight(0,count) = 0 then return .llrxasrecords..operand('')
+      return .llrxasrecords..operand('S',,0,llrxasrecords..stringbytes(bits,count))
+    end
+    when kind = 'Float' then return .llrxasrecords..operand('F',,0,bits)
+    when kind = 'Decimal' then return .llrxasrecords..operand('D',,0,bits)
+    when kind = 'Character' then return .llrxasrecords..operand('C',,0,bits)
+    when kind = 'Binary' then return .llrxasrecords..operand('B',,0,bits)
+    otherwise do; call builder.fail(1,'LL_RXAS_OPERAND: unknown source operand',-1); return .llrxasrecords..operand(''); end
+  end
+  return .llrxasrecords..operand('')
+
+physicalmetadata: procedure = .string
+  arg fields = .object[], context = .int
+  value = .llrxasrecords..operand; option = .llrxasrecords..operand; payload = .llrxasrecords..operand
+  data = .binary; signature = ''; marker = ''; kind = .string; i = .int
+  do i = 1 to fields[0]
+    value = fields[i] as .llrxasrecords..operand; kind = value.kind()
+    if kind == 'K' then do; marker = value.text(); kind = 'L'; end
+    signature = signature || kind
+  end
+  if signature == 'SS' then do; option = fields[2] as .llrxasrecords..operand; marker = option.text(); end
+  if llrxas..metadataform(signature,marker,context) then do
+    if signature == 'SSS' | signature == 'SSB' then do
+      option = fields[2] as .llrxasrecords..operand; payload = fields[3] as .llrxasrecords..operand
+      if left(option.text(),1) = '.' then do
+        data = payload.bytes(); return llrxas..metadatatransport(option.text(),payload.kind(),data)
+      end
+    end
+    return ''
+  end
+  if context = 1 then return 'LL_RXAS_SYNTAX: import metadata requires callable or opaque transport'
+  return 'LL_RXAS_SYNTAX: unsupported metadata shape at this source position'
+
+/** Map the source task kind onto the ordinary two-string metadata record. */
+taskoption: procedure = .string
+  arg kind = .string, raw = .string
+  if kind == 'Integer' then raw = number(raw) as .string
+  if kind == 'Directive' then raw = lower(raw)
+  if raw == '.task1' | raw == '1' | lower(raw) == 'procedure' then return '.task1'
+  if raw == '.task2' | raw == '2' | lower(raw) == 'method' then return '.task2'
+  if raw == '.task3' | raw == '3' | lower(raw) == 'factory' then return '.task3'
+  return ''
+
+/** ASCII symbol folding matches native RXAS; Unicode name bytes stay exact. */
+fold: procedure = .string
+  arg text = .string
+  return llrxas..symbolkey(text)
+procname: procedure = .string
+  arg text = .string
+  return fold(left(text,length(text) - 2))
+number: procedure = .int
+  arg text = .string
+  codec = .llir..intcodec; bits = .binary
+  if left(text,1) = '+' then text = substr(text,2)
+  codec = .llir..intcodec(); bits = codec.parse(text)
+  return <at..i64>(0) bits

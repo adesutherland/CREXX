@@ -903,20 +903,32 @@ vm_runner: class
     push_out = .string
     push_err = .string
 
-    chosen_vm = vm_override
-    if chosen_vm == '' then chosen_vm = _vm_paths[1]
-    call arrayappend argv, chosen_vm
-    call arrayappend argv, '--no-autoload'
-    call arrayappend argv, '--provider-path'
-    call arrayappend argv, _providers
-    call arrayappend argv, image
-    do i = 1 to libraries[0]
-      call arrayappend argv, libraries[i]
+    if lower(right(image, 6)) == '.rxbin' then do
+      chosen_vm = vm_override
+      if chosen_vm == '' then chosen_vm = _vm_paths[1]
+      call arrayappend argv, chosen_vm
+      call arrayappend argv, '--no-autoload'
+      call arrayappend argv, '--provider-path'
+      call arrayappend argv, _providers
+      call arrayappend argv, image
+      do i = 1 to libraries[0]
+        call arrayappend argv, libraries[i]
+      end
+      if use_app_args then do
+        call arrayappend argv, '-a'
+        do i = 1 to app_args[0]
+          call arrayappend argv, app_args[i]
+        end
+      end
     end
-    if use_app_args then do
-      call arrayappend argv, '-a'
-      do i = 1 to app_args[0]
-        call arrayappend argv, app_args[i]
+    else do
+      call arrayappend argv, image
+      call arrayappend argv, '--no-autoload'
+      if use_app_args then do
+        call arrayappend argv, '--a'
+        do i = 1 to app_args[0]
+          call arrayappend argv, app_args[i]
+        end
       end
     end
 
@@ -952,11 +964,62 @@ vm_runner: class
     end
     return out_str
 
+  run_host: method = .string
+    arg cwd_dir = .string, host_exe = .string, host_args = .string[], expose err = .string
+    argv = .string[]
+    out_str = .string
+    err_str = .string
+    push_out = .string
+    push_err = .string
+    started_us = .int
+    elapsed_s = .int
+    cmd_rc = .int
+    pop_rc = .int
+    i = .int
+    tail_out = .string
+
+    call arrayappend argv, host_exe
+    do i = 1 to host_args[0]
+      call arrayappend argv, host_args[i]
+    end
+
+    out_str = ''
+    err_str = ''
+    push_out = ''
+    push_err = ''
+    started_us = now_epoch_us()
+    address crexx 'pushd :cwd_dir' output push_out error push_err
+    if rc <> 0 then do
+      err = basename_of(cwd_dir) || ': cannot enter working directory ' || cwd_dir
+      return ''
+    end
+    address crexx 'run :argv[]' output out_str error err_str
+    cmd_rc = rc
+    push_out = ''
+    push_err = ''
+    address crexx 'popd' output push_out error push_err
+    pop_rc = rc
+    elapsed_s = (now_epoch_us() - started_us) <idiv> 1000000
+    if elapsed_s > _timeout then do
+      err = basename_of(cwd_dir) || ': timed out after ' || _timeout || 's running ' || format_argv(argv)
+      return ''
+    end
+    if pop_rc <> 0 then do
+      err = basename_of(cwd_dir) || ': failed to restore working directory'
+      return ''
+    end
+    if cmd_rc <> 0 then do
+      tail_out = right_limit(out_str, 3200) || right_limit(err_str, 3200)
+      err = basename_of(cwd_dir) || ': host command exited ' || cmd_rc || ': ' || format_argv(argv) || '0a'x || tail_out
+      return ''
+    end
+    return out_str
+
 command_unit_key: procedure = .string
   arg name = .string
   if name == 'rxlang' then return 'rxlang/rxlang'
   if name == 'llrxc-b' then return 'llrxc-b/llrxc-b'
-  if name == 'rrxas' then return 'rrxas/rrxas-cli'
+  if name == 'llrxas' then return 'llrxas/llrxas-cli'
   if name == 'llrxlink' then return 'llrxlink/llrxlink-cli'
   return ''
 
@@ -980,6 +1043,7 @@ generation_builder: class
   _time_counts = .int[]
   _time_count = .int
   _outputs = .string[]
+  _opt_level = .string
 
   *: factory
     _name = ''
@@ -990,12 +1054,14 @@ generation_builder: class
     _fail_count = 0
     _active_count = 0
     _time_count = 0
+    _opt_level = '1'
     return
 
   setup: method = .void
-    arg gen_name = .string, folder = .string, sources = .string, tool_names = .string[], tool_images = .string[], native_contract = .string, expose err = .string
+    arg gen_name = .string, folder = .string, sources = .string, tool_names = .string[], tool_images = .string[], native_contract = .string, opt_level = .string, expose err = .string
     i = .int
     _name = gen_name
+    _opt_level = opt_level
     _folder = normalize_slashes(folder)
     _sources = normalize_slashes(sources)
     if ensure_dir(_folder) <> 0 then do
@@ -1316,11 +1382,14 @@ generation_builder: class
 
     call arraydrop args
     call arrayappend args, '--opt-level'
-    call arrayappend args, '0'
-    call arrayappend args, '--seal-inline'
+    call arrayappend args, _opt_level
     call arrayappend args, '--work'
     call arrayappend args, '300000000'
     call arrayappend args, '--bytes'
+    call arrayappend args, '536870912'
+    call arrayappend args, '--opt-work'
+    call arrayappend args, '300000000'
+    call arrayappend args, '--opt-bytes'
     call arrayappend args, '536870912'
     call arrayappend args, '--limit'
     call arrayappend args, 'source.bytes=16777216'
@@ -1335,7 +1404,7 @@ generation_builder: class
     call arrayappend args, asm_rel
 
     started = record_phase_start(comp, uname, 'assemble')
-    asm_out = vm.run(_folder, tool_image('rrxas'), args, '', empty_libs, 1, err)
+    asm_out = vm.run(_folder, tool_image('llrxas'), args, '', empty_libs, 1, err)
     if err <> '' then do
       call record_phase_end comp, uname, 'assemble', started, 0
       return ''
@@ -1532,7 +1601,7 @@ generation_builder: class
 
     cmds[1] = 'rxlang'
     cmds[2] = 'llrxc-b'
-    cmds[3] = 'rrxas'
+    cmds[3] = 'llrxas'
     cmds[4] = 'llrxlink'
     do i = 1 to 4
       img = build_target('@' || cmds[i], inv, vm, err)
@@ -1593,8 +1662,6 @@ expand_probe_targets: procedure = .void
   end
   comp_alias = raw_key
   if raw_key == 'langtools-common' then comp_alias = 'common'
-  else if raw_key == 'rxfnsl-target' then comp_alias = 'rrxas-target'
-  else if raw_key == 'rxfnsl-target-io' then comp_alias = 'rrxas-io'
 
   do i = 1 to inv.unit_count()
     if inv.unit_component(i) == comp_alias then call arrayappend targets, inv.unit_key(i)
@@ -1652,7 +1719,7 @@ normalize_lf_text: procedure = .string
   return changestr('0d0a'x, text, '0a'x)
 
 run_consumer_check: procedure = .void
-  arg work_dir = .string, sources_dir = .string, cmd_names = .string[], cmd_images = .string[], gen = .generation_builder, inv = .generation_sources..generation_inventory, vm = .vm_runner, stem = .string, expected = .string, runner_count = .int, marker = .string, expose err = .string
+  arg work_dir = .string, sources_dir = .string, cmd_names = .string[], cmd_images = .string[], gen = .generation_builder, inv = .generation_sources..generation_inventory, vm = .vm_runner, stem = .string, expected = .string, runner_count = .int, marker = .string, opt_level = .string, expose err = .string
   fixture = .string
   imports_dir = .string
   libraries = .string[]
@@ -1666,7 +1733,7 @@ run_consumer_check: procedure = .void
   empty_libs = .string[]
   empty_args = .string[]
   llrxc_img = .string
-  rrxas_img = .string
+  llrxas_img = .string
   llrxlink_img = .string
   runner = .string
   actual = .string
@@ -1691,7 +1758,7 @@ run_consumer_check: procedure = .void
   end
 
   llrxc_img = cmd_images[map_find(cmd_names, cmd_names[0], 'llrxc-b')]
-  rrxas_img = cmd_images[map_find(cmd_names, cmd_names[0], 'rrxas')]
+  llrxas_img = cmd_images[map_find(cmd_names, cmd_names[0], 'llrxas')]
   llrxlink_img = cmd_images[map_find(cmd_names, cmd_names[0], 'llrxlink')]
 
   assembly = stem || '.rxas'
@@ -1709,12 +1776,19 @@ run_consumer_check: procedure = .void
 
   call arraydrop args
   call arrayappend args, '--opt-level'
-  call arrayappend args, '0'
-  call arrayappend args, '--seal-inline'
+  call arrayappend args, opt_level
+  call arrayappend args, '--work'
+  call arrayappend args, '300000000'
+  call arrayappend args, '--bytes'
+  call arrayappend args, '536870912'
+  call arrayappend args, '--opt-work'
+  call arrayappend args, '300000000'
+  call arrayappend args, '--opt-bytes'
+  call arrayappend args, '536870912'
   call arrayappend args, '-o'
   call arrayappend args, module
   call arrayappend args, assembly
-  ignored_out = vm.run(work_dir, rrxas_img, args, '', empty_libs, 1, err)
+  ignored_out = vm.run(work_dir, llrxas_img, args, '', empty_libs, 1, err)
   if err <> '' then return
 
   call arraydrop args
@@ -1886,18 +1960,103 @@ prepare_rxfs_contract: procedure = .string
   if err <> '' then return ''
   return contract_dst
 
+resolve_host_exe: procedure = .string
+  arg base_path = .string
+  if rxfs..isfile(base_path) then return normalize_slashes(base_path)
+  if rxfs..isfile(base_path || '.exe') then return normalize_slashes(base_path || '.exe')
+  return ''
+
+forge_command_images: procedure = .void
+  arg gen_label = .string, build_dir = .string, forge_dir = .string, cmd_names = .string[], cmd_rxbin_imgs = .string[], vm = .vm_runner, expose forged_imgs = .string[], expose err = .string
+  rxforge_exe = .string
+  exe_ext = .string
+  llrxlink_img = .string
+  i = .int
+  gc_img = .string
+  out_exe = .string
+  gc_args = .string[]
+  f_args = .string[]
+  empty_libs = .string[]
+  ignored_out = .string
+  t_start = .int
+  t_el = .int
+  tot_us = .int
+
+  call arraydrop forged_imgs
+  rxforge_exe = resolve_host_exe(build_dir || '/bin/rxforge')
+  if rxforge_exe == '' then do
+    err = 'rxforge executable not found under ' || build_dir || '/bin'
+    return
+  end
+  exe_ext = ''
+  if lower(right(rxforge_exe, 4)) == '.exe' then exe_ext = '.exe'
+
+  llrxlink_img = ''
+  do i = 1 to cmd_names[0]
+    if cmd_names[i] == 'llrxlink' then llrxlink_img = cmd_rxbin_imgs[i]
+  end
+  if llrxlink_img == '' then do
+    err = 'llrxlink command image missing for forge_command_images'
+    return
+  end
+  if ensure_dir(forge_dir) <> 0 then do
+    err = 'cannot create forge staging directory ' || forge_dir
+    return
+  end
+
+  tot_us = 0
+  do i = 1 to cmd_names[0]
+    t_start = now_epoch_us()
+    gc_img = forge_dir || '/' || cmd_names[i] || '-gc.rxbin'
+    call arraydrop gc_args
+    call arrayappend gc_args, '-s'
+    call arrayappend gc_args, '--no-inline'
+    call arrayappend gc_args, '--gc-procs'
+    call arrayappend gc_args, '-o'
+    call arrayappend gc_args, gc_img
+    call arrayappend gc_args, cmd_rxbin_imgs[i]
+    ignored_out = vm.run(forge_dir, llrxlink_img, gc_args, '', empty_libs, 1, err)
+    if err <> '' then return
+
+    out_exe = forge_dir || '/' || cmd_names[i] || exe_ext
+    call arraydrop f_args
+    call arrayappend f_args, '-O2'
+    call arrayappend f_args, '--no-stdlib'
+    call arrayappend f_args, '-p'
+    call arrayappend f_args, 'rxfs'
+    call arrayappend f_args, '-l'
+    call arrayappend f_args, build_dir || '/bin'
+    call arrayappend f_args, '--provider-path'
+    call arrayappend f_args, vm.providers_dir()
+    call arrayappend f_args, '-o'
+    call arrayappend f_args, out_exe
+    call arrayappend f_args, gc_img
+    ignored_out = vm.run_host(forge_dir, rxforge_exe, f_args, err)
+    if err <> '' then return
+
+    t_el = now_epoch_us() - t_start
+    if t_el < 0 then t_el = 0
+    tot_us = tot_us + t_el
+    say 'LEVEL_B_GENERATION_FORGE|' || gen_label || '|' || cmd_names[i] || '|seconds=' || format_seconds_us(t_el)
+    forged_imgs[i] = out_exe
+  end
+  say 'LEVEL_B_GENERATION_FORGE|' || gen_label || '|total|seconds=' || format_seconds_us(tot_us)
+  return
+
 run_generation_workflow: procedure = .void
-  arg root_override = .string, build_dir = .string, vm_args = .string[], timeout_sec = .int, probes = .string[], work_dir = .string, expose err = .string
+  arg root_override = .string, build_dir = .string, vm_args = .string[], timeout_sec = .int, probes = .string[], work_dir = .string, opt_level = .string, forge_tools = .int, expose err = .string
   root = .string
   inv = .generation_sources..generation_inventory
   sources_dir = .string
   vm = .vm_runner
   g0_names = .string[]
   g0_rels = .string[]
+  g0_forged_rels = .string[]
   g0_imgs = .string[]
   i = .int
   j = .int
   seed_dst = .string
+  forged_src = .string
   contract = .string
   g1 = .generation_builder
   g2 = .generation_builder
@@ -1911,6 +2070,7 @@ run_generation_workflow: procedure = .void
   ignored_img = .string
   g1_cmd_names = .string[]
   g1_cmd_imgs = .string[]
+  g1_exec_imgs = .string[]
   g2_cmd_names = .string[]
   g2_cmd_imgs = .string[]
   nl = .string
@@ -1939,25 +2099,39 @@ run_generation_workflow: procedure = .void
 
   g0_names[1] = 'rxlang'
   g0_rels[1] = 'langtools/bootstrap/L2/rxlang-linked.rxbin'
+  g0_forged_rels[1] = 'bin/rxlang'
   g0_names[2] = 'llrxc-b'
   g0_rels[2] = 'research/level-l/compilers/backend/opt/llrxc-b-linked.rxbin'
-  g0_names[3] = 'rrxas'
-  g0_rels[3] = 'research/level-l/toolchain/langtools/rxas/rrxas-command-linked.rxbin'
+  g0_forged_rels[2] = 'research/level-l/compilers/products/llrxc-b'
+  g0_names[3] = 'llrxas'
+  g0_rels[3] = 'langtools/rxas/llrxas-linked.rxbin'
+  g0_forged_rels[3] = 'bin/llrxas'
   g0_names[4] = 'llrxlink'
   g0_rels[4] = 'langtools/rxlink/llrxlink-linked.rxbin'
+  g0_forged_rels[4] = 'bin/llrxlink'
 
   do i = 1 to 4
-    seed_dst = work_dir || '/seed/' || g0_names[i] || '.rxbin'
-    call copy_rxbin_file build_dir || '/' || g0_rels[i], seed_dst, err
-    if err <> '' then return
-    g0_imgs[i] = seed_dst
+    if forge_tools then do
+      forged_src = resolve_host_exe(build_dir || '/' || g0_forged_rels[i])
+      if forged_src == '' then do
+        err = 'forged G0 tool executable not found: ' || build_dir || '/' || g0_forged_rels[i]
+        return
+      end
+      g0_imgs[i] = forged_src
+    end
+    else do
+      seed_dst = work_dir || '/seed/' || g0_names[i] || '.rxbin'
+      call copy_rxbin_file build_dir || '/' || g0_rels[i], seed_dst, err
+      if err <> '' then return
+      g0_imgs[i] = seed_dst
+    end
   end
 
   contract = prepare_rxfs_contract(build_dir, work_dir, vm.providers_dir(), err)
   if err <> '' then return
 
   g1 = .generation_builder()
-  call g1.setup('G1', work_dir || '/G1', sources_dir, g0_names, g0_imgs, contract, err)
+  call g1.setup('G1', work_dir || '/G1', sources_dir, g0_names, g0_imgs, contract, opt_level, err)
   if err <> '' then return
 
   if probes[0] > 0 then do
@@ -1995,11 +2169,21 @@ run_generation_workflow: procedure = .void
   if err <> '' then return
 
   nl = '0a'x
-  call run_consumer_check work_dir || '/g1-smoke', sources_dir, g1_cmd_names, g1_cmd_imgs, g1, inv, vm, 'nested', '0' || nl || '0' || nl || '1' || nl, 1, 'G1_SMOKE', err
+  if forge_tools then do
+    call forge_command_images 'G1', build_dir, work_dir || '/G1-forged', g1_cmd_names, g1_cmd_imgs, vm, g1_exec_imgs, err
+    if err <> '' then return
+  end
+  else do
+    do i = 1 to g1_cmd_imgs[0]
+      g1_exec_imgs[i] = g1_cmd_imgs[i]
+    end
+  end
+
+  call run_consumer_check work_dir || '/g1-smoke', sources_dir, g1_cmd_names, g1_exec_imgs, g1, inv, vm, 'nested', '0' || nl || '0' || nl || '1' || nl, 1, 'G1_SMOKE', opt_level, err
   if err <> '' then return
 
   g2 = .generation_builder()
-  call g2.setup('G2', work_dir || '/G2', sources_dir, g1_cmd_names, g1_cmd_imgs, contract, err)
+  call g2.setup('G2', work_dir || '/G2', sources_dir, g1_cmd_names, g1_exec_imgs, contract, opt_level, err)
   if err <> '' then return
 
   call g2.build_all(inv, vm, g2_cmd_names, g2_cmd_imgs, err)
@@ -2012,10 +2196,10 @@ run_generation_workflow: procedure = .void
   call compare_generations g1, g2, total_files, rxas_count, rxbin_count, err
   if err <> '' then return
 
-  call run_consumer_check work_dir || '/g2-consumer', sources_dir, g2_cmd_names, g2_cmd_imgs, g2, inv, vm, 'sdk', '3' || nl || 'FAILURE' || nl, vm.vm_count(), 'CONSUMER', err
+  call run_consumer_check work_dir || '/g2-consumer', sources_dir, g2_cmd_names, g2_cmd_imgs, g2, inv, vm, 'sdk', '3' || nl || 'FAILURE' || nl, vm.vm_count(), 'CONSUMER', opt_level, err
   if err <> '' then return
 
-  say 'LEVEL_B_GENERATION|PASS|files=' || total_files || '|rxas=' || rxas_count || '|rxbin=' || rxbin_count
+  say 'LEVEL_B_GENERATION|PASS|files=' || total_files || '|rxas=' || rxas_count || '|rxbin=' || rxbin_count || '|opt_level=' || opt_level || '|forged=' || forge_tools
   return
 
 main: procedure = .int
@@ -2024,6 +2208,8 @@ main: procedure = .int
   work_arg = .string
   root_arg = .string
   cmake_arg = .string
+  opt_level = .string
+  forge_tools = .int
   timeout_sec = .int
   vm_args = .string[]
   probes = .string[]
@@ -2041,6 +2227,8 @@ main: procedure = .int
   work_arg = ''
   root_arg = ''
   cmake_arg = ''
+  opt_level = '1'
+  forge_tools = 0
   timeout_sec = 1800
 
   i = 1
@@ -2134,6 +2322,24 @@ main: procedure = .int
       end
       cmake_arg = val
     end
+    else if flag == '--opt-level' then do
+      if eq_pos = 0 then do
+        i = i + 1
+        if i > argv[0] then do
+          say 'LEVEL_B_GENERATION|FAIL|missing 0, 1 or 2 after --opt-level'
+          return 1
+        end
+        val = argv[i]
+      end
+      if val \== '0' & val \== '1' & val \== '2' then do
+        say 'LEVEL_B_GENERATION|FAIL|invalid --opt-level (expected 0, 1 or 2): ' || val
+        return 1
+      end
+      opt_level = val
+    end
+    else if flag == '--forge-tools' then do
+      forge_tools = 1
+    end
     else do
       say 'LEVEL_B_GENERATION|FAIL|unknown argument: ' || flag
       return 1
@@ -2174,7 +2380,7 @@ main: procedure = .int
     owns_work = 1
   end
 
-  call run_generation_workflow root_arg, build_dir, vm_args, timeout_sec, probes, work_dir, err
+  call run_generation_workflow root_arg, build_dir, vm_args, timeout_sec, probes, work_dir, opt_level, forge_tools, err
   if owns_work then ignored_rm = remove_tree(work_dir)
   if err <> '' then do
     say 'LEVEL_B_GENERATION|FAIL|' || err

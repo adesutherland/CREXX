@@ -1326,9 +1326,6 @@ source_inventory: procedure = .generation_inventory
   ord_keys = .string[]
   ord_vals = .string[]
   ord_count = .int
-  res_keys = .string[]
-  res_vals = .string[]
-  res_count = .int
   rex_comp = .string[]
   rex_name = .string[]
   rex_src = .string[]
@@ -1348,8 +1345,6 @@ source_inventory: procedure = .generation_inventory
   level_l = .string
   langtools = .string
   compilers = .string
-  research = .string
-  research_lib = .string
   special_key = .string
   imp_name = .string
   idx = .int
@@ -1378,8 +1373,6 @@ source_inventory: procedure = .generation_inventory
   level_l = level_l_dir()
   langtools = 'langtools'
   compilers = compilers_dir()
-  research = 'research/level-l/toolchain'
-  research_lib = research || '/lib/rxfnsl'
 
   call queue_rex_directory root, 'rxfnsl', level_l || '/rexx', 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
   if err <> '' then do
@@ -1483,41 +1476,22 @@ source_inventory: procedure = .generation_inventory
   rxas_gram[4] = 'dfa.states=16384'
   rxas_gram[5] = '--lexer-workers'
   rxas_gram[6] = '4'
-  special_key = add_special_unit(inv, 'rrxas-io', 'rrxasgrammar', research_lib || '/target/io/rxas.rxl', empty_arr, rxas_gram, ord_keys, ord_vals, ord_count)
-
-  res_count = ord_count
-  do i = 1 to ord_count
-    res_keys[i] = ord_keys[i]
-    res_vals[i] = ord_vals[i]
-  end
-
-  call queue_rex_directory root, 'rrxas-analysis', research_lib || '/analysis', 'research', res_keys, res_vals, res_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  call arraydrop pkg_members
+  special_key = add_special_unit(inv, 'rxfnsl-rxas-assemble', 'llrxasgrammar', level_l || '/assemble/rxas.rxl', empty_arr, rxas_gram, ord_keys, ord_vals, ord_count)
+  call arrayappend pkg_members, special_key
+  call queue_rex_directory root, 'rxfnsl-rxas-assemble', level_l || '/assemble', 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
   if err <> '' then do
     call inv.fail(err)
     return inv
   end
-
-  call queue_rex_directory root, 'rrxas-rxas', research_lib || '/rxas', 'research', res_keys, res_vals, res_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
-  if err <> '' then do
-    call inv.fail(err)
-    return inv
+  do i = 1 to members[0]
+    call arrayappend pkg_members, members[i]
   end
-
-  call queue_rex_directory root, 'rrxas-target', research_lib || '/target', 'research', res_keys, res_vals, res_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
-  if err <> '' then do
-    call inv.fail(err)
-    return inv
-  end
-
-  call queue_rex_directory root, 'rrxas-io', research_lib || '/target/io', 'research', res_keys, res_vals, res_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
-  if err <> '' then do
-    call inv.fail(err)
-    return inv
-  end
+  ignored = inv.add_package('rxfnsl-rxas-assemble', pkg_members)
 
   call arraydrop names
-  names[1] = 'rrxas-cli'
-  call queue_rex_sources root, 'rrxas', research || '/langtools/rxas', names, 'research', res_keys, res_vals, res_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  names[1] = 'llrxas-cli'
+  call queue_rex_sources root, 'llrxas', langtools || '/rxas', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
   if err <> '' then do
     call inv.fail(err)
     return inv
@@ -1528,22 +1502,12 @@ source_inventory: procedure = .generation_inventory
     do j = 1 to rex_imp_counts[i]
       slot = rex_imp_starts[i] + j - 1
       imp_name = rex_imp_items[slot]
-      if rex_var[i] == 'research' then do
-        idx = map_find(res_keys, res_count, imp_name)
-        if idx = 0 then do
-          call inv.fail(rex_src[i] || ': missing namespace ' || imp_name || ' in research inventory')
-          return inv
-        end
-        call add_unique deps, res_vals[idx]
+      idx = map_find(ord_keys, ord_count, imp_name)
+      if idx = 0 then do
+        call inv.fail(rex_src[i] || ': missing namespace ' || imp_name || ' in ordinary inventory')
+        return inv
       end
-      else do
-        idx = map_find(ord_keys, ord_count, imp_name)
-        if idx = 0 then do
-          call inv.fail(rex_src[i] || ': missing namespace ' || imp_name || ' in ordinary inventory')
-          return inv
-        end
-        call add_unique deps, ord_vals[idx]
-      end
+      call add_unique deps, ord_vals[idx]
     end
     ignored = inv.add_unit(rex_comp[i], rex_name[i], rex_src[i], deps, empty_arr)
   end

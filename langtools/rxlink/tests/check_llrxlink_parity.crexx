@@ -1901,7 +1901,7 @@ gc_app_rexx_source: procedure = .string
     'compute_inlined: procedure = .int' || nl || ,
     '  return gc_inl..fast_add(10, 12)' || nl || ,
     'main: procedure = .int' || nl || ,
-    '  v = .int; jt = .int; n = .int; res = .int' || nl || ,
+    '  v = .int; jt = .int; n = .int; res = .int; z = .int; bad = .int; sname = .string' || nl || ,
     '  mk = .gc_types..maker_iface; lw = .gc_types..live_worker; wi = .gc_types..worker_iface' || nl || ,
     '  v = compute_inlined()' || nl || ,
     '  jt = gc_jtbl..lookup(v, "go")' || nl || ,
@@ -1910,7 +1910,13 @@ gc_app_rexx_source: procedure = .string
     '  wi = lw' || nl || ,
     '  res = wi.eval(v)' || nl || ,
     '  n = gc_types..trim_upper_len("  hello world  ")' || nl || ,
-    '  say "GC_OK|" || jt || "|" || mk.banner() || "|" || res || "|" || n' || nl || ,
+    '  sname = "NONE"; z = 0' || nl || ,
+    '  do' || nl || ,
+    '    bad = 1 % z' || nl || ,
+    '  on signal division_by_zero as problem' || nl || ,
+    '    sname = problem.name()' || nl || ,
+    '  end' || nl || ,
+    '  say "GC_OK|" || jt || "|" || mk.banner() || "|" || res || "|" || n || "|" || sname || "|" || bad' || nl || ,
     '  return 0' || nl
 
 compile_gc_module: procedure = .void
@@ -1975,7 +1981,7 @@ check_gc_procs: procedure = .void
   /* Pass -n so C rxc leaves cross-module gc_inl..fast_add for link-time RXI1 splicing + empty-module GC. */
   call compile_gc_module tools, gc_dir, 'gc_app', 1
 
-  expected_out = 'GC_OK|46|MK:alpha|50|11' || nl
+  expected_out = 'GC_OK|46|MK:alpha|50|11|DIVISION_BY_ZERO|0' || nl
 
   /* Link baseline without --gc-procs. */
   call arraydrop argv

@@ -1668,6 +1668,7 @@ service: class
               else t_insn = <packed..int>(t_val - sw) word_to_insn
               succ_b = <packed..int>(t_insn) insn_to_blk
               if merge_attrlink_edge(succ_b, cur_acnt, reference cur_act_regs, reference active_sid, reference active_root, reference active_k, b_lvis, b_acnt, b_atuple, span_meta) then do
+                call buf_ensure_cap b_q, (q_tail + 8) * 8
                 <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
               end
             end
@@ -1685,6 +1686,7 @@ service: class
         succ_b = b + 1
         if (<packed..int>(succ_b) b_vis) <> 0 then do
           if merge_attrlink_edge(succ_b, cur_acnt, reference cur_act_regs, reference active_sid, reference active_root, reference active_k, b_lvis, b_acnt, b_atuple, span_meta) then do
+            call buf_ensure_cap b_q, (q_tail + 8) * 8
             <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
           end
         end
@@ -1965,6 +1967,7 @@ service: class
         end
       end
 
+      call buf_ensure_cap b_q, (num_blocks * 4 + 16) * 8
       q_head = 0; q_tail = 0
       do b = num_blocks - 1 to 0 by -1
         if (<packed..int>(b) b_vis) <> 0 & (<packed..int>(b) blk_in) <> 0 then do
@@ -2015,6 +2018,7 @@ service: class
           in_w = (out_w <clear> (<packed..int>(b) blk_kill)) <or> (<packed..int>(b) blk_gen)
           if in_w <> (<packed..int>(b) blk_in) then do
             <packed..int>(b) blk_in = in_w
+            call buf_ensure_cap b_q, (q_tail + (<packed..int>(b) pred_cnt) + 8) * 8
             do t = 0 to (<packed..int>(b) pred_cnt) - 1
               pred_b = <packed..int>((<packed..int>(b) pred_off) + t) pred_list
               if (<packed..int>(pred_b) b_lvis) = 0 then do
@@ -3059,6 +3063,7 @@ service: class
                         <packed..int>(ht * 32 + scode) b_hstate = <packed..int>(scode) tmp_h
                       end
                       <packed..int>(ht) b_svis = 1
+                      call buf_ensure_cap b_q, (q_tail + 8) * 8
                       <packed..int>(q_tail) b_q = ht; q_tail = q_tail + 1
                     end
                     else do
@@ -3078,6 +3083,7 @@ service: class
                       end
                       if h_changed & (<packed..int>(ht) b_svis) = 2 then do
                         <packed..int>(ht) b_svis = 1
+                        call buf_ensure_cap b_q, (q_tail + 8) * 8
                         <packed..int>(q_tail) b_q = ht; q_tail = q_tail + 1
                       end
                     end
@@ -3191,6 +3197,7 @@ service: class
                       <packed..int>(succ_b * 32 + scode) b_hstate = <packed..int>(scode) cur_h
                     end
                     <packed..int>(succ_b) b_svis = 1
+                    call buf_ensure_cap b_q, (q_tail + 8) * 8
                     <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
                   end
                   else do
@@ -3210,6 +3217,7 @@ service: class
                     end
                     if h_changed & (<packed..int>(succ_b) b_svis) = 2 then do
                       <packed..int>(succ_b) b_svis = 1
+                      call buf_ensure_cap b_q, (q_tail + 8) * 8
                       <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
                     end
                   end
@@ -3234,6 +3242,7 @@ service: class
                 <packed..int>(succ_b * 32 + scode) b_hstate = <packed..int>(scode) cur_h
               end
               <packed..int>(succ_b) b_svis = 1
+              call buf_ensure_cap b_q, (q_tail + 8) * 8
               <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
             end
             else do
@@ -3253,6 +3262,7 @@ service: class
               end
               if h_changed & (<packed..int>(succ_b) b_svis) = 2 then do
                 <packed..int>(succ_b) b_svis = 1
+                call buf_ensure_cap b_q, (q_tail + 8) * 8
                 <packed..int>(q_tail) b_q = succ_b; q_tail = q_tail + 1
               end
             end

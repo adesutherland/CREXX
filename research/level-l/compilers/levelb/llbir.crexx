@@ -377,7 +377,7 @@ unit: class
     if first == '"' then return 'S'
     if first == "'" then return 'C'
     if right(term,2) == '()' then return 'P'
-    if right(lower(term),1) == 'd' & length(term) > 1 then do
+    if right(rxfnsb..lower(term),1) == 'd' & length(term) > 1 then do
       if datatype(left(term,length(term)-1),'N') then return 'D'
     end
     if datatype(term,'N') & (pos('.',term) > 0 | pos('E',upper(term)) > 0) then return 'F'

@@ -1,0 +1,121 @@
+cmake_minimum_required(VERSION 3.24)
+
+# Physical RXAS grammar, records, compact projection and optimising assembly service.
+set(CREXX_LEVEL_L_LEXER_WORKERS "0" CACHE STRING
+  "Level L lexer shards: 0 serial, or 1/2/4/8 real local task workers")
+set_property(CACHE CREXX_LEVEL_L_LEXER_WORKERS PROPERTY STRINGS 0 1 2 4 8)
+if(NOT CREXX_LEVEL_L_LEXER_WORKERS MATCHES "^(0|1|2|4|8)$")
+  message(FATAL_ERROR "CREXX_LEVEL_L_LEXER_WORKERS must be 0, 1, 2, 4 or 8")
+endif()
+
+set(_modules llrxasgrammar llrxasrecords llrxasprojection llrxasinput llrxasassemble)
+set(RXFNSL_RXAS_ASSEMBLE_SELECTORS ${_modules} CACHE INTERNAL "")
+set_property(GLOBAL PROPERTY RXFNSL_RXAS_ASSEMBLE_SELECTORS "${_modules}")
+
+if(TARGET rxtvm)
+  set(_ll_vm rxtvm)
+else()
+  set(_ll_vm rxbvm)
+endif()
+
+set(_grammar_spec "${CMAKE_CURRENT_SOURCE_DIR}/rxas.rxl")
+set(_grammar_rxas "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxas")
+set(_grammar_stamp "${_grammar_rxas}.generation.qa-output")
+set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
+  "${_grammar_rxas}.lexer" "${_grammar_rxas}.lexer.manifest" "${_grammar_rxas}.lexer.lock")
+set(_grammar_generate_args
+  -DLEVEL_L_VM=$<TARGET_FILE:${_ll_vm}>
+  -DLEVEL_L_BYTECODE=${CMAKE_BINARY_DIR}/langtools/bootstrap/L2/rxlang-linked.rxbin
+  -DSPEC=${_grammar_spec}
+  -DOUTPUT=${_grammar_rxas}
+  -DFORMAT=rxas
+  -DRECORDS=compact
+  -DGENERATOR_LIMITS=dfa.states=16384
+  -DREUSE_LEXER=ON
+  -DLEXER_WORKERS=${CREXX_LEVEL_L_LEXER_WORKERS})
+crexx_add_fixture_command(OUTPUT "${_grammar_stamp}" BYPRODUCTS "${_grammar_rxas}"
+  COMMAND ${CMAKE_COMMAND} ${_grammar_generate_args}
+    -P "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake"
+  COMMAND ${CMAKE_COMMAND} -E touch "${_grammar_stamp}"
+  DEPENDS ${_ll_vm}
+    "${CMAKE_BINARY_DIR}/langtools/bootstrap/verified.stamp"
+    "${CMAKE_BINARY_DIR}/langtools/bootstrap/L2/rxlang-linked.rxbin"
+    "${_grammar_spec}"
+    "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake"
+  VERBATIM)
+if(CMAKE_GENERATOR MATCHES "^Ninja")
+  add_custom_target(llrxasgrammar_source DEPENDS "${_grammar_stamp}")
+else()
+  add_custom_target(llrxasgrammar_source
+    COMMAND ${CMAKE_COMMAND} ${_grammar_generate_args}
+      -P "${CMAKE_SOURCE_DIR}/langtools/cmake/ensure-generated.cmake"
+    DEPENDS "${_grammar_stamp}" VERBATIM)
+endif()
+add_dependencies(llrxasgrammar_source rxlang_bootstrap)
+
+set(_flags)
+if(CREXX_LEVEL_L_NOOPT)
+  list(APPEND _flags -n)
+endif()
+crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin"
+  COMMAND $<TARGET_FILE:rxas> ${_flags} -o "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar" "${_grammar_rxas}"
+  DEPENDS rxas llrxasgrammar_source "${_grammar_rxas}" VERBATIM)
+add_custom_target(llrxasgrammar DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin")
+add_dependencies(llrxasgrammar rxlang_bootstrap llrxasgrammar_source)
+
+set(_imports "${CMAKE_CURRENT_BINARY_DIR}/imports")
+crexx_add_import_root(rxfnsl_assemble_imports DIRECTORY "${_imports}"
+  OUTPUT_VARIABLE _import_files
+  FILES
+    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
+  DEPENDS library rxfnsl rxfnsl_rxas)
+
+foreach(_module llrxasrecords llrxasprojection llrxasinput llrxasassemble)
+  set(_source "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx")
+  set(_deps)
+  if(_module STREQUAL "llrxasinput")
+    list(APPEND _deps llrxasgrammar
+      "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin"
+      "${CMAKE_CURRENT_BINARY_DIR}/llrxasrecords.rxbin"
+      "${CMAKE_CURRENT_BINARY_DIR}/llrxasprojection.rxbin")
+  elseif(_module STREQUAL "llrxasassemble")
+    list(APPEND _deps
+      "${CMAKE_CURRENT_BINARY_DIR}/llrxasrecords.rxbin"
+      "${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin")
+  endif()
+  crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
+    COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
+      -i "${_imports};${CMAKE_CURRENT_BINARY_DIR}" -o "${_module}" "${_source}"
+    COMMAND $<TARGET_FILE:rxas> ${_flags} "${_module}"
+    DEPENDS rxc rxas rxfnsl_assemble_imports ${_import_files} ${_deps} "${_source}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+endforeach()
+
+set(_bins)
+set(_control_inputs "")
+set(_control_includes "")
+foreach(_module IN LISTS _modules)
+  list(APPEND _bins "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
+  string(APPEND _control_inputs "INPUT ${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin\n")
+  string(APPEND _control_includes "INCLUDE ${_module}\n")
+endforeach()
+set(_control "${CMAKE_CURRENT_BINARY_DIR}/assemble.ctl")
+set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
+set(_link_image "${_link_root}/rxfnsl-rxas-assemble.rxbin")
+set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin")
+set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-rxas-assemble.rxbin.tmp")
+file(GENERATE OUTPUT "${_control}" CONTENT
+  "${_control_inputs}${_control_includes}PRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-rxas-assemble\n")
+crexx_add_fixture_command(OUTPUT "${_link_image}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_link_root}"
+  COMMAND $<TARGET_FILE:rxlink> -c "${_control}"
+  DEPENDS rxlink llrxasgrammar ${_bins} "${_control}" VERBATIM)
+add_custom_command(OUTPUT "${_publish_image}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E copy "${_link_image}" "${_publish_temp}"
+  COMMAND ${CMAKE_COMMAND} -E rename "${_publish_temp}" "${_publish_image}"
+  DEPENDS "${_link_image}" VERBATIM)
+add_custom_target(rxfnsl_rxas_assemble ALL DEPENDS "${_publish_image}")
+crexx_install_bytecode(rxfnsl_rxas_assemble "${_publish_image}")

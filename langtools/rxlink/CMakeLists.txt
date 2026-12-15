@@ -14,10 +14,12 @@ crexx_add_fixture_command(OUTPUT "${_stem}.rxbin"
 crexx_add_fixture_command(OUTPUT "${_image}"
   COMMAND $<TARGET_FILE:rxlink> -s -o "${_image}" "${_stem}.rxbin" ${_packages}
   DEPENDS rxlink "${_stem}.rxbin" ${_packages} VERBATIM)
+add_custom_target(llrxlink_bytecode DEPENDS "${_image}")
 include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
 crexx_add_packed_executable(llrxlink
   IMAGE_STEM "${CMAKE_CURRENT_BINARY_DIR}/llrxlink-linked"
   STEM "${CMAKE_CURRENT_BINARY_DIR}/llrxlink-launcher")
+add_dependencies(llrxlink llrxlink_bytecode)
 configure_linker_for_static_lib(llrxlink fs)
 target_link_libraries(llrxlink rxvml rxpashim)
 crexx_install_targets(llrxlink)

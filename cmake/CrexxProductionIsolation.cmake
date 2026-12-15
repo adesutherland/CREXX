@@ -22,10 +22,9 @@ function(crexx_register_production_isolation)
     get_property(_directories GLOBAL PROPERTY CREXX_PRODUCTION_DIRECTORIES)
     string(JOIN "\n" _text ${_directories})
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/production-directories.tsv" CONTENT "${_text}\n")
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME production_research_isolation
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/tests/check_production_isolation.py"
-            --build "${CMAKE_BINARY_DIR}")
+        COMMAND "${CMAKE_COMMAND}" -DBUILD=${CMAKE_BINARY_DIR}
+            -P "${CMAKE_SOURCE_DIR}/scripts/tests/check_production_isolation.cmake")
     set_tests_properties(production_research_isolation PROPERTIES
         CREXX_PREP_NONE TRUE LABELS "repository;cmake;essential" TIMEOUT 60)
 endfunction()

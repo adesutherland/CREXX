@@ -1,8 +1,8 @@
-/* cREXX License (MIT). Optional Level L RXAS assembler command. */
+/* cREXX License (MIT). Pure-Rexx optimising RXAS assembler command. */
 options levelb
 import rxfnsb
 import lllimits
-import rrxasassemble
+import llrxasassemble
 import llfileoutput
 import llsource
 
@@ -12,6 +12,10 @@ main: procedure = .int
   workoption = 0; bytesoption = 0; i = 1
   level = 0; leveloption = 0; optwork = 1000000; optbytes = 67108864
   optworkoption = 0; optbytesoption = 0; sealinline = -1
+  option = .string; setting = .string; name = .string; filename = .string
+  stem = .string; candidate = .string; mode = .string
+  split = .int; count = .int; suffix = .int; handle = .int; closed = .int
+  policytoken = .int; outcome = .int
   limits = .lllimits..policy()
   do while i <= argv[0]
     option = argv[i]
@@ -98,10 +102,12 @@ main: procedure = .int
 /** All admitted work, lazy validation and publication settle inside this scope. */
 process: procedure = .int
   arg sourcefile = .string, destination = .string, work = .int, bytes = .int, limits = .lllimits..policy, level = .int, optwork = .int, optbytes = .int, sealinline = .int
+  source = .binary; name = .string; message = .string
+  assembler_service = .llrxasassemble..service; assembled = .llrxasassemble..result
   do
     source = readbinary(sourcefile); name = basename(sourcefile)
-    assembler_service = .rrxasassemble..service()
-    assembled = assembler_service.assemble(source,name,'rrxas:' || name,work,bytes,limits,level,optwork,optbytes,,sealinline)
+    assembler_service = .llrxasassemble..service()
+    assembled = assembler_service.assemble(source,name,'llrxas:' || name,work,bytes,limits,level,optwork,optbytes,sealinline)
     say 'LL_RXAS: ' || name || ': ' || assembled.status() || '|work=' || assembled.usedwork() || '|bytes=' || assembled.usedbytes()
     say 'LL_RXAS_STAGE: level=' || level || '|assembly.work=' || assembled.assemblywork() || '|assembly.bytes=' || assembled.assemblybytes() || '|optimization.work=' || assembled.optimizationwork() || '|optimization.bytes=' || assembled.optimizationbytes()
     if assembled.status() <> 'ok' then do
@@ -117,10 +123,9 @@ process: procedure = .int
   return 0
 
 usage: procedure = .void
-  say 'Usage: rrxas [-n | --opt-level 0|1|2] [--work N] [--bytes N] [--limit name=count] [--opt-work N] [--opt-bytes N] [--seal-inline | --no-seal-inline] [-o output] input[.rxas]'
-  say 'Research RXAS levels. 0 disables optimization (default). 1 runs compact legacy optimization. 2 adds aggregate views and widens guarded byte-copy loops.'
+  say 'Usage: llrxas [-n | --opt-level 0|1|2] [--work N] [--bytes N] [--limit name=count] [--opt-work N] [--opt-bytes N] [--seal-inline | --no-seal-inline] [-o output] input[.rxas]'
+  say 'RXAS optimization levels: 0 disables optimization (default), 1 runs physical optimization and inline sealing, 2 runs a second physical refinement round.'
   say 'Positive levels seal eligible procedures by default. -o selects the exact output path; the default is the input stem plus .rxbin.'
-  say 'Current/SSA analysis strategies remain separate explicit rrxasopt choices.'
   say 'Repeat --limit to set source.bytes, scan.work, parse.work or tree.entries input thresholds.'
   say 'Work/byte options are advisory thresholds: a deduplicated stderr warning continues complete validation and publication.'
   say 'Invalid input, representation overflow and publication failures still fail; direct library requests remain strict by default.'
@@ -129,7 +134,7 @@ usage: procedure = .void
 /** Parse a positive decimal cap without a lossy numeric conversion. */
 positivework: procedure = .int
   arg text = .string
-  value = 0
+  value = 0; i = .int; digit = .int
   do i = 1 to length(text)
     digit = pos(substr(text,i,1),'0123456789') - 1
     if digit < 0 then return 0
@@ -141,6 +146,7 @@ positivework: procedure = .int
 /** Diagnostics and module identity do not expose host scratch directories. */
 basename: procedure = .string
   arg path = .string
+  i = .int
   do i = length(path) to 1 by -1
     if substr(path,i,1) = '/' | substr(path,i,1) = '\' then return substr(path,i + 1)
   end

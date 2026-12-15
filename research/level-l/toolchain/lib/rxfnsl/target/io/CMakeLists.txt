@@ -92,25 +92,3 @@ foreach(_module IN LISTS _modules)
   list(APPEND _bins "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
 endforeach()
 rrxas_link_package(rxfnsl_target_io rxfnsl-target-io ${_bins})
-
-# Assembly adds physical layout to the shared typed I/O package.
-crexx_add_import_root(rrxasassemble_imports
-  DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports"
-  OUTPUT_VARIABLE _assembler_imports
-  FILES ${_imports} "${RRXAS_PACKAGE_DIR}/rxfnsl-target-io.rxbin"
-  DEPENDS rxfnsl_target_io rxfnsl_target_io_imports)
-set(_assembler_modules rrxasmachine rrxaslegacyproof rrxaslegacy rrxasassemble)
-set(_assembler_bins)
-foreach(_module IN LISTS _assembler_modules)
-  set(_stem "${CMAKE_CURRENT_BINARY_DIR}/${_module}")
-  crexx_add_fixture_command(OUTPUT "${_stem}.rxbin"
-    BYPRODUCTS "${_stem}.rxas"
-    COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
-      -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports;${CMAKE_CURRENT_BINARY_DIR}"
-      -o "${_stem}" "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx"
-    COMMAND $<TARGET_FILE:rxas> ${_flags} "${_stem}"
-    DEPENDS rxc rxas rrxasassemble_imports ${_assembler_imports} ${_assembler_bins}
-      "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx" VERBATIM)
-  list(APPEND _assembler_bins "${_stem}.rxbin")
-endforeach()
-rrxas_link_package(rxfnsl_rxas_assemble rxfnsl-rxas-assemble ${_assembler_bins})

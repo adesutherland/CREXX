@@ -437,17 +437,20 @@ add_test(NAME repository_source_hygiene
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-source-hygiene.py)
 add_test(NAME repository_cleanup_contracts
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.py)
-set(_product_install_inventory_bytecode_args
-    --expect-bytecode rxfnsl-analysis
-    --expect-bytecode rxfnsl-rxas
-    --expect-bytecode rxfnsl-execute)
+set(_product_install_inventory_bytecode
+    rxfnsl-analysis
+    rxfnsl-rxas
+    rxfnsl-rxas-assemble
+    rxfnsl-execute)
 if(TARGET rxunicode_core)
-    list(APPEND _product_install_inventory_bytecode_args --expect-bytecode rxunicode-core)
+    list(APPEND _product_install_inventory_bytecode rxunicode-core)
 endif()
+string(JOIN ";" _product_install_inventory_bytecode_arg ${_product_install_inventory_bytecode})
 add_test(NAME product_install_inventory
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/check_install_inventory.py
-        --build ${CMAKE_BINARY_DIR} --cmake ${CMAKE_COMMAND}
-        ${_product_install_inventory_bytecode_args})
+    COMMAND ${CMAKE_COMMAND}
+        -DBUILD=${CMAKE_BINARY_DIR}
+        "-DEXPECT_BYTECODE=${_product_install_inventory_bytecode_arg}"
+        -P ${CMAKE_SOURCE_DIR}/scripts/tests/check_install_inventory.cmake)
 set_tests_properties(repository_source_hygiene repository_cleanup_contracts
     PROPERTIES LABELS "repository;cmake" TIMEOUT 60)
 set_tests_properties(product_install_inventory PROPERTIES

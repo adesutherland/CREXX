@@ -83,8 +83,11 @@ before any positional input files:
 - `-h` / `-?`: print help and exit
 
 `llrxlink` additionally accepts `--no-inline` or a standalone `NOINLINE`
-control directive to disable cross-module expansion. This switch is independent
-of output stripping. Its packed CLI supports `-E UTF8` and `-E UTF-8` for
+control directive to disable intra/cross-module `RXI1` call-DAG expansion,
+and `--gc-procs` or `GC PROCS` (with `--keep-export sym` / `KEEP EXPORT sym`)
+to run closed-world Rapid Type Analysis dead-procedure, dead-import-stub,
+dead-provider, and empty-module garbage collection on executable builds.
+These switches are independent of output stripping. Its packed CLI supports `-E UTF8` and `-E UTF-8` for
 UTF-8 hosts. For other platform codecs, set the VM's `-E` option when
 running the bytecode directly. The [command guide](../../langtools/doc/user-guide.md)
 describes the bootstrap invocation.
@@ -406,6 +409,8 @@ Supported directives are:
 - `STRIP INLINE`
 - `PRESERVE INLINE`
 - `NOINLINE` (`llrxlink` only)
+- `GC PROCS` (`llrxlink` only)
+- `KEEP EXPORT symbol` (`llrxlink` only)
 
 ## Testing Guidance
 

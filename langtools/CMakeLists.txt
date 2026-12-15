@@ -181,13 +181,16 @@ add_custom_target(rxlanglib ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/rxlanglib.rxbin
 # Keep the bootstrap's single owner before downstream Make consumers.
 add_dependencies(rxlanglib rxlang_bootstrap)
 if(NOT CREXX_LEVEL_L_STANDALONE)
-include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
-crexx_add_packed_executable(rxlang
-  IMAGE_STEM "${_ll_root}/L2/rxlang-linked"
-  STEM "${CMAKE_CURRENT_BINARY_DIR}/rxlang"
-  DEPENDS "${_ll_root}/verified.stamp")
-target_link_libraries(rxlang rxvml rxpashim)
-add_dependencies(rxlang rxlanglib)
+  add_subdirectory(common)
+  add_subdirectory(rxlink)
+  add_subdirectory(rxas)
+  include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
+  crexx_add_packed_executable(rxlang
+    IMAGE_STEM "${_ll_root}/L2/rxlang-linked"
+    STEM "${CMAKE_CURRENT_BINARY_DIR}/rxlang"
+    DEPENDS "${_ll_root}/verified.stamp")
+  target_link_libraries(rxlang rxvml rxpashim)
+  add_dependencies(rxlang rxlanglib)
 endif()
 
 if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)
@@ -219,10 +222,8 @@ endif()
 
 if(NOT CREXX_LEVEL_L_STANDALONE)
   add_subdirectory(perf)
-  add_subdirectory(common)
   add_subdirectory(examples)
   add_subdirectory(tests)
-  add_subdirectory(rxlink)
 endif()
 
 # The standalone graph produces bytecode without native product installation.

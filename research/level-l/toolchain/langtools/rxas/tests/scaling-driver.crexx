@@ -2,7 +2,7 @@
 options levelb
 import rxfnsb
 import lllimits
-import rrxasassemble
+import llrxasassemble
 
 ln_pos: procedure = .float
   arg x = .float
@@ -92,7 +92,7 @@ main: procedure = .int
   if limits.set('parse.work', 2147483647) = 0 then return 1
   if limits.set('tree.entries', 2147483647) = 0 then return 1
 
-  svc = .rrxasassemble..service()
+  svc = .llrxasassemble..service()
   warm_src = make_synthetic_module(8)
   warm_res = svc.assemble(warm_src, 'warmup.rxas', 'scale:warmup', 200000000, 268435456, limits, 2, 200000000, 268435456)
   if warm_res.status() \== 'ok' then do

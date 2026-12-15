@@ -3,11 +3,14 @@ include_guard(GLOBAL)
 option(CREXX_FORGE_LEVEL_L_TOOLS
         "Package pure-Rexx Level L CLI executables via rxforge -O2 native AOT instead of rxcpack"
         OFF)
+option(CREXX_FORGE_PRODUCTION_RXAS
+        "Compile production pure-Rexx llrxas to native via rxforge -O2 when available"
+        ON)
 
 # Package a linked RXBIN image as a native executable target, either via the
-# default rxcpack C byte-array launcher or opt-in rxforge -O2 native AOT.
+# default rxcpack C byte-array launcher or rxforge -O2 native AOT.
 function(crexx_add_packed_executable TARGET_NAME)
-    set(options)
+    set(options FORGE_BY_DEFAULT)
     set(one_value_args IMAGE_STEM IMAGE STEM)
     set(multi_value_args DEPENDS)
     cmake_parse_arguments(
@@ -39,10 +42,23 @@ function(crexx_add_packed_executable TARGET_NAME)
         set(_launcher_stem "${_image_stem}-launcher")
     endif()
 
-    if(CREXX_FORGE_LEVEL_L_TOOLS
+    string(TOUPPER "${CMAKE_BUILD_TYPE}" _cfg_upper)
+    set(_want_forge FALSE)
+    if((CREXX_FORGE_LEVEL_L_TOOLS
+            OR (CREXX_PACK_FORGE_BY_DEFAULT
+                AND CREXX_FORGE_PRODUCTION_RXAS
+                AND NOT CREXX_ENABLE_ASAN
+                AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES
+                AND NOT CMAKE_C_FLAGS MATCHES "fsanitize"
+                AND NOT CMAKE_C_FLAGS_${_cfg_upper} MATCHES "fsanitize"))
             AND TARGET rxforge
             AND TARGET rxvm_jit_orc
-            AND NOT CREXX_LEVEL_L_STANDALONE)
+            AND NOT CREXX_LEVEL_L_STANDALONE
+            AND NOT CMAKE_CROSSCOMPILING)
+        set(_want_forge TRUE)
+    endif()
+
+    if(_want_forge)
         get_filename_component(_launcher_dir "${_launcher_stem}" DIRECTORY)
         if(_launcher_dir)
             file(MAKE_DIRECTORY "${_launcher_dir}")
@@ -68,6 +84,30 @@ int main(int argc, char **argv) {
     return rxvm_forge_entry_main(argc, argv, 1u, pkgs);
 }
 ")
+        set(_forge_input "${_image_rxbin}")
+        set(_forge_gc_rxbin "${_launcher_stem}-forge-gc.rxbin")
+        if(TARGET llrxlink AND NOT TARGET_NAME STREQUAL "llrxlink")
+            add_custom_command(
+                    OUTPUT "${_forge_gc_rxbin}"
+                    COMMAND $<TARGET_FILE:llrxlink>
+                            -s --no-inline --gc-procs
+                            -o "${_forge_gc_rxbin}"
+                            "${_image_rxbin}"
+                    DEPENDS llrxlink "${_image_rxbin}" ${CREXX_PACK_DEPENDS}
+                    VERBATIM)
+            set(_forge_input "${_forge_gc_rxbin}")
+        elseif(TARGET_NAME STREQUAL "llrxlink" AND TARGET rxbvm)
+            add_custom_command(
+                    OUTPUT "${_forge_gc_rxbin}"
+                    COMMAND $<TARGET_FILE:rxbvm>
+                            --no-autoload "${_image_rxbin}"
+                            -a -s --no-inline --gc-procs
+                            -o "${_forge_gc_rxbin}"
+                            "${_image_rxbin}"
+                    DEPENDS rxbvm llrxlink_bytecode "${_image_rxbin}" ${CREXX_PACK_DEPENDS}
+                    VERBATIM)
+            set(_forge_input "${_forge_gc_rxbin}")
+        endif()
         set(_forge_provider_deps)
         foreach(_prov_target IN ITEMS fs cstream llcontract)
             if(TARGET ${_prov_target})
@@ -82,8 +122,8 @@ int main(int argc, char **argv) {
                         -l "${CMAKE_BINARY_DIR}/bin"
                         --provider-path "${CMAKE_BINARY_DIR}/bin/providers;${CMAKE_BINARY_DIR}/bin"
                         -o "${_forge_obj}"
-                        "${_image_rxbin}"
-                DEPENDS rxforge rxvm_jit_orc "${_image_rxbin}"
+                        "${_forge_input}"
+                DEPENDS rxforge rxvm_jit_orc "${_forge_input}" "${_image_rxbin}"
                         ${_forge_provider_deps} ${CREXX_PACK_DEPENDS}
                 VERBATIM)
         set_source_files_properties("${_forge_main_c}" PROPERTIES GENERATED TRUE)

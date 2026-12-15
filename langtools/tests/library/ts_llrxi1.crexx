@@ -557,6 +557,13 @@ main: procedure = .int
   op_iadd = cat.find('iadd', 'RRI')
   op_call1 = cat.find('call1', 'RPR')
   op_retr = cat.find('ret', 'R')
+  op_br = cat.find('br', 'L')
+  op_brf = cat.find('brf', 'LR')
+  op_scopy = cat.find('scopy', 'RR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_blt_lri = cat.find('blt', 'LRI')
+  op_stobin = cat.find('stobin', 'R')
+  op_blen = cat.find('blen', 'RR')
   op_ret = cat.find('ret', '')
   op_null = cat.find('null', 'R')
   op_setflags = cat.find('setflags', 'RI')
@@ -940,6 +947,8 @@ main: procedure = .int
   failures = failures + phase4_4f_checks(cat)
   failures = failures + phase4_4a_checks(cat)
   failures = failures + phase4_4c_checks(cat)
+  failures = failures + cyclic_worklist_checks(cat)
+  failures = failures + call_expose_copy_checks(cat)
 
   say 'failures=' || failures
   return failures
@@ -1006,6 +1015,8 @@ optimize_rxbin_checks: procedure = .int
   op_strlen = cat.find('strlen', 'RR')
   op_itos = cat.find('itos', 'R')
   op_scopy = cat.find('scopy', 'RR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_blt_lri = cat.find('blt', 'LRI')
   op_stoi = cat.find('stoi', 'R')
   op_dec = cat.find('dec', 'R')
   op_fcopy = cat.find('fcopy', 'RR')
@@ -1418,6 +1429,8 @@ phase4_4f_checks: procedure = .int
 
   op_loadi = cat.find('load', 'RI')
   op_scopy = cat.find('scopy', 'RR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_blt_lri = cat.find('blt', 'LRI')
   op_icopy = cat.find('icopy', 'RR')
   op_strlen = cat.find('strlen', 'RR')
   op_iadd_rrr = cat.find('iadd', 'RRR')
@@ -1773,6 +1786,13 @@ phase4_4c_checks: procedure = .int
   op_br = cat.find('br', 'L')
   op_call1 = cat.find('call1', 'RPR')
   op_retr = cat.find('ret', 'R')
+  op_br = cat.find('br', 'L')
+  op_brf = cat.find('brf', 'LR')
+  op_scopy = cat.find('scopy', 'RR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_blt_lri = cat.find('blt', 'LRI')
+  op_stobin = cat.find('stobin', 'R')
+  op_blen = cat.find('blen', 'RR')
   failures = failures + check(op_loadi >= 0 & op_loadb >= 0 & op_attrlink >= 0 & op_unlink >= 0 & op_setattrs >= 0 & op_blen >= 0 & op_bresize >= 0 & op_bappend >= 0 & op_bgetu8 >= 0 & op_bsetu8 >= 0 & op_bgt_lrr >= 0 & op_bge_lri >= 0 & op_call1 >= 0, 'W9 catalog opcodes resolved')
 
   /* W9a: Straight-line block with 3 consecutive [attrlink rL, a1, 1 .. unlink rL] windows on .binary attr 1. */
@@ -2001,4 +2021,386 @@ phase4_4c_checks: procedure = .int
   failures = failures + check(res_be = 0, 'W9b hoisted loop attrlink+blen executes accurately on 0-byte empty buffer / 0-trip loop (0, got ' || res_be || ')')
   failures = failures + check(res_c = 10, 'W9c unhoisted mutating bappend loop executes accurately (10, got ' || res_c || ')')
 
+  return failures
+
+/** Regression W10: 31-block reverse-indexed CFG with 20 multi-block scalar attrlink candidates (m_slots = 20)
+ * and 80 uncompacted locals (sparse act_u words), forcing > (10 * num_blocks + 16) FIFO backward-liveness
+ * re-enqueues (390 > 326) in llrxi1capsule demote_attrlinks and exercising sparse act_u propagation in
+ * llrxi1splice opt_liveness_solve.
+ */
+cyclic_worklist_checks: procedure = .int
+  arg cat = .llrxascatalog..catalog
+  failures = .int; sp = .llrxi1splice..service
+  op_loadi = .int; op_iadd_rrr = .int; op_iadd_rri = .int
+  op_attrlink = .int; op_unlink = .int; op_setattrs = .int
+  op_br = .int; op_call1 = .int; op_retr = .int
+  b_w10 = .rxbin_mod; b_drv = .rxbin_mod; opt_w10 = .llrxi1splice..opt_result; txt_w10 = .string
+  pid = .int; imp_w10 = .int; k = .int; l_b1 = .int; l_b30 = .int; l_prev = .int
+  tmp_dir = .string; last_ch = .string; p_w10 = .string; p_drv = .string
+  wb_ok = .int; m_w10 = .int; m_drv = .int; res_w10 = .int
+
+  failures = 0
+  sp = .llrxi1splice..service()
+  op_loadi = cat.find('load', 'RI')
+  op_iadd_rrr = cat.find('iadd', 'RRR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_attrlink = cat.find('attrlink', 'RRI')
+  op_unlink = cat.find('unlink', 'R')
+  op_setattrs = cat.find('setattrs', 'RI')
+  op_br = cat.find('br', 'L')
+  op_call1 = cat.find('call1', 'RPR')
+  op_retr = cat.find('ret', 'R')
+  op_br = cat.find('br', 'L')
+  op_brf = cat.find('brf', 'LR')
+  op_scopy = cat.find('scopy', 'RR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_blt_lri = cat.find('blt', 'LRI')
+  op_stobin = cat.find('stobin', 'R')
+  op_blen = cat.find('blen', 'RR')
+
+  b_w10 = .rxbin_mod('optw10')
+  pid = b_w10.add_local_proc('w10_cyclic_worklist', 'demo.w10', 80)
+  /* locals=80 (r0..r79 = 0..79), a0=80, a1=81.
+   * B_0: load r60,0 (3 words) + 20 * (attrlink(4) + iadd(4) + unlink(2) + load(3) = 13 words) + br L_30 (2 words) = 265 words.
+   * B_1..B_30: 30 blocks * 6 words each -> L_1 = 265, L_k = 265 + (k - 1) * 6, L_30 = 439.
+   */
+  l_b1 = 265
+  l_b30 = l_b1 + 29 * 6
+  call b_w10.emit2(op_loadi, 60, zigzag(0))
+  do k = 0 to 19
+    call b_w10.emit3(op_attrlink, k, 81, zigzag(1))
+    call b_w10.emit3(op_iadd_rrr, 60, 60, k)
+    call b_w10.emit1(op_unlink, k)
+    call b_w10.emit2(op_loadi, k, zigzag(k + 1))
+  end
+  call b_w10.emit1(op_br, l_b30)
+
+  /* B_1 at L_1 = 265 */
+  call b_w10.emit3(op_iadd_rrr, 60, 60, 0)
+  call b_w10.emit1(op_retr, 60)
+
+  /* B_2 .. B_20: each reads r_{k-1} outside B_0 and jumps backward to B_{k-1} */
+  do k = 2 to 20
+    l_prev = l_b1 + (k - 2) * 6
+    call b_w10.emit3(op_iadd_rrr, 60, 60, k - 1)
+    call b_w10.emit1(op_br, l_prev)
+  end
+
+  /* B_21 .. B_30: 10 predecessor blocks extending the reverse-order wave past 10 * num_blocks + 16 */
+  do k = 21 to 30
+    l_prev = l_b1 + (k - 2) * 6
+    call b_w10.emit3(op_iadd_rri, 60, 60, zigzag(1))
+    call b_w10.emit1(op_br, l_prev)
+  end
+
+  opt_w10 = sp.optimize_rxbin(b_w10.finish(), 1, 1, 4000000, 4000000, 0)
+  failures = failures + check(opt_w10.error() == '', 'W10 31-block reverse-CFG worklist re-enqueue (>10*B+16) optimizes without OUT_OF_RANGE (' || opt_w10.error() || ')')
+  txt_w10 = render_plain_rxas(opt_w10.rxbin())
+  failures = failures + check(count_sub('attrgeti ', txt_w10) = 20 & count_sub('attrlink ', txt_w10) = 0 & count_sub('unlink ', txt_w10) = 0, 'W10 demotes all 20 scalar attrlink spans after multi-block backward liveness convergence')
+
+  b_drv = .rxbin_mod('optw10drv')
+  imp_w10 = b_drv.add_import_proc('demo.w10', 'demo.w10')
+  pid = b_drv.add_local_proc('drv_w10', '', 3)
+  call b_drv.emit2(op_setattrs, 0, zigzag(1))
+  call b_drv.emit3(op_attrlink, 1, 0, zigzag(1))
+  call b_drv.emit2(op_loadi, 1, zigzag(7))
+  call b_drv.emit1(op_unlink, 1)
+  call b_drv.emit3(op_call1, 2, imp_w10, 0)
+  call b_drv.emit1(op_retr, 2)
+
+  tmp_dir = getenv('TMPDIR')
+  if tmp_dir == '' then tmp_dir = getenv('TEMP')
+  if tmp_dir == '' then tmp_dir = getenv('TMP')
+  if tmp_dir \== '' then do
+    last_ch = right(tmp_dir, 1)
+    if last_ch \== '/' & last_ch \== '\' then tmp_dir = tmp_dir || '/'
+  end
+  p_w10 = tmp_dir || 'crexx_ts_llrxi1_w10.rxbin'
+  p_drv = tmp_dir || 'crexx_ts_llrxi1_w10drv.rxbin'
+  wb_ok = (writebinary(p_w10, opt_w10.rxbin()) > 0 & writebinary(p_drv, b_drv.finish()) > 0)
+  failures = failures + check(wb_ok, 'W10 write temporary optimized RXBIN008 modules')
+  m_w10 = loadmodule(p_w10)
+  m_drv = loadmodule(p_drv)
+  failures = failures + check(m_w10 > 0 & m_drv > 0, 'W10 loadmodule links optimized W10 and driver into live rxbvm')
+  res_w10 = exec_loaded_proc0(m_drv, 'drv_w10')
+  failures = failures + check(res_w10 = 360, 'W10 sparse-act_u optimized 31-block chain executes accurately (360, got ' || res_w10 || ')')
+  return failures
+
+/** Regression W11: Direct call1..call4 argument registers (j >= 2) may be mutated in place by expose formals
+ * (including self on instance methods). Forward copy propagation in opt_ebb_walk must never rewrite rObj -> rTmp
+ * into call1..call4, which would direct the in-place mutation onto rTmp while leaving downstream uses on rObj
+ * unmutated (and blocking move-biased coalescing of copy rObj, rTmp).
+ */
+call_expose_copy_checks: procedure = .int
+  arg cat = .llrxascatalog..catalog
+  failures = .int; nl = .string; sp = .llrxi1splice..service
+  op_null = .int; op_copy = .int; op_loadi = .int; op_iadd_rrr = .int
+  op_setattrs = .int; op_attrlink = .int; op_link = .int; op_unlink = .int
+  op_call_rp = .int; op_call_rpr = .int; op_call1 = .int; op_retr = .int; op_br = .int; op_brf = .int
+  op_scopy = .int; op_stobin = .int; op_blen = .int; op_iadd_rri = .int; op_blt_lri = .int
+  b_cal = .rxbin_mod; b_w11 = .rxbin_mod; b_w11b = .rxbin_mod; b_w12 = .rxbin_mod; b_w12b = .rxbin_mod; b_w13 = .rxbin_mod; b_w14 = .rxbin_mod
+  opt_w11 = .llrxi1splice..opt_result; opt_w11b = .llrxi1splice..opt_result; opt_w12 = .llrxi1splice..opt_result; opt_w12b = .llrxi1splice..opt_result; opt_w13 = .llrxi1splice..opt_result; opt_w13_l2 = .llrxi1splice..opt_result; opt_w14 = .llrxi1splice..opt_result
+  txt_w11 = .string; exp_w11 = .string; txt_w12 = .string; txt_w13 = .string; txt_w13_l2 = .string; raw_w13 = .binary
+  pid = .int; imp_mk = .int; imp_init = .int; imp_sum = .int; imp_clone = .int; w14_hdr = .int
+  tmp_dir = .string; last_ch = .string; p_cal = .string; p_w11 = .string; p_w11b = .string; p_w12 = .string; p_w12b = .string; p_w14 = .string
+  wb_ok = .int; m_cal = .int; m_w11 = .int; m_w11b = .int; m_w12 = .int; m_w12b = .int; m_w14 = .int; res_w11 = .int; res_w11b = .int; res_w12 = .int; res_w12b = .int; res_w14 = .int
+
+  failures = 0
+  nl = d2c(10)
+  sp = .llrxi1splice..service()
+  op_null = cat.find('null', 'R')
+  op_copy = cat.find('copy', 'RR')
+  op_loadi = cat.find('load', 'RI')
+  op_iadd_rrr = cat.find('iadd', 'RRR')
+  op_setattrs = cat.find('setattrs', 'RI')
+  op_attrlink = cat.find('attrlink', 'RRI')
+  op_link = cat.find('link', 'RR')
+  op_unlink = cat.find('unlink', 'R')
+  op_call_rp = cat.find('call', 'RP')
+  op_call_rpr = cat.find('call', 'RPR')
+  op_call1 = cat.find('call1', 'RPR')
+  op_retr = cat.find('ret', 'R')
+  op_br = cat.find('br', 'L')
+  op_brf = cat.find('brf', 'LR')
+  op_scopy = cat.find('scopy', 'RR')
+  op_iadd_rri = cat.find('iadd', 'RRI')
+  op_blt_lri = cat.find('blt', 'LRI')
+  op_stobin = cat.find('stobin', 'R')
+  op_blen = cat.find('blen', 'RR')
+
+  b_cal = .rxbin_mod('optw11cal')
+  /* demo.mk(): returns fresh 0-attribute object */
+  pid = b_cal.add_local_proc('mk', 'demo.mk', 1)
+  call b_cal.emit1(op_null, 0)
+  call b_cal.emit1(op_retr, 0)
+  /* demo.init_obj(expose self): mutates a1 (=2, locals=2) in place with 2 attrs (40, 2) */
+  pid = b_cal.add_local_proc('init_obj', 'demo.init_obj', 2)
+  call b_cal.emit2(op_setattrs, 3, zigzag(2))
+  call b_cal.emit3(op_attrlink, 0, 3, zigzag(1))
+  call b_cal.emit2(op_loadi, 0, zigzag(40))
+  call b_cal.emit1(op_unlink, 0)
+  call b_cal.emit3(op_attrlink, 0, 3, zigzag(2))
+  call b_cal.emit2(op_loadi, 0, zigzag(2))
+  call b_cal.emit1(op_unlink, 0)
+  call b_cal.emit2(op_loadi, 1, zigzag(0))
+  call b_cal.emit1(op_retr, 1)
+  /* demo.sum_obj(expose self): reads a1.attr1 + a1.attr2 (= 42); raises OUT_OF_RANGE if a1 was not mutated */
+  pid = b_cal.add_local_proc('sum_obj', 'demo.sum_obj', 3)
+  call b_cal.emit3(op_attrlink, 0, 4, zigzag(1))
+  call b_cal.emit3(op_attrlink, 1, 4, zigzag(2))
+  call b_cal.emit3(op_iadd_rrr, 2, 0, 1)
+  call b_cal.emit1(op_unlink, 0)
+  call b_cal.emit1(op_unlink, 1)
+  call b_cal.emit1(op_retr, 2)
+
+  b_w11 = .rxbin_mod('optw11')
+  imp_mk = b_w11.add_import_proc('demo.mk', 'demo.mk')
+  imp_init = b_w11.add_import_proc('demo.init_obj', 'demo.init_obj')
+  imp_sum = b_w11.add_import_proc('demo.sum_obj', 'demo.sum_obj')
+  pid = b_w11.add_local_proc('drv_w11', '', 4)
+  call b_w11.emit2(op_call_rp, 0, imp_mk)
+  call b_w11.emit2(op_copy, 1, 0)
+  call b_w11.emit3(op_call1, 2, imp_init, 1)
+  call b_w11.emit3(op_call1, 3, imp_sum, 1)
+  call b_w11.emit1(op_retr, 3)
+
+  opt_w11 = sp.optimize_rxbin(b_w11.finish(), 1, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w11.error() == '', 'W11 optimize_rxbin succeeds cleanly')
+  txt_w11 = render_plain_rxas(opt_w11.rxbin())
+  exp_w11 = '.globals=0' || nl || nl
+  exp_w11 = exp_w11 || 'drv_w11() .locals=3' || nl
+  exp_w11 = exp_w11 || '   call r0,demo.mk()' || nl
+  exp_w11 = exp_w11 || '   call1 r1,demo.init_obj(),r0' || nl
+  exp_w11 = exp_w11 || '   call1 r2,demo.sum_obj(),r0' || nl
+  exp_w11 = exp_w11 || '   ret r2' || nl || nl
+  exp_w11 = exp_w11 || 'demo.mk() .expose=demo.mk' || nl || nl
+  exp_w11 = exp_w11 || 'demo.init_obj() .expose=demo.init_obj' || nl || nl
+  exp_w11 = exp_w11 || 'demo.sum_obj() .expose=demo.sum_obj' || nl || nl
+  if txt_w11 \== exp_w11 then do
+    say '--- ACTUAL W11 ---'; say txt_w11
+    say '--- EXPECT W11 ---'; say exp_w11
+  end
+  failures = failures + check(txt_w11 == exp_w11, 'W11 preserves single mutable receiver across call1 expose mutation and move-coalesces copy')
+
+  tmp_dir = getenv('TMPDIR')
+  if tmp_dir == '' then tmp_dir = getenv('TEMP')
+  if tmp_dir == '' then tmp_dir = getenv('TMP')
+  if tmp_dir \== '' then do
+    last_ch = right(tmp_dir, 1)
+    if last_ch \== '/' & last_ch \== '\' then tmp_dir = tmp_dir || '/'
+  end
+  p_cal = tmp_dir || 'crexx_ts_llrxi1_w11cal.rxbin'
+  p_w11 = tmp_dir || 'crexx_ts_llrxi1_w11.rxbin'
+  wb_ok = (writebinary(p_cal, b_cal.finish()) > 0 & writebinary(p_w11, opt_w11.rxbin()) > 0)
+  failures = failures + check(wb_ok, 'W11 write temporary optimized RXBIN008 modules')
+  m_cal = loadmodule(p_cal)
+  m_w11 = loadmodule(p_w11)
+  failures = failures + check(m_cal > 0 & m_w11 > 0, 'W11 loadmodule links callee and optimized W11 caller into live rxbvm')
+  res_w11 = exec_loaded_proc0(m_w11, 'drv_w11')
+  failures = failures + check(res_w11 = 42, 'W11 expose-mutated receiver executes accurately without splitting identity (42, got ' || res_w11 || ')')
+
+  /* W11b: Counted-window call (`link rWin, rObj; call rRet, init_obj, rCnt; unlink rWin; ret rObj`)
+   * after `copy rObj, rTmp` must invalidate active_owner[rWin] = rObj so `ret rObj` is not rewritten to `ret rTmp`. */
+  b_w11b = .rxbin_mod('optw11b')
+  imp_mk = b_w11b.add_import_proc('demo.mk', 'demo.mk')
+  imp_init = b_w11b.add_import_proc('demo.init_obj', 'demo.init_obj')
+  imp_sum = b_w11b.add_import_proc('demo.sum_obj', 'demo.sum_obj')
+  imp_clone = b_w11b.add_local_proc('clone_w11', 'demo.clone_w11', 5)
+  call b_w11b.emit2(op_call_rp, 0, imp_mk)
+  call b_w11b.emit2(op_copy, 1, 0)
+  call b_w11b.emit2(op_loadi, 3, zigzag(1))
+  call b_w11b.emit2(op_link, 4, 1)
+  call b_w11b.emit3(op_call_rpr, 2, imp_init, 3)
+  call b_w11b.emit1(op_unlink, 4)
+  call b_w11b.emit1(op_retr, 1)
+
+  pid = b_w11b.add_local_proc('drv_w11_win', '', 2)
+  call b_w11b.emit2(op_call_rp, 0, imp_clone)
+  call b_w11b.emit3(op_call1, 1, imp_sum, 0)
+  call b_w11b.emit1(op_retr, 1)
+
+  opt_w11b = sp.optimize_rxbin(b_w11b.finish(), 1, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w11b.error() == '', 'W11b optimize_rxbin succeeds cleanly')
+  p_w11b = tmp_dir || 'crexx_ts_llrxi1_w11b.rxbin'
+  wb_ok = (writebinary(p_w11b, opt_w11b.rxbin()) > 0)
+  failures = failures + check(wb_ok, 'W11b write temporary optimized RXBIN008 module')
+  m_w11b = loadmodule(p_w11b)
+  failures = failures + check(m_w11b > 0, 'W11b loadmodule links optimized W11b into live rxbvm')
+  res_w11b = exec_loaded_proc0(m_w11b, 'drv_w11_win')
+  failures = failures + check(res_w11b = 42, 'W11b window-linked receiver invalidates copy_src and returns mutated object (42, got ' || res_w11b || ')')
+
+  /* W12: Linear-scan .locals compactor must extend an attrlink/link parent register's live interval across
+   * the entire active span of its linked child (`attrlink r4, r0, 2; copy r5, r4; unlink r4`) even when the
+   * parent `r0` is never syntactically referenced after `attrlink`. Reusing `r0` for `r5` (`copy r0, r4`)
+   * destroys `r0.attributes` underneath `r4` before sub-attributes are copied. */
+  b_w12 = .rxbin_mod('optw12')
+  imp_mk = b_w12.add_import_proc('demo.mk', 'demo.mk')
+  imp_init = b_w12.add_import_proc('demo.init_obj', 'demo.init_obj')
+  imp_sum = b_w12.add_import_proc('demo.sum_obj', 'demo.sum_obj')
+  pid = b_w12.add_local_proc('drv_w12', '', 7)
+  call b_w12.emit2(op_call_rp, 0, imp_mk)
+  call b_w12.emit2(op_setattrs, 0, zigzag(2))
+  call b_w12.emit2(op_call_rp, 1, imp_mk)
+  call b_w12.emit3(op_call1, 2, imp_init, 1)
+  call b_w12.emit3(op_attrlink, 3, 0, zigzag(2))
+  call b_w12.emit2(op_copy, 3, 1)
+  call b_w12.emit1(op_unlink, 3)
+  call b_w12.emit3(op_attrlink, 4, 0, zigzag(2))
+  call b_w12.emit2(op_copy, 5, 4)
+  call b_w12.emit1(op_unlink, 4)
+  call b_w12.emit3(op_call1, 6, imp_sum, 5)
+  call b_w12.emit1(op_retr, 6)
+
+  opt_w12 = sp.optimize_rxbin(b_w12.finish(), 1, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w12.error() == '', 'W12 optimize_rxbin succeeds cleanly')
+  txt_w12 = render_plain_rxas(opt_w12.rxbin())
+  failures = failures + check(pos('copy r0,r', txt_w12) = 0, 'W12 never overwrites parent slot r0 while child attrlink is still active')
+  p_w12 = tmp_dir || 'crexx_ts_llrxi1_w12.rxbin'
+  wb_ok = (writebinary(p_w12, opt_w12.rxbin()) > 0)
+  failures = failures + check(wb_ok, 'W12 write temporary optimized RXBIN008 module')
+  m_w12 = loadmodule(p_w12)
+  failures = failures + check(m_w12 > 0, 'W12 loadmodule links optimized W12 into live rxbvm')
+  res_w12 = exec_loaded_proc0(m_w12, 'drv_w12')
+  failures = failures + check(res_w12 = 42, 'W12 extracted sub-object preserves sub-attributes without self-clobbering parent (42, got ' || res_w12 || ')')
+
+  /* W12b: When the linked child register `r7` is inside a pinned counted-call window (`is_pinned_slot[7] = 1`)
+   * and links to an unpinned local `r1` (`link r7, r1`) whose last syntactic mention is that `link`, `r1`'s
+   * effective live span must still extend across `r7`'s active span so `null r2` does not reuse `r1` and
+   * wipe `r7`'s linked object before `demo.sum_obj(r7)` and `unlink r7`. */
+  b_w12b = .rxbin_mod('optw12b')
+  imp_mk = b_w12b.add_import_proc('demo.mk', 'demo.mk')
+  imp_init = b_w12b.add_import_proc('demo.init_obj', 'demo.init_obj')
+  imp_sum = b_w12b.add_import_proc('demo.sum_obj', 'demo.sum_obj')
+  pid = b_w12b.add_local_proc('drv_w12b', '', 9)
+  call b_w12b.emit2(op_call_rp, 0, imp_mk)
+  call b_w12b.emit2(op_loadi, 6, zigzag(1))
+  call b_w12b.emit2(op_link, 7, 0)
+  call b_w12b.emit3(op_call_rpr, 3, imp_init, 6)
+  call b_w12b.emit1(op_unlink, 7)
+  call b_w12b.emit2(op_call_rp, 1, imp_mk)
+  call b_w12b.emit3(op_call1, 4, imp_init, 1)
+  call b_w12b.emit2(op_link, 7, 1)
+  call b_w12b.emit1(op_null, 2)
+  call b_w12b.emit3(op_call1, 5, imp_sum, 7)
+  call b_w12b.emit1(op_unlink, 7)
+  call b_w12b.emit3(op_call1, 8, imp_init, 2)
+  call b_w12b.emit1(op_retr, 5)
+
+  opt_w12b = sp.optimize_rxbin(b_w12b.finish(), 1, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w12b.error() == '', 'W12b optimize_rxbin succeeds cleanly')
+  p_w12b = tmp_dir || 'crexx_ts_llrxi1_w12b.rxbin'
+  wb_ok = (writebinary(p_w12b, opt_w12b.rxbin()) > 0)
+  failures = failures + check(wb_ok, 'W12b write temporary optimized RXBIN008 module')
+  m_w12b = loadmodule(p_w12b)
+  failures = failures + check(m_w12b > 0, 'W12b loadmodule links optimized W12b into live rxbvm')
+  res_w12b = exec_loaded_proc0(m_w12b, 'drv_w12b')
+  failures = failures + check(res_w12b = 42, 'W12b pinned-window link child keeps unpinned owner alive across subsequent temps (42, got ' || res_w12b || ')')
+
+  /* W13: Multi-arm diamond copy seam (`seam_fired = 1` at level = 1) must dynamically trigger Round 2
+   * via `do while opt_round <= n_rounds` under standard Rexx once-at-entry DO-TO semantics so `G0` and `G1`
+   * run identical Round-2 liveness/compaction after 2-insn RMW (`scopy + stobin + copy`) forwarding
+   * and match explicit `level = 2` byte-for-byte. */
+  b_w13 = .rxbin_mod('optw13')
+  pid = b_w13.add_local_proc('drv_w13', 'demo.drv_w13', 6)
+  /* locals = 6 (r0..r5), a1 = 7 (.int cond), a2 = 8 (.string) */
+  call b_w13.emit2(op_scopy, 4, 8)
+  call b_w13.emit1(op_stobin, 4)
+  call b_w13.emit2(op_copy, 5, 4)
+  /* brf(3) + loadi(3) + br(2) = +8 words to arm 2 */
+  call b_w13.emit2(op_brf, b_w13.cur_word() + 8, 7)
+  call b_w13.emit2(op_loadi, 1, zigzag(40))
+  /* br(2) + loadi(3) = +5 words to diamond join */
+  call b_w13.emit1(op_br, b_w13.cur_word() + 5)
+  call b_w13.emit2(op_loadi, 1, zigzag(42))
+  call b_w13.emit2(op_copy, 2, 1)
+  /* Loop header l7 prevents intra-EBB copy_src forwarding so read_cnt[1] = 1 and Pattern 2B fires seam_fired = 1! */
+  call b_w13.emit2(op_blen, 3, 5)
+  call b_w13.emit3(op_iadd_rrr, 2, 2, 3)
+  /* brf(-7 words back to blen(3)+iadd(4)) makes l7 a multi-pred loop header */
+  call b_w13.emit2(op_brf, b_w13.cur_word() - 7, 7)
+  call b_w13.emit1(op_retr, 2)
+
+  raw_w13 = b_w13.finish()
+  opt_w13 = sp.optimize_rxbin(raw_w13, 1, 1, 1000000, 1000000, 0)
+  opt_w13_l2 = sp.optimize_rxbin(raw_w13, 2, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w13.error() == '' & opt_w13_l2.error() == '', 'W13 optimize_rxbin succeeds cleanly at levels 1 and 2')
+  txt_w13 = render_plain_rxas(opt_w13.rxbin())
+  txt_w13_l2 = render_plain_rxas(opt_w13_l2.rxbin())
+  if pos('   copy ', txt_w13) > 0 | txt_w13 \== txt_w13_l2 then do
+    say '--- W13 L1 ---'; say txt_w13
+    say '--- W13 L2 ---'; say txt_w13_l2
+  end
+  failures = failures + check(pos('   copy ', txt_w13) = 0 & txt_w13 == txt_w13_l2 & <blen>(opt_w13.rxbin()) = <blen>(opt_w13_l2.rxbin()), 'W13 level-1 diamond seam triggers Round 2 and matches level-2 RXBIN layout')
+
+  /* W14: Multi-superword (`> 256` registers across 32-word / 128-reg supermasks `0..2`) backward liveness
+   * and level-2 Round-2 compaction must preserve loop-carried registers in superword 2 (`r270`, `r280`, `r285`)
+   * alongside short-lived SSA temporaries in superwords 0 (`r10`) and 1 (`r150`), compacting 290 sparse SSA
+   * locals down to `<= 8` physical locals without clobbering live registers. */
+  b_w14 = .rxbin_mod('optw14')
+  imp_mk = b_w14.add_import_proc('demo.mk', 'demo.mk')
+  imp_init = b_w14.add_import_proc('demo.init_obj', 'demo.init_obj')
+  imp_sum = b_w14.add_import_proc('demo.sum_obj', 'demo.sum_obj')
+  pid = b_w14.add_local_proc('drv_w14', '', 290)
+  call b_w14.emit2(op_call_rp, 270, imp_mk)
+  call b_w14.emit3(op_call1, 10, imp_init, 270)
+  call b_w14.emit2(op_loadi, 280, zigzag(0))
+  call b_w14.emit2(op_loadi, 285, zigzag(0))
+  w14_hdr = b_w14.cur_word()
+  call b_w14.emit2(op_loadi, 150, zigzag(30))
+  call b_w14.emit3(op_iadd_rrr, 280, 280, 150)
+  call b_w14.emit3(op_iadd_rri, 285, 285, zigzag(1))
+  call b_w14.emit3(op_blt_lri, w14_hdr, 285, zigzag(5))
+  call b_w14.emit3(op_call1, 150, imp_sum, 270)
+  call b_w14.emit3(op_iadd_rrr, 280, 280, 150)
+  call b_w14.emit1(op_retr, 280)
+
+  opt_w14 = sp.optimize_rxbin(b_w14.finish(), 2, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w14.error() == '' & opt_w14.final_locals() <= 8, 'W14 multi-superword level-2 optimize_rxbin compacts 290 sparse locals to <= 8 (got ' || opt_w14.final_locals() || ')')
+  p_w14 = tmp_dir || 'crexx_ts_llrxi1_w14.rxbin'
+  wb_ok = (writebinary(p_w14, opt_w14.rxbin()) > 0)
+  failures = failures + check(wb_ok, 'W14 write temporary optimized RXBIN008 module')
+  m_w14 = loadmodule(p_w14)
+  failures = failures + check(m_w14 > 0, 'W14 loadmodule links optimized W14 into live rxbvm')
+  res_w14 = exec_loaded_proc0(m_w14, 'drv_w14')
+  failures = failures + check(res_w14 = 192, 'W14 multi-superword sparse liveness executes accurately (192, got ' || res_w14 || ')')
   return failures

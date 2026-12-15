@@ -779,6 +779,12 @@ build_consumer_source: procedure = .string
   s = s || '  assembler strpos found, needle, hay' || nl
   s = s || '  return len * 100 + found' || nl
   s = s || nl
+  s = s || 'asm_mut_bappend: procedure = .binary' || nl
+  s = s || '  arg buf = .binary, tail = .binary' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  assembler bappend buf, tail' || nl
+  s = s || '  return buf' || nl
+  s = s || nl
   s = s || 'asm_mut_append: procedure = .string' || nl
   s = s || '  arg buf = .string, tail = .string' || nl
   s = s || '  numeric digits 18' || nl
@@ -876,7 +882,8 @@ build_consumer_source: procedure = .string
   s = s || '  say caller_protected(4) caller_protected(-1)' || nl
   s = s || '  say caller_optional_and_dcall()' || nl
   s = s || '  orig_buf = "base"; orig_tail = "+ext"' || nl
-  s = s || '  say asm_ro_scan("abcdef", "cd") asm_mut_append(orig_buf, orig_tail) orig_buf orig_tail' || nl
+  s = s || '  bbuf = "B" as .binary; btail = "+" as .binary' || nl
+  s = s || '  say asm_ro_scan("abcdef", "cd") (asm_mut_bappend(bbuf, btail) as .string) (bbuf as .string) (btail as .string) asm_mut_append(orig_buf, orig_tail) orig_buf orig_tail' || nl
   s = s || '  say opt_const_defaults() opt_const_defaults(0, , 0) opt_const_defaults(, "") opt_const_defaults(4, "*", 9)' || nl
   s = s || '  say opt_signed_float() opt_signed_float(0, 0, 2.5) opt_expr_fallback(10) opt_expr_fallback(10, 3)' || nl
   s = s || '  say loop_up_implicit(1, 4) loop_up_implicit(7, 4) loop_up_by1(1, 4) loop_up_by1(1, 6) loop_up_by1(9, 4)' || nl
@@ -996,10 +1003,15 @@ verify_optimised_shapes: procedure = .void
   call require_cond pos(',a1', b) > 0 & pos(',a2,a1', b) > 0, 'asm_ro_scan expected strlen/strpos directly reading borrowed a1 and a2', b, err
   if err \== '' then return
 
+  b = extract_proc_body(cons_rxas, 'asm_mut_bappend', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'copy') = 1, 'asm_mut_bappend (known RXSC_STATIC op1 write) must retain 1 entry copy for mutated buf while borrowing tail', b, err
+  call require_cond pos(',a2', b) > 0, 'asm_mut_bappend expected bappend to read borrowed tail a2 directly', b, err
+  if err \== '' then return
+
   b = extract_proc_body(cons_rxas, 'asm_mut_append', err)
   if err \== '' then return
-  call require_cond count_mnemonic_lines(b, 'scopy') = 1, 'asm_mut_append must retain 1 entry scopy for mutated buf while borrowing tail', b, err
-  call require_cond pos(',a2', b) > 0, 'asm_mut_append expected append to read borrowed tail a2 directly', b, err
+  call require_cond count_mnemonic_lines(b, 'scopy') = 2, 'asm_mut_append (RXSC_UNKNOWN signal contract) must fail closed and retain entry scopy on both formals', b, err
   if err \== '' then return
 
   /* 5. Single-pass constant-default optional argument lowering. */
@@ -1221,7 +1233,7 @@ run_check: procedure = .void
   cons_expected = cons_expected || 'dup|dup|end|6/before/mutated-10' || nl
   cons_expected = cons_expected || 'ok:64:keepA trapped:keepA:keepB' || nl
   cons_expected = cons_expected || '15,1107,1,55,0,47,44' || nl
-  cons_expected = cons_expected || '603 base+ext base +ext' || nl
+  cons_expected = cons_expected || '603 B+ B + base+ext base +ext' || nl
   cons_expected = cons_expected || '1|[ ]|0 0|[ ]|0 1|[]|0 4|[*]|9' || nl
   cons_expected = cons_expected || 'O:8:15 S:0:25 15 3' || nl
   cons_expected = cons_expected || '10:5 0:7 8:5 8:5 0:9' || nl

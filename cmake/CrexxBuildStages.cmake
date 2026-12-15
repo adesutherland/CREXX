@@ -76,10 +76,11 @@ crexx_add_build_stage(stage-l-libraries
         DESCRIPTION "Level L SDK libraries"
         # Normal delivery includes the separately selected import/link images.
         # The individual rxfnsl target remains the minimal core/bootstrap root.
-        REQUIRED_TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute)
+        REQUIRED_TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute)
 crexx_add_build_stage(stage-l-tools
         DESCRIPTION "Level L generator and callable tooling"
-        REQUIRED_TARGETS rxlanglib rxlang llrxastext llfileoutput llbinmeta)
+        REQUIRED_TARGETS rxlanglib rxlang llrxastext llfileoutput llbinmeta
+        OPTIONAL_TARGETS llrxlink llrxas)
 if(CREXX_BUILD_RESEARCH_COMPILERS)
     crexx_add_build_stage(stage-research-compilers
         DESCRIPTION "Explicitly selected experimental compilers"

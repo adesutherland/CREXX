@@ -59,6 +59,8 @@ function(ll_compile NAME SOURCE DIRECTORY)
       list(APPEND _producers rxfnsl_analysis)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
       list(APPEND _producers rxfnsl_rxas)
+    elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin")
+      list(APPEND _producers rxfnsl_rxas_assemble)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/rxfnsl-execute.rxbin")
       list(APPEND _producers rxfnsl_execute)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin")
@@ -1701,10 +1703,10 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     list(APPEND _b_options --vm $<TARGET_FILE:rxtvm>)
     list(APPEND _b_prep rxtvm)
   endif()
-  if(TARGET rrxas)
-    list(APPEND _b_options --rrxas $<TARGET_FILE:rrxas> --link $<TARGET_FILE:llrxlink>
+  if(TARGET llrxas)
+    list(APPEND _b_options --rrxas $<TARGET_FILE:llrxas> --link $<TARGET_FILE:llrxlink>
       --das $<TARGET_FILE:rxdas>)
-    list(APPEND _b_prep rrxas llrxlink rxdas)
+    list(APPEND _b_prep llrxas llrxlink rxdas)
   endif()
   foreach(_case IN LISTS _b_tests)
     set(_test "llcompiler_b_${_case}")
@@ -1715,7 +1717,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS ${_b_prep})
   endforeach()
   set_tests_properties(llcompiler_b_scaling PROPERTIES RUN_SERIAL TRUE)
-  if(TARGET rrxas AND NOT CMAKE_CROSSCOMPILING)
+  if(TARGET llrxas AND NOT CMAKE_CROSSCOMPILING)
     set(_b_pipeline_vms --vm $<TARGET_FILE:rxbvm>)
     if(TARGET rxtvm)
       list(APPEND _b_pipeline_vms --vm $<TARGET_FILE:rxtvm>)
@@ -1753,7 +1755,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         --here "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb"
         --compiler $<TARGET_FILE:llrxc-b>
         --rxas $<TARGET_FILE:rxas>
-        --rrxas $<TARGET_FILE:rrxas>
+        --rrxas $<TARGET_FILE:llrxas>
         --link $<TARGET_FILE:llrxlink>
         --das $<TARGET_FILE:rxdas>
         ${_b_pipeline_vms})
@@ -1763,7 +1765,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     crexx_register_test_prep_targets(TESTS llcompiler_b_pipeline
       TARGETS ${_b_prep} fs llcompiler_b_pipeline_bin)
   endif()
-  if(TARGET rrxas AND TARGET rxpa-contract AND NOT CMAKE_CROSSCOMPILING)
+  if(TARGET llrxas AND TARGET rxpa-contract AND NOT CMAKE_CROSSCOMPILING)
     set(_b_vms --vm $<TARGET_FILE:rxbvm>)
     if(TARGET rxtvm)
       list(APPEND _b_vms --vm $<TARGET_FILE:rxtvm>)
@@ -1771,7 +1773,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     add_test(NAME llcompiler_b_provider_contract COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/provider-contract.py"
       --build "${CMAKE_BINARY_DIR}" --compiler $<TARGET_FILE:llrxc-b>
-      --contract $<TARGET_FILE:rxpa-contract> --rrxas $<TARGET_FILE:rrxas>
+      --contract $<TARGET_FILE:rxpa-contract> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> --das $<TARGET_FILE:rxdas> ${_b_vms})
     set_tests_properties(llcompiler_b_provider_contract PROPERTIES
       LABELS "level-l;compiler;levelb;rxpa" TIMEOUT 1200
@@ -1780,7 +1782,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       TARGETS ${_b_prep} rxpa-contract _rxpa_objects)
     add_test(NAME llcompiler_b_factory_match COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/match-check.py"
-      --compiler $<TARGET_FILE:llrxc-b> --rrxas $<TARGET_FILE:rrxas>
+      --compiler $<TARGET_FILE:llrxc-b> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> ${_b_vms})
     set_tests_properties(llcompiler_b_factory_match PROPERTIES
       LABELS "level-l;compiler;levelb" TIMEOUT 1200
@@ -1789,7 +1791,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     add_test(NAME llcompiler_b_array_wire COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/array-wire.py"
       --compiler $<TARGET_FILE:llrxc-b> --native-compiler $<TARGET_FILE:rxc>
-      --rxas $<TARGET_FILE:rxas> --rrxas $<TARGET_FILE:rrxas>
+      --rxas $<TARGET_FILE:rxas> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> ${_b_vms})
     set_tests_properties(llcompiler_b_array_wire PROPERTIES
       LABELS "level-l;compiler;levelb" TIMEOUT 1200
@@ -1824,7 +1826,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         "${CMAKE_BINARY_DIR}/bin/library.rxbin"
         $<TARGET_FILE:fs>
         -a --compiler $<TARGET_FILE:llrxc-b>
-        --rrxas $<TARGET_FILE:rrxas>
+        --rrxas $<TARGET_FILE:llrxas>
         --llrxlink $<TARGET_FILE:llrxlink>
         --rxlink $<TARGET_FILE:rxlink>
         ${_b_vms})
@@ -1863,7 +1865,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         $<TARGET_FILE:fs>
         -a --compiler $<TARGET_FILE:llrxc-b>
         --rxas $<TARGET_FILE:rxas>
-        --rrxas $<TARGET_FILE:rrxas>
+        --rrxas $<TARGET_FILE:llrxas>
         --llrxlink $<TARGET_FILE:llrxlink>
         ${_b_vms})
     set_tests_properties(llcompiler_b_phase3_lowering PROPERTIES
@@ -1933,7 +1935,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         PASS_REGULAR_EXPRESSION "LEVEL_B_GENERATION[|]PASS")
       crexx_register_test_prep_targets(TESTS llcompiler_b_generations
         TARGETS ${_b_prep} llcompiler_b_generations_driver fs rxpa-contract
-          rxlang_bootstrap llcompiler_llrxc-b_opt rrxas_bytecode)
+          rxlang_bootstrap llcompiler_llrxc-b_opt llrxas_bytecode rxfnsl_rxas_assemble)
     endif()
   endif()
 endif()
@@ -2005,8 +2007,8 @@ if("c" IN_LIST _languages)
   list(APPEND _selected llctarget llrexx llcompiler_llcbrowser_opt)
 endif()
 crexx_register_test_prep_targets(TESTS llcompiler_product_inventory TARGETS ${_selected}
-  rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute rxlang rxlanglib
-  llrxastext llfileoutput llbinmeta)
+  rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute rxlang rxlanglib
+  llrxas llrxlink llrxastext llfileoutput llbinmeta)
 
 # Fixed source/handwritten-target panel, one ordinary compiler host and VM.
 # Broader retained compiler panels belong to their existing milestone owners.
@@ -2039,21 +2041,17 @@ endif()
 
 # The generic test directory is configured before these selected host products.
 # Check their actual member/import controls here without rebuilding in the test.
-set(_package_closure_args)
 set(_package_closure_io_targets)
 if(CREXX_BUILD_TARGET_IO)
-  list(APPEND _package_closure_args --target-io)
-  list(APPEND _package_closure_io_targets rxfnsl_target rxfnsl_target_io rxfnsl_rxas_assemble)
+  list(APPEND _package_closure_io_targets rxfnsl_target rxfnsl_target_io)
 endif()
-foreach(_language IN LISTS _languages)
-  list(APPEND _package_closure_args --language "${_language}")
-endforeach()
-add_test(NAME llcompiler_package_closures COMMAND ${Python3_EXECUTABLE}
-  "${CMAKE_SOURCE_DIR}/langtools/tests/check-package-closures.py"
-  --build "${CMAKE_BINARY_DIR}" --config "$<CONFIG>" ${_package_closure_args})
+add_test(NAME llcompiler_package_closures COMMAND ${CMAKE_COMMAND}
+  -DROOT=${CMAKE_SOURCE_DIR} -DBUILD=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
+  "-DLANGUAGES=${_languages}" -DTARGET_IO=$<BOOL:${CREXX_BUILD_TARGET_IO}>
+  -P "${CMAKE_SOURCE_DIR}/langtools/tests/check_package_closures.cmake")
 set_tests_properties(llcompiler_package_closures PROPERTIES
   PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 60
   LABELS "level-l;compiler;component")
 crexx_register_test_prep_targets(TESTS llcompiler_package_closures TARGETS ${_selected} ${_package_closure_io_targets}
-  rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute rxlang
-  llrxastext llfileoutput llbinmeta)
+  rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute rxlang rxlanglib
+  llrxas llrxlink llrxastext llfileoutput llbinmeta)

@@ -606,30 +606,61 @@ add_test(NAME levell_product_inventory COMMAND ${CMAKE_COMMAND}
   -P "${CMAKE_CURRENT_SOURCE_DIR}/check-products.cmake")
 set_tests_properties(levell_product_inventory PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS" TIMEOUT 30 LABELS "level-l;essential")
 crexx_register_test_prep_targets(TESTS levell_product_inventory
-  TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute
-    rxlang rxlanglib llrxastext llfileoutput llbinmeta)
+  TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
+    rxlang rxlanglib llrxlink llrxas llrxastext llfileoutput llbinmeta)
 
 # Inspect the products configured for this build, including their exact private imports.
-set(_closure_args)
-add_test(NAME levell_package_closures COMMAND ${Python3_EXECUTABLE}
-  "${CMAKE_CURRENT_SOURCE_DIR}/check-package-closures.py"
-  --build "${CMAKE_BINARY_DIR}" --config "$<CONFIG>" ${_closure_args})
+add_test(NAME levell_package_closures COMMAND ${CMAKE_COMMAND}
+  -DROOT=${CMAKE_SOURCE_DIR}
+  -DBUILD=${CMAKE_BINARY_DIR}
+  -DCONFIG=$<CONFIG>
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/check_package_closures.cmake")
 set_tests_properties(levell_package_closures PROPERTIES
   PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 60
   LABELS "level-l;essential")
 crexx_register_test_prep_targets(TESTS levell_package_closures
-  TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute
+  TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
     rxlang llrxastext llfileoutput llbinmeta)
 
 if(TARGET rxbvm)
   # One guide-derived producer and its independent static target, on one VM.
-  add_test(NAME levell_public_packages_opt_rxbvm COMMAND ${Python3_EXECUTABLE}
-    "${CMAKE_CURRENT_SOURCE_DIR}/check-public-packages.py" --build "${CMAKE_BINARY_DIR}")
+  set(_public_packages_dir "${CMAKE_CURRENT_BINARY_DIR}/public-packages")
+  file(MAKE_DIRECTORY "${_public_packages_dir}")
+  set(_public_packages_stem "${_public_packages_dir}/check_public_packages")
+  crexx_add_import_root(levell_public_packages_imports
+    DIRECTORY "${_public_packages_dir}/imports"
+    OUTPUT_VARIABLE _public_packages_imports
+    FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+    DEPENDS library compiler_exit_bin fs)
+  add_custom_command(OUTPUT "${_public_packages_stem}.rxbin"
+    BYPRODUCTS "${_public_packages_stem}.rxas"
+    COMMAND $<TARGET_FILE:rxc> --no-exe-import
+      -i "${_public_packages_dir}/imports"
+      -o "${_public_packages_stem}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/check_public_packages.crexx"
+    COMMAND $<TARGET_FILE:rxas> "${_public_packages_stem}"
+    DEPENDS rxc rxas levell_public_packages_imports ${_public_packages_imports}
+      "${CMAKE_CURRENT_SOURCE_DIR}/check_public_packages.crexx"
+    VERBATIM)
+  add_custom_target(levell_public_packages_driver ALL
+    DEPENDS "${_public_packages_stem}.rxbin")
+  add_dependencies(testlangtools levell_public_packages_driver)
+  add_test(NAME levell_public_packages_opt_rxbvm
+    COMMAND $<TARGET_FILE:rxbvm>
+      "${_public_packages_stem}.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+      $<TARGET_FILE:fs> -a
+      --build "${CMAKE_BINARY_DIR}"
+      --guide "${CMAKE_CURRENT_SOURCE_DIR}/../doc/rxas-design.md")
   set_tests_properties(levell_public_packages_opt_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "LEVEL_L_PUBLIC_PACKAGES[|]PASS" TIMEOUT 300 RUN_SERIAL TRUE
     LABELS "level-l;component")
   crexx_register_test_prep_targets(TESTS levell_public_packages_opt_rxbvm
-    TARGETS library rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_execute rxc rxas rxdas rxlink rxbvm)
+    TARGETS levell_public_packages_driver library compiler_exit_bin fs
+      rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
+      rxc rxas rxdas rxlink rxbvm)
 endif()
 
 # Independent lexical reuse: one ordinary prepared service and one intentionally

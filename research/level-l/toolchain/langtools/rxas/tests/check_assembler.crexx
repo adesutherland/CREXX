@@ -1,0 +1,2062 @@
+/* cREXX License (MIT). Pure Level B RXAS OFF grammar/format, hand-target and installed-command panel. */
+options levelb
+import rxfnsb
+import rxfs
+
+clear_strings: procedure = .void
+  arg expose arr = .string[]
+  assembler setattrs arr,0
+  return
+
+clear_ints: procedure = .void
+  arg expose arr = .int[]
+  assembler setattrs arr,0
+  return
+
+normalize_slashes: procedure = .string
+  arg path = .string
+  res = .string
+  res = changestr('\', path, '/')
+  do while length(res) > 1 & right(res, 1) == '/'
+    if length(res) = 3 & substr(res, 2, 1) == ':' then leave
+    res = left(res, length(res) - 1)
+  end
+  return res
+
+parent_dir: procedure = .string
+  arg path = .string
+  norm = .string
+  slash = .int
+  norm = normalize_slashes(path)
+  slash = lastpos('/', norm)
+  if slash <= 0 then return ''
+  if slash = 1 then return '/'
+  if slash = 3 & substr(norm, 2, 1) == ':' then return left(norm, 3)
+  return left(norm, slash - 1)
+
+basename_of: procedure = .string
+  arg path = .string
+  norm = .string
+  slash = .int
+  norm = normalize_slashes(path)
+  slash = lastpos('/', norm)
+  if slash <= 0 then return norm
+  return substr(norm, slash + 1)
+
+stem_of: procedure = .string
+  arg path = .string
+  leaf = .string
+  dot = .int
+  leaf = basename_of(path)
+  dot = lastpos('.', leaf)
+  if dot <= 1 then return leaf
+  return left(leaf, dot - 1)
+
+ensure_dir: procedure = .int
+  arg path = .string
+  norm = .string
+  par = .string
+  rc_mk = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return 0
+  if length(norm) = 3 & substr(norm, 2, 2) == ':/' then return 0
+  if rxfs..isdir(norm) then return 0
+  par = parent_dir(norm)
+  if par \== '' & par \== norm then do
+    if ensure_dir(par) <> 0 then return -1
+  end
+  rc_mk = rxfs..mkdir(norm)
+  if rc_mk = 0 | rxfs..isdir(norm) then return 0
+  return -1
+
+remove_tree: procedure = .int
+  arg path = .string
+  norm = .string
+  entries = .string[]
+  count = .int
+  i = .int
+  child = .string
+  kind = .int
+  ignored = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return -1
+  kind = rxfs..pathkind(norm)
+  if kind = 0 then return 0
+  if kind <> 2 then return rxfs..delete(norm)
+  count = rxfs..listdir(norm, entries)
+  if count < 0 then return -1
+  do i = 1 to entries[0]
+    child = norm || '/' || entries[i]
+    if rxfs..pathkind(child) = 2 then ignored = remove_tree(child)
+    else ignored = rxfs..delete(child)
+  end
+  return rxfs..rmdir(norm)
+
+create_scratch_dir: procedure = .string
+  arg work_root = .string, expose err = .string
+  pid_lines = .string[]
+  pid_err = .string[]
+  pid_text = .string
+  stamp = .int
+  attempt = .int
+  candidate = .string
+  if ensure_dir(work_root) <> 0 then do
+    err = 'cannot create work root ' || work_root
+    return ''
+  end
+  pid_text = '0'
+  address crexx 'pid' output pid_lines error pid_err
+  if rc = 0 & pid_lines[0] >= 1 then pid_text = strip(pid_lines[1])
+  stamp = 0
+  assembler mtime stamp
+  if stamp < 0 then stamp = -stamp
+  do attempt = 0 to 63
+    candidate = work_root || '/rxas-off-' || pid_text || '-' || (stamp + attempt)
+    if rxfs..mkdir(candidate) = 0 then return candidate
+  end
+  err = 'cannot create scratch directory under ' || work_root
+  return ''
+
+write_bytes_file: procedure = .void
+  arg path = .string, raw = .binary, expose err = .string
+  wrote = .int
+  do
+    wrote = writebinary(path, raw)
+  on signal
+    err = 'cannot write ' || path
+    return
+  end
+  if wrote < 0 then err = 'cannot write ' || path
+  return
+
+write_text_file: procedure = .void
+  arg path = .string, text = .string, expose err = .string
+  call write_bytes_file path, text as .binary, err
+  return
+
+read_bytes_file: procedure = .binary
+  arg path = .string, expose err = .string
+  raw = .binary
+  if rxfs..isfile(path) = 0 then do
+    err = 'missing file ' || path
+    return raw
+  end
+  do
+    raw = readbinary(path)
+  on signal
+    err = 'cannot read ' || path
+    return raw
+  end
+  return raw
+
+read_text_file: procedure = .string
+  arg path = .string, expose err = .string
+  raw = .binary
+  raw = read_bytes_file(path, err)
+  if err \== '' then return ''
+  return changestr('0d0a'x, raw as .string, '0a'x)
+
+copy_binary_file: procedure = .void
+  arg src_path = .string, dst_path = .string, expose err = .string
+  raw = .binary
+  raw = read_bytes_file(src_path, err)
+  if err \== '' then return
+  call write_bytes_file dst_path, raw, err
+  return
+
+same_bytes: procedure = .int
+  arg a = .binary, b = .binary
+  eq = .int
+  eq = 0
+  assembler bineq eq,a,b
+  return eq
+
+right_limit: procedure = .string
+  arg text = .string, max_len = .int
+  if length(text) <= max_len then return text
+  return right(text, max_len)
+
+format_argv: procedure = .string
+  arg argv = .string[]
+  res = .string
+  i = .int
+  res = '['
+  do i = 1 to argv[0]
+    if i > 1 then res = res || ', '
+    res = res || "'" || argv[i] || "'"
+  end
+  return res || ']'
+
+format_seconds_us: procedure = .string
+  arg elapsed_us = .int
+  clamped = .int
+  sec_part = .int
+  us_part = .int
+  clamped = elapsed_us
+  if clamped < 0 then clamped = 0
+  sec_part = clamped <idiv> 1000000
+  us_part = clamped - sec_part * 1000000
+  return sec_part || '.' || right('000000' || us_part, 6)
+
+elapsed_since_us: procedure = .int
+  arg started_us = .int
+  dt = .int
+  dt = time('us') - started_us
+  if dt < 0 then dt = dt + 86400000000
+  return dt
+
+run_cmd: procedure = .int
+  arg cwd_dir = .string, argv = .string[], expect_ok = .int, expose out_str = .string, expose err_str = .string, expose fail_msg = .string
+  push_out = .string
+  push_err = .string
+  cmd_rc = .int
+  pop_rc = .int
+  out_str = ''
+  err_str = ''
+  push_out = ''
+  push_err = ''
+  rc = 0
+  address crexx 'pushd :cwd_dir' output push_out error push_err
+  if rc <> 0 then do
+    fail_msg = 'cannot enter working directory ' || cwd_dir
+    return -1
+  end
+  address crexx 'run :argv[]' output out_str error err_str
+  cmd_rc = rc
+  push_out = ''
+  push_err = ''
+  address crexx 'popd' output push_out error push_err
+  pop_rc = rc
+  if pop_rc <> 0 then do
+    fail_msg = 'cannot restore working directory from ' || cwd_dir
+    return -1
+  end
+  out_str = changestr('0d0a'x, out_str, '0a'x)
+  err_str = changestr('0d0a'x, err_str, '0a'x)
+  if expect_ok = 1 & cmd_rc <> 0 then do
+    fail_msg = 'command exited ' || cmd_rc || ': ' || format_argv(argv) || '0a'x || right_limit(out_str, 3000) || right_limit(err_str, 3000)
+    return cmd_rc
+  end
+  if expect_ok = 0 & cmd_rc = 0 then do
+    fail_msg = 'command unexpectedly succeeded: ' || format_argv(argv) || '0a'x || right_limit(out_str, 3000) || right_limit(err_str, 3000)
+    return 0
+  end
+  return cmd_rc
+
+array_has: procedure = .int
+  arg items = .string[], needle = .string
+  i = .int
+  do i = 1 to items[0]
+    if items[i] == needle then return 1
+  end
+  return 0
+
+add_unique: procedure = .void
+  arg expose items = .string[], item = .string
+  if array_has(items, item) = 0 then call arrayappend items, item
+  return
+
+map_find: procedure = .int
+  arg keys = .string[], count = .int, key = .string
+  i = .int
+  do i = 1 to count
+    if keys[i] == key then return i
+  end
+  return 0
+
+map_put: procedure = .void
+  arg expose keys = .string[], expose vals = .string[], expose count = .int, key = .string, val = .string
+  idx = .int
+  idx = map_find(keys, count, key)
+  if idx = 0 then do
+    count = count + 1
+    idx = count
+    keys[idx] = key
+  end
+  vals[idx] = val
+  return
+
+is_digits_str: procedure = .int
+  arg value = .string
+  if value == '' then return 0
+  return verify(value, '0123456789') = 0
+
+is_lower_hex_byte: procedure = .int
+  arg b = .int
+  if b >= 48 & b <= 57 then return 1
+  if b >= 97 & b <= 102 then return 1
+  return 0
+
+is_lower_hex_str: procedure = .int
+  arg value = .string
+  if value == '' then return 0
+  return verify(value, '0123456789abcdef') = 0
+
+is_digit_byte: procedure = .int
+  arg b = .int
+  if b >= 48 & b <= 57 then return 1
+  return 0
+
+is_word_byte: procedure = .int
+  arg b = .int
+  if b >= 97 & b <= 122 then return 1
+  if b >= 65 & b <= 90 then return 1
+  if b >= 48 & b <= 57 then return 1
+  if b = 95 then return 1
+  return 0
+
+is_word_str: procedure = .int
+  arg value = .string
+  if value == '' then return 0
+  return verify(value, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_') = 0
+
+hex_to_int: procedure = .int
+  arg text = .string
+  val = .int
+  i = .int
+  ch = .string
+  d = .int
+  val = 0
+  do i = 1 to length(text)
+    ch = lower(substr(text, i, 1))
+    d = pos(ch, '0123456789abcdef') - 1
+    if d < 0 then return -1
+    val = val * 16 + d
+  end
+  return val
+
+split_lines_lf: procedure = .void
+  arg text = .string, expose lines_out = .string[]
+  nl = .string
+  total = .int
+  pos_at = .int
+  next_nl = .int
+  call clear_strings lines_out
+  if text == '' then return
+  nl = '0a'x
+  total = length(text)
+  pos_at = 1
+  do while pos_at <= total
+    next_nl = pos(nl, text, pos_at)
+    if next_nl = 0 then do
+      call arrayappend lines_out, substr(text, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      call arrayappend lines_out, substr(text, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+  end
+  return
+
+field_val: procedure = .string
+  arg line = .string, key = .string
+  marker = .string
+  at = .int
+  first = .int
+  last = .int
+  marker = '|' || key || '='
+  at = pos(marker, line)
+  if at = 0 then return ''
+  first = at + length(marker)
+  last = pos('|', line, first)
+  if last = 0 then return substr(line, first)
+  return substr(line, first, last - first)
+
+is_valid_resource_warning_line: procedure = .int
+  arg line = .string
+  name = .string
+  threshold = .string
+  used = .string
+  count = .string
+  width = .string
+  observed = .string
+  signed = .string
+  expected = .string
+  name = field_val(line, 'phase_metric')
+  threshold = field_val(line, 'threshold')
+  used = field_val(line, 'used')
+  count = field_val(line, 'count')
+  width = field_val(line, 'width')
+  observed = field_val(line, 'observed')
+  if name == '' | verify(name, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-') <> 0 then return 0
+  signed = threshold
+  if left(signed, 1) == '-' then signed = substr(signed, 2)
+  if \is_digits_str(signed) | \is_digits_str(used) | \is_digits_str(count) | \is_digits_str(width) | \is_digits_str(observed) then return 0
+  if pos(left(width, 1), '123456789') = 0 then return 0
+  expected = 'LL_RESOURCE_WARNING|phase_metric=' || name || '|threshold=' || threshold || '|used=' || used || ,
+    '|count=' || count || '|width=' || width || '|observed=' || observed || '|basis=owner_allowance|action=continue'
+  return line == expected
+
+require_resource_warning: procedure = .int
+  arg stderr_text = .string, expose err = .string
+  lines = .string[]
+  i = .int
+  seen = .int
+  call split_lines_lf stderr_text, lines
+  seen = 0
+  do i = 1 to lines[0]
+    if lines[i] == '' & i = lines[0] then iterate
+    if \is_valid_resource_warning_line(lines[i]) then do
+      err = 'unexpected resource-warning stderr: ' || stderr_text
+      return 0
+    end
+    seen = 1
+  end
+  if seen = 0 then do
+    err = 'expected advisory resource warning on stderr, got empty'
+    return 0
+  end
+  return 1
+
+match_bytes_at: procedure = .int
+  arg buf = .binary, buf_len = .int, pos_off = .int, needle = .binary
+  nlen = .int
+  i = .int
+  nlen = <blen>(needle)
+  if pos_off < 0 | pos_off + nlen > buf_len then return 0
+  do i = 0 to nlen - 1
+    if <at..u8>(pos_off + i) buf <> <at..u8>(i) needle then return 0
+  end
+  return 1
+
+slice_bytes_str: procedure = .string
+  arg buf = .binary, start_off = .int, count = .int
+  part = .binary
+  if count <= 0 then return ''
+  assembler bslice part,buf,start_off,count
+  return part as .string
+
+append_bytes_to_buf: procedure = .void
+  arg expose dst = .binary, expose dst_used = .int, src = .binary
+  slen = .int
+  cap = .int
+  next_cap = .int
+  slen = <blen>(src)
+  if slen <= 0 then return
+  cap = <blen>(dst)
+  if dst_used + slen > cap then do
+    next_cap = cap * 2
+    if next_cap < 128 then next_cap = 128
+    do while next_cap < dst_used + slen
+      next_cap = next_cap * 2
+    end
+    assembler bresize dst,next_cap
+  end
+  assembler bupdate dst,dst_used,src
+  dst_used = dst_used + slen
+  return
+
+append_byte_to_buf: procedure = .void
+  arg expose dst = .binary, expose dst_used = .int, b = .int
+  cap = .int
+  next_cap = .int
+  cap = <blen>(dst)
+  if dst_used + 1 > cap then do
+    next_cap = cap * 2
+    if next_cap < 128 then next_cap = 128
+    assembler bresize dst,next_cap
+  end
+  <at..u8>(dst_used) dst = b
+  dst_used = dst_used + 1
+  return
+
+/** Discard dump comments/spacing and normalize only generated pool and jump-table names. */
+canonical_disassembly: procedure = .string
+  arg text = .string
+  lines = .string[]
+  alias_keys = .string[]
+  alias_vals = .string[]
+  alias_count = .int
+  table_keys = .string[]
+  table_vals = .string[]
+  table_count = .int
+  sec_sym = .string
+  alias_prefix = .string
+  alias_prefix_bin = .binary
+  jtable_prefix_bin = .binary
+  jt_prefix_bin = .binary
+  case_mid_bin = .binary
+  i = .int
+  trimmed = .string
+  w2 = .string
+  hex_part = .string
+  raw = .binary
+  n = .int
+  kept_buf = .binary
+  kept_len = .int
+  quote = .int
+  escaped = .int
+  k = .int
+  b = .int
+  out_buf = .binary
+  out_len = .int
+  p = .int
+  q = .int
+  r = .int
+  cb = .int
+  prev_word = .int
+  next_word = .int
+  tok = .string
+  idx = .int
+  norm_lines = .string[]
+  norm_line = .string
+  cases = .string[]
+  ordered = .string[]
+  ignored = .int
+
+  sec_sym = 'c2a7'x as .string
+  alias_prefix = sec_sym || 'rxdas.const.'
+  alias_prefix_bin = alias_prefix as .binary
+  jtable_prefix_bin = 'jtable_' as .binary
+  jt_prefix_bin = 'jt_' as .binary
+  case_mid_bin = '_case_' as .binary
+
+  call split_lines_lf text, lines
+  alias_count = 0
+  table_count = 0
+  do i = 1 to lines[0]
+    trimmed = strip(lines[i])
+    if left(trimmed, 6) == '.const' & words(trimmed) >= 3 then do
+      w2 = word(trimmed, 2)
+      if left(w2, length(alias_prefix)) == alias_prefix then do
+        hex_part = substr(w2, length(alias_prefix) + 1)
+        if is_lower_hex_str(hex_part) then do
+          call map_put alias_keys, alias_vals, alias_count, w2, sec_sym || 'constant' || alias_count
+        end
+      end
+    end
+    else if left(trimmed, 7) == '.jtable' & words(trimmed) >= 3 then do
+      w2 = word(trimmed, 2)
+      if left(w2, 7) == 'jtable_' then do
+        hex_part = substr(w2, 8)
+        if is_lower_hex_str(hex_part) then do
+          call map_put table_keys, table_vals, table_count, hex_part, (table_count as .string)
+        end
+      end
+    end
+  end
+
+  do i = 1 to lines[0]
+    raw = lines[i] as .binary
+    n = <blen>(raw)
+    if n = 0 then iterate
+    if <blen>(kept_buf) < n then assembler bresize kept_buf,n
+    kept_len = 0
+    quote = 0
+    escaped = 0
+    k = 0
+    do while k < n
+      b = <at..u8>(k) raw
+      if quote <> 0 then do
+        <at..u8>(kept_len) kept_buf = b
+        kept_len = kept_len + 1
+        if escaped then escaped = 0
+        else if b = 92 then escaped = 1
+        else if b = quote then quote = 0
+      end
+      else if b = 34 | b = 39 then do
+        quote = b
+        <at..u8>(kept_len) kept_buf = b
+        kept_len = kept_len + 1
+      end
+      else if b = 42 then leave
+      else if b = 32 | b = 9 | b = 11 | b = 12 | b = 13 then do
+        if kept_len > 0 then do
+          if <at..u8>(kept_len - 1) kept_buf <> 32 then do
+            <at..u8>(kept_len) kept_buf = 32
+            kept_len = kept_len + 1
+          end
+        end
+      end
+      else do
+        <at..u8>(kept_len) kept_buf = b
+        kept_len = kept_len + 1
+      end
+      k = k + 1
+    end
+    do while kept_len > 0
+      if <at..u8>(kept_len - 1) kept_buf <> 32 then leave
+      kept_len = kept_len - 1
+    end
+    if kept_len = 0 then iterate
+
+    out_len = 0
+    p = 0
+    do while p < kept_len
+      b = <at..u8>(p) kept_buf
+      if b = 34 | b = 39 then do
+        quote = b
+        call append_byte_to_buf out_buf, out_len, b
+        p = p + 1
+        escaped = 0
+        do while p < kept_len
+          cb = <at..u8>(p) kept_buf
+          call append_byte_to_buf out_buf, out_len, cb
+          p = p + 1
+          if escaped then escaped = 0
+          else if cb = 92 then escaped = 1
+          else if cb = quote then leave
+        end
+        iterate
+      end
+
+      if b = 194 & p + 14 < kept_len then do
+        if match_bytes_at(kept_buf, kept_len, p, alias_prefix_bin) then do
+          q = p + 14
+          do while q < kept_len
+            if \is_lower_hex_byte(<at..u8>(q) kept_buf) then leave
+            q = q + 1
+          end
+          if q > p + 14 then do
+            tok = slice_bytes_str(kept_buf, p, q - p)
+            idx = map_find(alias_keys, alias_count, tok)
+            if idx > 0 then do
+              call append_bytes_to_buf out_buf, out_len, alias_vals[idx] as .binary
+              p = q
+              iterate
+            end
+          end
+        end
+      end
+
+      prev_word = 0
+      if p > 0 then prev_word = is_word_byte(<at..u8>(p - 1) kept_buf)
+      if prev_word = 0 & b = 106 then do
+        if p + 7 < kept_len & match_bytes_at(kept_buf, kept_len, p, jtable_prefix_bin) then do
+          q = p + 7
+          do while q < kept_len
+            if \is_lower_hex_byte(<at..u8>(q) kept_buf) then leave
+            q = q + 1
+          end
+          next_word = 0
+          if q < kept_len then next_word = is_word_byte(<at..u8>(q) kept_buf)
+          if q > p + 7 & next_word = 0 then do
+            tok = slice_bytes_str(kept_buf, p + 7, q - (p + 7))
+            idx = map_find(table_keys, table_count, tok)
+            if idx > 0 then do
+              call append_bytes_to_buf out_buf, out_len, ('table_' || table_vals[idx]) as .binary
+              p = q
+              iterate
+            end
+          end
+        end
+
+        if p + 3 < kept_len & match_bytes_at(kept_buf, kept_len, p, jt_prefix_bin) then do
+          q = p + 3
+          do while q < kept_len
+            if \is_lower_hex_byte(<at..u8>(q) kept_buf) then leave
+            q = q + 1
+          end
+          if q > p + 3 & q + 6 < kept_len & match_bytes_at(kept_buf, kept_len, q, case_mid_bin) then do
+            r = q + 6
+            do while r < kept_len
+              if \is_digit_byte(<at..u8>(r) kept_buf) then leave
+              r = r + 1
+            end
+            if r > q + 6 & r < kept_len then do
+              if <at..u8>(r) kept_buf = 58 then do
+                r = r + 1
+                do while r < kept_len
+                  if <at..u8>(r) kept_buf <> 32 then leave
+                  r = r + 1
+                end
+                p = r
+                iterate
+              end
+            end
+          end
+        end
+      end
+
+      call append_byte_to_buf out_buf, out_len, b
+      p = p + 1
+    end
+
+    norm_line = slice_bytes_str(out_buf, 0, out_len)
+    if norm_line \== '' then call arrayappend norm_lines, norm_line
+  end
+
+  do i = 1 to norm_lines[0]
+    norm_line = norm_lines[i]
+    if left(norm_line, 7) == '.jcase ' then do
+      call arrayappend cases, norm_line
+    end
+    else do
+      if cases[0] > 0 then do
+        if cases[0] > 1 then ignored = arraysort(cases)
+        do k = 1 to cases[0]
+          call arrayappend ordered, cases[k]
+        end
+        call clear_strings cases
+      end
+      call arrayappend ordered, norm_line
+    end
+  end
+  if cases[0] > 0 then do
+    if cases[0] > 1 then ignored = arraysort(cases)
+    do k = 1 to cases[0]
+      call arrayappend ordered, cases[k]
+    end
+    call clear_strings cases
+  end
+  return arrayjoin(ordered, '0a'x)
+
+first_diff_excerpt: procedure = .string
+  arg left_text = .string, right_text = .string
+  l_arr = .string[]
+  r_arr = .string[]
+  i = .int
+  lim = .int
+  nl = .string
+  nl = '0a'x
+  call split_lines_lf left_text, l_arr
+  call split_lines_lf right_text, r_arr
+  lim = l_arr[0]
+  if r_arr[0] < lim then lim = r_arr[0]
+  do i = 1 to lim
+    if l_arr[i] \== r_arr[i] then do
+      return 'line ' || i || ' native=[' || l_arr[i] || '] vs llrxas=[' || r_arr[i] || ']'
+    end
+  end
+  return 'line counts differ: native=' || l_arr[0] || ' vs llrxas=' || r_arr[0]
+
+collect_proc_inventory: procedure = .void
+  arg text = .string, expose procs = .string[]
+  lines = .string[]
+  i = .int
+  line = .string
+  p = .int
+  q = .int
+  rest = .string
+  ignored = .int
+  call clear_strings procs
+  call split_lines_lf text, lines
+  do i = 1 to lines[0]
+    line = lines[i]
+    p = pos('* 0x', line)
+    if p > 0 then do
+      q = p + 4
+      do while q <= length(line)
+        if pos(substr(line, q, 1), '0123456789abcdef') = 0 then leave
+        q = q + 1
+      end
+      if q > p + 4 & substr(line, q, 6) == ' PROC ' then do
+        rest = substr(line, q + 6)
+        call arrayappend procs, rest
+      end
+    end
+  end
+  if procs[0] > 1 then ignored = arraysort(procs)
+  return
+
+same_string_arrays: procedure = .int
+  arg a = .string[], b = .string[]
+  i = .int
+  if a[0] <> b[0] then return 0
+  do i = 1 to a[0]
+    if a[i] \== b[i] then return 0
+  end
+  return 1
+
+build_opcode_inventory: procedure = .string
+  arg root = .string, expose expected_ops = .int[], expose err = .string
+  defs_text = .string
+  ops_text = .string
+  lines = .string[]
+  fmt_keys = .string[]
+  fmt_vals = .string[]
+  fmt_count = .int
+  i = .int
+  line = .string
+  trimmed = .string
+  fname = .string
+  fval = .string
+  q1 = .int
+  q2 = .int
+  c1 = .int
+  c2 = .int
+  c3 = .int
+  op_name = .string
+  op_num_str = .string
+  op_num = .int
+  sig_tok = .string
+  fidx = .int
+  sig = .string
+  us_pos = .int
+  mnemonic = .string
+  operands = .string[]
+  k = .int
+  kind = .string
+  op_val = .string
+  table_name = .string
+  lit_val = .string
+  out_lines = .string[]
+
+  call clear_ints expected_ops
+  defs_text = read_text_file(root || '/binutils/include/rxdefs.h', err)
+  if err \== '' then return ''
+  ops_text = read_text_file(root || '/binutils/include/rxops.h', err)
+  if err \== '' then return ''
+
+  fmt_count = 0
+  call split_lines_lf defs_text, lines
+  do i = 1 to lines[0]
+    line = lines[i]
+    if left(line, 7) == '#define' & words(line) >= 3 then do
+      fname = word(line, 2)
+      if left(fname, 4) == 'FMT_' then do
+        q1 = pos('"', line)
+        if q1 > 0 then do
+          q2 = pos('"', line, q1 + 1)
+          if q2 > q1 then do
+            fval = substr(line, q1 + 1, q2 - q1 - 1)
+            call map_put fmt_keys, fmt_vals, fmt_count, fname, fval
+          end
+        end
+      end
+    end
+  end
+
+  call arrayappend out_lines, '.globals=0'
+  call arrayappend out_lines, 'main() .locals=0'
+  call arrayappend out_lines, 'ret 0'
+  call arrayappend out_lines, 'inventory() .locals=64'
+  expected_ops[1] = 45
+
+  call split_lines_lf ops_text, lines
+  do i = 1 to lines[0]
+    line = lines[i]
+    if left(line, 2) \== 'X(' then iterate
+    c1 = pos(',', line, 3)
+    if c1 <= 2 then iterate
+    c2 = pos(',', line, c1 + 1)
+    if c2 <= c1 then iterate
+    c3 = pos(',', line, c2 + 1)
+    if c3 <= c2 then iterate
+    op_name = strip(substr(line, 3, c1 - 3))
+    op_num_str = strip(substr(line, c1 + 1, c2 - c1 - 1))
+    sig_tok = strip(substr(line, c2 + 1, c3 - c2 - 1))
+    if \is_word_str(op_name) | \is_digits_str(op_num_str) then iterate
+    if left(op_name, 9) == 'RESERVED_' | op_name == 'INULL' | op_name == 'INTERRUPT' | op_name == 'IUNKNOWN' then iterate
+
+    if left(sig_tok, 4) == 'FMT_' then do
+      fidx = map_find(fmt_keys, fmt_count, sig_tok)
+      if fidx = 0 then do
+        err = 'unknown format macro ' || sig_tok || ' in rxops.h'
+        return ''
+      end
+      sig = fmt_vals[fidx]
+    end
+    else if left(sig_tok, 1) == '"' & right(sig_tok, 1) == '"' then do
+      sig = substr(sig_tok, 2, length(sig_tok) - 2)
+    end
+    else iterate
+
+    us_pos = pos('_', op_name)
+    if us_pos > 1 then mnemonic = lower(left(op_name, us_pos - 1))
+    else mnemonic = lower(op_name)
+
+    call clear_strings operands
+    do k = 0 to length(sig) - 1
+      kind = substr(sig, k + 1, 1)
+      select
+        when kind == 'R' then op_val = 'r' || k
+        when kind == 'I' then op_val = '1'
+        when kind == 'F' then op_val = '1.5'
+        when kind == 'D' then op_val = '1d'
+        when kind == 'C' then op_val = "'A'"
+        when kind == 'B' then op_val = '0x01'
+        when kind == 'S' then op_val = '"x"'
+        when kind == 'L' then op_val = 'inventory_done'
+        when kind == 'P' then op_val = 'inventory_helper()'
+        otherwise do
+          err = 'unsupported operand kind ' || kind || ' for ' || op_name
+          return ''
+        end
+      end
+      call arrayappend operands, op_val
+    end
+
+    if mnemonic == 'resolvemethod' then operands[3] = '"rxsig1|inventory_method|.void|"'
+    else if mnemonic == 'resolvefactory' then operands[2] = '"rxsig1|inventory.shape|.shape|"'
+    else if mnemonic == 'objtype' | mnemonic == 'objuninit' | mnemonic == 'istype' | mnemonic == 'checktype' then do
+      operands[operands[0]] = '".int"'
+    end
+
+    if mnemonic == 'jumps' | mnemonic == 'jumpr' | mnemonic == 'jumpn' | mnemonic == 'jumpb' | mnemonic == 'jumpbs' | mnemonic == 'jumpi' then do
+      table_name = 'inventory_table_' || op_num_str
+      lit_val = '"1"'
+      if mnemonic == 'jumpi' then lit_val = '1'
+      else if mnemonic == 'jumpb' | mnemonic == 'jumpbs' then lit_val = '0x01'
+      call arrayappend out_lines, '.jtable ' || table_name || ' linear'
+      call arrayappend out_lines, table_name || '_case: .jcase ' || table_name || ' ' || lit_val
+      operands[operands[0]] = table_name
+    end
+
+    if operands[0] > 0 then call arrayappend out_lines, mnemonic || ' ' || arrayjoin(operands, ',')
+    else call arrayappend out_lines, mnemonic
+
+    op_num = op_num_str as .int
+    expected_ops[expected_ops[0] + 1] = op_num
+  end
+
+  call arrayappend out_lines, 'inventory_done:'
+  call arrayappend out_lines, 'ret 0'
+  call arrayappend out_lines, 'inventory_helper() .locals=0'
+  call arrayappend out_lines, 'ret 0'
+  expected_ops[expected_ops[0] + 1] = 45
+  expected_ops[expected_ops[0] + 1] = 45
+  return arrayjoin(out_lines, '0a'x) || '0a'x
+
+extract_emitted_opcodes: procedure = .void
+  arg disasm = .string, expose actual_ops = .int[]
+  lines = .string[]
+  i = .int
+  line = .string
+  p = .int
+  q = .int
+  hex4 = .string
+  after_ch = .string
+  call clear_ints actual_ops
+  call split_lines_lf disasm, lines
+  do i = 1 to lines[0]
+    line = lines[i]
+    p = pos('* 0x', line)
+    do while p > 0
+      q = p + 4
+      do while q <= length(line)
+        if pos(substr(line, q, 1), '0123456789abcdef') = 0 then leave
+        q = q + 1
+      end
+      if q > p + 4 & q + 4 <= length(line) & substr(line, q, 1) == ':' then do
+        hex4 = substr(line, q + 1, 4)
+        after_ch = ' '
+        if q + 5 <= length(line) then after_ch = substr(line, q + 5, 1)
+        if is_lower_hex_str(hex4) & (after_ch == ' ' | after_ch == '09'x) then do
+          actual_ops[actual_ops[0] + 1] = hex_to_int(hex4)
+        end
+      end
+      p = pos('* 0x', line, p + 4)
+    end
+  end
+  return
+
+check_physical_procedures: procedure = .void
+  arg disasm = .string, expose err = .string
+  lines = .string[]
+  p_keys = .string[]
+  p_addrs = .int[]
+  p_locs = .int[]
+  p_count = .int
+  i = .int
+  trimmed = .string
+  addr_tok = .string
+  name_tok = .string
+  loc_tok = .string
+  member = .string
+  loc_str = .string
+  idx_main = .int
+  idx_first = .int
+  idx_alias = .int
+  idx_tail = .int
+
+  p_count = 0
+  call split_lines_lf disasm, lines
+  do i = 1 to lines[0]
+    trimmed = strip(lines[i])
+    if words(trimmed) >= 7 & word(trimmed, 1) == '*' & word(trimmed, 3) == 'PROC' & word(trimmed, 4) == '@' then do
+      addr_tok = word(trimmed, 5)
+      name_tok = word(trimmed, 6)
+      loc_tok = word(trimmed, 7)
+      if left(addr_tok, 2) == '0x' & right(name_tok, 2) == '()' & left(loc_tok, 8) == '(locals=' & right(loc_tok, 1) == ')' then do
+        member = left(name_tok, length(name_tok) - 2)
+        loc_str = substr(loc_tok, 9, length(loc_tok) - 9)
+        if is_lower_hex_str(substr(addr_tok, 3)) & is_digits_str(loc_str) then do
+          p_count = p_count + 1
+          p_keys[p_count] = member
+          p_addrs[p_count] = hex_to_int(substr(addr_tok, 3))
+          p_locs[p_count] = loc_str as .int
+        end
+      end
+    end
+  end
+  idx_main = map_find(p_keys, p_count, 'main')
+  idx_first = map_find(p_keys, p_count, 'first')
+  idx_alias = map_find(p_keys, p_count, 'alias')
+  idx_tail = map_find(p_keys, p_count, 'tail')
+  if p_count <> 4 | idx_main = 0 | idx_first = 0 | idx_alias = 0 | idx_tail = 0 then do
+    err = 'assembler-physical: unexpected PROC @ inventory count=' || p_count
+    return
+  end
+  if p_addrs[idx_first] <> p_addrs[idx_alias] | p_locs[idx_first] <> p_locs[idx_alias] then do
+    err = 'assembler-physical: first and alias PROC @ entries disagree'
+    return
+  end
+  if p_addrs[idx_tail] <= p_addrs[idx_first] then do
+    err = 'assembler-physical: tail address must exceed first address'
+    return
+  end
+  return
+
+check_literals_disasm: procedure = .void
+  arg disasm = .string, expose err = .string
+  lines = .string[]
+  chars = .string[]
+  i = .int
+  line = .string
+  cpos = .int
+  code_part = .string
+  q1 = .int
+  q2 = .int
+
+  if pos('nan(7ff8000000000042)', lower(disasm)) = 0 then do
+    err = 'assembler-literals: missing NaN payload bits'
+    return
+  end
+  if pos('-0.0', disasm) = 0 then do
+    err = 'assembler-literals: missing signed floating zero'
+    return
+  end
+  call split_lines_lf disasm, lines
+  do i = 1 to lines[0]
+    line = lines[i]
+    cpos = pos('* 0x', line)
+    if cpos > 1 then do
+      code_part = strip(left(line, cpos - 1))
+      if left(code_part, 4) == 'say ' then do
+        q1 = pos("'", code_part)
+        q2 = lastpos("'", code_part)
+        if q1 > 0 & q2 > q1 then do
+          call arrayappend chars, substr(code_part, q1 + 1, q2 - q1 - 1)
+        end
+      end
+    end
+  end
+  if chars[0] <> 2 | chars[1] \== 'A' | chars[2] \== '\n' then do
+    err = 'assembler-literals: unexpected CHAR operands count=' || chars[0]
+    return
+  end
+  return
+
+tool_path: procedure = .string
+  arg tools_dir = .string, native_dir = .string, suffix = .string, name = .string, use_native = .int
+  if use_native then return native_dir || '/' || name || suffix
+  return tools_dir || '/' || name || suffix
+
+disassemble_image: procedure = .string
+  arg work = .string, tools_dir = .string, native_dir = .string, suffix = .string, image = .string, name = .string, current = .int, expose err = .string
+  target = .string
+  argv = .string[]
+  out_s = .string
+  err_s = .string
+  ignored = .int
+  target = work || '/' || name || '.disassembly.rxas'
+  argv[1] = tool_path(tools_dir, native_dir, suffix, 'rxdas', \current)
+  argv[2] = '-p'
+  argv[3] = '-o'
+  argv[4] = target
+  argv[5] = image
+  ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+  if err \== '' then return ''
+  return read_text_file(target, err)
+
+build_native_image: procedure = .string
+  arg work = .string, tools_dir = .string, native_dir = .string, suffix = .string, source = .string, name = .string, current = .int, expose err = .string
+  dir_path = .string
+  copied = .string
+  stem = .string
+  target_stem = .string
+  argv = .string[]
+  out_s = .string
+  err_s = .string
+  ignored = .int
+  dir_path = work || '/native-' || name
+  if ensure_dir(dir_path) <> 0 then do
+    err = 'cannot create directory ' || dir_path
+    return ''
+  end
+  copied = dir_path || '/' || basename_of(source)
+  call copy_binary_file source, copied, err
+  if err \== '' then return ''
+  stem = stem_of(source)
+  target_stem = dir_path || '/' || stem
+  argv[1] = tool_path(tools_dir, native_dir, suffix, 'rxas', \current)
+  argv[2] = '-n'
+  argv[3] = '-o'
+  argv[4] = target_stem
+  argv[5] = copied
+  ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+  if err \== '' then return ''
+  return target_stem || '.rxbin'
+
+assemble_candidate: procedure = .string
+  arg work = .string, command = .string, work_cap = .int, byte_cap = .int, source = .string, name = .string, expose err = .string
+  target = .string
+  argv = .string[]
+  out_s = .string
+  err_s = .string
+  started = .int
+  elapsed = .int
+  data = .binary
+  magic = .binary
+  z = .int
+  eight = .int
+  ignored = .int
+
+  target = work || '/' || name || '.rxbin'
+  argv[1] = command
+  argv[2] = '-n'
+  argv[3] = '--work'
+  argv[4] = work_cap as .string
+  argv[5] = '--bytes'
+  argv[6] = byte_cap as .string
+  argv[7] = '-o'
+  argv[8] = target
+  argv[9] = source
+  started = time('us')
+  ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+  elapsed = elapsed_since_us(started)
+  if err \== '' then return ''
+  data = read_bytes_file(target, err)
+  if err \== '' then return ''
+  if <blen>(data) < 8 then do
+    err = name || ': truncated RXBIN output'
+    return ''
+  end
+  z = 0; eight = 8
+  assembler bslice magic,data,z,eight
+  if (magic as .string) \== 'cReXx008' then do
+    err = name || ': expected RXBIN 008 magic'
+    return ''
+  end
+  say 'RXAS_OFF_ASSEMBLY|case=' || name || '|seconds=' || format_seconds_us(elapsed)
+  return target
+
+compare_assembly: procedure = .string
+  arg work = .string, tools_dir = .string, native_dir = .string, suffix = .string, command = .string, work_cap = .int, byte_cap = .int, source = .string, name = .string, baseline = .string, current_native = .int, expose after_disasm = .string, expose err = .string
+  original = .string
+  image = .string
+  before_disasm = .string
+  left_canon = .string
+  right_canon = .string
+  orig_bytes = .binary
+  img_bytes = .binary
+  before_procs = .string[]
+  after_procs = .string[]
+
+  after_disasm = ''
+  if baseline \== '' then original = baseline
+  else do
+    original = build_native_image(work, tools_dir, native_dir, suffix, source, name, current_native, err)
+    if err \== '' then return ''
+  end
+  image = assemble_candidate(work, command, work_cap, byte_cap, source, name, err)
+  if err \== '' then return ''
+
+  before_disasm = disassemble_image(work, tools_dir, native_dir, suffix, original, name || '-native', current_native, err)
+  if err \== '' then return ''
+  after_disasm = disassemble_image(work, tools_dir, native_dir, suffix, image, name || '-research', current_native, err)
+  if err \== '' then return ''
+
+  left_canon = canonical_disassembly(before_disasm)
+  right_canon = canonical_disassembly(after_disasm)
+  if left_canon \== right_canon then do
+    err = name || ': canonical disassembly differs: ' || first_diff_excerpt(left_canon, right_canon)
+    return ''
+  end
+
+  orig_bytes = read_bytes_file(original, err)
+  if err \== '' then return ''
+  img_bytes = read_bytes_file(image, err)
+  if err \== '' then return ''
+  if <blen>(orig_bytes) < 16 | <blen>(img_bytes) < 16 then do
+    err = name || ': RXBIN shorter than 16-byte header'
+    return ''
+  end
+  if <at..u32>(12) orig_bytes <> 0 | <at..u32>(12) img_bytes <> 0 then do
+    err = name || ': non-zero reserved RXBIN header flags'
+    return ''
+  end
+
+  call collect_proc_inventory before_disasm, before_procs
+  call collect_proc_inventory after_disasm, after_procs
+  if \same_string_arrays(before_procs, after_procs) then do
+    err = name || ': physical PROC inventory mismatch'
+    return ''
+  end
+  return image
+
+execute_case: procedure = .void
+  arg work = .string, tools_dir = .string, native_dir = .string, suffix = .string, name = .string, images = .string[], expected = .string, root_mod = .string, lib_override = .string, direct = .int, expose err = .string
+  target = .string
+  lib_path = .string
+  argv = .string[]
+  out_s = .string
+  err_s = .string
+  i = .int
+  started = .int
+  elapsed = .int
+  ignored = .int
+
+  if direct then do
+    if images[0] <> 1 then do
+      err = name || ': standalone fixture requires exactly 1 module'
+      return
+    end
+    target = images[1]
+  end
+  else do
+    target = work || '/' || name || '-linked.rxbin'
+    lib_path = lib_override
+    if lib_path == '' then lib_path = tools_dir || '/library.rxbin'
+    call arrayappend argv, tool_path(tools_dir, native_dir, suffix, 'rxlink', 0)
+    if root_mod \== '' then do
+      call arrayappend argv, '-r'
+      call arrayappend argv, root_mod
+    end
+    call arrayappend argv, '-o'
+    call arrayappend argv, target
+    do i = 1 to images[0]
+      call arrayappend argv, images[i]
+    end
+    call arrayappend argv, lib_path
+    ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+    if err \== '' then return
+  end
+
+  call clear_strings argv
+  argv[1] = tool_path(tools_dir, native_dir, suffix, 'rxbvm', 0)
+  argv[2] = '--no-autoload'
+  argv[3] = target
+  started = time('us')
+  ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+  elapsed = elapsed_since_us(started)
+  if err \== '' then return
+  if out_s \== expected then do
+    err = name || ': runtime output mismatch, expected [' || expected || '] got [' || out_s || ']'
+    return
+  end
+  say 'RXAS_OFF_RUNTIME|case=' || name || '|seconds=' || format_seconds_us(elapsed)
+  return
+
+is_wanted_case: procedure = .int
+  arg name = .string, selected = .string[], expose seen = .string[]
+  call add_unique seen, name
+  if selected[0] = 0 then return 1
+  return array_has(selected, name)
+
+run_installed_library_mode: procedure = .void
+  arg work = .string, here = .string, tools_dir = .string, native_dir = .string, suffix = .string, prefix = .string, expose err = .string
+  names = .string[]
+  runtime = .string[]
+  imports_dir = .string
+  i = .int
+  src_img = .string
+  client_stem = .string
+  linked = .string
+  generated = .string
+  argv = .string[]
+  out_s = .string
+  err_s = .string
+  nl = .string
+  expected_report = .string
+  gen_bytes = .binary
+  magic = .binary
+  z = .int
+  eight = .int
+  imgs = .string[]
+  ignored = .int
+
+  nl = '0a'x
+  names[1] = 'library.rxbin'
+  names[2] = 'rxfnsl.rxbin'
+  names[3] = 'rxfnsl-rxas.rxbin'
+  names[4] = 'rxfnsl-rxas-assemble.rxbin'
+  names[5] = 'llrxastext.rxbin'
+
+  imports_dir = work || '/installed-imports'
+  if ensure_dir(imports_dir) <> 0 then do
+    err = 'cannot create ' || imports_dir
+    return
+  end
+  do i = 1 to names[0]
+    src_img = prefix || '/bin/' || names[i]
+    if rxfs..isfile(src_img) = 0 then do
+      err = 'missing installed dependency ' || src_img
+      return
+    end
+    runtime[i] = src_img
+    call copy_binary_file src_img, imports_dir || '/' || names[i], err
+    if err \== '' then return
+  end
+
+  client_stem = work || '/installed-client'
+  argv[1] = tool_path(tools_dir, native_dir, suffix, 'rxc', 0)
+  argv[2] = '-x'
+  argv[3] = '--no-exe-import'
+  argv[4] = '-i'
+  argv[5] = imports_dir
+  argv[6] = '-o'
+  argv[7] = client_stem
+  argv[8] = here || '/assembler-installed.crexx'
+  ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+  if err \== '' then return
+
+  call clear_strings argv
+  argv[1] = tool_path(tools_dir, native_dir, suffix, 'rxas', 0)
+  argv[2] = client_stem
+  ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+  if err \== '' then return
+
+  linked = work || '/installed-client-linked.rxbin'
+  call clear_strings argv
+  call arrayappend argv, tool_path(tools_dir, native_dir, suffix, 'rxlink', 0)
+  call arrayappend argv, '-o'
+  call arrayappend argv, linked
+  call arrayappend argv, client_stem || '.rxbin'
+  do i = 1 to runtime[0]
+    call arrayappend argv, runtime[i]
+  end
+  ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+  if err \== '' then return
+
+  generated = work || '/installed-service-output.rxbin'
+  call clear_strings argv
+  argv[1] = tool_path(tools_dir, native_dir, suffix, 'rxbvm', 0)
+  argv[2] = '--no-autoload'
+  argv[3] = linked
+  argv[4] = '-a'
+  argv[5] = generated
+  ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+  if err \== '' then return
+
+  expected_report = 'RXAS_OFF_SERVICE_INSTALLED|PASS' || nl || 'RXAS_FAST_SERVICE_INSTALLED|PASS' || nl
+  if out_s \== expected_report then do
+    err = 'unexpected installed service output: ' || out_s
+    return
+  end
+
+  gen_bytes = read_bytes_file(generated, err)
+  if err \== '' then return
+  if <blen>(gen_bytes) < 8 then do
+    err = 'installed service generated truncated RXBIN'
+    return
+  end
+  z = 0; eight = 8
+  assembler bslice magic,gen_bytes,z,eight
+  if (magic as .string) \== 'cReXx008' then do
+    err = 'installed service generated invalid RXBIN 008 header'
+    return
+  end
+
+  imgs[1] = generated
+  call execute_case work, tools_dir, native_dir, suffix, 'installed-service-output', imgs, '42' || nl, '', runtime[1], 0, err
+  if err \== '' then return
+  say 'RXAS_OFF_SERVICE_INSTALLED|PASS'
+  say 'RXAS_FAST_SERVICE_INSTALLED|PASS'
+  return
+
+run_installed_command_mode: procedure = .void
+  arg work = .string, here = .string, tools_dir = .string, native_dir = .string, suffix = .string, command = .string, prefix = .string, work_cap = .int, byte_cap = .int, expose err = .string
+  image = .string
+  imgs = .string[]
+  nl = .string
+  nl = '0a'x
+  if rxfs..pathkind(prefix || '/bin/rxas' || suffix) <> 0 then do
+    err = 'command-only prefix must contain no native assembler'
+    return
+  end
+  image = assemble_candidate(work, command, work_cap, byte_cap, here || '/assembler-physical.rxas', 'installed-physical', err)
+  if err \== '' then return
+  imgs[1] = image
+  call execute_case work, tools_dir, native_dir, suffix, 'installed-physical', imgs, '42' || nl, '', '', 0, err
+  if err \== '' then return
+  say 'RXAS_OFF_INSTALLED|PASS'
+  return
+
+run_failures_panel: procedure = .void
+  arg work = .string, tools_dir = .string, native_dir = .string, suffix = .string, command = .string, work_cap = .int, byte_cap = .int, expose err = .string
+  nl = .string
+  lastgood = .string
+  sentinel = .binary
+  invalid_sources = .string[]
+  source = .string
+  i = .int
+  argv = .string[]
+  out_s = .string
+  err_s = .string
+  cur = .binary
+  retired_k = .string
+  advised = .string
+  imgs = .string[]
+  valid_src = .string
+  valid_bytes = .binary
+  extent = .int
+  exact_img = .string
+  low_img = .string
+  b_exact = .binary
+  b_low = .binary
+  bad_limits = .string[]
+  cmd_rc = .int
+  stage_dir = .string
+  marker = .string
+  other_bytes = .binary
+  first_img = .string
+  second_img = .string
+  ignored = .int
+
+  nl = '0a'x
+  lastgood = work || '/last-good.rxbin'
+  sentinel = ('last good destination' || nl) as .binary
+  call write_bytes_file lastgood, sentinel, err
+  if err \== '' then return
+
+  invalid_sources[1] = 'main() .locals=0' || nl || 'madeup' || nl
+  invalid_sources[2] = 'main() .locals=0' || nl || 'br missing' || nl
+  invalid_sources[3] = 'main() .locals=0' || nl || 'label:' || nl || 'label:' || nl || 'ret' || nl
+  invalid_sources[4] = 'main() .locals=1' || nl || 'load r0' || nl
+  invalid_sources[5] = 'main() .locals=1' || nl || 'load r0,nan(3ff0000000000000)' || nl || 'ret' || nl
+  invalid_sources[6] = 'main() .locals=0' || nl || 'sigret "OTHER"' || nl
+  invalid_sources[7] = '.const same binary 0x00' || nl || '.const same binary 0x01' || nl || 'main() .locals=0' || nl || 'ret' || nl
+  invalid_sources[8] = '.const wrong binary "not-binary"' || nl || 'main() .locals=0' || nl || 'ret' || nl
+  invalid_sources[9] = '.const wrong unknown 0x00' || nl || 'main() .locals=0' || nl || 'ret' || nl
+  invalid_sources[10] = '@1::0() .locals=0' || nl || 'ret' || nl
+  invalid_sources[11] = 'main() .locals=0' || nl || 'call @1::0()' || nl || 'ret 0' || nl
+  invalid_sources[12] = '.globals=0' || nl || 'g0 .expose=outside' || nl || 'main() .locals=0' || nl || 'ret' || nl
+  invalid_sources[13] = 'main() .locals=0' || nl || '.inlineframe 4294967297 0 "provider" "helper" 0' || nl || '.inlinemap begin,end,1' || nl || 'begin:' || nl || 'ret 0' || nl || 'end:' || nl
+  invalid_sources[14] = 'main() .locals=1' || nl || 'jumps r0,0x00' || nl || 'ret' || nl
+  invalid_sources[15] = '.const raw binary 0x00' || nl || 'main() .locals=1' || nl || 'jumps r0,raw' || nl || 'ret' || nl
+  invalid_sources[16] = 'main() .locals=0' || nl || '.jcase table "x"' || nl || 'ret' || nl
+
+  source = work || '/invalid.rxas'
+  do i = 1 to invalid_sources[0]
+    call write_text_file source, invalid_sources[i], err
+    if err \== '' then return
+    call clear_strings argv
+    argv[1] = command
+    argv[2] = '-o'
+    argv[3] = lastgood
+    argv[4] = source
+    ignored = run_cmd(work, argv, 0, out_s, err_s, err)
+    if err \== '' then return
+    cur = read_bytes_file(lastgood, err)
+    if err \== '' then return
+    if \same_bytes(cur, sentinel) then do
+      err = 'failed request replaced last good destination on case ' || i
+      return
+    end
+    if rxfs..pathkind(lastgood || '.llrxc-stage') <> 0 then do
+      err = 'failed request leaked owned stage directory'
+      return
+    end
+  end
+
+  retired_k = 'main() .locals=1' || nl || '.traceevent "A" 6 "K" "S" "s" 0 0 0 0 "" ""' || nl || 'ret 0' || nl
+  call write_text_file source, retired_k, err
+  if err \== '' then return
+
+  call clear_strings argv
+  argv[1] = tool_path(tools_dir, native_dir, suffix, 'rxas', 0)
+  argv[2] = '-n'
+  argv[3] = '-o'
+  argv[4] = work || '/retired-k-native-off'
+  argv[5] = source
+  ignored = run_cmd(work, argv, 0, out_s, err_s, err)
+  if err \== '' then return
+  if pos('K source retired; materialize register/use R', out_s || err_s) = 0 then do
+    err = 'missing retired-K diagnostic from rxas -n'
+    return
+  end
+
+  call clear_strings argv
+  argv[1] = tool_path(tools_dir, native_dir, suffix, 'rxas', 0)
+  argv[2] = '-o'
+  argv[3] = work || '/retired-k-native-current'
+  argv[4] = source
+  ignored = run_cmd(work, argv, 0, out_s, err_s, err)
+  if err \== '' then return
+  if pos('K source retired; materialize register/use R', out_s || err_s) = 0 then do
+    err = 'missing retired-K diagnostic from rxas'
+    return
+  end
+
+  call clear_strings argv
+  argv[1] = command
+  argv[2] = '-o'
+  argv[3] = lastgood
+  argv[4] = source
+  ignored = run_cmd(work, argv, 0, out_s, err_s, err)
+  if err \== '' then return
+  if pos('K source retired; materialize register/use R', out_s || err_s) = 0 then do
+    err = 'missing retired-K diagnostic from llrxas'
+    return
+  end
+  cur = read_bytes_file(lastgood, err)
+  if err \== '' then return
+  if \same_bytes(cur, sentinel) then do
+    err = 'retired-K check replaced last good destination'
+    return
+  end
+
+  valid_src = 'main() .locals=1' || nl || 'load r0,42' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret 0' || nl
+  valid_bytes = valid_src as .binary
+  call write_bytes_file source, valid_bytes, err
+  if err \== '' then return
+
+  do i = 1 to 2
+    call clear_strings argv
+    argv[1] = command
+    if i = 1 then do
+      advised = work || '/advisory-work.rxbin'
+      argv[2] = '--work'
+    end
+    else do
+      advised = work || '/advisory-bytes.rxbin'
+      argv[2] = '--bytes'
+    end
+    argv[3] = '1'
+    argv[4] = '-o'
+    argv[5] = advised
+    argv[6] = source
+    ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+    if err \== '' then return
+    if \require_resource_warning(err_s, err) then return
+    imgs[1] = advised
+    if i = 1 then call execute_case work, tools_dir, native_dir, suffix, 'advisory-work', imgs, '42' || nl, '', '', 0, err
+    else call execute_case work, tools_dir, native_dir, suffix, 'advisory-bytes', imgs, '42' || nl, '', '', 0, err
+    if err \== '' then return
+  end
+
+  extent = <blen>(valid_bytes)
+  exact_img = work || '/input-bytes-exact.rxbin'
+  low_img = work || '/input-bytes-low.rxbin'
+  call clear_strings argv
+  argv[1] = command
+  argv[2] = '--limit'
+  argv[3] = 'parse.work=1000000'
+  argv[4] = '--limit'
+  argv[5] = 'source.bytes=1'
+  argv[6] = '--limit'
+  argv[7] = 'source.bytes=' || extent
+  argv[8] = '-o'
+  argv[9] = exact_img
+  argv[10] = source
+  ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+  if err \== '' then return
+  if err_s \== '' then do
+    err = 'unexpected stderr at exact source.bytes: ' || err_s
+    return
+  end
+
+  call clear_strings argv
+  argv[1] = command
+  argv[2] = '--limit'
+  argv[3] = 'source.bytes=' || (extent - 1)
+  argv[4] = '-o'
+  argv[5] = low_img
+  argv[6] = source
+  ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+  if err \== '' then return
+  if \require_resource_warning(err_s, err) then return
+  if pos('phase_metric=source.bytes|threshold=' || (extent - 1) || '|', err_s) = 0 then do
+    err = 'missing source.bytes threshold warning in stderr: ' || err_s
+    return
+  end
+  b_exact = read_bytes_file(exact_img, err)
+  if err \== '' then return
+  b_low = read_bytes_file(low_img, err)
+  if err \== '' then return
+  if \same_bytes(b_exact, b_low) then do
+    err = 'advisory source.bytes changed emitted binary'
+    return
+  end
+  imgs[1] = exact_img
+  call execute_case work, tools_dir, native_dir, suffix, 'input-bytes-exact', imgs, '42' || nl, '', '', 0, err
+  if err \== '' then return
+
+  bad_limits[1] = 'source.bytes'
+  bad_limits[2] = 'source.bytes=0'
+  bad_limits[3] = 'source.bytes=-1'
+  bad_limits[4] = 'parse.work=1x'
+  bad_limits[5] = 'source.bytes=2147483648'
+  bad_limits[6] = 'lr.states=8'
+  do i = 1 to bad_limits[0]
+    call clear_strings argv
+    argv[1] = command
+    argv[2] = '--limit'
+    argv[3] = bad_limits[i]
+    argv[4] = '-o'
+    argv[5] = lastgood
+    argv[6] = source
+    cmd_rc = run_cmd(work, argv, 0, out_s, err_s, err)
+    if err \== '' then return
+    if cmd_rc <> 2 | pos('LL_RXAS_OPTIONS:', out_s) = 0 then do
+      err = 'invalid --limit ' || bad_limits[i] || ' did not exit 2 with LL_RXAS_OPTIONS:'
+      return
+    end
+    cur = read_bytes_file(lastgood, err)
+    if err \== '' then return
+    if \same_bytes(cur, sentinel) then do
+      err = 'invalid --limit replaced last good destination'
+      return
+    end
+  end
+
+  do i = 1 to 4
+    call clear_strings argv
+    argv[1] = command
+    if i = 1 then do; argv[2] = '--work'; argv[3] = '0'; end
+    else if i = 2 then do; argv[2] = '--bytes'; argv[3] = '0'; end
+    else if i = 3 then do; argv[2] = '--work'; argv[3] = '9223372036854775808'; end
+    else do; argv[2] = '--engine'; argv[3] = 'none'; end
+    argv[4] = '-o'
+    argv[5] = lastgood
+    argv[6] = source
+    ignored = run_cmd(work, argv, 0, out_s, err_s, err)
+    if err \== '' then return
+    cur = read_bytes_file(lastgood, err)
+    if err \== '' then return
+    if \same_bytes(cur, sentinel) then do
+      err = 'invalid option replaced last good destination'
+      return
+    end
+  end
+
+  stage_dir = lastgood || '.llrxc-stage'
+  if ensure_dir(stage_dir) <> 0 then do
+    err = 'cannot create stage dir ' || stage_dir
+    return
+  end
+  marker = stage_dir || '/other-owner'
+  other_bytes = 'other owner' as .binary
+  call write_bytes_file marker, other_bytes, err
+  if err \== '' then return
+  call clear_strings argv
+  argv[1] = command
+  argv[2] = '-o'
+  argv[3] = lastgood
+  argv[4] = source
+  ignored = run_cmd(work, argv, 0, out_s, err_s, err)
+  if err \== '' then return
+  cur = read_bytes_file(marker, err)
+  if err \== '' then return
+  if \same_bytes(cur, other_bytes) then do
+    err = 'foreign stage marker was modified'
+    return
+  end
+  cur = read_bytes_file(lastgood, err)
+  if err \== '' then return
+  if \same_bytes(cur, sentinel) then do
+    err = 'foreign stage failure replaced last good destination'
+    return
+  end
+  ignored = rxfs..delete(marker)
+  ignored = rxfs..rmdir(stage_dir)
+
+  first_img = assemble_candidate(work, command, work_cap, byte_cap, source, 'valid-after-failures', err)
+  if err \== '' then return
+  second_img = assemble_candidate(work, command, work_cap, byte_cap, source, 'valid-repeat', err)
+  if err \== '' then return
+  b_exact = read_bytes_file(first_img, err)
+  if err \== '' then return
+  b_low = read_bytes_file(second_img, err)
+  if err \== '' then return
+  if \same_bytes(b_exact, b_low) then do
+    err = 'repeat assembly produced different binary'
+    return
+  end
+
+  call clear_strings argv
+  argv[1] = command
+  argv[2] = '-o'
+  argv[3] = work || '/missing-parent/output.rxbin'
+  argv[4] = source
+  ignored = run_cmd(work, argv, 0, out_s, err_s, err)
+  if err \== '' then return
+  say 'RXAS_OFF_FAILURES|PASS'
+  return
+
+run_panel: procedure = .void
+  arg root = .string, build = .string, here = .string, work = .string, command_arg = .string, installed = .string, installed_lib = .string, native_tools_arg = .string, native_baseline = .string, selected = .string[], without_src = .int, work_cap = .int, byte_cap = .int, expose err = .string
+  tools_dir = .string
+  native_dir = .string
+  suffix = .string
+  command = .string
+  empty_path = .string
+  seen = .string[]
+  nl = .string
+  fixtures_dir = .string
+  hand_names = .string[]
+  hand_expected = .string[]
+  i = .int
+  case_name = .string
+  src_path = .string
+  base_path = .string
+  disasm = .string
+  image = .string
+  imgs = .string[]
+  native_fixtures = .string[]
+  exp_out = .string
+  is_direct = .int
+  witness_names = .string[]
+  use_curr = .int
+  inv_src = .string
+  inv_text = .string
+  expected_ops = .int[]
+  actual_ops = .int[]
+  runtime_dir = .string
+  compiler = .string
+  src_names = .string[]
+  mod_names = .string[]
+  gen_local = .string
+  gen_provider = .string
+  gen_caller = .string
+  num_img = .string
+  nat_provider = .string
+  nat_caller = .string
+  argv = .string[]
+  out_s = .string
+  err_s = .string
+  b1 = .binary
+  b2 = .binary
+  ignored = .int
+
+  nl = '0a'x
+  tools_dir = build || '/bin'
+  native_dir = tools_dir
+  if native_tools_arg \== '' then native_dir = native_tools_arg
+  suffix = ''
+  if rxfs..isfile(tools_dir || '/rxbvm.exe') & \rxfs..isfile(tools_dir || '/rxbvm') then suffix = '.exe'
+
+  if installed \== '' then command = installed || '/bin/llrxas' || suffix
+  else if command_arg \== '' then command = command_arg
+  else command = tools_dir || '/llrxas' || suffix
+
+  empty_path = work || '/empty-path'
+  address crexx 'setenv PATH :empty_path'
+  address crexx 'unsetenv CREXX_L_INLINER_HOT'
+  address crexx 'unsetenv CREXX_PROVIDER_PATH'
+
+  if installed_lib \== '' then do
+    call run_installed_library_mode work, here, tools_dir, native_dir, suffix, installed_lib, err
+    return
+  end
+  if installed \== '' then do
+    call run_installed_command_mode work, here, tools_dir, native_dir, suffix, command, installed, work_cap, byte_cap, err
+    return
+  end
+
+  fixtures_dir = root || '/research/level-l/compilers/tests/inlining'
+  hand_names[1] = 'local-hand'
+  hand_expected[1] = '14' || nl || '9' || nl || '11' || nl || '1' || nl || '2' || nl || '12' || nl || '10' || nl || '78' || nl || '7' || nl
+  hand_names[2] = 'cross-hand'
+  hand_expected[2] = '8' || nl
+  hand_names[3] = 'numeric-hand'
+  hand_expected[3] = '0.333333333333333333' || nl || 'normal-restored' || nl || 'cold-restored' || nl
+
+  do i = 1 to 3
+    case_name = hand_names[i]
+    if is_wanted_case(case_name, selected, seen) then do
+      if case_name == 'numeric-hand' then src_path = here || '/numeric-hand.rxas'
+      else src_path = fixtures_dir || '/' || case_name || '.rxas'
+      base_path = ''
+      if native_baseline \== '' then do
+        base_path = native_baseline || '/' || case_name || '.rxbin'
+        b1 = read_bytes_file(src_path, err)
+        if err \== '' then return
+        b2 = read_bytes_file(native_baseline || '/' || case_name || '.rxas', err)
+        if err \== '' then return
+        if \same_bytes(b1, b2) then do
+          err = case_name || ': frozen source changed'
+          return
+        end
+      end
+      image = compare_assembly(work, tools_dir, native_dir, suffix, command, work_cap, byte_cap, src_path, case_name, base_path, 0, disasm, err)
+      if err \== '' then return
+      call clear_strings imgs
+      imgs[1] = image
+      call execute_case work, tools_dir, native_dir, suffix, case_name, imgs, hand_expected[i], '', '', 0, err
+      if err \== '' then return
+    end
+  end
+
+  native_fixtures[1] = 'tests/ascommon.rxas'
+  native_fixtures[2] = 'assembler/parsingtests/test_01_init.rxas'
+  native_fixtures[3] = 'langtools/tests/metadata-definition.rxas'
+  native_fixtures[4] = 'langtools/tests/metadata-import.rxas'
+  native_fixtures[5] = 'disassembler/tests/tests_disassembler_roundtrip.rxas'
+  native_fixtures[6] = 'disassembler/tests/tests_disassembler_imported.rxas'
+  native_fixtures[7] = 'interpreter/tests/tests_jump_table.rxas'
+  native_fixtures[8] = 'interpreter/tests/tests_jump_table_hash_edges.rxas'
+  native_fixtures[9] = 'interpreter/tests/tests_jump_table_rexx_strings.rxas'
+
+  do i = 1 to native_fixtures[0]
+    case_name = stem_of(native_fixtures[i])
+    if \is_wanted_case(case_name, selected, seen) then iterate
+    src_path = root || '/' || native_fixtures[i]
+    base_path = ''
+    if native_baseline \== '' then do
+      base_path = native_baseline || '/fixture-' || (i - 1) || '/' || case_name || '.rxbin'
+      b1 = read_bytes_file(src_path, err)
+      if err \== '' then return
+      b2 = read_bytes_file(native_baseline || '/fixture-' || (i - 1) || '/' || case_name || '.rxas', err)
+      if err \== '' then return
+      if \same_bytes(b1, b2) then do
+        err = case_name || ': frozen source changed'
+        return
+      end
+    end
+    image = compare_assembly(work, tools_dir, native_dir, suffix, command, work_cap, byte_cap, src_path, case_name, base_path, 0, disasm, err)
+    if err \== '' then return
+
+    exp_out = ''
+    is_direct = 0
+    if case_name == 'tests_disassembler_roundtrip' then do; exp_out = 'PASS: Disassembler Roundtrip'; is_direct = 1; end
+    else if case_name == 'tests_disassembler_imported' then do; exp_out = 'PASS: Imported Roundtrip'; is_direct = 1; end
+    else if case_name == 'tests_jump_table' then exp_out = 'PASS: Jump Table Linear Ops' || nl
+    else if case_name == 'tests_jump_table_hash_edges' then exp_out = 'PASS: Jump Table Hash Edge Cases' || nl
+    else if case_name == 'tests_jump_table_rexx_strings' then exp_out = 'PASS: Jump Table Rexx String Ops' || nl
+
+    if exp_out \== '' then do
+      call clear_strings imgs
+      imgs[1] = image
+      call execute_case work, tools_dir, native_dir, suffix, case_name, imgs, exp_out, '', '', is_direct, err
+      if err \== '' then return
+    end
+  end
+
+  witness_names[1] = 'assembler-physical'
+  witness_names[2] = 'assembler-literals'
+  witness_names[3] = 'assembler-constructors'
+  do i = 1 to 3
+    case_name = witness_names[i]
+    if \is_wanted_case(case_name, selected, seen) then iterate
+    use_curr = (case_name == 'assembler-literals')
+    image = compare_assembly(work, tools_dir, native_dir, suffix, command, work_cap, byte_cap, here || '/' || case_name || '.rxas', case_name, '', use_curr, disasm, err)
+    if err \== '' then return
+    if case_name == 'assembler-physical' then do
+      call check_physical_procedures disasm, err
+      if err \== '' then return
+      call clear_strings imgs
+      imgs[1] = image
+      call execute_case work, tools_dir, native_dir, suffix, case_name, imgs, '42' || nl, '', '', 0, err
+      if err \== '' then return
+    end
+    else if case_name == 'assembler-literals' then do
+      call check_literals_disasm disasm, err
+      if err \== '' then return
+    end
+  end
+
+  if is_wanted_case('opcode-inventory', selected, seen) then do
+    inv_src = work || '/opcode-inventory.rxas'
+    inv_text = build_opcode_inventory(root, expected_ops, err)
+    if err \== '' then return
+    call write_text_file inv_src, inv_text, err
+    if err \== '' then return
+    image = compare_assembly(work, tools_dir, native_dir, suffix, command, work_cap, byte_cap, inv_src, 'opcode-inventory', '', 0, disasm, err)
+    if err \== '' then return
+    call extract_emitted_opcodes disasm, actual_ops
+    if actual_ops[0] <> expected_ops[0] then do
+      err = 'opcode-inventory: emitted opcode count ' || actual_ops[0] || ' <> expected ' || expected_ops[0]
+      return
+    end
+    do i = 1 to expected_ops[0]
+      if actual_ops[i] <> expected_ops[i] then do
+        err = 'opcode-inventory: opcode mismatch at index ' || i || ' actual=' || actual_ops[i] || ' expected=' || expected_ops[i]
+        return
+      end
+    end
+    say 'RXAS_OFF_CATALOGUE|signatures=' || (expected_ops[0] - 3) || '|PASS'
+  end
+
+  if is_wanted_case('source-consumers', selected, seen) & \without_src then do
+    runtime_dir = work || '/imports'
+    if ensure_dir(runtime_dir) <> 0 then do
+      err = 'cannot create ' || runtime_dir
+      return
+    end
+    call copy_binary_file tools_dir || '/library.rxbin', runtime_dir || '/library.rxbin', err
+    if err \== '' then return
+    compiler = build || '/research/level-l/compilers/backend/opt/llrxc-g-linked.rxbin'
+    src_names[1] = 'local-g'; mod_names[1] = 'local'
+    src_names[2] = 'provider-g'; mod_names[2] = 'inlineprovider'
+    src_names[3] = 'caller-g'; mod_names[3] = 'caller'
+    do i = 1 to 3
+      src_path = work || '/' || mod_names[i] || '.rxas'
+      call clear_strings argv
+      argv[1] = tool_path(tools_dir, native_dir, suffix, 'rxbvm', 0)
+      argv[2] = compiler
+      argv[3] = '-a'
+      argv[4] = '-i'
+      argv[5] = runtime_dir
+      argv[6] = '-o'
+      argv[7] = src_path
+      argv[8] = fixtures_dir || '/' || src_names[i] || '.crexx'
+      ignored = run_cmd(work, argv, 1, out_s, err_s, err)
+      if err \== '' then return
+      image = compare_assembly(work, tools_dir, native_dir, suffix, command, work_cap, byte_cap, src_path, 'source-' || mod_names[i], '', 0, disasm, err)
+      if err \== '' then return
+      if i = 1 then gen_local = image
+      else if i = 2 then do
+        gen_provider = image
+        call copy_binary_file image, runtime_dir || '/inlineprovider.rxbin', err
+        if err \== '' then return
+      end
+      else gen_caller = image
+    end
+
+    num_img = compare_assembly(work, tools_dir, native_dir, suffix, command, work_cap, byte_cap, fixtures_dir || '/numeric-caller.rxas', 'source-numeric', '', 0, disasm, err)
+    if err \== '' then return
+
+    call clear_strings imgs
+    imgs[1] = gen_local
+    call execute_case work, tools_dir, native_dir, suffix, 'source-local', imgs, hand_expected[1], '', '', 0, err
+    if err \== '' then return
+
+    call clear_strings imgs
+    imgs[1] = gen_caller; imgs[2] = gen_provider
+    call execute_case work, tools_dir, native_dir, suffix, 'source-cross', imgs, hand_expected[2], '', '', 0, err
+    if err \== '' then return
+
+    call clear_strings imgs
+    imgs[1] = num_img; imgs[2] = gen_provider
+    call execute_case work, tools_dir, native_dir, suffix, 'source-numeric', imgs, hand_expected[3], '', '', 0, err
+    if err \== '' then return
+
+    nat_provider = build_native_image(work, tools_dir, native_dir, suffix, work || '/inlineprovider.rxas', 'provider-interop', 0, err)
+    if err \== '' then return
+    nat_caller = build_native_image(work, tools_dir, native_dir, suffix, work || '/caller.rxas', 'caller-interop', 0, err)
+    if err \== '' then return
+
+    call clear_strings imgs
+    imgs[1] = gen_caller; imgs[2] = nat_provider
+    call execute_case work, tools_dir, native_dir, suffix, 'research-caller-native-provider', imgs, '8' || nl, '', '', 0, err
+    if err \== '' then return
+
+    call clear_strings imgs
+    imgs[1] = nat_caller; imgs[2] = gen_provider
+    call execute_case work, tools_dir, native_dir, suffix, 'native-caller-research-provider', imgs, '8' || nl, '', '', 0, err
+    if err \== '' then return
+  end
+
+  if is_wanted_case('failures', selected, seen) then do
+    call run_failures_panel work, tools_dir, native_dir, suffix, command, work_cap, byte_cap, err
+    if err \== '' then return
+  end
+
+  do i = 1 to selected[0]
+    if \array_has(seen, selected[i]) then do
+      err = 'unknown selected case: ' || selected[i]
+      return
+    end
+  end
+  say 'RXAS_OFF_PANEL|PASS'
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  root = .string
+  build = .string
+  here = .string
+  work_root = .string
+  command_arg = .string
+  installed = .string
+  installed_lib = .string
+  native_tools = .string
+  native_baseline = .string
+  selected = .string[]
+  without_src = .int
+  work_cap = .int
+  byte_cap = .int
+  i = .int
+  flag = .string
+  scratch = .string
+  err = .string
+  ignored = .int
+
+  root = ''
+  build = ''
+  here = ''
+  work_root = ''
+  command_arg = ''
+  installed = ''
+  installed_lib = ''
+  native_tools = ''
+  native_baseline = ''
+  without_src = 0
+  work_cap = 1000000
+  byte_cap = 67108864
+
+  i = 1
+  do while i <= argv[0]
+    flag = argv[i]
+    if flag == '--without-source-consumers' then do
+      without_src = 1
+      i = i + 1
+      iterate
+    end
+    if i + 1 <= argv[0] then do
+      select
+        when flag == '--root' then do; root = normalize_slashes(rxfs..abspath(argv[i + 1])); i = i + 2; iterate; end
+        when flag == '--build' then do; build = normalize_slashes(rxfs..abspath(argv[i + 1])); i = i + 2; iterate; end
+        when flag == '--here' then do; here = normalize_slashes(rxfs..abspath(argv[i + 1])); i = i + 2; iterate; end
+        when flag == '--work' then do; work_root = normalize_slashes(rxfs..abspath(argv[i + 1])); i = i + 2; iterate; end
+        when flag == '--command' then do; command_arg = normalize_slashes(rxfs..abspath(argv[i + 1])); i = i + 2; iterate; end
+        when flag == '--installed' then do; installed = normalize_slashes(rxfs..abspath(argv[i + 1])); i = i + 2; iterate; end
+        when flag == '--installed-library' then do; installed_lib = normalize_slashes(rxfs..abspath(argv[i + 1])); i = i + 2; iterate; end
+        when flag == '--native-tools' then do; native_tools = normalize_slashes(rxfs..abspath(argv[i + 1])); i = i + 2; iterate; end
+        when flag == '--native-baseline' then do; native_baseline = normalize_slashes(rxfs..abspath(argv[i + 1])); i = i + 2; iterate; end
+        when flag == '--case' then do; call add_unique selected, argv[i + 1]; i = i + 2; iterate; end
+        when flag == '--work-cap' then do
+          if \is_digits_str(argv[i + 1]) then do; say 'RXAS_OFF_PANEL|FAIL|invalid --work-cap'; return 2; end
+          work_cap = argv[i + 1] as .int
+          i = i + 2
+          iterate
+        end
+        when flag == '--byte-cap' then do
+          if \is_digits_str(argv[i + 1]) then do; say 'RXAS_OFF_PANEL|FAIL|invalid --byte-cap'; return 2; end
+          byte_cap = argv[i + 1] as .int
+          i = i + 2
+          iterate
+        end
+        otherwise nop
+      end
+    end
+    say 'RXAS_OFF_PANEL|FAIL|unknown or incomplete option ' || flag
+    return 2
+  end
+
+  if build == '' | work_root == '' then do
+    say 'RXAS_OFF_PANEL|FAIL|--build and --work are required'
+    return 2
+  end
+  if root == '' & here \== '' then do
+    root = here
+    do i = 1 to 6
+      root = parent_dir(root)
+    end
+  end
+  if here == '' & root \== '' then do
+    here = root || '/research/level-l/toolchain/langtools/rxas/tests'
+  end
+  if root == '' | here == '' then do
+    say 'RXAS_OFF_PANEL|FAIL|--root or --here is required'
+    return 2
+  end
+
+  err = ''
+  scratch = create_scratch_dir(work_root, err)
+  if err \== '' then do
+    say 'RXAS_OFF_PANEL|FAIL|' || err
+    return 1
+  end
+
+  call run_panel root, build, here, scratch, command_arg, installed, installed_lib, native_tools, native_baseline, selected, without_src, work_cap, byte_cap, err
+  ignored = remove_tree(scratch)
+  if err \== '' then do
+    say 'RXAS_OFF_PANEL|FAIL|' || err
+    return 1
+  end
+  return 0

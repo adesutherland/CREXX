@@ -155,8 +155,9 @@ inventory: procedure = .int expose tools work names paths sizes packages inputs 
   controls = .string[]; config = cache_value(tools || '/CMakeCache.txt','CMAKE_BUILD_TYPE')
   controls[1] = 'lib/rxfnsl/rexx/rxfnsl_link_' || config || '.ctl'
   controls[2] = 'lib/rxfnsl/analysis/analysis.ctl'; controls[3] = 'lib/rxfnsl/rxas/rxas.ctl'
-  controls[4] = 'lib/rxfnsl/target/target.ctl'; controls[5] = 'lib/rxfnsl/target/io/target-io.ctl'
-  controls[6] = 'lib/rxfnsl/target/io/assembler.ctl'
+  controls[4] = 'research/level-l/toolchain/lib/rxfnsl/target/rxfnsl-target.ctl'
+  controls[5] = 'research/level-l/toolchain/lib/rxfnsl/target/io/rxfnsl-target-io.ctl'
+  controls[6] = 'lib/rxfnsl/assemble/assemble.ctl'
   packages[1] = 'rxfnsl'; packages[2] = 'rxfnsl-analysis'; packages[3] = 'rxfnsl-rxas'
   packages[4] = 'rxfnsl-target'; packages[5] = 'rxfnsl-target-io'; packages[6] = 'rxfnsl-rxas-assemble'
   p = .int; i = .int; id = .int
@@ -180,9 +181,9 @@ inventory: procedure = .int expose tools work names paths sizes packages inputs 
     if write_lines(work || '/G0/' || packages[p] || '.original.ctl',lines) <> 0 then return 1
   end
   common_ids[1] = add_module('langtools/common/llrxastext'); common_ids[2] = add_module('langtools/common/llfileoutput')
-  command_ids[1] = add_module('langtools/rxas/self-assemble')
-  command_ids[2] = add_module('langtools/rxas/rrxas-command')
-  command_ids[3] = add_module('langtools/rxas/rrxasopt-command')
+  command_ids[1] = add_module('research/level-l/toolchain/langtools/rxas/self-assemble')
+  command_ids[2] = add_module('langtools/rxas/llrxas-cli')
+  command_ids[3] = add_module('research/level-l/toolchain/langtools/rxas/rrxasopt-command')
   do i = 1 to common_ids[0]; if common_ids[i] == 0 then return 1; end
   do i = 1 to command_ids[0]; if command_ids[i] == 0 then return 1; end
   rows = .string[]; rows[1] = 'module,prepared_stem,source_bytes'

@@ -1,8 +1,146 @@
 /* cREXX License (MIT). Optional typed RXAS records and whole-cell assignment. */
 options levelb
-namespace llrxas expose program allocation
+namespace llrxas expose program allocation symbolkey metadataform metadatatransport tablemode tableuse tablealgorithm tablekey
 import rxfnsb
 import llrxascatalog
+
+/** Canonical key for ordinary RXAS symbols. Only ASCII A-Z are folded;
+ * callers retain authored spelling and never pass quoted literal data. */
+symbolkey: procedure = .string
+  arg text = .string
+  bytes = text as .binary
+  i = .int; c = .int
+  do i = 0 to <blen>(bytes) - 1
+    c = <at..u8>(i) bytes
+    if c >= 65 & c <= 90 then <at..u8>(i) bytes = c + 32
+  end
+  return bytes as .string
+
+/** Existing nonexecuting RXAS metadata envelope. Directive markers use the
+ * ordinary symbol role L; physical token adapters normalize their K marker.
+ * This validates shape/context, not class resolution, callable ABI or effects.
+ * @param signature Operand-kind sequence, including the leading name string.
+ * @param marker Exact normalized metadata marker, or the option in a two-string task declaration.
+ * @param context Zero for module header, one for import, two for local body.
+ * @return One for an existing admitted envelope, otherwise zero.
+ */
+metadataform: procedure = .int
+  arg signature = .string, marker = .string, context = .int
+  if context < 0 | context > 2 then return 0
+  if signature == 'SSSPS' | signature == 'SSS' | signature == 'SSB' then return 1
+  if signature == 'SS' then return marker == '.task1' | marker == '.task2' | marker == '.task3'
+  if context = 1 then return 0
+  if signature == 'SSSL' & (marker == '.class' | marker == '.interface') then return 1
+  if signature == 'SSSLI' & marker == '.attr' then return 1
+  if signature == 'SSL' & marker == '.implements' then return 1
+  if signature == 'SSSSSL' & marker == '.member' then return 1
+  if context = 2 & (signature == 'S' | signature == 'SSSR' | signature == 'SSSS') then return 1
+  return 0
+
+/** Validate only the existing three-field callable transport payload.
+ * Loading, provider selection, task binding and inline interpretation retain
+ * their existing downstream owners; this does not infer execution effects.
+ * @param option Exact existing dot option.
+ * @param kind Source payload kind S or B.
+ * @param payload Borrowed bytes; B retains its validated 0x literal spelling.
+ * @return Empty on success, otherwise a payload/option diagnostic.
+ * @note The caller funds payload copy and this bounded scan before calling.
+ */
+metadatatransport: procedure = .string
+  arg option = .string, kind = .string, expose payload = .binary
+  i = .int; c = .int; size = .int; message = .string
+  if option == '.inline' then do
+    if kind == 'S' then return ''
+    size = <blen>(payload)
+    if kind \== 'B' | size < 10 | size % 2 <> 0 then return 'inline metadata requires a string or RXI1 hex payload'
+    if <at..u8>(0) payload <> 48 | (<at..u8>(1) payload <> 120 & <at..u8>(1) payload <> 88) then return 'invalid RXI1 hex prefix'
+    if (<at..binary>(2,8) payload) as .string \== '52584931' then return 'binary inline metadata requires RXI1 magic'
+    do i = 10 to size - 1
+      c = <at..u8>(i) payload
+      if (c >= 48 & c <= 57) | (c >= 65 & c <= 70) | (c >= 97 & c <= 102) then iterate
+      return 'invalid RXI1 hex payload'
+    end
+    return ''
+  end
+  if option == '.autoload' | option == '.provider' | option == '.provider.required' | option == '.provider.optional' then do
+    message = 'invalid provider ID'
+    if option == '.autoload' then message = 'invalid autoload artifact stem'
+    if kind \== 'S' | <blen>(payload) = 0 then return message
+    do i = 0 to <blen>(payload) - 1
+      c = <at..u8>(i) payload
+      if (c >= 65 & c <= 90) | (c >= 97 & c <= 122) | (c >= 48 & c <= 57) then iterate
+      if i > 0 & (c = 46 | c = 95 | c = 45) then iterate
+      return message
+    end
+    return ''
+  end
+  if option == '.task1' | option == '.task2' | option == '.task3' then do
+    if kind \== 'B' | <blen>(payload) <> 162 then return 'task metadata requires an 80-byte binary placeholder'
+    return ''
+  end
+  return 'unknown callable metadata option: ' || option
+
+/** Source key interpretation shared by declared-table consumers. Operand
+ * discovery independently requires the catalogue JUMP_TABLE relocation role.
+ * @param mnemonic Canonical source mnemonic.
+ * @return Existing physical key mode, or empty for a non-table instruction.
+ */
+tablemode: procedure = .string
+  arg mnemonic = .string
+  if mnemonic == 'jumps' then return 'S'
+  if mnemonic == 'jumpr' then return 'P'
+  if mnemonic == 'jumpn' then return 'N'
+  if mnemonic == 'jumpi' then return 'I'
+  if mnemonic == 'jumpb' then return 'B'
+  if mnemonic == 'jumpbs' then return 'X'
+  return ''
+
+/** Merge uses of one declaration, preserving the existing B/slice-compatible
+ * contract. Empty denotes unused; 'unknown' is incompatible input. */
+tableuse: procedure = .string
+  arg current = .string, requested = .string
+  if current = '' then return requested
+  if requested = '' | current == requested then return current
+  if (current == 'B' & requested == 'X') | (current == 'X' & requested == 'B') then return 'X'
+  return 'unknown'
+
+/** Existing physical encoding algorithms; this query performs no packing. */
+tablealgorithm: procedure = .int
+  arg name = .string
+  return name == 'auto' | name == 'linear' | name == 'openhash' | name == 'open-hash' | name == 'acph'
+
+/** Canonicalize one owned, decoded key buffer with the existing physical
+ * assembler rules. No table layout/hash/packing algorithm runs here.
+ * @param mode Existing S/P/N/I/B/X mode; empty retains an unused table's key.
+ * @param kind Source key kind S/I/B.
+ * @param bytes Caller-owned in/out buffer. Integer keys are signed i64 bytes.
+ * @return Empty on success, otherwise an existing declaration diagnostic.
+ * @note Callers prepay key scan/copy/storage in their enclosing allowance.
+ */
+tablekey: procedure = .string
+  arg mode = .string, kind = .string, expose bytes = .binary
+  expected = mode; size = .int; number = .float; bits = .int; text = .string
+  if mode == 'P' | mode == 'N' then expected = 'S'
+  if mode == 'X' then expected = 'B'
+  if kind \== 'S' & kind \== 'I' & kind \== 'B' then return 'invalid jump table key kind'
+  if expected <> '' & expected \== kind then return 'jump table key type does not match instruction'
+  if kind == 'I' then do; if <blen>(bytes) <> 8 then return 'invalid integer jump table key'; end
+  if mode == 'P' then do
+    size = <blen>(bytes)
+    do while size > 0
+      if <at..u8>(size - 1) bytes <> 32 then leave
+      size = size - 1
+    end
+    bytes = binsubstr(bytes,1,size)
+  end
+  if mode == 'N' then do
+    /* STOF is the shared checked parser used by the physical assembler. */
+    text = bytes as .string; number = text as .float
+    call binresize bytes,8; <at..f64>(0) bytes = number; bits = <at..i64>(0) bytes
+    if (bits <and> 9218868437227405312) = 9218868437227405312 & (bits <and> 4503599627370495) <> 0 then return 'jumpn case must be a non-NaN numeric string'
+    if number = 0 then <at..i64>(0) bytes = 0
+  end
+  return ''
 
 fail: procedure = .void
   arg message = .string

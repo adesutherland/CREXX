@@ -125,6 +125,7 @@ imports: class
         preferred = ns
         select
           when ns == 'rxfnsb' | ns == '_rxsysb' then preferred = 'library'
+          when ns == 'llrxasassemble' | ns == 'llrxasinput' | ns == 'llrxasrecords' | ns == 'llrxasprojection' | ns == 'llrxasgrammar' then preferred = 'rxfnsl-rxas-assemble'
           when left(ns,4) == 'llrx' then preferred = 'rxfnsl-rxas'
           when ns == 'llirgraph' | ns == 'llireffects' | ns == 'llirinline' then preferred = 'rxfnsl-analysis'
           when left(ns,2) == 'll' then preferred = 'rxfnsl'

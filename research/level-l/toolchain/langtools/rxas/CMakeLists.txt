@@ -87,11 +87,11 @@ if(BUILD_TESTING)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink/cohort-owner.crexx" VERBATIM)
   add_custom_target(rrxaspost_owner DEPENDS "${_post_owner}-linked.rxbin")
   if(TARGET rxbvm)
-    set(_rrxas_cli_image "${CMAKE_CURRENT_BINARY_DIR}/rrxas-command-linked.rxbin")
+    set(_llrxas_cli_image "${CMAKE_BINARY_DIR}/langtools/rxas/llrxas-linked.rxbin")
     add_test(NAME rrxaspost_controls_rxbvm COMMAND ${CMAKE_COMMAND}
       "-DVM=$<TARGET_FILE:rxbvm>" "-DASSEMBLER=$<TARGET_FILE:rxas>"
       "-DLINKER=$<TARGET_FILE:rxlink>" "-DRXDAS=$<TARGET_FILE:rxdas>"
-      "-DASSEMBLER_IMAGE=${_rrxas_cli_image}" "-DCOMMAND_IMAGE=${_post_stem}-linked.rxbin"
+      "-DASSEMBLER_IMAGE=${_llrxas_cli_image}" "-DCOMMAND_IMAGE=${_post_stem}-linked.rxbin"
       "-DOWNER_IMAGE=${_post_owner}-linked.rxbin"
       "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink"
       "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/postlink"
@@ -100,11 +100,11 @@ if(BUILD_TESTING)
       PASS_REGULAR_EXPRESSION "RXAS_POSTLINK[|]PASS"
       TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;target;component")
     crexx_register_test_prep_targets(TESTS rrxaspost_controls_rxbvm
-      TARGETS rrxas_bytecode rrxaspost_bytecode rrxaspost_owner rxdas rxbvm rxas rxlink)
+      TARGETS llrxas_bytecode rrxaspost_bytecode rrxaspost_owner rxdas rxbvm rxas rxlink)
     add_test(NAME rrxaspost_shrug_rxbvm COMMAND ${CMAKE_COMMAND}
       "-DVM=$<TARGET_FILE:rxbvm>" "-DASSEMBLER=$<TARGET_FILE:rxas>"
       "-DLINKER=$<TARGET_FILE:rxlink>" "-DRXDAS=$<TARGET_FILE:rxdas>"
-      "-DASSEMBLER_IMAGE=${_rrxas_cli_image}" "-DCOMMAND_IMAGE=${_post_stem}-linked.rxbin"
+      "-DASSEMBLER_IMAGE=${_llrxas_cli_image}" "-DCOMMAND_IMAGE=${_post_stem}-linked.rxbin"
       "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink"
       "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/postlink-shrug"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink/shrug.cmake")
@@ -112,36 +112,30 @@ if(BUILD_TESTING)
       PASS_REGULAR_EXPRESSION "RXAS_POSTLINK_SHRUG[|]PASS"
       TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;target;component")
     crexx_register_test_prep_targets(TESTS rrxaspost_shrug_rxbvm
-      TARGETS rrxas_bytecode rrxaspost_bytecode rxdas rxbvm rxas rxlink)
+      TARGETS llrxas_bytecode rrxaspost_bytecode rxdas rxbvm rxas rxlink)
   endif()
 endif()
 
-set(_assembler_images "${RRXAS_PACKAGE_DIR}/rxfnsl-rxas-assemble.rxbin" ${_images})
+set(_assembler_images
+  "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+  "${CMAKE_BINARY_DIR}/langtools/common/llrxastext.rxbin"
+  "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/library.rxbin")
 crexx_add_import_root(rrxas_command_imports
   DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports"
   OUTPUT_VARIABLE _assembler_imports
   FILES ${_assembler_images} "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
-  DEPENDS rxfnsl_rxas_assemble rxfnsl_target_io rxfnsl_target rxfnsl_rxas
+  DEPENDS rxfnsl_rxas_assemble rxfnsl_rxas rxfnsl llrxastext llfileoutput library fs)
+
+set(_research_assembler_images "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin" ${_images})
+crexx_add_import_root(rrxas_worker_imports
+  DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/worker-imports"
+  OUTPUT_VARIABLE _worker_imports
+  FILES ${_research_assembler_images} "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+  DEPENDS rxfnsl_rxas_assemble rxfnsl_target_io rxfnsl_target rrxas_constraints
     rrxas_analysis rxfnsl llrxastext llfileoutput library fs)
-set(_assembler_stem "${CMAKE_CURRENT_BINARY_DIR}/rrxas-command")
-crexx_add_fixture_command(OUTPUT "${_assembler_stem}-linked.rxbin"
-  BYPRODUCTS "${_assembler_stem}.rxas" "${_assembler_stem}.rxbin"
-  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
-    -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports" -o "${_assembler_stem}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/rrxas-cli.crexx"
-  COMMAND $<TARGET_FILE:rxas> "${_assembler_stem}"
-  COMMAND $<TARGET_FILE:rxlink> -s -o "${_assembler_stem}-linked"
-    "${_assembler_stem}.rxbin" ${_assembler_images}
-  DEPENDS rxc rxas rxlink rrxas_command_imports ${_assembler_imports}
-    "${CMAKE_CURRENT_SOURCE_DIR}/rrxas-cli.crexx" VERBATIM)
-add_custom_target(rrxas_bytecode DEPENDS "${_assembler_stem}-linked.rxbin")
-crexx_add_packed_executable(rrxas
-  IMAGE_STEM "${_assembler_stem}-linked"
-  STEM "${_assembler_stem}-launcher")
-add_dependencies(rrxas rrxas_bytecode)
-configure_linker_for_static_lib(rrxas fs)
-target_link_libraries(rrxas rxvml rxpashim)
-install(TARGETS rrxas RUNTIME DESTINATION bin COMPONENT ResearchRxas EXCLUDE_FROM_ALL)
 
 # Maintained one-module driver; the coordinator owns corpus/generation runs.
 # This target only prepares the public-service client and never launches it.
@@ -149,12 +143,12 @@ set(_self_assemble "${CMAKE_CURRENT_BINARY_DIR}/self-assemble")
 crexx_add_fixture_command(OUTPUT "${_self_assemble}-linked.rxbin"
   BYPRODUCTS "${_self_assemble}.rxas" "${_self_assemble}.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
-    -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports" -o "${_self_assemble}"
+    -i "${CMAKE_CURRENT_BINARY_DIR}/worker-imports" -o "${_self_assemble}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/self-assemble.crexx"
   COMMAND $<TARGET_FILE:rxas> "${_self_assemble}"
   COMMAND $<TARGET_FILE:rxlink> -s -o "${_self_assemble}-linked"
-    "${_self_assemble}.rxbin" ${_assembler_images}
-  DEPENDS rxc rxas rxlink rrxas_command_imports ${_assembler_imports}
+    "${_self_assemble}.rxbin" ${_research_assembler_images}
+  DEPENDS rxc rxas rxlink rrxas_worker_imports ${_worker_imports}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/self-assemble.crexx" VERBATIM)
 add_custom_target(rrxas_self_assemble DEPENDS "${_self_assemble}-linked.rxbin")
 
@@ -163,12 +157,12 @@ set(_aggregate_observe "${CMAKE_CURRENT_BINARY_DIR}/aggregate-observe")
 crexx_add_fixture_command(OUTPUT "${_aggregate_observe}-linked.rxbin"
   BYPRODUCTS "${_aggregate_observe}.rxas" "${_aggregate_observe}.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
-    -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports" -o "${_aggregate_observe}"
+    -i "${CMAKE_CURRENT_BINARY_DIR}/worker-imports" -o "${_aggregate_observe}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/aggregate-observe.crexx"
   COMMAND $<TARGET_FILE:rxas> "${_aggregate_observe}"
   COMMAND $<TARGET_FILE:rxlink> -s -o "${_aggregate_observe}-linked"
-    "${_aggregate_observe}.rxbin" ${_assembler_images}
-  DEPENDS rxc rxas rxlink rrxas_command_imports ${_assembler_imports}
+    "${_aggregate_observe}.rxbin" ${_research_assembler_images}
+  DEPENDS rxc rxas rxlink rrxas_worker_imports ${_worker_imports}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/aggregate-observe.crexx" VERBATIM)
 add_custom_target(rrxas_aggregate_observe DEPENDS "${_aggregate_observe}-linked.rxbin")
 
@@ -232,7 +226,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       "${CMAKE_BINARY_DIR}/bin/library.rxbin"
       $<TARGET_FILE:fs>
       -a
-      --rrxas "$<TARGET_FILE:rrxas>"
+      --rrxas "$<TARGET_FILE:llrxas>"
       --rxc "$<TARGET_FILE:rxc>"
       --rxas "$<TARGET_FILE:rxas>"
       --rxlink "$<TARGET_FILE:rxlink>"
@@ -244,7 +238,22 @@ if(BUILD_TESTING AND TARGET rxbvm)
     PASS_REGULAR_EXPRESSION "RRXAS_CLASSIC_RXI1[|]PASS"
     TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component")
   crexx_register_test_prep_targets(TESTS rrxas_classic_rxi1_rxbvm
-    TARGETS rrxas_classic_rxi1_driver rrxas rxc rxas rxlink rxdas rxbvm library rxfnsl_rxas fs)
+    TARGETS rrxas_classic_rxi1_driver llrxas rxc rxas rxlink rxdas rxbvm library rxfnsl_rxas fs)
+
+  set(_check_assembler_stem "${CMAKE_CURRENT_BINARY_DIR}/check_assembler")
+  crexx_add_fixture_command(
+    OUTPUT "${_check_assembler_stem}.rxbin"
+    BYPRODUCTS "${_check_assembler_stem}.rxas"
+    COMMAND $<TARGET_FILE:rxc> --no-exe-import
+      -i "${CMAKE_CURRENT_BINARY_DIR}/classic-rxi1-imports"
+      -o "${_check_assembler_stem}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_assembler.crexx"
+    COMMAND $<TARGET_FILE:rxas> -o "${_check_assembler_stem}"
+      "${_check_assembler_stem}"
+    DEPENDS rxc rxas rrxas_classic_rxi1_imports ${_classic_rxi1_imports}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_assembler.crexx"
+    VERBATIM)
+  add_custom_target(rrxas_check_assembler_driver DEPENDS "${_check_assembler_stem}.rxbin")
 
   set(_assembler_panel_args)
   set(_assembler_has_g FALSE)
@@ -260,13 +269,21 @@ if(BUILD_TESTING AND TARGET rxbvm)
     list(APPEND _assembler_panel_args --without-source-consumers)
   endif()
   add_test(NAME rrxas_off_panel_rxbvm
-    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-assembler.py"
-      --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/checks/assembler"
+    COMMAND $<TARGET_FILE:rxbvm>
+      "${_check_assembler_stem}.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+      $<TARGET_FILE:fs>
+      -a
+      --root "${CMAKE_SOURCE_DIR}"
+      --build "${CMAKE_BINARY_DIR}"
+      --here "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+      --command "$<TARGET_FILE:llrxas>"
+      --work "${CMAKE_CURRENT_BINARY_DIR}/checks/assembler"
       ${_assembler_panel_args})
   set_tests_properties(rrxas_off_panel_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "RXAS_OFF_PANEL[|]PASS"
     TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component")
-  set(_assembler_panel_prep rrxas rxdas rxas rxlink rxbvm library)
+  set(_assembler_panel_prep rrxas_check_assembler_driver llrxas rxdas rxas rxlink rxbvm library fs)
   if(_assembler_has_g)
     list(APPEND _assembler_panel_prep llcompiler_llrxc-g_opt)
   endif()
@@ -290,13 +307,13 @@ if(BUILD_TESTING AND TARGET rxbvm)
   add_test(NAME rrxas_fast_service_rxbvm COMMAND ${CMAKE_COMMAND}
     "-DVM=$<TARGET_FILE:rxbvm>" "-DCLIENT=${_fast_service}-linked.rxbin"
     "-DWORKER=${_self_assemble}-linked.rxbin"
-    "-DCOMMAND_FILE=$<TARGET_FILE:rrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+    "-DCOMMAND_FILE=$<TARGET_FILE:llrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
     "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/fast-service"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-service.cmake")
   set_tests_properties(rrxas_fast_service_rxbvm PROPERTIES
     TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
   crexx_register_test_prep_targets(TESTS rrxas_fast_service_rxbvm
-    TARGETS rrxas_assembly_service rrxas_self_assemble rrxas rxdas rxbvm)
+    TARGETS rrxas_assembly_service rrxas_self_assemble llrxas rxdas rxbvm)
   add_test(NAME rrxas_generated_quality_rxbvm COMMAND ${CMAKE_COMMAND}
     "-DVM=$<TARGET_FILE:rxbvm>" "-DWORKER=${_self_assemble}-linked.rxbin"
     "-DRXLINK=$<TARGET_FILE:rxlink>" "-DRXDAS=$<TARGET_FILE:rxdas>"
@@ -306,9 +323,9 @@ if(BUILD_TESTING AND TARGET rxbvm)
     TIMEOUT 45 PASS_REGULAR_EXPRESSION "RXAS_GENERATED_QUALITY[|]PASS"
     LABELS "level-l;research;rxas;component")
   crexx_register_test_prep_targets(TESTS rrxas_generated_quality_rxbvm
-    TARGETS rrxas_self_assemble rrxas rxbvm rxlink rxdas)
+    TARGETS rrxas_self_assemble llrxas rxbvm rxlink rxdas)
   add_test(NAME rrxas_aggregate_copy_rxbvm COMMAND ${CMAKE_COMMAND}
-    "-DRXAS=$<TARGET_FILE:rrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+    "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
     "-DRXLINK=$<TARGET_FILE:rxlink>" "-DVM=$<TARGET_FILE:rxbvm>"
     "-DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin"
     "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aggregate-copy"
@@ -318,7 +335,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     PASS_REGULAR_EXPRESSION "RXAS_AGGREGATE_COPY[|]PASS"
     TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;aggregate;component")
   crexx_register_test_prep_targets(TESTS rrxas_aggregate_copy_rxbvm
-    TARGETS rrxas rxdas rxlink rxbvm library)
+    TARGETS llrxas rxdas rxlink rxbvm library)
   set(_bytecopy_driver "${CMAKE_CURRENT_BINARY_DIR}/bytecopy-driver")
   crexx_add_fixture_command(OUTPUT "${_bytecopy_driver}-linked.rxbin"
     BYPRODUCTS "${_bytecopy_driver}.rxas" "${_bytecopy_driver}.rxbin"
@@ -332,7 +349,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/bytecopy-driver.crexx" VERBATIM)
   add_custom_target(rrxas_bytecopy_driver DEPENDS "${_bytecopy_driver}-linked.rxbin")
   add_test(NAME rrxas_bytecopy_rxbvm COMMAND ${CMAKE_COMMAND}
-    "-DRXAS=$<TARGET_FILE:rrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+    "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
     "-DVM=$<TARGET_FILE:rxbvm>" "-DGENERATOR=${_bytecopy_driver}-linked.rxbin"
     "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/bytecopy"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bytecopy.cmake")
@@ -340,12 +357,12 @@ if(BUILD_TESTING AND TARGET rxbvm)
     PASS_REGULAR_EXPRESSION "RXAS_BYTECOPY[|]PASS"
     TIMEOUT 120 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
   crexx_register_test_prep_targets(TESTS rrxas_bytecopy_rxbvm
-    TARGETS rrxas_bytecopy_driver rrxas rxdas rxbvm)
+    TARGETS rrxas_bytecopy_driver llrxas rxdas rxbvm)
 
   foreach(_fast_group IN ITEMS local control storage components comparison mapping guards joined)
     set(_fast_test "rrxas_fast_${_fast_group}_rxbvm")
     add_test(NAME "${_fast_test}" COMMAND ${CMAKE_COMMAND}
-      "-DRXAS=$<TARGET_FILE:rrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+      "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
       "-DRXLINK=$<TARGET_FILE:rxlink>" "-DVM=$<TARGET_FILE:rxbvm>"
       "-DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin"
       "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}/tests/rxas_optimizer"
@@ -355,7 +372,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       PASS_REGULAR_EXPRESSION "RXAS_FAST_FAMILIES[|]${_fast_group}[|]PASS"
       TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
     crexx_register_test_prep_targets(TESTS "${_fast_test}"
-      TARGETS rrxas rxdas rxlink rxbvm library)
+      TARGETS llrxas rxdas rxlink rxbvm library)
   endforeach()
 
   set(_scaling_driver "${CMAKE_CURRENT_BINARY_DIR}/scaling-driver")
@@ -372,7 +389,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
   add_custom_target(rrxas_scaling_driver DEPENDS "${_scaling_driver}-linked.rxbin")
   add_test(NAME rrxas_fast_scaling_rxbvm COMMAND ${CMAKE_COMMAND}
     "-DVM=$<TARGET_FILE:rxbvm>" "-DDRIVER=${_scaling_driver}-linked.rxbin"
-    "-DRXAS=$<TARGET_FILE:rrxas>" "-DRXFS=${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+    "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXFS=${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
     "-DLLBSYMBOLS=${CMAKE_BINARY_DIR}/research/level-l/compilers/levelb/opt/llbsymbols.rxas"
     "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/fast/scaling"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-scaling.cmake")
@@ -380,17 +397,27 @@ if(BUILD_TESTING AND TARGET rxbvm)
     PASS_REGULAR_EXPRESSION "RXAS_FAST_SCALING_GATE[|]PASS"
     TIMEOUT 180 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
   crexx_register_test_prep_targets(TESTS rrxas_fast_scaling_rxbvm
-    TARGETS rrxas_scaling_driver rrxas rxbvm fs)
+    TARGETS rrxas_scaling_driver llrxas rxbvm fs)
 
   add_test(NAME rrxas_off_installed_rxbvm COMMAND ${CMAKE_COMMAND}
-    "-DCOMMAND_BUILD=${CMAKE_CURRENT_BINARY_DIR}" "-DCOMMAND_FILE=$<TARGET_FILE:rrxas>"
-    "-DCONFIG=$<CONFIG>" "-DPYTHON=${Python3_EXECUTABLE}"
-    "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/tests/check-assembler.py"
-    "-DBUILD=${CMAKE_BINARY_DIR}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/assembler-installed"
+    "-DCOMMAND_BUILD=${CMAKE_BINARY_DIR}/langtools/rxas"
+    "-DCOMMAND_FILE=$<TARGET_FILE:llrxas>"
+    "-DCONFIG=$<CONFIG>"
+    "-DVM=$<TARGET_FILE:rxbvm>"
+    "-DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin"
+    "-DRXFS=$<TARGET_FILE:fs>"
+    "-DCHECKER=${_check_assembler_stem}.rxbin"
+    "-DROOT=${CMAKE_SOURCE_DIR}"
+    "-DBUILD=${CMAKE_BINARY_DIR}"
+    "-DHERE=${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/assembler-installed"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-installed-assembler.cmake")
   set_tests_properties(rrxas_off_installed_rxbvm PROPERTIES
+    PASS_REGULAR_EXPRESSION "RXAS_OFF_PANEL[|]PASS"
     TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component;install")
   crexx_register_test_prep_targets(TESTS rrxas_off_installed_rxbvm
-    TARGETS rrxas rrxasopt library rxlink rxbvm rxfnsl_execute llbinmeta)
+    TARGETS rrxas_check_assembler_driver llrxas rxc rxas rxlink rxbvm
+      library rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
+      llrxastext llfileoutput llbinmeta fs)
   crexx_schedule_directory_qa_tier_finalization()
 endif()

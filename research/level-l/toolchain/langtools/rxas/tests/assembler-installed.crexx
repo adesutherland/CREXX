@@ -1,11 +1,8 @@
 /* cREXX License (MIT). Installed library consumer with an explicit provider. */
 options levelb
 import llir
-import rrxasassemble
-import rrxasmachine
-import rrxasrecords
+import llrxasassemble
 import lllimits
-import llgraphobserve
 
 main: procedure = .int
   arg files = .string[]
@@ -13,7 +10,7 @@ main: procedure = .int
   if files[0] <> 1 then return 2
   nl = '0a'x
   source = 'main() .locals=1' || nl || 'load r0,42' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret 0' || nl
-  assembler_service = .rrxasassemble..service()
+  assembler_service = .llrxasassemble..service()
   assembled = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service')
   if assembled.status() <> 'ok' then do; say assembled.diagnostic(); return 1; end
   firstoutput = assembled.output(); firstimage = firstoutput.chunk(1); work = assembled.usedwork()
@@ -68,26 +65,6 @@ main: procedure = .int
   aggregate = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2)
   if aggregate.status() <> 'ok' | aggregate.optimizationwork() < optwork then do; say 'FAIL|explicit aggregate level'; return 1; end
   aggregatework = aggregate.optimizationwork()
-  focus = .llgraphobserve..focus('rxas.legacy')
-  recorder = .llgraphobserve..session(focus)
-  observed = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,,,reference recorder)
-  if observed.status() <> 'ok' | observed.assemblywork() <> aggregate.assemblywork() | observed.assemblybytes() <> aggregate.assemblybytes() | observed.optimizationwork() <> aggregatework | observed.optimizationbytes() <> aggregate.optimizationbytes() then do
-    say 'FAIL|observer changes decision or public ledgers'; return 1
-  end
-  aggregateoutput = aggregate.output(); aggregateimage = aggregateoutput.chunk(1)
-  observedoutput = observed.output(); observedimage = observedoutput.chunk(1)
-  assembler bineq same,aggregateimage,observedimage
-  if same = 0 | aggregateoutput.bytes() <> observedoutput.bytes() then do; say 'FAIL|observer changes image'; return 1; end
-  saturated = .llgraphobserve..session(focus,1,512,256,1,16)
-  ignored = saturated.counter('saturation.prefill'); ignored = saturated.counter('saturation.overflow')
-  if saturated.status() <> 'truncated' then do; say 'FAIL|recorder saturation setup'; return 1; end
-  saturatedresult = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,,,reference saturated)
-  if saturatedresult.status() <> 'ok' | saturatedresult.assemblywork() <> aggregate.assemblywork() | saturatedresult.assemblybytes() <> aggregate.assemblybytes() | saturatedresult.optimizationwork() <> aggregatework | saturatedresult.optimizationbytes() <> aggregate.optimizationbytes() then do
-    say 'FAIL|saturated observer changes decision or public ledgers'; return 1
-  end
-  saturatedoutput = saturatedresult.output(); saturatedimage = saturatedoutput.chunk(1)
-  assembler bineq same,aggregateimage,saturatedimage
-  if same = 0 | aggregateoutput.bytes() <> saturatedoutput.bytes() then do; say 'FAIL|saturated observer changes image'; return 1; end
   aggregateexact = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,aggregatework)
   if aggregateexact.status() <> 'ok' | aggregateexact.optimizationwork() <> aggregatework then do; say 'FAIL|exact cumulative aggregate allowance'; return 1; end
   aggregateshort = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,aggregatework - 1)
@@ -132,7 +109,7 @@ main: procedure = .int
   return 0
 
 boundedcontrol: procedure = .int
-  arg service = reference .rrxasassemble..service, source = .string, deadframe = .string, expose encoded = .llir..output
+  arg service = reference .llrxasassemble..service, source = .string, deadframe = .string, expose encoded = .llir..output
   same = .int
   assembler_service = dereference service
   nl = '0a'x
@@ -180,7 +157,7 @@ boundedcontrol: procedure = .int
   retained_output = retained.output(); retained_image = retained_output.chunk(1)
   /* An incomplete optional pass does not seal, even when all executable
    * edits were already committed. Compare against the unsealed full queue. */
-  plain = assembler_service.assemblebounded(edited as .binary,name,artifact,work,bytes,work,bytes,work,bytes,,,0)
+  plain = assembler_service.assemblebounded(edited as .binary,name,artifact,work,bytes,work,bytes,work,bytes,,0)
   if plain.status() \== 'ok' | plain.effort() \== 'complete' then do; say 'FAIL|unsealed full queue'; return 0; end
   plain_output = plain.output(); plain_image = plain_output.chunk(1)
   assembler bineq same,plain_image,retained_image
@@ -193,20 +170,6 @@ boundedcontrol: procedure = .int
   refused = assembler_service.assemblebounded(source as .binary,name,artifact,work,bytes,1,bytes,0,0)
   if refused.status() \== 'limit' | refused.output().bytes() <> 0 | refused.effort() \== '' then do
     say 'FAIL|optional cutoff must not bypass a mandatory queue limit'; return 0
-  end
-  /* An empty admitted queue can test the ledger without constructing a
-   * synthetic proof or pretending its overspend was a future request. */
-  rows = .rrxasrecords..record[]
-  empty = .rrxasrecords..module(name,artifact,''x as .binary,rows,0,0,'',0,0,0)
-  machine = .rrxasmachine..stream(reference empty,work,bytes)
-  if machine.configureeffort(1,1) = 0 then return 0
-  if machine.prepare() = 0 then return 0
-  if machine.seal() = 0 then return 0
-  if machine.startoptional() = 0 then return 0
-  debit = machine.settlechild(2,0)
-  ended = machine.endoptional()
-  if debit | ended | machine.status() \== 'invalid' | machine.effortwork() <> 0 then do
-    say 'FAIL|child overreport must stay invalid and leave the ledger unchanged'; return 0
   end
   assembler move encoded,retained_output
   return 1
