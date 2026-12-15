@@ -3329,9 +3329,16 @@ static forged-package binder under `interpreter/jit/`:
     Decimal comparisons replace reference and native payloads through
     `set_int`. Formatting and extraction write only their result components.
     A paired `ATTRLINK` stays next to `REFMAKE` for the owner check.
-  - Counted callers, stem helpers and unclassified helpers keep their complete
-    continuations. A cold callee that uses `LINKARG` returns through the
-    interpreter, so even fixed calls to it need the full caller chain.
+  - A native caller can shed its counted-call continuation when the same
+    local count proof at the original call address shows that the argument
+    window fits. This applies to direct calls and bound RXPA calls. The
+    generated count guard stays in place. A runtime count, an alternate
+    entry, a possible intervening write or a count above 32 keeps the full
+    continuation. Failure to obtain the proof also keeps it.
+    A callee that can return through the interpreter still requires the
+    caller chain, even with a proven count. Examples include an omitted
+    writable argument and a cold callee that uses `LINKARG`. Stem helpers
+    and unclassified helpers also keep their complete continuations.
     Moving a retained procedure translates its linear, open-hash
     and ACPH table targets and the corresponding native switch and poll PCs.
     Only dispatch operands use the translated pool record. A raw binary

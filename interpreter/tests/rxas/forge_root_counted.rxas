@@ -1,5 +1,5 @@
-/* Two known calls to the same body have five and 32 arguments. Each
- * unproven or oversized call targets a distinct body and can exceed 32. */
+/* Interpreted main passes five and 32 arguments to known(). Native
+ * callers below exercise both proven and replayable count guards. */
 .globals=0
 main() .locals=43
     getattrs r37,a1
@@ -61,7 +61,70 @@ through_table: .jcase modes 0
     unlink r42
     itos r0
     say r0
+
+    call r0,outer()
+    itos r0
+    say r0
+    iadd r38,r37,6
+    call1 r0,runtime_count(),r38
+    itos r0
+    say r0
+    call r0,oversized()
+    itos r0
+    say r0
     ret 0
+
+/* Each loop makes its own caller hot. Neither return PC is needed.
+ * Two calls add 12 to r6. The last returns 4+5+6+22+6 = 43.
+ * Adding the mutated 22 and the outer increment gives 66. */
+outer() .locals=2
+    load r1,2
+outer_loop:
+    call r0,bounded()
+    dec r1
+    bgt outer_loop,r1,0
+    inc r0
+    ret r0
+
+bounded() .locals=9
+    load r2,3
+    load r3,4
+    load r4,5
+    load r5,6
+    load r6,10
+    load r8,2
+bounded_loop:
+    load r1,6
+    load r7,8
+    call r0,known(),r1
+    dec r8
+    bgt bounded_loop,r8,0
+    iadd r0,r0,r6
+    ret r0
+
+/* Both use the same read-only callee. The runtime count happens to fit,
+ * while 33 exceeds the native limit and must resume at CALL then INC. */
+runtime_count() .locals=35
+    load r2,2
+runtime_loop:
+    dec r2
+    bgt runtime_loop,r2,0
+    load r6,9
+    icopy r1,a1
+    call r0,tabled(),r1
+    inc r0
+    ret r0
+
+oversized() .locals=35
+    load r2,2
+oversized_loop:
+    dec r2
+    bgt oversized_loop,r2,0
+    load r6,9
+    load r1,33
+    call r0,tabled(),r1
+    inc r0
+    ret r0
 
 /* Read the first five bindings and the captured count. Write the fifth
  * in place twice so the caller can observe the update after return. */

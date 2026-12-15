@@ -7984,20 +7984,6 @@ static uint32_t snap_guard_pc(const rxvm_auto_inst *ins, uint32_t anchor) {
     }
 }
 
-/* A successful fallback needs its successor and return chain. Use the
- * decoder's callback contract. Table callbacks return a VM address, so
- * their bodies move as a unit. A native integer switch can compact. */
-static int snap_needs_continuation(const rxvm_auto_proc_desc *d) {
-    for (uint32_t i = 0; i < d->inst_count; ++i) {
-        const rxvm_auto_inst *ins = &d->insts[i];
-        if ((ins->op == AUTO_OP_CALL_DIRECT || ins->op == AUTO_OP_CALL_NATIVE) &&
-            ins->subop == AUTO_CALL_COUNTED) return 1;
-        if (ins->op == AUTO_OP_VM_HELPER && ins->subop != AUTO_HELPER_SYNCHRONOUS) return 1;
-        if (ins->op == AUTO_OP_JUMP_TABLE && snap_inst_needs_bytecode(d, ins)) return 1;
-    }
-    return 0;
-}
-
 static int snap_proc_has_jtable_op(const module *m, const proc_runtime *pe) {
     if (!m || !pe || !m->segment.binary || pe->start == SIZE_MAX ||
         pe->end <= pe->start || pe->end > m->segment.inst_size) {
@@ -8182,9 +8168,9 @@ static void forge_enqueue_declared_roots(forge_reachability *r, rxvm_jit_auto_st
     }
 }
 
-/* One lazy analysis per caller, shared by decoded calls, raw bytecode and
- * the interpreter-entry closure. Zero denotes an unknown count, including
- * on allocation failure. No proof changes the counted caller's own replay. */
+/* One lazy analysis per caller, shared by argument, continuation and
+ * interpreter-entry checks. Zero in the map denotes an unknown count.
+ * Allocation failure also leaves all counts unknown. */
 typedef struct {
     uint8_t *count_plus_one;
     int scanned;
@@ -8287,6 +8273,23 @@ static int forge_count_at(forge_call_counts *facts, const proc_runtime *p, size_
     }
     if (!facts->count_plus_one || pc < p->start || pc >= p->end) return -1;
     return (int)facts->count_plus_one[pc - p->start] - 1;
+}
+
+/* A successful fallback needs its successor and return chain. The owned
+ * window proof at the original CALL PC satisfies both the direct and native
+ * count guards. A callee that can deopt still pins its callers separately. */
+static int snap_needs_continuation(const rxvm_auto_proc_desc *d, const proc_runtime *proc,
+                                   forge_call_counts *counts) {
+    for (uint32_t i = 0; i < d->inst_count; ++i) {
+        const rxvm_auto_inst *ins = &d->insts[i];
+        if ((ins->op == AUTO_OP_CALL_DIRECT || ins->op == AUTO_OP_CALL_NATIVE) &&
+            (ins->subop == AUTO_CALL_COUNTED || ins->subop == AUTO_CALL_TYPED_COUNTED) &&
+            forge_count_at(counts, proc, ins->pc) < 0) return 1;
+        if (ins->op == AUTO_OP_VM_HELPER && ins->subop != AUTO_HELPER_SYNCHRONOUS) return 1;
+        /* Table callbacks return a VM address. A native integer switch can compact. */
+        if (ins->op == AUTO_OP_JUMP_TABLE && snap_inst_needs_bytecode(d, ins)) return 1;
+    }
+    return 0;
 }
 
 /* Return zero for an unavailable snapshot. A negative result means that
@@ -8688,7 +8691,8 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                 /* Keep raw and tagged PCs disjoint. Compaction only shrinks
                  * the module, so the original extent bounds relocated PCs. */
                 if (d->has_explicit_deopt || (in_cycle && in_cycle[pid]) ||
-                    may_omit_written_arg[pid] || snap_needs_continuation(d) ||
+                    may_omit_written_arg[pid] ||
+                    snap_needs_continuation(d, st->procs[pid].proc, &counts[pid]) ||
                     st->procs[pid].mod->segment.inst_size > RXVM_AUTO_FAULT_PC_MASK) {
                     must_retain_full[pid] = 1u;
                     can_deopt_to_caller[pid] = 1u;

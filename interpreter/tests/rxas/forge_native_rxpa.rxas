@@ -1,5 +1,5 @@
-/* Two call chains return independent results from RXFS and inspect different
- * exposed arrays. The counted leaf must retain its replayable bytecode. */
+/* Two call chains inspect independent RXFS arrays. A fixed and a known
+ * counted call can compact together. The runtime count requires replay. */
 .globals=0
 listdir() .expose=rxfs.listdir
     .meta "rxfs.listdir"="b" ".int" listdir() "path=.string,expose entries=.string[*]"
@@ -34,7 +34,7 @@ again:
     bgt again,r2,0
     ret r1
 
-read_entries() .locals=6
+read_entries() .locals=10
     load r1,"entries"
     null r2
     call2 r3,listdir(),r1,r2
@@ -42,6 +42,11 @@ read_entries() .locals=6
     seq r5,r4,"only.entry"
     unlink r4
     iadd r0,r3,r5
+    load r7,"entries"
+    null r8
+    load r6,2
+    call r9,listdir(),r6
+    iadd r0,r0,r9
     ret r0
 
 read_counted() .locals=10

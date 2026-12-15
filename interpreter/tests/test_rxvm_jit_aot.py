@@ -261,7 +261,7 @@ def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
     (iso / "entries").mkdir()
     (iso / "entries" / "only.entry").touch()
     witnesses = {
-        "forge_native_rxpa": ["128"],
+        "forge_native_rxpa": ["160"],  # 32 * (two listings + match + one listing + match)
         "forge_native_rxpa_signal": [
             "INVALID_ARGUMENTS", "RXFS.LISTDIR expects a path and exposed array", "6", "2", "2",
         ],
@@ -298,9 +298,9 @@ def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
                         f"native signal never crossed an AOT frame:\n{run.stderr}")
 
         if code_words:
-            # The fixed leaf has 26 words and its loop has 21. Each can
-            # use one anchor. The unknown counted call still needs both bodies.
-            require(code_words[0] - code_words[1] == 26 + 21 - 2,
+            # The fixed path (26 words) plus the known counted call (16)
+            # and its loop (21) use two anchors. The dynamic chain stays intact.
+            require(code_words[0] - code_words[1] == 26 + 16 + 21 - 2,
                     f"native caller leaf did not compact: snapshot words {code_words}")
 
 
@@ -426,7 +426,11 @@ def check_vm_helpers(rxas, vm, rxforge, work, iso, jit_env, env):
 def check_forged_root_entries(rxas, vm, rxforge, work, iso, env):
     sources = Path(__file__).with_name("rxas")
     # Only hot() can compact in the initializer module (20 words).
-    # Only known() can compact in the counted module (31 words).
+    # In the counted module, known (31 words), bounded (eight loads,
+    # CALL, DEC, BGT, IADD, RET) and outer (LOAD, CALL, DEC, BGT, INC,
+    # RET) each become one anchor. The two unproven callers stay intact.
+    bounded_words = 8 * 3 + 4 + 2 + 4 + 4 + 2
+    outer_words = 3 + 3 + 2 + 4 + 2 + 2
     # An exact metadata lookup needs the caller's original return PC.
     for name, cases, removed in [
         ("forge_root_init", [([], ["12", "0", "73", "1", "2"], 2)], 20 - 1),
@@ -434,9 +438,9 @@ def check_forged_root_entries(rxas, vm, rxforge, work, iso, env):
         ("forge_root_cold", [([], ["42"], 1)], 0),
         ("forge_root_omitted", [([], ["15", "73", "10"], 2)], 18 - 1),
         ("forge_root_counted", [
-            ([], ["36", "16", "69", "59", "59", "61", "28", "61", "40"], 2),
-            (["short"], ["36", "16", "69", "59", "31", "61", "28", "33", "40"], 4),
-        ], 31 - 1),
+            ([], ["36", "16", "69", "59", "59", "61", "28", "61", "40", "66", "16", "43"], 5),
+            (["short"], ["36", "16", "69", "59", "31", "61", "28", "33", "40", "66", "17", "43"], 7),
+        ], 31 + bounded_words + outer_words - 3),
     ]:
         rxbin = assemble_witness(rxas, sources / f"{name}.rxas", work, env)
         words = []
@@ -457,13 +461,15 @@ def check_forged_root_entries(rxas, vm, rxforge, work, iso, env):
                         f"{name} {runner} {args}: expected {wanted}, got {run.stdout!r}\n{run.stderr}")
                 if flags is not None:
                     stats = parse_stats(run.stderr)
-                    exits = "1" if name in ("forge_root_omitted", "forge_root_cold") else "0"
+                    exits = "1" if name in ("forge_root_omitted", "forge_root_cold", "forge_root_counted") else "0"
                     require(stats.get("root_calls") == str(root_calls) and stats.get("deopts") == exits,
                             f"{name} {args} unexpected native entry or exit:\n{run.stderr}")
                     if name == "forge_root_counted":
                         # Five and 32 args fit, while 33 and 35 enter the VM.
                         # Both branch and table joins receive five under "short".
-                        require(stats.get("aot_procs") == "6", run.stderr)
+                        # Three additional native entries. Only oversized
+                        # deoptimizes and executes its post-call increment.
+                        require(stats.get("aot_procs") == "10", run.stderr)
             if flags == ["-s"] and name == "forge_root_init":
                 off = run_cmd(runner, dict(env, CREXX_RXVM_JIT="off"), cwd=iso)
                 require(off.returncode == 0 and off.stdout.splitlines() == cases[0][1]

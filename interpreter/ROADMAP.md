@@ -55,7 +55,7 @@ Retain a pool intact when its references cannot be safely classified.
 RF-AC5–7 cover the native Release snapshot follow-up. Keep RXBIN 008 and
 the interpreter's signal policy. A graph binding lists more procedures than
 a reachable selector can call. Compute dispatch roots from actual selectors
-and provider bindings. Retain interpreter continuations for counted calls,
+and provider bindings. Retain interpreter continuations for unproven counts,
 resuming handlers and unsupported instructions. An ancestor SIGBR or
 SIGCATCH unwinds without resuming a stripped leaf. Keep individual instructions
 when replay is necessary and encode simple guard failures at the compact
@@ -65,7 +65,7 @@ failure and arithmetic overflow remain catchable. Do not tag ordinary JIT PCs.
 1. **RF-AC5 (done locally)**. Share reachable dispatch targets between AOT selection
    and stripping. Enter a compiled method through DCALL. A handwritten
    interface program must invoke the right body and shed unrelated bytecode.
-2. **RF-AC6 (done locally)**. With that closure, preserve counted calls and replay
+2. **RF-AC6 (done locally)**. With that closure, preserve counted-call fallback and replay
    sites, and deliver compact faults through the VM. Compare multi-hop
    overflow and range checks under HALT, SIGCATCH and SIGBR in full and
    stripped programs. Check caller diagnostics, repeated faults, reachable
@@ -87,7 +87,7 @@ failure and arithmetic overflow remain catchable. Do not tag ordinary JIT PCs.
 2. **RF-AC9 (done locally)**. After RF-AC8, keep the replay instruction for a
    synchronous helper. Its successful execution needs no interpreter
    continuation. Prove compaction and zero exits for populated ISTYPE and
-   preserve a successful STEM fallback. Keep counted calls, absolute table
+   preserve a successful STEM fallback. Keep unknown counts, absolute table
    dispatch, unknown helpers and resuming handlers conservative.
 3. **RF-AC10 (done locally)**. In private macOS ARM64 Release, check warnings,
    both AOT suites, shared pools, assembler and linker parity, fixture
@@ -122,6 +122,30 @@ failure and arithmetic overflow remain catchable. Do not tag ordinary JIT PCs.
    fixture integrity and hygiene. Smoke the four forged tools and report
    each retention stage, stripped counts, code, pool and executable sizes.
    Clean scratch before one local commit. No release or publication.
+
+### RXFORGE Stage 2 — counted caller snapshots
+
+Keeping every counted caller also keeps its native ancestors. Checking just
+the preceding instruction would miss argument setup between the load and
+call. Reuse RF-AC12's per-caller count analysis at the original call PC
+before relocation. This shares the existing allocation and covers branch
+entries, aliases and the owned window without adding runtime work. The
+generated guards, ISA, ABI and callee deoptimization rules stay unchanged.
+
+1. **RF-AC15 (done locally)**. Extend the handwritten counted-call witnesses. A hot
+   six-argument caller, its fixed caller and the known callee must each
+   compact to one anchor. Verify results, mutation, retained runtime counts
+   and continuation after a 33-argument fallback against the interpreter.
+   Check that a proven RXPA call can compact independently of a dynamic one.
+2. **RF-AC16 (done locally)**. Use the shared count only to check the call-window
+   guard for direct and native calls. Keep the full body on missing proof
+   and propagate independent callee, helper and signal obligations. Check
+   full and stripped snapshots on both VMs with RF-AC15.
+3. **RF-AC17 (done locally)**. Verify warning-free macOS ARM64 Release, shared pools,
+   assembler and linker parity, fixture integrity and source hygiene.
+   Compare the four packed Level L tools with Stage 2B for size exclusions,
+   stripped bodies, bytes, startup and functional output. Clean private
+   scratch before local integration. Release and publication stay separate.
 
 ## Pre-Release-1 Clean-Slate Mandate
 
