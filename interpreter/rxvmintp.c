@@ -5929,7 +5929,14 @@ do { \
 #endif
 
 // Macro and function to detect and throw a signal if a RXPA plugin-raised error is present
-#define INTERRUPT_FROM_RXPA_SIGNAL(signal) if ((signal)->int_value || (signal)->string_length) { if (!current_frame->is_interrupt) interrupted_pc = pc; interrupt_from_rxpa_signal(signal,interrupt_object,diagnostic_owners); }
+#define INTERRUPT_FROM_RXPA_SIGNAL(signal)                                      \
+    do {                                                                        \
+        if ((signal)->int_value || (signal)->string_length) {                   \
+            if (!current_frame->is_interrupt) interrupted_pc = pc;              \
+            interrupt_from_rxpa_signal((signal), interrupt_object,              \
+                    diagnostic_owners, &pending_interrupts);                    \
+        }                                                                       \
+    } while (0)
 
 static unsigned char rxvm_rxpa_signal_number(value *signal) {
     unsigned char code;
@@ -5941,7 +5948,8 @@ static unsigned char rxvm_rxpa_signal_number(value *signal) {
 }
 
 static void interrupt_from_rxpa_signal(value *signal, value* interrupt_object[RXSIGNAL_MAX],
-                                       value diagnostic_owners[RXSIGNAL_MAX]) {
+                                       value diagnostic_owners[RXSIGNAL_MAX],
+                                       volatile sig_atomic_t *pending) {
     size_t int_num;
 
     if (signal->int_value < 1 || signal->int_value >= RXSIGNAL_MAX) {
@@ -5971,17 +5979,69 @@ static void interrupt_from_rxpa_signal(value *signal, value* interrupt_object[RX
     rxvm_signal_diagnostic_copy(&diagnostic_owners[int_num], signal);
     diagnostic_owners[int_num].int_value = diagnostic_has_owner(signal);
 
-    // Set the interrupt
-    {
-        rxvm_context *context = rxvm_active_context_current();
-        if (context) {
-            if (context->active.pending_interrupts)
-                rxvm_signal_pending_or(context->active.pending_interrupts,
-                                       rxsignal_mask((int)int_num));
+    /* The pending event now owns both the payload and its diagnostic.
+     * The next provider can reuse this scratch cell, even after IGNORE. */
+    value_zero(signal);
+    rxvm_signal_pending_or(pending, rxsignal_mask((int)int_num));
+}
+
+int rxvm_native_requires_interpreter(const proc_runtime *procedure) {
+    return procedure && procedure->name && !strcmp(procedure->name, "rxinvoke.invoke");
+}
+
+rxvm_invocation *rxvm_scoped_native_call(rxvm_context *context, stack_frame *caller,
+                                         size_t call_pc, proc_runtime *procedure,
+                                         int argc, value **argv, value *result,
+                                         value *signal) {
+    module *caller_module = caller->procedure->binarySpace->module;
+    rxvm_invocation_boundary boundary = {
+        .previous = context->active.invocation_boundary,
+        .owner_context = context,
+        .procedure = procedure,
+        .parent = caller,
+        .generation = context->semantic_generation,
+        .origin_module = caller_module->module_number,
+        .origin_address = (int64_t)call_pc,
+    };
+    rxvm_diagnostic_callout_scope diagnostic_scope;
+    context->active.invocation_boundary = &boundary;
+    diagnostic_callout_enter(&diagnostic_scope, context, caller,
+            (rxinteger)boundary.origin_module, (rxinteger)call_pc, 1);
+    rxvm_call_native_procedure(procedure, argc, argv, result, signal);
+    diagnostic_callout_leave(&diagnostic_scope);
+    context->active.invocation_boundary = boundary.previous;
+
+    rxvm_invocation *request = boundary.request;
+    if (!request) return NULL;
+    if (signal->int_value || signal->string_length) {
+        rxvm_invoke_fail(request, signal);
+    } else {
+        proc_runtime *target = rxvm_invoke_target(request);
+        if (target->binarySpace) return request;
+
+        /* A checked native target cannot submit another child. */
+        context->active.invocation_boundary = NULL;
+        diagnostic_callout_enter(&diagnostic_scope, context, caller,
+                (rxinteger)boundary.origin_module, (rxinteger)call_pc, 1);
+        rxvm_call_native_procedure(target, (int)rxvm_invoke_count(request),
+                rxvm_invoke_arguments(request), rxvm_invoke_return(request), signal);
+        diagnostic_callout_leave(&diagnostic_scope);
+        context->active.invocation_boundary = boundary.previous;
+        if (signal->int_value || signal->string_length) {
+            value event = {0};
+            diagnostic_capture(context, caller, call_pc, signal);
+            rxvm_invoke_failure_event_with_diagnostic(&event,
+                    rxvm_rxpa_signal_number(signal), boundary.origin_module,
+                    boundary.origin_address, signal, signal);
+            rxvm_invoke_fail(request, &event);
+            clear_value(&event);
         } else {
-            rxvm_signal_raise_process_main((unsigned char)int_num);
+            rxvm_invoke_complete(request, 1);
         }
     }
+    rxvm_invoke_abandon(request);
+    rxvm_invoke_unpin(request);
+    return NULL;
 }
 
 /* A callback's outer caller still has the opportunity to handle this signal.
@@ -6280,10 +6340,11 @@ typedef struct {
         if (__builtin_expect(auto__ != NULL, 0)) {                              \
             stack_frame *ares_frame__ = NULL;                                   \
             bin_code *ares_pc__ = NULL;                                         \
+            bin_code *native_fault_pc__ = NULL;                                 \
             int ataken__ = rxvm_jit_auto_try_call(auto__, context,              \
                     current_frame, (target_), pc, next_pc, (result_),           \
                     (int64_t)(count_), (args_), (size_t)(base_), (form_),       \
-                    &ares_frame__, &ares_pc__);                                 \
+                    &ares_frame__, &ares_pc__, &native_fault_pc__, signal_value); \
             if (ataken__) {                                                     \
                 if (ataken__ < 0) {                                             \
                     fprintf(stderr, "PANIC - Invalid auto JIT continuation\n"); \
@@ -6292,6 +6353,11 @@ typedef struct {
                 }                                                               \
                 if (ares_frame__ && ares_frame__ != current_frame)              \
                     VM_ACTIVATE_FRAME(ares_frame__, RXVM_TRANSITION_CALL);      \
+                if (native_fault_pc__) {                                        \
+                    interrupted_pc = native_fault_pc__;                         \
+                    interrupt_from_rxpa_signal(signal_value, interrupt_object,  \
+                            diagnostic_owners, &pending_interrupts);            \
+                }                                                               \
                 VM_SELECT_POINTER(ares_pc__, RXVM_TRANSITION_SEQUENTIAL);       \
                 DISPATCH;                                                       \
             }                                                                   \
@@ -6613,56 +6679,16 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
  * callback has returned before a checked child can be entered. */
 #define RXVM_SCOPED_NATIVE_CALL(procedure_, count_, args_, result_, signal_)     \
     do {                                                                        \
-        rxvm_invocation_boundary boundary__ = {0};                              \
-        rxvm_diagnostic_callout_scope diagnostic_scope__;                       \
-        rxvm_invocation *request__;                                            \
-        proc_runtime *target__;                                                \
-        boundary__.previous = context->active.invocation_boundary;             \
-        boundary__.owner_context = context;                                          \
-        boundary__.procedure = (procedure_);                                   \
-        boundary__.parent = current_frame;                                     \
-        boundary__.generation = context->semantic_generation;                  \
-        boundary__.origin_module = current_module->module_number;              \
-        boundary__.origin_address = (int64_t)VM_CANONICAL_INDEX(pc);              \
-        context->active.invocation_boundary = &boundary__;                     \
-        diagnostic_callout_enter(&diagnostic_scope__, context, current_frame, \
-                (rxinteger)boundary__.origin_module, (rxinteger)boundary__.origin_address, 1); \
-        rxvm_call_native_procedure((procedure_), (count_), (args_),             \
-                                   (result_), (signal_));                      \
-        diagnostic_callout_leave(&diagnostic_scope__);                          \
-        context->active.invocation_boundary = boundary__.previous;             \
-        request__ = boundary__.request;                                        \
-        if (!request__) break;                                                 \
-        if ((signal_)->int_value || (signal_)->string_length) {                            \
-            rxvm_invoke_fail(request__, (signal_));                             \
-            rxvm_invoke_abandon(request__); rxvm_invoke_unpin(request__);        \
-            break;                                                              \
-        }                                                                       \
-        target__ = rxvm_invoke_target(request__);                               \
-        if (!target__->binarySpace) {                                           \
-            rxvm_invocation_boundary *saved__ = context->active.invocation_boundary; \
-            context->active.invocation_boundary = NULL;                        \
-            diagnostic_callout_enter(&diagnostic_scope__, context, current_frame, \
-                    (rxinteger)boundary__.origin_module, (rxinteger)boundary__.origin_address, 1); \
-            rxvm_call_native_procedure(target__, (int)rxvm_invoke_count(request__), \
-                    rxvm_invoke_arguments(request__), rxvm_invoke_return(request__), (signal_)); \
-            diagnostic_callout_leave(&diagnostic_scope__);                      \
-            context->active.invocation_boundary = saved__;                     \
-            if ((signal_)->int_value || (signal_)->string_length) {                        \
-                value event__ = {0};                                            \
-                diagnostic_capture(context, current_frame, VM_CANONICAL_INDEX(pc), (signal_)); \
-                rxvm_invoke_failure_event_with_diagnostic(&event__, rxvm_rxpa_signal_number((signal_)), \
-                        boundary__.origin_module, boundary__.origin_address, (signal_), (signal_)); \
-                rxvm_invoke_fail(request__, &event__);                          \
-                clear_value(&event__);                                         \
-            } else rxvm_invoke_complete(request__, 1);                          \
-            rxvm_invoke_abandon(request__); rxvm_invoke_unpin(request__);        \
-            break;                                                              \
-        }                                                                       \
+        size_t call_pc__ = VM_CANONICAL_INDEX(pc);                              \
+        rxvm_invocation *request__ = rxvm_scoped_native_call(context,           \
+                current_frame, call_pc__, (procedure_), (count_), (args_),      \
+                (result_), (signal_));                                          \
+        if (!request__) break;                                                  \
+        proc_runtime *target__ = rxvm_invoke_target(request__);                 \
         if (context->initialized_module_count != context->num_modules) {       \
             value entry_event__ = {0};                                         \
             if (rxvm_checked_initialize(context, current_module, target__, &entry_event__, \
-                    boundary__.origin_module, boundary__.origin_address, current_frame)) { \
+                    current_module->module_number, (int64_t)call_pc__, current_frame)) { \
                 value *raw__ = entry_event__.attributes[4];                    \
                 unsigned char code__ = (unsigned char)raw__->attributes[0]->int_value; \
                 rxvm_invoke_fail(request__, &entry_event__);                    \
@@ -6684,7 +6710,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
                              current_frame, next_pc, rxvm_invoke_return(request__)); \
         if (!temp_frame) {                                                      \
             rxvm_checked_entry_failure(context, current_frame, request__, RXSIGNAL_FAILURE, \
-                    boundary__.origin_module, boundary__.origin_address, "Cannot allocate checked invocation frame"); \
+                    current_module->module_number, (int64_t)call_pc__, "Cannot allocate checked invocation frame"); \
             SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Cannot allocate checked invocation frame") \
             DISPATCH;                                                           \
         }                                                                       \
@@ -7297,6 +7323,44 @@ static const rxvm_auto_vm_hooks g_rxvm_auto_vm_hooks = {
     .ensure_module_prepared = rxvm_auto_hook_ensure_module_prepared,
 };
 #endif
+
+int rxvm_consume_ignored_native_signal(void *host_env, const stack_frame *caller,
+                                      size_t call_pc, size_t next_pc, value *signal) {
+#ifdef RXVM_AUTO_JIT
+    rxvm_auto_host_env *env = host_env;
+    if (!env || env->subcall_depth || *env->active_pending ||
+        !caller || caller->is_interrupt || !caller->interrupt_table ||
+        (!signal->int_value && !signal->string_length))
+        return 0;
+    unsigned char code = rxvm_rxpa_signal_number(signal);
+    if (caller->interrupt_table[code - 1u].response != RXSIGNAL_RESPONSE_IGNORE)
+        return 0;
+
+    /* Preserve the payload retained by an ordinary ignored delivery. A later
+     * external raise can reuse that slot without supplying a new payload. */
+    interrupt_from_rxpa_signal(signal, env->interrupt_object,
+                               env->diagnostic_owners, env->active_pending);
+    if (env->origin_override[code]) {
+        env->origin_override[code] = 0;
+    } else {
+        env->last_interrupted_module[code] = caller->procedure->binarySpace->module->module_number;
+        env->last_interrupted_address[code] =
+                (rxinteger)(code == RXSIGNAL_BREAKPOINT ? next_pc : call_pc);
+    }
+    rxvm_signal_pending_and(env->active_pending, ~rxsignal_mask(code));
+    value_zero(&env->diagnostic_owners[code]);
+    return 1;
+#else
+    /* Profiling and instrumentation builds can link the shared forge object
+     * although their interpreter does not install a generated-call host. */
+    (void)host_env;
+    (void)caller;
+    (void)call_pc;
+    (void)next_pc;
+    (void)signal;
+    return 0;
+#endif
+}
 
 #ifndef CREXX_VM_SINGLE_THREADED
 typedef enum rxvm_sparse_safepoint_kind {

@@ -183,6 +183,7 @@ typedef enum rxvm_auto_op {
     AUTO_OP_PSETI,
     /* Direct call, VM helper, and cold deopt */
     AUTO_OP_CALL_DIRECT,
+    AUTO_OP_CALL_NATIVE,
     AUTO_OP_VM_HELPER,
     AUTO_OP_DEOPT
 } rxvm_auto_op;
@@ -396,7 +397,7 @@ _Static_assert(offsetof(rxvm_auto_runtime_abi, pending) == RXVM_AUTO_ABI_PTR_BAS
 #endif
 
 enum {
-    RXVM_AUTO_CALLBACK_COUNT = 25
+    RXVM_AUTO_CALLBACK_COUNT = 26
 };
 
 typedef struct rxvm_auto_callbacks {
@@ -433,6 +434,9 @@ typedef struct rxvm_auto_callbacks {
     int32_t (*dec_lit)(void *rt, uint32_t proc_id, uint32_t pc, uint32_t packed_opcode,
                        void *v0, void *v1, const char *lit);
     int32_t (*cow_detach_binary)(void *val_cell);
+    int32_t (*call_native)(void *rt, uint32_t caller_id, uint32_t pc, uint32_t next_pc,
+                           uint32_t local_proc, void *result, uint32_t argc, void *argv,
+                           uint32_t clear_result);
 } rxvm_auto_callbacks;
 
 typedef struct rxvm_auto_layout {
@@ -520,6 +524,9 @@ int32_t rxvm_auto_cb_dec_rrr(void *rt, uint32_t proc_id, uint32_t pc, uint32_t p
 int32_t rxvm_auto_cb_dec_lit(void *rt, uint32_t proc_id, uint32_t pc, uint32_t packed_opcode,
                              void *v0, void *v1, const char *lit);
 int32_t rxvm_auto_cb_cow_detach_binary(void *val_cell);
+int32_t rxvm_auto_cb_call_native(void *rt, uint32_t caller_id, uint32_t pc, uint32_t next_pc,
+                                 uint32_t local_proc, void *result, uint32_t argc, void *argv,
+                                 uint32_t clear_result);
 
 /* Static zero-LLVM rxforge AOT package ABI (used by app objects and librxstdlib_forge.a). */
 #define RXVM_FORGE_PACKAGE_MAGIC UINT64_C(0x5258464F52473031) /* "RXFORG01" */
@@ -674,7 +681,7 @@ typedef struct rxvm_forge_object_request {
 int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
                           const rxvm_forge_package_v1 *const *pkgs);
 
-typedef struct rxvm_auto_backend_v3 {
+typedef struct rxvm_auto_backend_v4 {
     size_t layout_size;
     size_t batch_size;
     size_t proc_desc_size;
@@ -690,10 +697,10 @@ typedef struct rxvm_auto_backend_v3 {
                                 uint32_t member_count,
                                 const char *const *object_paths,
                                 uint32_t target_kind);
-} rxvm_auto_backend_v3;
+} rxvm_auto_backend_v4;
 
-#define RXVM_JIT_AUTO_BACKEND_SYMBOL "rxvm_jit_get_auto_backend_v3"
-typedef const rxvm_auto_backend_v3 *(*rxvm_jit_get_auto_backend_fn)(void);
+#define RXVM_JIT_AUTO_BACKEND_SYMBOL "rxvm_jit_get_auto_backend_v4"
+typedef const rxvm_auto_backend_v4 *(*rxvm_jit_get_auto_backend_fn)(void);
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
 #ifdef _WIN32
@@ -702,7 +709,7 @@ __declspec(dllexport)
 __attribute__((visibility("default")))
 #endif
 #endif
-const rxvm_auto_backend_v3 *rxvm_jit_get_auto_backend_v3(void);
+const rxvm_auto_backend_v4 *rxvm_jit_get_auto_backend_v4(void);
 int rxvm_jit_auto_backend_available(void);
 const char *rxvm_jit_auto_backend_load_error(void);
 int rxvm_jit_auto_wasm32_available(void);
@@ -792,7 +799,8 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
                            struct value *result_reg, int64_t count,
                            struct value *const *fixed_args, size_t arg_base,
                            unsigned call_form, struct stack_frame **out_resume_frame,
-                           union bin_code **out_resume_pc);
+                           union bin_code **out_resume_pc, union bin_code **out_native_fault_pc,
+                           struct value *out_native_signal);
 
 #ifdef __cplusplus
 }

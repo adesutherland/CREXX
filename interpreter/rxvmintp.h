@@ -911,6 +911,25 @@ RX_INLINE void rxvm_call_native_procedure(proc_runtime *procedure, int args,
                               args, argv, ret, signal);
 }
 
+/* The interpreter owns checked child entry. Generated calls to the submission
+ * service must return to it before dispatching the provider. */
+int rxvm_native_requires_interpreter(const proc_runtime *procedure);
+
+/* Dispatch one native CALL in its caller's diagnostic and invocation scopes.
+ * call_pc is the canonical instruction index in caller's module. A synchronous
+ * fault is returned in signal. Only a submitted bytecode child remains owned
+ * by the caller on return: enter it with the returned request pin. */
+rxvm_invocation *rxvm_scoped_native_call(rxvm_context *context, stack_frame *caller,
+                                         size_t call_pc, proc_runtime *procedure,
+                                         int argc, value **argv, value *result,
+                                         value *signal);
+
+/* Deliver an isolated ignored synchronous RXPA signal in generated code. The
+ * call and successor indices name the installed caller image. Returns zero
+ * when the interpreter must arbitrate pending signals or deliver the fault. */
+int rxvm_consume_ignored_native_signal(void *host_env, const stack_frame *caller,
+                                      size_t call_pc, size_t next_pc, value *signal);
+
 /* Private structure for output to string thread */
 typedef struct redirect REDIRECT;
 struct rxvm_byte_endpoint;

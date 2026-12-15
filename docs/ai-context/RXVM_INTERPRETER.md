@@ -3227,6 +3227,13 @@ static forged-package binder under `interpreter/jit/`:
   `RXVM_AUTO_ABI_PTR_BASE_OFFSET` (`65624`) and scale by `lay.ptr_size` (`4` or
   `8`). Runtime helpers are exported as direct C symbols (`rxvm_auto_cb_*`),
   eliminating dynamic callback-table binding.
+- **Bound RXPA calls** use a procedure ordinal in the caller's module. JIT
+  and forged code pass live boxed cells, including links and counted argument
+  windows, through the interpreter's diagnostic and invocation boundary.
+  Ordinary returns stay in generated code. A synchronous fault identifies the
+  call and continues at its successor after delivery. The checked submission
+  service `rxinvoke.invoke` enters the interpreter before invoking the provider
+  so it can initialize and run a bytecode child exactly once.
 - **Optional LLVM ORC backend (`rxvm_jit_orc` / `librxvm_jit_orc`)**: controlled
   by `-DCREXX_ENABLE_JIT=AUTO|ON|OFF` (`AUTO` enables it on Darwin/Linux when
   `LLVM` is installed and sanitizers/profiling/single-thread mode are inactive;

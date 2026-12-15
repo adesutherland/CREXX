@@ -866,7 +866,7 @@ if(_crexx_build_jit_orc)
         set_tests_properties(rxvm_jit_aot_rxbvm PROPERTIES
                 LABELS "interpreter;jit;aot;rxforge;regression" TIMEOUT 120)
         crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxbvm
-                TARGETS rxbvm rxvme ${_rxforge_test_prep_targets})
+                TARGETS rxbvm rxvme fs fs_static ${_rxforge_test_prep_targets})
 
         set(_shared_cpool_decoy_rxbin "${CMAKE_CURRENT_BINARY_DIR}/test_shared_cpool_decoy.rxbin")
         add_custom_command(
@@ -937,7 +937,7 @@ if(_crexx_build_jit_orc)
             set_tests_properties(rxvm_jit_aot_rxtvm PROPERTIES
                     LABELS "interpreter;jit;aot;rxforge;regression" TIMEOUT 120)
             crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxtvm
-                    TARGETS rxtvm rxvme ${_rxforge_test_prep_targets})
+                    TARGETS rxtvm rxvme fs fs_static ${_rxforge_test_prep_targets})
             add_test(NAME rxvm_decimal_regression_pack_rxtvm
                     COMMAND "${Python3_EXECUTABLE}" -B
                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.py"
@@ -3611,13 +3611,13 @@ if(TARGET rxtvm)
 endif()
 if(_crexx_build_jit_orc AND BUILD_TESTING)
     crexx_label_smoke_tests(rxvm_jit_aot_rxbvm
-            PREP_TARGETS rxbvm rxvme ${_rxforge_test_prep_targets})
+            PREP_TARGETS rxbvm rxvme fs fs_static ${_rxforge_test_prep_targets})
     crexx_label_smoke_tests(rxvm_decimal_regression_pack_rxbvm
             PREP_TARGETS rxbvm ${_rxforge_test_prep_targets} db_decimal_dynamic
                          bcd370_decimal_dynamic dfp128_decimal_dynamic)
     if(TARGET rxtvm)
         crexx_label_smoke_tests(rxvm_jit_aot_rxtvm
-                PREP_TARGETS rxtvm rxvme ${_rxforge_test_prep_targets})
+                PREP_TARGETS rxtvm rxvme fs fs_static ${_rxforge_test_prep_targets})
         crexx_label_smoke_tests(rxvm_decimal_regression_pack_rxtvm
                 PREP_TARGETS rxtvm ${_rxforge_test_prep_targets} db_decimal_dynamic
                              bcd370_decimal_dynamic dfp128_decimal_dynamic)

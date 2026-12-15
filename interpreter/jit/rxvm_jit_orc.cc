@@ -113,8 +113,8 @@ void dump_object(llvm::StringRef path, llvm::StringRef bytes) {
 } // namespace
 
 #ifdef CREXX_RXVM_JIT_ADJACENT_BACKEND
-extern "C" const rxvm_auto_backend_v3 *rxvm_jit_get_auto_backend_v3(void) {
-    static const rxvm_auto_backend_v3 auto_api = {
+extern "C" const rxvm_auto_backend_v4 *rxvm_jit_get_auto_backend_v4(void) {
+    static const rxvm_auto_backend_v4 auto_api = {
         sizeof(rxvm_auto_layout),
         sizeof(rxvm_auto_batch),
         sizeof(rxvm_auto_proc_desc),

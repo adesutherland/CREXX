@@ -239,6 +239,63 @@ def exe_path(stem: Path) -> Path:
     return stem.with_suffix(".exe") if os.name == "nt" else stem
 
 
+def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
+    (iso / "entries").mkdir()
+    (iso / "entries" / "only.entry").touch()
+    witnesses = {
+        "forge_native_rxpa": ["128"],
+        "forge_native_rxpa_signal": [
+            "INVALID_ARGUMENTS", "RXFS.LISTDIR expects a path and exposed array", "6", "2", "2",
+        ],
+        "forge_native_rxpa_child": ["complete", "41", "complete", "42", "2"],
+    }
+    for name, expected in witnesses.items():
+        source = Path(__file__).with_name("rxas") / f"{name}.rxas"
+        stem = work / name
+        asm = run_cmd([rxas, "-n", "-o", stem, source], aot_env)
+        require(asm.returncode == 0, f"{name} assembly failed:\n{asm.stderr}")
+        for mode, env in [("--no-jit", aot_env), ("--jit", jit_env)]:
+            run = run_cmd([vm, mode, stem], env, cwd=iso)
+            require(
+                run.returncode == 0 and run.stdout.splitlines() == expected,
+                f"{name} {mode}: expected {expected}, got {run.stdout!r}\n{run.stderr}",
+            )
+            if mode == "--jit" and name == "forge_native_rxpa":
+                stats = parse_stats(run.stderr)
+                require(int(stats.get("root_calls", 0)) > 0 and stats.get("deopts") == "0",
+                        f"RXPA hot loop did not stay native:\n{run.stderr}")
+
+        code_words = []
+        for flags in ([], ["-s"]):
+            executable = exe_path(iso / (name + ("_stripped" if flags else "_full")))
+            build = run_cmd([rxforge, "-O2", *flags, "--no-stdlib", "-o", executable,
+                             stem.with_suffix(".rxbin")], aot_env)
+            require(build.returncode == 0, f"{name} rxforge {flags}:\n{build.stderr}")
+            run = run_cmd([executable], aot_env, cwd=iso)
+            require(
+                run.returncode == 0 and run.stdout.splitlines() == expected,
+                f"{name} rxforge {flags}: expected {expected}, got {run.stdout!r}\n{run.stderr}",
+            )
+            if name == "forge_native_rxpa":
+                stats = parse_stats(run.stderr)
+                # main has SAY, leaving exactly hot_loop and read_entries eligible.
+                require(stats.get("aot_procs") == "2" and int(stats.get("root_calls", 0)) > 0
+                        and stats.get("deopts") == "0" and stats.get("sync_cold") == "0",
+                        f"{name} rxforge {flags} did not use both native bodies:\n{run.stderr}")
+                words = parse_forge_stats(build.stderr).get("snap_code_words")
+                require(words is not None and int(words) > 0, build.stderr)
+                code_words.append(int(words))
+            elif name == "forge_native_rxpa_signal":
+                require(int(parse_stats(run.stderr).get("root_calls", 0)) > 0,
+                        f"native signal never crossed an AOT frame:\n{run.stderr}")
+
+        if code_words:
+            # Only the 56-word read_entries body can compact. It needs one
+            # anchor and no retained instructions, including either RXPA call.
+            require(code_words[0] - code_words[1] == 56 - 1,
+                    f"native caller leaf did not compact: snapshot words {code_words}")
+
+
 def main() -> None:
     rxas, vm, backend = (Path(p).resolve() for p in sys.argv[1:4])
     exe_suf = ".exe" if os.name == "nt" else ""
@@ -343,6 +400,8 @@ def main() -> None:
             f"expected pure forged execution without LLVM:\n{iso_exec.stderr}",
         )
         require(int(iso_stats.get("root_calls", "0")) > 0, iso_exec.stderr)
+
+        check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env)
 
         # Wrapper --no-jit forces embedded RXBIN interpreter fallback even in forged executable
         iso_nojit = run_cmd([iso_exe, "--no-jit"], aot_env, cwd=iso)

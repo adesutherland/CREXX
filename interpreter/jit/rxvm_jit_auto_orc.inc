@@ -238,7 +238,7 @@ static std::string compute_proc_cache_file(const AutoJitSession &session,
                                            bool use_fast_cg) {
     if (!batch.cache_dir || !*batch.cache_dir) return {};
     AutoHash128 h;
-    const uint32_t schema_ver = 14u;
+    const uint32_t schema_ver = 15u;
     h.pod(schema_ver);
     h.str(LLVM_VERSION_STRING);
     h.str(session.tm->getTargetTriple().str());
@@ -1422,6 +1422,8 @@ struct AutoProcLower {
         bool proc_needs_cpool = false;
         bool proc_needs_fslots = false;
         bool proc_needs_dec = false;
+        uint32_t native_window = n_slots;
+        uint32_t fixed_native_args = 0;
         for (uint32_t r = 0; r < n_slots; ++r) {
             if (desc.fixed_slot_ptrs && desc.fixed_slot_ptrs[r] && is_used(r)) {
                 proc_needs_fslots = true;
@@ -1444,6 +1446,12 @@ struct AutoProcLower {
                 proc_needs_cpool = true;
             }
             switch (static_cast<rxvm_auto_op>(ins.op)) {
+                case AUTO_OP_CALL_NATIVE:
+                    if (ins.subop == AUTO_CALL_COUNTED)
+                        native_window = std::min(native_window, ins.r1 + 1u);
+                    else
+                        fixed_native_args = std::max(fixed_native_args, uint32_t(ins.flags));
+                    break;
                 case AUTO_OP_JUMP:
                 case AUTO_OP_BCTP:
                 case AUTO_OP_BCF:
@@ -1503,7 +1511,18 @@ struct AutoProcLower {
         unboxed_f64_vars.resize(n_slots, nullptr);
         slot_ptrs.resize(n_slots, nullptr);
 
+        /* Allocate once on entry, never inside a guest loop. Counted calls
+         * address a contiguous suffix of the live pointer slots so LINK and
+         * UNLINK automatically update the window. No scalar copyback. */
+        llvm::Value *fixed_argv = fixed_native_args
+            ? ir.CreateAlloca(ptr, ir.getInt32(fixed_native_args), "native.args") : nullptr;
+        llvm::Value *counted_argv = native_window < n_slots
+            ? ir.CreateAlloca(ptr, ir.getInt32(n_slots - native_window), "native.window") : nullptr;
         for (uint32_t r = 0; r < n_slots; ++r) {
+            if (r >= native_window) {
+                slot_ptrs[r] = ir.CreateConstInBoundsGEP1_64(ptr, counted_argv, r - native_window);
+                continue;
+            }
             if (!is_used(r) || is_const_ptr(r)) continue;
             if (is_unboxed(r)) {
                 unboxed_vars[r] = ir.CreateAlloca(i64, nullptr, "u");
@@ -1559,6 +1578,8 @@ struct AutoProcLower {
         }
 
         for (uint32_t r = 0; r < n_slots; ++r) {
+            if (r >= native_window && is_const_ptr(r))
+                ir.CreateStore(fixed_slot_ptr_of(r), slot_ptrs[r]);
             if (!is_used(r) || is_const_ptr(r)) continue;
             if (is_unboxed(r)) {
                 ir.CreateStore(ir.getInt64(0), unboxed_vars[r]);
@@ -3658,6 +3679,41 @@ struct AutoProcLower {
                     }
                     break;
                 }
+                case AUTO_OP_CALL_NATIVE: {
+                    auto *nil = llvm::ConstantPointerNull::get(ptr);
+                    llvm::Value *argv = nil;
+                    llvm::Value *argc = nullptr;
+                    const bool fixed = ins.subop == AUTO_CALL_FIXED;
+                    if (fixed) {
+                        const uint32_t regs[] = {ins.r1, ins.r2, ins.r3, ins.target0};
+                        argc = ir.getInt32(ins.flags);
+                        if (ins.flags) argv = fixed_argv;
+                        for (uint32_t k = 0; k < ins.flags; ++k) {
+                            ir.CreateStore(read_ptr(regs[k], ins.pc),
+                                           ir.CreateConstInBoundsGEP1_64(ptr, argv, k));
+                        }
+                    } else {
+                        auto *count = read_int(ins.r1, ins.pc);
+                        uint32_t base = ins.r1 + 1u;
+                        /* Unsigned comparison also rejects negative counts. */
+                        guard_true(ir.CreateICmpULE(count, ir.getInt64(n_slots - base)), ins.pc);
+                        argc = ir.CreateTrunc(count, i32);
+                        if (base < n_slots) argv = slot_ptrs[base];
+                    }
+                    llvm::Value *result = ins.r0 == UINT32_MAX ? nil : read_ptr(ins.r0, ins.pc);
+                    flush_num_ctx();
+                    auto *ty = llvm::FunctionType::get(i32,
+                        {ptr, i32, i32, i32, i32, ptr, i32, ptr, i32}, false);
+                    auto *rc = ir.CreateCall(ext_cb("rxvm_auto_cb_call_native", ty),
+                        {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(ins.pc),
+                         ir.getInt32(ins.target1), ir.getInt32(ins.aux), result, argc, argv,
+                         ir.getInt32(fixed && !ins.flags && ins.r0 != UINT32_MAX)});
+                    guard_true(ir.CreateICmpEQ(rc, ir.getInt32(RXVM_AUTO_OK)), ins.pc);
+                    /* An external interrupt after the provider completed
+                     * must resume at NEXT, never execute the call twice. */
+                    emit_poll(ins.target1);
+                    break;
+                }
                 case AUTO_OP_CALL_DIRECT: {
                     const uint32_t callee_id = ins.aux;
                     const uint32_t return_pc = static_cast<uint32_t>(ins.target1);
@@ -4068,6 +4124,7 @@ void *create_auto_session_impl(const rxvm_auto_callbacks *callbacks) {
     add_cb("rxvm_auto_cb_seq_const_slow", reinterpret_cast<const void *>(callbacks->seq_const_slow));
     add_cb("rxvm_auto_cb_req_const_slow", reinterpret_cast<const void *>(callbacks->req_const_slow));
     add_cb("rxvm_auto_cb_call_cold", reinterpret_cast<const void *>(callbacks->call_cold));
+    add_cb("rxvm_auto_cb_call_native", reinterpret_cast<const void *>(callbacks->call_native));
     add_cb("rxvm_auto_cb_deopt_leaf", reinterpret_cast<const void *>(callbacks->deopt_leaf));
     add_cb("rxvm_auto_cb_deopt_caller", reinterpret_cast<const void *>(callbacks->deopt_caller));
     add_cb("rxvm_auto_cb_deopt_bind_return", reinterpret_cast<const void *>(callbacks->deopt_bind_return));

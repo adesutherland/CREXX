@@ -122,6 +122,15 @@ typedef struct deopt_num_record {
 struct decoded_proc_arena;
 typedef struct auto_bg_job auto_bg_job;
 
+/* A nested RXPA call may itself enter the VM. Keep the interpreter's
+ * signal cell and the completed-call continuation local to each entry. */
+typedef struct {
+    value *signal;
+    bin_code *return_pc;
+    uint32_t resume_pc;
+    int signalled;
+} auto_native_scope;
+
 struct rxvm_jit_auto_state {
     /* Must be first member so generated code's void *rt == &abi! */
     rxvm_auto_runtime_abi abi;
@@ -157,6 +166,7 @@ struct rxvm_jit_auto_state {
     char cache_dir_buf[512];
 
     stack_frame *root_caller_frame;
+    auto_native_scope *native_scope;
     struct proc_runtime *mru_be_proc;
     uint32_t mru_be_pid;
     value *work_scratch;
@@ -274,6 +284,20 @@ static inline proc_runtime *auto_resolve_func_operand(const module *mod, size_t 
     size_t off = mod->segment.binary[cell_idx].index;
     if (off >= mod->segment.const_size) return NULL;
     return rxvm_get_module_runtime_procedure((module *)mod, off);
+}
+
+/* Resolve once against the canonical caller image. Execution images may
+ * point at a provider entry, whose address and index are not portable. */
+static uint32_t auto_native_ordinal(module *mod, size_t cell, const proc_runtime *callee) {
+    if (!callee || !callee->native_invoker || callee->binarySpace ||
+        callee->start == SIZE_MAX || !mod->procedures ||
+        rxvm_native_requires_interpreter(callee)) return UINT32_MAX;
+    proc_runtime *pe = rxvm_get_module_runtime_procedure(mod, mod->segment.binary[cell].index);
+    if (!pe || pe < mod->procedures || pe >= mod->procedures + mod->procedure_count ||
+        pe->native_invoker == NULL || pe->start == SIZE_MAX ||
+        rxvm_native_requires_interpreter(pe)) return UINT32_MAX;
+    size_t index = (size_t)(pe - mod->procedures);
+    return index < UINT32_MAX ? (uint32_t)index : UINT32_MAX;
 }
 
 static void maybe_compile_batch(rxvm_jit_auto_state *st, rxvm_context *ctx);
@@ -506,6 +530,19 @@ static uint32_t ensure_proc_id(rxvm_jit_auto_state *st, proc_runtime *proc) {
     if (st->next_dyn_proc_id >= RXVM_AUTO_MAX_PROCS) return UINT32_MAX;
     uint32_t id = st->next_dyn_proc_id++;
     return init_proc_slot_at(st, proc, hslot, id, NULL);
+}
+
+/* Fixed and counted calls share the same binding decision. Only bytecode
+ * targets have a global compiler procedure ID. */
+static rxvm_auto_op auto_call_target(rxvm_jit_auto_state *st, module *mod, size_t cell,
+                                     proc_runtime *callee, uint32_t *id) {
+    *id = auto_native_ordinal(mod, cell, callee);
+    if (*id != UINT32_MAX) return AUTO_OP_CALL_NATIVE;
+    if (!callee || !callee->binarySpace || callee->start == SIZE_MAX ||
+        callee->end <= callee->start || callee->end > callee->binarySpace->inst_size)
+        return AUTO_OP_DEOPT;
+    *id = ensure_proc_id(st, callee);
+    return *id == UINT32_MAX ? AUTO_OP_DEOPT : AUTO_OP_CALL_DIRECT;
 }
 
 static uint32_t max_formal_args_of(rxvm_jit_auto_state *st, proc_runtime *cal) {
@@ -1601,6 +1638,66 @@ static void cb_deopt_bind_return(void *raw_rt, void *raw_caller, uint32_t ret_re
     st->pending_child = NULL;
 }
 
+/* The decoder keeps every RXPA-visible cell boxed, including the dynamic
+ * argument window. Dispatch through the installed module, never a compiler
+ * pointer. A refusal before entry may retry the CALL in the interpreter.
+ * After entry a fault resumes at its successor and must never replay RXPA. */
+int32_t rxvm_auto_cb_call_native(void *rt, uint32_t caller_id, uint32_t pc, uint32_t next_pc,
+                                 uint32_t local_proc, void *result, uint32_t argc, void *argv,
+                                 uint32_t clear_result) {
+    rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)rt;
+    if (caller_id >= st->proc_count || !st->native_scope) return RXVM_AUTO_DEOPT;
+    module *mod = st->procs[caller_id].mod;
+    uint32_t depth = st->abi.proc_depth[caller_id];
+    if (!mod || local_proc >= mod->procedure_count || !depth ||
+        !st->abi.warm_frames[caller_id]) return RXVM_AUTO_DEOPT;
+    stack_frame *frame = st->abi.warm_frames[caller_id][depth - 1u];
+    proc_runtime *pe = &mod->procedures[local_proc];
+    if (!frame || !pe->native_invoker || pe->binarySpace || pe->start == SIZE_MAX ||
+        rxvm_native_requires_interpreter(pe)) return RXVM_AUTO_DEOPT;
+
+    auto_native_scope *scope = st->native_scope;
+    stack_frame *parent = st->root_caller_frame;
+    frame->parent = parent;
+    frame->return_pc = scope->return_pc;
+    frame->interrupt_table = parent->interrupt_table;
+    frame->unicode = parent->unicode;
+    frame->decimal_is_builtin_mc = parent->decimal_is_builtin_mc;
+    frame->num_context = parent->num_context;
+    auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &frame->num_context);
+    frame->decimal = parent->decimal;
+    if (frame->decimal) {
+        frame->decimal->num_context = &frame->num_context;
+        if (!parent->decimal_is_builtin_mc) frame->decimal->syncNumericContext(frame->decimal);
+    }
+    if (clear_result) value_zero((value *)result);
+    st->abi.global_epoch++;
+    rxvm_invocation *child = rxvm_scoped_native_call(st->ctx, frame, pc, pe, (int)argc,
+                                                    (value **)argv, (value *)result, scope->signal);
+    /* rxinvoke.invoke is the sole child submission service and is excluded
+     * before entry. Only the interpreter can own that continuation. */
+    assert(!child);
+    (void)child;
+    if (auto_value_may_carry_ref(st, (value *)result)) {
+        frame->reference_lifetime_flags |= RXVM_JIT_REFERENCE_DIRTY;
+        st->ref_returned_in_run = 1;
+    }
+    if (scope->signal->int_value || scope->signal->string_length) {
+        if (!rxvm_consume_ignored_native_signal(st->host_env, frame, pc, next_pc, scope->signal)) {
+            scope->signalled = 1;
+            scope->resume_pc = next_pc;
+        }
+    }
+    frame->parent = NULL;
+    frame->return_pc = NULL;
+    frame->interrupt_table = NULL;
+    if (frame->decimal) {
+        st->jit_num_ctx = frame->num_context;
+        frame->decimal->num_context = &st->jit_num_ctx;
+    }
+    return scope->signalled ? RXVM_AUTO_DEOPT : RXVM_AUTO_OK;
+}
+
 static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t return_pc,
                              uint32_t callee_id, void *ret_cell, uint64_t argc,
                              void *a0, void *a1, void *a2, void *a3) {
@@ -2283,7 +2380,8 @@ static const rxvm_auto_callbacks g_auto_callbacks = {
     cb_dec_unary,
     cb_dec_rrr,
     cb_dec_lit,
-    cb_cow_detach_binary
+    cb_cow_detach_binary,
+    rxvm_auto_cb_call_native
 };
 
 /* Direct extern callback symbols linked by rxforge objects and librxstdlib_forge.a. */
@@ -2829,6 +2927,8 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
 
     uint32_t max_arg_seen = 0;
     int has_self_call = 0;
+    int has_native_call = 0;
+    uint32_t native_window = n_slots;
 
     /* Pass 1: Validate opcodes, find branch targets, count register uses & boxed requirements */
     for (uint32_t pc = start; pc < end; ) {
@@ -3232,6 +3332,10 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                     }
                     break;
                 }
+                if (auto_native_ordinal(mod, pc + (op == OP_CALL_FUNC ? 1u : 2u), cal) != UINT32_MAX) {
+                    has_native_call = 1;
+                    if (op != OP_CALL_FUNC) MARK_BOXED(code[pc + 1].index);
+                }
                 if (cal->binarySpace == proc->binarySpace && cal->start == proc->start) has_self_call = 1;
                 if (op != OP_CALL_FUNC) {
                     size_t dst = code[pc + 1].index;
@@ -3273,6 +3377,14 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                 link_only_owned[dst] = 0;
                 MARK_INT_USE(cnt_r);
                 reg_reads[cnt_r]++;
+                if (auto_native_ordinal(mod, pc + 2u, cal) != UINT32_MAX) {
+                    has_native_call = 1;
+                    MARK_BOXED(dst);
+                    /* A counted native call accepts the whole remaining frame,
+                     * not just the direct compiled-call ABI's first 32 cells. */
+                    if (cnt_r + 1u < native_window) native_window = (uint32_t)cnt_r + 1u;
+                    break;
+                }
                 uint32_t cal_mf = max_formal_args_of(st, cal);
                 for (size_t w = cnt_r + 1; w < n_slots && w <= cnt_r + cal_mf; ++w) {
                     in_call_window[w] = 1;
@@ -3725,6 +3837,14 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
         free(elided_mkref_pc); free(elided_linkref_pc); free(save_target_pc); free(cand_mkref_cnt);
         goto fail;
     }
+    /* One suffix covers every dynamic native window. Conservatively keep
+     * its cells addressable, so linked and exposed updates are observed by
+     * later instructions without stale scalar spills or copyback. */
+    for (uint32_t w = native_window; w < n_slots; ++w) {
+        boxed_required[w] = 1;
+        in_call_window[w] = 1;
+    }
+    if (native_window < n_slots) max_arg_seen = RXVM_AUTO_MAX_ARGS;
 
     for (int subpass = 0; subpass < 2; ++subpass) {
         for (uint32_t pc = start; pc < end; ) {
@@ -3859,7 +3979,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
     }
 
     /* Check if any owned non-unboxed register or a0 requires a warm stack_frame */
-    uint8_t needs_wf = 0;
+    uint8_t needs_wf = (uint8_t)has_native_call;
     uint32_t a0_reg = slot->arg_reg - 1u;
     if (reg_reads[a0_reg] > 0 || reg_writes[a0_reg] > 0) needs_wf = 1;
     if (!needs_wf && owned > 0) {
@@ -4890,14 +5010,10 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                     if (ar > 1) ins->r2 = (uint32_t)code[pc + 4].index;
                     break;
                 }
-                if (!cal || !cal->binarySpace || cal->start == SIZE_MAX ||
-                    cal->end <= cal->start || cal->end > cal->binarySpace->inst_size) {
-                    EMIT(AUTO_OP_DEOPT);
-                    break;
-                }
-                uint32_t cid = ensure_proc_id(st, cal);
-                if (cid == UINT32_MAX) { EMIT(AUTO_OP_DEOPT); break; }
-                rxvm_auto_inst *ins = EMIT(AUTO_OP_CALL_DIRECT);
+                uint32_t cid;
+                rxvm_auto_op call_op = auto_call_target(st, mod, pc + (op == OP_CALL_FUNC ? 1u : 2u), cal, &cid);
+                if (call_op == AUTO_OP_DEOPT) { EMIT(AUTO_OP_DEOPT); break; }
+                rxvm_auto_inst *ins = EMIT(call_op);
                 ins->subop = AUTO_CALL_FIXED;
                 ins->aux = cid;
                 ins->target1 = pc + (uint32_t)width;
@@ -4924,14 +5040,10 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
                     if (mar > 1) ins->r2 = (uint32_t)(cnt_r + 2u);
                     break;
                 }
-                if (!cal || !cal->binarySpace || cal->start == SIZE_MAX ||
-                    cal->end <= cal->start || cal->end > cal->binarySpace->inst_size) {
-                    EMIT(AUTO_OP_DEOPT);
-                    break;
-                }
-                uint32_t cid = ensure_proc_id(st, cal);
-                if (cid == UINT32_MAX) { EMIT(AUTO_OP_DEOPT); break; }
-                rxvm_auto_inst *ins = EMIT(AUTO_OP_CALL_DIRECT);
+                uint32_t cid;
+                rxvm_auto_op call_op = auto_call_target(st, mod, pc + 2u, cal, &cid);
+                if (call_op == AUTO_OP_DEOPT) { EMIT(AUTO_OP_DEOPT); break; }
+                rxvm_auto_inst *ins = EMIT(call_op);
                 ins->aux = cid;
                 ins->flags = (uint8_t)max_formal_args_of(st, cal);
                 ins->target1 = pc + (uint32_t)width;
@@ -5322,7 +5434,7 @@ static int decode_procedure(rxvm_jit_auto_state *st, auto_proc_slot *slot,
     int has_backedge = 0;
     for (uint32_t i = 0; i < icount; ++i) {
         rxvm_auto_op aop = (rxvm_auto_op)arena->insts[i].op;
-        if (aop == AUTO_OP_CALL_DIRECT) has_direct_call = 1;
+        if (aop == AUTO_OP_CALL_DIRECT || aop == AUTO_OP_CALL_NATIVE) has_direct_call = 1;
         if (aop == AUTO_OP_DEOPT) has_exp_deopt = 1;
         if ((aop == AUTO_OP_JUMP || aop == AUTO_OP_BCTP || aop == AUTO_OP_BCF ||
              aop == AUTO_OP_UNLINKBR ||
@@ -8827,7 +8939,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                             for (uint32_t k = 0u; k < descs[d_idx].inst_count; ++k) {
                                 rxvm_auto_inst *ins = &arenas[d_idx].insts[k];
                                 ins->pc = (uint32_t)((int64_t)ins->pc + delta);
-                                if (ins->op == AUTO_OP_CALL_DIRECT) {
+                                if (ins->op == AUTO_OP_CALL_DIRECT || ins->op == AUTO_OP_CALL_NATIVE) {
                                     ins->target1 = (uint32_t)((int64_t)ins->target1 + delta);
                                 }
                             }
@@ -8905,7 +9017,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                         } else {
                             ins->pc = (uint32_t)new_start;
                         }
-                        if (ins->op == AUTO_OP_CALL_DIRECT) {
+                        if (ins->op == AUTO_OP_CALL_DIRECT || ins->op == AUTO_OP_CALL_NATIVE) {
                             ins->target1 = (uint32_t)new_start;
                         }
                     }
@@ -9662,21 +9774,26 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
     };
 
     int ok = rxvm_jit_auto_emit_forge_object(NULL, &req);
-    free_forge_snapshot_builder(&snap_builder);
 
     uint64_t elapsed_ns = auto_now_ns() - t0;
     if (ok && st->stats_enabled >= 1) {
+        uint64_t pool_bytes = 0;
+        for (uint32_t k = 0; has_snapshot && k < snap.pool_count; ++k)
+            pool_bytes += snap.pool_sizes[k];
         fprintf(stderr,
                 "[rxforge] output=%s pkg=%s target=%s compiled=%" PRIu32 " modules=%" PRIu32
-                " opt=%d cpool_scans=%" PRIu64 " modules_digested=%" PRIu64 " elapsed_ms=%.2f\n",
+                " opt=%d cpool_scans=%" PRIu64 " modules_digested=%" PRIu64 " elapsed_ms=%.2f"
+                " snap_code_words=%" PRIu64 " snap_pool_bytes=%" PRIu64 "\n",
                 output_object_path, package_symbol,
                 target_kind == RXVM_FORGE_TARGET_WASM32 ? "wasm32" : "native",
                 valid_n, unit_mod_count, st->opt_level,
-                st->cpool_scans, st->modules_digested, (double)elapsed_ns / 1e6);
+                st->cpool_scans, st->modules_digested, (double)elapsed_ns / 1e6,
+                has_snapshot ? snap.code_blob_size / sizeof(bin_code) : UINT64_C(0), pool_bytes);
     } else if (!ok) {
         fprintf(stderr, "ERROR: rxforge failed to emit %s\n", output_object_path);
     }
 
+    free_forge_snapshot_builder(&snap_builder);
     for (uint32_t i = 0; i < valid_n; ++i) {
         free_decoded_arena(&arenas[i]);
     }
@@ -9797,7 +9914,9 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
                            struct value *result_reg, int64_t count,
                            struct value *const *fixed_args, size_t arg_base,
                            unsigned call_form, struct stack_frame **out_resume_frame,
-                           union bin_code **out_resume_pc) {
+                           union bin_code **out_resume_pc, union bin_code **out_native_fault_pc,
+                           struct value *out_native_signal) {
+    *out_native_fault_pc = NULL;
     if (!st || !callee || !callee->binarySpace || caller->is_interrupt ||
         caller->is_interrupt_action || ctx->debug_mode || ctx->link_dirty ||
         ctx->initialized_module_count != ctx->num_modules) {
@@ -9883,10 +10002,14 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     st->deopt_num_count = 0;
     st->abi.call_depth = 0;
 
+    auto_native_scope scope = {out_native_signal, return_pc, 0, 0};
+    auto_native_scope *previous_scope = st->native_scope;
+    st->native_scope = &scope;
     ctx->reaper.jit_pin_depth++;
     uint64_t ret_status = fn(&st->abi, result_reg, (uint64_t)count,
                              args[0], args[1], args[2], args[3]);
     ctx->reaper.jit_pin_depth--;
+    st->native_scope = previous_scope;
 
     int child_ref_returned = st->ref_returned_in_run;
     st->root_caller_frame = saved_root_caller;
@@ -9958,5 +10081,9 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     }
     *out_resume_frame = st->deopt_bottom;
     *out_resume_pc = VM_MODULE_EXECUTION_BASE(deopt_mod) + st->deopt_leaf_pc;
+    if (scope.signalled) {
+        *out_native_fault_pc = *out_resume_pc;
+        *out_resume_pc = VM_MODULE_EXECUTION_BASE(deopt_mod) + scope.resume_pc;
+    }
     return 1;
 }

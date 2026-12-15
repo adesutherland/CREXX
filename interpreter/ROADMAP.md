@@ -16,6 +16,40 @@ Authority split:
   **`rxforge`**, **`rxlean`**, and **WebAssembly**), and the **Release 1.0 VM
   performance & decimal hardware roadmap**.
 
+## RXFORGE tightening — Stage 1
+
+The local Release build covers synchronous native calls and stripped native
+snapshots. Stage 2 owns source outlining and final tool measurements.
+Preserve RXBIN 008, RXPA, guest signal and checked invocation contracts.
+
+### Design selection
+
+An interpreter exit for each bound RXPA call retains fallback bodies through
+the caller chain. Keeping a bytecode operand for lookup would still require
+retaining call words. Instead, encode the caller's procedure ordinal and use
+one bounds-checked table lookup at execution, independent of pointer width
+and pool offsets. Box only cells visible to a native call. The checked
+`rxinvoke.invoke` service needs a real interpreter continuation for its
+child. Enter that boundary before invoking the provider so it runs once.
+
+Standalone AOT puts literals in read-only object storage. Copying the full
+shared pool duplicates literals whose bytecode users disappeared. Mutating
+the source pool would invalidate the compiler's literal pointers. After code
+selection, compact only stripped snapshot copies in original entry order.
+Retain a pool intact when its references cannot be safely classified.
+
+| Criterion | Acceptance |
+|---|---|
+| RF-AC1 | Bound fixed and counted calls preserve results, linked arguments and mutation in JIT and forged code. Compare handwritten calls with interpreter output and require no ordinary native-call exits in a hot loop. |
+| RF-AC2 | Signal payload, location, handlers and checked child lifetime survive the native boundary. Verify normal and stripped calls, including the caller chain's retained code size. |
+| RF-AC3 | Every live operand, procedure, exposure and required metadata reference resolves after compaction. Preserve ordered lookup, initializers, providers, dispatch, reflection and fallback. Compare stripped and ordinary executables with large literals and shared pools. |
+| RF-AC4 | Build four Level L tools in isolated Release, run focused AOT, parity, import and hygiene checks, and report sizes, startup and remaining non-AOT procedures. Keep platform and release qualification separate. |
+
+1. **Step 1** (RF-AC1–2, done locally). Share the native call boundary, lower
+   eligible calls and verify both concrete VMs before local integration.
+2. **Step 3** (RF-AC3–4, todo). With Step 1 in place, remap owned snapshot
+   pools, check retained behaviour and report measurements for Stage 2.
+
 ## Pre-Release-1 Clean-Slate Mandate
 
 Until Release 1.0 is tagged, cREXX carries **no external bytecode (`RXBIN`) or

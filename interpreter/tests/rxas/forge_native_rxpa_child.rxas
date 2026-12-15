@@ -1,0 +1,70 @@
+/* A checked invocation needs the ordinary native-call boundary to schedule
+ * its real child. Two requests must each run exactly one bytecode child. */
+.globals=1
+g0 .expose=witness.children
+catalogue() .expose=rxinvoke.catalogue.§factory
+binding() .expose=rxinvoke.binding.§factory
+prepare() .expose=rxinvoke.prepare
+rxinvoke.invoke() .expose=rxinvoke.invoke
+state() .expose=rxinvoke.invocation.state
+result() .expose=rxinvoke.invocation.result
+asint() .expose=rxinvoke.scalar.asint
+
+main() .locals=15
+    load g0,0
+    setattrs r1,1
+    attrlink r6,r1,1
+    load r6,"witness.child"
+    unlink r6
+    setattrs r2,1
+    attrlink r6,r2,1
+    load r6,".int"
+    unlink r6
+    setattrs r3,1
+    attrlink r6,r3,1
+    load r6,""
+    unlink r6
+    call4 r7,catalogue(),r1,r2,r3,r3
+    load r8,1
+    call2 r1,binding(),r7,r8
+    /* Counted prepare(binding, cells, presence, extent, budget). */
+    load r0,5
+    null r2
+    null r3
+    load r4,0
+    load r5,32768
+    call r9,prepare(),r0
+    call r10,prepare(),r0
+    call2 r0,run_children(),r9,r10
+    call1 r0,state(),r9
+    say r0
+    call1 r0,result(),r9
+    call1 r11,asint(),r0
+    itos r11
+    say r11
+    call1 r0,state(),r10
+    say r0
+    call1 r0,result(),r10
+    call1 r11,asint(),r0
+    itos r11
+    say r11
+    itos g0
+    say g0
+    ret 0
+
+run_children() .locals=4
+    load r1,0
+again:
+    beq second,r1,1
+    call1 r0,rxinvoke.invoke(),a1
+    inc r1
+    br again
+second:
+    call1 r0,rxinvoke.invoke(),a2
+    ret 0
+
+child() .locals=1 .expose=witness.child
+    .meta "witness.child"="b" ".int" child() ""
+    inc g0
+    iadd r0,g0,40
+    ret r0
