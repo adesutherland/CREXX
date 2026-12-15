@@ -651,21 +651,24 @@ static void print_help(void) {
         "Version : " rxversion "\n"
         "Usage   : rxforge [options] input.rxbin [input2.rxbin ...]\n"
         "Options :\n"
-        "  -h, --help            Prints this help message\n"
+        "  -h, -?, --help        Prints this help message\n"
         "  -v, --version         Prints version\n"
         "  -c                    Prints Copyright & License Details\n"
         "  -o <output>           Output executable, object (.o), archive (.a), or .js/.mjs/.wasm\n"
+        "  -O0|-O1|-O2|-O3       LLVM optimization level (default: -O2; -O1 for --emit-lib)\n"
+        "  -s, --strip           Strip RXBIN fallback, deopt-free bytecode, unused graphs & symbols\n"
+        "  -l <directories>      ';'-separated RXBIN module search locations\n"
+        "  -p <provider>         Link additional static RXPA provider archive\n"
+        "  --lean                Link standalone native binary against minimal librxlean_forge.a\n"
         "  --target=native|wasm32\n"
         "                        Target architecture (default: native)\n"
+        "\n"
+        "Build & Packaging Options :\n"
+        "  --no-stdlib           Do not link pre-forged librxstdlib_forge.a (compile closed-world)\n"
         "  --emit-obj            Emit single relocatable forge object (.o) without linking\n"
         "  --emit-lib            Emit static forge library archive (.a) from input .rxbin(s)\n"
-        "  --lean                Link standalone native binary against minimal librxlean_forge.a\n"
-        "  --no-stdlib           Do not link pre-forged librxstdlib_forge.a (compile self-contained)\n"
         "  --package-symbol <s>  Override exported rxvm_forge_package_v1 symbol (with --emit-obj)\n"
-        "  -O0|-O1|-O2|-O3       LLVM optimization level (default: -O2; -O1 for --emit-lib)\n"
-        "  -l <directories>      ';'-separated RXBIN module search locations\n"
         "  --provider-path <d>   Trusted ';'-separated RXPA provider directories\n"
-        "  -p <provider>         Link additional static RXPA provider archive\n"
         "  --cc <driver>         Override C/Wasm linker driver (default: configured CC / emcc)\n"
         "  --wasm-runtime <lib>  Override path to librxlean_forge_wasm.a for --target=wasm32\n"
         "  --keep-obj            Retain intermediate forge .o file after linking\n"
@@ -823,7 +826,8 @@ static int emit_library_archive(const str_list *raw_inputs,
                                                  overrides,
                                                  /*emit_main_entry=*/0,
                                                  0u,
-                                                 NULL);
+                                                 NULL,
+                                                 /*strip_mode=*/0);
             if (!canon_base) {
                 size_t mj;
                 for (mj = 0u; mj < unit_mod_end; ++mj) {
@@ -888,6 +892,7 @@ int main(int argc, char *argv[]) {
     int no_stdlib = 0;
     int keep_obj = 0;
     int verbose = 0;
+    int strip_mode = 0;
     int opt_level = -1;
     int i;
 
@@ -895,7 +900,13 @@ int main(int argc, char *argv[]) {
 
     for (i = 1; i < argc; ++i) {
         const char *a = argv[i];
-        if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
+        if (strcmp(a, "--") == 0) {
+            for (++i; i < argc; ++i) {
+                str_list_push(&raw_inputs, argv[i]);
+            }
+            break;
+        }
+        if (strcmp(a, "-h") == 0 || strcmp(a, "-?") == 0 || strcmp(a, "--help") == 0) {
             print_help();
             str_list_free(&raw_inputs);
             str_list_free(&explicit_providers);
@@ -927,6 +938,7 @@ int main(int argc, char *argv[]) {
         if (strcmp(a, "--no-stdlib") == 0) { no_stdlib = 1; continue; }
         if (strcmp(a, "--keep-obj") == 0) { keep_obj = 1; continue; }
         if (strcmp(a, "--verbose") == 0) { verbose = 1; continue; }
+        if (strcmp(a, "-s") == 0 || strcmp(a, "--strip") == 0) { strip_mode = 1; continue; }
         if (strcmp(a, "-O0") == 0) { opt_level = 0; continue; }
         if (strcmp(a, "-O1") == 0) { opt_level = 1; continue; }
         if (strcmp(a, "-O2") == 0) { opt_level = 2; continue; }
@@ -1142,7 +1154,7 @@ int main(int argc, char *argv[]) {
             rxinimod(&context);
             context.location = build_location_search(sdk_bin, cli_loc, first_resolved);
             context.provider_location = xstrdup(provider_search);
-            context.autoload_enabled = (emit_obj && no_stdlib) ? 0u : 1u;
+            context.autoload_enabled = no_stdlib ? 0u : 1u;
 
             #define APPEND_APP_RXBIN(bytes_, len_) do { \
                 if (app_rxbin_len + (len_) > app_rxbin_cap) { \
@@ -1359,7 +1371,8 @@ int main(int argc, char *argv[]) {
                     overrides,
                     /*emit_main_entry=*/emit_obj ? 0 : 1,
                     emit_obj ? 0u : (uint32_t)ext_stdlib_syms.count,
-                    emit_obj ? NULL : (const char *const *)ext_stdlib_syms.items);
+                    emit_obj ? NULL : (const char *const *)ext_stdlib_syms.items,
+                    strip_mode);
 
                 if (rc == 0 && !emit_obj) {
                     if (target_kind == RXVM_FORGE_TARGET_WASM32) {
@@ -1467,6 +1480,7 @@ int main(int argc, char *argv[]) {
                                 snprintf(fe_arg, sizeof(fe_arg), "/Fe:%s", output_path);
                                 str_list_push(&link_cmd, fe_arg);
                                 str_list_push(&link_cmd, "/link");
+                                str_list_push(&link_cmd, "/OPT:REF,ICF");
                                 snprintf(libpath_arg, sizeof(libpath_arg), "/LIBPATH:%s",
                                          sdk_bin ? sdk_bin : ".");
                                 str_list_push(&link_cmd, libpath_arg);
@@ -1516,9 +1530,11 @@ int main(int argc, char *argv[]) {
 #ifdef __APPLE__
                                 str_list_push(&link_cmd, "-Wl,-search_paths_first");
                                 str_list_push(&link_cmd, "-Wl,-headerpad_max_install_names");
-                                if (use_lean) str_list_push(&link_cmd, "-Wl,-dead_strip");
-#elif !defined(_WIN32)
-                                if (use_lean) str_list_push(&link_cmd, "-Wl,--gc-sections");
+                                str_list_push(&link_cmd, "-Wl,-dead_strip");
+                                if (strip_mode) str_list_push(&link_cmd, "-Wl,-x");
+#else
+                                str_list_push(&link_cmd, "-Wl,--gc-sections");
+                                if (strip_mode) str_list_push(&link_cmd, "-Wl,-s");
 #endif
                                 str_list_push(&link_cmd, "-o");
                                 str_list_push(&link_cmd, output_path);

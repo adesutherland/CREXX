@@ -756,6 +756,274 @@ def main() -> None:
             f"expected >4500-word big_span_worker and loop_driver retained in AOT with sync_cold=5, deopts=0:\n{cliff_exec.stderr}",
         )
 
+        # 10. rxforge -s/--strip four-layer stripping & rxforge/rxvmlib CLI coherence
+        help_q = run_cmd([rxforge, "-?"], base_env)
+        require(
+            help_q.returncode == 0
+            and "-s, --strip" in help_q.stdout
+            and "Build & Packaging Options :" in help_q.stdout,
+            f"rxforge -? failed or missing -s/--strip help:\n{help_q.stdout}\n{help_q.stderr}",
+        )
+
+        cliff_strip_exe = exe_path(iso / "span_cliff_stripped")
+        cliff_strip_build = run_cmd(
+            [rxforge, "-O2", "-s", "--no-stdlib", "-o", str(cliff_strip_exe), "--", str(cliff_rxbin)],
+            aot_env,
+        )
+        require(
+            cliff_strip_build.returncode == 0 and cliff_strip_exe.is_file(),
+            f"rxforge -s --no-stdlib failed on span_cliff:\n{cliff_strip_build.stdout}\n{cliff_strip_build.stderr}",
+        )
+        unstripped_sz = cliff_exe.stat().st_size
+        stripped_sz = cliff_strip_exe.stat().st_size
+        require(
+            stripped_sz < unstripped_sz,
+            f"expected stripped binary ({stripped_sz} B) < unstripped ({unstripped_sz} B)",
+        )
+        cliff_strip_exec = run_cmd([cliff_strip_exe, "--", "-user-arg"], aot_env, cwd=iso)
+        require(
+            cliff_strip_exec.returncode == 0 and cliff_strip_exec.stdout == cliff_ref.stdout,
+            f"stripped span_cliff execution failed:\n{cliff_strip_exec.stdout}\n{cliff_strip_exec.stderr}",
+        )
+        cliff_strip_stats = parse_stats(cliff_strip_exec.stderr)
+        require(
+            int(cliff_strip_stats.get("aot_procs", "0")) >= 2
+            and int(cliff_strip_stats.get("sync_cold", "0")) == 5
+            and int(cliff_strip_stats.get("deopts", "99")) == 0,
+            f"unexpected stats on stripped span_cliff:\n{cliff_strip_exec.stderr}",
+        )
+
+        # Verify --strip also handles mixed module with explicit-deopt & recursive procedures (fixture)
+        fix_unstripped_exe = exe_path(iso / "fixture_nostdlib_unstripped")
+        fix_stripped_exe = exe_path(iso / "fixture_nostdlib_stripped")
+        fu_res = run_cmd([rxforge, "-O2", "--no-stdlib", "-o", str(fix_unstripped_exe), str(rxbin)], aot_env)
+        fs_res = run_cmd([rxforge, "-O2", "--strip", "--no-stdlib", "-o", str(fix_stripped_exe), str(rxbin)], aot_env)
+        require(
+            fu_res.returncode == 0 and fs_res.returncode == 0
+            and fix_stripped_exe.stat().st_size < fix_unstripped_exe.stat().st_size,
+            f"fixture --strip build/size check failed:\n{fu_res.stderr}\n{fs_res.stderr}",
+        )
+        fs_exec = run_cmd([fix_stripped_exe], aot_env, cwd=iso)
+        require(
+            fs_exec.returncode == 0 and fs_exec.stdout == ref.stdout,
+            f"fixture --strip execution mismatch:\n{fs_exec.stdout}\n{fs_exec.stderr}",
+        )
+
+        # Verify --autoload, --no-jit, and --p exit 2 with clean diagnostic on --strip binary
+        for bad_wrap in (["--autoload"], ["--no-jit"], ["--p", "dummy_plugin"]):
+            bad_run = run_cmd([cliff_strip_exe, *bad_wrap], base_env, cwd=iso)
+            require(
+                bad_run.returncode == 2 and "built with --strip" in bad_run.stderr,
+                f"expected exit 2 '--strip' diagnostic for {bad_wrap}, got rc={bad_run.returncode}:\n{bad_run.stderr}",
+            )
+
+        # Verify META_INITIALIZER cross-module call into an AOT loop callee works under rxforge -s
+        if rxlink.is_file():
+            init_dir = work / "init_strip_2mod"
+            init_dir.mkdir()
+            init_callee_src = init_dir / "init_callee.rxas"
+            init_callee_src.write_text(
+                ".globals=0\n"
+                "init_loop_sum() .locals=4 .expose=init.loop_sum\n"
+                "    .meta \"init.loop_sum\"=\"b\" \".int\" init_loop_sum() \"n=.int\"\n"
+                "    load r1, 0\n"
+                "    load r2, 1\n"
+                "il_top:\n"
+                "    bgt il_done, r2, a1\n"
+                "    iadd r1, r1, r2\n"
+                "    inc r2\n"
+                "    br il_top\n"
+                "il_done:\n"
+                "    ret r1\n",
+                encoding="utf-8",
+            )
+            init_root_src = init_dir / "init_root.rxas"
+            init_root_src.write_text(
+                ".globals=1\n"
+                "g0 .expose=init.state\n"
+                "init_loop_sum() .expose=init.loop_sum\n"
+                "    .meta \"init.loop_sum\"=\"b\" \".int\" init_loop_sum() \"n=.int\"\n\n"
+                "mod_init() .locals=4 .expose=init.mod_init\n"
+                "    .meta \"init.mod_init\"=\"b\" \".void\" mod_init() \"\"\n"
+                "    .meta \"init.mod_init\"=\".initializer\" \".void\" mod_init() \"\"\n"
+                "    load r1, 10\n"
+                "    call1 g0, init_loop_sum(), r1\n"
+                "    ret\n\n"
+                "main() .locals=5\n"
+                "    load r1, 20\n"
+                "    call1 r2, init_loop_sum(), r1\n"
+                "    iadd r3, g0, r2\n"
+                "    itos r3\n"
+                "    say r3\n"
+                "    ret 0\n",
+                encoding="utf-8",
+            )
+            ic_stem = init_dir / "init_callee"
+            ir_stem = init_dir / "init_root"
+            require(run_cmd([rxas, "-n", "-o", str(ic_stem), str(init_callee_src)], base_env).returncode == 0, "rxas init_callee failed")
+            require(run_cmd([rxas, "-n", "-o", str(ir_stem), str(init_root_src)], base_env).returncode == 0, "rxas init_root failed")
+            init_linked_stem = init_dir / "init_linked"
+            il_res = run_cmd(
+                [rxlink, "-o", str(init_linked_stem), str(ir_stem.with_suffix(".rxbin")), str(ic_stem.with_suffix(".rxbin"))],
+                base_env,
+            )
+            require(il_res.returncode == 0, f"rxlink init_linked failed:\n{il_res.stderr}")
+            init_strip_exe = exe_path(iso / "init_strip_forged")
+            is_res = run_cmd(
+                [rxforge, "-O2", "-s", "--no-stdlib", "-o", str(init_strip_exe), str(init_linked_stem.with_suffix(".rxbin"))],
+                aot_env,
+            )
+            require(is_res.returncode == 0 and init_strip_exe.is_file(), f"rxforge -s init_linked failed:\n{is_res.stderr}")
+            is_exec = run_cmd([init_strip_exe], aot_env, cwd=iso)
+            require(
+                is_exec.returncode == 0 and is_exec.stdout.splitlines() == ["265"],
+                f"stripped META_INITIALIZER cross-module exe failed (expected 55+210=265):\n{is_exec.stdout}\n{is_exec.stderr}",
+            )
+
+        # Verify >16384-word non-AOT interpreted caller calling a 0-arg object-returning AOT
+        # factory repeatedly into the same result_reg (result_reg->num_attributes > 0 on iter >= 2)
+        # works cleanly under rxforge -s and stays on the native AOT fast path!
+        huge_src = work / "huge_interp_0arg_factory.rxas"
+        huge_pad = "\n".join(["    load r5, 1\n    iadd r4, r4, r5" for _ in range(3300)])
+        huge_src.write_text(
+            ".globals=0\n"
+            "main() .locals=4\n"
+            "    call r1, huge_interp_caller()\n"
+            "    itos r1\n"
+            "    say r1\n"
+            "    ret 0\n\n"
+            "box_factory() .locals=4\n"
+            "    null r0\n"
+            "    minattrs r0, 2, 0\n"
+            "    attrlink r1, r0, 1\n"
+            "    load r1, 77\n"
+            "    unlink r1\n"
+            "    attrlink r1, r0, 2\n"
+            "    load r1, 23\n"
+            "    unlink r1\n"
+            "    ret r0\n\n"
+            "huge_interp_caller() .locals=8\n"
+            "    load r1, 0\n"
+            "    load r2, 1\n"
+            "    load r4, 0\n"
+            f"{huge_pad}\n"
+            "hc_loop:\n"
+            "    bgt hc_done, r2, 6\n"
+            "    call r3, box_factory()\n"
+            "    attrlink r6, r3, 1\n"
+            "    attrlink r7, r3, 2\n"
+            "    iadd r1, r1, r6\n"
+            "    iadd r1, r1, r7\n"
+            "    unlink r6\n"
+            "    unlink r7\n"
+            "    inc r2\n"
+            "    br hc_loop\n"
+            "hc_done:\n"
+            "    iadd r1, r1, r4\n"
+            "    ret r1\n",
+            encoding="utf-8",
+        )
+        huge_stem = work / "huge_interp_0arg_factory"
+        huge_asm = run_cmd([rxas, "-n", "-o", str(huge_stem), str(huge_src)], base_env)
+        require(huge_asm.returncode == 0, f"rxas failed on huge_interp_0arg_factory:\n{huge_asm.stderr}")
+        huge_exe = exe_path(iso / "huge_interp_0arg_stripped")
+        huge_build = run_cmd(
+            [rxforge, "-O2", "-s", "--no-stdlib", "-o", str(huge_exe), str(huge_stem.with_suffix(".rxbin"))],
+            aot_env,
+        )
+        require(huge_build.returncode == 0 and huge_exe.is_file(), f"rxforge -s huge_interp_0arg failed:\n{huge_build.stderr}")
+        huge_run = run_cmd([huge_exe], aot_env, cwd=iso)
+        require(
+            huge_run.returncode == 0 and huge_run.stdout.splitlines() == ["3900"],
+            f"huge_interp_0arg_stripped failed (expected 6*100 + 3300 = 3900):\n{huge_run.stdout}\n{huge_run.stderr}",
+        )
+        huge_stats = parse_stats(huge_run.stderr)
+        require(
+            int(huge_stats.get("root_calls", "0")) >= 6 and int(huge_stats.get("deopts", "99")) == 0,
+            f"expected all 6 0-arg box_factory() calls to enter AOT even with num_attributes>0:\n{huge_run.stderr}",
+        )
+
+        # Verify rxcpack (rxvmlib.c) accepts --no-autoload --a and -- without leaking into Rexx argv
+        arg_src = work / "pack_arg_check.rxas"
+        arg_src.write_text(
+            ".globals=0\n"
+            "main() .locals=4\n"
+            "    itos a0\n"
+            "    say a0\n"
+            "    beq done, a0, 0\n"
+            "    attrlink r1, a1, 1\n"
+            "    say r1\n"
+            "    unlink r1\n"
+            "done:\n"
+            "    ret 0\n",
+            encoding="utf-8",
+        )
+        arg_stem = work / "pack_arg_check"
+        arg_asm = run_cmd([rxas, "-n", "-o", str(arg_stem), str(arg_src)], base_env)
+        require(arg_asm.returncode == 0, f"rxas failed on pack_arg_check:\n{arg_asm.stderr}")
+
+        rxcpack_bin = (vm.parent / f"rxcpack{exe_suf}").resolve()
+        cfg_cc_file = vm.parent / "crexx_native_compiler"
+        cfg_style_file = vm.parent / "crexx_native_compiler_style"
+        if rxcpack_bin.is_file() and cfg_cc_file.is_file() and os.name != "nt":
+            cc_drv = cfg_cc_file.read_text(encoding="utf-8").splitlines()[0].strip()
+            cc_style = (
+                cfg_style_file.read_text(encoding="utf-8").splitlines()[0].strip()
+                if cfg_style_file.is_file()
+                else ""
+            )
+            if cc_drv and cc_style != "MSVC" and (vm.parent / "librxvml.a").is_file():
+                pack_c_base = work / "pack_arg_check_c"
+                p_res = run_cmd([rxcpack_bin, "-o", str(pack_c_base), str(arg_stem)], base_env)
+                require(p_res.returncode == 0, f"rxcpack failed:\n{p_res.stderr}")
+                pack_c = pack_c_base.with_suffix(".c")
+                pack_exe = exe_path(iso / "pack_arg_check_exe")
+                dec_archives = sorted(vm.parent.glob("*decimal_manual.a"))
+                extra_ldflags = []
+                ldflags_file = vm.parent / "crexx_native_ldflags"
+                if ldflags_file.is_file():
+                    extra_ldflags.extend(ldflags_file.read_text(encoding="utf-8").split())
+                libs_file = vm.parent / "crexx_native_libs"
+                if libs_file.is_file():
+                    extra_ldflags.extend(libs_file.read_text(encoding="utf-8").split())
+                cc_cmd = [
+                    cc_drv,
+                    str(pack_c),
+                    "-o",
+                    str(pack_exe),
+                    f"-L{vm.parent}",
+                    "-lrxvml",
+                    "-lrxpashim",
+                    "-lrxvmplugin",
+                    "-lrxvmref",
+                    "-lrxvmmemory",
+                    "-lrxbin",
+                    "-lplatform",
+                    *(str(a) for a in dec_archives),
+                    "-ldecnumber",
+                    "-lavl_tree",
+                    "-lrxpa",
+                    "-lm",
+                    *extra_ldflags,
+                ]
+                cc_res = run_cmd(cc_cmd, base_env)
+                require(
+                    cc_res.returncode == 0 and pack_exe.is_file(),
+                    f"linking rxcpack test exe failed:\n{cc_res.stdout}\n{cc_res.stderr}",
+                )
+                for delim in ("--a", "--"):
+                    pr = run_cmd([pack_exe, "--no-autoload", delim, "--flag-for-rexx"], base_env, cwd=iso)
+                    require(
+                        pr.returncode == 0 and pr.stdout.splitlines() == ["1", "--flag-for-rexx"],
+                        f"rxvmlib wrapper '{delim}' failed (leaked or rejected):\nstdout={pr.stdout}\nstderr={pr.stderr}",
+                    )
+        if crexx_drv.is_file():
+            cd_chk = run_cmd([crexx_drv, "--no-autoload", "--a", "--version"], base_env)
+            require(
+                cd_chk.returncode == 0,
+                f"crexx packed driver rejected --no-autoload --a:\n{cd_chk.stdout}\n{cd_chk.stderr}",
+            )
+
     print(f"RXVM_JIT_AOT_PASS|vm={vm.name}")
 
 

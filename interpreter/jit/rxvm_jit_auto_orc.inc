@@ -62,6 +62,8 @@ static std::unique_ptr<llvm::TargetMachine> create_aot_target_machine(
         return nullptr;
     }
     llvm::TargetOptions aot_opts;
+    aot_opts.FunctionSections = true;
+    aot_opts.DataSections = true;
     std::string feat_str = host_jtmb.getFeatures().getString();
     std::unique_ptr<llvm::TargetMachine> tm(
         auto_create_aot_tm_impl(target, tt, host_jtmb.getCPU(), feat_str, aot_opts,
@@ -90,6 +92,8 @@ static std::unique_ptr<llvm::TargetMachine> create_wasm32_target_machine(
         return nullptr;
     }
     llvm::TargetOptions wasm_opts;
+    wasm_opts.FunctionSections = true;
+    wasm_opts.DataSections = true;
     std::unique_ptr<llvm::TargetMachine> tm(
         auto_create_aot_tm_impl(
             target, tt, "generic",
@@ -4504,8 +4508,14 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
     hdr.module_count = req->module_count;
     hdr.compiled_proc_count = batch.proc_count;
     hdr.flags = req->target_kind;
-    if (req->snapshot != nullptr && req->target_kind == RXVM_FORGE_TARGET_NATIVE) {
+    const bool has_native_snapshot =
+        (req->snapshot != nullptr && req->target_kind == RXVM_FORGE_TARGET_NATIVE);
+    const bool strip_snapshot_pkg = (has_native_snapshot && req->strip_mode != 0);
+    if (has_native_snapshot) {
         hdr.flags |= RXVM_FORGE_PKG_FLAG_HAS_SNAPSHOT;
+        if (strip_snapshot_pkg) {
+            hdr.flags |= RXVM_FORGE_PKG_FLAG_STRIPPED;
+        }
     }
     hdr.layout = *batch.layout;
 
@@ -4545,7 +4555,7 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
 
     llvm::Constant *rxbin_ptr_const = llvm::ConstantPointerNull::get(ptr);
     size_t rxbin_len = 0u;
-    if (req->rxbin_data && req->rxbin_size > 0u) {
+    if (!strip_snapshot_pkg && req->rxbin_data && req->rxbin_size > 0u) {
         auto *bin_init = llvm::ConstantDataArray::get(
             *ctx, llvm::ArrayRef<uint8_t>(req->rxbin_data, req->rxbin_size));
         auto *bin_gv = new llvm::GlobalVariable(

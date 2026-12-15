@@ -8819,7 +8819,8 @@ int rxvm_forge_compile_context_unit(rxvm_context *context,
                                     const uint32_t *module_base_overrides,
                                     int emit_main_entry,
                                     uint32_t extra_pkg_count,
-                                    const char *const *extra_pkg_symbols) {
+                                    const char *const *extra_pkg_symbols,
+                                    int strip_mode) {
     if (!context || !output_object_path || !*output_object_path) return 2;
 #ifdef RXVM_AUTO_JIT
     if (rxvm_link(context) != 0) {
@@ -8843,10 +8844,12 @@ int rxvm_forge_compile_context_unit(rxvm_context *context,
                                               module_base_overrides,
                                               emit_main_entry,
                                               extra_pkg_count,
-                                              extra_pkg_symbols);
+                                              extra_pkg_symbols,
+                                              strip_mode);
     rxvm_memory_leave(prev);
     return rc;
 #else
+    (void)strip_mode;
     (void)compile_mod_begin;
     (void)compile_mod_end;
     (void)base_proc_id;

@@ -63,7 +63,7 @@ static void forge_wrapper_help(void) {
         "  --autoload       Enable runtime RXBIN dependency autoload\n"
         "  --no-autoload    Disable runtime RXBIN dependency autoload (default)\n"
         "  --no-jit         Force pure bytecode interpreter fallback (disable forged fns)\n"
-        "  --a              End wrapper options and pass remaining flags to program\n\n"
+        "  --a, --          End wrapper options and pass remaining flags to program\n\n"
         "Wrapper options (if any) must precede program arguments.\n";
     printf("%s", msg);
 }
@@ -75,6 +75,7 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
     int rc;
     uint32_t pk;
     int used_dyn_plugin = 0;
+    int is_stripped_pkg = 0;
 
     platform_install_signal_handlers();
 
@@ -96,6 +97,13 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
     if (!pkgs || pkg_count == 0u) {
         fprintf(stderr, "ERROR: forged executable contains no RXFORGE packages\n");
         return 2;
+    }
+    for (pk = 0u; pk < pkg_count; ++pk) {
+        if (pkgs[pk] && pkgs[pk]->header &&
+            (pkgs[pk]->header->flags & RXVM_FORGE_PKG_FLAG_STRIPPED) != 0u) {
+            is_stripped_pkg = 1;
+            break;
+        }
     }
 
     rxinimod(&context);
@@ -178,6 +186,10 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
                 clear_rxvmplugin_factories();
                 return 2;
             }
+            if (is_stripped_pkg) {
+                used_dyn_plugin = 1;
+                continue;
+            }
             plug_rc = load_rxvmplugin(context.location, argv[i]);
             if (plug_rc) {
                 fprintf(stderr, "ERROR loading VM plugin %s (%d)\n", argv[i], plug_rc);
@@ -191,6 +203,17 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
 #endif
         /* Unrecognized option belongs to the forged cREXX program itself. */
         break;
+    }
+
+    if (is_stripped_pkg &&
+        (context.autoload_enabled || used_dyn_plugin || context.jit_mode == 1u ||
+         context.debug_mode != 0)) {
+        fprintf(stderr,
+                "ERROR: forged executable was built with --strip (closed-world mode; "
+                "--autoload, --p, and --no-jit are unavailable)\n");
+        rxfremod(&context);
+        clear_rxvmplugin_factories();
+        return 2;
     }
 
     if (pkg_count == 1u && !context.autoload_enabled && !used_dyn_plugin &&

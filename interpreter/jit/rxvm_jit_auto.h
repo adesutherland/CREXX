@@ -532,6 +532,7 @@ typedef enum rxvm_forge_target_kind {
 
 enum {
     RXVM_FORGE_PKG_FLAG_HAS_SNAPSHOT = (1u << 8),
+    RXVM_FORGE_PKG_FLAG_STRIPPED = (1u << 9),
     RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN = (1u << 0),
     RXVM_FORGE_SNAP_FLAG_HAS_INITIALIZER = (1u << 1),
     RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ = (1u << 2),
@@ -667,6 +668,7 @@ typedef struct rxvm_forge_object_request {
     uint32_t extra_pkg_count;
     const char *const *extra_pkg_symbols;
     const rxvm_forge_snapshot_v1 *snapshot;
+    int strip_mode;
 } rxvm_forge_object_request;
 
 int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
@@ -780,7 +782,8 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
                                      const uint32_t *module_base_overrides,
                                      int emit_main_entry,
                                      uint32_t extra_pkg_count,
-                                     const char *const *extra_pkg_symbols);
+                                     const char *const *extra_pkg_symbols,
+                                     int strip_mode);
 void rxvm_jit_auto_on_backedge(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
                                struct proc_runtime *proc);
 int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,

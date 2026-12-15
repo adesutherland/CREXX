@@ -790,7 +790,8 @@ int rxvm_forge_compile_context_unit(rxvm_context *context,
                                     const uint32_t *module_base_overrides,
                                     int emit_main_entry,
                                     uint32_t extra_pkg_count,
-                                    const char *const *extra_pkg_symbols);
+                                    const char *const *extra_pkg_symbols,
+                                    int strip_mode);
 /* Preserve normal program status while reporting an unhandled VM signal
  * separately to an embedding host. */
 int rxvm_run_capturing_signal(rxvm_context *context, int argc, char *argv[],

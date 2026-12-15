@@ -68,7 +68,8 @@ static void help() {
             "                   Write the instruction-sequence execution profile\n"
 #endif
             "  --l location     Working Location (directory)\n"
-            "  --v              Prints cREXX Wrapper Version\n\n"
+            "  --v              Prints cREXX Wrapper Version\n"
+            "  --a, --          End wrapper options and pass remaining flags to program\n\n"
             "Wrapper options (if any) must be the first arguments and program arguments follow\n";
 
     printf("%s",helpMessage);
@@ -119,6 +120,10 @@ int main(int argc, char *argv[]) {
 
     /* Parse arguments  */
     for (i = 1; i < argc && argv[i][0] == '-'; i++) {
+        if (strcmp(argv[i], "--a") == 0 || strcmp(argv[i], "--") == 0) {
+            i++;
+            goto end_wrapper_args;
+        }
         if (strcmp(argv[i], "--autoload") == 0) {
             context.autoload_enabled = 1u;
             continue;
