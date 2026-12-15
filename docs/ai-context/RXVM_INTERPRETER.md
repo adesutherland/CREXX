@@ -3287,6 +3287,15 @@ static forged-package binder under `interpreter/jit/`:
        producing standard native PIC objects or V8-validatable
        `wasm32-unknown-emscripten` relocatable WASM objects/archives with
        inline WASM `i64` 62-bit decimal and `f64` float lowering.
+  - With `-s`, closed native snapshots compact each shared constant pool
+    after removing unused bytecode. Retained operands, procedures, exposures,
+    initializers and observable metadata keep their targets. Graph IDs remain
+    independent of pool offsets. The forge builder owns the relocated copy
+    and keeps the original literals alive through object emission. If a pool
+    cannot be validated or copied, it remains intact.
+  - `CREXX_RXVM_JIT_AUTO_STATS=1` reports snapshot code words and pool bytes.
+    Level `2` also lists owned procedures exceeding the AOT size limits,
+    including cold bodies. A procedure can stay interpreted for other reasons.
 - **Converged WebAssembly Runtime (`ports/ui-web-wasm/`, `RXWASM-01`)**:
   - **`rxwasm`** (`rxwasm.js` + `rxwasm.wasm`, `377 KiB` raw / `145 KiB` gzipped
     in `MinSizeRel` LTO + `emmalloc`) executes `.rxbin` closures dynamically on

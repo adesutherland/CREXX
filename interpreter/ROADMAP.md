@@ -47,7 +47,7 @@ Retain a pool intact when its references cannot be safely classified.
 
 1. **Step 1** (RF-AC1–2, done locally). Share the native call boundary, lower
    eligible calls and verify both concrete VMs before local integration.
-2. **Step 3** (RF-AC3–4, todo). With Step 1 in place, remap owned snapshot
+2. **Step 3** (RF-AC3–4, done locally). With Step 1 in place, remap owned snapshot
    pools, check retained behaviour and report measurements for Stage 2.
 
 ## Pre-Release-1 Clean-Slate Mandate

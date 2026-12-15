@@ -239,6 +239,23 @@ def exe_path(stem: Path) -> Path:
     return stem.with_suffix(".exe") if os.name == "nt" else stem
 
 
+def assemble_witness(rxas, source, work, env):
+    rxbin = work / (source.stem + ".rxbin")
+    asm = run_cmd([rxas, "-n", "-o", rxbin, source], env)
+    require(asm.returncode == 0 and rxbin.is_file(), f"{source.name} assembly failed:\n{asm.stderr}")
+    return rxbin
+
+
+def run_forged_witness(rxforge, rxbin, flags, expected, iso, env):
+    executable = exe_path(iso / (rxbin.stem + ("_stripped" if flags else "_full")))
+    build = run_cmd([rxforge, "-O2", *flags, "--no-stdlib", "-o", executable, rxbin], env)
+    require(build.returncode == 0, f"{rxbin.name} rxforge {flags}:\n{build.stderr}")
+    run = run_cmd([executable], env, cwd=iso)
+    require(run.returncode == 0 and run.stdout.splitlines() == expected,
+            f"{rxbin.name} rxforge {flags}: expected {expected}, got {run.stdout!r}\n{run.stderr}")
+    return executable, build, run
+
+
 def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
     (iso / "entries").mkdir()
     (iso / "entries" / "only.entry").touch()
@@ -251,11 +268,9 @@ def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
     }
     for name, expected in witnesses.items():
         source = Path(__file__).with_name("rxas") / f"{name}.rxas"
-        stem = work / name
-        asm = run_cmd([rxas, "-n", "-o", stem, source], aot_env)
-        require(asm.returncode == 0, f"{name} assembly failed:\n{asm.stderr}")
+        rxbin = assemble_witness(rxas, source, work, aot_env)
         for mode, env in [("--no-jit", aot_env), ("--jit", jit_env)]:
-            run = run_cmd([vm, mode, stem], env, cwd=iso)
+            run = run_cmd([vm, mode, rxbin], env, cwd=iso)
             require(
                 run.returncode == 0 and run.stdout.splitlines() == expected,
                 f"{name} {mode}: expected {expected}, got {run.stdout!r}\n{run.stderr}",
@@ -267,15 +282,7 @@ def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
 
         code_words = []
         for flags in ([], ["-s"]):
-            executable = exe_path(iso / (name + ("_stripped" if flags else "_full")))
-            build = run_cmd([rxforge, "-O2", *flags, "--no-stdlib", "-o", executable,
-                             stem.with_suffix(".rxbin")], aot_env)
-            require(build.returncode == 0, f"{name} rxforge {flags}:\n{build.stderr}")
-            run = run_cmd([executable], aot_env, cwd=iso)
-            require(
-                run.returncode == 0 and run.stdout.splitlines() == expected,
-                f"{name} rxforge {flags}: expected {expected}, got {run.stdout!r}\n{run.stderr}",
-            )
+            _, build, run = run_forged_witness(rxforge, rxbin, flags, expected, iso, aot_env)
             if name == "forge_native_rxpa":
                 stats = parse_stats(run.stderr)
                 # main has SAY, leaving exactly hot_loop and read_entries eligible.
@@ -294,6 +301,62 @@ def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
             # anchor and no retained instructions, including either RXPA call.
             require(code_words[0] - code_words[1] == 56 - 1,
                     f"native caller leaf did not compact: snapshot words {code_words}")
+
+
+def check_stripped_pool(rxas, vm, rxforge, rxlink, work, iso, aot_env):
+    sources = Path(__file__).parent
+    # The native leaf embeds 32 KiB of text and 32 KiB of binary data.
+    # Its unobserved source row owns a third 32 KiB payload.
+    text_literal = "forged string--/" * 2048
+    binary_literal = bytes(range(256)) * 128
+    source_line = "unused source++/" * 2048
+    leaf = work / "forge_pool_leaf.rxas"
+    template = (sources / "rxas" / "forge_pool_leaf.rxas.in").read_text(encoding="utf-8")
+    leaf.write_text(template.replace("@TEXT@", text_literal)
+                            .replace("@BINARY@", binary_literal.hex())
+                            .replace("@SOURCE@", source_line), encoding="utf-8")
+    main = assemble_witness(rxas, sources / "rxas" / "forge_pool_main.rxas", work, aot_env)
+    member = assemble_witness(rxas, leaf, work, aot_env)
+    shared = work / "forge_pool_linked.rxbin"
+    link = run_cmd([rxlink, "-o", shared, main, member], aot_env)
+    require(link.returncode == 0, f"pool witness link failed:\n{link.stderr}")
+
+    fixtures = [
+        (shared, ["65539", "live fallback text"]),
+        (assemble_witness(rxas, sources / "tests_selector_descriptors.rxas", work, aot_env),
+         ["PASS: Descriptor Selector Contracts"]),
+        (assemble_witness(rxas, sources / "tests_breakpoint_address.rxas", work, aot_env),
+         ["bp-source: say 'target'", "bp-event: ", "bp-symbol: target",
+          "breakpoint-tests-passed", "target"]),
+    ]
+    for rxbin, expected in fixtures:
+        ref = run_cmd([vm, "--no-jit", "--no-autoload", rxbin], aot_env)
+        require(ref.returncode == 0 and ref.stdout.splitlines() == expected,
+                f"{rxbin.name} interpreter: expected {expected}, got {ref.stdout!r}\n{ref.stderr}")
+        pool_sizes = []
+        file_sizes = []
+        for flags in ([], ["-s"]):
+            executable, build, run = run_forged_witness(rxforge, rxbin, flags, expected, iso, aot_env)
+            if rxbin == shared:
+                stats = parse_forge_stats(build.stderr)
+                require(stats.get("modules") == "2" and stats.get("cpool_scans") == "1",
+                        f"expected a single shared pool for both modules:\n{build.stderr}")
+                pool = stats.get("snap_pool_bytes")
+                require(pool is not None and int(pool) > 0, build.stderr)
+                pool_sizes.append(int(pool))
+                file_sizes.append(executable.stat().st_size)
+                stats = parse_stats(run.stderr)
+                require(stats.get("aot_procs") == "2" and int(stats.get("root_calls", 0)) > 0
+                        and stats.get("deopts") == "0" and stats.get("sync_cold") == "0",
+                        f"pool literal leaf did not run in AOT:\n{run.stderr}")
+
+        if rxbin == shared:
+            payload_bytes = len(text_literal) + len(binary_literal) + len(source_line)
+            require(pool_sizes[0] - pool_sizes[1] >= payload_bytes
+                    and pool_sizes[1] < len(binary_literal),
+                    f"stripped snapshot retained a large literal or dead source: {pool_sizes}")
+            require(file_sizes[0] - file_sizes[1] >= payload_bytes,
+                    f"stripped executable retained duplicated payload: {file_sizes}")
 
 
 def main() -> None:
@@ -608,6 +671,7 @@ def main() -> None:
         # 7. Multi-module rxlink shared constant-pool startup & AOT memoization check
         rxlink = (vm.parent / f"rxlink{exe_suf}").resolve()
         if rxlink.is_file():
+            check_stripped_pool(rxas, vm, rxforge, rxlink, work, iso, aot_env)
             shared_dir = work / "shared_pool_8mod"
             shared_dir.mkdir()
             member_bins: list[Path] = []

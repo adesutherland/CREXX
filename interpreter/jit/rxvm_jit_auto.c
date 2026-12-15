@@ -7845,6 +7845,7 @@ const char *rxvm_forge_canonical_stdlib_symbol(const char *pkg_stem) {
 }
 
 typedef struct forge_snapshot_builder {
+    uint8_t **owned_pools;
     const uint8_t **pool_ptrs;
     uint64_t *pool_sizes;
     uint32_t pool_count;
@@ -7888,6 +7889,10 @@ typedef struct forge_snapshot_builder {
 
 static void free_forge_snapshot_builder(forge_snapshot_builder *b) {
     if (!b) return;
+    if (b->owned_pools) {
+        for (uint32_t i = 0; i < b->pool_count; ++i) free(b->owned_pools[i]);
+        free(b->owned_pools);
+    }
     free((void *)b->pool_ptrs);
     free(b->pool_sizes);
     if (b->graph_blobs) {
@@ -8058,6 +8063,8 @@ static int snap_proc_has_jtable_op(const module *m, const proc_runtime *pe) {
     return 0;
 }
 
+#include "rxvm_forge_pool.inc"
+
 static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                                              rxvm_jit_auto_state *st,
                                              size_t compile_mod_begin,
@@ -8102,6 +8109,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
     uint32_t snap_flags = 0u;
     int has_dyn_call_op = 0;
     int has_interrupt_or_sig_op = 0;
+    int has_provider_or_autoload = 0;
     if (ctx->num_interface_methods > 0u || ctx->num_interface_factories > 0u) {
         snap_flags |= RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN;
     }
@@ -8183,6 +8191,8 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     b->modules[mi].flags |= RXVM_FORGE_SNAP_MOD_FLAG_HAS_INITIALIZER;
                     snap_flags |= RXVM_FORGE_SNAP_FLAG_HAS_INITIALIZER;
                     mod_has_init_or_task[mi] = 1u;
+                } else if (me->base.type == META_PROVIDER || me->base.type == META_AUTOLOAD) {
+                    has_provider_or_autoload = 1;
                 } else if (me->base.type == META_TASK_TARGET) {
                     snap_flags |= RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ;
                     mod_has_init_or_task[mi] = 1u;
@@ -9265,6 +9275,12 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
         }
     }
 
+    if (strip_mode) {
+        int contracts = has_dyn_call_op || (snap_flags & (RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN |
+                                                          RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ));
+        snap_compact_pools(b, contracts, has_provider_or_autoload || b->native_sym_count != 0u,
+                           st->stats_enabled >= 1);
+    }
     out_snap->module_count = b->module_count;
     out_snap->pool_count = b->pool_count;
     out_snap->graph_count = b->graph_count;
@@ -9622,13 +9638,20 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
 
     uint32_t valid_n = 0;
     for (uint32_t i = 0; i < st->proc_count; ++i) {
-        if (!in_unit_proc[i] || !hot_reachable[i] ||
-            st->procs[i].state != AUTO_PROC_ELIGIBLE || !st->procs[i].proc) {
+        const auto_proc_slot *slot = &st->procs[i];
+        if (!in_unit_proc[i] || !slot->proc || slot->proc->end <= slot->proc->start) continue;
+        size_t span = slot->proc->end - slot->proc->start;
+        /* Count even cold bodies and those above the decoder's own hard
+         * limits. Report once per owned procedure, never once per import. */
+        if (span > 16384u || (uint64_t)span * (slot->owned_locals + UINT64_C(1)) > 2800000u) {
+            if (st->stats_enabled >= 2)
+                fprintf(stderr, "[rxforge-size] output=%s module=%s procedure=%s span=%zu"
+                                " owned_locals=%" PRIu32 " hot=%u\n",
+                        output_object_path, slot->mod->name ? slot->mod->name : "<unnamed>",
+                        auto_proc_name_str(slot), span, slot->owned_locals, (unsigned)hot_reachable[i]);
             continue;
         }
-        size_t span = st->procs[i].proc->end - st->procs[i].proc->start;
-        if (span > 16384u || span * (size_t)(st->procs[i].owned_locals + 1u) > 2800000u)
-            continue;
+        if (!hot_reachable[i] || slot->state != AUTO_PROC_ELIGIBLE) continue;
         if (decode_procedure(st, &st->procs[i], &descs[valid_n], &arenas[valid_n])) {
             uint32_t hl = 0, cmp = 0;
             int hloop = 0, hmkref = 0;
