@@ -2272,44 +2272,31 @@ service: class
     constant FLAG_MAY_SIGNAL = 16
     constant FLAG_NUMSCI_STRIPPED = 32
     constant FLAG_HAS_STAGED_RET = 64
-    constant MAX_CAPSULE_CONST_BYTES = 4096
     cells = .binary; insn_words_in = .binary; raw = .binary; eraw = .binary; empty_bin = .binary
-    max_id = .int; g_max = .int; g_slot = .int; wspan = .int; w = .int; i = .int; j = .int; d = .int
+    max_id = .int; g_max = .int; wspan = .int; w = .int; i = .int; j = .int
     op = .int; fbase = .int; ar = .int; spack = .int; otype = .int; op_val = .int
     word_to_insn = .binary; insn_words = .binary; raw_insns = .int
     tombstone = .binary; is_leader = .binary
     rej = .int; obs = .int; flw = .int; imp = .int; sem = .int; rkind = .int
-    peff = .int; pop_idx = .int; bmask = .int; rmask = .int; wmask = .int; maysig = .int
+    peff = .int; pop_idx = .int; bmask = .int; rmask = .int; wmask = .int
     uses_globals = .int; calls_private = .int; uses_a0 = .int; max_formal = .int
     formal_wmask = .int; ref_emask = .int; has_result = .int
     t_locals = .int; t_nlen = .int; exp_nlen = .int; t_pname = .string; t_cname = .string; t_exp = .int
-    t_word = .int; t_insn = .int; r_part = .int; r_ord = .int
-    entry_num_insn = .int; entry_can_scan = .int; other_ctx_r = .int; other_ctx_w = .int
-    total_ctx_w = .int; ctx_r = .int; ctx_w = .int; num_wmask = .int; ctx_mode = .int
-    numsci_stripped = .int; proc_may_signal = .int; reflife_may_signal = .int
-    v1 = .int; v2 = .int; v3 = .int; sym_id = .int
+    t_insn = .int; r_part = .int; r_ord = .int
+    num_wmask = .int; ctx_mode = .int
+    numsci_stripped = .int; proc_may_signal = .int
+    sym_id = .int
     touched_setter_mask = .int; stack_ops = .int; sig_str = .string; scode = .int
     sig_pmask = .int; has_links = .int; has_attrlink = .int; reg_v = .int; r_is_w = .int
     f_ord = .int; link_formal = .binary; local_f = .int; rcnt_v = .int
-    num_blocks = .int; insn_to_blk = .binary; blk_start = .binary; blk_end = .binary
-    b = .int; b_vis = .binary; b_q = .binary; q_head = .int; q_tail = .int
-    reach_rets = .int; last_i = .int; last_op = .int; succ_b = .int
-    b_lmask = .binary; b_lvis = .binary; cur_lmask = .int; ret_unlinks = .binary
-    lreg = .int; lbit = .int
-    b_sdepth = .binary; b_sstack = .binary; b_hstate = .binary; b_svis = .binary
-    cur_depth = .int; cur_stack = .binary; cur_h = .binary; tmp_h = .binary
-    unprot_mask = .int; unrest_mask = .int; ret_drains = .binary; ret_dcounts = .binary
-    found_d = .int; sv_pack = .int; sv_sig = .int; sv_h = .int
-    hs = .int; hm = .int; ht = .int; c_sig = .int; has_caller_save = .int
-    same_s = .int; h_changed = .int; succ_hs = .int; uw_d = .int
-    base_locals = .int; r_ret_tmp = .int; temp_locals = .int
-    old_to_new = .binary; norm_cells = .binary; norm_words = .int; norm_insns = .int
-    last_live = .int; exit_idx = .int
-    cap_cmeta = .binary; cap_cdata = .binary; cap_cdata_len = .int; cap_ccount = .int
-    sig_pool_ids = .binary; orig_sig_pids = .binary
-    c_idx = .int; c_bytes = .binary; c_flags = .int; c_kind = .int; c_off = .int; c_len = .int
-    exp_op = .int; imp_reg = .int; mapped_r = .int; ul_mask = .int; dr_cnt = .int
-    br_old_i = .int; br_new_i = .int; cap_blob = .binary; cap_pos = .int; p_flags = .int
+    ret_unlinks = .binary
+    lreg = .int
+    ret_drains = .binary; ret_dcounts = .binary
+    c_sig = .int
+    temp_locals = .int
+    norm_insns = .int
+    orig_sig_pids = .binary
+    cap_blob = .binary; p_flags = .int
     ps = .proc_summary
 
     cells = dereference cells_ref
@@ -2371,14 +2358,10 @@ service: class
     <packed..int>(0) is_leader = 1
     <packed..int>(raw_insns) is_leader = 0
 
-    call buf_ensure_cap sig_pool_ids, 256
     call buf_ensure_cap orig_sig_pids, 256
     do c_sig = 0 to 31
       <packed..int>(c_sig) orig_sig_pids = -1
     end
-    call buf_ensure_cap cur_stack, 256
-    call buf_ensure_cap cur_h, 256
-    call buf_ensure_cap tmp_h, 256
 
     /* Pass 2 (O(I)): Evaluate DUTY-REFLECT, DUTY-MODULE-SCOPE, branch span,
      * register partitions, formal writes, refmake mask, policy scan, and leaders.
@@ -2605,6 +2588,100 @@ service: class
       end
     end
 
+    num_wmask = 0; ctx_mode = 0; numsci_stripped = 0; proc_may_signal = 0
+    sig_pmask = 0
+    if rej = 0 then do
+      rej = seal_verify_links_and_signals(cells, insn_words, word_to_insn, tombstone, ,
+          sw, branch_is_insn, raw_insns, p_locals, ,
+          is_leader, has_attrlink, globals, ref_emask, ,
+          num_wmask, ctx_mode, numsci_stripped, proc_may_signal, ,
+          pool_idx, pools, ov_kind, ov_data, ,
+          has_links, touched_setter_mask, stack_ops, ,
+          ret_unlinks, sig_pmask, ret_dcounts, ret_drains, ticks_acc)
+    end
+
+    if decl_arity < 0 then decl_arity = max_formal
+    else if max_formal > decl_arity & uses_a0 = 0 then decl_arity = max_formal
+    p_flags = 0
+    if uses_a0 then p_flags = p_flags <or> FLAG_USES_A0
+    if uses_globals then p_flags = p_flags <or> FLAG_USES_GLOBALS
+    if has_initializer then p_flags = p_flags <or> FLAG_MODULE_INIT
+    if calls_private then p_flags = p_flags <or> FLAG_CALLS_PRIVATE
+    if proc_may_signal then p_flags = p_flags <or> FLAG_MAY_SIGNAL
+    if numsci_stripped then p_flags = p_flags <or> FLAG_NUMSCI_STRIPPED
+    if has_result then p_flags = p_flags <or> FLAG_HAS_STAGED_RET
+
+    /* Rejections still report the original frame and staged result.
+     * Only publish a header after the stream and its bound map agree. */
+    temp_locals = p_locals + has_result
+    norm_insns = 0
+    cap_blob = empty_bin
+    if rej = 0 then do
+      rej = seal_encode_capsule(cells, insn_words, word_to_insn, tombstone, ,
+          sw, branch_is_insn, raw_insns, p_locals, globals, ,
+          pool_idx, max_id, g_max, pools, graph, ,
+          ov_kind, ov_data, ov_exp, orig_sig_pids, ,
+          sig_pmask, ref_emask, has_result, max_insns, ,
+          ret_unlinks, ret_dcounts, ret_drains, ,
+          temp_locals, norm_insns, cap_blob, bound_map_out, ticks_acc)
+    end
+    if rej = 0 then do
+      <at..u8>(0) cap_blob = 82
+      <at..u8>(1) cap_blob = 88
+      <at..u8>(2) cap_blob = 73
+      <at..u8>(3) cap_blob = 49
+      <at..u32>(4) cap_blob = _isa_digest
+      <at..u8>(8) cap_blob = decl_arity
+      <at..u8>(9) cap_blob = max_formal
+      <at..u8>(10) cap_blob = has_result
+      <at..u8>(11) cap_blob = ctx_mode
+      <at..u16>(12) cap_blob = temp_locals
+      <at..u16>(14) cap_blob = norm_insns
+      <at..u32>(16) cap_blob = p_flags
+      <at..u32>(20) cap_blob = num_wmask
+      <at..u32>(24) cap_blob = sig_pmask
+      <at..u32>(28) cap_blob = formal_wmask
+      <at..u32>(32) cap_blob = ref_emask
+    end
+
+    ps = .proc_summary(p_idx, p_name, exp_name, is_exposed, (rej = 0), rej, raw_insns, norm_insns, max(0, decl_arity), max_formal, has_result, ctx_mode, numsci_stripped, temp_locals, p_flags, num_wmask, sig_pmask, formal_wmask, ref_emask, leg_i6, cap_blob)
+    return ps
+
+  /** Check numeric context, link balance and signal policy on one block graph.
+   * Reuse the reachability queue. Return actions and summary masks
+   * survive this pass. A nonzero reason stops encoding.
+   */
+  seal_verify_links_and_signals: method = .int
+    arg expose cells = .binary, expose insn_words = .binary, expose word_to_insn = .binary, expose tombstone = .binary, ,
+        sw = .int, branch_is_insn = .int, raw_insns = .int, p_locals = .int, ,
+        expose is_leader = .binary, has_attrlink = .int, globals = .int, ref_emask = .int, ,
+        expose num_wmask = .int, expose ctx_mode = .int, expose numsci_stripped = .int, expose proc_may_signal = .int, ,
+        pool_idx = .int, expose pools = .llrxbin..pools, expose ov_kind = .int[], expose ov_data = .binary[], ,
+        has_links = .int, touched_setter_mask = .int, stack_ops = .int, ,
+        expose ret_unlinks = .binary, expose sig_pmask = .int, expose ret_dcounts = .binary, expose ret_drains = .binary, expose ticks_acc = .int
+    w = .int; i = .int; j = .int; d = .int
+    op = .int; fbase = .int; ar = .int
+    rej = .int; flw = .int; sem = .int; rkind = .int
+    peff = .int; pop_idx = .int; bmask = .int; maysig = .int
+    t_word = .int; t_insn = .int
+    entry_num_insn = .int; entry_can_scan = .int; other_ctx_r = .int; other_ctx_w = .int
+    total_ctx_w = .int; ctx_r = .int; ctx_w = .int
+    reflife_may_signal = .int
+    v1 = .int; v2 = .int; v3 = .int; sym_id = .int
+    sig_str = .string; scode = .int
+    num_blocks = .int; insn_to_blk = .binary; blk_start = .binary; blk_end = .binary
+    b = .int; b_vis = .binary; b_q = .binary; q_head = .int; q_tail = .int
+    reach_rets = .int; last_i = .int; last_op = .int; succ_b = .int
+    b_lmask = .binary; b_lvis = .binary; cur_lmask = .int
+    lreg = .int; lbit = .int
+    b_sdepth = .binary; b_sstack = .binary; b_hstate = .binary; b_svis = .binary
+    cur_depth = .int; cur_stack = .binary; cur_h = .binary; tmp_h = .binary
+    unprot_mask = .int; unrest_mask = .int
+    found_d = .int; sv_pack = .int; sv_sig = .int; sv_h = .int
+    hs = .int; hm = .int; ht = .int; c_sig = .int; has_caller_save = .int
+    same_s = .int; h_changed = .int; succ_hs = .int; uw_d = .int
+
+    rej = 0
     /* Build basic blocks and check reachability (at least 1 reachable ret*). */
     num_blocks = 0; reach_rets = 0
     if rej = 0 then do
@@ -2753,6 +2830,8 @@ service: class
 
     if rej = 0 & ref_emask <> 0 & reflife_may_signal <> 0 then rej = 7
 
+    if rej <> 0 then return rej
+
     /* Pass 4 (O(B + E)): DUTY-ALIAS Tier-1 link balance & unwind verification. */
     call buf_ensure_cap ret_unlinks, (raw_insns + 1) * 8
     do i = 0 to raw_insns - 1
@@ -2853,6 +2932,9 @@ service: class
         sig_pmask = touched_setter_mask
       end
       else do
+        call buf_ensure_cap cur_stack, 256
+        call buf_ensure_cap cur_h, 256
+        call buf_ensure_cap tmp_h, 256
         call buf_ensure_cap b_sdepth, (num_blocks + 1) * 8
         call buf_ensure_cap b_sstack, (num_blocks + 1) * 32 * 8
         call buf_ensure_cap b_hstate, (num_blocks + 1) * 32 * 8
@@ -3129,7 +3211,42 @@ service: class
         if rej = 0 then sig_pmask = touched_setter_mask <and> (unprot_mask <or> unrest_mask)
       end
     end
+    return rej
 
+  /** Normalize one verified body, relocate branches and encode the RXI1
+   * payload. Keep stream maps and constant data private to this frame.
+   * Return the refusal code with an empty capsule and binding map on error.
+   */
+  seal_encode_capsule: method = .int
+    arg expose cells = .binary, expose insn_words = .binary, expose word_to_insn = .binary, expose tombstone = .binary, ,
+        sw = .int, branch_is_insn = .int, raw_insns = .int, p_locals = .int, globals = .int, ,
+        pool_idx = .int, max_id = .int, g_max = .int, expose pools = .llrxbin..pools, expose graph = .llrxbin..graph, ,
+        expose ov_kind = .int[], expose ov_data = .binary[], expose ov_exp = .string[], expose orig_sig_pids = .binary, ,
+        expose sig_pmask = .int, ref_emask = .int, has_result = .int, max_insns = .int, ,
+        expose ret_unlinks = .binary, expose ret_dcounts = .binary, expose ret_drains = .binary, ,
+        expose temp_locals = .int, expose norm_insns = .int, expose cap_blob = .binary, expose bound_map_out = .binary, expose ticks_acc = .int
+    constant RXBIN_NONE = 4294967295
+    constant MAX_CAPSULE_CONST_BYTES = 4096
+    raw = .binary; eraw = .binary; empty_bin = .binary
+    g_slot = .int; w = .int; i = .int; j = .int; d = .int
+    op = .int; fbase = .int; ar = .int; spack = .int; otype = .int; op_val = .int
+    rej = .int; rkind = .int
+    t_locals = .int; t_nlen = .int; exp_nlen = .int; t_pname = .string; t_cname = .string; t_exp = .int
+    sym_id = .int
+    reg_v = .int
+    lreg = .int
+    c_sig = .int
+    base_locals = .int; r_ret_tmp = .int
+    old_to_new = .binary; norm_cells = .binary; norm_words = .int
+    last_live = .int; exit_idx = .int
+    cap_cmeta = .binary; cap_cdata = .binary; cap_cdata_len = .int; cap_ccount = .int
+    sig_pool_ids = .binary
+    c_idx = .int; c_bytes = .binary; c_flags = .int; c_kind = .int; c_off = .int; c_len = .int
+    exp_op = .int; imp_reg = .int; mapped_r = .int; ul_mask = .int; dr_cnt = .int
+    br_old_i = .int; br_new_i = .int; cap_pos = .int
+    bmap_bytes = .int
+
+    rej = 0
     /* Pass 6 (O(I)): Normalize stream, check max_insns, populate bound_map_out, and encode binary RXI1! */
     base_locals = p_locals
     if rej = 0 then do
@@ -3146,9 +3263,6 @@ service: class
     if has_result then temp_locals = base_locals + 1
 
     norm_insns = 0; norm_words = 0
-    cap_blob = empty_bin
-    if decl_arity < 0 then decl_arity = max_formal
-    else if max_formal > decl_arity & uses_a0 = 0 then decl_arity = max_formal
 
     if rej = 0 then do
       last_live = -1
@@ -3173,6 +3287,7 @@ service: class
 
       /* 6a. Prepend entry sigpush for bits 2..31 in sig_pmask. */
       if sig_pmask <> 0 then do
+        call buf_ensure_cap sig_pool_ids, 256
         do c_sig = 2 to 31
           if (sig_pmask <and> (1 <shl> c_sig)) <> 0 then do
             c_bytes = (signal_name(c_sig)) as .binary
@@ -3500,32 +3615,8 @@ service: class
           w = w + ar + 1
         end
 
-        p_flags = 0
-        if uses_a0 then p_flags = p_flags <or> FLAG_USES_A0
-        if uses_globals then p_flags = p_flags <or> FLAG_USES_GLOBALS
-        if has_initializer then p_flags = p_flags <or> FLAG_MODULE_INIT
-        if calls_private then p_flags = p_flags <or> FLAG_CALLS_PRIVATE
-        if proc_may_signal then p_flags = p_flags <or> FLAG_MAY_SIGNAL
-        if numsci_stripped then p_flags = p_flags <or> FLAG_NUMSCI_STRIPPED
-        if has_result then p_flags = p_flags <or> FLAG_HAS_STAGED_RET
-
         call buf_ensure_cap cap_blob, 40 + cap_ccount * 8 + cap_cdata_len + norm_words * 4
-        <at..u8>(0) cap_blob = 82
-        <at..u8>(1) cap_blob = 88
-        <at..u8>(2) cap_blob = 73
-        <at..u8>(3) cap_blob = 49
-        <at..u32>(4) cap_blob = _isa_digest
-        <at..u8>(8) cap_blob = decl_arity
-        <at..u8>(9) cap_blob = max_formal
-        <at..u8>(10) cap_blob = has_result
-        <at..u8>(11) cap_blob = ctx_mode
-        <at..u16>(12) cap_blob = temp_locals
-        <at..u16>(14) cap_blob = norm_insns
-        <at..u32>(16) cap_blob = p_flags
-        <at..u32>(20) cap_blob = num_wmask
-        <at..u32>(24) cap_blob = sig_pmask
-        <at..u32>(28) cap_blob = formal_wmask
-        <at..u32>(32) cap_blob = ref_emask
+        /* Bytes 0..35 come from the verified summary in seal_proc_cells. */
         <at..u16>(36) cap_blob = cap_ccount
         <at..u16>(38) cap_blob = norm_words
         cap_pos = 40
@@ -3565,18 +3656,7 @@ service: class
       end
       else bound_map_out = empty_bin
     end
-
-    p_flags = 0
-    if uses_a0 then p_flags = p_flags <or> FLAG_USES_A0
-    if uses_globals then p_flags = p_flags <or> FLAG_USES_GLOBALS
-    if has_initializer then p_flags = p_flags <or> FLAG_MODULE_INIT
-    if calls_private then p_flags = p_flags <or> FLAG_CALLS_PRIVATE
-    if proc_may_signal then p_flags = p_flags <or> FLAG_MAY_SIGNAL
-    if numsci_stripped then p_flags = p_flags <or> FLAG_NUMSCI_STRIPPED
-    if has_result then p_flags = p_flags <or> FLAG_HAS_STAGED_RET
-
-    ps = .proc_summary(p_idx, p_name, exp_name, is_exposed, (rej = 0), rej, raw_insns, norm_insns, max(0, decl_arity), max_formal, has_result, ctx_mode, numsci_stripped, temp_locals, p_flags, num_wmask, sig_pmask, formal_wmask, ref_emask, leg_i6, cap_blob)
-    return ps
+    return rej
 
   /** Analyze one bound module's components directly in memory. */
   analyze_components: method = .module_result

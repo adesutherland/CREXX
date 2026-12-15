@@ -3,6 +3,9 @@ options levelb
 import rxfnsb
 import llcore
 import llfront
+import llgenerate
+import llir
+import lllimits
 import lllr
 import llregular
 import llmunch
@@ -103,9 +106,57 @@ main: procedure = .int expose failures checks
   through = .lltree..view(raw,transparent,6001)
   call check(through.error() = '' & through.root() = root,'transparent root selects named root')
   call regularconstruction()
+  call staged_construction()
   say 'generated_checks=' || checks
   say 'generated_failures=' || failures
   return failures
+
+/* A small parser can have a large token stage. Check the split in both
+ * languages without depending on register numbers or the exact cut point.
+ * The authored properties class deliberately occupies a helper name. */
+staged_construction: procedure = .void
+  spec = .llir..writer()
+  call spec.line('options levell')
+  call spec.line('namespace outline_fixture')
+  call spec.line('ident: token')
+  call spec.line('before: token')
+  call spec.line('after: token')
+  call spec.line('scan: lexer input utf8')
+  call spec.line("  letter: charset = 'a' to 'z'")
+  call spec.line('  text: rule = letter+ then emit ident')
+  call spec.line('words: tokenstage start 1')
+  transform = ": transform stage words state 1 take ident text "
+  call spec.line("initial" || transform || "'left' emit before next 1")
+  do i = 1 to 124
+    call spec.line("gate" || i || transform || "'fill' emit copy next 1")
+  end
+  call spec.line("terminal" || transform || "'right' emit after next 1")
+  call spec.line('parse: parser input tokens start root backend ll1')
+  call spec.line('  root: rule = before after')
+  call spec.line('language_graph_1: properties')
+  call spec.line('  value: property .int default 0')
+  source = spec.finish().text() as .binary
+  format = .string; marker = .string; quote = .string
+  do mode = 1 to 2
+    if mode = 1 then do
+      format = 'rxas'; marker = '§language_stage_'; quote = '"'
+    end
+    else do
+      format = 'crexx'; marker = 'language__stage_'; quote = "'"
+    end
+    job = .llgenerate..request(source,format,'outline.rxl',.lllimits..policy(),1)
+    call check(job.status() = 0,format || ' stage generation ' || job.error())
+    if job.status() <> 0 then iterate
+    text = job.output().text()
+    first = pos(quote || 'initial' || quote,text)
+    last = pos(quote || 'terminal' || quote,text)
+    boundary = pos(marker,text,first + 1)
+    call check(first > 0 & boundary > first & last > boundary,format || ' stage rule order across helpers')
+    if mode = 1 then call check(pos('.expose=' || marker,text) = 0,'stage helpers stay private')
+    else call check(pos('language_graph_1: class',text) > 0 & pos('language_graph_1: procedure',text) = 0,'preserve authored class')
+  end
+  return
+
 check: procedure = .void expose failures checks
   arg condition = .boolean, label = .string
   checks = checks + 1

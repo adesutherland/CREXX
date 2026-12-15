@@ -124,7 +124,7 @@ request: class
     return
   generate: method = .int
     arg source = .binary, format = .string, filename = .string, limits = .lllimits..policy, rxl = .int
-    rule = .int; d = .int; i = .int; entry = .int; name = .string
+    rule = .int; d = .int; i = .int; entry = .int; name = .string; chunk = .int
     checked = .llsource..prepared(source,'utf8','','',limits.limit('source.bytes'))
     if checked.status() <> 0 then do
       call fail(filename || ': ' || llsource..diagnostic(source,checked.offset(),'LL_SPECIFICATION',checked.error())); return 1
@@ -333,13 +333,21 @@ request: class
       call servicesource(doc)
       return 0
     end
+    output_ref = reference self; output = dereference output_ref
+    span = 120; stagespan = 72
+    schema = doc.schema(); astschema = doc.astschema()
+    stages = .llstage..rules[]; outlined = .int
+    fields = schema.size() + astschema.size() + astschema.fields()
+    ends = outlineplan(doc,fields,graph.size(),span,stagespan,stages,outlined)
+    prefix = 'language_'
+    if outlined then prefix = outlineprefix(doc)
     call line('  graph = .llcore..grammar(' || quoted(graph.profile()) || ')')
-    do i = 1 to graph.size()
-      op = graph.op(i)
-      if op = 13 then call line('  id = graph.literal(x2bin(' || quoted(bin2x(graph.text(i))) || '),' || quoted(graph.label(i)) || ',' || graph.line(i) || ')')
-      else if op = 16 then call line('  id = graph.characters(x2bin(' || quoted(bin2x(graph.text(i))) || '),' || graph.left(i) || ',' || quoted(graph.label(i)) || ',' || graph.line(i) || ')')
-      else call line('  id = graph.add(' || op || ',' || graph.left(i) || ',' || graph.right(i) || ',' || quoted(graph.label(i)) || ',' || graph.line(i) || ')')
+    if outlined then do
+      do chunk = 1 to (graph.size() + span - 1) <idiv> span
+        call outlinecall(output,prefix || 'graph_' || chunk,'graph',0)
+      end
     end
+    else call graphcode(output,graph,0,1,graph.size(),'graph')
     if doc.backend() = 'pratt' | doc.regiontoken() >= 0 then call sourceoperators(doc)
     call line('  dfa = .llmunch..automaton.loaded(lexerdata())')
     if doc.root() > 0 & doc.backend() = 'lr1' then do
@@ -362,37 +370,14 @@ request: class
     call line('  call result.unicode(' || quoted(llproperties..version()) || ')')
     call line('  call result.lexical(' || quoted(doc.malformed()) || ',' || quoted(doc.unmatched()) || ',' || doc.eof() || ')')
     if doc.sync() >= 0 then call line('  call result.recovery(' || doc.sync() || ')')
-    schema = doc.schema()
-    do i = 1 to schema.size()
-      call line('  ok = result.keep(' || quoted(schema.name(i)) || ',' || schema.kind(i) || ',' || schema.arity(i) || ')')
-    end
-    astschema = doc.astschema()
-    do i = 1 to astschema.size()
-      call line('  ok = result.astmap(' || quoted(astschema.rule(i)) || ',' || quoted(astschema.kind(i)) || ')')
-    end
-    do i = 1 to astschema.fields()
-      call line('  ok = result.astfield(' || quoted(astschema.rule(astschema.owner(i))) || ',' || quoted(astschema.name(i)) || ',' || quoted(astschema.source(i)) || ',' || quoted(astschema.mode(i)) || ',' || quoted(astschema.card(i)) || ')')
-    end
-    do d = 1 to doc.declarations()
-      name = doc.declarationname(d); type = doc.declarationtype(d)
-      if type = 'token' then do
-        handle = doc.declarationhandle(d)
-        call line('  call result.token(' || graph.left(handle) || ',' || quoted(name) || ')')
-      end
-      else if type = 'tokenstage' then do
-        stage = doc.stage(name)
-        call line('  stage = .llstage..rules(' || stage.initial() || ',2147483647)')
-        do rule = 1 to stage.count()
-          call line('  ok = stage.add(' || quoted(stage.label(rule)) || ',' || stage.field(rule,'state') || ',' || stage.field(rule,'first') || ',' || stage.field(rule,'second') || ',' || stage.take(rule) || ',' || stage.field(rule,'unless') || ',' || quoted(stage.word(rule)) || ',' || stage.emit(rule) || ',' || stage.next(rule) || ')')
-        end
-        call line('  call result.addstage(stage)')
-      end
-      else if type = 'diagnostic' & doc.diagnosticrule(d) > 0 then do
-        rule = doc.diagnosticrule(d)
-        call line('  call result.diagnostic(' || quoted(name) || ',' || quoted(graph.label(rule)) || ',' || quoted(doc.diagnostictext(d)) || ',x2bin(' || quoted(bin2x(contextmask(doc,table,rule))) || '))')
+    if outlined then do
+      do chunk = 1 to ends[0]
+        call outlinecall(output,prefix || 'def_' || chunk,'result',0)
       end
     end
+    else if ends[0] > 0 then call definitioncode(output,doc,table,graph,schema,astschema,stages,0,1,ends[1],'result',prefix,stagespan)
     call line('  return result')
+    call outlinebodies(output,doc,table,graph,schema,astschema,stages,ends,0,outlined,prefix,span,stagespan)
     call emitdata('lexerdata',dfa.image())
     do entry = 1 to policies.size()
       if policies.custom(entry) then call emitdata('shielddata' || entry,shields[entry])
@@ -541,41 +526,27 @@ request: class
    * r7..r16 are the reusable argument window and r0 discards method results. */
   assembly: method = .void
     arg doc = .llfront..document, table = .lllr..tables, dfa = .llmunch..automaton, shields = .binary[], policies = .llcomments..rules
-    rule = .int; item = .int; d = .int
+    chunk = .int
     graph = doc.grammar()
     call assemblyclasses(reference doc)
+    output_ref = reference self; output = dereference output_ref
+    span = 120; stagespan = 72
+    schema = doc.schema(); astschema = doc.astschema()
+    stages = .llstage..rules[]; outlined = .int
+    fields = schema.size() + astschema.size() + astschema.fields()
+    ends = outlineplan(doc,fields,graph.size(),span,stagespan,stages,outlined)
+    prefix = 'language_'
     call line('.globals=0')
     call line('language() .locals=17 .expose=' || doc.module() || '.language')
     call line('  .meta ' || asmquote(doc.module() || '.language') || '="b" ".lllanguage..definition" language() ""')
     call asmload(7,asmquote(graph.profile()),768)
     call asmcall(1,'llcore.grammar.§factory',1)
-    do i = 1 to graph.size()
-      call line('  link r7,r1')
-      call line('  setflags r7,256')
-      op = graph.op(i)
-      if op = 13 then do
-        call asmload(8,'0x' || bin2x(graph.text(i)),256)
-        call asmload(9,asmquote(graph.label(i)),768)
-        call asmload(10,graph.line(i) as .string)
-        call asmcall(0,'llcore.grammar.literal',4)
+    if outlined then do
+      do chunk = 1 to (graph.size() + span - 1) <idiv> span
+        call outlinecall(output,prefix || 'graph_' || chunk,'r1',1)
       end
-      else if op = 16 then do
-        call asmload(8,'0x' || bin2x(graph.text(i)),256)
-        call asmload(9,graph.left(i) as .string)
-        call asmload(10,asmquote(graph.label(i)),768)
-        call asmload(11,graph.line(i) as .string)
-        call asmcall(0,'llcore.grammar.characters',5)
-      end
-      else do
-        call asmload(8,op as .string)
-        call asmload(9,graph.left(i) as .string)
-        call asmload(10,graph.right(i) as .string)
-        call asmload(11,asmquote(graph.label(i)),768)
-        call asmload(12,graph.line(i) as .string)
-        call asmcall(0,'llcore.grammar.add',6)
-      end
-      call line('  unlink r7')
     end
+    else call graphcode(output,graph,1,1,graph.size(),'r1')
     if doc.root() > 0 & doc.backend() = 'lr1' then do
       call line('  link r7,r1')
       call line('  setflags r7,256')
@@ -693,87 +664,14 @@ request: class
       call asmcall(0,'lllanguage.definition.recovery',2)
       call line('  unlink r7')
     end
-    schema = doc.schema()
-    do item = 1 to schema.size()
-      call line('  link r7,r4')
-      call line('  setflags r7,256')
-      call asmload(8,asmquote(schema.name(item)),768)
-      call asmload(9,schema.kind(item) as .string)
-      call asmload(10,schema.arity(item) as .string)
-      call asmcall(0,'lllanguage.definition.keep',4)
-      call line('  unlink r7')
-    end
-    astschema = doc.astschema()
-    do item = 1 to astschema.size()
-      call line('  link r7,r4')
-      call line('  setflags r7,256')
-      call asmload(8,asmquote(astschema.rule(item)),768)
-      call asmload(9,asmquote(astschema.kind(item)),768)
-      call asmcall(0,'lllanguage.definition.astmap',3)
-      call line('  unlink r7')
-    end
-    do item = 1 to astschema.fields()
-      call line('  link r7,r4')
-      call line('  setflags r7,256')
-      call asmload(8,asmquote(astschema.rule(astschema.owner(item))),768)
-      call asmload(9,asmquote(astschema.name(item)),768)
-      call asmload(10,asmquote(astschema.source(item)),768)
-      call asmload(11,asmquote(astschema.mode(item)),768)
-      call asmload(12,asmquote(astschema.card(item)),768)
-      call asmcall(0,'lllanguage.definition.astfield',6)
-      call line('  unlink r7')
-    end
-    do d = 1 to doc.declarations()
-      name = doc.declarationname(d); type = doc.declarationtype(d)
-      if type = 'token' then do
-        call line('  link r7,r4')
-        call line('  setflags r7,256')
-        call asmload(8,graph.left(doc.declarationhandle(d)) as .string)
-        call asmload(9,asmquote(name),768)
-        call asmcall(0,'lllanguage.definition.token',3)
-        call line('  unlink r7')
-      end
-      else if type = 'tokenstage' then do
-        stage = doc.stage(name)
-        call asmload(7,stage.initial() as .string)
-        call asmload(8,'2147483647')
-        call asmcall(5,'llstage.rules.§factory',2)
-        do rule = 1 to stage.count()
-          call line('  link r7,r5')
-          call line('  setflags r7,256')
-          call asmload(8,asmquote(stage.label(rule)),768)
-          call asmload(9,stage.field(rule,'state') as .string)
-          call asmload(10,stage.field(rule,'first') as .string)
-          call asmload(11,stage.field(rule,'second') as .string)
-          call asmload(12,stage.take(rule) as .string)
-          call asmload(13,stage.field(rule,'unless') as .string)
-          call asmload(14,asmquote(stage.word(rule)),768)
-          call asmload(15,stage.emit(rule) as .string)
-          call asmload(16,stage.next(rule) as .string)
-          call asmcall(0,'llstage.rules.add',10)
-          call line('  unlink r7')
-        end
-        call line('  link r7,r4')
-        call line('  setflags r7,256')
-        call line('  link r8,r5')
-        call line('  setflags r8,256')
-        call asmcall(0,'lllanguage.definition.addstage',2)
-        call line('  unlink r7')
-        call line('  unlink r8')
-      end
-      else if type = 'diagnostic' & doc.diagnosticrule(d) > 0 then do
-        rule = doc.diagnosticrule(d)
-        call line('  link r7,r4')
-        call line('  setflags r7,256')
-        call asmload(8,asmquote(name),768)
-        call asmload(9,asmquote(graph.label(rule)),768)
-        call asmload(10,asmquote(doc.diagnostictext(d)),768)
-        call asmload(11,'0x' || bin2x(contextmask(doc,table,rule)),256)
-        call asmcall(0,'lllanguage.definition.diagnostic',5)
-        call line('  unlink r7')
+    if outlined then do
+      do chunk = 1 to ends[0]
+        call outlinecall(output,prefix || 'def_' || chunk,'r4',1)
       end
     end
+    else if ends[0] > 0 then call definitioncode(output,doc,table,graph,schema,astschema,stages,1,1,ends[1],'r4',prefix,stagespan)
     call line('  ret r4')
+    call outlinebodies(output,doc,table,graph,schema,astschema,stages,ends,1,outlined,prefix,span,stagespan)
     /* Imported procedure declarations let RXAS/rxlink resolve public symbols.
      * Only language() is the generated module's compiler-facing API. */
     call asmimport('llcore.grammar.§factory')
@@ -1087,6 +985,297 @@ request: class
     call line('  load a' || argument || ',1000000')
     call line(label || ':')
     return
+
+/* Keep generated private Rexx labels disjoint from authored service names. */
+outlineprefix: procedure = .string
+  arg expose doc = .llfront..document
+  width = 1; d = .int; at = .int
+  do d = 1 to doc.declarations()
+    type = doc.declarationtype(d)
+    if type <> 'flow' & type <> 'properties' then iterate
+    name = lower(doc.declarationname(d))
+    if left(name,9) <> 'language_' then iterate
+    at = width + 8
+    do while substr(name,at,1) == '_'
+      at = at + 1
+    end
+    width = max(width,at - 8)
+  end
+  return 'language' || copies('_',width)
+
+/* An ordinary graph or definition item occupies up to 45 RXAS words. A
+ * stage rule occupies up to 69, so eight item slots cover five stage rules. */
+outlineplan: procedure = .int[]
+  arg expose doc = .llfront..document, fields = .int, graphsize = .int, span = .int, stagespan = .int, expose stages = .llstage..rules[], expose outlined = .int
+  ends = .int[]; used = .int; weight = .int; d = .int
+  total = fields + doc.declarations()
+  do item = 1 to total
+    weight = 1
+    if item > fields then do
+      d = item - fields
+      type = doc.declarationtype(d)
+      select
+        when type == 'token' then weight = 1
+        when type == 'diagnostic' then weight = doc.diagnosticrule(d) > 0
+        when type == 'tokenstage' then do
+          stage = doc.stage(doc.declarationname(d))
+          stages[d] = stage
+          count = stage.count()
+          if count > stagespan then do
+            weight = 1 + (count + stagespan - 1) <idiv> stagespan
+            outlined = 1
+          end
+          else weight = 1 + (8 * count + 4) <idiv> 5
+        end
+        otherwise weight = 0
+      end
+    end
+    if weight > 0 & used > 0 & used + weight > span then do
+      ends[ends[0] + 1] = item - 1
+      used = 0
+    end
+    used = used + weight
+  end
+  if used > 0 then ends[ends[0] + 1] = total
+  outlined = outlined | ends[0] > 1 | used + graphsize > span
+  return ends
+
+outlinecall: procedure = .void
+  arg expose output = .request, name = .string, owner = .string, asm = .int
+  if asm then do
+    call output.line('  link r7,' || owner)
+    call output.line('  setflags r7,256')
+    call output.asmcall(0,name,1)
+    call output.line('  unlink r7')
+  end
+  else call output.line('  call ' || name || '(' || owner || ')')
+  return
+
+outlineheader: procedure = .void
+  arg expose output = .request, name = .string, owner = .string, type = .string, asm = .int
+  if asm then call output.line('§' || name || '() .locals=17')
+  else do
+    call output.line(name || ': procedure = .void')
+    call output.line('  arg expose ' || owner || ' = ' || type)
+  end
+  return
+
+outlineend: procedure = .void
+  arg expose output = .request, asm = .int
+  if asm then call output.line('  ret')
+  else call output.line('  return')
+  return
+
+graphcode: procedure = .void
+  arg expose output = .request, expose graph = .llcore..grammar, asm = .int, first = .int, last = .int, receiver = .string
+  i = .int; op = .int
+  do i = first to last
+    op = graph.op(i)
+    if asm then do
+      call output.line('  link r7,' || receiver)
+      call output.line('  setflags r7,256')
+      if op = 13 then do
+        call output.asmload(8,'0x' || bin2x(graph.text(i)),256)
+        call output.asmload(9,output.asmquote(graph.label(i)),768)
+        call output.asmload(10,graph.line(i) as .string)
+        call output.asmcall(0,'llcore.grammar.literal',4)
+      end
+      else if op = 16 then do
+        call output.asmload(8,'0x' || bin2x(graph.text(i)),256)
+        call output.asmload(9,graph.left(i) as .string)
+        call output.asmload(10,output.asmquote(graph.label(i)),768)
+        call output.asmload(11,graph.line(i) as .string)
+        call output.asmcall(0,'llcore.grammar.characters',5)
+      end
+      else do
+        call output.asmload(8,op as .string)
+        call output.asmload(9,graph.left(i) as .string)
+        call output.asmload(10,graph.right(i) as .string)
+        call output.asmload(11,output.asmquote(graph.label(i)),768)
+        call output.asmload(12,graph.line(i) as .string)
+        call output.asmcall(0,'llcore.grammar.add',6)
+      end
+      call output.line('  unlink r7')
+    end
+    else do
+      if op = 13 then call output.line('  id = graph.literal(x2bin(' || output.quoted(bin2x(graph.text(i))) || '),' || output.quoted(graph.label(i)) || ',' || graph.line(i) || ')')
+      else if op = 16 then call output.line('  id = graph.characters(x2bin(' || output.quoted(bin2x(graph.text(i))) || '),' || graph.left(i) || ',' || output.quoted(graph.label(i)) || ',' || graph.line(i) || ')')
+      else call output.line('  id = graph.add(' || op || ',' || graph.left(i) || ',' || graph.right(i) || ',' || output.quoted(graph.label(i)) || ',' || graph.line(i) || ')')
+    end
+  end
+  return
+
+definitioncode: procedure = .void
+  arg expose output = .request, expose doc = .llfront..document, expose table = .lllr..tables, expose graph = .llcore..grammar, expose schema = .llproject..schema, expose astschema = .llast..schema, expose stages = .llstage..rules[], asm = .int, first = .int, last = .int, receiver = .string, prefix = .string, stagespan = .int
+  item = .int; d = .int; rule = .int; at = .int; name = .string
+  keep_end = schema.size()
+  map_end = keep_end + astschema.size()
+  field_end = map_end + astschema.fields()
+  do at = max(first,1) to min(last,keep_end)
+    item = at
+    if asm then do
+      call output.line('  link r7,' || receiver)
+      call output.line('  setflags r7,256')
+      call output.asmload(8,output.asmquote(schema.name(item)),768)
+      call output.asmload(9,schema.kind(item) as .string)
+      call output.asmload(10,schema.arity(item) as .string)
+      call output.asmcall(0,'lllanguage.definition.keep',4)
+      call output.line('  unlink r7')
+    end
+    else call output.line('  ok = result.keep(' || output.quoted(schema.name(item)) || ',' || schema.kind(item) || ',' || schema.arity(item) || ')')
+  end
+  do at = max(first,keep_end + 1) to min(last,map_end)
+    item = at - keep_end
+    if asm then do
+      call output.line('  link r7,' || receiver)
+      call output.line('  setflags r7,256')
+      call output.asmload(8,output.asmquote(astschema.rule(item)),768)
+      call output.asmload(9,output.asmquote(astschema.kind(item)),768)
+      call output.asmcall(0,'lllanguage.definition.astmap',3)
+      call output.line('  unlink r7')
+    end
+    else call output.line('  ok = result.astmap(' || output.quoted(astschema.rule(item)) || ',' || output.quoted(astschema.kind(item)) || ')')
+  end
+  do at = max(first,map_end + 1) to min(last,field_end)
+    item = at - map_end
+    if asm then do
+      call output.line('  link r7,' || receiver)
+      call output.line('  setflags r7,256')
+      call output.asmload(8,output.asmquote(astschema.rule(astschema.owner(item))),768)
+      call output.asmload(9,output.asmquote(astschema.name(item)),768)
+      call output.asmload(10,output.asmquote(astschema.source(item)),768)
+      call output.asmload(11,output.asmquote(astschema.mode(item)),768)
+      call output.asmload(12,output.asmquote(astschema.card(item)),768)
+      call output.asmcall(0,'lllanguage.definition.astfield',6)
+      call output.line('  unlink r7')
+    end
+    else call output.line('  ok = result.astfield(' || output.quoted(astschema.rule(astschema.owner(item))) || ',' || output.quoted(astschema.name(item)) || ',' || output.quoted(astschema.source(item)) || ',' || output.quoted(astschema.mode(item)) || ',' || output.quoted(astschema.card(item)) || ')')
+  end
+  do d = max(first - field_end,1) to min(last - field_end,doc.declarations())
+    type = doc.declarationtype(d)
+    if type == 'token' then do
+      name = doc.declarationname(d)
+      if asm then do
+        call output.line('  link r7,' || receiver)
+        call output.line('  setflags r7,256')
+        call output.asmload(8,graph.left(doc.declarationhandle(d)) as .string)
+        call output.asmload(9,output.asmquote(name),768)
+        call output.asmcall(0,'lllanguage.definition.token',3)
+        call output.line('  unlink r7')
+      end
+      else call output.line('  call result.token(' || graph.left(doc.declarationhandle(d)) || ',' || output.quoted(name) || ')')
+    end
+    else if type == 'tokenstage' then do
+      stage = stages[d]
+      if asm then do
+        call output.asmload(7,stage.initial() as .string)
+        call output.asmload(8,'2147483647')
+        call output.asmcall(5,'llstage.rules.§factory',2)
+      end
+      else call output.line('  stage = .llstage..rules(' || stage.initial() || ',2147483647)')
+      if stage.count() <= stagespan then do
+        if asm then call stagecode(output,stage,asm,1,stage.count(),'r5')
+        else call stagecode(output,stage,asm,1,stage.count(),'stage')
+      end
+      else do
+        chunk = 0
+        do start = 1 to stage.count() by stagespan
+          chunk = chunk + 1
+          name = prefix || 'stage_' || d || '_' || chunk
+          if asm then call outlinecall(output,name,'r5',asm)
+          else call outlinecall(output,name,'stage',asm)
+        end
+      end
+      if asm then do
+        call output.line('  link r7,' || receiver)
+        call output.line('  setflags r7,256')
+        call output.line('  link r8,r5')
+        call output.line('  setflags r8,256')
+        call output.asmcall(0,'lllanguage.definition.addstage',2)
+        call output.line('  unlink r7')
+        call output.line('  unlink r8')
+      end
+      else call output.line('  call result.addstage(stage)')
+    end
+    else if type == 'diagnostic' & doc.diagnosticrule(d) > 0 then do
+      rule = doc.diagnosticrule(d)
+      name = doc.declarationname(d)
+      if asm then do
+        call output.line('  link r7,' || receiver)
+        call output.line('  setflags r7,256')
+        call output.asmload(8,output.asmquote(name),768)
+        call output.asmload(9,output.asmquote(graph.label(rule)),768)
+        call output.asmload(10,output.asmquote(doc.diagnostictext(d)),768)
+        call output.asmload(11,'0x' || bin2x(output.contextmask(doc,table,rule)),256)
+        call output.asmcall(0,'lllanguage.definition.diagnostic',5)
+        call output.line('  unlink r7')
+      end
+      else call output.line('  call result.diagnostic(' || output.quoted(name) || ',' || output.quoted(graph.label(rule)) || ',' || output.quoted(doc.diagnostictext(d)) || ',x2bin(' || output.quoted(bin2x(output.contextmask(doc,table,rule))) || '))')
+    end
+  end
+  return
+
+stagecode: procedure = .void
+  arg expose output = .request, expose stage = .llstage..rules, asm = .int, first = .int, last = .int, receiver = .string
+  rule = .int
+  do rule = first to last
+    if asm then do
+      call output.line('  link r7,' || receiver)
+      call output.line('  setflags r7,256')
+      call output.asmload(8,output.asmquote(stage.label(rule)),768)
+      call output.asmload(9,stage.field(rule,'state') as .string)
+      call output.asmload(10,stage.field(rule,'first') as .string)
+      call output.asmload(11,stage.field(rule,'second') as .string)
+      call output.asmload(12,stage.take(rule) as .string)
+      call output.asmload(13,stage.field(rule,'unless') as .string)
+      call output.asmload(14,output.asmquote(stage.word(rule)),768)
+      call output.asmload(15,stage.emit(rule) as .string)
+      call output.asmload(16,stage.next(rule) as .string)
+      call output.asmcall(0,'llstage.rules.add',10)
+      call output.line('  unlink r7')
+    end
+    else call output.line('  ok = stage.add(' || output.quoted(stage.label(rule)) || ',' || stage.field(rule,'state') || ',' || stage.field(rule,'first') || ',' || stage.field(rule,'second') || ',' || stage.take(rule) || ',' || stage.field(rule,'unless') || ',' || output.quoted(stage.word(rule)) || ',' || stage.emit(rule) || ',' || stage.next(rule) || ')')
+  end
+  return
+
+outlinebodies: procedure = .void
+  arg expose output = .request, expose doc = .llfront..document, expose table = .lllr..tables, expose graph = .llcore..grammar, expose schema = .llproject..schema, expose astschema = .llast..schema, expose stages = .llstage..rules[], expose ends = .int[], asm = .int, outlined = .int, prefix = .string, span = .int, stagespan = .int
+  first = .int; chunk = .int; d = .int; name = .string
+  if outlined then do
+    chunk = 0
+    do first = 1 to graph.size() by span
+      chunk = chunk + 1
+      name = prefix || 'graph_' || chunk
+      call outlineheader(output,name,'graph','.llcore..grammar',asm)
+      call graphcode(output,graph,asm,first,min(graph.size(),first + span - 1),'a1')
+      call outlineend(output,asm)
+    end
+    first = 1
+    do chunk = 1 to ends[0]
+      name = prefix || 'def_' || chunk
+      call outlineheader(output,name,'result','.lllanguage..definition',asm)
+      call definitioncode(output,doc,table,graph,schema,astschema,stages,asm,first,ends[chunk],'a1',prefix,stagespan)
+      call outlineend(output,asm)
+      first = ends[chunk] + 1
+    end
+  end
+  do d = 1 to stages[0]
+    if doc.declarationtype(d) <> 'tokenstage' then iterate
+    stage = stages[d]
+    count = stage.count()
+    if count <= stagespan then iterate
+    chunk = 0
+    do first = 1 to count by stagespan
+      chunk = chunk + 1
+      name = prefix || 'stage_' || d || '_' || chunk
+      call outlineheader(output,name,'stage','.llstage..rules',asm)
+      call stagecode(output,stage,asm,first,min(count,first + stagespan - 1),'a1')
+      call outlineend(output,asm)
+    end
+  end
+  return
+
+
 
 /** Build preparation replaces this one literal for every bootstrap stage.
  * Unprepared manual source never assigns an identity to reusable machines. */

@@ -1,5 +1,28 @@
 # Level L comparative performance research and delivery
 
+## RXFORGE Stage 2B — Level B procedure size
+
+Five procedures exceeded the native admission limits across three of the
+four packed G0 tools at `82b88a3aa`. The Level B split preserves the algorithms,
+decisions, binary contracts and failure paths. Native size limits and interpreter
+code stay unchanged. No new optimizer pass is required.
+
+1. **2B-01 (done locally)**. Split capsule verification and encoding, EBB transfer
+   and control flow, DCE seams and the call DAG at existing phase boundaries.
+   Borrow shared buffers and keep scratch private to its phase. Preserve
+   linear work in cells, edges and payload bytes. Review emitted calls and
+   check the unchanged handwritten RXI1 witnesses and RXAS/linker parity.
+2. **2B-02 (done locally)**. Bound unpacked RXAS and Rexx grammar constructors with
+   private helpers, including nested stage rules. Preserve order, exports and
+   packed profiles. Check both output forms, bootstrap and SDK consumers.
+3. **2B-03 (done locally)**. After both changes, require zero size exclusions in
+   macOS ARM64 Release for `llrxas`, `llrxlink`, `rxlang` and `llrxc-b`.
+   Compare snapshot and executable sizes and 25 fresh starts per tool with
+   the same baseline. Use no arguments for `rxlang` usage because it treats
+   `-h` as a filename. Check functional outputs, both VM AOT suites, shared
+   pools, package closure, hygiene and GEN-01 byte equality and consumers.
+   Other platforms, performance approval and publication remain separate.
+
 ## GEN-01 — Level B generation set
 
 Adrian approved Option 3 on 12 December 2026. Preserve the current seed,
