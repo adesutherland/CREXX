@@ -45,10 +45,11 @@ _Static_assert(sizeof(rxvm_auto_callbacks) == RXVM_AUTO_CALLBACK_COUNT * sizeof(
 typedef struct auto_opcode_info {
     const char *fmt;
     FlowType flow;
+    unsigned flags;
 } auto_opcode_info;
 
 static const auto_opcode_info g_op_info[OP_MAX_INSTRUCTIONS] = {
-#define X(name, opcode, format, flow, flags, description) [OP_##name] = {format, flow},
+#define X(name, opcode, format, flow, flags, description) [OP_##name] = {format, flow, flags},
 #include "rxops.h"
 #undef X
 };
@@ -131,6 +132,7 @@ typedef struct {
     uint32_t resume_pc;
     int signalled;
     int instruction_error;
+    int selected_interrupt;
 } auto_native_scope;
 
 struct rxvm_jit_auto_state {
@@ -860,8 +862,14 @@ enum { AUTO_HELPER_SYNCHRONOUS = 1 };
 static int32_t cb_exec_helper(void *raw_rt, uint32_t proc_id, uint32_t pc, uint32_t packed_opcode,
                               void *raw_v0, void *raw_v1, void *raw_v2, void *raw_v3, int64_t imm) {
     rxvm_jit_auto_state *st = (rxvm_jit_auto_state *)raw_rt;
-    st->helper_calls_total++;
     if (proc_id >= st->proc_count) return RXVM_AUTO_HELPER_DEOPT;
+    if (packed_opcode == RXVM_AUTO_POLL_COMPACT) {
+        assert(st->native_scope && st->hooks.poll_compact && st->host_env);
+        st->native_scope->selected_interrupt = st->hooks.poll_compact(
+                st->host_env, st->root_caller_frame, st->procs[proc_id].mod, pc);
+        return st->native_scope->selected_interrupt;
+    }
+    st->helper_calls_total++;
     uint32_t hflags = packed_opcode >> 24;
     uint32_t opcode = packed_opcode & 0x00ffffffu;
     if (opcode < OP_MAX_INSTRUCTIONS) st->helper_op_counts[opcode]++;
@@ -6968,6 +6976,15 @@ rxvm_jit_auto_state *rxvm_jit_auto_create_ex(struct rxvm_context *ctx,
     st->abi.omitted_arg_cell = st->omitted_zero_val;
 
     int all_bound = bind_registered_forge_packages(st, ctx);
+    if (ctx->snapshot_main_proc && ctx->forge_package_count == 1u) {
+        const rxvm_forge_package_v1 *app = ctx->forge_packages[0];
+        if (app && app->header && (app->header->flags & RXVM_FORGE_PKG_FLAG_STRIPPED) &&
+            (!all_bound || st->aot_procs_loaded != app->header->compiled_proc_count)) {
+            /* A compact anchor is data for diagnostics, never a fallback. */
+            rxvm_jit_auto_destroy(st);
+            return NULL;
+        }
+    }
     if (!all_bound) {
         for (size_t mj = 0; mj < ctx->num_modules; ++mj) {
             module *m = ctx->modules[mj];
@@ -7968,8 +7985,8 @@ static uint32_t snap_guard_pc(const rxvm_auto_inst *ins, uint32_t anchor) {
 }
 
 /* A successful fallback needs its successor and return chain. Use the
- * decoder's callback contract. Absolute table PCs also need the original
- * code prefix, unlike a JUMPI lowered to a native integer switch. */
+ * decoder's callback contract. Table callbacks return a VM address, so
+ * their bodies move as a unit. A native integer switch can compact. */
 static int snap_needs_continuation(const rxvm_auto_proc_desc *d) {
     for (uint32_t i = 0; i < d->inst_count; ++i) {
         const rxvm_auto_inst *ins = &d->insts[i];
@@ -7989,20 +8006,40 @@ static int snap_proc_has_jtable_op(const module *m, const proc_runtime *pe) {
     const bin_code *code = m->segment.binary;
     for (size_t pc = pe->start; pc < pe->end; ) {
         unsigned op = code[pc].instruction.opcode;
-        if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) break;
+        if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) return 1;
         if (auto_jtable_operand(op)) return 1;
         size_t w = fmt_word_width(g_op_info[op].fmt);
-        if (w == 0u || pc + w > pe->end) break;
+        if (!w || w > pe->end - pc || w - 1u != (size_t)code[pc].instruction.no_ops) return 1;
         pc += w;
     }
     return 0;
+}
+
+/* LLVM switches on the helper's returned VM address and polls backwards
+ * edges at a VM address. Native instruction ordinals remain unchanged. */
+static uint32_t snap_table_pc(uint32_t pc, size_t from, size_t to, const uint32_t *map) {
+    return map ? map[pc - from] : (uint32_t)(to + (pc - from));
+}
+
+static void snap_relocate_table_pcs(decoded_proc_arena *arena, size_t from, size_t to,
+                                    const uint32_t *map) {
+    for (uint32_t j = 0u; j < arena->jt_count; ++j) {
+        rxvm_auto_jump_table *jt = &arena->jtables[j];
+        for (uint32_t k = 0u; k < jt->count; ++k)
+            arena->jt_pcs[j][k] = snap_table_pc(arena->jt_pcs[j][k], from, to, map);
+        if (!jt->is_int_switch) continue;
+        jt->default_pc = snap_table_pc(jt->default_pc, from, to, map);
+        for (uint32_t k = 0u; k < jt->case_count; ++k)
+            arena->jt_case_pcs[j][k] = snap_table_pc(arena->jt_case_pcs[j][k], from, to, map);
+    }
 }
 
 #include "rxvm_forge_pool.inc"
 
 enum {
     FORGE_DYNAMIC_TARGET = 1u,
-    FORGE_PROCEDURE_VALUE = 2u
+    FORGE_PROCEDURE_VALUE = 2u,
+    FORGE_DECLARED_ROOT = 4u
 };
 
 typedef struct {
@@ -8015,6 +8052,7 @@ typedef struct {
     int has_dynamic_call;
     int has_resuming_handler;
     int has_unknown_entry;
+    int reads_metadata_pc;
 } forge_reachability;
 
 /* Match interpreter startup: search the module's procedure chain in order.
@@ -8122,7 +8160,7 @@ static void forge_enqueue_declared_roots(forge_reachability *r, rxvm_jit_auto_st
         const meta_entry *entry = (const meta_entry *)(m->segment.const_pool + off);
         if (entry->base.type == META_INITIALIZER && entry->base.size_in_pool >= sizeof(meta_initializer_constant)) {
             const meta_initializer_constant *init = (const meta_initializer_constant *)entry;
-            forge_enqueue(r, st, rxvm_get_module_runtime_procedure(m, init->function), 0u);
+            forge_enqueue(r, st, rxvm_get_module_runtime_procedure(m, init->function), FORGE_DECLARED_ROOT);
         } else if (entry->base.type == META_TASK_TARGET && m->graph_binding &&
                    entry->base.size_in_pool >= sizeof(meta_task_target_constant)) {
             const meta_task_target_constant *task = (const meta_task_target_constant *)entry;
@@ -8135,15 +8173,124 @@ static void forge_enqueue_declared_roots(forge_reachability *r, rxvm_jit_auto_st
                 const unsigned char *bytes = (const unsigned char *)blob->string;
                 RxCallableId primary = auto_jt_u32(bytes + 8);
                 uint32_t auxiliary = auto_jt_u32(bytes + 76);
-                forge_enqueue(r, st, rxvm_bound_graph_callable(m->graph_binding, primary), 0u);
+                forge_enqueue(r, st, rxvm_bound_graph_callable(m->graph_binding, primary), FORGE_DECLARED_ROOT);
                 if (auxiliary)
-                    forge_enqueue(r, st, rxvm_bound_graph_callable(m->graph_binding, auxiliary - 1u), 0u);
+                    forge_enqueue(r, st, rxvm_bound_graph_callable(m->graph_binding, auxiliary - 1u), FORGE_DECLARED_ROOT);
             }
         }
         off = entry->next;
     }
 }
 
+/* One lazy analysis per caller, shared by decoded calls, raw bytecode and
+ * the interpreter-entry closure. Zero denotes an unknown count, including
+ * on allocation failure. No proof changes the counted caller's own replay. */
+typedef struct {
+    uint8_t *count_plus_one;
+    int scanned;
+} forge_call_counts;
+
+typedef struct {
+    uint8_t width_before;
+    uint8_t entry;
+} forge_boundary;
+
+static uint8_t *forge_analyse_counts(const proc_runtime *p) {
+    int locals = rxvm_owned_local_count(p);
+    if (locals <= 0 || !p->binarySpace || !p->binarySpace->binary ||
+        p->start >= p->end || p->end > UINT32_MAX ||
+        p->end > p->binarySpace->inst_size) return NULL;
+    const bin_code *code = p->binarySpace->binary;
+    size_t len = p->end - p->start;
+    forge_boundary *sites = calloc(len, sizeof(*sites));
+    uint8_t *aliased = calloc((size_t)locals, 1u);
+    uint8_t *counts = NULL;
+    if (!sites || !aliased) goto done;
+
+    /* A backward branch can bypass the load. Collect labels and table
+     * destinations across the whole procedure before testing any call. */
+    for (size_t pc = p->start; pc < p->end; ) {
+        unsigned op = code[pc].instruction.opcode;
+        if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) goto done;
+        const char *fmt = g_op_info[op].fmt;
+        size_t w = fmt_word_width(fmt);
+        if (w > UINT8_MAX || w > p->end - pc) goto done;
+        if (pc + w < p->end) sites[pc + w - p->start].width_before = (uint8_t)w;
+        for (size_t i = 0; fmt[i]; ++i) {
+            size_t reg = code[pc + 1u + i].index;
+            if (fmt[i] == 'L' && reg >= p->start && reg < p->end)
+                sites[reg - p->start].entry = 1u;
+            /* An intervening write through another name could change
+             * the count even when it is absent from the operands. */
+            if (fmt[i] == 'R' && reg < (size_t)locals &&
+                (op == OP_LINK_REG_REG || op == OP_LOAD_REG_REG || op == OP_REFMAKE_REG_REG ||
+                 op == OP_REFLINK_REG_REG || op == OP_LINKPARENT_REG_REG ||
+                 op == OP_LINKARG_REG_INT || op == OP_LINKARG_REG_REG_INT ||
+                 op == OP_ATTRLINK_REG_REG_REG || op == OP_ATTRLINK_REG_REG_INT))
+                aliased[reg] = 1u;
+        }
+        size_t table = auto_jtable_operand(op);
+        if (table) {
+            size_t off = code[pc + table].index;
+            const string_constant *tbl = snap_binary_record(p->binarySpace->const_pool,
+                                                             p->binarySpace->const_size, off);
+            if (!tbl) goto done;
+            uint32_t *targets = NULL, n = 0;
+            if (!collect_jtable_targets(tbl, p->binarySpace->inst_size, (uint32_t)p->start,
+                                        (uint32_t)p->end, (uint32_t)(pc + w), &targets, &n)) goto done;
+            for (uint32_t j = 0; j < n; ++j) sites[targets[j] - p->start].entry = 1u;
+            free(targets);
+        }
+        pc += w;
+    }
+    counts = calloc(len, 1u);
+    if (!counts) goto done;
+    /* CALL is itself a barrier, so backward walks never overlap. Reject
+     * even reads of the count in the setup rather than inferring writes
+     * from operand order. The load itself may be a branch destination. */
+    size_t next;
+    for (size_t pc = p->start; pc < p->end; pc = next) {
+        unsigned call = code[pc].instruction.opcode;
+        next = pc + fmt_word_width(g_op_info[call].fmt);
+        if (call != OP_CALL_REG_FUNC_REG) continue;
+        size_t reg = code[pc + 3u].index;
+        if (reg >= (size_t)locals) continue;
+        size_t pos = pc - p->start;
+        while (pos && !sites[pos].entry) {
+            pos -= sites[pos].width_before;
+            const bin_code *ins = code + p->start + pos;
+            unsigned op = ins->instruction.opcode;
+            if (op == OP_LOAD_REG_INT && ins[1].index == reg) {
+                int64_t k = ins[2].iconst;
+                if (k >= 0 && k <= RXVM_AUTO_MAX_ARGS && (size_t)k < (size_t)locals - reg)
+                    counts[pc - p->start] = (uint8_t)(k + 1);
+                break;
+            }
+            const auto_opcode_info *info = &g_op_info[op];
+            if (aliased[reg] || info->flow != FLOW_NEXT ||
+                (info->flags & (FLG_OPT_BARRIER | FLG_IMPLICIT_REG_USE))) break;
+            size_t i = 0;
+            while (info->fmt[i] && !(info->fmt[i] == 'R' && ins[i + 1u].index == reg)) ++i;
+            if (info->fmt[i]) break;
+        }
+    }
+done:
+    free(sites);
+    free(aliased);
+    return counts;
+}
+
+static int forge_count_at(forge_call_counts *facts, const proc_runtime *p, size_t pc) {
+    if (!facts->scanned) {
+        facts->scanned = 1;
+        facts->count_plus_one = forge_analyse_counts(p);
+    }
+    if (!facts->count_plus_one || pc < p->start || pc >= p->end) return -1;
+    return (int)facts->count_plus_one[pc - p->start] - 1;
+}
+
+/* Return zero for an unavailable snapshot. A negative result means that
+ * emission must stop: translated native PCs cannot use the original RXBIN. */
 static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                                              rxvm_jit_auto_state *st,
                                              size_t compile_mod_begin,
@@ -8196,11 +8343,8 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
     int32_t main_mod_idx = -1;
     int32_t main_proc_idx = -1;
 
-    uint8_t *mod_has_init_or_task = (uint8_t *)calloc(mod_cnt, sizeof(uint8_t));
     int32_t *mod_graph_idx = (int32_t *)malloc(mod_cnt * sizeof(int32_t));
-    if (!mod_has_init_or_task || !mod_graph_idx) {
-        free(mod_has_init_or_task);
-        free(mod_graph_idx);
+    if (!mod_graph_idx) {
         free_forge_snapshot_builder(b);
         return 0;
     }
@@ -8209,7 +8353,6 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
     for (uint32_t mi = 0u; mi < mod_cnt; ++mi) {
         module *m = ctx->modules[mi];
         if (!m || m->native) {
-            free(mod_has_init_or_task);
             free(mod_graph_idx);
             free_forge_snapshot_builder(b);
             return 0;
@@ -8238,7 +8381,6 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                         if (ns) b->graph_sizes = ns;
                         if (ncb) b->graph_callable_begins = ncb;
                         if (ncc) b->graph_callable_counts = ncc;
-                        free(mod_has_init_or_task);
                         free(mod_graph_idx);
                         free_forge_snapshot_builder(b);
                         return 0;
@@ -8270,12 +8412,10 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                 if (me->base.type == META_INITIALIZER) {
                     b->modules[mi].flags |= RXVM_FORGE_SNAP_MOD_FLAG_HAS_INITIALIZER;
                     snap_flags |= RXVM_FORGE_SNAP_FLAG_HAS_INITIALIZER;
-                    mod_has_init_or_task[mi] = 1u;
                 } else if (me->base.type == META_PROVIDER || me->base.type == META_AUTOLOAD) {
                     has_provider_or_autoload = 1;
                 } else if (me->base.type == META_TASK_TARGET) {
                     snap_flags |= RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ;
-                    mod_has_init_or_task[mi] = 1u;
                 } else if (me->base.type == META_INTERFACE ||
                            me->base.type == META_IMPLEMENTS) {
                     snap_flags |= (RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN |
@@ -8314,7 +8454,6 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
     }
 
     if (main_mod_idx < 0 || main_proc_idx < 0) {
-        free(mod_has_init_or_task);
         free(mod_graph_idx);
         free_forge_snapshot_builder(b);
         return 0;
@@ -8341,7 +8480,6 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
             size_t glen = 0u;
             if (!rx_graph_serialize(b->graph_objs[gi], &gbytes, &glen) || !gbytes || glen == 0u) {
                 free(gbytes);
-                free(mod_has_init_or_task);
                 free(mod_graph_idx);
                 free_forge_snapshot_builder(b);
                 return 0;
@@ -8359,7 +8497,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
     /* METALOADEDPROCS can publish any procedure handle, and rxinvoke.invoke
      * can enter a target selected by runtime text. Only a reachable use needs
      * all interpreter continuations; native AOT and pool compaction still apply. */
-    if (strip_mode && descs && arenas && !reach->has_unknown_entry) {
+    if (strip_mode && descs && arenas && !reach->has_unknown_entry && !reach->reads_metadata_pc) {
         desc_by_pid = (int32_t *)malloc(p_cap * sizeof(int32_t));
         must_retain_full = (uint8_t *)calloc(p_cap, sizeof(uint8_t));
         can_deopt_to_caller = (uint8_t *)calloc(p_cap, sizeof(uint8_t));
@@ -8369,7 +8507,6 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
             free(must_retain_full);
             free(can_deopt_to_caller);
             free(may_omit_written_arg);
-            free(mod_has_init_or_task);
             free(mod_graph_idx);
             free_forge_snapshot_builder(b);
             return 0;
@@ -8378,6 +8515,77 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
         for (uint32_t idx = 0u; idx < desc_count; ++idx) {
             if (descs[idx].proc_id < st->proc_count) {
                 desc_by_pid[descs[idx].proc_id] = (int32_t)idx;
+            }
+        }
+
+        uint8_t *init_reach = (uint8_t *)calloc(p_cap, sizeof(uint8_t));
+        uint8_t *interp_frame = (uint8_t *)calloc(p_cap, sizeof(uint8_t));
+        uint32_t *bfs_procs = (uint32_t *)malloc(p_cap * sizeof(uint32_t));
+        forge_call_counts *counts = calloc(p_cap, sizeof(*counts));
+        if (!counts || !init_reach || !interp_frame || !bfs_procs) {
+            free(counts);
+            free(init_reach);
+            free(interp_frame);
+            free(bfs_procs);
+            free(desc_by_pid);
+            free(must_retain_full);
+            free(can_deopt_to_caller);
+            free(may_omit_written_arg);
+            free(mod_graph_idx);
+            free_forge_snapshot_builder(b);
+            return 0;
+        }
+
+        /* Step 1: Initialization and task entry cannot rely on installed AOT
+         * entries. Follow only the declared roots and their callees. */
+        uint32_t qh = 0u, qt = 0u;
+        int init_dispatch = 0;
+        for (uint32_t pid = 0; pid < reach->cap; ++pid) {
+            if (reach->indirect[pid] & FORGE_DECLARED_ROOT) {
+                init_reach[pid] = 1u;
+                bfs_procs[qt++] = pid;
+            }
+        }
+        while (qh < qt) {
+            uint32_t ipid = bfs_procs[qh++];
+            const proc_runtime *ipe = st->procs[ipid].proc;
+            const module *imod = st->procs[ipid].mod;
+            if (!ipe || !imod || !imod->segment.binary ||
+                ipe->start == SIZE_MAX || ipe->end <= ipe->start ||
+                ipe->end > imod->segment.inst_size) {
+                continue;
+            }
+            const bin_code *icode = imod->segment.binary;
+            for (size_t pc = ipe->start; pc < ipe->end; ) {
+                unsigned op = icode[pc].instruction.opcode;
+                if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) break;
+                const char *fmt = g_op_info[op].fmt;
+                size_t w = fmt_word_width(fmt);
+                if (w == 0u || pc + w > ipe->end) break;
+                if ((op == OP_DCALL_REG_REG_REG || op == OP_RESOLVEFACTORY_REG_STRING_REG) &&
+                    !init_dispatch) {
+                    init_dispatch = 1;
+                    for (uint32_t id = 0; id < reach->cap; ++id) {
+                        if (!init_reach[id] &&
+                            (reach->indirect[id] & (FORGE_DYNAMIC_TARGET | FORGE_PROCEDURE_VALUE))) {
+                            init_reach[id] = 1u;
+                            bfs_procs[qt++] = id;
+                        }
+                    }
+                }
+                for (size_t fi = 0u; fmt[fi]; ++fi) {
+                    if (fmt[fi] == 'P') {
+                        proc_runtime *cal = auto_resolve_func_operand(imod, pc + 1u + fi);
+                        if (cal) {
+                            uint32_t cid = ensure_proc_id(st, cal);
+                            if (cid < st->proc_count && !init_reach[cid]) {
+                                init_reach[cid] = 1u;
+                                bfs_procs[qt++] = cid;
+                            }
+                        }
+                    }
+                }
+                pc += w;
             }
         }
 
@@ -8396,7 +8604,10 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                 if (ins->op == AUTO_OP_CALL_DIRECT && ins->aux < st->proc_count &&
                     desc_by_pid[ins->aux] >= 0) {
                     uint32_t req = descs[desc_by_pid[ins->aux]].min_written_args;
-                    if (req > 0u && (ins->subop != AUTO_CALL_FIXED || ins->imm < (int64_t)req)) {
+                    if (!req) continue;
+                    int64_t n = ins->subop == AUTO_CALL_FIXED ? ins->imm :
+                        forge_count_at(&counts[d->proc_id], st->procs[d->proc_id].proc, ins->pc);
+                    if (n < (int64_t)req) {
                         may_omit_written_arg[ins->aux] = 1u;
                     }
                 }
@@ -8414,7 +8625,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                 uint32_t pid = ensure_proc_id(st, pe);
                 int is_main_p = ((int32_t)mi == main_mod_idx && (int32_t)pi == main_proc_idx);
                 if (pid < st->proc_count && desc_by_pid[pid] >= 0 &&
-                    !is_main_p && !mod_has_init_or_task[mi]) {
+                    !is_main_p && !init_reach[pid]) {
                     continue;
                 }
                 const bin_code *code = m->segment.binary;
@@ -8446,7 +8657,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                         fixed_arity = 4u;
                     } else if (op == OP_CALL_REG_FUNC_REG) {
                         cal = auto_resolve_func_operand(m, pc + 2u);
-                        var_arity = 1;
+                        int n = pid < p_cap ? forge_count_at(&counts[pid], pe, pc) : -1;
+                        var_arity = n < 0;
+                        if (!var_arity) fixed_arity = (uint32_t)n;
                     }
                     if (cal) {
                         uint32_t cid = ensure_proc_id(st, cal);
@@ -8465,6 +8678,10 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
         for (uint32_t pid = 0u; pid < st->proc_count; ++pid) {
             if (desc_by_pid[pid] < 0) {
                 must_retain_full[pid] = 1u;
+                /* Fixed calls need no formal count during decoding. Prime
+                 * the same lazy LINKARG fact as cb_call_cold before deciding
+                 * which callers can lose their interpreter return PCs. */
+                (void)max_formal_args_of(st, st->procs[pid].proc);
                 can_deopt_to_caller[pid] = st->procs[pid].uses_linkarg ? 1u : 0u;
             } else {
                 const rxvm_auto_proc_desc *d = &descs[desc_by_pid[pid]];
@@ -8499,84 +8716,10 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
             if (!changed) break;
         }
 
-        /* Forward interpreter-reachability closure:
-         * 1. Full transitive call closure from META_INITIALIZER and META_TASK_TARGET modules
-         *    (where rxvm_jit_auto_try_call defers AOT entry until initialization completes).
-         * 2. Forward closure from all procedures that can execute in an interpreter frame
-         *    (main, non-AOT procedures, deopting AOT procedures, OP_LOAD_REG_FUNC / indirect
-         *    'P' procedure operands, and reachable dynamic dispatch targets):
-         *    - Every direct 1-hop callee of any interpreted procedure retains full bytecode
-         *      so any runtime rxvm_jit_auto_try_call fallback (*pending != 0, etc.) is safe.
-         *    - Any call site that can execute the callee body in the interpreter without HALT
-         *      (counted OP_CALL_REG_FUNC_REG >32 args, 0-arg OP_CALL_REG_FUNC in callers using
-         *      references/linkarg, indirect 'P' procedure values, or images with resuming
-         *      handlers) propagates interpreter-frame reachability transitively. */
-        uint8_t *init_reach = (uint8_t *)calloc(p_cap, sizeof(uint8_t));
-        uint8_t *interp_frame = (uint8_t *)calloc(p_cap, sizeof(uint8_t));
-        uint32_t *bfs_procs = (uint32_t *)malloc(p_cap * sizeof(uint32_t));
-        if (!init_reach || !interp_frame || !bfs_procs) {
-            free(init_reach);
-            free(interp_frame);
-            free(bfs_procs);
-            free(desc_by_pid);
-            free(must_retain_full);
-            free(can_deopt_to_caller);
-            free(may_omit_written_arg);
-            free(mod_has_init_or_task);
-            free(mod_graph_idx);
-            free_forge_snapshot_builder(b);
-            return 0;
-        }
-
-        /* Step 1: Full transitive closure for META_INITIALIZER and META_TASK_TARGET modules. */
-        uint32_t qh = 0u, qt = 0u;
-        for (uint32_t mi = 0u; mi < mod_cnt; ++mi) {
-            module *m = ctx->modules[mi];
-            if (!m->procedures || !mod_has_init_or_task[mi]) continue;
-            for (uint32_t pi = 0u; pi < (uint32_t)m->procedure_count; ++pi) {
-                proc_runtime *pe = &m->procedures[pi];
-                if (pe->frame_free_list == &pe->frame_free_list_head &&
-                    pe->binarySpace == &m->segment && pe->start != SIZE_MAX) {
-                    uint32_t pid = ensure_proc_id(st, pe);
-                    if (pid < st->proc_count && !init_reach[pid]) {
-                        init_reach[pid] = 1u;
-                        bfs_procs[qt++] = pid;
-                    }
-                }
-            }
-        }
-        while (qh < qt) {
-            uint32_t ipid = bfs_procs[qh++];
-            must_retain_full[ipid] = 1u;
-            const proc_runtime *ipe = st->procs[ipid].proc;
-            const module *imod = st->procs[ipid].mod;
-            if (!ipe || !imod || !imod->segment.binary ||
-                ipe->start == SIZE_MAX || ipe->end <= ipe->start ||
-                ipe->end > imod->segment.inst_size) {
-                continue;
-            }
-            const bin_code *icode = imod->segment.binary;
-            for (size_t pc = ipe->start; pc < ipe->end; ) {
-                unsigned op = icode[pc].instruction.opcode;
-                if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) break;
-                const char *fmt = g_op_info[op].fmt;
-                size_t w = fmt_word_width(fmt);
-                if (w == 0u || pc + w > ipe->end) break;
-                for (size_t fi = 0u; fmt[fi]; ++fi) {
-                    if (fmt[fi] == 'P') {
-                        proc_runtime *cal = auto_resolve_func_operand(imod, pc + 1u + fi);
-                        if (cal) {
-                            uint32_t cid = ensure_proc_id(st, cal);
-                            if (cid < st->proc_count && !init_reach[cid]) {
-                                init_reach[cid] = 1u;
-                                bfs_procs[qt++] = cid;
-                            }
-                        }
-                    }
-                }
-                pc += w;
-            }
-        }
+        /* Forward interpreter-reachability closure: apply the initialization
+         * set independently of the AOT caller continuation analysis. */
+        for (uint32_t pid = 0; pid < st->proc_count; ++pid)
+            if (init_reach[pid]) must_retain_full[pid] = 1u;
 
         /* Step 2: Seed all procedures that can run in an interpreter frame post-init. */
         qh = 0u;
@@ -8599,7 +8742,8 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
         }
         for (uint32_t pid = 0; pid < reach->cap; ++pid) {
             if (reach->reachable[pid] &&
-                ((must_retain_full[pid] && !init_reach[pid]) || reach->indirect[pid])) {
+                ((must_retain_full[pid] && !init_reach[pid]) ||
+                 (reach->indirect[pid] & (FORGE_DYNAMIC_TARGET | FORGE_PROCEDURE_VALUE)))) {
                 SEED_INTERP_FRAME(pid);
             }
         }
@@ -8613,20 +8757,6 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                 continue;
             }
             const bin_code *ucode = umod->segment.binary;
-            int caller_uses_refs = st->procs[upid].uses_linkarg ? 1 : 0;
-            if (!caller_uses_refs) {
-                for (size_t pc = upe->start; pc < upe->end; ) {
-                    unsigned op = ucode[pc].instruction.opcode;
-                    if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) break;
-                    size_t w = fmt_word_width(g_op_info[op].fmt);
-                    if (w == 0u || pc + w > upe->end) break;
-                    if (op == OP_REFMAKE_REG_REG || op == OP_REFLINK_REG_REG) {
-                        caller_uses_refs = 1;
-                        break;
-                    }
-                    pc += w;
-                }
-            }
             for (size_t pc = upe->start; pc < upe->end; ) {
                 unsigned op = ucode[pc].instruction.opcode;
                 if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) break;
@@ -8639,16 +8769,13 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                         if (!cal) continue;
                         uint32_t cid = ensure_proc_id(st, cal);
                         if (cid >= st->proc_count) continue;
-                        /* Unconditionally retain every 1-hop callee of an interpreted frame. */
-                        must_retain_full[cid] = 1u;
-                        /* Propagate interpreter-frame status further if rxvm_jit_auto_try_call
-                         * could ever decline AOT entry and execute cid's body in the interpreter. */
+                        /* A compact direct entry polls before guest work. Only
+                         * propagate through calls that can use the interpreter. */
+                        int bounded = op == OP_CALL_REG_FUNC_REG &&
+                            forge_count_at(&counts[upid], upe, pc) >= 0;
                         int can_decline_aot =
-                            has_interrupt_or_sig_op ||
-                            desc_by_pid[cid] < 0 ||
-                            op == OP_CALL_REG_FUNC_REG ||
-                            (op == OP_CALL_REG_FUNC && caller_uses_refs) ||
-                            !(op == OP_CALL_FUNC || op == OP_CALL_REG_FUNC ||
+                            has_interrupt_or_sig_op || desc_by_pid[cid] < 0 ||
+                            !(bounded || op == OP_CALL_FUNC || op == OP_CALL_REG_FUNC ||
                               op == OP_CALL1_REG_FUNC_REG || op == OP_CALL2_REG_FUNC_REG_REG ||
                               op == OP_CALL3_REG_FUNC_REG_REG_REG ||
                               op == OP_CALL4_REG_FUNC_REG_REG_REG_REG);
@@ -8662,8 +8789,8 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
         }
         #undef SEED_INTERP_FRAME
 
-        /* Re-close upward AOT-callee-to-AOT-caller deopt return if any newly retained
-         * procedure had can_deopt_to_caller set. */
+        for (uint32_t pid = 0; pid < p_cap; ++pid) free(counts[pid].count_plus_one);
+        free(counts);
         free(init_reach);
         free(interp_frame);
         free(bfs_procs);
@@ -8671,6 +8798,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
         free(may_omit_written_arg);
     }
 
+    int failure = 0;
     for (uint32_t mi = 0u; mi < mod_cnt; ++mi) {
         module *m = ctx->modules[mi];
         rxvm_forge_snap_module *sm = &b->modules[mi];
@@ -8696,10 +8824,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     if (ns) b->pool_sizes = ns;
                     free(desc_by_pid);
                     free(must_retain_full);
-                    free(mod_has_init_or_task);
                     free(mod_graph_idx);
                     free_forge_snapshot_builder(b);
-                    return 0;
+                    return failure;
                 }
                 b->pool_ptrs = np;
                 b->pool_sizes = ns;
@@ -8714,10 +8841,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
             !snap_append_string(b, m->description, &sm->desc_off)) {
             free(desc_by_pid);
             free(must_retain_full);
-            free(mod_has_init_or_task);
             free(mod_graph_idx);
             free_forge_snapshot_builder(b);
-            return 0;
+            return failure;
         }
         sm->pool_idx = pool_idx;
         sm->graph_idx = mod_graph_idx[mi];
@@ -8742,10 +8868,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                 if (!np) {
                     free(desc_by_pid);
                     free(must_retain_full);
-                    free(mod_has_init_or_task);
                     free(mod_graph_idx);
                     free_forge_snapshot_builder(b);
-                    return 0;
+                    return failure;
                 }
                 b->procs = np;
                 b->proc_cap = ncap;
@@ -8757,19 +8882,17 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                 if (!pe->definition || !m->segment.const_pool) {
                     free(desc_by_pid);
                     free(must_retain_full);
-                    free(mod_has_init_or_task);
                     free(mod_graph_idx);
                     free_forge_snapshot_builder(b);
-                    return 0;
+                    return failure;
                 }
                 size_t cpool_off = (size_t)((const unsigned char *)pe->definition - m->segment.const_pool);
                 if (cpool_off >= m->segment.const_size) {
                     free(desc_by_pid);
                     free(must_retain_full);
-                    free(mod_has_init_or_task);
                     free(mod_graph_idx);
                     free_forge_snapshot_builder(b);
-                    return 0;
+                    return failure;
                 }
                 sp->cpool_offset = (uint64_t)cpool_off;
                 sp->locals = pe->locals;
@@ -8804,10 +8927,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     if (tmi < 0 || !tmod->procedures) {
                         free(desc_by_pid);
                         free(must_retain_full);
-                        free(mod_has_init_or_task);
                         free(mod_graph_idx);
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                     for (size_t k = 0u; k < tmod->procedure_count; ++k) {
                         proc_runtime *cand = &tmod->procedures[k];
@@ -8822,10 +8944,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     if (tpi < 0) {
                         free(desc_by_pid);
                         free(must_retain_full);
-                        free(mod_has_init_or_task);
                         free(mod_graph_idx);
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                     sp->kind = RXVM_FORGE_SNAP_PROC_IMPORTED_BYTECODE;
                     sp->target_mod_idx = tmi;
@@ -8837,10 +8958,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     if (!sym || !snap_intern_native_sym(b, sym, &sym_off)) {
                         free(desc_by_pid);
                         free(must_retain_full);
-                        free(mod_has_init_or_task);
                         free(mod_graph_idx);
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                     sp->kind = RXVM_FORGE_SNAP_PROC_IMPORTED_NATIVE;
                     sp->target_mod_idx = (int32_t)sym_off;
@@ -8857,10 +8977,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     if (!rt || rt < m->procedures || rt >= m->procedures + m->procedure_count) {
                         free(desc_by_pid);
                         free(must_retain_full);
-                        free(mod_has_init_or_task);
                         free(mod_graph_idx);
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                     b->procs[b->proc_count + k].lookup_proc_idx = (uint32_t)(rt - m->procedures);
                 }
@@ -8873,13 +8992,14 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
         if (m->segment.inst_size > 0u && !m->segment.binary) {
             free(desc_by_pid);
             free(must_retain_full);
-            free(mod_has_init_or_task);
             free(mod_graph_idx);
             free_forge_snapshot_builder(b);
-            return 0;
+            return failure;
         }
         if (strip_mode && desc_by_pid && must_retain_full &&
             m->segment.inst_size > 0u && sm->proc_count > 0u) {
+            /* From here on native descriptors can name the packed image. */
+            failure = -1;
             size_t keep_prefix_end = 0u;
             for (uint32_t pi = 0u; pi < sm->proc_count; ++pi) {
                 rxvm_forge_snap_proc *sp = &b->procs[sm->proc_begin + pi];
@@ -8891,8 +9011,10 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     int has_jt = snap_proc_has_jtable_op(m, pe) ||
                                  (pid < st->proc_count && desc_by_pid[pid] >= 0 &&
                                   descs[desc_by_pid[pid]].jump_table_count > 0u);
-                    if (has_jt && pe->end > keep_prefix_end) {
-                        keep_prefix_end = pe->end;
+                    if (has_jt && !snap_tables_local(m, pe)) {
+                        /* An unverified table can address another procedure. */
+                        keep_prefix_end = m->segment.inst_size;
+                        break;
                     }
                 }
             }
@@ -8902,10 +9024,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
             if (!comp) {
                 free(desc_by_pid);
                 free(must_retain_full);
-                free(mod_has_init_or_task);
                 free(mod_graph_idx);
                 free_forge_snapshot_builder(b);
-                return 0;
+                return failure;
             }
             if (keep_prefix_end > 0u) {
                 memcpy(comp, m->segment.binary, keep_prefix_end * sizeof(bin_code));
@@ -8967,6 +9088,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                         }
                         if (d_idx >= 0) {
                             int64_t delta = (int64_t)new_start - (int64_t)old_start;
+                            snap_relocate_table_pcs(&arenas[d_idx], old_start, new_start, NULL);
                             descs[d_idx].start_pc = (uint32_t)((int64_t)descs[d_idx].start_pc + delta);
                             for (uint32_t k = 0u; k < descs[d_idx].inst_count; ++k) {
                                 rxvm_auto_inst *ins = &arenas[d_idx].insts[k];
@@ -8994,10 +9116,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                         free(comp);
                         free(desc_by_pid);
                         free(must_retain_full);
-                        free(mod_has_init_or_task);
                         free(mod_graph_idx);
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                     for (size_t z = 0u; z < orig_len; ++z) map_pc[z] = (uint32_t)new_start;
 
@@ -9053,6 +9174,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                         }
                     }
 
+                    snap_relocate_table_pcs(&arenas[d_idx], old_start, new_start, map_pc);
                     free(keep_pc);
                     free(map_pc);
 
@@ -9076,10 +9198,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                         free(comp);
                         free(desc_by_pid);
                         free(must_retain_full);
-                        free(mod_has_init_or_task);
                         free(mod_graph_idx);
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                     b->code_blob = nc;
                     b->code_cap = ncap;
@@ -9099,10 +9220,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     if (!nc) {
                         free(desc_by_pid);
                         free(must_retain_full);
-                        free(mod_has_init_or_task);
                         free(mod_graph_idx);
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                     b->code_blob = nc;
                     b->code_cap = ncap;
@@ -9123,10 +9243,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                 if (!ng) {
                     free(desc_by_pid);
                     free(must_retain_full);
-                    free(mod_has_init_or_task);
                     free(mod_graph_idx);
                     free_forge_snapshot_builder(b);
-                    return 0;
+                    return failure;
                 }
                 b->globals = ng;
                 b->global_cap = ncap;
@@ -9155,10 +9274,9 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     if (!found_owner) {
                         free(desc_by_pid);
                         free(must_retain_full);
-                        free(mod_has_init_or_task);
                         free(mod_graph_idx);
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                 }
             }
@@ -9193,7 +9311,6 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
 
     free(desc_by_pid);
     free(must_retain_full);
-    free(mod_has_init_or_task);
     free(mod_graph_idx);
 
     /* Serialize graph callable target bindings for procedural RXG8 graphs. */
@@ -9225,7 +9342,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     (rxvm_forge_snap_callable *)realloc(b->callables, ncap * sizeof(*nc));
                 if (!nc) {
                     free_forge_snapshot_builder(b);
-                    return 0;
+                    return failure;
                 }
                 b->callables = nc;
                 b->callable_cap = ncap;
@@ -9249,7 +9366,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     }
                     if (tmi < 0 || !tmod->procedures) {
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                     if (gt >= tmod->procedures && gt < tmod->procedures + tmod->procedure_count) {
                         tpi = (int32_t)(gt - tmod->procedures);
@@ -9263,7 +9380,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     }
                     if (tpi < 0) {
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                     sc->mod_idx = tmi;
                     sc->proc_idx = tpi;
@@ -9286,7 +9403,7 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
                     uint32_t sym_off = 0u;
                     if (!sym || !snap_intern_native_sym(b, sym, &sym_off)) {
                         free_forge_snapshot_builder(b);
-                        return 0;
+                        return failure;
                     }
                     sc->mod_idx = -2;
                     sc->proc_idx = (int32_t)sym_off;
@@ -9302,8 +9419,12 @@ static int build_forge_closed_world_snapshot(struct rxvm_context *ctx,
     if (strip_mode) {
         int contracts = has_dyn_call_op || (snap_flags & (RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN |
                                                           RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ));
-        snap_compact_pools(b, contracts, has_provider_or_autoload || b->native_sym_count != 0u,
-                           st->stats_enabled >= 1);
+        if (!snap_compact_pools(b, ctx->modules, contracts,
+                                has_provider_or_autoload || b->native_sym_count != 0u,
+                                st->stats_enabled >= 1)) {
+            free_forge_snapshot_builder(b);
+            return failure;
+        }
     }
     out_snap->module_count = b->module_count;
     out_snap->pool_count = b->pool_count;
@@ -9540,10 +9661,11 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
                 if (in_unit_proc[id]) forge_enqueue(&reach, st, st->procs[id].proc, 0u);
         }
     }
-    if (!is_library_pkg) {
-        for (size_t mi = compile_mod_begin; mi < compile_mod_end; ++mi)
-            forge_enqueue_declared_roots(&reach, st, ctx->modules[mi]);
-    }
+    /* --emit-obj selects all procedures like a library, but can still
+     * contain a stripped standalone snapshot. Mark its declared entries
+     * even if they are already reachable for native compilation. */
+    for (size_t mi = compile_mod_begin; mi < compile_mod_end; ++mi)
+        forge_enqueue_declared_roots(&reach, st, ctx->modules[mi]);
 
     forge_method_marks *marks = NULL;
     int reach_ok = 1;
@@ -9591,7 +9713,11 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
                 }
             }
 
-            if (op == OP_METALOADEDPROCS_REG_REG) reach.has_unknown_entry = 1;
+            if (op == OP_METALOADEDPROCS_REG_REG || op == OP_METALOADMODULE_REG_REG)
+                reach.has_unknown_entry = 1;
+            /* Exact metadata lookup can name another module. Preserve the
+             * installed PCs until metadata addresses move with the code. */
+            if (op == OP_METALOADDATA_REG_REG_REG) reach.reads_metadata_pc = 1;
             if (op == OP_BPON || op == OP_BPON_FUNC || op == OP_SIGIGNORE_STRING ||
                 op == OP_SIGCALL_FUNC_STRING || op == OP_SIGCALLBR_ID_FUNC_STRING ||
                 op == OP_SIGTRAP_FUNC_STRING) {
@@ -9829,11 +9955,11 @@ int rxvm_jit_auto_forge_compile_unit(struct rxvm_context *ctx,
         .emit_main_entry = emit_main_entry,
         .extra_pkg_count = extra_pkg_count,
         .extra_pkg_symbols = extra_pkg_symbols,
-        .snapshot = has_snapshot ? &snap : NULL,
+        .snapshot = has_snapshot > 0 ? &snap : NULL,
         .strip_mode = strip_mode
     };
 
-    int ok = rxvm_jit_auto_emit_forge_object(NULL, &req);
+    int ok = has_snapshot >= 0 && rxvm_jit_auto_emit_forge_object(NULL, &req);
 
     uint64_t elapsed_ns = auto_now_ns() - t0;
     if (ok && st->stats_enabled >= 1) {
@@ -9978,7 +10104,7 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
                            struct value *out_native_signal) {
     *out_native_fault_pc = NULL;
     if (!st || !callee || !callee->binarySpace || caller->is_interrupt ||
-        caller->is_interrupt_action || ctx->debug_mode || ctx->link_dirty ||
+        caller->is_interrupt_action || ctx->link_dirty ||
         ctx->initialized_module_count != ctx->num_modules) {
         return 0;
     }
@@ -9988,6 +10114,8 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     }
     uint32_t pid = ensure_proc_id(st, callee);
     if (pid == UINT32_MAX) return 0;
+    int compact = st->procs[pid].has_guard_tokens;
+    if (!compact && ctx->debug_mode) return 0;
 
     rxvm_auto_fn fn = st->abi.proc_entries[pid];
     if (!fn) {
@@ -10003,7 +10131,9 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
         if (!fn) return 0;
     }
 
-    if (*st->abi.pending != 0) return 0;
+    /* A compact entry has no interpreter body. Its first native poll
+     * observes pending signals before executing any guest instruction. */
+    if (!compact && *st->abi.pending != 0) return 0;
 
     value *args[RXVM_AUTO_MAX_ARGS] = {0};
     int mapped_caller_window = 0;
@@ -10013,10 +10143,7 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
             if (!fixed_args || !fixed_args[k]) return 0;
             args[k] = fixed_args[k];
         }
-        if (count == 0 && result_reg) {
-            if (result_reg->reference_payload) return 0;
-            value_zero(result_reg);
-        }
+        /* CALL with a zero-argument result clears it before native entry. */
     } else if (call_form == RXVM_JIT_COUNTED_CALL) {
         if (count < 0 || count > RXVM_AUTO_MAX_ARGS) return 0;
         if (arg_base > caller->number_locals || (size_t)count > caller->number_locals - arg_base)
@@ -10142,6 +10269,7 @@ int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
     *out_resume_frame = st->deopt_bottom;
     *out_resume_pc = VM_MODULE_EXECUTION_BASE(deopt_mod) + st->deopt_leaf_pc;
     if (scope.instruction_error) return RXVM_JIT_INSTRUCTION_RANGE_ERROR;
+    if (scope.selected_interrupt) return RXVM_JIT_SELECTED_INTERRUPT;
     if (scope.signalled) {
         *out_native_fault_pc = *out_resume_pc;
         *out_resume_pc = VM_MODULE_EXECUTION_BASE(deopt_mod) + scope.resume_pc;

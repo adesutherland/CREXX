@@ -321,6 +321,243 @@ static int snap_module_refs(forge_snapshot_builder *b, uint32_t pool_idx, snap_p
     return 1;
 }
 
+/* Both assemblers emit forward ACPH nodes, followed by leaves in physical
+ * node/slot order and a separate key blob. Check that partition before
+ * changing any target word. The lookup contract accepts other layouts. */
+static size_t snap_acph_rows(const unsigned char *v, size_t len, size_t cases) {
+    if (auto_jt_u32(v + 12) != RX_JTABLE_ACPH_HEADER_SIZE) return 0;
+    uint8_t *incoming = calloc(len / 8u + 1u, 1u);
+    if (!incoming) return 0;
+    size_t node = RX_JTABLE_ACPH_HEADER_SIZE, leaves = len;
+    size_t found = 0, children = 0, nodes = 0, result = 0;
+    incoming[node / 8u] = 1;
+    while (node < leaves) {
+        if (!incoming[node / 8u] || leaves - node < RX_JTABLE_ACPH_NODE_SIZE) goto done;
+        uint16_t count = auto_jt_u16(v + node + 4u);
+        uint8_t prime = v[node + 6u];
+        if (!count || count > RX_JTABLE_ACPH_SYMBOL_COUNT ||
+            (!prime && count != RX_JTABLE_ACPH_SYMBOL_COUNT) ||
+            count > (leaves - node - RX_JTABLE_ACPH_NODE_SIZE) / RX_JTABLE_ACPH_SLOT_SIZE) goto done;
+        size_t end = node + RX_JTABLE_ACPH_NODE_SIZE + count * RX_JTABLE_ACPH_SLOT_SIZE;
+        for (size_t i = 0; i < count; ++i) {
+            const unsigned char *slot = v + node + RX_JTABLE_ACPH_NODE_SIZE + i * RX_JTABLE_ACPH_SLOT_SIZE;
+            unsigned kind = slot[2];
+            if (kind == RX_JTABLE_ACPH_SLOT_EMPTY) continue;
+            uint16_t symbol = auto_jt_u16(slot);
+            size_t off = auto_jt_u32(slot + 4u);
+            if (symbol > RX_JTABLE_ACPH_END_SYMBOL || rx_jtable_acph_hash(symbol, prime, count) != i) goto done;
+            if (kind == RX_JTABLE_ACPH_SLOT_CHILD) {
+                if (off < end || off >= leaves || (off & 7u) || incoming[off / 8u]) goto done;
+                incoming[off / 8u] = 1;
+                ++children;
+            } else if (kind == RX_JTABLE_ACPH_SLOT_LEAF) {
+                if (!found) {
+                    if (off < end || off > len || cases > (len - off) / RX_JTABLE_ACPH_LEAF_SIZE) goto done;
+                    leaves = off;
+                }
+                if (found >= cases || off != leaves + found * RX_JTABLE_ACPH_LEAF_SIZE) goto done;
+                ++found;
+            } else goto done;
+        }
+        node = end;
+        ++nodes;
+    }
+    if (node == leaves && found == cases && children + 1u == nodes) result = leaves;
+done:
+    free(incoming);
+    return result;
+}
+
+static const string_constant *snap_binary_record(const unsigned char *pool, size_t size, size_t off) {
+    size_t min = offsetof(string_constant, string) + 1u;
+    if (!pool || (off & 7u) || off > size || size - off < min) return NULL;
+    const string_constant *s = (const string_constant *)(pool + off);
+    size_t n = s->base.size_in_pool;
+    if (s->base.type != BINARY_CONST || (n & 7u) || n < min || n > size - off ||
+        s->string_len > n - min || s->string[s->string_len]) return NULL;
+    return s;
+}
+
+/* The target offsets are absolute VM words; key, node and slot offsets are
+ * payload-relative bytes. Validate local instruction starts before packing.
+ * A later pass writes only the target fields into a private record. */
+static int snap_table_targets(const string_constant *s, const uint8_t *heads,
+                              size_t start, size_t end, int64_t delta, unsigned char *out) {
+    if (!s || s->string_len < RX_JTABLE_HEADER_SIZE) return 0;
+    const unsigned char *v = (const unsigned char *)s->string;
+    size_t len = s->string_len, header = auto_jt_u16(v + 2u), cases = auto_jt_u32(v + 8u);
+    size_t first = header, rows = cases, stride = RX_JTABLE_LINEAR_ENTRY_SIZE;
+    if (v[1] || !cases || header > len) return 0;
+    if (v[0] == RX_JTABLE_ALG_LINEAR) {
+        if (header != RX_JTABLE_HEADER_SIZE) return 0;
+    } else if (v[0] == RX_JTABLE_ALG_OPENHASH) {
+        if (header != RX_JTABLE_OPEN_HEADER_SIZE) return 0;
+        rows = auto_jt_u32(v + 12u);
+        stride = RX_JTABLE_OPEN_SLOT_SIZE;
+        if (rows < 2u || (rows & (rows - 1u)) || cases > rows / 2u) return 0;
+    } else if (v[0] == RX_JTABLE_ALG_ACPH) {
+        if (header != RX_JTABLE_ACPH_HEADER_SIZE) return 0;
+        first = snap_acph_rows(v, len, cases);
+        if (!first) return 0;
+        stride = RX_JTABLE_ACPH_LEAF_SIZE;
+    } else return 0;
+    if (rows > (len - first) / stride) return 0;
+    size_t keys = first + rows * stride, key_bytes = 0, found = 0;
+    size_t fixed = auto_jt_u32(v + 4u);
+    for (size_t i = 0; i < rows; ++i) {
+        size_t target_at = first + (i + 1u) * stride - 4u;
+        size_t key = auto_jt_u32(v + target_at - 8u);
+        if (v[0] == RX_JTABLE_ALG_OPENHASH && key == RX_JTABLE_OPEN_EMPTY) continue;
+        size_t length = auto_jt_u32(v + target_at - 4u);
+        uint32_t target = auto_jt_u32(v + target_at);
+        if (key < keys || key > len || length > len - key || length > len - keys - key_bytes ||
+            (fixed && fixed != length) || target < start || target >= end ||
+            (heads && !heads[target - start])) return 0;
+        key_bytes += length;
+        if (v[0] == RX_JTABLE_ALG_OPENHASH &&
+            auto_jt_u32(v + target_at - 12u) != rx_jtable_hash_bytes(v + key, length)) return 0;
+        if (out) {
+            int64_t moved = (int64_t)target + delta;
+            if (moved < 0 || moved > UINT32_MAX) return 0;
+            for (unsigned j = 0; j < 4u; ++j) out[target_at + j] = (uint8_t)((uint32_t)moved >> (8u * j));
+        }
+        ++found;
+    }
+    return found == cases;
+}
+
+static int snap_offset_cmp(const void *a, const void *b) {
+    size_t x = *(const size_t *)a, y = *(const size_t *)b;
+    return (x > y) - (x < y);
+}
+
+static int snap_tables_local(const module *m, const proc_runtime *pe) {
+    if (pe->end <= pe->start || pe->end > m->segment.inst_size || pe->end > UINT32_MAX) return 0;
+    const bin_code *code = m->segment.binary;
+    size_t span = pe->end - pe->start, count = 0;
+    uint8_t *heads = calloc(span, 1u);
+    size_t *offsets = NULL;
+    int ok = 0;
+    if (!heads || span > SIZE_MAX / sizeof(*offsets)) goto done;
+    offsets = malloc(span * sizeof(*offsets));
+    if (!offsets) goto done;
+    for (size_t pc = pe->start; pc < pe->end; ) {
+        unsigned op = code[pc].instruction.opcode;
+        if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) goto done;
+        size_t w = fmt_word_width(g_op_info[op].fmt);
+        if (!w || w > pe->end - pc || w - 1u != (size_t)code[pc].instruction.no_ops) goto done;
+        heads[pc - pe->start] = 1;
+        size_t table = auto_jtable_operand(op);
+        if (table) offsets[count++] = code[pc + table].index;
+        pc += w;
+    }
+    qsort(offsets, count, sizeof(*offsets), snap_offset_cmp);
+    for (size_t j = 0; j < count; ++j) {
+        if (j && offsets[j] == offsets[j - 1u]) continue;
+        const string_constant *s = snap_binary_record(m->segment.const_pool, m->segment.const_size, offsets[j]);
+        if (!snap_table_targets(s, heads, pe->start, pe->end, 0, NULL)) goto done;
+    }
+    ok = count != 0;
+done:
+    free(offsets);
+    free(heads);
+    return ok;
+}
+
+typedef struct {
+    size_t record;
+    int64_t delta;
+    bin_code *operand;
+} snap_table_site;
+
+static int snap_table_site_cmp(const void *a, const void *b) {
+    const snap_table_site *x = a, *y = b;
+    if (x->record != y->record) return x->record > y->record ? 1 : -1;
+    return (x->delta > y->delta) - (x->delta < y->delta);
+}
+
+/* Pool IDs may be shared across modules. As in the linker, give each moved
+ * dispatch its own version of the binary constant, keyed by record and PC
+ * translation. Ordinary byte operands and metadata still name the original.
+ * The ordinary pool pass then removes versions with no remaining users. */
+static int snap_copy_tables(forge_snapshot_builder *b, uint32_t index, module *const *mods) {
+    snap_table_site *sites = NULL;
+    size_t count = 0, cap = 0;
+    uint8_t *seen = NULL, *copy = NULL;
+    int ok = 0;
+    for (uint32_t mi = 0; mi < b->module_count; ++mi) {
+        const rxvm_forge_snap_module *sm = &b->modules[mi];
+        if (sm->pool_idx != index || !sm->inst_size) continue;
+        bin_code *code = (bin_code *)(b->code_blob + sm->code_byte_off);
+        for (uint32_t pi = 0; pi < sm->proc_count; ++pi) {
+            const rxvm_forge_snap_proc *sp = &b->procs[sm->proc_begin + pi];
+            const proc_runtime *pe = &mods[mi]->procedures[pi];
+            if (sp->kind != RXVM_FORGE_SNAP_PROC_OWNED_BYTECODE || sp->has_guard_tokens ||
+                sp->start == pe->start || sp->start >= sp->end) continue;
+            if (!seen && !(seen = calloc((size_t)sm->inst_size, 1u))) goto done;
+            if (seen[sp->start]) continue;
+            seen[sp->start] = 1;
+            for (size_t pc = (size_t)sp->start; pc < sp->end; ) {
+                unsigned op = code[pc].instruction.opcode;
+                if (op >= OP_MAX_INSTRUCTIONS || !g_op_info[op].fmt) goto done;
+                size_t width = fmt_word_width(g_op_info[op].fmt);
+                if (!width || width > sp->end - pc) goto done;
+                size_t table = auto_jtable_operand(op);
+                if (table) {
+                    if (count == cap) {
+                        if (cap > SIZE_MAX / 2u / sizeof(*sites)) goto done;
+                        size_t next = cap ? 2u * cap : 16u;
+                        snap_table_site *more = realloc(sites, next * sizeof(*sites));
+                        if (!more) goto done;
+                        sites = more;
+                        cap = next;
+                    }
+                    bin_code *cell = &code[pc + table];
+                    sites[count++] = (snap_table_site){cell->index, (int64_t)sp->start - (int64_t)pe->start, cell};
+                }
+                pc += width;
+            }
+        }
+        free(seen);
+        seen = NULL;
+    }
+    if (count) {
+        qsort(sites, count, sizeof(*sites), snap_table_site_cmp);
+        size_t size = (size_t)b->pool_sizes[index], total = size;
+        const unsigned char *source = b->pool_ptrs[index];
+        for (size_t i = 0; i < count; ++i) {
+            if (i && !snap_table_site_cmp(&sites[i - 1u], &sites[i])) continue;
+            const string_constant *s = snap_binary_record(source, size, sites[i].record);
+            if (!s || total > INT_MAX || s->base.size_in_pool > INT_MAX - total) goto done;
+            total += s->base.size_in_pool;
+        }
+        copy = malloc(total);
+        if (!copy) goto done;
+        memcpy(copy, source, size);
+        size_t dest = size;
+        for (size_t i = 0; i < count; ) {
+            const snap_table_site *site = &sites[i];
+            const string_constant *s = (const string_constant *)(source + site->record);
+            string_constant *out = (string_constant *)(copy + dest);
+            memcpy(out, s, s->base.size_in_pool);
+            if (!snap_table_targets(s, NULL, 0u, UINT32_MAX, site->delta, (unsigned char *)out->string)) goto done;
+            do {
+                sites[i++].operand->index = dest;
+            } while (i < count && !snap_table_site_cmp(site, &sites[i]));
+            dest += s->base.size_in_pool;
+        }
+        b->pool_ptrs[index] = b->owned_pools[index] = copy;
+        b->pool_sizes[index] = total;
+        copy = NULL;
+    }
+    ok = 1;
+done:
+    free(seen);
+    free(copy);
+    free(sites);
+    return ok;
+}
+
 static void snap_compact_pool(forge_snapshot_builder *b, uint32_t index, const snap_pool_needs *needs) {
     uint64_t bytes = b->pool_sizes[index];
     if (!bytes || bytes > INT_MAX || (bytes & 7u) || !b->pool_ptrs[index] ||
@@ -371,6 +608,7 @@ static void snap_compact_pool(forge_snapshot_builder *b, uint32_t index, const s
     /* Both walks above have validated the immutable input. All addresses
      * shrink monotonically, preserving the sorted runtime-procedure lookup. */
     snap_module_refs(b, index, &p, needs);
+    free(b->owned_pools[index]);
     b->owned_pools[index] = p.output;
     b->pool_ptrs[index] = p.output;
     b->pool_sizes[index] = used;
@@ -379,22 +617,25 @@ done:
     free(p.map);
 }
 
-static void snap_compact_pools(forge_snapshot_builder *b, int needs_contracts,
-                               int needs_callables, int report) {
+static int snap_compact_pools(forge_snapshot_builder *b, module *const *mods, int needs_contracts,
+                              int needs_callables, int report) {
     snap_pool_needs needs = {.contracts = needs_contracts, .callables = needs_callables};
+    int compact = 1;
     for (uint32_t mi = 0; mi < b->module_count; ++mi) {
-        if (!snap_visit_code(b, &b->modules[mi], NULL, &needs)) return;
+        if (!snap_visit_code(b, &b->modules[mi], NULL, &needs)) compact = 0;
     }
     b->owned_pools = calloc(b->pool_count, sizeof(*b->owned_pools));
-    if (!b->owned_pools) return;
+    if (b->pool_count && !b->owned_pools) return 0;
     uint64_t before = 0, after = 0;
     for (uint32_t i = 0; i < b->pool_count; ++i) {
         before += b->pool_sizes[i];
-        snap_compact_pool(b, i, &needs);
+        if (!snap_copy_tables(b, i, mods)) return 0;
+        if (compact) snap_compact_pool(b, i, &needs);
         after += b->pool_sizes[i];
     }
     if (report) fprintf(stderr, "[rxforge-strip] orig_pool=%" PRIu64
                                 " B -> compacted_pool=%" PRIu64 " B\n", before, after);
+    return 1;
 }
 
 #undef SNAP_LIVE

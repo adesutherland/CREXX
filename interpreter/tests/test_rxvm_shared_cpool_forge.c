@@ -1,6 +1,6 @@
 /* cREXX License (MIT), Copyright (c) 2026 the cREXX contributors.
  *
- * Focused C regression for multi-module shared constant-pool forge binding:
+ * Focused C regressions for forge binding and execution:
  *   1. Direct [mod_begin, mod_end) provenance (rxvm_register_forge_package_range)
  *      binds multi-module shared-pool forged packages with zero bytecode or
  *      constant-pool scans (cpool_scans == 0, modules_digested == 0).
@@ -8,12 +8,15 @@
  *      non-matching un-forged modules by owned_proc_count before digesting and
  *      memoizes shared constant pools so a 60+-module shared pool is scanned
  *      and hashed exactly once (cpool_scans == 1).
+ *   3. A stripped leaf called by the interpreter acknowledges ignored events
+ *      at entry and a backedge, or unwinds to a selected ancestor handler.
  */
 
 #include "platform.h"
 #include "rxvmintp.h"
 #include "rxvmplugin_framework.h"
 #include "rxvm.h"
+#include "rxvml.h"
 #include "jit/rxvm_jit_auto.h"
 
 #include <inttypes.h>
@@ -25,6 +28,7 @@
 extern const rxvm_forge_package_v1 rxforge_pkg_library;
 extern const rxvm_forge_package_v1 rxforge_pkg_classlib;
 extern const rxvm_forge_package_v1 rxforge_pkg_rxfnsc;
+extern const rxvm_forge_package_v1 rxforge_pkg_root_pending;
 
 typedef struct captured_out {
     char buf[512];
@@ -219,6 +223,89 @@ static void test_rangeless_prefilter_and_shared_pool_memo(const char *decoy_rxbi
     rxfremod(&ctx);
 }
 
+enum pending_case { PENDING_AT_ENTRY, PENDING_AT_BACKEDGE, PENDING_MIXED_AT_BACKEDGE };
+
+typedef struct pending_probe {
+    rxvm_context *context;
+    enum pending_case scenario;
+    unsigned posts;
+    unsigned observations;
+} pending_probe;
+
+static void pending_finalize(void *raw, int post) {
+    pending_probe *probe = NULL;
+    size_t len = 0;
+    void *bytes = rxvml_get_native_payload((rxvml_value *)raw, &len, NULL, NULL);
+    if (bytes && len == sizeof(probe)) memcpy(&probe, bytes, sizeof(probe));
+    CHECK(probe != NULL, "missing pending-event probe");
+    if (!probe || !probe->context->active.pending_interrupts) return;
+    volatile sig_atomic_t *pending = probe->context->active.pending_interrupts;
+    sig_atomic_t mask = rxsignal_mask(RXSIGNAL_POSIX_USR1);
+    if (probe->scenario == PENDING_MIXED_AT_BACKEDGE) mask |= rxsignal_mask(RXSIGNAL_OTHER);
+    CHECK(!(*pending & mask), "test signals still pending at %s",
+          post ? "post" : "observation");
+    if (post) {
+        probe->posts++;
+        raise_signal(RXSIGNAL_POSIX_USR1);
+        if (probe->scenario == PENDING_MIXED_AT_BACKEDGE) raise_signal(RXSIGNAL_OTHER);
+        CHECK((*pending & mask) == mask, "test signals did not reach the running VM");
+    } else {
+        probe->observations++;
+        CHECK(probe->posts == 1u, "observation preceded the event");
+    }
+}
+
+static void post_ignored_signal(void *raw) { pending_finalize(raw, 1); }
+static void observe_ignored_signal(void *raw) { pending_finalize(raw, 0); }
+
+static void test_compact_pending(enum pending_case scenario) {
+    static const rxvm_native_payload_ops post_ops = {"post USR1", NULL, post_ignored_signal};
+    static const rxvm_native_payload_ops observe_ops = {"observe USR1", NULL, observe_ignored_signal};
+    const rxvm_forge_package_v1 *pkg = &rxforge_pkg_root_pending;
+    const rxvm_forge_snapshot_v1 *snap = pkg->snapshot;
+    rxvm_context ctx;
+    pending_probe probe = {&ctx, scenario, 0, 0};
+    pending_probe *payload = &probe;
+    const rxvm_program_generation *generation = NULL;
+    captured_out out = {0};
+    unsigned compact = 0;
+    int post_at_entry = scenario == PENDING_AT_ENTRY;
+    const char *expected = scenario == PENDING_MIXED_AT_BACKEDGE ? "handled\n1\n" : "22\n3\n";
+
+    CHECK(snap && snap->module_count == 1u, "missing pending-event snapshot");
+    if (!snap || snap->module_count != 1u) return;
+    for (uint32_t i = 0; i < snap->proc_count; ++i)
+        if (snap->procs[i].has_guard_tokens) compact++;
+    CHECK(compact == 1u, "expected exactly one compact leaf, got %u", compact);
+    rxinimod(&ctx);
+    ctx.autoload_enabled = 0;
+    if (rxvm_load_forge_snapshot(&ctx, pkg) != 1 ||
+        rxvm_register_forge_package_range(&ctx, pkg, 0u, snap->module_count) != 0 ||
+        rxvm_program_generation_seal(&ctx, &generation) != RXVM_PROGRAM_OK ||
+        !ctx.num_modules || ctx.modules[0]->segment.globals != 4) {
+        CHECK(0, "could not load pending-event snapshot");
+        goto done;
+    }
+    /* CALL clears g0 before entering leaf. SEQ writes g1 on iteration one.
+     * The backedge target and the ancestor handler both observe via g3. */
+    value **globals = ctx.modules[0]->globals;
+    if (rxvml_set_native_payload((rxvml_value *)globals[post_at_entry ? 0 : 1],
+                                 &payload, sizeof(payload), &post_ops, 0) != 0 ||
+        rxvml_set_native_payload((rxvml_value *)globals[post_at_entry ? 1 : 3],
+                                 &payload, sizeof(payload), &observe_ops, 0) != 0) {
+        CHECK(0, "could not install pending-event probes");
+        goto done;
+    }
+    ctx.active.output_writer = capture_writer;
+    ctx.active.output_userdata = &out;
+    CHECK(rxvm_run(&ctx, 0, NULL) == 0, "compact pending-event run failed");
+    CHECK(probe.posts == 1u && probe.observations == 1u,
+          "expected one post and observation, got %u and %u", probe.posts, probe.observations);
+    CHECK(strcmp(out.buf, expected) == 0, "compact poll expected:\n%sactual:\n%s", expected, out.buf);
+done:
+    rxfremod(&ctx);
+}
+
 int main(int argc, char **argv) {
     const char *provider_dir = (argc >= 3) ? argv[2] : NULL;
     if (argc < 2 || !argv[1] || !argv[1][0]) {
@@ -228,6 +315,9 @@ int main(int argc, char **argv) {
     CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
     test_direct_provenance_zero_scans(argv[1], provider_dir);
     test_rangeless_prefilter_and_shared_pool_memo(argv[1], provider_dir);
+    test_compact_pending(PENDING_AT_ENTRY);
+    test_compact_pending(PENDING_AT_BACKEDGE);
+    test_compact_pending(PENDING_MIXED_AT_BACKEDGE);
     clear_rxvmplugin_factories();
 
     if (failures != 0) {

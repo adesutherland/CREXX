@@ -797,7 +797,25 @@ struct AutoProcLower {
         auto *val = ir.CreateLoad(pend_ty, pend_ptr);
         val->setAlignment(llvm::Align((pbits / 8u) ? (pbits / 8u) : 1u));
         val->setAtomic(llvm::AtomicOrdering::Monotonic);
-        guard_true(ir.CreateICmpEQ(val, llvm::ConstantInt::get(pend_ty, 0)), raw_pc(pc));
+        auto *clear = ir.CreateICmpEQ(val, llvm::ConstantInt::get(pend_ty, 0));
+        if (!desc.has_guard_tokens) {
+            guard_true(clear, pc);
+            return;
+        }
+        // An ignored event must continue at this native successor. The
+        // compact PC is only a diagnostic anchor, never a resume point.
+        auto *slow = add_bb("poll.pending");
+        auto *next = add_bb("poll.continue");
+        ir.CreateCondBr(clear, next, slow, hot_branch);
+        ir.SetInsertPoint(slow);
+        auto *ty = llvm::FunctionType::get(i32, {ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i64}, false);
+        auto *nil = llvm::ConstantPointerNull::get(ptr);
+        auto *selected = ir.CreateCall(ext_cb("rxvm_auto_cb_exec_helper", ty),
+            {rt_arg, ir.getInt32(desc.proc_id), ir.getInt32(raw_pc(pc)), ir.getInt32(RXVM_AUTO_POLL_COMPACT),
+             nil, nil, nil, nil, ir.getInt64(0)});
+        ir.CreateCondBr(ir.CreateIsNull(selected), next, deopt_bb_for_pc(raw_pc(pc)));
+        ir.SetInsertPoint(next);
+        open = true;
     }
 
     llvm::Value *fixed_slot_ptr_of(uint32_t r) {

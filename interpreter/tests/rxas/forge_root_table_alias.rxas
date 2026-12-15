@@ -1,0 +1,34 @@
+/* The linear table contains one one-byte key, "k", and its target is
+ * module word 56. rxlink deduplicates it with the ordinary binary LOAD.
+ * Rewriting the table for dispatch must preserve the raw view. */
+.globals=0
+main() .locals=3
+    call r1,hot()
+    itos r1
+    say r1
+    call r1,lookup()
+    itos r1
+    say r1
+    load r1,0x01000c0001000000010000001800000001000000380000006b
+    load r2,20
+    bgetu8 r0,r1,r2
+    itos r0
+    say r0
+    ret 0
+
+hot() .locals=2
+    load r0,0
+    load r1,3
+again:
+    iadd r0,r0,r1
+    dec r1
+    bgt again,r1,0
+    ret r0
+
+lookup() .locals=1
+    .jtable key linear
+    load r0,"k"
+    jumps r0,key
+    ret -1
+hit: .jcase key "k"
+    ret 71

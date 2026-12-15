@@ -850,7 +850,7 @@ if(_crexx_build_jit_orc)
     endif()
     if(BUILD_TESTING)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
-        set(_rxforge_test_prep_targets rxas rxlink rxforge rxvm_jit_orc rxstdlib_forge rxvml)
+        set(_rxforge_test_prep_targets rxas rxlink rxdas rxforge rxvm_jit_orc rxstdlib_forge rxvml)
         if(TARGET rxlean_forge_lib)
             list(APPEND _rxforge_test_prep_targets rxlean_forge_lib)
         endif()
@@ -879,7 +879,22 @@ if(_crexx_build_jit_orc)
                 COMMENT "Assembling test_shared_cpool_decoy.rxas ..."
                 VERBATIM)
         add_custom_target(test_shared_cpool_decoy_bin DEPENDS "${_shared_cpool_decoy_rxbin}")
-        add_executable(test_rxvm_shared_cpool_forge tests/test_rxvm_shared_cpool_forge.c)
+        # Native payload finalizers post events at deterministic compact polls.
+        set(_root_pending "${CMAKE_CURRENT_BINARY_DIR}/forge_root_pending")
+        add_custom_command(
+                OUTPUT "${_root_pending}.o"
+                BYPRODUCTS "${_root_pending}.rxbin"
+                COMMAND $<TARGET_FILE:rxas> -n -o "${_root_pending}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/rxas/forge_root_pending.rxas"
+                COMMAND $<TARGET_FILE:rxforge> -s --no-stdlib --emit-obj
+                        --package-symbol rxforge_pkg_root_pending
+                        -o "${_root_pending}.o" "${_root_pending}.rxbin"
+                DEPENDS rxas rxforge rxvm_jit_orc
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/rxas/forge_root_pending.rxas"
+                VERBATIM)
+        set_source_files_properties("${_root_pending}.o" PROPERTIES EXTERNAL_OBJECT TRUE)
+        add_executable(test_rxvm_shared_cpool_forge tests/test_rxvm_shared_cpool_forge.c
+                "${_root_pending}.o")
         target_include_directories(test_rxvm_shared_cpool_forge PRIVATE
                 . ./jit ./rxvmplugin ../assembler ../binutils/include
                 ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree

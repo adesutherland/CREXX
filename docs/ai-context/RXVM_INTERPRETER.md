@@ -3303,8 +3303,23 @@ static forged-package binder under `interpreter/jit/`:
     initializers and task targets. Reachable dynamic calls add interface and
     provider targets. Each reachable RXG8 method selector adds its dispatch
     targets across receiver types. A graph's callable table alone does not
-    establish reachability. Procedure enumeration and checked invocation by
-    name keep all interpreter continuations.
+    establish reachability. Procedure enumeration, runtime module loading
+    and checked invocation by name keep all interpreter continuations.
+    Exact address-based metadata lookup also preserves code positions.
+  - Before native entry is available, the VM needs complete bodies for
+    each initializer, each primary and auxiliary task entry and their
+    transitive callees. Other procedures in those modules remain eligible.
+    After initialization, an interpreted caller can enter a compact direct
+    callee with fixed arguments or a proven count. The count must come from
+    a local integer load in the same block, with no alternate entry or
+    intervening change. The entire window must fit in owned locals and
+    supply every written formal, with at most 32 arguments. Unknown counts,
+    omitted written arguments and indirect entries retain fallback code.
+  - A stripped program still binds its required native entries with runtime
+    compilation disabled. A compact entry polls before guest work. At entry
+    and subsequent polls the VM consumes ignored events in signal order and
+    continues at the selected native instruction. A selected non-ignored
+    event survives frame reconstruction and transfers to VM delivery.
   - The decoder marks VM helpers that finish all valid inputs synchronously.
     A stripped body retains the instruction and operands for fault replay.
     A populated destination or a repeated register uses the interpreter's
@@ -3314,11 +3329,16 @@ static forged-package binder under `interpreter/jit/`:
     Decimal comparisons replace reference and native payloads through
     `set_int`. Formatting and extraction write only their result components.
     A paired `ATTRLINK` stays next to `REFMAKE` for the owner check.
-  - Counted calls, stem helpers and unclassified helpers keep their complete
-    continuations. Table dispatch through absolute bytecode addresses pins
-    the original prefix through the table's procedure. A native integer
-    switch can use relocated targets. Reachable resuming handlers
-    preserve the interpreter call chain. Ancestor `SIGCATCH` and `SIGBR`
+  - Counted callers, stem helpers and unclassified helpers keep their complete
+    continuations. A cold callee that uses `LINKARG` returns through the
+    interpreter, so even fixed calls to it need the full caller chain.
+    Moving a retained procedure translates its linear, open-hash
+    and ACPH table targets and the corresponding native switch and poll PCs.
+    Only dispatch operands use the translated pool record. A raw binary
+    operand or metadata alias keeps its original bytes. If a table layout or
+    local target cannot be verified, the module keeps its original layout.
+    Reachable resuming handlers preserve the interpreter call chain.
+    Ancestor `SIGCATCH` and `SIGBR`
     unwind to the handler, so native descendants can compact. The VM replays
     retained checks such as `ICHKRNG`. For removed instructions, compact
     native guards identify the signal and the procedure's diagnostic anchor.

@@ -298,9 +298,9 @@ def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
                         f"native signal never crossed an AOT frame:\n{run.stderr}")
 
         if code_words:
-            # Only the fixed leaf compacts. Its instruction widths are
-            # 3+2+5+4+4+2+4+2. The counted leaf and its caller remain full.
-            require(code_words[0] - code_words[1] == 26 - 1,
+            # The fixed leaf has 26 words and its loop has 21. Each can
+            # use one anchor. The unknown counted call still needs both bodies.
+            require(code_words[0] - code_words[1] == 26 + 21 - 2,
                     f"native caller leaf did not compact: snapshot words {code_words}")
 
 
@@ -366,7 +366,7 @@ def check_vm_helpers(rxas, vm, rxforge, work, iso, jit_env, env):
         ("forge_helper_replay", ["42"], 3),
         ("forge_helper_stem", ["42"], 3),
         ("forge_helper_values", ["84"], 2),
-        ("forge_helper_tables", ["27", "18", "41", "-1", "23"], 6),
+        ("forge_helper_tables", ["27", "18", "41", "-1", "23", "32"], 6),
     ]:
         rxbin = assemble_witness(rxas, sources / f"{name}.rxas", work, env)
         for mode, run_env in [("--no-jit", env), ("--jit", jit_env)]:
@@ -405,33 +405,105 @@ def check_vm_helpers(rxas, vm, rxforge, work, iso, jit_env, env):
                         f"bad STOI did not reach its outer handler: {fault.stdout!r}\n{fault.stderr}")
 
         if name == "forge_helper_replay":
-            # bridge has 9 words, typed has 37. Keep one anchor per body,
+            # sum has 21 words, bridge has 9 and typed has 37. Keep three anchors,
             # SETATTRS (3), OBJTYPE (3) and both ISTYPE instructions (4 each).
-            require(words[0] - words[1] == 9 + 37 - 2 - 14,
+            require(words[0] - words[1] == 21 + 9 + 37 - 3 - 14,
                     f"populated ISTYPE leaf and bridge did not compact: {words}")
         elif name == "forge_helper_stem":
             require(words[0] == words[1], f"stem replay lost its continuation: {words}")
         elif name == "forge_helper_tables":
-            # Only the leaf following JUMPBS can replace two IADDs and RET by an anchor.
-            require(words[0] - words[1] == 4 + 4 + 2 - 1,
-                    f"absolute table prefix or independent suffix changed: {words}")
+            # total (30 words) and the early, middle and late arithmetic
+            # leaves (6, 6 and 10) reduce to four anchors. The retained table
+            # owners keep working at their new addresses.
+            require(words[0] - words[1] == 30 + 6 + 6 + 10 - 4,
+                    f"arithmetic bodies or relocated table owners have the wrong size: {words}")
         else:
-            # The leaf has over sixteen four-word integer branches,
-            # all of which can execute without their bytecode.
-            require(words[0] - words[1] >= 64, f"value helper leaf did not compact: {words}")
+            # The leaf can drop at least sixteen four-word branches,
+            # in addition to the 22-word driver becoming one anchor.
+            require(words[0] - words[1] >= 64 + 22 - 1, f"value helper leaf did not compact: {words}")
+
+
+def check_forged_root_entries(rxas, vm, rxforge, work, iso, env):
+    sources = Path(__file__).with_name("rxas")
+    # Only hot() can compact in the initializer module (20 words).
+    # Only known() can compact in the counted module (31 words).
+    # An exact metadata lookup needs the caller's original return PC.
+    for name, cases, removed in [
+        ("forge_root_init", [([], ["12", "0", "73", "1", "2"], 2)], 20 - 1),
+        ("forge_root_metadata", [([], ["6", "return"], 1)], 0),
+        ("forge_root_cold", [([], ["42"], 1)], 0),
+        ("forge_root_omitted", [([], ["15", "73", "10"], 2)], 18 - 1),
+        ("forge_root_counted", [
+            ([], ["36", "16", "69", "59", "59", "61", "28", "61", "40"], 2),
+            (["short"], ["36", "16", "69", "59", "31", "61", "28", "33", "40"], 4),
+        ], 31 - 1),
+    ]:
+        rxbin = assemble_witness(rxas, sources / f"{name}.rxas", work, env)
+        words = []
+        for flags in (None, [], ["-s"]):
+            if flags is None:
+                runner = [vm, "--no-jit", "--no-autoload", rxbin, "-a"]
+            else:
+                exe = exe_path(iso / (name + ("_stripped" if flags else "_full")))
+                build = run_cmd([rxforge, "-O2", *flags, "--no-stdlib", "-o", exe, rxbin], env)
+                require(build.returncode == 0, f"{name} rxforge {flags}:\n{build.stderr}")
+                count = parse_forge_stats(build.stderr).get("snap_code_words")
+                require(count is not None and int(count) > 0, build.stderr)
+                words.append(int(count))
+                runner = [exe, "--"]
+            for args, wanted, root_calls in cases:
+                run = run_cmd([*runner, *args], env, cwd=iso)
+                require(run.returncode == 0 and run.stdout.splitlines() == wanted,
+                        f"{name} {runner} {args}: expected {wanted}, got {run.stdout!r}\n{run.stderr}")
+                if flags is not None:
+                    stats = parse_stats(run.stderr)
+                    exits = "1" if name in ("forge_root_omitted", "forge_root_cold") else "0"
+                    require(stats.get("root_calls") == str(root_calls) and stats.get("deopts") == exits,
+                            f"{name} {args} unexpected native entry or exit:\n{run.stderr}")
+                    if name == "forge_root_counted":
+                        # Five and 32 args fit, while 33 and 35 enter the VM.
+                        # Both branch and table joins receive five under "short".
+                        require(stats.get("aot_procs") == "6", run.stderr)
+            if flags == ["-s"] and name == "forge_root_init":
+                off = run_cmd(runner, dict(env, CREXX_RXVM_JIT="off"), cwd=iso)
+                require(off.returncode == 0 and off.stdout.splitlines() == cases[0][1]
+                        and parse_stats(off.stderr).get("root_calls") == "2",
+                        f"stripped entries with JIT disabled: {off.stdout!r}\n{off.stderr}")
+        require(words[0] - words[1] == removed,
+                f"{name} expected {removed} words removed: {words}")
 
 
 def check_reachable_forged_calls(rxas, vm, rxlink, rxforge, work, iso, env):
     sources = Path(__file__).with_name("rxas")
+    alias = assemble_witness(rxas, sources / "forge_root_table_alias.rxas", work, env)
+    task = assemble_witness(rxas, sources / "forge_root_task.rxas", work, env)
     dispatch = assemble_witness(rxas, sources / "forge_dispatch_reach.rxas", work, env)
     main = assemble_witness(rxas, sources / "forge_fault_signals.rxas", work, env)
     chain = assemble_witness(rxas, sources / "forge_fault_chain.rxas", work, env)
     resume = assemble_witness(rxas, sources / "forge_fault_resume.rxas", work, env)
-    for stem, modules in [("dispatch_reach", [dispatch]), ("fault_reach", [main, chain]),
+    for stem, modules in [("table_alias", [alias]), ("task_roots", [task]),
+                          ("dispatch_reach", [dispatch]),
+                          ("fault_reach", [main, chain]),
                           ("fault_resume", [resume, chain])]:
         rxbin = work / (stem + ".rxbin")
         link = run_cmd([rxlink, "-o", rxbin, *modules], env)
         require(link.returncode == 0, f"{stem} link failed:\n{link.stderr}")
+        if stem in ("table_alias", "task_roots"):
+            dump = run_cmd([exe_path(rxas.parent / "rxdas"), "-p", rxbin], env, cwd=iso)
+            require(dump.returncode == 0, dump.stderr)
+        if stem == "task_roots":
+            # A sealed kind-2 RXTB includes a nonzero one-based auxiliary
+            # callable. Without it, this fixture would only test the method.
+            bindings = re.findall(r"BINARY 0x(525854420102[0-9a-fA-F]{148})\b", dump.stdout)
+            require(len(bindings) == 1 and int(bindings[0][-8:], 16) != 0,
+                    f"expected one task binding with a receiver factory: {bindings}")
+        elif stem == "table_alias":
+            # Header, one linear entry and "k". main occupies 30 words, hot
+            # occupies 18 and the matching RET is 8 words into lookup.
+            raw = "01000c0001000000010000001800000001000000380000006b"
+            entries = [line for line in dump.stdout.splitlines() if line.endswith("BINARY 0x" + raw)]
+            require(len(entries) == 1,
+                    f"linked raw value and jump table must share one pool entry: {entries}\n{dump.stderr}")
         runners = [[vm, "--no-jit", "--no-autoload", rxbin, "-a"]]
         words = []
         for flags in ([], ["-s"]):
@@ -442,6 +514,20 @@ def check_reachable_forged_calls(rxas, vm, rxlink, rxforge, work, iso, env):
             require(code_words is not None and int(code_words) > 0, build.stderr)
             words.append(int(code_words))
             runners.append([exe, "--"])
+
+        if stem in ("table_alias", "task_roots"):
+            # Both witnesses remove one 18-word loop. The alias target moves
+            # from 56 to 39 while the raw LOAD still reads 56. In the task
+            # case all three loops compile but only the sibling compacts.
+            wanted = ["6", "71", "56"] if stem == "table_alias" else ["6"]
+            for index, runner in enumerate(runners):
+                run = run_cmd(runner, env, cwd=iso)
+                require(run.returncode == 0 and run.stdout.splitlines() == wanted,
+                        f"{stem} with {runner}: {run.stdout!r}\n{run.stderr}")
+                if index and stem == "task_roots":
+                    require(parse_stats(run.stderr).get("aot_procs") == "3", run.stderr)
+            require(words[0] - words[1] == 18 - 1, f"{stem} unexpected packed sizes: {words}")
+            continue
 
         if stem == "fault_resume":
             # The same checked range now resumes inside the leaf. It and
@@ -470,13 +556,13 @@ def check_reachable_forged_calls(rxas, vm, rxlink, rxforge, work, iso, env):
 
         if stem == "dispatch_reach":
             # ordinary_leaf can drop LOAD, BLEN, NULL, three four-word
-            # arithmetic ops and RET. Allow one anchor. The method itself
-            # is only ten words, so removing it cannot satisfy this check.
-            minimum_removed = 3 + 3 + 2 + 12 + 2 - 1
+            # arithmetic ops and RET. Its 22-word loop also compacts.
+            # One anchor per body still leaves a required saving in the leaf.
+            minimum_removed = 3 + 3 + 2 + 12 + 2 + 22 - 2
         else:
-            # The bridge (11 words) and leaf (49) need one anchor each
-            # and only the four-word ICHKRNG for replay.
-            minimum_removed = 11 + 49 - 2 - 4
+            # driver (26 words), bridge (11) and leaf (49) need one anchor
+            # each and only the four-word ICHKRNG for replay.
+            minimum_removed = 26 + 11 + 49 - 3 - 4
         require(words[0] - words[1] >= minimum_removed,
                 f"{stem} removed fewer than {minimum_removed} snapshot words: {words}")
 
@@ -505,13 +591,13 @@ def check_forged_faults(runner, forged, stripped, iso, env):
         halt = run_cmd([*runner, "halt", kind], env, cwd=iso)
         require(halt.returncode != 0 and not halt.stdout and f"(SIGNAL {signal})" in halt.stderr,
                 f"unhandled {kind} with {runner}:\n{halt.stdout}\n{halt.stderr}")
-        # The VM prints canonical caller coordinates. In module 2 the driver
-        # fills the first 26 words; its CALL2 ends at 13. The bridge's CALL2
-        # ends at 30 before stripping and uses its single anchor at 26 after.
-        # The CALL1 to driver ends at word 81 of the interpreter-owned main.
+        # In module 2, driver occupies the first 26 words. The CALL2s in
+        # driver and bridge end at 13 and 30. Stripping leaves the two
+        # anchors at 0 and 1. Main keeps its CALL1 at word 81.
         callers = re.findall(r"called from:\n\s+at module (\d+) \([^\n]*\) address (\d+) ",
                              halt.stderr)
-        expected_callers = [("2", "26" if stripped else "30"), ("2", "13"), ("1", "81")]
+        expected_callers = [("2", "1" if stripped else "30"),
+                            ("2", "0" if stripped else "13"), ("1", "81")]
         require(callers == expected_callers,
                 f"expected bridge, driver, main at {expected_callers}:\n{halt.stderr}")
 
@@ -831,6 +917,7 @@ def main() -> None:
                 )
 
         check_vm_helpers(rxas, vm, rxforge, work, iso, jit_env, aot_env)
+        check_forged_root_entries(rxas, vm, rxforge, work, iso, aot_env)
 
         # 7. Multi-module rxlink shared constant-pool startup & AOT memoization check
         rxlink = (vm.parent / f"rxlink{exe_suf}").resolve()

@@ -6363,6 +6363,10 @@ typedef struct {
                             diagnostic_owners, &pending_interrupts);            \
                 }                                                               \
                 VM_SELECT_POINTER(ares_pc__, RXVM_TRANSITION_SEQUENTIAL);       \
+                if (ataken__ == RXVM_JIT_SELECTED_INTERRUPT) {                 \
+                    RXVM_DISPATCH_PREPARE();                                   \
+                    RXVM_ENTER_SELECTED_INTERRUPT();                           \
+                }                                                              \
                 DISPATCH;                                                       \
             }                                                                   \
         }                                                                       \
@@ -6781,6 +6785,7 @@ rxvm_invoke_outlined_handler(rxvm_handler_function function,
     RXVM_JIT_AUTO_SELECT_BACKEDGE(rxvm_state->jit_auto, target_, reason_)
 #undef RXVM_AUTO_CALL_ENTRY
 #define RXVM_AUTO_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(rxvm_state->jit_auto, __VA_ARGS__)
+#define RXVM_ENTER_SELECTED_INTERRUPT() return RXVM_HANDLER_RESULT_INTERRUPT
 #undef RXVM_NATIVE_CALL_ENTRY
 #define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(rxvm_state->jit_auto, __VA_ARGS__)
 #undef RXVM_AUTO_SUBCALL_RETURN_CHECK
@@ -7233,6 +7238,7 @@ typedef struct rxvm_auto_host_env {
     rxvm_context *context;
     rxvm_jit_auto_state *jit_auto;
     volatile sig_atomic_t *active_pending;
+    sig_atomic_t selected_pending;
     value **interrupt_object;
     rxinteger *last_interrupted_address;
     rxinteger *last_interrupted_module;
@@ -7303,6 +7309,40 @@ static int rxvm_auto_hook_ensure_module_prepared(void *raw_env, module *mod) {
     return rxvm_prepare_execution_image(env->context, mod, env->address_map);
 }
 
+/* Keep the interrupt object for a later raise without a payload, just as
+ * START_INTERRUPT does. An ignored event never transfers guest control. */
+static void rxvm_ignore_native_event(rxvm_auto_host_env *env, unsigned code,
+                                     rxinteger module_number, rxinteger pc) {
+    if (env->origin_override[code]) {
+        env->origin_override[code] = 0;
+    } else {
+        env->last_interrupted_module[code] = module_number;
+        env->last_interrupted_address[code] = pc;
+    }
+    rxvm_signal_pending_and(env->active_pending, ~rxsignal_mask(code));
+    value_zero(&env->diagnostic_owners[code]);
+}
+
+/* A compact poll cannot resume in bytecode. Consume ignored events in VM
+ * priority order. Commit the first non-ignored bit across frame recovery:
+ * an external clear after selection must not dispatch the diagnostic stub. */
+static int rxvm_auto_poll_compact(void *host_env, const stack_frame *caller,
+                                  const module *mod, uint32_t pc) {
+    rxvm_auto_host_env *env = host_env;
+    for (unsigned code = 1; code < RXSIGNAL_MAX; ++code) {
+        sig_atomic_t mask = rxsignal_mask(code);
+        if (!(*env->active_pending & mask)) continue;
+        if (caller->interrupt_table[code - 1u].response != RXSIGNAL_RESPONSE_IGNORE) {
+            env->selected_pending = mask;
+            if (code != RXSIGNAL_BREAKPOINT)
+                rxvm_signal_pending_and(env->active_pending, ~mask);
+            return 1;
+        }
+        rxvm_ignore_native_event(env, code, mod->module_number, pc);
+    }
+    return 0;
+}
+
 static const rxvm_auto_vm_hooks g_rxvm_auto_vm_hooks = {
     .alloc_frame = rxvm_auto_hook_alloc_frame,
     .free_frame_fn = rxvm_auto_hook_free_frame,
@@ -7314,6 +7354,7 @@ static const rxvm_auto_vm_hooks g_rxvm_auto_vm_hooks = {
     .exec_vm_op = rxvm_auto_hook_exec_vm_op,
     .run_cold_frame = rxvm_auto_hook_run_cold_frame,
     .ensure_module_prepared = rxvm_auto_hook_ensure_module_prepared,
+    .poll_compact = rxvm_auto_poll_compact,
 };
 #endif
 
@@ -7333,15 +7374,8 @@ int rxvm_consume_ignored_native_signal(void *host_env, const stack_frame *caller
      * external raise can reuse that slot without supplying a new payload. */
     interrupt_from_rxpa_signal(signal, env->interrupt_object,
                                env->diagnostic_owners, env->active_pending);
-    if (env->origin_override[code]) {
-        env->origin_override[code] = 0;
-    } else {
-        env->last_interrupted_module[code] = caller->procedure->binarySpace->module->module_number;
-        env->last_interrupted_address[code] =
-                (rxinteger)(code == RXSIGNAL_BREAKPOINT ? next_pc : call_pc);
-    }
-    rxvm_signal_pending_and(env->active_pending, ~rxsignal_mask(code));
-    value_zero(&env->diagnostic_owners[code]);
+    rxvm_ignore_native_event(env, code, caller->procedure->binarySpace->module->module_number,
+                             (rxinteger)(code == RXSIGNAL_BREAKPOINT ? next_pc : call_pc));
     return 1;
 #else
     /* Profiling and instrumentation builds can link the shared forge object
@@ -7769,7 +7803,12 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         int want_auto = !force_off &&
                         ((context->jit_mode == 2u) ||
                          (enabled && (strcmp(enabled, "auto") == 0 || strcmp(enabled, "on") == 0)));
-        int has_forged = !force_off && (context->forge_package_count > 0u);
+        /* Disabling runtime compilation cannot disable the only executable
+         * copy of a stripped body. Keep the registered AOT bindings. */
+        const rxvm_forge_package_v1 *app = context->snapshot_main_proc &&
+            context->forge_package_count == 1u ? context->forge_packages[0] : NULL;
+        int stripped = app && app->header && (app->header->flags & RXVM_FORGE_PKG_FLAG_STRIPPED);
+        int has_forged = stripped || (!force_off && context->forge_package_count > 0u);
         if (want_auto || has_forged) {
             jit_auto = rxvm_jit_auto_create_ex(
                 context, &pending_interrupts, &g_rxvm_auto_vm_hooks, !want_auto);
@@ -7789,6 +7828,11 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                     auto_host_env_box->address_map = address_map;
                     rxvm_jit_auto_set_host_env(jit_auto, auto_host_env_box, &pending_interrupts);
                 }
+            }
+            if (stripped && !auto_host_env_box) {
+                fprintf(stderr, "ERROR: cannot prepare stripped native entries\n");
+                rc = RXSIGNAL_FAILURE;
+                goto interprt_finished;
             }
         }
     }
@@ -7955,8 +7999,12 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 
     /* Signal Interrupt Support - this is only used/called when interrupts are pending */
     START_INTERRUPT;
+    sig_atomic_t selected = 0;
 #ifdef RXVM_AUTO_JIT
     had_interrupt_visit = 1;
+    rxvm_auto_host_env *poll_env = auto_subcall ? auto_subcall->env : auto_host_env_box;
+    selected = poll_env ? poll_env->selected_pending : 0;
+    if (selected) poll_env->selected_pending = 0;
 #endif
     if (context->active.external_mailbox_claim) {
         pending_interrupts |= context->active.external_mailbox_claim(
@@ -7970,7 +8018,10 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     size_t diagnostic_address = SIZE_MAX;
     for (signal_code = 0; signal_code < RXSIGNAL_MAX - 1; signal_code++) {
         sig_atomic_t signal_mask = rxsignal_mask(signal_code + 1);
-        if (pending_interrupts & signal_mask) {
+        /* A compact poll already selected and claimed its event. Later
+         * arrivals remain pending, including a second post of that bit. */
+        sig_atomic_t raised = selected ? selected : pending_interrupts;
+        if (raised & signal_mask) {
             bin_code *signal_pc = (interrupted_pc && signal_code + 1 != RXSIGNAL_BREAKPOINT) ? interrupted_pc : pc;
             if (origin_override[signal_code + 1]) {
                 origin_override[signal_code + 1] = 0;
@@ -8006,6 +8057,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #ifdef RXVM_AUTO_JIT
     if (auto_subcall) {
         rxvm_auto_host_env *aenv = auto_subcall->env;
+        pending_interrupts |= selected;
         aenv->last_interrupted_module[last_interrupt] = last_interrupted_module[last_interrupt];
         aenv->last_interrupted_address[last_interrupt] = last_interrupted_address[last_interrupt];
         aenv->origin_override[last_interrupt] = 1;
@@ -8021,7 +8073,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #endif
 
     // Clear the interrupt
-    if (last_interrupt != RXSIGNAL_BREAKPOINT) {
+    if (!selected && last_interrupt != RXSIGNAL_BREAKPOINT) {
         // Breakpoints are not cleared
         rxvm_signal_pending_and(&pending_interrupts,
                                 ~rxsignal_mask(last_interrupt));
@@ -8277,6 +8329,8 @@ START_OF_INSTRUCTIONS
     RXVM_JIT_AUTO_SELECT_BACKEDGE(jit_auto, target_, reason_)
 #undef RXVM_AUTO_CALL_ENTRY
 #define RXVM_AUTO_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(jit_auto, __VA_ARGS__)
+#undef RXVM_ENTER_SELECTED_INTERRUPT
+#define RXVM_ENTER_SELECTED_INTERRUPT() goto INTERRUPT
 #undef RXVM_NATIVE_CALL_ENTRY
 #define RXVM_NATIVE_CALL_ENTRY(...) RXVM_JIT_AUTO_TRY_CALL(jit_auto, __VA_ARGS__)
 #undef RXVM_AUTO_SUBCALL_RETURN_CHECK

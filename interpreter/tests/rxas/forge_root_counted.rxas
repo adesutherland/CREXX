@@ -1,0 +1,121 @@
+/* Two known calls to the same body have five and 32 arguments. Each
+ * unproven or oversized call targets a distinct body and can exceed 32. */
+.globals=0
+main() .locals=43
+    getattrs r37,a1
+    load r1,5
+    load r2,3
+    load r3,4
+    load r4,5
+    load r5,6
+    load r6,10
+    call r0,known(),r1
+    itos r0
+    say r0
+    itos r6
+    say r6
+
+    load r1,32
+    call r0,known(),r1
+    itos r0
+    say r0
+
+    load r1,5
+    imult r1,r1,7
+    call r0,overwritten(),r1
+    itos r0
+    say r0
+
+    load r1,33
+    beq join,r37,0
+    load r1,5
+join:
+    call r0,alternate(),r1
+    itos r0
+    say r0
+
+    load r1,33
+    call r0,large(),r1
+    itos r0
+    say r0
+    itos r6
+    say r6
+
+    /* The table enters the CALL without executing the nearer load. */
+    .jtable modes linear
+    load r1,33
+    jumpi r37,modes
+    load r1,5
+through_table: .jcase modes 0
+    call r0,tabled(),r1
+    itos r0
+    say r0
+
+    /* The write between count initialization and CALL uses another name.
+     * Keep the alias outside the count and argument window. */
+    load r12,7
+    link r42,r7
+    load r7,5
+    load r42,33
+    call r0,linked(),r7
+    unlink r42
+    itos r0
+    say r0
+    ret 0
+
+/* Read the first five bindings and the captured count. Write the fifth
+ * in place twice so the caller can observe the update after return. */
+known() .locals=2
+    iadd r0,a2,a3
+    iadd r0,r0,a4
+    load r1,2
+known_loop:
+    iadd a5,a5,a1
+    dec r1
+    bgt known_loop,r1,0
+    iadd r0,r0,a5
+    iadd r0,r0,a0
+    ret r0
+
+overwritten() .locals=2
+    load r1,2
+overwrite_loop:
+    inc a5
+    dec r1
+    bgt overwrite_loop,r1,0
+    iadd r0,a0,a5
+    ret r0
+
+alternate() .locals=2
+    load r1,2
+alternate_loop:
+    inc a5
+    dec r1
+    bgt alternate_loop,r1,0
+    iadd r0,a0,a5
+    ret r0
+
+large() .locals=2
+    load r1,2
+large_loop:
+    inc a5
+    dec r1
+    bgt large_loop,r1,0
+    iadd r0,a0,a5
+    ret r0
+
+tabled() .locals=2
+    load r1,2
+table_loop:
+    dec r1
+    bgt table_loop,r1,0
+    iadd r0,a0,a5
+    ret r0
+
+linked() .locals=2
+    load r1,2
+link_loop:
+    dec r1
+    bgt link_loop,r1,0
+    iadd r0,a0,a5
+    ret r0

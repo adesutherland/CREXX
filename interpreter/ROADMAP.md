@@ -95,6 +95,34 @@ failure and arithmetic overflow remain catchable. Do not tag ordinary JIT PCs.
    stripped counts, code, pool and file sizes. Clean scratch before local
    integration. Other platforms, publication and release QA remain separate.
 
+### RXFORGE entry from the interpreter
+
+1. **RF-AC11 (done locally)**. Seed initialization and task execution from the
+   declared initializer, task and auxiliary procedures. Follow their calls
+   before checking written arguments. A handwritten initializer must run
+   once while a hot sibling in the same module can shed its bytecode.
+   Check both standalone and linked `--emit-obj` snapshots. Selecting all
+   procedures for native compilation must still mark the declared roots.
+2. **RF-AC12 (done locally)**. Share a local proof of the counted call's arity
+   between argument and interpreter entry checks. Require an unchanged
+   local count, no alternate entry and a complete owned window of at most
+   32 arguments. Test fixed and counted entries from interpreted main,
+   omitted writable arguments, overwritten counts, alternate predecessors,
+   linked writes and unknown windows.
+3. **RF-AC13 (done locally)**. With those checks, retain callees only where entry
+   can decline. Compact entries must honor interruption through native
+   polls. Preserve resumption, omitted arguments, indirect calls and
+   diagnostics. Check ignored and handled events at compact polls. Relocate
+   validated absolute tables while preserving shared data bytes and exact
+   metadata lookups. Classify cold LINKARG targets before the caller
+   closure. Compare full and stripped handwritten cases, including a
+   fixed call that resumes in the interpreter after a native loop.
+4. **RF-AC14 (done locally)**. Verify the warning-free private macOS ARM64 Release
+   build with both AOT suites, shared pools, assembler and linker parity,
+   fixture integrity and hygiene. Smoke the four forged tools and report
+   each retention stage, stripped counts, code, pool and executable sizes.
+   Clean scratch before one local commit. No release or publication.
+
 ## Pre-Release-1 Clean-Slate Mandate
 
 Until Release 1.0 is tagged, cREXX carries **no external bytecode (`RXBIN`) or

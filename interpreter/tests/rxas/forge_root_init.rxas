@@ -1,0 +1,52 @@
+/* The initializer and its child run before native entry is available.
+ * main subsequently calls a hot sibling into a live descriptor. */
+.globals=3
+g0 .expose=roots.starts
+g1 .expose=roots.seed
+g2 .expose=roots.calls
+
+main() .locals=5
+    load r4,73
+    refmake r1,r4
+    copy r2,r1
+    call r1,hot()
+    refvalid r3,r1
+    itos r1
+    say r1
+    itos r3
+    say r3
+    refcopy r3,r2
+    itos r3
+    say r3
+    itos g0
+    say g0
+    call hot()
+    itos g2
+    say g2
+    ret 0
+
+boot() .locals=1 .expose=roots.boot
+    .meta "roots.boot"="b" ".void" boot() ""
+    .meta "roots.boot"=".initializer" ".void" boot() ""
+    inc g0
+    call g1,seed()
+    ret
+
+seed() .locals=2
+    load r0,0
+    load r1,3
+seed_loop:
+    iadd r0,r0,r1
+    dec r1
+    bgt seed_loop,r1,0
+    ret r0
+
+hot() .locals=2
+    inc g2
+    load r0,0
+    load r1,2
+hot_loop:
+    iadd r0,r0,g1
+    dec r1
+    bgt hot_loop,r1,0
+    ret r0

@@ -1,6 +1,5 @@
-/* The three arithmetic leaves are all called by the same native loop.
- * Absolute targets in the two intervening tables pin the prefix through
- * bytes(). Only the final leaf is free to move. */
+/* Absolute table targets move when the hot loop and its early leaves
+ * compact. Each repeated lookup must still use the original case map. */
 .globals=0
 main() .locals=3
     call r1,total()
@@ -18,6 +17,9 @@ main() .locals=3
     itos r1
     say r1
     call r1,bytes()
+    itos r1
+    say r1
+    call r1,numbers()
     itos r1
     say r1
     ret 0
@@ -65,14 +67,34 @@ middle() .locals=1
 
 bytes() .locals=3
     .jtable pieces linear
-    load r1,0x010203
-    load r2,1
+    load r0,0
+    load r1,0x99010203
+    load r2,0
+    jumpbs r1,r2,pieces
+    load r0,20
+    load r2,2
     jumpbs r1,r2,pieces
     ret -2
 first: .jcase pieces 0x0102
     ret 12
 second: .jcase pieces 0x0203
-    ret 23
+    iadd r0,r0,3
+    ret r0
+
+numbers() .locals=2
+    .jtable magnitude acph
+    load r0,0
+    load r1,"missing"
+    jumpn r1,magnitude
+    load r0,30
+    load r1,"0002.00"
+    jumpn r1,magnitude
+    ret -3
+one: .jcase magnitude "1"
+    ret 11
+two: .jcase magnitude "2"
+    iadd r0,r0,2
+    ret r0
 
 late() .locals=1
     iadd r0,a1,3

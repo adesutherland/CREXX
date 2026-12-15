@@ -48,6 +48,9 @@ enum {
     AUTO_PARAM_OBJ = 2
 };
 
+/* Reserved exec_helper selector. A compact poll has no replay instruction. */
+#define RXVM_AUTO_POLL_COMPACT UINT32_MAX
+
 /* Universal 64-bit scalar status return (identical ABI across ARM64, SysV x86-64, and Win64);
  * unboxed integer return values are passed via rxvm_auto_runtime_abi::ret_int_out. */
 typedef uint64_t (*rxvm_auto_fn)(
@@ -762,6 +765,8 @@ typedef struct rxvm_auto_vm_hooks {
                           struct stack_frame *sentinel_parent,
                           struct stack_frame **out_bottom, union bin_code **out_pc);
     int (*ensure_module_prepared)(void *host_env, struct module *mod);
+    int (*poll_compact)(void *host_env, const struct stack_frame *caller,
+                        const struct module *mod, uint32_t pc);
 } rxvm_auto_vm_hooks;
 
 typedef struct rxvm_jit_auto_state rxvm_jit_auto_state;
@@ -805,7 +810,7 @@ void rxvm_jit_auto_on_backedge(rxvm_jit_auto_state *st, struct rxvm_context *ctx
                                struct proc_runtime *proc);
 /* A primitive instruction error terminates the VM even under SIGCATCH.
  * Distinguish this from a completed call or a deliverable Rexx signal (1). */
-enum { RXVM_JIT_INSTRUCTION_RANGE_ERROR = 2 };
+enum { RXVM_JIT_INSTRUCTION_RANGE_ERROR = 2, RXVM_JIT_SELECTED_INTERRUPT = 3 };
 int rxvm_jit_auto_try_call(rxvm_jit_auto_state *st, struct rxvm_context *ctx,
                            struct stack_frame *caller, struct proc_runtime *callee,
                            union bin_code *call_pc, union bin_code *return_pc,
