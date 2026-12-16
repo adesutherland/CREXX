@@ -134,7 +134,7 @@ foreach(stage RANGE 0 2)
     COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import
       -i "${_ll_front_imports}" -o "${dir}/llfront" "${dir}/source/llfront.crexx"
     COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${dir}/llfront"
-    DEPENDS rxc rxas levell_base_imports ${_ll_imports} ${syntax}
+    DEPENDS rxc rxas levell_base_imports ${_ll_imports}
       ${_ll_syntax_import_target} ${_ll_syntax_import_files} "${dir}/source/llfront.crexx"
     VERBATIM)
   # Never scan a directory containing an older linked driver for imports.
@@ -153,16 +153,20 @@ foreach(stage RANGE 0 2)
   crexx_add_import_root(levell_service_imports_${stage}
     DIRECTORY "${dir}/service-imports" OUTPUT_VARIABLE _ll_service_import_files
     FILES "${dir}/llgenerate.rxbin" DEPENDS "${dir}/llgenerate.rxbin")
-  crexx_add_fixture_command(OUTPUT "${dir}/rxlang-linked.rxbin"
-    BYPRODUCTS "${dir}/rxlang.rxas" "${dir}/rxlang.rxbin"
+  crexx_add_fixture_command(OUTPUT "${dir}/rxlang.rxbin"
+    BYPRODUCTS "${dir}/rxlang.rxas"
     COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import
       -i "${_ll_root}/imports;${dir}/driver-imports;${dir}/service-imports" -o "${dir}/rxlang" "${CMAKE_CURRENT_SOURCE_DIR}/rxlang.crexx"
     COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${dir}/rxlang"
+    DEPENDS rxc rxas levell_service_imports_${stage} ${_ll_service_import_files}
+      levell_driver_imports_${stage} ${_ll_driver_import_files} ${_ll_imports}
+      "${CMAKE_CURRENT_SOURCE_DIR}/rxlang.crexx" VERBATIM)
+  crexx_add_fixture_command(OUTPUT "${dir}/rxlang-linked.rxbin"
     COMMAND $<TARGET_FILE:rxlink> -s -o "${dir}/rxlang-linked" "${dir}/rxlang"
       "${dir}/llgenerate" "${dir}/llfront" ${syntax} "${CMAKE_BINARY_DIR}/bin/rxfnsl" "${CMAKE_BINARY_DIR}/bin/library"
-    DEPENDS rxc rxas rxlink levell_service_imports_${stage} ${_ll_service_import_files} levell_driver_imports_${stage}
-      ${_ll_driver_import_files} "${dir}/llfront.rxbin" ${syntax} ${_ll_imports}
-      "${CMAKE_CURRENT_SOURCE_DIR}/rxlang.crexx" VERBATIM)
+    DEPENDS rxlink "${dir}/rxlang.rxbin" "${dir}/llgenerate.rxbin"
+      "${dir}/llfront.rxbin" ${syntax} "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/library.rxbin" VERBATIM)
 endforeach()
 add_custom_command(OUTPUT "${_ll_root}/verified.stamp"
   COMMAND ${CMAKE_COMMAND} -E compare_files "${_ll_root}/L1/llsyntax.rxas" "${_ll_root}/L2/llsyntax.rxas"

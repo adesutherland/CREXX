@@ -100,9 +100,7 @@ set(_crexx_build_worker_import_root
 set(_crexx_build_worker_import
         "${_crexx_build_worker_import_root}/crexx_build_worker.rxbin")
 crexx_add_fixture_command(
-        OUTPUT
-                ${_crexx_build_worker_rxbin}
-                ${_crexx_build_worker_import}
+        OUTPUT ${_crexx_build_worker_rxbin}
         BYPRODUCTS
                 ${_crexx_build_worker_source}
                 ${_crexx_build_worker_root}/crexx_build_worker.rxas
@@ -121,9 +119,6 @@ crexx_add_fixture_command(
         COMMAND ${CMAKE_COMMAND} -E chdir "${_crexx_build_worker_root}"
                 $<TARGET_FILE:rxas>
                 -o crexx_build_worker crexx_build_worker
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${_crexx_build_worker_rxbin}"
-                "${_crexx_build_worker_import}"
         DEPENDS
                 rxc
                 rxas
@@ -133,16 +128,15 @@ crexx_add_fixture_command(
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         COMMENT "Bootstrapping the installed crexx project-build worker ..."
         VERBATIM)
-add_custom_target(crexx_build_worker
-        DEPENDS ${_crexx_build_worker_rxbin} ${_crexx_build_worker_import})
+crexx_add_import_root(crexx_build_worker
+        DIRECTORY "${_crexx_build_worker_import_root}"
+        FILES "${_crexx_build_worker_rxbin}")
 
 set(_crexx_driver_source_root "${CMAKE_CURRENT_BINARY_DIR}/sources/crexx")
 set(_crexx_driver_source "${_crexx_driver_source_root}/crexx.crexx")
 crexx_add_fixture_command(
-        BYPRODUCTS
-                ${CMAKE_CURRENT_BINARY_DIR}/crexx.rxbin
-                ${CMAKE_CURRENT_BINARY_DIR}/crexx_linked.rxbin
-                ${_crexx_driver_source}
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/crexx.rxbin
+        BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/crexx.rxas ${_crexx_driver_source}
         COMMAND ${CMAKE_COMMAND} -E make_directory
                 "${_crexx_driver_source_root}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -155,35 +149,26 @@ crexx_add_fixture_command(
                 -o crexx
                 "${_crexx_driver_source}"
         COMMAND $<TARGET_FILE:rxas> crexx
-        COMMAND $<TARGET_FILE:rxlink> -s -o crexx_linked
-                crexx
-                "${_crexx_build_worker_rxbin}"
-                "${CMAKE_BINARY_DIR}/bin/library"
-                "${CMAKE_BINARY_DIR}/bin/classlib"
-        COMMAND $<TARGET_FILE:rxcpack> -o crexx crexx_linked
-        DEPENDS
-                rxas
-                rxc
-                rxlink
-                rxcpack
-                rxpa
-                fs
-                fs_static
-                _platform
-                _platform_static
-                _hash
-                _hash_static
-                crexx_driver_imports
-                crexx_build_worker
-                ${CREXX_DRIVER_IMPORT_FILES}
-                ${_crexx_build_worker_rxbin}
-                ${_crexx_build_worker_import}
-                crexx.crexx
-        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/crexx.c
+        DEPENDS rxc rxas crexx_driver_imports crexx_build_worker
+                ${CREXX_DRIVER_IMPORT_FILES} ${_crexx_build_worker_import} crexx.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        COMMENT "cREXX compile, assemble, link and package crexx ..."
-        VERBATIM
-)
+        VERBATIM)
+crexx_add_fixture_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/crexx_linked.rxbin
+        COMMAND $<TARGET_FILE:rxlink> -s -o crexx_linked crexx
+                "${_crexx_build_worker_rxbin}"
+                "${CMAKE_BINARY_DIR}/bin/library" "${CMAKE_BINARY_DIR}/bin/classlib"
+        DEPENDS rxlink ${CMAKE_CURRENT_BINARY_DIR}/crexx.rxbin
+                ${_crexx_build_worker_rxbin} library classlib
+                "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        VERBATIM)
+crexx_add_fixture_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/crexx.c
+        COMMAND $<TARGET_FILE:rxcpack> -o crexx crexx_linked
+        DEPENDS rxcpack ${CMAKE_CURRENT_BINARY_DIR}/crexx_linked.rxbin
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        VERBATIM)
 
 add_executable(crexx ${CMAKE_CURRENT_BINARY_DIR}/crexx.c)
 

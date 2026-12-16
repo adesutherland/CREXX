@@ -9,7 +9,7 @@ crexx_add_import_root(example_array_formatting_imports
 set(_array_formatting_modules)
 foreach(_selector IN ITEMS arraydump arrayformat)
     set(_module "${CMAKE_CURRENT_BINARY_DIR}/${_selector}.rxbin")
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${_module}"
             COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_array_formatting_import_root}"
                     -o "${_selector}" "${CMAKE_CURRENT_SOURCE_DIR}/${_selector}.crexx"
@@ -38,7 +38,7 @@ crexx_add_import_root(example_array_formatting_program_imports
         DIRECTORY "${_array_formatting_program_import_root}"
         OUTPUT_VARIABLE _array_formatting_program_import_files
         FILES "${CREXX_ARRAY_FORMATTING_MODULE}")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_array_formatting_program}"
         COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
                 -i "${_array_formatting_program_import_root}"

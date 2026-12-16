@@ -29,7 +29,7 @@ foreach(_crexx_ui_rxpp_macro IN ITEMS ui_command ui_gui ui_gui_host ui_launcher 
 endforeach()
 add_custom_target(ui_rxpp_macros DEPENDS ${CREXX_UI_RXPP_MACRO_OUTPUTS})
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${CREXX_UI_CORE_IMAGE}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin"
@@ -42,7 +42,7 @@ add_custom_command(
         COMMENT "Building experimental backend-neutral Level G UI library"
         VERBATIM)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${CREXX_UI_TUI_IMAGE}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin"
@@ -89,7 +89,7 @@ foreach(module IN ITEMS ui_catalog ui_contract)
         set(module_dependencies ui ui_catalog)
         list(APPEND module_inputs "${CMAKE_BINARY_DIR}/bin/ui_catalog.rxbin")
     endif()
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${CMAKE_BINARY_DIR}/bin/${module}.rxbin"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_BINARY_DIR}/bin" -o ${module} "${module_source}"
@@ -106,7 +106,7 @@ endforeach()
 
 # Version 1 operation/scene contract is an additive Level G module. Existing
 # form consumers keep their v0 imports and ABI.
-add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin" -o ui_scene
                 "${CMAKE_CURRENT_SOURCE_DIR}/ui_scene.crexx"
@@ -119,7 +119,7 @@ add_custom_target(ui_scene ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin")
 crexx_install_bytecode(ui_scene "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin")
 set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS ui_scene)
 
-add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/ui_web.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/ui_web.rxbin"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin" -o ui_web
                 "${CMAKE_CURRENT_SOURCE_DIR}/ui_web.crexx"
@@ -153,7 +153,7 @@ foreach(module IN ITEMS ui_dialogs ui_terminal_view ui_local_resources ui_ansi)
                 "${CMAKE_BINARY_DIR}/bin/ui_terminal_view.rxbin"
                 "${CMAKE_BINARY_DIR}/bin/ui_local_resources.rxbin")
     endif()
-    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/${module}.rxbin"
+    crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/${module}.rxbin"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_BINARY_DIR}/bin" -o ${module}
                     "${CMAKE_CURRENT_SOURCE_DIR}/${module}.crexx"
@@ -169,7 +169,7 @@ endforeach()
 if(ENABLE_GTK)
     add_subdirectory(drivers/gtk)
     set(CREXX_UI_GTK_IMAGE "${CMAKE_BINARY_DIR}/bin/ui_gtk.rxbin")
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${CREXX_UI_GTK_IMAGE}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_BINARY_DIR}/bin"

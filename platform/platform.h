@@ -118,6 +118,19 @@ int fileexists(char *name, char *type, char *dir);
  * mode - is the fopen() file mode
  */
 FILE *openfile(char *name, char *type, char *dir, char *mode);
+/* Binary build artifacts use openfile's naming and search rules. On hosted
+ * filesystems, finish publishes a complete sibling atomically only when bytes
+ * differ. CMS and TSO retain their native stream and dataset semantics.
+ * Call finish exactly once after a successful open, passing zero to discard
+ * a failed writer's output. Finish returns zero on success, -1 on failure. */
+typedef struct {
+    FILE *stream;
+    char *destination;
+    char *temporary;
+} platform_output;
+FILE *platform_output_open(platform_output *output, const char *name,
+                           const char *type, const char *dir);
+int platform_output_finish(platform_output *output, int success);
 /* A complete logical path through the same text/native naming boundary. */
 FILE *platform_fopen(const char *path, const char *mode);
 /* Native text storage is independent of its codec. DEFAULT preserves the

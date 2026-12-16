@@ -1,0 +1,7 @@
+options levelb
+import api
+import arith
+
+main: procedure
+  say scale(answer(1))
+  return

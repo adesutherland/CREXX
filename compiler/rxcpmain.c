@@ -26,6 +26,7 @@
  * Compiler Entry Point and CLI Orchestration
  */
 
+#include "crexx_build_identity.h"
 #include <stdio.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -143,14 +144,13 @@ char **rxcp_split_location_list(const char *locations) {
 }
 
 static void help() {
-    char* helpMessage =
-            "cREXX Compiler\n"
-            "Version : " rxversion "\n"
+    printf("cREXX Compiler\n"
+            "Version : %s\n"
             "Usage   : rxc [options] source_file\n"
             "Options :\n"
             "  -h              Prints help message\n"
             "  -c              Prints Copyright & License Details\n"
-            "  -v              Prints Version\n"
+            "  -v, --version   Prints Version\n"
             "  -d[level]       Debug Mode (Optional Level)\n"
             "  -dp             Stop after parsing and validation\n"
             "  -l location     Working Location (directory)\n"
@@ -177,9 +177,7 @@ static void help() {
             "  --syntaxhighlight  Run as a DSLSH syntax-highlighting server (stdio mode)\n"
             "  --port port     Run as a DSLSH syntax-highlighting server (socket mode on port)\n"
 #endif
-            ;
-
-    printf("%s",helpMessage);
+            , crexx_build_display);
 }
 
 static void license() {
@@ -381,6 +379,7 @@ int rxcp_driver_main(int argc, char *argv[], const RxcpFrontend *frontend) {
 
     /* Parse arguments  */
     for (i = 1; i < argc; i++) {
+        const char *option = strcmp(argv[i], "--version") == 0 ? "-v" : argv[i];
         if (argv[i][0] != '-') break; /* End of options */
 
         if (strcmp(argv[i], "--help") == 0) {
@@ -530,7 +529,7 @@ int rxcp_driver_main(int argc, char *argv[], const RxcpFrontend *frontend) {
             continue;
         }
 
-        switch (tolower((argv[i][1]))) {
+        switch (tolower((unsigned char)option[1])) {
             case '-':
                 break;
 
@@ -575,7 +574,7 @@ int rxcp_driver_main(int argc, char *argv[], const RxcpFrontend *frontend) {
                 break;
 
             case 'v': /* Version */
-                printf("%s\n", rxversion);
+                printf("%s\n", crexx_build_display);
                 exit(0);
 
             case 'h': /* Help */

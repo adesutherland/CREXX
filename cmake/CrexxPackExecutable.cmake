@@ -3,6 +3,8 @@ include_guard(GLOBAL)
 option(CREXX_FORGE_LEVEL_L_TOOLS
         "Package pure-Rexx Level L CLI executables via rxforge -O2 native AOT instead of rxcpack"
         OFF)
+option(CREXX_FORGE_DEBUG_TOOLS "Exercise native Level L tool packaging in Debug" OFF)
+option(CREXX_BOOTSTRAP_HOST_TOOLS "Build stripped native host tools when LLVM is available" OFF)
 option(CREXX_FORGE_PRODUCTION_RXAS
         "Compile production pure-Rexx llrxas to native via rxforge -O2 when available"
         ON)
@@ -43,21 +45,21 @@ function(crexx_add_packed_executable TARGET_NAME)
     endif()
 
     string(TOUPPER "${CMAKE_BUILD_TYPE}" _cfg_upper)
-    set(_want_forge FALSE)
-    if((CREXX_FORGE_LEVEL_L_TOOLS
-            OR (CREXX_PACK_FORGE_BY_DEFAULT
-                AND CREXX_FORGE_PRODUCTION_RXAS
-                AND NOT CREXX_ENABLE_ASAN
-                AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES
-                AND NOT CMAKE_C_FLAGS MATCHES "fsanitize"
-                AND NOT CMAKE_C_FLAGS_${_cfg_upper} MATCHES "fsanitize"))
-            AND TARGET rxforge
-            AND TARGET rxvm_jit_orc
-            AND NOT CREXX_LEVEL_L_STANDALONE
-            AND NOT CMAKE_CROSSCOMPILING)
-        set(_want_forge TRUE)
+    # Make the choice per configuration, including Xcode and Ninja Multi-Config.
+    # Instrumented and cross builds must not accidentally execute a target AOT tool.
+    set(_forge 0)
+    if(TARGET rxforge AND TARGET rxvm_jit_orc AND NOT CREXX_LEVEL_L_STANDALONE
+            AND NOT CMAKE_CROSSCOMPILING AND NOT CREXX_ENABLE_ASAN
+            AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES AND NOT CMAKE_C_FLAGS MATCHES "fsanitize"
+            AND NOT CMAKE_C_FLAGS_${_cfg_upper} MATCHES "fsanitize")
+        if(CREXX_FORGE_LEVEL_L_TOOLS OR CREXX_BOOTSTRAP_HOST_TOOLS)
+            set(_forge 1)
+        elseif(NOT CREXX_PACK_FORGE_BY_DEFAULT OR CREXX_FORGE_PRODUCTION_RXAS)
+            set(_forge "$<OR:$<CONFIG:Release,MinSizeRel>,$<AND:$<CONFIG:Debug>,$<BOOL:${CREXX_FORGE_DEBUG_TOOLS}>>>")
+        endif()
     endif()
 
+    set(_pack_deps ${CREXX_PACK_DEPENDS})
     set(_pack_input_rxbin "${_image_rxbin}")
     set(_pack_input_stem "${_image_stem}")
     if(NOT CREXX_PACK_NO_GC_PROCS AND NOT CREXX_LEVEL_L_STANDALONE)
@@ -67,33 +69,34 @@ function(crexx_add_packed_executable TARGET_NAME)
         endif()
         set(_pack_gc_stem "${_launcher_stem}-pack-gc")
         set(_pack_gc_rxbin "${_pack_gc_stem}.rxbin")
-        if(TARGET llrxlink AND NOT TARGET_NAME STREQUAL "llrxlink")
-            add_custom_command(
-                    OUTPUT "${_pack_gc_rxbin}"
-                    COMMAND $<TARGET_FILE:llrxlink>
-                            -s --no-inline --gc-procs
-                            -o "${_pack_gc_rxbin}"
-                            "${_image_rxbin}"
-                    DEPENDS llrxlink "${_image_rxbin}" ${CREXX_PACK_DEPENDS}
+        # llrxlink bootstraps from its own *bytecode*. No installed tools
+        # participate, and only a change to the GC payload requires repacking.
+        set(_gc_command)
+        if(TARGET_NAME STREQUAL "llrxlink" AND TARGET rxbvm)
+            set(_gc_command $<TARGET_FILE:rxbvm> --no-autoload "${_image_rxbin}" -a)
+            set(_gc_deps rxbvm llrxlink_bytecode)
+        elseif(TARGET llrxlink AND NOT TARGET_NAME STREQUAL "llrxlink")
+            set(_gc_command $<TARGET_FILE:llrxlink>)
+            set(_gc_deps llrxlink)
+        endif()
+        if(_gc_command)
+            set(_temporary "${_pack_gc_stem}.new.rxbin")
+            set(_publish "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CrexxPublish.cmake")
+            crexx_add_tool_command(OUTPUT "${_pack_gc_rxbin}"
+                    COMMAND ${_gc_command} -s --no-inline --gc-procs
+                            -o "${_temporary}" "${_image_rxbin}"
+                    COMMAND "${CMAKE_COMMAND}" "-DINPUT=${_temporary}" "-DOUTPUT=${_pack_gc_rxbin}" -P "${_publish}"
+                    DEPENDS ${_gc_deps} "${_image_rxbin}" ${CREXX_PACK_DEPENDS} "${_publish}"
                     VERBATIM)
             set(_pack_input_rxbin "${_pack_gc_rxbin}")
             set(_pack_input_stem "${_pack_gc_stem}")
-        elseif(TARGET_NAME STREQUAL "llrxlink" AND TARGET rxbvm)
-            add_custom_command(
-                    OUTPUT "${_pack_gc_rxbin}"
-                    COMMAND $<TARGET_FILE:rxbvm>
-                            --no-autoload "${_image_rxbin}"
-                            -a -s --no-inline --gc-procs
-                            -o "${_pack_gc_rxbin}"
-                            "${_image_rxbin}"
-                    DEPENDS rxbvm llrxlink_bytecode "${_image_rxbin}" ${CREXX_PACK_DEPENDS}
-                    VERBATIM)
-            set(_pack_input_rxbin "${_pack_gc_rxbin}")
-            set(_pack_input_stem "${_pack_gc_stem}")
+            set(_pack_deps)
         endif()
     endif()
 
-    if(_want_forge)
+    add_executable(${TARGET_NAME})
+    set_property(TARGET ${TARGET_NAME} PROPERTY CREXX_PACK_INPUT "${_pack_input_rxbin}")
+    if(NOT _forge STREQUAL "0")
         get_filename_component(_launcher_dir "${_launcher_stem}" DIRECTORY)
         if(_launcher_dir)
             file(MAKE_DIRECTORY "${_launcher_dir}")
@@ -127,12 +130,12 @@ int main(int argc, char **argv) {
         endforeach()
         set(_forge_strip_args)
         if(NOT CREXX_PACK_NO_STRIP)
-            list(APPEND _forge_strip_args "$<$<CONFIG:Release,MinSizeRel>:-s>")
+            list(APPEND _forge_strip_args "$<$<OR:$<CONFIG:Release,MinSizeRel>,$<BOOL:${CREXX_BOOTSTRAP_HOST_TOOLS}>>:-s>")
         endif()
         # Expand the optional flag to zero arguments in unstripped builds.
         # Escape the provider separator so the search path stays one argument.
-        add_custom_command(
-                OUTPUT "${_forge_obj}"
+        crexx_add_tool_command(
+                OUTPUT "$<${_forge}:${_forge_obj}>"
                 COMMAND $<TARGET_FILE:rxforge>
                         -O2 ${_forge_strip_args} --no-stdlib --emit-obj
                         --package-symbol rxforge_pkg_app
@@ -140,14 +143,14 @@ int main(int argc, char **argv) {
                         --provider-path "${CMAKE_BINARY_DIR}/bin/providers\;${CMAKE_BINARY_DIR}/bin"
                         -o "${_forge_obj}"
                         "${_pack_input_rxbin}"
-                DEPENDS rxforge rxvm_jit_orc "${_pack_input_rxbin}" "${_image_rxbin}"
-                        ${_forge_provider_deps} ${CREXX_PACK_DEPENDS}
+                DEPENDS rxforge rxvm_jit_orc "${_pack_input_rxbin}"
+                        ${_forge_provider_deps} ${_pack_deps}
                 COMMAND_EXPAND_LISTS VERBATIM)
         set_source_files_properties("${_forge_main_c}" PROPERTIES GENERATED TRUE)
         set_source_files_properties("${_forge_obj}" PROPERTIES
                 EXTERNAL_OBJECT TRUE
                 GENERATED TRUE)
-        add_executable(${TARGET_NAME} "${_forge_main_c}" "${_forge_obj}")
+        target_sources(${TARGET_NAME} PRIVATE "$<${_forge}:${_forge_main_c}>" "$<${_forge}:${_forge_obj}>")
         if(NOT CREXX_PACK_NO_STRIP)
             if(APPLE)
                 target_link_options(${TARGET_NAME} PRIVATE
@@ -163,12 +166,13 @@ int main(int argc, char **argv) {
                         "$<$<CONFIG:Release,MinSizeRel>:-Wl,-s>")
             endif()
         endif()
-    else()
-        add_custom_command(
-                OUTPUT "${_launcher_stem}.c"
+    endif()
+    if(NOT _forge STREQUAL "1")
+        crexx_add_tool_command(
+                OUTPUT "$<$<NOT:${_forge}>:${_launcher_stem}.c>"
                 COMMAND $<TARGET_FILE:rxcpack> -o "${_launcher_stem}" "${_pack_input_stem}"
-                DEPENDS rxcpack "${_pack_input_rxbin}" "${_image_rxbin}" ${CREXX_PACK_DEPENDS}
+                DEPENDS rxcpack "${_pack_input_rxbin}" ${_pack_deps}
                 VERBATIM)
-        add_executable(${TARGET_NAME} "${_launcher_stem}.c")
+        target_sources(${TARGET_NAME} PRIVATE "$<$<NOT:${_forge}>:${_launcher_stem}.c>")
     endif()
 endfunction()

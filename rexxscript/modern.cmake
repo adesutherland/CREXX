@@ -11,7 +11,7 @@ if(TARGET rxtvm)
   set(_rs1_generation_vm "$<TARGET_FILE:rxtvm>")
   set(_rs1_generation_target rxtvm)
 endif()
-add_custom_command(OUTPUT "${_rs1_grammar}"
+crexx_add_tool_command(OUTPUT "${_rs1_grammar}"
   COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
     -DLEVEL_L_VM=${_rs1_generation_vm}
     -DLEVEL_L_BYTECODE=${_rs1_level_l}
@@ -35,7 +35,7 @@ set(_rs1_bins)
 foreach(_module IN LISTS _rs1_modules)
   set(_source "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx")
   if(_module STREQUAL "rexxscriptgrammar")
-    add_custom_command(OUTPUT "${_rs1_root}/${_module}.rxbin"
+    crexx_add_tool_command(OUTPUT "${_rs1_root}/${_module}.rxbin"
       COMMAND $<TARGET_FILE:rxas> "${_module}"
       DEPENDS rxas "${_rs1_grammar}"
       WORKING_DIRECTORY "${_rs1_root}" VERBATIM)
@@ -58,13 +58,13 @@ foreach(_module IN LISTS _rs1_modules)
       OUTPUT_VARIABLE _module_import_files FILES ${_deps} DEPENDS ${_deps})
     string(APPEND _module_imports ";${_rs1_root}/module-imports/${_module}")
   endif()
-  add_custom_command(OUTPUT "${_rs1_root}/${_module}.rxbin"
+  crexx_add_tool_command(OUTPUT "${_rs1_root}/${_module}.rxbin"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_rs1_root}/source/${_module}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_source}" "${_rs1_root}/source/${_module}/${_module}.crexx"
     COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_module_imports}"
       -o "${_module}" "${_rs1_root}/source/${_module}/${_module}.crexx"
     COMMAND $<TARGET_FILE:rxas> "${_module}"
-    DEPENDS rxc rxas rexxscript1_imports ${_rs1_imports} "${_source}" ${_deps} ${_module_import_target} ${_module_import_files}
+    DEPENDS rxc rxas rexxscript1_imports ${_rs1_imports} "${_source}" ${_module_import_target} ${_module_import_files}
     WORKING_DIRECTORY "${_rs1_root}" VERBATIM)
   list(APPEND _rs1_bins "${_rs1_root}/${_module}.rxbin")
 endforeach()
@@ -78,7 +78,7 @@ foreach(_module IN LISTS _rs1_modules)
 endforeach()
 string(APPEND _rs1_text "PRESERVE INLINE\nOUTPUT ${CMAKE_BINARY_DIR}/bin/rexxscript1\n")
 file(GENERATE OUTPUT "${_rs1_control}" CONTENT "${_rs1_text}")
-add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/rexxscript1.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/rexxscript1.rxbin"
   COMMAND $<TARGET_FILE:rxlink> -c "${_rs1_control}"
   DEPENDS rxlink ${_rs1_bins} "${_rs1_control}" VERBATIM)
 add_custom_target(rexxscript1 ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/rexxscript1.rxbin")
@@ -89,16 +89,22 @@ endforeach()
 crexx_add_import_root(rexxscript1_driver_imports
   DIRECTORY "${_rs1_root}/driver-imports" OUTPUT_VARIABLE _rs1_driver_imports
   FILES "${CMAKE_BINARY_DIR}/bin/rexxscript1.rxbin" DEPENDS rexxscript1)
-add_custom_command(OUTPUT "${_rs1_root}/RexxScript1Runner.c"
-  BYPRODUCTS "${_rs1_root}/RexxScript1Runner.rxbin" "${_rs1_root}/RexxScript1Runner-linked.rxbin"
+crexx_add_tool_command(OUTPUT "${_rs1_root}/RexxScript1Runner.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_rs1_root}/imports;${_rs1_root}/driver-imports"
     -o RexxScript1Runner "${CMAKE_CURRENT_SOURCE_DIR}/RexxScript1Runner.crexx"
   COMMAND $<TARGET_FILE:rxas> RexxScript1Runner
+  DEPENDS rxc rxas rexxscript1_imports ${_rs1_imports} rexxscript1_driver_imports
+    ${_rs1_driver_imports} RexxScript1Runner.crexx
+  WORKING_DIRECTORY "${_rs1_root}" VERBATIM)
+crexx_add_tool_command(OUTPUT "${_rs1_root}/RexxScript1Runner-linked.rxbin"
   COMMAND $<TARGET_FILE:rxlink> -s -o RexxScript1Runner-linked RexxScript1Runner
     "${CMAKE_BINARY_DIR}/bin/rexxscript1" "${CMAKE_BINARY_DIR}/bin/rxfnsl"
     "${CMAKE_BINARY_DIR}/bin/rxfnsc" "${CMAKE_BINARY_DIR}/bin/rxfnsg" "${CMAKE_BINARY_DIR}/bin/classlib" "${CMAKE_BINARY_DIR}/bin/library"
+  DEPENDS rxlink rxfnsg rexxscript1 ${_rs1_runtime_bins} "${_rs1_root}/RexxScript1Runner.rxbin"
+  WORKING_DIRECTORY "${_rs1_root}" VERBATIM)
+crexx_add_tool_command(OUTPUT "${_rs1_root}/RexxScript1Runner.c"
   COMMAND $<TARGET_FILE:rxcpack> -o RexxScript1Runner RexxScript1Runner-linked
-  DEPENDS rxc rxas rxlink rxcpack rexxscript1_driver_imports ${_rs1_driver_imports} rxfnsg rexxscript1 ${_rs1_runtime_bins} RexxScript1Runner.crexx
+  DEPENDS rxcpack "${_rs1_root}/RexxScript1Runner-linked.rxbin"
   WORKING_DIRECTORY "${_rs1_root}" VERBATIM)
 add_executable(rexxscript1_cli "${_rs1_root}/RexxScript1Runner.c")
 set_target_properties(rexxscript1_cli PROPERTIES OUTPUT_NAME rexxscript1)
@@ -112,7 +118,7 @@ add_dependencies(rexxscript1_cli rxvme rxvml rxpa avl_tree platform)
 
 # Prebuilt functional program: CTest launches one VM, never a nested build.
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
-add_custom_command(OUTPUT "${_rs1_root}/testRexxScript1-linked.rxbin"
+crexx_add_tool_command(OUTPUT "${_rs1_root}/testRexxScript1-linked.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_rs1_root}/imports;${_rs1_root}/driver-imports"
     -o testRexxScript1 "${CMAKE_CURRENT_SOURCE_DIR}/tests_functional/testRexxScript1.crexx"
   COMMAND $<TARGET_FILE:rxas> testRexxScript1
@@ -156,7 +162,7 @@ foreach(_ast_mode opt noopt)
     list(APPEND _ast_flags -n)
   endif()
   set(_ast_test "testRexxScriptAST_${_ast_mode}")
-  add_custom_command(OUTPUT "${_rs1_root}/${_ast_test}-linked.rxbin"
+  crexx_add_tool_command(OUTPUT "${_rs1_root}/${_ast_test}-linked.rxbin"
     COMMAND $<TARGET_FILE:rxc> ${_ast_flags} -x --no-exe-import -i "${_rs1_root}/imports;${_rs1_root}/driver-imports"
       -o "${_ast_test}" "${CMAKE_CURRENT_SOURCE_DIR}/tests_functional/testRexxScriptAST.crexx"
     COMMAND $<TARGET_FILE:rxas> ${_ast_flags} "${_ast_test}"

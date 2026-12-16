@@ -5,7 +5,7 @@ option(CREXX_ENABLE_SPACE_CAMPAIGN_TESTS
        "Register work-in-progress Space Campaign example tests" OFF)
 
 set(_campaign "${CMAKE_CURRENT_BINARY_DIR}/space_campaign.rxbin")
-add_custom_command(OUTPUT "${_campaign}"
+crexx_add_tool_command(OUTPUT "${_campaign}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin" -o space_campaign
                 "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign.crexx"
@@ -17,7 +17,7 @@ add_custom_command(OUTPUT "${_campaign}"
 add_custom_target(example_ui_space_campaign DEPENDS "${_campaign}")
 
 set(_simulation "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_simulation.rxbin")
-add_custom_command(OUTPUT "${_simulation}"
+crexx_add_tool_command(OUTPUT "${_simulation}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o space_campaign_simulation "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_simulation.crexx"
@@ -29,7 +29,7 @@ add_custom_command(OUTPUT "${_simulation}"
 add_custom_target(example_ui_space_campaign_simulation DEPENDS "${_simulation}")
 
 set(_playtest "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_playtest.rxbin")
-add_custom_command(OUTPUT "${_playtest}"
+crexx_add_tool_command(OUTPUT "${_playtest}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o space_campaign_playtest "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_playtest.crexx"
@@ -65,7 +65,7 @@ function(_campaign_support_module module)
         endif()
     endif()
     set(_output "${CMAKE_CURRENT_BINARY_DIR}/${module}.rxbin")
-    add_custom_command(OUTPUT "${_output}"
+    crexx_add_tool_command(OUTPUT "${_output}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${_import_root}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o "${module}" "${CMAKE_CURRENT_SOURCE_DIR}/${module}.crexx"
@@ -147,7 +147,7 @@ _campaign_support_module(space_campaign_frontier_control
         example_ui_space_campaign_frontier_store "${_frontier_store}")
 
 set(_frontier_ui "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_ui.rxbin")
-add_custom_command(OUTPUT "${_frontier_ui}"
+crexx_add_tool_command(OUTPUT "${_frontier_ui}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o space_campaign_frontier_ui "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_ui.crexx"
@@ -186,7 +186,7 @@ if(UNIX)
             FILES "${_frontier_model}" "${_frontier_client}" "${_frontier_staff_client}" "${_frontier_wire}"
             DEPENDS example_ui_space_campaign_frontier_model example_ui_space_campaign_frontier_client example_ui_space_campaign_frontier_staff_client
             OUTPUT_VARIABLE _frontier_effect_model_import_files)
-    add_custom_command(OUTPUT "${_frontier_effects}"
+    crexx_add_tool_command(OUTPUT "${_frontier_effects}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${_frontier_effect_model_import_dir}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o space_campaign_frontier_effects "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_effects.crexx"
@@ -211,7 +211,7 @@ if(UNIX)
     set(_frontier_ansi_modules
             "${_frontier_model}" "${_frontier_client}" "${_frontier_staff_client}"
             "${_frontier_client_ui}" "${_frontier_effects}")
-    add_custom_command(OUTPUT "${_frontier_ansi}"
+    crexx_add_tool_command(OUTPUT "${_frontier_ansi}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${_frontier_ansi_imports}"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_frontier_ansi_modules} "${_frontier_wire}" "${_frontier_ansi_imports}/"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
@@ -238,7 +238,7 @@ if(UNIX)
             "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
             "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
             "${CMAKE_BINARY_DIR}/bin/library.rxbin")
-    add_custom_command(OUTPUT "${_frontier_game}"
+    crexx_add_tool_command(OUTPUT "${_frontier_game}"
             COMMAND $<TARGET_FILE:rxlink> -o "${_frontier_game}"
                     "${_frontier_ansi}" ${_frontier_ansi_modules} ${_frontier_link_inputs}
             DEPENDS rxlink example_ui_space_campaign_frontier_ansi
@@ -249,7 +249,7 @@ if(UNIX)
 endif()
 
 set(_frontier_playtest "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_playtest.rxbin")
-add_custom_command(OUTPUT "${_frontier_playtest}"
+crexx_add_tool_command(OUTPUT "${_frontier_playtest}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o space_campaign_frontier_playtest "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_playtest.crexx"
@@ -261,7 +261,7 @@ add_custom_command(OUTPUT "${_frontier_playtest}"
 add_custom_target(example_ui_space_campaign_frontier_playtest DEPENDS "${_frontier_playtest}")
 
 set(_campaign_ui "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_ui.rxbin")
-add_custom_command(OUTPUT "${_campaign_ui}"
+crexx_add_tool_command(OUTPUT "${_campaign_ui}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o space_campaign_ui "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_ui.crexx"
@@ -274,7 +274,7 @@ add_custom_target(example_ui_space_campaign_ui DEPENDS "${_campaign_ui}")
 
 if(UNIX)
     set(_campaign_ansi "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_ansi.rxbin")
-    add_custom_command(OUTPUT "${_campaign_ansi}"
+    crexx_add_tool_command(OUTPUT "${_campaign_ansi}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o space_campaign_ansi "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_ansi.crexx"
@@ -660,7 +660,7 @@ set(_frontier_server_modules
         "${_frontier_journal}" "${_frontier_history}" "${_frontier_proposals}"
         "${_frontier_conversation}" "${_frontier_reports}" "${_frontier_directives}" "${_frontier}"
         "${_campaign_scenario}" "${_campaign_scenario_contract}")
-add_custom_command(OUTPUT "${_three_claims_server}"
+crexx_add_tool_command(OUTPUT "${_three_claims_server}"
         COMMAND $<TARGET_FILE:rxlink> -o "${_three_claims_server}"
                 ${_frontier_server_modules}
                 "${CMAKE_BINARY_DIR}/bin/rexxscript1.rxbin"
@@ -685,7 +685,7 @@ _campaign_support_module(space_campaign_frontier_export
         example_ui_space_campaign_frontier_coordinator "${_frontier_coordinator}"
         fs fs_static)
 set(_three_claims_export "${CMAKE_CURRENT_BINARY_DIR}/three_claims_export.rxbin")
-add_custom_command(OUTPUT "${_three_claims_export}"
+crexx_add_tool_command(OUTPUT "${_three_claims_export}"
         COMMAND $<TARGET_FILE:rxlink> -o "${_three_claims_export}"
                 "${_frontier_export}" "${_frontier_control}" "${_frontier_store}"
                 "${_frontier_coordinator}" "${_frontier_journal}" "${_frontier_history}"
@@ -765,7 +765,7 @@ _campaign_support_module(space_campaign_frontier_opponent
         example_ui_space_campaign_frontier_staff_client "${_frontier_staff_client}"
         example_ui_space_campaign_frontier_model "${_frontier_model}" rxfnsg _platform _platform_static)
 set(_three_claims_opponent "${CMAKE_CURRENT_BINARY_DIR}/three_claims_opponent.rxbin")
-add_custom_command(OUTPUT "${_three_claims_opponent}"
+crexx_add_tool_command(OUTPUT "${_three_claims_opponent}"
         COMMAND $<TARGET_FILE:rxlink> -o "${_three_claims_opponent}"
                 "${_frontier_opponent}" "${_frontier_client}" "${_frontier_staff_client}" "${_frontier_model}" "${_frontier_wire}"
                 "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
@@ -781,7 +781,7 @@ _campaign_support_module(space_campaign_frontier_test_player
         example_ui_space_campaign_frontier_staff_client "${_frontier_staff_client}"
         example_ui_space_campaign_frontier_model "${_frontier_model}" rxfnsg _platform _platform_static)
 set(_three_claims_test_player "${CMAKE_CURRENT_BINARY_DIR}/three_claims_test_player.rxbin")
-add_custom_command(OUTPUT "${_three_claims_test_player}"
+crexx_add_tool_command(OUTPUT "${_three_claims_test_player}"
         COMMAND $<TARGET_FILE:rxlink> -o "${_three_claims_test_player}"
                 "${_frontier_test_player}" "${_frontier_client}" "${_frontier_staff_client}" "${_frontier_model}" "${_frontier_wire}"
                 "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"

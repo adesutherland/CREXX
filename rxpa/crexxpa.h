@@ -28,7 +28,9 @@
 #ifndef CREXX_PA_H_
 #define CREXX_PA_H_
 
+#ifndef CREXX_LINKED_BUILD_IDENTITY
 #include "crexx_version.h"
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include "../platform/rxinteger.h"

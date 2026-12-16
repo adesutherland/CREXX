@@ -23,7 +23,7 @@ file(MAKE_DIRECTORY "${_ll_root}/source")
 set(_ll_stamp_flags "${_ll_root}/source/generator-flags.txt")
 file(GENERATE OUTPUT "${_ll_stamp_flags}" CONTENT
   "rxc=${_ll_flags} -x --no-exe-import\nrxas=${_ll_flags}\nrxlink=-s\nconfig=${CMAKE_BUILD_TYPE}\nnative=${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_DEBUG} ${CMAKE_C_FLAGS_RELEASE} ${CMAKE_C_FLAGS_RELWITHDEBINFO} ${CMAKE_C_FLAGS_MINSIZEREL}\nlink=${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_EXE_LINKER_FLAGS_DEBUG} ${CMAKE_EXE_LINKER_FLAGS_RELEASE} ${CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO} ${CMAKE_EXE_LINKER_FLAGS_MINSIZEREL}\n")
-add_custom_command(OUTPUT "${_ll_prepared_generator}"
+crexx_add_tool_command(OUTPUT "${_ll_prepared_generator}"
   BYPRODUCTS "${_ll_root}/source/generator.identity"
   COMMAND ${CMAKE_COMMAND} "-DROOT=${_ll_stamp_root}"
     "-DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin"

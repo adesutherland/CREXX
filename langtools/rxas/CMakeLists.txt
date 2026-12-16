@@ -1,4 +1,4 @@
-# Pure-Rexx optimising RXAS assembler CLI, forged to native by default when available.
+# Pure-Rexx optimising RXAS assembler CLI, packed for Debug, forged for Release when available.
 set(_stem "${CMAKE_CURRENT_BINARY_DIR}/llrxas-cli")
 set(_image "${CMAKE_CURRENT_BINARY_DIR}/llrxas-linked.rxbin")
 set(_packages

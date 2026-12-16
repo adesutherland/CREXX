@@ -15,7 +15,7 @@ foreach(_demo IN LISTS CREXX_LLM_GENERATE_DEMOS)
   set(_output_base "${CREXX_LLM_DEMO_OUTPUT_DIR}/${_demo}")
   set(_rxbin "${_output_base}.rxbin")
 
-  add_custom_command(
+  crexx_add_tool_command(
     OUTPUT "${_rxbin}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CREXX_LLM_DEMO_OUTPUT_DIR}"
     COMMAND $<TARGET_FILE:rxc> -i "${CMAKE_BINARY_DIR}/bin" -o "${_output_base}" "${_source}"
@@ -42,7 +42,7 @@ foreach(_demo IN LISTS CREXX_LLM_ADDRESS_DEMOS)
   set(_rxbin "${_output_base}.rxbin")
   list(APPEND CREXX_LLM_ADDRESS_DEMO_BINS "${_rxbin}")
 
-  add_custom_command(
+  crexx_add_tool_command(
     OUTPUT "${_rxbin}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CREXX_LLM_DEMO_OUTPUT_DIR}"
     COMMAND $<TARGET_FILE:rxc> -i "${CMAKE_BINARY_DIR}/bin" -o "${_output_base}" "${_source}"

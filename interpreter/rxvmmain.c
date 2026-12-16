@@ -24,6 +24,7 @@
 
 /* CREXX VM Main file */
 
+#include "crexx_build_identity.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,9 +58,8 @@ extern size_t rx__pg_l;
 #endif
 
 static void help() {
-    char* helpMessage =
-            "cREXX VM/Interpreter\n"
-            "Version : " rxversion "\n"
+    printf("cREXX VM/Interpreter\n"
+            "Version : %s\n"
 #ifdef NTHREADED
             "        : Bytecode Mode\n"
 #else
@@ -95,13 +95,11 @@ static void help() {
 #endif
             "  -l location     Working Location (directory)\n"
             "  -E encoding     VM text-file encoding (RXBIN and .binary stay raw)\n"
-            "  -v              Prints Version\n"
+            "  -v, --version   Prints Version\n"
             "\n*   VM Extension Plugin are specified by the full file name without the extension\n"
             "    Multiple plugins can be loaded by specifying multiple -p options\n"
             "    E.g. -p myplugin1 -p dir/myplugin2\n"
-            "    *** Defining plugin location to be improved in release version ***\n"; // todo
-
-    printf("%s",helpMessage);
+            "    *** Defining plugin location to be improved in release version ***\n", crexx_build_display);
 }
 
 static char *provider_application_directory(const char *module_path) {
@@ -242,6 +240,7 @@ int main(int argc, char *argv[]) {
 
     /* Parse arguments  */
     for (i = 1; i < argc && argv[i][0] == '-'; i++) {
+        const char *option = strcmp(argv[i], "--version") == 0 ? "-v" : argv[i];
         if (strcmp(argv[i], "--autoload") == 0) {
             context.autoload_enabled = 1u;
             continue;
@@ -343,10 +342,10 @@ int main(int argc, char *argv[]) {
             error_and_exit("Invalid profile mode (expected timing, counts or panel)");
         }
 #endif
-        if (strlen(argv[i]) > 2) {
+        if (strlen(option) > 2) {
             error_and_exit("Invalid argument");
         }
-        switch (toupper((argv[i][1]))) {
+        switch (toupper((unsigned char)option[1])) {
             case '-':
                 break;
 
@@ -377,9 +376,9 @@ int main(int argc, char *argv[]) {
 
             case 'V': /* Version */
 #ifdef NTHREADED
-                printf("%s (Bytecode Mode)\n", rxversion);
+                printf("%s (Bytecode Mode)\n", crexx_build_display);
 #else
-                printf("%s (Threaded Mode)\n", rxversion);
+                printf("%s (Threaded Mode)\n", crexx_build_display);
 #endif
                 {
                     const char *excluded = rxvm_excluded_caps_string();

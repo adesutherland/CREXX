@@ -23,7 +23,7 @@ set(_control "${CMAKE_CURRENT_BINARY_DIR}/execute.ctl")
 set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_link_image "${_link_root}/rxfnsl-execute.rxbin")
 set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-execute.rxbin")
-set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-execute.rxbin.tmp")
+set(_publish_temp "${_publish_image}.tmp-$<CONFIG>")
 file(GENERATE OUTPUT "${_control}" CONTENT
   "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llirexecute.rxbin\nINCLUDE llirexecute\nPRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-execute\n")
 crexx_add_fixture_command(OUTPUT "${_link_image}"
@@ -34,9 +34,10 @@ crexx_add_fixture_command(OUTPUT "${_link_image}"
 # Mirror the Classic/classlib publication owner: finish privately, then rename
 # a non-importable stage so readers and failed producers retain a whole image.
 add_custom_command(OUTPUT "${_publish_image}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
   COMMAND ${CMAKE_COMMAND} -E copy "${_link_image}" "${_publish_temp}"
-  COMMAND ${CMAKE_COMMAND} -E rename "${_publish_temp}" "${_publish_image}"
-  DEPENDS "${_link_image}" VERBATIM)
+  COMMAND ${CMAKE_COMMAND} "-DINPUT=${_publish_temp}" "-DOUTPUT=${_publish_image}"
+    -P "${CREXX_PUBLISH_SCRIPT}"
+  DEPENDS "${_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
 add_custom_target(rxfnsl_execute ALL DEPENDS "${_publish_image}")
 crexx_install_bytecode(rxfnsl_execute "${_publish_image}")

@@ -62,7 +62,8 @@ if(BUILD_TESTING AND EXISTS "${CREXX_MAINFRAME_COMMAND_ADAPTERS}/command.h")
         endif()
         set(vm mainframe_address_${profile}_vm)
         add_executable(${vm} EXCLUDE_FROM_ALL ${CMAKE_SOURCE_DIR}/interpreter/rxvmmain.c
-            $<TARGET_OBJECTS:rxbvm_core_objects> $<TARGET_OBJECTS:rxvm_platform_notls_objects>)
+            $<TARGET_OBJECTS:rxbvm_core_objects> $<TARGET_OBJECTS:rxvm_platform_notls_objects>
+            $<TARGET_OBJECTS:crexx_build_identity>)
         target_compile_definitions(${vm} PRIVATE NTHREADED=1)
         target_include_directories(${vm} PRIVATE ${CMAKE_SOURCE_DIR}/platform
             ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
@@ -74,7 +75,8 @@ if(BUILD_TESTING AND EXISTS "${CREXX_MAINFRAME_COMMAND_ADAPTERS}/command.h")
         set(embed mainframe_address_${profile}_embed)
         add_executable(${embed} EXCLUDE_FROM_ALL tests/native_embed.c
             ${CMAKE_SOURCE_DIR}/interpreter/rxvml.c
-            $<TARGET_OBJECTS:rxbvm_core_objects> $<TARGET_OBJECTS:rxvm_platform_notls_objects>)
+            $<TARGET_OBJECTS:rxbvm_core_objects> $<TARGET_OBJECTS:rxvm_platform_notls_objects>
+            $<TARGET_OBJECTS:crexx_build_identity>)
         get_target_property(includes ${vm} INCLUDE_DIRECTORIES)
         target_include_directories(${embed} PRIVATE ${includes})
         target_compile_definitions(${embed} PRIVATE NTHREADED=1)
@@ -114,7 +116,7 @@ if(BUILD_TESTING AND EXISTS "${CREXX_MAINFRAME_COMMAND_ADAPTERS}/command.h")
             list(APPEND libraries $<TARGET_FILE_DIR:rxas>/rxfnsc.rxbin $<TARGET_FILE_DIR:rxas>/rxfnsg.rxbin)
         endif()
         set(fixture ${fixture_dir}/native_${level})
-        add_custom_command(OUTPUT ${fixture}_linked.rxbin
+        crexx_add_tool_command(OUTPUT ${fixture}_linked.rxbin
             COMMAND ${CMAKE_COMMAND} -E make_directory ${fixture_dir}
             COMMAND rxc_mainframe_address --no-exe-import -n -i ${fixture_imports} -l ${fixture_imports} -o ${fixture} ${source}
             COMMAND rxas -o ${fixture} ${fixture}

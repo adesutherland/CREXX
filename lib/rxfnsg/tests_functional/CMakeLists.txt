@@ -93,7 +93,7 @@ foreach(_llm_mode noopt opt)
     set(_llm_flags -n)
   endif()
   set(_llm_program "${CMAKE_CURRENT_BINARY_DIR}/llm_http_fixture_${_llm_mode}")
-  add_custom_command(OUTPUT "${_llm_program}-linked.rxbin"
+  crexx_add_tool_command(OUTPUT "${_llm_program}-linked.rxbin"
     COMMAND $<TARGET_FILE:rxc> --no-exe-import ${_llm_flags}
       -i "${CMAKE_BINARY_DIR}/bin" -o "${_llm_program}"
       "${CMAKE_CURRENT_SOURCE_DIR}/ts_llm_http_common.crexx"
@@ -125,7 +125,7 @@ set(_numeric_test_support_rxbin
   "${_numeric_test_support_base}.rxbin")
 set(_numeric_test_support_source
   "${CMAKE_SOURCE_DIR}/tests/support/numeric_test_support.crexx")
-add_custom_command(
+crexx_add_tool_command(
   OUTPUT "${_numeric_test_support_rxbin}"
   BYPRODUCTS "${_numeric_test_support_base}.rxas"
   COMMAND $<TARGET_FILE:rxc> -n

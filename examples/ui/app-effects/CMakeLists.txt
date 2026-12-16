@@ -4,7 +4,7 @@ include(${CMAKE_SOURCE_DIR}/cmake/CrexxTestModes.cmake)
 add_custom_target(example_ui_app_effects_artifacts)
 foreach(_app IN ITEMS graph_application map_application)
     set(_output "${CMAKE_CURRENT_BINARY_DIR}/${_app}.rxbin")
-    add_custom_command(OUTPUT "${_output}"
+    crexx_add_tool_command(OUTPUT "${_output}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_BINARY_DIR}/examples/ui/scene"
                     -i "${CMAKE_BINARY_DIR}/bin"
@@ -34,7 +34,7 @@ foreach(_launcher IN ITEMS graph_application_web map_application_web graph_appli
         set(_driver ui_ansi)
     endif()
     set(_output "${CMAKE_CURRENT_BINARY_DIR}/${_launcher}.rxbin")
-    add_custom_command(OUTPUT "${_output}"
+    crexx_add_tool_command(OUTPUT "${_output}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}"
                     -i "${CMAKE_BINARY_DIR}/bin"

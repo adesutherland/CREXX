@@ -24,6 +24,7 @@
 
 /* CREXX VM Library Main */
 
+#include "crexx_build_identity.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,9 +43,8 @@ extern size_t rx__pg_l;
 
 
 static void help() {
-    char* helpMessage =
-            "cREXX Embedded VM/Interpreter\n"
-            "Version : " rxversion "\n"
+    printf("cREXX Embedded VM/Interpreter\n"
+            "Version : %s\n"
 #ifdef NTHREADED
             "        : Bytecode Mode\n"
 #else
@@ -70,9 +70,7 @@ static void help() {
             "  --l location     Working Location (directory)\n"
             "  --v              Prints cREXX Wrapper Version\n"
             "  --a, --          End wrapper options and pass remaining flags to program\n\n"
-            "Wrapper options (if any) must be the first arguments and program arguments follow\n";
-
-    printf("%s",helpMessage);
+            "Wrapper options (if any) must be the first arguments and program arguments follow\n", crexx_build_display);
 }
 
 static void error_and_exit(char* message) {
@@ -207,9 +205,9 @@ int main(int argc, char *argv[]) {
 
             case 'V': /* Version */
 #ifdef NTHREADED
-                printf("%s (Bytecode Mode)\n", rxversion);
+                printf("%s (Bytecode Mode)\n", crexx_build_display);
 #else
-                printf("%s (Threaded Mode)\n", rxversion);
+                printf("%s (Threaded Mode)\n", crexx_build_display);
 #endif
                 exit(0);
 

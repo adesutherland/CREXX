@@ -1,0 +1,7 @@
+options levelb
+main: procedure
+  pid_lines = .string[]
+  pid_err = .string[]
+  address crexx 'pid' output pid_lines error pid_err
+  say rc
+  return

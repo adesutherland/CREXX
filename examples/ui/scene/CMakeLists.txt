@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxTestModes.cmake)
 
 set(_scene_example "${CMAKE_CURRENT_BINARY_DIR}/scene_examples.rxbin")
-add_custom_command(OUTPUT "${_scene_example}"
+crexx_add_tool_command(OUTPUT "${_scene_example}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin" -o scene_examples
                 "${CMAKE_CURRENT_SOURCE_DIR}/scene_examples.crexx"
@@ -14,7 +14,7 @@ add_custom_command(OUTPUT "${_scene_example}"
 add_custom_target(example_ui_scene DEPENDS "${_scene_example}")
 
 set(_scene_editors "${CMAKE_CURRENT_BINARY_DIR}/scene_editors.rxbin")
-add_custom_command(OUTPUT "${_scene_editors}"
+crexx_add_tool_command(OUTPUT "${_scene_editors}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin" -o scene_editors
                 "${CMAKE_CURRENT_SOURCE_DIR}/scene_editors.crexx"
@@ -40,7 +40,7 @@ foreach(_editor_launcher IN ITEMS graph_web map_web graph_editor_ansi map_editor
         set(_editor_driver ui_ansi)
     endif()
     set(_editor_output "${CMAKE_CURRENT_BINARY_DIR}/${_editor_launcher}.rxbin")
-    add_custom_command(OUTPUT "${_editor_output}"
+    crexx_add_tool_command(OUTPUT "${_editor_output}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o ${_editor_launcher} "${CMAKE_CURRENT_SOURCE_DIR}/${_editor_launcher}.crexx"
@@ -55,7 +55,7 @@ endforeach()
 
 if(UNIX)
     set(_scene_ansi "${CMAKE_CURRENT_BINARY_DIR}/graph_ansi.rxbin")
-    add_custom_command(OUTPUT "${_scene_ansi}"
+    crexx_add_tool_command(OUTPUT "${_scene_ansi}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o graph_ansi "${CMAKE_CURRENT_SOURCE_DIR}/graph_ansi.crexx"

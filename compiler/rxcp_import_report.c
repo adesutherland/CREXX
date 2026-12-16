@@ -4,6 +4,7 @@
  * Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen
  */
 
+#include "crexx_build_identity.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -455,7 +456,7 @@ int rxcp_import_report_write(Context *context) {
 
     fputs("{\n  \"schema_version\": \"crexx.import-resolution-report/v1\",\n", file);
     fputs("  \"status\": \"observed\",\n  \"tool\": {\n    \"name\": \"rxc\",\n    \"version\": ", file);
-    write_json_string(file, rxversion);
+    write_json_string(file, crexx_build_display);
     fputs("\n  },\n  \"primary_source\": ", file);
     write_json_string(file, primary_path);
     fputs(",\n  \"options\": {\n    \"source_roots\": ", file);

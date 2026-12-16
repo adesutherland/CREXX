@@ -206,7 +206,7 @@ foreach(_decimal_standard IN ITEMS common18 classic9)
     set(_decimal_rxas_noopt_base ${_decimal_name}_opt_rxas_noopt)
     set(_decimal_rxas_noopt_artifact
             ${CMAKE_CURRENT_BINARY_DIR}/${_decimal_rxas_noopt_base}.rxbin)
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT ${_decimal_rxas_noopt_artifact}
             COMMAND $<TARGET_FILE:rxas>
                     -n -o ${_decimal_rxas_noopt_base} ${_decimal_name}_opt

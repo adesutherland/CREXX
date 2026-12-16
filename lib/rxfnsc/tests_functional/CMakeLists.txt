@@ -128,7 +128,7 @@ foreach(_mode opt noopt)
     set(_context_image "${CMAKE_CURRENT_BINARY_DIR}/${_fixture}_${_mode}")
     set(_context_runtime ${LIBRPATH_RXBIN} ${CLASSLIB_RXBIN} ${RXFNSC_RXBIN}
         "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin")
-    add_custom_command(OUTPUT "${_context_image}-linked.rxbin"
+    crexx_add_tool_command(OUTPUT "${_context_image}-linked.rxbin"
         COMMAND $<TARGET_FILE:rxlink> -o "${_context_image}-linked"
             "${_context_image}.rxbin" ${_context_runtime}
         DEPENDS rxlink rxunicode_core "${_context_image}.rxbin" ${_context_runtime}

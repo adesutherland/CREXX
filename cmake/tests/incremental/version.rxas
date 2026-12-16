@@ -1,0 +1,5 @@
+.globals=0
+main() .locals=1
+    rxvers r0
+    say r0
+    ret 0

@@ -39,7 +39,7 @@ foreach(macro IN ITEMS ui_node ui_command ui_launcher ui_gui ui_gui_host)
             "${_text_inspector_rxpp_root}/ui/${macro}.rxpm" COPYONLY)
 endforeach()
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_text_inspector_generated}"
         COMMAND $<TARGET_FILE:rxpp> rxprecomp
                 -I "${CMAKE_CURRENT_SOURCE_DIR}/text_inspector.rxpp"
@@ -52,7 +52,7 @@ add_custom_command(
         COMMENT "Generating source-mapped Text Inspector application with RXPP"
         VERBATIM)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_text_inspector_tui_generated}"
         COMMAND $<TARGET_FILE:rxpp> rxprecomp
                 -I "${CMAKE_CURRENT_SOURCE_DIR}/text_inspector_tui.rxpp"
@@ -65,7 +65,7 @@ add_custom_command(
         COMMENT "Generating Text Inspector TUI launcher with RXPP"
         VERBATIM)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_text_inspector_module}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin"
@@ -85,7 +85,7 @@ set(_text_inspector_gui_generated
         "${_text_inspector_generated_root}/text_inspector_gui_macro.crexx")
 set(_text_inspector_gui_module
         "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_gui_macro.rxbin")
-add_custom_command(OUTPUT "${_text_inspector_gui_generated}"
+crexx_add_tool_command(OUTPUT "${_text_inspector_gui_generated}"
         COMMAND $<TARGET_FILE:rxpp> rxprecomp
                 -I "${CMAKE_CURRENT_SOURCE_DIR}/text_inspector_gui_macro.rxpp"
                 -o "${_text_inspector_gui_generated}"
@@ -95,7 +95,7 @@ add_custom_command(OUTPUT "${_text_inspector_gui_generated}"
                 "${CMAKE_SOURCE_DIR}/lib/ui/rxpp/ui/ui_gui.rxpm"
                 "${CMAKE_SOURCE_DIR}/lib/ui/rxpp/ui/ui_gui_host.rxpm"
         VERBATIM)
-add_custom_command(OUTPUT "${_text_inspector_gui_module}"
+crexx_add_tool_command(OUTPUT "${_text_inspector_gui_module}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o text_inspector_gui_macro "${_text_inspector_gui_generated}"
@@ -113,12 +113,12 @@ foreach(_gui_host IN ITEMS ansi gtk)
     set(_gui_launcher_source "${CMAKE_CURRENT_SOURCE_DIR}/text_inspector_gui_macro_${_gui_host}.rxpp")
     set(_gui_launcher_generated "${_text_inspector_generated_root}/text_inspector_gui_macro_${_gui_host}.crexx")
     set(_gui_launcher_image "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_gui_macro_${_gui_host}.rxbin")
-    add_custom_command(OUTPUT "${_gui_launcher_generated}"
+    crexx_add_tool_command(OUTPUT "${_gui_launcher_generated}"
             COMMAND $<TARGET_FILE:rxpp> rxprecomp -I "${_gui_launcher_source}"
                     -o "${_gui_launcher_generated}" -m "${CMAKE_BINARY_DIR}/bin/maclib.rexx"
             DEPENDS rxpp rxpp_support_files ui_rxpp_macros "${_gui_launcher_source}"
             VERBATIM)
-    add_custom_command(OUTPUT "${_gui_launcher_image}"
+    crexx_add_tool_command(OUTPUT "${_gui_launcher_image}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o "text_inspector_gui_macro_${_gui_host}" "${_gui_launcher_generated}"
@@ -132,7 +132,7 @@ foreach(_gui_host IN ITEMS ansi gtk)
             DEPENDS "${_gui_launcher_image}")
 endforeach()
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_text_inspector_tui}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}"
@@ -150,7 +150,7 @@ add_custom_command(
 add_custom_target(text_inspector_tui_artifact
         DEPENDS "${_text_inspector_tui}")
 
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_web.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_web.rxbin"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o text_inspector_web "${CMAKE_CURRENT_SOURCE_DIR}/text_inspector_web.crexx"
@@ -161,7 +161,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_web.rxbin"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
 add_custom_target(text_inspector_web_artifact
         DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_web.rxbin")
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/web_service_probe.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/web_service_probe.rxbin"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o web_service_probe "${CMAKE_CURRENT_SOURCE_DIR}/web_service_probe.crexx"
@@ -255,7 +255,7 @@ add_dependencies(example_text_inspector_artifacts
         text_inspector_tui_artifact)
 
 set(_text_inspector_ansi_generated "${_text_inspector_generated_root}/text_inspector_ansi.crexx")
-add_custom_command(OUTPUT "${_text_inspector_ansi_generated}"
+crexx_add_tool_command(OUTPUT "${_text_inspector_ansi_generated}"
         COMMAND $<TARGET_FILE:rxpp> rxprecomp
                 -I "${CMAKE_CURRENT_SOURCE_DIR}/text_inspector_ansi.rxpp"
                 -o "${_text_inspector_ansi_generated}"
@@ -263,7 +263,7 @@ add_custom_command(OUTPUT "${_text_inspector_ansi_generated}"
         DEPENDS rxpp rxpp_support_files ${_text_inspector_ui_macros}
                 ${_text_inspector_support_sources} text_inspector_ansi.rxpp
         VERBATIM)
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_ansi.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_ansi.rxbin"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o text_inspector_ansi "${_text_inspector_ansi_generated}"
@@ -281,7 +281,7 @@ if(ENABLE_GTK)
     set(_text_inspector_gtk_generated
             "${_text_inspector_generated_root}/text_inspector_gtk.crexx")
     set(_text_inspector_gtk "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_gtk.rxbin")
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${_text_inspector_gtk_generated}"
             COMMAND $<TARGET_FILE:rxpp> rxprecomp
                     -I "${CMAKE_CURRENT_SOURCE_DIR}/text_inspector_gtk.rxpp"
@@ -293,7 +293,7 @@ if(ENABLE_GTK)
                     ${_text_inspector_support_sources}
             COMMENT "Generating Text Inspector GTK launcher with RXPP"
             VERBATIM)
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${_text_inspector_gtk}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}"
@@ -315,7 +315,7 @@ endif()
 if(BUILD_TESTING)
     set(_host_test_dir "${CMAKE_BINARY_DIR}/lib/ui/tests_functional")
     set(_host_test_image "${CMAKE_CURRENT_BINARY_DIR}/text_inspector_test_host.rxbin")
-    add_custom_command(OUTPUT "${_host_test_image}"
+    crexx_add_tool_command(OUTPUT "${_host_test_image}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${_host_test_dir}"
                     -i "${CMAKE_BINARY_DIR}/bin" -o text_inspector_test_host

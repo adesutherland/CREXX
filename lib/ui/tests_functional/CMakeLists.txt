@@ -77,7 +77,7 @@ if(ENABLE_GTK)
 endif()
 
 # One test-only observer shared by direct line and GTK host scenarios.
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ui_driver_probe.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ui_driver_probe.rxbin"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${CMAKE_BINARY_DIR}/bin"
                 -o ui_driver_probe "${CMAKE_CURRENT_SOURCE_DIR}/driver_probe.crexx"
         COMMAND $<TARGET_FILE:rxas> -o ui_driver_probe ui_driver_probe
@@ -116,7 +116,7 @@ if(UNIX)
         endif()
         set(edge_module "${CMAKE_CURRENT_BINARY_DIR}/ui_ansi_edges_${mode}_module")
         set(edge_image "${CMAKE_CURRENT_BINARY_DIR}/ui_ansi_edges_${mode}.rxbin")
-        add_custom_command(OUTPUT "${edge_image}"
+        crexx_add_tool_command(OUTPUT "${edge_image}"
                 COMMAND $<TARGET_FILE:rxc> --no-exe-import ${flags}
                         -i "${edge_import_root}"
                         -o "${edge_module}" "${CMAKE_CURRENT_SOURCE_DIR}/test_ui_ansi_edges.crexx"

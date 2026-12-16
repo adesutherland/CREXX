@@ -13,7 +13,7 @@ add_dynamic_plugin_target(_regex regex.c)
 target_link_libraries(_regex PRIVATE regex)
 
 # Build Test Rexx
-add_custom_command(
+crexx_add_tool_command(
         COMMAND $<TARGET_FILE:rxc>
         -i \"${CMAKE_BINARY_DIR}/bin\;${CMAKE_CURRENT_BINARY_DIR}\"
         -o regex_test \"${CMAKE_CURRENT_SOURCE_DIR}/regex_test\" &&

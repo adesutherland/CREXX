@@ -24,6 +24,7 @@
 
 // REXX Assembler
 // Main Program
+#include "crexx_build_identity.h"
 #include <stdio.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -95,14 +96,13 @@ static void prt_ops_new() {
 }
 
 static void help() {
-    char* helpMessage =
-        "cREXX Assembler\n"
-        "Version : " rxversion "\n"
+    printf("cREXX Assembler\n"
+        "Version : %s\n"
         "Usage   : rxas [options] source_file\n"
         "Options :\n"
         "  -h              Help Message\n"
         "  -c              Copyright & License Details\n"
-        "  -v              Version\n"
+        "  -v, --version   Version\n"
         "  -a              Architecture Details\n"
         "  -i              Print Instructions\n"
         "  -d              Debug/Verbose Mode\n"
@@ -111,9 +111,7 @@ static void help() {
         "  -E encoding     Source text encoding (UTF8; native profiles add six pages)\n"
         "  -n              No Optimising\n"
         "Notes   :\n"
-        "- source_file : The source file to be assembled; filetype (rxas) is added to the name.\n";
-
-    printf("%s",helpMessage);
+        "- source_file : The source file to be assembled; filetype (rxas) is added to the name.\n", crexx_build_display);
 }
 
 static void license() {
@@ -166,6 +164,7 @@ int main(int argc, char *argv[]) {
 
     /* Parse arguments  */
     for (i = 1; i < argc && argv[i][0] == '-'; i++) {
+        const char *option = strcmp(argv[i], "--version") == 0 ? "-v" : argv[i];
         if (strcmp(argv[i], "-E") == 0 || strcmp(argv[i], "-e") == 0) {
             i++;
             if (i >= argc || platform_text_encoding(argv[i]) != 0)
@@ -189,10 +188,10 @@ int main(int argc, char *argv[]) {
             continue;
         }
 #endif
-        if (strlen(argv[i]) > 2 && argv[i][1] != '-') {
+        if (strlen(option) > 2 && option[1] != '-') {
             error_and_exit(2, "Invalid argument");
         }
-        switch (toupper((argv[i][1]))) {
+        switch (toupper((unsigned char)option[1])) {
             case '-':
                 continue;
 
@@ -213,7 +212,7 @@ int main(int argc, char *argv[]) {
                 break;
 
             case 'V': /* Version */
-                printf("%s\n", rxversion);
+                printf("%s\n", crexx_build_display);
                 exit(0);
 
             case 'H': /* Help */

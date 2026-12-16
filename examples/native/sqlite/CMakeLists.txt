@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 
 set(_sqlite_address_demo_base
         "${CMAKE_BINARY_DIR}/examples/native/sqlite/sqlite_address_demo")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_sqlite_address_demo_base}.rxbin"
         BYPRODUCTS "${_sqlite_address_demo_base}.rxas"
         COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -24,7 +24,7 @@ add_custom_target(sqlite_address_demo_bin
 
 set(_dictionary_base
         "${CMAKE_BINARY_DIR}/examples/native/sqlite/data_dictionary")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_dictionary_base}.rxbin"
         BYPRODUCTS "${_dictionary_base}.rxas"
         COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -44,7 +44,7 @@ add_custom_command(
 
 set(_dictionary_test_base
         "${CMAKE_BINARY_DIR}/examples/native/sqlite/data_dictionary_test")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_dictionary_test_base}.rxbin"
         BYPRODUCTS "${_dictionary_test_base}.rxas"
         COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -68,7 +68,7 @@ set(_dictionary_facade_test_base
         "${CMAKE_BINARY_DIR}/examples/native/sqlite/data_dictionary_facade_test")
 set(_dictionary_facade_base
         "${CMAKE_BINARY_DIR}/examples/native/sqlite/data_dictionary_facade")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_dictionary_facade_base}.rxbin"
         BYPRODUCTS "${_dictionary_facade_base}.rxas"
         COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -87,7 +87,7 @@ add_custom_command(
         VERBATIM)
 add_custom_target(sqlite_data_dictionary_facade_bin
         DEPENDS "${_dictionary_facade_base}.rxbin")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_dictionary_facade_test_base}.rxbin"
         BYPRODUCTS "${_dictionary_facade_test_base}.rxas"
         COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -111,7 +111,7 @@ add_custom_target(sqlite_data_dictionary_facade_test_bin
 
 set(_dictionary_report_base
         "${CMAKE_BINARY_DIR}/examples/native/sqlite/data_dictionary_report")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_dictionary_report_base}.rxbin"
         BYPRODUCTS "${_dictionary_report_base}.rxas"
         COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -133,7 +133,7 @@ add_custom_target(sqlite_data_dictionary_report_bin
 
 set(_dictionary_report_test_base
         "${CMAKE_BINARY_DIR}/examples/native/sqlite/data_dictionary_report_test")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_dictionary_report_test_base}.rxbin"
         BYPRODUCTS "${_dictionary_report_test_base}.rxas"
         COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -155,7 +155,7 @@ add_custom_target(sqlite_data_dictionary_report_test_bin
 
 set(_dictionary_sample_base
         "${CMAKE_BINARY_DIR}/examples/native/sqlite/data_dictionary_sample")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_dictionary_sample_base}.rxbin"
         BYPRODUCTS "${_dictionary_sample_base}.rxas"
         COMMAND ${CMAKE_COMMAND} -E make_directory

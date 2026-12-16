@@ -36,7 +36,6 @@
 #else
 #include <strings.h>
 #endif
-#include "crexx_version.h"
 #include "platform.h"
 #include "rxvalue.h"
 

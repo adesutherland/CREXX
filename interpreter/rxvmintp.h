@@ -39,7 +39,6 @@
 #include "rxsignature.h"
 #include "rxvminstrument.h"
 #include "rxvminvoke.h"
-#include "crexx_version.h"
 #include <assert.h>
 #include <signal.h>
 #ifndef CREXX_VM_SINGLE_THREADED

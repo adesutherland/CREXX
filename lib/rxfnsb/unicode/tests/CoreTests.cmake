@@ -21,7 +21,7 @@ foreach(_unicode_core_fixture IN ITEMS core public)
     endif()
     set(_unicode_core_test_base
       "${CMAKE_CURRENT_BINARY_DIR}/tests/ts_unicode_${_unicode_core_fixture}_${_unicode_core_test_mode}")
-    add_custom_command(OUTPUT "${_unicode_core_test_base}-linked.rxbin"
+    crexx_add_tool_command(OUTPUT "${_unicode_core_test_base}-linked.rxbin"
       BYPRODUCTS "${_unicode_core_test_base}.rxas" "${_unicode_core_test_base}.rxbin"
       COMMAND $<TARGET_FILE:rxc> ${_unicode_core_test_flags} -x
         --no-exe-import --no-autoload

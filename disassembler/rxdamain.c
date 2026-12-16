@@ -22,6 +22,7 @@
  * SOFTWARE.
  */
 
+#include "crexx_build_identity.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -37,21 +38,18 @@
 //#include <fcntl.h>
 
 static void help() {
-    char* helpMessage =
-            "cREXX Disassembler\n"
-            "Version : " rxversion "\n"
+    printf("cREXX Disassembler\n"
+            "Version : %s\n"
             "Usage   : rxdas [options] binary_file\n"
             "Options :\n"
             "  -h              Help message\n"
             "  -c              Copyright & license details\n"
-            "  -v              Version\n"
+            "  -v, --version   Version\n"
             "  -p              all constant Pool\n"
             "  -g              semantic graph summary\n"
             "  -l location     working Location (directory)\n"
             "  -E encoding     RXAS text output encoding (RXBIN input stays binary)\n"
-            "  -o output_file  Output file (default is stdout)\n";
-
-    printf("%s",helpMessage);
+            "  -o output_file  Output file (default is stdout)\n", crexx_build_display);
 }
 
 static void error_and_exit(int rc, char* message) {
@@ -89,10 +87,11 @@ int main(int argc, char *argv[]) {
 
     /* Parse arguments  */
     for (i = 1; i < argc && argv[i][0] == '-'; i++) {
-        if (strlen(argv[i]) > 2) {
+        const char *option = strcmp(argv[i], "--version") == 0 ? "-v" : argv[i];
+        if (strlen(option) > 2) {
             error_and_exit(2, "Invalid argument");
         }
-        switch (tolower((argv[i][1]))) {
+        switch (tolower((unsigned char)option[1])) {
             case '-':
                 break;
 
@@ -119,7 +118,7 @@ int main(int argc, char *argv[]) {
                 break;
 
             case 'v': /* Version */
-                printf("%s\n", rxversion);
+                printf("%s\n", crexx_build_display);
                 exit(0);
 
             case 'h': /* Help */

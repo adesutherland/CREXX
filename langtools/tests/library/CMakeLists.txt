@@ -54,7 +54,7 @@ foreach(_test llast llanalysis llir llirservices llirflow llsource lloptimise ll
       list(APPEND _ast_flags -n)
     endif()
     set(_ast_name "ts_${_test}_${_mode}")
-    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_ast_name}-linked.rxbin"
+    crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_ast_name}-linked.rxbin"
       COMMAND $<TARGET_FILE:rxc> ${_ast_flags} -x --no-exe-import
         -i "${CMAKE_CURRENT_BINARY_DIR}/ast-imports"
         -o "${_ast_name}" "${CMAKE_CURRENT_SOURCE_DIR}/ts_${_test}.crexx"
@@ -80,7 +80,7 @@ endforeach()
 
 
 # Prepared-definition format/ownership proof uses one small normal SDK lane.
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ts_llprepared_opt-linked.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ts_llprepared_opt-linked.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
     -i "${CMAKE_CURRENT_BINARY_DIR}/ast-imports"
     -o ts_llprepared_opt "${CMAKE_CURRENT_SOURCE_DIR}/ts_llprepared.crexx"
@@ -102,7 +102,7 @@ if(TARGET rxbvm)
 endif()
 
 # One finite generic reduction-record contract; no new backend/optimizer matrix.
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ts_llrecords_opt-linked.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ts_llrecords_opt-linked.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
     -i "${CMAKE_CURRENT_BINARY_DIR}/ast-imports"
     -o ts_llrecords_opt "${CMAKE_CURRENT_SOURCE_DIR}/ts_llrecords.crexx"
@@ -175,7 +175,7 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrx
   crexx_add_import_root(${_name}_imports
     DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${_name}-imports"
     OUTPUT_VARIABLE _infrastructure_imports FILES ${_images} DEPENDS ${_producers})
-  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin"
+  crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin"
     COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
       -i "${CMAKE_CURRENT_BINARY_DIR}/${_name}-imports"
       -o "${_name}" "${CMAKE_CURRENT_SOURCE_DIR}/ts_${_test}.crexx"
@@ -191,7 +191,7 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrx
     foreach(_stem link-consumer link-math link-native)
       set(_src "${CMAKE_SOURCE_DIR}/langtools/rxlink/tests/${_stem}.rxas")
       set(_bin "${CMAKE_CURRENT_BINARY_DIR}/${_stem}.rxbin")
-      add_custom_command(OUTPUT "${_bin}"
+      crexx_add_tool_command(OUTPUT "${_bin}"
         COMMAND $<TARGET_FILE:rxas> -n -o "${_bin}" "${_src}"
         DEPENDS rxas "${_src}" VERBATIM)
       list(APPEND _link_inputs "${_bin}")

@@ -56,15 +56,13 @@ crexx_add_import_root(unicode_builder_imports
   DEPENDS library classlib compiler_exit_bin _hash
   COMMENT "Staging exact imports for the Level B Unicode core builder ...")
 
-add_custom_command(
-  OUTPUT "${_unicode_linked_builder}"
+crexx_add_tool_command(
+  OUTPUT "${_unicode_controller_rxbin}" "${_unicode_worker_rxbin}"
   BYPRODUCTS
     "${_unicode_controller_copy}"
     "${_unicode_worker_copy}"
     "${_unicode_controller_rxas}"
-    "${_unicode_controller_rxbin}"
     "${_unicode_worker_rxas}"
-    "${_unicode_worker_rxbin}"
     "${_unicode_controller_import_root}/build_stage_g_worker.rxbin"
   COMMAND ${CMAKE_COMMAND} -E make_directory
           "${_unicode_bootstrap_root}/controller-source"
@@ -78,8 +76,6 @@ add_custom_command(
           "${_unicode_worker_copy}"
   COMMAND $<TARGET_FILE:rxas>
           -o build_stage_g_worker build_stage_g_worker
-  COMMAND ${CMAKE_COMMAND} -E rm -rf
-          "${_unicode_controller_import_root}"
   COMMAND ${CMAKE_COMMAND} -E make_directory
           "${_unicode_controller_import_root}"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -95,6 +91,19 @@ add_custom_command(
           "${_unicode_controller_copy}"
   COMMAND $<TARGET_FILE:rxas>
           -o build_unicode build_unicode
+  DEPENDS
+    "${_unicode_controller_source}"
+    "${_unicode_worker_source}"
+    unicode_builder_imports
+    ${_unicode_builder_import_files}
+    rxc rxas
+  WORKING_DIRECTORY "${_unicode_bootstrap_root}"
+  COMMENT "Bootstrapping the Level B Unicode core builder ..."
+  VERBATIM)
+
+# Compilation above reads only the import surface. The executable builder
+# must also track every byte in the runtime libraries it actually links.
+crexx_add_tool_command(OUTPUT "${_unicode_linked_builder}"
   COMMAND $<TARGET_FILE:rxlink>
           -s
           -o "${_unicode_bootstrap_root}/build_unicode_linked"
@@ -102,18 +111,9 @@ add_custom_command(
           "${_unicode_worker_rxbin}"
           "${CMAKE_BINARY_DIR}/bin/library.rxbin"
           "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-  DEPENDS
-    "${_unicode_controller_source}"
-    "${_unicode_worker_source}"
-    unicode_builder_imports
-    ${_unicode_builder_import_files}
-    rxc rxas rxlink
-    "$<TARGET_FILE:rxc>"
-    "$<TARGET_FILE:rxas>"
-    "$<TARGET_FILE:rxlink>"
-  WORKING_DIRECTORY "${_unicode_bootstrap_root}"
-  COMMENT "Bootstrapping the Level B Unicode core builder ..."
-  VERBATIM)
+  DEPENDS rxlink "${_unicode_controller_rxbin}" "${_unicode_worker_rxbin}"
+    "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+  WORKING_DIRECTORY "${_unicode_bootstrap_root}" VERBATIM)
 
 
 set(_unicode_tools
@@ -173,7 +173,13 @@ set(RXUNICODE_ENCODING_TABLE_RXBIN
 
 set(_unicode_completion_stamp "${_unicode_root}/complete.stamp")
 set(_unicode_outputs "${RXUNICODE_CORE_RXBIN}" ${_unicode_byproducts})
-add_custom_command(
+set(_unicode_record_outputs)
+if(CMAKE_GENERATOR MATCHES "Makefiles")
+  # Make secondary outputs must not remain older than the completion owner.
+  # Ninja tracks completion separately and can restat unchanged images.
+  set(_unicode_record_outputs COMMAND ${CMAKE_COMMAND} -E touch_nocreate ${_unicode_outputs})
+endif()
+crexx_add_tool_command(
   OUTPUT "${_unicode_completion_stamp}" ${_unicode_outputs}
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_unicode_work_root}"
   COMMAND $<TARGET_FILE:rxbvm>
@@ -191,9 +197,7 @@ add_custom_command(
     "$<CONFIG>"
     "${CREXX_UNICODE_BUILD_JOBS}"
   COMMAND ${CMAKE_COMMAND} -E touch "${_unicode_completion_stamp}"
-  # Make secondary outputs must not remain older than the completion owner.
-  # This runs only after a required, successful producer invocation.
-  COMMAND ${CMAKE_COMMAND} -E touch_nocreate ${_unicode_outputs}
+  ${_unicode_record_outputs}
   DEPENDS
     "${_unicode_linked_builder}"
     ${_unicode_tool_sources}
@@ -208,10 +212,6 @@ add_custom_command(
     "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
     "$<TARGET_FILE:fs>"
     rxc rxas rxlink rxbvm library classlib compiler_exit_bin fs
-    "$<TARGET_FILE:rxc>"
-    "$<TARGET_FILE:rxas>"
-    "$<TARGET_FILE:rxlink>"
-    "$<TARGET_FILE:rxbvm>"
   WORKING_DIRECTORY "${_unicode_bootstrap_root}"
   COMMENT "Building shared B Unicode generators and runtime ..."
   VERBATIM)

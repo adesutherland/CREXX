@@ -1,4 +1,18 @@
 include_guard(GLOBAL)
+set(CREXX_PUBLISH_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/CrexxPublish.cmake")
+
+# Only -i directories use projections. Executable compiler exits and native
+# providers stay whole, as do all inputs to the linker, VM and packagers.
+
+function(crexx_import_command result input output)
+    get_filename_component(_name "${input}" NAME)
+    if(CREXX_IMPORT_PROJECTOR AND _name MATCHES "[.]rxbin$" AND NOT _name STREQUAL "rxcexits.rxbin")
+        set(_command "$<TARGET_FILE:${CREXX_IMPORT_PROJECTOR}>")
+    else()
+        set(_command "${CMAKE_COMMAND}" -E copy_if_different)
+    endif()
+    set(${result} COMMAND ${_command} "${input}" "${output}" PARENT_SCOPE)
+endfunction()
 
 # Publish an exact set of compiler metadata inputs into a private directory.
 # Consumers must still name the returned files in DEPENDS so Ninja can verify
@@ -23,7 +37,17 @@ function(crexx_add_import_root TARGET_NAME)
                 "crexx_add_import_root(${TARGET_NAME}) requires FILES")
     endif()
 
+    # The exit VM loads library by name from the same search root as
+    # rxcexits. It executes those procedures during compilation. A projected
+    # stub there would silently change syntax (notably ADDRESS CREXX).
+    set(_runtime FALSE)
+    foreach(_input IN LISTS CREXX_IMPORT_FILES)
+        if(_input MATCHES "(^|/)rxcexits[.]rxbin$")
+            set(_runtime TRUE)
+        endif()
+    endforeach()
     set(_outputs)
+    set(_commands)
     set(_output_names)
     foreach(_input IN LISTS CREXX_IMPORT_FILES)
         get_filename_component(_name "${_input}" NAME)
@@ -31,6 +55,13 @@ function(crexx_add_import_root TARGET_NAME)
             message(FATAL_ERROR
                     "crexx_add_import_root(${TARGET_NAME}) has duplicate output ${_name}")
         endif()
+        if(_runtime AND _name STREQUAL "library.rxbin")
+            set(_stage COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${_input}" "${CREXX_IMPORT_DIRECTORY}/${_name}")
+        else()
+            crexx_import_command(_stage "${_input}" "${CREXX_IMPORT_DIRECTORY}/${_name}")
+        endif()
+        list(APPEND _commands ${_stage})
         list(APPEND _output_names "${_name}")
         list(APPEND _outputs "${CREXX_IMPORT_DIRECTORY}/${_name}")
     endforeach()
@@ -44,10 +75,8 @@ function(crexx_add_import_root TARGET_NAME)
             OUTPUT ${_outputs}
             COMMAND ${CMAKE_COMMAND} -E make_directory
                     "${CREXX_IMPORT_DIRECTORY}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    ${CREXX_IMPORT_FILES}
-                    "${CREXX_IMPORT_DIRECTORY}"
-            DEPENDS ${CREXX_IMPORT_FILES} ${CREXX_IMPORT_DEPENDS}
+            ${_commands}
+            DEPENDS ${CREXX_IMPORT_PROJECTOR} ${CREXX_IMPORT_FILES} ${CREXX_IMPORT_DEPENDS}
             COMMENT "${_comment}"
             VERBATIM)
     add_custom_target(${TARGET_NAME} DEPENDS ${_outputs})
@@ -55,4 +84,28 @@ function(crexx_add_import_root TARGET_NAME)
     if(CREXX_IMPORT_OUTPUT_VARIABLE)
         set(${CREXX_IMPORT_OUTPUT_VARIABLE} ${_outputs} PARENT_SCOPE)
     endif()
+endfunction()
+
+# Share each member projection between its declared direct consumers. The
+# per-member directories prevent old, unrelated outputs shadowing symbols.
+# Preserve explicit target ordering (including generated grammar owners).
+function(crexx_member_imports prefix roots_var deps_var)
+    set(_roots "${${roots_var}}")
+    set(_dependencies)
+    foreach(_input IN LISTS ${deps_var})
+        if(TARGET "${_input}")
+            list(APPEND _dependencies "${_input}")
+            continue()
+        endif()
+        get_filename_component(_member "${_input}" NAME_WE)
+        set(_owner "${prefix}_${_member}_interface")
+        set(_path "${CMAKE_CURRENT_BINARY_DIR}/interfaces/${_member}")
+        if(NOT TARGET "${_owner}")
+            crexx_add_import_root("${_owner}" DIRECTORY "${_path}" FILES "${_input}")
+        endif()
+        list(APPEND _roots "${_path}")
+        list(APPEND _dependencies "${_owner}" "${_path}/${_member}.rxbin")
+    endforeach()
+    set(${roots_var} "${_roots}" PARENT_SCOPE)
+    set(${deps_var} "${_dependencies}" PARENT_SCOPE)
 endfunction()

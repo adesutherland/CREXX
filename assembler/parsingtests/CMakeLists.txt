@@ -1,5 +1,5 @@
 function(add_rxas_parser_test NAME SOURCE GOLDEN SCRIPT)
-    set(_script "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
+    set(_script "${CMAKE_CURRENT_BINARY_DIR}/${CREXX_TEST_CONFIG_DIR}${NAME}.cmake")
     set(_content "")
     string(APPEND _content
             "execute_process(\n"

@@ -56,7 +56,7 @@ if(BUILD_TESTING)
             "${_numeric_test_support_base}.rxbin")
     set(_numeric_test_support_source
             "${CMAKE_SOURCE_DIR}/tests/support/numeric_test_support.crexx")
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${_numeric_test_support_rxbin}"
             BYPRODUCTS "${_numeric_test_support_base}.rxas"
             COMMAND $<TARGET_FILE:rxc> -n

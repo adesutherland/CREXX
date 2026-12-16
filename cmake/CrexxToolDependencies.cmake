@@ -1,0 +1,104 @@
+include_guard(GLOBAL)
+
+# TARGET_FILE in a command orders the executable build. An executable named
+# directly in DEPENDS *also* makes every relink invalidate all its products.
+# For bytecode producers depend on the tool's semantic inputs instead. Keep
+# the target dependency as well, including for commands launched by a script.
+set(_crexx_build_tools rxc rxc-c rxas rxlink rxdas rxcpack rxbvm rxtvm
+    rxvme rxbvme rxforge llrxlink llrxas rxlang rxpp)
+set(_crexx_stamp_dir "${CMAKE_BINARY_DIR}/tool-inputs/$<CONFIG>")
+
+function(crexx_add_tool_command)
+    set(_args)
+    set(_deps FALSE)
+    math(EXPR _last "${ARGC} - 1")
+    foreach(_i RANGE 0 ${_last})
+        set(_arg "${ARGV${_i}}")
+        if(_arg STREQUAL "DEPENDS")
+            set(_deps TRUE)
+        elseif(_arg MATCHES "^(COMMAND|OUTPUT|BYPRODUCTS|COMMENT|VERBATIM|WORKING_DIRECTORY|JOB_POOL|DEPFILE|COMMAND_EXPAND_LISTS|USES_TERMINAL)$")
+            set(_deps FALSE)
+        elseif(_deps AND _arg IN_LIST _crexx_build_tools AND TARGET crexx_build_identity)
+            list(APPEND _args "crexx-ready-${_arg}" "${_crexx_stamp_dir}/${_arg}.stamp")
+            continue()
+        endif()
+        # An import path containing semicolons is still one CLI argument.
+        string(REPLACE ";" "\\;" _escaped "${_arg}")
+        list(APPEND _args "${_escaped}")
+    endforeach()
+    add_custom_command(${_args})
+endfunction()
+
+# Resolve the native closure after all subdirectories have declared their
+# targets. Use actual compiled objects so included headers, generated scanners,
+# definitions and per-source flags follow the compiler's own dependency graph.
+# Archives containing the identity object must also be traversed this way.
+function(crexx_define_tool_stamp tool)
+    if(NOT TARGET "${tool}")
+        return()
+    endif()
+    set(_pending "${tool}")
+    set(_visited)
+    set(_inputs)
+    set(_configuration "$<CONFIG>\n${CMAKE_EXE_LINKER_FLAGS}\n")
+    foreach(_cfg IN ITEMS Debug Release RelWithDebInfo MinSizeRel)
+        string(TOUPPER "${_cfg}" _upper)
+        string(APPEND _configuration "$<$<CONFIG:${_cfg}>:${CMAKE_EXE_LINKER_FLAGS_${_upper}}>\n")
+    endforeach()
+    while(NOT "${_pending}" STREQUAL "")
+        list(POP_FRONT _pending _part)
+        if(_part IN_LIST _visited OR _part STREQUAL "crexx_build_identity" OR NOT TARGET "${_part}")
+            continue()
+        endif()
+        list(APPEND _visited "${_part}")
+        get_target_property(_type "${_part}" TYPE)
+        get_target_property(_imported "${_part}" IMPORTED)
+        if(_type STREQUAL "INTERFACE_LIBRARY" OR _type STREQUAL "UTILITY")
+            continue()
+        endif()
+        if(_imported)
+            list(APPEND _inputs "$<TARGET_FILE:${_part}>")
+            continue()
+        endif()
+        get_property(_links TARGET "${_part}" PROPERTY LINK_LIBRARIES)
+        get_target_property(_sources "${_part}" SOURCES)
+        foreach(_source IN LISTS _sources)
+            if(_source MATCHES "^\\$<TARGET_OBJECTS:([^>]+)>$")
+                list(APPEND _pending "${CMAKE_MATCH_1}")
+            endif()
+        endforeach()
+        list(APPEND _pending ${_links})
+        list(APPEND _inputs "$<TARGET_OBJECTS:${_part}>")
+        string(APPEND _configuration "${_part} ${_links} $<TARGET_PROPERTY:${_part},LINK_OPTIONS>\n")
+    endwhile()
+    get_property(_image TARGET "${tool}" PROPERTY CREXX_PACK_INPUT)
+    set(_stem "${_crexx_stamp_dir}/${tool}")
+    file(GENERATE OUTPUT "${_stem}.config" CONTENT "${_configuration}")
+    add_custom_command(OUTPUT "${_stem}.stamp"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${_stem}.stamp"
+        DEPENDS "${_stem}.config" ${_inputs} ${_image}
+        VERBATIM)
+    add_custom_target(crexx-ready-${tool} DEPENDS "${_stem}.stamp")
+    add_dependencies(crexx-ready-${tool} "${tool}")
+endfunction()
+
+# Product recipes (including -i, plugin discovery and the VM alias) address
+# bin/ directly. Keep that contract on multi-config generators. Only collapse
+# the implicit configuration suffix of targets already publishing there.
+# Other output directories and explicit per-configuration overrides survive.
+function(crexx_shared_product_directory directory)
+    get_property(_targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_target IN LISTS _targets)
+        foreach(_kind RUNTIME LIBRARY ARCHIVE)
+            set(_property "${_kind}_OUTPUT_DIRECTORY")
+            get_property(_dir TARGET "${_target}" PROPERTY "${_property}")
+            if(_dir STREQUAL "${CMAKE_BINARY_DIR}/bin")
+                set_property(TARGET "${_target}" PROPERTY "${_property}" "${_dir}$<0:>")
+            endif()
+        endforeach()
+    endforeach()
+    get_property(_children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    foreach(_child IN LISTS _children)
+        crexx_shared_product_directory("${_child}")
+    endforeach()
+endfunction()

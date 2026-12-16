@@ -130,7 +130,7 @@ function(crexx_add_trace_capture_test TARGET_NAME SOURCE_FILE)
             get_filename_component(_extra_name ${_extra_source} NAME_WE)
             set(_extra_base ${TARGET_NAME}_${_extra_name}_${_mode})
             set(_extra_output ${CMAKE_CURRENT_BINARY_DIR}/${_extra_base}.rxbin)
-            add_custom_command(
+            crexx_add_tool_command(
                     OUTPUT ${_extra_output}
                     COMMAND ${CMAKE_COMMAND} -E env RXCP_DISABLE_EXIT=1 $<TARGET_FILE:rxc> -x -i ${CMAKE_BINARY_DIR}/bin ${_rxc_flags} -o ${_extra_base} ${CMAKE_CURRENT_SOURCE_DIR}/${_extra_source}
                     COMMAND $<TARGET_FILE:rxas> ${_rxas_flags} -o ${_extra_base} ${_extra_base}
@@ -144,7 +144,7 @@ function(crexx_add_trace_capture_test TARGET_NAME SOURCE_FILE)
         list(JOIN _extra_rxbins "|" _extra_rxbin_arg)
 
         set(_output ${CMAKE_CURRENT_BINARY_DIR}/${_base}.rxbin)
-        add_custom_command(
+        crexx_add_tool_command(
                 OUTPUT ${_output}
                 COMMAND ${CMAKE_COMMAND} -E env RXCP_EXIT_MODULE=rxcexits $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin ${_rxc_flags} -o ${_base} ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}
                 COMMAND $<TARGET_FILE:rxas> ${_rxas_flags} -o ${_base} ${_base}

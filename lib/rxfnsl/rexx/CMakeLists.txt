@@ -134,7 +134,7 @@ endforeach()
 set(_rxfnsl_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_rxfnsl_link_image "${_rxfnsl_link_root}/rxfnsl.rxbin")
 set(_rxfnsl_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin")
-set(_rxfnsl_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl.rxbin.tmp")
+set(_rxfnsl_publish_temp "${_rxfnsl_publish_image}.tmp-$<CONFIG>")
 set(_rxfnsl_control_file "${CMAKE_CURRENT_BINARY_DIR}/rxfnsl_link_$<CONFIG>.ctl")
 string(CONCAT _rxfnsl_control_text
   "* Auto-generated control file for the consolidated cREXX Level L library\n")
@@ -162,10 +162,11 @@ crexx_add_fixture_command(
 )
 
 add_custom_command(OUTPUT "${_rxfnsl_publish_image}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
   COMMAND ${CMAKE_COMMAND} -E copy "${_rxfnsl_link_image}" "${_rxfnsl_publish_temp}"
-  COMMAND ${CMAKE_COMMAND} -E rename "${_rxfnsl_publish_temp}" "${_rxfnsl_publish_image}"
-  DEPENDS "${_rxfnsl_link_image}" VERBATIM)
+  COMMAND ${CMAKE_COMMAND} "-DINPUT=${_rxfnsl_publish_temp}" "-DOUTPUT=${_rxfnsl_publish_image}"
+    -P "${CREXX_PUBLISH_SCRIPT}"
+  DEPENDS "${_rxfnsl_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
 add_custom_target(rxfnsl ALL
   DEPENDS "${_rxfnsl_publish_image}"
 )

@@ -455,7 +455,8 @@ if(BUILD_TESTING AND CREXX_VM_PROFILING)
     add_executable(test_rxvmprofile
             tests/test_rxvmprofile.c
             $<TARGET_OBJECTS:${CREXX_DEFAULT_VM_CORE_OBJECT_TARGET}>
-            $<TARGET_OBJECTS:rxvm_platform_objects>)
+            $<TARGET_OBJECTS:rxvm_platform_objects>
+            $<TARGET_OBJECTS:crexx_build_identity>)
     target_include_directories(test_rxvmprofile PRIVATE
             .
             ../assembler
@@ -494,7 +495,7 @@ foreach(_crexx_embedded_library IN LISTS CREXX_EMBEDDED_LIBRARY_STEMS)
     list(APPEND CREXX_EMBEDDED_LIBRARY_RXBINS
             "${_crexx_embedded_library}.rxbin")
 endforeach()
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT library.c
         COMMAND $<TARGET_FILE:rxcpack> -o library
                 ${CREXX_EMBEDDED_LIBRARY_STEMS}
@@ -614,7 +615,8 @@ target_include_directories(rxbvml PRIVATE . ./jit ./rxvmplugin
 target_compile_definitions(rxbvml PRIVATE NTHREADED=1)
 
 function(crexx_enable_vm_platform target_name)
-    target_sources(${target_name} PRIVATE $<TARGET_OBJECTS:rxvm_platform_objects>)
+    target_sources(${target_name} PRIVATE $<TARGET_OBJECTS:rxvm_platform_objects>
+            $<TARGET_OBJECTS:crexx_build_identity>)
     if(CMAKE_DL_LIBS)
         target_link_libraries(${target_name} ${CMAKE_DL_LIBS})
     endif()
@@ -665,6 +667,7 @@ if(NOT CREXX_VM_PROFILING)
     endif()
 
     set(RXLEAN_LIB_SOURCES
+            $<TARGET_OBJECTS:crexx_build_identity>
             rxvmintp.c rxvmparse.c rxvmparse_cursor.c
             rxvmlinkindex.c rxvmmetaindex.c rxvmworker.c rxvmprogram.c
             rxvmactive.c rxvmload.c interrupt_single.c
@@ -805,7 +808,7 @@ if(_crexx_build_jit_orc)
             id
             ${CREXX_FORGE_STDLIB_RXBINS})
     set(_crexx_stdlib_forge_archive "${CMAKE_BINARY_DIR}/bin/librxstdlib_forge.a")
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${_crexx_stdlib_forge_archive}"
             COMMAND $<TARGET_FILE:rxforge>
                     --emit-lib -O1
@@ -826,7 +829,7 @@ if(_crexx_build_jit_orc)
 
     if(CREXX_LLVM_HAS_WASM32)
         set(_crexx_stdlib_forge_wasm_archive "${CMAKE_BINARY_DIR}/bin/librxstdlib_forge_wasm.a")
-        add_custom_command(
+        crexx_add_tool_command(
                 OUTPUT "${_crexx_stdlib_forge_wasm_archive}"
                 COMMAND $<TARGET_FILE:rxforge>
                         --target=wasm32 --emit-lib -O1
@@ -871,7 +874,7 @@ if(_crexx_build_jit_orc)
                 TARGETS rxbvm rxvme fs fs_static ${_rxforge_test_prep_targets})
 
         set(_shared_cpool_decoy_rxbin "${CMAKE_CURRENT_BINARY_DIR}/test_shared_cpool_decoy.rxbin")
-        add_custom_command(
+        crexx_add_tool_command(
                 OUTPUT "${_shared_cpool_decoy_rxbin}"
                 COMMAND $<TARGET_FILE:rxas> -n
                         -o "${CMAKE_CURRENT_BINARY_DIR}/test_shared_cpool_decoy"
@@ -883,7 +886,7 @@ if(_crexx_build_jit_orc)
         add_custom_target(test_shared_cpool_decoy_bin DEPENDS "${_shared_cpool_decoy_rxbin}")
         # Native payload finalizers post events at deterministic compact polls.
         set(_root_pending "${CMAKE_CURRENT_BINARY_DIR}/forge_root_pending")
-        add_custom_command(
+        crexx_add_tool_command(
                 OUTPUT "${_root_pending}.o"
                 BYPRODUCTS "${_root_pending}.rxbin"
                 COMMAND $<TARGET_FILE:rxas> -n -o "${_root_pending}"
@@ -1537,7 +1540,7 @@ function(crexx_add_vm_test)
 endfunction()
 
 function(crexx_add_rxas_vm_binary SOURCE_NAME DESCRIPTION)
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT ${SOURCE_NAME}.rxbin
             COMMAND $<TARGET_FILE:rxas> -o ${SOURCE_NAME} ${CMAKE_CURRENT_SOURCE_DIR}/tests/${SOURCE_NAME}
             DEPENDS tests/${SOURCE_NAME}.rxas rxas rxvm mc_decimal_dynamic
@@ -1557,7 +1560,7 @@ function(crexx_add_generated_jtable_matrix ALGORITHM DISPLAY_NAME)
     string(REPLACE "Linear" "${DISPLAY_NAME}" MATRIX_SOURCE "${MATRIX_SOURCE}")
     file(GENERATE OUTPUT ${GENERATED_SOURCE} CONTENT "${MATRIX_SOURCE}")
 
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT ${SOURCE_NAME}.rxbin
             COMMAND $<TARGET_FILE:rxas> -o ${SOURCE_NAME} ${GENERATED_SOURCE}
             DEPENDS tests/tests_jump_table_linear_sources.rxas rxas rxvm mc_decimal_dynamic
@@ -1588,7 +1591,7 @@ function(crexx_add_jtable_corruption_base ALGORITHM)
             ${BASE_SOURCE}
             @ONLY)
 
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT ${BASE_RXBIN}
             COMMAND $<TARGET_FILE:rxas> -o ${BASE_NAME} ${BASE_SOURCE}
             DEPENDS ${BASE_SOURCE} rxas
@@ -1721,7 +1724,7 @@ add_test(
 set_tests_properties(test_signal_mask PROPERTIES LABELS "interpreter;signal")
 
 # Instruction Sanity Tests - Raise uncaptured signal
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_signals.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_signals ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_signals
 		DEPENDS tests/tests_signals.rxas rxas rxvm mc_decimal_dynamic
@@ -1770,7 +1773,7 @@ if(BUILD_TESTING)
 endif()
 
 # Instruction Sanity Tests - fallback panic location and source reporting
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_panic_source.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_panic_source ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_panic_source
 		DEPENDS tests/tests_panic_source.rxas rxas rxvm mc_decimal_dynamic
@@ -1800,7 +1803,7 @@ crexx_add_vm_test(
 )
 
 # Instruction Sanity Tests - breakpoint reports the next instruction address
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_breakpoint_address.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_breakpoint_address ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_breakpoint_address
 		DEPENDS tests/tests_breakpoint_address.rxas rxas rxvm mc_decimal_dynamic
@@ -1943,7 +1946,7 @@ crexx_add_vm_test(NAME rxassignalpushpopmarkertests PREP_TARGETS run_tests_signa
 
 crexx_add_rxas_vm_binary(tests_signal_branch_value "signal branch with bound value")
 crexx_add_rxas_vm_binary(tests_signal_delivery "signal event publication and payload COPY")
-add_custom_command(OUTPUT tests_signal_delivery-linked.rxbin
+crexx_add_tool_command(OUTPUT tests_signal_delivery-linked.rxbin
         COMMAND $<TARGET_FILE:rxlink> -o tests_signal_delivery-linked.rxbin
                 tests_signal_delivery.rxbin
         DEPENDS tests_signal_delivery.rxbin rxlink
@@ -2103,7 +2106,7 @@ crexx_add_vm_test(NAME rxasinlineentryresumecall
         PASS_REGULAR_EXPRESSION "PASS: ordinary rejected entry resume")
 
 # Basic Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_basic.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_basic ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_basic
 		DEPENDS tests/tests_basic.rxas rxas rxvm mc_decimal_dynamic
@@ -2139,7 +2142,7 @@ if(BUILD_TESTING AND CREXX_VM_PROFILING)
 
     set(PROFILING_DOC_EXAMPLE
             ${CMAKE_SOURCE_DIR}/docs/books/crexx_programming_guide/examples/profiling_demo.rxas)
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT profiling_demo.rxbin
             COMMAND $<TARGET_FILE:rxas> -o profiling_demo ${PROFILING_DOC_EXAMPLE}
             DEPENDS ${PROFILING_DOC_EXAMPLE} rxas rxvm mc_decimal_dynamic
@@ -2277,7 +2280,7 @@ if(BUILD_TESTING AND CREXX_VM_PROFILING)
 endif()
 
 # Integer Math Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_int_math.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_int_math ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_int_math
 		DEPENDS tests/tests_int_math.rxas rxas rxvm mc_decimal_dynamic
@@ -2305,7 +2308,7 @@ set_tests_properties(rxasintoverflowpositive rxasintoverflownegative PROPERTIES
         LABELS "interpreter;rxas;integer;negative")
 
 # Float Math Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_float_math.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_float_math ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_float_math
 		DEPENDS tests/tests_float_math.rxas rxas rxvm mc_decimal_dynamic
@@ -2319,7 +2322,7 @@ add_custom_target(run_tests_float_math ALL DEPENDS tests_float_math.rxbin)
 crexx_add_vm_test(NAME rxasfloatmathtests PREP_TARGETS run_tests_float_math RXVM_ARGS tests_float_math)
 
 # Float Constant Pool Format and Runtime Tests
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT tests_float_pool.rxbin
         COMMAND $<TARGET_FILE:rxas> -o tests_float_pool ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_float_pool
         DEPENDS tests/tests_float_pool.rxas rxas rxvm mc_decimal_dynamic
@@ -2340,7 +2343,7 @@ add_dependencies(test_float_pool_format run_tests_float_pool)
 add_test(NAME float_pool_format_check COMMAND test_float_pool_format WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
 # Portable RXBIN 008 compact-instruction format tests
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT tests_compact_format.rxbin
         COMMAND $<TARGET_FILE:rxas> -o tests_compact_format ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_compact_format
         DEPENDS tests/tests_compact_format.rxas rxas rxvm mc_decimal_dynamic
@@ -2361,7 +2364,7 @@ add_dependencies(test_compact_format run_tests_compact_format)
 add_test(NAME compact_format_check COMMAND test_compact_format WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
 # String Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_string.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_string ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_string
 		DEPENDS tests/tests_string.rxas rxas rxvm mc_decimal_dynamic
@@ -2375,7 +2378,7 @@ add_custom_target(run_tests_string ALL DEPENDS tests_string.rxbin)
 crexx_add_vm_test(NAME rxasstringtests PREP_TARGETS run_tests_string RXVM_ARGS tests_string)
 
 # Logic and Flow Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_logic_flow.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_logic_flow ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_logic_flow
 		DEPENDS tests/tests_logic_flow.rxas rxas rxvm mc_decimal_dynamic
@@ -2389,7 +2392,7 @@ add_custom_target(run_tests_logic_flow ALL DEPENDS tests_logic_flow.rxbin)
 crexx_add_vm_test(NAME rxaslogicflowtests PREP_TARGETS run_tests_logic_flow RXVM_ARGS tests_logic_flow)
 
 # System and I/O Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_system_io.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_system_io ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_system_io
 		DEPENDS tests/tests_system_io.rxas rxas rxvm mc_decimal_dynamic
@@ -2413,7 +2416,7 @@ crexx_add_rxas_vm_binary(tests_binary_memory "typed binary memory operations")
 crexx_add_vm_test(NAME rxasbinarymemorytests PREP_TARGETS run_tests_binary_memory RXVM_ARGS tests_binary_memory PASS_REGULAR_EXPRESSION "PASS: Binary Memory Typed Ops")
 
 # Gate F F1c executes the same local-channel image on both concrete VMs.
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT test_gate_f_channel_local.rxbin
         COMMAND $<TARGET_FILE:rxas> -o test_gate_f_channel_local
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gate_f_channel_local
@@ -2447,7 +2450,7 @@ if(CREXX_THREADED_VM_SUPPORTED)
 endif()
 
 # Gate F F1e executes one transport/conformance image on both concrete VMs.
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT test_gate_f_channel_process.rxbin
         COMMAND $<TARGET_FILE:rxas> -o test_gate_f_channel_process
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gate_f_channel_process
@@ -2493,7 +2496,7 @@ endif()
 # With compacted RXAS 1.0 opcodes (no RESERVED_* tombstones), any opcode ID >=
 # OP_MAX_INSTRUCTIONS (530) in a stale or corrupted RXBIN 008 image must be
 # rejected cleanly during module decoding before execution begins.
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT tests_retired_process_opcode_base.rxbin
         COMMAND $<TARGET_FILE:rxas> -o tests_retired_process_opcode_base
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_retired_process_opcode
@@ -2550,7 +2553,7 @@ if(CREXX_THREADED_VM_SUPPORTED)
     add_dependencies(test_retired_process_opcode_bin rxtvm)
 endif()
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT test_gate_f_channel_benchmark.rxbin
         COMMAND $<TARGET_FILE:rxas> -o test_gate_f_channel_benchmark
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gate_f_channel_benchmark
@@ -2603,7 +2606,7 @@ crexx_add_rxas_assembly_failure_regex(rxasjumptablebadutf8 tests_jump_table_bad_
 crexx_add_rxas_assembly_failure_regex(rxasjumptablebadnumericzeroduplicate tests_jump_table_bad_numeric_zero_duplicate "duplicate jump table case key after canonicalization")
 
 # Socket Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_socket.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_socket ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_socket
 		DEPENDS tests/tests_socket.rxas rxas rxvm rxbvm mc_decimal_dynamic
@@ -2617,7 +2620,7 @@ add_custom_target(run_tests_socket ALL DEPENDS tests_socket.rxbin)
 crexx_add_vm_test(NAME rxassockettests PREP_TARGETS run_tests_socket RXVM_ARGS tests_socket PASS_REGULAR_EXPRESSION "PASS: Core Socket Instructions")
 
 # Decimal Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_decimal.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_decimal ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_decimal
 		DEPENDS tests/tests_decimal.rxas rxas rxvm mc_decimal_dynamic db_decimal_dynamic db_decimal_manual
@@ -2633,7 +2636,7 @@ crexx_add_vm_test(NAME rxasdecimaltests-mc PREP_TARGETS run_tests_decimal mc_dec
 crexx_add_vm_test(NAME rxasdecimaltests-db PREP_TARGETS run_tests_decimal db_decimal_dynamic RXVM_ARGS -p rxvm_db_decimal tests_decimal)
 
 # Conversion and Formatting Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_conversion.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_conversion ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_conversion
 		DEPENDS tests/tests_conversion.rxas rxas rxvm mc_decimal_dynamic
@@ -2647,7 +2650,7 @@ add_custom_target(run_tests_conversion ALL DEPENDS tests_conversion.rxbin)
 crexx_add_vm_test(NAME rxasconversiontests PREP_TARGETS run_tests_conversion RXVM_ARGS tests_conversion)
 
 # Object and Attribute Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_objects.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_objects ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_objects
 		DEPENDS tests/tests_objects.rxas rxas rxvm mc_decimal_dynamic
@@ -2661,7 +2664,7 @@ add_custom_target(run_tests_objects ALL DEPENDS tests_objects.rxbin)
 crexx_add_vm_test(NAME rxasobjecttests PREP_TARGETS run_tests_objects RXVM_ARGS tests_objects)
 
 # Reflection and Introspection Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_reflection.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_reflection ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_reflection
 		DEPENDS tests/tests_reflection.rxas rxas rxvm mc_decimal_dynamic
@@ -2675,7 +2678,7 @@ add_custom_target(run_tests_reflection ALL DEPENDS tests_reflection.rxbin)
 crexx_add_vm_test(NAME rxasreflectiontests PREP_TARGETS run_tests_reflection RXVM_ARGS tests_reflection)
 
 # Interface dispatch instruction tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_interfaces.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_interfaces ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_interfaces
 		DEPENDS tests/tests_interfaces.rxas rxas rxvm mc_decimal_dynamic
@@ -2687,7 +2690,7 @@ add_custom_command(
 add_custom_target(run_tests_interfaces ALL DEPENDS tests_interfaces.rxbin)
 
 # Public embedding contract: one switch VM, exact spans, cleanup and owner ingress.
-add_custom_command(OUTPUT tests_counted_call_snapshot.rxbin
+crexx_add_tool_command(OUTPUT tests_counted_call_snapshot.rxbin
         COMMAND $<TARGET_FILE:rxas> -n -o tests_counted_call_snapshot
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_counted_call_snapshot.rxas
         DEPENDS rxas tests/tests_counted_call_snapshot.rxas
@@ -2723,7 +2726,7 @@ set_tests_properties(retired_native_payload PROPERTIES TIMEOUT 30
         PASS_REGULAR_EXPRESSION "RETIRED_NATIVE_PAYLOAD[|]failures=0"
         CREXX_PREP_TARGETS test_retired_native_payload)
 
-add_custom_command(OUTPUT tests_return_retirement.rxbin
+crexx_add_tool_command(OUTPUT tests_return_retirement.rxbin
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_return_retirement.rxas
             ${CMAKE_CURRENT_BINARY_DIR}/tests_return_retirement.rxas
@@ -2747,7 +2750,7 @@ set_tests_properties(return_retirement PROPERTIES TIMEOUT 30
         PASS_REGULAR_EXPRESSION "RETURN_RETIREMENT[|]failures=0"
         CREXX_PREP_TARGETS test_return_retirement)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT test_rxvml_spans.rxbin
         COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin
                 -o test_rxvml_spans ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_rxvml_spans.crexx
@@ -2767,7 +2770,7 @@ add_test(NAME rxvml_span_callbacks COMMAND test_rxvml_spans
 set_tests_properties(rxvml_span_callbacks PROPERTIES TIMEOUT 90
         LABELS "interpreter;embedding;regression;smoke" CREXX_PREP_TARGETS test_rxvml_spans)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT test_context_output.rxbin
         COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin
                 -o test_context_output ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_context_output.crexx
@@ -2792,7 +2795,7 @@ if(WIN32)
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:crexxsaa>")
 endif()
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT test_local_thread_concurrency_linked.rxbin
         COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin
                 -o test_local_thread_concurrency
@@ -2842,7 +2845,7 @@ crexx_add_rxas_vm_failure_regex(rxasselectordescriptorbadmethod tests_selector_d
 crexx_add_rxas_vm_failure_regex(rxasselectordescriptorbadfactory tests_selector_descriptor_bad_factory "selector_bad_factory\\.shape")
 
 # Stress and Edge Case Instruction Tests
-add_custom_command(
+crexx_add_tool_command(
 		OUTPUT tests_stress.rxbin
 		COMMAND $<TARGET_FILE:rxas> -o tests_stress ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_stress
 		DEPENDS tests/tests_stress.rxas rxas rxvm mc_decimal_dynamic
@@ -2872,7 +2875,7 @@ crexx_add_vm_test(NAME rxaswideoperandtests PREP_TARGETS run_tests_wide_operands
 include(tests/vm_reaper.cmake)
 
 # Re-entrancy Test
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT test_reentrancy.rxbin
         COMMAND $<TARGET_FILE:rxc> -o test_reentrancy ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_reentrancy.crexx
         COMMAND $<TARGET_FILE:rxas> test_reentrancy
@@ -2892,7 +2895,7 @@ add_test(NAME reentrancy_check COMMAND test_reentrancy WORKING_DIRECTORY ${CMAKE
 # RCC-3: declarative module initializers. Compile the source surface, preserve
 # per-module metadata through rxlink, and retain an RXAS-only cycle fixture so
 # cycle rejection does not depend on source-level circular imports.
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT test_initializer_dependency.rxbin
                test_initializer_root.rxbin
                test_initializer_late.rxbin
@@ -3039,7 +3042,7 @@ endif()
 
 # PERF3-13 E4a/E4b: retain independent loads as the correctness control, then
 # prove runtime-owned immutable generations with worker-owned overlays.
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT test_program_generation_control.rxbin
                test_program_generation_late.rxbin
         COMMAND $<TARGET_FILE:rxc> -o test_program_generation_control
@@ -3148,7 +3151,7 @@ if(BUILD_TESTING AND
                 DEPENDS ${CREXX_E5_TEST_RXBIN}
                 COMMENT "Copying qualified PERF3-13 E5 RXBIN fixture ...")
     else()
-        add_custom_command(
+        crexx_add_tool_command(
                 OUTPUT test_persistent_worker_executor.rxbin
                 COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin
                         -o test_persistent_worker_executor
@@ -3174,7 +3177,7 @@ if(BUILD_TESTING AND
                 DEPENDS ${CREXX_E5_SPARSE_TEST_RXBIN}
                 COMMENT "Copying qualified PERF3-13 E5 sparse-progress RXBIN ...")
     else()
-        add_custom_command(
+        crexx_add_tool_command(
                 OUTPUT test_persistent_worker_sparse.rxbin
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_persistent_worker_sparse.rxas

@@ -2816,9 +2816,6 @@ RXVM_HANDLER(BRFLAGS_ID_REG_INT, VM_ADVANCE(3);
 
 #undef RXVM_INITIAL_RANDOM_SEED
 
-#define FDATE (char const[]){ __DATE__[7], __DATE__[8], ..., ' ', ... , '\0' }
-
-
 RXVM_HANDLER(RXVERS_REG, VM_ADVANCE(1);
     DEBUG("TRACE - RXVERS R%d\n", (int) REG_IDX(1));
     {
@@ -2832,7 +2829,7 @@ RXVM_HANDLER(RXVERS_REG, VM_ADVANCE(1);
         bits = sizeof(void *) == 4 ? "32" : "64";
         rxvm_format_compile_date(compile_date);
 
-        snprintf(vers, sizeof(vers), "%s %s %s %s", platform, bits, rxversion, compile_date);
+        snprintf(vers, sizeof(vers), "%s %s %s %s", platform, bits, crexx_build_display, compile_date);
 
         set_null_string(op1R, vers);
     }

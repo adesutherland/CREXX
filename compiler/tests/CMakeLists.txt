@@ -128,7 +128,7 @@ endif()
         set(multiValueArgs MUST_MATCH MUST_NOT_MATCH)
         cmake_parse_arguments(HL "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
-        set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
+        set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${CREXX_TEST_CONFIG_DIR}${NAME}.cmake")
         set(SCRIPT_CONTENT "")
         # Syntax probes have no dependency on bytecode from other test cases.
         # Keep generated runtime images out of the compiler's cwd import root.
@@ -8738,7 +8738,7 @@ crexx_add_import_root(compiler_host_c_imports
         DEPENDS rxfnsc classlib rxunicode_core)
 
 # Bridge Connectivity Test
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT stub_plugin.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -n -o stub_plugin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/stub_plugin.crexx
         COMMAND $<TARGET_FILE:rxas> -o stub_plugin stub_plugin
@@ -8768,7 +8768,7 @@ target_compile_definitions(test_address_bridge PRIVATE
 set(CREXX_CMS_DEMO_DIR "${CMAKE_SOURCE_DIR}/examples/cms")
 set(CREXX_LLM_DEMO_DIR "${CMAKE_SOURCE_DIR}/examples/llm")
 set(CREXX_NATIVE_KV_DEMO_DIR "${CMAKE_SOURCE_DIR}/examples/native/kv")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_cms_provider.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_provider ${CREXX_CMS_DEMO_DIR}/cms_address_environment.crexx
         COMMAND $<TARGET_FILE:rxas> address_cms_provider
@@ -8777,7 +8777,7 @@ add_custom_command(
         COMMENT "Compiling cms_address_environment.crexx ..."
 )
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_cms_host.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_cms_host.crexx
         COMMAND $<TARGET_FILE:rxas> address_cms_host
@@ -8786,7 +8786,7 @@ add_custom_command(
         COMMENT "Compiling address_cms_host.crexx ..."
 )
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_cms_demo.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_demo ${CREXX_CMS_DEMO_DIR}/cms_address_demo.crexx
         COMMAND $<TARGET_FILE:rxas> address_cms_demo
@@ -8799,7 +8799,7 @@ add_custom_target(address_cms_fixture_bin DEPENDS address_cms_provider.rxbin add
 add_custom_target(address_cms_demo_bin DEPENDS address_cms_provider.rxbin address_cms_demo.rxbin)
 add_dependencies(test_address_bridge address_cms_fixture_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_llm_provider.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_g_import_root}" -o address_llm_provider ${CREXX_LLM_DEMO_DIR}/llm_address_environment.crexx
         COMMAND $<TARGET_FILE:rxas> address_llm_provider
@@ -8809,7 +8809,7 @@ add_custom_command(
         COMMENT "Compiling llm_address_environment.crexx ..."
 )
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_llm_host.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_g_import_root}" -o address_llm_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_llm_host.crexx
         COMMAND $<TARGET_FILE:rxas> address_llm_host
@@ -8822,7 +8822,7 @@ add_custom_command(
 # The Level G providers now own bounded task/endpoint resources. Link this
 # integration fixture through the normal library/classlib/rxfnsg toolchain so
 # interface providers and teardown match deployed images.
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_llm_linked.rxbin
         COMMAND $<TARGET_FILE:rxlink> -o address_llm_linked
                 address_llm_provider.rxbin
@@ -8837,7 +8837,7 @@ add_custom_command(
 
 add_custom_target(address_llm_fixture_bin ALL DEPENDS address_llm_linked.rxbin)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT native_kv_address_demo.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o native_kv_address_demo ${CREXX_NATIVE_KV_DEMO_DIR}/kv_address_demo.crexx
         COMMAND $<TARGET_FILE:rxas> native_kv_address_demo
@@ -8856,7 +8856,7 @@ target_compile_definitions(native_kv_address_demo PRIVATE
         CREXX_NATIVE_KV_DEMO_MODULE="${CMAKE_CURRENT_BINARY_DIR}/native_kv_address_demo.rxbin")
 add_dependencies(native_kv_address_demo native_kv_address_demo_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_callback_host.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_callback_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_callback_host.crexx
         COMMAND $<TARGET_FILE:rxas> address_callback_host
@@ -8875,7 +8875,7 @@ target_compile_definitions(test_address_callback_host PRIVATE
         CREXX_TEST_ADDRESS_CALLBACK_MODULE="${CMAKE_CURRENT_BINARY_DIR}/address_callback_host.rxbin")
 add_dependencies(test_address_callback_host address_callback_host_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT e2_active_context.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o e2_active_context ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/e2_active_context.crexx
         COMMAND $<TARGET_FILE:rxas> e2_active_context
@@ -8897,7 +8897,7 @@ target_compile_definitions(test_e2_active_context PRIVATE
         CREXX_TEST_E2_DIRECTORY_B="${CMAKE_BINARY_DIR}")
 add_dependencies(test_e2_active_context e2_active_context_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT say_bytes_host.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o say_bytes_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/say_bytes_host.crexx
         COMMAND $<TARGET_FILE:rxas> say_bytes_host
@@ -8913,7 +8913,7 @@ target_compile_definitions(test_say_bytes_host PRIVATE
         CREXX_TEST_SAY_BYTES_MODULE="${CMAKE_CURRENT_BINARY_DIR}/say_bytes_host.rxbin")
 add_dependencies(test_say_bytes_host say_bytes_host_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT levelc_say_host_output.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_say_host_output ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_say_bytes.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_say_host_output
@@ -8932,7 +8932,7 @@ target_compile_definitions(test_levelc_say_host_output PRIVATE
         CREXX_TEST_SAY_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_say_host_output.rxbin")
 add_dependencies(test_levelc_say_host_output levelc_say_host_output_bin library rxfnsc)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT levelc_address_host_callback.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_address_host_callback ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_address_host_callback.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_address_host_callback
@@ -8951,7 +8951,7 @@ target_compile_definitions(test_levelc_address_host_callback PRIVATE
         CREXX_TEST_ADDRESS_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_address_host_callback.rxbin")
 add_dependencies(test_levelc_address_host_callback levelc_address_host_callback_bin library rxfnsc)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT levelc_arg_host_entry.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_arg_host_entry ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_arg_host_entry.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_arg_host_entry
@@ -8970,7 +8970,7 @@ target_compile_definitions(test_levelc_arg_host_entry PRIVATE
         CREXX_TEST_ARG_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_arg_host_entry.rxbin")
 add_dependencies(test_levelc_arg_host_entry levelc_arg_host_entry_bin library rxfnsc)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT levelc_call_host_provider.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import --levelc-routine -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_call_host_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_provider.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_call_host_provider
@@ -8983,7 +8983,7 @@ crexx_add_import_root(compiler_host_classic_call_imports
         DIRECTORY "${_compiler_host_classic_call_import_root}"
         OUTPUT_VARIABLE _compiler_host_classic_call_import_files
         FILES "${CMAKE_CURRENT_BINARY_DIR}/levelc_call_host_provider.rxbin")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT levelc_call_host_entry.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -s ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -i "${_compiler_host_classic_call_import_root}" -o levelc_call_host_entry ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_entry.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_call_host_entry
@@ -9011,7 +9011,7 @@ foreach(_classic_host IN ITEMS test_levelc_say_host_output test_levelc_address_h
     add_dependencies(${_classic_host} classlib rxfnsg cstream)
 endforeach()
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT levelc_return_status7.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_return_status7 ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_status7.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_return_status7
@@ -9031,7 +9031,7 @@ target_compile_definitions(test_levelc_return_host_entry PRIVATE
         CREXX_TEST_COMPLETION_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_return_status7.rxbin")
 add_dependencies(test_levelc_return_host_entry levelc_return_status7_bin library rxfnsc)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT levelc_exit_status7.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_exit_status7 ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_status7.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_exit_status7
@@ -9052,7 +9052,7 @@ target_compile_definitions(test_levelc_exit_host_entry PRIVATE
         CREXX_TEST_INSTRUCTION="EXIT")
 add_dependencies(test_levelc_exit_host_entry levelc_exit_status7_bin library rxfnsc)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT dynamic_load_provider.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o dynamic_load_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_provider.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_load_provider
@@ -9066,7 +9066,7 @@ crexx_add_import_root(compiler_host_dynamic_load_imports
         DIRECTORY "${_compiler_host_dynamic_load_import_root}"
         OUTPUT_VARIABLE _compiler_host_dynamic_load_import_files
         FILES "${CMAKE_CURRENT_BINARY_DIR}/dynamic_load_provider.rxbin")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT dynamic_load_host.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_load_import_root}" -o dynamic_load_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_host.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_load_host
@@ -9087,7 +9087,7 @@ target_compile_definitions(test_dynamic_load PRIVATE
         CREXX_TEST_DYNAMIC_LOAD_PROVIDER_MODULE="${CMAKE_CURRENT_BINARY_DIR}/dynamic_load_provider.rxbin")
 add_dependencies(test_dynamic_load dynamic_load_fixture_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT dynamic_interface_contract.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o dynamic_interface_contract ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_contract.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_interface_contract
@@ -9101,7 +9101,7 @@ crexx_add_import_root(compiler_host_dynamic_interface_imports
         DIRECTORY "${_compiler_host_dynamic_interface_import_root}"
         OUTPUT_VARIABLE _compiler_host_dynamic_interface_import_files
         FILES "${CMAKE_CURRENT_BINARY_DIR}/dynamic_interface_contract.rxbin")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT dynamic_interface_provider.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_interface_import_root}" -o dynamic_interface_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_provider.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_interface_provider
@@ -9111,7 +9111,7 @@ add_custom_command(
         COMMENT "Compiling dynamic interface provider ..."
 )
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT dynamic_interface_host.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_interface_import_root}" -o dynamic_interface_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_host.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_interface_host
@@ -9154,7 +9154,7 @@ add_executable(test_rxvml_utf_boundaries src/test_rxvml_utf_boundaries.c)
 target_link_libraries(test_rxvml_utf_boundaries PRIVATE rxvml rxpashim)
 target_include_directories(test_rxvml_utf_boundaries PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT crexxsaa_variables_host.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o crexxsaa_variables_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_variables_host.crexx
         COMMAND $<TARGET_FILE:rxas> crexxsaa_variables_host
@@ -9187,7 +9187,7 @@ target_compile_definitions(test_crexxsaa_status PRIVATE
         CREXX_TEST_CREXXSAA_RETURN7_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_return7_hosted.crexx")
 add_dependencies(test_crexxsaa_status compiler_host_imports crexxsaa rxc rxas)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT crexxsaa_arg_length_hosted.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o crexxsaa_arg_length_hosted ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_arg_length_hosted.crexx
         COMMAND $<TARGET_FILE:rxas> crexxsaa_arg_length_hosted

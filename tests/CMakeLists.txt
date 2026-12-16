@@ -433,6 +433,19 @@ crexx_finalize_directory_qa_tiers()
 # Repository ownership and package composition: no compiler or nested build in
 # these checks. The install test serializes writes to the CMake install manifest.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_program(CREXX_NINJA_EXECUTABLE ninja)
+if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
+    add_test(NAME incremental_build_graph
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/cmake/tests/incremental/run.py"
+            --cmake "${CMAKE_COMMAND}" --ninja "${CREXX_NINJA_EXECUTABLE}"
+            --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas>
+            --rxlink $<TARGET_FILE:rxlink> --rxbvm $<TARGET_FILE:rxbvm>
+            --projector $<TARGET_FILE:crexx-import-image>
+            --runtime "${CMAKE_BINARY_DIR}/bin"
+            --version-file "${CMAKE_BINARY_DIR}/generated/VERSION")
+    set_tests_properties(incremental_build_graph PROPERTIES LABELS "cmake;build-graph;regression"
+        TIMEOUT 120 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;crexx-import-image;library;compiler_exit_bin")
+endif()
 add_test(NAME repository_source_hygiene
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-source-hygiene.py)
 add_test(NAME repository_cleanup_contracts

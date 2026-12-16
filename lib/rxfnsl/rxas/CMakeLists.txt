@@ -55,16 +55,16 @@ get_property(_modules GLOBAL PROPERTY RXFNSL_RXAS_SELECTORS)
 foreach(_module IN LISTS _modules)
   set(_source "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx")
   set(_deps)
-  set(_include "${_imports};${CMAKE_CURRENT_BINARY_DIR}")
+  set(_include "${_imports}")
   if(_module STREQUAL "llrxascatalog")
     set(_source "${_catalog}")
   else()
     list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxascatalog.rxbin")
     if(_module STREQUAL "llrxbin")
       # The codec uses VM byte primitives and the generated catalogue.
-      set(_include "${CMAKE_CURRENT_BINARY_DIR}")
+      set(_include)
     elseif(_module STREQUAL "llrxgraph")
-      set(_include "${CMAKE_CURRENT_BINARY_DIR}")
+      set(_include)
       list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxbin.rxbin")
     elseif(_module STREQUAL "llrxlink")
       list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxbin.rxbin"
@@ -73,10 +73,12 @@ foreach(_module IN LISTS _modules)
     elseif(_module MATCHES "^llrxi1(capsule|splice)$")
       list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxbin.rxbin")
       if(_module STREQUAL "llrxi1splice")
-        list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxi1capsule.rxbin")
+        list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxi1capsule.rxbin"
+          "${CMAKE_CURRENT_BINARY_DIR}/llrxgraph.rxbin")
       endif()
     endif()
   endif()
+  crexx_member_imports(rxfnsl_rxas _include _deps)
   crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
     COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
       -i "${_include}" -o "${_module}" "${_source}"
@@ -89,7 +91,7 @@ set(_control "${CMAKE_CURRENT_BINARY_DIR}/rxas.ctl")
 set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_link_image "${_link_root}/rxfnsl-rxas.rxbin")
 set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
-set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-rxas.rxbin.tmp")
+set(_publish_temp "${_publish_image}.tmp-$<CONFIG>")
 set(_inputs "")
 set(_includes "")
 foreach(_module IN LISTS _modules)
@@ -103,9 +105,10 @@ crexx_add_fixture_command(OUTPUT "${_link_image}"
   COMMAND $<TARGET_FILE:rxlink> -c "${_control}"
   DEPENDS rxlink ${_bins} "${_control}" VERBATIM)
 add_custom_command(OUTPUT "${_publish_image}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
   COMMAND ${CMAKE_COMMAND} -E copy "${_link_image}" "${_publish_temp}"
-  COMMAND ${CMAKE_COMMAND} -E rename "${_publish_temp}" "${_publish_image}"
-  DEPENDS "${_link_image}" VERBATIM)
+  COMMAND ${CMAKE_COMMAND} "-DINPUT=${_publish_temp}" "-DOUTPUT=${_publish_image}"
+    -P "${CREXX_PUBLISH_SCRIPT}"
+  DEPENDS "${_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
 add_custom_target(rxfnsl_rxas ALL DEPENDS "${_publish_image}")
 crexx_install_bytecode(rxfnsl_rxas "${_publish_image}")

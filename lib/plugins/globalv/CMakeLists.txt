@@ -56,7 +56,7 @@ crexx_add_import_root(rxglobalv_address_imports
         COMMENT "Staging deterministic rxglobalv ADDRESS imports ...")
 
 set(_globalv_address_base "${CMAKE_BINARY_DIR}/bin/rxglobalv_address")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_globalv_address_base}.rxbin"
         COMMAND $<TARGET_FILE:rxc>
                 --no-exe-import

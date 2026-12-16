@@ -23,28 +23,10 @@ set(REXXSCRIPT_MEMBER_BUILD_DEPS
 set(REXXSCRIPT_IMPORT_ROOT "${CMAKE_CURRENT_BINARY_DIR}/imports")
 set(REXXSCRIPT_IMPORT_LIBRARY "${REXXSCRIPT_IMPORT_ROOT}/library.rxbin")
 set(REXXSCRIPT_IMPORT_RXFNSC "${REXXSCRIPT_IMPORT_ROOT}/rxfnsc.rxbin")
-add_custom_command(
-  OUTPUT
-    "${REXXSCRIPT_IMPORT_LIBRARY}"
-    "${REXXSCRIPT_IMPORT_RXFNSC}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${REXXSCRIPT_IMPORT_ROOT}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "${REXXSCRIPT_IMPORT_LIBRARY}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
-    "${REXXSCRIPT_IMPORT_RXFNSC}"
-  DEPENDS
-    library
-    rxfnsc
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
-  COMMENT "Staging immutable RexxScript compiler imports ..."
-  VERBATIM
-)
-add_custom_target(rexxscript_imports
-  DEPENDS "${REXXSCRIPT_IMPORT_LIBRARY}" "${REXXSCRIPT_IMPORT_RXFNSC}"
-)
+crexx_add_import_root(rexxscript_imports
+  DIRECTORY "${REXXSCRIPT_IMPORT_ROOT}"
+  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
+  DEPENDS library rxfnsc)
 
 set(REXXSCRIPT_SELECTORS ${REXXSCRIPT_MODULES})
 set(REXXSCRIPT_DEPS_RexxScriptRuntime RexxScriptEvaluator)
@@ -61,9 +43,8 @@ foreach(_binfile IN LISTS REXXSCRIPT_BINS)
   foreach(_dep IN LISTS REXXSCRIPT_DEPS_${_basename})
     list(APPEND _rexxscript_deps
       "${REXXSCRIPT_MEMBER_ROOT}/${_dep}/${_dep}.rxbin")
-    list(APPEND _rexxscript_import_roots
-      "${REXXSCRIPT_MEMBER_ROOT}/${_dep}")
   endforeach()
+  crexx_member_imports(rexxscript _rexxscript_import_roots _rexxscript_deps)
   crexx_add_fixture_command(
     OUTPUT "${_binfile}"
     BYPRODUCTS
@@ -99,7 +80,7 @@ set(_rexxscript_control_file ${CMAKE_CURRENT_BINARY_DIR}/rexxscript_link_$<CONFI
 set(_rexxscript_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_rexxscript_link_image "${_rexxscript_link_root}/rexxscript.rxbin")
 set(_rexxscript_publish_image "${CMAKE_BINARY_DIR}/bin/rexxscript.rxbin")
-set(_rexxscript_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rexxscript.rxbin.tmp")
+set(_rexxscript_publish_temp "${_rexxscript_publish_image}.tmp")
 string(CONCAT _rexxscript_control_text
   "* Auto-generated control file for the consolidated RexxScript runtime library\n")
 foreach(_rexxscript_bin IN LISTS REXXSCRIPT_BINS)
@@ -127,14 +108,12 @@ crexx_add_fixture_command(
 
 add_custom_command(
   OUTPUT "${_rexxscript_publish_image}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
   COMMAND ${CMAKE_COMMAND} -E copy
     "${_rexxscript_link_image}"
     "${_rexxscript_publish_temp}"
-  COMMAND ${CMAKE_COMMAND} -E rename
-    "${_rexxscript_publish_temp}"
-    "${_rexxscript_publish_image}"
-  DEPENDS "${_rexxscript_link_image}"
+  COMMAND ${CMAKE_COMMAND} "-DINPUT=${_rexxscript_publish_temp}"
+    "-DOUTPUT=${_rexxscript_publish_image}" -P "${CREXX_PUBLISH_SCRIPT}"
+  DEPENDS "${_rexxscript_link_image}" "${CREXX_PUBLISH_SCRIPT}"
   COMMENT "Publishing consolidated RexxScript runtime library image ..."
   VERBATIM
 )
@@ -168,11 +147,9 @@ crexx_add_import_root(rexxscript_runner_imports
     rexxscript
   COMMENT "Staging deterministic RexxScript runner imports ...")
 crexx_add_fixture_command(
-  OUTPUT "${REXXSCRIPT_RUNNER_C}"
-  BYPRODUCTS
-    "${REXXSCRIPT_RUNNER_STAGED_SOURCE}"
-    "${CMAKE_CURRENT_BINARY_DIR}/RexxScriptRunner.rxbin"
-    "${CMAKE_CURRENT_BINARY_DIR}/RexxScriptRunner_linked.rxbin"
+  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/RexxScriptRunner.rxbin"
+  BYPRODUCTS "${REXXSCRIPT_RUNNER_STAGED_SOURCE}"
+    "${CMAKE_CURRENT_BINARY_DIR}/RexxScriptRunner.rxas"
   COMMAND ${CMAKE_COMMAND} -E make_directory
     "${REXXSCRIPT_RUNNER_SOURCE_ROOT}"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -185,30 +162,37 @@ crexx_add_fixture_command(
     -o RexxScriptRunner
     "${REXXSCRIPT_RUNNER_STAGED_SOURCE}"
   COMMAND $<TARGET_FILE:rxas> RexxScriptRunner
-  COMMAND $<TARGET_FILE:rxlink> -s -o RexxScriptRunner_linked
-    RexxScriptRunner
-    "${CMAKE_BINARY_DIR}/bin/library"
-    "${CMAKE_BINARY_DIR}/bin/classlib"
-    "${CMAKE_BINARY_DIR}/bin/rxfnsc"
-    "${CMAKE_BINARY_DIR}/bin/rxunicode-core"
-    "${CMAKE_BINARY_DIR}/bin/rexxscript"
-  COMMAND $<TARGET_FILE:rxcpack> -o RexxScriptRunner RexxScriptRunner_linked
-  DEPENDS
-    rxas
-    rxc
-    rxlink
-    rxcpack
-    library
-    classlib
-    rxfnsc
-    rxunicode_core
-    "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin"
-    rexxscript
-    rexxscript_runner_imports
-    ${REXXSCRIPT_RUNNER_IMPORT_FILES}
-    "${REXXSCRIPT_RUNNER_SOURCE}"
+  DEPENDS rxc rxas rexxscript_runner_imports
+    ${REXXSCRIPT_RUNNER_IMPORT_FILES} "${REXXSCRIPT_RUNNER_SOURCE}"
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-  COMMENT "cREXX compile, assemble, link and package standalone RexxScript runner ..."
+  COMMENT "Compiling and assembling the standalone RexxScript runner ..."
+  VERBATIM
+)
+
+# A private provider edit changes the executable even when its import image
+# stays identical. Link against the complete runtime libraries.
+set(_runner_libraries
+  "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin"
+  "${CMAKE_BINARY_DIR}/bin/rexxscript.rxbin")
+crexx_add_fixture_command(
+  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/RexxScriptRunner_linked.rxbin"
+  COMMAND $<TARGET_FILE:rxlink> -s -o RexxScriptRunner_linked
+    RexxScriptRunner ${_runner_libraries}
+  DEPENDS rxlink library classlib rxfnsc rxunicode_core rexxscript
+    "${CMAKE_CURRENT_BINARY_DIR}/RexxScriptRunner.rxbin" ${_runner_libraries}
+  WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+  COMMENT "Linking the standalone RexxScript runner ..."
+  VERBATIM
+)
+crexx_add_fixture_command(
+  OUTPUT "${REXXSCRIPT_RUNNER_C}"
+  COMMAND $<TARGET_FILE:rxcpack> -o RexxScriptRunner RexxScriptRunner_linked
+  DEPENDS rxcpack "${CMAKE_CURRENT_BINARY_DIR}/RexxScriptRunner_linked.rxbin"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+  COMMENT "Packing the standalone RexxScript runner ..."
   VERBATIM
 )
 

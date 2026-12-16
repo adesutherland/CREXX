@@ -24,6 +24,7 @@
 
 /* rxforge — Standalone Zero-LLVM Native & WebAssembly AOT Compiler for cREXX. */
 
+#include "crexx_build_identity.h"
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -646,9 +647,8 @@ static char *build_location_search(const char *sdk_bin, const char *cli_loc,
 }
 
 static void print_help(void) {
-    const char *msg =
-        "cREXX rxforge — Standalone Native & WebAssembly AOT Compiler\n"
-        "Version : " rxversion "\n"
+    printf("cREXX rxforge — Standalone Native & WebAssembly AOT Compiler\n"
+        "Version : %s\n"
         "Usage   : rxforge [options] input.rxbin [input2.rxbin ...]\n"
         "Options :\n"
         "  -h, -?, --help        Prints this help message\n"
@@ -672,8 +672,7 @@ static void print_help(void) {
         "  --cc <driver>         Override C/Wasm linker driver (default: configured CC / emcc)\n"
         "  --wasm-runtime <lib>  Override path to librxlean_forge_wasm.a for --target=wasm32\n"
         "  --keep-obj            Retain intermediate forge .o file after linking\n"
-        "  --verbose             Print invoked linker command and compilation diagnostics\n";
-    printf("%s", msg);
+        "  --verbose             Print invoked linker command and compilation diagnostics\n", crexx_build_display);
 }
 
 static int emit_library_archive(const str_list *raw_inputs,
@@ -913,7 +912,7 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (strcmp(a, "-v") == 0 || strcmp(a, "--version") == 0) {
-            printf("cREXX rxforge %s\n", rxversion);
+            printf("cREXX rxforge %s\n", crexx_build_display);
             str_list_free(&raw_inputs);
             str_list_free(&explicit_providers);
             return 0;

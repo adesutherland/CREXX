@@ -80,30 +80,10 @@ set(CLASSLIB_MEMBER_BUILD_DEPS
 set(CLASSLIB_IMPORT_ROOT "${CMAKE_CURRENT_BINARY_DIR}/imports/main")
 set(CLASSLIB_IMPORT_LIBRARY "${CLASSLIB_IMPORT_ROOT}/library.rxbin")
 set(CLASSLIB_IMPORT_EXITS "${CLASSLIB_IMPORT_ROOT}/rxcexits.rxbin")
-add_custom_command(
-  OUTPUT
-    "${CLASSLIB_IMPORT_LIBRARY}"
-    "${CLASSLIB_IMPORT_EXITS}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CLASSLIB_IMPORT_ROOT}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "${CLASSLIB_IMPORT_LIBRARY}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-    "${CLASSLIB_IMPORT_EXITS}"
-  DEPENDS
-    library
-    compiler_exit_bin
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-  COMMENT "Staging immutable class library compiler imports ..."
-  VERBATIM
-)
-add_custom_target(classlib_imports
-  DEPENDS
-    "${CLASSLIB_IMPORT_LIBRARY}"
-    "${CLASSLIB_IMPORT_EXITS}"
-)
+crexx_add_import_root(classlib_imports
+  DIRECTORY "${CLASSLIB_IMPORT_ROOT}"
+  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+  DEPENDS library compiler_exit_bin)
 
 set(CLASSLIB_SELECTORS ${CLSS})
 set(CLASS_DEPS_StringIterable StringIterator)
@@ -188,9 +168,8 @@ foreach(_binfile IN LISTS CLSBINS)
   foreach(_dep IN LISTS _class_binary_modules)
     list(APPEND _class_binary_deps
       "${CLASSLIB_MEMBER_ROOT}/${_dep}/${_dep}.rxbin")
-    list(APPEND _class_import_roots
-      "${CLASSLIB_MEMBER_ROOT}/${_dep}")
   endforeach()
+  crexx_member_imports(classlib _class_import_roots _class_binary_deps)
   string(JOIN ";" _class_source_signature ${_class_source_modules})
   string(JOIN ";" _class_binary_signature ${_class_binary_modules})
   string(SHA256 _class_dep_signature
@@ -244,7 +223,7 @@ set(_classlib_control_file ${CMAKE_CURRENT_BINARY_DIR}/classlib_link_$<CONFIG>.c
 set(_classlib_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked/main")
 set(_classlib_link_image "${_classlib_link_root}/classlib.rxbin")
 set(_classlib_publish_image "${CMAKE_BINARY_DIR}/bin/classlib.rxbin")
-set(_classlib_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/classlib.rxbin.tmp")
+set(_classlib_publish_temp "${_classlib_publish_image}.tmp-$<CONFIG>")
 string(CONCAT _classlib_control_text
   "* Auto-generated control file for the consolidated cREXX class library\n")
 foreach(_cls_bin IN LISTS CLSBINS)
@@ -272,14 +251,13 @@ crexx_add_fixture_command(
 
 add_custom_command(
   OUTPUT "${_classlib_publish_image}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
   COMMAND ${CMAKE_COMMAND} -E copy
     "${_classlib_link_image}"
     "${_classlib_publish_temp}"
-  COMMAND ${CMAKE_COMMAND} -E rename
-    "${_classlib_publish_temp}"
-    "${_classlib_publish_image}"
-  DEPENDS "${_classlib_link_image}"
+  COMMAND ${CMAKE_COMMAND} "-DINPUT=${_classlib_publish_temp}" "-DOUTPUT=${_classlib_publish_image}"
+    -P "${CREXX_PUBLISH_SCRIPT}"
+  DEPENDS "${_classlib_link_image}" "${CREXX_PUBLISH_SCRIPT}"
   COMMENT "Publishing consolidated class library image ..."
   VERBATIM
 )
@@ -300,30 +278,10 @@ foreach(CLS IN LISTS CLASSLIB_NATIVE_CLSS)
     "${CLASSLIB_NATIVE_MEMBER_ROOT}/${CLS}/${CLS}.rxbin")
 endforeach()
 
-add_custom_command(
-  OUTPUT
-    "${CLASSLIB_NATIVE_IMPORT_LIBRARY}"
-    "${CLASSLIB_NATIVE_IMPORT_EXITS}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CLASSLIB_NATIVE_IMPORT_ROOT}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "${CLASSLIB_NATIVE_IMPORT_LIBRARY}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-    "${CLASSLIB_NATIVE_IMPORT_EXITS}"
-  DEPENDS
-    library
-    compiler_exit_bin
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-  COMMENT "Staging immutable native-backed class library compiler imports ..."
-  VERBATIM
-)
-add_custom_target(classlib_native_imports
-  DEPENDS
-    "${CLASSLIB_NATIVE_IMPORT_LIBRARY}"
-    "${CLASSLIB_NATIVE_IMPORT_EXITS}"
-)
+crexx_add_import_root(classlib_native_imports
+  DIRECTORY "${CLASSLIB_NATIVE_IMPORT_ROOT}"
+  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+  DEPENDS library compiler_exit_bin)
 
 # A native-backed adapter may see only the providers it declares here.  This
 # keeps rxc's source/RXBIN/plugin search order deterministic and prevents a
@@ -375,7 +333,7 @@ foreach(_binfile IN LISTS CLASSLIB_NATIVE_BINS)
     endforeach()
   endif()
 
-  add_custom_command(
+  crexx_add_tool_command(
     OUTPUT "${_binfile}"
     BYPRODUCTS
       "${_member_source}"
@@ -412,8 +370,7 @@ set(_classlib_native_control_file ${CMAKE_CURRENT_BINARY_DIR}/classlib_native_li
 set(_classlib_native_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked/native")
 set(_classlib_native_link_image "${_classlib_native_link_root}/classlib_native.rxbin")
 set(_classlib_native_publish_image "${CMAKE_BINARY_DIR}/bin/classlib_native.rxbin")
-set(_classlib_native_publish_temp
-  "${CMAKE_CURRENT_BINARY_DIR}/publish/classlib_native.rxbin.tmp")
+set(_classlib_native_publish_temp "${_classlib_native_publish_image}.tmp-$<CONFIG>")
 string(CONCAT _classlib_native_control_text
   "* Auto-generated control file for native-backed cREXX class library adapters\n")
 foreach(_cls_bin IN LISTS CLASSLIB_NATIVE_BINS)
@@ -429,7 +386,7 @@ string(APPEND _classlib_native_control_text
 
 file(GENERATE OUTPUT ${_classlib_native_control_file} CONTENT "${_classlib_native_control_text}")
 
-add_custom_command(
+crexx_add_tool_command(
   OUTPUT "${_classlib_native_link_image}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_classlib_native_link_root}"
   COMMAND $<TARGET_FILE:rxlink> -c ${_classlib_native_control_file}
@@ -441,14 +398,13 @@ add_custom_command(
 
 add_custom_command(
   OUTPUT "${_classlib_native_publish_image}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
   COMMAND ${CMAKE_COMMAND} -E copy
     "${_classlib_native_link_image}"
     "${_classlib_native_publish_temp}"
-  COMMAND ${CMAKE_COMMAND} -E rename
-    "${_classlib_native_publish_temp}"
-    "${_classlib_native_publish_image}"
-  DEPENDS "${_classlib_native_link_image}"
+  COMMAND ${CMAKE_COMMAND} "-DINPUT=${_classlib_native_publish_temp}" "-DOUTPUT=${_classlib_native_publish_image}"
+    -P "${CREXX_PUBLISH_SCRIPT}"
+  DEPENDS "${_classlib_native_link_image}" "${CREXX_PUBLISH_SCRIPT}"
   COMMENT "Publishing native-backed class library image ..."
   VERBATIM
 )

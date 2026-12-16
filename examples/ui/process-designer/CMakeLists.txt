@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxTestModes.cmake)
 
 set(_process "${CMAKE_CURRENT_BINARY_DIR}/process_designer.rxbin")
-add_custom_command(OUTPUT "${_process}"
+crexx_add_tool_command(OUTPUT "${_process}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin" -o process_designer
                 "${CMAKE_CURRENT_SOURCE_DIR}/process_designer.crexx"
@@ -29,7 +29,7 @@ foreach(_launcher IN ITEMS process_web process_gtk process_ansi)
         set(_driver ui_ansi)
     endif()
     set(_output "${CMAKE_CURRENT_BINARY_DIR}/${_launcher}.rxbin")
-    add_custom_command(OUTPUT "${_output}"
+    crexx_add_tool_command(OUTPUT "${_output}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o ${_launcher} "${CMAKE_CURRENT_SOURCE_DIR}/${_launcher}.crexx"

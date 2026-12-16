@@ -1,0 +1,6 @@
+options levelb
+namespace arith expose scale
+
+scale: procedure = .int
+  arg x = .int
+  return x * 2

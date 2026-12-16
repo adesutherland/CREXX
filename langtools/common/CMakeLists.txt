@@ -7,7 +7,7 @@ foreach(_module llrxastext llfileoutput llbinmeta)
   endif()
   crexx_add_import_root(${_module}_imports DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${_module}-imports"
     OUTPUT_VARIABLE _imports FILES ${_files} DEPENDS ${_deps})
-  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
+  crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
     COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${CMAKE_CURRENT_BINARY_DIR}/${_module}-imports"
       -o "${CMAKE_CURRENT_BINARY_DIR}/${_module}" "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx"
     COMMAND $<TARGET_FILE:rxas> "${CMAKE_CURRENT_BINARY_DIR}/${_module}"

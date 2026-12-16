@@ -49,7 +49,7 @@ foreach(mode IN ITEMS opt noopt)
         set(_parse_flags -n)
     endif()
     set(_parse_program "${CMAKE_CURRENT_BINARY_DIR}/parse_cursor_${mode}")
-    add_custom_command(OUTPUT "${_parse_program}-linked.rxbin"
+    crexx_add_tool_command(OUTPUT "${_parse_program}-linked.rxbin"
         BYPRODUCTS "${_parse_program}.rxas" "${_parse_program}.rxbin"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import ${_parse_flags}
             -i "${CMAKE_BINARY_DIR}/bin" -o "${_parse_program}"
@@ -82,7 +82,7 @@ foreach(mode IN ITEMS opt noopt)
 endforeach()
 add_custom_target(rxparse_cursor_artifacts DEPENDS ${_parse_cursor_artifacts})
 set(_parse_core "${CMAKE_CURRENT_BINARY_DIR}/parse_cursor_core")
-add_custom_command(OUTPUT "${_parse_core}.rxbin"
+crexx_add_tool_command(OUTPUT "${_parse_core}.rxbin"
     BYPRODUCTS "${_parse_core}.rxas"
     COMMAND $<TARGET_FILE:rxc> --no-exe-import -x -o "${_parse_core}"
         "${CMAKE_CURRENT_SOURCE_DIR}/parse_cursor_core.crexx"
@@ -250,7 +250,8 @@ endforeach()
 function(enable_rxpa_test_vm_platform target)
     # These static-plugin harness VMs need the core socket symbols, but they
     # intentionally keep the historical no-TLS test configuration.
-    target_sources(${target} PRIVATE $<TARGET_OBJECTS:rxvm_platform_notls_objects>)
+    target_sources(${target} PRIVATE $<TARGET_OBJECTS:rxvm_platform_notls_objects>
+            $<TARGET_OBJECTS:crexx_build_identity>)
     if(WIN32)
         target_link_libraries(${target} ws2_32)
     endif()

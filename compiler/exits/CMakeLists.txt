@@ -34,7 +34,7 @@ function(crexx_add_compiler_exit_runtime_test TARGET_NAME SOURCE_FILE)
         endif()
 
         set(_output ${CMAKE_CURRENT_BINARY_DIR}/${_base}.rxbin)
-        add_custom_command(
+        crexx_add_tool_command(
                 OUTPUT ${_output}
                 COMMAND ${CMAKE_COMMAND} -E env RXCP_EXIT_MODULE=rxcexits $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin ${_rxc_flags} -o ${_base} ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}
                 COMMAND $<TARGET_FILE:rxas> ${_rxas_flags} -o ${_base} ${_base}
@@ -72,7 +72,7 @@ endfunction()
 # Build token.rxbin without admitting the sibling test-support source.
 set(_token_source_root "${CMAKE_CURRENT_BINARY_DIR}/sources/token")
 set(_token_source "${_token_source_root}/token.crexx")
-add_custom_command(
+crexx_add_tool_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/token.rxbin
     BYPRODUCTS
         ${_token_source}
@@ -107,7 +107,7 @@ function(crexx_add_compiler_exit_component TARGET_NAME MODULE_NAME)
     set(_source "${_source_root}/${MODULE_NAME}.crexx")
     set(_output "${CMAKE_CURRENT_BINARY_DIR}/${MODULE_NAME}.rxbin")
 
-    add_custom_command(
+    crexx_add_tool_command(
         OUTPUT "${_output}"
         BYPRODUCTS
             "${_source}"
@@ -140,7 +140,7 @@ set(_exit_test_support_source_root
     "${CMAKE_CURRENT_BINARY_DIR}/sources/ExitTestSupport")
 set(_exit_test_support_source
     "${_exit_test_support_source_root}/ExitTestSupport.crexx")
-add_custom_command(
+crexx_add_tool_command(
     OUTPUT ${CMAKE_BINARY_DIR}/bin/exittestsupport.rxbin
     BYPRODUCTS
         ${_exit_test_support_source}
@@ -188,10 +188,12 @@ add_subdirectory(dummy)
 add_subdirectory(rxqueue)
 
 # Build the bundle by concatenating all exit components
-add_custom_command(
+crexx_add_tool_command(
     OUTPUT ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
-    COMMAND ${CMAKE_COMMAND} -E cat token.rxbin dump/Dump.rxbin query/Query.rxbin sort/Sort.rxbin sortx/Sortx.rxbin address/Address.rxbin parse/Parse.rxbin signal/Signal.rxbin trace/Trace.rxbin rexxscript/RexxScript.rxbin execio/Execio.rxbin add/Add.rxbin fsay/Fsay.rxbin msay/Msay.rxbin substr/Substr.rxbin dummy/Dummy.rxbin rxqueue/Queue.rxbin > ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
-    DEPENDS rxc rxas
+    COMMAND ${CMAKE_COMMAND} -E cat token.rxbin dump/Dump.rxbin query/Query.rxbin sort/Sort.rxbin sortx/Sortx.rxbin address/Address.rxbin parse/Parse.rxbin signal/Signal.rxbin trace/Trace.rxbin rexxscript/RexxScript.rxbin execio/Execio.rxbin add/Add.rxbin fsay/Fsay.rxbin msay/Msay.rxbin substr/Substr.rxbin dummy/Dummy.rxbin rxqueue/Queue.rxbin > "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin.tmp-$<CONFIG>"
+    COMMAND ${CMAKE_COMMAND} "-DINPUT=${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin.tmp-$<CONFIG>" "-DOUTPUT=${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+      -P "${CREXX_PUBLISH_SCRIPT}"
+    DEPENDS "${CREXX_PUBLISH_SCRIPT}"
             ${CMAKE_CURRENT_BINARY_DIR}/token.rxbin 
             ${CMAKE_CURRENT_BINARY_DIR}/dump/Dump.rxbin
             ${CMAKE_CURRENT_BINARY_DIR}/query/Query.rxbin

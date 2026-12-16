@@ -55,7 +55,7 @@ set(RXPP_FORTRAN_SERVICE_RXBIN ${RXPP_FORTRAN_ROOT}/fortran_embedded.rxbin)
 set(RXPP_IMPORT_FORTRAN_GRAMMAR ${RXPP_IMPORT_ROOT}/fortran4grammar.rxbin)
 set(RXPP_IMPORT_FORTRAN_SERVICE ${RXPP_IMPORT_ROOT}/fortran_embedded.rxbin)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${RXPP_FORTRAN_GRAMMAR_RXBIN} ${RXPP_FORTRAN_SERVICE_RXBIN}
         BYPRODUCTS ${RXPP_FORTRAN_GRAMMAR_RXAS} ${RXPP_FORTRAN_SERVICE_RXAS}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${RXPP_FORTRAN_ROOT}
@@ -81,62 +81,26 @@ add_custom_command(
                 ${CMAKE_BINARY_DIR}/bin/rxlanglib.rxbin
         COMMENT "Build Level-L FORTRAN service for rxpp ..."
         VERBATIM)
-add_custom_command(
-        OUTPUT
-                ${RXPP_IMPORT_RXFNSB}
-                ${RXPP_IMPORT_CLASSLIB}
-                ${RXPP_IMPORT_CLASSLIB_NATIVE}
-                ${RXPP_IMPORT_RXFNSC}
-                ${RXPP_IMPORT_REXXSCRIPT}
-                ${RXPP_IMPORT_EXITS}
-                ${RXPP_IMPORT_PRECOMP}
-                ${RXPP_IMPORT_FORTRAN_GRAMMAR}
-                ${RXPP_IMPORT_FORTRAN_SERVICE}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${RXPP_IMPORT_ROOT}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RXFNSB_RXBIN} ${RXPP_IMPORT_RXFNSB}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CLASSLIB_RXBIN} ${RXPP_IMPORT_CLASSLIB}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CLASSLIB_NATIVE_RXBIN} ${RXPP_IMPORT_CLASSLIB_NATIVE}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RXFNSC_RXBIN} ${RXPP_IMPORT_RXFNSC}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${REXXSCRIPT_RXBIN} ${RXPP_IMPORT_REXXSCRIPT}
+crexx_add_import_root(rxpp_metadata
+        DIRECTORY "${RXPP_IMPORT_ROOT}" OUTPUT_VARIABLE _rxpp_metadata
+        FILES ${RXFNSB_RXBIN} ${CLASSLIB_RXBIN} ${CLASSLIB_NATIVE_RXBIN}
+              ${RXFNSC_RXBIN} ${REXXSCRIPT_RXBIN} ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
+              ${RXPP_FORTRAN_GRAMMAR_RXBIN} ${RXPP_FORTRAN_SERVICE_RXBIN}
+        DEPENDS library classlib classlib_native rxfnsc rexxscript compiler_exit_bin)
+add_custom_command(OUTPUT "${RXPP_IMPORT_PRECOMP}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${RXPP_IMPORT_ROOT}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin ${RXPP_IMPORT_EXITS}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_FILE:precomp> ${RXPP_IMPORT_PRECOMP}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${RXPP_FORTRAN_GRAMMAR_RXBIN} ${RXPP_IMPORT_FORTRAN_GRAMMAR}
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${RXPP_FORTRAN_SERVICE_RXBIN} ${RXPP_IMPORT_FORTRAN_SERVICE}
-        DEPENDS
-                precomp
-                library classlib classlib_native rxfnsc rexxscript compiler_exit_bin
-                ${RXFNSB_RXBIN}
-                ${CLASSLIB_RXBIN}
-                ${CLASSLIB_NATIVE_RXBIN}
-                ${RXFNSC_RXBIN}
-                ${REXXSCRIPT_RXBIN}
-                ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
-                ${RXPP_FORTRAN_GRAMMAR_RXBIN}
-                ${RXPP_FORTRAN_SERVICE_RXBIN}
-        COMMENT "Stage immutable rxpp compiler imports ..."
-        VERBATIM)
+                $<TARGET_FILE:precomp> "${RXPP_IMPORT_PRECOMP}"
+        DEPENDS precomp VERBATIM)
 add_custom_target(rxpp_compiler_imports
-        DEPENDS
-                ${RXPP_IMPORT_RXFNSB}
-                ${RXPP_IMPORT_CLASSLIB}
-                ${RXPP_IMPORT_CLASSLIB_NATIVE}
-                ${RXPP_IMPORT_RXFNSC}
-                ${RXPP_IMPORT_REXXSCRIPT}
-                ${RXPP_IMPORT_EXITS}
-                ${RXPP_IMPORT_PRECOMP}
-                ${RXPP_IMPORT_FORTRAN_GRAMMAR}
-                ${RXPP_IMPORT_FORTRAN_SERVICE})
+        DEPENDS rxpp_metadata ${_rxpp_metadata} "${RXPP_IMPORT_PRECOMP}")
 
 set(RXPP_MEMBER_ROOT ${CMAKE_CURRENT_BINARY_DIR}/members/rxpp)
 set(RXPP_MEMBER_SOURCE_ROOT ${RXPP_MEMBER_ROOT}/source)
 set(RXPP_MEMBER_SOURCE ${RXPP_MEMBER_SOURCE_ROOT}/rxpp.crexx)
 set(RXPP_MEMBER_RXAS ${RXPP_MEMBER_ROOT}/rxpp.rxas)
 set(RXPP_MEMBER_RXBIN ${RXPP_MEMBER_ROOT}/rxpp.rxbin)
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${RXPP_MEMBER_RXBIN}
         BYPRODUCTS ${RXPP_MEMBER_SOURCE} ${RXPP_MEMBER_RXAS}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${RXPP_MEMBER_SOURCE_ROOT}
@@ -171,7 +135,7 @@ add_custom_command(
 
 set(RXPP_LINK_ROOT ${CMAKE_CURRENT_BINARY_DIR}/linked/rxpp)
 set(RXPP_LINK_IMAGE ${RXPP_LINK_ROOT}/rxpp_linked.rxbin)
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${RXPP_LINK_IMAGE}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${RXPP_LINK_ROOT}
         COMMAND $<TARGET_FILE:rxlink>
@@ -206,7 +170,7 @@ set(RXPP_GENERATED_ROOT ${CMAKE_CURRENT_BINARY_DIR}/generated/rxpp)
 set(RXPP_GENERATED_C ${RXPP_GENERATED_ROOT}/rxpp.c)
 set(RXPP_GENERATED_C_TEMP_STEM ${RXPP_GENERATED_ROOT}/rxpp.tmp)
 set(RXPP_GENERATED_C_TEMP ${RXPP_GENERATED_C_TEMP_STEM}.c)
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${RXPP_GENERATED_C}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${RXPP_GENERATED_ROOT}
         COMMAND $<TARGET_FILE:rxcpack>

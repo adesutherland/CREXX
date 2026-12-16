@@ -29,7 +29,22 @@ target_include_directories(rxbin
         ${CMAKE_SOURCE_DIR}/platform)
 set_target_properties(rxbin PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(crexx-import-image EXCLUDE_FROM_ALL tools/import_image.c)
+    target_link_libraries(crexx-import-image PRIVATE rxbin platform)
+endif()
+
 if(BUILD_TESTING)
+    if(TARGET crexx-import-image)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME compiler_import_image
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_import_image.py"
+                    $<TARGET_FILE:crexx-import-image> $<TARGET_FILE:rxas> $<TARGET_FILE:rxlink>
+                    $<TARGET_FILE:rxdas> $<TARGET_FILE:rxc>)
+        set_tests_properties(compiler_import_image PROPERTIES LABELS "unit;binutils;imports;regression"
+                TIMEOUT 60 CREXX_PREP_TARGETS "crexx-import-image;rxas;rxlink;rxdas;rxc")
+    endif()
+
     add_executable(test_rxjtable tests/test_rxjtable.c)
     target_link_libraries(test_rxjtable PRIVATE rxbin)
     add_test(NAME jump_table_acph_enumeration COMMAND test_rxjtable)

@@ -156,7 +156,7 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
             set(entry "${CMAKE_SOURCE_DIR}/compiler/rxc_main.c")
             set(frontend rxclib)
         else()
-            set(entry "${CMAKE_SOURCE_DIR}/assembler/rxasmain.c")
+            set(entry "${CMAKE_SOURCE_DIR}/assembler/rxasmain.c" $<TARGET_OBJECTS:crexx_build_identity>)
             set(frontend rxaslib)
         endif()
         add_executable(${tool}_cms_text_harness EXCLUDE_FROM_ALL

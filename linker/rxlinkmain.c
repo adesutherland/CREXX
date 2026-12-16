@@ -2608,7 +2608,8 @@ static RxGraph *prepare_linked_graph(rxlink_build_context *context,
     return graph;
 }
 
-static int write_linked_image(const link_config *config, rxlink_build_context *context, rxlink_output_list *outputs) {
+static int stage_linked_image(const link_config *config, rxlink_build_context *context,
+                              rxlink_output_list *outputs, platform_output *image) {
     FILE *fp;
     module_file **modules;
     RxGraph *graph;
@@ -2627,7 +2628,7 @@ static int write_linked_image(const link_config *config, rxlink_build_context *c
         return 0;
     }
     for (i = 0; i < outputs->count; i++) modules[i] = outputs->items[i].module;
-    fp = openfile(config->output_path, "rxbin", config->location, "wb");
+    fp = platform_output_open(image, config->output_path, "rxbin", config->location);
     if (!fp) {
         fprintf(stderr, "ERROR: opening output %s\n", config->output_path);
         free(modules);
@@ -2639,10 +2640,7 @@ static int write_linked_image(const link_config *config, rxlink_build_context *c
     if (!ok) {
         fprintf(stderr, "ERROR: writing linked RXBIN 008 image: %s\n",
                 rxbin_last_error() ? rxbin_last_error() : "unknown RXBIN error");
-    }
-    if (fclose(fp) != 0) {
-        fprintf(stderr, "ERROR: finishing output %s\n", config->output_path);
-        ok = 0;
+        platform_output_finish(image, 0);
     }
     free(modules);
     rx_graph_release(&graph);
@@ -2672,6 +2670,8 @@ int main(int argc, char *argv[]) {
     module_list modules;
     rxlink_build_context build_context;
     rxlink_output_list outputs;
+    platform_output image;
+    int sidecars_ok;
     provider_requirement_list provider_requirements;
     char *control_path = 0;
     int argi;
@@ -2763,9 +2763,13 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "ERROR: no modules selected for output\n");
         goto fail;
     }
-    if (!write_linked_image(&config, &build_context, &outputs)) goto fail;
-    if (!write_map_file(&modules, &provider_requirements, &config)) goto fail;
-    if (!write_provider_requirements_file(&provider_requirements, &config)) goto fail;
+    if (!stage_linked_image(&config, &build_context, &outputs, &image)) goto fail;
+    sidecars_ok = write_map_file(&modules, &provider_requirements, &config) &&
+                  write_provider_requirements_file(&provider_requirements, &config);
+    if (platform_output_finish(&image, sidecars_ok) != 0) {
+        if (sidecars_ok) fprintf(stderr, "ERROR: finishing output %s\n", config.output_path);
+        goto fail;
+    }
 
     provider_requirement_list_free(&provider_requirements);
     output_list_free(&outputs);

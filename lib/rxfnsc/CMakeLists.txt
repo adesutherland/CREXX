@@ -161,69 +161,19 @@ set(RXFNSC_MEMBER_BUILD_DEPS
   rxfnsc_imports
 )
 
-set(RXFNSC_IMPORT_ROOT "${CMAKE_CURRENT_BINARY_DIR}/imports")
+set(RXFNSC_IMPORT_ROOT "${CMAKE_CURRENT_BINARY_DIR}/compiler-imports")
 set(RXFNSC_IMPORT_LIBRARY "${RXFNSC_IMPORT_ROOT}/library.rxbin")
 set(RXFNSC_IMPORT_CLASSLIB "${RXFNSC_IMPORT_ROOT}/classlib.rxbin")
 set(RXFNSC_IMPORT_STREAM "${RXFNSC_IMPORT_ROOT}/rxcstream.rxplugin")
 set(RXFNSC_IMPORT_FS "${RXFNSC_IMPORT_ROOT}/rxfs.rxplugin")
 set(RXFNSC_IMPORT_UNICODE "${RXFNSC_IMPORT_ROOT}/rxunicode-core.rxbin")
 set(RXFNSC_IMPORT_EXITS "${RXFNSC_IMPORT_ROOT}/rxcexits.rxbin")
-add_custom_command(
-  OUTPUT
-    "${RXFNSC_IMPORT_LIBRARY}"
-    "${RXFNSC_IMPORT_CLASSLIB}"
-    "${RXFNSC_IMPORT_EXITS}"
-    "${RXFNSC_IMPORT_UNICODE}"
-    "${RXFNSC_IMPORT_STREAM}"
-    "${RXFNSC_IMPORT_FS}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${RXFNSC_IMPORT_ROOT}"
-  COMMAND ${CMAKE_COMMAND} -E rm -f "${RXFNSC_IMPORT_ROOT}/rxfnsg.rxbin"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "${RXFNSC_IMPORT_LIBRARY}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-    "${RXFNSC_IMPORT_CLASSLIB}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-    "${RXFNSC_IMPORT_EXITS}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin"
-    "${RXFNSC_IMPORT_UNICODE}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:cstream> "${RXFNSC_IMPORT_STREAM}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:fs> "${RXFNSC_IMPORT_FS}"
-  # Consume a completed producer refresh even when all copied bytes match.
-  # Keep every declared output current for Make's secondary-output rules.
-  COMMAND ${CMAKE_COMMAND} -E touch_nocreate
-    "${RXFNSC_IMPORT_LIBRARY}"
-    "${RXFNSC_IMPORT_CLASSLIB}"
-    "${RXFNSC_IMPORT_EXITS}"
-    "${RXFNSC_IMPORT_UNICODE}"
-    "${RXFNSC_IMPORT_STREAM}"
-    "${RXFNSC_IMPORT_FS}"
-  DEPENDS
-    cstream
-    fs
-    rxunicode_core
-    "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin"
-    library
-    classlib
-    compiler_exit_bin
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-  COMMENT "Staging immutable rxfnsc compiler imports ..."
-  VERBATIM
-)
-add_custom_target(rxfnsc_imports
-  DEPENDS
-    "${RXFNSC_IMPORT_LIBRARY}"
-    "${RXFNSC_IMPORT_CLASSLIB}"
-    "${RXFNSC_IMPORT_EXITS}"
-    "${RXFNSC_IMPORT_UNICODE}"
-    "${RXFNSC_IMPORT_STREAM}"
-    "${RXFNSC_IMPORT_FS}"
-)
+crexx_add_import_root(rxfnsc_imports
+  DIRECTORY "${RXFNSC_IMPORT_ROOT}"
+  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin" "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/rxcstream.rxplugin" "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+  DEPENDS library classlib compiler_exit_bin rxunicode_core cstream fs)
 
 set(RXFNSC_SELECTORS ${RXFNSC_MODULES})
 set(RXFNSC_DEPS_RexxStem RexxValue)
@@ -378,7 +328,7 @@ set(_rxfnsc_control_file ${CMAKE_CURRENT_BINARY_DIR}/rxfnsc_link_$<CONFIG>.ctl)
 set(_rxfnsc_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_rxfnsc_link_image "${_rxfnsc_link_root}/rxfnsc.rxbin")
 set(_rxfnsc_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin")
-set(_rxfnsc_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsc.rxbin.tmp")
+set(_rxfnsc_publish_temp "${_rxfnsc_publish_image}.tmp-$<CONFIG>")
 string(CONCAT _rxfnsc_control_text
   "* Auto-generated control file for the consolidated rxfnsc runtime library\n")
 foreach(_rxfnsc_bin IN LISTS RXFNSC_BINS)
@@ -406,14 +356,13 @@ crexx_add_fixture_command(
 
 add_custom_command(
   OUTPUT "${_rxfnsc_publish_image}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
   COMMAND ${CMAKE_COMMAND} -E copy
     "${_rxfnsc_link_image}"
     "${_rxfnsc_publish_temp}"
-  COMMAND ${CMAKE_COMMAND} -E rename
-    "${_rxfnsc_publish_temp}"
-    "${_rxfnsc_publish_image}"
-  DEPENDS "${_rxfnsc_link_image}"
+  COMMAND ${CMAKE_COMMAND} "-DINPUT=${_rxfnsc_publish_temp}" "-DOUTPUT=${_rxfnsc_publish_image}"
+    -P "${CREXX_PUBLISH_SCRIPT}"
+  DEPENDS "${_rxfnsc_link_image}" "${CREXX_PUBLISH_SCRIPT}"
   COMMENT "Publishing consolidated rxfnsc runtime library image ..."
   VERBATIM
 )

@@ -439,6 +439,43 @@ builds should pass an explicit timestamp:
 cmake -DCREXX_BUILD_TIMESTAMP=20260527T120000Z -S ../CREXX -B .
 ```
 
+## Incremental builds and Level L tools
+
+A revision-only reconfigure refreshes the display string in one native
+object. Rebuild before checking `rxc --version`, `rxas --version` or
+`rxbvm --version`. The VM reports the same build through `RXVERS`.
+Bytecode commands wait for their tools and use per-configuration stamps
+for invalidation. Compiler objects, generated scanners and parsers,
+configuration, link options and packaged code contribute to these stamps.
+Project commands that generate bytecode should use
+`crexx_add_tool_command` (or the audited `crexx_add_fixture_command`)
+with the tool target in `DEPENDS`.
+
+Use `crexx_add_import_root` for a private compiler search path and depend
+on its returned files. A projected RXBIN carries exported declarations,
+type and provider records and inline payloads, including RXI1. Its procedure
+stubs cannot run. The compiler exit VM actually executes `rxcexits.rxbin`
+and `library.rxbin`, so a root containing certified exits keeps both
+complete. Cross and standalone builds without the host projector copy the
+original inputs. List the full files independently in link, garbage
+collection, packaging, runtime and install rules. A change to private
+code then reaches the linker without recompiling metadata-only consumers.
+
+The host assembler and linker publish a completed regular file by atomic
+replacement and leave an identical destination untouched. The package
+step consumes the resulting image after procedure garbage collection.
+Debug uses `rxcpack` by default. With LLVM available on the host, Release
+and MinSizeRel use `rxforge -O2 -s`. Use `CREXX_FORGE_DEBUG_TOOLS=ON`
+to exercise native packaging in Debug or `CREXX_FORGE_LEVEL_L_TOOLS=ON`
+to request it across configurations. `CREXX_BOOTSTRAP_HOST_TOOLS=ON`
+selects stripped host-tool packaging. Cross, standalone and instrumented
+builds and hosts without the backend use the portable packer.
+
+Multi-config builds share the product directory. Build one configuration
+at a time. Separate build directories keep multiple runnable sets.
+The `incremental_build_graph` test uses a private Ninja project to check
+invalidation, execution and recovery against a fresh build.
+
 ## Use of cRexx to build cRexx
 
 cRexx is used to build the library of built-in functions that are written in Rexx (and,

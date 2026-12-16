@@ -274,6 +274,7 @@ int rxaspars(Assembler_Context *scanner) {
  * scanner has to have been initiated and parsed and scanner->output_file_name set
  */
 int rxasoutf(Assembler_Context *scanner) {
+    platform_output output;
     FILE *outFile;
     bin_space *pgm;
     module_file module;
@@ -289,7 +290,7 @@ int rxasoutf(Assembler_Context *scanner) {
 
         if (scanner->debug_mode) printf("Writing to %s\n", effective_output_file_name);
 
-        outFile = openfile(effective_output_file_name, "rxbin", scanner->location, "wb");
+        outFile = platform_output_open(&output, effective_output_file_name, "rxbin", scanner->location);
         if (outFile == NULL) {
             fprintf(stderr, "Can't open output file: %s\n", effective_output_file_name);
             if (allocated_output_file_name) free(allocated_output_file_name);
@@ -314,12 +315,12 @@ int rxasoutf(Assembler_Context *scanner) {
             fprintf(stderr, "Can't write RXBIN 008 output %s: %s\n",
                     effective_output_file_name,
                     rxbin_last_error() ? rxbin_last_error() : "unknown RXBIN error");
-            fclose(outFile);
+            platform_output_finish(&output, 0);
             if (allocated_output_file_name) free(allocated_output_file_name);
             return -1;
         }
-        if (fclose(outFile) != 0) {
-            fprintf(stderr, "Can't close output file: %s\n", effective_output_file_name);
+        if (platform_output_finish(&output, 1) != 0) {
+            fprintf(stderr, "Can't finish output file: %s\n", effective_output_file_name);
             if (allocated_output_file_name) free(allocated_output_file_name);
             return -1;
         }

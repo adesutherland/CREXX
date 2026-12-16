@@ -12,7 +12,7 @@ add_dependencies(rxdaslib avl_tree platform)
 target_link_libraries(rxdaslib PUBLIC rxaslib avl_tree rxbin platform)
 target_include_directories(rxdaslib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ../assembler ../platform ../binutils/include)
 
-add_executable(rxdas rxdamain.c)
+add_executable(rxdas rxdamain.c $<TARGET_OBJECTS:crexx_build_identity>)
 add_dependencies(rxdas avl_tree platform)
 
 target_link_libraries(rxdas PRIVATE rxdaslib)
@@ -36,7 +36,7 @@ function(crexx_add_rxdas_roundtrip)
     get_filename_component(_crexx_stem "${CREXX_SOURCE}" NAME_WE)
     set(_crexx_artifact "${CMAKE_CURRENT_BINARY_DIR}/${_crexx_stem}.rxbin")
 
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT ${_crexx_artifact}
             COMMAND $<TARGET_FILE:rxas> -o ${_crexx_stem} ${CREXX_SOURCE}
             DEPENDS ${CREXX_SOURCE} rxas rxvm rxbvm mc_decimal_dynamic

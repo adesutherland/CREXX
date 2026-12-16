@@ -50,14 +50,12 @@ crexx_add_import_root(stage_g_builder_imports
   COMMENT "Staging exact imports for the Level B Level G builder ...")
 
 crexx_add_fixture_command(
-  OUTPUT "${_stage_g_linked_builder}"
+  OUTPUT "${_stage_g_controller_rxbin}" "${_stage_g_worker_rxbin}"
   BYPRODUCTS
     "${_stage_g_controller_copy}"
     "${_stage_g_worker_copy}"
     "${_stage_g_controller_rxas}"
-    "${_stage_g_controller_rxbin}"
     "${_stage_g_worker_rxas}"
-    "${_stage_g_worker_rxbin}"
     "${_stage_g_controller_import_root}/build_stage_g_worker.rxbin"
   COMMAND ${CMAKE_COMMAND} -E make_directory
           "${_stage_g_bootstrap_root}/controller-source"
@@ -71,8 +69,6 @@ crexx_add_fixture_command(
           "${_stage_g_worker_copy}"
   COMMAND $<TARGET_FILE:rxas>
           -o build_stage_g_worker build_stage_g_worker
-  COMMAND ${CMAKE_COMMAND} -E rm -rf
-          "${_stage_g_controller_import_root}"
   COMMAND ${CMAKE_COMMAND} -E make_directory
           "${_stage_g_controller_import_root}"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -88,6 +84,19 @@ crexx_add_fixture_command(
           "${_stage_g_controller_copy}"
   COMMAND $<TARGET_FILE:rxas>
           -o build_stage_g build_stage_g
+  DEPENDS
+    "${_stage_g_controller_source}"
+    "${_stage_g_worker_source}"
+    stage_g_builder_imports
+    ${_stage_g_builder_import_files}
+    rxc rxas
+  WORKING_DIRECTORY "${_stage_g_bootstrap_root}"
+  COMMENT "Bootstrapping the Level B Level G builder ..."
+  VERBATIM)
+
+# Compilation above reads only the import surface. The executable builder
+# must also track every byte in the runtime libraries it actually links.
+crexx_add_fixture_command(OUTPUT "${_stage_g_linked_builder}"
   COMMAND $<TARGET_FILE:rxlink>
           -s
           -o "${_stage_g_bootstrap_root}/build_stage_g_linked"
@@ -95,18 +104,9 @@ crexx_add_fixture_command(
           "${_stage_g_worker_rxbin}"
           "${CMAKE_BINARY_DIR}/bin/library.rxbin"
           "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-  DEPENDS
-    "${_stage_g_controller_source}"
-    "${_stage_g_worker_source}"
-    stage_g_builder_imports
-    ${_stage_g_builder_import_files}
-    rxc rxas rxlink
-    "$<TARGET_FILE:rxc>"
-    "$<TARGET_FILE:rxas>"
-    "$<TARGET_FILE:rxlink>"
-  WORKING_DIRECTORY "${_stage_g_bootstrap_root}"
-  COMMENT "Bootstrapping the Level B Level G builder ..."
-  VERBATIM)
+  DEPENDS rxlink "${_stage_g_controller_rxbin}" "${_stage_g_worker_rxbin}"
+    "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+  WORKING_DIRECTORY "${_stage_g_bootstrap_root}" VERBATIM)
 
 set(_stage_g_product_sources)
 set(_stage_g_byproducts)
@@ -117,6 +117,12 @@ foreach(_stage_g_module IN LISTS RXFNSG_REXX_MODULES)
     "${_stage_g_members_root}/${_stage_g_module}/${_stage_g_module}.rxbin")
 endforeach()
 
+set(_stage_g_record_output)
+if(CMAKE_GENERATOR MATCHES "Makefiles")
+  # Make needs the primary output timestamp to record producer completion.
+  set(_stage_g_record_output COMMAND ${CMAKE_COMMAND} -E touch_nocreate
+      "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin")
+endif()
 crexx_add_fixture_command(
   OUTPUT "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
   BYPRODUCTS ${_stage_g_byproducts}
@@ -135,10 +141,7 @@ crexx_add_fixture_command(
           "$<CONFIG>"
           "${CREXX_LEVEL_G_BUILD_JOBS}"
           all
-  # Record successful producer completion even when the controller retained
-  # byte-identical output after a prerequisite was regenerated.
-  COMMAND ${CMAKE_COMMAND} -E touch_nocreate
-          "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
+  ${_stage_g_record_output}
   DEPENDS
     "${_stage_g_linked_builder}"
     ${_stage_g_product_sources}
@@ -149,10 +152,6 @@ crexx_add_fixture_command(
     "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
     "$<TARGET_FILE:fs>"
     rxc rxas rxlink rxbvm library classlib compiler_exit_bin fs
-    "$<TARGET_FILE:rxc>"
-    "$<TARGET_FILE:rxas>"
-    "$<TARGET_FILE:rxlink>"
-    "$<TARGET_FILE:rxbvm>"
   WORKING_DIRECTORY "${_stage_g_bootstrap_root}"
   COMMENT "Building Level G with the shared Level B Unicode core ..."
   VERBATIM)

@@ -162,7 +162,7 @@ if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 set(_linein_stdin_program "${CMAKE_CURRENT_BINARY_DIR}/ts_linein_stdin.rxbin")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${_linein_stdin_program}
         COMMAND $<TARGET_FILE:rxc> -x -i ${CMAKE_BINARY_DIR}/bin
                 -o ts_linein_stdin ${CMAKE_CURRENT_SOURCE_DIR}/ts_linein_stdin.crexx
@@ -250,7 +250,7 @@ if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 set(_loadmodule_provider "${CMAKE_CURRENT_BINARY_DIR}/ts_loadmodule_provider.rxbin")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${_loadmodule_provider}
         COMMAND $<TARGET_FILE:rxc> -x -o ts_loadmodule_provider
                 ${CMAKE_CURRENT_SOURCE_DIR}/ts_loadmodule_provider.crexx

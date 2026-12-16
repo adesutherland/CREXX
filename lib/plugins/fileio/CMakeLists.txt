@@ -10,7 +10,7 @@ include(${CMAKE_SOURCE_DIR}/rxpa/RXPluginFunction.cmake)
 add_dynamic_plugin_target(_fileio fileio.c)
 
 # Build Test Rexx
-add_custom_command(
+crexx_add_tool_command(
         COMMAND $<TARGET_FILE:rxc>
         -i \"${CMAKE_BINARY_DIR}/bin\;${CMAKE_CURRENT_BINARY_DIR}\"
         -o fileio_test \"${CMAKE_CURRENT_SOURCE_DIR}/fileio_test\" &&

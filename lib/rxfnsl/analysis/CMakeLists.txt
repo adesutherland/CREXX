@@ -18,12 +18,14 @@ set(_control_includes "")
 foreach(_module IN LISTS _modules)
   set(_source "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx")
   set(_deps)
+  set(_include "${_imports}")
   if(_module STREQUAL "llireffects")
     list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llirgraph.rxbin")
   endif()
+  crexx_member_imports(rxfnsl_analysis _include _deps)
   crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
     COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
-      -i "${_imports};${CMAKE_CURRENT_BINARY_DIR}" -o "${_module}" "${_source}"
+      -i "${_include}" -o "${_module}" "${_source}"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${_module}"
     DEPENDS rxc rxas rxfnsl_analysis_imports ${_import_files} ${_deps} "${_source}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
@@ -35,7 +37,7 @@ set(_control "${CMAKE_CURRENT_BINARY_DIR}/analysis.ctl")
 set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_link_image "${_link_root}/rxfnsl-analysis.rxbin")
 set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin")
-set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-analysis.rxbin.tmp")
+set(_publish_temp "${_publish_image}.tmp-$<CONFIG>")
 file(GENERATE OUTPUT "${_control}" CONTENT
   "${_control_inputs}${_control_includes}PRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-analysis\n")
 crexx_add_fixture_command(OUTPUT "${_link_image}"
@@ -43,9 +45,10 @@ crexx_add_fixture_command(OUTPUT "${_link_image}"
   COMMAND $<TARGET_FILE:rxlink> -c "${_control}"
   DEPENDS rxlink ${_bins} "${_control}" VERBATIM)
 add_custom_command(OUTPUT "${_publish_image}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
   COMMAND ${CMAKE_COMMAND} -E copy "${_link_image}" "${_publish_temp}"
-  COMMAND ${CMAKE_COMMAND} -E rename "${_publish_temp}" "${_publish_image}"
-  DEPENDS "${_link_image}" VERBATIM)
+  COMMAND ${CMAKE_COMMAND} "-DINPUT=${_publish_temp}" "-DOUTPUT=${_publish_image}"
+    -P "${CREXX_PUBLISH_SCRIPT}"
+  DEPENDS "${_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
 add_custom_target(rxfnsl_analysis ALL DEPENDS "${_publish_image}")
 crexx_install_bytecode(rxfnsl_analysis "${_publish_image}")

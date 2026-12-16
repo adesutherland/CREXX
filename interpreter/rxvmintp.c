@@ -57,6 +57,7 @@
  * would be truncated to integers *before* the division.
  */
 
+#include "crexx_build_identity.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -4088,7 +4089,7 @@ static int runtime_value_matches_graph_type(rxvm_context *context,
 
 /* Convert the compiler's "Mmm dd yyyy" date to yyyymmdd. */
 static void rxvm_format_compile_date(char compile_date[9]) {
-    const char *source_date = __DATE__;
+    const char *source_date = crexx_build_date;
 
     compile_date[0] = source_date[7];
     compile_date[1] = source_date[8];

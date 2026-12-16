@@ -243,6 +243,7 @@ endif()
 
 include(CTest)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxQaTiers.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxToolDependencies.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxImportRoots.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxQaFixtures.cmake)
 
@@ -253,6 +254,14 @@ foreach(re2c_alias IN ITEMS D GO HS JAVA JS OCAML PY RUST SWIFT V ZIG)
 endforeach()
 add_subdirectory(third_party/re2c)
 add_subdirectory(third_party/lemon)
+# Lemon resolves lempar.c next to its executable. Its PRE_BUILD rule copies
+# the template into the target binary directory, including on multi-config.
+if(CMAKE_CONFIGURATION_TYPES)
+    set_property(TARGET lemon PROPERTY RUNTIME_OUTPUT_DIRECTORY
+        "${CMAKE_BINARY_DIR}/third_party/lemon$<0:>")
+endif()
+set_property(TARGET lemon APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_SOURCE_DIR}/third_party/lemon/lempar.c")
 
 # Suppress warnings for external dependencies (re2c, lemon) across compilers
 # We do this here (top-level) so it applies regardless of how their subdirs are configured
@@ -356,6 +365,7 @@ file(WRITE "${CREXX_BUILDINFO_PATH}"
         "commit=${CREXX_BUILD_COMMIT}\n"
         "dirty=${CREXX_BUILD_DIRTY}\n")
 include_directories(${CMAKE_BINARY_DIR}/generated)
+include(cmake/CrexxVersion.cmake)
 install(FILES ${CMAKE_BINARY_DIR}/generated/crexx_version.h DESTINATION include)
 install(FILES "${CREXX_VERSION_FILE_PATH}" "${CREXX_BUILDINFO_PATH}" DESTINATION .)
 
@@ -400,6 +410,9 @@ if(BUILD_TESTING)
     add_dependencies(qa-prep-all qa-prep qa-prep-measurement)
 endif()
 
+if(CMAKE_CONFIGURATION_TYPES)
+    set(CREXX_TEST_CONFIG_DIR "$<CONFIG>/")
+endif()
 include(cmake/CrexxInstall.cmake)
 
 add_subdirectory(platform)
@@ -407,6 +420,9 @@ add_subdirectory(third_party/avl_tree)
 crexx_install_targets(avl_tree)
 add_subdirectory(cpacker)
 add_subdirectory(binutils)
+if(TARGET crexx-import-image)
+    set(CREXX_IMPORT_PROJECTOR crexx-import-image)
+endif()
 add_subdirectory(contract)
 add_subdirectory(assembler)
 add_subdirectory(compiler)
@@ -461,6 +477,12 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxWindowsUtf8.cmake)
 # These non-owning aggregate targets expose the product stages without
 # replacing or duplicating the direct dependencies declared by their members.
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxBuildStages.cmake)
+if(CMAKE_CONFIGURATION_TYPES)
+    crexx_shared_product_directory("${CMAKE_SOURCE_DIR}")
+endif()
+foreach(_tool IN LISTS _crexx_build_tools)
+    crexx_define_tool_stamp("${_tool}")
+endforeach()
 get_property(_crexx_installed_targets GLOBAL PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS)
 add_dependencies(stage-product ${_crexx_installed_targets})
 

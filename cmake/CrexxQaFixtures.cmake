@@ -1,3 +1,4 @@
+include("${CMAKE_CURRENT_LIST_DIR}/CrexxToolDependencies.cmake")
 include_guard(GLOBAL)
 
 # An ordinary donor is deliberately opt-in. Original/full builds retain every
@@ -54,7 +55,7 @@ function(crexx_add_fixture_command)
     endforeach()
     set_property(GLOBAL APPEND PROPERTY CREXX_QA_FIXTURE_FILES ${_files})
     if(NOT CREXX_QA_FIXTURE_TREE)
-        add_custom_command(${_original})
+        crexx_add_tool_command(${_original})
         return()
     endif()
     if(FIX_UNPARSED_ARGUMENTS)

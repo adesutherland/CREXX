@@ -24,6 +24,7 @@
 
 /* Zero-LLVM standalone runtime launcher for rxforge native & wasm32 executables. */
 
+#include "crexx_build_identity.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,9 +50,8 @@ static char *forge_dup_str(const char *s) {
 }
 
 static void forge_wrapper_help(void) {
-    const char *msg =
-        "cREXX Forged Native Executable\n"
-        "Version : " rxversion "\n"
+    printf("cREXX Forged Native Executable\n"
+        "Version : %s\n"
         "cREXX Wrapper Options :\n"
         "  --h              Prints this Help Message\n"
         "  --c              Prints Copyright & License Details\n"
@@ -64,8 +64,7 @@ static void forge_wrapper_help(void) {
         "  --no-autoload    Disable runtime RXBIN dependency autoload (default)\n"
         "  --no-jit         Force pure bytecode interpreter fallback (disable forged fns)\n"
         "  --a, --          End wrapper options and pass remaining flags to program\n\n"
-        "Wrapper options (if any) must precede program arguments.\n";
-    printf("%s", msg);
+        "Wrapper options (if any) must precede program arguments.\n", crexx_build_display);
 }
 
 int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
@@ -136,11 +135,11 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
         }
         if (strcmp(argv[i], "--v") == 0) {
 #ifdef CREXX_VM_SINGLE_THREADED
-            printf("%s (Forged Lean Mode)\n", rxversion);
+            printf("%s (Forged Lean Mode)\n", crexx_build_display);
 #elif defined(NTHREADED)
-            printf("%s (Forged Bytecode Mode)\n", rxversion);
+            printf("%s (Forged Bytecode Mode)\n", crexx_build_display);
 #else
-            printf("%s (Forged Threaded Mode)\n", rxversion);
+            printf("%s (Forged Threaded Mode)\n", crexx_build_display);
 #endif
             rxfremod(&context);
             clear_rxvmplugin_factories();

@@ -1,0 +1,4 @@
+.globals=0
+answer() .locals=0 .expose=api.answer
+    .meta "api.answer"="b" ".int" answer() "input=.int"
+    ret 7

@@ -28,7 +28,6 @@
 #ifndef CREXX_RXASASSM_H
 #define CREXX_RXASASSM_H
 
-#include "crexx_version.h"
 #include "rxas.h"
 #include "rxasgrmr.h"
 

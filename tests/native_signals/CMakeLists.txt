@@ -14,7 +14,7 @@ else()
 endif()
 
 # Build the rxas test
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT intr_test.rxbin
         COMMAND $<TARGET_FILE:rxas> -o intr_test ${CMAKE_CURRENT_SOURCE_DIR}/intr_test
         DEPENDS intr_test.rxas rxas

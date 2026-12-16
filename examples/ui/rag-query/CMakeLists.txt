@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 set(_rag_query_app "${CMAKE_CURRENT_BINARY_DIR}/rag_query_app.rxbin")
-add_custom_command(OUTPUT "${_rag_query_app}"
+crexx_add_tool_command(OUTPUT "${_rag_query_app}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin" -o rag_query_app
                 "${CMAKE_CURRENT_SOURCE_DIR}/rag_query_app.crexx"
@@ -14,7 +14,7 @@ add_custom_target(example_ui_rag_query DEPENDS "${_rag_query_app}")
 
 foreach(_launcher IN ITEMS rag_query_web_local rag_query_web_hosted rag_query_web_server)
     set(_output "${CMAKE_CURRENT_BINARY_DIR}/${_launcher}.rxbin")
-    add_custom_command(OUTPUT "${_output}"
+    crexx_add_tool_command(OUTPUT "${_output}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o ${_launcher} "${CMAKE_CURRENT_SOURCE_DIR}/${_launcher}.crexx"

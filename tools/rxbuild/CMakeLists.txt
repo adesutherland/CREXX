@@ -14,7 +14,7 @@ set(_crexx_rxbuild_spec "${CMAKE_CURRENT_SOURCE_DIR}/grammar/build.levell")
 set(_crexx_rxbuild_demo_source "${CMAKE_CURRENT_SOURCE_DIR}/build_demo.crexx")
 set(_crexx_rxbuild_demo_rxas "${CMAKE_BINARY_DIR}/build/build_demo.rxas")
 set(_crexx_rxbuild_demo_rxbin "${CMAKE_BINARY_DIR}/build/build_demo.rxbin")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${_crexx_rxbuild_grammar_rxbin}
         BYPRODUCTS ${_crexx_rxbuild_grammar_rxas}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_crexx_rxbuild_root}"
@@ -30,25 +30,31 @@ add_custom_command(
         DEPENDS rxlang rxas "${_crexx_rxbuild_spec}"
                 "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake"
         VERBATIM)
-add_custom_command(
+set(_crexx_rxbuild_import_root "${_crexx_rxbuild_root}/imports")
+crexx_add_import_root(rxbuild_reader_imports
+        DIRECTORY "${_crexx_rxbuild_import_root}" OUTPUT_VARIABLE _rxbuild_imports
+        FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+                "${_crexx_rxbuild_grammar_rxbin}"
+        DEPENDS library classlib compiler_exit_bin rxfnsl fs)
+crexx_add_tool_command(
         OUTPUT ${_crexx_rxbuild_reader_rxbin}
         BYPRODUCTS ${_crexx_rxbuild_reader_rxas}
         COMMAND $<TARGET_FILE:rxc>
                 --no-exe-import
-                -i "${CMAKE_BINARY_DIR}/bin;${_crexx_rxbuild_root}"
+                -i "${_crexx_rxbuild_import_root}"
                 -o "${_crexx_rxbuild_root}/rxbuild"
                 "${_crexx_rxbuild_source}"
         COMMAND $<TARGET_FILE:rxas>
                 -o "${_crexx_rxbuild_root}/rxbuild"
                 "${_crexx_rxbuild_reader_rxas}"
-        DEPENDS rxc rxas library classlib compiler_exit_bin
-                "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-                "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-                "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-                ${_crexx_rxbuild_grammar_rxbin}
+        DEPENDS rxc rxas rxbuild_reader_imports ${_rxbuild_imports}
                 "${_crexx_rxbuild_source}"
         VERBATIM)
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${_crexx_rxbuild_demo_rxbin}
         BYPRODUCTS ${_crexx_rxbuild_demo_rxas}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/build"
@@ -67,7 +73,7 @@ add_custom_command(
                 "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
                 "${_crexx_rxbuild_demo_source}"
         VERBATIM)
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${_crexx_rxbuild_linked_rxbin}
         COMMAND $<TARGET_FILE:rxlink> -s -o "${_crexx_rxbuild_root}/rxbuild-linked"
                 "${_crexx_rxbuild_reader_rxbin}"
@@ -77,8 +83,10 @@ add_custom_command(
         DEPENDS rxlink ${_crexx_rxbuild_reader_rxbin}
                 ${_crexx_rxbuild_grammar_rxbin}
                 library rxfnsl
+                "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
         VERBATIM)
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_crexx_rxbuild_root}/rxbuild.c"
         COMMAND $<TARGET_FILE:rxcpack> -o "${_crexx_rxbuild_root}/rxbuild"
                 "${_crexx_rxbuild_root}/rxbuild-linked"
@@ -143,7 +151,7 @@ set(_crexx_rxgraph_source "${CMAKE_CURRENT_SOURCE_DIR}/graph/graph_reader.crexx"
 set(_crexx_rxgraph_worker_source "${CMAKE_CURRENT_SOURCE_DIR}/graph/graph_worker.crexx")
 set(_crexx_rxgraph_spec "${CMAKE_CURRENT_SOURCE_DIR}/graph/graph.levell")
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${_crexx_rxgraph_grammar_rxbin}
         BYPRODUCTS ${_crexx_rxgraph_grammar_rxas}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_crexx_rxgraph_root}"
@@ -160,34 +168,32 @@ add_custom_command(
                 "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake"
         VERBATIM)
 
-add_custom_command(
+crexx_add_import_root(rxgraph_reader_imports
+        DIRECTORY "${_crexx_rxgraph_import_root}" OUTPUT_VARIABLE _rxgraph_imports
+        FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+                "${CMAKE_BINARY_DIR}/bin/rx_hash.rxplugin"
+                "${_crexx_rxgraph_grammar_rxbin}" "${_crexx_rxgraph_worker_rxbin}"
+        DEPENDS library classlib compiler_exit_bin rxfnsl fs _hash)
+crexx_add_tool_command(
         OUTPUT ${_crexx_rxgraph_reader_rxbin}
         BYPRODUCTS ${_crexx_rxgraph_reader_rxas}
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${_crexx_rxgraph_import_root}"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${_crexx_rxgraph_grammar_rxbin}"
-                "${_crexx_rxgraph_import_root}/graphgrammar.rxbin"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${_crexx_rxgraph_worker_rxbin}"
-                "${_crexx_rxgraph_import_root}/rxbuild_graph_worker.rxbin"
         COMMAND $<TARGET_FILE:rxc>
                 --no-exe-import
-                -i "${CMAKE_BINARY_DIR}/bin;${_crexx_rxgraph_import_root}"
+                -i "${_crexx_rxgraph_import_root}"
                 -o "${_crexx_rxgraph_root}/graph_reader"
                 "${_crexx_rxgraph_source}"
         COMMAND $<TARGET_FILE:rxas>
                 -o "${_crexx_rxgraph_root}/graph_reader"
                 "${_crexx_rxgraph_reader_rxas}"
-        DEPENDS rxc rxas library classlib compiler_exit_bin
-                "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-                "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-                "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-                ${_crexx_rxgraph_grammar_rxbin}
-                ${_crexx_rxgraph_worker_rxbin}
+        DEPENDS rxc rxas rxgraph_reader_imports ${_rxgraph_imports}
                 "${_crexx_rxgraph_source}"
         VERBATIM)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${_crexx_rxgraph_worker_rxbin}
         BYPRODUCTS ${_crexx_rxgraph_worker_rxas}
         COMMAND $<TARGET_FILE:rxc>
@@ -204,7 +210,7 @@ add_custom_command(
                 "${_crexx_rxgraph_worker_source}"
         VERBATIM)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${_crexx_rxgraph_linked_rxbin}
         COMMAND $<TARGET_FILE:rxlink> -s -o "${_crexx_rxgraph_root}/graph_reader-linked"
                 ${_crexx_rxgraph_reader_rxbin}
@@ -217,10 +223,12 @@ add_custom_command(
                 ${_crexx_rxgraph_worker_rxbin}
                 ${_crexx_rxgraph_grammar_rxbin}
                 library rxfnsl
+                "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
                 "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
         VERBATIM)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_crexx_rxgraph_root}/rxgraphbuild.c"
         COMMAND $<TARGET_FILE:rxcpack> -o "${_crexx_rxgraph_root}/rxgraphbuild"
                 "${_crexx_rxgraph_root}/graph_reader-linked"

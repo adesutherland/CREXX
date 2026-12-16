@@ -58,7 +58,7 @@ crexx_add_import_root(rxsqlite_address_imports
         COMMENT "Staging deterministic rxsqlite ADDRESS imports ...")
 
 set(_rxsqlite_address_base "${CMAKE_BINARY_DIR}/bin/rxsqlite_address")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_rxsqlite_address_base}.rxbin"
         COMMAND $<TARGET_FILE:rxc>
                 --no-exe-import

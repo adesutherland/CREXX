@@ -18,7 +18,7 @@ crexx_add_import_root(debugger_imports
 
 set(_rxdb_gui_source_root "${CMAKE_CURRENT_BINARY_DIR}/sources/rxdb_gui")
 set(_rxdb_gui_source "${_rxdb_gui_source_root}/rxdb_gui.crexx")
-add_custom_command(
+crexx_add_tool_command(
         BYPRODUCTS
                 ${CMAKE_CURRENT_BINARY_DIR}/rxdb_gui.rxas
                 ${_rxdb_gui_source}
@@ -53,7 +53,7 @@ crexx_add_import_root(debugger_gui_imports
 
 set(_rxdb_source_root "${CMAKE_CURRENT_BINARY_DIR}/sources/rxdb")
 set(_rxdb_source "${_rxdb_source_root}/rxdb.crexx")
-add_custom_command(
+crexx_add_tool_command(
         BYPRODUCTS
                 ${CMAKE_CURRENT_BINARY_DIR}/rxdb.rxbin
                 ${CMAKE_CURRENT_BINARY_DIR}/rxdb_linked.rxbin

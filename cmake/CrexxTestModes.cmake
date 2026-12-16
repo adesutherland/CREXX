@@ -31,7 +31,7 @@ function(_crexx_register_runtime_test)
         list(APPEND _crexx_runtime_args -a ${CREXX_NAME})
     endif()
     if(CREXX_LINKED OR CREXX_NAME MATCHES "_opt$")
-        set(_crexx_script "${CMAKE_CURRENT_BINARY_DIR}/${CREXX_NAME}_linked_runtime.cmake")
+        set(_crexx_script "${CMAKE_CURRENT_BINARY_DIR}/${CREXX_TEST_CONFIG_DIR}${CREXX_NAME}_linked_runtime.cmake")
         crexx_write_linked_runtime_script(
                 OUTPUT "${_crexx_script}"
                 NAME "${CREXX_NAME}"
@@ -56,7 +56,7 @@ function(_crexx_register_runtime_test)
             list(APPEND _crexx_labels linked)
         endif()
     elseif(NOT "${CREXX_EXPECTED_EXIT_CODE}" STREQUAL "")
-        set(_crexx_script "${CMAKE_CURRENT_BINARY_DIR}/${CREXX_NAME}_checked_runtime.cmake")
+        set(_crexx_script "${CMAKE_CURRENT_BINARY_DIR}/${CREXX_TEST_CONFIG_DIR}${CREXX_NAME}_checked_runtime.cmake")
         crexx_write_runtime_script(
                 OUTPUT "${_crexx_script}"
                 NAME "${CREXX_NAME}"

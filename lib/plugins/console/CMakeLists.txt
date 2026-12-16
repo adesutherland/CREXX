@@ -32,7 +32,7 @@ if(BUILD_TESTING)
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     if(UNIX)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
-        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/console_pty.rxbin"
+        crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/console_pty.rxbin"
                 COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${CMAKE_BINARY_DIR}/bin"
                         -o console_pty "${CMAKE_CURRENT_SOURCE_DIR}/tests/console_pty.crexx"
                 COMMAND $<TARGET_FILE:rxas> -o console_pty console_pty

@@ -11,7 +11,7 @@ foreach(module IN ITEMS lotto_logic lotto_surface)
         list(APPEND module_dependencies franz_lotto_logic
                 "${CMAKE_CURRENT_BINARY_DIR}/lotto_logic.rxbin")
     endif()
-    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${module}.rxbin"
+    crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${module}.rxbin"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o ${module} "${source}"
@@ -46,7 +46,7 @@ foreach(host IN LISTS hosts)
     elseif(host STREQUAL "gtk")
         list(APPEND host_images "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin")
     endif()
-    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Lotto-${host}.rxbin"
+    crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Lotto-${host}.rxbin"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o lotto_${host} "${CMAKE_CURRENT_SOURCE_DIR}/surface/lotto_${host}.crexx"

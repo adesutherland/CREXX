@@ -12,7 +12,7 @@ crexx_register_test_prep_targets(TESTS rxlang_records_selector TARGETS rxlang)
 # A second consumer, packed-image validation, ownership and source diagnostics.
 set(_generated_spec "${CMAKE_CURRENT_SOURCE_DIR}/example.levell")
 set(_generated_grammar "${CMAKE_CURRENT_BINARY_DIR}/levell_example.rxas")
-add_custom_command(OUTPUT "${_generated_grammar}"
+crexx_add_tool_command(OUTPUT "${_generated_grammar}"
   COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
     -DSPEC=${_generated_spec} -DOUTPUT=${_generated_grammar} -DFORMAT=rxas
     -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
@@ -21,7 +21,7 @@ add_custom_command(OUTPUT "${_generated_grammar}"
 # Share one producer between generated-module and callable-service preparation.
 # Target ordering prevents independent parallel Make consumers racing this file.
 add_custom_target(levell_generated_grammar DEPENDS "${_generated_grammar}")
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/levell_example.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/levell_example.rxbin"
   COMMAND $<TARGET_FILE:rxas> levell_example
   DEPENDS rxas "${_generated_grammar}"
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
@@ -30,7 +30,7 @@ crexx_add_import_root(levell_generated_test_imports
   FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin" "${CMAKE_BINARY_DIR}/bin/rxlanglib.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/levell_example.rxbin"
   DEPENDS library rxfnsl rxlanglib levell_generated_grammar)
-add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/testGenerated-linked.rxbin"
+crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/testGenerated-linked.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
     -i "${CMAKE_CURRENT_BINARY_DIR}/imports"
     -o testGenerated "${CMAKE_CURRENT_SOURCE_DIR}/testGenerated.crexx"
@@ -69,7 +69,7 @@ foreach(_backend ll1 lr1 packrat earley)
   endif()
   string(REPLACE "backend lr1" "${_ast_backend}" _ast_text "${_ast_spec}")
   file(GENERATE OUTPUT "${_ast_dir}/grammar.rxl" CONTENT "${_ast_text}")
-  add_custom_command(OUTPUT "${_ast_dir}/ast_fixture.rxbin"
+  crexx_add_tool_command(OUTPUT "${_ast_dir}/ast_fixture.rxbin"
     COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
       -DSPEC=${_ast_dir}/grammar.rxl -DOUTPUT=${_ast_dir}/ast_fixture.rxas -DFORMAT=rxas
       -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
@@ -85,7 +85,7 @@ foreach(_backend ll1 lr1 packrat earley)
       list(APPEND _ast_flags -n)
     endif()
     set(_ast_name "ast_${_backend}_${_mode}")
-    add_custom_command(OUTPUT "${_ast_dir}/${_mode}-linked.rxbin"
+    crexx_add_tool_command(OUTPUT "${_ast_dir}/${_mode}-linked.rxbin"
       COMMAND $<TARGET_FILE:rxc> ${_ast_flags} -x --no-exe-import
         -i "${CMAKE_CURRENT_BINARY_DIR}/ast-imports;${_ast_dir}/grammar-imports"
         -o "${_mode}" "${CMAKE_CURRENT_SOURCE_DIR}/ast-probe.crexx"
@@ -129,13 +129,13 @@ foreach(_backend ll1 lr1 packrat earley)
   endif()
   file(GENERATE OUTPUT "${_flow_dir}/rules.rxl" CONTENT "${_flow_backend_text}")
   set(_flow_provider "${_flow_dir}/flowdemo.rxas")
-  add_custom_command(OUTPUT "${_flow_provider}"
+  crexx_add_tool_command(OUTPUT "${_flow_provider}"
     COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
       -DSPEC=${_flow_dir}/rules.rxl -DOUTPUT=${_flow_provider} -DFORMAT=rxas
       -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     DEPENDS rxlang "${_flow_dir}/rules.rxl" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     VERBATIM)
-  add_custom_command(OUTPUT "${_flow_dir}/flowdemo.rxbin"
+  crexx_add_tool_command(OUTPUT "${_flow_dir}/flowdemo.rxbin"
     COMMAND $<TARGET_FILE:rxas> flowdemo
     DEPENDS rxas "${_flow_provider}"
     WORKING_DIRECTORY "${_flow_dir}" VERBATIM)
@@ -150,7 +150,7 @@ foreach(_backend ll1 lr1 packrat earley)
       list(APPEND _flow_flags -n)
     endif()
     set(_flow_name "ts_llflow_${_backend}_${_mode}")
-    add_custom_command(OUTPUT "${_flow_dir}/${_flow_name}-linked.rxbin"
+    crexx_add_tool_command(OUTPUT "${_flow_dir}/${_flow_name}-linked.rxbin"
       COMMAND $<TARGET_FILE:rxc> ${_flow_flags} -x --no-exe-import
         -i "${_flow_dir}/imports"
         -o "${_flow_name}" "${CMAKE_CURRENT_SOURCE_DIR}/ts_llflow.crexx"
@@ -202,13 +202,13 @@ foreach(_backend ll1 lr1 packrat earley)
   endif()
   file(GENERATE OUTPUT "${_structured_flow_dir}/rules.rxl" CONTENT "${_structured_flow_backend_text}")
   set(_structured_flow_provider "${_structured_flow_dir}/flowloops.rxas")
-  add_custom_command(OUTPUT "${_structured_flow_provider}"
+  crexx_add_tool_command(OUTPUT "${_structured_flow_provider}"
     COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
       -DSPEC=${_structured_flow_dir}/rules.rxl -DOUTPUT=${_structured_flow_provider} -DFORMAT=rxas
       -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     DEPENDS rxlang "${_structured_flow_dir}/rules.rxl" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     VERBATIM)
-  add_custom_command(OUTPUT "${_structured_flow_dir}/flowloops.rxbin"
+  crexx_add_tool_command(OUTPUT "${_structured_flow_dir}/flowloops.rxbin"
     COMMAND $<TARGET_FILE:rxas> flowloops
     DEPENDS rxas "${_structured_flow_provider}"
     WORKING_DIRECTORY "${_structured_flow_dir}" VERBATIM)
@@ -224,7 +224,7 @@ foreach(_backend ll1 lr1 packrat earley)
       list(APPEND _structured_flow_flags -n)
     endif()
     set(_structured_flow_name "ts_ll${_flowcase}_${_backend}_${_mode}")
-    add_custom_command(OUTPUT "${_structured_flow_dir}/${_structured_flow_name}-linked.rxbin"
+    crexx_add_tool_command(OUTPUT "${_structured_flow_dir}/${_structured_flow_name}-linked.rxbin"
       COMMAND $<TARGET_FILE:rxc> ${_structured_flow_flags} -x --no-exe-import
         -i "${_structured_flow_dir}/imports"
         -o "${_structured_flow_name}" "${CMAKE_CURRENT_SOURCE_DIR}/ts_ll${_flowcase}.crexx"
@@ -304,13 +304,13 @@ foreach(_backend ll1 lr1 packrat earley)
   endif()
   file(GENERATE OUTPUT "${_lowering_dir}/rules.rxl" CONTENT "${_lowering_backend_text}")
   set(_lowering_provider "${_lowering_dir}/unlesslang.rxas")
-  add_custom_command(OUTPUT "${_lowering_provider}"
+  crexx_add_tool_command(OUTPUT "${_lowering_provider}"
     COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
       -DSPEC=${_lowering_dir}/rules.rxl -DOUTPUT=${_lowering_provider} -DFORMAT=rxas
       -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     DEPENDS rxlang "${_lowering_dir}/rules.rxl" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     VERBATIM)
-  add_custom_command(OUTPUT "${_lowering_dir}/unlesslang.rxbin"
+  crexx_add_tool_command(OUTPUT "${_lowering_dir}/unlesslang.rxbin"
     COMMAND $<TARGET_FILE:rxas> unlesslang
     DEPENDS rxas "${_lowering_provider}"
     WORKING_DIRECTORY "${_lowering_dir}" VERBATIM)
@@ -326,7 +326,7 @@ foreach(_backend ll1 lr1 packrat earley)
       list(APPEND _lowering_flags -n)
     endif()
     set(_lowering_name "ts_ll${_flowcase}_${_backend}_${_mode}")
-    add_custom_command(OUTPUT "${_lowering_dir}/${_lowering_name}-linked.rxbin"
+    crexx_add_tool_command(OUTPUT "${_lowering_dir}/${_lowering_name}-linked.rxbin"
       COMMAND $<TARGET_FILE:rxc> ${_lowering_flags} -x --no-exe-import
         -i "${_lowering_dir}/imports"
         -o "${_lowering_name}" "${CMAKE_CURRENT_SOURCE_DIR}/ts_ll${_flowcase}.crexx"
@@ -391,13 +391,13 @@ foreach(_backend ll1 lr1 packrat earley regional)
   endif()
   file(GENERATE OUTPUT "${_origins_dir}/rules.rxl" CONTENT "${_origins_backend_text}")
   set(_origins_provider "${_origins_dir}/originlang.rxas")
-  add_custom_command(OUTPUT "${_origins_provider}"
+  crexx_add_tool_command(OUTPUT "${_origins_provider}"
     COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
       -DSPEC=${_origins_dir}/rules.rxl -DOUTPUT=${_origins_provider} -DFORMAT=rxas
       -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     DEPENDS rxlang "${_origins_dir}/rules.rxl" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     VERBATIM)
-  add_custom_command(OUTPUT "${_origins_dir}/originlang.rxbin"
+  crexx_add_tool_command(OUTPUT "${_origins_dir}/originlang.rxbin"
     COMMAND $<TARGET_FILE:rxas> originlang
     DEPENDS rxas "${_origins_provider}"
     WORKING_DIRECTORY "${_origins_dir}" VERBATIM)
@@ -413,7 +413,7 @@ foreach(_backend ll1 lr1 packrat earley regional)
       list(APPEND _origins_flags -n)
     endif()
     set(_origins_name "ts_ll${_flowcase}_${_backend}_${_mode}")
-    add_custom_command(OUTPUT "${_origins_dir}/${_origins_name}-linked.rxbin"
+    crexx_add_tool_command(OUTPUT "${_origins_dir}/${_origins_name}-linked.rxbin"
       COMMAND $<TARGET_FILE:rxc> ${_origins_flags} -x --no-exe-import
         -i "${_origins_dir}/imports"
         -o "${_origins_name}" "${CMAKE_CURRENT_SOURCE_DIR}/ts_ll${_flowcase}.crexx"
@@ -454,13 +454,13 @@ crexx_finalize_directory_qa_tiers()
 set(_services "${CMAKE_CURRENT_BINARY_DIR}/services")
 # Independent metadata-reader linkage regression, not executable application code.
 foreach(_part definition import)
-  add_custom_command(OUTPUT "${_services}/metadata-${_part}.rxbin"
+  crexx_add_tool_command(OUTPUT "${_services}/metadata-${_part}.rxbin"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_services}"
     COMMAND $<TARGET_FILE:rxas> -n -o "${_services}/metadata-${_part}"
       "${CMAKE_CURRENT_SOURCE_DIR}/metadata-${_part}.rxas"
     DEPENDS rxas "${CMAKE_CURRENT_SOURCE_DIR}/metadata-${_part}.rxas" VERBATIM)
 endforeach()
-add_custom_command(OUTPUT "${_services}/metadata-linked.rxbin"
+crexx_add_tool_command(OUTPUT "${_services}/metadata-linked.rxbin"
   COMMAND $<TARGET_FILE:rxlink> -s -o "${_services}/metadata-linked"
     "${_services}/metadata-definition.rxbin" "${_services}/metadata-import.rxbin"
   DEPENDS rxlink "${_services}/metadata-definition.rxbin" "${_services}/metadata-import.rxbin" VERBATIM)
@@ -476,7 +476,7 @@ foreach(_attribute_mode opt noopt)
     set(_attribute_flags -n)
   endif()
   set(_attribute_output "${_services}/attributes-${_attribute_mode}")
-  add_custom_command(OUTPUT "${_attribute_output}-linked.rxbin"
+  crexx_add_tool_command(OUTPUT "${_attribute_output}-linked.rxbin"
     COMMAND $<TARGET_FILE:rxc> ${_attribute_flags} -x --no-exe-import
       -i "${_services}/attribute-imports" -o "${_attribute_output}"
       "${CMAKE_CURRENT_SOURCE_DIR}/metadata-attributes.crexx"
@@ -502,13 +502,13 @@ foreach(_attribute_mode opt noopt)
     TARGETS levell_metadata_attributes_${_attribute_mode} ${_attribute_vm})
 endforeach()
 foreach(_classify_part metadata-classify metadata-classify-import)
-  add_custom_command(OUTPUT "${_services}/${_classify_part}.rxbin"
+  crexx_add_tool_command(OUTPUT "${_services}/${_classify_part}.rxbin"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_services}"
     COMMAND $<TARGET_FILE:rxas> -n -o "${_services}/${_classify_part}"
       "${CMAKE_CURRENT_SOURCE_DIR}/${_classify_part}.rxas"
     DEPENDS rxas "${CMAKE_CURRENT_SOURCE_DIR}/${_classify_part}.rxas" VERBATIM)
 endforeach()
-add_custom_command(OUTPUT "${_services}/metadata-classify-linked.rxbin"
+crexx_add_tool_command(OUTPUT "${_services}/metadata-classify-linked.rxbin"
   COMMAND $<TARGET_FILE:rxlink> -s -o "${_services}/metadata-classify-linked"
     "${_services}/metadata-classify.rxbin" "${_services}/metadata-classify-import.rxbin"
   DEPENDS rxlink "${_services}/metadata-classify.rxbin"
@@ -522,7 +522,7 @@ foreach(_classify_mode opt noopt)
     set(_classify_flags -n)
   endif()
   set(_classify_output "${_services}/classify-${_classify_mode}")
-  add_custom_command(OUTPUT "${_classify_output}-linked.rxbin"
+  crexx_add_tool_command(OUTPUT "${_classify_output}-linked.rxbin"
     COMMAND $<TARGET_FILE:rxc> ${_classify_flags} -x --no-exe-import
       -i "${_services}/classify-imports" -o "${_classify_output}"
       "${CMAKE_CURRENT_SOURCE_DIR}/metadata-classify.crexx"
@@ -558,7 +558,7 @@ foreach(_mode opt noopt)
   if(_mode STREQUAL "noopt")
     set(_flags -n)
   endif()
-  add_custom_command(OUTPUT "${_services}/${_mode}-linked.rxbin"
+  crexx_add_tool_command(OUTPUT "${_services}/${_mode}-linked.rxbin"
     COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import -i "${_services}/imports"
       -o "${_services}/${_mode}" "${CMAKE_CURRENT_SOURCE_DIR}/services.crexx"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${_services}/${_mode}"
@@ -634,7 +634,7 @@ if(TARGET rxbvm)
       "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
       "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
     DEPENDS library compiler_exit_bin fs)
-  add_custom_command(OUTPUT "${_public_packages_stem}.rxbin"
+  crexx_add_tool_command(OUTPUT "${_public_packages_stem}.rxbin"
     BYPRODUCTS "${_public_packages_stem}.rxas"
     COMMAND $<TARGET_FILE:rxc> --no-exe-import
       -i "${_public_packages_dir}/imports"
@@ -673,7 +673,7 @@ crexx_add_import_root(levell_lexical_base_imports DIRECTORY "${_reuse}/base"
   OUTPUT_VARIABLE _reuse_base_imports FILES ${_reuse_base}
     "${_reuse_bootstrap}/llfront.rxbin" "${_reuse_bootstrap}/llsyntax.rxbin"
   DEPENDS library rxfnsl rxlang_bootstrap)
-add_custom_command(OUTPUT "${_reuse}/llgenerate.rxbin" BYPRODUCTS "${_reuse}/llgenerate.rxas"
+crexx_add_tool_command(OUTPUT "${_reuse}/llgenerate.rxbin" BYPRODUCTS "${_reuse}/llgenerate.rxas"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_reuse}/base"
     -o "${_reuse}/llgenerate" "${CMAKE_BINARY_DIR}/langtools/bootstrap/source/llgenerate.crexx"
   COMMAND $<TARGET_FILE:rxas> "${_reuse}/llgenerate"
@@ -684,14 +684,14 @@ crexx_add_import_root(levell_lexical_imports DIRECTORY "${_reuse}/imports"
   OUTPUT_VARIABLE _reuse_imports FILES ${_reuse_base} "${_reuse}/llgenerate.rxbin"
     "${_reuse_bootstrap}/llfront.rxbin" "${_reuse_bootstrap}/llsyntax.rxbin"
   DEPENDS library rxfnsl rxlang_bootstrap levell_lexical_service)
-add_custom_command(OUTPUT "${_reuse}/service-linked.rxbin"
+crexx_add_tool_command(OUTPUT "${_reuse}/service-linked.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_reuse}/imports"
     -o "${_reuse}/service" "${CMAKE_CURRENT_SOURCE_DIR}/lexical-reuse.crexx"
   COMMAND $<TARGET_FILE:rxas> "${_reuse}/service"
   COMMAND $<TARGET_FILE:rxlink> -s -o "${_reuse}/service-linked" "${_reuse}/service"
     "${_reuse}/llgenerate" "${_reuse_bootstrap}/llfront" "${_reuse_bootstrap}/llsyntax" ${_reuse_base}
   DEPENDS rxc rxas rxlink levell_lexical_imports ${_reuse_imports} lexical-reuse.crexx VERBATIM)
-add_custom_command(OUTPUT "${_reuse}/unstamped/llgenerate.rxbin"
+crexx_add_tool_command(OUTPUT "${_reuse}/unstamped/llgenerate.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_reuse}/base"
     -o "${_reuse}/unstamped/llgenerate" "${CMAKE_CURRENT_SOURCE_DIR}/../rexx/llgenerate.crexx"
   COMMAND $<TARGET_FILE:rxas> "${_reuse}/unstamped/llgenerate"
@@ -702,7 +702,7 @@ crexx_add_import_root(levell_unstamped_imports DIRECTORY "${_reuse}/unstamped/im
     "${_reuse_bootstrap}/llfront.rxbin" "${_reuse_bootstrap}/llsyntax.rxbin"
     "${_reuse}/unstamped/llgenerate.rxbin"
   DEPENDS library rxfnsl rxlang_bootstrap "${_reuse}/unstamped/llgenerate.rxbin")
-add_custom_command(OUTPUT "${_reuse}/unstamped/linked.rxbin"
+crexx_add_tool_command(OUTPUT "${_reuse}/unstamped/linked.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_reuse}/unstamped/imports"
     -o "${_reuse}/unstamped/probe" "${CMAKE_CURRENT_SOURCE_DIR}/lexical-reuse.crexx"
   COMMAND $<TARGET_FILE:rxas> "${_reuse}/unstamped/probe"

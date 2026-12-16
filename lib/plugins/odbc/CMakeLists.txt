@@ -31,7 +31,7 @@ if(ENABLE_ODBC)
     target_link_libraries(_odbc PRIVATE ${ODBC_LIBS} Threads::Threads)
     target_link_libraries(_odbc_static PRIVATE ${ODBC_LIBS} Threads::Threads)
 
-    add_custom_command(
+    crexx_add_tool_command(
             COMMAND $<TARGET_FILE:rxc>
                     -i "${CMAKE_BINARY_DIR}/bin\;${CMAKE_CURRENT_BINARY_DIR}"
                     -o odbc_test "${CMAKE_CURRENT_SOURCE_DIR}/odbc_test"
@@ -56,7 +56,7 @@ if(BUILD_TESTING)
 
     set(_odbc_mock_runtime_base
             "${CMAKE_CURRENT_BINARY_DIR}/odbc_mock_prepared")
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${_odbc_mock_runtime_base}.rxbin"
             BYPRODUCTS "${_odbc_mock_runtime_base}.rxas"
             COMMAND $<TARGET_FILE:rxc> -n
@@ -105,7 +105,7 @@ if(BUILD_TESTING)
 
             set(_odbc_sqlite_runtime_base
                     "${CMAKE_CURRENT_BINARY_DIR}/odbc_sqlite_prepared")
-            add_custom_command(
+            crexx_add_tool_command(
                     OUTPUT "${_odbc_sqlite_runtime_base}.rxbin"
                     BYPRODUCTS "${_odbc_sqlite_runtime_base}.rxas"
                     COMMAND $<TARGET_FILE:rxc> -n
