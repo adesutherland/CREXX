@@ -1439,7 +1439,11 @@ static void validate_symbol_in_scope(Symbol *symbol, void *payload) {
                     }
                     if (!suppress) symbol->is_shadowing = 1;
                 }
-            } else if (symbol->status == SYM_STATUS_LOCAL_DEF) {
+            } else if (symbol->status == SYM_STATUS_LOCAL_DEF &&
+                       !node_is_inside_imported_file(rep_node)) {
+                /* Imported methods belong to their provider. A shadow lookup
+                 * here could import an unrelated function and its inline
+                 * dependencies after the consumer's last type pass. */
                 if (symbol->symbol_type == FUNCTION_SYMBOL) {
                     if (sym_is_imfn(context, rep_node)) {
                         symbol->is_shadowing = 1;

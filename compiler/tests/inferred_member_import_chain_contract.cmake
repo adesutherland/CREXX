@@ -38,7 +38,7 @@ endforeach()
 # MEMBER_CALL and qualified FACTORY_CALL -> FUNCTION on-demand contract loading
 # propagate return types in a single validation pass (#746).
 set(chain_count 20)
-set(expose_list "open_chain")
+set(expose_list "open_chain summary collision_helper")
 set(provider_classes "")
 foreach(i RANGE 1 ${chain_count})
   if(i LESS 10)
@@ -80,9 +80,19 @@ foreach(i RANGE 1 ${chain_count})
   endif()
 endforeach()
 
+# The last class has a summary method. The consumer never calls this
+# same-named free function or its inline dependency.
 set(provider_source
 "options levelb
 namespace chain_pkg expose ${expose_list}
+
+summary: procedure = .string
+  arg tag = .string
+  return collision_helper(tag)
+
+collision_helper: procedure = .string
+  arg tag = .string
+  return tag || tag
 
 open_chain: procedure = .step01
   arg seed = .int
@@ -172,6 +182,11 @@ foreach(import_mode IN ITEMS source binary)
         -o "${work}/${variant}_consumer"
         "${work}/${variant}_consumer.crexx"
       )
+      file(STRINGS "${work}/${variant}_consumer.rxas" stray_imports
+           REGEX "chain_pkg[.](summary|collision_helper)[(]")
+      if(stray_imports)
+        message(FATAL_ERROR "${import_mode}/${compile_mode}/${variant} imported an unrelated callable: ${stray_imports}")
+      endif()
       run_checked(
         "${import_mode}/${compile_mode}/${variant} assemble"
         "${RXAS}" ${mode_flag} -o "${work}/${variant}_consumer.rxbin"
