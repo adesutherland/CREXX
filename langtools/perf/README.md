@@ -26,4 +26,10 @@ CREXX_RXVM_AUDIT_MODE=census CREXX_RXVM_AUDIT_WALL_SEC=3 CREXX_RXVM_AUDIT_JSON=/
 build/bin/llperf scale --sizes 64,128,256,512 --root my_pass -- prog.rxbin build/bin/library.rxbin -a "{N}"
 ```
 
-Run `ctest -R '^langtools_perf_toolkit$'` to verify static scanning, dynamic profiling, and quadratic `alpha` detection.
+The smoke tier checks static scanning, dynamic profiling and quadratic `alpha` detection.
+To run just this check from the repository root using a configured build tree, use
+
+```sh
+cmake --build build --target qa-prep-smoke --parallel 8
+ctest --test-dir build -R '^langtools_perf_toolkit$' --output-on-failure
+```
