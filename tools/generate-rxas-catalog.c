@@ -1224,7 +1224,7 @@ int main(int argc, char **argv) {
     if (!keys) { perror(keys_path); goto cleanup; }
     fputs("/* cREXX License (MIT). Generated; native rxop metadata is the owner. */\n"
           "options levelb\nnamespace llrxascatalog expose catalog\nimport rxfnsb\n\n"
-          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_FIELDINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION LL_RXAS_OPFACTS", out);
+          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_FIELDINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION LL_RXAS_OPFACTS LL_RXAS_DESCRIPTIONS", out);
     if (typed) fputs(" LL_RXAS_LIVENESS_TYPED",out);
     fputs("\n  /* Exact binary constants share read-only module-pool operands. */\n",out);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
@@ -1447,11 +1447,33 @@ int main(int argc, char **argv) {
         goto cleanup;
     }
     fputs("'x as .binary\n",out);
+    /* Descriptive text is not a field of the whitespace-delimited machine
+     * contract. Keep it in a separate indexed blob so it cannot shift fields. */
+    {
+        uint32_t offset = (OP_MAX_INSTRUCTIONS + 1u) * 4u;
+        fputs("  constant LL_RXAS_DESCRIPTIONS = '", out);
+        for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
+            hex_u32(out, offset);
+            offset += (uint32_t)strlen(op_table[opcode].description);
+        }
+        hex_u32(out, offset);
+        for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
+            const unsigned char *p = (const unsigned char *)op_table[opcode].description;
+            while (*p) fprintf(out, "%02x", (unsigned int)*p++);
+        }
+        fputs("'x as .binary\n", out);
+    }
     if (typed && !typed_blob(out,rows,row_start,row_size)) goto cleanup;
     fputs("  return\n\ncatalog: class\n  *: factory\n    return\n",out);
     core_methods(out);
     if (typed) typed_methods(out);
     fprintf(out, "  count: method = .int\n    return %d\n", OP_MAX_INSTRUCTIONS);
+    fputs("  /** Instruction description for human-readable listings. */\n"
+          "  description: method = .string\n    arg opcode = .int\n"
+          "    if opcode < 0 | opcode >= count() then return ''\n"
+          "    first = <at..u32>(opcode * 4) LL_RXAS_DESCRIPTIONS\n"
+          "    limit = <at..u32>(opcode * 4 + 4) LL_RXAS_DESCRIPTIONS\n"
+          "    return (<at..binary>(first,limit-first) LL_RXAS_DESCRIPTIONS) as .string\n", out);
     fputs("  fingerprint: method = .string\n    return ", out); quoted(out, LL_RXAS_CATALOG_FINGERPRINT);
     fputs("\n  version: method = .string\n    return 'llrxas.catalog.v1'\n"
           "  /* Preflight before the one owned descriptor slice per opcode. */\n"

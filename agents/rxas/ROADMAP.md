@@ -7,7 +7,7 @@
 | 3. Document Release 1 Pure-Rexx & C Bootstrap strategy | Done | Recorded Adrian's 10 December 2026 Release 1 architectural migration (pure-Rexx compilers `B/G/C` + future post-Release-1 `N/O`, pure-Rexx optimising `rxas`, `rxlink`, `rxdas`, `crexx-contract` with no C helper shims and `~10x` interim ceiling; zero-`lemon`/zero-`re2c` hand-written-parser C bootstrap `rxc-boot` + `rxas-boot` with link-free `rxvm` bootstrap loading) across `release-1-plan.md`, `ROADMAP.md`, `CREXX_ARCHITECTURE.md`, `RXAS_ASSEMBLER.md`, `RXLINK_LINKER.md`, `DOCS_MAP.md`, `AGENTS.md` and Level L plans. |
 | 4. Build `rxas-boot` (hand-written C lexer/parser, no `lemon`/`re2c`/optimizer) | Planned (Release 1) | Replace `rxasscan.re` + `rxasgrmr.y` with a small hand-written C scanner/parser (minimal ASCII + permissive UTF-8 pass-through) and strip the C optimizer out of the bootstrap path once pure-Rexx `rxas` takes over optimisation. |
 | 5. Deliver pure-Rexx `rxas`, `rxlink`, `rxdas` and `crexx-contract` | Planned (Release 1) | Promote and fix algorithmic bottlenecks in pure-Rexx optimising `rxas` (under `OPTIMIZER_RULES.md`, no C/RXPA shims), port `rxlink`, `rxdas` and `crexx-contract` to pure Rexx outside `research/`, and switch bootstrap build stages to link-free `rxvm`/`rxbin008` multi-module loading until Stage-1 Rexx `rxlink` is built. |
-| 6. Targeted toolchain bug/hygiene fixes | Awaiting direction | Review bounded audit candidates where still relevant under the Release 1 plan: `jumpn` synthetic NaN case round-trip ordering, `debugger/rxdb.crexx` interactive `library` lookup and negative load return check, and opt-in `research/level-l/toolchain/experiments/` CMake paths. |
+| 6. Targeted toolchain fixes | Partly done | MB-STEP3 verifies the first-match NaN case on `jumpn` round trips and fixes RXDB library lookup and nonpositive load results. The opt-in `research/level-l/toolchain/experiments/` CMake paths await direction. |
 
 The [Release 1 RXI1 plan](../../research/level-l/toolchain/PLAN.md#release-1-rxi1-inlining)
 owns acceptance for the following work.
@@ -42,7 +42,7 @@ The [toolchain plan](../../research/level-l/toolchain/PLAN.md#milestone-b--incre
 |---|---|---|
 | MB-STEP1 | MB-AC1–2 | Done. Isolated build identity and semantic tool dependencies, stabilized publication and projected compiler imports. Debug uses fast packing and supported Release builds use stripped native tools. Option A remains in effect. |
 | MB-STEP2 | MB-AC3 | Done. Installed the hand-written C99 `rxas-boot` alongside `rxas` without Lemon, re2c or optimizer passes. Preserved parser mode, moved both STEP1 checks to CMake and qualified RXBIN parity, diagnostics and linked consumers on both VMs. |
-| MB-STEP3 | MB-AC4 | Planned. Qualify pure Rexx `llrxdas` and `llcrexx-contract` and audit Stage 1 `rxdb`. |
+| MB-STEP3 | MB-AC4 | Done. Installed pure Rexx `llrxdas` and `llcrexx-contract` alongside the native commands. Verified the Stage 1 debugger, source mappings and stepping with the Rexx assembler and linker. |
 | MB-STEP4 | MB-AC5–6 | Planned. Verify staged builds and relocatable bootstrap host tools. Switch the default assembler after parity sign-off. |
 
 For work governed by an existing component plan (such as

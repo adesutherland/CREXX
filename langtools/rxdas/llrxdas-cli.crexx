@@ -1,0 +1,153 @@
+/* cREXX License (MIT). Host adapter for the RXBIN 008 disassembler. */
+options levelb
+import rxfnsb
+import rxfs
+import llir
+import llfileoutput
+import llrxdas
+
+main: procedure = .int
+  arg argv=.string[]
+  i=.int; i=1; all=0; graph=0; dirs=''; target=''; version=''
+  assembler rxvers version
+  display=pos('crexx-',version)
+  if display>0 then version=word(substr(version,display),1)
+  do while i<=argv[0]
+    opt=argv[i]
+    if left(opt,1)\=='-' then leave
+    i=i+1
+    if opt=='--' then leave
+    if length(opt)=2 then opt=lower(opt)
+    select
+      when opt=='-h' | opt=='-?' | opt=='--help' then do; call help(version); return 0; end
+      when opt=='-c' | opt=='--license' then do; call license(); return 0; end
+      when opt=='-v' | opt=='--version' then do; say version; return 0; end
+      when opt=='-p' then all=1
+      when opt=='-g' then graph=1
+      when opt=='-l' then do
+        if i>argv[0] then return usage_error('Missing location after -l')
+        dirs=argv[i]; i=i+1
+      end
+      when opt=='-e' then do
+        msg='Missing or unsupported text encoding after -E'
+        if i>argv[0] then return usage_error(msg)
+        enc=upper(argv[i]); i=i+1
+        if enc\=='UTF-8' & enc\=='UTF8' then return usage_error(msg)
+      end
+      when opt=='-o' then do
+        if i>argv[0] then return usage_error('Missing output file after -o')
+        target=argv[i]; i=i+1
+        if right(target,5)\=='.rxas' then target=target||'.rxas'
+      end
+      otherwise return usage_error('Invalid argument')
+    end
+  end
+  if i>argv[0] then return usage_error('Missing input file')
+  if i<argv[0] then return usage_error('Unexpected Arguments')
+  return process(argv[i],dirs,target,all,graph)
+
+usage_error: procedure = .int
+  arg message=.string
+  return report(message||' - try "llrxdas -h"',2)
+
+report: procedure = .int
+  arg message=.string, status=255
+  target='stderr'; mode='w'; handle=0
+  assembler fopen handle,target,mode
+  line='ERROR: '||message||'0a'x
+  assembler fwrite handle,line
+  return status
+
+/** Search the working directory, explicit locations, then the installed bin. */
+locate: procedure = .string
+  arg name=.string, dirs=.string
+  if lastpos('.',name)<=lastpos('/',name) | lastpos('.',name)<=lastpos('\',name) then name=name||'.rxbin'
+  paths='.;'||dirs||';'||rxfs..loadpath()||';'
+  start=1; mode='rb'; file=0; closed=0
+  do while start<=length(paths)
+    stop=pos(';',paths,start)
+    dir=substr(paths,start,stop-start); start=stop+1
+    if dir=='' then iterate
+    path=name
+    if dir\=='.' then path=dir||'/'||name
+    assembler fopen file,path,mode
+    if file=0 then iterate
+    assembler fclose closed,file
+    if closed=0 then return path
+    return ''
+  end
+  return ''
+
+process: procedure = .int
+  arg name=.string, dirs=.string, target=.string, all=.int, graph=.int
+  path=locate(name,dirs)
+  if path=='' then return report('opening file' name)
+  raw=.binary
+  do
+    raw=readbinary(path)
+  on signal
+    return report('reading file' name)
+  end
+  if <blen>(raw)=0 then return report('empty file' name)
+  out=.llir..writer(536870912)
+  diagnostic=llrxdas..disassemble(raw,out,all,graph)
+  if diagnostic\=='' then return report('reading file '||name||': '||diagnostic)
+  output=out.finish()
+  if output.error()\=='' then return report(output.error())
+  if target\=='' then do
+    diagnostic=llfileoutput..publish(output,target)
+    if diagnostic\=='' then return report('opening output file '||target||': '||diagnostic)
+    return 0
+  end
+  stream='stdout'; mode='wb'; file=0; status=0
+  assembler fopen file,stream,mode
+  if file=0 then return report('opening stdout')
+  chunk=.binary
+  do i=1 to output.chunks()
+    chunk=output.chunk(i)
+    assembler fwriteb file,chunk
+  end
+  assembler ferror status,file
+  if status<>0 then return report('writing stdout')
+  return 0
+
+help: procedure = .void
+  arg version=.string
+  say 'cREXX Disassembler'
+  say 'Version : '||version
+  say 'Usage   : llrxdas [options] binary_file'
+  say 'Options :'
+  say '  -h, -?, --help  Help message'
+  say '  -c, --license   Copyright & license details'
+  say '  -v, --version   Version'
+  say '  -p              all constant Pool'
+  say '  -g              semantic graph summary'
+  say '  -l location     working Location (directory)'
+  say '  -E encoding     RXAS text output encoding (RXBIN input stays binary)'
+  say '  -o output_file  Output file (default is stdout)'
+  return
+
+license: procedure = .void
+  say 'cREXX License (MIT)'
+  say 'Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen'
+  say ''
+  say 'Permission is hereby granted, free of charge, to any person obtaining a copy'
+  say 'of this software and associated documentation files (the "Software"), to deal'
+  say 'in the Software without restriction, including without limitation the rights'
+  say 'to use, copy, modify, merge, publish, distribute, sublicense, and/or sell'
+  say 'copies of the Software, and to permit persons to whom the Software is'
+  say 'furnished to do so, subject to the following conditions:'
+  say ''
+  say 'The above copyright notice and this permission notice shall be included in all'
+  say 'copies or substantial portions of the Software.'
+  say ''
+  say 'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR'
+  say 'IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,'
+  say 'FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE'
+  say 'AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER'
+  say 'LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,'
+  say 'OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE'
+  say 'SOFTWARE.'
+  say ''
+  say 'See https://github.com/adesutherland/CREXX for project details'
+  return

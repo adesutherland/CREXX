@@ -1,0 +1,129 @@
+/* cREXX License (MIT). Display view of a checked RXBIN 008 constant pool. */
+options levelb
+namespace lldapool expose pool register_name
+import rxfnsb
+import llrxbin
+import lldabytes
+import lldaliterals
+
+register_name: procedure = .string
+  arg r=.int, globals=.int, locals=.int
+  if r<locals then return 'r'||r
+  suffix=' /* aka r'||r||' */'
+  if r<locals+globals then return 'g'||(r-locals)||suffix
+  return 'a'||(r-locals-globals)||suffix
+
+/* Offsets in listing comments and generated identifiers follow the native
+ * LP64 listing convention. All lookups use wire IDs, never those offsets. */
+display_size: procedure = .int
+  arg tag=.int, n=.int
+  select
+    when tag<=2 then return n+17
+    when tag=3 then return 24
+    when tag=4 then return n+17
+    when tag=5 then return n+13
+    when tag=6 then return n+18
+    when tag=7 | tag=15 | tag=17 then return 72
+    when tag=8 | tag=9 | tag=12 then return 64
+    when tag=10 then return 40
+    when tag=11 | tag=13 | tag=19 | tag=20 then return 56
+    when tag=18 then return 80
+    otherwise return 48
+  end
+  return 0
+
+pool: class
+  _data=.llrxbin..pools
+  _index=.int
+  _count=.int
+  _size=.int
+  _offset=.int[]
+  _large=.int[]
+
+  *: factory
+    arg data=.llrxbin..pools, index=.int
+    _data=data; _index=index; _size=0
+    _count=data.records(index)
+    if _count>0 then do; _offset[_count]=0; _large[_count]=0; end
+    id=.int; tag=.int; n=.int; row=.binary
+    do id=0 to _count-1
+      tag=data.kind(index,id)
+      row=data.payload(index,id)
+      n=<blen>(row)
+      _large[id+1]=tag=1 & n-16>=2499
+      _offset[id+1]=_size
+      _size=_size+((display_size(tag,n)+7) <and> -8)
+    end
+    return
+  count: method = .int
+    return _count
+  size: method = .int
+    return _size
+  offset: method = .int
+    arg id=.int
+    if id<0 | id>=_count then return -1
+    return _offset[id+1]
+  large: method = .int
+    arg id=.int
+    return _large[id+1]
+  kind: method = .int
+    arg id=.int
+    return _data.kind(_index,id)
+  payload: method = .binary
+    arg id=.int
+    return _data.payload(_index,id)
+  bytes: method = .binary
+    arg id=.int
+    row=payload(id)
+    skip=.int
+    select kind(id)
+      when 3 then return row
+      when 4 then skip=24
+      when 5 then skip=12
+      otherwise skip=16
+    end
+    if <blen>(row)<skip then return '' as .binary
+    return <at..binary>(skip,<blen>(row)-skip) row
+  text: method = .string
+    arg id=.int
+    return bytes(id) as .string
+  literal: method = .string
+    arg id=.int
+    select kind(id)
+      when 0 then return lldabytes..quote(bytes(id))
+      when 1 then return lldabytes..hex(bytes(id))
+      when 2 then return lldaliterals..decimal_literal(bytes(id))
+      when 3 then return lldaliterals..float_literal(bytes(id))
+      when 4 then return text(id)||'()'
+      otherwise return ''
+    end
+    return ''
+  /** Return a display line for a non-metadata record. */
+  summary: method = .string
+    arg id=.int
+    tag=kind(id)
+    row=payload(id)
+    target=.int
+    select tag
+      when 0 then return 'STRING '||literal(id)
+      when 1 then return 'BINARY '||literal(id)
+      when 2 then return 'DECIMAL '||lldabytes..quote(bytes(id))
+      when 3 then do
+        value=literal(id)
+        /* Pool comments use %g. Executable operands preserve the payload. */
+        if left(value,4)=='nan(' then value='nan'
+        return 'FLOAT '||value
+      end
+      when 4 then do
+        target=<at..i64>(8) row
+        if target=-1 then return 'PROC '||literal(id)||' exposed from external <-- '||text(<at..u32>(16) row)
+        return 'PROC @ 0x'||lldabytes..addresshex(target,6)||' '||literal(id)||' (locals='||(<at..i32>(4) row)||')'
+      end
+      when 5 then return 'EXPOSED-REG g'||(<at..i32>(4) row)||' <-> as '||text(id)
+      otherwise do
+        arrow=' --> as '
+        if <at..u32>(8) row then arrow=' <-- as '
+        return 'EXPOSED-PROC '||literal(<at..u32>(4) row)||arrow||text(id)
+      end
+    end
+    return ''

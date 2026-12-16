@@ -242,7 +242,25 @@ function(closures_check_imports directory originals expected_subdirs)
     foreach(_orig IN LISTS originals)
         get_filename_component(_oname "${_orig}" NAME)
         file(SHA256 "${directory}/${_oname}" _staged_sha)
-        file(SHA256 "${_orig}" _orig_sha)
+        # Compare against a fresh import image, independently of staging.
+        # The exit VM executes its library. Both images stay whole there.
+        if(PROJECTOR AND _oname MATCHES "[.]rxbin$" AND
+           NOT _oname STREQUAL "rxcexits.rxbin" AND
+           NOT (_oname STREQUAL "library.rxbin" AND "rxcexits.rxbin" IN_LIST _expected_files))
+            string(SHA256 _key "${_orig}")
+            get_property(_orig_sha GLOBAL PROPERTY "expected_import_${_key}")
+            if(NOT _orig_sha)
+                string(RANDOM LENGTH 20 ALPHABET 0123456789abcdef _nonce)
+                set(_expected "${_build}/closure-${_nonce}.rxbin")
+                execute_process(COMMAND "${PROJECTOR}" "${_orig}" "${_expected}"
+                    COMMAND_ERROR_IS_FATAL ANY)
+                file(SHA256 "${_expected}" _orig_sha)
+                file(REMOVE "${_expected}")
+                set_property(GLOBAL PROPERTY "expected_import_${_key}" "${_orig_sha}")
+            endif()
+        else()
+            file(SHA256 "${_orig}" _orig_sha)
+        endif()
         if(NOT "${_staged_sha}" STREQUAL "${_orig_sha}")
             message(FATAL_ERROR "${directory}: ${_oname}: stale staged import")
         endif()
@@ -550,6 +568,15 @@ closures_check_source_imports(
 closures_check_source_imports(
     "${_root}/langtools/rxas/llrxas-cli.crexx"
     "rxfnsb;lllimits;llrxasassemble;llfileoutput;llsource"
+)
+file(GLOB _disassembler "${_root}/langtools/rxdas/*.crexx")
+closures_check_source_imports(
+    "${_disassembler}"
+    "rxfnsb;rxfs;llir;llfileoutput;llrxas;llrxascatalog;llrxbin;llrxgraph;lldabytes;lldaliterals;lldatables;lldapool;lldameta;llrxdas"
+)
+closures_check_source_imports(
+    "${_root}/langtools/contract/llcrexx-contract.crexx"
+    "rxfnsb;rxjson;llrxbin;llrxgraph"
 )
 
 closures_check_imports("${_build}/langtools/bootstrap/imports" "${_base};${_core_image}" "")

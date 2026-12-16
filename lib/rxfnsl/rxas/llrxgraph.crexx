@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Semantic graphs and resolved RXBIN module admission. */
 options levelb
-namespace llrxgraph expose builder binding writer f64 sha256 task_placeholder graph_digest materialize_task_bindings validate_resolved encode_resolved parse_signature args_equal semantic_string source_text
+namespace llrxgraph expose builder binding writer f64 sha256 task_placeholder graph_digest materialize_task_bindings validate_resolved encode_resolved parse_signature parse_named_signature normalize_type wire_find validate_semantics args_equal semantic_string source_text
 import llrxbin
 import llrxascatalog
 
@@ -40,8 +40,8 @@ signature_parts: procedure = .string
 
 /* Parse one top-level argument after balanced bracket splitting. */
 sig_arg: procedure = .int
-  arg raw=.binary, start=.int, limit=.int, expose typ=.string, expose flags=.int
-  at=.int; eq=.int; argname=.string
+  arg raw=.binary, start=.int, limit=.int, expose typ=.string, expose flags=.int, expose argname=.string
+  at=.int; eq=.int
   at=start; flags=0
   do while at<limit
     if \sig_space(<at..u8>(at) raw) then leave
@@ -81,8 +81,32 @@ sig_arg: procedure = .int
  */
 parse_signature: procedure = .int
   arg descriptor=.string, expose name=.string, expose result=.string, expose args=.string, expose types=.string[], expose flags=.int[]
+  unused=.string[]
+  return decode_signature(descriptor,name,result,args,types,flags,unused,0)
+
+/** Parse the same RXG8 signature and retain the trimmed parameter
+ * names needed for exported operation contracts. Matching ignores the names.
+ * @param descriptor complete rxsig1 spelling
+ * @param name callable symbol
+ * @param result return type
+ * @param args original argument substring
+ * @param types parameter type spellings
+ * @param flags corresponding REF, OPTIONAL and VARARG bits
+ * @param names parameter names in declaration order
+ * @return 1 on success, 0 on malformed input
+ */
+parse_named_signature: procedure = .int
+  arg descriptor=.string, expose name=.string, expose result=.string, expose args=.string, expose types=.string[], expose flags=.int[], expose names=.string[]
+  return decode_signature(descriptor,name,result,args,types,flags,names,1)
+
+/* Only exporters need to materialise names. Keep the graph matcher on
+ * its original types-and-flags allocation path. */
+decode_signature: procedure = .int
+  arg descriptor=.string, expose name=.string, expose result=.string, expose args=.string, expose types=.string[], expose flags=.int[], expose names=.string[], retain=.int
+  argname=.string
   raw=.binary; n=.int; start=.int; eq=.int; at=.int; c=.int; depth=.int; argc=.int; typ=.string; mode=.int
   emptyt=.string[]; emptyf=.int[]
+  if retain then names=emptyt
   types=emptyt; flags=emptyf; raw=descriptor as .binary; n=<blen>(raw)
   if n<9 then return 0
   if sig_slice(raw,0,7)\=='rxsig1|' then return 0
@@ -111,8 +135,9 @@ parse_signature: procedure = .int
       end
       when 44 then do
         if depth=0 then do
-          if \sig_arg(raw,start,at,typ,mode) then return 0
+          if \sig_arg(raw,start,at,typ,mode,argname) then return 0
           argc=argc+1; types[argc]=typ; flags[argc]=mode; start=at+1
+          if retain then names[argc]=argname
         end
       end
       otherwise nop
@@ -741,76 +766,6 @@ builder: class
     return id
 
 
-  /* Bounds were checked at insertion. Kinds can be refined by later input,
-   * so enforce relationship and factory semantics only on the completed set. */
-  semantic_checks: method = .int
-    i=.int; base=.int; source=.int; target=.int; a=.int; b=.int; rel=.int; bits=.int
-    do i=0 to _num[4]-1
-      base=_bases[i*9+4]; source=_cells[base+1]; target=_cells[base+2]; rel=_cells[base+3]
-      a=field(1,source,3); b=field(1,target,3)
-      if source=target | rel<1 | rel>4 then return fail('invalid relationship edge')
-      if (rel=1 & (a\=2 | b\=3)) | (rel=2 & (a\=2 | b\=2)) | (rel=3 & (a\=3 | b\=3)) then return fail('inconsistent relationship kinds')
-    end
-    do i=0 to _num[5]-1
-      base=_bases[i*9+5]; a=field(1,_cells[base+1],3); bits=_cells[base+3]
-      if (a\=2 & a\=3) | bits<0 | bits>7 | (bits <and> 5)=0 then return fail('invalid member declaration')
-    end
-    do i=0 to _num[6]-1
-      bits=field(6,i,6)
-      if bits<0 | bits>1 then return fail('invalid callable flags')
-    end
-    do i=0 to _num[8]-1
-      base=_bases[i*9+8]; a=field(1,_cells[base+1],3); bits=field(2,_cells[base+2],6)
-      if (a\=0 & a\=3) | (_cells[base+3] <and> 4)=0 | (bits <and> 4)=0 then return fail('invalid factory bucket')
-    end
-    do i=0 to _num[9]-1
-      base=_bases[i*9+9]; source=_cells[base+1]; target=_cells[base+2]
-      a=field(1,source,3); b=field(1,_cells[base+3],3); bits=field(2,target,6)
-      if a\=3 | b\=2 | (bits <and> 4)=0 then return fail('invalid factory provider')
-      if find_factory(source,target)<0 then return fail('provider has no factory bucket')
-    end
-    _visits=_visits+_num[4]+_num[5]+_num[6]+_num[8]+_num[9]
-    if _num[4]>0 then do
-      if \acyclic(2) | \acyclic(3) then return fail('inheritance contains a cycle')
-    end
-    return 1
-
-  /* Kahn traversal over only inheritance edges of the selected relation. */
-  acyclic: method = .int
-    arg relation=.int
-    heads=.int[]; links=.int[]; degrees=.int[]; pending=.int[]
-    i=.int; base=.int; source=.int; target=.int; tail=.int; front=.int; edge=.int; n=.int; edges=.int
-    n=_num[1]; heads[n]=0; degrees[n]=0; edges=0
-    do i=0 to _num[4]-1
-      base=_bases[i*9+4]
-      if _cells[base+3]\=relation then iterate
-      source=_cells[base+1]+1; target=_cells[base+2]+1
-      degrees[target]=degrees[target]+1; links[i+1]=heads[source]; heads[source]=i+1; edges=edges+1
-    end
-    _visits=_visits+_num[4]
-    if edges=0 then return 1
-    tail=0
-    do i=1 to n
-      if degrees[i]=0 then do
-        tail=tail+1; pending[tail]=i
-      end
-    end
-    front=1
-    do while front<=tail
-      edge=heads[pending[front]]; front=front+1
-      do while edge>0
-        base=_bases[(edge-1)*9+4]; target=_cells[base+2]+1
-        degrees[target]=degrees[target]-1
-        if degrees[target]=0 then do
-          tail=tail+1; pending[tail]=target
-        end
-        edge=links[edge]
-        _visits=_visits+1
-      end
-    end
-    _visits=_visits+n+tail
-    return tail=n
-
   /* The composite keys below encode the native unsigned comparator fields
    * in big-endian order. Stable radix order supplies the final insertion-ID
    * tie break. A provider's final component is raw class name bytes. */
@@ -887,7 +842,6 @@ builder: class
     arg expose graph=.llrxbin..graph
     candidate=.llrxbin..graph(); pool=.binary; src=.int[]; t=.int; i=.int; j=.int; base=.int; ok=.int
     if _message\=='' then return 0
-    if semantic_checks()<0 then return 0
     pool=<at..binary>(0,_used) _pool
     if \candidate.prepare(pool,_num) then do
       call fail(candidate.error())
@@ -917,8 +871,124 @@ builder: class
       call fail(candidate.error())
       return 0
     end
+    message=check_semantic_rows(candidate,_visits)
+    if message\=='' then do
+      call fail(message)
+      return 0
+    end
     graph=candidate
     return 1
+
+/** Validate the semantic duties of a decoded RXG8/RXI8 graph.
+ * @param graph structured facts and indexes from an RXBIN 008 image
+ * @return native semantic diagnostic or the empty string on success
+ * The wire reader checks bounds, indexes and references. This owner checks
+ * identities, inheritance and the language-level relationships between rows.
+ */
+validate_semantics: procedure = .string
+  arg expose graph=.llrxbin..graph
+  visits=.int; table=.int; i=.int; key=.int; column=.int; hash=.int
+  if \graph.validate() then return graph.error()
+  if <blen>(graph.strings())=0 then return 'semantic graph has no string table'
+  do table=1 to 6
+    select table
+      when 1 then do; column=1; key=5; end
+      when 2 then do; column=2; key=7; end
+      when 6 then do; column=1; key=8; end
+      otherwise iterate
+    end
+    do i=0 to graph.count(table)-1
+      hash=graph_hash(graph.string_bytes(graph.field(table,i,column)) as .string)
+      if hash=graph.field(table,i,key) then iterate
+      if table=1 then return 'semantic graph has an invalid type node'
+      if table=2 then return 'semantic graph has an invalid member node'
+      return 'semantic graph has an invalid callable node'
+    end
+  end
+  return check_semantic_rows(graph,visits)
+
+/* Insertion computes identity hashes in the builder. Both paths validate
+ * the completed relationship kinds after all forward types have resolved. */
+check_semantic_rows: procedure = .string
+  arg expose graph=.llrxbin..graph, expose visits=.int
+  i=.int; a=.int; b=.int; relation=.int; bits=.int
+  do i=0 to graph.count(4)-1
+    a=graph.field(1,graph.field(4,i,1),3); b=graph.field(1,graph.field(4,i,2),3)
+    relation=graph.field(4,i,3)
+    if (relation=1 & (a\=2 | b\=3)) | (relation=2 & (a\=2 | b\=2)) | (relation=3 & (a\=3 | b\=3)) then return 'semantic graph relationship kinds are inconsistent'
+  end
+  do i=0 to graph.count(5)-1
+    a=graph.field(1,graph.field(5,i,1),3); bits=graph.field(5,i,3)
+    if (a\=2 & a\=3) | bits>7 | (bits <and> 5)=0 then return 'semantic graph has an invalid member declaration'
+  end
+  do i=0 to graph.count(6)-1
+    if graph.field(6,i,6)>1 then return 'semantic graph has an invalid callable node'
+  end
+  visits=visits+graph.count(4)+graph.count(5)+graph.count(6)
+  message=check_factories(graph,visits)
+  if message\=='' then return message
+  if graph.count(4)>0 then do
+    if \inheritance_acyclic(graph,2,visits) | \inheritance_acyclic(graph,3,visits) then return 'semantic graph inheritance contains a cycle'
+  end
+  return ''
+
+/* Both indexes have (owner, member) as their leading key. A forward walk
+ * finds the factory for every provider, including repeated providers. */
+check_factories: procedure = .string
+  arg expose graph=.llrxbin..graph, expose visits=.int
+  i=.int; kind=.int; flags=.int; member=.int; owner=.int; bucket=.int
+  do i=0 to graph.count(8)-1
+    kind=graph.field(1,graph.field(8,i,1),3)
+    member=graph.field(8,i,2); flags=graph.field(8,i,3)
+    if (kind\=0 & kind\=3) | (flags <and> 4)=0 | (graph.field(2,member,6) <and> 4)=0 then return 'semantic graph has an invalid factory bucket'
+  end
+  bucket=0
+  do i=0 to graph.count(9)-1
+    id=graph.field(18,i,3)
+    owner=graph.field(9,id,1); member=graph.field(9,id,2)
+    kind=graph.field(1,graph.field(9,id,3),3); flags=graph.field(2,member,6)
+    if graph.field(1,owner,3)\=3 | kind\=2 | (flags <and> 4)=0 then return 'semantic graph has an invalid factory provider'
+    do while bucket<graph.count(8)
+      a=graph.field(17,bucket,1); b=graph.field(17,bucket,2)
+      if a>owner | (a=owner & b>=member) then leave
+      bucket=bucket+1
+    end
+    if bucket=graph.count(8) then return 'semantic graph provider has no factory bucket'
+    if graph.field(17,bucket,1)\=owner | graph.field(17,bucket,2)\=member then return 'semantic graph provider has no factory bucket'
+  end
+  visits=visits+graph.count(8)+graph.count(9)+bucket
+  return ''
+
+/* Kahn traversal. The outgoing index groups all targets of a source and
+ * relation contiguously, so no additional edge list is required. */
+inheritance_acyclic: procedure = .int
+  arg expose graph=.llrxbin..graph, relation=.int, expose visits=.int
+  heads=.int[]; counts=.int[]; degrees=.int[]; pending=.int[]
+  i=.int; source=.int; target=.int; tail=.int; front=.int; n=.int; edges=.int; at=.int
+  n=graph.count(1); counts[n]=0; degrees[n]=0; edges=0
+  do i=0 to graph.count(4)-1
+    if graph.field(13,i,2)\=relation then iterate
+    source=graph.field(13,i,1)+1; target=graph.field(13,i,3)+1
+    if counts[source]=0 then heads[source]=i
+    counts[source]=counts[source]+1; degrees[target]=degrees[target]+1; edges=edges+1
+  end
+  visits=visits+graph.count(4)
+  if edges=0 then return 1
+  tail=0
+  do i=1 to n
+    if degrees[i]=0 then do; tail=tail+1; pending[tail]=i; end
+  end
+  front=1
+  do while front<=tail
+    source=pending[front]; front=front+1
+    do at=heads[source] for counts[source]
+      target=graph.field(13,at,3)+1; degrees[target]=degrees[target]-1
+      if degrees[target]=0 then do; tail=tail+1; pending[tail]=target; end
+      visits=visits+1
+    end
+  end
+  visits=visits+n+tail
+  return tail=n
 
 radix_number: procedure
   arg expose key=.binary, start=.int, width=.int, value=.int

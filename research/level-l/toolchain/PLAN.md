@@ -46,8 +46,24 @@ remains gated by MB-AC6.
    4. Check the Debug product, parser clients, pure Rexx assembler and linker
       parity, installation alongside `rxas`, fixture integrity and hygiene.
       Report local platform limits. Leave bootstrap packaging to MB-STEP4.
-3. **MB-STEP3 (todo, MB-AC4)**. With stable binary and catalogue inputs,
-   qualify the two Rexx commands and record the debugger audit.
+3. **MB-STEP3 (done, MB-AC4)**. Both Level B tools install alongside the
+   native commands. Keep the native parser services and RXPA header generator.
+   1. Share RXBIN decoding, graph validation, named signatures and catalogue
+      descriptions. Check projected imports against fresh projections and
+      retain full executable images for compiler exits.
+   2. The [disassembler](../../../langtools/doc/user-guide.md#inspecting-rxbin-008-images)
+      shares the native round-trip panel. Retain the pool, graph, literal,
+      malformed-input and publication checks and the Unicode library rebuild
+      with three assemblers and both VMs.
+   3. The [operation exporter](../../../langtools/contract/README.md) checks
+      JSON against independent fixtures and the native command, including
+      external consumers, field policies, compatibility and invalid inputs.
+   4. [RXDB](../../../docs/ai-context/CREXX_DEBUGGING.md) loads the adjacent
+      library before recording the client boundary. Keep the Stage 1 test of
+      unstripped assembly and linking, source and TRACE mappings, stepping
+      and recovery from missing or empty clients.
+   5. Retain Debug packing, Release forging without size exclusions, product
+      and install inventory, incremental, isolation and hygiene checks.
 4. **MB-STEP4 (todo, MB-AC5–6)**. Integrate the bootstrap package and staged
    builds after STEP2 and STEP3. Validate relocation and obtain parity sign-off
    before changing the default tool selection.

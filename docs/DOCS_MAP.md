@@ -79,7 +79,7 @@ dialect targets.
 | Source owner | Responsibility |
 | --- | --- |
 | `compiler`, `assembler` | Current C compiler and assembler sources. Release 1 reduces the C Level B compiler and assembler to the handwritten bootstrap tools `rxc-boot` and `rxas-boot`. The production Rexx assembler owns optimisation. |
-| `linker`, `disassembler`, `contract` | Current C implementations define the behaviour of the planned pure-Rexx `rxlink`, `rxdas` and `crexx-contract`. During bootstrap, `rxvm` loads RXBIN 008 modules directly until the Rexx linker is available. |
+| `linker`, `disassembler`, `contract` | Native commands and services. The pure Rexx commands [llrxlink](../langtools/rxlink/), [llrxdas](../langtools/doc/user-guide.md#inspecting-rxbin-008-images) and [llcrexx-contract](../langtools/contract/README.md) build alongside them. |
 | `interpreter`, `preprocessor`, `debugger`, `cpacker` | VM execution, preprocessing, debugging and native packaging, with their component tests |
 | `binutils`, `platform`, `rxpa`, `messages` | Shared binary/platform/provider contracts and diagnostic data |
 | `driver` | `crexx`, build worker, supported `crxc` wrapper and driver tests |

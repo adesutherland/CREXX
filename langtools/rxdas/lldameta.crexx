@@ -1,0 +1,247 @@
+/* cREXX License (MIT). RXBIN 008 metadata to RXAS 1.0 directives. */
+options levelb
+namespace lldameta expose metadata
+import rxfnsb
+import llir
+import llrxgraph
+import lldapool
+import lldabytes
+
+trace_code: procedure = .string
+  arg code=.int, dump=.int
+  if dump then do
+    if code=0 then return '-'
+    return d2c(code)
+  end
+  if code=0 then return '""'
+  return '"'||d2c(code)||'"'
+
+/* Provider, inline and autoload records may reference different string
+ * records with the same spelling. Join by the exact symbol bytes. */
+symbol_bucket: procedure = .int
+  arg key=.binary, capacity=.int
+  h=.int; i=.int; h=0
+  do i=0 to <blen>(key)-1
+    h=(h*31+(<at..u8>(i) key)) <and> 2147483647
+  end
+  return (h <mod> capacity)+1
+
+metadata: class
+  _pool=.lldapool..pool
+  _globals=.int
+  _first=.int[]
+  _last=.int[]
+  _next=.int[]
+  _procbase=.int
+  _symbase=.int
+  _capacity=.int
+  _record=.int[]
+  _valid=.int
+
+  *: factory
+    return
+  prepare: method = .void
+    arg pool=.lldapool..pool, head=.int, words=.int, globals=.int
+    _pool=pool; _globals=globals; _valid=0
+    _procbase=words+1; _symbase=_procbase+pool.count()
+    _capacity=pool.count()+1
+    _first[_symbase+_capacity]=0; _last[_symbase+_capacity]=0
+    id=.int; tag=.int; pc=.int; visits=.int; row=.binary; fn=.int; procrow=.binary
+    id=head; visits=0
+    do while id<>4294967295
+      visits=visits+1
+      if visits>pool.count() then return
+      row=pool.payload(id); tag=pool.kind(id)
+      pc=<at..i64>(8) row
+      if tag=7 then do
+        fn=<at..u32>(28) row; procrow=pool.payload(fn)
+        if <at..i64>(8) procrow=-1 then do
+          call add(_procbase+fn+1,id)
+          pc=-1
+        end
+      end
+      if tag=16 | tag=20 | tag=22 then do
+        call add(_symbase+symbol_bucket(pool.bytes(<at..u32>(16) row),_capacity),id)
+      end
+      if pc>=0 & pc<=words & tag<>20 & tag<>22 then call add(pc+1,id)
+      id=<at..u32>(4) row
+    end
+    _valid=1
+    return
+
+  /* Stable lists by address and by imported procedure. A record can occur
+   * in two lists, so links index list nodes, not pool records. */
+  add: method = .void
+    arg bucket=.int, id=.int
+    node=_record[0]+1
+    _record[node]=id; _next[node]=0
+    if _first[bucket]=0 then _first[bucket]=node
+    else _next[_last[bucket]]=node
+    _last[bucket]=node
+    return
+  valid: method = .int
+    return _valid
+
+  imported: method = .void
+    arg expose out=.llir..writer, fn=.int
+    node=_first[_procbase+fn+1]
+    row=.binary; key=.binary; other=.binary; item=.int; bucket=.int; tag=.int
+    do while node>0
+      row=_pool.payload(_record[node])
+      call out.line(render(_record[node],0,0))
+      key=_pool.bytes(<at..u32>(16) row)
+      bucket=_symbase+symbol_bucket(key,_capacity)
+      do tag=16 to 22 by 2
+        if tag=18 then iterate
+        item=_first[bucket]
+        do while item>0
+          if _pool.kind(_record[item])=tag then do
+            other=_pool.payload(_record[item])
+            if _pool.bytes(<at..u32>(16) other)=key then call out.line(render(_record[item],0,0))
+          end
+          item=_next[item]
+        end
+      end
+      node=_next[node]
+    end
+    return
+
+  at_pc: method = .void
+    arg expose out=.llir..writer, pc=.int, locals=.int, entry=.int
+    phase=.int; node=.int; tag=.int; early=.int
+    /* Type declarations and symbol clears lead a new procedure's records. */
+    do phase=0 to entry
+      node=_first[pc+1]
+      do while node>0
+        tag=_pool.kind(_record[node])
+        early=tag>=10 & tag<=15
+        if entry=0 | phase<>early then call out.line('                '||render(_record[node],locals,0))
+        node=_next[node]
+      end
+    end
+    return
+
+  optional_string: method = .string
+    arg id=.int
+    if id=4294967295 then return '""'
+    return _pool.literal(id)
+
+  trace_line: method = .string
+    arg expose row=.binary, dump=.int, addr=.string
+    k=trace_code(<at..u8>(16) row,dump); src=trace_code(<at..u8>(17) row,dump)
+    typ=trace_code(<at..u8>(18) row,dump); reg=trace_code(<at..u8>(19) row,dump)
+    mode=<at..u32>(20) row; flags=<at..u32>(24) row; ref=<at..i64>(28) row
+    if <at..u8>(17) row=75 & ref<>-1 then ref=_pool.offset(ref)
+    sym=optional_string(<at..u32>(36) row); resolved=optional_string(<at..u32>(40) row)
+    step=<at..u32>(44) row; clause=<at..u32>(48) row
+    if dump then do
+      head='META-TRACE-EVENT'||addr||'kind='||k||' modes='||mode||' source='||src||' type='||typ||' reg='||reg||' value='||ref
+      return head||' step='||step||' clause='||clause||' flags='||flags||' symbol='||sym||' resolved='||resolved
+    end
+    return '.traceevent' k mode src typ reg ref step clause flags sym resolved
+
+  source_line: method = .string
+    arg expose row=.binary, dump=.int, addr=.string
+    file=_pool.literal(<at..u32>(16) row); source=_pool.literal(<at..u32>(20) row)
+    step=<at..u32>(24) row; clause=<at..u32>(28) row; line=<at..u32>(32) row
+    first=<at..u32>(36) row; last=<at..u32>(40) row; flags=<at..u32>(44) row
+    if dump then do
+      head='META-SOURCE-STEP'||addr||'step='||step||' clause='||clause||' flags='||flags
+      return head||' '||line||':'||first||'-'||last||' '||file||' '||source
+    end
+    return '.srcstep' step clause flags file line first last source
+
+  task_line: method = .string
+    arg expose row=.binary, dump=.int, addr=.string
+    id=<at..u32>(16) row; binding=<at..u32>(20) row; kind=<at..u32>(24) row
+    sym=_pool.literal(id)
+    if dump then return 'META-TASK-TARGET'||addr||sym||' kind='||kind||' '||_pool.literal(binding)
+    data=_pool.bytes(binding)
+    if <blen>(data)=80 then do
+      if (<at..binary>(0,5) data)='5258544201'x | data=llrxgraph..task_placeholder(_pool.bytes(id)) then do
+        if kind=1 then return '.task' sym 'procedure'
+        if kind=2 then return '.task' sym 'method'
+        return '.task' sym 'factory'
+      end
+    end
+    return '.meta '||sym||'=".task'||kind||'" '||_pool.literal(binding)
+
+  /** One renderer for both pool inspection and reassemblable source. */
+  render: method = .string
+    arg id=.int, locals=.int, dump=.int
+    row=_pool.payload(id); tag=_pool.kind(id)
+    addr=''
+    if dump then addr=' @0x'||lldabytes..addresshex(<at..i64>(8) row,6)||' '
+    if tag=17 then return source_line(row,dump,addr)
+    if tag=18 then return trace_line(row,dump,addr)
+    if tag=19 then return task_line(row,dump,addr)
+    sym=_pool.literal(<at..u32>(16) row)
+    prefix='.meta '||sym||'='
+    if tag=10 then do
+      if dump then return 'META-CLEAR'||addr||sym
+      return '.meta '||sym
+    end
+    second=_pool.literal(<at..u32>(20) row)
+    select tag
+      when 14 then do
+        if dump then return 'META-IMPLEMENTS'||addr||sym||' '||second
+        return prefix||second||' .implements'
+      end
+      when 16 then do
+        if dump then return 'META-INLINE'||addr||sym||' '||second
+        return prefix||'".inline" '||second
+      end
+      when 20 then do
+        flags=<at..u32>(24) row
+        if dump then return 'META-PROVIDER'||addr||'flags='||flags||' '||sym||' '||second
+        if flags=1 then return prefix||'".provider" '||second
+        return prefix||'".provider.optional" '||second
+      end
+      when 21 then do
+        if dump then return 'META-INITIALIZER'||addr||sym||' '||second
+        return prefix||'".initializer" ".void" '||second||' ""'
+      end
+      when 22 then do
+        if dump then return 'META-AUTOLOAD'||addr||sym||' '||second
+        return prefix||'".autoload" '||second
+      end
+      otherwise nop
+    end
+    fields=second||' '||_pool.literal(<at..u32>(24) row)
+    select tag
+      when 7 then do
+        fields=fields||' '||_pool.literal(<at..u32>(28) row)||' '||_pool.literal(<at..u32>(32) row)
+        if dump then return 'META-FUNC'||addr||sym||' '||fields
+        return prefix||fields
+      end
+      when 8 then do
+        r=<at..i64>(28) row
+        if dump then return 'META-REG'||addr||sym||'= '||fields||' r'||r
+        return prefix||fields||' '||lldapool..register_name(r,_globals,locals)
+      end
+      when 9 then do
+        fields=fields||' '||_pool.literal(<at..u32>(28) row)
+        if dump then return 'META-CONST'||addr||sym||'= '||fields
+        return prefix||fields
+      end
+      when 11 then do
+        if dump then return 'META-CLASS'||addr||sym||' '||fields
+        return prefix||fields||' .class'
+      end
+      when 12 then do
+        slot=<at..i64>(28) row
+        if dump then return 'META-ATTR'||addr||sym||' '||fields||' '||slot
+        return prefix||fields||' .attr '||slot
+      end
+      when 13 then do
+        if dump then return 'META-INTERFACE'||addr||sym||' '||fields
+        return prefix||fields||' .interface'
+      end
+      when 15 then do
+        fields=fields||' '||_pool.literal(<at..u32>(28) row)||' '||_pool.literal(<at..u32>(32) row)
+        if dump then return 'META-MEMBER'||addr||sym||' '||fields
+        return prefix||fields||' .member'
+      end
+      otherwise return ''
+    end
+    return ''

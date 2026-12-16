@@ -476,6 +476,12 @@ at a time. Separate build directories keep multiple runnable sets.
 The `incremental_build_graph` test uses a private Ninja project to check
 invalidation, execution and recovery against a fresh build.
 
+The `stage-l-tools` target also builds the pure Rexx disassembler
+[`llrxdas`](../../../langtools/doc/user-guide.md#inspecting-rxbin-008-images)
+and operation exporter [`llcrexx-contract`](operation_contracts.md#command-line).
+A normal install places them beside the native commands `rxdas` and
+`crexx-contract`. Both implementations remain available during bootstrap.
+
 ### Bootstrap assembler
 
 The normal build and install include `rxas-boot` alongside the default

@@ -1,0 +1,47 @@
+/* Build graph-only cases which Level B source syntax cannot express. */
+options levelb
+import rxfnsb
+import llrxgraph
+import llrxbin
+
+main: procedure = .int
+  arg argv = .string[]
+  image = .llrxbin..image()
+  if \image.decode(readbinary(argv[1])) then return 1
+  builder = .llrxgraph..builder()
+  if \builder.start() then return 1
+  service = builder.add_type('demo.service',3,0)
+  data = builder.add_type('demo.data',3,0)
+  base = builder.add_type('demo.base',3,0)
+  other = builder.add_type('demo.other',3,0)
+  unrelated = builder.add_type('demo.unrelated',3,0)
+  if \builder.add_edge(unrelated,base,3,0,2) then return 1
+  if \builder.add_edge(data,base,3,0,0) then return 1
+  if \builder.add_edge(data,other,3,0,1) then return 1
+  if \declare(builder,service,'execute','.data',0) then return 1
+  if \declare(builder,base,'a','.string',1) then return 1
+  if \declare(builder,data,'aa','.data',2) then return 1
+  escaped = 'z' || '0b'x || '\u00AF'
+  if \declare(builder,data,escaped,'.boolean',4) then return 1
+  field_type = '.string'
+  if argv[3] == 'conflict' then field_type = '.int'
+  if \declare(builder,other,'a',field_type,3) then return 1
+  graph = .llrxbin..graph()
+  if \builder.finish(graph) then return 1
+  /* These preserve all structural row bounds and index counts. */
+  if argv[3] == 'inconsistent' then do
+    if \graph.put_field(1,unrelated,3,2) then return 1
+  end
+  if argv[3] == 'identity' then do
+    if \graph.put_field(2,0,2,graph.field(2,1,2)) then return 1
+  end
+  raw = image.compose(image.moduledata(),image.pooldata(),graph,0)
+  if <blen>(raw) = 0 then return 1
+  if writebinary(argv[2],raw) <> <blen>(raw) then return 1
+  return 0
+
+declare: procedure = .int
+  arg expose builder = .llrxgraph..builder, owner = .int, name = .string, ret = .string, ordinal = .int
+  member = builder.add_member(name,ret,'',1)
+  if member < 0 then return 0
+  return builder.add_declaration(owner,member,1,0,ordinal)

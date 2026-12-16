@@ -170,9 +170,26 @@ rxdb llm
 mode batches Enter-driven stepping in groups of `50` filtered trace events and
 prints that policy in the banner and running prompt.
 
-RXDB is experimental for the Release 1 beta line. Keep automated coverage to a
-small launch/usage smoke test until the debugger command model and UI contract
-are promoted into release scope.
+RXDB is experimental for the Release 1 beta line. The packaged command uses
+the native assembler and linker. It links the debugger and GUI with the
+runtime modules they reference, strips their source metadata, and uses
+`rxcpack` and `rxvml` to build the executable. On interactive startup it uses
+`rxfs..loadpath()` to load the adjacent `library.rxbin` before it records the
+first client module number. This makes the full Level B library available to
+late-loaded clients while keeping library modules outside the stepping range.
+The packaged command links the filesystem provider statically. A bytecode
+launch under `rxbvm` can supply `rxfs.rxplugin` explicitly. The `l` command
+accepts a positive module number as success and reports a load error for
+zero or a negative status.
+
+The `rxdb_stage1` check compiles the GUI first, assembles it with `llrxas`,
+and uses that image as a compiler import for `rxdb.crexx`. Both compiles
+also use the staged Level B library and compiler exits. The check assembles
+the debugger with `llrxas` and uses `llrxlink` to link the debugger, GUI
+and runtime dependencies with source metadata intact. It checks that a TRACE
+event resolves to its source clause in each debugger module, then steps a
+client through a library call and return in both the Stage 1 image and the
+packaged debugger. The `rxdb_usage_smoke` check covers the packaged help text.
 
 The certified `TRACE` compiler exit also has a log-friendly `TRACE LLM` mode.
 It writes escaped JSON-lines-style records through the trace runtime and can be

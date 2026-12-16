@@ -607,12 +607,13 @@ add_test(NAME levell_product_inventory COMMAND ${CMAKE_COMMAND}
 set_tests_properties(levell_product_inventory PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS" TIMEOUT 30 LABELS "level-l;essential")
 crexx_register_test_prep_targets(TESTS levell_product_inventory
   TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
-    rxlang rxlanglib llrxlink llrxas llrxastext llfileoutput llbinmeta)
+    rxlang rxlanglib llrxlink llrxas llrxdas llcrexx-contract llrxastext llfileoutput llbinmeta)
 
 # Inspect the products configured for this build, including their exact private imports.
 add_test(NAME levell_package_closures COMMAND ${CMAKE_COMMAND}
   -DROOT=${CMAKE_SOURCE_DIR}
   -DBUILD=${CMAKE_BINARY_DIR}
+  "-DPROJECTOR=$<$<TARGET_EXISTS:crexx-import-image>:$<TARGET_FILE:crexx-import-image>>"
   -DCONFIG=$<CONFIG>
   -P "${CMAKE_CURRENT_SOURCE_DIR}/check_package_closures.cmake")
 set_tests_properties(levell_package_closures PROPERTIES

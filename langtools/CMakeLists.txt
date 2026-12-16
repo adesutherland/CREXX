@@ -188,6 +188,9 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
   add_subdirectory(common)
   add_subdirectory(rxlink)
   add_subdirectory(rxas)
+  include(cmake/RxbinTool.cmake)
+  add_subdirectory(rxdas)
+  add_subdirectory(contract)
   include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
   crexx_add_packed_executable(rxlang
     IMAGE_STEM "${_ll_root}/L2/rxlang-linked"

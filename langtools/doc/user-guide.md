@@ -4008,6 +4008,25 @@ views derive from the complete type; no separate view field is inferred.
 The [metadata attribute fixture](../tests/metadata-attributes.crexx) shows these
 field queries and their error cases.
 
+### Inspecting RXBIN 008 images
+
+Run `llrxdas -g -o example example.rxbin` to write an RXAS listing and a
+graph summary to `example.rxas`. Leave out `-o` for standard output. Use
+`-p` for the full constant pool, `-l` for a semicolon-separated search path
+and `-E UTF-8` for text output. The command reads binary input, checks every
+image before publication and preserves an existing destination on failure.
+Each module has its own header, globals, procedures and address space.
+Reassemble a multi-module listing one module at a time. Keep its generated
+`.const` declarations with their module and retain the order of `.jcase`
+entries. Binary RXI1 metadata stays in hexadecimal form.
+
+The tool-local service `llrxdas..disassemble(raw, out, all, summary)` takes
+a binary image and an `llir..writer`. Pass 1 for the full pool or graph
+report respectively. Publish only if the returned diagnostic and the
+finished output's error are both empty. The CLI allows 512 MiB of output.
+Use [llcrexx-contract](../contract/README.md) to export or compare an
+operation contract from a compiled image.
+
 ### Selected callable classification
 
 Use `llbinmeta` classification to distinguish an exported procedure from a

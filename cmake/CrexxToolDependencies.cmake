@@ -5,7 +5,7 @@ include_guard(GLOBAL)
 # For bytecode producers depend on the tool's semantic inputs instead. Keep
 # the target dependency as well, including for commands launched by a script.
 set(_crexx_build_tools rxc rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxtvm
-    rxvme rxbvme rxforge llrxlink llrxas rxlang rxpp)
+    rxvme rxbvme rxforge llrxlink llrxas llrxdas llcrexx-contract rxlang rxpp)
 set(_crexx_stamp_dir "${CMAKE_BINARY_DIR}/tool-inputs/$<CONFIG>")
 
 function(crexx_add_tool_command)

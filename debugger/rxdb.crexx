@@ -32,6 +32,7 @@ options levelb
 namespace rxdb expose stephandler
 import rxfnsb
 import rxdbgui
+import rxfs
 
 main: procedure = .int expose controller gui next_instruction last_instruction mode watch auto_steps_remaining
     arg cmd_line = .string[]
@@ -57,8 +58,9 @@ main: procedure = .int expose controller gui next_instruction last_instruction m
     gui = .rxdbtextgui(ui_mode)
 
     call gui.banner()
+    /* Load client BIFs before setting the debugger/client module boundary. */
     say "Loading CREXX Runtime Library Modules"
-    if controller.load_library("../cmake-build-debug/lib/rxfnsb") = 0 then say "Error Loading CREXX Runtime Library Modules"
+    if controller.load_library(rxfs..loadpath()) <= 0 then say "Error Loading CREXX Runtime Library Modules"
 
     last_loaded_module = ""
     first_client_module = 0
@@ -100,7 +102,7 @@ main: procedure = .int expose controller gui next_instruction last_instruction m
           if c2 = "" then say "File name missing"
           else do
             mod_num = controller.load_module(c2)
-            if mod_num = 0 then say "Error Loading module" c2
+            if mod_num <= 0 then say "Error Loading module" c2
             else do
               say "Module" c2 "loaded #"mod_num
               last_loaded_module = c2

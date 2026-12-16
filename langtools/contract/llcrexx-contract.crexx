@@ -1,0 +1,672 @@
+/* cREXX License (MIT). Build-time operation contract exporter. */
+options levelb
+import llrxbin
+import llrxgraph
+import rxfnsb
+import rxjson
+
+main: procedure = .int
+  arg argv = .string[]
+  command = .exporter()
+  return command.run(argv)
+
+usage: procedure = .string
+  nl = '0a'x
+  return 'usage: crexx-contract --rxbin FILE --operation OWNER.MEMBER \' || nl || nl ||,
+         '       --contract-version MAJOR.MINOR.PATCH --output FILE \' || nl || nl ||,
+         '       [--nullable TYPE.FIELD] [--optional-field TYPE.FIELD] \' || nl || nl ||,
+         '       [--error TYPE] [--previous FILE]'
+
+diagnose: procedure = .int
+  arg message = .string
+  target = 'stderr'
+  mode = 'w'
+  handle = 0
+  assembler fopen handle,target,mode
+  line = 'crexx-contract: ' || message || '0a'x
+  assembler fwrite handle,line
+  return 1
+
+/* The CLI accepts literal paths. FOPEN reserves these three unqualified
+ * spellings for process streams, so qualify a user's file of the same name. */
+file_path: procedure = .string
+  arg path = .string
+  if path == 'stdin' | path == 'stdout' | path == 'stderr' then return './' || path
+  return path
+
+/* The CLI accepts any number of digits. Compatibility comparisons additionally
+ * require unsigned 32-bit components, as in the published tool. */
+version_parts: procedure = .int
+  arg value = .string, bounded = .int, expose parts = .int[]
+  cursor = 1
+  do component = 1 to 3
+    start = cursor
+    number = 0
+    do while cursor <= length(value)
+      digit = pos(substr(value,cursor,1),'0123456789') - 1
+      if digit < 0 then leave
+      if bounded then do
+        number = 10 * number + digit
+        if number > 4294967295 then return 0
+      end
+      cursor = cursor + 1
+    end
+    if cursor = start then return 0
+    parts[component] = number
+    if component < 3 then do
+      if substr(value,cursor,1) \== '.' then return 0
+      cursor = cursor + 1
+    end
+  end
+  return cursor > length(value)
+
+boolean_text: procedure = .string
+  arg flag = .int
+  if flag then return 'true'
+  return 'false'
+
+/* The format-1 byte spelling uses lowercase hex in Unicode escapes. Skip
+ * complete escape pairs so that a literal backslash followed by u is intact. */
+contract_quote: procedure = .string
+  arg text = .string
+  quoted = jsonquote(text)
+  if pos('\u',quoted) = 0 then return quoted
+  bytes = quoted as .binary
+  do i = 0 to <blen>(bytes)-2
+    if <at..u8>(i) bytes <> 92 then iterate
+    i = i+1
+    if <at..u8>(i) bytes <> 117 then iterate
+    do j = i+1 to i+4
+      digit = <at..u8>(j) bytes
+      if digit >= 65 & digit <= 70 then <at..u8>(j) bytes = digit+32
+    end
+    i = i+4
+  end
+  return bytes as .string
+
+field_json: procedure = .string
+  arg name = .string, required = .int, nullable = .int, schema = .string
+  return '{"name": ' || contract_quote(name) || ', "required": ' || boolean_text(required) ||,
+         ', "nullable": ' || boolean_text(nullable) || ', "schema": ' || schema || '}'
+
+record_json: procedure = .string
+  arg name = .string
+  return '{"kind": "record", "type": ' || contract_quote(name) || '}'
+
+json_list: procedure = .string
+  arg items = .string[], indent = .string
+  result = '['
+  do i = 1 to items[0]
+    if i > 1 then result = result || ','
+    result = result || '0a'x || indent || '  ' || items[i]
+  end
+  if items[0] > 0 then result = result || '0a'x
+  return result || indent || ']'
+
+exporter: class
+  _rxbin = .string
+  _operation = .string
+  _version = .string
+  _output = .string
+  _previous = .string
+  _has_previous = .int
+  _nullable = .string[]
+  _optional = .string[]
+  _error_types = .string[]
+  _nullable_used = .int[]
+  _optional_used = .int[]
+  _graph = .llrxbin..graph
+  _error = .string
+  _inputs = .string[]
+  _result = .string
+  _error_names = .string[]
+  _errors = .string[]
+  _record_seen = .int[]
+  _record_names = .string[]
+  _record_defs = .string[]
+
+  *: factory
+    return
+
+  run: method = .int
+    arg argv = .string[]
+    seen = 0
+    do i = 1 to argv[0] by 2
+      option = argv[i]
+      if option == '--help' | option == '-h' then do
+        say usage()
+        return 0
+      end
+      if i = argv[0] then return diagnose("option '" || option || "' requires a value" || '0a'x || usage())
+      value = argv[i+1]
+      select
+        when option == '--rxbin' then do; _rxbin = value; seen = seen <or> 1; end
+        when option == '--operation' then do; _operation = value; seen = seen <or> 2; end
+        when option == '--contract-version' then do; _version = value; seen = seen <or> 4; end
+        when option == '--output' then do; _output = value; seen = seen <or> 8; end
+        when option == '--previous' then do; _previous = value; _has_previous = 1; end
+        when option == '--error' then _error_types[_error_types[0]+1] = value
+        when option == '--nullable' then _nullable[_nullable[0]+1] = value
+        when option == '--optional-field' then _optional[_optional[0]+1] = value
+        otherwise return diagnose("unknown option '" || option || "'" || '0a'x || usage())
+      end
+    end
+    if seen <> 15 then return diagnose('--rxbin, --operation, --contract-version and --output are required' || '0a'x || usage())
+    parts = .int[]
+    if \version_parts(_version,0,parts) then return diagnose("contract version '" || _version || "' must be MAJOR.MINOR.PATCH")
+    if \build() then return diagnose(_error)
+    text = document()
+    if _has_previous then do
+      comparison = .compatibility()
+      message = comparison.check(_previous,text)
+      if message \== '' then return diagnose(message)
+    end
+    return publish(text)
+
+  publish: method = .int
+    arg text = .string
+    handle = 0; mode = 'wb'; status = 0; closed = 0
+    path = file_path(_output)
+    assembler fopen handle,path,mode
+    if handle = 0 then return diagnose("cannot open contract output '" || _output || "'")
+    raw = text as .binary
+    assembler fwriteb handle,raw
+    assembler ferror status,handle
+    assembler fclose closed,handle
+    if status <> 0 | closed <> 0 then return diagnose("failed writing contract output '" || _output || "'")
+    return 0
+
+  fail: method = .int
+    arg message = .string
+    _error = message
+    return 0
+
+  spelling: method = .string
+    arg table = .int, row = .int, column = .int
+    return _graph.string_bytes(_graph.field(table,row,column)) as .string
+
+  build: method = .int
+    dot = lastpos('.',_operation)
+    if dot < 2 | dot = length(_operation) then return fail('operation must be a fully qualified interface member')
+    owner_name = left(_operation,dot-1); member_name = substr(_operation,dot+1)
+    raw = .binary
+    do
+      raw = readbinary(file_path(_rxbin))
+    on signal
+      return fail("cannot open RXBIN '" || _rxbin || "'")
+    end
+    image = .llrxbin..image()
+    if \image.decode(raw) then return fail("cannot read RXBIN '" || _rxbin || "': " || image.error())
+    _graph = image.graphdata()
+    error = llrxgraph..validate_semantics(_graph)
+    if error \== '' then return fail("cannot read RXBIN '" || _rxbin || "': RXBIN 008 semantic graph is invalid: " || error)
+    owner = llrxgraph..wire_find(_graph,1,owner_name)
+    if owner < 0 | _graph.field(1,owner,3) <> 3 then return fail("operation owner '" || owner_name || "' is not a compiled Level B interface")
+    member = -1
+    do i = 0 to _graph.count(5)-1
+      if _graph.field(5,i,1) <> owner then iterate
+      candidate = _graph.field(5,i,2)
+      if spelling(2,candidate,1) \== member_name then iterate
+      if member >= 0 then return fail("operation '" || _operation || "' is overloaded or ambiguous")
+      member = candidate
+    end
+    if member < 0 then return fail("operation '" || _operation || "' is not declared by its interface")
+    if (_graph.field(2,member,6) <and> 7) <> 1 then return fail("operation '" || _operation || "' must be an abstract interface method")
+    if \operation_schema(member,owner_name) then return 0
+    return finish_options(owner_name)
+
+  operation_schema: method = .int
+    arg member = .int, owner_name = .string
+    name = .string; ret = .string; args = .string; types = .string[]; flags = .int[]; names = .string[]
+    if \llrxgraph..parse_named_signature(spelling(2,member,2),name,ret,args,types,flags,names) then return fail('malformed operation signature metadata')
+    do i = 1 to types[0]
+      if (flags[i] <and> 5) <> 0 then return fail("operation input '" || names[i] || "' uses a reference or vararg outside format 1")
+      if names[i] == '' then return fail('operation has an unnamed input')
+      value = schema(types[i],owner_name,0)
+      if value == '' then return 0
+      _inputs[i] = field_json(names[i],(flags[i] <and> 2) = 0,0,value)
+    end
+    _result = schema(ret,owner_name,1)
+    return _result \== ''
+
+  finish_options: method = .int
+    arg owner_name = .string
+    i = .int; record_name = .string
+    do i = 1 to _error_types[0]
+      value = build_schema(_error_types[i],owner_name,0,record_name)
+      if value == '' then return 0
+      if record_name == '' then return fail("error type '" || _error_types[i] || "' must be a payload interface")
+      do j = 1 to i-1
+        if _error_names[j] == record_name then return fail("error type '" || record_name || "' is declared more than once")
+      end
+      _error_names[i] = record_name
+      _errors[i] = value
+    end
+    do i = 1 to _nullable[0]
+      if \_nullable_used[i] then return fail("nullable field '" || _nullable[i] || "' is not present in the reachable payload contract")
+    end
+    do i = 1 to _optional[0]
+      if \_optional_used[i] then return fail("optional field '" || _optional[i] || "' is not present in the reachable payload contract")
+    end
+    return 1
+
+  resolve: method = .int
+    arg text = .string, context = .string
+    exact = llrxgraph..wire_find(_graph,1,text)
+    if declared(exact) then return exact
+    candidate = .string
+    short = llrxgraph..normalize_type(text)
+    if left(short,1) == '.' then short = substr(short,2)
+    if pos('.',short) = 0 then do
+      candidate = left(context,lastpos('.',context)) || short
+      exact = llrxgraph..wire_find(_graph,1,candidate)
+      if declared(exact) then return exact
+    end
+    matching = -1
+    suffix = '.' || short
+    do i = 0 to _graph.count(1)-1
+      if \declared(i) then iterate
+      candidate = spelling(1,i,1)
+      if candidate \== short & right(candidate,length(suffix)) \== suffix then iterate
+      if matching >= 0 then do
+        call fail "type '" || text || "' is ambiguous in compiled metadata; use a fully qualified Level B type"
+        return -1
+      end
+      matching = i
+    end
+    if matching < 0 then call fail "type '" || text || "' does not resolve to a compiled class or interface"
+    return matching
+
+  declared: method = .int
+    arg id = .int
+    kind = _graph.field(1,id,3)
+    return id >= 0 & (kind = 2 | kind = 3)
+
+  schema: method = .string
+    arg text = .string, context = .string, allow_void = .int
+    record_name = .string
+    return build_schema(text,context,allow_void,record_name)
+
+  build_schema: method = .string
+    arg text = .string, context = .string, allow_void = .int, expose record_name = .string
+    record_name = ''
+    bracket = pos('[',text)
+    if bracket > 0 then do
+      if substr(text,bracket) \== '[*]' then do
+        call fail "type '" || text || "' is not a one-dimensional dynamic array supported by format 1"
+        return ''
+      end
+      item = schema(left(text,bracket-1),context,0)
+      if item == '' then return ''
+      return '{"kind": "array", "items": ' || item || '}'
+    end
+    select
+      when text == '.void' then do
+        if allow_void then return '{"kind": "void"}'
+        call fail 'payload field type .void is unsupported'
+      end
+      when text == '.string' then return '{"kind": "string"}'
+      when text == '.boolean' then return '{"kind": "boolean"}'
+      when text == '.int' then return '{"kind": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807}'
+      when text == '.float' then return '{"kind": "number", "finite": true}'
+      when text == '.decimal' then return '{"kind": "string", "encoding": "crexx-decimal"}'
+      when text == '.binary' then return '{"kind": "string", "contentEncoding": "base64"}'
+      when text == '.object' | text == '.unknown' | left(text,10) == 'reference ' then call fail "type '" || text || "' is outside the fail-closed format-1 contract slice"
+      otherwise do
+        id = resolve(text,context)
+        if id < 0 then return ''
+        name = spelling(1,id,1)
+        if _graph.field(1,id,3) <> 3 then do
+          call fail "payload type '" || name || "' is a concrete class; format 1 exports Level B interfaces only"
+          return ''
+        end
+        if \add_record(id,name) then return ''
+        record_name = name
+        return record_json(name)
+      end
+    end
+    return ''
+
+  /* Mark the record before following field schemas. A self-referential field
+   * names its record, whereas a cycle in inheritance is an error. */
+  add_record: method = .int
+    arg id = .int, name = .string
+    if _record_seen[id+1] then return 1
+    _record_seen[id+1] = 1
+    names = .string[]; fields = .string[]; visiting = .int[]
+    if \collect(id,name,names,fields,visiting) then return 0
+    sorted = sorted_values(names,fields)
+    _record_names[_record_names[0]+1] = name
+    _record_defs[_record_defs[0]+1] = '{"name": ' || contract_quote(name) || ', "kind": "record", "fields": ' || json_list(sorted,'    ') || '}'
+    return 1
+
+  collect: method = .int
+    arg id = .int, record_name = .string, expose names = .string[], expose fields = .string[], expose visiting = .int[]
+    if visiting[id+1] = 1 then return fail('cyclic payload-interface inheritance')
+    if visiting[id+1] = 2 then return 1
+    i = .int
+    visiting[id+1] = 1
+    do i = 0 to _graph.count(4)-1
+      if _graph.field(4,i,1) <> id | _graph.field(4,i,3) <> 3 then iterate
+      parent = _graph.field(4,i,2)
+      if _graph.field(1,parent,3) <> 3 then return fail('invalid interface inheritance metadata')
+      if \collect(parent,record_name,names,fields,visiting) then return 0
+    end
+    do i = 0 to _graph.count(5)-1
+      if _graph.field(5,i,1) <> id then iterate
+      if \collect_field(i,id,record_name,names,fields) then return 0
+    end
+    visiting[id+1] = 2
+    return 1
+
+  collect_field: method = .int
+    arg row = .int, id = .int, record_name = .string, expose names = .string[], expose fields = .string[]
+    member = _graph.field(5,row,2); name = spelling(2,member,1)
+    prefix = "payload interface '" || record_name || "' member '" || name || "'"
+    if (_graph.field(5,row,3) <and> 7) <> 1 then return fail(prefix || ' is not an abstract field method')
+    symbol = .string; ret = .string; args = .string; types = .string[]; flags = .int[]
+    if \llrxgraph..parse_signature(spelling(2,member,2),symbol,ret,args,types,flags) then return fail("malformed signature metadata for '" || record_name || '.' || name || "'")
+    if types[0] > 0 then return fail(prefix || ' has arguments; fields must be zero-argument methods')
+    path = record_name || '.' || name
+    nullable = marked(path,_nullable,_nullable_used)
+    optional = marked(path,_optional,_optional_used)
+    value = schema(ret,spelling(1,id,1),0)
+    if value == '' then return 0
+    field = field_json(name,\optional,nullable,value)
+    do i = 1 to names[0]
+      if names[i] \== name then iterate
+      if field == fields[i] then return 1
+      return fail("payload interface '" || record_name || "' has conflicting inherited field '" || name || "'")
+    end
+    names[names[0]+1] = name; fields[fields[0]+1] = field
+    return 1
+
+  document: method = .string
+    types = sorted_values(_record_names,_record_defs)
+    errors = sorted_values(_error_names,_errors)
+    nl = '0a'x
+    return '{' || nl || '  "format": "crexx.operation-contract",' || nl || '  "formatVersion": 1,' || nl ||,
+           '  "contractVersion": ' || contract_quote(_version) || ',' || nl || '  "operation": ' || contract_quote(_operation) || ',' || nl ||,
+           '  "input": ' || json_list(_inputs,'  ') || ',' || nl || '  "result": ' || _result || ',' || nl ||,
+           '  "errors": ' || json_list(errors,'  ') || ',' || nl || '  "types": ' || json_list(types,'  ') || nl || '}' || nl
+
+marked: procedure = .int
+  arg path = .string, paths = .string[], expose used = .int[]
+  found = 0
+  do i = 1 to paths[0]
+    if paths[i] == path then do; used[i] = 1; found = 1; end
+  end
+  return found
+
+/* Names in the RXG8 pool cannot contain a NUL. Sorting a name followed by
+ * this separator preserves the bytewise order even when one is a prefix. */
+sorted_values: procedure = .string[]
+  arg names = .string[], values = .string[]
+  i = .int
+  ordered = .string[]
+  do i = 1 to names[0]
+    ordered[i] = names[i] || '00'x || values[i]
+  end
+  call arraysort ordered
+  do i = 1 to ordered[0]
+    ordered[i] = substr(ordered[i],pos('00'x,ordered[i])+1)
+  end
+  return ordered
+
+/* Both documents use one projection. Identities discard presentation order
+ * and retain only the facts relevant to the format-1 evolution rules. */
+projection: class
+  _doc = .rxjson..jsondocument
+  _keys = .string[]
+  _schemas = .string[]
+  _required = .int[]
+  _nullable = .int[]
+  _version = .string
+  _operation = .string
+  _message = .string
+
+  *: factory
+    return
+
+  parse: method = .string
+    arg source = .string
+    _doc = .rxjson..jsondocument(source)
+    if \_doc.valid() then do
+      prefix = left(source,_doc.error_position()-1) as .binary
+      offset = <blen>(prefix)
+      reason = _doc.error()
+      /* The command reports the cursor after consuming an invalid delimiter.
+       * The library points at that delimiter instead. EOF has no such byte. */
+      if _doc.error_position() <= length(source) then do
+        if reason == 'missing colon after object member' | reason == 'missing comma or object terminator' | reason == 'missing comma or array terminator' | reason == 'unescaped control character in JSON string' then offset = offset+1
+      end
+      return 'malformed previous contract JSON at byte' offset
+    end
+    root = _doc.root()
+    if _doc.node_type(root) \== 'object' then return 'previous contract is not a complete JSON object'
+    if attr(root,'format','string') \== 'crexx.operation-contract' | value(root,'formatVersion') \== '1' then return 'previous contract is not crexx.operation-contract format version 1'
+    if \is_kind(root,'contractVersion','string') | \is_kind(root,'operation','string') then return 'previous contract lacks version or operation identity'
+    _version = value(root,'contractVersion'); _operation = value(root,'operation')
+    node = _doc.member(root,'input')
+    if _doc.node_type(node) \== 'array' then return 'previous contract input must be an array'
+    if \fields(node,'input:') then return _message
+    node = _doc.member(root,'result')
+    if node <= 0 then return 'previous contract lacks a result schema'
+    schema = canonical(node)
+    if _message \== '' then return _message
+    if \add('result',schema,1,0) then return _message
+    i = .int
+    node = _doc.member(root,'errors')
+    if _doc.node_type(node) \== 'array' then return 'previous contract errors must be an array'
+    children = .int[]
+    count = _doc.children(node,children)
+    do i = 1 to count
+      schema = canonical(children[i])
+      if _message \== '' then return _message
+      if \add('error:' || schema,schema,1,0) then return _message
+    end
+    node = _doc.member(root,'types')
+    if _doc.node_type(node) \== 'array' then return 'previous contract types must be an array'
+    count = _doc.children(node,children)
+    do i = 1 to count
+      child = children[i]
+      if \is_kind(child,'name','string') | \is_kind(child,'fields','array') then return 'invalid record definition in previous contract'
+      if \fields(_doc.member(child,'fields'),'field:' || value(child,'name') || '.') then return _message
+    end
+    return ''
+
+  is_kind: method = .int
+    arg parent = .int, key = .string, kind = .string
+    return _doc.node_type(_doc.member(parent,key)) == kind
+
+  value: method = .string
+    arg parent = .int, key = .string
+    return _doc.node_get(_doc.member(parent,key))
+
+  attr: method = .string
+    arg parent = .int, key = .string, kind = .string
+    if \is_kind(parent,key,kind) then return ''
+    return value(parent,key)
+
+  canonical: method = .string
+    arg node = .int
+    if \is_kind(node,'kind','string') then do
+      _message = 'previous contract contains an invalid schema object'
+      return ''
+    end
+    kind = value(node,'kind')
+    select
+      when kind == 'void' | kind == 'boolean' then return kind
+      when kind == 'integer' then do
+        if value(node,'minimum') == '-9223372036854775808' & value(node,'maximum') == '9223372036854775807' then return 'integer:i64'
+      end
+      when kind == 'number' then do
+        if attr(node,'finite','boolean') == 'true' then return 'number:finite'
+      end
+      when kind == 'record' then do
+        if is_kind(node,'type','string') then return 'record:' || value(node,'type')
+      end
+      when kind == 'array' then do
+        item = _doc.member(node,'items')
+        if item > 0 then return 'array:(' || canonical(item) || ')'
+      end
+      when kind == 'string' then do
+        if _doc.member(node,'encoding') > 0 then do
+          if attr(node,'encoding','string') == 'crexx-decimal' then return 'string:crexx-decimal'
+        end
+        else if _doc.member(node,'contentEncoding') > 0 then do
+          if attr(node,'contentEncoding','string') == 'base64' then return 'string:base64'
+        end
+        else return 'string'
+      end
+      otherwise nop
+    end
+    _message = 'previous contract contains an unsupported or incomplete format-1 schema'
+    return ''
+
+  fields: method = .int
+    arg node = .int, prefix = .string
+    children = .int[]
+    count = _doc.children(node,children)
+    do i = 1 to count
+      child = children[i]
+      if \is_kind(child,'name','string') | \is_kind(child,'required','boolean') | \is_kind(child,'nullable','boolean') | _doc.member(child,'schema') <= 0 then do
+        _message = 'invalid field in previous contract'
+        return 0
+      end
+      schema = canonical(_doc.member(child,'schema'))
+      if _message \== '' then return 0
+      if \add(prefix || value(child,'name'),schema,value(child,'required') == 'true',value(child,'nullable') == 'true') then return 0
+    end
+    return 1
+
+  add: method = .int
+    arg key = .string, schema = .string, required = .int, nullable = .int
+    if find(key) > 0 then do
+      _message = "previous or current contract has duplicate identity '" || key || "'"
+      return 0
+    end
+    slot = _keys[0]+1
+    _keys[slot] = key; _schemas[slot] = schema; _required[slot] = required; _nullable[slot] = nullable
+    return 1
+
+  find: method = .int
+    arg key = .string
+    do i = 1 to _keys[0]
+      if _keys[i] == key then return i
+    end
+    return 0
+
+  version: method = .string
+    return _version
+
+  operation: method = .string
+    return _operation
+
+  /* Return the strongest version increase required for the old entries. */
+  changed: method = .int
+    arg current = .projection
+    level = 0
+    if _operation \== current.operation() then return 2
+    do i = 1 to _keys[0]
+      change = current.matching(_keys[i],_schemas[i],_required[i],_nullable[i])
+      if change > level then level = change
+    end
+    return level
+
+  matching: method = .int
+    arg key = .string, schema = .string, required = .int, nullable = .int
+    i = find(key)
+    if i = 0 then return 2
+    if schema \== _schemas[i] | (nullable & \_nullable[i]) | (\required & _required[i]) then return 2
+    if nullable <> _nullable[i] | required <> _required[i] then return 1
+    return 0
+
+  added: method = .int
+    arg previous = .projection
+    level = 0
+    do i = 1 to _keys[0]
+      if previous.find(_keys[i]) > 0 then iterate
+      if left(_keys[i],6) \== 'error:' & _required[i] then return 2
+      level = 1
+    end
+    return level
+
+compatibility: class
+  *: factory
+    return
+
+  check: method = .string
+    arg path = .string, current_source = .string
+    previous_source = .string
+    message = read_previous(path,previous_source)
+    if message \== '' then return message
+    previous = .projection(); current = .projection()
+    message = previous.parse(previous_source)
+    if message \== '' then return message
+    message = current.parse(current_source)
+    if message \== '' then return message
+    old = .int[]; new = .int[]; prior = previous.version(); version = current.version()
+    if \version_parts(prior,1,old) | \version_parts(version,1,new) then return 'contract versions must use MAJOR.MINOR.PATCH'
+    do i = 1 to 3
+      if new[i] > old[i] then leave
+      if new[i] < old[i] then return 'contract version' version 'is older than previous' prior
+    end
+    change = intmax(previous.changed(current),current.added(previous))
+    if change = 2 & new[1] <= old[1] then return 'breaking contract change requires a major version increase from' prior
+    if change = 1 & new[1] = old[1] & new[2] <= old[2] then return 'additive contract change requires a minor version increase from' prior
+    return ''
+
+/* Limit the read itself to 16 MiB plus the over-limit sentinel byte. */
+read_previous: procedure = .string
+  arg path = .string, expose source = .string
+  handle = 0; mode = 'rb'; limit = 16777217; data = .binary; status = 0; closed = 0
+  filename = file_path(path)
+  assembler fopen handle,filename,mode
+  if handle = 0 then return "cannot open previous contract '" || path || "'"
+  chunk = .binary; eof = 0
+  do while <blen>(data) < limit
+    size = intmin(32768,limit-<blen>(data))
+    assembler freadb chunk,handle,size
+    assembler bappend data,chunk
+    assembler ferror status,handle
+    if status <> 0 then leave
+    assembler feof eof,handle
+    if eof then leave
+    if <blen>(chunk) = 0 then do; status = 1; leave; end
+  end
+  assembler fclose closed,handle
+  if status <> 0 | closed <> 0 then return "failed reading previous contract '" || path || "'"
+  if <blen>(data) = limit then return "previous contract '" || path || "' is unreadable or exceeds 16 MiB"
+  overflow = depth_overflow(data)
+  if overflow >= 0 then return 'malformed previous contract JSON at byte' overflow
+  source = data as .string
+  return ''
+
+/* Match the native maximum value depth before entering the JSON parser.
+ * Quotes and escape pairs protect delimiters in strings. */
+depth_overflow: procedure = .int
+  arg data = .binary
+  depth = 0; quoted = 0
+  do i = 0 to <blen>(data)-1
+    byte = <at..u8>(i) data
+    if quoted then do
+      if byte = 92 then i = i+1
+      else if byte = 34 then quoted = 0
+      iterate
+    end
+    select byte
+      when 93 then depth = depth-1
+      when 125 then depth = depth-1
+      when 32 then nop
+      when 9 then nop
+      when 10 then nop
+      when 13 then nop
+      otherwise do
+        if depth > 128 then return i
+        if byte = 34 then quoted = 1
+        if byte = 91 | byte = 123 then depth = depth+1
+      end
+    end
+  end
+  return -1

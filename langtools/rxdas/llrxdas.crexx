@@ -1,0 +1,257 @@
+/* cREXX License (MIT). RXBIN 008 disassembly service. */
+options levelb
+namespace llrxdas expose disassemble
+import rxfnsb
+import llrxbin
+import llrxgraph
+import llrxascatalog
+import llrxas
+import llir
+import lldabytes
+import lldapool
+import lldatables
+import lldameta
+
+graph_summary: procedure = .string
+  arg expose graph=.llrxbin..graph
+  text='* RXBIN 008 GRAPH types='||graph.count(1)||' relationships='||graph.count(4)||' members='||graph.count(2)
+  text=text||' declarations='||graph.count(5)||' callables='||graph.count(6)
+  return text||' factories='||graph.count(8)||' providers='||graph.count(9)
+
+/** Decode all concatenated images. The caller owns the output budget and
+ * may publish the writer only after an empty diagnostic and a clean finish.
+ * Neither file names nor native constant offsets participate in decoding. */
+disassemble: procedure = .string
+  arg expose raw=.binary, expose out=.llir..writer, all=0, summary=0
+  start=.int; n=.int; extent=.int; i=.int; previous=.int; number=.int
+  reader=.llrxbin..image(); cat=.llrxascatalog..catalog()
+  magic='cReXx008' as .binary; start=0; n=<blen>(raw)
+  if n=0 then return 'empty file'
+  pool=.lldapool..pool
+  do while start<n
+    if n-start<304 then return 'truncated RXBIN 008 header'
+    if <at..i64>(start) raw <> <at..i64>(0) magic then return 'invalid RXBIN 008 header'
+    extent=<at..i64>(start+16) raw
+    if extent<304 | extent>n-start then return 'invalid RXBIN 008 extent'
+    if \reader.decode(<at..binary>(start,extent) raw) then do
+      if left(reader.error(),6)=='Graph:' then return 'RXBIN 008 semantic graph is invalid: '||reader.error()
+      return reader.error()
+    end
+    mods=reader.moduledata(); pools=reader.pooldata(); graph=reader.graphdata()
+    diagnostic=llrxgraph..validate_semantics(graph)
+    if diagnostic\=='' then return 'RXBIN 008 semantic graph is invalid: '||diagnostic
+    previous=-1
+    do i=0 to mods.count()-1
+      number=mods.poolindex(i)
+      if previous<>number then pool=.lldapool..pool(pools,number)
+      previous=number
+      if summary then call out.line(graph_summary(graph))
+      listing=.module_listing()
+      err=listing.emit(out,mods,i,pool,graph,cat,all)
+      if err\=='' then return err
+    end
+    start=start+extent
+  end
+  return ''
+
+module_listing: class
+  _pool=.lldapool..pool
+  _meta=.lldameta..metadata
+  _tables=.lldatables..tables
+  _mods=.llrxbin..modules
+  _graph=.llrxbin..graph
+  _cat=.llrxascatalog..catalog
+  _cells=.binary
+  _words=.int
+  _globals=.int
+  _locals=.int
+  _proc=.int[]
+  _label=.int[]
+  _exposed=.int[]
+  _aliases=.int[]
+  _flags=.int[]
+  _error=.string
+
+  *: factory
+    return
+
+  emit: method = .string
+    arg expose out=.llir..writer, mods=.llrxbin..modules, m=.int, pool=.lldapool..pool, graph=.llrxbin..graph, cat=.llrxascatalog..catalog, all=.int
+    _pool=pool; _mods=mods; _cat=cat; _graph=graph; _error=''
+    _cells=mods.cellbytes(m); _words=mods.wordcount(m); _globals=mods.headerfield(m,1)
+    _meta=.lldameta..metadata()
+    call _meta.prepare(pool,mods.headerfield(m,4),_words,_globals)
+    if \_meta.valid() then return 'invalid metadata chain'
+    _tables=.lldatables..tables()
+    if \index_module(mods.headerfield(m,2),mods.headerfield(m,3)) then return 'invalid procedure or exposure chain'
+    if \scan() then return 'invalid branch target'
+    border=copies('*',79)
+    call out.line(border)
+    call out.line('* MODULE - '||(mods.namebytes(m) as .string))
+    call out.line('* DESCRIPTION - '||(mods.descriptionbytes(m) as .string))
+    call out.line()
+    call dump(out,all)
+    call out.line()
+    call out.line('* CODE SEGMENT - Size 0x'||lldabytes..addresshex(_words))
+    call out.line()
+    call out.line('.globals='||_globals)
+    call declarations(out)
+    call instructions(out)
+    call out.line(border)
+    call out.line()
+    return _error
+
+  index_module: method = .int
+    arg proc=.int, exposed=.int
+    _proc[_words+1]=0; _label[_words+1]=0
+    visits=.int; row=.binary; pc=.int; visits=0
+    do while proc<>4294967295
+      visits=visits+1
+      if visits>_pool.count() then return 0
+      row=_pool.payload(proc)
+      pc=<at..i64>(8) row
+      if pc>=0 & pc<_words then _proc[pc+1]=proc+1
+      proc=<at..u32>(0) row
+    end
+    do while exposed<>4294967295
+      if _exposed[0]>=_pool.count() then return 0
+      _exposed[_exposed[0]+1]=exposed
+      row=_pool.payload(exposed)
+      exposed=<at..u32>(0) row
+    end
+    return 1
+
+  /* First pass records targets and the first use of each large binary.
+   * Resolve jump tables before deciding whether a private alias is needed. */
+  scan: method = .int
+    pc=.int; op=.int; arity=.int; k=.int; code=.int; value=.int; owner=.int
+    sig=.binary; pc=0; owner=-1
+    do while pc<_words
+      if _proc[pc+1]>0 then owner=pc
+      op=<packed..int>(pc) _cells; sig=_cat.signature(op) as .binary; arity=<blen>(sig)
+      do k=0 to arity-1
+        code=<at..u8>(k) sig; value=<packed..int>(pc+k+1) _cells
+        if code=76 then do
+          if value<0 | value>_words then return 0
+          _label[value+1]=1
+        end
+        if code=66 then do
+          jump=k=arity-1 & llrxas..tablemode(_cat.mnemonic(op))\==''
+          if jump then call _tables.observe(_cat.mnemonic(op),value,owner,_pool.bytes(value),_words,_pool.offset(value))
+          if _pool.large(value) then do
+            if _flags[0]<value+1 then _flags[value+1]=0
+            if _flags[value+1]=0 then _aliases[_aliases[0]+1]=value
+            if jump & _flags[value+1]=0 then _flags[value+1]=1
+            if \jump then _flags[value+1]=2
+          end
+        end
+      end
+      pc=pc+arity+1
+    end
+    call _tables.finish()
+    return 1
+
+  dump: method = .void
+    arg expose out=.llir..writer, all=.int
+    title='* CONSTANT POOL - Size 0x'||lldabytes..addresshex(_pool.size())||'.  Dump of '
+    count=.int; id=.int
+    if all then do
+      call out.line(title||'all entries (option -p used):')
+      count=_pool.count()
+    end
+    else do
+      call out.line(title||'EXPOSED entries only (option -p not used):')
+      count=_exposed[0]
+    end
+    call out.line()
+    do i=1 to count
+      id=i-1
+      if \all then id=_exposed[i]
+      call out.write('* 0x'||lldabytes..addresshex(_pool.offset(id),6)||' ')
+      if _pool.kind(id)<7 then call out.line(_pool.summary(id))
+      else call out.line(_meta.render(id,0,1))
+    end
+    return
+
+  alias_name: method = .string
+    arg id=.int
+    return '§rxdas.const.'||lldabytes..addresshex(_pool.offset(id))
+
+  declarations: method = .void
+    arg expose out=.llir..writer
+    i=.int; id=.int; row=.binary; fn=.int
+    do i=1 to _aliases[0]
+      id=_aliases[i]
+      if _flags[id+1]=1 & _tables.name(id)\=='' then iterate
+      call out.write('.const '||alias_name(id)||' binary ')
+      call out.line(_pool.literal(id))
+    end
+    do i=1 to _exposed[0]
+      id=_exposed[i]; row=_pool.payload(id)
+      if _pool.kind(id)=5 then call out.line('g'||(<at..i32>(4) row)||' .expose='||_pool.text(id))
+      else if <at..u32>(8) row then do
+        fn=<at..u32>(4) row
+        call out.line(_pool.literal(fn)||' .expose='||_pool.text(id))
+        call _meta.imported(out,fn)
+      end
+    end
+    return
+
+  proc_header: method = .void
+    arg expose out=.llir..writer, id=.int
+    row=_pool.payload(id); _locals=<at..i32>(4) row
+    header=lldabytes..padded(_pool.literal(id),15)||' .locals='||_locals
+    exposure=<at..u32>(16) row
+    if exposure<>4294967295 then header=header||' .expose='||_pool.text(exposure)
+    call out.line()
+    call out.line(header)
+    return
+
+  operand: method = .string
+    arg op=.int, k=.int, code=.int, value=.int
+    select code
+      when 82 then return lldapool..register_name(value,_globals,_locals)
+      when 76 then return 'lb_'||lldabytes..addresshex(value)
+      when 73 then return value as .string
+      when 67 then return lldabytes..quote(d2c(value) as .binary,39)
+      when 83 then do
+        kind=_mods.graph_operand(op,k)
+        if kind>0 then do
+          text=''
+          if \llrxgraph..source_text(_graph,kind,value,text) then _error='RXBIN 008 semantic graph is invalid'
+          return lldabytes..quote(text as .binary)
+        end
+      end
+      when 66 then do
+        if llrxas..tablemode(_cat.mnemonic(op))\=='' then do
+          name=_tables.name(value)
+          if name\=='' then return name
+        end
+        if _pool.large(value) then return alias_name(value)
+      end
+      otherwise nop
+    end
+    return _pool.literal(value)
+
+  instructions: method = .void
+    arg expose out=.llir..writer
+    pc=.int; op=.int; k=.int; arity=.int; sig=.binary; pc=0; _locals=0
+    do while pc<_words
+      entry=_proc[pc+1]>0; label=''
+      if entry then call proc_header(out,_proc[pc+1]-1)
+      else if _label[pc+1] then label='lb_'||lldabytes..addresshex(pc)||':'
+      call _meta.at_pc(out,pc,_locals,entry)
+      if entry then call out.write(_tables.declarations(pc))
+      call out.write(_tables.cases(pc))
+      op=<packed..int>(pc) _cells; sig=_cat.signature(op) as .binary; arity=<blen>(sig)
+      text=' '||_cat.mnemonic(op)||' '
+      do k=0 to arity-1
+        if k>0 then text=text||','
+        text=text||operand(op,k,<at..u8>(k) sig,<packed..int>(pc+k+1) _cells)
+      end
+      note=' * 0x'||lldabytes..addresshex(pc,6)||':'||lldabytes..addresshex(op,4)||' '||_cat.description(op)
+      call out.line(lldabytes..padded(label,15)||lldabytes..padded(text,45)||note)
+      pc=pc+arity+1
+    end
+    call _meta.at_pc(out,pc,_locals,0)
+    return

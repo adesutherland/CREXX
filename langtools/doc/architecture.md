@@ -384,6 +384,22 @@ consumers. Neither metadata reader supplies source parsing or backend semantics.
 publishes an existing output through an exclusively claimed sibling staging
 directory; failed construction/write/close preserves the prior destination.
 
+The Level B tools `llrxdas` and `llcrexx-contract` share the `llrxbin` wire
+reader and `llrxgraph..validate_semantics`. The former checks bounds, indexes
+and references. The latter checks identity hashes, relationship kinds,
+inheritance cycles and factory providers across the decoded graph. Graph
+construction shares those relationship checks. The catalogue carries display
+descriptions separately from operand signatures and execution facts.
+
+The disassembler indexes procedure entries, metadata and branch targets by
+module-local address. It resolves imported declarations by procedure and
+symbol, and reconstructs tables before choosing aliases for large binary
+operands. Generated identifiers use the native 64-bit listing offsets.
+Wire record IDs remain the only lookup keys for constants. The operation
+exporter shares signature parsing with the graph builder and retains parameter
+names for the JSON contract. Both tools build with the production SDK and
+have no dependency on the research tree.
+
 The `crexx` driver recognizes the Level L source forms, builds generated
 providers before their consumers, tracks relevant tool/runtime inputs and links
 the shared SDK once per program. A reusable grammar library contains its

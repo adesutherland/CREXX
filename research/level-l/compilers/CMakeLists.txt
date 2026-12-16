@@ -2010,7 +2010,7 @@ if("c" IN_LIST _languages)
 endif()
 crexx_register_test_prep_targets(TESTS llcompiler_product_inventory TARGETS ${_selected}
   rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute rxlang rxlanglib
-  llrxas llrxlink llrxastext llfileoutput llbinmeta)
+  llrxas llrxlink llrxdas llcrexx-contract llrxastext llfileoutput llbinmeta)
 
 # Fixed source/handwritten-target panel, one ordinary compiler host and VM.
 # Broader retained compiler panels belong to their existing milestone owners.
@@ -2049,6 +2049,7 @@ if(CREXX_BUILD_TARGET_IO)
 endif()
 add_test(NAME llcompiler_package_closures COMMAND ${CMAKE_COMMAND}
   -DROOT=${CMAKE_SOURCE_DIR} -DBUILD=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
+  "-DPROJECTOR=$<$<TARGET_EXISTS:crexx-import-image>:$<TARGET_FILE:crexx-import-image>>"
   "-DLANGUAGES=${_languages}" -DTARGET_IO=$<BOOL:${CREXX_BUILD_TARGET_IO}>
   -P "${CMAKE_SOURCE_DIR}/langtools/tests/check_package_closures.cmake")
 set_tests_properties(llcompiler_package_closures PROPERTIES

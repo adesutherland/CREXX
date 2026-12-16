@@ -94,6 +94,8 @@ set(_core_commands
     rxbuild
     llrxlink
     llrxas
+    llrxdas
+    llcrexx-contract
 )
 
 set(_core_headers

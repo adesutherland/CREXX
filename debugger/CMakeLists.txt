@@ -11,9 +11,11 @@ crexx_add_import_root(debugger_imports
         FILES
                 "${CMAKE_BINARY_DIR}/bin/library.rxbin"
                 "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
         DEPENDS
                 library
                 compiler_exit_bin
+                fs
         COMMENT "Staging deterministic debugger imports ...")
 
 set(_rxdb_gui_source_root "${CMAKE_CURRENT_BINARY_DIR}/sources/rxdb_gui")
@@ -89,6 +91,8 @@ crexx_add_tool_command(
 
 add_executable(rxdb rxdb.c)
 
+include("${CMAKE_SOURCE_DIR}/rxpa/RXPluginFunction.cmake")
+configure_linker_for_static_lib(rxdb fs)
 target_link_libraries(rxdb rxvml rxpashim)
 
 add_dependencies(rxdb rxc rxas rxlink rxcpack library)
@@ -98,6 +102,9 @@ if(BUILD_TESTING)
              COMMAND $<TARGET_FILE:rxdb> --help)
     set_tests_properties(rxdb_usage_smoke
             PROPERTIES PASS_REGULAR_EXPRESSION "Usage: rxdb \\[text\\|plain\\|llm\\]")
+    if(NOT CREXX_LEVEL_L_STANDALONE)
+        add_subdirectory(tests)
+    endif()
 endif()
 
 crexx_finalize_directory_qa_tiers()
