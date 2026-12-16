@@ -34,11 +34,7 @@ target_link_libraries(decnumber_test decnumber)
 include(${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin/RxvmPluginFunction.cmake)
 
 # Add the decnumber dynamic plugin library
-add_dynamic_rxvmplugin_target(mc_decimal_dynamic mc_decimal.c)
-# The plugin helper already links platform. Put its consumer first so the
-# static dependency does not cause a second platform archive on the link line.
-get_target_property(_mc_plugin_links mc_decimal_dynamic LINK_LIBRARIES)
-set_property(TARGET mc_decimal_dynamic PROPERTY LINK_LIBRARIES decnumber ${_mc_plugin_links})
+add_dynamic_rxvmplugin_target(mc_decimal_dynamic mc_decimal.c LINK_LIBRARIES decnumber)
 # Set the output name to mc_decimal
 set_target_properties(mc_decimal_dynamic PROPERTIES OUTPUT_NAME mc_decimal)
 

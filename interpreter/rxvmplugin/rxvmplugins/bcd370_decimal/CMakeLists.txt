@@ -15,9 +15,9 @@ set(_bcd370_inc
         ${CMAKE_SOURCE_DIR}/platform
         ${CMAKE_SOURCE_DIR}/binutils/include)
 
-add_dynamic_rxvmplugin_target(bcd370_decimal_dynamic bcd370_decimal.c)
+add_dynamic_rxvmplugin_target(bcd370_decimal_dynamic bcd370_decimal.c LINK_LIBRARIES decnumber)
 target_include_directories(bcd370_decimal_dynamic PRIVATE ${_bcd370_inc})
-target_link_libraries(bcd370_decimal_dynamic decnumber ${CREXX_MATH_LIBRARY})
+target_link_libraries(bcd370_decimal_dynamic ${CREXX_MATH_LIBRARY})
 set_target_properties(bcd370_decimal_dynamic PROPERTIES OUTPUT_NAME bcd370_decimal)
 
 add_static_rxvmplugin_target(bcd370_decimal_manual bcd370_decimal.c)

@@ -23,9 +23,9 @@ set(_dfp128_inc
         ${CMAKE_SOURCE_DIR}/platform
         ${CMAKE_SOURCE_DIR}/binutils/include)
 
-add_dynamic_rxvmplugin_target(dfp128_decimal_dynamic ${_dfp128_sources})
+add_dynamic_rxvmplugin_target(dfp128_decimal_dynamic ${_dfp128_sources} LINK_LIBRARIES decnumber)
 target_include_directories(dfp128_decimal_dynamic PRIVATE ${_dfp128_inc})
-target_link_libraries(dfp128_decimal_dynamic decnumber ${CREXX_MATH_LIBRARY})
+target_link_libraries(dfp128_decimal_dynamic ${CREXX_MATH_LIBRARY})
 set_target_properties(dfp128_decimal_dynamic PROPERTIES OUTPUT_NAME dfp128_decimal)
 
 add_static_rxvmplugin_target(dfp128_decimal_manual ${_dfp128_sources})
