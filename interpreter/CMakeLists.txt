@@ -857,6 +857,8 @@ if(_crexx_build_jit_orc)
         if(TARGET rxstdlib_forge_wasm)
             list(APPEND _rxforge_test_prep_targets rxstdlib_forge_wasm)
         endif()
+        # Each VM's harness launches a sequence of native Forge compilations.
+        # Keep their wall-clock limits independent of other concurrent tests.
         add_test(NAME rxvm_jit_aot_rxbvm
                 COMMAND "${Python3_EXECUTABLE}" -B
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.py"
@@ -864,7 +866,7 @@ if(_crexx_build_jit_orc)
                     $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>
                     $<TARGET_FILE:rxvme> "${CMAKE_BINARY_DIR}/bin/crexx${CMAKE_EXECUTABLE_SUFFIX}")
         set_tests_properties(rxvm_jit_aot_rxbvm PROPERTIES
-                LABELS "interpreter;jit;aot;rxforge;regression" TIMEOUT 120)
+                LABELS "interpreter;jit;aot;rxforge;regression" RUN_SERIAL TRUE TIMEOUT 120)
         crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxbvm
                 TARGETS rxbvm rxvme fs fs_static ${_rxforge_test_prep_targets})
 
@@ -950,7 +952,7 @@ if(_crexx_build_jit_orc)
                         $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>
                         $<TARGET_FILE:rxvme> "${CMAKE_BINARY_DIR}/bin/crexx${CMAKE_EXECUTABLE_SUFFIX}")
             set_tests_properties(rxvm_jit_aot_rxtvm PROPERTIES
-                    LABELS "interpreter;jit;aot;rxforge;regression" TIMEOUT 120)
+                    LABELS "interpreter;jit;aot;rxforge;regression" RUN_SERIAL TRUE TIMEOUT 120)
             crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxtvm
                     TARGETS rxtvm rxvme fs fs_static ${_rxforge_test_prep_targets})
             add_test(NAME rxvm_decimal_regression_pack_rxtvm

@@ -10051,12 +10051,13 @@ foreach(_bif_mode IN ITEMS opt noopt)
         LABELS "compiler;levelg" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
-# A small real consumer/refusal check for the one shared fixture owner.
+# This consumer/refusal check repeatedly invokes the complete toolchain.
+# Isolate its nested builds from the parallel compiler test pool.
 add_test(NAME contract_fixture_contract
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/contract_fixture_contract.py
         --bindir ${CMAKE_BINARY_DIR}/bin --work ${CMAKE_CURRENT_BINARY_DIR}/contract-fixture-control)
 set_tests_properties(contract_fixture_contract PROPERTIES
-    LABELS "compiler;qa-fixture" TIMEOUT 120
+    LABELS "compiler;qa-fixture" RUN_SERIAL TRUE TIMEOUT 120
     CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 
 # Ordinary consumers share preparations. Manual/instrumented commands retain
