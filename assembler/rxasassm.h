@@ -29,7 +29,31 @@
 #define CREXX_RXASASSM_H
 
 #include "rxas.h"
-#include "rxasgrmr.h"
+#include "rxas_tokens.h"
+
+/* RXAS syntax is ASCII. Never case-fold a byte of a UTF-8 name. */
+static inline unsigned char rxas_ascii_lower(unsigned char c) {
+    return c >= 'A' && c <= 'Z' ? (unsigned char)(c - 'A' + 'a') : c;
+}
+
+/* The bootstrap library has no queue. Route the grammar actions straight
+ * to the same emitter used by rxas -n. Opcode conversion and the shorthand
+ * directives .line and .task still run before this boundary. */
+#ifdef RXAS_BOOT
+#define rxasqlbl    rxaslabl
+#define rxasqmstp   rxasmestp
+#define rxasqmte    rxasmete
+#define rxasqmfu    rxasmefu
+#define rxasqmre    rxasmere
+#define rxasqmct    rxasmect
+#define rxasqmclss  rxasmeclss
+#define rxasqmattr  rxasmeattr
+#define rxasqmintf  rxasmeintf
+#define rxasqmimpl  rxasmeimpl
+#define rxasqmmemb  rxasmememb
+#define rxasqmil    rxasmeil
+#define rxasqmcl    rxasmecl
+#endif
 
 /* Queue code for the keyhole optimiser */
 void rxasquev(Assembler_Context *context, Assembler_Token *instrToken,

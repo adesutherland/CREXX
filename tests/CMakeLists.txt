@@ -428,6 +428,9 @@ set_tests_properties(crexx_expected_failure_contract PROPERTIES CREXX_PREP_NONE 
 # Native owners must be known before their executables exist.
 crexx_register_test_prep_targets(TESTS rxinteger_contract TARGETS test_rxinteger_contract)
 
+if(BUILD_TESTING)
+    add_subdirectory("${CMAKE_SOURCE_DIR}/assembler/tests" assembler-boot)
+endif()
 crexx_finalize_directory_qa_tiers()
 
 # Repository ownership and package composition: no compiler or nested build in
@@ -436,13 +439,12 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_program(CREXX_NINJA_EXECUTABLE ninja)
 if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
     add_test(NAME incremental_build_graph
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/cmake/tests/incremental/run.py"
-            --cmake "${CMAKE_COMMAND}" --ninja "${CREXX_NINJA_EXECUTABLE}"
-            --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas>
-            --rxlink $<TARGET_FILE:rxlink> --rxbvm $<TARGET_FILE:rxbvm>
-            --projector $<TARGET_FILE:crexx-import-image>
-            --runtime "${CMAKE_BINARY_DIR}/bin"
-            --version-file "${CMAKE_BINARY_DIR}/generated/VERSION")
+        COMMAND "${CMAKE_COMMAND}" "-DNINJA=${CREXX_NINJA_EXECUTABLE}"
+            "-DRXC=$<TARGET_FILE:rxc>" "-DRXAS=$<TARGET_FILE:rxas>"
+            "-DRXLINK=$<TARGET_FILE:rxlink>" "-DRXBVM=$<TARGET_FILE:rxbvm>"
+            "-DPROJECTOR=$<TARGET_FILE:crexx-import-image>" "-DRUNTIME=${CMAKE_BINARY_DIR}/bin"
+            "-DVERSION_FILE=${CMAKE_BINARY_DIR}/generated/VERSION"
+            -P "${CMAKE_SOURCE_DIR}/cmake/tests/incremental/run.cmake")
     set_tests_properties(incremental_build_graph PROPERTIES LABELS "cmake;build-graph;regression"
         TIMEOUT 120 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;crexx-import-image;library;compiler_exit_bin")
 endif()

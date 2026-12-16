@@ -28,8 +28,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
-#include "rxasgrmr.h"
 #include "rxas.h"
 #include "rxasassm.h"
 #include "rxfloatformat.h"
@@ -114,15 +112,17 @@ Assembler_Token* rxast_f(Assembler_Context* context, int type) {
             }
             break;
         case LABEL:
-            memcpy(token->token_value.string, token->token_source, token->length);
-            token->token_value.string[token->length-1] = 0; /* Remove the ":" */
-            for (c = (char*)token->token_value.string; *c; ++c) *c = (char) tolower(*c);
-            break;
         case ID:
-            memcpy(token->token_value.string, token->token_source, token->length);
-            token->token_value.string[token->length] = 0;
-            for (c = (char*)token->token_value.string; *c; ++c) *c = (char) tolower(*c);
+        case FUNC: {
+            /* Drop ':' or '()' and fold ASCII without passing signed UTF-8
+             * bytes to ctype or changing names in the host's locale. */
+            size_t length = token->length - (type == FUNC ? 2 : type == LABEL ? 1 : 0);
+            memcpy(token->token_value.string, token->token_source, length);
+            token->token_value.string[length] = 0;
+            for (c = (char*)token->token_value.string; *c; ++c)
+                *c = (char)rxas_ascii_lower(*c);
             break;
+        }
         case RREG:
         case GREG:
         case AREG:
@@ -133,12 +133,7 @@ Assembler_Token* rxast_f(Assembler_Context* context, int type) {
             token->token_value.integer = atoi(buffer); // NOLINT
             free(buffer);
             /* Subtype = type of register */
-            token->token_subtype = tolower(token->token_source[0]);
-            break;
-        case FUNC:
-            memcpy(token->token_value.string, token->token_source, token->length);
-            token->token_value.string[token->length-2] = 0; /* Remove the "()" */
-            for (c = (char*)token->token_value.string; *c; ++c) *c = (char) tolower(*c);
+            token->token_subtype = rxas_ascii_lower(token->token_source[0]);
             break;
         case CHAR:
             token->token_value.character = 0;

@@ -84,6 +84,7 @@ set(_core_commands
     rxc
     rxc-c
     rxas
+    rxas-boot
     rxlink
     rxdas
     rxvm

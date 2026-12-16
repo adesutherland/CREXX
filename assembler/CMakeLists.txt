@@ -18,8 +18,25 @@ add_custom_command(
         COMMENT "Create REXX ASSEMBLER Lexer..."
 )
 
+# The bootstrap closure must be buildable without generating any scanner,
+# parser or token header. Only the existing assembler owns optimization.
+set(rxas_core_sources
+        rxastoke.c rxaseror.c rxasassm.c rxaslib.c ../binutils/rxopmeta.c
+        rxas.h rxasassm.h rxas_tokens.h)
+set(rxas_core_includes . ../platform ../third_party/avl_tree ../third_party/utf8 ../binutils/include)
+add_library(rxas_boot_lib STATIC ${rxas_core_sources}
+        rxas_boot.h rxas_boot_scan.c rxas_boot_parse.c rxas_boot_emit.c)
+target_include_directories(rxas_boot_lib PRIVATE ${rxas_core_includes})
+target_compile_definitions(rxas_boot_lib PRIVATE RXAS_BOOT)
+target_link_libraries(rxas_boot_lib PRIVATE rxbin avl_tree platform)
+add_executable(rxas-boot rxasmain.c $<TARGET_OBJECTS:crexx_build_identity>)
+target_compile_definitions(rxas-boot PRIVATE RXAS_BOOT)
+target_include_directories(rxas-boot PRIVATE ${rxas_core_includes})
+target_link_libraries(rxas-boot PRIVATE rxas_boot_lib)
+set_target_properties(rxas_boot_lib rxas-boot PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED YES)
+
 # RXAS Library
-add_library(rxaslib STATIC rxastoke.c rxaseror.c ${CMAKE_CURRENT_BINARY_DIR}/rxasscan.c rxas_opt.c rxas_flow.c
+add_library(rxaslib STATIC ${rxas_core_sources} ${CMAKE_CURRENT_BINARY_DIR}/rxasscan.c rxas_opt.c rxas_flow.c
         rxas_flow_batch.c rxas_flow_batch.h
         rxas_flow_pass.c rxas_flow_pass.h
         rxas_flow_graph.c rxas_flow_graph.h rxas_flow_policy_view.c
@@ -29,13 +46,12 @@ add_library(rxaslib STATIC rxastoke.c rxaseror.c ${CMAKE_CURRENT_BINARY_DIR}/rxa
         rxas_flow_ssa.c rxas_flow_ssa.h
         rxas_flow_use.c rxas_flow_use.h
         rxas_flow_proof.c rxas_flow_proof.h
-        ${CMAKE_CURRENT_BINARY_DIR}/rxasgrmr.c ${CMAKE_CURRENT_BINARY_DIR}/rxasgrmr.h rxas.h
-        rxasassm.h rxasassm.c
+        ${CMAKE_CURRENT_BINARY_DIR}/rxasgrmr.c ${CMAKE_CURRENT_BINARY_DIR}/rxasgrmr.h
         ../third_party/avl_tree/rxastree.h
         ../third_party/utf8/utf.h ../binutils/include/rxbin.h ../binutils/include/rxopeffects.h
-        ../binutils/rxopmeta.c rxaslib.c rxas_dsl.c)
+        rxas_dsl.c)
 add_dependencies(rxaslib re2c lemon avl_tree platform)
-target_include_directories(rxaslib PRIVATE . ${CMAKE_CURRENT_BINARY_DIR} ../platform ../third_party/avl_tree ../third_party/utf8 ../binutils/include)
+target_include_directories(rxaslib PRIVATE ${rxas_core_includes} ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(rxaslib rxbin)
 
 if (ENABLE_PARSER_MODE)
@@ -57,4 +73,4 @@ if (ENABLE_PARSER_MODE)
 endif()
 
 # Published products owned by this component.
-crexx_install_targets(rxas rxaslib)
+crexx_install_targets(rxas rxaslib rxas-boot)

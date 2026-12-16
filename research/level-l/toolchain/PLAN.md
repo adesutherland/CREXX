@@ -2,11 +2,12 @@
 
 ## Milestone B — incremental builds and assembler cutover
 
-Keep Option A throughout MB-STEP1. The installed `rxas` and `rxlink` are the
+Keep Option A through MB-STEP3. The installed `rxas` and `rxlink` are the
 C tools. The pure Rexx tools retain their own names and build from local
 prerequisites. Default configure, build and install must work without
 `research/`. Each step requires review of its contracts and tests before
-promotion. Only the first step is in this increment.
+promotion. MB-STEP2 adds a separate bootstrap assembler. The default switch
+remains gated by MB-AC6.
 
 | Criterion | Acceptance |
 |---|---|
@@ -27,8 +28,24 @@ promotion. Only the first step is in this increment.
    describes packaging and the runtime exception for compiler exits.
    Maintain the edit matrix in `incremental_build_graph`, the metadata
    contract in `compiler_import_image` and failure recovery in `rxbin_publication`.
-2. **MB-STEP2 (todo, MB-AC3)**. After STEP1, build and qualify the minimal
-   assembler side by side with the current tools.
+2. **MB-STEP2 (done, MB-AC3)**. The C99 bootstrap assembler ships alongside
+   the existing tools. Retain these checks for changes to the shared assembler.
+   1. Move the STEP1 import and incremental tests to CMake, retaining the
+      independent fixtures, edit matrix, execution and failure checks.
+   2. Share token identities, literal conversion, RXAS emission, backpatching
+      and RXBIN publication. Use a bounded byte scanner, a line parser and
+      direct emission without optimizer queues. Preserve the existing
+      `ENABLE_PARSER_MODE` service. Check the bootstrap target's complete
+      build graph for generator, encoding-rule and optimizer dependencies.
+   3. Compare RXBIN 008 bytes with `rxas -n` on maintained and generated
+      inputs in `rxas_boot_parity`. Check malformed syntax, directive placement,
+      recovery and failure without publication in `test_rxas_05_boot_diagnostics`.
+      Exercise linked BIF, catalogue and grammar consumers on both VMs in
+      `rxas_boot_pipeline`. The [assembler guide](../../../docs/ai-context/RXAS_ASSEMBLER.md#bootstrap-assembler)
+      describes the scanner and diagnostic boundaries.
+   4. Check the Debug product, parser clients, pure Rexx assembler and linker
+      parity, installation alongside `rxas`, fixture integrity and hygiene.
+      Report local platform limits. Leave bootstrap packaging to MB-STEP4.
 3. **MB-STEP3 (todo, MB-AC4)**. With stable binary and catalogue inputs,
    qualify the two Rexx commands and record the debugger audit.
 4. **MB-STEP4 (todo, MB-AC5–6)**. Integrate the bootstrap package and staged

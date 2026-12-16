@@ -8,7 +8,7 @@ assembler library (`lib/rxfnsl/assemble/` -> `rxfnsl-rxas-assemble.rxbin`, built
 [`llrxgraph`](../../lib/rxfnsl/rxas/llrxgraph.crexx),
 [`llrxbin`](../../lib/rxfnsl/rxas/llrxbin.crexx),
 [`llrxi1splice`](../../lib/rxfnsl/rxas/llrxi1splice.crexx) and
-[`llrxi1capsule`](../../lib/rxfnsl/rxas/llrxi1capsule.crexx)) and its native-forged
+[`llrxi1capsule`](../../lib/rxfnsl/rxas/llrxi1capsule.crexx)) and its
 alternate command [`llrxas`](../../langtools/rxas/llrxas-cli.crexx) alongside
 [`llrxlink`](../../langtools/rxlink/llrxlink-cli.crexx) (see the
 [RXAS target and RXI1 guide](../../langtools/doc/rxas-design.md)). To keep
@@ -34,15 +34,31 @@ excess cost in the Rexx algorithm or, when evidence identifies a language or
 execution limitation, in Rexx, `rxvm` or `rxforge`. See the
 [Release 1 plan](../release-1-plan.md#expanded-release-1-product-target).
 
-The planned C bootstrap consists of the Level B compiler `rxc-boot` and the
-non-optimising assembler `rxas-boot`. Both use hand-written C lexers and
-parsers with zero Lemon or re2c dependencies. They recognise ASCII syntax
-and pass high bytes of UTF-8 through without Unicode classification tables.
-The production Rexx compilers own strict Unicode classification through Rexx
-libraries. `rxas-boot` resolves labels and procedures and emits runnable
-modules without the native peephole, CFG or SSA optimiser. Before the Rexx
-linker is built, `rxvm` loads the assembled modules directly as described in
-the [linker guide](RXLINK_LINKER.md#purpose).
+### Bootstrap assembler
+
+The separate C99 `rxas-boot` target builds and installs alongside `rxas`.
+Its [scanner](../../assembler/rxas_boot_scan.c) reads bounded byte spans,
+recognises ASCII syntax and Unicode space separators, and accepts high bytes
+in names. Strict Unicode classification belongs to the Rexx compilers. The
+[line parser](../../assembler/rxas_boot_parse.c) recovers at the next newline.
+It diagnoses embedded NUL bytes and incomplete operand lists, including a
+trailing comma before a final instruction with no terminating newline.
+After a malformed function header it resumes at the next function. Secondary
+diagnostics on invalid input can therefore differ from Lemon's recovery.
+An assembly error prevents publication and preserves an existing output.
+
+The bootstrap front end uses [fixed token IDs](../../assembler/rxas_tokens.h)
+and dispatches directly to the shared literal, opcode, metadata, backpatch
+and RXBIN writers. It builds without Lemon, re2c, `encoding.re`, parser
+services or optimizer passes. `ENABLE_PARSER_MODE` continues to select the
+editor service on the default assembler. The
+[bootstrap tests](../../assembler/tests/) compare IDs with the generated
+grammar, images with `rxas -n`, and linked consumers on the available VMs.
+See the [build guide](../books/crexx_programming_guide/Building_cRexx.md#bootstrap-assembler)
+for command-line options. The staged bootstrap with `rxc-boot` and the
+default tool switch remain separate milestones.
+
+### Source encoding
 
 RXAS `-E encoding` selects assembly input encoding before opening files.
 Desktop input remains UTF-8; explicit CMS/TSO raw profiles use the shared

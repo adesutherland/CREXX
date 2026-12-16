@@ -43,7 +43,7 @@ crexx_add_build_stage(stage-c0-native
 
 crexx_add_build_stage(stage-c1-toolchain
         DESCRIPTION "C1 core C toolchain"
-        REQUIRED_TARGETS rxc rxc-c rxas rxlink rxdas rxbvm rxvm rxforge rxseq rxcpack crexx-contract crexx-provider-package
+        REQUIRED_TARGETS rxc rxc-c rxas rxas-boot rxlink rxdas rxbvm rxvm rxforge rxseq rxcpack crexx-contract crexx-provider-package
         OPTIONAL_TARGETS rxtvm rxlean)
 
 crexx_add_build_stage(stage-b0-bootstrap

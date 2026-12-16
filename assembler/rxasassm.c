@@ -37,6 +37,133 @@
 #include <ctype.h>
 #include <limits.h>
 
+/* Both front ends present the same operand and directive forms. Expand
+ * them here before dispatch to queued or immediate emission. */
+void rxasque_span(Assembler_Context *context, Assembler_Token *instrToken,
+                  Assembler_Token *lastOperandToken) {
+    Assembler_Token **operands = 0;
+    Assembler_Token *operand = instrToken ? instrToken->token_next : 0;
+    size_t operandCount = 0;
+    size_t capacity = 0;
+
+    while (operand) {
+        if (operandCount == capacity) {
+            size_t newCapacity = capacity ? capacity * 2 : 4;
+            Assembler_Token **newOperands = realloc(operands,
+                                                     newCapacity * sizeof(*newOperands));
+            if (!newOperands) {
+                free(operands);
+                RX_PANIC_OOM("realloc rxas parsed operands",
+                             newCapacity * sizeof(*newOperands),
+                             context && context->file_name ? context->file_name : 0);
+            }
+            operands = newOperands;
+            capacity = newCapacity;
+        }
+        operands[operandCount++] = operand;
+        if (operand == lastOperandToken) break;
+        operand = operand->token_next;
+        if (operand) operand = operand->token_next; /* Skip the comma. */
+    }
+
+    rxasquev(context, instrToken, operands, operandCount);
+    free(operands);
+}
+
+void rxasque0(Assembler_Context *context, Assembler_Token *instrToken) {
+    rxasquev(context, instrToken, 0, 0);
+}
+
+void rxasque1(Assembler_Context *context, Assembler_Token *instrToken, Assembler_Token *operand1Token) {
+    Assembler_Token *operands[] = {operand1Token};
+    rxasquev(context, instrToken, operands, 1);
+}
+
+void rxasque2(Assembler_Context *context, Assembler_Token *instrToken, Assembler_Token *operand1Token,
+              Assembler_Token *operand2Token) {
+    Assembler_Token *operands[] = {operand1Token, operand2Token};
+    rxasquev(context, instrToken, operands, 2);
+}
+
+void rxasque3(Assembler_Context *context, Assembler_Token *instrToken, Assembler_Token *operand1Token,
+              Assembler_Token *operand2Token, Assembler_Token *operand3Token) {
+    Assembler_Token *operands[] = {operand1Token, operand2Token, operand3Token};
+    rxasquev(context, instrToken, operands, 3);
+}
+
+static int rxas_ascii_eq_ci(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        if (rxas_ascii_lower(*a++) != rxas_ascii_lower(*b++)) return 0;
+    }
+    return *a == 0 && *b == 0;
+}
+
+void rxasqmline(Assembler_Context *context, Assembler_Token *lineToken, Assembler_Token *fileToken) {
+    uint32_t step_num;
+    Assembler_Token *step, *clause, *flags, *zero, *empty;
+
+    if (!lineToken || lineToken->token_value.integer < 1 ||
+        (uint64_t)lineToken->token_value.integer > UINT32_MAX) {
+        rxaserat(context, lineToken, ".line number must be in 1..4294967295");
+        return;
+    }
+    if (fileToken) {
+        context->last_line_file = fileToken;
+    } else if (!context->last_line_file) {
+        context->last_line_file = rxas_tstr(
+                context, lineToken, context->file_name ? context->file_name : "");
+    }
+    if (context->next_line_step_id < UINT32_MAX) {
+        context->next_line_step_id++;
+    }
+    step_num = context->next_line_step_id;
+    step = rxas_tint(context, lineToken, (rxinteger)step_num);
+    clause = rxas_tint(context, lineToken, (rxinteger)step_num);
+    flags = rxas_tint(context, lineToken,
+                      (rxinteger)(RXBIN_SOURCE_AUTHORED | RXBIN_SOURCE_EXACT));
+    zero = rxas_tint(context, lineToken, 0);
+    empty = rxas_tstr(context, lineToken, "");
+    rxasqmstp(context, step, clause, flags, context->last_line_file,
+              lineToken, zero, zero, empty);
+}
+
+void rxasqmtask(Assembler_Context *context, Assembler_Token *symbol, Assembler_Token *kindToken) {
+    const char *option_str = ".task1";
+    Assembler_Token *option_tok;
+
+    if (!symbol || ((const char *)symbol->token_value.string)[0] == '\0') {
+        rxaserat(context, symbol, ".task requires a non-empty callable symbol");
+        return;
+    }
+    if (kindToken) {
+        if (kindToken->token_type == INT) {
+            if (kindToken->token_value.integer == 1) option_str = ".task1";
+            else if (kindToken->token_value.integer == 2) option_str = ".task2";
+            else if (kindToken->token_value.integer == 3) option_str = ".task3";
+            else {
+                rxaserat(context, kindToken,
+                         "Task target kind must be 1 (procedure), 2 (method) or 3 (factory)");
+                return;
+            }
+        } else {
+            const char *k = (const char *)kindToken->token_value.string;
+            if (rxas_ascii_eq_ci(k, "procedure") || strcmp(k, "1") == 0 || strcmp(k, ".task1") == 0) {
+                option_str = ".task1";
+            } else if (rxas_ascii_eq_ci(k, "method") || strcmp(k, "2") == 0 || strcmp(k, ".task2") == 0) {
+                option_str = ".task2";
+            } else if (rxas_ascii_eq_ci(k, "factory") || strcmp(k, "3") == 0 || strcmp(k, ".task3") == 0) {
+                option_str = ".task3";
+            } else {
+                rxaserat(context, kindToken,
+                         "Task target kind must be procedure, method, factory or 1..3");
+                return;
+            }
+        }
+    }
+    option_tok = rxas_tstr(context, symbol, option_str);
+    rxasqmil(context, symbol, option_tok, 0);
+}
 
 static int mnemonic_matches(const char *mnemonic, const char *table_name) {
     int i = 0;

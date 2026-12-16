@@ -28,7 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rxasgrmr.h"
+#include "rxas_tokens.h"
 #include "rxas.h"
 
 /* Compares the position (line / column) of a and b

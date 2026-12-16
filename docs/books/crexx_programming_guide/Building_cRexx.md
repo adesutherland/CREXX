@@ -476,6 +476,21 @@ at a time. Separate build directories keep multiple runnable sets.
 The `incremental_build_graph` test uses a private Ninja project to check
 invalidation, execution and recovery against a fresh build.
 
+### Bootstrap assembler
+
+The normal build and install include `rxas-boot` alongside the default
+`rxas` and the pure Rexx `llrxas`. To build just the non-optimising C99
+assembler in a configured tree, run
+`cmake --build build --target rxas-boot`. This target needs neither
+Lemon nor re2c. Other tools in a full build still use those generators.
+
+Run `build/bin/rxas-boot -o example.rxbin example.rxas` to produce the same
+RXBIN 008 image as `rxas -n` for valid RXAS 1.0 input. Use `-l directory`
+for source lookup and `-d` for a token trace. Both `-n` and uppercase `-O`
+leave optimisation disabled on this command. Use lowercase `-o` for the
+output name. The assembler reports malformed input and leaves a previous
+output intact. Run `rxas-boot --help` for the remaining options.
+
 ## Use of cRexx to build cRexx
 
 cRexx is used to build the library of built-in functions that are written in Rexx (and,
@@ -496,6 +511,7 @@ we built cRexx on. These are
 | cRexx   | cRexx compiler driver                           |
 | rxc     | cRexx compiler                                  |
 | rxas    | cRexx assembler                                 |
+| rxas-boot | Non-optimising C99 bootstrap assembler        |
 | rxlink  | cRexx linker                                    |
 | rxdas   | cRexx disassembler                              |
 | rxvm    | cRexx VM, compiler-selected product entry point |
