@@ -455,12 +455,8 @@ static void nested_probe(rxinteger argc, rxpa_attribute_value *args,
               RXVM_REAPER_COUNTDOWN(context) <= RXVM_REAPER_RETIREMENT_INTERVAL,
               "nested run preserves pending work with a rearmed counter");
         if (fixture.nested_probes == 0) {
-            /* rxvm_call first performs its own prepare-only nested run. That
-             * completed exit must promote debt; seed the separate real-return
-             * cadence explicitly after proving that preparation boundary. */
-            CHECK(RXVM_REAPER_COUNTDOWN(context) == 1,
-                  "nested preparation promotes pending debt without collecting");
-            RXVM_REAPER_COUNTDOWN(context) = RXVM_REAPER_RETIREMENT_INTERVAL;
+            CHECK(RXVM_REAPER_COUNTDOWN(context) == RXVM_REAPER_RETIREMENT_INTERVAL,
+                  "lazy nested entry preserves the countdown until the first return");
         } else {
             CHECK(RXVM_REAPER_COUNTDOWN(context) == RXVM_REAPER_RETIREMENT_INTERVAL - 1u,
                   "nested returns cross one full interval without saturation or losing pending work");
@@ -694,6 +690,14 @@ static void control(rxinteger argc, rxpa_attribute_value *args,
             fixture.nested_collections = reaper->metrics.collections;
             fixture.nested_polls = reaper->metrics.polls;
             fixture.nested_deferred = reaper->metrics.deferred_polls;
+            /* A normal call now prepares modules lazily. Exercise the explicit
+             * prepare-only exit separately, then start a fresh return interval. */
+            request_poll(context);
+            CHECK(rxvm_prepare(context) == 0 && reaper->pending &&
+                  RXVM_REAPER_COUNTDOWN(context) == 1 &&
+                  reaper->metrics.polls == fixture.nested_polls &&
+                  reaper->metrics.collections == fixture.nested_collections,
+                  "nested preparation promotes pending debt without collecting");
             request_poll(context);
             CHECK(rxvm_call(context, "reapertest.nested", 0, NULL) == 37,
                   "nested same-worker invocation returns its independent result");

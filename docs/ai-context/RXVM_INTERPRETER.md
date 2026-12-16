@@ -206,7 +206,9 @@ The execution of a program within `rxvm` is handled in discrete phases (as defin
    their exact packaged RXBIN stems. Linking and hint resolution repeat to a
    fixed point. The call is dirty-checked, so repeated bridge/runtime entry
    points become fast no-ops when no module state changed.
-4. **Preparation**: `rxvm_prepare()` prepares each module for dispatch.
+4. **Dispatch preparation**: Ordinary execution prepares a linked module on
+   first use, including entry into an initializer. An embedder can call
+   `rxvm_prepare()` explicitly to prepare all linked modules in one pass.
    In **RXVM Frontier** (`rxtvm` and `rxbvm`), it builds an owned per-module
    `execution_image`: operand cells are copied, direct function operands are
    rebound to process-local `proc_runtime *` values, computed-goto `rxtvm`
@@ -220,7 +222,7 @@ The execution of a program within `rxvm` is handled in discrete phases (as defin
    serialization, reflection, source/profile, debug, and JIT decoding identity.
 5. **Module initialization**: `rxvm_initialize()` runs every declared
    `META_INITIALIZER` once for its mutable module instance. Initializers run
-   after provider resolution/linking and preparation, but before the instance
+   after provider resolution and linking, before the instance
    can be entered by `main`, an embedded public call, or a persistent worker
    request.
 6. **Execution**: `rxvm_run()` / `rxvm_call()` invoke a target procedure
@@ -548,7 +550,10 @@ overrun; at least one matching work item is allowed for progress. Windows uses
 checked high-resolution `QueryPerformanceCounter` conversion. The collector
 preserves native error state and does not change system timer resolution.
 
-Native/unwind completion drains deferred work. A nested execution exit can
+Native/unwind completion drains deferred work. An explicit nested
+`rxvm_prepare()` has its own execution exit. A call into an already initialized
+module enters directly, so there is no separate preparation exit before its
+first instruction. A nested execution exit can
 shorten the outer countdown to one, allowing its next completed return to
 service debt without collecting inside a payload callback or adding a pending
 test to every return. An unfinished cycle alone creates no pending debt and
@@ -2292,8 +2297,8 @@ engine. `rxbvme` and `rxbvml` remain explicit switch-dispatch forms.
 
 ### Threaded vs switch dispatch
 The VM uses conditional compilation (`#ifdef NTHREADED`) to flip between two execution models:
-1. **Direct Threading (`rxtvm`)**: During the preparation phase,
-   `rxvm_prepare()` copies each module's canonical instruction slots into an
+1. **Direct Threading (`rxtvm`)**: Preparing a module for dispatch
+   copies its canonical instruction slots into an
    owned runtime image. Operand cells remain unchanged and each instruction
    cell stores the C `void*` for its `&&label`. Target selection loads
    `next_pc->handler`, and dispatch uses `goto *next_inst;`. The runtime image

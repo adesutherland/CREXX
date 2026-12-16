@@ -1135,6 +1135,7 @@ do(G)         ::= tk_doloop(T) dorep(R) TK_EOC instruction_list(I) TK_END.
 Once compilation via `rxc` and `rxas` is complete, `rxvm` handles the execution.
 Modules are ingested into memory mapping via functions like `rxldmod`. The VM
 spins up its contexts, resolves dynamically or statically linked providers,
-links and prepares the modules, runs each declared initializer once for that
+links the modules, runs each declared initializer once for that
 context's mutable module overlay, and only then invokes the requested program
-entry through `rxvm_run`/`rxvm_call`.
+entry through `rxvm_run`/`rxvm_call`. Dispatch preparation happens on first
+use of each module unless the embedder calls `rxvm_prepare` explicitly.

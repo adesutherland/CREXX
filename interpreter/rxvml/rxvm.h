@@ -30,8 +30,8 @@ struct module* rxvm_load_file(struct rxvm_context* ctx, char* filename);
 /* Returns 0 on success, non-zero on error. */
 int rxvm_link(struct rxvm_context* ctx);
 
-/* --- Phase 3: Preparation (Threading) --- */
-/* Populates runtime dispatch side tables for threaded execution. */
+/* --- Phase 3: Optional eager preparation (Threading) --- */
+/* Prepare all linked modules for dispatch. Ordinary calls prepare on demand. */
 /* This operation is non-destructive and idempotent (guarded by state flags). */
 /* Returns 0 on success, non-zero on error. */
 int rxvm_prepare(struct rxvm_context* ctx);
@@ -47,7 +47,7 @@ int rxvm_initialize(struct rxvm_context* ctx);
 int rxvm_call(struct rxvm_context* ctx, char* proc_name, int argc, char** argv);
 
 /* --- Backward Compatibility --- */
-/* Wrapper that performs Link -> Prepare -> Initialize -> Call("main"). */
+/* Links and initializes the context, then calls "main" with lazy preparation. */
 int rxvm_run(struct rxvm_context* ctx, int argc, char** argv);
 
 #endif /* CREXX_RXVM_H */
