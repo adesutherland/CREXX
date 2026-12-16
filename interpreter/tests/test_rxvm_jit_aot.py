@@ -767,6 +767,15 @@ def main() -> None:
             and native_obj.stat().st_size > 0,
             f"rxforge --emit-obj failed:\n{obj_build.stdout}\n{obj_build.stderr}",
         )
+        # Without -o, use the input basename and write in the caller's directory.
+        default_dir = work / "default output"
+        default_dir.mkdir()
+        default_obj = default_dir / "fixture.o"
+        default_build = run_cmd([rxforge, "--emit-obj", "-O1", rxbin], aot_env, cwd=default_dir)
+        require(
+            default_build.returncode == 0 and default_obj.is_file() and default_obj.stat().st_size > 0,
+            f"rxforge default object name failed: {default_build}",
+        )
         native_lib = work / "libfixture_native.a"
         lib_build = run_cmd([rxforge, "--emit-lib", "-O1", "-o", native_lib, rxbin], aot_env)
         require(

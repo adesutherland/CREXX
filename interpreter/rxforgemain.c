@@ -1091,9 +1091,12 @@ int main(int argc, char *argv[]) {
 #ifdef _WIN32
             else suf = ".exe";
 #endif
-            default_out = (char *)malloc(strlen(first_stem) + strlen(suf) + 1u);
-            if (!default_out) RX_PANIC_OOM("rxforge default_out", strlen(first_stem) + 16u, first_stem);
-            sprintf(default_out, "%s%s", first_stem, suf);
+            const size_t stem_len = strlen(first_stem);
+            const size_t suffix_size = strlen(suf) + 1u;
+            default_out = (char *)malloc(stem_len + suffix_size);
+            if (!default_out) RX_PANIC_OOM("rxforge default_out", stem_len + suffix_size, first_stem);
+            memcpy(default_out, first_stem, stem_len);
+            memcpy(default_out + stem_len, suf, suffix_size);
             free(first_stem);
             output_path = default_out;
         }
