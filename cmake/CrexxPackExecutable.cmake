@@ -129,18 +129,20 @@ int main(int argc, char **argv) {
         if(NOT CREXX_PACK_NO_STRIP)
             list(APPEND _forge_strip_args "$<$<CONFIG:Release,MinSizeRel>:-s>")
         endif()
+        # Expand the optional flag to zero arguments in unstripped builds.
+        # Escape the provider separator so the search path stays one argument.
         add_custom_command(
                 OUTPUT "${_forge_obj}"
                 COMMAND $<TARGET_FILE:rxforge>
                         -O2 ${_forge_strip_args} --no-stdlib --emit-obj
                         --package-symbol rxforge_pkg_app
                         -l "${CMAKE_BINARY_DIR}/bin"
-                        --provider-path "${CMAKE_BINARY_DIR}/bin/providers;${CMAKE_BINARY_DIR}/bin"
+                        --provider-path "${CMAKE_BINARY_DIR}/bin/providers\;${CMAKE_BINARY_DIR}/bin"
                         -o "${_forge_obj}"
                         "${_pack_input_rxbin}"
                 DEPENDS rxforge rxvm_jit_orc "${_pack_input_rxbin}" "${_image_rxbin}"
                         ${_forge_provider_deps} ${CREXX_PACK_DEPENDS}
-                VERBATIM)
+                COMMAND_EXPAND_LISTS VERBATIM)
         set_source_files_properties("${_forge_main_c}" PROPERTIES GENERATED TRUE)
         set_source_files_properties("${_forge_obj}" PROPERTIES
                 EXTERNAL_OBJECT TRUE
