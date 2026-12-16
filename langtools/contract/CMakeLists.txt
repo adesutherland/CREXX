@@ -1,6 +1,7 @@
 crexx_add_rxbin_tool(llcrexx-contract CLI llcrexx-contract)
 
 if(BUILD_TESTING)
+  unset(CREXX_BOOTSTRAP_PRODUCERS)
   set(_fixtures "${CMAKE_SOURCE_DIR}/contract/tests")
   set(_builder "${CMAKE_CURRENT_BINARY_DIR}/inheritance")
   set(_rxas_library "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")

@@ -58,7 +58,7 @@ def check():
     args = parser.parse_args()
     source = args.source.resolve()
     owned = tempfile.TemporaryDirectory(prefix="crexx-build-order-")
-    work = Path(owned.name)
+    work = Path(owned.name).resolve()
     work.mkdir(parents=True, exist_ok=True)
     # Only this test's private generated fixture is replaced on subsequent runs.
     fixture, build = work/'source', work/'build'
@@ -95,19 +95,11 @@ def check():
         wrapper.chmod(0o755)
         declarations += [f'add_executable({name} IMPORTED GLOBAL)',
                          f'set_target_properties({name} PROPERTIES IMPORTED_LOCATION "{wrapper}")']
-    # Generator identity includes native prerequisites even though this fixture
-    # performs no native compilation. Model their actual target kinds and give
-    # each one a private identity input, rather than weakening the real stamp.
-    for name, kind in [('rxdaslib', 'STATIC'), ('rxpashim', 'STATIC'),
-                       ('rxlink_main_object', 'OBJECT'), ('rxcpack', None)]:
-        artifact = fixture / (name + '.identity')
-        artifact.write_text(name + ' fixture identity\n')
-        if kind is None:
-            declarations.append(f'add_executable({name} IMPORTED GLOBAL)')
-        else:
-            declarations.append(f'add_library({name} {kind} IMPORTED GLOBAL)')
-        location = 'IMPORTED_OBJECTS' if kind == 'OBJECT' else 'IMPORTED_LOCATION'
-        declarations.append(f'set_target_properties({name} PROPERTIES {location} "{artifact}")')
+    # The standalone generator hashes the packer but never launches it.
+    packer = fixture / 'rxcpack.identity'
+    packer.write_text('rxcpack fixture identity\n')
+    declarations += ['add_executable(rxcpack IMPORTED GLOBAL)',
+                     f'set_target_properties(rxcpack PROPERTIES IMPORTED_LOCATION "{packer}")']
     # project(NONE) deliberately avoids a host compiler probe; its identity is
     # still a required stamp input, represented by this existing executable.
     declarations.append(f'set(CMAKE_C_COMPILER "{Path(sys.executable).resolve()}")')
@@ -164,10 +156,21 @@ add_dependencies(consume rxlanglib levell_unicode_lexer)
     build_once('noop', [])
     assert identity.read_bytes() == stamp and identity.stat().st_mtime_ns == mtime
 
-    (build/'langtools/bootstrap/L2/rxlang-linked.rxbin').unlink()
-    build_once('missing-l2', ['L2'])
-    (build/'langtools/bootstrap/L2/llsyntax.rxas').unlink()
-    build_once('missing-syntax', ['L2'])
+    # The driver is a separate object. Deleting only its linked image
+    # requires exactly one L2 link, with no reason to recompile the driver.
+    l2 = build/'langtools/bootstrap/L2'
+    image = l2/'rxlang-linked.rxbin'
+    image.unlink()
+    calls = build_once('missing-l2', None)
+    assert image.is_file() and calls['rxlink', str(image)] == 1, calls
+    assert not any(name == 'rxc' for name, path in calls), calls
+    # Recovered syntax emits the same stand-in interface. Reassemble and
+    # relink the object while keeping the unchanged driver usable.
+    (l2/'llsyntax.rxas').unlink()
+    calls = build_once('missing-syntax', None)
+    assert (l2/'llsyntax.rxas').is_file() and calls['rxas', str(l2/'llsyntax.rxbin')] == 1, calls
+    assert calls['rxlink', str(image)] == 1, calls
+    assert not any(name == 'rxc' for name, path in calls), calls
     (build/'gennorm2_language.rxas').unlink()
     calls = build_once('missing-unicode', None)
     assert {name for name, path in calls} == {'rxtvm', 'rxas'}, calls

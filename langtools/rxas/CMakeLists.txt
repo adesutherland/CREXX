@@ -36,6 +36,7 @@ target_link_libraries(llrxas rxvml rxpashim)
 crexx_install_targets(llrxas)
 
 if(BUILD_TESTING)
+  unset(CREXX_BOOTSTRAP_PRODUCERS)
   set(_parity_stem "${CMAKE_CURRENT_BINARY_DIR}/check_llrxas_parity")
   crexx_add_import_root(check_llrxas_parity_imports
     DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/parity-imports"

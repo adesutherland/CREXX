@@ -23,8 +23,9 @@ The separate frozen research reference under
 `research/level-l/toolchain/langtools/doc/rxas-design.md` (when `research/` is
 present) retains typed-target analysis, SSA cleanup, text assembly, prepared
 `LP1` inlining and structural advisories. The production link job and
-`llrxlink` command require no research targets. The build uses ordinary
-`rxas`, `rxlink` and `rxvm` for its assembly pipeline.
+`llrxlink` command require no research targets. The
+[bootstrap](user-guide.md#link-rxbin-modules-with-llrxlink) uses `rxas-boot`
+and runs the unlinked linker modules on `rxbvm` to build `llrxlink`.
 
 ## Build, import and link
 

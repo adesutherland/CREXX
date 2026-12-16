@@ -37,15 +37,13 @@ if(BUILD_TESTING)
   crexx_finalize_directory_qa_tiers()
 endif()
 set(_catalog "${CMAKE_CURRENT_BINARY_DIR}/llrxascatalog.crexx")
-add_custom_command(OUTPUT "${_catalog}"
+crexx_add_tool_command(OUTPUT "${_catalog}"
   COMMAND $<TARGET_FILE:llrxascataloggen> "${_catalog}"
   DEPENDS llrxascataloggen ${_catalog_inputs} VERBATIM)
-set(_imports "${CMAKE_CURRENT_BINARY_DIR}/imports")
+get_target_property(_library library-unlinked CREXX_SEED_INPUTS)
+set(_imports "${CMAKE_CURRENT_BINARY_DIR}/stage0-imports")
 crexx_add_import_root(rxfnsl_rxas_imports DIRECTORY "${_imports}"
-  OUTPUT_VARIABLE _import_files FILES
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "${CMAKE_CURRENT_BINARY_DIR}/../rexx/lllimits.rxbin"
-  DEPENDS library rxfnsl_lllimits)
+  OUTPUT_VARIABLE _import_files FILES "${_library}" DEPENDS library-unlinked)
 set(_flags)
 if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)
@@ -87,6 +85,12 @@ foreach(_module IN LISTS _modules)
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
   list(APPEND _bins "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
 endforeach()
+# The CLI needs the linker's dependencies before any package can be linked.
+# The RXAS builder is an independent consumer of the same catalogue.
+set(_linker_members ${_bins})
+list(REMOVE_ITEM _linker_members "${CMAKE_CURRENT_BINARY_DIR}/llrxas.rxbin")
+add_custom_target(rxfnsl_linker_members DEPENDS ${_linker_members})
+set_property(TARGET rxfnsl_linker_members PROPERTY CREXX_SEED_INPUTS "${_linker_members}")
 set(_control "${CMAKE_CURRENT_BINARY_DIR}/rxas.ctl")
 set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_link_image "${_link_root}/rxfnsl-rxas.rxbin")
@@ -111,4 +115,6 @@ add_custom_command(OUTPUT "${_publish_image}"
     -P "${CREXX_PUBLISH_SCRIPT}"
   DEPENDS "${_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
 add_custom_target(rxfnsl_rxas ALL DEPENDS "${_publish_image}")
+# Serialize Make consumers of the same members even with a pinned host linker.
+add_dependencies(rxfnsl_rxas rxfnsl_linker_members)
 crexx_install_bytecode(rxfnsl_rxas "${_publish_image}")

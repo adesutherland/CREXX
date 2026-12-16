@@ -7,7 +7,7 @@ set(_pprint_bundle "${_pprint_artifact_dir}/pprint_example.rxbin")
 crexx_add_tool_command(
         OUTPUT "${_pprint_module}"
         COMMAND ${CMAKE_COMMAND} -E env RXCP_DISABLE_EXIT=1
-                $<TARGET_FILE:rxc> -x
+                $<TARGET_FILE:rxc> -x --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/compiler/exits"
                 -i "${CMAKE_BINARY_DIR}/bin"
                 -o Pprint "${CMAKE_CURRENT_SOURCE_DIR}/Pprint.crexx"
@@ -31,7 +31,7 @@ set(_pprint_program "${CMAKE_CURRENT_BINARY_DIR}/pprint_example_program.rxbin")
 crexx_add_tool_command(
         OUTPUT "${_pprint_program}"
         COMMAND ${CMAKE_COMMAND} -E env RXCP_EXIT_MODULE=pprint_example
-                $<TARGET_FILE:rxc>
+                $<TARGET_FILE:rxc> --no-exe-import
                 -i "${_pprint_artifact_dir}"
                 -i "${CREXX_EXAMPLE_ARTIFACT_ROOT}/functions/array-formatting"
                 -i "${CMAKE_BINARY_DIR}/bin"

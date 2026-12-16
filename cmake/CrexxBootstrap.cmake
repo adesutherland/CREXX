@@ -1,0 +1,155 @@
+include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/CrexxRxasCatalog.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/CrexxBootstrapManifest.cmake")
+
+set(CREXX_BOOTSTRAP_DIR "" CACHE PATH "Relocated prefix of a cREXX bootstrap component")
+
+# These are host producers, separate from the product's own targets even in
+# a native build. Keep one list for the stage, install and import contracts.
+set(CREXX_BOOTSTRAP_TOOLS
+    rxc rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxvme rxbvme rxforge
+    llrxlink llrxas llrxdas llcrexx-contract rxlang rxpp llrxascataloggen
+    crexx-import-image rxpa-contract crexx-provider-package crexx-contract)
+if(CREXX_THREADED_VM_SUPPORTED)
+    list(APPEND CREXX_BOOTSTRAP_TOOLS rxtvm)
+endif()
+
+set(_crexx_jit_file "bin/${CMAKE_SHARED_MODULE_PREFIX}rxvm_jit_orc${CMAKE_SHARED_MODULE_SUFFIX}")
+set(_crexx_runtime library.rxbin rxcexits.rxbin maclib.rexx macsys.rexx mathlib.rexx syslib.rexx)
+
+function(_crexx_bootstrap_inventory jit)
+    get_property(_fingerprint GLOBAL PROPERTY CREXX_RXAS_CATALOG_FINGERPRINT)
+    set(_rxbin_header "${CMAKE_SOURCE_DIR}/binutils/include/rxbin.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_rxbin_header}")
+    file(STRINGS "${_rxbin_header}" _version REGEX "^#define BIN_VERSION ")
+    if(NOT _version MATCHES "^#define BIN_VERSION \"([0-9]+)\"$")
+        message(FATAL_ERROR "Cannot determine RXBIN format from ${_rxbin_header}")
+    endif()
+    set(_rxbin "${CMAKE_MATCH_1}")
+    math(EXPR _bits "${CMAKE_SIZEOF_VOID_P} * 8")
+    set(_abi "${CMAKE_C_COMPILER_ABI}-${CMAKE_LIBRARY_ARCHITECTURE}-${CMAKE_C_BYTE_ORDER}")
+    if(APPLE)
+        set(_archs "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+        if(CMAKE_OSX_ARCHITECTURES)
+            string(REPLACE ";" "," _archs "${CMAKE_OSX_ARCHITECTURES}")
+        endif()
+        set(_abi "MachO-${CMAKE_C_BYTE_ORDER}-${_archs}")
+    elseif(WIN32)
+        set(_abi "PE-${CMAKE_C_COMPILER_ID}-${CMAKE_C_BYTE_ORDER}")
+    endif()
+    set(_bootstrap_header
+        "FORMAT=1" "CREXX_VERSION_CORE=${CREXX_VERSION_CORE}"
+        "HOST_OS=${CMAKE_HOST_SYSTEM_NAME}" "HOST_ARCH=${CMAKE_HOST_SYSTEM_PROCESSOR}"
+        "HOST_POINTER_BITS=${_bits}" "HOST_ABI=${_abi}" "RXBIN=${_rxbin}"
+        "CREXX_RXAS_CATALOG_FINGERPRINT=${_fingerprint}" "JIT=${jit}" PARENT_SCOPE)
+    # Both build controllers run on the host VM and hash their inputs.
+    set(_paths "bin/providers/rx_hash.rxplugin")
+    foreach(_tool IN LISTS CREXX_BOOTSTRAP_TOOLS)
+        list(APPEND _paths "bin/${_tool}${CMAKE_EXECUTABLE_SUFFIX}")
+    endforeach()
+    foreach(_file IN LISTS _crexx_runtime)
+        list(APPEND _paths "bin/${_file}")
+    endforeach()
+    foreach(_catalog IN LISTS CREXX_MESSAGE_CATALOGS)
+        get_filename_component(_name "${_catalog}" NAME)
+        list(APPEND _paths "bin/messages/${_name}")
+    endforeach()
+    if(jit)
+        list(APPEND _paths "${_crexx_jit_file}")
+    endif()
+    set(_bootstrap_files "${_paths}" PARENT_SCOPE)
+endfunction()
+
+if(CREXX_BOOTSTRAP_DIR)
+    cmake_path(ABSOLUTE_PATH CREXX_BOOTSTRAP_DIR NORMALIZE)
+    set(_host_jit OFF)
+    if(EXISTS "${CREXX_BOOTSTRAP_DIR}/${_crexx_jit_file}")
+        set(_host_jit ON)
+    endif()
+    _crexx_bootstrap_inventory("${_host_jit}")
+    if(MINGW)
+        # Runtime DLLs vary by compiler and LLVM package. Inventory them
+        # locally and require the entire resulting document to match.
+        file(GLOB _dlls RELATIVE "${CREXX_BOOTSTRAP_DIR}" "${CREXX_BOOTSTRAP_DIR}/bin/*.dll")
+        list(APPEND _bootstrap_files ${_dlls})
+        list(REMOVE_DUPLICATES _bootstrap_files)
+    endif()
+    crexx_bootstrap_manifest("${CREXX_BOOTSTRAP_DIR}" validate "${_bootstrap_header}" "${_bootstrap_files}")
+    foreach(_tool IN LISTS CREXX_BOOTSTRAP_TOOLS)
+        set(_path "${CREXX_BOOTSTRAP_DIR}/bin/${_tool}${CMAKE_EXECUTABLE_SUFFIX}")
+        if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
+            if(NOT IS_EXECUTABLE "${_path}")
+                message(FATAL_ERROR "CREXX_BOOTSTRAP_DIR: cannot execute ${_path}")
+            endif()
+        endif()
+        add_executable(crexx-host-${_tool} IMPORTED GLOBAL)
+        set_target_properties(crexx-host-${_tool} PROPERTIES IMPORTED_LOCATION "${_path}")
+    endforeach()
+    if(_host_jit)
+        add_library(crexx-host-rxvm_jit_orc MODULE IMPORTED GLOBAL)
+        set_target_properties(crexx-host-rxvm_jit_orc PROPERTIES
+            IMPORTED_LOCATION "${CREXX_BOOTSTRAP_DIR}/${_crexx_jit_file}")
+    endif()
+endif()
+
+function(crexx_install_bootstrap)
+    set(_targets ${CREXX_BOOTSTRAP_TOOLS})
+    set(_jit OFF)
+    if(TARGET rxvm_jit_orc)
+        if(CREXX_BOOTSTRAP_DIR AND NOT TARGET crexx-host-rxvm_jit_orc)
+            message(FATAL_ERROR "CREXX_BOOTSTRAP_DIR: missing ${_crexx_jit_file} for rxforge")
+        endif()
+        set(_jit ON)
+        list(APPEND _targets rxvm_jit_orc)
+    endif()
+    if(APPLE)
+        set_target_properties(${_targets} PROPERTIES INSTALL_RPATH "@loader_path" BUILD_WITH_INSTALL_RPATH TRUE)
+    elseif(UNIX)
+        set_target_properties(${_targets} PROPERTIES INSTALL_RPATH "$ORIGIN")
+    endif()
+    install(TARGETS ${_targets}
+        RUNTIME DESTINATION bin COMPONENT bootstrap EXCLUDE_FROM_ALL
+        LIBRARY DESTINATION bin COMPONENT bootstrap EXCLUDE_FROM_ALL)
+    install(TARGETS _hash
+        RUNTIME DESTINATION bin/providers COMPONENT bootstrap EXCLUDE_FROM_ALL
+        LIBRARY DESTINATION bin/providers COMPONENT bootstrap EXCLUDE_FROM_ALL)
+    install(FILES ${CREXX_MESSAGE_CATALOGS} DESTINATION bin/messages COMPONENT bootstrap EXCLUDE_FROM_ALL)
+    set(_runtime ${_crexx_runtime})
+    list(TRANSFORM _runtime PREPEND "${CMAKE_BINARY_DIR}/bin/")
+    install(FILES ${_runtime} DESTINATION bin COMPONENT bootstrap EXCLUDE_FROM_ALL)
+
+    # Hash the installed files after any install-time stripping and RPATH edits.
+    # Use the actual installation prefix including --prefix and DESTDIR.
+    _crexx_bootstrap_inventory("${_jit}")
+    set(_runtime_script "")
+    if(MINGW)
+        # Reuse the exact GNU runtime and LLVM inventories staged by the
+        # provider helper and JIT. Never harvest unrelated files in bin/.
+        get_property(_dlls TARGET crexx-provider-package PROPERTY LINK_DEPENDS)
+        set(_jit_inventory "")
+        if(_jit)
+            set(_jit_inventory "${CMAKE_BINARY_DIR}/interpreter/jit/jit-runtime-$<CONFIG>.txt")
+        endif()
+        string(CONFIGURE [=[
+            set(_dlls [[@_dlls@]])
+            if(NOT "@_jit_inventory@" STREQUAL "")
+                file(STRINGS [[@_jit_inventory@]] _jit_dlls)
+                list(APPEND _dlls ${_jit_dlls})
+            endif()
+            foreach(_dll IN LISTS _dlls)
+                get_filename_component(_name "${_dll}" NAME)
+                file(INSTALL DESTINATION "${CMAKE_INSTALL_PREFIX}/bin" TYPE FILE FILES "${_dll}")
+                list(APPEND _bootstrap_files "bin/${_name}")
+            endforeach()
+        ]=] _runtime_script @ONLY)
+    endif()
+    string(CONFIGURE [=[
+        include("@CMAKE_CURRENT_FUNCTION_LIST_DIR@/CrexxBootstrapManifest.cmake")
+        set(_bootstrap_files [[@_bootstrap_files@]])
+        @_runtime_script@
+        list(REMOVE_DUPLICATES _bootstrap_files)
+        crexx_bootstrap_manifest("$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}" install
+            [[@_bootstrap_header@]] "${_bootstrap_files}")
+    ]=] _install_script @ONLY)
+    install(CODE "${_install_script}" COMPONENT bootstrap EXCLUDE_FROM_ALL)
+endfunction()

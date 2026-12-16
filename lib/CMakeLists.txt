@@ -2,8 +2,10 @@ cmake_minimum_required(VERSION 3.24)
 
 project(lib NONE)
 
+set(CREXX_BOOTSTRAP_PRODUCERS ON)
 add_subdirectory(rxfnsb)
 add_subdirectory(rxfnsl)
+unset(CREXX_BOOTSTRAP_PRODUCERS)
 add_subdirectory(plugins)
 add_subdirectory(veclib)
 add_subdirectory(classlib)

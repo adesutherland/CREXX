@@ -1,19 +1,27 @@
-# The host linker packages the alternate executable. Keep its unlinked CLI
-# as a distinct build output for the direct multi-module Stage 0 check.
+# Stage 0 compiles against projections of the unlinked inputs. Use a fresh
+# import root so a previous build's linked package cannot shadow a member.
 set(_stem "${CMAKE_CURRENT_BINARY_DIR}/llrxlink-cli")
 set(_image "${CMAKE_CURRENT_BINARY_DIR}/llrxlink-linked.rxbin")
-set(_packages "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin")
-crexx_add_import_root(llrxlink_imports DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imports"
-  OUTPUT_VARIABLE _imports FILES ${_packages} DEPENDS rxfnsl_rxas library)
+get_target_property(_members rxfnsl_linker_members CREXX_SEED_INPUTS)
+get_target_property(_library library-unlinked CREXX_SEED_INPUTS)
+set(_seed "${_stem}.rxbin" ${_members} "${_library}")
+set(_root "${CMAKE_CURRENT_BINARY_DIR}/stage0-imports")
+crexx_add_import_root(llrxlink_imports DIRECTORY "${_root}"
+  OUTPUT_VARIABLE _imports FILES ${_members} "${_library}"
+  DEPENDS rxfnsl_linker_members library-unlinked)
 crexx_add_fixture_command(OUTPUT "${_stem}.rxbin"
-  COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import -i "${CMAKE_CURRENT_BINARY_DIR}/imports"
+  COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import -i "${_root}"
     -o "${_stem}" "${CMAKE_CURRENT_SOURCE_DIR}/llrxlink-cli.crexx"
   COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${_stem}"
   DEPENDS rxc rxas llrxlink_imports ${_imports} "${CMAKE_CURRENT_SOURCE_DIR}/llrxlink-cli.crexx"
   VERBATIM)
+add_custom_target(llrxlink_seed DEPENDS ${_seed})
+
+# Load the complete unlinked closure explicitly, then pass those same files
+# to the running linker. Neither VM lookup nor an installed linker is needed.
 crexx_add_fixture_command(OUTPUT "${_image}"
-  COMMAND $<TARGET_FILE:rxlink> -s -o "${_image}" "${_stem}.rxbin" ${_packages}
-  DEPENDS rxlink "${_stem}.rxbin" ${_packages} VERBATIM)
+  COMMAND $<TARGET_FILE:rxbvm> --no-autoload ${_seed} -a -s -o "${_image}" ${_seed}
+  DEPENDS rxbvm llrxlink_seed ${_seed} VERBATIM)
 add_custom_target(llrxlink_bytecode DEPENDS "${_image}")
 include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
 crexx_add_packed_executable(llrxlink
@@ -25,6 +33,8 @@ target_link_libraries(llrxlink rxvml rxpashim)
 crexx_install_targets(llrxlink)
 
 if(BUILD_TESTING)
+  unset(CREXX_BOOTSTRAP_PRODUCERS)
+  set(_packages "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin")
   set(_parity_stem "${CMAKE_CURRENT_BINARY_DIR}/check_llrxlink_parity")
   crexx_add_import_root(check_llrxlink_parity_imports
     DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/parity-imports"

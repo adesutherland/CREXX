@@ -54,7 +54,10 @@ set(_ll_flags)
 if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _ll_flags -n)
 endif()
-# The unchanged native toolchain and Level B library precede all three stages.
+# The product bootstrap uses the unoptimized assembler and Stage 1 linker.
+if(NOT CREXX_LEVEL_L_STANDALONE)
+  set(CREXX_BOOTSTRAP_PRODUCERS ON)
+endif()
 # No dependency on rxvme (which embeds Level G), compiler exits, or classlib.
 if(CMAKE_CROSSCOMPILING)
   message(FATAL_ERROR "Level L bootstrap requires a native host-tools build. Cross-target bootstrap is not yet qualified; do not execute target tools during generation.")
@@ -227,6 +230,7 @@ if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)
   endif()
 endif()
 
+unset(CREXX_BOOTSTRAP_PRODUCERS)
 if(NOT CREXX_LEVEL_L_STANDALONE)
   add_subdirectory(perf)
   add_subdirectory(examples)

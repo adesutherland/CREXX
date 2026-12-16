@@ -29,16 +29,13 @@ crexx_add_tool_command(OUTPUT "${_ll_prepared_generator}"
     "-DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin"
     "-DSDK=${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
     "-DCOMPILER=$<TARGET_FILE:rxc>" "-DASSEMBLER=$<TARGET_FILE:rxas>"
-    "-DLINKER_MAIN=$<TARGET_OBJECTS:rxlink_main_object>"
-    "-DLINKER_DASLIB=$<TARGET_FILE:rxdaslib>"
+    "-DLINKER=$<TARGET_FILE:rxlink>"
     "-DVM=$<TARGET_FILE:${_ll_vm}>"
-    "-DRXPA_SHIM=$<TARGET_FILE:rxpashim>"
     "-DRXCPACK=$<TARGET_FILE:rxcpack>"
     "-DC_COMPILER=${CMAKE_C_COMPILER}"
     "-DFLAGS=${_ll_stamp_flags}" "-DOUTPUT=${_ll_prepared_generator}"
     -P "${CMAKE_CURRENT_LIST_DIR}/prepare-generator.cmake"
-  DEPENDS library rxfnsl rxc rxas rxlink rxlink_main_object rxdaslib
-    rxpashim rxcpack ${_ll_vm} ${_ll_stamp_sources}
+  DEPENDS library rxfnsl rxc rxas rxlink rxcpack ${_ll_vm} ${_ll_stamp_sources}
     "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
     "${_ll_stamp_flags}" VERBATIM)
 add_custom_target(levell_generator_source DEPENDS "${_ll_prepared_generator}")

@@ -439,6 +439,46 @@ builds should pass an explicit timestamp:
 cmake -DCREXX_BUILD_TIMESTAMP=20260527T120000Z -S ../CREXX -B .
 ```
 
+## Bootstrapping without installed cREXX tools
+
+In a fresh native build, `stage-0-boot` builds the C tools needed to
+compile Level B with exits disabled and assemble with `rxas-boot`. It also
+prepares the unlinked BIFs, linker modules and command line driver.
+`stage-1-toolchain` runs that driver on `rxbvm --no-autoload` with the
+explicit module list to link `llrxlink`. The resulting linker brings up
+`rxlang`, `llrxas`, `llrxdas` and `llcrexx-contract`. Neither stage needs the
+native `rxas` or `rxlink` executable. `stage-product` includes both stages
+and retains the native product commands.
+
+To use fixed build tools while editing the compiler or VM, install the
+separate bootstrap component into an empty prefix. Move the whole directory,
+including the `rx_hash` provider used by the Unicode and Level G build
+controllers, before configuring the consumer.
+
+```sh
+cmake -S . -B host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build host --target stage-product
+cmake --install host --component bootstrap --prefix "$PWD/host-tools"
+cmake -E rename host-tools pinned-tools
+cmake -S . -B target -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCREXX_BOOTSTRAP_DIR="$PWD/pinned-tools"
+cmake --build target --target stage-product
+```
+
+The prefix is for a compatible native host. CMake checks the version,
+host architecture and ABI, RXBIN version, instruction catalogue fingerprint
+and SHA-256 inventory in `bootstrap.manifest`. Use a trusted bundle. The
+hashes check integrity and do not authenticate its origin. Replace the
+whole prefix if validation fails. Build commands and their dependencies
+use the pinned producers. Target executables, libraries and bytecode still
+belong to the new build. Omit `CREXX_BOOTSTRAP_DIR` in a fresh tree to
+test changed tools as producers. Ordinary installs omit the host bundle.
+
+For the isolated Ninja and dual-VM check on Unix, configure the test tree
+with `-DCREXX_TEST_BOOTSTRAP=ON` and run
+`ctest --test-dir build -R '^bootstrap_stages_relocation$' --output-on-failure`.
+This runs two nested product builds from a source copy without `research/`.
+
 ## Incremental builds and Level L tools
 
 A revision-only reconfigure refreshes the display string in one native

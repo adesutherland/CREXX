@@ -3,8 +3,21 @@ cmake_minimum_required(VERSION 3.24)
 add_subdirectory(rexx)
 add_subdirectory(rxas)
 # add_subdirectory(native)
-add_subdirectory(tests_functional)
-add_subdirectory(tests_performance)
+
+# The first linker runs before the shared-pool library exists. Preserve the
+# public import basename but give its unlinked modules a private directory.
+set(_unlinked "${CMAKE_CURRENT_BINARY_DIR}/stage0/library.rxbin")
+add_custom_command(OUTPUT "${_unlinked}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/stage0"
+        COMMAND "${CMAKE_COMMAND}" -E cat "${RXXFNSB_REXX_ARCHIVE}" "${RXXFNSB_RXAS_ARCHIVE}"
+                > "${_unlinked}.tmp-$<CONFIG>"
+        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${_unlinked}.tmp-$<CONFIG>" "-DOUTPUT=${_unlinked}"
+                -P "${CREXX_PUBLISH_SCRIPT}"
+        DEPENDS library-rexx library-rxas "${RXXFNSB_REXX_ARCHIVE}" "${RXXFNSB_RXAS_ARCHIVE}"
+                "${CREXX_PUBLISH_SCRIPT}"
+        VERBATIM)
+add_custom_target(library-unlinked DEPENDS "${_unlinked}")
+set_property(TARGET library-unlinked PROPERTY CREXX_SEED_INPUTS "${_unlinked}")
 
 # Consolidate Rexx Library through the linker so the shared constant pool is
 # converged before downstream consumers package it.
@@ -38,3 +51,8 @@ crexx_add_fixture_command(
 
 add_custom_target(library ALL DEPENDS ${CMAKE_BINARY_DIR}/bin/library.rxbin)
 crexx_install_bytecode(library "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+
+# Test fixtures still exercise the normal optimizing product tools.
+unset(CREXX_BOOTSTRAP_PRODUCERS)
+add_subdirectory(tests_functional)
+add_subdirectory(tests_performance)

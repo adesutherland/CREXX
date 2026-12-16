@@ -454,8 +454,9 @@ The private manifest records SHA256 of the actual `rxlang` executable, or the
 ordered VM plus linked-image pair, the wrapper identity and capsule checksum.
 A caller may instead pass a checked `generator.identity` as the wrapper
 fingerprint. The pre-L0 identity hashes the maintained Level L source closure,
-library/SDK images, seed compiler, assembler, VM and C packer, the native C
-compiler and flags, RXPA shim, compiled `rxlinkmain` object and `rxdaslib`.
+library/SDK images, seed compiler, assembler, linker, VM and C packer,
+and the native C compiler and flags. The tool hashes follow the selected
+producers, including relocated bootstrap executables.
 Changing a listed input invalidates that identity. Callers without a prepared
 identity retain the exact executable fingerprint contract.
 The `.rxl` source is not the persistence key: parser-only edits must be able to

@@ -5,11 +5,11 @@ The required Level L implementation is Level B. The authored language remains
 compiler exit is needed to build the tool. Level G's Unicode build is a
 **downstream consumer** of the completed Level L tool.
 
-The existing C tools (`rxc`, `rxas`, `rxlink`, VM and native packer) are unchanged
-prerequisites. They may still use re2c during their own construction. This
-checkpoint removes re2c from Level L and its Unicode lexer generation, not from
-the repository. Replacing the C scanners needs a separate future bootstrap
-strategy.
+The [product bootstrap](../../docs/books/crexx_programming_guide/Building_cRexx.md#bootstrapping-without-installed-crexx-tools)
+uses `rxc -x`, `rxas-boot` and the VM to build the Rexx linker from
+unlinked modules. That linker builds the Level B library and Level L tools.
+Some native prerequisites still use re2c. Level L and its Unicode lexer
+generation use the stages below.
 
 ## What bootstraps what
 
@@ -102,8 +102,8 @@ produces portable bytecode artifacts rather than packaging a native CLI.
 Product install declarations are omitted in this mode; the normal repository
 build still installs `rxlang` and `rxlanglib.rxbin`.
 `-DCREXX_LEVEL_L_NOOPT=ON` disables compiler and assembler optimization for the
-Level L modules and bootstrap stages. The full product build uses normal tool
-optimization. `langtools/bootstrap/build-local.sh opt|noopt` wraps the same standalone graph
+Level L modules and bootstrap stages. The product bootstrap uses the
+non-optimizing assembler. `langtools/bootstrap/build-local.sh opt|noopt` wraps the same standalone graph
 for the existing review scripts; it does not maintain a second bootstrap.
 
 Generation currently requires a native host build. Cross-compiling the graph

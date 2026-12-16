@@ -43,7 +43,8 @@ The [toolchain plan](../../research/level-l/toolchain/PLAN.md#milestone-b--incre
 | MB-STEP1 | MB-AC1–2 | Done. Isolated build identity and semantic tool dependencies, stabilized publication and projected compiler imports. Debug uses fast packing and supported Release builds use stripped native tools. Option A remains in effect. |
 | MB-STEP2 | MB-AC3 | Done. Installed the hand-written C99 `rxas-boot` alongside `rxas` without Lemon, re2c or optimizer passes. Preserved parser mode, moved both STEP1 checks to CMake and qualified RXBIN parity, diagnostics and linked consumers on both VMs. |
 | MB-STEP3 | MB-AC4 | Done. Installed pure Rexx `llrxdas` and `llcrexx-contract` alongside the native commands. Verified the Stage 1 debugger, source mappings and stepping with the Rexx assembler and linker. |
-| MB-STEP4 | MB-AC5–6 | Planned. Verify staged builds and relocatable bootstrap host tools. Switch the default assembler after parity sign-off. |
+| MB-STEP4A | MB-AC5 | Done locally. Stage 1 builds from unlinked modules. The relocated host component validates its manifest and keeps target compiler and VM edits from rebuilding bytecode. Option A remains in effect. |
+| MB-STEP4B | MB-AC6 | Ready for independent coordinator and Build Steward parity sign-off. The default switch remains open. |
 
 For work governed by an existing component plan (such as
 [research/level-l/toolchain/PLAN.md](../../research/level-l/toolchain/PLAN.md)),

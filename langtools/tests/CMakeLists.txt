@@ -621,7 +621,7 @@ set_tests_properties(levell_package_closures PROPERTIES
   LABELS "level-l;essential")
 crexx_register_test_prep_targets(TESTS levell_package_closures
   TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
-    rxlang llrxastext llfileoutput llbinmeta)
+    rxlang llrxastext llfileoutput llbinmeta llrxlink_seed crexx-import-image)
 
 if(TARGET rxbvm)
   # One guide-derived producer and its independent static target, on one VM.

@@ -469,11 +469,13 @@ function(closures_check_optional_package directory filename image members allowe
     if(NOT _pkg_sources)
         message(FATAL_ERROR "${image}: no .crexx sources found in ${_root}/lib/rxfnsl/${directory}")
     endif()
+    set(_imports "${_sdk}/${directory}/imports")
     if("${directory}" STREQUAL "rxas")
+        set(_imports "${_sdk}/rxas/stage0-imports")
         list(APPEND _pkg_sources "${_sdk}/rxas/llrxascatalog.crexx")
     endif()
     closures_check_source_imports("${_pkg_sources}" "${allowed}")
-    closures_check_imports("${_sdk}/${directory}/imports" "${dependencies}" "")
+    closures_check_imports("${_imports}" "${dependencies}" "")
 endfunction()
 
 set(_rxas_members llrxascatalog llrxas llrxbin llrxgraph llrxi1capsule llrxi1splice llrxlink)
@@ -485,12 +487,19 @@ closures_check_optional_package(
     "${_core};${ANALYSIS};rxfnsb"
     "${_base};${_core_image}"
 )
+set(_seed_library "${_build}/lib/rxfnsb/stage0/library.rxbin")
 closures_check_optional_package(
     "rxas" "rxas.ctl" "rxfnsl-rxas"
     "${_rxas_members}"
-    "${_rxas_members};lllimits;rxfnsb"
-    "${_base};${_sdk}/rexx/lllimits.rxbin"
+    "${_rxas_members};rxfnsb"
+    "${_seed_library}"
 )
+# Check the CLI's smaller, link-free closure against independent projections.
+set(_seed_inputs "${_seed_library}")
+foreach(_member IN ITEMS llrxascatalog llrxbin llrxgraph llrxi1capsule llrxi1splice llrxlink)
+    list(APPEND _seed_inputs "${_sdk}/rxas/${_member}.rxbin")
+endforeach()
+closures_check_imports("${_build}/langtools/rxlink/stage0-imports" "${_seed_inputs}" "")
 closures_check_optional_package(
     "assemble" "assemble.ctl" "rxfnsl-rxas-assemble"
     "${_assemble_members}"
@@ -559,7 +568,7 @@ closures_check_source_imports(
 # or host plugin is available. Keep its source dependencies explicit.
 closures_check_source_imports(
     "${_root}/lib/rxfnsl/rxas/llrxlink.crexx"
-    "rxfnsb;lllimits;llrxascatalog;llrxbin;llrxgraph;llrxi1capsule;llrxi1splice"
+    "rxfnsb;llrxascatalog;llrxbin;llrxgraph;llrxi1capsule;llrxi1splice"
 )
 closures_check_source_imports(
     "${_root}/langtools/rxlink/llrxlink-cli.crexx"

@@ -41,6 +41,15 @@ crexx_add_build_stage(stage-c0-native
         DESCRIPTION "C0 native foundations"
         REQUIRED_TARGETS platform avl_tree rxbin rxpa)
 
+crexx_add_build_stage(stage-0-boot
+        DESCRIPTION "Native bootstrap tools and unlinked Rexx linker inputs"
+        REQUIRED_TARGETS stage-c0-native rxc rxas-boot rxbvm rxcpack llrxascataloggen
+            crexx-import-image rxpa-contract crexx-provider-package llrxlink_seed)
+
+crexx_add_build_stage(stage-1-toolchain
+        DESCRIPTION "Rexx tools built from Stage 0"
+        REQUIRED_TARGETS stage-0-boot llrxlink llrxas rxlang llrxdas llcrexx-contract)
+
 crexx_add_build_stage(stage-c1-toolchain
         DESCRIPTION "C1 core C toolchain"
         REQUIRED_TARGETS rxc rxc-c rxas rxas-boot rxlink rxdas rxbvm rxvm rxforge rxseq rxcpack crexx-contract crexx-provider-package
@@ -88,9 +97,13 @@ if(CREXX_BUILD_RESEARCH_COMPILERS)
             llcompiler_llcbrowser_opt llcontract_runtime_package)
 endif()
 
+# The installer consumes the rxvm compatibility alias as a file.
 crexx_add_build_stage(stage-product
         DESCRIPTION "Assembled cREXX product"
         REQUIRED_TARGETS
+            stage-1-toolchain
+            rxvm
+            compiler_exit_bin rxpp_support_files
             rxc-c
             crexx-provider-package
             stage-c-rexx-tools

@@ -3597,7 +3597,8 @@ the catalogue query surface and the
 ### Link RXBIN modules with llrxlink
 
 The installed `llrxlink` command links RXBIN 008 modules in pure Rexx.
-The build continues to invoke the native `rxlink` command by default.
+The Level B base library and Level L tools use this linker during bootstrap.
+The default product command `rxlink` remains the native linker.
 
 ```sh
 llrxlink -o application main.rxbin utilities.rxbin library.rxbin
@@ -3630,21 +3631,18 @@ an error. When invoking the bytecode directly, the VM's own `-E encoding`
 option precedes the modules and selects its platform text codec. RXBIN
 inputs and outputs always use binary I/O.
 
-For a link-free Stage 0 invocation, load the standalone CLI at
-`<build>/langtools/rxlink/llrxlink-cli.rxbin`, each standalone module
-listed by `INPUT` in `<build>/lib/rxfnsl/rxas/rxas.ctl` in file order,
-and `<build>/bin/library.rxbin`. The current recipe can be run from the
-repository root with this shell command. `-a` introduces linker arguments.
+For a link-free Stage 0 invocation, load the standalone CLI, linker modules
+and unlinked BIF archive in order. Run from the repository root with your
+application inputs in the current directory. `-a` introduces linker arguments.
 
 ```sh
 build=cmake-build-debug
+cmake --build "$build" --target stage-0-boot
 set -- "$build/langtools/rxlink/llrxlink-cli.rxbin"
-while IFS= read -r line; do
-    case "$line" in
-        "INPUT "*) set -- "$@" "${line#INPUT }" ;;
-    esac
-done < "$build/lib/rxfnsl/rxas/rxas.ctl"
-"$build/bin/rxbvm" --no-autoload "$@" "$build/bin/library.rxbin" \
+for module in llrxascatalog llrxbin llrxgraph llrxi1capsule llrxi1splice llrxlink; do
+    set -- "$@" "$build/lib/rxfnsl/rxas/$module.rxbin"
+done
+"$build/bin/rxbvm" --no-autoload "$@" "$build/lib/rxfnsb/stage0/library.rxbin" \
     -a -o application main.rxbin utilities.rxbin
 ```
 

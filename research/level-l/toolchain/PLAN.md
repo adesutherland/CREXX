@@ -2,7 +2,7 @@
 
 ## Milestone B — incremental builds and assembler cutover
 
-Keep Option A through MB-STEP3. The installed `rxas` and `rxlink` are the
+Keep Option A through MB-STEP4A. The installed `rxas` and `rxlink` are the
 C tools. The pure Rexx tools retain their own names and build from local
 prerequisites. Default configure, build and install must work without
 `research/`. Each step requires review of its contracts and tests before
@@ -64,9 +64,25 @@ remains gated by MB-AC6.
       and recovery from missing or empty clients.
    5. Retain Debug packing, Release forging without size exclusions, product
       and install inventory, incremental, isolation and hygiene checks.
-4. **MB-STEP4 (todo, MB-AC5–6)**. Integrate the bootstrap package and staged
-   builds after STEP2 and STEP3. Validate relocation and obtain parity sign-off
-   before changing the default tool selection.
+4. **MB-STEP4A (done locally, MB-AC5)**. The
+   [staged build](../../../docs/books/crexx_programming_guide/Building_cRexx.md#bootstrapping-without-installed-crexx-tools)
+   uses the STEP2 assembler and STEP3 tools. Keep the following checks in
+   `bootstrap_stages_relocation` on native Unix hosts with both VMs.
+   1. Load explicit unlinked Level B modules on rxbvm to link llrxlink.
+      Build the Stage 1 tools without the native optimizing assembler or
+      linker. Check the clean stage graph through the product with no
+      installed cREXX tools and no research tree.
+   2. Install the host tools separately with relative runtime lookup and a
+      versioned, hashed manifest. Pin producer commands and dependencies
+      together. Reject missing, mixed, corrupted and incompatible bundles
+      at configure time before scheduling generation. Include the controller's
+      hash provider in the bundle and the VM alias in the product.
+   3. Move the bundle and compare fresh outputs and both VM executions.
+      Rebuild after compiler and runtime edits with zero bytecode actions.
+      Check Debug and Release, existing incrementality, parity, isolation,
+      debugger, inventory and hygiene. Report platform limits.
+5. **MB-STEP4B (ready for review, MB-AC6)**. Obtain independent coordinator
+   and Build Steward parity sign-off before changing any default command.
 
 ## RXFORGE Stage 2B — Level B procedure size
 
