@@ -7,8 +7,10 @@ crexx_add_tool_command(OUTPUT vm_retained_storage.rxbin
   COMMENT "Assembling retained-storage Release controls" VERBATIM)
 add_custom_target(vm_retained_storage_bin DEPENDS vm_retained_storage.rxbin)
 
+# test_vm_reaper.c inspects baselocals[1] after the frame retires. Preserve
+# the authored CALL destination even when the program never reads it again.
 crexx_add_tool_command(OUTPUT tests_vm_reaper.rxbin
-  COMMAND $<TARGET_FILE:rxas> -o tests_vm_reaper
+  COMMAND $<TARGET_FILE:rxas> -n -o tests_vm_reaper
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_vm_reaper.rxas"
   DEPENDS rxas "${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_vm_reaper.rxas"
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
