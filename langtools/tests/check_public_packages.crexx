@@ -754,6 +754,14 @@ build_rxi1_driver_source: procedure = .string
   call arrayappend s, "  input = readbinary(argv[2])"
   call arrayappend s, "  if argv[1] == 'seal' then do"
   call arrayappend s, "    producer = .llrxi1capsule..service()"
+  call arrayappend s, "    analysis = producer.analyze_rxbin(input)"
+  call arrayappend s, "    if analysis.error() \== '' then return 3"
+  call arrayappend s, "    i = .int; protected_main = .int"
+  call arrayappend s, "    do i = 1 to analysis.proc_count()"
+  call arrayappend s, "      item = analysis.proc(i)"
+  call arrayappend s, "      if item.name() == 'main' then protected_main = (item.eligible() = 0 & item.reject_code() = 7)"
+  call arrayappend s, "    end"
+  call arrayappend s, "    if \protected_main then do; say 'expected REJECT_REFLIFE_UNWIND for main'; return 3; end"
   call arrayappend s, "    sealed = producer.seal_rxbin(input)"
   call arrayappend s, "    if producer.seal_error() \== '' | <blen>(sealed) = 0 then do"
   call arrayappend s, "      say producer.seal_error()"
@@ -894,10 +902,16 @@ run_rxi1_fixture: procedure = .void
   if err \== '' then return
 
   callee_stem = root || '/callee'
-  call write_text_file callee_stem || '.rxas', build_rxi1_callee_rxas(), err
+  /* Both mains pass local actuals to a nested call, so DUTY-REFLIFE
+   * retains their frames. Each module contributes a private leaf seal
+   * and the callee also contributes the exported math procedure. */
+  call write_text_file callee_stem || '.rxas', build_rxi1_callee_rxas() || nl || 'callee_leaf() .locals=1' || nl || '   ret 17' || nl, err
   if err \== '' then return
+  /* The isolated SDK client owns sealing. Keep both authored bodies
+   * and the caller unoptimised until the explicit seal and splice steps. */
   call clear_strings argv
   call arrayappend argv, (tools || '/rxas' || suffix)
+  call arrayappend argv, '-n'
   call arrayappend argv, callee_stem
   ignored = run_checked(argv, work, commands, err)
   if err \== '' then return
@@ -915,10 +929,11 @@ run_rxi1_fixture: procedure = .void
   if err \== '' then return
 
   caller_stem = root || '/caller'
-  call write_text_file caller_stem || '.rxas', build_rxi1_caller_rxas(), err
+  call write_text_file caller_stem || '.rxas', build_rxi1_caller_rxas() || nl || 'caller_leaf() .locals=1' || nl || '   ret 23' || nl, err
   if err \== '' then return
   call clear_strings argv
   call arrayappend argv, (tools || '/rxas' || suffix)
+  call arrayappend argv, '-n'
   call arrayappend argv, caller_stem
   ignored = run_checked(argv, work, commands, err)
   if err \== '' then return
@@ -934,6 +949,18 @@ run_rxi1_fixture: procedure = .void
   call arrayappend argv, sealed_caller
   ignored = run_checked(argv, root, commands, err)
   if err \== '' then return
+
+  /* Keep the independent splice target limited to the original call. */
+  caller_stem = root || '/splice-input'
+  call write_text_file caller_stem || '.rxas', build_rxi1_caller_rxas(), err
+  if err \== '' then return
+  call clear_strings argv
+  call arrayappend argv, (tools || '/rxas' || suffix)
+  call arrayappend argv, '-n'
+  call arrayappend argv, caller_stem
+  ignored = run_checked(argv, work, commands, err)
+  if err \== '' then return
+  raw_caller = caller_stem || '.rxbin'
 
   call clear_strings argv
   call arrayappend argv, (tools || '/rxdas' || suffix)
