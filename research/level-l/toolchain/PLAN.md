@@ -164,6 +164,30 @@ the transition through MB-STEP4A.
        loops. Its owner should close this quality gap by matching the
        guarded witness on ordinary O1 inputs while retaining the controls
        and without increasing the frame or adding a separate alias solver.
+   15. Preserve CLI compatibility through the assembler switch (MB-AC6).
+       Check that a requested stem stays a stem in the RXBIN module header
+       and an explicit suffix survives, including a source found via `-l`.
+       Keep search directories out of the identity. Check the short help
+       banner used by ADDRESS and the usage line expected by `--help`.
+       Verify the disassembly, compiler import comments and ADDRESS output
+       against independent expectations before publication.
+   16. Preserve executable TRACE at O1 and O2 (MB-AC6). Use the existing
+       register observation and relocation path for register-backed events.
+       The authored stem and array cases must report the expected values in
+       order, including the environment and batch cases. This adds no new
+       diagnostic mapping or blanket ban on register reuse.
+   17. Preserve terminal range failures in dead-write cleanup (MB-AC6).
+       The execution catalogue already distinguishes a terminal continuation.
+       A dead destination cannot remove that obligation. Keep the handwritten
+       out-of-bounds BSETU16 and BFILL operations and their VM errors. Check
+       both engines, including the existing JIT and AOT controls. Keep safe
+       dead writes removable without modelling signal destinations.
+   18. Reseal imported task uses on graph rebuild (MB-AC6). Match the exact
+       80-byte previous binding of a metadata-owned target as well as the
+       symbolic placeholder. Use the same staged index and conflict check.
+       Verify the final digest at both definition and use after a second bind,
+       preserve near-matches and leave all pools unchanged on alias conflict.
+       Check imported task methods on thread and process pools in both VMs.
 
 **Follow-up on emitted code (Rexx physical optimiser owner).** Keep the
 handwritten targets in `tests/rxas_optimizer`. At the next optimisation step,

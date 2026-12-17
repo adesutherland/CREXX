@@ -42,7 +42,10 @@ binary I/O.
 `rxas [options] source_file` accepts a filename or a stem. A bare name is looked
 up in the working directory, then the semicolon-separated directories supplied
 with `-l`, then the executable directory. A name containing a directory separator
-selects that path directly. A filename without an extension gains `.rxas`.
+selects that path directly. A filename without an extension gains `.rxas` for
+file lookup. The RXBIN module name and description keep the requested basename.
+For example, `rxas -l lib stem` records `stem` and `rxas lib/stem.rxas` records
+`stem.rxas`. Neither form embeds the search directory.
 
 | Option | Behaviour |
 | --- | --- |
@@ -54,7 +57,7 @@ selects that path directly. A filename without an extension gains `.rxas`.
 | `-E encoding`, `-e encoding` | Select the source encoding. |
 | `-d`, `--stats` | Print the assembly and optimisation stage counters. Ordinary successful assembly is silent. Diagnostics go to standard error. |
 | `-a`, `-i` | Print the running VM's host platform and pointer width, or the source-visible instruction inventory. |
-| `-h`, `-?`, `--help` | Print usage. |
+| `-h`, `-?`, `--help` | Print usage. The short forms print `cREXX Assembler` first for ADDRESS clients. The long form starts with the usage line. |
 | `-c`, `--license`, `-v`, `--version` | Print the licence or version. |
 | `--syntaxhighlight [--stdio \| --port N] [file]` | Start the configured editor service. The default transport is stdio. |
 

@@ -40,7 +40,12 @@ command: procedure = .int
       end
       leave
     end
-    if option == '-h' | option == '--help' | option == '-?' then do; call usage(); return 0; end
+    if option == '-h' | option == '--help' | option == '-?' then do
+      /* ADDRESS clients identify the assembler by the first short-help line. */
+      if option \== '--help' then say 'cREXX Assembler'
+      call usage()
+      return 0
+    end
     if option == '-v' | option == '--version' then do
       ver = ''
       assembler rxvers ver
@@ -173,7 +178,8 @@ process: procedure = .int
     if path == '' then return report("Can't open input file " || sourcefile,1)
     source = readbinary(path); name = basename(path)
     assembler_service = .llrxasassemble..service()
-    assembled = assembler_service.assemble(source,name,'llrxas:' || name,work,bytes,limits,level,optwork,optbytes,sealinline)
+    /* Importers see the requested basename. Only file lookup adds .rxas. */
+    assembled = assembler_service.assemble(source,basename(sourcefile),'llrxas:' || name,work,bytes,limits,level,optwork,optbytes,sealinline)
     if stats then do
       say 'LL_RXAS: ' || name || ': ' || assembled.status() || '|work=' || assembled.usedwork() || '|bytes=' || assembled.usedbytes()
       say 'LL_RXAS_STAGE: level=' || level || '|assembly.work=' || assembled.assemblywork() || '|assembly.bytes=' || assembled.assemblybytes() || '|optimization.work=' || assembled.optimizationwork() || '|optimization.bytes=' || assembled.optimizationbytes()
