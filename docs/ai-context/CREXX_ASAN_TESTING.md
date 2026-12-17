@@ -59,6 +59,9 @@ ASan has no leak detector. Both stages must qualify.
    `rxlean` and its embedder, errors, signals, channels and teardown. Check
    worker bursts at one and eight workers, cancellation and recovery on a
    reused worker, and live ownership in warmed value and provider sessions.
+   The same worker cycles through ten task-plan keys in eight slots. The
+   test checks returned values, persistent state and stable cache occupancy
+   after both inferred and explicit result types have warmed up.
    A deliberately held oversized allocation tests the idle comparison
    before the harness releases it. The JIT and Forge checks require actual
    native entries and independently expected results.

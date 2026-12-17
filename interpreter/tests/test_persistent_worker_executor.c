@@ -134,6 +134,57 @@ static int seal_task_binding(const char *rxbin,
     return sealed;
 }
 
+/* Five sealed symbols, each with an inferred and an explicit result, give
+ * ten different keys to an eight-slot cache. Revisit every key after
+ * replacement and check observable state on the same worker. */
+static void check_task_plan_replacement(rxvm_executor *executor, const char *rxbin) {
+    static const char *symbols[] = {
+        "e5worker.add", "e5worker.get", "e5worker.identity",
+        "e5worker.spin", "e5worker.churn"
+    };
+    unsigned char bindings[5][RX_GRAPH_TASK_BINDING_SIZE];
+    rxvm_executor_register_image argument = {0};
+    size_t index, warm_entries = 0u;
+    int round, state = 100;
+
+    for (index = 0u; index < 5u; ++index) {
+        CHECK(seal_task_binding(rxbin, symbols[index], bindings[index]),
+              "seal task for cache replacement");
+    }
+    if (failures) return;
+    argument.type = RXVM_EXECUTOR_REGISTER_STRING;
+    for (round = 0; round < 64 && !failures; ++round) {
+        rxvm_executor_register_type type = (round % 2)
+                ? RXVM_EXECUTOR_REGISTER_INTEGER : RXVM_EXECUTOR_REGISTER_NONE;
+        for (index = 0u; index < 5u && !failures; ++index) {
+            rxvm_executor_request *request = 0;
+            rxvm_executor_completion completion;
+            rxvm_executor_result submitted;
+            argument.bytes = index == 4u ? "1024" : "7";
+            argument.length = index == 4u ? 4u : 1u;
+            submitted = rxvm_executor_submit_task_binding_registers_result(
+                    executor, 0u, bindings[index], 0u, 0,
+                    index == 1u ? 0u : 1u, index == 1u ? 0 : &argument, type, &request);
+            CHECK(submitted == RXVM_EXECUTOR_OK && request, "submit task after cache replacement");
+            if (!request) break;
+            if (index == 0u) state += 7;
+            CHECK(rxvm_executor_request_wait_completion(request, &completion) ==
+                          RXVM_EXECUTOR_REQUEST_COMPLETED &&
+                          completion.result.type == RXVM_EXECUTOR_REGISTER_INTEGER &&
+                          completion.result.integer == (index < 2u ? state : (index == 4u ? 1024 : 7)),
+                  "replacement preserves the sealed target and worker state");
+            destroy_terminal(&request);
+        }
+        if (round == 1) {
+            warm_entries = rxvm_executor_task_plan_cache_entry_count(executor, 0u);
+            CHECK(warm_entries > 1u && warm_entries <= 8u, "warm the bounded task plan cache");
+        } else if (round > 1) {
+            CHECK(rxvm_executor_task_plan_cache_entry_count(executor, 0u) == warm_entries,
+                  "replacing task plans preserves warm cache occupancy");
+        }
+    }
+}
+
 static void run_task_binding_cache(const char *rxbin) {
     unsigned char binding[RX_GRAPH_TASK_BINDING_SIZE];
     rxvm_executor *executor = 0;
@@ -202,6 +253,7 @@ static void run_task_binding_cache(const char *rxbin) {
               stats.accepted_requests == stats.completed_requests + stats.cancelled_requests,
               "all work accounted for at each idle checkpoint");
     }
+    if (!failures) check_task_plan_replacement(executor, rxbin);
     CHECK(rxvm_executor_destroy(executor) == 0u,
           "cached task-plan worker tears down without leaks");
 }
