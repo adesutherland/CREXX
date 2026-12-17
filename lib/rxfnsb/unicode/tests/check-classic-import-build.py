@@ -81,28 +81,35 @@ add_custom_target(rxunicode_core DEPENDS "${CMAKE_BINARY_DIR}/bin/rxunicode-core
     assert not stale.exists()
     noop('cold no-op')
     for name in files:
+        before = snapshot()
         (imports / name).unlink()
         stage('missing ' + name, True)
+        after = snapshot()
+        assert all(after[f] == before[f] for f in files if f != name), (name, before, after)
         noop('recovered ' + name + ' no-op')
 
     # A completed core refresh can preserve its bytes while advancing its date.
     # The staging recipe must consume that freshness once, then remain a no-op.
     core = inputs / 'rxunicode-core.rxbin'
     previous = snapshot()
-    # Older Unix Make implementations compare whole seconds.
-    next_second = max(previous.values()) // 1_000_000_000 + 1
+    # Older Make implementations compare whole seconds. The refresh stamp
+    # can be newer than every projected file when no interface has changed.
+    next_second = int(time.time()) + 1
     time.sleep(max(0, next_second - time.time()) + 0.02)
     os.utime(core, None)
     assert core.stat().st_mtime_ns > max(previous.values())
     stale.write_bytes(b'obsolete G metadata\n')
     stage('same-byte core refresh', True)
+    assert snapshot() == previous, 'identical projection invalidated a consumer'
     noop('same-byte core refresh no-op')
 
     previous = snapshot()
-    next_second = max(previous.values()) // 1_000_000_000 + 1
+    next_second = int(time.time()) + 1
     time.sleep(max(0, next_second - time.time()) + 0.02)
     core.write_bytes(b'changed core input\n')
     assert core.stat().st_mtime_ns > max(previous.values())
     stage('changed-byte core refresh', True)
+    current = snapshot()
+    assert {name for name in files if current[name] != previous[name]} == {core.name}, current
     noop('changed-byte core refresh no-op')
     print(f'PASS: Classic import staging ({args.generator}; cold, six missing outputs, same-byte and changed-byte refreshes, no-ops)')

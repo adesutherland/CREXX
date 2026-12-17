@@ -118,6 +118,11 @@ regenerates both generated stages. Changing the shared runtime/generator inputs
 rebuilds the affected foundation and dependent stages. The final library is
 published after the comparison succeeds.
 
+When recovered syntax produces the same compiler interface, only its object
+and linked image need rebuilding. Make records input freshness in a separate
+stamp. Each missing import can be restored independently, so unchanged
+interfaces retain their timestamps and consumers stay current.
+
 `rxlang_bootstrap` owns completion of the L0/L1/L2 chain and its comparison.
 Both the public library target and Unicode generator wait for that target;
 the packaged CLI also waits through the public library. File dependencies

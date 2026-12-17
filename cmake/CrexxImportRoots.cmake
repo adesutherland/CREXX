@@ -62,6 +62,17 @@ function(crexx_add_import_root TARGET_NAME)
             crexx_import_command(_stage "${_input}" "${CREXX_IMPORT_DIRECTORY}/${_name}")
         endif()
         list(APPEND _commands ${_stage})
+        if(CMAKE_GENERATOR MATCHES "Makefiles")
+            # A missing projection needs its own recovery rule. Make orders
+            # the refresh target first, without comparing its stamp to the
+            # projected file or touching the other members of the root.
+            add_custom_command(OUTPUT "${CREXX_IMPORT_DIRECTORY}/${_name}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${CREXX_IMPORT_DIRECTORY}"
+                ${_stage}
+                DEPENDS ${TARGET_NAME}_refresh
+                COMMENT "Staging deterministic compiler imports for ${TARGET_NAME} (missing ${_name})"
+                VERBATIM)
+        endif()
         list(APPEND _output_names "${_name}")
         list(APPEND _outputs "${CREXX_IMPORT_DIRECTORY}/${_name}")
     endforeach()
@@ -83,14 +94,15 @@ function(crexx_add_import_root TARGET_NAME)
         set(_comment "${CREXX_IMPORT_COMMENT}")
     endif()
 
-    # Make compares the primary output with every input even when a
-    # byte-identical projection keeps its timestamp. Consume that refresh
-    # once, while keeping each missing output recoverable.
+    # CMake's Makefile generators touch secondary OUTPUTs when the primary
+    # advances. Keep the freshness stamp separate so unchanged interfaces
+    # retain their timestamps and do not recompile consumers.
     set(_rule_outputs ${_outputs})
     if(CMAKE_GENERATOR MATCHES "Makefiles")
         set(_stamp "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}-imports.stamp")
-        list(PREPEND _rule_outputs "${_stamp}")
+        set(_rule_outputs "${_stamp}")
         list(APPEND _commands COMMAND "${CMAKE_COMMAND}" -E touch "${_stamp}")
+        add_custom_target(${TARGET_NAME}_refresh DEPENDS "${_stamp}")
     endif()
     add_custom_command(
             OUTPUT ${_rule_outputs}
