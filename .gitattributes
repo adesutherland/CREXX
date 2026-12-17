@@ -8,3 +8,6 @@ lib/plugins/sqlite/vendor/sqlite3.h text eol=lf -whitespace
 
 # SOURCELINE must exercise literal CRLF input, including after checkout.
 compiler/tests/rexx_src/levelc_bif_sourceline_crlf.rexx -text -whitespace
+
+# crexx-contract emits LF bytes. Keep parity fixtures identical on Windows.
+contract/tests/**/*.rxcontract.json text eol=lf
