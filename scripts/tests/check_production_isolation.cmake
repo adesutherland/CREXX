@@ -336,6 +336,22 @@ endfunction()
 
 crexx_check_isolation_oracle()
 file(REAL_PATH "${BUILD}" _resolved_build)
+# Both builds of the library sources must contribute their own targets, down
+# to nested subdirectories. A source-only walk can visit the seed twice.
+file(GLOB _configured_registries "${BUILD}/qa-build-targets.tsv" "${BUILD}/qa-build-targets-*.tsv")
+if(NOT _configured_registries)
+    message(FATAL_ERROR "Missing production build target registry")
+endif()
+foreach(_registry IN LISTS _configured_registries)
+    foreach(_target IN ITEMS seed_library library seed_library-rexx library-rexx
+            seed_rxfnsl rxfnsl seed_rxfnsl_rxas_assemble rxfnsl_rxas_assemble)
+        file(STRINGS "${_registry}" _rows REGEX "^${_target}\t")
+        list(LENGTH _rows _count)
+        if(NOT _count EQUAL 1)
+            message(FATAL_ERROR "Expected one ${_target} entry in ${_registry}, found ${_count}")
+        endif()
+    endforeach()
+endforeach()
 crexx_inspect_isolation("${_resolved_build}" _isolation_errors)
 if(_isolation_errors)
     string(JOIN "\n" _joined_errors ${_isolation_errors})

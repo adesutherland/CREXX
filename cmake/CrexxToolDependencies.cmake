@@ -1,5 +1,28 @@
 include_guard(GLOBAL)
 
+# SUBDIRECTORIES lists source paths. Looking one up after configuring it
+# twice selects the first build, even below the second (product) parent.
+# Record the binary directory at each reused edge, preserving the caller's
+# scope for libraries that publish their outputs with PARENT_SCOPE.
+macro(crexx_add_staged_subdirectory name)
+    add_subdirectory(${ARGV})
+    if(${ARGC} GREATER 1)
+        set_property(DIRECTORY APPEND PROPERTY CREXX_STAGED_CHILDREN "${ARGV1}")
+    else()
+        set_property(DIRECTORY APPEND PROPERTY CREXX_STAGED_CHILDREN "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+    endif()
+endmacro()
+
+function(crexx_build_subdirectories result directory)
+    get_property(_children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    get_property(_staged DIRECTORY "${directory}" PROPERTY CREXX_STAGED_CHILDREN)
+    foreach(_binary IN LISTS _staged)
+        get_property(_source DIRECTORY "${_binary}" PROPERTY SOURCE_DIR)
+        list(REMOVE_ITEM _children "${_source}")
+    endforeach()
+    set(${result} ${_children} ${_staged} PARENT_SCOPE)
+endfunction()
+
 # TARGET_FILE in a command orders the executable build. An executable named
 # directly in DEPENDS *also* makes every relink invalidate all its products.
 # For bytecode producers depend on the tool's semantic inputs instead. Keep
@@ -131,7 +154,7 @@ function(crexx_shared_product_directory directory)
             endif()
         endforeach()
     endforeach()
-    get_property(_children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    crexx_build_subdirectories(_children "${directory}")
     foreach(_child IN LISTS _children)
         crexx_shared_product_directory("${_child}")
     endforeach()

@@ -1,9 +1,10 @@
 include_guard(GLOBAL)
 
 function(_crexx_production_directories directory)
+    get_property(_source DIRECTORY "${directory}" PROPERTY SOURCE_DIR)
     get_property(_binary DIRECTORY "${directory}" PROPERTY BINARY_DIR)
-    set_property(GLOBAL APPEND PROPERTY CREXX_PRODUCTION_DIRECTORIES "${directory}\t${_binary}")
-    get_property(_children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    set_property(GLOBAL APPEND PROPERTY CREXX_PRODUCTION_DIRECTORIES "${_source}\t${_binary}")
+    crexx_build_subdirectories(_children "${directory}")
     foreach(_child IN LISTS _children)
         _crexx_production_directories("${_child}")
     endforeach()

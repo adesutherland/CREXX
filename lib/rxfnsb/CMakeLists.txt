@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
-add_subdirectory(rexx)
-add_subdirectory(rxas)
+crexx_add_staged_subdirectory(rexx)
+crexx_add_staged_subdirectory(rxas)
 # add_subdirectory(native)
 
 if(CREXX_BOOTSTRAP_PRODUCERS)
