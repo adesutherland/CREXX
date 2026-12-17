@@ -38,7 +38,9 @@ endfunction()
 
 function(assemble text)
     file(WRITE "${full}/api.rxas" "${text}")
-    run("${full}" "${RXAS}" api.rxas)
+    # Preserve the exact authored contracts, including the artificial RXI1
+    # binary. Optimising assembly replaces it with the verified procedure.
+    run("${full}" "${RXAS}" -n api.rxas)
 endfunction()
 
 function(stage)
@@ -153,6 +155,30 @@ check_public_edit([["I6;body"]] [["I6;edit"]])
 check_public_edit([["I7;dependency"]] [["I7;different"]])
 check_public_edit("5258493100FF0180" "5258493100FF0181")
 check_public_edit([["42"]] [["43"]])
+
+# Optimised assembly seals both private and exported procedures. Only
+# exported contracts are compiler inputs. The linker still needs both.
+file(WRITE "${full}/api.rxas" "${source}")
+run("${full}" "${RXAS}" -O1 api.rxas)
+run("${full}" "${RXDAS}" -o full.rxas api.rxbin)
+file(READ "${full}/full.rxas" listing)
+require_fragment(listing [["api.rxas#hidden"=".inline" 0x52584931]])
+stage()
+run("${staged}" "${RXDAS}" -o staged.rxas api.rxbin)
+file(READ "${staged}/staged.rxas" listing)
+require_fragment(listing [["demo.ordinary"=".inline" 0x52584931]])
+if(listing MATCHES "api.rxas#hidden")
+    fail("Private RXI1 seal leaked into compiler imports")
+endif()
+file(READ "${image}" sealed HEX)
+string(REPLACE "hidden implementation" "edited body" edited "${source}")
+file(WRITE "${full}/api.rxas" "${edited}")
+run("${full}" "${RXAS}" -O1 api.rxas)
+stage()
+file(READ "${image}" projected HEX)
+if(NOT sealed STREQUAL projected)
+    fail("Private body changed the optimised compiler import")
+endif()
 
 # Independent modules in an archive, then one jointly linked/shared pool.
 assemble("${source}")

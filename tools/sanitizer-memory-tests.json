@@ -361,10 +361,10 @@
       ]
     },
     "assembler": {
-      "boundary": "RXAS input stops at bytecode: lexer/parser cleanup, invalid operands, constant aliases, SSA/graph growth and optimizer ownership; no downstream VM.",
+      "boundary": "RXAS input stops at bytecode: lexer/parser cleanup, invalid operands, constant aliases and hand-written bootstrap parser failures; no downstream VM.",
       "tests": [
         "memory_assembler_lifecycle",
-        "rxas_flow_graph_contract",
+        "rxas_copy_growth_contract",
         "rxasjumptablebadalgorithmname",
         "rxasjumptablebadcaseonly",
         "rxasjumptablebadduplicate",
@@ -388,7 +388,8 @@
         "test_rxas_01_init",
         "test_rxas_02_edits",
         "test_rxas_03_token_types",
-        "test_rxas_04_errors"
+        "test_rxas_04_errors",
+        "test_rxas_05_boot_diagnostics"
       ]
     },
     "linker": {
@@ -459,7 +460,7 @@
   },
   "regressions": {
     "SAN-001": [
-      "rxas_flow_graph_contract"
+      "rxas_copy_growth_contract"
     ],
     "SAN-002": [
       "san002_concat_after_wide_decimal_rxbvm_noopt",

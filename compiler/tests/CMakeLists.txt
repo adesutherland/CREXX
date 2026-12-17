@@ -479,10 +479,10 @@ string(APPEND RXAS_DIAG_CONTENT
 string(APPEND RXAS_DIAG_CONTENT
        "set(full_out \"${RXAS_DIAG_DOLLAR}{out}${RXAS_DIAG_DOLLAR}{err}\")\n"
        "string(REPLACE \"\\r\\n\" \"\\n\" full_out \"${RXAS_DIAG_DOLLAR}{full_out}\")\n"
-       "if(res EQUAL 0)\n"
-       "  message(FATAL_ERROR \"Expected rxas to fail on invalid mnemonic, but it succeeded.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
+       "if(NOT res STREQUAL \"1\")\n"
+       "  message(FATAL_ERROR \"Expected a normal assembler error for invalid mnemonic, got ${RXAS_DIAG_DOLLAR}{res}.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
        "endif()\n"
-       "if(NOT full_out MATCHES \"invalid instruction mnemonic\")\n"
+       "if(NOT full_out MATCHES \"unknown instruction/operand signature: bogus/R\")\n"
        "  message(FATAL_ERROR \"Expected rxas diagnostic was not emitted.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
        "endif()\n")
 file(GENERATE OUTPUT "${RXAS_DIAG_SCRIPT}" CONTENT "${RXAS_DIAG_CONTENT}")
@@ -527,8 +527,8 @@ string(APPEND RXAS_INVALID_UTF8_CONTENT
 string(APPEND RXAS_INVALID_UTF8_CONTENT
        "set(full_out \"${RXAS_DIAG_DOLLAR}{out}${RXAS_DIAG_DOLLAR}{err}\")\n"
        "string(REPLACE \"\\r\\n\" \"\\n\" full_out \"${RXAS_DIAG_DOLLAR}{full_out}\")\n"
-       "if(res EQUAL 0)\n"
-       "  message(FATAL_ERROR \"Expected rxas to fail on invalid UTF-8 string, but it succeeded.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
+       "if(NOT res STREQUAL \"1\")\n"
+       "  message(FATAL_ERROR \"Expected a normal assembler error for invalid UTF-8 string, got ${RXAS_DIAG_DOLLAR}{res}.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
        "endif()\n"
        "if(NOT full_out MATCHES \"string constant is not valid UTF-8\")\n"
        "  message(FATAL_ERROR \"Expected invalid UTF-8 diagnostic was not emitted.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"

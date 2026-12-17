@@ -168,7 +168,7 @@ foreach(_binfile ${REXXBINS})
 		  # complete compile-time interface set for every module.
 		  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import --import-rxas -o ${_basename} -i ${CMAKE_CURRENT_SOURCE_DIR}/../rxas ${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx
 		  COMMAND $<TARGET_FILE:rxas> ${_basename}
-		  DEPENDS rxas rxc library-rxas ${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx ${REXX_IMPORT_RXAS} ${_prev_target}
+		  DEPENDS rxas rxc ${_stage_prefix}library-rxas ${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx ${REXX_IMPORT_RXAS} ${_prev_target}
 		  OUTPUT ${_binfile}
 		  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 		  COMMENT "cREXX compile and assemble ${_basename} ..."
@@ -186,4 +186,4 @@ add_custom_command(
 		WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 
-add_custom_target(library-rexx ALL DEPENDS "${RXXFNSB_REXX_ARCHIVE}")
+add_custom_target(${_stage_prefix}library-rexx ALL DEPENDS "${RXXFNSB_REXX_ARCHIVE}")

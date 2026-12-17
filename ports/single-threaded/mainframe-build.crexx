@@ -14,7 +14,7 @@ main: procedure = .int
   source=args.5; out=args.6; tool=translate(args.7)
   if personality <> "CMS" & personality <> "TSO" then return 2
   if args.0=8 then if args.8<>"batch" | personality<>"TSO" then return 2
-  if wordpos(tool,"RXVM RXAS RXLINK RXC") = 0 then return 2
+  if tool <> "RXVM" & tool <> "RXAS" & tool <> "RXLINK" & tool <> "RXC" then return 2
   if args.0=8 then do
     if out<>source||"/build/mainframe-batch/"||tool then return 2
     if pos("..",out)>0 then return 2
@@ -31,7 +31,7 @@ main: procedure = .int
   if rc<>0 then do
     address crexx "run test -f :marker"
     if rc<>0 then return 2
-    address crexx "run cmake -E rm -rf :out"
+    address crexx "run cmake -E rm -r :out"
     if rc<>0 then return rc
   end
   address crexx "mkdir -p :out"
@@ -151,7 +151,7 @@ main: procedure = .int
     end
     if tool="RXAS" then call arrayappend units,source||"/assembler/rxasmain.c"
   end
-  if tool="RXLINK" then call arrayappend units,source||"/linker/rxlinkmain.c"
+  if tool="RXLINK" then call arrayappend units,source||"/ports/single-threaded/rxlink_guest.c"
   if tool="RXC" | tool="RXLINK" then do
     call arrayappend units,source||"/binutils/rxcore_parse_decl.c"
     call arrayappend units,source||"/binutils/rxcore_invoke_decl.c"

@@ -3,7 +3,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
 
 function(reject name source message)
     file(WRITE "${root}/${name}.rxas" "${source}")
-    compare_assembly("${root}/${name}.rxas" "${name}" "${message}")
+    assemble("${root}/${name}.rxas" "${name}" "${message}")
 endfunction()
 set(proc "main() .locals=2\n")
 reject(comment "/* outer\n /* inner */" "Error EOS before comment end")
@@ -20,8 +20,7 @@ reject(reserved "${proc}inull\n" "invalid instruction mnemonic")
 reject(capsule "${proc}.meta \"demo.f\"=\".inline\" 0x52584930\n" "Binary inline metadata requires an RXI1 hex payload")
 reject(jcase "${proc}.jtable words auto\nhere:\n.jcase words 1\n" ".jcase must decorate a same-line label")
 
-# Lemon can suppress subsequent failures during recovery. Require the
-# bootstrap parser to report each offending line, including at physical EOF.
+# Report each offending line, including at physical EOF.
 function(preserve_good source)
     file(WRITE "${root}/bad.rxas" "${source}")
     execute_process(COMMAND "${BOOT}" -o good "${root}/bad.rxas"

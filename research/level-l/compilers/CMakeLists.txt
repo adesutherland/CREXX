@@ -1708,7 +1708,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
   if(TARGET llrxas)
     list(APPEND _b_options --rrxas $<TARGET_FILE:llrxas> --link $<TARGET_FILE:llrxlink>
       --das $<TARGET_FILE:rxdas>)
-    list(APPEND _b_prep llrxas llrxlink rxdas)
+    list(APPEND _b_prep rxlink rxdas)
   endif()
   foreach(_case IN LISTS _b_tests)
     set(_test "llcompiler_b_${_case}")
@@ -2010,7 +2010,7 @@ if("c" IN_LIST _languages)
 endif()
 crexx_register_test_prep_targets(TESTS llcompiler_product_inventory TARGETS ${_selected}
   rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute rxlang rxlanglib
-  llrxas llrxlink llrxdas llcrexx-contract llrxastext llfileoutput llbinmeta)
+  rxas rxlink rxdas crexx-contract llrxastext llfileoutput llbinmeta)
 
 # Fixed source/handwritten-target panel, one ordinary compiler host and VM.
 # Broader retained compiler panels belong to their existing milestone owners.
@@ -2057,4 +2057,4 @@ set_tests_properties(llcompiler_package_closures PROPERTIES
   LABELS "level-l;compiler;component")
 crexx_register_test_prep_targets(TESTS llcompiler_package_closures TARGETS ${_selected} ${_package_closure_io_targets}
   rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute rxlang rxlanglib
-  llrxas llrxlink llrxastext llfileoutput llbinmeta)
+  rxas rxlink llrxastext llfileoutput llbinmeta)

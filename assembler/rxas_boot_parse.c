@@ -57,7 +57,7 @@ static int is_operand(int type) {
 static void parse_opcode(Assembler_Context *context, Token *opcode) {
     Token *operand = opcode->token_next;
     if (kind(operand) == NEWLINE) {
-        rxasque0(context, opcode);
+        rxasgen0(context, opcode);
         return;
     }
     if (!is_operand(kind(operand))) {
@@ -67,7 +67,7 @@ static void parse_opcode(Assembler_Context *context, Token *opcode) {
     for (;;) {
         Token *comma = operand->token_next;
         if (kind(comma) == NEWLINE) {
-            rxasque_span(context, opcode, operand);
+            rxas_emit_span(context, opcode, operand);
             return;
         }
         if (kind(comma) != COMMA) {
@@ -145,12 +145,12 @@ static void parse_task(Assembler_Context *context, Token *directive) {
     Token *symbol = take(&next, STRING);
     if (symbol) {
         if (kind(next) == NEWLINE) {
-            rxasqmtask(context, symbol, NULL);
+            rxas_emit_task(context, symbol, NULL);
             return;
         }
         take(&next, COMMA);
         if ((kind(next) == ID || kind(next) == STRING || kind(next) == INT) && last(next)) {
-            rxasqmtask(context, symbol, next);
+            rxas_emit_task(context, symbol, next);
             return;
         }
     }
@@ -173,7 +173,7 @@ static int parse_metadata(Assembler_Context *context, enum rxas_boot_section sec
     Token *symbol = take(&next, STRING);
     if (!symbol) return 0;
     if (kind(next) == NEWLINE) {
-        if (section == RXAS_PROCEDURE) rxasqmcl(context, symbol);
+        if (section == RXAS_PROCEDURE) rxasmecl(context, symbol);
         else rxaserat(context, symbol, "Cannot clear metadata here");
         return 1;
     }
@@ -181,15 +181,15 @@ static int parse_metadata(Assembler_Context *context, enum rxas_boot_section sec
     Token *option = take(&next, STRING);
     if (!option) return 0;
     if (kind(next) == NEWLINE) {
-        rxasqmil(context, symbol, option, NULL);
+        rxasmeil(context, symbol, option, NULL);
         return 1;
     }
     if (kind(next) == KW_IMPLEMENTS && last(next) && section != RXAS_DECLARATION) {
-        rxasqmimpl(context, symbol, option);
+        rxasmeimpl(context, symbol, option);
         return 1;
     }
     if ((kind(next) == HEX || kind(next) == STRING) && last(next)) {
-        rxasqmil(context, symbol, option, next);
+        rxasmeil(context, symbol, option, next);
         return 1;
     }
     Token *type = take(&next, STRING);
@@ -197,16 +197,16 @@ static int parse_metadata(Assembler_Context *context, enum rxas_boot_section sec
     if (kind(next) == FUNC) {
         Token *function = take(&next, FUNC);
         if (kind(next) != STRING || !last(next)) return 0;
-        rxasqmfu(context, symbol, option, type, function, next);
+        rxasmefu(context, symbol, option, type, function, next);
         return 1;
     }
     if (is_register(kind(next)) && last(next)) {
-        if (section == RXAS_PROCEDURE) rxasqmre(context, symbol, option, type, next);
+        if (section == RXAS_PROCEDURE) rxasmere(context, symbol, option, type, next);
         else rxaserat(context, next, "Cannot set register metadata here");
         return 1;
     }
     if (kind(next) == STRING && last(next)) {
-        if (section == RXAS_PROCEDURE) rxasqmct(context, symbol, option, type, next);
+        if (section == RXAS_PROCEDURE) rxasmect(context, symbol, option, type, next);
         else rxaserat(context, symbol, "Cannot set constant metadata here");
         return 1;
     }
@@ -214,23 +214,23 @@ static int parse_metadata(Assembler_Context *context, enum rxas_boot_section sec
     switch (kind(next)) {
         case KW_CLASS:
             if (!last(next)) return 0;
-            rxasqmclss(context, symbol, option, type);
+            rxasmeclss(context, symbol, option, type);
             return 1;
         case KW_INTERFACE:
             if (!last(next)) return 0;
-            rxasqmintf(context, symbol, option, type);
+            rxasmeintf(context, symbol, option, type);
             return 1;
         case KW_ATTR:
             next = next->token_next;
             if (kind(next) != INT || !last(next)) return 0;
-            rxasqmattr(context, symbol, option, type, next);
+            rxasmeattr(context, symbol, option, type, next);
             return 1;
         case STRING: {
             /* In the member form the third string names the member. */
             Token *member_type = take(&next, STRING);
             Token *args = take(&next, STRING);
             if (!args || kind(next) != KW_MEMBER || !last(next)) return 0;
-            rxasqmmemb(context, symbol, option, type, member_type, args);
+            rxasmememb(context, symbol, option, type, member_type, args);
             return 1;
         }
         default:
@@ -259,12 +259,12 @@ static void parse_line(Assembler_Context *context, Token *directive) {
     Token *line = take(&next, INT);
     if (line) {
         if (kind(next) == NEWLINE) {
-            rxasqmline(context, line, NULL);
+            rxas_emit_line(context, line, NULL);
             return;
         }
         take(&next, COMMA);
         if (kind(next) == STRING && last(next)) {
-            rxasqmline(context, line, next);
+            rxas_emit_line(context, line, next);
             return;
         }
     }
@@ -283,7 +283,7 @@ static void parse_srcstep(Assembler_Context *context, Token *directive) {
     static const int types[] = {INT, INT, INT, STRING, INT, INT, INT, STRING};
     Token *field[sizeof(types) / sizeof(*types)];
     if (read_fields(directive->token_next, types, sizeof(field) / sizeof(*field), field))
-        rxasqmstp(context, field[0], field[1], field[2], field[3],
+        rxasmestp(context, field[0], field[1], field[2], field[3],
                   field[4], field[5], field[6], field[7]);
     else
         rxaserat(context, directive, "Expecting .srcstep {step} {clause} {flags} \"{file}\" {line} {start-col} {end-col} \"{source line}\"");
@@ -293,7 +293,7 @@ static void parse_traceevent(Assembler_Context *context, Token *directive) {
     static const int types[] = {STRING, INT, STRING, STRING, STRING, INT, INT, INT, INT, STRING, STRING};
     Token *f[sizeof(types) / sizeof(*types)];
     if (read_fields(directive->token_next, types, sizeof(f) / sizeof(*f), f))
-        rxasqmte(context, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10]);
+        rxasmete(context, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10]);
     else
         rxaserat(context, directive, "Expecting .traceevent \"{kind}\" {mode-mask} \"{value-source}\" \"{value-type}\" \"{register-type}\" {value-ref} {source-step} {clause} {flags} \"{symbol}\" \"{resolved-name}\"");
 }
@@ -353,7 +353,7 @@ void rxas_boot_line(Assembler_Context *context, enum rxas_boot_section *section,
         }
     }
     while (*section == RXAS_PROCEDURE && kind(first) == LABEL) {
-        rxasqlbl(context, first);
+        rxaslabl(context, first);
         context->last_label_token = first;
         first = first->token_next;
     }

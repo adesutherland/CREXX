@@ -1,20 +1,27 @@
 /* cREXX License (MIT). Pure-Rexx optimising RXAS assembler command. */
 options levelb
 import rxfnsb
+import _rxsysb
+import rxfs
+import llrxascatalog
 import lllimits
 import llrxasassemble
 import llfileoutput
 import llsource
 
-main: procedure = .int
+arg cliargs = .string[]
+return command(cliargs)
+
+command: procedure = .int
   arg argv = .string[]
   sourcefile = ''; destination = ''; work = 300000000; bytes = 536870912
   workoption = 0; bytesoption = 0; i = 1
-  level = 0; leveloption = 0; optwork = 300000000; optbytes = 536870912
+  level = 1; leveloption = 0; optwork = 300000000; optbytes = 536870912
   optworkoption = 0; optbytesoption = 0; sealinline = -1
-  option = .string; setting = .string; name = .string; filename = .string
-  stem = .string; candidate = .string; mode = .string; ver = .string; optval = .string
-  split = .int; count = .int; suffix = .int; handle = .int; closed = .int
+  locations = ''; stats = 0; highlight = 0; transport = 0
+  option = .string; setting = .string; name = .string
+  ver = .string; optval = .string
+  split = .int; count = .int
   policytoken = .int; outcome = .int; ignored_lim = .int
   limits = .lllimits..policy()
   ignored_lim = limits.set('source.bytes',16777216)
@@ -23,10 +30,11 @@ main: procedure = .int
   ignored_lim = limits.set('tree.entries',8000000)
   do while i <= argv[0]
     option = argv[i]
+    if left(option,1) == '-' & length(option) = 2 & option \== '-O' then option = lower(option)
     if option == '--' then do
       i = i + 1
       do while i <= argv[0]
-        if sourcefile <> '' then do; call usage(); return 2; end
+        if sourcefile <> '' then return optionerror('expected one input file')
         sourcefile = argv[i]
         i = i + 1
       end
@@ -36,137 +44,236 @@ main: procedure = .int
     if option == '-v' | option == '--version' then do
       ver = ''
       assembler rxvers ver
-      say 'cREXX llrxas ' || ver
+      say 'cREXX rxas ' || ver
       return 0
     end
     if option == '-c' | option == '--license' then do; call license(); return 0; end
-    if option == '-n' | option == '-O0' | option == '-O' | option == '-O1' | option == '-O2' then do
-      if leveloption then do; say 'LL_RXAS_OPTIONS: repeated optimization level'; return 2; end
+    if option == '-i' then do; call instructions(); return 0; end
+    if option == '-a' then do
+      assembler rxvers ver
+      say 'OS Architecture Details'
+      say 'Platform:' word(ver,1) 'Pointer width:' word(ver,2)
+      return 0
+    end
+    if option == '--syntaxhighlight' then highlight = 1
+    else if option == '--stdio' then transport = 1
+    else if option == '--port' then do
+      if i = argv[0] then return optionerror('missing port after --port')
+      i = i + 1
+      transport = 1
+    end
+    else if option == '-d' | option == '--stats' then stats = 1
+    else if option == '-l' | option == '-e' then do
+      if i = argv[0] then return optionerror('missing value for ' || option)
+      i = i + 1
+      if option == '-l' then locations = argv[i]
+      else do
+        name = upper(argv[i])
+        if name \== 'UTF8' & name \== 'UTF-8' then return optionerror('unsupported text encoding ' || argv[i])
+      end
+    end
+    else if option == '-n' | option == '-O0' | option == '-O' | option == '-O1' | option == '-O2' then do
+      if leveloption then return optionerror('repeated optimization level')
       leveloption = 1
       if option == '-n' | option == '-O0' then level = 0
       else if option == '-O2' then level = 2
       else level = 1
     end
     else if left(option,2) == '-O' then do
-      say 'LL_RXAS_OPTIONS: unsupported optimization option ' || option || ' (expected -O0, -O1 or -O2)'
-      return 2
+      return optionerror('unsupported optimization option ' || option || ' (expected -O0, -O1 or -O2)')
     end
     else if left(option,12) == '--opt-level=' then do
-      if leveloption then do; say 'LL_RXAS_OPTIONS: repeated optimization level'; return 2; end
+      if leveloption then return optionerror('repeated optimization level')
       leveloption = 1
       optval = substr(option,13)
       if optval == '0' then level = 0
       else if optval == '1' then level = 1
       else if optval == '2' then level = 2
-      else do; say 'LL_RXAS_OPTIONS: --opt-level requires 0, 1 or 2'; return 2; end
+      else return optionerror('--opt-level requires 0, 1 or 2')
     end
     else if option == '--seal-inline' | option == '--no-seal-inline' then do
-      if sealinline <> -1 then do; say 'LL_RXAS_OPTIONS: repeated inline sealing option'; return 2; end
+      if sealinline <> -1 then return optionerror('repeated inline sealing option')
       sealinline = option == '--seal-inline'
     end
     else if option == '-o' | option == '--work' | option == '--bytes' | option == '--limit' | option == '--opt-level' | option == '--opt-work' | option == '--opt-bytes' then do
-      if i = argv[0] then do; say 'LL_RXAS_OPTIONS: missing value for ' || option; return 2; end
+      if i = argv[0] then return optionerror('missing value for ' || option)
       i = i + 1
       select option
         when '-o' then do
-          if destination <> '' then do; say 'LL_RXAS_OPTIONS: repeated -o'; return 2; end
+          if destination <> '' then return optionerror('repeated -o')
+          if argv[i] == '' then return optionerror('empty output path after -o')
           destination = argv[i]
         end
         when '--work' then do
-          if workoption then do; say 'LL_RXAS_OPTIONS: repeated --work'; return 2; end
+          if workoption then return optionerror('repeated --work')
           workoption = 1; work = positivework(argv[i])
-          if work < 1 then do; say 'LL_RXAS_OPTIONS: --work requires a positive decimal integer'; return 2; end
+          if work < 1 then return optionerror('--work requires a positive decimal integer')
           if \optworkoption then optwork = work
         end
         when '--bytes' then do
-          if bytesoption then do; say 'LL_RXAS_OPTIONS: repeated --bytes'; return 2; end
+          if bytesoption then return optionerror('repeated --bytes')
           bytesoption = 1; bytes = positivework(argv[i])
-          if bytes < 1 then do; say 'LL_RXAS_OPTIONS: --bytes requires a positive decimal integer'; return 2; end
+          if bytes < 1 then return optionerror('--bytes requires a positive decimal integer')
           if \optbytesoption then optbytes = bytes
         end
         when '--limit' then do
           setting = argv[i]; split = pos('=',setting)
-          if split < 2 then do; say 'LL_RXAS_OPTIONS: --limit requires name=count'; return 2; end
+          if split < 2 then return optionerror('--limit requires name=count')
           name = lower(left(setting,split - 1)); count = positivework(substr(setting,split + 1))
           if name \== 'source.bytes' & name \== 'scan.work' & name \== 'parse.work' & name \== 'tree.entries' then do
-            say 'LL_RXAS_OPTIONS: unsupported input budget' name; return 2
+            return optionerror('unsupported input budget ' || name)
           end
-          if \limits.set(name,count) then do; say 'LL_RXAS_OPTIONS: ' || limits.error(); return 2; end
+          if \limits.set(name,count) then return optionerror(limits.error())
         end
         when '--opt-level' then do
-          if leveloption then do; say 'LL_RXAS_OPTIONS: repeated optimization level'; return 2; end
+          if leveloption then return optionerror('repeated optimization level')
           leveloption = 1
           if argv[i] == '0' then level = 0
           else if argv[i] == '1' then level = 1
           else if argv[i] == '2' then level = 2
-          else do; say 'LL_RXAS_OPTIONS: --opt-level requires 0, 1 or 2'; return 2; end
+          else return optionerror('--opt-level requires 0, 1 or 2')
         end
         when '--opt-work' then do
-          if optworkoption then do; say 'LL_RXAS_OPTIONS: repeated --opt-work'; return 2; end
+          if optworkoption then return optionerror('repeated --opt-work')
           optworkoption = 1; optwork = positivework(argv[i])
-          if optwork < 1 then do; say 'LL_RXAS_OPTIONS: --opt-work requires a positive decimal integer'; return 2; end
+          if optwork < 1 then return optionerror('--opt-work requires a positive decimal integer')
         end
         when '--opt-bytes' then do
-          if optbytesoption then do; say 'LL_RXAS_OPTIONS: repeated --opt-bytes'; return 2; end
+          if optbytesoption then return optionerror('repeated --opt-bytes')
           optbytesoption = 1; optbytes = positivework(argv[i])
-          if optbytes < 1 then do; say 'LL_RXAS_OPTIONS: --opt-bytes requires a positive decimal integer'; return 2; end
+          if optbytes < 1 then return optionerror('--opt-bytes requires a positive decimal integer')
         end
       end
     end
-    else if left(option,1) == '-' | sourcefile <> '' then do; call usage(); return 2; end
+    else if left(option,1) == '-' then return optionerror('unknown option ' || option)
+    else if sourcefile <> '' then return optionerror('expected one input file')
     else sourcefile = option
     i = i + 1
   end
-  if sourcefile = '' then do; call usage(); return 2; end
-  filename = basename(sourcefile); suffix = lastpos('.',filename)
-  stem = sourcefile
-  if suffix > 1 then stem = left(sourcefile,length(sourcefile) - length(filename) + suffix - 1)
-  else do
-    candidate = sourcefile || '.rxas'
-    handle = 0; mode = 'rb'
-    assembler fopen handle,candidate,mode
-    if handle <> 0 then do
-      closed = 0
-      assembler fclose closed,handle
-      sourcefile = candidate
-    end
+  if highlight then return parsercommand(argv)
+  if transport then return optionerror('--stdio and --port require --syntaxhighlight')
+  if sourcefile == '' then return optionerror('missing input file')
+  if destination == '' then do
+    destination = sourcefile
+    if lower(right(destination,5)) == '.rxas' then destination = left(destination,length(destination)-5)
   end
-  if destination = '' then destination = stem || '.rxbin'
+  if lower(right(destination,6)) \== '.rxbin' then destination = destination || '.rxbin'
   policytoken = lllimits..beginpolicy()
-  outcome = process(sourcefile,destination,work,bytes,limits,level,optwork,optbytes,sealinline)
+  outcome = process(sourcefile,locations,destination,work,bytes,limits,level,optwork,optbytes,sealinline,stats)
   call lllimits..endpolicy(policytoken)
   return outcome
 
 /** All admitted work, lazy validation and publication settle inside this scope. */
 process: procedure = .int
-  arg sourcefile = .string, destination = .string, work = .int, bytes = .int, limits = .lllimits..policy, level = .int, optwork = .int, optbytes = .int, sealinline = .int
+  arg sourcefile = .string, locations = .string, destination = .string, work = .int, bytes = .int, limits = .lllimits..policy, level = .int, optwork = .int, optbytes = .int, sealinline = .int, stats = .int
   source = .binary; name = .string; message = .string
   assembler_service = .llrxasassemble..service; assembled = .llrxasassemble..result
   do
-    source = readbinary(sourcefile); name = basename(sourcefile)
+    path = locate(sourcefile,locations)
+    if path == '' then return report("Can't open input file " || sourcefile,1)
+    source = readbinary(path); name = basename(path)
     assembler_service = .llrxasassemble..service()
     assembled = assembler_service.assemble(source,name,'llrxas:' || name,work,bytes,limits,level,optwork,optbytes,sealinline)
-    say 'LL_RXAS: ' || name || ': ' || assembled.status() || '|work=' || assembled.usedwork() || '|bytes=' || assembled.usedbytes()
-    say 'LL_RXAS_STAGE: level=' || level || '|assembly.work=' || assembled.assemblywork() || '|assembly.bytes=' || assembled.assemblybytes() || '|optimization.work=' || assembled.optimizationwork() || '|optimization.bytes=' || assembled.optimizationbytes()
-    if assembled.status() <> 'ok' then do
-      say name || ': ' || llsource..diagnostic(source,assembled.erroroffset(),'LL_RXAS',assembled.diagnostic())
-      return 1
+    if stats then do
+      say 'LL_RXAS: ' || name || ': ' || assembled.status() || '|work=' || assembled.usedwork() || '|bytes=' || assembled.usedbytes()
+      say 'LL_RXAS_STAGE: level=' || level || '|assembly.work=' || assembled.assemblywork() || '|assembly.bytes=' || assembled.assemblybytes() || '|optimization.work=' || assembled.optimizationwork() || '|optimization.bytes=' || assembled.optimizationbytes()
     end
-    message = llfileoutput..publish(assembled.output(),destination)
-    if message <> '' then do; say message; return 1; end
+    if assembled.status() <> 'ok' then do
+      return report(name || ': ' || llsource..diagnostic(source,assembled.erroroffset(),'LL_RXAS',assembled.diagnostic()),1)
+    end
+    if locations == '' then message = llfileoutput..publish(assembled.output(),destination)
+    else message = llfileoutput..publish_in(assembled.output(),destination,'.;' || locations)
+    if message <> '' then return report("Can't finish output " || destination || ': ' || message,1)
   on signal as problem
-    say 'LL_RXAS_INPUT: ' || sourcefile || ': ' || problem.name() || ': ' || problem.message()
-    return 1
+    return report('LL_RXAS_INPUT: ' || sourcefile || ': ' || problem.name() || ': ' || problem.message(),1)
   end
   return 0
 
+/** Directory-bearing inputs are explicit. Bare names search cwd, -l, then bin. */
+locate: procedure = .string
+  arg source = .string, locations = .string
+  name = source
+  if pos('.',basename(name)) = 0 then name = name || '.rxas'
+  if rxfs..isfile(name) then return name
+  if pos('/',name) > 0 | pos('\',name) > 0 then return ''
+  paths = locations || ';' || rxfs..loadpath() || ';'
+  start = 1
+  do while start <= length(paths)
+    stop = pos(';',paths,start)
+    directory = substr(paths,start,stop-start); start = stop + 1
+    if directory == '' then iterate
+    path = directory || '/' || name
+    if rxfs..isfile(path) then return path
+  end
+  return ''
+
+/** DSLSH reads and writes the original streams throughout its session. */
+parsercommand: procedure = .int
+  arg argv = .string[]
+  /* A normal child exit can deliver POSIX_CHLD while processrun waits. */
+  do
+    exe = rxfs..loadpath() || '/rxas-boot'
+    if upper(word(version(),1)) == 'WINDOWS' then exe = exe || '.exe'
+    return _rxsysb..processrun(exe,argv)
+  on signal channel_error,failure as problem
+    return report('Cannot run rxas-boot: ' || problem.message(),1)
+  end
+  return 1
+
+instructions: procedure = .void
+  catalog = .llrxascatalog..catalog()
+  say ''
+  say '* REXX Assembly Instruction List'
+  do opcode = 0 to catalog.count() - 1
+    if \catalog.sourcevisible(opcode) then iterate
+    signature = catalog.signature(opcode)
+    form = ''
+    do i = 1 to length(signature)
+      if i > 1 then form = form || ','
+      select substr(signature,i,1)
+        when 'R' then form = form || 'REG'
+        when 'I' then form = form || 'INT'
+        when 'F' then form = form || 'FLOAT'
+        when 'D' then form = form || 'DECIMAL'
+        when 'C' then form = form || 'CHAR'
+        when 'S' then form = form || 'STRING'
+        when 'B' then form = form || 'BINARY'
+        when 'L' then form = form || 'ID'
+        when 'P' then form = form || 'FUNC'
+      end
+    end
+    if form == '' then form = 'no operand'
+    else form = '{' || form || '}'
+    if length(form) < 20 then form = left(form,20)
+    mnemonic = catalog.mnemonic(opcode)
+    if length(mnemonic) < 10 then mnemonic = left(mnemonic,10)
+    say '0x' || lower(d2x(opcode,4)) mnemonic form catalog.description(opcode)
+  end
+  say ''
+  return
+
+optionerror: procedure = .int
+  arg message = .string
+  return report('LL_RXAS_OPTIONS: ' || message,2)
+
+report: procedure = .int
+  arg message = .string, status = .int
+  call lineout 'stderr',message
+  return status
+
 usage: procedure = .void
-  say 'Usage: llrxas [-O0|-O1|-O2 | -n] [-o output] input[.rxas]'
+
+  say 'Usage: rxas [-O0|-O1|-O2 | -n] [-o output] input[.rxas]'
   say 'Options:'
-  say '  -O0, -n               Disable optimization (default)'
-  say '  -O1, -O               Physical optimization and RXI1 inline capsule sealing'
+  say '  -O0, -n               Disable optimization'
+  say '  -O1, -O               Physical optimization and RXI1 inline capsule sealing (default)'
   say '  -O2                   Two-round physical refinement and RXI1 sealing'
-  say '  -o output             Exact output path (default: input stem + .rxbin)'
+  say '  -o stem               Output stem or .rxbin path (default: input stem)'
+  say '  -l directories        Search semicolon-separated directories for a source file'
+  say '  -e, -E encoding       Select UTF-8 source text (UTF8 or UTF-8)'
+  say '  -d, --stats           Display assembly and optimization statistics'
+  say '  -a, -i                Show host architecture or instruction catalogue'
+  say '  --syntaxhighlight [--stdio | --port N] [file]   Run the editor service'
   say '  -h, --help, -?        Show this help'
   say '  -v, --version         Show version'
   say '  -c, --license         Show copyright and license'
@@ -180,7 +287,28 @@ usage: procedure = .void
   return
 
 license: procedure = .void
-  say 'cREXX License (MIT) - Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, Rene Jansen'
+  say 'cREXX License (MIT)'
+  say 'Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen'
+  say ''
+  say 'Permission is hereby granted, free of charge, to any person obtaining a copy'
+  say 'of this software and associated documentation files (the "Software"), to deal'
+  say 'in the Software without restriction, including without limitation the rights'
+  say 'to use, copy, modify, merge, publish, distribute, sublicense, and/or sell'
+  say 'copies of the Software, and to permit persons to whom the Software is'
+  say 'furnished to do so, subject to the following conditions:'
+  say ''
+  say 'The above copyright notice and this permission notice shall be included in all'
+  say 'copies or substantial portions of the Software.'
+  say ''
+  say 'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR'
+  say 'IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,'
+  say 'FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE'
+  say 'AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER'
+  say 'LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,'
+  say 'OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE'
+  say 'SOFTWARE.'
+  say ''
+  say 'See https://github.com/adesutherland/CREXX for project details'
   return
 
 /** Parse a positive decimal cap without a lossy numeric conversion. */

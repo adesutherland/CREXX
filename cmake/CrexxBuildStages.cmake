@@ -48,10 +48,10 @@ crexx_add_build_stage(stage-0-boot
 
 crexx_add_build_stage(stage-1-toolchain
         DESCRIPTION "Rexx tools built from Stage 0"
-        REQUIRED_TARGETS stage-0-boot llrxlink llrxas rxlang llrxdas llcrexx-contract)
+        REQUIRED_TARGETS stage-0-boot rxlink rxas rxlang rxdas crexx-contract)
 
 crexx_add_build_stage(stage-c1-toolchain
-        DESCRIPTION "C1 core C toolchain"
+        DESCRIPTION "C1 core toolchain"
         REQUIRED_TARGETS rxc rxc-c rxas rxas-boot rxlink rxdas rxbvm rxvm rxforge rxseq rxcpack crexx-contract crexx-provider-package
         OPTIONAL_TARGETS rxtvm rxlean)
 
@@ -89,7 +89,7 @@ crexx_add_build_stage(stage-l-libraries
 crexx_add_build_stage(stage-l-tools
         DESCRIPTION "Level L generator and callable tooling"
         REQUIRED_TARGETS rxlanglib rxlang llrxastext llfileoutput llbinmeta
-        OPTIONAL_TARGETS llrxlink llrxas llrxdas llcrexx-contract)
+        OPTIONAL_TARGETS rxlink rxas rxdas crexx-contract)
 if(CREXX_BUILD_RESEARCH_COMPILERS)
     crexx_add_build_stage(stage-research-compilers
         DESCRIPTION "Explicitly selected experimental compilers"

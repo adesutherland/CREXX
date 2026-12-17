@@ -5,7 +5,7 @@
 #include "rxvminvoke.h"
 #include "rxas-catalog-liveness.h"
 #include <errno.h>
-#include "../assembler/rxas_local_rules.h"
+#include "rxas_local_rules.h"
 
 #include <ctype.h>
 #include <stdio.h>

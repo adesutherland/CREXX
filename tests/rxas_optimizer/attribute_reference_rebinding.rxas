@@ -1,0 +1,15 @@
+/* The descriptor captures attribute 1 while r1 is linked to it. Unlinking
+ * r1 restores its original storage. Reading through the descriptor must
+ * still print "attribute". Reading r1 directly must print "local". */
+main() .locals=4
+    setattrs r0,1
+    load r1,"local"
+    attrlink r1,r0,1
+    load r1,"attribute"
+    refmake r2,r1
+    unlink r1
+    reflink r3,r2
+    say r3
+    unlink r3
+    say r1
+    ret 0

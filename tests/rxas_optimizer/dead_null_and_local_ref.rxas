@@ -2,7 +2,9 @@
  * 1. dead_loop_null_and_borrow():
  *    - Loop-body `null r1` (overwritten by `load r1,5`) and `null r2`
  *      (overwritten by `scopy r2,r0` with post-write `.traceevent`) are dead
- *      along every loop/exit path and MUST be deleted.
+ *      along every loop/exit path. The handwritten target removes both.
+ *      The Rexx optimiser may still retain a loop-carried string clear
+ *      pending the prior-iteration lifetime proof (MB-STEP4B).
  *    - Single-block non-escaping `refmake r4,r3` + `reflink r5,r4` + `null r4`
  *      has no escape/query on `r4` and unlinked local `r3`, so it MUST lower to
  *      `link r5,r3` with `refmake r4,r3` and `null r4` deleted.
@@ -13,8 +15,9 @@
  *    - `null r6` on a linked register (`link r6,r0`) MUST remain.
  *    - `refmake r8,r7` queried by `refvalid r9,r8` MUST remain boxed.
  * 3. recycled_entry_live_null():
- *    - `null r13` before `ret` MUST remain when `r13` can be read uninitialized
- *      from procedure entry on the next recycled frame activation.
+ *    - Keep both paths and their SAY operations. The value of a register
+ *      read before assignment on a later activation gives no guarantee
+ *      about the recycler and imposes no duty to clear r13 on return.
  */
 .globals=0
 

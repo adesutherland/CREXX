@@ -39,11 +39,7 @@
 
 extern const OpInfo op_table[];
 
-#ifdef RXAS_BOOT
 #define RXAS_COMMAND "rxas-boot"
-#else
-#define RXAS_COMMAND "rxas"
-#endif
 
 static char* operand_name_str(OperandType type) {
     switch(type) {
@@ -115,10 +111,9 @@ static void help() {
         "  -l location     Working Location (directory)\n"
         "  -o output_stem  RXBIN output stem or .rxbin file\n"
         "  -E encoding     Source text encoding (UTF8; native profiles add six pages)\n"
-#ifdef RXAS_BOOT
         "  -n, -O          Accepted for compatibility. Bootstrap output is unoptimised.\n"
-#else
-        "  -n              No Optimising\n"
+#ifdef ENABLE_PARSER_MODE
+        "  --syntaxhighlight [--stdio | --port N]  Run the editor service\n"
 #endif
         "Notes   :\n"
         "- source_file : The source file to be assembled; filetype (rxas) is added to the name.\n", crexx_build_display);
@@ -166,9 +161,6 @@ int main(int argc, char *argv[]) {
     /* scanner context parameter */
     scanner.debug_mode = 0;
     scanner.traceFile = 0;
-#ifndef RXAS_BOOT
-    scanner.optimise = 1;
-#endif
     scanner.file_name = 0;
     scanner.output_file_name = 0;
     scanner.location = 0;
@@ -177,12 +169,9 @@ int main(int argc, char *argv[]) {
     /* Parse arguments  */
     for (i = 1; i < argc && argv[i][0] == '-'; i++) {
         const char *option = strcmp(argv[i], "--version") == 0 ? "-v" : argv[i];
-#ifdef RXAS_BOOT
         if (strcmp(option, "--help") == 0) option = "-h";
         if (strcmp(option, "--license") == 0) option = "-c";
         if (strcmp(option, "-O") == 0) continue;
-        if (option[1] == '-' && option[2] != '\0') error_and_exit(2, "Invalid argument");
-#endif
         if (strcmp(argv[i], "-E") == 0 || strcmp(argv[i], "-e") == 0) {
             i++;
             if (i >= argc || platform_text_encoding(argv[i]) != 0)
@@ -206,6 +195,7 @@ int main(int argc, char *argv[]) {
             continue;
         }
 #endif
+        if (option[1] == '-' && option[2] != 0) error_and_exit(2, "Invalid argument");
         if (strlen(option) > 2 && option[1] != '-') {
             error_and_exit(2, "Invalid argument");
         }
@@ -254,7 +244,6 @@ int main(int argc, char *argv[]) {
                 exit(0);
 
             case 'N': /* No optimisation */
-                scanner.optimise = 0;
                 break;
 
             case 'D': /* Debug Mode */

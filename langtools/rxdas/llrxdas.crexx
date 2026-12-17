@@ -31,6 +31,8 @@ disassemble: procedure = .string
   do while start<n
     if n-start<304 then return 'truncated RXBIN 008 header'
     if <at..i64>(start) raw <> <at..i64>(0) magic then return 'invalid RXBIN 008 header'
+    flags=<at..u32>(start+12) raw
+    if flags<>0 then return 'non-zero reserved flags 0x'||lldabytes..addresshex(flags,8)
     extent=<at..i64>(start+16) raw
     if extent<304 | extent>n-start then return 'invalid RXBIN 008 extent'
     if \reader.decode(<at..binary>(start,extent) raw) then do

@@ -237,8 +237,9 @@ decodequoted: procedure = .int
         when next = 48 then c = 0
         when next = 120 then do
           if at + 1 < last then do
-            pair = binsubstr(token,at + 1,2) as .string
-            if datatype(pair,'X') then do; c = x2d(pair); at = at + 2; end
+            pair = ''
+            if <at..u8>(at) token < 128 & <at..u8>(at + 1) token < 128 then pair = binsubstr(token,at + 1,2) as .string
+            if pair <> '' & datatype(pair,'X') then do; c = x2d(pair); at = at + 2; end
             else do; prefix = 92; c = 120; end
           end
           else do; prefix = 92; c = 120; end

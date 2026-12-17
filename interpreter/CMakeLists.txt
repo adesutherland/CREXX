@@ -1672,36 +1672,24 @@ function(crexx_add_rxas_vm_failure_regex NAME SOURCE_NAME EXPECTED_REGEX)
     crexx_register_test_prep_targets(TESTS ${NAME} TARGETS rxas rxvm)
 endfunction()
 
-function(crexx_add_rxas_assembly_failure_regex NAME SOURCE_NAME EXPECTED_REGEX)
-    set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
-    set(SCRIPT_CONTENT "")
-    set(DOLLAR "$")
-
-    string(APPEND SCRIPT_CONTENT
-            "execute_process(\n"
-            "  COMMAND \"$<TARGET_FILE:rxas>\" -o \"${SOURCE_NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/tests/${SOURCE_NAME}.rxas\"\n"
-            "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
-            "  OUTPUT_VARIABLE rxas_out\n"
-            "  ERROR_VARIABLE rxas_err\n"
-            "  RESULT_VARIABLE rxas_res\n"
-            ")\n"
-            "set(full_out \"${DOLLAR}{rxas_out}${DOLLAR}{rxas_err}\")\n"
-            "string(REPLACE \"\\r\\n\" \"\\n\" full_out \"${DOLLAR}{full_out}\")\n"
-            "if(rxas_res EQUAL 0)\n"
-            "  message(FATAL_ERROR \"Expected rxas to reject ${SOURCE_NAME}.\\nSTDOUT/STDERR:\\n${DOLLAR}{full_out}\")\n"
-            "endif()\n"
-            "if(NOT full_out MATCHES \"${EXPECTED_REGEX}\")\n"
-            "  message(FATAL_ERROR \"Expected ${SOURCE_NAME} to report ${EXPECTED_REGEX}.\\nSTDOUT/STDERR:\\n${DOLLAR}{full_out}\\nExit: ${DOLLAR}{rxas_res}\")\n"
-            "endif()\n")
-
-    file(GENERATE OUTPUT "${SCRIPT_FILE}" CONTENT "${SCRIPT_CONTENT}")
-
-    add_test(
-            NAME ${NAME}
-            COMMAND ${CMAKE_COMMAND} -P "${SCRIPT_FILE}"
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    set_tests_properties(${NAME} PROPERTIES LABELS "interpreter;rxas;jtable")
-    crexx_register_test_prep_targets(TESTS ${NAME} TARGETS rxas)
+function(crexx_add_rxas_rejection name source line reason)
+    set(extra_args)
+    set(prep rxas)
+    if(source STREQUAL "tests_jump_table_bad_numeric_key")
+        list(APPEND extra_args "-DVM=${CREXX_RXVM_EXECUTABLE}")
+        list(APPEND prep rxvm)
+    endif()
+    add_test(NAME ${name}
+            COMMAND ${CMAKE_COMMAND}
+                "-DRXAS=$<TARGET_FILE:rxas>"
+                "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/${source}.rxas"
+                "-DERROR_LINE=${line}"
+                "-DREASON=${reason}"
+                ${extra_args}
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rxas_rejection.cmake"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(${name} PROPERTIES LABELS "interpreter;rxas;jtable")
+    crexx_register_test_prep_targets(TESTS ${name} TARGETS ${prep})
 endfunction()
 
 # Value Tests
@@ -1802,19 +1790,27 @@ crexx_add_vm_test(
             "source: panic_source\\.rexx:7:3:"
 )
 
-# Instruction Sanity Tests - breakpoint reports the next instruction address
+# Breakpoint metadata describes the assembled image. A register-backed
+# TRACE event is available under -n and omitted by physical optimization.
 crexx_add_tool_command(
-		OUTPUT tests_breakpoint_address.rxbin
-		COMMAND $<TARGET_FILE:rxas> -o tests_breakpoint_address ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_breakpoint_address
-		DEPENDS tests/tests_breakpoint_address.rxas rxas rxvm mc_decimal_dynamic
-		WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-		COMMENT "cREXX RXAS Instruction Tests (breakpoint address reporting) ..."
+        OUTPUT tests_breakpoint_address.rxbin tests_breakpoint_address_optimized.rxbin
+        COMMAND $<TARGET_FILE:rxas> -n -o tests_breakpoint_address ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_breakpoint_address.rxas
+        COMMAND $<TARGET_FILE:rxas> -O1 -o tests_breakpoint_address_optimized ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_breakpoint_address.rxas
+        DEPENDS tests/tests_breakpoint_address.rxas rxas rxvm mc_decimal_dynamic
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Assembling breakpoint metadata with and without physical optimization"
 )
+add_custom_target(run_tests_breakpoint_address ALL DEPENDS
+        tests_breakpoint_address.rxbin tests_breakpoint_address_optimized.rxbin)
 
-add_custom_target(run_tests_breakpoint_address ALL DEPENDS tests_breakpoint_address.rxbin)
-
-crexx_add_vm_test(NAME rxasbreakpointaddresstests PREP_TARGETS run_tests_breakpoint_address RXVM_ARGS tests_breakpoint_address PASS_REGULAR_EXPRESSION "bp-source: say 'target'.*breakpoint-tests-passed")
-crexx_add_vm_test(NAME rxasbreakpointtraceeventtests PREP_TARGETS run_tests_breakpoint_address RXVM_ARGS tests_breakpoint_address PASS_REGULAR_EXPRESSION "bp-symbol: target.*breakpoint-tests-passed")
+add_test(NAME rxasbreakpointaddresstests COMMAND ${CMAKE_COMMAND}
+        "-DVM=${CREXX_RXVM_EXECUTABLE}" "-DIMAGE=${CMAKE_CURRENT_BINARY_DIR}/tests_breakpoint_address_optimized.rxbin"
+        -DMODE=O1 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_breakpoint.cmake")
+add_test(NAME rxasbreakpointtraceeventtests COMMAND ${CMAKE_COMMAND}
+        "-DVM=${CREXX_RXVM_EXECUTABLE}" "-DIMAGE=${CMAKE_CURRENT_BINARY_DIR}/tests_breakpoint_address.rxbin"
+        -DMODE=n -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_breakpoint.cmake")
+crexx_register_test_prep_targets(TESTS rxasbreakpointaddresstests rxasbreakpointtraceeventtests
+        TARGETS rxvm run_tests_breakpoint_address)
 if(BUILD_TESTING)
     add_test(NAME rxvminstrumentedbreakpointtests
             COMMAND $<TARGET_FILE:rxvm_instrumented> tests_breakpoint_address
@@ -2298,12 +2294,8 @@ crexx_add_vm_test(
         NAME rxasintcontracttests
         PREP_TARGETS run_tests_int_contract RXVM_ARGS tests_int_contract
         PASS_REGULAR_EXPRESSION "PASS: Signed 64-bit Integer Contract")
-crexx_add_rxas_assembly_failure_regex(
-        rxasintoverflowpositive tests_int_overflow_positive
-        "integer literal is outside the signed 64-bit range")
-crexx_add_rxas_assembly_failure_regex(
-        rxasintoverflownegative tests_int_overflow_negative
-        "integer literal is outside the signed 64-bit range")
+crexx_add_rxas_rejection(rxasintoverflowpositive tests_int_overflow_positive 2 "LL_RXAS_SYNTAX: ERROR: LL_IR_CONSTANT: integer exceeds int64")
+crexx_add_rxas_rejection(rxasintoverflownegative tests_int_overflow_negative 2 "LL_RXAS_SYNTAX: ERROR: LL_IR_CONSTANT: integer exceeds int64")
 set_tests_properties(rxasintoverflowpositive rxasintoverflownegative PROPERTIES
         LABELS "interpreter;rxas;integer;negative")
 
@@ -2584,26 +2576,26 @@ crexx_add_jtable_corruption_fixture(rxasjtablecorruptlineartarget linear linear-
 crexx_add_jtable_corruption_fixture(rxasjtablecorruptopenslot openhash open-slot-offset)
 crexx_add_jtable_corruption_fixture(rxasjtablecorruptacphslot acph acph-slot-kind)
 crexx_add_jtable_corruption_fixture(rxasjtablecorruptacphtarget acph acph-target)
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadnolabel tests_jump_table_bad_no_label "\\.jcase must decorate a same-line label")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadunknown tests_jump_table_bad_unknown "unknown jump table")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadjumpbsvariable tests_jump_table_bad_jumpbs_variable "jumpbs requires fixed-length")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadduplicate tests_jump_table_bad_duplicate "duplicate jump table case key")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadtypemismatch tests_jump_table_bad_type_mismatch "jump table key type mismatch")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadempty tests_jump_table_bad_empty "jump table has no cases")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadduplicatebinary tests_jump_table_bad_duplicate_binary "duplicate jump table case key")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadduplicatetable tests_jump_table_bad_duplicate_table "duplicate jump table declaration")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadalgorithmname tests_jump_table_bad_algorithm_name "jump table algorithm must be auto, linear, openhash, or acph")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadoperand tests_jump_table_bad_operand "jump table instruction requires a \\.jtable name operand")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadnumerickey tests_jump_table_bad_numeric_key "jumpn case key must be a non-NaN numeric string")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadnumericduplicate tests_jump_table_bad_numeric_duplicate "duplicate jump table case key after canonicalization")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadpaddedduplicate tests_jump_table_bad_padded_duplicate "duplicate jump table case key after canonicalization")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadmatchmode tests_jump_table_bad_match_mode "cannot mix exact, padded, and numeric")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadoutsideprocedure tests_jump_table_bad_outside_procedure "Jump tables can only be declared inside a procedure")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadcaseonly tests_jump_table_bad_case_only "unknown jump table")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadprocedurescope tests_jump_table_bad_procedure_scope "unknown jump table")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadjumpbsempty tests_jump_table_bad_jumpbs_empty "jumpbs requires fixed-length non-empty binary keys")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadutf8 tests_jump_table_bad_utf8 "jump table string key is not valid UTF-8")
-crexx_add_rxas_assembly_failure_regex(rxasjumptablebadnumericzeroduplicate tests_jump_table_bad_numeric_zero_duplicate "duplicate jump table case key after canonicalization")
+crexx_add_rxas_rejection(rxasjumptablebadnolabel tests_jump_table_bad_no_label 5 "LL_RXAS_SYNTAX: .jcase requires a same-line label")
+crexx_add_rxas_rejection(rxasjumptablebadunknown tests_jump_table_bad_unknown 5 "unresolved assembly symbol: t|1|missing_table")
+crexx_add_rxas_rejection(rxasjumptablebadjumpbsvariable tests_jump_table_bad_jumpbs_variable 8 "jumpbs requires nonempty fixed-width keys")
+crexx_add_rxas_rejection(rxasjumptablebadduplicate tests_jump_table_bad_duplicate 12 "duplicate jump table case after canonicalization")
+crexx_add_rxas_rejection(rxasjumptablebadtypemismatch tests_jump_table_bad_type_mismatch 10 "jump table key type does not match instruction")
+crexx_add_rxas_rejection(rxasjumptablebadempty tests_jump_table_bad_empty 8 "jump table has no cases")
+crexx_add_rxas_rejection(rxasjumptablebadduplicatebinary tests_jump_table_bad_duplicate_binary 12 "duplicate jump table case after canonicalization")
+crexx_add_rxas_rejection(rxasjumptablebadduplicatetable tests_jump_table_bad_duplicate_table 9 "duplicate assembly symbol: t|1|words")
+crexx_add_rxas_rejection(rxasjumptablebadalgorithmname tests_jump_table_bad_algorithm_name 8 "unknown jump table algorithm")
+crexx_add_rxas_rejection(rxasjumptablebadoperand tests_jump_table_bad_operand 9 "invalid declared table instruction shape")
+crexx_add_rxas_rejection(rxasjumptablebadnumerickey tests_jump_table_bad_numeric_key 5 "jumpn case must be a non-NaN numeric string")
+crexx_add_rxas_rejection(rxasjumptablebadnumericduplicate tests_jump_table_bad_numeric_duplicate 7 "duplicate jump table case after canonicalization")
+crexx_add_rxas_rejection(rxasjumptablebadpaddedduplicate tests_jump_table_bad_padded_duplicate 7 "duplicate jump table case after canonicalization")
+crexx_add_rxas_rejection(rxasjumptablebadmatchmode tests_jump_table_bad_match_mode 10 "incompatible jump table use modes")
+crexx_add_rxas_rejection(rxasjumptablebadoutsideprocedure tests_jump_table_bad_outside_procedure 3 "LL_RXAS_SYNTAX: .jtable requires a local procedure")
+crexx_add_rxas_rejection(rxasjumptablebadcaseonly tests_jump_table_bad_case_only 4 "unresolved assembly symbol: t|1|missing")
+crexx_add_rxas_rejection(rxasjumptablebadprocedurescope tests_jump_table_bad_procedure_scope 13 "unresolved assembly symbol: t|2|local_words")
+crexx_add_rxas_rejection(rxasjumptablebadjumpbsempty tests_jump_table_bad_jumpbs_empty 6 "jumpbs requires nonempty fixed-width keys")
+crexx_add_rxas_rejection(rxasjumptablebadutf8 tests_jump_table_bad_utf8 6 "LL_RXAS_LITERAL: jump table string key is not valid UTF-8 at byte 0")
+crexx_add_rxas_rejection(rxasjumptablebadnumericzeroduplicate tests_jump_table_bad_numeric_zero_duplicate 8 "duplicate jump table case after canonicalization")
 
 # Socket Instruction Tests
 crexx_add_tool_command(

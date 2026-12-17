@@ -1,0 +1,42 @@
+/* A nested call can publish a reference to a local's attribute. It dies
+ * with the owner frame. A borrowed formal forwarded to the same callee remains
+ * live in its caller. A known leaf can still be inlined into its caller
+ * before the outer wrapper is itself sealed and inlined. */
+main() .locals=5
+    call1 r4,owner(),r0
+    refvalid r1,r0
+    brt failed,r1
+    setattrs r2,1
+    call2 r4,forward(),r2,r0
+    refvalid r1,r0
+    brf failed,r1
+    call r3,known_leaf_wrapper()
+    seq r1,r3,"value"
+    brf failed,r1
+    say "PASS: nested reference ownership"
+    ret 0
+failed:
+    ret 1
+
+owner() .locals=2
+    setattrs r0,1
+    call2 r1,borrow(),r0,a1
+    ret 0
+
+forward() .locals=1
+    call2 r0,borrow(),a1,a2
+    ret 0
+
+borrow() .locals=1
+    attrlink r0,a1,1
+    refmake a2,r0
+    unlink r0
+    ret 0
+
+known_leaf_wrapper() .locals=2
+    load r0,"value"
+    call1 r1,identity(),r0
+    ret r1
+
+identity() .locals=0
+    ret a1

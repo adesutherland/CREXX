@@ -2,12 +2,12 @@
 
 ## Milestone B — incremental builds and assembler cutover
 
-Keep Option A through MB-STEP4A. The installed `rxas` and `rxlink` are the
-C tools. The pure Rexx tools retain their own names and build from local
-prerequisites. Default configure, build and install must work without
-`research/`. Each step requires review of its contracts and tests before
-promotion. MB-STEP2 adds a separate bootstrap assembler. The default switch
-remains gated by MB-AC6.
+The installed `rxas`, `rxlink`, `rxdas` and `crexx-contract` are Level B
+programs. The C99 `rxas-boot` command and `rxaslib` share one hand-written
+assembler. Stage 0 builds private inputs, Stage 1 builds the Rexx tools and
+the product stage uses those tools for public packages. Keep default
+configure, build, QA and install independent of `research/`. Option A was
+the transition through MB-STEP4A.
 
 | Criterion | Acceptance |
 |---|---|
@@ -81,8 +81,99 @@ remains gated by MB-AC6.
       Rebuild after compiler and runtime edits with zero bytecode actions.
       Check Debug and Release, existing incrementality, parity, isolation,
       debugger, inventory and hygiene. Report platform limits.
-5. **MB-STEP4B (ready for review, MB-AC6)**. Obtain independent coordinator
-   and Build Steward parity sign-off before changing any default command.
+5. **MB-STEP4B (done locally, MB-AC6)**. The RXAS
+   coordinator and Build Steward reviewed the isolated candidate before the
+   switch. Keep the DD-based CMS/TSO linker in the single-threaded port and
+   the historical C rendering code in the uninstalled research experiment.
+   Full regression, two-platform sanitizer qualification and hosted CI are
+   separate publication gates for the combined Milestone B changes.
+   1. Check the four Rexx commands against independent CLI, RXBIN and VM
+      expectations. Cover default O1 and RXI1, explicit levels, input search,
+      names, quiet success, diagnostic streams, failure without publication,
+      stable identical output and editor protocol forwarding.
+   2. Use the hand-written C99 assembler for the parser service and bootstrap
+      library. Check the native caller, CMS text, syntax trees, malformed
+      input, cleanup and the absence of generator and optimizer dependencies.
+      Audit guest and research consumers before retiring superseded C code.
+   3. Keep seed and Stage 1 inputs private. Use the resulting assembler and
+      linker for product libraries and fixtures. Verify clean stage order,
+      no target producer leakage with relocated hosts, portable Debug packing
+      and stripped Release forging without procedure-size exclusions.
+   4. Require GEN-01 byte convergence and both G2 consumers, staged SDK and
+      install inventory on the reviewed inputs. Check Debug and Release tool,
+      driver, debugger, platform, packaging and incremental suites including
+      a research-absent build and independent installed consumer. Record
+      remaining platform boundaries before the local handoff.
+   5. Preserve captured storage across source rebinding. In the physical
+      borrow pass, invalidate just the affected source-to-reference fact on
+      catalogue alias creation or release. Require a matching binding at
+      each rewritten REFLINK. Reuse the existing local map in constant time
+      per instruction, without a new alias solver. The independent
+      `attribute_reference_rebinding.rxas` caller must print the attribute
+      then the local on both VMs in both modes. Keep the stable local borrow
+      rewrite and check SIGNAL and ADDRESS via compiled exit consumers.
+   6. Preserve REFERENCE_INVALID when the storage expires or the descriptor
+      is cleared between REFMAKE and REFLINK. Invalidate the corresponding
+      binding in the same bounded map. A cleanup after the final use must
+      still allow the stable borrow. Use handwritten expired and cleared
+      variants on both VMs at -n and O1, including exit status and signal.
+      For indirect expiry use the existing link-target inventory. Restrict
+      uncertainty to borrows spanning expiry, and remove only the lifetime
+      boundaries of proven private roots. Include a linked expiry beside
+      an independent elided borrow and the converse source binding.
+   7. Preserve ordered `-l` output fallback for a bare assembler stem when
+      the working directory cannot accept it. Share the staging choice with
+      the linker, preserving its own search order. Check a directory collision,
+      an explicit path refusal and the first usable output under both VMs.
+      Never retry in a different location after writing starts.
+   8. Keep the graph and publication helpers inside the bootstrap Level B
+      subset. Use counted TO loops over adjacency spans, skip empty spans,
+      and import the B signal routines explicitly. Check graph cycles, G0
+      compilation of the affected modules and the full GEN-01 comparison.
+   9. Validate a numeric jump key before conversion. Associate delayed
+      failures with the offending key, declaration or dispatch, retaining
+      the offset already recorded by the assembler. The handwritten invalid
+      jump-table inputs must fail with a relevant location, no signal crash
+      and no published image in both packed and forged commands. Use REQ
+      against the same spelling prefixed by a horizontal tab. The numeric
+      parser ignores that prefix and the fallback pads only with spaces.
+      Check empty and tab-only input, numeric ranges, signed zero, NaN,
+      infinity and hex spellings before accepting the conversion.
+   10. Fold constant RSEQ with the same instruction used at run time. A
+       Level B loose comparison can give a different result. Check padded
+       strings, tabs and numeric spellings with both RHS forms in the
+       handwritten instruction-gap fixture at -n and O1 on both VMs.
+   11. Keep a returned reference to an owned attribute invalid after its
+       owner returns, even if a nested call created it. Use existing actual
+       storage identities and capture facts at capsule admission. Retain
+       the call when an owned root can escape without a representable
+       expiry. Do not infer capture from a write mask or require a new
+       solver. Check the handwritten owner/borrower and forwarded-formal
+       control with and without link inlining on both VMs.
+   12. Omit module-private RXI1 seals from import projections only. Keep
+       exported contracts, including I4 to I7 and binary payloads, and the
+       complete executable inputs. Check exact authored bytes at -n, fresh
+       public seals at O1 and no importer rebuild for a private body change.
+   13. Check the reserved header flags and channel operand errors at the
+       command boundary. Require a precise value or offending instruction,
+       failure status and continued support for valid round trips.
+   14. Exercise scalar byte-copy loops and independent handwritten guarded
+       wide loops with three address forms, both VMs, interpreter, JIT and
+       AOT. Check alias and cross-frame controls, scalar tails, frame bounds
+       and live-outs. The Rexx physical optimiser does not yet form wide
+       loops. Its owner should close this quality gap by matching the
+       guarded witness on ordinary O1 inputs while retaining the controls
+       and without increasing the frame or adding a separate alias solver.
+
+**Follow-up on emitted code (Rexx physical optimiser owner).** Keep the
+handwritten targets in `tests/rxas_optimizer`. At the next optimisation step,
+compare both VM results and the relevant instruction counts before extending
+the pass. Inspect remaining comparison materialisation across counted call
+windows, branch chains, joined-key hoisting beyond an extended basic block,
+redundant LINK/UNLINK after dead scalar copies, loop-carried clears and
+context-dependent conversions. A physical register number or the contents of
+a recycled frame alone do not require an instruction. Keep observable reads,
+binding changes, real signal effects and lifetime boundaries.
 
 ## RXFORGE Stage 2B — Level B procedure size
 
@@ -135,12 +226,12 @@ other source languages, bootstrap retirement and publication stay open.
 
 The [SDK exporter](../../../rxpa/README.md) provides the native declarations.
 The [generation check](../compilers/tests/levelb/generation.md) owns the
-source inventory, isolation and byte comparisons. Upgraded under `RXI1-STEP07`
-to use promoted production `llrxas --opt-level 1 --seal-inline` and `llrxlink`
-`RXI1` cross-module splicing across all `430` generated files (`210` `.rxas`,
-`219` `.rxbin`, plus regenerated Unicode properties), achieving byte-identical
-`G1 == G2` fixed-point convergence and dual-VM (`rxbvm`/`rxtvm`) `G2` consumer
-verification.
+source inventory, isolation and byte comparisons. The ordinary G0 tools
+use `rxas` at O1 with RXI1 sealing and `rxlink` with cross-module splicing.
+The generation harness uses the logical image names `llrxas` and `llrxlink`.
+Both generations include the shared publication helper. Compare all RXAS,
+RXBIN and regenerated Unicode property files, then execute the G2 consumer
+on `rxbvm` and `rxtvm`.
 
 <a id="active-strategy"></a>
 

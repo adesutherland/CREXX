@@ -1,4 +1,7 @@
 .globals=0
-answer() .locals=0 .expose=api.answer
+answer() .locals=1 .expose=api.answer
     .meta "api.answer"="b" ".int" answer() "input=.int"
+    call1 r0, implementation(), a1
+    ret r0
+implementation() .locals=0
     ret 7

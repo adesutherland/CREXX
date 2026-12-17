@@ -63,22 +63,6 @@ target_include_directories(test_rxop_metadata PRIVATE ../binutils/include)
 add_test(NAME rxas_optimizer_metadata COMMAND test_rxop_metadata)
 set_tests_properties(rxas_optimizer_metadata PROPERTIES LABELS "rxas;optimizer;metadata")
 
-add_executable(test_rxas_flow_graph test_rxas_flow_graph.c)
-target_include_directories(test_rxas_flow_graph PRIVATE
-        ../assembler ../binutils/include ${CMAKE_BINARY_DIR}/assembler)
-target_link_libraries(test_rxas_flow_graph PRIVATE rxaslib avl_tree platform)
-add_test(NAME rxas_flow_graph_contract COMMAND test_rxas_flow_graph)
-add_test(NAME rxas_callback_contract COMMAND test_rxas_flow_graph --callbacks)
-add_test(NAME rxas_entry_policy_contract COMMAND test_rxas_flow_graph --policy-view)
-crexx_register_test_prep_targets(TESTS rxas_entry_policy_contract TARGETS test_rxas_flow_graph)
-set_tests_properties(rxas_entry_policy_contract PROPERTIES LABELS "rxas;optimizer;flow;metadata" TIMEOUT 30)
-crexx_register_test_prep_targets(TESTS rxas_callback_contract TARGETS test_rxas_flow_graph)
-set_tests_properties(rxas_callback_contract PROPERTIES LABELS "rxas;optimizer;flow;metadata" TIMEOUT 30)
-crexx_register_test_prep_targets(TESTS rxas_flow_graph_contract TARGETS test_rxas_flow_graph)
-set_tests_properties(rxas_flow_graph_contract PROPERTIES
-        LABELS "rxas;optimizer;flow;metadata"
-        TIMEOUT 30)
-
 function(crexx_add_rxas_optimizer_check NAME SOURCE CASE)
     set(options)
     set(oneValueArgs)
@@ -91,11 +75,16 @@ function(crexx_add_rxas_optimizer_check NAME SOURCE CASE)
         set(_rxas_optimizer_flags "")
     endif()
 
+    set(_vms "-DRXBVM=$<TARGET_FILE:rxbvm>")
+    if(TARGET rxtvm)
+        list(APPEND _vms "-DRXTVM=$<TARGET_FILE:rxtvm>")
+    endif()
     add_test(
             NAME rxas_optimizer_${NAME}
             COMMAND ${CMAKE_COMMAND}
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXDAS=$<TARGET_FILE:rxdas>
+            ${_vms}
             -DSOURCE=${RXAS_OPTIMIZER_DIR}/${SOURCE}
             -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/rxas_optimizer
             -DCASE=${CASE}
@@ -104,6 +93,10 @@ function(crexx_add_rxas_optimizer_check NAME SOURCE CASE)
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     )
     set_tests_properties(rxas_optimizer_${NAME} PROPERTIES LABELS "rxas;optimizer")
+    crexx_register_test_prep_targets(TESTS rxas_optimizer_${NAME} TARGETS rxas rxdas rxbvm)
+    if(TARGET rxtvm)
+        crexx_register_test_prep_targets(TESTS rxas_optimizer_${NAME} TARGETS rxtvm)
+    endif()
 endfunction()
 
 crexx_add_rxas_optimizer_check(fixed_registers_opt fixed_registers.rxas fixed_registers_opt)
@@ -114,16 +107,23 @@ crexx_add_rxas_optimizer_check(semantic_batch_flow semantic_batch_flow.rxas sema
 crexx_add_rxas_optimizer_check(joined_key_private_local joined_key_private_local.rxas joined_key_private_local RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(joined_key_private_local_noopt joined_key_private_local.rxas joined_key_private_local_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(joined_key_fixed_point_private_local joined_key_fixed_point_private_local.rxas joined_key_fixed_point_private_local RXAS_FLAGS -d)
-# Native alias-frame regression has its own maintained handwritten input.
+# Exercise both interpreter dispatch modes on the handwritten frame aliases.
+set(_alias_vms "-DRXBVM=$<TARGET_FILE:rxbvm>")
+if(TARGET rxtvm)
+    list(APPEND _alias_vms "-DRXTVM=$<TARGET_FILE:rxtvm>")
+endif()
 add_test(NAME rxas_optimizer_alias_frame
     COMMAND ${CMAKE_COMMAND} "-DRXAS=$<TARGET_FILE:rxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
-      "-DVM=${CREXX_RXVM_EXECUTABLE}"
+      ${_alias_vms}
       "-DSOURCE=${RXAS_OPTIMIZER_DIR}/fast_alias_frame.rxas"
       "-DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/rxas_optimizer"
       -DCASE=fast_alias_frame -P "${RXAS_OPTIMIZER_DIR}/check_optimizer.cmake")
 set_tests_properties(rxas_optimizer_alias_frame PROPERTIES
     TIMEOUT 60 LABELS "rxas;optimizer;runtime;regression")
-crexx_register_test_prep_targets(TESTS rxas_optimizer_alias_frame TARGETS rxas rxdas rxvm)
+crexx_register_test_prep_targets(TESTS rxas_optimizer_alias_frame TARGETS rxas rxdas rxbvm)
+if(TARGET rxtvm)
+    crexx_register_test_prep_targets(TESTS rxas_optimizer_alias_frame TARGETS rxtvm)
+endif()
 crexx_add_rxas_optimizer_check(string_literal_reuse string_literal_reuse.rxas string_literal_reuse RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(string_literal_reuse_noopt string_literal_reuse.rxas string_literal_reuse_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(local_single_use_copy local_single_use_copy.rxas local_single_use_copy RXAS_FLAGS -d)
@@ -157,6 +157,7 @@ crexx_add_rxas_optimizer_check(whole_procedure_panel_noopt whole_procedure_panel
 crexx_add_rxas_optimizer_check(nr18_flow_harvest nr18_flow_harvest.rxas nr18_flow_harvest RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(nr18_flow_harvest_noopt nr18_flow_harvest.rxas nr18_flow_harvest_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(storage_identity_flow storage_identity_flow.rxas storage_identity_flow RXAS_FLAGS -d)
+crexx_add_rxas_optimizer_check(attribute_reference_rebinding attribute_reference_rebinding.rxas attribute_reference_rebinding)
 crexx_add_rxas_optimizer_check(redundant_itos_flow redundant_itos_flow.rxas redundant_itos_flow)
 crexx_add_rxas_optimizer_check(redundant_itos_flow_noopt redundant_itos_flow.rxas redundant_itos_flow_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(redundant_xtoy_flow redundant_xtoy_flow.rxas redundant_xtoy_flow RXAS_FLAGS -d)

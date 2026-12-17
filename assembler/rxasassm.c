@@ -37,9 +37,8 @@
 #include <ctype.h>
 #include <limits.h>
 
-/* Both front ends present the same operand and directive forms. Expand
- * them here before dispatch to queued or immediate emission. */
-void rxasque_span(Assembler_Context *context, Assembler_Token *instrToken,
+/* Gather the comma-separated operand tokens for the physical emitter. */
+void rxas_emit_span(Assembler_Context *context, Assembler_Token *instrToken,
                   Assembler_Token *lastOperandToken) {
     Assembler_Token **operands = 0;
     Assembler_Token *operand = instrToken ? instrToken->token_next : 0;
@@ -66,29 +65,9 @@ void rxasque_span(Assembler_Context *context, Assembler_Token *instrToken,
         if (operand) operand = operand->token_next; /* Skip the comma. */
     }
 
-    rxasquev(context, instrToken, operands, operandCount);
+    promote_floats_to_decimalsv(instrToken, operands, operandCount);
+    rxasgenv(context, instrToken, operands, operandCount);
     free(operands);
-}
-
-void rxasque0(Assembler_Context *context, Assembler_Token *instrToken) {
-    rxasquev(context, instrToken, 0, 0);
-}
-
-void rxasque1(Assembler_Context *context, Assembler_Token *instrToken, Assembler_Token *operand1Token) {
-    Assembler_Token *operands[] = {operand1Token};
-    rxasquev(context, instrToken, operands, 1);
-}
-
-void rxasque2(Assembler_Context *context, Assembler_Token *instrToken, Assembler_Token *operand1Token,
-              Assembler_Token *operand2Token) {
-    Assembler_Token *operands[] = {operand1Token, operand2Token};
-    rxasquev(context, instrToken, operands, 2);
-}
-
-void rxasque3(Assembler_Context *context, Assembler_Token *instrToken, Assembler_Token *operand1Token,
-              Assembler_Token *operand2Token, Assembler_Token *operand3Token) {
-    Assembler_Token *operands[] = {operand1Token, operand2Token, operand3Token};
-    rxasquev(context, instrToken, operands, 3);
 }
 
 static int rxas_ascii_eq_ci(const char *a, const char *b) {
@@ -99,7 +78,7 @@ static int rxas_ascii_eq_ci(const char *a, const char *b) {
     return *a == 0 && *b == 0;
 }
 
-void rxasqmline(Assembler_Context *context, Assembler_Token *lineToken, Assembler_Token *fileToken) {
+void rxas_emit_line(Assembler_Context *context, Assembler_Token *lineToken, Assembler_Token *fileToken) {
     uint32_t step_num;
     Assembler_Token *step, *clause, *flags, *zero, *empty;
 
@@ -124,11 +103,11 @@ void rxasqmline(Assembler_Context *context, Assembler_Token *lineToken, Assemble
                       (rxinteger)(RXBIN_SOURCE_AUTHORED | RXBIN_SOURCE_EXACT));
     zero = rxas_tint(context, lineToken, 0);
     empty = rxas_tstr(context, lineToken, "");
-    rxasqmstp(context, step, clause, flags, context->last_line_file,
+    rxasmestp(context, step, clause, flags, context->last_line_file,
               lineToken, zero, zero, empty);
 }
 
-void rxasqmtask(Assembler_Context *context, Assembler_Token *symbol, Assembler_Token *kindToken) {
+void rxas_emit_task(Assembler_Context *context, Assembler_Token *symbol, Assembler_Token *kindToken) {
     const char *option_str = ".task1";
     Assembler_Token *option_tok;
 
@@ -162,7 +141,7 @@ void rxasqmtask(Assembler_Context *context, Assembler_Token *symbol, Assembler_T
         }
     }
     option_tok = rxas_tstr(context, symbol, option_str);
-    rxasqmil(context, symbol, option_tok, 0);
+    rxasmeil(context, symbol, option_tok, 0);
 }
 
 static int mnemonic_matches(const char *mnemonic, const char *table_name) {
@@ -484,64 +463,6 @@ static void backpatch_procedures(Assembler_Context *context) {
     }
 }
 
-/* This finds the label backpatch index that branch source belongs to */
-static struct backpatching* find_patch_index(Assembler_Context *context, size_t source) {
-    struct string_wrapper *i;
-    struct backpatching *patch;
-    struct backpatching_references *ref;
-
-    avl_tree_for_each_in_postorder(i, context->label_constants_tree,
-                                       struct string_wrapper, index_node) {
-        patch = (struct backpatching *) (i->value);
-        ref = patch->refs;
-        while (ref) {
-            if (ref->index == source) return patch;
-            ref = ref->link;
-        }
-    }
-    return 0;
-}
-
-/* Optimise Labels - optimising branches to an unconditional branch by
- * converting the destination to go to the destination of the second branch */
-static void optimise_labels(Assembler_Context *context) {
-    struct string_wrapper *i;
-    struct backpatching *patch, *p;
-
-    const OpInfo *br = find_opcode("br", OP_ID, OP_NONE, OP_NONE);
-    int changed = 1;
-
-    /* Labels - walk and process the tree of labels */
-    while (changed) {
-        changed = 0;
-        avl_tree_for_each_in_postorder(i, context->label_constants_tree,
-                                       struct string_wrapper, index_node) {
-            patch = (struct backpatching *) (i->value);
-
-            if (patch->defined != 0 &&
-                patch->index + 1 < context->binary.inst_size) {
-                /* Unknown symbols are handled later. End labels do not
-                   designate an instruction with a branch operand. */
-
-                /* Check if the destination is an unconditional branch */
-                if (context->binary.binary[patch->index].instruction.opcode == br->opcode) {
-                    /* Yes - find the patch index for this jump source */
-                    p = find_patch_index(context, patch->index + 1);
-                    if (p && p != patch && p->defined &&
-                        p->index != patch->index) {
-                        /* Distinct labels can alias the same address. Only
-                           an actual address change advances convergence. */
-                        /* Otherwise, an error - the optimiser should duck out */
-                        patch->index = p->index; /* make the target of this label the next
-                                                  * branch target */
-                        changed = 1;
-                    }
-                }
-            }
-        }
-    }
-}
-
 /* Backpatch Labels, check references and free backpatch information */
 static void backpatch_labels(Assembler_Context *context) {
     struct string_wrapper *i;
@@ -582,7 +503,6 @@ static void backpatch_jump_tables(Assembler_Context *context);
 
 /* Backpatch, check references and free backpatch information */
 void backptch(Assembler_Context *context) {
-    if (context->optimise) optimise_labels(context);
     backpatch_procedures(context);
     backpatch_jump_tables(context);
     backpatch_labels(context);
@@ -764,9 +684,6 @@ static void add_extern_index(Assembler_Context *context, Assembler_Token *token)
 /* Set the number of globals */
 void rxassetg(Assembler_Context *context, Assembler_Token *globalsToken) {
 
-    /* Flush Keyhole Optimiser Queue */
-    flushopt(context);
-
     if (context->binary.globals)
         rxaserat(context, globalsToken, "duplicate .globals directive (ignored)");
     else {
@@ -802,9 +719,6 @@ void rxasexre(Assembler_Context *context, Assembler_Token *registerToken,
               Assembler_Token *exposeToken) {
     size_t entry_size, entry_index;
     expose_reg_constant *centry;
-
-    /* Flush Keyhole Optimiser Queue */
-    flushopt(context);
 
     if (registerToken->token_value.integer < 0 ||
         registerToken->token_value.integer >= context->binary.globals) {
@@ -1079,49 +993,6 @@ static struct rxas_jump_table *find_jump_table(Assembler_Context *context, const
     while (table) {
         if (strcmp(table->name, name) == 0 && strcmp(table->proc_name, proc_name) == 0) return table;
         table = table->next;
-    }
-    return 0;
-}
-
-int rxas_jump_table_case_count(Assembler_Context *context,
-                               Assembler_Token *tableToken,
-                               size_t *count_out) {
-    struct rxas_jump_table *table;
-    struct rxas_jtable_case *entry;
-    size_t count;
-
-    if (count_out) *count_out = 0;
-    if (!context || !context->current_proc_name || !tableToken ||
-        tableToken->token_type != ID || !count_out)
-        return 0;
-    table = find_jump_table(context,
-                            (const char *)tableToken->token_value.string,
-                            context->current_proc_name);
-    if (!table || !table->declared) return 0;
-    count = 0;
-    for (entry = table->cases; entry; entry = entry->next) count++;
-    *count_out = count;
-    return 1;
-}
-
-Assembler_Token *rxas_jump_table_case_label(Assembler_Context *context,
-                                             Assembler_Token *tableToken,
-                                             size_t case_index) {
-    struct rxas_jump_table *table;
-    struct rxas_jtable_case *entry;
-    size_t index;
-
-    if (!context || !context->current_proc_name || !tableToken ||
-        tableToken->token_type != ID)
-        return 0;
-    table = find_jump_table(context,
-                            (const char *)tableToken->token_value.string,
-                            context->current_proc_name);
-    if (!table || !table->declared) return 0;
-    index = 0;
-    for (entry = table->cases; entry; entry = entry->next) {
-        if (index == case_index) return entry->label_token;
-        index++;
     }
     return 0;
 }
@@ -1435,7 +1306,7 @@ static void add_jump_table_case_for_label(Assembler_Context *context, Assembler_
 
 void rxasjcase(Assembler_Context *context, Assembler_Token *labelToken, Assembler_Token *tableToken,
                Assembler_Token *valueToken) {
-    rxasqlbl(context, labelToken);
+    rxaslabl(context, labelToken);
     context->last_label_token = labelToken;
     add_jump_table_case_for_label(context, labelToken, tableToken, valueToken);
 }
@@ -2679,9 +2550,6 @@ void rxasproc(Assembler_Context *context, Assembler_Token *funcToken, Assembler_
     proc_constant *centry;
     size_t entry_index;
 
-    /* Flush Keyhole Optimiser Queue */
-    flushopt(context);
-
     entry_index = define_proc(context, funcToken);
     centry = (proc_constant*)(context->binary.const_pool + entry_index);
 
@@ -2751,9 +2619,6 @@ void rxasexpc(Assembler_Context *context, Assembler_Token *funcToken, Assembler_
     size_t entry_size, entry_index, pentry_index;
     expose_proc_constant *centry;
 
-    /* Flush Keyhole Optimiser Queue */
-    flushopt(context);
-
     /* Create Procedure Entry */
     pentry_index = define_proc(context, funcToken);
     pentry = (proc_constant*)(context->binary.const_pool + pentry_index);
@@ -2812,8 +2677,6 @@ void rxasdecl(Assembler_Context *context, Assembler_Token *funcToken,
     size_t entry_size, entry_index, pentry_index;
     expose_proc_constant *centry;
 
-    /* Flush Keyhole Optimiser Queue */
-    flushopt(context);
     context->current_proc_name = 0;
 
     /* Create Procedure Entry */

@@ -1454,7 +1454,7 @@ service: class
       if full_opt <> 0 & pin_all_locals = 0 & has_local_handler = 0 then do
         call opt_coalesce_block_attrlinks s_cells, s_insns, s_iwords, tombstone, blk_start, blk_end, b_vis, num_blocks, cur_locals, observed_size, window_base, win_pin_hi, is_link_target, cl_ticks, st_demoted, total_changes
       end
-      call opt_borrow_elide s_cells, s_insns, s_iwords, tombstone, insn_to_blk, blk_start, blk_end, b_vis, num_blocks, cur_locals, state_cap, observed_size, window_base, win_pin_hi, pin_all_locals, cl_ticks, st_borrow, total_changes
+      call opt_borrow_elide s_cells, s_insns, s_iwords, tombstone, insn_to_blk, blk_start, blk_end, b_vis, num_blocks, cur_locals, state_cap, observed_size, window_base, win_pin_hi, pin_all_locals, is_link_target, cl_ticks, st_borrow, total_changes
       call opt_liveness_solve s_cells, s_insns, s_iwords, tombstone, next_live, insn_to_blk, blk_start, blk_end, b_vis, b_q, num_blocks, cur_locals, win_pin_hi, has_esc_args, is_handler_blk, blk_may_sig, is_link_target, is_ref_taken, call_arg_esc, blk_in, blk_out, handler_in_u, ctx_out, words_per_blk, handler_ctx_u, any_hu
       _oc_num_blocks = num_blocks
       _oc_words_per_blk = words_per_blk
@@ -2070,13 +2070,13 @@ service: class
                 ls = lraw as .string; rs = rraw as .string
                 if op <= 93 then do
                   cmp_v = 0
-                  if op = 76 | op = 77 then cmp_v = (ls == rs)
-                  else if op = 78 | op = 79 then cmp_v = (ls = rs)
-                  else if op = 80 | op = 81 then cmp_v = (ls \== rs)
-                  else if op >= 82 & op <= 84 then cmp_v = (ls >> rs)
-                  else if op >= 85 & op <= 87 then cmp_v = (ls >>= rs)
-                  else if op >= 88 & op <= 90 then cmp_v = (ls << rs)
-                  else cmp_v = (ls <<= rs)
+                  if op <= 77 then assembler seq cmp_v,ls,rs
+                  else if op <= 79 then assembler rseq cmp_v,ls,rs
+                  else if op <= 81 then assembler sne cmp_v,ls,rs
+                  else if op <= 84 then assembler sgt cmp_v,ls,rs
+                  else if op <= 87 then assembler sgte cmp_v,ls,rs
+                  else if op <= 90 then assembler slt cmp_v,ls,rs
+                  else assembler slte cmp_v,ls,rs
                   <at..u32>(w * 8) s_cells = 1; <at..u32>(w * 8 + 4) s_cells = 2
                   <at..i64>((w + 2) * 8) s_cells = cmp_v
                   op = 1; ar = 2; fbase = 20; wmask = 1; maysig = 0; spack = <packed..int>(35) _opfacts
@@ -4187,10 +4187,19 @@ service: class
     end
     return hoist_cnt
 
+  /* Use the same bounded local/argument domain as the other physical
+   * passes. An untracked source cannot justify a direct LINK. */
+  borrow_slot: method = .int
+    arg tok = .int, locals = .int
+    if tok >= 0 & tok < locals then return tok
+    if (tok <shr> 28) = 1 & (tok <and> 268435455) < 64 then return locals + (tok <and> 268435455)
+    return -1
+
   opt_borrow_elide: method = .void
-    arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, expose tombstone = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, num_blocks = .int, cur_locals = .int, state_cap = .int, observed_size = .int, window_base = .int, win_pin_hi = .int, pin_all_locals = .int, expose cl_ticks = .int, expose st_borrow = .int, expose total_changes = .int
+    arg expose s_cells = .binary, s_insns = .int, expose s_iwords = .binary, expose tombstone = .binary, expose insn_to_blk = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, num_blocks = .int, cur_locals = .int, state_cap = .int, observed_size = .int, window_base = .int, win_pin_hi = .int, pin_all_locals = .int, expose is_link_target = .binary, expose cl_ticks = .int, expose st_borrow = .int, expose total_changes = .int
     ref_src_of = .binary; ref_def_i = .binary; ref_bad = .binary; ref_rl_cnt = .binary
-    active_alias_ref = .binary; src_to_ref = .binary; src_rm_cnt = .binary; dirty_st = .binary
+    active_alias_ref = .binary; src_to_ref = .binary; dirty_st = .binary
+    last_expiry = .int; indirect_expiry = .int
     has_refmake = .int; sz_tmp = .int; i = .int; j = .int; b = .int; t = .int; sx = .int
     dirty_cnt = .int; w = .int; op = .int; fbase = .int; ar = .int; sem = .int; spack = .int
     ref_r = .int; src_r = .int; alias_r = .int; tok = .int; d_cnt = .int
@@ -4206,34 +4215,46 @@ service: class
         sz_tmp = (cur_locals + 4) * 8
         assembler bresize ref_src_of,sz_tmp; assembler bresize ref_def_i,sz_tmp
         assembler bresize ref_bad,sz_tmp; assembler bresize ref_rl_cnt,sz_tmp
-        assembler bresize active_alias_ref,sz_tmp; assembler bresize src_to_ref,sz_tmp
+        assembler bresize active_alias_ref,sz_tmp
+        sz_tmp = state_cap * 8
+        assembler bresize src_to_ref,sz_tmp
+        do t = 0 to state_cap - 1; <packed..int>(t) src_to_ref = -1; end
         do t = 0 to cur_locals
           <packed..int>(t) ref_bad = 0; <packed..int>(t) ref_rl_cnt = 0
           if t < observed_size then <packed..int>(t) ref_bad = <at..u8>(t) _observed
           if t >= window_base & t <= win_pin_hi then <packed..int>(t) ref_bad = 1
           <packed..int>(t) ref_def_i = -1; <packed..int>(t) ref_src_of = -1
-          <packed..int>(t) active_alias_ref = -1; <packed..int>(t) src_to_ref = -1
+          <packed..int>(t) active_alias_ref = -1
         end
         do b = 0 to num_blocks - 1
           if (<packed..int>(b) b_vis) = 0 then iterate
-          dirty_cnt = 0
+          dirty_cnt = 0; last_expiry = -1; indirect_expiry = -1
           do i = (<packed..int>(b) blk_start) to (<packed..int>(b) blk_end)
             if (<packed..int>(i) tombstone) <> 0 then iterate
             cl_ticks = cl_ticks + 1
             w = <packed..int>(i) s_iwords
             op = <at..u32>(w * 8) s_cells; fbase = op * 20
             ar = <packed..int>(fbase) _opfacts; sem = <packed..int>(fbase + 4) _opfacts; spack = <packed..int>(fbase + 15) _opfacts
+            /* REFMAKE captures a particular storage lifetime. Alias creation
+             * or release (catalogue mask 48) rebinds operand 1. REFEXPIRE
+             * ends its lifetime. Only a later use must veto the edit. */
+            if (sem <and> 48) <> 0 | op = 299 then do
+              sx = borrow_slot(<at..i64>((w + 1) * 8) s_cells, cur_locals)
+              if sx >= 0 then <packed..int>(sx) src_to_ref = -1
+            end
             if op = 148 then do
               ref_r = <at..i64>((w + 1) * 8) s_cells; src_r = <at..i64>((w + 2) * 8) s_cells
               if ref_r >= 0 & ref_r < cur_locals then do
                 if (<packed..int>(ref_r) ref_def_i) <> -1 | (src_r <shr> 28) = 2 | ref_r = src_r then <packed..int>(ref_r) ref_bad = 1
                 else do
                   <packed..int>(ref_r) ref_def_i = i; <packed..int>(ref_r) ref_src_of = src_r
-                  if src_r >= 0 & src_r < cur_locals then do
-                    if (<packed..int>(src_r) src_to_ref) <> -1 then do
-                      <packed..int>(<packed..int>(src_r) src_to_ref) ref_bad = 1; <packed..int>(ref_r) ref_bad = 1
+                  sx = borrow_slot(src_r, cur_locals)
+                  if sx < 0 then <packed..int>(ref_r) ref_bad = 1
+                  else do
+                    if (<packed..int>(sx) src_to_ref) <> -1 then do
+                      <packed..int>(<packed..int>(sx) src_to_ref) ref_bad = 1; <packed..int>(ref_r) ref_bad = 1
                     end
-                    else <packed..int>(src_r) src_to_ref = ref_r
+                    else <packed..int>(sx) src_to_ref = ref_r
                   end
                 end
               end
@@ -4242,6 +4263,15 @@ service: class
               alias_r = <at..i64>((w + 1) * 8) s_cells; ref_r = <at..i64>((w + 2) * 8) s_cells
               if ref_r >= 0 & ref_r < cur_locals & alias_r >= 0 & alias_r < cur_locals then do
                 if (<packed..int>(ref_r) ref_def_i) >= (<packed..int>(b) blk_start) & (<packed..int>(alias_r) active_alias_ref) = -1 & alias_r <> ref_r then do
+                  sx = borrow_slot(<packed..int>(ref_r) ref_src_of, cur_locals)
+                  if sx >= 0 then do
+                    /* A linked operand can name the same storage as a
+                     * differently numbered register. Only an intervening
+                     * expiry needs this conservative alias check. */
+                    t = <packed..int>(ref_r) ref_def_i
+                    if (<packed..int>(sx) src_to_ref) <> ref_r | indirect_expiry > t then <packed..int>(ref_r) ref_bad = 1
+                    if last_expiry > t & (sx >= cur_locals | (<packed..int>(sx) is_link_target) <> 0) then <packed..int>(ref_r) ref_bad = 1
+                  end
                   <packed..int>(alias_r) active_alias_ref = ref_r
                   call buf_ensure_cap dirty_st, (dirty_cnt + 8) * 8
                   <packed..int>(dirty_cnt) dirty_st = alias_r; dirty_cnt = dirty_cnt + 1
@@ -4259,21 +4289,30 @@ service: class
               ref_r = <at..i64>((w + 1) * 8) s_cells
               if ref_r >= 0 & ref_r < cur_locals then do
                 if (<packed..int>(ref_r) ref_def_i) >= 0 & (<packed..int>(ref_r) ref_def_i) < (<packed..int>(b) blk_start) then <packed..int>(ref_r) ref_bad = 1
+                /* NULL clears a descriptor. SETFLAGS preserves its value. */
+                if op = 9 & (<packed..int>(ref_r) ref_def_i) >= 0 then do
+                  sx = borrow_slot(<packed..int>(ref_r) ref_src_of, cur_locals)
+                  if sx >= 0 then do
+                    if (<packed..int>(sx) src_to_ref) = ref_r then <packed..int>(sx) src_to_ref = -1
+                  end
+                end
               end
             end
             else do
               if op = 299 then do
                 src_r = <at..i64>((w + 1) * 8) s_cells
+                last_expiry = i
+                if sx < 0 | sx >= cur_locals then indirect_expiry = i
+                else if (<packed..int>(sx) is_link_target) <> 0 then indirect_expiry = i
                 do t = 0 to dirty_cnt - 1
                   alias_r = <packed..int>(t) dirty_st; ref_r = <packed..int>(alias_r) active_alias_ref
-                  if ref_r >= 0 then do; if (<packed..int>(ref_r) ref_src_of) = src_r then <packed..int>(ref_r) ref_bad = 1; end
-                end
-              end
-              if (sem <and> 16) <> 0 then do
-                alias_r = <at..i64>((w + 1) * 8) s_cells
-                if alias_r >= 0 & alias_r < cur_locals then do
-                  ref_r = <packed..int>(alias_r) src_to_ref
-                  if ref_r >= 0 then <packed..int>(ref_r) ref_bad = 1
+                  if ref_r >= 0 then do
+                    tok = <packed..int>(ref_r) ref_src_of
+                    if tok = src_r | indirect_expiry = i | tok >= cur_locals then <packed..int>(ref_r) ref_bad = 1
+                    else if tok >= 0 then do
+                      if (<packed..int>(tok) is_link_target) <> 0 then <packed..int>(ref_r) ref_bad = 1
+                    end
+                  end
                 end
               end
               do j = 0 to ar - 1
@@ -4314,6 +4353,9 @@ service: class
             end
           end
         end
+        /* The binding map is dead. Reuse its local prefix for precisely
+         * the roots whose REFMAKE was removed in this pass. */
+        do t = 0 to cur_locals - 1; <packed..int>(t) src_to_ref = 0; end
         d_cnt = 0
         do i = 0 to s_insns - 1
           if (<packed..int>(i) tombstone) <> 0 then iterate
@@ -4322,6 +4364,8 @@ service: class
             ref_r = <at..i64>((w + 1) * 8) s_cells
             if ref_r >= 0 & ref_r < cur_locals then do
               if (<packed..int>(ref_r) ref_bad) = 0 & (<packed..int>(ref_r) ref_rl_cnt) > 0 then do
+                src_r = <packed..int>(ref_r) ref_src_of
+                if src_r >= 0 & src_r < cur_locals then <packed..int>(src_r) src_to_ref = 1
                 <packed..int>(i) tombstone = 1; d_cnt = d_cnt + 1; total_changes = total_changes + 1
               end
             end
@@ -4346,34 +4390,38 @@ service: class
         end
         if d_cnt > 0 then do
           st_borrow = st_borrow + d_cnt
-          sz_tmp = state_cap * 8; assembler bresize src_rm_cnt,sz_tmp
-          do sx = 0 to state_cap - 1; <packed..int>(sx) src_rm_cnt = 0; end
-          do i = 0 to s_insns - 1
-            if (<packed..int>(i) tombstone) <> 0 then iterate
-            w = <packed..int>(i) s_iwords
-            if (<at..u32>(w * 8) s_cells) = 148 then do
-              src_r = <at..i64>((w + 2) * 8) s_cells
-              if src_r >= 0 & src_r < cur_locals then <packed..int>(src_r) src_rm_cnt = (<packed..int>(src_r) src_rm_cnt) + 1
-              else if (src_r <shr> 28) = 1 & (src_r <and> 268435455) < 64 then do
-                sx = cur_locals + (src_r <and> 268435455)
-                <packed..int>(sx) src_rm_cnt = (<packed..int>(sx) src_rm_cnt) + 1
-              end
-            end
-          end
-          do i = 0 to s_insns - 1
-            if (<packed..int>(i) tombstone) <> 0 then iterate
-            w = <packed..int>(i) s_iwords
-            if (<at..u32>(w * 8) s_cells) = 299 then do
-              src_r = <at..i64>((w + 1) * 8) s_cells
-              if src_r >= 0 & src_r < cur_locals then do
-                if (<packed..int>(src_r) src_rm_cnt) = 0 then do
-                  <packed..int>(i) tombstone = 1; total_changes = total_changes + 1
-                end
-              end
-            end
-          end
+          call prune_borrow_expiry s_cells, s_insns, s_iwords, tombstone, cur_locals, is_link_target, src_to_ref, total_changes
         end
       end
+    return
+
+  /* Only drop lifetime boundaries of private roots whose last descriptor
+   * was elided. A surviving indirect capture could still name such a root.
+   * This uncertainty affects expiry deletion alone, never borrow selection. */
+  prune_borrow_expiry: method = .void
+    arg expose cells = .binary, count = .int, expose offsets = .binary, expose removed = .binary, locals = .int, expose linked = .binary, expose candidates = .binary, expose changes = .int
+    i = .int; w = .int; reg = .int
+    do i = 0 to count - 1
+      if (<packed..int>(i) removed) <> 0 then iterate
+      w = <packed..int>(i) offsets
+      if (<at..u32>(w * 8) cells) <> 148 then iterate
+      reg = <at..i64>((w + 2) * 8) cells
+      if reg >= 0 & reg < locals then do
+        if (<packed..int>(reg) linked) <> 0 then return
+        <packed..int>(reg) candidates = 0
+      end
+    end
+    do i = 0 to count - 1
+      if (<packed..int>(i) removed) <> 0 then iterate
+      w = <packed..int>(i) offsets
+      if (<at..u32>(w * 8) cells) <> 299 then iterate
+      reg = <at..i64>((w + 1) * 8) cells
+      if reg >= 0 & reg < locals then do
+        if (<packed..int>(reg) candidates) <> 0 & (<packed..int>(reg) linked) = 0 then do
+          <packed..int>(i) removed = 1; changes = changes + 1
+        end
+      end
+    end
     return
 
   opt_liveness_solve: method = .void
@@ -8018,17 +8066,23 @@ service: class
     t_work = .int; t_bytes = .int; t_chg = .int; oi = .int; fi = .int; ol = .int; fl = .int
     return run_dag_cells(modules, pools, graph, providers, 0, 2, 0, preserve_inline, max_insns, max_growth, t_work, t_bytes, t_chg, oi, fi, ol, fl)
 
-  /* A capsule's reserved result slot names the caller destination only at
-   * the producer's return assignments. Reject a seal that reads that slot
-   * as scratch or writes it with an unrelated operation. */
-  valid_return_slot: method = .int
+  /* Validate older seals at admission too. A nested call must not extend
+   * the lifetime of its owner's local storage. The reserved result slot
+   * names the caller destination only at producer return assignments. */
+  valid_splice_slots: method = .int
     arg expose dec = .llrxi1capsule..decoded_capsule
-    if dec.has_result() = 0 then return 1
-    slot = dec.temp_locals()-1
-    if slot < 0 then return 0
+    locals = dec.temp_locals()
+    slot = -1
+    if dec.has_result() <> 0 then do
+      slot = locals-1
+      if slot < 0 then return 0
+    end
     words = dec.cells(); w = 0
     do while w < dec.cell_words()
       op = <at..u32>(w*8) words; ar = <at..u32>(w*8+4) words
+      if ((<packed..int>(op*20+4) _opfacts) <and> 6) <> 0 then do
+        if _svc.call_exposes_local(op, words, w, locals) then return 0
+      end
       sig = <packed..int>(op*20+15) _opfacts
       do j = 0 to ar-1
         if ((sig <shr> (4*j)) <and> 15) = 2 & <packed..int>(w+j+1) words = slot then do
@@ -8044,7 +8098,7 @@ service: class
   valid_cell_capsule: method = .int
     arg expose dec = .llrxi1capsule..decoded_capsule
     if dec.ctx_mode() > 2 | dec.max_formal() > 8 | dec.has_result() > 1 then return 0
-    if \valid_return_slot(dec) then return 0
+    if \valid_splice_slots(dec) then return 0
     words = dec.cells(); w = 0
     do while w < dec.cell_words()
       op = <at..u32>(w*8) words; ar = <at..u32>(w*8+4) words
@@ -8685,7 +8739,7 @@ service: class
                     dec_st = <packed..int>(e_idx) _reg_dec_state
                     if dec_st = 0 then do
                       dec = _svc.decode_capsule(raw_cap)
-                      if dec.error() == '' & valid_return_slot(dec) then do
+                      if dec.error() == '' & valid_splice_slots(dec) then do
                         _reg_dec[e_idx] = dec
                         <packed..int>(e_idx) _reg_dec_state = 1
                         dec_st = 1

@@ -20,7 +20,7 @@ set(bad_stem "${WORK}/bad_inline")
 file(WRITE "${bad_stem}.rxas" ".globals=0\n.meta \"rxi1test.callee\"=\".inline\" 0x01020304\nmain() .locals=1\n    ret 0\n")
 execute_process(COMMAND "${RXAS}" -n -o "${bad_stem}" "${bad_stem}.rxas"
     RESULT_VARIABLE bad_rc OUTPUT_VARIABLE bad_out ERROR_VARIABLE bad_err TIMEOUT 30)
-if(bad_rc EQUAL 0 OR NOT "${bad_out}${bad_err}" MATCHES "RXI1 hex payload")
+if(bad_rc EQUAL 0 OR NOT bad_out STREQUAL "" OR NOT bad_err MATCHES "binary inline metadata requires RXI1 magic")
     message(FATAL_ERROR "Expected rxas to reject non-RXI1 binary .inline payload: rc=${bad_rc}\n${bad_out}${bad_err}")
 endif()
 
@@ -89,7 +89,9 @@ probe_caller() .locals=4
     ret r0
 ")
 
-run_checked("assemble binary inline library" "${RXAS}" -o "${lib_stem}" "${lib_stem}.rxas")
+# Preserve the hand-written transport bytes; generating instruction capsules
+# has its own assembly and splice checks.
+run_checked("assemble binary inline library" "${RXAS}" -n -o "${lib_stem}" "${lib_stem}.rxas")
 
 # 3. Disassemble (both RXAS output and constant-pool dump) and reassemble.
 run_checked("rxdas binary inline library" "${RXDAS}" -p -o "${lib_stem}-dis.rxas" "${lib_stem}.rxbin")
@@ -124,7 +126,7 @@ run_checked("rxas consumer" "${RXAS}" -o "${app_stem}" "${app_stem}.rxas")
 
 # Link with -i (preserve inline) so metaloaddata sees .meta_inline in the linked image!
 run_checked("rxlink -i preserve binary inline"
-    "${RXLINK}" -i -o "${WORK}/linked-keep" "${app_stem}.rxbin" "${lib_stem}-reasm.rxbin")
+    "${RXLINK}" --no-inline -i -o "${WORK}/linked-keep" "${app_stem}.rxbin" "${lib_stem}-reasm.rxbin")
 run_checked("rxdas linked-keep" "${RXDAS}" -o "${WORK}/linked-keep.rxas" "${WORK}/linked-keep.rxbin")
 file(READ "${WORK}/linked-keep.rxas" keep_text)
 string(FIND "${keep_text}" "${hex_payload}" found_keep)
@@ -134,7 +136,7 @@ endif()
 
 # Default rxlink strips META_INLINE.
 run_checked("rxlink default strip binary inline"
-    "${RXLINK}" -o "${WORK}/linked-strip" "${app_stem}.rxbin" "${lib_stem}-reasm.rxbin")
+    "${RXLINK}" --no-inline -o "${WORK}/linked-strip" "${app_stem}.rxbin" "${lib_stem}-reasm.rxbin")
 run_checked("rxdas linked-strip" "${RXDAS}" -o "${WORK}/linked-strip.rxas" "${WORK}/linked-strip.rxbin")
 file(READ "${WORK}/linked-strip.rxas" strip_text)
 string(FIND "${strip_text}" ".inline" found_strip)

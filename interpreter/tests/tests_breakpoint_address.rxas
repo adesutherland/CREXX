@@ -20,13 +20,21 @@ trace() .locals=8
     attrlink r4,r3,8
     sayx "bp-source: "
     say r4
+    * The first attribute is the source anchor; later attributes are TRACE events.
+    getattrs r5,r2
+    beq breakpoint_no_event,r5,1
     attrlink r5,r2,2
     attrlink r6,r5,1
     attrlink r7,r5,10
     sayx "bp-event: "
+    itos r6
     say r6
     sayx "bp-symbol: "
     say r7
+    br breakpoint_done
+breakpoint_no_event:
+    say "bp-event: none"
+breakpoint_done:
     bpoff
     say "breakpoint-tests-passed"
     ret 0

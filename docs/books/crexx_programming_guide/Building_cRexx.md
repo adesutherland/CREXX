@@ -445,15 +445,17 @@ In a fresh native build, `stage-0-boot` builds the C tools needed to
 compile Level B with exits disabled and assemble with `rxas-boot`. It also
 prepares the unlinked BIFs, linker modules and command line driver.
 `stage-1-toolchain` runs that driver on `rxbvm --no-autoload` with the
-explicit module list to link `llrxlink`. The resulting linker brings up
-`rxlang`, `llrxas`, `llrxdas` and `llcrexx-contract`. Neither stage needs the
-native `rxas` or `rxlink` executable. `stage-product` includes both stages
-and retains the native product commands.
+explicit module list and filesystem provider to link `rxlink`. The resulting
+linker brings up `rxlang`, `rxas`, `rxdas` and `crexx-contract` using private
+bootstrap packages. The product stage assembles the public Level B and
+Level L libraries with the new `rxas` and links them with `rxlink`. The
+private inputs do not replace installed bytecode.
 
 To use fixed build tools while editing the compiler or VM, install the
 separate bootstrap component into an empty prefix. Move the whole directory,
 including the `rx_hash` provider used by the Unicode and Level G build
-controllers, before configuring the consumer.
+controllers and the `rxfs` filesystem provider used by the Rexx tools,
+before configuring the consumer.
 
 ```sh
 cmake -S . -B host -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -516,22 +518,21 @@ at a time. Separate build directories keep multiple runnable sets.
 The `incremental_build_graph` test uses a private Ninja project to check
 invalidation, execution and recovery against a fresh build.
 
-The `stage-l-tools` target also builds the pure Rexx disassembler
-[`llrxdas`](../../../langtools/doc/user-guide.md#inspecting-rxbin-008-images)
-and operation exporter [`llcrexx-contract`](operation_contracts.md#command-line).
-A normal install places them beside the native commands `rxdas` and
-`crexx-contract`. Both implementations remain available during bootstrap.
+The `stage-l-tools` target includes the pure Rexx disassembler
+[`rxdas`](../../../langtools/doc/user-guide.md#inspecting-rxbin-008-images)
+and operation exporter [`crexx-contract`](operation_contracts.md#command-line).
 
 ### Bootstrap assembler
 
-The normal build and install include `rxas-boot` alongside the default
-`rxas` and the pure Rexx `llrxas`. To build just the non-optimising C99
+The normal build installs `rxas-boot` alongside the optimising Rexx
+assembler `rxas`. To build just the non-optimising C99
 assembler in a configured tree, run
 `cmake --build build --target rxas-boot`. This target needs neither
 Lemon nor re2c. Other tools in a full build still use those generators.
 
-Run `build/bin/rxas-boot -o example.rxbin example.rxas` to produce the same
-RXBIN 008 image as `rxas -n` for valid RXAS 1.0 input. Use `-l directory`
+Run `build/bin/rxas-boot -o example.rxbin example.rxas` to produce an
+unoptimised RXBIN 008 image. The two assemblers can order constant pools
+differently. Compare execution and decoded content with `rxas -n`. Use `-l directory`
 for source lookup and `-d` for a token trace. Both `-n` and uppercase `-O`
 leave optimisation disabled on this command. Use lowercase `-o` for the
 output name. The assembler reports malformed input and leaves a previous

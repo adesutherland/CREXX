@@ -5,10 +5,10 @@ import cri07_sdk_probe
 import cri08_const_cpp
 
 main: procedure = .int
-  version = sdkversion()
+  version = cri07_sdk_probe..sdkversion()
   sum = addints(20, 22)
   copied = copycontract()
-  cpp = cppconst()
+  cpp = cri08_const_cpp..cppconst()
   if pos("crexx-", version) <> 1 then return 1
   if sum <> 42 then return 2
   if copied <> "copy-owned" then return 3

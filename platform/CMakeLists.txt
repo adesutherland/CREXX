@@ -195,7 +195,7 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
 
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(cms_text_command "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cms_text.py"
-            --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas>
+            --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas-boot>
             --mock-rxc $<TARGET_FILE:rxc_cms_text_harness>
             --mock-rxas $<TARGET_FILE:rxas_cms_text_harness>
             --link $<TARGET_FILE:rxlink> --vm $<TARGET_FILE:rxbvm>
@@ -203,7 +203,7 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
             --work "${CMAKE_CURRENT_BINARY_DIR}/cms-text")
     # Explicit target also permits isolated Debug/sanitizer timing.
     add_custom_target(check_cms_text COMMAND ${cms_text_command}
-            DEPENDS rxc rxas rxlink rxbvm rxc_cms_text_harness rxas_cms_text_harness text_fixture_codec
+            DEPENDS rxc rxas-boot rxlink rxbvm rxc_cms_text_harness rxas_cms_text_harness text_fixture_codec
             VERBATIM)
     add_test(NAME platform_cms_text COMMAND ${cms_text_command})
     # Updated raw-codec matrix: Debug 0.95 s; Apple ASan 19.06 s (2026-09-30).
@@ -211,7 +211,7 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
     set_tests_properties(platform_cms_text PROPERTIES LABELS "platform;cms;text"
             RUN_SERIAL TRUE TIMEOUT 300)
     crexx_register_test_prep_targets(TESTS platform_cms_text
-            TARGETS rxc rxas rxlink rxbvm rxc_cms_text_harness rxas_cms_text_harness text_fixture_codec)
+            TARGETS rxc rxas-boot rxlink rxbvm rxc_cms_text_harness rxas_cms_text_harness text_fixture_codec)
 endif()
 
 if(BUILD_TESTING)

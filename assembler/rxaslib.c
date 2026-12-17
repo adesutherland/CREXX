@@ -33,16 +33,13 @@
 #include "rxasassm.h"
 #include "rxbin.h"
 #include "rxdefs.h"
-#ifdef RXAS_BOOT
 #include "rxas_boot.h"
-#endif
 
 /* Main Assembler Function
  * Returns: 0 on success, -1 on an error
  * scanner should be clear with the following set:
  *   scanner->debug_mode
  *   scanner->traceFile
- *   scanner->optimise
  *   scanner->file_name
  *   scanner->output_file_name
  *   scanner->location
@@ -78,7 +75,6 @@ int rxasmble(Assembler_Context *scanner) {
  * scanner should be clear with the following set:
  *   scanner->debug_mode
  *   scanner->traceFile
- *   scanner->optimise
  *   scanner->file_name (nominal)
  *   scanner->output_file_name
  *   scanner->location
@@ -86,10 +82,6 @@ int rxasmble(Assembler_Context *scanner) {
  *   scanner->buff_end
  */
 int rxasinbf(Assembler_Context *scanner) {
-#ifndef RXAS_BOOT
-    size_t optimiser_queue_count;
-    size_t optimiser_queue_bytes;
-#endif
     char detail[256];
 
     /* Initialize scanner */
@@ -103,26 +95,6 @@ int rxasinbf(Assembler_Context *scanner) {
     scanner->token_counter = 0;
     scanner->error_tail = 0;
     scanner->severity = 0;
-#ifdef RXAS_BOOT
-    scanner->optimise = 0;
-#else
-    optimiser_queue_count = OPTIMISER_TARGET_MAX_QUEUE_SIZE +
-                            OPTIMISER_QUEUE_EXTRA_BUFFER_SIZE;
-    optimiser_queue_bytes = sizeof(instruction_queue) * optimiser_queue_count;
-    scanner->optimiser_queue = calloc(optimiser_queue_count,
-                                      sizeof(instruction_queue));
-    if (!scanner->optimiser_queue) {
-        snprintf(detail, sizeof(detail), "input=%s; queue_items=%llu",
-                 scanner->file_name ? scanner->file_name : "(none)",
-                 (unsigned long long)optimiser_queue_count);
-        RX_PANIC_OOM("calloc rxas optimiser queue", optimiser_queue_bytes, detail);
-    }
-    scanner->optimiser_queue_items = 0;
-    scanner->procedure_queue = 0;
-    scanner->procedure_queue_items = 0;
-    scanner->procedure_queue_capacity = 0;
-    scanner->optimiser_counter = 0;
-#endif
 
     scanner->binary.globals = 0;
     scanner->binary.const_size = 0;
@@ -170,18 +142,6 @@ int rxasinbf(Assembler_Context *scanner) {
     scanner->meta_head = -1;
     scanner->meta_tail = -1;
 
-#ifndef RXAS_BOOT
-    /* Create parser and set up tracing */
-    scanner->parser = RxasmAlloc(malloc);
-    if (!scanner->parser) {
-        snprintf(detail, sizeof(detail), "input=%s",
-                 scanner->file_name ? scanner->file_name : "(none)");
-        RX_PANIC_OOM("malloc rxas parser", RX_OOM_UNKNOWN_SIZE, detail);
-    }
-#ifndef NDEBUG
-    if (scanner->debug_mode && scanner->traceFile) RxasmTrace(scanner->traceFile, "parser >> ");
-#endif
-#endif
     return 0;
 }
 
@@ -190,7 +150,6 @@ int rxasinbf(Assembler_Context *scanner) {
  * scanner should be clear with the following set:
  *   scanner->debug_mode
  *   scanner->traceFile
- *   scanner->optimise
  *   scanner->file_name (nominal)
  *   scanner->output_file_name
  *   scanner->location
@@ -232,10 +191,8 @@ int rxasinfl(Assembler_Context *scanner, int file_name_includes_type_extension) 
 int rxaspars(Assembler_Context *scanner) {
     int token_type;
     Assembler_Token *token;
-#ifdef RXAS_BOOT
     enum rxas_boot_section section = RXAS_HEADER;
     Assembler_Token *first = NULL;
-#endif
 
     /* Parse & Process */
     while((token_type = rx_scan(scanner, scanner->buff_end))) {
@@ -249,8 +206,7 @@ int rxaspars(Assembler_Context *scanner) {
             continue;
         }
         if (scanner->debug_mode) printf("DEBUG: Token %d (%s) at line %zu\n", token_type, rxas_tpn(token_type), (size_t)scanner->line);
-#ifdef RXAS_BOOT
-        /* As in the generated parser, EOS supplies a final newline even
+        /* EOS supplies a final newline even
          * when the source lacks one. A physical blank line counts as a
          * procedure instruction. Recover at the next newline on error. */
         token = rxast_f(scanner, token_type == EOS ? NEWLINE : token_type);
@@ -265,29 +221,7 @@ int rxaspars(Assembler_Context *scanner) {
                 rxaserrf(scanner, 0, 0, 1, "Error unexpected parse failure (1)");
             break;
         }
-#else
-        // EOS Special Processing
-        if(token_type == EOS) {
-            // Send a NEWLINE
-            token = rxast_f(scanner, NEWLINE);
-            Rxasm(scanner->parser, NEWLINE, token, scanner);
-
-            // Send EOS
-            token = rxast_f(scanner, token_type);
-            Rxasm(scanner->parser, token_type, token, scanner);
-
-            // Send a null
-            Rxasm(scanner->parser, 0, NULL, scanner);
-            break;
-        }
-        // Setup and parse token
-        token = rxast_f(scanner, token_type);
-        Rxasm(scanner->parser, token_type, token, scanner);
-#endif
     }
-
-    /* Flush the Keyhole Optimiser Queue */
-    flushopt(scanner);
 
     /* Backpatch and check references */
     backptch(scanner);
@@ -362,36 +296,14 @@ int rxasoutf(Assembler_Context *scanner) {
 
 /* Clear and Free Assembler Context */
 void rxasclrc(Assembler_Context *scanner) {
-#ifndef RXAS_BOOT
-    size_t i;
-#endif
     /* Deallocate Binary */
     if (scanner->binary.binary) free(scanner->binary.binary);
     if (scanner->binary.const_pool) free(scanner->binary.const_pool);
 
-#ifndef RXAS_BOOT
-    /* Free Optimiser Queue */
-    if (scanner->optimiser_queue) {
-        for (i = 0; i < scanner->optimiser_queue_items; i++) {
-            rxas_free_queue_item(&scanner->optimiser_queue[i]);
-        }
-        free(scanner->optimiser_queue);
-    }
-    if (scanner->procedure_queue) {
-        for (i = 0; i < scanner->procedure_queue_items; i++) {
-            rxas_free_queue_item(&scanner->procedure_queue[i]);
-        }
-        free(scanner->procedure_queue);
-    }
-#endif
 
     /* Free Assembler Work Data */
     freeasbl(scanner);
 
-#ifndef RXAS_BOOT
-    /* Deallocate parser */
-    if (scanner->parser) RxasmFree(scanner->parser, free);
-#endif
 
     /* Deallocate Tokens */
     rxasf_t(scanner);

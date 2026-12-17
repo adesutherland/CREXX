@@ -23,9 +23,9 @@ The separate frozen research reference under
 `research/level-l/toolchain/langtools/doc/rxas-design.md` (when `research/` is
 present) retains typed-target analysis, SSA cleanup, text assembly, prepared
 `LP1` inlining and structural advisories. The production link job and
-`llrxlink` command require no research targets. The
+`rxlink` command require no research targets. The
 [bootstrap](user-guide.md#link-rxbin-modules-with-llrxlink) uses `rxas-boot`
-and runs the unlinked linker modules on `rxbvm` to build `llrxlink`.
+and runs the unlinked linker modules on `rxbvm` to build `rxlink`.
 
 ## Build, import and link
 
@@ -467,7 +467,13 @@ in one pass and execute the four linear/bitset post-inline cleanup steps:
    rejects `KILL` policy edits or unbalanced CFG save stacks.
 4. **DUTY-REFLIFE**: Appends `refexpire` at the single normal exit for
    non-signalling callees that create references to owned locals, and rejects
-   potentially signalling callees with local reference creation.
+   potentially signalling callees with local reference creation. A surviving
+   call can also capture a reference to a local actual or one of its
+   attributes and then unwind. Retain the owning frame in that case, both
+   when sealing and when accepting previously sealed capsules. A formal
+   write mask does not prove absence of capture. Zero-argument calls and
+   calls forwarding only caller-owned arguments do not create this duty.
+   After a nested call is eliminated, resealing checks the resulting body.
 5. **DUTY-ALIAS**: Binds borrowed formals `a1..aN` directly to caller actuals
    (preserving `arg expose` and recording direct/attribute mutations in
    `formal_write_mask`). An aliased destination such as `call1 r0,f(),r0`

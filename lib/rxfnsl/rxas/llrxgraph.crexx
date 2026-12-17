@@ -981,7 +981,10 @@ inheritance_acyclic: procedure = .int
   front=1
   do while front<=tail
     source=pending[front]; front=front+1
-    do at=heads[source] for counts[source]
+    /* A leaf has no head entry. Only inspect a non-empty edge span. */
+    if counts[source]=0 then iterate
+    last=heads[source]+counts[source]-1
+    do at=heads[source] to last
       target=graph.field(13,at,3)+1; degrees[target]=degrees[target]-1
       if degrees[target]=0 then do; tail=tail+1; pending[tail]=target; end
       visits=visits+1

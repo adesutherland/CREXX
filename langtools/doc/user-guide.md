@@ -3594,16 +3594,28 @@ batch call-site splicing and four-step post-inline cleanup). The
 the catalogue query surface and the
 [RXI1 capsule and splicing contract](rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing).
 
-### Link RXBIN modules with llrxlink
+### Assemble RXAS 1.0
 
-The installed `llrxlink` command links RXBIN 008 modules in pure Rexx.
-The Level B base library and Level L tools use this linker during bootstrap.
-The default product command `rxlink` remains the native linker.
+`rxas -o example example.rxas` writes `example.rxbin` at the default
+optimisation level 1, including RXI1 capsules for eligible procedures.
+Use `-n` or `-O0` to disable optimisation, `-O2` for the second level,
+and `--stats` or `-d` to print stage accounting. A successful ordinary
+assembly is silent. `-l 'dir1;dir2'` sets the search path and `-E UTF-8`
+selects the supported desktop encoding. `-i` lists source instructions.
+With parser mode enabled, the adjacent `rxas-boot` serves
+`--syntaxhighlight` requests.
+
+<a id="link-rxbin-modules-with-llrxlink"></a>
+
+### Link RXBIN modules with rxlink
+
+The installed Rexx command uses the `llrxlink` service. The same command
+links the product libraries and applications.
 
 ```sh
-llrxlink -o application main.rxbin utilities.rxbin library.rxbin
-llrxlink -r utilities -i -o utilities-package utilities.rxbin
-llrxlink -c application.ctl
+rxlink -o application main.rxbin utilities.rxbin library.rxbin
+rxlink -r utilities -i -o utilities-package utilities.rxbin
+rxlink -c application.ctl
 ```
 
 The linker selects the roots and their providers, remaps the shared pool
@@ -3638,11 +3650,11 @@ application inputs in the current directory. `-a` introduces linker arguments.
 ```sh
 build=cmake-build-debug
 cmake --build "$build" --target stage-0-boot
-set -- "$build/langtools/rxlink/llrxlink-cli.rxbin"
+set -- "$build/langtools/rxlink/llrxlink-cli.rxbin" "$build/langtools/common/llpublish.rxbin"
 for module in llrxascatalog llrxbin llrxgraph llrxi1capsule llrxi1splice llrxlink; do
-    set -- "$@" "$build/lib/rxfnsl/rxas/$module.rxbin"
+    set -- "$@" "$build/stage0/rxfnsl/rxas/$module.rxbin"
 done
-"$build/bin/rxbvm" --no-autoload "$@" "$build/lib/rxfnsb/stage0/library.rxbin" \
+"$build/bin/rxbvm" --no-autoload "$@" "$build/stage0/rxfnsb/stage0/library.rxbin" "$build/bin/rxfs.rxplugin" \
     -a -o application main.rxbin utilities.rxbin
 ```
 
@@ -4008,7 +4020,7 @@ field queries and their error cases.
 
 ### Inspecting RXBIN 008 images
 
-Run `llrxdas -g -o example example.rxbin` to write an RXAS listing and a
+Run `rxdas -g -o example example.rxbin` to write an RXAS listing and a
 graph summary to `example.rxas`. Leave out `-o` for standard output. Use
 `-p` for the full constant pool, `-l` for a semicolon-separated search path
 and `-E UTF-8` for text output. The command reads binary input, checks every
@@ -4022,7 +4034,7 @@ The tool-local service `llrxdas..disassemble(raw, out, all, summary)` takes
 a binary image and an `llir..writer`. Pass 1 for the full pool or graph
 report respectively. Publish only if the returned diagnostic and the
 finished output's error are both empty. The CLI allows 512 MiB of output.
-Use [llcrexx-contract](../contract/README.md) to export or compare an
+Use [crexx-contract](../contract/README.md) to export or compare an
 operation contract from a compiled image.
 
 ### Selected callable classification

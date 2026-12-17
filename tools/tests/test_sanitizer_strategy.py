@@ -346,7 +346,7 @@ endforeach()
         # The fake tools expose which published module each recipe observed.
         (source / 'cmake').symlink_to(ROOT / 'cmake', target_is_directory=True)
         definitions = (ROOT / 'interpreter/CMakeLists.txt').read_text()
-        worker = re.search(r'add_custom_command\(\s*OUTPUT test_persistent_worker_executor\.rxbin\s*'
+        worker = re.search(r'crexx_add_tool_command\(\s*OUTPUT test_persistent_worker_executor\.rxbin\s*'
                            r'COMMAND \$<TARGET_FILE:rxc>.*?COMMENT "[^"]*"\)',
                            definitions, re.S)
         self.assertIsNotNone(worker)
@@ -519,6 +519,10 @@ foreach(module IN ITEMS llrxastext llbinmeta)
   file(WRITE "${CMAKE_BINARY_DIR}/langtools/common/${module}.rxbin" "complete\\n")
   add_custom_target(${module})
 endforeach()
+# Reproduce the product stage of lib/CMakeLists.txt. The private seed
+# graph has different producer names and its own publication directory.
+set(_stage_bin "${CMAKE_BINARY_DIR}/bin")
+set(_stage_prefix "")
 add_subdirectory(sdk)
 @RESEARCH@
 '''.replace('@ROOT@',ROOT.as_posix()).replace('@RESEARCH@',

@@ -44,14 +44,14 @@ crexx_add_fixture_command(OUTPUT "${_grammar_stamp}" BYPRODUCTS "${_grammar_rxas
     "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake"
   VERBATIM)
 if(CMAKE_GENERATOR MATCHES "^Ninja")
-  add_custom_target(llrxasgrammar_source DEPENDS "${_grammar_stamp}")
+  add_custom_target(${_stage_prefix}llrxasgrammar_source DEPENDS "${_grammar_stamp}")
 else()
-  add_custom_target(llrxasgrammar_source
+  add_custom_target(${_stage_prefix}llrxasgrammar_source
     COMMAND ${CMAKE_COMMAND} ${_grammar_generate_args}
       -P "${CMAKE_SOURCE_DIR}/langtools/cmake/ensure-generated.cmake"
     DEPENDS "${_grammar_stamp}" VERBATIM)
 endif()
-add_dependencies(llrxasgrammar_source rxlang_bootstrap)
+add_dependencies(${_stage_prefix}llrxasgrammar_source rxlang_bootstrap)
 
 set(_flags)
 if(CREXX_LEVEL_L_NOOPT)
@@ -59,25 +59,25 @@ if(CREXX_LEVEL_L_NOOPT)
 endif()
 crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin"
   COMMAND $<TARGET_FILE:rxas> ${_flags} -o "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar" "${_grammar_rxas}"
-  DEPENDS rxas llrxasgrammar_source "${_grammar_rxas}" VERBATIM)
-add_custom_target(llrxasgrammar DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin")
-add_dependencies(llrxasgrammar rxlang_bootstrap llrxasgrammar_source)
+  DEPENDS rxas ${_stage_prefix}llrxasgrammar_source "${_grammar_rxas}" VERBATIM)
+add_custom_target(${_stage_prefix}llrxasgrammar DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin")
+add_dependencies(${_stage_prefix}llrxasgrammar rxlang_bootstrap ${_stage_prefix}llrxasgrammar_source)
 
 set(_imports "${CMAKE_CURRENT_BINARY_DIR}/imports")
-crexx_add_import_root(rxfnsl_assemble_imports DIRECTORY "${_imports}"
+crexx_add_import_root(${_stage_prefix}rxfnsl_assemble_imports DIRECTORY "${_imports}"
   OUTPUT_VARIABLE _import_files
   FILES
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
-  DEPENDS library rxfnsl rxfnsl_rxas)
+    "${_stage_bin}/library.rxbin"
+    "${_stage_bin}/rxfnsl.rxbin"
+    "${_stage_bin}/rxfnsl-rxas.rxbin"
+  DEPENDS ${_stage_prefix}library ${_stage_prefix}rxfnsl ${_stage_prefix}rxfnsl_rxas)
 
 foreach(_module llrxasrecords llrxasprojection llrxasinput llrxasassemble)
   set(_source "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx")
   set(_deps)
   set(_include "${_imports}")
   if(_module STREQUAL "llrxasinput")
-    list(APPEND _deps llrxasgrammar
+    list(APPEND _deps ${_stage_prefix}llrxasgrammar
       "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin"
       "${CMAKE_CURRENT_BINARY_DIR}/llrxasrecords.rxbin"
       "${CMAKE_CURRENT_BINARY_DIR}/llrxasprojection.rxbin")
@@ -86,12 +86,12 @@ foreach(_module llrxasrecords llrxasprojection llrxasinput llrxasassemble)
       "${CMAKE_CURRENT_BINARY_DIR}/llrxasrecords.rxbin"
       "${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin")
   endif()
-  crexx_member_imports(rxfnsl_assemble _include _deps)
+  crexx_member_imports(${_stage_prefix}rxfnsl_assemble _include _deps)
   crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
     COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
       -i "${_include}" -o "${_module}" "${_source}"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${_module}"
-    DEPENDS rxc rxas rxfnsl_assemble_imports ${_import_files} ${_deps} "${_source}"
+    DEPENDS rxc rxas ${_stage_prefix}rxfnsl_assemble_imports ${_import_files} ${_deps} "${_source}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
 endforeach()
 
@@ -106,19 +106,21 @@ endforeach()
 set(_control "${CMAKE_CURRENT_BINARY_DIR}/assemble.ctl")
 set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_link_image "${_link_root}/rxfnsl-rxas-assemble.rxbin")
-set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin")
+set(_publish_image "${_stage_bin}/rxfnsl-rxas-assemble.rxbin")
 set(_publish_temp "${_publish_image}.tmp-$<CONFIG>")
 file(GENERATE OUTPUT "${_control}" CONTENT
   "${_control_inputs}${_control_includes}PRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-rxas-assemble\n")
 crexx_add_fixture_command(OUTPUT "${_link_image}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_link_root}"
   COMMAND $<TARGET_FILE:rxlink> -c "${_control}"
-  DEPENDS rxlink llrxasgrammar ${_bins} "${_control}" VERBATIM)
+  DEPENDS rxlink ${_stage_prefix}llrxasgrammar ${_bins} "${_control}" VERBATIM)
 add_custom_command(OUTPUT "${_publish_image}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_stage_bin}"
   COMMAND ${CMAKE_COMMAND} -E copy "${_link_image}" "${_publish_temp}"
   COMMAND ${CMAKE_COMMAND} "-DINPUT=${_publish_temp}" "-DOUTPUT=${_publish_image}"
     -P "${CREXX_PUBLISH_SCRIPT}"
   DEPENDS "${_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
-add_custom_target(rxfnsl_rxas_assemble ALL DEPENDS "${_publish_image}")
-crexx_install_bytecode(rxfnsl_rxas_assemble "${_publish_image}")
+add_custom_target(${_stage_prefix}rxfnsl_rxas_assemble ALL DEPENDS "${_publish_image}")
+if(NOT CREXX_BOOTSTRAP_PRODUCERS)
+  crexx_install_bytecode(${_stage_prefix}rxfnsl_rxas_assemble "${_publish_image}")
+endif()

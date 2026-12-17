@@ -45,6 +45,20 @@ set_property(GLOBAL APPEND PROPERTY CREXX_PERFORMANCE_SMOKE_TARGETS
         reference_iterator_perf_rxvm_opt_artifact rxvm rxlink)
 
 add_custom_target(reference_generated_contract ALL)
+set(_nested_vms "-DRXBVM=$<TARGET_FILE:rxbvm>")
+if(TARGET rxtvm)
+    list(APPEND _nested_vms "-DRXTVM=$<TARGET_FILE:rxtvm>")
+endif()
+add_test(NAME reference_nested_owner
+    COMMAND ${CMAKE_COMMAND} "-DRXAS=$<TARGET_FILE:rxas>" "-DRXLINK=$<TARGET_FILE:rxlink>"
+        "-DRXDAS=$<TARGET_FILE:rxdas>" ${_nested_vms}
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/nested_owner"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/nested_owner.cmake")
+set_tests_properties(reference_nested_owner PROPERTIES LABELS "reference;rxas;optimizer;regression" TIMEOUT 90)
+crexx_register_test_prep_targets(TESTS reference_nested_owner TARGETS rxas rxlink rxdas rxbvm)
+if(TARGET rxtvm)
+    crexx_register_test_prep_targets(TESTS reference_nested_owner TARGETS rxtvm)
+endif()
 foreach(_crexx_runner IN ITEMS rxvm)
     crexx_add_rxas_opt_matrix(
             NAME reference_generated_contract_${_crexx_runner}

@@ -254,8 +254,8 @@ decision gates.
   `rxlean`, `rxcpack`).
 
 The numbered stages below document the pipeline contracts alongside the current
-transitional C compiler/assembler internals (`compiler/`, `assembler/`,
-`linker/`):
+transitional C compiler in `compiler/`, the C99 bootstrap assembler in
+`assembler/` and the Rexx toolchain in `langtools/` and `lib/rxfnsl/`.
 
 0. **RXPP Preprocessor (optional, `rxpp` — porting to pure Rexx for Release 1)**
    - Lives in the root `preprocessor/` component (currently building `rxpp` plus
@@ -267,9 +267,18 @@ transitional C compiler/assembler internals (`compiler/`, `assembler/`,
      `.rxpp` file. `##CFLAG nosrcmap` is the explicit legacy escape hatch for
      plain generated CREXX.
 
+The installed `rxas`, `rxlink`, `rxdas` and `crexx-contract` commands
+are Level B programs in [langtools](../../langtools/). Stage 0 uses the
+hand-written C99 `rxaslib` for compiler imports and `rxas-boot` for seed
+assembly. It loads the unlinked Rexx linker directly on `rxbvm`. Stage 1
+uses private packages under `stage0/`. The product rebuilds the libraries
+with the Rexx assembler and linker. See the [staged build guide](../books/crexx_programming_guide/Building_cRexx.md#bootstrapping-without-installed-crexx-tools).
+The remaining generated C scanner and parser dependencies belong to the
+source compiler. Its planned replacement is a separate migration.
+
 1. **Lexical Analysis (Current C `re2c` -> Hand-Written C `rxc-boot`/`rxas-boot` & Pure-Rexx Level L)**
    - In the current transitional C baseline, `re2c` generates scanners from `.re`
-     rules (e.g., `compiler/rxcpbscn.re`, `assembler/rxasscan.re`, and
+     rules (e.g., `compiler/rxcpbscn.re` and
      `platform/encoding.re`), converting raw source text into `Token` structs.
    - Under the 2026-12-10 Release 1 architecture, `third_party/re2c` and
      `platform/encoding.re` are retired: `rxc-boot` and `rxas-boot` use small

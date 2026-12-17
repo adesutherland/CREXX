@@ -9,8 +9,10 @@ crexx_add_fixture_command(
     BYPRODUCTS "${_gui}/rxdb_gui.rxas"
     COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${RXDB_IMPORT_ROOT}"
             -o rxdb_gui "${CMAKE_CURRENT_SOURCE_DIR}/../rxdb_gui.crexx"
-    COMMAND $<TARGET_FILE:llrxas> rxdb_gui.rxas
-    DEPENDS rxc llrxas debugger_imports ${RXDB_IMPORT_FILES} ../rxdb_gui.crexx
+    # The debugger fixture checks a register TRACE event in each module.
+    # Physical O1 omits these diagnostic events.
+    COMMAND $<TARGET_FILE:rxas> -n rxdb_gui.rxas
+    DEPENDS rxc rxas debugger_imports ${RXDB_IMPORT_FILES} ../rxdb_gui.crexx
     WORKING_DIRECTORY "${_gui}" VERBATIM)
 
 crexx_add_fixture_command(
@@ -18,10 +20,9 @@ crexx_add_fixture_command(
     BYPRODUCTS rxdb.rxas rxdb.rxbin
     COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${RXDB_IMPORT_ROOT}" -i "${_gui}"
             -o rxdb "${CMAKE_CURRENT_SOURCE_DIR}/../rxdb.crexx"
-    COMMAND $<TARGET_FILE:llrxas> rxdb.rxas
-    # Preserve source and TRACE metadata on both debugger modules.
-    COMMAND $<TARGET_FILE:llrxlink> -o rxdb_stage1 rxdb "${_gui}/rxdb_gui" "${_library}"
-    DEPENDS rxc llrxas llrxlink debugger_imports ${RXDB_IMPORT_FILES} library "${_library}"
+    COMMAND $<TARGET_FILE:rxas> -n rxdb.rxas
+    COMMAND $<TARGET_FILE:rxlink> -o rxdb_stage1 rxdb "${_gui}/rxdb_gui" "${_library}"
+    DEPENDS rxc rxas rxlink debugger_imports ${RXDB_IMPORT_FILES} library "${_library}"
             "${_gui}/rxdb_gui.rxbin" ../rxdb.crexx
     VERBATIM)
 
@@ -32,8 +33,8 @@ foreach(_fixture IN ITEMS client check_stage1)
         BYPRODUCTS "${_fixture}.rxas"
         COMMAND $<TARGET_FILE:rxc> -n --no-exe-import -i "${RXDB_IMPORT_ROOT}"
                 -o "${_fixture}" "${CMAKE_CURRENT_SOURCE_DIR}/${_fixture}.crexx"
-        COMMAND $<TARGET_FILE:llrxas> "${_fixture}.rxas"
-        DEPENDS rxc llrxas debugger_imports ${RXDB_IMPORT_FILES} "${_fixture}.crexx"
+        COMMAND $<TARGET_FILE:rxas> "${_fixture}.rxas"
+        DEPENDS rxc rxas debugger_imports ${RXDB_IMPORT_FILES} "${_fixture}.crexx"
         VERBATIM)
 endforeach()
 add_custom_target(rxdb_stage1_fixtures DEPENDS rxdb_stage1.rxbin client.rxbin check_stage1.rxbin)

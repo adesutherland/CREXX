@@ -23,13 +23,13 @@ if(BUILD_TESTING)
     "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/generation" -P "${_fixtures}/contract_generation.cmake")
   add_test(NAME llcrexx_contract_parity COMMAND "${CMAKE_COMMAND}"
     "-DRXC=$<TARGET_FILE:rxc>" "-DRXAS=$<TARGET_FILE:rxas>"
-    "-DNATIVE=$<TARGET_FILE:crexx-contract>" "-DCANDIDATE=$<TARGET_FILE:llcrexx-contract>"
+    "-DCANDIDATE=$<TARGET_FILE:crexx-contract>"
     "-DBUILDER=${_builder}.rxbin" "-DRXAS_LIBRARY=${_rxas_library}" "-DLIBRARY=${_library}" "-DVM=$<TARGET_FILE:rxbvm>"
     "-DFIXTURES=${_fixtures}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/parity"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/parity.cmake")
   set_tests_properties(llcrexx_contract_generation llcrexx_contract_parity PROPERTIES LABELS "contract;level-l")
   crexx_register_test_prep_targets(TESTS llcrexx_contract_generation llcrexx_contract_parity
-    TARGETS rxc rxas crexx-contract llcrexx-contract)
+    TARGETS rxc rxas crexx-contract)
   crexx_register_test_prep_targets(TESTS llcrexx_contract_parity TARGETS contract_graph_fixture rxbvm)
   crexx_finalize_directory_qa_tiers()
 endif()

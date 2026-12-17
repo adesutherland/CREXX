@@ -140,7 +140,8 @@ allowance: class
     return
   at: method = .void
     arg offset = .int
-    _offset = offset
+    /* A later record must not move the first failure's diagnostic. */
+    if _status == 'ok' then _offset = offset
     return
   status: method = .string
     return _status
@@ -1143,6 +1144,8 @@ jumptable: class
   _algorithm = .string
   _mode = .string
   _keykind = .string
+  _declaration = .int
+  _keyoffsets = .int[]
   _keys = .binary[]
   _targets = .int[]
   _duplicates = .symbols
@@ -1162,6 +1165,7 @@ jumptable: class
     arg fuel = reference .allowance, algorithm = .string
     _fuel = fuel; _algorithm = algorithm; _poolid = -1; _duplicates = .symbols(fuel)
     owner = dereference fuel
+    _declaration = owner.offset()
     if llrxas..tablealgorithm(algorithm) = 0 then call owner.fail('unknown jump table algorithm')
     return
   poolid: method = .int
@@ -1185,13 +1189,15 @@ jumptable: class
     owner = dereference _fuel; kind = field.kind(); bytes = .binary
     if _keykind <> '' & _keykind <> kind then do; call owner.fail('mixed jump table key types'); return; end
     _keykind = kind
-    if owner.take(<blen>(field.bytes()) + 16,<blen>(field.bytes()) + 40) = 0 then return
+    if owner.take(<blen>(field.bytes()) + 16,<blen>(field.bytes()) + 48) = 0 then return
     select
       when kind = 'I' then do; call binresize bytes,8; <at..i64>(0) bytes = field.index(); end
       when kind = 'B' then bytes = x2bin(substr(field.text(),3))
       when kind = 'S' then bytes = field.bytes()
       otherwise do; call owner.fail('invalid jump table key kind'); return; end
     end
+    /* The final dispatch mode is known after all procedures have been read. */
+    _keyoffsets[_keys[0] + 1] = owner.offset()
     _keys[_keys[0] + 1] = bytes; _targets[_targets[0] + 1] = codeaddress
     return
   cases: method = .int
@@ -1217,10 +1223,16 @@ jumptable: class
     if _normalized then return
     _normalized = 1
     owner = dereference _fuel
-    if _keys[0] = 0 then do; call owner.fail('jump table has no cases'); return; end
+    if _keys[0] = 0 then do; call owner.at(_declaration); call owner.fail('jump table has no cases'); return; end
     do i = 1 to _keys[0]
+      call owner.at(_keyoffsets[i])
       bytes = _keys[i]
       if owner.take(<blen>(bytes) + 16,<blen>(bytes) + 32) = 0 then return
+      /* Numeric validation allocates a prefixed spelling and parses both
+       * spellings before STOF, once per authored case. */
+      if _mode == 'N' then do
+        if owner.take(3 * <blen>(bytes) + 3,3 * <blen>(bytes) + 3) = 0 then return
+      end
       message = llrxas..tablekey(_mode,_keykind,bytes)
       if message <> '' then do; call owner.fail(message); return; end
       name = bin2x(bytes)
@@ -1243,8 +1255,11 @@ jumptable: class
       if owner.take(1) = 0 then return ''x as .binary
       total = total + <blen>(_keys[i])
       if <blen>(_keys[i]) <> fixed then fixed = 0
+      if _mode = 'X' & fixed = 0 then do
+        call owner.at(_keyoffsets[i]); call owner.fail('jumpbs requires nonempty fixed-width keys')
+        return ''x as .binary
+      end
     end
-    if _mode = 'X' & fixed = 0 then do; call owner.fail('jumpbs requires nonempty fixed-width keys'); return ''x as .binary; end
     algorithm = _algorithm
     if algorithm = 'auto' then do
       if count <= 1 then algorithm = 'linear'

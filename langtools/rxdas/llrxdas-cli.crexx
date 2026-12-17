@@ -48,7 +48,7 @@ main: procedure = .int
 
 usage_error: procedure = .int
   arg message=.string
-  return report(message||' - try "llrxdas -h"',2)
+  return report(message||' - try "rxdas -h"',2)
 
 report: procedure = .int
   arg message=.string, status=255
@@ -58,11 +58,16 @@ report: procedure = .int
   assembler fwrite handle,line
   return status
 
+locations: procedure = .string
+  arg name=.string, dirs=.string
+  if pos('/',name)>0 | pos('\',name)>0 then return '.;'
+  return '.;'||dirs||';'||rxfs..loadpath()||';'
+
 /** Search the working directory, explicit locations, then the installed bin. */
 locate: procedure = .string
   arg name=.string, dirs=.string
   if lastpos('.',name)<=lastpos('/',name) | lastpos('.',name)<=lastpos('\',name) then name=name||'.rxbin'
-  paths='.;'||dirs||';'||rxfs..loadpath()||';'
+  paths=locations(name,dirs)
   start=1; mode='rb'; file=0; closed=0
   do while start<=length(paths)
     stop=pos(';',paths,start)
@@ -70,6 +75,7 @@ locate: procedure = .string
     if dir=='' then iterate
     path=name
     if dir\=='.' then path=dir||'/'||name
+    if path=='stdin' | path=='stdout' | path=='stderr' then path='./'||path
     assembler fopen file,path,mode
     if file=0 then iterate
     assembler fclose closed,file
@@ -95,7 +101,16 @@ process: procedure = .int
   output=out.finish()
   if output.error()\=='' then return report(output.error())
   if target\=='' then do
-    diagnostic=llfileoutput..publish(output,target)
+    paths=locations(target,dirs); start=1
+    do while start<=length(paths)
+      stop=pos(';',paths,start)
+      dir=substr(paths,start,stop-start); start=stop+1
+      if dir=='' then iterate
+      candidate=target
+      if dir\=='.' then candidate=dir||'/'||target
+      diagnostic=llfileoutput..publish(output,candidate)
+      if pos('cannot claim staging directory',diagnostic)=0 then leave
+    end
     if diagnostic\=='' then return report('opening output file '||target||': '||diagnostic)
     return 0
   end
@@ -115,7 +130,7 @@ help: procedure = .void
   arg version=.string
   say 'cREXX Disassembler'
   say 'Version : '||version
-  say 'Usage   : llrxdas [options] binary_file'
+  say 'Usage   : rxdas [options] binary_file'
   say 'Options :'
   say '  -h, -?, --help  Help message'
   say '  -c, --license   Copyright & license details'

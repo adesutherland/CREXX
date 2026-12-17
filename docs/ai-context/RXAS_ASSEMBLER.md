@@ -1,152 +1,94 @@
 # cREXX Assembler Architecture (`rxas`)
 
-The `rxas` assembler is responsible for translating human-readable Intermediate Representation (IR) assembly (`.rxas`) into packed executable bytecode (`.rxbin`) consumed by the `rxvm` interpreter.
-
-The installed default `rxas` is the transitional native C assembler in `assembler/`.
-The production Level L SDK and tools also ship the promoted pure-Rexx optimising
-assembler library (`lib/rxfnsl/assemble/` -> `rxfnsl-rxas-assemble.rxbin`, built on
-[`llrxgraph`](../../lib/rxfnsl/rxas/llrxgraph.crexx),
-[`llrxbin`](../../lib/rxfnsl/rxas/llrxbin.crexx),
-[`llrxi1splice`](../../lib/rxfnsl/rxas/llrxi1splice.crexx) and
-[`llrxi1capsule`](../../lib/rxfnsl/rxas/llrxi1capsule.crexx)) and its
-alternate command [`llrxas`](../../langtools/rxas/llrxas-cli.crexx) alongside
-[`llrxlink`](../../langtools/rxlink/llrxlink-cli.crexx) (see the
-[RXAS target and RXI1 guide](../../langtools/doc/rxas-design.md)). To keep
-per-invocation CLI startup O(1), `tools/generate-rxas-catalog.c` precomputes
-the 530-opcode `LL_RXAS_OPFACTS` table slice consumed by `llrxi1capsule` and
-`llrxi1splice`, and `llrxi1splice` Pass 1 specializes read-only `LOAD_REG_BINARY`
-constants into zero-copy `B`-immediate operations (`blen`, `bcopy`, `bget*`,
-`bcmp*`, `bineq`/`binne`). `llrxas` accepts standard `-O0` (`-n`), `-O1` (`-O`),
-and `-O2` optimization selectors (plus `--opt-level 0|1|2`, `-o`, `-h`/`--help`,
-`-v`/`--version`, `-c`/`--license`, and optional advisory `--limit` / `--work` /
-`--bytes` overrides) with production-scale default CLI advisory thresholds.
-Remaining experimental typed-target utilities (`rrxasopt`, `rrxaspost`) stay
-under `research/level-l/toolchain/` when the optional `research/` tree is present.
-
-Release 1 plans to promote the optimising assembler from that work and ship
-`rxas`, `rxlink`, `rxdas` and `crexx-contract` in pure Rexx outside `research/`.
-The default build, ordinary QA and installation must work with that directory
-absent. The assembler preserves all 530 `RXAS 1.0` opcode numbers (`0..529`),
-their operand formats and the `RXBIN 008` output contract. Its passes run in
-Rexx without C/RXPA or LLVM/RXIR pass helpers. The interim ceiling is about
-ten times the run time of comparable native C on the same workload. Address
-excess cost in the Rexx algorithm or, when evidence identifies a language or
-execution limitation, in Rexx, `rxvm` or `rxforge`. See the
-[Release 1 plan](../release-1-plan.md#expanded-release-1-product-target).
+`rxas` assembles RXAS 1.0 source into RXBIN 008 modules. The product command
+uses the [Level B CLI](../../langtools/rxas/llrxas-cli.crexx)
+and [assembly service](../../lib/rxfnsl/assemble/llrxasassemble.crexx). Physical
+optimisation, RXI1 sealing and image construction run in Rexx. The compiler,
+assembler and linker each own their transformations. The
+[RXAS target guide](../../langtools/doc/rxas-design.md) describes the shared
+catalogue, capsule format and linker admission rules.
 
 ### Bootstrap assembler
 
-The separate C99 `rxas-boot` target builds and installs alongside `rxas`.
-Its [scanner](../../assembler/rxas_boot_scan.c) reads bounded byte spans,
-recognises ASCII syntax and Unicode space separators, and accepts high bytes
-in names. Strict Unicode classification belongs to the Rexx compilers. The
-[line parser](../../assembler/rxas_boot_parse.c) recovers at the next newline.
-It diagnoses embedded NUL bytes and incomplete operand lists, including a
-trailing comma before a final instruction with no terminating newline.
-After a malformed function header it resumes at the next function. Secondary
-diagnostics on invalid input can therefore differ from Lemon's recovery.
-An assembly error prevents publication and preserves an existing output.
+`rxas-boot` is the C99 seed assembler. Its [scanner](../../assembler/rxas_boot_scan.c)
+and [line parser](../../assembler/rxas_boot_parse.c) use fixed token identities
+and emit unoptimised RXBIN through the native assembler library. The scanner
+recognises ASCII syntax and Unicode space separators and permits high bytes in
+names. The parser diagnoses embedded NUL bytes and incomplete operand lists
+and resumes at a later line or function header after malformed input. Assembly
+errors preserve the previous output. The target builds without Lemon, re2c
+or native optimisation passes. `rxaslib` shares direct emission and
+backpatching with compiler import and CMS consumers. Only `rxas-boot`
+links the optional editor adapter. The CMake alias `llrxas` resolves
+to `rxas` and does not install another executable.
 
-The bootstrap front end uses [fixed token IDs](../../assembler/rxas_tokens.h)
-and dispatches directly to the shared literal, opcode, metadata, backpatch
-and RXBIN writers. It builds without Lemon, re2c, `encoding.re`, parser
-services or optimizer passes. `ENABLE_PARSER_MODE` continues to select the
-editor service on the default assembler. The
-[bootstrap tests](../../assembler/tests/) compare IDs with the generated
-grammar, images with `rxas -n`, and linked consumers on the available VMs.
-See the [build guide](../books/crexx_programming_guide/Building_cRexx.md#bootstrap-assembler)
-for command-line options. The staged bootstrap with `rxc-boot` and the
-default tool switch remain separate milestones.
+With `ENABLE_PARSER_MODE=ON`, the same front end supplies the
+[DSLSH service](../../assembler/rxas_dsl.c). The product CLI starts its
+adjacent `rxas-boot` for editor requests and passes the original arguments
+and standard streams. The [bootstrap stages](../books/crexx_programming_guide/Building_cRexx.md#bootstrapping-without-installed-crexx-tools)
+use the seed assembler before the pure Rexx tools are available.
 
 ### Source encoding
 
-RXAS `-E encoding` selects assembly input encoding before opening files.
-Desktop input remains UTF-8; explicit CMS/TSO raw profiles use the shared
-[seven-page platform codec](../planning/beta-3/text-boundary-2026-09-28.md).
-The older optional [CMS text adapter](../../ports/single-threaded/CMS-TEXT.md)
-is a transitional converted route. Conversion
-precedes lexical analysis; sequential input is supported and input read/close
-failures are errors. RXBIN output always uses binary I/O and never passes
-through that adapter.
+The product command reads UTF-8 assembly. Both `-e` and `-E` accept `UTF8` or
+`UTF-8`, case-insensitively. An unsupported or missing encoding exits with status 2.
+The C99 bootstrap on CMS/TSO raw profiles also supports the
+[platform text codecs](../planning/beta-3/text-boundary-2026-09-28.md).
+Conversion applies to source text at that platform boundary. RXBIN files use
+binary I/O.
 
-Native mainframe tool diagnostics use the platform console writer independently
-of the selected file encoding. Raw SDK text files are converted by cREXX once;
-text update modes are unavailable and rejected before opening.
+### Command-line interface
 
-### Command-Line Interface (`assembler/rxasmain.c`)
+`rxas [options] source_file` accepts a filename or a stem. A bare name is looked
+up in the working directory, then the semicolon-separated directories supplied
+with `-l`, then the executable directory. A name containing a directory separator
+selects that path directly. A filename without an extension gains `.rxas`.
 
-`rxas [options] source_file` accepts single-letter options (case-insensitive for
-the standard short flags) ahead of `source_file` (default `.rxas` extension
-appended when omitted):
+| Option | Behaviour |
+| --- | --- |
+| `-O1`, `-O` (default) | Apply physical optimisation and seal eligible RXI1 inline capsules. |
+| `-n`, `-O0` | Assemble without physical optimisation or automatic inline sealing. |
+| `-O2` | Run the additional physical refinement round and seal eligible capsules. |
+| `-o stem` | Write a file ending in `.rxbin`. An existing suffix is recognised case-insensitively. By default, use the requested input path with its `.rxas` suffix replaced by `.rxbin`. |
+| `-l directories` | Search for bare input names and try bare output names in the working directory first, then the listed directories in order. Explicit paths bypass the list. Once a staging file is open, any write or commit failure ends the request. |
+| `-E encoding`, `-e encoding` | Select the source encoding. |
+| `-d`, `--stats` | Print the assembly and optimisation stage counters. Ordinary successful assembly is silent. Diagnostics go to standard error. |
+| `-a`, `-i` | Print the running VM's host platform and pointer width, or the source-visible instruction inventory. |
+| `-h`, `-?`, `--help` | Print usage. |
+| `-c`, `--license`, `-v`, `--version` | Print the licence or version. |
+| `--syntaxhighlight [--stdio \| --port N] [file]` | Start the configured editor service. The default transport is stdio. |
 
-- `-h` / `-?`: print help and exit
-- `-c`: print copyright/license details and exit
-- `-v`: print version and exit
-- `-a`: print host OS/type-size architecture details and exit
-- `-i`: print the filtered `RXAS 1.0` source-accepted instruction inventory and exit
-- `-d`: enable debug/verbose mode (writes `trace.out` in the resolved location and emits `PERF3` optimizer diagnostics)
-- `-l location`: add working directory to the `.;<location>;<exe_path>` lookup path
-- `-o output_stem`: output stem or `.rxbin` file path
-- `-E encoding` / `-e encoding`: select source text encoding before opening files
-- `-n`: disable both local peephole and whole-procedure flow optimization
-- `--syntaxhighlight [--stdio | --port N] [source_file]`: run the DSLSH syntax-highlighting server (`assembler/rxas_dsl.c`, available when built with `ENABLE_PARSER_MODE=ON`; defaults to `--stdio`)
+`--opt-level 0|1|2` selects the same levels. `--seal-inline` and
+`--no-seal-inline` override sealing. The CLI accepts `--limit name=count`,
+`--work`, `--bytes`, `--opt-work` and `--opt-bytes` for advisory thresholds.
+The library's `assemble` API retains its explicit allowances and defaults to level zero.
 
 ## 1. Assembler Pipeline
 
-The current native C assembler uses a pseudo-two-pass pipeline.
+1. The [RXAS grammar](../../lib/rxfnsl/assemble/rxas.rxl) and physical input reader
+   recognise procedure headers, labels, directives, literals and instruction
+   operands. The parser projects them into source records with offsets for
+   diagnostics. Hex literals contain zero or more paired hexadecimal digits.
+   `.task`, task-valued `.const` and `.line` carry callable and source-location
+   metadata. A `.line` anchor carries the RXBIN authored and exact flags (17).
+   Omitting the filename reuses the preceding filename. The source-visible catalogue selects the opcode for each mnemonic
+   and complete operand signature.
+2. `llrxasassemble` inventories the module, records symbol and procedure
+   definitions, constructs instructions and metadata, and resolves references.
+   Each assembly request owns its symbol tables, buffers and result.
+3. `llrxgraph` binds instructions, pool records and graph references to RXBIN
+   components. At positive levels `llrxi1splice` optimises those components
+   and `llrxi1capsule` seals eligible procedures. Level zero bypasses the
+   physical passes.
+4. The service serialises the completed module using `llrxbin`. The CLI
+   publishes a staged output after successful assembly. Failed assembly or
+   publication reports a diagnostic and preserves the previous image.
 
-1. **Lexical Analysis (`re2c`)**:
-   - Source defined in `assembler/rxasscan.re`.
-   - Tokenizes input into REXX Assembly primitives: registers (`RREG`, `GREG`, `AREG`), literal types (`STRING`, `INT`, `FLOAT`, `DECIMAL`, `HEX`), symbols (`ID`, `LABEL`, `FUNC`), and assembler directives (e.g., `.locals`, `.globals`, `.expose`, `.meta`, `.const`, `.task`, `.line`).
-   - `.task "<qualified-symbol>" [procedure|method|factory]` declares a sealed task-callable target without requiring an 80-byte raw hex relocation placeholder; `.const <alias> task "<qualified-symbol>"` binds the matching task relocation constant symbolically for handwritten callers; and `.line <line> ["<file>"]` emits an authored exact `META_SOURCE_STEP` source-location anchor inside procedures.
-   - `HEX` is the RXAS binary-literal token. It accepts byte-paired
-     `0x...`/`0X...` text, including empty `0x`, and is stored as
-     `OP_BINARY` rather than as an integer literal.
-   - The lexer also recognizes the interface metadata keywords used at the end of
-     `.meta` records: `.interface`, `.implements`, and `.member`.
-
-2. **Parsing (`Lemon`)**:
-   - Grammar defined in `assembler/rxasgrmr.y`.
-   - Enforces the structural integrity of the `.rxas` file (headers, function definitions, variable declarations, and instruction sequences).
-   - The parser actions invoke Builder API functions directly (e.g., `rxasgen*`, `rxaslabl`, `rxasproc`), translating syntax rules into buffered internal data structures.
-   - Instruction operands are parsed as a recursive comma-separated list.
-     `rxasquev()` and `rxasgenv()` carry the resulting variable-length token
-     vector; there is no three-operand grammar or queue limit.
-   - Instruction names are derived from `binutils/include/rxops.h`, with a
-     public-source filter for bytecode/runtime-only entries (`INULL`,
-     `INTERRUPT`, and `IUNKNOWN` remain internal opcode-table entries and are
-     deliberately rejected as RXAS mnemonics). All 530 opcodes (`0..529`) are
-     contiguously partitioned into six `RxOpCapability` blocks (`RXOP_CAP_CORE`,
-     `RXOP_CAP_DECIMAL`, `RXOP_CAP_FS_IO`, `RXOP_CAP_NET_TLS`,
-     `RXOP_CAP_CONCURRENCY`, and `RXOP_CAP_REFLECTION`), with runtime capability
-     inquiry and graceful degradation owned directly by the executing VM profile
-     (`rxvmcaps.h`; `RXBIN 008` carries no container header `feature_flags`).
-
-3. **Instruction records and constant representation**:
-   - Handled in `assembler/rxasassm.c`.
-   - Parsed instruction records enter the optimizer queues described below.
-     Emission appends surviving instructions and operand slots sequentially
-     into a dynamic array of `bin_code` elements; `-n` emits directly.
-   - Complex and pooled literal types (Strings, Binary literals, Floats, Decimals, Procedure Headers, Metadata) are deduplicated via AVL Trees and injected into a variable-length **Constant Pool**.
-
-4. **Optimization and emission**:
-   - `assembler/rxas_opt.c` applies the bounded local peephole and collects
-     stable output into a procedure queue. At each procedure boundary,
-     `assembler/rxas_flow.c` runs whole-procedure control-flow and semantic
-     optimization before the surviving records are emitted.
-   - The procedure analyses reconstruct storage, component values, control
-     flow, signals and observable uses from assembly and the shared opcode
-     semantics. Compiler inline summaries are opaque metadata here, not proof
-     premises. `-n` bypasses the optimization routes.
-
-5. **Backpatching (after the final optimizer flush)**:
-   - Forward references (branches to undefined labels, calls to undefined procedures) are logged as a linked list of references.
-   - At the end of the parse, `backptch()` traverses all trees, resolves symbol addresses, updates the binary stream, and applies peephole jump optimizations.
-   - Label threading advances only when the target address changes. Distinct
-     labels may alias the same address, including a self-loop; treating that
-     alias as progress causes nontermination. Terminal labels do not designate
-     a branch instruction. The `rxas_label_cycles` regression preserves loops
-     and finite-chain results with optimization enabled and disabled.
+The catalogue has 530 opcode slots. The VM-internal `INULL`, `INTERRUPT` and
+`IUNKNOWN` entries have no RXAS source spelling. The VM profile determines
+availability across the core, decimal, filesystem, networking, concurrency
+and reflection capability groups. RXBIN 008 reserves the header word formerly
+used for feature flags.
 
 ### Release 1 capsule production and caller cleanup
 
@@ -154,7 +96,7 @@ The [Release 1 plan](../release-1-plan.md#expanded-release-1-product-target)
 assigns in-module inlining in B, G and C to the shared LLIR v2
 [`llirinline` pass](../../langtools/doc/ir-design.md#inline-resolved-procedural-ir).
 Source compilers emit ordinary procedures and calls without exporting
-AST templates. The planned optimising pure-Rexx `rxas` (backed by
+AST templates. The optimising pure-Rexx `rxas` (backed by
 `llrxi1capsule` in `rxfnsl-rxas.rxbin`) is the sole producer
 and trust root for cross-module `RXI1` capsules. It derives each capsule from
 the callee's final optimised instructions.
@@ -199,11 +141,11 @@ owns capsule admission, trust and relocation.
 
 ## 2. Core Internal Data Structures
 
-The state of the assembler is held within the `Assembler_Context` struct, specifically within the `context->binary` object, which mirrors the layout of the final `.rxbin` file.
+The Rexx assembly service builds module records, pools and a semantic graph. The C99 bootstrap keeps its native buffers in `Assembler_Context` until it writes the same portable RXBIN format.
 
 ### Instruction Stream
 
-Instructions are flattened into an array of unions called `bin_code` (defined in `binutils/include/rxdefs.h`). An instruction is represented by an opcode element, immediately followed by elements representing its operands.
+The VM and C99 bootstrap represent decoded instructions with `bin_code` cells (defined in `binutils/include/rxdefs.h`). An instruction is represented by an opcode element, immediately followed by elements representing its operands.
 
 The canonical operand format in `rxops.h` is a NUL-terminated signature: one
 kind code (`R`, `I`, `S`, `L`, and so on) per operand. Consumers iterate that
@@ -244,18 +186,12 @@ still has entry policy or that an initializer succeeded. VM inventory,
 signal-code and numeric-default owners are part of the shared catalog
 fingerprint and generation dependencies.
 
-The experimental `--inline-service` adapter exists only as research source.
-Both the installed assembler and the planned pure-Rexx passes exclude this
-adapter. Exact provider-selection and codec/rebase primitives retain their
-independent contracts. Retained native research adapters live under
-`research/level-l/toolchain/native-tools/` when `research/` is present.
-
 Direct inlining emits ordinary `RXAS 1.0` instructions; a site that cannot be
 expanded retains its ordinary `CALL` / `CALL1..CALL4`. Hidden-execution inline
 metadata directives and records (`.inlineexit`, `.inlineregion`, `.inlinerange`,
 `.inlinedprivate`, `@module::proc()` `QPR1`/`QGR1`, `.inlineframe`, `.inlinemap`,
 and `.entry=program-default`) are retired. The `.rxas` instruction stream is
-self-describing. The installed C toolchain's optional `META_INLINE` compiler
+self-describing. The transitional C source compiler's optional `META_INLINE` compiler
 AST summaries are strippable build-time metadata.
 
 Conservative component/flag may-effects describe possible access and never
@@ -280,19 +216,9 @@ or saved-handler histories. Relevant unresolved values, bindings and physical
 owners remain unknown; an unavailable implicit-signal route census alone does
 not invalidate an independently proved normal value or owned-entry observation.
 
-```c
-// Example buffer size handling in gen_instr()
-context->binary.binary[context->binary.inst_size].instruction.opcode = opcode;
-context->binary.binary[context->binary.inst_size++].instruction.no_ops = operands;
-
-// Operand elements
-context->binary.binary[context->binary.inst_size++].index = get_reg_number(...);
-context->binary.binary[context->binary.inst_size++].iconst = token->integer;
-```
-
 ### Constant Pool
 
-Strings, binary literals, pooled float literals, procedure mappings, debug metadata, and exported symbols are packed into `const_pool`. This is a sequential buffer of dynamically sized records. Every record starts with a `chameleon_constant` header dictating its type and byte size.
+Strings, binary and floating-point literals, procedure mappings, debug metadata and exported symbols occupy typed pool records. In the native bootstrap and VM representation, each record starts with a `chameleon_constant` header carrying its type and size. The on-disk image uses portable record IDs.
 Types include: `STRING_CONST`, `BINARY_CONST`, `FLOAT_CONST`, `PROC_CONST`, `EXPOSE_REG_CONST`, `EXPOSE_PROC_CONST`, `META_FUNC`, `META_INLINE`, `META_REG`, etc.
 
 Native-callable provenance uses `META_PROVIDER`, paired by callable symbol with
@@ -353,7 +279,7 @@ path rather than introducing a second binary header mechanism. In addition to
 - `META_IMPLEMENTS` for one concrete-class-to-interface link
 - `META_MEMBER` for one interface method or factory declaration
 
-The installed C toolchain uses this metadata path for cross-file compiler
+The transitional C source compiler uses this metadata path for cross-file compiler
 inlining. Callable signatures remain in `META_FUNC`. Its separate
 `META_INLINE` template has this RXAS spelling:
 
@@ -449,7 +375,7 @@ For interface methods, the member-kind string now distinguishes:
 ### Jump Tables
 
 Procedure-local `.jtable` declarations and same-line `.jcase` label decorations
-are resolved after label optimization. The assembler emits the resulting table
+resolve to the instruction coordinates in the emitted module. The assembler emits the resulting table
 as a host-layout-independent `BINARY_CONST`; `jumps`, `jumpr`, `jumpn`,
 `jumpb`, `jumpbs`, and `jumpi` operands are patched to that pool entry.
 `jumps` uses exact bytes, `jumpr` canonicalizes trailing-space-padded Rexx text,
@@ -678,8 +604,7 @@ all unrelated status, native/reference, numeric and child state. There is no
 whole-value cleanup or native COPY hook.
 
 Consumers must retain hidden child reads/writes and string-status effects.
-The native use owner currently records GET as an opaque observation, which
-can conservatively refuse optional whole-procedure cleanup. Level L profiles
+Level L profiles
 publish an `attribute1` addressed reference; unresolved addresses retain the
 selected component/flag uncertainty. Cleanup also observes its coarse
 whole-value content shadow, so unrelated whole-value edits can be retained
@@ -689,7 +614,7 @@ these accesses. These are precision limits, not extra runtime effects.
 
 #### Read-only scalar attribute loads
 
-The planned pure-Rexx `rxas` demotes a read-only attribute link to a typed
+The pure-Rexx assembler can demote a read-only attribute link to a typed
 load during ordinary intra-procedural optimisation, before RXI1 capsule
 selection. Replace `attrlink rTmp,rObj,idx` (152 RRR or 153 RRI) at its
 original site with a typed getter using operands `rTmp,idx,rObj`, and remove
@@ -757,53 +682,34 @@ that returned a leading backslash without decoding; no character-token grammar
 or ISA change is introduced. RXDAS uses its existing quote/escape owner to render
 the accepted mapped byte escapes, including newline, back into character source.
 
-### Symbol Tracking (AVL Trees)
+### Symbol tracking
 
-To deduplicate constants and resolve identifiers in `O(log N)` time, the assembler leverages a custom AVL tree implementation (`avl_tree.h`). Active trees in `Assembler_Context` (`assembler/rxas.h`) are:
-- `string_constants_tree`
-- `decimal_constants_tree`
-- `float_constants_tree`
-- `binary_constants_tree`
-- `constant_aliases_tree`
-- `proc_constants_tree`
-- `label_constants_tree`
-- `extern_constants_tree`
+The Rexx assembly service indexes definitions and pooled values in request-local
+tables. A `.const` declaration defines a module-wide alias, including after an
+import or inside a procedure. Each alias name must be unique within the module.
+Procedure and label references can precede their definitions. The C99
+bootstrap uses AVL trees for its symbol and literal pools.
 
 ## 3. Two-Pass Resolution (Backpatching)
 
-Assembly requires a two-pass approach because a jump or call can reference a label or procedure defined further down in the file. `rxasassm.c` handles this elegantly by building a `struct backpatching` header for every symbol encountered:
-
-```c
-struct backpatching {
-    int defined;          // 1 if definition encountered, 0 if only referenced
-    size_t index;         // Final resolved target index in the binary or const_pool
-    struct backpatching_references *refs; // Linked list of unresolved usages
-};
-
-struct backpatching_references {
-    size_t index;         // The instruction operand index in the bin_code array
-    Assembler_Token *token; 
-    struct backpatching_references *link;
-};
-```
-
-When the `EOF` is reached, the `backptch(Assembler_Context *context)` function orchestrates the final resolution:
-
-1. **`optimise_labels()`**: Performs peephole optimization. If a label simply targets an unconditional branch (`br`), the target of the label is recursively collapsed to point directly at the final destination, saving execution cycles.
-2. **`backpatch_procedures()`**: Walks the `proc_constants_tree`. Raises errors for any procedures referenced but never defined. Resolves valid procedures.
-3. **`backpatch_labels()`**: Walks the `label_constants_tree`. Updates the placeholder `bin_code` indices mapped in the `refs` linked list with the actual instruction offsets.
+`llrxasassemble` records procedure declarations, labels, table declarations,
+aliases and instruction positions before binding their uses. A branch to an
+undefined local label is an assembly error. Calls may reference explicitly
+declared external procedures for resolution by the linker. The graph writer
+resolves local procedure and member references and emits dense IDs. The native
+bootstrap patches its own forward references before writing the module.
 
 ## 4. Binary Emission (`.rxbin`)
 
-Once parsing and backpatching conclude without errors, the assembler flushes the `Assembler_Context` state into an RXBIN 008 (`cReXx008`) container.
+After successful binding, the assembler writes a single-module RXBIN 008 (`cReXx008`) container.
 
 The structural output consists of:
 
 1. **Magic Header & Version**: Validates the file format.
 
-2. **Module Directory and Section Sizes**: the module identity, global-register count (`context->binary.globals`), six fixed section ranges, and exact stored sizes.
+2. **Module Directory and Section Sizes**: the module identity, global-register count, six fixed section ranges, and exact stored sizes.
 
-3. **Portable Constants and Metadata**: the native in-memory pool is converted to fixed-width, little-endian, ID-linked records.
+3. **Portable Constants and Metadata**: the image carries fixed-width, little-endian, ID-linked pool records.
 
 4. **Bytecode and Semantic Graph**: the resolved instruction slots are variable-integer encoded, constant operands become record IDs, graph-bearing operands become dense graph IDs, and graph facts/indexes occupy their own sections.
 
@@ -816,10 +722,7 @@ significant digits to distinguish binary64 values that would otherwise share a
 six-decimal rendering, while keeping integer-looking values parseable as RXAS
 float tokens (for example, `-0.0` rather than `-0`).
 
-RXAS still builds the normal in-memory `bin_code[]` and raw constant pool first.
-`write_module()` then emits only `RXBIN 008` (`cReXx008`, section magics `RXM8`..`RXI8`,
-header offset `12..15` reserved zero with container `feature_flags` retired):
-signed integers use ZigZag variable integers, portable records replace native
+The RXBIN 008 container has section magics `RXM8` through `RXI8` and a reserved zero word at header offsets `12..15`. Signed integers use ZigZag variable integers, portable records replace native
 pool layouts, and each of the six base sections is independently LZSS-compressed
 (`RXBIN008_SECTION_LZSS`) when its compressed form is strictly smaller and stored
 raw otherwise (`binutils/rxbin008.c`). Earlier `007`/`006`
@@ -832,12 +735,11 @@ universally across local bytecode, imported `.rxbin`, and native RXPA C targets;
 counted `call` / `dcall` with a count register handles higher arity (`> 4`) and
 dynamically selected targets.
 
-RXAS feeds the common `rxbin` graph builder from class, interface,
-implements, member, callable, factory, and signature facts. After ordinary
-backpatching it resolves local procedure references, finalizes the indexed
-module graph, and emits the same sectioned `008` container used for linked images,
-with a one-entry module directory. Unknown external type/member references are
-complete opaque nodes, not dangling strings.
+The product graph writer and the bootstrap graph builder use class, interface,
+implementation, member, callable, factory and signature facts to construct
+the indexed module graph. They resolve local procedures and preserve unknown
+external types and members as complete opaque nodes. Each assembler writes a
+one-entry module directory in the sectioned format used for linked images.
 
 Parameter and return types remain canonical text on type nodes, including
 preseeded built-in nodes such as `.float`; signatures refer to those nodes with
@@ -847,7 +749,7 @@ remains human-readable and descriptor based.
 
 ## 5. Current Interface-Dispatch Additions
 
-The current interface runtime slice relies on nine assembler-visible opcodes
+Interface dispatch and object lifecycle use the following assembler-visible instructions
 and the metadata records above:
 
 - `objtype rX,"fully.qualified.class"` stamps a newly created object value
@@ -890,17 +792,6 @@ That hidden contiguous argument block is semantically part of the instruction
 use set, so optimiser passes must treat those opcodes as barriers unless they
 fully model the implicit register consumption.
 
-The peephole optimiser also consumes instruction metadata from
-`binutils/include/rxops.h`. `FLOW_JUMP`, `FLOW_COND`, and `FLOW_TERM` block
-`NO_HAZARD` rule skips automatically. `FLG_OPT_BARRIER` is for `FLOW_NEXT`
-instructions that still must not be skipped, such as calls, signal handler
-configuration, explicit signal/check instructions, and opaque argument-block
-operations. `FLG_IMPLICIT_REG_USE` is for linear instructions whose register
-effects are not represented as normal operands. For example, `inc0`, `dec0`,
-`inc1`, and friends are still linear execution, but the optimiser treats them
-as using the corresponding fixed local register when checking whether an
-intervening instruction is relevant to a rule.
-
 The opcode metadata inventory is split deliberately without duplicating facts.
 `rxops.h` remains authoritative for the dense opcode list, operand format,
 control flow, opcode flags and source-mnemonic status.
@@ -923,7 +814,7 @@ Here "sidecar" means a checked-in C table compiled into the tools. Neither
 table is an extra per-program file emitted by RXC or a transported producer
 assertion.
 
-The K04e and `ISA-1.0-STEP07` handler contracts record `STRLEN` as a string
+The RXAS 1.0 handler contracts record `STRLEN` as a string
 read with failure-atomic `UNICODE_ERROR` before its integer write, all `IADD`,
 `ISUB`, `IMULT`, `INC`, `DEC`, `BCT`, `BCTNM`, `BCF`, and `BCTP` forms as
 writing their deterministic 64-bit two's-complement wrapped integer result
@@ -1005,9 +896,7 @@ fusion or reproduce the former fall-through defect.
   caller-result COPY; the VM still performs its ordinary once-only frame and
   native-resource cleanup. EXIT does not acquire RETURN semantics or a local
   skip/handler continuation from that cleanup.
-  The native C point query `rxas_flow_callback_resources_at_instruction()`
-  reports no COPY/BCOPY callback obligations or recursive source-absence demand,
-  even for unknown or populated source trees. Explicit host, selection,
+  Explicit host, selection,
   invocation and unresolved-provider routes retain their separate obligations.
   Counted-call bounds likewise require an owned local count and unchanged
   entry alias/reference effects to exclude initializer mutation. A later
@@ -1058,11 +947,7 @@ fusion or reproduce the former fall-through defect.
   invalidating pointees and retaining pending interrupt/control uncertainty.
   The former cleanup-only setter postwrite callback profile is empty: conforming
   finalizers cannot reenter to rebound its receiver or create reference state.
-  This does not describe a delivered handler or resumed exceptional edge. The additive
-  `rxas_flow_callback_resources_at_instruction()` checks only exact incoming
-  owner/epoch resource facts (or explicitly requested normal-after conditions);
-  its after-condition never claims the completed callback did not execute.
-  Static callback CFG edges and effect versions remain conservative.
+  This describes normal return from a callback. Delivered handlers and resumed exceptional edges have their own effects.
 - Component-write knownness is separate from those access masks: a pointer-slot
   restore such as `UNLINK` has a known empty pointee-write set and does not
   acquire value-copy or finalizer hooks from restoring the slot binding.
@@ -1092,762 +977,16 @@ table alignment, operand-mask legality, flow/branch/call/implicit consistency,
 source coverage, internal-entry treatment and fail-closed unknown queries; they
 do not claim to parse arbitrary C handler bodies formally.
 
-The native C reference routes optimisation in `assembler/rxas_flow_pass.c`. Every
-current rule family has one stable owner—local mechanical scan, immutable CFG,
-component SSA/use proof or diagnostic-only—and a capability mask over local
-scan, CFG, dominance, signal, storage, value, use and loop facts. One linear
-opcode/metadata census conservatively identifies potential consumers before
-whole-procedure analysis. A zero candidate count may avoid a consumer, but the
-census is never a correctness proof and is deliberately allowed to overselect.
-K05 branch threading, M00 reachability and M09 dead-`null` cleanup request CFG
-only; local mechanical rules and `local-borrow-ref` register under the local
-owner; M01-M06, M08 and K01-K04 retain their component proof ownership. M01-M04
-and M08 request the component base, while M05, M06 and K01-K04 additionally
-request the sparse use index. The established `-d` flow dump has its own
-explicit diagnostic route. H01 joined-key reuse and H02 string-literal reuse
-request loop analysis when their census admits candidates.
-
-Incoming argument/global base identities are not a no-alias guarantee. Shared
-component queries invalidate facts on writes through another possible incoming
-alias, including linked and phi-selected bases; they never transfer a value
-from an alias that is merely possible. The same component-write helper owns
-fresh queries and cached-query revalidation. Exact private-local identities and
-the existing dynamic/reference effect model remain separate. The
-`entry_alias_runtime` optimized/unoptimized regression covers this boundary.
-Native sparse-storage diagnostics can report an exact symbolic SITE without
-resolving its physical pointee or proving it disjoint from BASE storage. Full
-COPY and other resource/lifetime operations conservatively invalidate such
-dynamic identity proofs even without Rexx callbacks; this is an existing native
-precision limit, not a change to the VM's pointer table.
-
-The [maintainability review](../planning/release-1/optimization-maintainability-and-fusion-ownership.md)
-describes the existing fact/proof/typed-plan/transaction interfaces and proposed
-incremental consolidation. It does not approve a replacement framework.
-
-D0.5 adds an exact linear write-once/single-use typed-copy route. One local-
-register census records explicit occurrences plus metadata, TRACE, implicit
-register and call-window observations. `ICOPY`, `FCOPY` or `SCOPY` may bypass
-SSA only when its destination occurs exactly as that copy destination and one
-immediately adjacent, non-signalling component read; the read is redirected
-and the copy is deleted in the same sparse transaction. Reused registers,
-mapping operations, calls, TRACE/meta observations, signalling consumers and
-all non-adjacent uses remain on the SSA route.
-
-NR-27 adds a transient whole-procedure machine-flow layer after the bounded
-100-item local peephole and before ordinary RXBIN emission. Stable peephole
-output is moved, with its token ownership, into a growable procedure stream.
-One immutable `RxasFlowProcedure` is then built for each rewrite epoch;
-surviving records still pass through the same assembler emission functions, so
-RXAS syntax, canonical RXBIN and the public ABI do not change.
-
-In this native optimiser the peephole owns preprocessing. Exact local rewrites
-belong there when opcode metadata proves complete equivalence without
-procedure-wide liveness, alias/storage, signal-path,
-hidden-cleanup or TRACE-observation reasoning. Adjacent non-signalling algebra
-and mechanical encoding selection are the normal cases. CFG/SSA remains the
-owner when any of those wider facts are required. Increasing the bound must be
-measured against the same input for pre-graph census, graph/SSA size, emitted
-image, assembler time and peak memory; the bound is not a substitute for a
-procedure analysis.
-
-`assembler/rxas_flow_graph.c` is the sole owner of stable record, instruction,
-basic-block, typed-edge and reachability descriptors for that epoch. M00 uses
-its entry/same-frame/asynchronous-root reachability to remove dead opcode,
-TRACE and source-step records. Existing semantic consumers share its lazy
-proof manager, and K05 collects a complete compatible branch-thread batch from
-the same CFG only after those consumers decline the epoch. Any mutation ends
-the epoch and rebuilds the graph, except that compatible semantic edits are
-one validated transaction whose proof-facing records remain pinned to the
-epoch originals. The original queue index remains the record
-identity;
-every opcode record maps to a stable instruction ID, block ID and exact
-pre-emission RXBIN address. Source-step, TRACE, label and metadata records keep
-their own IDs and map to the block/address at which they are observed.
-
-Code blocks start at procedure entry, labels, branch and handler targets, and
-after calls, signalling instructions and other control terminators. Seven
-stable synthetic blocks represent entry, handler dispatch, asynchronous
-handler entry, normal return, unwind, terminal exit and unresolved control.
-Edges distinguish normal fallthrough, branch, signal skip, handler, unwind,
-terminal and explicit fail-closed unknown flow. Signal edges
-come from `RxOpSignalContract.continuations`; handler-policy instructions with
-label operands feed the handler and asynchronous roots rather than inventing a
-normal branch from the registration instruction.
-
-Construction snapshots record/opcode metadata, builds an open-addressed label
-index, forms blocks, appends edges and computes compact rooted reachability. It
-is expected linear in queued records plus emitted edges. There is no parallel
-legacy edge graph, dense record-by-register use/kill allocation or dense M07
-storage environment. M07 is a debug-only executable oracle over sparse SSA
-storage nodes and queries. Read APIs require the owning epoch and return no
-descriptor for a stale epoch. `rxas -d` prints deterministic `PERF3 flow-*`
-and `PERF3 sparse-storage-oracle` records without pointer values, so graph,
-edge and retained-analysis identities can be compared mechanically.
-
-Stage 3 layers a demand-driven structural-analysis manager over each immutable
-procedure epoch. `assembler/rxas_flow_analysis.c` retains successor edge IDs
-and unique predecessor block sets in sparse CSR form, then computes reachable
-reverse postorder from a virtual root joining the procedure-entry, registered-
-handler and asynchronous-handler roots. Unreachable blocks remain represented
-by the graph but are excluded from dominance, SCC and loop proofs.
-
-The cached base structural result contains Cooper-Harvey-Kennedy immediate
-dominators, dominance-tree intervals and sparse dominance frontiers. SCC,
-backedge and loop-forest construction is a separate monotonic capability on
-the same cached object. When explicitly requested it adds iterative Kosaraju
-SCCs, dominance-classified backedges and a loop hierarchy. Natural loops with
-the same header share one region; irreducible SCCs remain explicit conservative
-regions. Instruction-level signal retry was retired on 2026-08-03, so
-backedges and loop regions represent source/control flow rather than synthetic
-retry cycles. Source order remains a diagnostic mapping and is never treated
-as dominance evidence.
-
-Every structural query requires the graph epoch. The first successful result
-is cached until graph destruction; a failed deliberately small work budget may
-be retried with a larger budget. Allocation failure, invalid control or budget
-exhaustion leaves the analysis unavailable and cannot enable a rewrite.
-Structural allocation requests also reject byte sizes above `PTRDIFF_MAX`
-before allocation, using the same out-of-memory status.
-Deterministic `PERF3 flow-analysis*` and `PERF3 flow-loop` diagnostics expose
-work, retained-byte, reachability, predecessor, dominator-iteration, frontier,
-SCC, backedge and loop counters; dormant loop facts print as unavailable rather
-than being inferred. Post-dominance is deliberately deferred until a consumer
-needs a must-execute query. Ordinary assembly does not solve unused loop
-analysis. The current H01 joined-key and H02 string-literal reuse consumers
-request it when their candidate census admits those routes; tests may also
-request it explicitly. Structural analysis itself does not rewrite queued
-records or RXBIN output.
-
-An additive internal analysis can build a declared-entry policy view with
-`rxas_flow_entry_profile_create()` and `rxas_flow_procedure_entry_view()`.
-The opaque profile binds an exact live raw owner/epoch to a caller-declared
-uniform HALT or IGNORE policy and an ordinary activation without handler-entry
-ingress. It never infers VM defaults or fresh resources from `.main`. Profiles
-borrow their source owner; frozen views own copied graph descriptors and the
-entry premise but, like raw graphs, borrow the stable input queue and tokens.
-The raw optimizer graph and its default callers remain unchanged.
-
-`assembler/rxas_flow_policy_view.c` solves structural policy reachability from
-that seed before SSA. A bounded monotone worklist joins per-name policy classes
-and revisits backedges; authored handlers, unknown policy writes and genuine
-callbacks retain conservative alternatives. Failure, stale/foreign ownership
-or exhausted work returns no view, leaving the raw graph usable. Edge causes
-separate intrinsic failure from callback delivery and retain the producer,
-checkpoint and policy response. Ordinary public callbacks such as SAY/SAYX can
-queue an interrupt for dispatch after opcode completion in an ordinary frame.
-Their HALT alternative is terminal; IGNORE resumes with the normal posthook
-state. The checkpoint precedes delivered-handler effects: CALL/action handler
-resumption always havocs state, and raw intrinsic before/partial failures keep
-their independent phases. No resource or SSA absence query controls this
-worklist, and a view supplies neither resource freshness nor a no-hook theorem.
-Repeated record walks and policy-name byte scans consume the same work budget.
-Signal property `POLICY_WRITE` (8) denotes a structural handler-table transfer;
-`PENDING_WRITE` (32) denotes pending-bit control. Bare `BPON` and `BPOFF`
-retain their typed BREAKPOINT-enable-existing/disable effects but only set or
-clear the pending bit, preserving an installed handler. Neither observes
-physical code or frames; their opaque effects and optimizer barriers remain
-observable. `BPON procedure()` installs a handler and retains its separate
-structural-policy and DEBUG observation contracts.
-
-Stage 4 adds `assembler/rxas_flow_signal.c`, a second demand-driven epoch
-cache layered on the structural result. Handler policy is modeled as a sparse
-write-once chain with entry, write, phi and clobber definitions. Procedure
-entry is an explicit inherited-unknown policy parameter. Static/literal
-handler installation produces an exact named action; unresolved opcodes
-clobber the whole policy. Parallel normal and signal-skip edges remain distinct
-phi inputs even when Stage 3 correctly reports one unique predecessor block.
-A raw signal-skip edge includes resumption after an inherited CALL/action
-handler, not just IGNORE. Its producer's before-write checkpoint does not
-preserve suspended caller bindings or values across that handler: even owned
-locals can be reached through `LINKPARENT` when breakpoint handlers run. Initialized-receiver guard proofs
-therefore require no intervening resumed-handler route. Explicit HALT,
-SILENT_HALT and IGNORE retain their separate no-handler continuation facts;
-a public procedure named `main` does not imply any of them.
-This qualification belongs to mutable initialization/type and range-guard
-premises, not all raw SSA clients. A single object producer is a
-storage-qualified boundary; alternative producer IDs alone are not. The
-multi-producer object proof checks the relevant prefix rather than hiding a
-mutation behind a later factory for another storage. Shared raw SSA identities
-do not certify arbitrary resumed-handler mutation for other edits.
-
-Integer range values and both bounds, and binary range payloads, offsets and
-widths, independently retain their own producer-to-guard no-resume obligation.
-An empty binary interval needs no payload fact after its offset and width have
-been qualified; literal-only premises have no suspended-storage obligation.
-Range certificates distinguish operand roles and the exact component ValueId
-and nonzero storage identity. Reuse requires a dominating, fully proved guard
-and a safe interval; successful range inclusion does not certify an earlier
-SSA constant. Adjacent repeated checks may reuse actual range success only
-when their corresponding coordinates and storage match and every candidate
-visit passes through that generator. Other repeated-range dependencies retain
-the conservative prefix check when the guarded storage is caller-exposed,
-`REFMAKE`-escaped, or in a `BPON` procedure; under `ISA-1.0-STEP07` Decision A3
-(non-breakpoint signal handlers panic on `LINKPARENT`), unescaped owned local
-bases in breakpoint-free procedures are isolated across callback-free
-intrinsics without per-signal policy queries, and `M08` additionally proves
-symbolic `ICHKRNG` upper bounds from `GETATTRS` (`SETATTRS`/`MINATTRS`) and
-`(BLEN >> 3) - 1` (`OP_PACKED_AT`), while `M02` eliminates dominated
-`MINATTRS_REG_INT`. Unknown policy on exposed storage, callbacks and unavailable
-proof keep the affected guard. Existing nonempty binary-literal payload
-precision remains separate: a partial-write `LOAD_REG_BINARY` failure may leave
-its length unproved even when an unrelated overflow is ignored.
-The existing M08 exact-type producer path also still uses status provenance;
-its separate `OBJECT_TYPE` descriptor projection is unverified, so no
-stronger descriptor-projection claim follows from this resume qualification.
-Named policy answers are retained lazily by exact owner/epoch and canonical
-signal name. Already resolved answers remain usable after unrelated queries;
-M08 charges newly performed solver work to its own proof budget. Mutable query
-work/cache bytes remain in the metrics API and guard diagnostics; the canonical
-signal-policy dump describes immutable structure independently of query history.
-Guard interval
-certificates reuse a prior dominating answer for the same component ValueId,
-so repeated straight-line guards do not rescan the whole prefix.
-Cyclic phi queries defer the backedge identity and merge external definitions,
-which preserves an unchanged loop policy without using source order as proof.
-
-Each signal edge selects policy from the instruction's recorded failure phase:
-before-write edges see the incoming policy, after-write edges see the normal
-transfer, and partial/unknown policy writes fail closed. Return and unwind
-edges expose the procedure-entry policy parameter because handler-table
-changes are local to the callee frame. The VM initially shares the caller's
-handler table and copies it on a child-frame write. This frame-local policy
-rule must not be confused with call arguments: call-window argument slots are
-pointers to caller-owned value storage, so callee writes and reference effects
-can remain caller-visible after return.
-
-`sigpush` leaves the active handler unchanged. Failure to allocate its saved
-stack entry terminates the VM run. The native assembler's policy analysis
-still reports stack-unknown for the affected
-`sigpop`, since lexical pairing alone cannot identify the restored policy.
-
-Numeric context, plugin, locale, external state, reference-visible state,
-TRACE and call boundaries use separate sparse effect identities. Calls advance
-the call/reference/external/plugin/locale identities while preserving handler
-policy. TRACE records advance only TRACE identity. Before/after/partial signal
-edges select the corresponding effect versions; an unproved partial effect
-gets an explicit unknown definition rather than one global barrier.
-`rxas_flow_policy_at_instruction()`, `rxas_flow_policy_on_edge()`,
-`rxas_flow_effect_at_instruction()` and `rxas_flow_effect_on_edge()` are the
-initial narrow query surface. A deliberately small budget, stale epoch,
-allocation failure or malformed graph returns no usable result. Ordinary
-assembly does not request the cache; tests, `rxas -d` and future consumers do.
-Stage 4 is output-neutral and preserves exact canonical RXBIN images.
-
-Stage 5 adds `assembler/rxas_flow_ssa.c`, a third demand-driven epoch cache
-over the same immutable procedure.  It separates a register name from the
-storage currently named by that register.  Local, argument and global
-registers begin with distinct base `StorageId` definitions; `link`, `linkarg`,
-attribute/reference links (`attrlink`, `reflink`) and `unlink` then create or
-restore symbolic storage identities (`swap`/`swapn` and compound fused remap
-superinstructions were retired in `ISA-1.0`).  In particular, `linkarg` names
-caller-owned argument storage rather than inventing callee-local value state.
-Unknown aliases and unsupported indirect mutation remain explicit unknowns.
-Calls preserve mappings that are structurally unchanged but advance the Stage
-4 reference/effect identities needed to prevent a false unchanged-value proof.
-Any future opcode that both remaps registers and writes values would retain its
-mapping while failing component values closed unless canonical metadata
-describes the order of its intra-instruction sub-events; the analysis does not
-guess whether a write named pre- or post-remap storage.
-
-Each storage component is represented by a write-once `ValueId`.  The tracked
-set is integer, float, string, decimal, binary, attributes, reference,
-host-owned native payload and the distinct attribute-count component.  The
-count is not a value-status flag: `setattrs`, `minattrs`, `getattrs` and
-attribute links describe it explicitly in canonical opcode metadata.  Values
-distinguish procedure-entry, direct write, constant, copy, derived, known
-absent, phi and unknown definitions; a null/absent value is not the same as an
-unavailable proof.  Copy propagation therefore carries presence as well as
-the source identity, including a `dcopy` of a null decimal.  Join values and
-storage mappings are materialized lazily and cyclic phis canonicalize an
-unchanged loop identity without using source order.  An unknown storage input
-has a separate value identity and cannot collide with a valid zero-based
-`ValueId` or simplify a join into a false proof.
-
-Normal instruction states consume the canonical component read/write and
-derivation metadata.  Signal skip, handler and unwind edges instead
-select the Stage 1 failure-visible writes and the Stage 4 edge state.  Derived
-`itos`, `ftos` and `dtos` string values name their integer, float or decimal
-source `ValueId` and the exact numeric/plugin/effect identities on which the
-operation depends.  Derivation metadata also names the source operand, so a
-two-register conversion such as `itof rTarget,rSource` does not accidentally
-use the destination's old value as its proof source.  This is
-storage/component infrastructure only: no Stage 5 consumer changes queued
-records or emitted RXBIN.
-
-Persistent states retain only mapping and component definitions.  Point
-queries walk and cache the required storage/value chain; they do not allocate
-a `nodes x registers x components` table.  `rxas -d` deliberately materializes
-only actual derivation sites and prints deterministic `PERF3 flow-ssa*`
-counters, so diagnostics exercise the first proof candidates without forcing
-every possible point/component query.  Work-budget exhaustion, allocation
-failure, a stale epoch or invalid control returns no usable analysis.  Ordinary
-consumer-free assembly does not request this cache.
-
-Stage 6 adds `assembler/rxas_flow_proof.c`, a fourth per-epoch cache and the
-only authority for migrated proof consumers.  It exposes bounded queries for
-dominated successful repetition, equivalent scalar-constant writes,
-speculatability, loop must-execute and loop component invariance.  Proof keys
-name symbolic `StorageId`s; result records
-name the generator/candidate `ValueId`s, effect identities and a stable failure
-reason. Value and effect equality retains exact identities, proven wrapper
-reductions and a common single leaf. Equal unordered sets of static writers do
-not prove correlated edge selection or loop iteration; unsupported multileaf
-correspondence remains unproved. The finite changed-key runtime control keeps
-successive `Key.2`/`Key.3` materializations distinct in optimized and ordinary
-assembly. Stale
-epochs, invalid control, unsupported signal dependencies, allocation failure
-and work-budget exhaustion return an unavailable or rejected proof and cannot
-enable a rewrite.
-
-The proof cache is a capability-lazy service rather than an eager bundle.
-Every M01-M06 and K01-K04 call site presents its stable routing ID; the service
-acquires the route's CFG, dominance, signal, storage, value and optional use
-facts monotonically for the immutable epoch. Public query entry points reject
-when their required capability was not declared, so a query cannot silently
-expand analysis. A failed stronger capability does not invalidate already
-acquired lower-capability facts: that route rejects, while later base
-consumers remain safe and available. Loop queries likewise require the
-separate loop capability. The compatibility constructor still requests the
-complete service for tests and external callers that explicitly need it.
-
-Storage resolution creates a provisional phi only when recursive lookup of a
-join requires a cycle placeholder or when predecessor storages genuinely
-differ. Equal acyclic predecessors resolve directly to their common
-`StorageId`; diagnostics report the elided phi, retained input and cache
-counts. Whole-procedure semantic consumers are admitted only when the
-indirect-value work bound and the 262,144 block-by-register join bound both
-pass. An over-bound procedure continues through local mechanical rewrites,
-M00 and K05, but SSA consumers and diagnostic SSA/use materialization fail
-closed. Future recovery of valuable advanced cases must use an explicitly
-bounded candidate-sliced or region proof rather than raising this limit.
-
-Compatible semantic rewrites are committed through the sparse transactional
-manager in `assembler/rxas_flow_batch.c`. M04, K02/K03, M05, M06, K04, M02,
-M03 and M01 retain their established priority, but disjoint typed plans may be
-collected from one immutable epoch before one rebuild. Only records actually
-edited are snapshotted. Proof-facing `RxasFlowRecord` pointers are pinned to
-those originals while later consumers inspect the provisional queue; complete
-validation either commits the registered records together or restores all of
-them. A delete-only consumer additionally requires its target to remain
-unchanged from the epoch. K01 remains a separately budgeted storage-
-permutation epoch, and K05 remains a later CFG-only batch because topology-
-changing rewrites require a different compatibility proof from semantic SSA
-rewrites. Deterministic `PERF3 semantic-batch` diagnostics report plans,
-changed/deleted records, opcode replacements, operand rewrites and private
-locals provisioned. A transaction may retarget the register operand of an
-otherwise unchanged TRACE record when an immutable proof plan owns that exact
-event. Procedure `.locals` and the assembler's current-local count advance only
-after every record in the transaction validates and commits; a rejected or
-zero-candidate plan cannot leak a local or leave a partial TRACE rewrite.
-
-An immediate one-based `attrlink` can additionally name an interned attribute
-path.  Its identity contains the owner `StorageId`, exact attribute-count
-`ValueId`, reference-effect generation and slot.  The path is reusable through
-owner register aliases, but a dynamic/non-positive slot, unknown or merged
-count, different owner, or changed reference generation remains fail-closed.
-
-The M05 migration adds `assembler/rxas_flow_use.c`, a fifth demand-driven
-per-epoch cache over component SSA.  It indexes direct `ValueId` uses,
-storage observations and reverse phi dependencies once per procedure;
-edge-aware liveness then propagates only through those sparse dependencies.
-Explicit operands, read/write operands, metadata, register-backed TRACE,
-implicit reads, call windows and opaque observations remain distinct use
-kinds. Component writes are indexed separately from observations. Writes
-through a storage phi are expanded once to every
-possible leaf storage; an unresolved target becomes an opaque-write barrier,
-not a false read of an unrelated `ValueId`.  A range call is retained as one
-bounded call-window observation rather than expanded across every
-local/component pair.
-
-The first use-index consumer replaces the dense per-candidate typed-copy
-solver.  Exact `icopy`, `fcopy` and strict `scopy` deletion requires a local,
-unaliased destination, the copy's write-once result `ValueId`, an equivalent
-source value at every redirected use, no metadata/TRACE/read-write or
-live call-window observation, and at least one exact component-only operand
-rewrite.  The proof service returns an immutable all-or-nothing rewrite plan;
-the optimizer validates the complete plan before changing any operand or
-deleting the copy.  Budget exhaustion, stale epochs and incomplete use facts
-reject the whole plan.  The old availability/may-reach solver and its repeated
-dense register scans have been removed.
-
-X01 is the first component-placement consumer built on the same sparse use
-index. It recognizes an exact adjacent typed copy followed by a one-register
-metadata-derived XTOY operation, but asks the proof service—not adjacency—to
-authorize the rewrite. Its immutable plan proves distinct local unaliased
-storage, the copied input and derived result `ValueId` relationships, dead
-displaced components, redirectable result uses, and compatible call, signal,
-context, reference, metadata and TRACE observations. The consumer validates
-the complete plan, retargets the derivation to the original source, redirects
-all proved result uses, removes only matching derived-value TRACE events, and
-deletes the copy as one transaction. Integer/float copies followed by
-`itos`/`ftos` provide the current no-hook positive controls. Decimal-provider
-operations retain their published unknown callbacks and are not admitted by
-this proof. The mechanism remains component- and derivation-metadata driven.
-Reference objects are a separate observation from register-to-storage aliases:
-an earlier `refmake` may keep either storage visible even when the register alias
-census is one. X01 therefore rejects a placement when such a reference-creation
-path can reach the candidate; reference lifetime/release is not guessed.
-
-H01 is the first loop-capable value-reuse consumer. It recognizes repeated
-joined string keys only after exact CONCAT component metadata identifies an
-equivalent literal/constant left component and right-component `ValueId`.
-The proof requires a dominating lazy seed and candidate within one common
-reducible natural loop, private destination storage at both construction
-sites, exact signal/effect compatibility and a complete redirectable use set.
-Source order and register-number equality are not proofs. A changed component,
-reference or alias exposure, relevant call-window observation, unowned TRACE
-event, irreducible/no-common loop, stale epoch or exhausted capability rejects
-the candidate.
-
-Private cache growth preserves every procedure header sharing the physical
-entry. For unequal original local extents, the fresh cell starts at their
-maximum and every header grows by one common delta sufficient for the minimum
-to own it. Their differences remain intact. Actual ambiguous raw R, TRACE,
-fixed-register or packed-selector uses and declared private suffixes prevent
-that optional growth; unequal headers alone are not a whole-procedure veto.
-The final assembler packs G/A coordinates and admitted implicit local selectors
-against the resulting layout, preserving their original entry-relative meaning.
-
-Accepted candidates sharing one seed are planned against the same immutable
-epoch and receive one new private local. The seed CONCAT, its exact TRACE event
-and direct proved seed uses are retargeted to that local; later equivalent
-CONCAT and owned TRACE records are deleted and their stem-key uses are
-redirected. This permits the compiler's former temporary register to be reused
-or overwritten later without changing the cached generation. Placement remains
-lazy: the current production case deliberately rejects preheader hoisting
-because the seed is conditional, the right component is loop-variant and the
-TRACE event is ordered. The mechanism is metadata/value/use driven rather than
-specific to RexxCPS, a stem name or a register number.
-
-The first migrated authority was repeated one-register `itos`.  A deletion
-requires the generator's successful continuation to dominate the candidate,
-the same storage and equivalent integer source/string result, and equivalent
-numeric-context and reference-visible effect dependencies.  The old private
-per-generator availability solver has been removed.  The new service is
-allowed to prove a larger safe domain; the old solver's decisions are a
-retained minimum-capability baseline, not a parity oracle.
-
-Calls model caller-owned argument mutation without becoming a universal local
-barrier.  `call1` through `call4` create unknown component definitions for
-their explicit actual arguments.  A range call records its local call-window
-base and uses a statically constant count when available; an unknown count
-conservatively covers every later local.  Storage outside the argument window
-may remain provably unchanged. Normal and failure continuations use the same
-argument exposure rule, so signal edges cannot recover a value the callee may
-have changed. Constant bounds additionally require an owned local count with
-no preceding alias/reference escape effect: module initialization runs before
-the VM captures that count. Without that precision the window remains open;
-a scalar reload alone does not revoke an escaped reference.
-
-Ordinary calls use their canonical actual/result, prefix and frame contracts
-through callback uncertainty. They preserve the suspended caller's slot
-coordinates and frame-local policy while advancing reference/external/provider
-effects and clobbering exposed values. A combined fused-call failure cannot
-promise its prefix ran when target validation can fail first; successful
-continuations retain the exact mapping. Delivered returning handlers retain
-their separate conservative effects. Opaque decimal-provider operations remain
-unknown; explicit `unlink` followed by a scalar definition can recover owned
-base facts without assuming provider purity.
-
-The NR-27 register universe distinguishes local (`r`), argument (`a`) and
-global (`g`) register classes and tracks integer, float, string, decimal,
-binary, attribute and reference views. Explicit and implicit accesses come
-from `rxop_effects()`. Register metadata and register-backed TRACE records are
-observations. Alias/reference/lifetime/indirect/opaque operations taint involved
-registers and invalidate the relevant facts. Legacy consumers still treat
-calls and other modeled barriers conservatively; migrated component-SSA
-consumers may retain facts only for storage proved outside the call argument
-window and unaffected by reference-visible effects.
-Registered branch SIGNAL handlers are conservative asynchronous observation
-targets for every executable instruction in the procedure. An unresolved
-label or unknown opcode makes control flow incomplete and disables all NR-27
-rewrites for that procedure. A packed jump-table branch is complete only when
-its procedure-local declared table, every `.jcase` label and the mandatory miss
-fallthrough are all present in the same retained procedure stream. The flow
-graph then includes every case edge plus the miss edge. Undeclared, malformed,
-cross-procedure, unsupported or off-graph-miss tables remain fail-closed.
-
-Component information is a canonical opcode-metadata service rather than an
-NR-27-local mnemonic switch. `rxop_component_reads()` and
-`rxop_component_writes()` distinguish integer, float, string, decimal, binary,
-attribute, reference and native-payload components for each explicit operand.
-`rxop_component_clears()` records components made provably absent by a write.
-For example, integer and float constant loads clear both reference and native
-payloads; `bcopy` carries binary and native payload together.
-`rxop_value_derivation()` identifies proved representation relationships;
-`rxop_derivation_context_reads()` and `rxop_context_writes()` make numeric
-context part of those facts. `rxop_signal_contract()` distinguishes proven
-non-signal, known signal and fail-closed unknown behavior and records
-pre-write, post-write, partial-write or unknown failure phases. Unproved
-opcodes and signal locations remain conservative. The contract inventory marks
-the VM `concat`/`sconcat` family non-signalling, stem writes failure-atomic
-before writes, and decimal comparisons plugin-signalling after their integer
-result write. Alias-topology effects are independently versioned from mutation
-observable through an existing reference. An unknown exceptional signal set
-does not invent a normal numeric-context write for an otherwise classified
-opcode. A register-backed TRACE event observes only the component named by its
-value type; the event remains present and does not automatically observe every
-representation inside the value.
-Possible callback, alias and call-window writes retain the prior component as
-one input of an ordinary value phi, alongside an unknown mutation. They do not
-prove that the old definition is dead. The same rule covers captured CALL
-actuals and results (a void return can leave the result unchanged). Definite
-setters and field writes still replace the component. This keeps sparse
-liveness conservative without treating every callback as a rewrite veto.
-
-TRACE observation is profile-sensitive. In an optimised assembly, a rewrite
-may omit, combine or relocate an event when it removes or moves the operation
-or value represented by that event. It must delete a removed value's matching
-event atomically, retain unrelated events, and never leave metadata reading a
-deleted, stale or mismatched component. Multiple retained events may share one
-reached address and remain ordered, so `CNOP` is not needed merely to separate
-them. `rxas -n`, together with compiler no-opt mode, provides the source-
-correspondent trace path; ordered batching is not a requirement to preserve
-every pre-optimisation event.
-
-The graph-owned storage-identity service follows direct `link` and
-`unlink` mapping rather than equating raw register numbers. The first
-component consumer uses this identity to remove a later one-register `itos`
-only when an earlier `itos` for the same storage proves both the unchanged
-integer source and unchanged string result under the same numeric context on
-every incoming normal path. Relevant component writes, context changes,
-ambiguous/tainted references, caller-owned argument mutation, opaque or
-indirect effects and unproved signal phases reject the proof. An unrelated
-no-argument call does not invent a local-value write. TRACE records are
-retained; ordered same-boundary delivery lets the producer event survive even
-when the redundant executable conversion is removed. The proof service is
-generic: after `itos`, M01 deleted the old repeated-`itof` authority and made a
-metadata-driven one-register `xtoy` consumer its successor. All 20 such
-conversions now name their exact source component, result component,
-derivation and context dependencies in canonical metadata; the consumer has
-no conversion-mnemonic allow-list. The proof admits only a dominating
-successful repetition with equivalent component values and effects.
-
-The first larger-domain case is `itod`. Both bundled decimal plugins implement
-integer-to-decimal conversion for every integer, with allocation failure
-handled by the VM panic convention. `itod` and the same-function `btod`
-therefore clear stale backend diagnostics and are total non-signalling
-intrinsic operations; their values still depend on numeric context and plugin
-identity. This does not certify arbitrary provider callbacks as non-reentrant
-or non-signalling. Their unknown execution effects remain, so the native
-repetition consumer retains them; ABI-3 purity applies only to numeric-context
-synchronization.
-Signalling conversion families remain rejected where the first successful
-continuation does not dominate the repetition. `btoi` and `itob` remain
-rejected pending a distinct proof that repeating their same-component
-normalization does not change the value. Later loop hoisting remains a
-separate consumer.
-
-M02 migrates repeated integer and exact-bit float constant writes.  The legacy
-raw-register availability solver is deleted.  A candidate is removable only
-when its before/after `StorageId` is unchanged, every reachable scalar
-`ValueId` leaf equals the candidate constant, and reference/native-payload
-components are already absent on every path.  This last condition preserves
-the VM assignment side effects that release a reference and finalize
-host-owned binary state.  Equal-value phis, direct `link` mappings and
-ordered TRACE paths can therefore prove even though raw register or source
-order differs; different phis, signed-zero bit changes and hidden cleanup fail
-closed.  A cheap syntactic demand filter only decides whether to ask the proof
-service and never authorizes deletion.  Migrated consumers share one immutable
-proof session per fixed-point epoch, and retained-byte metrics are refreshed
-after lazy query materialization.
-
-M03 migrates repeated `NULL`.  The legacy raw-register all-view availability
-solver and its blanket TRACE guards are deleted.  A candidate must be an exact
-classified non-signalling `NULL`, its pre-instruction target must resolve to a
-known `StorageId`, and every reaching leaf of all eight tracked components
-must already be `ABSENT`.  This proves that deletion skips no scalar/payload
-destruction, reference release or native-payload finalization.  Distinct
-write-once absent leaves may agree through a phi, direct aliases follow
-storage identity, and explicit TRACE records remain ordered observations.
-An intervening component write or unknown storage/value leaf fails closed.
-The proof deliberately uses pre-instruction storage: VM `NULL` clears the
-value reached by a register but does not change the register's link topology.
-
-M04 migrates exact same-storage copies. The canonical
-`rxop_same_storage_copy_is_noop()` contract (`binutils/rxopmeta.c`) covers
-`copy`, `icopy`, `fcopy`, `scopy`, `dcopy`, `bcopy` and `move`: when both operands
-denote the same physical value storage, the VM path performs no write,
-allocation, signal or externally observable effect. This conditional contract is more
-exact than the opcode's general signal contract; different-storage `bcopy`
-remains conservative. Identical physical register operands prove the old floor
-directly. Distinct registers require equal pre-instruction `StorageId`, or
-storage phis with the same unique write-once leaf. LINK-established and
-agreeing-phi aliases can therefore prove, while divergent, different or unknown
-storage fails closed. Explicit TRACE records remain; an event after a
-semantically empty copy does not make that copy observable.
-
-The admitted first transformation panel is deliberately narrower than the
-fact engine:
-
-- `icopy`, `fcopy` and strict-comparison uses of `scopy` may be redirected only
-  when the typed source view is unchanged on every path and every may-reaching
-  destination observation can be redirected atomically; decimal copy remains
-  excluded from that established consumer pending decimal-lifetime proof,
-  although `dcopy` itself is now a proven total non-signalling operation;
-- all seven exact same-storage copy families use the M04 conditional metadata
-  and StorageId proof, while nonidentity full-value copies remain excluded
-  pending ownership, payload, attribute, flag and cleanup proof;
-- repeated integer/bitwise-equal float constants use the M02 storage/value and
-  hidden-cleanup proof; repeated `null` uses the M03 known-storage and
-  all-component-absence proof;
-- repeated metadata-admitted one-register XTOY derivations use the generic
-  dominated-success repetition proof;
-- a repeated one-register `itos` is removed only under the storage-identity,
-  integer/string-component and numeric-context proof described above;
-- unreachable instructions, TRACE records and source-step records are removed
-  only when the entire procedure CFG is complete;
-- exact integer compare/branch fusion may discard its unobserved local result
-  setter after the unique/unescaped storage, complete use, TRACE, signal and
-  call-window proofs pass. The canonical callback inventory must be empty;
-  descriptor/native cleanup may wait for physical retirement without declaring
-  dirty components absent. Actual source COPY value/ownership effects and
-  genuine unknown callback routes remain distinct; and
-- general dead-result deletion remains disabled: numeric liveness alone does
-  not establish those storage, observation and cleanup obligations.
-
-Every admitted rewrite removes at least one executable instruction and inserts
-none, so fixed-point iteration terminates by a strictly decreasing instruction
-count. `rxas -d` prints per-candidate accept/reject reasons and a per-procedure
-summary. `-n` bypasses both the local and whole-procedure optimizers.
-
-The seven integer add/subtract/multiply forms (RRR/RRI and subtraction RIR)
-write only the destination I component. They preserve other scalar
-components, flags, references and native payloads, including a recycled slot's
-prior payload. Overflow uses `RXOP_SIGNAL_PHASE_AFTER_WRITES`, writing the
-deterministic wrapped 64-bit two's-complement integer result before raising
-`OVERFLOW_UNDERFLOW`; explicit cleanup and general setters retain their
-independent retirement duties. Division, increment/decrement and other numeric
-families keep their existing contracts.
-
-The canonical `rxop_integer_identity()` projection owns the immediate identities
-`iadd d,s,0`, `isub d,s,0` and `imult d,s,1`. One numeric descriptor encodes the
-source/literal operand roles and required literal, with zero for no identity.
-The existing catalogue generator exports that additive query without changing
-packed rows or RXBIN metadata. Native local assembly applies a cheap RRI
-shape/literal gate before the query; rich cleanup queries selected instructions
-by numeric opcode and materializes original operands only on a hit. Both emit
-`icopy d,s`, or remove the operation when both operands name the same register
-bank/index. These exact identities
-cannot overflow and need no destination-emptiness, lifetime or point-state proof.
-Native queue compaction leaves adjacent source/TRACE/control records in place.
-Rich cleanup retains its existing partial diagnostic-mapping policy, including
-omission of register-value TRACE descriptors; executable TRACE evaluation and
-settings are unchanged. Nonidentity arithmetic keeps its required failure and
-destination duties.
-
-NR-18 adds one reverse direction for surviving `icopy`/`fcopy` records. For an
-immediately adjacent, metadata-classified, non-signalling, context-neutral,
-single-component producer, the proof service may return an immutable plan that
-retargets operand 1 from a disposable local temporary to the copy's final local
-and deletes the copy. The exact producer result must have only the typed copy
-as a sparse direct or dependent use. Both storages must be local, known and
-unaliased; the producer must not read the final storage through another
-register mapping; and TRACE/register metadata, calls, opaque uses, asynchronous
-handlers and source-address observations reject the candidate.
-
-Scalar producers such as `load` and integer comparisons release reference and
-native-payload state, whereas `icopy`/`fcopy` write only their typed component.
-Producer forwarding therefore also proves that every component cleared by the
-producer is already absent in both the discarded temporary and the final
-destination. Explicit component clears can establish known empty cleanup state;
-dirty local entry alone does not. Arguments, globals, aliases and unknown or
-previously populated storage fail closed. This hidden-cleanup condition is part of opcode metadata and prevents
-typed liveness alone from changing lifetime behaviour.
-
-Copy rewrites proved from one graph may be applied in the same iteration only
-when their complete physical source/destination register pairs are disjoint.
-Their substitutions then commute and cannot invalidate one another's SSA/use
-proof. Procedures newly admitted through exact jump-table
-edges always receive reachability cleanup. Global typed-value analysis is
-additionally bounded to one million `queue-item x liveness-word` cells for
-those procedures; above the bound, `rxas -d` reports `scope=reachability-only`.
-This preserves the linear high-yield cleanup without turning large generated
-dispatch procedures into quadratic assembly work. Procedures without resolved
-indirect tables retain the established NR-27 behavior without that bound.
-
-Integer compare/branch fusion is also a whole-procedure proof-service consumer.
-Canonical opcode metadata maps each `IEQ`/`INE`/`IGT`/`IGTE`/`ILT`/`ILTE` plus
-`BRT`/`BRF` form to `BEQ`/`BNE`/`BGT`/`BGE`/`BLT`/`BLE`, including normalized
-immediate/register operand order. The immutable plan requires the compare and
-branch to be consecutive executable instructions in one CFG block, all three
-opcodes to be total and context-neutral, and the local result storage to be
-unaliased. A source may share that storage only when it is the same physical
-result register and component SSA supplies the exact pre-write integer
-`ValueId`; the fused branch then reads that incoming value rather than the
-materialized Boolean. Its complete callback inventory must be empty, and only
-cleanup of reference/native ownership may be deferred to physical retirement;
-the proof does not declare dirty values absent. The result integer `ValueId` may have only
-the branch read and, under the selected TRACE
-policy, any number of precisely matching result events between compare and
-branch. The immutable plan records and revalidates those events, deletes them
-atomically with the compare, and leaves unrelated same-boundary events present.
-Live non-trace uses, metadata and caller windows reject fusion; unrelated TRACE
-events remain. Call-window handling now resolves the exact local bounds when
-the count has a constant integer `ValueId`, otherwise conservatively extends to
-the highest local. Classified fixed-arity and zero-argument calls expose their
-complete caller interface through explicit operands; only range-call forms
-add an implicit base/count local window. The proof follows the compare result
-through copy/derived values
-and phis and rejects only when that identity is visible in the resolved window
-or the query fails closed. Counted CALLs had deliberately unknown signal
-contracts in the K04c baseline. Their former retry edge turned an otherwise
-constant count into an unknown phi and widened the window. K04d retires that
-non-standard, unused continuation and adds propagated-call partial-state
-metadata for the remaining skip/handler/unwind failure paths. The old bounded
-recursive read-before-kill solver and its keyhole rules have been removed.
-
-`test_rxop_metadata` is generated from `op_table` and both complete sidecars so
-instructions cannot be added without mechanically aligned effect and signal
-entries. The signal sidecar records the integer fused comparison/branch forms as
-non-signalling, decimal literal load as plugin-signalling and decimal copy as
-total/non-signalling, while one- and two-register integer-to-float conversion
-and float comparison are also non-signalling in the current VM handlers. The
-legacy `FGT`/`BRT` to `FGTBR` shortcut is not selected until the fused float
-opcode receives an explicit signal contract and equivalent component proof.
-
-Typed payload copies are `icopy`, `fcopy`, `scopy`, `dcopy`, and `bcopy` (plus
-full `copy` and source-destructive `move`); `bcopy` copies only the binary
-payload, not public/compiler/library status flags, while retired `acopy` and
-its former `K06` `copy + acopy` keyhole rule were removed in `ISA-1.0`.
-
-Duplicate `link`/typed-copy/`unlink` reads and equivalent one-based
-`attrlink` reads are no longer keyhole authorities. One immutable proof plan
-validates both exact triples, proves the full typed-copy component mask
-equivalent, and rewrites the later link to copy the first
-detached value before deleting its original copy/unlink. An attribute plan
-also proves the candidate slot is in range so deletion cannot suppress an
-`OUT_OF_RANGE` signal. Calls through aliased arguments, divergent source phis,
-changed source/detached components, changed count/reference generation,
-different owners or slots, component writes and unproved signal paths reject.
-Register metadata and TRACE reads of the unchanged first detached value may
-remain ordered while the redundant second executable read is removed. The
-twelve former syntax-expanded rules have been deleted.
-
-Register aliasing is strictly two-tiered in RXAS 1.0: unboxed register borrows
-(`link`, `attrlink`, `reflink`, `unlink`) exist exclusively in stack registers,
-whereas heap-storable or returnable aliases use first-class `reference` values
-(`refmake`, `reflink`, `refcopy`, `refvalid`, `refsame`, `refexpire`);
-`swap`/`swapn` and `attrlinkto`/`attrunlink` are retired. In addition to the
-SSA-backed proof consumers, `assembler/rxas_flow.c` runs two semantic cleanup
-passes over `flow_graph` blocks even on wide procedures where `allow_ssa` is disabled:
-
-- `M09-dead-null` (`flow_remove_dead_overwritten_nulls`, registered under
-  `RXAS_OPT_OWNER_CFG` / `RXAS_FLOW_CAP_CFG` in `assembler/rxas_flow_pass.c`):
-  bit-packed backward component-liveness (`INTEGER`, `FLOAT`, `STRING`, `OTHER`
-  over pure unlinked non-resource owned `r` locals) removes `null rX` whenever
-  every component read along every normal, before-write signal, and
-  async-handler continuation is first killed by a non-reading full or partial
-  component overwrite (with `.traceevent` metadata attached to instruction `I`
-  evaluated at `I`'s post-execution point, matching `trace.crexx`).
-- `local-borrow-ref` (`flow_elide_local_non_escaping_references`, which walks
-  `flow_graph` blocks without requiring `allow_ssa`, while its pass descriptor in
-  `assembler/rxas_flow_pass.c` is registered under `RXAS_OPT_OWNER_LOCAL` /
-  `RXAS_FLOW_CAP_LOCAL_SCAN`): rewrites single-block non-escaping
-  `refmake rRef, rSrc` + `reflink rAlias, rRef` (+ optional `null rRef`) on an
-  unlinked owned local directly to `link rAlias, rSrc`, avoiding heap
-  `reference_value` allocation and owner-list insertion when `rRef` never escapes
-  and `rSrc` is not expired or unlinked while borrowed.
+The [RXAS target guide](../../langtools/doc/rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing)
+describes the physical passes and the contracts for moving or removing
+instructions. Argument and global coordinates may alias. A rewrite must
+preserve value and binding observations, hidden call windows, signal
+continuations, released references, native handles and executable TRACE.
+Descriptive metadata can describe the transformed layout. Typed copies
+(`icopy`, `fcopy`, `scopy`, `dcopy`, `bcopy`) transfer their specified
+components. Full `copy` and source-destructive `move` have distinct ownership
+effects. In particular, `bcopy` transfers the binary payload without copying
+public, compiler or library status flags.
 
 Signal support adds action-aware and dynamic-name forms:
 
@@ -1881,17 +1020,7 @@ setters have normal/terminal continuations; bare BPON/BPOFF retain pending-bit
 behavior. SIGRET is retired; source and stale pre-`008` binaries are rejected.
 SIGCALLBR remains supported.
 
-Optimiser rule operands use lowercase `r` for a captured register. Uppercase
-`R`, `G`, and `A` match literal local/global/argument register numbers. The
-assembler uses this to express rules such as `inc r0 -> inc0` without adding
-mnemonic-specific C code to the optimiser engine.
-
-Legacy rules retain three inline operand pairs for source compatibility.
-Variable-length rules select an operand-pattern side table; matching and output
-generation iterate the whole pattern, and captured values are stored in a
-dynamically grown map rather than ten fixed slots.
-
-Opcode arity is likewise defined by the complete format string rather than a
+Opcode arity is defined by the complete format string rather than a
 three-operand ceiling. RXAS parsing, RXBIN writing and reading, disassembly,
 link relocation, VM decoding, metadata inspection, compiler emission, and the
 `rxc` `ASSEMBLE` path all iterate that declared operand sequence. Adding

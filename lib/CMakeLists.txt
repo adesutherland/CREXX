@@ -2,10 +2,21 @@ cmake_minimum_required(VERSION 3.24)
 
 project(lib NONE)
 
-set(CREXX_BOOTSTRAP_PRODUCERS ON)
+# The same module lists and dependency rules produce two disjoint closures.
+# The tools may consume only seed images. Only product images are installed.
+function(crexx_seed_libraries)
+    set(CREXX_BOOTSTRAP_PRODUCERS ON)
+    set(_stage_prefix seed_)
+    set(_stage_bin "${CMAKE_BINARY_DIR}/stage0/bin")
+    file(MAKE_DIRECTORY "${_stage_bin}")
+    add_subdirectory(rxfnsb "${CMAKE_BINARY_DIR}/stage0/rxfnsb" EXCLUDE_FROM_ALL)
+    add_subdirectory(rxfnsl "${CMAKE_BINARY_DIR}/stage0/rxfnsl" EXCLUDE_FROM_ALL)
+endfunction()
+crexx_seed_libraries()
+set(_stage_prefix "")
+set(_stage_bin "${CMAKE_BINARY_DIR}/bin")
 add_subdirectory(rxfnsb)
 add_subdirectory(rxfnsl)
-unset(CREXX_BOOTSTRAP_PRODUCERS)
 add_subdirectory(plugins)
 add_subdirectory(veclib)
 add_subdirectory(classlib)

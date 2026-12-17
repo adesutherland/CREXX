@@ -223,6 +223,23 @@ test_string_misc() .locals=30
     load r2,"abc"
     rseq r0,r1,r2
     brf string_fail, r0
+    rseq r0,r1,"abc"
+    brf string_fail,r0
+
+    /* RSEQ trims byte 0x20 alone. Tabs and numeric spellings remain
+     * distinct in both register and literal RHS forms. */
+    load r1,"\x09x"
+    load r2,"x"
+    rseq r0,r1,r2
+    brt string_fail,r0
+    rseq r0,r1,"x"
+    brt string_fail,r0
+    load r1,"01"
+    load r2,"1"
+    rseq r0,r1,r2
+    brt string_fail,r0
+    rseq r0,r1,"1"
+    brt string_fail,r0
 
     load r1,"b"
     load r2,"a"

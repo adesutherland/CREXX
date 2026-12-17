@@ -1,6 +1,4 @@
-/* cREXX License (MIT). RXAS terminals shared by the hand-written scanner
- * and the emitter. The parity test checks these IDs against rxasgrmr.y's
- * generated header, which is never an input to rxas-boot. */
+/* cREXX License (MIT). Stable RXAS terminal IDs for parsing and editor diagnostics. */
 #ifndef CREXX_RXAS_TOKENS_H
 #define CREXX_RXAS_TOKENS_H
 

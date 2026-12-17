@@ -1,5 +1,6 @@
 /* cREXX License (MIT). Build-time operation contract exporter. */
 options levelb
+import llpublish
 import llrxbin
 import llrxgraph
 import rxfnsb
@@ -165,15 +166,14 @@ exporter: class
 
   publish: method = .int
     arg text = .string
-    handle = 0; mode = 'wb'; status = 0; closed = 0
-    path = file_path(_output)
-    assembler fopen handle,path,mode
-    if handle = 0 then return diagnose("cannot open contract output '" || _output || "'")
-    raw = text as .binary
-    assembler fwriteb handle,raw
-    assembler ferror status,handle
-    assembler fclose closed,handle
-    if status <> 0 | closed <> 0 then return diagnose("failed writing contract output '" || _output || "'")
+    stage = .llpublish..stage(file_path(_output))
+    if stage.error() \== '' then do
+      ignored = stage.finish(0)
+      return diagnose("cannot open contract output '" || _output || "'")
+    end
+    message = stage.write(text as .binary)
+    finished = stage.finish(message == '')
+    if message \== '' | finished \== '' then return diagnose("failed writing contract output '" || _output || "'")
     return 0
 
   fail: method = .int

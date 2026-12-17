@@ -8,10 +8,7 @@ their independent owners and permanent production regressions.
 
 The assembler service adapter, linker service adapter and compiler-prepared LP1
 splicer are retained here for source review. Their former frontend integration is
-preserved as `frontend-integration.patch`, a source input against the ordinary
-frontend files. It is not applied by CMake and is not a supported product patch. The patches
-use zero-context hunks; source-only validation uses `git apply --check
---unidiff-zero`.
+preserved as `frontend-integration.patch` against the historical C frontend sources.
 The retained CLI fixtures describe the experimental contracts and are not
 registered in the normal test panel. These entry points are currently unrunnable;
 resuming research requires an explicit research frontend and its dependencies.
@@ -25,7 +22,8 @@ register no `_rxlinkinline` helpers. Public receiver copy/copyback, ADDRESS,
 reference handling and executable inline metadata retain their product owners.
 Do not apply the patch to the product frontend as a build workaround.
 
-The standalone `rrxaspost-image` helper can be built only from the optional
-research build. It describes exact linked images for shared research owners and
-does not perform optimisation. The [toolchain plan](../PLAN.md) remains the scope
-and acceptance owner; [CONTRACT.md](CONTRACT.md) retains adapter-specific contracts.
+The `rrxaspost-image` source and its native disassembly projection remain here
+for research review. The detached CMake fragment requires the historical
+inline recipe header and private metadata layouts. Current RXBIN 008 has retired
+those layouts. The [toolchain plan](../PLAN.md) owns research scope and
+[CONTRACT.md](CONTRACT.md) describes the historical adapter.

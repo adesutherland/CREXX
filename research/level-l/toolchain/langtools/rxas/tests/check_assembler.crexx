@@ -1729,7 +1729,7 @@ run_panel: procedure = .void
   suffix = ''
   if rxfs..isfile(tools_dir || '/rxbvm.exe') & \rxfs..isfile(tools_dir || '/rxbvm') then suffix = '.exe'
 
-  if installed \== '' then command = installed || '/bin/llrxas' || suffix
+  if installed \== '' then command = installed || '/bin/rxas' || suffix
   else if command_arg \== '' then command = command_arg
   else command = tools_dir || '/llrxas' || suffix
 

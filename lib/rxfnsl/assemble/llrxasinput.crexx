@@ -10,6 +10,7 @@ import llrxas
 import llrxasgrammar
 import llrxasrecords
 import llrecords
+import llsource
 import llrxasprojection
 
 /** One prepared grammar with a compact record plan for direct physical RXAS
@@ -182,7 +183,8 @@ physicalparsebody: procedure = .void
         end
         if linestep < 4294967295 then linestep = linestep + 1
         fields[1] = .llrxasrecords..operand('I',,linestep) as .object; fields[2] = fields[1]
-        fields[3] = .llrxasrecords..operand('I',,3) as .object; fields[4] = linefile as .object
+        /* .line is an authored exact anchor (RXBIN_SOURCE_AUTHORED | RXBIN_SOURCE_EXACT). */
+        fields[3] = .llrxasrecords..operand('I',,17) as .object; fields[4] = linefile as .object
         fields[5] = .llrxasrecords..operand('I',,linenumber) as .object
         fields[6] = .llrxasrecords..operand('I',,0) as .object; fields[7] = fields[6]
         fields[8] = .llrxasrecords..operand('S',,0,'' as .binary) as .object
@@ -207,7 +209,8 @@ physicalparsebody: procedure = .void
         recordkind = '.meta'
       end
       when kind = 'Constant' then do
-        if started | lower(syntax.text(item,projection.slot(kindid,1))) <> '.const' then do; call builder.fail(1,'LL_RXAS_SYNTAX: .const requires the module header',syntax.start(item)); return; end
+        /* Constant aliases belong to the module in every procedure context. */
+        if lower(syntax.text(item,projection.slot(kindid,1))) \== '.const' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .const',syntax.start(item)); return; end
         fields[1] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,2)),reference builder,bound) as .object
         fields[2] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,3)),reference builder,bound) as .object
         field = syntax.child(item,projection.slot(kindid,4)); fieldkind = syntax.kind(field)
@@ -229,7 +232,7 @@ physicalparsebody: procedure = .void
           if <at..u8>(i) source = 10 | <at..u8>(i) source = 13 then do; call builder.fail(1,'LL_RXAS_SYNTAX: .jcase requires a same-line label',syntax.start(item)); return; end
         end
         fields[1] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,2)),reference builder,bound) as .object
-        field = syntax.child(item,projection.slot(kindid,3)); fieldkind = syntax.kind(field); fields[2] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
+        field = syntax.child(item,projection.slot(kindid,3)); fieldkind = syntax.kind(field); fields[2] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field),0,'jump table string key') as .object
         recordkind = '.jcase'
       end
       otherwise do
@@ -270,7 +273,7 @@ tracesourceerror: procedure = .string
   return ''
 
 physicalvalue: procedure = .llrxasrecords..operand
-  arg kind = .string, raw = .string, owner = reference .llrxasrecords..builder, bound = .int, rawcode = 0
+  arg kind = .string, raw = .string, owner = reference .llrxasrecords..builder, bound = .int, rawcode = 0, description = 'string constant'
   builder = dereference owner; bits = .binary; count = .int
   if bound < 0 | bound > 3074457345618258602 then do; call builder.fail(2,'LL_RESOURCE_LIMIT: physical operand spelling',-1); return .llrxasrecords..operand(''); end
   if builder.preflight(bound * 3,0) = 0 then return .llrxasrecords..operand('')
@@ -291,7 +294,21 @@ physicalvalue: procedure = .llrxasrecords..operand
       end
       count = llrxasrecords..stringlength(bits)
       if builder.preflight(0,count) = 0 then return .llrxasrecords..operand('')
-      return .llrxasrecords..operand('S',,0,llrxasrecords..stringbytes(bits,count))
+      decoded = llrxasrecords..stringbytes(bits,count)
+      /* Source spelling is valid UTF-8. Only a hex escape can introduce a
+       * new non-ASCII byte into a quoted string. Check the decoded sequence. */
+      if <blen>(bits) > count + 2 then do
+        if pos('\x',raw) > 0 then do
+          if builder.preflight(count,0) = 0 then return .llrxasrecords..operand('')
+          check = .llsource..prepared(decoded,'utf8','','',count)
+          call check.run()
+          if check.status() <> 0 then do
+            call builder.fail(1,'LL_RXAS_LITERAL: ' || description || ' is not valid UTF-8 at byte ' || check.offset(),-1)
+            return .llrxasrecords..operand('')
+          end
+        end
+      end
+      return .llrxasrecords..operand('S',,0,decoded)
     end
     when kind = 'Float' then return .llrxasrecords..operand('F',,0,bits)
     when kind = 'Decimal' then return .llrxasrecords..operand('D',,0,bits)

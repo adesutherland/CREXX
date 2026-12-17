@@ -327,7 +327,7 @@ def check_stripped_pool(rxas, vm, rxforge, rxlink, work, iso, aot_env):
         (assemble_witness(rxas, sources / "tests_selector_descriptors.rxas", work, aot_env),
          ["PASS: Descriptor Selector Contracts"]),
         (assemble_witness(rxas, sources / "tests_breakpoint_address.rxas", work, aot_env),
-         ["bp-source: say 'target'", "bp-event: ", "bp-symbol: target",
+         ["bp-source: say 'target'", "bp-event: 86", "bp-symbol: target",
           "breakpoint-tests-passed", "target"]),
     ]
     for rxbin, expected in fixtures:

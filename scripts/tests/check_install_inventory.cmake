@@ -92,10 +92,7 @@ set(_core_commands
     rxlean
     rxlang
     rxbuild
-    llrxlink
-    llrxas
-    llrxdas
-    llcrexx-contract
+    crexx-contract
 )
 
 set(_core_headers

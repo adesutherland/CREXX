@@ -2,15 +2,15 @@
 set(_stem "${CMAKE_CURRENT_BINARY_DIR}/llrxas-cli")
 set(_image "${CMAKE_CURRENT_BINARY_DIR}/llrxas-linked.rxbin")
 set(_packages
-  "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin"
-  "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
-  "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+  "${_stage_bin}/rxfnsl-rxas-assemble.rxbin"
+  "${_stage_bin}/rxfnsl-rxas.rxbin"
+  "${_stage_bin}/rxfnsl.rxbin"
   "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin"
-  "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+  "${_stage_bin}/library.rxbin")
 crexx_add_import_root(llrxas_imports DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imports"
   OUTPUT_VARIABLE _imports
   FILES ${_packages} "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
-  DEPENDS rxfnsl_rxas_assemble rxfnsl_rxas rxfnsl llfileoutput library fs)
+  DEPENDS seed_rxfnsl_rxas_assemble seed_rxfnsl_rxas seed_rxfnsl llfileoutput seed_library fs)
 crexx_add_fixture_command(OUTPUT "${_stem}.rxbin"
   COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import
     -i "${CMAKE_CURRENT_BINARY_DIR}/imports"
@@ -22,18 +22,20 @@ crexx_add_fixture_command(OUTPUT "${_stem}.rxbin"
 crexx_add_fixture_command(OUTPUT "${_image}"
   COMMAND $<TARGET_FILE:rxlink> -s -o "${_image}" "${_stem}.rxbin" ${_packages}
   DEPENDS rxlink "${_stem}.rxbin" ${_packages}
-    rxfnsl_rxas_assemble rxfnsl_rxas rxfnsl llfileoutput library
+    seed_rxfnsl_rxas_assemble seed_rxfnsl_rxas seed_rxfnsl llfileoutput seed_library
   VERBATIM)
 add_custom_target(llrxas_bytecode DEPENDS "${_image}")
 include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
-crexx_add_packed_executable(llrxas
+crexx_add_packed_executable(rxas
   FORGE_BY_DEFAULT
   IMAGE_STEM "${CMAKE_CURRENT_BINARY_DIR}/llrxas-linked"
   STEM "${CMAKE_CURRENT_BINARY_DIR}/llrxas-launcher")
-add_dependencies(llrxas llrxas_bytecode)
-configure_linker_for_static_lib(llrxas fs)
-target_link_libraries(llrxas rxvml rxpashim)
-crexx_install_targets(llrxas)
+add_dependencies(rxas llrxas_bytecode)
+configure_linker_for_static_lib(rxas fs)
+target_link_libraries(rxas rxvml rxpashim)
+crexx_install_targets(rxas)
+
+add_executable(llrxas ALIAS rxas)
 
 if(BUILD_TESTING)
   unset(CREXX_BOOTSTRAP_PRODUCERS)
@@ -56,7 +58,7 @@ if(BUILD_TESTING)
     VERBATIM)
   add_custom_target(check_llrxas_parity_bin DEPENDS "${_parity_stem}.rxbin")
   set(_test_vms --vm $<TARGET_FILE:rxbvm>)
-  set(_test_prep check_llrxas_parity_bin llrxas llrxas_bytecode llrxlink rxc rxdas rxbvm fs library rxfnsl rxfnsl_rxas rxfnsl_rxas_assemble)
+  set(_test_prep check_llrxas_parity_bin rxas llrxas_bytecode rxlink rxc rxdas rxbvm fs library rxfnsl rxfnsl_rxas rxfnsl_rxas_assemble)
   if(TARGET rxtvm)
     list(APPEND _test_vms --vm $<TARGET_FILE:rxtvm>)
     list(APPEND _test_prep rxtvm)

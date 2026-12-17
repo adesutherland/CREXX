@@ -1381,6 +1381,7 @@ generation_builder: class
     if err <> '' then return ''
 
     call arraydrop args
+    call arrayappend args, '--stats'
     call arrayappend args, '-O' || _opt_level
     call arrayappend args, '-o'
     call arrayappend args, img_rel
@@ -2058,10 +2059,10 @@ run_generation_workflow: procedure = .void
   g0_forged_rels[2] = 'research/level-l/compilers/products/llrxc-b'
   g0_names[3] = 'llrxas'
   g0_rels[3] = 'langtools/rxas/llrxas-linked.rxbin'
-  g0_forged_rels[3] = 'bin/llrxas'
+  g0_forged_rels[3] = 'bin/rxas'
   g0_names[4] = 'llrxlink'
   g0_rels[4] = 'langtools/rxlink/llrxlink-linked.rxbin'
-  g0_forged_rels[4] = 'bin/llrxlink'
+  g0_forged_rels[4] = 'bin/rxlink'
 
   do i = 1 to 4
     if forge_tools then do

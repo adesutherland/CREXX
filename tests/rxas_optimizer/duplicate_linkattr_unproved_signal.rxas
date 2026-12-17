@@ -1,4 +1,4 @@
-* An unproved LINKATTR1 range must retain both possible signal events.
+* A live attribute read outside the owner range is terminal, even with SIGTRAP.
 
 main() .locals=5
     sigtrap skip_out_of_range(),"OUT_OF_RANGE"

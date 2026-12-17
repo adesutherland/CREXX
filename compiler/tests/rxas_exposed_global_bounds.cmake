@@ -15,11 +15,11 @@ function(run_invalid_expose name source)
             OUTPUT_VARIABLE _stdout
             ERROR_VARIABLE _stderr)
     set(_diagnostic "${_stdout}${_stderr}")
-    if("${_result}" STREQUAL "0")
-        message(FATAL_ERROR "${name}: invalid exposed global was accepted")
+    if(NOT "${_result}" STREQUAL "1")
+        message(FATAL_ERROR "${name}: expected a normal range error (got ${_result})")
     endif()
     if(NOT "${_diagnostic}" MATCHES
-       "global register number bigger than the number of globals")
+       "exposed global register outside module")
         message(FATAL_ERROR
                 "${name}: expected range diagnostic was not emitted (${_result})\n${_diagnostic}")
     endif()

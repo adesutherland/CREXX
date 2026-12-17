@@ -1,4 +1,4 @@
-/* cREXX License (MIT). Exercise the standalone and packed Rexx linker, native controls and public consumers. */
+/* cREXX License (MIT). Exercise the standalone and packed Rexx linker with independently expected outputs. */
 options levelb
 import rxfnsb
 import rxfs
@@ -8,9 +8,7 @@ import llrxi1capsule
 main: procedure = .int
   arg argv = .string[]
   tools = .toolset()
-  orig_cwd = .string; work = .string; rxas_ctl = .string
-  ctl_lines = .string[]; constituents = .string[]; stage0 = .string[]
-  i = .int; line = .string; item = .string; has_llrxlink = .int
+  orig_cwd = .string; work = .string; stage0 = .string[]; i = .int
   failed = .int; ignored = .int
 
   if \tools.parse(argv) then return 1
@@ -27,26 +25,11 @@ main: procedure = .int
 
   failed = 0
   do
-    rxas_ctl = tools.build() || '/lib/rxfnsl/rxas/rxas.ctl'
-    ctl_lines = readlines(rxas_ctl)
-    has_llrxlink = 0
-    do i = 1 to ctl_lines[0]
-      line = ctl_lines[i]
-      if left(line, 6) == 'INPUT ' then do
-        item = strip(substr(line, 7), 'B', '"')
-        call arrayappend constituents, item
-        if path_stem(item) == 'llrxlink' then has_llrxlink = 1
-      end
-    end
-    if \has_llrxlink then call fail_now 'rxas.ctl missing llrxlink constituent'
-
     call arrayappend stage0, tools.vm_at(1)
     call arrayappend stage0, '--no-autoload'
-    call arrayappend stage0, tools.build() || '/langtools/rxlink/llrxlink-cli.rxbin'
-    do i = 1 to constituents[0]
-      call arrayappend stage0, constituents[i]
+    do i = 1 to tools.seed_count()
+      call arrayappend stage0, tools.seed_at(i)
     end
-    call arrayappend stage0, tools.build() || '/bin/library.rxbin'
     call arrayappend stage0, '-a'
 
     call check_fixtures tools, work, stage0
@@ -95,10 +78,10 @@ toolset: class
   _candidate = .string
   _rxc = .string
   _rxas = .string
-  _rxlink = .string
   _rxdas = .string
   _cmake = .string
   _library_control = .string
+  _seed = .string[]
   _vms = .string[]
 
   *: factory
@@ -107,7 +90,6 @@ toolset: class
     _candidate = ''
     _rxc = ''
     _rxas = ''
-    _rxlink = ''
     _rxdas = ''
     _cmake = ''
     _library_control = ''
@@ -130,10 +112,10 @@ toolset: class
         when opt == '--candidate' then _candidate = val
         when opt == '--rxc' then _rxc = val
         when opt == '--rxas' then _rxas = val
-        when opt == '--rxlink' then _rxlink = val
         when opt == '--rxdas' then _rxdas = val
         when opt == '--cmake' then _cmake = val
         when opt == '--library-control' then _library_control = val
+        when opt == '--seed-input' then call arrayappend _seed, val
         when opt == '--vm' then call arrayappend _vms, val
         otherwise do
           say 'LLRXLINK_PARITY|FAIL|unknown option ' || opt
@@ -142,7 +124,7 @@ toolset: class
       end
       i = i + 2
     end
-    if _source == '' | _build == '' | _candidate == '' | _rxc == '' | _rxas == '' | _rxlink == '' | _rxdas == '' | _cmake == '' | _library_control == '' | _vms[0] = 0 then do
+    if _source == '' | _build == '' | _candidate == '' | _rxc == '' | _rxas == '' | _rxdas == '' | _cmake == '' | _library_control == '' | _vms[0] = 0 | _seed[0] = 0 then do
       say 'LLRXLINK_PARITY|FAIL|missing required CLI arguments'
       return 0
     end
@@ -158,14 +140,17 @@ toolset: class
     return _rxc
   rxas: method = .string
     return _rxas
-  rxlink: method = .string
-    return _rxlink
   rxdas: method = .string
     return _rxdas
   cmake: method = .string
     return _cmake
   library_control: method = .string
     return _library_control
+  seed_count: method = .int
+    return _seed[0]
+  seed_at: method = .string
+    arg idx = .int
+    return _seed[idx]
   vm_count: method = .int
     return _vms[0]
   vm_at: method = .string
@@ -768,33 +753,6 @@ assembly_lines: procedure = .string[]
   assembler setattrs result,out_n
   return result
 
-equal_assembly_only: procedure = .string[]
-  arg tools = .toolset, left_img = .string, right_img = .string, cwd = .string
-  expected = .string[]; actual = .string[]
-  n_exp = .int; n_act = .int; max_n = .int; i = .int; want = .string; got = .string
-  expected = assembly_lines(tools, left_img, cwd)
-  actual = assembly_lines(tools, right_img, cwd)
-  n_exp = expected[0]
-  n_act = actual[0]
-  max_n = n_exp
-  if n_act > max_n then max_n = n_act
-  do i = 1 to max_n
-    if i <= n_exp then want = expected[i]
-    else want = '<end>'
-    if i <= n_act then got = actual[i]
-    else got = '<end>'
-    if want \== got then do
-      call fail_now 'RXAS line ' || i || ' ' || left_img || ': [' || left(want, 320) || '] vs ' || right_img || ': [' || left(got, 320) || ']'
-    end
-  end
-  return actual
-
-equal_assembly: procedure = .string
-  arg tools = .toolset, left_img = .string, right_img = .string, cwd = .string
-  actual = .string[]
-  actual = equal_assembly_only(tools, left_img, right_img, cwd)
-  return join_lines(actual)
-
 split_two_modules: procedure = .void
   arg lines = .string[], expose mod1 = .string[], expose mod2 = .string[]
   i = .int; mod_idx = .int
@@ -929,35 +887,34 @@ seal_rxbin_file: procedure = .void
   return
 
 /* Section 1: Fixtures, Stage 0 multi-module, RXTB resealing, negative & control cases. */
-run_link_pair_case: procedure = .void
+run_link_case: procedure = .void
   arg tools = .toolset, work = .string, name = .string, flags = .string[], inputs = .string[], expected_out = .string
-  pass_idx = .int; linker = .string; label = .string; argv = .string[]
+  argv = .string[]; label = 'rexx'
   i = .int; ignored = .string; text = .string
   task_lines = .string[]; rexx_lines = .string[]
   before_seals = .str_map(); after_seals = .str_map()
   img = .llrxbin..image()
 
-  do pass_idx = 1 to 2
-    if pass_idx = 1 then do; linker = tools.rxlink(); label = 'native'; end
-    else do; linker = tools.candidate(); label = 'rexx'; end
-    call arraydrop argv
-    call arrayappend argv, linker
-    do i = 1 to flags[0]
-      call arrayappend argv, flags[i]
-    end
-    call arrayappend argv, '-m'
-    call arrayappend argv, label || '.map'
-    call arrayappend argv, '-o'
-    call arrayappend argv, label
-    do i = 1 to inputs[0]
-      call arrayappend argv, inputs[i]
-    end
-    ignored = run_cmd(argv, work)
-    call execute_vms tools, label, expected_out, work
+  call arrayappend argv, tools.candidate()
+  do i = 1 to flags[0]
+    call arrayappend argv, flags[i]
   end
-
-  text = equal_assembly(tools, 'native', 'rexx', work)
-  call assert_true(read_text(work || '/native.map') == read_text(work || '/rexx.map'), 'map mismatch in ' || name)
+  call arrayappend argv, '-m'
+  call arrayappend argv, 'rexx.map'
+  call arrayappend argv, '-o'
+  call arrayappend argv, label
+  do i = 1 to inputs[0]
+    call arrayappend argv, inputs[i]
+  end
+  ignored = run_cmd(argv, work)
+  call execute_vms tools, label, expected_out, work
+  rexx_lines = assembly_lines(tools,label,work)
+  text = join_lines(rexx_lines)
+  map_text = read_text(work || '/rexx.map')
+  call assert_true(pos('cREXX Link Map',map_text) = 1 & pos('Selected Modules:',map_text) > 0, 'map header in ' || name)
+  if name == 'plain' then do
+    call assert_true(pos('tests_link_root.rxbin',map_text)>0 & pos('tests_link_provider_a.rxbin',map_text)>0, 'root and provider in link map')
+  end
 
   if name == 'plain' | name == 'stripped' | name == 'preserved' then do
     call assert_true((pos('.meta "linktest.helper"=".inline" "I4;a;b"', text) > 0) = (name == 'preserved'), 'inline metadata policy in ' || name)
@@ -966,7 +923,6 @@ run_link_pair_case: procedure = .void
 
   if name == 'task' then do
     task_lines = assembly_lines(tools, 'task', work)
-    rexx_lines = assembly_lines(tools, 'rexx', work)
     call collect_task_seals task_lines, before_seals
     call collect_task_seals rexx_lines, after_seals
     call assert_true(before_seals.size() = 3 & after_seals.size() = 3, 'expected three RXTB bindings before and after link')
@@ -980,24 +936,20 @@ run_link_pair_case: procedure = .void
 
 run_link_failure_case: procedure = .void
   arg tools = .toolset, work = .string, flags = .string[], inputs = .string[], diagnostic = .string
-  pass_idx = .int; linker = .string; argv = .string[]; i = .int; ignored_rc = .int
-  do pass_idx = 1 to 2
-    if pass_idx = 1 then linker = tools.rxlink()
-    else linker = tools.candidate()
-    ignored_rc = rxfs..delete(work || '/rejected.rxbin')
-    call arraydrop argv
-    call arrayappend argv, linker
-    do i = 1 to flags[0]
-      call arrayappend argv, flags[i]
-    end
-    call arrayappend argv, '-o'
-    call arrayappend argv, 'rejected'
-    do i = 1 to inputs[0]
-      call arrayappend argv, inputs[i]
-    end
-    call run_rejects_cmd argv, work, diagnostic
-    call assert_true(rxfs..pathkind(work || '/rejected.rxbin') = 0, 'rejected.rxbin must not exist')
+  argv = .string[]; i = .int; ignored_rc = .int
+  ignored_rc = rxfs..delete(work || '/rejected.rxbin')
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  do i = 1 to flags[0]
+    call arrayappend argv, flags[i]
   end
+  call arrayappend argv, '-o'
+  call arrayappend argv, 'rejected'
+  do i = 1 to inputs[0]
+    call arrayappend argv, inputs[i]
+  end
+  call run_rejects_cmd argv, work, diagnostic
+  call assert_true(rxfs..pathkind(work || '/rejected.rxbin') = 0, 'rejected.rxbin must not exist')
   return
 
 check_fixtures: procedure = .void
@@ -1062,47 +1014,47 @@ check_fixtures: procedure = .void
   /* 1. plain */
   call arraydrop flags; call arraydrop inputs
   call arrayappend inputs, root; call arrayappend inputs, a
-  call run_link_pair_case tools, work, 'plain', flags, inputs, provider_a
+  call run_link_case tools, work, 'plain', flags, inputs, provider_a
 
   /* 2. stripped */
   call arraydrop flags; call arrayappend flags, '-s'
-  call run_link_pair_case tools, work, 'stripped', flags, inputs, provider_a
+  call run_link_case tools, work, 'stripped', flags, inputs, provider_a
 
   /* 3. preserved */
   call arraydrop flags; call arrayappend flags, '-i'
-  call run_link_pair_case tools, work, 'preserved', flags, inputs, provider_a
+  call run_link_case tools, work, 'preserved', flags, inputs, provider_a
 
   /* 4. control */
   call arraydrop flags; call arrayappend flags, '-c'; call arrayappend flags, (fixtures || '/tests_link_omit.ctl')
   call arraydrop inputs; call arrayappend inputs, root; call arrayappend inputs, a; call arrayappend inputs, b
-  call run_link_pair_case tools, work, 'control', flags, inputs, provider_a
+  call run_link_case tools, work, 'control', flags, inputs, provider_a
 
   /* 5. bundle */
   call arraydrop flags; call arrayappend flags, '-c'; call arrayappend flags, 'bundle.ctl'
   call arraydrop inputs; call arrayappend inputs, root; call arrayappend inputs, 'bundle.rxbin'
-  call run_link_pair_case tools, work, 'bundle', flags, inputs, provider_b
+  call run_link_case tools, work, 'bundle', flags, inputs, provider_b
 
   /* 6. interface */
   call arraydrop flags
   call arraydrop inputs; call arrayappend inputs, 'tests_link_interface_root'; call arrayappend inputs, 'tests_link_interface_impl'
-  call run_link_pair_case tools, work, 'interface', flags, inputs, ('PASS: Interface Linked' || nl)
+  call run_link_case tools, work, 'interface', flags, inputs, ('PASS: Interface Linked' || nl)
 
   /* 7. factory */
   call arraydrop flags
   call arraydrop inputs; call arrayappend inputs, 'tests_link_srcfproc_root'; call arrayappend inputs, 'tests_link_srcfproc_contract'
-  call run_link_pair_case tools, work, 'factory', flags, inputs, ('PASS: SRCFPROC Linked' || nl)
+  call run_link_case tools, work, 'factory', flags, inputs, ('PASS: SRCFPROC Linked' || nl)
 
   /* 8. method */
   call arraydrop flags
   call arraydrop inputs; call arrayappend inputs, 'tests_link_srcmethod_root'; call arrayappend inputs, 'tests_link_srcmethod_provider'
-  call run_link_pair_case tools, work, 'method', flags, inputs, ('PASS: SRCMETHOD Linked' || nl)
+  call run_link_case tools, work, 'method', flags, inputs, ('PASS: SRCMETHOD Linked' || nl)
 
   /* 9. task */
   call arraydrop flags
   call arrayappend flags, '-r'; call arrayappend flags, path_stem(task_src)
   call arrayappend flags, '-r'; call arrayappend flags, 'tests_link_provider_b'
   call arraydrop inputs; call arrayappend inputs, 'task'; call arrayappend inputs, b
-  call run_link_pair_case tools, work, 'task', flags, inputs, ('PASS: Gate F F1c local channel' || nl)
+  call run_link_case tools, work, 'task', flags, inputs, ('PASS: Gate F F1c local channel' || nl)
 
   /* 4 negative link cases */
   call arraydrop flags
@@ -1123,9 +1075,9 @@ check_fixtures: procedure = .void
 
   /* CLI help, encoding rejection, and mixed-case control file */
   call arraydrop argv; call arrayappend argv, tools.candidate(); call arrayappend argv, '-h'
-  call assert_true(pos('Usage: llrxlink', run_cmd(argv, work)) > 0, 'missing Usage: llrxlink for -h')
+  call assert_true(pos('Usage: rxlink [options] input_file', run_cmd(argv, work)) > 0, 'missing rxlink usage for -h')
   call arraydrop argv; call arrayappend argv, tools.candidate(); call arrayappend argv, '-?'
-  call assert_true(pos('Usage: llrxlink', run_cmd(argv, work)) > 0, 'missing Usage: llrxlink for -?')
+  call assert_true(pos('Usage: rxlink [options] input_file', run_cmd(argv, work)) > 0, 'missing rxlink usage for -?')
 
   call arraydrop argv; call arrayappend argv, tools.candidate(); call arrayappend argv, '-E'; call arrayappend argv, 'bogus'
   call run_rejects_cmd argv, work, 'encoding'
@@ -1156,22 +1108,18 @@ check_fixtures: procedure = .void
 /* Section 2: Core and external native-provider requirements suite. */
 check_providers: procedure = .void
   arg tools = .toolset, work = .string
-  pass_idx = .int; linker = .string; name = .string; argv = .string[]; ignored = .string
-  do pass_idx = 1 to 2
-    if pass_idx = 1 then do; linker = tools.rxlink(); name = 'native-provider'; end
-    else do; linker = tools.candidate(); name = 'rexx-provider'; end
-    call arraydrop argv
-    call arrayappend argv, tools.cmake()
-    call arrayappend argv, '-DRXC=' || tools.rxc()
-    call arrayappend argv, '-DRXAS=' || tools.rxas()
-    call arrayappend argv, '-DRXLINK=' || linker
-    call arrayappend argv, '-DRXDAS=' || tools.rxdas()
-    call arrayappend argv, '-DSOURCE=' || tools.source() || '/tests/rxpa/external_sdk/core_native_installed.crexx'
-    call arrayappend argv, '-DWORK=' || work || '/' || name
-    call arrayappend argv, '-P'
-    call arrayappend argv, tools.source() || '/linker/tests/core_provider_requirements.cmake'
-    ignored = run_cmd(argv, work)
-  end
+  argv = .string[]; ignored = .string
+  call arraydrop argv
+  call arrayappend argv, tools.cmake()
+  call arrayappend argv, '-DRXC=' || tools.rxc()
+  call arrayappend argv, '-DRXAS=' || tools.rxas()
+  call arrayappend argv, '-DRXLINK=' || tools.candidate()
+  call arrayappend argv, '-DRXDAS=' || tools.rxdas()
+  call arrayappend argv, '-DSOURCE=' || tools.source() || '/tests/rxpa/external_sdk/core_native_installed.crexx'
+  call arrayappend argv, '-DWORK=' || work || '/providers'
+  call arrayappend argv, '-P'
+  call arrayappend argv, tools.source() || '/linker/tests/core_provider_requirements.cmake'
+  ignored = run_cmd(argv, work)
   return
 
 /* Section 3: Cross-module RXI1 sealing, unknown-type refinement and inline splice. */
@@ -1226,7 +1174,7 @@ check_splice: procedure = .void
   arg tools = .toolset, work = .string
   fixtures = .string; producer = .llrxi1capsule..service()
   argv = .string[]; ignored = .string; nl = .string
-  caller_src = .string; mismatches = .string[]; m_idx = .int; p_idx = .int; linker = .string; ignored_rc = .int
+  caller_src = .string; mismatches = .string[]; m_idx = .int; ignored_rc = .int
   pkg_lines = .string[]; pkg_text = .string; has_rxi1_meta = .int; i = .int; line = .string; p_hex = .int
   mode_idx = .int; mode = .string; img_lines = .string[]; img_text = .string
   caller_lines = .string[]; provider_lines = .string[]; provider_text = .string; retained = .string
@@ -1254,15 +1202,11 @@ check_splice: procedure = .void
     call arraydrop argv
     call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, 'mismatch'
     ignored = run_cmd(argv, work)
-    do p_idx = 1 to 2
-      if p_idx = 1 then linker = tools.rxlink()
-      else linker = tools.candidate()
-      ignored_rc = rxfs..delete(work || '/bad-contract.rxbin')
-      call arraydrop argv
-      call arrayappend argv, linker; call arrayappend argv, '-o'; call arrayappend argv, 'bad-contract'; call arrayappend argv, 'mismatch'; call arrayappend argv, 'math'
-      call run_rejects_cmd argv, work, 'conflicting callable'
-      call assert_true(rxfs..pathkind(work || '/bad-contract.rxbin') = 0, 'bad-contract.rxbin must not exist')
-    end
+    ignored_rc = rxfs..delete(work || '/bad-contract.rxbin')
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '-o'; call arrayappend argv, 'bad-contract'; call arrayappend argv, 'mismatch'; call arrayappend argv, 'math'
+    call run_rejects_cmd argv, work, 'conflicting callable'
+    call assert_true(rxfs..pathkind(work || '/bad-contract.rxbin') = 0, 'bad-contract.rxbin must not exist')
   end
 
   call seal_rxbin_file(producer, work || '/math.rxbin', work || '/sealed.rxbin', 1)
@@ -1648,10 +1592,6 @@ check_returns: procedure = .void
   call assert_true(pos('.meta "returns.bare"=".inline"', sealed_text) = 0, 'empty normalized body returns.bare must have no seal')
 
   expected_out = '0' || nl || 'before' || nl || '7' || nl || '73' || nl || '7' || nl
-  call arraydrop argv
-  call arrayappend argv, tools.rxlink(); call arrayappend argv, '-o'; call arrayappend argv, 'returns-native'; call arrayappend argv, 'observe'; call arrayappend argv, 'returns-sealed'
-  ignored = run_cmd(argv, work)
-  call execute_vms tools, 'returns-native', expected_out, work
 
   do mode_idx = 1 to 2
     call arraydrop argv
@@ -1704,9 +1644,8 @@ check_recipes: procedure = .void
   arg tools = .toolset, work = .string
   sdk = .string; names = .string[]; controls = .string[]
   r_idx = .int; name = .string; control = .string; orig_lines = .string[]
-  output_img = .string; native_img = .string; recipe = .string
-  p_idx = .int; linker = .string; target_img = .string; argv = .string[]
-  ignored = .string; ignored_lines = .string[]
+  output_img = .string; recipe = .string; image = .llrxbin..image()
+  argv = .string[]; ignored = .string
   suite_cwd = .string; suites = .string[]; s_idx = .int; suite_path = .string
   v_idx = .int; out_lines = .string[]
 
@@ -1722,19 +1661,15 @@ check_recipes: procedure = .void
     name = names[r_idx]
     control = controls[r_idx]
     output_img = sdk || '/' || name || '.rxbin'
-    native_img = work || '/native-' || name || '.rxbin'
     recipe = work || '/' || name || '.ctl'
     orig_lines = readlines(control)
 
-    do p_idx = 1 to 2
-      if p_idx = 1 then do; linker = tools.rxlink(); target_img = native_img; end
-      else do; linker = tools.candidate(); target_img = output_img; end
-      call write_text recipe, rewrite_recipe_output(orig_lines, target_img)
-      call arraydrop argv
-      call arrayappend argv, linker; call arrayappend argv, '-c'; call arrayappend argv, recipe
-      ignored = run_cmd(argv, work)
-    end
-    ignored_lines = equal_assembly_only(tools, native_img, output_img, work)
+    call write_text recipe, rewrite_recipe_output(orig_lines, output_img)
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '-c'; call arrayappend argv, recipe
+    ignored = run_cmd(argv, work)
+    call assert_true(image.decode(readbinary(output_img)), name || ' linked recipe: ' || image.error())
+    call assert_true(image.moduledata().count() > 1, name || ' recipe must produce a multi-module image')
     say 'LLRXLINK_RECIPE|' || name
   end
 

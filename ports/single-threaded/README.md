@@ -294,6 +294,14 @@ compiler, embedding and VM core are instrumented. On Apple hosts whose runtime
 rejects LeakSanitizer, use `tools/asan-run.sh --build-leaks off` and `--leaks off`;
 retain ASan/UBSan and do not claim leak qualification.
 
+## Guest linker
+
+CMS and TSO guest builds use [rxlink_guest.c](rxlink_guest.c) for
+`PGM=RXLINK`, including DD operands and guest text codecs. Only the
+freestanding port compiles this source. The desktop installation and
+bootstrap use the Rexx linker. Replacing the guest executable requires a
+guest Rexx launcher and verification of DD and dataset publication.
+
 ## CMS file discovery
 
 The selected CMS31/TSO31 ADDRESS build retains the native guest qualification

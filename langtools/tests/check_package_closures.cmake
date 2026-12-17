@@ -487,17 +487,21 @@ closures_check_optional_package(
     "${_core};${ANALYSIS};rxfnsb"
     "${_base};${_core_image}"
 )
-set(_seed_library "${_build}/lib/rxfnsb/stage0/library.rxbin")
+set(_seed_library "${_build}/stage0/rxfnsb/stage0/library.rxbin")
+set(_seed_base "${_build}/stage0/bin/library.rxbin")
+set(_seed_core "${_build}/stage0/bin/rxfnsl.rxbin")
+set(_publication "${_build}/langtools/common/llpublish.rxbin")
 closures_check_optional_package(
     "rxas" "rxas.ctl" "rxfnsl-rxas"
     "${_rxas_members}"
     "${_rxas_members};rxfnsb"
-    "${_seed_library}"
+    "${_base}"
 )
 # Check the CLI's smaller, link-free closure against independent projections.
-set(_seed_inputs "${_seed_library}")
+closures_check_imports("${_build}/langtools/common/llpublish-imports" "${_seed_library};${_build}/bin/rxfs.rxplugin" "")
+set(_seed_inputs "${_seed_library};${_publication}")
 foreach(_member IN ITEMS llrxascatalog llrxbin llrxgraph llrxi1capsule llrxi1splice llrxlink)
-    list(APPEND _seed_inputs "${_sdk}/rxas/${_member}.rxbin")
+    list(APPEND _seed_inputs "${_build}/stage0/rxfnsl/rxas/${_member}.rxbin")
 endforeach()
 closures_check_imports("${_build}/langtools/rxlink/stage0-imports" "${_seed_inputs}" "")
 closures_check_optional_package(
@@ -572,11 +576,11 @@ closures_check_source_imports(
 )
 closures_check_source_imports(
     "${_root}/langtools/rxlink/llrxlink-cli.crexx"
-    "rxfnsb;llrxlink"
+    "rxfnsb;llrxlink;llpublish"
 )
 closures_check_source_imports(
     "${_root}/langtools/rxas/llrxas-cli.crexx"
-    "rxfnsb;lllimits;llrxasassemble;llfileoutput;llsource"
+    "rxfnsb;_rxsysb;rxfs;llrxascatalog;lllimits;llrxasassemble;llfileoutput;llsource"
 )
 file(GLOB _disassembler "${_root}/langtools/rxdas/*.crexx")
 closures_check_source_imports(
@@ -585,15 +589,15 @@ closures_check_source_imports(
 )
 closures_check_source_imports(
     "${_root}/langtools/contract/llcrexx-contract.crexx"
-    "rxfnsb;rxjson;llrxbin;llrxgraph"
+    "rxfnsb;rxjson;llrxbin;llrxgraph;llpublish"
 )
 
-closures_check_imports("${_build}/langtools/bootstrap/imports" "${_base};${_core_image}" "")
+closures_check_imports("${_build}/langtools/bootstrap/imports" "${_seed_base};${_seed_core}" "")
 file(GLOB _tool_rexx_sources "${_root}/langtools/rexx/*.crexx")
 file(GLOB _tool_common_sources "${_root}/langtools/common/*.crexx")
 closures_check_source_imports(
     "${_tool_rexx_sources};${_tool_common_sources}"
-    "${_core};rxfnsb;rxfs;llfront;llsyntax;llgenerate"
+    "${_core};rxfnsb;rxfs;llpublish;llfront;llsyntax;llgenerate"
 )
 # The command reports file failures through _rxsysb.raise in library.rxbin.
 # Keep this dependency confined to the command's I/O boundary.
@@ -602,9 +606,10 @@ closures_check_source_imports(
     "rxfnsb;_rxsysb;lllimits;llir;llgenerate"
 )
 foreach(_helper IN ITEMS llrxastext llbinmeta llfileoutput)
-    set(_helper_deps "${_base};${_core_image}")
     if("${_helper}" STREQUAL "llfileoutput")
-        list(APPEND _helper_deps "${_build}/bin/rxfs.rxplugin")
+        set(_helper_deps "${_seed_base};${_seed_core};${_build}/bin/rxfs.rxplugin;${_publication}")
+    else()
+        set(_helper_deps "${_base};${_core_image}")
     endif()
     closures_check_imports("${_build}/langtools/common/${_helper}-imports" "${_helper_deps}" "")
 endforeach()

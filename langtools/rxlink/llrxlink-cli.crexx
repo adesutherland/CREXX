@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Command and file I/O for the pure-Rexx RXBIN linker. */
 options levelb
 import llrxlink
+import llpublish
 import rxfnsb
 
 main: procedure = .int
@@ -9,7 +10,7 @@ main: procedure = .int
   return command.run(argv)
 
 help: procedure = .void
-  say 'Usage: llrxlink [options] input_file [input_file ...]'
+  say 'Usage: rxlink [options] input_file [input_file ...]'
   say 'Options:'
   say '  -o stem         Linked output stem or .rxbin file'
   say '  -s, --strip     Strip source and TRACE debug metadata'
@@ -21,6 +22,8 @@ help: procedure = .void
   say '  -c file         Read linker control directives from file'
   say '  -m file         Write a link map'
   say '  -p file         Write native RXPA provider requirements'
+  say '  -E encoding     Control/map/report encoding (UTF-8 on desktop)'
+  say '  -d              Accepted for command compatibility'
   say '  -h, --help, -?  Show this help'
   say '  -v, --version   Show version'
   return
@@ -31,7 +34,10 @@ license: procedure = .void
 
 fail: procedure = .int
   arg message = .string
-  say 'ERROR:' message
+  target = 'stderr'; mode = 'w'; handle = 0
+  assembler fopen handle,target,mode
+  line = 'ERROR: ' || message || '0a'x
+  assembler fwrite handle,line
   return 0
 
 /* Match the native suffix rule. Module selectors retain the original spelling. */
@@ -72,7 +78,7 @@ command: class
         when option == '-V' | option == '--VERSION' then do
           ver = ''
           assembler rxvers ver
-          say 'cREXX llrxlink ' || ver
+          say 'cREXX rxlink ' || ver
           return 0
         end
         when option == '--LICENSE' then do; call license; return 0; end
@@ -115,15 +121,14 @@ command: class
     if _inputs = 0 then do; call fail 'no input files'; return 1; end
     if _output == '' then do; call fail 'no output file specified'; return 1; end
     if \_job.link(_strip,_preserve,_inline,_gc_procs) then do; call fail _job.error(); return 1; end
-    if \write_result(rxbin_path(_output),_job.image(),'','wb') then return 1
-    if _map \== '' then if \write_result(_map,''x as .binary,_job.map_text(),'w') then return 1
-    if _providers \== '' then if \write_result(_providers,''x as .binary,_job.providers_text(),'w') then return 1
-    return 0
+    return publish()
 
   read_control: method = .int
     arg path = .string
     mode = 'r'; fileid = .int; line_no = 0; ok = 1; eof = .int; status = .int
-    assembler fopen fileid,path,mode
+    candidate = path
+    if candidate == 'stdin' | candidate == 'stdout' | candidate == 'stderr' then candidate = './' || candidate
+    assembler fopen fileid,candidate,mode
     if fileid = 0 then return fail('opening control file' path)
     do forever
       line = ''
@@ -189,7 +194,8 @@ command: class
 
   add_input: method = .int
     arg name = .string
-    base = rxbin_path(name)
+    base = name
+    if lastpos('.',name) <= max(lastpos('/',name),lastpos('\',name)) then base = rxbin_path(name)
     dirs = locations(base); start = 1; raw = .binary
     do while start <= length(dirs)
       stop = pos(';',dirs,start)
@@ -197,6 +203,7 @@ command: class
       if dir == '' then iterate
       candidate = base
       if dir \== '.' then candidate = dir || '/' || base
+      if candidate == 'stdin' | candidate == 'stdout' | candidate == 'stderr' then candidate = './' || candidate
       /* Only a search list needs an existence probe. READBINARY owns the
        * complete transfer, including read and close failure reporting. */
       if dirs \== '.;' then do
@@ -217,27 +224,43 @@ command: class
     end
     return fail('opening input' name)
 
-  write_result: method = .int
-    arg name = .string, data = .binary, report = .string, mode = .string
-    dirs = locations(name); start = 1; fileid = .int
-    do while start <= length(dirs)
-      stop = pos(';',dirs,start)
-      dir = substr(dirs,start,stop-start); start = stop+1
-      if dir == '' then iterate
-      candidate = name
-      if dir \== '.' then candidate = dir || '/' || name
-      assembler fopen fileid,candidate,mode
-      if fileid = 0 then iterate
-      if mode == 'wb' then do
-        assembler fwriteb fileid,data
-      end
-      else do
-        assembler fwrite fileid,report
-      end
-      written = .int; closed = .int
-      assembler ferror written,fileid
-      assembler fclose closed,fileid
-      if written <> 0 | closed <> 0 then return fail('writing output' candidate)
+  publish: method = .int
+    image = llpublish..open_stage(rxbin_path(_output),'wb',locations(rxbin_path(_output)))
+    if image.error() \== '' then do; call fail 'opening output' _output; return 1; end
+    message = image.write(_job.image())
+    if message == '' then message = image.seal()
+    if message \== '' then do
+      discarded = image.finish(0)
+      call fail 'writing linked RXBIN' _output
       return 1
     end
-    return fail('opening output' name)
+
+    have_map = 0; have_providers = 0
+    map_stage = .llpublish..stage; providers_stage = .llpublish..stage
+    if _map \== '' then do
+      map_stage = llpublish..open_stage(_map,'w',locations(_map))
+      if map_stage.error() \== '' then message = 'opening map output' _map
+      else do
+        have_map = 1
+        if map_stage.write_text(_job.map_text()) \== '' then message = 'writing map output' _map
+        if map_stage.seal() \== '' then message = 'finishing map output' _map
+      end
+    end
+    if message == '' & _providers \== '' then do
+      providers_stage = llpublish..open_stage(_providers,'w',locations(_providers))
+      if providers_stage.error() \== '' then message = 'opening provider output' _providers
+      else do
+        have_providers = 1
+        if providers_stage.write_text(_job.providers_text()) \== '' then message = 'writing provider output' _providers
+        if providers_stage.seal() \== '' then message = 'finishing provider output' _providers
+      end
+    end
+    if have_map then do
+      if map_stage.finish(message == '') \== '' then message = 'finishing map output' _map
+    end
+    if have_providers then do
+      if providers_stage.finish(message == '') \== '' then message = 'finishing provider output' _providers
+    end
+    if image.finish(message == '') \== '' then message = 'finishing output' _output
+    if message \== '' then do; call fail message; return 1; end
+    return 0

@@ -2,14 +2,18 @@
 
 The `rxlink` tool combines one or more assembled `.rxbin` modules into a linked image that keeps module boundaries while deduplicating compatible constant-pool leaves into one shared pool.
 
-The build uses native `rxlink` in `linker/rxlinkmain.c`. The alternate
-command [`llrxlink`](../../langtools/rxlink/llrxlink-cli.crexx) calls the
-[pure-Rexx link job](../../langtools/doc/rxas-design.md#linking-rxbin-images)
-in `rxfnsl-rxas.rxbin`. It runs selection, relocation, graph binding and
-inlining without native pass helpers. The command can also run directly
-on the VM from its unlinked CLI, constituent modules and `library.rxbin`.
-Replacement of the build linker remains a separate gate in the
-[Release 1 plan](../release-1-plan.md#expanded-release-1-product-target).
+The product [command](../../langtools/rxlink/llrxlink-cli.crexx) calls the
+[pure Rexx link job](../../langtools/doc/rxas-design.md#linking-rxbin-images).
+It owns selection, relocation, graph binding and inlining. The first link
+runs under `rxbvm --no-autoload` with the unlinked CLI, its declared seed
+modules and the host filesystem provider. The resulting command links the
+other Stage 1 tools and the product. A relocated bootstrap supplies its
+own VM, provider and producers.
+
+The [freestanding guest](../../ports/single-threaded/README.md) still uses
+[its own DD-based linker](../../ports/single-threaded/rxlink_guest.c) for
+CMS and TSO jobs. That source is confined to the guest port. Replacing it
+requires a guest Rexx launcher and DD staging.
 
 ## Purpose
 
@@ -56,9 +60,9 @@ Research-only hidden-execution and entry-state metadata records
 were retired in `ISA-1.0` and `RXBIN 008`. At runtime, `rxvm_run` and `rxvml_run`
 supply checked program entry directly.
 
-### Command-Line Invocation (`linker/rxlinkmain.c`)
+### Command-line invocation
 
-`rxlink [options] [input_file ...]` requires single-letter case-insensitive
+`rxlink [options] [input_file ...]` accepts case-insensitive
 options (`-o`, `-c`, `-r`, `-m`, `-p`, `-l`, `-E`, `-s`, `-i`, `-d`, `-h`, `-?`)
 before any positional input files:
 
@@ -71,30 +75,31 @@ before any positional input files:
 - `-m map_file`: write a text link map listing selected modules, unresolved
   imports, and native providers
 - `-p providers`: write the native-provider requirements projection for packaging
-- `-l location`: working directory used when opening RXBIN inputs/output, `-m`
-  map files, and `-p` provider-requirements files (not `-c` control files)
-- `-E encoding`: select the external text encoding for control files, link maps,
-  and provider-requirements files before opening them (the shared platform codec
-  supplies the seven beta 3 native selectors; desktop defaults to UTF-8, while
-  RXBIN inputs and output remain raw binary bytes)
-- `-s` / `--strip`: strip source/TRACE debug metadata (`META_SOURCE_STEP`, `META_TRACE_EVENT`), retained by default
-- `-i`: preserve `META_INLINE` inline-body metadata (stripped by default)
-- `-d`: accepted for CLI compatibility (`debug_mode` is currently parsed and unused)
-- `-h` / `--help` / `-?`: print help and exit (`llrxlink` also accepts `-v` / `--version` and `--license`)
+- `-l dirs` supplies semicolon-separated search locations for RXBIN,
+  map and provider files. Control files use their explicit paths.
+- `-E UTF8` or `-E UTF-8` selects desktop text encoding. Unsupported
+  encodings fail before linking. RXBIN files always use raw bytes.
+- `-s` or `--strip` removes source and TRACE debug metadata
+  (`META_SOURCE_STEP`, `META_TRACE_EVENT`), retained by default.
+- `-i` preserves inline capsules in library output.
+- `-d` is accepted for compatibility.
+- `-h`, `--help`, `-?`, `-v`, `--version` and `--license` report information.
 
-`llrxlink` additionally accepts `--no-inline` or a standalone `NOINLINE`
+The command stages output in a sibling location. A failed write preserves
+the previous image and an identical image keeps its timestamp.
+
+Use `--no-inline` or a standalone `NOINLINE`
 control directive to disable intra/cross-module `RXI1` call-DAG expansion,
 and `--gc-procs` or `GC PROCS` (with `--keep-export sym` / `KEEP EXPORT sym`)
 to run closed-world Rapid Type Analysis dead-procedure, dead-import-stub,
 dead-provider, and empty-module garbage collection on executable builds.
 `crexx_add_packed_executable` (`cmake/CrexxPackExecutable.cmake`) runs
-`llrxlink -s --no-inline --gc-procs` automatically before both `rxforge` and
+`rxlink -s --no-inline --gc-procs` automatically before both `rxforge` and
 `rxcpack` CLI packaging unless a dynamic source-run host passes `NO_GC_PROCS`,
 and passes `-s` (`--strip`) plus host dead-section GC and symbol stripping to
 Release `rxforge` builds unless `NO_STRIP` is specified.
-These switches are independent of output stripping. Its packed CLI supports `-E UTF8` and `-E UTF-8` for
-UTF-8 hosts. For other platform codecs, set the VM's `-E` option when
-running the bytecode directly. The [command guide](../../langtools/doc/user-guide.md)
+Inlining and procedure selection are independent of stripping.
+The [command guide](../../langtools/doc/user-guide.md)
 describes the bootstrap invocation.
 
 ## Native-provider requirements
@@ -170,7 +175,7 @@ validation rather than decoded through a compatibility path. The format and
 semantic graph design are in
 [RXBIN_SEMANTIC_GRAPH.md](RXBIN_SEMANTIC_GRAPH.md).
 
-The Rexx port must read and write RXBIN as raw bytes regardless of the text
+The linker reads and writes RXBIN as raw bytes regardless of the text
 encoding chosen with `-E`. It must reject malformed section extents, invalid
 record references and inconsistent graph indexes under the same
 [RXBIN validation rules](RXBIN_SEMANTIC_GRAPH.md#32-validation-limits).
@@ -204,7 +209,7 @@ RXLINK rebuilds the graph. RXLINK continues to reject a genuine value/reference
 mismatch and adopts the selected definition's complete descriptor and
 procedure reference only after the import contract matches.
 
-In the native C reference the common `rxbin` graph library owns structural
+For native consumers the common `rxbin` graph library owns structural
 merge, remap, validation, and fast rule-neutral traversal. Future
 language-policy adapters may decide inheritance, assignability, override/default
 conflicts, and provider selection without embedding those language rules in
@@ -413,16 +418,16 @@ Supported directives are:
 - `STRIP SOURCE`
 - `STRIP INLINE`
 - `PRESERVE INLINE`
-- `NOINLINE` (`llrxlink` only)
-- `GC PROCS` (`llrxlink` only)
-- `KEEP EXPORT symbol` (`llrxlink` only)
+- `NOINLINE`
+- `GC PROCS`
+- `KEEP EXPORT symbol`
 
 ## Testing Guidance
 
 For the Rexx linker, run `ts_llrxlink_opt_rxbvm` for the public job,
 cell witnesses, task binding and module work ladder. Run
 `llrxlink_parity_rxbvm` for unlinked bootstrap, the packed command,
-native fixture comparisons and real SDK link recipes. The latter exercises
+independent fixture checks and real SDK link recipes. The latter exercises
 both VM implementations when available. It redirects each recipe's output
 to a private directory, then runs consumers against those new libraries.
 

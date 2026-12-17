@@ -54,9 +54,15 @@ set(_ll_flags)
 if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _ll_flags -n)
 endif()
-# The product bootstrap uses the unoptimized assembler and Stage 1 linker.
-if(NOT CREXX_LEVEL_L_STANDALONE)
+# Only Stage 1 tools import the private bootstrap packages. The standalone
+# generator receives an explicit set of inputs in its own ordinary bin/.
+if(CREXX_LEVEL_L_STANDALONE)
+  set(_stage_bin "${CMAKE_BINARY_DIR}/bin")
+  set(_stage_prefix "")
+else()
   set(CREXX_BOOTSTRAP_PRODUCERS ON)
+  set(_stage_bin "${CMAKE_BINARY_DIR}/stage0/bin")
+  set(_stage_prefix seed_)
 endif()
 # No dependency on rxvme (which embeds Level G), compiler exits, or classlib.
 if(CMAKE_CROSSCOMPILING)
@@ -75,8 +81,8 @@ set(_ll_prepare "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/prepare-front.cmake")
 crexx_add_import_root(levell_base_imports
   DIRECTORY "${_ll_root}/imports"
   OUTPUT_VARIABLE _ll_imports
-  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
-  DEPENDS library rxfnsl)
+  FILES "${_stage_bin}/library.rxbin" "${_stage_bin}/rxfnsl.rxbin"
+  DEPENDS ${_stage_prefix}library ${_stage_prefix}rxfnsl)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/GeneratorStamp.cmake")
 foreach(stage RANGE 0 2)
   set(dir "${_ll_root}/L${stage}")
@@ -166,10 +172,10 @@ foreach(stage RANGE 0 2)
       "${CMAKE_CURRENT_SOURCE_DIR}/rxlang.crexx" VERBATIM)
   crexx_add_fixture_command(OUTPUT "${dir}/rxlang-linked.rxbin"
     COMMAND $<TARGET_FILE:rxlink> -s -o "${dir}/rxlang-linked" "${dir}/rxlang"
-      "${dir}/llgenerate" "${dir}/llfront" ${syntax} "${CMAKE_BINARY_DIR}/bin/rxfnsl" "${CMAKE_BINARY_DIR}/bin/library"
+      "${dir}/llgenerate" "${dir}/llfront" ${syntax} "${_stage_bin}/rxfnsl" "${_stage_bin}/library"
     DEPENDS rxlink "${dir}/rxlang.rxbin" "${dir}/llgenerate.rxbin"
-      "${dir}/llfront.rxbin" ${syntax} "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
-      "${CMAKE_BINARY_DIR}/bin/library.rxbin" VERBATIM)
+      "${dir}/llfront.rxbin" ${syntax} "${_stage_bin}/rxfnsl.rxbin"
+      "${_stage_bin}/library.rxbin" VERBATIM)
 endforeach()
 add_custom_command(OUTPUT "${_ll_root}/verified.stamp"
   COMMAND ${CMAKE_COMMAND} -E compare_files "${_ll_root}/L1/llsyntax.rxas" "${_ll_root}/L2/llsyntax.rxas"

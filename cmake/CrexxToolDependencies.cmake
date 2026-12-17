@@ -5,21 +5,22 @@ include_guard(GLOBAL)
 # For bytecode producers depend on the tool's semantic inputs instead. Keep
 # the target dependency as well, including for commands launched by a script.
 set(_crexx_build_tools rxc rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxtvm
-    rxvme rxbvme rxforge llrxlink llrxas llrxdas llcrexx-contract rxlang rxpp)
+    rxvme rxbvme rxforge crexx-contract rxlang rxpp)
 set(_crexx_stamp_dir "${CMAKE_BINARY_DIR}/tool-inputs/$<CONFIG>")
 
 # Choose the executor and its invalidation edge together. The Level B and L
 # bootstrap scopes precede the product assembler and linker. Installed hosts
 # replace only build-time producers, never a target in the delivered product.
 function(crexx_resolve_producer result tool)
-    if(CREXX_BOOTSTRAP_PRODUCERS)
-        if(tool STREQUAL "rxas")
-            set(tool rxas-boot)
-        elseif(tool STREQUAL "rxlink")
-            set(tool llrxlink)
-        endif()
+    if(tool MATCHES "^ll(rxas|rxlink|rxdas|crexx-contract)$")
+        set(tool "${CMAKE_MATCH_1}")
     endif()
-    if(TARGET "crexx-host-${tool}")
+    if(CREXX_BOOTSTRAP_PRODUCERS AND tool STREQUAL "rxas")
+        set(tool rxas-boot)
+    endif()
+    # Only the unlinked seed VM consumes a host filesystem plugin.
+    # Product provider inputs and static registration belong to the target.
+    if(TARGET "crexx-host-${tool}" AND (NOT tool STREQUAL "fs" OR CREXX_BOOTSTRAP_PRODUCERS))
         set(tool "crexx-host-${tool}")
     endif()
     set(${result} "${tool}" PARENT_SCOPE)
@@ -33,7 +34,7 @@ function(crexx_add_tool_command)
     foreach(_i RANGE 0 ${_last})
         set(_arg "${ARGV${_i}}")
         if(_command OR _deps)
-            if(_arg IN_LIST _crexx_build_tools OR _arg IN_LIST CREXX_BOOTSTRAP_TOOLS OR _arg STREQUAL "rxvm_jit_orc")
+            if(_arg IN_LIST _crexx_build_tools OR _arg IN_LIST CREXX_BOOTSTRAP_TOOLS OR _arg STREQUAL "rxvm_jit_orc" OR _arg STREQUAL "fs")
                 crexx_resolve_producer(_arg "${_arg}")
             endif()
         endif()

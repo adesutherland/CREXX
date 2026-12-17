@@ -6,21 +6,6 @@ set(CMAKE_C_STANDARD 99)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
 
-add_library(rxlink_main_object OBJECT rxlinkmain.c)
-add_executable(rxlink $<TARGET_OBJECTS:rxlink_main_object>
-        ../binutils/include/rxbin.h ../binutils/include/rxsignature.h)
-target_link_libraries(rxlink rxdaslib)
-target_include_directories(rxlink PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}
-        ../assembler ../disassembler ../interpreter
-        ../platform
-        ../binutils/include)
-target_include_directories(rxlink_main_object PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}
-        ../assembler ../disassembler ../interpreter
-        ../platform
-        ../binutils/include)
-
 add_custom_target(rxlink_test_prereqs ALL
         DEPENDS rxlink rxas rxvm rxdas mc_decimal_dynamic)
 
@@ -35,7 +20,7 @@ add_custom_command(TARGET rxlink_concat_files POST_BUILD
 function(crexx_add_rxas_fixture STEM SOURCE)
     crexx_add_tool_command(
             OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${STEM}.rxbin
-            COMMAND $<TARGET_FILE:rxas> -o ${STEM} ${SOURCE}
+            COMMAND $<TARGET_FILE:rxas> ${ARGN} -o ${STEM} ${SOURCE}
             DEPENDS ${SOURCE} rxas rxvm mc_decimal_dynamic
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             COMMENT "cREXX RXLINK fixture ${STEM} ..."
@@ -62,7 +47,9 @@ function(crexx_add_vm_test)
     endif()
 endfunction()
 
-crexx_add_rxas_fixture(tests_link_root ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_root.rxas)
+# Keep the diagnostic register TRACE event in the root so this fixture tests
+# its retention or removal by the linker. The provider still carries O1 RXI1.
+crexx_add_rxas_fixture(tests_link_root ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_root.rxas -n)
 crexx_add_rxas_fixture(tests_link_provider_a ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_provider_a.rxas)
 crexx_add_rxas_fixture(tests_link_provider_b ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_provider_b.rxas)
 crexx_add_rxas_fixture(tests_link_interface_root ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_interface_root.rxas)
@@ -91,9 +78,10 @@ crexx_add_tool_command(
 )
 add_custom_target(tests_linked_inline_artifact ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_inline.rxbin)
 
+# Hold the call shape fixed while checking which metadata stripping removes.
 crexx_add_tool_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_stripped.rxbin
-        COMMAND $<TARGET_FILE:rxlink> -s -o tests_linked_stripped tests_link_root.rxbin tests_link_provider_a.rxbin
+        COMMAND $<TARGET_FILE:rxlink> --no-inline -s -o tests_linked_stripped tests_link_root.rxbin tests_link_provider_a.rxbin
         DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_link_root.rxbin ${CMAKE_CURRENT_BINARY_DIR}/tests_link_provider_a.rxbin rxlink
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "cREXX RXLINK stripped fixture ..."
@@ -180,17 +168,23 @@ crexx_add_vm_test(
         PASS_REGULAR_EXPRESSION "PASS: Interface Linked"
 )
 
-crexx_add_vm_test(
-        NAME rxlink_srcfproc_run
-        RXVM_ARGS tests_linked_srcfproc
-        PASS_REGULAR_EXPRESSION "PASS: SRCFPROC Linked"
-)
-
-crexx_add_vm_test(
-        NAME rxlink_srcmethod_run
-        RXVM_ARGS tests_linked_srcmethod
-        PASS_REGULAR_EXPRESSION "PASS: SRCMETHOD Linked"
-)
+foreach(kind IN ITEMS srcfproc srcmethod)
+    string(TOUPPER "${kind}" label)
+    # Linker tests are registered before interpreter/ declares its targets.
+    foreach(vm IN ITEMS rxbvm rxtvm)
+        if(vm STREQUAL "rxbvm" OR CREXX_THREADED_VM_SUPPORTED)
+            set(test "rxlink_${kind}_run")
+            if(vm STREQUAL "rxtvm")
+                string(APPEND test "_rxtvm")
+            endif()
+            add_test(NAME ${test} COMMAND $<TARGET_FILE:${vm}> --no-autoload
+                "${CMAKE_CURRENT_BINARY_DIR}/tests_linked_${kind}.rxbin")
+            set_tests_properties(${test} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: ${label} Linked"
+                FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:|VM ERROR:")
+            crexx_register_test_prep_targets(TESTS ${test} TARGETS tests_linked_${kind}_artifact ${vm})
+        endif()
+    endforeach()
+endforeach()
 
 add_executable(test_linked_format tests/test_linked_format.c)
 target_link_libraries(test_linked_format PRIVATE rxbin)
@@ -336,6 +330,3 @@ set_tests_properties(rxbin_publication PROPERTIES LABELS "assembler;linker;regre
         TIMEOUT 60 CREXX_PREP_TARGETS "rxas;rxlink")
 
 crexx_finalize_directory_qa_tiers()
-
-# Published products owned by this component.
-crexx_install_targets(rxlink)

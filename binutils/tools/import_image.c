@@ -173,6 +173,20 @@ static int collect_exports(projection *p) {
     return 1;
 }
 
+/* The linker uses module#procedure seals in complete images. These names
+ * cannot be imported by a source compiler. Keep every other inline contract,
+ * including opaque legacy payloads, even when the symbol contains a '#'. */
+static int private_seal(const projection *p, const meta_inline_constant *entry) {
+    const module_file *m = p->input;
+    const char *module = p->output->name;
+    const string_constant *payload = (const string_constant *)(m->constant + entry->payload);
+    const char *symbol = string_at(m, entry->symbol);
+    size_t length = strlen(module);
+    return payload->base.type == BINARY_CONST && payload->string_len >= 4 &&
+           !memcmp(payload->string, "RXI1", 4) &&
+           !strncmp(symbol, module, length) && symbol[length] == '#';
+}
+
 static int collect_required(projection *p) {
     const module_file *m = p->input;
     int previous = -1;
@@ -199,7 +213,10 @@ static int collect_required(projection *p) {
             case META_AUTOLOAD: name = ((const meta_autoload_constant *)entry)->symbol; break;
             case META_TASK_TARGET: name = ((const meta_task_target_constant *)entry)->symbol; break;
             case META_INITIALIZER: name = ((const meta_initializer_constant *)entry)->symbol; break;
-            case META_INLINE: name = ((const meta_inline_constant *)entry)->symbol; break;
+            case META_INLINE:
+                name = private_seal(p, (const meta_inline_constant *)entry)
+                       ? SIZE_MAX : ((const meta_inline_constant *)entry)->symbol;
+                break;
             default: name = SIZE_MAX; break;
         }
         if (name != SIZE_MAX && !add_symbol(&p->required, string_at(m, name), 0)) return 0;
@@ -233,6 +250,7 @@ static int copy_metadata(projection *p, int old, const symbol *global) {
     int offset;
     if (tag >= sizeof(references)/sizeof(references[0])) return 0;
     if (!references[tag].count) return 1;
+    if (tag == META_INLINE && private_seal(p, (const meta_inline_constant *)entry)) return 1;
     if (tag == META_FUNC) {
         const meta_func_constant *callable = (const meta_func_constant *)entry;
         const char *name = string_at(m, callable->symbol);

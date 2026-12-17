@@ -453,7 +453,7 @@ if(CREXX_BUILD_RXIR_POC)
   add_subdirectory(research/level-l/rxir)
 endif()
 option(CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL
-  "Register opt-in prepared-state native/L SSA calibration controls" OFF)
+  "Register opt-in Level L SSA calibration controls" OFF)
 option(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL
   "Register opt-in native/L finite ownership crossover controls" OFF)
 option(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL
@@ -538,7 +538,6 @@ if(BUILD_TESTING)
                 test_import_discovery_snapshot
                 test_import_resolution_report
                 test_jtable_policy
-                test_rxas_flow_graph
                 test_rxcp_super_combiner
                 test_rxcrexxcmd_flush
                 test_rxgraph

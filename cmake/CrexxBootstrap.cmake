@@ -8,7 +8,7 @@ set(CREXX_BOOTSTRAP_DIR "" CACHE PATH "Relocated prefix of a cREXX bootstrap com
 # a native build. Keep one list for the stage, install and import contracts.
 set(CREXX_BOOTSTRAP_TOOLS
     rxc rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxvme rxbvme rxforge
-    llrxlink llrxas llrxdas llcrexx-contract rxlang rxpp llrxascataloggen
+    rxlang rxpp llrxascataloggen
     crexx-import-image rxpa-contract crexx-provider-package crexx-contract)
 if(CREXX_THREADED_VM_SUPPORTED)
     list(APPEND CREXX_BOOTSTRAP_TOOLS rxtvm)
@@ -43,7 +43,8 @@ function(_crexx_bootstrap_inventory jit)
         "HOST_POINTER_BITS=${_bits}" "HOST_ABI=${_abi}" "RXBIN=${_rxbin}"
         "CREXX_RXAS_CATALOG_FINGERPRINT=${_fingerprint}" "JIT=${jit}" PARENT_SCOPE)
     # Both build controllers run on the host VM and hash their inputs.
-    set(_paths "bin/providers/rx_hash.rxplugin")
+    # Explicit unlinked linker execution also needs the host filesystem provider.
+    set(_paths "bin/providers/rx_hash.rxplugin" "bin/rxfs.rxplugin")
     foreach(_tool IN LISTS CREXX_BOOTSTRAP_TOOLS)
         list(APPEND _paths "bin/${_tool}${CMAKE_EXECUTABLE_SUFFIX}")
     endforeach()
@@ -85,6 +86,8 @@ if(CREXX_BOOTSTRAP_DIR)
         add_executable(crexx-host-${_tool} IMPORTED GLOBAL)
         set_target_properties(crexx-host-${_tool} PROPERTIES IMPORTED_LOCATION "${_path}")
     endforeach()
+    add_library(crexx-host-fs MODULE IMPORTED GLOBAL)
+    set_target_properties(crexx-host-fs PROPERTIES IMPORTED_LOCATION "${CREXX_BOOTSTRAP_DIR}/bin/rxfs.rxplugin")
     if(_host_jit)
         add_library(crexx-host-rxvm_jit_orc MODULE IMPORTED GLOBAL)
         set_target_properties(crexx-host-rxvm_jit_orc PROPERTIES
@@ -93,7 +96,7 @@ if(CREXX_BOOTSTRAP_DIR)
 endif()
 
 function(crexx_install_bootstrap)
-    set(_targets ${CREXX_BOOTSTRAP_TOOLS})
+    set(_targets ${CREXX_BOOTSTRAP_TOOLS} fs)
     set(_jit OFF)
     if(TARGET rxvm_jit_orc)
         if(CREXX_BOOTSTRAP_DIR AND NOT TARGET crexx-host-rxvm_jit_orc)

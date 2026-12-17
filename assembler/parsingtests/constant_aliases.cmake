@@ -37,6 +37,17 @@ function(run_rxas_case CASE_NAME SOURCE EXPECT_SUCCESS EXPECT_REGEX)
                 "Output:\n${_full_out}")
     endif()
 
+    if(ASSEMBLER STREQUAL "rxas")
+        if(CASE_NAME STREQUAL "duplicate")
+            set(EXPECT_REGEX "duplicate assembly symbol: a[|]table")
+        elseif(CASE_NAME STREQUAL "wrong_kind")
+            set(EXPECT_REGEX "constant alias type and literal differ")
+        elseif(CASE_NAME STREQUAL "bad_task_kind")
+            set(EXPECT_REGEX "invalid task target kind")
+        elseif(CASE_NAME STREQUAL "undefined")
+            set(EXPECT_REGEX "unknown instruction/operand signature: blen/")
+        endif()
+    endif()
     if(NOT "${EXPECT_REGEX}" STREQUAL "" AND NOT _full_out MATCHES "${EXPECT_REGEX}")
         message(FATAL_ERROR
                 "Expected diagnostic ${EXPECT_REGEX} for ${CASE_NAME}.\n"

@@ -7,24 +7,6 @@ endif()
 
 if(CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
   set(_kernel_experiments "${CMAKE_CURRENT_SOURCE_DIR}")
-  set(_kernel_native_targets levell_native_ssa_kernel)
-  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    list(APPEND _kernel_native_targets levell_native_ssa_kernel_counts)
-  endif()
-  foreach(_kernel_target IN LISTS _kernel_native_targets)
-    add_executable(${_kernel_target} "${_kernel_experiments}/native/ssa-kernel.c")
-    target_include_directories(${_kernel_target} PRIVATE
-      "${CMAKE_SOURCE_DIR}/assembler" "${CMAKE_BINARY_DIR}/assembler"
-      "${CMAKE_BINARY_DIR}/generated" "${CMAKE_SOURCE_DIR}/binutils/include"
-      "${CMAKE_SOURCE_DIR}/platform" "${CMAKE_SOURCE_DIR}/third_party/avl_tree"
-      "${CMAKE_SOURCE_DIR}/third_party/utf8")
-    target_link_libraries(${_kernel_target} PRIVATE rxaslib avl_tree platform)
-    add_dependencies(${_kernel_target} rxaslib)
-  endforeach()
-  if(TARGET levell_native_ssa_kernel_counts)
-    target_compile_definitions(levell_native_ssa_kernel_counts PRIVATE SSA_KERNEL_COUNTS=1)
-    target_compile_options(levell_native_ssa_kernel_counts PRIVATE -finstrument-functions)
-  endif()
   set(_kernel_runtime "${CMAKE_BINARY_DIR}/bin/library.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin")
@@ -58,16 +40,6 @@ if(CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
       TIMEOUT 300 LABELS "level-l;research;ssa;component")
     crexx_register_test_prep_targets(TESTS ${_kernel_l_test}
       TARGETS levell_native_ssa_kernel_prep rxbvm)
-    foreach(_kernel_target IN LISTS _kernel_native_targets)
-      set(_kernel_c_test "${_kernel_target}_${_kernel_shape}")
-      add_test(NAME ${_kernel_c_test}
-        COMMAND $<TARGET_FILE:${_kernel_target}> ${_kernel_shape} ${_kernel_size} 1 2)
-      set_tests_properties(${_kernel_c_test} PROPERTIES
-        PASS_REGULAR_EXPRESSION "SSA_KERNEL[|]engine=C[|]status=ok.*[|]failures=0"
-        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-        TIMEOUT 120 LABELS "level-l;research;ssa;component")
-      crexx_register_test_prep_targets(TESTS ${_kernel_c_test} TARGETS ${_kernel_target})
-    endforeach()
   endforeach()
   add_test(NAME levell_native_ssa_kernel_L_batch
     COMMAND $<TARGET_FILE:rxbvm> "${_kernel_image}" ${_kernel_runtime}
@@ -78,16 +50,6 @@ if(CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
     TIMEOUT 300 LABELS "level-l;research;ssa;component")
   crexx_register_test_prep_targets(TESTS levell_native_ssa_kernel_L_batch
     TARGETS levell_native_ssa_kernel_prep rxbvm)
-  foreach(_kernel_target IN LISTS _kernel_native_targets)
-    set(_kernel_batch_test "${_kernel_target}_batch")
-    add_test(NAME ${_kernel_batch_test}
-      COMMAND $<TARGET_FILE:${_kernel_target}> matched-chain 16 1 3 batch 0)
-    set_tests_properties(${_kernel_batch_test} PROPERTIES
-      PASS_REGULAR_EXPRESSION "SSA_KERNEL[|]engine=C[|]status=ok.*[|]failures=0"
-      FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-      TIMEOUT 120 LABELS "level-l;research;ssa;component")
-    crexx_register_test_prep_targets(TESTS ${_kernel_batch_test} TARGETS ${_kernel_target})
-  endforeach()
 endif()
 
 if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)

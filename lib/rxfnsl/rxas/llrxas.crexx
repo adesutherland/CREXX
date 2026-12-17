@@ -134,8 +134,13 @@ tablekey: procedure = .string
     bytes = binsubstr(bytes,1,size)
   end
   if mode == 'N' then do
-    /* STOF is the shared checked parser used by the physical assembler. */
-    text = bytes as .string; number = text as .float
+    /* REQ and STOF use the same numeric parser. Leading HT leaves every
+     * parsed number unchanged. REQ's text fallback pads only with spaces,
+     * so it cannot equate nonnumeric text to its HT-prefixed spelling. */
+    text = bytes as .string; prefixed = ('09'x as .string) || text
+    validnumber = .int; assembler req validnumber,text,prefixed
+    if \validnumber then return 'jumpn case must be a non-NaN numeric string'
+    number = text as .float
     call binresize bytes,8; <at..f64>(0) bytes = number; bits = <at..i64>(0) bytes
     if (bits <and> 9218868437227405312) = 9218868437227405312 & (bits <and> 4503599627370495) <> 0 then return 'jumpn case must be a non-NaN numeric string'
     if number = 0 then <at..i64>(0) bytes = 0

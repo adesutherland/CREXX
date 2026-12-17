@@ -2400,6 +2400,9 @@ service: class
         if op = 42 | op = 296 | op = 297 | imp = 7 then do; rej = 3; leave; end
         if (spack <and> (1 <shl> 28)) <> 0 then do; rej = 10; leave; end
 
+        if (sem <and> 6) <> 0 then do
+          if call_exposes_local(op, cells, w, p_locals) then do; rej = 7; leave; end
+        end
         if rkind >= 2 then has_result = 1
         if (sem <and> 48) <> 0 then has_links = 1
         if imp = 6 | op = 296 | op = 297 then uses_a0 = 1
@@ -3839,6 +3842,23 @@ service: class
     dec = .decoded_capsule('')
     call dec.init_header(isa_d, (<at..u8>(8) blob), (<at..u8>(9) blob), (<at..u8>(10) blob), (<at..u8>(11) blob), (<at..u16>(12) blob), (<at..u16>(14) blob), (<at..u32>(16) blob), (<at..u32>(20) blob), (<at..u32>(24) blob), (<at..u32>(28) blob), (<at..u32>(32) blob))
     return dec
+
+  /** Does a surviving nested call receive storage owned by this activation?
+   * Local register numbers occupy [0, locals) in raw and normalized cells.
+   * A nested callee may publish a reference to the local or an attribute.
+   * Removing the owner frame would then extend the reference lifetime.
+   * A counted window has no proven actual set in an RXI1 capsule.
+   */
+  call_exposes_local: method = .int
+    arg op = .int, expose cells = .binary, w = .int, locals = .int
+    if op = 41 | op = 42 then return 1
+    if op < 256 | op > 259 then return 0
+    ar = <at..u32>(w * 8 + 4) cells
+    do j = 3 to ar
+      reg = <at..i64>((w + j) * 8) cells
+      if reg >= 0 & reg < locals then return 1
+    end
+    return 0
 
   /** Decode a complete RXI1 binary capsule (header + constants + instruction cells). */
   decode_capsule: method = .decoded_capsule

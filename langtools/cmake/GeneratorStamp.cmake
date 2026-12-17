@@ -26,8 +26,8 @@ file(GENERATE OUTPUT "${_ll_stamp_flags}" CONTENT
 crexx_add_tool_command(OUTPUT "${_ll_prepared_generator}"
   BYPRODUCTS "${_ll_root}/source/generator.identity"
   COMMAND ${CMAKE_COMMAND} "-DROOT=${_ll_stamp_root}"
-    "-DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin"
-    "-DSDK=${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+    "-DLIBRARY=${_stage_bin}/library.rxbin"
+    "-DSDK=${_stage_bin}/rxfnsl.rxbin"
     "-DCOMPILER=$<TARGET_FILE:rxc>" "-DASSEMBLER=$<TARGET_FILE:rxas>"
     "-DLINKER=$<TARGET_FILE:rxlink>"
     "-DVM=$<TARGET_FILE:${_ll_vm}>"
@@ -35,7 +35,7 @@ crexx_add_tool_command(OUTPUT "${_ll_prepared_generator}"
     "-DC_COMPILER=${CMAKE_C_COMPILER}"
     "-DFLAGS=${_ll_stamp_flags}" "-DOUTPUT=${_ll_prepared_generator}"
     -P "${CMAKE_CURRENT_LIST_DIR}/prepare-generator.cmake"
-  DEPENDS library rxfnsl rxc rxas rxlink rxcpack ${_ll_vm} ${_ll_stamp_sources}
-    "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+  DEPENDS ${_stage_prefix}library ${_stage_prefix}rxfnsl rxc rxas rxlink rxcpack ${_ll_vm} ${_ll_stamp_sources}
+    "${_stage_bin}/library.rxbin" "${_stage_bin}/rxfnsl.rxbin"
     "${_ll_stamp_flags}" VERBATIM)
 add_custom_target(levell_generator_source DEPENDS "${_ll_prepared_generator}")

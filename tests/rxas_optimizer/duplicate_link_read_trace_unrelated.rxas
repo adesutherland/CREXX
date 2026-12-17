@@ -1,4 +1,4 @@
-* Optimiser can skip trace metadata for unrelated registers.
+* -n preserves the unrelated register diagnostic. O1 may omit it.
 
 main() .locals=10
     load r0,"payload"

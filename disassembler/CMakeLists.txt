@@ -7,16 +7,6 @@ set(CMAKE_C_STANDARD 90)
 include(CMakeParseArguments)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 
-add_library(rxdaslib STATIC rxdadism.h rxdadism.c ../binutils/include/rxbin.h)
-add_dependencies(rxdaslib avl_tree platform)
-target_link_libraries(rxdaslib PUBLIC rxaslib avl_tree rxbin platform)
-target_include_directories(rxdaslib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ../assembler ../platform ../binutils/include)
-
-add_executable(rxdas rxdamain.c $<TARGET_OBJECTS:crexx_build_identity>)
-add_dependencies(rxdas avl_tree platform)
-
-target_link_libraries(rxdas PRIVATE rxdaslib)
-
 add_custom_target(rxdas_test_prereqs ALL
         DEPENDS rxdas rxas rxvm rxbvm mc_decimal_dynamic)
 
@@ -47,7 +37,7 @@ function(crexx_add_rxdas_roundtrip)
     add_custom_target(${CREXX_NAME}_artifact ALL DEPENDS ${_crexx_artifact})
     add_dependencies(${CREXX_NAME}_artifact rxdas_test_prereqs)
 
-    foreach(_tool IN ITEMS rxdas llrxdas)
+    foreach(_tool IN ITEMS rxdas)
         string(REPLACE "rxdas_" "${_tool}_" _test "${CREXX_NAME}")
         add_test(
                 NAME ${_test}
@@ -106,16 +96,7 @@ crexx_add_rxdas_roundtrip(
         EXPECT_DISASSEMBLY_TEXT_1 "call4 r0,wide_callee(),r1,r2,r3,r4"
 )
 
-add_executable(test_inline_quote tests/test_inline_quote.c)
-target_link_libraries(test_inline_quote PRIVATE rxdaslib)
-set_target_properties(test_inline_quote PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME rxdas_inline_quote_boundary COMMAND test_inline_quote)
-set_tests_properties(rxdas_inline_quote_boundary PROPERTIES
-        LABELS "disassembler;inline;boundary" TIMEOUT 30)
-crexx_register_test_prep_targets(TESTS rxdas_inline_quote_boundary
-        TARGETS test_inline_quote)
-foreach(_tool IN ITEMS rxdas llrxdas)
+foreach(_tool IN ITEMS rxdas)
     add_test(NAME ${_tool}_inline_quote_roundtrip
             COMMAND ${CMAKE_COMMAND}
                 -DRXAS=$<TARGET_FILE:rxas>
@@ -159,7 +140,7 @@ add_custom_command(
         COMMENT "cREXX RXDAS invalid semantic-graph fixture ...")
 add_custom_target(rxdas_graph_error_artifact ALL DEPENDS ${_crexx_corrupt_graph_rxbin})
 add_dependencies(rxdas_graph_error_artifact rxdas)
-foreach(_tool IN ITEMS rxdas llrxdas)
+foreach(_tool IN ITEMS rxdas)
     add_test(
             NAME ${_tool}_graph_error
             COMMAND ${CMAKE_COMMAND}
@@ -214,7 +195,8 @@ crexx_add_rxdas_roundtrip(
         NAME rxdas_roundtrip_large_binary_alias
         SOURCE "${_rxdas_large_binary_source}"
         EXPECT_DISASSEMBLY_TEXT_1 ".const §rxdas.const."
-        EXPECT_DISASSEMBLY_TEXT_2 "load r0,§rxdas.const."
+        # Both a load and an optimized binary operand must use the declared alias.
+        EXPECT_DISASSEMBLY_TEXT_2 ",§rxdas.const."
 )
 
 crexx_add_rxdas_roundtrip(
@@ -245,41 +227,16 @@ crexx_add_rxdas_roundtrip(
         EXPECT_DISASSEMBLY_TEXT_3 ".jcase jtable_"
 )
 
-add_executable(test_disassembler_dump tests/test_disassembler_dump.c rxdadism.c
-        ../binutils/include/opdata.c)
-add_dependencies(test_disassembler_dump avl_tree platform rxdas_test_prereqs)
-target_link_libraries(test_disassembler_dump rxaslib avl_tree rxbin platform)
-target_include_directories(test_disassembler_dump PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}
-        ../assembler
-        ../platform
-        ../binutils/include)
-set_target_properties(test_disassembler_dump PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-add_custom_command(TARGET test_disassembler_dump POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E rm -f ${CMAKE_BINARY_DIR}/bin/test_disassembler_dump)
-
-add_test(
-        NAME rxdas_dump_support
-        COMMAND test_disassembler_dump
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-
 crexx_label_smoke_tests(
         rxdas_roundtrip_basic
         rxdas_roundtrip_interfaces
         rxdas_roundtrip_large_binary_alias
         rxdas_graph_error
-        rxdas_dump_support
         PREP_TARGETS
             rxdas_roundtrip_basic_artifact
             rxdas_roundtrip_interfaces_artifact
             rxdas_roundtrip_large_binary_alias_artifact
             rxdas_graph_error_artifact
-            test_disassembler_dump
 )
 
 crexx_finalize_directory_qa_tiers()
-
-# Published products owned by this component.
-crexx_install_targets(rxdas)

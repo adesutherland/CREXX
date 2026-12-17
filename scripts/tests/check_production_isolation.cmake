@@ -321,13 +321,13 @@ function(crexx_check_isolation_oracle)
     file(REMOVE "${_fixture}")
 
     file(WRITE "${_build}/qa-build-targets.tsv"
-        "rxfnsl_rxas_assemble\tUTILITY\t\nllrxas\tEXECUTABLE\t\nrxfnsl_target\tUTILITY\t\n")
+        "rxfnsl_rxas_assemble\tUTILITY\t\nrxas\tEXECUTABLE\t\nrxfnsl_target\tUTILITY\t\n")
     crexx_inspect_isolation("${_build}" _errs)
     if(NOT "registered research target: rxfnsl_target" IN_LIST _errs)
         _crexx_fail_oracle("${_temporary}" "failed to detect registered research target rxfnsl_target")
     endif()
     if("registered research target: rxfnsl_rxas_assemble" IN_LIST _errs OR
-       "registered research target: llrxas" IN_LIST _errs)
+       "registered research target: rxas" IN_LIST _errs)
         _crexx_fail_oracle("${_temporary}" "promoted production targets rejected as research")
     endif()
 

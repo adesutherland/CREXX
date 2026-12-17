@@ -22,6 +22,7 @@
  * SOFTWARE.
  */
 
+/* Guest-only linker for CMS MODULE and TSO load-module recipes. */
 #include <ctype.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -31,7 +32,7 @@
 #include "platform.h"
 #include "rxbin.h"
 #include "rxsignature.h"
-#include "../binutils/rxcore_bindings.h"
+#include "../../binutils/rxcore_bindings.h"
 
 typedef struct string_list {
     char **items;

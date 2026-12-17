@@ -33,10 +33,10 @@ is parked; the standard SDK and native tools do not prepare it.
 | Shared target transformations | `lib/rxfnsl/target/lltargetcleanup.crexx`: `cleanup`; `lib/rxfnsl/target/lltargetnormalize.crexx`: `normalize`, `explicit`, `bindings`, `placement`, `codeview`. |
 | Target proofs and effects | `lib/rxfnsl/target/lltargettransfer.crexx`; `lib/rxfnsl/target/lltargetsummary.crexx`; `lib/rxfnsl/target/rrxasssa.crexx`. |
 | Rich text / linked-image optimization | `langtools/rxas/rrxasopt-cli.crexx` → `lib/rxfnsl/target/io/rrxasopt.crexx`: `service.optimise`; `langtools/rxas/rrxaspost-cli.crexx` → `lib/rxfnsl/target/io/rrxaspost.crexx`: `optimise`. |
-| Level L physical assembly | `langtools/rxas/rrxas-cli.crexx` → `lib/rxfnsl/target/io/rrxasassemble.crexx`: `service`; machine binding in `lib/rxfnsl/target/io/rrxasmachine.crexx`. |
-| Native assembler passes | `assembler/rxasmain.c`: `main`; `assembler/rxas_opt.c`: `rxasquev`, `optimise`, `flushopt`; `assembler/rxas_flow.c`: `rxas_flow_optimise`; `assembler/rxas_flow_pass.c`: pass routing; `assembler/rxasassm.c`: `backptch`. |
-| Native graph/proof/rewrite | `assembler/rxas_flow_graph.c`, `assembler/rxas_flow_analysis.c`, `assembler/rxas_flow_signal.c`, `assembler/rxas_flow_ssa.c`, `assembler/rxas_flow_use.c`, `assembler/rxas_flow_proof.c`, `assembler/rxas_flow_rewrite.c`. |
-| Linker and VM | `linker/rxlinkmain.c`: `main`; `interpreter/rxvmmain.c`: `main`; `interpreter/rxvmintp.c`: execution core; `interpreter/CMakeLists.txt`: concrete `rxbvm`/`rxtvm`, product `rxvm`. |
+| Product assembly | Repository `langtools/rxas/llrxas-cli.crexx` and `lib/rxfnsl/assemble/llrxasassemble.crexx` use the shared catalogue, graph and encoder. |
+| Physical optimisation and inlining | Repository `lib/rxfnsl/rxas/llrxi1splice.crexx` owns the physical passes and splicing. `llrxi1capsule.crexx` owns sealing. |
+| Bootstrap assembly | `assembler/rxasmain.c`, `rxas_boot_scan.c`, `rxas_boot_parse.c` and `rxasassm.c` provide direct, unoptimised emission in `rxas-boot`. |
+| Linker and VM | `langtools/rxlink/llrxlink-cli.crexx` uses `lib/rxfnsl/rxas/llrxlink.crexx`. `interpreter/rxvmmain.c` and `interpreter/rxvmintp.c` provide the execution path for `rxbvm` and `rxtvm`. |
 
 Bootstrap and existing controls MUST be reused, not reinvented:
 

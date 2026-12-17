@@ -16,17 +16,17 @@ set(RXFNSL_REXX_TARGETS)
 foreach(_module IN LISTS RXFNSL_REXX_MODULES)
   list(APPEND RXFNSL_REXX_BINS "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
   # Independent Make import roots must wait for one canonical producer.
-  add_custom_target(rxfnsl_${_module}
+  add_custom_target(${_stage_prefix}rxfnsl_${_module}
     DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
-  list(APPEND RXFNSL_REXX_TARGETS rxfnsl_${_module})
+  list(APPEND RXFNSL_REXX_TARGETS ${_stage_prefix}rxfnsl_${_module})
 endforeach()
 
 set(_rxfnsl_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports")
-crexx_add_import_root(rxfnsl_imports
+crexx_add_import_root(${_stage_prefix}rxfnsl_imports
   DIRECTORY "${_rxfnsl_import_root}"
   OUTPUT_VARIABLE _rxfnsl_import_files
-  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-  DEPENDS library
+  FILES "${_stage_bin}/library.rxbin"
+  DEPENDS ${_stage_prefix}library
   COMMENT "Staging deterministic Level L imports ...")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../unicode/Properties.cmake")
@@ -98,14 +98,14 @@ foreach(_binfile IN LISTS RXFNSL_REXX_BINS)
   set(_module_dep_targets)
   foreach(_dep IN LISTS _module_dep_names)
     list(APPEND _module_deps "${CMAKE_CURRENT_BINARY_DIR}/${_dep}.rxbin")
-    list(APPEND _module_dep_targets rxfnsl_${_dep})
+    list(APPEND _module_dep_targets ${_stage_prefix}rxfnsl_${_dep})
   endforeach()
   set(_module_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports/${_basename}")
-  crexx_add_import_root(rxfnsl_${_basename}_imports
+  crexx_add_import_root(${_stage_prefix}rxfnsl_${_basename}_imports
     DIRECTORY "${_module_import_root}"
     OUTPUT_VARIABLE _module_import_files
-    FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" ${_module_deps}
-    DEPENDS library ${_module_dep_targets}
+    FILES "${_stage_bin}/library.rxbin" ${_module_deps}
+    DEPENDS ${_stage_prefix}library ${_module_dep_targets}
     COMMENT "Staging deterministic Level L imports for ${_basename} ...")
   crexx_add_fixture_command(
     OUTPUT "${_binfile}"
@@ -121,7 +121,7 @@ foreach(_binfile IN LISTS RXFNSL_REXX_BINS)
     COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${_basename}"
     DEPENDS
       "${_module_source}"
-      rxfnsl_${_basename}_imports
+      ${_stage_prefix}rxfnsl_${_basename}_imports
       ${_module_import_files}
       rxc
       rxas
@@ -133,7 +133,7 @@ endforeach()
 
 set(_rxfnsl_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_rxfnsl_link_image "${_rxfnsl_link_root}/rxfnsl.rxbin")
-set(_rxfnsl_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin")
+set(_rxfnsl_publish_image "${_stage_bin}/rxfnsl.rxbin")
 set(_rxfnsl_publish_temp "${_rxfnsl_publish_image}.tmp-$<CONFIG>")
 set(_rxfnsl_control_file "${CMAKE_CURRENT_BINARY_DIR}/rxfnsl_link_$<CONFIG>.ctl")
 string(CONCAT _rxfnsl_control_text
@@ -162,14 +162,14 @@ crexx_add_fixture_command(
 )
 
 add_custom_command(OUTPUT "${_rxfnsl_publish_image}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_stage_bin}"
   COMMAND ${CMAKE_COMMAND} -E copy "${_rxfnsl_link_image}" "${_rxfnsl_publish_temp}"
   COMMAND ${CMAKE_COMMAND} "-DINPUT=${_rxfnsl_publish_temp}" "-DOUTPUT=${_rxfnsl_publish_image}"
     -P "${CREXX_PUBLISH_SCRIPT}"
   DEPENDS "${_rxfnsl_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
-add_custom_target(rxfnsl ALL
+add_custom_target(${_stage_prefix}rxfnsl ALL
   DEPENDS "${_rxfnsl_publish_image}"
 )
 
-add_dependencies(rxfnsl library ${RXFNSL_REXX_TARGETS})
+add_dependencies(${_stage_prefix}rxfnsl ${_stage_prefix}library ${RXFNSL_REXX_TARGETS})
 set(RXFNSL_BASE_BINS "${RXFNSL_REXX_BINS}" PARENT_SCOPE)

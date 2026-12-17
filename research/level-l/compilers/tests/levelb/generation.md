@@ -10,7 +10,10 @@ rxbvm generation.rxbin generation_sources.rxbin library.rxbin rxfs.rxplugin \
 
 The prepared build supplies the four linked G0 tools (`rxlang`, `llrxc-b`,
 `llrxas` and `llrxlink`), the generated ISA catalogue source, and the `rxfs`
-provider and contract. The check copies its source inputs into a temporary
+provider and contract. The harness keeps the logical names `llrxas` and
+`llrxlink` for the linked images in both generations. The forged G0
+commands are `bin/rxas` and `bin/rxlink`.
+The check copies its source inputs into a temporary
 directory (or `--work <dir>`) and verifies the pinned Unicode `SHA256SUMS` in
 pure Level B before building both generations. Every source unit comes from the
 promoted `'ordinary'` production packages (`library`, `rxfnsl`, `rxfnsl-rxas`,

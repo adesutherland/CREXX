@@ -279,10 +279,10 @@ The RXAS package also supplies the pure Rexx semantic graph builder, RXTB task
 binding and bounded single-module encoder for assembler and linker consumers.
 See the [semantic graph API](doc/rxas-design.md#semantic-graphs-and-task-bindings).
 
-Build the pure-Rexx linker with `cmake --build cmake-build-debug --target llrxlink`.
-Run `cmake-build-debug/bin/llrxlink -o app main.rxbin helpers.rxbin` or use
+Build the pure-Rexx linker with `cmake --build cmake-build-debug --target rxlink`.
+Run `cmake-build-debug/bin/rxlink -o app main.rxbin helpers.rxbin` or use
 the [link job API](doc/rxas-design.md#linking-rxbin-images) in a Level B program.
-The build still uses native `rxlink`. Use `--no-inline` with `llrxlink` to
+The product build uses this same linker. Use `--no-inline` to
 compare ordinary calls with eligible cross-module expansions.
 
 The [RXAS guide](doc/rxas-design.md#construct-one-function) supplies a complete

@@ -50,4 +50,4 @@ add_custom_command(
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 
-add_custom_target(library-rxas ALL DEPENDS "${RXXFNSB_RXAS_ARCHIVE}")
+add_custom_target(${_stage_prefix}library-rxas ALL DEPENDS "${RXXFNSB_RXAS_ARCHIVE}")

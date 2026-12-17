@@ -6,7 +6,7 @@ option(CREXX_FORGE_LEVEL_L_TOOLS
 option(CREXX_FORGE_DEBUG_TOOLS "Exercise native Level L tool packaging in Debug" OFF)
 option(CREXX_BOOTSTRAP_HOST_TOOLS "Build stripped native host tools when LLVM is available" OFF)
 option(CREXX_FORGE_PRODUCTION_RXAS
-        "Compile production pure-Rexx llrxas to native via rxforge -O2 when available"
+        "Compile production pure-Rexx rxas to native via rxforge -O2 when available"
         ON)
 
 # Package a linked RXBIN image as a native executable target, either via the
@@ -69,15 +69,15 @@ function(crexx_add_packed_executable TARGET_NAME)
         endif()
         set(_pack_gc_stem "${_launcher_stem}-pack-gc")
         set(_pack_gc_rxbin "${_pack_gc_stem}.rxbin")
-        # llrxlink bootstraps from its own *bytecode*. No installed tools
+        # rxlink bootstraps from its own *bytecode*. No installed tools
         # participate, and only a change to the GC payload requires repacking.
         set(_gc_command)
-        if(TARGET_NAME STREQUAL "llrxlink" AND TARGET rxbvm)
-            set(_gc_command $<TARGET_FILE:rxbvm> --no-autoload "${_image_rxbin}" -a)
-            set(_gc_deps rxbvm llrxlink_bytecode)
-        elseif(TARGET llrxlink AND NOT TARGET_NAME STREQUAL "llrxlink")
-            set(_gc_command $<TARGET_FILE:llrxlink>)
-            set(_gc_deps llrxlink)
+        if(TARGET_NAME STREQUAL "rxlink" AND TARGET rxbvm)
+            set(_gc_command $<TARGET_FILE:rxbvm> --no-autoload "${_image_rxbin}" $<TARGET_FILE:fs> -a)
+            set(_gc_deps rxbvm fs llrxlink_bytecode)
+        elseif(TARGET rxlink AND NOT TARGET_NAME STREQUAL "rxlink")
+            set(_gc_command $<TARGET_FILE:rxlink>)
+            set(_gc_deps rxlink)
         endif()
         if(_gc_command)
             set(_temporary "${_pack_gc_stem}.new.rxbin")

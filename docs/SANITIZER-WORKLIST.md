@@ -4376,6 +4376,11 @@ qualification and the complete supported Linux gate pass on `e3de72939`.
 
 ### SAN-001 — RXAS SSA value pointer retained across growth
 
+MB-STEP4B retires the C SSA implementation and its pointer-level unit test.
+The `rxas_copy_growth_contract` check preserves the 64-copy input for the
+bootstrap and product assemblers. It does not exercise the retired allocator.
+The repair evidence below applies to the historical native implementation.
+
 Status: closed for sanitizer assurance; the repair remains accepted for RCC-5
 publication and the complete supported Linux gate passes on `e3de72939`.
 

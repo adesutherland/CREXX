@@ -3,7 +3,10 @@ options levelb
 import rxfnsb
 import rxfs
 
-main: procedure = .int
+arg cliargs = .string[]
+return check_parity(cliargs)
+
+check_parity: procedure = .int
   arg argv = .string[]
   tools = .toolset()
   orig_cwd = .string; work = .string
@@ -247,7 +250,7 @@ format_argv: procedure = .string
   return res || ']'
 
 run_cmd: procedure = .string
-  arg argv = .string[], cwd = .string
+  arg argv = .string[], cwd = .string, quiet = 0
   out_text = .string; err_text = .string; cmd_rc = .int
   out_text = ''; err_text = ''
   address crexx 'cd :cwd'
@@ -259,10 +262,11 @@ run_cmd: procedure = .string
   if cmd_rc <> 0 then do
     call fail_now format_argv(argv) || ' exited ' || cmd_rc || ': ' || out_text || err_text
   end
+  if quiet then call assert_true out_text == '' & err_text == '', format_argv(argv) || ' produced output: ' || out_text || err_text
   return out_text
 
 run_expect_fail: procedure = .string
-  arg argv = .string[], cwd = .string
+  arg argv = .string[], cwd = .string, expected_status = -1
   out_text = .string; err_text = .string; cmd_rc = .int
   out_text = ''; err_text = ''
   address crexx 'cd :cwd'
@@ -272,7 +276,9 @@ run_expect_fail: procedure = .string
   if cmd_rc = 0 then do
     call fail_now format_argv(argv) || ' unexpectedly succeeded: ' || out_text || err_text
   end
-  return changestr('0d0a'x, out_text || err_text, '0a'x)
+  if expected_status >= 0 then call assert_true cmd_rc = expected_status, format_argv(argv) || ' exited ' || cmd_rc
+  call assert_true out_text == '', format_argv(argv) || ' wrote failure to stdout: ' || out_text
+  return changestr('0d0a'x, err_text, '0a'x)
 
 is_hex_char: procedure = .int
   arg ch = .string
@@ -353,7 +359,7 @@ check_srcstep_line: procedure = .int
     end
     clean = changestr(',', strip(line), ' ')
     if word(clean, 1) == '.srcstep' & word(clean, 2) == ordinal & ,
-       word(clean, 3) == ordinal & word(clean, 4) == '3' & ,
+       word(clean, 3) == ordinal & word(clean, 4) == '17' & ,
        word(clean, 5) == '"sample.rexx"' & word(clean, 6) == src_line then return 1
   end
   return 0
@@ -399,7 +405,7 @@ run_parity_suite: procedure = .void
   stems = .string[]; modes = .string[]; syms = .string[]; argv = .string[]; dir_entries = .string[]
   m = .int; s = .int; ov = .int; d = .int; exp_seal = .int; has_intabs = .int; same = .int
   mode = .string; stem = .string; out_img = .string; linked = .string
-  explicit_out = .string; explicit_chk = .string; atomic_target = .string
+  explicit_out = .string; atomic_target = .string
   before_bytes = .binary; after_bytes = .binary; bytecode_bytes = .binary; native_bytes = .binary
 
   nl = '0a'x
@@ -459,7 +465,9 @@ run_parity_suite: procedure = .void
     '   iadd r0,r0,a2' || nl || ,
     '   ret r0' || nl || ,
     '   .meta "legacy"=".inline" "I6;historical"' || nl || ,
-    '   .meta "short"=".inline" 0x52584931' || nl
+    '   .meta "short"=".inline" 0x52584931' || nl || ,
+    'mathlib.identity() .locals=0 .expose=mathlib.identity' || nl || ,
+    '   ret a1' || nl
 
   ignored = compile_classic(work, tools.rxc(), imports, 'intabs', tools.source() || '/lib/rxfnsb/rexx/intabs.crexx', 1)
   ignored = compile_classic(work, tools.rxc(), imports, 'main', prog_src, 0)
@@ -522,7 +530,13 @@ run_parity_suite: procedure = .void
       if stem == 'callee' then do
         call assert_true pos('.meta "legacy"=".inline" "I6;historical"', das_text) > 0, 'missing legacy inline metadata in callee-' || mode
         call assert_true pos('.meta "short"=".inline" 0x52584931', das_text) > 0, 'missing short inline metadata in callee-' || mode
-        if mode \== 'off' then call assert_true syms[0] = 2, 'expected 2 sealed procedures in callee-' || mode
+        /* Both leaves qualify. The caller passes two owned locals to
+         * CALL2, so it needs its original frame until that call is gone. */
+        if mode \== 'off' then do
+          call assert_true syms[0] = 2, 'expected only the two leaf seals in callee-' || mode
+          call assert_true array_has_exact(syms, 'mathlib.identity'), 'missing identity seal in callee-' || mode
+          call assert_true array_has_exact(syms, 'mathlib.triple_plus'), 'missing triple_plus seal in callee-' || mode
+        end
       end
       if stem == 'lines' then do
         call assert_true check_srcstep_line(das_text, '1', '7') & check_srcstep_line(das_text, '2', '8'), 'missing .line -> .srcstep lowering in lines-' || mode
@@ -600,10 +614,12 @@ run_parity_suite: procedure = .void
     call assert_true pos('call2 ', das_text) = 0, 'expected RXI1 call-DAG splice to inline call2 in ' || linked
   end
 
-  /* Explicit --seal-inline / --no-seal-inline override and suffixless -o exact output path. */
+  call check_cli_contract tools, work
+
+  /* Explicit --seal-inline / --no-seal-inline override and -o stem. */
   do ov = 1 to 2
     explicit_out = work || '/explicit-output'
-    if rxfs..isfile(explicit_out) then ignored_rc = rxfs..delete(explicit_out)
+    if rxfs..isfile(explicit_out || '.rxbin') then ignored_rc = rxfs..delete(explicit_out || '.rxbin')
     call arraydrop argv
     call arrayappend argv, tools.llrxas()
     if ov = 1 then do
@@ -621,14 +637,11 @@ run_parity_suite: procedure = .void
     call arrayappend argv, explicit_out
     call arrayappend argv, 'intabs'
     ignored = run_cmd(argv, work)
-    call assert_true rxfs..isfile(explicit_out) & (rxfs..isfile(explicit_out || '.rxbin') = 0), 'suffixless -o path contract violated'
-
-    explicit_chk = work || '/explicit-check.rxbin'
-    call copy_binary_file explicit_out, explicit_chk
+    call assert_true rxfs..isfile(explicit_out || '.rxbin') & (rxfs..isfile(explicit_out) = 0), 'suffixless -o failed to produce .rxbin'
     call arraydrop argv
     call arrayappend argv, tools.rxdas()
     call arrayappend argv, '-p'
-    call arrayappend argv, explicit_chk
+    call arrayappend argv, explicit_out || '.rxbin'
     das_text = run_cmd(argv, work)
     call collect_rxi1_symbols das_text, syms
     has_intabs = array_has_exact(syms, 'rxfnsb.intabs')
@@ -640,13 +653,16 @@ run_parity_suite: procedure = .void
   call arrayappend argv, tools.llrxas()
   call arrayappend argv, '--version'
   das_text = run_cmd(argv, work)
-  call assert_true pos('cREXX llrxas', das_text) > 0, 'missing llrxas --version banner'
+  call assert_true pos('cREXX rxas ', das_text) = 1, 'missing rxas --version banner'
+  argv[2] = '--help'
+  das_text = run_cmd(argv, work)
+  call assert_true pos('Usage: rxas ', das_text) = 1, 'missing rxas --help usage'
 
   call arraydrop argv
   call arrayappend argv, tools.llrxlink()
   call arrayappend argv, '--version'
   das_text = run_cmd(argv, work)
-  call assert_true pos('cREXX llrxlink', das_text) > 0, 'missing llrxlink --version banner'
+  call assert_true pos('cREXX rxlink', das_text) > 0, 'missing rxlink --version banner'
 
   call arraydrop argv
   call arrayappend argv, tools.llrxlink()
@@ -658,7 +674,7 @@ run_parity_suite: procedure = .void
   call arrayappend argv, tools.llrxas()
   call arrayappend argv, '-O3'
   call arrayappend argv, 'intabs'
-  fail_out = run_expect_fail(argv, work)
+  fail_out = run_expect_fail(argv, work, 2)
   call assert_true pos('LL_RXAS_OPTIONS:', fail_out) > 0, 'missing LL_RXAS_OPTIONS diagnostic for -O3'
 
   call arraydrop argv
@@ -730,4 +746,119 @@ run_parity_suite: procedure = .void
   do d = 1 to dir_entries[0]
     call assert_true pos('.stage-', dir_entries[d]) = 0 & pos('.llrxc-stage', dir_entries[d]) = 0, 'leftover staging artifact after failed assembly: ' || dir_entries[d]
   end
+  return
+
+/** Verify the command against handwritten instruction, search and stream expectations. */
+check_cli_contract: procedure = .void
+  arg tools = .toolset, work = .string
+  argv = .string[]
+  argv[1] = tools.llrxas()
+  argv[2] = '-o'
+  argv[3] = 'default-seal.RxBiN'
+  argv[4] = 'intabs'
+  ignored = run_cmd(argv, work, 1)
+  call assert_true rxfs..isfile(work || '/default-seal.RxBiN'), 'mixed-case output suffix was not retained'
+  default_image = readbinary(work || '/default-seal.RxBiN')
+  o1_image = readbinary(work || '/intabs-o1.rxbin')
+  same = 0
+  assembler bineq same,default_image,o1_image
+  call assert_true same, 'default image differs from independently checked O1 seal'
+
+  call arraydrop argv
+  argv[1] = tools.llrxas()
+  argv[2] = '-d'
+  argv[3] = '-O0'
+  argv[4] = '-e'
+  argv[5] = 'uTf8'
+  argv[6] = '-o'
+  argv[7] = 'no-opt'
+  argv[8] = 'intabs'
+  output = run_cmd(argv, work)
+  call assert_true pos('LL_RXAS_STAGE: level=0|',output) > 0, 'missing -d stage accounting'
+  off_image = readbinary(work || '/intabs-off.rxbin')
+  actual = readbinary(work || '/no-opt.rxbin')
+  assembler bineq same,actual,off_image
+  call assert_true same, '-O0 differs from independently checked -n'
+
+  first = work || '/first root'
+  second = work || '/second root'
+  call assert_true ensure_dir(first) = 0 & ensure_dir(second) = 0, 'could not create search roots'
+  call copy_binary_file work || '/callee.rxas', second || '/found.rxas'
+  call write_text_file first || '/found.rxas', 'main() .locals=0' || '0a'x || ' ret 73' || '0a'x
+  argv[2] = '--stats'
+  argv[3] = '-l'
+  argv[4] = work || '/absent;' || first || ';;' || second
+  argv[5] = '-E'
+  argv[6] = 'utf-8'
+  argv[7] = '-O2'
+  argv[8] = 'found'
+  output = run_cmd(argv, work)
+  call assert_true pos('LL_RXAS_STAGE: level=2|',output) > 0, 'missing --stats stage accounting'
+  call assert_true rxfs..isfile(work || '/found.rxbin'), '-l default output not in working directory'
+  call arraydrop argv
+  argv[1] = tools.vm_at(1)
+  argv[2] = '--no-autoload'
+  argv[3] = 'found.rxbin'
+  address crexx 'run :argv[]'
+  call assert_true rc = 73, '-l ignored first matching directory'
+
+  /* A directory cannot be replaced by an image. Bare output names may
+   * fall through to a search root, explicit paths may not. */
+  call assert_true ensure_dir(work || '/blocked.rxbin') = 0, 'cannot set up blocked destination'
+  call arraydrop argv
+  argv[1] = tools.llrxas()
+  argv[2] = '-l'
+  argv[3] = work || '/absent;' || first || ';' || second
+  argv[4] = '-o'
+  argv[5] = './blocked'
+  argv[6] = 'found'
+  ignored = run_expect_fail(argv, work, 1)
+  call assert_true rxfs..isfile(first || '/blocked.rxbin') = 0, 'explicit path unexpectedly redirected'
+  argv[5] = 'blocked'
+  ignored = run_cmd(argv, work, 1)
+  call assert_true rxfs..isdir(work || '/blocked.rxbin'), 'overwrote blocked directory'
+  call assert_true rxfs..isfile(second || '/blocked.rxbin') = 0, 'output skipped usable first root'
+  call arraydrop argv
+  do machine = 1 to tools.vm_count()
+    argv[1] = tools.vm_at(machine)
+    argv[2] = '--no-autoload'
+    argv[3] = first || '/blocked.rxbin'
+    address crexx 'run :argv[]'
+    call assert_true rc = 73, 'wrong -l fallback image on ' || argv[1]
+  end
+
+  nl = '0a'x
+  call write_text_file work || '/module-constant.rxas', 'main() .locals=2' || nl || ,
+      ' .const payload binary 0x410042' || nl || ' blen r1,payload' || nl || ' ret r1' || nl
+  call arraydrop argv
+  argv[1] = tools.llrxas()
+  argv[2] = 'module-constant.rxas'
+  ignored = run_cmd(argv, work, 1)
+  argv[1] = tools.vm_at(1)
+  argv[2] = '--no-autoload'
+  argv[3] = 'module-constant.rxbin'
+  address crexx 'run :argv[]'
+  call assert_true rc = 3, 'procedure-placed .const did not yield the three binary bytes'
+
+  call arraydrop argv
+  argv[1] = tools.llrxas()
+  argv[2] = '-E'
+  output = run_expect_fail(argv, work, 2)
+  call assert_true pos('LL_RXAS_OPTIONS:',output) > 0, 'missing encoding-value diagnostic'
+  argv[2] = '-e'
+  argv[3] = 'IBM1047'
+  argv[4] = 'intabs'
+  output = run_expect_fail(argv, work, 2)
+  call assert_true pos('unsupported text encoding',output) > 0, 'unsupported encoding diagnostic'
+
+  call arraydrop argv
+  argv[1] = tools.llrxas()
+  argv[2] = '-a'
+  output = run_cmd(argv, work)
+  call assert_true pos('Platform:',output) > 0 & pos('Pointer width:',output) > 0, 'missing architecture fields'
+  argv[2] = '-i'
+  output = space(run_cmd(argv, work))
+  call assert_true pos('0x0001 load {REG,INT} Load op1 with op2',output) > 0, 'missing LOAD_REG_INT listing'
+  call assert_true pos('0x001f br {ID} Branch to op1',output) > 0, 'missing BR_ID listing'
+  call assert_true pos('0x0000 ',output) = 0 & pos('0x0131 ',output) = 0 & pos('0x0132 ',output) = 0, 'internal opcode listed'
   return

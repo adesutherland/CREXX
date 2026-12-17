@@ -137,7 +137,6 @@ execute_process(
                 "-DEXPECTED_CREXX_CORE_VERSION=${CREXX_VERSION_CORE}"
                 "-DEXPECTED_CREXX_PREFIX=${prefix}"
                 "-DEXPECTED_CREXX_VERSION=definitely-not-${CREXX_VERSION}"
-                "-DFORBIDDEN_CREXX_SOURCE_DIR=${CREXX_SOURCE_DIR}"
         OUTPUT_VARIABLE mismatch_out
         ERROR_VARIABLE mismatch_err
         RESULT_VARIABLE mismatch_res)
@@ -154,7 +153,6 @@ run_checked("configure external plugin from installed CREXX package"
                 "-DEXPECTED_CREXX_CORE_VERSION=${CREXX_VERSION_CORE}"
                 "-DEXPECTED_CREXX_PREFIX=${prefix}"
                 "-DEXPECTED_CREXX_VERSION=${CREXX_VERSION}"
-                "-DFORBIDDEN_CREXX_SOURCE_DIR=${CREXX_SOURCE_DIR}"
         WORKING_DIRECTORY "${WORK_ROOT}")
 
 run_checked("build external plugin verbosely"
@@ -415,8 +413,12 @@ execute_process(
         RESULT_VARIABLE missing_import_res)
 file(APPEND "${command_log}"
         "\n[reject missing compiler import path]\nexit=${missing_import_res}\nstdout:\n${missing_import_out}\nstderr:\n${missing_import_err}\n")
-if(missing_import_res EQUAL 0)
-    message(FATAL_ERROR "Compiler unexpectedly found the external plugin without its import path")
+# Qualify one call from each provider so missing declarations cannot be
+# mistaken for unused imports. An unrelated compiler failure is not a pass.
+if(NOT missing_import_res MATCHES "^[1-9][0-9]*$" OR
+        NOT "${missing_import_out}${missing_import_err}" MATCHES "#FUNCTION_NOT_FOUND[^\n]*cri07_sdk_probe[.][.]sdkversion" OR
+        NOT "${missing_import_out}${missing_import_err}" MATCHES "#FUNCTION_NOT_FOUND[^\n]*cri08_const_cpp[.][.]cppconst")
+    message(FATAL_ERROR "Expected both missing SDK declarations.\n${missing_import_out}${missing_import_err}")
 endif()
 
 foreach(mode IN ITEMS opt noopt)

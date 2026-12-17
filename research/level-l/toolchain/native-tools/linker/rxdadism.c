@@ -35,9 +35,9 @@
 #include "platform.h"
 #include "rxas.h"
 #include "rxdadism.h"
-#include "../binutils/include/rxdefs.h"
-#include "../binutils/include/rxjtable.h"
-#include "../binutils/include/rxnumparse.h"
+#include "rxdefs.h"
+#include "rxjtable.h"
+#include "rxnumparse.h"
 #include "rxfloatformat.h"
 
 /* Max buffer size - todo change to a dynamic solution */
@@ -155,7 +155,7 @@ static size_t rxda_quote_delimited(char *buffer, size_t capacity,
     return encoded > SIZE_MAX - 2u ? SIZE_MAX : encoded + 2u;
 }
 
-size_t rxda_quote_text(char *buffer, size_t capacity,
+static size_t rxda_quote_text(char *buffer, size_t capacity,
                        const char *source, size_t length) {
     return rxda_quote_delimited(buffer, capacity, source, length, '"');
 }
@@ -532,7 +532,7 @@ static size_t get_func_string(bin_space *pgm, char* buffer, size_t buffer_len, s
 /* Get the register name string
  * Returns the number of characters that would have been written assuming the
  * buffer was big enough - like snprintf() */
-static size_t get_reg_string(bin_space *pgm, char* buffer, size_t buffer_len, int r, int globals, int locals) {
+static size_t get_reg_string(char* buffer, size_t buffer_len, int r, int globals, int locals) {
     size_t out_len;
 
     if (r < locals)
@@ -624,7 +624,7 @@ static size_t disassemble_operand(bin_space *pgm,
             break;
         case OP_REG:
             r = (int)pgm->binary[index].index;
-            out_len = get_reg_string(pgm, buffer, buffer_len, r, globals, locals);
+            out_len = get_reg_string(buffer, buffer_len, r, globals, locals);
             break;
         case OP_FUNC:
             ix = pgm->binary[index].index;
@@ -880,7 +880,7 @@ static rxda_jtable *rxda_collect_jtables(bin_space *pgm, code_line *source,
         int table_operand;
 
         if (source[instruction].flags == show_proc) procedure_start = instruction;
-        if (rxda_jump_info(op, &mode, &table_operand) && table_operand < operand_count) {
+        if (rxda_jump_info(op, &mode, &table_operand) && (size_t)table_operand < operand_count) {
             size_t pool_index = pgm->binary[instruction + 1u + (size_t)table_operand].index;
             rxda_jtable *table = rxda_find_jtable(tables, pool_index);
             if (!table) {
@@ -1243,7 +1243,7 @@ static void output_imported_proc_meta(FILE *stream, module_file *module, bin_spa
 /* Print class/layout and clear metadata at the procedure-start address. The
  * defined header must already be emitted: an earlier imported declaration may
  * still be the assembler/typed reader context, which cannot own these forms. */
-static void output_meta_pre_proc(FILE *stream, module_file *module, bin_space *pgm, size_t address, int globals, int locals) {
+static void output_meta_pre_proc(FILE *stream, module_file *module, bin_space *pgm, size_t address) {
     char line_buffer[MAX_LINE_SIZE];
     int  m;
     m  = get_first_meta_at(module, address);
@@ -1449,7 +1449,7 @@ static void output_meta_post_proc(FILE *stream, module_file *module, bin_space *
                 fprintf(stream, "%s",line_buffer);
                 get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->type);
                 fprintf(stream, " %s",line_buffer);
-                get_reg_string(pgm, line_buffer, MAX_LINE_SIZE, (int)mentry->reg, globals, locals);
+                get_reg_string(line_buffer, MAX_LINE_SIZE, (int)mentry->reg, globals, locals);
                 fprintf(stream, " %s\n",line_buffer);
             }
             break;
@@ -1608,7 +1608,7 @@ static void output_meta(FILE *stream, module_file *module, bin_space *pgm, size_
                 fprintf(stream, "%s",line_buffer);
                 get_const_string(pgm, line_buffer, MAX_LINE_SIZE, mentry->type);
                 fprintf(stream, " %s",line_buffer);
-                get_reg_string(pgm, line_buffer, MAX_LINE_SIZE, (int)mentry->reg, globals, locals);
+                get_reg_string(line_buffer, MAX_LINE_SIZE, (int)mentry->reg, globals, locals);
                 fprintf(stream, " %s\n",line_buffer);
             }
             break;
@@ -1693,7 +1693,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
         size_t num_ops = rxop_format_operand_count(op->format);
         size_t k;
 
-        if (num_ops != pgm->binary[j].instruction.no_ops) {
+        if (num_ops != (size_t)pgm->binary[j].instruction.no_ops) {
             printf("BINARY ERROR - Instruction operand count mismatch @ 0x%.6x\n",(int)j);
         }
 
@@ -2083,7 +2083,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
     /* Pass 2b - Exposed Registers and procedures exposed from external modules
      * Note that the compiler does not put all these at the top - but hey this is the easiest way for us */
     i = module->header.expose_head;
-    while (i != -1) {
+    while (i != SIZE_MAX) {
         entry = (chameleon_constant *)(pgm->const_pool + i);
         if (entry->type == EXPOSE_PROC_CONST) {
             eentry = (expose_proc_constant *)entry;
@@ -2148,7 +2148,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                         eentry->index);
                 line_buffer[0] = 0;
             }
-            output_meta_pre_proc(stream, module, pgm, i, globals, locals);
+            output_meta_pre_proc(stream, module, pgm, i);
             output_meta_post_proc(stream, module, pgm, i, globals, locals);
             rxda_output_jtable_declarations(stream, jump_tables, i);
         }
@@ -2189,7 +2189,7 @@ static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
                     fputc(',', stream);
                     instruction_width++;
                 }
-                if (k == table_operand) {
+                if (k == (size_t)table_operand) {
                     size_t pool_index = pgm->binary[i].index;
                     rxda_jtable *table = rxda_find_jtable(jump_tables, pool_index);
                     if (table && table->valid) {

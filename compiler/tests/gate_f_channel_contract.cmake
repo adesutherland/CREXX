@@ -76,7 +76,8 @@ execute_process(
         OUTPUT_VARIABLE out
         ERROR_VARIABLE err
         RESULT_VARIABLE result)
-if(result EQUAL 0 OR NOT "${out}${err}" MATCHES "invalid operand")
+if(NOT result STREQUAL "1" OR EXISTS "${WORK_DIR}/wrong_arity.rxbin" OR
+        NOT err MATCHES "line 3, column 2" OR NOT err MATCHES "unknown instruction/operand signature: chanopen/RRRR")
     message(FATAL_ERROR
             "wrong channel arity was not rejected precisely:\n${out}${err}")
 endif()
@@ -89,8 +90,8 @@ execute_process(
         OUTPUT_VARIABLE out
         ERROR_VARIABLE err
         RESULT_VARIABLE result)
-if(result EQUAL 0 OR NOT "${out}${err}" MATCHES
-        "channel instruction output registers must be distinct")
+if(NOT result STREQUAL "1" OR EXISTS "${WORK_DIR}/duplicate_output.rxbin" OR
+        NOT err MATCHES "line 3, column 2" OR NOT err MATCHES "channel output registers must be distinct")
     message(FATAL_ERROR
             "duplicate channel outputs were not rejected precisely:\n${out}${err}")
 endif()
@@ -109,6 +110,7 @@ file(WRITE "${WORK_DIR}/release_arity.rxas"
      ".globals=0\nmain() .locals=3\n chanrelease r0,r1\n ret\n")
 execute_process(COMMAND "${RXAS}" -o "${WORK_DIR}/release_arity" "${WORK_DIR}/release_arity.rxas"
                 RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
-if(result EQUAL 0 OR NOT "${out}${err}" MATCHES "invalid operand")
+if(NOT result STREQUAL "1" OR EXISTS "${WORK_DIR}/release_arity.rxbin" OR
+        NOT err MATCHES "line 3, column 2" OR NOT err MATCHES "unknown instruction/operand signature: chanrelease/RR")
     message(FATAL_ERROR "wrong release arity was not rejected precisely:\n${out}${err}")
 endif()

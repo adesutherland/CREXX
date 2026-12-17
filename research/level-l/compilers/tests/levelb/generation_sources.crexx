@@ -1421,6 +1421,7 @@ source_inventory: procedure = .generation_inventory
   names[1] = 'llbinmeta'
   names[2] = 'llfileoutput'
   names[3] = 'llrxastext'
+  names[4] = 'llpublish'
   call queue_rex_sources root, 'common', langtools || '/common', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
   if err <> '' then do
     call inv.fail(err)
