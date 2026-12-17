@@ -54,9 +54,10 @@ crexx_add_tool_command(
         DEPENDS rxc rxas rxbuild_reader_imports ${_rxbuild_imports}
                 "${_crexx_rxbuild_source}"
         VERBATIM)
+# The compiler rewrites RXAS on every refresh. Use that as Make's primary
+# output because the assembler preserves the timestamp of identical RXBIN.
 crexx_add_tool_command(
-        OUTPUT ${_crexx_rxbuild_demo_rxbin}
-        BYPRODUCTS ${_crexx_rxbuild_demo_rxas}
+        OUTPUT ${_crexx_rxbuild_demo_rxas} ${_crexx_rxbuild_demo_rxbin}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/build"
         COMMAND $<TARGET_FILE:rxc>
                 --no-exe-import

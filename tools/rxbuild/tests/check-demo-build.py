@@ -64,6 +64,8 @@ add_library(rxvml INTERFACE)
 add_library(rxpashim INTERFACE)
 add_subdirectory(library)
 ''' + '\n'.join(declarations) + f'''
+include("{source.as_posix()}/cmake/CrexxToolDependencies.cmake")
+include("{source.as_posix()}/cmake/CrexxImportRoots.cmake")
 add_subdirectory("{source.as_posix()}/tools/rxbuild" rxbuild)
 ''')
         run([args.cmake, '-S', fixture, '-B', build, '-G', args.generator,
@@ -83,6 +85,7 @@ add_subdirectory("{source.as_posix()}/tools/rxbuild" rxbuild)
         run(command)  # No other target is built first to mask a missing edge.
         execute()
         initial = snapshot()
+        original_image = products[3].read_bytes()
         run(command)
         assert snapshot() == initial, 'unchanged inputs regenerated the demo'
 
@@ -96,9 +99,18 @@ add_subdirectory("{source.as_posix()}/tools/rxbuild" rxbuild)
                     (fixture/'library'/(name+'.rxbin')).touch()
                 run(command)
                 current = snapshot()
-                assert all(current[i] > previous[i] for i in [index, 2, 3]), (name, change, 'demo not rebuilt')
+                # Both import changes leave the same bytes. Check the compiler
+                # ran and the published image stayed identical and executable.
+                assert all(current[i] > previous[i] for i in [index, 2]), (name, change, 'demo not rebuilt')
+                assert products[3].read_bytes() == original_image, (name, change, 'changed image')
                 assert current[1-index] == previous[1-index], (name, change, 'unrelated import rebuilt')
                 execute()
+                run(command)
+                assert snapshot() == current, (name, change, 'repeated refresh')
+        products[3].unlink()
+        run(command)
+        assert products[3].read_bytes() == original_image, 'missing demo image not recovered'
+        execute()
         final = snapshot()
         run(command)
         assert snapshot() == final, 'final no-op regenerated the demo'
