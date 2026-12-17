@@ -844,6 +844,11 @@ components.
 Dead-write elimination must preserve terminal range checks even if no
 instruction reads the destination. This duty is independent of whether a
 handler can catch the error.
+The catalogue marks uncatchable instruction errors with
+`RXOP_SIGNAL_PROP_STATIC_NAMES_TERMINAL`. A general continuation mask can
+also include termination when an ordinary signal goes unhandled. Once
+binary consumers use literal operands, a dead private load of that literal
+can disappear. Live loads and observable reference or native cleanup remain.
 For a dead scalar attribute read the optimiser may omit a check when a
 preceding `SETATTRS` on the same local proves that the slot exists and
 the count is still valid.

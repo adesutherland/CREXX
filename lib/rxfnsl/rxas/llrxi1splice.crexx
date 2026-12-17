@@ -149,7 +149,9 @@ is_pure_dead_write_op: procedure = .int
   opfacts = .binary
   flw = .int; imp = .int; sem = .int; ctx_w = .int; obs = .int; peff = .int; rkind = .int
   bmask = .int; wmask = .int; maysig = .int
-  if op = 9 | op = 1 | op = 2 | op = 3 | op = 139 | op = 431 | op = 300 | op = 301 then return 1
+  /* A private binary literal may disappear after immediate substitution.
+   * Decimal LOAD still needs the ordinary plugin and numeric effect checks. */
+  if op = 9 | op = 1 | op = 2 | op = 3 | op = 139 | op = 300 | op = 301 then return 1
   if op = 5 | op = 6 | op = 7 | op = 8 | op = 340 | op = 432 then return 1
   opfacts = dereference opfacts_ref
   flw = <packed..int>(fbase + 1) opfacts
@@ -711,9 +713,11 @@ service: class
     /* Counted and fixed-argument calls leave any components not assigned by RET in the result object. */
     do op = 0 to sz - 1
       base = op * 20
-      /* Private signature flags follow the operand nibbles and table bit
-       * (28). Keep TERMINAL separate from catchable signal flow at +14. */
-      if (catalog.executioncontinuations(op) <and> 16) <> 0 then do
+      /* Bit 29 records an intrinsic instruction error, distinct from the
+       * catchable flow at +14. CONT_ALL includes terminal delivery even
+       * for a catchable allocation failure on an otherwise dead LOAD.
+       * RXOP_SIGNAL_PROP_STATIC_NAMES_TERMINAL identifies the self-error. */
+      if (catalog.signalproperties(op) <and> 64) <> 0 then do
         <packed..int>(base + 15) _opfacts = (<packed..int>(base + 15) _opfacts) <or> (1 <shl> 29)
       end
       if ((<packed..int>(base + 4) _opfacts) <and> 2) <> 0 & (<packed..int>(base) _opfacts) >= 3 then do

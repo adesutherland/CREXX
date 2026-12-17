@@ -197,6 +197,13 @@ the transition through MB-STEP4A.
        Verify the final digest at both definition and use after a second bind,
        preserve near-matches and leave all pools unchanged on alias conflict.
        Check imported task methods on thread and process pools in both VMs.
+   19. Distinguish a terminal range check from a dead binary literal
+       materialisation (MB-AC6). After immediate substitution, use the
+       existing dead private destination proof and the catalogue's failure
+       contract. Keep the range checks from step 17 and retain live loads.
+       Add no new solver or handler model. Check the handwritten W15 target,
+       including the surviving second literal and results 24 and 10, at O1
+       and O2. Use O0 as the unoptimised execution control on both VMs.
 
 **Follow-up on emitted code (Rexx physical optimiser owner).** Keep the
 handwritten targets in `tests/rxas_optimizer`. At the next optimisation step,

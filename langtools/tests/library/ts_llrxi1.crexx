@@ -2440,11 +2440,15 @@ call_expose_copy_checks: procedure = .int
   call b_w15.emit3(op_iadd_rrr, 2, 2, 4)
   call b_w15.emit1(op_retr, 2)
 
-  opt_w15 = sp.optimize_rxbin(b_w15.finish(), 1, 1, 1000000, 1000000, 0)
-  failures = failures + check(opt_w15.error() == '', 'W15 optimize_rxbin succeeds cleanly')
+  raw_w15 = .binary; opt_w15_l2 = .llrxi1splice..opt_result
+  raw_w15 = b_w15.finish()
+  opt_w15 = sp.optimize_rxbin(raw_w15, 1, 1, 1000000, 1000000, 0)
+  opt_w15_l2 = sp.optimize_rxbin(raw_w15, 2, 1, 1000000, 1000000, 0)
+  failures = failures + check(opt_w15.error() == '' & opt_w15_l2.error() == '', 'W15 optimize_rxbin succeeds at levels 1 and 2')
   txt_w15 = render_plain_rxas(opt_w15.rxbin())
   /* Pass 3 partitions pure unboxed i64 slots (cls=10: bgetu8 offset/accum) from whole-value slots
-   * (cls=14: bgetu16/bgetu32/blen/bineq), eliminating all 4 dead `load r, 0x070809000a000000` ops. */
+   * (cls=14: bgetu16/bgetu32/blen/bineq). Both procedures lose the dead binary
+   * materialisation. The other BINEQ operand still needs the live 0x0102 load. */
   exp_w15 = '.globals=0' || nl || nl
   exp_w15 = exp_w15 || 'drv_w15() .locals=4' || nl
   exp_w15 = exp_w15 || '   load r0,0' || nl
@@ -2467,6 +2471,7 @@ call_expose_copy_checks: procedure = .int
     say '--- EXPECT W15 ---'; say exp_w15
   end
   failures = failures + check(txt_w15 == exp_w15, 'W15 matches handwritten zero-copy binary-immediate RXAS witness')
+  failures = failures + check(render_plain_rxas(opt_w15_l2.rxbin()) == exp_w15, 'W15 second refinement matches the handwritten witness')
   p_w15 = tmp_dir || 'crexx_ts_llrxi1_w15.rxbin'
   wb_ok = (writebinary(p_w15, opt_w15.rxbin()) > 0)
   failures = failures + check(wb_ok, 'W15 write temporary optimized RXBIN008 module')
