@@ -431,6 +431,8 @@ def configure_vm(build, output, bootstrap, counts):
                 'CREXX_VM_HANDLER_PANEL', 'CREXX_LEVEL_G_BUILD_JOBS', 'CREXX_LEVEL_L_LEXER_WORKERS',
                 'ENABLE_LLAMA', 'ENABLE_PARSER_MODE', 'ENABLE_GTK', 'ENABLE_ODBC',
                 'DSLSH_SOURCE_DIR', 'LLVM_DIR', 'zstd_LIBRARY', 'zstd_INCLUDE_DIR'):
+        if counts and key in ('LLVM_DIR', 'zstd_LIBRARY', 'zstd_INCLUDE_DIR'):
+            continue
         value = config.get(key, cache.get(key))
         if value and not value.endswith('-NOTFOUND'):
             args.append(f'-D{key}={value}')
