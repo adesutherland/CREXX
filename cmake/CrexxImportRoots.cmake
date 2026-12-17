@@ -19,7 +19,7 @@ endfunction()
 # the generated-file relationship as well as the target-level ordering edge.
 function(crexx_add_import_root TARGET_NAME)
     set(options)
-    set(one_value_args DIRECTORY OUTPUT_VARIABLE COMMENT)
+    set(one_value_args DIRECTORY OUTPUT_VARIABLE COMMENT OBSOLETE)
     set(multi_value_args FILES DEPENDS)
     cmake_parse_arguments(
             CREXX_IMPORT
@@ -67,12 +67,33 @@ function(crexx_add_import_root TARGET_NAME)
     endforeach()
 
     set(_comment "Staging deterministic compiler imports for ${TARGET_NAME} ...")
+    # A retired provider can shadow the declarations in this private root.
+    # Only remove the named obsolete build output, never a directory sweep.
+    if(CREXX_IMPORT_OBSOLETE)
+        if(NOT CREXX_IMPORT_OBSOLETE MATCHES "^[A-Za-z0-9_-]+[.]rxbin$"
+                OR CREXX_IMPORT_OBSOLETE IN_LIST _output_names)
+            message(FATAL_ERROR "Invalid obsolete import for ${TARGET_NAME}")
+        endif()
+        set(_prune "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}-prune.cmake")
+        file(GENERATE OUTPUT "${_prune}" CONTENT
+            "file(REMOVE [==[${CREXX_IMPORT_DIRECTORY}/${CREXX_IMPORT_OBSOLETE}]==])\n")
+        list(APPEND _commands COMMAND "${CMAKE_COMMAND}" -P "${_prune}")
+    endif()
     if(CREXX_IMPORT_COMMENT)
         set(_comment "${CREXX_IMPORT_COMMENT}")
     endif()
 
+    # Make compares the primary output with every input even when a
+    # byte-identical projection keeps its timestamp. Consume that refresh
+    # once, while keeping each missing output recoverable.
+    set(_rule_outputs ${_outputs})
+    if(CMAKE_GENERATOR MATCHES "Makefiles")
+        set(_stamp "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}-imports.stamp")
+        list(PREPEND _rule_outputs "${_stamp}")
+        list(APPEND _commands COMMAND "${CMAKE_COMMAND}" -E touch "${_stamp}")
+    endif()
     add_custom_command(
-            OUTPUT ${_outputs}
+            OUTPUT ${_rule_outputs}
             COMMAND ${CMAKE_COMMAND} -E make_directory
                     "${CREXX_IMPORT_DIRECTORY}"
             ${_commands}

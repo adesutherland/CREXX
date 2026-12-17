@@ -170,6 +170,7 @@ set(RXFNSC_IMPORT_UNICODE "${RXFNSC_IMPORT_ROOT}/rxunicode-core.rxbin")
 set(RXFNSC_IMPORT_EXITS "${RXFNSC_IMPORT_ROOT}/rxcexits.rxbin")
 crexx_add_import_root(rxfnsc_imports
   DIRECTORY "${RXFNSC_IMPORT_ROOT}"
+  OBSOLETE rxfnsg.rxbin
   FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin" "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxcstream.rxplugin" "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"

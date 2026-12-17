@@ -3,7 +3,6 @@
 import argparse
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import time
@@ -19,7 +18,7 @@ owner = (source_root / 'lib/rxfnsc/CMakeLists.txt').read_text(encoding='utf-8')
 start = owner.index('set(RXFNSC_IMPORT_ROOT ')
 end = owner.index('set(RXFNSC_SELECTORS ', start)
 staging_rule = owner[start:end]
-notice = re.search(r'COMMENT "([^"]+)"', staging_rule).group(1)
+notice = 'Staging deterministic compiler imports for rxfnsc_imports'
 files = ('library.rxbin', 'classlib.rxbin', 'rxcexits.rxbin',
          'rxunicode-core.rxbin', 'rxcstream.rxplugin', 'rxfs.rxplugin')
 
@@ -33,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix='crexx-classic-import-') as temporary:
     inputs.mkdir(parents=True)
     for name in files:
         (inputs / name).write_bytes(('stand-in input: ' + name + '\n').encode('ascii'))
-    imports = build / 'imports'
+    imports = build / 'compiler-imports'
     imports.mkdir()
     stale = imports / 'rxfnsg.rxbin'
     stale.write_bytes(b'obsolete G metadata\n')
@@ -41,6 +40,7 @@ with tempfile.TemporaryDirectory(prefix='crexx-classic-import-') as temporary:
     # Only their existing producer targets are replaced by fixed stand-in files.
     (source / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
 project(ClassicImportStaging NONE)
+include("${CREXX_SOURCE}/cmake/CrexxImportRoots.cmake")
 foreach(provider IN ITEMS cstream fs)
   add_library(${provider} UNKNOWN IMPORTED GLOBAL)
   set_target_properties(${provider} PROPERTIES
@@ -75,7 +75,8 @@ add_custom_target(rxunicode_core DEPENDS "${CMAKE_BINARY_DIR}/bin/rxunicode-core
         stage(label, False)
         assert snapshot() == before, (label, 'unchanged inputs changed staged timestamps')
 
-    run([args.cmake, '-S', source, '-B', build, '-G', args.generator])
+    run([args.cmake, '-S', source, '-B', build, '-G', args.generator,
+         f'-DCREXX_SOURCE={source_root}'])
     stage('cold staging', True)
     assert not stale.exists()
     noop('cold no-op')
