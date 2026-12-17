@@ -35,9 +35,10 @@ usage() {
 Usage: tools/asan-run.sh [options]
 
 Phases:
+  --phase rxvm           From ordinary Ninja Debug, test ASan dispatch, then runtime and LLVM.
   --phase build          Build named targets, or prepare the selected profile.
   --phase full           Prepare and test the selected profile. Broad profiles build ALL
-                         and qa-prep; daily builds only the declared memory-panel closure.
+                         and qa-prep; daily and rxvm build only their selected prerequisites.
                          Default test leaks: on.
   --phase ctest          Run selected CTests after the profile's prerequisites.
   --phase focused-lsan   Build focused dependencies, then focused LSan tests.
@@ -46,8 +47,8 @@ Phases:
 
 Options:
   --build-dir DIR        Build directory. Default: cmake-build-debugasan.
-  --profile PROFILE      full (legacy default), weekly, native, affected, or daily.
-                         Daily uses the fixed component memory panel; other profiles retain broad scope.
+  --profile PROFILE      full (legacy default), weekly, native, affected, daily, or rxvm.
+                         Use --phase rxvm for paired RXVM runs. Use --profile rxvm only in its sub-builds.
                          Full/weekly/native/affected reject external-fixture trees.
                          Always pass this explicitly: a bare invocation selects broad full.
   --build-jobs N         Build parallelism. Default: 4.
@@ -98,6 +99,7 @@ read_pid() {
 status_run() {
     local run_dir=$1
     [[ -d "$run_dir" ]] || die "run directory not found: $run_dir"
+    if [[ -L "$run_dir/active" ]]; then run_dir="$run_dir/active"; fi
     echo "run: $run_dir"
     [[ -f "$run_dir/current.name" ]] && echo "current: $(cat "$run_dir/current.name")"
     [[ -f "$run_dir/current.pid" ]] && echo "pid: $(cat "$run_dir/current.pid")"
@@ -113,6 +115,7 @@ kill_run() {
     local run_dir=$1
     local pid
     [[ -d "$run_dir" ]] || die "run directory not found: $run_dir"
+    if [[ -L "$run_dir/active" ]]; then run_dir="$run_dir/active"; fi
     pid=$(read_pid "$run_dir")
     if ! kill -0 "$pid" 2>/dev/null; then
         echo "process $pid is not running"
@@ -257,21 +260,75 @@ run_cmake_build() {
     run_logged "$name" "$build_leaks" cmake --build "$build_dir" "$@" --parallel "$build_jobs"
 }
 
-run_daily_build() {
+run_selected_build() {
     local source_dir
     source_dir=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["CMAKE_HOME_DIRECTORY"])' "$build_dir/qa-fixture-config.json")
-    run_logged configure "$build_leaks" cmake -S "$source_dir" -B "$build_dir"
+    if [[ "${1:-}" != configured ]]; then
+        run_logged configure "$build_leaks" cmake -S "$source_dir" -B "$build_dir"
+    fi
     run_logged preparation-plan "$build_leaks" python3 "$script_dir/sanitizer-policy.py" prep \
-        --build-dir "$build_dir" --profile daily --output "$log_dir/preparation.json"
+        --build-dir "$build_dir" --profile "$profile" --output "$log_dir/preparation.json"
     local selected_targets=()
     local target
     while IFS= read -r target; do selected_targets+=("$target"); done < <(
         python3 -c 'import json,sys;print("\n".join(json.load(open(sys.argv[1]))["targets"]))' "$log_dir/preparation.json")
-    [[ "${#selected_targets[@]}" -gt 0 ]] || die "empty daily prerequisite plan"
+    [[ "${#selected_targets[@]}" -gt 0 ]] || die "empty selected prerequisite plan"
     run_cmake_build selected-build --target "${selected_targets[@]}"
     run_logged prepared-prerequisites "$build_leaks" python3 "$script_dir/sanitizer-policy.py" prep \
-        --build-dir "$build_dir" --profile daily --verify-plan "$log_dir/preparation.json" \
-        --output "$build_dir/.qa-daily-preparation.json"
+        --build-dir "$build_dir" --profile "$profile" --verify-plan "$log_dir/preparation.json" \
+        --output "$build_dir/.qa-$profile-preparation.json"
+}
+
+run_rxvm_pair() {
+    local donor root mode
+    donor=$(cd "$build_dir" && pwd -P)
+    root=$log_dir_abs
+    # The ordinary build owns these images. No instrumented language tool
+    # or provider is admitted into its fixture preparation.
+    run_logged ordinary-check "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" check-vm-donor --build-dir "$donor"
+    run_logged ordinary-configure "$build_leaks" cmake -S "$script_dir/.." -B "$donor"
+    run_cmake_build ordinary-inputs --target qa-rxvm-inputs
+    run_logged bootstrap "$build_leaks" cmake --install "$donor" --component bootstrap --prefix "$root/host"
+    run_logged seal "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" seal --build-dir "$donor"
+    phase=full
+    export CREXX_QA_PHASE="$phase"
+    for mode in counts runtime; do
+        build_dir="$root/$mode"
+        log_dir="$root/$mode-logs"
+        log_dir_abs="$log_dir"
+        mkdir -p "$log_dir"
+        ln -sfn "$log_dir" "$root/active"
+        run_logged configure-vm "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" configure-vm \
+            --build-dir "$donor" --output "$build_dir" --bootstrap "$root/host" --mode "$mode"
+        run_selected_build configured
+        verify_native native-closure "$build_leaks"
+        run_ctest ctest
+        verify_native native-closure-after-tests "$test_leaks"
+        qualify_ctest
+    done
+    log_dir="$root"
+    # These three directories were created under this run's private mktemp
+    # root. Keep the small phase logs and leave failed trees for diagnosis.
+    python3 - "$root" <<'PYTHON'
+from pathlib import Path
+import shutil
+import sys
+
+root = Path(sys.argv[1]).resolve()
+for name in ('counts', 'runtime', 'host'):
+    tree = root / name
+    if tree.resolve() != tree or not tree.is_dir():
+        raise SystemExit(f'unexpected RXVM build directory: {tree}')
+    shutil.rmtree(tree)
+PYTHON
+}
+
+verify_native() {
+    if [[ "$profile" == rxvm ]]; then
+        run_logged "$1" "$2" python3 "$script_dir/sanitizer-fixtures.py" native --build-dir "$build_dir" --vm-only
+    else
+        run_logged "$1" "$2" python3 "$script_dir/sanitizer-fixtures.py" native --build-dir "$build_dir" --if-sanitized
+    fi
 }
 
 run_ctest() {
@@ -309,8 +366,8 @@ run_ctest() {
         validate --build-dir "$build_dir" --artifacts
     local selection_args=(inventory --build-dir "$build_dir" --profile "$profile"
         --output "$log_dir/selection.json")
-    if [[ "$phase" == full && "$profile" == daily ]]; then
-        selection_args+=(--preparation-plan "$build_dir/.qa-daily-preparation.json")
+    if [[ "$phase" == full && "$profile" =~ ^(daily|rxvm)$ ]]; then
+        selection_args+=(--preparation-plan "$build_dir/.qa-$profile-preparation.json")
     fi
     selection_args+=(-- "${args[@]}" "$@")
     run_logged selection "$test_leaks" python3 "$script_dir/sanitizer-policy.py" "${selection_args[@]}"
@@ -356,16 +413,26 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$phase" in
-    build|full|ctest|focused-lsan|rerun-failed|verify-native) ;;
+    rxvm|build|full|ctest|focused-lsan|rerun-failed|verify-native) ;;
     *) die "unknown phase: $phase" ;;
 esac
+if [[ "$phase" == rxvm ]]; then
+    profile=rxvm
+    if [[ "$(uname -s)" == Darwin ]]; then
+        build_leaks=off
+        test_leaks=off
+    else
+        build_leaks=on
+        test_leaks=on
+    fi
+fi
 case "$profile" in
     full|weekly|native|affected)
         if [[ -f "$build_dir/.crexx-external-fixtures-used" ]]; then
             die "$profile requires a fresh original-producer tree; this tree has used external fixtures"
         fi
         ;;
-    daily) ;;
+    daily|rxvm) ;;
     *) die "unknown profile: $profile" ;;
 esac
 if [[ "${#build_targets[@]}" -gt 0 && "$phase" != "build" ]]; then
@@ -441,25 +508,26 @@ echo "ASan run directory: $log_dir"
 trap cleanup_active INT TERM
 
 case "$phase" in
+    rxvm) run_rxvm_pair ;;
     build)
         if [[ "${#build_targets[@]}" -gt 0 ]]; then
             run_cmake_build build --target "${build_targets[@]}"
-        elif [[ "$profile" == daily ]]; then
-            run_daily_build
+        elif [[ "$profile" =~ ^(daily|rxvm)$ ]]; then
+            run_selected_build
         else
             run_cmake_build build
         fi
         ;;
     full)
-        if [[ "$profile" == daily ]]; then
-            run_daily_build
+        if [[ "$profile" =~ ^(daily|rxvm)$ ]]; then
+            run_selected_build
         else
             run_cmake_build build
             run_cmake_build qa-prep --target qa-prep
         fi
-        run_logged native-closure "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" native --build-dir "$build_dir" --if-sanitized
+        verify_native native-closure "$build_leaks"
         run_ctest ctest
-        run_logged native-closure-after-tests "$test_leaks" python3 "$script_dir/sanitizer-fixtures.py" native --build-dir "$build_dir" --if-sanitized
+        verify_native native-closure-after-tests "$test_leaks"
         qualify_ctest
         ;;
     ctest)

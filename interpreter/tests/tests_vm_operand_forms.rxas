@@ -1,0 +1,276 @@
+/* Exercise overloads whose constants and branches disappear under folding.
+ * This is a -n VM input. Each group has a value or control-flow check. */
+.globals=0
+main() .locals=30
+    load r1,6
+    load r2,2
+    imult r3,r1,r2
+    idiv r4,r3,r1
+    idiv r5,18,r1
+    imod r6,r1,r5
+    imod r7,15,r1
+    ieq r0,r4,2
+    brf fail_int,r0
+    ieq r0,r5,3
+    brf fail_int,r0
+    ieq r0,r6,0
+    brf fail_int,r0
+    ieq r0,r7,3
+    brf fail_int,r0
+    igt r0,7,r1
+    brf fail_int,r0
+    igte r0,r1,r2
+    brf fail_int,r0
+    igte r0,6,r1
+    brf fail_int,r0
+    ilt r0,1,r2
+    brf fail_int,r0
+    ilte r0,r2,r1
+    brf fail_int,r0
+    ilte r0,2,r2
+    brf fail_int,r0
+    iand r3,r1,r2
+    ior r4,r3,r1
+    ixor r5,r4,r2
+    ishl r6,r5,r2
+    ishr r7,r6,r2
+    inot r8,r7
+    ieq r0,r8,-5
+    brf fail_int,r0
+    load r9,1
+    load r10,0
+    and r3,r9,r10
+    or r4,r9,r3
+    not r5,r4
+    brt fail_int,r5
+    igtbr fail_int,r2,r1
+    iltbr fail_int,r1,r2
+    ble fail_int,r1,r2
+    ichkrng r2,0,3
+    ichkrng r2,r10,r1
+    ichkrng 4,r2,r1
+    load r11,0
+    load r12,0
+    bct counted,r11,r12
+counted:
+    load r11,0
+    bctnm negative,r11
+negative:
+    load r11,0
+    bcf zero,r11
+    br fail_int
+zero:
+    load r1,"6"
+    stoi r2,r1
+    itof r3,r2
+    fadd r4,r3,2.0
+    fsub r5,r4,2.0
+    fsub r6,8.0,r5
+    fmult r7,r6,3.0
+    fdiv r8,r7,2.0
+    fdiv r9,6.0,r8
+    fidiv r10,r7,2.0
+    fidiv r11,7.0,r9
+    fmod r12,r7,4.0
+    fmod r13,8.0,r7
+    fne r0,r7,6.0
+    brt fail_float,r0
+    fgt r0,r7,5.0
+    brf fail_float,r0
+    fgt r0,7.0,r7
+    brf fail_float,r0
+    fgte r0,r7,r9
+    brf fail_float,r0
+    fgte r0,6.0,r7
+    brf fail_float,r0
+    flt r0,r7,7.0
+    brf fail_float,r0
+    flt r0,5.0,r7
+    brf fail_float,r0
+    flte r0,r9,r7
+    brf fail_float,r0
+    flte r0,r7,6.0
+    brf fail_float,r0
+    fpow r8,r9,3.0
+    fpow r10,2.0,r9
+    feq r0,r8,8.0
+    brf fail_float,r0
+    feq r0,r10,4.0
+    brf fail_float,r0
+    load r4,6.0d
+    load r5,2.0d
+    didiv r6,r4,r5
+    dtoi r6
+    ieq r0,r6,3
+    brf fail_float,r0
+
+    load r1,"b"
+    load r2,"d"
+    sgt r0,r2,"b"
+    brf fail_text,r0
+    sgt r0,"d",r1
+    brf fail_text,r0
+    sgte r0,r2,"d"
+    brf fail_text,r0
+    sgte r0,"b",r1
+    brf fail_text,r0
+    slt r0,r1,"d"
+    brf fail_text,r0
+    slt r0,"b",r2
+    brf fail_text,r0
+    slte r0,r1,r2
+    brf fail_text,r0
+    slte r0,"b",r1
+    brf fail_text,r0
+    sconcat r3,r1,"c"
+    sconcat r4,"a",r3
+    seq r0,r4,"a b c"
+    brf fail_text,r0
+    load r5,"  xxax  "
+    load r6,"x"
+    load r7," "
+    triml r5,r7
+    trimr r5,r7
+    triml r9,r5,r6
+    trimr r10,r9,r6
+    load r11,1
+    trunc r12,r10,r11
+    seq r0,r12,"a"
+    brf fail_text,r0
+    req r0,r1,r1
+    brf fail_text,r0
+    req r0,"b",r1
+    brf fail_text,r0
+    rne r0,r1,r2
+    brf fail_text,r0
+    rne r0,"b",r2
+    brf fail_text,r0
+    rgt r0,r2,"b"
+    brf fail_text,r0
+    rgte r0,r2,r1
+    brf fail_text,r0
+    rgte r0,"d",r2
+    brf fail_text,r0
+    rlt r0,r1,r2
+    brf fail_text,r0
+    rlt r0,r1,"d"
+    brf fail_text,r0
+    rlte r0,r1,r2
+    brf fail_text,r0
+    rlte r0,r2,"d"
+    brf fail_text,r0
+
+    load r1,2
+    load r2,1
+    setattrs r3,r1
+    setattrs r3,r1,2
+    setattrs r3,3,2
+    minattrs r3,r1
+    attrins r3,r2,1
+    attrins r3,1,r2
+    attrdel r3,r2,r2
+    attrdel r3,r2,1
+    attrdel r3,1,r2
+    getattrs r4,r3
+    ieq r0,r4,4
+    brf fail_attrs,r0
+    setflags r3,r2,0
+    load r1,"a"
+    load r2,"b"
+    load r3,"item"
+    steminit r4
+    stemset r4,r1,r3
+    stemget r5,r4,r1
+    seq r0,r5,r3
+    brf fail_stem,r0
+    stemset2 r4,r1,r2,r3
+    stemget2 r5,r4,r1,r2
+    seq r0,r5,r3
+    brf fail_stem,r0
+    stemsize r6,r4
+    ieq r0,r6,2
+    brf fail_stem,r0
+    load r7,1
+    stemkeyat r8,r4,r7
+    stemvalueat r9,r4,r7
+    stemreset r4,r3
+    seq r0,r9,r3
+    brf fail_stem,r0
+    load r1,0x00000000000000000000000000000000
+    load r2,0
+    load r3,123
+    pseti r1,r2,r3
+    pgeti r4,r1,r2
+    ieq r0,r4,123
+    brf fail_binary,r0
+    load r2,1
+    load r3,3.5
+    psetf r1,r2,r3
+    pgetf r4,r1,r2
+    feq r0,r4,3.5
+    brf fail_binary,r0
+
+    /* Version 1, eight-byte header, one stored capture. */
+    load r1,"alpha"
+    parseplan r2,r1,"P\x01\b\0\x01\0\x01\0\x01\x01"
+    load r4,"__CREXX_VM_DECIMAL"
+    getenv r5,r4
+    load r6,-1
+    load r7,"localhost"
+    sockstarttls r8,r6,r7
+    sockerror r9,r6
+    ieq r0,r8,-1
+    brf fail_socket,r0
+    sigignore "OTHER"
+    load r1,"OTHER"
+    signal r1
+    load r2,1
+    signalt "OTHER","test",r2
+    sigignore "BREAKPOINT"
+    bpon echo()
+    bpoff
+    load r10,1
+    load r11,7
+    call r12,echo(),r10
+    feq r0,r12,2.5
+    brf fail_call,r0
+    readline r13
+    sayx r13
+    say 17
+    say 2.5
+    say 'Q'
+    say "PASS: VM operand forms"
+    ret 0
+fail_int:
+    say "FAIL: integer"
+    ret 1
+fail_float:
+    say "FAIL: float"
+    ret 1
+fail_text:
+    say "FAIL: text"
+    ret 1
+fail_attrs:
+    say "FAIL: attributes"
+    ret 1
+fail_stem:
+    say "FAIL: stem"
+    ret 1
+fail_binary:
+    say "FAIL: packed"
+    ret 1
+fail_socket:
+    say "FAIL: socket"
+    ret 1
+fail_call:
+    say "FAIL: call"
+    ret 1
+
+echo() .locals=4
+    load r1,0
+    linkarg r2,r1,1
+    ieq r3,r2,7
+    brf bad,r3
+    ret 2.5
+bad:
+    ret 0.0

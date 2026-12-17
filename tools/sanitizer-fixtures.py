@@ -117,9 +117,7 @@ def producer_paths(build):
     return [Path(build) / 'bin' / (name + suffix) for name in ('rxc', 'rxas', 'rxlink')]
 
 
-def seal(build):
-    build = Path(build).resolve()
-    config = json_read(build / CONFIG)
+def check_donor(build, config):
     if config.get('CREXX_QA_FIXTURE_TREE') or (build / '.crexx-external-fixtures-used').exists():
         raise ValueError('a fixture donor must use its original producers')
     effective = config.get('CMAKE_BUILD_TYPE', '').upper()
@@ -128,6 +126,12 @@ def seal(build):
         'CMAKE_CXX_FLAGS_' + effective))
     if '-fsanitize=' in active_flags:
         raise ValueError('fixture donor must be an ordinary, uninstrumented build')
+
+
+def seal(build):
+    build = Path(build).resolve()
+    config = json_read(build / CONFIG)
+    check_donor(build, config)
     prepared = {}
     for name in fixture_files(build):
         path = build / name
@@ -327,7 +331,7 @@ def owned_native_files(build):
     return found
 
 
-def native_closure(build, if_sanitized=False):
+def native_closure(build, if_sanitized=False, vm_only=False):
     build = Path(build).resolve()
     config = json_read(build / CONFIG)
     mode = config.get('CMAKE_BUILD_TYPE', '').upper()
@@ -366,7 +370,10 @@ def native_closure(build, if_sanitized=False):
             objects.add(obj.resolve())
     if not objects:
         raise ValueError('empty native source instrumentation inventory')
-    required = [build / 'bin' / name for name in ('rxc', 'rxas', 'rxlink', 'rxvm', 'rxbvm', 'rxtvm', 'crexx')]
+    products = ['rxvm', 'rxbvm', 'rxtvm']
+    if not vm_only:
+        products.extend(('rxc', 'rxas', 'rxlink', 'crexx'))
+    required = [build / 'bin' / name for name in products]
     if config.get('CMAKE_SYSTEM_NAME') not in {'Linux', 'Darwin'}:
         raise ValueError('native closure audit is qualified only on Linux and Apple')
     for path in required:
@@ -400,12 +407,57 @@ def native_closure(build, if_sanitized=False):
     print(f'Verified ASan flags for {len(objects)} built native source objects and symbols in {checked} products/provider copies; optional unbuilt targets are unqualified.')
 
 
+def check_vm_donor(build):
+    config = json_read(build / CONFIG)
+    check_donor(build, config)
+    if (config.get('CMAKE_GENERATOR') != 'Ninja' or config.get('CMAKE_BUILD_TYPE') != 'Debug' or
+            Path(config['CMAKE_HOME_DIRECTORY']).resolve() != Path(__file__).resolve().parents[1] or
+            Path(config['CMAKE_BINARY_DIR']).resolve() != build.resolve()):
+        raise ValueError('RXVM preparation requires an ordinary Ninja Debug build of this checkout')
+    return config
+
+
+def configure_vm(build, output, bootstrap, counts):
+    """Reuse the ordinary toolchain settings in fresh, native-only Ninja trees."""
+    build = build.resolve()
+    config = check_vm_donor(build)
+    cache = dict(re.findall(r'^([A-Za-z_0-9]+):[^=\n]+=([^\n]*)$',
+                            (build / 'CMakeCache.txt').read_text(), re.M))
+    args = ['cmake', '-S', config['CMAKE_HOME_DIRECTORY'], '-B', str(output), '-G', 'Ninja']
+    for key in ('CMAKE_C_COMPILER', 'CMAKE_CXX_COMPILER', 'CMAKE_BUILD_TYPE',
+                'CMAKE_OSX_ARCHITECTURES', 'CMAKE_OSX_DEPLOYMENT_TARGET', 'CMAKE_OSX_SYSROOT',
+                'CREXX_QA_CTEST_JOBS', 'CREXX_BUILD_COMMIT', 'CREXX_BUILD_TIMESTAMP',
+                'CREXX_BUILD_CHANNEL', 'CREXX_BUILD_RESEARCH_COMPILERS', 'CREXX_FORGE_DEBUG_TOOLS',
+                'CREXX_VM_HANDLER_PANEL', 'CREXX_LEVEL_G_BUILD_JOBS', 'CREXX_LEVEL_L_LEXER_WORKERS',
+                'ENABLE_LLAMA', 'ENABLE_PARSER_MODE', 'ENABLE_GTK', 'ENABLE_ODBC',
+                'DSLSH_SOURCE_DIR', 'LLVM_DIR', 'zstd_LIBRARY', 'zstd_INCLUDE_DIR'):
+        value = config.get(key, cache.get(key))
+        if value and not value.endswith('-NOTFOUND'):
+            args.append(f'-D{key}={value}')
+    for key in ('CMAKE_C_FLAGS', 'CMAKE_CXX_FLAGS', 'CMAKE_EXE_LINKER_FLAGS',
+                'CMAKE_MODULE_LINKER_FLAGS', 'CMAKE_SHARED_LINKER_FLAGS'):
+        flags = config.get(key, '') + ' -fsanitize=address'
+        if not key.endswith('LINKER_FLAGS'):
+            flags += ' -fno-omit-frame-pointer'
+        args.append(f'-D{key}={flags.strip()}')
+    args.extend([f'-DCREXX_BOOTSTRAP_DIR={bootstrap}', '-DCREXX_QA_RXVM_ONLY=ON'])
+    if counts:
+        args.extend(['-DCREXX_VM_PROFILING=ON', '-DCREXX_ENABLE_JIT=OFF'])
+    else:
+        args.extend([f'-DCREXX_QA_FIXTURE_TREE={build}', '-DCREXX_ENABLE_JIT=ON'])
+    subprocess.run(args, check=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('command', choices=('prepare', 'seal', 'validate', 'copy', 'native', 'runtime'))
+    p.add_argument('command', choices=('prepare', 'seal', 'validate', 'copy', 'native', 'runtime', 'configure-vm', 'check-vm-donor'))
     p.add_argument('--build-dir', type=Path, required=True)
     p.add_argument('--build-jobs', type=int, default=4)
     p.add_argument('--profile', choices=('full', 'daily'), default='full')
+    p.add_argument('--vm-only', action='store_true')
+    p.add_argument('--output', type=Path)
+    p.add_argument('--bootstrap', type=Path)
+    p.add_argument('--mode', choices=('counts', 'runtime'))
     p.add_argument('--build-leaks', choices=('on', 'off'), default='on')
     p.add_argument('--files', nargs='+')
     p.add_argument('--runner', type=Path)
@@ -413,7 +465,13 @@ def main():
     p.add_argument('--artifacts', action='store_true')
     p.add_argument('--if-sanitized', action='store_true')
     a = p.parse_args()
-    if a.command == 'prepare':
+    if a.command == 'check-vm-donor':
+        check_vm_donor(a.build_dir)
+    elif a.command == 'configure-vm':
+        if not (a.output and a.bootstrap and a.mode):
+            p.error('configure-vm requires --output, --bootstrap and --mode')
+        configure_vm(a.build_dir, a.output, a.bootstrap, a.mode == 'counts')
+    elif a.command == 'prepare':
         # Public preparation always completes the owning ordinary build graph
         # before sealing. seal is also exposed for independent fixture tests.
         runner = Path(__file__).with_name('asan-run.sh')
@@ -436,7 +494,7 @@ def main():
             p.error('runtime requires --runner')
         runtime_paths(a.build_dir, a.runner, a.runtime_paths)
     else:
-        native_closure(a.build_dir, a.if_sanitized)
+        native_closure(a.build_dir, a.if_sanitized, vm_only=a.vm_only)
 
 
 if __name__ == '__main__':

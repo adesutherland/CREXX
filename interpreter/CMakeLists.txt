@@ -6,6 +6,19 @@ include(${CMAKE_SOURCE_DIR}/cmake/CrexxLinkedRuntime.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
 find_package(Threads REQUIRED)
 
+# Normal product tests exercise the local tools. The focused ASan pair
+# assembles standalone inputs with the donor's installed bootstrap tools.
+set(_qa_assembler rxas)
+set(_qa_disassembler rxdas)
+if(CREXX_QA_RXVM_ONLY)
+    if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES OR NOT TARGET crexx-host-rxas)
+        message(FATAL_ERROR "RXVM-only QA requires ASan and the ordinary bootstrap")
+    endif()
+    crexx_resolve_producer(_qa_assembler rxas)
+    crexx_resolve_producer(_qa_disassembler rxdas)
+    set(_qa_forge_options --no-stdlib)
+endif()
+
 set(CMAKE_C_STANDARD 11) # required by the concurrency atomics
 set(CMAKE_C_STANDARD_REQUIRED ON)
 if(MSVC)
@@ -932,8 +945,8 @@ if(_crexx_build_jit_orc)
         add_test(NAME rxvm_copy_cow_and_bytecopy_rxbvm
                 COMMAND "${Python3_EXECUTABLE}" -B
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.py"
-                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxbvm>
-                    $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
+                    $<TARGET_FILE:${_qa_assembler}> $<TARGET_FILE:${_qa_disassembler}> $<TARGET_FILE:rxbvm>
+                    $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge> ${_qa_forge_options})
         set_tests_properties(rxvm_copy_cow_and_bytecopy_rxbvm PROPERTIES
                 LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 120)
         crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxbvm
@@ -971,8 +984,8 @@ if(_crexx_build_jit_orc)
             add_test(NAME rxvm_copy_cow_and_bytecopy_rxtvm
                     COMMAND "${Python3_EXECUTABLE}" -B
                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.py"
-                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxtvm>
-                        $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
+                        $<TARGET_FILE:${_qa_assembler}> $<TARGET_FILE:${_qa_disassembler}> $<TARGET_FILE:rxtvm>
+                        $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge> ${_qa_forge_options})
             set_tests_properties(rxvm_copy_cow_and_bytecopy_rxtvm PROPERTIES
                     LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 120)
             crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxtvm
@@ -1639,7 +1652,7 @@ function(crexx_add_rxas_vm_failure_regex NAME SOURCE_NAME EXPECTED_REGEX)
 
     string(APPEND SCRIPT_CONTENT
             "execute_process(\n"
-            "  COMMAND \"$<TARGET_FILE:rxas>\" -o \"${SOURCE_NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/tests/${SOURCE_NAME}.rxas\"\n"
+            "  COMMAND \"$<TARGET_FILE:${_qa_assembler}>\" -o \"${SOURCE_NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/tests/${SOURCE_NAME}.rxas\"\n"
             "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
             "  OUTPUT_VARIABLE rxas_out\n"
             "  ERROR_VARIABLE rxas_err\n"
@@ -1668,6 +1681,9 @@ function(crexx_add_rxas_vm_failure_regex NAME SOURCE_NAME EXPECTED_REGEX)
             COMMAND ${CMAKE_COMMAND} -P "${SCRIPT_FILE}"
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(${NAME} PROPERTIES LABELS "interpreter;rxas;utf")
+    if(CREXX_QA_RXVM_ONLY)
+        set_property(TEST ${NAME} PROPERTY CREXX_RXVM_PREP_TARGETS rxvm)
+    endif()
     # This wrapper assembles at runtime before launching the product VM.
     crexx_register_test_prep_targets(TESTS ${NAME} TARGETS rxas rxvm)
 endfunction()
@@ -2743,7 +2759,7 @@ set_tests_properties(return_retirement PROPERTIES TIMEOUT 30
         PASS_REGULAR_EXPRESSION "RETURN_RETIREMENT[|]failures=0"
         CREXX_PREP_TARGETS test_return_retirement)
 
-crexx_add_tool_command(
+crexx_add_fixture_command(
         OUTPUT test_rxvml_spans.rxbin
         COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin
                 -o test_rxvml_spans ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_rxvml_spans.crexx
@@ -2763,7 +2779,7 @@ add_test(NAME rxvml_span_callbacks COMMAND test_rxvml_spans
 set_tests_properties(rxvml_span_callbacks PROPERTIES TIMEOUT 90
         LABELS "interpreter;embedding;regression;smoke" CREXX_PREP_TARGETS test_rxvml_spans)
 
-crexx_add_tool_command(
+crexx_add_fixture_command(
         OUTPUT test_context_output.rxbin
         COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin
                 -o test_context_output ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_context_output.crexx
@@ -3144,7 +3160,7 @@ if(BUILD_TESTING AND
                 DEPENDS ${CREXX_E5_TEST_RXBIN}
                 COMMENT "Copying qualified PERF3-13 E5 RXBIN fixture ...")
     else()
-        crexx_add_tool_command(
+        crexx_add_fixture_command(
                 OUTPUT test_persistent_worker_executor.rxbin
                 COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin
                         -o test_persistent_worker_executor
@@ -3639,24 +3655,62 @@ endif()
 if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(_rxlean_test_cc "")
+    set(_rxlean_test_flags)
+    if(CREXX_QA_RXVM_ONLY)
+        set(_rxlean_test_cc "${CMAKE_C_COMPILER}")
+        set(_rxlean_test_flags -fsanitize=address -fno-omit-frame-pointer)
+    endif()
     if(_rxvmintp_any_sanitizer EQUAL -1)
         set(_rxlean_test_cc "${CMAKE_C_COMPILER}")
     endif()
     add_test(NAME rxvm_rxlean_graceful_caps
             COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxlean_graceful_caps.py"
-                $<TARGET_FILE:rxas>
+                $<TARGET_FILE:${_qa_assembler}>
                 $<TARGET_FILE:rxlean>
                 $<TARGET_FILE:rxlean_lib>
                 "${_rxlean_test_cc}"
                 "${CMAKE_SOURCE_DIR}"
-                "${CMAKE_BINARY_DIR}/generated")
+                "${CMAKE_BINARY_DIR}/generated" ${_rxlean_test_flags})
+    if(CREXX_QA_RXVM_ONLY)
+        set_property(TEST rxvm_rxlean_graceful_caps PROPERTY CREXX_RXVM_PREP_TARGETS rxlean rxlean_lib library)
+    endif()
     set_tests_properties(rxvm_rxlean_graceful_caps PROPERTIES
             LABELS "interpreter;rxlean;decimal;regression" TIMEOUT 90)
     crexx_register_test_prep_targets(TESTS rxvm_rxlean_graceful_caps
             TARGETS rxas rxlean rxlean_lib library)
     crexx_label_smoke_tests(rxvm_rxlean_graceful_caps
             PREP_TARGETS rxas rxlean rxlean_lib library)
+endif()
+
+# Count real dispatches separately. LLVM execution and VM counters cannot
+# coexist in one build. The semantic fixtures also run in the normal engine.
+if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND CREXX_VM_PROFILING AND TARGET rxtvm)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(_dispatch_cases
+        register_flags utf_flags attributes references perf2_reference_guards
+        perf2_partial_reference_materialization perf2_exact_relink object_initialization
+        signal_call_attrs signal_handler_modes signal_call_unwind signal_mask_bounds
+        signal_silent_halt signal_frame_scope signal_nested_pending signal_actions
+        signal_pushpop signal_branch_value basic int_math int_contract float_math
+        float_pool compact_format string logic_flow system_io binary binary_memory
+        jump_table jump_table_linear_sources jump_table_openhash_sources
+        jump_table_acph_sources jump_table_auto_sources jump_table_hash_edges
+        jump_table_auto_edges jump_table_rexx_strings jump_table_boundaries socket decimal
+        conversion objects reflection interfaces selector_descriptors stress
+        instruction_gaps wide_operands numeric_context_restore signal_origin
+        inline_entry_resume_call
+        bctp_signal_continuation)
+    set(_dispatch_targets ${_dispatch_cases})
+    list(TRANSFORM _dispatch_targets PREPEND "run_tests_")
+    add_test(NAME rxvm_dispatch_coverage
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_dispatch_coverage.py"
+                "${CMAKE_BINARY_DIR}" $<TARGET_FILE:${_qa_assembler}> ${_dispatch_cases})
+    set_tests_properties(rxvm_dispatch_coverage PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
+        LABELS "interpreter;coverage")
+    crexx_register_test_prep_targets(TESTS rxvm_dispatch_coverage
+        TARGETS rxbvm rxtvm mc_decimal_dynamic test_gate_f_channel_local_bin
+                rxparse_cursor_core_artifact ${_dispatch_targets})
 endif()
 crexx_finalize_directory_qa_tiers()
 
@@ -3669,3 +3723,38 @@ if(TARGET rxtvm)
     crexx_install_targets(rxtvm)
 endif()
 install(PROGRAMS "${CREXX_RXVM_EXECUTABLE}" DESTINATION bin)
+
+if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND NOT CREXX_VM_PROFILING)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    foreach(_engine rxbvm rxtvm rxlean)
+        if(TARGET ${_engine})
+            add_test(NAME rxvm_parse_core_${_engine}
+                COMMAND $<TARGET_FILE:${_engine}> --no-autoload
+                    "${CMAKE_BINARY_DIR}/tests/rxpa/parse_cursor_core.rxbin")
+            set_tests_properties(rxvm_parse_core_${_engine} PROPERTIES
+                PASS_REGULAR_EXPRESSION "PARSE_CURSOR_CORE_PASS"
+                FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" TIMEOUT 30)
+            crexx_register_test_prep_targets(TESTS rxvm_parse_core_${_engine}
+                TARGETS ${_engine} rxparse_cursor_core_artifact)
+        endif()
+        if(TARGET persistent_worker_executor-${_engine}l)
+            foreach(_workers 1 8)
+                set(_churn rxvm_churn_${_engine}_w${_workers})
+                add_test(NAME ${_churn}
+                    COMMAND ${CMAKE_COMMAND} -E env CREXX_VM_E5_DOORBELL=${_crexx_e5_doorbell_backend}
+                        $<TARGET_FILE:persistent_worker_executor-${_engine}l>
+                        --benchmark executor${_workers}
+                        "${CMAKE_CURRENT_BINARY_DIR}/test_persistent_worker_executor.rxbin"
+                        64 1024 churn)
+                set_tests_properties(${_churn} PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+                    PASS_REGULAR_EXPRESSION "E5_BENCHMARK result=PASS .*checksum=65536 ")
+                crexx_register_test_prep_targets(TESTS ${_churn}
+                    TARGETS persistent_worker_executor-${_engine}l test_persistent_worker_executor_bin)
+            endforeach()
+        endif()
+        if(TEST rxvm_copy_cow_and_bytecopy_${_engine})
+            set_property(TEST rxvm_copy_cow_and_bytecopy_${_engine}
+                PROPERTY CREXX_RXVM_PREP_TARGETS "${_engine};rxvm_jit_orc;rxforge;rxvml")
+        endif()
+    endforeach()
+endif()

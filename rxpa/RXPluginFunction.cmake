@@ -30,6 +30,10 @@ endfunction()
 function(_crexx_export_rxpa_contract target provider_id)
     if(CMAKE_CROSSCOMPILING)
         return()
+    elseif(CREXX_QA_AUDIT_NATIVE_SOURCES AND TARGET crexx-host-rxpa-contract)
+        # The exporter dlopens the newly built provider. An ordinary host
+        # cannot initialise ASan after process startup on macOS.
+        set(tool rxpa-contract)
     elseif(TARGET crexx-host-rxpa-contract)
         set(tool crexx-host-rxpa-contract)
     elseif(TARGET CREXX::rxpa-contract)

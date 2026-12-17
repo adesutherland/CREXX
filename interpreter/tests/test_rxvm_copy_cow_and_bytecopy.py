@@ -560,13 +560,17 @@ copy_direct_idx_wide:
 
 
 def run_cmd(cmd, env):
-    return subprocess.run(
+    result = subprocess.run(
         [str(c) for c in cmd],
         capture_output=True,
         text=True,
         env=env,
         timeout=45,
     )
+    for stream in (result.stdout, result.stderr):
+        if "AddressSanitizer" in stream or "LeakSanitizer" in stream:
+            raise AssertionError(stream)
+    return result
 
 
 def require(cond: bool, msg: str) -> None:
@@ -655,6 +659,7 @@ def main() -> None:
         if len(sys.argv) >= 6
         else (vm.parent / f"rxforge{exe_suf}").resolve()
     )
+    forge_options = ["--no-stdlib"] if "--no-stdlib" in sys.argv[6:] else []
     require(rxforge.is_file(), f"missing rxforge: {rxforge}")
 
     base_env = dict(os.environ, CREXX_RXVM_JIT_BACKEND=str(jit_backend))
@@ -694,11 +699,12 @@ def main() -> None:
             f"--jit COW test failed:\nstdout={jit_run.stdout}\nstderr={jit_run.stderr}",
         )
         jit_stats = parse_stats(jit_run.stderr)
+        require(int(jit_stats.get("root_calls", "0")) > 0, f"no JIT entry: {jit_run.stderr}")
         require(int(jit_stats.get("procs", "0")) >= 1, f"expected JIT compile of hot_bin_mutator:\n{jit_run.stderr}")
 
         aot_env = dict(base_env, CREXX_RXVM_JIT_AUTO_STATS="1")
         cow_exe = work / f"cow_forged{exe_suf}"
-        aot_build = run_cmd([rxforge, "-o", cow_exe, cow_rxbin], aot_env)
+        aot_build = run_cmd([rxforge, *forge_options, "-o", cow_exe, cow_rxbin], aot_env)
         require(aot_build.returncode == 0 and cow_exe.is_file(), f"rxforge failed:\n{aot_build.stderr}")
         aot_run = run_cmd([cow_exe], aot_env)
         require(
@@ -706,6 +712,7 @@ def main() -> None:
             f"rxforge AOT COW test failed:\nstdout={aot_run.stdout}\nstderr={aot_run.stderr}",
         )
         aot_stats = parse_stats(aot_run.stderr)
+        require(int(aot_stats.get("root_calls", "0")) > 0, f"no AOT entry: {aot_run.stderr}")
         require(int(aot_stats.get("aot_procs", "0")) >= 1, f"expected AOT execution:\n{aot_run.stderr}")
         require(int(aot_stats.get("batches", "99")) == 0, f"expected 0 runtime JIT batches:\n{aot_run.stderr}")
 
@@ -763,7 +770,7 @@ def main() -> None:
                     f"--jit bytecopy failed ({mode_name}):\n{r_jit.stdout}\n{r_jit.stderr}",
                 )
                 b_exe = work / f"bytecopy_{mode_name}_forged{exe_suf}"
-                b_aot = run_cmd([rxforge, "-o", b_exe, b_rxbin], aot_env)
+                b_aot = run_cmd([rxforge, *forge_options, "-o", b_exe, b_rxbin], aot_env)
                 require(b_aot.returncode == 0 and b_exe.is_file(), f"rxforge bytecopy failed:\n{b_aot.stderr}")
                 r_aot = run_cmd([b_exe], aot_env)
                 require(

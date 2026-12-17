@@ -51,7 +51,7 @@ def affected_tests():
 
 
 BROAD_PROFILES = {'full', 'weekly', 'native', 'affected'}
-PROFILES = sorted(BROAD_PROFILES | {'daily'})
+PROFILES = sorted(BROAD_PROFILES | {'daily', 'rxvm'})
 
 
 def fixture_tools():
@@ -62,7 +62,7 @@ def fixture_tools():
 
 
 def included(profile, build=None, pattern=''):
-    if profile != 'daily':
+    if profile in BROAD_PROFILES:
         return pattern
     names = profile_names(build, profile)
     if pattern:
@@ -188,11 +188,38 @@ def canonical_input(build, profile, execution=None, native_only=False):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def rxvm_tests(build):
+    """The counter and LLVM backends are mutually exclusive. Require both runs."""
+    config = fixture_tools().json_read(Path(build) / 'qa-fixture-config.json')
+    if config.get('CREXX_VM_PROFILING') == 'ON':
+        return {'rxvm_dispatch_coverage'}
+    panels = json.loads(Path(__file__).with_name('sanitizer-memory-tests.json').read_text())['panels']
+    # Integer literal rejection stops at the assembler, before RXVM executes.
+    names = set(panels['vm']['tests']) - {'rxasintoverflowpositive', 'rxasintoverflownegative'}
+    names.update("""program_defaults rxvm_metadata_address_index rxasnumericcontextrestoretests
+        rxassignalpushpopmarkertests signal_delivery_ownership-rxbvml rxassignaloriginrelaytests
+        signal_instruction_errors-rxbvml signal_instruction_errors-rxvml signal_instruction_errors-faults
+        rxasinlineentryresumecall counted_call_snapshot retired_native_payload return_retirement
+        rxasbctpsignalcontinuation rxparse_cursor_native_boundary rxparse_cursor_byte_units
+        rxvml_utf_boundaries rxvm_rxlean_graceful_caps rxvm_parse_core_rxlean
+        rxvml_span_callbacks rxvml_context_output""".split())
+    for vm in ('rxbvm', 'rxtvm'):
+        names.update({f'sustained_vm_values_{vm}', f'sustained_vm_providers_{vm}',
+                      f'rxvm_copy_cow_and_bytecopy_{vm}', f'rxvm_parse_core_{vm}',
+                      f'rxvm_churn_{vm}_w1',
+                      f'rxvm_churn_{vm}_w8'})
+    return names
+
+
 def profile_names(build, profile, definitions=None):
     if definitions is None:
         definitions, _ = ctest_inventory(['--test-dir', str(build), '-LE', '^performance-measurement$'])
     tests = {test['name']: test for test in definitions['tests']}
     kept = set(tests) if profile != 'daily' else set(tests).intersection(MEMORY_TESTS)
+    if profile == 'rxvm':
+        kept = rxvm_tests(build)
+        if kept - tests.keys():
+            raise ValueError('missing RXVM feature checks: ' + ', '.join(sorted(kept - tests.keys())))
     # Setup/cleanup belong to the selected memory contracts even when their
     # names are not listed as independent memory tests.
     properties = {name: {item['name']: item['value'] for item in test['properties']}
@@ -209,8 +236,8 @@ def profile_names(build, profile, definitions=None):
 
 def preparation_plan(build, profile):
     """Selected fixture/native target graph; an unknown wrapper fails closed."""
-    if profile != "daily":
-        raise ValueError("selective preparation is reserved for daily runtime scope")
+    if profile not in ("daily", "rxvm"):
+        raise ValueError("selective preparation is reserved for runtime scopes")
     build = Path(build).resolve()
     definitions, _ = ctest_inventory(['--test-dir', str(build), '-LE', '^performance-measurement$'])
     selected = profile_names(build, profile, definitions)
@@ -228,6 +255,8 @@ def preparation_plan(build, profile):
             continue
         properties = {item['name']: item['value'] for item in test['properties']}
         declared = properties.get('CREXX_DAILY_PREP_TARGETS', properties.get('CREXX_PREP_TARGETS', []))
+        if profile == 'rxvm':
+            declared = properties.get('CREXX_RXVM_PREP_TARGETS', properties.get('CREXX_PREP_TARGETS', []))
         if isinstance(declared, str):
             declared = declared.split(';') if declared else []
         # CTest can omit command[] until an executable exists. Ownership must
@@ -239,10 +268,15 @@ def preparation_plan(build, profile):
         raise ValueError('selected tests have no declared prerequisite owner: ' + ', '.join(sorted(missing)))
     # All runtime autoload/native provider packages remain daily. Their native
     # objects and implicit provider paths are not inferable from command[0].
-    required.update(name for name, kind in targets.items()
-                    if kind in ('MODULE_LIBRARY', 'SHARED_LIBRARY'))
-    required.update(('rxc', 'rxas', 'rxlink', 'rxvm', 'rxbvm', 'rxtvm', 'crexx',
-                     'library', 'classlib', 'rxfnsc', 'rxfnsg'))
+    if profile == 'daily':
+        required.update(name for name, kind in targets.items()
+                        if kind in ('MODULE_LIBRARY', 'SHARED_LIBRARY'))
+        required.update(('rxc', 'rxas', 'rxlink', 'rxvm', 'rxbvm', 'rxtvm', 'crexx',
+                         'library', 'classlib', 'rxfnsc', 'rxfnsg'))
+    else:
+        required.update(('rxvm', 'rxbvm', 'rxtvm'))
+        if {'rxas', 'rxc', 'rxlink', 'crexx'} & required:
+            raise ValueError('RXVM tests need the installed bootstrap host tools')
     unknown = required - targets.keys()
     if unknown or required.intersection(('all', 'ALL', 'qa-prep', 'qa-prep-all')):
         raise ValueError('invalid selected prerequisite targets: ' + ', '.join(sorted(unknown)))
@@ -264,8 +298,8 @@ def inventory(build, profile, args, output, preparation=None):
     prepared = None
     if preparation is not None:
         prepared = tools.json_read(preparation)
-        if profile != 'daily' or prepared != preparation_plan(build, profile):
-            raise ValueError('selected prerequisite build does not match current daily inputs')
+        if profile not in ('daily', 'rxvm') or prepared != preparation_plan(build, profile):
+            raise ValueError('selected prerequisite build does not match current inputs')
     # Platform-absent optional boundaries are legitimate, but known memory
     # regressions must exist. Counts come from this platform's actual discovery.
     tools.json_write(output, {'profile': profile, 'universe': sorted(universe),
@@ -333,6 +367,15 @@ def complete(build, selection, junit, output):
             raise ValueError('daily assurance requires the exact completed selected prerequisite build')
     scope = ('broad' if full and own and supported and before['profile'] in BROAD_PROFILES else
              'daily' if daily and supported and before['profile'] == 'daily' else 'focused')
+    if before['profile'] == 'rxvm' and execution['CREXX_QA_PHASE'] == 'full':
+        if (not supported or set(names) != profile_names(build, 'rxvm') or
+                before.get('daily_preparation') != preparation_plan(build, 'rxvm')):
+            raise ValueError('incomplete or unsupported RXVM feature execution')
+        scope = 'rxvm-counts' if config.get('CREXX_VM_PROFILING') == 'ON' else 'rxvm-runtime'
+        if scope == 'rxvm-counts':
+            for case in cases:
+                if case.attrib['name'] == 'rxvm_dispatch_coverage':
+                    print(case.findtext('system-out', '').strip())
     key = hashlib.sha256(json.dumps({'profile': before['profile'], 'identity': after_identity,
                                     'definitions': before.get('selected_definitions', [])}, sort_keys=True).encode()).hexdigest()
     tools.json_write(output, {**before, 'identity': after_identity, 'scope': scope, 'complete': True,

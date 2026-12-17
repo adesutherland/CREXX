@@ -187,6 +187,18 @@ add_subdirectory(substr)
 add_subdirectory(dummy)
 add_subdirectory(rxqueue)
 
+# The installed bootstrap already authenticates the complete exit image.
+# VM-only consumers use that exact input without rebuilding the compiler.
+if(CREXX_QA_RXVM_ONLY AND CREXX_QA_FIXTURE_TREE AND CREXX_BOOTSTRAP_DIR)
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${CREXX_BOOTSTRAP_DIR}/bin/rxcexits.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        DEPENDS "${CREXX_BOOTSTRAP_DIR}/bin/rxcexits.rxbin" VERBATIM)
+    add_custom_target(compiler_exit_bin DEPENDS "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")
+    crexx_finalize_directory_qa_tiers()
+    return()
+endif()
+
 # Build the bundle by concatenating all exit components
 crexx_add_tool_command(
     OUTPUT ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin

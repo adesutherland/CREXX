@@ -64,6 +64,14 @@ function(crexx_add_fixture_command)
     # TARGET_FILE creates implicit native prerequisites in the original rule.
     # Retain those prerequisites even though the execution is now a copy.
     string(REGEX MATCHALL "\\$<TARGET_FILE:[A-Za-z0-9_.+-]+>" _tools "${ARGN}")
+    # A focused VM build consumes these sealed, self-contained images.
+    # Their original link/import prerequisites belong to the donor. The
+    # instrumented harnesses link their own native providers independently.
+    if(CREXX_QA_RXVM_ONLY AND CREXX_BOOTSTRAP_DIR AND
+       (FIX_OUTPUT STREQUAL "${CMAKE_BINARY_DIR}/bin/library.rxbin" OR
+        FIX_OUTPUT MATCHES "/langtools/tests/sustained-vm/(values|providers)-linked[.]rxbin$"))
+        set(FIX_DEPENDS)
+    endif()
     set(_depends ${FIX_DEPENDS} qa-fixture-identity
         "${CREXX_QA_FIXTURE_TREE}/qa-fixtures.json")
     foreach(_tool IN LISTS _tools)

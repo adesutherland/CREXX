@@ -129,15 +129,36 @@ static void capture(rxvm_context *context, const char *scenario, checkpoint *poi
           "one-worker slab ownership respects live slots plus class reserves");
 }
 
+static int live_ownership_within(const checkpoint *warm, const checkpoint *point) {
+    return point->memory.live_allocations <= warm->memory.live_allocations &&
+           point->memory.live_capacity_bytes <= warm->memory.live_capacity_bytes &&
+           point->memory.oversized_live_allocations <= warm->memory.oversized_live_allocations &&
+           point->memory.oversized_live_bytes <= warm->memory.oversized_live_bytes;
+}
+
+/* A payload held across an idle boundary but released before shutdown would
+ * pass a process-exit leak check. Prove that the warm comparison detects it. */
+static void exercise_idle_retention(rxvm_context *context, const checkpoint *warm) {
+    checkpoint held = {0};
+    rxvm_memory_worker *worker = context->worker.memory_worker;
+    rxvm_memory_worker *previous = rxvm_memory_enter(worker);
+    void *payload = rxvm_memory_alloc_bytes(worker, RXVM_MEMORY_MAX_STANDARD_SIZE + 1u);
+    CHECK(payload != NULL, "create the oversized retention control");
+    if (payload) {
+        rxvm_memory_context *memory = rxvm_runtime_memory_context(context->worker.runtime);
+        rxvm_memory_get_stats(memory, &held.memory);
+        CHECK(!live_ownership_within(warm, &held), "detect payload retained while idle");
+        CHECK(rxvm_memory_release(payload) == RXVM_MEMORY_OK, "release the retained payload");
+        rxvm_memory_get_stats(memory, &held.memory);
+        CHECK(live_ownership_within(warm, &held), "restore warmed ownership after release");
+    }
+    rxvm_memory_leave(previous);
+}
+
 static void plateau(const checkpoint *warm, const checkpoint *point) {
     size_t class_index;
-    CHECK(point->memory.live_allocations <= warm->memory.live_allocations,
-          "live allocation count does not grow after warmup");
-    CHECK(point->memory.live_capacity_bytes <= warm->memory.live_capacity_bytes,
-          "owned live capacity does not grow after warmup");
-    CHECK(point->memory.oversized_live_allocations <= warm->memory.oversized_live_allocations &&
-          point->memory.oversized_live_bytes <= warm->memory.oversized_live_bytes,
-          "oversized ownership does not grow after warmup");
+    CHECK(live_ownership_within(warm, point),
+          "live and oversized allocation counts and capacity stay within warm limits");
     CHECK(point->memory.standard_slabs_owned <= warm->memory.standard_slabs_owned,
           "retained worker slab capacity does not grow after warmup");
     CHECK(point->memory.standard_slabs_reserved <= warm->memory.standard_slabs_reserved,
@@ -215,6 +236,7 @@ int main(int argc, char **argv) {
     if (!failed) {
         (void)operations(context, argv[1], levell ? count : 10u);
         capture(context, argv[1], &warm);
+        if (!failed && !levell) exercise_idle_retention(context, &warm);
         if (strcmp(argv[1], "providers") == 0) {
             CHECK(warm.provider_created > 0 && warm.provider_destroyed == 0,
                   "the owned static provider session executes and remains alive until context teardown");

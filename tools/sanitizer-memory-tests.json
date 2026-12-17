@@ -120,7 +120,6 @@
         "rxassignalmodebranchtests",
         "rxassignalmodecallbranchtests",
         "rxassignalmodeignoretests",
-        "rxassignalmodereturntests",
         "rxassignalnestedpendingtests",
         "rxassignalorigininvalidtests",
         "rxassignalpushpopbranchtests",

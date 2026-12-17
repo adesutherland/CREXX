@@ -66,6 +66,23 @@ but stopped when `rxbuild_graph` reached its 180-second CTest limit, with no
 ASan/LSan report in the retained diagnostic artifact. Codex owns an isolated
 unchanged replay and scheduling review if that broad QA gate is resumed.
 
+## SAN-QA-032 — imported declaration exporter loads instrumented providers
+
+The Build Steward reproduced this during focused RXVM preparation at
+`403ddfd09` on Apple ARM64. Configure Debug with address sanitization and
+an ordinary installed `CREXX_BOOTSTRAP_DIR`. Build a dynamic RXPA provider
+such as `_stack`. The imported ordinary `rxpa-contract` loads the instrumented
+library and ASan aborts with “interceptors not installed” before the test.
+The same failure affected ordinary `rxc` loading these providers during
+worker, span and context-output fixture generation.
+
+**Closed for targeted RXVM preparation.** The local instrumented exporter now
+shares the provider's ASan runtime. Ordinary producers prepare the three
+sealed bytecode fixtures in their own build. The paired `--phase rxvm` run
+verified contract generation, the native consumers and provider teardown on
+Apple ARM64 ASan and Linux ARM64 ASan with leak detection, without loader
+overrides. Ordinary host-tool selection stays unchanged.
+
 ## SAN-QA-030 — RXForge native standard library lacks ASan instrumentation
 
 **Closed.** The repaired Forge producer passed the macOS ARM64 ASan component

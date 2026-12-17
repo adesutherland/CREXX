@@ -34,6 +34,46 @@ an uninstrumented dependency. See the native-inference pipeline plan for the
 remaining adapter/platform acceptance and the worklist for SAN-009's retained
 16 September closure evidence.
 
+## Targeted RXVM qualification
+
+Start with the ordinary Ninja Debug build of this checkout on macOS or Linux.
+Enable testing, both VM cores and the LLVM backend, with `ENABLE_LLAMA=OFF`.
+The ordinary build supplies the bootstrap tools and selected bytecode inputs.
+
+```sh
+tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug --build-jobs 8 --test-jobs 8
+```
+
+The command builds `qa-rxvm-inputs`, seals the donor and creates two fresh
+instrumented trees. Linux enables leak detection for builds and tests. Apple
+ASan has no leak detector. Both stages must qualify.
+
+1. The counter build runs the handwritten VM inputs on `rxbvm` and `rxtvm`
+   with JIT off. Normal and unoptimised input forms exercise different
+   instructions. Each engine must report a positive dispatch count for every
+   public entry in `rxops.h`. The only non-public entries are `INULL`,
+   `IUNKNOWN` and the internal `INTERRUPT`. Invalid events, count overflow,
+   missing cases and failed value checks fail the run.
+2. The LLVM build exercises the VM and provider memory panel, including
+   copy-on-write through interpreted, JIT and Forge execution, compact
+   `rxlean` and its embedder, errors, signals, channels and teardown. Check
+   worker bursts at one and eight workers, cancellation and recovery on a
+   reused worker, and live ownership in warmed value and provider sessions.
+   A deliberately held oversized allocation tests the idle comparison
+   before the harness releases it. The JIT and Forge checks require actual
+   native entries and independently expected results.
+
+Each stage audits compiled objects and native products before and after CTest.
+Use `--status` or `--kill` with the printed run directory. The runner keeps
+the two sets of logs there and removes its temporary builds after success.
+On failure the build stays available for diagnosis.
+
+Opcode execution measures dispatch coverage. It cannot establish every
+operand combination or error branch. ASan covers the compiled native code.
+Live ORC-generated loads and stores have no independent ASan instrumentation
+guarantee. This focused command leaves scheduled component assurance and
+release qualification unchanged.
+
 ## Defect ownership and closure
 
 `docs/SANITIZER-WORKLIST.md` is the canonical live register for maintained

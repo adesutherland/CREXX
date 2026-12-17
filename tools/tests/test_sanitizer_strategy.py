@@ -45,6 +45,21 @@ class Strategy(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.addCleanup(self.temporary.cleanup)
 
+    def test_rxvm_dispatch_and_required_runtime_cases(self):
+        dispatch = module('dispatch', ROOT / 'interpreter/tests/test_rxvm_dispatch_coverage.py')
+        ops = dispatch.catalogue_ops((ROOT / 'binutils/include/rxops.h').read_text())
+        missing = next(i for i, name in ops.items() if name.startswith('CHANRELEASE'))
+        for engine in ('rxbvm', 'rxtvm'):
+            dispatch.check_coverage(engine, ops, set(ops))
+            with self.assertRaisesRegex(ValueError, engine + ' dispatch: CHANRELEASE'):
+                dispatch.check_coverage(engine, ops, set(ops) - {missing})
+        for rows in ('X(A, 0, x)\nX(B, 0, y)', 'X(A, 1, x)', 'X(A, ?, x)'):
+            with self.assertRaises(ValueError):
+                dispatch.catalogue_ops(rows)
+        with patch.object(P, 'rxvm_tests', return_value={'kept', 'omitted'}):
+            with self.assertRaisesRegex(ValueError, 'missing RXVM feature checks: omitted'):
+                P.profile_names(self.root, 'rxvm', {'tests': [{'name': 'kept', 'properties': []}]})
+
     def test_component_memory_cadence_and_regressions(self):
         self.assertIn('sustained_vm_values_rxtvm', P.MEMORY_TESTS)
         for name in ('future_functional_contract', 'classic_expression_contract_opt',
@@ -346,7 +361,7 @@ endforeach()
         # The fake tools expose which published module each recipe observed.
         (source / 'cmake').symlink_to(ROOT / 'cmake', target_is_directory=True)
         definitions = (ROOT / 'interpreter/CMakeLists.txt').read_text()
-        worker = re.search(r'crexx_add_tool_command\(\s*OUTPUT test_persistent_worker_executor\.rxbin\s*'
+        worker = re.search(r'crexx_add_fixture_command\(\s*OUTPUT test_persistent_worker_executor\.rxbin\s*'
                            r'COMMAND \$<TARGET_FILE:rxc>.*?COMMENT "[^"]*"\)',
                            definitions, re.S)
         self.assertIsNotNone(worker)

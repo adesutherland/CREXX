@@ -173,6 +173,35 @@ static void run_task_binding_cache(const char *rxbin) {
         CHECK(rxvm_executor_task_plan_cache_entry_count(executor, 0u) == 1u,
               "reuse one validated task plan for repeated identical submissions");
     }
+    /* Keep the same worker alive across bursts of large transient values,
+     * cancellation and recovery. Compare idle state before destroying it. */
+    for (submission = 0u; submission < 3u && !failures; submission++) {
+        rxvm_executor_statistics stats;
+        rxvm_executor_request *request;
+        int result;
+        request = submit_one(executor, 0u, "e5worker.churn", "1024");
+        wait_completed(request, 1024, "large transient array completed");
+        destroy_terminal(&request);
+        request = submit_zero(executor, 0u, "e5worker.loop_forever");
+        if (request) {
+            CHECK(rxvm_executor_request_wait_started(request) == RXVM_EXECUTOR_REQUEST_RUNNING,
+                  "start cancellable work after allocation burst");
+            CHECK(rxvm_executor_cancel(request) == RXVM_EXECUTOR_OK,
+                  "cancel work on persistent worker");
+            CHECK(rxvm_executor_request_wait(request, &result) == RXVM_EXECUTOR_REQUEST_CANCELLED,
+                  "cancellation reaches a terminal state");
+            destroy_terminal(&request);
+        }
+        request = submit_one(executor, 0u, "e5worker.identity", "37");
+        wait_completed(request, 37, "recover after cancellation");
+        destroy_terminal(&request);
+        rxvm_executor_statistics_get(executor, &stats);
+        CHECK(stats.running_requests == 0u && stats.quarantined_workers == 0u &&
+              stats.completed_requests == 3u + 2u * (submission + 1u) &&
+              stats.cancelled_requests == submission + 1u &&
+              stats.accepted_requests == stats.completed_requests + stats.cancelled_requests,
+              "all work accounted for at each idle checkpoint");
+    }
     CHECK(rxvm_executor_destroy(executor) == 0u,
           "cached task-plan worker tears down without leaks");
 }

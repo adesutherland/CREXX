@@ -137,13 +137,17 @@ def require(cond: bool, msg: str) -> None:
 
 
 def run_cmd(cmd: list[str | Path], env: dict[str, str]):
-    return subprocess.run(
+    result = subprocess.run(
         [str(c) for c in cmd],
         env=env,
         capture_output=True,
         text=True,
         timeout=60,
     )
+    for stream in (result.stdout, result.stderr):
+        if "AddressSanitizer" in stream or "LeakSanitizer" in stream:
+            raise AssertionError(stream)
+    return result
 
 
 def assemble(rxas: Path, stem: Path, src_text: str, env: dict[str, str]) -> Path:
@@ -247,6 +251,7 @@ def main() -> None:
             c_file.write_text(EMBED_C, encoding="utf-8")
             cc_cmd = [
                 cc,
+                *sys.argv[7:],
                 "-std=c99",
                 "-DCREXX_VM_SINGLE_THREADED=1",
                 "-DCREXX_VM_COMPACT=1",

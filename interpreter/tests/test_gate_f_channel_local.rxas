@@ -242,6 +242,17 @@ main() .locals=35
     chanwait r0,r20,r16,r8
     ieq r5,r0,0
     brf fail_independent_wait_two,r5
+    /* Both completions have been observed. Release the two tickets and
+     * re-read their independently owned results after reclamation. */
+    chanrelease r0,r16,r17
+    ieq r5,r0,0
+    brf fail_release,r5
+    chanrelease r0,r16,r18
+    ieq r5,r0,0
+    brf fail_release,r5
+    chanrelease r0,r16,r17
+    ieq r5,r0,13
+    brf fail_release,r5
     load r14,298
     bgeti64 r21,r19,r14
     bgeti64 r22,r20,r14
@@ -612,6 +623,9 @@ fail_independent_states:
     ret 1
 fail_independent_results:
     say "FAIL: independent task results"
+    ret 1
+fail_release:
+    say "FAIL: release of observed and stale tickets"
     ret 1
 fail_unknown_ticket:
     say "FAIL: cross-channel ticket status"
