@@ -366,6 +366,12 @@ shadow native-offset map. Register-backed events must name an actual available
 register at that address; handlers must not infer values from source text or
 scope metadata.
 
+An executable TRACE handler can read a caller's register-backed events.
+The optimiser retains these events in modules using `BPON` or `LINKPARENT`.
+Each index is relative to its local, argument or global register bank, so
+growing the local frame leaves argument and global indices unchanged.
+Passive diagnostic mappings may be lost during optimisation.
+
 Metadata-only modules are valid. For example, an interface contract file may
 compile to `.rxas` containing `.meta` records and no function bodies; `rxas`
 must still emit a `.rxbin` so import and runtime factory resolution can load
@@ -832,6 +838,10 @@ field-only integer writes (`"f"`/`"f00"`) preserving unrelated destination
 components; loose comparison uses the VM integer setter and therefore clears
 reference/native payload components; `STRLEN` preserves other destination
 components.
+
+Dead-write elimination must preserve terminal range checks even if no
+instruction reads the destination. This duty is independent of whether a
+handler can catch the error.
 
 The `INC; BR` fusion to `BCTP` retains both operations' continuation duty.
 Increment overflow writes the wrapped two's-complement integer before raising

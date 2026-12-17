@@ -154,6 +154,9 @@ is_pure_dead_write_op: procedure = .int
   wmask = <packed..int>(fbase + 13) opfacts
   maysig = <packed..int>(fbase + 14) opfacts
   if flw = 0 & imp = 0 & sem = 0 & ctx_w = 0 & obs = 0 & peff = 0 & rkind = 0 & bmask = 0 & wmask = 1 & maysig = 0 then do
+    /* A dead destination cannot erase a terminal failure such as a
+     * binary write past the end of the buffer. */
+    if ((<packed..int>(fbase + 15) opfacts) <and> (1 <shl> 29)) <> 0 then return 0
     if ((<packed..int>(fbase + 18) opfacts) <and> 15) <> 2 then return 1
   end
   return 0
@@ -591,6 +594,7 @@ service: class
   _op_linkparent = .int
   _const_indexed = .int
   _strip_reg_trace = .int
+  _keep_reg_trace = .int[]
   _meta_dropped = .int
   _forge_unboxed_op = .binary
   _op_obs_flags = .binary
@@ -701,6 +705,11 @@ service: class
     /* Counted and fixed-argument calls leave any components not assigned by RET in the result object. */
     do op = 0 to sz - 1
       base = op * 20
+      /* Private signature flags follow the operand nibbles and table bit
+       * (28). Keep TERMINAL separate from catchable signal flow at +14. */
+      if (catalog.executioncontinuations(op) <and> 16) <> 0 then do
+        <packed..int>(base + 15) _opfacts = (<packed..int>(base + 15) _opfacts) <or> (1 <shl> 29)
+      end
       if ((<packed..int>(base + 4) _opfacts) <and> 2) <> 0 & (<packed..int>(base) _opfacts) >= 3 then do
         <packed..int>(base + 12) _opfacts = (<packed..int>(base + 12) _opfacts) <or> 1
         <packed..int>(op * 6) _comp_fx = 0
@@ -7954,14 +7963,14 @@ service: class
         if <at..u8>(pc) dead_pc <> 0 then do
           if kind = 8 | kind = 9 | kind = 10 | kind = 17 | kind = 18 then keep = 0
         end
-        if keep & _strip_reg_trace <> 0 & kind = 18 then do
+        if keep & _keep_reg_trace[m+1] = 0 & kind = 18 then do
           if (<at..u8>(17) row) = 82 & (<at..i64>(28) row) >= 0 then keep = 0
         end
         if keep = 0 then _meta_dropped = _meta_dropped + 1
         <at..i64>(8) row = <packed..int>(pc) pcs
-        reg_record = (kind = 8)
-        if kind = 18 then reg_record = (<at..u8>(17) row = 82)
-        if keep & reg_record then do
+        /* TRACE register numbers are relative to their own r/a/g bank.
+         * Only flat register records move when the local frame grows. */
+        if keep & kind = 8 then do
           reg = <at..i64>(28) row
           if reg >= <packed..int>(pc) locals then <at..i64>(28) row = reg+(<packed..int>(pc) deltas)
         end
@@ -7997,9 +8006,13 @@ service: class
     end
     width = words+1; zero = 0; assembler bresize _case_word,zero; assembler bresize _case_word,width
     boundary = .binary; assembler bresize boundary,width
+    /* LINKPARENT and BPON let an executable trace handler read the
+     * caller's events. Passive diagnostic rows can still be stripped. */
+    _keep_reg_trace[m+1] = (_strip_reg_trace = 0)
     w = 0
     do while w < words
       <at..u8>(w) boundary = 1; op = <packed..int>(w) cells; w = w+1+(<packed..int>(op*20) _opfacts)
+      if op = _op_linkparent | op = 305 then _keep_reg_trace[m+1] = 1
     end
     w = 0
     do while w < words
@@ -8042,7 +8055,10 @@ service: class
       row = pools.payload(0,id)
       tag = pools.kind(0,id)
       observed = (tag = 8)
-      if tag = 18 & _strip_reg_trace = 0 then observed = (<at..u8>(17) row = 82)
+      if tag = 18 & _keep_reg_trace[m+1] <> 0 then do
+        /* Global and argument indices are independent of the local bank. */
+        observed = (<at..u8>(17) row = 82 & <at..u8>(19) row = 114)
+      end
       if observed then do
         pc = <at..i64>(8) row
         if pc >= 0 & pc < words then do
