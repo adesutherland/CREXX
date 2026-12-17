@@ -889,6 +889,31 @@ crexx_finalize_qa_fixtures()
         with self.assertRaisesRegex(ValueError, 'mismatch'):
             F.validate(native)
 
+    def test_external_seed_fixtures_use_the_bootstrap_assembler(self):
+        source = self.root / 'seed'
+        source.mkdir()
+        build = self.root / 'consumer'
+        (source / 'tool.c').write_text('int main(void) { return 0; }\n')
+        (source / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
+project(SeedFixtures C)
+include("@HELPER@")
+add_executable(rxas-boot tool.c)
+add_executable(rxas tool.c)
+set(CREXX_BOOTSTRAP_PRODUCERS ON)
+crexx_add_fixture_command(OUTPUT explicit.rxbin
+  COMMAND rxas explicit DEPENDS rxas VERBATIM)
+crexx_add_fixture_command(OUTPUT implicit.rxbin
+  COMMAND $<TARGET_FILE:rxas> implicit VERBATIM)
+add_custom_target(seed_images DEPENDS explicit.rxbin implicit.rxbin)
+# A dependency from either seed back to the final assembler is a cycle.
+add_dependencies(rxas seed_images)
+'''.replace('@HELPER@', (ROOT / 'cmake/CrexxQaFixtures.cmake').as_posix()))
+        command('cmake', '-S', source, '-B', build, '-G', 'Ninja',
+                f'-DCREXX_QA_FIXTURE_TREE={self.root / "donor"}')
+        for image in ('explicit.rxbin', 'implicit.rxbin'):
+            graph = command('ninja', '-C', build, '-t', 'query', image).stdout
+            self.assertIn('rxas-boot', graph)
+
     def test_fixture_outputs_reject_outside_build_tree(self):
         source = self.root / 'containment-source'; source.mkdir()
         build = self.root / 'containment-build'

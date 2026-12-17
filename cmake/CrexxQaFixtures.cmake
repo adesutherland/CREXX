@@ -73,7 +73,9 @@ function(crexx_add_fixture_command)
     foreach(_file IN LISTS _files)
         list(APPEND _depends "${CREXX_QA_FIXTURE_TREE}/${_file}")
     endforeach()
-    add_custom_command(OUTPUT ${FIX_OUTPUT} BYPRODUCTS ${FIX_BYPRODUCTS}
+    # Resolve the retained tool dependencies in the same stage as the
+    # original rule. Seed fixtures precede the finished rxas executable.
+    crexx_add_tool_command(OUTPUT ${FIX_OUTPUT} BYPRODUCTS ${FIX_BYPRODUCTS}
         COMMAND "${Python3_EXECUTABLE}" "${CREXX_QA_FIXTURE_HELPER}"
             copy --build-dir "${CMAKE_BINARY_DIR}" --files ${_files}
         DEPENDS ${_depends}
