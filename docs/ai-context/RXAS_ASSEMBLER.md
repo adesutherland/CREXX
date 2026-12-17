@@ -370,6 +370,8 @@ An executable TRACE handler can read a caller's register-backed events.
 The optimiser retains these events in modules using `BPON` or `LINKPARENT`.
 Each index is relative to its local, argument or global register bank, so
 growing the local frame leaves argument and global indices unchanged.
+Legacy flat slots, including the `i` spelling, follow the frame expansion
+when they address storage beyond the original locals.
 Passive diagnostic mappings may be lost during optimisation.
 
 Metadata-only modules are valid. For example, an interface contract file may
@@ -842,6 +844,9 @@ components.
 Dead-write elimination must preserve terminal range checks even if no
 instruction reads the destination. This duty is independent of whether a
 handler can catch the error.
+For a dead scalar attribute read the optimiser may omit a check when a
+preceding `SETATTRS` on the same local proves that the slot exists and
+the count is still valid.
 
 The `INC; BR` fusion to `BCTP` retains both operations' continuation duty.
 Increment overflow writes the wrapped two's-complement integer before raising

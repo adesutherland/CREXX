@@ -134,7 +134,16 @@ pool_str: procedure = .string
   s_off = <packed..int>(cid) c_off_buf
   return (<at..binary>(s_off, s_len) c_data) as .string
 
-/** Check whether an instruction is a pure non-signaling value write to op1 when op1 is dead. */
+/* A named r/a/g bank has its own origin. Legacy records (including
+ * the i spelling used by the linker) have a single flat slot number. */
+trace_bank: procedure = .int
+  arg expose row = .binary
+  bank = .int; bank = (<at..u8>(19) row) <or> 32
+  if bank = 114 | bank = 97 | bank = 103 then return bank
+  return 0
+
+/** Check the destination and ordinary signal effects of a dead op1 write.
+ * The caller must separately discharge any terminal check. */
 is_pure_dead_write_op: procedure = .int
   arg op = .int, fbase = .int, opfacts_ref = reference .binary
   opfacts = .binary
@@ -154,9 +163,6 @@ is_pure_dead_write_op: procedure = .int
   wmask = <packed..int>(fbase + 13) opfacts
   maysig = <packed..int>(fbase + 14) opfacts
   if flw = 0 & imp = 0 & sem = 0 & ctx_w = 0 & obs = 0 & peff = 0 & rkind = 0 & bmask = 0 & wmask = 1 & maysig = 0 then do
-    /* A dead destination cannot erase a terminal failure such as a
-     * binary write past the end of the buffer. */
-    if ((<packed..int>(fbase + 15) opfacts) <and> (1 <shl> 29)) <> 0 then return 0
     if ((<packed..int>(fbase + 18) opfacts) <and> 15) <> 2 then return 1
   end
   return 0
@@ -4937,6 +4943,45 @@ service: class
     end
     return
 
+  /* A dead immediate ATTRGET still checks its one-based index. Look back
+   * only within this block and a fixed peephole for a successful SETATTRS
+   * on the same local. Unknown counts, bindings and effects retain the read. */
+  local_attr_in_range: method = .int
+    arg expose cells = .binary, expose offsets = .binary, expose dead = .binary, expose linked = .binary, first = .int, i = .int, w = .int, expose ticks = .int
+    owner = .int; slot = .int; j = .int; op = .int; base = .int; sem = .int
+    dst = .int; writes = .int; components = .int
+    slot = <at..i64>((w+2)*8) cells; owner = <at..i64>((w+3)*8) cells
+    if slot < 1 | owner < 0 | owner >= _oc_cur_locals then return 0
+    if (<packed..int>(owner) linked) <> 0 then return 0
+    if first < i-16 then first = i-16
+    do j = i-1 to first by -1
+      ticks = ticks+1
+      if (<packed..int>(j) dead) <> 0 then iterate
+      w = <packed..int>(j) offsets; op = <at..u32>(w*8) cells; base = op*20
+      if (<packed..int>(base+1) _opfacts) <> 0 | (<packed..int>(base+2) _opfacts) <> 0 then return 0
+      sem = <packed..int>(base+4) _opfacts
+      /* SETATTRS immediate is a count definition, even though the catalogue
+       * also marks its lifetime and indirect effects. A count write on
+       * another register is independent only for distinct unbound locals. */
+      if op = 159 then do
+        dst = <at..i64>((w+1)*8) cells
+        if dst = owner then return slot <= (<at..i64>((w+2)*8) cells)
+        if dst < 0 | dst >= _oc_cur_locals then return 0
+        if (<packed..int>(dst) linked) <> 0 then return 0
+        iterate
+      end
+      if (sem <clear> 48) <> 0 | op = 4 | (<packed..int>(base+14) _opfacts) <> 0 then return 0
+      writes = <packed..int>(base+13) _opfacts
+      if writes > 1 then return 0
+      if writes = 0 & sem = 0 then iterate
+      dst = <at..i64>((w+1)*8) cells
+      if dst = owner then return 0
+      if sem <> 0 then iterate
+      components = (<packed..int>(base+17) _opfacts) <shr> 16
+      if components = 0 | (components <and> 256) <> 0 then return 0
+    end
+    return 0
+
   opt_backward_dce: method = .int
     arg expose s_cells = .binary, expose s_iwords = .binary, expose s_wpos = .int, expose tombstone = .binary, expose next_live = .binary, expose blk_start = .binary, expose blk_end = .binary, expose b_vis = .binary, expose blk_may_sig = .binary, expose is_link_target = .binary, expose is_ref_taken = .binary, expose call_arg_esc = .binary, expose is_pinned_val = .binary, expose pure_comp_mask = .binary, expose has_exp_flag = .binary, expose blk_out = .binary, expose handler_in_u = .binary, expose ctx_out = .binary, expose cl_ticks = .int, expose st_folded = .int, expose st_forwarded = .int, expose st_dead = .int, expose total_changes = .int
     live_reg = .binary; blk_end_live = .binary; esc_regs = .binary; hu_regs = .binary; hu_masks = .binary
@@ -5195,7 +5240,15 @@ service: class
                 else do
                   eff_m = (<packed..int>(op * 6 + 1) _comp_fx) <or> (<packed..int>(op * 6) _comp_fx)
                   if ((<packed..int>(r_dst) live_reg) <and> eff_m) = 0 then do
-                    if is_pure_dead_write_op(op, fbase, reference _opfacts) then do
+                    removable = .int
+                    removable = is_pure_dead_write_op(op, fbase, reference _opfacts)
+                    if removable & (spack <and> (1 <shl> 29)) <> 0 then do
+                      removable = 0
+                      if ((<packed..int>(fbase+18) _opfacts) <and> 15) = 1 & ((spack <shr> 4) <and> 15) = 4 then do
+                        removable = local_attr_in_range(s_cells,s_iwords,tombstone,is_link_target,<packed..int>(b) blk_start,i,w,cl_ticks)
+                      end
+                    end
+                    if removable then do
                       <packed..int>(i) tombstone = 1
                       st_dead = st_dead + 1; total_changes = total_changes + 1
                       iterate
@@ -7968,9 +8021,11 @@ service: class
         end
         if keep = 0 then _meta_dropped = _meta_dropped + 1
         <at..i64>(8) row = <packed..int>(pc) pcs
-        /* TRACE register numbers are relative to their own r/a/g bank.
-         * Only flat register records move when the local frame grows. */
-        if keep & kind = 8 then do
+        /* Legacy TRACE bank i, like META_REG, numbers flat frame slots.
+         * Bank-relative r/a/g indices stay fixed as the frame grows. */
+        reg_record = (kind = 8)
+        if kind = 18 then reg_record = (<at..u8>(17) row = 82 & trace_bank(row) = 0)
+        if keep & reg_record then do
           reg = <at..i64>(28) row
           if reg >= <packed..int>(pc) locals then <at..i64>(28) row = reg+(<packed..int>(pc) deltas)
         end
@@ -8057,7 +8112,8 @@ service: class
       observed = (tag = 8)
       if tag = 18 & _keep_reg_trace[m+1] <> 0 then do
         /* Global and argument indices are independent of the local bank. */
-        observed = (<at..u8>(17) row = 82 & <at..u8>(19) row = 114)
+        bank = .int; bank = trace_bank(row)
+        observed = (<at..u8>(17) row = 82 & (bank = 114 | bank = 0))
       end
       if observed then do
         pc = <at..i64>(8) row

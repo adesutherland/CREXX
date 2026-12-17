@@ -176,12 +176,21 @@ the transition through MB-STEP4A.
        The authored stem and array cases must report the expected values in
        order, including the environment and batch cases. This adds no new
        diagnostic mapping or blanket ban on register reuse.
+       Retain the linker's flat TRACE slot convention alongside bank-relative
+       indices. Check local and global samples against the table splice oracle
+       with inlining off and on.
    17. Preserve terminal range failures in dead-write cleanup (MB-AC6).
        The execution catalogue already distinguishes a terminal continuation.
        A dead destination cannot remove that obligation. Keep the handwritten
        out-of-bounds BSETU16 and BFILL operations and their VM errors. Check
        both engines, including the existing JIT and AOT controls. Keep safe
        dead writes removable without modelling signal destinations.
+       For a dead scalar attribute read, discharge only a positive immediate
+       index covered by a successful immediate SETATTRS on the same private
+       local. Use a bounded same-block lookback at the existing DCE site.
+       Retain the access across an unknown effect or possible count change.
+       Check the independent duplicate-link targets, including different
+       owners and a count reduced through an alias before a dead read.
    18. Reseal imported task uses on graph rebuild (MB-AC6). Match the exact
        80-byte previous binding of a metadata-owned target as well as the
        symbolic placeholder. Use the same staged index and conflict check.

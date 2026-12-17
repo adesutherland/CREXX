@@ -52,6 +52,9 @@ elseif(CASE STREQUAL "duplicate_linkattr_unproved_signal")
     _in(main "${_line_prefix}attrgets ${reg},1,${reg}" "live checked access to slot 1")
     _in(skip_out_of_range "ret \"__rxsignal_skip\"" "declared handler body")
     _execute_pair("${SOURCE}" "" 8 "VM ERROR: Attribute index out of range \\(OUT_OF_RANGE\\)")
+    # The unused read must still fail after an alias shrinks the same owner.
+    _execute_pair("${CMAKE_CURRENT_LIST_DIR}/dead_attribute_after_shrink.rxas" "" 8
+                  "VM ERROR: Attribute index out of range \\(OUT_OF_RANGE\\)")
 elseif(CASE MATCHES "^duplicate_linkattr_")
     if(CASE STREQUAL "duplicate_linkattr_source_changed")
         # A full-value read follows the intervening string-component write.
