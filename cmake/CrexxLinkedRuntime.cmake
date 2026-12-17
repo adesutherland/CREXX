@@ -194,6 +194,9 @@ function(crexx_link_and_run)
         message(FATAL_ERROR "rxlink failed for ${CREXX_NAME} with exit code ${_link_res}")
     endif()
 
+    if(DEFINED CREXX_RUN_MARKER)
+        message(STATUS "${CREXX_RUN_MARKER}")
+    endif()
     execute_process(
             COMMAND "${_runner_path}" "${_linked_base}.rxbin" ${_runtime_args}
             WORKING_DIRECTORY "${CREXX_WORKING_DIRECTORY}"

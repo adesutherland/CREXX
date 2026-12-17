@@ -83,6 +83,7 @@ if(BUILD_TESTING)
     add_custom_target(globalv_test_artifacts ALL)
     crexx_add_rexx_opt_matrix(
             NAME globalv_address
+            RUNTIME_TIMEOUT 60
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/globalv_address_test.crexx
             TARGET_GROUP globalv_test_artifacts
             IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
@@ -96,6 +97,7 @@ if(BUILD_TESTING)
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     crexx_add_rexx_opt_matrix(
             NAME globalv_direct
+            RUNTIME_TIMEOUT 60
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/globalv_direct_test.crexx
             TARGET_GROUP globalv_test_artifacts
             IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
@@ -109,13 +111,11 @@ if(BUILD_TESTING)
     set_tests_properties(globalv_address_noopt globalv_address_opt PROPERTIES
             ENVIRONMENT
                     "GLOBALV_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home;GLOBALV_SESSION=${CMAKE_CURRENT_BINARY_DIR}/test-session"
-            RESOURCE_LOCK globalv_storage
-            TIMEOUT 60)
+            RESOURCE_LOCK globalv_storage)
     set_tests_properties(globalv_direct_noopt globalv_direct_opt PROPERTIES
             ENVIRONMENT
                     "GLOBALV_HOME=${CMAKE_CURRENT_BINARY_DIR}/direct-test-home;GLOBALV_SESSION=${CMAKE_CURRENT_BINARY_DIR}/direct-test-session"
-            RESOURCE_LOCK globalv_storage
-            TIMEOUT 60)
+            RESOURCE_LOCK globalv_storage)
     add_test(NAME globalv_lock
             COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/globalv_lock_test.py

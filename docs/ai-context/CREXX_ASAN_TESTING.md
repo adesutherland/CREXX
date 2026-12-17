@@ -230,6 +230,13 @@ An explicit CTest timeout with no sanitizer diagnostic is a harness result until
 the unchanged test is checked under its declared isolated scheduling; it is not
 a sanitizer-clean result and must not be waived.
 
+For the attached SQLite and CRI-17 providers and both GLOBALV runtime
+tests, an instrumented link of the class library runs inside CTest.
+The linked variants reserve four scheduling slots and allow up to 20 minutes
+for that link. Only a successful link emits `crexx-linked-runtime-start`.
+CTest then starts the original 60-second program deadline. Ordinary builds
+and unlinked tests retain their original 60-second total limit.
+
 The 16 `ts_llstructuredflow_*` backend/optimizer/VM cells also use `RUN_SERIAL`
 and a 900-second hang backstop. Their cyclic-analysis and resource-bound matrix
 is CPU intensive despite executing prelinked bytecode without nested builds.

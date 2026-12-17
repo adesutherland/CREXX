@@ -290,6 +290,7 @@ crexx_add_import_root(cri17_attached_provider_imports
 add_custom_target(cri17_attached_provider_test ALL)
 crexx_add_rexx_opt_matrix(
         NAME cri17_attached_provider
+        RUNTIME_TIMEOUT 60
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/cri17_attached_provider.crexx
         TARGET_GROUP cri17_attached_provider_test
         IMPORT_PATHS "${_cri17_attached_import_root}"
@@ -305,8 +306,7 @@ set_tests_properties(
         cri17_attached_provider_noopt
         cri17_attached_provider_opt
         PROPERTIES
-        ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_CURRENT_BINARY_DIR}/providers"
-        TIMEOUT 60)
+        ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_CURRENT_BINARY_DIR}/providers")
 # Keep native TLS/session isolation in the fast publication gate as well as
 # overnight comprehensive QA; artifact prerequisites are already registered.
 crexx_label_smoke_tests(cri17_attached_provider_noopt cri17_attached_provider_opt)

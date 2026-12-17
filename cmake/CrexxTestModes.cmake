@@ -12,7 +12,7 @@ function(_crexx_register_runtime_test)
     crexx_schedule_directory_qa_tier_finalization()
 
     set(options PASS_TEST_NAME_ARGUMENT LINKED)
-    set(oneValueArgs NAME RUNNER PROGRAM WORKING_DIRECTORY
+    set(oneValueArgs NAME RUNNER PROGRAM WORKING_DIRECTORY RUNTIME_TIMEOUT
             EXPECTED_EXIT_CODE EXPECTED_FAILURE_DESCRIPTION)
     set(multiValueArgs RUNTIME_ARGS TEST_LABELS PREP_TARGETS
             REQUIRED_OUTPUT_REGEX FORBIDDEN_OUTPUT_REGEX)
@@ -30,7 +30,12 @@ function(_crexx_register_runtime_test)
     if(CREXX_PASS_TEST_NAME_ARGUMENT)
         list(APPEND _crexx_runtime_args -a ${CREXX_NAME})
     endif()
+    set(_link_options)
     if(CREXX_LINKED OR CREXX_NAME MATCHES "_opt$")
+        if(CREXX_RUNTIME_TIMEOUT AND CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set(_run_marker "crexx-linked-runtime-start")
+            list(APPEND _link_options "-DCREXX_RUN_MARKER=${_run_marker}")
+        endif()
         set(_crexx_script "${CMAKE_CURRENT_BINARY_DIR}/${CREXX_TEST_CONFIG_DIR}${CREXX_NAME}_linked_runtime.cmake")
         crexx_write_linked_runtime_script(
                 OUTPUT "${_crexx_script}"
@@ -47,7 +52,7 @@ function(_crexx_register_runtime_test)
         )
         add_test(
                 NAME ${CREXX_NAME}
-                COMMAND ${CMAKE_COMMAND} -P "${_crexx_script}"
+                COMMAND ${CMAKE_COMMAND} ${_link_options} -P "${_crexx_script}"
                 WORKING_DIRECTORY ${CREXX_WORKING_DIRECTORY}
         )
         if(CREXX_NAME MATCHES "_opt$")
@@ -82,6 +87,15 @@ function(_crexx_register_runtime_test)
         )
     endif()
 
+    if(_link_options)
+        # An instrumented Rexx link can consume the entire program deadline.
+        # Bound link concurrency and restart the original clock at VM entry.
+        set_tests_properties(${CREXX_NAME} PROPERTIES TIMEOUT 1200 PROCESSORS 4)
+        set_property(TEST ${CREXX_NAME} PROPERTY TIMEOUT_AFTER_MATCH
+            "${CREXX_RUNTIME_TIMEOUT}" "${_run_marker}")
+    elseif(CREXX_RUNTIME_TIMEOUT)
+        set_property(TEST ${CREXX_NAME} PROPERTY TIMEOUT "${CREXX_RUNTIME_TIMEOUT}")
+    endif()
     if(_crexx_labels)
         set_tests_properties(${CREXX_NAME} PROPERTIES LABELS "${_crexx_labels}")
     endif()
@@ -94,7 +108,7 @@ endfunction()
 function(crexx_add_rexx_opt_matrix)
     set(options PASS_TEST_NAME_ARGUMENT LINKED_ALL_MODES)
     set(oneValueArgs NAME SOURCE WORKING_DIRECTORY TARGET_GROUP RUNNER COMPILER_TARGET ASSEMBLER_TARGET
-            EXPECTED_EXIT_CODE EXPECTED_FAILURE_DESCRIPTION)
+            EXPECTED_EXIT_CODE EXPECTED_FAILURE_DESCRIPTION RUNTIME_TIMEOUT)
     set(multiValueArgs DEPENDS IMPORT_PATHS RXC_ENV RXC_FLAGS RXAS_FLAGS RUNTIME_ARGS TEST_LABELS
             REQUIRED_OUTPUT_REGEX FORBIDDEN_OUTPUT_REGEX)
     cmake_parse_arguments(CREXX "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
@@ -177,6 +191,9 @@ function(crexx_add_rexx_opt_matrix)
         _crexx_register_linked_opt_artifact(${_crexx_artifact_target})
 
         set(_crexx_runtime_test_args)
+        if(CREXX_RUNTIME_TIMEOUT)
+            list(APPEND _crexx_runtime_test_args RUNTIME_TIMEOUT "${CREXX_RUNTIME_TIMEOUT}")
+        endif()
         if(CREXX_PASS_TEST_NAME_ARGUMENT)
             list(APPEND _crexx_runtime_test_args PASS_TEST_NAME_ARGUMENT)
         endif()

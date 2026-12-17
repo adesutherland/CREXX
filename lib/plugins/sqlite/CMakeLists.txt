@@ -138,6 +138,7 @@ if(BUILD_TESTING)
 
     crexx_add_rexx_opt_matrix(
             NAME rxsqlite_attached
+            RUNTIME_TIMEOUT 60
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/rxsqlite_attached_test.crexx
             TARGET_GROUP rxsqlite_test_artifacts
             RXC_FLAGS -x
@@ -151,8 +152,7 @@ if(BUILD_TESTING)
                     "PASS: rxsqlite resolves in attached local-task VMs"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     set_tests_properties(rxsqlite_attached_noopt rxsqlite_attached_opt PROPERTIES
-            ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_BINARY_DIR}/bin/providers"
-            TIMEOUT 60)
+            ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_BINARY_DIR}/bin/providers")
 
     crexx_add_rexx_opt_matrix(
             NAME rxsqlite_address
