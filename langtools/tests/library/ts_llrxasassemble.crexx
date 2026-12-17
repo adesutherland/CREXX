@@ -7,6 +7,8 @@ import llrxascatalog
 import llrxbin
 import llrxi1splice
 import llrxasassemble
+import llrxasinput
+import llrxasrecords
 
 check: procedure = .int
   arg condition = .int, description = .string, expose checks = .int
@@ -62,8 +64,58 @@ has_immediate: procedure = .int
   end
   return 0
 
+/* Keep an independent snapshot while reusing the same reader and replacing
+ * its caller-owned output on both success and failure. */
+record_ownership: procedure = .int
+  arg expose checks = .int
+  failures = 0; nl = '0a'x
+  text = '.globals=0' || nl || 'main() .locals=1' || nl || 'load r0,+4294967297' || nl || 'ret r0'
+  input = text as .binary
+  reader = .llrxasinput..reader()
+  held = reader.records(input,'first','test:first')
+  failures = failures + check(held.valid() & held.records() = 4,'four physical records',checks)
+  if failures > 0 then return failures
+  retained_copy = held
+  target = .llrxasrecords..module
+  call reader.records_into(target,input,'next','test:next')
+  failures = failures + check(target.valid() & target.identity() <> held.identity() & target.records() = 4,'new parser request owns an independent module',checks)
+  item = target.record(3); operand = item.operand(2)
+  failures = failures + check(item.start() = 28 & item.finish() = 48 & item.mnemonic() == 'load' & operand.index() = 4294967297,'physical span and wide operand',checks)
+  budget = target.usedwork(); storage = target.usedbytes()
+  call reader.records_into(target,input,'next','test:next',,1000000,storage,budget - 1)
+  failures = failures + check(target.status() = 2 & target.records() = 0,'short work publishes no rows',checks)
+  call reader.records_into(target,input,'next','test:next',,1000000,storage - 1,budget)
+  failures = failures + check(target.status() = 2 & target.records() = 0,'short storage publishes no rows',checks)
+  bad = ('main() .locals=1' || nl || 'load r0,') as .binary
+  call reader.records_into(target,bad,'bad','test:bad')
+  failures = failures + check(target.status() = 1 & target.records() = 0 & target.error() <> '','malformed suffix exposes diagnostics only',checks)
+  call reader.records_into(target,input,'next','test:next',,1000000,storage,budget)
+  failures = failures + check(target.valid() & target.usedwork() = budget & target.usedbytes() = storage,'recover at exact budgets',checks)
+  item = retained_copy.record(3); operand = item.operand(2)
+  failures = failures + check(retained_copy.identity() = held.identity() & retained_copy.name() == 'first' & retained_copy.artifact() == 'test:first' & operand.index() = 4294967297,'original identity and contents survive reuse',checks)
+  rows = .llrxasrecords..record[]
+  refused = 0
+  do
+    call held.adopt('again','test:again',input,rows,0,0,'',0,0,0)
+  on signal as problem
+    refused = pos('module already published',problem.message()) > 0
+  end
+  failures = failures + check(refused & held.records() = 4 & held.identity() = retained_copy.identity(),'published module refuses a second transfer',checks)
+  builder = .llrxasrecords..builder('owner','test:owner',input)
+  prior = builder.finish()
+  call builder.take_module(target)
+  original_id = target.identity()
+  refused = 0
+  do
+    call builder.take_module(target)
+  on signal as problem
+    refused = pos('builder already consumed',problem.message()) > 0
+  end
+  failures = failures + check(refused & original_id <> prior.identity() & target.identity() = original_id,'builder cannot publish twice after transfer',checks)
+  return failures
+
 main: procedure = .int
-  checks = 0; failures = 0
+  checks = 0; failures = record_ownership(checks)
   nl = '0a'x
   cat = .llrxascatalog..catalog()
   svc = .llrxasassemble..service()

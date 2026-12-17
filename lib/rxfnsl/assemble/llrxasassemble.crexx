@@ -325,15 +325,16 @@ service: class
     if level <> 0 & level <> 1 & level <> 2 then return .result('invalid','optimization level must be 0, 1 or 2',0,0,0)
     if level > 0 & (lllimits..allowance(optwork) = 0 | lllimits..allowance(optbytes) = 0) then return .result('limit','positive optimization allowances required',0,0,0)
     readerref = reference _reader; reader = dereference readerref
-    if ?limits then physical = reader.records(source,name,artifact,limits,1000000,bytes,work)
-    else physical = reader.records(source,name,artifact,,1000000,bytes,work)
+    if ?limits then call reader.records_into(physical,source,name,artifact,limits,1000000,bytes,work)
+    else call reader.records_into(physical,source,name,artifact,,1000000,bytes,work)
     if physical.status() <> 0 then do
       status = 'invalid'; if physical.status() = 2 then status = 'limit'
       return .result(status,physical.error(),physical.offset(),physical.usedwork(),physical.usedbytes())
     end
     if level > 0 then call ensure_optimizer()
     else if sealinline > 0 then call ensure_capsule()
-    request = .binding(physical,work,bytes,level,optwork,optbytes,sealinline)
+    request = .binding()
+    call request.bind(physical,work,bytes,level,optwork,optbytes,sealinline)
     if level > 0 then return request.assembleopt(_optimizer,_capsule)
     return request.assemble()
   /** Explicit bounded level 2 assembly. `work/bytes` cover ordinary physical
@@ -349,14 +350,15 @@ service: class
     token = lllimits..beginpolicy(0)
     do
       readerref = reference _reader; reader = dereference readerref
-      if ?limits then physical = reader.records(source,name,artifact,limits,1000000,bytes,work)
-      else physical = reader.records(source,name,artifact,,1000000,bytes,work)
+      if ?limits then call reader.records_into(physical,source,name,artifact,limits,1000000,bytes,work)
+      else call reader.records_into(physical,source,name,artifact,,1000000,bytes,work)
       if physical.status() <> 0 then do
         status = 'invalid'; if physical.status() = 2 then status = 'limit'
         assembled = .result(status,physical.error(),physical.offset(),physical.usedwork(),physical.usedbytes())
       end
       else do
-        request = .binding(physical,work,bytes,2,queuework,queuebytes,sealinline)
+        request = .binding()
+        call request.bind(physical,work,bytes,2,queuework,queuebytes,sealinline)
         call request.configureeffort(optwork,optbytes)
         assembled = request.assembleopt(_optimizer,_capsule)
       end
@@ -403,10 +405,16 @@ binding: class
   _workeffortwork = .int
   _workeffortbytes = .int
   *: factory
-    arg source = .llrxasrecords..module, work = .int, bytes = .int, level = 0, optwork = 1000000, optbytes = 67108864, sealinline = -1
-    /* VALUE ingress owns this tree; consume it before publishing any view. */
+    return
+  /** The service has finished checking its private module. Move it into
+   * this fresh binding before creating any source views. */
+  bind: method = .void
+    arg expose source = .llrxasrecords..module, work = .int, bytes = .int, level = 0, optwork = 1000000, optbytes = 67108864, sealinline = -1
     assembler move _source,source
-    _fuel = .allowance(work,bytes,_source.usedwork(),_source.usedbytes())
+    /* Use a borrowed view for both ledger reads. A value receiver would
+     * materialise the entire physical record tree for each scalar. */
+    source_ref = reference _source; view = dereference source_ref
+    _fuel = .allowance(work,bytes,view.usedwork(),view.usedbytes())
     _sealinline = sealinline
     if sealinline = -1 then _sealinline = level > 0
     _level = level; _optworklimit = optwork; _optbytelimit = optbytes

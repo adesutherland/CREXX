@@ -204,6 +204,17 @@ the transition through MB-STEP4A.
        Add no new solver or handler model. Check the handwritten W15 target,
        including the surviving second literal and results 24 and 10, at O1
        and O2. Use O0 as the unoptimised execution control on both VMs.
+   20. Bound physical record ownership during self-assembly (MB-AC6).
+       A complete large RXAS module must pass from the private parser builder
+       to its binding without copying the record tree at every factory,
+       call and return. Use the existing Level B exposed destination and
+       MOVE pattern. Preserve ordinary reader snapshots, identities, spans,
+       budget failures and refusal without partial publication. Keep the
+       assembler, optimisation levels, sealing and VM semantics unchanged.
+       Verify the emitted transfer, independent snapshot and failure checks,
+       the production `llrxi1splice` input on Linux, identical successful
+       output against the original assembler and both execution engines.
+       Require the hosted build and rolling snapshot on the repaired commit.
 
 **Follow-up on emitted code (Rexx physical optimiser owner).** Keep the
 handwritten targets in `tests/rxas_optimizer`. At the next optimisation step,

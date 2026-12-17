@@ -30,9 +30,18 @@ reader: class
    * assembler binder resolves symbols, promotion, ranges and opcodes once. */
   records: method = .llrxasrecords..module
     arg source = .binary, logicalModule = .string, artifact = .string, ?limits = .lllimits..policy, entries = 1000000, bytes = 67108864, work = 1000000
+    destination = .llrxasrecords..module
+    if ?limits then call records_into(destination,source,logicalModule,artifact,limits,entries,bytes,work)
+    else call records_into(destination,source,logicalModule,artifact,,entries,bytes,work)
+    return destination
+  /** Write a new result into caller-owned storage without returning the
+   * complete physical tree through each intermediate frame. */
+  records_into: method = .void
+    arg expose destination = .llrxasrecords..module, source = .binary, logicalModule = .string, artifact = .string, ?limits = .lllimits..policy, entries = 1000000, bytes = 67108864, work = 1000000
     call preparerecords
-    if ?limits then return physicalparse(reference _language,reference _recordplan,reference _canonicalplan,reference _projection,source,logicalModule,artifact,limits,entries,bytes,work)
-    return physicalparse(reference _language,reference _recordplan,reference _canonicalplan,reference _projection,source,logicalModule,artifact,,entries,bytes,work)
+    if ?limits then call physicalparse(destination,reference _language,reference _recordplan,reference _canonicalplan,reference _projection,source,logicalModule,artifact,limits,entries,bytes,work)
+    else call physicalparse(destination,reference _language,reference _recordplan,reference _canonicalplan,reference _projection,source,logicalModule,artifact,,entries,bytes,work)
+    return
   /** Prepare only for consumers of compact syntax. A failed plan is cached too;
    * another request cannot silently retry it with a fresh allowance. */
   preparerecords: method = .void
@@ -47,19 +56,19 @@ reader: class
 
 /** The one prepared grammar feeds a physical stream. Source declaration
  * ordinals never stand in for physical addresses or imply a returning body. */
-physicalparse: procedure = .llrxasrecords..module
-  arg language = reference .lllanguage..definition, planref = reference .llrecords..plan, canonicalref = reference .llrecords..plan, projectionref = reference .llrxasprojection..layout, source = .binary, name = .string, artifact = .string, ?limits = .lllimits..policy, entries = 1000000, bytes = 67108864, work = 1000000
+physicalparse: procedure = .void
+  arg expose destination = .llrxasrecords..module, language = reference .lllanguage..definition, planref = reference .llrecords..plan, canonicalref = reference .llrecords..plan, projectionref = reference .llrxasprojection..layout, source = .binary, name = .string, artifact = .string, ?limits = .lllimits..policy, entries = 1000000, bytes = 67108864, work = 1000000
   builder = .llrxasrecords..builder(name,artifact,source,entries,bytes,work)
   failureOffset = 0; status = .int
   do
     if ?limits = 0 then limits = .lllimits..policy()
     call physicalparsebody(reference builder,language,planref,canonicalref,projectionref,reference source,limits,name,failureOffset)
-    return builder.finish()
   on signal as problem
     status = 1; if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then status = 2
     call builder.fail(status,'LL_RXAS_SYNTAX: ' || problem.name() || ': ' || problem.message(),failureOffset)
   end
-  return builder.finish()
+  call builder.take_module(destination)
+  return
 
 physicalparsebody: procedure = .void
   arg builder_ref = reference .llrxasrecords..builder, language = reference .lllanguage..definition, planref = reference .llrecords..plan, canonicalref = reference .llrecords..plan, projectionref = reference .llrxasprojection..layout, source_ref = reference .binary, limits = .lllimits..policy, logicalModule = .string, expose failureOffset = .int

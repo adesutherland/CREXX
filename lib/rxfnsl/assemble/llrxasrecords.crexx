@@ -88,12 +88,25 @@ module: class
   _work = .int
   _bytes = .int
   _identity = .int
+  /** A fresh destination for the builder. A published module cannot be reopened. */
+  pending: factory
+    _status = 1; _identity = 0
+    return
   *: factory
     arg name = .string, artifact = .string, source = .binary, records = .llrxasrecords..record[], globals = .int, status = .int, message = .string, offset = .int, work = .int, bytes = .int
+    /* A VALUE formal already owns its snapshot. */
     _name = name; _artifact = artifact; _source = source; _globals = globals
     _status = status; _message = message; _offset = offset; _work = work; _bytes = bytes
     _identity = nextidentity()
-    /* The ordinary VALUE formal is private; failure still publishes no rows. */
+    if status = 0 then assembler move _records,records
+    return
+  /** Consume unaliased rows once. A failed parse publishes only diagnostics. */
+  adopt: method = .void
+    arg name = .string, artifact = .string, source = .binary, expose records = .llrxasrecords..record[], globals = .int, status = .int, message = .string, offset = .int, work = .int, bytes = .int
+    if _identity <> 0 then assembler signal "ERROR","LL_RXAS_OWNER: module already published"
+    _name = name; _artifact = artifact; _source = source; _globals = globals
+    _status = status; _message = message; _offset = offset; _work = work; _bytes = bytes
+    _identity = nextidentity()
     if status = 0 then assembler move _records,records
     return
   valid: method = .int
@@ -140,6 +153,7 @@ builder: class
   _entries = .int
   _bytelimit = .int
   _worklimit = .int
+  _taken = .int
   _bytes = .int
   _work = .int
   *: factory
@@ -203,7 +217,16 @@ builder: class
     _bytes = _bytes + size
     _records[_records[0] + 1] = .llrxasrecords..record(kind,mnemonic,procedureid,first,last,fields)
     return
+  /** Last use of a private builder. Caller supplies separate destination storage. */
+  take_module: method = .void
+    arg expose destination = .llrxasrecords..module
+    if _taken then assembler signal "ERROR","LL_RXAS_OWNER: builder already consumed"
+    _taken = 1
+    destination = .llrxasrecords..module.pending()
+    call destination.adopt(_name,_artifact,_source,_records,_globals,_status,_message,_offset,_work,_bytes)
+    return
   finish: method = .llrxasrecords..module
+    if _taken then assembler signal "ERROR","LL_RXAS_OWNER: builder already consumed"
     return .llrxasrecords..module(_name,_artifact,_source,_records,_globals,_status,_message,_offset,_work,_bytes)
 
 /** Native RXAS escape decoding. Clients prepay the bounded token walk and

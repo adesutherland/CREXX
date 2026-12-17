@@ -79,6 +79,11 @@ The library's `assemble` API retains its explicit allowances and defaults to lev
 2. `llrxasassemble` inventories the module, records symbol and procedure
    definitions, constructs instructions and metadata, and resolves references.
    Each assembly request owns its symbol tables, buffers and result.
+   The private builder moves completed records into a fresh module. The
+   service transfers that module to the binding after checking admission.
+   This keeps one record tree live across the handoff even for large
+   self-hosted inputs. The reader's public `records()` result remains an
+   independent snapshot. A refused request exposes diagnostics and no rows.
 3. `llrxgraph` binds instructions, pool records and graph references to RXBIN
    components. At positive levels `llrxi1splice` optimises those components
    and `llrxi1capsule` seals eligible procedures. Level zero bypasses the
