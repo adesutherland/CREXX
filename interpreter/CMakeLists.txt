@@ -2334,10 +2334,11 @@ target_include_directories(test_float_pool_format PRIVATE
 add_dependencies(test_float_pool_format run_tests_float_pool)
 add_test(NAME float_pool_format_check COMMAND test_float_pool_format WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
-# Portable RXBIN 008 compact-instruction format tests
+# The decoder checks the authored signed immediates at fixed instruction
+# offsets. Constant folding can reduce this entire fixture to a return.
 crexx_add_tool_command(
         OUTPUT tests_compact_format.rxbin
-        COMMAND $<TARGET_FILE:rxas> -o tests_compact_format ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_compact_format
+        COMMAND $<TARGET_FILE:rxas> -n -o tests_compact_format ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_compact_format
         DEPENDS tests/tests_compact_format.rxas rxas rxvm mc_decimal_dynamic
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "cREXX RXBIN 008 portable-format tests ..."
