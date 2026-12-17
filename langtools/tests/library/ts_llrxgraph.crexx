@@ -266,6 +266,17 @@ value_task_checks: procedure = .int
   failures = failures + check(p.payload(1,3) = unchanged,'near-matching use-site untouched')
   rc = llrxgraph..materialize_task_bindings(p,graph,error)
   failures = failures + check(rc = 1 & p.validate(),'repeat binding succeeds')
+  /* The linker may rebuild the graph after inlining. Simulate a different
+   * old graph digest in the definition and a separately stored caller. */
+  raw = expected[2]; <at..u8>(12) raw = (<at..u8>(12) raw) <xor> 1
+  call p.setrecord(0,4,1,value_task_bytes(raw))
+  call p.setrecord(1,1,1,value_task_bytes(raw))
+  <at..u8>(79) raw = (<at..u8>(79) raw) <xor> 1
+  unchanged = value_task_bytes(raw); call p.setrecord(1,3,1,unchanged)
+  rc = llrxgraph..materialize_task_bindings(p,graph,error)
+  body = value_task_bytes(expected[2])
+  failures = failures + check(rc = 1 & p.payload(0,4) = body & p.payload(1,1) = body,'rebind sealed method and imported use')
+  failures = failures + check(p.payload(1,3) = unchanged,'near-matching prior seal untouched')
   original = value_task_bytes(stale); call p.setrecord(0,1,1,original)
   /* Two distinct metadata slots can name the same symbol with different
    * kinds. Without an imported mask there is no alias; with one the use

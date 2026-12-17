@@ -278,8 +278,8 @@ Task metadata is also runtime contract metadata. `.task` entries (`META_TASK_TAR
 kinds 1, 2, and 3) carry an 80-byte sealed `"RXTB"` binding containing the
 rebuilt graph digest, target `RxCallableId`, callable-descriptor SHA-256 digest,
 and an optional 1-based auxiliary adapter callable slot. Rebuilding the
-semantic graph assigns new callable IDs. Both the current native writer
-(`binutils/rxbin008.c`) and the planned Rexx linker must therefore validate
+semantic graph assigns new callable IDs. Both the native writer
+(`binutils/rxbin008.c`) and the Rexx linker must therefore validate
 each selected `META_TASK_TARGET` record's shape (`kind` in `1..3`,
 valid `STRING_CONST` symbol reference, and 80-byte `BINARY_CONST` binding
 reference), resolve the target callable in the rebuilt graph, and regenerate
@@ -293,7 +293,9 @@ or adapter/signature-incompatible `META_TASK_TARGET` definitions fail the link.
 An imported task call carries a deterministic 80-byte symbol-derived placeholder
 constant without duplicating the defining module's `META_TASK_TARGET`, so when
 the defining module is selected, the writer reseals both the metadata binding
-and every matching placeholder `BINARY_CONST` across the shared pool. At
+and every matching placeholder `BINARY_CONST` across the shared pool. When
+inlining or graph reconstruction changes a seal, the Rexx linker also updates
+uses matching the defining slot's entire previous 80-byte binding. At
 runtime, the VM executor (`rx_graph_task_binding_validate_digest`) verifies the
 supplied 80-byte sealed identity (`RXTB` magic/version, active graph digest,
 callable ID, descriptor digest, and required adapter slot) before execution,

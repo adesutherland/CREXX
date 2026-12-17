@@ -1915,6 +1915,7 @@ task_materialize: procedure = .int
   slots = .int[]; heads = .int[]; links = .int[]; demands = .int[]
   digest = .binary; body = .binary; raw = .binary; symbol = .binary; placeholder = .binary
   expected = .binary; descriptor = .binary; signature = .binary
+  previous = .binary; key = .binary; pass = .int; keys = .int
   pool = .int; id = .int; i = .int; total = .int; targets = .int; entries = .int; count = .int
   capacity = .int; bucket = .int; node = .int; target = .int; kind = .int; symid = .int; binding = .int
   callee = .int; auxiliary = .int; slot = .int; at = .int; size = .int; j = .int
@@ -1930,7 +1931,7 @@ task_materialize: procedure = .int
   digest = task_graph_digest(graph,work)
   if <blen>(digest) <> 32 then do; error = 'RXBIN 008 cannot digest task-target graph'; return 0; end
   capacity = 2
-  do while capacity < 2*targets; capacity = capacity*2; end
+  do while capacity < 4*targets; capacity = capacity*2; end
   heads[capacity] = 0; slots[total] = 0
   do i = 1 to targets
     pool = target_pools[i]; id = target_ids[i]; work = work + 1
@@ -1942,6 +1943,7 @@ task_materialize: procedure = .int
     body = pools.payload(pool,binding)
     if <blen>(body) <> 96 then return 0
     if <at..i64>(0) body <> 80 then return 0
+    previous = <at..binary>(16,80) body
     error = 'RXBIN 008 cannot resolve task target in pool' pool 'record' id
     body = pools.payload(pool,symid)
     if <blen>(body) <= 16 then return 0
@@ -1966,18 +1968,31 @@ task_materialize: procedure = .int
     error = 'RXBIN 008 task relocations alias incompatible targets'
     slot = starts[pool + 1] + binding + 1
     if \task_patch(slots,slot,i,bindings) then return 0
-    /* One index entry per distinct mask. If two target kinds share a
-     * symbol, an imported use of the shared mask would be ambiguous. */
-    bucket = (<at..u32>(0) placeholder <and> (capacity - 1)) + 1; node = heads[bucket]
-    do while node <> 0
-      work = work + 1
-      if masks[node] = placeholder then leave
-      node = links[node]
+    /* A second graph bind sees the first seal in imported uses. Accept
+     * only an exact match to a defining slot, never an RXTB prefix alone.
+     * Hash the callable and signature bytes since all seals start alike. */
+    do pass = 1 to 2
+      if pass = 1 then key = placeholder
+      else do
+        if (<at..binary>(0,4) previous) <> ('RXTB' as .binary) then leave
+        if (<at..u8>(4) previous) <> 1 then leave
+        key = previous
+      end
+      bucket = (((<at..u32>(8) key) <xor> (<at..u32>(44) key)) <and> (capacity - 1)) + 1
+      node = heads[bucket]
+      do while node <> 0
+        work = work + 1
+        if masks[node] = key then leave
+        node = links[node]
+      end
+      if node = 0 then do
+        keys = keys + 1
+        masks[keys] = key; demands[keys] = i; links[keys] = heads[bucket]; heads[bucket] = keys
+      end
+      else if demands[node] > 0 then do
+        if bindings[demands[node]] <> expected then demands[node] = -1
+      end
     end
-    if node = 0 then do
-      masks[i] = placeholder; demands[i] = i; links[i] = heads[bucket]; heads[bucket] = i
-    end
-    else if bindings[node] <> expected then demands[node] = -1
   end
   do pool = 0 to count - 1
     entries = pools.records(pool); work = work + entries
@@ -1986,7 +2001,8 @@ task_materialize: procedure = .int
       body = pools.payload(pool,id)
       if <blen>(body) <> 96 then iterate
       if <at..i64>(0) body <> 80 then iterate
-      bucket = (<at..u32>(16) body <and> (capacity - 1)) + 1; node = heads[bucket]
+      bucket = (((<at..u32>(24) body) <xor> (<at..u32>(60) body)) <and> (capacity - 1)) + 1
+      node = heads[bucket]
       if node = 0 then iterate
       raw = <at..binary>(16,80) body
       do while node <> 0
@@ -2016,8 +2032,8 @@ task_materialize: procedure = .int
   error = ''
   return 1
 
-/** Seal every task metadata binding and matching use-site placeholder in
- * all pools. Conflicting aliases or unresolvable targets leave pools intact.
+/** Seal every task metadata binding and all matching placeholders or
+ * previously sealed uses in every pool. Conflicts leave pools intact.
  * @param pools complete set of image constant and metadata pools
  * @param graph current semantic graph supplying callable IDs and descriptors
  * @param error receives a diagnostic on failure and empty text on success
