@@ -10167,13 +10167,19 @@ foreach(_closeout_mode IN ITEMS opt noopt linked_opt linked_noopt)
             set_property(TEST ${_closeout_name} APPEND PROPERTY FIXTURES_REQUIRED classic-clock)
         endif()
         set(_closeout_runtime_processors 1)
+        set(_closeout_timeout 1200)
+        if(_closeout_family STREQUAL "expression" AND _closeout_mode MATCHES "^linked_")
+            # The first consumer links every expression case in sequence.
+            # Keep the per-command hang guard in contract_fixture.py.
+            set(_closeout_timeout 3600)
+        endif()
         if(_closeout_family STREQUAL "expression" AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
             set(_closeout_runtime_processors ${_contract_nested_processors})
             set_tests_properties(${_closeout_name} PROPERTIES RESOURCE_LOCK classic-expression)
         endif()
         set_tests_properties(${_closeout_name} PROPERTIES
             LABELS "compiler;levelc;comprehensive"
-            RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_closeout_runtime_processors} TIMEOUT 1200
+            RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_closeout_runtime_processors} TIMEOUT ${_closeout_timeout}
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endforeach()
     foreach(_source_level IN ITEMS b c g l)
