@@ -464,6 +464,13 @@ foreach(_unicode_normalization_runner IN LISTS _math_numeric_runners)
   endif()
 endforeach()
 
+# CTest covers the full rxfnsg link as well as execution. Limit concurrent
+# library links in packed Debug builds. Keep the in-program deadlines and
+# the serial rules for negative cases and instrumented runs.
+set(_service_link_budget TIMEOUT 600)
+if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+  list(APPEND _service_link_budget PROCESSORS 6)
+endif()
 foreach(_binfile IN LISTS REXXBINS)
   get_filename_component(_basename "${_binfile}" NAME_WE)
 
@@ -480,6 +487,7 @@ foreach(_binfile IN LISTS REXXBINS)
     DEPENDS library classlib rxfnsg "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin" "${_rexx_file}"
     RUNTIME_ARGS ${LIBRPATH} ${CMAKE_BINARY_DIR}/bin/classlib ${RXFNSG_RPATH}
   )
+  set_tests_properties("${_basename}_opt" PROPERTIES ${_service_link_budget})
 endforeach()
 
 set_tests_properties(ts_llm_ollama_noopt ts_llm_ollama_opt
@@ -532,7 +540,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_server_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: Level G HTTP server dispatched two bounded requests to task handlers"
-      TIMEOUT 90
+      ${_service_link_budget}
   )
   # Protocol completion releases the gate even after a slow-client failure.
   # Six scheduling slots bound the nested pool topology, not actual threads.
@@ -542,11 +550,6 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
       "ts_http_server_${_http_runner}_noopt"
       "ts_http_server_${_http_runner}_opt"
       PROPERTIES RUN_SERIAL TRUE)
-  else()
-    set_tests_properties(
-      "ts_http_server_${_http_runner}_noopt"
-      "ts_http_server_${_http_runner}_opt"
-      PROPERTIES RUN_SERIAL FALSE PROCESSORS 6)
   endif()
   crexx_label_concurrency_tests(SP07
     "ts_http_server_${_http_runner}_noopt"
@@ -576,7 +579,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
       PASS_REGULAR_EXPRESSION "PASS: Level G HTTP server bounds unusable and failed handlers"
       # Negative handler/deadline cases retain their existing serial policy.
       RUN_SERIAL TRUE
-      TIMEOUT 90
+      TIMEOUT 600
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_server_failures_${_http_runner}_noopt"
@@ -604,7 +607,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_pooled_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg pooled HTTP reused one owned connection for four task requests"
-      TIMEOUT 90
+      ${_service_link_budget}
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_pooled_${_http_runner}_noopt"
@@ -632,7 +635,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_streaming_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg HTTP fixed and chunked request response streaming with bounded backpressure"
-      TIMEOUT 120
+      ${_service_link_budget}
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_streaming_${_http_runner}_noopt"
@@ -663,7 +666,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_crexx_rag_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg concurrent crexx-rag generation embedding gzip deflate integration"
-      TIMEOUT 120
+      ${_service_link_budget}
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_crexx_rag_${_http_runner}_noopt"
@@ -691,7 +694,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_tls_live_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg HTTP TLS"
-      TIMEOUT 180
+      ${_service_link_budget}
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_tls_live_${_http_runner}_noopt"
@@ -719,7 +722,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_policy_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg HTTP policy headers redirects retries ambiguity deadlines and limits"
-      TIMEOUT 120
+      ${_service_link_budget}
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_policy_${_http_runner}_noopt"

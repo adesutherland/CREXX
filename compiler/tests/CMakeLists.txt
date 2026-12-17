@@ -10198,6 +10198,12 @@ foreach(_closeout_mode IN ITEMS opt noopt linked_opt linked_noopt)
             LABELS "compiler;source;level${_source_level};comprehensive"
             RUN_SERIAL ${_source_runtime_serial} TIMEOUT 600
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        if(_source_level STREQUAL "c" AND _closeout_mode MATCHES "^linked_")
+            # Repeated Classic library links share the fixture root lock.
+            # Budget their admission like the other nested contract runs.
+            set_tests_properties(${_closeout_name} PROPERTIES
+                PROCESSORS ${_contract_nested_processors} RESOURCE_LOCK source-data-c)
+        endif()
     endforeach()
 endforeach()
 
