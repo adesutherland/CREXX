@@ -48,6 +48,19 @@ alone does not identify which producer changed.
    identities. Verify L1/L2 convergence, a no-op repeat and the existing raw
    product comparison across the three independent builds.
 
+### QA-01 — Windows native executable stack
+
+The deep Forge signal case crosses the VM's 128-entry scratch pool. Its
+synchronous cold calls also nest native dispatcher frames. On MinGW the
+standalone program exhausts the Windows stack before returning its result.
+
+1. Set the Windows executable stack reserve to 8 MiB in the native linker
+   settings shared by `rxforge` and `crexx -native`. Preserve explicit linker
+   settings, commit size defaults, other platforms and the VM call path.
+2. Check both linker families and overrides. Run the unchanged full and
+   stripped Forge cases on the supported Windows engines. Require the
+   result 1, 131 native entries, 131 synchronous calls and zero deoptimisations.
+
 ## 7 December continuation — reproducible source discovery
 
 Restore reproducible Release library images from stable source and binary inputs.

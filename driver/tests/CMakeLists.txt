@@ -1,5 +1,9 @@
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 
+add_test(NAME crexx_native_stack
+    COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/native_stack.cmake")
+set_tests_properties(crexx_native_stack PROPERTIES LABELS "driver;regression")
+
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/headerless_simple.crx
                ${CMAKE_CURRENT_BINARY_DIR}/headerless_simple.crx
                COPYONLY)

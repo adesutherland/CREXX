@@ -58,6 +58,13 @@ in the native MSVC command above. This does not disable normal `rxc` compiler
 operation. Run `crexx -native` from the same Developer Command Prompt; the
 driver uses the compiler family and runtime-library mode recorded by CMake.
 
+On Windows, executables linked by `rxforge` and `crexx -native` reserve
+8 MiB of stack by default. Calls from native code back into the interpreter
+can nest several dispatcher frames. Windows commits stack memory as needed.
+To choose another reserve when building the tools, set
+`CMAKE_EXE_LINKER_FLAGS` to include `/STACK:16777216` for MSVC or
+`-Wl,--stack,16777216` for MinGW, for example, to reserve 16 MiB.
+
 ## Process
 
 Here it is assumed that all tools are installed and working, and

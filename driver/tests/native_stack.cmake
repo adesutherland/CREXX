@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.24)
+include("${CMAKE_CURRENT_LIST_DIR}/../NativeStack.cmake")
+
+function(check_stack WIN32 CREXX_NATIVE_COMPILER_STYLE CREXX_NATIVE_C_FLAGS_TEXT
+         CREXX_NATIVE_EXE_LINKER_FLAGS_TEXT expected)
+    crexx_default_native_stack()
+    string(STRIP "${CREXX_NATIVE_EXE_LINKER_FLAGS_TEXT}" actual)
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "${CREXX_NATIVE_COMPILER_STYLE} expected '${expected}', got '${actual}'")
+    endif()
+endfunction()
+
+check_stack(FALSE GNU "" "-s" "-s")
+check_stack(TRUE GNU "-fstack-protector" "-s" "-s -Wl,--stack,8388608")
+check_stack(TRUE MSVC "" "" "/STACK:8388608")
+check_stack(TRUE MSVC "" "/DEBUG /sTaCk:4194304,65536" "/DEBUG /sTaCk:4194304,65536")
+check_stack(TRUE MSVC "" "-STACK:16777216" "-STACK:16777216")
+check_stack(TRUE GNU "" "-Wl,--stack,16777216" "-Wl,--stack,16777216")
+check_stack(TRUE GNU "-Wl,--stack=16777216" "-s" "-s")
+check_stack(TRUE GNU "" "-Xlinker --stack -Xlinker 4194304" "-Xlinker --stack -Xlinker 4194304")
