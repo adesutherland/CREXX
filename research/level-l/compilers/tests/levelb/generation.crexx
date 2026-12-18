@@ -1595,6 +1595,40 @@ generation_builder: class
     end
     return
 
+  /* Only the package runner requests this path. Reconstruct the expected
+     comparison set from today's source inventory, never from the cache. */
+  restore: method = .void
+    arg inv = .generation_sources..generation_inventory, cmd_names = .string[], expose cmd_images = .string[], expose err = .string
+    i = .int
+    key = .string
+    rel = .string
+    img = .string
+    call arraydrop cmd_images
+    call arrayappend _outputs, 'generated/lludata.crexx'
+    do i = 1 to inv.unit_count()
+      key = 'modules/' || inv.unit_key(i)
+      call arrayappend _outputs, key || '.rxas'
+      call arrayappend _outputs, key || '.rxbin'
+    end
+    do i = 1 to inv.package_count() + cmd_names[0]
+      if i <= inv.package_count() then key = inv.package_name(i)
+      else key = cmd_names[i - inv.package_count()]
+      rel = 'products/' || key || '.rxbin'
+      img = _folder || '/' || rel
+      call verify_rxbin_file img, err
+      if err <> '' then return
+      call arrayappend _outputs, rel
+      call map_put _done_keys, _done_vals, _done_count, '@' || key, img
+      if i > inv.package_count() then call arrayappend cmd_images, img
+    end
+    do i = 1 to _outputs[0]
+      if rxfs..isfile(_folder || '/' || _outputs[i]) = 0 then do
+        err = 'missing generation output ' || _outputs[i]
+        return
+      end
+    end
+    return
+
   report: method = .void
     sorted = .string[]
     i = .int
@@ -1998,7 +2032,7 @@ forge_command_images: procedure = .void
   return
 
 run_generation_workflow: procedure = .void
-  arg root_override = .string, build_dir = .string, vm_args = .string[], timeout_sec = .int, probes = .string[], work_dir = .string, opt_level = .string, forge_tools = .int, expose err = .string
+  arg root_override = .string, build_dir = .string, vm_args = .string[], timeout_sec = .int, probes = .string[], work_dir = .string, opt_level = .string, forge_tools = .int, package_stage = .string, prior = .string, prior_dir = .string, expose err = .string
   root = .string
   inv = .generation_sources..generation_inventory
   sources_dir = .string
@@ -2084,8 +2118,22 @@ run_generation_workflow: procedure = .void
   contract = prepare_rxfs_contract(build_dir, work_dir, vm.providers_dir(), err)
   if err <> '' then return
 
+  nl = '0a'x
+  if prior == 'G2' then do
+    g2 = .generation_builder()
+    call g2.setup('G2', prior_dir, sources_dir, g0_names, g0_imgs, contract, opt_level, err)
+    if err <> '' then return
+    call g2.restore(inv, g0_names, g2_cmd_imgs, err)
+    if err <> '' then return
+    call run_consumer_check work_dir || '/g2-consumer', sources_dir, g0_names, g2_cmd_imgs, g2, inv, vm, 'sdk', '3' || nl || 'FAILURE' || nl, vm.vm_count(), 'CONSUMER', opt_level, err
+    if err <> '' then return
+    say 'LEVEL_B_GENERATION_REUSE|G2|PASS|files=' || g2.output_count()
+    return
+  end
+
   g1 = .generation_builder()
-  call g1.setup('G1', work_dir || '/G1', sources_dir, g0_names, g0_imgs, contract, opt_level, err)
+  if prior == '' then prior_dir = work_dir || '/G1'
+  call g1.setup('G1', prior_dir, sources_dir, g0_names, g0_imgs, contract, opt_level, err)
   if err <> '' then return
 
   if probes[0] > 0 then do
@@ -2118,11 +2166,18 @@ run_generation_workflow: procedure = .void
     return
   end
 
-  call g1.build_all(inv, vm, g1_cmd_names, g1_cmd_imgs, err)
-  call g1.report()
+  if prior == 'G1' then do
+    do i = 1 to g0_names[0]
+      g1_cmd_names[i] = g0_names[i]
+    end
+    call g1.restore(inv, g1_cmd_names, g1_cmd_imgs, err)
+  end
+  else do
+    call g1.build_all(inv, vm, g1_cmd_names, g1_cmd_imgs, err)
+    call g1.report()
+  end
   if err <> '' then return
 
-  nl = '0a'x
   if forge_tools then do
     call forge_command_images 'G1', build_dir, work_dir || '/G1-forged', g1_cmd_names, g1_cmd_imgs, vm, g1_exec_imgs, err
     if err <> '' then return
@@ -2135,6 +2190,11 @@ run_generation_workflow: procedure = .void
 
   call run_consumer_check work_dir || '/g1-smoke', sources_dir, g1_cmd_names, g1_exec_imgs, g1, inv, vm, 'nested', '0' || nl || '0' || nl || '1' || nl, 1, 'G1_SMOKE', opt_level, err
   if err <> '' then return
+  if package_stage == 'G1' then do
+    if prior == 'G1' then say 'LEVEL_B_GENERATION_REUSE|G1|PASS|files=' || g1.output_count()
+    else say 'LEVEL_B_GENERATION_PACKAGE|G1|PASS|files=' || g1.output_count()
+    return
+  end
 
   g2 = .generation_builder()
   call g2.setup('G2', work_dir || '/G2', sources_dir, g1_cmd_names, g1_exec_imgs, contract, opt_level, err)
@@ -2153,13 +2213,17 @@ run_generation_workflow: procedure = .void
   call run_consumer_check work_dir || '/g2-consumer', sources_dir, g2_cmd_names, g2_cmd_imgs, g2, inv, vm, 'sdk', '3' || nl || 'FAILURE' || nl, vm.vm_count(), 'CONSUMER', opt_level, err
   if err <> '' then return
 
-  say 'LEVEL_B_GENERATION|PASS|files=' || total_files || '|rxas=' || rxas_count || '|rxbin=' || rxbin_count || '|opt_level=' || opt_level || '|forged=' || forge_tools
+  if prior == 'G1' then say 'LEVEL_B_GENERATION_PACKAGE|G2|PASS|files=' || total_files
+  else say 'LEVEL_B_GENERATION|PASS|files=' || total_files || '|rxas=' || rxas_count || '|rxbin=' || rxbin_count || '|opt_level=' || opt_level || '|forged=' || forge_tools
   return
 
 main: procedure = .int
   arg argv = .string[]
   build_arg = .string
   work_arg = .string
+  package_stage = .string
+  prior = .string
+  prior_dir = .string
   root_arg = .string
   cmake_arg = .string
   opt_level = .string
@@ -2179,6 +2243,9 @@ main: procedure = .int
 
   build_arg = ''
   work_arg = ''
+  package_stage = ''
+  prior = ''
+  prior_dir = ''
   root_arg = ''
   cmake_arg = ''
   opt_level = '1'
@@ -2294,6 +2361,22 @@ main: procedure = .int
       end
       opt_level = val
     end
+    else if flag == '--package' then do
+      if val \== 'G1' & val \== 'G2' then do
+        say 'LEVEL_B_GENERATION|FAIL|expected --package=G1 or --package=G2'
+        return 1
+      end
+      package_stage = val
+    end
+    else if flag == '--reuse-g1' | flag == '--reuse-g2' then do
+      if prior <> '' | val == '' | rxfs..isdir(val) = 0 then do
+        say 'LEVEL_B_GENERATION|FAIL|expected one existing --reuse-g1=DIR or --reuse-g2=DIR'
+        return 1
+      end
+      prior_dir = normalize_slashes(rxfs..abspath(val))
+      if flag == '--reuse-g1' then prior = 'G1'
+      else prior = 'G2'
+    end
     else if flag == '--forge-tools' then do
       forge_tools = 1
     end
@@ -2312,7 +2395,11 @@ main: procedure = .int
     say 'LEVEL_B_GENERATION|FAIL|at least one --vm is required'
     return 1
   end
-  if timeout_sec <= 0 | (probes[0] = 0 & vm_args[0] < 2) then do
+  if (prior <> '' & package_stage == '') | (prior == 'G2' & package_stage \== 'G2') | (package_stage <> '' & (probes[0] > 0 | forge_tools)) then do
+    say 'LEVEL_B_GENERATION|FAIL|invalid generation package selection'
+    return 1
+  end
+  if timeout_sec <= 0 | (probes[0] = 0 & package_stage \== 'G1' & vm_args[0] < 2) then do
     say 'LEVEL_B_GENERATION|FAIL|qualification requires rxbvm and rxtvm plus a positive timeout'
     return 1
   end
@@ -2322,6 +2409,10 @@ main: procedure = .int
   owns_work = 0
   if work_arg <> '' then do
     work_dir = normalize_slashes(rxfs..abspath(work_arg))
+    if package_stage <> '' & rxfs..pathkind(work_dir) <> 0 then do
+      say 'LEVEL_B_GENERATION|FAIL|package work directory must be new'
+      return 1
+    end
     if rxfs..isdir(work_dir) then ignored_rm = remove_tree(work_dir)
     if ensure_dir(work_dir) <> 0 then do
       say 'LEVEL_B_GENERATION|FAIL|cannot create working directory ' || work_dir
@@ -2337,7 +2428,7 @@ main: procedure = .int
     owns_work = 1
   end
 
-  call run_generation_workflow root_arg, build_dir, vm_args, timeout_sec, probes, work_dir, opt_level, forge_tools, err
+  call run_generation_workflow root_arg, build_dir, vm_args, timeout_sec, probes, work_dir, opt_level, forge_tools, package_stage, prior, prior_dir, err
   if owns_work then ignored_rm = remove_tree(work_dir)
   if err <> '' then do
     say 'LEVEL_B_GENERATION|FAIL|' || err

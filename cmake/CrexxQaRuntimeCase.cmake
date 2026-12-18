@@ -16,20 +16,25 @@ function(crexx_add_qa_runtime_case NAME SOURCE MODE OUT_SCRIPT OUT_TARGET)
     set(_produce "${CMAKE_CURRENT_BINARY_DIR}/qa_runtime_${NAME}_${MODE}_produce.cmake")
     set(_content "file(MAKE_DIRECTORY [=[${_work}]=])\nset(full_out \"\")\n")
     string(APPEND _content "file(REMOVE [=[${_output}]=] [=[${_image}]=] [=[${_assembly}]=])\n")
+    # The generated script is opaque to crexx_add_fixture_command. Resolve
+    # its tools exactly as that helper resolves the corresponding DEPENDS,
+    # since an imported host may be ready before the local executables.
     foreach(_tool IN ITEMS rxc rxas)
+        crexx_resolve_producer(_producer "${_tool}")
         if(_tool STREQUAL "rxc")
             set(_arguments "-i [=[${CMAKE_BINARY_DIR}/bin]=] ${_rxc_flags} -o [=[${_base}]=] [=[${SOURCE}]=]")
         else()
             # Preserve the original noopt wrapper: compiler -n, assembler default.
             set(_arguments "-o [=[${_base}.rxbin]=] [=[${_base}]=]")
         endif()
-        string(APPEND _content "execute_process(COMMAND [=[$<TARGET_FILE:${_tool}>]=] ${_arguments} WORKING_DIRECTORY [=[${_work}]=] OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\nstring(APPEND full_out \"\${out}\")\nif(NOT res EQUAL 0)\n message(FATAL_ERROR \"${_tool} failed: \${out}\")\nendif()\n")
+        string(APPEND _content "execute_process(COMMAND [=[$<TARGET_FILE:${_producer}>]=] ${_arguments} WORKING_DIRECTORY [=[${_work}]=] OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\nstring(APPEND full_out \"\${out}\")\nif(NOT res EQUAL 0)\n message(FATAL_ERROR \"${_tool} failed (\${res}): \${out}\")\nendif()\n")
     endforeach()
     set(_byproducts "${_assembly}")
     if(MODE STREQUAL "opt")
+        crexx_resolve_producer(_linker rxlink)
         list(APPEND _byproducts "${_image}")
         set(_image "${_work}/${_base}-linked.rxbin")
-        string(APPEND _content "file(REMOVE [=[${_image}]=])\nexecute_process(COMMAND [=[$<TARGET_FILE:rxlink>]=] -s -o [=[${_image}]=] [=[${_work}/${_base}.rxbin]=] [=[${CMAKE_BINARY_DIR}/bin/library.rxbin]=] WORKING_DIRECTORY [=[${_work}]=] OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\nif(NOT res EQUAL 0)\n message(FATAL_ERROR \"rxlink failed: \${out}\${err}\")\nendif()\n")
+        string(APPEND _content "file(REMOVE [=[${_image}]=])\nexecute_process(COMMAND [=[$<TARGET_FILE:${_linker}>]=] -s -o [=[${_image}]=] [=[${_work}/${_base}.rxbin]=] [=[${CMAKE_BINARY_DIR}/bin/library.rxbin]=] WORKING_DIRECTORY [=[${_work}]=] OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\nif(NOT res EQUAL 0)\n message(FATAL_ERROR \"rxlink failed (\${res}): \${out}\${err}\")\nendif()\n")
         # The original linked helper emits linker output only on failure.
     endif()
     string(APPEND _content "file(WRITE [=[${_output}]=] \"\${full_out}\")\n")

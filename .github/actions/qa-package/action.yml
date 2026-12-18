@@ -1,81 +1,92 @@
 name: cREXX QA packages
-description: Publish or restore attested Linux host tools and installed libraries
+description: Publish or independently restore authenticated cREXX build inputs
 inputs:
   kind:
-    description: bootstrap or product
+    description: Whitespace-separated package kinds
     required: true
+  profile:
+    description: Target release profile, also required when publishing from a different host
+    default: linux-x86_64
   operation:
     description: restore or publish
     default: restore
   destination:
-    description: Fresh directory for a restore, or directory containing the archive to publish
+    description: Fresh restore root, or the directory containing archives to publish
     required: true
+  parser:
+    description: Optional exact parser revision for a consumer of an earlier publication
+    default: ''
   token:
-    description: Job token with the corresponding package and attestation permissions
+    description: Job token with package and attestation permissions
     required: true
 outputs:
   path:
-    description: Validated prefix, empty when a source build is necessary
+    description: Restore root containing one subdirectory per verified kind, empty on a complete miss
     value: ${{ steps.exchange.outputs.path }}
+  hits:
+    description: Space-separated list of successfully restored kinds
+    value: ${{ steps.exchange.outputs.hits }}
+  status:
+    description: hit, partial, miss, published or unchanged
+    value: ${{ steps.exchange.outputs.status }}
+  published:
+    description: Kinds newly published and verified through readback
+    value: ${{ steps.exchange.outputs.published }}
+  unchanged:
+    description: Kinds verified against an existing immutable input key
+    value: ${{ steps.exchange.outputs.unchanged }}
+  digests:
+    description: Verified OCI manifest digests indexed by kind
+    value: ${{ steps.exchange.outputs.digests }}
+  parser:
+    description: Parser revision, or disabled on Windows and generation-only exchanges
+    value: ${{ steps.exchange.outputs.parser }}
 runs:
   using: composite
   steps:
+    - name: Check native Python
+      id: host
+      shell: bash
+      run: |
+        py=python3
+        if [ "$RUNNER_OS" = Windows ]; then py=python; fi
+        if "$py" -c 'import os,sys; sys.exit(sys.version_info < (3, 12) or (os.getenv("RUNNER_OS")=="Windows" and sys.platform!="win32"))' 2>/dev/null; then
+          echo "python=$py" >> "$GITHUB_OUTPUT"
+        fi
+    - uses: actions/setup-python@v6
+      id: python
+      if: steps.host.outputs.python == ''
+      continue-on-error: ${{ inputs.operation == 'restore' }}
+      with:
+        python-version: '3.12'
     - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
-      if: runner.os == 'Linux' && runner.arch == 'X64'
+      id: oras
       continue-on-error: ${{ inputs.operation == 'restore' }}
       with:
         version: '1.3.0'
-    - id: exchange
-      if: runner.os == 'Linux' && runner.arch == 'X64'
+    - name: Exchange signed QA inputs
+      id: exchange
       shell: bash
-      continue-on-error: ${{ inputs.operation == 'restore' }}
       env:
         GH_TOKEN: ${{ inputs.token }}
         OPERATION: ${{ inputs.operation }}
         KIND: ${{ inputs.kind }}
         DESTINATION: ${{ inputs.destination }}
+        CREXX_QA_PROFILE: ${{ inputs.profile }}
+        REQUESTED_PARSER: ${{ inputs.parser }}
+        HOST_PYTHON: ${{ steps.host.outputs.python || steps.python.outputs.python-path }}
+        ORAS_READY: ${{ steps.oras.outcome }}
       run: |
         set -euo pipefail
-        if [ "$OPERATION" = restore ]; then
-          trap 'echo "::notice::No compatible verified $KIND package. Building from source."' ERR
-        fi
-        if [ "$OPERATION" = publish ]; then
-          CREXX_QA_DSL_REVISION=$(cat "$DESTINATION/parser-revision")
-        elif [ -z "${CREXX_QA_DSL_REVISION:-}" ]; then
-          CREXX_QA_DSL_REVISION=$(git ls-remote https://github.com/adesutherland/DSL-Syntax-Highlighter.git refs/heads/develop | cut -f1)
-        fi
-        export CREXX_QA_DSL_REVISION
-        key=$(python3 scripts/qa-package.py key "$KIND")
-        image="ghcr.io/${GITHUB_REPOSITORY,,}/qa-$KIND"
-        work=$(mktemp -d "$RUNNER_TEMP/qa-oci.XXXXXXXX")
-        export DOCKER_CONFIG="$work/docker"
-        mkdir "$DOCKER_CONFIG"
-        printf '%s' "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-        file="$KIND.tar.gz"
-        if [ "$OPERATION" = publish ]; then
-          test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/develop
-          python3 scripts/qa-package.py inspect "$KIND" "$DESTINATION/$file" "$work/inspect"
-          (cd "$DESTINATION" && oras push "$image:$key" \
-            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
-            "$file:application/gzip")
-        else
+        if [ -z "$HOST_PYTHON" ] || [ "$ORAS_READY" != success ]; then
           test "$OPERATION" = restore
+          echo "::notice::QA package tools unavailable. Building from source."
+          echo "status=miss" >> "$GITHUB_OUTPUT"
+          echo "QA packages missed because the exchange tools are unavailable." >> "$GITHUB_STEP_SUMMARY"
+          exit 0
         fi
-        digest=$(oras resolve "$image:$key")
-        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-        oras pull "$image@$digest" --output "$work/retrieved"
-        archive="$work/retrieved/$file"
-        gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
-          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" \
-          --source-ref refs/heads/develop
-        if [ "$OPERATION" = publish ]; then
-          cmp "$archive" "$DESTINATION/$file"
-          python3 scripts/qa-package.py inspect "$KIND" "$archive" "$work/readback"
-        else
-          python3 scripts/qa-package.py unpack "$KIND" "$archive" "$DESTINATION"
-          echo "CREXX_QA_DSL_REVISION=$CREXX_QA_DSL_REVISION" >> "$GITHUB_ENV"
-          echo "path=$DESTINATION" >> "$GITHUB_OUTPUT"
+        if [ "$RUNNER_OS" = Windows ]; then
+          DESTINATION=$(cygpath -am "$DESTINATION")
+          if [ "$HOST_PYTHON" != python ]; then HOST_PYTHON=$(cygpath -u "$HOST_PYTHON"); fi
         fi
-        echo "$OPERATION verified $image@$digest for $key" >> "$GITHUB_STEP_SUMMARY"
+        "$HOST_PYTHON" -B scripts/qa-package-exchange.py

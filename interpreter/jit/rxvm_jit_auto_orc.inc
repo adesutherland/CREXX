@@ -66,9 +66,20 @@ static std::unique_ptr<llvm::TargetMachine> create_aot_target_machine(
     llvm::TargetOptions aot_opts;
     aot_opts.FunctionSections = true;
     aot_opts.DataSections = true;
-    std::string feat_str = host_jtmb.getFeatures().getString();
+    // A CI package may be executed on a different x64 runner. The triple
+    // retains the native OS and ABI, but no builder-specific ISA extensions
+    // may enter an object requested by the packaging wrapper.
+    const char *requested = std::getenv("CREXX_QA_FORGE_CPU");
+    const bool portable = requested && *requested;
+    if (portable && (std::strcmp(requested, "x86-64") != 0 ||
+                     tt.getArch() != llvm::Triple::x86_64)) {
+        if (out_err) *out_err = "unsupported QA Forge CPU for target " + tt.str();
+        return nullptr;
+    }
+    const std::string cpu = portable ? "x86-64" : host_jtmb.getCPU();
+    const std::string feat_str = portable ? "" : host_jtmb.getFeatures().getString();
     std::unique_ptr<llvm::TargetMachine> tm(
-        auto_create_aot_tm_impl(target, tt, host_jtmb.getCPU(), feat_str, aot_opts,
+        auto_create_aot_tm_impl(target, tt, cpu, feat_str, aot_opts,
                                 llvm::Reloc::PIC_, opt_level, 0));
     if (!tm && out_err) {
         *out_err = "Target::createTargetMachine('" + tt.str() + "') returned null";
@@ -4887,6 +4898,10 @@ int emit_forge_object_impl(void *raw, const rxvm_forge_object_request *req) {
         llvm::errs() << "ERROR: rxforge failed writing '" << req->output_object_path
                      << "': " << write_err << '\n';
         return 0;
+    }
+    if (req->target_kind == RXVM_FORGE_TARGET_NATIVE && std::getenv("CREXX_QA_FORGE_CPU") &&
+        tm->getTargetCPU() == "x86-64" && tm->getTargetFeatureString().empty()) {
+        llvm::errs() << "CREXX_QA_FORGE_CPU=x86-64\n";
     }
     return 1;
 }

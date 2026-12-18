@@ -41,6 +41,14 @@ function(crexx_resolve_producer result tool)
     if(CREXX_BOOTSTRAP_PRODUCERS AND tool STREQUAL "rxas")
         set(tool rxas-boot)
     endif()
+    # Component producers load plugins from their own instrumented build.
+    # A normal host cannot start ASan during dlopen, and its Forge would
+    # emit unsanitized code. The separate VM pair uses sealed ordinary
+    # images and its ordinary assembler, without those producer commands.
+    if(CREXX_QA_AUDIT_NATIVE_SOURCES AND NOT CREXX_QA_RXVM_ONLY)
+        set(${result} "${tool}" PARENT_SCOPE)
+        return()
+    endif()
     # Only the unlinked seed VM consumes a host filesystem plugin.
     # Product provider inputs and static registration belong to the target.
     if(TARGET "crexx-host-${tool}" AND (NOT tool STREQUAL "fs" OR CREXX_BOOTSTRAP_PRODUCERS))
@@ -49,6 +57,12 @@ function(crexx_resolve_producer result tool)
     set(${result} "${tool}" PARENT_SCOPE)
 endfunction()
 
+if(CREXX_QA_IMPORT AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(_crexx_forge_wrapper "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qa-forge.py"
+        "${CMAKE_BINARY_DIR}" "${CREXX_QA_IMPORT}")
+endif()
+
 function(crexx_add_tool_command)
     set(_args)
     set(_deps FALSE)
@@ -56,6 +70,10 @@ function(crexx_add_tool_command)
     math(EXPR _last "${ARGC} - 1")
     foreach(_i RANGE 0 ${_last})
         set(_arg "${ARGV${_i}}")
+        if(_command AND _arg STREQUAL "$<TARGET_FILE:rxforge>" AND _crexx_forge_wrapper
+                AND ("--emit-obj" IN_LIST ARGV OR "--emit-lib" IN_LIST ARGV))
+            list(APPEND _args ${_crexx_forge_wrapper})
+        endif()
         if(_command OR _deps)
             if(_arg IN_LIST _crexx_build_tools OR _arg IN_LIST CREXX_BOOTSTRAP_TOOLS OR _arg STREQUAL "rxvm_jit_orc" OR _arg STREQUAL "fs")
                 crexx_resolve_producer(_arg "${_arg}")

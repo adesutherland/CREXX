@@ -4,6 +4,8 @@ set -Eeuo pipefail
 DEFAULT_FOCUSED_REGEX='^(crexx_spaced_source_smoke|inline_cross_file_.*|source_import_.*|interface_.*import.*)$'
 
 build_dir="cmake-build-debugasan"
+vm_fixtures=""
+require_vm_packages=0
 build_jobs=4
 test_jobs=8
 test_jobs_set=0
@@ -47,6 +49,8 @@ Phases:
 
 Options:
   --build-dir DIR        Build directory. Default: cmake-build-debugasan.
+  --vm-fixtures DIR      Optional authenticated VM images for --phase rxvm.
+  --require-vm-packages  Require verified VM inputs and skip all ordinary builds.
   --profile PROFILE      full (legacy default), weekly, native, affected, daily, components, or rxvm.
                          components covers the remaining native owners after the RXVM pair.
                          Use --phase rxvm for paired RXVM runs. Use --profile rxvm only in its sub-builds.
@@ -283,20 +287,31 @@ run_selected_build() {
 }
 
 run_rxvm_pair() {
-    local donor root mode bootstrap
+    local donor root mode bootstrap fixtures
     donor=$build_dir
     root=$log_dir_abs
     # The ordinary build owns these images. No instrumented language tool
     # or provider is admitted into its fixture preparation.
     run_logged ordinary-check "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" check-vm-donor --build-dir "$donor"
     run_logged ordinary-configure "$build_leaks" cmake -S "$script_dir/.." -B "$donor"
-    run_cmake_build ordinary-inputs --target qa-rxvm-inputs
     bootstrap=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("CREXX_BOOTSTRAP_DIR", ""))' "$donor/qa-fixture-config.json")
-    if [[ -z "$bootstrap" ]]; then
-        bootstrap="$root/host"
-        run_logged bootstrap "$build_leaks" cmake --install "$donor" --component bootstrap --prefix "$bootstrap"
+    if [[ -n "$vm_fixtures" ]]; then
+        run_logged stage-vm "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" stage-vm \
+            --build-dir "$donor" --output "$root/vm-inputs" --fixtures "$vm_fixtures"
     fi
-    run_logged seal "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" seal --build-dir "$donor"
+    if [[ -f "$root/vm-inputs/qa-fixtures.json" ]]; then
+        fixtures="$root/vm-inputs"
+        echo "Using verified VM package inputs. No ordinary producer build."
+    else
+        [[ "$require_vm_packages" -eq 0 ]] || die "verified bootstrap, libraries and VM fixtures required"
+        fixtures="$donor"
+        run_cmake_build ordinary-inputs --target qa-rxvm-inputs
+        if [[ -z "$bootstrap" ]]; then
+            bootstrap="$root/host"
+            run_logged bootstrap "$build_leaks" cmake --install "$donor" --component bootstrap --prefix "$bootstrap"
+        fi
+        run_logged seal "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" seal --build-dir "$donor"
+    fi
     phase=full
     export CREXX_QA_PHASE="$phase"
     for mode in counts runtime; do
@@ -306,7 +321,7 @@ run_rxvm_pair() {
         mkdir -p "$log_dir"
         ln -sfn "$log_dir" "$root/active"
         run_logged configure-vm "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" configure-vm \
-            --build-dir "$donor" --output "$build_dir" --bootstrap "$bootstrap" --mode "$mode"
+            --build-dir "$donor" --output "$build_dir" --bootstrap "$bootstrap" --mode "$mode" --fixtures "$fixtures"
         run_selected_build configured
         verify_native native-closure "$build_leaks"
         run_ctest ctest
@@ -322,9 +337,9 @@ import shutil
 import sys
 
 root = Path(sys.argv[1]).resolve()
-for name in ('counts', 'runtime', 'host'):
+for name in ('counts', 'runtime', 'host', 'vm-inputs'):
     tree = root / name
-    if name == 'host' and not tree.exists():
+    if name in ('host', 'vm-inputs') and not tree.exists():
         continue
     if tree.resolve() != tree or not tree.is_dir():
         raise SystemExit(f'unexpected RXVM build directory: {tree}')
@@ -394,6 +409,8 @@ qualify_ctest() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --build-dir) build_dir=${2:?}; shift 2 ;;
+        --vm-fixtures) vm_fixtures=${2:?}; shift 2 ;;
+        --require-vm-packages) require_vm_packages=1; shift ;;
         --build-jobs) build_jobs=${2:?}; shift 2 ;;
         --build-target) build_targets+=("${2:?}"); shift 2 ;;
         --test-jobs) test_jobs=${2:?}; test_jobs_set=1; shift 2 ;;
@@ -425,6 +442,9 @@ case "$phase" in
     rxvm|build|full|ctest|focused-lsan|rerun-failed|verify-native) ;;
     *) die "unknown phase: $phase" ;;
 esac
+if [[ "$phase" != rxvm && ( -n "$vm_fixtures" || "$require_vm_packages" -eq 1 ) ]]; then
+    die "VM package controls require --phase rxvm"
+fi
 if [[ "$phase" == rxvm ]]; then
     profile=rxvm
     if [[ "$(uname -s)" == Darwin ]]; then

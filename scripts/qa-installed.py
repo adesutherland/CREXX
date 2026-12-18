@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def tutorial():
     guide = ROOT / "docs/books/crexx_programming_guide/levelb_tutorial.md"
-    listings = re.findall(r"^```rexx <!--levelbtut1\.crexx-->\n(.*?)^```$", guide.read_text(), re.M | re.S)
+    listings = re.findall(r"^```rexx <!--levelbtut1\.crexx-->\n(.*?)^```$", guide.read_text(encoding="utf-8"), re.M | re.S)
     if len(listings) != 1:
         raise ValueError("expected the first runnable Level B tutorial listing exactly once")
     return listings[0]
@@ -22,7 +22,7 @@ def verify(prefix, work, books_only, bootstrap):
     env = dict(os.environ, CREXX_HOME=str(prefix), PATH=str(tools) + os.pathsep + os.environ["PATH"])
 
     def run(tool, *args, expected=None, status=0):
-        result = subprocess.run([tools / tool, *args], cwd=work, env=env,
+        result = subprocess.run([tools / (tool + ".exe" if os.name == "nt" else tool), *args], cwd=work, env=env,
                                 capture_output=True, text=True, timeout=120)
         if result.returncode != status or (expected is not None and
                                            (result.stdout != expected or result.stderr)):

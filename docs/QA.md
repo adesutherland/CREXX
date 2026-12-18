@@ -27,7 +27,7 @@ immediate no-op and recovery from a damaged dependency snapshot.
 
 | Gate | Evidence |
 | --- | --- |
-| Pull request or develop | Independent Release product builds, smoke, CodeQL and Linux Debug optimizer checks. The optimizer job expands for compiler, assembler, IR, VM or linker changes. Direct compiler source changes also run the legacy C checks. |
+| Pull request or develop | Release builds with verified inputs, smoke, CodeQL and Linux Debug optimizer checks. The optimizer job expands for compiler, assembler, IR, VM or linker changes. Direct compiler source changes also run the legacy C checks. |
 | Product smoke | Production Level L generation, fixed point, public packages and consumers. The application selection exercises array formatting, an exit, Text Inspector core and terminal behaviour, and Lotto save state. Run `qa-level-l` or `qa-applications` separately to diagnose. |
 | Linux package | Run the tutorial through the installed driver, take the book and example sources through the installed toolchain, check exact output and the packaged example module, and reject a syntax error without producing an image. |
 | Books | Build all four PDFs from the requested revision. Check cover title, build version and readable pages. Required in Deep QA. |
@@ -48,31 +48,91 @@ sanitized compiler rebuild.
 
 ## Reusing build inputs
 
-Only the develop push publisher can write the repository-linked Linux x64
-GitHub Packages in this workflow. The bootstrap archive uses the CMake bootstrap
-component. The product archive contains the qualified core ZIP's bin directory,
-including the toolchain and libraries. Use the actual snapshot or release
-downloads for distribution.
+### Package owners
+
+The [develop publisher](../.github/workflows/build.yml) maintains
+repository-linked GitHub Packages on Linux x64, Apple ARM64, Intel macOS,
+Windows MSVC and Windows MinGW. Each row below has its own source key for
+each host. Use snapshot and release downloads for distribution.
+
+| Package | Contents and rebuild boundary |
+| --- | --- |
+| `dependencies` | Lemon, its parser template and re2c. Rebuild for vendor or parser inputs and incompatible profiles. |
+| `bootstrap` | Native seed including the current C compiler, bootstrap assembler, VM, native helpers, JIT and required providers. A downstream Rexx edit leaves the seed usable. |
+| `toolchain-g0` | Level B library and exits, Level L generator, public L libraries, assembler, linker, disassembler and contract tools. Bind these to their seed and B/L sources. Keep stage-zero members separate and compare the two generated syntax files. |
+| `libraries` | Class libraries, Level G and C images, generated members and downstream bytecode, keyed on their foundation and library sources. |
+| `native` | Target VM alias, plugin binaries and static archives. Native source, dependency and ABI changes invalidate these inputs. |
+| `forge` | LLVM-produced objects and standard library archives. Match target, individual RXBIN bytes and command options before reusing an object. Link the current target afterwards. |
+| `product` | Remaining installed tools, extended VMs, RXPP, drivers and support files. These depend on the downstream libraries as well as the seed. |
+| `fixtures` | Ordinary VM test images and byproducts on Linux x64 and Apple ARM64. Check the exact paired library and exit bytes before loading. |
+
+The [key rules](../scripts/qa-package.py) cover tracked inputs, submodule
+revisions, the external parser when enabled, package layout and runner
+profile. Change the appropriate layout revision with incompatible staging
+or producer options. A commit ID belongs in provenance. Documentation and
+research-only changes preserve production inputs.
+
+Runner CPUs can differ even within the same x64 pool. For native x64
+objects the QA build requests the baseline x86-64 target with the runner's
+OS and ABI. Forge confirms the LLVM target for each object. The collector
+checks the output hashes and records the affected objects, archives and
+linked executables in each package. A missing or mismatched record rejects
+that package. Apple Silicon retains the host compatibility check.
+Local Forge, WebAssembly and runtime JIT keep their ordinary targets.
+
+Release and nightly qualification use the same runner-relative build directory
+on each platform. The generated RXBIN can contain import locations. Moving the
+build can change those bytes and force Forge to regenerate an object even when
+its source key matched. Keep the byte check when changing runner paths.
 
 The [exchange action](../.github/actions/qa-package/action.yml) resolves a
-content tag to an OCI digest, verifies the archive's GitHub attestation against
-the develop build workflow, and validates the [inventory](../scripts/qa-package.py)
-before exposing a fresh prefix. The key includes source tree entries, pinned
-submodules, external parser revision, package role and Linux build profile.
-Documentation and research edits alone preserve the key. The examples tree
-includes the grammar compiled into rxpp, so its changes invalidate the key. The profile
-must change for incompatible build settings. Release AOT launchers require
-compatible processor features. The CMake importer also checks host ABI, RXBIN,
-catalogue, JIT and every bootstrap file. Bytecode for provider tests must match
-the paired bootstrap.
+content tag to an OCI digest, fetches by digest, verifies the GitHub
+attestation against the develop build workflow and checks the archive and
+host before [composition](../scripts/qa-stage.py). Each new archive must
+also pass publication readback. The publisher has separate write permissions.
+Ordinary jobs recover missing inputs from source. A conflicting combination
+falls back to a source build. The CMake bootstrap importer independently
+checks host ABI, RXBIN, catalogue, JIT and the expected file inventory. The
+full installed component retains format 1. Format 2 omits the extended
+product tools and format 3 contains only the seed.
 
-A missing, stale, incompatible or damaged package falls back to source.
-Linux Debug can import the host producers. The daily memory jobs can also reuse
-ordinary provider bytecode. The book job can use the production programs and
-libraries while rebuilding the listings and book converter from the selected
-source. The Release producer, independent parallel builds and native objects
-under sanitizer testing remain fresh. A publish job must attest, upload, pull
-by digest, compare and inspect both archives. It cannot pass on a cache miss.
+### Consumers and proof
+
+Release smoke and routine nightly jobs can import host producers,
+generators, library images and matching forge objects. The distribution
+still builds its own deliverable targets and stamps. Debug parity imports
+host tools and generators. Books can use the assembled installation and
+still build the examples and PDFs from the selected source. Independent
+1, 5 and 30 job builds, weekly qualification and release builds retain
+their source path. Intel macOS Deep QA selects the same LLVM 18 installation
+as the product build. This keeps native launchers available during fixture
+preparation and test execution, even for an independent source build.
+Local builds opt out of package reuse by default.
+
+After a successful develop publication, run the **Build CREXX** manual
+`qa-reuse` lane on the same revision. It requires every applicable hit on
+all five hosts and exercises the restored generators and installed
+consumers. It has no source build fallback. Run **Sanitizer QA** with
+`qualification=vm-only` and `daily_platform=both` for fresh native VM
+checks using the four prepared inputs. A missing package, reused test
+result or ordinary producer build fails this proof. The
+[ASan guide](ai-context/CREXX_ASAN_TESTING.md) owns the remaining daily
+and release obligations.
+
+### Opt-in research compiler generations
+
+The [generation workflow](../.github/workflows/qa-generations.yml) uses
+the separate `compiler-g0` seed and `toolchain-g1` and `toolchain-g2`
+packages. Each generation includes its Level B and L inputs. The
+predecessor builds the next generation, avoiding a dependency on the
+output being produced. The initial research profile uses Release without
+JIT or the optional DSL parser. Production never depends on research.
+
+Use `qa-generations` to fill missing generations, `qa-generations-fresh`
+for an independent self-build and `qa-generations-reuse` to require
+verified predecessors and rerun their consumers. Only a fresh run
+establishes fresh convergence. MSVC supports the seed and G1 consumer.
+Full GEN-01 still requires both engines, including the threaded VM.
 
 ## Deployment
 

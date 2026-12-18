@@ -37,16 +37,26 @@ get_target_property(_http_owner_stage_g_root rxfnsg BINARY_DIR)
 set(_http_owner_stage_g_work "${_http_owner_stage_g_root}/stage-g/work")
 set(_http_owner_codec "${_http_owner_stage_g_work}/members/httpcodec/httpcodec.rxbin")
 set(_http_owner_core "${_http_owner_stage_g_work}/members/httpcore/httpcore.rxbin")
+# The Level G builder's scratch imports do not exist when QA restores its
+# products. Stage the fixture's declarations from the same four link inputs.
+set(_http_owner_import_dir "${CMAKE_CURRENT_BINARY_DIR}/http-owner-imports")
+crexx_add_import_root(ts_http_owner_imports
+  DIRECTORY "${_http_owner_import_dir}"
+  OUTPUT_VARIABLE _http_owner_imports
+  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+    "${_http_owner_codec}" "${_http_owner_core}"
+  DEPENDS library classlib rxfnsg)
 crexx_add_fixture_command(
   OUTPUT "${_http_owner_program}-linked.rxbin"
   BYPRODUCTS "${_http_owner_program}.rxas" "${_http_owner_program}.rxbin"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
-    -i "${_http_owner_stage_g_work}/imports/base$<SEMICOLON>${_http_owner_stage_g_work}/imports/http-private"
+    -i "${_http_owner_import_dir}"
     -o "${_http_owner_program}" ts_http_owner_lifecycle.crexx
   COMMAND $<TARGET_FILE:rxas> -o "${_http_owner_program}" "${_http_owner_program}"
   COMMAND $<TARGET_FILE:rxlink> -o "${_http_owner_program}-linked" "${_http_owner_program}"
     "${LIBRPATH}" "${CMAKE_BINARY_DIR}/bin/classlib" "${_http_owner_codec}" "${_http_owner_core}"
   DEPENDS rxc rxas rxlink compiler_exit_bin library classlib rxfnsg
+    ts_http_owner_imports ${_http_owner_imports}
     "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
     "${CMAKE_BINARY_DIR}/bin/library.rxbin"
     "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
