@@ -414,6 +414,7 @@ macro(add_crexx_compiler_test NAME SOURCE_FILE)
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/opt/${NAME}.rxas
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt.rxas
              $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin ${COMPILER_OPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+    set_property(TEST ${NAME}_noopt ${NAME}_opt PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
 # Macro to add a compiler warning test
@@ -452,6 +453,7 @@ macro(add_crexx_compiler_dep_test NAME SOURCE_FILE DEP_FILE)
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/opt/${NAME}.rxas
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt.rxas
              $<TARGET_FILE:rxc> ${COMPILER_OPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+    set_property(TEST ${NAME}_noopt ${NAME}_opt PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
 # Macro to add a parsing test
@@ -461,6 +463,7 @@ macro(add_crexx_parsing_test NAME SOURCE_FILE)
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/parsing/${NAME}.txt
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_ast.txt
              $<TARGET_FILE:rxc> -dp ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+    set_property(TEST ${NAME}_parse PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
 set(RXAS_DIAG_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxas_invalid_diagnostic.cmake")
@@ -6230,7 +6233,7 @@ function(add_levelc_lowered_tree_shape_test NAME SOURCE_FILE)
     add_test(NAME ${NAME}
              COMMAND ${CMAKE_COMMAND} -P "${SCRIPT_FILE}"
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc")
+    set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc" CREXX_EXTENDED_QA legacy-rxc)
 endfunction()
 
 function(add_levelc_no_unused_generated_import_warning_test NAME SOURCE_FILE)
@@ -10287,5 +10290,20 @@ crexx_register_test_prep_targets(
 
 crexx_register_test_prep_targets(TESTS syntaxhighlight_root_file syntaxhighlight_syntax_error
         syntaxhighlight_srcmap_generated syntaxhighlight_empty TARGETS rxc parser_tester)
+
+# The legacy C frontend's AST and register choices have their own broad
+# checks. Keep normal runtime, rejection, import and compatibility tests in
+# nightly QA. A lone unoptimized case is never an alternate cell.
+get_property(_compiler_tests DIRECTORY PROPERTY TESTS)
+foreach(_test IN LISTS _compiler_tests)
+    if(_test MATCHES "^rxc_(scoped_register|inline_byvalue_arg)_reuse$")
+        set_property(TEST "${_test}" PROPERTY CREXX_EXTENDED_QA legacy-rxc)
+    elseif(_test MATCHES "^(.+)_noopt$")
+        set(_base "${CMAKE_MATCH_1}")
+        if(TEST "${_base}_opt" OR TEST "${_base}")
+            set_property(TEST "${_test}" PROPERTY CREXX_EXTENDED_QA "alternate-mode;legacy-rxc")
+        endif()
+    endif()
+endforeach()
 
 crexx_finalize_directory_qa_tiers()

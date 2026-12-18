@@ -92,8 +92,8 @@ that you installed ninja, otherwise substitute `make' for the two
 
 ```bash <!--buildcommand.sh-->
 cmake -S ../CREXX -B crexx-build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build crexx-build --parallel 5
-cmake --build crexx-build --target qa-comprehensive
+cmake --build crexx-build --target stage-product --parallel 5
+cmake --build crexx-build --target qa-smoke --parallel 5
 ```
 
 This will do a lot of things. In fact, if all goes well, you will have a
@@ -188,11 +188,12 @@ The simplest CLion workflow is to select the `Release` CMake profile and build
 one of the named `qa-*` CMake targets. Use the CMake target selector or the
 CMake tool window and choose Build (the hammer), not Run:
 
-- build `qa-smoke` for the normal quick development check;
-- build `qa-comprehensive` for the broad correctness check before submitting a
-  substantial change; or
-- build `qa-qualification`, `qa-optimizer-parity`, `qa-stress` or
-  `qa-measurement` only when that separate assurance lane is required.
+- Build `qa-smoke` for a quick development check.
+- Build `qa-optimizer-focused` for a small check of all three assembler modes.
+- Build `qa-nightly` for routine integration or `qa-comprehensive` for the full
+  correctness matrix.
+- Select `qa-qualification`, `qa-legacy-rxc`, `qa-optimizer-parity`,
+  `qa-stress` or `qa-measurement` for their separate checks.
 
 Each `qa-*` target first builds its matching `qa-prep-*` dependency closure and
 then invokes CTest with the right labels and parallelism. The results appear in
@@ -220,8 +221,11 @@ as two explicit steps:
 | --- | --- | --- |
 | Essential | `qa-prep-essential` | `--parallel 30 --output-on-failure --label-regex ^essential$` |
 | Smoke | `qa-prep-smoke` | `--parallel 30 --output-on-failure --label-regex ^(essential\|smoke)$` |
+| Nightly | `qa-prep-nightly` | `--parallel 30 --output-on-failure -L ^(essential\|smoke\|comprehensive)$ -LE ^extended-qa$` |
 | Comprehensive | `qa-prep-comprehensive` | `--parallel 30 --output-on-failure --label-regex ^(essential\|smoke\|comprehensive)$` |
 | Qualification | `qa-prep-qualification` | `--parallel 30 --output-on-failure --label-regex ^qualification$` |
+| Focused optimizer | `qa-prep-optimizer-focused` | `--parallel 4 --output-on-failure -L ^optimizer-focused$` |
+| Legacy C compiler | `qa-prep-legacy-rxc` | `--parallel 30 --output-on-failure -L ^legacy-rxc$` |
 | Optimizer parity | `qa-prep-optimizer-parity` | `--parallel 30 --output-on-failure --label-regex ^optimizer-parity$ --label-exclude ^performance-measurement$` |
 | Stress | `qa-prep-stress` | `--parallel 30 --output-on-failure --label-regex ^stress$` |
 | Measurement | `qa-prep-measurement` | `--parallel 1 --output-on-failure --label-regex ^performance-measurement$` |
@@ -271,14 +275,15 @@ Use the workflow that matches the work being changed:
 | REXX user | Install an optimized Release archive/package and run `crexx program`. |
 | REXX program/library developer | Use plain `crexx` for compile-and-run work, or installed Release `crexx --program` and `crexx --library` for maintained incremental products; prove clean, immediate no-op and changed-source behavior without requiring CMake. |
 | plugin developer | Use the installed Release SDK from an external CMake project; close with the dynamic-plugin consumer, install/autoload checks and relevant sanitizer scope. |
-| core developer | Configure a source Debug tree, build the affected target, run focused tests or `qa-smoke`, then run `qa-optimizer-parity` and `qa-comprehensive` when compiler/optimizer behavior is relevant. |
+| core developer | Configure a source Debug tree and build the affected target. Use focused tests, `qa-smoke` or `qa-optimizer-focused`. Expand to the relevant compiler or optimizer suite when changing its implementation. |
 | release/QA maintainer | Build a clean Release product, install/package it, and run comprehensive, qualification, separate stress, sanitizer, CodeQL and supported-platform gates for the exact SHA. |
 
-`CMAKE_BUILD_TYPE` controls native C/C++ optimization. The `rxc` optimizer is a
-separate axis: Release is the normal installed/user product, while core Debug
-work still proves optimized and non-optimized REXX equivalence. Debug sanitizer
-builds and MinSizeRel size experiments are assurance products, not substitutes
-for the optimized Release binary supplied for user testing.
+`CMAKE_BUILD_TYPE` controls native C/C++ optimization. The transitional C
+compiler `rxc` separately supports its default mode and `-n`. The production
+Rexx assembler `rxas` accepts `-O0`, `-O1` (default) and `-O2`. O0 skips
+physical optimization and automatic inline sealing. O2 requests an additional
+refinement round. Some O1 inputs also need a second round. A pass at either
+level gives no general guarantee about the other.
 
 Every configured test has exactly one execution tier while retaining its
 topical labels. The named targets make the intended barriers visible:
@@ -287,11 +292,35 @@ topical labels. The named targets make the intended barriers visible:
 | --- | --- |
 | `qa-essential` | Smallest correctness blockers |
 | `qa-smoke` | Essential plus quick representative coverage |
-| `qa-comprehensive` | Normal correctness sweep, excluding stress and measurement |
+| `qa-applications` | Text Inspector, Lotto, array formatting and the Pprint exit |
+| `qa-nightly` | Routine correctness across the product, including essential and smoke |
+| `qa-comprehensive` | Full correctness sweep, including the extended matrix, excluding stress and measurement |
 | `qa-qualification` | Install, packaging, reproducibility and external-consumer proof |
 | `qa-stress` | Explicit high-load and race-oriented workloads |
 | `qa-measurement` | Performance measurement only, serially on a quiescent host |
-| `qa-optimizer-parity` | Focused optimized/non-optimized runtime matrices, excluding performance measurement |
+| `qa-optimizer-focused` | Independent RXAS expectations at O0, O1 and O2 plus a separate C compiler comparison |
+| `qa-optimizer-parity` | Focused panel plus broad optimized and non-optimized runtime matrices |
+| `qa-legacy-rxc` | Extra C frontend golden files, lowered trees, register checks and alternate compiler modes |
+| `qa-level-l` | Production Level L generator convergence and selected service and consumer checks |
+| `qa-level-l-deep` | Expanded Level L parser, library, error and delivery checks |
+
+The focused panel assembles the same handwritten inputs at each level and
+executes them on `rxbvm` and, where available, `rxtvm`. Expected results
+cover hidden call arguments, branching, changing stem keys, a terminal error
+after an alias shrinks an object, and binary reads. The binary check verifies
+immediate operands and inline metadata with `rxdas`, then runs the linked
+image. A separate Level B check varies `rxc` with the assembler fixed at O0.
+
+The `extended-qa` label reserves selected paired modes, repeated full Unicode
+datasets on the second VM and legacy C compiler details for broader runs.
+Nightly preparation follows the selected fixtures. Essential, smoke,
+regression, sanitizer and Level L tests keep their normal schedules.
+New comprehensive tests run nightly unless their owner explicitly assigns
+them to the extended matrix. The full suite remains available locally.
+The C compiler continues to produce bootstrap inputs and provide compatibility
+coverage. As Rexx compilers move into production, exercise their emitted code
+and runtime behaviour through their own tests. Keep native memory checks on
+the components that own the memory, including the VM and C plugins.
 
 Each target depends on its matching `qa-prep-*` closure. Comprehensive
 preparation includes smoke and essential; qualification and stress remain
@@ -308,8 +337,10 @@ and five elsewhere. Override that independently of build parallelism with
 `-DCREXX_QA_CTEST_JOBS=<positive-number>`.
 
 Hosted pull-request and `develop` builds use the optimized Release product
-path, run `qa-smoke`, then upload one archive per supported platform. The
-archive name and its `BUILDINFO` contain the exact PR-head or `develop` SHA.
+path, run `qa-smoke`, then upload one archive per supported platform. Linux
+also checks the extracted candidate with shipped applications, examples and
+programs from the manuals. The archive name and its `BUILDINFO` contain the
+exact PR-head or `develop` SHA.
 It is a user-test candidate, not a qualified or signed release.
 
 A successful core product build and appropriate functional regressions are
@@ -328,10 +359,13 @@ checks must address a specific unresolved risk whose expected benefit justifies
 that delay. Prefer the smallest decisive check and retained valid evidence;
 more green runs are not a goal in themselves.
 
-The other hosted lanes remain independent of artifact availability. Linux
-Debug optimizer parity runs for PRs and `develop`. After `develop` changes, the
-next scheduled deep QA run performs comprehensive and install/package
-qualification on every supported platform, builds the Release graph at jobs 1,
+Linux Debug runs the focused optimizer panel for PRs and `develop`, expanding
+to broad parity for changes to the toolchain or VM. Changes to the C
+compiler implementation also select `qa-legacy-rxc`. Scheduled deep QA
+uses `qa-nightly` on ordinary nights and `qa-comprehensive` plus broad Debug
+optimizer parity on Sunday. The two schedules track successful commits
+independently. Deep QA also performs install and package qualification on
+each supported platform, builds the Release graph at jobs 1,
 5 and 30, compares RXBIN manifests, checks an immediate no-op and Ninja
 generated-file dependencies, and runs stress separately. The scheduled
 sanitizer workflow similarly runs Linux ASan/LSan and macOS ASan only when the
@@ -344,29 +378,30 @@ reaches the default branch. CodeQL retains its own workflow. Performance
 measurement remains an explicit `qa-measurement` run on a quiescent host, not a
 hosted parallel timing claim.
 
-For routine system validation, run the product build and normal correctness
-suite:
+For routine system validation use the nightly target. It prepares the
+product, selected test images and harnesses.
 
 ```sh
-cmake --build cmake-build-debug --parallel 5
-cmake --build cmake-build-debug --target qa-comprehensive --parallel 5
+cmake --build cmake-build-debug --target qa-nightly --parallel 5
 ```
 
-For a direct CTest invocation, prepare the same tier first and use its exact
-labels:
+The equivalent direct CTest invocation needs the matching preparation and
+the same inclusion and exclusion labels.
 
 ```sh
-cmake --build cmake-build-debug --target qa-prep-comprehensive --parallel 5
+cmake --build cmake-build-debug --target qa-prep-nightly --parallel 5
 ctest --test-dir cmake-build-debug \
   --label-regex '^(essential|smoke|comprehensive)$' \
-  --output-on-failure --parallel 5
+  --label-exclude '^extended-qa$' --no-tests=error --output-on-failure --parallel 5
 ```
 
-For standard-library and BIF work, useful focused checks are:
+For a local Rexx change, keep the configured build tree and select the
+affected consumer. For example, use the stem test target to rebuild its
+inputs and exercise both normal and unoptimized paths.
 
 ```sh
-cmake --build cmake-build-debug --target testbifs
-ctest --test-dir cmake-build-debug -R '^ts_.*_(noopt|opt)$' --output-on-failure
+cmake --build cmake-build-debug --target ts_stem rxvm --parallel 5
+ctest --test-dir cmake-build-debug -R '^ts_stem_(noopt|opt)$' --no-tests=error --output-on-failure
 ```
 
 If a BIF source change under `lib/rxfnsb/rexx/` causes compiler RXAS
@@ -482,6 +517,16 @@ with `-DCREXX_TEST_BOOTSTRAP=ON` and run
 This runs two nested product builds from a source copy without `research/`.
 
 ## Incremental builds and Level L tools
+
+For a standalone Rexx application use the installed `crexx` command. For a
+source-tree change build the named target in the existing CMake profile.
+An edit to one Rexx source should rebuild its affected consumers and leave
+unrelated toolchains alone. To see why Ninja rebuilds a target, run
+`ninja -C cmake-build-debug -d explain ts_stem`. A second build with
+unchanged inputs should leave the generated images untouched. Changes to a
+public declaration, inline body or compiler exit can legitimately reach more
+consumers. See the [Level L tool guide](../../../langtools/README.md) for
+focused and extended checks.
 
 A revision-only reconfigure refreshes the display string in one native
 object. Rebuild before checking `rxc --version`, `rxas --version` or

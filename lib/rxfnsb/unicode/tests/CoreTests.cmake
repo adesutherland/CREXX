@@ -94,6 +94,11 @@ foreach(_unicode_provider_mode IN ITEMS opt noopt)
       LABELS "library;unicode;levelc;optimizer-parity;${_unicode_provider_vm}"
       RUN_SERIAL TRUE TIMEOUT 900
       PASS_REGULAR_EXPRESSION "PASS: Classic Unicode providers")
+    if(_unicode_provider_mode STREQUAL "noopt")
+      set_property(TEST ${_unicode_provider_test} PROPERTY CREXX_EXTENDED_QA alternate-mode)
+    elseif(_unicode_provider_vm STREQUAL "rxtvm")
+      set_property(TEST ${_unicode_provider_test} PROPERTY CREXX_EXTENDED_QA alternate-vm)
+    endif()
     crexx_register_test_prep_targets(TESTS ${_unicode_provider_test}
       TARGETS rxc-c rxas rxlink rxdas library classlib rxfnsc rxunicode_core
         rxfnsg fs cstream ${_unicode_provider_vm})

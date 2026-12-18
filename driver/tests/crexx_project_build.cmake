@@ -110,7 +110,11 @@ if(NOT no_op_hash STREQUAL clean_hash)
     message(FATAL_ERROR "immediate no-op changed the published library")
 endif()
 
-file(APPEND "${beta}" "\n/* changed declared source */\n")
+# Change the exported value. A comment alone could leave a stale image
+# indistinguishable from a correctly rebuilt, source-stripped library.
+file(READ "${beta}" before_edit)
+string(REPLACE "return \"beta\"" "return \"updated\"" after_edit "${before_edit}")
+file(WRITE "${beta}" "${after_edit}")
 run_checked("changed declared source closure"
         "${CREXX}" --library "${library_stem}" "${alpha}" "${beta}" --jobs 2)
 require_text("changed declared source closure" "${last_output}"
@@ -121,6 +125,14 @@ reject_text("independent member not compiled" "${last_output}"
         "START: project member projectalpha")
 require_text("changed declared source closure" "${last_output}"
         "PUBLISHED: library")
+
+file(SHA256 "${library_stem}.rxbin" edited_hash)
+if(edited_hash STREQUAL clean_hash)
+    message(FATAL_ERROR "edited exported value left the original library unchanged")
+endif()
+run_checked("repeat after a single Rexx edit"
+        "${CREXX}" --library "${library_stem}" "${alpha}" "${beta}" --jobs 2)
+verify_project_no_op("repeat after a single Rexx edit" "${library_stem}.rxbin" "${edited_hash}")
 
 # A missing or corrupt member snapshot must not authorize reuse after an edit.
 file(WRITE "${library_stem}.crexx-build/members/projectalpha/dependencies.snapshot" "broken")

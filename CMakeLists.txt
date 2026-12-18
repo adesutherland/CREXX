@@ -493,6 +493,10 @@ add_dependencies(stage-product ${_crexx_installed_targets} ${CREXX_BOOTSTRAP_TOO
 # assigning tiers. Attach those dependencies only after all producers and the
 # non-owning stage aggregates exist.
 if(BUILD_TESTING)
+    include(${CMAKE_SOURCE_DIR}/cmake/CrexxFocusedQa.cmake)
+    if(TARGET qa-prep-level-l)
+        add_dependencies(qa-prep-smoke qa-prep-level-l)
+    endif()
     crexx_finalize_qa_prep_targets()
 
     # Legacy hand-written tests share these explicit family closures. Generated
@@ -858,7 +862,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
-                    --label-regex "^(essential|smoke)$"
+                    --label-regex "^(essential|smoke|qa-level-l)$"
             DEPENDS qa-prep-smoke
             USES_TERMINAL
             VERBATIM

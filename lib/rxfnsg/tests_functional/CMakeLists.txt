@@ -454,6 +454,11 @@ foreach(_unicode_normalization_runner IN LISTS _math_numeric_runners)
     "ts_unicode_normalization_${_unicode_normalization_runner}_noopt"
     "ts_unicode_normalization_${_unicode_normalization_runner}_opt"
     PROPERTIES TIMEOUT 1200)
+  # Exercise the complete Unicode data set once per nightly platform.
+  # The second engine still executes the other Unicode contracts nightly.
+  if(_unicode_normalization_runner STREQUAL "rxtvm")
+    set_property(TEST ts_unicode_normalization_rxtvm_opt PROPERTY CREXX_EXTENDED_QA alternate-vm)
+  endif()
   if(CREXX_QA_AUDIT_NATIVE_SOURCES)
     # SAN-QA-020 requires isolation under instrumentation. Ordinary cells
     # read shared immutable inputs and use private process/link state.

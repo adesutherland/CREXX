@@ -99,6 +99,11 @@ function(_crexx_register_runtime_test)
     if(_crexx_labels)
         set_tests_properties(${CREXX_NAME} PROPERTIES LABELS "${_crexx_labels}")
     endif()
+    # These helpers always declare the matching optimized case. The full
+    # matrix still owns both images for weekly and release verification.
+    if(CREXX_NAME MATCHES "_noopt$" AND "optimizer-parity" IN_LIST _crexx_labels)
+        set_property(TEST "${CREXX_NAME}" PROPERTY CREXX_EXTENDED_QA alternate-mode)
+    endif()
     if(CREXX_PREP_TARGETS)
         set_property(TEST ${CREXX_NAME} APPEND PROPERTY
                 CREXX_PREP_TARGETS ${CREXX_PREP_TARGETS})

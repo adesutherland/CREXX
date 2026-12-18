@@ -442,6 +442,10 @@ if(ENABLE_GTK)
             DESTINATION examples/ui/text-inspector)
 endif()
 
+if(BUILD_TESTING)
+    set_property(TEST text_inspector_core_opt text_inspector_tui_opt
+            APPEND PROPERTY LABELS smoke qa-applications)
+endif()
 crexx_finalize_directory_qa_tiers()
 
 set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS

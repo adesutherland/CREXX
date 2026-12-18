@@ -66,6 +66,7 @@ if(BUILD_TESTING)
                     -DMODULE2=${CMAKE_BINARY_DIR}/bin/library.rxbin
                     -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/array_formatting_example.out
                     -P ${CMAKE_SOURCE_DIR}/examples/RunExample.cmake)
+    set_property(TEST example_array_formatting APPEND PROPERTY LABELS examples smoke qa-applications)
 endif()
 
 install(FILES "${CREXX_ARRAY_FORMATTING_MODULE}"

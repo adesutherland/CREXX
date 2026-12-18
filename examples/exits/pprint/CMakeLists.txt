@@ -61,6 +61,7 @@ if(BUILD_TESTING)
                     -DMODULE2=${CMAKE_BINARY_DIR}/bin/library.rxbin
                     -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/pprint_example.out
                     -P ${CMAKE_SOURCE_DIR}/examples/RunExample.cmake)
+    set_property(TEST example_pprint_exit APPEND PROPERTY LABELS examples smoke qa-applications)
 endif()
 
 install(FILES "${_pprint_bundle}"

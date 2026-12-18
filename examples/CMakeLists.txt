@@ -26,6 +26,10 @@ add_dependencies(crexx-examples
 
 if(BUILD_TESTING)
     add_custom_target(qa-prep-examples)
+    add_custom_target(qa-applications
+            COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${CMAKE_BINARY_DIR}" -C "$<CONFIG>"
+                --label-regex "^qa-applications$" --no-tests=error --output-on-failure
+            DEPENDS qa-prep-examples rxvm USES_TERMINAL VERBATIM)
     add_dependencies(qa-prep-examples
             example_array_formatting_artifacts
             example_pprint_exit_artifacts

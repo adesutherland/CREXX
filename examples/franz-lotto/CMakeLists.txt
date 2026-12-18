@@ -74,6 +74,7 @@ if(BUILD_TESTING)
             TEST_LABELS "examples;ui;tui;lotto;effects"
             REQUIRED_OUTPUT_REGEX "PASS: shared Lotto Save chain"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    set_property(TEST franz_lotto_surface_opt APPEND PROPERTY LABELS smoke qa-applications)
     if(ENABLE_GTK)
         crexx_add_rexx_opt_matrix(
                 NAME franz_lotto_gtk RUNNER rxvm

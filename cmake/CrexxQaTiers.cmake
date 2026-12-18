@@ -37,7 +37,7 @@ function(crexx_add_qa_prep_dependencies TIER)
         set(_crexx_prep_tier "${TIER}")
     endif()
     if(NOT _crexx_prep_tier MATCHES
-       "^(essential|smoke|comprehensive|qualification|stress|measurement)$")
+       "^(essential|smoke|comprehensive|qualification|stress|measurement|nightly)$")
         message(FATAL_ERROR "Unknown QA preparation tier: ${TIER}")
     endif()
 
@@ -58,6 +58,11 @@ function(crexx_add_qa_prep_dependencies TIER)
             add_dependencies("${_crexx_prep_aggregate}" "${_crexx_prep_target}")
         endif()
     endforeach()
+    # Only the hand-written families share a closure. Matrix images come
+    # from the individual selected tests below, never the full aggregate.
+    if(TIER STREQUAL "comprehensive" AND TARGET qa-prep-nightly)
+        crexx_add_qa_prep_dependencies(nightly ${ARGN})
+    endif()
 endfunction()
 
 # Shared test helpers use this to request one final pass after the caller's
@@ -178,10 +183,32 @@ function(crexx_finalize_directory_qa_tiers)
                     FIXTURES_REQUIRED qa-fixture-integrity)
         endif()
 
+        # A topical subset of the comprehensive tier. New tests default
+        # to nightly. The owner can defer a redundant cell or legacy detail
+        # to broad correctness, but never smoke or a named regression.
+        set(_crexx_nightly FALSE)
+        if(_crexx_tier STREQUAL "comprehensive")
+            get_property(_crexx_extended TEST "${_crexx_test}" PROPERTY CREXX_EXTENDED_QA)
+            if(_crexx_extended AND NOT "regression" IN_LIST _crexx_labels AND
+               NOT "sanitizer" IN_LIST _crexx_labels AND NOT "level-l" IN_LIST _crexx_labels AND
+               NOT "levell" IN_LIST _crexx_labels AND NOT "bootstrap" IN_LIST _crexx_labels)
+                set_property(TEST "${_crexx_test}" APPEND PROPERTY LABELS
+                        extended-qa "${_crexx_extended}")
+            else()
+                set(_crexx_nightly TRUE)
+            endif()
+        endif()
         get_property(_crexx_prep_targets TEST "${_crexx_test}" PROPERTY
                 CREXX_PREP_TARGETS)
         if(_crexx_prep_targets AND
            NOT _crexx_prep_targets MATCHES "NOTFOUND$")
+            if(_crexx_nightly)
+                set_property(GLOBAL APPEND PROPERTY CREXX_QA_PREP_NIGHTLY_TARGETS
+                        ${_crexx_prep_targets})
+            elseif(_crexx_tier STREQUAL "comprehensive" AND "legacy-rxc" IN_LIST _crexx_extended)
+                set_property(GLOBAL APPEND PROPERTY CREXX_QA_PREP_LEGACY-RXC_TARGETS
+                        ${_crexx_prep_targets})
+            endif()
             if("optimizer-parity" IN_LIST _crexx_labels)
                 set_property(GLOBAL APPEND PROPERTY
                         CREXX_QA_PREP_OPTIMIZER-PARITY_TARGETS
@@ -205,7 +232,10 @@ endfunction()
 function(crexx_finalize_qa_prep_targets)
     foreach(_crexx_prep_tier IN ITEMS
             essential smoke comprehensive qualification stress measurement
-            optimizer-parity)
+            optimizer-parity nightly legacy-rxc)
+        if(_crexx_prep_tier MATCHES "^(nightly|legacy-rxc)$" AND NOT TARGET "qa-prep-${_crexx_prep_tier}")
+            continue()
+        endif()
         string(TOUPPER "${_crexx_prep_tier}" _crexx_prep_tier_upper)
         get_property(_crexx_prep_targets GLOBAL PROPERTY
                 "CREXX_QA_PREP_${_crexx_prep_tier_upper}_TARGETS")
