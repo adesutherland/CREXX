@@ -26,7 +26,25 @@ UI Workers, and compiled WebAssembly / WASI binaries.
      - `-o app.mjs` — ES6 modularized Browser / Web Worker / Node factory
      - `-o app.wasm` — 100% pure zero-JS `wasi_snapshot_preview1` binary
 
+## Run with Wasmtime
+
+With the AOT runtime installed, build and run a standalone WASI module.
+
+```sh
+crexx app --forge --target=wasi
+wasmtime app.wasm
+```
+
+The driver passes `--target=wasm32 -o app.wasm` to `rxforge`. The driver’s
+`--target=wasm32` produces a JavaScript launcher and a companion module.
+Both builds write `app.wasm`, so use separate directories to keep both.
+
 ## Build & Qualify
+
+When the toolchain uses Homebrew’s internal `libexec/emcc`, CMake selects
+the matching Homebrew wrapper for linking so it uses the required Python.
+Other toolchains use the configured C compiler. To override the launcher,
+pass `-DCREXX_WASM_LINK_COMPILER=/path/to/emcc` when configuring the port.
 
 ```sh
 # 1. Build host SDK (rxas, rxforge, crexx, librxstdlib_forge_wasm.a)

@@ -57,8 +57,29 @@ target_link_options(rxwasm PRIVATE
 
 # 3. librxlean_forge_wasm.a (4b): Prebuilt WebAssembly AOT runtime archive for rxforge --target=wasm32.
 set(_crexx_wasm_forge_archive "${CMAKE_CURRENT_BINARY_DIR}/librxlean_forge_wasm.a")
+# Homebrew's wrapper selects a compatible Python. Only use a wrapper from
+# the configured toolchain's keg, even when another emcc is first on PATH.
+set(CREXX_WASM_LINK_COMPILER "" CACHE FILEPATH
+        "Override the Emscripten launcher used by rxforge and WebAssembly link tests")
+if(NOT CREXX_WASM_LINK_COMPILER)
+    set(CREXX_WASM_LINK_COMPILER "${CMAKE_C_COMPILER}")
+    file(REAL_PATH "${CMAKE_C_COMPILER}" _emcc_real)
+    if(_emcc_real MATCHES "^(.+)/Cellar/emscripten/([^/]+)/libexec/emcc$")
+        set(_brew_emcc "${CMAKE_MATCH_1}/bin/emcc")
+        set(_keg_emcc "${CMAKE_MATCH_1}/Cellar/emscripten/${CMAKE_MATCH_2}/bin/emcc")
+        if(EXISTS "${_keg_emcc}")
+            set(CREXX_WASM_LINK_COMPILER "${_keg_emcc}")
+            if(EXISTS "${_brew_emcc}")
+                file(REAL_PATH "${_brew_emcc}" _brew_real)
+                if(_brew_real STREQUAL _keg_emcc)
+                    set(CREXX_WASM_LINK_COMPILER "${_brew_emcc}")
+                endif()
+            endif()
+        endif()
+    endif()
+endif()
 if(CREXX_HOST_BUILD_DIR AND IS_DIRECTORY "${CREXX_HOST_BUILD_DIR}/bin")
-    file(WRITE "${CREXX_HOST_BUILD_DIR}/bin/crexx_wasm_compiler" "${CMAKE_C_COMPILER}\n")
+    file(WRITE "${CREXX_HOST_BUILD_DIR}/bin/crexx_wasm_compiler" "${CREXX_WASM_LINK_COMPILER}\n")
     add_custom_command(
             OUTPUT "${_crexx_wasm_forge_archive}"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
@@ -93,11 +114,16 @@ if(CREXX_WASM_BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     find_program(CREXX_NODE_EXECUTABLE NAMES node HINTS /opt/homebrew/bin /usr/local/bin)
     if(CREXX_NODE_EXECUTABLE AND CREXX_HOST_BUILD_DIR)
+        set(_clock_args)
+        if(CREXX_VM_CAP_CLOCK)
+            set(_clock_args --clock-enabled)
+        endif()
         add_test(NAME rxwasm_convergence
                 COMMAND "${Python3_EXECUTABLE}" -B
                     "${CREXX_SOURCE}/interpreter/tests/test_rxwasm_convergence.py"
+                    ${_clock_args}
                     --node "${CREXX_NODE_EXECUTABLE}"
-                    --emcc "${CMAKE_C_COMPILER}"
+                    --emcc "${CREXX_WASM_LINK_COMPILER}"
                     --wasm-build-dir "${CMAKE_CURRENT_BINARY_DIR}"
                     --host-build-dir "${CREXX_HOST_BUILD_DIR}")
         set_tests_properties(rxwasm_convergence PROPERTIES

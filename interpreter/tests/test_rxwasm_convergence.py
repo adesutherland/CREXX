@@ -204,6 +204,7 @@ process.exit(rc || 0);
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--clock-enabled", action="store_true")
     ap.add_argument("--node", required=True)
     ap.add_argument("--emcc", default="")
     ap.add_argument("--wasm-build-dir", required=True)
@@ -263,7 +264,9 @@ def main() -> int:
         dyn_cap = run_cmd([node_bin, rxwasm_js, "--no-autoload", cap_rxbin])
         cap_lines = [ln.strip() for ln in dyn_cap.stdout.splitlines() if ln.strip()]
         expected_cap_lines = [
-            "rxlean|mc_dec64|NET_TLS CONCURRENCY REFLECTION CLOCK|caught-12",
+            "rxlean|mc_dec64|NET_TLS CONCURRENCY REFLECTION"
+            + ("" if ns.clock_enabled else " CLOCK")
+            + "|caught-12",
             "UTF8_LEN=4|INT64=9007199254740995",
         ]
         if cap_lines != expected_cap_lines:
@@ -450,6 +453,11 @@ console.log('UI_VM_ASYNC_PASS');
                     raise AssertionError(
                         f"crexx --forge --target=wasm32 Level B mismatch: {forged_lb_js.stdout!r}"
                     )
+
+                run_cmd([crexx_bin, "--forge", "--target=wasi", lb_src], env=forge_env)
+                driver_wasi = run_pure_wasi(node_bin, tmp / "lb_wasm.wasm")
+                if driver_wasi.stdout.strip() != expected_lb:
+                    raise AssertionError(f"Driver WASI mismatch: {driver_wasi.stdout!r}")
 
                 lb_mjs = tmp / "lb_wasm_mod.mjs"
                 run_cmd(
