@@ -4314,7 +4314,7 @@ crexx_register_test_prep_targets(
         TESTS san003_inline_scoped_array_actual_compile san004_task_pending_object_result_compile
         TARGETS rxc library classlib rxfnsg compiler_exit_bin)
 crexx_register_test_prep_targets(TESTS san006_import_context_lifetime
-        TARGETS rxc classlib_native library compiler_exit_bin)
+        TARGETS rxc classlib_native classlib_native_keydb library compiler_exit_bin)
 crexx_register_test_prep_targets(TESTS san007_imported_inline_payload_lifetime
         TARGETS rxc rxfnsg classlib library compiler_exit_bin)
 add_crexx_run_test(inline_test_computed_receiver_copyback rexx_src/inline_test_computed_receiver_copyback.crexx)

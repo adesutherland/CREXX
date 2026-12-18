@@ -122,5 +122,7 @@ add_custom_command(OUTPUT "${_publish_image}"
   DEPENDS "${_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
 add_custom_target(${_stage_prefix}rxfnsl_rxas_assemble ALL DEPENDS "${_publish_image}")
 if(NOT CREXX_BOOTSTRAP_PRODUCERS)
+  add_custom_target(rxfnsl_assemble_members DEPENDS ${_bins})
+  add_dependencies(rxfnsl_assemble_members rxfnsl_rxas_assemble)
   crexx_install_bytecode(${_stage_prefix}rxfnsl_rxas_assemble "${_publish_image}")
 endif()

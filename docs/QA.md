@@ -80,6 +80,11 @@ linked executables in each package. A missing or mismatched record rejects
 that package. Apple Silicon retains the host compatibility check.
 Local Forge, WebAssembly and runtime JIT keep their ordinary targets.
 
+The Level L foundation preserves the separate seed and public SDK member
+images, their matching core RXAS and the optional package link inputs.
+Tests reconstruct private import directories from those inputs. They inspect
+the same code shapes and declaration sets on a restored or a source build.
+
 Release and nightly qualification use the same runner-relative build directory
 on each platform. The generated RXBIN can contain import locations. Moving the
 build can change those bytes and force Forge to regenerate an object even when

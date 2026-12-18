@@ -51,4 +51,6 @@ add_custom_command(OUTPUT "${_publish_image}"
     -P "${CREXX_PUBLISH_SCRIPT}"
   DEPENDS "${_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
 add_custom_target(rxfnsl_analysis ALL DEPENDS "${_publish_image}")
+add_custom_target(rxfnsl_analysis_members DEPENDS ${_bins})
+add_dependencies(rxfnsl_analysis_members rxfnsl_analysis)
 crexx_install_bytecode(rxfnsl_analysis "${_publish_image}")

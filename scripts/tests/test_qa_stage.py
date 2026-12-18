@@ -56,6 +56,27 @@ class Staging(unittest.TestCase):
         self.assertEqual(json.loads((self.out / "host/bin/library.rxbin").read_text()), "toolchain-g0")
         self.assertFalse((self.out / "product").exists())
 
+    def test_level_l_replays_both_compiler_outputs_and_optional_link_inputs(self):
+        self.foundation()
+        build = self.root/"build"
+        expected = {}
+        for kind in ("rxas", "rexx"):
+            expected[f"lib/rxfnsb/{kind}/library-{kind}.rxbin"] = kind
+        for owner in ("lib", "stage0"):
+            for suffix in ("rxbin", "rxas"):
+                expected[f"{owner}/rxfnsl/rexx/llir.{suffix}"] = owner + suffix
+        for directory in ("analysis", "rxas", "assemble", "execute"):
+            expected[f"lib/rxfnsl/{directory}/llmember.rxbin"] = directory
+        for path, value in expected.items():
+            stage.write(build/path, value)
+        stage.level_l_members(build, self.parts/"toolchain-g0")
+        stage.compose(self.parts, self.out)
+        for path, value in expected.items():
+            self.assertEqual(json.loads((self.out/path).read_text()), value)
+        (build/"lib/rxfnsl/rexx/llir.rxas").unlink(missing_ok=True)
+        with self.assertRaises(FileNotFoundError):
+            stage.level_l_members(build, self.root/"incomplete")
+
     def test_reject_cross_stage_mix(self):
         self.foundation()
         self.layer("product", "bin/rxpp")

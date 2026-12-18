@@ -11,6 +11,7 @@ endif()
 crexx_add_import_root(llpublish_imports DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/llpublish-imports"
   OUTPUT_VARIABLE _interfaces FILES "${_seed_library}" "${_seed_plugin}"
   DEPENDS library-unlinked ${_seed_fs})
+set_property(TARGET llpublish_imports PROPERTY CREXX_SEED_FS_PLUGIN "${_seed_plugin}")
 crexx_add_tool_command(OUTPUT "${_publisher}"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${CMAKE_CURRENT_BINARY_DIR}/llpublish-imports"
     -o llpublish "${CMAKE_CURRENT_SOURCE_DIR}/llpublish.crexx"

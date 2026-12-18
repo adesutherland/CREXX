@@ -131,5 +131,8 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
   add_dependencies(${_stage_prefix}rxfnsl_rxas ${_stage_prefix}rxfnsl_linker_members)
 endif()
 if(NOT CREXX_BOOTSTRAP_PRODUCERS)
+  # The catalogue fingerprint is checked even when all members are restored.
+  add_custom_target(rxfnsl_rxas_members DEPENDS ${_bins} "${_catalog}")
+  add_dependencies(rxfnsl_rxas_members rxfnsl_rxas)
   crexx_install_bytecode(${_stage_prefix}rxfnsl_rxas "${_publish_image}")
 endif()

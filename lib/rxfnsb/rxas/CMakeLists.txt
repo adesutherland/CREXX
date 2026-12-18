@@ -40,7 +40,7 @@ foreach(_binfile ${RXASBINS})
   set(_prev_target ${_binfile})
 endforeach()
 
-add_custom_command(
+crexx_add_fixture_command(
         OUTPUT "${RXXFNSB_RXAS_ARCHIVE}"
         COMMAND ${CMAKE_COMMAND} -E cat ${RXASBINS} > "${RXXFNSB_RXAS_ARCHIVE}.tmp-$<CONFIG>"
         COMMAND ${CMAKE_COMMAND} "-DINPUT=${RXXFNSB_RXAS_ARCHIVE}.tmp-$<CONFIG>" "-DOUTPUT=${RXXFNSB_RXAS_ARCHIVE}"

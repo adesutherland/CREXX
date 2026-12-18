@@ -54,7 +54,11 @@ if(BUILD_TESTING)
     VERBATIM)
   add_custom_target(check_llrxlink_parity_bin DEPENDS "${_parity_stem}.rxbin")
   set(_test_vms --vm $<TARGET_FILE:rxbvm>)
-  set(_test_prep check_llrxlink_parity_bin rxc rxas rxlink rxdas rxbvm fs rxfnsl_analysis rxlanglib ts_llrxbin_opt ts_llrxi1_opt)
+  # Parity replays the original link recipes. A restored package supplies
+  # the finished image without necessarily preparing its control-file inputs.
+  set(_test_prep check_llrxlink_parity_bin rxc rxas rxlink rxdas rxbvm fs
+    library-rexx library-rxas rxfnsl_rxas_members rxfnsl_analysis_members
+    rxfnsl_analysis rxlanglib ts_llrxbin_opt ts_llrxi1_opt)
   if(TARGET rxtvm)
     list(APPEND _test_vms --vm $<TARGET_FILE:rxtvm>)
     list(APPEND _test_prep rxtvm)

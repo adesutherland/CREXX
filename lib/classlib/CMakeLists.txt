@@ -415,6 +415,14 @@ add_custom_target(classlib_native ALL
   DEPENDS "${_classlib_native_publish_image}"
 )
 
+if(BUILD_TESTING)
+  # SAN-006 also imports KeyDB separately. A restored aggregate skips its
+  # members. Keep the aggregate first so a cold Make build has one writer.
+  add_custom_target(classlib_native_keydb
+    DEPENDS "${CLASSLIB_NATIVE_MEMBER_ROOT}/KeyDB/KeyDB.rxbin")
+  add_dependencies(classlib_native_keydb classlib_native)
+endif()
+
 add_test(
   NAME classlib_rxdas_inline_preserve_smoke
   COMMAND ${CMAKE_COMMAND}

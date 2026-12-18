@@ -176,7 +176,7 @@ foreach(_binfile ${REXXBINS})
 	set(_prev_target ${_binfile})
 endforeach()
 
-add_custom_command(
+crexx_add_fixture_command(
 		OUTPUT "${RXXFNSB_REXX_ARCHIVE}"
 		COMMAND ${CMAKE_COMMAND} -E cat ${REXXBINS} > "${RXXFNSB_REXX_ARCHIVE}.tmp-$<CONFIG>"
 		COMMAND ${CMAKE_COMMAND} "-DINPUT=${RXXFNSB_REXX_ARCHIVE}.tmp-$<CONFIG>" "-DOUTPUT=${RXXFNSB_REXX_ARCHIVE}"

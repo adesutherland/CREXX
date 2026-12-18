@@ -92,7 +92,13 @@ function(crexx_add_fixture_command)
         set(_image "")
         if(_files MATCHES "^(stage0/)?bin/[^/;]+[.]rxbin$")
             set(_image "${_files}")
-        elseif(_files MATCHES "^(lib|stage0)/rxfnsl/rexx/ll[a-z]+[.]rxbin$")
+        elseif(_files MATCHES "^lib/rxfnsb/(rxas/library-rxas|rexx/library-rexx)[.]rxbin$")
+            set(_image "${_files}")
+        elseif(FIX_OUTPUT MATCHES "/rxfnsl/rexx/ll[a-z]+[.]rxbin$")
+            # Preserve the compiler output inspected by Level L QA alongside
+            # the assembled member. The two stages have distinct import roots.
+            list(GET _files 0 _image)
+        elseif(_files MATCHES "^lib/rxfnsl/(analysis|rxas|assemble|execute)/ll[a-z0-9]+[.]rxbin$")
             set(_image "${_files}")
         elseif(_files MATCHES "^(lib|stage0)/(rxfnsl/[^/]+|rxfnsc|classlib)/linked/((main|native)/)?(rxfnsl[-a-z]*|rxfnsc|classlib|classlib_native)[.]rxbin$")
             set(_image "bin/${CMAKE_MATCH_5}.rxbin")
@@ -108,7 +114,7 @@ function(crexx_add_fixture_command)
             set(_copies)
             set(_inputs)
             foreach(_member IN LISTS _members)
-                if(NOT _member MATCHES "^lib/rxfnsg/rexx/stage-g/work/members/" OR
+                if(NOT _member MATCHES "^(lib/rxfnsg/rexx/stage-g/work/members/|(stage0|lib)/rxfnsl/rexx/ll[a-z]+[.]rxas$)" OR
                         NOT EXISTS "${CREXX_QA_IMPORT}/${_member}")
                     set(_image "")
                     break()

@@ -119,6 +119,22 @@ def prove_isa(build, parts, packages=None):
                                         files={path: hashes[path] for path in expected}))
 
 
+def level_l_members(build, foundation):
+    # The Level L linker parity test replays the original library recipe.
+    for kind in ("rexx", "rxas"):
+        rel = f"lib/rxfnsb/{kind}/library-{kind}.rxbin"
+        copy(build / rel, foundation / rel)
+    # The compiler-shape tests read the RXAS paired with each core image.
+    # Original control files also name individual optional package members.
+    for stage in ("stage0", "lib"):
+        for image in (build / stage / "rxfnsl/rexx").glob("ll*.rxbin"):
+            for source in (image, image.with_suffix(".rxas")):
+                copy(source, foundation / source.relative_to(build))
+    for package in ("analysis", "rxas", "assemble", "execute"):
+        for image in (build / "lib/rxfnsl" / package).glob("ll*.rxbin"):
+            copy(image, foundation / image.relative_to(build))
+
+
 def partition(build, core, installed, parts, packages):
     header, members = [], {kind: {} for kind in HOST}
     for line in (installed / "bootstrap.manifest").read_text().splitlines():
@@ -142,18 +158,17 @@ def partition(build, core, installed, parts, packages):
     for member in (build / G_MEMBERS).glob("*/*.rx*"):
         if member.suffix in (".rxbin", ".rxas") and member.stem == member.parent.name:
             copy(member, parts / "libraries" / member.relative_to(build))
-    foundation = parts / "toolchain-g0"
-    for image in ("library", "rxfnsl", "rxfnsl-rxas", "rxfnsl-rxas-assemble"):
-        rel = f"stage0/bin/{image}.rxbin"
-        copy(build / rel, foundation / rel)
-    # Make and Ninja also expose the individual Level L modules to the
-    # unlinked seed. Preserve each stage's own members and import layout.
-    for stage in ("stage0", "lib"):
-        for image in (build / stage / "rxfnsl/rexx").glob("ll*.rxbin"):
-            copy(image, foundation / image.relative_to(build))
-    for step in ("L1", "L2"):
-        rel = f"{step}/llsyntax.rxas"
-        copy(build / "langtools/bootstrap" / rel, foundation / rel)
+    # A partial product build may never have requested the private members.
+    # collect() reuses the complete verified layer when one is available.
+    if not (packages and (packages / "toolchain-g0").is_dir()):
+        foundation = parts / "toolchain-g0"
+        for image in ("library", "rxfnsl", "rxfnsl-rxas", "rxfnsl-rxas-assemble"):
+            rel = f"stage0/bin/{image}.rxbin"
+            copy(build / rel, foundation / rel)
+        level_l_members(build, foundation)
+        for step in ("L1", "L2"):
+            rel = f"{step}/llsyntax.rxas"
+            copy(build / "langtools/bootstrap" / rel, foundation / rel)
     dependencies = parts / "dependencies"
     for name in ("lemon" + EXE, "lempar.c", "re2c" + EXE):
         subdir = "re2c" if name.startswith("re2c") else "lemon"
@@ -189,8 +204,10 @@ def compose(packages, output, require=False):
         if digest(foundation / "L1/llsyntax.rxas") != digest(foundation / "L2/llsyntax.rxas"):
             raise ValueError("Level L generator failed to converge")
         shutil.copytree(foundation / "stage0", output / "stage0")
-        if (foundation / "lib/rxfnsl").is_dir():
-            shutil.copytree(foundation / "lib/rxfnsl", output / "lib/rxfnsl")
+        for library in ("rxfnsb", "rxfnsl"):
+            source = foundation / "lib" / library
+            if source.is_dir():
+                shutil.copytree(source, output / "lib" / library)
         if "product" in present:
             layers.append("product")
     host = output / ("seed" if len(layers) == 1 else "host")

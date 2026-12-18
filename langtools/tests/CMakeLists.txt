@@ -616,15 +616,23 @@ crexx_register_test_prep_targets(TESTS levell_product_inventory
 add_test(NAME levell_package_closures COMMAND ${CMAKE_COMMAND}
   -DROOT=${CMAKE_SOURCE_DIR}
   -DBUILD=${CMAKE_BINARY_DIR}
+  "-DSEED_FS_PLUGIN=$<TARGET_PROPERTY:llpublish_imports,CREXX_SEED_FS_PLUGIN>"
   "-DPROJECTOR=$<$<TARGET_EXISTS:crexx-import-image>:$<TARGET_FILE:crexx-import-image>>"
   -DCONFIG=$<CONFIG>
   -P "${CMAKE_CURRENT_SOURCE_DIR}/check_package_closures.cmake")
 set_tests_properties(levell_package_closures PROPERTIES
   PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 60
   LABELS "level-l;essential")
+# Restoring a linked package skips compilation. Prepare the link inputs and
+# the actual projections independently so the same checks apply on a hit.
 crexx_register_test_prep_targets(TESTS levell_package_closures
-  TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
-    rxlang llrxastext llfileoutput llbinmeta llrxlink_seed crexx-import-image)
+  TARGETS rxfnsl rxfnsl_core_imports
+    rxfnsl_analysis_members rxfnsl_analysis_imports
+    rxfnsl_rxas_members rxfnsl_rxas_imports
+    rxfnsl_assemble_members rxfnsl_assemble_imports
+    rxfnsl_execute_members rxfnsl_execute_imports
+    levell_base_imports llrxastext_imports llfileoutput_imports llbinmeta_imports
+    llrxlink_imports crexx-import-image)
 
 if(TARGET rxbvm)
   # One guide-derived producer and its independent static target, on one VM.

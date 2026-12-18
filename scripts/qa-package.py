@@ -53,7 +53,7 @@ PROFILES = {
 # Bump the affected revision for an ABI or producer option change that is
 # external to the source owners below. Exclude the network exchange and CI.
 SCHEMA = 2
-LAYOUT = {"bootstrap": 1, "toolchain-g0": 1, "compiler-g0": 1, "toolchain-g1": 1, "toolchain-g2": 1,
+LAYOUT = {"bootstrap": 1, "toolchain-g0": 2, "compiler-g0": 1, "toolchain-g1": 1, "toolchain-g2": 1,
           "libraries": 1, "native": 1, "forge": 1, "fixtures": 1,
           "dependencies": 1, "product": 1}
 KINDS = tuple(LAYOUT)
@@ -291,6 +291,10 @@ REQUIRED = {
     "toolchain-g0": {"bin/library.rxbin", "bin/rxfnsl.rxbin", "bin/rxcexits.rxbin",
                      "bin/rxlanglib.rxbin", "stage0/bin/library.rxbin", "stage0/bin/rxfnsl.rxbin",
                      "stage0/bin/rxfnsl-rxas.rxbin", "stage0/bin/rxfnsl-rxas-assemble.rxbin",
+                     "lib/rxfnsb/rexx/library-rexx.rxbin", "lib/rxfnsb/rxas/library-rxas.rxbin",
+                     "lib/rxfnsl/rexx/llirservices.rxas", "lib/rxfnsl/rexx/lllanguage.rxas",
+                     "lib/rxfnsl/rxas/llrxlink.rxbin", "lib/rxfnsl/assemble/llrxasassemble.rxbin",
+                     "lib/rxfnsl/analysis/llirinline.rxbin", "lib/rxfnsl/execute/llirexecute.rxbin",
                      "L1/llsyntax.rxas", "L2/llsyntax.rxas"},
     "compiler-g0": {"generation.json", "bin/library.rxbin", "bin/rxfs.rxplugin",
                     "bin/contracts/rxfs.rxbin", "lib/rxfnsl/rxas/llrxascatalog.crexx",

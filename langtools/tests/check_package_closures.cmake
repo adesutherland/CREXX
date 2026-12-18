@@ -498,7 +498,16 @@ closures_check_optional_package(
     "${_base}"
 )
 # Check the CLI's smaller, link-free closure against independent projections.
-closures_check_imports("${_build}/langtools/common/llpublish-imports" "${_seed_library};${_build}/bin/rxfs.rxplugin" "")
+# Both seed consumers use the producer's plugin, which can be provided by
+# an installed bootstrap host independently of the target product.
+if(NOT DEFINED SEED_FS_PLUGIN)
+    set(SEED_FS_PLUGIN "${_build}/bin/rxfs.rxplugin")
+endif()
+get_filename_component(_plugin_name "${SEED_FS_PLUGIN}" NAME)
+if(NOT _plugin_name STREQUAL "rxfs.rxplugin")
+    message(FATAL_ERROR "Unexpected seed filesystem plugin: ${SEED_FS_PLUGIN}")
+endif()
+closures_check_imports("${_build}/langtools/common/llpublish-imports" "${_seed_library};${SEED_FS_PLUGIN}" "")
 set(_seed_inputs "${_seed_library};${_publication}")
 foreach(_member IN ITEMS llrxascatalog llrxbin llrxgraph llrxi1capsule llrxi1splice llrxlink)
     list(APPEND _seed_inputs "${_build}/stage0/rxfnsl/rxas/${_member}.rxbin")
@@ -607,7 +616,7 @@ closures_check_source_imports(
 )
 foreach(_helper IN ITEMS llrxastext llbinmeta llfileoutput)
     if("${_helper}" STREQUAL "llfileoutput")
-        set(_helper_deps "${_seed_base};${_seed_core};${_build}/bin/rxfs.rxplugin;${_publication}")
+        set(_helper_deps "${_seed_base};${_seed_core};${SEED_FS_PLUGIN};${_publication}")
     else()
         set(_helper_deps "${_base};${_core_image}")
     endif()

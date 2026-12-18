@@ -40,4 +40,6 @@ add_custom_command(OUTPUT "${_publish_image}"
     -P "${CREXX_PUBLISH_SCRIPT}"
   DEPENDS "${_link_image}" "${CREXX_PUBLISH_SCRIPT}" VERBATIM)
 add_custom_target(rxfnsl_execute ALL DEPENDS "${_publish_image}")
+add_custom_target(rxfnsl_execute_members DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/llirexecute.rxbin")
+add_dependencies(rxfnsl_execute_members rxfnsl_execute)
 crexx_install_bytecode(rxfnsl_execute "${_publish_image}")
