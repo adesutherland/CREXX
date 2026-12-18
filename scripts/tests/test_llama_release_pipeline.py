@@ -146,6 +146,36 @@ class PackageSigningTests(unittest.TestCase):
 
 
 class ResolverTests(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'Homebrew runner')
+    def test_macos_product_llvm_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            brew = root / "brew"
+            brew.write_text("""#!/bin/sh
+set -eu
+case "$1" in
+  --prefix) echo "$FAKE_BREW/$2" ;;
+  install)
+    echo "installing $2"
+    mkdir -p "$FAKE_BREW/$2/lib/cmake/llvm"
+    touch "$FAKE_BREW/$2/lib/cmake/llvm/LLVMConfig.cmake"
+    echo "$2" >> "$FAKE_BREW/installed" ;;
+  *) exit 2 ;;
+esac
+""")
+            brew.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                       FAKE_BREW=str(root))
+            command = ["bash", SCRIPTS / "ci-macos-llvm.sh"]
+            for target, formula in (("macos-x86_64", "llvm@18"), ("macos-arm64", "llvm")):
+                for _ in range(2):
+                    result = subprocess.run([*command, target], env=env, capture_output=True,
+                                            text=True, check=True)
+                    self.assertEqual(result.stdout.strip(), str(root / formula / "lib/cmake/llvm"))
+            bad = subprocess.run([*command, "other"], env=env, capture_output=True)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertEqual((root / "installed").read_text().splitlines(), ["llvm@18", "llvm"])
+
     def test_actual_deep_candidate_resolver(self):
         workflow = (SCRIPTS.parent / '.github/workflows/deep-build.yml').read_text()
         step = workflow.split('      - name: Resolve the commit to qualify\n', 1)[1].split('      - name:', 1)[0]

@@ -83,6 +83,8 @@ jobs:
         with:
           msystem: MINGW64
           update: true
+          # The MSYS2 shell needs Git for indexed source bytes and package keys.
+          install: base-devel git
           pacboy: toolchain:p cmake:p ninja:p openssl:p pkgconf:p
       - name: Build or verify each generation and its consumer
         if: matrix.profile != 'windows-mingw'

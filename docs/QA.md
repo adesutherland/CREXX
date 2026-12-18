@@ -99,7 +99,10 @@ still builds its own deliverable targets and stamps. Debug parity imports
 host tools and generators. Books can use the assembled installation and
 still build the examples and PDFs from the selected source. Independent
 1, 5 and 30 job builds, weekly qualification and release builds retain
-their source path. Local builds opt out by default.
+their source path. Intel macOS Deep QA selects the same LLVM 18 installation
+as the product build. This keeps native launchers available during fixture
+preparation and test execution, even for an independent source build.
+Local builds opt out of package reuse by default.
 
 After a successful develop publication, run the **Build CREXX** manual
 `qa-reuse` lane on the same revision. It requires every applicable hit on

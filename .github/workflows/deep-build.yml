@@ -188,15 +188,17 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Select the Linux product LLVM for RXVM JIT and AOT
-        id: linux-llvm
-        if: matrix.platform == 'linux'
+      - name: Select product LLVM for Linux and Intel macOS
+        id: product-llvm
+        if: matrix.platform == 'linux' || matrix.selection == 'macos-x86_64'
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y llvm-18-dev zlib1g-dev libzstd-dev
-          llvm_cmake_dir=$(llvm-config-18 --cmakedir)
+          if [ "${{ matrix.platform }}" = linux ]; then
+            llvm_cmake_dir=$(bash scripts/ci-ubuntu-llvm.sh)
+          else
+            llvm_cmake_dir=$(bash scripts/ci-macos-llvm.sh macos-x86_64)
+          fi
           test -f "$llvm_cmake_dir/LLVMConfig.cmake"
           echo "cmake_dir=$llvm_cmake_dir" >> "$GITHUB_OUTPUT"
 
@@ -212,7 +214,7 @@ jobs:
         if: matrix.toolchain != 'mingw'
         shell: bash
         env:
-          CREXX_CI_LLVM_DIR: ${{ steps.linux-llvm.outputs.cmake_dir }}
+          CREXX_CI_LLVM_DIR: ${{ steps.product-llvm.outputs.cmake_dir }}
         run: |
           llvm_args=()
           if [ -n "$CREXX_CI_LLVM_DIR" ]; then
