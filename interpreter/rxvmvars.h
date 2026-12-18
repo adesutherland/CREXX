@@ -2107,29 +2107,19 @@ RX_INLINE void move_value(value *dest, value *source) {
     source->dec_fast_coeff = 0;
     source->decimal_value = 0;
 
-    /* Move String */
+    /* All string bytes live in the sidecar, including short strings. */
     if (RXVM_VALUE_STRING_IS_ALLOCATED(source)) {
-        /* Move String Data */
         dest->string_value = source->string_value;
         dest->string_length = source->string_length;
         RXVM_VALUE_MOVE_STRING_CAPACITY(dest, source);
-        string_cache_reset(dest);
-#ifndef NUTF8
-        dest->string_chars = source->string_chars;
-#endif
     }
     else {
-        dest->string_length = source->string_length;
-        string_cache_reset(dest);
-#ifndef NUTF8
-        dest->string_chars = source->string_chars;
-#endif
-        if (dest->string_length) {
-            memcpy(dest->string_value, source->string_value,
-                   dest->string_length);
-            RXVM_PANEL_COUNT(RXVM_PANEL_VALUE_MOVE, 1, dest->string_length);
-        }
+        assert(!source->string_length);
     }
+    string_cache_reset(dest);
+#ifndef NUTF8
+    dest->string_chars = source->string_chars;
+#endif
 
     /* Move Binary */
     if (source->binary_value) {
