@@ -423,6 +423,115 @@ def check_vm_helpers(rxas, vm, rxforge, work, iso, jit_env, env):
             require(words[0] - words[1] >= 64 + 22 - 1, f"value helper leaf did not compact: {words}")
 
 
+def witness_runners(vm, rxforge, rxbin, iso, env, removed):
+    """Run the interpreter first, then compare full and stripped code sizes."""
+    yield None, [vm, "--no-jit", "--no-autoload", rxbin, "-a"]
+    words = []
+    for flags in ([], ["-s"]):
+        exe = exe_path(iso / (rxbin.stem + ("_stripped" if flags else "_full")))
+        build = run_cmd([rxforge, "-O2", *flags, "--no-stdlib", "-o", exe, rxbin], env)
+        require(build.returncode == 0, f"{rxbin.name} rxforge {flags}:\n{build.stderr}")
+        count = parse_forge_stats(build.stderr).get("snap_code_words")
+        require(count is not None and int(count) > 0, build.stderr)
+        words.append(int(count))
+        yield flags, [exe, "--"]
+    require(words[0] - words[1] == removed,
+            f"{rxbin.name} expected {removed} words removed: {words}")
+
+
+# Reachable resuming handlers keep the interpreter continuation. Use a
+# separate program so that the stripped bridge test still requires compaction.
+COLD_CALL_HANDLERS = """\
+.globals=0
+main() .locals=2
+    attrgets r1,1,a1
+    call1 r0,bridge(),r1
+    itos r0
+    say r0
+    ret 0
+bridge() .locals=2
+    load r1,2
+warm:
+    dec r1
+    bgt warm,r1,0
+    call1 r0,cold(),a1
+    inc r0
+    ret r0
+cold() .locals=60
+    seq r0,a1,"branch"
+    brt branch,r0
+    seq r0,a1,"trap"
+    brt trap,r0
+    sigcall handler(),"OTHER"
+    br raise
+trap:
+    sigtrap handler(),"OTHER"
+    br raise
+branch:
+    sigcallbr caught,handler(),"OTHER"
+raise:
+    call inner()
+    ret 63
+caught:
+    ret 41
+inner() .locals=1
+    signal "OTHER","payload"
+    say "resumed"
+    ret 0
+handler() .locals=1
+    attrgets r0,5,a1
+    say r0
+    ret "__rxsignal_skip"
+"""
+
+
+def check_cold_signals(rxas, vm, rxforge, work, iso, env):
+    source = Path(__file__).with_name("rxas") / "forge_cold_signal.rxas"
+    controls = work / "forge_cold_calls.rxas"
+    controls.write_text(COLD_CALL_HANDLERS, encoding="utf-8")
+    # Mode, exit, output, native entries, deoptimisations, synchronous returns.
+    # The guard leaves bounded() only. A relay must leave bridge() exactly once.
+    signals = [
+        ("local", 0, ["42"], 1, 0, 1),
+        ("guard", 0, ["73"], 2, 1, 1),
+        ("relay", 30, ["payload", "FAILURE", "payload"], 1, 1, 0),
+        ("deep", 0, ["1"], 131, 0, 131),
+    ]
+    calls = [
+        ("branch", 0, ["payload", "42"], 1, 0, 1),
+        ("call", 0, ["payload", "resumed", "64"], 1, 1, 0),
+        ("trap", 0, ["payload", "resumed", "64"], 1, 1, 0),
+    ]
+    # LOAD, DEC, BGT, CALL1, INC, RET shrink to one diagnostic anchor.
+    bridge_saved = (3 + 2 + 4 + 4 + 2 + 2) - 1
+    # bounded() retains ICHKRNG and an anchor in place of its two-word RET.
+    for path, cases, removed in [(source, signals, bridge_saved + 1), (controls, calls, 0)]:
+        rxbin = assemble_witness(rxas, path, work, env)
+        for flags, runner in witness_runners(vm, rxforge, rxbin, iso, env, removed):
+            check_cold_cases(runner, flags, iso, env, cases, bridge_saved)
+
+
+def check_cold_cases(runner, flags, iso, env, cases, bridge_saved):
+    for mode, rc, output, roots, deopts, sync in cases:
+        run = run_cmd([*runner, mode], env, cwd=iso)
+        require(run.returncode == rc and run.stdout.splitlines() == output,
+                f"{runner} {mode}: expected {rc}, {output}, got {run.returncode}, "
+                f"{run.stdout!r}\n{run.stderr}")
+        if mode == "relay":
+            # SIGNAL in raise_inner, then the last CALL words in cold,
+            # bridge and main. Only bridge (at 42) shrinks before SIGNAL.
+            shift = bridge_saved if flags else 0
+            sites = [int(pc) for pc in re.findall(r"at module 1 \([^\n]*\) address (\d+) ", run.stderr)]
+            expected = [145 - shift, 91 - shift, 42 if flags else 54, 11]
+            require("PANIC: payload (SIGNAL OTHER)" in run.stderr and sites == expected,
+                    f"{runner} lost signal origin or callers, expected {expected}:\n{run.stderr}")
+        if flags is not None:
+            stats = parse_stats(run.stderr)
+            actual = tuple(stats.get(k) for k in ("root_calls", "deopts", "sync_cold"))
+            require(actual == (str(roots), str(deopts), str(sync)),
+                    f"{runner} {mode} expected {(roots, deopts, sync)}:\n{run.stderr}")
+
+
 def check_forged_root_entries(rxas, vm, rxforge, work, iso, env):
     sources = Path(__file__).with_name("rxas")
     # Only hot() can compact in the initializer module (20 words).
@@ -443,18 +552,7 @@ def check_forged_root_entries(rxas, vm, rxforge, work, iso, env):
         ], 31 + bounded_words + outer_words - 3),
     ]:
         rxbin = assemble_witness(rxas, sources / f"{name}.rxas", work, env)
-        words = []
-        for flags in (None, [], ["-s"]):
-            if flags is None:
-                runner = [vm, "--no-jit", "--no-autoload", rxbin, "-a"]
-            else:
-                exe = exe_path(iso / (name + ("_stripped" if flags else "_full")))
-                build = run_cmd([rxforge, "-O2", *flags, "--no-stdlib", "-o", exe, rxbin], env)
-                require(build.returncode == 0, f"{name} rxforge {flags}:\n{build.stderr}")
-                count = parse_forge_stats(build.stderr).get("snap_code_words")
-                require(count is not None and int(count) > 0, build.stderr)
-                words.append(int(count))
-                runner = [exe, "--"]
+        for flags, runner in witness_runners(vm, rxforge, rxbin, iso, env, removed):
             for args, wanted, root_calls in cases:
                 run = run_cmd([*runner, *args], env, cwd=iso)
                 require(run.returncode == 0 and run.stdout.splitlines() == wanted,
@@ -475,8 +573,6 @@ def check_forged_root_entries(rxas, vm, rxforge, work, iso, env):
                 require(off.returncode == 0 and off.stdout.splitlines() == cases[0][1]
                         and parse_stats(off.stderr).get("root_calls") == "2",
                         f"stripped entries with JIT disabled: {off.stdout!r}\n{off.stderr}")
-        require(words[0] - words[1] == removed,
-                f"{name} expected {removed} words removed: {words}")
 
 
 def check_reachable_forged_calls(rxas, vm, rxlink, rxforge, work, iso, env):
@@ -932,6 +1028,7 @@ def main() -> None:
                 )
 
         check_vm_helpers(rxas, vm, rxforge, work, iso, jit_env, aot_env)
+        check_cold_signals(rxas, vm, rxforge, work, iso, aot_env)
         check_forged_root_entries(rxas, vm, rxforge, work, iso, aot_env)
 
         # 7. Multi-module rxlink shared constant-pool startup & AOT memoization check

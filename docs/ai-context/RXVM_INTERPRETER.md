@@ -3358,6 +3358,16 @@ static forged-package binder under `interpreter/jit/`:
     bounds violations remain terminal VM errors. Polls and ordinary JIT
     execution use plain addresses. The private v5 ORC entry point prevents
     older backends from reading a guard identifier as a bytecode address.
+  - A synchronous cold call runs bytecode below a sentinel for the suspended
+    native caller. A branch handler in this subtree unwinds locally, so the
+    native caller can finish even if its bytecode continuation was stripped.
+    An outer handler, a resuming call or an unhandled signal requires the VM
+    to reconstruct the native frames. Each dispatcher temporarily owns the
+    pending mask for the VM, native polls and RXPA. They share the event's
+    payload, original location and saved callers across a re-raise. Diagnostic
+    walks can cross the sentinel to the suspended interpreter call site.
+    Beyond 128 nested calls the VM allocates scratch cells for the duration
+    of each extra call. Pool exhaustion alone never forces reconstruction.
   - `CREXX_RXVM_JIT_AUTO_STATS=1` reports snapshot code words and pool bytes.
     The stripped count excludes bodies preserved in a jump-table prefix.
     Level `2` also lists owned procedures exceeding the AOT size limits,

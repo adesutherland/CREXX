@@ -6940,6 +6940,17 @@ RX_INLINE sig_atomic_t rxvm_compatibility_pending_load(
 #endif
 }
 
+/* A synchronous cold call is part of the same execution. Its pending mask
+ * is local to the dispatcher, but a relayed event must keep its payload,
+ * explicit origin and diagnostic owner across every native boundary. */
+typedef struct {
+    value *objects[RXSIGNAL_MAX];
+    rxinteger addresses[RXSIGNAL_MAX];
+    rxinteger modules[RXSIGNAL_MAX];
+    unsigned char overrides[RXSIGNAL_MAX];
+    value diagnostics[RXSIGNAL_MAX];
+} rxvm_signal_events;
+
 #ifdef RXVM_AUTO_JIT
 RX_INLINE int rxvm_auto_can_replace(const value *v) {
     return !v->reference_payload && !rxvm_value_native_ops(v);
@@ -7240,20 +7251,17 @@ typedef struct rxvm_auto_host_env {
     rxvm_jit_auto_state *jit_auto;
     volatile sig_atomic_t *active_pending;
     sig_atomic_t selected_pending;
-    value **interrupt_object;
-    rxinteger *last_interrupted_address;
-    rxinteger *last_interrupted_module;
-    unsigned char *origin_override;
-    value *diagnostic_owners;
+    rxvm_signal_events *events;
     unsigned int *initSeed;
     char *hasSeed;
     const void *const *address_map;
     uint32_t subcall_depth;
-    value *scratch_pool[128][6];
+    value *scratch_pool[RXVM_AUTO_MAX_DEPTH][6];
 } rxvm_auto_host_env;
 
 typedef struct rxvm_auto_subcall {
     rxvm_auto_host_env *env;
+    value **scratch;
     stack_frame *child_frame;
     stack_frame *sentinel_parent;
     stack_frame *unwound_bottom;
@@ -7262,7 +7270,7 @@ typedef struct rxvm_auto_subcall {
 } rxvm_auto_subcall;
 
 static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
-        rxvm_context *context, int argc, char *argv[]
+        rxvm_context *context, int argc, char *argv[], rxvm_signal_events *events
 #ifdef RXVM_AUTO_JIT
         , rxvm_auto_subcall *auto_subcall
 #endif
@@ -7272,29 +7280,41 @@ static int rxvm_auto_hook_run_cold_frame(void *raw_env, stack_frame *child_frame
                                          stack_frame *sentinel_parent,
                                          stack_frame **out_bottom, bin_code **out_pc) {
     rxvm_auto_host_env *env = (rxvm_auto_host_env *)raw_env;
-    if (!env || !child_frame || !sentinel_parent || env->subcall_depth >= 128u)
-        return -1;
+    if (!env || !child_frame || !sentinel_parent) return -1;
     uint32_t d = env->subcall_depth;
-    if (!env->scratch_pool[d][0]) {
-        for (int k = 0; k < 6; ++k) {
-            env->scratch_pool[d][k] = value_f();
-            if (!env->scratch_pool[d][k]) return -1;
-        }
+    /* Pool capacity is a cache limit. A stripped caller may have no
+     * interpreter continuation to resume after a pre-entry refusal. */
+    value *temporary[6] = {0};
+    value **scratch = d < RXVM_AUTO_MAX_DEPTH ? env->scratch_pool[d] : temporary;
+    if (!scratch[0]) {
+        for (int k = 0; k < 6; ++k) scratch[k] = value_f();
     }
     rxvm_auto_subcall sub = {
         .env = env,
+        .scratch = scratch,
         .child_frame = child_frame,
         .sentinel_parent = sentinel_parent,
         .unwound_bottom = NULL,
         .unwound_pc = NULL,
         .needs_deopt = 0,
     };
-    volatile sig_atomic_t *prev_pending = env->active_pending;
+    /* The sentinel describes the immediate native caller. Keep its
+     * suspended interpreter caller visible only to diagnostic walks. */
+    rxvm_diagnostic_callout_scope scope;
+    module *mod = NULL;
+    size_t address = 0;
+    int has_site = runtime_caller_address(sentinel_parent, &mod, &address);
+    diagnostic_callout_enter(&scope, env->context, sentinel_parent->parent,
+            mod ? (rxinteger)mod->module_number : 0, (rxinteger)address, has_site);
+    sentinel_parent->parent = NULL;
+    sentinel_parent->return_pc = NULL;
     env->subcall_depth = d + 1u;
-    (void)rxvm_run_owned_core(env->context, 0, NULL, &sub);
+    (void)rxvm_run_owned_core(env->context, 0, NULL, env->events, &sub);
     env->subcall_depth = d;
-    env->active_pending = prev_pending;
-    rxvm_jit_auto_set_host_env(env->jit_auto, env, prev_pending);
+    diagnostic_callout_leave(&scope);
+    if (scratch == temporary) {
+        for (int k = 0; k < 6; ++k) value_free(temporary[k]);
+    }
     if (sub.needs_deopt) {
         if (out_bottom) *out_bottom = sub.unwound_bottom;
         if (out_pc) *out_pc = sub.unwound_pc;
@@ -7314,14 +7334,14 @@ static int rxvm_auto_hook_ensure_module_prepared(void *raw_env, module *mod) {
  * START_INTERRUPT does. An ignored event never transfers guest control. */
 static void rxvm_ignore_native_event(rxvm_auto_host_env *env, unsigned code,
                                      rxinteger module_number, rxinteger pc) {
-    if (env->origin_override[code]) {
-        env->origin_override[code] = 0;
+    if (env->events->overrides[code]) {
+        env->events->overrides[code] = 0;
     } else {
-        env->last_interrupted_module[code] = module_number;
-        env->last_interrupted_address[code] = pc;
+        env->events->modules[code] = module_number;
+        env->events->addresses[code] = pc;
     }
     rxvm_signal_pending_and(env->active_pending, ~rxsignal_mask(code));
-    value_zero(&env->diagnostic_owners[code]);
+    value_zero(&env->events->diagnostics[code]);
 }
 
 /* A compact poll cannot resume in bytecode. Consume ignored events in VM
@@ -7373,8 +7393,8 @@ int rxvm_consume_ignored_native_signal(void *host_env, const stack_frame *caller
 
     /* Preserve the payload retained by an ordinary ignored delivery. A later
      * external raise can reuse that slot without supplying a new payload. */
-    interrupt_from_rxpa_signal(signal, env->interrupt_object,
-                               env->diagnostic_owners, env->active_pending);
+    interrupt_from_rxpa_signal(signal, env->events->objects,
+                               env->events->diagnostics, env->active_pending);
     rxvm_ignore_native_event(env, code, caller->procedure->binarySpace->module->module_number,
                              (rxinteger)(code == RXSIGNAL_BREAKPOINT ? next_pc : call_pc));
     return 1;
@@ -7530,9 +7550,21 @@ rxvm_sparse_safepoint_kinds[OP_MAX_INSTRUCTIONS] = {
     } while (0)
 #endif /* !CREXX_VM_SINGLE_THREADED */
 
+#ifdef RXVM_AUTO_JIT
+/* Only a non-resuming transfer below the native boundary can finish
+ * synchronously. Never interpret a stripped native caller's return PC. */
+static int cold_branch_is_local(const rxvm_auto_subcall *sub, const stack_frame *frame,
+                                const stack_frame *target) {
+    for (; frame && frame != sub->sentinel_parent; frame = frame->parent) {
+        if (frame == target) return 1;
+    }
+    return 0;
+}
+#endif
+
 /* Interpreter */
 static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
-        rxvm_context *context, int argc, char *argv[]
+        rxvm_context *context, int argc, char *argv[], rxvm_signal_events *events
 #ifdef RXVM_AUTO_JIT
         , rxvm_auto_subcall *auto_subcall
 #endif
@@ -7555,17 +7587,13 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     unsigned char signal_code = 0;
     value *arguments_array = 0;                /* note that the needs mallocing / freeing */
     unsigned char last_interrupt = 0; /* Interrupt being handled */
-    /* Array of objects attached to raised interrupts */
-    value *interrupt_object[RXSIGNAL_MAX];
-    /* Array of addresses that were last interrupted by interrupt number */
-    rxinteger last_interrupted_address[RXSIGNAL_MAX] = {0};
-    /* Array of modules that were last interrupted by interrupt number */
-    rxinteger last_interrupted_module[RXSIGNAL_MAX] = {0};
-    /* Explicit origin for a source-preserving re-raise, scoped to this run. */
-    unsigned char origin_override[RXSIGNAL_MAX] = {0};
+    value **interrupt_object = events->objects;
+    rxinteger *last_interrupted_address = events->addresses;
+    rxinteger *last_interrupted_module = events->modules;
+    unsigned char *origin_override = events->overrides;
     /* A nonzero int field is a one-delivery witness restored from a particular
      * event. The scan consumes it; fresh raises clear the cell before capture. */
-    value diagnostic_owners[RXSIGNAL_MAX] = {{0}};
+    value *diagnostic_owners = events->diagnostics;
 #if RXVM_HANDLER_USE_POINTER_FACADE
     stack_frame *current_frame = 0, *temp_frame;
 #else
@@ -7583,9 +7611,6 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     module *current_module = 0;
     rxvm_memory_worker *previous_memory_worker = 0;
     volatile sig_atomic_t pending_interrupts = 0;
-#ifdef RXVM_AUTO_JIT
-    int had_interrupt_visit = 0;
-#endif
     volatile sig_atomic_t *previous_pending_interrupts = 0;
 #ifndef CREXX_VM_SINGLE_THREADED
     volatile sig_atomic_t *compatibility_interrupts =
@@ -7644,15 +7669,14 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     const void *const *address_map = compatibility_interrupts
             ? sparse_address_map : regular_address_map;
 #endif
+    /* The signal owner transfers pending bits and updates the context,
+     * process signal target and worker doorbell together. */
+    if (rxvm_signal_enter_execution(context, &pending_interrupts,
+                                    &previous_pending_interrupts) != 0) abort();
 #ifdef RXVM_AUTO_JIT
     if (!auto_subcall)
 #endif
     {
-        if (rxvm_signal_enter_execution(
-                context, &pending_interrupts,
-                &previous_pending_interrupts) != 0) {
-            abort();
-        }
         previous_memory_worker =
                 rxvm_memory_enter(context->worker.memory_worker);
     }
@@ -7701,21 +7725,17 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
 #ifdef RXVM_AUTO_JIT
     if (auto_subcall) {
         rxvm_auto_host_env *aenv = auto_subcall->env;
-        uint32_t sdepth = aenv->subcall_depth - 1u;
-        work1 = aenv->scratch_pool[sdepth][0];
-        work2 = aenv->scratch_pool[sdepth][1];
-        work3 = aenv->scratch_pool[sdepth][2];
-        signal_value = aenv->scratch_pool[sdepth][3];
-        interrupt_action_value = aenv->scratch_pool[sdepth][4];
-        interrupt_arg = aenv->scratch_pool[sdepth][5];
-        memcpy(interrupt_object, aenv->interrupt_object, sizeof(interrupt_object));
+        work1 = auto_subcall->scratch[0];
+        work2 = auto_subcall->scratch[1];
+        work3 = auto_subcall->scratch[2];
+        signal_value = auto_subcall->scratch[3];
+        interrupt_action_value = auto_subcall->scratch[4];
+        interrupt_arg = auto_subcall->scratch[5];
         initSeed = *aenv->initSeed;
         hasSeed = *aenv->hasSeed;
         jit_auto = aenv->jit_auto;
-        if (*aenv->active_pending) {
-            pending_interrupts |= *aenv->active_pending;
-            *aenv->active_pending = 0;
-        }
+        aenv->active_pending = &pending_interrupts;
+        rxvm_jit_auto_set_host_env(jit_auto, aenv, &pending_interrupts);
         handler_state.jit_general_fault = NULL;
         handler_state.jit_auto = jit_auto;
         VM_ACTIVATE_FRAME(auto_subcall->child_frame, RXVM_TRANSITION_CALL);
@@ -7819,11 +7839,7 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                     auto_host_env_box->context = context;
                     auto_host_env_box->jit_auto = jit_auto;
                     auto_host_env_box->active_pending = &pending_interrupts;
-                    auto_host_env_box->interrupt_object = interrupt_object;
-                    auto_host_env_box->last_interrupted_address = last_interrupted_address;
-                    auto_host_env_box->last_interrupted_module = last_interrupted_module;
-                    auto_host_env_box->origin_override = origin_override;
-                    auto_host_env_box->diagnostic_owners = diagnostic_owners;
+                    auto_host_env_box->events = events;
                     auto_host_env_box->initSeed = &initSeed;
                     auto_host_env_box->hasSeed = &hasSeed;
                     auto_host_env_box->address_map = address_map;
@@ -8002,7 +8018,6 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     START_INTERRUPT;
     sig_atomic_t selected = 0;
 #ifdef RXVM_AUTO_JIT
-    had_interrupt_visit = 1;
     rxvm_auto_host_env *poll_env = auto_subcall ? auto_subcall->env : auto_host_env_box;
     selected = poll_env ? poll_env->selected_pending : 0;
     if (selected) poll_env->selected_pending = 0;
@@ -8055,16 +8070,18 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
         RXVM_SELECTED_TARGET();
     }
 
+    interrupt_entry signal_handler = current_frame->interrupt_table[last_interrupt - 1];
+    int branches = signal_handler.response == RXSIGNAL_RESPONSE_BRANCH ||
+                   signal_handler.response == RXSIGNAL_RESPONSE_BRANCH_VALUE ||
+                   signal_handler.response == RXSIGNAL_RESPONSE_CALL_BRANCH;
 #ifdef RXVM_AUTO_JIT
-    if (auto_subcall) {
-        rxvm_auto_host_env *aenv = auto_subcall->env;
+    if (auto_subcall && !(branches && cold_branch_is_local(
+            auto_subcall, current_frame, signal_handler.frame))) {
+        /* The outer dispatch scans this event again after materialising
+         * the native frames. Preserve the original site and any relay. */
         pending_interrupts |= selected;
-        aenv->last_interrupted_module[last_interrupt] = last_interrupted_module[last_interrupt];
-        aenv->last_interrupted_address[last_interrupt] = last_interrupted_address[last_interrupt];
-        aenv->origin_override[last_interrupt] = 1;
-        copy_value(&aenv->diagnostic_owners[last_interrupt], &diagnostic_owners[last_interrupt]);
-        aenv->diagnostic_owners[last_interrupt].int_value = 1;
-        clear_value(&diagnostic_owners[last_interrupt]);
+        origin_override[last_interrupt] = 1;
+        diagnostic_owners[last_interrupt].int_value = 1;
         auto_subcall->child_frame->parent = NULL;
         auto_subcall->unwound_bottom = current_frame;
         auto_subcall->unwound_pc = pc;
@@ -8087,13 +8104,10 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
     RXVM_INSTRUMENTATION_INTERRUPT_ENTRY(last_interrupt,
                                          current_module->module_number,
                                          VM_CANONICAL_INDEX(pc));
-    interrupt_entry signal_handler = current_frame->interrupt_table[last_interrupt - 1];
     /* CALL handlers can retain their raw argument and relay it later, just as
      * BRV handlers retain the wrapper. Capture before either can publish it. */
     diagnostic_capture(context, current_frame, diagnostic_address, &diagnostic_owners[last_interrupt]);
-    if (signal_handler.response == RXSIGNAL_RESPONSE_BRANCH ||
-        signal_handler.response == RXSIGNAL_RESPONSE_BRANCH_VALUE ||
-        signal_handler.response == RXSIGNAL_RESPONSE_CALL_BRANCH) {
+    if (branches) {
         if (!rxsignal_restore_branch_call_argument_mapping(
                 current_frame, &signal_handler, (rxinteger)current_module->module_number,
                 (rxinteger)diagnostic_address RXVM_PROFILE_UNWIND_STATE)) {
@@ -8686,7 +8700,7 @@ START_OF_INSTRUCTIONS
     }
 #ifdef RXVM_AUTO_JIT
     if (auto_host_env_box) {
-        for (size_t d = 0; d < 128u; ++d) {
+        for (size_t d = 0; d < RXVM_AUTO_MAX_DEPTH; ++d) {
             for (int k = 0; k < 6; ++k) {
                 if (auto_host_env_box->scratch_pool[d][k]) {
                     value_free(auto_host_env_box->scratch_pool[d][k]);
@@ -8706,14 +8720,10 @@ START_OF_INSTRUCTIONS
 #ifdef RXVM_AUTO_JIT
     if (0) {
     auto_subcall_exit:
-        *auto_subcall->env->active_pending |= pending_interrupts;
+        auto_subcall->env->active_pending = previous_pending_interrupts;
+        rxvm_jit_auto_set_host_env(jit_auto, auto_subcall->env, previous_pending_interrupts);
         *auto_subcall->env->initSeed = initSeed;
         *auto_subcall->env->hasSeed = hasSeed;
-        if (had_interrupt_visit) {
-            for (size_t i = 0; i < RXSIGNAL_MAX; ++i) {
-                clear_value(&diagnostic_owners[i]);
-            }
-        }
     }
 #endif
 
@@ -8728,13 +8738,9 @@ START_OF_INSTRUCTIONS
 #endif
     {
         rxvm_memory_leave(previous_memory_worker);
-
-        if (rxvm_signal_leave_execution(
-                context, &pending_interrupts,
-                previous_pending_interrupts) != 0) {
-            abort();
-        }
     }
+    if (rxvm_signal_leave_execution(context, &pending_interrupts,
+                                    previous_pending_interrupts) != 0) abort();
 
     return rc;
 }
@@ -8852,10 +8858,11 @@ static int run_with_signal(rxvm_context *context, int argc, char *argv[],
     context->active.callback_signal = callback_signal;
     context->active.callback_capture = capture_out;
     context->active.callback_diagnostic = diagnostic_out;
+    rxvm_signal_events events = {0};
 #ifdef RXVM_AUTO_JIT
-    rc = rxvm_run_owned_core(context, argc, argv, NULL);
+    rc = rxvm_run_owned_core(context, argc, argv, &events, NULL);
 #else
-    rc = rxvm_run_owned_core(context, argc, argv);
+    rc = rxvm_run_owned_core(context, argc, argv, &events);
 #endif
     /* A nested root temporarily points the shared decimal provider at its
      * own frame. Restore the live outer frame before the callback resumes;

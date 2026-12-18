@@ -175,7 +175,7 @@ struct rxvm_jit_auto_state {
     uint32_t mru_be_pid;
     value *work_scratch;
     value *omitted_zero_val;
-    value *cold_ret_scratch[128];
+    value *cold_ret_scratch[RXVM_AUTO_MAX_DEPTH];
     uint32_t cold_ret_depth;
     int ref_returned_in_run;
     numeric_context jit_num_ctx;
@@ -1652,18 +1652,19 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                 if (st->hooks.run_cold_frame && st->host_env &&
                     !st->procs[callee_id].uses_linkarg &&
                     caller_proc_id < st->proc_count &&
-                    st->root_caller_frame && st->cold_ret_depth < 128u) {
+                    st->root_caller_frame) {
                     uint32_t crd = st->cold_ret_depth;
                     value *eff_ret = (value *)ret_cell;
+                    value *temporary = NULL;
                     if (!eff_ret) {
-                        if (!st->cold_ret_scratch[crd]) {
-                            st->cold_ret_scratch[crd] = value_f();
-                        }
-                        eff_ret = st->cold_ret_scratch[crd];
-                        if (eff_ret) {
-                            eff_ret->status.all_type_flags = 0;
-                            eff_ret->int_value = 0;
-                        }
+                        /* Discarded results still need a destination. Beyond
+                         * the pool, own one for just this synchronous call. */
+                        value **slot = crd < RXVM_AUTO_MAX_DEPTH
+                                     ? &st->cold_ret_scratch[crd] : &temporary;
+                        if (!*slot) *slot = value_f();
+                        eff_ret = *slot;
+                        eff_ret->status.all_type_flags = 0;
+                        eff_ret->int_value = 0;
                     }
                     numeric_context caller_nc = st->root_caller_frame->num_context;
                     auto_unpack_num_ctx(st->abi.num_lo, st->abi.num_hi, &caller_nc);
@@ -1672,6 +1673,10 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                     stack_frame sentinel = {0};
                     sentinel.locals = NULL;
                     sentinel.procedure = caller_proc;
+                    /* The cold hook detaches this diagnostic edge before
+                     * dispatch so guest unwind stops at the sentinel. */
+                    sentinel.parent = st->root_caller_frame;
+                    sentinel.return_pc = st->native_scope->return_pc;
                     sentinel.interrupt_table = st->root_caller_frame->interrupt_table;
                     sentinel.interrupt_table_owned = 0;
                     sentinel.is_interrupt = st->root_caller_frame->is_interrupt;
@@ -1732,7 +1737,12 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                         int64_t rv = eff_ret ? (int64_t)eff_ret->int_value : 0;
                         st->abi.ret_int_out = rv;
                         st->abi.ret_float_out = eff_ret ? eff_ret->float_value : 0.0;
+                        if (temporary) value_free(temporary);
                         return RXVM_AUTO_OK;
+                    }
+                    if (temporary) {
+                        cf->return_reg = NULL;
+                        value_free(temporary);
                     }
                     if (sub_rc > 0 && unwound_bot && unwound_pc &&
                         unwound_bot->procedure && unwound_bot->procedure->binarySpace &&
@@ -1748,13 +1758,13 @@ static uint64_t cb_call_cold(void *raw_rt, uint32_t caller_proc_id, uint32_t ret
                             VM_MODULE_EXECUTION_BASE(unwound_bot->procedure->binarySpace->module));
                         return RXVM_AUTO_DEOPT;
                     }
-                    /* Pre-run refusal (e.g. subcall_depth >= 128): reset cf and fall through to normal deopt! */
+                    /* A refused hook has not entered the child. */
                     cf->parent = NULL;
                     cf->return_pc = NULL;
                     cf->return_reg = NULL;
                 }
 
-                /* Fallback deopt (e.g. LINKARG callee or deep cold recursion) */
+                /* LINKARG needs the real interpreter caller. */
                 st->deopts_total++;
                 st->deopt_num_count = 0;
                 if (st->deopt_num_count < sizeof(st->deopt_nums) / sizeof(st->deopt_nums[0])) {
@@ -7237,7 +7247,7 @@ void rxvm_jit_auto_destroy(rxvm_jit_auto_state *st) {
             st->wf_proc_seen[p] = 0;
         }
     }
-    for (size_t c = 0; c < 128u; ++c) {
+    for (size_t c = 0; c < RXVM_AUTO_MAX_DEPTH; ++c) {
         if (st->cold_ret_scratch[c]) {
             value_free(st->cold_ret_scratch[c]);
             st->cold_ret_scratch[c] = NULL;
