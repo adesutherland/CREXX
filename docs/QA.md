@@ -62,7 +62,7 @@ each host. Use snapshot and release downloads for distribution.
 | `toolchain-g0` | Level B library and exits, Level L generator, public L libraries, assembler, linker, disassembler and contract tools. Bind these to their seed and B/L sources. Keep stage-zero members separate and compare the two generated syntax files. |
 | `libraries` | Class libraries, Level G and C images, generated members and downstream bytecode, keyed on their foundation and library sources. |
 | `native` | Target VM alias, plugin binaries and static archives. Native source, dependency and ABI changes invalidate these inputs. |
-| `forge` | LLVM-produced objects and standard library archives. Check host features and match the individual RXBIN bytes and command options before reusing an object. Link the current target afterwards. |
+| `forge` | LLVM-produced objects and standard library archives. Match target, individual RXBIN bytes and command options before reusing an object. Link the current target afterwards. |
 | `product` | Remaining installed tools, extended VMs, RXPP, drivers and support files. These depend on the downstream libraries as well as the seed. |
 | `fixtures` | Ordinary VM test images and byproducts on Linux x64 and Apple ARM64. Check the exact paired library and exit bytes before loading. |
 
@@ -71,6 +71,14 @@ revisions, the external parser when enabled, package layout and runner
 profile. Change the appropriate layout revision with incompatible staging
 or producer options. A commit ID belongs in provenance. Documentation and
 research-only changes preserve production inputs.
+
+Runner CPUs can differ even within the same x64 pool. For native x64
+objects the QA build requests the baseline x86-64 target with the runner's
+OS and ABI. Forge confirms the LLVM target for each object. The collector
+checks the output hashes and records the affected objects, archives and
+linked executables in each package. A missing or mismatched record rejects
+that package. Apple Silicon retains the host compatibility check.
+Local Forge, WebAssembly and runtime JIT keep their ordinary targets.
 
 The [exchange action](../.github/actions/qa-package/action.yml) resolves a
 content tag to an OCI digest, fetches by digest, verifies the GitHub

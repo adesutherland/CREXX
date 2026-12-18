@@ -14,6 +14,19 @@ import tempfile
 
 GENERATIONS = {"compiler-g0", "toolchain-g1", "toolchain-g2"}
 
+# Only the package CLI's fixed failure codes are safe to report. Registry
+# messages and exception details can contain credentials or archive data.
+PACKAGE_ERRORS = {
+    "cpu": "missing or incompatible host CPU features or manifest",
+    "isa": "missing or incompatible instruction set evidence",
+    "profile": "host OS, architecture or ABI mismatch",
+    "stale": "stale or incompatible package metadata",
+    "inventory": "package contents do not match the required inventory",
+    "archive": "invalid archive or manifest",
+    "io": "package I/O failure",
+    "source": "unresolved source inputs",
+}
+
 
 class ExchangeError(Exception):
     """A diagnostic safe for the workflow log (never include credentials)."""
@@ -31,8 +44,14 @@ def command(*args, cwd=None, token=None, missing_ok=False):
             return ""
         # Do not pass registry output, environment values or archive contents
         # to the runner's workflow command processor.
-        tool = args[2] if args[0] == sys.executable else args[1]
-        raise ExchangeError(f"{Path(args[0]).name} {tool} failed (exit {result.returncode})")
+        is_package = args[:2] == (sys.executable, "scripts/qa-package.py")
+        tool = args[2] if is_package else args[1]
+        failure = f"{Path(args[0]).name} {tool} failed (exit {result.returncode})"
+        if is_package:
+            marker = re.fullmatch(r"QA_PACKAGE_ERROR:([a-z]{1,16})\r?\n?", result.stderr)
+            if marker and marker[1] in PACKAGE_ERRORS:
+                failure += f" [{marker[1]}] {PACKAGE_ERRORS[marker[1]]}"
+        raise ExchangeError(failure)
     return result.stdout.strip()
 
 
@@ -118,7 +137,12 @@ def exchange(kind, profile, publish, directory, work):
         package("inspect", kind, retrieved, work / "readback")
         state = "published" if pushed else "unchanged"
     else:
-        package("unpack", kind, retrieved, directory / kind)
+        try:
+            package("unpack", kind, retrieved, directory / kind)
+        except ExchangeError as error:
+            # Keep the immutable, syntax-checked reference for diagnosis,
+            # separate from the digests of successfully restored inputs.
+            raise ExchangeError(f"{error} at {digest}") from None
         state = "hit"
     return state, digest, f"{state} `{tag}` at `{digest}`"
 

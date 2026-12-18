@@ -24,7 +24,7 @@ A completed implementation does not establish platform qualification.
 | QA-07 | Document the gates. Check local builds and affected tests before publishing develop. Verify hosted jobs, packages and snapshot before deploying scheduled workflow definitions to master. Keep outstanding platform evidence explicit. | Publication gate |
 | QA-08 | Exercise the production Level L generator, convergence, services, metadata, limits, packages and independent consumer without a research dependency. | Implemented |
 | QA-09 | Test shipped applications, examples, working book listings and errors against expected behaviour. Verify installed consumers and the four versioned PDFs. | Implemented |
-| QA-10 | Reuse trusted, compatible build packages by content, on Linux x64, Apple ARM64 and Intel, Windows MSVC and MinGW. Verify cold generation, reuse, invalidation and fallback. Keep independent producer builds. A local Rexx leaf edit must rebuild its consumers without rebuilding unrelated tools. | In progress |
+| QA-10 | Reuse trusted, compatible build packages by content, on Linux x64, Apple ARM64 and Intel, Windows MSVC and MinGW. Verify cold generation, reuse, invalidation and fallback. Keep independent producer builds. A local Rexx leaf edit must rebuild its consumers without rebuilding unrelated tools. | Implemented, hosted verification under QA-07 |
 
 Begin with the failing inputs and package boundaries. Qualify the new
 selections independently before joining the existing push and overnight
@@ -49,6 +49,12 @@ producer is not proof that the current source can bootstrap itself.
    exercises installed consumers and rejects wrong or mixed inputs. For
    Linux and Apple ARM64 verify VM-only ASan with ordinary inputs restored
    and an audit of actual build commands. Keep Linux leak checks enabled.
+5. A second runner can have a different CPU within one x64 host profile.
+   Request baseline x86-64 for the release QA wrapper's native Forge
+   objects, verify the actual LLVM target and bind the output digests to
+   the staged launchers and archives. Reject absent or inconsistent evidence.
+   Keep normal local Forge, runtime JIT and WebAssembly target selection
+   unchanged. Require installed execution on a separate runner.
 
 ### QA-01 — Separate host launchers from the generator source identity
 

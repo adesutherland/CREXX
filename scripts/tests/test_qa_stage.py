@@ -75,7 +75,85 @@ class Staging(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incompatible fixture"):
             stage.compose(self.parts, self.out)
 
-    def test_reuse_forge_only_on_matching_input_and_flags(self):
+    @patch.object(forge.platform, "machine", return_value="x86_64")
+    def test_baseline_requires_evidence_for_every_native_member(self, machine):
+        out = self.root / "librxstdlib_forge.a"
+        out.write_bytes(b"archive")
+        source = self.root / "one.rxbin"
+        source.write_bytes(b"one")
+        args = ("--emit-lib", "-o", str(out), str(source), str(source))
+        with patch.object(forge.subprocess, "run") as produce:
+            produce.return_value.stderr = b"CREXX_QA_FORGE_CPU=x86-64\n"
+            with self.assertRaisesRegex(ValueError, "1/2"):
+                forge.main(self.root, self.parts, "rxforge", *args)
+            produce.return_value.stderr *= 2
+            forge.main(self.root, self.parts, "rxforge", *args)
+            self.assertEqual(produce.call_args.kwargs["env"]["CREXX_QA_FORGE_CPU"], "x86-64")
+            self.assertEqual(len(list((self.root / "qa-forge").glob("*.o.json"))), 1)
+
+    @patch.dict(os.environ, CREXX_QA_PROFILE="linux-x86_64")
+    @patch.object(stage, "EXE", "")
+    def test_bind_baseline_to_installed_files_including_partial_rebuild(self):
+        expected = {}
+        receipts = {}
+        for tool in ("rxas", "rxdas", "rxlink", "crexx-contract", "rxlang", "llperf", "rxvme"):
+            name = "rxlang-forge.obj" if tool == "rxlang" else "ll" + tool + "-launcher-forge.o"
+            if tool == "llperf":
+                name = "llperf-launcher-forge.o"
+            kind = "product" if tool in ("llperf", "rxvme") else "toolchain-g0"
+            installed = "bin/" + tool
+            stage.write(self.parts / kind / installed, tool)
+            expected.setdefault(kind, {})[installed] = stage.digest(self.parts / kind / installed)
+            if tool == "rxvme":
+                name = "librxstdlib_forge.a"
+                stage.write(self.parts / "forge/bin" / name, tool)
+            obj = "objects/" + tool + ".o"
+            stage.write(self.parts / "forge" / obj, tool)
+            sha = stage.digest(self.parts / "forge" / obj)
+            expected.setdefault("forge", {})[obj] = sha
+            if tool == "rxvme":
+                expected["forge"]["bin/" + name] = sha
+            receipts[tool] = dict(output=name, sha256=sha)
+            stage.write(self.root / "qa-forge" / (tool + ".o.json"), receipts[tool])
+        for path in ("bin/librxstdlib_forge_wasm.a", "objects/wasm.o"):
+            stage.write(self.parts / "forge" / path, "wasm")
+        stage.prove_isa(self.root, self.parts)
+        for kind, hashes in expected.items():
+            record = json.loads((self.parts / kind / "isa.json").read_text())
+            self.assertEqual(record, dict(schema=1, target="x86-64", files=hashes))
+        for tool in receipts:
+            if tool != "llperf":
+                (self.root / "qa-forge" / (tool + ".o.json")).unlink()
+        with self.assertRaisesRegex(ValueError, "missing baseline"):
+            stage.prove_isa(self.root, self.parts)
+        stage.write(self.out / "forge/isa.json",
+                    dict(schema=1, target="x86-64", files=expected["forge"]))
+        (self.out / "toolchain-g0").mkdir()
+        stage.prove_isa(self.root, self.parts, self.out)
+        stage.write(self.parts / "forge/bin/librxstdlib_forge.a", "different archive")
+        with self.assertRaisesRegex(ValueError, "missing baseline"):
+            stage.prove_isa(self.root, self.parts, self.out)
+        stage.write(self.parts / "forge/objects/llperf.o", "changed")
+        with self.assertRaisesRegex(ValueError, "changed Forge object"):
+            stage.prove_isa(self.root, self.parts, self.out)
+
+    @patch.object(forge.platform, "machine", return_value="AMD64")
+    def test_verify_restored_baseline_before_reusing(self, machine):
+        out = self.root / "test.obj"
+        args = ("--emit-obj", "-o", str(out))
+        name = "objects/" + forge.fingerprint(args, self.root, "x86-64") + ".o"
+        cached = self.parts / "forge" / name
+        stage.write(cached, "object")
+        stage.write(self.parts / "forge/isa.json",
+                    dict(schema=1, target="x86-64", files={name: stage.digest(cached)}))
+        forge.main(self.root, self.parts, "must-not-run", *args)
+        self.assertEqual(out.read_bytes(), cached.read_bytes())
+        stage.write(cached, "other")
+        with self.assertRaisesRegex(ValueError, "target mismatch"):
+            forge.main(self.root, self.parts, "must-not-run", *args)
+
+    @patch.object(forge.platform, "machine", return_value="arm64")
+    def test_reuse_forge_only_on_matching_input_and_flags(self, machine):
         source = self.root / "test.rxbin"
         source.write_bytes(b"one")
         out = self.root / "test.o"

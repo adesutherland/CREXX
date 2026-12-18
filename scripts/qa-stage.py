@@ -1,6 +1,7 @@
 """Partition the tested install, and compose independently verified QA inputs."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -73,6 +74,51 @@ def installed_kind(relative):
     return "product"
 
 
+def prove_isa(build, parts, packages=None):
+    # Check the actual wrapper outputs before binding the installed (possibly
+    # signed or relocated) launchers. A cached wrapper input must have passed
+    # the same target check as a locally generated object.
+    spec = importlib.util.spec_from_file_location("qa_package", HERE / "qa-package.py")
+    package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(package)
+    if not package.portable("forge"):
+        return
+    names = {"llrxas-launcher-forge": "rxas", "llrxlink-launcher-forge": "rxlink",
+             "llrxdas-launcher-forge": "rxdas", "llcrexx-contract-launcher-forge": "crexx-contract",
+             "rxlang-forge": "rxlang", "llperf-launcher-forge": "llperf"}
+    verified = set()
+    # A partial build may link a previously verified archive without
+    # producing it again. Bind the installed copy to the restored evidence.
+    archive = "bin/librxstdlib_forge.a"
+    if packages and (packages / "forge").is_dir():
+        saved = json.loads((packages / "forge/isa.json").read_text(encoding="utf-8"))
+        if (saved["target"] == package.PORTABLE_TARGET
+                and saved["files"][archive] == digest(parts / "forge" / archive)):
+            verified.add("bin/rxvme" + EXE)
+    for record in (build / "qa-forge").glob("*.o.json"):
+        obj = record.with_suffix("")
+        proof = json.loads(record.read_text(encoding="utf-8"))
+        if proof["sha256"] != digest(parts / "forge/objects" / obj.name):
+            raise ValueError("changed Forge object after target verification")
+        verified.add("objects/" + obj.name)
+        if proof["output"] == "librxstdlib_forge.a":
+            if proof["sha256"] != digest(parts / "forge/bin/librxstdlib_forge.a"):
+                raise ValueError("installed Forge archive differs from verified output")
+            verified.update({"bin/librxstdlib_forge.a", "bin/rxvme" + EXE})
+        elif Path(proof["output"]).stem in names:
+            verified.add("bin/" + names[Path(proof["output"]).stem] + EXE)
+    for kind in sorted(package.HOST_CODE):
+        if packages and (packages / kind).is_dir():
+            continue  # collect uses this verified layer verbatim
+        prefix = parts / kind
+        hashes = {path: digest(prefix / path) for path in files(prefix)}
+        expected = package.isa_members(kind, hashes)
+        if not expected <= verified:
+            raise ValueError(f"missing baseline Forge evidence for {sorted(expected - verified)}")
+        write(prefix / "isa.json", dict(schema=1, target=package.PORTABLE_TARGET,
+                                        files={path: hashes[path] for path in expected}))
+
+
 def partition(build, core, installed, parts, packages):
     header, members = [], {kind: {} for kind in HOST}
     for line in (installed / "bootstrap.manifest").read_text().splitlines():
@@ -121,6 +167,7 @@ def partition(build, core, installed, parts, packages):
     for obj in (build / "qa-forge").glob("*.o"):
         copy(obj, forge / "objects" / obj.name)
     write(forge / "forge.json", {name: digest(forge / name) for name in files(forge)})
+    prove_isa(build, parts, packages)
     if "fixtures" in kinds() and not (packages and (packages / "fixtures").is_dir()):
         run("qa-fixtures.py", "collect", "--build", build, "--output", parts / "fixtures")
 

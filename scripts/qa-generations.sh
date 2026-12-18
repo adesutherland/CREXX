@@ -5,6 +5,10 @@ root="$RUNNER_TEMP"
 if [ "$RUNNER_OS" = Windows ]; then
   root="$(cygpath -am "$RUNNER_TEMP")"
   PYTHON_EXE="$(cygpath -u "$PYTHON_EXE")"
+  # Freeze the same text before both cache validation and cold construction.
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    "$PYTHON_EXE" scripts/qa-generation-inputs.py
+  fi
 fi
 seed="$root/compiler-g0"
 first="$root/toolchain-g1"

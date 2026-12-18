@@ -81,6 +81,15 @@ uses Release bytecode with JIT, llama and the external editor parser disabled.
 The grammar generation inside GEN-01 still runs. The seed probe compiles and
 assembles `library/time` in isolated scratch.
 
+Before either reuse or a cold build, the Windows Actions job restores the
+indexed text of the generation inputs. Windows checkout conversion can turn
+one LF after a continuation comma into two separators in the Level B
+frontend. The job accepts a line-ending repair only when the resulting
+bytes match the Git blob. The source identity covers the restored text,
+including the SDK fixture and Unicode checksum list. Pinned Unicode data
+and binary files remain untouched. This checks the repository sources and
+does not qualify the compiler's handling of arbitrary CRLF input.
+
 `toolchain-g1` and `toolchain-g2` retain the nine linked products, module
 RXAS and RXBIN files and regenerated Unicode source. G1 consumes G0. G2
 consumes G1 and must reproduce its bytes before the SDK observation on both

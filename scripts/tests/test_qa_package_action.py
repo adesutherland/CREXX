@@ -36,6 +36,7 @@ class Exchange(unittest.TestCase):
         self.missing = set()
         self.bad = set()
         self.incompatible = set()
+        self.rejections = {}
         self.mismatch = False
         self.log = io.StringIO()
 
@@ -52,6 +53,8 @@ class Exchange(unittest.TestCase):
                 output = "b"*64
             elif kind in self.incompatible:
                 error = "stale profile"
+            elif kind in self.rejections:
+                error = self.rejections[kind]
             elif op == "unpack":
                 args[-1].mkdir()
             else:
@@ -124,6 +127,56 @@ class Exchange(unittest.TestCase):
             self.assertFalse((self.root/"env").exists())
             self.missing.clear()
             self.bad.add("bootstrap")
+
+    def test_unpack_miss_explains_only_fixed_diagnostic_codes(self):
+        reasons = {
+            "toolchain-g0": ("cpu", "host CPU"),
+            "forge": ("isa", "instruction set"),
+            "product": ("profile", "OS, architecture or ABI"),
+            "native": ("inventory", "inventory"),
+            "libraries": ("archive", "archive or manifest"),
+            "dependencies": ("stale", "metadata"),
+            "fixtures": ("io", "I/O"),
+            "compiler-g0": ("source", "source inputs"),
+        }
+        self.rejections = {kind: f"QA_PACKAGE_ERROR:{code}\r\n" for kind, (code, _) in reasons.items()}
+        result = self.invoke(kinds="bootstrap " + " ".join(reasons))
+        self.assertEqual((result["status"], result["hits"]), ("partial", "bootstrap"))
+        self.assertEqual(set(json.loads(result["digests"])), {"bootstrap"})
+        for log in (self.log.getvalue(), (self.root/"summary").read_text()):
+            for kind, (code, explanation) in reasons.items():
+                message = next(line for line in log.splitlines() if f"{kind} miss" in line)
+                self.assertIn(f"[{code}]", message)
+                self.assertIn(explanation, message)
+                self.assertIn("sha256:" + "c"*64, message)
+
+    def test_non_package_or_malformed_diagnostics_remain_private(self):
+        for error in ("QA_PACKAGE_ERROR:testvalue", "QA_PACKAGE_ERROR:cpu\n::notice::test-value",
+                      "untrusted test-value\nQA_PACKAGE_ERROR:profile", "QA_PACKAGE_ERROR:cpu\nextra"):
+            with self.subTest(error=error), patch.object(exchange.subprocess, "run",
+                    return_value=subprocess.CompletedProcess([], 1, "", error)):
+                with self.assertRaises(exchange.ExchangeError) as raised:
+                    exchange.package("unpack", "product")
+                self.assertEqual(str(raised.exception), f"{Path(sys.executable).name} unpack failed (exit 1)")
+        with patch.object(exchange.subprocess, "run",
+                          return_value=subprocess.CompletedProcess([], 1, "", "QA_PACKAGE_ERROR:cpu")):
+            with self.assertRaises(exchange.ExchangeError) as raised:
+                exchange.command("oras", "pull")
+            self.assertEqual(str(raised.exception), "oras pull failed (exit 1)")
+
+    def test_real_package_cli_distinguishes_host_from_archive_rejection(self):
+        archive = self.root / "test-value.tar.gz"
+        archive.write_bytes(b"invalid archive")
+        incompatible = "linux-x86_64" if sys.platform == "win32" else "windows-msvc"
+        with patch.dict(os.environ, CREXX_QA_PROFILE=incompatible):
+            for command, code in (("unpack", "profile"), ("inspect", "archive")):
+                destination = self.root / "absent"
+                with self.assertRaises(exchange.ExchangeError) as raised:
+                    exchange.command(sys.executable, "scripts/qa-package.py", command, "bootstrap",
+                                     archive, destination, cwd=SCRIPT.parents[1])
+                self.assertIn(f"[{code}]", str(raised.exception))
+                self.assertNotIn("test-value", str(raised.exception))
+                self.assertFalse(destination.exists())
 
     def test_publication_reuses_verified_tags_and_verifies_fresh_bytes(self):
         for profile in PROFILES:

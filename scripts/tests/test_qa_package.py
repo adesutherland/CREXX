@@ -1,10 +1,12 @@
 """CI package keys, staged ownership, relocation and malformed archive tests."""
+import contextlib
 import hashlib
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -73,7 +75,7 @@ class Keys(unittest.TestCase):
         self.assertIn("dependencies", self.affected("third_party/lemon/lemon.c"))
         self.assertNotIn("dependencies", self.affected("assembler/rxas_dsl.c"))
         self.assertNotIn("bootstrap", self.affected("lib/rxfnsb/unicode/data/legacy/SHA256SUMS"))
-        self.assertIn("forge", self.affected("scripts/qa-forge.py"))
+        self.assertEqual(self.affected("scripts/qa-forge.py"), {"toolchain-g0", "product", "forge"})
         self.assertIn("native", self.affected("lib/plugins/sqlite/vendor/sqlite3.c"))
 
     def test_package_producers_and_forge_launchers(self):
@@ -88,6 +90,22 @@ class Keys(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("forge", self.affected(path))
         self.assertNotIn("toolchain-g0", self.affected("langtools/perf/llperf.crexx"))
+
+    def test_jit_changes_preserve_generation_inputs(self):
+        for path in ("rxvm_jit_orc.cc", "rxvm_jit_auto_orc.inc"):
+            self.assertEqual(self.affected("interpreter/jit/" + path),
+                             set(qa.KINDS) - set(qa.GENERATIONS) - {"dependencies"})
+        for path in ("rxvm_jit_auto.c", "rxvm_jit_loader.c", "rxvm_forge_pool.inc"):
+            self.assertEqual(self.affected("interpreter/jit/" + path), set(qa.KINDS) - {"dependencies"})
+
+    def test_target_changes_only_rekey_x86_forge_consumers(self):
+        for target in qa.PROFILES:
+            with self.subTest(target=target), patch.dict(os.environ, CREXX_QA_PROFILE=target):
+                before = self.keys()
+                with patch.object(qa, "PORTABLE_TARGET", "different-target"):
+                    changed = {kind for kind, key in self.keys().items() if key != before[kind]}
+                self.assertEqual(changed, set() if target == "macos-arm64"
+                                 else {"toolchain-g0", "forge", "product"})
 
     def test_abi_and_profile_inputs(self):
         self.assertEqual(len(set(self.keys().values())), len(qa.KINDS))
@@ -121,6 +139,16 @@ class Keys(unittest.TestCase):
 
 
 class Hosts(unittest.TestCase):
+    @patch.object(qa.platform, "system", return_value="Darwin")
+    @patch.object(qa.platform, "machine", return_value="arm64")
+    def test_arm_feature_probe(self, machine, system):
+        with patch.object(qa.subprocess, "check_output", return_value="hw.aes: 1\nhw.sha: 0\n"):
+            self.assertEqual(qa.host_features(), {"hw.aes"})
+        with patch.object(qa.subprocess, "check_output", side_effect=OSError):
+            with self.assertRaises(qa.PackageError) as failure:
+                qa.host_features()
+            self.assertEqual(failure.exception.code, "cpu")
+
     def test_hosted_profiles_and_fail_closed(self):
         for target in qa.PROFILES:
             with self.subTest(target=target), patch.dict(os.environ, CREXX_QA_PROFILE=target):
@@ -143,14 +171,6 @@ class Hosts(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "expected"):
                             qa.check_host()
 
-    def test_hosted_linux_variation_keeps_instruction_requirements(self):
-        producer = qa.linux_features("flags : sse sse2 avx2 flush_l1d ibpb hypervisor")
-        consumer = qa.linux_features("flags : sse sse2 avx2 avx512f stibp")
-        self.assertLess(producer, consumer)
-        self.assertFalse(producer <= qa.linux_features("flags : sse sse2"))
-        with self.assertRaisesRegex(ValueError, "inconsistent"):
-            qa.linux_features("flags : sse avx2\nflags : sse")
-
 
 class Packages(unittest.TestCase):
     def setUp(self):
@@ -162,7 +182,7 @@ class Packages(unittest.TestCase):
         self.archive = self.root / "input.tar.gz"
         patches = (patch.dict(os.environ, CREXX_QA_PROFILE="linux-x86_64",
                               CREXX_QA_DSL_REVISION="a" * 40, CREXX_QA_GENERATION_OPT_LEVEL="1"),
-                   patch.object(qa, "check_host"), patch.object(qa, "host_features", return_value={"sse", "sse2"}),
+                   patch.object(qa, "check_host"), patch.object(qa, "host_features", return_value={"arm64", "aes"}),
                    patch.object(qa.subprocess, "check_output", side_effect=self.git))
         for mock in patches:
             mock.start()
@@ -180,16 +200,19 @@ class Packages(unittest.TestCase):
         if kind == "native":
             names |= {"bin/static.lib" if profile.windows else "bin/libstatic.a", "bin/hash.rxplugin"}
         if kind == "forge":
-            names.add("objects/" + "4" * 64 + ".o")
+            names |= {"objects/" + "4" * 64 + ".o", "objects/" + "5" * 64 + ".obj",
+                      "objects/" + "6" * 64 + ".o", "bin/librxstdlib_forge_wasm.a"}
         for name in names:
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(name.encode())
+            data = "bin/librxstdlib_forge_wasm.a" if name == "objects/" + "6" * 64 + ".o" else name
+            path.write_bytes(data.encode())
             if name in qa.tools(kind) and not profile.windows:
                 path.chmod(0o755)
         if kind in qa.GENERATIONS or kind in ("dependencies", "forge", "fixtures"):
             filename = "generation.json" if kind in qa.GENERATIONS else kind + ".json"
-            files = {name: hashlib.sha256(name.encode()).hexdigest() for name in names if name != filename}
+            files = {name: hashlib.sha256((self.source / name).read_bytes()).hexdigest()
+                     for name in names if name != filename}
             manifest = files
             if kind in qa.GENERATIONS:
                 manifest = dict(generation=kind[-2:].upper(), opt_level=1, files=files)
@@ -208,6 +231,18 @@ class Packages(unittest.TestCase):
                      for name in names if name.startswith("bin/")}
             (self.source / "host.json").write_text(json.dumps(dict(header=header, files=files)))
 
+        if profile.machine == "x86_64" and kind in {"toolchain-g0", "product", "forge"}:
+            if kind == "forge":
+                expected = {"objects/" + "4" * 64 + ".o", "objects/" + "5" * 64 + ".obj",
+                            "bin/librxstdlib_forge.a"}
+            else:
+                tools = (("rxlang", "rxas", "rxlink", "rxdas", "crexx-contract")
+                         if kind == "toolchain-g0" else ("llperf", "rxvme"))
+                expected = {"bin/" + name + (".exe" if profile.windows else "") for name in tools}
+            files = {name: hashlib.sha256((self.source / name).read_bytes()).hexdigest()
+                     for name in expected}
+            (self.source / "isa.json").write_text(json.dumps(dict(schema=1, target="x86-64", files=files)))
+
     def test_all_stages_roundtrip(self):
         for kind in qa.KINDS:
             with self.subTest(kind=kind):
@@ -221,10 +256,82 @@ class Packages(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "already exists"):
                     qa.unpack(self.archive, kind, self.dest)
 
+    def test_cross_runner_forge_proof(self):
+        qa.host_features.side_effect = AssertionError("unexpected CPU lookup")
+        for target in ("linux-x86_64", "macos-x86_64", "windows-msvc", "windows-mingw"):
+            for kind in ("toolchain-g0", "forge", "product"):
+                with self.subTest(target=target, kind=kind), patch.dict(os.environ, CREXX_QA_PROFILE=target):
+                    case = self.root / target / kind
+                    self.source = case / "source"
+                    self.create(kind)
+                    archive = case / "input.tar.gz"
+                    dest = case / "relocated"
+                    qa.pack(self.source, kind, archive)
+                    qa.check_host.reset_mock()
+                    qa.unpack(archive, kind, dest, inspect_only=True)
+                    qa.check_host.assert_not_called()
+                    self.assertFalse(dest.exists())
+                    qa.unpack(archive, kind, dest)
+                    qa.check_host.assert_called_once()
+                    self.assertEqual((self.source / "isa.json").read_bytes(), (dest / "isa.json").read_bytes())
+
+    def test_reject_missing_partial_or_mismatched_evidence(self):
+        self.create("forge")
+        marker = self.source / "isa.json"
+        valid = json.loads(marker.read_text())
+        files = valid["files"]
+        obj = "objects/" + "4" * 64 + ".o"
+        marker.unlink()
+        with self.assertRaisesRegex(ValueError, "missing ISA"):
+            qa.pack(self.source, "forge", self.archive)
+        for bad in (dict(valid, schema=True), dict(valid, target="host"),
+                    dict(valid, files={key: value for key, value in files.items() if key != obj}),
+                    dict(valid, files={**files, obj: "1" * 64}),
+                    dict(valid, files={**files, "unrelated": "1" * 64})):
+            marker.write_text(json.dumps(bad))
+            with self.assertRaisesRegex(ValueError, "incompatible ISA"):
+                qa.pack(self.source, "forge", self.archive)
+        self.assertFalse(self.archive.exists())
+
+    def test_wasm_exemption_requires_identical_nonempty_bytes(self):
+        self.create("forge")
+        wasm_copy = self.source / ("objects/" + "6" * 64 + ".o")
+        wasm_copy.write_bytes(b"not the WebAssembly archive")
+        with self.assertRaisesRegex(ValueError, "incompatible ISA"):
+            qa.pack(self.source, "forge", self.archive)
+        wasm_copy.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "empty input"):
+            qa.pack(self.source, "forge", self.archive)
+
+    def test_inspect_and_unpack_recheck_target_and_legacy_features(self):
+        self.create("product")
+        qa.pack(self.source, "product", self.archive)
+        for mode in ("target", "features"):
+            bad = self.root / (mode + ".tar.gz")
+            with tarfile.open(self.archive) as original, tarfile.open(bad, "w:gz") as tar:
+                for member in original:
+                    content = original.extractfile(member).read()
+                    if member.name == "payload/isa.json" and mode == "target":
+                        content = json.dumps(dict(json.loads(content), target="host")).encode()
+                    if member.name == "manifest.json" and mode == "features":
+                        content = json.dumps(dict(json.loads(content), features=["avx2"])).encode()
+                    member.size = len(content)
+                    tar.addfile(member, io.BytesIO(content))
+            for inspect in (True, False):
+                with self.assertRaisesRegex(ValueError, "ISA" if mode == "target" else "CPU"):
+                    qa.unpack(bad, "product", self.dest, inspect_only=inspect)
+                self.assertFalse(self.dest.exists())
+
+    @patch.dict(os.environ, CREXX_QA_PROFILE="macos-arm64")
     def test_cpu_and_publication_boundary(self):
         self.create("toolchain-g0")
+        marker = self.source / "isa.json"
+        marker.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "unexpected ISA"):
+            qa.pack(self.source, "toolchain-g0", self.archive)
+        marker.unlink()
         qa.pack(self.source, "toolchain-g0", self.archive)
-        qa.host_features.return_value = {"sse"}
+        qa.host_features.return_value = {"arm64"}
         qa.check_host.reset_mock()
         qa.unpack(self.archive, "toolchain-g0", self.dest, inspect_only=True)
         qa.check_host.assert_not_called()
@@ -236,6 +343,36 @@ class Packages(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stale"):
                 qa.unpack(self.archive, "toolchain-g0", self.dest)
         self.assertFalse(self.dest.exists())
+
+    def test_cli_reports_only_a_bounded_category(self):
+        def fails(code, *args):
+            err = io.StringIO()
+            with patch.object(sys, "argv", ["qa-package.py", *args]), contextlib.redirect_stderr(err):
+                self.assertEqual(qa.cli(), 1)
+            self.assertEqual(err.getvalue(), "QA_PACKAGE_ERROR:" + code + "\n")
+
+        with patch.dict(os.environ, CREXX_QA_PROFILE="private-unsupported-host"):
+            fails("profile", "key", "product")
+        with patch.dict(os.environ, CREXX_QA_DSL_REVISION="private-revision"):
+            fails("source", "key", "product")
+        fails("io", "unpack", "product", str(self.archive), str(self.dest))
+        with tarfile.open(self.archive, "w:gz") as tar:
+            tar.addfile(tarfile.TarInfo("../private-path"))
+        fails("archive", "unpack", "product", str(self.archive), str(self.dest))
+        self.archive.unlink()
+        self.create("product")
+        qa.pack(self.source, "product", self.archive)
+        with patch.dict(os.environ, CREXX_QA_DSL_REVISION="f" * 40):
+            fails("stale", "inspect", "product", str(self.archive), str(self.dest))
+        (self.source / "isa.json").write_text("private-malformed-proof")
+        fails("isa", "pack", "product", str(self.archive), str(self.source))
+        (self.source / "bin/maclib.rexx").unlink()
+        fails("inventory", "pack", "product", str(self.archive), str(self.source))
+        with patch.dict(os.environ, CREXX_QA_PROFILE="macos-arm64"):
+            self.source = self.root / "apple"
+            self.create("product")
+            qa.host_features.return_value = set()
+            fails("cpu", "pack", "product", str(self.archive), str(self.source))
 
     def test_bytecode_has_no_cpu_dependency(self):
         self.create("libraries")

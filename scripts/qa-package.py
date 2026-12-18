@@ -13,10 +13,19 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unicodedata
+import zlib
 from typing import NamedTuple
+
+
+class PackageError(ValueError):
+    """The exchange may report the category, never arbitrary archive contents."""
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
 
 
 class Profile(NamedTuple):
@@ -53,7 +62,7 @@ KINDS = tuple(LAYOUT)
 def profile():
     name = os.environ.get("CREXX_QA_PROFILE", "linux-x86_64")
     if name not in PROFILES:
-        raise ValueError(f"unknown package profile {name}")
+        raise PackageError("profile", f"unknown package profile {name}")
     return PROFILES[name]
 
 
@@ -65,71 +74,42 @@ def check_host():
     if machine == "amd64":
         machine = "x86_64"
     if (system, machine) != (target.system, target.machine):
-        raise ValueError("package profile does not match host OS and architecture")
+        raise PackageError("profile", "package profile does not match host OS and architecture")
     if system == "Linux":
         release = platform.freedesktop_os_release()
         if (release["ID"], release["VERSION_ID"]) != ("ubuntu", "24.04"):
-            raise ValueError("expected Ubuntu 24.04")
+            raise PackageError("profile", "expected Ubuntu 24.04")
     if system == "Darwin" and platform.mac_ver()[0].split(".")[0] != "15":
-        raise ValueError("expected macOS 15")
+        raise PackageError("profile", "expected macOS 15")
     if system == "Windows" and platform.version().split(".")[:3] != ["10", "0", "26100"]:
-        raise ValueError("expected Windows Server 2025")
-
-
-def linux_features(cpuinfo):
-    # Kernel mitigation and hypervisor status are not ISA extensions. They
-    # can change between hosted jobs on the same processor. Keep every CPU
-    # extension, including unknown future flags, unless it is non-codegen.
-    status = {"hypervisor", "constant_tsc", "nonstop_tsc", "tsc_known_freq",
-              "tsc_reliable", "tsc_adjust", "rep_good", "cpuid_fault",
-              "arch_capabilities", "flush_l1d", "md_clear", "ibrs", "ibrs_enhanced",
-              "ibpb", "stibp", "ssbd", "virt_ssbd", "amd_ssbd", "amd_stibp",
-              "ibrs_always_on", "stibp_always_on", "mba", "cat_l3", "cdp_l3"}
-    sets = [set(line.split(":", 1)[1].split()) - status
-            for line in cpuinfo.splitlines() if line.startswith("flags")]
-    if not sets or not sets[0] or any(flags != sets[0] for flags in sets):
-        raise ValueError("missing or inconsistent CPU features")
-    return sets[0]
+        raise PackageError("profile", "expected Windows Server 2025")
 
 
 def host_features():
-    # Release rxforge uses LLVM detectHost. Do not run a generated object on
-    # a processor missing extensions that the emitting processor could use.
-    if platform.system() == "Linux":
-        return linux_features(Path("/proc/cpuinfo").read_text())
-    elif platform.system() == "Darwin":
-        if platform.machine() == "arm64":
-            options = subprocess.check_output(["/usr/sbin/sysctl", "hw.optional"], text=True)
-            return {line.split(":")[0] for line in options.splitlines() if line.endswith(": 1")}
-        return set(subprocess.check_output(
-            ["/usr/sbin/sysctl", "-n", "machdep.cpu.features", "machdep.cpu.leaf7_features",
-             "machdep.cpu.extfeatures"], text=True).split())
-    elif platform.system() == "Windows":
-        # The OS feature API alone does not distinguish every AVX-512
-        # subset. Also require the same processor family/model/stepping.
-        import ctypes
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
-            cpu = winreg.QueryValueEx(key, "Identifier")[0].strip()
-        supported = ctypes.windll.kernel32.IsProcessorFeaturePresent
-        return {cpu} | {f"PF_{flag}" for flag in range(64) if supported(flag)}
-    raise ValueError("missing host CPU features")
+    # Only Apple Silicon still uses a host-tuned LLVM target in QA archives.
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        try:
+            options = subprocess.check_output(["/usr/sbin/sysctl", "hw.optional"], text=True,
+                                              stderr=subprocess.PIPE)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise PackageError("cpu", "unavailable host CPU features") from exc
+        return {line.split(":")[0] for line in options.splitlines() if line.endswith(": 1")}
+    raise PackageError("cpu", "missing host CPU features")
 
 
 # Ownership follows stage-c0-native, the stage-0 native tools, the public B/L
 # bootstrap closure, then downstream libraries and binary producers. Include
 # headers and generator inputs, not only translation units visible to Ninja.
-SEED = {"native-core", "compiler", "parser", "vendor", "build", "bootstrap"}
+SEED = {"native-core", "jit", "compiler", "parser", "vendor", "build", "bootstrap"}
 FOUNDATION = SEED | {"level-l", "level-b", "exits", "cstream"}
 STDLIB = FOUNDATION | {"classes", "unicode", "stdlib", "stdlib-providers"}
 GENERATIONS = ("compiler-g0", "toolchain-g1", "toolchain-g2")
 INPUTS = {
     "bootstrap": SEED,
     "toolchain-g0": FOUNDATION,
-    **{kind: (FOUNDATION - {"parser"}) | {"self-host", "unicode"} for kind in GENERATIONS},
+    **{kind: (FOUNDATION - {"parser", "jit"}) | {"self-host", "unicode"} for kind in GENERATIONS},
     "libraries": STDLIB | {"libraries", "provider-images", "plugins"},
-    "native": {"native-core", "vendor", "build", "native-extras", "cstream",
+    "native": {"native-core", "jit", "vendor", "build", "native-extras", "cstream",
                "stdlib-providers", "plugins", "compiler", "parser", "bootstrap"},
     "forge": STDLIB | {"forge"},
     "fixtures": STDLIB | {"fixtures"},
@@ -140,6 +120,29 @@ INPUTS = {
 # Only packages containing host-specialized machine code require the ISA
 # comparison. Ordinary RXBIN images, source and generic host binaries do not.
 HOST_CODE = {"toolchain-g0", "forge", "product"}
+PORTABLE_TARGET = "x86-64"
+
+
+def portable(kind):
+    return kind in HOST_CODE and profile().machine == "x86_64"
+
+
+def isa_members(kind, paths):
+    """Names requiring positive baseline proof, given relative paths and SHA-256s."""
+    if not portable(kind):
+        return set()
+    if kind == "toolchain-g0":
+        return tools(kind)
+    if kind == "product":
+        suffix = ".exe" if profile().windows else ""
+        return {"bin/llperf" + suffix, "bin/rxvme" + suffix}
+    # The wrapper caches both native and wasm archives as <hash>.o. Exempt
+    # only copies identical to the explicitly staged WebAssembly archive.
+    wasm = paths.get("bin/librxstdlib_forge_wasm.a")
+    return {"bin/librxstdlib_forge.a"} | {name for name, digest in paths.items()
+                                           if name.startswith("objects/") and digest != wasm}
+
+
 FIXTURE_SOURCES = {
     "cmake/CrexxQaFixtures.cmake",
     "interpreter/tests/rexx/test_rxvml_spans.crexx",
@@ -157,7 +160,8 @@ FIXTURE_SOURCES = {
 # More specific owners precede their parents. The bootstrap seed has no Rexx
 # leaf sources. Compiler exits, rxpp and its Fortran grammar enter later.
 OWNERS = (
-    ("forge", ("scripts/qa-forge.py", "langtools/perf/llperf.crexx", "langtools/perf/CMakeLists.txt")),
+    ("forge-wrapper", ("scripts/qa-forge.py",)),
+    ("forge", ("langtools/perf/llperf.crexx", "langtools/perf/CMakeLists.txt")),
     ("parser", ("assembler/rxas_dsl.c",)),
     ("exits", ("compiler/exits/",)),
     ("compiler", ("compiler/", "assembler/", "cpacker/", "tools/generate-rxas-catalog.c",
@@ -169,6 +173,9 @@ OWNERS = (
                        "interpreter/interrupt_single.", "interpreter/rxvmplugin/rxvmplugins/db_decimal/",
                        "interpreter/rxvmplugin/rxvmplugins/bcd370_decimal/",
                        "interpreter/rxvmplugin/rxvmplugins/dfp128_decimal/", "langtools/perf/")),
+    # Only the optional ORC backend includes the C++ emitter. The C loader
+    # and rxvm_jit_auto.c remain in the ordinary VM even with JIT disabled.
+    ("jit", ("interpreter/jit/rxvm_jit_orc.cc", "interpreter/jit/rxvm_jit_auto_orc.inc")),
     ("native-core", ("platform/", "binutils/", "interpreter/", "rxpa/", "messages/")),
     ("build", ("VERSION", "CMakeLists.txt", "cmake/crexx_version.h.in", "cmake/CrexxVersion.cmake",
                "cmake/CrexxWindowsUtf8.cmake", "cmake/CrexxMSVCRuntime.cmake",
@@ -226,14 +233,14 @@ def parser_revision(kind):
         return None
     revision = os.environ.get("CREXX_QA_DSL_REVISION", "")
     if not re.fullmatch("[0-9a-f]{40}", revision):
-        raise ValueError("unresolved parser revision")
+        raise PackageError("source", "unresolved parser revision")
     return revision
 
 
 def generation_opt_level():
     level = os.environ.get("CREXX_QA_GENERATION_OPT_LEVEL", "1")
     if level not in ("0", "1", "2"):
-        raise ValueError("invalid generation optimization")
+        raise PackageError("source", "invalid generation optimization")
     return int(level)
 
 
@@ -244,16 +251,21 @@ def source_key(kind):
         # This producer owns the file boundaries of all production archives.
         # The independent GEN-01 exporter uses scripts/qa-generations.py.
         groups = groups | {"partition"}
+    if kind in HOST_CODE:
+        groups = groups | {"forge-wrapper"}
     if target.windows:
         groups = groups - {"parser"}
     # Each Git record covers mode, object ID and full path, including gitlinks.
     # The producer commit stays in provenance so unrelated commits can reuse it.
-    tree = subprocess.check_output(["git", "ls-tree", "-rz", "--full-tree", "HEAD"])
+    tree = subprocess.check_output(["git", "ls-tree", "-rz", "--full-tree", "HEAD"],
+                                   stderr=subprocess.PIPE)
     settings = [SCHEMA, kind, LAYOUT[kind], target, parser_revision(kind)]
     if kind in GENERATIONS:
         settings.extend(["Release-no-jit-no-parser-no-llama", generation_opt_level()])
     else:
         settings.append("Release-jit-no-llama")
+        if portable(kind):
+            settings.append("forge-isa=" + PORTABLE_TARGET)
     digest = hashlib.sha256(json.dumps(settings, separators=(",", ":")).encode())
     for row in tree.split(b"\0"):
         if row and owner(row.split(b"\t", 1)[1].decode("utf-8", "surrogateescape")) in groups:
@@ -305,6 +317,8 @@ REQUIRED = {
 def tools(kind):
     target = profile()
     names = TOOLS.get(kind, ())
+    if kind == "product" and portable(kind):
+        names += ("llperf",)
     if kind in ("bootstrap", "compiler-g0") and not target.compiler.startswith("msvc"):
         names += ("rxtvm",)
     return {"bin/" + name + (".exe" if target.windows else "") for name in names}
@@ -314,6 +328,8 @@ def required_files(kind):
     required = tools(kind) | REQUIRED.get(kind, set())
     if kind in ("bootstrap", "toolchain-g0", "product"):
         required.add("host.json")
+    if kind == "forge" and portable(kind):
+        required.add("bin/librxstdlib_forge.a")
     if kind == "bootstrap":
         if profile().windows:
             prefix = "" if profile().compiler.startswith("msvc") else "lib"
@@ -336,16 +352,16 @@ def verify_host_manifest(prefix, entries, kind):
             or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", header["CREXX_VERSION_CORE"])
             or not re.fullmatch(r"[0-9]+", header["RXBIN"])
             or not re.fullmatch(r"[0-9a-f]{64}", header["CREXX_RXAS_CATALOG_FINGERPRINT"])):
-        raise ValueError("incompatible bootstrap header")
+        raise PackageError("profile", "incompatible bootstrap header")
     abi = header["HOST_ABI"]
     if target.system == "Darwin" and abi != f"MachO-LITTLE_ENDIAN-{target.machine}":
-        raise ValueError("incompatible macOS ABI")
+        raise PackageError("profile", "incompatible macOS ABI")
     if target.system == "Linux" and not re.fullmatch(r"ELF-.*-LITTLE_ENDIAN", abi):
-        raise ValueError("incompatible Linux ABI")
+        raise PackageError("profile", "incompatible Linux ABI")
     if target.windows:
         compiler = "MSVC" if target.compiler.startswith("msvc") else "GNU"
         if abi != f"PE-{compiler}-LITTLE_ENDIAN":
-            raise ValueError("incompatible Windows compiler ABI")
+            raise PackageError("profile", "incompatible Windows compiler ABI")
     files = host["files"]
     if not files or any(not name.startswith("bin/") or name not in entries
                         or entries[name][0] != digest for name, digest in files.items()):
@@ -356,14 +372,14 @@ def member_name(name, names):
     # Reject path aliases before touching the filesystem. A publisher on Linux
     # must reject entries that would collide or become devices on Windows/macOS.
     if not name or "\\" in name or ":" in name or "\0" in name:
-        raise ValueError("unexpected archive entry")
+        raise PackageError("archive", "unexpected archive entry")
     for part in name.split("/"):
         if part in ("", ".", "..") or part.endswith((" ", ".")) or re.fullmatch(
                 r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", part, re.I):
-            raise ValueError("unexpected archive entry")
+            raise PackageError("archive", "unexpected archive entry")
     normalized = unicodedata.normalize("NFC", name).casefold()
     if normalized in names:
-        raise ValueError("duplicate archive entry")
+        raise PackageError("archive", "duplicate archive entry")
     names.add(normalized)
 
 
@@ -373,6 +389,27 @@ def file_digest(path):
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def verify_isa(prefix, kind, entries):
+    """Bind the producer's verified target to every installed native Forge output."""
+    if not portable(kind):
+        if "isa.json" in entries:
+            raise PackageError("isa", "unexpected ISA evidence")
+        return
+    if "isa.json" not in entries:
+        raise PackageError("isa", "missing ISA evidence")
+    try:
+        proof = json.loads((prefix / "isa.json").read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise PackageError("isa", "malformed ISA evidence") from exc
+    hashes = {name: value[0] for name, value in entries.items()}
+    required = isa_members(kind, hashes)
+    if (not required <= hashes.keys() or not isinstance(proof, dict)
+            or type(proof.get("schema")) is not int
+            or proof != dict(schema=1, target=PORTABLE_TARGET,
+                             files={name: hashes[name] for name in required})):
+        raise PackageError("isa", "incompatible ISA evidence")
 
 
 def inventory(prefix, kind):
@@ -391,7 +428,7 @@ def inventory(prefix, kind):
         if not path.is_file():
             raise ValueError("unexpected package member")
         stat = path.stat()
-        if name in required and not stat.st_size:
+        if (name in required or kind == "forge") and not stat.st_size:
             raise ValueError(f"empty input {name}")
         executable = name.lower().endswith(".exe") if target.windows else bool(stat.st_mode & 0o100)
         if name in executables and not executable:
@@ -404,20 +441,24 @@ def inventory(prefix, kind):
     if kind == "native" and not (any(name.endswith(".rxplugin") for name in entries)
                                  and any(name.endswith((".a", ".lib")) for name in entries)):
         raise ValueError("incomplete native plugins or archives")
+    verify_isa(prefix, kind, entries)
     if "host.json" in required:
         verify_host_manifest(prefix, entries, kind)
     if kind == "forge" and any(not re.fullmatch(
             r"objects/[0-9a-f]{64}\.(?:o|obj)|bin/librxstdlib_forge(?:_wasm)?\.a", name)
-            for name in entries if name != "forge.json"):
+            for name in entries if name not in ("forge.json", "isa.json")):
         raise ValueError("invalid Forge object")
     if kind in GENERATIONS or kind in ("dependencies", "forge", "fixtures"):
         name = "generation.json" if kind in GENERATIONS else kind + ".json"
         manifest = json.loads((prefix / name).read_text(encoding="utf-8"))
         if kind in GENERATIONS and (manifest["generation"] != kind[-2:].upper()
                                     or manifest["opt_level"] != generation_opt_level()):
-            raise ValueError("wrong generation or optimization")
+            raise PackageError("stale", "wrong generation or optimization")
         recorded = manifest if kind in ("dependencies", "forge") else manifest["files"]
-        if recorded != {path: value[0] for path, value in entries.items() if path != name}:
+        # The ISA evidence is created after forge.json. The transport
+        # inventory covers both manifests and all payload bytes.
+        if recorded != {path: value[0] for path, value in entries.items()
+                        if path not in (name, "isa.json")}:
             raise ValueError(f"invalid {kind} file manifest")
     return entries
 
@@ -425,6 +466,10 @@ def inventory(prefix, kind):
 def metadata(kind):
     return dict(schema=SCHEMA, kind=kind, profile=profile()._asdict(), key=source_key(kind),
                 parser=parser_revision(kind))
+
+
+def host_tuned(kind):
+    return kind in HOST_CODE and not portable(kind)
 
 
 def pack(prefix, kind, archive):
@@ -443,11 +488,11 @@ def pack(prefix, kind, archive):
         payload = root / "payload"
         shutil.copytree(prefix, payload)
         files = inventory(payload, kind)
-        features = sorted(host_features()) if kind in HOST_CODE else []
-        if kind in HOST_CODE and not features:
-            raise ValueError("missing host CPU features")
-        manifest = dict(metadata(kind), files=files, features=features,
-                        commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+        features = sorted(host_features()) if host_tuned(kind) else []
+        if host_tuned(kind) and not features:
+            raise PackageError("cpu", "missing host CPU features")
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.PIPE)
+        manifest = dict(metadata(kind), files=files, features=features, commit=commit.strip())
         (root / "manifest.json").write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
         # Fix tar/gzip metadata, so repacking the same inputs and provenance is
         # independent of the temporary directory, UID, file mtimes and umask.
@@ -473,7 +518,7 @@ def extract(archive, root):
             member_name(name, names)
             if (member.type != tarfile.REGTYPE or member.mode not in (0o644, 0o755)
                     or not (name == "manifest.json" or name.startswith("payload/"))):
-                raise ValueError("unexpected archive entry")
+                raise PackageError("archive", "unexpected archive entry")
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             with tar.extractfile(member) as source, path.open("xb") as destination:
@@ -492,20 +537,22 @@ def unpack(archive, kind, destination, *, inspect_only=False):
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         root = Path(tmp)
         info = extract(archive, root)
+        if info.get("profile") != profile()._asdict():
+            raise PackageError("profile", "incompatible package profile")
         if any(info.get(name) != value for name, value in metadata(kind).items()):
-            raise ValueError("stale or incompatible package")
+            raise PackageError("stale", "stale or incompatible package")
         if not re.fullmatch("[0-9a-f]{40}", info["commit"]):
-            raise ValueError("invalid source revision")
+            raise PackageError("source", "invalid source revision")
         if info["files"] != inventory(root / "payload", kind):
             raise ValueError("invalid file inventory")
-        features = info["features"]
+        features = info.get("features")
         if (not isinstance(features, list) or any(not isinstance(s, str) or not s for s in features)
-                or bool(features) != (kind in HOST_CODE)):
-            raise ValueError("invalid CPU manifest")
+                or bool(features) != host_tuned(kind)):
+            raise PackageError("cpu", "invalid CPU manifest")
         if inspect_only:
             return
         if features and not set(features) <= host_features():
-            raise ValueError("incompatible CPU")
+            raise PackageError("cpu", "incompatible CPU")
         (root / "payload").rename(destination)
         print(f"Verified {kind} from {info['commit']}")
 
@@ -527,5 +574,25 @@ def main():
         unpack(args.archive, args.kind, args.prefix, inspect_only=args.command == "inspect")
 
 
+def cli():
+    # A package or its filenames can be supplied by another job. Keep
+    # diagnostics bounded and independent of all paths and manifest text.
+    try:
+        main()
+        return 0
+    except PackageError as exc:
+        code = exc.code
+    except (tarfile.TarError, gzip.BadGzipFile, EOFError, zlib.error):
+        code = "archive"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        code = "inventory"
+    except subprocess.CalledProcessError:
+        code = "source"
+    except OSError:
+        code = "io"
+    print("QA_PACKAGE_ERROR:" + code, file=sys.stderr)
+    return 1
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(cli())

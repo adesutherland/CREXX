@@ -1,6 +1,7 @@
 """Package transition checks. GEN-01 itself owns compilation and VM results."""
 import argparse
 from contextlib import redirect_stdout
+import hashlib
 import importlib.util
 from io import StringIO
 import json
@@ -13,6 +14,51 @@ spec = importlib.util.spec_from_file_location(
     "generations", Path(__file__).resolve().parents[1] / "qa-generations.py")
 gen = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gen)
+spec = importlib.util.spec_from_file_location(
+    "generation_inputs", Path(__file__).resolve().parents[1] / "qa-generation-inputs.py")
+inputs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inputs)
+
+
+class WindowsInputs(unittest.TestCase):
+    def test_restore_repo_bytes_before_source_identity(self):
+        fixture = Path(gen.COMPILERS) / "tests/levelb"
+        members = {
+            Path("lib/rxfnsb/rexx/trace.crexx"): b"options levelb\nsay 1 +,\n  2\n",
+            Path("lib/rxfnsb/rxas/fixture.rxas"): b"literal\r\n",
+            Path("langtools/grammar/levell.levell"): b"grammar\n",
+            Path("scripts/qa-generations.py"): b"# driver\n",
+            Path("lib/rxfnsb/unicode/data/unicode-17.0.0/SHA256SUMS"): b"pinned\n",
+            Path("lib/rxfnsb/unicode/data/unicode-17.0.0/data.txt"): b"unchanged\r\n",
+            **{fixture / (name + ".crexx"): b"options levelb\n"
+               for name in ("nested", "sdk", "generation", "generation_sources")},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index = bytearray()
+            for rel, data in members.items():
+                path = root / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                oid = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+                index.extend(f"100644 {oid} 0\t{rel.as_posix()}\0".encode())
+            identity = gen.sources(root)
+            for rel, data in members.items():
+                if b"\r" not in data:
+                    (root / rel).write_bytes(data.replace(b"\n", b"\r\n"))
+            self.assertNotEqual(gen.sources(root), identity)
+            with patch.object(inputs.subprocess, "check_output", return_value=bytes(index)):
+                files = list(inputs.tracked_inputs())
+            self.assertNotIn(Path("lib/rxfnsb/unicode/data/unicode-17.0.0/data.txt"), dict(files))
+            self.assertEqual(inputs.stage_inputs(root, files), 8)
+            self.assertEqual(gen.sources(root), identity)
+            self.assertEqual(inputs.stage_inputs(root, files), 0)
+            for rel, data in members.items():
+                self.assertEqual((root / rel).read_bytes(), data)
+            (root / fixture / "sdk.crexx").write_bytes(b"edited\r\n")
+            with self.assertRaisesRegex(ValueError, "unexpected generation input change"):
+                inputs.stage_inputs(root, files)
+            self.assertEqual((root / fixture / "sdk.crexx").read_bytes(), b"edited\r\n")
 
 
 def populate(root, stage):
