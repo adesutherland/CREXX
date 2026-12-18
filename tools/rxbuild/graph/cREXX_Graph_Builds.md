@@ -4,6 +4,12 @@
 
 The current `rxbuild` graph implementation is a second build model developed alongside the existing legacy build process.
 
+Graph plans have two equivalent authoring formats. The compact `steps` format
+is the preferred entry point for new, small hand-written plans. The original
+graph syntax remains fully supported and is preferable for complex graph
+composition, reusable rules, or detailed target declarations. Both formats
+feed the same graph validation, scheduler and build actions.
+
 The legacy `.build` format remains available through `rxbuild-legacy`. Graph plans use the separate `.graph.build` suffix and are processed by the canonical `rxbuild` command.
 
 The new implementation is inspired by Ninja, but it is not intended to be a complete Ninja clone. Its purpose is to provide a small, cREXX-oriented dependency-based build system that can be defined with a Level L grammar and executed by a cREXX reader.
@@ -81,6 +87,48 @@ DEFAULT_BUILD = migration;
 ```
 
 The logical names `grammar`, `reader` and `migration` make the dependency graph readable. The physical output files remain important internally for timestamp checks and for passing generated artefacts to the existing cREXX toolchain.
+
+## Preferred entry point: Compact Steps plans
+
+For small hand-written plans, `rxbuild` also supports an optional compact
+format. Select it with `#!rxbuild steps` as the first line. Steps use the
+Rexx-style header `name: STEP`:
+
+```text
+#!rxbuild steps
+BUILD_DIR = ".crexx-build/steps"
+
+compile: STEP
+  COMPILE PROGRAM "tools/rxbuild/build_demo.crexx"
+  OUTPUT "build_demo.rxbin"
+
+run: STEP
+  INPUT compile.OUTPUT
+  COMMAND "${BIN}\\rxvm.exe"
+  ARGS -l . *.INPUT
+  EXPECT_RC 0
+  STAMP
+
+DEFAULT run
+```
+
+`STAMP` may omit `OUTPUT`; in that case the output is automatically
+`<step-name>.stamp` below `BUILD_DIR`. An explicit `OUTPUT` takes precedence.
+References such as `compile.output`, `compile.OUTPUT`, `*.input` and
+`*.OUTPUT` are case-insensitive. Bare `input` and `output`, and quoted
+`"*.input"` or `"*.output"`, remain literal process arguments. The old
+`STEP run:` header is rejected; use `run: STEP`.
+
+The maintained example is
+[`tools/rxbuild/graph/steps.example.graph.build`](steps.example.graph.build).
+Run it from the repository root with:
+
+```powershell
+& .\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\steps.example.graph.build
+```
+
+See [`GRAPH_BUILD.md`](GRAPH_BUILD.md#compact-steps-plans) for the complete
+Steps syntax, resolution rules and diagnostics.
 
 ## What the current implementation already provides
 

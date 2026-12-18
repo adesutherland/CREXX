@@ -84,6 +84,81 @@ DEFAULT "${{BUILD_DIR}}/final.rxbin";
         rc, output = run(exe, root, plan, "--rebuild")
         require(rc == 0 and output.count("RXBUILD: built ") == 2, "rebuild mode failed", output)
 
+        compact_plan = test_root / "compact.steps.graph.build"
+        compact_output_dir = output_dir + "/compact"
+        compact_plan.write_text(
+            f'''#!rxbuild steps\r\nBUILD_DIR = "{compact_output_dir}"\r\n
+prepare: sTeP\r\n    cOmPiLe pRoGrAm "{source}"\r\n    oUtPuT "prepare.rxbin"\r\n\r\n
+final: STEP\r\n    COMPILE PROGRAM "{source}"\r\n    OUTPUT "final.rxbin"\r\n    aFtEr prepare\r\n\r\ndEfAuLt final\r\n''',
+            encoding="utf-8-sig",
+            newline="",
+        )
+        rc, output = run(exe, root, compact_plan)
+        require(
+            rc == 0
+            and output.count("RXBUILD: built ") == 2
+            and (root / compact_output_dir / "final.rxbin").is_file(),
+            "compact steps graph build failed",
+            output,
+        )
+        unknown_marker = test_root / "unknown.steps.graph.build"
+        unknown_marker.write_text("#!rxbuild future\n", encoding="utf-8", newline="\n")
+        rc, output = run(exe, root, unknown_marker)
+        require(
+            rc == 4 and "unknown #!rxbuild format or version in line 1" in output,
+            "unknown compact graph marker was not rejected",
+            output,
+        )
+        old_header = test_root / "old-header.steps.graph.build"
+        old_header.write_text(
+            "#!rxbuild steps\nSTEP old:\n    OUTPUT \"old.stamp\"\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        rc, output = run(exe, root, old_header)
+        require(
+            rc == 4 and "old step header" in output and "name: STEP" in output,
+            "old compact step header was not rejected with migration guidance",
+            output,
+        )
+
+        stamp_plan = test_root / "default-stamp.steps.graph.build"
+        stamp_output_dir = output_dir + "/default-stamp"
+        if os.name == "nt":
+            stamp_command = "cmd.exe"
+            stamp_args = "/d /c exit 0"
+        else:
+            stamp_command = "sh"
+            stamp_args = '-c "exit 0"'
+        write_plan(
+            stamp_plan,
+            f'''#!rxbuild steps
+BUILD_DIR = "{stamp_output_dir}"
+run: STEP
+  INPUT "{source}"
+  COMMAND "{stamp_command}"
+  ARGS {stamp_args}
+  EXPECT_RC 0
+  STAMP
+consumer: STEP
+  INPUT run.OUTPUT
+  COMMAND "{stamp_command}"
+  ARGS {stamp_args}
+  EXPECT_RC 0
+  STAMP
+DEFAULT consumer
+''',
+        )
+        rc, output = run(exe, root, stamp_plan, "--verbose")
+        require(
+            rc == 0
+            and (root / stamp_output_dir / "run.stamp").is_file()
+            and (root / stamp_output_dir / "consumer.stamp").is_file()
+            and "depends=" in output,
+            "default STAMP output or named output reference failed",
+            output,
+        )
+
         rebuild_setting_plan = test_root / "rebuild-setting.graph.build"
         rebuild_setting_output = output_dir + "/rebuild-setting.rxbin"
         write_plan(

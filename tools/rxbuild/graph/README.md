@@ -4,8 +4,52 @@ This directory contains the canonical Ninja-inspired build graph reader for
 `rxbuild`. Existing `.build` plans remain supported by the separately named
 `rxbuild-legacy` compatibility executable while they are migrated.
 
-See [GRAPH_BUILD.md](GRAPH_BUILD.md) for the current syntax and supported
-behavior.
+For new, small hand-written plans, the compact `steps` format is the
+preferred entry point. The original graph syntax remains fully supported and
+is the better choice when a plan needs complex composition or fine-grained
+graph declarations. Both formats use the same scheduler and build actions.
+
+See [GRAPH_BUILD.md](GRAPH_BUILD.md) for the complete syntax and supported
+behavior of both formats.
+
+## Preferred entry point: compact `steps` plans
+
+For a small hand-written plan, the optional Steps format can be selected with
+`#!rxbuild steps` as the first line.  It uses Rexx-style step headers:
+
+```text
+#!rxbuild steps
+BUILD_DIR = ".crexx-build/rxbuild-steps-example"
+
+compile: STEP
+    COMPILE PROGRAM "tools/rxbuild/build_demo.crexx"
+    OUTPUT "build_demo.rxbin"
+
+run: STEP
+    INPUT compile.OUTPUT
+    COMMAND "${BIN}\\rxvm.exe"
+    ARGS -l . *.INPUT
+    EXPECT_RC 0
+    STAMP
+
+DEFAULT run
+```
+
+`STAMP` without `OUTPUT` creates `<step-name>.stamp` below `BUILD_DIR`;
+an explicit `OUTPUT` takes precedence.  References such as `compile.output`,
+`compile.OUTPUT`, `*.input` and `*.OUTPUT` are case-insensitive.  Bare
+`input` and `output`, and quoted `"*.input"` or `"*.output"`, remain literal
+process arguments.  The old `STEP run:` header is not part of this syntax.
+
+The maintained example is [`steps.example.graph.build`](steps.example.graph.build).
+Run it from the repository root with:
+
+```powershell
+& .\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\steps.example.graph.build
+```
+
+See [the complete Steps reference](GRAPH_BUILD.md#compact-steps-plans) for
+supported actions, references and diagnostics.
 
 The graph language accepts rules, build targets, physical and logical
 dependency edges, string variables, and physical or logical default targets.

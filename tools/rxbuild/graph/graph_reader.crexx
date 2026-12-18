@@ -208,6 +208,19 @@ load_graph: procedure = .int
     say 'RXBUILD_IO: cannot read ' || path
     return 2
   end
+  format = steps_graph_format(source)
+  if format = 'unknown' then do
+    say path || ': RXBUILD_PARSE: unknown #!rxbuild format or version in line 1'
+    return 4
+  end
+  if format = 'steps' then do
+    translated = steps_graph_translate(source,path)
+    if left(translated,14) = 'RXBUILD_ERROR:' then do
+      say path || ': ' || translated
+      return 4
+    end
+    source = translated as .binary
+  end
   request = .lllanguage..request(rxgraphgrammar..language(),source)
   status = request.parse()
   if status <> 0 then do
@@ -1581,7 +1594,7 @@ build_target: procedure = .int
     end
     if action = 'COMPILE RXPP' then rc = compile_rxpp(name,inputs[1],deps,toolchain_dir,environment_names,environment_values,unset_environment)
     else if action = 'COMPILE RXPP PROGRAM' then rc = compile_rxpp_program(name,inputs[1],deps,toolchain_dir,environment_names,environment_values,unset_environment)
-    else if action = 'COMMAND' then rc = run_command_action(workdir,argument,argument_value,runtime_args,environment_names,environment_values,unset_environment)
+    else if action = 'COMMAND' then rc = run_command_action(name,workdir,argument,argument_value,runtime_args,stdin,environment_names,environment_values,unset_environment)
     else if action = 'COMPILE PROGRAM' then rc = compile_program(dir,inputs[1],output_name,deps,toolchain_dir,environment_names,environment_values,unset_environment)
     else if action = 'COMPILE GRAMMAR' then rc = compile_grammar(dir,inputs[1],output_name,toolchain_dir,environment_names,environment_values,unset_environment)
     else if action = 'COMPILE READER' then do
@@ -1808,6 +1821,22 @@ run_command: procedure = .int
   address crexx "run :argv[]" input input_lines output captured error errors
   restore_rc = restore_environment(environment_names,unset_environment,previous_values,previous_present)
   if restore_rc <> 0 & rc = 0 then rc = restore_rc
+  if label = 'COMMAND' & rc = 0 then do
+    if captured[0] <> 0 then do
+      say '>> COMMAND STDOUT'
+      do i = 1 to captured[0]
+        say captured[i]
+      end
+      say '>> END COMMAND STDOUT'
+    end
+    if errors[0] <> 0 then do
+      say '>> COMMAND STDERR'
+      do i = 1 to errors[0]
+        say errors[i]
+      end
+      say '>> END COMMAND STDERR'
+    end
+  end
   if rc <> 0 then do
     say 'RXBUILD: failed ' || label || ' rc=' || rc
     do i = 1 to captured[0]
@@ -1820,17 +1849,33 @@ run_command: procedure = .int
   return rc
 
 run_command_action: procedure = .int
-  arg workdir = .string, executable = .string, first_argument = .string, arguments = .string[], environment_names = .string[], environment_values = .string[], unset_environment = .string[]
+  arg target_name = .string, workdir = .string, executable = .string, first_argument = .string, arguments = .string[], metadata = .string, environment_names = .string[], environment_values = .string[], unset_environment = .string[]
   argv = .string[]
   pushed = 0
   restore_rc = 0
   run_rc = 0
-  if executable = '' then return graph_error('COMMAND requires an executable')
+  expected = .int
+  expected_defined = 0
+  stamp = 0
+  if left(metadata,17) = '__RXBUILD_META__:' then do
+    meta = substr(metadata,18)
+    parse var meta expected_text ':' stamp_text
+    if expected_text <> '' then do
+      expected = expected_text as .int
+      expected_defined = 1
+    end
+    if lower(stamp_text) = '1' then stamp = 1
+  end
   argv[1] = executable
-  if first_argument <> '' then argv[2] = first_argument
+  argument_count = 0
+  if first_argument <> '' & left(first_argument,17) <> '__RXBUILD_META__:' then do
+    argument_count = argument_count + 1
+    argv[argument_count + 1] = first_argument
+  end
   do i = 1 to arguments[0]
-    if first_argument = '' then argv[i + 1] = arguments[i]
-    else argv[i + 2] = arguments[i]
+    if left(arguments[i],17) = '__RXBUILD_META__:' then iterate
+    argument_count = argument_count + 1
+    argv[argument_count + 1] = arguments[i]
   end
   input_lines = .string[]
   if workdir <> '' then do
@@ -1846,6 +1891,15 @@ run_command_action: procedure = .int
     restore_rc = rc
     rc = run_rc
     if rc = 0 & restore_rc <> 0 then rc = restore_rc
+  end
+  if expected_defined <> 0 then do
+    if rc <> expected then return graph_error('COMMAND expected exit code ' || expected || ' but received ' || rc)
+    rc = 0
+  end
+  if rc = 0 & stamp <> 0 then do
+    stamp_path = project_path(target_name)
+    if ensure_directory_tree(dirname(stamp_path)) <> 0 then return graph_error('cannot create stamp directory for ' || target_name)
+    if writebinary(stamp_path,'RXBUILD STAMP' as .binary) <> length('RXBUILD STAMP') then return graph_error('cannot create stamp for ' || target_name)
   end
   return rc
 
@@ -2470,6 +2524,358 @@ project_path: procedure = .string
   arg path = .string
   if left(path,1) = '/' | (length(path) >= 2 & substr(path,2,1) = ':') then return .rxfs..abspath(path)
   return .rxfs..abspath(project_root() || '/' || path)
+
+/*
+ * The compact "steps" spelling is deliberately an adapter, not a second
+ * scheduler.  It is lowered to the established graph language and then goes
+ * through rxgraphgrammar and the normal dependency/staleness machinery.
+ */
+steps_graph_format: procedure = .string
+  arg source = .binary
+  text = source as .string
+  if pos('#!rxbuild',text) = 2 then text = substr(text,2)
+  else if left(text,1) = 'feff'x then text = substr(text,2)
+  else if left(text,3) = 'efbbbf'x then text = substr(text,4)
+  newline = pos('0a'x,text)
+  if newline = 0 then first = text
+  else first = left(text,newline - 1)
+  if right(first,1) = '0d'x then first = left(first,length(first)-1)
+  if strip(first) = '#!rxbuild steps' then return 'steps'
+  if left(lower(strip(first)),9) = '#!rxbuild' then return 'unknown'
+  return 'legacy'
+
+steps_graph_translate: procedure = .string
+  arg source = .binary, origin = .string
+  text = source as .string
+  if pos('#!rxbuild',text) = 2 then text = substr(text,2)
+  else if left(text,1) = 'feff'x then text = substr(text,2)
+  else if left(text,3) = 'efbbbf'x then text = substr(text,4)
+  lines = steps_graph_lines(text)
+  variables = .string[]
+  step_names = .string[]
+  actions = .string[]
+  sources = .string[]
+  inputs = .string[]
+  outputs = .string[]
+  workdirs = .string[]
+  afters = .string[]
+  executables = .string[]
+  command_lists = .string[]
+  expected_values = .string[]
+  stamp_values = .string[]
+  step_lines = .int[]
+  command_args = .string[]
+  after_list = .string[]
+  i = .int
+  j = .int
+  value = .string
+  input_path = .string
+  command = .string
+  output_value = .string
+  attribute_error = .string
+  build_dir = ''
+  current = 0
+  force_value = ''
+  do line_number = 1 to lines[0]
+    line = strip(lines[line_number])
+    if line = '' | left(line,1) = '#' then iterate
+    if left(upper(line),7) = 'DEFAULT ' then do
+      tokens = steps_graph_tokens(line)
+      if tokens[0] <> 2 then return 'RXBUILD_ERROR: line ' || line_number || ': DEFAULT requires a step name'
+      call set_variable variables,'DEFAULT',steps_graph_token_value(tokens[2])
+      iterate
+    end
+    if left(upper(line),5) = 'STEP ' then return 'RXBUILD_ERROR: line ' || line_number || ': old step header; write "name: STEP"'
+    if current = 0 & steps_graph_is_step_header(line) <> 0 then do
+      call steps_graph_begin_step line,line_number,step_names,actions,sources,inputs,outputs,workdirs,afters,executables,command_lists,expected_values,stamp_values,step_lines
+      current = current + 1
+      iterate
+    end
+    if current > 0 & steps_graph_is_step_header(line) <> 0 then do
+      call steps_graph_begin_step line,line_number,step_names,actions,sources,inputs,outputs,workdirs,afters,executables,command_lists,expected_values,stamp_values,step_lines
+      current = current + 1
+      if steps_graph_index(step_names,step_names[current]) <> current then return 'RXBUILD_ERROR: line ' || line_number || ': duplicate STEP ' || step_names[current]
+      iterate
+    end
+    if current > 0 then do
+      attribute_error = steps_graph_attribute(line,current,actions,sources,inputs,outputs,workdirs,afters,executables,command_lists,expected_values,stamp_values,variables)
+      if attribute_error <> '' then return 'RXBUILD_ERROR: line ' || line_number || ': ' || attribute_error
+      iterate
+    end
+    tokens = steps_graph_tokens(line)
+    if tokens[0] < 3 then return 'RXBUILD_ERROR: line ' || line_number || ': expected NAME = VALUE'
+    key = upper(tokens[1])
+    if tokens[2] <> '=' then return 'RXBUILD_ERROR: line ' || line_number || ': expected ='
+    value = steps_graph_token_value(tokens[3])
+    if key = 'BUILD_DIR' then build_dir = value
+    else if key = 'FORCE' then force_value = lower(value)
+    else call set_variable variables,key,value
+  end
+  if current = 0 | step_names[0] = 0 then return 'RXBUILD_ERROR: no STEP definitions'
+  if build_dir = '' then build_dir = '.crexx-build'
+  call set_variable variables,'BUILD_DIR',build_dir
+  do i = 1 to step_names[0]
+    if actions[i] = '' then return 'RXBUILD_ERROR: STEP ' || step_names[i] || ' has no action'
+    if outputs[i] = '' & stamp_values[i] = '1' then outputs[i] = step_names[i] || '.stamp'
+    if outputs[i] = '' then return 'RXBUILD_ERROR: STEP ' || step_names[i] || ' has no OUTPUT'
+    output_value = substitute_value(outputs[i],variables)
+    if substitution_error(output_value) then return 'RXBUILD_ERROR: STEP ' || step_names[i] || ' ' || output_value
+    outputs[i] = steps_graph_output_path(output_value,build_dir)
+    if actions[i] = 'COMPILE GRAMMAR' | actions[i] = 'COMPILE PROGRAM' then do
+      if sources[i] = '' then return 'RXBUILD_ERROR: STEP ' || step_names[i] || ' has no source'
+      sources[i] = substitute_value(sources[i],variables)
+    end
+  end
+  result = ''
+  if force_value <> '' then result = result || 'FORCE = "' || force_value || '";' || '0a'x
+  rule_names = .string[]
+  do i = 1 to step_names[0]
+    rule_names[i] = '__RXBUILD_STEPS_RULE_' || i
+    result = result || 'RULE ' || rule_names[i] || ' ACTION = ' || steps_graph_quote(actions[i]) || ' END RULE;' || '0a'x
+  end
+  do i = 1 to step_names[0]
+    logical_deps = .string[]
+    input_path = inputs[i]
+    if actions[i] = 'COMPILE GRAMMAR' | actions[i] = 'COMPILE PROGRAM' then input_path = sources[i]
+    if input_path = '' & steps_graph_has_ref(command_lists[i],'*.input') then return 'RXBUILD_ERROR: line ' || step_lines[i] || ': STEP ' || step_names[i] || ' uses *.input but has no INPUT'
+    if input_path <> '' then do
+      input_path = steps_graph_resolve(input_path,input_path,outputs[i],step_names,outputs,logical_deps,variables)
+      if left(input_path,14) = 'RXBUILD_ERROR:' then return input_path
+    end
+    command = executables[i]
+    if command <> '' then do
+      command = steps_graph_resolve(command,input_path,outputs[i],step_names,outputs,logical_deps,variables)
+      if left(command,14) = 'RXBUILD_ERROR:' then return command
+      command_args = steps_graph_split(command_lists[i])
+      do j = 1 to command_args[0]
+        value = command_args[j]
+        value = steps_graph_resolve(value,input_path,outputs[i],step_names,outputs,logical_deps,variables)
+        if left(value,14) = 'RXBUILD_ERROR:' then return value
+      end
+    end
+    after_list = steps_graph_split(afters[i])
+    do j = 1 to after_list[0]
+      if member(step_names,after_list[j]) = 0 then return 'RXBUILD_ERROR: unknown AFTER step ' || after_list[j]
+      call steps_graph_add_dep logical_deps,after_list[j]
+    end
+    result = result || 'BUILD ' || steps_graph_quote(outputs[i]) || ' BUILD_NAME = ' || step_names[i] || ' RULE = ' || rule_names[i] || ' INPUT = ' || steps_graph_quote(input_path)
+    do j = 1 to logical_deps[0]
+      result = result || ' DEPENDS_ON_BUILD = ' || logical_deps[j]
+    end
+    if workdirs[i] <> '' then result = result || ' WORK_DIR = ' || steps_graph_quote(substitute_value(workdirs[i],variables))
+    if actions[i] = 'COMMAND' then do
+      if command = '' then return 'RXBUILD_ERROR: STEP ' || step_names[i] || ' COMMAND has no executable'
+      result = result || ' ARGUMENT = ' || steps_graph_quote(command)
+      do j = 1 to command_args[0]
+        value = steps_graph_resolve(command_args[j],input_path,outputs[i],step_names,outputs,logical_deps,variables)
+        if left(value,14) = 'RXBUILD_ERROR:' then return value
+        result = result || ' ' || steps_graph_quote(value)
+      end
+      if expected_values[i] <> '' | stamp_values[i] = '1' then result = result || ' STDIN = ' || steps_graph_quote('__RXBUILD_META__:' || expected_values[i] || ':' || stamp_values[i])
+    end
+    result = result || ' END BUILD;' || '0a'x
+  end
+  default_name = 'run'
+  if variable_value(variables,'DEFAULT') <> '' then default_name = variable_value(variables,'DEFAULT')
+  result = result || 'DEFAULT_BUILD = ' || default_name || ';' || '0a'x
+  return result
+
+steps_graph_lines: procedure = .string[]
+  arg text = .string
+  lines = .string[]
+  line_text = .string
+  start = 1
+  do while start <= length(text)
+    finish = pos('0a'x,text,start)
+    if finish = 0 then do
+      line_text = substr(text,start)
+      start = length(text) + 1
+    end
+    else do
+      line_text = substr(text,start,finish-start)
+      start = finish + 1
+    end
+    if right(line_text,1) = '0d'x then line_text = left(line_text,length(line_text)-1)
+    lines[lines[0] + 1] = line_text
+  end
+  return lines
+
+steps_graph_tokens: procedure = .string[]
+  arg line = .string
+  tokens = .string[]
+  i = 1
+  do while i <= length(line)
+    do while i <= length(line) & (substr(line,i,1) = ' ' | substr(line,i,1) = '09'x)
+      i = i + 1
+    end
+    if i > length(line) then leave
+    token = ''
+    if substr(line,i,1) = '"' then do
+      token = steps_graph_quoted_prefix()
+      i = i + 1
+      do while i <= length(line)
+        character = substr(line,i,1)
+        if character = '"' then do
+          if i < length(line) & substr(line,i+1,1) = '"' then do
+            token = token || '"'
+            i = i + 2
+            iterate
+          end
+          i = i + 1
+          leave
+        end
+        token = token || character
+        i = i + 1
+      end
+    end
+    else do
+      do while i <= length(line) & substr(line,i,1) <> ' ' & substr(line,i,1) <> '09'x
+        token = token || substr(line,i,1)
+        i = i + 1
+      end
+    end
+    tokens[tokens[0] + 1] = token
+  end
+  return tokens
+
+steps_graph_quoted_prefix: procedure = .string
+  return '__RXBUILD_QUOTED__'
+
+steps_graph_token_value: procedure = .string
+  arg value = .string
+  prefix = steps_graph_quoted_prefix()
+  if left(value,length(prefix)) = prefix then return substr(value,length(prefix) + 1)
+  return value
+
+steps_graph_begin_step: procedure = .int
+  arg line = .string, source_line = .int, expose names = .string[], expose actions = .string[], expose sources = .string[], expose inputs = .string[], expose outputs = .string[], expose workdirs = .string[], expose afters = .string[], expose executables = .string[], expose command_lists = .string[], expose expected_values = .string[], expose stamp_values = .string[], expose step_lines = .int[]
+  colon = lastpos(':',strip(line))
+  if colon < 2 then return -1
+  name = strip(left(strip(line),colon-1))
+  if name = '' then return -1
+  names[names[0] + 1] = name
+  step_lines[names[0]] = source_line
+  return names[0]
+
+steps_graph_is_step_header: procedure = .int
+  arg line = .string
+  text = strip(line)
+  colon = lastpos(':',text)
+  if colon < 2 then return 0
+  return upper(strip(substr(text,colon + 1))) = 'STEP'
+
+steps_graph_has_ref: procedure = .int
+  arg value = .string, wanted = .string
+  parts = steps_graph_split(value)
+  do i = 1 to parts[0]
+    if lower(parts[i]) = lower(wanted) then return 1
+  end
+  return 0
+
+steps_graph_attribute: procedure = .string
+  arg line = .string, index = .int, expose actions = .string[], expose sources = .string[], expose inputs = .string[], expose outputs = .string[], expose workdirs = .string[], expose afters = .string[], expose executables = .string[], expose command_lists = .string[], expose expected_values = .string[], expose stamp_values = .string[], variables = .string[]
+  i = .int
+  tokens = steps_graph_tokens(line)
+  if tokens[0] = 1 & upper(tokens[1]) = 'STAMP' then do
+    stamp_values[index] = '1'
+    return ''
+  end
+  if tokens[0] < 2 then return 'expected keyword and value'
+  key = upper(tokens[1])
+  if key = 'COMPILE' then do
+    if tokens[0] < 3 then return 'COMPILE requires PROGRAM or GRAMMAR and a source'
+    actions[index] = 'COMPILE ' || upper(tokens[2])
+    if actions[index] <> 'COMPILE PROGRAM' & actions[index] <> 'COMPILE GRAMMAR' then return 'unsupported compile action'
+    sources[index] = steps_graph_token_value(tokens[3])
+  end
+  else if key = 'INPUT' then inputs[index] = steps_graph_token_value(tokens[2])
+  else if key = 'OUTPUT' then outputs[index] = steps_graph_token_value(tokens[2])
+  else if key = 'WORKDIR' then workdirs[index] = steps_graph_token_value(tokens[2])
+  else if key = 'COMMAND' then do
+    actions[index] = 'COMMAND'
+    if tokens[0] < 2 then return 'COMMAND requires an executable'
+    executables[index] = steps_graph_token_value(tokens[2])
+    do i = 3 to tokens[0]
+      if command_lists[index] <> '' then command_lists[index] = command_lists[index] || '0b'x
+      command_lists[index] = command_lists[index] || tokens[i]
+    end
+  end
+  else if key = 'ARGS' then do
+    do i = 2 to tokens[0]
+      if command_lists[index] <> '' then command_lists[index] = command_lists[index] || '0b'x
+      command_lists[index] = command_lists[index] || tokens[i]
+    end
+  end
+  else if key = 'AFTER' then afters[index] = steps_graph_token_value(tokens[2])
+  else if key = 'EXPECT_RC' then expected_values[index] = steps_graph_token_value(tokens[2])
+  else if key = 'STAMP' then stamp_values[index] = '1'
+  else return 'unknown STEP attribute ' || tokens[1]
+  return ''
+
+steps_graph_output_path: procedure = .string
+  arg value = .string, build_dir = .string
+  if left(value,1) = '/' | (length(value) >= 2 & substr(value,2,1) = ':') then return value
+  return build_dir || '/' || value
+
+steps_graph_quote: procedure = .string
+  arg value = .string
+  return '"' || changestr('"',value,'""') || '"'
+
+steps_graph_split: procedure = .string[]
+  arg value = .string
+  result = .string[]
+  if value = '' then return result
+  start = 1
+  do while start <= length(value)
+    finish = pos('0b'x,value,start)
+    if finish = 0 then do
+      result[result[0] + 1] = substr(value,start)
+      leave
+    end
+    result[result[0] + 1] = substr(value,start,finish-start)
+    start = finish + 1
+  end
+  return result
+
+steps_graph_add_dep: procedure
+  arg expose deps = .string[], value = .string
+  if member(deps,value) = 0 then deps[deps[0] + 1] = value
+
+steps_graph_resolve: procedure = .string
+  arg value = .string, current_input = .string, current_output = .string, names = .string[], outputs = .string[], expose deps = .string[], variables = .string[]
+  prefix = steps_graph_quoted_prefix()
+  quoted = 0
+  if left(value,length(prefix)) = prefix then do
+    quoted = 1
+    value = substr(value,length(prefix) + 1)
+  end
+  result = substitute_value(value,variables)
+  if left(result,27) = 'RXBUILD substitution error:' then return 'RXBUILD_ERROR: ' || result
+  if quoted <> 0 then return result
+  if left(result,2) = '*.' & lower(substr(result,3)) = 'input' then do
+    if current_input = '' then return 'RXBUILD_ERROR: current step has no INPUT for ' || result
+    return current_input
+  end
+  if left(result,2) = '*.' & lower(substr(result,3)) = 'output' then do
+    if current_output = '' then return 'RXBUILD_ERROR: current step has no OUTPUT for ' || result
+    return current_output
+  end
+  dot = lastpos('.',result)
+  if dot > 1 & lower(substr(result,dot + 1)) = 'output' then do
+    owner = left(result,dot - 1)
+    owner_index = steps_graph_index(names,owner)
+    if owner_index = 0 then return 'RXBUILD_ERROR: unknown output reference ' || result
+    call steps_graph_add_dep deps,owner
+    return outputs[owner_index]
+  end
+  return result
+
+steps_graph_index: procedure = .int
+  arg values = .string[], wanted = .string
+  do i = 1 to values[0]
+    if values[i] = wanted then return i
+  end
+  return 0
 
 target_display: procedure = .string
   arg path = .string

@@ -443,6 +443,8 @@ changing the program's text.
   repeatable `OUTPUT` attributes may declare additional outputs. `WORK_DIR`
   temporarily changes the command's logical working directory, and verbose
   output reports the resolved executable, arguments, and working directory.
+  Successful command stdout and stderr are grouped in the build log between
+  `>> COMMAND STDOUT`/`>> END COMMAND STDOUT` and corresponding stderr markers.
 - Each action requires exactly one `INPUT`. The compile actions produce the
   declared `.rxbin` output through the existing cREXX toolchain. `COMPILE
   READER` requires one grammar dependency. `COMPILE APPLICATION` requires
@@ -462,6 +464,79 @@ changing the program's text.
 - `BUILD_NAME` is an optional logical alias for a physical output target.
   `DEPENDS_ON_BUILD` and `DEFAULT_BUILD` use those aliases; physical output
   paths remain the artifact and timestamp identities.
+
+## Preferred entry point: compact `steps` plans
+
+The compact `steps` format is the recommended starting point for new,
+small hand-written plans. It is not a separate build engine: it is translated
+to the same graph representation and uses the same validation, scheduler and
+actions as the original graph syntax. Use the original syntax when a plan
+needs complex composition, reusable rules or detailed graph declarations.
+
+For small, hand-written plans an optional line-oriented spelling is available.
+It is selected only by the first-line marker `#!rxbuild steps`; ordinary graph
+files continue to use the syntax above.  The compact reader lowers the plan to
+the same rules and targets, so scheduling, fingerprints, parallelism and
+diagnostics remain those of the normal graph reader.
+
+```text
+#!rxbuild steps
+BUILD_DIR = ".crexx-build/example"
+BIN = "cmake-build-release/bin"
+FORCE = true
+
+compile: STEP
+    COMPILE PROGRAM "examples/hello.crexx"
+    OUTPUT "hello.rxbin"
+
+run: STEP
+    INPUT compile.output
+    OUTPUT "run.stamp"
+    COMMAND "${BIN}/rxvm.exe"
+    ARGS *.input -a
+    EXPECT_RC 0
+    STAMP
+
+DEFAULT run
+```
+
+`BUILD_DIR` prefixes relative outputs.  Variables are expanded as `${NAME}`.
+Each `STEP` has one action (`COMPILE PROGRAM`, `COMPILE GRAMMAR`, or
+`COMMAND`) and one `OUTPUT`.  `INPUT`, `COMMAND` and `ARGS` may use
+`*.input`, `*.output`, or `step.output`; an output reference also creates a
+scheduler edge.  The bare words `input` and `output` are ordinary process
+arguments.  Quoted `"*.input"` and `"*.output"` are also ordinary literal
+arguments.  The field name after the dot is case-insensitive: `step.output`,
+`step.OUTPUT` and `step.OutPut` are equivalent, as are `*.input` and
+`*.INPUT`.  Only the supported fields `input` and `output` are recognized;
+`step.input` is not a valid output reference.
+`AFTER name` is an explicit logical dependency.  Quoted values remain one
+argument, including paths containing spaces.  `FORCE = true` is equivalent to
+the existing root force policy.
+
+`EXPECT_RC n` makes a command successful only when its exact process status is
+`n`.  `STAMP` creates the declared output after that successful command; it is
+useful for phony run steps whose command does not create a file.  If a STAMP
+step has no `OUTPUT`, its default output is `<step-name>.stamp` below
+`BUILD_DIR`; an explicit `OUTPUT` always takes precedence.  The compact
+form currently has no shell expansion or implicit command templates.  An
+unknown `#!rxbuild` marker is rejected rather than being interpreted as an old
+graph.
+
+The repository contains a complete example at
+[`experiments/fortranIV/fortranIV_matrix.steps.graph.build`](../../../experiments/fortranIV/fortranIV_matrix.steps.graph.build).  Run it from the project root with:
+
+```powershell
+& .\cmake-build-release\bin\rxbuild.exe experiments\fortranIV\fortranIV_matrix.steps.graph.build
+```
+
+A small RXBUILD-only example, without Fortran, is available at
+[`steps.example.graph.build`](steps.example.graph.build).  It compiles the
+existing `tools/rxbuild/build_demo.crexx`, passes both a resolved current-input
+reference and a literal argument, and uses the default `run.stamp` output.
+
+It builds the Level-L grammar, Fortran frontend, cREXX/S backend, RXAS and
+RXBIN, then runs the matrix example and writes `.steps-build/run.stamp`.
 
 ## Not supported yet
 
