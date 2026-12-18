@@ -67,6 +67,8 @@ Options:
   --fixture-exclude-any REGEX
                          Pass CTest --fixture-exclude-any.
   --log-root DIR         Parent directory for run logs. Default: BUILD_DIR/asan-logs.
+                         For --phase rxvm use a directory outside the ordinary
+                         build. The default is its sibling BUILD_DIR-asan-logs.
   --tail-lines N         Lines printed on progress/failure. Default: 80.
   --poll-seconds N       Seconds between live tail updates. Default: 30.
   --no-live-tail         Do not print periodic tails while a command runs.
@@ -281,7 +283,7 @@ run_selected_build() {
 
 run_rxvm_pair() {
     local donor root mode
-    donor=$(cd "$build_dir" && pwd -P)
+    donor=$build_dir
     root=$log_dir_abs
     # The ordinary build owns these images. No instrumented language tool
     # or provider is admitted into its fixture preparation.
@@ -469,11 +471,21 @@ else
     exclude_label='^performance-measurement$'
 fi
 
-if [[ -z "$log_root" ]]; then
-    log_root="$build_dir/asan-logs"
+if [[ "$phase" == rxvm ]]; then
+    # The run directory also contains the instrumented builds. Resolve aliases
+    # before choosing a sibling and before passing build paths to CMake.
+    build_dir=$(cd -- "$build_dir" && pwd -P)
+    log_root=${log_root:-"$build_dir-asan-logs"}
+    mkdir -p "$log_root"
+    log_root=$(cd -- "$log_root" && pwd -P)
+    if [[ "$log_root/" == "$build_dir/"* ]]; then
+        die "RXVM --log-root must be outside the ordinary build"
+    fi
+else
+    log_root=${log_root:-"$build_dir/asan-logs"}
+    mkdir -p "$log_root"
 fi
 timestamp=$(date +%Y%m%d-%H%M%S)
-mkdir -p "$log_root"
 log_dir=$(mktemp -d "$log_root/$timestamp-$phase.XXXXXX")
 log_dir_abs=$(cd "$log_dir" && pwd)
 ln -sfn "$log_dir_abs" "$log_root/latest"

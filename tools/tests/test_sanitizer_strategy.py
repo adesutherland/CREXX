@@ -60,6 +60,36 @@ class Strategy(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'missing RXVM feature checks: omitted'):
                 P.profile_names(self.root, 'rxvm', {'tests': [{'name': 'kept', 'properties': []}]})
 
+    @unittest.skipIf(os.name == 'nt', 'The RXVM pair runs on Linux and Apple')
+    def test_rxvm_run_directory_is_outside_the_ordinary_build(self):
+        # Stop at donor validation, before any compiler invocation.
+        donor = self.root / 'ordinary'
+        donor.mkdir()
+        alias = self.root / 'alias'
+        alias.symlink_to(donor, target_is_directory=True)
+        runner = ROOT / 'tools/asan-run.sh'
+        args = (runner, '--phase', 'rxvm', '--build-dir', alias, '--no-live-tail')
+        for extra, expected in [((), self.root / 'ordinary-asan-logs'),
+                                (('--log-root', self.root / 'custom'), self.root / 'custom')]:
+            result = command(*args, *extra, success=False)
+            run = (expected / 'latest').resolve()
+            self.assertTrue(run.is_dir(), result.stdout)
+            self.assertNotIn(donor.resolve(), run.parents)
+            self.assertEqual((run / 'current.name').read_text().strip(), 'ordinary-check')
+        result = command(*args, '--log-root', alias / 'nested', success=False)
+        self.assertIn('outside the ordinary build', result.stdout)
+
+    def test_rxvm_donor_prepares_initializer_lineage(self):
+        # Inspect the actual CTest build graph, independent of leftover bytecode.
+        if os.name == 'nt' or not Path('build.ninja').is_file() or not Path(F.CONFIG).is_file():
+            self.skipTest('requires a configured Ninja build')
+        ninja = F.json_read(F.CONFIG)['CMAKE_MAKE_PROGRAM']
+        if 'qa-rxvm-inputs:' not in command(ninja, '-t', 'targets').stdout:
+            self.skipTest('requires the two-engine RXVM donor target')
+        graph = command(ninja, '-t', 'graph', 'qa-rxvm-inputs').stdout
+        self.assertTrue('interpreter/test_initializer_lineage.rxbin' in graph,
+                        'qa-rxvm-inputs must assemble the initializer lineage fixture')
+
     def test_component_memory_cadence_and_regressions(self):
         self.assertIn('sustained_vm_values_rxtvm', P.MEMORY_TESTS)
         for name in ('future_functional_contract', 'classic_expression_contract_opt',

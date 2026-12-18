@@ -66,6 +66,22 @@ but stopped when `rxbuild_graph` reached its 180-second CTest limit, with no
 ASan/LSan report in the retained diagnostic artifact. Codex owns an isolated
 unchanged replay and scheduling review if that broad QA gate is resumed.
 
+## SAN-QA-033 — targeted RXVM preparation from a clean ordinary build
+
+**Closed for runner preparation.** At `084cfb9f8`, the documented
+[`--phase rxvm` command](ai-context/CREXX_ASAN_TESTING.md#targeted-rxvm-qualification)
+placed the runtime build inside its ordinary donor. Fixture validation
+requires disjoint trees. With a separate log root, a fresh donor still
+lacked `test_initializer_lineage.rxbin` because `qa-rxvm-inputs` omitted
+its producer. Neither failure involved a memory diagnostic.
+
+The Build Steward moved the default RXVM run directory beside the donor
+and added the initializer fixture to the ordinary target. The sanitizer
+strategy tests check directory selection and the Ninja dependency graph.
+Both checks passed on macOS and Linux ARM64. A clean macOS ARM64 run
+prepared the fixture automatically and passed dispatch, runtime and both
+native audits. Linux leak qualification remains a separate check.
+
 ## SAN-QA-032 — imported declaration exporter loads instrumented providers
 
 The Build Steward reproduced this during focused RXVM preparation at

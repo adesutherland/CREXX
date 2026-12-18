@@ -44,9 +44,13 @@ The ordinary build supplies the bootstrap tools and selected bytecode inputs.
 tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug --build-jobs 8 --test-jobs 8
 ```
 
-The command builds `qa-rxvm-inputs`, seals the donor and creates two fresh
-instrumented trees. Linux enables leak detection for builds and tests. Apple
-ASan has no leak detector. Both stages must qualify.
+The command builds `qa-rxvm-inputs`, including the initializer lineage fixture,
+seals the donor and creates two fresh instrumented trees. The RXVM run directory
+holds both trees and their logs. It defaults to a sibling of the ordinary build
+(`cmake-build-debug-asan-logs/` above). Keep any explicit `--log-root` outside
+the ordinary build so the instrumented trees remain separate from the donor.
+Linux enables leak detection for builds and tests. Apple ASan has no leak
+detector. Both stages must qualify.
 
 1. The counter build runs the handwritten VM inputs on `rxbvm` and `rxtvm`
    with JIT off. Normal and unoptimised input forms exercise different

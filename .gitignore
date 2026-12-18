@@ -56,6 +56,7 @@ dkms.conf
 # CMAKE / local build & test output roots
 cmake-build*/
 /build/
+/build-asan-logs/
 /output/
 CMakeLists.txt.user
 CMakeCache.txt
