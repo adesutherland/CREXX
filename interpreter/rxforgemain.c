@@ -43,6 +43,7 @@
 
 #include "platform.h"
 #include "rxbin.h"
+#include "../binutils/rxcore_bindings.h"
 #include "rxvmintp.h"
 #include "rxvmplugin_framework.h"
 #include "rxvm.h"
@@ -487,6 +488,36 @@ static char *find_static_provider_archive(const char *sdk_bin, const char *provi
     return NULL;
 }
 
+/* Linked images retain core provider metadata for runtime binding. Only
+ * exact catalogue matches are supplied by the VM archive. */
+static enum rx_core_binding_class forge_provider_binding(
+        const module *m, const char *pid, const char *symbol) {
+    int offset = m->meta_head;
+    size_t remaining = m->segment.const_size / 8u + 1u;
+    if (!symbol) return RX_CORE_BINDING_CONFLICT;
+    while (offset >= 0 && remaining--) {
+        const meta_entry *entry;
+        size_t pos = (size_t)offset;
+        if (pos > m->segment.const_size ||
+            m->segment.const_size - pos < sizeof(meta_entry)) break;
+        entry = (const meta_entry *)(m->segment.const_pool + pos);
+        if (entry->base.type == META_FUNC &&
+            entry->base.size_in_pool >= sizeof(meta_func_constant) &&
+            entry->base.size_in_pool <= m->segment.const_size - pos) {
+            const meta_func_constant *fn = (const meta_func_constant *)entry;
+            const char *name = forge_meta_string(m, fn->symbol);
+            if (name && strcmp(name, symbol) == 0) {
+                return rx_core_binding_classify(pid, symbol,
+                        forge_meta_string(m, fn->option),
+                        forge_meta_string(m, fn->type),
+                        forge_meta_string(m, fn->args));
+            }
+        }
+        offset = entry->next;
+    }
+    return RX_CORE_BINDING_CONFLICT;
+}
+
 static int collect_static_providers(const rxvm_context *ctx,
                                     const char *sdk_bin,
                                     const char *provider_search,
@@ -516,6 +547,19 @@ static int collect_static_providers(const rxvm_context *ctx,
                 const meta_provider_constant *prov = (const meta_provider_constant *)entry;
                 const char *pid = forge_meta_string(m, prov->provider);
                 if (pid && *pid) {
+                    const char *symbol = forge_meta_string(m, prov->symbol);
+                    enum rx_core_binding_class binding = forge_provider_binding(m, pid, symbol);
+                    if (binding < 0) {
+                        fprintf(stderr, "ERROR: cannot validate RXPA provider '%s' for '%s'\n",
+                                pid, symbol ? symbol : "<invalid>");
+                        str_list_free(&req_ids);
+                        str_list_free(&opt_ids);
+                        return 2;
+                    }
+                    if (binding == RX_CORE_BINDING_MANDATORY) {
+                        offset = entry->next;
+                        continue;
+                    }
                     if (prov->flags & RXBIN_PROVIDER_REQUIRED) {
                         str_list_push_unique(&req_ids, pid);
                     } else {
