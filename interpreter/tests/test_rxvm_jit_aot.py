@@ -257,6 +257,30 @@ def run_forged_witness(rxforge, rxbin, flags, expected, iso, env):
     return executable, build, run
 
 
+def check_core_providers(rxas, rxforge, work, env):
+    for name, symbol, provider, result, error in [
+        ("core", "rxparse.cursor.next", "rxparse", ".int", None),
+        ("conflict", "rxparse.cursor.next", "rxparse", ".string", "rxparse does not supply compatible callable"),
+        ("external", "other.call", "absent_test_provider", ".int",
+         "required RXPA provider absent_test_provider"),
+    ]:
+        source = work / f"provider_{name}.rxas"
+        source.write_text(f""".globals=0
+cursor() .expose={symbol}
+    .meta "{symbol}"="b" "{result}" cursor() ""
+    .meta "{symbol}"=".provider" "{provider}"
+main() .locals=1
+    ret 0
+""", encoding="utf-8")
+        rxbin = assemble_witness(rxas, source, work, env)
+        output = exe_path(work / source.stem)
+        build = run_cmd([rxforge, "--no-stdlib", "-o", output, rxbin], env)
+        if error:
+            require(build.returncode != 0 and error in build.stderr, f"{name}: {build.stderr}")
+        else:
+            require(build.returncode == 0 and output.is_file(), f"{name}: {build.stderr}")
+
+
 def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
     (iso / "entries").mkdir()
     (iso / "entries" / "only.entry").touch()
@@ -814,6 +838,7 @@ def main() -> None:
         )
         require(int(iso_stats.get("root_calls", "0")) > 0, iso_exec.stderr)
 
+        check_core_providers(rxas, rxforge, work, aot_env)
         check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env)
 
         # Wrapper --no-jit forces embedded RXBIN interpreter fallback even in forged executable
