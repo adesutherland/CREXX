@@ -90,6 +90,9 @@ content tag to an OCI digest, fetches by digest, verifies the GitHub
 attestation against the develop build workflow and checks the archive and
 host before [composition](../scripts/qa-stage.py). Each new archive must
 also pass publication readback. The publisher has separate write permissions.
+On a registry or attestation timeout during publication, retry the transfer
+once. Resolve an uncertain upload before repeating it, keep a known digest
+fixed and verify a fresh download. A failed verification stops publication.
 Ordinary jobs recover missing inputs from source. A conflicting combination
 falls back to a source build. The CMake bootstrap importer independently
 checks host ABI, RXBIN, catalogue, JIT and the expected file inventory. The

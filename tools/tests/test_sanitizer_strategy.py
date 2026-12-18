@@ -313,16 +313,18 @@ expect_tool(rxc crexx-host-rxc)
         with self.assertRaisesRegex(ValueError, 'manifest changed'):
             F.bootstrap_prefix(config)
 
-    def test_vm_pair_pins_the_fetched_parser_source(self):
+    def test_vm_pair_pins_the_fetched_parser_source_and_generators(self):
         parser = str(self.root/'ordinary/_deps/dsl_syntax_highlighter-src')
         config = {'CMAKE_HOME_DIRECTORY': str(ROOT), 'DSLSH_SOURCE_DIR': parser,
                   'LLVM_DIR': str(self.root/'llvm'), 'ENABLE_PARSER_MODE': 'ON'}
-        (self.root/'CMakeCache.txt').write_text('')
+        imported = str(self.root/'verified packages')
+        (self.root/'CMakeCache.txt').write_text(f'CREXX_QA_IMPORT:PATH={imported}\n')
         for counts in (True, False):
             with patch.object(F, 'check_vm_donor', return_value=config), patch.object(F.subprocess, 'run') as run:
                 F.configure_vm(self.root, self.root/'native', self.root/'host', counts)
                 args = run.call_args.args[0]
                 self.assertIn('-DDSLSH_LOCAL_DIR=' + parser, args)
+                self.assertIn('-DCREXX_QA_IMPORT=' + imported, args)
                 self.assertNotIn('-DDSLSH_SOURCE_DIR=' + parser, args)
                 self.assertEqual('-DCREXX_ENABLE_JIT=ON' in args, not counts)
                 self.assertEqual('-DCREXX_VM_PROFILING=ON' in args, counts)

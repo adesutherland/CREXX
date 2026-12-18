@@ -107,28 +107,40 @@ def exchange(kind, profile, publish, directory, work):
     tag = f"{image}:{profile}-{key}"
     file = kind + ".tar.gz"
     work.mkdir()
-    digest = command("oras", "resolve", tag, missing_ok=True)
+    digest = ""
     pushed = False
-    if not digest:
-        if not publish:
-            raise ExchangeError("no matching tag")
-        archive = directory / file
-        if not archive.is_file():
-            raise ExchangeError("no verified tag and no archive to publish")
-        verify(archive, repo, current=True)
-        package("inspect", kind, archive, work / "inspect")
-        command("oras", "push", tag, "--annotation", f"org.opencontainers.image.source={os.environ['GITHUB_SERVER_URL']}/{repo}",
-                "--annotation", f"org.opencontainers.image.revision={os.environ['GITHUB_SHA']}",
-                file + ":application/gzip", cwd=directory)
-        digest = command("oras", "resolve", tag)
-        pushed = True
-    if not re.fullmatch("sha256:[0-9a-f]{64}", digest):
-        raise ExchangeError("invalid registry digest")
-    # Fetch by immutable digest. Verify the exact bytes before invoking any
-    # archive reader, even for a tag produced by this job.
-    command("oras", "pull", f"{image}@{digest}", "--output", work / "retrieved")
-    retrieved = work / "retrieved" / file
-    verify(retrieved, repo, current=pushed)
+    archive = directory / file
+    for attempt in range(2):
+        try:
+            # A timed-out upload may already have committed the tag. Resolve
+            # before sending it again. Once known, pin the digest on retries.
+            if not digest:
+                digest = command("oras", "resolve", tag, missing_ok=True)
+            if not digest:
+                if not publish:
+                    raise ExchangeError("no matching tag")
+                if not archive.is_file():
+                    raise ExchangeError("no verified tag and no archive to publish")
+                verify(archive, repo, current=True)
+                package("inspect", kind, archive, work / f"inspect-{attempt}")
+                pushed = True
+                command("oras", "push", tag, "--annotation", f"org.opencontainers.image.source={os.environ['GITHUB_SERVER_URL']}/{repo}",
+                        "--annotation", f"org.opencontainers.image.revision={os.environ['GITHUB_SHA']}",
+                        file + ":application/gzip", cwd=directory)
+                digest = command("oras", "resolve", tag)
+            if not re.fullmatch("sha256:[0-9a-f]{64}", digest):
+                raise ExchangeError("invalid registry digest")
+            # Never read a partial download. Verify the retrieved bytes even
+            # when this job just uploaded them.
+            download = work / f"retrieved-{attempt}"
+            command("oras", "pull", f"{image}@{digest}", "--output", download)
+            retrieved = download / file
+            verify(retrieved, repo, current=pushed)
+            break
+        except subprocess.TimeoutExpired as error:
+            if not publish or attempt or error.cmd[0] not in ("oras", "gh"):
+                raise
+            print(f"::notice::{profile} {kind} publication timed out, retrying once")
     if pushed:
         with retrieved.open("rb") as first, (directory / file).open("rb") as second:
             if hashlib.file_digest(first, "sha256").digest() != hashlib.file_digest(second, "sha256").digest():

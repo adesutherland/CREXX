@@ -487,7 +487,9 @@ the remaining native tools under test still build under ASan.
 
 Daily component builds also restore the verified `dependencies` package for
 Lemon, its template and re2c. Both Debug trees use these generators. The
-VM-only job requests only the four runtime inputs and skips scanner generation.
+VM sub-builds inherit the same configuration, since configuring bundled re2c
+adds sanitizer flags to the CMake cache even when no scanner is built.
+The VM-only job requests only the four runtime inputs and skips scanner generation.
 Daily checks use ordinary source producers for missing or incompatible inputs.
 A change to an accepted product or seal during qualification fails the run.
 The result records the package digests, selected host and provider hashes,

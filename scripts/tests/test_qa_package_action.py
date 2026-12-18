@@ -193,6 +193,46 @@ class Exchange(unittest.TestCase):
             self.assertEqual(self.invoke("publish", "bootstrap", profile)["status"], "unchanged")
             self.assertFalse(any("push" in cmd for cmd in self.calls))
 
+    def test_publication_timeout_preserves_digest_and_readback(self):
+        dest = self.root/PROFILES[0]
+        dest.mkdir()
+        (dest/"parser-revision").write_text("a"*40)
+        (dest/"native.tar.gz").write_bytes(b"archive")
+        registry = self.registry
+        for operation, after, repeated, mismatch in (
+                ("push", False, False, False), ("push", True, False, False),
+                ("pull", True, False, False), ("pull", True, True, False),
+                ("push", True, False, True)):
+            with self.subTest(operation=operation, after=after, repeated=repeated, mismatch=mismatch):
+                self.missing.add("native")
+                self.mismatch = mismatch
+                attempts = []
+
+                def interrupted(args, **kwargs):
+                    if args[:2] == ("oras", operation):
+                        attempts.append(args)
+                        if len(attempts) == 1 or repeated:
+                            if after:
+                                registry(args, **kwargs)
+                            raise subprocess.TimeoutExpired(args, 300)
+                    return registry(args, **kwargs)
+
+                with patch.object(self, "registry", interrupted):
+                    if repeated or mismatch:
+                        reason = "TimeoutExpired" if repeated else "readback mismatch"
+                        with self.assertRaisesRegex(exchange.ExchangeError, reason):
+                            self.invoke("publish", "native")
+                    else:
+                        self.assertEqual(self.invoke("publish", "native")["published"], "native")
+                        self.assertGreaterEqual(sum("--source-digest" in cmd for cmd in self.calls), 2)
+                self.assertEqual(sum("push" in cmd for cmd in self.calls), 1)
+                if operation == "pull":
+                    self.assertEqual(len(attempts), 2)
+                    self.assertEqual(attempts[0][2], attempts[1][2])
+                    self.assertNotEqual(attempts[0][-1], attempts[1][-1])
+                else:
+                    self.assertEqual(len(attempts), 1 if after else 2)
+
     def test_only_approved_generation_dispatches_can_publish(self):
         (self.root/PROFILES[0]).mkdir()
         kinds = "compiler-g0 toolchain-g1 toolchain-g2"

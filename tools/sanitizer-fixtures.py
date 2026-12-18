@@ -527,7 +527,9 @@ def configure_vm(build, output, bootstrap, counts, fixtures=None):
     cache = dict(re.findall(r'^([A-Za-z_0-9]+):[^=\n]+=([^\n]*)$',
                             (build / 'CMakeCache.txt').read_text(), re.M))
     args = ['cmake', '-S', config['CMAKE_HOME_DIRECTORY'], '-B', str(output), '-G', 'Ninja']
-    for key in ('CMAKE_C_COMPILER', 'CMAKE_CXX_COMPILER', 'CMAKE_BUILD_TYPE',
+    # Use the donor's generator selection. Configuring bundled re2c adds
+    # ASAN/UBSAN flag entries even when the VM builds no scanner at all.
+    for key in ('CMAKE_C_COMPILER', 'CMAKE_CXX_COMPILER', 'CMAKE_BUILD_TYPE', 'CREXX_QA_IMPORT',
                 'CMAKE_OSX_ARCHITECTURES', 'CMAKE_OSX_DEPLOYMENT_TARGET', 'CMAKE_OSX_SYSROOT',
                 'CREXX_QA_CTEST_JOBS', 'CREXX_BUILD_COMMIT', 'CREXX_BUILD_TIMESTAMP',
                 'CREXX_BUILD_CHANNEL', 'CREXX_BUILD_RESEARCH_COMPILERS', 'CREXX_FORGE_DEBUG_TOOLS',
