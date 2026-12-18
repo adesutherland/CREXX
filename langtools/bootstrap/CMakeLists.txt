@@ -22,7 +22,9 @@ endforeach()
 if(NOT EXISTS "${CREXX_HOST_BIN}/library.rxbin")
   message(FATAL_ERROR "Missing existing Level B library.rxbin prerequisite")
 endif()
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(_stage_bin "${CMAKE_BINARY_DIR}/bin")
+set(_stage_prefix "")
+file(MAKE_DIRECTORY "${_stage_bin}")
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/library.rxbin"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CREXX_HOST_BIN}/library.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
   DEPENDS "${CREXX_HOST_BIN}/library.rxbin" VERBATIM)

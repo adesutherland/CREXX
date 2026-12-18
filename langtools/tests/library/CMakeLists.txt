@@ -220,6 +220,13 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrx
   endif()
 endforeach()
 
+if(TARGET qa-prep-level-l)
+  levell_select_qa(focused ts_llir_opt_rxbvm)
+  levell_select_qa(deep ts_llirservices_opt_rxbvm ts_llirflow_opt_rxbvm
+    ts_llprepared_opt_rxbvm ts_llrecords_opt_rxbvm ts_llirexecute_opt_rxbvm
+    ts_llrxasassemble_opt_rxbvm ts_llrxbin_opt_rxbvm ts_llrxlink_opt_rxbvm)
+endif()
+
 set(_llir_builder_vms rxbvm)
 set(_llir_builder_primary_vm $<TARGET_FILE:rxbvm>)
 if(TARGET rxtvm)

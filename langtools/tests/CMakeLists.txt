@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.24)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxTestModes.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 add_custom_target(testlangtools ALL)
+if(BUILD_TESTING AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/LevelLQA.cmake")
+endif()
 add_subdirectory(library)
 add_dependencies(testlangtools testrxfnsl rxdas)
 add_test(NAME rxlang_records_selector
@@ -747,3 +750,24 @@ crexx_register_test_prep_targets(TESTS rxlang_lexical_reuse_cli TARGETS rxlang l
 include("${CMAKE_SOURCE_DIR}/interpreter/tests/sustained_vm.cmake")
 # Isolated ordinary Debug fixes the bounded workloads; deadline is hang protection.
 crexx_register_sustained_vm_tests(1000 1000 10 1800)
+
+if(TARGET qa-prep-level-l)
+  # Check the actual outputs even when the build's convergence stamp is current.
+  add_test(NAME levell_bootstrap_convergence
+    COMMAND "${CMAKE_COMMAND}" -E compare_files
+      "${_ll_root}/L1/llsyntax.rxas" "${_ll_root}/L2/llsyntax.rxas")
+  set_tests_properties(levell_bootstrap_convergence PROPERTIES LABELS "level-l" TIMEOUT 30)
+  crexx_register_test_prep_targets(TESTS levell_bootstrap_convergence TARGETS rxlang_bootstrap)
+
+  levell_select_qa(focused
+    levell_bootstrap_convergence levell_generated_rxbvm levell_services_opt_rxbvm
+    levell_metadata_attributes_opt ts_llearley_budget
+    levell_product_inventory levell_package_closures)
+  # The generated consumer above already exercises the production tool chain.
+  # The serial guide driver runs many extra positive and negative package builds.
+  levell_select_qa(deep
+    levell_public_packages_opt_rxbvm rxlang_records_selector levell_metadata_classify_opt
+    levell_lexical_reuse_service levell_lexical_reuse_unstamped rxlang_lexical_reuse_cli
+    ast_ll1_opt_rxbvm ast_lr1_opt_rxbvm ast_packrat_opt_rxbvm ast_earley_opt_rxbvm
+    ts_llflow_resources ts_llstructuredflow_resources ts_lllowering_deep)
+endif()

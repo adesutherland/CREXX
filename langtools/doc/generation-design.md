@@ -454,9 +454,10 @@ The private manifest records SHA256 of the actual `rxlang` executable, or the
 ordered VM plus linked-image pair, the wrapper identity and capsule checksum.
 A caller may instead pass a checked `generator.identity` as the wrapper
 fingerprint. The pre-L0 identity hashes the maintained Level L source closure,
-library/SDK images, seed compiler, assembler, linker, VM and C packer,
-and the native C compiler and flags. The tool hashes follow the selected
-producers, including relocated bootstrap executables.
+library/SDK images, seed compiler, assembler, linker, VM and flags. A product
+build includes the C packer and native C compiler. The standalone bytecode
+graph uses neither. The tool hashes follow the selected producers, including
+relocated bootstrap executables.
 Changing a listed input invalidates that identity. Callers without a prepared
 identity retain the exact executable fingerprint contract.
 The `.rxl` source is not the persistence key: parser-only edits must be able to
@@ -492,6 +493,14 @@ flags needed to bind the direct service's construction implementation. These
 are already-built prerequisites and introduce no reverse bootstrap edge.
 Build dependencies cover the whole declared closure, including new modules;
 a manual version bump alone is insufficient.
+
+For a packed `rxlink`, the embedded stamp identifies the exact RXBIN passed
+to its packager. `rxforge` can specialize the native launcher for the host
+CPU, so two hosts can package the same linker program into different native
+executables. The private `generator.identity` also hashes the executable to
+invalidate persistent wrapper caches across that change. Imported or
+standalone tools without a declared payload use the executable digest in
+both identities. The other producer inputs remain common to both identities.
 
 Exclude downstream/stage-generated outputs and grammar/linked images, the stamp
 itself, timestamps and absolute paths. Inject the same private generated literal

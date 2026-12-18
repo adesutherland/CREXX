@@ -48,6 +48,33 @@ it does not certify DFA/LR admission.
 
 ## Driver integration and regressions
 
+Run the production Level L checks from an ordinary build with testing enabled.
+Both targets prepare their own inputs, including the L0/L1/L2 generator.
+
+```sh
+cmake --build cmake-build-release --target qa-level-l --parallel 8
+cmake --build cmake-build-release --target qa-level-l-deep --parallel 8
+```
+
+Choose one selection. `qa-level-l` checks exact L1/L2 syntax convergence,
+an independent generated grammar and its consumer, callable service parity,
+IR operations, metadata attributes, Earley budget limits and the delivered
+package inventory and imports. The ordinary smoke run includes this selection.
+`qa-level-l-deep` also exercises LL(1), LR(1), packrat and Earley mappings,
+IR services, flow and execution, record selection, metadata classification,
+RXAS assembly, RXBIN linking, lexical reuse and invalidation, resource limits
+and deep lowering. Its guide-driven consumer also checks successful and
+rejected public package combinations. Neither target requires research
+compilers. The ordinary comprehensive suite already covers both
+selections. Native memory checks have their own instrumented run.
+
+For separate preparation and execution, build `qa-prep-level-l` or
+`qa-prep-level-l-deep`, then select the corresponding exact CTest label,
+for example `ctest --test-dir cmake-build-release -L '^qa-level-l$' --no-tests=error --output-on-failure`.
+On Unix with Make, `rxlang_bootstrap_build_order` also tests missing-output
+recovery, source closure and the distinction between a host launcher change
+and a changed linker payload in the comprehensive suite.
+
 `crexx` recognizes `.crexx` sources headed by `options levell`, `.rxl` sources
 with an optional OPTIONS header, and existing `.levell` files. It generates
 packed RXAS, assembles providers before compiling consumers, and tracks grammar,

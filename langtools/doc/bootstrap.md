@@ -57,7 +57,10 @@ foundation/library imports are staged separately.
 One pre-L0 producer prepares `llgenerate.crexx` with a private content stamp
 shared by all three stages. Its checked manifest covers maintained generator,
 frontend, SDK/property and build-transform sources plus already-built foundation
-libraries, seed tools and flags. Stable logical names/content hashes exclude
+libraries, seed tools and flags. The packed linker contributes its RXBIN
+payload to the embedded stamp. Its host-specific executable also participates
+in the private wrapper cache key. An imported linker without a declared
+payload contributes its executable digest to both. Stable logical names/content hashes exclude
 host paths, timestamps and downstream stage outputs. New maintained modules
 must be added to the closure. Supported standalone builds use the same source
 preparation; compiling the unprepared source manually safely disables lexical
@@ -98,7 +101,7 @@ cmake --build build-level-l --target rxfnsl levell_unicode_lexer --parallel 8
 ```
 
 This standalone project neither defines nor builds re2c or Level G targets. It
-produces portable bytecode artifacts rather than packaging a native CLI.
+produces portable bytecode artifacts without a C compiler or `rxcpack` target.
 Product install declarations are omitted in this mode; the normal repository
 build still installs `rxlang` and `rxlanglib.rxbin`.
 `-DCREXX_LEVEL_L_NOOPT=ON` disables compiler and assembler optimization for the

@@ -95,14 +95,7 @@ def check():
         wrapper.chmod(0o755)
         declarations += [f'add_executable({name} IMPORTED GLOBAL)',
                          f'set_target_properties({name} PROPERTIES IMPORTED_LOCATION "{wrapper}")']
-    # The standalone generator hashes the packer but never launches it.
-    packer = fixture / 'rxcpack.identity'
-    packer.write_text('rxcpack fixture identity\n')
-    declarations += ['add_executable(rxcpack IMPORTED GLOBAL)',
-                     f'set_target_properties(rxcpack PROPERTIES IMPORTED_LOCATION "{packer}")']
-    # project(NONE) deliberately avoids a host compiler probe; its identity is
-    # still a required stamp input, represented by this existing executable.
-    declarations.append(f'set(CMAKE_C_COMPILER "{Path(sys.executable).resolve()}")')
+    # A standalone bytecode build has neither rxcpack nor a C compiler.
     (fixture/'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
 project(level_l_build_order NONE)
 set(CREXX_LEVEL_L_STANDALONE ON)
@@ -118,6 +111,9 @@ endif()
 add_custom_target(library)
 add_custom_target(rxfnsl)
 '''+ '\n'.join(declarations)+'''
+if(TEST_LINKER_PAYLOAD)
+  set_property(TARGET rxlink PROPERTY CREXX_PACK_INPUT "${TEST_LINKER_PAYLOAD}")
+endif()
 add_subdirectory(langtools)
 include(tools/unicode/LevelL.cmake)
 add_custom_target(consume ALL)
@@ -207,8 +203,36 @@ add_dependencies(consume rxlanglib levell_unicode_lexer)
     missing.unlink()
     build_once('final-noop', [])
 
+    # Simulate two native launchers for one linked program. Change the files
+    # independently, forcing only preparation so Make's timestamp granularity
+    # cannot hide an invalidation bug.
+    prepared = identity.parent/'llgenerate.crexx'
+    def prepare(label):
+        prepared.unlink(missing_ok=True)
+        run(label, [args.cmake, '--build', str(build), '--target', 'levell_generator_source'])
+        return prepared.read_bytes(), identity.read_bytes()
+
+    launcher = fixture/'rxlink'
+    old = prepared.read_bytes(), identity.read_bytes()
+    with launcher.open('a') as stream:
+        stream.write('# different standalone producer\n')
+    fallback = prepare('standalone-linker')
+    assert fallback[0] != old[0] and fallback[1] != old[1]
+    payload = fixture/'linker.rxbin'
+    payload.write_bytes(b'first packed linker')
+    run('packed-configure', [args.cmake, '-S', str(fixture), '-B', str(build),
+                             '-DTEST_LINKER_PAYLOAD='+str(payload)])
+    base = prepare('packed-linker')
+    with launcher.open('a') as stream:
+        stream.write('# same payload, other host CPU\n')
+    other_host = prepare('other-host')
+    assert other_host[0] == base[0] and other_host[1] != base[1]
+    payload.write_bytes(b'changed packed linker')
+    other_program = prepare('other-program')
+    assert other_program[0] != other_host[0] and other_program[1] != other_host[1]
+
     owned.cleanup()
-    print('LEVEL_L_BUILD_ORDER|PASS|clean,missing-l2,changed-input,module,foundation,closure,noops')
+    print('LEVEL_L_BUILD_ORDER|PASS|clean,missing-l2,changed-input,module,foundation,closure,noops,linker')
 
 
 if __name__ == '__main__':
