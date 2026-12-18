@@ -1,5 +1,53 @@
 # Overnight QA repair — 14 October 2026
 
+## 18 December 2026 — QA for the self-hosted transition
+
+Adrian approved QA-01 through QA-10. Keep native ownership checks distinct
+from language correctness. The current C compiler remains a compatibility
+and bootstrap dependency. Transfer language qualification to the Rexx
+compilers as each is promoted. No language, ISA, package ABI or release
+acceptance change is authorised here.
+
+The [QA guide](../QA.md) describes the local and hosted checks. The table
+tracks implementation. QA-07 separately requires the hosted results for
+the published revision, including both scheduled workflow definitions.
+A completed implementation does not establish platform qualification.
+
+| Step | Delivery and observable acceptance | Status |
+| --- | --- | --- |
+| QA-01 | Trace the differing Level L output to its owner. Independent Release builds at 1, 5 and 30 jobs must agree byte for byte. Intel macOS and Apple ASan must finish their assigned tests. | Implemented |
+| QA-02 | Require positive dispatch of every public opcode on both engines and real LLVM execution in a separate instrumented runtime build. Run Apple ARM64 ASan and Linux x64 ASan with leak detection. | Implemented |
+| QA-03 | Preserve each native provider boundary and historical sanitizer regression in the combined selection. Reject missing members, invalid reports and empty jobs. | Implemented |
+| QA-04 | Reuse validated ordinary producers and bytecode. Reject incompatible, changed or mixed inputs. Build and audit the native owners under instrumentation. | Implemented |
+| QA-05 | Compare independent optimizer expectations at O0, O1 and O2, retaining broad parity for deeper verification. | Implemented |
+| QA-06 | Reduce repeated language permutations and unchanged C compiler internals in routine jobs. Retain compatibility, changed-owner, weekly and release checks. | Implemented |
+| QA-07 | Document the gates. Check local builds and affected tests before publishing develop. Verify hosted jobs, packages and snapshot before deploying scheduled workflow definitions to master. Keep outstanding platform evidence explicit. | Publication gate |
+| QA-08 | Exercise the production Level L generator, convergence, services, metadata, limits, packages and independent consumer without a research dependency. | Implemented |
+| QA-09 | Test shipped applications, examples, working book listings and errors against expected behaviour. Verify installed consumers and the four versioned PDFs. | Implemented |
+| QA-10 | Reuse trusted, compatible build packages by content, starting with Linux. Verify cold generation, reuse, invalidation and fallback. Keep independent producer builds. A local Rexx leaf edit must rebuild its consumers without rebuilding unrelated tools. | Implemented |
+
+Begin with the failing inputs and package boundaries. Qualify the new
+selections independently before joining the existing push and overnight
+gates. Keep full release and explicit broad assurance available. A reused
+producer is not proof that the current source can bootstrap itself.
+
+### QA-01 — Separate host launchers from the generator source identity
+
+`rxforge` selects native instructions for the build host. The Level L
+generator previously embedded the digest of that native `rxlink` executable
+into `rxlanglib.rxbin`. A host change can therefore change a public
+bytecode image with identical compiler inputs. The overnight manifest
+alone does not identify which producer changed.
+
+1. Bind the embedded linker identity to the exact packed RXBIN input
+   when the selected producer supplies one. Preserve the native executable
+   digest for the private wrapper cache and for standalone or imported
+   tools without a declared payload. Keep the remaining closure unchanged.
+2. Vary launcher bytes independently of the packed input. Only the wrapper
+   fingerprint should change. Varying the packed input must invalidate both
+   identities. Verify L1/L2 convergence, a no-op repeat and the existing raw
+   product comparison across the three independent builds.
+
 ## 7 December continuation — reproducible source discovery
 
 Restore reproducible Release library images from stable source and binary inputs.
