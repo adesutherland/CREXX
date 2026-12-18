@@ -59,9 +59,9 @@ runs:
           py=python
         fi
         target=$root/qa-import
-        options=()
+        options=(compose --packages "$root/qa-packages" --output "$target")
         if [ "$REQUIRE" = true ]; then options+=(--require); fi
-        if ! "$py" scripts/qa-stage.py compose --packages "$root/qa-packages" --output "$target" "${options[@]}"; then
+        if ! "$py" scripts/qa-stage.py "${options[@]}"; then
           if [ "$REQUIRE" = true ]; then exit 1; fi
           echo 'Incompatible package combination. Building from source.' >> "$GITHUB_STEP_SUMMARY"
           target=$root/qa-source

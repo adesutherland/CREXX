@@ -1535,13 +1535,17 @@ jobs:
       fresh: ${{ inputs.lane == 'qa-generations-fresh' }}
       require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
 
+  # Each artifact is staged only after its own smoke and consumer checks.
+  # A failed sibling must not discard qualified packages on another host.
+  # Snapshot publication below still requires the entire matrix to pass.
   qa-packages:
     name: Verify GitHub Packages on ${{ matrix.profile }}
     needs: [build, mingw-core, qa-generations]
     if: >-
       always() && !cancelled() && github.ref == 'refs/heads/develop' &&
-      ((github.event_name == 'push' && needs.build.result == 'success' && needs.mingw-core.result == 'success') ||
-       (github.event_name == 'workflow_dispatch' && inputs.lane != 'qa-generations-reuse' && needs.qa-generations.result == 'success'))
+      ((github.event_name == 'push' && (needs.build.result == 'success' || needs.build.result == 'failure')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.lane != 'qa-generations-reuse' &&
+        (needs.qa-generations.result == 'success' || needs.qa-generations.result == 'failure')))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
