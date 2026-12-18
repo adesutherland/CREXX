@@ -61,10 +61,10 @@ say "Hello Level B"
 say "length=" || length("Rexx")
 ```
 
-From the repository root:
+Save this listing as `levelbtut1.crexx` and run it from the same directory.
 
 ```bash
-crexx hello.crexx
+crexx levelbtut1.crexx
 ```
 
 Expected output:

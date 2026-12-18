@@ -494,7 +494,8 @@ workflow's explicit `display_version`, not an older compiler's cached Git
 suffix. Existing calls without the sixth argument preserve the authored date
 and version-splice behavior. The CLI guide documents accepted version tokens.
 
-The job checks that the four expected PDFs are non-empty before uploading
+The job checks all four PDF titles and their exact build versions and reads
+every page with Ghostscript before uploading
 `documentation-release-asset`. The PDFs are `CREXX-TAG-language-reference.pdf`,
 `CREXX-TAG-programming-guide.pdf`, `CREXX-TAG-vm-specification.pdf` and
 `CREXX-TAG-library-reference.pdf`. `TAG` is `dev-snapshot` or the actual versioned

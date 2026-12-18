@@ -5,6 +5,11 @@ on:
     - cron: '23 2 * * *'
   workflow_dispatch:
     inputs:
+      depth:
+        description: Normal overnight coverage or the weekly full matrix
+        type: choice
+        default: weekly
+        options: [nightly, weekly]
       platform:
         description: Core platform to qualify (all for the complete Deep gate)
         type: choice
@@ -23,12 +28,15 @@ concurrency:
 permissions:
   contents: read
   actions: read
+  packages: read
+  attestations: read
 
 jobs:
   assurance-gate:
     name: Check for an unqualified develop change
     runs-on: ubuntu-24.04
     outputs:
+      depth: ${{ steps.depth.outputs.depth }}
       should_run: ${{ steps.decision.outputs.should_run }}
       target_sha: ${{ steps.target.outputs.target_sha }}
       core_matrix: ${{ steps.matrix.outputs.core_matrix }}
@@ -80,13 +88,25 @@ jobs:
           SELECTED_JOB_FAMILY: ${{ inputs.job_family || 'all' }}
         run: python scripts/ci-core-qa-matrix.py
 
+      - name: Select the overnight or weekly test set
+        id: depth
+        shell: bash
+        env:
+          REQUESTED: ${{ inputs.depth || 'weekly' }}
+        run: |
+          depth="$REQUESTED"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date -u +%u)" != 7 ]; then
+            depth=nightly
+          fi
+          echo "depth=$depth" >> "$GITHUB_OUTPUT"
+
       - name: Look for successful deep assurance of this develop commit
         id: qualified
         if: github.event_name == 'schedule'
         uses: actions/cache/restore@v5
         with:
           path: .ci-assurance/deep-qualified-sha
-          key: crexx-deep-qualified-${{ steps.target.outputs.target_sha }}
+          key: crexx-deep-v2-${{ steps.depth.outputs.depth }}-${{ steps.target.outputs.target_sha }}
           lookup-only: true
 
       - name: Decide whether deep assurance is required
@@ -120,11 +140,13 @@ jobs:
       required: true
 
   comprehensive:
-    name: Comprehensive ${{ matrix.name }}
+    name: ${{ needs.assurance-gate.outputs.depth }} correctness on ${{ matrix.name }}
     needs: assurance-gate
     if: needs.assurance-gate.outputs.should_run == 'true' && needs.assurance-gate.outputs.run_comprehensive == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 330 || 240 }}
+    env:
+      QA_TARGET: ${{ needs.assurance-gate.outputs.depth == 'weekly' && 'qa-comprehensive' || 'qa-nightly' }}
 
     strategy:
       fail-fast: false
@@ -188,7 +210,7 @@ jobs:
           if [ -n "$CREXX_CI_LLVM_DIR" ]; then
             llvm_args=(-DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=$CREXX_CI_LLVM_DIR")
           fi
-          cmake -S . -G Ninja -B "${{ runner.temp }}/qualification" \
+          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/qualification" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \
@@ -201,7 +223,7 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          cmake -S . -G Ninja -B "${{ runner.temp }}/qualification" \
+          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/qualification" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \
@@ -215,20 +237,20 @@ jobs:
         run: |
           python scripts/ci-msvc-atomics-preflight.py "${{ runner.temp }}/qualification"
 
-      - name: Run comprehensive correctness QA
+      - name: Run selected correctness QA
         if: matrix.toolchain != 'mingw'
         shell: bash
         run: |
           cmake --build "${{ runner.temp }}/qualification" \
-            --target qa-comprehensive \
+            --target "$QA_TARGET" \
             --parallel ${{ matrix.build_jobs }}
 
-      - name: Run comprehensive correctness QA
+      - name: Run selected correctness QA
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
           cmake --build "${{ runner.temp }}/qualification" \
-            --target qa-comprehensive \
+            --target "$QA_TARGET" \
             --parallel ${{ matrix.build_jobs }}
 
       - name: Run install/package/external-consumer qualification
@@ -282,7 +304,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -G Ninja -B "${RUNNER_TEMP}/deep-build" \
+          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${RUNNER_TEMP}/deep-build" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_BUILD_CHANNEL=deep \
             -DCREXX_BUILD_TIMESTAMP=19700101T000000Z \
@@ -341,6 +363,8 @@ jobs:
           set -euo pipefail
           manifest="${RUNNER_TEMP}/rxbin-j${{ matrix.jobs }}.sha256"
           cd "${RUNNER_TEMP}/deep-build"
+          sha256sum bin/rxlink langtools/rxlink/llrxlink-launcher-pack-gc.rxbin \
+            langtools/bootstrap/source/llgenerate.crexx langtools/bootstrap/source/generator.identity
           find bin -type f -name '*.rxbin' -print0 \
             | sort -z \
             | xargs -0 sha256sum > "$manifest"
@@ -382,11 +406,11 @@ jobs:
           diff -u "$evidence/rxbin-j1.sha256" "$evidence/rxbin-j30.sha256"
 
   stress:
-    name: Isolated Debug stress QA
+    name: Debug stress and weekly optimizer checks
     needs: assurance-gate
     if: needs.assurance-gate.outputs.should_run == 'true' && needs.assurance-gate.outputs.run_stress == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 330
 
     steps:
       - name: Checkout
@@ -399,10 +423,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -G Ninja -B "${RUNNER_TEMP}/stress-build" \
+          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${RUNNER_TEMP}/stress-build" \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCREXX_QA_CTEST_JOBS=5 \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF
+
+      - name: Exercise the weekly Debug optimizer matrix
+        if: needs.assurance-gate.outputs.depth == 'weekly'
+        run: cmake --build "$RUNNER_TEMP/stress-build" --target qa-optimizer-parity --parallel 5
 
       - name: Run stress separately from correctness and performance
         shell: bash
@@ -446,4 +474,4 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: .ci-assurance/deep-qualified-sha
-          key: crexx-deep-qualified-${{ needs.assurance-gate.outputs.target_sha }}
+          key: crexx-deep-v2-${{ needs.assurance-gate.outputs.depth }}-${{ needs.assurance-gate.outputs.target_sha }}

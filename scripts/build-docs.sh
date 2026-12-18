@@ -28,13 +28,17 @@ test "$(git rev-parse HEAD)" = "$commit"
   kpsewhich JuliaMono-Regular.ttf unifont-18.0.01.otf unifont_upper-18.0.01.otf
 } > "$work/logs/dependency-versions.log" 2>&1
 
-cmake -S "$repo" -B "$work/product" -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DCREXX_BUILD_CHANNEL="$channel" \
-  -DCREXX_BUILD_COMMIT="$commit" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON \
-  -DENABLE_LLAMA=OFF > "$work/logs/configure.log" 2>&1
-cmake --build "$work/product" --target crexx rxc rxas rxlink rxvm rxvme rxdas rxdb rxcpack \
-  --parallel 4 > "$work/logs/product-build.log" 2>&1
-product="$work/product/bin"
+if [ -n "${CREXX_QA_PRODUCT:-}" ]; then
+  product="$CREXX_QA_PRODUCT/bin"
+else
+  cmake -S "$repo" -B "$work/product" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCREXX_BUILD_CHANNEL="$channel" \
+    -DCREXX_BUILD_COMMIT="$commit" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON \
+    -DENABLE_LLAMA=OFF > "$work/logs/configure.log" 2>&1
+  cmake --build "$work/product" --target crexx rxc rxas rxlink rxvm rxvme rxdas rxdb rxcpack \
+    --parallel 4 > "$work/logs/product-build.log" 2>&1
+  product="$work/product/bin"
+fi
 export PATH="$product:$PATH"
 port="$work/port"
 {
@@ -62,4 +66,4 @@ for entry in \
   cp "$work/books/docs/books/$book/tex/book/$book.pdf" \
     "$asset_dir/CREXX-$asset_tag-$name.pdf"
 done
-bash scripts/check-doc-pdfs.sh "$asset_dir" "$asset_tag"
+bash scripts/check-doc-pdfs.sh "$asset_dir" "$asset_tag" "$version"

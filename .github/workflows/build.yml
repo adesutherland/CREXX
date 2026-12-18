@@ -124,6 +124,10 @@ jobs:
         run: python3 -B -m unittest discover -s scripts/tests -p 'test_split_release.py' -v
 
   documents:
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
     name: Build Linux books
     needs: version
     if: github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))
@@ -205,6 +209,7 @@ jobs:
         if: matrix.platform != 'windows'
         shell: bash
         run: |
+          read -ra llvm_args <<< "${CREXX_CI_LLVM_CMAKE_ARGS:-}"
           cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
@@ -213,7 +218,7 @@ jobs:
             -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" \
             -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF \
-            ${CREXX_CI_LLVM_CMAKE_ARGS:-} \
+            "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
       - name: Build Release user product
@@ -524,6 +529,45 @@ jobs:
             --output "${{ runner.temp }}/core-package" --platform "${{ matrix.core_platform }}" \
             --toolchain "${{ matrix.toolchain }}" --preferred-vm "${{ matrix.preferred_vm }}" \
             --commit "${{ needs.version.outputs.commit }}"
+
+      - name: Exercise installed applications, examples and documented programs
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          python3 scripts/qa-installed.py "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}"
+
+      - name: Collect Linux QA inputs from the qualified source build
+        if: matrix.platform == 'linux' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/qa-inputs" "$RUNNER_TEMP/product"
+          CREXX_QA_DSL_REVISION=$(git -C "$RUNNER_TEMP/build/_deps/dsl_syntax_highlighter-src" rev-parse HEAD)
+          export CREXX_QA_DSL_REVISION
+          echo "$CREXX_QA_DSL_REVISION" > "$RUNNER_TEMP/qa-inputs/parser-revision"
+          cmake --install "$RUNNER_TEMP/build" --component bootstrap --prefix "$RUNNER_TEMP/bootstrap"
+          cp -R "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}/bin" "$RUNNER_TEMP/product/"
+          for kind in bootstrap product; do
+            archive="$RUNNER_TEMP/qa-inputs/$kind.tar.gz"
+            python3 scripts/qa-package.py pack "$kind" "$archive" "$RUNNER_TEMP/$kind"
+            python3 scripts/qa-package.py unpack "$kind" "$archive" "$RUNNER_TEMP/test-$kind"
+          done
+          cmake -S . -G Ninja -B "$RUNNER_TEMP/test-import" -DCMAKE_BUILD_TYPE=Debug \
+            -DCREXX_BOOTSTRAP_DIR="$RUNNER_TEMP/test-bootstrap" -DENABLE_LLAMA=OFF \
+            -DDSLSH_LOCAL_DIR="$RUNNER_TEMP/build/_deps/dsl_syntax_highlighter-src" \
+            -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="$(llvm-config-18 --cmakedir)"
+          python3 scripts/qa-installed.py "$RUNNER_TEMP/test-bootstrap" --bootstrap
+          python3 scripts/qa-installed.py "$RUNNER_TEMP/test-product" --books-only
+
+      - name: Transfer Linux QA inputs to the publisher
+        if: matrix.platform == 'linux' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-qa-inputs
+          path: ${{ runner.temp }}/qa-inputs/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Package and smoke the installed SDK ZIP
         if: matrix.core_platform == 'windows-x64' || matrix.core_platform == 'macos-arm64' || matrix.core_platform == 'macos-x86_64'
@@ -1405,6 +1449,10 @@ jobs:
 
   optimizer-parity:
     name: Linux Debug Optimizer Parity
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
     needs: version
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
     runs-on: ubuntu-24.04
@@ -1414,29 +1462,95 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
+          fetch-depth: 0
           submodules: recursive
           ref: ${{ needs.version.outputs.commit }}
 
+      - name: Check package validation and fallback
+        run: python3 -m unittest discover -s scripts/tests -p test_qa_package.py
+
+      - name: Restore compatible host tools
+        uses: ./.github/actions/qa-package
+        id: tools
+        with:
+          kind: bootstrap
+          token: ${{ github.token }}
+          destination: ${{ runner.temp }}/qa-bootstrap
+
       - name: Configure Debug parity build
+        env:
+          BOOTSTRAP: ${{ steps.tools.outputs.path }}
         shell: bash
         run: |
           llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
-          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/debug-parity" \
+          configure=(cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/debug-parity" \
             -DCMAKE_BUILD_TYPE=Debug \
+            -DDSLSH_GIT_TAG="${CREXX_QA_DSL_REVISION:-develop}" \
             -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="$llvm_dir" \
             -DCREXX_QA_CTEST_JOBS=5 \
             -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" \
             -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" \
             -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" \
             -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" \
-            -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF
+            -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF)
+          if [ -z "$BOOTSTRAP" ] || ! "${configure[@]}" "-DCREXX_BOOTSTRAP_DIR=$BOOTSTRAP"; then
+            "${configure[@]}" --fresh
+          fi
 
-      - name: Run optimized/non-optimized correctness parity
+      - name: Check O0, O1 and O2 and expand parity for changed producers
         shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          cmake --build "${{ runner.temp }}/debug-parity" \
-            --target qa-optimizer-parity \
-            --parallel 2
+          set -euo pipefail
+          build="$RUNNER_TEMP/debug-parity"
+          if ! git diff --quiet "$BASE" HEAD -- assembler binutils interpreter linker \
+              lib/rxfnsl langtools/rxas langtools/rxlink compiler; then
+            cmake --build "$build" --target qa-optimizer-parity --parallel 2
+          else
+            cmake --build "$build" --target qa-optimizer-focused --parallel 2
+          fi
+          if ! git diff --quiet "$BASE" HEAD -- compiler ':!compiler/tests' ':!compiler/docs'; then
+            cmake --build "$build" --target qa-legacy-rxc --parallel 2
+          fi
+
+  qa-packages:
+    name: Verify GitHub Packages
+    needs: [build, optimizer-parity]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-qa-inputs
+          path: ${{ runner.temp }}/qa-inputs
+      - name: Attest only the two qualified archives
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            ${{ runner.temp }}/qa-inputs/bootstrap.tar.gz
+            ${{ runner.temp }}/qa-inputs/product.tar.gz
+      - name: Publish and read back bootstrap tools
+        uses: ./.github/actions/qa-package
+        with:
+          operation: publish
+          kind: bootstrap
+          destination: ${{ runner.temp }}/qa-inputs
+          token: ${{ github.token }}
+      - name: Publish and read back installed tools and libraries
+        uses: ./.github/actions/qa-package
+        with:
+          operation: publish
+          kind: product
+          destination: ${{ runner.temp }}/qa-inputs
+          token: ${{ github.token }}
 
   comprehensive:
     name: Comprehensive ${{ matrix.name }}
@@ -1731,13 +1845,14 @@ jobs:
       - llama
       - mingw-core
       - optimizer-parity
+      - qa-packages
       - version
       - documents
     if: >-
       always() && !cancelled() &&
       needs.version.result == 'success' && needs.build.result == 'success' &&
       needs.llama.result == 'success' && needs.mingw-core.result == 'success' &&
-      needs.optimizer-parity.result == 'success' &&
+      needs.optimizer-parity.result == 'success' && needs.qa-packages.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/develop'
     timeout-minutes: 15
     permissions:

@@ -26,6 +26,8 @@ on:
 
 permissions:
   contents: read
+  packages: read
+  attestations: read
 
 jobs:
   books:
@@ -41,6 +43,15 @@ jobs:
           ref: ${{ inputs.commit }}
           submodules: recursive
 
+      - name: Restore compatible production tools and libraries
+        id: product
+        if: inputs.channel != 'release'
+        uses: ./.github/actions/qa-package
+        with:
+          kind: product
+          destination: ${{ runner.temp }}/qa-product
+          token: ${{ github.token }}
+
       - name: Cache pinned converter and font downloads
         uses: actions/cache@v5
         with:
@@ -52,6 +63,7 @@ jobs:
         continue-on-error: ${{ !inputs.required }}
         shell: bash
         env:
+          CREXX_QA_PRODUCT: ${{ steps.product.outputs.path }}
           DOCUMENT_VERSION: ${{ inputs.version }}
           DOCUMENT_COMMIT: ${{ inputs.commit }}
           DOCUMENT_ASSET_TAG: ${{ inputs.asset_tag }}
