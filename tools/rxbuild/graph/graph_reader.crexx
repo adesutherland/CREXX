@@ -1857,6 +1857,7 @@ run_command_action: procedure = .int
   expected = .int
   expected_defined = 0
   stamp = 0
+  if executable = '' then return graph_error('COMMAND requires an executable')
   if left(metadata,17) = '__RXBUILD_META__:' then do
     meta = substr(metadata,18)
     parse var meta expected_text ':' stamp_text
@@ -1866,16 +1867,13 @@ run_command_action: procedure = .int
     end
     if lower(stamp_text) = '1' then stamp = 1
   end
+  /* Step metadata has its own field. An argument with the same prefix
+   * belongs to the invoked program. */
   argv[1] = executable
-  argument_count = 0
-  if first_argument <> '' & left(first_argument,17) <> '__RXBUILD_META__:' then do
-    argument_count = argument_count + 1
-    argv[argument_count + 1] = first_argument
-  end
+  if first_argument <> '' then argv[2] = first_argument
   do i = 1 to arguments[0]
-    if left(arguments[i],17) = '__RXBUILD_META__:' then iterate
-    argument_count = argument_count + 1
-    argv[argument_count + 1] = arguments[i]
+    if first_argument = '' then argv[i + 1] = arguments[i]
+    else argv[i + 2] = arguments[i]
   end
   input_lines = .string[]
   if workdir <> '' then do

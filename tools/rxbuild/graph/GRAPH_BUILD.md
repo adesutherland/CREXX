@@ -437,7 +437,9 @@ changing the program's text.
   `COMPILE RXPP PROGRAM`, `COMPILE GRAMMAR`, `COMPILE READER`,
   `COMPILE APPLICATION`, `CREATE EXE`, `RUN`, and `COMMAND`.
 - `COMMAND` launches a directly named executable through the platform-neutral
-  cREXX process environment. Repeatable single-value `ARGUMENT` attributes
+  cREXX process environment. A missing executable name is a graph error
+  (exit code 4), including in parallel group members. RXBUILD checks the
+  name before starting a process. Repeatable single-value `ARGUMENT` attributes
   form its argument vector; no shell parsing, wildcard expansion, pipes, or
   redirection are performed. The `BUILD` path is the primary declared output;
   repeatable `OUTPUT` attributes may declare additional outputs. `WORK_DIR`

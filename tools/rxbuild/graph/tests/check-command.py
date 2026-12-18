@@ -90,6 +90,7 @@ DEFAULT_BUILD = failures;
         failure_output_text = failure.stdout
         if (
             failure.returncode != 4
+            or "RXBUILD: COMMAND requires an executable" not in failure_output_text
             or "RXBUILD SCHEDULER: parallel wave" not in failure_output_text
             or "RXBUILD SCHEDULER: failure task=" not in failure_output_text
             or "target=" not in failure_output_text

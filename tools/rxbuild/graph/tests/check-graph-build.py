@@ -136,8 +136,8 @@ final: STEP\r\n    COMPILE PROGRAM "{source}"\r\n    OUTPUT "final.rxbin"\r\n   
 BUILD_DIR = "{stamp_output_dir}"
 run: STEP
   INPUT "{source}"
-  COMMAND "{stamp_command}"
-  ARGS {stamp_args}
+  COMMAND "cmake"
+  ARGS -E echo "__RXBUILD_META__:literal" "end"
   EXPECT_RC 0
   STAMP
 consumer: STEP
@@ -150,6 +150,8 @@ DEFAULT consumer
 ''',
         )
         rc, output = run(exe, root, stamp_plan, "--verbose")
+        require("__RXBUILD_META__:literal end" in output.splitlines(),
+                "COMMAND lost a literal argument with the metadata prefix", output)
         require(
             rc == 0
             and (root / stamp_output_dir / "run.stamp").is_file()
