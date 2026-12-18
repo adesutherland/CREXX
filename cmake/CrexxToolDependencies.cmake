@@ -41,6 +41,14 @@ function(crexx_resolve_producer result tool)
     if(CREXX_BOOTSTRAP_PRODUCERS AND tool STREQUAL "rxas")
         set(tool rxas-boot)
     endif()
+    # Component producers load plugins from their own instrumented build.
+    # A normal host cannot start ASan during dlopen, and its Forge would
+    # emit unsanitized code. The separate VM pair uses sealed ordinary
+    # images and its ordinary assembler, without those producer commands.
+    if(CREXX_QA_AUDIT_NATIVE_SOURCES AND NOT CREXX_QA_RXVM_ONLY)
+        set(${result} "${tool}" PARENT_SCOPE)
+        return()
+    endif()
     # Only the unlinked seed VM consumes a host filesystem plugin.
     # Product provider inputs and static registration belong to the target.
     if(TARGET "crexx-host-${tool}" AND (NOT tool STREQUAL "fs" OR CREXX_BOOTSTRAP_PRODUCERS))

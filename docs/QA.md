@@ -80,6 +80,11 @@ linked executables in each package. A missing or mismatched record rejects
 that package. Apple Silicon retains the host compatibility check.
 Local Forge, WebAssembly and runtime JIT keep their ordinary targets.
 
+Release and nightly qualification use the same runner-relative build directory
+on each platform. The generated RXBIN can contain import locations. Moving the
+build can change those bytes and force Forge to regenerate an object even when
+its source key matched. Keep the byte check when changing runner paths.
+
 The [exchange action](../.github/actions/qa-package/action.yml) resolves a
 content tag to an OCI digest, fetches by digest, verifies the GitHub
 attestation against the develop build workflow and checks the archive and

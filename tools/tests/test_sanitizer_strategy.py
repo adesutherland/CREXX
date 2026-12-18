@@ -116,6 +116,39 @@ class Strategy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'disabled'):
             P.decide('schedule', False, 2)
 
+    def test_instrumented_components_keep_their_native_producers(self):
+        source = self.root / 'producer-project'
+        source.mkdir()
+        (source / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
+project(ProducerSelection NONE)
+include("@ROOT@/cmake/CrexxToolDependencies.cmake")
+foreach(tool IN ITEMS rxc rxas rxas-boot rxtvm rxforge)
+  add_executable(${tool} IMPORTED)
+  add_executable(crexx-host-${tool} IMPORTED)
+endforeach()
+function(expect_tool input expected)
+  crexx_resolve_producer(selected "${input}")
+  if(NOT selected STREQUAL expected)
+    message(FATAL_ERROR "${input} resolved to ${selected}, expected ${expected}")
+  endif()
+endfunction()
+expect_tool(rxc crexx-host-rxc)
+expect_tool(rxforge crexx-host-rxforge)
+set(CREXX_QA_AUDIT_NATIVE_SOURCES TRUE)
+expect_tool(rxc rxc)
+expect_tool(rxforge rxforge)
+expect_tool(rxtvm rxtvm)
+expect_tool(llrxas rxas)
+set(CREXX_BOOTSTRAP_PRODUCERS ON)
+expect_tool(rxas rxas-boot)
+set(CREXX_BOOTSTRAP_PRODUCERS OFF)
+set(CREXX_QA_RXVM_ONLY ON)
+expect_tool(rxas crexx-host-rxas)
+expect_tool(rxc crexx-host-rxc)
+'''.replace('@ROOT@', ROOT.as_posix()))
+        subprocess.run(['cmake', '-S', source, '-B', self.root / 'producer-build'],
+                       check=True, stdout=subprocess.PIPE)
+
     def test_hosted_daily_requires_disjoint_complete_matching_panels(self):
         panels = P.daily_panels()
         combined = set.union(*panels.values())
@@ -555,11 +588,11 @@ file(WRITE "${CMAKE_BINARY_DIR}/prep-dependencies.txt" "${dependencies}")
 from pathlib import Path
 import sys
 tool = Path(sys.argv[0]).name
-if tool == 'rxc' and not Path('@EXITS@').is_file():
+if tool == 'rxc' and not (Path(sys.argv[sys.argv.index('-i') + 1]) / 'rxcexits.rxbin').is_file():
     sys.exit("INTERNAL EXIT ERROR: Failed to load certified exit module 'rxcexits'")
 output = sys.argv[sys.argv.index('-o') + 1]
 Path(output + ('.rxas' if tool == 'rxc' else '')).write_text('owned fixture')
-'''.replace('@PYTHON@', sys.executable).replace('@EXITS@', (build/'bin/rxcexits.rxbin').as_posix())
+'''.replace('@PYTHON@', sys.executable)
         for tool in ('rxc', 'rxas', 'rxlink'):
             executable = source / tool
             executable.write_text(producer)
@@ -570,21 +603,26 @@ project(SplitRuntimeContract NONE)
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 foreach(tool IN ITEMS rxc rxas rxlink)
  add_executable(${tool} IMPORTED)
- set_target_properties(${tool} PROPERTIES IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/${tool}")
+ if(USE_HOST)
+  # No local tool has been built when the imported prerequisite is ready.
+  set_target_properties(${tool} PROPERTIES IMPORTED_LOCATION "${CMAKE_BINARY_DIR}/bin/${tool}")
+  add_executable(crexx-host-${tool} IMPORTED)
+  set_target_properties(crexx-host-${tool} PROPERTIES IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/${tool}")
+ else()
+  set_target_properties(${tool} PROPERTIES IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/${tool}")
+ endif()
 endforeach()
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
  COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")
 add_custom_target(compiler_exit_bin DEPENDS "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")
 file(WRITE "${CMAKE_BINARY_DIR}/bin/library.rxbin" "fixture library")
 add_custom_target(library)
-function(crexx_add_fixture_command)
- add_custom_command(${ARGV})
-endfunction()
-include("@HELPER@")
+include("@ROOT@/cmake/CrexxQaFixtures.cmake")
+include("@ROOT@/cmake/CrexxQaRuntimeCase.cmake")
 foreach(mode IN ITEMS noopt opt)
  crexx_add_qa_runtime_case(sample "${CMAKE_SOURCE_DIR}/sample.crexx" ${mode} script target)
 endforeach()
-'''.replace('@HELPER@', (ROOT/'cmake/CrexxQaRuntimeCase.cmake').as_posix()))
+'''.replace('@ROOT@', ROOT.as_posix()))
         command('cmake', '-S', source, '-B', build, '-G', 'Ninja')
         command('cmake', '--build', build, '--target', 'qa-runtime-sample-noopt', 'qa-runtime-sample-opt', '--parallel', '4')
         self.assertTrue((build/'bin/rxcexits.rxbin').is_file())
@@ -594,6 +632,18 @@ endforeach()
         (build/'bin/rxcexits.rxbin').unlink()
         command('cmake', '--build', build, '--target', 'qa-runtime-sample-noopt', 'qa-runtime-sample-opt')
         self.assertTrue((build/'bin/rxcexits.rxbin').is_file())
+        # Use an independent empty tree so a leftover local tool cannot mask
+        # a generated script that disagrees with the Ninja dependency graph.
+        host_build = self.root / 'imported build'
+        command('cmake', '-S', source, '-B', host_build, '-G', 'Ninja', '-DUSE_HOST=ON')
+        command('cmake', '--build', host_build, '--target', 'qa-runtime-sample-noopt', 'qa-runtime-sample-opt')
+        for mode, suffix in (('noopt', ''), ('opt', '-linked')):
+            image = host_build/f'qa-runtime/sample_{mode}/sample_run_{mode}{suffix}.rxbin'
+            self.assertEqual(image.read_text(), 'owned fixture')
+        # A failed launch has no child stderr. Keep CMake's execution reason.
+        (source/'rxc').unlink(missing_ok=True)
+        error = command('cmake', '-P', host_build/'qa_runtime_sample_opt_produce.cmake', success=False)
+        self.assertRegex(error.stdout, r'rxc failed \([^)]+\)')
 
     @unittest.skipUnless(os.name != 'nt' and shutil.which('ninja'), 'Producer freshness fixture requires executable scripts and Ninja')
     def test_runtime_producers_track_published_certified_exits(self):
@@ -991,11 +1041,23 @@ if '-DCREXX_BOOTSTRAP_DIR=rejected' in sys.argv: sys.exit(1)
             package_root = self.root/'package'
             for subdir in ('host','libraries','fixtures'):
                 (package_root/subdir).mkdir(parents=True, exist_ok=True)
+            generators = package_root/'dependencies/bin'
+            generators.mkdir(parents=True, exist_ok=True)
+            (generators/'lempar.c').touch()
+            imported = '-DCREXX_QA_IMPORT=' + str(package_root)
+            calls = execute(shell, 'Configure matching ordinary and instrumented inputs',
+                QA_PROFILE='daily', QA_PLATFORM='linux', QA_QUALIFICATION='daily', QA_IMPORT=str(package_root),
+                GITHUB_ENV=str(self.root/'daily-env'))
+            configs = [args for name, args in calls if name == 'cmake']
+            self.assertEqual(len(configs), 2)
+            for args in configs:
+                self.assertIn(imported, args)
             calls = execute(shell, 'Configure matching ordinary and instrumented inputs',
                 QA_PROFILE='vm-only', QA_PLATFORM='macos', QA_QUALIFICATION='vm-only', QA_IMPORT=str(package_root),
                 QA_HITS='bootstrap toolchain-g0 libraries fixtures', GITHUB_ENV=str(self.root/'vm-env'))
             self.assertEqual(len(calls), 1)
             self.assertIn('-DCREXX_BOOTSTRAP_DIR=' + str(package_root/'host'), calls[0][1])
+            self.assertNotIn(imported, calls[0][1])
             self.assertNotIn('debugasan', ' '.join(calls[0][1]))
             miss = subprocess.run([shell, '-c', self.workflow_block('Configure matching ordinary and instrumented inputs')],
                 cwd=source, env={**environment, 'QA_PROFILE':'vm-only', 'QA_PLATFORM':'linux',

@@ -43,6 +43,7 @@ class Keys(unittest.TestCase):
                      "scripts/qa-installed.py", "cmake/CrexxFocusedQa.cmake", "examples/hello.crexx",
                      "compiler/tests/rexx/one.crexx", "lib/rxfnsb/tests_functional/one.crexx",
                      "compiler/docs/api.md", "research/level-l/toolchain/PLAN.md",
+                     "platform/tests/Mainframe.cmake", "platform/tests/funopen_compat.c",
                      "lib/plugins/llama/bridge.cpp", "langtools/tests/workload.crexx"):
             with self.subTest(name=name):
                 self.assertFalse(self.affected(name))

@@ -146,6 +146,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 330 || 240 }}
     env:
+      # RXBIN source locations include the build directory. Match each
+      # release producer so identical inputs can reuse its Forge objects.
+      QA_BUILD_DIR: ${{ matrix.toolchain == 'mingw' && 'core-build' || 'build' }}
       QA_TARGET: ${{ needs.assurance-gate.outputs.depth == 'weekly' && 'qa-comprehensive' || 'qa-nightly' }}
 
     strategy:
@@ -220,7 +223,7 @@ jobs:
           if [ -n "$CREXX_CI_LLVM_DIR" ]; then
             llvm_args=(-DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=$CREXX_CI_LLVM_DIR")
           fi
-          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/qualification" \
+          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \
@@ -233,7 +236,7 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/qualification" \
+          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \
@@ -245,13 +248,13 @@ jobs:
         if: matrix.toolchain == 'msvc'
         shell: bash
         run: |
-          python scripts/ci-msvc-atomics-preflight.py "${{ runner.temp }}/qualification"
+          python scripts/ci-msvc-atomics-preflight.py "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Run selected correctness QA
         if: matrix.toolchain != 'mingw'
         shell: bash
         run: |
-          cmake --build "${{ runner.temp }}/qualification" \
+          cmake --build "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
             --target "$QA_TARGET" \
             --parallel ${{ matrix.build_jobs }}
 
@@ -259,7 +262,7 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          cmake --build "${{ runner.temp }}/qualification" \
+          cmake --build "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
             --target "$QA_TARGET" \
             --parallel ${{ matrix.build_jobs }}
 
@@ -267,7 +270,7 @@ jobs:
         if: matrix.toolchain != 'mingw'
         shell: bash
         run: |
-          cmake --build "${{ runner.temp }}/qualification" \
+          cmake --build "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
             --target qa-qualification \
             --parallel ${{ matrix.build_jobs }}
 
@@ -275,7 +278,7 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          cmake --build "${{ runner.temp }}/qualification" \
+          cmake --build "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
             --target qa-qualification \
             --parallel ${{ matrix.build_jobs }}
 
@@ -285,9 +288,9 @@ jobs:
         with:
           name: comprehensive-logs-${{ matrix.os }}-${{ matrix.toolchain || 'native' }}
           path: |
-            ${{ runner.temp }}/qualification/Testing/Temporary
-            ${{ runner.temp }}/qualification/CMakeFiles/CMakeConfigureLog.yaml
-            ${{ runner.temp }}/qualification/atomics-preflight
+            ${{ runner.temp }}/${{ env.QA_BUILD_DIR }}/Testing/Temporary
+            ${{ runner.temp }}/${{ env.QA_BUILD_DIR }}/CMakeFiles/CMakeConfigureLog.yaml
+            ${{ runner.temp }}/${{ env.QA_BUILD_DIR }}/atomics-preflight
           if-no-files-found: warn
           retention-days: 14
 

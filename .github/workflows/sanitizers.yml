@@ -187,7 +187,7 @@ jobs:
         if: matrix.profile != 'full' && inputs.qualification != 'candidate'
         uses: ./.github/actions/qa-prepare
         with:
-          kind: bootstrap toolchain-g0 libraries fixtures
+          kind: ${{ matrix.profile == 'vm-only' && 'bootstrap toolchain-g0 libraries fixtures' || 'dependencies bootstrap toolchain-g0 libraries fixtures' }}
           profile: ${{ env.CREXX_QA_PROFILE }}
           token: ${{ github.token }}
 
@@ -234,12 +234,19 @@ jobs:
             fi
             donor=(cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON)
             packages=("-DCREXX_BOOTSTRAP_DIR=${QA_BOOTSTRAP:-}" "-DCREXX_QA_PROVIDER_BYTECODE=${QA_PRODUCT:-}")
-            if [ -n "${QA_BOOTSTRAP:-}" ] && "${donor[@]}" "${packages[@]}"; then
+            # Both Debug trees can run the ordinary scanner generators. VM-only
+            # consumes sealed bytecode and never needs lemon or re2c.
+            generators=
+            if [ "$QA_PROFILE" = daily ] && [ -n "${QA_IMPORT:-}" ] && [ -f "$QA_IMPORT/dependencies/bin/lempar.c" ]; then
+              generators=$QA_IMPORT
+              packages+=("-DCREXX_QA_IMPORT=$generators")
+            fi
+            if { [ -n "${QA_BOOTSTRAP:-}" ] || [ -n "$generators" ]; } && "${donor[@]}" "${packages[@]}"; then
               configure+=("${packages[@]}")
               if [ -n "${QA_DIGESTS:-}" ]; then
                 echo "CREXX_QA_PACKAGE_DIGESTS=$QA_DIGESTS" >> "$GITHUB_ENV"
               fi
-              if [ -n "${QA_IMPORT:-}" ] && [ -d "$QA_IMPORT/fixtures" ]; then
+              if [ -n "${QA_BOOTSTRAP:-}" ] && [ -n "${QA_IMPORT:-}" ] && [ -d "$QA_IMPORT/fixtures" ]; then
                 echo "QA_VM_FIXTURES=$QA_IMPORT/fixtures" >> "$GITHUB_ENV"
               fi
             else

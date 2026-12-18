@@ -16,6 +16,20 @@ explicitly. Full original-producer assurance is reserved for an explicit
 release/broad gate or a concrete finding whose native failure mechanism cannot
 be reproduced or qualified faithfully with focused checks.
 
+An ordinary host may prepare the donor and assemble sealed VM inputs.
+Commands in the instrumented component build use their local native
+producers. In particular, the compiler can load an instrumented plugin
+during a Unicode worker build, and the instrumented Forge owns native
+archive emission. Retain the donor identity for fixture validation.
+See [SAN-QA-034](../SANITIZER-WORKLIST.md#san-qa-034--component-preparation-crosses-the-asan-provider-boundary).
+
+The native component panel requires the five mainframe I/O simulations on
+both hosts. The two handler modes, ordinary and batch streams, and console
+signals run against the maintained [host fixtures](../../platform/tests/Mainframe.cmake).
+Linux uses the test-only `funopen` adapter for the BSD stream callbacks. These
+checks cover host-side byte conversion, error delivery and resource cleanup.
+Guest and SDK acceptance remain separate.
+
 At a full functional baseline, finish focused repairs and rerun their failing
 ordinary tests first. Freeze the candidate and pass the complete ordinary
 regression suite once before running the bounded two-platform `daily` memory
@@ -471,6 +485,9 @@ image hashes and linked library hashes must match. Only the declared RXAS
 and RXBIN files cross into the private donor. Native providers, engines and
 the remaining native tools under test still build under ASan.
 
+Daily component builds also restore the verified `dependencies` package for
+Lemon, its template and re2c. Both Debug trees use these generators. The
+VM-only job requests only the four runtime inputs and skips scanner generation.
 Daily checks use ordinary source producers for missing or incompatible inputs.
 A change to an accepted product or seal during qualification fails the run.
 The result records the package digests, selected host and provider hashes,
