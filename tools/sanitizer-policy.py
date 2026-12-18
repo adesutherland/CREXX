@@ -51,7 +51,8 @@ def affected_tests():
 
 
 BROAD_PROFILES = {'full', 'weekly', 'native', 'affected'}
-PROFILES = sorted(BROAD_PROFILES | {'daily', 'rxvm'})
+COMPONENT_PROFILES = {'daily', 'components'}
+PROFILES = sorted(BROAD_PROFILES | COMPONENT_PROFILES | {'rxvm'})
 
 
 def fixture_tools():
@@ -96,6 +97,12 @@ def ctest_inventory(args):
     return value, set(names)
 
 
+def preparation_mode(config):
+    if config.get('CREXX_QA_FIXTURE_TREE'):
+        return 'external-ordinary-fixtures'
+    return 'external-bootstrap' if config.get('CREXX_BOOTSTRAP_DIR') else 'original-producers'
+
+
 def result_identity(build):
     tools = fixture_tools()
     config = tools.json_read(Path(build) / tools.CONFIG)
@@ -103,7 +110,7 @@ def result_identity(build):
         'source': tools.source_identity(config['CMAKE_HOME_DIRECTORY']),
         'configuration': config,
         'dependencies': tools.dependency_identity(config),
-        'preparation': 'external-ordinary-fixtures' if config.get('CREXX_QA_FIXTURE_TREE') else 'original-producers',
+        'preparation': preparation_mode(config),
         'execution': {key: os.environ.get(key, '') for key in (
             'ASAN_OPTIONS', 'LSAN_OPTIONS', 'CREXX_QA_BUILD_LEAKS', 'CREXX_QA_PHASE',
             'ImageVersion', 'ImageOS', 'RUNNER_ARCH', 'RUNNER_OS', 'CREXX_QA_AFFECTED_TESTS')},
@@ -140,7 +147,8 @@ def canonical_input(build, profile, execution=None, native_only=False):
     replacements = [(str(build), '<BUILD>'), (original_build, '<BUILD>'),
                     (config.get('CMAKE_BINARY_DIR', str(build)), '<BUILD>'),
                     (str(source), '<SOURCE>'), (config['CMAKE_HOME_DIRECTORY'], '<SOURCE>')]
-    for name, label in (('CREXX_QA_FIXTURE_TREE', '<DONOR>'), ('DSLSH_SOURCE_DIR', '<DSLSH>')):
+    for name, label in (('CREXX_QA_FIXTURE_TREE', '<DONOR>'), ('DSLSH_SOURCE_DIR', '<DSLSH>'),
+                        ('CREXX_BOOTSTRAP_DIR', '<BOOTSTRAP>'), ('CREXX_QA_PROVIDER_BYTECODE', '<PRODUCT>')):
         if config.get(name):
             replacements.extend([(str(Path(config[name]).resolve()), label), (config[name], label)])
     if os.environ.get('RUNNER_TEMP'):
@@ -170,7 +178,7 @@ def canonical_input(build, profile, execution=None, native_only=False):
                               ('ASAN_OPTIONS', 'LSAN_OPTIONS', 'CREXX_QA_BUILD_LEAKS', 'CREXX_QA_PHASE', 'CREXX_QA_AFFECTED_TESTS')})
     execution['CREXX_QA_AFFECTED_TESTS'] = json.dumps(sorted(parse_affected(execution.get('CREXX_QA_AFFECTED_TESTS', '[]'))))
     value = {'schema': 1, 'profile': 'broad' if profile in BROAD_PROFILES else profile,
-             'preparation': 'external-ordinary-fixtures' if config.get('CREXX_QA_FIXTURE_TREE') else 'original-producers',
+             'preparation': preparation_mode(config),
              'source': tools.source_identity(source), 'configuration': configuration,
              'dependencies': tools.dependency_identity(config), 'tools': native_tools,
              'execution': execution,
@@ -193,6 +201,10 @@ def rxvm_tests(build):
     config = fixture_tools().json_read(Path(build) / 'qa-fixture-config.json')
     if config.get('CREXX_VM_PROFILING') == 'ON':
         return {'rxvm_dispatch_coverage'}
+    return rxvm_runtime_tests()
+
+
+def rxvm_runtime_tests():
     panels = json.loads(Path(__file__).with_name('sanitizer-memory-tests.json').read_text())['panels']
     # Integer literal rejection stops at the assembler, before RXVM executes.
     names = set(panels['vm']['tests']) - {'rxasintoverflowpositive', 'rxasintoverflownegative'}
@@ -211,11 +223,59 @@ def rxvm_tests(build):
     return names
 
 
+def daily_panels():
+    runtime = rxvm_runtime_tests()
+    # The CTest setup guard must validate each independent build tree.
+    setup = {'sanitizer_fixture_integrity'}
+    return {'rxvm-counts': setup | {'rxvm_dispatch_coverage'}, 'rxvm-runtime': setup | runtime,
+            'components': set(MEMORY_TESTS) - runtime}
+
+
+def combined_daily(components, counts, runtime):
+    """Only a matching, complete pair and the remaining native owners certify a day."""
+    baseline = components['identity']
+    llvm = baseline['configuration'].get('CREXX_QA_LLVM_VERSION')
+    host = runtime['identity']['configuration'].get('CREXX_QA_HOST_SHA256')
+    if not llvm or not host or baseline['configuration'].get('CREXX_QA_HOST_SHA256') not in ('', host):
+        raise ValueError('daily assurance needs production LLVM and a matching ordinary bootstrap')
+    panels = daily_panels()
+    for name, result in (('rxvm-counts', counts), ('rxvm-runtime', runtime), ('components', components)):
+        expected = panels[name]
+        identity = result['identity']
+        config = identity['configuration']
+        if (not expected or result['complete'] is not True or result['scope'] != name or
+                result['executed'] != len(expected) or result['selected'] != sorted(expected)):
+            raise ValueError('incomplete daily sanitizer panel: ' + name)
+        if any(identity[field] != baseline[field] for field in ('source', 'dependencies', 'host', 'execution', 'routing')):
+            raise ValueError('mixed daily sanitizer inputs: ' + name)
+        for field in ('CREXX_QA_PROVIDER_SHA256', 'CREXX_BUILD_COMMIT', 'CREXX_BUILD_TIMESTAMP',
+                      'CMAKE_C_COMPILER', 'CMAKE_CXX_COMPILER', 'CMAKE_SYSTEM_PROCESSOR', 'CMAKE_BUILD_TYPE'):
+            if config.get(field) != baseline['configuration'].get(field):
+                raise ValueError('mixed daily sanitizer configuration: ' + field)
+        if (config.get('CREXX_VM_PROFILING') != ('ON' if name == 'rxvm-counts' else 'OFF') or
+                config.get('CREXX_QA_LLVM_VERSION') != ('' if name == 'rxvm-counts' else llvm) or
+                (name != 'components' and config.get('CREXX_QA_HOST_SHA256') != host) or
+                identity['preparation'] != ('external-bootstrap' if name == 'rxvm-counts' else 'external-ordinary-fixtures')):
+            raise ValueError('unexpected daily sanitizer configuration: ' + name)
+    sizes = {name: len(tests) for name, tests in panels.items()}
+    return {'complete': True, 'scope': 'daily', 'panels': sizes, 'executed': sum(sizes.values()),
+            'reusable_input_key': components['reusable_input_key'],
+            'native_configuration_key': components['native_configuration_key']}
+
+
 def profile_names(build, profile, definitions=None):
     if definitions is None:
         definitions, _ = ctest_inventory(['--test-dir', str(build), '-LE', '^performance-measurement$'])
     tests = {test['name']: test for test in definitions['tests']}
-    kept = set(tests) if profile != 'daily' else set(tests).intersection(MEMORY_TESTS)
+    kept = set(tests)
+    if profile == 'daily':
+        kept.intersection_update(MEMORY_TESTS)
+    if profile == 'components':
+        # Hosted jobs already ran the full RXVM pair. Require every remaining
+        # native owner, including regressions and providers, on both hosts.
+        kept = set(MEMORY_TESTS - rxvm_runtime_tests())
+        if kept - tests.keys():
+            raise ValueError('missing native component checks: ' + ', '.join(sorted(kept - tests.keys())))
     if profile == 'rxvm':
         kept = rxvm_tests(build)
         if kept - tests.keys():
@@ -236,7 +296,7 @@ def profile_names(build, profile, definitions=None):
 
 def preparation_plan(build, profile):
     """Selected fixture/native target graph; an unknown wrapper fails closed."""
-    if profile not in ("daily", "rxvm"):
+    if profile not in COMPONENT_PROFILES | {'rxvm'}:
         raise ValueError("selective preparation is reserved for runtime scopes")
     build = Path(build).resolve()
     definitions, _ = ctest_inventory(['--test-dir', str(build), '-LE', '^performance-measurement$'])
@@ -268,7 +328,7 @@ def preparation_plan(build, profile):
         raise ValueError('selected tests have no declared prerequisite owner: ' + ', '.join(sorted(missing)))
     # All runtime autoload/native provider packages remain daily. Their native
     # objects and implicit provider paths are not inferable from command[0].
-    if profile == 'daily':
+    if profile in COMPONENT_PROFILES:
         required.update(name for name, kind in targets.items()
                         if kind in ('MODULE_LIBRARY', 'SHARED_LIBRARY'))
         required.update(('rxc', 'rxas', 'rxlink', 'rxvm', 'rxbvm', 'rxtvm', 'crexx',
@@ -298,12 +358,12 @@ def inventory(build, profile, args, output, preparation=None):
     prepared = None
     if preparation is not None:
         prepared = tools.json_read(preparation)
-        if profile not in ('daily', 'rxvm') or prepared != preparation_plan(build, profile):
+        if profile not in COMPONENT_PROFILES | {'rxvm'} or prepared != preparation_plan(build, profile):
             raise ValueError('selected prerequisite build does not match current inputs')
     # Platform-absent optional boundaries are legitimate, but known memory
     # regressions must exist. Counts come from this platform's actual discovery.
     tools.json_write(output, {'profile': profile, 'universe': sorted(universe),
-                             'selected': sorted(selected), 'profile_selected': sorted(profile_names(build, profile, universe_definitions)), 'affected_tests': sorted(affected_tests()) if profile == 'daily' else [], 'identity': result_identity(build),
+                             'selected': sorted(selected), 'profile_selected': sorted(profile_names(build, profile, universe_definitions)), 'affected_tests': sorted(affected_tests()) if profile in COMPONENT_PROFILES else [], 'identity': result_identity(build),
                              'selected_definitions': definitions['tests'], 'daily_preparation': prepared,
                              'reusable_input_key': canonical_input(build, profile),
                              'native_configuration_key': canonical_input(build, 'full', native_only=True)})
@@ -343,10 +403,11 @@ def complete(build, selection, junit, output):
     full = set(before['selected']) == set(before['universe'])
     restored = set(before.get('affected_tests', []))
     declared = parse_affected(before['identity']['execution'].get('CREXX_QA_AFFECTED_TESTS', '[]'))
-    if before['profile'] == 'daily' and (restored or restored != declared):
+    component = before['profile'] in COMPONENT_PROFILES
+    if component and (restored or restored != declared):
         raise ValueError('affected daily names are not bound to the execution policy')
-    expected_daily = profile_names(build, 'daily') if before['profile'] == 'daily' else set()
-    if before['profile'] == 'daily' and set(before.get('profile_selected', [])) != expected_daily:
+    expected_daily = profile_names(build, before['profile']) if component else set()
+    if component and set(before.get('profile_selected', [])) != expected_daily:
         raise ValueError('canonical daily fixture scope changed during qualification')
     daily = set(before['selected']) == expected_daily
     own = before['identity']['preparation'] == 'original-producers'
@@ -362,11 +423,11 @@ def complete(build, selection, junit, output):
                   (config.get('CMAKE_SYSTEM_NAME') == 'Linux' and 'detect_leaks=1' in execution['ASAN_OPTIONS'] and
                    not any(value in execution['LSAN_OPTIONS'] for value in ('detect_leaks=0', 'detect_leaks=false')) and
                    execution['CREXX_QA_BUILD_LEAKS'] == 'on')))
-    if daily and supported and before['profile'] == 'daily':
-        if before.get('daily_preparation') != preparation_plan(build, 'daily'):
+    if daily and supported and component:
+        if before.get('daily_preparation') != preparation_plan(build, before['profile']):
             raise ValueError('daily assurance requires the exact completed selected prerequisite build')
     scope = ('broad' if full and own and supported and before['profile'] in BROAD_PROFILES else
-             'daily' if daily and supported and before['profile'] == 'daily' else 'focused')
+             before['profile'] if daily and supported and component else 'focused')
     if before['profile'] == 'rxvm' and execution['CREXX_QA_PHASE'] == 'full':
         if (not supported or set(names) != profile_names(build, 'rxvm') or
                 before.get('daily_preparation') != preparation_plan(build, 'rxvm')):

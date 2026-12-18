@@ -116,6 +116,143 @@ class Strategy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'disabled'):
             P.decide('schedule', False, 2)
 
+    def test_hosted_daily_requires_disjoint_complete_matching_panels(self):
+        panels = P.daily_panels()
+        combined = set.union(*panels.values())
+        executed = sum(map(len, panels.values()))
+        self.assertEqual(len(combined) + 2, executed)
+        self.assertEqual(set.intersection(*panels.values()), {'sanitizer_fixture_integrity'})
+        self.assertTrue(P.MEMORY_TESTS <= combined)
+        for regression in P.MEMORY_REGRESSIONS.values():
+            self.assertTrue(set(regression) <= combined)
+        for name in ('rxvm_dispatch_coverage', 'rxvm_churn_rxtvm_w8', 'rxvm_churn_rxbvm_w1',
+                     'rxvm_copy_cow_and_bytecopy_rxbvm', 'rxvm_copy_cow_and_bytecopy_rxtvm',
+                     'rxvm_parse_core_rxlean', 'memory_compiler_lifecycle', 'rxpa_session_factory_failure_rollback'):
+            self.assertIn(name, combined)
+        for name in ('project_dependencies', 'levelc_tree_boundary', 'import_resolution_report', 'source_provenance'):
+            self.assertNotIn(name, combined)
+        tests = [{'name': name, 'properties': []} for name in combined]
+        self.assertEqual(P.profile_names(self.root, 'components', {'tests': tests}), panels['components'])
+        missing = 'memory_compiler_lifecycle'
+        with self.assertRaisesRegex(ValueError, 'missing native component checks: ' + missing):
+            P.profile_names(self.root, 'components', {'tests': [test for test in tests if test['name'] != missing]})
+
+        def report(panel):
+            counts = panel == 'rxvm-counts'
+            config = {'CREXX_VM_PROFILING': 'ON' if counts else 'OFF',
+                      'CREXX_QA_HOST_SHA256': 'producer', 'CREXX_QA_LLVM_VERSION': '' if counts else '18'}
+            identity = {'source': 'frozen', 'dependencies': {}, 'host': {}, 'execution': {}, 'routing': {},
+                        'preparation': 'external-bootstrap' if counts else 'external-ordinary-fixtures',
+                        'configuration': config}
+            return {'complete': True, 'scope': panel, 'selected': sorted(panels[panel]), 'identity': identity,
+                    'executed': len(panels[panel]), 'reusable_input_key': 'input', 'native_configuration_key': 'native'}
+
+        for host in ('', 'producer'):
+            components, counts, runtime = map(report, ('components', 'rxvm-counts', 'rxvm-runtime'))
+            components['identity']['configuration']['CREXX_QA_HOST_SHA256'] = host
+            result = P.combined_daily(components, counts, runtime)
+            self.assertEqual((result['scope'], result['executed']), ('daily', executed))
+            for invalid in ({'complete': False}, {'scope': 'focused'}, {'selected': []}, {'executed': 0},
+                            {'identity': {**runtime['identity'], 'source': 'changed'}}):
+                with self.assertRaises(ValueError):
+                    P.combined_daily(components, counts, {**runtime, **invalid})
+            for key, value in (('CREXX_QA_HOST_SHA256', 'mixed'), ('CREXX_QA_LLVM_VERSION', ''),
+                               ('CREXX_VM_PROFILING', 'ON'), ('CREXX_QA_PROVIDER_SHA256', 'changed')):
+                invalid = report('rxvm-runtime')
+                invalid['identity']['configuration'][key] = value
+                with self.assertRaises(ValueError):
+                    P.combined_daily(components, counts, invalid)
+
+        if Path('/bin/bash').is_file():
+            workspace = self.root/'workspace'
+            (workspace/'tools').mkdir(parents=True)
+            for script in ('sanitizer-policy.py', 'sanitizer-memory-tests.json'):
+                shutil.copyfile(ROOT/'tools'/script, workspace/'tools'/script)
+            F.json_write(self.root/'debugasan/asan-logs/latest/result.json', components)
+            F.json_write(self.root/'ordinary-asan-logs/latest/counts-logs/result.json', counts)
+            F.json_write(self.root/'ordinary-asan-logs/latest/runtime-logs/result.json', runtime)
+            def proof(reused):
+                env = {**os.environ, 'QA_PROFILE':'daily', 'QA_PLATFORM':'linux', 'RUNNER_TEMP':str(self.root),
+                       'QA_TARGET':'a'*40, 'QA_INPUT_KEY':'input', 'QA_REUSED':reused, 'QA_QUALIFICATION':'daily',
+                       'GITHUB_STEP_SUMMARY':str(self.root/'summary')}
+                return subprocess.run(['/bin/bash', '-c', self.workflow_block('Verify complete assurance or exact qualified reuse')],
+                                      env=env, cwd=workspace, text=True, capture_output=True)
+            receipt = workspace/'.ci-assurance/linux-daily.json'
+            for reused in ('false', 'true'):
+                completed = proof(reused)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(F.json_read(receipt)['executed'], executed)
+            old = F.json_read(receipt)
+            del old['panels']['rxvm-counts']
+            F.json_write(receipt, old)
+            self.assertNotEqual(proof('true').returncode, 0)
+
+    def test_imported_host_rechecked_before_reuse(self):
+        host = self.root/'host'
+        (host/'bin').mkdir(parents=True)
+        tool = host/'bin/rxas'
+        tool.write_bytes(b'original')
+        manifest = host/'bootstrap.manifest'
+        manifest.write_text('FORMAT=1\nSHA256=' + F.digest(tool) + '  bin/rxas\n')
+        config = {'CREXX_BOOTSTRAP_DIR': str(host), 'CREXX_QA_HOST_SHA256': F.digest(manifest)}
+        self.assertEqual(P.preparation_mode(config), 'external-bootstrap')
+        self.assertEqual(F.bootstrap_prefix(config), host)
+        self.assertIsNone(F.bootstrap_prefix({}))
+        tool.write_bytes(b'replaced')
+        with self.assertRaisesRegex(ValueError, 'products changed'):
+            F.bootstrap_prefix(config)
+        manifest.write_text('FORMAT=1\nSHA256=' + F.digest(tool) + '  bin/rxas\n')
+        with self.assertRaisesRegex(ValueError, 'manifest changed'):
+            F.bootstrap_prefix(config)
+
+    def test_vm_pair_pins_the_fetched_parser_source(self):
+        parser = str(self.root/'ordinary/_deps/dsl_syntax_highlighter-src')
+        config = {'CMAKE_HOME_DIRECTORY': str(ROOT), 'DSLSH_SOURCE_DIR': parser,
+                  'LLVM_DIR': str(self.root/'llvm'), 'ENABLE_PARSER_MODE': 'ON'}
+        (self.root/'CMakeCache.txt').write_text('')
+        for counts in (True, False):
+            with patch.object(F, 'check_vm_donor', return_value=config), patch.object(F.subprocess, 'run') as run:
+                F.configure_vm(self.root, self.root/'native', self.root/'host', counts)
+                args = run.call_args.args[0]
+                self.assertIn('-DDSLSH_LOCAL_DIR=' + parser, args)
+                self.assertNotIn('-DDSLSH_SOURCE_DIR=' + parser, args)
+                self.assertEqual('-DCREXX_ENABLE_JIT=ON' in args, not counts)
+                self.assertEqual('-DCREXX_VM_PROFILING=ON' in args, counts)
+                self.assertEqual('-DLLVM_DIR=' + config['LLVM_DIR'] in args, not counts)
+
+    @unittest.skipUnless(shutil.which('ninja'), 'QA package configuration needs Ninja')
+    def test_only_a_complete_matching_product_supplies_provider_bytecode(self):
+        source = self.root/'source'
+        source.mkdir()
+        (source/'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
+project(ProviderImages NONE)
+include("@HELPER@")
+crexx_finalize_qa_fixtures()
+'''.replace('@HELPER@', (ROOT/'cmake/CrexxQaFixtures.cmake').as_posix()))
+        build, host, product = self.root/'consumer', self.root/'bootstrap', self.root/'product'
+        (host/'bin').mkdir(parents=True)
+        (product/'bin').mkdir(parents=True)
+        shared = ('library.rxbin', 'rxcexits.rxbin')
+        for name in shared:
+            (host/'bin'/name).write_bytes(name.encode())
+            (product/'bin'/name).write_bytes(name.encode())
+        (host/'bootstrap.manifest').write_text(''.join(
+            'SHA256=' + F.digest(host/'bin'/name) + '  bin/' + name + '\n' for name in shared))
+        def configure():
+            command('cmake', '-S', source, '-B', build, '-G', 'Ninja',
+                    '-DCREXX_BOOTSTRAP_DIR=' + str(host), '-DCREXX_QA_PROVIDER_BYTECODE=' + str(product))
+            return F.json_read(build/F.CONFIG)
+        self.assertFalse(configure()['CREXX_QA_PROVIDER_BYTECODE'])
+        for name in ('classlib.rxbin', 'rxfnsg.rxbin'):
+            (product/'bin'/name).write_bytes(name.encode())
+        config = configure()
+        self.assertEqual(Path(config['CREXX_QA_PROVIDER_BYTECODE']), product)
+        self.assertEqual(F.bootstrap_prefix(config), host)
+        (product/'bin/library.rxbin').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'provider bytecode changed'):
+            F.bootstrap_prefix(config)
+        self.assertFalse(configure()['CREXX_QA_PROVIDER_BYTECODE'])
+
     def test_explicit_affected_scope_and_platform_absence(self):
         definitions={'tests':[{'name':'memory_compiler_lifecycle','properties':[]},
                               {'name':'future_functional_contract','properties':[]}]}
@@ -726,6 +863,7 @@ name = Path(sys.argv[0]).name
 with open(os.environ['CALL_LOG'], 'a') as stream:
     stream.write(json.dumps([name, sys.argv[1:]]) + '\\n')
 if name == 'python3': print(os.environ['QA_PROFILE'])
+if '-DCREXX_BOOTSTRAP_DIR=rejected' in sys.argv: sys.exit(1)
 '''.replace('@PYTHON@', sys.executable)
         for executable in (bindir/'cmake', bindir/'python3', source/'tools/asan-run.sh'):
             executable.write_text(recorder); executable.chmod(0o755)
@@ -753,7 +891,7 @@ if name == 'python3': print(os.environ['QA_PROFILE'])
                         cmake = [args for name, args in calls if name == 'cmake']
                         self.assertEqual(len(cmake), 2 if profile == 'daily' else 1)
                         for args in cmake:
-                            expects_forge = platform == 'linux' and profile == 'daily'
+                            expects_forge = profile == 'daily'
                             self.assertEqual('-DCREXX_ENABLE_JIT=ON' in args, expects_forge)
                             self.assertEqual(('-DLLVM_DIR=' + environment['CREXX_CI_LLVM_DIR']) in args, expects_forge)
                         self.assertIn('-DCMAKE_C_FLAGS=-fsanitize=address -fno-omit-frame-pointer', cmake[-1])
@@ -761,15 +899,31 @@ if name == 'python3': print(os.environ['QA_PROFILE'])
                         self.assertEqual(donor in cmake[-1], profile == 'daily')
                         self.assertEqual(Path(environment['GITHUB_OUTPUT']).read_text().splitlines()[-1],
                                          'profile='+profile)
+            for prefix in ('accepted', 'rejected'):
+                calls = execute(shell, 'Configure matching ordinary and instrumented inputs',
+                    QA_PROFILE='daily', QA_PLATFORM='linux', QA_QUALIFICATION='daily', QA_BOOTSTRAP=prefix,
+                    QA_PRODUCT='package', CREXX_QA_DSL_REVISION='a'*40)
+                cmake = [args for name, args in calls if name == 'cmake']
+                self.assertEqual(len(cmake), 2 if prefix == 'accepted' else 3)
+                self.assertIn('-DCREXX_BOOTSTRAP_DIR=' + prefix, cmake[0])
+                self.assertIn('-DDSLSH_GIT_TAG=' + 'a'*40, cmake[0])
+                self.assertEqual('-DCREXX_BOOTSTRAP_DIR=' + prefix in cmake[-1], prefix == 'accepted')
+                self.assertEqual('-DCREXX_QA_PROVIDER_BYTECODE=package' in cmake[-1], prefix == 'accepted')
+                if prefix == 'rejected': self.assertIn('--fresh', cmake[1])
+            pair = execute(shell, 'Exercise public dispatch and LLVM on both VM engines')
+            self.assertEqual(pair[0][0], 'asan-run.sh')
+            self.assertIn('rxvm', pair[0][1])
             for platform in ('linux', 'macos'):
                 for qualification in ('daily', 'continuation-linux'):
                     regex = '^(one|two with spaces)$'
                     calls = execute(shell, 'Complete instrumented build and selected runtime scope',
-                        QA_PROFILE='daily', QA_PLATFORM=platform, QA_QUALIFICATION=qualification,
+                        QA_PROFILE='daily' if qualification=='daily' else 'full',
+                        QA_PLATFORM=platform, QA_QUALIFICATION=qualification,
                         QA_CONTINUATION_REGEX=regex)
                     self.assertEqual(len(calls), 1)
                     self.assertEqual(calls[0][0], 'asan-run.sh')
                     args = calls[0][1]
+                    self.assertIn('components' if qualification=='daily' else 'full', args)
                     self.assertIn(environment['RUNNER_TEMP'] + '/debugasan', args)
                     self.assertEqual(args[args.index('--leaks') + 1], 'off' if platform == 'macos' else 'on')
                     self.assertEqual(args[args.index('--build-leaks') + 1], 'off' if platform == 'macos' else 'on')
@@ -1353,6 +1507,7 @@ crexx_apply_sanitizer_failure_guards()
             return F.json_read(result)['scope']
         self.assertEqual(execute(identity), 'broad')
         self.assertEqual(execute(identity,profile='daily'),'daily')
+        self.assertEqual(execute(identity,profile='components'),'components')
         with self.assertRaisesRegex(ValueError, 'exact completed selected prerequisite'):
             execute(identity, profile='daily', preparation=None)
         self.assertEqual(execute(identity,['one'],'<testsuite><testcase name="one"/></testsuite>',profile='daily'),'focused')

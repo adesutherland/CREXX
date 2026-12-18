@@ -38,7 +38,7 @@ Phases:
   --phase rxvm           From ordinary Ninja Debug, test ASan dispatch, then runtime and LLVM.
   --phase build          Build named targets, or prepare the selected profile.
   --phase full           Prepare and test the selected profile. Broad profiles build ALL
-                         and qa-prep; daily and rxvm build only their selected prerequisites.
+                         and qa-prep; daily, components and rxvm build only their selected prerequisites.
                          Default test leaks: on.
   --phase ctest          Run selected CTests after the profile's prerequisites.
   --phase focused-lsan   Build focused dependencies, then focused LSan tests.
@@ -47,7 +47,8 @@ Phases:
 
 Options:
   --build-dir DIR        Build directory. Default: cmake-build-debugasan.
-  --profile PROFILE      full (legacy default), weekly, native, affected, daily, or rxvm.
+  --profile PROFILE      full (legacy default), weekly, native, affected, daily, components, or rxvm.
+                         components covers the remaining native owners after the RXVM pair.
                          Use --phase rxvm for paired RXVM runs. Use --profile rxvm only in its sub-builds.
                          Full/weekly/native/affected reject external-fixture trees.
                          Always pass this explicitly: a bare invocation selects broad full.
@@ -282,7 +283,7 @@ run_selected_build() {
 }
 
 run_rxvm_pair() {
-    local donor root mode
+    local donor root mode bootstrap
     donor=$build_dir
     root=$log_dir_abs
     # The ordinary build owns these images. No instrumented language tool
@@ -290,7 +291,11 @@ run_rxvm_pair() {
     run_logged ordinary-check "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" check-vm-donor --build-dir "$donor"
     run_logged ordinary-configure "$build_leaks" cmake -S "$script_dir/.." -B "$donor"
     run_cmake_build ordinary-inputs --target qa-rxvm-inputs
-    run_logged bootstrap "$build_leaks" cmake --install "$donor" --component bootstrap --prefix "$root/host"
+    bootstrap=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("CREXX_BOOTSTRAP_DIR", ""))' "$donor/qa-fixture-config.json")
+    if [[ -z "$bootstrap" ]]; then
+        bootstrap="$root/host"
+        run_logged bootstrap "$build_leaks" cmake --install "$donor" --component bootstrap --prefix "$bootstrap"
+    fi
     run_logged seal "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" seal --build-dir "$donor"
     phase=full
     export CREXX_QA_PHASE="$phase"
@@ -301,7 +306,7 @@ run_rxvm_pair() {
         mkdir -p "$log_dir"
         ln -sfn "$log_dir" "$root/active"
         run_logged configure-vm "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" configure-vm \
-            --build-dir "$donor" --output "$build_dir" --bootstrap "$root/host" --mode "$mode"
+            --build-dir "$donor" --output "$build_dir" --bootstrap "$bootstrap" --mode "$mode"
         run_selected_build configured
         verify_native native-closure "$build_leaks"
         run_ctest ctest
@@ -309,8 +314,8 @@ run_rxvm_pair() {
         qualify_ctest
     done
     log_dir="$root"
-    # These three directories were created under this run's private mktemp
-    # root. Keep the small phase logs and leave failed trees for diagnosis.
+    # Keep an imported bootstrap untouched. A local host only exists inside
+    # this run's private mktemp root.
     python3 - "$root" <<'PYTHON'
 from pathlib import Path
 import shutil
@@ -319,6 +324,8 @@ import sys
 root = Path(sys.argv[1]).resolve()
 for name in ('counts', 'runtime', 'host'):
     tree = root / name
+    if name == 'host' and not tree.exists():
+        continue
     if tree.resolve() != tree or not tree.is_dir():
         raise SystemExit(f'unexpected RXVM build directory: {tree}')
     shutil.rmtree(tree)
@@ -368,7 +375,7 @@ run_ctest() {
         validate --build-dir "$build_dir" --artifacts
     local selection_args=(inventory --build-dir "$build_dir" --profile "$profile"
         --output "$log_dir/selection.json")
-    if [[ "$phase" == full && "$profile" =~ ^(daily|rxvm)$ ]]; then
+    if [[ "$phase" == full && "$profile" =~ ^(daily|components|rxvm)$ ]]; then
         selection_args+=(--preparation-plan "$build_dir/.qa-$profile-preparation.json")
     fi
     selection_args+=(-- "${args[@]}" "$@")
@@ -434,7 +441,7 @@ case "$profile" in
             die "$profile requires a fresh original-producer tree; this tree has used external fixtures"
         fi
         ;;
-    daily|rxvm) ;;
+    daily|components|rxvm) ;;
     *) die "unknown profile: $profile" ;;
 esac
 if [[ "${#build_targets[@]}" -gt 0 && "$phase" != "build" ]]; then
@@ -524,14 +531,14 @@ case "$phase" in
     build)
         if [[ "${#build_targets[@]}" -gt 0 ]]; then
             run_cmake_build build --target "${build_targets[@]}"
-        elif [[ "$profile" =~ ^(daily|rxvm)$ ]]; then
+        elif [[ "$profile" =~ ^(daily|components|rxvm)$ ]]; then
             run_selected_build
         else
             run_cmake_build build
         fi
         ;;
     full)
-        if [[ "$profile" =~ ^(daily|rxvm)$ ]]; then
+        if [[ "$profile" =~ ^(daily|components|rxvm)$ ]]; then
             run_selected_build
         else
             run_cmake_build build

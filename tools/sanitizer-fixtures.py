@@ -87,7 +87,8 @@ def dependency_identity(config):
 def normalized_config(build, config):
     result = {}
     for name, value in config.items():
-        if name in {'CREXX_QA_FIXTURE_TREE', 'DSLSH_SOURCE_DIR'}:
+        if name in {'CREXX_QA_FIXTURE_TREE', 'DSLSH_SOURCE_DIR',
+                    'CREXX_BOOTSTRAP_DIR', 'CREXX_QA_HOST_SHA256'}:
             continue
         if name.startswith(('CMAKE_C_FLAGS', 'CMAKE_CXX_FLAGS', 'CMAKE_EXE_LINKER_FLAGS',
                             'CMAKE_SHARED_LINKER_FLAGS', 'CMAKE_MODULE_LINKER_FLAGS')):
@@ -110,6 +111,36 @@ def identity(build):
 
 def fixture_files(build):
     return (Path(build) / 'qa-fixture-files.txt').read_text(encoding='utf-8').splitlines()
+
+
+def bootstrap_prefix(config):
+    """Check the exact host inventory validated by CMake, including the VM and plugins."""
+    prefix = config.get('CREXX_BOOTSTRAP_DIR')
+    if not prefix:
+        return None
+    root = Path(prefix)
+    manifest = root / 'bootstrap.manifest'
+    if not root.is_absolute() or manifest.is_symlink() or digest(manifest) != config.get('CREXX_QA_HOST_SHA256'):
+        raise ValueError('bootstrap manifest changed after configuration')
+    # Never use supplied paths to open files. Reconstruct the inventory by
+    # walking the validated prefix and compare every digest, including extras.
+    entries = [line for line in manifest.read_text().splitlines() if line.startswith('SHA256=')]
+    files = []
+    for path in root.rglob('*'):
+        if path.is_symlink():
+            raise ValueError('bootstrap contains a symlink')
+        if path.is_file() and path != manifest:
+            files.append('SHA256=' + digest(path) + '  ' + path.relative_to(root).as_posix())
+    if not files or sorted(files) != sorted(entries):
+        raise ValueError('bootstrap products changed after configuration')
+    if config.get('CREXX_QA_PROVIDER_BYTECODE'):
+        directory = Path(config['CREXX_QA_PROVIDER_BYTECODE']) / 'bin'
+        images = [directory / (name + '.rxbin') for name in ('library', 'rxcexits', 'classlib', 'rxfnsg')]
+        hashes = ';'.join(digest(image) for image in images)
+        if (any(image.is_symlink() for image in images) or
+                hashlib.sha256(hashes.encode()).hexdigest() != config.get('CREXX_QA_PROVIDER_SHA256')):
+            raise ValueError('provider bytecode changed after configuration')
+    return root
 
 
 def producer_paths(build):
@@ -139,9 +170,11 @@ def seal(build):
             if path.suffix not in ALLOWED:
                 raise ValueError(f'unaudited fixture type: {name}')
             prepared[name] = digest(path)
+    producer_root = bootstrap_prefix(config) or build
     value = {
         'schema': SCHEMA, 'identity': identity(build), 'artifacts': prepared,
-        'producers': {str(path.relative_to(build)): digest(path) for path in producer_paths(build)},
+        'host': config.get('CREXX_QA_HOST_SHA256', ''),
+        'producers': {str(path.relative_to(producer_root)): digest(path) for path in producer_paths(producer_root)},
     }
     json_write(build / MANIFEST, value)
     print(f'Sealed {len(prepared)} ordinary generated fixture files; native files stay separate.')
@@ -211,8 +244,16 @@ def validate(build, artifacts=False):
         if actual != expected:
             raise ValueError(f'ordinary fixture source/configuration/dependency mismatch: {candidate}; '
                              + identity_mismatch_details(candidate, expected, actual))
+    config = json_read(root / CONFIG)
+    native = json_read(build / CONFIG)
+    host = manifest.get('host', '')
+    if host != config.get('CREXX_QA_HOST_SHA256', '') or (host and host != native.get('CREXX_QA_HOST_SHA256')):
+        raise ValueError('ordinary bootstrap identity changed after sealing')
+    producer_root = bootstrap_prefix(config) or root
+    if native.get('CREXX_BOOTSTRAP_DIR') != config.get('CREXX_BOOTSTRAP_DIR'):
+        bootstrap_prefix(native)
     for name, checksum in manifest['producers'].items():
-        if digest(root / name) != checksum:
+        if digest(producer_root / name) != checksum:
             raise ValueError(f'ordinary fixture producer changed after sealing: {name}')
     json_write(build / '.qa-validated-donor.json', {'seal': digest(root / MANIFEST)})
     if artifacts:
@@ -344,6 +385,7 @@ def native_closure(build, if_sanitized=False, vm_only=False):
         raise ValueError('native instrumentation verification requires an ASan build')
     if config.get('ENABLE_LLAMA') == 'ON':
         raise ValueError('this closure audit does not qualify the optional native-inference configuration')
+    bootstrap_prefix(config)
     # Link-time symbols alone cannot prove that a provider's own source was
     # instrumented. Verify each existing object's effective compile command,
     # including the separately configured first-party external SDK consumer.
@@ -430,12 +472,16 @@ def configure_vm(build, output, bootstrap, counts):
                 'CREXX_BUILD_CHANNEL', 'CREXX_BUILD_RESEARCH_COMPILERS', 'CREXX_FORGE_DEBUG_TOOLS',
                 'CREXX_VM_HANDLER_PANEL', 'CREXX_LEVEL_G_BUILD_JOBS', 'CREXX_LEVEL_L_LEXER_WORKERS',
                 'ENABLE_LLAMA', 'ENABLE_PARSER_MODE', 'ENABLE_GTK', 'ENABLE_ODBC',
-                'DSLSH_SOURCE_DIR', 'LLVM_DIR', 'zstd_LIBRARY', 'zstd_INCLUDE_DIR'):
+                'CREXX_QA_PROVIDER_BYTECODE', 'LLVM_DIR', 'zstd_LIBRARY', 'zstd_INCLUDE_DIR'):
         if counts and key in ('LLVM_DIR', 'zstd_LIBRARY', 'zstd_INCLUDE_DIR'):
             continue
         value = config.get(key, cache.get(key))
         if value and not value.endswith('-NOTFOUND'):
             args.append(f'-D{key}={value}')
+    # DSLSH_SOURCE_DIR is an output. Pin the actual fetched source through
+    # the supported input so neither ASan sub-build fetches a moving branch.
+    if config.get('DSLSH_SOURCE_DIR'):
+        args.append('-DDSLSH_LOCAL_DIR=' + config['DSLSH_SOURCE_DIR'])
     for key in ('CMAKE_C_FLAGS', 'CMAKE_CXX_FLAGS', 'CMAKE_EXE_LINKER_FLAGS',
                 'CMAKE_MODULE_LINKER_FLAGS', 'CMAKE_SHARED_LINKER_FLAGS'):
         flags = config.get(key, '') + ' -fsanitize=address'
@@ -455,7 +501,7 @@ def main():
     p.add_argument('command', choices=('prepare', 'seal', 'validate', 'copy', 'native', 'runtime', 'configure-vm', 'check-vm-donor'))
     p.add_argument('--build-dir', type=Path, required=True)
     p.add_argument('--build-jobs', type=int, default=4)
-    p.add_argument('--profile', choices=('full', 'daily'), default='full')
+    p.add_argument('--profile', choices=('full', 'daily', 'components'), default='full')
     p.add_argument('--vm-only', action='store_true')
     p.add_argument('--output', type=Path)
     p.add_argument('--bootstrap', type=Path)

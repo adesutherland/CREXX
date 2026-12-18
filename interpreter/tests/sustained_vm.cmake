@@ -31,9 +31,19 @@ foreach(_scenario values providers levell)
   set(_sustained_native_imports)
   set(_sustained_provider_inputs)
   if(_scenario STREQUAL "providers")
-    list(APPEND _sustained_files "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
-      "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin")
-    list(APPEND _sustained_dependencies classlib rxfnsg _sustainedvm)
+    if(CREXX_QA_PROVIDER_BYTECODE AND NOT CREXX_QA_FIXTURE_TREE)
+      # Only the ordinary QA donor can import these images. The provider
+      # and both sustained-session harnesses are still local native products.
+      set(_sustained_dependencies)
+      set(_sustained_files "${CREXX_QA_PROVIDER_BYTECODE}/bin/library.rxbin"
+        "${CREXX_QA_PROVIDER_BYTECODE}/bin/classlib.rxbin"
+        "${CREXX_QA_PROVIDER_BYTECODE}/bin/rxfnsg.rxbin")
+    else()
+      list(APPEND _sustained_files "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin")
+      list(APPEND _sustained_dependencies classlib rxfnsg)
+    endif()
+    list(APPEND _sustained_dependencies _sustainedvm)
     list(APPEND _sustained_native_imports "${_sustained_dir}/provider/rx_sustainedvm.rxplugin")
     list(APPEND _sustained_provider_inputs "${CMAKE_SOURCE_DIR}/tests/rxpa/rxpa_objects.c"
       "${_sustained_source}/sustained_vm_provider.c")

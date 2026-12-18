@@ -4,6 +4,38 @@ include_guard(GLOBAL)
 # An ordinary donor is deliberately opt-in. Original/full builds retain every
 # instrumented producer invocation. Only audited callers use this helper.
 set(CREXX_QA_FIXTURE_TREE "" CACHE PATH "Prepared ordinary bytecode donor for runtime sanitizer QA")
+set(CREXX_QA_PROVIDER_BYTECODE "" CACHE PATH "Verified product prefix for the sustained VM provider fixture")
+set(CREXX_QA_PROVIDER_SHA256 "")
+if(CREXX_QA_PROVIDER_BYTECODE)
+    # Only these four bytecode files participate. An unpaired product or a
+    # mixture of different bootstrap/library generations uses the source rules.
+    set(_qa_hashes "")
+    foreach(_image library rxcexits classlib rxfnsg)
+        set(_file "${CREXX_QA_PROVIDER_BYTECODE}/bin/${_image}.rxbin")
+        if(NOT CREXX_BOOTSTRAP_DIR OR NOT EXISTS "${_file}" OR IS_DIRECTORY "${_file}" OR IS_SYMLINK "${_file}")
+            break()
+        endif()
+        file(SIZE "${_file}" _size)
+        if(NOT _size)
+            break()
+        endif()
+        file(SHA256 "${_file}" _sha)
+        if(_image MATCHES "^(library|rxcexits)$")
+            file(SHA256 "${CREXX_BOOTSTRAP_DIR}/bin/${_image}.rxbin" _bootstrap_sha)
+            if(NOT _sha STREQUAL _bootstrap_sha)
+                break()
+            endif()
+        endif()
+        list(APPEND _qa_hashes "${_sha}")
+    endforeach()
+    list(LENGTH _qa_hashes _count)
+    if(_count EQUAL 4)
+        string(SHA256 CREXX_QA_PROVIDER_SHA256 "${_qa_hashes}")
+    else()
+        message(STATUS "QA provider bytecode unavailable or incompatible. Using source libraries.")
+        set(CREXX_QA_PROVIDER_BYTECODE "")
+    endif()
+endif()
 set(CREXX_QA_FIXTURE_HELPER "${CMAKE_CURRENT_LIST_DIR}/../tools/sanitizer-fixtures.py")
 string(TOUPPER "${CMAKE_BUILD_TYPE}" _qa_configuration)
 set(_qa_native_flags "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS_${_qa_configuration}} ${CMAKE_CXX_FLAGS_${_qa_configuration}}")
@@ -165,6 +197,15 @@ function(crexx_finalize_qa_fixtures)
     file(GENERATE OUTPUT "${_native_inventory}" CONTENT "${_native_text}\n")
 
     set(_config "{}")
+    set(CREXX_QA_LLVM_VERSION "")
+    if(TARGET rxvm_jit_orc)
+        get_directory_property(CREXX_QA_LLVM_VERSION DIRECTORY "${CMAKE_SOURCE_DIR}/interpreter"
+                DEFINITION LLVM_PACKAGE_VERSION)
+    endif()
+    set(CREXX_QA_HOST_SHA256 "")
+    if(CREXX_BOOTSTRAP_DIR)
+        file(SHA256 "${CREXX_BOOTSTRAP_DIR}/bootstrap.manifest" CREXX_QA_HOST_SHA256)
+    endif()
     get_cmake_property(_variables VARIABLES)
     list(APPEND _variables CMAKE_BUILD_TYPE CMAKE_GENERATOR CMAKE_MAKE_PROGRAM CMAKE_BINARY_DIR CMAKE_HOME_DIRECTORY
         CMAKE_SYSTEM_NAME CMAKE_SYSTEM_PROCESSOR CMAKE_SIZEOF_VOID_P
@@ -172,12 +213,15 @@ function(crexx_finalize_qa_fixtures)
         CMAKE_CXX_COMPILER CMAKE_CXX_COMPILER_ID CMAKE_CXX_COMPILER_VERSION CMAKE_CXX_COMPILER_TARGET
         CMAKE_OSX_ARCHITECTURES CMAKE_OSX_DEPLOYMENT_TARGET CMAKE_OSX_SYSROOT
         DSLSH_SOURCE_DIR CREXX_QA_FIXTURE_TREE CREXX_VERSION_OVERRIDE
+        CREXX_BOOTSTRAP_DIR CREXX_QA_HOST_SHA256 CREXX_QA_LLVM_VERSION LLVM_DIR
+        CREXX_QA_PROVIDER_BYTECODE CREXX_QA_PROVIDER_SHA256
         CREXX_VERSION CREXX_VERSION_CORE CREXX_VERSION_DISPLAY CREXX_BUILD_CHANNEL
         CREXX_BUILD_TIMESTAMP CREXX_BUILD_COMMIT CREXX_BUILD_DIRTY CREXX_BUILD_RESEARCH_COMPILERS
         CREXX_BUILD_TARGET_IO CREXX_BUILD_RXIR_POC)
     list(REMOVE_DUPLICATES _variables)
     foreach(_variable IN LISTS _variables)
-        if(_variable MATCHES "^(CMAKE_(C|CXX|EXE_LINKER|SHARED_LINKER|MODULE_LINKER)_FLAGS($|_)|ENABLE_|CREXX_LEVEL_|CREXX_VM_)" OR
+        if(_variable MATCHES "^(CREXX_BOOTSTRAP_DIR|CREXX_QA_HOST_SHA256|CREXX_QA_LLVM_VERSION|CREXX_QA_PROVIDER_BYTECODE|CREXX_QA_PROVIDER_SHA256|LLVM_DIR)$" OR
+           _variable MATCHES "^(CMAKE_(C|CXX|EXE_LINKER|SHARED_LINKER|MODULE_LINKER)_FLAGS($|_)|ENABLE_|CREXX_LEVEL_|CREXX_VM_)" OR
            _variable MATCHES "^(CMAKE_(BUILD_TYPE|GENERATOR|MAKE_PROGRAM|BINARY_DIR|HOME_DIRECTORY|SYSTEM_NAME|SYSTEM_PROCESSOR|SIZEOF_VOID_P|(C|CXX)_COMPILER(_ID|_VERSION|_TARGET)?|OSX_.*)|DSLSH_SOURCE_DIR|CREXX_QA_FIXTURE_TREE|CREXX_VERSION.*|CREXX_BUILD_(CHANNEL|TIMESTAMP|COMMIT|DIRTY|RESEARCH_COMPILERS|TARGET_IO|RXIR_POC))$")
             set(_value "${${_variable}}")
             string(REPLACE "\\" "\\\\" _value "${_value}")

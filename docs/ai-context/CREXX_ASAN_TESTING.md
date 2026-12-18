@@ -4,10 +4,10 @@ Use `tools/asan-run.sh` for AddressSanitizer and LeakSanitizer runs. Do not
 hand-run broad ASan builds or ctests unless the runner itself is broken.
 
 Select the test purpose before invoking the runner. Routine scheduled assurance
-uses the explicit `daily` component-memory profile: instrument the VM, native
-providers and small owning native-tool panels, and run their memory, lifetime,
-failure and teardown tests. Prepare VM bytecode with the ordinary qualified
-producers described below. Language conformance and application behavior belong
+uses the hosted `daily` gate. Run the paired RXVM checks and the remaining
+`components` checks once each. Instrument the VM, native providers and small
+native-tool panels for memory, lifetime, failure and teardown tests. Prepare VM
+bytecode with the ordinary producers described below. Language conformance and application behavior belong
 to ordinary functional QA; rerunning that whole matrix under ASan is not the
 routine leak strategy. Add a sanitizer test to `daily` only for a reviewed native
 memory boundary or an actual first-party memory regression. The runner's legacy
@@ -39,6 +39,7 @@ remaining adapter/platform acceptance and the worklist for SAN-009's retained
 Start with the ordinary Ninja Debug build of this checkout on macOS or Linux.
 Enable testing, both VM cores and the LLVM backend, with `ENABLE_LLAMA=OFF`.
 The ordinary build supplies the bootstrap tools and selected bytecode inputs.
+It may use a validated `CREXX_BOOTSTRAP_DIR` or build the host from source.
 
 ```sh
 tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug --build-jobs 8 --test-jobs 8
@@ -78,8 +79,8 @@ On failure the build stays available for diagnosis.
 Opcode execution measures dispatch coverage. It cannot establish every
 operand combination or error branch. ASan covers the compiled native code.
 Live ORC-generated loads and stores have no independent ASan instrumentation
-guarantee. This focused command leaves scheduled component assurance and
-release qualification unchanged.
+guarantee. The pair alone qualifies the VM scope. The daily gate also requires
+the remaining native components. Release qualification keeps its own scope.
 
 ## Defect ownership and closure
 
@@ -124,10 +125,12 @@ that entire suite a closure prerequisite. Explicit release/full qualification
 remains separate, and finding closure certifies only the repair and selected
 component-memory panel.
 
-The hosted Linux `daily` job configures both fixture and instrumented builds
-with the Ubuntu product's LLVM 18 package and `CREXX_ENABLE_JIT=ON`. This
-includes the machine code emitted by Forge for the native standard library
-in the instrumented build's archive audit.
+The hosted `daily` jobs configure ordinary and instrumented runtime builds
+with `CREXX_ENABLE_JIT=ON` and the production LLVM packages, LLVM 18 on
+Ubuntu and Homebrew LLVM on Apple arm64. Only the dispatch counter build
+disables JIT. The native archive audit includes the standard library built
+by Forge. Both instrumented trees use the ordinary tree's exact parser
+dependency checkout.
 
 For SAN-014/SAN-015, the existing focused normal Debug and maintained
 sanitizer repair proof and the SAN-015 malformed linked-image trigger replay
@@ -390,9 +393,12 @@ validation rejects sanitizer headers even in otherwise passing cells; the produc
 instrumented engine. The external SDK consumer inherits the owning sanitizer
 compiler/configuration/linker flags, including named Asan configurations.
 
-The approved `daily` component memory suite uses the explicit ownership/coverage
-panels in `tools/sanitizer-memory-tests.json`, intersected with actual platform
-discovery and closed over required setup/cleanup fixtures. VM/provider tests
+The hosted `daily` gate requires every member of the panels in
+`tools/sanitizer-memory-tests.json` and the additional [RXVM checks](#targeted-rxvm-qualification).
+The runtime panel owns their overlap. The `components` profile runs the remaining
+provider, tool and native tests. Missing registrations, an empty or partial
+panel and disagreement in source, dependencies, platform, execution policy,
+bootstrap or LLVM identity fail the combined gate. VM/provider tests
 cover values/references, allocation failure, frames/unwind, loader/dispatch,
 workers/channels, native payloads, sessions and sustained ownership/teardown.
 Small native tool panels cover compiler AST/import/context lifetimes, assembler
@@ -420,6 +426,12 @@ RexxScript permutations are not substitutes for targeted VM memory cases.
 The existing sustained values/providers tests retain warmup, repeated batches,
 failure/recovery, resource plateau and final teardown. Their Level L application
 counterparts stay available in ordinary/explicit-full QA, outside this panel.
+Keep the retiring C compiler's daily checks to the public services, lifecycle,
+allocation failure, import ownership and mapped regressions. Test project
+dependencies, import reports, source provenance and Level C tree semantics
+in ordinary or changed-owner QA and the explicit broad suite. New production
+Rexx compilers acquire language coverage on promotion. A new native bootstrap
+must retain its own lifecycle and failure checks.
 
 At **03:47 UTC every day**, the definition on `master` checks out current
 `develop` and selects the same `daily` component memory profile, including
@@ -432,30 +444,50 @@ Legacy explicit broad profile names retain their original complete scope.
 Actual SAN findings retain their focused repair and agreed platform closure
 gates under the bounded component-memory closure policy above; a finding does
 not automatically commission a full sweep.
-The focused job has a 120-minute hang backstop covering preparation and checks;
-explicit broad jobs retain 360 minutes. These are failure limits, not targets.
+The daily job has a 240-minute hang backstop for a cold source build and all
+three panels. Explicit broad jobs retain 360 minutes.
 Default manual dispatch from `master` also qualifies current `develop`, because this
 narrow rollout leaves master's released product sources unchanged. Explicit
 `source_ref`, branch-selected manual runs and version-tag source identity remain
 unchanged; focused historical diagnostics should provide their owning source ref.
 
-Daily runtime preparation may use `-DCREXX_QA_FIXTURE_TREE=<ordinary-tree>`.
-Configure both fresh single-config Ninja trees with the same source, compiler,
-platform, options and explicit `CREXX_BUILD_TIMESTAMP`/`CREXX_BUILD_COMMIT`;
-add the maintained ASan flags only to the native tree. Then run:
+On Linux the workflow first tries the attested GitHub Packages bootstrap.
+CMake validates the ABI, RXBIN format, opcode catalogue and file inventory.
+A miss or rejection configures a fresh ordinary tree from source. A matching
+attested product package can supply the ordinary sustained-provider imports.
+It must provide `library.rxbin`, `classlib.rxbin` and `rxfnsg.rxbin`. Its
+library and `rxcexits.rxbin` must agree byte for byte with the bootstrap.
+An incomplete or incompatible set uses the ordinary source libraries.
+A changed manifest or product after selection fails qualification. The pair uses the
+validated tools directly and leaves the package untouched. Native providers,
+VM engines and the tools under test still build under ASan. A package hit
+does not qualify source bootstrapping. Full and tag jobs use original producers.
+
+To reproduce the three panels locally, configure two fresh single-config
+Ninja Debug trees with the same source, parser checkout, LLVM, compiler,
+options and explicit `CREXX_BUILD_TIMESTAMP` and `CREXX_BUILD_COMMIT`.
+Add the maintained ASan flags and `-DCREXX_QA_FIXTURE_TREE=<ordinary-tree>`
+only to the native tree. If using a bootstrap prefix, configure both trees
+with that prefix. To reuse verified provider imports, also supply the same
+`-DCREXX_QA_PROVIDER_BYTECODE=<product-prefix>` to both. Run the pair first
+and then the native components.
 
 ```sh
-python3 tools/sanitizer-fixtures.py prepare --build-dir <ordinary-tree> --profile daily --build-jobs 4
-tools/asan-run.sh --build-dir <native-tree> --profile daily --phase full --build-jobs 4 --test-jobs 8 --build-leaks on --leaks on
+tools/asan-run.sh --phase rxvm --build-dir <ordinary-tree> --build-jobs 4 --test-jobs 8
+python3 tools/sanitizer-fixtures.py prepare --build-dir <ordinary-tree> --profile components --build-jobs 4 --build-leaks on
+tools/asan-run.sh --build-dir <native-tree> --profile components --phase full --build-jobs 4 --test-jobs 8 --build-leaks on --leaks on
 ```
 
-Use both leak options off only on Apple. Daily preparation freshly configures and
+Set all explicit leak options to `off` only on Apple. The legacy standalone
+`--profile daily` still runs the manifest panel for compatibility. It omits
+the separate dispatch and extra runtime checks and cannot certify hosted daily
+assurance. Daily preparation freshly configures and
 discovers the actual fixture-closed selection, derives explicit per-owner/native
 child targets, and builds that union before sealing; it never falls back to ALL
 or `qa-prep`. Every selected owner must declare its prerequisites at configure
 time: cold CTest may omit an executable command until it exists, so executable
 paths are never an ownership fallback. Missing ownership fails in cold and warm
-trees alike. Other profiles retain ALL
+trees alike. Broad profiles retain ALL
 plus `qa-prep`. A mandatory validation target binds source/configuration,
 actual fetched dependency contents/commits and producer binaries once per build;
 each audited command copies/checks its whole output/byproduct owner set. Missing,

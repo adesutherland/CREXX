@@ -140,7 +140,12 @@ jobs:
     needs: assurance-gate
     if: inputs.qualification != 'normalization-linux' && inputs.qualification != 'services-linux' && inputs.qualification != 'identity-linux'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.profile == 'daily' && 120 || 360 }}
+    timeout-minutes: ${{ matrix.profile == 'daily' && 240 || 360 }}
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      attestations: read
     env:
       CREXX_QA_AFFECTED_TESTS: '[]'
     strategy:
@@ -162,6 +167,36 @@ jobs:
           llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
           echo "CREXX_CI_LLVM_DIR=$llvm_dir" >> "$GITHUB_ENV"
 
+      - name: Install the production LLVM for Apple daily qualification
+        if: matrix.platform == 'macos' && matrix.profile == 'daily'
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          if [ ! -f "$(brew --prefix llvm)/lib/cmake/llvm/LLVMConfig.cmake" ]; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install llvm
+          fi
+          echo "CREXX_CI_LLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm" >> "$GITHUB_ENV"
+
+      - name: Restore validated ordinary host tools
+        id: bootstrap
+        if: matrix.profile == 'daily' && inputs.qualification != 'candidate'
+        uses: ./.github/actions/qa-package
+        with:
+          kind: bootstrap
+          operation: restore
+          destination: ${{ runner.temp }}/qa-bootstrap
+          token: ${{ github.token }}
+
+      - name: Restore compatible provider bytecode
+        id: product
+        if: steps.bootstrap.outputs.path != ''
+        uses: ./.github/actions/qa-package
+        with:
+          kind: product
+          operation: restore
+          destination: ${{ runner.temp }}/qa-product
+          token: ${{ github.token }}
+
       - name: Configure matching ordinary and instrumented inputs
         id: configure
         shell: bash
@@ -169,6 +204,8 @@ jobs:
           QA_PROFILE: ${{ matrix.profile }}
           QA_PLATFORM: ${{ matrix.platform }}
           QA_QUALIFICATION: ${{ inputs.qualification }}
+          QA_BOOTSTRAP: ${{ steps.bootstrap.outputs.path }}
+          QA_PRODUCT: ${{ steps.product.outputs.path }}
           QA_CONTINUATION_REGEX: ${{ inputs.runtime_regex }}
           QA_EXPECTED_NATIVE_KEY: ${{ inputs.expected_native_key }}
           QA_EXPECTED_TESTS: ${{ inputs.expected_tests }}
@@ -181,12 +218,23 @@ jobs:
             "-DCREXX_BUILD_TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)"
             "-DCREXX_BUILD_COMMIT=${{ needs.assurance-gate.outputs.target_sha }}")
           if [ "$QA_PLATFORM" = macos ]; then common+=(-DCMAKE_OSX_ARCHITECTURES=arm64); fi
-          if [ "$QA_PLATFORM" = linux ] && [ "$QA_PROFILE" = daily ]; then
+          if [ "$QA_PROFILE" = daily ]; then
             common+=(-DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=${CREXX_CI_LLVM_DIR:?}")
+            if [ -n "${CREXX_QA_DSL_REVISION:-}" ]; then common+=("-DDSLSH_GIT_TAG=$CREXX_QA_DSL_REVISION"); fi
+            if [ "$QA_QUALIFICATION" != candidate ]; then common+=(-DCREXX_BUILD_RESEARCH_COMPILERS=OFF); fi
           fi
           configure=(cmake -S . -G Ninja -B "$RUNNER_TEMP/debugasan" "${common[@]}")
           if [ "$QA_PROFILE" = daily ]; then
-            cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}"
+            donor=(cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON)
+            packages=("-DCREXX_BOOTSTRAP_DIR=${QA_BOOTSTRAP:-}" "-DCREXX_QA_PROVIDER_BYTECODE=${QA_PRODUCT:-}")
+            if [ -n "${QA_BOOTSTRAP:-}" ] && "${donor[@]}" "${packages[@]}"; then
+              configure+=("${packages[@]}")
+            else
+              # A rejected package must leave no partial CMake cache in the fallback.
+              "${donor[@]}" --fresh
+            fi
+            dependency=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["DSLSH_SOURCE_DIR"])' "$RUNNER_TEMP/ordinary/qa-fixture-config.json")
+            configure+=("-DDSLSH_LOCAL_DIR=$dependency")
             configure+=("-DCREXX_QA_FIXTURE_TREE=$RUNNER_TEMP/ordinary")
           fi
           native=(-DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer"
@@ -225,8 +273,10 @@ jobs:
         run: |
           set -euo pipefail
           leaks=on; if [ "$QA_PLATFORM" = macos ]; then leaks=off; fi
+          profile=$QA_PROFILE
+          if [ "$profile" = daily ]; then profile=components; fi
           key=$(python3 tools/sanitizer-policy.py key --build-dir "$RUNNER_TEMP/debugasan" \
-            --profile "$QA_PROFILE" --leaks "$leaks" --build-leaks "$leaks")
+            --profile "$profile" --leaks "$leaks" --build-leaks "$leaks")
           echo "key=$key" >> "$GITHUB_OUTPUT"
           scope=broad; if [ "$QA_PROFILE" = daily ]; then scope=daily; fi
           echo "cache_scope=$scope" >> "$GITHUB_OUTPUT"
@@ -237,7 +287,14 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: .ci-assurance/${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}.json
-          key: crexx-sanitizer-v2-${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}-${{ steps.identity.outputs.key }}
+          key: crexx-sanitizer-v3-${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}-${{ steps.identity.outputs.key }}
+
+      - name: Exercise public dispatch and LLVM on both VM engines
+        if: matrix.profile == 'daily' && steps.qualified.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase rxvm \
+            --build-jobs 4 --test-jobs 8 --no-live-tail
 
       - name: Prepare and seal ordinary fixtures
         if: steps.configure.outputs.profile == 'daily' && steps.qualified.outputs.cache-hit != 'true'
@@ -248,7 +305,7 @@ jobs:
         run: |
           set -euo pipefail
           leaks=on; if [ "$QA_PLATFORM" = macos ]; then leaks=off; fi
-          preparation_profile=daily
+          preparation_profile=components
           # The legacy explicit three-job candidate includes full ordinary
           # correctness; revised manual daily qualification reuses that proof.
           if [ "$QA_QUALIFICATION" = candidate ] && [ "$QA_PLATFORM" = linux ]; then preparation_profile=full; fi
@@ -279,6 +336,7 @@ jobs:
         run: |
           set -euo pipefail
           leaks=on; if [ "$QA_PLATFORM" = macos ]; then leaks=off; fi
+          if [ "$QA_PROFILE" = daily ]; then QA_PROFILE=components; fi
           command=(tools/asan-run.sh --build-dir "$RUNNER_TEMP/debugasan" --phase full
             --profile "$QA_PROFILE" --build-jobs 4 --test-jobs 8
             --build-leaks "$leaks" --leaks "$leaks" --no-live-tail)
@@ -303,7 +361,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PYTHON'
-          import hashlib, json, os, pathlib
+          import hashlib, importlib.util, json, os, pathlib
           profile=os.environ['QA_PROFILE']; platform=os.environ['QA_PLATFORM']
           scope='daily' if profile=='daily' else 'broad'
           path=pathlib.Path('.ci-assurance')/(platform+'-'+scope+'.json')
@@ -311,6 +369,16 @@ jobs:
               result=json.loads(path.read_text())
           else:
               result=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'debugasan/asan-logs/latest/result.json').read_text())
+          if profile=='daily':
+              spec=importlib.util.spec_from_file_location('policy','tools/sanitizer-policy.py')
+              policy=importlib.util.module_from_spec(spec); spec.loader.exec_module(policy)
+              if os.environ['QA_REUSED']!='true':
+                  logs=pathlib.Path(os.environ['RUNNER_TEMP'])/'ordinary-asan-logs/latest'
+                  result=policy.combined_daily(result, json.loads((logs/'counts-logs/result.json').read_text()),
+                                                json.loads((logs/'runtime-logs/result.json').read_text()))
+              expected={name:len(tests) for name,tests in policy.daily_panels().items()}
+              if result.get('panels')!=expected or result['executed']!=sum(expected.values()):
+                  raise ValueError('Incomplete daily RXVM or native component proof')
           if os.environ['QA_QUALIFICATION']=='continuation-linux':
               assert result['complete'] and result['scope']=='focused' and result['identity']['preparation']=='original-producers', 'Continuation cannot certify complete broad assurance'
               assert result['native_configuration_key']==os.environ['QA_EXPECTED_NATIVE_KEY'], 'Prior native configuration changed'
@@ -323,6 +391,8 @@ jobs:
           assert result['complete'] and result['scope']==scope, 'Incomplete/focused result cannot certify selected scope'
           assert result['reusable_input_key']==os.environ['QA_INPUT_KEY'], 'Qualified input key changed'
           compact={key:result[key] for key in ('complete','scope','reusable_input_key','native_configuration_key','executed')}
+          if profile=='daily':
+              compact['panels']=result['panels']
           compact.update(platform=platform,profile=profile,requested_head=os.environ['QA_TARGET'])
           path.parent.mkdir(exist_ok=True); path.write_text(json.dumps(compact)+'\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as stream:
@@ -334,7 +404,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: .ci-assurance/${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}.json
-          key: crexx-sanitizer-v2-${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}-${{ steps.identity.outputs.key }}
+          key: crexx-sanitizer-v3-${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}-${{ steps.identity.outputs.key }}
 
       - name: Publish compact scope result
         if: inputs.qualification != 'continuation-linux'
@@ -352,6 +422,7 @@ jobs:
           path: |
             ${{ runner.temp }}/debugasan/asan-logs
             ${{ runner.temp }}/ordinary/asan-logs
+            ${{ runner.temp }}/ordinary-asan-logs/**/*.log
           if-no-files-found: warn
           retention-days: 14
 

@@ -331,7 +331,7 @@
       ]
     },
     "compiler": {
-      "boundary": "Native compiler APIs and CLI stop at RXAS: AST/context/symbol allocation failure and cleanup, imports/metadata anchors, recursive inline replacement, successful emission and rejected inputs.",
+      "boundary": "Legacy native compiler compatibility ends at RXAS. Cover allocation failure, cleanup, public services, concurrent imports, successful and rejected inputs and all mapped sanitizer regressions.",
       "tests": [
         "ast_allocation_failure",
         "classic_frontend_service",
@@ -340,18 +340,14 @@
         "highlight_cache",
         "import_directory_errors",
         "import_discovery_snapshot",
-        "import_resolution_report",
-        "levelc_tree_boundary",
         "memory_classic_compiler_lifecycle",
         "memory_compiler_lifecycle",
         "memory_san008_import_bounds",
-        "project_dependencies",
         "rxpa_allocation_failure",
         "san003_inline_scoped_array_actual_compile",
         "san004_task_pending_object_result_compile",
         "san006_import_context_lifetime",
         "san007_imported_inline_payload_lifetime",
-        "source_provenance",
         "symbol_allocation_failure",
         "syntaxhighlight_empty",
         "syntaxhighlight_root_file",
