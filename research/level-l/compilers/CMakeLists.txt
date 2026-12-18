@@ -1877,9 +1877,10 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       TARGETS ${_b_prep} fs llcompiler_b_phase3_lowering_bin)
 
     # Two complete generations are opt-in even in a combined research build.
+    option(CREXX_PREPARE_LEVELB_GENERATIONS "Prepare the G0 package and generation driver" OFF)
     option(CREXX_TEST_LEVELB_GENERATIONS "Register the full pure-Rexx Level B generation test" OFF)
-    if(CREXX_TEST_LEVELB_GENERATIONS)
-      if(NOT TARGET rxtvm)
+    if(CREXX_TEST_LEVELB_GENERATIONS OR CREXX_PREPARE_LEVELB_GENERATIONS)
+      if(CREXX_TEST_LEVELB_GENERATIONS AND NOT TARGET rxtvm)
         message(FATAL_ERROR "Level B generation qualification requires both concrete VMs")
       endif()
       set(_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/levelb-generation")
@@ -1925,6 +1926,18 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         VERBATIM)
       add_custom_target(llcompiler_b_generations_driver
         DEPENDS "${_gen_dir}/generation.rxbin" "${_gen_dir}/generation_sources.rxbin")
+      # The package job needs linked G0 images and the host driver only.
+      # Keep generation construction and convergence outside ordinary builds.
+      add_custom_target(llcompiler_b_generations_prepare)
+      add_dependencies(llcompiler_b_generations_prepare
+        llcompiler_b_generations_driver fs rxpa-contract library rxbvm
+        rxlang_bootstrap llcompiler_llrxc-b_opt llrxas_bytecode llrxlink_bytecode
+        rxfnsl_rxas_assemble)
+      if(TARGET rxtvm)
+        add_dependencies(llcompiler_b_generations_prepare rxtvm)
+      endif()
+    endif()
+    if(CREXX_TEST_LEVELB_GENERATIONS)
       add_test(NAME llcompiler_b_generations
         COMMAND $<TARGET_FILE:rxbvm>
           "${_gen_dir}/generation.rxbin"
@@ -1936,8 +1949,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         LABELS "level-l;compiler;levelb;qualification" TIMEOUT 86400 RUN_SERIAL TRUE
         PASS_REGULAR_EXPRESSION "LEVEL_B_GENERATION[|]PASS")
       crexx_register_test_prep_targets(TESTS llcompiler_b_generations
-        TARGETS ${_b_prep} llcompiler_b_generations_driver fs rxpa-contract
-          rxlang_bootstrap llcompiler_llrxc-b_opt llrxas_bytecode rxfnsl_rxas_assemble)
+        TARGETS ${_b_prep} llcompiler_b_generations_prepare)
     endif()
   endif()
 endif()

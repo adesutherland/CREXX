@@ -20,6 +20,8 @@ on:
         required: true
 permissions:
   contents: read
+  packages: read
+  attestations: read
 concurrency:
   group: release-core-${{ github.ref }}-${{ github.event_name }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: true
@@ -112,22 +114,30 @@ jobs:
             fi
             echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_cmake" >> "$GITHUB_ENV"
           fi
+      - name: Restore verified MinGW inputs
+        if: matrix.toolchain == 'mingw' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))
+        id: inputs
+        uses: ./.github/actions/qa-prepare
+        with:
+          profile: windows-mingw
+          token: ${{ github.token }}
       - name: Configure core without inference dependencies
         if: matrix.toolchain != 'mingw'
         shell: bash
         run: |
+          read -ra llvm_args <<< "${CREXX_CI_LLVM_CMAKE_ARGS:-}"
           cmake -S . -G Ninja -B "${{ runner.temp }}/core-build" \
             -DCMAKE_BUILD_TYPE=Release -DENABLE_LLAMA=OFF \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DCREXX_QA_CTEST_JOBS=5 \
             -DCREXX_BUILD_CHANNEL=local \
             -DCREXX_BUILD_COMMIT="${{ inputs.commit || github.sha }}" \
-            ${CREXX_CI_LLVM_CMAKE_ARGS:-} \
+            "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
       - name: Configure core without inference dependencies (MinGW)
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          cmake -S . -G Ninja -B "${{ runner.temp }}/core-build" \
+          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -G Ninja -B "${{ runner.temp }}/core-build" \
             -DCMAKE_BUILD_TYPE=Release -DENABLE_LLAMA=OFF \
             -DCREXX_ENABLE_JIT=ON \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DCREXX_QA_CTEST_JOBS=5 \
@@ -180,6 +190,24 @@ jobs:
             --build "${{ runner.temp }}/core-build" --output "${{ runner.temp }}/core-package" \
             --platform "${{ matrix.platform }}" --toolchain "${{ matrix.toolchain }}" \
             --preferred-vm "${{ matrix.vm }}" --commit "${{ inputs.commit || github.sha }}"
+      - name: Stage verified MinGW QA inputs
+        if: matrix.toolchain == 'mingw' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        shell: msys2 {0}
+        env:
+          CREXX_QA_PROFILE: windows-mingw
+        run: |
+          python scripts/qa-stage.py collect --build "${{ runner.temp }}/core-build" \
+            --core "${{ runner.temp }}/core-package/extracted/CREXX-windows-mingw" \
+            --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "${{ runner.temp }}/qa-inputs"
+      - name: Transfer MinGW inputs to the publisher
+        if: matrix.toolchain == 'mingw' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        uses: actions/upload-artifact@v7
+        with:
+          name: qa-inputs-windows-mingw
+          path: ${{ runner.temp }}/qa-inputs/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
       - name: Retain core evidence
         if: always()
         uses: actions/upload-artifact@v7

@@ -145,6 +145,8 @@ class Strategy(unittest.TestCase):
                         'preparation': 'external-bootstrap' if counts else 'external-ordinary-fixtures',
                         'configuration': config}
             return {'complete': True, 'scope': panel, 'selected': sorted(panels[panel]), 'identity': identity,
+                    'vm_native_audit': {'objects': 10, 'products': 3, 'producers': [],
+                                        'llvm': config['CREXX_QA_LLVM_VERSION']},
                     'executed': len(panels[panel]), 'reusable_input_key': 'input', 'native_configuration_key': 'native'}
 
         for host in ('', 'producer'):
@@ -152,6 +154,13 @@ class Strategy(unittest.TestCase):
             components['identity']['configuration']['CREXX_QA_HOST_SHA256'] = host
             result = P.combined_daily(components, counts, runtime)
             self.assertEqual((result['scope'], result['executed']), ('daily', executed))
+            vm = P.combined_vm(counts, runtime)
+            self.assertEqual((vm['scope'], vm['executed']), ('vm-only', executed - len(panels['components'])))
+            self.assertNotIn('reusable_input_key', vm)
+            for bad in ({}, {'producers':['rxc']}, {'objects':0}, {'llvm':''}):
+                invalid = {**runtime, 'vm_native_audit': {**runtime['vm_native_audit'], **bad} if bad else {}}
+                with self.assertRaisesRegex(ValueError, 'native audit'):
+                    P.combined_vm(counts, invalid)
             for invalid in ({'complete': False}, {'scope': 'focused'}, {'selected': []}, {'executed': 0},
                             {'identity': {**runtime['identity'], 'source': 'changed'}}):
                 with self.assertRaises(ValueError):
@@ -171,9 +180,11 @@ class Strategy(unittest.TestCase):
             F.json_write(self.root/'debugasan/asan-logs/latest/result.json', components)
             F.json_write(self.root/'ordinary-asan-logs/latest/counts-logs/result.json', counts)
             F.json_write(self.root/'ordinary-asan-logs/latest/runtime-logs/result.json', runtime)
-            def proof(reused):
-                env = {**os.environ, 'QA_PROFILE':'daily', 'QA_PLATFORM':'linux', 'RUNNER_TEMP':str(self.root),
-                       'QA_TARGET':'a'*40, 'QA_INPUT_KEY':'input', 'QA_REUSED':reused, 'QA_QUALIFICATION':'daily',
+            def proof(reused, scope='daily'):
+                env = {**os.environ, 'QA_PROFILE':scope, 'QA_PLATFORM':'linux', 'RUNNER_TEMP':str(self.root),
+                       'QA_TARGET':'a'*40, 'QA_INPUT_KEY':'input', 'QA_REUSED':reused, 'QA_QUALIFICATION':scope,
+                       'CREXX_QA_PACKAGE_DIGESTS':json.dumps({name:'sha256:'+'b'*64 for name in
+                           ('bootstrap','toolchain-g0','libraries','fixtures')}),
                        'GITHUB_STEP_SUMMARY':str(self.root/'summary')}
                 return subprocess.run(['/bin/bash', '-c', self.workflow_block('Verify complete assurance or exact qualified reuse')],
                                       env=env, cwd=workspace, text=True, capture_output=True)
@@ -186,6 +197,70 @@ class Strategy(unittest.TestCase):
             del old['panels']['rxvm-counts']
             F.json_write(receipt, old)
             self.assertNotEqual(proof('true').returncode, 0)
+            self.assertNotEqual(proof('false','vm-only').returncode, 0)
+            for report_data, subdir in ((counts,'counts'),(runtime,'runtime')):
+                report_data['identity']['configuration']['CREXX_QA_PROVIDER_SHA256']='provider'
+                report_data['identity']['fixture_package']='fixtures' if subdir=='runtime' else ''
+                F.json_write(self.root/f'ordinary-asan-logs/latest/{subdir}-logs/result.json', report_data)
+            proof_vm = proof('false','vm-only')
+            self.assertEqual(proof_vm.returncode, 0, proof_vm.stderr)
+            vm_proof = F.json_read(workspace/'.ci-assurance/linux-vm-only.json')
+            self.assertEqual(vm_proof['executed'], vm['executed'])
+            self.assertNotIn('reusable_input_key', vm_proof)
+            self.assertNotEqual(proof('true','vm-only').returncode, 0)
+            (self.root/'ordinary-asan-logs/latest/ordinary-inputs.log').touch()
+            self.assertNotEqual(proof('false','vm-only').returncode, 0)
+
+    def test_vm_native_audit_forbids_transitive_producer_builds(self):
+        F.check_vm_producers(self.root, [self.root/'CMakeFiles/rxbvm.dir/rxvm.c.o'])
+        for name in ('rxc', 'rxas', 'rxas-boot', 'rxlink', 'rxclib'):
+            with self.assertRaisesRegex(ValueError, 'producer object'):
+                F.check_vm_producers(self.root, [self.root/f'CMakeFiles/{name}.dir/frontend.c.o'])
+        (self.root/'bin').mkdir()
+        (self.root/'bin/rxas').touch()
+        with self.assertRaisesRegex(ValueError, 'producer executable'):
+            F.check_vm_producers(self.root, [])
+
+    def test_vm_fixture_collection_and_partial_fallback(self):
+        package = module('vm_images', ROOT/'scripts/qa-fixtures.py')
+        release, donor, prefix, output = [self.root/name for name in ('release','donor','package','private')]
+        config = {'CMAKE_BUILD_TYPE':'Release'}
+        F.json_write(release/F.CONFIG,config)
+        for name in set(package.FILES) | set(package.LIBRARIES):
+            (release/name).parent.mkdir(exist_ok=True,parents=True)
+            (release/name).write_text(name)
+        (release/'bin/rxvm').write_text('ordinary native product')
+        with patch.object(package.subprocess,'check_output',return_value='a'*64), \
+             patch.object(F,'check_vm_donor',return_value={'CREXX_QA_PROVIDER_BYTECODE':str(release)}), \
+             patch.object(F,'bootstrap_prefix',return_value=release), patch.object(F,'seal') as seal:
+            package.collect(release,prefix)
+            self.assertEqual(len(F.json_read(prefix/'fixtures.json')['files']),12)
+            self.assertFalse((prefix/'bin/rxvm').exists())
+            changed = prefix/'interpreter/test_initializer_lineage.rxbin'
+            data = changed.read_bytes()
+            changed.unlink()
+            F.stage_vm(donor,prefix,output)
+            self.assertFalse(output.exists())
+            changed.write_bytes(b'untrusted change')
+            F.stage_vm(donor,prefix,output)
+            self.assertFalse(output.exists())
+            changed.write_bytes(data)
+            provider = release/'bin/classlib.rxbin'
+            original = provider.read_bytes()
+            provider.write_bytes(b'different library')
+            F.stage_vm(donor,prefix,output)
+            seal.assert_not_called()
+            provider.write_bytes(original)
+            F.stage_vm(donor,prefix,output)
+            seal.assert_called_once()
+            self.assertEqual(set(F.fixture_files(output)),set(package.FILES))
+            self.assertFalse(donor.exists())
+            self.assertFalse((output/'bin/rxvm').exists())
+            for change in ({'CMAKE_BUILD_TYPE':'Debug'}, {'CMAKE_C_FLAGS':'-fsanitize=address'},
+                           {'CREXX_QA_FIXTURE_TREE':str(output)}):
+                F.json_write(release/F.CONFIG,{**config,**change})
+                with self.assertRaisesRegex(ValueError, 'ordinary Release'):
+                    package.collect(release,self.root/'rejected')
 
     def test_imported_host_rechecked_before_reuse(self):
         host = self.root/'host'
@@ -913,6 +988,25 @@ if '-DCREXX_BOOTSTRAP_DIR=rejected' in sys.argv: sys.exit(1)
             pair = execute(shell, 'Exercise public dispatch and LLVM on both VM engines')
             self.assertEqual(pair[0][0], 'asan-run.sh')
             self.assertIn('rxvm', pair[0][1])
+            package_root = self.root/'package'
+            for subdir in ('host','libraries','fixtures'):
+                (package_root/subdir).mkdir(parents=True, exist_ok=True)
+            calls = execute(shell, 'Configure matching ordinary and instrumented inputs',
+                QA_PROFILE='vm-only', QA_PLATFORM='macos', QA_QUALIFICATION='vm-only', QA_IMPORT=str(package_root),
+                QA_HITS='bootstrap toolchain-g0 libraries fixtures', GITHUB_ENV=str(self.root/'vm-env'))
+            self.assertEqual(len(calls), 1)
+            self.assertIn('-DCREXX_BOOTSTRAP_DIR=' + str(package_root/'host'), calls[0][1])
+            self.assertNotIn('debugasan', ' '.join(calls[0][1]))
+            miss = subprocess.run([shell, '-c', self.workflow_block('Configure matching ordinary and instrumented inputs')],
+                cwd=source, env={**environment, 'QA_PROFILE':'vm-only', 'QA_PLATFORM':'linux',
+                                'QA_QUALIFICATION':'vm-only', 'QA_IMPORT':str(package_root),
+                                'QA_HITS':'bootstrap toolchain-g0 libraries'}, text=True, capture_output=True)
+            self.assertNotEqual(miss.returncode, 0)
+            self.assertIn('requires matching bootstrap', miss.stdout)
+            pair = execute(shell, 'Exercise public dispatch and LLVM on both VM engines',
+                           QA_PROFILE='vm-only', QA_VM_FIXTURES=str(package_root/'fixtures'))
+            self.assertIn('--require-vm-packages', pair[0][1])
+            self.assertIn(str(package_root/'fixtures'), pair[0][1])
             for platform in ('linux', 'macos'):
                 for qualification in ('daily', 'continuation-linux'):
                     regex = '^(one|two with spaces)$'
@@ -961,13 +1055,15 @@ if '-DCREXX_BOOTSTRAP_DIR=rejected' in sys.argv: sys.exit(1)
             return json.loads(values['matrix'])['include']
 
         self.assertTrue(all(row['profile']=='daily' for row in execute('','both')))
-        for scope in ('full','daily'):
+        for scope in ('full','daily','vm-only'):
             rows=execute(scope,'both')
             self.assertEqual({row['platform'] for row in rows},{'linux','macos'})
             self.assertTrue(all(row['profile']==scope for row in rows))
         for platform in ('linux','macos'):
             rows=execute('daily',platform)
             self.assertEqual([(row['platform'],row['profile']) for row in rows],[(platform,'daily')])
+            rows=execute('vm-only',platform)
+            self.assertEqual([(row['platform'],row['profile']) for row in rows],[(platform,'vm-only')])
             execute('full',platform,success=False)
             execute('candidate',platform,success=False)
         execute('daily','macos',success=False,event='schedule')
@@ -1394,6 +1490,11 @@ with m.locked(pathlib.Path(sys.argv[2])):
         self.assertEqual(key, P.canonical_input(b, 'full', environment))
         self.assertEqual(key, P.canonical_input(b, 'weekly', environment))
         self.assertNotEqual(key, P.canonical_input(b, 'daily', environment))
+        with patch.dict(os.environ, CREXX_QA_PACKAGE_DIGESTS='{"fixtures":"a"}'):
+            packaged = P.canonical_input(b, 'components', environment)
+        with patch.dict(os.environ, CREXX_QA_PACKAGE_DIGESTS='{"fixtures":"b"}'):
+            self.assertNotEqual(packaged, P.canonical_input(b, 'components', environment))
+            self.assertEqual(key, P.canonical_input(b, 'full', environment))
         config=F.json_read(b/F.CONFIG)
         for field,value in [('CMAKE_C_FLAGS','-fsanitize=address -DCHANGED=1'),
                             ('CREXX_VERSION_OVERRIDE','2.0'), ('CREXX_QA_FIXTURE_TREE',str(self.root/'donor'))]:

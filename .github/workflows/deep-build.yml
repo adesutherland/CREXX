@@ -200,6 +200,14 @@ jobs:
           test -f "$llvm_cmake_dir/LLVMConfig.cmake"
           echo "cmake_dir=$llvm_cmake_dir" >> "$GITHUB_OUTPUT"
 
+      - name: Restore ordinary nightly inputs
+        id: inputs
+        if: needs.assurance-gate.outputs.depth != 'weekly'
+        uses: ./.github/actions/qa-prepare
+        with:
+          profile: ${{ matrix.platform == 'linux' && 'linux-x86_64' || matrix.selection }}
+          token: ${{ github.token }}
+
       - name: Configure Release qualification build
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -210,7 +218,7 @@ jobs:
           if [ -n "$CREXX_CI_LLVM_DIR" ]; then
             llvm_args=(-DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=$CREXX_CI_LLVM_DIR")
           fi
-          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/qualification" \
+          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/qualification" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \
@@ -223,7 +231,7 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/qualification" \
+          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/qualification" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \

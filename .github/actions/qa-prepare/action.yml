@@ -1,0 +1,77 @@
+name: Compose verified QA inputs
+description: Restore independent packages and expose only usable prefixes to consumers
+inputs:
+  profile:
+    required: true
+    description: Native host profile
+  kind:
+    default: dependencies bootstrap toolchain-g0 libraries native forge product
+    description: Packages required by this consumer
+  token:
+    required: true
+    description: Read-only package token
+  require:
+    default: 'false'
+    description: Fail on a miss and run both installed consumers
+outputs:
+  path:
+    description: Composed inputs
+    value: ${{ steps.compose.outputs.path }}
+  packages:
+    description: Compatible verified packages, empty on a composition failure
+    value: ${{ steps.compose.outputs.packages }}
+  bootstrap:
+    description: Valid host or partial seed
+    value: ${{ steps.compose.outputs.bootstrap }}
+  product:
+    description: Complete installed prefix
+    value: ${{ steps.compose.outputs.product }}
+  parser:
+    description: Resolved parser revision
+    value: ${{ steps.restore.outputs.parser }}
+  digests:
+    description: Verified registry digests
+    value: ${{ steps.restore.outputs.digests }}
+  hits:
+    description: Verified layers
+    value: ${{ steps.restore.outputs.hits }}
+runs:
+  using: composite
+  steps:
+    - id: restore
+      uses: ./.github/actions/qa-package
+      with:
+        profile: ${{ inputs.profile }}
+        kind: ${{ inputs.kind }}
+        token: ${{ inputs.token }}
+        destination: ${{ runner.temp }}/qa-packages
+    - id: compose
+      shell: bash
+      env:
+        CREXX_QA_PROFILE: ${{ inputs.profile }}
+        REQUIRE: ${{ inputs.require }}
+      run: |
+        set -euo pipefail
+        root=$RUNNER_TEMP
+        py=python3
+        if [ "$RUNNER_OS" = Windows ]; then
+          root=$(cygpath -am "$root")
+          py=python
+        fi
+        target=$root/qa-import
+        options=()
+        if [ "$REQUIRE" = true ]; then options+=(--require); fi
+        if ! "$py" scripts/qa-stage.py compose --packages "$root/qa-packages" --output "$target" "${options[@]}"; then
+          if [ "$REQUIRE" = true ]; then exit 1; fi
+          echo 'Incompatible package combination. Building from source.' >> "$GITHUB_STEP_SUMMARY"
+          target=$root/qa-source
+        else
+          echo "packages=$root/qa-packages" >> "$GITHUB_OUTPUT"
+        fi
+        echo "path=$target" >> "$GITHUB_OUTPUT"
+        if [ -d "$target/host" ]; then
+          echo "bootstrap=$target/host" >> "$GITHUB_OUTPUT"
+        elif [ -d "$target/seed" ]; then
+          echo "bootstrap=$target/seed" >> "$GITHUB_OUTPUT"
+        fi
+        if [ -d "$target/product" ]; then echo "product=$target/product" >> "$GITHUB_OUTPUT"; fi

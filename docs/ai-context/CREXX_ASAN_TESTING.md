@@ -45,8 +45,15 @@ It may use a validated `CREXX_BOOTSTRAP_DIR` or build the host from source.
 tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug --build-jobs 8 --test-jobs 8
 ```
 
-The command builds `qa-rxvm-inputs`, including the initializer lineage fixture,
-seals the donor and creates two fresh instrumented trees. The RXVM run directory
+By default the command builds `qa-rxvm-inputs`, including the initializer lineage
+fixture, seals the donor and creates two fresh instrumented trees.
+With verified packages, `--vm-fixtures <restored-fixtures>` instead stages
+the matching images in a private donor. It leaves the ordinary Debug tree
+free of imported Release images. For this option preserve the restore job's
+`CREXX_QA_PROFILE` and exact `CREXX_QA_DSL_REVISION` for key validation.
+Add `--require-vm-packages` for an explicit
+reuse check that must fail before any ordinary build on a miss.
+The RXVM run directory
 holds both trees and their logs. It defaults to a sibling of the ordinary build
 (`cmake-build-debug-asan-logs/` above). Keep any explicit `--log-root` outside
 the ordinary build so the instrumented trees remain separate from the donor.
@@ -72,6 +79,8 @@ detector. Both stages must qualify.
    native entries and independently expected results.
 
 Each stage audits compiled objects and native products before and after CTest.
+Building a compiler, assembler, linker or driver in either instrumented VM
+tree fails the audit. The LLVM stage must build its own instrumented backend.
 Use `--status` or `--kill` with the printed run directory. The runner keeps
 the two sets of logs there and removes its temporary builds after success.
 On failure the build stays available for diagnosis.
@@ -451,17 +460,35 @@ narrow rollout leaves master's released product sources unchanged. Explicit
 `source_ref`, branch-selected manual runs and version-tag source identity remain
 unchanged; focused historical diagnostics should provide their owning source ref.
 
-On Linux the workflow first tries the attested GitHub Packages bootstrap.
-CMake validates the ABI, RXBIN format, opcode catalogue and file inventory.
-A miss or rejection configures a fresh ordinary tree from source. A matching
-attested product package can supply the ordinary sustained-provider imports.
-It must provide `library.rxbin`, `classlib.rxbin` and `rxfnsg.rxbin`. Its
-library and `rxcexits.rxbin` must agree byte for byte with the bootstrap.
-An incomplete or incompatible set uses the ordinary source libraries.
-A changed manifest or product after selection fails qualification. The pair uses the
-validated tools directly and leaves the package untouched. Native providers,
-VM engines and the tools under test still build under ASan. A package hit
-does not qualify source bootstrapping. Full and tag jobs use original producers.
+Linux x64 and macOS arm64 daily jobs try the attested GitHub Packages
+`bootstrap`, `toolchain-g0`, `libraries` and `fixtures` layers. The first two
+compose an ordinary host. CMake checks its ABI, RXBIN format, opcode catalogue
+and file inventory. The provider input prefix must include `library.rxbin`
+and `rxcexits.rxbin` identical to the host, plus `classlib.rxbin` and
+`rxfnsg.rxbin`. The fixture package covers the VM callback and worker images,
+initializer lineage and sustained values and provider cases. Its source key,
+image hashes and linked library hashes must match. Only the declared RXAS
+and RXBIN files cross into the private donor. Native providers, engines and
+the remaining native tools under test still build under ASan.
+
+Daily checks use ordinary source producers for missing or incompatible inputs.
+A change to an accepted product or seal during qualification fails the run.
+The result records the package digests, selected host and provider hashes,
+fixture source and the number of instrumented objects and products checked.
+Package reuse does not qualify source bootstrapping. Full and tag jobs retain
+the original producers.
+
+To prove reuse after publishing the four layers, dispatch the workflow on
+`develop` with a matching checkout and parser revision available.
+
+```sh
+gh workflow run sanitizers.yml --ref develop -f qualification=vm-only -f daily_platform=both
+```
+
+This manual check requires all four hits. Both fresh VM configurations must
+pass with no ordinary build and no cached result. The workflow uploads
+per-platform `vm-only` evidence separately. It neither runs the additional
+native component panel nor certifies daily or full assurance.
 
 To reproduce the three panels locally, configure two fresh single-config
 Ninja Debug trees with the same source, parser checkout, LLVM, compiler,
@@ -469,7 +496,7 @@ options and explicit `CREXX_BUILD_TIMESTAMP` and `CREXX_BUILD_COMMIT`.
 Add the maintained ASan flags and `-DCREXX_QA_FIXTURE_TREE=<ordinary-tree>`
 only to the native tree. If using a bootstrap prefix, configure both trees
 with that prefix. To reuse verified provider imports, also supply the same
-`-DCREXX_QA_PROVIDER_BYTECODE=<product-prefix>` to both. Run the pair first
+`-DCREXX_QA_PROVIDER_BYTECODE=<libraries-prefix>` to both. Run the pair first
 and then the native components.
 
 ```sh
@@ -535,9 +562,9 @@ comparable boundaries; final teardown checks ownership zero. The 2 MiB bound is
 only the empty central depot reserve, not total heap or RSS. Serial 1,800-second
 limits are hang backstops.
 
-Workflow dispatch `daily` runs the two clean revised daily platform jobs. The
-optional `daily_platform` selector defaults to `both`; use `linux` or `macos`
-only for an explicit manual daily retry when the other platform's unchanged
+Workflow dispatch `daily` runs both platform jobs. The optional
+`daily_platform` selector defaults to `both`. Use `linux` or `macos` only for
+an explicit manual daily or VM-only retry when the other platform's unchanged
 proof remains valid. It cannot narrow full, candidate or scheduled assurance.
 Workflow command arrays remain nonempty under `set -u` for Apple Bash 3.2;
 optional selectors are appended to complete commands.
@@ -549,7 +576,7 @@ and focused-only marker. No fresh full run is implied by the daily gate.
 replay route with optional `source_ref`; it cannot write broad assurance.
 
 Reusable success is keyed by platform/image, profile, preparation mode, source
-and dependency contents, effective flags/options, compiler/build-tool identities
+and dependency contents, package digests, effective flags/options, compiler/build-tool identities
 and runtime/leak policy. Equivalent full/weekly/native/affected requests reuse
 one broad scope; daily stays distinct. Native toolchain, dependency and host
 configuration changes invalidate incompatible reuse without changing the profile.

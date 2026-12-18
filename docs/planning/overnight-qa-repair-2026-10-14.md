@@ -24,12 +24,31 @@ A completed implementation does not establish platform qualification.
 | QA-07 | Document the gates. Check local builds and affected tests before publishing develop. Verify hosted jobs, packages and snapshot before deploying scheduled workflow definitions to master. Keep outstanding platform evidence explicit. | Publication gate |
 | QA-08 | Exercise the production Level L generator, convergence, services, metadata, limits, packages and independent consumer without a research dependency. | Implemented |
 | QA-09 | Test shipped applications, examples, working book listings and errors against expected behaviour. Verify installed consumers and the four versioned PDFs. | Implemented |
-| QA-10 | Reuse trusted, compatible build packages by content, starting with Linux. Verify cold generation, reuse, invalidation and fallback. Keep independent producer builds. A local Rexx leaf edit must rebuild its consumers without rebuilding unrelated tools. | Implemented |
+| QA-10 | Reuse trusted, compatible build packages by content, on Linux x64, Apple ARM64 and Intel, Windows MSVC and MinGW. Verify cold generation, reuse, invalidation and fallback. Keep independent producer builds. A local Rexx leaf edit must rebuild its consumers without rebuilding unrelated tools. | In progress |
 
 Begin with the failing inputs and package boundaries. Qualify the new
 selections independently before joining the existing push and overnight
 gates. Keep full release and explicit broad assurance available. A reused
 producer is not proof that the current source can bootstrap itself.
+
+### QA-10 — Cross-platform reuse approved 18 December
+
+1. Split native seed, generator dependencies, production B and Level L
+   foundation, downstream libraries, native runtime, forge objects, remaining
+   product tools and ordinary VM fixtures. Key each by its inputs and host.
+   Preserve private seed images and the two independent Level L outputs.
+   A changed leaf must leave its unaffected ancestors reusable.
+2. Keep research opt-in. Freeze the compiler seed separately, use the
+   predecessor to produce each subsequent generation and check G1 against
+   G2 and an independent consumer. Keep clean self-build proof available.
+   Production and ordinary installation must work without research.
+3. Publish only from trusted builds. Verify provenance, identity, contents
+   and compatibility on import. On a miss build the affected inputs from
+   source. Retain independent clean build, release and reproducibility gates.
+4. Prove a second run restores unchanged packages on each supported host,
+   exercises installed consumers and rejects wrong or mixed inputs. For
+   Linux and Apple ARM64 verify VM-only ASan with ordinary inputs restored
+   and an audit of actual build commands. Keep Linux leak checks enabled.
 
 ### QA-01 — Separate host launchers from the generator source identity
 

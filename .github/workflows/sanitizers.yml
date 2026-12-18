@@ -8,12 +8,12 @@ on:
   workflow_dispatch:
     inputs:
       qualification:
-        description: Component memory suite; full coverage requires an explicit choice
+        description: Daily memory suite, VM-only prepared package proof or explicit full coverage
         type: choice
-        options: [daily, full, candidate, normalization-linux, services-linux, continuation-linux, identity-linux]
+        options: [daily, vm-only, full, candidate, normalization-linux, services-linux, continuation-linux, identity-linux]
         default: daily
       daily_platform:
-        description: Manual daily retry platform (full assurance always retains both)
+        description: Manual daily or VM-only retry platform (full assurance always retains both)
         type: choice
         options: [both, linux, macos]
         default: both
@@ -56,7 +56,7 @@ env:
   SANITIZER_DAILY_ACTIVATED: 'true'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ (inputs.qualification == 'normalization-linux' || inputs.qualification == 'services-linux' || inputs.qualification == 'continuation-linux' || inputs.qualification == 'identity-linux') && format('-{0}', inputs.qualification) || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.qualification || github.event_name }}-${{ inputs.daily_platform || 'both' }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/temp/llama-release-') }}
 
 permissions:
@@ -113,10 +113,14 @@ jobs:
           head=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
           event='tag' if os.environ['GITHUB_REF'].startswith('refs/tags/') else ('schedule' if os.environ['GITHUB_EVENT_NAME']=='schedule' else 'manual')
           from datetime import datetime, timezone
-          requested='daily' if os.environ.get('REQUESTED_SCOPE','') in ('','daily') else 'full'
+          requested='daily' if os.environ.get('REQUESTED_SCOPE','') in ('','daily','vm-only') else 'full'
           decision=policy.decide(event,os.environ['SANITIZER_DAILY_ACTIVATED']=='true',datetime.now(timezone.utc).isoweekday(),requested)
           rows=[{'name':'Linux x64 ASan/LSan','os':'ubuntu-24.04','platform':'linux','profile':decision['profile']},
                 {'name':'macOS arm64 ASan','os':'macos-15','platform':'macos','profile':decision['profile']}]
+          if os.environ.get('REQUESTED_SCOPE')=='vm-only':
+              assert event=='manual', 'VM-only execution requires a manual dispatch'
+              decision={'profile':'vm-only','reason':'Fresh dispatch and LLVM execution with required package inputs.'}
+              rows=[{**row,'name':row['name']+' VM-only','profile':'vm-only'} for row in rows]
           if os.environ.get('REQUESTED_SCOPE')=='candidate':
               rows=[{**rows[0],'name':'Linux original full qualification','profile':'full'},
                     {**rows[0],'name':'Linux separated daily qualification','profile':'daily'},
@@ -126,7 +130,7 @@ jobs:
           platform=os.environ['DAILY_PLATFORM']
           assert platform in ('both','linux','macos'), 'Unknown daily retry platform'
           if platform!='both':
-              assert event=='manual' and os.environ.get('REQUESTED_SCOPE')=='daily', 'Platform selection is only for explicit manual daily retries'
+              assert event=='manual' and os.environ.get('REQUESTED_SCOPE') in ('daily','vm-only'), 'Platform selection requires a manual daily or VM-only dispatch'
               rows=[row for row in rows if row['platform']==platform]
           with open(os.environ['GITHUB_OUTPUT'],'a') as stream:
               stream.write('target_sha='+head+'\nprofile='+decision['profile']+'\nmatrix='+json.dumps({'include':rows})+'\n')
@@ -140,7 +144,7 @@ jobs:
     needs: assurance-gate
     if: inputs.qualification != 'normalization-linux' && inputs.qualification != 'services-linux' && inputs.qualification != 'identity-linux'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.profile == 'daily' && 240 || 360 }}
+    timeout-minutes: ${{ matrix.profile != 'full' && 240 || 360 }}
     permissions:
       contents: read
       actions: read
@@ -148,6 +152,7 @@ jobs:
       attestations: read
     env:
       CREXX_QA_AFFECTED_TESTS: '[]'
+      CREXX_QA_PROFILE: ${{ matrix.platform == 'macos' && 'macos-arm64' || 'linux-x86_64' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.assurance-gate.outputs.matrix) }}
@@ -161,14 +166,14 @@ jobs:
           python-version: '3.12'
 
       - name: Install the production LLVM for Linux daily qualification
-        if: matrix.platform == 'linux' && matrix.profile == 'daily'
+        if: matrix.platform == 'linux' && matrix.profile != 'full'
         shell: bash
         run: |
           llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
           echo "CREXX_CI_LLVM_DIR=$llvm_dir" >> "$GITHUB_ENV"
 
       - name: Install the production LLVM for Apple daily qualification
-        if: matrix.platform == 'macos' && matrix.profile == 'daily'
+        if: matrix.platform == 'macos' && matrix.profile != 'full'
         shell: bash
         run: |
           test "$(uname -m)" = arm64
@@ -177,24 +182,13 @@ jobs:
           fi
           echo "CREXX_CI_LLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm" >> "$GITHUB_ENV"
 
-      - name: Restore validated ordinary host tools
-        id: bootstrap
-        if: matrix.profile == 'daily' && inputs.qualification != 'candidate'
-        uses: ./.github/actions/qa-package
+      - name: Restore compatible VM producers, libraries and sealed images
+        id: packages
+        if: matrix.profile != 'full' && inputs.qualification != 'candidate'
+        uses: ./.github/actions/qa-prepare
         with:
-          kind: bootstrap
-          operation: restore
-          destination: ${{ runner.temp }}/qa-bootstrap
-          token: ${{ github.token }}
-
-      - name: Restore compatible provider bytecode
-        id: product
-        if: steps.bootstrap.outputs.path != ''
-        uses: ./.github/actions/qa-package
-        with:
-          kind: product
-          operation: restore
-          destination: ${{ runner.temp }}/qa-product
+          kind: bootstrap toolchain-g0 libraries fixtures
+          profile: ${{ env.CREXX_QA_PROFILE }}
           token: ${{ github.token }}
 
       - name: Configure matching ordinary and instrumented inputs
@@ -204,8 +198,9 @@ jobs:
           QA_PROFILE: ${{ matrix.profile }}
           QA_PLATFORM: ${{ matrix.platform }}
           QA_QUALIFICATION: ${{ inputs.qualification }}
-          QA_BOOTSTRAP: ${{ steps.bootstrap.outputs.path }}
-          QA_PRODUCT: ${{ steps.product.outputs.path }}
+          QA_IMPORT: ${{ steps.packages.outputs.path }}
+          QA_HITS: ${{ steps.packages.outputs.hits }}
+          QA_DIGESTS: ${{ steps.packages.outputs.digests }}
           QA_CONTINUATION_REGEX: ${{ inputs.runtime_regex }}
           QA_EXPECTED_NATIVE_KEY: ${{ inputs.expected_native_key }}
           QA_EXPECTED_TESTS: ${{ inputs.expected_tests }}
@@ -218,20 +213,43 @@ jobs:
             "-DCREXX_BUILD_TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)"
             "-DCREXX_BUILD_COMMIT=${{ needs.assurance-gate.outputs.target_sha }}")
           if [ "$QA_PLATFORM" = macos ]; then common+=(-DCMAKE_OSX_ARCHITECTURES=arm64); fi
-          if [ "$QA_PROFILE" = daily ]; then
+          if [ "$QA_PROFILE" != full ]; then
             common+=(-DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=${CREXX_CI_LLVM_DIR:?}")
             if [ -n "${CREXX_QA_DSL_REVISION:-}" ]; then common+=("-DDSLSH_GIT_TAG=$CREXX_QA_DSL_REVISION"); fi
             if [ "$QA_QUALIFICATION" != candidate ]; then common+=(-DCREXX_BUILD_RESEARCH_COMPILERS=OFF); fi
           fi
           configure=(cmake -S . -G Ninja -B "$RUNNER_TEMP/debugasan" "${common[@]}")
-          if [ "$QA_PROFILE" = daily ]; then
+          if [ "$QA_PROFILE" != full ]; then
+            if [ -n "${QA_IMPORT:-}" ]; then
+              # A bootstrap seed lacks the finished assembler and linker.
+              if [ -d "$QA_IMPORT/host" ]; then QA_BOOTSTRAP=$QA_IMPORT/host; fi
+              if [ -d "$QA_IMPORT/libraries" ]; then QA_PRODUCT=$QA_IMPORT/libraries; fi
+            fi
+            if [ "$QA_PROFILE" = vm-only ]; then
+              if [ "${QA_HITS:-}" != 'bootstrap toolchain-g0 libraries fixtures' ] ||
+                 [ ! -d "$QA_IMPORT/host" ] || [ ! -d "$QA_IMPORT/libraries" ] || [ ! -d "$QA_IMPORT/fixtures" ]; then
+                echo '::error::VM-only proof requires matching bootstrap, toolchain-g0, libraries and fixtures packages.'
+                exit 1
+              fi
+            fi
             donor=(cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON)
             packages=("-DCREXX_BOOTSTRAP_DIR=${QA_BOOTSTRAP:-}" "-DCREXX_QA_PROVIDER_BYTECODE=${QA_PRODUCT:-}")
             if [ -n "${QA_BOOTSTRAP:-}" ] && "${donor[@]}" "${packages[@]}"; then
               configure+=("${packages[@]}")
+              if [ -n "${QA_DIGESTS:-}" ]; then
+                echo "CREXX_QA_PACKAGE_DIGESTS=$QA_DIGESTS" >> "$GITHUB_ENV"
+              fi
+              if [ -n "${QA_IMPORT:-}" ] && [ -d "$QA_IMPORT/fixtures" ]; then
+                echo "QA_VM_FIXTURES=$QA_IMPORT/fixtures" >> "$GITHUB_ENV"
+              fi
             else
+              if [ "$QA_PROFILE" = vm-only ]; then exit 1; fi
               # A rejected package must leave no partial CMake cache in the fallback.
               "${donor[@]}" --fresh
+            fi
+            if [ "$QA_PROFILE" = vm-only ]; then
+              echo 'profile=vm-only' >> "$GITHUB_OUTPUT"
+              exit 0
             fi
             dependency=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["DSLSH_SOURCE_DIR"])' "$RUNNER_TEMP/ordinary/qa-fixture-config.json")
             configure+=("-DDSLSH_LOCAL_DIR=$dependency")
@@ -273,6 +291,10 @@ jobs:
         run: |
           set -euo pipefail
           leaks=on; if [ "$QA_PLATFORM" = macos ]; then leaks=off; fi
+          if [ "$QA_PROFILE" = vm-only ]; then
+            echo 'cache_scope=vm-only' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           profile=$QA_PROFILE
           if [ "$profile" = daily ]; then profile=components; fi
           key=$(python3 tools/sanitizer-policy.py key --build-dir "$RUNNER_TEMP/debugasan" \
@@ -290,11 +312,17 @@ jobs:
           key: crexx-sanitizer-v3-${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}-${{ steps.identity.outputs.key }}
 
       - name: Exercise public dispatch and LLVM on both VM engines
-        if: matrix.profile == 'daily' && steps.qualified.outputs.cache-hit != 'true'
+        if: matrix.profile != 'full' && steps.qualified.outputs.cache-hit != 'true'
         shell: bash
+        env:
+          QA_PROFILE: ${{ steps.configure.outputs.profile }}
         run: |
-          tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase rxvm \
-            --build-jobs 4 --test-jobs 8 --no-live-tail
+          set -euo pipefail
+          command=(tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase rxvm
+            --build-jobs 4 --test-jobs 8 --no-live-tail)
+          if [ -n "${QA_VM_FIXTURES:-}" ]; then command+=(--vm-fixtures "$QA_VM_FIXTURES"); fi
+          if [ "${QA_PROFILE:-}" = vm-only ]; then command+=(--require-vm-packages); fi
+          "${command[@]}"
 
       - name: Prepare and seal ordinary fixtures
         if: steps.configure.outputs.profile == 'daily' && steps.qualified.outputs.cache-hit != 'true'
@@ -326,7 +354,7 @@ jobs:
 
       - name: Complete instrumented build and selected runtime scope
         id: execution
-        if: steps.qualified.outputs.cache-hit != 'true'
+        if: steps.configure.outputs.profile != 'vm-only' && steps.qualified.outputs.cache-hit != 'true'
         shell: bash
         env:
           QA_PROFILE: ${{ steps.configure.outputs.profile }}
@@ -363,22 +391,36 @@ jobs:
           python3 - <<'PYTHON'
           import hashlib, importlib.util, json, os, pathlib
           profile=os.environ['QA_PROFILE']; platform=os.environ['QA_PLATFORM']
-          scope='daily' if profile=='daily' else 'broad'
+          scope=profile if profile in ('daily','vm-only') else 'broad'
           path=pathlib.Path('.ci-assurance')/(platform+'-'+scope+'.json')
+          base=pathlib.Path(os.environ['RUNNER_TEMP'])
           if os.environ['QA_REUSED']=='true':
+              if profile=='vm-only':
+                  raise ValueError('VM-only proof must run fresh')
               result=json.loads(path.read_text())
-          else:
-              result=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'debugasan/asan-logs/latest/result.json').read_text())
-          if profile=='daily':
+          elif profile!='vm-only':
+              result=json.loads((base/'debugasan/asan-logs/latest/result.json').read_text())
+          if profile in ('daily','vm-only'):
               spec=importlib.util.spec_from_file_location('policy','tools/sanitizer-policy.py')
               policy=importlib.util.module_from_spec(spec); spec.loader.exec_module(policy)
               if os.environ['QA_REUSED']!='true':
-                  logs=pathlib.Path(os.environ['RUNNER_TEMP'])/'ordinary-asan-logs/latest'
-                  result=policy.combined_daily(result, json.loads((logs/'counts-logs/result.json').read_text()),
-                                                json.loads((logs/'runtime-logs/result.json').read_text()))
-              expected={name:len(tests) for name,tests in policy.daily_panels().items()}
+                  logs=base/'ordinary-asan-logs/latest'
+                  counts=json.loads((logs/'counts-logs/result.json').read_text())
+                  runtime=json.loads((logs/'runtime-logs/result.json').read_text())
+                  if profile=='vm-only':
+                      result=policy.combined_vm(counts,runtime)
+                      if (not result['fixture_package'] or not result['provider_images'] or
+                              (base/'ordinary/.ninja_log').exists() or (logs/'ordinary-inputs.log').exists()):
+                          raise ValueError('VM-only proof requires verified packages without ordinary producer builds')
+                  else:
+                      result=policy.combined_daily(result,counts,runtime)
+                  result['packages']=json.loads(os.environ.get('CREXX_QA_PACKAGE_DIGESTS') or '{}')
+                  if profile=='vm-only' and set(result['packages'])!={'bootstrap','toolchain-g0','libraries','fixtures'}:
+                      raise ValueError('Missing verified VM package digests')
+              expected={name:len(tests) for name,tests in policy.daily_panels().items()
+                        if profile=='daily' or name!='components'}
               if result.get('panels')!=expected or result['executed']!=sum(expected.values()):
-                  raise ValueError('Incomplete daily RXVM or native component proof')
+                  raise ValueError('Incomplete RXVM or native component proof')
           if os.environ['QA_QUALIFICATION']=='continuation-linux':
               assert result['complete'] and result['scope']=='focused' and result['identity']['preparation']=='original-producers', 'Continuation cannot certify complete broad assurance'
               assert result['native_configuration_key']==os.environ['QA_EXPECTED_NATIVE_KEY'], 'Prior native configuration changed'
@@ -389,18 +431,23 @@ jobs:
                   stream.write('Original-producer bounded continuation: '+str(result['executed'])+' tests; FOCUSED only. No single-run broad-pass marker or cache entry.\n')
               raise SystemExit(0)
           assert result['complete'] and result['scope']==scope, 'Incomplete/focused result cannot certify selected scope'
-          assert result['reusable_input_key']==os.environ['QA_INPUT_KEY'], 'Qualified input key changed'
-          compact={key:result[key] for key in ('complete','scope','reusable_input_key','native_configuration_key','executed')}
-          if profile=='daily':
-              compact['panels']=result['panels']
+          compact={key:result[key] for key in ('complete','scope','executed')}
+          if profile!='vm-only':
+              assert result['reusable_input_key']==os.environ['QA_INPUT_KEY'], 'Qualified input key changed'
+              compact.update({key:result[key] for key in ('reusable_input_key','native_configuration_key')})
+          if profile in ('daily','vm-only'):
+              compact.update({key:result[key] for key in ('panels','native_audit','fixture_package','host_manifest','provider_images','packages')})
+              print('VM native audit and input evidence',json.dumps(compact,sort_keys=True))
           compact.update(platform=platform,profile=profile,requested_head=os.environ['QA_TARGET'])
           path.parent.mkdir(exist_ok=True); path.write_text(json.dumps(compact)+'\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as stream:
+              if profile in ('daily','vm-only'):
+                  stream.write('VM panels '+json.dumps(compact['panels'])+' with '+('packaged' if compact['fixture_package'] else 'ordinary source')+' fixtures. Native audit '+json.dumps(compact['native_audit'])+'\n')
               stream.write(platform+' '+profile+': '+('reused qualified inputs' if os.environ['QA_REUSED']=='true' else str(result['executed'])+' tests executed')+'; scope='+scope+'\n')
           PYTHON
 
       - name: Retain independently qualified platform scope
-        if: steps.execution.outcome == 'success' && inputs.qualification != 'continuation-linux'
+        if: matrix.profile != 'vm-only' && steps.execution.outcome == 'success' && inputs.qualification != 'continuation-linux'
         uses: actions/cache/save@v5
         with:
           path: .ci-assurance/${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}.json
@@ -412,6 +459,8 @@ jobs:
         with:
           name: sanitizer-proof-${{ matrix.platform }}-${{ steps.configure.outputs.profile }}
           path: .ci-assurance/${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}.json
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload diagnostic logs

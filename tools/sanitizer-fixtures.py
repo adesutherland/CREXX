@@ -6,6 +6,7 @@ are never copied from the donor. Original producer rules own full qualification.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -159,7 +160,7 @@ def check_donor(build, config):
         raise ValueError('fixture donor must be an ordinary, uninstrumented build')
 
 
-def seal(build):
+def seal(build, packaged=None):
     build = Path(build).resolve()
     config = json_read(build / CONFIG)
     check_donor(build, config)
@@ -176,6 +177,10 @@ def seal(build):
         'host': config.get('CREXX_QA_HOST_SHA256', ''),
         'producers': {str(path.relative_to(producer_root)): digest(path) for path in producer_paths(producer_root)},
     }
+    if packaged:
+        if prepared != packaged['files']:
+            raise ValueError('prepared VM fixtures differ from authenticated package')
+        value['fixture_package'] = packaged['key']
     json_write(build / MANIFEST, value)
     print(f'Sealed {len(prepared)} ordinary generated fixture files; native files stay separate.')
 
@@ -273,6 +278,11 @@ def validate(build, artifacts=False):
             path = build / name
             if path.exists() and name not in covered:
                 raise ValueError(f'fixture lacks an installed owner; use a fresh external-fixture build: {name}')
+        if manifest.get('fixture_package') and not {
+            'langtools/tests/sustained-vm/values-linked.rxbin',
+            'langtools/tests/sustained-vm/providers-linked.rxbin',
+        } <= covered:
+            raise ValueError('the runtime panel did not consume both packaged sustained VM fixtures')
 
 
 def copy_files(build, names):
@@ -372,6 +382,18 @@ def owned_native_files(build):
     return found
 
 
+def check_vm_producers(build, objects):
+    """Check actual outputs as well as the requested top-level targets."""
+    tools = {'rxc', 'rxc-c', 'rxc-boot', 'rxas', 'rxas-boot', 'rxlink', 'rxdas', 'crexx'}
+    forbidden = {name + '.dir' for name in tools | {'rxclib', 'rxaslib'}}
+    for path in objects:
+        if forbidden.intersection(path.parts):
+            raise ValueError(f'unexpected producer object in VM-only build: {path}')
+    for name in tools:
+        if (build / 'bin' / name).exists():
+            raise ValueError(f'unexpected producer executable in VM-only build: {name}')
+
+
 def native_closure(build, if_sanitized=False, vm_only=False):
     build = Path(build).resolve()
     config = json_read(build / CONFIG)
@@ -413,7 +435,11 @@ def native_closure(build, if_sanitized=False, vm_only=False):
     if not objects:
         raise ValueError('empty native source instrumentation inventory')
     products = ['rxvm', 'rxbvm', 'rxtvm']
-    if not vm_only:
+    if vm_only:
+        check_vm_producers(build, objects)
+        if config.get('CREXX_QA_LLVM_VERSION'):
+            products.append('librxvm_jit_orc.so')
+    else:
         products.extend(('rxc', 'rxas', 'rxlink', 'crexx'))
     required = [build / 'bin' / name for name in products]
     if config.get('CMAKE_SYSTEM_NAME') not in {'Linux', 'Darwin'}:
@@ -446,6 +472,10 @@ def native_closure(build, if_sanitized=False, vm_only=False):
         checked += 1
     if not checked:
         raise ValueError('empty native instrumentation audit')
+    if vm_only:
+        json_write(build / '.qa-vm-native-audit.json',
+                   {'objects': len(objects), 'products': checked, 'producers': [],
+                    'llvm': config.get('CREXX_QA_LLVM_VERSION', '')})
     print(f'Verified ASan flags for {len(objects)} built native source objects and symbols in {checked} products/provider copies; optional unbuilt targets are unqualified.')
 
 
@@ -459,7 +489,38 @@ def check_vm_donor(build):
     return config
 
 
-def configure_vm(build, output, bootstrap, counts):
+def stage_vm(build, fixtures, output):
+    """Admit only the matching, externally authenticated fixture package.
+
+    A miss falls back to the existing ordinary producer graph. Neither the
+    ordinary Debug tree nor the restored inputs are modified by staging.
+    """
+    config = check_vm_donor(build)
+    host = bootstrap_prefix(config)
+    if not host or not config.get('CREXX_QA_PROVIDER_BYTECODE'):
+        print('No matching bootstrap and library prefixes. Preparing VM fixtures from source.')
+        return
+    path = Path(__file__).resolve().parents[1] / 'scripts/qa-fixtures.py'
+    spec = importlib.util.spec_from_file_location('qa_fixtures', path)
+    package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(package)
+    try:
+        expected = package.inventory(fixtures, Path(config['CREXX_QA_PROVIDER_BYTECODE']))
+        if (expected != json_read(fixtures / 'fixtures.json') or
+                any(expected['files'][name] != digest(host / name)
+                    for name in ('bin/library.rxbin', 'bin/rxcexits.rxbin'))):
+            raise ValueError('incompatible VM fixture package or host libraries')
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        print(f'Preparing ordinary VM fixtures from source: {error}')
+        return
+    package.copy_images(fixtures, output, expected)
+    json_write(output / CONFIG, config)
+    (output / 'qa-fixture-files.txt').write_text('\n'.join(package.FILES) + '\n', encoding='utf-8')
+    seal(output, expected)
+    print('Using verified VM fixture package ' + expected['key'])
+
+
+def configure_vm(build, output, bootstrap, counts, fixtures=None):
     """Reuse the ordinary toolchain settings in fresh, native-only Ninja trees."""
     build = build.resolve()
     config = check_vm_donor(build)
@@ -492,19 +553,20 @@ def configure_vm(build, output, bootstrap, counts):
     if counts:
         args.extend(['-DCREXX_VM_PROFILING=ON', '-DCREXX_ENABLE_JIT=OFF'])
     else:
-        args.extend([f'-DCREXX_QA_FIXTURE_TREE={build}', '-DCREXX_ENABLE_JIT=ON'])
+        args.extend([f'-DCREXX_QA_FIXTURE_TREE={fixtures or build}', '-DCREXX_ENABLE_JIT=ON'])
     subprocess.run(args, check=True)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('command', choices=('prepare', 'seal', 'validate', 'copy', 'native', 'runtime', 'configure-vm', 'check-vm-donor'))
+    p.add_argument('command', choices=('prepare', 'seal', 'validate', 'copy', 'native', 'runtime', 'configure-vm', 'check-vm-donor', 'stage-vm'))
     p.add_argument('--build-dir', type=Path, required=True)
     p.add_argument('--build-jobs', type=int, default=4)
     p.add_argument('--profile', choices=('full', 'daily', 'components'), default='full')
     p.add_argument('--vm-only', action='store_true')
     p.add_argument('--output', type=Path)
     p.add_argument('--bootstrap', type=Path)
+    p.add_argument('--fixtures', type=Path)
     p.add_argument('--mode', choices=('counts', 'runtime'))
     p.add_argument('--build-leaks', choices=('on', 'off'), default='on')
     p.add_argument('--files', nargs='+')
@@ -515,10 +577,14 @@ def main():
     a = p.parse_args()
     if a.command == 'check-vm-donor':
         check_vm_donor(a.build_dir)
+    elif a.command == 'stage-vm':
+        if not (a.output and a.fixtures):
+            p.error('stage-vm requires --output and --fixtures')
+        stage_vm(a.build_dir, a.fixtures, a.output)
     elif a.command == 'configure-vm':
         if not (a.output and a.bootstrap and a.mode):
             p.error('configure-vm requires --output, --bootstrap and --mode')
-        configure_vm(a.build_dir, a.output, a.bootstrap, a.mode == 'counts')
+        configure_vm(a.build_dir, a.output, a.bootstrap, a.mode == 'counts', a.fixtures)
     elif a.command == 'prepare':
         # Public preparation always completes the owning ordinary build graph
         # before sealing. seal is also exposed for independent fixture tests.

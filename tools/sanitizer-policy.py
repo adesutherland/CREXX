@@ -128,7 +128,9 @@ def result_identity(build):
             if name and Path(name).is_file()
         }
     if config.get('CREXX_QA_FIXTURE_TREE'):
-        value['donor_seal'] = tools.digest(Path(config['CREXX_QA_FIXTURE_TREE']) / tools.MANIFEST)
+        seal = Path(config['CREXX_QA_FIXTURE_TREE']) / tools.MANIFEST
+        value['donor_seal'] = tools.digest(seal)
+        value['fixture_package'] = tools.json_read(seal).get('fixture_package', '')
     return value
 
 
@@ -190,6 +192,8 @@ def canonical_input(build, profile, execution=None, native_only=False):
                           'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH', 'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS')}}
     if native_only or profile in BROAD_PROFILES:
         value['execution'].pop('CREXX_QA_AFFECTED_TESTS', None)
+    elif os.environ.get('CREXX_QA_PACKAGE_DIGESTS'):
+        value['packages'] = json.loads(os.environ['CREXX_QA_PACKAGE_DIGESTS'])
     if native_only:
         for key in ('source', 'profile', 'preparation'):
             value.pop(key)
@@ -233,13 +237,25 @@ def daily_panels():
 
 def combined_daily(components, counts, runtime):
     """Only a matching, complete pair and the remaining native owners certify a day."""
-    baseline = components['identity']
+    return _combined(counts, runtime, components)
+
+
+def combined_vm(counts, runtime):
+    """Fresh two-engine dispatch and LLVM proof, never a reusable daily result."""
+    return _combined(counts, runtime, None)
+
+
+def _combined(counts, runtime, components):
+    baseline = (runtime if components is None else components)['identity']
     llvm = baseline['configuration'].get('CREXX_QA_LLVM_VERSION')
     host = runtime['identity']['configuration'].get('CREXX_QA_HOST_SHA256')
     if not llvm or not host or baseline['configuration'].get('CREXX_QA_HOST_SHA256') not in ('', host):
         raise ValueError('daily assurance needs production LLVM and a matching ordinary bootstrap')
     panels = daily_panels()
-    for name, result in (('rxvm-counts', counts), ('rxvm-runtime', runtime), ('components', components)):
+    results = {'rxvm-counts': counts, 'rxvm-runtime': runtime}
+    if components is not None:
+        results['components'] = components
+    for name, result in results.items():
         expected = panels[name]
         identity = result['identity']
         config = identity['configuration']
@@ -257,10 +273,22 @@ def combined_daily(components, counts, runtime):
                 (name != 'components' and config.get('CREXX_QA_HOST_SHA256') != host) or
                 identity['preparation'] != ('external-bootstrap' if name == 'rxvm-counts' else 'external-ordinary-fixtures')):
             raise ValueError('unexpected daily sanitizer configuration: ' + name)
-    sizes = {name: len(tests) for name, tests in panels.items()}
-    return {'complete': True, 'scope': 'daily', 'panels': sizes, 'executed': sum(sizes.values()),
-            'reusable_input_key': components['reusable_input_key'],
-            'native_configuration_key': components['native_configuration_key']}
+    sizes = {name: len(panels[name]) for name in results}
+    receipt = {'complete': True, 'scope': 'vm-only' if components is None else 'daily',
+               'panels': sizes, 'executed': sum(sizes.values()),
+               'fixture_package': runtime['identity'].get('fixture_package', ''),
+               'host_manifest': host, 'provider_images': baseline['configuration'].get('CREXX_QA_PROVIDER_SHA256', ''),
+               'native_audit': {}}
+    for name in ('rxvm-counts', 'rxvm-runtime'):
+        audit = results[name].get('vm_native_audit', {})
+        if (audit.get('objects', 0) <= 0 or audit.get('products', 0) <= 0 or audit.get('producers') != []
+                or audit.get('llvm') != results[name]['identity']['configuration']['CREXX_QA_LLVM_VERSION']):
+            raise ValueError('missing or inconsistent VM-only native audit: ' + name)
+        receipt['native_audit'][name] = audit
+    if components is not None:
+        receipt.update(reusable_input_key=components['reusable_input_key'],
+                       native_configuration_key=components['native_configuration_key'])
+    return receipt
 
 
 def profile_names(build, profile, definitions=None):
@@ -433,6 +461,7 @@ def complete(build, selection, junit, output):
                 before.get('daily_preparation') != preparation_plan(build, 'rxvm')):
             raise ValueError('incomplete or unsupported RXVM feature execution')
         scope = 'rxvm-counts' if config.get('CREXX_VM_PROFILING') == 'ON' else 'rxvm-runtime'
+        before['vm_native_audit'] = tools.json_read(Path(build) / '.qa-vm-native-audit.json')
         if scope == 'rxvm-counts':
             for case in cases:
                 if case.attrib['name'] == 'rxvm_dispatch_coverage':

@@ -1,0 +1,172 @@
+name: Level B generation packages
+
+on:
+  workflow_call:
+    inputs:
+      fresh:
+        description: Build both successive generations from a fresh G0 without imports
+        type: boolean
+        default: false
+      require-hits:
+        description: Require replay of every supported generation package
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  attestations: read
+  packages: read
+
+jobs:
+  generations:
+    name: GEN-01 on ${{ matrix.profile }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: linux-x86_64
+            runner: ubuntu-24.04
+          - profile: macos-arm64
+            runner: macos-15
+          - profile: macos-x86_64
+            runner: macos-15-intel
+          - profile: windows-msvc
+            runner: windows-2025
+          - profile: windows-mingw
+            runner: windows-2025
+    env:
+      CREXX_QA_PROFILE: ${{ matrix.profile }}
+      CREXX_QA_GENERATION_OPT_LEVEL: '1'
+      CREXX_QA_DSL_REVISION: disabled
+      KINDS: ${{ matrix.profile == 'windows-msvc' && 'compiler-g0 toolchain-g1' || 'compiler-g0 toolchain-g1 toolchain-g2' }}
+      FRESH: ${{ inputs.fresh }}
+      REQUIRE_HITS: ${{ inputs.require-hits }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          python-version: '3.12'
+      - name: Check package transitions and evidence markers
+        if: matrix.profile == 'linux-x86_64'
+        run: python -B scripts/tests/test_qa_generations.py
+      - name: Restore independently authenticated research inputs
+        if: ${{ !inputs.fresh }}
+        id: restore
+        uses: ./.github/actions/qa-package
+        with:
+          kind: ${{ env.KINDS }}
+          profile: ${{ matrix.profile }}
+          parser: disabled
+          destination: ${{ runner.temp }}/prior
+          token: ${{ github.token }}
+      - name: Require a complete reuse set when requested
+        if: inputs.require-hits
+        shell: bash
+        env:
+          STATUS: ${{ steps.restore.outputs.status }}
+        run: test "$FRESH" = false && test "$STATUS" = hit
+      - name: Select MSVC C11 toolchain
+        if: matrix.profile == 'windows-msvc'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: '14.44'
+      - name: Install MinGW tools and VM runtime libraries
+        if: matrix.profile == 'windows-mingw'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          pacboy: toolchain:p cmake:p ninja:p openssl:p pkgconf:p
+      - name: Use MinGW executables from native Python
+        if: matrix.profile == 'windows-mingw'
+        shell: msys2 {0}
+        run: cygpath -w /mingw64/bin >> "$GITHUB_PATH"
+      - name: Build or verify each generation and its consumer
+        shell: bash
+        env:
+          HITS: ${{ steps.restore.outputs.hits }}
+          PYTHON_EXE: ${{ steps.python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then
+            root="$(cygpath -am "$RUNNER_TEMP")"
+            PYTHON_EXE="$(cygpath -u "$PYTHON_EXE")"
+          fi
+          seed="$root/compiler-g0"
+          first="$root/toolchain-g1"
+          second="$root/toolchain-g2"
+          build="$root/generation-build"
+          generate=("$PYTHON_EXE" scripts/qa-generations.py)
+          replayed=""
+          # A stale predecessor is a cache miss. Never recover from a compiler,
+          # comparison or consumer failure by switching to a different input.
+          replay_generation() {
+            local kind="$1" rc
+            shift
+            if [[ " $HITS " != *" $kind "* ]]; then
+              if [ "$REQUIRE_HITS" = true ]; then exit 1; fi
+              return 1
+            fi
+            if "${generate[@]}" "$@" --reuse "$root/prior/$kind"; then
+              replayed="$replayed $kind"
+              echo "Replayed $kind" >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            else
+              rc=$?
+              if [ "$rc" != 3 ] || [ "$REQUIRE_HITS" = true ]; then exit "$rc"; fi
+              return 1
+            fi
+          }
+          if ! replay_generation compiler-g0 --generation G0 --build "$build" --output "$seed"; then
+            flags=()
+            case "$CREXX_QA_PROFILE" in
+              windows-msvc) flags=(-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_EXPORT_COMPILE_COMMANDS=ON) ;;
+              windows-mingw) flags=(-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++) ;;
+              macos-*) flags=("-DCMAKE_OSX_ARCHITECTURES=${CREXX_QA_PROFILE#macos-}") ;;
+            esac
+            cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCREXX_BUILD_RESEARCH_COMPILERS=ON -DCREXX_RESEARCH_LANGUAGES=B \
+              -DCREXX_PREPARE_LEVELB_GENERATIONS=ON -DENABLE_LLAMA=OFF \
+              -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF "${flags[@]}"
+            if [ "$CREXX_QA_PROFILE" = windows-msvc ]; then
+              "$PYTHON_EXE" scripts/ci-msvc-atomics-preflight.py "$build"
+            fi
+            cmake --build "$build" --target llcompiler_b_generations_prepare --parallel 4
+            "${generate[@]}" --generation G0 --build "$build" --output "$seed"
+          fi
+          if [ "$FRESH" = true ] && [ "$CREXX_QA_PROFILE" != windows-msvc ]; then
+            "${generate[@]}" --generation G2 --build "$seed" --fresh --g1-output "$first" --output "$second"
+            echo "Fresh G1 and G2 byte comparison and dual-VM SDK consumer passed." >> "$GITHUB_STEP_SUMMARY"
+          else
+            if ! replay_generation toolchain-g1 --generation G1 --build "$seed" --output "$first"; then
+              "${generate[@]}" --generation G1 --build "$seed" --output "$first"
+            fi
+            if [ "$CREXX_QA_PROFILE" = windows-msvc ]; then
+              echo "MSVC has rxbvm only. G0 and G1 checked. Full GEN-01 remains unqualified." >> "$GITHUB_STEP_SUMMARY"
+            elif ! replay_generation toolchain-g2 --generation G2 --build "$seed" --g1 "$first" --output "$second"; then
+              "${generate[@]}" --generation G2 --build "$seed" --g1 "$first" --output "$second"
+            fi
+          fi
+          mkdir "$root/gen-packages"
+          echo disabled > "$root/gen-packages/parser-revision"
+          for kind in $KINDS; do
+            if [[ " $replayed " = *" $kind "* ]]; then continue; fi
+            "$PYTHON_EXE" scripts/qa-package.py pack "$kind" "$root/gen-packages/$kind.tar.gz" "$root/$kind"
+          done
+      - name: Hand off verified inputs to the trusted caller
+        if: ${{ !inputs.require-hits }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-generations-${{ matrix.profile }}
+          path: ${{ runner.temp }}/gen-packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

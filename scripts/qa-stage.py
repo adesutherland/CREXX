@@ -1,0 +1,237 @@
+"""Partition the tested install, and compose independently verified QA inputs."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+BASE = ("dependencies", "bootstrap", "toolchain-g0", "libraries", "native", "forge", "product")
+VM_HOSTS = ("linux-x86_64", "macos-arm64")
+HOST = ("bootstrap", "toolchain-g0", "product")
+G_MEMBERS = "lib/rxfnsg/rexx/stage-g/work/members"
+EXE = ".exe" if os.name == "nt" else ""
+
+
+def kinds():
+    return BASE + (("fixtures",) if os.environ["CREXX_QA_PROFILE"] in VM_HOSTS else ())
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def copy(src, dest):
+    if dest.exists():
+        raise ValueError(f"overlapping QA inputs at {dest}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dest)
+
+
+def files(root):
+    for entry in sorted(root.rglob("*")):
+        if entry.is_file():
+            if not entry.resolve().is_relative_to(root.resolve()):
+                raise ValueError(f"file outside staged prefix {entry}")
+            yield entry.relative_to(root).as_posix()
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def run(script, *args):
+    subprocess.run([sys.executable, HERE / script, *args], check=True)
+
+
+def host_kind(relative):
+    name = Path(relative).name.removesuffix(".exe")
+    if name in {"rxas", "rxlink", "rxdas", "rxlang", "crexx-contract",
+                "library.rxbin", "rxcexits.rxbin"}:
+        return "toolchain-g0"
+    if name in {"rxpp", "rxvme", "rxbvme"} or name.endswith(".rexx"):
+        return "product"
+    return "bootstrap"
+
+
+def installed_kind(relative):
+    name = Path(relative).name.removesuffix(".exe")
+    if name.startswith("librxstdlib_forge") and name.endswith(".a"):
+        return "forge"
+    if name.endswith(".rxbin"):
+        if name.startswith("rxfnsl") or name == "rxlanglib.rxbin":
+            return "toolchain-g0"
+        return "libraries"
+    if (name.endswith((".rxplugin", ".rxvmplugin", ".lib", ".a", ".so", ".dylib", ".dll"))
+            or name in {"rxvm", "crexxsaa", "rxbvm_audit", "rxlean"}):
+        return "native"
+    return "product"
+
+
+def partition(build, core, installed, parts, packages):
+    header, members = [], {kind: {} for kind in HOST}
+    for line in (installed / "bootstrap.manifest").read_text().splitlines():
+        if not line.startswith("SHA256="):
+            header.append(line)
+            continue
+        sha, rel = line[7:].split("  ", 1)
+        kind = host_kind(rel)
+        if digest(installed / rel) != sha:
+            raise ValueError(f"bootstrap changed during collection {rel}")
+        members[kind][rel] = sha
+        copy(installed / rel, parts / kind / rel)
+    for kind in HOST:
+        write(parts / kind / "host.json", dict(header=header, files=members[kind]))
+    for rel in files(core / "bin"):
+        name = "bin/" + rel
+        if name not in members[host_kind(name)]:
+            copy(core / name, parts / installed_kind(name) / name)
+    # The Level G controller publishes the image and these explicit members
+    # together. Never suppress a producer while dropping its byproducts.
+    for member in (build / G_MEMBERS).glob("*/*.rx*"):
+        if member.suffix in (".rxbin", ".rxas") and member.stem == member.parent.name:
+            copy(member, parts / "libraries" / member.relative_to(build))
+    foundation = parts / "toolchain-g0"
+    for image in ("library", "rxfnsl", "rxfnsl-rxas", "rxfnsl-rxas-assemble"):
+        rel = f"stage0/bin/{image}.rxbin"
+        copy(build / rel, foundation / rel)
+    # Make and Ninja also expose the individual Level L modules to the
+    # unlinked seed. Preserve each stage's own members and import layout.
+    for stage in ("stage0", "lib"):
+        for image in (build / stage / "rxfnsl/rexx").glob("ll*.rxbin"):
+            copy(image, foundation / image.relative_to(build))
+    for step in ("L1", "L2"):
+        rel = f"{step}/llsyntax.rxas"
+        copy(build / "langtools/bootstrap" / rel, foundation / rel)
+    dependencies = parts / "dependencies"
+    for name in ("lemon" + EXE, "lempar.c", "re2c" + EXE):
+        subdir = "re2c" if name.startswith("re2c") else "lemon"
+        src = build / "third_party" / subdir / name
+        if packages and (packages / "dependencies/bin" / name).is_file():
+            src = packages / "dependencies/bin" / name
+        copy(src, dependencies / "bin" / name)
+    write(dependencies / "dependencies.json",
+          {name: digest(dependencies / name) for name in files(dependencies)})
+    forge = parts / "forge"
+    for obj in (build / "qa-forge").glob("*.o"):
+        copy(obj, forge / "objects" / obj.name)
+    write(forge / "forge.json", {name: digest(forge / name) for name in files(forge)})
+    if "fixtures" in kinds() and not (packages and (packages / "fixtures").is_dir()):
+        run("qa-fixtures.py", "collect", "--build", build, "--output", parts / "fixtures")
+
+
+def compose(packages, output, require=False):
+    present = {kind for kind in BASE + ("fixtures",) if (packages / kind).is_dir()}
+    if require and not present.issuperset(kinds()):
+        raise ValueError(f"missing packages {sorted(set(kinds()) - present)}")
+    output.mkdir(parents=True, exist_ok=False)
+    for kind in ("dependencies", "forge", "fixtures"):
+        if kind in present:
+            shutil.copytree(packages / kind, output / kind)
+    if "bootstrap" not in present:
+        return
+    layers = ["bootstrap"]
+    if "toolchain-g0" in present:
+        layers.append("toolchain-g0")
+        foundation = packages / "toolchain-g0"
+        if digest(foundation / "L1/llsyntax.rxas") != digest(foundation / "L2/llsyntax.rxas"):
+            raise ValueError("Level L generator failed to converge")
+        shutil.copytree(foundation / "stage0", output / "stage0")
+        if (foundation / "lib/rxfnsl").is_dir():
+            shutil.copytree(foundation / "lib/rxfnsl", output / "lib/rxfnsl")
+        if "product" in present:
+            layers.append("product")
+    host = output / ("seed" if len(layers) == 1 else "host")
+    header, hashes = None, {}
+    for kind in layers:
+        manifest = json.loads((packages / kind / "host.json").read_text())
+        if header is None:
+            header = manifest["header"]
+        if manifest["header"] != header or header[0] != "FORMAT=1":
+            raise ValueError("mixed bootstrap headers")
+        for rel, sha in manifest["files"].items():
+            src = packages / kind / rel
+            if (not rel.startswith("bin/") or "\\" in rel or ".." in rel.split("/")
+                    or not src.resolve().is_relative_to((packages / kind / "bin").resolve())
+                    or host_kind(rel) != kind or digest(src) != sha):
+                raise ValueError(f"invalid bootstrap entry {rel}")
+            copy(src, host / rel)
+            hashes[rel] = sha
+    header[0] = f"FORMAT={4 - len(layers)}"
+    records = [f"SHA256={hashes[rel]}  {rel}" for rel in sorted(hashes)]
+    (host / "bootstrap.manifest").write_bytes(("\n".join(header + records) + "\n").encode())
+    if len(layers) == 1:
+        return
+    if "fixtures" in present:
+        for name in ("library.rxbin", "rxcexits.rxbin"):
+            if digest(host / "bin" / name) != digest(output / "fixtures/bin" / name):
+                raise ValueError(f"incompatible fixture {name}")
+    if "libraries" in present:
+        if (packages / "libraries" / G_MEMBERS).is_dir():
+            shutil.copytree(packages / "libraries" / G_MEMBERS, output / G_MEMBERS)
+        full = {"product", "native"} <= present
+        prefix = output / ("product" if full else "libraries")
+        for kind in layers + ["libraries"] + (["native", "forge"] if full else []):
+            for rel in files(packages / kind / "bin"):
+                copy(packages / kind / "bin" / rel, prefix / "bin" / rel)
+    if require:
+        for tool, option in (("lemon", "-x"), ("re2c", "--version")):
+            subprocess.run([output / "dependencies/bin" / (tool + EXE), option], check=True)
+        run("qa-installed.py", host, "--bootstrap")
+        run("qa-installed.py", output / "product", "--books-only")
+        print("Verified restored packages and consumers:", " ".join(kinds()), flush=True)
+
+
+def collect(build, core, output, packages):
+    output.mkdir(parents=True, exist_ok=False)
+    if os.name != "nt":
+        source = json.loads((build / "qa-fixture-config.json").read_text())["DSLSH_SOURCE_DIR"]
+        parser = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
+        os.environ["CREXX_QA_DSL_REVISION"] = parser
+        (output / "parser-revision").write_text(parser + "\n")
+    else:
+        os.environ["CREXX_QA_DSL_REVISION"] = "disabled"
+    hits = [kind for kind in kinds() if packages and (packages / kind).is_dir()]
+    write(output / "selection.json", {"reused": hits, "built": sorted(set(kinds()) - set(hits))})
+    if len(hits) == len(kinds()):
+        with tempfile.TemporaryDirectory(prefix="qa-verify-") as tmp:
+            compose(packages, Path(tmp) / "test", require=True)
+        return
+    with tempfile.TemporaryDirectory(prefix="qa-stage-") as tmp:
+        work = Path(tmp)
+        installed = work / "installed"
+        subprocess.run(["cmake", "--install", build, "--component", "bootstrap",
+                        "--prefix", installed], check=True, stdout=subprocess.DEVNULL)
+        partition(build, core, installed, work / "parts", packages)
+        for kind in kinds():
+            if kind in hits:
+                shutil.copytree(packages / kind, work / "restored" / kind)
+                continue
+            archive = output / f"{kind}.tar.gz"
+            run("qa-package.py", "pack", kind, archive, work / "parts" / kind)
+            run("qa-package.py", "unpack", kind, archive, work / "restored" / kind)
+        compose(work / "restored", work / "test", require=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    stage = commands.add_parser("collect")
+    stage.add_argument("--build", type=Path, required=True)
+    stage.add_argument("--core", type=Path, required=True)
+    stage.add_argument("--packages", type=Path)
+    restore = commands.add_parser("compose")
+    restore.add_argument("--packages", type=Path, required=True)
+    restore.add_argument("--require", action="store_true")
+    for command in (stage, restore):
+        command.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.action == "collect":
+        collect(args.build, args.core, args.output, args.packages)
+    else:
+        compose(args.packages, args.output, args.require)

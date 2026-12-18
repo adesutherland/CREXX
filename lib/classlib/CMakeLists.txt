@@ -386,7 +386,9 @@ string(APPEND _classlib_native_control_text
 
 file(GENERATE OUTPUT ${_classlib_native_control_file} CONTENT "${_classlib_native_control_text}")
 
-crexx_add_tool_command(
+# A native adapter is still bytecode. A qualified library package can
+# supply the linked image without changing any provider target.
+crexx_add_fixture_command(
   OUTPUT "${_classlib_native_link_image}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_classlib_native_link_root}"
   COMMAND $<TARGET_FILE:rxlink> -c ${_classlib_native_control_file}

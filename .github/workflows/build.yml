@@ -19,14 +19,14 @@ on:
         description: Manual lanes (all includes CUDA; tagged releases always require all)
         type: choice
         default: base
-        options: [all, base, cuda, linux, windows, macos-arm64, macos-intel, linux-cuda, windows-cuda]
+        options: [all, base, cuda, linux, windows, macos-arm64, macos-intel, linux-cuda, windows-cuda, qa-reuse, qa-generations, qa-generations-fresh, qa-generations-reuse]
       sign_candidate:
         description: Sign/notarize candidate artifacts without publishing (trusted llama candidate branches only)
         type: boolean
         default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(inputs.lane, 'qa-') && inputs.lane || 'build' }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/temp/llama-release-') }}
 
 permissions:
@@ -34,6 +34,7 @@ permissions:
 
 jobs:
   version:
+    if: "!startsWith(inputs.lane, 'qa-')"
     name: Determine Version Metadata
     runs-on: ubuntu-24.04
     outputs:
@@ -140,6 +141,12 @@ jobs:
       required: false
 
   build:
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    env:
+      CREXX_QA_PROFILE: ${{ matrix.platform == 'linux' && 'linux-x86_64' || matrix.platform == 'windows' && 'windows-msvc' || matrix.core_platform }}
     name: ${{ matrix.name }}
     needs: version
     if: github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))
@@ -205,12 +212,21 @@ jobs:
             echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_cmake" >> "$GITHUB_ENV"
           fi
 
+      - name: Restore verified release inputs
+        id: inputs
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+        uses: ./.github/actions/qa-prepare
+        with:
+          profile: ${{ env.CREXX_QA_PROFILE }}
+          kind: dependencies bootstrap toolchain-g0 libraries native forge product ${{ (matrix.platform == 'linux' || matrix.core_platform == 'macos-arm64') && 'fixtures' || '' }}
+          token: ${{ github.token }}
+
       - name: Configure
         if: matrix.platform != 'windows'
         shell: bash
         run: |
           read -ra llvm_args <<< "${CREXX_CI_LLVM_CMAKE_ARGS:-}"
-          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" \
+          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" \
@@ -250,7 +266,7 @@ jobs:
         if: matrix.toolchain == 'msvc'
         shell: cmd
         run: |
-          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="%CREXX_CI_LLVM_DIR%" ${{ matrix.cmake_args }}
+          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="%CREXX_CI_LLVM_DIR%" ${{ matrix.cmake_args }}
           if not "%errorlevel%"=="0" exit /b %errorlevel%
           python scripts/ci-msvc-atomics-preflight.py "${{ runner.temp }}/build"
           if not "%errorlevel%"=="0" exit /b %errorlevel%
@@ -536,34 +552,23 @@ jobs:
         run: |
           python3 scripts/qa-installed.py "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}"
 
-      - name: Collect Linux QA inputs from the qualified source build
-        if: matrix.platform == 'linux' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+      - name: Prepare ordinary VM fixture images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && (matrix.platform == 'linux' || matrix.core_platform == 'macos-arm64') && (!steps.inputs.outputs.packages || !contains(steps.inputs.outputs.hits, 'fixtures'))
+        run: cmake --build "${{ runner.temp }}/build" --target qa-rxvm-inputs --parallel ${{ matrix.build_jobs }}
+
+      - name: Collect and exercise qualified QA inputs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         shell: bash
         run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/qa-inputs" "$RUNNER_TEMP/product"
-          CREXX_QA_DSL_REVISION=$(git -C "$RUNNER_TEMP/build/_deps/dsl_syntax_highlighter-src" rev-parse HEAD)
-          export CREXX_QA_DSL_REVISION
-          echo "$CREXX_QA_DSL_REVISION" > "$RUNNER_TEMP/qa-inputs/parser-revision"
-          cmake --install "$RUNNER_TEMP/build" --component bootstrap --prefix "$RUNNER_TEMP/bootstrap"
-          cp -R "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}/bin" "$RUNNER_TEMP/product/"
-          for kind in bootstrap product; do
-            archive="$RUNNER_TEMP/qa-inputs/$kind.tar.gz"
-            python3 scripts/qa-package.py pack "$kind" "$archive" "$RUNNER_TEMP/$kind"
-            python3 scripts/qa-package.py unpack "$kind" "$archive" "$RUNNER_TEMP/test-$kind"
-          done
-          cmake -S . -G Ninja -B "$RUNNER_TEMP/test-import" -DCMAKE_BUILD_TYPE=Debug \
-            -DCREXX_BOOTSTRAP_DIR="$RUNNER_TEMP/test-bootstrap" -DENABLE_LLAMA=OFF \
-            -DDSLSH_LOCAL_DIR="$RUNNER_TEMP/build/_deps/dsl_syntax_highlighter-src" \
-            -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="$(llvm-config-18 --cmakedir)"
-          python3 scripts/qa-installed.py "$RUNNER_TEMP/test-bootstrap" --bootstrap
-          python3 scripts/qa-installed.py "$RUNNER_TEMP/test-product" --books-only
+          python scripts/qa-stage.py collect --build "$RUNNER_TEMP/build" \
+            --core "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}" \
+            --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "$RUNNER_TEMP/qa-inputs"
 
-      - name: Transfer Linux QA inputs to the publisher
-        if: matrix.platform == 'linux' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
+      - name: Transfer QA inputs to the publisher
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         uses: actions/upload-artifact@v7
         with:
-          name: linux-qa-inputs
+          name: qa-inputs-${{ env.CREXX_QA_PROFILE }}
           path: ${{ runner.temp }}/qa-inputs/
           compression-level: 0
           if-no-files-found: error
@@ -877,6 +882,10 @@ jobs:
           fi
 
   mingw-core:
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
     name: Windows MinGW core quality gate (no binary delivery)
     needs: version
     if: github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))
@@ -1467,19 +1476,19 @@ jobs:
           ref: ${{ needs.version.outputs.commit }}
 
       - name: Check package validation and fallback
-        run: python3 -m unittest discover -s scripts/tests -p test_qa_package.py
+        run: python3 -m unittest discover -s scripts/tests -p 'test_qa*.py'
 
       - name: Restore compatible host tools
-        uses: ./.github/actions/qa-package
+        uses: ./.github/actions/qa-prepare
         id: tools
         with:
-          kind: bootstrap
+          profile: linux-x86_64
+          kind: dependencies bootstrap toolchain-g0 product
           token: ${{ github.token }}
-          destination: ${{ runner.temp }}/qa-bootstrap
 
       - name: Configure Debug parity build
         env:
-          BOOTSTRAP: ${{ steps.tools.outputs.path }}
+          BOOTSTRAP: ${{ steps.tools.outputs.bootstrap }}
         shell: bash
         run: |
           llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
@@ -1493,7 +1502,7 @@ jobs:
             -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" \
             -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF)
-          if [ -z "$BOOTSTRAP" ] || ! "${configure[@]}" "-DCREXX_BOOTSTRAP_DIR=$BOOTSTRAP"; then
+          if ! "${configure[@]}" "-DCREXX_BOOTSTRAP_DIR=$BOOTSTRAP" "-DCREXX_QA_IMPORT=${{ steps.tools.outputs.path }}"; then
             "${configure[@]}" --fresh
           fi
 
@@ -1514,12 +1523,31 @@ jobs:
             cmake --build "$build" --target qa-legacy-rxc --parallel 2
           fi
 
+  qa-generations:
+    name: Opt-in compiler generations
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.lane, 'qa-generations')
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    uses: ./.github/workflows/qa-generations.yml
+    with:
+      fresh: ${{ inputs.lane == 'qa-generations-fresh' }}
+      require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
+
   qa-packages:
-    name: Verify GitHub Packages
-    needs: [build, optimizer-parity]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    name: Verify GitHub Packages on ${{ matrix.profile }}
+    needs: [build, mingw-core, qa-generations]
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/develop' &&
+      ((github.event_name == 'push' && needs.build.result == 'success' && needs.mingw-core.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && inputs.lane != 'qa-generations-reuse' && needs.qa-generations.result == 'success'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [linux-x86_64, macos-arm64, macos-x86_64, windows-msvc, windows-mingw]
     permissions:
       contents: read
       packages: write
@@ -1529,28 +1557,51 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v8
         with:
-          name: linux-qa-inputs
-          path: ${{ runner.temp }}/qa-inputs
-      - name: Attest only the two qualified archives
+          name: ${{ github.event_name == 'push' && 'qa-inputs' || 'qa-generations' }}-${{ matrix.profile }}
+          path: ${{ github.workspace }}/qa-inputs
+      - name: Attest only newly built archives
+        if: hashFiles('qa-inputs/*.tar.gz') != ''
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
-          subject-path: |
-            ${{ runner.temp }}/qa-inputs/bootstrap.tar.gz
-            ${{ runner.temp }}/qa-inputs/product.tar.gz
-      - name: Publish and read back bootstrap tools
+          subject-path: ${{ github.workspace }}/qa-inputs/*.tar.gz
+      - name: Publish missing packages and verify immutable readback
         uses: ./.github/actions/qa-package
         with:
           operation: publish
-          kind: bootstrap
-          destination: ${{ runner.temp }}/qa-inputs
+          profile: ${{ matrix.profile }}
+          kind: >-
+            ${{ github.event_name == 'push' &&
+              format('dependencies bootstrap toolchain-g0 libraries native forge product {0}', (matrix.profile == 'linux-x86_64' || matrix.profile == 'macos-arm64') && 'fixtures' || '') ||
+              (matrix.profile == 'windows-msvc' && 'compiler-g0 toolchain-g1' || 'compiler-g0 toolchain-g1 toolchain-g2') }}
+          destination: ${{ github.workspace }}/qa-inputs
           token: ${{ github.token }}
-      - name: Publish and read back installed tools and libraries
-        uses: ./.github/actions/qa-package
+
+  qa-reuse:
+    name: Require package hits on ${{ matrix.profile }}
+    if: github.event_name == 'workflow_dispatch' && inputs.lane == 'qa-reuse'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {profile: linux-x86_64, os: ubuntu-24.04}
+          - {profile: macos-arm64, os: macos-15}
+          - {profile: macos-x86_64, os: macos-15-intel}
+          - {profile: windows-msvc, os: windows-2025}
+          - {profile: windows-mingw, os: windows-2025}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/qa-prepare
         with:
-          operation: publish
-          kind: product
-          destination: ${{ runner.temp }}/qa-inputs
+          profile: ${{ matrix.profile }}
+          kind: dependencies bootstrap toolchain-g0 libraries native forge product ${{ (matrix.profile == 'linux-x86_64' || matrix.profile == 'macos-arm64') && 'fixtures' || '' }}
           token: ${{ github.token }}
+          require: 'true'
 
   comprehensive:
     name: Comprehensive ${{ matrix.name }}
