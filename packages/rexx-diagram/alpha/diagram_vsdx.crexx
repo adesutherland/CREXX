@@ -1,0 +1,342 @@
+/* cREXX License (MIT). Write the editable Visio parts of a checked Miro scene. */
+options levelb
+namespace diagram_vsdx expose write_parts
+import rxfnsb
+import rxjson
+import data
+
+/**
+ * Project the same board scene into Visio shapes and glued connectors.
+ * The caller supplies a private package directory and publishes the ZIP.
+ */
+write_parts: procedure = .int
+  arg scene_path = .string, package_dir = .string
+  scene = .rxjson..jsondocument(readbinary(scene_path) as .string)
+  root = scene.root()
+  nodes = .int[]
+  edges = .int[]
+  node_count = scene.children(scene.member(root, "nodes"), nodes)
+  edge_count = scene.children(scene.member(root, "edges"), edges)
+  if scene.valid() = 0 | field(scene, root, "version") \== "1" | node_count < 1 | edge_count < 0 then ,
+    return failure("expected a checked Miro scene")
+  title = xml(field(scene, root, "view"))
+  if title == "" then return failure("the Visio page needs a view name")
+
+  constant margin = 0.25
+  constant dpi = 96.0
+  left = .float
+  right = .float
+  top = .float
+  bottom = .float
+  index = .int
+  sheet = .int
+  item = .int
+  id = .string
+  owners = .data..StringTreeMap()
+  px = .float[]
+  py = .float[]
+  widths = .float[]
+  heights = .float[]
+  rows = .string[]
+  do index = 1 to node_count
+    item = nodes[index]
+    id = field(scene, item, "id")
+    if id == "" | owners.put(id, index as .string) \= 0 then return failure("invalid or duplicate Visio node ID")
+    bounds = .float[]
+    if node_coordinates(scene, item, bounds) then return failure("invalid Visio node dimensions for " || id)
+    px[index] = bounds[1]
+    py[index] = bounds[2]
+    widths[index] = bounds[3]
+    heights[index] = bounds[4]
+    rows[index] = ""
+    if index = 1 then do
+      left = bounds[1] - bounds[3] / 2.0
+      right = bounds[1] + bounds[3] / 2.0
+      top = bounds[2] - bounds[4] / 2.0
+      bottom = bounds[2] + bounds[4] / 2.0
+    end
+    else do
+      left = min(left, bounds[1] - bounds[3] / 2.0)
+      right = max(right, bounds[1] + bounds[3] / 2.0)
+      top = min(top, bounds[2] - bounds[4] / 2.0)
+      bottom = max(bottom, bounds[2] + bounds[4] / 2.0)
+    end
+  end
+  do index = 1 to node_count
+    px[index] = (px[index] - left) / dpi + margin
+    py[index] = (bottom - py[index]) / dpi + margin
+    widths[index] = widths[index] / dpi
+    heights[index] = heights[index] / dpi
+  end
+  width = (right - left) / dpi + 2 * margin
+  height = (bottom - top) / dpi + 2 * margin
+  port_counts = .int[]
+  do index = 1 to node_count
+    port_counts[index] = 0
+  end
+  ports = .data..StringTreeMap()
+  connectors = ""
+  connections = ""
+  do index = 1 to edge_count
+    item = edges[index]
+    id = field(scene, item, "id")
+    origin = owners.get(field(scene, item, "source"))
+    destination = owners.get(field(scene, item, "target"))
+    if id == "" | origin == "" | destination == "" then return failure("missing Visio connector owner")
+    origin_sheet = origin as .int
+    destination_sheet = destination as .int
+    start = .float[]
+    finish = .float[]
+    if attach(scene, scene.member(item, "start"), origin_sheet, px, py, widths, heights, ports, rows, port_counts, start) | ,
+       attach(scene, scene.member(item, "end"), destination_sheet, px, py, widths, heights, ports, rows, port_counts, finish) then ,
+      return failure("invalid Visio connector ports for " || id)
+    sheet = node_count + index
+    from_port = start[3] as .int
+    to_port = finish[3] as .int
+    straight = field(scene, item, "shape") == "straight"
+    attachment = endpoint("Begin", origin_sheet, from_port, start[1], start[2]) || ,
+      endpoint("End", destination_sheet, to_port, finish[1], finish[2])
+    connectors = connectors || connector(sheet, id, field(scene, item, "label"), start[1], start[2], finish[1], finish[2], ,
+      straight, start[4] = 0 | start[4] = 1, attachment, 0)
+    connections = connections || connect(sheet, "Begin", 9, origin_sheet, from_port) || ,
+      connect(sheet, "End", 12, destination_sheet, to_port)
+  end
+  shapes = ""
+  do sheet = 1 to node_count
+    item = nodes[sheet]
+    shapes = shapes || rectangle(sheet, field(scene, item, "id"), field(scene, item, "label"), ,
+      px[sheet], py[sheet], widths[sheet], heights[sheet], rows[sheet], 0)
+  end
+  page = visio("PageContents", "<Shapes>" || shapes || connectors || "</Shapes><Connects>" || connections || "</Connects>")
+  return package_parts(package_dir, title, width, height, page)
+
+node_coordinates: procedure = .int
+  arg scene = .rxjson..jsondocument, item = .int, expose bounds = .float[]
+  keys = "x y width height"
+  value = .float
+  do index = 1 to 4
+    if scene.node_float(scene.member(item, word(keys, index)), value) \= 0 then return 1
+    bounds[index] = value
+  end
+  return bounds[3] <= 0 | bounds[4] <= 0
+
+attach: procedure = .int
+  arg scene = .rxjson..jsondocument, item = .int, sheet = .int, px = .float[], py = .float[], widths = .float[], heights = .float[], ,
+    ports = .data..StringTreeMap, expose rows = .string[], expose counts = .int[], expose point = .float[]
+  x = .float
+  y = .float
+  if scene.node_float(scene.member(item, "x"), x) \= 0 | scene.node_float(scene.member(item, "y"), y) \= 0 then return 1
+  if min(x, y) < 0 | max(x, y) > 1 then return 1
+  key = sheet || "/" || x || "/" || y
+  existing = ports.get(key)
+  port = .int
+  if existing == "" then do
+    port = counts[sheet]
+    counts[sheet] = port + 1
+    call ports.put(key, port as .string)
+    rows[sheet] = rows[sheet] || '<Row IX="' || port || '">' || ,
+      formula_cell("X", x * widths[sheet], "Width*" || x) || formula_cell("Y", (1 - y) * heights[sheet], "Height*" || (1 - y)) || ,
+      cell("DirX", outward(x)) || cell("DirY", -outward(y)) || cell("Type", 0) || "</Row>"
+  end
+  else port = existing as .int
+  point[1] = px[sheet] + (x - 0.5) * widths[sheet]
+  point[2] = py[sheet] + (0.5 - y) * heights[sheet]
+  point[3] = port
+  point[4] = x
+  return 0
+
+outward: procedure = .int
+  arg fraction = .float
+  if fraction = 0 then return -1
+  if fraction = 1 then return 1
+  return 0
+
+connect: procedure = .string
+  arg sheet = .int, side = .string, part = .int, owner = .int, port = .int
+  return '<Connect FromSheet="' || sheet || '" FromCell="' || side || 'X" FromPart="' || part || ,
+    '" ToSheet="' || owner || '" ToCell="Connections.X' || (port + 1) || '" ToPart="' || (100 + port) || '"/>'
+
+endpoint: procedure = .string
+  arg side = .string, owner = .int, port = .int, x = .float, y = .float
+  name = "Sheet." || owner || "!Connections."
+  number = port + 1
+  coordinates = "PAR(PNT(" || name || "X" || number || "," || name || "Y" || number || "))"
+  trigger = "EndTrigger"
+  if side == "Begin" then trigger = "BegTrigger"
+  return formula_cell(side || "X", x, coordinates) || formula_cell(side || "Y", y, coordinates) || ,
+    formula_cell(trigger, 2, "_XFTRIGGER(Sheet." || owner || "!EventXFMod)")
+
+rectangle: procedure = .string
+  arg sheet = .int, id = .string, text = .string, x = .float, y = .float, width = .float, height = .float, ports = .string, master = .int
+  attributes = ' Master="1"'
+  if master then attributes = ""
+  shape = '<Shape ID="' || sheet || '" NameU="Rectangle.' || sheet || '" Name="' || xml(id) || '" Type="Shape"' || ,
+    no_style() || attributes || '>'
+  shape = shape || cell("PinX", x) || cell("PinY", y) || cell("Width", width) || cell("Height", height) || ,
+    formula_cell("LocPinX", width / 2.0, "Width*0.5") || formula_cell("LocPinY", height / 2.0, "Height*0.5") || ,
+    '<Cell N="FillForegnd" V="#EFF6FF"/><Cell N="FillPattern" V="1"/><Cell N="LineColor" V="#2563EB"/>' || ,
+    cell("LineWeight", 1.0 / 72.0) || '<Cell N="LinePattern" V="1"/><Cell N="VerticalAlign" V="1"/>' || ,
+    '<Cell N="ObjType" V="1"/><Cell N="Angle" V="0"/>'
+  shape = shape || geometry_open(1) || point_row("RelMoveTo", 1, 0, 0) || point_row("RelLineTo", 2, 1, 0) || ,
+    point_row("RelLineTo", 3, 1, 1) || point_row("RelLineTo", 4, 0, 1) || point_row("RelLineTo", 5, 0, 0) || "</Section>"
+  if ports \== "" then shape = shape || '<Section N="Connection">' || ports || "</Section>"
+  return shape || label(text) || "</Shape>"
+
+connector: procedure = .string
+  arg sheet = .int, id = .string, text = .string, x = .float, y = .float, end_x = .float, end_y = .float, ,
+    straight = .int, horizontal = .int, attachments = .string, master = .int
+  attributes = ' Master="2"'
+  if master then attributes = ""
+  shape = '<Shape ID="' || sheet || '" NameU="Dynamic connector.' || sheet || '" Name="' || xml(id) || '" Type="Shape"' || ,
+    no_style() || attributes || '>'
+  width = max(abs(end_x - x), 0.01)
+  height = max(abs(end_y - y), 0.01)
+  pin_x = (x + end_x) / 2.0
+  pin_y = (y + end_y) / 2.0
+  route_style = 1
+  if straight then route_style = 2
+  shape = shape || formula_cell("PinX", pin_x, "GUARD((BeginX+EndX)/2)") || ,
+    formula_cell("PinY", pin_y, "GUARD((BeginY+EndY)/2)") || ,
+    formula_cell("Width", width, "GUARD(MAX(ABS(EndX-BeginX),0.01))") || ,
+    formula_cell("Height", height, "GUARD(MAX(ABS(EndY-BeginY),0.01))") || ,
+    formula_cell("LocPinX", width / 2.0, "GUARD(Width*0.5)") || formula_cell("LocPinY", height / 2.0, "GUARD(Height*0.5)") || ,
+    '<Cell N="Angle" V="0"/><Cell N="ObjType" V="2"/><Cell N="GlueType" V="2"/>' || ,
+    cell("ShapeRouteStyle", route_style) || '<Cell N="FillPattern" V="0"/><Cell N="LinePattern" V="1"/>' || ,
+    '<Cell N="LineColor" V="#475569"/>' || cell("LineWeight", 1.5 / 72.0) || ,
+    '<Cell N="BeginArrow" V="0"/><Cell N="EndArrow" V="4"/><Cell N="EndArrowSize" V="2"/><Cell N="VerticalAlign" V="1"/>' || ,
+    formula_cell("TxtPinX", width / 2.0, "Width*0.5") || formula_cell("TxtPinY", height / 2.0, "Height*0.5") || ,
+    '<Cell N="TxtWidth" V="3"/><Cell N="TxtHeight" V="0.22"/><Cell N="TxtLocPinX" V="1.5"/><Cell N="TxtLocPinY" V="0.11"/>'
+  origin_x = pin_x - width / 2.0
+  origin_y = pin_y - height / 2.0
+  shape = shape || attachments || geometry_open(0) || point_row("MoveTo", 1, x - origin_x, y - origin_y)
+  row = 2
+  if \straight & x \= end_x & y \= end_y then do
+    if horizontal then shape = shape || point_row("LineTo", 2, pin_x - origin_x, y - origin_y) || ,
+      point_row("LineTo", 3, pin_x - origin_x, end_y - origin_y)
+    else shape = shape || point_row("LineTo", 2, x - origin_x, pin_y - origin_y) || ,
+      point_row("LineTo", 3, end_x - origin_x, pin_y - origin_y)
+    row = 4
+  end
+  return shape || point_row("LineTo", row, end_x - origin_x, end_y - origin_y) || "</Section>" || label(text) || "</Shape>"
+
+no_style: procedure = .string
+  return ' LineStyle="0" FillStyle="0" TextStyle="0"'
+
+geometry_open: procedure = .string
+  arg filled = .int
+  return '<Section N="Geometry" IX="0">' || cell("NoFill", 1 - filled) || cell("NoLine", 0)
+
+point_row: procedure = .string
+  arg command = .string, index = .int, x = .float, y = .float
+  return '<Row T="' || command || '" IX="' || index || '">' || cell("X", x) || cell("Y", y) || "</Row>"
+
+cell: procedure = .string
+  arg name = .string, value = .float
+  return '<Cell N="' || name || '" V="' || value || '"/>'
+
+formula_cell: procedure = .string
+  arg name = .string, value = .float, formula = .string
+  return '<Cell N="' || name || '" V="' || value || '" F="' || formula || '"/>'
+
+label: procedure = .string
+  arg text = .string
+  if text == "" then return ""
+  return '<Section N="Character"><Row IX="0"><Cell N="Font" V="Arial"/><Cell N="Color" V="#0F172A"/>' || ,
+    cell("Size", 12.0 / 72.0) || '</Row></Section><Section N="Paragraph"><Row IX="0"><Cell N="HorzAlign" V="1"/>' || ,
+    '</Row></Section><Text><cp IX="0"/><pp IX="0"/>' || xml(text) || '</Text>'
+
+visio: procedure = .string
+  arg tag = .string, body = .string
+  return "<" || tag || ' xmlns="http://schemas.microsoft.com/office/visio/2012/main"' || ,
+    ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xml:space="preserve">' || body || "</" || tag || ">"
+
+page_sheet: procedure = .string
+  arg width = .float, height = .float
+  return '<PageSheet' || no_style() || '>' || cell("PageWidth", width) || cell("PageHeight", height) || ,
+    cell("PageScale", 1) || cell("DrawingScale", 1) || '</PageSheet>'
+
+package_parts: procedure = .int
+  arg directory = .string, view = .string, width = .float, height = .float, page = .string
+  visio_rel = "http://schemas.microsoft.com/visio/2010/relationships/"
+  office_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+  package = "http://schemas.openxmlformats.org/package/2006/"
+  master1 = relation(1, visio_rel || "master", "master1.xml")
+  master2 = relation(2, visio_rel || "master", "master2.xml")
+  page_master1 = relation(1, visio_rel || "master", "../masters/master1.xml")
+  page_master2 = relation(2, visio_rel || "master", "../masters/master2.xml")
+  types = '<Types xmlns="' || package || 'content-types"><Default Extension="rels"' || ,
+    ' ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' || ,
+    override("visio/document.xml", "drawing.main") || override("visio/windows.xml", "windows") || ,
+    override("visio/pages/pages.xml", "pages") || override("visio/pages/page1.xml", "page") || ,
+    override("visio/masters/masters.xml", "masters") || override("visio/masters/master1.xml", "master") || ,
+    override("visio/masters/master2.xml", "master") || ,
+    '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' || ,
+    '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>'
+  if write_xml(directory, "[Content_Types].xml", types) then return 1
+  if write_xml(directory, "_rels/.rels", relationships(relation(1, visio_rel || "document", "visio/document.xml") || ,
+      relation(2, package || "relationships/metadata/core-properties", "docProps/core.xml") || ,
+      relation(3, office_rel || "/extended-properties", "docProps/app.xml"))) then return 1
+  if write_xml(directory, "visio/_rels/document.xml.rels", relationships(relation(1, visio_rel || "pages", "pages/pages.xml") || ,
+      relation(2, visio_rel || "masters", "masters/masters.xml") || relation(3, visio_rel || "windows", "windows.xml"))) then return 1
+  if write_xml(directory, "visio/pages/_rels/pages.xml.rels", relationships(relation(1, visio_rel || "page", "page1.xml"))) then return 1
+  if write_xml(directory, "visio/pages/_rels/page1.xml.rels", relationships(page_master1 || page_master2)) then return 1
+  if write_xml(directory, "visio/masters/_rels/masters.xml.rels", relationships(master1 || master2)) then return 1
+  if write_xml(directory, "docProps/core.xml", '<cp:coreProperties xmlns:cp="' || package || ,
+      'metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' || view || '</dc:title></cp:coreProperties>') then return 1
+  if write_xml(directory, "docProps/app.xml", '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">' || ,
+      '<Application>cREXX</Application></Properties>') then return 1
+  document = '<DocumentSettings TopPage="0" DefaultLineStyle="0" DefaultFillStyle="0" DefaultTextStyle="0"/>' || ,
+    '<FaceNames><FaceName NameU="Arial"/></FaceNames><StyleSheets><StyleSheet ID="0" NameU="No Style" Name="No Style">' || ,
+    '<Cell N="EnableLineProps" V="1"/><Cell N="EnableFillProps" V="1"/><Cell N="EnableTextProps" V="1"/>' || ,
+    '</StyleSheet></StyleSheets><DocumentSheet NameU="TheDoc"' || no_style() || '/>'
+  if write_xml(directory, "visio/document.xml", visio("VisioDocument", document)) then return 1
+  windows = '<Window ID="0" WindowType="Drawing" ContainerType="Page" Page="0" ViewScale="1"' || ,
+    ' ViewCenterX="' || (width / 2.0) || '" ViewCenterY="' || (height / 2.0) || '"/>'
+  if write_xml(directory, "visio/windows.xml", visio("Windows", windows)) then return 1
+  pages = '<Page ID="0" NameU="' || view || '" Name="' || view || '">' || page_sheet(width, height) || '<Rel r:id="rId1"/></Page>'
+  if write_xml(directory, "visio/pages/pages.xml", visio("Pages", pages)) then return 1
+  if write_xml(directory, "visio/pages/page1.xml", page) then return 1
+  masters = '<Master ID="1" NameU="Rectangle" Name="Rectangle" MasterType="0">' || page_sheet(3, 3) || ,
+    '<Rel r:id="rId1"/></Master><Master ID="2" NameU="Dynamic connector" Name="Dynamic connector" MasterType="0">' || ,
+    page_sheet(3, 3) || '<Rel r:id="rId2"/></Master>'
+  if write_xml(directory, "visio/masters/masters.xml", visio("Masters", masters)) then return 1
+  master_shape = rectangle(1, "Rectangle", "", 1, 1, 1, 0.5, "", 1)
+  if write_xml(directory, "visio/masters/master1.xml", visio("MasterContents", "<Shapes>" || master_shape || "</Shapes>")) then return 1
+  attachment = cell("BeginX", 0) || cell("BeginY", 0) || cell("EndX", 1) || cell("EndY", 1)
+  master_shape = connector(1, "Dynamic connector", "", 0, 0, 1, 1, 1, 1, attachment, 1)
+  return write_xml(directory, "visio/masters/master2.xml", visio("MasterContents", "<Shapes>" || master_shape || "</Shapes>"))
+
+override: procedure = .string
+  arg path = .string, kind = .string
+  return '<Override PartName="/' || path || '" ContentType="application/vnd.ms-visio.' || kind || '+xml"/>'
+
+relationships: procedure = .string
+  arg entries = .string
+  return '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' || entries || "</Relationships>"
+
+relation: procedure = .string
+  arg id = .int, kind = .string, target = .string
+  return '<Relationship Id="rId' || id || '" Type="' || kind || '" Target="' || target || '"/>'
+
+write_xml: procedure = .int
+  arg directory = .string, path = .string, text = .string
+  bytes = ('<?xml version="1.0" encoding="utf-8"?>' || text || "0a"x) as .binary
+  if writebinary(directory || "/" || path, bytes) \= binlength(bytes) then return failure("could not write Visio part " || path)
+  return 0
+
+field: procedure = .string
+  arg scene = .rxjson..jsondocument, item = .int, name = .string
+  return scene.node_get(scene.member(item, name))
+
+xml: procedure = .string
+  arg value = .string
+  value = changestr("&", value, "&amp;")
+  value = changestr("<", value, "&lt;")
+  value = changestr(">", value, "&gt;")
+  value = changestr('"', value, "&quot;")
+  return changestr("0d"x, value, "&#13;")
+
+failure: procedure = .int
+  arg message = .string
+  say "crexx-diagram:" message
+  return 1

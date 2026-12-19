@@ -1,7 +1,7 @@
 # Can a referral skip the details check?
 
 Open this folder in Codex. The clinic and booking process are fictional.
-Keep this starter beside the package’s `bin` directory.
+For a writable project, run `crexx-diagram init MyReferral` after installation.
 
 ## Start with one arrow
 
@@ -10,6 +10,16 @@ Keep this starter beside the package’s `bin` directory.
 
 The five lines in [first.diagram](first.diagram) define the view, two
 participants and a handoff. The tool chooses the positions.
+
+## Keep a narrow box readable
+
+In [wrapping.diagram](wrapping.diagram), the clinic sends the referral to
+the clinical intake team. The receiving box has a fixed width of 124 points.
+Run `crexx-diagram preflight wrapping.diagram --width 640`, then
+`crexx-diagram draw wrapping.diagram wrapped` and
+`crexx-diagram export wrapped wrapped.png --width 640`. Look for “Clinical”
+above “intake team”. Compare with a copy that drops `wrap=balanced`.
+Use the same font for both. Menlo on a Mac makes the overflow easy to see.
 
 ## Choose a small set of views
 

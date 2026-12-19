@@ -1,0 +1,16 @@
+model 2 transport
+type step meta=node desc="An action by the fictional outpatient transport desk"
+type next-step meta=relationship desc="A permitted administrative transition"
+
+// Current workflow in service-notes.md, Desk handover.
+step receive label="Log request" desc="Log the ride request or its updated details."
+step confirm label="Confirm pickup" desc="Confirm pickup point and contact number with the requester."
+step assign label="Assign ride" desc="Assign an outpatient ride."
+step notify label="Send details" desc="Send the requester the pickup details."
+step ask label="Request details" desc="Ask for the missing pickup point or contact number."
+
+next-step review from=receive to=confirm label=""
+next-step confirmed from=confirm to=assign label="Confirmed"
+next-step incomplete from=confirm to=ask label="Missing details"
+next-step update from=ask to=receive label="Reply logged"
+next-step send from=assign to=notify label=""

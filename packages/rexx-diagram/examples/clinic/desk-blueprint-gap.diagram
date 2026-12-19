@@ -1,0 +1,6 @@
+diagram 2 strategy
+template service-blueprint
+title label="How the desk handles a ride request"
+item request slot=stage label="Request"
+item request slot=requester label="Asks for a ride"
+item request slot=frontstage label="Acknowledges the request"

@@ -1,6 +1,6 @@
 /** Translate between named notation and the established positional readers. */
 options levelb
-namespace diagram_v2_conversion expose convert_v1 lower_v2 lower_with_spans
+namespace diagram_v2_conversion expose convert_v1 lower_v2 lower_with_spans source_message
 import diagram_syntax
 import diagram_v2_schema
 import diagram_v2_syntax
@@ -266,3 +266,42 @@ row_error: procedure = .diagram_v2_syntax..source_diagnostic
   arg row = .diagram_v2_syntax..source_declaration, code = .string, message = .string, expected = .string
   return .diagram_v2_syntax..source_diagnostic(code, row.path(), row.line(), row.column(), row.keyword_end(), ,
     row.keyword(), expected, "", message)
+
+/** The positional compiler and renderers report lowered line/column locations.
+ * Lowering retains original record and field spans, including separate pins. */
+source_message: procedure = .string
+  arg source = .string, message = .string, spans = .string[]
+  if spans[0] = 0 then return message
+  prefix = source || ":"
+  if left(message, length(prefix)) \== prefix then return message
+  tail = substr(message, length(prefix) + 1)
+  boundary = pos(":", tail)
+  if boundary < 2 then return message
+  line_text = left(tail, boundary - 1)
+  if verify(line_text, "0123456789") \= 0 then return message
+  line = line_text as .int
+  if line < 1 | line > spans[0] then return message
+  span = .rxjson..jsondocument(spans[line])
+  root = span.root()
+  original_line = span.member(root, "line")
+  if original_line = 0 then return message
+  line_text = span.node_get(original_line)
+  tail = substr(tail, boundary + 1)
+  boundary = pos(":", tail)
+  if boundary < 2 then return prefix || line_text || ":1:" || tail
+  column_text = left(tail, boundary - 1)
+  if verify(column_text, "0123456789") \= 0 then return prefix || line_text || ":1:" || tail
+  column = column_text as .int
+  fields = .int[]
+  call span.children(span.member(root, "fields"), fields)
+  do i = 1 to fields[0]
+    field = fields[i]
+    start_column = span.node_get(span.member(field, "column")) as .int
+    end_column = span.node_get(span.member(field, "end_column")) as .int
+    if column < start_column | column >= end_column then iterate
+    origin = span.member(field, "origin")
+    line_text = span.node_get(span.member(origin, "line"))
+    column_text = span.node_get(span.member(origin, "column"))
+    return prefix || line_text || ":" || column_text || substr(tail, boundary)
+  end
+  return prefix || line_text || ":1" || substr(tail, boundary)

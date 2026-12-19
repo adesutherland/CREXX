@@ -1,0 +1,525 @@
+/** Apply ordered edits to the native state represented by a measured routed graph.
+ * The replay contains the measured input and operations, with no external paths. */
+options levelb
+namespace diagram_branch expose run
+import diagram
+import diagram_replay
+import rxfnsb
+import rxjson
+
+/** @param args branch GEOMETRY EDITS OUTPUT_STEM or replay MANIFEST OUTPUT_STEM */
+run: procedure = .int
+  arg args = .string[]
+  status = .int
+  do
+    status = branch_command(args)
+  on signal notready, unicode_error as problem
+    return fail(problem.message())
+  end
+  return status
+
+branch_command: procedure = .int
+  arg args = .string[]
+  geometry_text = .string
+  operations_text = .string
+  stem = .string
+  select
+    when args[1] == "branch" & args[0] = 4 then do
+      geometry_text = readbinary(args[2]) as .string
+      operations_text = readbinary(args[3]) as .string
+      stem = args[4]
+    end
+    when args[1] == "replay" & args[0] = 3 then do
+      manifest = .rxjson..jsondocument(readbinary(args[2]) as .string)
+      root = manifest.root()
+      if field(manifest, root, "format") \== "crexx-geometry-branch-1" | manifest.node_count(root) \= 3 then
+        return fail("expected a crexx-geometry-branch-1 replay")
+      geometry_text = field(manifest, root, "baseline")
+      operations_text = field(manifest, root, "operations")
+      stem = args[3]
+    end
+    otherwise return fail("Use branch GEOMETRY EDITS OUTPUT_STEM or replay MANIFEST OUTPUT_STEM")
+  end
+  geometry = .rxjson..jsondocument(geometry_text)
+  operations = .rxjson..jsondocument(operations_text)
+  records = .string[]
+  if \geometry_records(geometry, records) then return 1
+  if \edit_records(operations, records) then return 1
+
+  document = .diagram..document()
+  status = .int
+  do
+    status = diagram_replay..run(document, records, stem, 1)
+  on signal as problem
+    call document.close()
+    call signalrelay problem
+    return 1
+  end
+  call document.close()
+  if status \= 0 then return status
+  baseline = .rxjson..jsondocument(readbinary(stem || "-baseline.json") as .string)
+  result = .rxjson..jsondocument(readbinary(stem || ".json") as .string)
+  if \baseline_matches(geometry, baseline) then return 1
+  changes = comparison(baseline, result)
+  if changes == "" then return 1
+  if \save(left(stem, lastpos("/", stem)) || "comparison.json", changes) then return 1
+  return save_manifest(stem, geometry.node_get(geometry.root()), operations.node_get(operations.root()))
+
+save_manifest: procedure = .int
+  arg stem = .string, geometry = .string, operations = .string
+  parent = left(stem, lastpos("/", stem))
+  manifest = '{"format":"crexx-geometry-branch-1","baseline":' || geometry || ',"operations":' || operations || "}"
+  if save(parent || "replay.json", manifest) then return 0
+  return 1
+
+geometry_records: procedure = .boolean
+  arg data = .rxjson..jsondocument, expose records = .string[]
+  root = data.root()
+  if data.node_type(root) \== "object" | data.node_type(data.member(root, "version")) \== "number" | ,
+    field(data, root, "version") \== "1" | field(data, root, "units") \== "pt" | ,
+    field(data, root, "orientation") \== "x-right-y-down" then
+      return reject("expected native world-coordinate diagram geometry")
+  i = .int
+  name = .string
+  slot = .int
+  item = .int
+  do i = 1 to 3
+    name = word("spans anchored_boxes comparison", i)
+    slot = data.member(root, name)
+    if slot > 0 & data.node_count(slot) \= 0 then return reject("branch supports routed graphs without " || name)
+  end
+  layout = data.member(root, "layout")
+  if data.member(layout, "preference") > 0 then return reject("branch needs the source for a preferred-positioner geometry")
+  seed = .int
+  if data.node_int(data.member(layout, "seed"), seed) \= 0 | seed < 1 | seed > 2147483647 then
+    return reject("geometry needs a layout seed in 1..2147483647")
+  records[1] = "RXDIAGRAM1 fixed" seed
+  do i = 1 to 2
+    name = word("theme edge_palette", i)
+    slot = data.member(root, name)
+    if slot <= 0 then iterate
+    keys = "canvas:s frame_fill:s frame_stroke:s connector:s text:s"
+    if i = 2 then keys = "accent:s muted:s warning:s"
+    if \append_record(records, translate(name, "-", "_"), data, slot, keys) then return 0
+  end
+  if data.member(root, "typeface") > 0 then do
+    family = field(data, root, "typeface")
+    comma = pos(",", family)
+    if comma > 1 then family = left(family, comma - 1)
+    records[records[0] + 1] = "typeface" encode(family)
+  end
+  if \append_record(records, "style", data, root, "connector_style:s") then return 0
+  if \append_record(records, "spacing", data, root, "connector_spacing:s") then return 0
+
+  nodes = .int[]
+  node_count = data.children(data.member(root, "nodes"), nodes)
+  if data.node_type(data.member(root, "nodes")) \== "array" | node_count < 1 then
+    return reject("measured graph requires at least one node")
+  frames = .int[]
+  frame_count = optional_array(data, root, "containers", frames)
+  if frame_count < 0 then return reject("invalid containers collection")
+  do i = 1 to node_count
+    if \node_records(data, nodes[i], records) then return 0
+  end
+  do i = 1 to frame_count
+    item = frames[i]
+    if \append_record(records, "frame", data, item, "id:s label:s padding:n") then return 0
+    extent = data.member(item, "minimum_extent")
+    if extent > 0 then do
+      dimensions = point_fields(data, extent, 4)
+      if dimensions == "" then return reject("invalid minimum frame extent")
+      records[records[0] + 1] = "frame-extent" encode(field(data, item, "id")) dimensions
+    end
+  end
+  do i = 1 to node_count
+    if \owner_records(data, nodes[i], 0, records) then return 0
+  end
+  do i = 1 to frame_count
+    if \owner_records(data, frames[i], 1, records) then return 0
+  end
+  edges = .int[]
+  edge_count = data.children(data.member(root, "edges"), edges)
+  if data.node_type(data.member(root, "edges")) \== "array" then return reject("geometry requires a routed edges array")
+  do i = 1 to edge_count
+    item = edges[i]
+    if data.member(item, "reporting_group") > 0 then return reject("branch does not accept reporting groups")
+    if \append_record(records, "edge", data, item, "id:s source:s source_port:s target:s target_port:s") then return 0
+    if data.member(item, "head") > 0 then
+      if \append_record(records, "head", data, item, "id:s head:s") then return 0
+    if data.member(item, "label") > 0 then
+      if \append_record(records, "edge-label", data, item, "id:s label:s") then return 0
+    if field(data, item, "style") \== "default" then
+      if \append_record(records, "edge-style", data, item, "id:s style:s") then return 0
+    if data.member(item, "clearance") > 0 then
+      if \append_record(records, "edge-clearance", data, item, "id:s clearance:n") then return 0
+  end
+  groups = .int[]
+  group_count = optional_array(data, root, "routing_groups", groups)
+  if group_count < 0 then return reject("invalid routing groups collection")
+  do i = 1 to group_count
+    group = groups[i]
+    members = .int[]
+    member_count = data.children(data.member(group, "edges"), members)
+    if field(data, group, "kind") \== "trunk" | member_count < 2 then return reject("invalid trunk routing group")
+    trunk = "trunk" encode(field(data, group, "id"))
+    do member = 1 to member_count
+      if data.node_type(members[member]) \== "string" then return reject("invalid trunk edge ID")
+      trunk = trunk encode(data.node_get(members[member]))
+    end
+    records[records[0] + 1] = trunk
+  end
+  do i = 1 to node_count
+    if \append_record(records, "position", data, nodes[i], "id:s x:n y:n") then return 0
+  end
+  records[records[0] + 1] = "CONSTRAINTS"
+  do i = 1 to node_count
+    if \pin_records(data, nodes[i], records) then return 0
+    if data.member(nodes[i], "movement_weight") > 0 then
+      if \append_record(records, "movement-weight", data, nodes[i], "id:s movement_weight:n") then return 0
+  end
+  constraints = .int[]
+  count = data.children(data.member(root, "constraints"), constraints)
+  if data.node_type(data.member(root, "constraints")) \== "array" then return reject("geometry requires a constraints array")
+  do i = 1 to count
+    item = constraints[i]
+    command = field(data, item, "kind")
+    spec = constraint_fields(command)
+    if spec == "" then return reject("unsupported baseline constraint " || command)
+    if \append_record(records, command, data, item, spec) then return 0
+  end
+  return 1
+
+node_records: procedure = .boolean
+  arg data = .rxjson..jsondocument, item = .int, expose records = .string[]
+  if \append_record(records, "node", data, item, "id:s label:s width:n height:n") then return 0
+  if data.member(item, "wrapped_label") > 0 then
+    if \append_record(records, "label-lines", data, item, "id:s wrapped_label:s") then return 0
+  id = encode(field(data, item, "id"))
+  drawing = data.member(item, "drawing")
+  if drawing > 0 then do
+    outline = svg_path(data, data.member(drawing, "outline"))
+    detail = svg_path(data, data.member(drawing, "detail"))
+    if outline == "" | detail == "invalid" | outline == "invalid" then return reject("invalid normalized node path")
+    records[records[0] + 1] = "drawing" id encode(field(data, item, "shape")) encode(outline) encode(detail) ,
+      encode(field(data, drawing, "fill")) encode(field(data, drawing, "stroke"))
+  end
+  texts = .int[]
+  count = optional_array(data, item, "texts", texts)
+  if count < 0 then return reject("invalid node text runs")
+  do i = 1 to count
+    text_run = texts[i]
+    anchor = point_fields(data, data.member(text_run, "anchor"), 2)
+    if anchor == "" then return reject("invalid text anchor")
+    records[records[0] + 1] = "text" id encode(field(data, text_run, "id")) encode(field(data, text_run, "text")) ,
+      anchor encode(field(data, text_run, "align")) encode(field(data, text_run, "style"))
+  end
+  marks = .int[]
+  count = optional_array(data, item, "marks", marks)
+  if count \= 0 then return reject("branch needs the source for a measured chart")
+  return 1
+
+owner_records: procedure = .boolean
+  arg data = .rxjson..jsondocument, item = .int, frame = .int, expose records = .string[]
+  parent = data.member(item, "parent")
+  if parent > 0 & data.node_type(parent) \== "null" then
+    if \append_record(records, "parent", data, item, "id:s parent:s") then return 0
+  slot = data.member(item, "port_definitions")
+  if frame then slot = data.member(item, "ports")
+  if slot <= 0 then do
+    if \frame & data.node_count(data.member(item, "ports")) > 2 then return reject("named ports need native port definitions")
+    return 1
+  end
+  ports = .int[]
+  count = data.children(slot, ports)
+  id = encode(field(data, item, "id"))
+  do i = 1 to count
+    port = ports[i]
+    name = data.node_name(port)
+    if \frame & (name == "west" | name == "east") then iterate
+    side = data.member(port, "side")
+    fraction = data.member(port, "fraction")
+    if data.node_type(side) \== "string" | \number_field(data, fraction) then return reject("invalid port definition")
+    records[records[0] + 1] = "port" id encode(name) encode(data.node_get(side)) data.node_get(fraction)
+  end
+  return 1
+
+pin_records: procedure = .boolean
+  arg data = .rxjson..jsondocument, node = .int, expose records = .string[]
+  pin = data.member(node, "pin")
+  if point_fields(data, pin, 2) == "" then return reject("invalid measured pin")
+  if data.node_type(data.member(node, "pinned")) \== "boolean" then return reject("invalid measured pin state")
+  id = encode(field(data, node, "id"))
+  if field(data, node, "pinned") == "true" then
+    records[records[0] + 1] = "pin" id point_fields(data, pin, 2)
+  else do
+    axes = field(data, node, "pin_axes")
+    select
+      when axes == "" | axes == "0" then nop
+      when axes == "1" then records[records[0] + 1] = "pin-axis" id encode("x") data.node_get(data.element(pin, 1))
+      when axes == "2" then records[records[0] + 1] = "pin-axis" id encode("y") data.node_get(data.element(pin, 2))
+      otherwise return reject("invalid measured pin axes")
+    end
+  end
+  return 1
+
+edit_records: procedure = .boolean
+  arg data = .rxjson..jsondocument, expose records = .string[]
+  root = data.root()
+  edits_node = data.member(root, "edits")
+  layout = data.member(root, "layout")
+  if data.node_type(root) \== "object" | data.node_type(edits_node) \== "array" then
+    return reject("expected a branch object with an ordered edits array")
+  mode = "reroute"
+  if layout > 0 then do
+    if data.node_type(layout) \== "string" | data.node_count(root) \= 2 then return reject("invalid branch options")
+    mode = data.node_get(layout)
+  end
+  else if data.node_count(root) \= 1 then return reject("invalid branch options")
+  if mode \== "reroute" & mode \== "refine" & mode \== "reflow" then
+    return reject("layout must be reroute, refine or reflow")
+  records[records[0] + 1] = "EDITS" mode
+  edits = .int[]
+  count = data.children(edits_node, edits)
+  if count > 512 then return reject("at most 512 ordered branch edits")
+  do i = 1 to count
+    edit = edits[i]
+    op = field(data, edit, "op")
+    if op == "rebind" then do
+      if \rebind_record(data, edit, records) then return reject("edit " || i || ": invalid rebind")
+      iterate
+    end
+    spec = edit_fields(op)
+    if spec == "" then return reject("edit " || i || ": unsupported operation '" || op || "'")
+    if data.node_count(edit) \= words(spec) + 1 then return reject("edit " || i || ": unexpected or missing fields for " || op)
+    if op == "prefer-axis" & mode \== "refine" then return reject("edit " || i || ": prefer-axis needs layout refine")
+    if \append_record(records, op, data, edit, spec) then return reject("edit " || i || ": invalid " || op)
+  end
+  return 1
+
+rebind_record: procedure = .boolean
+  arg data = .rxjson..jsondocument, edit = .int, expose records = .string[]
+  source = data.member(edit, "source_port")
+  target = data.member(edit, "target_port")
+  count = 2
+  if source > 0 then count = count + 1
+  if target > 0 then count = count + 1
+  if count = 2 | data.node_count(edit) \= count then return 0
+  id = data.member(edit, "id")
+  if \text_field(data, id) | (source > 0 & \text_field(data, source)) | ,
+    (target > 0 & \text_field(data, target)) then return 0
+  from_name = data.node_get(source)
+  to_name = data.node_get(target)
+  if from_name == "" & to_name == "" then return 0
+  records[records[0] + 1] = "rebind" encode(data.node_get(id)) encode(from_name) encode(to_name)
+  return 1
+
+edit_fields: procedure = .string
+  arg op = .string
+  select op
+    when "move" then return "id:s dx:n dy:n"
+    when "pin" then return "id:s x:n y:n"
+    when "pin-axis" then return "id:s axis:s value:n"
+    when "unpin" then return "id:s"
+    when "remove-constraint" then return "id:s"
+    when "unpin-axis" then return "id:s axis:s"
+    when "movement-weight" then return "id:s weight:n"
+    when "prefer-axis" then return "id:s axis:s value:n weight:n"
+    when "spacing" then return "mode:s"
+    when "edge-style" then return "id:s style:s"
+    when "edge-clearance" then return "id:s clearance:n"
+    otherwise nop
+  end
+  return constraint_fields(op)
+
+constraint_fields: procedure = .string
+  arg command = .string
+  select command
+    when "above" then return "id:s upper:s lower:s gap:n"
+    when "alignment" then return "id:s axis:s first:s second:s"
+    when "separation" then return "id:s axis:s first:s second:s gap:n"
+    when "edge-length" then return "id:s edge:s length:n weight:n"
+    otherwise nop
+  end
+  return ""
+
+append_record: procedure = .boolean
+  arg expose records = .string[], command = .string, data = .rxjson..jsondocument, row = .int, spec = .string
+  record = command
+  do i = 1 to words(spec)
+    argument = word(spec, i)
+    name = left(argument, length(argument) - 2)
+    value = data.member(row, name)
+    if right(argument, 1) == "n" then do
+      if \number_field(data, value) then return reject(command || " requires numeric " || name)
+      record = record data.node_get(value)
+    end
+    else do
+      if \text_field(data, value) then return reject(command || " requires string " || name || " without NUL")
+      record = record encode(data.node_get(value))
+    end
+  end
+  records[records[0] + 1] = record
+  return 1
+
+number_field: procedure = .boolean
+  arg data = .rxjson..jsondocument, slot = .int
+  result = .float
+  return data.node_float(slot, result) = 0
+
+text_field: procedure = .boolean
+  arg data = .rxjson..jsondocument, slot = .int
+  return data.node_type(slot) == "string" & binpos("00"x as .binary, data.node_get(slot) as .binary) = 0
+
+point_fields: procedure = .string
+  arg data = .rxjson..jsondocument, point = .int, count = .int
+  if data.node_type(point) \== "array" | data.node_count(point) \= count then return ""
+  result = ""
+  do i = 1 to count
+    value = data.element(point, i)
+    if \number_field(data, value) then return ""
+    result = strip(result data.node_get(value))
+  end
+  return result
+
+svg_path: procedure = .string
+  arg data = .rxjson..jsondocument, path = .int
+  if path <= 0 then return ""
+  if data.node_type(path) \== "array" then return "invalid"
+  result = ""
+  do i = 1 to data.node_count(path)
+    row = data.element(path, i)
+    if data.node_type(row) \== "array" then return "invalid"
+    op = data.node_get(data.element(row, 1))
+    count = data.node_count(row)
+    if (op == "M" | op == "L") & count = 3 then nop
+    else if op == "C" & count = 7 then nop
+    else if op == "Z" & count = 1 then nop
+    else return "invalid"
+    result = strip(result op)
+    do j = 2 to count
+      value = data.element(row, j)
+      if \number_field(data, value) then return "invalid"
+      result = result data.node_get(value)
+    end
+  end
+  return result
+
+baseline_matches: procedure = .boolean
+  arg original = .rxjson..jsondocument, resolved = .rxjson..jsondocument
+  members = .int[]
+  i = .int
+  name = .string
+  count = original.children(original.root(), members)
+  do i = 1 to count
+    name = original.node_name(members[i])
+    if name == "layout" then iterate
+    if \same_value(original, members[i], resolved, resolved.member(resolved.root(), name)) then
+      return reject("native baseline could not reproduce " || name)
+  end
+  other = .int[]
+  count = resolved.children(resolved.root(), other)
+  do i = 1 to count
+    name = resolved.node_name(other[i])
+    if original.member(original.root(), name) <= 0 then return reject("native baseline added " || name)
+  end
+  return 1
+
+same_value: procedure = .boolean
+  arg left_data = .rxjson..jsondocument, left_node = .int, right_data = .rxjson..jsondocument, right_node = .int
+  kind = left_data.node_type(left_node)
+  if kind \== right_data.node_type(right_node) then return 0
+  if kind == "number" then do
+    before = .float
+    after = .float
+    if left_data.node_float(left_node, before) \= 0 | right_data.node_float(right_node, after) \= 0 then return 0
+    return abs(before - after) <= 0.0000001
+  end
+  if kind \== "array" & kind \== "object" then return left_data.node_get(left_node) == right_data.node_get(right_node)
+  if left_data.node_count(left_node) \= right_data.node_count(right_node) then return 0
+  members = .int[]
+  count = left_data.children(left_node, members)
+  do i = 1 to count
+    if kind == "array" then adjacent = right_data.element(right_node, i)
+    else adjacent = right_data.member(right_node, left_data.node_name(members[i]))
+    if \same_value(left_data, members[i], right_data, adjacent) then return 0
+  end
+  return 1
+
+comparison: procedure = .string
+  arg before = .rxjson..jsondocument, after = .rxjson..jsondocument
+  changes = .string[]
+  first = .int[]
+  second = .int[]
+  do group = 1 to 3
+    name = word("nodes containers edges", group)
+    count = optional_array(before, before.root(), name, first)
+    if count \= optional_array(after, after.root(), name, second) then do
+      call reject("branch changed stable " || name || " identities")
+      return ""
+    end
+    entries = .string[]
+    do i = 1 to count
+      old = first[i]
+      new = second[i]
+      id = field(before, old, "id")
+      stable = "id label parent"
+      if group = 3 then stable = "id source target"
+      do j = 1 to words(stable)
+        key = word(stable, j)
+        if field(before, old, key) == field(after, new, key) then iterate
+        call reject("branch changed the identity of " || id)
+        return ""
+      end
+      if group = 3 then do
+        changed = \same_value(before, before.member(old, "path"), after, after.member(new, "path"))
+        binding = field(before, old, "source_port") \== field(after, new, "source_port") | ,
+          field(before, old, "target_port") \== field(after, new, "target_port")
+        entries[entries[0] + 1] = '{"id":' || jsonquote(id) || ',"path_changed":' || bool(changed) || ,
+          ',"binding_changed":' || bool(binding) || '}'
+      end
+      else do
+        old_xy = "[" || field(before, old, "x") || "," || field(before, old, "y") || "]"
+        new_xy = "[" || field(after, new, "x") || "," || field(after, new, "y") || "]"
+        if old_xy \== new_xy then entries[entries[0] + 1] = '{"id":' || jsonquote(id) || ',"before":' || old_xy || ',"after":' || new_xy || '}'
+      end
+    end
+    changes[group] = jsonarray(entries)
+  end
+  return '{"units":"pt","nodes":' || changes[1] || ',"containers":' || changes[2] || ',"edges":' || changes[3] || '}'
+
+bool: procedure = .string
+  arg value = .boolean
+  if value then return "true"
+  return "false"
+
+optional_array: procedure = .int
+  arg data = .rxjson..jsondocument, root = .int, name = .string, expose items = .int[]
+  slot = data.member(root, name)
+  if slot <= 0 then return 0
+  if data.node_type(slot) \== "array" then return -1
+  return data.children(slot, items)
+
+field: procedure = .string
+  arg data = .rxjson..jsondocument, row = .int, name = .string
+  return data.node_get(data.member(row, name))
+
+encode: procedure = .string
+  arg text = .string
+  if text == "" then return "-"
+  return bin2x(text as .binary)
+
+save: procedure = .boolean
+  arg path = .string, text = .string
+  bytes = text as .binary
+  if writebinary(path, bytes) = binlength(bytes) then return 1
+  return reject("could not write " || path)
+
+fail: procedure = .int
+  arg message = .string
+  say message
+  return 1
+
+reject: procedure = .boolean
+  arg message = .string
+  say message
+  return 0

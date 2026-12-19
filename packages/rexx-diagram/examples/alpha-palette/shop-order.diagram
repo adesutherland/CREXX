@@ -1,0 +1,17 @@
+diagram 2 c4-dynamic
+// Which system receives the completion event, and what happens before it?
+container checkout label="Checkout"
+container payment label="Payment"
+data-store events label="Order events"
+technology checkout technology="Go"
+technology payment technology="Java"
+technology events technology="Kafka"
+description checkout desc="Coordinates the order"
+description payment desc="Processes the card charge"
+description events desc="Stores completed orders"
+pin checkout x=0 y=0
+pin payment x=260 y=0
+pin events x=0 y=190
+interaction charge order=1 from=checkout from-side=east to=payment to-side=west label="Charge card"
+interaction publish order=2 from=checkout from-side=south to=events to-side=north label="Publish completion"
+caption-offset publish dx=68 dy=0

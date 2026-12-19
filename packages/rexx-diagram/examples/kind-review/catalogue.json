@@ -1,0 +1,632 @@
+{
+  "selection_questions": [
+    "What decision will the reader make, and what evidence must the drawing make visible?",
+    "Does the answer depend on types, concrete instances, internal parts, software boundaries, hosts or modelling vocabulary?",
+    "Is the reader following an actor's goal, a workflow, one object's lifecycle or a collaboration?",
+    "Does the decision turn on an operational handoff, reporting authority, calendar dates, strategy, or an enterprise service?",
+    "Does the reader need a software system in its surroundings, or the applications and data stores inside it?",
+    "Is the reader comparing shares of a whole, quantities across categories, or change through ordered observations?",
+    "For a collaboration, do message order, participant links, flow between interactions or elapsed time carry the answer?"
+  ],
+  "kinds": {
+    "screen-flow": {
+      "source_kind": "screen-flow",
+      "title": "Screen flow",
+      "family": "Business",
+      "choose_when": "Follow a user's choices and recovery routes between screens.",
+      "distinguish": "Which screen starts the task?",
+      "questions": [
+        "Which screen starts the task?",
+        "Which action succeeds?",
+        "How does the user recover?"
+      ],
+      "sample": "booking/views/screen-flow-preferred.diagram"
+    },
+    "wireframe": {
+      "source_kind": "wireframe",
+      "title": "Wireframe",
+      "family": "Business",
+      "choose_when": "Compare screen states, control order and feedback.",
+      "distinguish": "Which action is primary?",
+      "questions": [
+        "Which action is primary?",
+        "What feedback appears?",
+        "What can the user do next?"
+      ],
+      "sample": "booking/views/wireframe-preferred.diagram"
+    },
+    "requirement-trace": {
+      "source_kind": "requirement-trace",
+      "title": "Requirement trace",
+      "family": "Business",
+      "choose_when": "Follow a requirement through its criteria to implementation or evidence.",
+      "distinguish": "Who needs this outcome?",
+      "questions": [
+        "Who needs this outcome?",
+        "Which criterion makes it testable?",
+        "Which implementation or test covers it?"
+      ],
+      "sample": "booking/views/requirement-trace-preferred.diagram"
+    },
+    "coverage-matrix": {
+      "source_kind": "coverage-matrix",
+      "title": "Coverage matrix",
+      "family": "Business",
+      "choose_when": "Find criteria with missing verification.",
+      "distinguish": "What is the row population?",
+      "questions": [
+        "What is the row population?",
+        "Which tests verify a criterion?",
+        "Where is evidence absent?"
+      ],
+      "sample": "booking/views/coverage-matrix-preferred.diagram"
+    },
+    "entity-relationship": {
+      "source_kind": "entity-relationship",
+      "title": "Entity relationships",
+      "family": "Business",
+      "choose_when": "Check which records can or must be related.",
+      "distinguish": "Which records participate?",
+      "questions": [
+        "Which records participate?",
+        "What counts are allowed at each end?",
+        "Can the link be absent?"
+      ],
+      "sample": "clinic/entities.diagram"
+    },
+    "data-lineage": {
+      "source_kind": "data-lineage",
+      "title": "Data lineage",
+      "family": "Business",
+      "choose_when": "Explain where a dataset came from and what transforms it.",
+      "distinguish": "Which sources feed the result?",
+      "questions": [
+        "Which sources feed the result?",
+        "Which step changes the data?",
+        "Who consumes the result?"
+      ],
+      "sample": "clinic/lineage.diagram"
+    },
+    "decision-table": {
+      "source_kind": "strategy",
+      "title": "Decision table",
+      "family": "Business",
+      "choose_when": "Test which outcome applies to each combination of conditions.",
+      "distinguish": "Which facts drive a choice?",
+      "questions": [
+        "Which facts drive a choice?",
+        "Do two rules match the same case?",
+        "Which combinations have no outcome?"
+      ],
+      "template": "decision-table",
+      "sample": "clinic/pickup-rules.diagram"
+    },
+    "service-blueprint": {
+      "source_kind": "strategy",
+      "title": "Service blueprint",
+      "family": "Business",
+      "choose_when": "Relate the user's journey to visible and internal service work.",
+      "distinguish": "What does the user do?",
+      "questions": [
+        "What does the user do?",
+        "What can the user observe?",
+        "Which internal step makes that possible?"
+      ],
+      "template": "service-blueprint",
+      "sample": "clinic/desk-blueprint.diagram"
+    },
+    "graph": {
+      "source_kind": "graph",
+      "title": "Routed graph",
+      "family": "Graph",
+      "choose_when": "Trace directed dependencies or transfers between named ports.",
+      "distinguish": "Do the routes and arrival points carry the answer?",
+      "questions": [
+        "Where does the transfer begin?",
+        "Which route must the reader follow?",
+        "Which port receives the transfer?"
+      ],
+      "sample": "referral/first.diagram"
+    },
+    "class": {
+      "source_kind": "class",
+      "title": "Class",
+      "family": "Structure",
+      "choose_when": "Explain types, their members and relationships.",
+      "distinguish": "Does the reader need the definition shared by many instances?",
+      "questions": [
+        "Which classifiers participate?",
+        "Which features belong to each classifier?",
+        "What relationship joins the types and how is it read?"
+      ],
+      "sample": "uml/class.uml"
+    },
+    "object": {
+      "source_kind": "object",
+      "title": "Object",
+      "family": "Structure",
+      "choose_when": "Inspect particular instances and slot values at one moment.",
+      "distinguish": "Does identity or a concrete value matter to the question?",
+      "questions": [
+        "Which instance is of which type?",
+        "What value is held in each relevant slot?",
+        "Which instances are linked in this snapshot?"
+      ],
+      "sample": "uml/object.objects"
+    },
+    "component": {
+      "source_kind": "component",
+      "title": "Component",
+      "family": "Structure",
+      "choose_when": "Explain dependencies between replaceable software units.",
+      "distinguish": "Is the question about software responsibilities or where software runs?",
+      "questions": [
+        "Which component supplies the capability?",
+        "Which component relies on it?",
+        "What dependency crosses a component boundary?"
+      ],
+      "sample": "uml/component.uml"
+    },
+    "composite-structure": {
+      "source_kind": "composite-structure",
+      "title": "Composite structure",
+      "family": "Structure",
+      "choose_when": "Open a classifier to show its internal roles and wiring.",
+      "distinguish": "Must the reader see inside a single whole?",
+      "questions": [
+        "Which classifier owns this structure?",
+        "Which parts collaborate inside it?",
+        "Which roles or ports does the connector join?"
+      ],
+      "sample": "uml/composite-structure.uml"
+    },
+    "deployment": {
+      "source_kind": "deployment",
+      "title": "Deployment",
+      "family": "Structure",
+      "choose_when": "Locate deployed artifacts on execution nodes.",
+      "distinguish": "Does placing software on a particular host change the answer?",
+      "questions": [
+        "Which nodes host the system?",
+        "Which artifact is deployed where?",
+        "Which nodes communicate across a connection?"
+      ],
+      "sample": "uml/deployment.uml"
+    },
+    "package": {
+      "source_kind": "package",
+      "title": "Package",
+      "family": "Structure",
+      "choose_when": "Show namespaces, ownership and dependencies across packages.",
+      "distinguish": "Is the boundary an organisational or naming boundary?",
+      "questions": [
+        "Which packages divide the model?",
+        "Which package depends on which other package?",
+        "What change could affect a dependent package?"
+      ],
+      "sample": "uml/package.uml"
+    },
+    "profile": {
+      "source_kind": "profile",
+      "title": "Profile",
+      "family": "Structure",
+      "choose_when": "Explain a domain-specific extension of UML.",
+      "distinguish": "Is the subject the modelling vocabulary itself?",
+      "questions": [
+        "What domain concept does the stereotype introduce?",
+        "Which UML metaclass does it extend?",
+        "What information does the extension add?"
+      ],
+      "sample": "uml/profile.uml"
+    },
+    "use-case": {
+      "source_kind": "use-case",
+      "title": "Use case",
+      "family": "Behavior",
+      "choose_when": "Explain external actors and their goals for a system.",
+      "distinguish": "Is the reader asking who wants what from the system?",
+      "questions": [
+        "Who interacts with the system?",
+        "What goal does each actor pursue?",
+        "What is inside the system boundary?"
+      ],
+      "sample": "uml/use-case.uml"
+    },
+    "activity": {
+      "source_kind": "activity",
+      "title": "Activity",
+      "family": "Behavior",
+      "choose_when": "Follow work through actions, decisions and alternative paths.",
+      "distinguish": "Are the steps of a process central, even if the participating objects change?",
+      "questions": [
+        "Where does the work begin?",
+        "Which decision changes the path?",
+        "Which actions and outcomes belong to each branch?"
+      ],
+      "sample": "uml/activity.uml"
+    },
+    "swimlane": {
+      "source_kind": "activity",
+      "title": "Swimlane activity",
+      "family": "Behavior",
+      "choose_when": "Follow the work and see who owns each step or handoff.",
+      "distinguish": "Does the reader need to know when responsibility changes?",
+      "questions": [
+        "Who owns the action?",
+        "Where does work change hands?",
+        "What outcome follows each guard?"
+      ],
+      "sample": "business/checkout-lanes.diagram"
+    },
+    "state-machine": {
+      "source_kind": "state-machine",
+      "title": "State machine",
+      "family": "Behavior",
+      "choose_when": "Explain how one entity changes state in response to events.",
+      "distinguish": "Would the same event have different consequences in another state?",
+      "questions": [
+        "What is the initial state?",
+        "Which trigger or guard enables a transition?",
+        "What state is reached after the event?"
+      ],
+      "sample": "uml/state-machine.uml"
+    },
+    "sequence": {
+      "source_kind": "sequence",
+      "title": "Sequence",
+      "family": "Interaction",
+      "choose_when": "Trace the order and nesting of messages between participants.",
+      "distinguish": "Must the reader distinguish what was called or returned first?",
+      "questions": [
+        "Who starts the interaction?",
+        "Which execution owns the nested call?",
+        "Which reply reaches the original caller?"
+      ],
+      "sample": "uml/sequence.sequence"
+    },
+    "communication": {
+      "source_kind": "communication",
+      "title": "Communication",
+      "family": "Interaction",
+      "choose_when": "Show which participants collaborate and what travels between them.",
+      "distinguish": "Does the network of participants matter more than a vertical timeline?",
+      "questions": [
+        "Which participants are linked?",
+        "What is the first numbered message?",
+        "Who sends and receives the next message?"
+      ],
+      "sample": "uml/communication.uml"
+    },
+    "interaction-overview": {
+      "source_kind": "interaction-overview",
+      "title": "Interaction overview",
+      "family": "Interaction",
+      "choose_when": "Follow control flow between whole interactions.",
+      "distinguish": "Are the steps themselves interactions or references to interactions?",
+      "questions": [
+        "Which interaction starts first?",
+        "What determines the next interaction?",
+        "Which interaction runs on each alternative?"
+      ],
+      "sample": "uml/interaction-overview.uml"
+    },
+    "timing": {
+      "source_kind": "timing",
+      "title": "Timing",
+      "family": "Interaction",
+      "choose_when": "Relate state or value changes to elapsed time on a shared scale.",
+      "distinguish": "Would changing a duration change the answer even if event order stayed the same?",
+      "questions": [
+        "Which lifeline or signal is measured?",
+        "When does its value or state change?",
+        "How long does it retain the selected state?"
+      ],
+      "sample": "uml/timing.uml"
+    },
+    "org-chart": {
+      "source_kind": "org-chart",
+      "title": "Organisation chart",
+      "family": "Organisation",
+      "choose_when": "Trace management and advisory responsibilities.",
+      "distinguish": "Do you need to see who reports to whom?",
+      "questions": [
+        "Who manages the selected role?",
+        "Which roles share a manager?",
+        "Which link is advisory?"
+      ],
+      "sample": "business/org-chart.diagram"
+    },
+    "gantt": {
+      "source_kind": "gantt",
+      "title": "Gantt chart",
+      "family": "Schedule",
+      "choose_when": "Locate dated work, milestones and finish-to-start dependencies.",
+      "distinguish": "Do dates and the start or end of work determine the answer?",
+      "questions": [
+        "Which tasks overlap?",
+        "What must finish before the milestone?",
+        "Which date marks the handover?"
+      ],
+      "sample": "business/gantt.diagram"
+    },
+    "strategy": {
+      "source_kind": "strategy",
+      "title": "Strategy",
+      "family": "Strategy",
+      "choose_when": "Organise strategic evidence by a framework's categories or axes.",
+      "distinguish": "Is the decision about market pressure, classifying options or allocating investment?",
+      "questions": [
+        "What question does the framework answer?",
+        "Which evidence supports the decision?",
+        "What determines each item's placement?"
+      ],
+      "sample": "business/strategy-comparison.diagram"
+    },
+    "strategy-matrix": {
+      "source_kind": "strategy",
+      "title": "Strategy matrix",
+      "family": "Strategy",
+      "choose_when": "Compare options or summarise decisions under named columns.",
+      "distinguish": "Which facts should the reader compare under the same criteria?",
+      "questions": [
+        "What is the decision?",
+        "Which criteria distinguish the options?",
+        "What information is missing?"
+      ],
+      "template": "matrix",
+      "sample": "business/strategy-matrix.diagram"
+    },
+    "strategy-outside-in": {
+      "source_kind": "strategy",
+      "title": "Outside-in assessment",
+      "family": "Strategy",
+      "choose_when": "Distinguish external observations from possible causes and tests.",
+      "distinguish": "What could explain the observed problem and what would discriminate between explanations?",
+      "questions": [
+        "What was observed?",
+        "Which evidence would challenge the explanation?",
+        "What action could a team try?"
+      ],
+      "template": "outside-in",
+      "sample": "business/strategy-outside-in.diagram"
+    },
+    "strategy-roadmap": {
+      "source_kind": "strategy",
+      "title": "Strategic roadmap",
+      "family": "Strategy",
+      "choose_when": "Show the order of proposed work across workstreams without dates.",
+      "distinguish": "Does the reader need to see what comes first without agreeing a schedule?",
+      "questions": [
+        "What can start now?",
+        "Which workstreams start later?",
+        "Where is no activity listed?"
+      ],
+      "template": "roadmap",
+      "sample": "business/strategy-roadmap.diagram"
+    },
+    "strategy-comparison": {
+      "source_kind": "strategy",
+      "title": "Strategic comparison",
+      "family": "Strategy",
+      "choose_when": "Compare current practice with a proposal, one topic at a time.",
+      "distinguish": "Do readers need to see what would change, for whom and under what conditions?",
+      "questions": [
+        "How does the service work today?",
+        "What would change for the same reader?",
+        "Which cases or exceptions does the proposal cover?"
+      ],
+      "template": "comparison",
+      "sample": "business/strategy-comparison.diagram"
+    },
+    "strategy-swot": {
+      "source_kind": "strategy",
+      "title": "SWOT",
+      "family": "Strategy",
+      "choose_when": "Distinguish internal strengths and weaknesses from external opportunities and threats.",
+      "distinguish": "Does it matter whether the organisation controls a factor?",
+      "questions": [
+        "Which internal strength supports the plan?",
+        "What external threat puts it at risk?",
+        "Which category owns each item?"
+      ],
+      "template": "swot",
+      "sample": "business/strategy-swot.diagram"
+    },
+    "strategy-five-forces": {
+      "source_kind": "strategy",
+      "title": "Five Forces",
+      "family": "Strategy",
+      "choose_when": "Examine industry rivalry and pressure from entrants, suppliers, buyers and substitutes.",
+      "distinguish": "Is competitive pressure the decision?",
+      "questions": [
+        "Which pressure is external to existing rivals?",
+        "Who exerts it?",
+        "Which evidence belongs to that force?"
+      ],
+      "template": "five-forces",
+      "sample": "business/strategy-five-forces.diagram"
+    },
+    "strategy-pestle": {
+      "source_kind": "strategy",
+      "title": "PESTLE",
+      "family": "Strategy",
+      "choose_when": "Survey political, economic, social, technological, legal and environmental factors.",
+      "distinguish": "Is the reader scanning the wider operating environment?",
+      "questions": [
+        "Which external change matters?",
+        "Which category describes it?",
+        "Where would the reader look for a competing factor?"
+      ],
+      "template": "pestle",
+      "sample": "business/strategy-pestle.diagram"
+    },
+    "strategy-ansoff": {
+      "source_kind": "strategy",
+      "title": "Ansoff",
+      "family": "Strategy",
+      "choose_when": "Compare growth options across existing or new products and markets.",
+      "distinguish": "Do the product and market choices determine the growth option?",
+      "questions": [
+        "Which products are new?",
+        "Which markets are new?",
+        "Which option combines the two?"
+      ],
+      "template": "ansoff",
+      "sample": "business/strategy-ansoff.diagram"
+    },
+    "strategy-bcg": {
+      "source_kind": "strategy",
+      "title": "BCG growth-share",
+      "family": "Strategy",
+      "choose_when": "Compare portfolio positions by relative market share and growth.",
+      "distinguish": "Does the investment decision depend on numerical share and growth?",
+      "questions": [
+        "Which offering has the highest growth?",
+        "Which has the highest relative share?",
+        "Which side of each threshold is it on?"
+      ],
+      "template": "bcg",
+      "sample": "business/strategy-bcg.diagram"
+    },
+    "archimate": {
+      "source_kind": "archimate",
+      "title": "ArchiMate",
+      "family": "Enterprise architecture",
+      "choose_when": "Trace services and their realisation in a shared enterprise model.",
+      "distinguish": "Must different stakeholders be able to inspect views of the same architectural elements?",
+      "questions": [
+        "Which service is in scope?",
+        "What realises it?",
+        "Which element appears in both views?"
+      ],
+      "sample": "business/archimate-library.diagram"
+    },
+    "c4-context": {
+      "source_kind": "c4-context",
+      "title": "C4 system context",
+      "family": "C4",
+      "choose_when": "Show one software system, the people who use it and the external systems it depends on.",
+      "distinguish": "Is the reader deciding who interacts with the system and what it relies on outside its boundary?",
+      "questions": [
+        "Who uses the system in scope and for what purpose?",
+        "Which external system performs a different part of the work, and in which direction does the relationship run?",
+        "Which system would the reader open for more detail?"
+      ],
+      "sample": "astronomy-shop/c4-context.diagram"
+    },
+    "c4-container": {
+      "source_kind": "c4-container",
+      "title": "C4 container",
+      "family": "C4",
+      "choose_when": "Open one software system to show its applications, data stores and their responsibilities.",
+      "distinguish": "Must the reader know which container owns a responsibility or which dependency crosses the system boundary?",
+      "questions": [
+        "Which application performs the work and which application or data store does it depend on?",
+        "Which relationship carries a different responsibility across the system boundary?",
+        "Which software system does this detail open?"
+      ],
+      "sample": "astronomy-shop/c4-container.diagram"
+    },
+    "c4-component": {
+      "source_kind": "c4-component",
+      "title": "C4 component",
+      "family": "C4",
+      "choose_when": "Open one container to find the components that implement a responsibility.",
+      "distinguish": "Which collaborating parts sit inside the application?",
+      "questions": [
+        "Which component owns the work?",
+        "Which dependency lies outside the container?",
+        "Which component should a maintainer open next?"
+      ],
+      "sample": "astronomy-shop/c4-component.diagram"
+    },
+    "c4-code": {
+      "source_kind": "c4-code",
+      "title": "C4 code",
+      "family": "C4",
+      "choose_when": "Trace a component through named implementation symbols.",
+      "distinguish": "Does the reader need actual methods, functions or types to find the implementation?",
+      "questions": [
+        "Which symbol is the entry point?",
+        "Which call or type implements the next step?",
+        "Where does a competing path branch?"
+      ],
+      "sample": "astronomy-shop/c4-code.diagram"
+    },
+    "c4-landscape": {
+      "source_kind": "c4-landscape",
+      "title": "C4 system landscape",
+      "family": "C4",
+      "choose_when": "See how several software systems serve people across a landscape.",
+      "distinguish": "Does the reader need a peer system's role as well as the system of interest?",
+      "questions": [
+        "Which systems exchange information?",
+        "Who initiates the main interaction?",
+        "Which relationship serves another purpose?"
+      ],
+      "sample": "astronomy-shop/c4-landscape.diagram"
+    },
+    "c4-dynamic": {
+      "source_kind": "c4-dynamic",
+      "title": "C4 dynamic",
+      "family": "C4",
+      "choose_when": "Follow numbered interactions for one scenario across the architecture.",
+      "distinguish": "Does the order of calls or events change the answer?",
+      "questions": [
+        "What starts the scenario?",
+        "Which participant receives the next numbered interaction?",
+        "What is the final selected effect?"
+      ],
+      "sample": "astronomy-shop/c4-dynamic.diagram"
+    },
+    "c4-deployment": {
+      "source_kind": "c4-deployment",
+      "title": "C4 deployment",
+      "family": "C4",
+      "choose_when": "Locate running instances of logical software on named deployment nodes.",
+      "distinguish": "Does the reader need to know where a particular instance runs?",
+      "questions": [
+        "Which host runs the selected instance?",
+        "What logical application does it realise?",
+        "Which connection crosses a host boundary?"
+      ],
+      "sample": "astronomy-shop/c4-deployment.diagram"
+    },
+    "chart-pie": {
+      "source_kind": "chart",
+      "title": "Pie chart",
+      "family": "Chart",
+      "choose_when": "Show how categories contribute to one positive total.",
+      "distinguish": "Does the reader need a share of a whole?",
+      "questions": [
+        "Which category accounts for the largest share?",
+        "What share and value does a second category represent?"
+      ],
+      "sample": "astronomy-shop/charts/pie.diagram"
+    },
+    "chart-bar": {
+      "source_kind": "chart",
+      "title": "Bar chart",
+      "family": "Chart",
+      "choose_when": "Compare quantities across named categories on a common scale.",
+      "distinguish": "Does the reader need to compare magnitudes across categories?",
+      "questions": [
+        "Which category has the highest value?",
+        "What is the difference between two categories in the plotted unit?"
+      ],
+      "sample": "astronomy-shop/charts/bar.diagram"
+    },
+    "chart-line": {
+      "source_kind": "chart",
+      "title": "Line chart",
+      "family": "Chart",
+      "choose_when": "Follow a single measured series through ordered observations.",
+      "distinguish": "Does the order of observations carry the answer?",
+      "questions": [
+        "Where does the series peak?",
+        "Between which observations does it fall?"
+      ],
+      "sample": "astronomy-shop/charts/line.diagram"
+    }
+  }
+}

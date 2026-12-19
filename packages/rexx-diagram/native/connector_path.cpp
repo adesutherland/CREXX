@@ -111,9 +111,9 @@ bool avoids(const Cubic &curve, const Box &box, unsigned remaining) {
 }
 
 template<typename Rectangle>
-Box clearance_box(const Rectangle &rectangle) {
-    return {rectangle.position.x - clearance, rectangle.position.x + rectangle.width + clearance,
-            rectangle.position.y - clearance, rectangle.position.y + rectangle.height + clearance};
+Box clearance_box(const Rectangle &rectangle, double buffer = clearance) {
+    return {rectangle.position.x - buffer, rectangle.position.x + rectangle.width + buffer,
+            rectangle.position.y - buffer, rectangle.position.y + rectangle.height + buffer};
 }
 
 bool clear_curve(const Cubic &curve, const std::vector<Box> &obstacles) {
@@ -129,7 +129,7 @@ bool clear_curve(const Cubic &curve, const std::vector<Box> &obstacles) {
     const Box bounds = control_bounds(curve);
     for (const auto &box : obstacles) {
         // Original bounds use the actual control points, so they can touch
-        // the eight-point boundary. Box arithmetic is within geometry_epsilon.
+        // the clearance boundary. Box arithmetic is within geometry_epsilon.
         if (separated(bounds, box)) continue;
         const Box padded{box.left - margin, box.right + margin,
                          box.top - margin, box.bottom + margin};
@@ -162,7 +162,10 @@ std::vector<PathCommand> connector_path(const Snapshot &snapshot, const Edge &ed
 
     std::vector<Box> obstacles;
     obstacles.reserve(snapshot.nodes.size() + blocked_frames.size());
-    for (const auto &node : snapshot.nodes) obstacles.push_back(clearance_box(node));
+    for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
+        const double buffer = edge.has_node_endpoint(i) ? clearance : edge.requested_clearance.value_or(clearance);
+        obstacles.push_back(clearance_box(snapshot.nodes[i], buffer));
+    }
     for (const std::size_t frame : blocked_frames)
         obstacles.push_back(clearance_box(snapshot.containers[frame]));
 

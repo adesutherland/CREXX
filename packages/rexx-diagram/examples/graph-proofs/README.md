@@ -1,10 +1,10 @@
 # Ask questions about a shared graph
 
-From the installed `Graph-proofs` or `Booking` directory, add the sibling
-executable directory to the current shell before running the examples.
+Run these commands from the Graph-proofs or Booking project root. For the
+standalone package, ensure the installed command is on your search path.
 
 ```sh
-export PATH="$(cd ../bin && pwd):$PATH"
+export PATH="/usr/local/bin:$PATH"
 ```
 
 Run `crexx-diagram proof --help` for command syntax. Supply a **diagram 2**

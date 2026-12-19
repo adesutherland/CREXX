@@ -1,0 +1,82 @@
+/* cREXX License (MIT). Exercise the reusable library without the CLI or renderer. */
+options levelb
+namespace retained_drawing_test
+import diagram
+import diagram_shapes
+import diagram_text
+import diagram_drawing
+import service_shapes
+import rxjson
+import rxfnsb
+
+require: procedure = .void
+  arg condition = .boolean, message = .string
+  if \condition then signal invalid_arguments "FAIL: " || message
+  return
+
+main: procedure = .int
+  arg args = .string[]
+  shapes = .diagram_shapes..shape_registry()
+  call require shapes.add(.diagram_shapes..rectangle(112.0, 48.0) as .diagram_shapes..shape) = 0, "rectangle"
+  call require shapes.add(.service_shapes..cylinder(112.0, 48.0) as .diagram_shapes..shape) = 0, "cylinder"
+  message = ""
+  doc = diagram_text..read_diagram(args[1] || "/service.diagram", shapes, "daylight", 1, message)
+  call require message == "", message
+  result = doc.last_result()
+  scene = diagram_drawing..from_result(result)
+  call require scene.valid() = 1, "live result"
+  call require scene.port("db", "from-cache") == "[546,-120]", "upper port"
+  call require scene.port("db", "from-worker") == "[546,-96]", "lower port"
+  call require scene.port("db", "unknown") == "", "missing port"
+  call require pos('"cylinder"', scene.node("db")) > 0, "custom shape"
+  call require pos(',546,-120]', scene.path("cache-db")) > 0, "cache route terminal"
+  call require pos(',546,-96]', scene.path("worker-db")) > 0, "worker route terminal"
+  fit = scene.text_fit("db")
+  call require fit.status() == "pass", "database label fits"
+  call require doc.add_node("db", "duplicate", 12.0, 12.0) \= 0, "reject duplicate"
+  call require doc.last_result().geometry() == result.geometry(), "failed edit preserves snapshot"
+  call doc.close()
+  saved = result.geometry()
+  reopened = .diagram_drawing..drawing(.rxjson..jsondocument(saved))
+  call require reopened.text_fit("db").evidence() == fit.evidence(), "JSON alone preserves fit"
+  call require reopened.path("worker-db") == scene.path("worker-db"), "closed document retains route"
+  call require reopened.text_fit("absent").status() == "unmeasured", "missing node"
+  call require reopened.port("db", "from-worker") == "[546,-96]", "reopened port"
+  call require length(result.svg()) > 0, "first SVG request after close"
+
+  doc = .diagram..document()
+  call require doc.add_node("tiny", "Visible text", 5.0, 44.0) = 0, "explicit small node"
+  call require doc.pin("tiny", 13.0, 27.0) = 0, "fixed position"
+  result = doc.layout_view("dot", 17)
+  call require result.status() = 0, "layout of fixed node"
+  call doc.close()
+  scene = diagram_drawing..from_result(result)
+  call require scene.text_fit("tiny").status() == "fail", "unclipped overflow"
+  call require scene.port("tiny", "west") == "[13,49]", "pin and width preserved"
+  saved = changestr('"label":"Visible text"', result.geometry(), '"label":"Other"')
+  stale = .diagram_drawing..drawing(.rxjson..jsondocument(saved))
+  call require stale.text_fit("tiny").status() == "unmeasured", "stale text evidence"
+  call require diagram_drawing..automatic_width(144.5) = 169, "round up a fractional reservation"
+  call require diagram_drawing..automatic_width(144.0) = 168, "exact reservation"
+
+  doc = .diagram..document()
+  label = "Clinic team"
+  lines = "Clinic" || "0a"x || "team"
+  call require diagram_drawing..wrap_label(doc, label, 15.0, "word") == lines, "preserve entire words"
+  call require doc.label_height(lines) > doc.label_height(label), "measured line block"
+  call require doc.add_node("clinic", label, 180.0, 64.0) = 0, "wrapped node"
+  call require doc.set_label_lines("clinic", lines) = 0, "accept exact breaks"
+  result = doc.layout_view("dot", 17)
+  call require result.status() = 0, "wrapped layout"
+  call require doc.set_label_lines("clinic", "Clinic" || "0a"x || "visit") \= 0, "reject changed text"
+  call require doc.last_result().geometry() == result.geometry(), "rejected breaks preserve snapshot"
+  call require doc.add_node_text("clinic","custom","Overlaid",0.5,0.5,"middle","normal") \= 0, "reject mixed ownership"
+  call doc.close()
+  scene = diagram_drawing..from_result(result)
+  call require scene.text_fit("clinic").status() == "pass", "closed block fits"
+  call require pos(">Clinic</text>", result.svg()) > 0 & pos(">team</text>", result.svg()) > 0, "paint saved lines"
+  saved = changestr('"text":"team"', result.geometry(), '"text":"visit"')
+  stale = .diagram_drawing..drawing(.rxjson..jsondocument(saved))
+  call require stale.text_fit("clinic").status() == "unmeasured", "stale line evidence"
+  say "RXDIAGRAM_RETAINED_DRAWING_OK"
+  return 0

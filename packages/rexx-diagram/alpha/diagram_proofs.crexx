@@ -1,6 +1,6 @@
 /** Deterministic graph questions over the canonical diagram 2 model facts. */
 options levelb
-namespace diagram_proofs expose run
+namespace diagram_proofs expose run compare
 import data
 import diagram_model
 import diagram_v2_schema
@@ -12,75 +12,94 @@ import rxjson
 run: procedure = .int
   arg args = .string[]
   if args[0] = 2 & args[2] == "--help" then return help()
-  if args[0] < 3 then return argument_error("Choose a model and question. See proof --help.")
+  report = .string
+  status = answer_question(args, report)
+  say report
+  return status
+
+/** Compare the same question on two complete models and retain both reports. */
+compare: procedure = .int
+  arg args = .string[]
+  if args[0] = 2 & args[2] == "--help" then do
+    say "crexx-diagram proof-compare BASELINE REVISION QUESTION [PROOF OPTIONS]"
+    say "Use proof --help for question options. The comparison keeps each proof, its scope and its witnesses."
+    return 0
+  end
+  if args[0] < 4 then do
+    say argument_error("Choose baseline and revision files and a question. See proof-compare --help.")
+    return 2
+  end
+
+  question = .string[]
+  question[1] = "proof"
+  question[2] = args[2]
+  do i = 4 to args[0]
+    question[i - 1] = args[i]
+  end
+  baseline_report = .string
+  baseline_status = answer_question(question, baseline_report)
+  question[2] = args[3]
+  revision_report = .string
+  revision_status = answer_question(question, revision_report)
+
+  same_outcome = "null"
+  same_sources = "null"
+  relationship_count_change = "null"
+  if baseline_status = 0 & revision_status = 0 then do
+    baseline = .rxjson..jsondocument(baseline_report)
+    revision = .rxjson..jsondocument(revision_report)
+    baseline_scope = baseline.member(baseline.root(), "scope")
+    revision_scope = revision.member(revision.root(), "scope")
+    same_outcome = boolean_json(field(baseline, baseline.root(), "outcome") == field(revision, revision.root(), "outcome"))
+    same_sources = boolean_json(field(baseline, baseline_scope, "sources") == field(revision, revision_scope, "sources"))
+    baseline_count = field(baseline, baseline_scope, "relationship_count") as .int
+    revision_count = field(revision, revision_scope, "relationship_count") as .int
+    relationship_count_change = (revision_count - baseline_count) as .string
+  end
+  say '{"baseline_file":' || jsonquote(args[2]) || ',"revision_file":' || jsonquote(args[3]) || ,
+    ',"baseline_status":' || baseline_status || ',"revision_status":' || revision_status || ,
+    ',"same_outcome":' || same_outcome || ',"same_sources":' || same_sources || ,
+    ',"relationship_count_change":' || relationship_count_change || ,
+    ',"baseline":' || baseline_report || ',"revision":' || revision_report || '}'
+  return intmax(baseline_status, revision_status)
+
+answer_question: procedure = .int
+  arg args = .string[], expose report = .string
+  issue = .string
+  if args[0] < 3 then do
+    report = argument_error("Choose a model and question. See proof --help.")
+    return 2
+  end
   operation = args[3]
   if operation == "strategy" then do
-    if args[0] \= 3 then return argument_error("Strategy uses the authored direction and takes no options")
-    return strategy_question(args[2])
-  end
-  common = "--type --direction"
-  repeated = "--type"
-  select
-    when operation == "impact" then do
-      allowed = common "--from"
-      repeated = repeated "--from"
-    end
-    when operation == "reachability" then do
-      allowed = common "--from --to --node-type"
-      repeated = repeated "--from --to --node-type"
-    end
-    when operation == "dominance" then do
-      allowed = common "--from --to --via"
-      repeated = repeated "--from"
-    end
-    when operation == "coverage" then allowed = common "--source-type --target-type"
-    otherwise return argument_error("Unknown proof question " || operation || ". See proof --help.")
+    if args[0] = 3 then return strategy_question(args[2], report)
+    report = argument_error("Strategy uses the authored direction and takes no options")
+    return 2
   end
   choices = .data..StringTreeMap()
-  do i = 4 to args[0] by 2
-    name = args[i]
-    if wordpos(name, allowed) = 0 | words(name) \= 1 | word(name, 1) \== name then
-      return argument_error("Unexpected option " || name || " for " || operation)
-    if i = args[0] then return argument_error("Missing value for " || name)
-    value = args[i + 1]
-    if words(value) \= 1 | word(value, 1) \== value | left(value, 2) == "--" then
-      return argument_error("Expected one value for " || name)
-    previous = choices.get(name)
-    if previous \== "" then do
-      if wordpos(name, repeated) = 0 then return argument_error("Specify " || name || " once")
-      if wordpos(value, previous) > 0 then return argument_error("Duplicate value " || value || " for " || name)
-      value = previous value
-    end
-    call choices.put(name, value)
-  end
-  edge_types = choices.get("--type")
-  direction = choices.get("--direction")
-  if edge_types == "" then return argument_error("Specify at least one --type")
-  if direction \== "forward" & direction \== "reverse" then
-    return argument_error("Specify --direction forward or --direction reverse")
-  if operation == "coverage" then do
-    if choices.get("--source-type") == "" | choices.get("--target-type") == "" then
-      return argument_error("Coverage requires --source-type and --target-type")
-  end
-  else do
-    if choices.get("--from") == "" then return argument_error("Specify at least one --from ID")
-    if (operation == "reachability" | operation == "dominance") & choices.get("--to") == "" then
-      return argument_error("Specify --to ID")
-    if operation == "dominance" & choices.get("--via") == "" then return argument_error("Specify --via ID")
+  issue = question_options(args, choices)
+  if issue \== "" then do
+    report = argument_error(issue)
+    return 2
   end
   views = .string[]
   model = diagram_model..load(args[2], views)
   facts = .rxjson..jsondocument(model.facts())
-  if facts.valid() = 0 then return model_error('[{"message":"The canonical model could not be read"}]')
-  diagnostics = facts.member(facts.root(), "diagnostics")
-  if facts.node_count(diagnostics) \= 0 then return model_error(facts.node_get(diagnostics))
+  issue = invalid_model(facts)
+  if issue \== "" then do
+    report = model_error(issue)
+    return 1
+  end
+  edge_types = choices.get("--type")
+  direction = choices.get("--direction")
   graph = .proof_graph()
   call graph.prepare(facts, edge_types, direction == "reverse")
   issue = graph.validate(choices)
-  if issue \== "" then return argument_error(issue)
-  scope = '{"graph":"complete-model","sources":' || field(facts, facts.root(), "sources") || ,
-    ',"direction":' || jsonquote(direction) || ',"relationship_types":' || words_json(edge_types) || ,
-    ',"relationship_count":' || graph.edge_count()
+  if issue \== "" then do
+    report = argument_error(issue)
+    return 2
+  end
+  scope = scope_json(facts, direction, edge_types, graph.edge_count())
   starts = choices.get("--from")
   goals = choices.get("--to")
   node_types = choices.get("--node-type")
@@ -111,9 +130,69 @@ run: procedure = .int
     limit_text = "Paths are structural possibilities in this model. Guards, path feasibility and execution are not evaluated."
   if operation == "coverage" then
     limit_text = "Coverage records declared direct links in this model. It does not establish test execution or success."
-  say '{"operation":' || jsonquote(operation) || ',"scope":' || scope || '},"limitations":' || jsonquote(limit_text) || ,
+  report = '{"operation":' || jsonquote(operation) || ',"scope":' || scope || '},"limitations":' || jsonquote(limit_text) || ,
     ',"warnings":' || graph.warnings(edge_types, strip(node_types source_type target_type)) || ',' || answer || '}'
   return 0
+
+question_options: procedure = .string
+  arg args = .string[], expose choices = .data..StringTreeMap
+  operation = args[3]
+  common = "--type --direction"
+  repeated = "--type"
+  select
+    when operation == "impact" then do
+      allowed = common "--from"
+      repeated = repeated "--from"
+    end
+    when operation == "reachability" then do
+      allowed = common "--from --to --node-type"
+      repeated = repeated "--from --to --node-type"
+    end
+    when operation == "dominance" then do
+      allowed = common "--from --to --via"
+      repeated = repeated "--from"
+    end
+    when operation == "coverage" then allowed = common "--source-type --target-type"
+    otherwise return "Unknown proof question " || operation || ". See proof --help."
+  end
+  do i = 4 to args[0] by 2
+    name = args[i]
+    if wordpos(name, allowed) = 0 | words(name) \= 1 | word(name, 1) \== name then
+      return "Unexpected option " || name || " for " || operation
+    if i = args[0] then return "Missing value for " || name
+    value = args[i + 1]
+    if words(value) \= 1 | word(value, 1) \== value | left(value, 2) == "--" then
+      return "Expected one value for " || name
+    previous = choices.get(name)
+    if previous \== "" then do
+      if wordpos(name, repeated) = 0 then return "Specify " || name || " once"
+      if wordpos(value, previous) > 0 then return "Duplicate value " || value || " for " || name
+      value = previous value
+    end
+    call choices.put(name, value)
+  end
+  edge_types = choices.get("--type")
+  direction = choices.get("--direction")
+  if edge_types == "" then return "Specify at least one --type"
+  if direction \== "forward" & direction \== "reverse" then
+    return "Specify --direction forward or --direction reverse"
+  if operation == "coverage" then do
+    if choices.get("--source-type") == "" | choices.get("--target-type") == "" then
+      return "Coverage requires --source-type and --target-type"
+  end
+  else do
+    if choices.get("--from") == "" then return "Specify at least one --from ID"
+    if (operation == "reachability" | operation == "dominance") & choices.get("--to") == "" then
+      return "Specify --to ID"
+    if operation == "dominance" & choices.get("--via") == "" then return "Specify --via ID"
+  end
+  return ""
+
+scope_json: procedure = .string
+  arg facts = .rxjson..jsondocument, direction = .string, edge_types = .string, edge_count = .int
+  return '{"graph":"complete-model","sources":' || field(facts, facts.root(), "sources") || ,
+    ',"direction":' || jsonquote(direction) || ',"relationship_types":' || words_json(edge_types) || ,
+    ',"relationship_count":' || edge_count || ',"models":' || field(facts, facts.root(), "models")
 
 help: procedure = .int
   say "crexx-diagram proof FILE QUESTION --type TYPE [--type TYPE ...] --direction forward|reverse"
@@ -134,28 +213,32 @@ help: procedure = .int
   say "Witness paths list model node and relationship IDs in traversal order. A node can reach itself with zero links."
   say "Results describe the authored graph. They cannot prove guard feasibility, execution or test success."
   say "Exit 0 for a computed outcome, 1 for an invalid model, 2 for invalid question arguments."
+  say "Use proof-compare --help to compare revisions and view-evidence --help to locate witness IDs in views."
   return 0
 
 strategy_question: procedure = .int
-  arg source = .string
+  arg source = .string, expose report = .string
   views = .string[]
   model = diagram_model..load(source, views)
   facts = .rxjson..jsondocument(model.facts())
-  if facts.valid() = 0 then return model_error('[{"message":"The canonical model could not be read"}]')
-  diagnostics = facts.member(facts.root(), "diagnostics")
-  if facts.node_count(diagnostics) \= 0 then return model_error(facts.node_get(diagnostics))
+  issue = invalid_model(facts)
+  if issue \== "" then do
+    report = model_error(issue)
+    return 1
+  end
   relationships = "suggests supports contradicts addresses delivers tracks"
   roles = "observation hypothesis evidence intervention outcome measure"
   graph = .proof_graph()
   call graph.prepare(facts, relationships, 0)
   issue = graph.validate_strategy(facts, relationships, roles)
-  if issue \== "" then return model_error("[" || issue || "]")
-  scope = '{"graph":"complete-model","sources":' || field(facts, facts.root(), "sources") || ,
-    ',"direction":"forward","relationship_types":' || words_json(relationships) || ,
-    ',"relationship_count":' || graph.edge_count() || '}'
+  if issue \== "" then do
+    report = model_error("[" || issue || "]")
+    return 1
+  end
+  scope = scope_json(facts, "forward", relationships, graph.edge_count()) || '}'
   limits = "Links record authored hypotheses, claimed evidence and intended outcomes. Gaps indicate missing or conflicting declarations. This does not establish truth, causality, delivery or results."
   answer = graph.strategy()
-  say '{"operation":"strategy","scope":' || scope || ',"limitations":' || jsonquote(limits) || ',' || answer || '}'
+  report = '{"operation":"strategy","scope":' || scope || ',"limitations":' || jsonquote(limits) || ',' || answer || '}'
   return 0
 
 strategy_endpoints: procedure = .string
@@ -175,15 +258,20 @@ strategy_error: procedure = .string
   return '{"code":' || jsonquote(code) || ',"id":' || jsonquote(id) || ',"message":' || jsonquote(message) || ,
     ',"source":' || source || '}'
 
-argument_error: procedure = .int
+argument_error: procedure = .string
   arg message = .string
-  say '{"outcome":"unknown","diagnostics":[{"code":"PROOF_ARGUMENT","message":' || jsonquote(message) || '}]}'
-  return 2
+  return '{"outcome":"unknown","diagnostics":[{"code":"PROOF_ARGUMENT","message":' || jsonquote(message) || '}]}'
 
-model_error: procedure = .int
+model_error: procedure = .string
   arg diagnostics = .string
-  say '{"outcome":"unknown","diagnostics":' || diagnostics || '}'
-  return 1
+  return '{"outcome":"unknown","diagnostics":' || diagnostics || '}'
+
+invalid_model: procedure = .string
+  arg facts = .rxjson..jsondocument
+  if facts.valid() = 0 then return '[{"message":"The canonical model could not be read"}]'
+  diagnostics = facts.member(facts.root(), "diagnostics")
+  if facts.node_count(diagnostics) \= 0 then return facts.node_get(diagnostics)
+  return ""
 
 field: procedure = .string
   arg document = .rxjson..jsondocument, node = .int, key = .string

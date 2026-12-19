@@ -1,0 +1,11 @@
+diagram 2 strategy
+template decision-table
+title label="When can the desk assign a ride?"
+item columns slot=first label="Pickup point confirmed?"
+item columns slot=second label="Contact number confirmed?"
+item ready slot=first label="Yes"
+item ready slot=second label="Yes"
+item ready slot=action label="Assign ride"
+item conflicting slot=first label="Yes"
+item conflicting slot=second label="Yes"
+item conflicting slot=action label="Request both details"

@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Native diagram model and owned snapshots. */
 #pragma once
 
+#include <array>
 #include <memory>
 #include <cstdint>
 #include <optional>
@@ -34,6 +35,7 @@ inline double &coordinate(Point &point, Axis axis) { return axis == Axis::X ? po
 inline double coordinate(const Point &point, Axis axis) { return axis == Axis::X ? point.x : point.y; }
 enum class ConnectorStyle { Square, Rounded, Flowing };
 enum class ConnectorSpacing { Compact, Adaptive };
+enum class EdgeStyle { Default, Accent, Muted, Warning };
 enum class ArrowHead { None, Filled, Open };
 enum class SpanLine { Solid, Dashed, Guide };
 enum class SpanStyle { Straight, Elbow, Curved };
@@ -79,6 +81,7 @@ struct Node {
     std::vector<Port> ports{{"west", PortSide::West, 0.5}, {"east", PortSide::East, 0.5}};
     std::vector<NodeText> texts{};
     std::vector<NodeMark> marks{};
+    std::string wrapped_label{};
     unsigned pin_mask() const noexcept { return pinned ? 3u : axis_pins; }
 };
 struct Container {
@@ -106,7 +109,13 @@ struct Edge {
     // Explicit directed fan-out membership; coincident strokes alone never create a trunk.
     std::string routing_group{};
     std::string label{};
+    EdgeStyle style = EdgeStyle::Default;
+    // Optional centreline clearance from unrelated node bounds, in world points.
+    std::optional<double> requested_clearance{};
     bool node_only() const noexcept { return !source_frame && !target_frame; }
+    bool has_node_endpoint(std::size_t node) const noexcept {
+        return (!source_frame && source == node) || (!target_frame && target == node);
+    }
 };
 struct Span {
     std::string id, label;
@@ -149,6 +158,7 @@ struct AxisPreference {
 struct Settings { std::int64_t seed = 1; bool use_previous = false; };
 struct Identity { std::uint64_t number; };
 struct LayoutInput {
+    std::string caption_family;
     std::shared_ptr<const Identity> identity;
     std::int64_t revision = 0;
     Settings settings;
@@ -181,21 +191,38 @@ private:
     friend std::shared_ptr<Positions> preferred_position(std::shared_ptr<const LayoutInput> input,
         const Preference &preference);
 };
+struct Theme {
+    std::string canvas, frame_fill = "#f1f5f9", frame_stroke = "#64748b",
+        connector = "#475569", text = "#0f172a";
+    std::string typeface = "";
+    // Colours for accent, muted and warning edges. Default edges use connector.
+    std::array<std::string, 3> edge_colours{"#1d4ed8", "#64748b", "#92400e"};
+};
+struct Drawing;
 struct Snapshot {
     Diagnostic diagnostic;
     std::vector<Node> nodes;
     std::vector<Container> containers;
     std::vector<Edge> edges;
-    std::string svg, geometry;
+    std::shared_ptr<const Drawing> drawing;
+    std::string geometry;
+    /** Encode the frozen drawing on request. Layout and inspection never emit SVG. */
+    std::string svg() const;
     std::shared_ptr<const LayoutInput> input;
     std::string algorithm;
     std::string profile;
     int capabilities = 0;
+    // Composition uses the same margins, routes and colours as the owned result.
+    Point minimum, maximum;
+    Theme theme;
+    ConnectorStyle style = ConnectorStyle::Square;
+    std::string spacing;
 };
-struct Theme {
-    std::string canvas, frame_fill = "#f1f5f9", frame_stroke = "#64748b",
-        connector = "#475569", text = "#0f172a";
-};
+/** Place two completed, flat graph snapshots in a common coordinate system.
+ * Shared node positions must agree up to translation. Neither input is mutated.
+ * Returned IDs use before. and after. prefixes, including edge endpoints. */
+std::shared_ptr<const Snapshot> compare_graphs(const Snapshot &before, const Snapshot &after,
+    std::string title, std::string first, std::string second, std::string note);
 struct Document {
     Document();
     bool closed = false;
@@ -208,6 +235,8 @@ struct Document {
     Diagnostic diagnostic;
     std::shared_ptr<const Snapshot> last_result;
     void add_node(std::string id, std::string label, double width, double height);
+    /** Replace selected spaces with line breaks. The node label remains authoritative. */
+    void set_label_lines(const std::string &id, std::string lines);
     void set_node_drawing(const std::string &id, std::string shape, std::string_view outline,
         std::string_view detail, std::string fill, std::string stroke);
     void add_node_text(const std::string &owner, NodeText run);
@@ -223,6 +252,9 @@ struct Document {
     void rebind_edge(const std::string &id, std::string source_port, std::string target_port);
     void set_edge_head(const std::string &id, std::string_view head);
     void set_edge_label(const std::string &id, std::string label);
+    // Reject unknown edges or styles before advancing the document revision.
+    void set_edge_style(const std::string &id, std::string_view style);
+    void set_edge_clearance(const std::string &id, double points);
     void add_span(std::string id, const std::string &source, Point source_offset,
         const std::string &target, Point target_offset, std::string label,
         std::string_view line, std::string_view head);
@@ -251,7 +283,19 @@ struct Document {
     ConnectorStyle connector_style() const noexcept { return connector_style_; }
     void set_connector_spacing(std::string_view mode);
     void set_theme(Theme value);
+    void set_edge_palette(std::array<std::string, 3> colours);
+    void set_typeface(std::string_view family);
     const Theme &theme() const noexcept { return theme_; }
+    /** Centred label reservation in world points for the current graph style. */
+    double label_width(const std::string &label) const;
+    /** Height of measured lines including leading and any overhangs, in points. */
+    double label_height(const std::string &lines) const;
+    /** Supported font names and host availability as JSON, without changing the theme. */
+    std::string fonts() const;
+    /** Sample a validated native SVG at its PNG delivery size without changing
+     * the document. JSON carries mark areas, bounds and contrast, or an
+     * explicit reason when the renderer, scene or sampling budget precludes it. */
+    std::string sample_ink(const std::string &svg) const;
     ConnectorSpacing connector_spacing() const noexcept { return connector_spacing_; }
     std::shared_ptr<const LayoutInput> capture(Settings settings) const;
     void commit_edit(Document &candidate) noexcept;

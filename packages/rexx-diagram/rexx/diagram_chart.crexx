@@ -1,8 +1,12 @@
 /** Measured chart definitions for standalone diagrams and graph nodes. */
 options levelb
-namespace diagram_chart expose chart_definition read_definition read_chart
+namespace diagram_chart expose chart_definition read_definition read_chart draw_chart
 import diagram
 import diagram_syntax
+import diagram_v2_conversion
+import diagram_v2_grammar
+import diagram_v2_syntax
+import llcore
 import rxdecimal
 import rxfnsb
 
@@ -10,8 +14,17 @@ import rxfnsb
 read_definition: procedure = .chart_definition
   arg path = .string, expose error = .string
   failed = .chart_definition
-  data = diagram_syntax..parse_file(path, error)
+  spans = .string[]
+  data = read_data(path, error, spans)
   if error \== "" then return failed
+  definition = definition_from_data(data, path, error)
+  error = diagram_v2_conversion..source_message(path, error, spans)
+  return definition
+
+definition_from_data: procedure = .chart_definition
+  arg data = .diagram_syntax..declarations, path = .string, expose error = .string
+  failed = .chart_definition
+  error = ""
   definition = .chart_definition(data)
   where = definition.error()
   if where \== "" then do
@@ -24,7 +37,64 @@ read_definition: procedure = .chart_definition
 read_chart: procedure = .diagram..document
   arg path = .string, expose error = .string
   failed = .diagram..document
-  definition = read_definition(path, error)
+  spans = .string[]
+  data = read_data(path, error, spans)
+  if error \== "" then return failed
+  document = draw_chart(data, path, error)
+  error = diagram_v2_conversion..source_message(path, error, spans)
+  return document
+
+/* Embedded chart paths use the same v1 and v2 definitions as standalone charts.
+ * A single byte snapshot also supplies coordinates for named fields. */
+read_data: procedure = .diagram_syntax..declarations
+  arg path = .string, expose error = .string, expose spans = .string[]
+  failed = .diagram_syntax..declarations
+  line = 1
+  starts = .int[]
+  bytes = .binary
+  records = .string[]
+  do
+    bytes = readbinary(path)
+    records = diagram_syntax..source_records(bytes, line, starts)
+  on signal notready, unicode_error as problem
+    error = path || ":" || line || ":1: " || problem.message()
+    return failed
+  end
+  header = diagram_syntax..header_line(records)
+  if header > 0 then do
+    if word(records[header], 1) == "diagram" & word(records[header], 2) == "2" then do
+      tokens = .llcore..stream
+      parsed = diagram_v2_syntax..parse_v2_buffer(path, bytes, diagram_v2_grammar..language(), tokens, starts)
+      if parsed.diagnostic_count() > 0 then do
+        error = parsed.diagnostic(1).display()
+        return failed
+      end
+      if parsed.kind() \== "chart" then do
+        error = path || ":" || header || ":1: expected diagram 2 chart"
+        return failed
+      end
+      lowering_problem = .diagram_v2_syntax..source_diagnostic
+      lowered = diagram_v2_conversion..lower_with_spans(parsed, lowering_problem, spans)
+      if lowering_problem.code() \== "" then do
+        error = lowering_problem.display()
+        return failed
+      end
+      line = 1
+      records = diagram_syntax..source_records(lowered as .binary, line, starts)
+    end
+  end
+  data = diagram_syntax..parse_records(records, path, 1, error)
+  error = diagram_v2_conversion..source_message(path, error, spans)
+  return data
+
+/** @param data grammar-checked v1 chart declarations
+ * @param path source path used in diagnostics
+ * @param error receives the first diagnostic, or an empty string on success
+ * @return laid-out document containing the chart, or an uninitialized document */
+draw_chart: procedure = .diagram..document
+  arg data = .diagram_syntax..declarations, path = .string, expose error = .string
+  failed = .diagram..document
+  definition = definition_from_data(data, path, error)
   if error \== "" then return failed
 
   document = .diagram..document()

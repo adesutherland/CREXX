@@ -16,8 +16,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from check_checkout_broker import check_redraw, editor_move
-from check_miro import read_json, snapshot
+from check_checkout_broker import check_redraw, editor_move, read_json, snapshot
 
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -81,7 +80,9 @@ def trial(tool, work):
     broker_work.mkdir()
     home = work / "demo-home"
     canonical = {name: (CANONICAL / name).read_bytes() for name in INPUTS}
-    with running_broker(broker_work, "--pair-ttl", "4", "--session-ttl", "120") as ready:
+    # Leave time for the native scene validation before pairing. Both expiry
+    # checks wait on the actual deadline returned by the disposable broker.
+    with running_broker(broker_work, "--pair-ttl", "9", "--session-ttl", "180") as ready:
         ready_file = broker_work / "ready.json"
         options = ("--work", home, "--tool", tool, "--ready-file", ready_file)
         first = invoke("start", *options)

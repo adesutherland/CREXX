@@ -68,9 +68,38 @@ shop=examples/astronomy-shop/shared
 "$tool" view-evidence "$shop/overview.diagram" publisher emit kafka \
   --view-file "$shop/detail.diagram" --question "Which component publishes the completed order to Kafka?"
 "$tool" draw "$shop/overview.diagram" overview
-"$tool" draw "$shop/detail.diagram" detail
+"$tool" draw "$shop/detail.diagram" detail --placed
 "$tool" placed-replay detail/diagram.placed detail-replayed
 ```
+
+### Wrap a graph label
+
+Keep a node narrow with `component booking label="Clinical intake team" width=124 wrap=balanced`.
+Use `show receive width=112 wrap=word` to change a node in one graph view.
+The model keeps the original label.
+
+| Policy | How the tool chooses lines |
+|---|---|
+| `wrap=none` (default) | Keep one line. Omit width to size the box to the label. |
+| `wrap=word` | Put as many words as fit on each line. |
+| `wrap=balanced` | Start with word wrapping, then move words down when that shortens the wider of two adjacent lines. |
+
+The last two policies need a width in points. Allow 12 points on either
+side. Only a single ordinary space between words can become a break.
+Repeated spaces and non-breaking spaces stay together. The limit is 128
+lines. Leave height automatic to accommodate the measured lines with two
+points between them. A fixed height stays fixed. Check `preflight` for
+`node-label-overflow` if a word is too wide or a block is too tall.
+
+### Set connector clearance
+
+In a shared graph view, `show emit clearance=22.5` requests more routing space
+around unrelated boxes for the `emit` relationship. A `summary` can set the
+same field. Use decimal logical points from 8 to 512 inclusive. The normal
+clearance is 8 points. Pins and ports stay fixed. An infeasible request reports
+the relationship and its field location so you can lower the clearance or move
+the blocking box. Drawings keep the requested clearance for inspection and
+placed replay.
 
 Rexx consumers can keep a loaded model and reuse its indexes across queries.
 The methods return JSON objects with the same fields as the CLI. Inspect the
@@ -118,14 +147,14 @@ The earlier drawing remains available for comparison.
 
 ```sh
 cp -R "$shop" shop-edit
-"$tool" draw shop-edit/detail.diagram edit-start
+"$tool" draw shop-edit/detail.diagram edit-start --placed
 "$tool" place-edit shop-edit/detail.diagram edit-start/diagram.placed nudge publisher --dx 30 --pin
 "$tool" draw shop-edit/detail.diagram detail-adjusted
 ```
 
 Use `adopt publisher --axis y --pin` in place of the nudge to adopt just the
 measured y coordinate. A changed source or model makes an earlier drawing
-stale for edits. Reroute using `draw SOURCE OUT --layout reroute --placed FILE`
+stale for edits. Use a [geometry branch](alpha-branch.md) with `reroute`
 to preserve measured positions. Ordinary reflow computes a fresh layout
 from the authored pins and preferences. Standalone v2 notations also export
 their measured scene. Their own semantic fields control edits to dates,
@@ -140,7 +169,7 @@ sees, such as a selection, local label or port. Start from a drawing of
 SOURCE and edit a separate UTF-8 copy. The command interprets relative
 imports from SOURCE's directory and checks the candidate as the same named
 view. It resolves the DSL and runs layout before replacing the view file.
-Its JSON result includes the source diff. If the edit is rejected, the
+It prints the source diff. If the edit is rejected, the
 diagnostic identifies the problem and the working view and earlier drawing
 remain available.
 
@@ -154,18 +183,18 @@ variables above, run the comparison in a temporary working copy.
 work=$(mktemp -d)
 cp -R "$shop" "$work/shop"
 source_view="$work/shop/checkout-paths.diagram"
-"$tool" draw "$source_view" "$work/before"
+"$tool" draw "$source_view" "$work/before" --placed
 "$tool" view-edit "$source_view" "$work/before/diagram.placed" "$shop/checkout-paths-revised.diagram"
 "$tool" draw "$source_view" "$work/after"
-"$tool" compare "$work/before/diagram.json" "$work/after/diagram.json" "$work/diff" --view-edit
+"$tool" export "$work/before" "$work/before.png" --width 640
+"$tool" export "$work/after" "$work/after.png" --width 640
 "$tool" placed-replay "$work/before/diagram.placed" "$work/recovered"
 ```
 
-Review both SVGs at the same width with the same reading profile. With
-`--view-edit`, the comparison follows mark IDs through local label changes
-and shows ports or other marks added or removed by the edit. The placed
-file reproduces the measured drawing. The `inputs/` directory beside it
-contains the version of the view and model that produced it.
+Compare the two PNGs at 640 pixels and trace each changed connector.
+A placed snapshot includes the view and its imported model text. Keep it
+private if those files contain information the reader should not see. Use
+a fresh `draw --placed` for snapshots created by the old development tool.
 
 ## DSLSH highlighting for the named DSL
 
@@ -189,12 +218,12 @@ cmake -S . -B cmake-build-debug \
 cmake --build cmake-build-debug --target rexx_diagram_dslsh_check
 ```
 
-To build only the parser, select `rexx_diagram_highlight`. For a record of the
-Shop edits, run the checker directly with `--json` after building the trial.
+To build only the parser, select `rexx_diagram_highlight`. To run the Shop
+edit check directly after building the trial, use the following command.
 
 ```sh
-python3 tests/check_dslsh.py "$DSLSH_BUILD/tools/parser_tester" \
-  cmake-build-debug/bin/crexx-diagram --json
+bash tests/check_dslsh.sh "$DSLSH_BUILD/tools/parser_tester" \
+  cmake-build-debug/bin/crexx-diagram
 ```
 
 The test opens a temporary copy of the Shop checkout detail and puts Unicode
@@ -313,8 +342,7 @@ file relative to that source. Declare the selected `theme` first. Give each
 instance a unique graph ID. That ID may match the definition's ID. Use `inside`
 to attach the instance to a frame and `place` to position it explicitly.
 Ordinary connectors use the chart node's ports and route around its measured
-bounds. The rendered source bundle carries the referenced chart files alongside
-`source.diagram`.
+bounds. Keep the referenced chart files alongside the source when sharing it.
 
 Use `crexx-diagram guide syntax chart-pie`, `chart-bar` or `chart-line` to get a
 working source. The `guide review` commands give reading and appearance checks
@@ -322,7 +350,7 @@ for each chart. Inspect an individual mark by its chart and datum IDs.
 
 ```sh
 crexx-diagram draw astronomy-shop/charts/embedded.diagram checkout-output
-crexx-diagram inspect checkout-output/diagram.svg --mark outcomes:declined --output declined.svg
+crexx-diagram inspect checkout-output --mark outcomes:declined
 ```
 
 The inspection returns the actual rendered mark with its label, value, unit,
@@ -506,10 +534,10 @@ which projects Level L’s accepted tree into ordered declarations. Its
 `field`, `caption`, `size`, `line` and `column` methods expose original
 spelling, whitespace and physical source locations. Business semantics live
 in Rexx. Graph, object, sequence and structural readers still consume the
-original records after Level L validation. A class operation or transition effect remains display text. The
-local Python command dispatches to the appropriate Rexx program and
-extracts the optional reading brief. The native provider renders that
-document into SVG and geometry.
+original records after Level L validation. A class operation or transition
+effect remains display text. The shared cREXX application selects the
+reader and extracts the optional reading brief. The native provider renders
+the document into SVG and geometry.
 
 For the syntax tools and their diagnostic facilities, see the source
 repository's [Level L user guide](../../../langtools/doc/user-guide.md).

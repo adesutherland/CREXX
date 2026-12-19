@@ -1,0 +1,19 @@
+diagram 2 graph
+view transport-polished audience="Transport desk lead" purpose="Review the pickup check and the two next actions" question="Where does each branch go after the desk checks pickup details?"
+use "repeat-riders.model"
+show receive width=108
+show confirm width=128 style=accent
+show assign width=116
+show ask width=128 style=muted
+show notify label="Notify requester" width=132
+show review
+show confirmed
+show incomplete label="Details missing" from-port=missing to-port=enter
+show send
+pin receive x=0 y=0
+pin confirm x=148 y=0
+pin assign x=365 y=0
+pin notify x=519 y=0
+pin ask x=148 y=120
+port missing node=confirm side=south
+port enter node=ask side=north

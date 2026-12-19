@@ -1,0 +1,213 @@
+/* cREXX License (MIT). Build the offline Miro SDK scene from a placed graph. */
+options levelb
+namespace diagram_board expose prepare_scene source_revision digest scene_report
+import rxfnsb
+import rxjson
+import data
+import rxhash
+
+/**
+ * Translate the snapshot's plain graph to editable board shapes and connectors.
+ * The snapshot binds geometry to the captured source and transitive model bytes.
+ * Only scene.json is written here. The caller stages and publishes the app.
+ */
+prepare_scene: procedure = .int
+  arg drawing = .string, target = .string
+  placed_data = .rxjson..jsondocument(readbinary(drawing || "/diagram.placed") as .string)
+  placed = placed_data.root()
+  if placed_data.valid() = 0 | field(placed_data, placed, "format") \== "crexx-placed-2" then ,
+    return failure("Miro export requires a shared graph drawn with --placed")
+  geometry = .rxjson..jsondocument(readbinary(drawing || "/diagram.json") as .string)
+  root = geometry.root()
+  if geometry.valid() = 0 | geometry.node_get(root) \== field(placed_data, placed, "geometry") then ,
+    return failure("diagram.json differs from diagram.placed")
+  if field(geometry, root, "version") \== "1" | field(geometry, root, "units") \== "pt" | ,
+     field(geometry, root, "orientation") \== "x-right-y-down" then return failure("invalid drawing geometry")
+  unsupported = "containers spans anchored_boxes routing_groups"
+  if geometry.member(root, "theme") > 0 then return failure("Miro export requires an unthemed plain graph")
+  index = .int
+  item = .int
+  label = .int
+  id = .string
+  do index = 1 to words(unsupported)
+    feature = word(unsupported, index)
+    value = field(geometry, root, feature)
+    if value \== "" & value \== "[]" then return failure("Miro export does not support " || feature)
+  end
+  view = field(placed_data, placed, "view")
+  revision = source_revision(placed_data, placed)
+  if view == "" | revision == "" then return failure("invalid placed view or captured sources")
+
+  nodes = .int[]
+  edges = .int[]
+  num_nodes = geometry.children(geometry.member(root, "nodes"), nodes)
+  num_edges = geometry.children(geometry.member(root, "edges"), edges)
+  if num_nodes < 1 | num_edges < 0 then return failure("Miro export requires nodes and directed connectors")
+  node_ids = .data..StringTreeMap()
+  seen = .data..StringTreeMap()
+  scene_nodes = .string[]
+  scene_edges = .string[]
+  factor = 4.0 / 3.0
+  do index = 1 to num_nodes
+    item = nodes[index]
+    id = field(geometry, item, "id")
+    if id == "" | seen.put(id, "seen") \= 0 then return failure("invalid or duplicate Miro node ID")
+    if geometry.member(item, "shape") > 0 | geometry.member(item, "drawing") > 0 | ,
+       geometry.member(item, "texts") > 0 | geometry.member(item, "marks") > 0 | ,
+       geometry.member(item, "parent") > 0 then return failure("Miro export requires a plain rectangle for " || id)
+    bounds = .float[]
+    if read_bounds(geometry, item, bounds) then return failure("invalid Miro node geometry for " || id)
+    call node_ids.put(id, item as .string)
+    label = geometry.member(item, "label")
+    if geometry.node_type(label) \== "string" then return failure("invalid Miro node label for " || id)
+    scene_nodes[index] = '{"id":' || jsonquote(id) || ',"label":' || jsonquote(geometry.node_get(label)) || ,
+      ',"x":' || ((bounds[1] + bounds[3] / 2.0) * factor) || ',"y":' || ((bounds[2] + bounds[4] / 2.0) * factor) || ,
+      ',"width":' || (bounds[3] * factor) || ',"height":' || (bounds[4] * factor) || '}'
+  end
+  do index = 1 to num_edges
+    item = edges[index]
+    id = field(geometry, item, "id")
+    if id == "" | seen.put(id, "seen") \= 0 then return failure("invalid or duplicate Miro connector ID")
+    origin = field(geometry, item, "source")
+    destination = field(geometry, item, "target")
+    head = field(geometry, item, "head")
+    if origin == destination | (head \== "" & head \== "filled") | ,
+       geometry.member(item, "reporting_group") > 0 | geometry.member(item, "routing_group") > 0 | ,
+       geometry.member(item, "routing_kind") > 0 then return failure("Miro export requires a plain directed connector for " || id)
+    start = attachment(geometry, node_ids.get(origin), field(geometry, item, "source_port"))
+    finish = attachment(geometry, node_ids.get(destination), field(geometry, item, "target_port"))
+    if start == "" | finish == "" then return failure("invalid Miro connector attachment for " || id)
+    shape = "elbowed"
+    path = geometry.member(item, "path")
+    commands = .int[]
+    count = geometry.children(path, commands)
+    if count < 2 then return failure("missing resolved Miro connector path for " || id)
+    if count = 2 & geometry.node_get(geometry.element(commands[2], 1)) == "L" then do
+      first_x = geometry.node_get(geometry.element(commands[1], 2))
+      first_y = geometry.node_get(geometry.element(commands[1], 3))
+      last_x = geometry.node_get(geometry.element(commands[2], 2))
+      last_y = geometry.node_get(geometry.element(commands[2], 3))
+      if first_x \== last_x | first_y \== last_y then shape = "straight"
+    end
+    label = geometry.member(item, "label")
+    if label > 0 & geometry.node_type(label) \== "string" then return failure("invalid connector label for " || id)
+    scene_edges[index] = '{"id":' || jsonquote(id) || ',"label":' || jsonquote(geometry.node_get(label)) || ,
+      ',"source":' || jsonquote(origin) || ',"target":' || jsonquote(destination) || ,
+      ',"start":' || start || ',"end":' || finish || ',"shape":' || jsonquote(shape) || '}'
+  end
+  scene = '{"version":1,"view":' || jsonquote(view) || ',"revision":' || jsonquote(digest(placed_data.source())) || ,
+    ',"sourceRevision":' || jsonquote(revision) || ',"pointsToDp":1.3333333333333333,"nodes":' || ,
+    jsonarray(scene_nodes) || ',"edges":' || jsonarray(scene_edges) || '}'
+  bytes = (scene || "0a"x) as .binary
+  if writebinary(target, bytes) \= binlength(bytes) then return failure("could not write staged Miro scene")
+  return 0
+
+/** Describe the staged export for the public command's success report. */
+scene_report: procedure = .int
+  arg path = .string, kind = .string, output = .string
+  scene = .rxjson..jsondocument(readbinary(path) as .string)
+  root = scene.root()
+  if scene.valid() = 0 then return failure("expected a staged Miro scene")
+  nodes = .int[]
+  edges = .int[]
+  node_count = scene.children(scene.member(root, "nodes"), nodes)
+  edge_count = scene.children(scene.member(root, "edges"), edges)
+  common = '"view":' || jsonquote(field(scene, root, "view")) || ',"revision":' || jsonquote(field(scene, root, "revision")) || ,
+    ',"nodes":' || node_count || ',"edges":' || edge_count
+  select
+    when kind == "miro-export" then say '{' || common || ',"scene":"scene.json","entrypoint":"index.html"}'
+    when kind == "miro-file" then say '{"format":"vsdx","output":' || jsonquote(output) || ',' || common || '}'
+    otherwise return failure("unknown Miro export format")
+  end
+  return 0
+
+field: procedure = .string
+  arg document = .rxjson..jsondocument, item = .int, name = .string
+  return document.node_get(document.member(item, name))
+
+read_bounds: procedure = .int
+  arg geometry = .rxjson..jsondocument, item = .int, expose bounds = .float[]
+  keys = "x y width height"
+  value = .float
+  do index = 1 to 4
+    if geometry.node_float(geometry.member(item, word(keys, index)), value) \= 0 then return 1
+    bounds[index] = value
+  end
+  return bounds[3] <= 0 | bounds[4] <= 0
+
+attachment: procedure = .string
+  arg geometry = .rxjson..jsondocument, owner = .string, port = .string
+  if owner == "" | port == "" then return ""
+  item = owner as .int
+  bounds = .float[]
+  if read_bounds(geometry, item, bounds) then return ""
+  point = geometry.member(geometry.member(item, "ports"), port)
+  x = .float
+  y = .float
+  if geometry.node_float(geometry.element(point, 1), x) \= 0 | ,
+     geometry.node_float(geometry.element(point, 2), y) \= 0 then return ""
+  dx = x - bounds[1]
+  dy = y - bounds[2]
+  x = min(1.0, max(0.0, dx / bounds[3]))
+  y = min(1.0, max(0.0, dy / bounds[4]))
+  west = abs(dx)
+  east = abs(dx - bounds[3])
+  north = abs(dy)
+  south = abs(dy - bounds[4])
+  shortest = min(min(west, east), min(north, south))
+  select
+    when shortest = west then x = 0
+    when shortest = east then x = 1
+    when shortest = north then y = 0
+    otherwise y = 1
+  end
+  return '{"x":' || x || ',"y":' || y || '}'
+
+/** Hash the captured inputs using the board protocol's relative path ordering. */
+source_revision: procedure = .string
+  arg placed_data = .rxjson..jsondocument, placed = .int
+  source = field(placed_data, placed, "source")
+  if left(source, 1) \== "/" then return ""
+  parent = left(source, lastpos("/", source))
+  files = .int[]
+  count = placed_data.children(placed_data.member(placed, "files"), files)
+  hashes = .data..StringTreeMap()
+  found_source = 0
+  index = .int
+  do index = 1 to count
+    item = files[index]
+    path = field(placed_data, item, "path")
+    content = placed_data.member(item, "text")
+    if left(path, 1) \== "/" | placed_data.node_type(content) \== "string" then return ""
+    if path == source then found_source = 1
+    relative = relative_path(parent, path)
+    if hashes.containsKey(relative) then return ""
+    call hashes.put(relative, digest(placed_data.node_get(content)))
+  end
+  if \found_source then return ""
+  paths = .string[]
+  paths = hashes.keyArray()
+  bindings = .string[]
+  do index = 1 to paths[0]
+    bindings[index] = "[" || jsonquote(paths[index]) || "," || jsonquote(hashes.get(paths[index])) || "]"
+  end
+  return digest(jsonarray(bindings))
+
+relative_path: procedure = .string
+  arg parent = .string, path = .string
+  prefix = ""
+  do while left(path, length(parent)) \== parent
+    parent = left(parent, lastpos("/", parent, length(parent) - 1))
+    prefix = prefix || "../"
+  end
+  return prefix || substr(path, length(parent) + 1)
+
+/** Hash the UTF-8 snapshot bytes used for the board drawing revision. */
+digest: procedure = .string
+  arg value = .string
+  return rxhash..sha256hex(value as .binary)
+
+failure: procedure = .int
+  arg message = .string
+  say "crexx-diagram:" message
+  return 1

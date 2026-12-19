@@ -1,30 +1,158 @@
-/* cREXX License (MIT). Command entry for the relocatable shared-graph alpha. */
+/* cREXX License (MIT). Shared entry point for RXVM and RXForge. */
 options levelb
 namespace diagram_alpha
 import diagram
+import diagram_drawing
 import diagram_model
 import diagram_strategy
 import diagram_v2_syntax
+import diagram_v2_conversion
+import diagram_v2_schema
 import diagram_proofs
 import diagram_views
+import diagram_settings
+import diagram_assess
+import diagram_assurance
+import diagram_evidence
+import diagram_export
+import diagram_guide
+import diagram_snapshot
+import diagram_board
+import diagram_exchange
+import diagram_vsdx
+import diagram_improve
+import diagram_gallery
+import diagram_branch
+import diagram_scorecard
+import diagram_palette
 import rxfnsb
 import rxjson
 
 main: procedure = .int
   arg args = .string[]
+  if args[0] = 1 & args[1] == "fonts" then do
+    probe = .diagram..document()
+    say probe.fonts()
+    call probe.close()
+    return 0
+  end
   if args[0] < 2 then return 2
   select
+    when args[1] == "rules" & args[2] == "--json" then do
+      say diagram_assurance..catalogue()
+      return 0
+    end
+    when args[1] == "coverage" & args[0] = 7 then ,
+      return diagram_assess..run(args[2], args[3] as .int, args[4] as .int, 1, args[6], 0, "", "", 12.0, "", "", args[7], 1)
     when args[1] == "proof" then return diagram_proofs..run(args)
-    when args[1] == "guide" & args[0] = 2 then return diagram_views..guide(args[2])
+    when args[1] == "proof-compare" then return diagram_proofs..compare(args)
+    when args[1] == "view-evidence" then return diagram_evidence..run(args)
+    when (args[1] == "config" | args[1] == "config-fields") & args[0] >= 3 then return diagram_settings..explain(args)
+    when args[1] == "read-field" & args[0] = 3 then do
+      file = .rxjson..jsondocument(readbinary(args[2]) as .string)
+      if file.valid() = 0 then return 1
+      say member_value(file, file.root(), args[3])
+      return 0
+    end
+    when args[1] == "query" then return diagram_evidence..query_model(args)
+    when args[1] == "guide-meta" then return diagram_guide..guide(args)
+    when args[1] == "brief" then return diagram_guide..brief(args)
+    when args[1] == "gallery" then return diagram_gallery..run(args)
+    when args[1] == "branch" | args[1] == "replay" then return diagram_branch..run(args)
+    when args[1] == "scorecard" & args[0] = 3 then return diagram_scorecard..run(args[2], args[3])
+    when args[1] == "improve" then return diagram_improve..run(args)
+    when args[1] == "improve-render" & args[0] = 7 then do
+      projection = diagram_improve..project(args[2], args[3])
+      if projection == "" then return 1
+      data = .rxjson..jsondocument(projection)
+      graph = .diagram..document()
+      outcome = render_graph(graph, data, args[2], args[4], args[5], args[6], args[7])
+      call graph.close()
+      return outcome
+    end
+    when args[1] == "miro-scene" & args[0] = 3 then return diagram_board..prepare_scene(args[2], args[3])
+    when args[1] == "miro-scene-report" & args[0] = 4 then return diagram_board..scene_report(args[2], args[3], args[4])
+    when args[1] == "miro-vsdx" & args[0] = 3 then return diagram_vsdx..write_parts(args[2], args[3])
+    when args[1] == "miro-proposal" & args[0] = 5 then return diagram_exchange..prepare_proposal(args[2], args[3], args[4], args[5])
+    when args[1] == "miro-proposal-report" & args[0] = 4 then return diagram_exchange..proposal_report(args[2], args[3], args[4])
+    when args[1] == "export-prepare" & args[0] = 7 then return diagram_export..prepare_export(args[2], args[3], args[4], args[5], args[6], args[7])
+    when args[1] == "inspect-crop" & args[0] = 7 then return diagram_export..prepare_crop(args[2], args[3], args[4], args[5], args[6], args[7])
+    when args[1] == "convert" & args[0] = 2 then do
+      error = .string
+      text = diagram_v2_conversion..convert_v1(args[2], error)
+      if error \== "" then return failure(args[2], error)
+      say left(text, length(text) - 1)
+      return 0
+    end
+    when args[1] == "schema" & args[0] = 2 then do
+      if args[2] \== "model" & wordpos(args[2], diagram_v2_schema..kinds()) = 0 then return failure(args[2], "unknown kind")
+      say diagram_v2_schema..schema_json(args[2])
+      return 0
+    end
+    when args[1] == "assess" & args[0] = 7 then ,
+      return diagram_assess..run(args[2], args[3] as .int, args[4] as .int, args[5] as .int, args[6], 0, "", "", 12.0, "", "", args[7])
+    when args[1] == "assess" & args[0] = 6 then ,
+      return diagram_assess..run(args[2], args[3] as .int, args[4] as .int, args[5] as .int, args[6])
+    when args[1] == "scan" & args[0] = 7 then do
+      if \diagram_v2_syntax..valid_decimal(args[7]) then return failure(args[2], "invalid near distance")
+      return diagram_assess..scan(args[2], args[3] as .int, args[4], args[5], args[6], args[7] as .float)
+    end
+    when args[1] == "draw-placed" & args[0] = 7 then return shared_graph(args[2], args[3], args[4], args[5], args[6], args[7], 1)
+    when args[1] == "placed-replay" & args[0] = 3 then return replay_view(args[2], args[3])
+    when args[1] == "place-edit" & args[0] >= 6 then return diagram_snapshot..revise(args)
+    when args[1] == "validate-edit" & args[0] = 4 then do
+      if diagram_snapshot..revise(args) \= 0 then return 1
+      return shared_graph(args[4], "")
+    end
+    when args[1] == "guide" & args[0] = 2 then do
+      if args[2] == "entity-relationship" then do
+        say "Choose entity nodes and relates links. Give both ends from-role and to-role multiplicities."
+        say "Read the source count first, then the relationship and target count. See Clinic/entities.diagram."
+        return 0
+      end
+      if args[2] == "data-lineage" then do
+        say "Trace a dataset via input to a transform and via output to another dataset."
+        say "Check direction and identify where the data changes. See Clinic/lineage.diagram."
+        return 0
+      end
+      result = diagram_palette..guide(args[2])
+      if result >= 0 then return result
+      return diagram_views..guide(args[2])
+    end
     when args[1] == "model" & args[0] = 2 then return print_model(args[2], 0)
     when args[1] == "model" & args[0] = 3 & args[3] == "--projection" then return print_model(args[2], 1)
     when args[1] == "check" & args[0] = 2 then return shared_graph(args[2], "")
+    when args[1] == "preflight" & args[0] = 6 then ,
+      return shared_graph(args[2], "", args[3], args[4], args[5], "", 0, args[6] as .int)
+    when args[1] == "check" & args[0] = 3 then return shared_graph(args[2], "", "original", "system", "square", args[3])
     when args[1] == "draw" & args[0] = 3 then return shared_graph(args[2], args[3])
+    when args[1] == "draw" & args[0] = 6 then return shared_graph(args[2], args[3], args[4], args[5], args[6])
+    when args[1] == "draw" & args[0] = 7 then return shared_graph(args[2], args[3], args[4], args[5], args[6], args[7])
     when args[1] == "inspect" & args[0] = 2 then return inspect_drawing(args[2], "", "")
+    when args[1] == "compare" & args[0] = 9 then return compare_views(args)
     when args[1] == "inspect" & args[0] = 4 then return inspect_drawing(args[2], args[3], args[4])
     otherwise nop
   end
   return 2
+
+/* A replay resolves the captured buffers and reruns layout. It must reproduce
+ * the measured scene before any output directory is published. */
+replay_view: procedure = .int
+  arg placed_path = .string, output = .string
+  data = .rxjson..jsondocument(readbinary(placed_path) as .string)
+  model = .diagram_model..shared_model()
+  if diagram_snapshot..restore(data, model) \= 0 then return 1
+  root = data.root()
+  projection = .rxjson..jsondocument(model.projection())
+  if member_value(projection, projection.root(), "kind") \== "graph" then return failure(placed_path, "expected graph view")
+  document = .diagram..document()
+  status = render_graph(document, projection, placed_path, output, member_value(data, root, "theme"), ,
+    member_value(data, root, "font"), member_value(data, root, "connectors"))
+  call document.close()
+  if status \= 0 then return status
+  if strip(readbinary(output || ".json") as .string) \== member_value(data, root, "geometry") then ,
+    return failure(placed_path, "replayed geometry differs from the captured drawing")
+  return 0
 
 print_model: procedure = .int
   arg source = .string, projected = .int
@@ -57,10 +185,21 @@ save: procedure = .int
   return failure(path, "could not write drawing output")
 
 shared_graph: procedure = .int
-  arg source = .string, output_stem = .string
+  arg source = .string, output_stem = .string, theme = "original", font = "default", connectors = "square", view = "", ,
+    placed = 0, preflight_width = 0
+  if \placed then do
+    palette_status = diagram_palette..render(source, output_stem, view, preflight_width, theme, font, connectors)
+    if palette_status >= 0 then return palette_status
+  end
+  if font == "default" then font = "IBM Plex Sans"
+  if view \== "" then return failure(source, "--view requires a named ArchiMate view")
   other_views = .string[]
-  model = diagram_model..load(source, other_views)
+  model = .diagram_model..shared_model()
+  if placed then call model.remember()
+  call model.read(source, other_views)
   parsed = model.root_document()
+  if preflight_width > 0 & parsed.kind() \== "graph" then return failure(source, "preflight requires a graph view")
+  if placed & (parsed.kind() \== "graph" | parsed.route() == "notation") then return failure(source, "--placed requires a shared graph view")
   if parsed.kind() == "strategy" & parsed.route() == "notation" then
     return strategy_view(parsed, output_stem)
   projection = model.projection()
@@ -78,7 +217,7 @@ shared_graph: procedure = .int
     return 1
   end
   kind = member_value(data, root, "kind")
-  if wordpos(kind, "graph screen-flow requirement-trace wireframe coverage-matrix") = 0 then
+  if wordpos(kind, "graph screen-flow requirement-trace wireframe coverage-matrix entity-relationship data-lineage") = 0 then
     return failure(source, "unsupported diagram kind " || kind)
   if kind == "screen-flow" | kind == "requirement-trace" then do
     if diagram_views..validate(data, source) \= 0 then return 1
@@ -92,13 +231,14 @@ shared_graph: procedure = .int
       return status
     end
   end
-  if kind == "graph" | kind == "screen-flow" | kind == "requirement-trace" then
-    status = render_graph(document, data, source, output_stem)
+  if kind \== "wireframe" & kind \== "coverage-matrix" then
+    status = render_graph(document, data, source, output_stem, theme, font, connectors, 0, preflight_width)
   else do
     facts = .rxjson..jsondocument(model.facts())
     status = diagram_views..render(document, data, facts, source, output_stem)
   end
   call document.close()
+  if status = 0 & placed then return diagram_snapshot..capture(output_stem, theme, font, connectors, model.captured())
   return status
 
 /* Standalone strategy items are paired by the strategy library. A repeated
@@ -121,8 +261,8 @@ strategy_view: procedure = .int
       when "template" then do
         if template \== "" then return failure(at, "duplicate template")
         template = row.id()
-        if wordpos(template, "comparison roadmap matrix outside-in") = 0 then
-          return failure(at, "expected template comparison, roadmap, matrix or outside-in")
+        if wordpos(template, "comparison roadmap matrix outside-in decision-table service-blueprint") = 0 then
+          return failure(at, "expected template comparison, roadmap, matrix, outside-in, decision-table or service-blueprint")
       end
       when "title" then do
         if title \== "" then return failure(at, "duplicate title")
@@ -161,10 +301,77 @@ strategy_view: procedure = .int
   if save(output_stem || ".json", result.geometry()) \= 0 then return 1
   return save(output_stem || ".projection.json", entries.projection(title))
 
+/* Keep each Level L projection intact. The flat relationship index maps
+ * the inspector's panel-qualified IDs to the original role requests. */
+compare_views: procedure = .int
+  arg args = .string[]
+  panels = .diagram..result[]
+  projections = .string[]
+  labels = .string[]
+  relationships = .string[]
+  links = .int[]
+  views = .string[]
+  title = args[8]
+  note = args[9]
+  i = .int
+  j = .int
+  do i = 1 to 2
+    source = args[i+1]
+    model = diagram_model..load(source, views)
+    if model.diagnostics() \== "[]" then do
+      diagnostics = .rxjson..jsondocument(model.diagnostics())
+      problem = diagnostics.element(diagnostics.root(), 1)
+      return failure(member_value(diagnostics, problem, "path", source) || ":" || ,
+        member_value(diagnostics, problem, "line", "1") || ":" || member_value(diagnostics, problem, "column", "1"), ,
+        member_value(diagnostics, problem, "message"))
+    end
+    projection = model.projection()
+    data = .rxjson..jsondocument(projection)
+    if data.valid() = 0 then return failure(source, "could not read the view projection")
+    root = data.root()
+    if member_value(data, root, "kind") \== "graph" then return failure(source, "compare needs two diagram 2 graph views")
+    document = .diagram..document()
+    status = render_graph(document, data, source, "", args[5], args[6], args[7], 1)
+    if status = 0 then panels[i] = document.last_result()
+    call document.close()
+    if status \= 0 then return status
+    side = word("before after", i)
+    metadata = data.member(root, "metadata")
+    labels[i] = member_value(data, metadata, "label", member_value(data, root, "view"))
+    projections[i] = jsonquote(side) || ":" || projection
+    call data.children(data.member(root, "relationships"), links)
+    do j = 1 to links[0]
+      link = links[j]
+      id = member_value(data, link, "id")
+      fields = member_value(data, link, "fields", "{}")
+      relationships[relationships[0]+1] = '{"id":' || jsonquote(side || "." || id) || ,
+        ',"model_id":' || jsonquote(id) || ',"fields":' || fields || "}"
+    end
+  end
+  drawing = panels[1].compare_graphs(panels[2], title, labels[1], labels[2], note)
+  if drawing.status() \= 0 then return provider_failure("comparison", drawing.diagnostic())
+  output = args[4]
+  if save(output || ".svg", drawing.svg()) \= 0 then return 1
+  if save(output || ".json", drawing.geometry()) \= 0 then return 1
+  return save(output || ".projection.json", '{"kind":"comparison","title":' || jsonquote(title) || ,
+    ',"note":' || jsonquote(note) || ',"relationships":' || jsonarray(relationships) || ,
+    ',"panels":{' || projections[1] || "," || projections[2] || "}}")
+
 /* The default sizes, paint, ports and layout agree with shared graph reflow.
  * A single RXPA document supplies the SVG and the matching measured geometry. */
 render_graph: procedure = .int
-  arg document = .diagram..document, data = .rxjson..jsondocument, source = .string, output_stem = .string
+  arg document = .diagram..document, data = .rxjson..jsondocument, source = .string, output_stem = .string, ,
+    theme = .string, font = .string, connectors = .string, layout_only = 0, preflight_width = 0
+  colours = diagram_settings..paint(theme)
+  if colours \== "" then do
+    if document.set_theme(word(colours,1), word(colours,2), word(colours,3), word(colours,4), word(colours,5)) \= 0 then
+      return provider_failure(source, document.diagnostic())
+    if document.set_edge_palette(word(colours,7), word(colours,9), word(colours,11)) \= 0 then
+      return provider_failure(source, document.diagnostic())
+  end
+  if font \== "system" then do
+    if document.set_typeface(font) \= 0 then return provider_failure(source, document.diagnostic())
+  end
   root = data.root()
   nodes = .int[]
   edges = .int[]
@@ -172,9 +379,13 @@ render_graph: procedure = .int
   call data.children(data.member(root, "nodes"), nodes)
   call data.children(data.member(root, "relationships"), edges)
   call data.children(data.member(root, "intent"), intent)
+  kind = member_value(data, root, "kind")
+  if kind == "entity-relationship" | kind == "data-lineage" then do
+    if validate_data_view(data, source, kind, nodes, edges) \= 0 then return 1
+  end
   engine = "dot"
   seed = 17
-  style = "square"
+  style = connectors
   spacing = "compact"
   layout_seen = 0
   i = .int
@@ -199,15 +410,21 @@ render_graph: procedure = .int
         style = member_value(data, fields, "style", style)
         spacing = member_value(data, fields, "spacing", spacing)
       end
-      when keyword == "pin" | keyword == "port" then nop
-      otherwise return failure(source, "the alpha does not support the layout declaration " || keyword)
+      when keyword == "frame" then do
+        fields = data.member(item, "fields")
+        id = member_value(data, item, "id")
+        if document.add_container(id, member_value(data, fields, "label", id), ,
+            member_value(data, fields, "padding", "16") as .float) \= 0 then return provider_failure(source, document.diagnostic())
+      end
+      when keyword == "pin" | keyword == "port" | keyword == "prefer" | keyword == "gap" | keyword == "align" then nop
+      otherwise return failure(source, "unsupported layout declaration " || keyword)
     end
   end
   if document.set_connector_style(style) \= 0 then return provider_failure(source, document.diagnostic())
   if document.set_connector_spacing(spacing) \= 0 then
     return provider_failure(source, document.diagnostic())
   do i = 1 to nodes[0]
-    status = add_node(document, data, nodes[i], source)
+    status = add_node(document, data, nodes[i], source, colours)
     if status \= 0 then return status
   end
   pins = .string[]
@@ -216,6 +433,18 @@ render_graph: procedure = .int
     keyword = member_value(data, item, "keyword")
     id = member_value(data, item, "id")
     fields = data.member(item, "fields")
+    if keyword == "align" | keyword == "gap" then do
+      axis = member_value(data, fields, "axis")
+      first = member_value(data, fields, "from")
+      second = member_value(data, fields, "to")
+      if keyword == "align" then status = document.add_alignment(id, axis, first, second)
+      else status = document.add_separation(id, axis, first, second, member_value(data, fields, "gap") as .float)
+      if status \= 0 then return provider_failure(source, document.diagnostic())
+    end
+    if keyword == "prefer" then do
+      status = prefer_position(document, data, fields, source, id)
+      if status \= 0 then return status
+    end
     if keyword == "pin" then do
       x = member_value(data, fields, "x")
       y = member_value(data, fields, "y")
@@ -246,7 +475,16 @@ render_graph: procedure = .int
     if document.add_edge(id, member_value(data, item, "from"), member_value(data, fields, "from-port", "east"), ,
       member_value(data, item, "to"), member_value(data, fields, "to-port", "west")) \= 0 then
       return provider_failure(source, document.diagnostic())
+    edge_style = member_value(data, fields, "style", "default")
+    if edge_style \== "default" then do
+      if document.set_edge_style(id, edge_style) \= 0 then return provider_failure(source, document.diagnostic())
+    end
+    clearance = member_value(data, fields, "clearance")
+    if clearance \== "" then do
+      if document.set_edge_clearance(id, clearance as .float) \= 0 then return provider_failure(source, document.diagnostic())
+    end
     label = member_value(data, item, "label")
+    if kind == "entity-relationship" then label = member_value(data,item,"from_role") label member_value(data,item,"to_role")
     if label \== "" then do
       if document.set_edge_label(id, label) \= 0 then return provider_failure(source, document.diagnostic())
     end
@@ -256,7 +494,19 @@ render_graph: procedure = .int
     end
   end
   drawing = document.layout_view(engine, seed)
-  if drawing.status() \= 0 then return provider_failure(source, drawing.diagnostic())
+  if drawing.status() \= 0 then do
+    diagnostic = drawing.diagnostic()
+    if diagnostic.operation() == "route" then do
+      link = find_mark(data, edges, diagnostic.object_id())
+      origin = data.member(data.member(link, "field_sources"), "clearance")
+      if origin > 0 then source = member_value(data, origin, "path", source) || ":" || ,
+        member_value(data, origin, "line", "1") || ":" || member_value(data, origin, "column", "1")
+    end
+    return provider_failure(source, diagnostic)
+  end
+  if layout_only then return 0
+  if preflight_width > 0 then ,
+    return diagram_assess..run(source, preflight_width, 0, 0, "", 0, "", "", 12.0, drawing.geometry(), data.source())
   if output_stem == "" then do
     say "Valid shared graph" member_value(data, root, "view")
     return 0
@@ -265,17 +515,91 @@ render_graph: procedure = .int
   if save(output_stem || ".json", drawing.geometry()) \= 0 then return 1
   return save(output_stem || ".projection.json", data.source())
 
+/* Multiplicities belong to the two model ends, not to a view's editable
+ * caption. Lineage links alternate datasets and explicit transformations. */
+validate_data_view: procedure = .int
+  arg data = .rxjson..jsondocument, source = .string, kind = .string, nodes = .int[], edges = .int[]
+  er = kind == "entity-relationship"
+  if edges[0] = 0 then return failure(source, kind "needs at least one relationship")
+  i = .int
+  row = .int
+  at = .string
+  type = .string
+  do i = 1 to nodes[0]
+    row = nodes[i]
+    type = member_value(data, row, "type")
+    at = source || ":" || member_value(data, data.member(row,"selection_source"), "line","1") || ":1"
+    if er & type \== "entity" then return failure(at, "expected an entity, found" type)
+    if \er & type \== "dataset" & type \== "transform" then return failure(at, "expected dataset or transform, found" type)
+  end
+  do i = 1 to edges[0]
+    row = edges[i]
+    type = member_value(data, row, "type")
+    span = data.member(row,"source")
+    at = member_value(data,span,"path",source) || ":" || member_value(data,span,"line","1") || ":1"
+    if er then do
+      if type \== "relates" then return failure(at, "entity-relationship needs relates links")
+      do endpoint = 1 to 2
+        role = member_value(data, row, word("from_role to_role",endpoint))
+        if role \== "1" & role \== "0..1" & role \== "1..*" & role \== "0..*" then
+          return failure(at, word("from-role to-role",endpoint) "must be 1, 0..1, 0..* or 1..*")
+      end
+    end
+    else do
+      start_type = member_value(data, find_mark(data,nodes,member_value(data,row,"from")), "type")
+      end_type = member_value(data, find_mark(data,nodes,member_value(data,row,"to")), "type")
+      if type == "input" & start_type == "dataset" & end_type == "transform" then iterate
+      if type == "output" & start_type == "transform" & end_type == "dataset" then iterate
+      return failure(at, "expected dataset to transform via input or transform to dataset via output")
+    end
+  end
+  return 0
+
+/* Coordinates supplied by show and prefer feed the same weighted solver.
+ * Only pin makes a coordinate mandatory. */
+prefer_position: procedure = .int
+  arg document = .diagram..document, data = .rxjson..jsondocument, fields = .int, source = .string, id = .string
+  x = member_value(data, fields, "x")
+  y = member_value(data, fields, "y")
+  if x == "" & y == "" then return failure(source, "prefer " || id || " needs x or y")
+  weight = member_value(data, fields, "weight", "1") as .float
+  if x \== "" then do
+    if document.prefer_axis(id, "x", x as .float, weight) \= 0 then return provider_failure(source, document.diagnostic())
+  end
+  if y \== "" then do
+    if document.prefer_axis(id, "y", y as .float, weight) \= 0 then return provider_failure(source, document.diagnostic())
+  end
+  return 0
+
 add_node: procedure = .int
-  arg document = .diagram..document, data = .rxjson..jsondocument, item = .int, source = .string
+  arg document = .diagram..document, data = .rxjson..jsondocument, item = .int, source = .string, colours = .string
   id = member_value(data, item, "id")
   label = member_value(data, item, "label")
   fields = data.member(item, "fields")
-  if data.member(fields, "frame") > 0 | data.member(fields, "x") > 0 | data.member(fields, "y") > 0 then
-    return failure(source, "the alpha does not support frame or preferred coordinates on " || id)
-  width = intmax(104, 24 + 8 * length(label))
-  if document.add_node(id, label, member_value(data, fields, "width", width as .string) as .float, ,
-      member_value(data, fields, "height", "44") as .float) \= 0 then
+  width = member_value(data, fields, "width")
+  height = member_value(data, fields, "height")
+  policy = member_value(data, fields, "wrap", "none")
+  if policy \== "none" & width == "" then return failure(source, id || " needs width=POINTS when wrap=" || policy)
+  if width == "" then width = diagram_drawing..automatic_width(document.label_width(label)) as .string
+  lines = diagram_drawing..wrap_label(document, label, width as .float, policy)
+  if label \== "" & lines == "" then return failure(source, id || " exceeds the 128-line limit. Increase width or shorten the label")
+  if height == "" then do
+    height = "44"
+    if lines \== label then height = diagram_drawing..automatic_height(document.label_height(lines)) as .string
+  end
+  if document.add_node(id, label, width as .float, height as .float) \= 0 then
     return provider_failure(source, document.diagnostic())
+  if lines \== label then do
+    if document.set_label_lines(id, lines) \= 0 then return provider_failure(source, document.diagnostic())
+  end
+  owner = member_value(data, fields, "frame")
+  if owner \== "" then do
+    if document.set_parent(id, owner) \= 0 then return provider_failure(source, document.diagnostic())
+  end
+  if data.member(fields, "x") > 0 | data.member(fields, "y") > 0 then do
+    status = prefer_position(document, data, fields, source, id)
+    if status \= 0 then return status
+  end
   style = member_value(data, fields, "style", "default")
   select
     when style == "default" then return 0
@@ -284,6 +608,7 @@ add_node: procedure = .int
     when style == "warning" then paint = "#fef3c7 #92400e"
     otherwise return failure(source, "unknown node style " || style)
   end
+  if colours \== "" then paint = subword(colours, 4 + 2 * wordpos(style,"accent muted warning"), 2)
   outline = "M 0 0 L 1 0 L 1 1 L 0 1 Z"
   if document.set_node_drawing(id, style, outline, "", word(paint, 1), word(paint, 2)) \= 0 then
     return provider_failure(source, document.diagnostic())
@@ -316,7 +641,15 @@ inspect_drawing: procedure = .int
   call data.children(data.member(root, "nodes"), nodes)
   call data.children(data.member(root, "edges"), edges)
   call data.children(data.member(root, "anchored_boxes"), boxes)
+  spans = .int[]
+  call data.children(data.member(root, "spans"), spans)
   report = .string
+  if selector == "--span" then do
+    span = find_mark(data, spans, mark_id)
+    if span = 0 then return failure(source, "no drawn span " || mark_id)
+    say data.node_get(span)
+    return 0
+  end
   if selector == "--mark" then do
     mark = find_mark(data, nodes, mark_id)
     if mark = 0 then mark = find_mark(data, boxes, mark_id)
@@ -338,7 +671,9 @@ inspect_drawing: procedure = .int
     if marks[i] == "" then return failure(source, "incomplete geometry for relationship " || member_value(data, edges[i], "id"))
   end
   report = '{"units":"pt","node_count":' || nodes[0] || ',"box_count":' || boxes[0] || ',"edge_count":' || edges[0] || ',"edges":' || jsonarray(marks)
+  report = report || ',"span_count":' || spans[0]
   algorithm = member_value(data, data.member(root, "layout"), "algorithm")
+  if algorithm == "comparison" then report = report || ',"comparison":' || member_value(data, root, "comparison")
   if algorithm == "rexx-strategy-comparison" then
     report = report || ',"comparison_rows":' || strategy_report(data, nodes, "comparison", "topic current proposed")
   if algorithm == "rexx-strategy-roadmap" then
@@ -347,6 +682,10 @@ inspect_drawing: procedure = .int
     report = report || ',"matrix_rows":' || strategy_report(data, nodes, "matrix", matrix_columns(data, nodes))
   if algorithm == "rexx-strategy-outside-in" then
     report = report || ',"outside_in_rows":' || strategy_report(data, nodes, "outside-in", "observation hypothesis test action")
+  if algorithm == "rexx-strategy-decision-table" then
+    report = report || ',"decision_table_rows":' || strategy_report(data, nodes, "decision-table", "first second action")
+  if algorithm == "rexx-strategy-service-blueprint" then
+    report = report || ',"service_blueprint_rows":' || strategy_report(data, nodes, "service-blueprint", "stage requester frontstage backstage")
   say report || '}'
   return 0
 
@@ -437,6 +776,11 @@ edge_report: procedure = .string
     ',"source":' || source_end || ',"target":' || target_end || ',"path":' || path || ,
     ',"shared_departure_with":' || jsonarray(shared_departures) || ',"shared_arrival_with":' || jsonarray(shared_arrivals) || ,
     ',"label_bounds_pt":' || member_value(data, edge, "label_bounds", "null")
+  if data.member(edge, "style") > 0 then report = report || ',"style":' || jsonquote(member_value(data, edge, "style")) || ,
+    ',"stroke":' || jsonquote(member_value(data, edge, "stroke"))
+  if data.member(edge, "change") > 0 then report = report || ',"change":' || jsonquote(member_value(data, edge, "change"))
+  if data.member(edge, "clearance") > 0 then report = report || ',"clearance_pt":' || member_value(data, edge, "clearance")
+  if data.member(edge, "stroke_width") > 0 then report = report || ',"stroke_width_pt":' || member_value(data, edge, "stroke_width")
   length_pt = 0.0
   x = .float
   y = .float

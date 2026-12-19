@@ -544,6 +544,19 @@ strategy_rows: class
         _headings[3] = "How to check"
         _headings[4] = "Possible action"
       end
+      when template == "decision-table" then do
+        _slots = "first second action"
+        _headings[1] = ""
+        _headings[2] = ""
+        _headings[3] = "Action"
+      end
+      when template == "service-blueprint" then do
+        _slots = "stage requester frontstage backstage"
+        _headings[1] = "Stage"
+        _headings[2] = "Requester"
+        _headings[3] = "Visible service work"
+        _headings[4] = "Internal service work"
+      end
       when template == "roadmap" then do
         _slots = "workstream now next later"
         _headings[1] = "Workstream"
@@ -561,6 +574,22 @@ strategy_rows: class
     at = line || ":" || column || ": "
     if \valid_id(id) | length(id) > 240 then return at || "expected a " || _template || " row ID of at most 240 characters"
     if strip(label) == "" | length(label) > 240 then return at || "expected 1 to 240 characters for " || id part
+    if _template == "decision-table" then do
+      if id == "columns" then do
+        if _keys[0] > 0 then return at || "declare decision conditions before the first rule"
+        select part
+          when "first" then condition = 1
+          when "second" then condition = 2
+          otherwise return at || "expected first or second decision condition"
+        end
+        if _headings[condition] \== "" then return at || "duplicate decision condition '" || part || "'"
+        _headings[condition] = label
+        return ""
+      end
+      if _headings[1] == "" | _headings[2] == "" then return at || "declare and name both decision conditions first"
+      if (part == "first" | part == "second") & label \== "Yes" & label \== "No" then
+        return at || "expected Yes or No for decision condition '" || part || "'"
+    end
     if _template == "matrix" then do
       if id == "columns" then do
         if _keys[0] > 0 then return at || "declare matrix columns before the first row"
@@ -604,7 +633,7 @@ strategy_rows: class
     columns = .string[]
     result = '{"kind":"strategy","template":' || jsonquote(_template) || ',"title":' || jsonquote(title)
     j = .int
-    if _template == "matrix" then do
+    if _template == "matrix" | _template == "decision-table" | _template == "service-blueprint" then do
       do j = 1 to _headings[0]
         columns[j] = '{"slot":' || jsonquote(word(_slots, j)) || ',"label":' || jsonquote(_headings[j]) || '}'
       end
@@ -628,6 +657,11 @@ strategy_rows: class
     arg document = .diagram..document, title = .string
     if strip(title) == "" | length(title) > 100 then return "1:1: expected a strategy title of 1 to 100 characters"
     if _keys[0] = 0 then return "1:1: expected at least one " || _template || " row"
+    cases = .string[]
+    j = .int
+    if _template == "decision-table" then do j = 1 to 4
+      cases[j] = ""
+    end
     do i = 1 to _keys[0]
       missing = _at[i] || _template || " row '" || _keys[i] || "' is missing "
       base = (i-1) * _headings[0]
@@ -639,12 +673,32 @@ strategy_rows: class
         end
         if \filled then return missing || "a value after the row heading"
       end
+      else if _template == "decision-table" then do
+        if _cells[base+2] == "" then return missing || "second condition"
+        if _cells[base+3] == "" then return missing || "action"
+        pair = 1
+        if _cells[base+1] == "Yes" then pair = pair + 2
+        if _cells[base+2] == "Yes" then pair = pair + 1
+        if cases[pair] \== "" then return _at[i] || "rule '" || _keys[i] || "' duplicates the condition pair in rule '" || cases[pair] || "'"
+        cases[pair] = _keys[i]
+      end
+      else if _template == "service-blueprint" then do
+        do j = 2 to _headings[0]
+          if _cells[base+j] == "" then return missing || word(_slots, j)
+        end
+      end
       else if _template == "comparison" | _template == "outside-in" then do
         if _cells[base+2] == "" then return missing || word(_slots, 2)
         if _cells[base+3] == "" then return missing || word(_slots, 3)
       end
       else do
         if _cells[base+2] == "" & _cells[base+3] == "" & _cells[base+4] == "" then return missing || "a now, next or later item"
+      end
+    end
+    if _template == "decision-table" & _keys[0] < 4 then do
+      pair_names = 'No/No No/Yes Yes/No Yes/Yes'
+      do j = 1 to 4
+        if cases[j] == "" then return "1:1: decision table is missing the " || word(pair_names, j) || " condition pair"
       end
     end
     return draw_rows(document, title, _template, _slots, _headings, _keys, _cells)
@@ -726,7 +780,7 @@ draw_rows: procedure = .string
   capacities = .float[]
   colours = .string[]
   count = headings[0]
-  wide = template == "matrix" | template == "outside-in"
+  wide = template == "matrix" | template == "outside-in" | template == "decision-table" | template == "service-blueprint"
   canvas = 608.0
   j = .int
   if wide then do
@@ -744,6 +798,11 @@ draw_rows: procedure = .string
     if template == "outside-in" then do
       colours[2] = "#FFF2DE"
       colours[4] = "#E3F5EF"
+    end
+    if template == "decision-table" then colours[3] = "#E3F5EF"
+    if template == "service-blueprint" then do
+      colours[3] = "#E3F5EF"
+      colours[4] = "#FFF2DE"
     end
   end
   else do

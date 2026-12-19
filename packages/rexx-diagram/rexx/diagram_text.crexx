@@ -4,7 +4,7 @@
  * @docType library
  */
 options levelb
-namespace diagram_text expose read_diagram read_source read_v1_source
+namespace diagram_text expose read_diagram draw_records read_source read_v1_source adapt_v1_records
 import diagram
 import diagram_shapes
 import diagram_syntax
@@ -28,9 +28,28 @@ read_diagram: procedure = .diagram..document
     return failure
   end
 
-  source = .string[]
   line_number = 1
-  source = read_v1_source(path, error)
+  source = .string[]
+  do
+    source = read_source(path, line_number)
+  on signal notready, unicode_error as problem
+    error = path || ":" || line_number || ": " || problem.message()
+    return failure
+  end
+  return draw_records(path, source, shapes, palette, named_inputs, error)
+
+/** @param path source path for diagnostics and relative chart references
+ * @param records physical v1 records, including a graph or object header
+ * @param shapes shape implementations named in the declarations
+ * @param palette selected theme and paint declarations
+ * @param named_inputs 0 selects primary ports, 1 selects alternate ports when given
+ * @param error receives the first source-located diagnostic or an empty string
+ * @return laid-out document or an uninitialized document on failure */
+draw_records: procedure = .diagram..document
+  arg path = .string, records = .string[], shapes = .diagram_shapes..shape_registry, palette = .string, ,
+      named_inputs = .int, expose error = .string
+  failure = .diagram..document
+  source = adapt_v1_records(records, path, error)
   if error \== "" then return failure
 
   document = .diagram..document()
@@ -65,10 +84,14 @@ read_v1_source: procedure = .string[]
     error = path || ":" || line_number || ": " || problem.message()
     return records
   end
-  if records[0] > 1024 then do
-    error = path || ":1025:1: diagram source exceeds 1024 lines"
-    return records
-  end
+  return adapt_v1_records(records, path, error)
+
+/** @param records physical UTF-8 records without line endings
+ * @param path source path used in diagnostics
+ * @param error receives the first diagnostic, or an empty string on success
+ * @return grammar-checked records with the header adapted to the reader */
+adapt_v1_records: procedure = .string[]
+  arg records = .string[], path = .string, expose error = .string
   error = diagram_syntax..validate(records, path)
   if error \== "" then return records
   do line_number = 1 to records[0]
@@ -184,7 +207,7 @@ read_model: procedure = .string
         if chart_path == "" then return "expected a relative chart file path"
         chart_error = .string
         definition = diagram_chart..read_definition(chart_path, chart_error)
-        if chart_error \== "" then return chart_error
+        if chart_error \== "" then return "could not read chart '" || id || "': " || chart_error
         status = definition.add_to(document, id, chart_fill, chart_stroke)
       end
       when command == "inside" then do

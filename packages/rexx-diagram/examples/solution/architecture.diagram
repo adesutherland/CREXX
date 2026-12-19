@@ -1,0 +1,43 @@
+diagram 2 graph
+view architecture label="How does cREXX turn a model into a diagram?" purpose="Explain how one drawing supports inspection and export." audience="Engineers new to the diagram tool" question="What does the agent do and what does the native engine provide?"
+use "solution.model"
+layout reading style=square spacing=adaptive
+frame panel label="How does cREXX turn a model into a diagram?" padding=16
+
+show author label="Human author or LLM agent" width=172 height=64 wrap=balanced frame=panel
+show source label="Model and view files" width=172 height=64 wrap=balanced frame=panel
+show app label="crexx-diagram (Level B Rexx)" width=172 height=64 wrap=balanced style=accent frame=panel
+show reader width=172 height=64 wrap=balanced frame=panel
+show native label="C++ engine for text, layout and routing" width=172 height=64 wrap=balanced frame=panel
+show drawing label="Level B saves the drawing as SVG and JSON" width=172 height=64 wrap=balanced style=accent frame=panel
+show inspector width=172 height=64 wrap=balanced frame=panel
+show output width=172 height=64 wrap=balanced frame=panel
+
+pin author x=0 y=0
+pin source x=300 y=0
+pin app x=0 y=115
+pin reader x=300 y=115
+pin native x=0 y=230
+pin drawing x=300 y=230
+pin inspector x=0 y=345
+pin output x=300 y=345
+
+port run-tool-out node=author side=south
+port run-tool-in node=app side=north
+port read-source-out node=source side=south
+port read-source-in node=reader side=north
+port request-layout-out node=app side=south
+port request-layout-in node=native side=north
+port inspect-scene-out node=drawing side=south percent=15
+port inspect-scene-in node=inspector side=north
+port export-scene-out node=drawing side=south
+port export-scene-in node=output side=north
+
+show edit-source
+show run-tool from-port=run-tool-out to-port=run-tool-in
+show read-source label="Source" from-port=read-source-out to-port=read-source-in
+show project from-port=west to-port=east style=accent
+show request-layout label="RXPA call" from-port=request-layout-out to-port=request-layout-in style=accent
+show resolve label="Resolved layout" style=accent
+show inspect-scene label="Inspect" from-port=inspect-scene-out to-port=inspect-scene-in
+show export-scene from-port=export-scene-out to-port=export-scene-in
